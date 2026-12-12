@@ -57,7 +57,7 @@ export async function GET(request: NextRequest) {
       uiSlots: async (id): Promise<UiSlot[] | null> => {
         const loaded = await loadTourOpenSlots(id);
         if (loaded.status === 'not_found' || loaded.status === 'invalid_id') return null;
-        return loaded.slots.map((s) => ({ date: s.date, free_slots: s.free_slots }));
+        return loaded.slots.map((s) => ({ date: s.date, free_slots: s.free_slots, vedar_seats: s.vedar_seats }));
       },
       uiSafety: () => getSafetyLiveData(),
     });

@@ -29,6 +29,7 @@ export interface PushCopy {
 }
 
 import { alertGuidance } from '@/lib/safety/alert-guidance';
+import { decodeAlertText, decodeAlertTextOpt } from '@/lib/safety/alert-text';
 
 /**
  * Обрезка описания до размера, который переживёт уведомление на телефоне.
@@ -62,9 +63,10 @@ export function pushCopy(params: {
   description?: string | null;
   magnitude?: number | null;
 }): PushCopy {
-  const { alertType, title } = params;
+  const { alertType } = params;
+  const title = decodeAlertText(params.title);
   const type = (alertType ?? '').toLowerCase();
-  const detail = short(params.description) || title;
+  const detail = short(decodeAlertTextOpt(params.description)) || title;
 
   switch (type) {
     case 'tsunami_warning':

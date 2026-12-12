@@ -43,6 +43,7 @@ import { tourHeroImageSql } from '@/lib/tours/hero-image';
 import { HOME_ALERTS_LIMIT } from '@/lib/home/radar-summary';
 import { basisOf, type AlertBasis } from '@/lib/safety/alert-basis';
 import { alertOrigin } from '@/lib/safety/alert-origin';
+import { decodeAlertText, decodeAlertTextOpt } from '@/lib/safety/alert-text';
 import { queryCatalog } from '@/lib/routes/catalog-query';
 import { locationTypeLabel } from '@/lib/places/location-types';
 import { varietyByType } from '@/lib/home/explore-variety';
@@ -315,8 +316,8 @@ async function fetchSafety(alertsLimit: number = HOME_ALERTS_LIMIT): Promise<Saf
     ]);
 
     const alerts = alertsRes.rows.map((r) => ({
-      title: r.title,
-      description: r.description,
+      title: decodeAlertText(r.title),
+      description: decodeAlertTextOpt(r.description),
       type: r.alert_type,
       severity: r.severity ?? 0,
       at: r.created_at,
@@ -751,10 +752,12 @@ async function fetchRadarBase(): Promise<{ hazards: Hazard[]; degraded: boolean 
         : (a.severity ?? 0) >= 3 ? 'critical'
         : (a.severity ?? 0) >= 2 ? 'danger'
         : 'warning';
+      const title = decodeAlertText(a.title);
+      const description = decodeAlertTextOpt(a.description);
       hazards.push({
         lat, lng, level, kind,
-        label: a.title,
-        note: a.description?.slice(0, 200) ?? a.title,
+        label: title,
+        note: description?.slice(0, 200) ?? title,
       });
     }
   } catch (err) {

@@ -928,6 +928,13 @@ describe('D1 — седьмое ревью PR #3104: двери, значени�
       .toEqual([['contact', 'userMessage']]);
   });
 
+  it('строитель адреса Pollinations — дверь: промпт уходит в самом адресе (ревью 10.12)', () => {
+    const POLL = "import { buildPollinationsUrl } from '@/lib/services/ingest/pollinations-url';";
+    expect(found([POLL, 'const url = buildPollinationsUrl(`Клиент ${lead.phone}`, 1);'].join('\n')))
+      .toEqual([['contact', 'buildPollinationsUrl']]);
+    expect(found([POLL, 'const url = buildPollinationsUrl(`Вулкан ${place.name_ru}`, 1);'].join('\n'))).toEqual([]);
+  });
+
   it('находка 2: ПД в самом значении стока, без шаблона, — находки', () => {
     expect(found(ask("await callAIFast([{ role: 'user', content: lead.email }]);"))).toEqual([['contact', 'content']]);
     expect(found(ask("await callAIFast([{ role: 'user', content: 'Клиент: ' + lead.phone }]);"))).toEqual([['contact', 'content']]);

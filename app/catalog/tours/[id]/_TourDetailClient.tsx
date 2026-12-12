@@ -5,8 +5,6 @@ import type { RouteClosure } from '@/lib/routes/closures';
 import type { NewsChannelLink } from '@/lib/seo/news-channel';
 import { tourHeadingTail } from '@/lib/seo/h1-templates';
 import { RecordModified } from '@/components/seo/RecordModified';
-import { kuzmichAskHref } from '@/lib/kuzmich/ask-link';
-import { tourAskQuestion } from '@/lib/kuzmich/tour-ask';
 import AskYourAi from '@/components/kuzmich/AskYourAi';
 import { CANONICAL_BASE_URL } from '@/lib/config';
 import { sellerRequisitesLine } from '@/lib/tours/seller-requisites';
@@ -47,7 +45,7 @@ import SafetyWarnings from '@/components/safety/SafetyWarnings';
 // карточка шапки не имела и ставила EmergencyAction в герой — кнопка уезжала
 // при прокрутке вместе с фото (аудит П6, #29/#31).
 import { Header } from '@/components/layout/Header';
-import { KuzmichActions } from '@/components/shared/KuzmichActions';
+import { TourKuzmichAsk } from '@/components/tours/TourKuzmichAsk';
 import { Footer } from '@/components/layout/Footer';
 import DescriptionWithFishLinks from '@/components/shared/DescriptionWithFishLinks';
 import FishSeasonCalendar from '@/components/tours/FishSeasonCalendar';
@@ -378,7 +376,7 @@ function SectionTitle({ children, icon: Icon, iconColor }: {
 
 /* ─── Main Component ─── */
 
-function TourDetailInner({ compactDates = null, tour, reviews = [], askSeatsFirst = false, seasonWindow = null, seasonNote = null, anyDate = false, placeOffers = null, calendarRange = null, promotions = [], prefill = {}, closure = null, safetyToday = null, newsChannel }: { /** Ближайшие даты для строки под ценой (SSR): только даты и режим, без чисел мест. */ compactDates?: CompactDates | null; prefill?: { date?: string; guests?: number }; closure?: RouteClosure | null; /** Блок «Безопасность маршрута сегодня» — серверный компонент (SSR), клиент только ставит его на место. */ safetyToday?: ReactNode; /** Новостной канал подвала — считает сервер по заголовкам запроса (lib/seo/news-channel). */ newsChannel: NewsChannelLink; tour: TourFull; reviews?: TourReview[]; askSeatsFirst?: boolean; seasonWindow?: SeasonWindowView | null; seasonNote?: string | null; /** Тур принимает заявку на любую дату (`acceptsAnyDate`). */ anyDate?: boolean; placeOffers?: PlaceOffersView | null; /** Первая и последняя дата календаря — подпись сезона, когда он не записан (#3487). */ calendarRange?: CalendarRange | null; promotions?: TourPromotionView[] }) {
+function TourDetailInner({ compactDates = null, tour, reviews = [], askSeatsFirst = false, seasonWindow = null, seasonNote = null, anyDate = false, placeOffers = null, calendarRange = null, promotions = [], prefill = {}, closure = null, safetyToday = null, relatedTours = null, newsChannel }: { /** Ближайшие даты для строки под ценой (SSR): только даты и режим, без чисел мест. */ compactDates?: CompactDates | null; prefill?: { date?: string; guests?: number }; closure?: RouteClosure | null; /** Блок «Безопасность маршрута сегодня» — серверный компонент (SSR), клиент только ставит его на место. */ safetyToday?: ReactNode; /** «Похожие туры» — серверный компонент (SSR), ставится после сетки с формой (Эскиз 07.12). */ relatedTours?: ReactNode; /** Новостной канал подвала — считает сервер по заголовкам запроса (lib/seo/news-channel). */ newsChannel: NewsChannelLink; tour: TourFull; reviews?: TourReview[]; askSeatsFirst?: boolean; seasonWindow?: SeasonWindowView | null; seasonNote?: string | null; /** Тур принимает заявку на любую дату (`acceptsAnyDate`). */ anyDate?: boolean; placeOffers?: PlaceOffersView | null; /** Первая и последняя дата календаря — подпись сезона, когда он не записан (#3487). */ calendarRange?: CalendarRange | null; promotions?: TourPromotionView[] }) {
   const router = useRouter();
   const dayStatus = useDayStatus();
   const [wishlisted, setWishlisted] = useState(false);
@@ -1270,15 +1268,9 @@ function TourDetailInner({ compactDates = null, tour, reviews = [], askSeatsFirs
                 Tailwind 3 не собирает, и карточка получала белую рамку
                 preflight вместо цвета (аудит П6, #139). */}
             <div>
-              {/* Обещания про погоду на выбранную дату здесь нет: планировщик, куда ведёт главная кнопка, о туре
-                  и выбранной дате не знает (аудит П6, #63). Цель и подпись главной дороги — прежние,
-                  изменился только вид: единая система KuzmichActions в компактной плотности. */}
-              <p className="text-xs text-[var(--text-secondary)] mb-3">Подходит ли детям, как одеться, что взять — Кузьмич знает Камчатку.</p>
-              <KuzmichActions
-                primaryHref={kuzmichAskHref(tourAskQuestion(tour.title))}
-                primaryLabel="Спросить Кузьмича"
-                compact
-              />
+              {/* Чат на сайте — с вопросом об этом туре, Telegram и MAX — с параметром запуска
+                  `tour_<номер>`: бот открывается, уже зная тур (05.12, components/tours/TourKuzmichAsk). */}
+              <TourKuzmichAsk tourId={tour.id} title={tour.title} />
               {/* Внешние ИИ — второй уровень, вопрос о самой странице (#3468): «стоит ли ехать»
                   ChatGPT понял как «сравни с рынком» и ушёл к другим компаниям. */}
               <AskYourAi
@@ -1341,6 +1333,7 @@ function TourDetailInner({ compactDates = null, tour, reviews = [], askSeatsFirs
                     seasonWindow={seasonWindow}
                     seasonNote={seasonNote}
                     anyDate={anyDate}
+                    vedarSeats={compactDates?.vedar ? { dateNote: compactDates.vedar.dateNote, dates: compactDates.vedar.dates } : null}
                     cancellationTerms={{
                       freeDays: tour.cancellation_free_days ?? null,
                       lateRefundPercent: tour.cancellation_late_refund_percent ?? null,
@@ -1367,6 +1360,11 @@ function TourDetailInner({ compactDates = null, tour, reviews = [], askSeatsFirs
             </div>
           </aside>
         </div>
+
+        {/* «Похожие туры» — после всей сетки «рассказ + форма» (спецификация
+            Эскиза 07.12): на телефоне ниже «Оставить заявку», на 1440 — с
+            отступом сверху, чтобы липкая форма не наезжала при отлипании. */}
+        {relatedTours}
 
         {/* Дата правки записи тура (lib/seo/record-modified, аудит 20.11). */}
         <RecordModified value={tour.updated_at} className="mt-8 text-xs text-[var(--text-muted)]" />

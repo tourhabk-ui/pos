@@ -36,6 +36,7 @@ import { loadOtherOffers } from '@/lib/requests/other-offers';
 import type { OtherOfferSaid, OtherOfferSeats } from '@/lib/requests/other-offers-words';
 import { kamchatkaToday } from '@/lib/seat-requests/core';
 import { OFFER_ORDER_NOTE_ON_DATE_RU } from '@/lib/tours/offer-order';
+import { VEDAR_SEATS_TAG } from '@/lib/tours/seats-origin';
 
 /** Срок чтения: статус читают живьём (агент ждёт ответа инструмента, человек — страницу). */
 export const STATUS_OFFERS_TIMEOUT_MS = 5_000;
@@ -80,7 +81,9 @@ const HOW_LISTED =
   'Это туры других компаний к тому же месту на ту же дату. '
   + 'said: take — компания сама ответила Ведару, что возьмёт на эту дату: это её слово, но ещё не бронь. '
   + 'said: null — компания не отвечала: строка построена по её календарю, места и дату она подтверждает сама. '
-  + 'seats: calendar — в календаре тура на эту дату мест на всю группу хватает; by_request — расписания на Ведаре нет, дату подтверждает оператор. '
+  + 'seats: calendar — в календаре тура на эту дату мест на всю группу хватает; '
+  + `vedar — дата в календаре открыта, но число мест на ней назвал Ведар, а не оператор (${VEDAR_SEATS_TAG}): мест не обещайте, их подтвердит оператор; `
+  + 'by_request — расписания на Ведаре нет, дату подтверждает оператор. '
   + 'Назовите их человеку как есть, без «лучше» и «дешевле»: компанию выбирает человек, не вы. '
   + 'Заявку выбранной компании оставляет человек по url или вы — create_booking_request с её tour_id, только после его согласия: '
   + 'имя и телефон получит только эта компания. '

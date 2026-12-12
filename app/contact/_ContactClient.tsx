@@ -5,6 +5,7 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { Phone, User, MessageSquare, Calendar, Users, Send, CheckCircle } from 'lucide-react';
 import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
+import { getSourceData } from '@/hooks/useSourceTracker';
 
 const ACTIVITIES = [
   { value: 'volcano',    label: 'Вулканы' },
@@ -46,7 +47,8 @@ export default function ContactClient() {
     setFormState('sending');
     setError(null);
 
-    const source_data: Record<string, unknown> = { source: 'website' };
+    // Откуда человек пришёл в этом визите (#4237): домен и метки ссылки.
+    const source_data: Record<string, unknown> = { source: 'website', ...getSourceData() };
     if (interests.length > 0) source_data.interests = interests;
     if (dates.trim()) source_data.desired_dates = dates.trim();
     if (groupSize) source_data.trip_group_size = parseInt(groupSize, 10);

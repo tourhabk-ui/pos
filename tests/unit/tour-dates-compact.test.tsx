@@ -149,10 +149,14 @@ describe('поведение с JS', () => {
     await act(async () => {
       details.open = true;
       details.dispatchEvent(new Event('toggle'));
-      await new Promise((r) => setTimeout(r, 50));
     });
-    const urls = (fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls.map((c) => String(c[0]));
-    expect(urls.filter((u) => u.includes('/api/tours/62/slots'))).toHaveLength(1);
+    // Сетка грузится через next/dynamic: под нагрузкой набора импорт дольше
+    // 50 мс. Ждём условие, а не время; второго запроса быть не должно.
+    const slotsCalls = () => (fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls
+      .map((c) => String(c[0])).filter((u) => u.includes('/api/tours/62/slots'));
+    await act(async () => { await vi.waitFor(() => expect(slotsCalls().length).toBeGreaterThan(0), { timeout: 3000 }); });
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(slotsCalls()).toHaveLength(1);
   });
 });
 

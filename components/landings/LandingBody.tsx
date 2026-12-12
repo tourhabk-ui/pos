@@ -38,10 +38,12 @@ export interface LandingBodyProps {
   beforeSources?: ReactNode;
   /** Ключ первого вопроса FAQ на странице — он раскрыт. */
   openQa?: Block | null;
+  /** Блоки уже внутри раздела «Источники» (компактная вёрстка кладёт H2 в summary). */
+  startInSources?: boolean;
 }
 
-export function LandingBody({ blocks, ids, callouts, figures, afterLead, beforeSources, openQa }: LandingBodyProps) {
-  let inSources = false;
+export function LandingBody({ blocks, ids, callouts, figures, afterLead, beforeSources, openQa, startInSources = false }: LandingBodyProps) {
+  let inSources = startInSources;
   let leadDone = false;
   const out: ReactNode[] = [];
   if (afterLead && !blocks.some(isLeadBlock)) out.push(<div key="afterlead">{afterLead}</div>);

@@ -60,7 +60,10 @@ describe('блок «Спросить Кузьмича»', () => {
     expect(read('components/transfers/TransfersPage.tsx')).toContain('KuzmichContacts');
     expect(read('app/catalog/(list)/page.tsx')).toContain('KuzmichContacts');
     expect(read('components/transfers/CarrierPage.tsx')).toContain('KuzmichActions');
-    expect(read('app/catalog/tours/[id]/_TourDetailClient.tsx')).toContain('KuzmichActions');
+    // На карточке тура ряд стоит своим блоком (05.12): он же несёт параметр
+    // запуска с номером тура; ссылки судит рендер в kuzmich-start-context-links.
+    expect(read('app/catalog/tours/[id]/_TourDetailClient.tsx')).toContain('TourKuzmichAsk');
+    expect(read('components/tours/TourKuzmichAsk.tsx')).toContain('KuzmichActions');
     // Мобильная главная: чаты — столбиком в герое под «Поделиться» (23.10).
     expect(read('app/_home/_HomeV8Client.tsx')).toContain('HeroKuzmichChats');
     expect(read('components/homepage/HeroKuzmichChats.tsx')).toContain('KUZMICH_TELEGRAM_URL');

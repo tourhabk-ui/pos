@@ -373,7 +373,11 @@ function stampLabel(at: string | null | undefined): string {
   return at ? `обновлено ${fmtAgo(at)}` : 'время обновления неизвестно';
 }
 
-export default function SafetyClient({ live }: { live: SafetyLiveData | null }) {
+export default function SafetyClient({ live, pushConfigured }: {
+  live: SafetyLiveData | null;
+  /** Серверное знание о ключе VAPID — кнопка push не мигает в SSR при его отсутствии. */
+  pushConfigured?: boolean;
+}) {
   const [zones, setZones] = useState<ZoneData[]>([]);
   // Отдельно от самого списка: «зон нет» и «оценку не посчитали» — разные
   // сообщения, и второе нельзя показывать зелёным.
@@ -713,7 +717,7 @@ export default function SafetyClient({ live }: { live: SafetyLiveData | null }) 
               02.08). /safety — публичная и ровно про безопасность: здесь опт-ин
               честен и уместен. Кнопка сама скрывается, если push не поддержан или
               уже включён/заблокирован. */}
-          <PushSafetyOffer className="mt-4 mb-2" />
+          <PushSafetyOffer className="mt-4 mb-2" pushConfigured={pushConfigured} />
           {(live.safety.alerts.length > 0 || live.seismic.events.length > 0
             || live.volcanoes.items.length > 0 || live.volcanoes.degraded) && (
             <div className="safety">
@@ -766,7 +770,7 @@ export default function SafetyClient({ live }: { live: SafetyLiveData | null }) 
       )}
 
       {!live && (
-        <PushSafetyOffer className="mb-6" />
+        <PushSafetyOffer className="mb-6" pushConfigured={pushConfigured} />
       )}
 
       {/* Баннер статуса */}

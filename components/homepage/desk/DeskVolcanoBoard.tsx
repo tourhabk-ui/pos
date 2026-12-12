@@ -61,20 +61,26 @@ export function DeskVolcanoBoard({ volcanoes }: { volcanoes: Svodka['volcanoes']
       ) : (
         <div role="table" aria-label="Вулканы выше фона">
           <div role="row" className={`${ROW} fx-dark-muted border-b pb-2 text-xs uppercase tracking-[0.1em]`} style={{ borderColor: 'rgba(255,255,255,0.1)' }}>
+            {/* sr-only разделители (план Firecrawl 07.12): ячейки сетки без
+                них читались «Шивелучпепел до 12 кморанж.оранж.». absolute —
+                в ячейки сетки не входят, вид табло тот же. */}
             <span role="columnheader">Вулкан</span>
+            <span className="sr-only">; </span>
             <span role="columnheader">Пепел</span>
+            <span className="sr-only">; </span>
             {/* Цвет КФ ЕГС — общая шкала сводки (сейсмичность, газ, термоаномалии,
                 пепел), а не одна сейсмика (#3138). */}
             <span role="columnheader">КФ ЕГС</span>
+            <span className="sr-only">. </span>
           </div>
           {volcanoes.items.slice(0, 5).map((v, i, arr) => (
             <div role="row" key={v.name} className={`${ROW} py-3 ${i < arr.length - 1 ? 'border-b' : ''}`} style={LINE}>
               <span role="cell" className="flex min-w-0 flex-col gap-0.5">
-                <span className="truncate font-playfair text-lg font-semibold">{v.name}</span>
-                {v.ashKm != null && <span className="fx-dark-muted text-xs">пепел до {v.ashKm} км</span>}
+                <span className="truncate font-playfair text-lg font-semibold">{v.name}<span className="sr-only">, </span></span>
+                {v.ashKm != null && <span className="fx-dark-muted text-xs">пепел до {v.ashKm} км<span className="sr-only">, </span></span>}
               </span>
-              <span role="cell"><Code code={v.ashCode} /></span>
-              <span role="cell"><Code code={v.tremorCode} /></span>
+              <span role="cell"><span className="sr-only">пепел: </span><Code code={v.ashCode} /><span className="sr-only">; </span></span>
+              <span role="cell"><span className="sr-only">КФ ЕГС: </span><Code code={v.tremorCode} /><span className="sr-only">. </span></span>
             </div>
           ))}
           {volcanoes.items.length + volcanoes.more > 5 && (

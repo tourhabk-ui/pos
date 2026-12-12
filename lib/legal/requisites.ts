@@ -37,6 +37,12 @@ export interface LegalRequisites {
   /** Телефон для связи — номер владельца 01.10. Сменится, когда подключим номер Кузьмича. */
   phone: string;
   site: string;
+  /** Регистрационный номер в реестре операторов ПД Роскомнадзора (pd.rkn.gov.ru). */
+  pdRegistryNumber: string;
+  /** Номер приказа о внесении в реестр. */
+  pdRegistryOrderNumber: string;
+  /** Дата приказа о внесении в реестр, как в записи реестра. */
+  pdRegistryOrderDate: string;
 }
 
 export const REQUISITES: LegalRequisites = {
@@ -52,6 +58,11 @@ export const REQUISITES: LegalRequisites = {
   emailSupport: 'info@vedarai.ru',
   phone: '+7 (4152) 26-05-40',
   site: 'vedarai.ru',
+  // Слово владельца 07.12.2026 02:21 Warsaw: номер и дата из записи
+  // реестра pd.rkn.gov.ru (приказ № 104 от 16.10.2026).
+  pdRegistryNumber: '41-26-006282',
+  pdRegistryOrderNumber: '104',
+  pdRegistryOrderDate: '16.10.2026',
 };
 
 /**

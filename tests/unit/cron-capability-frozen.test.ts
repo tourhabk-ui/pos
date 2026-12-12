@@ -38,9 +38,11 @@ import {
   ownImports,
   ALL_CAPABILITIES,
   DEFAULT_DEPTH,
+  pdViaModule,
+  capabilitiesWithPdModule,
   type Capability,
 } from '@/lib/agents/cron-capabilities';
-import { CRON_CAPABILITIES } from '@/lib/agents/cron-capability-registry';
+import { CRON_CAPABILITIES, PD_VIA_MODULE } from '@/lib/agents/cron-capability-registry';
 
 const ROOT = process.cwd();
 
@@ -110,11 +112,52 @@ describe('перечень возможностей заморожен', () => {
     const lost: string[] = [];
     for (const key of cronKeys()) {
       const declared = CRON_CAPABILITIES[key] ?? [];
-      const actual = scanCapabilities(`app/api/cron/${key}/route`, read).capabilities;
+      const actual = capabilitiesWithPdModule(`app/api/cron/${key}/route`, PD_VIA_MODULE[key], read);
       const d = diffCapabilities(declared, actual);
       if (d.lost.length > 0) lost.push(`${key}: -${d.lost.join(',')}`);
     }
     expect(lost, `объявлено больше, чем есть: ${lost.join('; ')}`).toEqual([]);
+  });
+
+  it('модуль с ПД вместо роута засчитан не на слово: роут его импортирует, признак в нём виден, крон его объявил', () => {
+    const bad: string[] = [];
+    for (const [key, mod] of Object.entries(PD_VIA_MODULE)) {
+      const r = pdViaModule(`app/api/cron/${key}/route`, mod, read);
+      if (!r.ok) bad.push(`${key}: ${r.reason}`);
+      else if (!(CRON_CAPABILITIES[key] ?? []).includes('pd_direct')) bad.push(`${key}: модуль назван, а pd_direct не объявлен`);
+    }
+    expect(bad).toEqual([]);
+  });
+});
+
+describe('модуль с ПД вместо роута (PD_VIA_MODULE)', () => {
+  const files: Record<string, string> = {
+    'app/api/cron/x/route': `import { readAll } from '@/lib/x/census';\nexport async function GET() { return readAll(); }`,
+    'app/api/cron/y/route': `export async function GET() { return 1; }`,
+    'lib/x/census': `export const SQL = 'SELECT 1 WHERE b.tourist_phone IS NOT NULL';`,
+    'lib/x/plain': `export const SQL = 'SELECT 1';`,
+  };
+  const fake = (id: string): string | null => files[id] ?? null;
+
+  it('роут импортирует модуль, в модуле признак ПД — засчитан', () => {
+    expect(pdViaModule('app/api/cron/x/route', 'lib/x/census', fake)).toEqual({ ok: true });
+    expect(scanCapabilities('app/api/cron/x/route', fake).capabilities).not.toContain('pd_direct');
+    expect(capabilitiesWithPdModule('app/api/cron/x/route', 'lib/x/census', fake)).toContain('pd_direct');
+  });
+
+  it('роут модуль не импортирует — отказ, признак не добавлен', () => {
+    expect(pdViaModule('app/api/cron/y/route', 'lib/x/census', fake)).toMatchObject({ ok: false });
+    expect(capabilitiesWithPdModule('app/api/cron/y/route', 'lib/x/census', fake)).not.toContain('pd_direct');
+  });
+
+  it('в модуле признака ПД нет — отказ', () => {
+    files['app/api/cron/z/route'] = `import { SQL } from '@/lib/x/plain';`;
+    expect(pdViaModule('app/api/cron/z/route', 'lib/x/plain', fake)).toMatchObject({ ok: false, reason: expect.stringContaining('признака ПД нет') });
+    expect(capabilitiesWithPdModule('app/api/cron/z/route', 'lib/x/plain', fake)).not.toContain('pd_direct');
+  });
+
+  it('без записи — ровно перепись роута', () => {
+    expect(capabilitiesWithPdModule('app/api/cron/x/route', undefined, fake)).toEqual(scanCapabilities('app/api/cron/x/route', fake).capabilities);
   });
 });
 

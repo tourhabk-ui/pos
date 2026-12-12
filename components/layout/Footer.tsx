@@ -10,7 +10,7 @@ import { ORGANIZATION_PROFILES } from '@/lib/seo/organization-profiles';
 import { KamchatkaGuide } from '@/components/landings/KamchatkaGuide';
 import { featuredGuideLandings } from '@/lib/landings/landings';
 import { FooterGroupsSync } from '@/components/layout/FooterGroupsSync';
-import { PUBLIC_NAP } from '@/lib/legal/requisites';
+import { PUBLIC_NAP, REQUISITES } from '@/lib/legal/requisites';
 // Только тип: модуль считает канал по заголовкам и переменным окружения, а
 // подвал живёт и в клиентском дереве карточки тура. Канал приходит пропом с
 // сервера (newsChannelForRequest).
@@ -159,9 +159,14 @@ export function Footer({
 
         {/* Bottom bar */}
         <div className="mt-6 pt-6 border-t border-[var(--border)] flex flex-col sm:flex-row items-center justify-between gap-3">
-          <p className="text-xs text-[var(--text-muted)]">
-            © {new Date().getFullYear()} ООО «ПОС-СЕРВИС» (ИНН 4101147649). Все права защищены.
-          </p>
+          <div className="text-xs text-[var(--text-muted)] text-center sm:text-left">
+            <p>
+              © {new Date().getFullYear()} ООО «ПОС-СЕРВИС» (ИНН 4101147649). Все права защищены.
+            </p>
+            <p>
+              Оператор ПД, рег. № {REQUISITES.pdRegistryNumber} в реестре Роскомнадзора
+            </p>
+          </div>
           <div className="flex items-center gap-4">
             {/* Цвет — токен опасности: red-500 на светлом фоне давал 3,45:1
                 (ниже AA 4,5), и на компьютере это единственное нарушение

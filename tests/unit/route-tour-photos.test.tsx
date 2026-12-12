@@ -175,15 +175,17 @@ describe('карточка маршрута в «Похожих маршрута
     lat: null, lng: null, difficulty: 'medium', durationDays: null,
   };
 
-  it('подпись — ссылка на страницу партнёра, ВНЕ ссылки на маршрут; alt — название места', () => {
+  it('подпись автора на карточке не печатается (11.12), но доступна: title снимка и текст для экранных читалок; alt — название места', () => {
     const { container } = render(<RoutePathCard route={{
       ...base, imageUrl: '/t.jpg', photoAlt: 'Ганальские востряки',
       photoCredit: { name: 'Андрей Запорожец', href: '/operators/andrey-zaporozhets', kind: 'partner' },
     }} />);
-    const credit = container.querySelector('[data-testid="route-card-photo-credit"] a');
-    expect(credit?.getAttribute('href')).toBe('/operators/andrey-zaporozhets');
-    expect(credit?.textContent).toBe('Андрей Запорожец');
-    expect(credit?.closest('a[href^="/routes/"]')).toBeNull();
+    const credit = container.querySelector('[data-testid="route-card-photo-credit"]');
+    expect(credit?.textContent).toBe('Фото: Андрей Запорожец');
+    expect(credit?.className).toContain('sr-only');
+    // Видимой строки «Фото:» и ссылки на автора на карточке больше нет.
+    expect(container.querySelector('[data-testid="route-card-photo-credit"] a')).toBeNull();
+    expect(container.querySelector('img')?.getAttribute('title')).toBe('Фото: Андрей Запорожец');
     expect(container.querySelector('img')?.getAttribute('alt')).toBe('Ганальские востряки');
   });
 

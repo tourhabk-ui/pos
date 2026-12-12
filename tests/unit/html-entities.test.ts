@@ -23,9 +23,18 @@ describe('разворот идёт ровно один раз', () => {
   it('обычные сущности разворачиваются', () => {
     expect(decodeHtmlEntities('Иванов &amp; Ко')).toBe('Иванов & Ко');
     expect(decodeHtmlEntities('&lt;p&gt;')).toBe('<p>');
+    expect(decodeHtmlEntities('&quot;поселок Палана&quot;')).toBe('"поселок Палана"');
+    expect(decodeHtmlEntities('&#34;поселок Палана&#34;')).toBe('"поселок Палана"');
     expect(decodeHtmlEntities('&laquo;Ведар&raquo;')).toBe('«Ведар»');
     expect(decodeHtmlEntities('&#171;Ведар&#187;')).toBe('«Ведар»');
     expect(decodeHtmlEntities('а&nbsp;б')).toBe('а б');
+  });
+
+  it('уже чистая строка не меняется', () => {
+    expect(decodeHtmlEntities('в городском округе «поселок Палана»')).toBe(
+      'в городском округе «поселок Палана»',
+    );
+    expect(decodeHtmlEntities('просто текст без сущностей')).toBe('просто текст без сущностей');
   });
 
   it('неизвестная сущность остаётся как написана', () => {

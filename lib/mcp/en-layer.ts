@@ -9,6 +9,7 @@ import { VEDAR_SKILL_PATH } from '@/lib/agent/vedar-skill';
 import { paymentRuleEn } from '@/lib/mcp/payment-rule';
 import { agentSendRuleEn } from '@/lib/mcp/human-confirmation';
 import { writeToolRequirementsEn } from '@/lib/mcp/write-tool-requirements';
+import { llmsLiveDataEn } from '@/lib/mcp/llms-live-data';
 
 export const MCP_TITLE_EN_FILE = 'Vedar Kamchatka — Kamchatka travel information portal';
 
@@ -47,6 +48,7 @@ export function llmsEnFile(base: string, acceptsPayments: boolean = platformAcce
     '- Emergency number in Kamchatka: 112.',
     '- Prices and availability are live data: use MCP tools get_tours / get_tour_availability, or the full Russian file ' + `${base}/llms.txt.`,
     '',
+    llmsLiveDataEn(base),
     '## Pages',
     '',
     `- English summary on the MCP page: ${base}/mcp`,

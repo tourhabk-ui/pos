@@ -1590,6 +1590,57 @@ withPg('витрина /operators: факты о живых турах, кноп
       expect(await routesOf(STAND.operator.slug)).toBe(0);
     });
 
+    it('маршруты на странице компании: ближайший выезд на дате, которую открыл Ведар (1543), — без числа мест', async () => {
+      const { GET } = await import('@/app/api/operators/[slug]/routes/route');
+      const { VEDAR_SEATS_TAG } = await import('@/lib/tours/seats-origin');
+      const slug = LIVE.operator.slug;
+      const tour = (await pool.query<{ id: string }>(
+        `SELECT id::text FROM operator_tours WHERE operator_id = $1::uuid AND agent_route_id = $2::uuid`, [LIVE.operator.id, routeId],
+      )).rows[0]!.id;
+      // Строка Ведара вставляется первой в обоих случаях: без условия на дату в
+      // соединении какая-то из двух строк попала бы не к своей дате (ревью #4212).
+      const put = (days: number, slots: number, origin: string | null) => pool.query(
+        `INSERT INTO tour_availability (operator_tour_id, date, available_slots, is_cancelled, slots_origin)
+         VALUES ($1::bigint, (NOW() AT TIME ZONE 'Asia/Kamchatka')::date + $2::int, $3::int, FALSE, $4::text)`, [tour, days, slots, origin],
+      );
+      const dayOf = async (days: number) => (await pool.query<{ d: string }>(
+        `SELECT ((NOW() AT TIME ZONE 'Asia/Kamchatka')::date + $1::int)::text AS d`, [days],
+      )).rows[0]!.d;
+      const first = async () => {
+        const res = await GET(new NextRequest(`http://localhost/api/operators/${slug}/routes`), { params: Promise.resolve({ slug }) });
+        const body = await res.json() as { data?: Array<{ nextDeparture: string | null; nextSlots: number | null; nextSeatsNote?: string }> };
+        expect(res.status, JSON.stringify(body)).toBe(200);
+        return body.data?.[0];
+      };
+      try {
+        // (а) Ближайшая — дата Ведара, за ней дата оператора.
+        await put(3, 10, 'platform_capacity');
+        await put(5, 7, null);
+        const marked = await first();
+        expect(String(marked?.nextDeparture).slice(0, 10)).toBe(await dayOf(3));
+        expect(marked).toMatchObject({ nextSlots: null, nextSeatsNote: VEDAR_SEATS_TAG });
+
+        // (б) Ближайшая — дата оператора, дата Ведара позже.
+        await pool.query(`DELETE FROM tour_availability WHERE operator_tour_id = $1::bigint`, [tour]);
+        await put(5, 10, 'platform_capacity');
+        await put(3, 7, null);
+        const operatorFirst = await first();
+        expect(String(operatorFirst?.nextDeparture).slice(0, 10)).toBe(await dayOf(3));
+        expect(operatorFirst?.nextSlots).toBe(7);
+        expect(operatorFirst?.nextSeatsNote).toBeUndefined();
+
+        // (в) Оператор поправил число мест на дате Ведара — метку снял триггер, число вернулось.
+        await pool.query(`DELETE FROM tour_availability WHERE operator_tour_id = $1::bigint`, [tour]);
+        await put(3, 10, 'platform_capacity');
+        await pool.query(`UPDATE tour_availability SET available_slots = 9 WHERE operator_tour_id = $1::bigint`, [tour]);
+        const plain = await first();
+        expect(plain?.nextSlots).toBe(9);
+        expect(plain?.nextSeatsNote).toBeUndefined();
+      } finally {
+        await pool.query(`DELETE FROM tour_availability WHERE operator_tour_id = $1::bigint`, [tour]);
+      }
+    });
+
     it('sitemap: адреса живых перевозчика и прокатчика есть, тестовых нет', async () => {
       const { collectSitemapEntries } = await import('@/lib/seo/sitemap-entries');
       const urls = (await collectSitemapEntries()).map((e) => e.url);

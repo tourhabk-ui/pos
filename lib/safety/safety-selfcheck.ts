@@ -32,6 +32,20 @@ export interface SafetyCheckReport {
   checks: SafetyCheck[];
 }
 
+/**
+ * МЧС-инвариант: видимые маршруты с обязательной регистрацией — сколько без
+ * телефона, сколько всего и до трёх адресов (slug, иначе id) пустых. Пробелы
+ * вместо номера — тоже пусто.
+ */
+export const MCHS_ROUTES_PHONE_SQL = `
+  SELECT
+    (COUNT(*) FILTER (WHERE mchs_phone IS NULL OR btrim(mchs_phone) = ''))::text AS missing,
+    COUNT(*)::text AS total,
+    (array_agg(COALESCE(slug, id::text) ORDER BY COALESCE(slug, id::text))
+       FILTER (WHERE mchs_phone IS NULL OR btrim(mchs_phone) = ''))[1:3] AS sample
+  FROM kamchatka_routes
+  WHERE mchs_registration_required = true AND is_visible = true`;
+
 // «112» отдельным числом (не кусок цены «11200») — тот же тест, что HAS_EMERGENCY_PHONES.
 const RE_112 = /(?<!\d)112(?!\d)/;
 const RE_MCHS = /мчс/i;
@@ -119,21 +133,20 @@ async function runDbSafetyChecks(): Promise<SafetyCheck[]> {
 
   // 5. МЧС-инвариант: маршрут, требующий регистрации МЧС, обязан дать телефон
   //    (турист, которому сказали «зарегистрируйтесь в МЧС» без номера — дыра).
+  //    Проверка называет и сами маршруты (до трёх адресов): 06.12 она сказала
+  //    только «1 из 102», и какой маршрут пуст, пришлось выводить из миграций.
   try {
-    const r = await pool.query<{ missing: string; total: string }>(
-      `SELECT
-         (COUNT(*) FILTER (WHERE mchs_phone IS NULL OR mchs_phone = ''))::text AS missing,
-         COUNT(*)::text AS total
-       FROM kamchatka_routes
-      WHERE mchs_registration_required = true AND is_visible = true`,
-    );
+    const r = await pool.query<{ missing: string; total: string; sample: string[] | null }>(MCHS_ROUTES_PHONE_SQL);
     const missing = parseInt(r.rows[0]?.missing ?? '0', 10);
     const total = parseInt(r.rows[0]?.total ?? '0', 10);
+    const sample = (r.rows[0]?.sample ?? []).filter(Boolean);
     checks.push({
       id: 'mchs_routes_have_phone',
       level: 'warn',
       pass: missing === 0,
-      detail: missing ? `${missing} из ${total} МЧС-маршрутов без телефона` : `все ${total} МЧС-маршрутов с телефоном`,
+      detail: missing
+        ? `${missing} из ${total} МЧС-маршрутов без телефона${sample.length ? `: ${sample.join(', ')}${missing > sample.length ? ' и др.' : ''}` : ''}`
+        : `все ${total} МЧС-маршрутов с телефоном`,
     });
   } catch (e) {
     checks.push({ id: 'mchs_routes_have_phone', level: 'warn', pass: false, detail: `БД недоступна: ${(e as Error).message}` });
@@ -156,4 +169,32 @@ export async function runSafetySelfCheck(): Promise<SafetyCheckReport> {
   const checks = [...runDeterministicSafetyChecks(), ...(await runDbSafetyChecks())];
   const criticalFail = checks.some((c) => c.level === 'critical' && !c.pass);
   return { ok: checks.every((c) => c.pass), criticalFail, checks };
+}
+
+/**
+ * Свидетельство прогона для журнала агентов (agent_run_history.metadata).
+ *
+ * 06.12 Watchdog 6 прогонов подряд писал «Safety Self-Check — без результата,
+ * причина пропуска не записана»: прогон был `partial` (провалена warn-проверка
+ * на живых данных), а в журнал уезжал только статус. Какая из трёх проверок
+ * красная, знал лишь HTTP-ответ крона, который живёт до конца запроса.
+ *
+ * Ключи читает Watchdog (lib/agents/cron-fruitless): общий `skip_reason` и
+ * первая строка `empty_reasons` — она попадает в скобки алерта. Критичные
+ * провалы идут первыми. У полностью зелёного прогона причины нет (null).
+ */
+export function selfCheckRunMetadata(checks: readonly SafetyCheck[]): {
+  skip_reason: string | null;
+  failed_checks: string[];
+  empty_reasons: string[];
+} {
+  const failed = checks
+    .filter((c) => !c.pass)
+    .sort((a, b) => Number(b.level === 'critical') - Number(a.level === 'critical'));
+  const criticalFailed = failed.some((c) => c.level === 'critical');
+  return {
+    skip_reason: failed.length === 0 ? null : criticalFailed ? 'safety_critical_failed' : 'safety_warn_failed',
+    failed_checks: failed.map((c) => c.id),
+    empty_reasons: failed.map((c) => `${c.id}: ${c.detail}`),
+  };
 }

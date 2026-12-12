@@ -2,7 +2,8 @@
  * Усиление существующих страниц 24.11: лид Долины гейзеров и хаб
  * горячих источников. Новых URL нет.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: () => undefined }) }));
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';

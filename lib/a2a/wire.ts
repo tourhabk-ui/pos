@@ -139,6 +139,12 @@ export const MCP_METHOD_NAMES: ReadonlySet<string> = new Set([
  * Коды A2A 1.0 (раздел 5.4 спецификации): JSON-RPC, HTTP-статус, статус
  * google.rpc для REST-биндинга и причина для ErrorInfo. Стандартные коды
  * JSON-RPC — рядом, чтобы у REST-биндинга был один словарь.
+ *
+ * Статусы — по таблице 5.4 спецификации A2A 1.0.1 (и main). В 1.0.0 таблица
+ * на время давала 409 (задачу не отменить), 415 (файл), 502 (неверный ответ
+ * агента) и UNIMPLEMENTED у трёх ошибок «не умеем»; #4183 перенёс их сюда,
+ * а в 1.0.1 вернули 400, 400, 500 и FAILED_PRECONDITION. Владелец 12.12:
+ * «a2a верни» — откат к 1.0.1. Не переносить сюда таблицу 1.0.0 снова.
  */
 export const A2A_ERROR = {
   TaskNotFound:                   { code: -32001, name: 'TaskNotFoundError',                  http: 404, status: 'NOT_FOUND',           reason: 'TASK_NOT_FOUND' },

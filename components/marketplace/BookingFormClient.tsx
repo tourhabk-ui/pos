@@ -6,6 +6,8 @@ import { useEffect, useRef, useState } from 'react';
 import { bookingTotal, normalizePriceUnit } from '@/lib/tours/booking-total';
 import { tourDurationDays } from '@/lib/bookings/duration';
 import { useRouter } from 'next/navigation';
+import { dateCardLabel } from '@/lib/tours/compact-dates';
+import { acceptableRequestDate, urlWithDate } from '@/lib/booking/date-param';
 import { Calendar, Users, Phone, Mail, User, ChevronRight, AlertCircle, MessageSquare } from 'lucide-react';
 import { SubmitButton } from '@/components/ui/SubmitButton';
 import { waitDoneBeat } from '@/lib/ui/motion-pref';
@@ -97,6 +99,12 @@ interface BookingFormProps {
    * (корзина, кабинет агента).
    */
   datesAbove?: boolean;
+  /**
+   * Даты, число мест на которых назвал Ведар, а не оператор (метка 1543,
+   * план броней, пункт 0.8): строка сервера (lib/tours/seats-origin) и даты
+   * без чисел. Выбрана такая дата — форма говорит это под строкой даты.
+   */
+  vedarSeats?: { dateNote: string; dates: readonly string[] } | null;
 }
 
 /** Неразрывный пробел перед ₽: «52 000 / ₽» на двух строках — аудит 24.09. */
@@ -138,7 +146,7 @@ interface AskedState { message: string; page: string | null; maxLink: string | n
 /** Поля заявки, которые агент WebMCP может заполнить: по `name`, без галочки согласия. */
 const WEBMCP_FIELDS = ['participants_count', 'tourist_name', 'tourist_phone', 'tourist_email', 'special_requests'] as const;
 
-export default function BookingFormClient({ tourId, basePrice, maxParticipants, groupSizeUnlimited = false, tourTitle, priceUnit, duration, initialDate, initialGuests, cancellationTerms, cancellationFacts = null, askSeatsFirst = false, seasonWindow = null, seasonNote = null, anyDate = false, datesAbove = false }: BookingFormProps) {
+export default function BookingFormClient({ tourId, basePrice, maxParticipants, groupSizeUnlimited = false, tourTitle, priceUnit, duration, initialDate, initialGuests, cancellationTerms, cancellationFacts = null, askSeatsFirst = false, seasonWindow = null, seasonNote = null, anyDate = false, datesAbove = false, vedarSeats = null }: BookingFormProps) {
   const router = useRouter();
   // Сколько человек принимает заявка: у тура с пределом — его предел, у тура
   // без предела — потолок одной заявки (lib/tours/group-size, #3487).
@@ -177,6 +185,12 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
   useEffect(() => {
     try {
       const pre = parseRequestPrefill(window.location.search, formCeiling);
+      // Дата из адреса принимается, только если она настоящая, не прошла и
+      // лежит в сезоне тура; иначе молча отбрасывается и снимается с адреса.
+      if (pre.date && !acceptableRequestDate(pre.date, { season: seasonWindow })) {
+        delete pre.date;
+        if (shared) window.history.replaceState(null, '', urlWithDate(window.location.href, ''));
+      }
       if (pre.date) {
         const d = pre.date;
         setFormData(prev => (prev.booking_date ? prev : { ...prev, booking_date: d }));
@@ -187,8 +201,10 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
       }
       if (pre.date || pre.guests) {
         setPlainBooking(true);
+        // К форме ведёт только явная ссылка с якорем #booking. Дата, которую
+        // страница сама записала в адрес, при обновлении к форме не уводит.
         const el = document.getElementById('booking');
-        if (el && typeof el.scrollIntoView === 'function') setTimeout(() => el.scrollIntoView({ block: 'start' }), 50);
+        if (window.location.hash === '#booking' && el && typeof el.scrollIntoView === 'function') setTimeout(() => el.scrollIntoView({ block: 'start' }), 50);
       }
     } catch { /* предвыбор необязателен */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -207,7 +223,7 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
     tourist_email: '',
     tourist_phone: '',
     participants_count: initialGuests && initialGuests > 0 ? String(Math.min(initialGuests, formCeiling)) : '1',
-    booking_date: initialDate && /^\d{4}-\d{2}-\d{2}$/.test(initialDate) ? initialDate : '',
+    booking_date: acceptableRequestDate(initialDate, { season: seasonWindow }) ? initialDate! : '',
     special_requests: '',
   });
   /**
@@ -324,6 +340,19 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sharedNonce]);
   useEffect(() => { reportShared?.(formData.booking_date); }, [reportShared, formData.booking_date]);
+  // Дата — в адрес страницы тура (`?date=`), чтобы обновление не теряло выбор.
+  // Только на странице тура (есть общее состояние дат): корзина и кабинет
+  // агента адрес не трогают. В адрес идёт одна дата, число людей — никогда.
+  const urlSynced = useRef(false);
+  useEffect(() => {
+    if (!reportShared) return;
+    if (!urlSynced.current) { urlSynced.current = true; if (!formData.booking_date) return; }
+    try {
+      const cur = new URL(window.location.href).searchParams.get('date') ?? '';
+      if (cur === formData.booking_date) return;
+      window.history.replaceState(null, '', urlWithDate(window.location.href, formData.booking_date));
+    } catch { /* адрес — удобство, не условие заявки */ }
+  }, [reportShared, formData.booking_date]);
   const setConsent = (v: boolean) => {
     setPdConsent(v);
     setError(null);
@@ -584,7 +613,10 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
             здесь (01.11, PR после #2908). */}
         <input type="hidden" id="booking-date-value" name="booking_date_value" value={formData.booking_date} data-testid="booking-date-value" />
         {formData.booking_date && (
-          <p className="mb-1 text-sm text-gray-700" data-booking-date={formData.booking_date}>Выбрана дата: {formData.booking_date}</p>
+          <p className="mb-1 flex flex-wrap items-center gap-x-2 text-sm text-gray-700" data-booking-date={formData.booking_date}>
+            <span>Выбрана дата: <time dateTime={formData.booking_date} className="font-semibold text-[var(--text-primary)]">{dateCardLabel(formData.booking_date) || formData.booking_date}</time></span>
+            {shared && <button type="button" data-edit-date onClick={() => shared.edit()} className="min-h-[44px] px-1 text-sm font-semibold text-[var(--ocean)] hover:underline">Изменить</button>}
+          </p>
         )}
         <TourDateField
           tourId={tourId}
@@ -597,6 +629,9 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
           onCalendarState={setDateFieldState}
           calendar={!datesAbove}
         />
+        {vedarSeats && formData.booking_date && vedarSeats.dates.includes(formData.booking_date) && (
+          <p data-vedar-seats-date className="mt-2 text-sm text-[var(--text-primary)] leading-relaxed">{vedarSeats.dateNote}</p>
+        )}
         {anyDate && (
           <p data-any-date className="mt-2 text-sm text-[var(--text-primary)] leading-relaxed">{ANY_DATE_LINE}.</p>
         )}

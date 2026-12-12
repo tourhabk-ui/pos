@@ -477,6 +477,83 @@ function boardUnitNbsp(s: string): string {
   return s.replace(/(\d+(?:[.,]\d+)?)\s+(м\/с|км|м|гПа|°C)(?![A-Za-zА-Яа-я])/g, '$1\u00A0$2');
 }
 
+const COMPASS_SHORT: Record<string, string> = {
+  'северный': 'С', 'северо-восточный': 'СВ', 'восточный': 'В',
+  'юго-восточный': 'ЮВ', 'южный': 'Ю', 'юго-западный': 'ЮЗ',
+  'западный': 'З', 'северо-западный': 'СЗ',
+};
+
+/** Угроза из самой сводки — для янтарной плашки на табло, не догадка. */
+function isMetarThreatPhrase(s: string): boolean {
+  return /закрыт из-за снега|сдвиг ветра|туман|метель|пепел|гроза|небо не видно|шквал|смерч|песчаная буря|пыльная буря/i.test(s);
+}
+
+/** Слова угроз, которые парсер уже умеет назвать. Пустой массив — плашки нет. */
+export function metarThreatWords(m: Metar): string[] {
+  const out: string[] = [];
+  if (m.closedBySnow) out.push('аэродром закрыт из-за снега');
+  for (const w of m.weather.map(weatherWords)) {
+    if (isMetarThreatPhrase(w)) out.push(w);
+  }
+  if (m.skyObscured) {
+    const clouds = cloudWords(m);
+    if (clouds) out.push(clouds);
+  }
+  const shear = windShearWords(m.windShear);
+  if (shear) out.push(shear);
+  return out;
+}
+
+/** Одна фраза про осадки и облака; угрозы сюда не дублируем, CAVOK — коротко, без повтора видимости. */
+export function metarSkyPhrase(m: Metar): string | null {
+  const parts: string[] = [];
+  for (const w of m.weather.map(weatherWords)) {
+    if (!isMetarThreatPhrase(w)) parts.push(w);
+  }
+  if (m.cavok) parts.push('Без осадков, облаков ниже 1500 м нет');
+  else if (!m.skyObscured) {
+    const clouds = cloudWords(m);
+    if (clouds) parts.push(clouds);
+  }
+  if (m.notMeasured > 0) parts.push('часть значений в сводке не измерена («///»)');
+  if (m.unparsed.length > 0) parts.push(`часть сводки не разобрана: ${m.unparsed.join(' ')}`);
+  return parts.length ? boardUnitNbsp(parts.join('; ')) : null;
+}
+
+export function metarTempKpi(m: Metar): string | null {
+  const t = tempWords(m.tempC);
+  return t ? boardUnitNbsp(t) : null;
+}
+
+/** «6 м/с СЗ, порывы 11» — те же поля, что windWords, короче для трёх цифр. */
+export function metarWindKpi(m: Metar): string | null {
+  if (m.windMps === null) return m.windMissing ? 'ветер не измерен' : null;
+  if (m.windMps === 0 && !m.gustMps) return 'штиль';
+  const dirWord = m.windVariable || m.windDirDeg === null
+    ? 'переменный'
+    : COMPASS[Math.round(m.windDirDeg / 45) % 8];
+  const short = COMPASS_SHORT[dirWord] ?? dirWord;
+  const gust = m.gustMps ? `, порывы ${m.gustMps}` : '';
+  return boardUnitNbsp(`${m.windMps} м/с ${short}${gust}`);
+}
+
+export function metarVisibilityKpi(m: Metar): string | null {
+  if (m.cavok) return boardUnitNbsp('10 км+');
+  const v = visibilityWords(m.visibilityM);
+  if (!v) return null;
+  const body = v.replace(/^видимость /, '');
+  return boardUnitNbsp(body === '10 км и более' ? '10 км+' : body);
+}
+
+export function metarPressureWords(m: Metar): string | null {
+  return m.qnhHpa !== null ? boardUnitNbsp(`${m.qnhHpa} гПа`) : null;
+}
+
+export function metarDewWords(m: Metar): string | null {
+  const t = tempWords(m.dewC);
+  return t ? boardUnitNbsp(t) : null;
+}
+
 /** Подписи полосы погоды на табло: только то, что есть в сводке, без влажности. */
 export function metarBoardItems(m: Metar): Array<{ label: string; value: string; wide?: boolean }> {
   const items: Array<{ label: string; value: string; wide?: boolean }> = [];

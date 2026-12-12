@@ -47,7 +47,7 @@ describe('fetchAvailabilityForTour — занятость из operator_bookings
     const slots = await fetchAvailabilityForTour('7', '2026-08-01', '2026-08-05', freshCache());
 
     expect(slots).toEqual([{
-      date: '2026-08-01', availableSlots: 10, bookedSlots: 4, remaining: 6, priceOverride: null,
+      date: '2026-08-01', availableSlots: 10, bookedSlots: 4, remaining: 6, priceOverride: null, vedarSeats: false,
     }]);
 
     const [sql] = poolQueryMock.mock.calls[0] as [string];
@@ -58,7 +58,19 @@ describe('fetchAvailabilityForTour — занятость из operator_bookings
     expect(sql).toContain('LEAST');
     // счётчик из tour_availability больше не читается
     expect(sql).not.toContain('ta.booked_slots');
+    // метка «число мест назвал Ведар» (1543) — из той же строки даты
+    expect(sql).toContain("(ta.slots_origin IS NOT DISTINCT FROM 'platform_capacity') AS vedar_seats");
     expect(sql).toContain('ta.deleted_at IS NULL');
+  });
+
+  it('дата, где число мест назвал Ведар (1543), — vedarSeats: true; остальное как у любой даты', async () => {
+    poolQueryMock.mockResolvedValue({
+      rows: [{ date: '2026-08-02', available_slots: 8, booked_slots: 0, remaining: 8, price_override: null, vedar_seats: true }],
+    });
+    const slots = await fetchAvailabilityForTour('7', '2026-08-01', '2026-08-05', freshCache());
+    expect(slots).toEqual([{
+      date: '2026-08-02', availableSlots: 8, bookedSlots: 0, remaining: 8, priceOverride: null, vedarSeats: true,
+    }]);
   });
 
   it('ошибка БД → отказ, а не «мест нет» (аудит MCP 29.09)', async () => {

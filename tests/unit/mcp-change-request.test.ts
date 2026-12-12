@@ -59,6 +59,7 @@ import { DATE_CHANGE_DAILY_LIMIT } from '@/lib/requests/date-change-limit';
 import { FREE_DATES_SQL, TOUR_HAS_CALENDAR_SQL } from '@/lib/tours/nearest-free-date';
 import { McpUserError } from '@/lib/mcp/jsonrpc';
 import { CHANGE_REQUEST_TOOL, CHANGE_TOOL_NAMES, PUBLIC_MCP_TOOLS, WRITE_TOOL_NAMES } from '@/lib/mcp/public-tools';
+import { compactOutputSchema } from '@/lib/mcp/compact-output-schema';
 import { runPublicTool } from '@/app/api/mcp/route';
 import { storableTask } from '@/lib/a2a/durable-store';
 
@@ -560,7 +561,8 @@ describe('объявление инструмента', () => {
     expect(WRITE_TOOL_NAMES.has(CHANGE_REQUEST_TOOL_NAME)).toBe(false);
     const tool = PUBLIC_MCP_TOOLS.find((t) => t.name === CHANGE_REQUEST_TOOL_NAME)!;
     expect(tool.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false });
-    expect(tool.outputSchema).toBe(CHANGE_REQUEST_OUTPUT_SCHEMA);
+    // Наружу — та же схема без описаний полей (#4238).
+    expect(tool.outputSchema).toEqual(compactOutputSchema(CHANGE_REQUEST_OUTPUT_SCHEMA));
     // Описание говорит главное: по просьбе человека, вызов не меняет — ссылка,
     // после подтверждения «зависит от ответа», необратимо.
     // С 26.11 наружу — по-английски; русский источник остался для страницы /mcp.

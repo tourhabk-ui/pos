@@ -165,6 +165,9 @@ const safetyStatusSchema = z.object({});
 // flight-tool, источник — pkc.aero. Во внешний MCP не выдаётся (EXCLUDED_TOOLS).
 const getFlightBoardSchema = z.object({
   flight: looseString(20).optional(),
+  // «disrupted» (по умолчанию) — только задержки и отмены; «all» — ещё и ближайшие
+  // рейсы табло (без номера рейса). Прочее значение — как «disrupted».
+  scope: looseString(20).optional(),
 });
 
 // ── make_trip_plan ──────────────────────────────────────────────────────────
@@ -443,6 +446,7 @@ export const TOOL_REGISTRY: Record<string, ToolSpec> = {
           type: 'object',
           properties: {
             flight: { type: 'string', description: 'Номер рейса так, как его назвал человек, например «SU 1731» или «HZ-5685». Пусто — все задержки и отмены.' },
+            scope: { type: 'string', enum: ['disrupted', 'all'], description: 'Без номера рейса: disrupted (по умолчанию) — только задержки и отмены; all — ещё и ближайшие вылеты и прилёты табло (список ограничен).' },
           },
           required: [],
         },

@@ -18,6 +18,7 @@ import { headers } from 'next/headers';
 import { htmlLangForPath, ROOT_LANG_HEADER } from '@/lib/i18n/root-lang';
 import { partnerSiteOfRequest } from '@/lib/partner-sites/request';
 import { jsonLdHtml } from '@/lib/seo/json-ld-html';
+import { SITE_NAME } from '@/lib/config';
 import { ARD_PATH, ARD_MEDIA_TYPE } from '@/lib/mcp/server-card';
 
 const BASE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://vedarai.ru';
@@ -87,7 +88,10 @@ export const metadata: Metadata = {
     // Без url: его наследовала каждая страница без своего openGraph, и 22
     // адреса sitemap (/planner, /safety, /register…) говорили соцсетям и
     // поиску «я — главная» (аудит SEO 29.09, Н14). og:url ставит сама страница.
-    siteName: 'Ведар Камчатка',
+    // Имя сайта для Google — короткое «Ведар» (канон SITE_NAME), как на главной.
+    // «Ведар Камчатка» остаётся у Organization и в alternateName у WebSite
+    // (https://developers.google.com/search/docs/appearance/site-names).
+    siteName: SITE_NAME,
     title: 'Ведар Камчатка — информационный портал',
     description: 'Информационный портал о Камчатке: маршруты, безопасность и туры местных операторов. Не турагентство.',
     // Та же картинка, что подставляют страницы со своим openGraph: Next
@@ -172,9 +176,10 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   return (
     <html lang={lang} suppressHydrationWarning>
       <head>
-        {/* Анти-вспышка темы: красим <html> до отрисовки. Умолчание и ключ —
-            lib/theme.ts, те же, что у ThemeProvider (решение владельца 24.09:
-            светлая); сохранённый выбор пользователя (kh-theme) имеет приоритет. */}
+        {/* Анти-вспышка темы: красим <html> до отрисовки. Умолчание, путь
+            /weather и ключ — lib/theme.ts, те же, что у ThemeProvider
+            (24.09: светлая; 07.12: /weather без явного выбора — тёмная).
+            Сохранённый выбор пользователя (kh-theme-choice) имеет приоритет. */}
         <script
           dangerouslySetInnerHTML={{
             __html: themeBootScript(),
@@ -225,7 +230,12 @@ export default async function RootLayout({ children }: { children: React.ReactNo
                 // @id — чтобы страницы ссылались на сайт и организацию одним
                 // узлом, а не копией (seomator 20.11).
                 "@id": `${BASE_URL}/#website`,
-                "name": "Ведар Камчатка",
+                // Короткое «Ведар» согласовано с og:site_name главной.
+                // alternateName: полная форма, латиница, затем домен в нижнем
+                // регистре как запасной вариант, если предпочитаемое имя не
+                // выберут (https://developers.google.com/search/docs/appearance/site-names).
+                "name": SITE_NAME,
+                "alternateName": ["Ведар Камчатка", "Vedar", "vedarai.ru"],
                 "url": BASE_URL,
                 "description": "Информационный портал о Камчатке: маршруты, карта, безопасность, AI-помощник и туры местных операторов. Не турагентство и не туроператор.",
                 "inLanguage": "ru",

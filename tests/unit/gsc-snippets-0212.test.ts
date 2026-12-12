@@ -13,8 +13,8 @@ describe('/fish: видовые запросы, царь лососей в title
     expect(FISH_PAGE_TITLE).toBe('Рыбы Камчатки: виды, царь лососей — чавыча');
     expect((FISH_PAGE_TITLE + BRAND_SUFFIX).length).toBeLessThanOrEqual(60);
     expect(FISH_PAGE_TITLE.length + BRAND_SUFFIX.length).toBeLessThanOrEqual(TITLE_LIMIT);
-    expect(FISH_PAGE_DESCRIPTION).toMatch(/^Царь лососей — чавыча \(king salmon\)\./);
-    expect(FISH_PAGE_DESCRIPTION).toMatch(/[Кк]акая рыба водится на Камчатке/);
+    expect(FISH_PAGE_DESCRIPTION).toMatch(/^Какая рыба водится на Камчатке и когда/);
+    expect(FISH_PAGE_DESCRIPTION).toMatch(/Царь лососей — чавыча/);
     expect(FISH_PAGE_DESCRIPTION).not.toMatch(/^Рыбалка/);
     expect(FISH_PAGE_DESCRIPTION.length).toBeGreaterThanOrEqual(140);
     expect(FISH_PAGE_DESCRIPTION.length).toBeLessThanOrEqual(160);
