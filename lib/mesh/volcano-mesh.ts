@@ -29,6 +29,15 @@ const ICE_SERVERS: RTCIceServer[] = [
  */
 export const MESH_SIGNAL_CONNECT_TIMEOUT_MS = 45_000;
 
+/** Ключ удержания потока: 24 случайных байта, соседям не показывается. */
+function newHoldKey(): string {
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
 function genDeviceId(): string {
   // Не `crypto.randomUUID()` напрямую: в Chrome до 92 его нет (экран в машине,
   // 21.11) — меш на /sos падал бы вместе со страницей.
@@ -99,6 +108,8 @@ export class VolcanoMesh {
   private signalRead = 0;
   /** Ключ текущего потока сигналинга (кадр `session`); без него POST не примут. */
   private signalToken: string | null = null;
+  /** Свой ключ удержания. Один на страницу, в адрес запроса не кладётся. */
+  private readonly holdKey = newHoldKey();
   /** Номер попытки, который назвал сервер в кадре session. */
   private serverAttempt: number | null = null;
   /** Номер, который ушёл в последний запрос, если кадра session ещё не было. */
@@ -194,8 +205,8 @@ export class VolcanoMesh {
     const headers: Record<string, string> = {
       Accept: 'text/event-stream',
       'X-Mesh-Attempt': String(attempt),
+      'X-Mesh-Hold': this.holdKey,
     };
-    if (this.signalToken) headers['X-Mesh-Supersede'] = this.signalToken;
 
     const pending = fetch(`/api/mesh/signal?${params.toString()}`, {
       headers,
@@ -271,10 +282,19 @@ export class VolcanoMesh {
             .map((line) => line.slice(5).trimStart())
             .join('\n');
           if (data) {
+            let msg: Record<string, unknown>;
             try {
-              await this.handleSignal(JSON.parse(data) as Record<string, unknown>);
+              msg = JSON.parse(data) as Record<string, unknown>;
             } catch (err) {
               console.warn('[volcano-mesh] кадр сигналинга не разобран:', err instanceof Error ? err.name : 'неизвестно');
+              msg = {};
+            }
+            if (msg.type) {
+              // Не ждём обработку: offer зовёт relay, и зависший POST
+              // остановил бы чтение следующих кадров.
+              void this.handleSignal(msg).catch((err: unknown) => {
+                console.warn('[volcano-mesh] кадр сигналинга не обработан:', err instanceof Error ? err.name : 'неизвестно');
+              });
             }
           }
           sep = buf.indexOf('\n\n');
@@ -344,8 +364,7 @@ export class VolcanoMesh {
     this.signalAbort?.abort();
     this.signalAbort = null;
     this.dropSignalReader();
-    // Ключ не стираем: им новый запрос доказывает, что это тот же клиент.
-    // Свежий ключ придёт кадром session и заменит этот.
+    // Ключ потока не стираем: им подписывается POST, пока не придёт новый кадр.
     this.onStatusChange?.('reconnecting');
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
@@ -365,7 +384,6 @@ export class VolcanoMesh {
         this.serverAttempt = msg.attempt;
         this.lastAttemptSent = msg.attempt;
       }
-      if (this.signalToken) void this.ackSession();
     } else if (type === 'room-peers') {
       const peers = msg.peers as string[];
       for (const peerId of peers) {
@@ -388,21 +406,6 @@ export class VolcanoMesh {
         msg.from as string,
         msg.candidate as RTCIceCandidateInit,
       );
-    }
-  }
-
-  /** Сервер помечает поток подтверждённым: дальше его не забрать без ключа. */
-  private async ackSession(): Promise<void> {
-    const token = this.signalToken;
-    if (!token) return;
-    try {
-      await fetch('/api/mesh/signal', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token, ack: true }),
-      });
-    } catch (err) {
-      console.warn('[volcano-mesh] подтверждение потока не ушло:', err instanceof Error ? err.name : 'неизвестно');
     }
   }
 

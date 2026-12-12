@@ -78,8 +78,8 @@ describe('поток сигналинга не висит без ответа', 
     expect(gets()).toHaveLength(1);
     const first = gets()[0]!;
     expect(first.url).toContain('/api/mesh/signal');
-    expect(new URL(first.url, 'http://localhost').searchParams.get('supersede')).toBeNull();
-    expect(first.headers.get('X-Mesh-Supersede')).toBeNull();
+    expect(new URL(first.url, 'http://localhost').searchParams.get('hold')).toBeNull();
+    expect(first.headers.get('X-Mesh-Hold')).toMatch(/^[A-Za-z0-9_-]{16,}$/);
     expect(first.headers.get('X-Mesh-Attempt')).toBe('1');
 
     await vi.advanceTimersByTimeAsync(MESH_SIGNAL_CONNECT_TIMEOUT_MS);
@@ -90,7 +90,8 @@ describe('поток сигналинга не висит без ответа', 
     expect(gets()).toHaveLength(2);
     const second = gets()[1]!;
     expect(second.signal?.aborted).toBe(false);
-    expect(second.headers.get('X-Mesh-Supersede')).toBeNull();
+    expect(second.headers.get('X-Mesh-Hold')).toBe(first.headers.get('X-Mesh-Hold'));
+    expect(second.url).not.toContain(first.headers.get('X-Mesh-Hold') ?? 'missing-hold');
     expect(second.headers.get('X-Mesh-Attempt')).toBe('2');
   });
 
@@ -114,10 +115,12 @@ describe('поток сигналинга не висит без ответа', 
     await vi.advanceTimersByTimeAsync(0);
     await vi.advanceTimersByTimeAsync(1000);
     const second = gets()[1]!;
-    expect(second.headers.get('X-Mesh-Supersede')).toBe(token);
+    const hold = gets()[0]!.headers.get('X-Mesh-Hold');
+    expect(second.headers.get('X-Mesh-Hold')).toBe(hold);
+    expect(second.headers.get('X-Mesh-Hold')).not.toBe(token);
     expect(second.headers.get('X-Mesh-Attempt')).toBe('2');
     expect(second.url).not.toContain(token);
-    expect(new URL(second.url, 'http://localhost').searchParams.has('supersede')).toBe(false);
+    expect(second.url).not.toContain(hold ?? 'missing-hold');
   });
 
   it('открывшийся поток таймер не рвёт и не предупреждает', async () => {
@@ -177,5 +180,43 @@ describe('поток сигналинга не висит без ответа', 
     await vi.advanceTimersByTimeAsync(0);
     await vi.advanceTimersByTimeAsync(1000);
     expect(gets()[1]!.headers.get('X-Mesh-Attempt')).toBe('4');
+  });
+
+  it('зависшая отправка соседу не останавливает чтение следующих кадров', async () => {
+    class TinyPC {
+      onicecandidate: ((ev: { candidate: null }) => void) | null = null;
+      ondatachannel: (() => void) | null = null;
+      onconnectionstatechange: (() => void) | null = null;
+      close(): void {}
+      createDataChannel(): { close(): void } { return { close() {} }; }
+      async createOffer(): Promise<RTCSessionDescriptionInit> { return { type: 'offer', sdp: 'o' }; }
+      async setLocalDescription(): Promise<void> {}
+    }
+    vi.stubGlobal('RTCPeerConnection', TinyPC);
+
+    const token = 'abcdefghijklmnopqrstuvwx';
+    const posts: string[] = [];
+    fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      const method = init?.method ?? 'GET';
+      const signal = (init?.signal as AbortSignal | undefined) ?? null;
+      calls.push({ url: String(input), method, headers, signal });
+      if (method === 'POST') {
+        posts.push(String(init?.body ?? ''));
+        return new Promise<Response>(() => {});
+      }
+      if (gets().length === 1) {
+        return Promise.resolve(sse([
+          `data: ${JSON.stringify({ type: 'room-peers', peers: ['peer-1'] })}\n\n`,
+          `data: ${JSON.stringify({ type: 'session', token, attempt: 1 })}\n\n`,
+        ]));
+      }
+      return hang(signal);
+    });
+
+    await mesh.start(53.02, 158.65);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(posts).toHaveLength(1);
+    expect(JSON.parse(posts[0]!).token).toBe(token);
   });
 });

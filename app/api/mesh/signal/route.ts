@@ -6,7 +6,6 @@ import {
   getRoomPeers,
   roomOfDevice,
   senderOfToken,
-  markSessionAcked,
   liveAttempt,
 } from '@/lib/mesh/signaling-store';
 import { roomsAreNeighbors } from '@/lib/mesh/rooms';
@@ -62,12 +61,12 @@ export async function GET(req: NextRequest): Promise<Response> {
   if (!connectLimiter.check(`mesh-connect:${ip}`)) {
     return new Response('Too many connections', { status: 429 });
   }
-  // Ключ прошлого потока — только заголовок. В адресе запроса его нет:
-  // адрес остаётся в логах прокси и в скопированной ссылке, а ключ
-  // подписывает POST сигналинга. Кривой заголовок — как будто его нет.
-  const supersedeHeader = req.headers.get('x-mesh-supersede');
-  const supersede = supersedeHeader !== null && /^[A-Za-z0-9_-]{16,128}$/.test(supersedeHeader)
-    ? supersedeHeader
+  // Ключ удержания — только заголовок. В адресе запроса его нет:
+  // адрес остаётся в логах. Это не ключ POST: им нельзя подписать
+  // сообщение соседу. Кривой заголовок — как будто его нет.
+  const holdHeader = req.headers.get('x-mesh-hold');
+  const hold = holdHeader !== null && /^[A-Za-z0-9_-]{16,128}$/.test(holdHeader)
+    ? holdHeader
     : null;
   const attemptHeader = req.headers.get('x-mesh-attempt');
   const attempt = attemptHeader !== null && /^[1-9]\d{0,15}$/.test(attemptHeader)
@@ -83,7 +82,7 @@ export async function GET(req: NextRequest): Promise<Response> {
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
       ctrl = controller;
-      const session = registerDevice(deviceId, room, controller, ip, supersede, attemptNum);
+      const session = registerDevice(deviceId, room, controller, ip, hold, attemptNum);
       if (!session) {
         taken = true;
         controller.close();
@@ -145,22 +144,14 @@ export async function POST(req: NextRequest): Promise<Response> {
   const raw = await req.text().catch(() => '');
   if (raw.length > MAX_MESSAGE_BYTES) return new Response('Message too large', { status: 413 });
 
-  let body: { token?: unknown; to?: unknown; message?: unknown; ack?: unknown };
+  let body: { token?: unknown; to?: unknown; message?: unknown };
   try {
-    body = JSON.parse(raw) as { token?: unknown; to?: unknown; message?: unknown; ack?: unknown };
+    body = JSON.parse(raw) as { token?: unknown; to?: unknown; message?: unknown };
   } catch {
     return new Response('Invalid JSON', { status: 400 });
   }
 
   const { token, to, message } = body;
-  // Подтверждение, что кадр session дошёл. Без адресата: соседа может ещё не быть.
-  if (body.ack === true) {
-    if (typeof token !== 'string' || !senderOfToken(token)) {
-      return new Response('Unknown session', { status: 401 });
-    }
-    markSessionAcked(token);
-    return Response.json({ acked: true });
-  }
   if (typeof to !== 'string' || !DEVICE_RE.test(to) || !message || typeof message !== 'object') {
     return new Response('Missing to/message', { status: 400 });
   }
@@ -170,7 +161,6 @@ export async function POST(req: NextRequest): Promise<Response> {
   if (typeof token !== 'string') return new Response('Unknown session', { status: 401 });
   const sender = senderOfToken(token);
   if (!sender) return new Response('Unknown session', { status: 401 });
-  markSessionAcked(token);
 
   const m = message as { type?: unknown; sdp?: unknown; candidate?: unknown };
   if (typeof m.type !== 'string' || !RELAY_TYPES.has(m.type)) {
