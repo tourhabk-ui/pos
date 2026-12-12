@@ -136,6 +136,13 @@ export interface LandingSummary {
   years: string;
   /** Сколько туров в списке без даты ближайшего выезда. */
   onRequest: number;
+  /**
+   * Вилка цен за человека по турам страницы; `all` — у всех туров списка цена
+   * за человека (иначе «N туров, X–Y ₽ за человека» было бы неправдой). Нет цен — null.
+   */
+  perPerson: { min: number; max: number; all: boolean } | null;
+  /** slug операторов туров страницы (по возрастанию). */
+  operatorSlugs: string[];
 }
 
 function cheapestOf(tours: readonly LandingTourRow[], unit: LandingCheapest['unit']): LandingCheapest | null {
@@ -168,7 +175,29 @@ export function landingSummary(tours: readonly LandingTourRow[] | null, openYear
     nearest: dates[0] ?? null,
     years: openYearsLabel(openYears),
     onRequest: tours.length - dates.length,
+    perPerson: perPersonRange(tours),
+    operatorSlugs: [...new Set(tours.map((t) => t.operator_slug).filter((s): s is string => !!s))].sort(),
   };
+}
+
+function perPersonRange(tours: readonly LandingTourRow[]): LandingSummary['perPerson'] {
+  const ps = tours
+    .filter((t) => t.price_unit === 'per_person')
+    .map((t) => Number(t.base_price))
+    .filter((n) => Number.isFinite(n) && n > 0);
+  return ps.length ? { min: Math.min(...ps), max: Math.max(...ps), all: ps.length === tours.length } : null;
+}
+
+/** «10 000–15 000 ₽» (обычные пробелы — в сниппете и в первой строке); одна цена — «10 000 ₽». */
+export function priceRangeLabel(r: { min: number; max: number }): string {
+  const n = (v: number) => String(Math.round(v)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+  return r.min === r.max ? `${n(r.min)} ₽` : `${n(r.min)}–${n(r.max)} ₽`;
+}
+
+/** Вилка цен за человека для сниппета и первой строки; нет вилки, смесь единиц или у страницы нет `priceSnippet` — null. */
+function snippetRange(l: QueryLanding, s: LandingSummary | null): string | null {
+  if (!l.priceSnippet || !s || l.lang !== 'ru' || !s.perPerson || !s.perPerson.all) return null;
+  return priceRangeLabel(s.perPerson);
 }
 
 /**
@@ -217,6 +246,12 @@ function toursWord(n: number, lang: 'ru' | 'en'): string {
  */
 export function landingTitle(l: QueryLanding, s: LandingSummary | null): string {
   if (!s || !l.subject || l.lang === 'zh-CN') return l.title;
+  // Сезонная страница с вилкой цен: «Снегоходные туры на Камчатке: 10 000–15 000 ₽ | Ведар».
+  const range = snippetRange(l, s);
+  if (range) {
+    const priced = `${l.h1}: ${range} | Ведар`;
+    if (priced.length <= TITLE_LIMIT) return priced;
+  }
   const lang = l.lang;
   const suffix = lang === 'en' ? ' | Vedar' : '';
   const sep = l.h1.includes(':') ? ' — ' : ': ';
@@ -233,6 +268,10 @@ export function landingTitle(l: QueryLanding, s: LandingSummary | null): string 
  */
 export function landingMetaDescription(l: QueryLanding, s: LandingSummary | null): string | null {
   if (!s || !l.subject || l.lang === 'zh-CN') return null;
+  const range = snippetRange(l, s);
+  if (range && l.priceSnippet) {
+    return `${l.priceSnippet.descriptionHead} ${l.priceSnippet.where}: ${s.count} ${toursWord(s.count, 'ru')}, ${range} за человека. ${l.priceSnippet.descriptionTail}`;
+  }
   if (l.lang === 'ru') {
     return `Сейчас на Ведаре ${s.count} ${toursWord(s.count, 'ru')} ${l.subject} от ${s.operators} ${plural(s.operators, 'компании', 'компаний', 'компаний')}. Программа и свободные даты — в карточке каждого тура, заявку подтверждает оператор.`;
   }
@@ -247,6 +286,14 @@ export function landingMetaDescription(l: QueryLanding, s: LandingSummary | null
  */
 export function landingLead(l: QueryLanding, s: LandingSummary | null): string | null {
   if (!s || !l.subject || l.lang === 'zh-CN') return null;
+  const range = snippetRange(l, s);
+  if (range && l.priceSnippet) {
+    const ps = l.priceSnippet;
+    const ops = `${s.operators} ${plural(s.operators, 'компании', 'компаний', 'компаний')}`;
+    const head = `На Ведаре ${s.count} ${plural(s.count, ...ps.leadNoun)} от ${ops} ${ps.where}, ${range} за человека.`;
+    // Вторая фраза называет операторов — только если оба на странице.
+    return ps.tailOperators.every((o) => s.operatorSlugs.includes(o)) ? `${head} ${ps.leadTail}` : head;
+  }
   if (l.lang === 'ru') {
     const parts = [`Сейчас на Ведаре ${s.count} ${toursWord(s.count, 'ru')} ${l.subject} от ${s.operators} ${plural(s.operators, 'компании', 'компаний', 'компаний')}`];
     if (s.cheapest) parts.push(`цены ${cheapestWords(s.cheapest, 'ru')}`);
