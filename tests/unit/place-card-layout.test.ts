@@ -75,23 +75,26 @@ describe('блоки карточки места не решают ширину 
 
 describe('раскладка карточки — одна и в одном месте', () => {
   it('контейнер колонки объявлен в клиенте карточки', () => {
-    expect(CLIENT).toMatch(/max-w-3xl px-4 lg:max-w-6xl/);
+    // Карточка v2 (макет Эскиза, 12.12): одна колонка, ширину задаёт <main>.
+    expect(CLIENT).toMatch(/<main id=\{PLACE_MAIN_ID\}[^>]*className="mx-auto w-full max-w-3xl/);
   });
 
-  it('на широком экране колонок две', () => {
-    expect(CLIENT).toMatch(/lg:grid-cols-\[minmax\(0,1fr\)_340px\]/);
+  it('колонка одна: пять блоков идут по порядку макета', () => {
+    const order = ['data-place-block="first-screen"', 'testId="about"', 'testId="safety"', 'testId="next"', 'data-place-block="faq"']
+      .map((m) => CLIENT.indexOf(m));
+    for (const at of order) expect(at).toBeGreaterThan(-1);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
   });
 
-  it('столбец «как добраться» идёт в DOM ПЕРЕД основным', () => {
-    // На телефоне сетки нет, блоки идут подряд — и свой путь обязан остаться
-    // сразу под шапкой (решение владельца 07.09). Вправо его переносит
-    // явная расстановка по колонкам, а не порядок в разметке.
-    const aside = CLIENT.indexOf('lg:col-start-2 lg:row-start-1');
-    const main = CLIENT.indexOf('lg:col-start-1 lg:row-start-1');
-    expect(aside).toBeGreaterThan(-1);
-    expect(main).toBeGreaterThan(-1);
-    expect(aside, 'переставив их местами, свой путь уедет на телефоне вниз')
-      .toBeLessThan(main);
+  it('свой путь — в блоке «О месте и как добраться», выше описания', () => {
+    // Решение владельца 07.09: свой путь выше описания. В карточке v2 он —
+    // цель кнопки «Навигатор» первого экрана; пока не запрошен, блок пуст.
+    const about = CLIENT.indexOf('testId="about"');
+    const route = CLIENT.indexOf('<PlaceOwnRoute', about);
+    const desc = CLIENT.indexOf('<PlaceDescription', about);
+    expect(about).toBeGreaterThan(-1);
+    expect(route).toBeGreaterThan(about);
+    expect(desc, 'свой путь обязан быть выше описания места').toBeGreaterThan(route);
   });
 
   it('свой путь не задвоен — компонент на карточке один', () => {

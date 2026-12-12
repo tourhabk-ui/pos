@@ -102,18 +102,16 @@ describe('карточка места', () => {
     expect(container.textContent).not.toMatch(/написано не по источникам/);
   });
 
-  it('строка о снятии описания доезжает до карточки вне раздела «О месте»', () => {
-    // С 02.12 вводный текст (и баннер о снятии) стоит под шапкой действий,
-    // а не внутри «О месте». Признак снятия по-прежнему передаётся в
-    // PlaceDescription; без посадочной статьи баннер не прячется.
+  it('строка о снятии описания доезжает до карточки (блок «О месте и как добраться»)', () => {
     const src = readFileSync(join(ROOT, 'app/places/[id]/_PlaceDetailClient.tsx'), 'utf-8');
     expect(src).toMatch(/hideWithdrawnBanner = Boolean\(landingHeading\)/);
     expect(src).toMatch(/hideWithdrawnBanner=\{hideWithdrawnBanner\}/);
     expect(src).toMatch(/descriptionWithdrawn=\{place\.descriptionWithdrawn\}/);
+    const aboutAt = src.indexOf('title="О месте и как добраться"');
     const descAt = src.indexOf('<PlaceDescription');
-    const aboutAt = src.indexOf('title="О месте"');
-    expect(descAt).toBeGreaterThan(0);
-    expect(aboutAt).toBeGreaterThan(descAt);
+    expect(aboutAt).toBeGreaterThan(0);
+    expect(descAt).toBeGreaterThan(aboutAt);
+    expect((src.match(/<PlaceDescription/g) ?? []).length).toBe(1);
   });
 
   it('загрузчик карточки отдаёт признак снятия, а сам текст — нет', () => {

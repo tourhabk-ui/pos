@@ -21,7 +21,9 @@ describe('_PlaceDetailClient — PlaceOwnRoute подключён рядом с 
     expect(CLIENT).toMatch(/import\('@\/components\/places\/PlaceOwnRoute'\)/);
   });
 
-  it('стоит после PlaceActionBar и ДО текста карточки', () => {
+  it('стоит после строки действий и ДО текста карточки', () => {
+    // Карточка v2 (макет Эскиза, 12.12): липкой шапки действий больше нет —
+    // три кнопки первого экрана (PlaceActionsRow); смысл решения 07.09 тот же.
     // Проверяется СМЫСЛ решения 07.09 — свой путь у шапки, а не в конце
     // страницы, — а не соседство с конкретным блоком. 14.09 ориентир
     // сменился: раскладка карточки стала двухколонной, и уведомление о
@@ -29,7 +31,7 @@ describe('_PlaceDetailClient — PlaceOwnRoute подключён рядом с 
     // редакция проверки покраснела бы на правке, которая её собственный
     // смысл не трогает: свой путь как был первым после шапки, так и остался
     // (на телефоне — подряд, на широком экране — в правом столбце).
-    const actionBarAt = CLIENT.indexOf('<PlaceActionBar');
+    const actionBarAt = CLIENT.indexOf('<PlaceActionsRow');
     const ownRouteAt = CLIENT.indexOf('<PlaceOwnRoute', actionBarAt);
     const descriptionAt = CLIENT.indexOf('<PlaceDescription', actionBarAt);
     expect(actionBarAt).toBeGreaterThan(-1);

@@ -21,27 +21,8 @@ describe('nowLineWarning', () => {
   });
 });
 
-describe('разметка строки', () => {
-  const src = readFileSync(join(process.cwd(), 'components/places/PlaceNowLine.tsx'), 'utf-8');
-
-  it('температура названа прогнозом, без стекла и blur', () => {
-    expect(src).toContain('прогноз');
-    expect(src).toContain('parseWeatherNow');
-    expect(src).not.toMatch(/backdrop-blur|backdrop-filter/);
-    expect(src).not.toMatch(/glass\s*=\s*true/);
-  });
-
-  it('не добавляет «скопировать координаты» и «сохранить офлайн»', () => {
-    expect(src).not.toMatch(/Скопировать координаты|Сохранить офлайн/);
-  });
-});
-
 describe('одна строка «⚠ … · подробнее» (PR 3)', () => {
-  const src = readFileSync(join(process.cwd(), 'components/places/PlaceNowLine.tsx'), 'utf-8');
-
-  it('ведёт якорем на раздел «Безопасность и связь»', () => {
-    expect(src).toContain('href={`#${PLACE_SAFETY_ANCHOR}`}');
-    expect(src).toContain('подробнее');
+  it('якорь раздела «Опасности и связь» прежний', () => {
     expect(PLACE_SAFETY_ANCHOR).toBe('place-safety');
   });
 

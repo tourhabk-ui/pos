@@ -38,7 +38,6 @@ vi.mock('@/lib/places/aliases', async (orig) => ({
   resolveMergedTarget: vi.fn(async () => null),
 }));
 vi.mock('@/app/places/[id]/_PlaceDetailClient', () => ({ default: () => null }));
-vi.mock('@/components/places/PlaceSOS', () => ({ default: () => null }));
 vi.mock('@/app/routes/[id]/_RouteDetailClient', () => ({ default: () => null }));
 vi.mock('@/components/routes/CategoryPage', () => ({ default: () => null }));
 

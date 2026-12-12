@@ -51,6 +51,14 @@ interface HeaderProps {
    * globals.css; кнопки остаются 44 px, SOS не меняется.
    */
   compact?: boolean;
+  /**
+   * Чистая шапка карточки тура (макет Эскиза v2, слово владельца 12.12): плоская
+   * полоса `--header-bg` (#003580) 52 px, слово «Ведар» рядом со знаком и
+   * светлая «SOS · 112» (белая, красная обводка, 44 px) на том же месте, что и
+   * везде. На телефоне остаются поиск, SOS и «Ещё»: тема, гео и вход живут в
+   * «Ещё» (/menu) и на ≥768 px возвращаются в шапку. Без пропа шапка прежняя.
+   */
+  flat?: boolean;
 }
 
 
@@ -119,7 +127,7 @@ export function headerBrand(pathname: string | null | undefined): { first: strin
   return { first: 'Ведар', second: 'Камчатка', aria: 'Ведар Камчатка' };
 }
 
-export function Header({ overPhoto = false, compact = false }: HeaderProps = {}) {
+export function Header({ overPhoto = false, compact = false, flat = false }: HeaderProps = {}) {
   const scrollY = useScrollY();
   const pathname = usePathname();
   const brand = headerBrand(pathname);
@@ -166,7 +174,14 @@ export function Header({ overPhoto = false, compact = false }: HeaderProps = {})
   }, []);
   const scrolled = scrollY > 60;
   const { isDark, toggleTheme } = useTheme();
-  const onPhoto = overPhoto && !scrolled;
+  const onPhoto = overPhoto && !scrolled && !flat;
+  // Плоская шапка скрывает на телефоне часть иконок (display:none на обёртке
+  // `contents`): в разметке они остаются, а на ≥768 px возвращаются. Без
+  // `flat` обёртки нет вовсе — разметка прежней шапки не меняется.
+  // Функция, а не компонент: компонент, объявленный в теле, пересоздавался бы
+  // на каждый показ и сбрасывал состояние вложенных кнопок.
+  const flatHide = (node: React.ReactNode): React.ReactNode =>
+    flat ? <span className="hidden md:contents">{node}</span> : node;
   const iconColor = onPhoto ? 'rgba(255,255,255,0.85)' : 'var(--on-header)';
   const iconBtn: React.CSSProperties = {
     ...iconBtnBase,
@@ -177,6 +192,7 @@ export function Header({ overPhoto = false, compact = false }: HeaderProps = {})
     <header
       className={compact ? 'wx-header-compact' : undefined}
       data-header-compact={compact ? '' : undefined}
+      data-header-flat={flat ? '' : undefined}
       style={{
         position: 'fixed',
         top: 0,
@@ -216,7 +232,9 @@ export function Header({ overPhoto = false, compact = false }: HeaderProps = {})
         gridTemplateColumns: '1fr auto 1fr',
         alignItems: 'center',
         gap: '8px',
-        padding: 'calc(env(safe-area-inset-top, 0px) + 10px) 12px 10px',
+        padding: flat
+          ? 'calc(env(safe-area-inset-top, 0px) + 4px) 12px 4px'
+          : 'calc(env(safe-area-inset-top, 0px) + 10px) 12px 10px',
         fontFamily: FO,
         transition: 'background 0.3s, box-shadow 0.3s',
         // Градиент — только вместе с белыми иконками поверх фото; без фото
@@ -258,11 +276,13 @@ export function Header({ overPhoto = false, compact = false }: HeaderProps = {})
             оставалось 0-40px — «Ведар» обрезался до «В…». Теперь на узком
             экране знак целиком, слова — там, где помещаются. */}
         <span
-          className="hidden min-[440px]:flex min-w-0 flex-col overflow-hidden leading-none md:flex-row md:items-baseline md:gap-1"
+          className={flat
+            ? 'flex min-w-0 flex-col overflow-hidden leading-none md:flex-row md:items-baseline md:gap-1'
+            : 'hidden min-[440px]:flex min-w-0 flex-col overflow-hidden leading-none md:flex-row md:items-baseline md:gap-1'}
           style={{ marginLeft: 8, fontFamily: 'var(--font-playfair)', fontWeight: 600 }}
         >
           <span className="truncate" style={{ fontSize: 16 }}>{brand.first}</span>
-          <span className="truncate text-[11px] md:text-[16px]" style={{ fontWeight: 500 }}>{brand.second}</span>
+          <span className={`truncate text-[11px] md:text-[16px]${flat ? ' hidden min-[440px]:inline md:inline' : ''}`} style={{ fontWeight: 500 }}>{brand.second}</span>
         </span>
       </Link>
 
@@ -371,17 +391,19 @@ export function Header({ overPhoto = false, compact = false }: HeaderProps = {})
         </button>
 
         {/* Я на Камчатке */}
-        <GeoToggle />
+        {flatHide(<GeoToggle />)}
 
         {/* Theme toggle */}
-        <button
-          onClick={toggleTheme}
-          aria-label={isDark ? 'Светлая тема' : 'Тёмная тема'}
-          style={iconBtn}
-          className="hover:bg-white/10"
-        >
-          {isDark ? <Sun size={18} /> : <Moon size={18} />}
-        </button>
+        {flatHide(
+          <button
+            onClick={toggleTheme}
+            aria-label={isDark ? 'Светлая тема' : 'Тёмная тема'}
+            style={iconBtn}
+            className="hover:bg-white/10"
+          >
+            {isDark ? <Sun size={18} /> : <Moon size={18} />}
+          </button>,
+        )}
 
         {/*
           SOS — фиксированная кнопка шапки на каждом экране (решение владельца
@@ -392,7 +414,7 @@ export function Header({ overPhoto = false, compact = false }: HeaderProps = {})
           шапке; экран со своей копией рядом с заголовком показывал бы две.
         */}
         {/* Сплошная красная: на синей шапке контурная SOS не читается (22.10). */}
-        <EmergencyAction overPhoto />
+        {flat ? <EmergencyAction light /> : <EmergencyAction overPhoto />}
 
         {/*
           Вход. Значок аккаунта стоял здесь ВСЕГДА — и у вошедшего, и у
@@ -407,14 +429,16 @@ export function Header({ overPhoto = false, compact = false }: HeaderProps = {})
           он нужен. Врать в одну сторону («вы гость») ничем не лучше, чем в
           другую.
         */}
-        <Link
-          href={authed === false ? '/auth/login' : '/profile'}
-          aria-label={authed === false ? 'Войти' : 'Личный кабинет'}
-          style={iconBtn}
-          className="hover:bg-white/10"
-        >
-          {authed === false ? <LogIn size={18} /> : <UserCircle size={18} />}
-        </Link>
+        {flatHide(
+          <Link
+            href={authed === false ? '/auth/login' : '/profile'}
+            aria-label={authed === false ? 'Войти' : 'Личный кабинет'}
+            style={iconBtn}
+            className="hover:bg-white/10"
+          >
+            {authed === false ? <LogIn size={18} /> : <UserCircle size={18} />}
+          </Link>,
+        )}
 
         {/*
           «Ещё» — вся платформа одним касанием (владелец, 02.09). До этого на

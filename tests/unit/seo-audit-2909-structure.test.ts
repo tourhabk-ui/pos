@@ -124,13 +124,12 @@ describe('Н4: canonical', () => {
     }));
     vi.doMock('@/lib/db-pool', () => ({ pool: { query: async () => ({ rows: [] }) } }));
     vi.doMock('@/app/places/[id]/_PlaceDetailClient', () => ({ default: () => null }));
-    vi.doMock('@/components/places/PlaceSOS', () => ({ default: () => null }));
     try {
       const { generateMetadata } = await import('@/app/places/[id]/page');
       const meta = await generateMetadata({ params: Promise.resolve({ id: ARK }) });
       expect(meta.alternates?.canonical).toBe('/places/vulkan-gorelyj');
     } finally {
-      for (const m of ['@/lib/database', '@/lib/db-pool', '@/app/places/[id]/_PlaceDetailClient', '@/components/places/PlaceSOS']) vi.doUnmock(m);
+      for (const m of ['@/lib/database', '@/lib/db-pool', '@/app/places/[id]/_PlaceDetailClient']) vi.doUnmock(m);
       vi.resetModules();
     }
   });
@@ -140,7 +139,7 @@ describe('Н1: карточки несут текст в HTML', () => {
   it('место: данные с сервера, без счётчика просмотров от ботов', () => {
     const page = code('app/places/[id]/page.tsx');
     expect(page).toMatch(/loadPlaceDetail\(arkId, \{ countView: false \}\)/);
-    expect(page).toMatch(/<PlaceDetailClient id=\{arkId\} slug=\{canonicalId\} initialPlace=\{initialPlace\}( landingHeading=\{[^}]+\})?( closure=\{[^}]+\})?( leadAnswer=\{leadAnswer\})?( mapNote=\{mapNote\})?( mapRef=\{canonicalId\})? \/>/);
+    expect(page).toMatch(/<PlaceDetailClient id=\{arkId\} slug=\{canonicalId\} initialPlace=\{initialPlace\}( landingHeading=\{[^}]+\})?( closure=\{[^}]+\})?( leadAnswer=\{leadAnswer\})?( mapNote=\{mapNote\})?( mapRef=\{canonicalId\})?>/);
     const client = code('app/places/[id]/_PlaceDetailClient.tsx');
     for (const c of ['PlaceHero', 'PlaceDescription', 'PlaceFacts', 'PlaceRoutes']) {
       expect(client, `${c} снова только на клиенте`).not.toMatch(new RegExp(`const ${c}\\s+= dynamic\\([^\\n]*ssr: false`));

@@ -68,7 +68,7 @@ describe('источники ссылок отдают ЧПУ', () => {
     // Запрос «рядом» — lib/places/nearby (14.10); slug в ответе на настоящем
     // PostgreSQL держит tests/integration/place-nearby.pg.test.ts.
     expect(code('lib/places/nearby.ts')).toMatch(/p\.ark_id AS id,\s*p\.slug,/);
-    expect(code('components/places/PlaceNearby.tsx')).toMatch(/href=\{`\/places\/\$\{n\.slug \?\? n\.id\}`\}/);
+    expect(code('app/places/[id]/_PlaceDetailClient.tsx')).toMatch(/href=\{`\/places\/\$\{n\.slug \?\? n\.id\}`\}/);
   });
 
   it('точки пути и ориентиры маршрута — по ЧПУ', () => {
