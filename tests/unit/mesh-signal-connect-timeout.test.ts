@@ -8,7 +8,7 @@
  * снимает: живое соединение переподключение не рвёт.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MESH_SIGNAL_CONNECT_TIMEOUT_MS, VolcanoMesh } from '@/lib/mesh/volcano-mesh';
+import { MESH_SIGNAL_CONNECT_TIMEOUT_MS, MESH_SIGNAL_RELAY_TIMEOUT_MS, VolcanoMesh } from '@/lib/mesh/volcano-mesh';
 
 interface Call {
   url: string;
@@ -182,7 +182,7 @@ describe('поток сигналинга не висит без ответа', 
     expect(gets()[1]!.headers.get('X-Mesh-Attempt')).toBe('4');
   });
 
-  it('зависшая отправка соседу не останавливает чтение следующих кадров', async () => {
+  it('зависшая отправка соседу не держит следующие кадры дольше своего предела', async () => {
     class TinyPC {
       onicecandidate: ((ev: { candidate: null }) => void) | null = null;
       ondatachannel: (() => void) | null = null;
@@ -203,13 +203,14 @@ describe('поток сигналинга не висит без ответа', 
       calls.push({ url: String(input), method, headers, signal });
       if (method === 'POST') {
         posts.push(String(init?.body ?? ''));
-        return new Promise<Response>(() => {});
+        return hang(signal);
       }
       if (gets().length === 1) {
         return Promise.resolve(sse([
           `data: ${JSON.stringify({ type: 'room-peers', peers: ['peer-1'] })}\n\n`,
           `data: ${JSON.stringify({ type: 'session', token, attempt: 1 })}\n\n`,
-        ]));
+          `data: ${JSON.stringify({ type: 'room-peers', peers: ['peer-2'] })}\n\n`,
+        ], false));
       }
       return hang(signal);
     });
@@ -217,6 +218,101 @@ describe('поток сигналинга не висит без ответа', 
     await mesh.start(53.02, 158.65);
     await vi.advanceTimersByTimeAsync(0);
     expect(posts).toHaveLength(1);
-    expect(JSON.parse(posts[0]!).token).toBe(token);
+    expect(JSON.parse(posts[0]!).token).toBeNull();
+
+    await vi.advanceTimersByTimeAsync(MESH_SIGNAL_RELAY_TIMEOUT_MS);
+    expect(JSON.parse(posts[1]!).to).toBe('peer-2');
+    expect(JSON.parse(posts[1]!).token).toBe(token);
+  });
+
+  it('кадры одного потока не обгоняют друг друга', async () => {
+    let release: () => void = () => {};
+    const order: string[] = [];
+    class TinyPC {
+      onicecandidate: ((ev: { candidate: null }) => void) | null = null;
+      ondatachannel: (() => void) | null = null;
+      onconnectionstatechange: (() => void) | null = null;
+      close(): void {}
+      createDataChannel(): { close(): void } { return { close() {} }; }
+      async setRemoteDescription(): Promise<void> {
+        order.push('wait');
+        await new Promise<void>((resolve) => { release = resolve; });
+      }
+      async createAnswer(): Promise<RTCSessionDescriptionInit> { return { type: 'answer', sdp: 'a' }; }
+      async setLocalDescription(): Promise<void> {}
+    }
+    vi.stubGlobal('RTCPeerConnection', TinyPC);
+    mesh.onPeer((_id, peer) => { if (!peer) order.push('left'); });
+
+    fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      const method = init?.method ?? 'GET';
+      const signal = (init?.signal as AbortSignal | undefined) ?? null;
+      calls.push({ url: String(input), method, headers, signal });
+      if (method === 'POST') {
+        order.push('post');
+        return Promise.resolve(new Response('{}', { status: 200 }));
+      }
+      return Promise.resolve(sse([
+        `data: ${JSON.stringify({ type: 'offer', from: 'peer-1', sdp: { type: 'offer', sdp: 'x' } })}\n\n`,
+        `data: ${JSON.stringify({ type: 'peer-left', deviceId: 'peer-1' })}\n\n`,
+      ], false));
+    });
+
+    await mesh.start(53.02, 158.65);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(order).toEqual(['wait']);
+
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(order).toEqual(['wait', 'post', 'left']);
+  });
+
+  it('кадр оборванного потока не отправляет ответ уже новому', async () => {
+    let release: () => void = () => {};
+    let failStream: () => void = () => {};
+    const posts: string[] = [];
+    class TinyPC {
+      onicecandidate: ((ev: { candidate: null }) => void) | null = null;
+      ondatachannel: (() => void) | null = null;
+      onconnectionstatechange: (() => void) | null = null;
+      close(): void {}
+      createDataChannel(): { close(): void } { return { close() {} }; }
+      async setRemoteDescription(): Promise<void> {
+        await new Promise<void>((resolve) => { release = resolve; });
+      }
+      async createAnswer(): Promise<RTCSessionDescriptionInit> { return { type: 'answer', sdp: 'a' }; }
+      async setLocalDescription(): Promise<void> {}
+    }
+    vi.stubGlobal('RTCPeerConnection', TinyPC);
+
+    fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      const method = init?.method ?? 'GET';
+      const signal = (init?.signal as AbortSignal | undefined) ?? null;
+      calls.push({ url: String(input), method, headers, signal });
+      if (method === 'POST') {
+        posts.push(String(init?.body ?? ''));
+        return Promise.resolve(new Response('{}', { status: 200 }));
+      }
+      if (gets().length > 1) return hang(signal);
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(
+            `data: ${JSON.stringify({ type: 'offer', from: 'peer-1', sdp: { type: 'offer', sdp: 'x' } })}\n\n`,
+          ));
+          failStream = () => controller.error(new Error('closed'));
+        },
+      });
+      return Promise.resolve(new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } }));
+    });
+
+    await mesh.start(53.02, 158.65);
+    await vi.advanceTimersByTimeAsync(0);
+    failStream();
+    await vi.advanceTimersByTimeAsync(0);
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(posts).toHaveLength(0);
   });
 });

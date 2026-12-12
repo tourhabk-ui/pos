@@ -28,6 +28,8 @@ const ICE_SERVERS: RTCIceServer[] = [
  * таймер снимает.
  */
 export const MESH_SIGNAL_CONNECT_TIMEOUT_MS = 45_000;
+/** Предел одной отправки соседу. Дольше — кадры за ней не ждут бесконечно. */
+export const MESH_SIGNAL_RELAY_TIMEOUT_MS = 15_000;
 
 /** Ключ удержания потока: 24 случайных байта, соседям не показывается. */
 function newHoldKey(): string {
@@ -104,8 +106,12 @@ export class VolcanoMesh {
   private room = '';
   private signalAbort: AbortController | null = null;
   private signalReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
-  /** Устаревает оборванное чтение, чтобы оно не открыло второе переподключение. */
+  /** Устаревает оборванное чтение и его кадры, чтобы они не открыли второе переподключение. */
   private signalRead = 0;
+  /** Кадры одного потока обрабатываются по одному, чтение их не ждёт. */
+  private signalChain: Promise<void> = Promise.resolve();
+  /** Обрывает отправку соседу, когда поток сменился. */
+  private relayStop = new AbortController();
   /** Ключ текущего потока сигналинга (кадр `session`); без него POST не примут. */
   private signalToken: string | null = null;
   /** Свой ключ удержания. Один на страницу, в адрес запроса не кладётся. */
@@ -289,13 +295,7 @@ export class VolcanoMesh {
               console.warn('[volcano-mesh] кадр сигналинга не разобран:', err instanceof Error ? err.name : 'неизвестно');
               msg = {};
             }
-            if (msg.type) {
-              // Не ждём обработку: offer зовёт relay, и зависший POST
-              // остановил бы чтение следующих кадров.
-              void this.handleSignal(msg).catch((err: unknown) => {
-                console.warn('[volcano-mesh] кадр сигналинга не обработан:', err instanceof Error ? err.name : 'неизвестно');
-              });
-            }
+            if (msg.type) this.enqueueSignal(msg, readId);
           }
           sep = buf.indexOf('\n\n');
         }
@@ -307,6 +307,28 @@ export class VolcanoMesh {
       if (this.signalReader === reader) this.signalReader = null;
     }
     if (this.signalRead === readId) this.scheduleReconnect();
+  }
+
+  /** Кадры идут по одному. Чтение потока эту очередь не ждёт. */
+  private enqueueSignal(msg: Record<string, unknown>, readId: number): void {
+    this.signalChain = this.signalChain.then(async () => {
+      if (this.signalRead !== readId) return;
+      try {
+        await this.handleSignal(msg, readId);
+      } catch (err) {
+        if (this.signalRead !== readId) return;
+        console.warn('[volcano-mesh] кадр сигналинга не обработан:', err instanceof Error ? err.name : 'неизвестно');
+      }
+    });
+  }
+
+  private signalLive(readId: number): boolean {
+    return this.signalRead === readId;
+  }
+
+  private cutRelay(): void {
+    this.relayStop.abort();
+    this.relayStop = new AbortController();
   }
 
   private clearConnectWatch(): void {
@@ -334,6 +356,7 @@ export class VolcanoMesh {
     this.clearConnectWatch();
     this.reconnectDelay = 1000;
     this.signalRead += 1;
+    this.cutRelay();
     this.signalAbort?.abort();
     this.signalAbort = null;
     this.dropSignalReader();
@@ -361,6 +384,7 @@ export class VolcanoMesh {
     }
     // Чтение этого запроса больше не имеет права открыть своё переподключение.
     this.signalRead += 1;
+    this.cutRelay();
     this.signalAbort?.abort();
     this.signalAbort = null;
     this.dropSignalReader();
@@ -373,7 +397,8 @@ export class VolcanoMesh {
     this.reconnectDelay = Math.min(this.reconnectDelay * 2, 30000);
   }
 
-  private async handleSignal(msg: Record<string, unknown>): Promise<void> {
+  private async handleSignal(msg: Record<string, unknown>, readId = this.signalRead): Promise<void> {
+    if (!this.signalLive(readId)) return;
     const type = msg.type as string;
 
     if (type === 'session') {
@@ -387,7 +412,8 @@ export class VolcanoMesh {
     } else if (type === 'room-peers') {
       const peers = msg.peers as string[];
       for (const peerId of peers) {
-        await this.createOffer(peerId);
+        if (!this.signalLive(readId)) return;
+        await this.createOffer(peerId, readId);
       }
     } else if (type === 'peer-left') {
       this.cleanupPeerImmediate(msg.deviceId as string);
@@ -395,29 +421,48 @@ export class VolcanoMesh {
       await this.handleOffer(
         msg.from as string,
         msg.sdp as RTCSessionDescriptionInit,
+        readId,
       );
     } else if (type === 'answer') {
       await this.handleAnswer(
         msg.from as string,
         msg.sdp as RTCSessionDescriptionInit,
+        readId,
       );
     } else if (type === 'ice') {
       await this.handleIce(
         msg.from as string,
         msg.candidate as RTCIceCandidateInit,
+        readId,
       );
     }
   }
 
-  private async relay(to: string, message: unknown): Promise<void> {
-    await fetch('/api/mesh/signal', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token: this.signalToken, to, message }),
-    }).catch(() => {});
+  private async relay(to: string, message: unknown, readId: number): Promise<void> {
+    if (!this.signalLive(readId)) return;
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), MESH_SIGNAL_RELAY_TIMEOUT_MS);
+    const stop = this.relayStop;
+    const onStop = () => ac.abort();
+    if (stop.signal.aborted) ac.abort();
+    else stop.signal.addEventListener('abort', onStop);
+    try {
+      await fetch('/api/mesh/signal', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: this.signalToken, to, message }),
+        signal: ac.signal,
+      });
+    } catch (err) {
+      if (!this.signalLive(readId)) return;
+      console.warn('[volcano-mesh] отправка соседу не ушла:', err instanceof Error ? err.name : 'неизвестно');
+    } finally {
+      clearTimeout(timer);
+      stop.signal.removeEventListener('abort', onStop);
+    }
   }
 
-  private createPeerConnection(peerId: string): RTCPeerConnection {
+  private createPeerConnection(peerId: string, readId: number): RTCPeerConnection {
     // Повторный сигналинг того же peer (быстрый reconnect соседа) без этой
     // уборки оставлял прежний RTCPeerConnection сиротой: из карты его
     // вытесняли, но не закрывали.
@@ -426,12 +471,12 @@ export class VolcanoMesh {
     this.pcs.set(peerId, pc);
 
     pc.onicecandidate = ({ candidate }) => {
-      if (candidate) {
+      if (candidate && this.signalLive(readId) && this.pcs.get(peerId) === pc) {
         void this.relay(peerId, {
           type: 'ice',
           from: this.deviceId,
           candidate: candidate.toJSON(),
-        });
+        }, readId);
       }
     };
 
@@ -519,42 +564,55 @@ export class VolcanoMesh {
     };
   }
 
-  private async createOffer(peerId: string): Promise<void> {
-    const pc = this.createPeerConnection(peerId);
+  private async createOffer(peerId: string, readId: number): Promise<void> {
+    if (!this.signalLive(readId)) return;
+    const pc = this.createPeerConnection(peerId, readId);
     const channel = pc.createDataChannel('volcano', { ordered: false, maxRetransmits: 2 });
     this.setupChannel(peerId, channel);
 
     const offer = await pc.createOffer();
+    if (!this.signalLive(readId) || this.pcs.get(peerId) !== pc) return;
     await pc.setLocalDescription(offer);
-    await this.relay(peerId, { type: 'offer', from: this.deviceId, sdp: offer });
+    if (!this.signalLive(readId) || this.pcs.get(peerId) !== pc) return;
+    await this.relay(peerId, { type: 'offer', from: this.deviceId, sdp: offer }, readId);
   }
 
   private async handleOffer(
     peerId: string,
     sdp: RTCSessionDescriptionInit,
+    readId: number,
   ): Promise<void> {
-    const pc = this.createPeerConnection(peerId);
+    if (!this.signalLive(readId)) return;
+    const pc = this.createPeerConnection(peerId, readId);
     await pc.setRemoteDescription(sdp);
+    if (!this.signalLive(readId) || this.pcs.get(peerId) !== pc) return;
     await this.drainPendingCandidates(peerId, pc);
+    if (!this.signalLive(readId) || this.pcs.get(peerId) !== pc) return;
     const answer = await pc.createAnswer();
+    if (!this.signalLive(readId) || this.pcs.get(peerId) !== pc) return;
     await pc.setLocalDescription(answer);
-    await this.relay(peerId, { type: 'answer', from: this.deviceId, sdp: answer });
+    if (!this.signalLive(readId) || this.pcs.get(peerId) !== pc) return;
+    await this.relay(peerId, { type: 'answer', from: this.deviceId, sdp: answer }, readId);
   }
 
   private async handleAnswer(
     peerId: string,
     sdp: RTCSessionDescriptionInit,
+    readId: number,
   ): Promise<void> {
     const pc = this.pcs.get(peerId);
-    if (!pc) return;
+    if (!pc || !this.signalLive(readId)) return;
     await pc.setRemoteDescription(sdp);
+    if (!this.signalLive(readId) || this.pcs.get(peerId) !== pc) return;
     await this.drainPendingCandidates(peerId, pc);
   }
 
   private async handleIce(
     peerId: string,
     candidate: RTCIceCandidateInit,
+    readId: number,
   ): Promise<void> {
+    if (!this.signalLive(readId)) return;
     const pc = this.pcs.get(peerId);
     if (!pc || !pc.remoteDescription) {
       // Кандидату некуда: SDP ещё не пришёл (у ответчика — и pc ещё нет).
