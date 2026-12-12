@@ -120,6 +120,11 @@ export const DEVICE_STORAGE: readonly DeviceStorageEntry[] = [
     why: 'карта, карточки и SOS работают без сети',
   },
   { file: 'components/planner/SeatRequestForm.tsx', personal: 'own-device', holds: 'ссылки на свои запросы мест с ключом', why: 'запрос делается без входа; ссылка — единственный путь к нему' },
+  {
+    file: 'lib/flights/flight-pin.ts', personal: 'own-device', keys: ['vedar-flights-pin'],
+    holds: 'идентификатор закреплённого рейса табло (направление, номер, время расписания) — без имени и телефона',
+    why: 'чтобы при следующем открытии /flights свой рейс стоял сверху; запись живёт только на этом устройстве и на сервер не уходит',
+  },
 
   // --- о человеке ничего
   { file: 'app/_home/_HomeV8Client.tsx', personal: 'none', holds: 'тема оформления' },

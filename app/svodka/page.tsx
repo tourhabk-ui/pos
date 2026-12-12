@@ -7,6 +7,8 @@ import BottomNav from '@/components/shared/BottomNav';
 import { SvodkaCopy } from '@/components/svodka/SvodkaCopy';
 import { loadSvodka, svodkaText, volcanoPhrase, weatherPhrase, type VolcanoLine } from '@/lib/svodka/svodka';
 import { defaultOgImages } from '@/lib/seo/og-image';
+import { JsonLd } from '@/components/seo/JsonLd';
+import { liveWebPageJsonLd } from '@/lib/seo/live-page-jsonld';
 
 /**
  * Сводка дня для гидов и операторов. Шапка и источники — lib/svodka/svodka.ts.
@@ -24,7 +26,7 @@ export const dynamic = 'force-dynamic';
 export const metadata: Metadata = {
   title: 'Сводка для гидов Камчатки — обстановка, вулканы, погода',
   description:
-    'Утренняя сводка для гидов и туроператоров Камчатки: предупреждения МЧС и закрытые дороги, вулканы по KVERT и КФ ЕГС, погода у Авачинского, Мутновского и в Эссо.',
+    'Сводка для гидов Камчатки на сегодня: МЧС и закрытые дороги, вулканы по KVERT и КФ ЕГС, погода у Авачинского, Мутновского и в Эссо. Время проверки указано.',
   alternates: { canonical: 'https://vedarai.ru/svodka' },
   openGraph: {
     images: defaultOgImages(),
@@ -55,9 +57,17 @@ export default async function SvodkaPage() {
   const text = svodkaText(s);
   const alerts = s.safety?.feedTitles ?? null;
   const assembled = kamchatkaTime(s.generatedAt);
+  // Время снимка данных (приём обстановки, опрос KVERT), а НЕ s.generatedAt —
+  // это время сборки страницы, то есть время запроса. Видимого тут нет.
+  const snapshot = liveWebPageJsonLd({
+    url: 'https://vedarai.ru/svodka',
+    name: 'Сводка для гидов Камчатки',
+    snapshotAt: s.snapshotAt ?? null,
+  });
 
   return (
     <>
+      {snapshot ? <JsonLd data={snapshot} /> : null}
       <Header />
       <main className="ds-page pt-20 pb-24">
         <div className={`${pageContainer('reading')} flex flex-col gap-8`}>
@@ -143,11 +153,14 @@ export default async function SvodkaPage() {
             <ul className="flex flex-col gap-3">
               {s.weather.map((w) => (
                 <li key={w.name} className="flex flex-col gap-1">
-                  <span className="font-semibold">{w.name}</span>
+                  <span className="font-semibold">{w.name}<span className="sr-only">: </span></span>
                   {w.days && w.days.length > 0 ? (
                     w.days.map((d) => (
                       <span key={d.date} className="text-[var(--text-secondary)] tabular-nums">
                         {d.date.slice(8, 10)}.{d.date.slice(5, 7)} — {weatherPhrase(d)}
+                        {/* Дни — строки flex-col; без разделителя текст читался
+                            «ветер до 18 км/ч08.12 — …» (план Firecrawl 07.12). */}
+                        <span className="sr-only">; </span>
                       </span>
                     ))
                   ) : (

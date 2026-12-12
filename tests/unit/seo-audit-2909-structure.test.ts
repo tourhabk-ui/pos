@@ -61,9 +61,14 @@ describe('Н2: над карточками нет loading.tsx — иначе 404
     });
   }
   it('скелеты списков сохранены в группе (list)', () => {
-    for (const p of ['app/routes/(list)/loading.tsx', 'app/catalog/(list)/loading.tsx', 'app/guides/(list)/loading.tsx', 'app/accommodations/(list)/loading.tsx']) {
+    for (const p of ['app/routes/(list)/loading.tsx', 'app/guides/(list)/loading.tsx', 'app/accommodations/(list)/loading.tsx']) {
       expect(existsSync(join(ROOT, p)), p).toBe(true);
     }
+  });
+  it('/catalog: скелета нет ни в группе, ни в корне раздела (владелец 07.12, путь А)', () => {
+    expect(existsSync(join(ROOT, 'app/catalog/(list)/loading.tsx'))).toBe(false);
+    expect(existsSync(join(ROOT, 'app/catalog/loading.tsx'))).toBe(false);
+    expect(existsSync(join(ROOT, 'app/catalog/(list)/page.tsx'))).toBe(true);
   });
   it('«не найдено» объявляет noindex, а корневой layout не ставит index/follow рядом', () => {
     expect(code('app/routes/[id]/page.tsx')).toMatch(/'Маршрут не найден', robots: \{ index: false/);

@@ -2,11 +2,12 @@ import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import { tourClosure } from '@/lib/routes/closures';
 import { notFound, permanentRedirect } from 'next/navigation';
-import { metaDescription } from '@/lib/seo/meta-description';
+import { capitalizeProperNames, tourSnippetDescription } from '@/lib/seo/tour-snippet';
 import { brandedTitle, fitTitleRequired, TOUR_TITLE_TAILS } from '@/lib/seo/title-fit';
 import { tourTitleTails } from '@/lib/seo/h1-templates';
 import { cardDuration } from '@/lib/tours/card-facts';
 import { loadTourCard, getTourReviews } from '@/lib/tours/tour-detail-query';
+import { isServiceTour } from '@/lib/tours/service-tour';
 import { tourPath } from '@/lib/tours/tour-url';
 import { reachForTour } from '@/lib/partners/reach';
 import TourDetailClient from './_TourDetailClient';
@@ -26,6 +27,8 @@ import { splitPrefillId } from '@/lib/booking/request-prefill';
 import { loadActiveTourPromotions, promotionView } from '@/lib/tours/tour-promotion';
 import { newsChannelForRequest, type NewsChannelLink } from '@/lib/seo/news-channel';
 import { loadCompactDates } from '@/lib/tours/compact-dates-load';
+import { loadRelatedTours } from '@/lib/tours/related-tours';
+import { RelatedTours } from '@/components/tours/RelatedTours';
 
 // Страница рендерится на каждый запрос: заголовки запроса (`headers()` ниже и
 // в корневом layout) уже делают её динамической, а ответ уходит с no-store.
@@ -53,20 +56,27 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { id } = await params;
   const tour = (await loadTourCard(id))?.tour;
   if (!tour) return { title: 'Тур не найден', robots: { index: false, follow: false } };
+  // Служебный тур проверки оплаты открывается по прямой ссылке, но в поиск
+  // не идёт (владелец 11.12.2026, «служебный убираем»).
+  const serviceRobots = isServiceTour(tour) ? { robots: { index: false, follow: false } } : {};
 
   const activity = activityLabel(tour.activity_type);
   // Короткое описание у рыболовных туров — 43–83 знака (аудит SEO 29.09, Н11):
   // сниппет из одной фразы. Добираем из полного описания того же тура, режем
   // по предложению, а не посреди слова. Только данные тура, без сочинённого.
   const short = (tour.short_description ?? '').trim();
-  const full = metaDescription([short, tour.description ?? ''].filter(Boolean).join(' '));
   // Запас без описаний — только из данных тура: «проверенного» лишь при
   // partners.is_verified = true, как отметка на самой карточке (аудит П6, #138).
   const byOperator = tour.operator_name
     ? `: тур ${tour.operator_verified === true ? 'проверенного оператора' : 'оператора'} ${tour.operator_name}`
     : '';
-  const desc = (short.length >= 110 ? metaDescription(short) : full)
+  // Короче 110 знаков (лид из нескольких предложений резался по первому) —
+  // пересобираем из предложений той же карточки (lib/seo/tour-snippet, 12.12).
+  const desc = tourSnippetDescription(short.length >= 110 ? short : [short, tour.description ?? ''].filter(Boolean).join(' '))
     || `${activity} на Камчатке${byOperator}. Программа, цена и заявка оператору на Ведаре.`;
+  // Имена собственные в записи тура бывают строчными («Мыс маячный и
+  // халактырский пляж»): в title и og:title — с заглавной, H1 не трогаем.
+  const metaTitle = capitalizeProperNames(tour.title);
 
   // Кадр для OG — по общему правилу (обложка раньше галереи). До 02.10 это
   // правило стояло только в мёртвой копии страницы под /marketplace, а живая
@@ -81,7 +91,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   return {
     // Хвост с полями записи (Сыщик 21.11, T3): срок, цена, оператор — что
     // заполнено и помещается; иначе прежний « — тур на Камчатке».
-    title: brandedTitle(fitTitleRequired(tour.title, [
+    title: brandedTitle(fitTitleRequired(metaTitle, [
       ...tourTitleTails({ duration: cardDuration(tour), basePrice: tour.base_price, priceUnit: tour.price_unit, operatorName: tour.operator_name }),
       ...TOUR_TITLE_TAILS,
     ])),
@@ -91,12 +101,13 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       ...(zh ? { languages: { ru: `${SITE}${tourPath(tour)}`, 'zh-CN': `${SITE}${zh}`, 'x-default': `${SITE}${tourPath(tour)}` } } : {}),
     },
     openGraph: {
-      title: tour.title,
+      title: metaTitle,
       description: desc,
       images,
       type: 'website',
       url: `${SITE}${tourPath(tour)}`,
     },
+    ...serviceRobots,
   };
 }
 
@@ -116,7 +127,7 @@ export default async function CatalogTourDetailPage({ params }: Props) {
   // связи тура с местом; отказ загрузчик пишет в лог, строки тогда нет.
   // Акция оператора (слово владельца 17.11 «покажи») — пока идёт срок
   // бронирования по Камчатке; не прочиталась — блока нет, отказ в логе.
-  const [reviews, dates, reach, placeOffers, promoRead, keepsSchedule, safetyToday, compactDates] = await Promise.all([
+  const [reviews, dates, reach, placeOffers, promoRead, keepsSchedule, safetyToday, compactDates, related] = await Promise.all([
     getReviews(tour.id), countTourDates(tour.id), reachForTour(tour.id),
     loadPlaceOffersForTour({ id: tour.id, main_place_id: tour.main_place_id }),
     loadActiveTourPromotions(tour.id),
@@ -130,6 +141,16 @@ export default async function CatalogTourDetailPage({ params }: Props) {
     loadTourSafetyToday(tour),
     // Ближайшие даты под ценой: только даты и режим, без чисел мест; не кэшируется.
     loadCompactDates(tour.id),
+    // «Похожие туры» (слово владельца 07.12, спецификация Эскиза): туры
+    // витрины по месту, маршруту, виду; без цен. Отказ — блока нет, лог.
+    loadRelatedTours({
+      id: String(tour.id),
+      activityType: tour.activity_type ?? null,
+      mainPlaceId: tour.main_place_id == null ? null : String(tour.main_place_id),
+      routeId: tour.route_id == null ? null : String(tour.route_id),
+      seasonStart: tour.season_start ?? null,
+      seasonEnd: tour.season_end ?? null,
+    }),
   ]);
   const promotions = promoRead.state === 'ok' ? promoRead.items.map(promotionView) : [];
   // Расписания нет, а оператору есть куда написать — первым путём на карточке
@@ -203,7 +224,7 @@ export default async function CatalogTourDetailPage({ params }: Props) {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: jsonLdHtml(structuredData) }}
       />
-      <TourDetailClient compactDates={compactDates} newsChannel={newsChannel} prefill={prefill} tour={clientTour} safetyToday={<TourSafetyToday data={safetyToday} />} reviews={reviews} askSeatsFirst={askSeatsFirst} seasonWindow={seasonWindow} seasonNote={seasonNote} anyDate={anyDate} placeOffers={placeOffers} calendarRange={calendarRangeOf(dates?.first, dates?.last)} promotions={promotions} closure={tourClosure((tour as { slug?: string | null }).slug)} />
+      <TourDetailClient compactDates={compactDates} newsChannel={newsChannel} prefill={prefill} tour={clientTour} safetyToday={<TourSafetyToday data={safetyToday} />} reviews={reviews} askSeatsFirst={askSeatsFirst} seasonWindow={seasonWindow} seasonNote={seasonNote} anyDate={anyDate} placeOffers={placeOffers} calendarRange={calendarRangeOf(dates?.first, dates?.last)} promotions={promotions} closure={tourClosure((tour as { slug?: string | null }).slug)} relatedTours={<RelatedTours items={related} />} />
     </>
   );
 }

@@ -13,6 +13,7 @@ import { readApiResponse } from '@/lib/http/api-response';
 import { TourModerationStatus, type TourModerationView } from '@/components/tours/TourModerationStatus';
 import MainPlacePicker, { asMainPlaceSource, type MainPlaceValue } from '@/components/operator/Tours/MainPlacePicker';
 import TourDateAdd from '@/components/operator/Tours/TourDateAdd';
+import { VEDAR_SEATS_OPERATOR_NOTE, VEDAR_SEATS_OPERATOR_TAG } from '@/lib/tours/seats-origin';
 import TourScheduleKind, { type ScheduleKindValue } from '@/components/operator/Tours/TourScheduleKind';
 import TourClosedDays from '@/components/operator/Tours/TourClosedDays';
 import { scheduleKindOf } from '@/lib/tours/schedule-kind';
@@ -163,7 +164,8 @@ export default function EditTourClient() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Availability
-  interface AvailSlot { id: string; date: string; available_slots: number; booked_slots: number; base_price_override: number | null }
+  // vedar_seats — число мест на дате назвал Ведар, а не оператор (метка 1543, пункт 0.8).
+  interface AvailSlot { id: string; date: string; available_slots: number; booked_slots: number; base_price_override: number | null; vedar_seats?: boolean }
   const [avail, setAvail] = useState<AvailSlot[]>([]);
   // Закрытые оператором дни; null — не прочитались (§4.0).
   const [closedDays, setClosedDays] = useState<string[] | null>([]);
@@ -914,6 +916,11 @@ export default function EditTourClient() {
                     <span className="text-xs whitespace-nowrap" style={{ color: isFull ? 'var(--danger)' : 'var(--text-muted)' }}>
                       {slot.booked_slots}/{slot.available_slots} мест
                     </span>
+                    {slot.vedar_seats === true && (
+                      <span className="text-xs whitespace-nowrap" data-testid="vedar-seats-tag" style={{ color: 'var(--warning)' }}>
+                        {VEDAR_SEATS_OPERATOR_TAG}
+                      </span>
+                    )}
                   </div>
                   {slot.base_price_override && (
                     <span className="text-xs font-medium shrink-0" style={{ color: 'var(--accent)' }}>
@@ -924,6 +931,11 @@ export default function EditTourClient() {
               );
             })}
           </div>
+        )}
+        {avail.some(s => s.vedar_seats === true) && (
+          <p className="text-xs" data-testid="vedar-seats-note" style={{ color: 'var(--text-secondary)' }}>
+            {VEDAR_SEATS_OPERATOR_NOTE}
+          </p>
         )}
         <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
           Туристы видят только даты с свободными местами. Занятые даты скрыты автоматически.

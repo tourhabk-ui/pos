@@ -23,6 +23,7 @@ import { A2A_VERSION_HEADER, readVersion, type VersionRead } from '@/lib/a2a/wir
 import { createRateLimiter, getTrustedClientIp, getTrustedClientIpOrNull } from '@/lib/rate-limit';
 import { isSelfMcpCaller } from '@/lib/analytics/self-visit';
 import { getPublicBaseUrl } from '@/lib/config';
+import { markAiLinks } from '@/lib/leads/ai-link-mark';
 
 const chatLimiter = createRateLimiter({ windowMs: 60_000, max: 10 });
 
@@ -73,7 +74,10 @@ export function buildExecutors(request: NextRequest): A2AExecutors {
         userAgent,
         self,
       });
-      return answer;
+      // Ссылки на Ведар — с меткой канала (#4237, lib/leads/ai-link-mark):
+      // агент передаст их человеку, и заявка с сайта по такой ссылке знает,
+      // что он пришёл от Кузьмича через A2A. Журнал выше пишет ответ без метки.
+      return { ...answer, text: markAiLinks(answer.text, 'a2a') };
     },
   };
 }

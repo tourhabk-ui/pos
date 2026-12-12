@@ -1,4 +1,5 @@
 import { query } from '@/lib/database';
+import { decodeAlertLines } from '@/lib/safety/alert-text';
 
 interface RouteRow {
   agent_route_id: number;
@@ -108,7 +109,7 @@ export async function GET(req: Request) {
       capacity_remaining: r.capacity_remaining,
       optimal_group_size: r.optimal_group_size,
       hazards: r.hazard_types || [],
-      alerts: r.active_alerts || [],
+      alerts: decodeAlertLines(r.active_alerts || []),
       alert_severity: r.alert_severity ?? 0,
       status: r.recommender_status,
       safety_score: r.safety_score,
@@ -121,7 +122,7 @@ export async function GET(req: Request) {
         r.is_open === false
           ? 'Закрыто администратором'
           : (r.alert_severity ?? 0) >= 2
-            ? `Предупреждение: ${(r.active_alerts || []).join(', ')}`
+            ? `Предупреждение: ${decodeAlertLines(r.active_alerts || []).join(', ')}`
             : r.recommender_status === 'yellow'
               ? 'Есть предупреждение'
               : 'Предупреждений в сводках нет — это не проверка маршрута',

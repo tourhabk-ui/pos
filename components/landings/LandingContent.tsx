@@ -12,7 +12,7 @@ import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { OperatorNameLink } from '@/components/operators/OperatorNameLink';
 import { JsonLd } from '@/components/seo/JsonLd';
-import { LandingBody, SOURCES_RE } from '@/components/landings/LandingBody';
+import { LandingBody, SOURCES_RE, isLeadBlock } from '@/components/landings/LandingBody';
 import { CompactAfter, CompactBefore, CompactToc } from '@/components/landings/CompactLandingBody';
 import { liftSafety } from '@/lib/landings/compact';
 import { formatRecordDate, recordDateIso } from '@/lib/seo/record-modified';
@@ -216,8 +216,18 @@ export function LandingContent({ landing, tours, showH1 = true, middle, withJson
   const after = lifted.after;
   const ids = headingIds([...before, ...after]);
   const showTours = !middle && landing.tours.kind !== 'none';
+  // Блок туров сразу под «Коротко» (design.toursAfterLead): «голова» — всё до первого H2
+  // и в ней есть «Коротко»; иначе порядок прежний. H2 и id заголовков не меняются.
+  const firstH2 = before.findIndex((b) => b.t === 'h2');
+  const headBlocks = showTours && !design.compact && design.toursAfterLead && firstH2 > 0 ? before.slice(0, firstH2) : null;
+  const toursFirst = headBlocks !== null && headBlocks.some(isLeadBlock);
+  const lead = toursFirst ? headBlocks : null;
+  const rest = toursFirst ? before.slice(firstH2) : before;
   const h2 = (bs: Block[]) => bs.flatMap((b) => (b.t === 'h2' && ids.has(b) ? [{ id: ids.get(b)!, label: b.text }] : []));
-  const tocItems = [...h2(before), ...(showTours ? [{ id: 'landing-tours', label: tourBlockHeading(landing.tours) }] : []), ...h2(after)];
+  const toursItem = showTours ? [{ id: 'landing-tours', label: tourBlockHeading(landing.tours) }] : [];
+  const tocItems = toursFirst
+    ? [...toursItem, ...h2(rest), ...h2(after)]
+    : [...h2(before), ...toursItem, ...h2(after)];
   const toc = tocItems.length >= 3
     ? (design.compact ? <CompactToc items={tocItems} /> : <LandingToc items={tocItems} />)
     : null;
@@ -239,8 +249,14 @@ export function LandingContent({ landing, tours, showH1 = true, middle, withJson
       )}
       {design.compact
         ? <CompactBefore blocks={before} ids={ids} callouts={callouts} figures={figures} openQa={firstQa} toc={toc} />
-        : <LandingBody blocks={before} ids={ids} callouts={callouts} figures={figures} afterLead={toc} openQa={firstQa} />}
-      {middle ?? <LandingTours landing={landing} tours={tours} compact={!!design.compact} />}
+        : (
+          <>
+            {lead && <LandingBody blocks={lead} ids={ids} callouts={callouts} figures={figures} openQa={firstQa} />}
+            {lead && <LandingTours landing={landing} tours={tours} />}
+            <LandingBody blocks={rest} ids={ids} callouts={callouts} figures={figures} afterLead={toc} openQa={firstQa} />
+          </>
+        )}
+      {!lead && (middle ?? <LandingTours landing={landing} tours={tours} compact={!!design.compact} />)}
       {after.length > 0 && (design.compact
         ? <CompactAfter blocks={after} ids={ids} callouts={callouts} figures={figures} openQa={firstQa} kuzmich={kuzmich && hasSources ? <LandingKuzmich /> : undefined} />
         : <LandingBody blocks={after} ids={ids} callouts={callouts} figures={figures} openQa={firstQa} beforeSources={kuzmich && hasSources ? <LandingKuzmich /> : undefined} />

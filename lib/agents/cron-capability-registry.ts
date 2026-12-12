@@ -35,6 +35,17 @@
  */
 import type { Capability } from '@/lib/agents/cron-capabilities';
 
+/**
+ * Кроны, у которых работа с ПД лежит в собственном модуле роута, а не в файле
+ * роута. Перепись берёт `pd_direct` только у самого роута, и без этой записи
+ * такой крон не мог бы объявить признак. Запись засчитывается, только если
+ * роут импортирует модуль сам и признак ПД в модуле виден (`pdViaModule`);
+ * сторож — `tests/unit/cron-capability-frozen.test.ts`.
+ */
+export const PD_VIA_MODULE: Readonly<Record<string, string>> = {
+  'season-readiness-census': 'lib/bookings/season-readiness-census',
+};
+
 export const CRON_CAPABILITIES: Record<string, readonly Capability[]> = {
   // 15.10 (аудит, CN-quick): перепись агентов A2A — только чтение a2a_requests;
   // род агента берёт из lib/a2a/agent-kind без базы, чтобы INSERT журнала
@@ -234,6 +245,15 @@ export const CRON_CAPABILITIES: Record<string, readonly Capability[]> = {
   // прогонов, события ядра и книги расхода, пишет отметку прогона, шлёт одно
   // сообщение в Telegram. Модель не зовёт: `ai` здесь быть не должно.
   'kernel-digest': ['db_read', 'db_write', 'net_out', 'telegram'],
+  // 05.12: еженедельная перепись готовности сезона владельцу (пункт 0.6 плана
+  // броней) — читает компании, даты, брони и первый ответ, пишет отметку
+  // прогона, шлёт одно сообщение в Telegram. Модель не зовёт. pd_direct — SQL
+  // модуля переписи читает имя туриста (признак пробной брони), телефон
+  // (гостевые брони с одного номера) и id чатов партнёра (канал); наружу ни
+  // одно не выходит: в сообщении и в ответе пробного вызова — числа и названия
+  // компаний, в ответе обычного вызова — только числа. Признак виден в
+  // модуле, а не в роуте, поэтому модуль назван в PD_VIA_MODULE.
+  'season-readiness-census': ['db_read', 'db_write', 'net_out', 'telegram', 'pd_direct'],
   'kernel-worker': ['db_read', 'db_write', 'net_out', 'telegram', 'ai'],
   'kml-inbox': ['db_read', 'db_write'],
   'kuzmich': ['db_read', 'db_write', 'net_out', 'telegram', 'ai'],

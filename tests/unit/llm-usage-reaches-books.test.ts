@@ -207,6 +207,7 @@ const DIRECT_CALLERS_OUTSIDE_BOOKS: Record<string, string> = {
   'qwen-image-probe.ts': 'проба обложек Qwen-Image по маркеру; расход в книги не пишет',
   'qwen-key-probe.ts': 'проба ключа DashScope по маркеру; расход в книги не пишет',
   'xai-x-search-probe.ts': 'проба x_search по маркеру; расход в книги не пишет',
+  'xai-anthropic-shim.mjs': 'прозрачный переходник Claude Code → api.x.ai в работе руки (AGENTS_PROVIDER=xai): тела ответов не разбирает, ключа не держит; расход руки уходит в книги отдельной работой через hands-usage.mjs, а CRON_SECRET в работу с агентом нельзя — он открыл бы /api/admin/* Bash-у агента',
   'route-scraper-agent.js': 'локальный скрипт из package.json, ни одним workflow не запускается — расход на ключе запускающего',
   'unique-routes-scraper.js': 'локальный скрипт из package.json, ни одним workflow не запускается — расход на ключе запускающего',
 };

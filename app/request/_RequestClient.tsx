@@ -8,6 +8,7 @@ import { RecontactConsentCheckbox } from '@/components/legal/RecontactConsentChe
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import { trackLeadSuccess } from '@/lib/analytics/lead-tracking';
 import { funnelBeacon } from '@/lib/funnel/beacon';
+import { getSourceData } from '@/hooks/useSourceTracker';
 
 const RESUME_STORAGE_KEY = 'vedar-request-resume';
 
@@ -22,11 +23,13 @@ type State = 'idle' | 'sending' | 'done' | 'error';
  * На деле (POST /api/leads → lib/leads/create, lib/services/operators/
  * lead-processor.service, CLAUDE.md §23):
  *   - заявку без адресата видят администратор Ведара и компании на витрине;
- *   - имя и телефон уходят туроператорам — партнёрам Ведара: в кабинете они
- *     скрыты до взятия, но добивка (app/api/cron/leads-followup) через 2 часа
- *     шлёт их в MAX следующему оператору без взятия. Поэтому слова — те же,
- *     что у галочки согласия на этой форме (PD_CONSENT_TEXT, «operators»),
- *     а не «только когда возьмёт»;
+ *   - имя и телефон открываются компании, которая взяла заявку: в кабинете
+ *     они скрыты до взятия, и очередь (app/api/cron/leads-followup) с 11.12
+ *     шлёт компаниям сообщение без них. До 11.12 очередь слала их в MAX
+ *     следующему оператору без взятия, и слова формы писались под это: те же,
+ *     что у галочки согласия (PD_CONSENT_TEXT, «operators»), а не «только
+ *     когда возьмёт». 11.12 слова формы не менялись: они шире того, что
+ *     делает код, и совпадают с текстом согласия;
  *   - ИИ разбирает пожелания и подбирает к заявке до трёх туров из каталога;
  *   - у заявки с этой страницы есть только телефон: предложение письмом или в
  *     Telegram (lib/leads/proposal-delivery) ей не уходит, ответ — по
@@ -100,7 +103,8 @@ export default function RequestClient() {
           phone: phone.trim(),
           comment: comment.trim() || undefined,
           source_url: typeof window !== 'undefined' ? window.location.href : '/request',
-          source_data: { source: 'request_page' },
+          // Откуда человек пришёл в этом визите (#4237): домен и метки ссылки.
+          source_data: { source: 'request_page', ...getSourceData() },
           pd_consent: true,
           pd_consent_purpose: 'operators',
         }),

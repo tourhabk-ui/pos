@@ -89,10 +89,15 @@ const press = (payload: string, userId: number) => bot({
   message: { recipient: { chat_id: userId, chat_type: 'dialog' }, body: { mid: 'm', seq: 1, text: null } },
 });
 
-/** Опрос статуса — то, что делает браузер, начавший вход. */
-async function status(nonce: string): Promise<{ status: string; data?: { token?: string } }> {
+/**
+ * Опрос статуса — то, что делает браузер, начавший вход. С 07.12 новый аккаунт
+ * заводится только с согласием на ПД (`pd_consent=1`, галочка на /auth/login);
+ * по умолчанию опрос его присылает — тесты ниже про подтверждение в боте, а не
+ * про согласие. Без него — `status(nonce, false)`.
+ */
+async function status(nonce: string, consent = true): Promise<{ status: string; data?: { token?: string } }> {
   const { GET } = await import('@/app/api/auth/max/status/route');
-  const res = await GET(new NextRequest(`https://vedarai.ru/api/auth/max/status?nonce=${encodeURIComponent(nonce)}`));
+  const res = await GET(new NextRequest(`https://vedarai.ru/api/auth/max/status?nonce=${encodeURIComponent(nonce)}${consent ? '&pd_consent=1' : ''}`));
   return (await res.json()) as { status: string; data?: { token?: string } };
 }
 
@@ -251,6 +256,49 @@ withPg('вход через MAX подтверждается вопросом в
       'SELECT COUNT(*)::text AS n FROM users WHERE max_user_id = $1', [VICTIM],
     );
     expect(rows[0].n).toBe('1');
+  });
+
+  // 07.12 (auth-doors): новый аккаунт — только с согласием на ПД.
+  describe('согласие на обработку ПД при первом входе (07.12)', () => {
+    const FRESH = 712_001;
+    const KNOWN = 712_002;
+
+    async function confirmed(userId: number): Promise<string> {
+      const nonce = await newSession();
+      await start(nonce, userId);
+      await press(lastButtons().find((b) => b.text === 'Да, это я')!.payload, userId);
+      return nonce;
+    }
+    const usersWith = async (id: number) => (await pool.query<{ pd_consent_given: boolean | null; pd_consent_at: Date | null }>(
+      'SELECT pd_consent_given, pd_consent_at FROM users WHERE max_user_id = $1', [id],
+    )).rows;
+
+    it('нового id без галочки: аккаунта нет, сессия не погашена; после галочки тот же nonce создаёт аккаунт с записью согласия', async () => {
+      const nonce = await confirmed(FRESH);
+      const refused = await status(nonce, false);
+      expect(refused.status).toBe('consent_required');
+      expect(refused.data).toBeUndefined();
+      expect(await usersWith(FRESH)).toEqual([]);
+
+      const done = await status(nonce, true);
+      expect(done.status).toBe('authenticated');
+      const rows = await usersWith(FRESH);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].pd_consent_given).toBe(true);
+      expect(rows[0].pd_consent_at).toBeInstanceOf(Date);
+    });
+
+    it('существующий аккаунт входит без галочки, его согласие не перезаписывается', async () => {
+      await pool.query(
+        `INSERT INTO users (email, name, role, max_user_id, password_hash, is_active, pd_consent_given, pd_consent_at)
+         VALUES ('max_712002@max.local', 'Старый', 'tourist', $1, '', TRUE, TRUE, '2026-01-02T03:04:05Z')`, [KNOWN],
+      );
+      const nonce = await confirmed(KNOWN);
+      expect((await status(nonce, false)).status).toBe('authenticated');
+      const rows = await usersWith(KNOWN);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].pd_consent_at?.toISOString()).toBe('2026-01-02T03:04:05.000Z');
+    });
   });
 
   it('незаверенный источник: «Старт» сессию не закрепляет, кнопок входа нет', async () => {
@@ -1629,6 +1677,113 @@ withPg('вход через MAX подтверждается вопросом в
       const { rows: [user] } = await pool.query<{ role: string }>('SELECT role FROM users WHERE max_user_id = $1', [ADMIN_MAX]);
       expect(user.role).toBe('tourist');
       expect(await ownerOf(partnerId)).toBeNull();
+    });
+
+    // ── Пересланная op_ не даёт кабинета (аудит входа 04.12, пункт 1) ──────
+    //
+    // Ссылка op_ многоразовая 72 часа и пересылается «любым способом»: «Старт»
+    // пишет в карточку чат и id открывшего. До этой правки вход через MAX по
+    // такому id находил кабинет (миграция 1386, lib/auth/messenger-link) — и
+    // человек, которому ссылку переслали, получал кабинет владельца или новый
+    // партнёрский аккаунт. Теперь чат заявок по op_ пишется как раньше
+    // (уведомления), а вход ищет только users.max_user_id.
+    describe('пересланная op_ не даёт входа в кабинет (04.12)', () => {
+      const FORWARDED = 740_001;
+      const FORWARDED_DIALOG = 9_740_001;
+
+      async function openLink(partnerId: string, who: number, dialog: number) {
+        const { createPartnerLinkToken, PARTNER_LINK_PREFIX } = await import('@/lib/partners/channel-link');
+        const link = createPartnerLinkToken(partnerId);
+        if (!link.ok) throw new Error(link.reason);
+        await bot({
+          update_type: 'bot_started', timestamp: Date.now(), chat_id: dialog,
+          user: { user_id: who, name: 'Тот, кому переслали' }, payload: `${PARTNER_LINK_PREFIX}${link.token}`,
+        });
+      }
+
+      async function loginAs(who: number) {
+        const nonce = await newSession();
+        await start(nonce, who);
+        await press(lastButtons().find((b) => b.text === 'Да, это я')!.payload, who);
+        const { GET } = await import('@/app/api/auth/max/status/route');
+        const res = await GET(new NextRequest(`https://vedarai.ru/api/auth/max/status?nonce=${encodeURIComponent(nonce)}&pd_consent=1`));
+        return (await res.json()) as { status: string; data?: { id: string; role: string; token: string } };
+      }
+
+      const cabinetStatus = async (token: string) => {
+        const { GET } = await import('@/app/api/hub/carrier/vehicles/route');
+        return (await GET(new NextRequest('https://vedarai.ru/api/hub/carrier/vehicles', {
+          headers: { authorization: `Bearer ${token}` },
+        }))).status;
+      };
+
+      it('карточка с аккаунтом: чужой «Старт» по op_ → чат заявок записан, но вход чужого MAX — турист без кабинета', async () => {
+        const { rows: [owner] } = await pool.query<{ id: string }>(
+          `INSERT INTO users (email, name, password_hash, role, preferences)
+           VALUES ('forward-owner@test.invalid', 'Владелец', 'x', 'transfer', '{"roles":["transfer"]}') RETURNING id::text AS id`,
+        );
+        const { rows: [p] } = await pool.query<{ id: string }>(
+          `INSERT INTO partners (name, category, contact, is_verified, is_public, slug, user_id)
+           VALUES ('forward-card', 'transfer', '{}', TRUE, TRUE, 'forward-card', $1::uuid) RETURNING id::text AS id`,
+          [owner.id],
+        );
+
+        await openLink(p.id, FORWARDED, FORWARDED_DIALOG);
+        // Уведомления по op_ работают, как работали: чат и открывший записаны.
+        const { rows: [bound] } = await pool.query<{ chat: string; opener: string; user_id: string }>(
+          'SELECT max_chat_id::text AS chat, max_owner_user_id::text AS opener, user_id::text AS user_id FROM partners WHERE id = $1', [p.id],
+        );
+        expect(bound).toEqual({ chat: String(FORWARDED_DIALOG), opener: String(FORWARDED), user_id: owner.id });
+
+        // Но вход этого MAX — не в кабинет владельца.
+        const login = await loginAs(FORWARDED);
+        expect(login.status).toBe('authenticated');
+        expect(login.data?.role).toBe('tourist');
+        expect(login.data?.id).not.toBe(owner.id);
+        expect(await cabinetStatus(login.data!.token)).not.toBe(200);
+
+        // Аккаунт владельца и карточка не тронуты: MAX к нему не привязан.
+        const { rows: [after] } = await pool.query<{ max_user_id: string | null; is_active: boolean }>(
+          'SELECT max_user_id::text AS max_user_id, is_active FROM users WHERE id = $1', [owner.id],
+        );
+        expect(after).toEqual({ max_user_id: null, is_active: true });
+        expect((await pool.query('SELECT user_id::text AS u FROM partners WHERE id = $1', [p.id])).rows[0].u).toBe(owner.id);
+      });
+
+      it('карточка без аккаунта: чужой «Старт» по op_ → вход не заводит партнёрский аккаунт', async () => {
+        const OTHER = 740_002;
+        const { rows: [p] } = await pool.query<{ id: string }>(
+          `INSERT INTO partners (name, category, contact, is_verified, is_public, slug)
+           VALUES ('forward-card-free', 'transfer', '{}', TRUE, TRUE, 'forward-card-free') RETURNING id::text AS id`,
+        );
+        await openLink(p.id, OTHER, 9_740_002);
+        const login = await loginAs(OTHER);
+        expect(login.status).toBe('authenticated');
+        expect(login.data?.role).toBe('tourist');
+        expect(await cabinetStatus(login.data!.token)).not.toBe(200);
+        expect((await pool.query('SELECT user_id FROM partners WHERE id = $1', [p.id])).rows[0].user_id).toBeNull();
+        const { rows: [n] } = await pool.query<{ n: string }>(`SELECT COUNT(*)::text AS n FROM users WHERE max_user_id = $1 AND role <> 'tourist'`, [OTHER]);
+        expect(n.n).toBe('0');
+      });
+
+      it('владелец с записанным users.max_user_id (привязал сам) входит в свой кабинет и после чужого «Старт» по op_', async () => {
+        const OWN = 740_003;
+        const { rows: [owner] } = await pool.query<{ id: string }>(
+          `INSERT INTO users (email, name, password_hash, role, max_user_id, preferences)
+           VALUES ('forward-owner2@test.invalid', 'Владелец 2', 'x', 'transfer', $1, '{"roles":["transfer"]}') RETURNING id::text AS id`,
+          [OWN],
+        );
+        const { rows: [p] } = await pool.query<{ id: string }>(
+          `INSERT INTO partners (name, category, contact, is_verified, is_public, slug, user_id)
+           VALUES ('forward-card-own', 'transfer', '{}', TRUE, TRUE, 'forward-card-own', $1::uuid) RETURNING id::text AS id`,
+          [owner.id],
+        );
+        await openLink(p.id, 740_004, 9_740_004);
+        const login = await loginAs(OWN);
+        expect(login.status).toBe('authenticated');
+        expect(login.data).toMatchObject({ id: owner.id, role: 'transfer' });
+        expect(await cabinetStatus(login.data!.token)).toBe(200);
+      });
     });
   });
 });

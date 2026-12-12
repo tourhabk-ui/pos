@@ -28,8 +28,11 @@
  * lib/safety/road-basis.ts, а приносит фото раннер второй ходкой.
  */
 import { detectRoadRestriction, mchs_zones, saveEvent, type ParseResult, type SeismicEvent } from '@/lib/services/safety/seismic-parser';
+import { keepingScheduleTerms, withoutOpeningScheduleTerms } from '@/lib/safety/schedule-terms';
+import { detectParkRouteOpening, parkRouteOpeningTitle } from '@/lib/safety/park-closure';
 import { decodeHtmlEntities } from '@/lib/html/entities';
 import { stripTags } from '@/lib/html/text';
+import { clipAtWord } from '@/lib/text/clip-at-word';
 
 export const ROAD_CHANNEL = 'pravonarul';
 /** Сколько последних постов страницы разбирать: t.me/s отдаёт около двадцати. */
@@ -47,6 +50,46 @@ export interface ChannelPost {
   text: string;
   datetime: string;
   photos: string[];
+  /**
+   * В разметке поста было зачёркнутое (`<s>`, `<del>`, `<strike>`). Текст
+   * поста — как на экране без зачёркивания, тем же, что читают все правила;
+   * отметка нужна одному решению: вырезать ли из поста «сроки открытия и
+   * закрытия» (`keepsScheduleTerms`, оба канала). Пост, собранный из
+   * текста, а не из разметки, зачёркнутого не несёт — поля у него нет.
+   */
+  struck?: boolean;
+  /**
+   * Край цитаты или блока кода (`<blockquote>`, `<pre>`) прилегает к тексту
+   * без переноса строки. На экране блок — своя строка, а в тексте поста его
+   * край склеивает соседние строки: «Вилючинский перевал —» в конце пункта
+   * читалось бы как тире между словами (шестая проверка 10.12). Текст поста
+   * остаётся как на main; отметка служит тому же решению, что и `struck`.
+   */
+  gluedBlock?: boolean;
+}
+
+/** Открывающий тег зачёркнутого в разметке поста: `<s>`, `<del>`, `<strike>`. */
+const STRUCK_TAG_RE = /<(?:s|del|strike)\b[^>]*>/i;
+/** Край блока в разметке поста: открывающий и закрывающий тег цитаты и кода. */
+const BLOCK_EDGE_RE = /<\/?(?:blockquote|pre)\b[^>]*>/gi;
+/** Метка края блока на время проверки: в тексте поста такого знака нет. */
+const EDGE_MARK = '\u0001';
+/** Видимый знак, край блока и снова видимый знак — в одной строке. */
+const GLUED_EDGE_RE = /[^\s\u0001][^\S\n]*(?:\u0001[^\S\n]*)+[^\s\u0001]/u;
+
+/** Край цитаты или кода в разметке поста склеивает две строки текста. */
+function hasGluedBlockEdge(html: string): boolean {
+  const marked = html.replace(/<br\s*\/?>/gi, '\n').replace(BLOCK_EDGE_RE, EDGE_MARK);
+  return GLUED_EDGE_RE.test(decodeHtmlEntities(stripTags(marked)));
+}
+
+/**
+ * Не вырезать из поста «сроки открытия и закрытия»: в разметке было
+ * зачёркнутое или край блока, склеенный с текстом. Оба канала судят такой
+ * пост внутри `keepingScheduleTerms`.
+ */
+export function keepsScheduleTerms(post: ChannelPost): boolean {
+  return post.struck === true || post.gluedBlock === true;
 }
 
 /**
@@ -66,6 +109,10 @@ export function parseChannelPosts(html: string, channel: string = ROAD_CHANNEL):
     const text = textMatch
       ? decodeHtmlEntities(stripTags(textMatch[1].replace(/<br\s*\/?>/gi, '\n'))).replace(/[ \t]+\n/g, '\n').trim()
       : '';
+    // Зачёркнутое — отметкой, а не знаками в тексте: «~временно~ закрыли»
+    // сломало бы правила закрытия (пятая проверка 10.12).
+    const struck = textMatch ? STRUCK_TAG_RE.test(textMatch[1]) : false;
+    const gluedBlock = textMatch ? hasGluedBlockEdge(textMatch[1]) : false;
     const timeMatch = /<time[^>]+datetime="([^"]+)"/.exec(chunk);
     const photos = [...chunk.matchAll(/tgme_widget_message_photo_wrap[^"]*"[^>]*style="[^"]*background-image:url\('([^']+)'\)/g)]
       .map((m) => m[1])
@@ -77,6 +124,8 @@ export function parseChannelPosts(html: string, channel: string = ROAD_CHANNEL):
       text,
       datetime: timeMatch[1],
       photos,
+      struck,
+      gluedBlock,
     });
     if (posts.length >= MAX_POSTS) break;
   }
@@ -152,7 +201,13 @@ export function classifyRoadChannelPost(post: ChannelPost): SeismicEvent | null 
   const text = post.text;
   if (text.length < 20) return null;
   if (INCIDENT_RE.test(text) || CITY_STREET_RE.test(text) || REOPEN_RE.test(text)) return null;
-  const road = detectRoadRestriction(text.toLowerCase()) ?? (CHANNEL_ROAD_RE.test(text) ? { severity: 2 as const } : null);
+  // «Сроки открытия и закрытия» в новости об открытии — не закрытие ни для
+  // общего правила, ни для оборотов канала (пост об открытии маршрута 10.12).
+  // В посте с зачёркнутым пара остаётся: зачёркнутое «Перевал открыт» —
+  // открытие, которое канал снял (находка проверки 10.12). Так же — в посте,
+  // где край цитаты склеил строки (`keepsScheduleTerms`).
+  const road = keepingScheduleTerms(keepsScheduleTerms(post), () => detectRoadRestriction(text.toLowerCase())
+    ?? (CHANNEL_ROAD_RE.test(withoutOpeningScheduleTerms(text)) ? { severity: 2 as const } : null));
   if (!road) return null;
   const publishedAt = new Date(post.datetime);
   if (Number.isNaN(publishedAt.getTime())) return null;
@@ -168,10 +223,52 @@ export function classifyRoadChannelPost(post: ChannelPost): SeismicEvent | null 
     published_at: publishedAt,
     alert_type: 'road_closure',
     severity: road.severity,
-    title: clean.split('\n')[0].replace(/[,;:\s]+$/, '').slice(0, 200) || 'Ограничение проезда',
+    // По границе слова с многоточием (10.12, скриншот владельца): срез на
+    // 200-м знаке дал пуш «…шинами низкого давл.» — пуш дописал к обрывку точку.
+    title: clipAtWord(clean.split('\n')[0].replace(/[,;:\s]+$/, ''), 199) || 'Ограничение проезда',
     description: clean.slice(0, 800),
     affected_zones: mchs_zones(clean),
     expires_hours: hours,
+  };
+}
+
+/**
+ * Пост канала об открытии маршрута парка → улика для прохода привязки, или
+ * null (слово владельца 10.12 «1», #4266). Пост 19174 «Природный парк
+ * «Вулканы Камчатки» открыл маршрут «На Авачинский перевал и экструзию
+ * Верблюд: зимний на колёсной технике»» до 10.12 уходил закрытием дороги, с
+ * #4256 — никуда, и карточки перевала и Верблюда оставались жёлтыми «тропы
+ * парка закрыты». Распознаватель — тот же строгий, что у сводок
+ * (detectParkRouteOpening). Время у поста канала настоящее (`<time>` в
+ * разметке), и сводку о закрытии, опубликованную позже, оно не перебивает.
+ *
+ * Строка рождается истёкшей, как сводка об открытии: в ленту она не идёт.
+ * Свой id с хвостом: у того же поста мог остаться id строки закрытия дороги,
+ * записанной до #4256, и открытие ушло бы в «уже есть».
+ */
+export function classifyRoadChannelOpening(post: ChannelPost): SeismicEvent | null {
+  const text = post.text;
+  if (text.length < 20) return null;
+  // Зачёркнутое в посте — снятое каналом сообщение, а в тексте поста его не
+  // отличить от действующего; край цитаты склеивает строки. Открытие из
+  // такого поста не пишется: ложное открытие делает место зелёным.
+  if (keepsScheduleTerms(post)) return null;
+  const publishedAt = new Date(post.datetime);
+  if (Number.isNaN(publishedAt.getTime())) return null;
+  const clean = text.replace(/\n*@pravonarul\s*$/i, '').trim();
+  const opening = detectParkRouteOpening(clean, publishedAt);
+  if (!opening) return null;
+  return {
+    source_id: `${post.id}/route-opening`,
+    source_url: post.url,
+    published_at: publishedAt,
+    alert_type: 'park_route_opening',
+    severity: 0,
+    title: parkRouteOpeningTitle(opening.routes),
+    description: clean.slice(0, 800),
+    affected_zones: [],
+    ...(opening.parks.length > 0 ? { affected_parks: opening.parks } : {}),
+    expires_hours: 0,
   };
 }
 
@@ -185,14 +282,18 @@ export async function ingestRoadChannelHtml(html: string, channel: string = ROAD
   const posts = parseChannelPosts(html, channel);
   const result: RoadChannelResult = { events: [], inserted: 0, skipped: 0, errors: [], rawItems: posts.length, photoCandidates: [] };
   for (const post of posts) {
-    const event = classifyRoadChannelPost(post);
+    // Ограничение проезда — своей веткой; пост, который ею не взят, ещё может
+    // быть открытием маршрута парка (#4266).
+    const event = classifyRoadChannelPost(post) ?? classifyRoadChannelOpening(post);
     if (!event) continue;
     result.events.push(event);
     try {
       const status = await saveEvent(event);
       if (status === 'inserted') result.inserted++;
       else result.skipped++;
-      if (post.photos[0]) result.photoCandidates.push({ external_id: post.id, photo_url: post.photos[0] });
+      // Основание на снимке ищется только у ограничения проезда: у открытия
+      // маршрута приказа на фото нет, и id у него свой.
+      if (post.photos[0] && event.alert_type === 'road_closure') result.photoCandidates.push({ external_id: post.id, photo_url: post.photos[0] });
     } catch (e) {
       result.errors.push((e as Error).message);
     }

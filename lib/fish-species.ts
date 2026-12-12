@@ -233,6 +233,15 @@ export const FISH_SPECIES: FishSpecies[] = [
       src: '/images/fish/mikizha.jpg',
       alt: 'Микижа (Oncorhynchus mykiss) — рисунок: пятнистое тело с розовой полосой вдоль бока',
     },
+    // Проходная форма (камчатская сёмга) — в перечне приказа Минприроды от 24.03.2020 № 162.
+    // Формулировка нейтральная: без запрета лова, штрафов и «отпустить».
+    leadAnswer: {
+      text: 'Проходная форма микижи (камчатская сёмга) занесена в Красную книгу Российской Федерации.',
+      source: {
+        title: 'Приказ Минприроды России от 24.03.2020 № 162: перечень объектов Красной книги РФ',
+        url: 'https://fish.gov.ru/wp-content/uploads/2025/10/prikaz-ministerstva-prirodnyh-resursov-i-ekologii-rf-ot-24-marta-2020-g-n-162-ob.pdf',
+      },
+    },
   },
   {
     id: 'kharius',

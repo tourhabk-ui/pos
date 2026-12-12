@@ -128,7 +128,7 @@ function KanbanCard({ lead, columnKey, href }: { lead: Lead; columnKey: LeadStat
         ) : (
           <Sensitive as="span" className="font-medium text-sm text-[var(--text-primary)] truncate">{lead.name}</Sensitive>
         )}
-        <ScoreBadge score={lead.ai_score} />
+        <ScoreBadge score={lead.ai_score} ai={!!lead.ai_summary} />
       </div>
       {exactStatus && (
         <span className={`inline-block mt-1 text-[10px] px-1.5 py-0.5 rounded-full font-medium ${exactStatus.color}`}>{exactStatus.label}</span>

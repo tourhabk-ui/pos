@@ -1,5 +1,12 @@
 /**
- * Вход через MAX/Telegram находит кабинет партнёра (03.11, миграция 1386).
+ * СНЯТО С ВХОДОВ (flo/no-login-by-forwarded-op-link). Ни /api/auth/max/status,
+ * ни /api/auth/telegram эту функцию больше не вызывают, и вызывать её из входа
+ * нельзя: id в partners.*_owner_user_id / *_chat_id пишет пересылаемая ссылка
+ * op_, поэтому «вход по этому id» отдаёт кабинет тому, кому ссылку переслали
+ * (CHAT_MINIAPPS_PLAN §6.2 п. 5). Сторож — tests/unit/op-link-no-login.test.ts.
+ * Файл остался из-за миграций 1386/1387 и их тестов; данные не тронуты.
+ *
+ * Вход через MAX/Telegram находил кабинет партнёра (03.11, миграция 1386).
  *
  * Вход искал только users.max_user_id / users.telegram_id, а подключение бота
  * пишет MAX/Telegram в partners / operator_members — и оператор попадал в

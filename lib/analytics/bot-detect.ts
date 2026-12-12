@@ -135,9 +135,11 @@ export function botFamily(userAgent: string | null | undefined): string {
  * Свой ли это домен. Реферер с собственного домена — не «источник перехода»,
  * а внутренняя навигация; попав в список внешних, он врёт про приток.
  * tourhab.ru — прежнее имя платформы, оно продолжает приводить людей
- * редиректами, и его переходы тоже наши.
+ * редиректами, и его переходы тоже наши. Тот же список — у источника визита
+ * заявки (lib/leads/visit-source, #4237): свой домен там не канал.
  */
-const OWN_HOSTS = ['vedarai.ru', 'tourhab.ru', 'tourhabk.ru', 'localhost'];
+export const OWN_REFERRER_HOSTS: readonly string[] = ['vedarai.ru', 'tourhab.ru', 'tourhabk.ru', 'localhost'];
+const OWN_HOSTS = OWN_REFERRER_HOSTS;
 
 export function isOwnReferrer(referrer: string | null | undefined): boolean {
   if (!referrer) return false;

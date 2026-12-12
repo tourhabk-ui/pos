@@ -72,6 +72,15 @@ export interface LandingDesign {
    * флаг выставлен; общий шаблон остальных посадочных не меняется.
    */
   compact?: boolean;
+  /**
+   * Блок туров — сразу под «Коротко», выше оглавления и текстовых разделов
+   * (сезонные страницы с ценой в первом экране: /novyj-god-na-kamchatke).
+   * Без флага порядок прежний: текст до блока, блок, текст после.
+   * В compact-вёрстке не действует (там свой порядок).
+   */
+  toursAfterLead?: boolean;
+  /** В ItemList подборки у каждого тура — TouristTrip с Offer (цена из базы, не из текста). */
+  itemListOffers?: boolean;
 }
 
 export const CALLOUT_KICKER: Record<CalloutKind, string> = {
@@ -184,7 +193,7 @@ export const LANDING_DESIGN: Readonly<Record<string, LandingDesign>> = {
     hero: HELICOPTER,
     callouts: [{ starts: 'Большинство музеев Камчатки работает только по предварительной записи', kind: 'tip' }],
   },
-  'novyj-god-na-kamchatke': { hero: AURORA },
+  'novyj-god-na-kamchatke': { hero: AURORA, toursAfterLead: true, itemListOffers: true },
   'propusk-ustoj-m-vilyuchinskij-pereval': {
     hero: { ...VILYUCH, caption: 'Вулкан Вилючинский, карточка места на Ведаре. Это не пункт пропуска «Устой-М».' },
     callouts: [

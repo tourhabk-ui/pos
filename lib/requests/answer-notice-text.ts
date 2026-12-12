@@ -48,8 +48,10 @@ import type { DateCheck } from '@/lib/trips/date-check';
 import { PLACE_COLOR_WORD } from '@/lib/safety/place-day-status';
 import { OFFER_ORDER_NOTE_ON_DATE_RU } from '@/lib/tours/offer-order';
 import { plural } from '@/lib/home/data-freshness';
+import { VEDAR_SEATS_TAG } from '@/lib/tours/seats-origin';
 import {
   otherOfferMoreToursWords, otherOfferSeatsWords, otherOffersMoreCompaniesWords, otherOffersNoteWords,
+  type OtherOfferSeats,
 } from '@/lib/requests/other-offers-words';
 
 export type NoticeAnswer = 'no_seats' | 'decline' | 'other_date';
@@ -122,8 +124,11 @@ export interface OfferLine {
   title: string;
   /** Цена словами с единицей; null — не записана. */
   price: string | null;
-  /** `calendar` — в календаре на дату хватает мест; `by_request` — календаря нет, дату подтверждает оператор. */
-  seats: 'calendar' | 'by_request';
+  /**
+   * `calendar` — в календаре на дату хватает мест; `vedar` — по календарю тоже, но число мест назвал Ведар, а не
+   * оператор; `by_request` — календаря нет, дату подтверждает оператор.
+   */
+  seats: OtherOfferSeats;
   /** Полный адрес формы заявки тура с датой и числом людей. */
   url: string;
   /** Сколько ещё туров этой компании к месту могут принять на дату. */
@@ -579,11 +584,17 @@ export const MANAGER_OFFERS_MAX = 3;
  * продиктовать; страница места — одна. После отказа по погоде, у большой
  * группы и когда список не прочитался, строки нет (answerWantsOffers).
  */
+function managerSeatsWords(seats: OtherOfferSeats): string {
+  if (seats === 'calendar') return 'в календаре места есть';
+  if (seats === 'vedar') return `дату открыл Ведар — ${VEDAR_SEATS_TAG}`;
+  return 'дату подтверждает оператор';
+}
+
 function managerOffersNote(f: NoticeFacts, o: OffersBlock): string | null {
   if (!answerWantsOffers(f) || o.kind !== 'offers' || o.offers.length === 0) return null;
   const shown = o.offers.slice(0, MANAGER_OFFERS_MAX);
   const names = shown.map((x) => `«${escapeHtml(clip(x.partnerName, OFFER_NAME_CHARS))}» — тур «${escapeHtml(clip(x.title, OFFER_NAME_CHARS))}» `
-    + `(${x.said === 'take' ? 'ответила Ведару: возьмёт' : x.seats === 'calendar' ? 'в календаре места есть' : 'дату подтверждает оператор'})`);
+    + `(${x.said === 'take' ? 'ответила Ведару: возьмёт' : managerSeatsWords(x.seats)})`);
   const rest = o.more + (o.offers.length - shown.length);
   const basis = shown.some((x) => x.said === 'take') ? 'по календарю Ведара и ответам компаний' : 'по календарю Ведара, это не ответ компаний';
   return `Кого ещё можно назвать клиенту на эту дату — к месту «${escapeHtml(clip(o.placeName, OFFER_NAME_CHARS))}», ${basis}: `

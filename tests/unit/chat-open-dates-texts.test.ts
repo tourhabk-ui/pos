@@ -213,7 +213,7 @@ describe('ревью 22.10: длинное режется в списках, а 
     const { text, canOpen } = proposalText(view(perDate));
     expect(canOpen).toBe(true);
     expect(text.length).toBeLessThanOrEqual(MAX_MESSAGE_CHARS);
-    expect(text).toMatch(/У вас включено автоподтверждение: брони на эти даты подтвердятся сразу\./);
+    expect(text).toMatch(/У вас включено автоподтверждение: брони с сайта на эти даты подтвердятся сразу\./);
     expect(text).toMatch(/В туре группа до 6 человек/);
     expect(text).toMatch(/Пока ничего не изменилось\. Открыть\? Предложение действует 30 минут\.$/);
     // Причина одна на 20 дат — названа один раз и коротко.

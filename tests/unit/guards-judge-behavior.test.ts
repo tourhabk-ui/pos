@@ -92,7 +92,6 @@ const KNOWN_JSX_LITERAL_GUARDS: Record<string, number> = {
   'park-permit.test.ts': 4,
   'partner-channel-banner.test.ts': 1,
   'partner-mcp-auth.test.ts': 1,
-  'partner-short-address.test.ts': 1,
   'password-reset.test.ts': 2,
   'photo-lightbox.test.tsx': 1,
   'place-access-text.test.ts': 1,
