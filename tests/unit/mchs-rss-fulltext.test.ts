@@ -116,3 +116,52 @@ describe('экранированную разметку разворачивае
     expect(textFromEscapedHtml('')).toBe('');
   });
 });
+
+describe('кавычки в RSS МЧС разворачиваются при разборе', () => {
+  it('&quot; в title и description становится кавычками', () => {
+    const xml = `<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0"><channel>
+  <item>
+    <title>выброс в городском округе &quot;поселок Палана&quot;</title>
+    <description>не исключается выпадение пепла в городском округе &quot;поселок Палана&quot;</description>
+    <pubDate>Sun, 06 Dec 26 05:30:00 +1200</pubDate>
+    <link>https://41.mchs.gov.ru/example</link>
+  </item>
+</channel></rss>`;
+    const [item] = parseMchsItems(xml);
+    expect(item.title).toBe('выброс в городском округе "поселок Палана"');
+    expect(item.desc).toBe('не исключается выпадение пепла в городском округе "поселок Палана"');
+    expect(item.title).not.toContain('&quot;');
+  });
+
+  it('&#34; в title тоже разворачивается', () => {
+    const xml = `<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0"><channel>
+  <item>
+    <title>округ &#34;поселок Палана&#34;</title>
+    <description></description>
+    <pubDate>Sun, 06 Dec 26 05:30:00 +1200</pubDate>
+    <link>https://41.mchs.gov.ru/example</link>
+  </item>
+</channel></rss>`;
+    expect(parseMchsItems(xml)[0].title).toBe('округ "поселок Палана"');
+  });
+
+  it('хвост &quot; после разворота экранированного full-text остаётся сущностью до чтения', () => {
+    // textFromEscapedHtml делает один проход: &amp;quot; → &quot;.
+    // Второй полный разворот здесь сознательно не делаем (&amp;lt; должно
+    // остаться строкой &lt;). Хвост снимает decodeAlertText при чтении.
+    const xml = `<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:yandex="http://news.yandex.ru"><channel>
+  <item>
+    <title>Сводка</title>
+    <description></description>
+    <pubDate>Sun, 06 Dec 26 05:30:00 +1200</pubDate>
+    <link>https://41.mchs.gov.ru/example</link>
+    <yandex:full-text>&lt;p&gt;в городском округе &amp;quot;поселок Палана&amp;quot; не исключается выпадение пепла&lt;/p&gt;</yandex:full-text>
+  </item>
+</channel></rss>`;
+    const [item] = parseMchsItems(xml);
+    expect(item.desc).toBe('в городском округе &quot;поселок Палана&quot; не исключается выпадение пепла');
+  });
+});

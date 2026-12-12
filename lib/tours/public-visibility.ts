@@ -27,6 +27,7 @@
  */
 
 import { testPartnerTourSql } from '@/lib/partners/test-profile';
+import { serviceTourSql } from '@/lib/tours/service-tour';
 import { partnerOffStorefrontIdSql } from '@/lib/operators/site-pause';
 
 function checkTourAlias(fn: string, alias: string): void {
@@ -54,7 +55,10 @@ export function publicTourSql(alias = 'ot'): string {
   // «Разберись с Местечком», lib/operators/site-pause): каталог, поиск, план,
   // главная, Кузьмич и MCP зовут этот шлюз.
   const operatorColumn = alias ? `${alias}.operator_id` : 'operator_tours.operator_id';
-  return `(${tourFlagsSql(alias)} AND NOT ${partnerOffStorefrontIdSql(operatorColumn)})`;
+  // Служебный тур проверки оплаты — не на витрине (владелец 11.12.2026,
+  // «служебный убираем»; lib/tours/service-tour.ts). По прямой ссылке
+  // карточка открывается: tourOpenByLinkSql ниже этого условия не несёт.
+  return `(${tourFlagsSql(alias)} AND NOT ${serviceTourSql(alias)} AND NOT ${partnerOffStorefrontIdSql(operatorColumn)})`;
 }
 
 /**

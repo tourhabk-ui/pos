@@ -8,7 +8,7 @@ import { describe, it, expect } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { QueryLandingView } from '@/components/seo/QueryLanding';
 import { QUERY_LANDINGS, landingByKey } from '@/lib/seo/query-landings';
-import { landingFaq, monthsWords, seasonMonths } from '@/lib/seo/query-landing-faq';
+import { landingFaq, monthsWords, priceRangesWords, seasonMonths } from '@/lib/seo/query-landing-faq';
 import { landingSummary } from '@/lib/seo/query-landing-view';
 import type { LandingTourRow } from '@/lib/seo/query-landings-data';
 
@@ -44,6 +44,44 @@ describe('вопросы с ответом из туров', () => {
     const faq = landingFaq(landingByKey('ru-geysers'), tours, null);
     expect(faq[0]!.q).toBe('Сколько стоят туры в Долину гейзеров?');
     expect(sp(faq[0]!.a)).toBe('По турам на этой странице — от 45 000 ₽ до 120 000 ₽ за человека (2 тура); 300 000 ₽ за группу (1 тур). Это цены, которые операторы указали на Ведаре; итог называет оператор при подтверждении заявки. У 1 тура цена записана иначе или не записана — она в карточке тура.');
+  });
+  it('цена: туры «за чел./день» называются отдельной вилкой, а не прячутся в «записана иначе» (/rybalka-na-kamchatke-tury, 12.12)', () => {
+    const fishing: LandingTourRow[] = [
+      { ...base, id: '1', base_price: '140000', price_unit: 'per_person' },
+      { ...base, id: '2', base_price: '18000', price_unit: 'per_day_per_person' },
+      { ...base, id: '3', base_price: '22000', price_unit: 'per_day_per_person' },
+      { ...base, id: '4', base_price: '28000', price_unit: 'per_day_per_person' },
+      { ...base, id: '5', base_price: '25000', price_unit: 'per_day_per_person' },
+      { ...base, id: '6', base_price: '20000', price_unit: 'per_day_per_person' },
+    ];
+    const a = sp(landingFaq(landingByKey('ru-geysers'), fishing, null)[0]!.a);
+    expect(a).toBe('По турам на этой странице — 140 000 ₽ за человека (1 тур); от 18 000 ₽ до 28 000 ₽ за человека в день (5 туров). Это цены, которые операторы указали на Ведаре; итог называет оператор при подтверждении заявки.');
+    expect(a).not.toContain('записана иначе');
+  });
+  it('цена: только «за чел./день»; смесь с группой и неизвестной единицей — число туров сходится', () => {
+    const only = sp(landingFaq(landingByKey('ru-geysers'), [{ ...base, base_price: '20000', price_unit: 'per_day_per_person' }], null)[0]!.a);
+    expect(only).toMatch(/^По турам на этой странице — 20 000 ₽ за человека в день \(1 тур\)\./);
+    const mix: LandingTourRow[] = [
+      { ...base, id: '1', base_price: '45000' },
+      { ...base, id: '2', base_price: '18000', price_unit: 'per_day_per_person' },
+      { ...base, id: '3', base_price: '300000', price_unit: 'per_tour' },
+      { ...base, id: '4', base_price: '9000', price_unit: 'per_hour' },
+      { ...base, id: '5', base_price: '0', price_unit: 'per_person' },
+    ];
+    const a = sp(landingFaq(landingByKey('ru-geysers'), mix, null)[0]!.a);
+    expect(a).toContain('45 000 ₽ за человека (1 тур); 18 000 ₽ за человека в день (1 тур); 300 000 ₽ за группу (1 тур).');
+    expect(a).toContain('У 2 туров цена записана иначе или не записана');
+  });
+  it('цена по-английски: «per person per day»; priceRangesWords даёт тот же текст и остаток', () => {
+    const t: LandingTourRow[] = [
+      { ...base, id: '1', base_price: '18000', price_unit: 'per_day_per_person' },
+      { ...base, id: '2', base_price: '28000', price_unit: 'per_day_per_person' },
+      { ...base, id: '3', base_price: '9000', price_unit: 'per_hour' },
+    ];
+    expect(sp(priceRangesWords(t, 'en')!.text)).toBe('18,000 RUB to 28,000 RUB per person per day (2 tours)');
+    expect(priceRangesWords(t, 'en')!.rest).toBe(1);
+    expect(sp(priceRangesWords(t, 'ru')!.text)).toBe('от 18 000 ₽ до 28 000 ₽ за человека в день (2 тура)');
+    expect(priceRangesWords([{ base_price: '9000', price_unit: 'per_hour' }], 'ru')).toBeNull();
   });
   it('сезон: месяцы по данным операторов, ближайшая дата, у скольких сезон не записан', () => {
     const faq = landingFaq(landingByKey('ru-kurile'), tours, '2026-12-05');

@@ -44,7 +44,7 @@ describe('экран SOS: позвонить — первым (#1779)', () => {
   });
 
   it('серверное «уведомления не настроены» туристу не показывается', () => {
-    expect(read('components/PWA/PushSafetyOffer.tsx')).toMatch(/<PushSubscribeButton audience="tourist" \/>/);
+    expect(read('components/PWA/PushSafetyOffer.tsx')).toMatch(/<PushSubscribeButton audience="tourist"/);
     const btn = read('components/PWA/PushSubscribeButton.tsx');
     expect(btn).toMatch(/audience === 'tourist'/);
     // Не молча: состояние уходит в консоль (§4.0).

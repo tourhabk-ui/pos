@@ -84,6 +84,13 @@ describe('isPublicApiPath — кого Edge пускает без токена',
   it('не-API путь публичным не считается', () => {
     expect(isPublicApiPath('/hub/admin', 'GET')).toBe(false);
   });
+
+  it('мини-приложение: my-trip на GET и voucher на POST открыты на Edge, другие методы нет (07.12)', () => {
+    expect(isPublicApiPath('/api/miniapp/my-trip', 'GET')).toBe(true);
+    expect(isPublicApiPath('/api/miniapp/my-trip', 'POST')).toBe(false);
+    expect(isPublicApiPath('/api/miniapp/voucher', 'POST')).toBe(true);
+    expect(isPublicApiPath('/api/miniapp/voucher', 'GET')).toBe(false);
+  });
 });
 
 describe('реестр не содержит записей-пустышек', () => {

@@ -14,6 +14,7 @@ import { pool } from '@/lib/db-pool';
 import { CRON_REGISTRY, entriesByTier, type CronTier } from '@/lib/agents/cron-registry';
 import { computeLiveness, overallPosture, type LivenessStatus } from '@/lib/agents/cron-liveness';
 import { EXTERNAL_SCHEDULE, MANUAL_ENDPOINTS, ORCHESTRATOR_STAGES } from '@/lib/agents/cron-schedulers';
+import { RUN_ALIVE_SKIP_REASONS } from '@/lib/agents/run-skip-reasons';
 
 export const dynamic = 'force-dynamic';
 
@@ -42,6 +43,12 @@ export async function GET(request: NextRequest) {
   // Последний запуск по каждому инструментированному agent_id
   const agentIds = Array.from(new Set(CRON_REGISTRY.map(e => e.agentId).filter((x): x is string => x !== null)));
   const lastByAgent = new Map<string, LastRow>();
+  // Внешние кроны с телеметрией (leads-followup, digest — П1, 11.12): расписание
+  // у них снаружи, но каждый прогон роут пишет в agent_run_history сам.
+  const externalAgentIds = Object.values(EXTERNAL_SCHEDULE).map(d => d.agentId).filter((x): x is string => !!x);
+  const lastWorkByAgent = new Map<string, LastRow>();
+  /** Последняя строка, по которой роут жив: работа или пропуск из `RUN_ALIVE_SKIP_REASONS`. */
+  const lastAliveByAgent = new Map<string, LastRow>();
 
   if (agentIds.length > 0) {
     try {
@@ -53,6 +60,43 @@ export async function GET(request: NextRequest) {
         [agentIds],
       );
       for (const r of rows) lastByAgent.set(r.agent_id, r);
+    } catch (err) {
+      return NextResponse.json(
+        { success: false, error: err instanceof Error ? err.message : 'Ошибка БД' },
+        { status: 500 },
+      );
+    }
+  }
+
+  // У внешних — последняя запись о РАБОТЕ, а не о пропуске. Дайджест пишет
+  // строку на каждый стук супервизора («вне окна», «уже отправлен»): по
+  // последней строке любого вида день без дайджеста читался бы «прогон 5 минут
+  // назад, успех» (проверка 11.12). Пропуск узнаётся по `metadata.skip_reason`.
+  //
+  // Жив ли прогон, судит и пропуск по тихим часам (`RUN_ALIVE_SKIP_REASONS`):
+  // очередь ночью стучится и не работает по правилу, а не по сбою. Без него
+  // каждую ночь панель говорила бы «опоздал». Последним прогоном с работой он
+  // не считается: иначе ночная строка «успех» прятала бы сбой прогона перед
+  // ней до утра, а при удачном утре — навсегда (ревью 11.12).
+  if (externalAgentIds.length > 0) {
+    try {
+      const { rows } = await pool.query<LastRow>(
+        `SELECT DISTINCT ON (agent_id) agent_id, status, started_at::text
+           FROM agent_run_history
+          WHERE agent_id = ANY($1) AND COALESCE(metadata->>'skip_reason', '') = ''
+          ORDER BY agent_id, started_at DESC`,
+        [externalAgentIds],
+      );
+      for (const r of rows) lastWorkByAgent.set(r.agent_id, r);
+      const alive = await pool.query<LastRow>(
+        `SELECT DISTINCT ON (agent_id) agent_id, status, started_at::text
+           FROM agent_run_history
+          WHERE agent_id = ANY($1)
+            AND (COALESCE(metadata->>'skip_reason', '') = '' OR metadata->>'skip_reason' = ANY($2::text[]))
+          ORDER BY agent_id, started_at DESC`,
+        [externalAgentIds, [...RUN_ALIVE_SKIP_REASONS]],
+      );
+      for (const r of alive.rows) lastAliveByAgent.set(r.agent_id, r);
     } catch (err) {
       return NextResponse.json(
         { success: false, error: err instanceof Error ? err.message : 'Ошибка БД' },
@@ -108,13 +152,42 @@ export async function GET(request: NextRequest) {
   // и не обещал запускать. Отдаём отдельно, чтобы «не знаю» было ВИДНО, а не
   // отсутствовало (§4.0): молчание панели читается как «всё запланировано».
   const outside = {
-    external: Object.entries(EXTERNAL_SCHEDULE).map(([endpoint, d]) => ({
-      endpoint: `/api/cron/${endpoint}`,
-      note: d.note,
-      writes: d.writes,
-      // Подтвердить исполнение из репозитория нечем — так и говорим.
-      liveness: 'unverifiable' as const,
-    })),
+    external: Object.entries(EXTERNAL_SCHEDULE).map(([endpoint, d]) => {
+      const declared = {
+        endpoint: `/api/cron/${endpoint}`,
+        note: d.note,
+        writes: d.writes,
+        // Подтвердить расписание из репозитория нечем — так и говорим.
+        liveness: 'unverifiable' as const,
+      };
+      if (!d.agentId) return declared;
+      // Расписание снаружи по-прежнему «не знаю» (liveness не меняется). Но роут
+      // сам пишет прогоны, и идёт ли РАБОТА, уже измеримо: последний прогон и
+      // суждение «жив / опоздал / мёртв» по ожидаемому периоду — тем же правилом,
+      // что у кронов реестра (computeLiveness, разряд ops). Панель их показывает
+      // (П1, 11.12).
+      const last = lastWorkByAgent.get(d.agentId) ?? null;
+      const beat = lastAliveByAgent.get(d.agentId) ?? null;
+      const work = computeLiveness(
+        { everyMin: d.everyMin, tier: 'ops', agentId: d.agentId },
+        last ? new Date(last.started_at).getTime() : null,
+        now,
+      );
+      const alive = computeLiveness(
+        { everyMin: d.everyMin, tier: 'ops', agentId: d.agentId },
+        beat ? new Date(beat.started_at).getTime() : null,
+        now,
+      );
+      return {
+        ...declared,
+        agent_id: d.agentId,
+        last_run: last?.started_at ?? null,
+        last_status: last?.status ?? null,
+        minutes_since: work.minutesSince,
+        expected_every_min: d.everyMin,
+        run_liveness: alive.status,
+      };
+    }),
     // Стадии оркестратора — единственные из «вне GitHub Actions», чья живость
     // ИЗМЕРИМА: она равна живости прогона-хозяина. Отдаём их отдельно от
     // external, чтобы «идёт с эволюцией» не смешивалось с «не знаю».

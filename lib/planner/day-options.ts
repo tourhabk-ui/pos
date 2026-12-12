@@ -23,6 +23,7 @@ import { tourGroup } from './plan-ops';
 import { ACTIVITY_CONSTRAINTS, normalizeActivity, type TransportType } from './constants';
 import { weatherKindOfActivity, WEATHER_KIND_SHORT } from './weather-plan-b';
 import { weatherKitLine } from './weather-kit';
+import { VEDAR_SEATS_DATE_TEXT, VEDAR_SEATS_SHORT_TEXT } from '@/lib/tours/seats-origin';
 
 /** Вариант дня — как его отдаёт GET /api/planner/day-options. */
 export interface DayOption {
@@ -68,6 +69,7 @@ export interface CompareDay {
   availabilityCheckedAt?: string;
   availableDate?: string;
   slotsRemaining?: number;
+  vedarSeats?: boolean;
   capacityWarning?: string;
   dayWarnings: string[];
   activityMode?: 'operator' | 'self' | 'open';
@@ -116,12 +118,27 @@ export function optionTotal(o: DayOption, people: number): number | null {
   return groupTotal(o.read.realPrice ?? null, o.priceUnit, people, o.maxParticipants);
 }
 
-/** Строка о местах на дату — три исхода и тур без календаря. */
-function seatsFact(availability: 'open' | 'none' | 'unread' | undefined, calendar: 'dated' | 'request' | undefined, remaining?: number): OptionFact {
+/**
+ * Строка о местах на дату — три исхода и тур без календаря. Дату открыл
+ * Ведар (`vedar`) — без числа и не «есть места»: их оператор не подтверждал.
+ */
+function seatsFact(availability: 'open' | 'none' | 'unread' | undefined, calendar: 'dated' | 'request' | undefined, remaining?: number, vedar?: boolean): OptionFact {
   if (calendar === 'request') return { tone: 'info', text: 'Календаря выездов нет — дату подтвердит оператор по заявке' };
+  if (availability === 'open' && vedar === true) return { tone: 'info', text: VEDAR_SEATS_DATE_TEXT };
   if (availability === 'open') return { tone: 'pro', text: typeof remaining === 'number' ? `На эту дату есть места (свободно ${remaining})` : 'На эту дату есть места' };
   if (availability === 'none') return { tone: 'con', text: 'На эту дату свободных мест нет' };
   return { tone: 'info', text: 'Места на дату не прочитали — уточните у оператора' };
+}
+
+/**
+ * Строка о местах и предупреждение о группе рядом. Предупреждение «по числу
+ * Ведара мест не хватит» само начинается словами о дате Ведара — второй раз
+ * их подряд не пишем (ревью #4207).
+ */
+function seatsFacts(seats: OptionFact, warning: string | undefined): OptionFact[] {
+  if (!warning) return [seats];
+  const warn: OptionFact = { tone: 'con', text: warning };
+  return warning === VEDAR_SEATS_SHORT_TEXT && seats.text === VEDAR_SEATS_DATE_TEXT ? [warn] : [seats, warn];
 }
 
 /** Строка о наборе группы. */
@@ -158,8 +175,7 @@ export function optionFacts(o: DayOption, current: CompareDay, people: number): 
   } else {
     facts.push({ tone: 'info', text: `${fmt(total)} ₽ на группу — столько же` });
   }
-  facts.push(seatsFact(o.read?.availability, o.calendar, o.read?.slotsRemaining));
-  if (o.read?.capacityWarning) facts.push({ tone: 'con', text: o.read.capacityWarning });
+  facts.push(...seatsFacts(seatsFact(o.read?.availability, o.calendar, o.read?.slotsRemaining, o.read?.vedarSeats), o.read?.capacityWarning));
   facts.push(groupFact(o.minParticipants, people));
   facts.push(weatherFact(o.activityType, o.title));
   if (o.otherZone) facts.push({ tone: 'con', text: 'Тур в другой зоне — понадобится переезд' });
@@ -174,8 +190,7 @@ export function currentFacts(day: CompareDay, people: number): OptionFact[] {
   facts.push(total === null
     ? { tone: 'info', text: day.priceMissing ?? 'Цену на эту дату не посчитали — назовёт оператор' }
     : { tone: 'info', text: `${fmt(total)} ₽ на группу` });
-  facts.push(seatsFact(day.availability, day.realTour?.calendar, day.slotsRemaining));
-  if (day.capacityWarning) facts.push({ tone: 'con', text: day.capacityWarning });
+  facts.push(...seatsFacts(seatsFact(day.availability, day.realTour?.calendar, day.slotsRemaining, day.vedarSeats), day.capacityWarning));
   facts.push(groupFact(day.realTour?.minParticipants, people));
   facts.push(weatherFact(day.activityType, day.title));
   if (day.realTour?.operatorName) facts.push({ tone: 'info', text: `Оператор: ${day.realTour.operatorName}` });
@@ -214,6 +229,7 @@ export function dayWithOption<T extends CompareDay>(day: T, o: DayOption, people
   delete next.availabilityCheckedAt;
   delete next.availableDate;
   delete next.slotsRemaining;
+  delete next.vedarSeats;
   delete next.capacityWarning;
   delete next.routeId;
   delete next.placeHref;

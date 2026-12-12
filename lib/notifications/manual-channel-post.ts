@@ -15,6 +15,12 @@ import { z } from 'zod';
 import { query } from '@/lib/database';
 import { hashStr } from '@/lib/notifications/post-image';
 import { resolveCoverImage } from '@/lib/notifications/cover-image';
+import { AI_IMAGE_LABEL_HTML, aiImageLabelOverflow, coverMadeByAi, imageUrlMadeByAi, withAiImageLabel, withAiImageLabelMax } from '@/lib/notifications/ai-image-label';
+import {
+  TELEGRAM_CAPTION_LIMIT, TELEGRAM_MAX_ENTITIES, repairTelegramHtml, telegramEntityCount, telegramOverflow,
+  telegramVisibleLength,
+} from '@/lib/notifications/telegram-html';
+import { MAX_TEXT_LIMIT } from '@/lib/max/split-text';
 import { tgPostPhoto, tgPostMediaGroup, tgPostVideo, maxChannelPost } from '@/lib/notifications/telegram-channel';
 import { recordOwnChannelPosts } from '@/lib/notifications/own-channel-posts';
 import type { TgSentMessage } from '@/lib/notifications/tg-sent-messages';
@@ -22,19 +28,38 @@ import { adaptNewsChannelLinks } from '@/lib/seo/news-channel';
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://vedarai.ru';
 
+/**
+ * Потолок сырого HTML поста. Предел Telegram меряется видимым текстом, и
+ * адреса ссылок в него не идут, но HTML без верхней границы — это время
+ * разбора без границы (проверка 11.12). 16 тысяч — с большим запасом над
+ * подписью в 1024 видимых знака даже с десятком длинных ссылок.
+ */
+export const MANUAL_POST_RAW_MAX = 16_384;
+
 export const ManualChannelPostSchema = z.object({
   /** ai → TELEGRAM_AI_CHANNEL_ID, travel → TELEGRAM_CHANNEL_ID */
   channel: z.enum(['ai', 'travel']),
-  /** HTML для Telegram (<b> <i> <a>). Лимит caption у sendPhoto — 1024. */
+  /**
+   * HTML для Telegram (<b> <i> <a>). Предел подписи у sendPhoto — 1024 знака
+   * видимого текста: Bot API считает текст после разбора разметки, теги и
+   * адреса ссылок в счёт не идут (`telegramVisibleLength`). С обложкой модели
+   * к подписи добавляется пометка «Иллюстрация создана ИИ» (24 видимых знака
+   * с пустой строкой перед ней); текст, который с ней не помещается, получает
+   * отказ с числом лишних знаков, а не молчаливую обрезку (`labelRefusal`).
+   */
   text: z.string().min(50, 'Пост короче 50 символов — это не пост')
-    .max(1024, 'Telegram обрезает caption после 1024 символов'),
+    .max(MANUAL_POST_RAW_MAX, `Текст поста длиннее ${MANUAL_POST_RAW_MAX} знаков HTML`)
+    .refine((t) => telegramVisibleLength(t) <= TELEGRAM_CAPTION_LIMIT, {
+      message: `Telegram принимает подпись до ${TELEGRAM_CAPTION_LIMIT} знаков видимого текста`,
+    }),
   imagePrompt: z.string().min(10).max(500).optional(),
   /**
    * Настоящие фотографии — альбом sendMediaGroup (2–10 штук), подпись на
    * первой. Пути с нашего сайта ('/images/...') или https-URL. Когда заданы,
    * AI-обложка не генерируется вовсе: пост про реальный тур обязан показывать
    * реальные кадры, а не нейрокартинку — это то же правило, что запрет
-   * AI-картинок в OpenGraph (#878).
+   * AI-картинок в OpenGraph (#878). Картинка модели (адрес Pollinations) в
+   * photos — отказ словами (`ALBUM_AI_FRAME_REFUSAL`), ничего не уходит.
    */
   photos: z.array(z.string().min(2).max(500)).min(2).max(10).optional(),
   /**
@@ -71,6 +96,96 @@ export function manualPostTextHash(text: string, photos?: string[], video?: stri
 }
 
 /**
+ * Отказ ручному посту, текст которого с пометкой «Иллюстрация создана ИИ» не
+ * помещается в подпись Telegram (ревью 10.12). Схема обещает владельцу, что
+ * текст до 1024 знаков уйдёт целиком; пометка забирает 31 знак, и обрезать
+ * текст владельца молча, вместе с последней ссылкой, нельзя. Отказ называет,
+ * на сколько знаков сократить. `null` — пометка не нужна или помещается.
+ */
+function labelRefusal(needsLabel: boolean, tgText: string, alternative: string): string | null {
+  if (!needsLabel) return null;
+  const over = aiImageLabelOverflow(tgText, TELEGRAM_CAPTION_LIMIT);
+  if (over === 0) return null;
+  return `Картинку нарисовала модель, и с пометкой «Иллюстрация создана ИИ» текст не помещается `
+    + `в подпись Telegram (${TELEGRAM_CAPTION_LIMIT} знаков), лишних знаков: ${over}. Сократите текст или ${alternative}.`;
+}
+
+/**
+ * Отказ ручному посту, текст которого для Telegram не помещается в подпись.
+ * Схема меряет текст владельца, а в Telegram уходит текст с заменёнными
+ * ссылками на канал (`adaptNewsChannelLinks`) — он может выйти длиннее.
+ * Отправка обрезала бы его молча (у альбома — без «…»), поэтому отказ
+ * словами, с числом лишних знаков. `null` — помещается.
+ */
+function captionRefusal(tgText: string): string | null {
+  const over = telegramOverflow(tgText, TELEGRAM_CAPTION_LIMIT);
+  if (over === 0) return null;
+  return `Текст для Telegram не помещается в подпись (${TELEGRAM_CAPTION_LIMIT} знаков), лишних знаков: ${over}. Сократите текст.`;
+}
+
+/**
+ * Отказ подписи, в которой сущностей оформления больше, чем Telegram применяет
+ * в одном сообщении (`TELEGRAM_MAX_ENTITIES`). Подпись на части не делится, а
+ * лишние Telegram молча не применит: ссылка дойдёт словом без адреса (ревью
+ * 11.12). Пометка «Иллюстрация создана ИИ» — ещё один курсив; место под неё
+ * держится у поста с обложкой: нарисует ли её модель, до отправки не известно.
+ * У альбома своих снимков и у видео пометки не бывает. `null` — помещается.
+ */
+function entityRefusal(post: ManualChannelPost, tgText: string): string | null {
+  const labelMayCome = !post.video && !(post.photos && post.photos.length >= 2);
+  // Меряется то, что уйдёт: подпись проходит починку разметки, а она срезает
+  // пробелы в конце и выбрасывает закрывающие без пары (ревью 11.12).
+  const own = telegramEntityCount(repairTelegramHtml(tgText, Number.POSITIVE_INFINITY));
+  const over = own + (labelMayCome ? telegramEntityCount(AI_IMAGE_LABEL_HTML) : 0) - TELEGRAM_MAX_ENTITIES;
+  if (over <= 0) return null;
+  const what = labelMayCome ? ' вместе с пометкой «Иллюстрация создана ИИ»' : '';
+  return `В подписи ${own} элементов оформления (ссылок, жирного, курсива и других), а Telegram применяет `
+    + `не больше ${TELEGRAM_MAX_ENTITIES} на сообщение${what}: остальные дошли бы без оформления, ссылки — словами `
+    + `без адреса. Лишних: ${over}. Уберите часть разметки.`;
+}
+
+/**
+ * Отказ посту с копией в MAX, которая не помещается в сообщение MAX. Копия
+ * уходит одним сообщением с картинкой (`maxChannelPost`), а как MAX считает
+ * предел — видимым текстом или сырым HTML, — не проверено, поэтому мера
+ * сырая: так же меряет `splitMaxText`. Пометка «Иллюстрация создана ИИ»
+ * считается там, где её поставит отправка (`maxCopyLabeled`). До 11.12 схема
+ * держала весь текст в 1024 сырых знаках, и копия в MAX влезала сама; предел
+ * по видимому тексту пускает ссылки длиннее.
+ */
+function maxRefusal(post: ManualChannelPost, maxText: string): string | null {
+  if (!post.toMax || post.video) return null;
+  const labeled = maxCopyLabeled(post);
+  const over = (labeled ? withAiImageLabelMax(maxText) : maxText).length - MAX_TEXT_LIMIT;
+  if (over <= 0) return null;
+  const what = labeled ? 'вместе с разметкой и пометкой «Иллюстрация создана ИИ»' : 'вместе с разметкой';
+  return `Копия поста для MAX не помещается в сообщение MAX (${MAX_TEXT_LIMIT} знаков ${what}), `
+    + `лишних знаков: ${over}. Сократите текст или ссылки, либо отправьте пост без toMax.`;
+}
+
+/**
+ * Получит ли копия в MAX пометку «Иллюстрация создана ИИ». Пост без альбома —
+ * да: нарисует ли обложку модель, до отправки не известно. Альбом — своих
+ * снимков, кадр модели в нём отклоняется до отправки, а повтор в MAX
+ * подписывается по первому кадру — так же и здесь (вторая проверка 11.12:
+ * отказ называл пометку, которой у альбома нет, и отклонял копию, которая
+ * влезала).
+ */
+function maxCopyLabeled(post: ManualChannelPost): boolean {
+  if (!post.photos || post.photos.length < 2) return true;
+  const first = post.photos[0];
+  return imageUrlMadeByAi(first.startsWith('/') ? `${SITE_URL}${first}` : first);
+}
+
+/**
+ * Отказ альбому с картинкой модели (адрес Pollinations) в photos. Альбом —
+ * своих снимков (`ownAlbumFrames`): в MAX его переносит репостер по кадру, и
+ * пометка «Иллюстрация создана ИИ» легла бы там под настоящий снимок.
+ */
+export const ALBUM_AI_FRAME_REFUSAL = 'В photos картинка модели (адрес Pollinations), а альбом — только из своих снимков. '
+  + 'Уберите её из photos; пост без photos уйдёт с обложкой модели и пометкой «Иллюстрация создана ИИ».';
+
+/**
  * Публикует пост. Идемпотентно по тексту: повторный запуск workflow с тем же
  * триггер-файлом (revert, rebase, ручной re-run) не задваивает пост в канале.
  */
@@ -88,6 +203,9 @@ export async function publishManualChannelPost(
   // заменяются. Дедуп и обложка считаются по исходному тексту.
   const tgText = adaptNewsChannelLinks(post.text, 'telegram');
   const maxText = adaptNewsChannelLinks(post.text, 'max');
+  // Отказы по длине — до всего, что уходит наружу, и до повтора только в MAX.
+  const tooLong = captionRefusal(tgText) ?? entityRefusal(post, tgText) ?? maxRefusal(post, maxText);
+  if (tooLong) return { ok: false, error: tooLong };
   let tgDuplicate = false;
   try {
     const dup = await query(
@@ -122,17 +240,20 @@ export async function publishManualChannelPost(
 
       if (!maxAlready) {
         let dupCoverUrl: string;
+        let dupByAi = false;
         if (post.photos && post.photos.length >= 2) {
           const first = post.photos[0];
           dupCoverUrl = first.startsWith('/') ? `${SITE_URL}${first}` : first;
+          dupByAi = imageUrlMadeByAi(dupCoverUrl);
         } else {
           const dupSeed = post.seed ?? hashStr(post.text) % 9_999_999;
           const dupCover = await resolveCoverImage(post.text, post.channel, dupSeed, {
             explicitPrompt: post.imagePrompt,
           });
           dupCoverUrl = dupCover.url;
+          dupByAi = coverMadeByAi(dupCover.source);
         }
-        const maxResult = await maxChannelPost(maxText, dupCoverUrl);
+        const maxResult = await maxChannelPost(dupByAi ? withAiImageLabelMax(maxText) : maxText, dupCoverUrl);
         if (maxResult.ok) {
           try {
             await query(
@@ -151,6 +272,9 @@ export async function publishManualChannelPost(
   let result: { ok: boolean; error?: string; messages: TgSentMessage[] };
   let coverUrl: string;
   let imageSource: string;
+  // Обложку нарисовала модель — пометка «Иллюстрация создана ИИ» (в Telegram
+  // только с самой обложкой, в MAX — с ней же одним сообщением).
+  let coverByAi = false;
 
   if (post.video) {
     const videoUrl = post.video.startsWith('/') ? `${SITE_URL}${post.video}` : post.video;
@@ -159,6 +283,13 @@ export async function publishManualChannelPost(
     imageSource = 'video';
   } else if (post.photos && post.photos.length >= 2) {
     const urls = post.photos.map((p) => (p.startsWith('/') ? `${SITE_URL}${p}` : p));
+    // Кадр модели в альбоме (адрес Pollinations) — не по договору photos: альбом
+    // своих снимков, и картинка модели в него не идёт (ownAlbumFrames, ревью
+    // 10.12). Молча выкинуть кадр, который выбрал владелец, нельзя — отказ
+    // словами, и ничего не ушло.
+    if (urls.some((u) => imageUrlMadeByAi(u))) {
+      return { ok: false, error: ALBUM_AI_FRAME_REFUSAL };
+    }
     result = await tgPostMediaGroup(channelId, urls, tgText);
     coverUrl = urls[0];
     imageSource = 'real_photos';
@@ -169,7 +300,12 @@ export async function publishManualChannelPost(
     const cover = await resolveCoverImage(post.text, post.channel, seed, {
       explicitPrompt: post.imagePrompt,
     });
-    result = await tgPostPhoto(channelId, cover.url, tgText);
+    coverByAi = coverMadeByAi(cover.source);
+    const refusal = labelRefusal(coverByAi, tgText, 'дайте свои снимки в photos');
+    if (refusal) return { ok: false, error: refusal };
+    result = await tgPostPhoto(channelId, cover.url, tgText, undefined, undefined, coverByAi
+      ? { aiLabeledCaption: withAiImageLabel(tgText, TELEGRAM_CAPTION_LIMIT) }
+      : {});
     coverUrl = cover.url;
     imageSource = cover.source;
   }
@@ -185,7 +321,7 @@ export async function publishManualChannelPost(
     } else {
       console.error('[manual-channel-post] Telegram не вернул message_id — репостер может отправить пост в MAX второй раз');
     }
-    maxChannelPost(maxText, coverUrl).then(async r => {
+    maxChannelPost(coverByAi ? withAiImageLabelMax(maxText) : maxText, coverUrl).then(async r => {
       if (!r.ok) { console.error('[manual-channel-post] MAX error:', r.error); return; }
       try {
         await query(

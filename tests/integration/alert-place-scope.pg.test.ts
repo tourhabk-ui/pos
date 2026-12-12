@@ -29,7 +29,7 @@
  */
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { join } from 'node:path';
-import { ALERT_MATCH_SQL, ALERT_ZONAL_ONLY_SQL } from '@/lib/services/safety/alert-place-scope';
+import { ALERT_MATCH_SQL, ALERT_ZONAL_ONLY_SQL, VOLCANO_ANCHOR_PENDING_SQL } from '@/lib/services/safety/alert-place-scope';
 import { TOURIST_BAN_SQL, BAN_AUDIENCE, BAN_VERB } from '@/lib/services/safety/tourist-ban';
 import { collectRouteSignals, type QueryFn } from '@/lib/routes/collect-signals';
 import { goVerdict } from '@/lib/routes/go-verdict';
@@ -46,6 +46,8 @@ import { readFileSync } from 'node:fs';
 import { holdParkClosures } from '@/lib/services/safety/park-closure-hold';
 import { OFFLINE_BUNDLE_WAYPOINTS_SQL, offlineBundleWaypoints } from '@/lib/offline/bundle-sql';
 import { applyParkReopenings, markParkStatusUnknown, rejectParkReopening } from '@/lib/services/safety/park-reopening';
+import { bindParkRouteOpenings, rejectParkRouteOpening } from '@/lib/services/safety/park-route-opening';
+import { parkRouteOpeningTitle } from '@/lib/safety/park-closure';
 import { PARK_STATUS_UNKNOWN_SQL } from '@/lib/services/safety/alert-place-scope';
 import { UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
 import { VOLCANO_STALE_DAYS } from '@/lib/services/safety/kvert-vona';
@@ -611,6 +613,76 @@ withPg('кого накрывает предупреждение', () => {
     expect(covered).not.toContain(KLYUCHEVSKOY.id);
     // Дальнее место той же зоны без связи с вулканом.
     expect(covered).not.toContain(FAR_NORTH.id);
+  });
+
+  /**
+   * Смена авиационного кода KVERT (#4127, 07.12): пишется видом ash_cloud
+   * (оранжевый, красный) или info (жёлтый, зелёный) с именем вулкана и
+   * охватом named (lib/services/safety/kvert-color-alerts). До 07.12 вулканом
+   * судилось только извержение, и «KVERT: Шивелуч — красный» шёл зоной на
+   * Безымянный, Ключевскую сопку и Толбачик за 70–120 км.
+   */
+  describe('смена кода KVERT — тревога о вулкане, а не о зоне (#4127)', () => {
+    it('привязанная: свой вулкан и привязанное поимённо — да; соседний вулкан, кольцо 25 км и дальнее место зоны — нет', async () => {
+      for (const type of ['ash_cloud', 'info']) {
+        const id = await insertAlert({
+          type,
+          title: 'KVERT: Шивелуч — авиационный код красный (было: оранжевый)',
+          zones: ['northern'],
+          volcanoName: 'Шивелуч',
+          volcanoArk: SHIVELUCH.ark,
+          volcanoScope: 'named',
+        });
+        const covered = await coveredBy(id);
+        expect(covered, type).toContain(SHIVELUCH.id);
+        expect(covered, type).toContain(LINKED_FAR.id);
+        // KVERT — шкала вулкана: кольцо 25 км ей не охват (named).
+        expect(covered, type).not.toContain(NEAR_SHIVELUCH.id);
+        expect(covered, type).not.toContain(KLYUCHEVSKOY.id);
+        expect(covered, type).not.toContain(FAR_NORTH.id);
+        // Пришла вулканом, а не зоной: цвет не понижается до жёлтого.
+        expect(await zonalFor(id, SHIVELUCH.id), type).toBe(false);
+      }
+    });
+
+    it('без привязки к каталогу не красит никого — как извержение (было: всю северную зону)', async () => {
+      const id = await insertAlert({
+        type: 'ash_cloud',
+        title: 'KVERT: Шивелуч — авиационный код красный (было: оранжевый)',
+        zones: ['northern'],
+        volcanoName: 'Шивелуч',
+        volcanoScope: 'named',
+      });
+      expect(await coveredBy(id)).toEqual([]);
+    });
+
+    it('приём ленты привязывает к вулкану любую тревогу с его именем, не только извержение', async () => {
+      const kvert = await insertAlert({
+        type: 'ash_cloud', title: 'KVERT: Шивелуч — авиационный код оранжевый (тест привязки)',
+        zones: ['northern'], volcanoName: 'Шивелуч', volcanoScope: 'named',
+      });
+      const kvertInfo = await insertAlert({
+        type: 'info', title: 'KVERT: Шивелуч — авиационный код жёлтый (тест привязки)',
+        zones: ['northern'], volcanoName: 'Шивелуч', volcanoScope: 'named',
+      });
+      const anchored = await insertAlert({
+        type: 'ash_cloud', title: 'KVERT: уже привязан (тест привязки)',
+        zones: ['northern'], volcanoName: 'Шивелуч', volcanoArk: SHIVELUCH.ark, volcanoScope: 'named',
+      });
+      const noVolcano = await insertAlert({ type: 'ash_cloud', title: 'Пепел без вулкана (тест привязки)', zones: ['northern'] });
+      const pending = (await pool.query<{ id: string }>(VOLCANO_ANCHOR_PENDING_SQL)).rows.map((r) => r.id);
+      expect(pending).toContain(kvert);
+      expect(pending).toContain(kvertInfo);
+      expect(pending).not.toContain(anchored);
+      expect(pending).not.toContain(noVolcano);
+    });
+
+    it('пепел без имени вулкана судится зоной, как прежде', async () => {
+      const id = await insertAlert({ type: 'ash_cloud', title: 'Пеплопад в северной зоне (тест)', zones: ['northern'] });
+      const covered = await coveredBy(id);
+      expect(covered).toContain(KLYUCHEVSKOY.id);
+      expect(covered).toContain(FAR_NORTH.id);
+    });
   });
 
   /**
@@ -1268,8 +1340,10 @@ withPg('кого накрывает предупреждение', () => {
           `SELECT (${ALERT_MATCH_SQL}) AS m
              FROM (SELECT $1::text AS title, 'weather'::text AS alert_type, ARRAY['northern']::text[] AS affected_zones,
                           NULL::float8 AS lat, NULL::float8 AS lng, NULL::uuid AS volcano_ark_id, NULL::text AS volcano_scope,
+                          NULL::text AS volcano_name,
                           NULL::text[] AS affected_parks, NULL::numeric AS magnitude, NULL::numeric AS depth_km,
-                          (NOW() AT TIME ZONE 'UTC') AS created_at, NULL::text AS id) ea,
+                          (NOW() AT TIME ZONE 'UTC') AS created_at, NULL::text AS id,
+                          NULL::text AS external_id, NULL::timestamp AS last_published_at) ea,
                   (SELECT NULL::uuid AS id, 'т'::text AS title, 'northern'::text AS zone,
                           NULL::float8 AS lat, NULL::float8 AS lng, $2::text AS location_type) ark`,
           [OLYUTORSKY, type],
@@ -1368,6 +1442,127 @@ withPg('кого накрывает предупреждение', () => {
     expect(covered).not.toContain(CITY.id);
     // Ни один северный объект.
     expect(covered).not.toContain(SHIVELUCH.id);
+  });
+
+  // Открытие маршрута парка (слово владельца 10.12 «1», #4266): 10.12 открыт
+  // маршрут «На Авачинский перевал и экструзию Верблюд», а перевал и Верблюд
+  // стояли жёлтыми по сводке о закрытии от 20.11. Правило «место в парке» и
+  // проход привязки — тем SQL, что красит места крон.
+  describe('открытие маршрута парка снимает более раннее закрытие с мест маршрута (#4266)', () => {
+    const q = async <T,>(sql: string, params: unknown[]) => (await pool.query(sql, params)) as unknown as { rows: T[] };
+    const made: string[] = [];
+    const ledger: Array<{ actorId?: string; details?: unknown }> = [];
+    const record = async (e: { actorId?: string; details?: unknown }) => { ledger.push(e); };
+    const ROUTE = 'К Таловским источникам (тест)';
+    let openingId = '';
+
+    afterAll(async () => {
+      await pool.query(`DELETE FROM external_alerts WHERE id::text = ANY($1::text[])`, [made]);
+    });
+
+    /** Закрытие парка «Налычево» `agoHours` часов назад; external_id задаёт, из ленты оно или ручное. */
+    async function closure(agoHours: number, externalId: string, type = 'park_closure'): Promise<string> {
+      const { rows } = await pool.query<{ id: string }>(
+        `INSERT INTO external_alerts (alert_type, severity, title, description, affected_zones, affected_parks,
+                                      created_at, expires_at, source_url, external_id)
+         VALUES ($1, 2, 'Маршруты парка «Налычево» закрыты на межсезонье (тест 4266)', '', '{}', ARRAY['nalychevo'],
+                 (NOW() AT TIME ZONE 'UTC') - ($2::float8 * INTERVAL '1 hour'),
+                 (NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day', 'https://example.test', $3)
+         RETURNING id::text AS id`,
+        [type, agoHours, externalId],
+      );
+      made.push(rows[0].id);
+      return rows[0].id;
+    }
+
+    /** Открытие маршрута `agoHours` часов назад — как пишет классификатор: истёкшим, без мест. */
+    async function opening(agoHours: number, route: string): Promise<string> {
+      const { rows } = await pool.query<{ id: string }>(
+        `INSERT INTO external_alerts (alert_type, severity, title, description, affected_zones, created_at, expires_at,
+                                      source_url, external_id)
+         VALUES ('park_route_opening', 0, $1, $2, '{}',
+                 (NOW() AT TIME ZONE 'UTC') - ($3::float8 * INTERVAL '1 hour'),
+                 (NOW() AT TIME ZONE 'UTC') - ($3::float8 * INTERVAL '1 hour'),
+                 'https://t.me/pravonarul/1', $4)
+         RETURNING id::text AS id`,
+        [parkRouteOpeningTitle([route]), `Природный парк «Налычево» открыл маршрут «${route}».`, agoHours,
+          `t.me/pravonarul/${Math.random().toString(36).slice(2)}/route-opening`],
+      );
+      made.push(rows[0].id);
+      return rows[0].id;
+    }
+
+    it('до привязки закрытие накрывает место маршрута; проход находит место по имени — и только его', async () => {
+      const old = await closure(480, 'visitkamchatka/2026-11-20/t4266a');
+      openingId = await opening(1, ROUTE);
+      expect(await coveredBy(old)).toContain(ON_PARK_ROUTE.id);
+
+      const res = await bindParkRouteOpenings(q, record);
+      expect(res).toMatchObject({ bound: 1, bound_ids: [openingId], bound_places: [ON_PARK_ROUTE.id] });
+      const { rows } = await pool.query<{ locations: string[] }>(
+        `SELECT affected_locations::text[] AS locations FROM external_alerts WHERE id::text = $1`, [openingId],
+      );
+      expect(rows[0].locations).toEqual([ON_PARK_ROUTE.ark]);
+      expect(ledger.at(-1)).toMatchObject({
+        actorId: 'safety-ingest.bindParkRouteOpenings',
+        details: { routes: [ROUTE], ark_ids: [ON_PARK_ROUTE.ark], places: [ON_PARK_ROUTE.id] },
+      });
+    });
+
+    it('после привязки более раннее закрытие из ленты место маршрута не накрывает, остальной парк — накрывает', async () => {
+      const old = await closure(480, 'kamtoday/t4266b');
+      const covered = await coveredBy(old);
+      expect(covered).not.toContain(ON_PARK_ROUTE.id);
+      expect(covered).toContain(PARK_NAMED.id);
+    });
+
+    it('«статус парка не известен» из той же старой сводки место маршрута тоже не накрывает', async () => {
+      const unknown = await closure(480, `park-unknown/test4266-${Math.random().toString(36).slice(2)}`, 'park_status_unknown');
+      const covered = await coveredBy(unknown);
+      expect(covered).not.toContain(ON_PARK_ROUTE.id);
+      expect(covered).toContain(PARK_NAMED.id);
+    });
+
+    it('закрытие, опубликованное ПОСЛЕ открытия, накрывает место маршрута: новая сводка сильнее', async () => {
+      const fresh = await closure(0.1, 'kamtoday/t4266c');
+      expect(await coveredBy(fresh)).toContain(ON_PARK_ROUTE.id);
+      // Старое закрытие, повторённое сводкой после открытия, — тоже.
+      const repeated = await closure(480, 'kamtoday/t4266d');
+      await pool.query(`UPDATE external_alerts SET last_published_at = (NOW() AT TIME ZONE 'UTC') WHERE id::text = $1`, [repeated]);
+      expect(await coveredBy(repeated)).toContain(ON_PARK_ROUTE.id);
+    });
+
+    it('ручную запись администратора, строку чужой формы id и строку без id открытие из ленты не снимает', async () => {
+      expect(await coveredBy(await closure(480, 'manual-4266'))).toContain(ON_PARK_ROUTE.id);
+      expect(await coveredBy(await closure(480, 'park_closure-чужой-4266'))).toContain(ON_PARK_ROUTE.id);
+      // Bugbot #4268: NULL ~ шаблон — NULL, и без COALESCE строка выпадала целиком.
+      const noId = await closure(480, 'x');
+      await pool.query(`UPDATE external_alerts SET external_id = NULL WHERE id::text = $1`, [noId]);
+      const covered = await coveredBy(noId);
+      expect(covered).toContain(ON_PARK_ROUTE.id);
+      expect(covered).toContain(PARK_NAMED.id);
+    });
+
+    it('повторный проход привязанное не трогает; маршрут без названного места — назван в ответе, мест нет', async () => {
+      const lonely = await opening(1, 'К Безымянной долине (тест)');
+      const res = await bindParkRouteOpenings(q, record);
+      expect(res).toMatchObject({ openings: 1, bound: 0, unmatched: ['К Безымянной долине (тест)'] });
+      const { rows } = await pool.query<{ n: number }>(
+        `SELECT cardinality(affected_locations)::int AS n FROM external_alerts WHERE id::text = $1`, [lonely],
+      );
+      expect(rows[0].n).toBe(0);
+    });
+
+    it('отклонённое администратором открытие правило больше не читает: закрытие снова накрывает место', async () => {
+      const old = await closure(480, 'kamtoday/t4266e');
+      expect(await coveredBy(old)).not.toContain(ON_PARK_ROUTE.id);
+      expect(await rejectParkRouteOpening(q, openingId, record)).toBe(true);
+      expect(await coveredBy(old)).toContain(ON_PARK_ROUTE.id);
+      expect(ledger.at(-1)).toMatchObject({ actorId: 'admin.rejectParkRouteOpening', details: { ark_ids: [ON_PARK_ROUTE.ark] } });
+      // Второй раз и чужую строку — не отклоняет.
+      expect(await rejectParkRouteOpening(q, openingId, record)).toBe(false);
+      expect(await rejectParkRouteOpening(q, old, record)).toBe(false);
+    });
   });
 
   it('закрытие Южно-Камчатского доходит до Мутновского через маршрут с записанной территорией (разбор 03.11)', async () => {
@@ -1557,7 +1752,7 @@ withPg('кого накрывает предупреждение', () => {
       await pool.query(`DELETE FROM location_real_time_status WHERE agent_route_id = ANY($1::uuid[])`, [[KORYAK.ark, OUTSIDE.ark]]);
       await pool.query(`DELETE FROM places WHERE id = ANY($1::text[])`, [[KORYAK.id, OUTSIDE.id]]);
     }
-  });
+  }, 20_000); // пересчёт статуса по всем местам и оценка маршрута: 2,4 с на локальном PostgreSQL, на CI под нагрузкой больше 5 (PR #4261), как у сцены #2980 ниже
 
   it('1442: закрытие «Южно-Камчатского» доходит до Ксудача, Ходутки, Асачи и Желтовской сопки — по словам парка, не по контуру (#3333)', async () => {
     // Прод 13–14.11: парк закрыл маршруты, а Ксудач и Ходутка стояли зелёными —
@@ -1624,6 +1819,114 @@ withPg('кого накрывает предупреждение', () => {
     } finally {
       await pool.query(`DELETE FROM external_alerts WHERE id::text = $1`, [id]);
       await pool.query(`DELETE FROM place_park_links WHERE place_id = ANY($1::text[])`, [all.map((p) => p.id)]);
+      await pool.query(`DELETE FROM location_real_time_status WHERE agent_route_id = ANY($1::uuid[])`, [all.map((p) => p.ark)]);
+      await pool.query(`DELETE FROM places WHERE id = ANY($1::text[])`, [all.map((p) => p.id)]);
+    }
+  });
+
+  it('1544: запрет «Вулкан Ключевской: не приближаться» доходит до «Ключевской группы вулканов» и до вулкана Камень; группа получает ветер севера, а не юга (#4145)', async () => {
+    // Прод 05.12 (MCP): группа и Камень стояли без запрета Ключевского, а у
+    // группы ветер был «юг края». Номера мест — с прода, как у 1442.
+    const MIGRATION = readFileSync(join(process.cwd(), 'migrations/1544_klyuchevskaya_group_and_kamen_ban_links.sql'), 'utf-8');
+    const mk = (id: string, name: string, n: number, lat: number, lng: number, zone: string) =>
+      ({ id, name, ark: `c1544000-0000-4000-8000-0000000000${String(n).padStart(2, '0')}`, lat, lng, zone });
+    const KLYU = mk('54b106de-d81a-42af-9a41-32ee49604309', 'Вулкан Ключевская сопка', 1, 56.0564, 160.6423, 'northern');
+    const BEZ = mk('cdc84f9a-86fc-44e3-95a3-47cea76e63e3', 'Вулкан Безымянный', 2, 55.9707, 160.5950, 'northern');
+    // Вторая запись того же вулкана: какая из двух видима на проде, неизвестно.
+    const BEZ_DUP = mk('86431378-7709-4c8b-8d92-dab24dc1daaf', 'Безымянный', 3, 55.9726, 160.5953, 'northern');
+    const KAMEN = mk('dec9e9ec-dbe2-46d0-aed3-6d9797af2b52', 'Камень', 4, 56.0182, 160.5964, 'northern');
+    // Контроль: вулкан той же группы без записанного запрета — привязки нет.
+    const TOLB = mk('f59475f4-8295-4f38-a62c-e0c51337eac6', 'Вулкан Толбачик', 5, 55.818, 160.39, 'northern');
+    // Группа как на проде: южная широта (заглушка Петропавловска) и чужая зона.
+    const GROUP = mk('6f685f53-a464-404c-94e3-4f64baa093be', 'Ключевская группа вулканов', 6, 53.0444, 158.65, 'avachinsky');
+    const all = [KLYU, BEZ, BEZ_DUP, KAMEN, TOLB, GROUP];
+    for (const p of all) {
+      await pool.query(
+        `INSERT INTO places (id, name, lat, lng, ark_id, location_type, zone, is_visible)
+         VALUES ($1, $2, $3, $4, $5, 'volcano', $6, TRUE)`,
+        [p.id, p.name, p.lat, p.lng, p.ark, p.zone],
+      );
+      await pool.query(`INSERT INTO location_real_time_status (agent_route_id) VALUES ($1)`, [p.ark]);
+    }
+    const ban = (v: { ark: string }, volcanoName: string) => insertAlert({
+      type: 'volcanic_eruption', title: `${volcanoName}: не приближаться (тест 1544)`, zones: ['northern'],
+      volcanoName, volcanoArk: v.ark, volcanoScope: 'named',
+    });
+    const ids: string[] = [];
+    try {
+      const klyuBan = await ban(KLYU, 'Вулкан Ключевской'); ids.push(klyuBan);
+      const bezBan = await ban(BEZ, 'Вулкан Безымянный'); ids.push(bezBan);
+      const bezDupBan = await ban(BEZ_DUP, 'Вулкан Безымянный'); ids.push(bezDupBan);
+      const tolbBan = await ban(TOLB, 'Вулкан Толбачик'); ids.push(tolbBan);
+      const north = await insertAlert({
+        type: 'weather', title: 'Ветер, Росгидромет, север края (тест 1544)', zones: ['northern', KRAI_KORYAK_ZONE],
+      });
+      ids.push(north);
+      const south = await insertAlert({
+        type: 'weather', title: 'Ветер, Росгидромет, юг края (тест 1544)', zones: ['krai_south'],
+      });
+      ids.push(south);
+
+      // До миграции — состояние прода: запрета у группы и Камня нет, ветер — юг.
+      expect(await coveredBy(klyuBan)).toContain(KLYU.name);
+      expect(await coveredBy(klyuBan)).not.toContain(GROUP.name);
+      expect(await coveredBy(klyuBan)).not.toContain(KAMEN.name);
+      expect(await coveredBy(north)).not.toContain(GROUP.name);
+      expect(await coveredBy(south)).toContain(GROUP.name);
+
+      await pool.query(MIGRATION);
+
+      // Ключевской: сам вулкан, группа и Камень — да; Безымянный, Толбачик — нет.
+      const klyu = await coveredBy(klyuBan);
+      expect(klyu).toContain(KLYU.name);
+      expect(klyu).toContain(GROUP.name);
+      expect(klyu).toContain(KAMEN.name);
+      expect(klyu).not.toContain(BEZ.name);
+      expect(klyu).not.toContain(TOLB.name);
+
+      // Безымянный: группа — да, по любой из двух записей вулкана; Камень и
+      // Ключевская сопка — нет (Камень привязан только к Ключевской).
+      for (const id of [bezBan, bezDupBan]) {
+        const c = await coveredBy(id);
+        expect(c).toContain(GROUP.name);
+        expect(c).not.toContain(KAMEN.name);
+        expect(c).not.toContain(KLYU.name);
+      }
+
+      // Толбачик — запрета в репозитории нет, привязки нет: группу не красит.
+      const tolb = await coveredBy(tolbBan);
+      expect(tolb).toContain(TOLB.name);
+      expect(tolb).not.toContain(GROUP.name);
+      expect(tolb).not.toContain(KAMEN.name);
+
+      // Ветер: север — группа получает, юг — больше нет.
+      expect(await coveredBy(north)).toContain(GROUP.name);
+      expect(await coveredBy(south)).not.toContain(GROUP.name);
+      const g = (await pool.query<{ zone: string; lat: string; lng: string }>(
+        `SELECT zone, lat::text AS lat, lng::text AS lng FROM places WHERE id = $1`, [GROUP.id],
+      )).rows[0]!;
+      expect(g.zone).toBe('northern');
+      // Центр группы из 660: numeric(10,8)/numeric(11,8), без потери цифр.
+      expect(Number(g.lat)).toBe(56.0566);
+      expect(Number(g.lng)).toBe(160.6439);
+
+      // Причина каждой связи названа словами и ссылается на issue.
+      const { rows } = await pool.query<{ place_id: string; volcano_place_id: string; reason: string }>(
+        `SELECT place_id, volcano_place_id, reason FROM place_volcano_links WHERE place_id = ANY($1::text[])`,
+        [[GROUP.id, KAMEN.id]],
+      );
+      expect(rows.map((r) => `${r.place_id}>${r.volcano_place_id}`).sort()).toEqual([
+        `${GROUP.id}>${KLYU.id}`, `${GROUP.id}>${BEZ.id}`, `${GROUP.id}>${BEZ_DUP.id}`, `${KAMEN.id}>${KLYU.id}`,
+      ].sort());
+      for (const r of rows) expect(r.reason).toMatch(/#4145$/);
+
+      // Повтор ничего не меняет.
+      await pool.query(MIGRATION);
+      const again = await pool.query(`SELECT 1 FROM place_volcano_links WHERE place_id = ANY($1::text[])`, [[GROUP.id, KAMEN.id]]);
+      expect(again.rowCount).toBe(4);
+    } finally {
+      await pool.query(`DELETE FROM external_alerts WHERE id::text = ANY($1::text[])`, [ids]);
+      await pool.query(`DELETE FROM place_volcano_links WHERE place_id = ANY($1::text[])`, [[GROUP.id, KAMEN.id]]);
       await pool.query(`DELETE FROM location_real_time_status WHERE agent_route_id = ANY($1::uuid[])`, [all.map((p) => p.ark)]);
       await pool.query(`DELETE FROM places WHERE id = ANY($1::text[])`, [all.map((p) => p.id)]);
     }
@@ -2471,6 +2774,35 @@ withPg('кого накрывает предупреждение', () => {
       expect(season.alerts.some((t) => t.startsWith('Статус парка'))).toBe(false);
     }, 30_000);
 
+    // #4266 тем же пересчётом, что в кроне: место открытого маршрута перестаёт
+    // быть жёлтым «тропы парка закрыты на межсезонье».
+    it('открытие маршрута, названного местом, снимает с места межсезонное закрытие и в пересчёте статуса (#4266)', async () => {
+      const TITLE = 'Маршруты природного парка «Сезонный» закрыты на период межсезонья (4266)';
+      const closure = await alertRow({ type: 'park_closure', externalId: feedId('ro1'), parks: ['a2-u-season'], title: TITLE, ageHours: 72 });
+      await recomputeStatus();
+      const before = await statusOf(SEASON_PLACE.ark);
+      expect(before).toMatchObject({ status: 'yellow', reason: 'park_season' });
+      expect(before.alerts).toContain(TITLE);
+
+      const { rows } = await pool.query<{ id: string }>(
+        `INSERT INTO external_alerts (alert_type, severity, title, description, affected_zones, created_at, expires_at, source_url, external_id)
+         VALUES ('park_route_opening', 0, $1, '', '{}', (NOW() AT TIME ZONE 'UTC') - INTERVAL '1 hour',
+                 (NOW() AT TIME ZONE 'UTC') - INTERVAL '1 hour', 'https://t.me/pravonarul/2', 't.me/pravonarul/4266/route-opening')
+         RETURNING id::text AS id`,
+        [parkRouteOpeningTitle(['К природному парку Сезонный (тест)'])],
+      );
+      made.push(rows[0].id);
+      expect((await bindParkRouteOpenings(q, async () => undefined)).bound_ids).toEqual([rows[0].id]);
+      await recomputeStatus();
+      const after = await statusOf(SEASON_PLACE.ark);
+      expect(after.reason).not.toBe('park_season');
+      expect(after.alerts).not.toContain(TITLE);
+
+      // Мир следующих проверок — без этих двух строк.
+      await pool.query(`DELETE FROM external_alerts WHERE id::text = ANY($1::text[])`, [[closure, rows[0].id]]);
+      await recomputeStatus();
+    }, 30_000);
+
     // Журнал решений — в эту же базу: отмена открытия находит тронутые
     // закрытия по нему (rejectParkReopening), и копия журнала в памяти судила
     // бы копию.
@@ -2756,6 +3088,82 @@ withPg('кого накрывает предупреждение', () => {
         await pool.query(`UPDATE external_alerts SET expires_at = (NOW() AT TIME ZONE 'UTC') - INTERVAL '1 second' WHERE id::text = $1`, [season]);
         await recomputeStatus();
         expect(await statusOf(P['a2-b-cover1'].ark)).toMatchObject({ status: 'red', reason: null });
+      } finally {
+        const arks = Object.values(P).map((x) => x.ark);
+        await pool.query(`DELETE FROM location_real_time_status WHERE agent_route_id = ANY($1::uuid[])`, [arks]);
+        await pool.query(`DELETE FROM places WHERE id = ANY($1::text[])`, [Object.values(P).map((x) => x.id)]);
+        await pool.query(`DELETE FROM parks WHERE slug = ANY($1::text[])`, [PARKS.map((p) => p.slug)]);
+      }
+    }, 30_000);
+
+    // #4244 (08.12): у мест под закрытием парков стояли две строки рядом —
+    // сводка 03.12 «…— маршруты закрыты» и прежняя «…— закрыты на осенний
+    // период». Закрытие тех же парков того же уровня — одно событие: у места
+    // остаётся последняя сводка, цвет тот же. Другой набор парков, другой
+    // уровень — своя строка, как прежде; один заголовок — одна строка.
+    it('закрытие тех же парков другими словами — одна строка, последняя сводка; другой набор и другой уровень — свои строки', async () => {
+      const PARKS = [
+        { slug: 'a2-d-one', name: 'Природный парк «Первый»', term: 'Первый' },
+        { slug: 'a2-d-two', name: 'Природный парк «Второй»', term: 'Второй' },
+        { slug: 'a2-d-lvl', name: 'Природный парк «Уровневый»', term: 'Уровневый' },
+        { slug: 'a2-d-red', name: 'Природный парк «Красный»', term: 'Красный' },
+      ];
+      const placeOf = (term: string, i: number) => ({
+        // Далеко от точек соседних сцен: дорожная тревога выше привязана радиусом 30 км.
+        id: `Природный парк ${term} (тест)`, ark: `c0000000-0000-4000-8000-0000000000d${i}`, lat: 56.0 + i / 100, lng: 160.5,
+      });
+      const P = Object.fromEntries(PARKS.map((p, i) => [p.slug, placeOf(p.term, i + 1)]));
+      for (const p of PARKS) {
+        await pool.query(`INSERT INTO parks (slug, display_name, search_term) VALUES ($1, $2, $3) ON CONFLICT (slug) DO NOTHING`, [p.slug, p.name, p.term]);
+        const pl = P[p.slug];
+        await pool.query(
+          `INSERT INTO places (id, name, lat, lng, ark_id, location_type, zone, is_visible) VALUES ($1, $1, $2, $3, $4, 'lake', 'avachinsky', TRUE)`,
+          [pl.id, pl.lat, pl.lng, pl.ark],
+        );
+        await pool.query(`INSERT INTO location_real_time_status (agent_route_id) VALUES ($1)`, [pl.ark]);
+      }
+      try {
+        // Как на проде: прежняя сводка — «на осенний период» (межсезонная по
+        // тексту), новая — голая строка Минтура тех же парков в другом порядке.
+        const AUTUMN = 'Природный парк «Налычево», «Южно-Камчатский» и «Вилючинский» — маршруты закрыты на осенний период';
+        const BARE = 'Природный парк «Вилючинский», «Налычево», «Южно-Камчатский» — маршруты закрыты';
+        await alertRow({ type: 'park_closure', externalId: feedId('d1'), parks: ['a2-d-one', 'a2-d-two'], title: AUTUMN, ageHours: HOURS(12) });
+        await alertRow({ type: 'park_closure', externalId: feedId('d2'), parks: ['a2-d-two', 'a2-d-one'], title: BARE, ageHours: HOURS(6) });
+        // Другой набор парков — другое событие.
+        const ONLY_ONE = 'Природный парк «Налычево» — маршруты закрыты';
+        await alertRow({ type: 'park_closure', externalId: feedId('d3'), parks: ['a2-d-one'], title: ONLY_ONE, ageHours: HOURS(3) });
+        // Тот же набор, другой уровень — обе строки; один заголовок дважды — одна.
+        const LVL_AUTUMN = 'Природный парк «Быстринский» — маршруты закрыты на осенний период';
+        // Оба межсезонные по тексту: строки различает только уровень.
+        const LVL_RED = 'Природный парк «Быстринский» — маршруты закрыты на зимний сезон';
+        await alertRow({ type: 'park_closure', externalId: feedId('d4'), parks: ['a2-d-lvl'], title: LVL_AUTUMN, ageHours: HOURS(12) });
+        await alertRow({ type: 'park_closure', externalId: feedId('d5'), parks: ['a2-d-lvl'], title: LVL_RED, ageHours: HOURS(6), severity: 3 });
+        await alertRow({ type: 'park_closure', externalId: feedId('d6'), parks: ['a2-d-lvl'], title: LVL_RED, ageHours: HOURS(2), severity: 2 });
+
+        // Красные закрытия с причиной в заголовке не сводятся: причина пропала бы.
+        const BEAR = 'Природный парк «Кроноцкий» — маршруты закрыты из-за медведя';
+        const ASH = 'Природный парк «Кроноцкий» — маршруты закрыты из-за пеплопада';
+        await alertRow({ type: 'park_closure', externalId: feedId('d7'), parks: ['a2-d-red'], title: BEAR, ageHours: HOURS(4) });
+        await alertRow({ type: 'park_closure', externalId: feedId('d8'), parks: ['a2-d-red'], title: ASH, ageHours: HOURS(1) });
+
+        await recomputeStatus();
+        const red = await statusOf(P['a2-d-red'].ark);
+        expect([...red.alerts].sort()).toEqual([ASH, BEAR].sort());
+        expect(red.status).toBe('red');
+        const two = await statusOf(P['a2-d-two'].ark);
+        expect(two.alerts).toEqual([BARE]);
+        expect(two).toMatchObject({ status: 'yellow', reason: 'park_season' });
+        const one = await statusOf(P['a2-d-one'].ark);
+        expect([...one.alerts].sort()).toEqual([BARE, ONLY_ONE].sort());
+        expect(one.alerts).not.toContain(AUTUMN);
+        const lvl = await statusOf(P['a2-d-lvl'].ark);
+        expect([...lvl.alerts].sort()).toEqual([LVL_AUTUMN, LVL_RED].sort());
+        expect(lvl.sev).toBe(3);
+
+        // Новая сводка истекла — у места снова прежняя: она всё ещё действует.
+        await pool.query(`UPDATE external_alerts SET expires_at = (NOW() AT TIME ZONE 'UTC') - INTERVAL '1 second' WHERE external_id = $1`, [feedId('d2')]);
+        await recomputeStatus();
+        expect((await statusOf(P['a2-d-two'].ark)).alerts).toEqual([AUTUMN]);
       } finally {
         const arks = Object.values(P).map((x) => x.ark);
         await pool.query(`DELETE FROM location_real_time_status WHERE agent_route_id = ANY($1::uuid[])`, [arks]);

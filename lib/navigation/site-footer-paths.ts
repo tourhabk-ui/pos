@@ -31,6 +31,8 @@ export const NO_FOOTER_PREFIXES = [
   '/checkin-ok', '/partner-site', '/en', '/zh', '/video', '/menu',
   '/booking-success', '/confirm', '/request-status', '/request-resume', '/return',
   '/seat-request', '/tp-verify', '/wishlist',
+  // Мини-приложение туриста (MAX и Telegram): своя шапка с «SOS · 112», без меню сайта.
+  '/m',
 ] as const;
 
 /** Разделы /hub — кабинеты, кроме публичной посадочной «Рыбалка». */

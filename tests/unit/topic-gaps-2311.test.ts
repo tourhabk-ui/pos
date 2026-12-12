@@ -24,7 +24,7 @@ describe('/safety: землетрясения и цунами', () => {
     expect(ids.indexOf('vulkany')).toBeLessThan(ids.indexOf('zemletryaseniya'));
     expect(ids.indexOf('zemletryaseniya')).toBeLessThan(ids.indexOf('pogoda'));
     const page = readFileSync('app/safety/page.tsx', 'utf8');
-    const body = page.slice(page.indexOf('export default function'));
+    const body = page.slice(page.indexOf('export default'));
     expect(body.indexOf('<SafetyLive ')).toBeGreaterThan(body.indexOf('<SafetyLiveIntro'));
     expect(body.indexOf('<SafetyAbout')).toBeGreaterThan(body.indexOf('<SafetyLive '));
   });

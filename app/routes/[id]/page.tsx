@@ -20,6 +20,7 @@ import { routeAggregateOffer } from '@/lib/seo/route-offers';
 import { stripTags } from '@/lib/html/text';
 import { routeDescription } from '@/lib/seo/place-meta';
 import { routeSearchMeta } from '@/lib/seo/route-search-meta';
+import { routeSplitTitle } from '@/lib/seo/title-split-1112';
 import { defaultOgImages } from '@/lib/seo/og-image';
 import { shownPhotoSql } from '@/lib/images/origin';
 import { brandedTitle, fitTitleRequired, ROUTE_TITLE_TAILS } from '@/lib/seo/title-fit';
@@ -252,7 +253,10 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   // С 21.11 первым пробуется хвост с фактами записи (Сыщик: «{name}: маршрут
   // 14 км, набор…»); не влез или фактов нет — прежние хвосты.
   const factsTail = routeTitleFactsTail(route);
-  const title = search?.title ?? fitTitleRequired(route.title, factsTail ? [factsTail, ...ROUTE_TITLE_TAILS] : ROUTE_TITLE_TAILS);
+  // Разводка Ключевской и Вачкажца (владелец «добро» 11.12.2026): только
+  // <title>; длина и набор Вачкажца — из записи маршрута.
+  const split = routeSplitTitle(route.slug ?? canonicalId, { distanceKm: route.distanceKm, elevationGainM: route.elevationGainM });
+  const title = split ?? search?.title ?? fitTitleRequired(route.title, factsTail ? [factsTail, ...ROUTE_TITLE_TAILS] : ROUTE_TITLE_TAILS);
   // Сниппет: сначала факты (км, набор, время, сложность, сезон, МЧС), потом
   // описание — пока помещается (lib/seo/place-meta, срез 02.10). Для места,
   // открытого по адресу маршрута, фактов маршрута нет — остаётся описание.

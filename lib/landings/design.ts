@@ -66,6 +66,21 @@ export interface LandingDesign {
   og?: LandingPhoto;
   figures?: LandingFigure[];
   callouts?: LandingCallout[];
+  /**
+   * Компактная вёрстка (макет Эскиза 05.12.2026, слово владельца): «Коротко» в два
+   * предложения, оглавление лентой, длинные разделы в <details>. Только там, где
+   * флаг выставлен; общий шаблон остальных посадочных не меняется.
+   */
+  compact?: boolean;
+  /**
+   * Блок туров — сразу под «Коротко», выше оглавления и текстовых разделов
+   * (сезонные страницы с ценой в первом экране: /novyj-god-na-kamchatke).
+   * Без флага порядок прежний: текст до блока, блок, текст после.
+   * В compact-вёрстке не действует (там свой порядок).
+   */
+  toursAfterLead?: boolean;
+  /** В ItemList подборки у каждого тура — TouristTrip с Offer (цена из базы, не из текста). */
+  itemListOffers?: boolean;
 }
 
 export const CALLOUT_KICKER: Record<CalloutKind, string> = {
@@ -166,7 +181,7 @@ export const LANDING_DESIGN: Readonly<Record<string, LandingDesign>> = {
     og: og('kamchatka-samostoyatelno', 'Вулканы над дорогой среди осенней тундры', LAGUNA),
     callouts: [{ starts: 'Региональный портал настоятельно рекомендует пользоваться услугами', kind: 'tip' }],
   },
-  'kamchatka-s-detmi': { hero: null, og: og('kamchatka-s-detmi', 'Скалы Три брата в океане у берега Камчатки', OWNER) },
+  'kamchatka-s-detmi': { hero: null, compact: true, og: og('kamchatka-s-detmi', 'Скалы Три брата в океане у берега Камчатки', OWNER) },
   'chto-posmotret-na-kamchatke': { hero: VOLCANOES },
   'petropavlovsk-za-den': { hero: CAPE },
   // Партия 2.
@@ -178,7 +193,7 @@ export const LANDING_DESIGN: Readonly<Record<string, LandingDesign>> = {
     hero: HELICOPTER,
     callouts: [{ starts: 'Большинство музеев Камчатки работает только по предварительной записи', kind: 'tip' }],
   },
-  'novyj-god-na-kamchatke': { hero: AURORA },
+  'novyj-god-na-kamchatke': { hero: AURORA, toursAfterLead: true, itemListOffers: true },
   'propusk-ustoj-m-vilyuchinskij-pereval': {
     hero: { ...VILYUCH, caption: 'Вулкан Вилючинский, карточка места на Ведаре. Это не пункт пропуска «Устой-М».' },
     callouts: [

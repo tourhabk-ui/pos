@@ -23,6 +23,7 @@
 import { escapeHtml } from '@/lib/text/escape-html';
 import { ownerCalendarUrl, ownerToursUrl } from '@/lib/partners/cabinet-links';
 import { windowLabel } from '@/lib/tours/request-window';
+import { VEDAR_SEATS_ADMIN_CHAT_NOTE, VEDAR_SEATS_OPERATOR_CHAT_NOTE, vedarSeatsChatTag } from '@/lib/tours/seats-origin';
 import { horizonLastDate, isCalendarDate, tourHiddenText, type DateOpenResult } from '@/lib/tours/availability-open';
 import { type DatesAsk, type DatesRefusal, MAX_DATES_PER_PROPOSAL, weekdayOf, weekdaysPlural } from './parse';
 
@@ -298,8 +299,10 @@ export function perDateLines(perDate: DateOpenResult[], seats: number, mode: 'pr
   }
   const already = only(perDate, 'already_open');
   if (already.length) {
+    // Общее число мест назвал Ведар (метка 1543, пункт 0.8) — пометка у
+    // числа; объяснение одно — в пометках под датами (`vedarAlreadyNote`).
     lines.push(`${p ? 'Уже открыты, не трогаю' : 'Уже были открыты, не менял'} (${already.length}): ` +
-      already.map((r) => `${dayLong(r.date)} — ${seatsWord(r.slots)}`).join(', ') + '.');
+      already.map((r) => `${dayLong(r.date)} — ${r.vedar === true ? vedarSeatsChatTag(r.slots) : seatsWord(r.slots)}`).join(', ') + '.');
   }
   const booked = only(perDate, 'refused_booked');
   if (booked.length) {
@@ -443,12 +446,14 @@ function notes(v: Omit<ProposalView, 'seats' | 'seller'> & { seats: number | nul
       : 'Тур не опубликован — туристы даты пока не видят.');
   }
   const admin = v.seller === 'admin';
-  if (v.autoConfirm === true) out.push(`${admin ? 'У оператора' : 'У вас'} включено автоподтверждение: брони на эти даты подтвердятся сразу.`);
+  if (v.autoConfirm === true) out.push(`${admin ? 'У оператора' : 'У вас'} включено автоподтверждение: брони с сайта на эти даты подтвердятся сразу.`);
   if (v.autoConfirm === null) out.push(`Включено ли ${admin ? 'у оператора' : 'у вас'} автоподтверждение броней — не смог проверить.`);
   if (v.weekdayWords) {
     out.push('Праздничные дни не учитываю: «выходные» — это субботы и воскресенья, «будни» — с понедельника по пятницу.');
   }
   if (v.priceMentioned) out.push('Цену из чата не меняю: новые даты пойдут по цене тура.');
+  const vedar = vedarAlreadyNote(v.perDate, v.seller);
+  if (vedar) out.push(vedar);
   return out;
 }
 
@@ -459,6 +464,17 @@ function closerThan(dates: string[], days: number): boolean {
     if (gap < days) return true;
   }
   return false;
+}
+
+/**
+ * Объяснение к пометке «число назвал Ведар» у уже открытых дат — одно на
+ * сообщение. Стоит в пометках (хвост `fit`), а не в строках по датам: длинный
+ * список дат режется, а объяснение к оставшимся пометкам — нет.
+ * Администратору — свои слова: оператору сказано «а не вы» и «откройте заново».
+ */
+export function vedarAlreadyNote(perDate: DateOpenResult[] | null, seller: DatesVoice | null): string | null {
+  if (!perDate?.some((r) => r.result === 'already_open' && r.vedar === true)) return null;
+  return seller === 'admin' ? VEDAR_SEATS_ADMIN_CHAT_NOTE : VEDAR_SEATS_OPERATOR_CHAT_NOTE;
 }
 
 /**
@@ -957,7 +973,9 @@ export function outcomeText(o: StoredOutcome, seller: DatesSeller, lead?: string
   const head = o.written > 0
     ? `Готово, «${tourName(o.tourTitle)}», ${seatsWord(o.seats)} на выезд.`
     : `Ничего не открыто: «${tourName(o.tourTitle)}», ${seatsWord(o.seats)} на выезд.`;
-  return fit([...(lead ? [lead] : []), head], perDateLines(o.perDate, o.seats, 'done', seller), [`Проверить: ${calendarLink(seller)}`]);
+  const vedar = vedarAlreadyNote(o.perDate, seller);
+  return fit([...(lead ? [lead] : []), head], perDateLines(o.perDate, o.seats, 'done', seller),
+    [...(vedar ? [vedar] : []), `Проверить: ${calendarLink(seller)}`]);
 }
 
 /** «14:32» по Камчатке. */

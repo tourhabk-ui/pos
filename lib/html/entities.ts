@@ -29,6 +29,8 @@ const ENTITIES: Record<string, string> = {
   lt: '<',
   gt: '>',
   quot: '"',
+  // Числовой синоним &quot; — МЧС и XML иногда пишут &#34;.
+  '#34': '"',
   apos: "'",
   '#39': "'",
   '#039': "'",
@@ -45,7 +47,7 @@ const ENTITIES: Record<string, string> = {
   '#176': '°',
 };
 
-const ENTITY_RE = /&(nbsp|amp|lt|gt|quot|apos|laquo|raquo|mdash|ndash|deg|#39|#039|#33|#171|#176|#187);/gi;
+const ENTITY_RE = /&(nbsp|amp|lt|gt|quot|apos|laquo|raquo|mdash|ndash|deg|#39|#039|#33|#34|#171|#176|#187);/gi;
 
 export function decodeHtmlEntities(s: string): string {
   return s.replace(ENTITY_RE, (whole, name: string) => ENTITIES[name.toLowerCase()] ?? whole);

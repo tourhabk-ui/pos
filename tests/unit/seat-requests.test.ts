@@ -343,6 +343,19 @@ describe('создание запроса', () => {
     expect(findCall(/r\.status = 'pending' AND r\.deadline_at > NOW\(\)/)![0]).not.toMatch(/status_token_enc/);
   });
 
+  it('запрос с сайта несёт суточный хэш визита в шаге «заявка записана» (#4237)', async () => {
+    setDb([TOUR, { match: /AS op_pending/, rows: [{ op_pending: 0, phone_pending: 0, phone_day: 0 }] },
+      { match: /INSERT INTO tour_seat_requests/, rows: [{ id: RID }] }]);
+    reachMock.mockResolvedValue(reachOk);
+    pdAlertMock.mockResolvedValue({ channel: 'max', delivered: true, reason: 'ok' });
+    const visitor = { ip: '10.1.2.3', userAgent: 'Mozilla/5.0 (Macintosh)', cookie: null };
+    expect(await createSeatRequest({ ...input, visitor })).toMatchObject({ ok: true });
+    const { visitorHash, currentDay } = await import('@/lib/analytics/visitor-hash');
+    const steps = poolQueryMock.mock.calls.filter((c) => /INSERT INTO funnel_events/.test(String(c[0])));
+    expect(steps).toHaveLength(1);
+    expect(steps[0]![1]).toEqual(['request_submitted', '7', visitorHash(visitor.ip, visitor.userAgent, currentDay(), process.env.CRON_SECRET ?? 'vedar'), false, null, 'seat:planner']);
+  });
+
   it('просроченный, но не убранный ждущий запрос закрывается ДО проверки дубля — иначе «отправьте ещё раз» упирается в ложное «уже отправлен»', async () => {
     setDb([TOUR, { match: /AS op_pending/, rows: [{ op_pending: 0, phone_pending: 0, phone_day: 0 }] },
       { match: /INSERT INTO tour_seat_requests/, rows: [{ id: RID }] }]);

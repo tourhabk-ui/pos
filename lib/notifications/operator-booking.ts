@@ -59,7 +59,7 @@ export interface BookingNotifyPayload {
    */
   operator_phone?: string | null;
   operator_email?: string | null;
-  via?: string; // 'website' | 'direct_contact' | 'api' | 'agent'
+  via?: string; // 'website' | 'website_auto_confirmed' | 'website_direct' | 'direct_contact' | 'api' | 'agent' | 'seat_request'
   /**
    * Кабинет оператора (partners.id). Есть — копия уходит и активным менеджерам
    * его команды с подключённым мессенджером (CRM 2г-4, lib/operators/team-notify).
@@ -111,6 +111,7 @@ export async function notifyNewBooking(payload: BookingNotifyPayload): Promise<O
   const viaLabel: Record<string, string> = {
     website: 'Сайт',
     website_auto_confirmed: 'Сайт — подтверждена автоматически (ваша настройка: дата из расписания, места есть)',
+    website_direct: 'Прислана программой напрямую, а не с формы сайта — подтвердите сами: автоподтверждение на такие заявки не действует',
     direct_contact: 'Телефон/мессенджер',
     api: 'API',
     agent: 'Агент платформы (за клиента)',

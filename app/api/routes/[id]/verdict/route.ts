@@ -36,5 +36,8 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   return Response.json({
     verdict: { ...verdict, label: VERDICT_LABELS[verdict.status] },
     signals,
+    // Когда сервер собрал вердикт (ISO): мини-приложение подписывает «данные
+    // на …» этим временем, а не часами телефона. Ни ПД, ни числа людей здесь нет.
+    checked_at: new Date().toISOString(),
   });
 }

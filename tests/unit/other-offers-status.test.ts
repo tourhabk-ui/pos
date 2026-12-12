@@ -28,6 +28,7 @@ import { answerWantsOffers, type NoticeAnswer } from '@/lib/requests/answer-noti
 import { DECLINE_REASONS, type DeclineReason } from '@/lib/requests/chat-answer-buttons';
 import { CLIENT_LOST_REASONS } from '@/lib/leads/lost-reason';
 import { OFFER_ORDER_NOTE_ON_DATE_RU } from '@/lib/tours/offer-order';
+import { VEDAR_SEATS_TAG } from '@/lib/tours/seats-origin';
 import { GET as statusGET } from '@/app/api/requests/status/route';
 
 /** Сегодня по Камчатке — 10.01.2027: заявка на 15.01 впереди. */
@@ -162,6 +163,12 @@ describe('чтение: три исхода и «не про эту заявку
   const core = (row: StatusRow) => buildRequestView(row, NOW);
   const deps = { load: loadOtherOffers, now: () => NOW };
 
+  it('дата Ведара доходит до агента как есть: seats «vedar», а не «calendar»', async () => {
+    loadOtherOffers.mockResolvedValue({ ...OK, offers: [{ ...OK.offers[0]!, seats: 'vedar' as const }, ...OK.offers.slice(1)] });
+    const o = await readStatusOtherOffers(NO_SEATS, core(NO_SEATS), deps);
+    expect(o!.offers.map((x) => x.seats)).toEqual(['vedar', 'by_request']);
+  });
+
   it('названы: компании тем же порядком, что отдал загрузчик; агенту сказано, что это и что с этим делать', async () => {
     loadOtherOffers.mockResolvedValue(OK);
     const o = await readStatusOtherOffers(NO_SEATS, core(NO_SEATS), deps);
@@ -178,6 +185,8 @@ describe('чтение: три исхода и «не про эту заявку
     expect(o!.how).toContain('create_booking_request');
     expect(o!.how).toContain('только после его согласия');
     expect(o!.how).toContain('компанию выбирает человек, не вы');
+    // Дата Ведара (метка 1543): агенту названо, что мест на ней не обещать.
+    expect(o!.how).toContain(`vedar — дата в календаре открыта, но число мест на ней назвал Ведар, а не оператор (${VEDAR_SEATS_TAG}): мест не обещайте`);
     expect(o!.how).toContain(OFFER_ORDER_NOTE_ON_DATE_RU);
     expect(o!.how).not.toMatch(/рекоменд|выгодн|лучший/i);
   });

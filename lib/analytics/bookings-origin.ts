@@ -24,6 +24,7 @@
  */
 import { pool } from '@/lib/db-pool';
 import { UNLINKED_WHERE } from '@/lib/crm/source-specs';
+import { AUTO_CONFIRM_COMMENT } from '@/lib/bookings/auto-confirm';
 
 export const DEFAULT_HOURS = 48;
 export const MAX_HOURS = 24 * 30;
@@ -121,6 +122,38 @@ export const BY_ORIGIN_UNLINKED_SQL = `${BY_ORIGIN_SELECT}
    GROUP BY 1
    ORDER BY n DESC`;
 
+/**
+ * Брони по каналу брони (`pd_consent_source`) — за всё время и за 30 суток.
+ * Пункт 0.1 плана броней (docs/BOOKING_SYSTEM_PLAN.md): сколько броней прислано
+ * прямым вызовом адреса брони (`api`, а не форма Ведара) и сколько из них
+ * подтвердил автомат до того, как такие брони перестали подтверждаться сами.
+ * «Подтвердил автомат» — запись `booking_logs` с текстом `AUTO_CONFIRM_COMMENT`,
+ * другого следа автоподтверждения в базе нет. `(не записано)` — канал не
+ * записан: брони до миграции 969, вошедший без галочки, двери, которые канал
+ * не пишут. $1 — окно в часах, $2 — текст автоподтверждения.
+ */
+export const BY_CONSENT_SOURCE_SQL = `
+  SELECT COALESCE(b.pd_consent_source, '(не записано)') AS consent_source,
+         COUNT(*)::int AS n,
+         COUNT(*) FILTER (WHERE b.created_at >= NOW() - make_interval(hours => $1::int))::int AS n_30d,
+         COUNT(*) FILTER (WHERE EXISTS (
+           SELECT 1 FROM booking_logs l
+            WHERE l.booking_id::text = b.id::text
+              AND l.to_status = 'confirmed'
+              AND l.comment = $2::text))::int AS auto_confirmed,
+         COUNT(*) FILTER (WHERE b.deleted_at IS NOT NULL)::int AS deleted
+    FROM operator_bookings b
+   GROUP BY b.pd_consent_source
+   ORDER BY n DESC`;
+
+export interface ConsentSourceRow {
+  consent_source: string;
+  n: number;
+  n_30d: number;
+  auto_confirmed: number;
+  deleted: number;
+}
+
 export interface RecentBookingRow {
   id: string;
   created_at: string;
@@ -158,6 +191,8 @@ export interface BookingsOriginReport {
   recent_truncated: boolean;
   by_origin: OriginRow[] | null;
   by_origin_30d: OriginRow[] | null;
+  /** Все брони по каналу брони (пункт 0.1 плана броней), без окна времени. */
+  by_consent_source: ConsentSourceRow[] | null;
   failed: Array<{ measure: string; sqlstate: string }>;
 }
 
@@ -183,7 +218,7 @@ export async function censusBookingsOrigin(
     }
   };
   const unlinked = scope === 'unlinked';
-  const [recent, byOrigin, byOrigin30d] = await Promise.all([
+  const [recent, byOrigin, byOrigin30d, byConsentSource] = await Promise.all([
     run('recent', async () => (unlinked
       ? await exec.query<RecentBookingRow>(RECENT_UNLINKED_SQL, [RECENT_LIMIT + 1])
       : await exec.query<RecentBookingRow>(RECENT_SQL, [hours, RECENT_LIMIT + 1])).rows),
@@ -191,6 +226,8 @@ export async function censusBookingsOrigin(
       ? await exec.query<OriginRow>(BY_ORIGIN_UNLINKED_SQL)
       : await exec.query<OriginRow>(BY_ORIGIN_SQL, [hours])).rows),
     run('by_origin_30d', async () => (await exec.query<OriginRow>(BY_ORIGIN_SQL, [MAX_HOURS])).rows),
+    run('by_consent_source', async () =>
+      (await exec.query<ConsentSourceRow>(BY_CONSENT_SOURCE_SQL, [MAX_HOURS, AUTO_CONFIRM_COMMENT])).rows),
   ]);
   return {
     scope,
@@ -200,6 +237,7 @@ export async function censusBookingsOrigin(
     recent_truncated: (recent?.length ?? 0) > RECENT_LIMIT,
     by_origin: byOrigin,
     by_origin_30d: byOrigin30d,
+    by_consent_source: byConsentSource,
     failed,
   };
 }
