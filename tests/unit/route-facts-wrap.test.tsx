@@ -53,17 +53,30 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-describe('строка фактов маршрута: длинный текст не уходит за край', () => {
-  it('у каждой плитки — предел в ширину ленты, длинный сезон внутри', () => {
+// С 12.12 (макет Эскиза v2, слово владельца) факты — сетка 2×2, а не лента:
+// ячейка — половина экрана, длинный сезон переносится внутри ячейки (а при
+// нечётном числе ячеек последняя — на всю ширину). Размера группы и высоты
+// на сетке нет.
+describe('сетка фактов маршрута: длинный текст не уходит за край', () => {
+  it('2×2, без nowrap/truncate, длинный сезон внутри, без «Группа»', () => {
     render(<RouteDetailClient id="r1" initialRoute={route({})} initialRelated={[]} />);
-    const strip = screen.getByTestId('route-facts');
-    const tiles = Array.from(strip.children) as HTMLElement[];
-    expect(tiles.length).toBeGreaterThanOrEqual(5);
+    const grid = screen.getByTestId('route-facts');
+    expect(grid.className.split(/\s+/)).toContain('grid-cols-2');
+    const tiles = Array.from(grid.children) as HTMLElement[];
+    expect(tiles.length).toBe(4);
     for (const t of tiles) {
-      expect(t.className.split(/\s+/), `плитка «${t.textContent}» без предела ширины`).toContain('max-w-full');
-      expect(t.className).not.toMatch(/whitespace-nowrap|truncate/);
+      expect(t.className, `ячейка «${t.textContent}» обрезает текст`).not.toMatch(/whitespace-nowrap|truncate/);
     }
     const season = tiles.find((t) => t.textContent?.startsWith('Сезон'));
     expect(season?.textContent).toContain(LONG_SEASON);
+    expect(tiles.some((t) => t.textContent?.startsWith('Группа'))).toBe(false);
+  });
+
+  it('нечётное число ячеек — последняя на всю ширину', () => {
+    render(<RouteDetailClient id="r1" initialRoute={route({ elevationGainM: 640 })} initialRelated={[]} />);
+    const tiles = Array.from(screen.getByTestId('route-facts').children) as HTMLElement[];
+    expect(tiles.length).toBe(5);
+    expect(tiles[4].className.split(/\s+/)).toContain('col-span-2');
+    expect(tiles[0].className.split(/\s+/)).not.toContain('col-span-2');
   });
 });
