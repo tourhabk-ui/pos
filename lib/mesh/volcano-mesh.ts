@@ -22,6 +22,13 @@ const ICE_SERVERS: RTCIceServer[] = [
     : []),
 ];
 
+/**
+ * Пока EventSource в CONNECTING, браузер `onerror` не вызывает: зависший
+ * запрос так и висит, и соседний канал для SOS не собирается. 45 секунд —
+ * предел ожидания открытия потока. Открывшийся поток таймер снимает.
+ */
+export const MESH_SIGNAL_CONNECT_TIMEOUT_MS = 45_000;
+
 function genDeviceId(): string {
   // Не `crypto.randomUUID()` напрямую: в Chrome до 92 его нет (экран в машине,
   // 21.11) — меш на /sos падал бы вместе со страницей.
@@ -104,6 +111,8 @@ export class VolcanoMesh {
   private currentLng = 0;
   private reconnectDelay = 1000;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Ждёт открытия потока сигналинга. Снимается на onopen, ошибке и stop. */
+  private connectWatch: ReturnType<typeof setTimeout> | null = null;
 
   // ICE-кандидаты, пришедшие раньше remoteDescription (#1993). В мобильных
   // сетях (LTE/CGNAT — типичный случай в поле) сигнальные сообщения обгоняют
@@ -149,8 +158,10 @@ export class VolcanoMesh {
 
     const url = `/api/mesh/signal?deviceId=${encodeURIComponent(this.deviceId)}&room=${encodeURIComponent(this.room)}`;
     this.sse = new EventSource(url);
+    this.armConnectWatch();
 
     this.sse.onopen = () => {
+      this.clearConnectWatch();
       this.reconnectDelay = 1000;
       this.onStatusChange?.('connected');
     };
@@ -166,7 +177,25 @@ export class VolcanoMesh {
       void this.handleSignal(msg);
     };
 
+    if (this.positionInterval) clearInterval(this.positionInterval);
     this.positionInterval = setInterval(() => this.broadcastPosition(), 10000);
+  }
+
+  private clearConnectWatch(): void {
+    if (this.connectWatch) {
+      clearTimeout(this.connectWatch);
+      this.connectWatch = null;
+    }
+  }
+
+  private armConnectWatch(): void {
+    this.clearConnectWatch();
+    this.connectWatch = setTimeout(() => {
+      this.connectWatch = null;
+      if (this.sse?.readyState !== EventSource.CONNECTING) return;
+      console.warn('[volcano-mesh] поток сигналинга не открылся, переподключение');
+      this.scheduleReconnect();
+    }, MESH_SIGNAL_CONNECT_TIMEOUT_MS);
   }
 
   stop(): void {
@@ -174,6 +203,7 @@ export class VolcanoMesh {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
+    this.clearConnectWatch();
     this.reconnectDelay = 1000;
     if (this.sse) {
       this.sse.onmessage = null;
@@ -197,6 +227,11 @@ export class VolcanoMesh {
   }
 
   private scheduleReconnect(): void {
+    this.clearConnectWatch();
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
     if (this.sse) {
       this.sse.onmessage = null;
       this.sse.onopen = null;
