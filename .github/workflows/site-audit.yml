@@ -80,11 +80,15 @@ jobs:
           WANT=$(python3 -c 'import json,os;print("yes" if json.load(open(os.environ["MARKER"])).get("lighthouse", True) else "no")')
           [ "$WANT" = yes ] || { echo "Lighthouse выключен маркером"; exit 0; }
           [ -s /tmp/lh-pages.txt ] || { echo "страниц для Lighthouse нет"; exit 0; }
+          # Шапку таблицы и пояснение к столбцам печатает скрипт: столбцы шапки и
+          # строк записаны в нём один раз (LH_COLUMNS). Рядом с LCP Lighthouse
+          # стоит замер раннера: без флага метода замедления Lighthouse идёт в
+          # режиме simulate и LCP пересчитывает, а не мерит (прогон 23, 05.12).
           {
             echo
             echo "## Lighthouse (мобильный профиль, медиана 3 прогонов на страницу)"
-            echo '| страница | производительность | SEO | доступность | практики | LCP | CLS | TBT |'
-            echo '|---|---|---|---|---|---|---|---|'
+            echo
+            python3 scripts/site-audit.py lighthouse-header
           } >> /tmp/site-audit.md
           n=0
           while IFS= read -r url; do

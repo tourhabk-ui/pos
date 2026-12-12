@@ -33,7 +33,10 @@ const PD_FILES: ReadonlyArray<{ file: string; extra: string[] }> = [
   { file: 'lib/notifications/telegram-channel.ts', extra: ['booking.touristName', 'booking.touristEmail'] },
   { file: 'app/api/leads/route.ts', extra: ['leadName', 'proposal.headline'] },
   { file: 'app/api/cron/followups/route.ts', extra: ['row.message_text'] },
-  { file: 'app/api/cron/leads-followup/route.ts', extra: [] },
+  // Очередь заявок без адресата: тексты строит отдельный файл, сам крон
+  // (`app/api/cron/leads-followup/route.ts`) имени и телефона не печатает —
+  // это держит блок «очередь заявок: имя и телефон печатает один файл» ниже.
+  { file: 'lib/leads/followup-notice.ts', extra: [] },
   // Бронирования, жильё, прокат, поддержка
   { file: 'lib/notifications/operator-booking.ts', extra: ['touristName', 'touristPhone'] },
   { file: 'lib/notifications/stay-booking.ts', extra: ['p.guestName', 'p.guestPhone'] },
@@ -173,6 +176,29 @@ describe('ПД лида не попадают в Telegram', () => {
       expect(escaped, `ПД уходят в Telegram: ${escaped.join('; ')}`).toEqual([]);
     });
   }
+});
+
+describe('очередь заявок: имя и телефон печатает один файл', () => {
+  // С 11.12 компании заявка без адресата уходит без имени и телефона, а
+  // менеджеру — через sendPdAlert; оба текста строит lib/leads/followup-notice.
+  // Интерполяция ПД в самом кроне значила бы второй текст мимо правила зон.
+  it('в кроне очереди нет ни одной интерполяции ПД', () => {
+    const src = read('app/api/cron/leads-followup/route.ts');
+    const hits = pdPositions(src, ['lead.name', 'lead.phone']).map((h) => h.expr);
+    expect(hits, `крон очереди печатает ПД сам: ${hits.join('; ')}`).toEqual([]);
+  });
+
+  it('сообщение компании строится без обращения к телефону', () => {
+    // Запрет по тексту: тело operatorQueueNotice не читает `lead.phone` вовсе.
+    // Что имени и телефона нет в самом сообщении, судит вызов крона —
+    // tests/unit/leads-followup-p1.test.ts.
+    const src = read('lib/leads/followup-notice.ts');
+    const from = src.indexOf('export function operatorQueueNotice');
+    const to = src.indexOf('export interface EscalationCounts');
+    expect(from, 'operatorQueueNotice не найдена').toBeGreaterThan(-1);
+    expect(to, 'граница функции не найдена').toBeGreaterThan(from);
+    expect(src.slice(from, to)).not.toMatch(/\.phone\b/);
+  });
 });
 
 describe('дайджест не отдаёт ПД зарубежной модели', () => {

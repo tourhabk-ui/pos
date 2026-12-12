@@ -61,12 +61,13 @@ const KNOWN_WITHOUT_EVENT: Readonly<Record<string, Known>> = {
   'app/api/cron/sql-shape-check/route.ts': {
     reason: 'только PREPARE: вывод типов на разборе, ни одна строка не меняется',
   },
-  'lib/services/tours/booking.service.ts': {
-    reason: 'мёртвая дверь: bookingService не зовёт никто (держит crm-source-hooks)',
-  },
   'lib/stay/booking-status-sql.ts': {
     reason: 'SQL-константа смены статуса брони жилья; выполняет роут владельца',
     executor: 'app/api/stay/bookings/[id]/route.ts',
+  },
+  'lib/leads/followup-scope.ts': {
+    reason: 'SQL-константа отметки очереди «заявку взял прогон»: пишет один ключ source_data, статус заявки не меняет; выполняет крон очереди, событие о передаче менеджеру — у него',
+    executor: 'app/api/cron/leads-followup/route.ts',
   },
 };
 

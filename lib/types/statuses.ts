@@ -83,6 +83,27 @@ export const UNATTENDED_LEAD_STATUSES: readonly LeadStatus[] = [
   'ai_qualified',
 ];
 
+/**
+ * Лид, по которому добивка и напоминания «позвоните туристу» уже не нужны:
+ * человек связался (`contacted`), заявку закрыли (`converted`, `lost`) или её
+ * отменил клиент (`cancelled`). Раньше `lead_followups` отсекал `rejected` —
+ * статуса, которого в `LEAD_STATUSES` нет и никто не пишет, — и админ получал
+ * напоминания дня 1/2/5 по уже отказанным и обработанным заявкам (разбор 11.12,
+ * П1 «Ни одна заявка не лежит молча»).
+ *
+ * `qualified` и `proposal_sent` в список не входят намеренно: их ставит не
+ * только человек. `qualified` пишет и ИИ-агентство лидов
+ * (lib/agents/agencies/lead-agency, `LEAD_AGENCY_QUALIFY_SQL`), `proposal_sent`
+ * — и конвейер разбора. По такому статусу нельзя сказать, что с человеком уже
+ * говорили, и напоминание менеджеру по нему уходит, как раньше.
+ */
+export const LEAD_FOLLOWUP_CLOSED_STATUSES: readonly LeadStatus[] = [
+  'contacted',
+  'converted',
+  'lost',
+  'cancelled',
+];
+
 /** Статусы, которые админ назначает руками (AI-статусы ставит конвейер). */
 export const MANUAL_LEAD_STATUSES: LeadStatus[] = [
   'new', 'contacted', 'qualified', 'converted', 'lost',

@@ -11,6 +11,7 @@ import { MchsRegistrationPanel } from '@/components/operator/Dashboard/MchsRegis
 import { OperatorEarningsCard } from '@/components/operator/OperatorEarningsCard';
 import { OperatorDashboardData } from '@/types/operator';
 import { PartnerReadinessCard } from '@/components/hub/PartnerReadinessCard';
+import { VEDAR_SEATS_OPERATOR_NOTE, VEDAR_SEATS_OPERATOR_TAG } from '@/lib/tours/seats-origin';
 import { AlertTriangle, BarChart3, Mountain, Calendar, Users, RefreshCw,
   Plus,
   Wallet, TrendingUp, CalendarDays, CalendarClock, Trophy, ClipboardList,
@@ -140,6 +141,9 @@ export default function OperatorDashboardClient() {
                     <div className="flex items-center justify-between">
                       <span className="text-xs text-[var(--text-secondary)] flex items-center gap-1">
                         <Users className="w-3 h-3" /> {tour.bookingsCount}/{tour.capacity}
+                        {tour.vedarSeats === true && (
+                          <span data-testid="vedar-seats-tag" className="text-[var(--warning)]">· {VEDAR_SEATS_OPERATOR_TAG}</span>
+                        )}
                       </span>
                       <div className="w-20 bg-[var(--bg-hover)] rounded-full h-1.5">
                         <div className="bg-[var(--accent)] h-1.5 rounded-full"
@@ -149,6 +153,11 @@ export default function OperatorDashboardClient() {
                   </div>
                 ))}
               </div>
+              {data.upcomingTours.some(t => t.vedarSeats === true) && (
+                <p data-testid="vedar-seats-note" className="text-xs text-[var(--text-secondary)] mt-2">
+                  {VEDAR_SEATS_OPERATOR_NOTE}
+                </p>
+              )}
             </div>
           )}
 

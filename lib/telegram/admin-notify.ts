@@ -135,6 +135,16 @@ export function notifyOwnerKernelDigest(text: string): Promise<TgSendOutcome> {
 }
 
 /**
+ * Еженедельная перепись готовности сезона (lib/bookings/season-readiness-census.ts,
+ * пункт 0.6 плана броней) — владельцу в личку. Текст собран и экранирован там
+ * же, персональных данных туристов в нём нет; здесь только доставка с исходом:
+ * отметку «отправлено» крон вправе записать только при `ok: true`.
+ */
+export function notifyOwnerSeasonReadiness(text: string): Promise<TgSendOutcome> {
+  return sendAdminMessage('season-readiness-census', text);
+}
+
+/**
  * Тикет эскалирован — срочное уведомление в @tourhab_bot.
  */
 export function notifyAdminEscalated(ticket: SupportTicket, reason: string): void {

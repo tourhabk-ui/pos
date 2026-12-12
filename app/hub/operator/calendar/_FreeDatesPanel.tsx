@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { isManagerSeat, useOperatorSeat } from '@/components/operator/use-operator-seat';
 import { BulkOpenResult, type BulkResult } from './_BulkOpenResult';
+import { VEDAR_SEATS_OPERATOR_NOTE, VEDAR_SEATS_OPERATOR_TAG } from '@/lib/tours/seats-origin';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -27,6 +28,8 @@ interface TourCoverage {
   title: string;
   openDays: number;     // дней с открытыми слотами в ближайшие 90 дней
   totalSlots: number;   // суммарно свободных мест
+  /** Из открытых дней — с числом мест, которое назвал Ведар (метка 1543, пункт 0.8). */
+  vedarDays: number;
   nextDate: string | null;
 }
 
@@ -54,6 +57,18 @@ function today(): string {
 }
 
 // ─── Component ────────────────────────────────────────────────────────────────
+
+/**
+ * Пометка у тура во вкладке «Свободные даты»: над ней — сумма СВОБОДНЫХ мест
+ * по датам, а Ведар назвал ОБЩЕЕ число мест на каждой дате (метка 1543, пункт
+ * 0.8). Поэтому пометка называет даты, а не число (находка проверки 06.12).
+ */
+function vedarDaysTag(vedarDays: number, openDays: number): string {
+  // «из 21 даты», «из 2 дат»: после «из» — родительный падеж.
+  const of = openDays % 10 === 1 && openDays % 100 !== 11 ? 'даты' : 'дат';
+  const which = vedarDays >= openDays ? 'на всех датах' : `на ${vedarDays} из ${openDays} ${of}`;
+  return `${which} всего мест — ${VEDAR_SEATS_OPERATOR_TAG}`;
+}
 
 export default function FreeDatesPanel() {
   const [tours, setTours]         = useState<TourCoverage[]>([]);
@@ -106,7 +121,10 @@ export default function FreeDatesPanel() {
       const coverageJson: {
         success?: boolean;
         error?: string;
-        data?: { availability?: { tourId: string | number; date: string; remainingSlots: number }[] };
+        data?: { availability?: {
+          tourId: string | number; date: string; availableSlots: number; bookedSpots: number; maxGroupSize: number | null;
+          vedarSeats?: boolean; isCancelled?: boolean;
+        }[] };
       } = await coverageRes.json().catch(() => ({}));
       if (!coverageRes.ok || !coverageJson.success) {
         throw new Error(coverageJson.error ?? `даты не загружены (HTTP ${coverageRes.status})`);
@@ -115,12 +133,21 @@ export default function FreeDatesPanel() {
       const avail = (coverageJson.data?.availability ?? []).map(a => ({ ...a, tourId: String(a.tourId) }));
 
       // Группируем по tourId
-      const byTour = new Map<string, { dates: string[]; slots: number }>();
+      const byTour = new Map<string, { dates: string[]; slots: number; vedarDays: number }>();
       for (const a of avail) {
-        if (a.remainingSlots <= 0) continue;
-        const existing = byTour.get(a.tourId) ?? { dates: [], slots: 0 };
+        // Закрытая дата не на продаже: ни в счёт открытых дней, ни в пометку
+        // Ведара. Закрытие места не трогает, и у закрытой даты Ведара метка
+        // остаётся — без этого условия вкладка звала бы открыть её заново.
+        //
+        // Свободно — как туристу (`freeSlotsSql`): не больше группы тура и за
+        // вычетом занятых. `remainingSlots` роута группой тура не ограничен:
+        // дата на 12 мест у тура с группой до 8 дала бы «свободно 10» при 6.
+        const free = Math.max(0, Math.min(a.availableSlots, a.maxGroupSize ?? a.availableSlots) - a.bookedSpots);
+        if (free <= 0 || a.isCancelled === true) continue;
+        const existing = byTour.get(a.tourId) ?? { dates: [], slots: 0, vedarDays: 0 };
         existing.dates.push(a.date);
-        existing.slots += a.remainingSlots;
+        existing.slots += free;
+        if (a.vedarSeats === true) existing.vedarDays += 1;
         byTour.set(a.tourId, existing);
       }
 
@@ -132,6 +159,7 @@ export default function FreeDatesPanel() {
           title:      t.title,
           openDays:   d?.dates.length ?? 0,
           totalSlots: d?.slots ?? 0,
+          vedarDays:  d?.vedarDays ?? 0,
           nextDate:   sortedDates[0] ?? null,
         };
       });
@@ -305,8 +333,15 @@ export default function FreeDatesPanel() {
                         {t.openDays} дней
                       </div>
                       <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                        {t.totalSlots} мест
+                        свободно {t.totalSlots}
                       </div>
+                      {/* Ведар назвал общее число мест на каждой дате, а не сумму
+                          свободных: пометка говорит о датах, а не о числе над ней. */}
+                      {t.vedarDays > 0 && (
+                        <div className="text-xs" data-testid="vedar-seats-tag" style={{ color: 'var(--warning)' }}>
+                          {vedarDaysTag(t.vedarDays, t.openDays)}
+                        </div>
+                      )}
                     </>
                   ) : (
                     <span className="text-xs font-semibold px-1.5 py-0.5 rounded"
@@ -324,6 +359,11 @@ export default function FreeDatesPanel() {
                 </button>
               </div>
             ))}
+            {tours.some(t => t.vedarDays > 0) && (
+              <p className="px-4 py-3 text-xs" data-testid="vedar-seats-note" style={{ color: 'var(--text-secondary)' }}>
+                {VEDAR_SEATS_OPERATOR_NOTE}
+              </p>
+            )}
           </div>
         )}
       </div>

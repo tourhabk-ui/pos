@@ -82,15 +82,12 @@ describe('короткий адрес — rewrite на страницу опер
 });
 
 describe('страница оператора — форма в ящик оператора', () => {
-  it('кнопка в герое ведёт к якорю, якорь на секции формы', () => {
+  // Кнопка героя на якорь и форма со slug и именем компании проверяются
+  // рендером страницы: tests/unit/operator-landing-hero.test.tsx (05.12, до
+  // этого здесь сравнивалась строка JSX — правило 13.10).
+  it('якорь формы на месте', () => {
     expect(OPERATOR).toContain('href="#lead-form"');
     expect(OPERATOR).toContain('id="lead-form"');
-    expect(OPERATOR).toContain('Написать оператору');
-  });
-
-  it('форма получает slug и имя оператора', () => {
-    expect(OPERATOR).toContain("import { OperatorLeadForm } from '@/components/operators/OperatorLeadForm'");
-    expect(OPERATOR).toContain('<OperatorLeadForm partnerSlug={profile.slug} partnerName={profile.name} />');
   });
 
   it('кнопки «Забронировать» на профиле по-прежнему нет (владелец 02.10)', () => {

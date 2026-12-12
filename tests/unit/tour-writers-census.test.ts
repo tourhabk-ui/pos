@@ -68,7 +68,6 @@ const WRITERS: Record<string, { kind: Kind; why: string }> = {
   'lib/api/operator-tours.ts': { kind: 'creates', why: 'createTour: новый тур оператора; удаление — отметка deleted_at' },
   'lib/guides/own-tour-create.ts': { kind: 'creates', why: 'новый тур гида, is_published = FALSE' },
   'lib/agents/agencies/operator-agency.ts': { kind: 'creates', why: 'ИИ-чат оператора заводит тур неопубликованным' },
-  'lib/services/tours/tours-visitkamchatka.ts': { kind: 'creates', why: 'импорт заводит тур неопубликованным; существующие не трогает' },
   'lib/services/operators/operator-tour-scraper.ts': { kind: 'creates', why: 'импорт с сайта оператора: новый тур — неопубликованным; своим запросом — только колонки импорта, которых сайт не показывает; содержание существующего — дверью' },
 
   'app/api/admin/content/tours/[id]/route.ts': { kind: 'admin', why: 'правка администратора' },

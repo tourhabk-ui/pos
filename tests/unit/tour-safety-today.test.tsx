@@ -172,7 +172,8 @@ describe('серверный блок', () => {
 
   it('красная метка «Закрыт» — одна, только у закрытия; без стекла и размытия', () => {
     const html = renderToStaticMarkup(<TourSafetyToday data={DATA} />);
-    expect((html.match(/>Закрыт</g) ?? []).length).toBe(1);
+    // Одна — в свёрнутых строках (вне <details>), вторая — у строки закрытия внутри раскрытого текста.
+    expect((html.match(/>Закрыт</g) ?? []).length).toBe(2);
     expect(html).not.toMatch(/backdrop|blur/);
     const noClosure = renderToStaticMarkup(<TourSafetyToday data={{ ...DATA, rows: DATA.rows.slice(1) }} />);
     expect(noClosure).not.toContain('>Закрыт<');

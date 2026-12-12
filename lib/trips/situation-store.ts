@@ -19,6 +19,7 @@ import { judgeForecastDay, matchOfficialAlerts, type OfficialAlert } from '@/lib
 import { ZONE_NAMES, zoneName } from '@/lib/safety/zone-names';
 import { ZONE_IDS } from '@/lib/planner/constants';
 import { UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
+import { decodeAlertText, decodeAlertTextOpt } from '@/lib/safety/alert-text';
 import { TOUR_SITE_COLUMNS_SQL, TOUR_SITE_JOINS_SQL } from '@/lib/trips/tour-site-sql';
 import {
   SITUATION_FORECAST_DAYS, judgeSituation, situationFingerprint, situationLine,
@@ -139,7 +140,11 @@ export function liveSources(): SituationSources {
       return forecasts.get(key)!;
     },
     officials() {
-      alerts ??= pool.query<OfficialAlert>(OFFICIAL_ALERTS_SQL).then((r) => r.rows, (err: unknown) => {
+      alerts ??= pool.query<OfficialAlert>(OFFICIAL_ALERTS_SQL).then((r) => r.rows.map((row) => ({
+        ...row,
+        title: decodeAlertText(row.title),
+        description: decodeAlertTextOpt(row.description) ?? row.description,
+      })), (err: unknown) => {
         console.error('[trip-situation] лента предупреждений не прочиталась, SQLSTATE', sqlState(err));
         return 'failed' as const;
       });

@@ -32,6 +32,7 @@ import { publicTourSql } from '@/lib/tours/public-visibility';
 import { nearestFreeDateSql } from '@/lib/tours/nearest-free-date';
 import { anyDayOpenSql } from '@/lib/tours/schedule-kind';
 import { compareTourOffers, offerOrderDay } from '@/lib/tours/offer-order';
+import { leadTourScore, realTourMatches } from '@/lib/leads/tour-match';
 
 /**
  * Записи статуса конвейера — именованные, чтобы их исполнял тест на настоящем
@@ -590,24 +591,20 @@ export class LeadProcessorService {
       params
     );
 
-    return this.rankTours(rows, intent).slice(0, 3);
+    return this.rankTours(rows, intent, routeTitle, operatorId !== null).slice(0, 3);
   }
 
-  private rankTours(tours: TourRow[], intent: LeadIntent): MatchedTour[] {
+  /**
+   * Ноль совпадений — пустой подбор, а не первый тур каталога (разбор 11.12,
+   * lib/leads/tour-match): уведомление и предложение скажут «Тур не подобран».
+   */
+  private rankTours(tours: TourRow[], intent: LeadIntent, routeTitle: string | null = null, operatorScoped = false): MatchedTour[] {
     const tie = compareTourOffers(offerOrderDay());
-    return tours
-      .map(t => {
-        const days = rowTourDays(t);
-        let score = 0;
-        if (intent.activity_types.includes(t.activity_type ?? '')) score += 30;
-        if (intent.budget_rub && t.price <= intent.budget_rub) score += 20;
-        if (intent.duration_days && days === intent.duration_days) score += 15;
-        const titleLower = t.title.toLowerCase();
-        for (const interest of intent.interests) {
-          if (titleLower.includes(interest.toLowerCase())) score += 10;
-        }
-        return { ...t, days, score };
-      })
+    const scored = tours.map(t => {
+      const days = rowTourDays(t);
+      return { ...t, days, score: leadTourScore({ title: t.title, activity_type: t.activity_type, price: t.price, days }, intent, routeTitle) };
+    });
+    return realTourMatches(scored, operatorScoped)
       // Балл совпадения — релевантность заявке; ничья — правило 1в, а не
       // номер тура (новый тур не выигрывает ничью только потому, что новый).
       .sort((a, b) => b.score - a.score || tie(
@@ -621,15 +618,20 @@ export class LeadProcessorService {
         duration_days: t.days,
         activity_type: t.activity_type ?? 'other',
         description:   (t.description ?? '').slice(0, 300),
-        match_reason:  this.buildMatchReason(t, intent),
+        match_reason:  this.buildMatchReason(t, intent, routeTitle),
       }));
   }
 
   private buildMatchReason(
     tour: TourRow & { score?: number },
-    intent: LeadIntent
+    intent: LeadIntent,
+    routeTitle: string | null = null,
   ): string {
     const reasons: string[] = [];
+    const route = routeTitle?.trim().toLowerCase();
+    if (route && route.length >= 3 && tour.title.toLowerCase().includes(route)) {
+      reasons.push('совпадает с маршрутом заявки');
+    }
     if (intent.activity_types.includes(tour.activity_type ?? '')) {
       reasons.push('соответствует запрошенной активности');
     }

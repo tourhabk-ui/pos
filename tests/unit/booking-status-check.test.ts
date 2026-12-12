@@ -173,7 +173,11 @@ describe('разбор определения судит смысл, а не ф�
 
 // ── Писатель, принимавший слово вне словаря ─────────────────────────────────
 
-const { clientQuery, plainQuery } = vi.hoisted(() => ({ clientQuery: vi.fn(), plainQuery: vi.fn() }));
+const { clientQuery, plainQuery, poolQuery } = vi.hoisted(() => ({ clientQuery: vi.fn(), plainQuery: vi.fn(), poolQuery: vi.fn() }));
+
+// Счётчик вызовов адреса, назначенного к снятию (пункт 0.2 плана броней),
+// пишет через общий пул — отдельно от транзакции брони.
+vi.mock('@/lib/db-pool', () => ({ pool: { query: (...a: unknown[]) => poolQuery(...a) } }));
 
 vi.mock('@/lib/auth/middleware', () => ({
   requireOperator: vi.fn(async () => ({ userId: 'user-op', role: 'operator' })),
@@ -196,6 +200,8 @@ vi.mock('@/lib/database', () => ({
 }));
 
 import { PUT } from '@/app/api/operator/bookings/[id]/route';
+import { OLD_OPERATOR_BOOKING_PUT_PATH, RETIRED_HIT_SQL } from '@/lib/http/retired-route';
+import { requireOperator } from '@/lib/auth/middleware';
 
 /** Что роут записал в booking_status: параметр, стоящий за `booking_status = $n` в отправленном UPDATE. */
 function writtenStatus(): string | undefined {
@@ -265,5 +271,58 @@ describe('PUT /api/operator/bookings/[id]: отменённая бронь не 
   it('повтор отмены и заметка к отменённой брони проходят', async () => {
     expect((await put({ status: 'cancelled' })).status).toBe(200);
     expect((await put({ notes: 'клиент перезвонит' })).status).toBe(200);
+  });
+});
+
+// Пункт 0.2 плана броней (docs/BOOKING_SYSTEM_PLAN.md): старый PUT интерфейс не
+// зовёт. Пока он отвечает как раньше, каждый вызов считается в
+// retired_route_hits — по счёту решается, можно ли его снять (14 дней без
+// вызовов на проде — 410 и удаление отдельным PR).
+describe('PUT /api/operator/bookings/[id]: каждый вызов считается, ответ прежний (пункт 0.2)', () => {
+  beforeEach(() => {
+    clientQuery.mockReset();
+    clientQuery.mockImplementation(async (sql: string) => {
+      if (/FOR UPDATE/.test(sql)) return { rows: [{ booking_status: 'new' }] };
+      return { rows: [{ id: '7', user_id: 'tourist-1' }] };
+    });
+    plainQuery.mockReset();
+    plainQuery.mockResolvedValue({ rows: [] });
+    poolQuery.mockReset();
+    poolQuery.mockResolvedValue({ rows: [], rowCount: 1 });
+  });
+
+  const counted = () => poolQuery.mock.calls.filter(([sql, params]) =>
+    sql === RETIRED_HIT_SQL && JSON.stringify(params) === JSON.stringify([OLD_OPERATOR_BOOKING_PUT_PATH])).length;
+
+  it('успешная правка — 200, как раньше, и один засчитанный вызов', async () => {
+    const res = await put({ status: 'confirmed' });
+    expect(res.status).toBe(200);
+    expect(writtenStatus()).toBe('confirmed');
+    expect(counted()).toBe(1);
+  });
+
+  it('отказ проверки тела и отказ входа тоже считаются: это попытки вызова', async () => {
+    expect((await put({ status: 'rejected' })).status).toBe(400);
+    vi.mocked(requireOperator).mockResolvedValueOnce(
+      (await import('next/server')).NextResponse.json({ error: 'Требуется вход' }, { status: 401 }) as never,
+    );
+    expect((await put({ status: 'confirmed' })).status).toBe(401);
+    expect(counted()).toBe(2);
+  });
+
+  it('счёт не записался — ответ тот же, отказ в логе с адресом и SQLSTATE', async () => {
+    poolQuery.mockRejectedValueOnce(Object.assign(new Error('нет таблицы'), { code: '42P01' }));
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const res = await put({ status: 'confirmed' });
+    expect(res.status).toBe(200);
+    expect(errors).toHaveBeenCalledWith('[retired-route] вызов снятого адреса не записан', OLD_OPERATOR_BOOKING_PUT_PATH, '42P01');
+    errors.mockRestore();
+  });
+
+  it('имя адреса в счётчике проходит CHECK таблицы (миграция 1533)', () => {
+    const sql = readFileSync(join(ROOT, 'migrations/1533_retired_route_hits.sql'), 'utf8');
+    const check = /CHECK \(path ~ '([^']+)'\)/.exec(sql)?.[1];
+    expect(check).toBeTruthy();
+    expect(new RegExp(check!).test(OLD_OPERATOR_BOOKING_PUT_PATH)).toBe(true);
   });
 });

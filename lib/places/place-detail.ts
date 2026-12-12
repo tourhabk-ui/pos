@@ -22,6 +22,7 @@ import { describeDescriptionSource } from '@/lib/text/description-source';
 import { shownPhotoSql } from '@/lib/images/origin';
 import { isOwnImageUrl, ownImageUrls } from '@/lib/images/own-image-url';
 import { asProfileSource, crowdsOnScale, honestSafetyFields } from '@/lib/safety/profile-source';
+import { decodeAlertLines, decodeAlertTextOpt } from '@/lib/safety/alert-text';
 import { isoUtcSql } from '@/lib/db/timestamp-iso';
 import { asCoordSource } from '@/lib/places/coord-source';
 import { descriptionWrittenByModel, type LastDescriptionWrite } from '@/lib/places/description-by-model';
@@ -570,9 +571,9 @@ export async function loadPlaceDetail(id: string, opts: { countView: boolean }):
           isOpen: r.is_open as boolean | null,
           currentCrowds: crowdsOnScale(r.current_crowds),
           currentWeather: r.current_weather as Record<string, unknown> | null,
-          activeAlerts: r.active_alerts as string[] | null,
+          activeAlerts: r.active_alerts == null ? null : decodeAlertLines(r.active_alerts as string[]),
           alertSeverity: r.alert_severity != null ? Number(r.alert_severity) : null,
-          alertMessage: r.alert_message as string | null,
+          alertMessage: decodeAlertTextOpt(r.alert_message as string | null),
           touristsToday: r.tourists_today != null ? Number(r.tourists_today) : null,
           touristsHour: r.tourists_hour != null ? Number(r.tourists_hour) : null,
           status: (r.recommender_status as string | null) ?? null,

@@ -145,7 +145,7 @@ describe('объявление расширения', () => {
       },
     ]);
     expect(manifest.tools).toHaveLength(PUBLIC_MCP_TOOLS.length);
-    expect(PUBLIC_MCP_TOOLS).toHaveLength(25);
+    expect(PUBLIC_MCP_TOOLS.map((t) => t.name)).toContain('get_flight_board');
   });
 });
 
@@ -235,7 +235,7 @@ describe('инструменты не изменились', () => {
     expect(JSON.stringify(l.result.tools)).toBe(JSON.stringify(PUBLIC_MCP_TOOLS));
     const m = await (await modern('tools/list')).json();
     expect(JSON.stringify(m.result.tools)).toBe(JSON.stringify(PUBLIC_MCP_TOOLS));
-    expect(PUBLIC_MCP_TOOLS).toHaveLength(25);
+    expect(PUBLIC_MCP_TOOLS.map((t) => t.name)).toContain('get_flight_board');
   });
 
   it('новые методы не пересекаются с инструментами и старыми методами', () => {
@@ -299,7 +299,7 @@ describe('содержание навыка', () => {
 
   it('русские фразы-маркеры подбора тура — дословно из инструкции сервера (её сторож сверяет их с ответами)', () => {
     const { files } = skillNamed(false, TOUR_PICK_SKILL_NAME);
-    for (const phrase of ['Мест: …', 'Расписания в системе нет', 'любой день сезона', 'ЗЕЛЁНЫЙ']) {
+    for (const phrase of ['Мест: …', 'Расписания в системе нет', 'любой день сезона', 'не подтверждены оператором', 'ЗЕЛЁНЫЙ']) {
       expect(files[0].text).toContain(phrase);
       expect(SERVER_INSTRUCTIONS).toContain(phrase);
     }

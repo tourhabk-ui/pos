@@ -48,7 +48,7 @@ import { WRITTEN_RESULTS, openTourDatesTx } from '@/lib/tours/availability-open'
 import { type ChatTour, type DatesProposal, chatDatesIntent, parseDatesPhrase } from '@/lib/operators/chat-dates/parse';
 import { chatOpenInput, previewDates, readAutoConfirm } from '@/lib/operators/chat-dates/proposals';
 import {
-  FLOW_TEXT, type StoredOutcome, askText, chooseTourText, datesList, perDateLines, proposalFits, proposalText,
+  FLOW_TEXT, type StoredOutcome, askText, chooseTourText, datesList, perDateLines, proposalFits, proposalText, vedarAlreadyNote,
   readStoredOutcome, refusalText, seatsWord, tourButtonText,
 } from '@/lib/operators/chat-dates/texts';
 import { reachForPartner } from '@/lib/partners/reach';
@@ -284,13 +284,15 @@ function notifiedOf(v: unknown): Notified | null {
 }
 
 /** Итог «Да» словами: исход по каждой дате и что с сообщением оператору. */
-function datesOutcomeText(o: StoredOutcome, operatorName: string | null, notified: Notified | null): string {
+export function datesOutcomeText(o: StoredOutcome, operatorName: string | null, notified: Notified | null): string {
   if (o.kind === 'refused') return o.reason === 'tour_inactive' ? ADMIN_DATES_TEXT.hidden([o.title]) : ADMIN_DATES_TEXT.tourGone;
   const who = operatorName ? ` за оператора «${escapeHtml(operatorName)}»` : '';
   const head = o.written > 0
     ? `Готово: даты открыты${who}, «${escapeHtml(o.tourTitle)}», ${seatsWord(o.seats)} на выезд.`
     : `Ничего не открыто: «${escapeHtml(o.tourTitle)}», ${seatsWord(o.seats)} на выезд.`;
   const lines = [head, ...perDateLines(o.perDate, o.seats, 'done', 'admin')];
+  const vedar = vedarAlreadyNote(o.perDate, 'admin');
+  if (vedar) lines.push(vedar);
   if (o.written > 0 && notified) lines.push(NOTIFIED_TEXT[notified]);
   return lines.join('\n');
 }

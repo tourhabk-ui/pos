@@ -12,6 +12,8 @@
  * сообщение (alert_message). Пустые после схлопывания записи выбрасываются.
  */
 
+import { decodeAlertText, decodeAlertTextOpt } from '@/lib/safety/alert-text';
+
 export interface OperationalAlertRow {
   place_id: string;
   place_name: string;
@@ -46,7 +48,7 @@ export function collapseOperationalAlerts(rows: OperationalAlertRow[]): Collapse
   // Страховка от накопленных дублей в active_alerts (RSS-перепубликации)
   const perPlace = rows.map(row => ({
     row,
-    alerts: [...new Set((row.active_alerts ?? []).map(t => t.trim()).filter(Boolean))],
+    alerts: [...new Set((row.active_alerts ?? []).map(t => decodeAlertText(t).trim()).filter(Boolean))],
   }));
 
   const alertFreq = new Map<string, number>();
@@ -63,7 +65,7 @@ export function collapseOperationalAlerts(rows: OperationalAlertRow[]): Collapse
         placeId: row.place_id,
         placeName: row.place_name,
         isOpen: row.is_open ?? true,
-        message: row.alert_message,
+        message: decodeAlertTextOpt(row.alert_message),
         activeAlerts: own.slice(0, PER_PLACE_CAP),
         hiddenAlertsCount: Math.max(0, own.length - PER_PLACE_CAP),
         severity: row.alert_severity != null ? Number(row.alert_severity) : 0,

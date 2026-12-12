@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo, useCallback } from 'react';
+import React, { useState, useMemo, useCallback } from 'react';
 import AvailabilityCalendar, { type CalendarLoadState } from '@/components/routes/AvailabilityCalendar';
 
 /**
@@ -50,15 +50,31 @@ interface TourDateFieldProps {
    * подпись у кнопки заявки говорит об этом, а не «выберите дату выше».
    */
   onCalendarState?: (state: DateFieldState) => void;
+  /**
+   * false — календаря в поле нет (даты выбираются в блоке «Ближайшие даты» на
+   * странице тура): остаётся подсказка «Выбрать дату выше» и ручной ввод по
+   * кнопке. По умолчанию true — корзина и кабинет агента как раньше.
+   */
+  calendar?: boolean;
 }
 
 /** Исход загрузки календаря или ручной ввод, выбранный туристом. */
 export type DateFieldState = CalendarLoadState | 'manual';
 
 /** Тач-цель 44px у текстовых переключателей режима (DS: минимум 44). */
+/** Ссылка #dates ведёт на видимый экземпляр блока дат (телефон или колонка десктопа). */
+function scrollToDatesLink(e: React.MouseEvent<HTMLAnchorElement>) {
+  const wide = window.matchMedia?.('(min-width:1024px)').matches;
+  const el = document.getElementById(wide ? 'dates-d' : 'dates');
+  if (el && typeof el.scrollIntoView === 'function') {
+    e.preventDefault();
+    el.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }
+}
+
 const MODE_BTN = 'inline-flex items-center min-h-[44px] text-sm text-[var(--ocean)] hover:underline';
 
-export default function TourDateField({ tourId, tourTitle, value, onChange, inputName = 'booking_date', inputId, invalid, seasonWindow = null, onCalendarState }: TourDateFieldProps) {
+export default function TourDateField({ tourId, tourTitle, value, onChange, inputName = 'booking_date', inputId, invalid, seasonWindow = null, onCalendarState, calendar = true }: TourDateFieldProps) {
   /**
    * calendar — календарь может показать даты; empty — их нет; failed — не
    * смогли загрузить (#3990); manual — так решил турист. При empty и failed
@@ -108,6 +124,26 @@ export default function TourDateField({ tourId, tourTitle, value, onChange, inpu
       required
     />
   );
+
+  if (!calendar) {
+    return (
+      <div className="space-y-2" data-testid="date-field-compact">
+        {!value && mode !== 'manual' && (
+          <p className="text-sm text-[var(--text-primary)]">
+            Дата не выбрана · <a href="#dates" data-dates-link className="underline text-[var(--ocean)]" onClick={scrollToDatesLink}>Выбрать дату выше</a>
+          </p>
+        )}
+        {mode === 'manual' ? (
+          <>
+            {manualInput}
+            <button type="button" onClick={() => setMode('calendar')} className={MODE_BTN}>Скрыть ручной ввод</button>
+          </>
+        ) : (
+          <button type="button" onClick={toManual} className={MODE_BTN}>Ввести дату вручную</button>
+        )}
+      </div>
+    );
+  }
 
   if (mode === 'manual') {
     return (

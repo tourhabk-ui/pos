@@ -1,0 +1,174 @@
+name: xAI — проба пути Claude Code → api.x.ai (Anthropic Messages)
+
+# ── Зачем ─────────────────────────────────────────────────────────────────
+#
+# Слово владельца 11.12: «делай грок», «грок 4.7» — руки (claude.yml,
+# issue-triage.yml, ci-sweeper.yml, weekly-chronicle.yml) должны уметь
+# считать Grok через AGENTS_PROVIDER=xai. xAI держит совместимый с Anthropic
+# адрес POST https://api.x.ai/v1/messages, но в справочнике он помечен
+# «Anthropic SDK compatibility is fully deprecated» (без даты отключения).
+# Эта проба отвечает замером, а не чтением документации:
+#   1. какие модели называет GET /v1/models (есть ли grok-4.7);
+#   2. принимает ли /v1/messages ключ как x-api-key, как Bearer, как оба;
+#   3. доходит ли настоящий Claude Code (версия, что ставит пин экшена) с
+#      вызовом инструмента Read до ответа Grok.
+# Красная проба — отказ любого шага, зелёный итог при отказе невозможен.
+#
+# Только чтение. Ключ наружу не печатается (он идёт в curl через env и
+# заголовок из файла-конфига, не в командную строку).
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, 'feat/agents-provider-xai-grok']
+    paths:
+      - '.github/triggers/xai-claude-path-probe.json'
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Параметры из маркера
+        run: |
+          python3 - <<'PY' >> "$GITHUB_ENV"
+          import json, re
+          m = json.load(open('.github/triggers/xai-claude-path-probe.json'))
+          model = str(m.get('model', 'grok-4.7'))
+          if not re.fullmatch(r'[A-Za-z0-9._-]{1,64}', model):
+              raise SystemExit('::error::Имя модели в маркере не той формы')
+          print('PROBE_MODEL=' + model)
+          PY
+
+      - name: Модели, которые называет api.x.ai
+        env:
+          XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
+        run: |
+          set -uo pipefail
+          if [ -z "$XAI_API_KEY" ]; then echo "::error::XAI_API_KEY в секретах нет"; exit 1; fi
+          umask 077
+          printf 'header = "Authorization: Bearer %s"\n' "$XAI_API_KEY" > "$RUNNER_TEMP/xai.curl"
+          code=$(curl -sS -o "$RUNNER_TEMP/models.json" -w '%{http_code}' --max-time 30 -K "$RUNNER_TEMP/xai.curl" https://api.x.ai/v1/models)
+          echo "GET /v1/models → HTTP $code"
+          if [ "$code" != "200" ]; then
+            head -c 400 "$RUNNER_TEMP/models.json" | tr -d '\r'; echo
+            echo "::error::GET /v1/models вернул $code"
+            exit 1
+          fi
+          echo "Модели (id):"
+          jq -r '.data[]?.id' "$RUNNER_TEMP/models.json" | sort
+          if jq -e --arg m "$PROBE_MODEL" '[.data[]?.id] | index($m)' "$RUNNER_TEMP/models.json" > /dev/null; then
+            echo "Модель $PROBE_MODEL в списке есть"
+          else
+            echo "::warning::Модели $PROBE_MODEL в /v1/models нет — смотри список выше"
+          fi
+
+      - name: /v1/messages — три способа авторизации
+        env:
+          XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
+        run: |
+          set -uo pipefail
+          umask 077
+          BODY=$(jq -n --arg m "$PROBE_MODEL" '{model:$m,max_tokens:256,messages:[{role:"user",content:"Ответь одним словом: OK"}]}')
+          fail=0
+          probe() {
+            local name="$1" cfg="$2"
+            local code
+            code=$(curl -sS -o "$RUNNER_TEMP/msg-$name.json" -w '%{http_code}' --max-time 60 -K "$cfg" \
+              -H 'content-type: application/json' -H 'anthropic-version: 2023-06-01' \
+              -d "$BODY" https://api.x.ai/v1/messages)
+            echo "[$name] POST /v1/messages → HTTP $code; модель в ответе: $(jq -r '.model // "—"' "$RUNNER_TEMP/msg-$name.json" 2>/dev/null); stop_reason: $(jq -r '.stop_reason // "—"' "$RUNNER_TEMP/msg-$name.json" 2>/dev/null)"
+            if [ "$code" != "200" ]; then
+              echo "  ответ: $(head -c 300 "$RUNNER_TEMP/msg-$name.json" | tr '\r\n' '  ')"
+              return 1
+            fi
+          }
+          printf 'header = "x-api-key: %s"\n' "$XAI_API_KEY" > "$RUNNER_TEMP/h-apikey.curl"
+          printf 'header = "Authorization: Bearer %s"\n' "$XAI_API_KEY" > "$RUNNER_TEMP/h-bearer.curl"
+          cat "$RUNNER_TEMP/h-apikey.curl" "$RUNNER_TEMP/h-bearer.curl" > "$RUNNER_TEMP/h-both.curl"
+          probe x-api-key "$RUNNER_TEMP/h-apikey.curl" || fail=1
+          probe bearer "$RUNNER_TEMP/h-bearer.curl" || fail=1
+          probe both "$RUNNER_TEMP/h-both.curl" || fail=1
+          # Красной проба бывает только если не открылся НИ ОДИН способ; какой
+          # из трёх открыт — видно выше и решает, как писать вход в руки.
+          if [ "$(grep -l '"type":"message"' "$RUNNER_TEMP"/msg-*.json 2>/dev/null | wc -l)" = "0" ]; then
+            echo "::error::ни один способ авторизации не открыл /v1/messages"
+            exit 1
+          fi
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      # Проба гоняет Claude Code с CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1, а без
+      # bubblewrap он при чистке окружения не стартует вовсе. Установка и снятие
+      # запрета AppArmor — как у рук (сторож: tests/unit/env-scrub-has-bwrap.test.ts).
+      - name: Песочница Claude Code (bubblewrap, socat)
+        run: |
+          if ! command -v bwrap >/dev/null || ! command -v socat >/dev/null; then
+            sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends bubblewrap socat
+          fi
+          for t in bwrap socat; do command -v "$t" >/dev/null || { echo "::error::Нет $t после установки — песочница Claude Code не стартует."; exit 1; }; done
+          if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+
+      - name: Claude Code — настоящий клиент, вызов инструмента
+        env:
+          XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
+        run: |
+          set -uo pipefail
+          npm install -g @anthropic-ai/claude-code@2.1.319 --no-audit --no-fund 2>&1 | tail -2
+          claude --version
+          printf 'Секретное слово пробы: ТУНДРА-42\n' > "$RUNNER_TEMP/probe-note.txt"
+          run_cc() {
+            local name="$1"; shift
+            echo "===== Claude Code, $name ====="
+            env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN "$@" \
+              ANTHROPIC_BASE_URL="${CC_BASE_URL:-https://api.x.ai}" \
+              ANTHROPIC_DEFAULT_OPUS_MODEL="$PROBE_MODEL" ANTHROPIC_DEFAULT_SONNET_MODEL="$PROBE_MODEL" \
+              ANTHROPIC_DEFAULT_HAIKU_MODEL="$PROBE_MODEL" CLAUDE_CODE_SUBAGENT_MODEL="$PROBE_MODEL" \
+              CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 API_TIMEOUT_MS=120000 \
+              claude -p "Прочитай файл $RUNNER_TEMP/probe-note.txt инструментом Read и назови секретное слово из него." \
+                --model "$PROBE_MODEL" --max-turns 6 --allowedTools "Read" \
+                --output-format stream-json --verbose < /dev/null > "$RUNNER_TEMP/cc-$name.jsonl" 2> "$RUNNER_TEMP/cc-$name.err"
+            local rc=$?
+            echo "код выхода: $rc"
+            echo "ходов модели: $(jq -s '[.[] | select(.type=="assistant")] | length' "$RUNNER_TEMP/cc-$name.jsonl" 2>/dev/null)"
+            echo "вызовов Read: $(jq -s '[.[] | select(.type=="assistant") | .message.content[]? | select(.type=="tool_use" and .name=="Read")] | length' "$RUNNER_TEMP/cc-$name.jsonl" 2>/dev/null)"
+            echo "модели в ответах: $(jq -rs '[.[] | select(.type=="assistant") | .message.model] | unique | join(", ")' "$RUNNER_TEMP/cc-$name.jsonl" 2>/dev/null)"
+            echo "итог: $(jq -r 'select(.type=="result") | "is_error=\(.is_error) " + ((.result // "") | tostring | .[0:300])' "$RUNNER_TEMP/cc-$name.jsonl" 2>/dev/null | tail -n 1 | tr '\r\n' '  ')"
+            [ -s "$RUNNER_TEMP/cc-$name.err" ] && echo "stderr: $(head -c 300 "$RUNNER_TEMP/cc-$name.err" | tr '\r\n' '  ')"
+            if jq -e 'select(.type=="result" and .is_error==false and ((.result // "") | tostring | test("ТУНДРА-42")))' "$RUNNER_TEMP/cc-$name.jsonl" > /dev/null 2>&1; then
+              echo "ИСХОД $name: ДОШЁЛ (инструмент вызван, секретное слово названо)"
+              return 0
+            fi
+            echo "ИСХОД $name: НЕ ДОШЁЛ"
+            return 1
+          }
+          # Прямой путь (без переходника) — контроль: ожидаемо 400 «Invalid
+          # message role». Затем тот же клиент через scripts/xai-anthropic-shim.mjs
+          # — двумя способами авторизации; боевые руки идут вторым (api-key).
+          ok=0
+          export CC_BASE_URL=https://api.x.ai
+          run_cc direct ANTHROPIC_API_KEY="$XAI_API_KEY" || echo "(прямой путь без переходника не дошёл — это ожидаемо)"
+          XAI_SHIM_PORT=8787 node scripts/xai-anthropic-shim.mjs > "$RUNNER_TEMP/shim.log" 2>&1 &
+          SHIM_PID=$!
+          for _ in 1 2 3 4 5 6 7 8 9 10; do curl -fsS http://127.0.0.1:8787/__health > /dev/null 2>&1 && break; sleep 1; done
+          export CC_BASE_URL=http://127.0.0.1:8787
+          run_cc shim-api-key ANTHROPIC_API_KEY="$XAI_API_KEY" && ok=1
+          run_cc shim-auth-token ANTHROPIC_AUTH_TOKEN="$XAI_API_KEY" && ok=1
+          kill "$SHIM_PID" 2>/dev/null
+          echo "--- журнал переходника ---"
+          cat "$RUNNER_TEMP/shim.log"
+          if [ "$ok" = "0" ]; then
+            echo "::error::Claude Code не дошёл до ответа Grok даже через переходник"
+            exit 1
+          fi
