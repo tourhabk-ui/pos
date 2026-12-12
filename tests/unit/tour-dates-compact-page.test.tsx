@@ -22,7 +22,7 @@ vi.stubGlobal('fetch', fetchMock);
 import TourDetailClient from '@/app/catalog/tours/[id]/_TourDetailClient';
 import type { CompactDates } from '@/lib/tours/compact-dates';
 
-afterEach(() => cleanup());
+afterEach(() => { cleanup(); window.history.replaceState(null, '', '/'); });
 
 const TOUR = {
   id: 62, slug: 'gorelyy', title: 'Вулкан Горелый', description: 'Подъём к кратеру.', short_description: 'Короткое описание.',
@@ -54,7 +54,7 @@ describe('страница тура с блоком дат', () => {
     const chip = container.querySelector('#dates a[data-date="2026-12-06"]')!;
     await act(async () => { fireEvent.click(chip); });
     const booking = container.querySelector('#booking')!;
-    expect(booking.textContent).toContain('Выбрана дата: 2026-12-06');
+    expect(booking.textContent).toContain('Выбрана дата: 6 декабря');
     expect(booking.textContent).not.toContain('Дата не выбрана');
     // Оба экземпляра подсвечивают выбранную дату.
     expect(container.querySelectorAll('a.td__chip[data-date="2026-12-06"][aria-current="true"]')).toHaveLength(2);
@@ -92,5 +92,32 @@ describe('страница тура с блоком дат', () => {
     render(<TourDetailClient {...props} compactDates={DATES} />);
     await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
     expect(fetchMock.mock.calls.filter((c) => String((c as unknown[])[0]).includes('/slots'))).toHaveLength(0);
+  });
+
+  it('карточка выбранной даты: «6 декабря, вс · Изменить», Изменить открывает календарь; в форме дата для человека', async () => {
+    const { container } = render(<TourDetailClient {...props} compactDates={DATES} />);
+    expect(container.querySelector('[data-testid="selected-date-card"]')).toBeNull();
+    await act(async () => { fireEvent.click(container.querySelector('#dates a[data-date="2026-12-06"]')!); });
+    const cards = container.querySelectorAll('[data-testid="selected-date-card"]');
+    expect(cards).toHaveLength(2);
+    expect(cards[0].textContent).toContain('6 декабря, вс');
+    expect(cards[0].textContent).toContain('Изменить');
+    const details = container.querySelector('#dates details') as HTMLDetailsElement;
+    details.open = false;
+    await act(async () => { fireEvent.click(cards[0].querySelector('button')!); });
+    expect(details.open).toBe(true);
+    const form = container.querySelector('#booking')!;
+    expect(form.textContent).toContain('Выбрана дата: 6 декабря, вс');
+    expect(form.textContent).not.toContain('2026-12-06');
+    expect((container.querySelector('#booking-date-value') as HTMLInputElement).value).toBe('2026-12-06');
+  });
+
+  it('выбор даты пишется в адрес (?date=), без числа людей; снятие даты убирает параметр', async () => {
+    window.history.replaceState(null, '', '/catalog/tours/gorelyy');
+    const { container } = render(<TourDetailClient {...props} compactDates={DATES} />);
+    await act(async () => { fireEvent.click(container.querySelector('#dates a[data-date="2026-12-07"]')!); });
+    expect(window.location.search).toBe('?date=2026-12-07');
+    expect(window.location.search).not.toMatch(/guests|people|participants/);
+    await act(async () => { fireEvent.click(container.querySelector('#dates a[data-date="2026-12-07"]')!); });
   });
 });

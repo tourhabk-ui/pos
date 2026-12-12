@@ -27,6 +27,7 @@ import { lastIngestAt } from '@/lib/safety/ingest-run';
 // Коды KVERT — «что сейчас», новости — «что случилось». Экран показывает оба.
 import { getVolcanoStatuses } from '@/lib/services/safety/volcano-status';
 import { UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
+import { decodeAlertText, decodeAlertTextOpt } from '@/lib/safety/alert-text';
 
 export const dynamic = 'force-dynamic';
 
@@ -71,8 +72,13 @@ export async function GET() {
       LIMIT 20
     `);
 
+    const events = rows.map((r) => ({
+      ...r,
+      title: decodeAlertText(r.title),
+      description: decodeAlertTextOpt(r.description),
+    }));
     const [checked_at, statuses] = await Promise.all([lastIngestAt(), getVolcanoStatuses()]);
-    return NextResponse.json({ events: rows, checked_at, statuses });
+    return NextResponse.json({ events, checked_at, statuses });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'unknown';
     // Новости не прочитались — коды могли: спрашиваем отдельно, чтобы отказ

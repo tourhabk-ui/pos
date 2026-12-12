@@ -5,6 +5,8 @@
  * кроме имени. Факты — из карточки места и источников ниже; имена мест не
  * меняются. Посадочная (lib/landings) сильнее этого списка.
  */
+import { placeHeading } from '@/lib/seo/h1-templates';
+
 export interface PlaceSearchMeta {
   /** Без « | Ведар»: его добавляет brandedTitle; вместе — не длиннее 60 знаков. */
   title: string;
@@ -18,6 +20,12 @@ export interface PlaceSearchMeta {
    * на сервере (components/places/PlaceMapNote); без поля блока нет.
    */
   mapNote?: { text: string; source: { title: string; url: string } };
+  /**
+   * Видимый H1 карточки, если он должен отличаться от имени места.
+   * В title, description и JSON-LD name сам по себе не подставляется:
+   * нужна явная запись. Задаётся только у отдельных слагов, не шаблон для всех.
+   */
+  h1?: string;
 }
 
 export const PLACE_SEARCH_META: Readonly<Record<string, PlaceSearchMeta>> = {
@@ -119,6 +127,9 @@ export const PLACE_SEARCH_META: Readonly<Record<string, PlaceSearchMeta>> = {
     title: 'Зеленовские озерки: источники у Раздольного',
     description:
       'Термоминеральные источники и лечебно-оздоровительный комплекс у посёлка Раздольный в Елизовском районе, в 37 км по прямой к северо-западу от Петропавловска.',
+    // H1 только этой карточки (каннибализация с /zelenovskie-ozerki, 06.12):
+    // та же формулировка, что уже в title; имя места не меняется.
+    h1: 'Зеленовские озерки: источники у Раздольного',
   },
   // «ходуткинские источники» 4 @ 19,8; страница 15 показов @ 17,9.
   'vulkan-hodutka-zateryannyj-mir': {
@@ -156,6 +167,15 @@ export const PLACE_SEARCH_META: Readonly<Record<string, PlaceSearchMeta>> = {
     description:
       'Долина в 74 км по прямой к юго-западу от Петропавловска. Через неё идёт маршрут 13,5 км, около 4 ч. Водопад Опасный (Мутновский) — отдельное место, в 5 км.',
   },
+  // «озеро икар» (Сыщик 07.12, GSC 18.11–06.12): место 15 показов @ 11,2,
+  // маршрут /routes/ozero-ikar-2 — 8 @ 7,2, смотровая — 5 @ 21,2. Шаблон
+  // давал короткое «Озеро Икар», а у маршрута в title были км и сложность.
+  // Факты — «Как добраться» карточки места 07.12.
+  'ozero-ikar': {
+    title: 'Озеро Икар: где находится, как добраться',
+    description:
+      'Озеро в 318 км по прямой к северу от Петропавловска. Через место проходит маршрут каталога 7,7 км, лёгкий. Посещение — по разрешению дирекции парка.',
+  },
 
   // GSC 18–26.11: /places/uka — 24 показа @ 9,25, 0 кликов; «ука» 13 @ 9,38.
   // Шаблон давал «Ука: как добраться» — за 536 км по прямой это не ответ.
@@ -172,4 +192,20 @@ export const PLACE_SEARCH_META: Readonly<Record<string, PlaceSearchMeta>> = {
 
 export function placeSearchMeta(slug: string | null | undefined): PlaceSearchMeta | null {
   return slug ? PLACE_SEARCH_META[slug] ?? null : null;
+}
+
+/**
+ * Видимый H1 карточки места: посадочная на том же адресе, иначе явный
+ * `h1` из PLACE_SEARCH_META, иначе общий шаблон (имя или хвост ООПТ).
+ */
+export function placeVisibleHeading(opts: {
+  slug?: string | null;
+  name: string;
+  ooptMain: boolean;
+  landingHeading?: string | null;
+}): string {
+  if (opts.landingHeading) return opts.landingHeading;
+  const override = placeSearchMeta(opts.slug)?.h1;
+  if (override) return override;
+  return placeHeading(opts.name, opts.ooptMain);
 }

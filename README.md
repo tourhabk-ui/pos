@@ -49,22 +49,22 @@ B2C/B2B платформа: туристы ищут маршруты и брон
 <!-- STATS:START -->
 | Метрика | Значение |
 |---------|----------|
-| Страниц | 350 |
-| API routes | 978 |
-| UI компонентов | 401 |
-| lib-модулей | 1836 |
-| SQL миграций | 989 (последняя `1542`) |
-| Юнит-тестов | 36070 в 2993 файлах |
-| GitHub Actions | 201 workflow |
+| Страниц | 362 |
+| API routes | 980 |
+| UI компонентов | 421 |
+| lib-модулей | 1887 |
+| SQL миграций | 994 (последняя `1547`) |
+| Юнит-тестов | 37726 в 3082 файлах |
+| GitHub Actions | 203 workflow |
 <!-- STATS:END -->
 
 <!-- CATALOG:START -->
-**Каталог** — перепись `GET /api/cron/catalog-census` на проде, замер 2026-12-05 (обновляется после каждого мержа; «живые» — видимые и не слитые):
+**Каталог** — перепись `GET /api/cron/catalog-census` на проде, замер 2026-12-12 (обновляется после каждого мержа; «живые» — видимые и не слитые):
 
 | Сущность | Живых |
 |----------|-------|
 | Мест (`places`) | 386 |
-| Маршрутов (`kamchatka_routes`) | 364 |
+| Маршрутов (`kamchatka_routes`) | 362 |
 | Гидов с действующей аттестацией | 112 |
 
 <sub>places: is_visible = true и merged_into_id IS NULL · kamchatka_routes: is_visible = true и merged_into_id IS NULL · guide_certifications: различных guide_id с is_verified = true и неистёкшим expiry_date</sub>

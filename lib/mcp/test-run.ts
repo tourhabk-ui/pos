@@ -131,7 +131,7 @@ const NOTIFY_SCHEMA = {
   required: ['active'],
 } as const;
 
-/** outputSchema шести пишущих инструментов. */
+/** outputSchema заявок на тур — create_booking_request и create_trip_request; у остальных четырёх — WRITE_NO_TOUR_OUTPUT_SCHEMA ниже. */
 export const WRITE_OUTPUT_SCHEMA = {
   type: 'object',
   properties: {
@@ -159,7 +159,8 @@ export const WRITE_OUTPUT_SCHEMA = {
       properties: {
         code: { type: 'string', enum: ['group_over_seats'] },
         tour_id: { type: 'integer' },
-        seats_on_date: { type: ['integer', 'null'], description: 'Free seats on the date; null — no schedule' },
+        seats_on_date: { type: ['integer', 'null'], description: 'Free seats on the date; null — no schedule, or the seat count on the date was set by Vedar, not the operator (seats_origin)' },
+        seats_origin: { type: 'string', enum: ['platform_capacity'], description: 'Present only when Vedar, not the operator, opened the date: the operator has not confirmed seats on it, do not promise them' },
         tour_max: { type: ['integer', 'null'], description: 'Tour group limit; null — not recorded or unlimited' },
         participants: { type: 'integer' },
       },
@@ -176,4 +177,19 @@ export const WRITE_OUTPUT_SCHEMA = {
     },
   },
   required: ['test', 'accepted', 'requests'],
+} as const;
+
+/**
+ * outputSchema заявок не на тур — подбора, жилья, машины целиком и проката
+ * (#4238). Статус места тура (`place_status`) и группу сверх мест (`group`)
+ * кладёт только путь заявки на тур (`tourPlaceForRequest` и `groupOverSeats`
+ * в app/api/mcp/route.ts; поездка целиком зовёт его для своих туров), и
+ * writeStructured добавляет их, лишь когда они есть. Схема называет ровно
+ * то, что инструмент отдаёт, и не повторяет в tools/list чужие поля.
+ */
+const { test, accepted, requests, confirmation } = WRITE_OUTPUT_SCHEMA.properties;
+export const WRITE_NO_TOUR_OUTPUT_SCHEMA = {
+  type: 'object',
+  properties: { test, accepted, requests, confirmation },
+  required: WRITE_OUTPUT_SCHEMA.required,
 } as const;

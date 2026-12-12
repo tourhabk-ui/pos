@@ -143,7 +143,6 @@ const RATE_TOUCHERS: Record<string, 'fallback_sql' | 'fallback_ts' | 'display_on
   // перепись rate_drift в /api/cron/commission-dry-run; правится по числу.
   'lib/services/ingest/visitkamchatka-operators.ts': 'writer',
   'lib/services/ingest/visitkamchatka-guides.ts': 'writer',
-  'lib/services/tours/tours-visitkamchatka.ts': 'writer',
   'app/api/cron/payment-test-setup/route.ts': 'writer',
 };
 

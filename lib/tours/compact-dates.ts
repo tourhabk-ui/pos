@@ -3,8 +3,9 @@
  * «Да, как в макете»; ТЗ Эскиза calendar-compact). Чистая часть — без базы,
  * её читают и сервер, и браузер.
  *
- * В браузер уходят только строки `YYYY-MM-DD` и режим: ни числа мест, ни
- * вместимости, ни размера группы (правило 07.11, #3954).
+ * В браузер уходят только строки `YYYY-MM-DD`, режим и готовые слова сервера
+ * о датах, где число мест назвал Ведар: ни числа мест, ни вместимости, ни
+ * размера группы (правило 07.11, #3954).
  *
  *  - near  — первая свободная дата в пределах 60 дней;
  *  - later — свободные даты есть, но первая дальше 60 дней (сезонные туры);
@@ -21,6 +22,12 @@ export interface CompactDates {
   mode: CompactDatesMode;
   /** До пяти дат `YYYY-MM-DD`, по возрастанию, не раньше сегодняшнего дня по Камчатке. */
   dates: string[];
+  /**
+   * Открытые даты, число мест на которых назвал Ведар (метка 1543): готовые
+   * строки сервера и даты без чисел (lib/tours/seats-origin). Нет таких дат —
+   * поля нет.
+   */
+  vedar?: { tourNote: string; dateNote: string; dates: string[] };
 }
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
@@ -57,4 +64,18 @@ export function chipLabel(iso: string): { wd: string; short: string; aria: strin
     aria: `${day} ${MON_LONG[m]} ${d.getUTCFullYear()}, ${WD_LONG[wd]}`,
     long: `${day} ${MON_LONG[m]} ${d.getUTCFullYear()}`,
   };
+}
+
+/**
+ * Дата для человека: «18 декабря, пт». Год добавляется, только когда он не
+ * текущий (по Камчатке): «15 января 2027, пт» не спутать с прошедшим января.
+ * Одинаково на сервере и в браузере; пустая или неверная строка — пустой ответ.
+ */
+export function dateCardLabel(iso: string, now: number = Date.now()): string {
+  if (!ISO.test(iso)) return '';
+  const d = new Date(`${iso}T00:00:00Z`);
+  if (Number.isNaN(d.getTime())) return '';
+  const thisYear = new Date(now + 12 * 3_600_000).getUTCFullYear();
+  const year = d.getUTCFullYear() === thisYear ? '' : ` ${d.getUTCFullYear()}`;
+  return `${d.getUTCDate()} ${MON_LONG[d.getUTCMonth()]}${year}, ${WD[d.getUTCDay()]}`;
 }

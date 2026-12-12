@@ -102,6 +102,146 @@ describe('канал «Право на Руль»: посты по блоку, �
     expect(closed.description).not.toMatch(/@pravonarul/);
   });
 
+  it('пост об открытии маршрута парка (10.12) — не в ленту; тот же пост с закрытием сегодня и закрытие без открытия — в ленту', () => {
+    // Текст поста 19174 дословно, как его отдаёт t.me/s/pravonarul.
+    const opening = 'Природный парк «Вулканы Камчатки» открыл маршрут «На Авачинский перевал и экструзию Верблюд: '
+      + 'зимний на колёсной технике». Проезд доступен на автомобильном транспорте, оборудованном шинами низкого давления.<br/>\n<br/>\n'
+      + '«Маршрут открывается ежегодно, однако, сроки открытия и закрытия могут быть скорректированы в зависимости от '
+      + 'погодных условий и обстоятельств, угрожающих безопасности туристов», — сказали в парке.<br/>\n<br/>\n'
+      + 'Авачинский перевал — зона свободного посещения, он не требует получения разрешения.<br/>\n<br/>\n'
+      + '<a href="https://t.me/pravonarul" target="_blank">@pravonarul</a>';
+    const page = [
+      post(19174, { text: opening, photo: PHOTO, datetime: '2026-12-10T04:19:10+00:00' }),
+      post(19175, { text: opening.replace('<br/>\n<br/>\n<a', ' Дорогу к перевалу закрыли для проезда до 10 утра.<br/>\n<br/>\n<a'), datetime: '2026-12-10T05:00:00+00:00' }),
+    ].join('\n');
+    const [open, closed] = channel.parseChannelPosts(page);
+    expect(open.text).toMatch(/сроки открытия и закрытия могут быть скорректированы/);
+    expect(channel.classifyRoadChannelPost(open)).toBeNull();
+    expect(channel.classifyRoadChannelPost(closed)).toMatchObject({ alert_type: 'road_closure', severity: 2 });
+    // Оборот канала «закрытие … перевала» внутри «сроков» — тоже сроки, а не закрытие.
+    const [terms] = channel.parseChannelPosts(post(19177, {
+      text: 'Маршрут на перевал открыли. Сроки открытия и закрытия перевала зависят от погоды', datetime: '2026-12-10T06:00:00+00:00',
+    }));
+    expect(channel.classifyRoadChannelPost(terms)).toBeNull();
+    // Пост канала идёт в правило как есть, с заглавными: открытие узнаётся и так.
+    const [capitals] = channel.parseChannelPosts(post(19179, {
+      text: 'Зимник Мильково Ключи открыт. Сроки открытия и закрытия трассы зависят от погоды', datetime: '2026-12-10T08:00:00+00:00',
+    }));
+    expect(channel.classifyRoadChannelPost(capitals)).toBeNull();
+    // Закрытие при тех же «сроках», но без открытия — в ленту: пара в нём не вырезается.
+    const [closing] = channel.parseChannelPosts(post(19178, {
+      text: 'Природный парк «Вулканы Камчатки» закрыл маршрут на Авачинский перевал для колёсной техники. '
+        + 'Сроки открытия и закрытия маршрута зависят от погоды', datetime: '2026-12-10T07:00:00+00:00',
+    }));
+    expect(channel.classifyRoadChannelPost(closing)).toMatchObject({ alert_type: 'road_closure', severity: 2 });
+    // Зачёркнутое открытие — открытие, которое канал снял: пара остаётся, пост — в ленте.
+    const [struck] = channel.parseChannelPosts(post(19180, {
+      text: '<s>Маршрут на Авачинский перевал открыт.</s> Сроки открытия и закрытия маршрута могут быть скорректированы',
+      datetime: '2026-12-10T09:00:00+00:00',
+    }));
+    expect(struck.text).toMatch(/^Маршрут на Авачинский перевал открыт\. Сроки/);
+    expect(struck.struck).toBe(true);
+    expect(channel.classifyRoadChannelPost(struck)).toMatchObject({ alert_type: 'road_closure', severity: 2 });
+    // Тот же пост без зачёркивания — чистое открытие, не в ленту.
+    const [plain] = channel.parseChannelPosts(post(19181, {
+      text: 'Маршрут на Авачинский перевал открыт. Сроки открытия и закрытия маршрута могут быть скорректированы',
+      datetime: '2026-12-10T09:00:00+00:00',
+    }));
+    expect(plain.struck).toBe(false);
+    expect(channel.classifyRoadChannelPost(plain)).toBeNull();
+    // Пара, которую ловит только оборот канала «закрытия … косы», — тоже остаётся
+    // в посте с зачёркнутым; без зачёркивания это чистое открытие косы.
+    const [struckCoast] = channel.parseChannelPosts(post(19185, {
+      text: '<s>Косу открыли.</s> Сроки открытия и закрытия косы зависят от приливов',
+      datetime: '2026-12-10T09:00:00+00:00',
+    }));
+    expect(struckCoast.struck).toBe(true);
+    expect(channel.classifyRoadChannelPost(struckCoast)).toMatchObject({ alert_type: 'road_closure', severity: 2 });
+    const [plainCoast] = channel.parseChannelPosts(post(19186, {
+      text: 'Косу открыли. Сроки открытия и закрытия косы зависят от приливов',
+      datetime: '2026-12-10T09:00:00+00:00',
+    }));
+    expect(channel.classifyRoadChannelPost(plainCoast)).toBeNull();
+    // Теги, которые начинаются на «s», — не зачёркивание.
+    const [styled] = channel.parseChannelPosts(post(19187, {
+      text: '<strong>Маршрут на Авачинский перевал открыт.</strong> <span>Сроки открытия и закрытия маршрута могут быть скорректированы</span>',
+      datetime: '2026-12-10T09:00:00+00:00',
+    }));
+    expect(styled.struck).toBe(false);
+    expect(channel.classifyRoadChannelPost(styled)).toBeNull();
+    // Зачёркнутое слово рядом с закрытием правила закрытия не ломает: текст
+    // поста — тот же, что на экране без зачёркивания (пятая проверка 10.12).
+    for (const [id, html] of [
+      [19182, 'Октябрьскую косу <s>временно</s> закрыли.'],
+      [19183, 'Перевал <del>временно</del> перекрыли из-за лавины.'],
+      [19184, 'Дорогу <strike>временно</strike> закрыли на сутки.'],
+    ] as const) {
+      const [p] = channel.parseChannelPosts(post(id, { text: html, datetime: '2026-12-10T09:00:00+00:00' }));
+      expect(p.text).not.toMatch(/[~<]/);
+      expect(p.struck).toBe(true);
+      expect(channel.classifyRoadChannelPost(p), html).toMatchObject({ alert_type: 'road_closure', severity: 2 });
+    }
+  });
+
+  // Шестая проверка 10.12: цитата и блок кода на экране — свои строки, а текст
+  // поста (как на main) склеивает их края с соседним текстом. «Вилючинский
+  // перевал —» в конце пункта стало бы тире между словами.
+  it('край цитаты, склеенный с текстом без переноса строки, держит пару; цитата с переносом — нет', () => {
+    const opening = 'Маршрут на Авачинский перевал открыт. Сроки открытия и закрытия маршрута могут быть скорректированы.';
+    const glued = [
+      [19189, `<blockquote>Авачинский перевал ✅<br/>Вилючинский перевал —</blockquote>${opening}`],
+      [19190, `Перевалы:<blockquote>Авачинский перевал ✅<br/>Вилючинский перевал —</blockquote><b>${opening}</b>`],
+      [19191, `Авачинский перевал ✅<br/>Вилючинский перевал —<blockquote>${opening}</blockquote>`],
+      [19192, `Мутновка —<pre>${opening}</pre>`],
+      [19193, `Мутновка —<BLOCKQUOTE class="tgme_widget_message_blockquote">${opening}</BLOCKQUOTE>`],
+    ] as const;
+    for (const [id, html] of glued) {
+      const [p] = channel.parseChannelPosts(post(id, { text: html, datetime: '2026-12-10T09:00:00+00:00' }));
+      expect(p.gluedBlock, html).toBe(true);
+      expect(p.text).not.toMatch(/[<\u0001]/);
+      expect(p.text).toMatch(/—Маршрут/);
+      expect(channel.classifyRoadChannelPost(p), html).toMatchObject({ alert_type: 'road_closure', severity: 2 });
+      // Без отметки тот же текст — чистая новость об открытии: пару режут.
+      expect(channel.classifyRoadChannelPost({ ...p, gluedBlock: false }), html).toBeNull();
+    }
+    // Край с переносом строки снаружи или внутри цитаты, цитата в начале или в
+    // конце поста — так Telegram отдаёт цитаты: отметки нет, открытие — не в ленту.
+    for (const [id, html] of [
+      [19194, `<blockquote>${opening}</blockquote>`],
+      [19195, `<blockquote>Маршрут на Авачинский перевал открыт.</blockquote><br/>Сроки открытия и закрытия маршрута могут быть скорректированы.`],
+      [19196, `Маршрут на Авачинский перевал открыт.<br/><blockquote>Сроки открытия и закрытия маршрута могут быть скорректированы.<br/></blockquote>`],
+      [19197, `<blockquote>Маршрут на Авачинский перевал открыт.<br/></blockquote>Сроки открытия и закрытия маршрута могут быть скорректированы.`],
+      // Неразрывный пробел и теги у края — не текст.
+      [19198, `<blockquote>Маршрут на Авачинский перевал открыт.</blockquote>&nbsp;<br/>Сроки открытия и закрытия маршрута могут быть скорректированы.`],
+      [19199, `<b><blockquote>Маршрут на Авачинский перевал открыт.</blockquote></b><br/>Сроки открытия и закрытия маршрута могут быть скорректированы.`],
+    ] as const) {
+      const [p] = channel.parseChannelPosts(post(id, { text: html, datetime: '2026-12-10T09:00:00+00:00' }));
+      expect(p.gluedBlock, html).toBe(false);
+      expect(channel.classifyRoadChannelPost(p), html).toBeNull();
+    }
+  });
+
+  // 10.12, скриншот владельца: пуш «Ограничение проезда — Камчатка» с обрывом
+  // «…шинами низкого давл.» — заголовок резался на 200-м знаке, пуш дописал точку.
+  it('заголовок — по границе слова с многоточием, не длиннее 200 знаков; уровень — как прежде', () => {
+    const at = '2026-12-10T07:15:00+00:00';
+    const p = (id: number, text: string) => ({ id: `t.me/pravonarul/${id}`, url: `https://t.me/pravonarul/${id}`, text, datetime: at, photos: [] });
+    const POST = 'Природный парк «Вулканы Камчатки» открыл маршрут «На Авачинский перевал и экструзию Верблюд: зимний на колёсной технике». '
+      + 'Проезд доступен на автомобильном транспорте, оборудованном шинами низкого давления. Для остального транспорта проезд закрыт.';
+    const ev = channel.classifyRoadChannelPost(p(19001, POST))!;
+    expect(ev).toMatchObject({ alert_type: 'road_closure', severity: 2 });
+    expect(ev.title.length).toBeLessThanOrEqual(200);
+    expect(ev.title).toMatch(/…$/);
+    expect(ev.title).not.toMatch(/давл…$/);
+    expect(POST.startsWith(ev.title.slice(0, -1))).toBe(true);
+    // Первая строка без пробела в пределе — срез с многоточием, всё равно не длиннее 200.
+    const long = channel.classifyRoadChannelPost(p(19003, `${'Х'.repeat(250)}\nЗакрыт проезд к Мутновскому`))!;
+    expect(long.title.length).toBe(200);
+    expect(long.title.endsWith('…')).toBe(true);
+    // Короткая первая строка — как есть, без многоточия.
+    expect(channel.classifyRoadChannelPost(p(19002, 'Закрыт проезд к Мутновскому из-за снега'))?.title).toBe('Закрыт проезд к Мутновскому из-за снега');
+  });
+
   it('срок — названный постом, по Камчатке, вверх: «до 10 утра» в 18:05 — до 10:00 следующего дня', () => {
     const closed = channel.classifyRoadChannelPost(posts[0])!;
     const until = new Date(new Date(CLOSED_AT).getTime() + closed.expires_hours * 3_600_000);

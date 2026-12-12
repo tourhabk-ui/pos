@@ -12,7 +12,7 @@
  * оператора и шлют напоминание и сообщение менеджеру. Проверка — вызовом и
  * рендером.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import { NextRequest } from 'next/server';
 
@@ -20,8 +20,14 @@ const queryMock = vi.fn();
 vi.mock('@/lib/db-pool', () => ({ pool: { query: (...a: unknown[]) => queryMock(...a) } }));
 const alertMock = vi.fn();
 vi.mock('@/lib/notifications/pd-alert', () => ({ sendPdAlert: (...a: unknown[]) => alertMock(...a) }));
+/** Сообщение компании о заявке без адресата — без имени и телефона (11.12). */
+const noticeMock = vi.fn();
+vi.mock('@/lib/partners/notice', () => ({ sendPartnerNotice: (...a: unknown[]) => noticeMock(...a) }));
 vi.mock('@/lib/crm/events', () => ({ recordSourceEventQuietly: vi.fn(), statusChangeTitle: () => 'смена статуса' }));
 vi.mock('@/lib/config', () => ({ getPublicBaseUrl: () => 'https://vedarai.ru' }));
+// Аренда окна и отметка прогона (П1, 11.12) — не предмет этого теста: окно «наше», отметка в никуда.
+vi.mock('@/lib/agents/cron-lease', () => ({ claimCronWindow: async () => 'claimed', shouldRun: () => true, leaseSkipBody: () => ({ skipped: 'lease_held' }) }));
+vi.mock('@/lib/agents/cron-heartbeat', () => ({ recordCronRun: vi.fn() }));
 const dbQuery = vi.fn();
 vi.mock('@/lib/database', () => ({ query: (...a: unknown[]) => dbQuery(...a) }));
 
@@ -29,7 +35,7 @@ import { asTripWishes, plannerLeadSource, tripFactsOf, tripRequestLines, wishesW
 import { RequestSummary } from '@/components/planner/RequestSummary';
 import { LeadTripFacts } from '@/components/requests/LeadTripFacts';
 import LeadDetailClient from '@/app/hub/operator/leads/[id]/_LeadDetailClient';
-import { FOLLOWUP_LEADS_SQL } from '@/lib/leads/followup-scope';
+import { FOLLOWUP_LEADS_SQL, TAKE_LEAD_INTO_WORK_SQL } from '@/lib/leads/followup-scope';
 import { GET } from '@/app/api/cron/leads-followup/route';
 import { notifyAdminNewLead } from '@/lib/notifications/telegram-channel';
 
@@ -140,30 +146,40 @@ describe('карточка оператора — те же строки', () =>
 describe('напоминание оператору — те же строки', () => {
   beforeEach(() => {
     process.env.CRON_SECRET = 'test-secret';
+    // Полдень по Камчатке: ночью очередь никому не пишет.
+    vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-12-11T00:00:00Z'));
     alertMock.mockReset();
     alertMock.mockResolvedValue({ delivered: true, channel: 'max' });
+    noticeMock.mockReset();
+    noticeMock.mockResolvedValue('max');
     queryMock.mockReset();
     queryMock.mockImplementation(async (sql: string) => {
       if (sql === FOLLOWUP_LEADS_SQL) {
         return { rows: [{ id: 'l-plan', name: 'Анна Обычная', phone: '+79990000003', source_data: plannerLeadSource(INPUT), pd_consent_version: '2026-09-01' }] };
       }
-      // Крон перед передачей сверяет, что заявку не отменил клиент (1427): заявка жива.
-      if (/SELECT TRUE AS ok FROM leads/.test(sql)) return { rows: [{ ok: true }] };
+      // Крон перед отправкой берёт заявку в работу; строки нет — её отменили,
+      // взяли или ведёт другой прогон (1427, 11.12). Здесь заявка свободна.
+      // Строка взятия несёт `source_data` заявки — дальше прогон читает его.
+      if (sql === TAKE_LEAD_INTO_WORK_SQL) return { rows: [{ source_data: plannerLeadSource(INPUT) }] };
       if (/COUNT\(\*\) AS total/.test(sql)) return { rows: [{ total: '1', with_telegram: '0', with_max: '1' }] };
       if (/FROM partners p/.test(sql)) return { rows: [{ name: 'Туроператор', slug: 'tour-op', telegram_chat_id: null, user_telegram_id: null, max_chat_id: '555' }] };
       return { rows: [] };
     });
   });
 
-  it('оператор получает даты, группу и «без катеров» — и в MAX, и в заглушке без ПД', async () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('оператор получает даты, группу и «без катеров» — без имени и телефона человека', async () => {
     const res = await GET(new NextRequest('https://vedarai.ru/api/cron/leads-followup', { headers: { authorization: 'Bearer test-secret' } }));
     expect(res.status).toBe(200);
-    expect(alertMock).toHaveBeenCalledTimes(1);
-    const sent = alertMock.mock.calls[0]![0] as { text: string; stub?: string };
+    expect(noticeMock).toHaveBeenCalledTimes(1);
+    const body = String(noticeMock.mock.calls[0]![1]);
     for (const line of ['Даты: 10.07.2027 — 17.07.2027 (8 дн.)', 'Группа: 2 взр.', 'Пожелания из анкеты: укачивает на воде — без катеров, где можно']) {
-      expect(sent.text).toContain(line);
-      expect(JSON.stringify(alertMock.mock.calls[0]![0])).toContain(line);
+      expect(body).toContain(line);
     }
+    expect(body).not.toMatch(/Анна|Обычная|\+7999/);
+    // Имя и телефон компании не уходят никаким путём.
+    expect(alertMock).not.toHaveBeenCalled();
   });
 });
 

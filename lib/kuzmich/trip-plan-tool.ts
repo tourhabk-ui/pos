@@ -30,6 +30,7 @@ import {
 import { countedLine, estimateGroup, unpricedTail, type GroupEstimate } from '@/lib/planner/estimate';
 import { priceWithUnitWords } from '@/lib/tours/price-label';
 import { kamchatkaStamp } from '@/lib/safety/place-day-status';
+import { VEDAR_SEATS_AGENT_NOTE, VEDAR_SEATS_SHORT_NOTE, VEDAR_SEATS_SHORT_TEXT, VEDAR_SEATS_TAG } from '@/lib/tours/seats-origin';
 import { kamchatkaDate } from '@/lib/analytics/kamchatka-day';
 import { dayCardWarning, PLAN_SHAPE_TYPES, runLabel, SAFETY_BLOCK_TITLE, safetyBlock, safetyItemText, shortWeather, tourRuns } from '@/lib/planner/day-card-view';
 import { saveDraft, loadDraft, updateDraft, isDraftId, type DraftSurface } from '@/lib/planner/plan-drafts';
@@ -823,7 +824,7 @@ function ddmm(iso: string): string {
  * расписания нет, время проверки не записано), так и названы.
  */
 export function tourAvailabilityLine(
-  d: Pick<DayPlan, 'realTour' | 'availability' | 'availableDate' | 'slotsRemaining' | 'capacityWarning' | 'availabilityCheckedAt'>,
+  d: Pick<DayPlan, 'realTour' | 'availability' | 'availableDate' | 'slotsRemaining' | 'vedarSeats' | 'capacityWarning' | 'availabilityCheckedAt'>,
   planDayIso: string | null,
   keepsSchedule: boolean | null | undefined,
 ): string | null {
@@ -836,7 +837,11 @@ export function tourAvailabilityLine(
   const stamp = at && Number.isFinite(Date.parse(at)) ? kamchatkaStamp(at) : null;
   const checked = stamp ? ` (проверено ${stamp} по Камчатке)` : null;
   if (d.availability === 'open' && d.availableDate) {
-    const seats = d.slotsRemaining != null ? `, свободно мест: ${d.slotsRemaining}` : '';
+    // Дату открыл Ведар — вместо числа пометка (пункт 0.8 плана броней),
+    // объяснение одно на ответ (`VEDAR_SEATS_AGENT_NOTE` под днями).
+    const seats = d.vedarSeats === true
+      ? `, ${VEDAR_SEATS_TAG}`
+      : d.slotsRemaining != null ? `, свободно мест: ${d.slotsRemaining}` : '';
     const other = planDayIso && d.availableDate !== planDayIso
       ? ` — это не ${ddmm(planDayIso)}, день плана можно сдвинуть под тур`
       : '';
@@ -845,7 +850,11 @@ export function tourAvailabilityLine(
     return `${id}: ближайшая свободная дата в ваши даты — ${ddmm(d.availableDate)}${seats}${other}${proof}${warn}`;
   }
   if (d.availability === 'unread') {
-    return `${id}: занятость сейчас не прочиталась — места не подтверждены, даты не называю, проверьте get_tour_availability по ID`;
+    // Строка о местах у такого дня бывает только о потолке тура («На выезд тур
+    // берёт до N»): она о туре, а не о местах даты, и остаётся, когда чтение
+    // записанного плана не смогло сверить метку даты (ревью Bugbot #4207).
+    const ceiling = d.capacityWarning ? `. ${d.capacityWarning}` : '';
+    return `${id}: занятость сейчас не прочиталась — места не подтверждены, даты не называю, проверьте get_tour_availability по ID${ceiling}`;
   }
   if (keeps === false) {
     return `${id}: расписания в системе нет — места не подтверждены, но это не «мест нет»: дату подтверждает оператор по заявке`;
@@ -1039,6 +1048,13 @@ export function formatTripPlanForChat(
     if (status) lines.push(`   Статус: ${PLAN_ITEM_STATUS[status].label}`);
   }
   if (unchecked) lines.push('', unchecked);
+  // Дни с датой, которую открыл Ведар: объяснение пометки — один раз. «Мест
+  // не хватит» по числу Ведара пометка не отменяет — так и сказано.
+  const vedarDays = days.filter((d) => d.realTour && d.availability === 'open' && d.vedarSeats === true);
+  if (vedarDays.length > 0) {
+    lines.push('', VEDAR_SEATS_AGENT_NOTE);
+    if (vedarDays.some((d) => d.capacityWarning === VEDAR_SEATS_SHORT_TEXT)) lines.push(VEDAR_SEATS_SHORT_NOTE);
+  }
   if (context?.planNotes && context.planNotes.length > 0) lines.push('', ...context.planNotes);
   if (context?.priceLines && context.priceLines.length > 0) {
     lines.push('', ...context.priceLines);
@@ -1426,6 +1442,12 @@ export async function editTripPlanForKuzmich(args: {
   if (read.kind === 'failed') return 'План сейчас не прочитался — повтори правку чуть позже. Сам план на месте, собирать заново не нужно.';
   if (read.kind === 'missing') {
     return `План ${id} не найден: ID неверный или плану больше 7 дней. Собери новый через make_trip_plan — править нечего, новый план с нуля здесь не строю.`;
+  }
+  // Даты туров не сверились с меткой «дату открыл Ведар» — дни прочитаны
+  // осторожно («занятость не прочиталась»). Записать их правкой — сделать
+  // разовый сбой состоянием плана: день больше не сверялся бы (ревью #4207).
+  if (read.seats === 'failed') {
+    return 'План сейчас прочитался не целиком: даты туров не сверились. Правку не записал, чтобы не сохранить непроверенное, — повтори её чуть позже. Сам план на месте, собирать заново не нужно.';
   }
   const draft = read.draft;
   const result = await applyPlanEdit({ params: draft.params, days: draft.days }, parsed.edit);

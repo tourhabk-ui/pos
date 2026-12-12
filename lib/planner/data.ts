@@ -120,6 +120,14 @@ export interface SlotInfo {
   bookedSlots: number;
   remaining: number;
   priceOverride: number | null;
+  /**
+   * Число мест на дате назвал Ведар, а не оператор (метка 1543,
+   * `slots_origin = 'platform_capacity'`). ИИ-агенту такая дата идёт без числа
+   * (`seatsForAgent`, lib/tours/seats-origin); гейт заявки считает места как
+   * прежде. Необязательно только для подставных данных тестов: чтение базы
+   * ставит его всегда.
+   */
+  vedarSeats?: boolean;
 }
 
 export interface ZoneCapacityInfo {
@@ -372,13 +380,15 @@ export async function fetchAvailabilityForTour(
         booked_slots: number;
         remaining: number;
         price_override: number | null;
+        vedar_seats: boolean;
       }>(
         `SELECT
           ta.date::text,
           ta.available_slots,
           occ.taken AS booked_slots,
           GREATEST(0, LEAST(ta.available_slots, COALESCE(ot.max_participants, ta.available_slots)) - occ.taken) AS remaining,
-          ta.base_price_override AS price_override
+          ta.base_price_override AS price_override,
+          (ta.slots_origin IS NOT DISTINCT FROM 'platform_capacity') AS vedar_seats
         FROM tour_availability ta
         JOIN operator_tours ot ON ot.id = ta.operator_tour_id
         CROSS JOIN LATERAL (
@@ -399,6 +409,7 @@ export async function fetchAvailabilityForTour(
         bookedSlots: r.booked_slots,
         remaining: r.remaining,
         priceOverride: r.price_override,
+        vedarSeats: r.vedar_seats === true,
       }));
     } catch (err) {
       // Пустой список здесь значил «мест нет», хотя это «проверить не смог»

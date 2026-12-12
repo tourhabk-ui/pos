@@ -347,12 +347,22 @@ export function RadarScope({ hazards, center, degraded = false, action }: {
               <circle cx={CX} cy={CY} r={R * k} fill="none" stroke="var(--radar)" strokeOpacity={0.28} strokeWidth={0.8} />
               {/* Кольцо без подписи — узор, а не масштаб. Расстояние радар
                   знает точно, в отличие от формы берега. */}
-              <text x={CX + 2.5} y={CY - R * k + 8} className="rk">{Math.round(MAX_KM * k)} км</text>
+              {/* Пробел в конце — для чтения текста без SVG-раскладки
+                  (план Firecrawl 07.12: было «100 км250 км500 кмС»). На
+                  рисунке хвостовой пробел не виден: подпись выровнена влево. */}
+              <text x={CX + 2.5} y={CY - R * k + 8} className="rk">{`${Math.round(MAX_KM * k)} км `}</text>
             </g>
           ))}
           <line x1={CX - R} y1={CY} x2={CX + R} y2={CY} stroke="var(--radar)" strokeOpacity={0.18} strokeWidth={0.7} />
           <line x1={CX} y1={CY - R} x2={CX} y2={CY + R} stroke="var(--radar)" strokeOpacity={0.18} strokeWidth={0.7} />
-          <text x={CX} y={CY - R - 3} textAnchor="middle" className="rn">С</text>
+          {/* «С» на рисунке та же. Слово «север» — в <desc> перед ней (Эскиз
+              07.12: sr-only в SVG не работает): текст радара читается
+              «… 500 км север С», а не «500 кмС». <desc> не рисуется и не даёт
+              всплывающей подсказки; пробел в конце — разделитель для чтения. */}
+          <g>
+            <desc>север </desc>
+            <text x={CX} y={CY - R - 3} textAnchor="middle" className="rn">С</text>
+          </g>
           <g className="sweep">
             <path d={`M ${CX} ${CY} L ${CX} ${CY - R} A ${R} ${R} 0 0 1 ${CX + R * Math.sin(0.7)} ${CY - R * Math.cos(0.7)} Z`} fill="url(#sweepGrad)" />
             <line x1={CX} y1={CY} x2={CX} y2={CY - R} stroke="var(--radar)" strokeOpacity={0.7} strokeWidth={1} />
@@ -437,7 +447,7 @@ export function RadarScope({ hazards, center, degraded = false, action }: {
 
       <div className="rmeta">
         <div className="rrow">
-          <span className="rc">Центр: <b>{c.label}</b></span>
+          <span className="rc">Центр: <b>{c.label}</b><span className="sr-only">. </span></span>
           {geo !== 'ok' && (
             <button className="rgeo" onClick={useMyLocation} disabled={geo === 'busy'}>
               {geo === 'busy' ? 'Ищем спутники…' : geo === 'deny' ? 'Попробовать снова' : 'Моё местоположение'}
@@ -462,9 +472,10 @@ export function RadarScope({ hazards, center, degraded = false, action }: {
           </button>
         ) : (
           <div className="rleg">
-            <span><i style={{ background: LEVEL_COLOR.critical }} />критично</span>
-            <span><i style={{ background: LEVEL_COLOR.danger }} />опасно</span>
-            <span><i style={{ background: LEVEL_COLOR.warning }} />внимание</span>
+            {/* sr-only разделители: absolute, в gap легенды не входят. */}
+            <span><i style={{ background: LEVEL_COLOR.critical }} />критично<span className="sr-only">, </span></span>
+            <span><i style={{ background: LEVEL_COLOR.danger }} />опасно<span className="sr-only">, </span></span>
+            <span><i style={{ background: LEVEL_COLOR.warning }} />внимание<span className="sr-only">. </span></span>
             <span className="rcount">{placed.length} рядом</span>
           </div>
         )}

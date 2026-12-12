@@ -46,6 +46,12 @@ interface TourPaymentModalProps {
   groupSizeUnlimited?: boolean;
   /** Дата, выбранная снаружи (день календаря, ближайший выезд) — стартовое значение формы. */
   nextDeparture: string | null;
+  /**
+   * Даты, которые открыл Ведар, а не оператор (метка 1543), и слова о такой
+   * дате от сервера: форма говорит их, когда выбрана одна из этих дат. Нет —
+   * null.
+   */
+  vedarSeats?: { dateNote: string; dates: readonly string[] } | null;
 }
 
 export default function TourPaymentModal({
@@ -60,6 +66,7 @@ export default function TourPaymentModal({
   maxGroupSize,
   groupSizeUnlimited = false,
   nextDeparture,
+  vedarSeats = null,
 }: TourPaymentModalProps) {
   // Escape, ловушка фокуса, возврат фокуса — общим правилом слоёв.
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -111,6 +118,7 @@ export default function TourPaymentModal({
               maxParticipants={maxGroupSize ?? 10}
               groupSizeUnlimited={groupSizeUnlimited}
               initialDate={nextDeparture ? nextDeparture.slice(0, 10) : null}
+              vedarSeats={vedarSeats}
             />
           ) : (
             // Цены нет — сумму заявки посчитать не из чего, и выдумывать её

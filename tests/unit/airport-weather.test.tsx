@@ -118,10 +118,11 @@ describe('<AirportWeather>', () => {
 
   it('сводка словами, время по Камчатке, чьё наблюдение и что не для полётов', () => {
     render(<AirportWeather read={ok(false)} />);
-    expect(screen.getByText('Сводка за 13:30 по Камчатке.')).toBeTruthy();
-    expect(screen.getByText('северо-западный 6 м/с, порывы 11')).toBeTruthy();
+    expect(screen.getByText('13:30 по Камчатке')).toBeTruthy();
+    expect(screen.getByText(/6\s*м\/с СЗ, порывы 11/)).toBeTruthy();
     expect(screen.getByText('4000 м')).toBeTruthy();
     expect(screen.getByText(/слабый ливневый снег/)).toBeTruthy();
+    expect(screen.getByText('Метеостанция Елизово (Росгидромет)')).toBeTruthy();
     expect(screen.getByText(METAR_ATTRIBUTION)).toBeTruthy();
     expect(METAR_ATTRIBUTION).toMatch(/Росгидромет/);
     expect(METAR_ATTRIBUTION).toMatch(/Не для планирования полётов/);
@@ -130,14 +131,14 @@ describe('<AirportWeather>', () => {
 
   it('старая сводка — сказано, что старая, с датой', () => {
     render(<AirportWeather read={ok(true)} />);
-    expect(screen.getByText(/Сводка за 13:30 29\.10 по Камчатке — старше 90 минут, новой нет/)).toBeTruthy();
+    expect(screen.getByText(/13:30 29\.10 по Камчатке — старше 90 минут, новой нет/)).toBeTruthy();
   });
 
 
   it('сбой обновления — последняя сводка на месте и строка «не обновилась»', () => {
     const { container } = render(<AirportWeather read={{ ...ok(false), stale: true, refreshFailed: true }} />);
     expect(screen.getByText(/Сводка за 13:30 29\.10 по Камчатке не обновилась/)).toBeTruthy();
-    expect(screen.getByText('северо-западный 6 м/с, порывы 11')).toBeTruthy();
+    expect(screen.getByText(/6\s*м\/с СЗ, порывы 11/)).toBeTruthy();
     expect(container.textContent).toMatch(/Показана последняя полученная сводка/);
   });
 
@@ -157,6 +158,37 @@ describe('<AirportWeather>', () => {
     expect(screen.getByText('За три часа сводок погоды аэродрома нет.')).toBeTruthy();
   });
 });
+
+
+  it('CAVOK — три цифры, короткая фраза, без янтарной плашки и без «рейсам не мешает»', () => {
+    const metar = parseMetar('UHPP 290130Z 33005MPS CAVOK M07/M18 Q1012 NOSIG', NOW)!;
+    const { container } = render(<AirportWeather read={{ kind: 'ok', metar, stale: false }} />);
+    expect(container.querySelector('.wx-verdict')).toBeNull();
+    const t = container.textContent ?? '';
+    expect(t).toMatch(/−7\s*°C/);
+    expect(t).toMatch(/5\s*м\/с СЗ/);
+    expect(t).toMatch(/10\s*км\+/);
+    expect(t).toMatch(/Без осадков, облаков ниже 1500/);
+    expect(t).not.toMatch(/рейсам не мешает|всё спокойно|ничего не мешает/);
+    expect(t).toContain('Метеостанция Елизово (Росгидромет)');
+    expect(t).toMatch(/Точка росы −18/);
+    expect(t).toMatch(/Давление 1012/);
+    expect(container.querySelector('details code')!.textContent).toContain('CAVOK');
+  });
+
+  it('угроза из сводки — янтарная плашка со словом парсера, не красная; явление не теряется', () => {
+    const metar = parseMetar('UHPP 290130Z 31012G20MPS 0400 +SN BLSN VV002 M04/M05 Q0990 WS R34L R/SNOCLO NOSIG', NOW)!;
+    const { container } = render(<AirportWeather read={{ kind: 'ok', metar, stale: false }} />);
+    const v = container.querySelector('.wx-verdict')!;
+    expect(v).toBeTruthy();
+    expect(v.textContent).toMatch(/аэродром закрыт из-за снега/);
+    expect(v.textContent).toMatch(/метель/);
+    expect(v.textContent).toMatch(/небо не видно/);
+    expect(v.textContent).toMatch(/сдвиг ветра/);
+    expect(container.textContent).toMatch(/сильный снег/);
+    expect(v.className).toBe('wx-verdict');
+    expect(v.className).not.toMatch(/red|danger|error/);
+  });
 
 describe('Кузьмич: погода аэропорта рядом с табло', () => {
   it('строка сводки — с чьим наблюдением и «не для полётов»; причиной задержки погода не названа', async () => {

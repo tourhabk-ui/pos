@@ -42,7 +42,6 @@ import { PhotoCreditLink } from '@/components/media/PhotoCreditLink';
 import type { PhotoCredit } from '@/lib/media/author-credit';
 import type { RouteTourPhoto } from '@/lib/routes/tour-photos';
 import { RecordModified } from '@/components/seo/RecordModified';
-import { useSourceTracker } from '@/hooks/useSourceTracker';
 import { planRouteMap, saveRouteMap, type RouteMapProgress } from '@/lib/offline/route-map-save';
 import { parseSavedMap, savedMapKey } from '@/lib/offline/saved-map';
 import { probeCoverage } from '@/lib/offline/coverage';
@@ -74,6 +73,7 @@ import { MCHS_DEADLINE_SHORT, MCHS_CHANNELS, MCHS_REQUIRED_DATA, MCHS_SOURCE } f
 // `valley`, `park` и `thermal` выводились сырыми английскими словами
 // прямо в списке путевых точек.
 import { locationTypeLabel } from '@/lib/places/location-types';
+import { WaypointTypeCaption } from '@/components/routes/WaypointTypeCaption';
 import BottomNav from '@/components/shared/BottomNav';
 import { useCatalogReturnHref } from '@/hooks/use-catalog-return';
 import { KUZMICH_MAX_URL, KUZMICH_TELEGRAM_URL } from '@/components/shared/KuzmichActions';
@@ -174,6 +174,14 @@ interface Offer {
   tourImage: string | null; operatorHeroImage: string | null;
   /** Ближайшая свободная дата и места на неё — из того же батча, что порядок (правило 1в). */
   nextDeparture: string | null; nextSlots: number | null;
+  /**
+   * Ближайшую дату открыл Ведар, а не оператор (метка 1543): числа мест нет
+   * (`nextSlots` — null), есть слова сервера — пометка у даты и строка для
+   * формы заявки. Нет поля — дату открыл оператор.
+   */
+  nextVedarSeats?: { tag: string; dateNote: string } | null;
+  /** Даты Ведара тура, которые можно выбрать, и строка о такой дате — для формы заявки. */
+  bookingVedarSeats?: { dateNote: string; dates: string[] } | null;
   /** 'failed' — даты не прочитались: «не загрузились», а не «дат нет» (§4.0). */
   datesState?: 'ok' | 'failed';
 }
@@ -499,14 +507,20 @@ function OfferCard({ offer, activityType, onBook }: {
                 было {offer.priceOld.toLocaleString('ru-RU')} ₽
               </p>
             )}
-            {nextDate && (
+            {nextDate && (offer.nextVedarSeats ? (
+              // Дату открыл Ведар: ни числа мест, ни зелёной галочки «места
+              // есть» — оператор этих мест не подтверждал.
+              <p data-vedar-seats className="text-[11px] mt-1 font-medium text-[var(--text-muted)]">
+                {nextDate} · {offer.nextVedarSeats.tag}
+              </p>
+            ) : (
               <p className={`text-[11px] mt-1 font-medium ${isLowSlots ? 'text-[var(--warning)]' : 'text-[var(--success)]'}`}>
                 {isLowSlots
                   ? <AlertTriangle className="w-3 h-3 inline mr-0.5" />
                   : <CheckCircle className="w-3 h-3 inline mr-0.5" />
                 }{isLowSlots ? `${offer.nextSlots} мест · ` : ''}{nextDate}
               </p>
-            )}
+            ))}
             {offer.datesState === 'failed' && (
               <p className="text-[11px] mt-1 text-[var(--text-muted)]">даты не загрузились</p>
             )}
@@ -571,7 +585,6 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
   const [dlProgress, setDlProgress] = useState<RouteMapProgress>({ done: 0, total: 0, unit: 'МБ' });
   /** Итог закачки словами: причина отказа, недокачанное или вес сохранённого. */
   const [dlNote, setDlNote] = useState<string | null>(null);
-  useSourceTracker();
   const regionPacks = useMemo(() => builtRegionPacks(mapPackBaseUrl), [mapPackBaseUrl]);
 
   // Карта уже в телефоне (с этой кнопки или с полевого экрана — запись одна).
@@ -1287,11 +1300,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
                       <Link href={`/places/${wp.placeSlug ?? wp.placeId}`} className="flex-1 min-w-0 group">
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
-                            {wp.locationType && (
-                              <span className="text-[11px] font-bold text-[var(--text-muted)] block">
-                                {locationTypeLabel(wp.locationType)}
-                              </span>
-                            )}
+                            <WaypointTypeCaption type={wp.locationType} name={wp.placeName} />
                             <p className="text-sm font-semibold text-[var(--text-primary)] group-hover:text-[var(--ocean)] transition-colors leading-tight truncate">
                               {wp.placeName}
                             </p>
@@ -1380,11 +1389,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
                           {st.position + 1}
                         </span>
                         <span className="flex-1 min-w-0">
-                          {st.locationType && (
-                            <span className="text-[11px] font-bold text-[var(--text-muted)] block">
-                              {locationTypeLabel(st.locationType)}
-                            </span>
-                          )}
+                          <WaypointTypeCaption type={st.locationType} name={st.name} />
                           <span className="text-sm font-semibold text-[var(--text-primary)] group-hover:text-[var(--ocean)] transition-colors leading-tight block truncate">
                             {st.name}
                           </span>
@@ -2068,6 +2073,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
           maxGroupSize={bookingOffer.maxGroupSize}
           groupSizeUnlimited={bookingOffer.groupSizeUnlimited === true}
           nextDeparture={calendarDate ?? bookingOffer.nextDeparture}
+          vedarSeats={bookingOffer.bookingVedarSeats ?? null}
         />
       )}
       <AssistantButton pageContext={{ type: 'route', title: route.title, category: locLabel }} />

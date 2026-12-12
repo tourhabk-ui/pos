@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback, Fragment, type ReactNode } from 'react';
 import {
   RefreshCw, CheckCircle2, AlertTriangle, Clock, Play, Bot, Send, AlertCircle,
-  GitBranch, X, Copy, Check, Loader2, Radio, DownloadCloud, ShieldAlert, ShieldCheck,
+  GitBranch, X, Copy, Check, Loader2, Radio, ShieldAlert, ShieldCheck,
   Activity, HelpCircle, ExternalLink, ChevronDown, ChevronRight, type LucideIcon,
 } from 'lucide-react';
 import { describeRunEvidence, type EvidenceTone } from '@/lib/agents/run-evidence';
@@ -55,11 +55,30 @@ interface LivenessResponse {
   counts: { total: number; instrumented: number; alive: number; late: number; dead: number; unknown: number };
   groups: LivenessGroup[];
   /** Кроны вне GitHub Actions: их живость реестр не меряет и не может. */
-  outside?: {
-    external: Array<{ endpoint: string; note: string; writes: boolean; liveness: 'unverifiable' }>;
-    manual_count: number;
-  };
+  outside?: OutsideCrons;
   generated_at: string;
+}
+
+/**
+ * Крон с расписанием снаружи. Расписание не подтверждается никогда; но у
+ * крона, который сам пишет прогоны в журнал (`agent_id`), видна работа:
+ * последний прогон и суждение по ожидаемому периоду (`run_liveness`).
+ */
+export interface OutsideExternalCron {
+  endpoint: string;
+  note: string;
+  writes: boolean;
+  liveness: 'unverifiable';
+  agent_id?: string;
+  last_run?: string | null;
+  last_status?: string | null;
+  minutes_since?: number | null;
+  expected_every_min?: number;
+  run_liveness?: LivenessStatus;
+}
+export interface OutsideCrons {
+  external: OutsideExternalCron[];
+  manual_count: number;
 }
 
 interface RunRow {
@@ -205,6 +224,80 @@ function LivenessBadge({ item }: { item: LivenessItem }) {
       <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: m.color }} />
       {m.label}{suffix}
     </span>
+  );
+}
+
+/** Ожидаемый период словами: «раз в 30 мин», «раз в сутки». */
+function formatEvery(min: number): string {
+  if (min % 1440 === 0) return min === 1440 ? 'раз в сутки' : `раз в ${min / 1440} сут`;
+  if (min % 60 === 0) return min === 60 ? 'раз в час' : `раз в ${min / 60} ч`;
+  return `раз в ${min} мин`;
+}
+
+/**
+ * Кроны вне GitHub Actions: расписание обещано, подтвердить его нечем. У
+ * крона, который сам пишет прогоны, показана работа — последний прогон, его
+ * исход и суждение по ожидаемому периоду; у остальных — «не подтверждается».
+ * До 11.12 последний прогон отдавала дверь живости, а экран его не показывал.
+ */
+export function OutsideCronsSection({ outside }: { outside: OutsideCrons }) {
+  if (outside.external.length === 0) return null;
+  return (
+    <section className="ds-card">
+      <SectionHeader
+        icon={HelpCircle}
+        title="Вне GitHub Actions"
+        subtitle={`${outside.external.length} с обещанным расписанием · ${outside.manual_count} ручных`}
+      />
+      <p className="text-sm text-[var(--text-secondary)] leading-relaxed mb-3">
+        Эти джобы обещают расписание своей шапкой, но запускает их не GitHub Actions,
+        а внешний планировщик. Само расписание из репозитория не видно. У джобы, которая
+        пишет свои прогоны в журнал, ниже показан последний прогон с работой; у остальных
+        исполнение не подтверждается.
+      </p>
+      <div className="space-y-2.5">
+        {outside.external.map(x => {
+          const run = x.agent_id && x.run_liveness ? LIVENESS_META[x.run_liveness] : null;
+          return (
+            <div key={x.endpoint} className="rounded-lg bg-[var(--bg-card)] border border-[var(--border)] p-3.5">
+              <div className="flex flex-wrap items-center gap-2 mb-1">
+                <span className="font-mono text-sm text-[var(--text-primary)]">{x.endpoint}</span>
+                {run && (
+                  <span className="ds-badge whitespace-nowrap"
+                    style={{ color: run.color, backgroundColor: `color-mix(in srgb, ${run.color} 12%, transparent)` }}>
+                    {run.label}
+                  </span>
+                )}
+                {!x.agent_id && (
+                  <span className="ds-badge whitespace-nowrap text-[var(--text-muted)] bg-[var(--bg-hover)]">
+                    не подтверждается
+                  </span>
+                )}
+                {x.writes && (
+                  <span className="ds-badge whitespace-nowrap text-[var(--warning)] bg-[var(--bg-hover)]">
+                    пишет в БД
+                  </span>
+                )}
+              </div>
+              {x.agent_id && (
+                <p className="text-sm text-[var(--text-primary)] leading-relaxed flex flex-wrap items-center gap-2">
+                  {x.last_run ? (
+                    <>
+                      <span>Последний прогон с работой: {formatAgo(x.minutes_since ?? null)}</span>
+                      {x.last_status && <StatusBadge status={x.last_status} />}
+                    </>
+                  ) : (
+                    <span>Прогонов с работой в журнале нет.</span>
+                  )}
+                  {x.expected_every_min ? <span className="text-[var(--text-muted)]">Ждём {formatEvery(x.expected_every_min)}.</span> : null}
+                </p>
+              )}
+              <p className="text-sm text-[var(--text-secondary)] leading-relaxed">{x.note}</p>
+            </div>
+          );
+        })}
+      </div>
+    </section>
   );
 }
 
@@ -416,38 +509,7 @@ export default function AgentsClient() {
               Блок стоит ПЕРЕД разрядами намеренно — иначе панель, полная
               зелёного, читается как «всё запланировано», а payouts (деньги
               оператора) в ней просто отсутствует. */}
-          {liveness?.outside && liveness.outside.external.length > 0 && (
-            <section className="ds-card">
-              <SectionHeader
-                icon={HelpCircle}
-                title="Вне GitHub Actions"
-                subtitle={`${liveness.outside.external.length} с обещанным расписанием · ${liveness.outside.manual_count} ручных`}
-              />
-              <p className="text-sm text-[var(--text-secondary)] leading-relaxed mb-3">
-                Эти джобы обещают расписание своей шапкой, но запускает их не GitHub Actions,
-                а внешний планировщик. Идёт оно или нет — из репозитория не видно: проверяется
-                запросом к agent_run_history на проде.
-              </p>
-              <div className="space-y-2.5">
-                {liveness.outside.external.map(x => (
-                  <div key={x.endpoint} className="rounded-lg bg-[var(--bg-card)] border border-[var(--border)] p-3.5">
-                    <div className="flex flex-wrap items-center gap-2 mb-1">
-                      <span className="font-mono text-sm text-[var(--text-primary)]">{x.endpoint}</span>
-                      <span className="text-[11px] text-[var(--text-muted)] bg-[var(--bg-hover)] px-2 py-0.5 rounded-full">
-                        не подтверждается
-                      </span>
-                      {x.writes && (
-                        <span className="text-[11px] text-[var(--warning)] bg-[var(--bg-hover)] px-2 py-0.5 rounded-full">
-                          пишет в БД
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-sm text-[var(--text-secondary)] leading-relaxed">{x.note}</p>
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
+          {liveness?.outside && <OutsideCronsSection outside={liveness.outside} />}
 
           {/* Liveness по разрядам */}
           {liveness?.groups.map(group => (
@@ -614,7 +676,6 @@ export default function AgentsClient() {
 
       <EvoIssuesSection />
       <ChannelPostsSection />
-      <ImportRoutesSection />
     </div>
   );
 }
@@ -979,45 +1040,3 @@ function ChannelPostsSection() {
   );
 }
 
-// ── Импорт маршрутов ───────────────────────────────────────────────────────
-
-function ImportRoutesSection() {
-  const [state, setState] = useState<{ loading: boolean; result: string | null; error: string | null }>({
-    loading: false, result: null, error: null,
-  });
-
-  async function run() {
-    setState({ loading: true, result: null, error: null });
-    try {
-      const res = await fetch('/api/admin/import/visitkamchatka', { method: 'POST' });
-      const data = await res.json() as { ok: boolean; inserted?: number; updated?: number; total?: number; error?: string };
-      if (data.ok) {
-        setState({ loading: false, result: `Импортировано: ${data.inserted} новых, ${data.updated} обновлено (всего ${data.total})`, error: null });
-      } else {
-        setState({ loading: false, result: null, error: data.error ?? 'Ошибка' });
-      }
-    } catch (e) {
-      setState({ loading: false, result: null, error: e instanceof Error ? e.message : 'Ошибка сети' });
-    }
-  }
-
-  return (
-    <section className="ds-card">
-      <SectionHeader icon={DownloadCloud} title="Импорт маршрутов" subtitle="visitkamchatka.ru → kamchatka_routes" />
-      <div className="flex items-center justify-between gap-4 flex-wrap">
-        <p className="text-sm text-[var(--text-secondary)] flex-1 min-w-[240px]">
-          134 официальных паспорта маршрутов Камчатки → kamchatka_routes + Кузьмич.
-        </p>
-        <button onClick={run} disabled={state.loading} className="ds-btn ds-btn-primary text-sm disabled:opacity-60">
-          {state.loading ? 'Импортирую…' : 'Запустить импорт'}
-        </button>
-      </div>
-      {state.result && (
-        <div className="text-sm text-[var(--success)] bg-[var(--success)]/10 rounded-lg px-3 py-2 mt-3">{state.result}</div>
-      )}
-      {state.error && (
-        <div className="text-sm text-[var(--danger)] bg-[var(--danger)]/10 rounded-lg px-3 py-2 mt-3">{state.error}</div>
-      )}
-    </section>
-  );
-}

@@ -7,6 +7,7 @@ import { accessFailure, operatorAccess, ownerOnlyDenied, requireTeamPermission }
 import { z } from 'zod';
 import { releaseSlotsForCancelledBooking } from '@/lib/payments/slot-counter';
 import { recordSourceEventQuietly, statusChangeTitle } from '@/lib/crm/events';
+import { OLD_OPERATOR_BOOKING_PUT_PATH, recordRetiredHit } from '@/lib/http/retired-route';
 
 const UpdateBookingSchema = z.object({
   // `pending` — слово старой таблицы `bookings` (миграция 019) для «ждёт
@@ -30,11 +31,17 @@ export const dynamic = 'force-dynamic';
 /**
  * PUT /api/operator/bookings/[id]
  * Update booking status with ownership verification
+ *
+ * Адрес назначен к снятию (пункт 0.2 плана броней): интерфейс его не зовёт,
+ * кабинет ходит в `PATCH /api/hub/operator/bookings/[id]`. Ответ прежний, но
+ * каждый вызов, пропущенный Edge, считается в `retired_route_hits`; 14 дней
+ * без вызовов на проде — 410 и удаление отдельным PR.
  */
 export async function PUT(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  await recordRetiredHit(OLD_OPERATOR_BOOKING_PUT_PATH);
   try {
     const operatorOrResponse = await requireOperator(request);
     if (operatorOrResponse instanceof NextResponse) {

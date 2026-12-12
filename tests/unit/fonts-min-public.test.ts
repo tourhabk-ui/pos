@@ -39,9 +39,10 @@ describe('нижнее меню и главная (мобильная)', () => {
 });
 
 describe('каталог и карточка тура', () => {
-  it('карточка каталога: подписи 12px, описание 15px', () => {
+  it('карточка каталога: подписи не мельче 12px, строка статуса дат и срок — 13–14px (описания на карточке с 11.12 нет)', () => {
     expect(CATALOG).not.toContain('text-[11px]');
-    expect(CATALOG).toContain('text-[15px] leading-snug');
+    expect(CATALOG).toContain('text-[13px] leading-snug');
+    expect(CATALOG).toContain('mt-1.5 text-sm text-[var(--text-secondary)]');
   });
 
   it('карточка тура: eyebrow, статус и подписи фактов — 12px', () => {

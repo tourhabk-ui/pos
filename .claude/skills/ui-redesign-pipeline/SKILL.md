@@ -1,10 +1,14 @@
 ---
 name: ui-redesign-pipeline
 description: End-to-end workflow for redesigning user interfaces. Use when the user requests a UI/UX redesign, modernization, or mobile adaptation of an existing webpage or application. Guides through analysis, trend research, concept creation, visual mockup generation, and developer prompt writing. Specialized for TourHab / Volcano OS projects.
-license: Complete terms in LICENSE.txt
 ---
 
 # UI Redesign Pipeline
+
+> Скилл появился в репозитории 03.07.2026 (PR #278). Строка `license: Complete terms in LICENSE.txt`
+> стояла в шапке с первого коммита, а файла `LICENSE.txt` не было ни в одном коммите; ссылка снята
+> 11.12.2026 (аудит инструкций, `docs/audits/unhobbling-prompt-audit-2026-12.md`). Откуда взята
+> общая часть текста, не записано.
 
 This skill provides a structured, 5-step workflow for redesigning user interfaces. It ensures redesigns are grounded in current trends, visually compelling, and actionable for developers while strictly adhering to project design systems.
 
@@ -17,7 +21,7 @@ Use this workflow whenever a user asks to:
 - "Create a new concept for this app"
 
 ## Critical Project Constraints (Volcano OS / TourHab)
-If working on the TourHab / Volcano OS project, you **MUST** adhere to these rules from `DESIGN.md`:
+If working on the TourHab / Volcano OS project, follow these rules from `DESIGN.md`:
 - **Glassmorphism allowed** (owner decision 2026-09-26, `CLAUDE.md` §2): Use `backdrop-blur-md` + semi-transparent backgrounds (`bg-black/40`, `bg-white/10`) **over photos, maps, relief textures and dark surfaces** — context layers, instruments and warnings may all be glass. Only the SOS button and confirmation dialogs stay opaque. Background colors must be black/white alpha or CSS tokens — no hardcoded hex. No glass on light solid backgrounds where there is nothing to blur.
 - **NO Nested Cards**: Do not place cards inside other cards.
 - **Typography**: Playfair Display for headings (`font-playfair`), Outfit for body text. No `font-black`, max weight is `font-bold`.

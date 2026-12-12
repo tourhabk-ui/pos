@@ -55,8 +55,15 @@ export async function recordFunnelEvent(
   ev: ServerFunnelEvent,
   db: FunnelDb = pool,
 ): Promise<RecordOutcome> {
-  const visitor = 'visitor' in ev ? ev.visitor ?? null : null;
-  if (visitor && isBotUserAgent(visitor.userAgent)) return 'skipped_bot';
+  let visitor = 'visitor' in ev ? ev.visitor ?? null : null;
+  if (visitor && isBotUserAgent(visitor.userAgent)) {
+    // Заявка уже записана — с именем, телефоном и согласием: учёт её не теряет,
+    // даже если клиент не назвался браузером (#4237). Хэша визита у такого
+    // клиента нет — NULL, как у чата и агента. Бронь и отказ брони — прежнее
+    // правило: краулер не пишется.
+    if (ev.step !== 'request_submitted') return 'skipped_bot';
+    visitor = null;
+  }
   const hash = visitor
     ? visitorHash(visitor.ip, visitor.userAgent, currentDay(), process.env.CRON_SECRET ?? 'vedar')
     : null;
