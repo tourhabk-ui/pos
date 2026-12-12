@@ -60,19 +60,10 @@ describe('«Местечко» убрано из текстов страниц �
   });
 
   it('во всех посадочных текстах (включая планы) нет «Местечка» и mestechko', () => {
-    // SG-129 (12.12): согласованный вопрос FAQ о цене на /morskie-progulki-kamchatka
-    // называет оператора «Местечко Камчатка» (пауза с оператора снята 25.11,
-    // его тур с этим именем стоит в блоке «Туры на Ведаре» этой же страницы).
-    // Разрешено только это одно упоминание; ссылки mestechko-* по-прежнему запрещены.
-    const AGREED_FAQ_MENTION = 'у «Местечко Камчатка» — 20 000 ₽ за человека';
-    const dirty = LANDINGS.filter((l) => {
-      const text = `${l.before}\n${l.after}`;
-      const checked = l.slug === 'morskie-progulki-kamchatka' ? text.replace(AGREED_FAQ_MENTION, '') : text;
-      return /Местечко|mestechko|mestechkokam/i.test(checked);
-    }).map((l) => l.slug);
+    const dirty = LANDINGS.filter((l) =>
+      /Местечко|mestechko|mestechkokam/i.test(`${l.before}\n${l.after}`),
+    ).map((l) => l.slug);
     expect(dirty).toEqual([]);
-    const m = landingBySlug('morskie-progulki-kamchatka');
-    expect(`${m.before}\n${m.after}`.split(AGREED_FAQ_MENTION).length - 1).toBe(1);
   });
 
   it('/heli-ski-kamchatka опирается на «Снежную Долину» и портал, без 6–13 спусков «Местечка»', () => {
