@@ -67,7 +67,7 @@ beforeEach(() => {
 
 const dayCell = (iso: string) => {
   const day = Number(iso.slice(8, 10));
-  return screen.findByRole('button', { name: new RegExp(`^${day} \\S+, дата доступна$`) });
+  return screen.findByRole('button', { name: new RegExp(`^${day} \\S+, дата по запросу$`) });
 };
 
 async function fillValid(slotDate: string, phone = '+7 900 123 45 67') {
@@ -293,26 +293,40 @@ describe('П2: галочка согласия', () => {
 describe('условия отмены под итогом — рендером (#3347)', () => {
   beforeEach(() => { fetchMock.mockReset(); mockApi([]); });
 
-  it('условий нет, оплату платформа не принимает — форма не обещает «вернём всю сумму»', async () => {
+  it('условий нет — «уточнит оператор», без «вернём» и без сборки из чисел', async () => {
     expect(PLATFORM_ACCEPTS_PAYMENTS, 'тест написан под выключенную оплату: включили — перепишите ожидание').toBe(false);
     const { container } = render(
-      <BookingFormClient tourId={27} basePrice={13000} cancellationTerms={{ freeDays: null, lateRefundPercent: null }} />,
+      <BookingFormClient tourId={27} basePrice={13000} cancellationTerms={{ freeDays: null, lateRefundPercent: null }}
+        cancellationFacts={{ cancellation_policy: null }} />,
     );
     const line = await waitFor(() => {
       const el = container.querySelector('[data-cancellation-terms]');
       expect(el).not.toBeNull();
       return el!;
     });
-    expect(line.textContent).toContain('Условия отмены оператор не записал — уточните их у оператора');
+    expect(line.textContent).toBe('Условия отмены уточнит оператор');
     expect(line.textContent).not.toContain('вернём');
+    expect(line.textContent).not.toMatch(/возвращается|удерживается/);
   });
 
-  it('условия записаны — строка называет их, как раньше', async () => {
+  it('текст оператора показывается как есть, даже если числа дали бы «возвращается 50%»', async () => {
+    const policy = 'Бесплатная отмена за 3 дня до тура, позже удерживается 50%.';
     const { container } = render(
-      <BookingFormClient tourId={27} basePrice={13000} cancellationTerms={{ freeDays: 3, lateRefundPercent: 50 }} />,
+      <BookingFormClient tourId={27} basePrice={13000} cancellationTerms={{ freeDays: 3, lateRefundPercent: 50 }}
+        cancellationFacts={{ cancellation_policy: policy }} />,
     );
     await waitFor(() => expect(container.querySelector('[data-cancellation-terms]')).not.toBeNull());
-    expect(container.querySelector('[data-cancellation-terms]')!.textContent)
-      .toBe('Бесплатная отмена не позднее чем за 3 дня до тура, позже возвращается 50%.');
+    expect(container.querySelector('[data-cancellation-terms]')!.textContent).toBe(policy);
+    expect(container.querySelector('[data-cancellation-terms]')!.textContent).not.toContain('возвращается');
+  });
+
+  it('числа есть, текста оператора нет — форму не собираем из процентов', async () => {
+    const { container } = render(
+      <BookingFormClient tourId={27} basePrice={13000} cancellationTerms={{ freeDays: 3, lateRefundPercent: 50 }}
+        cancellationFacts={{ cancellation_policy: null }} />,
+    );
+    await waitFor(() => expect(container.querySelector('[data-cancellation-terms]')).not.toBeNull());
+    expect(container.querySelector('[data-cancellation-terms]')!.textContent).toBe('Условия отмены уточнит оператор');
+    expect(container.querySelector('[data-cancellation-terms]')!.textContent).not.toContain('возвращается');
   });
 });

@@ -314,6 +314,16 @@ export default async function PlanPresetPage({ params }: PageProps) {
                   </li>
                 ))}
               </ul>
+              {/* SG-123 (12.12): входящая ссылка на /kamchatka-v-fevrale из существующего блока «Что учесть честно» зимнего плана. */}
+              {preset.slug === 'kamchatka-zimoy' && (
+                <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
+                  Погода, события и туры февраля — на странице{' '}
+                  <Link href="/kamchatka-v-fevrale" className="underline" style={{ color: 'var(--ocean)' }}>
+                    «Камчатка в феврале»
+                  </Link>
+                  .
+                </p>
+              )}
             </section>
           )}
 

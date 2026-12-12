@@ -21,6 +21,10 @@ describe('слова шагов', () => {
     expect(stepLabel('нечто_новое')).toBe('Проверяю данные Ведара');
   });
 
+  it('веб-поиск в шаге называется поиском в интернете, а не данными Ведара (§0, 11.12)', () => {
+    expect(stepLabel('search_kamchatka')).toBe('Ищу в интернете');
+  });
+
   it('журнал хода сообщает о записи; одинаковый шаг подряд — один раз', () => {
     const seen: string[] = [];
     const runs = observedToolRuns<{ name: string; producedData: boolean }>((s) => seen.push(s));

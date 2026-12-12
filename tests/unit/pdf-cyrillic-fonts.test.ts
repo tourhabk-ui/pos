@@ -152,8 +152,8 @@ describe('договор: раздел 5 и способ оплаты — из �
     expect(SRC).toMatch(/contractCancellationText\(data\.cancellationPolicy\)/);
     expect(contractCancellationText('Бесплатная отмена за 3 дня до тура, позже удерживается 50%'))
       .toBe('Бесплатная отмена за 3 дня до тура, позже удерживается 50%');
-    expect(contractCancellationText(null)).toMatch(/уточняются у оператора/);
-    expect(contractCancellationText('   ')).toMatch(/уточняются у оператора/);
+    expect(contractCancellationText(null)).toBe('Условия отмены уточнит оператор');
+    expect(contractCancellationText('   ')).toBe('Условия отмены уточнит оператор');
   });
 
   it('роут PDF отдаёт в договор cancellation_policy тура и способ из paymentAvailability', () => {

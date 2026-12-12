@@ -21,7 +21,7 @@ import { funnelBeacon } from '@/lib/funnel/beacon';
 import { trackLeadSuccess } from '@/lib/analytics/lead-tracking';
 import { agentReferralForBooking } from '@/lib/referral/agent-link';
 import { type TourRefundTerms } from '@/lib/payments/tour-refund';
-import { cancellationLineForForm, type CancellationFacts } from '@/lib/tours/cancellation-words';
+import { cancellationShownText, type CancellationFacts } from '@/lib/tours/cancellation-words';
 import { platformAcceptsPayments } from '@/lib/payments/accepting';
 import { BOOKING_FORM_MAX_PARTICIPANTS, bookingRequestCeiling } from '@/lib/tours/group-size';
 import { TOUR_REQUEST_FORM_TOOL, toolParam } from '@/lib/webmcp/form-attrs';
@@ -146,7 +146,7 @@ interface AskedState { message: string; page: string | null; maxLink: string | n
 /** Поля заявки, которые агент WebMCP может заполнить: по `name`, без галочки согласия. */
 const WEBMCP_FIELDS = ['participants_count', 'tourist_name', 'tourist_phone', 'tourist_email', 'special_requests'] as const;
 
-export default function BookingFormClient({ tourId, basePrice, maxParticipants, groupSizeUnlimited = false, tourTitle, priceUnit, duration, initialDate, initialGuests, cancellationTerms, cancellationFacts = null, askSeatsFirst = false, seasonWindow = null, seasonNote = null, anyDate = false, datesAbove = false, vedarSeats = null }: BookingFormProps) {
+export default function BookingFormClient({ tourId, basePrice, maxParticipants, groupSizeUnlimited = false, tourTitle, priceUnit, duration, initialDate, initialGuests, cancellationTerms, cancellationFacts, askSeatsFirst = false, seasonWindow = null, seasonNote = null, anyDate = false, datesAbove = false, vedarSeats = null }: BookingFormProps) {
   const router = useRouter();
   // Сколько человек принимает заявка: у тура с пределом — его предел, у тура
   // без предела — потолок одной заявки (lib/tours/group-size, #3487).
@@ -890,12 +890,14 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
           контактами (аудит бронирования 05.12). */}
       <div className="border-t border-[var(--border)] pt-4 space-y-3">
         <div>
-          {/* Условия отмены до отправки — как у тарифа в модуле отеля. Тем же
-              правилом, что и настоящий возврат (computeTourRefund). Пока
-              оплату платформа не принимает, возврата она не обещает (#3347). */}
-          {cancellationTerms && (
-            <p className="mt-1.5 text-xs text-[var(--text-secondary)] leading-snug" data-cancellation-terms>
-              {cancellationLineForForm(cancellationTerms, cancellationFacts, formData.booking_date || null, platformAcceptsPayments())}
+          {/* Условия отмены до отправки: текст оператора как есть, без
+              пересказа числами. Поля нет — «Условия отмены уточнит оператор».
+              Строка есть, когда форме передали факты или числа условий
+              (карточка тура). Модалка без этих пропсов строку не рисует,
+              чтобы не назвать пустоту «не записано» у тура, где текст есть. */}
+          {(cancellationFacts !== undefined || cancellationTerms) && (
+            <p className="mt-1.5 text-xs text-[var(--text-secondary)] leading-snug whitespace-pre-line" data-cancellation-terms>
+              {cancellationShownText(cancellationFacts?.cancellation_policy)}
             </p>
           )}
         </div>
