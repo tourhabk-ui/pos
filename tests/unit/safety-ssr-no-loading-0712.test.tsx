@@ -189,7 +189,9 @@ describe('живой блок /safety в SSR', () => {
 
   it('страница отдаёт снимок в Suspense со скелетом без слов, без текста загрузки', () => {
     const page = code('app/safety/page.tsx');
-    expect(page).toMatch(/await getSafetyLiveData\(\{ alertsLimit: SAFETY_PAGE_ALERTS_LIMIT \}\)\.catch\(\(\) => null\)/);
+    // #4150: чтение снимка — в cache(), общем для радара и JSON-LD со временем снимка.
+    expect(page).toMatch(/getSafetyLiveData\(\{ alertsLimit: SAFETY_PAGE_ALERTS_LIMIT \}\)\.catch\(\(\) => null\)/);
+    expect(page).toMatch(/await loadSafetyLive\(\)/);
     expect(page).toMatch(/fallback=\{<RadarSkeleton/);
     expect(page).not.toMatch(/Загрузк/);
     expect(page).toMatch(/safetySnapshotMissingText/);

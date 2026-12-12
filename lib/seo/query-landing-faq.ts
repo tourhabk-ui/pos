@@ -191,5 +191,7 @@ function seasonFaq(l: QueryLanding, tours: readonly LandingTourRow[], nearest: s
  */
 export function landingFaq(l: QueryLanding, tours: readonly LandingTourRow[] | null, nearest: string | null): LandingFaq[] {
   if (!tours || tours.length === 0 || !l.subject || l.lang === 'zh-CN') return l.faq;
+  // ownSeasonFaq: сезоны записаны вручную в l.faq (из карточек туров), сводного вопроса с «ближайшей свободной датой» нет.
+  if (l.ownSeasonFaq) return [priceFaq(l, tours), ...l.faq];
   return [priceFaq(l, tours), seasonFaq(l, tours, nearest), ...l.faq];
 }

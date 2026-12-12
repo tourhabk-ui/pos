@@ -62,7 +62,9 @@ describe('мета /safety', () => {
     // 07.12 (план Firecrawl): радар — в <Suspense>, но fallback — скелет без
     // слов (components/safety/RadarSkeleton), а не «Загрузка обстановки…».
     expect(page).toMatch(/Suspense fallback=\{<RadarSkeleton/);
-    expect(page).toMatch(/await getSafetyLiveData/);
+    // #4150: чтение снимка вынесено в cache(), его делят обстановка и JSON-LD.
+    expect(page).toMatch(/getSafetyLiveData\(/);
+    expect(page).toMatch(/await loadSafetyLive\(\)/);
     expect(page).toMatch(/SafetyClient/);
   });
 });
