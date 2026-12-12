@@ -1015,23 +1015,24 @@ button.fx-solid-on-photo:hover {
   }
   /* Светлая тема: свой снимок владельца (Google Photos, 25.08.2025), CSS-фоном — грузится только
      в светлой теме и только на телефоне, не <img>. Подписи нет: фото принадлежит владельцу, название
-     вулкана не пишем. Сверху мягкий скрим rgba(12,24,48,.55 → .38), чтобы светлый текст держал ≥ 4,5:1;
-     в нижних 52 px (запас padding 52) кадр уходит в белый фон страницы без жёсткой границы. Текст в
-     герое светлый; плашка предупреждения и чип «Камчатка» — сплошные, без размытия фона. */
+     вулкана не пишем. Владелец 12.12: «сделай подложку светло-голубой» — сверху светло-голубая дымка
+     rgba(218,238,254,.80 → .62), сквозь неё просвечивает фото; в нижних 52 px кадр уходит в белый фон
+     страницы без жёсткой границы. Текст в герое тёмно-синий (на светлой подложке ≥ 4,5:1);
+     плашка предупреждения и чип «Камчатка» — сплошные, без размытия фона. */
   :root:not([data-theme="dark"]) .wx6 .wx6-hero {
-    --w6-fg: #F7FBFF; --w6-mu: #E6F0FA; --w6-ic: #F7FBFF; --w6-link: #FFFFFF;
+    --w6-fg: #0F2744; --w6-mu: #163252; --w6-ic: #0F2744; --w6-link: #0B3B75;
     padding-bottom: 52px;
     border-bottom: 0;
     color: var(--w6-fg);
     background:
       linear-gradient(180deg, rgba(255, 255, 255, 0) calc(100% - 52px), #FFFFFF 100%),
-      linear-gradient(180deg, rgba(12, 24, 48, 0.55) 0, rgba(12, 24, 48, 0.38) 60%, rgba(12, 24, 48, 0.38) calc(100% - 52px), rgba(12, 24, 48, 0) 100%),
+      linear-gradient(180deg, rgba(218, 238, 254, 0.80) 0, rgba(218, 238, 254, 0.68) 55%, rgba(218, 238, 254, 0.62) calc(100% - 52px), rgba(218, 238, 254, 0) 100%),
       url('/images/weather/hero-light-m.webp') 50% 0% / cover no-repeat,
-      #1F4F9A;
-    text-shadow: 0 1px 2px rgba(12, 24, 48, 0.55);
+      #DCEEFF;
+    text-shadow: none;
   }
   :root:not([data-theme="dark"]) .wx6 .wx6-hero .wx6-chg {
-    background: #253351; color: #F2F5FA; border: 1px solid #4A5B84; text-shadow: none;
+    background: #FFFFFF; color: #0B3B75; border: 1px solid #9DBFE3; text-shadow: none;
   }
   :root:not([data-theme="dark"]) .wx6 .wx6-hero .wx6-wcard {
     background: #FFFFFF; border-radius: 8px; padding-right: 8px; text-shadow: none;
