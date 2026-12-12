@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { Suspense } from 'react';
+import { Suspense, cache } from 'react';
 import { SectionSwipeBar, SAFETY_SECTION_ITEMS } from '@/components/layout/SectionSwipeBar';
 import { JsonLd } from '@/components/seo/JsonLd';
 import { defaultOgImages } from '@/lib/seo/og-image';
@@ -15,6 +15,7 @@ import {
 } from '@/lib/seo/safety-page';
 import SafetyAbout, { SafetyIntro, SafetyLiveIntro } from './SafetyAbout';
 import SafetyClient from './_SafetyClient';
+import SafetySnapshotJsonLd from './SafetySnapshotJsonLd';
 
 export const dynamic = 'force-dynamic';
 
@@ -35,6 +36,12 @@ export const metadata: Metadata = {
   },
 };
 
+// Одно чтение на запрос: его берут и сама обстановка, и разметка со временем
+// снимка (React `cache` отдаёт им общий результат — база спрашивается раз).
+const loadSafetyLive = cache(() =>
+  getSafetyLiveData({ alertsLimit: SAFETY_PAGE_ALERTS_LIMIT }).catch(() => null),
+);
+
 /**
  * Живая обстановка — серверный снимок радара, ленты и отметок времени.
  *
@@ -48,7 +55,7 @@ export const metadata: Metadata = {
  * «спокойно» и «нормально»: отсутствие данных не равно отсутствию опасности.
  */
 async function SafetyLive() {
-  const live = await getSafetyLiveData({ alertsLimit: SAFETY_PAGE_ALERTS_LIMIT }).catch(() => null);
+  const live = await loadSafetyLive();
   const at = new Date();
   return (
     <>
@@ -77,6 +84,10 @@ export default function SafetyPage() {
     <>
       {/* Шапка с SOS и таб-бар — в app/safety/layout.tsx, над скелетом перехода. */}
       <JsonLd data={safetyArticleJsonLd(SITE)} />
+      {/* Время снимка данных для поисковиков: только разметка, ничего видимого. */}
+      <Suspense fallback={null}>
+        <SafetySnapshotJsonLd site={SITE} load={loadSafetyLive} />
+      </Suspense>
       {/* H1 и прямой ответ — в серверном HTML сразу, затем живая обстановка
           (радар), затем статья и FAQ. Бот без JS читает лид в первых абзацах. */}
       <main className="ds-page px-4" style={{ maxWidth: 680, margin: '0 auto', paddingBottom: 96 }}>
