@@ -35,7 +35,10 @@ const SOURCE_WORDS: Record<string, string> = {
   search_transfers: 'Трансферы',
   search_car_rental: 'Прокат машин',
   search_gear: 'Снаряжение',
-  search_kamchatka: 'Данные Ведара',
+  // Tavily и Brave — выдержки чужих сайтов (searchWeb в core.ts). До 11.12
+  // подпись была «Данные Ведара», и турист читал чужой текст как проверенный
+  // платформой (§0). Слова те же, что у ответа при потолке (answer-ceiling).
+  search_kamchatka: 'Веб-поиск, не проверено платформой',
   make_trip_plan: 'План поездки',
   edit_trip_plan: 'План поездки',
   get_flight_board: 'Табло аэропорта',

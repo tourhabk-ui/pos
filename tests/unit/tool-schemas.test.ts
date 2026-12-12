@@ -70,6 +70,16 @@ describe('KUZMICH_TOOLS (generated from the registry)', () => {
 });
 
 describe('validateToolArgs', () => {
+  it('веб-поиск назван поиском по чужим сайтам и не зовётся «ВСЕГДА» (аудит инструкций 11.12, п. 5)', () => {
+    // Платный поиск Tavily/Brave: «Используй ВСЕГДА, когда не знаешь» звало его
+    // вместо «не знаю» и данных Ведара. Описание называет, когда звать и чей это текст.
+    const web = KUZMICH_TOOLS.find((t) => t.function.name === 'search_kamchatka');
+    const d = web?.function.description ?? '';
+    expect(d).not.toMatch(/ВСЕГДА/);
+    expect(d).toMatch(/в интернете по чужим сайтам/);
+    expect(d).toMatch(/не выдавай за данные Ведара/);
+  });
+
   it('accepts a valid search_kamchatka call', () => {
     const r = validateToolArgs('search_kamchatka', { query: 'цены на баню в паратунке' });
     expect(r.ok).toBe(true);

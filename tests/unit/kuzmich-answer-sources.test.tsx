@@ -33,6 +33,13 @@ describe('источник одного вызова', () => {
     expect(toolSource('get_tour_availability', 'Статус: https://vedarai.ru/request-status#secretkey')).toEqual({ title: 'Свободные места', href: null });
   });
 
+  it('веб-поиск подписан веб-поиском: чужие сайты не выдаются за данные Ведара (§0, 11.12)', () => {
+    // search_kamchatka — выдержки Tavily и Brave; до 11.12 под ответом стояло «Данные Ведара».
+    const src = toolSource('search_kamchatka', 'Турбаза «Ромашка»: открыто с 9 до 18, тел. на сайте.');
+    expect(src).toEqual({ title: 'Веб-поиск, не проверено платформой', href: null });
+    expect(src?.title).not.toMatch(/Ведар/);
+  });
+
   it('незнакомый инструмент — не источник', () => {
     expect(toolSource('search_taaft', 'Приложение X')).toBeNull();
     expect(toolSource('нечто_новое', 'данные')).toBeNull();

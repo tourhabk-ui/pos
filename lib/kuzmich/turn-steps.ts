@@ -26,7 +26,7 @@ const STEP_WORDS: Record<string, string> = {
   search_transfers: 'Ищу трансферы',
   search_car_rental: 'Ищу прокат машин',
   search_gear: 'Ищу снаряжение',
-  search_kamchatka: 'Ищу в данных Ведара',
+  search_kamchatka: 'Ищу в интернете',
   search_taaft: 'Ищу в данных Ведара',
   make_trip_plan: 'Собираю план поездки',
   edit_trip_plan: 'Правлю план поездки',
