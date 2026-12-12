@@ -150,7 +150,10 @@ const nextConfig = {
   //
   // Сторож — scripts/check-chunk-syntax.mjs шагом CI после сборки и
   // tests/unit/chunk-syntax-check.test.ts.
-  transpilePackages: ['framer-motion', 'motion-dom', 'motion-utils'],
+  //
+  // leaflet.markercluster 2 публикует исходник с `?.`. Без понижения кусок
+  // карты не разбирает Chrome 64 — та же ловушка, что у framer-motion.
+  transpilePackages: ['framer-motion', 'motion-dom', 'motion-utils', 'leaflet.markercluster'],
 
   // Метаданные — в <head> и для Googlebot. Next 15.5 отдаёт title/canonical/
   // robots стримингом в <body> всем, кроме списка htmlLimitedBots, а в
