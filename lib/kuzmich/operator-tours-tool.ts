@@ -22,6 +22,16 @@ import { tourTitleMatchesQuery } from '@/lib/operators/chat-dates/parse';
 import { kamchatkaToday } from '@/lib/seat-requests/core';
 import { nearestFreeDateSql } from '@/lib/tours/nearest-free-date';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
+import { VEDAR_SEATS_OPERATOR_CHAT_NOTE, VEDAR_SEATS_OPERATOR_TAG, vedarSeatsChatTag } from '@/lib/tours/seats-origin';
+import type { SlotInfo } from '@/lib/planner/data';
+
+/**
+ * Дата партнёру помощником: свободные места остаются (это его тур), а на
+ * дате, где общее число мест назвал Ведар (метка 1543, пункт 0.8), — рядом
+ * общее число с пометкой: Ведар назвал его, а не свободные.
+ */
+const slotWords = (s: SlotInfo): string =>
+  `${s.date}: свободно ${s.remaining}${s.vedarSeats === true ? ` (${vedarSeatsChatTag(s.availableSlots)})` : ''}`;
 
 export const MY_TOURS_TOOL_NAME = 'my_tours_schedule';
 
@@ -135,6 +145,7 @@ export async function runMyToursSchedule(
     lines.push(`Показаны ${tours.length} из ${total} — остальные не перечислены; не утверждай, что тура нет, спроси с его названием.`);
   }
   if (unread) lines.push(unread);
+  let vedarShown = false;
   for (const t of tours) {
     const flags = [t.is_active ? 'активен' : 'неактивен', t.is_published ? 'на витрине' : 'скрыт с витрины'];
     const season = t.season_start || t.season_end ? ` | сезон ${t.season_start ?? '…'} — ${t.season_end ?? '…'}` : '';
@@ -147,14 +158,18 @@ export async function runMyToursSchedule(
         const from2 = t.nearest_free;
         const to2 = new Date(Date.parse(from2) + (days - 1) * 86400000).toISOString().slice(0, 10);
         const later = await fetchAvailabilityForTour(String(t.id), from2, to2, cache);
-        const shown = later.slice(0, DATES_LIMIT).map((s) => `${s.date}: свободно ${s.remaining}`).join('; ');
+        const shownSlots = later.slice(0, DATES_LIMIT);
+        if (shownSlots.some((s) => s.vedarSeats === true)) vedarShown = true;
+        const shown = shownSlots.map(slotWords).join('; ');
         lines.push(`  В окне до ${to} открытых дат нет. Даты ОТКРЫТЫ дальше — ближайшая ${from2}: `
           + `${shown}${later.length > DATES_LIMIT ? `; и ещё ${later.length - DATES_LIMIT} дат до ${to2}` : ''}. Не говори, что дат нет.`);
       } else if (slots.length === 0) {
         lines.push('  Открытых дат со свободными местами нет ни в этом окне, ни в ближайший год: расписание не заведено или места разобраны. '
           + 'Без расписания запросы мест всё равно принимаются по сезону.');
       } else {
-        const shown = slots.slice(0, DATES_LIMIT).map((s) => `${s.date}: свободно ${s.remaining}`).join('; ');
+        const shownSlots = slots.slice(0, DATES_LIMIT);
+        if (shownSlots.some((s) => s.vedarSeats === true)) vedarShown = true;
+        const shown = shownSlots.map(slotWords).join('; ');
         lines.push(`  ${shown}${slots.length > DATES_LIMIT ? `; и ещё ${slots.length - DATES_LIMIT} дат` : ''}`);
       }
     } catch (err) {
@@ -162,6 +177,11 @@ export async function runMyToursSchedule(
       logSwallowedFailure('my-tours', `открытые даты тура ${t.id}`, err);
       lines.push('  Даты НЕ УДАЛОСЬ ПРОВЕРИТЬ — не утверждай, что их нет.');
     }
+  }
+  if (vedarShown) {
+    lines.push(`Пометка «${VEDAR_SEATS_OPERATOR_TAG}» стоит у ОБЩЕГО числа мест на дате, а не у свободных: его назвал Ведар, а не партнёр. `
+      + 'Называя партнёру места на такой дате, называй и общее число с пометкой и объясни словами: '
+      + VEDAR_SEATS_OPERATOR_CHAT_NOTE);
   }
   return lines.join('\n');
 }

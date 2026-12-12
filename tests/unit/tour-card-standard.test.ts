@@ -197,8 +197,9 @@ describe('стандарт карточки тура — дизайн-систе
     expect(src).toMatch(/minHeight:\s*44/);
   });
 
-  it('стекло — только поверх фото (в hero), на сплошных фонах ds-card', () => {
-    expect(src).toContain('backdrop-blur-md');
+  it('непрозрачная подложка — только поверх фото (в hero), на сплошных фонах ds-card', () => {
+    expect(src).toContain('fx-solid-on-photo');
+    expect(src).not.toContain('backdrop-blur');
     expect(src).toContain('ds-card');
   });
 });

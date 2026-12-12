@@ -6,6 +6,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import {
   ManualChannelPostSchema,
+  MANUAL_POST_RAW_MAX,
   manualPostTextHash,
   resolveChannelId,
 } from '@/lib/notifications/manual-channel-post';
@@ -19,6 +20,25 @@ describe('ManualChannelPostSchema', () => {
 
   it('режет текст длиннее 1024 (лимит caption у sendPhoto)', () => {
     expect(ManualChannelPostSchema.safeParse({ ...valid, text: 'a'.repeat(1025) }).success).toBe(false);
+  });
+
+  it('предел — 1024 знака видимого текста: адреса ссылок и «&amp;» в счёт не идут (11.12)', () => {
+    const link = `<a href="https://vedarai.ru/routes/${'r'.repeat(300)}">маршрут</a>`;
+    // 1012 + « R&D » (5) + «маршрут» (7) = 1024 видимых знака.
+    const fits = `${'а'.repeat(1012)} R&amp;D ${link}`;
+    expect(fits.length).toBeGreaterThan(1024);
+    const r = ManualChannelPostSchema.safeParse({ ...valid, text: fits });
+    expect(r.success, r.success ? '' : r.error.issues[0].message).toBe(true);
+    const over = ManualChannelPostSchema.safeParse({ ...valid, text: `${fits}ж` });
+    expect(over.success).toBe(false);
+    expect(over.success ? '' : over.error.issues[0].message).toMatch(/1024 знаков видимого текста/);
+  });
+
+  it('сырой HTML ограничен сверху: огромный ряд тегов не уходит в разбор без границы', () => {
+    const huge = `${'а'.repeat(100)}${'<b></b>'.repeat(Math.ceil(MANUAL_POST_RAW_MAX / 7))}`;
+    const r = ManualChannelPostSchema.safeParse({ ...valid, text: huge });
+    expect(r.success).toBe(false);
+    expect(r.success ? '' : r.error.issues[0].message).toMatch(new RegExp(`${MANUAL_POST_RAW_MAX} знаков HTML`));
   });
 
   it('отклоняет неизвестный канал', () => {

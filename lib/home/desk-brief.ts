@@ -19,6 +19,7 @@ import { alertOrigin, UNKNOWN_ORIGIN_TEXT } from '@/lib/safety/alert-origin';
 import { alertDayLabel, alertTerm } from '@/lib/safety/alert-dates';
 import { isoUtcSql, UTC_WALL_NOW_SQL, utcWallIsoSql } from '@/lib/db/timestamp-iso';
 import { alertKey } from '@/lib/safety/new-alerts';
+import { decodeAlertText, decodeAlertTextOpt } from '@/lib/safety/alert-text';
 import { loadSvodka, type Svodka } from '@/lib/svodka/svodka';
 
 /** Сколько строк «Что меняет план» на главной; остальные — по ссылке. */
@@ -49,10 +50,10 @@ const KIND: Record<string, { kind: ChangeKind; label: string }> = {
 
 /** «Халактырский пляж: дорога перекрыта» → место и суть; не делится — всё сутью. */
 export function splitAlertTitle(title: string, description: string | null): { place: string | null; what: string } {
-  const t = title.trim();
+  const t = decodeAlertText(title).trim();
   const m = t.match(/^(.{3,60}?)(?::\s+|\s+[—–]\s+)(.{3,})$/);
   if (m) return { place: m[1].trim(), what: m[2].trim() };
-  const d = description?.trim();
+  const d = decodeAlertTextOpt(description)?.trim();
   // Описание добавляем, только если оно не повторяет заголовок.
   return d && !d.toLowerCase().startsWith(t.toLowerCase().slice(0, 30))
     ? { place: t, what: d.length > 140 ? `${d.slice(0, 139).trimEnd()}…` : d }
@@ -110,13 +111,14 @@ export async function loadPlanChanges(limit = DESK_CHANGES_LIMIT): Promise<PlanC
     return r.rows.map((row) => {
       const k = KIND[row.alert_type ?? ''] ?? { kind: 'other' as const, label: 'предупреждение' };
       const manual = alertOrigin(row.external_id, row.source_url)?.key === 'manual';
+      const title = decodeAlertText(row.title);
       return {
-        ...splitAlertTitle(row.title, row.description),
+        ...splitAlertTitle(title, row.description),
         kind: k.kind,
         kindLabel: k.label,
         term: planChangeTerm(row.created_iso, row.expires_iso, manual, Date.now(), row.alert_type),
         origin: alertOrigin(row.external_id, row.source_url)?.label ?? UNKNOWN_ORIGIN_TEXT,
-        key: alertKey({ title: row.title, at: row.created_iso }),
+        key: alertKey({ title, at: row.created_iso }),
       };
     });
   } catch (err) {

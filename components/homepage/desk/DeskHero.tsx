@@ -103,7 +103,7 @@ function AlertCard({ brief }: { brief: DeskBrief }) {
   // INGEST_STALE_MS: в обоих случаях «предупреждений нет» было бы выдумкой.
   if (!safety || (!hasTop && !brief.safetyTrusted)) {
     return (
-      <Link href="/safety" className="fx-glass-dense group block rounded-2xl px-5 py-4 transition-all duration-200 hover:bg-black/75" style={{ color: 'var(--glass-fg)' }}>
+      <Link href="/safety" className="fx-solid-on-photo group block rounded-2xl px-5 py-4 transition-all duration-200" style={{ color: 'var(--glass-fg)' }}>
         <span className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.14em]" style={{ color: 'var(--glass-fg-muted)' }}>
           <ShieldQuestion size={14} aria-hidden /> Обстановка неизвестна
         </span>
@@ -121,7 +121,7 @@ function AlertCard({ brief }: { brief: DeskBrief }) {
 
   if (!hasTop || !safety.topTitle) {
     return (
-      <Link href="/safety" className="fx-glass-dense group block rounded-2xl px-5 py-4 transition-all duration-200 hover:bg-black/75" style={{ color: 'var(--glass-fg)' }}>
+      <Link href="/safety" className="fx-solid-on-photo group block rounded-2xl px-5 py-4 transition-all duration-200" style={{ color: 'var(--glass-fg)' }}>
         <span className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.14em]" style={{ color: 'var(--success)' }}>
           <ShieldCheck size={14} aria-hidden /> Сводка дня
         </span>
@@ -134,7 +134,7 @@ function AlertCard({ brief }: { brief: DeskBrief }) {
   return (
     <Link
       href="/safety"
-      className="fx-glass-dense group block rounded-2xl border-l-[3px] px-5 py-4 transition-all duration-200 hover:bg-black/75"
+      className="fx-solid-on-photo group block rounded-2xl border-l-[3px] px-5 py-4 transition-all duration-200"
       style={{ color: 'var(--glass-fg)', borderLeftColor: 'var(--warning)' }}
     >
       <span className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.14em]" style={{ color: 'var(--warning)' }}>
@@ -200,7 +200,7 @@ export function DeskHero({ brief }: { brief: DeskBrief }) {
             </PlanEntryLink>
             <Link
               href="/catalog"
-              className="fx-glass inline-flex h-12 items-center gap-2 rounded-full px-6 text-[15px] font-semibold transition-all duration-200 hover:bg-black/55 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white active:scale-[0.98]"
+              className="fx-solid-on-photo inline-flex h-12 items-center gap-2 rounded-full px-6 text-[15px] font-semibold transition-all duration-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white active:scale-[0.98]"
               style={{ color: 'var(--glass-fg)' }}
             >
               <Compass size={18} aria-hidden />
@@ -210,7 +210,7 @@ export function DeskHero({ brief }: { brief: DeskBrief }) {
             <ShareButton
               referral
               size={17}
-              className="fx-glass grid h-12 w-12 place-items-center rounded-full text-white/90 transition-all duration-200 hover:bg-black/55"
+              className="fx-solid-on-photo grid h-12 w-12 place-items-center rounded-full text-white/90 transition-all duration-200"
               title="Ведар — Камчатка"
               text="Маршруты, безопасность и проверенные туры по Камчатке"
               referralText="Приглашаю в Ведар: маршруты и проверенные туры по Камчатке. По моей ссылке — бонус на первую поездку"
@@ -226,7 +226,7 @@ export function DeskHero({ brief }: { brief: DeskBrief }) {
                 key={t.label}
                 href={t.href}
                 aria-label={t.aria}
-                className="fx-glass group flex flex-col gap-1 rounded-2xl p-3.5 transition-all duration-200 hover:-translate-y-0.5 hover:bg-black/55 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                className="fx-solid-on-photo group flex flex-col gap-1 rounded-2xl p-3.5 transition-all duration-200 hover:-translate-y-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
                 style={{ color: 'var(--glass-fg)' }}
               >
                 <span className="text-xs uppercase tracking-[0.08em]" style={{ color: 'var(--glass-fg-muted)' }}>{t.label}</span>
@@ -235,7 +235,7 @@ export function DeskHero({ brief }: { brief: DeskBrief }) {
               </Link>
             ))}
           </div>
-          <p className="fx-glass self-start rounded-full px-3 py-1.5 text-xs">
+          <p className="fx-solid-on-photo self-start rounded-full px-3 py-1.5 text-xs">
             <DeskFreshness updatedAt={brief.statusUpdatedAt} serverNow={brief.serverNow} />
           </p>
         </div>

@@ -303,4 +303,15 @@ describe('HTTP+JSON биндинг', () => {
     const root = await restGet(req('/api/a2a/v1', { method: 'GET' }), restCtx(''));
     expect((await root.json()).supportedInterfaces).toBeDefined();
   });
+
+  it('POST /message:send с одним файлом — 400 CONTENT_TYPE_NOT_SUPPORTED (таблица 5.4 в 1.0.1)', async () => {
+    // Тот же запрос, что шлёт проверка A2A списка awesome-a2a (CORE-SEND-003).
+    // #4183 ждал здесь 415 по таблице 1.0.0; в 1.0.1 для файла снова 400.
+    const body = { message: { role: 'ROLE_USER', messageId: 'm', parts: [{ raw: 'dGNr', mediaType: 'application/x-unsupported-tck-type' }] } };
+    const res = await restPost(req('/api/a2a/v1/message:send', { method: 'POST', body, headers: { 'A2A-Version': '1.0' } }), restCtx('message:send'));
+    expect(res.status).toBe(400);
+    const err = (await res.json()).error;
+    expect(err.status).toBe('INVALID_ARGUMENT');
+    expect(err.details[0].reason).toBe('CONTENT_TYPE_NOT_SUPPORTED');
+  });
 });

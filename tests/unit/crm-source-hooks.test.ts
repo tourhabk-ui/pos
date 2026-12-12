@@ -123,12 +123,20 @@ describe('у каждой двери источника есть хук клие
     expect(readFileSync(join(ROOT, 'app/api/cron/payment-test-setup/route.ts'), 'utf8')).toMatch(/'service-payment-test'/);
   });
 
-  it('bookingService по-прежнему без потребителей (create снят 15.10, остальное — тоже мёртвое)', () => {
+  it('bookingService и availabilityService удалены и не возвращаются (пункт 0.3 плана броней, 05.12)', () => {
+    // create снят 15.10, остальной сервис — 05.12: его не звал никто, а update
+    // писал любой статус брони без хука клиента, события ленты и возврата мест.
+    // Бронь тура заводит lib/bookings/reserve.ts, статус меняет lib/bookings/.
+    // Запись о снятии в барреле lib/services — не вызов, поэтому строки,
+    // которые НАЧИНАЮТСЯ комментарием (//, /*, * у JSDoc), не судятся. Только
+    // с начала строки: `/*` внутри строки кода (`accept="image/*"`, `*/*` в
+    // заголовке Accept) иначе съел бы код до следующего `*/` вместе с вызовом.
+    const code = (rel: string) => readFileSync(join(ROOT, rel), 'utf8')
+      .replace(/^[ \t]*(\/\/|\/\*|\*).*$/gm, '');
     const users = [...walk(join(ROOT, 'app')), ...walk(join(ROOT, 'lib')), ...walk(join(ROOT, 'components'))]
       .map((abs) => relative(ROOT, abs))
-      .filter((rel) => rel !== 'lib/services/tours/booking.service.ts' && rel !== 'lib/services/index.ts')
-      .filter((rel) => /\bbookingService\b/.test(readFileSync(join(ROOT, rel), 'utf8')));
-    expect(users, 'bookingService начали звать — мёртвый код ожил, ему нужны хук клиента и событие ленты').toEqual([]);
+      .filter((rel) => /\b(bookingService|availabilityService)\b/.test(code(rel)));
+    expect(users, 'мёртвый сервис броней вернулся — заводить бронь через reserveBooking, статус через lib/bookings/').toEqual([]);
   });
 });
 

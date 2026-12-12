@@ -3,7 +3,10 @@
  *
  * Публичный. Возвращает посуточную картину доступности туров на месяц:
  *   - кол-во туров с открытыми слотами
- *   - суммарное кол-во свободных мест
+ *   - суммарное кол-во свободных мест — кроме дня, где у тура дату открыл
+ *     Ведар (метка 1543): там `freeSlots` — null. Сумма без такого тура была
+ *     бы неправдой о дне, а с ним — числом, которого оператор не называл
+ *     (пункт 0.8 плана броней, lib/tours/seats-origin)
  *   - минимальная цена дня
  *   - типы активностей
  *
@@ -25,6 +28,7 @@ interface DayRow {
   date: string;
   tour_count: string;
   free_slots: string;
+  vedar_seats: boolean | null;
   price_from: string | null;
   activities: string[];
   operators: string;
@@ -124,6 +128,7 @@ export async function GET(request: NextRequest) {
            ta.date::text,
            COUNT(DISTINCT ta.operator_tour_id)::text             AS tour_count,
            SUM(ta.available_slots - occ.taken)::text             AS free_slots,
+           BOOL_OR(ta.slots_origin IS NOT DISTINCT FROM 'platform_capacity') AS vedar_seats,
            MIN(COALESCE(ta.base_price_override, t.base_price))::text AS price_from,
            ARRAY_AGG(DISTINCT t.activity_type)                   AS activities,
            COUNT(DISTINCT t.operator_id)::text                   AS operators
@@ -142,7 +147,7 @@ export async function GET(request: NextRequest) {
     const days = rows.map(r => ({
       date:       r.date,
       tourCount:  Number(r.tour_count),
-      freeSlots:  Number(r.free_slots),
+      freeSlots:  r.vedar_seats === true ? null : Number(r.free_slots),
       priceFrom:  r.price_from !== null ? Number(r.price_from) : null,
       activities: (r.activities ?? []).filter(Boolean) as string[],
       operators:  Number(r.operators),

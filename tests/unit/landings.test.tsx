@@ -6,6 +6,7 @@
  * страницы ведут на посадочные.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: () => undefined }) }));
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { render, cleanup, screen, within } from '@testing-library/react';

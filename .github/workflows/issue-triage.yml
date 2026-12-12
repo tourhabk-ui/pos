@@ -25,12 +25,13 @@ concurrency:
   group: issue-triage
   cancel-in-progress: false
 
-# Провайдер рук (решение владельца 03.11 «агентов переключи пока на
-# оупенррут»): Anthropic отвечает 403 verification_required (проверка
-# организации). По умолчанию руки идут через OpenRouter (его
-# Anthropic-совместимый /api/v1/messages, ключ OPENROUTER_API_KEY, модель
-# anthropic/claude-opus-5.5). Вернуть Anthropic без правки кода:
-# переменная репозитория AGENTS_PROVIDER=anthropic.
+# Провайдер рук. 03.11 руки ушли на OpenRouter (слово владельца «агентов
+# переключи пока на оупенррут»): Anthropic отвечал 403 verification_required.
+# 10.12 OpenRouter стал отвечать 401 «User not found» (до 07.12 — 402, не
+# хватало баланса), и рука с ночным разбором встали. Слово владельца 10.12
+# «переключи на antropic»: по умолчанию руки снова идут в Anthropic (ключ
+# Console ANTHROPIC_API_KEY, модель claude-opus-5-5). Вернуть OpenRouter без
+# правки кода: переменная репозитория AGENTS_PROVIDER=openrouter.
 # Сторож: tests/unit/issue-hand-model-pinned.test.ts.
 jobs:
   # Маркер в main запустить руку НАПРЯМУЮ не может: claude-code-action знает
@@ -100,7 +101,10 @@ jobs:
         run: |
           mkdir -p .agent-out
           if [ -d .git/info ]; then echo '.agent-out/' >> .git/info/exclude; fi
-          gh issue list --state open --search '-label:triaged' --limit 100 --json number,title,body,author > .agent-out/issues.json
+          # Задачи наблюдения за сайтами партнёров (метка partner-site) адресованы
+          # человеку тем workflow, что их заводит, и в зарубежную разметку не идут
+          # (ревью безопасности на #4174, 05.12).
+          gh issue list --state open --search '-label:triaged -label:partner-site' --limit 100 --json number,title,body,author > .agent-out/issues.json
           COUNT=$(jq 'length' .agent-out/issues.json)
           echo "count=$COUNT" >> "$GITHUB_OUTPUT"
           echo "Непроразмеченных issues: $COUNT"
@@ -124,6 +128,38 @@ jobs:
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
 
+      # AGENTS_PROVIDER=xai: Claude Code → api.x.ai через переходник на
+      # 127.0.0.1:8787 (почему он нужен — шапка scripts/xai-anthropic-shim.mjs).
+      # Файл берётся из main отдельной выборкой, а не из рабочей копии: рука
+      # считает с ключом xAI, и код, который его видит по дороге, не должен
+      # приходить из ветки PR. У переходника ключа нет — он идёт насквозь от
+      # экшена к api.x.ai.
+      - name: Переходник xAI (только AGENTS_PROVIDER=xai)
+        if: vars.AGENTS_PROVIDER == 'xai'
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 1
+          sparse-checkout: scripts/xai-anthropic-shim.mjs
+          sparse-checkout-cone-mode: false
+          path: .xai-shim
+          persist-credentials: false
+
+      - name: Запуск переходника xAI
+        if: vars.AGENTS_PROVIDER == 'xai'
+        env:
+          # Только «задан ли» — сам ключ переходнику не отдаётся (он идёт от
+          # экшена насквозь), а пустой секрет останавливает прогон здесь.
+          XAI_KEY_SET: ${{ secrets.XAI_API_KEY != '' && 'yes' || '' }}
+        run: |
+          if [ -z "$XAI_KEY_SET" ]; then echo "::error::AGENTS_PROVIDER=xai, а секрета XAI_API_KEY нет"; exit 1; fi
+          nohup node .xai-shim/scripts/xai-anthropic-shim.mjs > "$RUNNER_TEMP/xai-shim.log" 2>&1 &
+          for _ in 1 2 3 4 5 6 7 8 9 10; do
+            curl -fsS http://127.0.0.1:8787/__health > /dev/null 2>&1 && exit 0
+            sleep 1
+          done
+          echo "::error::Переходник xAI не поднялся"; cat "$RUNNER_TEMP/xai-shim.log"; exit 1
+
       - name: Run Claude triage
         id: hand
         if: steps.pending.outputs.count != '0'
@@ -135,8 +171,14 @@ jobs:
         # шагов ДО, запись делает шаг ПОСЛЕ по его выводу в .agent-out/.
         # Сторож: tests/unit/loop-agents-no-token.test.ts.
         env:
-          ANTHROPIC_BASE_URL: ${{ vars.AGENTS_PROVIDER == 'anthropic' && 'https://api.anthropic.com' || 'https://openrouter.ai/api' }}
-          ANTHROPIC_DEFAULT_HAIKU_MODEL: ${{ vars.AGENTS_PROVIDER != 'anthropic' && 'anthropic/claude-haiku-5.5' || '' }}
+          ANTHROPIC_BASE_URL: ${{ vars.AGENTS_PROVIDER == 'openrouter' && 'https://openrouter.ai/api' || vars.AGENTS_PROVIDER == 'xai' && 'http://127.0.0.1:8787' || 'https://api.anthropic.com' }}
+          ANTHROPIC_DEFAULT_HAIKU_MODEL: ${{ vars.AGENTS_PROVIDER == 'openrouter' && 'anthropic/claude-haiku-5.5' || vars.AGENTS_PROVIDER == 'xai' && 'grok-4.7' || '' }}
+          # AGENTS_PROVIDER=xai: Claude Code сам зовёт лёгкую и среднюю модели
+          # (подагенты, служебные запросы) по своим именам claude-*; на api.x.ai
+          # таких нет, поэтому все роли ведут на grok-4.7. Вне xai пусто — как было.
+          ANTHROPIC_DEFAULT_SONNET_MODEL: ${{ vars.AGENTS_PROVIDER == 'xai' && 'grok-4.7' || '' }}
+          ANTHROPIC_DEFAULT_OPUS_MODEL: ${{ vars.AGENTS_PROVIDER == 'xai' && 'grok-4.7' || '' }}
+          CLAUDE_CODE_SUBAGENT_MODEL: ${{ vars.AGENTS_PROVIDER == 'xai' && 'grok-4.7' || '' }}
           CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1'
           # Предел ответа модели за один ход (слово владельца 19.11 «go»).
           # Разбор пишет короткий JSON, а без предела Claude Code просит
@@ -162,7 +204,10 @@ jobs:
           # «не пополнено», а не «ключ сломан». Токен подписки рядом НЕ держать:
           # отказ должен читаться как «ключ», а не «какой из двух».
           # Сторож: tests/unit/issue-hand-model-pinned.test.ts.
-          anthropic_api_key: ${{ vars.AGENTS_PROVIDER == 'anthropic' && secrets.ANTHROPIC_API_KEY || secrets.OPENROUTER_API_KEY }}
+          # xai: пустой XAI_API_KEY НЕ падает на ключ Anthropic (он ушёл бы на api.x.ai) —
+          # вместо него идёт заведомо негодная строка, и xAI ответит 401; шаг запуска
+          # переходника ещё раньше останавливает прогон с понятной ошибкой.
+          anthropic_api_key: ${{ vars.AGENTS_PROVIDER == 'openrouter' && secrets.OPENROUTER_API_KEY || vars.AGENTS_PROVIDER == 'xai' && (secrets.XAI_API_KEY || 'XAI_API_KEY-не-задан') || secrets.ANTHROPIC_API_KEY }}
           # Прогон, рождённый переводчиком, инициирует github-actions — бот,
           # и рука по умолчанию таких не пускает («Workflow initiated by
           # non-human actor», прогон 61). Разрешён ИМЕННО он, а не '*':
@@ -170,7 +215,7 @@ jobs:
           # репозиторий, а нам нужен один известный инициатор.
           allowed_bots: github-actions
           claude_args: |
-            --model ${{ vars.AGENTS_PROVIDER == 'anthropic' && 'claude-opus-5-5' || 'anthropic/claude-opus-5.5' }}
+            --model ${{ vars.AGENTS_PROVIDER == 'openrouter' && 'anthropic/claude-opus-5.5' || vars.AGENTS_PROVIDER == 'xai' && 'grok-4.7' || 'claude-opus-5-5' }}
             --allowedTools "Read,Write,Glob,Grep"
             --max-turns 60
           show_full_output: true
@@ -204,15 +249,52 @@ jobs:
             4. Один короткий комментарий (2-3 предложения, по-русски): как
                разметил и почему; если needs-owner — что именно требует
                решения владельца.
-            5. ВСЕГДА в конце добавь лейбл triaged — идемпотентность петли.
 
             Итог запиши в .agent-out/triage.json — массив:
-            [{"number": N, "labels": ["type-…", "size-…", "needs-owner"|"agent-proposal", "triaged"], "comment": "…"}]
-            Лейблы вне перечисленных выше шаг после тебя отбросит.
+            [{"number": N, "labels": ["type-…", "size-…", "needs-owner"|"agent-proposal"], "comment": "…"}]
+            Лейблы вне перечисленных выше шаг после тебя отбросит; лейбл
+            triaged он ставит каждому тикету сам.
 
-            Если тикет непонятен настолько, что тип не определить — лейблы
-            triaged + needs-owner и комментарий с уточняющим вопросом.
+            Если тикет непонятен настолько, что тип не определить — лейбл
+            needs-owner и комментарий с уточняющим вопросом.
             Не закрывай тикеты и не меняй их заголовки/тексты.
+
+            У тебя не больше 60 ходов — это потолок прогона. Тикетов больше,
+            чем успеваешь, — разметь сколько успел: остальные возьмёт
+            следующий прогон.
+
+            Если мешает среда (файл не читается, инструмент отказал) или задача
+            неясна, — не обходи это и не выдумывай. Запиши .agent-out/problem.json:
+            {"kind": "environment" | "task", "summary": "<одна строка>", "detail": "<подробности>"}
+            Шаг после тебя покажет его владельцу предупреждением в прогоне.
+
+      # ── Сообщение агента о проблеме (аудит инструкций 11.12, п. 3) ─────────
+      # Агенту без человека нужен способ сказать «среда мешает» или «задача
+      # неясна», иначе он молчит или обходит помеху. Он пишет
+      # .agent-out/problem.json, шаг печатает предупреждение в лог прогона.
+      # Файлы рабочей копии здесь не исполняются (агент мог их переписать) —
+      # только jq над JSON. Секретов у агента нет (окружение вычищено, токена
+      # нет), читает он публичное; текст обрезан, управляющие символы заменены
+      # пробелом, знак % экранирован — новой команды GitHub текст не начнёт.
+      # Нет файла — тишина; файл пуст, не JSON или не объект — предупреждение
+      # «не разобран», а не тишина (§4.0). Сторож: tests/unit/agent-problem-report.test.ts.
+      - name: Сообщение агента о проблеме
+        if: always() && steps.hand.outcome != 'skipped'
+        run: |
+          f=.agent-out/problem.json
+          [ -f "$f" ] || { echo "Агент о проблемах не сообщал"; exit 0; }
+          if ! msg=$(jq -er '
+              def clean(n): tostring | gsub("[[:cntrl:]]"; " ") | .[0:n];
+              if type != "object" then error("не объект") else . end
+              | (if .kind == "environment" then "среда" elif .kind == "task" then "задача" else "вид не указан" end) as $k
+              | ((.summary // "") | clean(200)) as $s
+              | ((.detail // "") | clean(800)) as $d
+              | "\($k): \(if $s == "" then "без описания" else $s end)\(if $d == "" then "" else " — " + $d end)"
+              | gsub("%"; "%25")' "$f" 2>/dev/null); then
+            echo "::warning title=Агент оставил сообщение о проблеме::файл problem.json не разобран — что мешало агенту, неизвестно"
+            exit 0
+          fi
+          echo "::warning title=Агент сообщил о проблеме::$msg"
 
       # ── Запись — отдельным шагом ПОСЛЕ агента (аудит агентов 02.11) ──────
       # Токен только здесь. Номер — из собранного списка, лейблы — из белого

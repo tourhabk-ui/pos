@@ -707,6 +707,25 @@ body {
   }
 }
 
+/* Непрозрачная подложка поверх фото на главной и карточке тура
+   (слово владельца 04.12.2026 19:49 PST через Эскиза: «Убрать размытие
+   на главной и турах»). Без backdrop-filter. Фон #003580 — цвет шапки
+   светлой темы; текст белый, контраст 11.53:1, приглушённый 8.22:1.
+   --glass-fg / --glass-fg-muted заданы здесь же, чтобы строка свежести
+   и плитки сводки сохранили цвет. Класс .fx-glass на других страницах
+   (карта, поле, планировщик, подготовка) не меняется. SOS не использует
+   этот класс. */
+.fx-solid-on-photo {
+  --glass-fg: #ffffff;
+  --glass-fg-muted: rgba(255, 255, 255, 0.82);
+  background: #003580;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+}
+a.fx-solid-on-photo:hover,
+button.fx-solid-on-photo:hover {
+  background: #00285f;
+}
+
 /* ── Тёмная техническая подложка (не следует теме страницы) ──────────────────
    Для панелей вроде «Состав эволюции» в Кокпите: машинный зал должен
    оставаться тёмным независимо от того, светлая тема у страницы или тёмная —
@@ -737,6 +756,8 @@ body {
   --wx-chip: rgba(8, 26, 50, 0.36);
   --wx-silhouette: rgba(3, 14, 32, 0.50);
   --wx-scene-border: rgba(160, 205, 240, 0.28);
+  /* Сплошная плашка на сцене: текст — --wx-fg (контраст ≥ 12:1). Не стекло. */
+  --wx-solid: #10264A;
   /* Солнце знаков и дуги дня (Samsung-стиль, 22.10): тёплый, а не цвет иконок. */
   --wx-sun: #ffc95a;
   /* Кромка и знак предупреждения на сцене: оттенок --warning той темы, чьей
@@ -884,6 +905,364 @@ body {
     border-left-width: 0;
     border-right-width: 0;
   }
+}
+
+/* Шапка 50 px на телефоне — только там, где страница передала compact (Header.tsx):
+   сейчас /weather. Кнопки 44 px остаются: 3 + 44 + 3. Inline-отступы шапки
+   перекрываются !important; на ≥768 px правила нет. */
+@media (max-width: 767px) {
+  .wx-header-compact {
+    padding-top: calc(env(safe-area-inset-top, 0px) + 3px) !important;
+    padding-bottom: 3px !important;
+  }
+}
+
+/* ── /weather v6, телефон (< 768 px): плоская тема по выбору человека ───────────
+   Решение владельца 06.12 («хорошо, более-менее, делай»), ТЗ дизайнера Эскиза.
+   Только ширина меньше 768 px: на ≥768 ничего из этого блока не действует, а
+   десктоп v5 и диапазон 768–1023 остаются как были. Тема — та же, что у сайта
+   (`data-theme`, светлая по умолчанию; `prefers-color-scheme` не читается).
+   Карточки сплошные, в том числе почасовой в тёмной теме: стекла и blur в v6 нет.
+   SOS, 112, шапка сайта, предупреждения МЧС,
+   закрытия и УГМС здесь не перекрашиваются и не прячутся.
+   Шрифт ≥ 12 px, цели нажатия ≥ 44 px. Префикс `:root` поднимает вес выше
+   правил сцены (`.wx-scene[data-wx-scene=…]`). */
+@media (max-width: 767px) {
+  :root .wx-scene.wx6 {
+    --w6-bg: #F5F5F5; --w6-card: #FFFFFF; --w6-bd: #CFD4DC; --w6-fg: #1A1A1A; --w6-mu: #595959;
+    --w6-link: #006CE4; --w6-ic: #38506B; --w6-sun: #B35C00;
+    --w6-line: #006CE4; --w6-area: rgba(0, 108, 228, 0.12); --w6-grid: #E3E6EB; --w6-trk: #DDE3EC; --w6-bar: #006CE4;
+    --w6-scene: #FFFFFF; --w6-glass: #FFFFFF; --w6-glass-bd: #CFD4DC;
+    --w6-chbg: #FFFFFF; --w6-chbd: #006CE4; --w6-sel: #006CE4; --w6-seltx: #FFFFFF;
+    --w6-warn: #8A5300; --w6-warn-ic: #C47A00; --w6-warn-stripe: #C47A00;
+    --w6-warn-orange: #9A3F00; --w6-warn-orange-ic: #C2570C;
+    --w6-warn-red: #B91C1C; --w6-warn-red-ic: #B91C1C;
+    --w6-shadow: none;
+    /* Переменные сцены: существующие компоненты читают их. */
+    --wx-fg: var(--w6-fg); --wx-fg-2: var(--w6-mu); --wx-fg-3: var(--w6-mu); --wx-icon: var(--w6-ic); --wx-sun: var(--w6-sun);
+    --wx-glass: var(--w6-card); --wx-glass-2: var(--w6-card); --wx-glass-border: var(--w6-bd);
+    --wx-track: var(--w6-trk); --wx-chip: var(--w6-chbg); --wx-solid: var(--w6-card);
+    --wx-scene-border: var(--w6-bd); --wx-silhouette: transparent;
+    --wx-bg: var(--w6-bg);
+  }
+  :root[data-theme="dark"] .wx-scene.wx6 {
+    --w6-bg: #253351; --w6-card: #2E3D60; --w6-bd: #4A5B84; --w6-fg: #F2F5FA; --w6-mu: #C3CEE4;
+    --w6-link: #9CC8FF; --w6-ic: #DCE5F7; --w6-sun: #FFC857;
+    --w6-line: #FFC857; --w6-area: rgba(156, 200, 255, 0.20); --w6-grid: rgba(255, 255, 255, 0.14); --w6-trk: #4A5B84; --w6-bar: #FFC857;
+    --w6-scene: #253351; --w6-glass: #2E3D60; --w6-glass-bd: #4A5B84;
+    --w6-chbg: #2E3D60; --w6-chbd: #7384AD; --w6-sel: #FFC857; --w6-seltx: #241A00;
+    --w6-warn: #FFC83D; --w6-warn-ic: #FFC83D; --w6-warn-stripe: transparent;
+    --w6-warn-orange: #FFA14A; --w6-warn-orange-ic: #FFA14A;
+    --w6-warn-red: #FF8A80; --w6-warn-red-ic: #FF8A80;
+  }
+
+  /* Сцена — плоская, во всю ширину; звёзды, блик и силуэт ночью/днём не нужны. */
+  :root .wx-scene.wx6 {
+    margin-inline: -1rem;
+    padding: 0 12px 8px;
+    gap: 8px;
+    background: var(--w6-bg);
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    color: var(--w6-fg);
+  }
+  :root .wx-scene.wx6::before,
+  :root .wx-scene.wx6::after { display: none; }
+  .wx6 .wx-silhouette-svg { display: none; }
+
+  /* Порядок блоков — в DOM (мобильный визуальный). CSS order у блоков сцены нет. */
+  .wx6 .wx6-chips { scroll-margin-top: 60px; }
+
+  /* H1 — мелкая видимая строка над температурой (не sr-only).
+     Вводный абзац в DOM стоит ниже недели (wx6-lead), тоже видимый текст.
+     <header> без display:contents, чтобы не терять семантику landmark/header. */
+  .wx6 .wx6-head {
+    margin: 0 -12px;
+    padding: 6px 12px 2px;
+    gap: 2px;
+    background: var(--w6-scene);
+  }
+  .wx6 .wx6-h1 {
+    margin: 0;
+    padding: 0;
+    color: var(--w6-mu);
+    font-family: inherit !important;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 16px;
+  }
+  .wx6 .wx6-intro { margin: 0; font-size: 12px; line-height: 1.3; letter-spacing: 0; text-transform: none; color: var(--w6-mu); }
+  .wx6 .wx6-lead { margin: 0; }
+
+
+  /* Герой */
+  .wx6 .wx6-hero {
+    margin-inline: -12px;
+    padding: 0 12px 8px;
+    background: var(--w6-scene);
+    gap: 0;
+  }
+  :root:not([data-theme="dark"]) .wx6 .wx6-hero { border-bottom: 1px solid var(--w6-bd); }
+  /* Фото шапки — только тёмная тема, CSS-фоном: светлой и десктопу файл не нужен (не грузится).
+     Скрим затемняет левую часть под цифрой и низ, чтобы текст читался (как в макете). */
+  :root[data-theme="dark"] .wx6 .wx6-hero {
+    background:
+      linear-gradient(90deg, rgba(37, 51, 81, 0.90) 0%, rgba(37, 51, 81, 0.62) 38%, rgba(37, 51, 81, 0.18) 100%),
+      linear-gradient(180deg, rgba(37, 51, 81, 0.25) 0, transparent 36%, rgba(37, 51, 81, 0.82) 82%, #253351 100%),
+      url('/images/weather/hero-avachinsky-dark.webp') 70% 20% / cover no-repeat,
+      #253351;
+  }
+  .wx6 .wx6-stale {
+    margin: 4px 0 0;
+    padding: 8px 10px;
+    border-left: 3px solid var(--w6-ic);
+    background: var(--w6-card);
+    border-radius: 8px;
+    font-size: 14px;
+  }
+  /* Нет предупреждений — компактная строка в слоте справа, под «Камчатка».
+     Действующее предупреждение — на всю ширину под температурой и чипом
+     (чип не рядом с блоком, иначе «Жёлтое предупреждение» на 4 строки). */
+  .wx6 .wx6-hero-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "now chg" "now warn" "cond cond";
+    gap: 0 10px;
+    align-items: start;
+  }
+  .wx6 .wx6-hero-haswarn {
+    grid-template-areas: "now chg" "warn warn" "cond cond";
+  }
+  .wx6 .wx6-now { grid-area: now; min-width: 0; }
+  .wx6 .wx6-big { margin: 0; font-size: 72px; line-height: 0.9; font-weight: 300; letter-spacing: -2px; color: var(--w6-fg); }
+  @media (max-width: 374px) { .wx6 .wx6-big { font-size: 64px; } }
+  .wx6 .wx6-feels { margin: 4px 0 0; font-size: 12px; line-height: 1.2; white-space: nowrap; color: var(--w6-fg); }
+  .wx6 .wx6-feels b { font-weight: 700; }
+  .wx6 .wx6-chg {
+    grid-area: chg; justify-self: end; align-self: start;
+    display: flex; align-items: center; gap: 4px; min-height: 44px; max-width: 168px;
+    padding: 0 10px 0 12px; border-radius: 22px;
+    color: var(--w6-link); font-size: 15px; font-weight: 600; line-height: 1.15; text-decoration: none; text-align: left;
+  }
+  :root[data-theme="dark"] .wx6 .wx6-chg { background: #253351; color: #F2F5FA; border: 1px solid #4A5B84; }
+  .wx6 .wx6-cond { grid-area: cond; display: flex; align-items: flex-start; gap: 8px; margin-top: 6px; font-size: 14px; font-weight: 700; line-height: 1.25; min-width: 0; }
+  .wx6 .wx6-cond > svg { width: 28px; height: 28px; margin-top: 1px; color: var(--w6-ic); }
+  .wx6 .wx6-cond-t { display: grid; gap: 1px; min-width: 0; }
+  .wx6 .wx6-facts { font-size: 12px; font-weight: 400; line-height: 1.25; color: var(--w6-mu); white-space: normal; overflow-wrap: anywhere; }
+  .wx6 .wx6-facts b { font-weight: 600; color: var(--w6-fg); }
+
+  /* Предупреждение: без заливки и рамки-карточки, текст цветом уровня. */
+  .wx6 .wx6-warn { grid-area: warn; min-width: 0; max-width: clamp(160px, calc(100vw - 174px), 240px); justify-self: end; width: 100%; }
+  .wx6 .wx6-hero-haswarn .wx6-warn { max-width: none; justify-self: stretch; width: 100%; margin-top: 4px; }
+  .wx6 .wx6-wnone { margin: 0; font-size: 13px; line-height: 1.3; color: var(--w6-mu); }
+  .wx6 .wx6-wnone a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+  :root[data-theme="dark"] .wx6 .wx6-wnone {
+    color: #F2F5FA;
+    text-shadow: -1px -1px 0 #253351, 0 -1px 0 #253351, 1px -1px 0 #253351, -1px 0 0 #253351, 1px 0 0 #253351,
+      -1px 1px 0 #253351, 0 1px 0 #253351, 1px 1px 0 #253351, 0 0 4px #253351;
+  }
+  .wx6 .wx6-wcard { --lv: var(--w6-warn); --lv-ic: var(--w6-warn-ic); --lv-stripe: var(--w6-warn-stripe); color: var(--lv); padding-left: 8px; border-left: 3px solid var(--lv-stripe); }
+  .wx6 .wx6-wcard[data-level="2"] { --lv: var(--w6-warn-orange); --lv-ic: var(--w6-warn-orange-ic); --lv-stripe: var(--w6-warn-orange-ic); }
+  .wx6 .wx6-wcard[data-level="3"] { --lv: var(--w6-warn-red); --lv-ic: var(--w6-warn-red-ic); --lv-stripe: var(--w6-warn-red); }
+  :root[data-theme="dark"] .wx6 .wx6-wcard { --lv-stripe: transparent; padding-left: 0; border-left: 0; }
+  .wx6 .wx6-wcard > summary {
+    display: grid; align-content: center; gap: 0; min-height: 44px; padding: 2px 0;
+    list-style: none; cursor: pointer;
+  }
+  .wx6 .wx6-wcard > summary::-webkit-details-marker { display: none; }
+  .wx6 .wx6-w1 { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .wx6 .wx6-w1 h2 { margin: 0; font-size: 14px; font-weight: 800; line-height: 1.15; color: inherit; }
+  .wx6 .wx6-w2 { font-size: 13px; font-weight: 600; line-height: 1.15; color: inherit; }
+  .wx6 .wx6-w3 { display: block; font-size: 13px; font-weight: 600; line-height: 1.15; letter-spacing: -0.03em; color: inherit; }
+  .wx6 .wx6-w3 time { display: inline; white-space: nowrap; }
+  .wx6 .wx6-w3 abbr { text-decoration: none; }
+  .wx6 .wx6-wic { color: var(--lv-ic); flex: none; }
+  .wx6 .wx6-more { display: inline-flex; align-items: center; white-space: nowrap; font-weight: 700; }
+  .wx6 .wx6-more-o { display: none; }
+  .wx6 .wx6-wcard[open] .wx6-more-c { display: none; }
+  .wx6 .wx6-wcard[open] .wx6-more-o { display: inline; }
+  .wx6 .wx6-wcard[open] .wx6-more svg { transform: rotate(180deg); }
+  .wx6 .wx6-wfull { display: flex; flex-direction: column; gap: 6px; padding: 4px 0 2px; font-size: 13px; line-height: 1.3; overflow-wrap: break-word; }
+  .wx6 .wx6-wfull * { color: inherit; font-size: inherit; }
+  .wx6 .wx6-wfull .wx6-wfull-h { font-weight: 700; margin: 0; }
+  .wx6 .wx6-wfull p { margin: 0; }
+  .wx6 .wx6-wfull a { text-decoration: underline; }
+  .wx6 .wx6-wfull ul { gap: 8px; }
+  /* Тёмная тема: текст лежит на фото — обводка цветом сцены обязательна (на сыром кадре контраст до 1,35:1). */
+  :root[data-theme="dark"] .wx6 .wx6-wcard,
+  :root[data-theme="dark"] .wx6 .wx6-wcard * {
+    text-shadow: -1px -1px 0 #253351, 0 -1px 0 #253351, 1px -1px 0 #253351, -1px 0 0 #253351, 1px 0 0 #253351,
+      -1px 1px 0 #253351, 0 1px 0 #253351, 1px 1px 0 #253351, 0 0 4px #253351, 0 1px 3px rgba(37, 51, 81, 0.95);
+  }
+  :root[data-theme="dark"] .wx6 .wx6-wcard svg { filter: drop-shadow(0 0 0.6px #253351) drop-shadow(0 1px 1px #253351) drop-shadow(0 0 3px #253351); }
+
+  /* Карточки: сплошные, радиус 8. Стекла и blur в v6 нет, в том числе у почасового. */
+  :root .wx6 .wx-glass,
+  :root .wx6 .wx-glass-soft {
+    background: var(--w6-card);
+    border: 1px solid var(--w6-bd);
+    border-radius: 8px;
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .wx6 .wx6-hourly { padding: 8px 10px 10px; }
+  /* Зазор сцены 8 px; верхний padding недели 0, чтобы от низа ленты до
+     «Прогноз на 7 дней» было 8 px, как в макете v6. */
+  .wx6 .wx6-week { padding: 0 10px 10px; }
+  .wx6 .wx6-hourly, .wx6 .wx6-week, .wx6 .wx6-places { margin: 0; }
+  .wx6 .wx6-hs-curve { height: 64px !important; }
+
+  /* Заголовки блоков */
+  .wx6 .wx6-sec-h { padding: 0; flex-wrap: nowrap; gap: 8px; }
+  .wx6 .wx6-hourly h2, .wx6 .wx6-week h2, .wx6 .wx6-places-h {
+    margin: 0; font-size: 16px; font-weight: 700; line-height: 1.25; color: var(--w6-fg);
+  }
+  /* Заголовок и «обновлено HH:MM (Камчатка)» — одна строка, как в макете v6. */
+  .wx6 .wx6-hourly h2 { white-space: nowrap; flex: 0 1 auto; min-width: 0; }
+  .wx6 .wx6-upd { display: flex; align-items: center; gap: 3px; flex: none; white-space: nowrap; font-size: 12px; line-height: 1.2; color: var(--w6-mu); }
+  /* Уже 375 px: «обновлено» не влезает в одну строку с заголовком — отдельной
+     строкой 12 px под ним. В строке недели текст состояния прячем: остаётся
+     только значок, полное условие — в aria-label и title, без многоточия. */
+  @media (max-width: 374px) {
+    .wx6 .wx6-hourly .wx6-sec-h { flex-wrap: wrap; align-items: flex-start; gap: 2px 0; }
+    .wx6 .wx6-hourly h2 { flex: 1 0 100%; font-size: 16px; }
+    .wx6 .wx6-upd { flex: 1 0 100%; font-size: 12px; }
+    .wx6 .wx6-day-sky { display: none; }
+    .wx6 .wx6-day-main { grid-template-columns: 84px 22px 46px minmax(72px, 1fr) 16px; }
+    .wx6 .wx6-day-prob { grid-column: 3; }
+    .wx6 .wx6-day-temps { grid-column: 4; }
+    .wx6 .wx6-day-chev { grid-column: 5; }
+  }
+
+  /* Почасовой: кривая сверху, под ней значок и час; колонка 46 px; скролл только у ленты. */
+  .wx6 .wx6-hs { display: flex; flex-direction: column; width: calc(var(--n) * 46px) !important; }
+  .wx6 .wx6-hs-curve { order: 1; }
+  .wx6 .wx6-hs-hours { order: 2; margin-top: 2px; }
+  .wx6 .wx6-hs-hours li { width: 46px !important; flex-direction: column-reverse; gap: 1px; font-size: 12px; line-height: 1.2; }
+  .wx6 .wx6-hs-hours li > span:first-child { font-size: 12px; color: var(--w6-mu); }
+  .wx6 .wx6-hs-hours li > span:first-child.font-semibold { color: var(--w6-fg); font-weight: 700; }
+  .wx6 .wx6-hs-hours svg { width: 22px; height: 22px; color: var(--w6-ic); }
+  .wx6 .wx6-temp { font-size: 12px; font-weight: 700; color: var(--w6-fg); }
+  .wx6 .wx6-curve { color: var(--w6-line); }
+  .wx6 .wx6-curve-area { fill: var(--w6-area); }
+  .wx6 .wx6-curve-line { stroke: var(--w6-line); }
+  .wx6 .wx6-dot { fill: var(--w6-card); stroke: var(--w6-line); stroke-width: 2; }
+  .wx6 .wx6-dot-cur { fill: var(--w6-line); }
+
+  /* Лента мест: карточки 120 px, зазор 5, видны три и край четвёртой, стрелка 44×44. */
+  .wx6 .wx6-rib-wrap { position: relative; margin-top: 4px; }
+  .wx6 .wx6-rib { overflow-x: auto; margin: 0 -12px; padding: 0 12px 0 8px; -webkit-overflow-scrolling: touch; }
+  .wx6 .wx6-pcs { display: flex; align-items: stretch; gap: 5px; width: max-content; margin: 0; padding: 0; list-style: none; }
+  .wx6 .wx6-pcs > li { display: flex; }
+  .wx6 .wx6-pc {
+    position: relative; display: flex; flex-direction: column; flex: none; width: 120px; min-height: 44px; overflow: hidden;
+    border: 2px solid var(--w6-bd); border-radius: 12px; background: var(--w6-card); color: var(--w6-fg); text-decoration: none;
+  }
+  .wx6 .wx6-pc[aria-current="page"] { border-color: #E8B84A; }
+  .wx6 .wx6-pc img { display: block; flex: none; width: 100%; height: 70px; object-fit: cover; background: var(--w6-bd); }
+  .wx6 .wx6-pc-b { display: grid; align-content: start; gap: 0; min-width: 0; padding: 4px 6px; }
+  .wx6 .wx6-pc-name { display: block; min-width: 0; font-size: 12px; font-weight: 700; line-height: 1.2; letter-spacing: -0.04em; color: var(--w6-fg); overflow: visible; white-space: normal; }
+  .wx6 .wx6-pin { position: absolute; left: 8px; top: 52px; z-index: 1; color: #E8B84A; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.7)); }
+  /* Район 12 px, без многоточия. «Усть-Камчатский» не рвать по дефису (иначе три строки). */
+  .wx6 .wx6-pc-sub { font-size: 12px; line-height: 1.2; letter-spacing: -0.04em; color: var(--w6-mu); overflow: visible; white-space: normal; }
+  .wx6 .wx6-pc-sub .wx6-pc-nb { white-space: nowrap; }
+  .wx6 .wx6-pc-t { display: flex; align-items: center; gap: 4px; margin-top: 1px; color: var(--w6-fg); }
+  .wx6 .wx6-pc-t svg { width: 16px; height: 16px; color: var(--w6-ic); }
+  .wx6 .wx6-pc-t b { font-size: 14px; font-weight: 700; line-height: 1; }
+  .wx6 .wx6-pc-f { font-size: 12px; line-height: 1.2; letter-spacing: -0.04em; white-space: normal; overflow: visible; color: var(--w6-mu); }
+  .wx6 .wx6-rib-next {
+    position: absolute; right: 4px; top: 13px; z-index: 3;
+    display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0;
+    border: 0; border-radius: 22px; background: #fff; color: #1A1A1A; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25); cursor: pointer;
+  }
+
+  /* Неделя: строка ≥ 44 px, сетка 84 / 22 / 1fr / 46 / 72; ветер — в раскрытии. */
+  .wx6 .wx6-week ol { margin: 4px 0 0; gap: 0; }
+  .wx6 .wx6-week ol > li { border-top: 1px solid var(--w6-bd); }
+  .wx6 .wx6-week ol > li:first-child { border-top: 0; }
+  .wx6 .wx6-day { padding: 0; }
+  .wx6 .wx6-day > summary { display: block; }
+  .wx6 .wx6-day-main {
+    display: grid; grid-template-columns: 84px 22px minmax(0, 1fr) 46px 72px 16px; gap: 4px; align-items: center;
+    min-height: 44px;
+  }
+  .wx6 .wx6-day-name { grid-column: 1; grid-row: 1; width: auto; line-height: 1.1; min-width: 0; }
+  .wx6 .wx6-day-name > span:first-child { font-size: 12px; font-weight: 700; white-space: nowrap; color: var(--w6-fg); }
+  .wx6 .wx6-day-name > span:last-child { font-size: 12px; color: var(--w6-mu); white-space: nowrap; }
+  .wx6 .wx6-day-icon { grid-column: 2; grid-row: 1; display: flex; align-items: center; justify-content: center; width: 22px; height: 22px; justify-self: center; color: var(--w6-ic); }
+  .wx6 .wx6-day-icon svg { width: 22px; height: 22px; }
+  .wx6 .wx6-day-sky { grid-column: 3; grid-row: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; line-height: 1.2; color: var(--w6-fg); }
+  .wx6 .wx6-day-prob { grid-column: 4; grid-row: 1; width: auto; justify-content: flex-end; gap: 2px; font-size: 12px; color: var(--w6-mu); white-space: nowrap; }
+  .wx6 .wx6-day-prob svg { width: 12px; height: 12px; color: var(--w6-link); }
+  .wx6 .wx6-day-prob.wx6-empty { visibility: hidden; }
+  .wx6 .wx6-day-temps { grid-column: 5; grid-row: 1; margin: 0; display: grid; grid-template-columns: 26px 1fr 30px; align-items: center; gap: 2px; font-size: 12px; font-weight: 600; }
+  .wx6 .wx6-day-hi { font-size: 12px; font-weight: 700; text-align: left; color: var(--w6-fg); }
+  .wx6 .wx6-day-lo { font-size: 12px; font-weight: 500; text-align: right; color: var(--w6-mu); }
+  .wx6 .wx6-day-chev { grid-column: 6; grid-row: 1; display: flex; align-items: center; justify-content: center; color: var(--w6-mu); }
+  .wx6 .wx6-day[open] .wx6-day-chev svg { transform: rotate(180deg); }
+  .wx6 .wx6-track { position: relative; display: block; height: 5px; border-radius: 3px; background: var(--w6-trk); }
+  .wx6 .wx6-track i { position: absolute; top: 0; bottom: 0; border-radius: 3px; background: var(--w6-bar); }
+  .wx6 .wx6-day-wind { margin: 0; padding: 0 0 8px; font-size: 14px; line-height: 1.35; color: var(--w6-mu); }
+  .wx6 .wx6-day dl { margin-bottom: 8px; }
+  .wx6 .wx6-legend { margin: 6px 0 0; font-size: 12px; line-height: 1.3; color: var(--w6-mu); }
+
+  /* «Безопасность», УГМС, чипы, приборы */
+  .wx6 .wx6-safe {
+    display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 6px 12px;
+    border: 1px solid var(--w6-bd); border-radius: 8px; background: var(--w6-card);
+    color: var(--w6-fg); font-size: 14px; font-weight: 600; text-decoration: none;
+  }
+  .wx6 .wx6-safe span { flex: 1; }
+  .wx6 .wx6-ugms > section { padding: 10px; }
+  .wx6 .wx6-chips-h { margin: 0; font-size: 16px; font-weight: 700; color: var(--w6-fg); }
+  .wx6 .wx6-chips a {
+    min-height: 44px; padding: 0 14px; border-radius: 22px; font-size: 15px; font-weight: 600;
+    border-color: var(--w6-chbd); background: var(--w6-chbg); color: var(--w6-link);
+  }
+  .wx6 .wx6-chips a[aria-current="page"] { background: var(--w6-sel); border-color: var(--w6-sel); color: var(--w6-seltx); }
+  .wx6 .wx6-chips ul { flex-wrap: wrap; overflow: visible; gap: 8px; }
+  .wx6 .wx6-chips .ds-label { color: var(--w6-mu); }
+  .wx6 .wx6-details li { border-radius: 8px; }
+  /* Подписи сторон света на компасе — 12 px, а не 9 */
+  .wx6 .wx6-details svg text { font-size: 12px; }
+  .wx6 .wx6-credits { margin: 0; font-size: 12px; line-height: 1.4; color: var(--text-muted, inherit); }
+}
+
+/* конец /weather v6, телефон */
+
+/* ── /weather v6, десктоп ≥768 px ───────────────────────────────────────────
+   DOM сцены переставлен под телефон (без CSS order на <768). Визуальный
+   порядок десктопа (герой, предупреждения, УГМС, чипы, почасовой, неделя,
+   приборы) задаётся grid-template-areas. Порядок Tab на десктопе идёт по
+   DOM: шапка → герой → предупреждения → почасовой → неделя, затем УГМС и
+   чипы (на экране они выше почасового). Логика фокуса «герой →
+   предупреждения → прогноз» сохраняется. На <768 этот блок не действует. */
+@media (min-width: 768px) {
+  .wx-scene.wx6 {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "head"
+      "intro"
+      "hero"
+      "warn"
+      "ugms"
+      "chips"
+      "hourly"
+      "week"
+      "details";
+  }
+  .wx-scene.wx6 > .wx6-head { grid-area: head; }
+  .wx-scene.wx6 > .wx6-lead { grid-area: intro; }
+  .wx-scene.wx6 > .wx6-hero-desk { grid-area: hero; }
+  .wx-scene.wx6 > .wx6-warn-desk { grid-area: warn; }
+  .wx-scene.wx6 > .wx6-ugms { grid-area: ugms; }
+  .wx-scene.wx6 > .wx6-chips { grid-area: chips; }
+  .wx-scene.wx6 > .wx6-hourly { grid-area: hourly; }
+  .wx-scene.wx6 > .wx6-week { grid-area: week; }
+  .wx-scene.wx6 > .wx6-details { grid-area: details; }
 }
 
 /* SectionSwipeBar — полоса подразделов под шапкой. Высота шапки:
@@ -1041,6 +1420,44 @@ body {
 .landing-faq[open] > summary::after { transform: rotate(-135deg); }
 .landing-faq-q { font-size: 1rem; font-weight: 600; color: var(--text-primary); margin: 0; }
 .landing-faq-a { padding: 0 16px 12px; display: grid; gap: .5rem; }
+/* Компактная посадочная (design.compact, /kamchatka-s-detmi): макет Эскиза 05.12.2026. Без glass и blur, текст свёрнутых блоков остаётся в HTML. */
+.landing-article[data-compact] .landing-mini > summary { list-style: none; cursor: pointer; display: flex; align-items: center; min-height: 44px; color: var(--accent); font-weight: 600; font-size: 14px; }
+.landing-article[data-compact] .landing-mini > summary::-webkit-details-marker { display: none; }
+.landing-article[data-compact] .landing-mini > summary::after { content: "▾"; margin-left: 6px; }
+.landing-article[data-compact] .landing-mini[open] > summary::after { content: "▴"; }
+.landing-article[data-compact] .landing-mini > p { margin-top: 4px; }
+.landing-article[data-compact] .landing-toc--chips ol { list-style: none; padding: 0; margin: 0; display: flex; gap: 8px; overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: none; padding-bottom: 4px; }
+.landing-article[data-compact] .landing-toc--chips ol::-webkit-scrollbar { display: none; }
+.landing-article[data-compact] .landing-toc--chips li { flex: none; margin: 0; scroll-snap-align: start; }
+.landing-article[data-compact] .landing-toc--chips .landing-toc-link { min-height: 44px; padding: 0 14px; border-radius: 999px; background: var(--bg-card); border: 1px solid var(--border); white-space: nowrap; font-size: 14px; font-weight: 500; }
+@media (min-width: 768px) { .landing-article[data-compact] .landing-toc--chips ol { flex-wrap: wrap; overflow: visible; } }
+.landing-article[data-compact] .landing-fold { background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; }
+.landing-article[data-compact] .landing-fold > summary { list-style: none; cursor: pointer; display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; align-items: center; padding: 10px 14px; min-height: 56px; }
+.landing-article[data-compact] .landing-fold > summary::-webkit-details-marker { display: none; }
+.landing-article[data-compact] .landing-fold > summary .landing-h2 { grid-column: 1; font-size: 16px; padding-top: 0; margin: 0; }
+.landing-article[data-compact] .landing-fold-sum { grid-column: 1; font-size: 13px; line-height: 1.35; color: var(--text-secondary); }
+.landing-article[data-compact] .landing-fold-sum strong { font-weight: 500; }
+.landing-article[data-compact] .landing-fold-tg { grid-column: 2; grid-row: 1 / 3; min-width: 44px; min-height: 44px; display: grid; place-items: center; color: var(--accent); font-weight: 700; font-size: 13px; }
+.landing-article[data-compact] .landing-fold-tg::after { content: "Читать"; }
+.landing-article[data-compact] .landing-fold[open] .landing-fold-tg::after { content: "Свернуть"; }
+.landing-article[data-compact] .landing-fold[open] > summary { border-bottom: 1px solid var(--border); }
+.landing-article[data-compact] .landing-fold-body { padding: 10px 14px 12px; }
+.landing-article[data-compact] .landing-fam { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.landing-article[data-compact] .landing-fam-row { display: grid; grid-template-columns: 76px 1fr; gap: 10px; background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; padding: 8px; align-items: start; }
+.landing-article[data-compact] .landing-fam-im { width: 76px; height: 76px; border-radius: 8px; overflow: hidden; margin: 0; background: color-mix(in srgb, var(--ocean) 12%, var(--bg-card)); display: block; }
+.landing-article[data-compact] .landing-fam-im img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.landing-article[data-compact] .landing-fam-t { font-weight: 700; font-size: 15px; line-height: 1.25; margin: 0; }
+.landing-article[data-compact] .landing-fam-d { font-size: 13.5px; color: var(--text-secondary); line-height: 1.4; margin: 2px 0 0; }
+.landing-article[data-compact] .landing-fam-cr { font-size: 12px; color: var(--text-muted); margin: 2px 0 0; }
+.landing-article[data-compact] .landing-safety { border-left: 4px solid var(--ocean); padding-left: 12px; }
+.landing-article[data-compact] .landing-tours--rail { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; gap: 10px; padding-bottom: 8px; scrollbar-width: none; }
+.landing-article[data-compact] .landing-tours--rail::-webkit-scrollbar { display: none; }
+.landing-article[data-compact] .landing-tours--rail > li { flex: 0 0 72%; max-width: 260px; scroll-snap-align: start; }
+.landing-article[data-compact] .landing-tours--rail .landing-tour-cover { aspect-ratio: 16 / 7; }
+.landing-article[data-compact] .landing-tour-age { color: var(--warning); font-weight: 600; }
+.landing-article[data-compact] .landing-kuzmich { padding: 10px 12px; }
+@media (min-width: 768px) { .landing-article[data-compact] .landing-tours--rail > li { flex-basis: 240px; } }
+
 .landing-kuzmich { display: flex; gap: 12px; align-items: flex-start; background: var(--bg-card); border: 1px solid var(--border); border-left: 4px solid var(--ocean); border-radius: .5rem; padding: 16px; }
 .landing-kuzmich img { width: 48px; height: 48px; border-radius: 9999px; flex: none; }
 .landing-kuzmich-title { font-size: 1rem; font-weight: 700; margin: 0 0 4px; color: var(--text-primary); }
@@ -1099,4 +1516,48 @@ body.photo-lightbox-open [data-consent-banner] {
     max-height: none;
     overflow: visible;
   }
+}
+
+/* Подвал: на телефоне (до 767 px включительно) три группы свёрнуты в <details>
+   (слово владельца 05.12). Содержимое групп — в серверном HTML, без hidden и
+   display:none; с 768 px — колонки как раньше. */
+.footer-group-summary { list-style: none; cursor: pointer; }
+.footer-group-summary::-webkit-details-marker { display: none; }
+.footer-group-summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.footer-shortcuts { display: flex; gap: 8px; margin-top: 16px; }
+.footer-shortcut {
+  display: flex; flex: 1 1 0; align-items: center; justify-content: center; text-align: center;
+  min-height: 44px; padding: 6px 8px; border: 1px solid var(--ocean); border-radius: 12px;
+  color: var(--ocean); font-size: 13px; font-weight: 600; line-height: 1.2;
+}
+@media (max-width: 767px) {
+  .footer-grid { row-gap: 0; }
+  .footer-shortcuts { margin-bottom: 20px; }
+  .footer-guide-wrap { margin-top: 0; }
+  .footer-guide-wrap .footer-group { border-bottom: 1px solid var(--border); }
+  .footer-group { border-top: 1px solid var(--border); }
+  .footer-group-summary {
+    display: flex; align-items: center; justify-content: space-between; min-height: 48px;
+    font-size: 15px; font-weight: 600; color: var(--text-primary);
+  }
+  .footer-group-summary::after { content: '+'; font-size: 20px; line-height: 1; color: var(--text-muted); }
+  .footer-group[open] > .footer-group-summary::after { content: '–'; }
+  .footer-group ul a, .footer-group nav a { display: flex; align-items: center; min-height: 44px; }
+  .footer-group nav ul { display: block; }
+  .footer-group ul { columns: 1; }
+  .footer-contact { min-height: 44px; }
+  .footer-sos {
+    display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px;
+    padding: 0 20px; border: 1.5px solid var(--danger); border-radius: 999px; font-size: 14px;
+  }
+}
+@media (min-width: 768px) {
+  .footer-shortcuts { display: none; }
+  .footer-count { display: none; }
+  .footer-group-summary {
+    pointer-events: none; cursor: default; margin-bottom: 1rem;
+    font-size: 0.75rem; line-height: 1rem; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase;
+    color: var(--text-muted);
+  }
+  .footer-group::details-content { content-visibility: visible; display: block; height: auto; }
 }

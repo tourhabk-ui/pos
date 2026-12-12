@@ -261,9 +261,51 @@ describe('Кузьмич: «мой рейс задержан?»', () => {
     expect(text).toContain('+7 (41531) 99-999');
   });
 
-  it('инструмент — в чате Кузьмича, во внешний MCP не выдаётся', () => {
+  it('табло прочиталось, но пусто — «данных нет» со временем снимка, не «задержек нет» и не «рейса нет»', () => {
+    const empty: PkcBoard = {
+      departures: { kind: 'ok', flights: [] }, arrivals: { kind: 'ok', flights: [] }, fetchedAt: NOW.toISOString(),
+    };
+    for (const args of [{}, { flight: 'SU 1731' }]) {
+      const text = flightBoardText(empty, args);
+      expect(text).toContain('снято в 11:20 по Камчатке');
+      expect(text).toContain('Данных о рейсах нет');
+      expect(text).toContain('Это не значит, что рейсов или задержек нет');
+      expect(text).toContain('+7 (41531) 99-999');
+      expect(text).not.toMatch(/Задержек и отмен на прочитанном табло нет/);
+      expect(text).not.toMatch(/Рейса .* на табло сейчас нет/);
+      expect(text).not.toMatch(/статус:/);
+    }
+  });
+
+  it('одна сторона пуста, другая не прочиталась — та же честность, с причиной отказа', () => {
+    const text = flightBoardText({
+      departures: { kind: 'ok', flights: [] }, arrivals: { kind: 'failed', reason: 'HTTP 503' }, fetchedAt: NOW.toISOString(),
+    }, {});
+    expect(text).toContain('Данных о рейсах нет');
+    expect(text).toContain('Табло прилёта не прочиталось: HTTP 503.');
+  });
+
+  it('инструмент — и в чате Кузьмича, и во внешнем MCP (с 05.12), с английским слоем и подсказками', async () => {
+    const { PUBLIC_MCP_TOOLS, EXCLUDED_TOOLS, TOOL_ANNOTATIONS } = await import('@/lib/mcp/public-tools');
     expect(TOOL_REGISTRY.get_flight_board?.definition.function.name).toBe('get_flight_board');
-    expect(PUBLIC_MCP_TOOL_NAMES.has('get_flight_board')).toBe(false);
+    expect(PUBLIC_MCP_TOOL_NAMES.has('get_flight_board')).toBe(true);
+    expect(EXCLUDED_TOOLS.has('get_flight_board')).toBe(false);
+    // Только чтение; наружу идёт в момент вызова (pkc.aero и METAR).
+    expect(TOOL_ANNOTATIONS.get_flight_board).toEqual({
+      readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true,
+    });
+    const tool = PUBLIC_MCP_TOOLS.find((t) => t.name === 'get_flight_board');
+    expect(tool?.annotations?.openWorldHint).toBe(true);
+    // Описание честное: снимок со временем, три минуты, причину табло не называет, пустое табло — не «нет задержек».
+    expect(tool?.description).toMatch(/snapshot/);
+    expect(tool?.description).toMatch(/up to 3 minutes/);
+    expect(tool?.description).toMatch(/Kamchatka time/);
+    expect(tool?.description).toMatch(/no reason for a delay/);
+    expect(tool?.description).toMatch(/no data with the snapshot time/);
+  });
+
+  it('снимок по-прежнему держится не дольше трёх минут', () => {
+    expect(readFileSync(join(__dirname, '../../lib/flights/pkc-board.ts'), 'utf-8')).toMatch(/BOARD_TTL_MS = 3 \* 60 \* 1000/);
   });
 });
 
@@ -357,7 +399,7 @@ describe('страница /flights: вёрстка v2, условия Сыщи�
     expect(oldBox.querySelector('#p-delays .more-delayed')).toBeNull();
   });
 
-  it('у статусов нет красного класса; подпись фото — автор, лицензия, ссылки; справочная та же', () => {
+  it('у статусов нет красного класса; на странице нет подписи фото; справочная та же', () => {
     const { container } = render(<FlightBoardView board={OK_BOARD()} />);
     const badges = [...container.querySelectorAll('.bd')];
     expect(badges.length).toBeGreaterThan(0);
@@ -368,39 +410,87 @@ describe('страница /flights: вёрстка v2, условия Сыщи�
     expect(css).toMatch(/@supports not selector\(:has\(\*\)\)[\s\S]*\.flights-board \.panel \{ display: block; \}/);
     const bdBlock = css.split('.flights-board .bd')[1]?.split('@media')[0] ?? '';
     expect(bdBlock).not.toMatch(/#(?:[eE][0-9a-fA-F]{2}[0-9a-fA-F]{2}[0-9a-fA-F]{2}|[fF]{2}0000|[bB]91[cC]1[cC]|[dD][cC]2626|[bB]91c1c)/);
-    const credit = container.querySelector('.credit')!.textContent ?? '';
-    expect(credit).toMatch(/Nikita Zhuravlev/);
-    expect(credit).toMatch(/CC BY-SA 4\.0/);
-    expect(credit).toMatch(/Изменено: обрезано и размыто/);
-    const hrefs = [...container.querySelectorAll('.credit a')].map((a) => a.getAttribute('href'));
-    expect(hrefs).toContain('https://commons.wikimedia.org/wiki/File:Yelizovo_airport,_check-in_area_in_the_new_passenger_terminal.jpg');
-    expect(hrefs).toContain('https://creativecommons.org/licenses/by-sa/4.0/deed.ru');
+    expect(container.querySelector('.credit')).toBeNull();
+    expect(container.querySelector('.photo-credit')).toBeNull();
+    expect(container.textContent).not.toMatch(/Фото: Андрей Асеев|Zhuravlev|Wikimedia|CC BY-SA/);
+    const img = container.querySelector('.bgph-img') as HTMLImageElement | null;
+    // Фото шапки декоративное: пустой alt, без подписи и без автора.
+    expect(img?.getAttribute('alt')).toBe('');
+    expect(img?.getAttribute('aria-hidden')).toBe('true');
+    expect(img?.getAttribute('title')).toBeNull();
+    expect(container.querySelector('.hero figcaption, .hero .sr-only, .hero [class*="sr-only"]')).toBeNull();
+    expect(container.innerHTML).not.toMatch(/Андрей Асеев/);
+    expect(container.innerHTML).not.toMatch(/Корякский вулкан над перроном/);
+    const sources = [...container.querySelectorAll('.hero-photo picture source')];
+    expect(sources).toHaveLength(2);
+    expect(sources[0]?.getAttribute('media')).toBe('(min-width: 900px)');
+    expect(sources[0]?.getAttribute('srcSet')).toMatch(/flights-hero-1240\.webp 1240w, .*flights-hero-1920\.webp 1920w/);
+    expect(sources[1]?.getAttribute('media')).toBeNull();
+    expect(sources[1]?.getAttribute('srcSet')).toMatch(/flights-hero-390\.webp 390w, .*flights-hero-780\.webp 780w/);
+    expect(img?.getAttribute('src')).toBe('/img/flights/flights-hero-390.jpg');
+    expect(img?.getAttribute('width')).toBe('2800');
+    expect(img?.getAttribute('height')).toBe('2542');
+    expect(img?.getAttribute('fetchPriority')).toBe('high');
+
     expect(screen.getByRole('link', { name: '+7 (41531) 99-999' }).getAttribute('href')).toBe('tel:+74153199999');
   });
 
-  it('компактная шапка: H1 первый и прежний, подпись автора на фото, кнопка «Обновить»', () => {
+  it('компактная шапка: H1 первый и прежний, без подписи фото, кнопка «Обновить»', () => {
     const { container } = render(<FlightBoardView board={OK_BOARD()} />);
     const headings = [...container.querySelectorAll('h1, h2, h3, h4, h5, h6')];
     expect(headings[0]?.tagName).toBe('H1');
     expect(headings[0]?.textContent).toBe('Табло аэропорта Елизово');
-    const credit = container.querySelector('.onphoto .photo-credit');
-    expect(credit?.textContent).toMatch(/Nikita Zhuravlev/);
-    expect(credit?.textContent).toMatch(/CC BY-SA 4\.0/);
-    expect(credit?.querySelector('a')?.getAttribute('href')).toBe('https://creativecommons.org/licenses/by-sa/4.0/deed.ru');
-    expect(container.querySelector('.btn-full')?.textContent).toBe('Обновить страницу');
-    expect(container.querySelector('.btn-short')?.textContent).toBe('Обновить');
+    expect(container.querySelector('.onphoto .photo-credit')).toBeNull();
+    expect(container.textContent).not.toMatch(/Фото: Андрей Асеев/);
+    // Одна подпись одним узлом, полное название — в aria-label (Firecrawl 07.12).
+    const btn = container.querySelector('.onphoto .btn');
+    expect(btn?.textContent).toBe('Обновить');
+    expect(btn?.getAttribute('aria-label')).toBe('Обновить страницу');
+    expect(container.querySelector('.btn-full, .btn-short')).toBeNull();
+    expect(container.textContent).not.toMatch(/страницуОбновить/);
     expect(container.querySelector('.onphoto .btn')?.getAttribute('href')).toBe('/flights');
-    expect(container.querySelector('.credit')).toBeTruthy();
   });
 
-  it('на десктопе кнопка «Обновить страницу» на отдельной строке, не справа от «снято»', () => {
+  it('шапка по образцу LandingHero: фото на всю ширину, без синей панели и наезда на тело', () => {
     const css = readFileSync(join(__dirname, '../../components/flights/flights-board.css'), 'utf8');
-    const desk = css.split('Десктоп (≥640)')[1]?.split('@media (max-width: 639px)')[0] ?? '';
-    expect(desk).toMatch(/grid-area: btn/);
-    expect(desk).toMatch(/justify-self:\s*start/);
-    expect(desk).not.toMatch(/"meta btn"/);
-    const mob = css.split('@media (max-width: 639px)')[1] ?? '';
-    expect(mob).toMatch(/\.onphoto \.btn \{[\s\S]*position:\s*absolute/);
+    const wide = css.split('@media (min-width: 900px)')[1]?.split('@media (max-width: 899px)')[0] ?? '';
+    expect(wide).toMatch(/\.hero-photo \{ height: clamp\(240px, 42vh, 360px\); \}/);
+    expect(wide).toMatch(/\.bgph-img \{ object-position: left center; \}/);
+    expect(wide).toMatch(/\.hero \.in \{ padding: 16px 24px 14px; \}/);
+    expect(wide).toMatch(/to top, rgba\(0, 0, 0, 0\.78\) 0%/);
+    expect(wide).not.toMatch(/#003580/);
+    expect(wide).not.toMatch(/inset:\s*0\s+0\s+0\s+54%/);
+    expect(wide).not.toMatch(/margin-top:\s*-76px/);
+    expect(css).not.toMatch(/hero::after|hero-copy|bg-390|bg-1440|photo-credit|\.credit/);
+  });
+
+  it('компактный телефон: фото 160 px, H1 в одну строку 18 px, кикер скрыт, кнопка 32 с зоной 44', () => {
+    const css = readFileSync(join(__dirname, '../../components/flights/flights-board.css'), 'utf8');
+    const base = css.split('@media (min-width: 900px)')[0] ?? '';
+    expect(base).toMatch(/\.hero-photo \{[^}]*height: 160px/);
+    expect(base).toMatch(/\.bgph-img \{[^}]*object-position: center 28%/);
+    expect(base).toMatch(/\.kicker \{\s*display: none/);
+    expect(base).toMatch(/h1 \{[^}]*font-size: 18px[^}]*white-space: nowrap/);
+    expect(base).toMatch(/\.btn \{[^}]*position: absolute[^}]*height: 32px/);
+    expect(base).toMatch(/\.btn::before \{[^}]*height: 44px/);
+    expect(base).toMatch(/rgba\(0, 0, 0, 0\.78\) 0%, rgba\(0, 0, 0, 0\.28\) 50%, rgba\(0, 0, 0, 0\.12\) 100%/);
+    expect(base).toMatch(/\.meta-short \{[^}]*font-size: 12px[^}]*color: #3D3D3D/);
+    expect(base).toMatch(/\.lead-short \{[^}]*font-size: 13px/);
+    // Все шрифты компактного блока не меньше 12 px.
+    const dense = css.split('@media (max-width: 899px)')[1] ?? '';
+    const sizes = [...dense.matchAll(/font-size:\s*(\d+)px/g)].map((m) => Number(m[1]));
+    expect(sizes.length).toBeGreaterThan(10);
+    expect(Math.min(...sizes)).toBeGreaterThanOrEqual(12);
+  });
+
+  it('шапка: полный lead остаётся в HTML, короткая строка для телефона, время и кнопка на месте', () => {
+    const { container } = render(<FlightBoardView board={OK_BOARD()} />);
+    expect(container.querySelector('.lead[data-lead-answer]')?.textContent).toMatch(/Онлайн-табло вылета и прилёта аэропорта Елизово.*Причину задержки табло не называет\./);
+    expect(container.querySelector('.lead-short')?.textContent).toBe('Табло вылета и прилёта Елизово, время камчатское.');
+    expect(container.querySelector('.meta-short')?.textContent).toMatch(/^Снято .*\(Камчатка\)\. Снимок до 3 минут\.$/);
+    expect(container.querySelector('.meta-short time')?.getAttribute('datetime')).toBe(container.querySelector('.snap .meta time')?.getAttribute('datetime'));
+    expect(container.querySelector('.hero-photo .onphoto .btn')?.getAttribute('href')).toBe('/flights');
+    expect(container.querySelector('[data-pin-hint]')?.textContent).toBe('☆ Закрепите свой рейс — он будет сверху');
   });
 
   it('«ещё N задержаны» — своё число у вылета и у прилёта, по направлению', () => {
@@ -520,6 +610,19 @@ describe('дедуп задержек и код-шеринга, пустой т�
     expect(container.textContent).toContain('На прочитанном табло задержек и отмен нет.');
     expect(container.textContent).toContain('На табло сейчас нет рейсов.');
     expect(container.textContent).not.toMatch(/Здесь ничего не нашлось/);
+  });
+
+  it('под табло одна ссылка на трансферы', () => {
+    const { container } = render(<FlightBoardView board={OK_BOARD()} />);
+    const link = screen.getByRole('link', { name: 'Трансфер из аэропорта →' });
+    expect(link.getAttribute('href')).toBe('/transfers');
+    expect(container.querySelectorAll('a[href="/transfers"]')).toHaveLength(1);
+    const board = container.querySelector('.board');
+    const next = container.querySelector('.next-step');
+    expect(board).toBeTruthy();
+    expect(next).toBeTruthy();
+    expect(board!.compareDocumentPosition(next!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(container.textContent).not.toMatch(/ближайшие рейсы/);
   });
 });
 

@@ -58,8 +58,10 @@ describe('турист отправляет заявку оператору, а 
     });
   }
 
-  it('кнопка каталога и карточки маршрута — «Отправить заявку»', () => {
-    expect(readFileSync('components/marketplace/MarketplaceClient.tsx', 'utf8')).toMatch(/Отправить заявку/);
+  it('кнопка карточки каталога — «Смотреть тур» (заявка подаётся на странице тура, 11.12), на странице маршрута — «Отправить заявку»', () => {
+    const catalog = readFileSync('components/marketplace/MarketplaceClient.tsx', 'utf8');
+    expect(catalog).toMatch(/Смотреть тур\n/);
+    expect(catalog).not.toMatch(/Забронировать|Купить/);
     expect(readFileSync('app/routes/[id]/_RouteDetailClient.tsx', 'utf8')).toMatch(/Отправить заявку/);
   });
 });

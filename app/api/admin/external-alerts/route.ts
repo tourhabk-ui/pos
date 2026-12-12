@@ -5,6 +5,8 @@ import { ApiResponse } from '@/types';
 import { requireAdmin } from '@/lib/auth/middleware';
 import { UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
 import { REOPENING_WINDOW_DAYS } from '@/lib/services/safety/park-reopening';
+import { BIND_WINDOW_DAYS } from '@/lib/services/safety/park-route-opening';
+import { PARK_ROUTE_OPENING_TYPE } from '@/lib/services/safety/alert-place-scope';
 
 export const dynamic = 'force-dynamic';
 
@@ -59,7 +61,9 @@ function slugify(title: string): string {
  *
  * И сводки об открытии парков за окно прохода (REOPENING_WINDOW_DAYS), не
  * отклонённые: они рождаются истёкшими, но снимают парки с закрытий, и
- * дежурный должен их видеть, чтобы отклонить ложную (DELETE по id).
+ * дежурный должен их видеть, чтобы отклонить ложную (DELETE по id). Так же —
+ * открытия маршрутов парков (#4266) за окно привязки (BIND_WINDOW_DAYS): они
+ * снимают закрытие с мест маршрута.
  */
 export async function GET(request: NextRequest) {
   try {
@@ -75,9 +79,12 @@ export async function GET(request: NextRequest) {
           OR (alert_type = 'park_reopening'
               AND ended_by IS NULL
               AND COALESCE(last_published_at, created_at) > ${UTC_WALL_NOW_SQL} - make_interval(days => $1::int))
+          OR (alert_type = $3
+              AND ended_by IS NULL
+              AND COALESCE(last_published_at, created_at) > ${UTC_WALL_NOW_SQL} - make_interval(days => $2::int))
        ORDER BY severity DESC, created_at DESC
        LIMIT 100`,
-      [REOPENING_WINDOW_DAYS]
+      [REOPENING_WINDOW_DAYS, BIND_WINDOW_DAYS, PARK_ROUTE_OPENING_TYPE]
     );
 
     return NextResponse.json({

@@ -17,16 +17,18 @@ import {
 
 const LINK = 'text-sm text-[var(--text-secondary)] hover:text-[var(--accent)] transition-colors';
 
-export function KamchatkaGuide({ variant, omitPaths }: { variant: 'full' | 'compact' | 'index'; omitPaths?: readonly string[] }) {
+export function KamchatkaGuide({ variant, omitPaths, hideHeading = false }: { variant: 'full' | 'compact' | 'index'; omitPaths?: readonly string[]; hideHeading?: boolean }) {
   const base = variant === 'index' ? guideLandings() : featuredGuideLandings();
   const omit = new Set(omitPaths ?? []);
   const items = omit.size === 0 ? base : base.filter((l) => !omit.has(l.path));
   if (variant === 'compact') {
     return (
       <nav aria-label="Гид по Камчатке" data-kamchatka-guide="compact">
-        <p className="text-xs font-semibold uppercase tracking-widest text-[var(--text-muted)] mb-3">
-          Гид по Камчатке
-        </p>
+        {!hideHeading && (
+          <p className="text-xs font-semibold uppercase tracking-widest text-[var(--text-muted)] mb-3">
+            Гид по Камчатке
+          </p>
+        )}
         <ul className="flex flex-wrap gap-x-3 gap-y-1.5">
           {items.map((l) => (
             <li key={l.path}>

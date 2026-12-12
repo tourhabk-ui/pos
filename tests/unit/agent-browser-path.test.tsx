@@ -21,6 +21,7 @@
  *      HTTP не 200.
  * Прод этим не трогается: заявка на проде легла бы в CRM как настоящая.
  */
+import { dateCardLabel } from '@/lib/tours/compact-dates';
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
@@ -129,7 +130,10 @@ describe('1. серверный HTML по ссылке агента — без J
       expect(doc.getElementById(id), id).not.toBeNull();
     }
     expect((doc.getElementById('booking-date-value') as HTMLInputElement).value).toBe(DATE);
-    expect(booking!.textContent).toContain(`Выбрана дата: ${DATE}`);
+    // Человеку — «15 июля 2099, ср»; машинная запись даты остаётся в атрибуте, теге time и скрытом поле.
+    expect(booking!.textContent).toContain(`Выбрана дата: ${dateCardLabel(DATE)}`);
+    expect(booking!.querySelector('[data-booking-date]')!.getAttribute('data-booking-date')).toBe(DATE);
+    expect(booking!.querySelector('time')!.getAttribute('datetime')).toBe(DATE);
     const people = doc.getElementById('booking-participants') as HTMLSelectElement;
     expect(people.querySelector('option[selected]')?.getAttribute('value')).toBe('3');
     expect(doc.body.innerHTML).not.toMatch(/captcha|recaptcha|hcaptcha|turnstile/i);

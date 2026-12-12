@@ -4,16 +4,18 @@ import { FISH_TEXT_REVISION, SALMON_FISH_IDS } from '@/lib/fish/fish-sources';
 import { BreadcrumbJsonLd } from '@/components/seo/JsonLd';
 import { notFound } from 'next/navigation';
 import Link from 'next/link';
-import {
-  Fish, Calendar, Trophy, MapPin, Target, Sparkles, ArrowLeft,
-} from 'lucide-react';
+import { Sparkles, ArrowLeft } from 'lucide-react';
 import { Header } from '@/components/layout/Header';
 import { FishingToursBlock } from '@/components/fish/FishingToursBlock';
 import { getFishingTours } from '@/lib/fish/fishing-tours';
-import { FISH_SPECIES, FISH_BY_ID, formatSeasonMonths } from '@/lib/fish-species';
+import { FISH_SPECIES, FISH_BY_ID, formatSeasonMonths, getActiveSpecies } from '@/lib/fish-species';
 import DescriptionWithFishLinks from '@/components/shared/DescriptionWithFishLinks';
 import { FishGuide } from '@/components/fish/FishGuide';
 import { FishAbout } from '@/components/fish/FishAbout';
+import { FishThumb } from '@/components/fish/FishThumb';
+import { SpeciesRules } from '@/components/fish/SpeciesRules';
+import { MONTH_PREPOSITIONAL, kamchatkaMonth } from '@/lib/fish/kamchatka-now';
+import '../fish-topic.css';
 import { DEFAULT_OG_IMAGE, defaultOgImages } from '@/lib/seo/og-image';
 import { fishMetaDescription, fishSearchMeta } from '@/lib/seo/fish-description';
 import { jsonLdHtml } from '@/lib/seo/json-ld-html';
@@ -95,6 +97,9 @@ export default async function FishDetailPage({ params }: Props) {
 
   // Other species (exclude current)
   const others = FISH_SPECIES.filter(f => f.id !== id).slice(0, 6);
+  const month = kamchatkaMonth();
+  const inSeasonNow = species.seasonMonths.includes(month);
+  const catchingNow = getActiveSpecies(month).filter(f => f.id !== id);
 
   return (
     <>
@@ -105,7 +110,7 @@ export default async function FishDetailPage({ params }: Props) {
         { name: species.name, url: `https://vedarai.ru/fish/${id}` },
       ]} />
       <Header />
-      <main className="pt-16 pb-16">
+      <main className="pt-16 pb-16 fish-topic">
 
         {/* Hero banner */}
         <div
@@ -122,12 +127,11 @@ export default async function FishDetailPage({ params }: Props) {
             </Link>
 
             <div className="flex items-start gap-5">
-              <div
+              <FishThumb
+                species={species}
+                size={42}
                 className="w-16 h-16 rounded-lg flex items-center justify-center flex-shrink-0"
-                style={{ background: `${species.color}20` }}
-              >
-                <Fish className="w-8 h-8" style={{ color: species.color }} />
-              </div>
+              />
               <div>
                 <h1
                   className="text-4xl md:text-5xl font-bold text-[var(--text-primary)] leading-tight"
@@ -185,7 +189,7 @@ export default async function FishDetailPage({ params }: Props) {
                         }}
                       />
                       <span
-                        className="text-[9px] font-medium hidden sm:block"
+                        className="text-xs font-medium block"
                         style={{ color: active ? species.color : 'var(--text-muted)' }}
                       >
                         {m}
@@ -194,8 +198,16 @@ export default async function FishDetailPage({ params }: Props) {
                   );
                 })}
               </div>
+              <p className="mt-3">
+                <span
+                  className={`fish-tag ${inSeasonNow ? 'fish-tag-now' : 'fish-tag-warn'}`}
+                  data-season-now={inSeasonNow ? 'in' : 'out'}
+                >
+                  {inSeasonNow ? 'сейчас в сезоне' : 'сейчас вне сезона'}
+                </span>
+              </p>
               <p className="text-sm text-[var(--text-secondary)] mt-2">
-                <span className="font-semibold" style={{ color: species.color }}>{species.season}</span>
+                <span className="font-semibold text-[var(--text-primary)]">{species.season}</span>
                 {' — '}
                 {formatSeasonMonths(species.seasonMonths) === 'Круглый год'
                   ? 'доступна круглый год'
@@ -232,45 +244,26 @@ export default async function FishDetailPage({ params }: Props) {
             />
           </section>
 
-          {/* Характеристики */}
-          <section className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div className="ds-card">
-              <div className="flex items-center gap-2 mb-2">
-                <Trophy className="w-4 h-4" style={{ color: species.color }} />
-                <span className="text-xs font-semibold text-[var(--text-secondary)] uppercase tracking-wide">
-                  Рекорд
-                </span>
+          {/* Характеристики: три факта строками (макет Эскиза 05.12.2026) */}
+          <section>
+            <dl className="ds-card divide-y divide-[var(--border)] p-0" data-species-facts="">
+              <div className="grid grid-cols-[88px_1fr] gap-2 px-4 py-3 text-sm">
+                <dt className="text-xs font-semibold uppercase tracking-wide text-[var(--text-secondary)] pt-0.5">Рекорд</dt>
+                <dd className="font-bold text-[var(--text-primary)]">{species.recordKg}</dd>
               </div>
-              <p className="text-xl font-bold text-[var(--text-primary)]">{species.recordKg}</p>
-            </div>
-            <div className="ds-card">
-              <div className="flex items-center gap-2 mb-2">
-                <MapPin className="w-4 h-4" style={{ color: species.color }} />
-                <span className="text-xs font-semibold text-[var(--text-secondary)] uppercase tracking-wide">
-                  Место
-                </span>
+              <div className="grid grid-cols-[88px_1fr] gap-2 px-4 py-3 text-sm">
+                <dt className="text-xs font-semibold uppercase tracking-wide text-[var(--text-secondary)] pt-0.5">Место</dt>
+                <dd className="text-[var(--text-primary)] leading-snug">{species.habitat}</dd>
               </div>
-              <p className="text-sm text-[var(--text-primary)] leading-snug">{species.habitat}</p>
-            </div>
-            <div className="ds-card">
-              <div className="flex items-center gap-2 mb-2">
-                <Target className="w-4 h-4" style={{ color: species.color }} />
-                <span className="text-xs font-semibold text-[var(--text-secondary)] uppercase tracking-wide">
-                  Методы ловли
-                </span>
+              <div className="grid grid-cols-[88px_1fr] gap-2 px-4 py-3 text-sm">
+                <dt className="text-xs font-semibold uppercase tracking-wide text-[var(--text-secondary)] pt-0.5">Методы</dt>
+                <dd className="flex flex-wrap gap-1">
+                  {species.methods.map(m => (
+                    <span key={m} className="text-xs px-2 py-0.5 rounded-full font-medium bg-[var(--bg-hover)] text-[var(--text-primary)]">{m}</span>
+                  ))}
+                </dd>
               </div>
-              <div className="flex flex-wrap gap-1 mt-1">
-                {species.methods.map(m => (
-                  <span
-                    key={m}
-                    className="text-xs px-2 py-0.5 rounded-full font-medium"
-                    style={{ background: `${species.color}12`, color: species.color }}
-                  >
-                    {m}
-                  </span>
-                ))}
-              </div>
-            </div>
+            </dl>
           </section>
 
           {/* Подробный разбор вида — если записан (12.11, кета). */}
@@ -278,6 +271,9 @@ export default async function FishDetailPage({ params }: Props) {
 
           {/* Очерк о виде по источникам — если записан (21.11). */}
           <FishAbout species={species} />
+
+          {/* Путёвка и правила — ниже «О виде»; лососям правила показывает OfficialSeasonNote в шапке. */}
+          {!SALMON_FISH_IDS.has(species.id) && <SpeciesRules species={species} />}
 
           {/* Интересный факт */}
           <section
@@ -298,7 +294,20 @@ export default async function FishDetailPage({ params }: Props) {
             </div>
           </section>
 
-          <FishingToursBlock tours={tours} />
+          <FishingToursBlock tours={tours} variant="rail" />
+
+          {catchingNow.length > 0 && (
+            <section aria-label={`Что ловят сейчас, в ${MONTH_PREPOSITIONAL[month - 1]}`} data-catching-now="">
+              <p className="mb-2 text-base font-bold text-[var(--text-primary)]">
+                Что ловят сейчас, в {MONTH_PREPOSITIONAL[month - 1]}
+              </p>
+              <div className="fish-chips" style={{ flexWrap: 'wrap', overflow: 'visible' }}>
+                {catchingNow.map(s => (
+                  <Link key={s.id} href={`/fish/${s.id}`} className="fish-chip">{s.name}</Link>
+                ))}
+              </div>
+            </section>
+          )}
 
           {/* Другие виды */}
           <section>
@@ -306,25 +315,10 @@ export default async function FishDetailPage({ params }: Props) {
               style={{ fontFamily: 'var(--font-playfair)' }}>
               Другие виды
             </h2>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+            <div className="fish-chips" style={{ flexWrap: 'wrap', overflow: 'visible' }}>
               {others.map(s => (
-                <Link
-                  key={s.id}
-                  href={`/fish/${s.id}`}
-                  className="ds-card flex items-center gap-3 hover:shadow-sm transition-all duration-200 group py-3"
-                >
-                  <div
-                    className="w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0"
-                    style={{ background: `${s.color}18` }}
-                  >
-                    <Fish className="w-4 h-4" style={{ color: s.color }} />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="font-semibold text-sm text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors truncate">
-                      {s.name}
-                    </p>
-                    <p className="text-[10px] text-[var(--text-muted)] truncate">{s.season}</p>
-                  </div>
+                <Link key={s.id} href={`/fish/${s.id}`} className="fish-chip" title={s.season}>
+                  {s.name}
                 </Link>
               ))}
             </div>
