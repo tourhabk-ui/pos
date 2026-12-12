@@ -28,8 +28,11 @@ import { AirportWeather } from '@/components/flights/AirportWeather';
 import { FlightBoardSearch } from '@/components/flights/FlightBoardSearch';
 import { FlightBoardStale } from '@/components/flights/FlightBoardStale';
 import { FlightGate } from '@/components/flights/FlightGate';
+import { FlightPinButton, FlightPinHint, FlightPinSync } from '@/components/flights/FlightPin';
 import { gateEligible } from '@/lib/flights/pkc-gate';
+import { flightPinId } from '@/lib/flights/flight-pin';
 import Link from 'next/link';
+import { airportBusNumbersLabel } from '@/lib/transport/airport-buses';
 import {
   FLIGHTS_ABOUT_SOURCES, FLIGHTS_ABOUT_TITLE, FLIGHTS_AIRPORT_ICAO, FLIGHTS_AIRPORT_IATA, FLIGHTS_AIRPORT_KM_TO_CITY,
 } from '@/lib/seo/flights-about';
@@ -80,7 +83,7 @@ function StatusChip({ f }: { f: BoardFlight }) {
   return <span className={`bd ${badge}`}>{label}</span>;
 }
 
-function FlightRow({ f, withDirection, now }: { f: BoardFlight; withDirection?: boolean; now: Date }) {
+function FlightRow({ f, withDirection, now, pinOrder }: { f: BoardFlight; withDirection?: boolean; now: Date; pinOrder: number }) {
   const sched = kamchatkaClock(f.scheduledAt);
   const exp = f.expectedAt ? kamchatkaClock(f.expectedAt) : null;
   const late = f.lateMinutes !== null && f.lateMinutes >= 15 ? f.lateMinutes : null;
@@ -97,7 +100,13 @@ function FlightRow({ f, withDirection, now }: { f: BoardFlight; withDirection?: 
   const isLate = f.statusKind === 'delayed' || late !== null;
 
   return (
-    <tr className={isLate ? 'row late' : 'row'} data-flight={f.flight} data-f={flightSearchText(f)}>
+    <tr
+      className={isLate ? 'row late' : 'row'}
+      data-flight={f.flight}
+      data-f={flightSearchText(f)}
+      data-pin-id={flightPinId(f)}
+      data-pin-order={pinOrder}
+    >
       {shifted ? (
         <td className="c-time shifted">
           <span className="vh">ожидается </span>
@@ -134,6 +143,14 @@ function FlightRow({ f, withDirection, now }: { f: BoardFlight; withDirection?: 
         {noteParts.length > 0 ? noteParts.join('. ') : null}
         {gateEligible(f, now) && f.cardId ? <FlightGate cardId={f.cardId} /> : null}
       </td>
+      <td className="c-pin">
+        <FlightPinButton
+          id={flightPinId(f)}
+          flight={flightNumbersLabel(f)}
+          city={f.city}
+          time={sched.time}
+        />
+      </td>
     </tr>
   );
 }
@@ -163,11 +180,12 @@ function FlightTable({
             <th>Авиакомпания</th>
             <th>Статус</th>
             <th>Примечание</th>
+            <th className="th-pin">Мой рейс</th>
           </tr>
         </thead>
         <tbody>
-          {flights.map((f) => (
-            <FlightRow key={`${f.direction}-${f.flight}-${f.scheduledAt}-${f.city}`} f={f} withDirection={withDirection} now={now} />
+          {flights.map((f, i) => (
+            <FlightRow key={`${f.direction}-${f.flight}-${f.scheduledAt}-${f.city}`} f={f} withDirection={withDirection} now={now} pinOrder={i} />
           ))}
         </tbody>
       </table>
@@ -241,7 +259,7 @@ export function FlightBoardView({ board, metar, now: nowProp }: { board: PkcBoar
   );
 
   return (
-    <div className="flights-board">
+    <div className="flights-board" data-board={allFailed ? 'failed' : 'ok'}>
 
       <header className="hero">
         <div className="hero-photo">
@@ -259,7 +277,8 @@ export function FlightBoardView({ board, metar, now: nowProp }: { board: PkcBoar
             />
             <img
               className="bgph-img"
-              alt="Корякский вулкан над перроном аэропорта Елизово. Фото: Андрей Асеев"
+              alt=""
+              aria-hidden="true"
               width={2800}
               height={2542}
               src="/img/flights/flights-hero-390.jpg"
@@ -274,10 +293,13 @@ export function FlightBoardView({ board, metar, now: nowProp }: { board: PkcBoar
                 <p className="kicker">Елизово (PKC), Петропавловск-Камчатский</p>
                 <h1>Табло аэропорта Елизово</h1>
               </div>
-              <a className="btn" href="/flights">
+              {/* Одна подпись, а не две через CSS (план Firecrawl 07.12, Эскиз):
+                  обе лежали в DOM, и текст страницы читался «Обновить
+                  страницуОбновить». Видно короткое «Обновить», полное — в
+                  aria-label. */}
+              <a className="btn" href="/flights" aria-label="Обновить страницу">
                 <RefreshIcon />
-                <span className="btn-full">Обновить страницу</span>
-                <span className="btn-short">Обновить</span>
+                <span>Обновить</span>
               </a>
             </div>
           </div>
@@ -326,6 +348,8 @@ export function FlightBoardView({ board, metar, now: nowProp }: { board: PkcBoar
         )}
 
         <div className="board">
+          <FlightPinHint />
+          <FlightPinSync />
           {/* Якоря вкладок — внутри табло, а не над шапкой: /flights#departures
               прокручивает к вкладкам, а не к верху страницы (Эскиз 04.12). */}
           <i id="delays" className="tgt" aria-hidden="true" />
@@ -397,6 +421,10 @@ export function FlightBoardView({ board, metar, now: nowProp }: { board: PkcBoar
           </section>
         </div>
 
+        <p className="next-step">
+          <Link href="/transfers">Трансфер из аэропорта →</Link>
+        </p>
+
         <section className="info" aria-label="Источник и справочная">
           <p>
             Уже вылетевшие рейсы аэропорт на табло скрывает. Источник —{' '}
@@ -410,6 +438,10 @@ export function FlightBoardView({ board, metar, now: nowProp }: { board: PkcBoar
             <span>Справочная аэропорта: {PKC_INFO_PHONE}</span>
           </a>
         </section>
+
+        <p className="buses-link">
+          <Link href="/transfers#airport-buses">Автобусы от аэропорта: {airportBusNumbersLabel()} →</Link>
+        </p>
 
         <AboutBoard />
 

@@ -254,6 +254,11 @@ withPg('кабинет оператора: чужой номер — «не на
     expect(before.operator_bookings).toHaveLength(1);
 
     const day = new Date(Date.now() + 25 * 86_400_000).toISOString().slice(0, 10);
+    // received_on — вчера по Камчатке: роут отклоняет будущую дату 400 до
+    // проверки владения. «Первое число месяца day» с 7.12 давало 01.01
+    // следующего года (day = сегодня+25). Дата «день» остаётся будущей — для
+    // открытия мест.
+    const receivedOn = new Date(Date.now() + 12 * 3_600_000 - 86_400_000).toISOString().slice(0, 10);
     // Вызовы по одному: общий пул приложения, и порядок важен для разбора.
     const results: Array<[string, number]> = [];
     const run = async (name: string, f: () => Promise<number>) => { results.push([name, await f()]); };
@@ -261,7 +266,7 @@ withPg('кабинет оператора: чужой номер — «не на
     const dp = await r('hub/operator/bookings/[id]/direct-payments');
     await run('direct-payments GET', () => call(dp, 'GET', `/api/hub/operator/bookings/${ids.booking}/direct-payments`, ids.booking));
     await run('direct-payments POST', () => call(dp, 'POST', `/api/hub/operator/bookings/${ids.booking}/direct-payments`, ids.booking,
-      { amount: 1000, method: 'cash', received_on: day.slice(0, 8) + '01' }));
+      { amount: 1000, method: 'cash', received_on: receivedOn }));
     await run('direct-payments PATCH', () => call(dp, 'PATCH', `/api/hub/operator/bookings/${ids.booking}/direct-payments`, ids.booking,
       { payment_id: ids.payment, reason: 'проверка чужой записи' }));
 

@@ -23,7 +23,7 @@ import { agentMemory } from '@/lib/agents/memory/agent-memory';
 import { knowledgeBase } from '@/lib/agents/memory/agent-knowledge';
 import { deduplicateBySimilarity, jaccardFromTokens, jaccardSimilarity, tokenizeForSimilarity } from '@/lib/utils/text-similarity';
 import { readAgentBriefing } from '@/lib/agents/warmup';
-import { firecrawlScrape, firecrawlAvailable } from '@/lib/services/ingest/firecrawl';
+import { firecrawlScrape } from '@/lib/services/ingest/firecrawl';
 import {
   SCOUT_SOURCE_EXPECTATIONS, applyRun, mapToRows, markAlertedInMap, buildSourceReport,
   evaluateDeadSources, dueForAlert, formatScoutDeadSources,
@@ -1118,8 +1118,9 @@ export async function readArticleHtml(url: string): Promise<string> {
 }
 
 /**
- * Тянет текст статьи для фактчека: Firecrawl (если ключ) → обычный fetch + грубое
- * извлечение текста из HTML. Возвращает '' при неудаче. Дайджест владельцу
+ * Тянет текст статьи для фактчека: Firecrawl (если есть ключ и адрес можно
+ * отправить в облако) → обычный fetch + грубое извлечение текста из HTML.
+ * Возвращает '' при неудаче. Дайджест владельцу
  * тогда может опереться на заголовок; в канал такая новость не идёт — модель
  * для неё не вызывается.
  */
@@ -1133,12 +1134,11 @@ export async function fetchArticleText(url: string): Promise<string> {
     const html = await readArticleHtml(tgPreview);
     return html ? telegramPostText(html, url).slice(0, 2500) : '';
   }
-  if (firecrawlAvailable()) {
-    try {
-      const page = await firecrawlScrape(url);
-      if (page?.markdown) return page.markdown.slice(0, 2500);
-    } catch { /* fallthrough */ }
-  }
+  // Firecrawl (решение владельца 06.12): отказ облака обёртка называет своей
+  // строкой в логе — нет ключа, адрес не отправлен, ошибка облака, страница
+  // с ошибкой, пустая страница. На любом отказе статья читается напрямую.
+  const scraped = await firecrawlScrape(url);
+  if (scraped.ok) return scraped.page.markdown.slice(0, 2500);
   const html = await readArticleHtml(url);
   if (!html) return '';
   // Снятие тегов — общее (lib/html/text). Сущности здесь гасятся ОПТОМ,

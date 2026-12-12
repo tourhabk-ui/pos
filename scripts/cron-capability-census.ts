@@ -11,7 +11,8 @@
  */
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { scanCapabilities, type Capability } from '../lib/agents/cron-capabilities';
+import { scanCapabilities, capabilitiesWithPdModule, type Capability } from '../lib/agents/cron-capabilities';
+import { PD_VIA_MODULE } from '../lib/agents/cron-capability-registry';
 
 const ROOT = process.cwd();
 
@@ -61,7 +62,12 @@ export function cronRoutes(): Array<{ key: string; moduleId: string }> {
 function main(): void {
   const freeze = process.argv.includes('--freeze');
   const read = makeReader();
-  const rows = cronRoutes().map(r => ({ key: r.key, ...scanCapabilities(r.moduleId, read) }));
+  const rows = cronRoutes().map(r => ({
+    key: r.key,
+    ...scanCapabilities(r.moduleId, read),
+    // pd_direct модуля, названного в PD_VIA_MODULE, — тем же правилом, что у сторожа.
+    capabilities: capabilitiesWithPdModule(r.moduleId, PD_VIA_MODULE[r.key], read),
+  }));
 
   if (freeze) {
     const body = rows

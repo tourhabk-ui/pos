@@ -27,19 +27,24 @@ export interface TempCurve {
 /**
  * Линия температуры: x — центр колонки часа, y — от верха (теплее — выше).
  * `padTop` оставляет место подписи над точкой, `padBottom` — под линией.
- * Ровная температура весь день — линия посередине, а не делением на ноль.
+ * По шкале Y минимум `minSpan` градусов (по умолчанию 6), окно по центру
+ * данных: перепад в 1° не растягивается на всю высоту. Ровный день — линия
+ * посередине. `min`/`max` в ответе — крайние значения данных, не шкалы.
  */
 export function tempCurve(
   temps: Array<number | null>,
-  opts: { col: number; height: number; padTop: number; padBottom: number },
+  opts: { col: number; height: number; padTop: number; padBottom: number; minSpan?: number },
 ): TempCurve {
   const known = temps.filter((t): t is number => t !== null && Number.isFinite(t));
   if (known.length === 0) return { points: temps.map(() => null), path: '', min: null, max: null };
   const min = Math.min(...known);
   const max = Math.max(...known);
-  const span = max - min;
+  const minSpan = opts.minSpan ?? 6;
+  const mid = (min + max) / 2;
+  const span = Math.max(max - min, minSpan);
+  const scaleMax = mid + span / 2;
   const inner = opts.height - opts.padTop - opts.padBottom;
-  const yOf = (t: number) => (span > 0 ? opts.padTop + ((max - t) / span) * inner : opts.padTop + inner / 2);
+  const yOf = (t: number) => opts.padTop + ((scaleMax - t) / span) * inner;
   const points = temps.map((t, i) => (t === null || !Number.isFinite(t)
     ? null
     : { x: i * opts.col + opts.col / 2, y: round2(yOf(t)), temp: t }));

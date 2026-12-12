@@ -65,6 +65,10 @@ const KNOWN_WITHOUT_EVENT: Readonly<Record<string, Known>> = {
     reason: 'SQL-константа смены статуса брони жилья; выполняет роут владельца',
     executor: 'app/api/stay/bookings/[id]/route.ts',
   },
+  'lib/leads/followup-scope.ts': {
+    reason: 'SQL-константа отметки очереди «заявку взял прогон»: пишет один ключ source_data, статус заявки не меняет; выполняет крон очереди, событие о передаче менеджеру — у него',
+    executor: 'app/api/cron/leads-followup/route.ts',
+  },
 };
 
 const EVENTS_IMPORT_RE = /from '@\/lib\/crm\/events'/;

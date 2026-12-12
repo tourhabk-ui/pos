@@ -151,3 +151,15 @@ describe('тело пуша не обрывается посреди слова 
     expect(pushCopy({ alertType: 'weather', title: 'Сильный ветер' }).body).toMatch(/^Сильный ветер\. Не выходите/);
   });
 });
+
+describe('текст тревоги без HTML-сущностей', () => {
+  it('&quot; в заголовке МЧС становится кавычками, не командой', () => {
+    const c = pushCopy({
+      alertType: 'volcanic_eruption',
+      title: 'в городском округе &quot;поселок Палана&quot; не исключается выпадение пепла',
+    });
+    expect(c.body).toContain('"поселок Палана"');
+    expect(c.body).not.toContain('&quot;');
+    expect(c.body).not.toContain('&amp;');
+  });
+});

@@ -11,6 +11,7 @@ import { ACTIVE_CONSENT_JSON_SQL, parseActiveConsent } from '@/lib/partners/mate
 import { tourOpenByLinkSql } from '@/lib/tours/public-visibility';
 import { priceUnitLabel } from '@/lib/tours/labels';
 import { cardDuration } from '@/lib/tours/card-facts';
+import { plural } from '@/lib/home/data-freshness';
 import {
   extractServices, extractFeatures, extractContacts, extractFaq,
   extractGallery, extractLegalInfo,
@@ -31,9 +32,13 @@ import { rentalPagePath } from '@/lib/rental/rental-format';
 import { publicPartnerSql } from '@/lib/partners/test-profile';
 import { platformAcceptsPayments } from '@/lib/payments/accepting';
 import { tourPhotoCaptions } from '@/lib/tours/photo-credits';
-import { landingHeroTiles, landingHeroLine, landingWho, kamchatkaDayKey, dropPeopleCount } from '@/lib/operators/landing-hero';
+import { landingHeroTiles, landingHeroLine, landingWho, landingText, kamchatkaDayKey, dropPeopleCount } from '@/lib/operators/landing-hero';
+import { landingServices, landingFeatures, landingFaq } from '@/lib/operators/landing-operator-text';
+import { LandingGuideStubs } from '@/components/operators/LandingGuideStubs';
 import { landingTourGroups } from '@/lib/operators/landing-tours';
 import { LeadStickyBar } from '@/components/operators/LeadStickyBar';
+import { loadLandingPlaces, operatorReviewCountSql } from '@/lib/operators/landing-places';
+import { LandingPlaces, LandingMchs } from '@/components/operators/LandingPlaces';
 import { kuzmichTelegramHref, kuzmichMaxHref } from '@/lib/kuzmich/start-context';
 
 export const dynamic = 'force-dynamic';
@@ -46,6 +51,12 @@ function parseScore(value: string | null | undefined): number {
   if (!value) return 0;
   const parsed = Number.parseFloat(value);
   return Number.isFinite(parsed) ? parsed : 0;
+}
+
+/** Целое число не меньше нуля из строки или числа базы; иначе null («не знаем»). */
+function countOrNull(value: unknown): number | null {
+  const n = typeof value === 'number' ? value : typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN;
+  return Number.isInteger(n) && n >= 0 ? n : null;
 }
 
 function parseCount(value: string | null | undefined): number {
@@ -79,7 +90,10 @@ async function getOperatorProfile(slug: string): Promise<OperatorProfileRow | nu
     `SELECT id, slug, name, category, description, short_description,
             hero_image, logo_image, gallery, gallery_credits, services, features, faq, season_info,
             reviews_data, contacts, location, legal_info, contact,
-            rating::text, review_count::text, is_verified,
+            rating::text, review_count::text, is_verified, experience_years, photo_url,
+            -- Живые отзывы о турах компании (часть 4 шаблона): счёт partners.review_count
+            -- с миграции 1101 никто не пересчитывает, и «отзывов нет» по нему было бы неправдой.
+            ${operatorReviewCountSql('partners')} AS tour_review_count,
             registry_status, registry_number,
             to_char(registry_checked_at AT TIME ZONE 'Asia/Kamchatka', 'DD.MM.YYYY') AS registry_checked_at,
             created_at::text,
@@ -212,7 +226,12 @@ export async function generateMetadata(
   }
 
   const title = fitTitleRequired(profile.name, OPERATOR_TITLE_TAILS);
-  const description = operatorMetaDescription(profile);
+  // Описание для поисковиков — тоже без размера группы: оно уходит в браузер (задание Фло 05.12).
+  const description = operatorMetaDescription({
+    name: profile.name,
+    short_description: landingText(profile.short_description),
+    description: landingText(profile.description),
+  });
 
   return {
     title: brandedTitle(title),
@@ -250,18 +269,23 @@ export default async function OperatorProfilePage(
   // сутки, своя страница с прайсом и заявкой.
   if (profile.category === 'cars') permanentRedirect(rentalPagePath(profile.slug));
 
-  const services  = extractServices(profile.services);
-  const features  = extractFeatures(profile.features);
+  // Тексты оператора — без размера группы (часть 4 шаблона, lib/operators/landing-operator-text).
+  const services  = landingServices(extractServices(profile.services));
+  const features  = landingFeatures(extractFeatures(profile.features));
   const contacts  = extractContacts(profile.contacts);
   const legalInfo = extractLegalInfo(profile.legal_info);
   const rating     = parseScore(profile.rating);
   const reviewCount = parseCount(profile.review_count);
+  // Не прочиталось — null: «отзывов нет» тогда не утверждается.
+  const tourReviewCount = countOrNull(profile.tour_review_count);
+  const experienceYears = profile.category === 'guide' ? countOrNull(profile.experience_years) : null;
   // Все снимки: сетка показывает шесть, просмотрщик листает все (OperatorGallery).
   const gallery   = extractGallery(profile.gallery);
-  const faq       = extractFaq(profile.faq);
+  const faq       = landingFaq(extractFaq(profile.faq));
 
   const heroImage = profile.hero_image ?? gallery[0] ?? null;
-  const tours = await getOperatorTours(profile.id);
+  // Места туров и их статусы читаются вместе с турами; отказ мест страницу не роняет (третий исход).
+  const [tours, landingPlaces] = await Promise.all([getOperatorTours(profile.id), loadLandingPlaces(profile.id)]);
   const heroCredit = heroImage ? tourPhotoCaptions([heroImage], profile.gallery_credits)[0] : null;
   const heroTiles = landingHeroTiles(tours, kamchatkaDayKey(new Date()));
   const { line: heroLine, about: aboutText } = landingHeroLine(profile.short_description, profile.description);
@@ -272,7 +296,8 @@ export default async function OperatorProfilePage(
   // seller в разметке его туров (lib/seo/tour-structured-data, аудит 01.10).
   const pageUrl = `${SITE}/operators/${profile.slug}`;
   // Первое НЕПУСТОЕ: `??` пропускал '' и оставлял организацию без описания (Н14).
-  const orgDescription = [profile.short_description, profile.description].map((t) => (t ?? '').trim()).find(Boolean) ?? null;
+  // Без размера группы — как на самой странице (задание Фло 05.12).
+  const orgDescription = [profile.short_description, profile.description].map(landingText).find(Boolean) ?? null;
   const orgJsonLd: Record<string, unknown> = {
     '@context': 'https://schema.org',
     '@type': 'Organization',
@@ -388,10 +413,16 @@ export default async function OperatorProfilePage(
           </section>
 
           {/* Длинное описание — под первым экраном, не в герое. */}
-          {aboutText && (
+          {(aboutText || experienceYears !== null) && (
             <section className="ds-card p-5">
               <h2 className="ds-h2 mb-3">{who.aboutTitle}</h2>
-              <p className="text-[var(--text-secondary)] leading-relaxed whitespace-pre-line">{aboutText}</p>
+              {aboutText && <p className="text-[var(--text-secondary)] leading-relaxed whitespace-pre-line">{aboutText}</p>}
+              {/* Стаж гид пишет в кабинете или в мессенджере (lib/guides/profile-write). */}
+              {experienceYears !== null && (
+                <p className="text-sm text-[var(--text-secondary)] mt-2">
+                  Стаж — {experienceYears} {plural(experienceYears, 'год', 'года', 'лет')}, по сведениям {who.gen}.
+                </p>
+              )}
             </section>
           )}
 
@@ -428,10 +459,16 @@ export default async function OperatorProfilePage(
             </section>
           )}
 
+          {/* Куда водит и регистрация в МЧС — часть 3 шаблона (задание Фло 05.12):
+              места из туров компании со статусом на сегодня, словами карточки места. */}
+          {tours.length > 0 && <LandingPlaces result={landingPlaces} />}
+          {tours.length > 0 && <LandingMchs who={who.nom} />}
+
           {/* Services */}
           {services.length > 0 && (
             <section className="ds-card p-5">
-              <h2 className="font-playfair text-2xl font-bold mb-4">Услуги</h2>
+              <h2 className="ds-h2 mb-1">Услуги</h2>
+              <p className="text-xs text-[var(--text-muted)] mb-4">По сведениям {who.gen}. Ведар их не проверял.</p>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 {services.map((s, i) => (
                   <div key={i} className="bg-[var(--bg-hover)] rounded-lg p-4 space-y-2">
@@ -466,7 +503,8 @@ export default async function OperatorProfilePage(
           {/* Features */}
           {features.length > 0 && (
             <section className="ds-card p-5">
-              <h2 className="font-playfair text-2xl font-bold mb-4">Особенности</h2>
+              <h2 className="ds-h2 mb-1">Особенности</h2>
+              <p className="text-xs text-[var(--text-muted)] mb-4">По сведениям {who.gen}. Ведар их не проверял.</p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {features.map((f, i) => {
                   const Icon = (f.icon && ICON_MAP[f.icon]) ? ICON_MAP[f.icon] : Shield;
@@ -489,7 +527,8 @@ export default async function OperatorProfilePage(
           {/* FAQ */}
           {faq.length > 0 && (
             <section className="ds-card p-5">
-              <h2 className="font-playfair text-2xl font-bold mb-4">Частые вопросы</h2>
+              <h2 className="ds-h2 mb-1">Частые вопросы</h2>
+              <p className="text-xs text-[var(--text-muted)] mb-4">Ответы по сведениям {who.gen}. Ведар их не проверял.</p>
               <div className="space-y-4">
                 {faq.map((item, i) => (
                   <div key={i} className="border-b border-[var(--border)] pb-4 last:border-0 last:pb-0">
@@ -500,6 +539,16 @@ export default async function OperatorProfilePage(
               </div>
             </section>
           )}
+
+          {/* Что дополнит гид — пустые заглушки, без выдуманного текста (часть 4 шаблона). */}
+          <LandingGuideStubs
+            who={who.nom}
+            isGuide={profile.category === 'guide'}
+            hasBio={Boolean(aboutText) || features.length > 0 || experienceYears !== null}
+            // Портрет из кабинета гида (partners.photo_url) — «фото нет» тогда не говорится (ревью Bugbot #4194).
+            hasPhoto={typeof profile.photo_url === 'string' && profile.photo_url.trim() !== ''}
+            noReviews={reviewCount === 0 && tourReviewCount === 0}
+          />
 
           {/* Lead form — заявка уходит в ящик этого оператора (владелец 13.10: «форму можно») */}
           <section id="lead-form" className="ds-card p-5 scroll-mt-24">

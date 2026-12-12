@@ -279,10 +279,13 @@ export default function PlaceHero({ placeId, name, heading, locationType, lat, l
               работает та же типографика, что и в заголовке. */}
           {facts && facts.length > 0 && (
             <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1 lg:mt-4 lg:gap-y-2">
+              {/* sr-only «: » и «; » — для чтения без CSS (план Firecrawl
+                  07.12: было «от Петропавловска12 км по прямой»). absolute, в
+                  gap не входят — на экране ничего не меняется. */}
               {facts.slice(0, 3).map((f) => (
                 <span key={f.label} className="flex items-baseline gap-2">
-                  <span className="text-xs text-[var(--text-muted)] lg:text-white/70">{f.label}</span>
-                  <span className="text-sm font-semibold text-[var(--text-primary)] lg:text-white/95">{f.value}</span>
+                  <span className="text-xs text-[var(--text-muted)] lg:text-white/70">{f.label}<span className="sr-only">: </span></span>
+                  <span className="text-sm font-semibold text-[var(--text-primary)] lg:text-white/95">{f.value}<span className="sr-only">; </span></span>
                 </span>
               ))}
             </div>

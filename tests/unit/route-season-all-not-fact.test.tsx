@@ -3,33 +3,17 @@
  * умолчанию, когда в имени PDF не было «winter»/«summer», и карточка писала
  * «Круглый год» маршрутам, закрытым зимой (Плоский Толбачик — июнь–сентябрь;
  * сверка 20.11: 36 таких маршрутов из 127 паспортов). Проверки — вызовом:
- * импорт, подпись карточки, подпись для MCP и Editor, сниппет поиска.
+ * подпись карточки, подпись для MCP и Editor, сниппет поиска. Сам импорт
+ * паспортов через Firecrawl удалён 10.12 по решению владельца 06.12,
+ * записанное им осталось в базе — подписи его по-прежнему читают.
  */
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/lib/db-pool', () => ({ pool: { query: vi.fn() } }));
 
-import { parseRoutes } from '@/lib/services/ingest/visitkamchatka-importer';
 import { seasonLabel } from '@/lib/routes/season-label';
 import { routeSeasonLabel } from '@/lib/places/zone-labels';
 import { routeFactsLine } from '@/lib/seo/place-meta';
-
-const UP = 'https://visitkamchatka.ru/upload/route_passports';
-
-describe('импорт паспортов: имя файла без сезона — сезон не записан', () => {
-  it('tolbachik.pdf — null, winter/summer в имени — свой сезон', () => {
-    const md = [
-      `[Восхождение на Плоский Толбачик (PDF)](${UP}/tolbachik.pdf)`,
-      `[Вилючинский водопад зимний (PDF)](${UP}/vilyuchinsky_waterfall_winter.pdf)`,
-      `[Бабий камень (PDF)](${UP}/babiy_summer.PDF)`,
-    ].join('\n');
-    expect(parseRoutes(md, true).map((r) => [r.filename, r.season])).toEqual([
-      ['tolbachik.pdf', null],
-      ['vilyuchinsky_waterfall_winter.pdf', 'winter'],
-      ['babiy_summer.PDF', 'summer'],
-    ]);
-  });
-});
 
 describe('подписи: `all` не становится «круглым годом»', () => {
   it('карточка маршрута', () => {

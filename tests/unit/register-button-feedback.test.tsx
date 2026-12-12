@@ -4,7 +4,7 @@
  * рисовался плашкой вверху формы за краем экрана, а каждая попытка жгла лимит.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 import React from 'react';
 
 vi.mock('@/contexts/AuthContext', () => ({
@@ -33,7 +33,8 @@ function fill(pw: string, consent = true) {
   fireEvent.change(screen.getByLabelText(/Email/i), { target: { value: 'flo+t@vedarai.ru' } });
   fireEvent.change(document.getElementById('reg-password')!, { target: { value: pw } });
   fireEvent.change(document.getElementById('reg-password-confirm')!, { target: { value: pw } });
-  if (consent) fireEvent.click(screen.getByRole('checkbox'));
+  // Галочка формы регистрации; у входа через Telegram/MAX (07.12) своя, вне формы.
+  if (consent) fireEvent.click(within(document.querySelector('form')!).getByRole('checkbox'));
 }
 const submit = () => fireEvent.click(screen.getByRole('button', { name: 'Зарегистрироваться' }));
 

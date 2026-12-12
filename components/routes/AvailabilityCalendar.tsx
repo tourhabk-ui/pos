@@ -60,6 +60,14 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
  *     `SLOTS_TIMEOUT_MS` — тоже «не смогли», запрос отменяется. О каждом
  *     исходе владелец экрана узнаёт через `onLoadState`.
  *
+ * 11. ЗЕЛЁНЫЙ — ТОЛЬКО ПОДТВЕРЖДЁННОЕ ОПЕРАТОРОМ (аудит бронирования 05.12).
+ *     Раньше каждый день из ответа слотов красился зелёным «доступна», хотя
+ *     у многих туров даты открыл не оператор, а Ведар (миграция 1420 и
+ *     другие), и места назвал не он. Теперь день из календаря без явного
+ *     `confirmed: true` — нейтральный, «по запросу»: его можно выбрать, и
+ *     оператор подтвердит его в ответ на заявку. Числа мест нигде не
+ *     показываются.
+ *
  * Честность: сетка рисует ровно то, что вернул /api/tours/[id]/slots (там
  * занятость считается по реальным броням). Нет дат — говорим прямо и отдаём
  * решение наверх через `onEmpty`, а не изображаем доступность.
@@ -78,8 +86,16 @@ export type CalendarLoadState = 'loading' | 'ready' | 'empty' | 'failed';
 
 interface SlotDay {
   date: string; // YYYY-MM-DD
-  /** Публичный ответ слотов: доступна. Старый пейлоад с free_slots игнорируем. */
+  /** Публичный ответ слотов: день есть в календаре тура. Старый пейлоад с free_slots игнорируем. */
   available?: boolean;
+  /**
+   * Места на этот день назвал и подтвердил оператор. Зелёным рисуется только
+   * `confirmed: true`; нет поля или `false` — «по запросу». Сервер этого поля
+   * пока не присылает: в `tour_availability` нет метки, кто открыл дату
+   * (Ведар или оператор), и она заводится отдельной правкой по плану
+   * бронирования. До тех пор ни один день зелёным не рисуется.
+   */
+  confirmed?: boolean;
 }
 
 interface OfferInfo {
@@ -137,6 +153,8 @@ function isoOf(year: number, monthIdx: number, day: number): string {
 export default function AvailabilityCalendar({ offers, onDateSelect, onEmpty, value, onDateClear, onLoadState }: AvailabilityCalendarProps) {
   const [slots, setSlots] = useState<Set<string>>(new Set());
   const [slotTours, setSlotTours] = useState<Map<string, number>>(new Map());
+  /** Дни, на которые оператор сам подтвердил места (`confirmed: true` в ответе). */
+  const [confirmedDays, setConfirmedDays] = useState<Set<string>>(new Set());
   const [load, setLoad] = useState<CalendarLoadState>('loading');
   const [ownDate, setOwnDate] = useState<string | null>(null);
   const [month, setMonth] = useState<Date | null>(null);
@@ -184,6 +202,7 @@ export default function AvailabilityCalendar({ offers, onDateSelect, onEmpty, va
       clearTimeout(timer);
       if (!alive) return;
       const merged = new Set<string>();
+      const confirmed = new Set<string>();
       const tourMap = new Map<string, number>();
       for (const { id, days } of results) {
         for (const d of days) {
@@ -191,10 +210,12 @@ export default function AvailabilityCalendar({ offers, onDateSelect, onEmpty, va
           // Число мест, если старый ответ его ещё принёс, не используем.
           if (!d.date || d.available === false) continue;
           merged.add(d.date);
+          if (d.confirmed === true) confirmed.add(d.date);
           if (!tourMap.has(d.date)) tourMap.set(d.date, id);
         }
       }
       setSlots(merged);
+      setConfirmedDays(confirmed);
       setSlotTours(tourMap);
       // Даты, которые пришли, показываем, даже если по другому туру ответа нет.
       // «Дат нет» — только когда ответили ВСЕ и пусто у всех.
@@ -381,22 +402,30 @@ export default function AvailabilityCalendar({ offers, onDateSelect, onEmpty, va
             );
           }
 
+          // Зелёный — только день с местами, подтверждёнными оператором.
+          // Остальные открытые дни нейтральные: «по запросу», выбрать можно.
+          const confirmed = confirmedDays.has(iso);
           const tone = 'var(--success)';
+          const idleBackground = confirmed ? `color-mix(in srgb, ${tone} 14%, transparent)` : 'var(--bg-card)';
+          const idleBorder = confirmed
+            ? `color-mix(in srgb, ${tone} 30%, transparent)`
+            : 'color-mix(in srgb, var(--text-secondary) 45%, transparent)';
           return (
             <button
               key={day}
               type="button"
               onClick={() => pick(iso)}
               aria-pressed={selected}
-              aria-label={`${dayMonth(iso)}, дата доступна`}
+              aria-label={`${dayMonth(iso)}, ${confirmed ? 'места подтверждены оператором' : 'дата по запросу'}`}
+              data-day-state={confirmed ? 'confirmed' : 'request'}
               className="flex flex-col items-center justify-center rounded-lg transition-all duration-200 cursor-pointer"
               style={{
                 height: 44,
-                background: selected ? 'var(--accent)' : `color-mix(in srgb, ${tone} 14%, transparent)`,
+                background: selected ? 'var(--accent)' : idleBackground,
                 // Номер дня — текстовым токеном: зелёный на зелёной заливке
                 // давал 2.5:1. Цвет доступности остаётся заливке и рамке.
                 color: selected ? 'var(--bg-card)' : 'var(--text-primary)',
-                border: `1px solid ${selected ? 'var(--accent)' : `color-mix(in srgb, ${tone} 30%, transparent)`}`,
+                border: `1px solid ${selected ? 'var(--accent)' : idleBorder}`,
                 fontWeight: 600,
               }}
             >
@@ -407,9 +436,15 @@ export default function AvailabilityCalendar({ offers, onDateSelect, onEmpty, va
       </div>
 
       <div className="flex flex-wrap gap-x-4 gap-y-1 pt-2 border-t border-[var(--border)] text-[10px] text-[var(--text-secondary)]">
+        {confirmedDays.size > 0 && (
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-sm" style={{ background: 'color-mix(in srgb, var(--success) 45%, transparent)' }} />
+            места подтвердил оператор
+          </span>
+        )}
         <span className="inline-flex items-center gap-1.5">
-          <span className="w-2.5 h-2.5 rounded-sm" style={{ background: 'color-mix(in srgb, var(--success) 45%, transparent)' }} />
-          доступна
+          <span className="w-2.5 h-2.5 rounded-sm" style={{ background: 'var(--bg-card)', border: '1px solid color-mix(in srgb, var(--text-secondary) 55%, transparent)' }} />
+          по запросу
         </span>
         <span className="inline-flex items-center gap-1.5">
           <span className="w-2.5 h-2.5 rounded-sm" style={{ background: 'var(--text-muted)', opacity: 0.4 }} />

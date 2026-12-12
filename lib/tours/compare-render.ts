@@ -38,6 +38,7 @@ import { sellerRequisitesLine } from '@/lib/tours/seller-requisites';
 import { cancellationPolicyAsWritten, CANCELLATION_ASK_OPERATOR } from '@/lib/tours/cancellation-words';
 import { operatorPagePath } from '@/lib/operators/page-link';
 import { tourPath } from '@/lib/tours/tour-url';
+import { VEDAR_SEATS_TAG } from '@/lib/tours/seats-origin';
 import { plural } from '@/lib/home/data-freshness';
 
 /** Факты одного тура из базы — те же поля, что у карточки и get_tour_details. */
@@ -85,11 +86,13 @@ export type GroupPrice =
   | { kind: 'schedule_unknown' }
   | { kind: 'no_date' }
   | { kind: 'dates_failed' }
-  | { kind: 'on'; date: string; basis: 'slot' | 'request'; total: GroupTotal };
+  /** `vedar` — дату `slot` открыл Ведар (1543): «мест хватит» не обещаем. */
+  | { kind: 'on'; date: string; basis: 'slot' | 'request'; total: GroupTotal; vedar?: boolean };
 
 /** Первая дата, где мест хватит на всю группу (nearestSlotFor). */
 export type GroupSlot =
-  | { state: 'found'; date: string; remaining: number }
+  /** `vedar` — число мест на дате назвал Ведар (1543): числа в ячейке нет. */
+  | { state: 'found'; date: string; remaining: number; vedar?: boolean }
   | { state: 'none' }
   | { state: 'failed' };
 
@@ -174,9 +177,9 @@ function groupPriceCell(row: CompareRow, people: number): Cell {
   if (g.total.kind !== 'total') {
     return { text: `${label}${tail}`, key: null, gap: g.total.kind === 'tier_miss' ? 'цену называет оператор' : 'итог не посчитан' };
   }
-  const why = g.basis === 'slot'
-    ? `первая дата, где мест хватит на ${people} чел.`
-    : 'первая дата для заявки; расписания нет';
+  const why = g.basis === 'request' ? 'первая дата для заявки; расписания нет'
+    : g.vedar === true ? `первая дата для заявки на ${people} чел.; ${VEDAR_SEATS_TAG}`
+    : `первая дата, где мест хватит на ${people} чел.`;
   return { text: `${label} — на ${longDay(g.date)} (${why})${tail}`, key: String(g.total.total) };
 }
 
@@ -284,6 +287,14 @@ function nearestCell(row: CompareRow, people: number | null, today: string): Cel
   const f = row.facts;
   if (people !== null && f.keeps_schedule === true) {
     const s = row.groupSlot;
+    if (s?.state === 'found' && s.vedar === true) {
+      // Число мест назвал Ведар (1543): его не называем и «мест хватит» не обещаем.
+      return {
+        text: `${longDay(s.date)}, ${VEDAR_SEATS_TAG} — дату открыл Ведар; `
+          + `заявку на ${people} чел. отправить можно, места подтвердит оператор`,
+        key: s.date,
+      };
+    }
     if (s?.state === 'found') return { text: `${longDay(s.date)}, свободно ${s.remaining} — мест хватит на ${people} чел.`, key: s.date };
     if (s?.state === 'none') {
       return { text: `в пределах года нет даты, где мест хватит на ${people} чел.; не обещай места`, key: null, gap: `нет даты на ${people} чел.` };
@@ -359,7 +370,11 @@ function section(criterion: Criterion, input: CompareRenderInput): Section {
     case 'nearest_date': {
       const cs = cells((r) => nearestCell(r, people, today));
       return {
-        heading: people !== null ? `Ближайшая дата, где мест хватит на ${people} чел.` : CRITERION_HEADING.nearest_date,
+        // Дата с меткой (1543) в столбце — заголовок без «мест хватит».
+        heading: people === null ? CRITERION_HEADING.nearest_date
+          : rows.some((r) => r.groupSlot?.state === 'found' && r.groupSlot.vedar === true)
+            ? `Ближайшая дата для заявки на ${people} чел.`
+            : `Ближайшая дата, где мест хватит на ${people} чел.`,
         mark: markOf(cs, 'value'),
         lines: lines(cs),
       };

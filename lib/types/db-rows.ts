@@ -618,6 +618,8 @@ export interface OpDashboardUpcomingTourRow {
   date: Date;
   bookings_count: string;
   capacity: number;
+  /** Число мест на дате назвал Ведар, а не оператор (метка 1543). */
+  vedar_seats: boolean | null;
 }
 
 // ──────────────────────────────────────────────────────────
@@ -1357,6 +1359,12 @@ export interface OperatorProfileRow {
   gallery: unknown[] | null;
   /** Адрес снимка → автор (1186): подпись «Фото: …» под снимком первого экрана. */
   gallery_credits?: unknown;
+  /** partners.experience_years — стаж гида из кабинета (lib/guides/profile-write). */
+  experience_years?: number | null;
+  /** Живые отзывы о компании (о её турах и о гиде), COUNT текстом (страница /operators/[slug]). */
+  tour_review_count?: string | null;
+  /** partners.photo_url — портрет гида из кабинета. */
+  photo_url?: string | null;
   services: unknown[] | null;
   features: unknown[] | null;
   faq: unknown[] | null;

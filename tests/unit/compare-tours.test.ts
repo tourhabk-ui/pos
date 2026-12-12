@@ -442,6 +442,30 @@ describe('сборка ответа: факты рядом, без оценки'
     const f = render([{ facts: ALFA, groupSlot: { state: 'failed' } }, { facts: BETA }], ['nearest_date'], 2);
     expect(f).toContain('ID901: даты не загрузились — не говори, что дат нет');
   });
+
+  it('дата на группу, где число мест назвал Ведар (1543): пометка без числа и без «мест хватит»', () => {
+    const v = render([{ facts: ALFA, groupSlot: { state: 'found', date: '2027-07-19', remaining: 7, vedar: true } }, { facts: BETA }], ['nearest_date'], 2);
+    const row = v.split('\n').find((l) => l.includes('ID901:')) ?? '';
+    expect(row).toContain('ID901: 19 июля 2027, места не подтверждены оператором — дату открыл Ведар; '
+      + 'заявку на 2 чел. отправить можно, места подтвердит оператор');
+    expect(row).not.toMatch(/свободно|мест хватит|\b7\b/);
+    // Заголовок столбца с такой датой — без «мест хватит».
+    expect(v).toContain('Ближайшая дата для заявки на 2 чел.');
+    expect(v).not.toContain('мест хватит');
+    // Без метки — прежние строка с числом и заголовок.
+    const plain = render([{ facts: ALFA, groupSlot: { state: 'found', date: '2027-07-19', remaining: 7 } }, { facts: BETA }], ['nearest_date'], 2);
+    expect(plain).toContain('ID901: 19 июля 2027, свободно 7 — мест хватит на 2 чел.');
+    expect(plain).toContain('Ближайшая дата, где мест хватит на 2 чел.');
+  });
+
+  it('итог за группу на дате, где число мест назвал Ведар: «первая дата для заявки» с пометкой, без «мест хватит»', () => {
+    const on = (vedar?: boolean) => ({ kind: 'on' as const, date: '2027-07-19', basis: 'slot' as const, total: { kind: 'total' as const, total: 30000 }, vedar });
+    const v = render([{ facts: ALFA, groupPrice: on(true) }, { facts: BETA }], ['price'], 2);
+    expect(v).toContain('ID901: итого за 2 чел.: 30 000 ₽ — на 19 июля 2027 (первая дата для заявки на 2 чел.; места не подтверждены оператором)');
+    expect(v).not.toContain('мест хватит');
+    const plain = render([{ facts: ALFA, groupPrice: on(false) }, { facts: BETA }], ['price'], 2);
+    expect(plain).toContain('ID901: итого за 2 чел.: 30 000 ₽ — на 19 июля 2027 (первая дата, где мест хватит на 2 чел.)');
+  });
 });
 
 describe('исполнитель: резолвер, витрина, повтор, итог за людей', () => {
@@ -524,6 +548,16 @@ describe('исполнитель: резолвер, витрина, повтор
     expect(t).toContain('ID901: итого за 2 чел.: 3 000 ₽ — на 19 июля 2027 (первая дата, где мест хватит на 2 чел.)');
     expect(t).toContain('ID902: итого за 2 чел.: 36 000 ₽ — на 15 июля 2027 (первая дата для заявки; расписания нет)');
     expect(t).toContain('ID901: 19 июля 2027, свободно 4 — мест хватит на 2 чел.');
+  });
+
+  it('дата на группу с меткой (1543): цена и ближайшая дата говорят «для заявки», числа и «мест хватит» нет', async () => {
+    slotMock.mockResolvedValue({ state: 'found', date: '2027-07-19', remaining: 4, vedar: true });
+    groupTotalMock.mockImplementation(async (tour: { id: number }) => ({ kind: 'total', total: tour.id === 901 ? 3000 : 36000 }));
+    const t = await compareToursForKuzmich({ tours: '901, 902', criteria: 'цена, ближайшая дата', people: '2' });
+    expect(t).toContain('ID901: итого за 2 чел.: 3 000 ₽ — на 19 июля 2027 (первая дата для заявки на 2 чел.; места не подтверждены оператором)');
+    expect(t).toContain('ID901: 19 июля 2027, места не подтверждены оператором — дату открыл Ведар;');
+    expect(t).toContain('Ближайшая дата для заявки на 2 чел.');
+    expect(t).not.toMatch(/мест хватит|свободно 4/);
   });
 
   it('продавец и часть слов — сравнения нет, номера туров в ответе, тур за человека не выбран', async () => {

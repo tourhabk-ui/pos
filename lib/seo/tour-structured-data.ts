@@ -8,6 +8,7 @@
  */
 
 import { stripHtmlTags } from '@/lib/text/strip-html';
+import { metaDescription } from '@/lib/seo/meta-description';
 import type { OfferAvailability } from '@/lib/tours/open-dates';
 import { seasonAhead, seasonDates } from '@/lib/tours/season';
 import { kamchatkaToday } from '@/lib/planner/calendar-days';
@@ -17,6 +18,8 @@ export interface TourSeoInput {
   id: string | number;
   title: string;
   description?: string | null;
+  /** Короткое описание тура — текст под H1 на карточке. Запас для description в JSON-LD, если полного нет. */
+  short_description?: string | null;
   base_price: string | number;
   /**
    * За что цена (`operator_tours.price_unit`): за человека, за группу, за
@@ -211,6 +214,24 @@ function buildItinerary(tour: TourSeoInput): Record<string, unknown> {
   };
 }
 
+/**
+ * description для Product и TouristTrip (GSC «Merchant listings», нет поля
+ * description, WNC-10030322).
+ *
+ * Есть полное описание — как прежде: чистый текст, обрезанный по лимиту.
+ * Полного нет — короткое описание того же тура, которое карточка показывает
+ * под H1. Только текст тура: если пусты оба поля, description не пишется и
+ * ничего не сочиняется. Цены по датам, наличие, места и размер группы сюда
+ * не добавляются.
+ */
+function tourSchemaDescription(tour: TourSeoInput, max: number): string | undefined {
+  const full = tour.description ? stripHtmlTags(tour.description).slice(0, max) : '';
+  if (full) return full;
+  const short = stripHtmlTags(tour.short_description ?? '');
+  if (!short) return undefined;
+  return short.length <= max ? short : metaDescription(short, max) || undefined;
+}
+
 export function buildTourStructuredData(
   tour: TourSeoInput,
   reviews: TourReviewSeoInput[],
@@ -281,6 +302,9 @@ export function buildTourStructuredData(
     ...(r.trip_date ? { datePublished: isoDate(r.trip_date) } : {}),
   }));
 
+  const productDescription = tourSchemaDescription(tour, 400);
+  const tripDescription = tourSchemaDescription(tour, 500);
+
   // Product — тип, под который Google реально показывает звёзды+цену в выдаче.
   const product: Record<string, unknown> = {
     '@type': 'Product',
@@ -288,9 +312,7 @@ export function buildTourStructuredData(
     // Адрес страницы — тот же канонический URL, что в @id и offers.url.
     url: canonicalUrl,
     name: tour.title,
-    ...(tour.description
-      ? { description: stripHtmlTags(tour.description).slice(0, 400) }
-      : {}),
+    ...(productDescription ? { description: productDescription } : {}),
     ...(images.length ? { image: images } : {}),
     brand: { '@type': 'Organization', name: tour.operator_name },
     ...(activityLabel ? { category: activityLabel } : {}),
@@ -307,7 +329,7 @@ export function buildTourStructuredData(
     name: tour.title,
     // Чистый текст до 500 символов: сырой HTML в разметке — мусор для
     // поисковиков, а сверхдлинное описание модели всё равно режут.
-    ...(tour.description ? { description: stripHtmlTags(String(tour.description)).slice(0, 500) } : {}),
+    ...(tripDescription ? { description: tripDescription } : {}),
     inLanguage: 'ru',
     // touristType — теги аудитории/формата (buildTouristType); локация здесь
     // не живёт — её место в location/keywords (SEO-аудит 08.08).

@@ -253,6 +253,10 @@ describe('пакеты анимации понижает сборка', () => {
     for (const p of MOTION) expect(config.transpilePackages ?? []).toContain(p);
   });
 
+  it('leaflet.markercluster 2 тоже понижается: в исходнике есть ?.', () => {
+    expect(config.transpilePackages ?? []).toContain('leaflet.markercluster');
+  });
+
   it('каждый пакет из transpilePackages стоит в node_modules', () => {
     for (const p of config.transpilePackages ?? []) {
       expect(existsSync(join(ROOT, 'node_modules', p, 'package.json')), `${p} не установлен`).toBe(true);

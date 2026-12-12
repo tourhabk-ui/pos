@@ -26,6 +26,7 @@
  */
 
 import { asLeadEntry, type LeadEntry } from '@/lib/leads/entry-values';
+import { visitSourceWords } from '@/lib/leads/visit-source';
 
 export type LeadActor = 'human' | 'agent';
 export type LeadConsent = 'page' | 'agent';
@@ -222,15 +223,20 @@ export function leadOrigin(input: LeadOriginInput): LeadOrigin {
 
   // Человек пришёл на форму по ссылке из ответа ИИ-агента (MCP-handoff, 15.08).
   const referred = text(data.mcp_handoff_id) ? ', по ссылке от ИИ-агента' : '';
+  // Откуда человек пришёл на сайт в этом визите (#4237, lib/leads/visit-source):
+  // «пришёл с dzen.ru, метка ссылки «…»». Не записано — ничего не добавляется:
+  // молчание здесь не значит «прямой заход».
+  const visit = visitSourceWords(data);
+  const came = referred + (visit ? `, ${visit}` : '');
 
   // 3. Формы сайта и боты.
-  if (SOURCE_WORDS[source]) return origin('human', SOURCE_WORDS[source] + referred, null);
+  if (SOURCE_WORDS[source]) return origin('human', SOURCE_WORDS[source] + came, null);
   // Чат виджета до 15.10 записывал заявки без телефона — не форма, но человек.
   if (data.type === 'widget') return origin('human', 'чат виджета на сайте партнёра', null);
 
   // 4. Форма без источника — страница, с которой отправлена.
   const page = leadPageUrl(url);
-  if (page) return origin('human', pageWords(page) + referred, null);
+  if (page) return origin('human', pageWords(page) + came, null);
 
   // 5. Не записано или не распознано — так и сказано.
   if (source) return origin(null, `не распознано («${source.slice(0, 40)}»)`, null);

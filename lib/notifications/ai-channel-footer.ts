@@ -25,6 +25,8 @@
  * «без эмодзи»). В подвале одна ссылка.
  */
 
+import { fitBodyWithTail } from '@/lib/notifications/ai-image-label';
+
 export interface ChannelReferral {
   label: string;
   link: string;
@@ -53,16 +55,20 @@ export function aiChannelFooter(): string {
  * Пост + подвал. `limit` — потолок сообщения (4096 у текста, 1024 у подписи
  * к фото). Не влезает — ужимается ТЕЛО, а не подвал: иначе общий срез под
  * потолок отрезал бы ссылки первыми, ведь они в конце.
+ *
+ * `lead` — строка между телом и подвалом: пометка «Иллюстрация создана ИИ»
+ * у новости с обложкой модели (`lib/notifications/ai-image-label`). Она тоже
+ * не режется. Длина тела мерится после починки разметки, которую сделает
+ * отправка (`fitBodyWithTail`): экранированные `&` и `<` раньше могли
+ * вытолкнуть подвал за потолок.
  */
 export function withAiChannelFooter(
   body: string,
   limit: number,
   fit: (text: string, limit: number) => string,
+  lead?: string,
 ): string {
   const footer = aiChannelFooter();
-  const sep = '\n\n';
-  const room = limit - footer.length - sep.length;
-  const trimmed = body.trimEnd();
-  const fitted = trimmed.length > room ? fit(trimmed, room) : trimmed;
-  return `${fitted}${sep}${footer}`;
+  const tail = lead ? `${lead}\n\n${footer}` : footer;
+  return fitBodyWithTail(body, tail, limit, fit);
 }

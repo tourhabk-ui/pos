@@ -414,8 +414,13 @@ describe('страница /flights: вёрстка v2, условия Сыщи�
     expect(container.querySelector('.photo-credit')).toBeNull();
     expect(container.textContent).not.toMatch(/Фото: Андрей Асеев|Zhuravlev|Wikimedia|CC BY-SA/);
     const img = container.querySelector('.bgph-img') as HTMLImageElement | null;
-    // Автор — только в alt (владелец: без видимой подписи).
-    expect(img?.getAttribute('alt')).toBe('Корякский вулкан над перроном аэропорта Елизово. Фото: Андрей Асеев');
+    // Фото шапки декоративное: пустой alt, без подписи и без автора.
+    expect(img?.getAttribute('alt')).toBe('');
+    expect(img?.getAttribute('aria-hidden')).toBe('true');
+    expect(img?.getAttribute('title')).toBeNull();
+    expect(container.querySelector('.hero figcaption, .hero .sr-only, .hero [class*="sr-only"]')).toBeNull();
+    expect(container.innerHTML).not.toMatch(/Андрей Асеев/);
+    expect(container.innerHTML).not.toMatch(/Корякский вулкан над перроном/);
     const sources = [...container.querySelectorAll('.hero-photo picture source')];
     expect(sources).toHaveLength(2);
     expect(sources[0]?.getAttribute('media')).toBe('(min-width: 900px)');
@@ -437,8 +442,12 @@ describe('страница /flights: вёрстка v2, условия Сыщи�
     expect(headings[0]?.textContent).toBe('Табло аэропорта Елизово');
     expect(container.querySelector('.onphoto .photo-credit')).toBeNull();
     expect(container.textContent).not.toMatch(/Фото: Андрей Асеев/);
-    expect(container.querySelector('.btn-full')?.textContent).toBe('Обновить страницу');
-    expect(container.querySelector('.btn-short')?.textContent).toBe('Обновить');
+    // Одна подпись одним узлом, полное название — в aria-label (Firecrawl 07.12).
+    const btn = container.querySelector('.onphoto .btn');
+    expect(btn?.textContent).toBe('Обновить');
+    expect(btn?.getAttribute('aria-label')).toBe('Обновить страницу');
+    expect(container.querySelector('.btn-full, .btn-short')).toBeNull();
+    expect(container.textContent).not.toMatch(/страницуОбновить/);
     expect(container.querySelector('.onphoto .btn')?.getAttribute('href')).toBe('/flights');
   });
 
@@ -481,8 +490,7 @@ describe('страница /flights: вёрстка v2, условия Сыщи�
     expect(container.querySelector('.meta-short')?.textContent).toMatch(/^Снято .*\(Камчатка\)\. Снимок до 3 минут\.$/);
     expect(container.querySelector('.meta-short time')?.getAttribute('datetime')).toBe(container.querySelector('.snap .meta time')?.getAttribute('datetime'));
     expect(container.querySelector('.hero-photo .onphoto .btn')?.getAttribute('href')).toBe('/flights');
-    // Подсказку «Мой рейс» не рисуем: закрепления рейса в этой версии нет.
-    expect(container.textContent).not.toMatch(/Закрепите свой рейс/);
+    expect(container.querySelector('[data-pin-hint]')?.textContent).toBe('☆ Закрепите свой рейс — он будет сверху');
   });
 
   it('«ещё N задержаны» — своё число у вылета и у прилёта, по направлению', () => {
@@ -602,6 +610,19 @@ describe('дедуп задержек и код-шеринга, пустой т�
     expect(container.textContent).toContain('На прочитанном табло задержек и отмен нет.');
     expect(container.textContent).toContain('На табло сейчас нет рейсов.');
     expect(container.textContent).not.toMatch(/Здесь ничего не нашлось/);
+  });
+
+  it('под табло одна ссылка на трансферы', () => {
+    const { container } = render(<FlightBoardView board={OK_BOARD()} />);
+    const link = screen.getByRole('link', { name: 'Трансфер из аэропорта →' });
+    expect(link.getAttribute('href')).toBe('/transfers');
+    expect(container.querySelectorAll('a[href="/transfers"]')).toHaveLength(1);
+    const board = container.querySelector('.board');
+    const next = container.querySelector('.next-step');
+    expect(board).toBeTruthy();
+    expect(next).toBeTruthy();
+    expect(board!.compareDocumentPosition(next!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(container.textContent).not.toMatch(/ближайшие рейсы/);
   });
 });
 
