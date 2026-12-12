@@ -74,7 +74,7 @@ describe('BookingFormClient — календарь доступности', () =
     const dayNum = Number(slotDate.slice(8, 10));
     const cell = await screen.findByRole(
       'button',
-      { name: new RegExp(`^${dayNum} \\S+, дата доступна$`) },
+      { name: new RegExp(`^${dayNum} \\S+, дата по запросу$`) },
     );
     fireEvent.click(cell);
 

@@ -119,12 +119,12 @@ describe('календарь не показывает число мест', () 
     const iso2 = (new Date(iso + 'T00:00:00') <= new Date()) ? `${d.getFullYear() + 1}-07-26` : iso;
     slotsAnswer({ 7: [{ date: iso2, free_slots: 12, available: true }] as never });
     render(<AvailabilityCalendar offers={[offer(7)]} />);
-    const btn = await screen.findByRole('button', { name: /26 \S+, дата доступна/ });
+    const btn = await screen.findByRole('button', { name: /26 \S+, дата по запросу/ });
     expect(btn).toBeInTheDocument();
     expect(btn.textContent).toBe('26');
     expect(screen.queryByText('осталось мало')).toBeNull();
     expect(screen.queryByText('есть места')).toBeNull();
-    expect(screen.getByText('доступна')).toBeInTheDocument();
+    expect(screen.getByText('по запросу')).toBeInTheDocument();
     expect(screen.getByText('недоступна')).toBeInTheDocument();
   });
 });
