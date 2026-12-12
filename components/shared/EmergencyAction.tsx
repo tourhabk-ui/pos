@@ -73,9 +73,22 @@ interface Props {
    * Сторож: tests/unit/header-over-photo.test.tsx.
    */
   overPhoto?: boolean;
+  /**
+   * Только для `header`: светлая кнопка «SOS · 112» для чистой шапки #003580
+   * (макет Эскиза v2, карточка тура, слово владельца 12.12): белая, красные
+   * только обводка и текст, высота и зона нажатия 44 px, без заливки красным.
+   * Поведение то же: ссылка на /sos и офлайн-ветка выше не меняются.
+   * Без этого пропа вид кнопки прежний (сплошная `--danger`), на других
+   * страницах ничего не сдвигается.
+   */
+  light?: boolean;
 }
 
-export function EmergencyAction({ variant = 'header', onOfflineFallback, className, style, children, label, overPhoto = false }: Props) {
+/** Светлая «SOS · 112» (макет Эскиза v2): цвета макета, обводка 2 px. */
+export const SOS_LIGHT_INK = '#C8102E';
+export const SOS_LIGHT_RING = '#E11D2E';
+
+export function EmergencyAction({ variant = 'header', onOfflineFallback, className, style, children, label, overPhoto = false, light = false }: Props) {
   const router = useRouter();
 
   const handleClick = useCallback(
@@ -134,9 +147,26 @@ export function EmergencyAction({ variant = 'header', onOfflineFallback, classNa
     textTransform: 'uppercase',
   };
 
+  // Светлый вид есть только у кнопки шапки: у плитки и таба проп ничего не меняет.
+  const lightHeader = light && variant !== 'field' && variant !== 'tab';
+
   const builtInStyle: React.CSSProperties =
     variant === 'header'
-      ? {
+      ? lightHeader
+        ? {
+            ...base,
+            height: '44px',
+            padding: '0 14px',
+            borderRadius: '10px',
+            fontSize: '14px',
+            letterSpacing: '0.02em',
+            textTransform: 'none',
+            whiteSpace: 'nowrap',
+            color: SOS_LIGHT_INK,
+            background: '#FFFFFF',
+            border: `2px solid ${SOS_LIGHT_RING}`,
+          }
+        : {
           ...base,
           gap: '6px',
           padding: '0 12px',
@@ -177,13 +207,19 @@ export function EmergencyAction({ variant = 'header', onOfflineFallback, classNa
   return (
     <Link
       href="/sos"
-      aria-label="SOS — экстренная помощь"
+      aria-label={lightHeader ? 'SOS · 112 — экстренная помощь' : 'SOS — экстренная помощь'}
       onClick={handleClick}
       data-emergency-action
       style={builtInStyle}
     >
-      <Siren size={variant === 'header' ? 15 : 18} strokeWidth={2.2} aria-hidden />
-      <span>SOS</span>
+      {lightHeader ? (
+        <span>SOS · 112</span>
+      ) : (
+        <>
+          <Siren size={variant === 'header' ? 15 : 18} strokeWidth={2.2} aria-hidden />
+          <span>SOS</span>
+        </>
+      )}
     </Link>
   );
 }

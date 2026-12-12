@@ -31,7 +31,7 @@ vi.mock('@/components/safety/SafetyWarnings', () => ({ default: () => null }));
 vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 404, json: async () => ({}) })));
 
 import TourDetailClient from '@/app/catalog/tours/[id]/_TourDetailClient';
-import { tourFaq, tourPaymentLine, type TourFaqInput } from '@/lib/tours/tour-faq';
+import { tourFaq, tourPaymentLine, tourRequestNote, withoutFreeWord, type TourFaqInput } from '@/lib/tours/tour-faq';
 import { cardDuration } from '@/lib/tours/card-facts';
 import { tourSeasonWords } from '@/lib/tours/season-words';
 import { pickupForCard } from '@/lib/tours/pickup';
@@ -72,7 +72,7 @@ describe('правило: ответ — словами разделов кар�
     const pickup = pickupForCard('hotel_pickup', 'Из гостиниц Петропавловска')!;
     expect(qa['Как попасть на тур «Вулкан Горелый»?']).toBe(`${pickup.title}. ${pickup.summary} Из гостиниц Петропавловска.`);
     expect(qa['Можно ли отменить тур «Вулкан Горелый»?'])
-      .toBe('Бесплатная отмена за 3 дня до тура. Позже удерживается 50%. Условия оператора.');
+      .toBe('Отмена без удержания за 3 дня до тура. Позже удерживается 50%. Условия оператора.');
     expect(qa['Кто проводит тур «Вулкан Горелый»?']).toBe('Тур проводит «Край Вулканов».');
   });
 
@@ -129,6 +129,21 @@ describe('правило: без ответа нет и вопроса', () => {
   });
 });
 
+describe('слово «бесплатная» в ответах FAQ (Связной 12.12)', () => {
+  it('«Бесплатная отмена» в ответе об отмене становится «отмена без удержания»', () => {
+    expect(withoutFreeWord('Бесплатная отмена за 3 дня')).toBe('Отмена без удержания за 3 дня');
+    expect(withoutFreeWord('Возможна бесплатная отмена за 3 дня')).toBe('Возможна отмена без удержания за 3 дня');
+    expect(withoutFreeWord('Отмена бесплатно за 2 дня')).toBe('Отмена без удержания за 2 дня');
+    expect(withoutFreeWord('Позже удерживается 50%')).toBe('Позже удерживается 50%');
+  });
+
+  it('ни в вопросах, ни в ответах FAQ слова «бесплатн…» нет', () => {
+    const items = tourFaq(FULL, { acceptsPayments: false });
+    expect(items.length).toBeGreaterThan(3);
+    for (const it of items) expect(`${it.question} ${it.answer}`).not.toMatch(/бесплатн/i);
+  });
+});
+
 describe('карточка тура: блок и разметка из одного массива', () => {
   const TOUR = {
     id: 62, title: 'Вулкан Горелый', description: 'Подъём к кратеру.', short_description: null,
@@ -145,7 +160,11 @@ describe('карточка тура: блок и разметка из одно�
     const { container } = render(<TourDetailClient tour={TOUR} reviews={[]} />);
     const section = screen.getByTestId('faq-section');
     expect(within(section).getByRole('heading', { name: 'Вопросы и ответы' })).toBeTruthy();
-    const visible = [...section.querySelectorAll('dt')].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]);
+    // Свёрнутый список на нативном <details>: вопрос — summary, ответ — абзац рядом.
+    const visible = [...section.querySelectorAll('details')].map((d) => [
+      d.querySelector('summary > span')?.textContent,
+      d.querySelector('p')?.textContent,
+    ]);
     const expected = tourFaq(TOUR, { acceptsPayments: platformAcceptsPayments() }).map((i) => [i.question, i.answer]);
     expect(visible).toEqual(expected);
     expect(visible.map(([q]) => q)).toContain('Сколько стоит тур «Вулкан Горелый»?');
@@ -162,8 +181,31 @@ describe('карточка тура: блок и разметка из одно�
     expect(ld!.mainEntity!.map((q) => [q.name, q.acceptedAnswer.text])).toEqual(visible);
   });
 
-  it('строка под ценой — та же, что ответ об оплате', () => {
+  it('строка под кнопкой заявки и ответ об оплате говорят одно: заявка не бронь, подтверждает оператор', () => {
     render(<TourDetailClient tour={TOUR} reviews={[]} />);
-    expect(screen.getAllByText(tourPaymentLine(platformAcceptsPayments())).length).toBeGreaterThanOrEqual(2);
+    const accepts = platformAcceptsPayments();
+    // Ответ в FAQ — прежний, из tourPaymentLine; под кнопкой — короткая строка макета v2.
+    expect(screen.getAllByText(tourPaymentLine(accepts)).length).toBeGreaterThanOrEqual(1);
+    const note = screen.getByText(tourRequestNote(accepts));
+    expect(note.textContent).toMatch(/Заявка — не бронь/);
+    expect(note.textContent).toMatch(/оператор/);
+    // Про оплату обе строки говорят одинаково: платежей Ведар не берёт, пока выключатель выключен.
+    expect(/Ведар не берёт/.test(note.textContent ?? '')).toBe(!accepts);
+    expect(/Ведар платежи не принимает/.test(tourPaymentLine(accepts))).toBe(!accepts);
+  });
+
+  it('карточка с подготовленными ответами: один FAQPage, а вопросы влиты в тот же список', () => {
+    const curated = {
+      duration: { question: 'Сколько длится тур «Вулкан Горелый»?', answer: 'Тур длится 10 часов.' },
+      includes: { question: 'Что входит в стоимость тура «Вулкан Горелый»?', answer: 'В стоимость входит гид.' },
+    };
+    const { container } = render(<TourDetailClient tour={TOUR} reviews={[]} curatedFaq={curated} />);
+    const ld = [...container.querySelectorAll('script[type="application/ld+json"]')]
+      .map((s) => JSON.parse(s.textContent ?? '{}') as { '@type'?: string; mainEntity?: Array<{ name: string }> })
+      .filter((j) => j['@type'] === 'FAQPage');
+    expect(ld).toHaveLength(1);
+    const names = ld[0].mainEntity!.map((q) => q.name);
+    expect(names.filter((n) => n.startsWith('Сколько длится'))).toHaveLength(1);
+    expect(names).toContain('Что входит в стоимость тура «Вулкан Горелый»?');
   });
 });

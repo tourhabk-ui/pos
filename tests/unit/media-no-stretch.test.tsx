@@ -121,7 +121,7 @@ describe('герой: резкий кадр не шире колонки, пол
       operator_id: 'p-1', operator_contacts: null,
     };
     const { container } = render(<TourDetailClient tour={TOUR} reviews={[]} />);
-    const frame = container.querySelector('header [data-hero-frame]') as HTMLElement;
+    const frame = container.querySelector('[data-testid="tour-hero"] [data-hero-frame]') as HTMLElement;
     expect(frame, 'герой тура снова рисует снимок во всю ширину').not.toBeNull();
     expect(frame.className).toMatch(/\bmax-w-6xl\b/);
     const sharp = within(frame).getByAltText(TOUR.title) as HTMLImageElement;

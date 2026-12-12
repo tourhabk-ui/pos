@@ -232,6 +232,11 @@ function strip(container: HTMLElement, label: string): string | null {
   return el?.nextElementSibling?.textContent ?? null;
 }
 
+/** Строка фактов под названием (макет v2, 12.12): «длительность · сложность · сезон · место». */
+function factsLine(container: HTMLElement): string {
+  return within(container).queryByTestId('tour-facts')?.textContent ?? '';
+}
+
 /** Текст секции карточки под заголовком. */
 function section(container: HTMLElement, heading: string): string {
   const h = within(container).getAllByText(heading).find((e) => e.closest('section'));
@@ -271,7 +276,7 @@ describe('длительность: одна функция — часы, «1 д
       const said = cardDuration(f);
       expect(said).not.toBeNull();
       const card = renderCard(f);
-      expect(strip(card, 'Длится')).toBe(said);
+      expect(factsLine(card).split(' · ')).toContain(said as string);
       cleanup();
       expect(flat(renderPlaceBlock(f).textContent)).toContain(said as string);
       expect((await apiTour(f)).durationText).toBe(said);
@@ -363,7 +368,11 @@ describe('сезон: записан — датами; не записан — �
   for (const f of FIXTURES) {
     it(`${f.title}`, async () => {
       const said = tourSeasonWords(f, calendarRangeOf(f.cal?.first, f.cal?.last));
-      expect(strip(renderCard(f), 'Сезон')).toBe(said);
+      // Макет v2: записанный сезон — в строке фактов теми же словами; незаписанного там нет
+      // («не записан…» остаётся в API, MCP и блоке дат, но не пустой строкой на карточке).
+      const facts = factsLine(renderCard(f));
+      if (said.startsWith('не записан')) expect(facts).not.toMatch(/не записан/);
+      else expect(facts.split(' · ')).toContain(said);
       cleanup();
       expect((await apiTour(f)).seasonText).toBe(said);
       expect(await mcpDetails(f)).toContain(`Сезон: ${said}`);
