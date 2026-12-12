@@ -35,6 +35,7 @@ import { ZH_STATIC_REVISION, zhPageUrls } from '@/lib/zh/pages';
 import { QUERY_LANDINGS } from '@/lib/seo/query-landings';
 import { loadZhDetailEntries, ZhTranslationsUnread } from '@/lib/zh/content';
 import { publicPartnerSql } from '@/lib/partners/test-profile';
+import { loadLiveSnapshotTimes, liveLastmods } from '@/lib/seo/live-snapshot';
 
 const BASE = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://vedarai.ru';
 
@@ -79,12 +80,12 @@ export async function collectSitemapEntriesWithStatus(): Promise<{ entries: Meta
   };
   // Статические страницы
   const staticPages: MetadataRoute.Sitemap = [
-    { url: BASE,                            lastModified: new Date(),  changeFrequency: 'hourly',  priority: 1.0 },
-    { url: `${BASE}/places`,               lastModified: new Date(),  changeFrequency: 'daily',   priority: 0.9 },
-    { url: `${BASE}/routes`,               lastModified: new Date(),  changeFrequency: 'daily',   priority: 0.9 },
+    { url: BASE,                            changeFrequency: 'hourly',  priority: 1.0 },
+    { url: `${BASE}/places`,               changeFrequency: 'daily',   priority: 0.9 },
+    { url: `${BASE}/routes`,               changeFrequency: 'daily',   priority: 0.9 },
     { url: `${BASE}/map`,                  lastModified: STABLE,      changeFrequency: 'daily',   priority: 0.85 },
-    { url: `${BASE}/safety`,               lastModified: new Date(),  changeFrequency: 'daily',   priority: 0.9 },
-    { url: `${BASE}/safety/incidents`,     lastModified: new Date(),  changeFrequency: 'daily',   priority: 0.8 },
+    { url: `${BASE}/safety`,               changeFrequency: 'daily',   priority: 0.9 },
+    { url: `${BASE}/safety/incidents`,     changeFrequency: 'daily',   priority: 0.8 },
     { url: `${BASE}/safety/offline`,       lastModified: STABLE,      changeFrequency: 'monthly', priority: 0.7 },
     // Safety-кластер — уникальный контент ниши (аудит 01.08): регистрация
     // МЧС, связь в поле, правила природы. Страницы существовали, но в
@@ -96,7 +97,7 @@ export async function collectSitemapEntriesWithStatus(): Promise<{ entries: Meta
     // Сводка дня (аудит 01.10): живая, на неё ведут двадцать три страницы, а в
     // sitemap её не было. Собирается на каждый запрос (force-dynamic), поэтому
     // дата — сегодняшняя.
-    { url: `${BASE}/svodka`,               lastModified: new Date(),  changeFrequency: 'daily',   priority: 0.85 },
+    { url: `${BASE}/svodka`,               changeFrequency: 'daily',   priority: 0.85 },
     // Экстренная помощь: в карте сайта только /sos (канон). Статический
     // /emergency — офлайн-шлюз без React, noindex, из sitemap убран (аудит 24.11).
     // Страница жива: кнопка SOS в офлайне и пункт «Экстренные номера» в /menu
@@ -109,7 +110,7 @@ export async function collectSitemapEntriesWithStatus(): Promise<{ entries: Meta
       url: `${BASE}${weatherPlaceHref(p)}`, lastModified: new Date(), changeFrequency: 'hourly' as const, priority: 0.75,
     })),
     // Табло аэропорта Елизово (29.10): задержки и отмены, меняется за минуты.
-    { url: `${BASE}/flights`,              lastModified: new Date(),  changeFrequency: 'hourly',  priority: 0.6 },
+    { url: `${BASE}/flights`,              changeFrequency: 'hourly',  priority: 0.6 },
     { url: `${BASE}/eco`,                  lastModified: new Date('2026-08-01'), changeFrequency: 'monthly', priority: 0.7 },
     // /planner с 14.11 открывается только после входа (слово владельца «6-3»):
     // поисковику там экран входа, и в карте сайта страницы нет. Готовые планы
@@ -142,10 +143,10 @@ export async function collectSitemapEntriesWithStatus(): Promise<{ entries: Meta
     // Дата — ревизия текста плана (кластер или общая PLANS_TEXT_REVISION), а не
     // STABLE: константа июня говорила поисковику «не менялось четыре месяца».
     // Две страницы, посчитанные из базы (разбор видимости в ответах ИИ, 19.11).
-    { url: `${BASE}/skolko-stoit-poezdka-na-kamchatku`, lastModified: new Date(), changeFrequency: 'daily', priority: 0.8 },
+    { url: `${BASE}/skolko-stoit-poezdka-na-kamchatku`, changeFrequency: 'daily', priority: 0.8 },
     // Справка о разрешениях (#3566 п.5): факты — справочник lib/safety/park-permit.
-    { url: `${BASE}/razreshenie-na-poseshchenie`, lastModified: new Date(), changeFrequency: 'weekly', priority: 0.7 },
-    { url: `${BASE}/kogda-ehat-na-kamchatku`, lastModified: new Date(), changeFrequency: 'daily', priority: 0.8 },
+    { url: `${BASE}/razreshenie-na-poseshchenie`, changeFrequency: 'weekly', priority: 0.7 },
+    { url: `${BASE}/kogda-ehat-na-kamchatku`, changeFrequency: 'daily', priority: 0.8 },
     // Посадочные Сыщика (20.11, lib/landings): lastmod — дата ревизии текста.
     ...NEW_LANDINGS.map((l) => ({
       url: `${BASE}${l.path}`, lastModified: new Date(`${l.date}T00:00:00Z`), changeFrequency: 'monthly' as const, priority: 0.7,
@@ -155,10 +156,10 @@ export async function collectSitemapEntriesWithStatus(): Promise<{ entries: Meta
       url: `${BASE}/plans/${p.slug}`, lastModified: planLastModified(p), changeFrequency: 'weekly' as const, priority: 0.8,
     })),
     { url: `${BASE}/planning`,             lastModified: STABLE,      changeFrequency: 'weekly',  priority: 0.75 },
-    { url: `${BASE}/catalog`,              lastModified: new Date(),  changeFrequency: 'daily',   priority: 0.85 },
+    { url: `${BASE}/catalog`,              changeFrequency: 'daily',   priority: 0.85 },
     // Посадочная «Рыбалка» из шапки сайта (открыта для индекса 29.09) и
     // справочник рыб — страницы были, в sitemap их не было (аудит SEO 29.09, Н9).
-    { url: `${BASE}/hub/fishing`,          lastModified: new Date(),  changeFrequency: 'daily',   priority: 0.85 },
+    { url: `${BASE}/hub/fishing`,          changeFrequency: 'daily',   priority: 0.85 },
     // Дата ревизии текста справочника — та же, что Article.dateModified (Сыщик 21.11).
     { url: `${BASE}/fish`,                 lastModified: new Date(`${FISH_PAGE_DATE}T00:00:00Z`), changeFrequency: 'monthly', priority: 0.7 },
     ...FISH_SPECIES.map((f) => ({
@@ -181,12 +182,12 @@ export async function collectSitemapEntriesWithStatus(): Promise<{ entries: Meta
     // Календарь туров (аудит 20.11): страница была в меню, но не в карте.
     // Даты выездов — живые из каталога; дата — по турам, ниже.
     { url: `${BASE}/calendar`,             changeFrequency: 'daily',   priority: 0.6 },
-    { url: `${BASE}/trending`,             lastModified: new Date(),  changeFrequency: 'daily',   priority: 0.7 },
-    { url: `${BASE}/blog`,                 lastModified: new Date(),  changeFrequency: 'daily',   priority: 0.75 },
+    { url: `${BASE}/trending`,             changeFrequency: 'daily',   priority: 0.7 },
+    { url: `${BASE}/blog`,                 changeFrequency: 'daily',   priority: 0.75 },
     // Раздел статей (11.08): двадцать шесть текстов о природе и крае, до
     // этого лежавших в справочнике МАРШРУТОВ как маршруты. Без записи здесь
     // раздел для поиска не существует — ровно так уже пропали туры (08.08).
-    { url: `${BASE}/articles`,             lastModified: new Date(),  changeFrequency: 'weekly',  priority: 0.75 },
+    { url: `${BASE}/articles`,             changeFrequency: 'weekly',  priority: 0.75 },
     { url: `${BASE}/guides`,               lastModified: STABLE,      changeFrequency: 'weekly',  priority: 0.75 },
     { url: `${BASE}/prilozheniya`,         lastModified: STABLE,      changeFrequency: 'weekly',  priority: 0.7 },
     { url: `${BASE}/about`,                lastModified: STABLE,      changeFrequency: 'monthly', priority: 0.7 },
@@ -536,6 +537,25 @@ export async function collectSitemapEntriesWithStatus(): Promise<{ entries: Meta
     const at = latestModified(section);
     const page = staticLive.find((e) => e.url === url);
     if (at && page) page.lastModified = at;
+  }
+  // Живые страницы (/, /safety, /svodka, /flights и др.): lastmod —
+  // время СНИМКА их данных или дата правки записей, из которых они считаются, а
+  // не время запроса карты (Сыщик 05.12; прежде у 18 адресов стоял `new Date()`,
+  // и поисковик перестаёт верить lastmod сайта целиком). Времени нет — у адреса
+  // нет `<lastmod>`, а не «сейчас». Источники и правила — lib/seo/live-snapshot.
+  {
+    const snapshots = await loadLiveSnapshotTimes();
+    const live = liveLastmods(
+      snapshots,
+      { tours: latestModified(marketplacePages), stays: latestModified(accommodationPages) },
+      BASE,
+    );
+    for (const page of staticLive) {
+      if (!live.has(page.url)) continue;
+      const at = live.get(page.url);
+      if (at) page.lastModified = at;
+      else delete page.lastModified;
+    }
   }
   // Хаб /park: вводный текст (21.11) — тоже правка страницы; дата — позднейшая
   // из записей парков и ревизии текста.
