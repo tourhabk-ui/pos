@@ -156,3 +156,12 @@ describe('/llms.txt — туры по правилу 1в (слово владе�
     expect(tourSql.replace(nearestFreeDateSql('ot'), '')).not.toMatch(/\bLIMIT\b|\bORDER BY\b/);
   });
 });
+
+describe('/llms.txt — сезонные посадочные (12.12)', () => {
+  it('«Коммерческие запросы» ведут на /novyj-god-na-kamchatke и /snegohodnye-tury-kamchatka', async () => {
+    const text = await body();
+    const section = text.slice(text.indexOf('## Коммерческие запросы'), text.indexOf('## Основные страницы'));
+    expect(section).toContain('](https://vedarai.ru/novyj-god-na-kamchatke)');
+    expect(section).toContain('](https://vedarai.ru/snegohodnye-tury-kamchatka)');
+  });
+});
