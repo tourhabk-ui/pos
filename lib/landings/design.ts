@@ -175,7 +175,7 @@ export const LANDING_DESIGN: Readonly<Record<string, LandingDesign>> = {
     og: og('dolina-gejzerov-kak-popast', 'Парящие склоны Долины гейзеров над рекой', USHAKOV),
     figures: [fig(KV_GEYSERS_2, 'Как проходит экскурсия в Долину гейзеров?')],
   },
-  'morskie-progulki-kamchatka': { hero: SEA },
+  'morskie-progulki-kamchatka': { hero: SEA, toursAfterLead: true, itemListOffers: true },
   'kamchatka-samostoyatelno': {
     hero: OSENNIJ_ROAD,
     og: og('kamchatka-samostoyatelno', 'Вулканы над дорогой среди осенней тундры', LAGUNA),
