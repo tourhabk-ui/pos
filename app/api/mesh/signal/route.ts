@@ -60,17 +60,12 @@ export async function GET(req: NextRequest): Promise<Response> {
   if (!connectLimiter.check(`mesh-connect:${ip}`)) {
     return new Response('Too many connections', { status: 429 });
   }
-  const genParam = req.nextUrl.searchParams.get('gen');
-  let gen = 0;
-  if (genParam !== null) {
-    if (!/^[1-9]\d{0,15}$/.test(genParam)) {
-      return new Response('Invalid gen', { status: 400 });
-    }
-    gen = Number(genParam);
-    if (!Number.isSafeInteger(gen)) {
-      return new Response('Invalid gen', { status: 400 });
-    }
-  }
+  // Ключ прошлого потока. Кривой параметр — как будто его нет: живой поток
+  // без точного ключа всё равно не отдаётся, а 400 обрывал бы своё переподключение.
+  const supersedeParam = req.nextUrl.searchParams.get('supersede');
+  const supersede = supersedeParam !== null && /^[A-Za-z0-9_-]{16,128}$/.test(supersedeParam)
+    ? supersedeParam
+    : null;
 
   const encoder = new TextEncoder();
   let keepalive: ReturnType<typeof setInterval>;
@@ -80,7 +75,7 @@ export async function GET(req: NextRequest): Promise<Response> {
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
       ctrl = controller;
-      const session = registerDevice(deviceId, room, controller, ip, gen);
+      const session = registerDevice(deviceId, room, controller, ip, supersede);
       if (!session) {
         taken = true;
         controller.close();

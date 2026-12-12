@@ -68,26 +68,6 @@ function saveDeviceId(id: string): void {
 }
 
 /**
- * Номер попытки потока. Хранится на устройстве и только растёт: перезагрузка
- * страницы и вторая вкладка не начинают с единицы, иначе опоздавший запрос
- * прошлой страницы (больший номер) забрал бы уже открытый поток.
- * Хранилище закрыто — берём время, оно тоже больше прежних номеров.
- */
-function nextSignalGen(): number {
-  const now = Date.now();
-  try {
-    const raw = deviceStorage()?.getItem('mesh-signal-gen');
-    const prev = raw === null ? 0 : Number(raw);
-    const next = Math.max(now, Number.isSafeInteger(prev) ? prev + 1 : now);
-    deviceStorage()?.setItem('mesh-signal-gen', String(next));
-    return next;
-  } catch (err) {
-    console.warn('[volcano-mesh] номер потока не сохранён:', err instanceof Error ? err.name : 'неизвестно');
-    return now;
-  }
-}
-
-/**
  * Позиция для соседей по мешу — с точностью около километра (скан
  * безопасности 25.11). Сосед в меше — любой, кто открыл карту рядом: ни
  * группы, ни проверки у меша нет, а точная позиция раз в 10 секунд позволяла
@@ -176,8 +156,11 @@ export class VolcanoMesh {
     this.room = roomOf(lat, lng);
     this.onStatusChange?.('connecting');
 
-    const gen = nextSignalGen();
-    const url = `/api/mesh/signal?deviceId=${encodeURIComponent(this.deviceId)}&room=${encodeURIComponent(this.room)}&gen=${gen}`;
+    const params = new URLSearchParams({ deviceId: this.deviceId, room: this.room });
+    // Ключ прошлого потока. Без него сервер не отдаст ещё живой поток:
+    // опоздавший запрос и сосед, знающий только deviceId, его не заберут.
+    if (this.signalToken) params.set('supersede', this.signalToken);
+    const url = `/api/mesh/signal?${params.toString()}`;
     this.sse = new EventSource(url);
     this.armConnectWatch();
 
@@ -260,8 +243,8 @@ export class VolcanoMesh {
       this.sse.close();
       this.sse = null;
     }
-    // У нового потока будет новый ключ; старый сервер уже не примет.
-    this.signalToken = null;
+    // Ключ не стираем: им новый запрос доказывает, что это тот же клиент.
+    // Свежий ключ придёт кадром session и заменит этот.
     this.onStatusChange?.('reconnecting');
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;

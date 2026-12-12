@@ -70,8 +70,7 @@ describe('поток сигналинга не висит в CONNECTING', () => 
     const first = FakeES.instances[0]!;
     expect(first.closed).toBe(false);
     expect(first.url).toContain('/api/mesh/signal');
-    const genOf = (url: string) => Number(new URL(url, 'http://localhost').searchParams.get('gen'));
-    const firstGen = genOf(first.url);
+    expect(new URL(first.url, 'http://localhost').searchParams.get('supersede')).toBeNull();
 
     await vi.advanceTimersByTimeAsync(MESH_SIGNAL_CONNECT_TIMEOUT_MS);
     expect(first.closed).toBe(true);
@@ -81,7 +80,19 @@ describe('поток сигналинга не висит в CONNECTING', () => 
     expect(FakeES.instances).toHaveLength(2);
     const second = FakeES.instances[1]!;
     expect(second.closed).toBe(false);
-    expect(genOf(second.url)).toBeGreaterThan(firstGen);
+    expect(new URL(second.url, 'http://localhost').searchParams.get('supersede')).toBeNull();
+  });
+
+  it('повторный поток после кадра session называет ключ предыдущего', async () => {
+    await mesh.start(53.02, 158.65);
+    const first = FakeES.instances[0]!;
+    first.open();
+    first.onmessage?.({ data: JSON.stringify({ type: 'session', token: 'ключ-потока-тест-123456' }) } as MessageEvent<string>);
+    first.fail();
+
+    await vi.advanceTimersByTimeAsync(1000);
+    const second = FakeES.instances[1]!;
+    expect(new URL(second.url, 'http://localhost').searchParams.get('supersede')).toBe('ключ-потока-тест-123456');
   });
 
   it('открывшийся поток таймер не рвёт и не предупреждает', async () => {

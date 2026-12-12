@@ -65,43 +65,42 @@ describe('меш: чужой deviceId не перехватывается', () =
     expect(roomOfDevice('victim')).toBe('vol-532-1588');
   });
 
-  it('переподключение с того же адреса и замена мёртвого потока разрешены', () => {
-    registerDevice('victim', 'vol-532-1588', ctrl(), '10.0.0.1');
-    expect(registerDevice('victim', 'vol-533-1588', ctrl(), '10.0.0.1')).not.toBeNull();
+  it('живой поток с того же адреса без его ключа не отдаётся, мёртвый — отдаётся', () => {
+    const first = registerDevice('victim', 'vol-532-1588', ctrl(), '10.0.0.1');
+    expect(first).not.toBeNull();
+    expect(registerDevice('victim', 'vol-533-1588', ctrl(), '10.0.0.1')).toBeNull();
+    expect(registerDevice('victim', 'vol-533-1588', ctrl(), '10.0.0.1', first!.token)).not.toBeNull();
     const dead = ctrl(false);
     registerDevice('x', 'vol-532-1588', dead, '10.0.0.2');
     expect(registerDevice('x', 'vol-532-1588', ctrl(), '10.0.0.3')).not.toBeNull();
   });
 
-  it('опоздавший запрос с меньшим номером не подменяет живой поток того же адреса', () => {
+  it('опоздавший запрос без ключа живого потока не подменяет его', () => {
     const newer = ctrl();
     const older = ctrl();
-    expect(registerDevice('victim', 'vol-532-1588', newer, '10.0.0.1', 20)).not.toBeNull();
-    expect(registerDevice('victim', 'vol-532-1588', older, '10.0.0.1', 10)).toBeNull();
+    const session = registerDevice('victim', 'vol-532-1588', newer, '10.0.0.1');
+    expect(session).not.toBeNull();
+    expect(registerDevice('victim', 'vol-532-1588', older, '10.0.0.1')).toBeNull();
+    expect(registerDevice('victim', 'vol-532-1588', older, '10.0.0.1', 'чужой-ключ-не-тот-совсем')).toBeNull();
     expect(roomOfDevice('victim')).toBe('vol-532-1588');
-    // Закрытие брошенного запроса не снимает уже принятый поток.
     removeDevice('victim', older);
     expect(roomOfDevice('victim')).toBe('vol-532-1588');
     removeDevice('victim', newer);
     expect(roomOfDevice('victim')).toBeNull();
   });
 
-  it('больший номер с того же адреса заменяет поток, с чужого адреса — нет', () => {
+  it('ключ живого потока с чужого адреса его не забирает', () => {
     const first = ctrl();
-    expect(registerDevice('victim', 'vol-532-1588', first, '10.0.0.1', 10)).not.toBeNull();
-    const second = ctrl();
-    expect(registerDevice('victim', 'vol-532-1588', second, '10.0.0.1', 11)).not.toBeNull();
-    removeDevice('victim', first);
-    expect(roomOfDevice('victim')).toBe('vol-532-1588');
-    expect(registerDevice('victim', 'vol-532-1588', ctrl(), '10.9.9.9', 99)).toBeNull();
+    const session = registerDevice('victim', 'vol-532-1588', first, '10.0.0.1');
+    expect(registerDevice('victim', 'vol-532-1588', ctrl(), '10.9.9.9', session!.token)).toBeNull();
     expect(roomOfDevice('victim')).toBe('vol-532-1588');
   });
 
   it('закрытие старого потока не выбрасывает новый', () => {
     const oldCtrl = ctrl();
     const newCtrl = ctrl();
-    registerDevice('victim', 'vol-532-1588', oldCtrl, '10.0.0.1');
-    registerDevice('victim', 'vol-532-1588', newCtrl, '10.0.0.1');
+    const first = registerDevice('victim', 'vol-532-1588', oldCtrl, '10.0.0.1');
+    registerDevice('victim', 'vol-532-1588', newCtrl, '10.0.0.1', first!.token);
     removeDevice('victim', oldCtrl);
     expect(roomOfDevice('victim')).toBe('vol-532-1588');
     removeDevice('victim', newCtrl);
@@ -187,7 +186,7 @@ describe('меш: отправителя ставит сервер, пересы
   it('переподключение выдаёт новый ключ, старый больше не принимается', async () => {
     registerDevice('victim', 'vol-532-1588', ctrl(), '10.0.0.1');
     const first = registerDevice('near', 'vol-533-1589', ctrl(), '10.0.0.2')!;
-    const second = registerDevice('near', 'vol-533-1589', ctrl(), '10.0.0.2')!;
+    const second = registerDevice('near', 'vol-533-1589', ctrl(), '10.0.0.2', first.token)!;
     expect(second.token).not.toBe(first.token);
     const stale = await signalPost(signalReq({ token: first.token, to: 'victim', message: { type: 'offer', sdp: {} } }));
     expect(stale.status).toBe(401);
