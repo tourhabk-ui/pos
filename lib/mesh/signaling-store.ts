@@ -18,6 +18,13 @@ interface SignalingConn {
    * отправителем считался `from`, который пишет сам клиент.
    */
   token: string;
+  /**
+   * Номер попытки клиента. Растёт с каждым новым потоком. Опоздавший запрос
+   * меньшего номера не подменяет уже принятый: иначе таймаут CONNECTING
+   * закрывает поток у клиента, а сервер чуть позже регистрирует старый
+   * запрос и молча отбирает живой.
+   */
+  gen: number;
 }
 
 // Global singleton — works within a single Docker process
@@ -59,21 +66,27 @@ function isAlive(conn: SignalingConn): boolean {
  * `room-peers`), любой мог открыть поток под ним и получать адресованный ему
  * сигналинг — в том числе обмен, через который сосед доносит SOS. Замена
  * разрешена, когда это похоже на переподключение того же человека: тот же
- * адрес либо старый поток уже мёртв.
+ * адрес либо старый поток уже мёртв. Номер попытки меньше уже принятого
+ * не принимается и с того же адреса: это опоздавший запрос, который клиент
+ * уже закрыл.
  */
 export function registerDevice(
   deviceId: string,
   room: string,
   controller: ReadableStreamDefaultController<Uint8Array>,
   ip: string | null = null,
+  gen = 0,
 ): { token: string } | null {
+  const attempt = Number.isSafeInteger(gen) && gen > 0 ? gen : 0;
   const prev = connections.get(deviceId);
-  if (prev && prev.controller !== controller && prev.ip !== ip && isAlive(prev)) {
-    return null;
+  if (prev && prev.controller !== controller) {
+    // Меньший номер — это уже брошенный клиентом запрос, даже с того же адреса.
+    if (attempt < prev.gen) return null;
+    if (prev.ip !== ip && isAlive(prev)) return null;
   }
   if (prev) tokens.delete(prev.token);
   const token = newToken();
-  connections.set(deviceId, { deviceId, room, controller, ip, token });
+  connections.set(deviceId, { deviceId, room, controller, ip, token, gen: attempt });
   tokens.set(token, deviceId);
   broadcastToRoom(room, { type: 'peer-joined', deviceId }, deviceId);
   return { token };

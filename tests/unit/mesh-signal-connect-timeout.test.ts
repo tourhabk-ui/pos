@@ -70,6 +70,8 @@ describe('поток сигналинга не висит в CONNECTING', () => 
     const first = FakeES.instances[0]!;
     expect(first.closed).toBe(false);
     expect(first.url).toContain('/api/mesh/signal');
+    const genOf = (url: string) => Number(new URL(url, 'http://localhost').searchParams.get('gen'));
+    const firstGen = genOf(first.url);
 
     await vi.advanceTimersByTimeAsync(MESH_SIGNAL_CONNECT_TIMEOUT_MS);
     expect(first.closed).toBe(true);
@@ -77,7 +79,9 @@ describe('поток сигналинга не висит в CONNECTING', () => 
 
     await vi.advanceTimersByTimeAsync(1000);
     expect(FakeES.instances).toHaveLength(2);
-    expect(FakeES.instances[1]!.closed).toBe(false);
+    const second = FakeES.instances[1]!;
+    expect(second.closed).toBe(false);
+    expect(genOf(second.url)).toBeGreaterThan(firstGen);
   });
 
   it('открывшийся поток таймер не рвёт и не предупреждает', async () => {

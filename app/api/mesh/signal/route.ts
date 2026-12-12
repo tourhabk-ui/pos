@@ -60,6 +60,17 @@ export async function GET(req: NextRequest): Promise<Response> {
   if (!connectLimiter.check(`mesh-connect:${ip}`)) {
     return new Response('Too many connections', { status: 429 });
   }
+  const genParam = req.nextUrl.searchParams.get('gen');
+  let gen = 0;
+  if (genParam !== null) {
+    if (!/^[1-9]\d{0,15}$/.test(genParam)) {
+      return new Response('Invalid gen', { status: 400 });
+    }
+    gen = Number(genParam);
+    if (!Number.isSafeInteger(gen)) {
+      return new Response('Invalid gen', { status: 400 });
+    }
+  }
 
   const encoder = new TextEncoder();
   let keepalive: ReturnType<typeof setInterval>;
@@ -69,7 +80,7 @@ export async function GET(req: NextRequest): Promise<Response> {
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
       ctrl = controller;
-      const session = registerDevice(deviceId, room, controller, ip);
+      const session = registerDevice(deviceId, room, controller, ip, gen);
       if (!session) {
         taken = true;
         controller.close();

@@ -73,6 +73,30 @@ describe('меш: чужой deviceId не перехватывается', () =
     expect(registerDevice('x', 'vol-532-1588', ctrl(), '10.0.0.3')).not.toBeNull();
   });
 
+  it('опоздавший запрос с меньшим номером не подменяет живой поток того же адреса', () => {
+    const newer = ctrl();
+    const older = ctrl();
+    expect(registerDevice('victim', 'vol-532-1588', newer, '10.0.0.1', 20)).not.toBeNull();
+    expect(registerDevice('victim', 'vol-532-1588', older, '10.0.0.1', 10)).toBeNull();
+    expect(roomOfDevice('victim')).toBe('vol-532-1588');
+    // Закрытие брошенного запроса не снимает уже принятый поток.
+    removeDevice('victim', older);
+    expect(roomOfDevice('victim')).toBe('vol-532-1588');
+    removeDevice('victim', newer);
+    expect(roomOfDevice('victim')).toBeNull();
+  });
+
+  it('больший номер с того же адреса заменяет поток, с чужого адреса — нет', () => {
+    const first = ctrl();
+    expect(registerDevice('victim', 'vol-532-1588', first, '10.0.0.1', 10)).not.toBeNull();
+    const second = ctrl();
+    expect(registerDevice('victim', 'vol-532-1588', second, '10.0.0.1', 11)).not.toBeNull();
+    removeDevice('victim', first);
+    expect(roomOfDevice('victim')).toBe('vol-532-1588');
+    expect(registerDevice('victim', 'vol-532-1588', ctrl(), '10.9.9.9', 99)).toBeNull();
+    expect(roomOfDevice('victim')).toBe('vol-532-1588');
+  });
+
   it('закрытие старого потока не выбрасывает новый', () => {
     const oldCtrl = ctrl();
     const newCtrl = ctrl();
