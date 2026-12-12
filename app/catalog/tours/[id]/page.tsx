@@ -12,7 +12,7 @@ import { tourPath } from '@/lib/tours/tour-url';
 import { reachForTour } from '@/lib/partners/reach';
 import TourDetailClient from './_TourDetailClient';
 import TourSafetyToday from '@/components/tours/TourSafetyToday';
-import { loadTourSafetyToday, safetyFoldSummary } from '@/lib/tours/tour-safety-today';
+import { loadTourSafetyToday, safetyFoldSummary, shouldShowSafetyToday } from '@/lib/tours/tour-safety-today';
 import { curatedTourFaq } from '@/lib/tours/tour-faq-curated';
 import { withoutGroupSize } from '@/lib/tours/client-tour';
 import { buildTourStructuredData } from '@/lib/seo/tour-structured-data';
@@ -154,12 +154,14 @@ export default async function CatalogTourDetailPage({ params }: Props) {
     }),
   ]);
   // «Безопасность маршрута сегодня» — только когда за ней есть что сказать:
-  // закрытие, жёсткое предупреждение или спокойный прочитанный статус. Серую
+  // закрытие, предупреждение (в том числе без слов о закрытии — шторм, лавины,
+  // пепел), записанный код KVERT или спокойный прочитанный статус. Серую
   // плашку без данных вместо неё не рисуем (макет Эскиза v2, слово владельца
   // 12.12): человека ведут спокойные ссылки на /weather и /svodka, а настоящее
-  // закрытие по-прежнему красное и на виду.
+  // закрытие по-прежнему красное и на виду. Правило — `shouldShowSafetyToday`
+  // (ревью Эскиза #4319: при «парк не привязан» предупреждение не теряется).
   const safetyFold = safetyFoldSummary(safetyToday);
-  const showSafetyToday = safetyFold.tone !== 'nodata' || safetyFold.alerts.length > 0;
+  const showSafetyToday = shouldShowSafetyToday(safetyToday, safetyFold);
   const promotions = promoRead.state === 'ok' ? promoRead.items.map(promotionView) : [];
   // Расписания нет, а оператору есть куда написать — первым путём на карточке
   // идёт запрос мест (04.10). «Не смог прочитать» (null) — не повод менять
