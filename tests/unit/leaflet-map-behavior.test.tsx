@@ -96,11 +96,17 @@ const h = vi.hoisted(() => {
     polygon: () => layer(),
     circle: () => layer(),
   };
-  return { state, leaflet };
+  // markercluster 2 — класс, а не L.markerClusterGroup.
+  class MarkerClusterGroup {
+    clearLayers() { state.clustered.length = 0; }
+    addLayer(l: unknown) { state.clustered.push(l); }
+    addLayers(ls: unknown[]) { state.clustered.push(...ls); }
+  }
+  return { state, leaflet, MarkerClusterGroup };
 });
 
 vi.mock('leaflet', () => h.leaflet);
-vi.mock('leaflet.markercluster', () => ({}));
+vi.mock('leaflet.markercluster', () => ({ MarkerClusterGroup: h.MarkerClusterGroup }));
 
 import LeafletMap, { LABEL_Z } from '@/components/shared/LeafletMap';
 import type { MapMarker } from '@/components/shared/leaflet-types';

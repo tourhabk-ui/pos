@@ -1,6 +1,8 @@
 /**
  * POST /api/octo/availability
- * OCTO — check availability for a product + option + date range
+ * OCTO — check availability for a product + option + date range.
+ * На дате, которую открыл Ведар, вместо числа мест — `seatsNote`
+ * (lib/octo/mappers, daySeats; план броней, пункт 0.8).
  */
 
 import { NextRequest, NextResponse } from 'next/server';

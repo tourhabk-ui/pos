@@ -7,7 +7,7 @@
  * нет» по непрочитанному табло было бы враньём (§4.0).
  */
 import {
-  loadPkcBoard, kamchatkaClock, lateWords, isDisrupted,
+  loadPkcBoard, kamchatkaClock, lateWords, isDisrupted, dedupeCodeshareFlights,
   PKC_BOARD_URL, PKC_INFO_PHONE,
   type BoardFlight, type BoardRead, type PkcBoard,
 } from '@/lib/flights/pkc-board';
@@ -67,7 +67,36 @@ export function metarLine(read: MetarRead): string {
     : `Сводка погоды аэропорта не загрузилась: ${read.reason}.`;
 }
 
-export function flightBoardText(board: PkcBoard, args: { flight?: string }, metar?: MetarRead): string {
+/** Сколько ближайших рейсов каждого направления идёт в ответ со scope «all» (ответ не раздувается). */
+export const ALL_BOARD_PER_DIRECTION = 20;
+/** Сколько задержек и отмен перечисляется в ответе со scope «all»; остальные — числом. */
+export const ALL_BOARD_DISRUPTED_SHOWN = 15;
+/** Уже вылетевшие/прилетевшие рейсы остаются в списке ещё столько минут после снимка. */
+const ALL_BOARD_LOOKBACK_MIN = 120;
+
+/** Что просит агент без номера рейса: «all» — и ближайшие рейсы; всё прочее — как раньше, только сбои. */
+export function readBoardScope(scope: string | undefined): 'disrupted' | 'all' {
+  return scope?.trim().toLowerCase() === 'all' ? 'all' : 'disrupted';
+}
+
+/** Ближайшие рейсы одного направления: от «снимок − 2 ч» по возрастанию времени, не больше ALL_BOARD_PER_DIRECTION. */
+function currentFlightLines(label: string, read: BoardRead, fetchedAt: string): string[] {
+  if (read.kind !== 'ok') return [];
+  const from = new Date(fetchedAt).getTime() - ALL_BOARD_LOOKBACK_MIN * 60_000;
+  const relevant = dedupeCodeshareFlights(read.flights)
+    .filter((f) => Math.max(new Date(f.scheduledAt).getTime(), f.expectedAt ? new Date(f.expectedAt).getTime() : 0) >= from)
+    .sort((a, b) => new Date(a.scheduledAt).getTime() - new Date(b.scheduledAt).getTime());
+  if (relevant.length === 0) return [`${label}: ближайших рейсов на табло нет.`];
+  const shown = relevant.slice(0, ALL_BOARD_PER_DIRECTION);
+  const rest = relevant.length - shown.length;
+  return [
+    `${label} (ближайшие ${shown.length}${rest > 0 ? ` из ${relevant.length}` : ''}):`,
+    ...shown.map(flightLine),
+    ...(rest > 0 ? [`…и ещё ${rest} — полное табло: ${PKC_BOARD_URL}`] : []),
+  ];
+}
+
+export function flightBoardText(board: PkcBoard, args: { flight?: string; scope?: string }, metar?: MetarRead): string {
   const fetched = kamchatkaClock(board.fetchedAt);
   const head = `Табло аэропорта Елизово (${PKC_BOARD_URL}), снято в ${fetched.time} по Камчатке. Время — камчатское.`;
   const failures = [failedLine('вылета', board.departures), failedLine('прилёта', board.arrivals)].filter(Boolean) as string[];
@@ -109,13 +138,31 @@ export function flightBoardText(board: PkcBoard, args: { flight?: string }, meta
   }
 
   const disrupted = all.filter(isDisrupted);
+  if (readBoardScope(args.scope) === 'all') {
+    const summary = disrupted.length > 0
+      ? [
+          `Задержки и отмены (${disrupted.length} из ${all.length} рейсов на табло):`,
+          ...disrupted.slice(0, ALL_BOARD_DISRUPTED_SHOWN).map(flightLine),
+          ...(disrupted.length > ALL_BOARD_DISRUPTED_SHOWN ? [`…и ещё ${disrupted.length - ALL_BOARD_DISRUPTED_SHOWN}: полное табло ${PKC_BOARD_URL}`] : []),
+        ]
+      : [`Задержек и отмен на прочитанном табло нет (рейсов на нём: ${all.length}).`];
+    return [
+      head,
+      ...summary,
+      ...currentFlightLines('Вылеты', board.departures, board.fetchedAt),
+      ...currentFlightLines('Прилёты', board.arrivals, board.fetchedAt),
+      ...failures,
+      'Причину задержки табло не называет.',
+      ...weather,
+    ].join('\n');
+  }
   const lines = disrupted.length > 0
     ? ['Задержки и отмены:', ...disrupted.map(flightLine)]
     : [`Задержек и отмен на прочитанном табло нет (рейсов на нём: ${all.length}).`];
   return [head, ...lines, ...failures, 'Причину задержки табло не называет.', ...weather].join('\n');
 }
 
-export async function flightBoardForKuzmich(args: { flight?: string }): Promise<string> {
+export async function flightBoardForKuzmich(args: { flight?: string; scope?: string }): Promise<string> {
   const [board, metar] = await Promise.all([loadPkcBoard(), loadAirportMetar()]);
   return flightBoardText(board, args, metar);
 }

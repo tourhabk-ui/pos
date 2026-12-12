@@ -20,6 +20,10 @@ import {
   levelForColor,
   kfegsIsFresh,
   kfegsPhrase,
+  seismicityGist,
+  SEISMICITY_GIST_CUT,
+  SEISMICITY_GIST_MORE,
+  SEISMICITY_GIST_MAX,
   type KfegsReading,
 } from '@/lib/services/safety/volcano-scales';
 import { parseEgsPhrase } from '@/lib/quality/channel-parity';
@@ -176,5 +180,65 @@ describe('радар читает обе шкалы, и ни одна не га�
     // Не голое «push»: оно есть в array.push(). Ищутся настоящие пути —
     // запись в ленту и отправка уведомлений.
     expect(code).not.toMatch(/external_alerts|saveEvent|saveQuakeOnce|dispatchPushAlerts|sendPush|web-push/);
+  });
+});
+
+// #4242 (09.12): графа сейсмичности резалась на 160-м символе посреди слова
+// и без признака обрезки — агент читал «…Возможные слабые г» как целую сводку.
+describe('графа сейсмичности — целыми фразами, сокращённое помечено (#4242)', () => {
+  // Живая сводка по Шивелучу из ответа MCP 08.12 (хвост восстановлен по смыслу).
+  const LONG = 'Выше фона. 11:57 поверхностное событие продолжительностью 12 мин, возможно сопровождавшее '
+    + 'газо-пепловый выброс ~5500 ± 870м над уровнем моря. Возможные слабые газо-пепловые выбросы.';
+
+  it('длинная сводка — целые фразы в пределе со своей точкой и «Полностью — на сайте КФ ЕГС», без обрывка слова', () => {
+    const g = seismicityGist(LONG)!;
+    expect(g).toBe('Выше фона. 11:57 поверхностное событие продолжительностью 12 мин, возможно сопровождавшее '
+      + `газо-пепловый выброс ~5500 ± 870м над уровнем моря. ${SEISMICITY_GIST_MORE}`);
+    expect(g).not.toMatch(/Возможные слабые г(?!азо)/);
+    // Многоточия нет: фраза целая.
+    expect(g).not.toContain('…');
+  });
+
+  it('фраза, кончающаяся числом, не получает многоточия: «75» не читается недописанным (прод 10.12)', () => {
+    const g = seismicityGist('Выше фона. Количество событий в районе вулкана 75. '
+      + `Зарегистрировано ${'событие '.repeat(20)}в районе вулкана.`)!;
+    expect(g).toBe(`Выше фона. Количество событий в районе вулкана 75. ${SEISMICITY_GIST_MORE}`);
+    expect(g).not.toMatch(/75…/);
+  });
+
+  it('первая фраза длиннее предела — по последнему пробелу, тоже помечено', () => {
+    const one = `${'слово '.repeat(40)}конец.`;
+    const g = seismicityGist(one)!;
+    expect(g.endsWith(SEISMICITY_GIST_CUT)).toBe(true);
+    const body = g.slice(0, -SEISMICITY_GIST_CUT.length);
+    expect(body.length).toBeLessThanOrEqual(SEISMICITY_GIST_MAX);
+    expect(body.endsWith('слово')).toBe(true);
+  });
+
+  it('короткая сводка не меняется и не помечается; служебные R= и Ks пред.= сняты, как прежде', () => {
+    expect(seismicityGist('Фоновая. R=2.5; Ks пред.=8.1')).toBe('Фоновая');
+    expect(seismicityGist('Фоновая')).toBe('Фоновая');
+    expect(seismicityGist(null)).toBeNull();
+  });
+
+  it('графа ровно в предел и с хвостовой точкой — целая, без пометки (ревью Bugbot #4248)', () => {
+    const exact = `${'а'.repeat(SEISMICITY_GIST_MAX - 6)} конец.`;
+    expect(exact.length).toBe(SEISMICITY_GIST_MAX + 1);
+    expect(seismicityGist(exact)).toBe(exact.slice(0, -1));
+    // Вторая фраза влезает в предел только без своей точки — тоже не теряется.
+    const two = `Первая. ${'б'.repeat(SEISMICITY_GIST_MAX - 12)} кон. Третья фраза за пределом.`;
+    expect(seismicityGist(two)).toBe(`Первая. ${'б'.repeat(SEISMICITY_GIST_MAX - 12)} кон. ${SEISMICITY_GIST_MORE}`);
+  });
+
+  it('дробное число внутри фразы фразу не делит', () => {
+    const g = seismicityGist(`Событие на глубине 2.5 км ${'в'.repeat(SEISMICITY_GIST_MAX)}`)!;
+    expect(g.startsWith('Событие на глубине 2.5 км')).toBe(true);
+    expect(g.endsWith(SEISMICITY_GIST_CUT)).toBe(true);
+  });
+
+  it('фраза для радара и Кузьмича несёт сокращённую графу с пометкой', () => {
+    const phrase = kfegsPhrase(reading('orange', 'orange', LONG));
+    expect(phrase).toContain('; сейсмичность — Выше фона.');
+    expect(phrase).toContain(`уровнем моря. ${SEISMICITY_GIST_MORE}`);
   });
 });

@@ -79,6 +79,14 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "Смержено за неделю: $COUNT PR"
 
+      # Каталог вывода агента — вне git: сообщение о проблеме
+      # (.agent-out/problem.json) не должно попасть в «изменённые файлы» шага,
+      # который открывает PR хроники, — иначе хроника не уедет.
+      - name: Каталог вывода агента вне git
+        run: |
+          mkdir -p .agent-out
+          if [ -d .git/info ]; then echo '.agent-out/' >> .git/info/exclude; fi
+
       # Claude Code (с 2.1.288) с CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 требует
       # bubblewrap; экшен ставит его сам только при allowed_non_write_users.
       - name: bubblewrap для изоляции подпроцессов
@@ -97,6 +105,38 @@ jobs:
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
 
+      # AGENTS_PROVIDER=xai: Claude Code → api.x.ai через переходник на
+      # 127.0.0.1:8787 (почему он нужен — шапка scripts/xai-anthropic-shim.mjs).
+      # Файл берётся из main отдельной выборкой, а не из рабочей копии: рука
+      # считает с ключом xAI, и код, который его видит по дороге, не должен
+      # приходить из ветки PR. У переходника ключа нет — он идёт насквозь от
+      # экшена к api.x.ai.
+      - name: Переходник xAI (только AGENTS_PROVIDER=xai)
+        if: vars.AGENTS_PROVIDER == 'xai'
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 1
+          sparse-checkout: scripts/xai-anthropic-shim.mjs
+          sparse-checkout-cone-mode: false
+          path: .xai-shim
+          persist-credentials: false
+
+      - name: Запуск переходника xAI
+        if: vars.AGENTS_PROVIDER == 'xai'
+        env:
+          # Только «задан ли» — сам ключ переходнику не отдаётся (он идёт от
+          # экшена насквозь), а пустой секрет останавливает прогон здесь.
+          XAI_KEY_SET: ${{ secrets.XAI_API_KEY != '' && 'yes' || '' }}
+        run: |
+          if [ -z "$XAI_KEY_SET" ]; then echo "::error::AGENTS_PROVIDER=xai, а секрета XAI_API_KEY нет"; exit 1; fi
+          nohup node .xai-shim/scripts/xai-anthropic-shim.mjs > "$RUNNER_TEMP/xai-shim.log" 2>&1 &
+          for _ in 1 2 3 4 5 6 7 8 9 10; do
+            curl -fsS http://127.0.0.1:8787/__health > /dev/null 2>&1 && exit 0
+            sleep 1
+          done
+          echo "::error::Переходник xAI не поднялся"; cat "$RUNNER_TEMP/xai-shim.log"; exit 1
+
       - name: Run Claude chronicler
         id: hand
         if: steps.merged.outputs.count != '0'
@@ -108,8 +148,14 @@ jobs:
         # шагов ДО, запись делает шаг ПОСЛЕ по его выводу в .agent-out/.
         # Сторож: tests/unit/loop-agents-no-token.test.ts.
         env:
-          ANTHROPIC_BASE_URL: ${{ vars.AGENTS_PROVIDER == 'anthropic' && 'https://api.anthropic.com' || 'https://openrouter.ai/api' }}
-          ANTHROPIC_DEFAULT_HAIKU_MODEL: ${{ vars.AGENTS_PROVIDER != 'anthropic' && 'anthropic/claude-haiku-5.5' || '' }}
+          ANTHROPIC_BASE_URL: ${{ vars.AGENTS_PROVIDER == 'openrouter' && 'https://openrouter.ai/api' || vars.AGENTS_PROVIDER == 'xai' && 'http://127.0.0.1:8787' || 'https://api.anthropic.com' }}
+          ANTHROPIC_DEFAULT_HAIKU_MODEL: ${{ vars.AGENTS_PROVIDER == 'openrouter' && 'anthropic/claude-haiku-5.5' || vars.AGENTS_PROVIDER == 'xai' && 'grok-4.7' || '' }}
+          # AGENTS_PROVIDER=xai: Claude Code сам зовёт лёгкую и среднюю модели
+          # (подагенты, служебные запросы) по своим именам claude-*; на api.x.ai
+          # таких нет, поэтому все роли ведут на grok-4.7. Вне xai пусто — как было.
+          ANTHROPIC_DEFAULT_SONNET_MODEL: ${{ vars.AGENTS_PROVIDER == 'xai' && 'grok-4.7' || '' }}
+          ANTHROPIC_DEFAULT_OPUS_MODEL: ${{ vars.AGENTS_PROVIDER == 'xai' && 'grok-4.7' || '' }}
+          CLAUDE_CODE_SUBAGENT_MODEL: ${{ vars.AGENTS_PROVIDER == 'xai' && 'grok-4.7' || '' }}
           CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1'
         with:
           # Ключ Console из репозиторного секрета — решение владельца 13.10:
@@ -127,12 +173,15 @@ jobs:
           # «не пополнено», а не «ключ сломан». Токен подписки рядом НЕ держать:
           # отказ должен читаться как «ключ», а не «какой из двух».
           # Сторож: tests/unit/issue-hand-model-pinned.test.ts.
-          anthropic_api_key: ${{ vars.AGENTS_PROVIDER == 'anthropic' && secrets.ANTHROPIC_API_KEY || secrets.OPENROUTER_API_KEY }}
+          # xai: пустой XAI_API_KEY НЕ падает на ключ Anthropic (он ушёл бы на api.x.ai) —
+          # вместо него идёт заведомо негодная строка, и xAI ответит 401; шаг запуска
+          # переходника ещё раньше останавливает прогон с понятной ошибкой.
+          anthropic_api_key: ${{ vars.AGENTS_PROVIDER == 'openrouter' && secrets.OPENROUTER_API_KEY || vars.AGENTS_PROVIDER == 'xai' && (secrets.XAI_API_KEY || 'XAI_API_KEY-не-задан') || secrets.ANTHROPIC_API_KEY }}
           # То же, что у issue-triage: прогон от переводчика инициирует
           # github-actions. Разрешён именно он, не '*'.
           allowed_bots: github-actions
           claude_args: |
-            --model ${{ vars.AGENTS_PROVIDER == 'anthropic' && 'claude-opus-5-5' || 'anthropic/claude-opus-5.5' }}
+            --model ${{ vars.AGENTS_PROVIDER == 'openrouter' && 'anthropic/claude-opus-5.5' || vars.AGENTS_PROVIDER == 'xai' && 'grok-4.7' || 'claude-opus-5-5' }}
             --allowedTools "Read,Write,Edit,Glob,Grep"
             --max-turns 40
           show_full_output: true
@@ -157,7 +206,43 @@ jobs:
             4. Только правка файла: ветку, коммит и draft-PR сделает следующий
                шаг (доступа к GitHub у тебя нет).
 
-            Меняй ТОЛЬКО .claude/MEMORY.md — иначе шаг после тебя PR не откроет.
+            У тебя не больше 40 ходов — это потолок прогона.
+
+            Если мешает среда (файл не читается, инструмент отказал) или задача
+            неясна, — не обходи это и не выдумывай. Запиши .agent-out/problem.json:
+            {"kind": "environment" | "task", "summary": "<одна строка>", "detail": "<подробности>"}
+            Шаг после тебя покажет его владельцу предупреждением в прогоне.
+
+            Меняй ТОЛЬКО .claude/MEMORY.md (и при нужде .agent-out/problem.json) —
+            иначе шаг после тебя PR не откроет.
+
+      # ── Сообщение агента о проблеме (аудит инструкций 11.12, п. 3) ─────────
+      # Агенту без человека нужен способ сказать «среда мешает» или «задача
+      # неясна», иначе он молчит или обходит помеху. Он пишет
+      # .agent-out/problem.json, шаг печатает предупреждение в лог прогона.
+      # Файлы рабочей копии здесь не исполняются (агент мог их переписать) —
+      # только jq над JSON. Секретов у агента нет (окружение вычищено, токена
+      # нет), читает он публичное; текст обрезан, управляющие символы заменены
+      # пробелом, знак % экранирован — новой команды GitHub текст не начнёт.
+      # Нет файла — тишина; файл пуст, не JSON или не объект — предупреждение
+      # «не разобран», а не тишина (§4.0). Сторож: tests/unit/agent-problem-report.test.ts.
+      - name: Сообщение агента о проблеме
+        if: always() && steps.hand.outcome != 'skipped'
+        run: |
+          f=.agent-out/problem.json
+          [ -f "$f" ] || { echo "Агент о проблемах не сообщал"; exit 0; }
+          if ! msg=$(jq -er '
+              def clean(n): tostring | gsub("[[:cntrl:]]"; " ") | .[0:n];
+              if type != "object" then error("не объект") else . end
+              | (if .kind == "environment" then "среда" elif .kind == "task" then "задача" else "вид не указан" end) as $k
+              | ((.summary // "") | clean(200)) as $s
+              | ((.detail // "") | clean(800)) as $d
+              | "\($k): \(if $s == "" then "без описания" else $s end)\(if $d == "" then "" else " — " + $d end)"
+              | gsub("%"; "%25")' "$f" 2>/dev/null); then
+            echo "::warning title=Агент оставил сообщение о проблеме::файл problem.json не разобран — что мешало агенту, неизвестно"
+            exit 0
+          fi
+          echo "::warning title=Агент сообщил о проблеме::$msg"
 
       # ── Запись — отдельным шагом ПОСЛЕ агента (аудит агентов 02.11) ──────
       # Токен только здесь. В PR уходит лишь .claude/MEMORY.md; правка любого

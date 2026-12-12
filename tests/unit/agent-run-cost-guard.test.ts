@@ -26,33 +26,78 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { load } from 'js-yaml';
 
 const WF_DIR = join(process.cwd(), '.github/workflows');
+
+interface AgentStep { uses?: string; with?: { claude_args?: string; prompt?: string } }
+interface WorkflowShape { jobs?: Record<string, { steps?: AgentStep[] }> }
+
+/**
+ * Шаги запуска агента — из разобранного YAML, а не поиском по тексту файла
+ * (ревью безопасности на #4305, 11.12): в `claude.yml` над аргументами стоит
+ * комментарий «# --max-turns 60 …», и первое совпадение по всему файлу
+ * находило его, а не аргумент. Правка одного аргумента проходила сторож.
+ */
+function agentSteps(src: string): AgentStep[] {
+  const doc = load(src) as WorkflowShape;
+  return Object.values(doc.jobs ?? {})
+    .flatMap((j) => j.steps ?? [])
+    .filter((s) => (s.uses ?? '').startsWith('anthropics/claude-code-action'));
+}
 
 const agentWorkflows = readdirSync(WF_DIR)
   .filter((f) => f.endsWith('.yml'))
   .map((f) => ({ name: f, src: readFileSync(join(WF_DIR, f), 'utf-8') }))
-  .filter((w) => w.src.includes('anthropics/claude-code-action'));
+  .filter((w) => w.src.includes('anthropics/claude-code-action'))
+  .map((w) => ({ ...w, steps: agentSteps(w.src) }));
+
+/** Все значения `--max-turns` в аргументах запуска шага. */
+const turnsArgs = (step: AgentStep) =>
+  [...(step.with?.claude_args ?? '').matchAll(/--max-turns\s+(\S+)/g)].map((m) => m[1]);
 
 describe('агентские прогоны: цена названа, а не досталась по умолчанию', () => {
   it('такие workflow вообще есть — иначе сторож охраняет пустоту', () => {
     expect(agentWorkflows.length).toBeGreaterThan(0);
   });
 
-  for (const { name, src } of agentWorkflows) {
+  for (const { name, src, steps } of agentWorkflows) {
+    it(`${name}: шаг запуска агента найден разбором YAML`, () => {
+      expect(steps.length, 'строка экшена есть, а шага с ним разбор не нашёл').toBeGreaterThan(0);
+    });
+
     it(`${name}: модель названа явно`, () => {
-      expect(
-        src,
-        'нет --model: цену определяет умолчание экшена, и смена пина экшена молча меняет счёт',
-      ).toMatch(/--model\s+\S+/);
+      for (const step of steps) {
+        expect(
+          step.with?.claude_args ?? '',
+          'нет --model: цену определяет умолчание экшена, и смена пина экшена молча меняет счёт',
+        ).toMatch(/--model\s+\S+/);
+      }
     });
 
     it(`${name}: потолок ходов задан`, () => {
-      const m = src.match(/--max-turns\s+(\d+)/);
-      expect(m, 'нет --max-turns: у прогона нет верхней границы вовсе').not.toBeNull();
-      // Потолок — граница на случай закружившегося агента, а не бюджет,
-      // который надо освоить. Сотня ходов — это уже не граница.
-      expect(Number(m?.[1]), 'потолок выше сотни ходов границей не является').toBeLessThanOrEqual(100);
+      for (const step of steps) {
+        const turns = turnsArgs(step);
+        // Ровно один: второй аргумент перекрыл бы первый, и сторож судил бы не тот.
+        expect(turns, 'нет --max-turns или он задан не один раз').toHaveLength(1);
+        // Потолок — граница на случай закружившегося агента, а не бюджет,
+        // который надо освоить. Сотня ходов — это уже не граница.
+        expect(Number(turns[0]), 'потолок не число или выше сотни ходов').toBeLessThanOrEqual(100);
+      }
+    });
+
+    it(`${name}: агенту назван тот же потолок ходов, что стоит в запуске`, () => {
+      // Аудит инструкций 11.12, п. 2 (слово владельца «карт бланш по всем»):
+      // агент, не знающий своего предела, обрывается на середине и не успевает
+      // сдать законченную часть. Число в промпте сверяется с аргументом
+      // --max-turns того же шага: поменяли одно — краснеет, пока не поменяют
+      // другое. Комментарии файла не участвуют — читаются аргументы и промпт.
+      for (const step of steps) {
+        const limit = turnsArgs(step)[0];
+        const named = [...(step.with?.prompt ?? '').matchAll(/не больше (\d+) ходов/g)].map((x) => x[1]);
+        expect(named, 'промпт не называет агенту его потолок ходов').not.toEqual([]);
+        expect(new Set(named), 'число ходов в промпте расходится с --max-turns').toEqual(new Set([limit]));
+      }
     });
 
     it(`${name}: агенту не поручен полный набор тестов`, () => {

@@ -48,7 +48,7 @@ export default function PrivacyPageEn() {
             <Link href="/legal/privacy" hrefLang="ru" lang="ru" className="text-[var(--ocean)] hover:underline">vedarai.ru/legal/privacy</Link>.
             Company details are given as registered, in Russian.
           </p>
-          <p className="text-sm text-[var(--text-muted)]">Version of 20 November 2026. Effective upon publication.</p>
+          <p className="text-sm text-[var(--text-muted)]">Version of 7 December 2026. Effective upon publication.</p>
 
           <section>
             <h2 className={h2}>1. General provisions</h2>
@@ -61,8 +61,10 @@ export default function PrivacyPageEn() {
             <p>
               A notification of the intention to process personal data is submitted to Roskomnadzor
               before processing begins (Part 1, Article 22 of Federal Law No. 152-FZ of 27.07.2006).
-              This page does not confirm that the Operator has been entered in the register: the entry can be checked
-              in the register of operators at pd.rkn.gov.ru.
+              {REQUISITES.shortName} is entered in the register of operators processing personal data,
+              registration number {REQUISITES.pdRegistryNumber}{' '}
+              (Roskomnadzor order No. {REQUISITES.pdRegistryOrderNumber} of {REQUISITES.pdRegistryOrderDate}).
+              The entry can be checked in the register of operators at pd.rkn.gov.ru.
             </p>
             <p>
               The Policy has been drawn up in accordance with:
@@ -381,6 +383,11 @@ export default function PrivacyPageEn() {
               Director: {REQUISITES.director}<br />
               Email for personal data matters: {mail}<br />
               User enquiries: {mail}
+            </p>
+            <p>
+              {REQUISITES.shortName} is entered in the register of operators processing personal data,
+              registration number {REQUISITES.pdRegistryNumber}{' '}
+              (Roskomnadzor order No. {REQUISITES.pdRegistryOrderNumber} of {REQUISITES.pdRegistryOrderDate}).
             </p>
           </section>
         </div>

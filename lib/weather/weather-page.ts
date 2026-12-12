@@ -22,6 +22,7 @@ import { METEOALERT_PREFIX } from '@/lib/services/safety/meteoalert';
 import { SAFETY_SOURCE_EXPECTATIONS } from '@/lib/services/safety/source-health';
 import { DEFAULT_WEATHER_SLUG, WEATHER_PLACES, weatherPlaceBySlug, type WeatherPlace } from '@/lib/weather/places';
 import { UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
+import { decodeAlertText, decodeAlertTextOpt } from '@/lib/safety/alert-text';
 import { loadUgmsForecast, type UgmsRead } from '@/lib/weather/ugms-forecast';
 import { DEFAULT_WEATHER_PLACE } from '@/lib/kuzmich/weather-tool';
 
@@ -135,10 +136,10 @@ export async function loadMeteoWarnings(now: Date = new Date()): Promise<Warning
       ),
     ]);
     const items: MeteoWarningItem[] = alerts.rows.map((r) => {
-      const title = r.title.replace(/^Росгидромет:\s*/, '');
+      const title = decodeAlertText(r.title).replace(/^Росгидромет:\s*/, '');
       return {
         title: title.charAt(0).toUpperCase() + title.slice(1),
-        text: (r.description ?? '').trim(),
+        text: (decodeAlertTextOpt(r.description) ?? '').trim(),
         severity: toSeverity(r.severity),
         until: toIso(r.expires_at),
       };

@@ -65,6 +65,12 @@ export interface WebPageModifiedInput {
   dateModified: string | Date | null | undefined;
   /** `@id` сущности карточки (TouristAttraction, TouristTrip…), если он есть. */
   mainEntityId?: string | null;
+  /**
+   * Свой `@id` узла. По умолчанию `<url>#webpage`; страница, у которой другой
+   * узел уже ссылается на WebPage по адресу (Article.mainEntityOfPage → `url`),
+   * ставит сюда этот адрес, и два узла сливаются в один.
+   */
+  id?: string | null;
 }
 
 /** Узел WebPage с dateModified; null — даты нет, узел не нужен. */
@@ -74,7 +80,7 @@ export function webPageModifiedJsonLd(input: WebPageModifiedInput): Record<strin
   return {
     '@context': 'https://schema.org',
     '@type': 'WebPage',
-    '@id': `${input.url}#webpage`,
+    '@id': input.id || `${input.url}#webpage`,
     url: input.url,
     name: input.name,
     inLanguage: 'ru',

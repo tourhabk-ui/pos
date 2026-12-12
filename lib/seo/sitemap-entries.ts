@@ -13,6 +13,7 @@ import { FISH_TEXT_REVISION } from '@/lib/fish/fish-sources';
 import { FISH_PAGE_DATE } from '@/lib/seo/fish-page';
 import { PARK_HUB_TEXT_REVISION } from '@/lib/parks/park-hub';
 import { tourPath } from '@/lib/tours/tour-url';
+import { tourFirstOrder } from '@/lib/seo/sitemap-order';
 import { publicTourSql } from '@/lib/tours/public-visibility';
 import { partnerSitemapRows } from '@/lib/seo/partner-sitemap';
 import { MetadataRoute } from 'next';
@@ -116,6 +117,8 @@ export async function collectSitemapEntriesWithStatus(): Promise<{ entries: Meta
     // Человекочитаемый первоисточник о MCP-сервере: поисковые AI-ответы читают
     // HTML, а не JSON-манифест (диагноз 15.08 — Алиса галлюцинировала «MCP нет»).
     { url: `${BASE}/mcp`,                  lastModified: new Date('2026-08-15'), changeFrequency: 'monthly', priority: 0.7 },
+    // Пилотный отчёт об аудите Vedar MCP, HTML-страница под Google Scholar (12.12).
+    { url: `${BASE}/research/vedar-mcp-audit-2026-12`, lastModified: new Date('2026-12-12'), changeFrequency: 'monthly', priority: 0.5 },
     // Журнал 21.11: /kuzmich открывается из Google, robots index, follow,
     // в карте сайта страницы не было. Достижима с таб-бара (mobile-two-taps).
     { url: `${BASE}/kuzmich`,              lastModified: new Date('2026-11-21'), changeFrequency: 'weekly',  priority: 0.7 },
@@ -574,9 +577,8 @@ export async function collectSitemapEntriesWithStatus(): Promise<{ entries: Meta
     ...parkPages,
     ...zhDetailPages,
   ];
-  return { entries, degraded };
+  return { entries: tourFirstOrder(entries, BASE), degraded };
 }
-
 
 /** Только записи — для IndexNow bulk, которому полнота не нужна для ответа. */
 export async function collectSitemapEntries(): Promise<MetadataRoute.Sitemap> {

@@ -648,6 +648,7 @@ const TOURIST_SELECTIONS: Record<string, string> = {
   'app/guides/[id]/page.tsx': 'страница гида: счёт его собственных туров (1338)',
   'lib/operators/list-query.ts': 'список компаний /operators, факты из живых туров',
   'lib/places/place-tours.ts': '«Туры сюда» на карточке места (все предложения, правило 1в)',
+  'lib/tours/related-tours.ts': '«Похожие туры» на карточке тура (Эскиз 07.12)',
   // Поиск /api/discovery/search
   'app/api/discovery/search/route.ts': 'поиск туров по AI-тегам',
   'lib/services/tours/tour.service.ts': 'поиск туров по словам и фильтрам',
@@ -708,6 +709,7 @@ const BY_LINK_READERS: Record<string, string> = {
   'lib/embed/widget-chat.ts': 'чат виджета на сайте партнёра — его витрина',
   'app/api/p/[code]/route.ts': 'подборка оператора, отправленная клиенту ссылкой',
   'lib/kuzmich/start-context-entry.ts': 'вход в бота по ссылке со страницы одного тура: открыта ли его страница',
+  'lib/zh/content.ts': 'китайская карточка /zh/tours/[slug] по прямой ссылке: только служебный тур проверки оплаты, снятый с витрины (владелец 11.12.2026); списки и sitemap файла читают publicTourSql',
 };
 
 /** Префиксы, которые перепись публичных роутов не судит, — с причиной. */

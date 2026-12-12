@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import FreeDatesPanel from './_FreeDatesPanel';
 import { isManagerSeat, useOperatorSeat } from '@/components/operator/use-operator-seat';
+import { VEDAR_SEATS_OPERATOR_NOTE, VEDAR_SEATS_OPERATOR_TAG } from '@/lib/tours/seats-origin';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -34,7 +35,13 @@ interface AvailSlot {
   booked_slots: number;
   weather_status: string;
   is_cancelled: boolean;
+  /** Число мест на дате назвал Ведар, а не оператор (метка 1543, пункт 0.8). */
+  vedar_seats?: boolean;
 }
+
+/** Сноска ячейки месяца: сумма мест дня включает число, которое назвал Ведар. */
+const VEDAR_CELL_MARK = '*';
+const VEDAR_CELL_LEGEND = `${VEDAR_CELL_MARK} — число мест хотя бы одного тура в этот день назвал Ведар, а не вы`;
 
 interface DaySummary {
   date: string;
@@ -178,6 +185,7 @@ function DayCell({
   const confCnt  = bookings.filter(b => b.booking_status === 'confirmed').length;
   const totalSlots  = avail.reduce((s, a) => s + a.available_slots, 0);
   const bookedSlots = avail.reduce((s, a) => s + a.booked_slots, 0);
+  const vedarSeats  = avail.some(a => a.vedar_seats === true);
   const weatherAlert = avail.some(a => a.weather_status === 'alert');
   const isCancelled  = avail.some(a => a.is_cancelled);
   const hasBookings  = bookings.length > 0;
@@ -238,6 +246,7 @@ function DayCell({
       {totalSlots > 0 && (
         <span className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
           {bookedSlots}/{totalSlots}
+          {vedarSeats && <span data-testid="vedar-seats-mark" title={VEDAR_CELL_LEGEND}>{VEDAR_CELL_MARK}</span>}
         </span>
       )}
 
@@ -447,6 +456,11 @@ export default function CalendarPageClient() {
   const insights = data ? buildInsights(data, maxRev, showMoney) : [];
 
   // Выбранный день
+  // Хотя бы одна дата месяца с числом мест, которое назвал Ведар: легенда
+  // объясняет сноску ячейки только тогда, когда сноска есть.
+  const monthHasVedarSeats = Object.values(data?.availability_by_date ?? {})
+    .some(list => list.some(a => a.vedar_seats === true));
+
   const selectedDay: DaySummary | null = selectedDate ? {
     date:          selectedDate,
     bookings:      data?.bookings_by_date[selectedDate] ?? [],
@@ -656,6 +670,7 @@ export default function CalendarPageClient() {
               </span>
             )}
             <span>0/8 — слоты: занято/всего</span>
+            {monthHasVedarSeats && <span data-testid="vedar-seats-legend">{VEDAR_CELL_LEGEND}</span>}
           </div>
         </div>
 
@@ -703,12 +718,20 @@ export default function CalendarPageClient() {
                       }}>
                         {a.booked_slots}/{a.available_slots}
                       </span>
+                      {a.vedar_seats === true && (
+                        <span data-testid="vedar-seats-tag" style={{ color: 'var(--warning)' }}>{VEDAR_SEATS_OPERATOR_TAG}</span>
+                      )}
                       {a.weather_status === 'alert' && (
                         <CloudLightning className="w-3 h-3" style={{ color: 'var(--warning)' }} />
                       )}
                     </div>
                   </div>
                 ))}
+                {selectedDay.avail.some(a => a.vedar_seats === true) && (
+                  <p data-testid="vedar-seats-note" className="text-xs pt-1" style={{ color: 'var(--text-secondary)' }}>
+                    {VEDAR_SEATS_OPERATOR_NOTE}
+                  </p>
+                )}
               </div>
             )}
 
