@@ -46,7 +46,7 @@ export const SCENE_PHOTOS: Record<ScenePeriod, ScenePhoto> = {
   light: {
     src: '/images/weather/hero-light-m.webp',
     width: 900,
-    height: 540,
+    height: 424,
     credit: null,
   },
 };
