@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import { tourClosure } from '@/lib/routes/closures';
 import { notFound, permanentRedirect } from 'next/navigation';
-import { metaDescription } from '@/lib/seo/meta-description';
+import { capitalizeProperNames, tourSnippetDescription } from '@/lib/seo/tour-snippet';
 import { brandedTitle, fitTitleRequired, TOUR_TITLE_TAILS } from '@/lib/seo/title-fit';
 import { tourTitleTails } from '@/lib/seo/h1-templates';
 import { cardDuration } from '@/lib/tours/card-facts';
@@ -65,14 +65,18 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   // сниппет из одной фразы. Добираем из полного описания того же тура, режем
   // по предложению, а не посреди слова. Только данные тура, без сочинённого.
   const short = (tour.short_description ?? '').trim();
-  const full = metaDescription([short, tour.description ?? ''].filter(Boolean).join(' '));
   // Запас без описаний — только из данных тура: «проверенного» лишь при
   // partners.is_verified = true, как отметка на самой карточке (аудит П6, #138).
   const byOperator = tour.operator_name
     ? `: тур ${tour.operator_verified === true ? 'проверенного оператора' : 'оператора'} ${tour.operator_name}`
     : '';
-  const desc = (short.length >= 110 ? metaDescription(short) : full)
+  // Короче 110 знаков (лид из нескольких предложений резался по первому) —
+  // пересобираем из предложений той же карточки (lib/seo/tour-snippet, 12.12).
+  const desc = tourSnippetDescription(short.length >= 110 ? short : [short, tour.description ?? ''].filter(Boolean).join(' '))
     || `${activity} на Камчатке${byOperator}. Программа, цена и заявка оператору на Ведаре.`;
+  // Имена собственные в записи тура бывают строчными («Мыс маячный и
+  // халактырский пляж»): в title и og:title — с заглавной, H1 не трогаем.
+  const metaTitle = capitalizeProperNames(tour.title);
 
   // Кадр для OG — по общему правилу (обложка раньше галереи). До 02.10 это
   // правило стояло только в мёртвой копии страницы под /marketplace, а живая
@@ -87,7 +91,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   return {
     // Хвост с полями записи (Сыщик 21.11, T3): срок, цена, оператор — что
     // заполнено и помещается; иначе прежний « — тур на Камчатке».
-    title: brandedTitle(fitTitleRequired(tour.title, [
+    title: brandedTitle(fitTitleRequired(metaTitle, [
       ...tourTitleTails({ duration: cardDuration(tour), basePrice: tour.base_price, priceUnit: tour.price_unit, operatorName: tour.operator_name }),
       ...TOUR_TITLE_TAILS,
     ])),
@@ -97,7 +101,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       ...(zh ? { languages: { ru: `${SITE}${tourPath(tour)}`, 'zh-CN': `${SITE}${zh}`, 'x-default': `${SITE}${tourPath(tour)}` } } : {}),
     },
     openGraph: {
-      title: tour.title,
+      title: metaTitle,
       description: desc,
       images,
       type: 'website',

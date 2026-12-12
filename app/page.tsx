@@ -23,8 +23,12 @@ import { DeskMoreTours } from '@/components/homepage/desk/DeskMoreTours'
 import { DeskAbout } from '@/components/homepage/desk/DeskAbout'
 import { getPlatformCounts } from '@/lib/stats/platform-counts'
 import { defaultOgImages, DEFAULT_OG_IMAGE } from '@/lib/seo/og-image';
+import { JsonLd } from '@/components/seo/JsonLd';
+import { homeWebPageJsonLd } from '@/lib/seo/home-page';
 
 export const dynamic = 'force-dynamic'
+
+const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://vedarai.ru'
 
 /**
  * SOS — единственная реализация на всю платформу (components/shared/EmergencyAction),
@@ -133,6 +137,13 @@ export default async function Page() {
       {/* Шапка поверх фото героя: белые иконки до прокрутки (overPhoto). */}
       <Header overPhoto />
       <OnSiteBanner />
+      {/* dateModified главной — момент обновления статуса мест, та же метка, что в
+          видимой строке «обновлено N минут назад»; нет метки — нет узла
+          (lib/seo/home-page, Сыщик 12.12). Мобильное дерево — не для ботов. */}
+      {(() => {
+        const ld = homeWebPageJsonLd(SITE, HOME_TITLE, brief.statusUpdatedAt);
+        return ld ? <JsonLd data={ld} /> : null;
+      })()}
       <main className="flex-1 pb-16 md:pb-0">
         <DeskHero brief={brief} />
 
