@@ -18,6 +18,18 @@ interface SignalingConn {
    * отправителем считался `from`, который пишет сам клиент.
    */
   token: string;
+  /**
+   * Номер попытки, который назначил сервер. Следующая замена с того же
+   * адреса называет ровно следующий номер. Чужое большое число не
+   * записывается и deviceId не запирает.
+   */
+  attempt: number;
+  /**
+   * Ключ удержания. Его выбирает клиент и шлёт в каждом своём запросе.
+   * Соседям он не виден. Без него следующий номер попытки поток не отдаёт:
+   * номер легко угадать.
+   */
+  hold: string | null;
 }
 
 // Global singleton — works within a single Docker process
@@ -51,32 +63,61 @@ function isAlive(conn: SignalingConn): boolean {
 }
 
 /**
- * Зарегистрировать устройство. `false` — занято: этот deviceId уже держит
- * ЖИВОЙ поток с другого адреса.
+ * Зарегистрировать устройство. `null` — занято.
  *
  * Проверка безопасности 29.09 (#2073): раньше новая регистрация молча
  * перезаписывала старую. Узнав чужой deviceId (он приходит всем соседям в
  * `room-peers`), любой мог открыть поток под ним и получать адресованный ему
- * сигналинг — в том числе обмен, через который сосед доносит SOS. Замена
- * разрешена, когда это похоже на переподключение того же человека: тот же
- * адрес либо старый поток уже мёртв.
+ * сигналинг — в том числе обмен, через который сосед доносит SOS.
+ *
+ * Живой поток заменяется только с того же адреса, с тем же ключом удержания
+ * и со следующим номером попытки. Ключ удержания клиент выбирает сам и
+ * держит, пока открыта страница: кадр session для этого не нужен, поэтому
+ * оборванный свой запрос не запирает устройство. Сосед этот ключ не видит,
+ * одного номера попытки ему мало. Чужой адрес не забирает поток даже с
+ * ключом. Номер, который прислал клиент, сервер не запоминает: большое
+ * число не запирает deviceId. Мёртвый поток заменяется без ключа, номер
+ * начинается заново.
  */
 export function registerDevice(
   deviceId: string,
   room: string,
   controller: ReadableStreamDefaultController<Uint8Array>,
   ip: string | null = null,
-): { token: string } | null {
+  hold: string | null = null,
+  attempt: number | null = null,
+): { token: string; attempt: number } | null {
   const prev = connections.get(deviceId);
-  if (prev && prev.controller !== controller && prev.ip !== ip && isAlive(prev)) {
-    return null;
+  const live = prev && prev.controller !== controller && isAlive(prev) ? prev : null;
+  if (live) {
+    const next = live.attempt + 1;
+    const sameHolder = live.ip === ip
+      && live.hold !== null
+      && hold === live.hold
+      && Number.isSafeInteger(next)
+      && attempt === next;
+    if (!sameHolder) return null;
   }
   if (prev) tokens.delete(prev.token);
   const token = newToken();
-  connections.set(deviceId, { deviceId, room, controller, ip, token });
+  const storedAttempt = live ? live.attempt + 1 : 1;
+  connections.set(deviceId, {
+    deviceId,
+    room,
+    controller,
+    ip,
+    token,
+    attempt: storedAttempt,
+    hold: live ? live.hold : hold,
+  });
   tokens.set(token, deviceId);
   broadcastToRoom(room, { type: 'peer-joined', deviceId }, deviceId);
-  return { token };
+  return { token, attempt: storedAttempt };
+}
+
+/** Номер попытки живого потока; null — устройства нет. */
+export function liveAttempt(deviceId: string): number | null {
+  return connections.get(deviceId)?.attempt ?? null;
 }
 
 /**

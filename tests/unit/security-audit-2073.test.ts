@@ -15,14 +15,15 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { NextRequest } from 'next/server';
+import { NextRequest } from 'next/server';
 import { canReadRegistration } from '@/lib/safety/registration-read';
 import {
   registerDevice,
   removeDevice,
   roomOfDevice,
+  liveAttempt,
 } from '@/lib/mesh/signaling-store';
-import { POST as signalPost } from '@/app/api/mesh/signal/route';
+import { GET as signalGet, POST as signalPost } from '@/app/api/mesh/signal/route';
 
 const read = (p: string) => readFileSync(join(process.cwd(), p), 'utf-8');
 
@@ -54,6 +55,8 @@ function ctrl(alive = true) {
   } as unknown as ReadableStreamDefaultController<Uint8Array>;
 }
 
+const HOLD = 'hold-key-for-tests-01';
+
 describe('меш: чужой deviceId не перехватывается', () => {
   const ids = ['victim', 'thief', 'near', 'far', 'x'];
   afterEach(() => ids.forEach((id) => removeDevice(id)));
@@ -65,19 +68,51 @@ describe('меш: чужой deviceId не перехватывается', () =
     expect(roomOfDevice('victim')).toBe('vol-532-1588');
   });
 
-  it('переподключение с того же адреса и замена мёртвого потока разрешены', () => {
-    registerDevice('victim', 'vol-532-1588', ctrl(), '10.0.0.1');
-    expect(registerDevice('victim', 'vol-533-1588', ctrl(), '10.0.0.1')).not.toBeNull();
+  it('свой поток забирает следующий номер и свой ключ удержания', () => {
+    const first = registerDevice('victim', 'vol-532-1588', ctrl(), '10.0.0.1', HOLD);
+    expect(first?.attempt).toBe(1);
+    expect(registerDevice('victim', 'vol-533-1588', ctrl(), '10.0.0.1', HOLD)).toBeNull();
+    expect(registerDevice('victim', 'vol-533-1588', ctrl(), '10.0.0.1', HOLD, Number.MAX_SAFE_INTEGER)).toBeNull();
+    expect(liveAttempt('victim')).toBe(1);
+    expect(registerDevice('victim', 'vol-533-1588', ctrl(), '10.0.0.1', null, 2)).toBeNull();
+    expect(registerDevice('victim', 'vol-533-1588', ctrl(), '10.0.0.1', 'other-hold-key-value', 2)).toBeNull();
+    const replaced = registerDevice('victim', 'vol-533-1588', ctrl(), '10.0.0.1', HOLD, 2);
+    expect(replaced?.attempt).toBe(2);
+    expect(roomOfDevice('victim')).toBe('vol-533-1588');
+  });
+
+  it('мёртвый поток отдаётся, номер начинается заново', () => {
     const dead = ctrl(false);
-    registerDevice('x', 'vol-532-1588', dead, '10.0.0.2');
-    expect(registerDevice('x', 'vol-532-1588', ctrl(), '10.0.0.3')).not.toBeNull();
+    registerDevice('x', 'vol-532-1588', dead, '10.0.0.2', HOLD);
+    const again = registerDevice('x', 'vol-532-1588', ctrl(), '10.0.0.3', null, Number.MAX_SAFE_INTEGER);
+    expect(again?.attempt).toBe(1);
+  });
+
+  it('опоздавший запрос со старым номером не подменяет живой поток', () => {
+    const newer = ctrl();
+    const older = ctrl();
+    const session = registerDevice('victim', 'vol-532-1588', newer, '10.0.0.1', HOLD);
+    expect(session).not.toBeNull();
+    expect(registerDevice('victim', 'vol-532-1588', older, '10.0.0.1', HOLD, 1)).toBeNull();
+    expect(registerDevice('victim', 'vol-532-1588', older, '10.0.0.1', session!.token, 2)).toBeNull();
+    expect(roomOfDevice('victim')).toBe('vol-532-1588');
+    removeDevice('victim', older);
+    expect(roomOfDevice('victim')).toBe('vol-532-1588');
+    removeDevice('victim', newer);
+    expect(roomOfDevice('victim')).toBeNull();
+  });
+
+  it('ключ удержания с чужого адреса поток не забирает', () => {
+    registerDevice('victim', 'vol-532-1588', ctrl(), '10.0.0.1', HOLD);
+    expect(registerDevice('victim', 'vol-532-1588', ctrl(), '10.9.9.9', HOLD, 2)).toBeNull();
+    expect(roomOfDevice('victim')).toBe('vol-532-1588');
   });
 
   it('закрытие старого потока не выбрасывает новый', () => {
     const oldCtrl = ctrl();
     const newCtrl = ctrl();
-    registerDevice('victim', 'vol-532-1588', oldCtrl, '10.0.0.1');
-    registerDevice('victim', 'vol-532-1588', newCtrl, '10.0.0.1');
+    registerDevice('victim', 'vol-532-1588', oldCtrl, '10.0.0.1', HOLD);
+    registerDevice('victim', 'vol-532-1588', newCtrl, '10.0.0.1', HOLD, 2);
     removeDevice('victim', oldCtrl);
     expect(roomOfDevice('victim')).toBe('vol-532-1588');
     removeDevice('victim', newCtrl);
@@ -162,10 +197,69 @@ describe('меш: отправителя ставит сервер, пересы
 
   it('переподключение выдаёт новый ключ, старый больше не принимается', async () => {
     registerDevice('victim', 'vol-532-1588', ctrl(), '10.0.0.1');
-    const first = registerDevice('near', 'vol-533-1589', ctrl(), '10.0.0.2')!;
-    const second = registerDevice('near', 'vol-533-1589', ctrl(), '10.0.0.2')!;
+    const first = registerDevice('near', 'vol-533-1589', ctrl(), '10.0.0.2', HOLD)!;
+    const second = registerDevice('near', 'vol-533-1589', ctrl(), '10.0.0.2', HOLD, 2)!;
     expect(second.token).not.toBe(first.token);
     const stale = await signalPost(signalReq({ token: first.token, to: 'victim', message: { type: 'offer', sdp: {} } }));
     expect(stale.status).toBe(401);
+  });
+});
+
+describe('меш: ключ удержания не принимается из адреса запроса', () => {
+  const ids = ['q-victim', 'q-open'];
+  afterEach(() => ids.forEach((id) => removeDevice(id)));
+
+  function signalOpen(url: string, headers: Record<string, string>): Promise<Response> {
+    return signalGet(new NextRequest(url, { headers }));
+  }
+
+  it('поток не отдаётся по ключу в адресе и отдаётся по заголовку', async () => {
+    const ip = '10.4.4.4';
+    const first = registerDevice('q-victim', 'vol-532-1588', ctrl(), ip, HOLD)!;
+    const base = 'https://vedarai.ru/api/mesh/signal?deviceId=q-victim&room=vol-533-1588';
+
+    const viaQuery = await signalOpen(`${base}&hold=${encodeURIComponent(HOLD)}`, {
+      'x-real-ip': ip,
+      'x-mesh-attempt': '2',
+      'x-mesh-supersede': first.token,
+    });
+    expect(viaQuery.status).toBe(409);
+    expect(viaQuery.headers.get('X-Mesh-Next-Attempt')).toBe('2');
+    expect(liveAttempt('q-victim')).toBe(1);
+
+    const viaHeader = await signalOpen(base, {
+      'x-real-ip': ip,
+      'x-mesh-attempt': '2',
+      'x-mesh-hold': HOLD,
+    });
+    expect(viaHeader.status).toBe(200);
+    expect(liveAttempt('q-victim')).toBe(2);
+    const reader = viaHeader.body!.getReader();
+    const { value } = await reader.read();
+    await reader.cancel();
+    const text = new TextDecoder().decode(value);
+    expect(text).toContain('"type":"session"');
+    expect(text).toContain('"attempt":2');
+    expect(text).not.toContain(first.token);
+    expect(text).not.toContain(HOLD);
+  });
+
+  it('следующий номер без ключа удержания поток не забирает', async () => {
+    const ip = '10.4.4.5';
+    registerDevice('q-open', 'vol-532-1588', ctrl(), ip, HOLD);
+    const res = await signalOpen('https://vedarai.ru/api/mesh/signal?deviceId=q-open&room=vol-533-1588', {
+      'x-real-ip': ip,
+      'x-mesh-attempt': '2',
+    });
+    expect(res.status).toBe(409);
+    expect(roomOfDevice('q-open')).toBe('vol-532-1588');
+  });
+
+  it('тело без адресата не считается подтверждением потока', async () => {
+    const first = registerDevice('q-open', 'vol-532-1588', ctrl(), '10.4.4.6', HOLD)!;
+    const res = await signalPost(signalReq({ token: first.token, ack: true }));
+    expect(res.status).toBe(400);
+    expect(registerDevice('q-open', 'vol-533-1588', ctrl(), '10.4.4.6', null, 2)).toBeNull();
+    expect(roomOfDevice('q-open')).toBe('vol-532-1588');
   });
 });

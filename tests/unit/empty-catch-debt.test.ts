@@ -189,7 +189,7 @@ const KNOWN_EMPTY_CATCHES: Record<string, number> = {
   'lib/mcp/dev-tools/server.ts': 1,
   'lib/mcp/read-body.ts': 1,
   'lib/mcp/write-guard.ts': 1,
-  'lib/mesh/volcano-mesh.ts': 3,
+  'lib/mesh/volcano-mesh.ts': 2,
   'lib/notifications/cover-image.ts': 2,
   'lib/notifications/manual-channel-post.ts': 6,
   'lib/notifications/post-validation.ts': 2,

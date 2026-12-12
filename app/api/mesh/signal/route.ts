@@ -6,6 +6,7 @@ import {
   getRoomPeers,
   roomOfDevice,
   senderOfToken,
+  liveAttempt,
 } from '@/lib/mesh/signaling-store';
 import { roomsAreNeighbors } from '@/lib/mesh/rooms';
 import { createRateLimiter, getClientIp } from '@/lib/rate-limit';
@@ -60,6 +61,18 @@ export async function GET(req: NextRequest): Promise<Response> {
   if (!connectLimiter.check(`mesh-connect:${ip}`)) {
     return new Response('Too many connections', { status: 429 });
   }
+  // Ключ удержания — только заголовок. В адресе запроса его нет:
+  // адрес остаётся в логах. Это не ключ POST: им нельзя подписать
+  // сообщение соседу. Кривой заголовок — как будто его нет.
+  const holdHeader = req.headers.get('x-mesh-hold');
+  const hold = holdHeader !== null && /^[A-Za-z0-9_-]{16,128}$/.test(holdHeader)
+    ? holdHeader
+    : null;
+  const attemptHeader = req.headers.get('x-mesh-attempt');
+  const attempt = attemptHeader !== null && /^[1-9]\d{0,15}$/.test(attemptHeader)
+    ? Number(attemptHeader)
+    : null;
+  const attemptNum = attempt !== null && Number.isSafeInteger(attempt) ? attempt : null;
 
   const encoder = new TextEncoder();
   let keepalive: ReturnType<typeof setInterval>;
@@ -69,7 +82,7 @@ export async function GET(req: NextRequest): Promise<Response> {
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
       ctrl = controller;
-      const session = registerDevice(deviceId, room, controller, ip);
+      const session = registerDevice(deviceId, room, controller, ip, hold, attemptNum);
       if (!session) {
         taken = true;
         controller.close();
@@ -77,9 +90,9 @@ export async function GET(req: NextRequest): Promise<Response> {
       }
 
       // Ключ — первым кадром и только в этот поток: им клиент подписывает
-      // свои сообщения соседям (POST ниже).
+      // свои сообщения соседям (POST ниже). Номер попытки назначает сервер.
       controller.enqueue(
-        encoder.encode(`data: ${JSON.stringify({ type: 'session', token: session.token })}\n\n`),
+        encoder.encode(`data: ${JSON.stringify({ type: 'session', token: session.token, attempt: session.attempt })}\n\n`),
       );
 
       const peers = getRoomPeers(room, deviceId);
@@ -101,7 +114,16 @@ export async function GET(req: NextRequest): Promise<Response> {
     },
   });
 
-  if (taken) return new Response('Device id is in use', { status: 409 });
+  if (taken) {
+    const current = liveAttempt(deviceId);
+    const next = current == null ? null : current + 1;
+    return new Response('Device id is in use', {
+      status: 409,
+      headers: next != null && Number.isSafeInteger(next)
+        ? { 'X-Mesh-Next-Attempt': String(next) }
+        : {},
+    });
+  }
 
   return new Response(stream, {
     headers: {
@@ -136,7 +158,8 @@ export async function POST(req: NextRequest): Promise<Response> {
 
   // Отправитель — устройство живого потока с этим ключом, а не `from` из
   // сообщения. Он обязан быть на связи в соседней с получателем комнате.
-  const sender = typeof token === 'string' ? senderOfToken(token) : null;
+  if (typeof token !== 'string') return new Response('Unknown session', { status: 401 });
+  const sender = senderOfToken(token);
   if (!sender) return new Response('Unknown session', { status: 401 });
 
   const m = message as { type?: unknown; sdp?: unknown; candidate?: unknown };
