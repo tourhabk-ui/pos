@@ -76,7 +76,7 @@ import { priceSum, priceUnitWords } from '@/lib/tours/price-label';
 import { aboutEmptyText, cardDuration } from '@/lib/tours/card-facts';
 import { tourSeasonWords, type CalendarRange } from '@/lib/tours/season-words';
 import { programSteps } from '@/lib/tours/describe';
-import { tourCancellation, SAFETY_NOTES_CANCELLATION_HEAD, CANCELLATION_REST_WITH_OPERATOR } from '@/lib/tours/cancellation-words';
+import { tourCancellation } from '@/lib/tours/cancellation-words';
 import { tourFaq, tourPaymentLine } from '@/lib/tours/tour-faq';
 import FaqSection from '@/components/faq/FaqSection';
 
@@ -1063,26 +1063,19 @@ function TourDetailInner({ compactDates = null, tour, reviews = [], askSeatsFirs
               </section>
             )}
 
-            {/* Отмена и возврат — только слова оператора (931). Текста условий
-                нет, а в правилах безопасности оператор пишет о возврате денег —
-                показываются эти слова с подписью, откуда они (#3487): тем же
-                правилом, что форма заявки и MCP (lib/tours/cancellation-words).
-                Нет ни того, ни другого — нет блока: типовых условий за
-                оператора карточка не сочиняет. */}
-            {cancellation.kind !== 'none' && (
+            {/* Отмена и возврат — только текст поля cancellation_policy, как
+                есть, без пересказа числами. Поля нет — блока нет: «уточнит
+                оператор» говорит форма заявки, а карточка типовых условий
+                за оператора не сочиняет. */}
+            {cancellation.kind === 'policy' && (
               <section>
                 <SectionTitle icon={RotateCcw}>Отмена и возврат</SectionTitle>
                 <div className="ds-card p-5 space-y-2.5" data-tour-cancellation={cancellation.kind}>
-                  {cancellation.kind === 'safety_notes' && (
-                    <p className="text-xs text-[var(--text-muted)]">{SAFETY_NOTES_CANCELLATION_HEAD}:</p>
-                  )}
                   {cancellation.lines.map((line, i) => (
                     <p key={i} className="text-sm text-[var(--text-secondary)]">{line}</p>
                   ))}
                   <p className="text-xs text-[var(--text-muted)] pt-1">
-                    {cancellation.kind === 'safety_notes'
-                      ? `${CANCELLATION_REST_WITH_OPERATOR} Спорные случаи решаются с ним напрямую.`
-                      : 'Условия оператора. Спорные случаи решаются с ним напрямую.'}
+                    Условия оператора. Спорные случаи решаются с ним напрямую.
                   </p>
                 </div>
               </section>

@@ -268,21 +268,23 @@ describe('сборка ответа: факты рядом, без оценки'
     expect(sectionOf(t, 'Цена за 2 чел.')).toMatch(/— не сравнить: у ID902 цену называет оператор/);
   });
 
-  it('условий отмены нет — «не записаны», без обещания вернуть всю сумму', () => {
+  it('условий отмены нет — «уточнит оператор», без обещания вернуть всю сумму и без пересказа числами', () => {
     const t = render([{ facts: ALFA }, { facts: BETA }], ['cancellation']);
-    expect(t).toContain('ID902: условия отмены не записаны — уточняется у оператора; не называй сроков и процентов');
+    expect(t).toContain('ID902: Условия отмены уточнит оператор; не называй сроков и процентов');
     expect(t).not.toMatch(/вернём всю сумму/);
-    expect(t).toContain('ID901: текст тура: «Бесплатная отмена за 3 дня до тура.»; числами: Бесплатная отмена не позднее чем за 3 дня до тура, позже возвращается 50%.');
+    expect(t).toContain('ID901: Бесплатная отмена за 3 дня до тура.');
+    expect(t).not.toMatch(/позже возвращается/);
   });
 
-  it('одно число условий из двух — не досчитывается', () => {
+  it('числа условий не пересказывают текст оператора и не досчитываются', () => {
     const half = facts({ id: 904, cancellation_late_refund_percent: null });
     const t = render([{ facts: half }, { facts: ALFA }], ['cancellation']);
     const line = t.split('\n').find((l) => l.startsWith('- ID904:')) ?? '';
-    expect(line).not.toMatch(/Бесплатная отмена не позднее/);
-    expect(line).toMatch(/числами записаны не полностью — не досчитывай/);
+    expect(line).toContain('Бесплатная отмена за 3 дня до тура.');
+    expect(line).not.toMatch(/Бесплатная отмена не позднее|позже возвращается|не досчитывай/);
     const onlyDays = facts({ id: 905, cancellation_policy: null, cancellation_late_refund_percent: null });
-    expect(render([{ facts: onlyDays }, { facts: ALFA }], ['cancellation'])).toMatch(/ID905: условия отмены не записаны.*не полностью/);
+    expect(render([{ facts: onlyDays }, { facts: ALFA }], ['cancellation'])).toContain('ID905: Условия отмены уточнит оператор');
+    expect(render([{ facts: onlyDays }, { facts: ALFA }], ['cancellation'])).not.toMatch(/ID905:.*возвращается/);
   });
 
   it('нет программы и списков — «не записано», а не пустота', () => {

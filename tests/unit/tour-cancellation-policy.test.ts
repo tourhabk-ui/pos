@@ -69,7 +69,9 @@ describe('Кузьмич — из данных, с третьим состоян
   });
 
   it('нет записи — модель обязана сказать, что условий нет, а не молчать', () => {
-    expect(core).toMatch(/Условия отмены и возврата у этого тура НЕ ЗАПИСАНЫ/);
+    expect(core).toMatch(/CANCELLATION_ASK_OPERATOR/);
+    expect(core).toMatch(/Не называй сроков и процентов/);
+    expect(core).not.toMatch(/обычно возвращ/i);
   });
 });
 

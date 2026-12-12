@@ -74,6 +74,7 @@ import { groupSentenceIfUnlimited } from '@/lib/tours/group-size';
 import { cardDuration } from '@/lib/tours/card-facts';
 import { routeDistanceWords } from '@/lib/routes/distance-words';
 import { registryPassportAgentLine } from '@/lib/routes/registry-passport';
+import { cancellationShownText } from '@/lib/tours/cancellation-words';
 import {
   SEARCH_TOOL_NAME, FETCH_TOOL_NAME, CONNECTOR_TOOL_NAMES,
   SEARCH_RESULTS_MAX, QUERY_MIN_CHARS, QUERY_MAX_CHARS, FETCH_TEXT_MAX,
@@ -380,7 +381,7 @@ async function fetchTour(key: string, base: string): Promise<FetchResult> {
     line('Не включено', t.not_included),
     line('Что взять с собой', t.what_to_bring),
     line('Безопасность', t.safety_notes),
-    line('Условия отмены', t.cancellation_policy),
+    `Условия отмены: ${cancellationShownText(t.cancellation_policy)}`,
     line('Примечание к цене', t.price_note),
     'Заявка на тур подтверждается оператором; оплата — напрямую оператору.',
   ]);

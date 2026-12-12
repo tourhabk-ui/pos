@@ -52,7 +52,7 @@ import { priceSum, priceUnitWords, priceWithUnitWords } from '@/lib/tours/price-
 import { FULL_BASE_PRICE_LABEL } from '@/lib/tours/agent-commercial-note';
 import { cardDuration } from '@/lib/tours/card-facts';
 import { calendarRangeOf, tourSeasonWords, SEASON_NOT_RECORDED } from '@/lib/tours/season-words';
-import { SAFETY_NOTES_CANCELLATION_HEAD } from '@/lib/tours/cancellation-words';
+import { CANCELLATION_ASK_OPERATOR } from '@/lib/tours/cancellation-words';
 import { groupClaimConflicts, groupClaimConflictLine } from '@/lib/tours/description-conflicts';
 
 /* ─── Фикстуры: строки operator_tours, как их отдаёт драйвер ─── */
@@ -403,58 +403,61 @@ describe('даты: сезон 2027 не открывает ноябрь 2026 н
   });
 });
 
-describe('отмена: слова оператора — из условий или из правил безопасности, без обещаний платформы', () => {
-  it('условий нет, фраза о возврате в правилах безопасности — её видят карточка, форма заявки, API и MCP', async () => {
+describe('отмена: текст оператора как есть, без пересказа и без обещаний платформы', () => {
+  it('условий нет — карточка без блока, форма и API говорят «уточнит оператор»; фраза из правил безопасности в условия не переезжает', async () => {
     const phrase = 'При отмене экскурсии из-за погоды деньги возвращаются в полном объёме.';
     const card = renderCard(UZON);
-    const block = card.querySelector('[data-tour-cancellation]');
-    expect(block?.getAttribute('data-tour-cancellation')).toBe('safety_notes');
-    expect(flat(block?.textContent)).toContain(phrase);
-    // Правило о погоде без слова о деньгах — не условие отмены.
-    expect(flat(block?.textContent)).not.toContain('возможны задержки');
-    // Форма заявки на той же карточке.
-    const form = flat(card.querySelector('#booking')?.textContent ?? card.textContent);
-    expect(form).toContain(SAFETY_NOTES_CANCELLATION_HEAD);
-    expect(form).not.toMatch(/оператор не записал|вернём всю сумму/);
+    expect(card.querySelector('[data-tour-cancellation]')).toBeNull();
+    const form = card.querySelector('[data-cancellation-terms]');
+    expect(form?.textContent).toBe(CANCELLATION_ASK_OPERATOR);
+    expect(flat(card.textContent)).not.toMatch(/вернём всю сумму|позже возвращается/);
     cleanup();
 
-    expect((await apiTour(UZON)).cancellationText).toContain(phrase);
+    expect((await apiTour(UZON)).cancellationText).toBe(CANCELLATION_ASK_OPERATOR);
     const mcp = await mcpDetails(UZON);
-    expect(mcp).toContain(phrase);
-    expect(mcp).not.toMatch(/НЕ ЗАПИСАНЫ\. Не называй сроков/);
+    expect(mcp).toContain(CANCELLATION_ASK_OPERATOR);
+    expect(mcp).not.toMatch(/НЕ ЗАПИСАНЫ/);
+    // Сама фраза может остаться в блоке правил безопасности, но не как условие отмены.
+    expect(mcp).not.toMatch(new RegExp(`Условия отмены и возврата[^]*${phrase.replace('.', '\\.')}`));
   });
 
-  it('правило о цунами «не возвращайтесь к берегу» — не условие отмены: блока нет, MCP «не записаны» (тур ID124, 20.11)', async () => {
+  it('правило о цунами «не возвращайтесь к берегу» — не условие отмены: блока нет, форма и MCP «уточнит оператор» (тур ID124, 20.11)', async () => {
     const tsunami = 'При угрозе цунами: если на берегу почувствовали сильное землетрясение или получили предупреждение, '
       + 'сразу уходите от воды вглубь суши, на возвышенность. Не задерживайтесь для съёмки и не возвращайтесь к берегу до официального отбоя тревоги.';
     const t: Fixture = { ...UZON, id: 9124, safety_notes: [tsunami] };
     const card = renderCard(t);
     expect(card.querySelector('[data-tour-cancellation]')).toBeNull();
-    const form = flat(card.querySelector('#booking')?.textContent ?? card.textContent);
-    expect(form).not.toContain(SAFETY_NOTES_CANCELLATION_HEAD);
+    expect(card.querySelector('[data-cancellation-terms]')?.textContent).toBe(CANCELLATION_ASK_OPERATOR);
     cleanup();
-    expect((await apiTour(t)).cancellationText ?? '').not.toContain('возвращайтесь');
+    expect((await apiTour(t)).cancellationText).toBe(CANCELLATION_ASK_OPERATOR);
+    expect(((await apiTour(t)).cancellationText as string)).not.toContain('возвращайтесь');
     const mcp = await mcpDetails(t);
-    expect(mcp).toMatch(/Условия отмены и возврата у этого тура НЕ ЗАПИСАНЫ/);
-    expect(mcp).not.toContain(SAFETY_NOTES_CANCELLATION_HEAD);
+    expect(mcp).toContain(CANCELLATION_ASK_OPERATOR);
+    expect(mcp).not.toMatch(/НЕ ЗАПИСАНЫ/);
   });
 
-  it('условия записаны — одни и те же строки везде', async () => {
+  it('условия записаны — одни и те же строки везде, без «возвращается» вместо «удерживается»', async () => {
+    const policy = PERVAL.cancellation_policy!;
     const card = renderCard(PERVAL);
     const block = flat(card.querySelector('[data-tour-cancellation]')?.textContent);
     expect(block).toContain('Бесплатная отмена за 3 дня до тура.');
     expect(block).toContain('Позже удерживается 50%.');
+    expect(card.querySelector('[data-cancellation-terms]')?.textContent).toBe(policy);
+    expect(card.querySelector('[data-cancellation-terms]')?.textContent).not.toContain('возвращается');
     cleanup();
-    expect((await apiTour(PERVAL)).cancellationText).toBe('Условия отмены оператора: Бесплатная отмена за 3 дня до тура. Позже удерживается 50%.');
-    expect(await mcpDetails(PERVAL)).toContain('Бесплатная отмена за 3 дня до тура. Позже удерживается 50%.');
+    expect((await apiTour(PERVAL)).cancellationText).toBe(policy);
+    expect(await mcpDetails(PERVAL)).toContain('Бесплатная отмена за 3 дня до тура.');
+    expect(await mcpDetails(PERVAL)).toContain('Позже удерживается 50%.');
+    expect(await mcpDetails(PERVAL)).not.toMatch(/позже возвращается/);
   });
 
-  it('ничего не записано — блока нет, API null, MCP «не записаны», обещания вернуть всё нет', async () => {
+  it('ничего не записано — блока на карточке нет, форма и API — «уточнит оператор», обещания вернуть всё нет', async () => {
     const card = renderCard(NOSEASON);
     expect(card.querySelector('[data-tour-cancellation]')).toBeNull();
+    expect(card.querySelector('[data-cancellation-terms]')?.textContent).toBe(CANCELLATION_ASK_OPERATOR);
     expect(flat(card.textContent)).not.toMatch(/вернём всю сумму/);
     cleanup();
-    expect((await apiTour(NOSEASON)).cancellationText).toBeNull();
-    expect(await mcpDetails(NOSEASON)).toMatch(/НЕ ЗАПИСАНЫ/);
+    expect((await apiTour(NOSEASON)).cancellationText).toBe(CANCELLATION_ASK_OPERATOR);
+    expect(await mcpDetails(NOSEASON)).toContain(CANCELLATION_ASK_OPERATOR);
   });
 });
