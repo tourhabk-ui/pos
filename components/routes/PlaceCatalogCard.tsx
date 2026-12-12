@@ -1,0 +1,99 @@
+'use client';
+
+import { useMemo } from 'react';
+import Link from 'next/link';
+import type { RouteItem } from './RouteCard';
+import { LOCATION_TYPE_LABELS } from '@/components/places/types';
+import { catalogHref } from '@/lib/routes/url-slug';
+import { distanceKm } from './place-horizons';
+import { useAnchor } from './useAnchor';
+import { placeToursLine } from '@/lib/places/place-tours-line';
+import { ownCardPhotoUrl } from '@/lib/routes/card-image';
+
+/*
+ * Чистая карточка места в каталоге /places (макет Эскиза v2 «03-places-stalo»,
+ * утверждён владельцем 12.12): снимок 140 px без наложенных кнопок и красного
+ * ярлыка типа, под ним название и одна строка «тип · расстояние · туры к
+ * месту», стрелка справа.
+ *
+ * Правила (в том числе Сыщика, SEO):
+ *  - вся карточка — ОДНА ссылка на страницу места; вложенных <a> нет. «1 тур
+ *    к месту» и подпись автора снимка — текст внутри этой ссылки, а не
+ *    отдельные ссылки (блок «Туры к этому месту» открывается на странице места);
+ *  - сердечка избранного на снимке нет (избранное — на странице места);
+ *  - «Закрыто» — только на карточке самого места и только по его собственной
+ *    записи isOpen === false. TRUE — умолчание у всех мест («никто не закрыл»,
+ *    а не «проверили — открыто»), поэтому об открытости карточка молчит
+ *    (15.10, §0); чужие и общие ограничения сюда не попадают;
+ *  - нет снимка — нет и пустой рамки под него.
+ * Карточка общая для каталога только с lockedKind="place"; PlaceCard
+ * (подборки, планировщик) не тронута.
+ */
+export default function PlaceCatalogCard({ route, eager = false }: { route: RouteItem; eager?: boolean }) {
+  const locType = route.locationType ?? 'other';
+  const label = LOCATION_TYPE_LABELS[locType] ?? 'Место';
+  const photoSrc = route.hasRealImage ? ownCardPhotoUrl(route.id) : (route.imageUrl ?? null);
+
+  const { anchor, label: anchorLabel } = useAnchor();
+  const km = useMemo(() => {
+    if (route.lat == null || route.lng == null) return null;
+    return distanceKm(anchor, { lat: route.lat, lng: route.lng });
+  }, [anchor, route.lat, route.lng]);
+
+  const href = route.href ?? catalogHref(route, '/places');
+  const toursLine = placeToursLine(route.placeTours);
+  const closed = route.isOpen === false;
+
+  return (
+    <article className="overflow-hidden rounded-[14px] border border-[var(--border)] bg-[var(--bg-card)]" data-place-card>
+      <Link href={href} className="block">
+        {photoSrc && (
+          <div className="relative h-[140px] overflow-hidden bg-[var(--bg-hover)] sm:h-[168px]">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={photoSrc}
+              alt={route.photoAlt || route.title}
+              width={800}
+              height={600}
+              loading={eager ? 'eager' : 'lazy'}
+              fetchPriority={eager ? 'high' : undefined}
+              decoding="async"
+              className="h-full w-full object-cover"
+            />
+            {route.photoCredit && (
+              <span
+                className="absolute bottom-2 left-2 max-w-[calc(100%-16px)] truncate rounded-md bg-[rgba(15,23,42,0.6)] px-[7px] py-0.5 text-[11px] text-white"
+                data-testid="place-card-photo-credit"
+              >
+                Фото: {route.photoCredit.name}
+              </span>
+            )}
+          </div>
+        )}
+        <div className="flex min-h-[44px] items-center justify-between gap-3 px-4 py-3.5">
+          <div className="min-w-0">
+            <h2 className="text-[17px] font-semibold leading-[1.25] text-[var(--text-primary)]">{route.title}</h2>
+            <p className="mt-1 text-sm text-[var(--text-secondary)] tabular-nums">
+              {label}
+              {km != null && <> · {km} км {anchorLabel}</>}
+              {toursLine && <> · {toursLine}</>}
+            </p>
+            {closed && (
+              <span
+                className="mt-2 inline-block rounded-md border px-2 py-[3px] text-[13px] font-bold text-[var(--danger)]"
+                style={{
+                  background: 'color-mix(in srgb, var(--danger) 8%, var(--bg-card))',
+                  borderColor: 'color-mix(in srgb, var(--danger) 30%, var(--bg-card))',
+                }}
+                data-testid="place-card-closed"
+              >
+                Закрыто
+              </span>
+            )}
+          </div>
+          <span aria-hidden="true" className="shrink-0 text-2xl leading-none text-[var(--text-muted)]">›</span>
+        </div>
+      </Link>
+    </article>
+  );
+}
