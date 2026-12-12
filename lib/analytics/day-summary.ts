@@ -14,6 +14,8 @@
  *   (lib/mcp/probe-clients), как на /hub/admin/mcp;
  * - A2A — обращения внешних агентов без чтения визитки (op = 'card'), без
  *   своих, реестра A2A и проб (lib/a2a/agent-kind), как на /hub/admin/a2a;
+ *   без отказов клиенту по чёрному списку и пределу (lib/a2a/client-refusal-codes,
+ *   13.12): агент на цикле не забивает число;
  * - Кузьмич — ответы (`ai_actions_log`, `kuzmich_answer`, по строке на ответ
  *   на любой поверхности, пишется с 15.10). Метки «свой» у ответа нет: ответы
  *   владельцу в числе — так и подписано на экране.
@@ -29,6 +31,7 @@ import { pool } from '@/lib/db-pool';
 import { kamchatkaDate, kamchatkaDayStart, shiftDate } from '@/lib/analytics/kamchatka-day';
 import { PROBE_PARAMS, probeCallSql } from '@/lib/mcp/probe-clients';
 import { A2A_EXTERNAL_PARAMS, a2aExternalSql } from '@/lib/a2a/agent-kind';
+import { A2A_CLIENT_REFUSAL_CODES } from '@/lib/a2a/client-refusal-codes';
 import { KUZMICH_ANSWER_ACTION } from '@/lib/kuzmich/answer-ceiling';
 import { SEAT_ANSWER_BOOKING_SOURCE } from '@/lib/funnel/steps';
 
@@ -127,8 +130,9 @@ export async function readDaySummary(now: Date = new Date()): Promise<DaySummary
            FROM a2a_requests r
           WHERE r.created_at >= $4::timestamptz AND r.created_at <= $6::timestamptz
             AND r.op <> 'card' AND ${a2aExternalSql('r', '$1', '$2', '$3')}
+            AND COALESCE(r.error_code, '') <> ALL($7::text[])
           GROUP BY 1`,
-        [...A2A_EXTERNAL_PARAMS, w.from, w.split, w.to],
+        [...A2A_EXTERNAL_PARAMS, w.from, w.split, w.to, [...A2A_CLIENT_REFUSAL_CODES]],
       );
       return pick(rows, { requests: 0, callers: 0 }, (r) => ({ requests: r.requests, callers: r.callers }));
     }),

@@ -102,11 +102,11 @@ withPg('числа суток в админке', () => {
     for (let i = 0; i < 13; i++) await call('hMany', YESTERDAY_AT(10, i), 'get_place_info', { key: 'name', value: `Место ${i}` });
 
     // A2A.
-    const a2a = (at: string, agent: string, o: { family?: string; op?: string; self?: boolean; hash?: string } = {}) =>
+    const a2a = (at: string, agent: string, o: { family?: string; op?: string; self?: boolean; hash?: string; errorCode?: string } = {}) =>
       pool.query(
-        `INSERT INTO a2a_requests (created_at, binding, op, version, ok, agent, ua_family, caller_hash, is_self)
-         VALUES ($1, 'jsonrpc', $2, '1.0', TRUE, $3, $4, $5, $6)`,
-        [at, o.op ?? 'SendMessage', agent, o.family ?? 'other', o.hash ?? `a-${agent}`, o.self ?? false],
+        `INSERT INTO a2a_requests (created_at, binding, op, version, ok, error_code, agent, ua_family, caller_hash, is_self)
+         VALUES ($1, 'jsonrpc', $2, '1.0', $7, $8, $3, $4, $5, $6)`,
+        [at, o.op ?? 'SendMessage', agent, o.family ?? 'other', o.hash ?? `a-${agent}`, o.self ?? false, !o.errorCode, o.errorCode ?? null],
       );
     await a2a(TODAY_AT(1), 'TravelAgent/2.1', { hash: 'aX' });
     await a2a(TODAY_AT(2), 'TravelAgent/2.1', { hash: 'aX', op: 'GetTask' });
@@ -117,6 +117,9 @@ withPg('числа суток в админке', () => {
     await a2a(TODAY_AT(3), 'vedar-eval', { hash: 'aE' });
     await a2a(TODAY_AT(3), 'curl/8.5', { family: 'curl' });
     await a2a(TODAY_AT(4), 'OwnerAgent/1', { self: true });
+    // Отказ клиенту по чёрному списку и пределу (lib/a2a/client-throttle, 13.12) — в сводку не идёт.
+    await a2a(TODAY_AT(4), 'Oliver-World-Agent-Network', { op: 'invalid', hash: 'aO', errorCode: 'ClientBlocked' });
+    await a2a(TODAY_AT(5), 'LoopBot', { hash: 'aL', errorCode: 'ClientRateLimited' });
     await a2a(YESTERDAY_AT(12), 'OtherAgent/1', { hash: 'aY' });
 
     // Кузьмич.

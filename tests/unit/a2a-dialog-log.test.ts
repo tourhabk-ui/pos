@@ -170,9 +170,15 @@ describe('текстовый путь A2A пишет разговор', () => {
   });
 
   it('отказ по лимиту адреса в журнал общения не пишется', async () => {
-    const ex = buildExecutors(request());
-    for (let i = 0; i < 10; i += 1) await ex.chat(`вопрос ${i}`, [], 'ctx-3');
-    const over = await ex.chat('одиннадцатый', [], 'ctx-3');
+    // Минутный предел адреса (10) общий для всех агентов с адреса; у каждого
+    // агента ещё свой предел текста (5 в минуту, lib/a2a/client-throttle, 13.12),
+    // поэтому 10 вопросов — от двух агентов, одиннадцатый — от третьего.
+    const sameIp = (ua: string) => new NextRequest('http://localhost/api/a2a', { headers: { 'x-real-ip': '10.77.1.1', 'user-agent': ua } });
+    for (const ua of ['AgentA/1.0', 'AgentB/1.0']) {
+      const ex = buildExecutors(sameIp(ua));
+      for (let i = 0; i < 5; i += 1) await ex.chat(`вопрос ${ua} ${i}`, [], 'ctx-3');
+    }
+    const over = await buildExecutors(sameIp('AgentC/1.0')).chat('одиннадцатый', [], 'ctx-3');
     expect(over).toMatchObject({ ok: false, text: CHAT_RATE_LIMITED_TEXT, rejected: true });
     await flush();
     expect(inserts()).toHaveLength(10);
