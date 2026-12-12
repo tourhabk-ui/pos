@@ -34,10 +34,12 @@ const TOUR = {
   operator_id: 'p-79', operator_contacts: null,
 };
 
-/** Значение полосы фактов под меткой «Сезон». */
-function stripSeason(container: HTMLElement): string | null {
-  const label = within(container).queryAllByText('Сезон').find((el) => el.nextElementSibling);
-  return label?.nextElementSibling?.textContent ?? null;
+/**
+ * Строка фактов под названием (макет v2): записанный сезон стоит в ней словами,
+ * незаписанного там нет вовсе — ни «Сезон: —», ни «не записан».
+ */
+function factsLine(container: HTMLElement): string {
+  return within(container).queryByTestId('tour-facts')?.textContent ?? '';
 }
 
 describe('карточка тура: сезон', () => {
@@ -45,7 +47,7 @@ describe('карточка тура: сезон', () => {
     const { container } = render(
       <TourDetailClient tour={{ ...TOUR, season_start: '2027-07-19', season_end: '2027-09-29' }} reviews={[]} />,
     );
-    expect(stripSeason(container)).toBe('19 июл — 29 сен 2027');
+    expect(factsLine(container)).toContain('19 июл — 29 сен 2027');
     expect(container.textContent).not.toMatch(/Июл — Сен/);
   });
 
@@ -53,21 +55,22 @@ describe('карточка тура: сезон', () => {
     const { container } = render(
       <TourDetailClient tour={{ ...TOUR, season_start: new Date(2026, 5, 1), season_end: new Date(2026, 8, 15) }} reviews={[]} />,
     );
-    expect(stripSeason(container)).toBe('1 июн — 15 сен 2026');
+    expect(factsLine(container)).toContain('1 июн — 15 сен 2026');
   });
 
   // До #3487 (17.11) строки не было вовсе, и человек не знал, идёт ли тур в
   // его месяц. Теперь сказано, что сезон не записан, и названо, кто ответит;
   // конец сезона не выдумывается.
-  it('сезона нет — строка говорит «не записан», ничего не выдумано', () => {
+  it('сезона нет — в строке фактов его нет вовсе: без «Сезон: —» и «не записан», ничего не выдумано', () => {
     const { container } = render(<TourDetailClient tour={TOUR} reviews={[]} />);
-    expect(stripSeason(container)).toBe('не записан — дату подтверждает оператор');
+    expect(factsLine(container)).not.toMatch(/сезон|не записан|не указан|—/i);
+    expect(factsLine(container)).toBe('3 дня · Лёгкий · Курильское озеро');
   });
 
-  it('сезона нет, а календарь есть — названы даты календаря оператора', () => {
+  it('сезона нет, а календарь есть — в строке фактов по-прежнему пусто (даты — в блоке ближайших дат и в API)', () => {
     const { container } = render(
       <TourDetailClient tour={TOUR} reviews={[]} calendarRange={{ first: '2026-12-05', last: '2027-03-20' }} />,
     );
-    expect(stripSeason(container)).toBe('не записан; даты в календаре оператора: 5 дек 2026 — 20 мар 2027');
+    expect(factsLine(container)).not.toMatch(/не записан/i);
   });
 });

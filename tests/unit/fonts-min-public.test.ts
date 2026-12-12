@@ -48,7 +48,9 @@ describe('каталог и карточка тура', () => {
   it('карточка тура: eyebrow, статус и подписи фактов — 12px', () => {
     expect(TOUR).not.toContain('text-[11px]');
     expect(TOUR).not.toContain('text-[9px]');
-    expect(TOUR).toMatch(/text-xs uppercase tracking-\[0\.06em\]/);
+    // Подписи фактов теперь одной строкой (макет v2): 14px, подпись фото и заметка под кнопкой — 12px.
+    expect(TOUR).toMatch(/data-testid="tour-facts" className="mt-1\.5 text-sm/);
+    expect(TOUR).toMatch(/text-xs leading-snug text-\[var\(--text-secondary\)\]/);
   });
 });
 
