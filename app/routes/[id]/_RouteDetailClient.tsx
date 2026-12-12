@@ -57,6 +57,7 @@ import { difficultyLabel, difficultyColor } from '@/lib/tours/labels';
 import { routeHeading } from '@/lib/seo/h1-templates';
 import { lineOwnership } from '@/lib/routes/line-ownership';
 import { approachCaption as approachCaptionText, reliefPassportNote } from '@/lib/routes/approach-caption';
+import { checkedAtWords, type TrailFacilities } from '@/lib/routes/trail-facilities';
 import { AssistantButton } from '@/components/shared/AssistantButton';
 import { MarkerType, type MapMarker } from '@/components/shared/leaflet-types';
 import DescriptionWithFishLinks from '@/components/shared/DescriptionWithFishLinks';
@@ -301,6 +302,8 @@ export interface RouteDetail {
    * силы, и список, где они вперемешку, выдаёт второе за первое.
    */
   derivedStages?: DerivedStages | null;
+  /** Обустройство тропы — факты из источника с датой проверки (lib/routes/trail-facilities). */
+  trailFacilities?: TrailFacilities | null;
   operationalAlerts?: OperationalAlert[];
   /** Зонные алерты района (общие для ≥2 точек) — показываются один раз на маршрут */
   zoneAlerts?: string[];
@@ -1524,6 +1527,38 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
                     Ещё {offers.length - 3} {offers.length - 3 < 5 ? 'тура' : 'туров'}
                   </button>
                 )}
+              </section>
+            )}
+
+            {/*
+              Обустройство тропы (13.12): только факты источника, со ссылкой
+              и датой проверки. Фото нет — права на снимки не ясны.
+            */}
+            {route.trailFacilities && (
+              <section className="ds-card p-5">
+                <h2 className="text-lg font-playfair font-bold text-[var(--text-primary)] mb-1">
+                  Обустройство тропы
+                </h2>
+                <p className="text-sm text-[var(--text-secondary)] mb-3">
+                  «{route.trailFacilities.trailName}». {route.trailFacilities.start}
+                </p>
+                <ul className="list-disc pl-5 space-y-1 text-sm text-[var(--text-secondary)] leading-relaxed">
+                  {route.trailFacilities.facts.map((fact) => (
+                    <li key={fact}>{fact}</li>
+                  ))}
+                </ul>
+                <p className="mt-3 text-xs text-[var(--text-muted)]">
+                  Источник:{' '}
+                  <a
+                    href={route.trailFacilities.sourceUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="underline hover:text-[var(--ocean)]"
+                  >
+                    {route.trailFacilities.sourceName}
+                  </a>
+                  {' '}· проверено {checkedAtWords(route.trailFacilities.checkedAt)}
+                </p>
               </section>
             )}
 

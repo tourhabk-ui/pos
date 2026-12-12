@@ -46,6 +46,7 @@
  */
 
 import { pool } from '@/lib/db-pool';
+import { trailFacilitiesFor, trailFacilitiesAgentLines } from '@/lib/routes/trail-facilities';
 import { publicTourSql } from '@/lib/tours/public-visibility';
 import { sellerLegalName } from '@/lib/tours/seller-requisites';
 import { nearestFreeDateSql } from '@/lib/tours/nearest-free-date';
@@ -568,6 +569,9 @@ async function fetchRoute(key: string, base: string): Promise<FetchResult> {
     // Сырая выдача модели (VS-JSON) вместо описания — не текст о маршруте
     // (14.10: «Восхождение на Корякскую сопку» отдавалось JSON с «probability»).
     r.description && !garbageSignature(r.description) ? r.description : null,
+    // Обустройство тропы с источником и датой проверки — те же строки, что
+    // на карточке (lib/routes/trail-facilities).
+    ...trailFacilitiesAgentLines(trailFacilitiesFor(r.key)),
     line('Опасности', r.hazards),
     line('Снаряжение', r.equipment),
     r.mchs_registration_required ? 'Требуется регистрация в МЧС перед выходом.' : null,

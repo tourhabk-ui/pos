@@ -76,6 +76,19 @@ export interface DerivedStagesInput {
    * установленное и как найденное — значит удвоить путь на глазах у идущего.
    */
   establishedPlaceIds?: Iterable<string>;
+  /**
+   * Подъезд, влитый в линию (`own_with_approach`, lib/routes/line-ownership).
+   *
+   * Такая линия начинается за километры от самого места: в неё записана
+   * дорога заброски. Место у дороги — не этап тропы. Без этой отсечки у
+   * «Голубых озёр» (проверка 13.12.2026) первым «ориентиром» стоял
+   * Елизовский краеведческий музей в городе, в 12 км от озёр.
+   *
+   * Задано — места дальше `beyondKm` от точки маршрута уходят в
+   * `onApproach` и не попадают в `onLine`/`nearLine`. Не задано — всё как
+   * прежде: вердикт линии «своя» или подъезда нет.
+   */
+  approachFrom?: { lat: number; lng: number; beyondKm: number } | null;
 }
 
 export interface DerivedStagesResult {
@@ -83,6 +96,11 @@ export interface DerivedStagesResult {
   onLine: DerivedStage[];
   /** Лежащие около линии — не путь, но и не случайность. */
   nearLine: DerivedStage[];
+  /**
+   * Лежащие на участке подъезда (см. `approachFrom`): по пути на подъезде,
+   * а не на тропе. Экран их этапами не показывает.
+   */
+  onApproach: DerivedStage[];
   /**
    * Линия собирает больше мест, чем осмысленно показать.
    *
@@ -99,6 +117,20 @@ export interface DerivedStagesResult {
 /** Больше этого числа ориентиров — линия собирает всё подряд. */
 export const SWEEP_LIMIT = 12;
 
+/** Расстояние по большому кругу, км. */
+function haversineKm(aLat: number, aLng: number, bLat: number, bLng: number): number {
+  const R = 6371;
+  const dLat = ((bLat - aLat) * Math.PI) / 180;
+  const dLng = ((bLng - aLng) * Math.PI) / 180;
+  const h = Math.sin(dLat / 2) ** 2
+    + Math.cos((aLat * Math.PI) / 180) * Math.cos((bLat * Math.PI) / 180) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+function explainApproach(fromRouteKm: number): string {
+  return `По пути на подъезде: место в ${Math.round(fromRouteKm)} км от самого маршрута, у дороги, а не на тропе`;
+}
+
 function explain(offLineKm: number, proximity: StageProximity): string {
   const m = Math.round(offLineKm * 1000);
   return proximity === 'on_line'
@@ -111,7 +143,7 @@ function explain(offLineKm: number, proximity: StageProximity): string {
  */
 export function deriveStages(i: DerivedStagesInput): DerivedStagesResult {
   const empty: DerivedStagesResult = {
-    onLine: [], nearLine: [], sweeping: false,
+    onLine: [], nearLine: [], onApproach: [], sweeping: false,
     onLineKm: ON_LINE_KM, nearLineKm: NEAR_LINE_KM,
   };
   if (i.track.length < 2) return empty;
@@ -119,6 +151,11 @@ export function deriveStages(i: DerivedStagesInput): DerivedStagesResult {
   const known = new Set(i.establishedPlaceIds ?? []);
   const onLine: DerivedStage[] = [];
   const nearLine: DerivedStage[] = [];
+  const onApproach: DerivedStage[] = [];
+  const ap = i.approachFrom
+    && Number.isFinite(i.approachFrom.lat) && Number.isFinite(i.approachFrom.lng)
+    && Number.isFinite(i.approachFrom.beyondKm)
+    ? i.approachFrom : null;
 
   for (const pl of i.places) {
     if (known.has(pl.id)) continue;
@@ -143,6 +180,13 @@ export function deriveStages(i: DerivedStagesInput): DerivedStagesResult {
       origin: 'derived',
       why: explain(offLineKm, proximity),
     };
+    if (ap) {
+      const fromRouteKm = haversineKm(ap.lat, ap.lng, pl.lat, pl.lng);
+      if (fromRouteKm > ap.beyondKm) {
+        onApproach.push({ ...stage, why: explainApproach(fromRouteKm) });
+        continue;
+      }
+    }
     (proximity === 'on_line' ? onLine : nearLine).push(stage);
   }
 
@@ -155,6 +199,7 @@ export function deriveStages(i: DerivedStagesInput): DerivedStagesResult {
   return {
     onLine: renumber(onLine),
     nearLine: renumber(nearLine),
+    onApproach: renumber(onApproach),
     sweeping: onLine.length > SWEEP_LIMIT,
     onLineKm: ON_LINE_KM,
     nearLineKm: NEAR_LINE_KM,

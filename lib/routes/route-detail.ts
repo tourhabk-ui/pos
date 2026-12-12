@@ -31,6 +31,8 @@ import { approvedRouteCaseFor } from '@/lib/parks/approved-routes';
 import { routeCardNavigability, hasCoords, type WaypointRow } from '@/lib/routes/card-navigability';
 import { explainNavigability, type ExplainedDecision } from '@/lib/explain/navigability-explainer';
 import { deriveStages, NEAR_LINE_KM, type DerivedStagesResult } from '@/lib/routes/derived-stages';
+import { lineOwnership, APPROACH_TAIL_KM } from '@/lib/routes/line-ownership';
+import { trailFacilitiesFor } from '@/lib/routes/trail-facilities';
 import { trackEvidence } from '@/lib/routes/track-evidence';
 import { asLinkKind, isPathPoint } from '@/lib/routes/link-kind';
 import type { CoordSource } from '@/lib/places/coord-source';
@@ -538,10 +540,21 @@ export async function loadRouteDetail(id: string, opts: RouteDetailOptions) {
       logQueryFailure('derived_stages', err, id);
       return { rows: [] };
     });
+    // Подъезд, влитый в линию: места у дороги — не этапы тропы (13.12,
+    // «Голубые озёра»: первым «ориентиром» стоял музей в Елизове). Тот же
+    // судья, что подписывает подъезд под картой (lib/routes/line-ownership).
+    const routeLat = r.lat != null ? Number(r.lat) : NaN;
+    const routeLng = r.lng != null ? Number(r.lng) : NaN;
+    const ownership = Number.isFinite(routeLat) && Number.isFinite(routeLng)
+      ? lineOwnership({ routePoint: { lat: routeLat, lng: routeLng }, coords: track.map(t => [t.lng, t.lat]) })
+      : null;
     derivedStages = deriveStages({
       track,
       places: (nearby.rows as Array<{ id: string; slug: string | null; name: string; lat: number; lng: number; locationType: string | null }>),
       establishedPlaceIds: waypointRows.map(w => String(w.place_id)),
+      approachFrom: ownership?.verdict === 'own_with_approach'
+        ? { lat: routeLat, lng: routeLng, beyondKm: APPROACH_TAIL_KM }
+        : null,
     });
   }
 
@@ -764,6 +777,8 @@ export async function loadRouteDetail(id: string, opts: RouteDetailOptions) {
        * было нечего.
        */
       derivedStages,
+      /** Обустройство тропы — факты из источника с датой проверки (lib/routes/trail-facilities). */
+      trailFacilities: trailFacilitiesFor(r.route_dedupe_key as string | null),
       offers,
       // Зонные алерты (общие для >=2 точек) схлопываются в один блок на
       // маршрут, у точек остаётся только своё — см. lib/routes/operational-alerts
