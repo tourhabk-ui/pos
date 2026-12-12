@@ -1,48 +1,45 @@
 // @vitest-environment jsdom
 /**
- * Поток сигналинга меша — EventSource.
+ * Поток сигналинга меша — fetch, не EventSource: ключ прошлого потока
+ * уходит заголовком, а не адресом запроса.
  *
- * Пока соединение в CONNECTING, браузер onerror не вызывает. Без своего
- * предела зависший запрос так и висит, и канал до соседа (в том числе для
- * SOS) не собирается. Открывшийся поток этот предел снимает: живое
- * соединение переподключение не рвёт.
+ * Зависший fetch сам не отклоняется. Без своего предела канал до соседа
+ * (в том числе для SOS) не собирается. Открывшийся поток этот предел
+ * снимает: живое соединение переподключение не рвёт.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MESH_SIGNAL_CONNECT_TIMEOUT_MS, VolcanoMesh } from '@/lib/mesh/volcano-mesh';
 
-class FakeES {
-  static readonly CONNECTING = 0;
-  static readonly OPEN = 1;
-  static readonly CLOSED = 2;
-  static instances: FakeES[] = [];
+interface Call {
+  url: string;
+  method: string;
+  headers: Headers;
+  signal: AbortSignal | null;
+}
 
-  readonly url: string;
-  readyState = FakeES.CONNECTING;
-  onopen: (() => void) | null = null;
-  onerror: (() => void) | null = null;
-  onmessage: ((ev: MessageEvent<string>) => void) | null = null;
-  closed = false;
+const calls: Call[] = [];
+let fetchMock: ReturnType<typeof vi.fn>;
 
-  constructor(url: string) {
-    this.url = url;
-    FakeES.instances.push(this);
-  }
+function hang(signal: AbortSignal | null): Promise<Response> {
+  return new Promise((_resolve, reject) => {
+    const abort = () => reject(new DOMException('aborted', 'AbortError'));
+    if (signal?.aborted) {
+      abort();
+      return;
+    }
+    signal?.addEventListener('abort', abort, { once: true });
+  });
+}
 
-  close(): void {
-    this.closed = true;
-    this.readyState = FakeES.CLOSED;
-  }
-
-  /** Браузер открыл поток. */
-  open(): void {
-    this.readyState = FakeES.OPEN;
-    this.onopen?.();
-  }
-
-  /** Браузер сообщил об ошибке. onerror в коде сам закроет поток. */
-  fail(): void {
-    this.onerror?.();
-  }
+function sse(frames: string[], closeAfter = true): Response {
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const enc = new TextEncoder();
+      for (const frame of frames) controller.enqueue(enc.encode(frame));
+      if (closeAfter) controller.close();
+    },
+  });
+  return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
 }
 
 let mesh: VolcanoMesh;
@@ -50,8 +47,16 @@ let warn: ReturnType<typeof vi.spyOn>;
 
 beforeEach(() => {
   vi.useFakeTimers();
-  FakeES.instances = [];
-  vi.stubGlobal('EventSource', FakeES);
+  calls.length = 0;
+  fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const headers = new Headers(init?.headers);
+    const signal = (init?.signal as AbortSignal | undefined) ?? null;
+    const method = init?.method ?? 'GET';
+    calls.push({ url: String(input), method, headers, signal });
+    if (method === 'POST') return Promise.resolve(new Response('{"acked":true}', { status: 200 }));
+    return hang(signal);
+  });
+  vi.stubGlobal('fetch', fetchMock);
   warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   mesh = new VolcanoMesh();
 });
@@ -63,60 +68,114 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe('поток сигналинга не висит в CONNECTING', () => {
-  it('зависший поток закрывается и ставится заново, с предупреждением', async () => {
+function gets(): Call[] {
+  return calls.filter((c) => c.method === 'GET');
+}
+
+describe('поток сигналинга не висит без ответа', () => {
+  it('зависший поток обрывается и ставится заново, с предупреждением', async () => {
     await mesh.start(53.02, 158.65);
-    expect(FakeES.instances).toHaveLength(1);
-    const first = FakeES.instances[0]!;
-    expect(first.closed).toBe(false);
+    expect(gets()).toHaveLength(1);
+    const first = gets()[0]!;
     expect(first.url).toContain('/api/mesh/signal');
     expect(new URL(first.url, 'http://localhost').searchParams.get('supersede')).toBeNull();
+    expect(first.headers.get('X-Mesh-Supersede')).toBeNull();
+    expect(first.headers.get('X-Mesh-Attempt')).toBe('1');
 
     await vi.advanceTimersByTimeAsync(MESH_SIGNAL_CONNECT_TIMEOUT_MS);
-    expect(first.closed).toBe(true);
+    expect(first.signal?.aborted).toBe(true);
     expect(warn).toHaveBeenCalledWith('[volcano-mesh] поток сигналинга не открылся, переподключение');
 
     await vi.advanceTimersByTimeAsync(1000);
-    expect(FakeES.instances).toHaveLength(2);
-    const second = FakeES.instances[1]!;
-    expect(second.closed).toBe(false);
-    expect(new URL(second.url, 'http://localhost').searchParams.get('supersede')).toBeNull();
+    expect(gets()).toHaveLength(2);
+    const second = gets()[1]!;
+    expect(second.signal?.aborted).toBe(false);
+    expect(second.headers.get('X-Mesh-Supersede')).toBeNull();
+    expect(second.headers.get('X-Mesh-Attempt')).toBe('2');
   });
 
-  it('повторный поток после кадра session называет ключ предыдущего', async () => {
-    await mesh.start(53.02, 158.65);
-    const first = FakeES.instances[0]!;
-    first.open();
-    first.onmessage?.({ data: JSON.stringify({ type: 'session', token: 'ключ-потока-тест-123456' }) } as MessageEvent<string>);
-    first.fail();
+  it('повторный поток после кадра session передаёт ключ заголовком, не адресом', async () => {
+    const token = 'abcdefghijklmnopqrstuvwx';
+    fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      const method = init?.method ?? 'GET';
+      const signal = (init?.signal as AbortSignal | undefined) ?? null;
+      calls.push({ url: String(input), method, headers, signal });
+      if (method === 'POST') return Promise.resolve(new Response('{"acked":true}', { status: 200 }));
+      if (gets().length === 1) {
+        return Promise.resolve(sse([
+          `data: ${JSON.stringify({ type: 'session', token, attempt: 1 })}\n\n`,
+        ]));
+      }
+      return hang(signal);
+    });
 
+    await mesh.start(53.02, 158.65);
+    await vi.advanceTimersByTimeAsync(0);
     await vi.advanceTimersByTimeAsync(1000);
-    const second = FakeES.instances[1]!;
-    expect(new URL(second.url, 'http://localhost').searchParams.get('supersede')).toBe('ключ-потока-тест-123456');
+    const second = gets()[1]!;
+    expect(second.headers.get('X-Mesh-Supersede')).toBe(token);
+    expect(second.headers.get('X-Mesh-Attempt')).toBe('2');
+    expect(second.url).not.toContain(token);
+    expect(new URL(second.url, 'http://localhost').searchParams.has('supersede')).toBe(false);
   });
 
   it('открывшийся поток таймер не рвёт и не предупреждает', async () => {
-    await mesh.start(53.02, 158.65);
-    FakeES.instances[0]!.open();
+    let open: (res: Response) => void = () => {};
+    fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      const method = init?.method ?? 'GET';
+      calls.push({ url: String(input), method, headers, signal: (init?.signal as AbortSignal | undefined) ?? null });
+      if (method === 'POST') return Promise.resolve(new Response('{"acked":true}', { status: 200 }));
+      return new Promise<Response>((resolve) => { open = resolve; });
+    });
 
+    await mesh.start(53.02, 158.65);
+    open(sse([], false));
+    await vi.advanceTimersByTimeAsync(0);
     await vi.advanceTimersByTimeAsync(MESH_SIGNAL_CONNECT_TIMEOUT_MS + 5_000);
-    expect(FakeES.instances).toHaveLength(1);
-    expect(FakeES.instances[0]!.closed).toBe(false);
+    expect(gets()).toHaveLength(1);
+    expect(gets()[0]!.signal?.aborted).toBe(false);
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it('ошибка браузера переподключает один раз: запасной таймер второй поток не плодит', async () => {
-    await mesh.start(53.02, 158.65);
-    FakeES.instances[0]!.fail();
-    expect(FakeES.instances[0]!.closed).toBe(true);
+  it('ошибка ответа переподключает один раз: запасной таймер второй поток не плодит', async () => {
+    fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      const method = init?.method ?? 'GET';
+      const signal = (init?.signal as AbortSignal | undefined) ?? null;
+      calls.push({ url: String(input), method, headers, signal });
+      if (method === 'POST') return Promise.resolve(new Response('{"acked":true}', { status: 200 }));
+      if (gets().length === 1) return Promise.resolve(new Response('no', { status: 503 }));
+      return hang(signal);
+    });
 
+    await mesh.start(53.02, 158.65);
+    await vi.advanceTimersByTimeAsync(0);
     await vi.advanceTimersByTimeAsync(1000);
-    expect(FakeES.instances).toHaveLength(2);
-    const second = FakeES.instances[1]!;
+    expect(gets()).toHaveLength(2);
 
     await vi.advanceTimersByTimeAsync(20_000);
-    expect(FakeES.instances).toHaveLength(2);
-    expect(second.closed).toBe(false);
-    expect(warn).not.toHaveBeenCalled();
+    expect(gets()).toHaveLength(2);
+    expect(gets()[1]!.signal?.aborted).toBe(false);
+    expect(warn).not.toHaveBeenCalledWith('[volcano-mesh] поток сигналинга не открылся, переподключение');
+  });
+
+  it('ответ 409 называет номер следующей попытки', async () => {
+    fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      const method = init?.method ?? 'GET';
+      const signal = (init?.signal as AbortSignal | undefined) ?? null;
+      calls.push({ url: String(input), method, headers, signal });
+      if (gets().length === 1) {
+        return Promise.resolve(new Response('busy', { status: 409, headers: { 'X-Mesh-Next-Attempt': '4' } }));
+      }
+      return hang(signal);
+    });
+
+    await mesh.start(53.02, 158.65);
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(gets()[1]!.headers.get('X-Mesh-Attempt')).toBe('4');
   });
 });

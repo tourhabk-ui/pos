@@ -18,6 +18,14 @@ interface SignalingConn {
    * отправителем считался `from`, который пишет сам клиент.
    */
   token: string;
+  /**
+   * Номер попытки, который назначил сервер. Следующая замена с того же
+   * адреса называет ровно следующий номер. Чужое большое число не
+   * записывается и deviceId не запирает.
+   */
+  attempt: number;
+  /** Клиент доказал POST-ом, что ключ этого потока до него дошёл. */
+  acked: boolean;
 }
 
 // Global singleton — works within a single Docker process
@@ -51,17 +59,22 @@ function isAlive(conn: SignalingConn): boolean {
 }
 
 /**
- * Зарегистрировать устройство. `false` — занято: этот deviceId уже держит
- * ЖИВОЙ поток с другого адреса.
+ * Зарегистрировать устройство. `null` — занято.
  *
  * Проверка безопасности 29.09 (#2073): раньше новая регистрация молча
  * перезаписывала старую. Узнав чужой deviceId (он приходит всем соседям в
  * `room-peers`), любой мог открыть поток под ним и получать адресованный ему
- * сигналинг — в том числе обмен, через который сосед доносит SOS. Замена
- * живого потока разрешена только владельцу: тот же адрес и ключ этого
- * потока. Ключ сервер выдаёт только в сам поток, его не видно соседям.
- * Чужой номер попытки здесь не используется: его может прислать кто угодно
- * и навсегда запереть deviceId. Мёртвый поток заменяется без ключа.
+ * сигналинг — в том числе обмен, через который сосед доносит SOS.
+ *
+ * Живой поток заменяется только с того же адреса и только если номер
+ * попытки — ровно следующий за серверным. Ключ потока при этом нужен, когда
+ * клиент уже подтвердил, что получил его. Пока подтверждения нет (кадр
+ * `session` до клиента не дошёл), тот же адрес забирает поток следующим
+ * номером без ключа: иначе оборванный свой запрос держал бы deviceId, пока
+ * поток не признают мёртвым. Чужой адрес не забирает поток даже с ключом.
+ * Номер, который прислал клиент, сервер не запоминает: большое число не
+ * запирает deviceId. Мёртвый поток заменяется без ключа, номер начинается
+ * заново.
  */
 export function registerDevice(
   deviceId: string,
@@ -69,18 +82,39 @@ export function registerDevice(
   controller: ReadableStreamDefaultController<Uint8Array>,
   ip: string | null = null,
   supersede: string | null = null,
-): { token: string } | null {
+  attempt: number | null = null,
+): { token: string; attempt: number } | null {
   const prev = connections.get(deviceId);
-  if (prev && prev.controller !== controller && isAlive(prev)) {
-    const sameHolder = prev.ip === ip && supersede === prev.token;
+  const live = prev && prev.controller !== controller && isAlive(prev) ? prev : null;
+  if (live) {
+    const next = live.attempt + 1;
+    const sameHolder = live.ip === ip
+      && Number.isSafeInteger(next)
+      && attempt === next
+      && (supersede === live.token || !live.acked);
     if (!sameHolder) return null;
   }
   if (prev) tokens.delete(prev.token);
   const token = newToken();
-  connections.set(deviceId, { deviceId, room, controller, ip, token });
+  const storedAttempt = live ? live.attempt + 1 : 1;
+  connections.set(deviceId, { deviceId, room, controller, ip, token, attempt: storedAttempt, acked: false });
   tokens.set(token, deviceId);
   broadcastToRoom(room, { type: 'peer-joined', deviceId }, deviceId);
-  return { token };
+  return { token, attempt: storedAttempt };
+}
+
+/** Клиент прислал ключ живого потока — кадр session до него дошёл. */
+export function markSessionAcked(token: string): boolean {
+  const deviceId = tokens.get(token);
+  const conn = deviceId ? connections.get(deviceId) : undefined;
+  if (!conn || conn.token !== token) return false;
+  conn.acked = true;
+  return true;
+}
+
+/** Номер попытки живого потока; null — устройства нет. */
+export function liveAttempt(deviceId: string): number | null {
+  return connections.get(deviceId)?.attempt ?? null;
 }
 
 /**

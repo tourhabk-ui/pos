@@ -6,6 +6,8 @@ import {
   getRoomPeers,
   roomOfDevice,
   senderOfToken,
+  markSessionAcked,
+  liveAttempt,
 } from '@/lib/mesh/signaling-store';
 import { roomsAreNeighbors } from '@/lib/mesh/rooms';
 import { createRateLimiter, getClientIp } from '@/lib/rate-limit';
@@ -60,12 +62,18 @@ export async function GET(req: NextRequest): Promise<Response> {
   if (!connectLimiter.check(`mesh-connect:${ip}`)) {
     return new Response('Too many connections', { status: 429 });
   }
-  // Ключ прошлого потока. Кривой параметр — как будто его нет: живой поток
-  // без точного ключа всё равно не отдаётся, а 400 обрывал бы своё переподключение.
-  const supersedeParam = req.nextUrl.searchParams.get('supersede');
-  const supersede = supersedeParam !== null && /^[A-Za-z0-9_-]{16,128}$/.test(supersedeParam)
-    ? supersedeParam
+  // Ключ прошлого потока — только заголовок. В адресе запроса его нет:
+  // адрес остаётся в логах прокси и в скопированной ссылке, а ключ
+  // подписывает POST сигналинга. Кривой заголовок — как будто его нет.
+  const supersedeHeader = req.headers.get('x-mesh-supersede');
+  const supersede = supersedeHeader !== null && /^[A-Za-z0-9_-]{16,128}$/.test(supersedeHeader)
+    ? supersedeHeader
     : null;
+  const attemptHeader = req.headers.get('x-mesh-attempt');
+  const attempt = attemptHeader !== null && /^[1-9]\d{0,15}$/.test(attemptHeader)
+    ? Number(attemptHeader)
+    : null;
+  const attemptNum = attempt !== null && Number.isSafeInteger(attempt) ? attempt : null;
 
   const encoder = new TextEncoder();
   let keepalive: ReturnType<typeof setInterval>;
@@ -75,7 +83,7 @@ export async function GET(req: NextRequest): Promise<Response> {
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
       ctrl = controller;
-      const session = registerDevice(deviceId, room, controller, ip, supersede);
+      const session = registerDevice(deviceId, room, controller, ip, supersede, attemptNum);
       if (!session) {
         taken = true;
         controller.close();
@@ -83,9 +91,9 @@ export async function GET(req: NextRequest): Promise<Response> {
       }
 
       // Ключ — первым кадром и только в этот поток: им клиент подписывает
-      // свои сообщения соседям (POST ниже).
+      // свои сообщения соседям (POST ниже). Номер попытки назначает сервер.
       controller.enqueue(
-        encoder.encode(`data: ${JSON.stringify({ type: 'session', token: session.token })}\n\n`),
+        encoder.encode(`data: ${JSON.stringify({ type: 'session', token: session.token, attempt: session.attempt })}\n\n`),
       );
 
       const peers = getRoomPeers(room, deviceId);
@@ -107,7 +115,16 @@ export async function GET(req: NextRequest): Promise<Response> {
     },
   });
 
-  if (taken) return new Response('Device id is in use', { status: 409 });
+  if (taken) {
+    const current = liveAttempt(deviceId);
+    const next = current == null ? null : current + 1;
+    return new Response('Device id is in use', {
+      status: 409,
+      headers: next != null && Number.isSafeInteger(next)
+        ? { 'X-Mesh-Next-Attempt': String(next) }
+        : {},
+    });
+  }
 
   return new Response(stream, {
     headers: {
@@ -128,22 +145,32 @@ export async function POST(req: NextRequest): Promise<Response> {
   const raw = await req.text().catch(() => '');
   if (raw.length > MAX_MESSAGE_BYTES) return new Response('Message too large', { status: 413 });
 
-  let body: { token?: unknown; to?: unknown; message?: unknown };
+  let body: { token?: unknown; to?: unknown; message?: unknown; ack?: unknown };
   try {
-    body = JSON.parse(raw) as { token?: unknown; to?: unknown; message?: unknown };
+    body = JSON.parse(raw) as { token?: unknown; to?: unknown; message?: unknown; ack?: unknown };
   } catch {
     return new Response('Invalid JSON', { status: 400 });
   }
 
   const { token, to, message } = body;
+  // Подтверждение, что кадр session дошёл. Без адресата: соседа может ещё не быть.
+  if (body.ack === true) {
+    if (typeof token !== 'string' || !senderOfToken(token)) {
+      return new Response('Unknown session', { status: 401 });
+    }
+    markSessionAcked(token);
+    return Response.json({ acked: true });
+  }
   if (typeof to !== 'string' || !DEVICE_RE.test(to) || !message || typeof message !== 'object') {
     return new Response('Missing to/message', { status: 400 });
   }
 
   // Отправитель — устройство живого потока с этим ключом, а не `from` из
   // сообщения. Он обязан быть на связи в соседней с получателем комнате.
-  const sender = typeof token === 'string' ? senderOfToken(token) : null;
+  if (typeof token !== 'string') return new Response('Unknown session', { status: 401 });
+  const sender = senderOfToken(token);
   if (!sender) return new Response('Unknown session', { status: 401 });
+  markSessionAcked(token);
 
   const m = message as { type?: unknown; sdp?: unknown; candidate?: unknown };
   if (typeof m.type !== 'string' || !RELAY_TYPES.has(m.type)) {

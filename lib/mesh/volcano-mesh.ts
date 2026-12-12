@@ -23,9 +23,9 @@ const ICE_SERVERS: RTCIceServer[] = [
 ];
 
 /**
- * Пока EventSource в CONNECTING, браузер `onerror` не вызывает: зависший
- * запрос так и висит, и соседний канал для SOS не собирается. 45 секунд —
- * предел ожидания открытия потока. Открывшийся поток таймер снимает.
+ * Зависший fetch не отклоняется сам: соседний канал для SOS так и не
+ * собирается. 45 секунд — предел ожидания ответа потока. Пришедший ответ
+ * таймер снимает.
  */
 export const MESH_SIGNAL_CONNECT_TIMEOUT_MS = 45_000;
 
@@ -93,9 +93,16 @@ export interface PeerPosition {
 export class VolcanoMesh {
   readonly deviceId: string;
   private room = '';
-  private sse: EventSource | null = null;
+  private signalAbort: AbortController | null = null;
+  private signalReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+  /** Устаревает оборванное чтение, чтобы оно не открыло второе переподключение. */
+  private signalRead = 0;
   /** Ключ текущего потока сигналинга (кадр `session`); без него POST не примут. */
   private signalToken: string | null = null;
+  /** Номер попытки, который назвал сервер в кадре session. */
+  private serverAttempt: number | null = null;
+  /** Номер, который ушёл в последний запрос, если кадра session ещё не было. */
+  private lastAttemptSent = 0;
   private pcs = new Map<string, RTCPeerConnection>();
   private channels = new Map<string, RTCDataChannel>();
   private peers = new Map<string, MeshPeer>();
@@ -155,34 +162,131 @@ export class VolcanoMesh {
     this.currentPosition = { lat, lng, accuracy: 10, timestamp: Date.now() };
     this.room = roomOf(lat, lng);
     this.onStatusChange?.('connecting');
-
-    const params = new URLSearchParams({ deviceId: this.deviceId, room: this.room });
-    // Ключ прошлого потока. Без него сервер не отдаст ещё живой поток:
-    // опоздавший запрос и сосед, знающий только deviceId, его не заберут.
-    if (this.signalToken) params.set('supersede', this.signalToken);
-    const url = `/api/mesh/signal?${params.toString()}`;
-    this.sse = new EventSource(url);
-    this.armConnectWatch();
-
-    this.sse.onopen = () => {
-      this.clearConnectWatch();
-      this.reconnectDelay = 1000;
-      this.onStatusChange?.('connected');
-    };
-    this.sse.onerror = () => this.scheduleReconnect();
-
-    this.sse.onmessage = (e: MessageEvent<string>) => {
-      let msg: Record<string, unknown>;
-      try {
-        msg = JSON.parse(e.data) as Record<string, unknown>;
-      } catch {
-        return;
-      }
-      void this.handleSignal(msg);
-    };
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
 
     if (this.positionInterval) clearInterval(this.positionInterval);
     this.positionInterval = setInterval(() => this.broadcastPosition(), 10000);
+    this.openSignal();
+  }
+
+  /** Номер следующей попытки. Серверный номер из кадра session важнее своего счётчика. */
+  private nextAttempt(): number {
+    const n = (this.serverAttempt ?? this.lastAttemptSent) + 1;
+    this.serverAttempt = null;
+    this.lastAttemptSent = n;
+    return n;
+  }
+
+  private openSignal(): void {
+    const readId = ++this.signalRead;
+    this.signalAbort?.abort();
+    const ac = new AbortController();
+    this.signalAbort = ac;
+    this.armConnectWatch(readId);
+
+    const attempt = this.nextAttempt();
+    const params = new URLSearchParams({ deviceId: this.deviceId, room: this.room });
+    // Ключ прошлого потока — в заголовке, не в адресе: адрес остаётся в логах.
+    // Без ключа сервер отдаёт только ещё не подтверждённый свой поток.
+    const headers: Record<string, string> = {
+      Accept: 'text/event-stream',
+      'X-Mesh-Attempt': String(attempt),
+    };
+    if (this.signalToken) headers['X-Mesh-Supersede'] = this.signalToken;
+
+    const pending = fetch(`/api/mesh/signal?${params.toString()}`, {
+      headers,
+      signal: ac.signal,
+      cache: 'no-store',
+    });
+    void this.consumeSignal(pending, readId);
+  }
+
+  private async consumeSignal(pending: Promise<Response>, readId: number): Promise<void> {
+    let res: Response;
+    try {
+      res = await pending;
+    } catch (err) {
+      if (this.signalRead !== readId) return;
+      console.warn('[volcano-mesh] поток сигналинга не открылся:', err instanceof Error ? err.name : 'неизвестно');
+      this.scheduleReconnect();
+      return;
+    }
+    if (this.signalRead !== readId) return;
+    if (res.status === 409) {
+      this.noteNextAttempt(res.headers.get('X-Mesh-Next-Attempt'));
+      this.scheduleReconnect();
+      return;
+    }
+    if (!res.ok || !res.body) {
+      console.warn('[volcano-mesh] поток сигналинга ответил', res.status);
+      this.scheduleReconnect();
+      return;
+    }
+    this.clearConnectWatch();
+    this.reconnectDelay = 1000;
+    this.onStatusChange?.('connected');
+    await this.readSignal(res.body, readId);
+  }
+
+  /** Сервер назвал номер, который примет следующим. Кривой заголовок не подхватываем. */
+  private noteNextAttempt(raw: string | null): void {
+    if (!raw || !/^[1-9]\d{0,15}$/.test(raw)) return;
+    const n = Number(raw);
+    if (!Number.isSafeInteger(n) || n < 1) return;
+    this.serverAttempt = n - 1;
+    this.lastAttemptSent = n - 1;
+  }
+
+  private dropSignalReader(): void {
+    const reader = this.signalReader;
+    this.signalReader = null;
+    if (!reader) return;
+    void reader.cancel().catch((err: unknown) => {
+      console.warn('[volcano-mesh] чтение потока не закрылось:', err instanceof Error ? err.name : 'неизвестно');
+    });
+  }
+
+  private async readSignal(body: ReadableStream<Uint8Array>, readId: number): Promise<void> {
+    const reader = body.getReader();
+    this.signalReader = reader;
+    const dec = new TextDecoder();
+    let buf = '';
+    try {
+      while (this.signalRead === readId) {
+        const { done, value } = await reader.read();
+        if (this.signalRead !== readId || done) break;
+        buf += dec.decode(value, { stream: true });
+        buf = buf.replace(/\r\n/g, '\n');
+        let sep = buf.indexOf('\n\n');
+        while (sep >= 0 && this.signalRead === readId) {
+          const raw = buf.slice(0, sep);
+          buf = buf.slice(sep + 2);
+          const data = raw
+            .split('\n')
+            .filter((line) => line.startsWith('data:'))
+            .map((line) => line.slice(5).trimStart())
+            .join('\n');
+          if (data) {
+            try {
+              await this.handleSignal(JSON.parse(data) as Record<string, unknown>);
+            } catch (err) {
+              console.warn('[volcano-mesh] кадр сигналинга не разобран:', err instanceof Error ? err.name : 'неизвестно');
+            }
+          }
+          sep = buf.indexOf('\n\n');
+        }
+      }
+    } catch (err) {
+      if (this.signalRead !== readId) return;
+      console.warn('[volcano-mesh] поток сигналинга оборвался:', err instanceof Error ? err.name : 'неизвестно');
+    } finally {
+      if (this.signalReader === reader) this.signalReader = null;
+    }
+    if (this.signalRead === readId) this.scheduleReconnect();
   }
 
   private clearConnectWatch(): void {
@@ -192,11 +296,11 @@ export class VolcanoMesh {
     }
   }
 
-  private armConnectWatch(): void {
+  private armConnectWatch(readId: number): void {
     this.clearConnectWatch();
     this.connectWatch = setTimeout(() => {
       this.connectWatch = null;
-      if (this.sse?.readyState !== EventSource.CONNECTING) return;
+      if (this.signalRead !== readId) return;
       console.warn('[volcano-mesh] поток сигналинга не открылся, переподключение');
       this.scheduleReconnect();
     }, MESH_SIGNAL_CONNECT_TIMEOUT_MS);
@@ -209,14 +313,13 @@ export class VolcanoMesh {
     }
     this.clearConnectWatch();
     this.reconnectDelay = 1000;
-    if (this.sse) {
-      this.sse.onmessage = null;
-      this.sse.onopen = null;
-      this.sse.onerror = null;
-      this.sse.close();
-      this.sse = null;
-    }
+    this.signalRead += 1;
+    this.signalAbort?.abort();
+    this.signalAbort = null;
+    this.dropSignalReader();
     this.signalToken = null;
+    this.serverAttempt = null;
+    this.lastAttemptSent = 0;
     if (this.positionInterval) clearInterval(this.positionInterval);
     this.disconnectTimers.forEach((t) => clearTimeout(t));
     this.disconnectTimers.clear();
@@ -236,13 +339,11 @@ export class VolcanoMesh {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
-    if (this.sse) {
-      this.sse.onmessage = null;
-      this.sse.onopen = null;
-      this.sse.onerror = null;
-      this.sse.close();
-      this.sse = null;
-    }
+    // Чтение этого запроса больше не имеет права открыть своё переподключение.
+    this.signalRead += 1;
+    this.signalAbort?.abort();
+    this.signalAbort = null;
+    this.dropSignalReader();
     // Ключ не стираем: им новый запрос доказывает, что это тот же клиент.
     // Свежий ключ придёт кадром session и заменит этот.
     this.onStatusChange?.('reconnecting');
@@ -260,6 +361,11 @@ export class VolcanoMesh {
       // Первый кадр потока — до room-peers, поэтому ключ уже есть, когда
       // уходят первые offer.
       this.signalToken = typeof msg.token === 'string' ? msg.token : null;
+      if (typeof msg.attempt === 'number' && Number.isSafeInteger(msg.attempt) && msg.attempt >= 1) {
+        this.serverAttempt = msg.attempt;
+        this.lastAttemptSent = msg.attempt;
+      }
+      if (this.signalToken) void this.ackSession();
     } else if (type === 'room-peers') {
       const peers = msg.peers as string[];
       for (const peerId of peers) {
@@ -282,6 +388,21 @@ export class VolcanoMesh {
         msg.from as string,
         msg.candidate as RTCIceCandidateInit,
       );
+    }
+  }
+
+  /** Сервер помечает поток подтверждённым: дальше его не забрать без ключа. */
+  private async ackSession(): Promise<void> {
+    const token = this.signalToken;
+    if (!token) return;
+    try {
+      await fetch('/api/mesh/signal', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token, ack: true }),
+      });
+    } catch (err) {
+      console.warn('[volcano-mesh] подтверждение потока не ушло:', err instanceof Error ? err.name : 'неизвестно');
     }
   }
 
