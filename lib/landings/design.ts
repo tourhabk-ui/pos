@@ -152,7 +152,7 @@ const fig = (photo: LandingPhoto, beforeH2: string): LandingFigure => ({ ...phot
 export const LANDING_DESIGN: Readonly<Record<string, LandingDesign>> = {
   // Партия 1.
   'kamchatka-v-yanvare': { hero: ROAD_WINTER },
-  'kamchatka-v-fevrale': { hero: ROAD_WINTER },
+  'kamchatka-v-fevrale': { hero: ROAD_WINTER, toursAfterLead: true, itemListOffers: true },
   'kamchatka-v-marte': { hero: SNOWMOBILE },
   'kamchatka-v-aprele': { hero: VOLCANOES },
   'kamchatka-v-mae': { hero: VOLCANOES },
