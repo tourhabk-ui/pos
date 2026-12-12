@@ -100,7 +100,7 @@
     "dotenv": "^17.4.2",
     "eslint": "^9.39.5",
     "eslint-config-next": "16.5.0",
-    "framer-motion": "^13.5.0",
+    "framer-motion": "^15.0.2",
     "idb": "^8.0.4",
     "jose": "^6.2.19",
     "leaflet": "^1.9.4",
