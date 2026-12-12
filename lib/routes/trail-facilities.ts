@@ -48,9 +48,17 @@ const GOLUBYE_OZYORA: TrailFacilities = {
   checkedAt: '2026-12-13',
 };
 
-/** Ключ — ЧПУ маршрута (route_dedupe_key на карточке, slug в MCP). */
+/**
+ * Ключ — ЧПУ маршрута (slug) или route_dedupe_key.
+ *
+ * На карточке route_dedupe_key у «Голубых озёр» — 'external:2541', а не slug:
+ * 13.12.2026 после #4315 блок на живой карточке не показался, хотя в MCP
+ * (там ключ — slug) строки были. Поэтому карточка ищет сначала по slug,
+ * потом по route_dedupe_key, а здесь записаны оба ключа.
+ */
 const BY_ROUTE_KEY: Readonly<Record<string, TrailFacilities>> = {
   'golubye-ozyora-marshrut': GOLUBYE_OZYORA,
+  'external:2541': GOLUBYE_OZYORA,
 };
 
 export function trailFacilitiesFor(routeKey: string | null | undefined): TrailFacilities | null {

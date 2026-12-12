@@ -343,6 +343,8 @@ export async function loadRouteDetail(id: string, opts: RouteDetailOptions) {
   const result = await query(
     `SELECT
        ark.id, ark.route_dedupe_key, ark.route_id, ark.category, ark.location_type, ark.activity_type,
+       -- ЧПУ маршрута: во VIEW его нет, читается из kamchatka_routes (для обустройства тропы).
+       kr.slug AS route_slug,
        ark.title, ark.description, ark.lat, ark.lng, ark.source_url, ark.source_name, ark.payload, ark.created_at,
        COALESCE(kr.kuzmich_review, ark.kuzmich_review) AS kuzmich_review,
        -- Только реальные фото (wikimedia / ручная загрузка): AI-генерации не
@@ -778,7 +780,9 @@ export async function loadRouteDetail(id: string, opts: RouteDetailOptions) {
        */
       derivedStages,
       /** Обустройство тропы — факты из источника с датой проверки (lib/routes/trail-facilities). */
-      trailFacilities: trailFacilitiesFor(r.route_dedupe_key as string | null),
+      // Сначала slug (как в MCP), потом route_dedupe_key — он бывает вида 'external:...'.
+      trailFacilities: trailFacilitiesFor(r.route_slug as string | null)
+        ?? trailFacilitiesFor(r.route_dedupe_key as string | null),
       offers,
       // Зонные алерты (общие для >=2 точек) схлопываются в один блок на
       // маршрут, у точек остаётся только своё — см. lib/routes/operational-alerts
