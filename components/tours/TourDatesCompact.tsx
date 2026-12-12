@@ -15,6 +15,8 @@ import './tour-dates-compact.css';
  * календарь». Сетка грузится через next/dynamic и запрашивает /slots только
  * после первого открытия. С JS клик по чипу или дню календаря кладёт дату в
  * общее состояние и больше ничего не делает: страница не прокручивается. Чисел мест здесь нет.
+ * Даты, число мест на которых назвал Ведар (метка 1543), называются словами
+ * сервера (`data.vedar`, lib/tours/seats-origin) — о туре и о выбранной дате.
  */
 const TourDatesFull = dynamic(() => import('@/components/tours/TourDatesFull'), {
   ssr: false,
@@ -92,12 +94,16 @@ export default function TourDatesCompact({
           <button type="button" className="td__picked-edit" onClick={() => shared?.edit()}>Изменить</button>
         </div>
       )}
+      {selected && data.vedar?.dates.includes(selected) && (
+        <p className="td__note" data-vedar-seats-date>{data.vedar.dateNote}</p>
+      )}
       <p className="td__title" id={`td-title${suf}`}>Ближайшие даты</p>
       {data.mode === 'later' && first && (
         <p className="td__note">В ближайшие {NEAR_WINDOW_DAYS} дней свободных дат нет. Ближайшие — с {chipLabel(first).long}.</p>
       )}
       {data.mode === 'none' && <p className="td__empty">Свободных дат пока нет.</p>}
       {data.mode === 'failed' && <p className="td__empty">Не удалось прочитать даты. Откройте календарь или укажите дату в заявке.</p>}
+      {data.vedar && <p className="td__note" data-vedar-seats>{data.vedar.tourNote}</p>}
       {data.dates.length > 0 && (
         <ul className="td__chips" aria-labelledby={`td-title${suf}`}>
           {data.dates.map((iso) => {

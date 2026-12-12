@@ -1,10 +1,15 @@
 /**
- * Список лежит в группе `(list)` вместе со своим `loading.tsx` намеренно.
- * Файл загрузки раздела оборачивает и ВЛОЖЕННЫЕ адреса: пока он стоял в
- * корне раздела, карточка под ним отдавала скелет со статусом 200 раньше, чем
- * успевала сказать «не найдено» или «переехало», — 404 и 308 карточек
- * становились soft-404 и meta-refresh (аудит SEO 29.09, Н2). Группа не
- * меняет адрес, а скелет списка остаётся мгновенным (navigation-loading).
+ * Список лежит в группе `(list)` намеренно. Файл загрузки раздела
+ * оборачивает и ВЛОЖЕННЫЕ адреса: пока он стоял в корне раздела, карточка под
+ * ним отдавала скелет со статусом 200 раньше, чем успевала сказать «не
+ * найдено» или «переехало», — 404 и 308 карточек становились soft-404 и
+ * meta-refresh (аудит SEO 29.09, Н2). `loading.tsx` в корень `app/catalog/`
+ * не возвращать.
+ *
+ * С 07.12 скелета у списка нет и в группе (решение владельца, путь А плана
+ * Firecrawl): первый HTML сразу со списком туров. Отклик на нажатие «Туры»
+ * даёт таб-бар — вкладка подсвечивается сразу и сверху идёт полоса 2 px
+ * (components/shared/BottomNav.tsx, Эскиз 07.12).
  */
 import type { Metadata } from 'next';
 import { Header } from '@/components/layout/Header';
@@ -20,6 +25,7 @@ import {
 } from '@/lib/search';
 import { parseMarketplaceSearchParams, buildToursItemListJsonLd } from '@/lib/tours/marketplace-page';
 import { defaultOgImages } from '@/lib/seo/og-image';
+import { catalogQueryRobotsMeta } from '@/lib/seo/catalog-query-robots';
 import { catalogHreflang } from '@/lib/zh/pages';
 import { plural } from '@/lib/home/data-freshness';
 import { jsonLdHtml } from '@/lib/seo/json-ld-html';
@@ -49,10 +55,17 @@ const CATALOG_DESCRIPTION =
  * в title не пишутся) годы и слово «цены» ушли из title и description: title
  * был 70 знаков и резался выдачей. Годы остаются только в словах поиска.
  */
-export async function generateMetadata(): Promise<Metadata> {
+export async function generateMetadata(
+  props: { searchParams?: Promise<Record<string, string | string[] | undefined>> } = {},
+): Promise<Metadata> {
   const open = await loadOpenDateYears();
   const title = CATALOG_TITLE;
+  // С 07.12: /catalog с любым query — noindex, follow (временно, пока нет
+  // серверного фильтра по виду; lib/seo/catalog-query-robots.ts). Читает
+  // searchParams только метадата: CatalogPage ниже их не ждёт.
+  const robotsMeta = catalogQueryRobotsMeta(await props.searchParams);
   return {
+    ...robotsMeta,
     title,
     description: CATALOG_DESCRIPTION,
     keywords: [
@@ -90,11 +103,9 @@ export async function generateMetadata(): Promise<Metadata> {
  * собирает. Сервер рендерит список по умолчанию, фильтры из адреса применяет
  * клиент после монтирования (`MarketplaceClient`).
  *
- * У /catalog остаётся ВТОРАЯ граница — скелет `loading.tsx` в группе (list):
- * он нужен переходу с таб-бара на медленной сети (navigation-loading, полевой
- * прогон 04.08), и из-за него список по-прежнему уезжает вторым куском. Снять
- * скелет ради роботов без JS — решение владельца, не этой правки; /operators,
- * где скелета нет, отдаёт список в первом HTML. Сторож:
+ * Скелет `loading.tsx` группы (list) снят 07.12 по решению владельца (путь А
+ * плана Firecrawl): из-за него список уезжал вторым куском. Теперь /catalog,
+ * как /operators, отдаёт список в первом HTML. Сторож:
  * tests/unit/list-pages-not-streamed.test.ts.
  */
 const CHOOSE_GUIDE = landingBySlug('kakie-tury-vybrat-na-kamchatke');

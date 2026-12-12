@@ -16,10 +16,10 @@ import { catalogAvailability, tourDays } from '@/lib/tours/catalog-availability'
 import { HOME_ALERTS_LIMIT } from '@/lib/home/radar-summary';
 import { volcanoStem } from '@/lib/services/safety/volcano-match';
 import {
-  TOUR_FIELDS, VOLCANO_FIELDS, contractParams, diffFields, emptyTour, emptyVolcano,
+  SEATS_BY_VEDAR, TOUR_FIELDS, VOLCANO_FIELDS, contractParams, diffFields, emptyTour, emptyVolcano,
   parseAvailabilityText, parseEgsPhrase, parseKvertPhrase, parseSafetyText,
   parseToursText, parseVolcanoAggregates, parseVolcanoText,
-  type ContractTool, type Diff, type NotCompared, type SafetyFacts, type TourFacts, type VolcanoFacts,
+  type ContractTool, type Diff, type NotCompared, type SafetyFacts, type SeatsFact, type TourFacts, type VolcanoFacts,
 } from '@/lib/quality/channel-parity';
 
 /** Фиксированный набор владельца (29.09): восемь живых туров каталога. */
@@ -34,7 +34,12 @@ export const PARITY_VOLCANOES: readonly string[] = [
 const AVAILABILITY_DAYS = 14;
 const AVAILABILITY_MAX_LINES = 12;
 
-export interface UiSlot { date: string; free_slots: number }
+/** `vedar_seats` — число мест на дате назвал Ведар (1543): сравнивается как `SEATS_BY_VEDAR`, не числом. */
+export interface UiSlot { date: string; free_slots: number; vedar_seats?: boolean }
+
+function uiSeats(s: UiSlot): SeatsFact {
+  return s.vedar_seats === true ? SEATS_BY_VEDAR : s.free_slots;
+}
 
 export interface ParityDeps {
   now: Date;
@@ -59,8 +64,8 @@ export interface ParityReport {
   tour_availability: {
     tour_id: number;
     window: { from: string; to: string };
-    mcp: Array<{ date: string; seats: number }> | null;
-    ui: Array<{ date: string; seats: number }> | null;
+    mcp: Array<{ date: string; seats: SeatsFact }> | null;
+    ui: Array<{ date: string; seats: SeatsFact }> | null;
   };
   safety: { mcp: SafetyFacts | null; ui: SafetyFacts | null };
   volcanoes: {
@@ -108,7 +113,7 @@ export function uiTourFacts(row: MarketplaceTourRow, slots: UiSlot[] | null, now
   // «Не читали» (slots === null) и «читали — свободных нет» — разные исходы:
   // первое null, второе 0.
   if (slots) {
-    t.seats_free = slots.length > 0 ? slots[0].free_slots : 0;
+    t.seats_free = slots.length > 0 ? uiSeats(slots[0]) : 0;
     t.next_date = slots.length > 0 ? slots[0].date : null;
   }
   t.season_open = catalogAvailability(row, now) !== 'season_over';
@@ -231,8 +236,8 @@ export async function collectChannelParity(deps: ParityDeps): Promise<ParityRepo
 
   // ── Свободные даты ──
   const to = isoDay(new Date(Date.parse(today) + (AVAILABILITY_DAYS - 1) * 86_400_000));
-  let availMcp: Array<{ date: string; seats: number }> | null = null;
-  let availUi: Array<{ date: string; seats: number }> | null = null;
+  let availMcp: Array<{ date: string; seats: SeatsFact }> | null = null;
+  let availUi: Array<{ date: string; seats: SeatsFact }> | null = null;
   try {
     const text = await deps.callMcp('get_tour_availability', { tour: String(PARITY_AVAILABILITY_TOUR_ID) });
     const p = parseAvailabilityText(text);
@@ -244,7 +249,7 @@ export async function collectChannelParity(deps: ParityDeps): Promise<ParityRepo
   try {
     const slots = await deps.uiSlots(PARITY_AVAILABILITY_TOUR_ID);
     if (slots === null) throw new Error('тур не на витрине сайта — календарь дат не отдан');
-    availUi = slots.filter((s) => s.date >= today && s.date <= to).map((s) => ({ date: s.date, seats: s.free_slots }));
+    availUi = slots.filter((s) => s.date >= today && s.date <= to).map((s) => ({ date: s.date, seats: uiSeats(s) }));
   } catch (e) {
     failed.push({ block: 'tour_availability.ui', reason: reason(e) });
   }

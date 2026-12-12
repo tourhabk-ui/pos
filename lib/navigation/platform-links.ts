@@ -125,6 +125,8 @@ export const PLATFORM_SECTIONS: PlatformSection[] = [
       { label: 'Партнёры',            href: '/operators',      icon: Handshake },
       { label: 'Стать партнёром',     href: '/for-operators',  icon: UserPlus },
       { label: 'MCP для ИИ-агентов',  href: '/mcp',            icon: Bot },
+      // Пилотный отчёт Vedar MCP (Google Scholar) — в sitemap, дорога с телефона через /menu и футер.
+      { label: 'Исследование Vedar MCP', href: '/research/vedar-mcp-audit-2026-12', icon: FileText },
       { label: '中文 — Ведар по-китайски', href: '/zh',        icon: Languages },
       { label: 'Оставить заявку',     href: '/contact',        icon: MessageSquare },
     ],

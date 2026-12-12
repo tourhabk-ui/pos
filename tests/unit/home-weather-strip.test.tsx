@@ -169,8 +169,9 @@ describe('плитка на главной', () => {
 // Вечер 23.10, владелец: «из-за виджета погоды теряется всё остальное».
 // Сцена неба в 98 px (с предупреждением — 132) была самым ярким и самым
 // высоким пятном экрана и перекрикивала ряд дверей ниже. Каскад настоящего CSS
-// главной в jsdom: jsdom не раскрывает var(), поэтому сравнивается, какой
-// токен победил.
+// главной в jsdom. jsdom 30 оставляет в computed style запись var(--token).
+// jsdom 31 подставляет значение свойства. Свойства заданы различимыми
+// цветами, и сравнивается, какой токен победил.
 describe('плитка — стекло, как соседние плитки ряда', () => {
   const DATA: HomeV8Data = {
     safety: { activeCount: 0, maxSeverity: 0, alerts: [], volcanoes: [], updatedAt: null },
@@ -184,7 +185,26 @@ describe('плитка — стекло, как соседние плитки р
     items: [{ title: 'Ветер — жёлтый уровень (север края)', text: '', severity: 1, until: null }],
   };
 
+  const TOKEN_RGB = {
+    '--text-primary': 'rgb(11, 22, 33)',
+    '--warning': 'rgb(44, 55, 66)',
+    '--wx-fg': 'rgb(77, 88, 99)',
+  } as const;
+
+  function paintTokens() {
+    for (const [token, rgb] of Object.entries(TOKEN_RGB)) {
+      document.documentElement.style.setProperty(token, rgb);
+    }
+  }
+
+  function expectToken(actual: string, token: keyof typeof TOKEN_RGB) {
+    const compact = actual.replace(/\s/g, '');
+    if (compact.includes(`var(${token})`)) return;
+    expect(compact).toContain(TOKEN_RGB[token].replace(/\s/g, ''));
+  }
+
   function home(weather: HomeWeather) {
+    paintTokens();
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 200 })));
     const { container } = render(<HomeV8Client data={DATA} weather={weather} />);
     const tile = container.querySelector<HTMLElement>('a[href="/weather"]');
@@ -207,10 +227,10 @@ describe('плитка — стекло, как соседние плитки р
     // Текст — токенами страницы, а не палитрой сцены (--wx-fg): сравнивается,
     // какой токен победил. Фон (color-mix) jsdom не разбирает вовсе — его
     // видит только браузер, здесь он не судится.
-    expect(style(tile)!.color).toBe('var(--text-primary)');
+    expectToken(style(tile)!.color, '--text-primary');
     for (const sel of ['.hw-temp', '.hw-mid b', '.hw-day b']) {
       const el = tile.querySelector(sel);
-      if (el) expect([sel, style(el)!.color]).toEqual([sel, 'var(--text-primary)']);
+      if (el) expectToken(style(el)!.color, '--text-primary');
     }
     expect(style(tile)!.borderRadius).toBe(style(door)!.borderRadius);
     // Знак — в колодце, как у плиток ряда.
@@ -225,8 +245,8 @@ describe('плитка — стекло, как соседние плитки р
   it('предупреждение — полосой с кромкой --warning, текст переносится, а не обрезается', () => {
     const { tile } = home(homeWeatherFrom(OK, WARN, NOW));
     const warn = tile.querySelector('.hw-warn')!;
-    expect(style(warn)!.boxShadow).toContain('var(--warning)');
-    expect(style(warn.querySelector('svg'))!.color).toBe('var(--warning)');
+    expectToken(style(warn)!.boxShadow, '--warning');
+    expectToken(style(warn.querySelector('svg'))!.color, '--warning');
     const title = warn.querySelector('.hw-warn-t')!;
     expect(title.textContent).toBe('Ветер — жёлтый уровень (север края)');
     expect(style(title)!.whiteSpace).not.toBe('nowrap');

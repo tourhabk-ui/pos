@@ -88,6 +88,26 @@ describe.each(DOCS)('/en/legal/$doc', ({ doc, Ru, En, ruMeta, enMeta }) => {
   });
 });
 
+describe('реестр операторов ПД в политике', () => {
+  it('русский оригинал и перевод называют номер из REQUISITES, не вписывают его руками', () => {
+    for (const f of ['app/legal/privacy/page.tsx', 'app/en/legal/privacy/page.tsx']) {
+      const src = strip(read(f));
+      expect(src).toMatch(/REQUISITES\.pdRegistryNumber/);
+      expect(src).toMatch(/REQUISITES\.pdRegistryOrderNumber/);
+      expect(src).toMatch(/REQUISITES\.pdRegistryOrderDate/);
+      expect(src).not.toContain(REQUISITES.pdRegistryNumber);
+    }
+    const ru = render(<PrivacyRu />).container.textContent ?? '';
+    const en = render(<PrivacyEn />).container.textContent ?? '';
+    expect(ru).toContain(REQUISITES.pdRegistryNumber);
+    expect(ru).toMatch(/приказ Роскомнадзора № 104 от 16\.10\.2026/);
+    expect(en).toContain(REQUISITES.pdRegistryNumber);
+    expect(en).toMatch(/Roskomnadzor order No\. 104 of 16\.10\.2026/);
+    expect(ru).not.toMatch(/не подтверждает включение Оператора в реестр/);
+    expect(en).not.toMatch(/does not confirm that the Operator has been entered/);
+  });
+});
+
 describe('перевод политики не теряет получателей', () => {
   it('у каждой третьей стороны есть английские поля, страница берёт их из реестра', () => {
     for (const tp of THIRD_PARTIES) {

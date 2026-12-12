@@ -38,7 +38,7 @@ const page = readFileSync('app/safety/page.tsx', 'utf8');
 const aboutSrc = readFileSync('app/safety/SafetyAbout.tsx', 'utf8');
 const client = readFileSync('app/safety/_SafetyClient.tsx', 'utf8');
 const incidents = readFileSync('app/safety/incidents/page.tsx', 'utf8');
-const pageBody = page.slice(page.indexOf('export default function'));
+const pageBody = page.slice(page.indexOf('export default'));
 
 describe('мета /safety', () => {
   it('title с брендом ≤ 60, description ≤ 160, без цен и оценочных слов', () => {
@@ -59,7 +59,10 @@ describe('мета /safety', () => {
     expect(pageBody).toMatch(/SafetyAbout/);
     expect(pageBody).toMatch(/SafetyLiveIntro/);
     expect(pageBody).toMatch(/SafetyLive/);
-    expect(pageBody).toMatch(/Suspense/);
+    // 07.12 (план Firecrawl): радар — в <Suspense>, но fallback — скелет без
+    // слов (components/safety/RadarSkeleton), а не «Загрузка обстановки…».
+    expect(page).toMatch(/Suspense fallback=\{<RadarSkeleton/);
+    expect(page).toMatch(/await getSafetyLiveData/);
     expect(page).toMatch(/SafetyClient/);
   });
 });
@@ -170,7 +173,8 @@ describe('рендер без JS: H1, FAQ и ссылки в серверном 
     // Скелет перехода нужен (navigation-loading), но без SafetyIntro:
     // иначе в исходном HTML два H1 и дубль текста (аудит 23.11).
     const loading = readFileSync('app/safety/loading.tsx', 'utf8');
-    expect(loading).toMatch(/Загрузка обстановки/);
+    // С 07.12 скелет без слов (Эскиз): серый радар и две строки ленты.
+    expect(loading.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\{\/\*[\s\S]*?\*\/\}/g, '')).not.toMatch(/Загрузка обстановки/);
     expect(loading).not.toMatch(/SafetyIntro/);
     expect(loading).not.toMatch(/SafetyLiveIntro/);
     expect(loading).not.toMatch(/<h1\b/);

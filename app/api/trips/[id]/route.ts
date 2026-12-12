@@ -10,6 +10,7 @@ import { requireAuth } from '@/lib/auth/middleware';
 import type { UserTripRow } from '@/lib/types/db-rows';
 import { OWNED_TRIP_SQL, TRIP_SELECT, UpdateTripSchema, buildTripUpdate } from '@/lib/trips/trip-write';
 import { withCalendarDates } from '@/lib/trips/trip-dates';
+import { markVedarSeatsOnRead } from '@/lib/planner/seats-origin-on-read';
 
 export const dynamic = 'force-dynamic';
 
@@ -50,6 +51,11 @@ export async function GET(request: NextRequest, ctx: RouteContext) {
     return NextResponse.json({ success: false, error: 'Маршрут не найден' }, { status: 404 });
   }
 
+  // Поездка, сохранённая до метки «дату открыл Ведар», хранит дату тура без
+  // неё — заявка из поездки писала бы «свободно с …» (ревью #4207).
+  if (Array.isArray(trip.days)) {
+    trip = { ...trip, days: (await markVedarSeatsOnRead(trip.days, null, 'сохранённая поездка')).days };
+  }
   return NextResponse.json({ success: true, data: withCalendarDates(trip) });
 }
 

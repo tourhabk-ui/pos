@@ -1,0 +1,96 @@
+/*
+ * Лёгкое мини-приложение туриста (`/m`, набор v2 Эскиза, 06.12).
+ *
+ * Значения — те же токены vedar-design-tokens (app/globals.css: светлая и
+ * тёмная темы), но под своим корнем `.vm`: тему здесь выбирает мессенджер
+ * (Telegram — colorScheme, MAX — prefers-color-scheme), а не сохранённый выбор
+ * сайта, и цвета themeParams не применяются (контраст 4,5:1 не гарантирован).
+ * Шапка `--ocean` светлой темы — в обеих темах. Без glass, blur, 3D и теней.
+ * Шрифт системный.
+ */
+.vm {
+  --vm-bg: #F5F5F5; --vm-card: #FFFFFF; --vm-tp: #1A1A1A; --vm-ts: #595959; --vm-tm: #6B6B6B;
+  --vm-ac: #006CE4; --vm-onac: #FFFFFF; --vm-ok: #008234; --vm-wn: #876316;
+  --vm-dg: #B91C1C; --vm-sos: #B91C1C; --vm-on-sos: #FFFFFF; --vm-sos-bg: #FFFFFF;
+  --vm-bd: rgba(0,0,0,.12); --vm-hdr: #003580; --vm-in: #F4F8FD; --vm-am: #FBF4E4;
+  --vm-sat: max(env(safe-area-inset-top, 0px), calc(var(--tg-safe-area-inset-top, 0px) + var(--tg-content-safe-area-inset-top, 0px)));
+  --vm-sab: max(env(safe-area-inset-bottom, 0px), var(--tg-safe-area-inset-bottom, 0px));
+  min-height: 100dvh;
+  background: var(--vm-bg);
+  color: var(--vm-tp);
+  font: 400 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  padding-bottom: calc(24px + var(--vm-sab));
+}
+.vm[data-vm-theme="dark"] {
+  --vm-bg: #0D1117; --vm-card: #21262D; --vm-tp: #F0F6FC; --vm-ts: #8B949E; --vm-tm: #838D9A;
+  --vm-ac: #E8734A; --vm-onac: #0D1117; --vm-ok: #3FB950; --vm-wn: #D29922; --vm-dg: #F85149;
+  --vm-bd: rgba(255,255,255,.14); --vm-in: #1B2A3D; --vm-am: #2C2410;
+}
+.vm *, .vm *::before, .vm *::after { box-sizing: border-box; }
+.vm a { color: inherit; text-decoration: none; }
+.vm h1, .vm h2, .vm p { margin: 0; }
+.vm :focus-visible { outline: 3px solid var(--vm-ac); outline-offset: 2px; }
+.vm .ic { flex: none; }
+
+.vm-h { position: sticky; top: 0; z-index: 5; background: var(--vm-hdr); color: #FFFFFF; display: flex; align-items: center; gap: 8px; padding: calc(10px + var(--vm-sat)) 12px 10px 8px; }
+.vm-h h1 { flex: 1; min-width: 0; font-size: 19px; line-height: 1.2; font-weight: 700; padding-left: 8px; overflow-wrap: anywhere; }
+.vm-h .bk { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; margin-right: -8px; color: #FFFFFF; }
+.vm-co { display: flex; align-items: center; min-height: 44px; padding: 0 16px; border-bottom: 1px solid var(--vm-bd); font-size: 15px; line-height: 1.35; }
+.vm-co a { display: inline-flex; align-items: center; min-height: 44px; color: var(--vm-ac); font-weight: 600; }
+.vm-cf { margin: 0; padding: 10px 16px; background: var(--vm-am); color: var(--vm-tp); border-bottom: 2px solid var(--vm-wn); font-size: 15px; }
+
+.vm main { padding: 16px 16px 0; max-width: 640px; margin: 0 auto; }
+.vm .t { font-size: 22px; line-height: 1.25; font-weight: 700; margin: 0 0 4px; }
+.vm .sub { font-size: 14px; line-height: 1.4; color: var(--vm-ts); margin: 0 0 14px; }
+.vm .sm { font-size: 13px; line-height: 1.4; color: var(--vm-ts); margin: 0 0 12px; }
+.vm .card { background: var(--vm-card); border: 1px solid var(--vm-bd); border-radius: 8px; padding: 14px 16px; margin: 0 0 12px; }
+.vm .card h2 { font-size: 17px; line-height: 1.3; font-weight: 700; margin: 0 0 6px; }
+.vm .card p { font-size: 15px; }
+.vm .list { padding: 4px 16px; }
+
+.vm .al { display: flex; gap: 12px; background: var(--vm-card); border: 1px solid var(--vm-bd); border-left: 5px solid var(--vm-wn); border-radius: 8px; padding: 12px 14px; margin: 0 0 12px; }
+.vm .al > .ic { margin-top: 2px; color: var(--vm-wn); }
+.vm .al b { display: block; font-size: 16px; line-height: 1.3; }
+.vm .al p { font-size: 15px; line-height: 1.4; margin-top: 2px; }
+.vm .src { font-size: 13px; line-height: 1.4; color: var(--vm-ts); margin-top: 6px; }
+.vm .src a, .vm .lk { color: var(--vm-ac); font-weight: 600; text-decoration: underline; display: inline-flex; align-items: center; min-height: 44px; }
+.vm .al.am { background: var(--vm-am); }
+.vm .al.in { border-left-color: var(--vm-ac); background: var(--vm-in); }
+.vm .al.in > .ic { color: var(--vm-ac); }
+.vm .al.rd { border-left-color: var(--vm-dg); }
+.vm .al.rd > .ic, .vm .al.rd b { color: var(--vm-dg); }
+
+.vm .btn { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 10px 16px; border-radius: 8px; background: var(--vm-card); border: 1px solid var(--vm-bd); color: var(--vm-tp); margin: 0 0 10px; font: inherit; font-size: 17px; font-weight: 600; line-height: 1.25; text-align: left; cursor: pointer; }
+.vm .btn > span { flex: 1; min-width: 0; }
+.vm .btn small { display: block; font-size: 13px; font-weight: 400; line-height: 1.3; color: var(--vm-ts); }
+.vm .btn > .ic:first-child { color: var(--vm-ac); }
+.vm .btn .e { color: var(--vm-ts); }
+.vm .btn.p { background: var(--vm-ac); border-color: var(--vm-ac); color: var(--vm-onac); }
+.vm .btn.p small, .vm .btn.p .ic, .vm .btn.p > .ic:first-child { color: var(--vm-onac); }
+.vm .btn.big { min-height: 72px; font-size: 19px; }
+.vm .btn[disabled] { opacity: .6; cursor: progress; }
+
+.vm .rl { display: flex; align-items: center; gap: 14px; min-height: 56px; padding: 10px 0; border-top: 1px solid var(--vm-bd); }
+.vm .rl:first-child { border-top: 0; }
+.vm .rl > span { flex: 1; min-width: 0; }
+.vm .rl b { display: block; font-size: 16px; line-height: 1.3; }
+.vm .rl small { display: block; font-size: 13px; color: var(--vm-ts); }
+.vm .rl .ic { color: var(--vm-ts); }
+
+.vm .pr { display: flex; align-items: center; justify-content: center; min-height: 44px; margin: 4px 0 0; padding: 10px 8px; font-size: 16px; font-weight: 600; color: var(--vm-ac); text-align: center; }
+.vm .pill { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 700; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--vm-ok); color: var(--vm-ok); }
+.vm .pill.in { border-color: var(--vm-ac); color: var(--vm-ac); }
+.vm .pill.mu { border-color: var(--vm-ts); color: var(--vm-ts); }
+.vm .dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; margin: 0; }
+.vm .dl dt { color: var(--vm-ts); font-size: 14px; padding-top: 3px; }
+.vm .dl dd { margin: 0; font-weight: 600; font-size: 17px; line-height: 1.3; }
+.vm .ol { margin: 6px 0 0; padding-left: 20px; font-size: 15px; list-style: decimal; }
+.vm .ol li { margin: 0 0 6px; }
+.vm details summary { display: flex; align-items: center; min-height: 56px; font-size: 17px; font-weight: 600; cursor: pointer; }
+.vm details .rl { min-height: 48px; }
+.vm .sk { color: var(--vm-ts); font-size: 15px; padding: 12px 0; }
+/* Заглушка загрузки: высота задаётся в разметке (minHeight), полосы — без анимации, блюра и красного. */
+.vm .skl { background: var(--vm-card); border: 1px solid var(--vm-bd); border-radius: 8px; padding: 6px 16px 14px; margin: 0 0 12px; }
+.vm .skl .sk { padding: 6px 0 10px; }
+.vm .skb { display: block; height: 12px; margin: 0 0 10px; border-radius: 6px; background: var(--vm-bd); }
+.vm .skb.s { width: 62%; }

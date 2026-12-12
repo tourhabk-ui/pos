@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { query } from '@/lib/database';
 import { UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
+import { decodeAlertText, decodeAlertTextOpt } from '@/lib/safety/alert-text';
 
 export const dynamic = 'force-dynamic';
 
@@ -31,7 +32,11 @@ export async function GET() {
       LIMIT 100
     `);
 
-    const rows = alerts.rows as Array<{severity: number}>;
+    const rows = (alerts.rows as Array<{ severity: number; title?: string; description?: string | null }>).map((r) => ({
+      ...r,
+      title: r.title != null ? decodeAlertText(r.title) : r.title,
+      description: decodeAlertTextOpt(r.description),
+    }));
     const criticalCount = rows.filter((r) => r.severity >= 2).length;
 
     return NextResponse.json(

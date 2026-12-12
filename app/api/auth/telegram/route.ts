@@ -5,6 +5,13 @@
  * Verifies the hash using HMAC-SHA256(data_check_string, SHA256(bot_token)),
  * then finds or creates a user, issues JWT + sets cookie.
  *
+ * НОВЫЙ аккаунт заводится только с согласием на обработку персональных данных:
+ * тело запроса несёт `pd_consent: true` (галочка на /auth/login, по умолчанию
+ * не отмечена). Поле НЕ входит в подпись Telegram (zod его отбрасывает до
+ * проверки хеша). Без согласия для нового telegram_id аккаунт не создаётся —
+ * 403 с code=consent_required; существующий аккаунт входит как раньше, его
+ * согласие не перезаписывается.
+ *
  * Env vars required:
  *   TELEGRAM_BOT_TOKEN          — login bot token (set in BotFather)
  *
@@ -16,9 +23,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createHmac, createHash, timingSafeEqual } from 'crypto';
 import { z } from 'zod';
 import { query } from '@/lib/database';
-import { linkMessengerLoginToPartner } from '@/lib/auth/messenger-link';
 import { createToken } from '@/lib/auth/jwt';
-import { createRateLimiter, getClientIp } from '@/lib/rate-limit';
+import { createRateLimiter, getClientIp, getTrustedClientIpOrNull } from '@/lib/rate-limit';
 import { sendWelcomeMessage } from '@/lib/telegram/welcome';
 
 export const dynamic = 'force-dynamic';
@@ -77,30 +83,46 @@ interface TgUserRow {
   role:  string;
 }
 
-async function findOrCreateTelegramUser(tgData: TelegramAuthData): Promise<TgUserRow> {
+/** Ответ, когда для нового аккаунта нет согласия на обработку персональных данных. */
+const CONSENT_REQUIRED_ERROR = 'Чтобы создать аккаунт, отметьте согласие на обработку персональных данных.';
+
+/**
+ * Аккаунт по telegram_id; новый — только с согласием (`consent.given`).
+ * null — аккаунта нет, согласия нет: ничего не создано. Согласие пишется как у
+ * регистрации по почте: pd_consent_at и pd_consent_ip (версии у users нет).
+ */
+async function findOrCreateTelegramUser(
+  tgData: TelegramAuthData,
+  consent: { given: boolean; ip: string | null },
+): Promise<TgUserRow | null> {
   // Try to find existing
   const existing = await query<TgUserRow>(
     `SELECT id, email, name, role FROM users WHERE telegram_id = $1 LIMIT 1`,
     [tgData.id],
   );
-  // Кабинет партнёра по Telegram из кабинета или команды (миграция 1386),
-  // если id свободен или его держит пустой дубль-заглушка.
-  const linked = await linkMessengerLoginToPartner('telegram', tgData.id, existing.rows[0] ?? null);
-  if (linked) return linked;
+  // Вход — только по уже записанному users.telegram_id (его пишет /start
+  // link_ из вошедшей сессии владельца). Кабинет партнёра по id, записанному
+  // в карточке партнёра или в строке команды оператора, здесь НЕ ищется: его
+  // пишут ссылки op_/om_, а их пересылают — открывший ссылку чужой человек не
+  // должен получить кабинет или новый партнёрский аккаунт
+  // (CHAT_MINIAPPS_PLAN §6.2 п. 5; прежний путь — lib/auth/messenger-link,
+  // миграция 1386, снят).
   if (existing.rows[0]) return existing.rows[0];
+
+  if (!consent.given) return null;
 
   // Create new user
   const name = [tgData.first_name, tgData.last_name].filter(Boolean).join(' ');
   const email = `tg_${tgData.id}@telegram.local`;
 
   const created = await query<TgUserRow>(
-    `INSERT INTO users (email, name, role, telegram_id, telegram_username, password_hash, is_active, pd_consent_given)
-     VALUES ($1, $2, 'tourist', $3, $4, '', TRUE, TRUE)
+    `INSERT INTO users (email, name, role, telegram_id, telegram_username, password_hash, is_active, pd_consent_given, pd_consent_at, pd_consent_ip)
+     VALUES ($1, $2, 'tourist', $3, $4, '', TRUE, TRUE, NOW(), $5)
      ON CONFLICT (telegram_id) DO UPDATE SET
        telegram_username = EXCLUDED.telegram_username,
        name = CASE WHEN users.name = '' THEN EXCLUDED.name ELSE users.name END
      RETURNING id, email, name, role`,
-    [email, name, tgData.id, tgData.username ?? null],
+    [email, name, tgData.id, tgData.username ?? null, consent.ip],
   );
   return created.rows[0];
 }
@@ -148,8 +170,28 @@ export async function POST(request: NextRequest) {
   );
   const isFirstTgLink = existing.rows.length === 0;
 
+  // Согласие — только строгое `true` из тела; Telegram его не подписывает, поэтому
+  // читается из сырого тела, а не из tgData (там чужих полей нет).
+  const consentGiven = (body as { pd_consent?: unknown }).pd_consent === true;
+  if (isFirstTgLink && !consentGiven) {
+    return NextResponse.json(
+      { success: false, code: 'consent_required', error: CONSENT_REQUIRED_ERROR },
+      { status: 403 },
+    );
+  }
+
   // Find or create
-  const user = await findOrCreateTelegramUser(tgData);
+  const user = await findOrCreateTelegramUser(tgData, {
+    given: consentGiven,
+    ip: getTrustedClientIpOrNull(request.headers),
+  });
+  if (!user) {
+    // Аккаунт был при проверке и пропал до вставки: без согласия не создаём.
+    return NextResponse.json(
+      { success: false, code: 'consent_required', error: CONSENT_REQUIRED_ERROR },
+      { status: 403 },
+    );
+  }
 
   // Если пользователь — оператор/гид, сохраняем telegram_chat_id в partners
   // Это позволяет боту отправлять уведомления и авторизовать inline-кнопки автоматически

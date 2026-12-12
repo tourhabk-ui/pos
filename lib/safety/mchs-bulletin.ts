@@ -10,6 +10,7 @@ import { kamchatkaDate, shiftDate } from '@/lib/analytics/kamchatka-day';
 import { UNDATED_ALERT_HORIZON_DAYS } from '@/lib/safety/alert-horizon';
 import { alertOrigin } from '@/lib/safety/alert-origin';
 import { alertTouchesPlanZones, placeZones, recordedPlanZones } from '@/lib/safety/place-zones';
+import { decodeAlertText, decodeAlertTextOpt } from '@/lib/safety/alert-text';
 
 export interface BulletinPeriod {
   /** Как в сводке, без года, если источник год не написал: «06:00 24.10–06:00 25.10». */
@@ -362,24 +363,26 @@ export function warningsFromRows(rows: readonly AlertWarningRow[], nowMs: number
     into.zones = [...new Set([...(into.zones ?? []), ...zones])];
   };
   for (const row of rows) {
+    const title = decodeAlertText(row.title ?? '');
+    const description = decodeAlertTextOpt(row.description);
     const zones = Array.isArray(row.affected_zones)
       ? row.affected_zones.filter((z): z is string => typeof z === 'string' && z.length > 0)
       : [];
     const type = row.alert_type ?? '';
-    const period = parseBulletinPeriod(row.description ?? '')?.label ?? null;
+    const period = parseBulletinPeriod(description ?? '')?.label ?? null;
     const sourceUrl = row.source_url?.trim() || null;
     const speaker = warningSpeaker(row.external_id, sourceUrl);
     const relevantUntil = relevantUntilOf(row);
     const end = periodEndMs(period, row.published_iso);
     const ended = end !== null && end <= nowMs;
     if (type === 'volcanic_eruption') {
-      const place = row.volcano_name?.trim() || volcanoFromTitle(row.title ?? '') || '';
+      const place = row.volcano_name?.trim() || volcanoFromTitle(title) || '';
       if (!place) continue;
       // У одного вулкана бывает несколько строк из разных источников:
       // 20.11 у Шивелуча — пепловый выброс по сводке МЧС и граница 10 км по
       // сводке Минтура. Каждая говорит своими словами, со своим сроком и
       // источником; одинаковые слова — одна строка (старшая по уровню и дате).
-      const statement = volcanoStatement(row.title ?? '', place, row.description ?? '');
+      const statement = volcanoStatement(title, place, description ?? '');
       const key = `v:${place.toLowerCase()}|${(statement ?? '').toLowerCase()}`;
       const prev = seen.get(key);
       if (prev) { mergeZones(prev, zones); continue; }
@@ -389,7 +392,7 @@ export function warningsFromRows(rows: readonly AlertWarningRow[], nowMs: number
       seen.set(key, w);
       out.push(w);
     } else if (type === 'road_closure') {
-      const place = roadPlace(row.title ?? '', row.description ?? '');
+      const place = roadPlace(title, description ?? '');
       if (!place) continue;
       const key = `r:${place.toLowerCase()}`;
       const prev = seen.get(key);

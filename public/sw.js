@@ -252,10 +252,148 @@ self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
     // Страницы — вместе с их файлами (10.11, «ломается без сети»): см.
     // cacheShellPage ниже. Прежде здесь клался один HTML.
-    await precacheShell();
+    //
+    // Кроме первого захода в мини-приложение /m (вариант «б», 11.12): там
+    // прекэш — ~18 страниц сайта и ~75 файлов статики поверх экрана, который
+    // сам весит немного, — это сотни запросов на чужой мобильной связи ради
+    // страниц сайта, которых человек в мессенджере не открывал. Воркер
+    // встаёт без прекэша; /m и его экран «Нет связи» ложатся в кэш на ходу
+    // (см. miniNavigate). Прекэш сайта он получит, как только человек
+    // откроет любую страницу вне /m: страница попросит его сообщением
+    // REFRESH_SHELL, метки сборки ещё нет — значит, положит всё.
+    if (!(await openedOnlyInMiniapp())) await precacheShell();
     await self.skipWaiting();
   })());
 });
+
+// ─── Мини-приложение /m: без прекэша, /m — в кэше на ходу (11.12, вариант «б») ─
+//
+// Мини-приложение туриста (MAX и Telegram) — своя лёгкая поверхность: данные
+// (брони, ваучер) приходят API и в кэш не кладутся, а сами экраны — статичная
+// оболочка без личных данных. Поэтому их HTML держим в кэше «на ходу», сеть
+// первой, как и страницы сайта; прекэша под /m нет.
+function isMiniappPath(pathname) {
+  return pathname === '/m' || pathname.startsWith('/m/');
+}
+
+/** Все открытые вкладки воркера — страницы /m (и хотя бы одна есть). Нет ответа от clients — считаем «нет». */
+async function openedOnlyInMiniapp() {
+  try {
+    const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    return wins.length > 0 && wins.every((c) => isMiniappPath(new URL(c.url).pathname));
+  } catch {
+    return false;
+  }
+}
+
+/** Экраны-оболочки /m, которые кладутся в кэш: без личных данных (данные — API, no-store). Ваучер и кабинеты — нет. */
+const MINI_CACHED_PAGES = ['/m', '/m/solo', '/m/trip', '/m/sos', '/m/offline'];
+/**
+ * Что докладывается после первого удачного захода и сразу после регистрации
+ * воркера на /m (WARM_MINI_SHELL): экран «Нет связи», SOS /m и простой экран
+ * SOS сайта /emergency (разбор Эскиза 11.12: пришедший только через /m без
+ * прекэша сайта получал на /emergency без сети 503). /emergency — статичный
+ * HTML без личных данных. Всё прочее — только открытое самим человеком.
+ */
+const MINI_WARM_PAGES = ['/m/offline', '/m/sos', '/emergency'];
+
+const miniKey = (url) => url.origin + url.pathname;
+
+/**
+ * Одна страница /m и её файлы — в очереди фоновых закачек; файлы, что уже лежат, не качаются.
+ *
+ * Ограничения (разбор Эскиза 11.12), записаны честно:
+ * — если копия страницы уже лежит, cacheMiniPage её не перезаписывает: свежий
+ *   HTML кладёт только сам удачный заход (miniNavigate). Прогрев лишь
+ *   докладывает недостающее, поэтому копия может остаться от прошлой сборки,
+ *   пока человек снова не откроет страницу онлайн;
+ * — страницы /m лежат в общем CACHE_NAME, где файлы /_next/static/ чистятся
+ *   по лимиту MAX_STATIC_ASSETS (1500): при переполнении могут уйти и файлы
+ *   страниц /m, и тогда офлайн-копия HTML останется без своих стилей и скриптов.
+ */
+async function cacheMiniPage(path) {
+  const key = self.location.origin + path;
+  const cache = await caches.open(CACHE_NAME);
+  if (await cache.match(key)) return true;
+  const got = await inBackgroundSlot(async () => {
+    const r = await backgroundFetch(key);
+    if (!r || !r.ok || !isHtml(r)) return null;
+    return { res: r, html: await r.clone().text() };
+  });
+  if (!got) return false;
+  await cachePageAssets(cache, got.html, 0);
+  await cache.put(key, got.res.clone());
+  return true;
+}
+
+let miniWarming = null;
+function warmMiniShell() {
+  if (!miniWarming) {
+    miniWarming = (async () => {
+      for (const path of MINI_WARM_PAGES) {
+        try { await cacheMiniPage(path); } catch { /* сеть моргнула — в следующий заход */ }
+      }
+    })().finally(() => { miniWarming = null; });
+  }
+  return miniWarming;
+}
+
+/**
+ * Первая сессия на /m (разбор Эскиза 11.12): воркер ставится после load, поэтому
+ * первый заход он не перехватывает, и miniNavigate не кладёт ни текущую
+ * страницу, ни /m/offline и /m/sos. Человек, открывший /m один раз и потерявший
+ * связь, не получил бы ничего. Страница после register() шлёт WARM_MINI_SHELL
+ * с путём текущей страницы; путь берётся, только если это экран-оболочка из
+ * MINI_CACHED_PAGES (ваучер, кабинеты, /m/route и прочее с личным — нет).
+ * Прогрев последовательный, в фоне: экран уже загружен и за сеть не спорит.
+ */
+function warmMiniFirstSession(path) {
+  const current = typeof path === 'string' && MINI_CACHED_PAGES.includes(path) ? [path] : [];
+  const paths = [...new Set([...current, ...MINI_WARM_PAGES])];
+  return (async () => {
+    for (const p of paths) {
+      try { await cacheMiniPage(p); } catch { /* сеть моргнула — в следующий заход */ }
+    }
+  })();
+}
+
+/** Нет сети: своя копия страницы /m → экран «Нет связи» /m → «Связи нет» сайта. Всегда Response. */
+function miniFallback(key) {
+  return caches.match(key)
+    .then((hit) => hit || caches.match(self.location.origin + '/m/offline'))
+    .then((hit) => hit || offlineDocument(), () => offlineDocument());
+}
+
+/**
+ * Документ /m: сеть первой; сеть отказала — копия или экран «Нет связи»;
+ * сеть висит дольше NAV_TIMEOUT_MS — копия, если она есть (иначе ждём сеть).
+ * Удачный HTML оболочки ложится в кэш; после него докладываются /m/offline и
+ * /m/sos. Остальной сайт этой веткой не обслуживается.
+ */
+function miniNavigate(event) {
+  const { request } = event;
+  const url = new URL(request.url);
+  const key = miniKey(url);
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (value) => { if (!settled) { settled = true; resolve(value); } };
+    fetch(request).then((response) => {
+      if (response && response.ok && !response.redirected && isHtml(response) && MINI_CACHED_PAGES.includes(url.pathname)) {
+        const copy = response.clone();
+        const work = caches.open(CACHE_NAME)
+          .then((cache) => cache.put(key, copy))
+          .then(() => warmMiniShell())
+          .catch(() => {});
+        if (typeof event.waitUntil === 'function') event.waitUntil(work);
+      }
+      done(response);
+    }).catch(() => done(miniFallback(key)));
+    setTimeout(() => {
+      if (settled) return;
+      caches.match(key).then((hit) => { if (hit) done(hit); }).catch(() => {});
+    }, NAV_TIMEOUT_MS);
+  });
+}
 
 // ─── Страница офлайн — это HTML И его файлы ─────────────────────────────────
 //
@@ -794,6 +932,13 @@ self.addEventListener('message', (event) => {
     return;
   }
 
+  // Первая сессия /m: положить текущий экран-оболочку, /m/offline, /m/sos и /emergency.
+  if (event.data.type === 'WARM_MINI_SHELL') {
+    const work = warmMiniFirstSession(event.data.path);
+    if (typeof event.waitUntil === 'function') event.waitUntil(work);
+    return;
+  }
+
   if (event.data.type === 'CLEAR_TILES') {
     const urls = Array.isArray(event.data.urls) ? event.data.urls : [];
     deleteTiles(urls, event.data.reason, event.source);
@@ -1137,6 +1282,13 @@ self.addEventListener('fetch', (event) => {
   // общем с LRU, и в сохранённых человеком (SAVED_TRIPS_CACHE_NAME).
   if (isTripPage(request.url)) {
     event.respondWith(navigateWithTimeout(request, true, evictOldTripPages));
+    return;
+  }
+
+  // Мини-приложение /m (11.12): документ — сеть первой, копия на ходу, экран
+  // «Нет связи» /m; без прекэша. Остальной сайт этой ветки не видит.
+  if ((request.mode === 'navigate' || request.destination === 'document') && isMiniappPath(url.pathname)) {
+    event.respondWith(miniNavigate(event));
     return;
   }
 
