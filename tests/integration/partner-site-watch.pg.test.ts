@@ -158,6 +158,16 @@ withPg('сайты партнёров: изменения против прош�
     expect(pages.find((p) => p.url === 'https://verified-test.ru')?.tours).toEqual([]);
     expect(pages.find((p) => p.url === 'https://onepage-test.ru')).toMatchObject({ partnerId: ONE_PAGE, tours: [], managedByUs: false });
     expect(pages.find((p) => p.url === 'https://managed-test.ru')).toMatchObject({ partnerId: MANAGED, tours: [], managedByUs: true });
+    // 10.12: даты на главной — чужой календарь только у партнёра со страницами туров под наблюдением.
+    const dates = (url: string) => pages.find((p) => p.url === url)?.datesOnTourPages;
+    expect(dates('https://www.krai-test.ru')).toBe(true);
+    expect(dates('https://fish-test.ru')).toBe(true);
+    expect(dates('https://onepage-test.ru')).toBe(false);
+    expect(dates('https://verified-test.ru')).toBe(false);
+    expect(dates('https://managed-test.ru')).toBe(false);
+    expect(dates('https://krai-test.ru/tours/a/')).toBe(false);
+    // Признак считается до среза по limit: главная в прогоне без страниц своих туров — та же главная.
+    expect(await watchedPages(1)).toEqual([expect.objectContaining({ url: 'https://fish-test.ru', datesOnTourPages: true })]);
   });
 
   async function snapshots(url: string) {
@@ -514,6 +524,40 @@ withPg('сайты партнёров: изменения против прош�
     await runSiteWatch({ sleep: noSleep });
     expect(await last(wordy)).toMatchObject({ event: 'baseline', diff: null });
     expect(net.sent.join('\n')).not.toContain('Одностраничный Тест');
+  });
+
+  // Отчёт 10.12: «стало: 11 декабря 2026» у главной «Лагуны» — ближайшая дата
+  // в карточках туров сдвинулась сама, партнёр ничего не менял.
+  it('прогон 10 — главная со страницами туров: ближайшие даты в карточках сдвинулись — тишина; у одностраничного сайта — изменение', async () => {
+    const { kamchatkaToday } = await import('@/lib/planner/calendar-days');
+    const MONTHS_GEN = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
+    const [y, m, d] = kamchatkaToday().split('-').map(Number);
+    const ru = (offset: number) => {
+      const t = new Date(Date.UTC(y, m - 1, d + offset));
+      return `${String(t.getUTCDate()).padStart(2, '0')} ${MONTHS_GEN[t.getUTCMonth()]} ${t.getUTCFullYear()}`;
+    };
+    const homePage = (offset: number) => '<html><body><h2>Популярные туры на Камчатку</h2>'
+      + '<div>Длительность: 3 часа</div><div>К Гамулам на вездеходе</div><div>Стоимость тура: 12 000 руб.</div>'
+      + `<div>${ru(offset)} в 10:00</div><div>Подробнее о туре</div>`
+      + `<div>Длительность: 5 дней</div><div>Термальный маршрут</div><div>Стоимость тура: 85 000 руб.</div><div>${ru(offset)}</div><div>Все даты</div>`
+      + '</body></html>';
+    const { runSiteWatch } = await import('@/lib/partners/site-watch-run');
+    const last = async (url: string) => (await snapshots(url)).at(-1);
+
+    net.pages.set('https://www.krai-test.ru', { status: 200, body: homePage(0) });
+    net.pages.set('https://onepage-test.ru', { status: 200, body: homePage(0) });
+    await runSiteWatch({ sleep: noSleep });
+
+    net.sent.length = 0;
+    net.pages.set('https://www.krai-test.ru', { status: 200, body: homePage(1) });
+    net.pages.set('https://onepage-test.ru', { status: 200, body: homePage(1) });
+    await runSiteWatch({ sleep: noSleep });
+    expect(await last('https://www.krai-test.ru')).toMatchObject({ event: 'same', diff: null });
+    expect(await last('https://onepage-test.ru')).toMatchObject({ event: 'changed', diff: { removed: [], added: [ru(1)] } });
+    const all = net.sent.join('\n');
+    expect(all).toContain(`Одностраничный Тест</b> — главная страница сайта`);
+    expect(all).toContain(`стало: ${ru(1)}`);
+    expect(all).not.toContain('Край Тест</b> — главная');
   });
 
   it('крон-роут: без секрета — 401; с секретом — ответ с исходами', async () => {

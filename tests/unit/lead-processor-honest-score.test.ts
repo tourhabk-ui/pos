@@ -159,7 +159,9 @@ describe('подбор по заявке — правило 1в в ничьей,
   it('балл совпадения по-прежнему выше правила: тур нужного вида без даты — выше тура чужого вида с датой', async () => {
     queryMock.mockResolvedValue({ rows: [{ ...row(5, '2026-11-01'), activity_type: 'fishing' }, row(6)] });
     const out = await (new LeadProcessorService() as unknown as Matcher).matchTours(intent, null, null);
-    expect(out.map((t) => t.id)).toEqual(['6', '5']);
+    // Тур чужого вида с нулём совпадений в подбор больше не попадает вовсе
+    // (разбор 11.12, lib/leads/tour-match): ноль совпадений — не «подобран».
+    expect(out.map((t) => t.id)).toEqual(['6']);
   });
 });
 

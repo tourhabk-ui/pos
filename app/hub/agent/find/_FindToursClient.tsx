@@ -22,7 +22,9 @@ interface TourSlot {
   operator_name:    string;
   operator_phone:   string | null;
   available_date:   string;
-  available_spots:  number;
+  /** null — дату открыл Ведар, а не оператор (метка 1543): вместо числа `seats_note`. */
+  available_spots:  number | null;
+  seats_note?:      string;
   price:            string;
   /** operator_tours.price_unit — за что стоит цена (за человека / за группу / в день). */
   price_unit:       string | null;
@@ -58,6 +60,8 @@ export default function FindToursClient() {
   const [loading,       setLoading]       = useState(false);
   const [searched,      setSearched]      = useState(false);
   const [error,         setError]         = useState<string | null>(null);
+  /** Объяснение пометки о датах, которые открыл Ведар, — словами сервера. */
+  const [seatsExplain,  setSeatsExplain]  = useState<string | null>(null);
 
   // Автозапуск если пришли с параметрами (из лидов)
   useEffect(() => {
@@ -79,17 +83,20 @@ export default function FindToursClient() {
       params.set('group_size', String(groupSize));
 
       const res  = await fetch(`/api/agent/find-tours?${params}`);
-      const json = await res.json() as { success: boolean; data?: TourSlot[]; error?: string };
+      const json = await res.json() as { success: boolean; data?: TourSlot[]; error?: string; meta?: { seats_note_explain?: string } };
       if (json.success && Array.isArray(json.data)) {
         setResults(json.data);
+        setSeatsExplain(typeof json.meta?.seats_note_explain === 'string' ? json.meta.seats_note_explain : null);
       } else {
         // Отказ поиска — не «свободных туров нет» (§4.0).
         setResults([]);
+        setSeatsExplain(null);
         setError(json.error ?? 'Не удалось выполнить поиск');
       }
     } catch (err) {
       console.error('[agent/find] поиск не выполнен', err);
       setResults([]);
+      setSeatsExplain(null);
       setError('Не удалось выполнить поиск — проверьте соединение');
     } finally {
       setLoading(false);
@@ -193,6 +200,10 @@ export default function FindToursClient() {
         </div>
       )}
 
+      {seatsExplain && !loading && !error && results.length > 0 && (
+        <p data-vedar-seats-explain className="text-sm text-[var(--text-secondary)]">{seatsExplain}</p>
+      )}
+
       {Object.entries(byDate).map(([date, slots]) => (
         <div key={date} className="space-y-3">
           {/* Дата-заголовок */}
@@ -223,11 +234,19 @@ export default function FindToursClient() {
                       {t.duration_hours} ч
                     </span>
                   )}
-                  <span className="flex items-center gap-1">
-                    <Users size={13} />
-                    Мест: <strong className="text-[var(--success)]">{t.available_spots}</strong>
-                    /{t.max_participants}
-                  </span>
+                  {t.available_spots != null ? (
+                    <span className="flex items-center gap-1">
+                      <Users size={13} />
+                      Мест: <strong className="text-[var(--success)]">{t.available_spots}</strong>
+                      /{t.max_participants}
+                    </span>
+                  ) : (
+                    // Дату открыл Ведар: числа мест нет, предел группы тура — факт тура.
+                    <span data-vedar-seats className="flex items-center gap-1 text-[var(--text-muted)]">
+                      <Users size={13} />
+                      {t.seats_note ?? ''}, группа до {t.max_participants}
+                    </span>
+                  )}
                   {t.activity_type && (
                     <span className="flex items-center gap-1">
                       <MapPin size={13} />

@@ -34,6 +34,7 @@ import { WIDGET_CHAT_PSEUDO_LEAD_SQL } from '@/lib/leads/widget-chat-pseudo';
 import { readDaySummary } from '@/lib/analytics/day-summary';
 import type { Metric } from '@/lib/analytics/day-summary-types';
 import { escapeHtml } from '@/lib/text/escape-html';
+import { VEDAR_SEATS_ADMIN_CHAT_NOTE, vedarSeatsChatTag } from '@/lib/tours/seats-origin';
 import { ADMIN_LEAD_BUTTONS, adminBookingOpenButtons, adminLeadOpenButtons } from '@/lib/max/admin-actions';
 import { adminQueueButton } from '@/lib/roles/role-menu';
 import type { MenuButton } from '@/lib/roles/chat-menu';
@@ -153,6 +154,8 @@ export async function readOpenDates(nowMs: number = Date.now()): Promise<AdminRe
   const items: string[] = [];
   let withDates = 0;
   let unchecked = 0;
+  // Строки с пометкой «число назвал Ведар»: объяснение к ним — одно, в шапке.
+  const tagged: string[] = [];
   for (const t of tours) {
     const who = `${escapeHtml(t.operator ?? 'оператор не указан')} · ${escapeHtml(t.title)}`;
     try {
@@ -161,8 +164,13 @@ export async function readOpenDates(nowMs: number = Date.now()): Promise<AdminRe
         items.push(`• ${who}: открытых дат нет`);
       } else {
         withDates++;
-        const shown = slots.slice(0, 8).map((s) => `${dm(s.date)} — ${s.remaining}`).join(', ');
-        items.push(`• ${who}: ${shown}${slots.length > 8 ? ` и ещё ${slots.length - 8}` : ''}`);
+        // Число — свободные; общее число назвал Ведар (метка 1543, пункт 0.8) —
+        // пометка у общего числа, не у свободных, объяснение — одно в шапке.
+        const head8 = slots.slice(0, 8);
+        const shown = head8.map((s) => `${dm(s.date)} — ${s.remaining}${s.vedarSeats === true ? ` (${vedarSeatsChatTag(s.availableSlots)})` : ''}`).join(', ');
+        const line = `• ${who}: ${shown}${slots.length > 8 ? ` и ещё ${slots.length - 8}` : ''}`;
+        items.push(line);
+        if (head8.some((s) => s.vedarSeats === true)) tagged.push(line);
       }
     } catch (err) {
       console.error('[max/admin] даты тура не проверены, SQLSTATE', sqlstate(err));
@@ -175,7 +183,17 @@ export async function readOpenDates(nowMs: number = Date.now()): Promise<AdminRe
     `Туров на витрине: ${tours.length}${tours.length === TOURS_LIMIT ? ' (показаны первые)' : ''}, с открытыми датами: ${withDates}`
       + (unchecked > 0 ? `, не проверились: ${unchecked}` : '') + '.',
   ];
-  return { text: fitLines(head, items), pd: false };
+  const plain = fitLines(head, items);
+  if (tagged.length === 0) return { text: plain, pd: false };
+  // Объяснение — в шапке, а не под списком: список режется по пределу
+  // сообщения, шапка — нет. Строка с пометкой могла не войти в сообщение —
+  // тогда объяснять нечего. Пометка без объяснения хуже лишнего объяснения:
+  // если без него в сообщение входит строка с пометкой, объяснение остаётся.
+  const withNote = fitLines([...head, VEDAR_SEATS_ADMIN_CHAT_NOTE], items);
+  // Строка входит в сообщение целиком или не входит (`fitLines`), поэтому
+  // ищется вхождением, а не по строкам: в названии тура бывает перевод строки.
+  const showsTag = (text: string) => tagged.some((l) => text.includes(l));
+  return { text: showsTag(withNote) || showsTag(plain) ? withNote : plain, pd: false };
 }
 
 // ── брони ───────────────────────────────────────────────────────────────

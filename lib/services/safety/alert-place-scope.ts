@@ -28,6 +28,7 @@ import { CORRIDOR_VOLCANO_KM } from '@/lib/safety/corridor';
 import { quakePlaceWindowHoursSql, shakingIntensitySql, SEISMIC_PLACE_MIN_INTENSITY } from '@/lib/services/safety/shaking';
 import { onshoreWithoutTsunamiSql } from '@/lib/safety/quake-onshore';
 import { UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
+import { FEED_ID_PATTERN } from '@/lib/safety/alert-origin';
 import { TOURIST_BAN_SQL } from '@/lib/services/safety/tourist-ban';
 import { KRAI_SOUTH_MAX_LAT, KRAI_SOUTH_ZONE } from '@/lib/safety/krai-south';
 import { KURIL_NORTH_BOX_SQL } from '@/lib/safety/kuril-north';
@@ -94,7 +95,47 @@ export const GEO_SCOPED_SQL = `
  * (§4.0: не знаем — не гадаем).
  */
 export const PLACE_SCOPED_TYPES = ['road_closure', 'fire_danger', 'volcanic_eruption', 'park_closure', 'park_status_unknown'] as const;
-export const PLACE_SCOPED_SQL = `ea.alert_type IN (${PLACE_SCOPED_TYPES.map((t) => `'${t}'`).join(', ')})`;
+
+/**
+ * Тревога о вулкане: извержение — или любая запись, где источник назвал
+ * вулкан (`volcano_name`). Второе — смена авиационного кода KVERT
+ * (lib/services/safety/kvert-color-alerts): она пишется видом `ash_cloud`
+ * (оранжевый, красный) или `info` (жёлтый, зелёный) с именем вулкана и
+ * охватом `named`. До 07.12 вулканом судилось только `volcanic_eruption`, и
+ * «KVERT: Шивелуч — красный» уходил зоной на Безымянный, Ключевскую сопку,
+ * Толбачик и озеро Азабачье за 70–120 км (#4127). KVERT — шкала вулкана, а не
+ * места: место получает её через привязку к вулкану.
+ *
+ * Имя вулкана в ленте пишут только эти два писателя (разбор КБГС, ЕГС, МЧС —
+ * `volcanic_eruption`; KVERT о коде). Землетрясение у вулкана имени вулкана
+ * не несёт и судится силой сотрясения, как прежде.
+ *
+ * Проверка дат туров (`alertPlaceKnown`, lib/trips/date-check) KVERT о коде
+ * по-прежнему считает тревогой с установленным местом, когда у неё есть зона
+ * вулкана (с 23.11). Вулкан, которого нет в каталоге, не привязан ни к одному
+ * месту и ни к одному туру — «место не установлено» на пять суток у каждого
+ * тура края было бы той ошибкой, которую чинили 23.11.
+ */
+export const VOLCANO_ALERT_SQL = `(ea.alert_type = 'volcanic_eruption' OR ea.volcano_name IS NOT NULL)`;
+
+/**
+ * Тревоги, которые приём ленты ещё не привязал к вулкану каталога
+ * (`anchorVolcanoAlerts`, app/api/cron/safety-ingest): любая с именем вулкана,
+ * не только извержение (#4127) — без привязки VOLCANO_SCOPED_SQL не красит
+ * никого. Здесь, а не в роуте: запрос судит сцена на настоящей базе
+ * (tests/integration/alert-place-scope.pg.test.ts).
+ */
+export const VOLCANO_ANCHOR_PENDING_SQL = `
+  SELECT id::text AS id, volcano_name FROM external_alerts
+   WHERE volcano_name IS NOT NULL
+     AND volcano_ark_id IS NULL
+     AND (expires_at IS NULL OR expires_at > ${UTC_WALL_NOW_SQL})`;
+
+/**
+ * Место события известно точно — зона ему не замена (шапка выше). Тревога о
+ * вулкане — по `VOLCANO_ALERT_SQL`, какого бы вида она ни была.
+ */
+export const PLACE_SCOPED_SQL = `(ea.alert_type IN (${PLACE_SCOPED_TYPES.map((t) => `'${t}'`).join(', ')}) OR ${VOLCANO_ALERT_SQL})`;
 
 /**
  * Вулканическое событие накрывает то, что связано с ВУЛКАНОМ, а не зону.
@@ -135,7 +176,7 @@ export const PLACE_SCOPED_SQL = `ea.alert_type IN (${PLACE_SCOPED_TYPES.map((t) 
  * статус у всех.
  */
 export const VOLCANO_SCOPED_SQL = `
-  ea.alert_type = 'volcanic_eruption'
+  ${VOLCANO_ALERT_SQL}
   AND ea.volcano_ark_id IS NOT NULL
   AND (
     ark.id = ea.volcano_ark_id
@@ -228,6 +269,13 @@ const PLACE_GENERIC_WORDS_SQL = PLACE_GENERIC_WORDS.map((w) => `'${w}'`).join(',
  * что закрытие накрывало.
  */
 export const PARK_STATUS_UNKNOWN_TYPE = 'park_status_unknown';
+
+/**
+ * Открытие одного маршрута парка (слово владельца 10.12 «1», #4266) —
+ * улика, рождённая истёкшей, с местами маршрута в `affected_locations`
+ * (lib/services/safety/park-route-opening.ts). Читает её PARK_SCOPED_SQL.
+ */
+export const PARK_ROUTE_OPENING_TYPE = 'park_route_opening';
 
 /**
  * Совпавшая с местом тревога — «не знаю» о парке. Крон пересчёта статуса
@@ -418,6 +466,38 @@ export const PARK_OUTSIDE_SQL = `
 export const PARK_SCOPE_SQL = `(${PARK_MEMBERSHIP_SQL})
          AND NOT ${PARK_OUTSIDE_SQL}`;
 
+/**
+ * Место открытого маршрута (слово владельца 10.12 «1», #4266). Парк открыл
+ * маршрут «На Авачинский перевал и экструзию Верблюд: зимний на колёсной
+ * технике», а перевал и Верблюд оставались жёлтыми «тропы парка закрыты на
+ * межсезонье» по сводке трёхнедельной давности.
+ *
+ * Закрытие парка не накрывает место, которое названо в имени маршрута,
+ * открытого ПОЗЖЕ этого закрытия (`affected_locations` строки открытия —
+ * `ark_id` мест, park-route-opening.ts). Условия:
+ *  - закрытие — из ленты (`external_id` формы классификатора) или «статус
+ *    парка не известен», выведенный из ленты. Ручную запись администратора
+ *    сводка ленты не снимает;
+ *  - открытие опубликовано позже закрытия (по последней публикации у обоих):
+ *    новая сводка о закрытии сильнее старой об открытии;
+ *  - открытие не отклонено администратором (`ended_by IS NULL`).
+ * Остальные места парка и маршруты открытие одного маршрута не трогает.
+ */
+// COALESCE — не стиль (Bugbot #4268): у закрытия без external_id сравнение с
+// шаблоном даёт NULL, `NOT (NULL AND TRUE)` — тоже NULL, и такое закрытие
+// переставало накрывать место вовсе. Нет id — не из ленты, накрывает.
+const PARK_ROUTE_OPENED_SQL = `
+    (ea.alert_type = '${PARK_STATUS_UNKNOWN_TYPE}' OR COALESCE(ea.external_id ~ '${FEED_ID_PATTERN}', FALSE))
+    AND EXISTS (
+      SELECT 1
+        FROM external_alerts ro
+       WHERE ro.alert_type = '${PARK_ROUTE_OPENING_TYPE}'
+         AND ro.ended_by IS NULL
+         AND ark.id = ANY(ro.affected_locations)
+         AND COALESCE(ro.last_published_at, ro.created_at) > COALESCE(ea.last_published_at, ea.created_at)
+    )
+`;
+
 export const PARK_SCOPED_SQL = `
   ea.alert_type IN ('park_closure', '${PARK_STATUS_UNKNOWN_TYPE}')
   AND ea.affected_parks IS NOT NULL
@@ -429,6 +509,7 @@ export const PARK_SCOPED_SQL = `
          ${PARK_SCOPE_SQL}
        )
   )
+  AND NOT (${PARK_ROUTE_OPENED_SQL})
 `;
 
 /**

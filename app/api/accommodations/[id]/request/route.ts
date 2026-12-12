@@ -29,6 +29,7 @@ import { kamchatkaToday } from '@/lib/seat-requests/core';
 import { checkStayDates, submitStayRequest } from '@/lib/stay/stay-request-service';
 import { busyWithin, guestBusyText } from '@/lib/stay/busy-dates';
 import { issueRequestKey, requestPageLinks, STAY_FORM_KEY_NAME } from '@/lib/mcp/request-status';
+import { visitorFromHeaders } from '@/lib/funnel/record';
 
 export const dynamic = 'force-dynamic';
 
@@ -88,6 +89,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     consent,
     door: 'form',
     isSelf: isSelfVisit(req.headers.get('cookie')),
+    // Суточный хэш визита в шаге воронки «заявка записана» (#4237), как у брони тура.
+    visitor: visitorFromHeaders(req.headers, ip),
   });
   if (!r.ok) {
     if (r.reason === 'busy') {

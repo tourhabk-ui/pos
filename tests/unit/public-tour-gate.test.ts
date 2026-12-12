@@ -246,9 +246,12 @@ describe('поведение трёх роутов: в отправленном 
       .mockResolvedValueOnce({ rows: [{ date: '2026-07-01', available_slots: 8, booked_slots: 0, free_slots: 8 }], rowCount: 1 });
     const res = await tourSlots(req('http://localhost/api/tours/1/slots') as never, params('1'));
     expect(res.status).toBe(200);
-    const body = await res.json() as { success: boolean; slots: unknown[] };
+    const body = await res.json() as { success: boolean; slots: Record<string, unknown>[] };
     expect(body.success).toBe(true);
-    expect(body.slots).toHaveLength(1);
+    expect(body.slots).toEqual([{ date: '2026-07-01', available: true }]);
+    expect(body.slots[0]).not.toHaveProperty('free_slots');
+    expect(body.slots[0]).not.toHaveProperty('available_slots');
+    expect(body.slots[0]).not.toHaveProperty('booked_slots');
   });
 });
 
@@ -627,7 +630,7 @@ const TOURIST_SELECTIONS: Record<string, string> = {
   // Каталог и карточка
   'app/api/tours/route.ts': 'список туров GET /api/tours',
   'app/api/tours/[id]/route.ts': 'карточка тура по id',
-  'app/api/tours/[id]/slots/route.ts': 'свободные даты тура',
+  'lib/tours/tour-slots.ts': 'свободные даты тура',
   'app/api/tours/[id]/price/route.ts': 'цена тура на дату',
   'app/api/tours/[id]/availability/route.ts': 'доступность тура',
   'lib/tours/tour-detail-query.ts': 'каноническое чтение карточки /catalog/tours/[id]',
@@ -645,6 +648,7 @@ const TOURIST_SELECTIONS: Record<string, string> = {
   'app/guides/[id]/page.tsx': 'страница гида: счёт его собственных туров (1338)',
   'lib/operators/list-query.ts': 'список компаний /operators, факты из живых туров',
   'lib/places/place-tours.ts': '«Туры сюда» на карточке места (все предложения, правило 1в)',
+  'lib/tours/related-tours.ts': '«Похожие туры» на карточке тура (Эскиз 07.12)',
   // Поиск /api/discovery/search
   'app/api/discovery/search/route.ts': 'поиск туров по AI-тегам',
   'lib/services/tours/tour.service.ts': 'поиск туров по словам и фильтрам',
@@ -693,16 +697,19 @@ const TOURIST_SELECTIONS: Record<string, string> = {
  */
 const BY_LINK_READERS: Record<string, string> = {
   'app/api/tours/[id]/route.ts': 'карточка тура по id',
-  'app/api/tours/[id]/slots/route.ts': 'даты открытой карточки',
+  'lib/tours/tour-slots.ts': 'даты открытой карточки',
   'app/api/tours/[id]/price/route.ts': 'цена открытой карточки на дату',
   'app/api/tours/[id]/availability/route.ts': 'доступность открытой карточки',
   'lib/tours/tour-detail-query.ts': 'чтение карточки /catalog/tours/[id]',
   'lib/tours/nearest-free-date.ts': 'ближайшие свободные даты одного тура на его карточке',
   'lib/requests/tour-date-question.ts': 'вопрос оператору о дате с формы открытой карточки',
   'app/operators/[slug]/page.tsx': 'страница самой компании — её витрина',
+  'lib/operators/landing-places.ts': '«Куда водит» на странице самой компании: места её туров, тех же, что в блоке «Туры»',
   'lib/partner-sites/load.ts': 'сайт партнёра — его витрина',
   'lib/embed/widget-chat.ts': 'чат виджета на сайте партнёра — его витрина',
   'app/api/p/[code]/route.ts': 'подборка оператора, отправленная клиенту ссылкой',
+  'lib/kuzmich/start-context-entry.ts': 'вход в бота по ссылке со страницы одного тура: открыта ли его страница',
+  'lib/zh/content.ts': 'китайская карточка /zh/tours/[slug] по прямой ссылке: только служебный тур проверки оплаты, снятый с витрины (владелец 11.12.2026); списки и sitemap файла читают publicTourSql',
 };
 
 /** Префиксы, которые перепись публичных роутов не судит, — с причиной. */

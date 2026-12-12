@@ -33,7 +33,8 @@ describe('мёртвый /time-slots удалён и не возвращаетс
   });
 
   it('живой эндпоинт дат /slots на месте и считает по реальным колонкам', () => {
-    const src = readFileSync(join(ROOT, 'app/api/tours/[id]/slots/route.ts'), 'utf-8');
+    const src = readFileSync(join(ROOT, 'lib/tours/tour-slots.ts'), 'utf-8');
+    expect(readFileSync(join(ROOT, 'app/api/tours/[id]/slots/route.ts'), 'utf-8')).toMatch(/loadTourOpenSlots/);
     // Счёт по УЧАСТНИКАМ (групповая бронь на пятерых занимает пять мест, а не
     // одно) с 15.09 живёт в общем правиле: перепись нашла двенадцать мест, где
     // занятость считалась заново, и часть из них разошлась. Поэтому здесь

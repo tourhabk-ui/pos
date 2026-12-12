@@ -61,6 +61,14 @@ const code = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
+
+/** Видимый текст: без sr-only узлов (разделители для чтения без CSS, 07.12). */
+function seen(el: Element): string {
+  const c = el.cloneNode(true) as Element;
+  c.querySelectorAll('.sr-only').forEach((n) => n.remove());
+  return c.textContent ?? '';
+}
+
 describe('три исхода дат на карточке (§4.0)', () => {
   const base = { season_start: '2026-06-15T00:00:00.000Z', season_end: '2026-10-15T00:00:00.000Z', duration_type: 'single_day', multi_day_count: null, duration_hours: 10 };
   const now = new Date('2026-09-24T12:00:00Z');
@@ -146,8 +154,10 @@ async function flush() { await act(async () => { await new Promise((r) => setTim
 describe('карточка говорит только то, что знает (рендер)', () => {
   it('три исхода дат словами; «Сезон» — только вместе с датами; будущий сезон не сочиняется', () => {
     storefront();
-    expect(within(card('Тур с датами')).getByText('Есть даты')).toBeInTheDocument();
-    expect(within(card('Тур с датами')).getByText('Сезон')).toBeInTheDocument();
+    // 11.12: у тура с датами строки статуса нет вовсе — ни «Есть даты», ни «Сезон».
+    expect(within(card('Тур с датами')).queryByText('Есть даты')).toBeNull();
+    expect(within(card('Тур с датами')).queryByText('Сезон')).toBeNull();
+    expect(within(card('Тур с датами')).queryByTestId('tour-availability')).toBeNull();
     // Сезон записан, календаря нет — месяцы сезона и «даты у оператора» (#3473).
     expect(within(card('Тур по запросу')).getByText(/^Сезон [а-я]+( — [а-я]+)?( \d{4})?( — [а-я]+)? \d{4}, даты — по запросу у оператора$/)).toBeInTheDocument();
     expect(within(card('Тур по запросу')).queryByText('Сезон')).toBeNull();
@@ -167,25 +177,28 @@ describe('карточка говорит только то, что знает (
     ]);
     expect(within(card('Тур в любой день')).getByText(/^Любой день сезона \([а-я]+( — [а-я]+)?( \d{4})?( — [а-я]+)? \d{4}\) — дату подтверждает оператор$/)).toBeInTheDocument();
     // Есть даты календаря — карточка говорит о них, как прежде.
-    expect(within(card('Тур в любой день с датами')).getByText('Есть даты')).toBeInTheDocument();
+    expect(within(card('Тур в любой день с датами')).queryByText('Есть даты')).toBeNull();
+    expect(within(card('Тур в любой день с датами')).queryByTestId('tour-availability')).toBeNull();
     expect(within(card('Признак без сезона')).getByText('Даты по запросу')).toBeInTheDocument();
   });
 
-  it('кнопка честная: с датами — «Отправить заявку», без — «Оставить заявку»; обе — на #booking канонического адреса', () => {
+  it('кнопка одна — «Смотреть тур» на страницу тура; заявка подаётся там, а не с карточки (11.12)', () => {
     const { container } = storefront();
-    expect(within(card('Тур с датами')).getByRole('link', { name: /Отправить заявку/ }).getAttribute('href')).toBe('/catalog/tours/a#booking');
-    expect(within(card('Тур по запросу')).getByRole('link', { name: /Оставить заявку/ }).getAttribute('href')).toBe('/catalog/tours/b#booking');
-    expect(within(card('Тур по запросу')).queryByRole('link', { name: /Отправить заявку/ })).toBeNull();
-    // Слой навигации по всей карточке — тоже на канонический адрес (#129: /marketplace уходил 308 и терял #booking).
+    for (const [title, href] of [['Тур с датами', '/catalog/tours/a'], ['Тур по запросу', '/catalog/tours/b']] as const) {
+      expect(within(card(title)).getByRole('link', { name: 'Смотреть тур' }).getAttribute('href')).toBe(href);
+      expect(within(card(title)).queryByRole('link', { name: /заявку/ })).toBeNull();
+    }
+    // Слой навигации по всей карточке — на канонический адрес (#129: /marketplace уходил 308).
     expect(screen.getByRole('link', { name: 'Тур с датами' }).getAttribute('href')).toBe('/catalog/tours/a');
     const hrefs = [...container.querySelectorAll('a')].map((a) => a.getAttribute('href') ?? '');
     expect(hrefs.filter((h) => h.includes('/marketplace/tours/'))).toEqual([]);
+    expect(hrefs.filter((h) => h.includes('#booking'))).toEqual([]);
   });
 
-  it('«проверен» — только при partners.is_verified === true; имя оператора — ссылка только у открытой карточки', () => {
+  it('«проверен» с карточки убран (11.12); имя оператора — ссылка только у открытой карточки', () => {
     const { container } = storefront();
     const a = card('Тур с датами');
-    expect(a).toHaveTextContent('проверен');
+    expect(a).not.toHaveTextContent('проверен');
     expect(within(a).getByRole('link', { name: 'Камчатская рыбалка' }).getAttribute('href')).toBe('/operators/fishingkam');
     const b = card('Тур по запросу');
     expect(b).not.toHaveTextContent('проверен');
@@ -195,15 +208,16 @@ describe('карточка говорит только то, что знает (
     expect(container.querySelectorAll('a a')).toHaveLength(0);
   });
 
-  it('описание — краткое, если есть, иначе полное; состав — один чип и «+N» (компакт 02.11)', () => {
+  it('карточка простая: вид, название, «срок · оператор», цена; описания, «что входит», места и сложности нет (11.12)', () => {
     storefront();
     const a = card('Тур с датами');
-    expect(a).toHaveTextContent('Коротко о туре');
-    expect(a).not.toHaveTextContent('Полное описание тура');
-    expect(card('Тур по запросу')).toHaveTextContent('Полное описание тура');
-    const included = within(a).getByRole('list', { name: 'Входит в цену' });
-    expect(within(included).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Трансфер', '+3']);
-    expect(within(card('Тур по запросу')).queryByRole('list', { name: 'Входит в цену' })).toBeNull();
+    expect(a).not.toHaveTextContent('Коротко о туре');
+    expect(a).not.toHaveTextContent('Трансфер');
+    expect(within(a).queryByRole('list', { name: 'Входит в цену' })).toBeNull();
+    expect(within(a).queryByRole('list', { name: 'Что в туре' })).toBeNull();
+    expect(card('Тур по запросу')).not.toHaveTextContent('Полное описание тура');
+    expect(within(a).getByTestId('tour-card-meta')).toHaveTextContent(/·\s*Камчатская рыбалка/);
+    expect(within(a).getByTestId('tour-price')).toBeInTheDocument();
   });
 
   it('сердце — кнопка с целью 44px поверх слоя, не нажата у гостя; корзины на карточке нет', () => {
@@ -312,15 +326,17 @@ describe('сводка витрины: направления только с т
     expect(sent).toHaveLength(2);
     for (const sql of sent) expect(sql).toContain(publicTourSql('ot'));
   });
-  it('чипы — из сводки: вид значком из единого словаря и числом, название — в доступном имени; aria-pressed и цель 44px', () => {
-    // Владелец 16.10: «заменим надписи на иконки будет интересней» — ряд словами
-    // обрезался посреди слова («Вертолё…»).
+  it('чипы — из сводки: значок из единого словаря, короткое слово вида и число; aria-pressed и цель 44px', () => {
+    // Разбор 390×844 (11.12): по значку и числу («19», «10») направление не
+    // понять — у каждого чипа снова слово. Ряд прокручивается вбок.
     const fish = iconToken('fishing');
     const car = iconToken('jeep_safari');
     storefront();
     const group = screen.getByRole('group', { name: 'Направления' });
     const chips = within(group).getAllByRole('button');
-    expect(chips.map((b) => b.textContent)).toEqual(['Все · 37', '7', '8']);
+    // Видимый текст чипа — значок, слово и число.
+    expect(chips.map(seen)).toEqual(['Все · 37', `${activityLabel('fishing', true)} 7`, `${activityLabel('jeep_safari', true)} 8`]);
+    expect(group.textContent).toBe(`Все · 37, ${activityLabel('fishing', true)} 7, ${activityLabel('jeep_safari', true)} 8`);
     expect(chips[1]!.querySelector('svg')?.classList.contains(fish)).toBe(true);
     expect(chips[2]!.querySelector('svg')?.classList.contains(car)).toBe(true);
     expect(chips.slice(1).map((b) => b.getAttribute('aria-label'))).toEqual([
@@ -334,7 +350,7 @@ describe('сводка витрины: направления только с т
     expect(chips.map((b) => b.getAttribute('aria-pressed'))).toEqual(['true', 'false', 'false']);
     for (const b of chips) expect(b.className).toMatch(/min-h-\[44px\]/);
   });
-  it('выбранный вид — значок и слово: видно, что выбрано (вход по ?activity_type=)', async () => {
+  it('выбранный вид — значок и слово, как у остальных (вход по ?activity_type=)', async () => {
     window.history.replaceState({}, '', '/catalog?activity_type=fishing');
     vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true, json: async () => ({ tours: [], total: 0 }) } as unknown as Response);
     try {
@@ -342,14 +358,14 @@ describe('сводка витрины: направления только с т
       await flush();
       const chips = within(screen.getByRole('group', { name: 'Направления' })).getAllByRole('button');
       expect(chips.map((b) => b.getAttribute('aria-pressed'))).toEqual(['false', 'true', 'false']);
-      expect(chips[1]!.textContent).toBe(`${activityLabel('fishing', true)} · 7`);
+      expect(seen(chips[1]!)).toBe(`${activityLabel('fishing', true)} 7`);
       expect(chips[1]!.querySelector('svg')?.classList.contains(iconToken('fishing'))).toBe(true);
-      expect(chips[2]!.textContent).toBe('8');
+      expect(seen(chips[2]!)).toBe(`${activityLabel('jeep_safari', true)} 8`);
     } finally {
       window.history.replaceState({}, '', '/catalog');
     }
   });
-  it('где значок сам не скажет — слово: общий значок вида и два одинаковых значка в ряду', () => {
+  it('слово у каждого вида: и у общего значка, и у двух одинаковых значков в ряду', () => {
     render(
       <MarketplaceClient
         initialTours={TOURS}
@@ -368,15 +384,14 @@ describe('сводка витрины: направления только с т
       />,
     );
     const chips = within(screen.getByRole('group', { name: 'Направления' })).getAllByRole('button');
-    expect(chips.map((b) => b.textContent)).toEqual([
+    expect(chips.map(seen)).toEqual([
       'Все · 6',
-      `${activityLabel('horseback', true)} · 1`,
-      `${activityLabel('rafting', true)} · 2`,
-      `${activityLabel('surf', true)} · 1`,
-      '2',
+      `${activityLabel('horseback', true)} 1`,
+      `${activityLabel('rafting', true)} 2`,
+      `${activityLabel('surf', true)} 1`,
+      `${activityLabel('helicopter', true)} 2`,
     ]);
-    // Общий билет и две одинаковые волны значком не рисуются; вертолёт — свой и один.
-    for (const b of chips.slice(1, 4)) expect(b.querySelector('svg')).toBeNull();
+    for (const b of chips.slice(1)) expect(b.querySelector('svg')).not.toBeNull();
     expect(chips[4]!.querySelector('svg')?.classList.contains(iconToken('helicopter'))).toBe(true);
   });
 });

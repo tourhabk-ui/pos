@@ -257,7 +257,7 @@ export function buildOpenApiDocument(base: string): Json {
     },
     TourSlotsResponse: {
       type: 'object',
-      description: 'Только даты со свободными местами, от сегодня и не дальше года, до 400 строк. Пустой массив у существующего тура — свободных дат нет.',
+      description: 'Только доступные даты, от сегодня и не дальше года, до 400 строк. Пустой массив у существующего тура — свободных дат нет. Числа мест в публичный ответ не входят (слово владельца 07.11 / #3954).',
       required: ['success', 'slots'],
       properties: {
         success: { const: true },
@@ -265,12 +265,10 @@ export function buildOpenApiDocument(base: string): Json {
           type: 'array',
           items: {
             type: 'object',
-            required: ['date', 'available_slots', 'booked_slots', 'free_slots'],
+            required: ['date', 'available'],
             properties: {
               date: { type: 'string', format: 'date' },
-              available_slots: { type: 'integer' },
-              booked_slots: { type: 'integer' },
-              free_slots: { type: 'integer' },
+              available: { type: 'boolean', const: true },
             },
           },
         },

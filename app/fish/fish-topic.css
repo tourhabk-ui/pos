@@ -1,0 +1,466 @@
+/* Компактный справочник /fish. Токены сайта, без glass/blur, без display:none на тексте. */
+.fish-topic {
+  --fish-ok: #005a22;
+  --fish-ok-bg: #e6f4ea;
+  --fish-warn: #6b4e0f;
+  --fish-warn-bg: #fbf3e0;
+  --fish-off: #4a4a4a;
+  --fish-tint: #eef3fb;
+}
+
+.fish-topic .fish-chips {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 2px 0 6px;
+  margin: 8px 0 0;
+  scrollbar-width: none;
+  scroll-snap-type: x proximity;
+}
+.fish-topic .fish-chips::-webkit-scrollbar {
+  display: none;
+}
+.fish-topic .fish-chip {
+  flex: none;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+  font: 500 14px Inter, system-ui, sans-serif;
+  text-decoration: none;
+  white-space: nowrap;
+  scroll-snap-align: start;
+}
+.fish-topic .fish-chip:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.fish-topic .fish-now {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--ocean);
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+.fish-topic .fish-now h2 {
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.2;
+  margin: 0 0 2px;
+  color: var(--text-primary);
+}
+.fish-topic .fish-now-row {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px;
+  align-items: start;
+  margin-top: 8px;
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--text-primary);
+}
+.fish-topic .fish-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 22px;
+  min-width: 62px;
+  padding: 0 7px;
+  border-radius: 6px;
+  font: 600 12px Inter, system-ui, sans-serif;
+  white-space: nowrap;
+  margin-top: 1px;
+}
+.fish-topic .fish-tag-off {
+  background: var(--fish-off);
+  color: #fff;
+}
+.fish-topic .fish-tag-now {
+  background: var(--fish-ok-bg);
+  color: var(--fish-ok);
+}
+.fish-topic .fish-tag-warn {
+  background: var(--fish-warn-bg);
+  color: var(--fish-warn);
+}
+.fish-topic .fish-src {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.fish-topic .fish-now-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 10px;
+}
+.fish-topic .fish-btn {
+  min-height: 44px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 14px;
+  font: 600 14px Inter, system-ui, sans-serif;
+  text-decoration: none;
+  text-align: center;
+}
+.fish-topic .fish-btn-pri {
+  background: var(--accent);
+  color: #fff;
+}
+.fish-topic .fish-btn-pri:hover {
+  color: #fff;
+  filter: brightness(0.92);
+}
+.fish-topic .fish-btn-sec {
+  background: var(--bg-card);
+  color: var(--accent);
+  border: 1px solid var(--accent);
+}
+
+.fish-topic details.fish-fold {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.fish-topic details.fish-fold > summary {
+  list-style: none;
+  cursor: pointer;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 10px;
+  align-items: center;
+  padding: 10px 14px;
+  min-height: 56px;
+}
+.fish-topic details.fish-fold > summary::-webkit-details-marker,
+.fish-topic details.fish-mini > summary::-webkit-details-marker {
+  display: none;
+}
+.fish-topic details.fish-fold > summary h2,
+.fish-topic details.fish-fold > summary h3 {
+  font-size: 16px;
+  font-weight: 700;
+  grid-column: 1;
+  margin: 0;
+  color: var(--text-primary);
+}
+.fish-topic details.fish-fold > summary .fish-sum {
+  grid-column: 1;
+  font-size: 13px;
+  color: var(--text-secondary);
+  line-height: 1.35;
+}
+.fish-topic details.fish-fold > summary .fish-tg {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  align-self: center;
+  min-width: 44px;
+  min-height: 44px;
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+  font-weight: 700;
+  font-size: 13px;
+}
+.fish-topic details.fish-fold > summary .fish-tg::after {
+  content: "Читать";
+}
+.fish-topic details.fish-fold[open] > summary .fish-tg::after {
+  content: "Свернуть";
+}
+.fish-topic details.fish-fold[open] > summary {
+  border-bottom: 1px solid var(--border);
+}
+.fish-topic details.fish-fold .fish-body {
+  padding: 10px 14px 12px;
+}
+.fish-topic details.fish-fold .fish-body p {
+  color: var(--text-secondary);
+  max-width: 70ch;
+  margin: 0 0 8px;
+}
+.fish-topic details.fish-fold > summary:focus-visible,
+.fish-topic details.fish-mini > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.fish-topic details.fish-mini > summary {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--accent);
+  font-weight: 600;
+  font-size: 14px;
+}
+.fish-topic details.fish-mini > summary::after {
+  content: "▾";
+  margin-left: 6px;
+}
+.fish-topic details.fish-mini[open] > summary::after {
+  content: "▴";
+}
+
+.fish-topic .fish-sp {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+.fish-topic a.fish-sp-row {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  gap: 0 10px;
+  align-items: center;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 7px 10px;
+  text-decoration: none;
+  color: var(--text-primary);
+  min-height: 64px;
+}
+.fish-topic a.fish-sp-row:hover {
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--border));
+}
+.fish-topic .fish-th {
+  grid-row: 1 / 4;
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+}
+.fish-topic .fish-th svg {
+  width: 30px;
+  height: 30px;
+}
+.fish-topic .fish-sp-nm {
+  font-weight: 700;
+  font-size: 15px;
+  line-height: 1.2;
+  margin: 0;
+}
+.fish-topic .fish-sp-nm h3 {
+  display: inline;
+  font: inherit;
+  margin: 0;
+  color: inherit;
+}
+.fish-topic .fish-sp-nm i {
+  font-weight: 400;
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-left: 6px;
+  font-style: italic;
+}
+.fish-topic .fish-sp-sd {
+  grid-column: 2;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.35;
+}
+.fish-topic .fish-sp-se {
+  grid-column: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+.fish-topic .fish-bar {
+  display: flex;
+  gap: 1px;
+  flex: none;
+  margin-left: auto;
+}
+.fish-topic .fish-bar i {
+  width: 6px;
+  height: 6px;
+  border-radius: 2px;
+  background: #dadada;
+  font-style: normal;
+}
+.fish-topic .fish-bar i.on {
+  background: var(--fish-c, #555);
+}
+.fish-topic .fish-bar i.cur {
+  outline: 1.5px solid var(--text-primary);
+  outline-offset: 1px;
+}
+
+.fish-topic .fish-rail {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  padding: 2px 0 8px;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.fish-topic .fish-rail::-webkit-scrollbar {
+  display: none;
+}
+.fish-topic .fish-rc {
+  position: relative;
+  flex: 0 0 72%;
+  max-width: 260px;
+  scroll-snap-align: start;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.fish-topic .fish-rc-im {
+  position: relative;
+  aspect-ratio: 16 / 10;
+  background: #edf1f6;
+  display: grid;
+  place-items: center;
+}
+.fish-topic .fish-rc-im svg {
+  width: 44px;
+  height: 44px;
+  fill: #9aa5b1;
+}
+.fish-topic .fish-rc-bd {
+  padding: 6px 10px 10px;
+  display: grid;
+  gap: 4px;
+  flex: 1;
+}
+.fish-topic .fish-rc-t {
+  font-weight: 600;
+  font-size: 14px;
+  line-height: 1.25;
+  color: var(--text-primary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin: 0;
+}
+.fish-topic .fish-rc-meta {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  line-height: 1.35;
+}
+.fish-topic .fish-rc-go {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-top: auto;
+  min-height: 44px;
+}
+.fish-topic .fish-rc-pr {
+  font-weight: 700;
+  font-size: 15px;
+  color: var(--text-primary);
+}
+.fish-topic .fish-rc a.fish-rc-main {
+  color: var(--text-primary);
+  text-decoration: none;
+}
+.fish-topic .fish-rc a.fish-rc-main::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.fish-topic .fish-rc a.fish-rc-op {
+  position: relative;
+  z-index: 2;
+}
+
+.fish-topic figure.fish-strip {
+  margin: 10px 0 0;
+}
+.fish-topic figure.fish-strip img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 5;
+  object-fit: cover;
+  border-radius: 12px;
+  background: #e8edf3;
+}
+.fish-topic figure.fish-strip figcaption {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-top: 3px;
+  line-height: 1.35;
+}
+
+.fish-topic .fish-rules {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.fish-topic .fish-rules li {
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+  display: grid;
+  gap: 1px;
+}
+.fish-topic .fish-rules li:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+.fish-topic .fish-rules b {
+  font-size: 14px;
+  color: var(--text-primary);
+}
+.fish-topic .fish-rules span {
+  font-size: 13.5px;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.fish-topic .fish-links2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.fish-topic .fish-links2 a {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 4px 10px;
+  font-size: 13.5px;
+  line-height: 1.25;
+  text-decoration: none;
+}
+
+.fish-topic .fish-faq-stack {
+  display: grid;
+  gap: 8px;
+}
+
+@media (min-width: 768px) {
+  .fish-topic .fish-chips {
+    flex-wrap: wrap;
+    overflow: visible;
+  }
+  .fish-topic .fish-sp {
+    grid-template-columns: 1fr 1fr;
+  }
+  .fish-topic .fish-rc {
+    flex-basis: 240px;
+  }
+}

@@ -27,7 +27,7 @@ import { executeKuzmichTool } from '@/lib/kuzmich/core';
 import { MCP_SERVER_INFO, PUBLIC_MCP_TOOLS } from '@/lib/mcp/public-tools';
 import { MarketplaceToursQuerySchema, queryMarketplaceTours } from '@/lib/search/tour-search';
 import { getSafetyLiveData } from '@/app/_home/data';
-import { GET as slotsRoute } from '@/app/api/tours/[id]/slots/route';
+import { loadTourOpenSlots } from '@/lib/tours/tour-slots';
 import { collectChannelParity, type UiSlot } from '@/lib/quality/channel-parity-collect';
 import { withSpendAgent } from '@/lib/ai/usage-context';
 
@@ -52,14 +52,12 @@ export async function GET(request: NextRequest) {
         return executeKuzmichTool(tool, v.args);
       },
       uiTours: async () => (await queryMarketplaceTours(MarketplaceToursQuerySchema.parse({ limit: 100 }))).tours,
-      // Календарь карточки тура — сам публичный роут, без своей копии SQL.
+      // Числа мест для сверки с MCP — серверное чтение (loadTourOpenSlots),
+      // не публичный ответ календаря: в браузер они больше не идут.
       uiSlots: async (id): Promise<UiSlot[] | null> => {
-        const res = await slotsRoute(request, { params: Promise.resolve({ id: String(id) }) });
-        if (res.status === 404) return null;
-        if (!res.ok) throw new Error(`/api/tours/${id}/slots: HTTP ${res.status}`);
-        const body = (await res.json()) as { slots?: Array<{ date: string; free_slots: number | string }> };
-        if (!Array.isArray(body.slots)) throw new Error(`/api/tours/${id}/slots: в ответе нет slots`);
-        return body.slots.map((s) => ({ date: s.date, free_slots: Number(s.free_slots) }));
+        const loaded = await loadTourOpenSlots(id);
+        if (loaded.status === 'not_found' || loaded.status === 'invalid_id') return null;
+        return loaded.slots.map((s) => ({ date: s.date, free_slots: s.free_slots, vedar_seats: s.vedar_seats }));
       },
       uiSafety: () => getSafetyLiveData(),
     });

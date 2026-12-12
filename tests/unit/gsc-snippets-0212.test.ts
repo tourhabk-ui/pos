@@ -9,12 +9,15 @@ import { fishSearchMeta } from '@/lib/seo/fish-description';
 import { BRAND_SUFFIX, TITLE_LIMIT } from '@/lib/seo/title-fit';
 
 describe('/fish: видовые запросы, царь лососей в title', () => {
-  it('title с брендом ≤ 60, description прежний, без цен', () => {
+  it('title с брендом ≤ 60, description с чавычи, без «Рыбалка» в начале, без цен', () => {
     expect(FISH_PAGE_TITLE).toBe('Рыбы Камчатки: виды, царь лососей — чавыча');
     expect((FISH_PAGE_TITLE + BRAND_SUFFIX).length).toBeLessThanOrEqual(60);
     expect(FISH_PAGE_TITLE.length + BRAND_SUFFIX.length).toBeLessThanOrEqual(TITLE_LIMIT);
-    expect(FISH_PAGE_DESCRIPTION).toMatch(/^Рыбалка на Камчатке: какая рыба водится и когда идёт/);
-    expect(FISH_PAGE_DESCRIPTION).toMatch(/Царь лососей — чавыча \(king salmon\)\.$/);
+    expect(FISH_PAGE_DESCRIPTION).toMatch(/^Какая рыба водится на Камчатке и когда/);
+    expect(FISH_PAGE_DESCRIPTION).toMatch(/Царь лососей — чавыча/);
+    expect(FISH_PAGE_DESCRIPTION).not.toMatch(/^Рыбалка/);
+    expect(FISH_PAGE_DESCRIPTION.length).toBeGreaterThanOrEqual(140);
+    expect(FISH_PAGE_DESCRIPTION.length).toBeLessThanOrEqual(160);
     expect(FISH_PAGE_H1).toBe('Рыбалка на Камчатке');
     expect(`${FISH_PAGE_TITLE}\n${FISH_PAGE_DESCRIPTION}`).not.toMatch(/₽|руб/);
   });

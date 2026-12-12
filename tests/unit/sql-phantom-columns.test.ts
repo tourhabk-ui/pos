@@ -153,7 +153,7 @@ describe('парсер DDL миграций', () => {
   });
 
   it('живой SQL эндпоинта /slots фантомов не содержит', () => {
-    const src = readFileSync(join(ROOT, 'app/api/tours/[id]/slots/route.ts'), 'utf-8');
+    const src = readFileSync(join(ROOT, 'lib/tours/tour-slots.ts'), 'utf-8');
     const real = buildSchemaRegistry();
     for (const lit of sqlLiteralsOf(src)) {
       expect(findPhantomRefs(lit, real)).toEqual([]);
