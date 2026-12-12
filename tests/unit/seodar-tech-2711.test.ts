@@ -61,7 +61,7 @@ describe('Seodar 27.11: доступность и ориентиры', () => {
   });
 
   it('у /places, /routes, /safety, /sos и /map есть <main>', () => {
-    expect(read('app/routes/_RoutesPageClient.tsx')).toMatch(/<main className="ds-page pt-20 pb-10">/);
+    expect(read('app/routes/_RoutesPageClient.tsx')).toMatch(/<main className=\{clean \? '[^']+' : 'ds-page pt-20 pb-10'\}>/);
     expect(read('app/safety/page.tsx')).toMatch(/<main className="ds-page px-4"/);
     expect(read('app/sos/page.tsx')).toMatch(/<main style=\{\{/);
     expect(read('app/map/_MapPageClient.tsx')).toContain('<main>');
