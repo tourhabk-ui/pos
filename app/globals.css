@@ -1013,6 +1013,31 @@ button.fx-solid-on-photo:hover {
       url('/images/weather/hero-avachinsky-dark.webp') 70% 20% / cover no-repeat,
       #253351;
   }
+  /* Светлая тема: свой снимок владельца (Google Photos, 25.08.2025), CSS-фоном — грузится только
+     в светлой теме и только на телефоне, не <img>. Подписи нет: фото принадлежит владельцу, название
+     вулкана не пишем. Владелец 12.12: «сделай подложку светло-голубой» — сверху светло-голубая дымка
+     rgba(218,238,254,.80 → .62), сквозь неё просвечивает фото; в нижних 52 px кадр уходит в белый фон
+     страницы без жёсткой границы. Текст в герое тёмно-синий (на светлой подложке ≥ 4,5:1);
+     плашка предупреждения и чип «Камчатка» — сплошные, без размытия фона. */
+  :root:not([data-theme="dark"]) .wx6 .wx6-hero {
+    --w6-fg: #0F2744; --w6-mu: #163252; --w6-ic: #0F2744; --w6-link: #0B3B75;
+    padding-bottom: 52px;
+    border-bottom: 0;
+    color: var(--w6-fg);
+    background:
+      linear-gradient(180deg, rgba(255, 255, 255, 0) calc(100% - 52px), #FFFFFF 100%),
+      linear-gradient(180deg, rgba(218, 238, 254, 0.80) 0, rgba(218, 238, 254, 0.68) 55%, rgba(218, 238, 254, 0.62) calc(100% - 52px), rgba(218, 238, 254, 0) 100%),
+      url('/images/weather/hero-light-m.webp') 50% 0% / cover no-repeat,
+      #DCEEFF;
+    text-shadow: none;
+  }
+  :root:not([data-theme="dark"]) .wx6 .wx6-hero .wx6-chg {
+    background: #FFFFFF; color: #0B3B75; border: 1px solid #9DBFE3; text-shadow: none;
+  }
+  :root:not([data-theme="dark"]) .wx6 .wx6-hero .wx6-wcard {
+    background: #FFFFFF; border-radius: 8px; padding-right: 8px; text-shadow: none;
+  }
+  :root:not([data-theme="dark"]) .wx6 .wx6-hero .wx6-wcard * { text-shadow: none; }
   .wx6 .wx6-stale {
     margin: 4px 0 0;
     padding: 8px 10px;
@@ -1035,7 +1060,7 @@ button.fx-solid-on-photo:hover {
     grid-template-areas: "now chg" "warn warn" "cond cond";
   }
   .wx6 .wx6-now { grid-area: now; min-width: 0; }
-  .wx6 .wx6-big { margin: 0; font-size: 72px; line-height: 0.9; font-weight: 300; letter-spacing: -2px; color: var(--w6-fg); }
+  .wx6 .wx6-big { margin: 0; font-variant-numeric: tabular-nums; font-size: 72px; line-height: 0.9; font-weight: 300; letter-spacing: -2px; color: var(--w6-fg); }
   @media (max-width: 374px) { .wx6 .wx6-big { font-size: 64px; } }
   .wx6 .wx6-feels { margin: 4px 0 0; font-size: 12px; line-height: 1.2; white-space: nowrap; color: var(--w6-fg); }
   .wx6 .wx6-feels b { font-weight: 700; }
