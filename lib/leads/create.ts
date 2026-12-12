@@ -16,9 +16,11 @@ import { AGENT_CONSENT_SOURCE } from '@/lib/mcp/request-status';
 import { planFingerprint } from '@/lib/leads/plan-fingerprint';
 import { currentLeadEntry } from '@/lib/leads/entry-context';
 import { NOT_CLIENT_CANCELLED_SQL } from '@/lib/leads/client-cancelled';
-import { recordFunnelEvent } from '@/lib/funnel/record';
+import { recordFunnelEvent, type VisitorContext } from '@/lib/funnel/record';
 import type { FunnelRequestKind } from '@/lib/funnel/steps';
 import { TRIP_MANAGER_LEAD_KIND } from '@/lib/leads/followup-scope';
+import { QUEUE_STATE_KEYS } from '@/lib/leads/followup-state';
+import { noteLeadAdminCard } from '@/lib/leads/admin-card';
 
 /**
  * Вид заявки для учёта воронки (#3951) — по роду, который лид уже несёт в
@@ -78,6 +80,12 @@ export interface CreateLeadParams {
    */
   is_self?: boolean;
   /**
+   * Заголовки браузера двери сайта — для суточного хэша визита в шаге воронки
+   * «заявка записана» (#4237), как у брони тура. У MCP, A2A и чат-ботов
+   * заголовков браузера нет — null, а не выдуманный визит.
+   */
+  visitor?: VisitorContext | null;
+  /**
    * Лид не про подбор тура — AI-конвейер (квалификация, три тура, PDF) ему не
    * нужен и вреден: заявка на вахтовку целой машиной (MCP request_charter)
    * получила бы «предложение» без единого тура и перезаписала бы статус и
@@ -136,6 +144,12 @@ export async function createLead(params: CreateLeadParams): Promise<string | nul
  * различие нужно двери, которая выдаёт ключ переписки (1350): ключ повтора
  * переписку не открывает — телефон не секрет.
  */
+/**
+ * Ушла ли карточка админу (notifyAdminNewLead) по итогу createLeadDetailed.
+ * Хранится отдельно от самого итога: итог { id, created } уходит дальше как
+ * есть — в двери перевозчика и проката и в ответы инструментов, — и лишнее
+ * поле меняло бы их ответ (kernel-pg request-chat, 11.12).
+ */
 export async function createLeadDetailed(params: CreateLeadParams): Promise<{ id: string; created: boolean } | null> {
   const {
     name,
@@ -150,6 +164,7 @@ export async function createLeadDetailed(params: CreateLeadParams): Promise<{ id
     pd_consent = null,
     is_self = false,
     skip_ai_processing = false,
+    visitor = null,
   } = params;
 
   // Вход и инструмент заявки через инструменты Ведара (08.11, владелец:
@@ -160,10 +175,17 @@ export async function createLeadDetailed(params: CreateLeadParams): Promise<{ id
   // целиком) не принимается — иначе форма сайта подписалась бы «ИИ-агент · MCP»
   // (ревью безопасности #3157). Инструмент вне вызова инструмента — тоже;
   // внутри него записанный исполнителем не перетирается.
+  //
+  // Состояние очереди заявок (кому предлагали, сколько получили, «передана
+  // менеджеру») пишет только очередь (lib/leads/followup-state, 11.12). Заявка
+  // рождается без него, кто бы её ни создавал: форма с `escalated_to_admin`
+  // навсегда выпадала из очереди, а с `followup_count` — сообщала менеджеру
+  // «получили компаний: N», хотя заявку не видел никто.
+  const incoming = withoutKeys(params.source_data, [...QUEUE_STATE_KEYS]);
   const entryCtx = currentLeadEntry();
   const entered = entryCtx
-    ? { ...withoutKeys(params.source_data, ['entry']), entry: entryCtx.entry, tool: params.source_data?.tool ?? entryCtx.tool }
-    : withoutKeys(params.source_data, ['entry', 'tool']);
+    ? { ...withoutKeys(incoming, ['entry']), entry: entryCtx.entry, tool: incoming?.tool ?? entryCtx.tool }
+    : withoutKeys(incoming, ['entry', 'tool']);
 
   // Отпечаток плана поездки (аудит планировщика 07.11, H8) — пишется в
   // source_data, чтобы следующая заявка с тем же планом его нашла.
@@ -204,7 +226,7 @@ export async function createLeadDetailed(params: CreateLeadParams): Promise<{ id
     try {
       const dupCheck = await pool.query<{ id: string }>(dup.sql, dup.values);
       if (dupCheck.rows.length > 0) {
-        return { id: dupCheck.rows[0].id, created: false };
+        return noteLeadAdminCard({ id: dupCheck.rows[0].id, created: false }, false);
       }
     } catch (err) {
       // Не блокируем — дедуп опционален, но отказ проверки не «дубля нет»,
@@ -293,6 +315,7 @@ export async function createLeadDetailed(params: CreateLeadParams): Promise<{ id
       door: sourceChannel,
       entityId: route_id ?? null,
       isSelf: is_self === true,
+      visitor,
     });
   }
 
@@ -315,5 +338,7 @@ export async function createLeadDetailed(params: CreateLeadParams): Promise<{ id
     }).catch((e) => console.error('[createLead] notifyAdminNewLead failed:', e));
   }
 
-  return leadId ? { id: leadId, created: true } : null;
+  // Карточка админу ушла или нет (п. 5): по этому POST /api/leads
+  // решает, слать ли заявке без адресата второе сообщение (одно на заявку, 11.12).
+  return leadId ? noteLeadAdminCard({ id: leadId, created: true }, !isLowQuality) : null;
 }

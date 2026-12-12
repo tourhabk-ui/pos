@@ -31,6 +31,7 @@ import { onshoreWithoutTsunamiSql } from '@/lib/safety/quake-onshore';
 import { basisLine, basisOf, type AlertBasis } from '@/lib/safety/alert-basis';
 import { RESOLUTION_SQL_PATTERN } from '@/lib/safety/resolution-notice';
 import { alertDayLabel } from '@/lib/safety/alert-dates';
+import { decodeAlertText, decodeAlertTextOpt } from '@/lib/safety/alert-text';
 import { PARK_UNKNOWN_MAX_DAYS } from '@/lib/safety/park-closure-terms';
 import { FEED_ALERT_TYPES, isFeedAlertType } from '@/lib/services/safety/feed-types';
 
@@ -171,7 +172,7 @@ function topDepthField(
 ): { topDepthKm?: number | null } {
   if (!top || top.alert_type !== QUAKE_ALERT_TYPE) return { topDepthKm: null };
   const known = knownQuakeDepthKm(top.depth_km);
-  if (known === null && quakeTextNamesDepth(top.title, top.description)) return {};
+  if (known === null && quakeTextNamesDepth(decodeAlertTextOpt(top.title) ?? '', decodeAlertTextOpt(top.description))) return {};
   return { topDepthKm: known };
 }
 
@@ -252,7 +253,7 @@ export async function getCurrentSafetyStatus(): Promise<CurrentSafetyStatus | nu
         ORDER BY severity DESC, created_at DESC
       `, [[...FEED_ALERT_TYPES]]);
       feedCount = feed.rows.length;
-      feedTitles = feed.rows.slice(0, AGENT_FEED_TITLES_LIMIT).map((r) => r.title);
+      feedTitles = feed.rows.slice(0, AGENT_FEED_TITLES_LIMIT).map((r) => decodeAlertText(r.title));
       feedBasis = feed.rows.slice(0, AGENT_FEED_TITLES_LIMIT).map((r) => basisOf(r));
       // Время в external_alerts — стенное UTC у всех писателей (миграция
       // external_alerts_utc_wall перевела ручные записи, писавшие NOW() в
@@ -347,7 +348,7 @@ export async function getCurrentSafetyStatus(): Promise<CurrentSafetyStatus | nu
       hasAlert: activeCount > 0,
       maxSeverity: parseInt(agg?.max_severity ?? '0'),
       activeCount,
-      topTitle: top?.title ?? null,
+      topTitle: top?.title != null ? decodeAlertText(top.title) : null,
       topType: top?.alert_type ?? null,
       topZones: top ? (Array.isArray(top.affected_zones) ? top.affected_zones : []) : null,
       ...topDepthField(top),

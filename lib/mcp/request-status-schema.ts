@@ -140,7 +140,7 @@ export const OTHER_OFFERS_PROPERTY = {
           tour: { type: 'string' },
           tour_id: { type: 'string', description: 'Tour ID for create_booking_request' },
           price: { type: ['string', 'null'], description: 'Price in words with unit; null — not recorded' },
-          seats: { type: 'string', enum: ['calendar', 'by_request'], description: 'calendar — tour calendar has seats for the group; by_request — no schedule, the operator confirms' },
+          seats: { type: 'string', enum: ['calendar', 'vedar', 'by_request'], description: 'calendar — tour calendar has seats for the group; vedar — the date is open in the calendar, but Vedar, not the operator, set its seat count: do not promise seats, the operator confirms them; by_request — no schedule, the operator confirms' },
           url: { type: 'string', description: 'Request form with date and people filled in, for the person' },
           more_tours: { type: 'integer', description: 'More tours of this company to the place open on the date' },
           said: { type: ['string', 'null'], enum: ['take', null], description: 'take — the company told Vedar it will take this date: its word, not a booking yet. null — not asked or no answer' },

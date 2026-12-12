@@ -1,0 +1,58 @@
+name: Сторожа workflow на PR
+
+# Общий CI на PR запускается только по путям кода (ci.yml, pull_request.paths),
+# и PR, который трогает ТОЛЬКО .github/workflows/*, сторожей workflow не
+# запускал: правка шага агента, потолка ходов или прав workflow входила в main
+# непроверенной и краснела уже после влития (ревью безопасности на #4305,
+# 11.12; тот же случай записан в tests/unit/workflow-permissions.test.ts).
+#
+# Эта работа на любую правку workflow гоняет тесты, которые читают
+# .github/workflows, — без сборки и без базы, за пару минут. Список тестов
+# собирается поиском, а не перечнем: новый сторож workflow попадает сюда сам.
+# Ищется слово «workflow» в любом регистре, а не путь `.github/workflows`:
+# сторожа строят путь из частей (`join('.github', 'workflows')`) или читают
+# файлы через tests/helpers/workflow-semantics, и узкий поиск их терял
+# (девятая находка ревью на #4305). Лишний тест в списке стоит секунды,
+# пропущенный — непроверенную правку в main.
+# Сторож связки и полноты: tests/unit/workflow-guards-ci.test.ts.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: workflow-guards-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  guards:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Зависимости
+        run: npm ci
+
+      - name: Тесты, читающие .github/workflows
+        run: |
+          set -euo pipefail
+          mapfile -t files < <(grep -rliE 'workflow' tests/unit | sort)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "::error::Тестов, читающих .github/workflows, не нашлось — проверять нечем"
+            exit 1
+          fi
+          echo "Тестов, читающих .github/workflows: ${#files[@]}"
+          npx vitest run "${files[@]}"

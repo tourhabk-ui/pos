@@ -17,6 +17,7 @@ import { rentalPauseForTourist } from '@/lib/rental/site-pause';
 import { touristRentalText } from '@/lib/telegram/tourist-keyboard';
 import { pickToursForAnswer, type CatalogTour } from '@/lib/telegram/tourist-tours';
 import { escapeHtml } from '@/lib/text/escape-html';
+import { untrustedField } from '@/lib/ai/untrusted';
 import { priceWithUnitWords } from '@/lib/tours/price-label';
 import { tourPath } from '@/lib/tours/tour-url';
 import { unrecordedCriteriaLines } from '@/lib/kuzmich/unrecorded-criteria';
@@ -197,7 +198,9 @@ export function parseShownLists(history: string): Array<{ topic: CommercialTopic
       continue;
     }
     if (!current) continue;
-    const item = /^- (.+?) — (.+?) — (https:\/\/\S+)/.exec(line);
+    // Только адрес своей карточки: строку с чужим адресом (из названия тура)
+    // в список не берём — «Карточка: https://чужой-сайт» не появится.
+    const item = /^- (.+?) — (.+?) — (https:\/\/vedarai\.ru\/\S+)/.exec(line);
     if (item) {
       current.offers.push({
         topic: current.topic,
@@ -255,7 +258,12 @@ export function chooseTourCta(url: string, surface: CommercialSurface): string {
 
 /** Кнопка под ответом в Telegram. Нет строки «Отправить запрос» — кнопки нет. */
 export function requestButton(text: string): { text: string; url: string } | null {
-  const match = /(Отправить запрос [^:\n]+|Выбрать тур и отправить запрос): (https:\/\/\S+)/.exec(text);
+  // Призыв — отдельной строкой, и берётся последний: сборщик ставит его в
+  // конец ответа. Внутри строки списка («- название — …») его не ищем: там
+  // название тура пишет оператор (проверка безопасности 05.12). В адрес не
+  // берутся «<» и кавычки — хвост разметки в кнопку не попадает.
+  const matches = [...text.matchAll(/(?:^|\n)(Отправить запрос [^:\n]+|Выбрать тур и отправить запрос): (https:\/\/[^\s<"']+)/g)];
+  const match = matches[matches.length - 1];
   if (!match) return null;
   const label = match[1].trim().slice(0, 64);
   const url = match[2].replace(/[),.;]+$/, '');
@@ -281,7 +289,35 @@ function todayLine(now: Date): string {
   return `Сегодня ${ruDate(day.iso) ?? day.iso} по Камчатке.`;
 }
 
-function touristPrice(tour: CatalogTour): string {
+/**
+ * Чужое значение (название тура, имя продавца — их пишет оператор) внутри
+ * строки списка «- название — продавец — цена — адрес». Строку разбирают
+ * parseShownLists, telegramOfferLinks и requestButton по разделителю « — » и
+ * по адресу: название вида «Вулкан — 1 000 руб — https://…» иначе давало
+ * поддельную строку с ценой (проверка безопасности 05.12). Переводы строк,
+ * теги и метки ролей снимает untrustedField; разделитель и адрес
+ * обезвреживаются здесь.
+ */
+export function listField(value: unknown): string {
+  return untrustedField(value, 160)
+    .replace(/\s+[—–]\s+/g, ' - ')
+    .replace(/https?:\/\//gi, '')
+    .replace(/(Отправить запрос|Выбрать тур)/gi, (m) => m.toLowerCase());
+}
+
+/** Строка списка туров: одна на ответы-списки и на приветствие входа по ссылке. */
+export function tourListLine(
+  tour: {
+    id: number; slug?: string | null; title: string;
+    base_price: number | string | null; price_unit?: string | null; operator_name?: string | null;
+  },
+  base: string,
+): string {
+  const url = joinUrl(base, tourPath(tour));
+  return `- ${listField(tour.title)} — ${tour.operator_name ? listField(tour.operator_name) : 'компания не записана'} — ${touristPrice(tour)} — ${url}`;
+}
+
+function touristPrice(tour: { base_price: number | string | null; price_unit?: string | null }): string {
   const labeled = priceWithUnitWords(tour.base_price, tour.price_unit);
   if (!labeled) return 'цена не указана';
   return labeled.replace(
@@ -389,10 +425,9 @@ function composeTours(input: ComposeInput): CommercialAnswer {
     };
   }
   const lines = picked.tours.map((tour) => {
-    const url = joinUrl(input.base, tourPath(tour));
     const flag = offeringLine(`${tour.title} ${tour.location_name ?? ''}`, input);
     // Компания — в каждой строке: туры к одному месту продают разные компании (29.10).
-    return `- ${tour.title} — ${tour.operator_name ?? 'компания не записана'} — ${touristPrice(tour)} — ${url}${flag}`;
+    return `${tourListLine(tour, input.base)}${flag}`;
   });
   const more = picked.unnamedMore > 0
     ? `Ещё ${picked.unnamedMore} на эти даты в каталоге. Названия и цены здесь не повторяю: ${catalog}`
@@ -681,8 +716,37 @@ export function commercialSources(question: string): {
   };
 }
 
+/**
+ * Вопрос про тур из прошлого ответа, а не просьба о новом списке: «сколько
+ * стоит этот тур?», «что входит в тур?», «цена тура?» — когда прошлый список
+ * туров состоял из одного тура (вход по ссылке со страницы тура, 05.12).
+ * Раньше такой вопрос со словом «тур» собирал новый список по словам вопроса,
+ * и человек со страницы летнего тура в декабре слышал «в каталоге нет тура,
+ * который идёт» или видел туры других компаний (проверка честности 05.12).
+ * Множественное «туры», слово вида отдыха и просьба показать — новый список.
+ */
+export function asksAboutShownTour(question: string, history: string): boolean {
+  const t = norm(question);
+  if (!/(?:^|[^а-яеa-z])тур(?:а|е|у|ом)?(?![а-яеa-z])/.test(t)) return false;
+  if (asksNewList(question) || namedTourInQuestion(question) !== null) return false;
+  if (/вулкан|рыбалк|восхожд|поход|сплав|вертол|экскурс|трансфер|жиль|прокат|друг(?:ие|ой|ого)|ещ[её]/.test(t)) return false;
+  const tours = parseShownLists(history).filter((list) => list.topic === 'tour');
+  const last = tours[tours.length - 1];
+  return last !== undefined && last.offers.length === 1;
+}
+
+function asksPrice(question: string): boolean {
+  // Слово целиком: «сценарий», «оценка» — не цена (Bugbot #4154).
+  return /сколько\s+стоит|(?:^|[^а-яa-z])(?:цен[аыуеой]?|стоимост[ьиюяе]*)(?![а-яa-z])/.test(norm(question));
+}
+
 export function composeCommercial(input: ComposeInput): CommercialAnswer | null {
   if (detectEmergency(input.question).detected) return null;
+  // «Сколько стоит этот тур?» после списка из одного тура — цена этой строки;
+  // любой другой вопрос о нём — модели (она видит тур в истории), не новый список.
+  if (asksAboutShownTour(input.question, input.history)) {
+    return asksPrice(input.question) ? composeFollowUp(input) : null;
+  }
   // «Составь план… жильё и машина», «что посмотреть за 5 дней», «поправь
   // план» — план поездки по дням, его собирает модель (аудит 07.11, K1).
   if (asksTripPlan(input.question)) return null;

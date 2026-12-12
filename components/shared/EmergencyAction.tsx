@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Siren } from 'lucide-react';
@@ -205,6 +205,145 @@ export function EmergencyMiniAppLine() {
         Позвонить 112
       </a>
       {' — '}{MINIAPP_SOS_NOTE}. Кнопка SOS откроет страницу помощи в браузере.
+    </p>
+  );
+}
+
+/* ─── Лёгкое мини-приложение туриста (`/m`, набор v2 Эскиза, 06.12) ─────────
+ *
+ * Здесь же, а не в app/m: звонок на 112 — действие SOS, и его вторая копия
+ * где-то ещё разошлась бы с этой (tests/unit/sos-always-reachable.test.ts).
+ *
+ * Поведение (решение владельца 05.12, светлый набор §5):
+ *  - «SOS · 112» в шапке каждого экрана — СРАЗУ `tel:112`; белая, красные
+ *    только обводка и текст, ≥ 44 px, на одном месте;
+ *  - `tel:` в WebView мессенджера не гарантирован: если через 1,5 с страница
+ *    не ушла в фон, под шапкой появляется янтарная строка «наберите 112
+ *    вручную» (MiniAppCallFallback); цифра 112 видна на кнопке всегда;
+ *  - под шапкой «Звонок не открылся? Мои координаты»: с обычных экранов —
+ *    экран SOS приложения (работает без связи), с экрана SOS — /sos во
+ *    внешнем браузере через мост (там координаты; MAX и Telegram).
+ */
+
+/** Событие «звонок, похоже, не открылся» — общее для всех кнопок 112 на экране. */
+const CALL_FALLBACK_EVENT = 'vedar:miniapp-call112-fallback';
+/** Через сколько показать подсказку, если страница не ушла в фон. */
+export const MINIAPP_CALL_FALLBACK_MS = 1500;
+
+function watchCallFallback(): void {
+  if (typeof window === 'undefined') return;
+  const t0 = Date.now();
+  window.setTimeout(() => {
+    if (document.visibilityState === 'visible' && Date.now() - t0 < 3000) {
+      window.dispatchEvent(new Event(CALL_FALLBACK_EVENT));
+    }
+  }, MINIAPP_CALL_FALLBACK_MS);
+}
+
+/** «SOS · 112» шапки мини-приложения: сразу звонок. */
+export function MiniAppSosButton() {
+  return (
+    <a
+      href="tel:112"
+      aria-label="SOS · 112 — позвонить 112"
+      onClick={watchCallFallback}
+      data-emergency-action
+      data-miniapp-sos
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: '8px',
+        minWidth: '44px',
+        minHeight: '44px',
+        flexShrink: 0,
+        padding: '0 12px',
+        borderRadius: '8px',
+        // Белая в обеих темах: на синей шапке иначе не читается (светлый набор §3).
+        background: 'var(--vm-sos-bg, #FFFFFF)',
+        border: '2px solid var(--vm-sos, var(--danger))',
+        color: 'var(--vm-sos, var(--danger))',
+        fontWeight: 700,
+        fontSize: '17px',
+        whiteSpace: 'nowrap',
+        textDecoration: 'none',
+      }}
+    >
+      <Siren size={20} strokeWidth={2.2} aria-hidden />
+      <span>SOS · 112</span>
+    </a>
+  );
+}
+
+/**
+ * Крупная «Позвонить 112» (экраны 05b, 07, 08). Сплошная красная — только у
+ * неё: это и есть звонок SOS (правило красного, светлый набор §4).
+ */
+export function MiniAppCall112({ compact = false }: { compact?: boolean }) {
+  return (
+    <a
+      href="tel:112"
+      aria-label="Позвонить 112 — работает без интернета и SIM"
+      onClick={watchCallFallback}
+      data-emergency-action
+      data-miniapp-call112
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: '2px',
+        minWidth: '44px',
+        minHeight: compact ? '64px' : '96px',
+        borderRadius: '8px',
+        background: 'var(--vm-sos, var(--danger))',
+        color: 'var(--vm-on-sos, var(--on-danger))',
+        margin: '0 0 12px',
+        textAlign: 'center',
+        textDecoration: 'none',
+      }}
+    >
+      <b style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: compact ? '24px' : '30px', lineHeight: 1.1 }}>
+        <Siren size={compact ? 26 : 30} strokeWidth={2.2} aria-hidden />
+        Позвонить 112
+      </b>
+      <span style={{ fontSize: '15px', fontWeight: 500 }}>работает без интернета и SIM</span>
+    </a>
+  );
+}
+
+/** Янтарная строка «наберите 112 вручную» — появляется, если звонок не открылся. */
+export function MiniAppCallFallback() {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    const on = () => setShown(true);
+    window.addEventListener(CALL_FALLBACK_EVENT, on);
+    return () => window.removeEventListener(CALL_FALLBACK_EVENT, on);
+  }, []);
+  if (!shown) return null;
+  return (
+    <p role="status" data-miniapp-call-fallback className="vm-cf">
+      Наберите <b>112</b> на телефоне вручную: интернет и SIM не нужны.
+    </p>
+  );
+}
+
+/**
+ * «Звонок не открылся? Мои координаты» под шапкой каждого экрана. С экрана
+ * SOS — /sos во внешнем браузере (мост MAX или Telegram); моста нет или он не
+ * открыл ссылку — обычный переход на /sos, а не тишина.
+ */
+export function MiniAppCoordsLine({ onSosScreen = false }: { onSosScreen?: boolean }) {
+  const openOutside = useCallback((e: React.MouseEvent<HTMLAnchorElement>) => {
+    const bridge = miniAppBridge();
+    if (bridge && bridge.openLink(new URL('/sos', window.location.origin).href)) e.preventDefault();
+  }, []);
+  return (
+    <p className="vm-co" data-miniapp-coords>
+      {onSosScreen ? (
+        <a href="/sos" onClick={openOutside}>Звонок не открылся? Мои координаты ↗</a>
+      ) : (
+        <Link href="/m/sos">Звонок не открылся? Мои координаты</Link>
+      )}
     </p>
   );
 }

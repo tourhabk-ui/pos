@@ -137,3 +137,30 @@ export function locationTypeLabel(type: string | null | undefined, fallback?: st
 export function locationTypeLabelLower(type: string | null | undefined, fallback?: string): string {
   return locationTypeLabel(type, fallback).toLocaleLowerCase('ru-RU');
 }
+
+/**
+ * Имя уже начинается с подписи типа: «Озеро Икар», «Вулкан Козельский».
+ * Сравнение без регистра, граница слова — иначе «Озерки» или «Вулканчик»
+ * не считаются совпадением.
+ */
+export function placeNameStartsWithTypeLabel(name: string, label: string): boolean {
+  const n = name.trim().toLocaleLowerCase('ru-RU');
+  const l = label.trim().toLocaleLowerCase('ru-RU');
+  if (!n || !l) return false;
+  if (n === l) return true;
+  if (!n.startsWith(l)) return false;
+  const next = n.charAt(l.length);
+  return /[\s\-–,.:;«»"'„“()]/u.test(next);
+}
+
+/**
+ * Подпись типа над именем точки пути. Null, если типа нет или имя уже
+ * начинается с этой подписи: иначе ссылка читается как «Озеро Озеро Икар».
+ * Пустой тип не подписываем — как в блоке «Точки маршрута».
+ */
+export function locationTypeCaption(type: string | null | undefined, placeName: string): string | null {
+  if (!type) return null;
+  const label = locationTypeLabel(type);
+  if (!label || placeNameStartsWithTypeLabel(placeName, label)) return null;
+  return label;
+}

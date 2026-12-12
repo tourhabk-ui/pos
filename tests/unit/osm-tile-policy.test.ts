@@ -164,6 +164,11 @@ describe('LeafletMap.tsx — стадия отказа диагностируе�
     }
   });
 
+  it('стили кластера — Default.css: в markercluster 2 файла MarkerCluster.css нет', () => {
+    expect(LEAFLET_MAP).toContain("import 'leaflet.markercluster/dist/MarkerCluster.Default.css'");
+    expect(LEAFLET_MAP).not.toContain("leaflet.markercluster/dist/MarkerCluster.css'");
+  });
+
   it('импорт leaflet и импорт markercluster — раздельные try/catch, не общий Promise.all().catch()', () => {
     expect(LEAFLET_MAP).not.toMatch(/Promise\.all\(\[\s*import\('leaflet'\)/);
     const leafletAt = LEAFLET_MAP.indexOf("L = await import('leaflet')");

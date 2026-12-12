@@ -96,8 +96,12 @@ describe('матрица пробы', () => {
 describe('ключ ноги — только на хост своего вендора', () => {
   const step = stepByName(wf.jobs.review, 'Ревью');
   const LEGS = [
-    { leg: 'opus', provider: '', url: 'https://openrouter.ai/api', keyVar: 'ANTHROPIC_API_KEY', key: SECRETS.OPENROUTER_API_KEY, model: 'anthropic/claude-opus-5.5' },
+    // С 10.12 (слово владельца «переключи на antropic») переменная не задана —
+    // Anthropic; прежнее значение `anthropic` ведёт туда же, OpenRouter — только
+    // явным AGENTS_PROVIDER=openrouter.
+    { leg: 'opus', provider: '', url: 'https://api.anthropic.com', keyVar: 'ANTHROPIC_API_KEY', key: SECRETS.ANTHROPIC_API_KEY, model: 'claude-opus-5-5' },
     { leg: 'opus', provider: 'anthropic', url: 'https://api.anthropic.com', keyVar: 'ANTHROPIC_API_KEY', key: SECRETS.ANTHROPIC_API_KEY, model: 'claude-opus-5-5' },
+    { leg: 'opus', provider: 'openrouter', url: 'https://openrouter.ai/api', keyVar: 'ANTHROPIC_API_KEY', key: SECRETS.OPENROUTER_API_KEY, model: 'anthropic/claude-opus-5.5' },
     { leg: 'ds-pro', provider: '', url: 'https://api.deepseek.com/anthropic', keyVar: 'ANTHROPIC_AUTH_TOKEN', key: SECRETS.DEEPSEEK_API_KEY, model: 'deepseek-v4-pro' },
     { leg: 'ds-flash', provider: '', url: 'https://api.deepseek.com/anthropic', keyVar: 'ANTHROPIC_AUTH_TOKEN', key: SECRETS.DEEPSEEK_API_KEY, model: 'deepseek-flash' },
   ];

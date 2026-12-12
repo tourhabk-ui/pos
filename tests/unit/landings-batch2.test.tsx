@@ -43,7 +43,10 @@ describe('вторая партия посадочных', () => {
 
   it('в тексте нет цен и сезонов туров: они только в блоке из базы', () => {
     for (const l of LANDING_TEXTS_BATCH2) {
-      const t = l.before + l.after;
+      // Исключение 12.12 (владелец одобрил, Эскиз — ок): цены новогодних туров в «Коротко» и FAQ
+      // /novyj-god-na-kamchatke — ровно эти суммы из карточек туров (tests/unit/seo-seasonal-1212.test.ts).
+      const allowed = l.slug === 'novyj-god-na-kamchatke' ? /75 000–135 000 ₽|75 000 ₽|135 000 ₽|5 000 ₽/g : null;
+      const t = allowed ? (l.before + l.after).replace(allowed, '') : l.before + l.after;
       expect(t, l.slug).not.toMatch(/\d\s?(₽|руб)/);
       expect(t, l.slug).not.toMatch(/\|\s*\d{2}\.\d{2}\.\d{4}\s*—/);
       expect(t, l.slug).not.toMatch(/с сезоном \d/);

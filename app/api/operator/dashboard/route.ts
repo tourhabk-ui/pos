@@ -232,7 +232,9 @@ export async function GET(request: NextRequest) {
         t.title                     AS tour_name,
         a.date                      AS date,
         COALESCE(occ.occupied, 0)   AS bookings_count,
-        a.available_slots           AS capacity
+        a.available_slots           AS capacity,
+        -- Число мест назвал Ведар (метка 1543) — пометка у числа (пункт 0.8).
+        (a.slots_origin IS NOT DISTINCT FROM 'platform_capacity') AS vedar_seats
       FROM tour_availability a
       JOIN operator_tours t ON a.operator_tour_id = t.id
       LEFT JOIN v_tour_daily_occupancy occ
@@ -251,6 +253,7 @@ export async function GET(request: NextRequest) {
       date:          new Date(String(r.date)),
       bookingsCount: parseInt(String(r.bookings_count)) || 0,
       capacity:      parseInt(String(r.capacity))       || 0,
+      vedarSeats:    r.vedar_seats === true,
     }));
 
     const dashboardData: OperatorDashboardData = {

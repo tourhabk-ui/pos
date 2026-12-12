@@ -26,6 +26,10 @@
  * `duration_days` целевого тура — иначе многодневная бронь после переноса не
  * держит своих дней.
  *
+ * Гонка за последнее место (пункт 0.5 плана броней): два участника на одно
+ * место однодневного тура и на последнее место третьего дня трёхдневного —
+ * выигрывает ровно один, второй получает отказ с датой своего дня.
+ *
  * Своя база `booking_writers_test`. Запуск ТРЕБУЕТ базы:
  * KERNEL_PG_TEST_URL=postgresql://user:pass@host/db. Без неё файл честно
  * пропускается — «не прогнано», а не «прошло».
@@ -1136,6 +1140,228 @@ withPg('общая вставка и гейт брони на настоящем
       expect(Number(row.rows[0]!.total)).toBe(14000);
       expect(booked.totalPrice).toBe(14000);
     });
+  });
+
+  describe('крон здоровья гасит только неоплаченный и неизменённый истёкший холд OCTO (пункт 0.4 плана броней)', () => {
+    // checkDB отбирает истёкшие холды, потом по одному ставит им cancelled.
+    // Исполнит ли сервер условие в самом UPDATE, мок не скажет: здесь между
+    // отбором и записью один холд подтверждают на настоящей базе.
+    it('подтверждённый между отбором и записью остаётся, оплаченный не трогается, истёкший гасится одним вебхуком', async () => {
+      const key = await pool.query<{ id: string }>(
+        `INSERT INTO octo_api_keys (name, api_key) VALUES ('реселлер, крон здоровья', 'key-health-expiry') RETURNING id::text AS id`,
+      );
+      const hold = async (ref: string, paid: boolean): Promise<string> => {
+        const r = await pool.query<{ id: string }>(
+          `INSERT INTO operator_bookings (operator_tour_id, booking_date, participants, booking_status,
+                                          hold_expires_at, octo_api_key_id, reseller_reference, created_via
+                                          ${paid ? ', paid_at, payment_status' : ''})
+           VALUES ($1, '2099-09-01', 1, 'new', NOW() - INTERVAL '1 minute', $2, $3, 'api'
+                   ${paid ? ", NOW(), 'paid'" : ''})
+           RETURNING id::text AS id`,
+          [tourId, key.rows[0]!.id, ref],
+        );
+        return r.rows[0]!.id;
+      };
+      const raced = await hold('health-raced', false);
+      const expired = await hold('health-expired', false);
+      const paid = await hold('health-paid', true);
+
+      const { pool: appPool } = await import('@/lib/db-pool');
+      const { notifyOctoWebhooks } = await import('@/lib/octo/webhooks');
+      const webhook = vi.mocked(notifyOctoWebhooks);
+      webhook.mockClear();
+      const realQuery = appPool.query.bind(appPool) as (...args: unknown[]) => Promise<unknown>;
+      const selected: string[] = [];
+      const spy = vi.spyOn(appPool, 'query').mockImplementation((async (...args: unknown[]) => {
+        const res = await realQuery(...args);
+        if (typeof args[0] === 'string' && /SELECT id, octo_uuid, participants, octo_api_key_id/.test(args[0])) {
+          selected.push(...(res as { rows: Array<{ id: unknown }> }).rows.map((r) => String(r.id)));
+          // Между отбором и записью оператор подтвердил холд.
+          await pool.query(`UPDATE operator_bookings SET booking_status = 'confirmed' WHERE id = $1`, [raced]);
+        }
+        return res;
+      }) as never);
+      let issues: Array<{ text: string }>;
+      try {
+        const { checkDB } = await import('@/app/api/cron/health/route');
+        issues = await checkDB();
+      } finally {
+        spy.mockRestore();
+      }
+
+      const status = await pool.query<{ id: string; booking_status: string }>(
+        `SELECT id::text AS id, booking_status FROM operator_bookings WHERE id = ANY($1::bigint[])`,
+        [[raced, expired, paid]],
+      );
+      const of = (id: string) => status.rows.find((r) => r.id === id)?.booking_status;
+      // Отобраны два неоплаченных; оплаченный холд в отбор не попадает вовсе.
+      expect(selected).toEqual(expect.arrayContaining([raced, expired]));
+      expect(selected).not.toContain(paid);
+      // Подтверждённый между отбором и записью — не отменён, вебхука «истёк» нет.
+      expect(of(raced)).toBe('confirmed');
+      // Истёкший — отменён, вебхук ровно один.
+      expect(of(expired)).toBe('cancelled');
+      // Оплаченный — не тронут.
+      expect(of(paid)).toBe('new');
+      const hooks = webhook.mock.calls.map((c) => String(c[1]));
+      expect(hooks.filter((id) => id === expired)).toHaveLength(1);
+      expect(hooks).not.toContain(raced);
+      expect(hooks).not.toContain(paid);
+      // Сводка называет число настоящих записей, а не отобранных строк. Чужие
+      // истёкшие холды сцен выше файла отбираются тоже — их считает сама база.
+      const others = selected.filter((id) => id !== raced && id !== expired);
+      const othersCancelled = others.length === 0 ? 0 : Number((await pool.query<{ n: string }>(
+        `SELECT COUNT(*)::text AS n FROM operator_bookings WHERE id = ANY($1::bigint[]) AND booking_status = 'cancelled'`,
+        [others],
+      )).rows[0]!.n);
+      expect(issues.filter((i) => i.text.includes('OCTO hold')).map((i) => i.text))
+        .toEqual([`${1 + othersCancelled} OCTO hold'ы истекли, marked cancelled`]);
+    });
+  });
+
+  /**
+   * Пункт 0.5 плана броней: гонка за последнее место. Ставится раньше любой
+   * правки занятости — правка, которая сломает очередь двух броней на одном
+   * туре, должна покраснеть здесь, а не на проде.
+   *
+   * Гейт брони берёт `FOR UPDATE` на строке тура первым запросом транзакции и
+   * только потом читает занятость; все дни многодневного тура считаются под
+   * этой одной блокировкой. Мок этого не проверит: очередь строит сервер.
+   * Сцена держит ту же блокировку своим соединением, пока оба участника гонки
+   * не встанут на ней — значит, оба уже в пути и ни один ещё не прочитал
+   * места, — потом отпускает. Выигрывает ровно один; второй читает места
+   * после первого и получает отказ со словами про свою дату.
+   */
+  describe('гонка за последнее место (пункт 0.5 плана броней)', () => {
+    type Outcome = { code: string; message: string };
+    async function race(tour: string, date: string): Promise<Outcome[]> {
+      const { reserveBooking } = await import('@/lib/bookings/reserve');
+      const holder = await pool.connect();
+      try {
+        await holder.query('BEGIN');
+        await holder.query('SELECT id FROM operator_tours WHERE id = $1 FOR UPDATE', [tour]);
+        const racers = [1, 2].map((n) => reserveBooking({
+          tourId: Number(tour), touristName: `Участник ${n}`, touristPhone: `+7914000055${n}`,
+          touristEmail: null, specialRequests: null, participants: 1, date,
+          createdVia: 'website', userId: null, pdConsent: null, referralCode: null,
+        }).then(
+          (): Outcome => ({ code: 'ok', message: '' }),
+          (e: unknown): Outcome => ({
+            code: (e as { code?: string }).code ?? String(e),
+            message: (e as { message?: string }).message ?? '',
+          }),
+        ));
+        expect(
+          await racersAtTourLock(2),
+          'оба участника обязаны ждать блокировку строки тура до чтения мест — иначе оба прочтут одно и то же свободное место',
+        ).toBe(true);
+        await holder.query('COMMIT');
+        return (await Promise.all(racers)).sort((a, b) => a.code.localeCompare(b.code));
+      } finally {
+        await holder.query('ROLLBACK').catch(() => undefined);
+        holder.release();
+      }
+    }
+
+    /**
+     * Ждёт, пока n соединений встанут на блокировку именно в гейте брони —
+     * на чтении строки тура с FOR UPDATE. Ожидание на вставке брони (ключ
+     * внешней строки) сюда не считается: туда доходят, уже прочитав места.
+     */
+    async function racersAtTourLock(n: number, ms = 5000): Promise<boolean> {
+      const until = Date.now() + ms;
+      while (Date.now() < until) {
+        const r = await pool.query<{ n: string }>(
+          `SELECT COUNT(*)::text AS n FROM pg_stat_activity
+            WHERE datname = current_database() AND wait_event_type = 'Lock'
+              AND query ILIKE '%FROM operator_tours ot%FOR UPDATE%'`,
+        );
+        if (Number(r.rows[0]!.n) >= n) return true;
+        await new Promise((res) => setTimeout(res, 50));
+      }
+      return false;
+    }
+
+    async function newTour(title: string, days: number): Promise<string> {
+      const r = await pool.query<{ id: string }>(
+        `INSERT INTO operator_tours (operator_id, title, base_price, max_participants, multi_day_count,
+                                     is_active, is_published, activity_type, difficulty)
+         VALUES ($1, $2, 5000, 4, $3, TRUE, TRUE, 'hiking', 'easy') RETURNING id::text AS id`,
+        [operatorId, title, days],
+      );
+      return r.rows[0]!.id;
+    }
+
+    async function seated(tour: string, from: string, to: string): Promise<number[]> {
+      const { readTourDays } = await import('@/lib/bookings/reserve');
+      const days = await readTourDays(pool, tour, from, to);
+      return days.map((d) => Number(d.occupied));
+    }
+
+    async function liveRows(tour: string): Promise<Array<{ booking_date: string; end_date: string; duration_days: number; participants: number }>> {
+      const r = await pool.query<{ booking_date: string; end_date: string; duration_days: number; participants: number }>(
+        `SELECT booking_date::text, end_date::text, duration_days, participants FROM operator_bookings
+          WHERE operator_tour_id = $1 AND booking_status <> 'cancelled' AND deleted_at IS NULL
+          ORDER BY id`,
+        [tour],
+      );
+      return r.rows;
+    }
+
+    it('однодневный тур: на одно место два участника — одна бронь, второй «нет мест», занято ровно по вместимости', async () => {
+      const tour = await newTour('Гонка: один день', 1);
+      await pool.query(
+        `INSERT INTO operator_bookings (operator_tour_id, booking_date, participants, booking_status)
+         VALUES ($1, '2032-07-01', 3, 'confirmed')`,
+        [tour],
+      );
+      expect(await seated(tour, '2032-07-01', '2032-07-01')).toEqual([3]);
+
+      const outcomes = await race(tour, '2032-07-01');
+      expect(outcomes.map((o) => o.code)).toEqual(['NO_SLOTS', 'ok']);
+      expect(outcomes[0]!.message).toBe('Нет свободных мест на эту дату.');
+      expect(await seated(tour, '2032-07-01', '2032-07-01')).toEqual([4]);
+      expect((await liveRows(tour)).map((b) => b.participants)).toEqual([3, 1]);
+    }, 30_000);
+
+    it('тур на три дня, третий день полон: оба получают отказ с датой третьего дня, брони нет', async () => {
+      const tour = await newTour('Гонка: три дня, третий полон', 3);
+      // Группа другого выезда начинается в третий день гонки и держит его целиком.
+      await pool.query(
+        `INSERT INTO operator_bookings (operator_tour_id, booking_date, end_date, duration_days, participants, booking_status)
+         VALUES ($1, '2032-08-03', '2032-08-05', 3, 4, 'confirmed')`,
+        [tour],
+      );
+      expect(await seated(tour, '2032-08-01', '2032-08-03')).toEqual([0, 0, 4]);
+
+      const outcomes = await race(tour, '2032-08-01');
+      expect(outcomes).toEqual([
+        { code: 'NO_SLOTS', message: 'Нет свободных мест на 2032-08-03.' },
+        { code: 'NO_SLOTS', message: 'Нет свободных мест на 2032-08-03.' },
+      ]);
+      expect(await seated(tour, '2032-08-01', '2032-08-03')).toEqual([0, 0, 4]);
+      expect(await liveRows(tour)).toHaveLength(1);
+    }, 30_000);
+
+    it('тур на три дня, на третьем дне одно место: одна бронь на все три дня, второй — отказ с датой третьего дня', async () => {
+      const tour = await newTour('Гонка: три дня, последнее место на третьем', 3);
+      await pool.query(
+        `INSERT INTO operator_bookings (operator_tour_id, booking_date, end_date, duration_days, participants, booking_status)
+         VALUES ($1, '2032-09-03', '2032-09-05', 3, 3, 'confirmed')`,
+        [tour],
+      );
+      expect(await seated(tour, '2032-09-01', '2032-09-03')).toEqual([0, 0, 3]);
+
+      const outcomes = await race(tour, '2032-09-01');
+      expect(outcomes).toEqual([
+        { code: 'NO_SLOTS', message: 'Нет свободных мест на 2032-09-03.' },
+        { code: 'ok', message: '' },
+      ]);
+      expect(await seated(tour, '2032-09-01', '2032-09-03')).toEqual([1, 1, 4]);
+      const rows = await liveRows(tour);
+      expect(rows).toHaveLength(2);
+      expect(rows[1]).toMatchObject({ booking_date: '2032-09-01', end_date: '2032-09-03', duration_days: 3, participants: 1 });
+    }, 30_000);
   });
 });
 

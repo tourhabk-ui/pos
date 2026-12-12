@@ -10,6 +10,7 @@ import ParkClient from './_ParkClient';
 import { JsonLd, BreadcrumbJsonLd } from '@/components/seo/JsonLd';
 import { parkJsonLd } from '@/lib/parks/park-jsonld';
 import { webPageModifiedJsonLd } from '@/lib/seo/record-modified';
+import { parkMetaDescription } from '@/lib/parks/park-meta';
 import { LandingCrossLink } from '@/components/landings/LandingCrossLink';
 
 const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://vedarai.ru';
@@ -42,7 +43,9 @@ export async function generateMetadata(
   const name = park === 'failed' ? 'Природный парк Камчатки' : park.displayName;
   // Полный хвост давал 70–78 знаков с « | Ведар» — выдача резала (аудит 01.10).
   const title = fitTitle(name, PARK_TITLE_TAILS);
-  const description = `Маршруты, офлайн-карты и регистрация в МЧС для ${name}. Скачайте карту до выхода в поле.`;
+  // Название — первым словом (прежнее «для ${name}» ломало падеж), дальше только
+  // то, что парк показывает на странице (lib/parks/park-meta, 12.12).
+  const description = parkMetaDescription({ name, needsPermit: park !== 'failed' && Boolean(park.permit_url) });
   return {
     title: brandedTitle(title),
     description,

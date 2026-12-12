@@ -66,11 +66,12 @@ export function landingBreadcrumbJsonLd(landing: Landing): Record<string, unknow
  * месяцев. Пустой блок — узла нет: список без элементов не размечается.
  */
 export function landingItemListJsonLd(landing: Landing, tours: LandingBlockTour[] | null): Record<string, unknown> | null {
-  const items: Array<{ name: string; url: string }> =
+  const withOffers = landingDesign(landing.slug).itemListOffers === true;
+  const items: Array<{ name: string; url: string; tour?: LandingBlockTour }> =
     landing.slug === 'kogda-ehat-na-kamchatku'
       ? monthLinks().map((m) => ({ name: landingByPath(m.href)?.h1 ?? m.label, url: `${SITE}${m.href}` }))
       : landing.tours.kind !== 'none' && tours && tours.length > 0
-        ? tours.map((t) => ({ name: t.title, url: `${SITE}${tourPath(t)}` }))
+        ? tours.map((t) => ({ name: t.title, url: `${SITE}${tourPath(t)}`, tour: t }))
         : [];
   if (items.length === 0) return null;
   return {
@@ -79,7 +80,28 @@ export function landingItemListJsonLd(landing: Landing, tours: LandingBlockTour[
     '@id': `${SITE}${landing.path}#list`,
     name: landing.h1,
     numberOfItems: items.length,
-    itemListElement: items.map((it, i) => ({ '@type': 'ListItem', position: i + 1, name: it.name, url: it.url })),
+    itemListElement: items.map((it, i) => ({
+      '@type': 'ListItem',
+      position: i + 1,
+      name: it.name,
+      url: it.url,
+      // Сезонные страницы (design.itemListOffers): тур с ценой из базы — как у QueryLanding.
+      ...(withOffers && it.tour ? { item: tourTripJsonLd(it.tour, it.url) } : {}),
+    })),
+  };
+}
+
+/** TouristTrip с Offer: цена — `base_price` тура из базы; нет цены — без offers. */
+export function tourTripJsonLd(t: LandingBlockTour, url: string): Record<string, unknown> {
+  const price = Number(t.base_price);
+  return {
+    '@type': 'TouristTrip',
+    name: t.title,
+    url,
+    provider: { '@type': 'Organization', name: t.operator_name },
+    ...(Number.isFinite(price) && price > 0
+      ? { offers: { '@type': 'Offer', price: String(price), priceCurrency: 'RUB', url } }
+      : {}),
   };
 }
 

@@ -127,10 +127,10 @@ describe('/safety: страховка', () => {
     expect(SAFETY_SOURCES.some((s) => s.href?.includes('registraciya-turisticheskih-grupp_'))).toBe(true);
   });
 
-  it('title, description и FAQ не менялись', () => {
+  it('title и FAQ прежние, description называет обстановку сегодня', () => {
     expect(SAFETY_PAGE_TITLE).toBe('Безопасно ли ехать на Камчатку и как снизить риски');
     expect(SAFETY_PAGE_DESCRIPTION).toBe(
-      'Ехать на Камчатку можно, если учитывать медведей, погоду, вулканы, землетрясения, воду и связь. Как снизить риски, регистрация в МЧС и что делать в ЧП.',
+      'Ехать на Камчатку можно, если учитывать медведей, погоду, вулканы, землетрясения, воду и связь. Снижение рисков, регистрация в МЧС, ЧП; обстановка сегодня.',
     );
     expect(SAFETY_FAQ.length).toBe(7);
   });

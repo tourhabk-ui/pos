@@ -39,9 +39,11 @@ function convertTgToMax(html: string): string {
 
 /**
  * Отправить текстовый пост в MAX-канал.
- * Если MAX не настроен — возвращает ok: false без ошибки (не блокирует).
+ * MAX не настроен — `skipped`: пропуск, а не сбой (не блокирует).
+ * `notSent` — к MAX не обращались: id канала не число. Сообщения в канале нет,
+ * и «MAX не подтвердил, пост мог дойти» тут было бы неправдой (ревью #4281).
  */
-export async function maxPostToChannel(text: string, targetChatId?: number | string): Promise<{ ok: boolean; error?: string; skipped?: boolean }> {
+export async function maxPostToChannel(text: string, targetChatId?: number | string): Promise<{ ok: boolean; error?: string; skipped?: boolean; notSent?: boolean }> {
   // targetChatId переопределяет канал (для мульти-канальной маршрутизации репостера);
   // по умолчанию — единый MAX_CHANNEL_ID из env.
   const channelId = targetChatId != null ? String(targetChatId) : process.env.MAX_CHANNEL_ID;
@@ -51,7 +53,7 @@ export async function maxPostToChannel(text: string, targetChatId?: number | str
   if (!api) return { ok: false, skipped: true, error: 'MAX_BOT_TOKEN not set' };
 
   const chatId = parseInt(channelId, 10);
-  if (isNaN(chatId)) return { ok: false, error: 'MAX_CHANNEL_ID is not a valid number' };
+  if (isNaN(chatId)) return { ok: false, notSent: true, error: 'MAX_CHANNEL_ID is not a valid number' };
 
   try {
     const maxText = convertTgToMax(text);
@@ -63,15 +65,46 @@ export async function maxPostToChannel(text: string, targetChatId?: number | str
 }
 
 /**
- * Отправить пост с фото (по URL) в MAX-канал.
- * photoUrl — прямая ссылка на изображение (в т.ч. Telegram file URL).
- * caption  — подпись под фото (может быть пустой).
+ * Есть ли в ответе загрузки сама картинка: токен, адрес или хотя бы один размер.
+ * Что лежит внутри размера, не проверяется: строгая проверка на чужом формате
+ * отсекла бы и настоящие картинки.
+ *
+ * Пустой токен, пустой адрес и ответ не объектом нынешний класс вложения
+ * библиотеки сюда не доносит: он сам подставляет вместо них `{ photos }`.
+ * Проверки на них стоят на случай другой версии библиотеки, поэтому функция
+ * открыта тесту и судится вызовом, а не через отправку поста.
+ */
+export function carriesPicture(payload: unknown): boolean {
+  if (typeof payload !== 'object' || payload === null) return false;
+  const { token, url, photos } = payload as { token?: unknown; url?: unknown; photos?: unknown };
+  if (typeof token === 'string' && token !== '') return true;
+  if (typeof url === 'string' && url !== '') return true;
+  return typeof photos === 'object' && photos !== null && Object.keys(photos).length > 0;
+}
+
+/**
+ * Отправить пост с фото в MAX-канал.
+ * photo   — байты картинки: MAX получает их загрузкой (`uploadImage`), а не
+ *           адресом. Адрес файла Telegram несёт токен бота, и отданный в MAX
+ *           он уходил бы на сервер MAX вместе с токеном (проверка 11.12) —
+ *           поэтому адреса функция не принимает вовсе (`lib/notifications/tg-file`).
+ * caption — подпись под фото (может быть пустой).
+ *
+ * `notUploaded` — картинка не загрузилась (отказ загрузки или ответ без
+ * картинки), и сообщения в канале нет: вызывающий
+ * может отправить одну подпись, второго поста не будет. Байты библиотека MAX
+ * шлёт своим транспортом (`StreamUploadClient` на `node:https`), а не через
+ * `maxFetch`, и корня Минцифры в его доверии нет (проверка 11.12): если адрес
+ * загрузки MAX им подписан, загрузка откажет — подпись тогда всё равно дойдёт.
+ *
+ * `notSent` — к MAX не обращались вовсе: id канала не число. Одна подпись
+ * упрётся в то же самое, поэтому `notUploaded` тут не ставится.
  */
 export async function maxPostPhotoToChannel(
-  photoUrl: string,
+  photo: Buffer,
   caption: string,
   targetChatId?: number | string,
-): Promise<{ ok: boolean; error?: string; skipped?: boolean }> {
+): Promise<{ ok: boolean; error?: string; skipped?: boolean; notUploaded?: boolean; notSent?: boolean }> {
   const channelId = targetChatId != null ? String(targetChatId) : process.env.MAX_CHANNEL_ID;
   if (!channelId) return { ok: false, skipped: true, error: 'MAX_CHANNEL_ID not set' };
 
@@ -79,14 +112,25 @@ export async function maxPostPhotoToChannel(
   if (!api) return { ok: false, skipped: true, error: 'MAX_BOT_TOKEN not set' };
 
   const chatId = parseInt(channelId, 10);
-  if (isNaN(chatId)) return { ok: false, error: 'MAX_CHANNEL_ID is not a valid number' };
+  if (isNaN(chatId)) return { ok: false, notSent: true, error: 'MAX_CHANNEL_ID is not a valid number' };
+
+  let attachment: Awaited<ReturnType<Api['uploadImage']>>;
+  try {
+    attachment = await api.uploadImage({ source: photo });
+  } catch (e) {
+    return { ok: false, notUploaded: true, error: `картинка не загрузилась в MAX: ${e instanceof Error ? e.message : 'без причины'}` };
+  }
+  // Ответ сервера загрузки с кодом ниже 400 библиотека принимает за успех, даже
+  // когда картинки в нём нет (страница шлюза, пустое тело, `{}`): вложение тогда
+  // выходит пустым. Сообщение с ним — пост без картинки под видом поста с ней.
+  const image = attachment.toJson();
+  if (!carriesPicture(image.payload)) {
+    return { ok: false, notUploaded: true, error: 'картинка не загрузилась в MAX: сервер загрузки не вернул картинку' };
+  }
 
   try {
-    const attachment: import('@maxhub/max-bot-api').ImageAttachment =
-      new (await import('@maxhub/max-bot-api')).ImageAttachment({ url: photoUrl });
-
     await api.sendMessageToChat(chatId, caption, {
-      attachments: [attachment.toJson()],
+      attachments: [image],
       format: 'html',
     });
     return { ok: true };

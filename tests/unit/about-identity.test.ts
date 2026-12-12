@@ -12,6 +12,17 @@ describe('/about identity and Organization sameAs', () => {
     expect(src).toContain('Model Context Protocol');
     expect(src).toContain('мгновенной брони и оплаты через');
   });
+  it('WebSite JSON-LD: name — SITE_NAME («Ведар»), есть alternateName', () => {
+    const src = readFileSync('app/layout.tsx', 'utf8');
+    const site = src.split('"@type": "WebSite"')[1]?.split('"@type": "Organization"')[0] ?? '';
+    expect(site).toContain('"name": SITE_NAME');
+    expect(site).toMatch(/"alternateName": \[[^\]]*"Ведар Камчатка"/);
+    expect(site).toMatch(/"alternateName": \[[^\]]*"Vedar"/);
+    expect(site).toMatch(/"alternateName": \[[^\]]*"vedarai\.ru"/);
+    // Организация по-прежнему с полным именем — это другой узел.
+    expect(site).not.toContain('"name": "Ведар Камчатка"');
+  });
+
   it('Organization JSON-LD: name «Ведар Камчатка», alternateName включает Vedar', () => {
     const src = readFileSync('app/layout.tsx', 'utf8');
     const org = src.split('"@type": "Organization"')[1] ?? '';

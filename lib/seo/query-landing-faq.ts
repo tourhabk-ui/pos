@@ -82,20 +82,41 @@ function rangeWords(r: Range, unitWords: string, lang: 'ru' | 'en'): string {
 }
 
 /**
- * Цены туров словами: «от 45 000 ₽ до 120 000 ₽ за человека (2 тура); 300 000 ₽
- * за группу (1 тур)». Единицы не смешиваются; нет ни одной цены с понятной
- * единицей — null. `rest` — сколько туров с ценой иначе или без неё.
+ * Единицы цены, которые называем в ответе, в порядке показа. Единицы не
+ * смешиваются: «за человека», «за человека в день» и «за группу» — разные
+ * числа (в сутки × дни × люди — не то же, что цена за весь тур), поэтому у
+ * каждой своя вилка и своё число туров. Названия — как у словаря каталога
+ * (PRICE_UNIT_LABELS в lib/tours/labels.ts).
+ */
+const PRICE_UNITS: readonly { unit: string; ru: string; en: string }[] = [
+  { unit: 'per_person', ru: 'за человека', en: 'per person' },
+  { unit: 'per_day_per_person', ru: 'за человека в день', en: 'per person per day' },
+  { unit: 'per_tour', ru: 'за группу', en: 'per group' },
+];
+
+/** Вилки по каждой единице словами и сколько туров в них вошло (с ценой и понятной единицей). */
+function priceParts(tours: readonly PriceRow[], lang: 'ru' | 'en'): { parts: string[]; priced: number } {
+  const parts: string[] = [];
+  let priced = 0;
+  for (const u of PRICE_UNITS) {
+    const r = priceRange(tours, u.unit);
+    if (!r) continue;
+    parts.push(rangeWords(r, lang === 'ru' ? u.ru : u.en, lang));
+    priced += r.n;
+  }
+  return { parts, priced };
+}
+
+/**
+ * Цены туров словами: «от 45 000 ₽ до 120 000 ₽ за человека (2 тура); от
+ * 18 000 ₽ до 28 000 ₽ за человека в день (5 туров); 300 000 ₽ за группу (1
+ * тур)». Единицы не смешиваются; нет ни одной цены с понятной единицей — null.
+ * `rest` — сколько туров с ценой иначе или без неё.
  */
 export function priceRangesWords(tours: readonly PriceRow[], lang: 'ru' | 'en'): { text: string; rest: number } | null {
-  const ru = lang === 'ru';
-  const person = priceRange(tours, 'per_person');
-  const group = priceRange(tours, 'per_tour');
-  const parts = [
-    person && rangeWords(person, ru ? 'за человека' : 'per person', lang),
-    group && rangeWords(group, ru ? 'за группу' : 'per group', lang),
-  ].filter((x): x is string => Boolean(x));
+  const { parts, priced } = priceParts(tours, lang);
   if (!parts.length) return null;
-  return { text: parts.join('; '), rest: tours.length - (person?.n ?? 0) - (group?.n ?? 0) };
+  return { text: parts.join('; '), rest: tours.length - priced };
 }
 
 /** Месяцы сезонов туров и сколько туров без записанного сезона. */
@@ -121,13 +142,7 @@ export function busiestMonthsWords(months: ReadonlyMap<number, number>): string 
 function priceFaq(l: QueryLanding, tours: readonly LandingTourRow[]): LandingFaq {
   const ru = l.lang === 'ru';
   const lang = ru ? 'ru' : 'en';
-  const person = priceRange(tours, 'per_person');
-  const group = priceRange(tours, 'per_tour');
-  const parts = [
-    person && rangeWords(person, ru ? 'за человека' : 'per person', lang),
-    group && rangeWords(group, ru ? 'за группу' : 'per group', lang),
-  ].filter((x): x is string => Boolean(x));
-  const priced = (person?.n ?? 0) + (group?.n ?? 0);
+  const { parts, priced } = priceParts(tours, lang);
   const rest = tours.length - priced;
   if (ru) {
     const head = parts.length
@@ -176,5 +191,7 @@ function seasonFaq(l: QueryLanding, tours: readonly LandingTourRow[], nearest: s
  */
 export function landingFaq(l: QueryLanding, tours: readonly LandingTourRow[] | null, nearest: string | null): LandingFaq[] {
   if (!tours || tours.length === 0 || !l.subject || l.lang === 'zh-CN') return l.faq;
+  // ownSeasonFaq: сезоны записаны вручную в l.faq (из карточек туров), сводного вопроса с «ближайшей свободной датой» нет.
+  if (l.ownSeasonFaq) return [priceFaq(l, tours), ...l.faq];
   return [priceFaq(l, tours), seasonFaq(l, tours, nearest), ...l.faq];
 }

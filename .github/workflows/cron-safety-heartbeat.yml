@@ -422,6 +422,26 @@ jobs:
           echo "HTTP: $HTTP" && node scripts/cron-body-summary.mjs /tmp/kernel_digest.json "$HTTP" || true
           [ "$HTTP" = "200" ] && echo "OK" || { echo "FAIL $HTTP"; exit 1; }
 
+      # ── Перепись готовности сезона владельцу (пункт 0.6 плана броней) ──
+      # Раз в неделю, в понедельник 10:00–13:00 по Камчатке: кто открыл летние
+      # даты, чат и автоподтверждение каждой компании, брони без ответа, первый
+      # ответ. Окно, аренду и отметку «отправлено» считает роут: вне окна и
+      # после отправки он отвечает 200 с названным пропуском. 502 — список
+      # компаний или журнал отправок не прочитался, Telegram не принял. Тело
+      # ответа — только числа, без текста и названий компаний.
+      - name: Season readiness census
+        id: season_readiness
+        continue-on-error: true
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then echo "::error::CRON_SECRET не задан в секретах репозитория — эндпоинт не вызван, прогон не состоялся"; exit 1; fi
+          HTTP=$(curl -s -o /tmp/season_readiness.json -w "%{http_code}" --max-time 60 \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            "https://vedarai.ru/api/cron/season-readiness-census")
+          echo "HTTP: $HTTP" && node scripts/cron-body-summary.mjs /tmp/season_readiness.json "$HTTP" || true
+          [ "$HTTP" = "200" ] && echo "OK" || { echo "FAIL $HTTP"; exit 1; }
+
       # ── Итог: job краснеет, если хоть один шаг отказал ──────────────────
       #
       # continue-on-error на каждом шаге держит job зелёным по умолчанию —
@@ -448,6 +468,7 @@ jobs:
             [agent_request_notify]="${{ steps.agent_request_notify.outcome }}"
             [tour_edit_signal]="${{ steps.tour_edit_signal.outcome }}"
             [kernel_digest]="${{ steps.kernel_digest.outcome }}"
+            [season_readiness]="${{ steps.season_readiness.outcome }}"
           )
           # followups намеренно не входит в сводку — тем же было прежнее
           # поведение cron-leads.yml: отказ этого шага не считался провалом.

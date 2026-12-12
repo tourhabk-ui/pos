@@ -44,7 +44,6 @@ const CLAIM = /проверенн[а-яё]*\s+(?:[а-яё]+\s+)?(?:тур)?оп�
  */
 const BY_DATA: Record<string, string> = {
   'app/catalog/tours/[id]/page.tsx': 'запасное описание тура — только при operator_verified === true (вызов ниже)',
-  'app/operators/[slug]/page.tsx': 'подпись под именем — только внутри {profile.is_verified && …}',
 };
 
 /**

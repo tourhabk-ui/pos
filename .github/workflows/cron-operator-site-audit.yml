@@ -17,11 +17,22 @@ on:
     - cron: '30 3 * * *'   # до ночной сверки каналов и утреннего дайджеста
   workflow_dispatch:
 
+# Задачи по партнёрам заводит шаг ниже своим токеном (слово владельца 05.12).
+permissions:
+  contents: read
+  issues: write
+
 jobs:
   audit:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      # Скрипт задач берётся из репозитория.
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/partner-site-watch-issues.mjs
+          sparse-checkout-cone-mode: false
+
       - name: Проверка внешней поверхности сайтов
         env:
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
@@ -44,6 +55,7 @@ jobs:
       # §8, 20.09). Отдельный шаг: отказ проверки безопасности не отменяет
       # сверку сайтов, и наоборот.
       - name: Изменения на сайтах партнёров
+        id: watch
         if: always()
         env:
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
@@ -55,5 +67,20 @@ jobs:
           HTTP=$(curl -s -o /tmp/watch.json -w "%{http_code}" --max-time 300 \
             "https://vedarai.ru/api/cron/partner-site-watch" \
             -H "Authorization: Bearer $CRON_SECRET")
-          echo "HTTP: $HTTP" && cat /tmp/watch.json 2>/dev/null || true
+          # Лог публичный: только сводка, без адресов и текстов (ревью безопасности на #4174).
+          echo "HTTP: $HTTP"
+          jq -c '{pages, events, note, notified: (.notified.ok // null), issues: ((.issues // []) | length), error, sqlstate}' /tmp/watch.json 2>/dev/null || echo "ответ не JSON"
           [ "$HTTP" = "200" ] || { echo "FAIL $HTTP"; exit 1; }
+
+      # Задачи в GitHub по партнёрам (слово владельца 05.12: «го» на «наблюдение
+      # само заводит одну задачу в GitHub на партнёра в сутки»). Сводка в
+      # Telegram остаётся; задача нужна, чтобы изменение дошло до работы без
+      # пересылки руками: сессии Telegram не читают. Одна открытая задача на
+      # партнёра, новые дни — комментариями. Токен — свой у workflow: события от
+      # него другие workflow (рука claude.yml) не запускают.
+      - name: Задачи по изменениям на сайтах партнёров
+        # Своё условие: отказ проверки безопасности выше задачи не отменяет.
+        if: always() && steps.watch.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/partner-site-watch-issues.mjs /tmp/watch.json
