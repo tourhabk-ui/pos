@@ -22,8 +22,6 @@
  *    называется «спросили»;
  *  - статус мест — `MAX(location_real_time_status.updated_at)`; это «обновлено»
  *    на главной и время пересчёта на /safety/incidents;
- *  - прогноз погоды — `MAX(weather_forecast_last_good.fetched_at)` по ключам
- *    семидневного горизонта (его пишет каждый удачный запрос к Open-Meteo);
  *  - табло Елизово — снимок из памяти процесса (`peekPkcBoardFetchedAt`).
  */
 
@@ -31,7 +29,6 @@ import { pool } from '@/lib/db-pool';
 import { lastIngestAt } from '@/lib/safety/ingest-run';
 import { isoUtcSql } from '@/lib/db/timestamp-iso';
 import { peekPkcBoardFetchedAt } from '@/lib/flights/pkc-board';
-import { WEATHER_PAGE_DAYS } from '@/lib/weather/weather-page';
 import { BLOG_DIGEST_SCOPE_SQL } from '@/lib/blog/digest-scope';
 import { PERMIT_GUIDE_DATE } from '@/lib/seo/permit-guide';
 
@@ -42,8 +39,6 @@ export interface LiveSnapshotTimes {
   volcanoPoll: Date | null;
   /** Последний пересчёт статуса мест. */
   placeStatus: Date | null;
-  /** Последний удачный прогноз Open-Meteo для страницы погоды. */
-  forecast: Date | null;
   /** Последний снимок табло аэропорта. */
   board: Date | null;
   /** Самый свежий материал блога. */
@@ -51,7 +46,7 @@ export interface LiveSnapshotTimes {
 }
 
 const EMPTY: LiveSnapshotTimes = {
-  alertsIntake: null, volcanoPoll: null, placeStatus: null, forecast: null, board: null, blogDigest: null,
+  alertsIntake: null, volcanoPoll: null, placeStatus: null, board: null, blogDigest: null,
 };
 
 /** Дата из строки или Date; мусор и пусто — null. */
@@ -84,7 +79,7 @@ async function readOne<T>(name: string, run: () => Promise<T | null>): Promise<T
 
 /** Все времена снимков одним проходом; каждое читается отдельно, отказ одного не гасит остальные. */
 export async function loadLiveSnapshotTimes(): Promise<LiveSnapshotTimes> {
-  const [alertsIntake, volcanoPoll, placeStatus, forecast, blogDigest] = await Promise.all([
+  const [alertsIntake, volcanoPoll, placeStatus, blogDigest] = await Promise.all([
     readOne('приём обстановки', async () => toDateOrNull(await lastIngestAt())),
     readOne('опрос KVERT', async () => {
       const { rows } = await pool.query<{ at: Date | string | null }>(`SELECT MAX(updated_at) AS at FROM volcano_status`);
@@ -96,16 +91,6 @@ export async function loadLiveSnapshotTimes(): Promise<LiveSnapshotTimes> {
       );
       return toDateOrNull(rows?.[0]?.at);
     }),
-    readOne('прогноз погоды', async () => {
-      // Ключ — «широта,долгота,горизонт» (lib/planner/intelligence); у страницы
-      // погоды горизонт WEATHER_PAGE_DAYS. Запас живёт сутки, старее его
-      // удаляет уборка, поэтому «нет строк» — это «давно не получали».
-      const { rows } = await pool.query<{ at: Date | string | null }>(
-        `SELECT MAX(fetched_at) AS at FROM weather_forecast_last_good WHERE cache_key LIKE $1`,
-        [`%,${WEATHER_PAGE_DAYS}`],
-      );
-      return toDateOrNull(rows?.[0]?.at);
-    }),
     readOne('материалы блога', async () => {
       const { rows } = await pool.query<{ at: Date | string | null }>(
         `SELECT MAX(created_at) AS at FROM agent_knowledge WHERE ${BLOG_DIGEST_SCOPE_SQL}`,
@@ -113,7 +98,7 @@ export async function loadLiveSnapshotTimes(): Promise<LiveSnapshotTimes> {
       return toDateOrNull(rows?.[0]?.at);
     }),
   ]);
-  return { ...EMPTY, alertsIntake, volcanoPoll, placeStatus, forecast, blogDigest, board: toDateOrNull(peekPkcBoardFetchedAt()) };
+  return { ...EMPTY, alertsIntake, volcanoPoll, placeStatus, blogDigest, board: toDateOrNull(peekPkcBoardFetchedAt()) };
 }
 
 /** Что известно о датах записей, из которых страницы считаются (из секций sitemap). */
@@ -133,7 +118,6 @@ export function liveLastmods(t: LiveSnapshotTimes, c: ContentDates, base: string
     [`${base}/safety`, safety],
     [`${base}/safety/incidents`, t.placeStatus],
     [`${base}/svodka`, safety],
-    [`${base}/weather`, t.forecast],
     [`${base}/flights`, t.board],
     // Дайджесты блога — дата самого свежего материала.
     [`${base}/blog`, t.blogDigest],

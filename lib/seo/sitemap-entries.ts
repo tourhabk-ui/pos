@@ -105,9 +105,9 @@ export async function collectSitemapEntriesWithStatus(): Promise<{ entries: Meta
     { url: `${BASE}/sos`,                  lastModified: new Date('2026-11-23'), changeFrequency: 'monthly', priority: 0.8 },
     // Погода (08.10): страница края и страницы мест — из одного списка
     // lib/weather/places, sitemap не разъезжается с роутом.
-    { url: `${BASE}/weather`,              changeFrequency: 'hourly',  priority: 0.85 },
+    { url: `${BASE}/weather`,              lastModified: new Date(),  changeFrequency: 'hourly',  priority: 0.85 },
     ...WEATHER_PLACES.filter((p) => p.slug !== DEFAULT_WEATHER_SLUG).map((p) => ({
-      url: `${BASE}${weatherPlaceHref(p)}`, changeFrequency: 'hourly' as const, priority: 0.75,
+      url: `${BASE}${weatherPlaceHref(p)}`, lastModified: new Date(), changeFrequency: 'hourly' as const, priority: 0.75,
     })),
     // Табло аэропорта Елизово (29.10): задержки и отмены, меняется за минуты.
     { url: `${BASE}/flights`,              changeFrequency: 'hourly',  priority: 0.6 },
@@ -538,7 +538,7 @@ export async function collectSitemapEntriesWithStatus(): Promise<{ entries: Meta
     const page = staticLive.find((e) => e.url === url);
     if (at && page) page.lastModified = at;
   }
-  // Живые страницы (/, /safety, /svodka, /weather*, /flights и др.): lastmod —
+  // Живые страницы (/, /safety, /svodka, /flights и др.): lastmod —
   // время СНИМКА их данных или дата правки записей, из которых они считаются, а
   // не время запроса карты (Сыщик 05.12; прежде у 18 адресов стоял `new Date()`,
   // и поисковик перестаёт верить lastmod сайта целиком). Времени нет — у адреса
@@ -550,7 +550,6 @@ export async function collectSitemapEntriesWithStatus(): Promise<{ entries: Meta
       { tours: latestModified(marketplacePages), stays: latestModified(accommodationPages) },
       BASE,
     );
-    for (const p of WEATHER_PLACES) live.set(`${BASE}${weatherPlaceHref(p)}`, snapshots.forecast);
     for (const page of staticLive) {
       if (!live.has(page.url)) continue;
       const at = live.get(page.url);

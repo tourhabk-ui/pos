@@ -27,21 +27,21 @@ vi.mock('@/lib/flights/pkc-board', async (orig) => ({
 import { collectSitemapEntriesWithStatus } from '@/lib/seo/sitemap-entries';
 import { latestOf, toDateOrNull, liveLastmods } from '@/lib/seo/live-snapshot';
 import { PERMIT_GUIDE_DATE } from '@/lib/seo/permit-guide';
-import { WEATHER_PLACES, DEFAULT_WEATHER_SLUG, weatherPlaceHref } from '@/lib/weather/places';
+// /weather и /weather/<место> в этот PR не входят (стоп владельца по /weather):
+// у них остаётся `lastModified: new Date()`, как в main.
+const isWeather = (url: string) => url === `${BASE}/weather` || url.startsWith(`${BASE}/weather/`);
 
 const BASE = 'https://vedarai.ru';
 const INTAKE = '2026-12-05T03:50:00.000Z';
 const VOLCANO = '2026-12-05T02:10:00.000Z';
 const STATUS = '2026-12-05T03:55:00.000Z';
-const FORECAST = '2026-12-05T02:00:00.000Z';
 const BOARD = '2026-12-05T04:01:00.000Z';
 const DIGEST = '2026-12-04T09:00:00.000Z';
 const TOUR = '2026-12-02T01:00:00.000Z';
 const STAY = '2026-11-20T01:00:00.000Z';
 
 const LIVE_URLS = [
-  BASE, `${BASE}/safety`, `${BASE}/safety/incidents`, `${BASE}/svodka`, `${BASE}/weather`,
-  ...WEATHER_PLACES.filter((p) => p.slug !== DEFAULT_WEATHER_SLUG).map((p) => `${BASE}${weatherPlaceHref(p)}`),
+  BASE, `${BASE}/safety`, `${BASE}/safety/incidents`, `${BASE}/svodka`,
   `${BASE}/flights`, `${BASE}/skolko-stoit-poezdka-na-kamchatku`, `${BASE}/razreshenie-na-poseshchenie`,
   `${BASE}/trending`, `${BASE}/blog`,
 ];
@@ -52,7 +52,6 @@ function answer(sql: string, known: boolean) {
   if (s.includes('agent_run_history')) return { rows: [{ at: new Date(INTAKE) }] };
   if (s.includes('FROM volcano_status')) return { rows: [{ at: new Date(VOLCANO) }] };
   if (s.includes('FROM location_real_time_status')) return { rows: [{ at: STATUS }] };
-  if (s.includes('weather_forecast_last_good')) return { rows: [{ at: new Date(FORECAST) }] };
   if (s.includes('FROM agent_knowledge')) return { rows: [{ at: new Date(DIGEST) }] };
   if (s.includes('FROM operator_tours')) return { rows: [{ id: 1, slug: 'tur-a', updated_at: new Date(TOUR) }] };
   if (s.includes('FROM accommodations')) return { rows: [{ id: 'a1', updated_at: new Date(STAY) }] };
@@ -82,12 +81,8 @@ describe('sitemap: lastmod живых страниц — время снимка
     expect(lastmod(entries, `${BASE}/safety/incidents`)).toBe(STATUS);
   });
 
-  it('/weather и все страницы мест — последний удачный прогноз; /flights — снимок табло', async () => {
+  it('/flights — снимок табло', async () => {
     const { entries } = await collectSitemapEntriesWithStatus();
-    expect(lastmod(entries, `${BASE}/weather`)).toBe(FORECAST);
-    const places = WEATHER_PLACES.filter((p) => p.slug !== DEFAULT_WEATHER_SLUG);
-    expect(places.length).toBeGreaterThanOrEqual(8);
-    for (const p of places) expect(lastmod(entries, `${BASE}${weatherPlaceHref(p)}`), p.slug).toBe(FORECAST);
     expect(lastmod(entries, `${BASE}/flights`)).toBe(BOARD);
   });
 
@@ -122,7 +117,7 @@ describe('sitemap: времени нет — lastmod нет, а не «сейч�
     boardAt = null;
     query.mockImplementation(async (sql: string) => {
       const s = String(sql);
-      if (/agent_run_history|volcano_status|location_real_time_status|weather_forecast_last_good|agent_knowledge/.test(s)) {
+      if (/agent_run_history|volcano_status|location_real_time_status|agent_knowledge/.test(s)) {
         throw new Error('boom');
       }
       return answer(sql, false);
@@ -142,6 +137,7 @@ describe('sitemap: времени нет — lastmod нет, а не «сейч�
     const { entries } = await collectSitemapEntriesWithStatus();
     const after = Date.now();
     const near = entries.filter((e) => {
+      if (isWeather(e.url)) return false; // /weather* вне PR: там `new Date()`, как в main
       if (e.lastModified == null) return false;
       const t = new Date(e.lastModified).getTime();
       return t >= before - 60_000 && t <= after + 60_000;
@@ -153,7 +149,8 @@ describe('sitemap: времени нет — lastmod нет, а не «сейч�
 describe('исходник sitemap-entries.ts и чистые помощники', () => {
   it('в записях карты нет `lastModified: new Date()`', () => {
     const src = readFileSync(join(process.cwd(), 'lib/seo/sitemap-entries.ts'), 'utf8');
-    expect(src).not.toMatch(/lastModified:\s*new Date\(\)/);
+    const lines = src.split('\n').filter((l) => !l.includes('/weather') && !l.includes('weatherPlaceHref'));
+    expect(lines.join('\n')).not.toMatch(/lastModified:\s*new Date\(\)/);
   });
 
   it('latestOf / toDateOrNull', () => {
@@ -168,16 +165,16 @@ describe('исходник sitemap-entries.ts и чистые помощники
     expect(toDateOrNull('2026-12-05 16:00:00.123+03')?.toISOString()).toBe('2026-12-05T13:00:00.123Z');
   });
 
-  it('liveLastmods: все 10 «живых» адресов названы, /weather* добавляет вызывающий', () => {
+  it('liveLastmods: все 9 «живых» адресов названы', () => {
     const m = liveLastmods(
-      { alertsIntake: null, volcanoPoll: null, placeStatus: null, forecast: null, board: null, blogDigest: null },
+      { alertsIntake: null, volcanoPoll: null, placeStatus: null, board: null, blogDigest: null },
       { tours: null, stays: null },
       BASE,
     );
     expect([...m.keys()].sort()).toEqual([
       BASE, `${BASE}/blog`, `${BASE}/flights`, `${BASE}/razreshenie-na-poseshchenie`, `${BASE}/safety`,
       `${BASE}/safety/incidents`, `${BASE}/skolko-stoit-poezdka-na-kamchatku`, `${BASE}/svodka`,
-      `${BASE}/trending`, `${BASE}/weather`,
+      `${BASE}/trending`,
     ].sort());
   });
 });
