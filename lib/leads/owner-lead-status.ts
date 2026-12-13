@@ -93,6 +93,13 @@ export type LeadChangeResult =
        * причиной этот запрос не записал.
        */
       closed?: { activityId: string; notice: LostNotice | null };
+      /**
+       * Статус не тронут: заявка ничейная, а кабинет ещё не взял её (14.12,
+       * слово владельца: «Потерян» и другие отметки — только у взятой). Ничего
+       * не записано — ни статуса, ни заметки, ни занятия; дверь отвечает
+       * «сначала возьмите заявку».
+       */
+      claimFirst?: true;
     };
 
 /**
@@ -128,7 +135,7 @@ export async function changeLeadStatus(args: {
   const p = 6 + owned.vals.length;
   const [pReason, pActor, pVia, pTell, pPartner] = [p, p + 1, p + 2, p + 3, p + 4].map((n) => `$${n}`);
   const res = await pool.query<{
-    id: string; status: string; notes: string | null; prev_status: string;
+    id: string; status: string; notes: string | null; prev_status: string; claim_first: boolean;
     closed_id: string | null; notice_id: string | null; notice_state: 'pending' | 'skipped' | null; notice_skip: string | null;
   }>(
     `WITH prev AS (
@@ -146,6 +153,13 @@ export async function changeLeadStatus(args: {
               updated_at = NOW()
          FROM prev
         WHERE l.id = prev.id
+          -- Ничейную заявку статусом не занимают (14.12): сначала «Взять заявку»
+          -- (пустая смена ниже), потом отметки. Иначе любая компания одним
+          -- «Потерян» забирала ничейную и закрывала её для всех.
+          -- Отменённую клиентом это не касается: её статус не меняется и так, а
+          -- заметка к ней пишется без занятия (1427).
+          AND NOT ($2::text IS NOT NULL AND prev.operator_id IS NULL AND $5::uuid IS NOT NULL
+                   AND prev.status <> '${LEAD_CLIENT_CANCELLED}')
           AND (($2::text IS NOT NULL AND $2::text IS DISTINCT FROM prev.status AND prev.status <> '${LEAD_CLIENT_CANCELLED}')
                OR $3::boolean
                OR (prev.operator_id IS NULL AND $5::uuid IS NOT NULL AND prev.status <> '${LEAD_CLIENT_CANCELLED}'))
@@ -184,6 +198,8 @@ export async function changeLeadStatus(args: {
             COALESCE(upd.status, prev.status) AS status,
             CASE WHEN upd.id IS NULL THEN prev.notes ELSE upd.notes END AS notes,
             prev.status AS prev_status,
+            ($2::text IS NOT NULL AND prev.operator_id IS NULL AND $5::uuid IS NOT NULL
+             AND prev.status <> '${LEAD_CLIENT_CANCELLED}') AS claim_first,
             (SELECT id::text FROM closed) AS closed_id,
             (SELECT id::text FROM note) AS notice_id,
             (SELECT state FROM note) AS notice_state,
@@ -200,7 +216,7 @@ export async function changeLeadStatus(args: {
   if (!row) return { kind: 'not_found' };
 
   const {
-    prev_status: prevStatus, closed_id: closedId, notice_id: noticeId, notice_state: noticeState, notice_skip: noticeSkip, ...lead
+    prev_status: prevStatus, claim_first: claimFirst, closed_id: closedId, notice_id: noticeId, notice_state: noticeState, notice_skip: noticeSkip, ...lead
   } = row;
   // «Сменился» — по тому, что записано, а не по тому, что прислали: у отменённой клиентом статус не трогается.
   const changed = status !== undefined && prevStatus !== status && lead.status === status;
@@ -219,5 +235,5 @@ export async function changeLeadStatus(args: {
   const closed = closedId
     ? { activityId: closedId, notice: noticeId && noticeState ? { id: noticeId, state: noticeState, skipped: noticeSkip } : null }
     : undefined;
-  return { kind: 'ok', changed, prevStatus, lead, ...(closed ? { closed } : {}) };
+  return { kind: 'ok', changed, prevStatus, lead, ...(closed ? { closed } : {}), ...(claimFirst ? { claimFirst: true as const } : {}) };
 }

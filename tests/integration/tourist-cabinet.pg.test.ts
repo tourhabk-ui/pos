@@ -1722,8 +1722,21 @@ withPg('кабинет туриста на настоящем PostgreSQL', () =>
     const after = await loadInbox(guide, 'guide', guideUser, { unreadChat: async () => 0 });
     expect(after.items.filter((i) => i.kind === 'lead')).toEqual([]);
 
-    // Дверь оператора — как раньше: ничейную занимает первым действием,
-    // заявку гида не видит.
+    // Дверь оператора (14.12): ничейную статусом не занимает — ни «Связались»,
+    // ни «Потерян» с причиной; 409 «сначала возьмите», заявка не тронута,
+    // события нет. Взял — тогда отметки. Заявку гида не видит.
+    const early = await opPatch(unowned, { status: 'contacted' });
+    expect(early.status, JSON.stringify(early.json)).toBe(409);
+    expect((early.json as { error?: string }).error).toMatch(/^Сначала возьмите заявку/);
+    expect((await opPatch(unowned, { status: 'lost', lostReason: 'seats' })).status).toBe(409);
+    expect((await opPatch(unowned, { status: 'contacted', notes: 'занять заметкой' })).status).toBe(409);
+    expect(await row(unowned)).toMatchObject({ status: 'new', operator_id: null });
+    expect(await events(unowned)).toEqual([]);
+    expect((await pool.query(
+      "SELECT 1 FROM lead_activity_log WHERE lead_id = $1 AND action = 'seller_closed'", [unowned],
+    )).rows).toEqual([]);
+    expect((await opPatch(unowned, { claim: true })).status).toBe(200);
+    expect(await row(unowned)).toMatchObject({ status: 'new', operator_id: op });
     const claimed = await opPatch(unowned, { status: 'contacted' });
     expect(claimed.status, JSON.stringify(claimed.json)).toBe(200);
     expect(claimed.json).toMatchObject({ changed: true, lead: { status: 'contacted' } });

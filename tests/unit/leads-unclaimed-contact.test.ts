@@ -172,6 +172,23 @@ describe('«Взять заявку»', () => {
     expect((await res.json()).error).toBe('Заявка не найдена или её уже взяла другая компания');
   });
 
+  it('статус у не взятой (14.12): правило смены сказало claimFirst — 409 «сначала возьмите», «Потерян» тоже', async () => {
+    for (const body of [{ status: 'contacted' }, { status: 'lost', lostReason: 'seats' }]) {
+      h.change.mockResolvedValueOnce({
+        kind: 'ok', changed: false, prevStatus: 'new', lead: { id: LEAD, status: 'new', notes: null }, claimFirst: true,
+      } as never);
+      const res = await PATCH(req(body, 'PATCH'), params);
+      expect(res.status, JSON.stringify(body)).toBe(409);
+      expect((await res.json()).error).toBe(CLAIM_FIRST_TEXT);
+    }
+  });
+
+  it('правило смены: статус ничейной кабинетом не пишется и не занимает её — условие в той же записи', async () => {
+    const src = (await import('node:fs')).readFileSync('lib/leads/owner-lead-status.ts', 'utf8');
+    expect(src).toContain('AND NOT ($2::text IS NOT NULL AND prev.operator_id IS NULL AND $5::uuid IS NOT NULL');
+    expect(src).toContain('AS claim_first');
+  });
+
   it('пустой запрос без claim — по-прежнему «нечего обновлять»', async () => {
     const res = await PATCH(req({}, 'PATCH'), params);
     expect(res.status).toBe(400);

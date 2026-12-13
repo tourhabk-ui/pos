@@ -3484,11 +3484,15 @@ withPg('переписка по заявке на настоящем PostgreSQL'
       await expect(pool.query(`UPDATE leads SET lost_reason = 'просто так' WHERE id = $1`, [L2])).rejects.toMatchObject({ code: '23514' });
 
       // ── 5. Кому сообщение не рождается «к отправке» ───────────────────────
-      // Ничейная заявка, которую кабинет занял этим же действием: человек этому продавцу её не слал.
+      // Ничейная заявка (14.12): «Отказ» кабинета её не занимает и не закрывает —
+      // сначала «Взять заявку». Ни статуса, ни журнала, ни сообщения человеку.
       const L3 = await mk('Ничья Заявка', '+79995550903', { operator_id: null });
       const c3 = await close(L3, 'dates');
-      expect(c3.kind === 'ok' && c3.closed?.notice).toMatchObject({ state: 'skipped', skipped: 'not_addressee' });
-      expect(await leadOf(L3)).toMatchObject({ status: 'lost', lost_reason: 'dates', operator_id: opId });
+      expect(c3).toMatchObject({ kind: 'ok', changed: false, claimFirst: true });
+      expect(c3.kind === 'ok' && c3.closed).toBeFalsy();
+      expect(await leadOf(L3)).toMatchObject({ status: 'new', lost_reason: null, operator_id: null });
+      expect(await closings(L3)).toHaveLength(0);
+      expect(await noticesOf(L3)).toHaveLength(0);
       // Чужая заявка недоступна вовсе: ни статуса, ни журнала.
       const L4 = await mk('Чужая Заявка', '+79995550904', { operator_id: otherOp });
       expect(await close(L4, 'seats')).toEqual({ kind: 'not_found' });
