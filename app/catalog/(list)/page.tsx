@@ -191,7 +191,9 @@ export default async function CatalogPage(props: { searchParams?: Promise<RawSea
   // Продолжение списка не прочитано: короткий кусок не годится для страниц
   // дальше него — срез был бы пустым, а пагинация считалась бы по нему
   // (Bugbot #4326). Отдаём клиенту «список не прочитан»: он дочитает сам.
-  if (fullListFailed) initial = null;
+  // Но если запрошенная страница целиком лежит в уже загруженном куске,
+  // кусок оставляем: иначе первый HTML был бы без ссылок на туры (Bugbot #4326).
+  if (fullListFailed && initial && wanted * CATALOG_PAGE_SIZE > initial.tours.length) initial = null;
   const summary: CatalogSummary | null = summaryRes.status === 'fulfilled' ? summaryRes.value : null;
   for (const [name, r] of [['tours', toursRes], ['summary', summaryRes]] as const) {
     if (r.status === 'rejected') {
