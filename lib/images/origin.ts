@@ -91,7 +91,7 @@ export const SHOWN_MODELS = ['wikimedia', 'manual-upload'] as const;
  * согласия — перезаписанный, он не вернулся бы. Список может только
  * сокращаться решением владельца.
  */
-export const KEEP_MODELS = [...SHOWN_MODELS, 'real-photo', 'partner-no-consent'] as const;
+export const KEEP_MODELS = [...SHOWN_MODELS, 'real-photo', 'partner-no-consent', 'withdrawn-photo'] as const;
 
 /**
  * Снимок партнёра, которому показ на карточках мест не разрешён (15.10).
@@ -104,6 +104,23 @@ export const KEEP_MODELS = [...SHOWN_MODELS, 'real-photo', 'partner-no-consent']
  * восстанавливать было бы нечего). Вернуть — род обратно в `manual-upload`.
  */
 export const PARTNER_NO_CONSENT = 'partner-no-consent';
+
+/**
+ * Снимок, который СНЯТ С ПОКАЗА за качество кадра (13.12, Эскиз и владелец:
+ * «Вернадского» — скриншот 3D-рельефа Google Earth с логотипом Google,
+ * «Голая» — не вулкан, а речка с кустами на переднем плане).
+ *
+ * Это не вопрос прав (там `real-photo`, `wikimedia-commons`, partner-no-consent),
+ * а решение «этот кадр не годится как лицо места». Строка остаётся — вернуть
+ * или заменить можно, не заводя заново, — карточка и раздача её не отдают,
+ * сборщик Commons её не перезаписывает (род в KEEP_MODELS). Вернуть — род
+ * обратно в прежний (`wikimedia` / `manual-upload`) миграцией со словом
+ * владельца; заменить — новый снимок миграцией по образцу 996.
+ */
+export const WITHDRAWN_PHOTO = 'withdrawn-photo';
+
+/** Роды, которые раздача по прямому адресу не отдаёт никогда. */
+export const NEVER_SERVED_MODELS = [PARTNER_NO_CONSENT, WITHDRAWN_PHOTO] as const;
 
 export function keepPhotoSql(modelExpr: string): string {
   return `${modelExpr} IN (${KEEP_MODELS.map((m) => `'${m}'`).join(', ')})`;
@@ -146,6 +163,9 @@ export function whyNotShown(model: string | null): string {
   }
   if (model === 'real-photo') {
     return 'пачка 28.03 без автора и источника: подпись владельца снята 03.10 («я их точно не загружал»), на части кадров водяной знак фотостока';
+  }
+  if (model === WITHDRAWN_PHOTO) {
+    return 'снят с показа за качество кадра (13.12: скриншот 3D-рельефа Google Earth / не тот объект на снимке); строка сохранена, вернуть или заменить можно по слову владельца';
   }
   // Роды скрейпа с чужого сайта. Имя поставщика стоит здесь потому, что оно
   // ЗАПИСАНО в колонке `model` у 340 строк: миграция 941 обезличила подпись

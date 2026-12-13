@@ -132,7 +132,7 @@ export default async function PlacesPage({ searchParams }: PageProps) {
   let routeFallback: CatalogResult['items'] = [];
   if (q && initial && initial.items.length === 0) {
     try {
-      routeFallback = (await queryCatalogForPage({ q, kind: 'route', page: 1, limit: ROUTE_FALLBACK_LIMIT, sort: 'recommended' })).items;
+      routeFallback = (await queryCatalogForPage({ q, kind: 'route', page: 1, limit: ROUTE_FALLBACK_LIMIT, sort: 'recommended', exclude_articles: 'true' })).items;
     } catch (err) {
       console.error('[places] маршруты по запросу не прочитаны:', err instanceof Error ? err.message : String(err));
     }

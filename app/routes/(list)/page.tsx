@@ -23,6 +23,9 @@ import { catalogHref } from '@/lib/routes/url-slug';
 
 const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://vedarai.ru';
 const LIMIT = 24;
+/** Порядок, который клиент пишет в адрес (`?sort=`); неизвестное — «Рекомендуемые». */
+const SORTS = ['recommended', 'title', 'recent', 'length_asc', 'length_desc', 'difficulty_asc', 'difficulty_desc'] as const;
+type ListSort = (typeof SORTS)[number];
 /** Сколько туров показать над выдачей мест: три ряда на десктопе. */
 const TOURS_LIMIT = 9;
 
@@ -122,8 +125,18 @@ export default async function RoutesPage({ searchParams }: PageProps) {
     difficultyRaw === 'easy' || difficultyRaw === 'medium' || difficultyRaw === 'hard' ? difficultyRaw : '';
   const requestedPage = parsePage(first(sp.page));
   let page = requestedPage;
+  // Порядок живёт в адресе (клиент читает и пишет `?sort=`): сервер рисует тот
+  // же порядок, что выберет клиент, — без лишнего запроса при входе по ссылке.
+  // Цена в адресе по-прежнему не живёт; цены в сортировке больше нет (13.12).
+  const sortRaw = first(sp.sort);
+  const requestedSort: ListSort = (SORTS as readonly string[]).includes(sortRaw) ? (sortRaw as ListSort) : 'recommended';
+  // Вкладка «Места»: «по длине» и «по сложности» — только для маршрутов, выбор
+  // их местам не показывает; такой порядок из адреса — «Рекомендуемые», тот же,
+  // что выберет клиент (Bugbot 13.12).
+  const ROUTES_ONLY_SORTS: readonly ListSort[] = ['length_asc', 'length_desc', 'difficulty_asc', 'difficulty_desc'];
+  const sort: ListSort = kind === 'place' && ROUTES_ONLY_SORTS.includes(requestedSort) ? 'recommended' : requestedSort;
 
-  // Зеркало initial-состояния клиента: sort и цена в URL по-прежнему не живут.
+  // Зеркало initial-состояния клиента.
   const filters: CatalogFilters = {
     ...(q ? { q } : {}),
     kind,
@@ -132,7 +145,10 @@ export default async function RoutesPage({ searchParams }: PageProps) {
     ...(difficulty ? { difficulty } : {}),
     page,
     limit: LIMIT,
-    sort: 'recommended',
+    sort,
+    // Статьи-посёлки «Камчатского лексикона» без цифр маршрута в списке
+    // маршрутов не показываются (lib/routes/catalog-query: excludeArticleTwinsSql).
+    ...(kind === 'route' ? { exclude_articles: 'true' as const } : {}),
   };
 
   /*
@@ -207,7 +223,7 @@ export default async function RoutesPage({ searchParams }: PageProps) {
     activityType,
     locationType,
     page,
-    sort: 'recommended',
+    sort,
     difficulty,
     priceRange: '',
     radius: '',

@@ -50,6 +50,12 @@ export const KUZMICH_MAX_URL = kuzmichMaxHref();
  * дороги не меняются от переодевания (на карточке тура это по-прежнему
  * планировщик с именем «Спросить Кузьмича»).
  * tone="dark" — для тёмной панели DeskHelp.
+ *
+ * labels — видимые подписи под знаками «Чат», «Telegram», «MAX» (слово владельца
+ * 13.12 через Эскиза, шаг 5: на каталоге и карточке тура три безымянные иконки
+ * путали людей — «не терялись и не уходили»). Это поздняя воля владельца,
+ * она заменяет «подписи убрать совсем» (20.10) на этих двух страницах; на
+ * остальных (labels не передан) ряд прежний — только знаки с aria-label.
  */
 export function KuzmichActions({
   primaryHref,
@@ -57,6 +63,7 @@ export function KuzmichActions({
   tone = 'light',
   compact = false,
   startContext = null,
+  labels = false,
 }: {
   primaryHref: string;
   primaryLabel?: string;
@@ -64,8 +71,12 @@ export function KuzmichActions({
   compact?: boolean;
   /** Тур или компания, со страницы которых человек идёт в мессенджер. */
   startContext?: StartContext | null;
+  /** Видимые подписи под знаками: «Чат», «Telegram», «MAX». */
+  labels?: boolean;
 }) {
   const height = compact ? 'min-h-[48px]' : 'min-h-[52px]';
+  const labelClass = 'mt-0.5 text-xs font-medium leading-none ' + (tone === 'dark' ? 'text-white' : 'text-[var(--text-secondary)]');
+  const stack = labels ? ' flex-col py-1.5' : '';
   const glassClass =
     tone === 'dark'
       ? `${height} inline-flex flex-1 items-center justify-center rounded-[16px] border border-white/30 bg-[#003580] px-3 shadow-[0_8px_20px_rgba(0,0,0,0.18)] transition-colors hover:bg-[#00285f]`
@@ -77,12 +88,13 @@ export function KuzmichActions({
         aria-label={primaryLabel}
         title={primaryLabel}
         data-kuzmich-action="site"
-        className={glassClass}
+        className={glassClass + stack}
       >
         <VedarChatIcon size={compact ? 30 : 32} variant="accent-bubble" />
+        {labels && <span className={labelClass} data-kuzmich-label="">Чат</span>}
       </Link>
       <a
-        className={glassClass}
+        className={glassClass + stack}
         href={kuzmichTelegramHref(startContext)}
         target="_blank"
         rel="noopener noreferrer"
@@ -91,9 +103,10 @@ export function KuzmichActions({
         data-kuzmich-action="telegram"
       >
         <TelegramIcon size={compact ? 26 : 28} />
+        {labels && <span className={labelClass} data-kuzmich-label="">Telegram</span>}
       </a>
       <a
-        className={glassClass}
+        className={glassClass + stack}
         href={kuzmichMaxHref(startContext)}
         target="_blank"
         rel="noopener noreferrer"
@@ -102,6 +115,7 @@ export function KuzmichActions({
         data-kuzmich-action="max"
       >
         <MaxIcon size={compact ? 26 : 28} />
+        {labels && <span className={labelClass} data-kuzmich-label="">MAX</span>}
       </a>
     </div>
   );

@@ -29,13 +29,13 @@ describe('_RouteDetailClient — своя навигация вместо сто
     expect(CLIENT).toMatch(/import\('@\/components\/places\/PlaceOwnRoute'\)/);
   });
 
-  it('оба вида блока «Навигация» (десктопный и компактный) зовут PlaceOwnRoute с точкой старта трека', () => {
+  it('единый блок «Навигация» (13.12: без дубля desktop/mobile) зовёт PlaceOwnRoute с точкой старта трека', () => {
     const occurrences = [...CLIENT.matchAll(/<PlaceOwnRoute lat=\{trackCoords!\[0\]\[0\]\} lng=\{trackCoords!\[0\]\[1\]\} name="Старт маршрута" \/>/g)];
-    expect(occurrences.length).toBe(2);
+    expect(occurrences.length).toBe(1);
   });
 
   it('GPX остаётся — это наш экспорт, не чужая карта', () => {
     const gpxOccurrences = [...CLIENT.matchAll(/href=\{`\/api\/routes\/\$\{route\.id\}\/export\?format=gpx`\}/g)];
-    expect(gpxOccurrences.length).toBeGreaterThanOrEqual(2);
+    expect(gpxOccurrences.length).toBe(1);
   });
 });

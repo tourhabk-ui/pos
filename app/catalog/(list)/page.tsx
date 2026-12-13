@@ -12,6 +12,7 @@
  * (components/shared/BottomNav.tsx, Эскиз 07.12).
  */
 import type { Metadata } from 'next';
+import type { ReactNode } from 'react';
 import { Header } from '@/components/layout/Header';
 import MarketplaceClient from '@/components/marketplace/MarketplaceClient';
 import BottomNav from '@/components/shared/BottomNav';
@@ -25,7 +26,10 @@ import {
 } from '@/lib/search';
 import { parseMarketplaceSearchParams, buildToursItemListJsonLd } from '@/lib/tours/marketplace-page';
 import { defaultOgImages } from '@/lib/seo/og-image';
-import { catalogQueryRobotsMeta } from '@/lib/seo/catalog-query-robots';
+import { catalogQueryRobotsMeta, catalogPageParam } from '@/lib/seo/catalog-query-robots';
+import { redirect, permanentRedirect } from 'next/navigation';
+import Link from 'next/link';
+import { CATALOG_PAGE_SIZE } from '@/lib/tours/marketplace-constants';
 import { catalogHreflang } from '@/lib/zh/pages';
 import { plural } from '@/lib/home/data-freshness';
 import { jsonLdHtml } from '@/lib/seo/json-ld-html';
@@ -41,6 +45,37 @@ export const dynamic = 'force-dynamic';
 const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://vedarai.ru';
 
 const CATALOG_TITLE = 'Туры на Камчатку от местных операторов: даты и заявка';
+
+type RawSearchParams = Record<string, string | string[] | undefined>;
+
+/**
+ * Номер страницы каталога из адреса. Параметр читается без фильтров: страница
+ * выдачи — продолжение общего списка (ссылки пагинации `/catalog?page=N`),
+ * а фильтры из адреса, как и прежде, применяет клиент после монтирования.
+ */
+function requestedPage(sp: RawSearchParams | undefined): number {
+  const raw = sp?.page;
+  const v = Array.isArray(raw) ? raw[0] : raw;
+  const n = parseInt(v ?? '1', 10);
+  return Number.isFinite(n) && n >= 1 ? n : 1;
+}
+/**
+ * Адрес страницы N с остальными параметрами исходного адреса. Фильтры сервер
+ * не применяет, но и не стирает: их применит клиент после монтирования.
+ * Раньше переход за последнюю страницу вёл на голый /catalog, и
+ * /catalog?activity_type=fishing&page=99 терял фильтр (Bugbot #4326).
+ */
+function catalogPageHref(sp: RawSearchParams | undefined, n: number): string {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(sp ?? {})) {
+    if (k === 'page' || v === undefined) continue;
+    for (const one of Array.isArray(v) ? v : [v]) p.append(k, one);
+  }
+  if (n > 1) p.set('page', String(n));
+  const q = p.toString();
+  return '/catalog' + (q ? '?' + q : '');
+}
+
 const CATALOG_DESCRIPTION =
   'Туры на Камчатку от местных операторов: вулканы, рыбалка, медведи, источники. Программа и свободные даты до заявки, без комиссии; место в списке не продаётся.';
 
@@ -63,10 +98,26 @@ export async function generateMetadata(
   // С 07.12: /catalog с любым query — noindex, follow (временно, пока нет
   // серверного фильтра по виду; lib/seo/catalog-query-robots.ts). Читает
   // searchParams только метадата: CatalogPage ниже их не ждёт.
-  const robotsMeta = catalogQueryRobotsMeta(await props.searchParams);
+  const sp = await props.searchParams;
+  const robotsMeta = catalogQueryRobotsMeta(sp);
+  // Страница N (одинокий ?page=N): свой адрес, своё имя и canonical на себя;
+  // иначе поисковик считал бы вторую страницу дублем первой и выбросил
+  // вместе с ссылками на её туры (аудит 01.10, та же беда у /places).
+  const pageNo = catalogPageParam(sp);
+  const paged = pageNo !== null && pageNo > 1 && robotsMeta.robots === undefined;
+  const pagedUrl = paged ? SITE + '/catalog?page=' + pageNo : null;
+  // hreflang страницы N называет её же адрес: ru и x-default на /catalog
+  // спорили бы с canonical /catalog?page=N (Bugbot #4326). Китайской пары у
+  // страницы N нет: /zh/catalog называет ru-парой /catalog, поэтому zh-CN
+  // здесь не объявляется — иначе связка языков невзаимна.
+  const languages = pagedUrl
+    ? { ru: pagedUrl, 'x-default': pagedUrl }
+    : catalogHreflang(SITE);
+  // Сыщик 13.12: к основному title страниц 2–4 добавлено « — страница N», без дублей.
+  const pageTitle = pagedUrl ? title + ' — страница ' + pageNo : title;
   return {
     ...robotsMeta,
-    title,
+    title: pageTitle,
     description: CATALOG_DESCRIPTION,
     keywords: [
       'туры Камчатка',
@@ -78,19 +129,19 @@ export async function generateMetadata(
       'термальные источники тур',
     ],
     alternates: {
-      canonical: `${SITE}/catalog`,
-      languages: catalogHreflang(SITE),
+      canonical: pagedUrl ?? `${SITE}/catalog`,
+      languages,
     },
     openGraph: {
       images: defaultOgImages(),
-      title,
+      title: pageTitle,
       description: 'Туры по Камчатке: программа, цена и условия на виду, потом заявка оператору.',
       type: 'website',
-      url: `${SITE}/catalog`,
+      url: pagedUrl ?? `${SITE}/catalog`,
     },
     twitter: {
       card: 'summary_large_image',
-      title,
+      title: pageTitle,
       description: 'Каталог реальных туров от операторов Камчатки с прозрачными условиями.',
     },
   };
@@ -110,7 +161,9 @@ export async function generateMetadata(
  */
 const CHOOSE_GUIDE = landingBySlug('kakie-tury-vybrat-na-kamchatke');
 
-export default async function CatalogPage() {
+export default async function CatalogPage(props: { searchParams?: Promise<RawSearchParams> } = {}) {
+  const sp = await props.searchParams;
+  const wanted = requestedPage(sp);
   const { filters, initialKey } = parseMarketplaceSearchParams({});
 
   // Отказ не глушится (§4.0): null — «не знаю», клиент дозапросит туры сам,
@@ -120,7 +173,28 @@ export default async function CatalogPage() {
     queryCatalogSummaryForPage(),
     loadPublicTours(),
   ]);
-  const initial: MarketplaceToursResult | null = toursRes.status === 'fulfilled' ? toursRes.value : null;
+  let initial: MarketplaceToursResult | null = toursRes.status === 'fulfilled' ? toursRes.value : null;
+  // Каталог больше потолка одного запроса (100): «Показать ещё» догружает
+  // остальные, и у них появляются свои страницы. Сервер читает весь список,
+  // иначе /catalog?page=N за потолком уводил бы на последнюю загруженную
+  // страницу, и туры после сотого не открывались бы по ссылке (Bugbot #4326).
+  let fullListFailed = false;
+  if (initial && initial.tours.length < initial.total) {
+    try {
+      initial = await queryMarketplaceToursForPage({ ...filters, limit: initial.total, offset: 0 });
+    } catch (e) {
+      const err = e as { code?: string; message?: string } | undefined;
+      console.error('[/catalog] SSR: продолжение списка не прочитано', { sqlstate: err?.code, message: err?.message });
+      fullListFailed = true;
+    }
+  }
+  // Продолжение списка не прочитано: короткий кусок не годится для страниц
+  // дальше него — срез был бы пустым, а пагинация считалась бы по нему
+  // (Bugbot #4326). Отдаём клиенту «список не прочитан»: он дочитает сам.
+  // Но если запрошенная страница целиком лежит в уже загруженном куске,
+  // кусок оставляем: иначе первый HTML был бы без ссылок на туры (Bugbot #4326).
+  const partialList = fullListFailed && initial !== null && wanted * CATALOG_PAGE_SIZE <= initial.tours.length;
+  if (fullListFailed && initial && !partialList) initial = null;
   const summary: CatalogSummary | null = summaryRes.status === 'fulfilled' ? summaryRes.value : null;
   for (const [name, r] of [['tours', toursRes], ['summary', summaryRes]] as const) {
     if (r.status === 'rejected') {
@@ -129,12 +203,34 @@ export default async function CatalogPage() {
     }
   }
 
-  const structuredData = initial ? buildToursItemListJsonLd(initial.tours, SITE, '/catalog') : null;
+  // Страница выдачи: 24 тура на страницу, номер больше последнего — на последнюю.
+  // Тура нет вовсе (отказ чтения) — страница не переезжает: пустой ответ не повод
+  // уводить адрес.
+  // Число страниц — по всему каталогу (total), а не только по загруженному куску.
+  const known = initial ? Math.max(initial.tours.length, initial.total) : 0;
+  const pages = known > 0 ? Math.ceil(known / CATALOG_PAGE_SIZE) : 1;
+  if (initial && wanted > pages) redirect(catalogPageHref(sp, pages));
+  // /catalog?page=1 — дубль первой страницы: постоянный переезд на голый
+  // /catalog (остальные параметры адреса сохраняются). Сыщик 13.12.
+  if (wanted === 1 && catalogPageParam(sp) === 1) permanentRedirect(catalogPageHref(sp, 1));
+  // Список не прочитан (initial = null): страницу не сжимаем до первой —
+  // клиент дозапросит туры и без фильтров берёт страницу из initialPage,
+  // иначе /catalog?page=N после временного отказа показал бы первую (Bugbot #4326).
+  const page = initial ? Math.min(wanted, pages) : wanted;
+  const pageTours = initial ? initial.tours.slice((page - 1) * CATALOG_PAGE_SIZE, page * CATALOG_PAGE_SIZE) : [];
+  const structuredData = initial
+    ? buildToursItemListJsonLd(pageTours, SITE, '/catalog', { offset: (page - 1) * CATALOG_PAGE_SIZE, page })
+    : null;
 
   // Короткий FAQ под коммерческий запрос «туры на Камчатку» (аудит AI-видимости
   // 30.10). Число туров — из ответа БД, без него фраза без числа (§4.0).
   const total = initial?.total ?? 0;
-  const faq = [
+  // Порядок бронирования — ссылкой на страницу, а не голым адресом с точкой в
+  // конце (Эскиз 13.12: адрес в ответе не кликался, а точка прилипала к нему).
+  const BOOKING_LEAD = 'Откройте тур и отправьте заявку на дату; порядок бронирования описан на странице';
+  const BOOKING_PATH = '/bronirovanie-turov-kamchatka';
+  const BOOKING_TITLE = 'Где забронировать тур на Камчатку';
+  const faq: { question: string; answer: string; node?: ReactNode }[] = [
     {
       question: 'Где купить тур на Камчатку?',
       answer: `В этом каталоге — ${total > 0 ? `${total} ${plural(total, 'тур', 'тура', 'туров')}` : 'туры'} местных операторов Камчатки с программой, ценой и датами. Выберите тур и отправьте заявку: оператор подтверждает её сам.`,
@@ -145,7 +241,14 @@ export default async function CatalogPage() {
     },
     {
       question: 'Как забронировать тур?',
-      answer: `Откройте тур и отправьте заявку на дату; порядок бронирования описан на странице ${SITE}/bronirovanie-turov-kamchatka.`,
+      // В разметку — то же предложение, адрес в конце без точки: в JSON-LD нет ссылок, только текст.
+      answer: BOOKING_LEAD + ' «' + BOOKING_TITLE + '»: ' + SITE + BOOKING_PATH,
+      node: (
+        <>
+          {BOOKING_LEAD}{' '}
+          <Link href={BOOKING_PATH} className="text-[var(--ocean)] underline underline-offset-2">«{BOOKING_TITLE}»</Link>.
+        </>
+      ),
     },
   ];
   const faqJsonLd = {
@@ -172,17 +275,24 @@ export default async function CatalogPage() {
           { '@type': 'ListItem', position: 2, name: 'Туры', item: `${SITE}/catalog` },
         ],
       }) }} />
-      <Header />
+      {/* Плоская синяя шапка #003580 с «SOS · 112» (Эскиз 13.12, шаг 5; в стиле
+          /places и карточки тура): вместо прежней шапки с шестью иконками. */}
+      <Header flat />
       <MarketplaceClient
+        key={page}
+        initialPage={page}
         initialTours={initial?.tours ?? []}
         initialTotal={initial?.total ?? 0}
         initialDay={initial?.day ?? null}
         initialKey={initial === null ? null : initialKey}
+        refetchInitial={partialList}
         summary={summary}
       />
       {/* Блок «Какие туры выбрать» (хаб Сыщика 21.11, lib/landings/texts-hubs) —
           под витриной, чтобы туры оставались первым экраном. Числа — из базы на
           запросе; «туров всего» — тот же total, что у списка и FAQ. */}
+      {/* Длинный вводный SEO-текст — только на первой странице, на ?page=2..4 не дублируется (Сыщик 13.12). */}
+      {page === 1 && (
       <section aria-label="Какие туры выбрать на Камчатке" className={`${pageContainer('reading')} pb-8`}>
         <LandingContent
           landing={landingWithLiveText(CHOOSE_GUIDE, liveRes.status === 'fulfilled' ? liveRes.value : null, { total: initial?.total ?? null })}
@@ -191,19 +301,20 @@ export default async function CatalogPage() {
           withJsonLd={false}
         />
       </section>
+      )}
       <section aria-labelledby="catalog-faq" className="mx-auto w-full max-w-[1280px] px-6 xl:px-8 pb-6">
         <h2 id="catalog-faq" className="ds-h2 mb-3">Частые вопросы о турах на Камчатку</h2>
         <dl className="space-y-3">
           {faq.map((f) => (
             <div key={f.question}>
               <dt className="font-medium text-[var(--text-primary)]">{f.question}</dt>
-              <dd className="text-sm text-[var(--text-secondary)]">{f.answer}</dd>
+              <dd className="text-sm text-[var(--text-secondary)]">{f.node ?? f.answer}</dd>
             </div>
           ))}
         </dl>
       </section>
       <div className="mx-auto w-full max-w-[1280px] px-6 xl:px-8 pb-10">
-        <KuzmichContacts />
+        <KuzmichContacts labels />
       </div>
       <CatalogFooter />
       {/* Таб-бар с активным «Туры»: пункт объявлен activeOn для этих путей

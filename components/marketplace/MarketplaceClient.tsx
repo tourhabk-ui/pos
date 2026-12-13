@@ -5,7 +5,9 @@ import { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { PRICE_RANGES } from '@/lib/tours/marketplace-constants';
+import { ScrollFade } from '@/components/shared/ScrollFade';
+import { CatalogPagination } from '@/components/marketplace/CatalogPagination';
+import { PRICE_RANGES, CATALOG_PAGE_SIZE } from '@/lib/tours/marketplace-constants';
 import { wishlistFailureText } from '@/lib/wishlist/contract';
 import {
   ChevronRight, Heart,
@@ -137,13 +139,21 @@ function sortFromUrl(v: string | null): string {
 /** Сколько туров дозапрашивает «Показать ещё» — тот же размер, что первая страница. */
 const PAGE_SIZE = 50;
 /**
- * Сколько туров рисуется полными карточками, и на сколько их прибавляет
- * «Показать ещё» (#3989, аудит сайта 01.12). Первый HTML несёт всю выдачу
- * (CATALOG_FIRST_PAGE, сторож 08.11: у робота ссылка на каждый тур), но на
- * телефоне 77 карточек с фото, ценой и кнопками — длинная тяжёлая страница.
- * Остальные туры выдачи стоят под карточками видимым списком ссылок.
+ * Сколько туров на одной странице каталога (#3989, аудит сайта 01.12; шаг 5
+ * Эскиза 13.12). Сервер читает все туры (CATALOG_FIRST_PAGE), но на телефоне
+ * 77 карточек с фото, ценой и кнопками — длинная тяжёлая страница. До 13.12
+ * остальные туры стояли под карточками хвостом из 53 строк-ссылок (страница
+ * 24 000 px). Теперь страницы: 24 карточки и пагинация /catalog?page=N —
+ * настоящими ссылками, так что у каждого тура по-прежнему есть ссылка в HTML
+ * каталога, у робота — rel="next"/"prev", а у человека — короткая страница.
  */
-export const CATALOG_FULL_CARDS = 24;
+export const CATALOG_FULL_CARDS = CATALOG_PAGE_SIZE;
+
+/** Ключ набора фильтров: страница выдачи сбрасывается на первую, когда он меняется. */
+function filterKeyOf(f: { search: string; activity: string; sort: string; difficulty: string; price: string; duration: string }): string {
+  return JSON.stringify(f);
+}
+const DEFAULT_FILTER_KEY = filterKeyOf({ search: '', activity: '', sort: 'recommended', difficulty: '', price: '', duration: '' });
 /** Потолок `limit` роута (MarketplaceToursQuerySchema): перечитывание с начала не просит больше. */
 const MAX_PAGE = 100;
 
@@ -531,6 +541,17 @@ interface MarketplaceClientProps {
    * страницей): герой без факта, чипов направлений нет.
    */
   summary?: CatalogSummary | null;
+  /**
+   * Страница выдачи с сервера (?page=N, уже сжатая до существующей). Страница
+   * без фильтров — свой адрес для поисковика; с фильтром страница выбирается в клиенте.
+   */
+  initialPage?: number;
+  /**
+   * Сервер отдал только начало списка (дочитывание полного каталога не
+   * удалось): карточки уже в HTML, но клиент тихо дочитывает весь список,
+   * иначе пагинация считалась бы по куску и поздние туры пропали бы (Bugbot #4326).
+   */
+  refetchInitial?: boolean;
 }
 
 type Notice = { text: string; href?: string; hrefLabel?: string } | null;
@@ -541,6 +562,8 @@ export default function MarketplaceClient({
   initialDay = null,
   initialKey = null,
   summary = null,
+  initialPage = 1,
+  refetchInitial = false,
 }: MarketplaceClientProps) {
   const router = useRouter();
   const pathname = usePathname();
@@ -550,8 +573,6 @@ export default function MarketplaceClient({
   const [orderDay, setOrderDay] = useState<string | null>(initialDay);
   const [loading, setLoading] = useState(initialKey === null);
   const [loadingMore, setLoadingMore] = useState(false);
-  /** Сколько туров выдачи стоит полными карточками; остальные загруженные — списком ссылок. */
-  const [cardCount, setCardCount] = useState(CATALOG_FULL_CARDS);
   const [moreError, setMoreError] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState<Notice>(null);
@@ -572,6 +593,9 @@ export default function MarketplaceClient({
   const [durationType, setDurationType] = useState('');
   const [showFilters, setShowFilters] = useState(false);
 
+  /** Выбранная страница выдачи, привязанная к набору фильтров, при котором её выбрали. */
+  const [pageSel, setPageSel] = useState({ page: Math.max(1, Math.floor(initialPage) || 1), key: DEFAULT_FILTER_KEY });
+
   // Deep-link: параметры адреса применяются один раз при входе.
   useEffect(() => {
     const sp = new URLSearchParams(window.location.search);
@@ -582,13 +606,29 @@ export default function MarketplaceClient({
     setSort(sortFromUrl(sp.get('sort')));
     setDifficulty(sp.get('difficulty') ?? '');
     const price = sp.get('price') ?? '';
-    setPriceRange(PRICE_RANGES.some(r => r.value === price) ? price : '');
-    setDurationType(sp.get('duration_type') ?? '');
+    const priceOk = PRICE_RANGES.some(r => r.value === price) ? price : '';
+    setPriceRange(priceOk);
+    const duration = sp.get('duration_type') ?? '';
+    setDurationType(duration);
+    // Страница отфильтрованной выдачи из адреса (?sort=price_asc&page=2):
+    // страница привязана к набору фильтров адреса, иначе после их применения
+    // ключ не совпал бы с умолчательным и выдача падала бы на первую
+    // страницу (Bugbot #4326). Без фильтров страницу задаёт сервер.
+    const urlKey = filterKeyOf({
+      search, activity: sp.get('activity_type') ?? '', sort: sortFromUrl(sp.get('sort')),
+      difficulty: sp.get('difficulty') ?? '', price: priceOk, duration,
+    });
+    const urlPage = parseInt(sp.get('page') ?? '1', 10);
+    if (urlKey !== DEFAULT_FILTER_KEY && Number.isFinite(urlPage) && urlPage > 1) {
+      setPageSel({ page: urlPage, key: urlKey });
+    }
   }, []);
 
   // Пока не «потрачен» — первый эффект с совпадающим ключом не рефетчит
   // (данные уже отрендерены сервером; иначе мигание и лишний запрос на вход).
   const initialKeyRef = useRef<string | null>(initialKey);
+  /** Один тихий дозапрос после серверного куска; дальше загрузки идут как обычно. */
+  const quietRefetchRef = useRef(refetchInitial);
 
   // Wishlist
   const [likedMap, setLikedMap] = useState<Map<number, string>>(new Map());
@@ -675,29 +715,61 @@ export default function MarketplaceClient({
       });
       const matched = initialKeyRef.current === currentKey;
       initialKeyRef.current = null;
-      if (matched) return;
+      if (matched && !quietRefetchRef.current) return;
     }
     const params = buildParams();
+    let cancelled = false;
 
-    setLoading(true);
+    // Тихое дочитывание: уже показанные сервером карточки не прячем за скелет.
+    const quiet = quietRefetchRef.current;
+    quietRefetchRef.current = false;
+    if (!quiet) setLoading(true);
     setError('');
     setMoreError('');
-    fetch(`/api/hub/marketplace/tours?${params}`)
-      .then(r => {
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        return r.json();
-      })
+    // Без limit роут отдаёт 50 туров по умолчанию: отфильтрованная выдача
+    // больше 50 теряла бы страницы после второй, и адрес ?…&page=3 при
+    // перезагрузке сжимался бы до последней загруженной (Bugbot #4326).
+    // Берём потолок роута (100) и, если туров больше, дочитываем остальное
+    // тем же порядком (день жребия первой части) до показа списка.
+    const fetchChunk = async (offset: number, day: string | null) => {
+      const p = new URLSearchParams(params);
+      p.set('limit', String(MAX_PAGE));
+      if (offset > 0) p.set('offset', String(offset));
+      if (day) p.set('day', day);
+      const r = await fetch(`/api/hub/marketplace/tours?${p}`);
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return (await r.json()) as { tours?: Tour[]; total?: number; day?: string };
+    };
+    (async () => {
+      const first = await fetchChunk(0, null);
+      let list = first.tours ?? [];
+      const totalAll = first.total ?? list.length;
+      const day = typeof first.day === 'string' ? first.day : null;
+      while (list.length > 0 && list.length < totalAll) {
+        const next = await fetchChunk(list.length, day);
+        const seen = new Set(list.map(t => t.id));
+        const fresh = (next.tours ?? []).filter(t => !seen.has(t.id));
+        if (fresh.length === 0) break;
+        list = [...list, ...fresh];
+      }
+      return { ...first, tours: list };
+    })()
       .then(data => {
+        // Ответ устаревшего запроса (например, тихого дочитывания без фильтров,
+        // пока адрес уже применил фильтр) не перетирает текущую выдачу (Bugbot #4326).
+        if (cancelled) return;
         if (data?.tours) setTours(data.tours);
         if (data?.total != null) setTotal(data.total);
         setOrderDay(typeof data?.day === 'string' ? data.day : null);
-        setCardCount(CATALOG_FULL_CARDS);
       })
       .catch(err => {
+        if (cancelled) return;
         console.error('[catalog] туры не загружены', err instanceof Error ? err.message : err);
-        setError('Не удалось загрузить туры. Попробуйте обновить страницу.');
+        // Тихое дочитывание не удалось — серверные карточки остаются на месте.
+        if (!quiet) setError('Не удалось загрузить туры. Попробуйте обновить страницу.');
       })
-      .finally(() => setLoading(false));
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
   }, [debouncedSearch, activityFilter, sort, difficulty, priceRange, durationType, buildParams]);
 
   /**
@@ -711,11 +783,10 @@ export default function MarketplaceClient({
    * переехал между страницами), — список перечитывается с начала на ту же
    * длину, а не остаётся с кнопкой, которая ничего не добавляет.
    *
-   * С #3989 запрос уходит, только когда карточкам не хватает уже загруженного:
-   * `nextCards` — сколько карточек будет после удачного ответа. Отказ число
-   * карточек не меняет.
+   * С 13.12 кнопка стоит только на последней странице и только когда на
+   * сервере туров больше, чем загружено (каталог больше потолка роута).
    */
-  const loadMore = useCallback(async (nextCards: number) => {
+  const loadMore = useCallback(async () => {
     const shown = tours;
     const fetchPage = async (offset: number, limit: number, day: string | null) => {
       const params = buildParams();
@@ -738,12 +809,10 @@ export default function MarketplaceClient({
         setTours(again.tours ?? shown);
         if (again.total != null) setTotal(again.total);
         setOrderDay(typeof again.day === 'string' ? again.day : null);
-        setCardCount(nextCards);
         return;
       }
       setTours([...shown, ...fresh]);
       if (data.total != null) setTotal(data.total);
-      setCardCount(nextCards);
     } catch (err) {
       console.error('[catalog] следующие туры не загружены', err instanceof Error ? err.message : err);
       setMoreError('Следующие туры не загрузились. Попробуйте ещё раз.');
@@ -752,25 +821,39 @@ export default function MarketplaceClient({
     }
   }, [buildParams, tours, total, orderDay]);
 
-  /** Туры выдачи полными карточками и лёгким списком: каждый тур — ровно в одном из двух. */
-  const cards = tours.slice(0, Math.min(cardCount, tours.length));
-  const listed = tours.slice(cards.length);
+  /**
+   * Страница выдачи. Без фильтров страницы — настоящие адреса /catalog?page=N
+   * (сервер рендерит свою, ссылки идут через переход). С фильтром, поиском или
+   * сортировкой выдача живёт в клиенте, и страница выбирается здесь; смена
+   * любого фильтра возвращает на первую (ключ набора фильтров).
+   */
+  const filterKey = filterKeyOf({
+    search: debouncedSearch, activity: activityFilter, sort, difficulty, price: priceRange, duration: durationType,
+  });
+  const unfiltered = filterKey === DEFAULT_FILTER_KEY;
+  const pageCount = Math.max(1, Math.ceil(tours.length / CATALOG_PAGE_SIZE));
+  const page = Math.min(pageSel.key === filterKey ? pageSel.page : 1, pageCount);
+  /** Туры выбранной страницы — полные карточки; остальные страницы — по ссылкам пагинации. */
+  const cards = tours.slice((page - 1) * CATALOG_PAGE_SIZE, page * CATALOG_PAGE_SIZE);
   /** Всего туров выдачи: не меньше загруженного, даже если сервер назвал меньше. */
   const outOf = Math.max(total, tours.length);
 
-  /**
-   * «Показать ещё»: следующие CATALOG_FULL_CARDS туров становятся карточками.
-   * Пока их хватает в загруженном — без запроса; не хватает, а на сервере
-   * есть ещё, — дозапрос следующей страницы.
-   */
-  const showMore = () => {
-    const next = cards.length + CATALOG_FULL_CARDS;
-    if (next > tours.length && tours.length < total) {
-      void loadMore(next);
-      return;
-    }
-    setMoreError('');
-    setCardCount(Math.min(next, tours.length));
+  /** Адрес страницы N с текущими фильтрами; первая страница — без ?page. */
+  const pageHref = (n: number) => {
+    const p = new URLSearchParams();
+    if (debouncedSearch) p.set('search', debouncedSearch);
+    if (activityFilter) p.set('activity_type', activityFilter);
+    if (sort !== 'recommended') p.set('sort', sort);
+    if (difficulty) p.set('difficulty', difficulty);
+    if (priceRange) p.set('price', priceRange);
+    if (durationType) p.set('duration_type', durationType);
+    if (n > 1) p.set('page', String(n));
+    return '/catalog' + (p.size ? '?' + p : '');
+  };
+  const selectPage = (n: number) => {
+    setPageSel({ page: n, key: filterKey });
+    const anchor = document.getElementById('tours');
+    if (anchor && typeof anchor.scrollIntoView === 'function') anchor.scrollIntoView({ block: 'start' });
   };
 
   // Sync URL — deep-link на текущие фильтры всегда актуален. Первый прогон
@@ -786,8 +869,11 @@ export default function MarketplaceClient({
     if (difficulty) p.set('difficulty', difficulty);
     if (priceRange) p.set('price', priceRange);
     if (durationType) p.set('duration_type', durationType);
+    // Страница отфильтрованной выдачи тоже в адресе: выбор страницы меняет
+    // только состояние, и без этого перезагрузка / ссылка теряли бы её.
+    if (page > 1) p.set('page', String(page));
     router.replace(`${pathname}${p.size ? '?' + p : ''}`, { scroll: false });
-  }, [debouncedSearch, activityFilter, sort, difficulty, priceRange, durationType, pathname, router]);
+  }, [debouncedSearch, activityFilter, sort, difficulty, priceRange, durationType, page, pathname, router]);
 
   /**
    * Отказ избранного не глушится (§4.0, аудит П5 #50/#59): раньше сердце у
@@ -893,7 +979,7 @@ export default function MarketplaceClient({
     : 'Туров по этому запросу нет';
 
   return (
-    <div className="ds-page pb-8">
+    <div className="ds-page pb-8 !pt-[calc(env(safe-area-inset-top,0px)+52px)]">
       {/* ─── Hero (на всю ширину, без отрицательных полей) ─── */}
       <HeroSection summary={summary} />
 
@@ -913,7 +999,7 @@ export default function MarketplaceClient({
               прокручивается вбок внутри себя и страницу шире экрана не
               делает. Полное название — в доступном имени и подсказке. */}
           {chips.length > 0 && (
-            <div className="relative flex gap-2 overflow-x-auto max-w-full pb-1 mb-3 scrollbar-hide -mx-4 px-4 sm:mx-0 sm:px-0" role="group" aria-label="Направления">
+            <ScrollFade className="relative flex gap-2 overflow-x-auto max-w-full pb-1 mb-3 scrollbar-hide -mx-4 px-4 sm:mx-0 sm:px-0" role="group" aria-label="Направления">
               <button
                 type="button"
                 aria-pressed={activityFilter === ''}
@@ -952,7 +1038,7 @@ export default function MarketplaceClient({
                   </button>
                 );
               })}
-            </div>
+            </ScrollFade>
           )}
 
           {/* Поиск + сортировка + фильтры: на телефоне одна строка */}
@@ -1064,8 +1150,8 @@ export default function MarketplaceClient({
               видимой строки. */}
           {!loading && !error && outOf > 0 && (
             <p className="sr-only" aria-live="polite">
+              {pageCount > 1 && 'Страница ' + page + ' из ' + pageCount + '. '}
               Показано {cards.length} из {outOf} {plural(outOf, 'тура', 'туров', 'туров')}
-              {listed.length > 0 && `, ещё ${listed.length} — списком ниже`}
             </p>
           )}
 
@@ -1140,56 +1226,33 @@ export default function MarketplaceClient({
             </div>
           )}
 
-          {!loading && !error && cards.length > 0 && cards.length < outOf && (
-            <div className="mt-8 flex flex-col items-center gap-2">
+          {/* Страницы выдачи — одна строка ссылок (Эскиз 13.12): вместо хвоста из
+              53 туров без фото страница кончается пагинацией, а у каждого тура
+              остаётся ссылка в HTML какой-то из страниц. */}
+          {!loading && !error && cards.length > 0 && (
+            <CatalogPagination
+              page={page}
+              pages={pageCount}
+              hrefFor={pageHref}
+              onSelect={unfiltered ? undefined : selectPage}
+            />
+          )}
+
+          {!loading && !error && cards.length > 0 && page === pageCount && tours.length < outOf && (
+            <div className="mt-6 flex flex-col items-center gap-2">
               <button
                 type="button"
-                onClick={showMore}
+                onClick={() => void loadMore()}
                 disabled={loadingMore}
                 aria-busy={loadingMore}
                 className="ds-btn ds-btn-secondary min-h-[44px] text-sm rounded-lg disabled:opacity-60"
               >
-                {loadingMore
-                  ? 'Загружаем…'
-                  : `Показать ещё ${Math.min(CATALOG_FULL_CARDS, outOf - cards.length)}`}
+                {loadingMore ? 'Загружаем…' : 'Показать ещё ' + Math.min(PAGE_SIZE, outOf - tours.length)}
               </button>
               {moreError && (
                 <p role="alert" className="text-sm text-[var(--danger)]">{moreError}</p>
               )}
             </div>
-          )}
-
-          {/* Остальные туры выдачи — видимым списком ссылок: название и
-              компания, без фото и кнопок (#3989). Это текст страницы, а не
-              скрытый блок: у робота поисковика ссылка на каждый тур выдачи,
-              у человека на телефоне — короткая страница. */}
-          {!loading && !error && listed.length > 0 && (
-            <section className="mt-8" aria-labelledby="catalog-more-tours">
-              <h2
-                id="catalog-more-tours"
-                className="text-base font-semibold tracking-tight leading-tight text-balance text-[var(--text-primary)] mb-3"
-              >
-                Ещё {listed.length} {plural(listed.length, 'тур', 'тура', 'туров')} в этой выдаче
-              </h2>
-              <ul
-                aria-labelledby="catalog-more-tours"
-                className="rounded-lg border border-[var(--border)] bg-[var(--bg-card)] divide-y divide-[var(--border)]"
-              >
-                {listed.map(tour => (
-                  <li key={tour.id} className="px-4 pb-2">
-                    <Link
-                      href={tourPath(tour)}
-                      className="flex min-h-[44px] items-center text-sm text-[var(--ocean)] hover:underline"
-                    >
-                      {tour.title}
-                    </Link>
-                    {tour.operator_name?.trim() && (
-                      <span className="block text-xs text-[var(--text-secondary)]">{tour.operator_name}</span>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </section>
           )}
         </div>
       </div>

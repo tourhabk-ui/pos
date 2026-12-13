@@ -28,6 +28,18 @@ export function placeToursLine(n: number | null | undefined): string | null {
   return `${n} ${toursWord(n)} к месту`;
 }
 
+/**
+ * «3 тура» — короткая строка плитки каталога /places (13.12, Эскиз): на
+ * телефоне хвост «к месту» повисал на второй строке одним словом. Плитка и
+ * есть карточка места, так что «к месту» ничего не добавляет; отбор тот же,
+ * что у `placeToursLine`, — меняется только запись. Туров нет или число
+ * не прочиталось — `null`, «туров нет» плитка не утверждает.
+ */
+export function placeToursShort(n: number | null | undefined): string | null {
+  const full = placeToursLine(n);
+  return full === null ? null : full.replace(/ к месту$/, '');
+}
+
 /** Адрес блока туров на странице места. */
 export function placeToursHref(placeHref: string): string {
   return `${placeHref.split('#')[0]}#tours`;

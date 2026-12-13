@@ -5,7 +5,7 @@
  * lockedKind="place":
  *  - плоская шапка (Header flat), короткий <h1>, ровно четыре фильтра по 44 px;
  *  - карточка — одна ссылка на место: вложенных <a> нет, сердечка и красного
- *    ярлыка типа нет, «N тур к месту» — текстом;
+ *    ярлыка типа нет, «N тур» (без хвоста «к месту», 13.12) — текстом;
  *  - «Закрыто» — только на карточке места с isOpen === false; у остальных и
  *    у isOpen === true (умолчание «никто не закрыл») — ничего;
  *  - под списком SSR-ссылка <a href="/routes">, <main> на месте — и в первом
@@ -85,6 +85,15 @@ describe('/places — чистый каталог', () => {
     expect(pills[0].getAttribute('aria-pressed')).toBe('true');
   });
 
+  it('лента фильтров под мягким fade правого края: pointer-events-none, группа сохранила роль и подпись', async () => {
+    const c = await show('place');
+    const group = c.querySelector('[role="group"][aria-label="Тип места"]')!;
+    const fade = group.parentElement!.querySelector('[data-testid="scroll-fade"]')!;
+    expect(fade).not.toBeNull();
+    expect(fade.className).toContain('pointer-events-none');
+    expect(group.className).toContain('overflow-x-auto');
+  });
+
   it('карточка — одна ссылка: вложенных <a> нет; ни сердечка, ни ярлыка типа', async () => {
     const c = await show('place');
     const cards = c.querySelectorAll('[data-place-card]');
@@ -98,7 +107,8 @@ describe('/places — чистый каталог', () => {
     expect(c.querySelectorAll('a a')).toHaveLength(0);
     expect(c.querySelector('[aria-label*="избранное" i]')).toBeNull();
     const first = cards[0];
-    expect(first.textContent).toContain('1 тур к месту');
+    expect(first.textContent).toContain('1 тур');
+    expect(first.textContent).not.toContain('к месту');
     expect(first.textContent).toContain('Вулкан');
     expect(first.querySelector('[data-testid="place-card-photo-credit"]')?.textContent).toBe('Фото: Иван');
   });
@@ -132,12 +142,12 @@ describe('/places — чистый каталог', () => {
   });
 });
 
-describe('/routes — прежний вид', () => {
-  it('обычная шапка, вкладки и панель поиска на месте, чистых карточек мест нет', async () => {
+describe('/routes — чистый верх (13.12, tests/unit/routes-catalog-polish.test.tsx)', () => {
+  it('плоская шапка, панель поиска и сортировки на месте, чистых карточек мест нет', async () => {
     const c = await show('route');
-    expect(c.querySelector('[data-testid="hdr"]')?.getAttribute('data-flat')).toBe('0');
+    expect(c.querySelector('[data-testid="hdr"]')?.getAttribute('data-flat')).toBe('1');
     expect(c.querySelector('[data-testid="routes-toolbar"]')).not.toBeNull();
-    expect(c.querySelector('nav[aria-label="Раздел каталога"]')).not.toBeNull();
+    expect(c.querySelector('nav[aria-label="Раздел каталога"]')).toBeNull();
     expect(c.querySelector('[data-testid="places-routes-link"]')).toBeNull();
   });
 });

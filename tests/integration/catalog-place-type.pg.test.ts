@@ -636,6 +636,143 @@ withPg('поиск маршрута по виду места пути', () => {
       expect(all.items.length).toBeGreaterThan(1);
     });
   });
+
+  // ── Порядок «Все места» и «Закрыто» на плитке (13.12, Эскиз) ───────────────
+  //
+  // Первая страница /places состояла из одних вулканов. Теперь «Все места»
+  // без фильтров: без снимка — в конец, место с туром — вперёд, дальше виды
+  // по очереди. Судится сам queryCatalog на схеме прода (window-функция в
+  // ORDER BY, LATERAL с EXISTS по турам, окно до LIMIT).
+  describe('порядок «Все места» и «Закрыто» (13.12)', () => {
+    const created = { tours: [] as string[], partners: [] as string[], places: [] as string[], photos: [] as string[] };
+    const ark: Record<string, string> = {};
+    const SCENE: Array<[string, string, boolean, number]> = [
+      // [название, вид, есть снимок, длина описания]
+      ...Array.from({ length: 10 }, (_, i): [string, string, boolean, number] => [`ПП Вулкан ${String(i + 1).padStart(2, '0')}`, 'volcano', true, 900 - i * 10]),
+      ['ПП Озеро А', 'lake', true, 300], ['ПП Озеро Б', 'lake', true, 200], ['ПП Озеро В', 'lake', true, 100],
+      ['ПП Источник А', 'hot_spring', true, 300], ['ПП Источник Б', 'hot_spring', true, 200],
+      ['ПП Бухта А', 'bay', true, 300], ['ПП Бухта Б', 'bay', true, 200],
+      ['ПП Водопад', 'waterfall', true, 300],
+      ['ПП Вулкан без снимка', 'volcano', false, 5000],
+      ['ПП Озеро без снимка', 'lake', false, 5000],
+    ];
+
+    beforeAll(async () => {
+      const partner = await pool.query<{ id: string }>(
+        `INSERT INTO partners (name, slug, category, contact, contacts, is_public, status)
+         VALUES ('пп-компания', 'пп-компания', 'operator', '{}'::jsonb, '{}'::jsonb, TRUE, 'active') RETURNING id::text`,
+      );
+      const op = partner.rows[0].id;
+      created.partners.push(op);
+      for (const [title, type, photo, len] of SCENE) {
+        const id = `place-${title}`;
+        const r = await pool.query<{ ark_id: string }>(
+          `INSERT INTO places (id, ark_id, name, description, lat, lng, location_type, is_visible)
+           VALUES ($4::text, gen_random_uuid(), $1::text, repeat('я', $2::int), 53.2, 158.8, $3, TRUE) RETURNING ark_id::text`,
+          [title, len, type, id],
+        );
+        created.places.push(id);
+        ark[title] = r.rows[0].ark_id;
+        if (photo) {
+          await pool.query(`INSERT INTO ai_route_images (route_id, model) VALUES ($1::uuid, 'wikimedia')`, [r.rows[0].ark_id]);
+          created.photos.push(r.rows[0].ark_id);
+        }
+      }
+      // Туры: к самому «слабому» озеру Б и к последнему вулкану — они выходят вперёд.
+      for (const title of ['ПП Озеро В', 'ПП Вулкан 10']) {
+        const t = await pool.query<{ id: string }>(
+          `INSERT INTO operator_tours (operator_id, title, base_price, price_unit, max_participants,
+                                       is_active, is_published, activity_type, duration_hours, main_place_id)
+           VALUES ($1, $2, 5000, 'per_person', 10, TRUE, TRUE, 'hiking', 6, $3) RETURNING id::text`,
+          [op, `ПП тур ${title}`, `place-${title}`],
+        );
+        created.tours.push(t.rows[0].id);
+      }
+      // Закрытое место: запись самого места, is_open = false.
+      await pool.query(`INSERT INTO location_real_time_status (agent_route_id, is_open) VALUES ($1::uuid, FALSE)`, [ark['ПП Вулкан 03']]);
+    });
+
+    afterAll(async () => {
+      await pool.query('DELETE FROM location_real_time_status WHERE agent_route_id = ANY($1::uuid[])', [Object.values(ark)]);
+      await pool.query('DELETE FROM operator_tours WHERE id = ANY($1::bigint[])', [created.tours]);
+      await pool.query('DELETE FROM ai_route_images WHERE route_id = ANY($1::uuid[])', [created.photos]);
+      await pool.query('DELETE FROM partners WHERE id = ANY($1::uuid[])', [created.partners]);
+      await pool.query('DELETE FROM places WHERE id = ANY($1::text[])', [created.places]);
+    });
+
+    const feed = (page: number, limit = 6, extra: Record<string, string> = {}) =>
+      queryCatalog(schema.parse({ kind: 'place', sort: 'recommended', page: String(page), limit: String(limit), ...extra }));
+    const mine = (items: Array<{ title: string }>) => items.filter((i) => i.title.startsWith('ПП ')).map((i) => i.title);
+
+    it('первая страница — не одни вулканы: места с туром вперёд, дальше виды по очереди', async () => {
+      const { items } = await feed(1, 12);
+      const first = items.filter((i) => i.title.startsWith('ПП '));
+      expect(first.length).toBe(12);
+      // Места с туром — в начале выдачи, хотя «Озеро В» слабее по описанию, а «Вулкан 10» последний.
+      expect(first.slice(0, 2).map((i) => i.title).sort()).toEqual(['ПП Вулкан 10', 'ПП Озеро В']);
+      const types = new Set(first.map((i) => i.locationType));
+      expect(types).toEqual(new Set(['volcano', 'lake', 'hot_spring', 'bay', 'waterfall']));
+      expect(first.filter((i) => i.locationType === 'volcano').length).toBeLessThan(first.length);
+    });
+
+    it('страницы не пересекаются и ничего не теряют: каждое место ровно один раз', async () => {
+      const seen: string[] = [];
+      let total = 0;
+      for (let page = 1; page <= 20; page++) {
+        const r = await feed(page, 6);
+        total = r.meta.total;
+        if (r.items.length === 0) break;
+        seen.push(...r.items.map((i) => i.id));
+      }
+      expect(seen.length).toBe(total);
+      expect(new Set(seen).size).toBe(seen.length);
+    });
+
+    it('место без снимка — в конце выдачи, даже с описанием длиннее остальных', async () => {
+      const all = mine((await feed(1, 2000)).items);
+      expect(all.slice(-2).sort()).toEqual(['ПП Вулкан без снимка', 'ПП Озеро без снимка']);
+    });
+
+    it('фильтры по виду честны: «Вулканы» — только вулканы, «Озёра» — только озёра, прежним порядком; «Термальные» — только hot_spring', async () => {
+      const v = await feed(1, 2000, { location_type: 'volcano' });
+      expect(v.items.every((i) => i.locationType === 'volcano')).toBe(true);
+      // Прежний порядок: снимок есть → длиннее описание выше (Вулкан 01 … 10), без снимка — в конце.
+      expect(mine(v.items)).toEqual([...Array.from({ length: 10 }, (_, i) => `ПП Вулкан ${String(i + 1).padStart(2, '0')}`), 'ПП Вулкан без снимка']);
+      const l = await feed(1, 2000, { location_type: 'lake' });
+      expect(l.items.every((i) => i.locationType === 'lake')).toBe(true);
+      const h = await feed(1, 2000, { location_type: 'hot_spring' });
+      expect(h.items.every((i) => i.locationType === 'hot_spring')).toBe(true);
+      expect(mine(h.items)).toEqual(['ПП Источник А', 'ПП Источник Б']);
+    });
+
+    it('поиск идёт прежним порядком (озёра со снимком по длине описания, без снимка — в конце), а sort=title — по названию', async () => {
+      const r = await queryCatalog(schema.parse({ kind: 'place', q: 'ПП Озеро', sort: 'recommended', limit: '50' }));
+      expect(mine(r.items)).toEqual(['ПП Озеро А', 'ПП Озеро Б', 'ПП Озеро В', 'ПП Озеро без снимка']);
+      const t = await queryCatalog(schema.parse({ kind: 'place', sort: 'title', limit: '2000' }));
+      const titles = mine(t.items);
+      expect(titles).toHaveLength(SCENE.length);
+      expect(titles.indexOf('ПП Бухта А')).toBeLessThan(titles.indexOf('ПП Вулкан 01'));
+    });
+
+    it('«Закрыто»: isOpen === false только у места с записью is_open = false; у остальных — null или true, не false', async () => {
+      const { items } = await feed(1, 2000);
+      const closed = items.filter((i) => i.isOpen === false).map((i) => i.title);
+      expect(closed).toEqual(['ПП Вулкан 03']);
+    });
+
+    it('сбой подзапроса про туры не прячется: порядок строится одним запросом без N+1', async () => {
+      const { pool: appPool } = await import('@/lib/db-pool');
+      const spy = vi.spyOn(appPool, 'query');
+      try {
+        await feed(1, 24);
+        const selects = spy.mock.calls.map((c) => String(c[0])).filter((s) => /FROM agent_route_knowledge ark/.test(s));
+        // Данные и счёт — два запроса к каталогу, не по запросу на место.
+        expect(selects.length).toBeLessThanOrEqual(2);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+  });
 });
 
 /**

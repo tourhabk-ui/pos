@@ -25,6 +25,7 @@ export function TourKuzmichAsk({ tourId, title }: { tourId: number; title: strin
         primaryHref={kuzmichAskHref(tourAskQuestion(title))}
         primaryLabel="Спросить Кузьмича"
         compact
+        labels
         startContext={{ kind: 'tour', tourId }}
       />
     </>
