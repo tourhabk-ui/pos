@@ -12,7 +12,8 @@ import { tourPath } from '@/lib/tours/tour-url';
 import { reachForTour } from '@/lib/partners/reach';
 import TourDetailClient from './_TourDetailClient';
 import TourSafetyToday from '@/components/tours/TourSafetyToday';
-import { loadTourSafetyToday } from '@/lib/tours/tour-safety-today';
+import { loadTourSafetyToday, safetyFoldSummary, shouldShowSafetyToday } from '@/lib/tours/tour-safety-today';
+import { curatedTourFaq } from '@/lib/tours/tour-faq-curated';
 import { withoutGroupSize } from '@/lib/tours/client-tour';
 import { buildTourStructuredData } from '@/lib/seo/tour-structured-data';
 import { tourHeroImage } from '@/lib/tours/hero-image';
@@ -152,6 +153,15 @@ export default async function CatalogTourDetailPage({ params }: Props) {
       seasonEnd: tour.season_end ?? null,
     }),
   ]);
+  // «Безопасность маршрута сегодня» — только когда за ней есть что сказать:
+  // закрытие, предупреждение (в том числе без слов о закрытии — шторм, лавины,
+  // пепел), записанный код KVERT или спокойный прочитанный статус. Серую
+  // плашку без данных вместо неё не рисуем (макет Эскиза v2, слово владельца
+  // 12.12): человека ведут спокойные ссылки на /weather и /svodka, а настоящее
+  // закрытие по-прежнему красное и на виду. Правило — `shouldShowSafetyToday`
+  // (ревью Эскиза #4319: при «парк не привязан» предупреждение не теряется).
+  const safetyFold = safetyFoldSummary(safetyToday);
+  const showSafetyToday = shouldShowSafetyToday(safetyToday, safetyFold);
   const promotions = promoRead.state === 'ok' ? promoRead.items.map(promotionView) : [];
   // Расписания нет, а оператору есть куда написать — первым путём на карточке
   // идёт запрос мест (04.10). «Не смог прочитать» (null) — не повод менять
@@ -224,7 +234,7 @@ export default async function CatalogTourDetailPage({ params }: Props) {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: jsonLdHtml(structuredData) }}
       />
-      <TourDetailClient compactDates={compactDates} newsChannel={newsChannel} prefill={prefill} tour={clientTour} safetyToday={<TourSafetyToday data={safetyToday} />} reviews={reviews} askSeatsFirst={askSeatsFirst} seasonWindow={seasonWindow} seasonNote={seasonNote} anyDate={anyDate} placeOffers={placeOffers} calendarRange={calendarRangeOf(dates?.first, dates?.last)} promotions={promotions} closure={tourClosure((tour as { slug?: string | null }).slug)} relatedTours={<RelatedTours items={related} />} />
+      <TourDetailClient compactDates={compactDates} newsChannel={newsChannel} prefill={prefill} tour={clientTour} safetyToday={showSafetyToday ? <TourSafetyToday data={safetyToday} /> : null} curatedFaq={curatedTourFaq({ id: tour.id, slug: (tour as { slug?: string | null }).slug ?? null })} reviews={reviews} askSeatsFirst={askSeatsFirst} seasonWindow={seasonWindow} seasonNote={seasonNote} anyDate={anyDate} placeOffers={placeOffers} calendarRange={calendarRangeOf(dates?.first, dates?.last)} promotions={promotions} closure={tourClosure((tour as { slug?: string | null }).slug)} relatedTours={<RelatedTours items={related} />} />
     </>
   );
 }

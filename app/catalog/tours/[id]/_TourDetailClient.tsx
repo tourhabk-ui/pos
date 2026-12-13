@@ -51,7 +51,6 @@ import DescriptionWithFishLinks from '@/components/shared/DescriptionWithFishLin
 import FishSeasonCalendar from '@/components/tours/FishSeasonCalendar';
 import { detectFishSpecies, seasonMonthsBetween } from '@/lib/fish-species';
 import { plural } from '@/lib/home/data-freshness';
-import { UNKNOWN_ORIGIN_TEXT } from '@/lib/safety/alert-origin';
 
 /* ─── Labels ─── */
 
@@ -74,10 +73,10 @@ import { TourPromotions } from '@/components/tours/TourPromotions';
 // и /api/tours (#3487): одно поле — одна строка на всех поверхностях.
 import { priceSum, priceUnitWords } from '@/lib/tours/price-label';
 import { aboutEmptyText, cardDuration } from '@/lib/tours/card-facts';
-import { tourSeasonWords, type CalendarRange } from '@/lib/tours/season-words';
+import { tourSeasonWords, SEASON_NOT_RECORDED, type CalendarRange } from '@/lib/tours/season-words';
 import { programSteps } from '@/lib/tours/describe';
 import { tourCancellation } from '@/lib/tours/cancellation-words';
-import { tourFaq, tourPaymentLine } from '@/lib/tours/tour-faq';
+import { tourFaq, tourPaymentLine, tourRequestNote, type CuratedTourFaq } from '@/lib/tours/tour-faq';
 import FaqSection from '@/components/faq/FaqSection';
 
 /* Шрифты платформы: Playfair — дисплей (голос края), JetBrains Mono — метки. */
@@ -89,8 +88,14 @@ const FM = 'var(--font-jetbrains, ui-monospace, monospace)';
  */
 const NUMS: React.CSSProperties = { fontVariantNumeric: 'lining-nums tabular-nums' };
 
-/** Крошка поверх фото: белая альфа допустима (§2), высота тач-цели 44px. */
-const CRUMB = 'pointer-events-auto inline-flex items-center min-h-[44px] px-1 text-white/85 hover:text-white visited:text-white/85 hover:no-underline transition-colors';
+/**
+ * Крошка под фото на сплошном фоне страницы (макет Эскиза v2): цвет — на каждой
+ * ссылке (глобальное a{color} перебивает цвет, заданный на nav), тач-цель 44px.
+ */
+const CRUMB = 'inline-flex items-center min-h-[44px] px-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:no-underline transition-colors';
+
+/** Высота плоской шапки (52 px) — место под фиксированную шапку, пока она не в потоке. */
+const FLAT_HEADER_SPACER = 'calc(env(safe-area-inset-top, 0px) + 52px)';
 
 /* ─── Types ─── */
 
@@ -301,40 +306,6 @@ function formatPrice(p: number): string {
   return new Intl.NumberFormat('ru-RU').format(p) + ' ₽';
 }
 
-/* ─── Статус дня (fail-soft: нет данных — блока нет) ─── */
-
-interface DayStatus { title: string | null; source: string; hasAlert: boolean }
-
-function useDayStatus(): DayStatus | null {
-  const [status, setStatus] = useState<DayStatus | null>(null);
-
-  useEffect(() => {
-    const ctrl = new AbortController();
-    fetch('/api/public/safety-status', { signal: ctrl.signal })
-      .then(r => (r.ok ? r.json() : null))
-      .then((d: unknown) => {
-        if (!d || typeof d !== 'object') return;
-        const data = (d as Record<string, unknown>).data;
-        if (!data || typeof data !== 'object') return;
-        const o = data as Record<string, unknown>;
-        // Источник недоступен — статуса дня нет (fail-soft), а не «спокойно».
-        if (o.unavailable === true) return;
-        setStatus({
-          title: typeof o.topTitle === 'string' ? o.topTitle : null,
-          // Источник приходит с ответом (происхождение верхней тревоги —
-          // lib/safety/alert-origin.ts). Нет строки — «не записан», а не имя
-          // первой попавшейся ленты: до 17.09 здесь стояло «КБГС РАН».
-          source: typeof o.source === 'string' ? o.source : UNKNOWN_ORIGIN_TEXT,
-          hasAlert: o.hasAlert === true,
-        });
-      })
-      .catch(() => { /* тихо: статус дня — необязательный блок */ });
-    return () => ctrl.abort();
-  }, []);
-
-  return status;
-}
-
 /* ─── Stars ─── */
 
 function Stars({ rating }: { rating: number }) {
@@ -376,9 +347,8 @@ function SectionTitle({ children, icon: Icon, iconColor }: {
 
 /* ─── Main Component ─── */
 
-function TourDetailInner({ compactDates = null, tour, reviews = [], askSeatsFirst = false, seasonWindow = null, seasonNote = null, anyDate = false, placeOffers = null, calendarRange = null, promotions = [], prefill = {}, closure = null, safetyToday = null, relatedTours = null, newsChannel }: { /** Ближайшие даты для строки под ценой (SSR): только даты и режим, без чисел мест. */ compactDates?: CompactDates | null; prefill?: { date?: string; guests?: number }; closure?: RouteClosure | null; /** Блок «Безопасность маршрута сегодня» — серверный компонент (SSR), клиент только ставит его на место. */ safetyToday?: ReactNode; /** «Похожие туры» — серверный компонент (SSR), ставится после сетки с формой (Эскиз 07.12). */ relatedTours?: ReactNode; /** Новостной канал подвала — считает сервер по заголовкам запроса (lib/seo/news-channel). */ newsChannel: NewsChannelLink; tour: TourFull; reviews?: TourReview[]; askSeatsFirst?: boolean; seasonWindow?: SeasonWindowView | null; seasonNote?: string | null; /** Тур принимает заявку на любую дату (`acceptsAnyDate`). */ anyDate?: boolean; placeOffers?: PlaceOffersView | null; /** Первая и последняя дата календаря — подпись сезона, когда он не записан (#3487). */ calendarRange?: CalendarRange | null; promotions?: TourPromotionView[] }) {
+function TourDetailInner({ compactDates = null, tour, reviews = [], askSeatsFirst = false, seasonWindow = null, seasonNote = null, anyDate = false, placeOffers = null, calendarRange = null, promotions = [], prefill = {}, closure = null, safetyToday = null, relatedTours = null, curatedFaq = null, newsChannel }: { /** Ближайшие даты для строки под ценой (SSR): только даты и режим, без чисел мест. */ compactDates?: CompactDates | null; prefill?: { date?: string; guests?: number }; closure?: RouteClosure | null; /** Блок «Безопасность маршрута сегодня» — серверный компонент (SSR), клиент только ставит его на место. */ safetyToday?: ReactNode; /** «Похожие туры» — серверный компонент (SSR), ставится после сетки с формой (Эскиз 07.12). */ relatedTours?: ReactNode; /** Подготовленные ответы FAQ этого тура (Связной, 12.12) — читает сервер, вливаются в тот же FAQPage. */ curatedFaq?: CuratedTourFaq | null; /** Новостной канал подвала — считает сервер по заголовкам запроса (lib/seo/news-channel). */ newsChannel: NewsChannelLink; tour: TourFull; reviews?: TourReview[]; askSeatsFirst?: boolean; seasonWindow?: SeasonWindowView | null; seasonNote?: string | null; /** Тур принимает заявку на любую дату (`acceptsAnyDate`). */ anyDate?: boolean; placeOffers?: PlaceOffersView | null; /** Первая и последняя дата календаря — подпись сезона, когда он не записан (#3487). */ calendarRange?: CalendarRange | null; promotions?: TourPromotionView[] }) {
   const router = useRouter();
-  const dayStatus = useDayStatus();
   const [wishlisted, setWishlisted] = useState(false);
   const [wishlistLoading, setWishlistLoading] = useState(false);
   const [wishlistError, setWishlistError] = useState<string | null>(null);
@@ -560,8 +530,8 @@ function TourDetailInner({ compactDates = null, tour, reviews = [], askSeatsFirs
   const program = useMemo(() => programSteps(tour.program), [tour.program]);
   const cancellation = useMemo(() => tourCancellation(tour), [tour]);
   const faqItems = useMemo(
-    () => tourFaq(tour, { acceptsPayments: platformAcceptsPayments(), calendar: calendarRange }),
-    [tour, calendarRange],
+    () => tourFaq(tour, { acceptsPayments: platformAcceptsPayments(), calendar: calendarRange, curated: curatedFaq }),
+    [tour, calendarRange, curatedFaq],
   );
   const contacts = useMemo(() => toContacts(tour.operator_contacts), [tour.operator_contacts]);
   const { primary: primaryContacts, more: moreContacts } = useMemo(() => splitOperatorContacts(contacts), [contacts]);
@@ -581,19 +551,25 @@ function TourDetailInner({ compactDates = null, tour, reviews = [], askSeatsFirs
     [tour.title, tour.short_description, tour.description, program],
   );
 
-  // Инструментная полоса героя: только подтверждённые данными факты
-  // Полоса фактов — ЕДИНСТВЕННОЕ место для сезона, длительности и сложности.
-  // Раньше сезон дублировался пилюлей в углу героя: один и тот же факт дважды на
-  // одном экране. Размера группы здесь нет совсем (04.12).
-  // Значение сложности берём КОРОТКОЕ: под меткой «Сложность» полная форма
-  // давала заикание «СЛОЖНОСТЬ · Средняя сложность».
-  const instrument: { k: string; v: string }[] = [];
-  instrument.push({ k: 'Сезон', v: seasonStrip });
-  if (durationLabel) instrument.push({ k: 'Длится', v: durationLabel });
-  if (tour.difficulty) {
-    const short = difficultyLabel(tour.difficulty, true);
-    if (short) instrument.push({ k: 'Сложность', v: short });
-  }
+  // Строка фактов под названием (макет Эскиза v2): одна строка, только то, что
+  // записано. Пустое поле не выводится совсем — ни «Сезон: —», ни «не указано».
+  // Сезон — лишь записанный (по календарю оператора его говорит блок дат ниже).
+  // Размера группы здесь нет (правило владельца 07.11 и 04.12: в браузер не идёт).
+  const seasonRecorded = seasonStrip !== SEASON_NOT_RECORDED && !seasonStrip.startsWith('не записан');
+  const shortText = (tour.short_description ?? '').trim();
+  const placeText = (tour.location_name ?? '').trim();
+  // Место — если подпись под названием его уже не называет: два раза одно и то же не нужно.
+  const placeShown = placeText && !shortText.toLowerCase().includes(placeText.toLowerCase());
+  const factsLine = [
+    durationLabel,
+    tour.difficulty ? difficultyLabel(tour.difficulty, true) : null,
+    seasonRecorded ? seasonStrip : null,
+    placeShown ? placeText : null,
+  ].filter((v): v is string => typeof v === 'string' && v.trim() !== '' && !/не указан|не записан/i.test(v)).join(' · ');
+  // «Входит: …» под ценой: первые пункты состава, остальное — по ссылке на полный список.
+  const INCLUDED_SHOWN = 4;
+  const includedShown = included.map(s => String(s).trim()).filter(Boolean).slice(0, INCLUDED_SHOWN);
+  const includedMore = Math.max(0, included.length - includedShown.length);
 
   return (
     // Мобайл-отступ снизу — под контекстную панель цены (64px + safe-area).
@@ -601,158 +577,130 @@ function TourDetailInner({ compactDates = null, tour, reviews = [], askSeatsFirs
     // развилка 5: навигацию даёт общая шапка), поэтому и резерва под неё нет —
     // прежние pb-40 и mb-[60px] держали пустую полосу под то, чего нет.
     <div className="pb-24 lg:pb-0" style={{ background: 'var(--bg-primary)' }}>
-      {/* Общая шапка: логотип, тема, ЛК и единственная SOS. Над фото героя —
-          прозрачная, после прокрутки — сплошная (overPhoto). Монтируется здесь,
-          в клиенте, а не в page.tsx: обе страницы карточки (§11) получают её
-          сами. */}
-      <Header overPhoto />
-      {/* ═══ Кино-герой ═══ */}
-      {/* Высота — НЕ фиксированная (11.11, гид Андрей Запорожец: «кнопка обстановка не
-          даёт прочитать название тура»). Прежде герой стоял высотой min(64vh, 560px), а
-          текст прижимался к низу абсолютом: длинное название и описание росли вверх,
-          уходили под плашку «Обстановка в крае», и крошки обрезал край героя. Теперь
-          плашка и текст в потоке колонки, и длинный текст растит героя, а не наезжает. */}
-      <header data-testid="tour-hero" className="relative overflow-hidden flex flex-col" style={{ minHeight: 'max(380px, min(64vh, 560px))', paddingTop: 'calc(env(safe-area-inset-top, 0px) + 72px)', background: 'var(--bg-hover)' }}>
-        {heroImg ? (
+      {/* Чистая синяя шапка (--header-bg, макет Эскиза v2, слово владельца 12.12): общая
+          шапка с «SOS · 112» (белая, красная обводка, 44 px, на своём месте).
+          Монтируется здесь, в клиенте, а не в page.tsx: обе страницы карточки
+          (§11) получают её сами. SOS несёт Header — своей копии на карточке
+          нет (сторож sos-always-reachable); над фото шапки больше нет
+          (overPhoto={false}): фото начинается под ней, а не под полупрозрачной
+          полосой, поэтому и «Обстановки в крае» поверх фото больше нет. */}
+      <Header overPhoto={false} flat />
+      {/* Шапка фиксирована, а не липкая: место под неё занимает распорка. */}
+      <div aria-hidden style={{ height: FLAT_HEADER_SPACER }} />
+
+      {/* ═══ Фото тура — во всю ширину, без наложенного текста ═══
+          Нет фото — контейнера нет вовсе (никакой пустой серой полосы). */}
+      {heroImg && (
+        <div data-testid="tour-hero" className="relative w-full overflow-hidden bg-[var(--bg-hover)]" style={{ height: 'clamp(212px, 40vw, 440px)' }}>
           <button className="absolute inset-0 w-full h-full" onClick={() => setLightbox(0)} aria-label="Открыть фото">
             {/* 1280-вариант: оптимизатор Next выключен (unoptimized), и без
-                нарезки герой грузил оригинал — на полевом EDGE десятки секунд. */}
-            {/* objectPosition 50% 30%, а не умолчание «центр». Герой — широкая
-                полоса, а фото операторов сплошь портретные (960x1280): при
-                центровке видна вертикальная середина кадра, и человек на фото
-                остаётся без головы. Тридцать процентов держат лица и рыбу в
-                руках в кадре, а на горизонтальных снимках показывают верх, где
-                и находится предмет съёмки. Правило владельца 23.08: «чтоб
-                голову не обрезал». */}
-            {/* Не шире колонки страницы: на мониторе 1920 снимок 900–1280 px
-                растягивался вдвое (владелец 14.10, components/media/HeroPhoto). */}
+                нарезки герой грузил оригинал — на полевом EDGE десятки секунд.
+                objectPosition 50% 30% (23.08, «чтоб голову не обрезал»): фото
+                операторов сплошь портретные, и центровка оставляла человека
+                без головы. Не шире колонки страницы на мониторе (14.10). */}
             <HeroPhoto src={heroImg} alt={tour.title} objectPosition="50% 30%" filter="saturate(1.1) contrast(1.03)" />
           </button>
-        ) : (
-          <div className="absolute inset-0 flex items-center justify-center"><MapPin className="w-16 h-16 text-[var(--text-muted)]" /></div>
-        )}
-        {/* Скрим без прозрачного «окна» посередине: прежний градиент был
-            полностью прозрачен на 26–42% высоты, и белый заголовок ложился на
-            снег и небо (аудит П6, #67/#72). Верх держит шапку, низ — текст. */}
-        <div className="absolute inset-0 pointer-events-none" style={{ background: 'linear-gradient(180deg, rgba(8,11,14,.55) 0%, rgba(8,11,14,.18) 20%, rgba(8,11,14,.35) 40%, rgba(8,11,14,.88) 100%)' }} />
-
-        {/* Под шапкой: статус дня (стекло разрешено — это контекст, §2).
-            SOS здесь больше нет — она в общей шапке, фиксированной на каждом
-            экране; вторая кнопка того же действия на экране запрещена (#887). */}
-        {dayStatus && (
-          <div data-testid="tour-hero-status" className="relative z-[2] px-4 flex items-start">
-            <Link
-              href="/safety"
-              className="fx-solid-on-photo inline-flex items-center gap-2 rounded-2xl px-3 py-2 text-xs font-semibold uppercase tracking-wider text-white hover:text-white hover:no-underline transition-colors"
-              style={{ fontFamily: FM, minHeight: 44 }}
+          {/* «Фото: автор» — только у записанных кадров (26.10), на кадре в
+              углу, как в макете; нет записи об авторе — подписи нет. */}
+          {photoCreditLine && (
+            <span
+              data-testid="tour-photo-credit"
+              className="pointer-events-none absolute bottom-2 right-2 z-[2] max-w-[85%] truncate rounded-md px-2 py-0.5 text-xs text-white"
+              style={{ background: 'rgba(15,23,42,.72)' }}
             >
-              <span
-                className="w-2 h-2 rounded-full shrink-0"
-                style={{ background: dayStatus.hasAlert ? 'var(--warning)' : 'var(--success)' }}
-              />
-              {/* Подпись именно «в крае»: индикатор отражает обстановку по
-                  Камчатке целиком, а не по этому туру. Без такой подписи точка
-                  читалась бы как оценка безопасности конкретной поездки. */}
-              Обстановка в крае
-            </Link>
-            {/* Пилюли сезона здесь НЕТ: сезон уже стоит в полосе фактов внизу
-                героя. Два одинаковых «Июн — Сен» на одном экране — небрежность. */}
-          </div>
-        )}
-
-        {/* Заголовок конкретного события здесь НЕ печатаем. /api/public/safety-status
-            отдаёт максимальный по краю алерт без привязки к географии тура: на
-            карточке сплава по Быстрой всплывало «риск схода оползней с вулкана
-            Мутновского» — до этой реки оттуда далеко. Чужое предупреждение на
-            карточке тура не просто бесполезно, оно размывает доверие к
-            настоящему: релевантные предупреждения даёт SafetyWarnings по
-            tourId — ниже по странице, и они действительно про этот тур. */}
-
-        {/* Подложка привязана к текстовому блоку, а не к процентам героя:
-            тёмный низ начинается над крошками и держит заголовок, описание и
-            полосу фактов на любом кадре (аудит П6, #67/#72). */}
-        <div data-testid="tour-hero-text" className="relative mt-auto pointer-events-none bg-gradient-to-t from-black/70 via-black/40 to-transparent pt-16">
-          <div className="max-w-6xl mx-auto px-4 sm:px-6 pb-9">
-            {/* Цвет — на КАЖДОЙ ссылке: цвет, заданный на <nav>, перебивало
-                глобальное a{color:var(--ocean)}, и крошки выходили бирюзой по
-                небу (1.4–2:1). Зона нажатия — 44px (аудит П6, #31/#32/#66). */}
-            <nav aria-label="Хлебные крошки" className="flex items-center gap-1 text-[13px] mb-2 -ml-1" style={{ fontFamily: FM }}>
-              <Link href="/" className={CRUMB}>Главная</Link>
-              <ChevronRight className="w-3 h-3 text-white/60" aria-hidden />
-              <Link href="/catalog" className={CRUMB}>Туры</Link>
-              {/* Тура без вида занятия крошка вела на /catalog?activity_type=null
-                  (выгрузка Search Console 28.11): пустой вид — пункта нет. */}
-              {tour.activity_type && (
-                <>
-                  <ChevronRight className="w-3 h-3 text-white/60" aria-hidden />
-                  <Link href={`/catalog?activity_type=${encodeURIComponent(tour.activity_type)}`} className={CRUMB}>{activity}</Link>
-                </>
-              )}
-            </nav>
-
-            {tour.activity_type && (
-              <div data-testid="tour-hero-activity" className="flex items-center gap-2.5 mb-3">
-                <span className="w-6 h-0.5 bg-[var(--accent)]" />
-                <span className="text-[12px] font-semibold uppercase tracking-[0.2em]" style={{ fontFamily: FM, color: '#fff' }}>{activity}</span>
-              </div>
-            )}
-
-            <h1 className="text-white max-w-[16ch]" style={{ fontFamily: FD, fontWeight: 700, fontSize: 'clamp(30px,5vw,56px)', lineHeight: 1.04, letterSpacing: '-0.02em', textShadow: '0 2px 34px rgba(0,0,0,.4)', textWrap: 'balance' }}>
-              {tour.title}
-              {/* Оператор в H1 (Сыщик 21.11, T3): тур с именем места или
-                  маршрута повторял их H1. Тире — для текста заголовка, на
-                  экране оператор — второй строкой мельче. */}
-              {tourHeadingTail(tour.operator_name) && (
-                <>
-                  <span className="sr-only"> — </span>
-                  <span data-h1-operator="" className="block mt-2" style={{ fontSize: 'max(12px, 0.42em)', fontWeight: 500, letterSpacing: 0, opacity: 0.85 }}>
-                    {tourHeadingTail(tour.operator_name)}
-                  </span>
-                </>
-              )}
-            </h1>
-
-            {/* Самодостаточный ответ в первом экране (SEO-аудит 06.08): AI-поиск
-                берёт ~44% цитат из первых 30% страницы, а до этой правки выше
-                сгиба стояло только название. Текст — подтверждённое описание
-                оператора, из «О туре» он ушёл, чтобы не дублироваться. */}
-            {tour.short_description && (
-              <p className="mt-4 max-w-[52ch] text-[15px] leading-relaxed" style={{ color: 'rgba(255,255,255,.92)', textShadow: '0 1px 18px rgba(0,0,0,.45)' }}>
-                {tour.short_description}
-              </p>
-            )}
-
-            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 mt-4 text-sm" style={{ color: 'rgba(255,255,255,.9)' }}>
-              {rating > 0 && (
-                <span className="flex items-center gap-1.5"><Star className="w-4 h-4 text-[var(--warning)] fill-[var(--warning)]" />{rating.toFixed(1)}{tour.review_count ? <span className="opacity-70">· {tour.review_count}</span> : null}</span>
-              )}
-              <span className="flex items-center gap-1.5"><MapPin className="w-4 h-4 opacity-80" />{tour.location_name ?? location}</span>
-            </div>
-
-            {instrument.length > 0 && (
-              // На телефоне — одна строка сеткой: при flex-wrap «Сложность»
-              // уходила одна во второй ряд, оставляя ~260px пустого стекла
-              // (аудит П6, #140). С sm — прежняя пилюля по содержимому.
-              <div
-                className="fx-solid-on-photo mt-6 grid sm:inline-flex sm:flex-wrap rounded-2xl overflow-hidden pointer-events-auto"
-                style={{ gridTemplateColumns: `repeat(${instrument.length}, minmax(0, 1fr))` }}
-              >
-                {instrument.map((c, i) => (
-                  <div key={c.k} className="min-w-0 px-2.5 sm:px-4 py-2.5" style={i > 0 ? { boxShadow: 'inset 1px 0 0 rgba(255,255,255,.12)' } : undefined}>
-                    <div className="text-xs uppercase tracking-[0.06em] sm:tracking-[0.14em] truncate" style={{ fontFamily: FM, color: 'rgba(255,255,255,.7)' }}>{c.k}</div>
-                    {/* На телефоне значение переносится (10.11): в колонке ~110 px
-                        «30 окт — 15 ноя 2026» в одну строку залезало на «1 день»
-                        соседней ячейки. С sm полоса — пилюля по содержимому. */}
-                    <div className="text-sm font-semibold text-white mt-1 leading-snug break-words sm:whitespace-nowrap" style={{ fontFamily: FD, ...NUMS }}>{c.v}</div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+              {photoCreditLine}
+            </span>
+          )}
         </div>
-      </header>
+      )}
 
       <div className="max-w-6xl mx-auto px-4 sm:px-6">
+        <div data-testid="tour-first-screen" className="pt-1 lg:pt-3">
+          {/* Крошки — настоящие ссылки; тур без вида занятия не получает
+              пункт со ссылкой на /catalog?activity_type=null (28.11). */}
+          <nav aria-label="Хлебные крошки" className="flex flex-wrap items-center gap-x-1 text-xs">
+            <Link href="/" className={CRUMB}>Главная</Link>
+            <ChevronRight className="w-3 h-3 text-[var(--text-muted)]" aria-hidden />
+            <Link href="/catalog" className={CRUMB}>Туры</Link>
+            {tour.activity_type && (
+              <>
+                <ChevronRight className="w-3 h-3 text-[var(--text-muted)]" aria-hidden />
+                <Link href={`/catalog?activity_type=${encodeURIComponent(tour.activity_type)}`} className={CRUMB}>{activity}</Link>
+              </>
+            )}
+          </nav>
+
+          <h1 className="text-[var(--text-primary)] max-w-[28ch]" style={{ fontFamily: FD, fontWeight: 700, fontSize: 'clamp(24px,4vw,40px)', lineHeight: 1.15, letterSpacing: '-0.01em', textWrap: 'balance' }}>
+            {tour.title}
+            {/* Оператор в H1 (Сыщик 21.11, T3): тур с именем места или
+                маршрута повторял их H1. Тире — для текста заголовка, на
+                экране оператор — второй строкой мельче. */}
+            {tourHeadingTail(tour.operator_name) && (
+              <>
+                <span className="sr-only"> — </span>
+                <span data-h1-operator="" className="block mt-1 text-[var(--text-secondary)]" style={{ fontSize: 'max(12px, 0.42em)', fontWeight: 500, letterSpacing: 0 }}>
+                  {tourHeadingTail(tour.operator_name)}
+                </span>
+              </>
+            )}
+          </h1>
+
+          {/* Самодостаточный ответ в первом экране (SEO-аудит 06.08): AI-поиск
+              берёт ~44% цитат из первых 30% страницы. Текст — подтверждённое
+              описание оператора, из «О туре» он ушёл, чтобы не дублироваться.
+              Сжат до двух строк (весь текст при этом в HTML). */}
+          {tour.short_description && (
+            <p className="mt-1.5 max-w-[60ch] text-sm leading-snug text-[var(--text-secondary)] line-clamp-2">
+              {tour.short_description}
+            </p>
+          )}
+
+          {/* Факты — одной строкой, без пустых полей и без размера группы. */}
+          {factsLine && (
+            <p data-testid="tour-facts" className="mt-1.5 text-sm text-[var(--text-secondary)] tabular-nums" style={NUMS}>{factsLine}</p>
+          )}
+          {rating > 0 && (
+            <p className="mt-1.5 flex items-center gap-1.5 text-sm text-[var(--text-secondary)]">
+              <Star className="w-4 h-4 text-[var(--warning)] fill-[var(--warning)]" aria-hidden />
+              {rating.toFixed(1)}{tour.review_count ? <span className="opacity-70">· {tour.review_count}</span> : null}
+            </p>
+          )}
+
+          {/* ═══ Решение — только мобайл (аудит мобильной компоновки, этап 1).
+              Цена, состав и путь к заявке стоят сразу под названием, а не за
+              описанием, программой и отзывами. Это НЕ вторая форма — только
+              цена и переход к единственной форме (#booking). Сплошной фон,
+              без стекла (§5). На ≥1024 px цену и форму несёт колонка справа. */}
+          <div ref={decisionRef} data-testid="tour-decision" className="lg:hidden mt-4">
+            <div className="flex items-baseline gap-2">
+              {priceOld && priceOld > price && <span className="text-sm text-[var(--text-muted)] line-through tabular-nums">{formatPrice(priceOld)}</span>}
+              <span className="text-[var(--text-primary)] tabular-nums" style={{ fontFamily: FD, fontWeight: 700, fontSize: 26, letterSpacing: '-0.02em', ...NUMS }}>{priceText}</span>
+              <span className="text-sm text-[var(--text-secondary)]">{priceLabel}</span>
+            </div>
+            {includedShown.length > 0 && (
+              <p data-testid="tour-included-line" className="mt-1 text-sm leading-snug text-[var(--text-secondary)]">
+                Входит: {includedShown.join(', ')}
+                {includedMore > 0 && <> · <a href="#included" className="underline underline-offset-2">ещё {includedMore}</a></>}
+              </p>
+            )}
+            <a href="#booking" className="ds-btn ds-btn-primary w-full mt-3.5 justify-center text-base" style={{ minHeight: 48 }}>
+              {requestLabel}
+            </a>
+            <p className="mt-2 text-xs leading-snug text-[var(--text-secondary)]">
+              {tourRequestNote(platformAcceptsPayments())}
+            </p>
+            {compactDates && (
+              <TourDatesCompact data={compactDates} basePath={basePath} tourId={Number(tour.id)} tourTitle={tour.title} variant="m" />
+            )}
+          </div>
+
+          {/* Спокойные ссылки вместо серой плашки без данных: погода и сводка
+              читаются на своих страницах с источником и временем. Настоящее
+              закрытие или предупреждение по туре по-прежнему красным блоком ниже. */}
+          <p data-testid="tour-pre-trip" className="mt-3 text-sm text-[var(--text-secondary)] border-t border-[var(--border)] pt-3">
+            Перед выездом: <Link href="/weather" className="inline-flex items-center min-h-[44px] underline underline-offset-2">погода</Link> и <Link href="/svodka" className="inline-flex items-center min-h-[44px] underline underline-offset-2">сводка по Камчатке</Link>
+          </p>
+        </div>
 
         {/* ═══ Колонки: контент 8/12 · липкая бронь 4/12 ═══ */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-14 pt-5">
@@ -764,61 +712,30 @@ function TourDetailInner({ compactDates = null, tour, reviews = [], askSeatsFirs
             {safetyToday}
             {/* Статус вулкана (lib/routes/closures, Сыщик 21.11) — первым в колонке. */}
             {closure && <ClosureNotice closure={closure} />}
-            <div className={`space-y-5${stripPhotos.length > 0 || photoCreditLine ? '' : ' lg:hidden'}`}>
-              {/* ═══ Филмстрип остальных фото ═══
-                  Внутри колонки 8/12, а не над сеткой: колонка брони начинается
-                  вровень с ним, и цена с кнопкой попадают в первый экран десктопа
-                  (аудит П6, #18). Карточка решения при этом остаётся lg:hidden. */}
-              {stripPhotos.length > 0 && (
-                <div className="grid grid-cols-4 sm:grid-cols-6 gap-2">
-                  {stripPhotos.slice(0, 6).map((src, i) => (
-                    <button key={i} onClick={() => setLightbox(i + 1)} className="relative aspect-square rounded-lg overflow-hidden bg-[var(--bg-hover)] group">
-                      {/* Та же причина, что у героя: центровка режет головы на
-                          портретных кадрах, а в филмстрипе плитка ещё уже. */}
-                      {/* Плитка 80–100 px: 640-вариант шёл сюда в 7 раз больше нужного
-                          (153 КБ на клетку 89×89, аудит 02.10). srcSet из нарезанных
-                          ширин — браузер берёт 320 на телефоне. Снимок с S3 без
-                          вариантов едет оригиналом. */}
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={photoSrc(src, 320)} srcSet={photoSrcSet(src)} sizes="(max-width: 640px) 25vw, 15vw" alt={`${tour.title} — фото ${i + 2}`} loading="lazy" decoding="async" style={{ objectPosition: '50% 30%' }} className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" />
-                      {i === 5 && stripPhotos.length > 6 && (
-                        <span className="absolute inset-0 bg-black/55 flex items-center justify-center text-white text-sm font-semibold">+{stripPhotos.length - 6}</span>
-                      )}
-                    </button>
-                  ))}
-                </div>
-              )}
-              {/* Чьи снимки — словами под ними; у каждого кадра подпись ещё и в
-                  просмотрщике. Нет записи об авторе — строки нет (26.10). */}
-              {photoCreditLine && (
-                <p className="text-xs text-[var(--text-muted)]" data-testid="tour-photo-credit">{photoCreditLine}</p>
-              )}
-
-              {/* ═══ Карточка решения — только мобайл (аудит мобильной компоновки,
-                  этап 1). До неё цена и путь к заявке жили в aside, который при
-                  grid-cols-1 оказывался ПОСЛЕДНИМ блоком: чтобы узнать стоимость,
-                  человек листал описание, программу, снаряжение, безопасность,
-                  оператора и отзывы. Это НЕ вторая форма — только цена и переход к
-                  единственной существующей форме (#booking): полная форма выше
-                  рассказа о туре дала бы обратную проблему — раннюю нагрузку полями.
-                  Сплошной фон → сплошная карточка, без стекла (§5). */}
-              <div ref={decisionRef} className="lg:hidden ds-card p-5">
-                <div className="flex items-baseline gap-2">
-                  {priceOld && priceOld > price && <span className="text-sm text-[var(--text-muted)] line-through">{formatPrice(priceOld)}</span>}
-                  <span className="text-[var(--accent)]" style={{ fontFamily: FD, fontWeight: 700, fontSize: 26, letterSpacing: '-0.02em', ...NUMS }}>{priceText}</span>
-                  <span className="text-sm text-[var(--text-secondary)]">{priceLabel}</span>
-                </div>
-                <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-secondary)]">
-                  {tourPaymentLine(platformAcceptsPayments())}
-                </p>
-                {compactDates && (
-                  <TourDatesCompact data={compactDates} basePath={basePath} tourId={Number(tour.id)} tourTitle={tour.title} variant="m" />
-                )}
-                <a href="#booking" className="ds-btn ds-btn-primary w-full mt-4 justify-center text-sm" style={{ minHeight: 44 }}>
-                  {requestLabel}
-                </a>
+            {/* ═══ Филмстрип остальных фото ═══
+                Внутри колонки 8/12, а не над сеткой: колонка брони начинается
+                вровень с ним, и цена с кнопкой попадают в первый экран десктопа
+                (аудит П6, #18). «Фото: автор» теперь на самом снимке (угол
+                героя), отдельной строки под лентой нет. */}
+            {stripPhotos.length > 0 && (
+              <div className="grid grid-cols-4 sm:grid-cols-6 gap-2">
+                {stripPhotos.slice(0, 6).map((src, i) => (
+                  <button key={i} onClick={() => setLightbox(i + 1)} className="relative aspect-square rounded-lg overflow-hidden bg-[var(--bg-hover)] group">
+                    {/* Та же причина, что у героя: центровка режет головы на
+                        портретных кадрах, а в филмстрипе плитка ещё уже. */}
+                    {/* Плитка 80–100 px: 640-вариант шёл сюда в 7 раз больше нужного
+                        (153 КБ на клетку 89×89, аудит 02.10). srcSet из нарезанных
+                        ширин — браузер берёт 320 на телефоне. Снимок с S3 без
+                        вариантов едет оригиналом. */}
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={photoSrc(src, 320)} srcSet={photoSrcSet(src)} sizes="(max-width: 640px) 25vw, 15vw" alt={`${tour.title} — фото ${i + 2}`} loading="lazy" decoding="async" style={{ objectPosition: '50% 30%' }} className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" />
+                    {i === 5 && stripPhotos.length > 6 && (
+                      <span className="absolute inset-0 bg-black/55 flex items-center justify-center text-white text-sm font-semibold">+{stripPhotos.length - 6}</span>
+                    )}
+                  </button>
+                ))}
               </div>
-            </div>
+            )}
 
             {/* ═══ Клипы тура (решение владельца 09.10) — короткие петли без
                 звука из хранилища. LazyClip не качает файл, пока клип не подошёл
@@ -920,7 +837,7 @@ function TourDetailInner({ compactDates = null, tour, reviews = [], askSeatsFirs
                 (#3487): под одним «Что включено» пункт «не входит» читался как
                 входящий в цену. */}
             {included.length > 0 && (
-              <section>
+              <section id="included" className="scroll-mt-24">
                 <Eyebrow>Снаряжение и сборы</Eyebrow>
                 <SectionTitle>Входит в стоимость</SectionTitle>
                 <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-3">
@@ -1176,6 +1093,7 @@ function TourDetailInner({ compactDates = null, tour, reviews = [], askSeatsFirs
                 ответы — теми же функциями, что разделы выше (lib/tours/tour-faq),
                 без ответа нет и вопроса; разметка FAQPage — из того же массива. */}
             <FaqSection
+              collapsible
               items={faqItems}
               heading={<SectionTitle icon={HelpCircle}>Вопросы и ответы</SectionTitle>}
             />

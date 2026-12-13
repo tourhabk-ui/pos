@@ -28,7 +28,17 @@
  * Разметка FAQPage строится из того же массива, что и видимый блок
  * (`components/faq/FaqSection`): невидимых ответов в ней нет.
  *
- * Сторож: tests/unit/tour-faq.test.tsx.
+ * Подготовленные ответы (Связной, 12.12.2026, `content/tour-faq/curated-2026-12.json`):
+ * для 22 туров шести операторов длительность, состав стоимости, дети и
+ * безопасность написаны вручную и вливаются В ЭТОТ ЖЕ массив — вторым блоком
+ * FAQPage страница не обзаводится. Подготовленный ответ заменяет шаблонную
+ * «Сколько длится» и добавляет «Что входит», «С детьми», «Погода и безопасность».
+ * Вопрос про заявку и отмену из файла НЕ берётся: даты календаря и условия
+ * отмены меняются, их по-прежнему строят живые ответы выше из данных тура.
+ * Файл читает только сервер (`lib/tours/tour-faq-curated`), в клиентский
+ * пакет он не попадает.
+ *
+ * Сторож: tests/unit/tour-faq.test.tsx, tests/unit/tour-faq-curated.test.ts.
  */
 
 import { cardDuration, type CardFactsInput } from '@/lib/tours/card-facts';
@@ -55,6 +65,17 @@ export function tourPaymentLine(acceptsPayments: boolean): string {
     : 'Дату и детали подтверждает оператор. Оплата — ему напрямую, после подтверждения: Ведар платежи не принимает.';
 }
 
+/**
+ * Подготовленные ответы одного тура (см. выше). Каждого поля может не быть:
+ * нет поля — остаётся шаблонный ответ или вопроса нет.
+ */
+export interface CuratedTourFaq {
+  duration?: FaqItem;
+  includes?: FaqItem;
+  children?: FaqItem;
+  safety?: FaqItem;
+}
+
 export interface TourFaqInput extends CardFactsInput, SeasonFacts, CancellationFacts {
   title: string;
   /** Для ссылки «сколько стоит» — id или slug карточки (tourPath). */
@@ -69,10 +90,25 @@ export interface TourFaqInput extends CardFactsInput, SeasonFacts, CancellationF
 
 const withDot = (s: string): string => (/[.!?]$/.test(s) ? s : `${s}.`);
 
+/**
+ * «Бесплатная отмена» → «отмена без удержания» (Связной 12.12, слово из
+ * запретного списка про цену; смысл тот же). Только в ответе FAQ: раздел
+ * «Отмена и возврат» на карточке показывает текст оператора как есть
+ * (`lib/tours/cancellation-words`). Правит лишь словосочетания с «отмена»;
+ * остальной текст оператора не трогается.
+ */
+export function withoutFreeWord(text: string): string {
+  const keepCase = (from: string, to: string) => (from[0] === from[0].toUpperCase() ? to[0].toUpperCase() + to.slice(1) : to);
+  return text
+    .replace(/(бесплатн\p{L}*)\s+(отмен\p{L}*)/giu, (_m, free: string, noun: string) => `${keepCase(free, noun)} без удержания`)
+    .replace(/(отмен\p{L}*)\s+бесплатно/giu, (_m, noun: string) => `${noun} без удержания`);
+}
+
 export function tourFaq(
   t: TourFaqInput,
-  opts: { acceptsPayments: boolean; calendar?: CalendarRange | null },
+  opts: { acceptsPayments: boolean; calendar?: CalendarRange | null; curated?: CuratedTourFaq | null },
 ): FaqItem[] {
+  const curated = opts.curated ?? null;
   const name = `«${t.title}»`;
   const items: FaqItem[] = [];
 
@@ -89,7 +125,10 @@ export function tourFaq(
   items.push({ question: `Как записаться на тур ${name} и как его оплатить?`, answer: tourPaymentLine(opts.acceptsPayments) });
 
   const duration = cardDuration(t);
-  if (duration) items.push({ question: `Сколько длится тур ${name}?`, answer: `${duration}.` });
+  if (curated?.duration) items.push(curated.duration);
+  else if (duration) items.push({ question: `Сколько длится тур ${name}?`, answer: `${duration}.` });
+  if (curated?.includes) items.push(curated.includes);
+  if (curated?.children) items.push(curated.children);
 
   const season = tourSeasonWords(t, opts.calendar);
   if (season !== SEASON_NOT_RECORDED) {
@@ -113,12 +152,27 @@ export function tourFaq(
   if (cancellation.kind === 'policy') {
     items.push({
       question: `Можно ли отменить тур ${name}?`,
-      answer: `${cancellation.lines.map(withDot).join(' ')} Условия оператора.`,
+      answer: withoutFreeWord(`${cancellation.lines.map(withDot).join(' ')} Условия оператора.`),
     });
   }
+
+  if (curated?.safety) items.push(curated.safety);
 
   const operator = (t.operator_name ?? '').trim();
   if (operator) items.push({ question: `Кто проводит тур ${name}?`, answer: `Тур проводит «${operator}».` });
 
-  return items;
+  // Один вопрос — один раз: подготовленный и шаблонный вопросы с одним текстом не дублируются.
+  const seen = new Set<string>();
+  return items.filter((it) => (seen.has(it.question) ? false : (seen.add(it.question), true)));
+}
+
+/**
+ * Строка под кнопкой «Оставить заявку» (макет Эскиза v2, 12.12): заявка — не
+ * бронь, и кто что подтверждает. Зависит от выключателя приёма оплаты, как
+ * `tourPaymentLine`; слова про оплату честные в обоих случаях.
+ */
+export function tourRequestNote(acceptsPayments: boolean): string {
+  return acceptsPayments
+    ? 'Заявка — не бронь · дату подтверждает оператор, оплата только после подтверждения'
+    : 'Заявка — не бронь · оплату Ведар не берёт, дату подтверждает оператор';
 }

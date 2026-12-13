@@ -326,6 +326,32 @@ export function safetyFoldSummary(data: TourSafetyToday): FoldSummary {
   };
 }
 
+/**
+ * Показывать ли блок «Безопасность маршрута сегодня» на карточке тура.
+ *
+ * Серую плашку без данных не рисуем (макет Эскиза v2, 12.12): вместо неё —
+ * спокойная строка «Перед выездом». Но `tone === 'nodata'` у свёртки значит
+ * лишь «парк не привязан или статус неизвестен», а не «по месту спокойно»:
+ * `alerts` свёртки держит только предупреждения со словами «запрет/закрыт».
+ * Поэтому блок остаётся, если есть хоть что-то тревожное или записанное:
+ *  - свёртка не «нет данных» (закрытие или спокойный прочитанный статус);
+ *  - в свёртке есть жёсткое предупреждение;
+ *  - любая строка блока — действующее предупреждение (`warning`, в том числе
+ *    шторм, лавины, пепел без слов о закрытии) или закрытие (`closed`);
+ *  - записан настоящий авиационный код KVERT (зелёный, жёлтый, оранжевый,
+ *    красный); «код не присвоен» и «нет данных» кодом не считаются.
+ * Ревью Эскиза PR #4319, 13.12.2026.
+ */
+const RECORDED_ACC_RE = /авиационный код (?:зелёный|жёлтый|оранжевый|красный)/i;
+
+export function shouldShowSafetyToday(data: TourSafetyToday, fold: FoldSummary = safetyFoldSummary(data)): boolean {
+  if (fold.tone !== 'nodata') return true;
+  if (fold.alerts.length > 0) return true;
+  if (data.rows.some((r) => r.tone === 'warning' || r.tone === 'closed')) return true;
+  const volcano = data.rows.find((r) => r.key === 'volcano');
+  return Boolean(volcano && volcano.tone !== 'nodata' && volcano.items.some((it) => RECORDED_ACC_RE.test(it.text)));
+}
+
 export interface PlaceStatusRow {
   active_alerts: string[] | null;
   rs_at: string | null;

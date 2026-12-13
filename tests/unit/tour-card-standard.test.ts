@@ -101,9 +101,14 @@ describe('стандарт карточки тура — честность да
     // настоящему — релевантные даёт SafetyWarnings по tourId.
     expect(src).not.toMatch(/\{dayStatus\.title\}/);
     expect(src).not.toMatch(/dayStatus\?\.title\s*&&/);
-    // Индикатор остаётся, но подписан как краевой, а не как оценка поездки.
-    expect(src).toContain('Обстановка в крае');
+    // Макет v2 (12.12): плашки «Обстановка в крае» поверх фото больше нет вовсе —
+    // краевой индикатор не должен выглядеть как оценка поездки. Настоящие
+    // предупреждения по туру даёт SafetyWarnings (по tourId) и блок «Безопасность
+    // маршрута сегодня»; общая сводка — по спокойной ссылке /svodka.
+    expect(src).not.toContain('Обстановка в крае');
+    expect(src).not.toContain('/api/public/safety-status');
     expect(src).toContain('SafetyWarnings');
+    expect(src).toContain('href="/svodka"');
   });
 
   it('в герое каждый факт напечатан ровно один раз', () => {
@@ -163,10 +168,12 @@ describe('стандарт карточки тура — честность да
     expect(src).not.toContain('function toProgram');
   });
 
-  it('статус дня fail-soft: нет данных — блока нет', () => {
-    expect(src).toContain('/api/public/safety-status');
-    expect(src).toMatch(/catch\(\(\)\s*=>\s*\{/);
-    expect(src).toContain('dayStatus &&');
+  it('«нет данных» не рисуется красным: вместо него спокойные ссылки на погоду и сводку', () => {
+    // Макет v2 (12.12): серую плашку «Нет данных» на карточке тура не показываем,
+    // закрытие и жёсткое предупреждение остаются (см. tour-card-v2-clean.test).
+    expect(src).toContain('data-testid="tour-pre-trip"');
+    expect(src).toContain('href="/weather"');
+    expect(src).not.toMatch(/Нет данных/);
   });
 });
 
@@ -197,9 +204,10 @@ describe('стандарт карточки тура — дизайн-систе
     expect(src).toMatch(/minHeight:\s*44/);
   });
 
-  it('непрозрачная подложка — только поверх фото (в hero), на сплошных фонах ds-card', () => {
-    expect(src).toContain('fx-solid-on-photo');
+  it('непрозрачная подложка: на карточке стекла нет, на сплошных фонах ds-card', () => {
+    // Макет v2: текста поверх фото нет, подпись автора — сплошной плашкой.
     expect(src).not.toContain('backdrop-blur');
+    expect(src).not.toContain('fx-glass');
     expect(src).toContain('ds-card');
   });
 });

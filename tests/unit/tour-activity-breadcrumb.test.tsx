@@ -60,18 +60,19 @@ describe('крошка вида занятия у тура', () => {
     expect(container.innerHTML).not.toContain('activity_type=null');
   });
 
-  it('вида нет — подписи вида над названием нет вместе с чертой', () => {
+  it('вида нет — крошки без третьего пункта, подписи вида над названием нет (в макете v2 её нет и у тура с видом)', () => {
     render(<TourDetailClient tour={TOUR} reviews={[]} />);
     expect(screen.queryByTestId('tour-hero-activity')).toBeNull();
+    expect(within(crumbs()).getAllByRole('link')).toHaveLength(2);
   });
 
-  it('вид есть — третья крошка ведёт в каталог по виду, подпись над названием на месте', () => {
+  it('вид есть — третья крошка ведёт в каталог по виду; подписи вида над названием в макете v2 нет', () => {
     render(<TourDetailClient tour={{ ...TOUR, activity_type: 'trekking' }} reviews={[]} />);
     const links = within(crumbs()).getAllByRole('link');
     expect(links).toHaveLength(3);
     expect(links[2].getAttribute('href')).toBe('/catalog?activity_type=trekking');
     expect(links[2].textContent).not.toBe('');
-    expect(screen.getByTestId('tour-hero-activity').textContent).toBe(links[2].textContent);
+    expect(screen.queryByTestId('tour-hero-activity')).toBeNull();
   });
 
   it('значение вида в адресе закодировано', () => {

@@ -40,7 +40,7 @@ import {
   routeTourPriceOf,
   type RouteTourPrice,
 } from '@/lib/routes/route-tour-price';
-import { difficultyCode, DIFFICULTY_FILTER_SPELLINGS } from '@/lib/routes/difficulty-scale';
+import { shownDifficultyCode, DIFFICULTY_FILTER_SPELLINGS } from '@/lib/routes/difficulty-scale';
 
 /**
  * Сложность записи каталога одним выражением — для выборки и для фильтра
@@ -642,7 +642,8 @@ export async function queryCatalog(filters: CatalogFilters, internal: CatalogInt
       tourPrice:    routeTourPriceOf(r.tour_price_from, r.priced_tours),
       placeTours:   null,
       season:      (r.season as string | null) ?? null,
-      difficulty:   difficultyCode(r.difficulty),
+      // «Лёгкий» при 37–45 км из импорта паспортов — не показываем (12.12).
+      difficulty:   shownDifficultyCode(r.difficulty, positiveOrNull(r.route_distance_km), positiveOrNull(r.route_elevation_gain_m)),
       durationDays: r.duration_days != null ? Number(r.duration_days) : null,
       distanceKm:     positiveOrNull(r.route_distance_km),
       distanceNote:   (r.route_distance_note as string | null) ?? null,

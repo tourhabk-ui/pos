@@ -126,7 +126,7 @@ describe('блок стоит там, где решают', () => {
   it('выше подробностей маршрута, а не под ними', () => {
     // Человек приходит с одним вопросом; ответ не должен лежать под пятью
     // секциями. Точка отсчёта — блок оперативных ограничений.
-    expect(PAGE.indexOf('<RouteVerdict')).toBeLessThan(PAGE.indexOf('ОПЕРАТИВНЫЕ ОГРАНИЧЕНИЯ'));
+    expect(PAGE.indexOf('<RouteVerdict')).toBeLessThan(PAGE.indexOf('ОГРАНИЧЕНИЯ МЕСТ ЭТОГО МАРШРУТА'));
     expect(PAGE.indexOf('<RouteVerdict')).toBeLessThan(PAGE.indexOf('<SafetyWarnings'));
   });
 });
@@ -179,7 +179,7 @@ describe('вход в поле не запирается запретом', () =
 
   it('строка стоит ПОД кнопкой, а не вместо неё', () => {
     const btn = PAGE.indexOf('Начать навигацию');
-    const note = PAGE.indexOf('verdictInlineNote(verdictData.verdict.status');
+    const note = PAGE.indexOf('verdictInlineNote(cardVerdict.verdict.status');
     expect(btn).toBeGreaterThan(0);
     expect(note).toBeGreaterThan(btn);
   });

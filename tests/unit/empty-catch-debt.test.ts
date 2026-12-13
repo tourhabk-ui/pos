@@ -94,7 +94,7 @@ const KNOWN_EMPTY_CATCHES: Record<string, number> = {
   'app/api/widget/partner/[partnerId]/route.ts': 1,
   'app/auth/login/_MaxLoginButton.tsx': 1,
   'app/booking-success/[id]/_BookingSuccessClient.tsx': 1,
-  'app/catalog/tours/[id]/_TourDetailClient.tsx': 2,
+  'app/catalog/tours/[id]/_TourDetailClient.tsx': 1,
   'app/checkin-ok/CheckinOkClient.tsx': 1,
   'app/field-check/_FieldCheckClient.tsx': 4,
   'app/hub/admin/ai-prompts/_AIPromptsClient.tsx': 1,

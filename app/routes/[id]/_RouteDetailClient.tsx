@@ -13,7 +13,7 @@ import { activityIcon } from '@/lib/tours/activity-icons';
 import Image from 'next/image';
 import { HeroPhoto } from '@/components/media/HeroPhoto';
 import {
-  ArrowLeft, MapPin, Clock, Calendar, AlertTriangle, Users, Send,
+  MapPin, Clock, Calendar, AlertTriangle, Users, Send,
   Star, CheckCircle, Phone, ChevronLeft, ChevronRight,
   MessageSquare,
   Download, Navigation, ShieldAlert, ExternalLink, FileText,
@@ -67,7 +67,8 @@ import SafetyWarnings from '@/components/safety/SafetyWarnings';
 import RouteVerdict, { useRouteVerdict } from '@/components/routes/RouteVerdict';
 import RouteDescriptionNotice from '@/components/routes/RouteDescriptionNotice';
 import { verdictInlineNote, verdictLook } from '@/lib/routes/verdict-presentation';
-import { RouteGradientPlaceholder } from '@/components/routes/RouteGradientPlaceholder';
+import { routeCardVerdict, routePlaceAlerts, kmWords } from '@/lib/routes/route-card-status';
+import { routeFactCells } from '@/lib/routes/route-facts-grid';
 import { MCHS_DEADLINE_SHORT, MCHS_CHANNELS, MCHS_REQUIRED_DATA, MCHS_SOURCE } from '@/lib/safety/mchs-registration';
 // Типы мест — один список на платформу (lib/places/location-types).
 // Здесь лежала своя копия на 19 ключей из 24: `pass`, `plateau`,
@@ -126,6 +127,11 @@ const ACTIVITY_COLORS: Record<string, string> = {
 };
 
 
+
+/** Высота плоской шапки (52 px) — место под фиксированную шапку (как у карточки тура). */
+const FLAT_HEADER_SPACER = 'calc(env(safe-area-inset-top, 0px) + 52px)';
+/** Пункт крошек — тач-цель 44 px (§10 vedar-design). */
+const CRUMB = 'inline-flex items-center min-h-[44px] hover:text-[var(--text-primary)] transition-colors';
 
 const MONTHS = ['Янв', 'Фев', 'Мар', 'Апр', 'Май', 'Июн', 'Июл', 'Авг', 'Сен', 'Окт', 'Ноя', 'Дек'];
 
@@ -689,6 +695,9 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
   // Один запрос вердикта на страницу: его читают и блок наверху, и строка под
   // кнопкой навигации. Два fetch дали бы два источника правды об одном дне.
   const verdictData = useRouteVerdict(id);
+  // Карточке — только правдивые ограничения этого маршрута (слово владельца
+  // 12.12): без «статус не известен», без ленты края (lib/routes/route-card-status).
+  const cardVerdict = useMemo(() => routeCardVerdict(verdictData), [verdictData]);
 
   const handleStartNavigation = useCallback(() => {
     if (!route) return;
@@ -803,7 +812,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
      */
     const lineHidden = ownership?.verdict === 'unclear';
     const hiddenCaption = lineHidden && ownership?.nearestKm !== null && ownership !== null
-      ? `Линия записана, но проходит в ${ownership.nearestKm} км от самого места — ` +
+      ? `Линия записана, но проходит в ${kmWords(ownership.nearestKm!)} от самого места — ` +
         'мы не показываем её, пока не проверим на земле. Ориентируйтесь по точкам маршрута.'
       : null;
     const cardMapMarkers: MapMarker[] = [
@@ -839,7 +848,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
   if (loading && summary) {
     return (
       <>
-        <Header />
+        <Header overPhoto={false} flat />
         <RouteServerSummary summary={summary} />
       </>
     );
@@ -848,7 +857,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
   if (loading) {
     return (
       <>
-        <Header />
+        <Header overPhoto={false} flat />
         <div className="ds-page pt-20 pb-10 space-y-3">
           <div className="ds-skeleton rounded h-56 w-full" />
           <div className="ds-skeleton rounded h-6 w-2/3" />
@@ -863,7 +872,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
   if ((notFound || !route) && summary) {
     return (
       <>
-        <Header />
+        <Header overPhoto={false} flat />
         <RouteServerSummary summary={summary} note="Подробности маршрута не загрузились. Проверьте связь и обновите страницу." />
       </>
     );
@@ -872,7 +881,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
   if (notFound || !route) {
     return (
       <>
-        <Header />
+        <Header overPhoto={false} flat />
         <div className="ds-page pt-32 text-center space-y-4">
           <p className="text-[var(--text-secondary)]">Маршрут не найден</p>
           <Link href={backHref} className="ds-btn ds-btn-secondary">Назад к каталогу</Link>
@@ -920,7 +929,6 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
   const photos = wpPhotos ? wpPhotos.urls : tourShots.length > 0 ? tourShots.map((t) => t.url) : ownPhotos;
   const storedImageUrl = `/api/images/route/${route.id}`;
   const heroImage = photos[galleryIdx] ?? photos[0] ?? (route.hasRealImage ? storedImageUrl : null);
-  const useGradient = heroImage == null;
 
   // Цена на карточке МАРШРУТА — только от реальных туров операторов (§10:
   // маршрут — инструкция, тур — коммерция). payload.price_from — цена из
@@ -931,63 +939,93 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
     ? Math.min(...allOffers.map(o => offerShownPrice(o) ?? 0).filter(p => p > 0))
     : 0;
   const uniqueOperators = new Set(allOffers.map(o => o.operator.id)).size;
+  // Факты сеткой 2×2 — только записанное (lib/routes/route-facts-grid).
+  const factCells = routeFactCells({
+    distanceKm: route.distanceKm,
+    distanceNote: route.distanceNote,
+    durationText: route.durationDays != null
+      ? formatDuration(0, 'multi_day', route.durationDays)
+      : route.durationHours != null && route.durationHours > 0 ? formatDuration(route.durationHours) : null,
+    difficulty: route.difficulty,
+    elevationGainM: route.elevationGainM,
+    season: route.season,
+  });
+  // Место, к которому ведёт маршрут, — первая точка ПУТИ со slug (§4.1:
+  // «рядом» не место маршрута). Нет slug — ссылки нет, а не 404.
+  const primaryPlaceWp = pathWaypoints.find((w) => w.placeSlug);
+  const primaryPlace = primaryPlaceWp?.placeSlug
+    ? { slug: primaryPlaceWp.placeSlug, name: primaryPlaceWp.placeName }
+    : null;
+  const placeAlerts = routePlaceAlerts(route.operationalAlerts ?? []);
   const descParagraphs = route.description?.split('\n').filter(p => p.trim()) ?? [];
   const isLongDesc = descParagraphs.length > 3;
 
   return (
     <>
-      <Header />
+      <Header overPhoto={false} flat />
 
-      {/* ── HERO ─────────────────────────────────────────────────────────────── */}
-      {/* Без фото (02.11) — герой 120px цвета вида под шапкой, а не 320px+
-          заглушки: вердикт «Идти / Предупреждения» встаёт в первый экран. */}
-      <div className="relative w-full overflow-hidden" data-testid="route-hero" style={useGradient ? { height: 184 } : { height: '52vh', minHeight: 320, maxHeight: 520 }}>
-        <div className="absolute inset-0 pt-16">
-          {useGradient ? (
-            <RouteGradientPlaceholder
-              title={route.title}
-              activityType={route.activityType}
-              locationType={route.locationType}
-              className="w-full h-full"
-              showLabel={false}
-            />
-          ) : (
-            // Герой — LCP: без ленивой загрузки (priority). alt — название места:
-            // у кадра точки — сама точка, у кадра тура — точка, к которой он идёт.
-            <HeroPhoto
-              src={heroImage!}
-              alt={heroAlt(route.title, photos.indexOf(heroImage!), wpPhotos, tourShots)}
-              objectPosition="50% 50%"
-              fitMobile="contain"
-            />
-          )}
-        </div>
+      {/* Шапка фиксирована: место под неё занимает распорка (как у карточки тура). */}
+      <div aria-hidden style={{ height: FLAT_HEADER_SPACER }} />
 
-        {/* Навигация */}
-        <div className="absolute top-20 left-0 right-0 px-4 md:px-8 flex items-center justify-between">
-          <Link
-            href={backHref}
-            className="inline-flex items-center gap-1.5 text-sm text-[var(--text-primary)] hover:text-[var(--accent)] bg-[var(--bg-card)] hover:bg-[var(--bg-hover)] px-3 py-1.5 rounded-lg transition-all border border-[var(--border)]"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" /> Маршруты
-          </Link>
+      {/* Ориентир <main> карточки маршрута. display: contents — коробки нет. */}
+      <main id="route-main" className="contents">
 
-          {/* Счётчик фото */}
-          {photos.length > 1 && (
-            <div className="flex items-center gap-2 bg-[var(--bg-card)] rounded-lg px-3 py-1.5 border border-[var(--border)]">
-              <button type="button" onClick={() => setGalleryIdx(i => Math.max(0, i - 1))}
-                className="w-6 h-6 flex items-center justify-center hover:bg-[var(--bg-hover)] text-[var(--text-primary)] rounded transition-all">
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-              <span className="text-[var(--text-secondary)] text-xs">{galleryIdx + 1}/{photos.length}</span>
-              <button type="button" onClick={() => setGalleryIdx(i => Math.min(photos.length - 1, i + 1))}
-                className="w-6 h-6 flex items-center justify-center hover:bg-[var(--bg-hover)] text-[var(--text-primary)] rounded transition-all">
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            </div>
-          )}
+      {/* ── ЗАГОЛОВОК: крошки и H1 (макет Эскиза v2, слово владельца 12.12) ── */}
+      <div className="bg-[var(--bg-card)] border-b border-[var(--border)]" data-testid="route-top">
+        <div className="max-w-6xl mx-auto px-4 md:px-8 pb-3.5">
+          <nav aria-label="Хлебные крошки" className="flex flex-wrap items-center gap-x-1.5 text-[13px] text-[var(--text-secondary)]">
+            {/* Ссылка «назад» — в тот список, откуда пришли (страница, фильтры). */}
+            <Link href={backHref} className={CRUMB}>Маршруты</Link>
+            <span aria-hidden="true">›</span>
+            <Link
+              href={route.activityType ? `/routes?activity_type=${encodeURIComponent(route.activityType)}` : '/routes'}
+              className={CRUMB}
+            >
+              {actLabel}
+            </Link>
+            {fromCache && (
+              <span className="ml-1 text-xs text-[var(--text-muted)] border border-[var(--border)] rounded px-1.5 py-0.5">
+                из кеша
+              </span>
+            )}
+          </nav>
+          <h1 className="text-2xl font-bold leading-tight tracking-[-0.3px] text-[var(--text-primary)] max-w-4xl">
+            {/* Типизированный H1 из полей записи (Сыщик 21.11): голое имя
+                совпадало с H1 места-тёзки. */}
+            {routeHeading(route)}
+          </h1>
         </div>
       </div>
+
+      {/* ── ФОТО: компактное, ~140 px, без пустой дыры ──────────────────────
+          Нет своего кадра — контейнера нет вовсе (ни градиента-заглушки, ни
+          серой полосы): макет v2, слово владельца 12.12. */}
+      {heroImage && (
+        <div className="max-w-6xl mx-auto px-4 md:px-8 pt-3">
+          <div className="relative w-full overflow-hidden rounded-xl bg-[var(--bg-hover)]" data-testid="route-hero" style={{ height: 140 }}>
+            {/* Герой — LCP: без ленивой загрузки (priority). alt — название места:
+                у кадра точки — сама точка, у кадра тура — точка, к которой он идёт. */}
+            <HeroPhoto
+              src={heroImage}
+              alt={heroAlt(route.title, photos.indexOf(heroImage), wpPhotos, tourShots)}
+              objectPosition="50% 50%"
+            />
+            {photos.length > 1 && (
+              <div className="absolute bottom-1 right-1 z-[2] flex items-center rounded-lg bg-[var(--bg-card)] border border-[var(--border)]">
+                <button type="button" aria-label="Предыдущее фото" onClick={() => setGalleryIdx(i => Math.max(0, i - 1))}
+                  className="w-11 h-11 flex items-center justify-center text-[var(--text-primary)]">
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <span className="text-[var(--text-secondary)] text-xs tabular-nums">{galleryIdx + 1}/{photos.length}</span>
+                <button type="button" aria-label="Следующее фото" onClick={() => setGalleryIdx(i => Math.min(photos.length - 1, i + 1))}
+                  className="w-11 h-11 flex items-center justify-center text-[var(--text-primary)]">
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Кадр взят у места на пути — подпись говорит чей и откуда, под ТЕМ
           кадром, что на экране (04.10, владелец: «если фото Ильи — то и
@@ -1017,107 +1055,59 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
         );
       })()}
 
-      {/* ── МЕТА-ИНФОРМАЦИЯ (переместили из hero) ───────────────────────────
-          НЕ sticky: два липких блока на одном top-16 наезжали друг на друга,
-          плашка фактов съедала заголовок (скрины владельца 2026-07-17) */}
-      <div className="bg-[var(--bg-card)] border-b border-[var(--border)]">
-        <div className="max-w-6xl mx-auto px-4 md:px-8 py-6 space-y-3">
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-semibold text-[var(--accent)]">
-              {locLabel}
-            </span>
-            <span className="text-[var(--text-muted)] text-xs">·</span>
-            <span className="text-xs text-[var(--text-secondary)]">{actLabel}</span>
-            {fromCache && (
-              <span className="text-xs text-[var(--text-muted)] border border-[var(--border)] rounded px-1.5 py-0.5">
-                из кеша
-              </span>
-            )}
-          </div>
-          <h1
-            className="text-3xl sm:text-4xl md:text-5xl font-bold text-[var(--text-primary)] leading-tight max-w-4xl"
-            style={{ fontFamily: 'var(--font-playfair)' }}
-          >
-            {/* Типизированный H1 из полей записи (Сыщик 21.11): голое имя
-                совпадало с H1 места-тёзки. */}
-            {routeHeading(route)}
-          </h1>
-        </div>
-      </div>
-
       {closure && (
-        <div className="max-w-6xl mx-auto px-4 md:px-8 pt-4">
+        <div className="max-w-6xl mx-auto px-4 md:px-8 pt-3">
           <ClosureNotice closure={closure} />
         </div>
       )}
 
-      {/* ── БЫСТРЫЕ ФАКТЫ ────────────────────────────────────────────────────── */}
-      <div className="bg-[var(--bg-card)] border-b border-[var(--border)] sm:sticky top-16 z-20">
-        <div className="max-w-6xl mx-auto px-4 md:px-8 overflow-x-auto">
-          {/* flex-wrap на телефоне (02.11): «Сезон» уходил за край ленты обрезанным.
-              max-w-full (20.11): плитка не сжимается и брала ширину своего текста —
-              сезон паспорта «апрель - сентябрь; с 1 мая по 1 июля гнездовые участки
-              закрыты» становился шире экрана и уезжал в прокрутку вбок. С пределом
-              в ширину ленты текст переносится внутри плитки. */}
-          <div className="flex flex-wrap sm:flex-nowrap items-stretch gap-0 sm:divide-x divide-[var(--border)]" data-testid="route-facts">
-            {minPrice > 0 && (
-              <div className="flex-shrink-0 max-w-full px-4 py-3">
-                <p className="text-[11px] font-semibold text-[var(--text-muted)] mb-0.5">Цена</p>
-                <p className="text-sm font-bold text-[var(--accent)]">от {minPrice.toLocaleString('ru-RU')} ₽</p>
+      {/* ── ФАКТЫ: сетка 2×2 (макет Эскиза v2, слово владельца 12.12) ───────
+          Только записанное: пустой ячейки и «не указано» нет. «Лёгкий»,
+          опровергнутый километрами записи, не показывается
+          (lib/routes/difficulty-scale, contradictedEasy). Размера группы нет. */}
+      {factCells.length > 0 && (
+        <div className="max-w-6xl mx-auto px-4 md:px-8 pt-3">
+          <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--border)] tabular-nums" data-testid="route-facts">
+            {factCells.map((c) => (
+              <div key={c.key} className={`bg-[var(--bg-card)] px-3.5 py-2.5 min-h-[56px]${c.wide ? ' col-span-2' : ''}`} data-fact={c.key}>
+                <dt className="text-xs text-[var(--text-secondary)]">{c.label}</dt>
+                <dd
+                  className="text-[15px] font-semibold text-[var(--text-primary)] leading-snug"
+                  style={c.difficultyCode ? { color: difficultyColor(c.difficultyCode) } : undefined}
+                >
+                  {c.value}
+                </dd>
               </div>
-            )}
-            {route.distanceKm != null && route.distanceKm > 0 && (
-              <div className="flex-shrink-0 max-w-full px-4 py-3">
-                <p className="text-[11px] font-semibold text-[var(--text-muted)] mb-0.5">Длина</p>
-                <p className="text-sm font-semibold text-[var(--text-primary)]">
-                  {route.distanceKm.toLocaleString('ru-RU', { maximumFractionDigits: 1 })} км
-                  {route.distanceNote ? ` ${route.distanceNote}` : ''}
-                </p>
-              </div>
-            )}
-            {route.durationDays != null && (
-              <div className="flex-shrink-0 max-w-full px-4 py-3">
-                <p className="text-[11px] font-semibold text-[var(--text-muted)] mb-0.5">Длительность</p>
-                <p className="text-sm font-semibold text-[var(--text-primary)]">{formatDuration(0, 'multi_day', route.durationDays)}</p>
-              </div>
-            )}
-            {route.difficulty && (
-              <div className="flex-shrink-0 max-w-full px-4 py-3">
-                <p className="text-[11px] font-semibold text-[var(--text-muted)] mb-0.5">Сложность</p>
-                <p className="text-sm font-semibold" style={{ color: difficultyColor(route.difficulty) }}>
-                  {difficultyLabel(route.difficulty, true)}
-                </p>
-              </div>
-            )}
-            {route.altitude != null && route.altitude > 0 && (
-              <div className="flex-shrink-0 max-w-full px-4 py-3">
-                <p className="text-[11px] font-semibold text-[var(--text-muted)] mb-0.5">Высота</p>
-                <p className="text-sm font-semibold text-[var(--text-primary)]">{route.altitude.toLocaleString('ru-RU')} м</p>
-              </div>
-            )}
-            {route.groupSizeMax != null && (
-              <div className="flex-shrink-0 max-w-full px-4 py-3">
-                <p className="text-[11px] font-semibold text-[var(--text-muted)] mb-0.5">Группа</p>
-                <p className="text-sm font-semibold text-[var(--text-primary)]">до {route.groupSizeMax} чел.</p>
-              </div>
-            )}
-            {seasonLabel(route.season) && (
-              <div className="flex-shrink-0 max-w-full px-4 py-3">
-                <p className="text-[11px] font-semibold text-[var(--text-muted)] mb-0.5">Сезон</p>
-                <p className="text-sm font-semibold text-[var(--text-primary)]">{seasonLabel(route.season)}</p>
-              </div>
-            )}
-            {offers.length > 0 && (
-              <div className="flex-shrink-0 max-w-full px-4 py-3 ml-auto">
-                <p className="text-[11px] font-semibold text-[var(--text-muted)] mb-0.5">Туров</p>
-                <p className="text-sm font-semibold text-[var(--success)]">
-                  {offers.length} {uniqueOperators > 1 ? `· ${uniqueOperators} операторов` : ''}
-                </p>
-              </div>
-            )}
-          </div>
+            ))}
+          </dl>
+          {minPrice > 0 && (
+            <p className="mt-2 text-sm text-[var(--text-secondary)]">
+              Туры по маршруту: <span className="font-semibold text-[var(--text-primary)]">от {minPrice.toLocaleString('ru-RU')} ₽</span>
+              {offers.length > 0 && ` · ${offers.length} ${offers.length === 1 ? 'тур' : offers.length < 5 ? 'тура' : 'туров'}`}
+              {uniqueOperators > 1 ? ` · ${uniqueOperators} операторов` : ''}
+            </p>
+          )}
         </div>
-      </div>
+      )}
+
+      {/* ── МЕСТО МАРШРУТА: явная ссылка в первом HTML ───────────────────────
+          Маршрут ведёт к месту — карточка места на /places/{slug}. Обычный
+          <a>, а не только клик по карте: ссылка есть в SSR-разметке. */}
+      {primaryPlace && (
+        <div className="max-w-6xl mx-auto px-4 md:px-8 pt-3">
+          <a
+            href={`/places/${primaryPlace.slug}`}
+            data-testid="route-place-link"
+            className="flex items-center justify-between gap-3 min-h-[48px] rounded-xl border border-[var(--border)] bg-[var(--bg-card)] px-3.5 py-2 hover:border-[var(--ocean)] transition-colors"
+          >
+            <span className="min-w-0">
+              <span className="block text-xs text-[var(--text-secondary)]">Место на маршруте</span>
+              <span className="block text-[15px] font-semibold text-[var(--ocean)] truncate">{primaryPlace.name}</span>
+            </span>
+            <ChevronRight className="w-4 h-4 text-[var(--text-muted)] flex-shrink-0" aria-hidden="true" />
+          </a>
+        </div>
+      )}
 
       {/* ── ВЕРДИКТ НА СЕГОДНЯ ───────────────────────────────────────────────
           Стоит выше всех подробностей: человек приходит сюда с одним
@@ -1134,29 +1124,22 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
         </div>
       )}
 
-      <div className="max-w-6xl mx-auto px-4 md:px-8 pt-6">
-        <RouteVerdict routeId={route.id} data={verdictData} />
-      </div>
+      {/* Только настоящее ограничение этого маршрута; «Идти» и «не знаем» —
+          без блока (lib/routes/route-card-status, слово владельца 12.12). */}
+      {cardVerdict && (
+        <div className="max-w-6xl mx-auto px-4 md:px-8 pt-3">
+          <RouteVerdict routeId={route.id} data={cardVerdict} />
+        </div>
+      )}
 
-      {/* ── ОПЕРАТИВНЫЕ ОГРАНИЧЕНИЯ ─────────────────────────────────────────── */}
-      {((route.zoneAlerts?.length ?? 0) > 0 || (route.operationalAlerts?.length ?? 0) > 0) && (
-        <div className="border-b border-[var(--border)] bg-[var(--bg-card)]">
-          <div className="max-w-6xl mx-auto px-4 md:px-8 py-3 space-y-2">
-            {(route.zoneAlerts?.length ?? 0) > 0 && (
-              <div className="flex items-start gap-2.5">
-                <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0 text-[var(--warning)]" />
-                <div className="min-w-0">
-                  <p className="text-xs font-semibold text-[var(--text-primary)]">В районе маршрута</p>
-                  <p className="text-xs text-[var(--text-secondary)]">
-                    {route.zoneAlerts!.join(' · ')}
-                    {(route.zoneHiddenCount ?? 0) > 0 && (
-                      <span className="text-[var(--text-muted)]"> · и ещё {route.zoneHiddenCount}</span>
-                    )}
-                  </p>
-                </div>
-              </div>
-            )}
-            {(route.operationalAlerts ?? []).map(alert => (
+      {/* ── ОГРАНИЧЕНИЯ МЕСТ ЭТОГО МАРШРУТА ───────────────────────────────────
+          Только собственные закрытия и сообщения точек пути. Общие для района
+          строки («В районе маршрута») убраны: владелец 12.12 — без глобальной
+          ленты ограничений края на карточке. */}
+      {placeAlerts.length > 0 && (
+        <div className="max-w-6xl mx-auto px-4 md:px-8 pt-3">
+          <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-card)] px-3.5 py-3 space-y-2" data-testid="route-place-alerts">
+            {placeAlerts.map(alert => (
               <div key={alert.placeId} className="flex items-start gap-2.5">
                 <AlertTriangle className={`w-4 h-4 mt-0.5 shrink-0 ${alert.severity >= 2 || !alert.isOpen ? 'text-[var(--danger)]' : 'text-[var(--warning)]'}`} />
                 <div className="min-w-0">
@@ -1675,16 +1658,16 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
                       именно тому, кто уже вышел и как раз узнал про запрет.
                       Бан адресован тому, кто ещё дома. Поэтому строка, а не
                       disabled: сказать обязаны, отобрать инструменты — нет. */}
-                  {hasTrack && verdictData
-                    && verdictInlineNote(verdictData.verdict.status, verdictData.verdict.reason) && (
+                  {hasTrack && cardVerdict
+                    && verdictInlineNote(cardVerdict.verdict.status, cardVerdict.verdict.reason) && (
                     <p
                       className="text-xs leading-snug pl-3"
                       style={{
-                        borderLeft: `2px solid ${verdictLook(verdictData.verdict.status).color}`,
+                        borderLeft: `2px solid ${verdictLook(cardVerdict.verdict.status).color}`,
                         color: 'var(--text-secondary)',
                       }}
                     >
-                      {verdictInlineNote(verdictData.verdict.status, verdictData.verdict.reason)}
+                      {verdictInlineNote(cardVerdict.verdict.status, cardVerdict.verdict.reason)}
                     </p>
                   )}
                   <a
@@ -2092,6 +2075,8 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
       {/* Нижняя навигация платформы — как на остальных экранах (§2).
           activePath — настоящий адрес: карточка маршрута не является ни одним
           из пяти пунктов, и подсвечивать чужой было бы неправдой. */}
+      </main>
+
       <BottomNav activePath={`/routes/${route.id}`} />
 
       <LeadModal open={showLead} onClose={() => setShowLead(false)} routeId={route.id} routeTitle={route.title} />

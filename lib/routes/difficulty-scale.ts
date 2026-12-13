@@ -63,3 +63,33 @@ export const DIFFICULTY_FILTER_SPELLINGS: Record<'easy' | 'medium' | 'hard', str
   medium: ['medium', 'moderate', 'средний', 'средней сложности'],
   hard: ['hard', 'сложный', 'extreme', 'экстремальный'],
 };
+
+/**
+ * «Лёгкий», который опровергают числа самой записи (редизайн карточки
+ * маршрута, 12.12). Импорт паспортов visitkamchatka.ru оставил в колонке
+ * kamchatka_routes.difficulty значение «easy» маршрутам в 37 и 45 км
+ * («Авачинский–Центральный»: 37 км и набор 1218 м; «Бухта Ольга–Мыс
+ * Козлова»: 45 км) — карточки «Похожих» и каталог звали их лёгкими. По
+ * утверждённой шкале (DIFFICULTY_SCALE, 21.08) лёгкий — это меньше 10 км И
+ * меньше 400 м набора; запись, у которой известное число выходит за порог,
+ * лёгкой не показывается.
+ *
+ * Своей ступени взамен не придумываем: запись остаётся как есть (правка —
+ * данными), карточка просто не называет сложность, которой противоречит.
+ */
+export function contradictedEasy(raw: unknown, distanceKm: number | null | undefined, gainM: number | null | undefined): boolean {
+  if (difficultyCode(raw) !== 'easy') return false;
+  const easy = DIFFICULTY_SCALE[0];
+  return (distanceKm != null && distanceKm >= easy.maxKm) || (gainM != null && gainM >= easy.maxGainM);
+}
+
+/** Запись сложности как есть — или null, когда «лёгкий» опровергнут числами записи. */
+export function difficultyIfNotContradicted(raw: string | null | undefined, distanceKm: number | null | undefined, gainM: number | null | undefined): string | null {
+  if (raw == null || raw.trim() === '') return null;
+  return contradictedEasy(raw, distanceKm, gainM) ? null : raw;
+}
+
+/** Код сложности для карточки: как difficultyCode, но без опровергнутого «лёгкого». */
+export function shownDifficultyCode(raw: unknown, distanceKm: number | null | undefined, gainM: number | null | undefined): DifficultyLevel | null {
+  return contradictedEasy(raw, distanceKm, gainM) ? null : difficultyCode(raw);
+}

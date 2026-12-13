@@ -112,8 +112,8 @@ describe('липкая колонка брони (десктоп)', () => {
 });
 
 describe('каркас: шапка, крошки, футер', () => {
-  it('общая шапка поверх фото, футер на md+', () => {
-    expect(CARD).toMatch(/<Header overPhoto \/>/);
+  it('общая плоская шапка (макет v2: фото под шапкой, не под ней), футер на md+', () => {
+    expect(CARD).toMatch(/<Header overPhoto=\{false\} flat \/>/);
     expect(CARD).toMatch(/<div className="hidden md:block">\s*<Footer newsChannel=\{newsChannel\} \/>/);
   });
 
@@ -123,7 +123,8 @@ describe('каркас: шапка, крошки, футер', () => {
     expect(links.length).toBe(3);
     for (const l of links) expect(l).toContain('className={CRUMB}');
     const crumb = CARD.match(/const CRUMB = '([^']+)'/)?.[1] ?? '';
-    expect(crumb).toMatch(/\btext-white\/85\b/);
+    // Крошки под фото на сплошном фоне (макет v2): цвет токеном, не белый поверх снимка.
+    expect(crumb).toMatch(/text-\[var\(--text-secondary\)\]/);
     expect(crumb).toMatch(/min-h-\[44px\]/);
   });
 });

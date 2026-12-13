@@ -11,6 +11,7 @@ import {
   Gem, Droplet, Navigation, Umbrella, Sailboat, Landmark, ScrollText, Tent,
 } from 'lucide-react';
 import RouteCard, { type RouteItem } from '@/components/routes/RouteCard';
+import PlaceCatalogCard from '@/components/routes/PlaceCatalogCard';
 import { ROUTE_FALLBACK_HEADING, ROUTE_FALLBACK_LIMIT, showRouteFallback } from '@/lib/search/place-route-fallback';
 import ParksStrip from '@/components/routes/ParksStrip';
 import type { ParkLite } from '@/lib/parks/list';
@@ -65,6 +66,16 @@ const PLACE_TYPES: { value: string; label: string; Icon: React.ElementType }[] =
   { value: 'museum',     label: 'Музеи',       Icon: Landmark },
   { value: 'historical', label: 'История',     Icon: ScrollText },
   { value: 'ethnic',     label: 'Этнокультура', Icon: Tent },
+];
+
+// Четыре фильтра чистого каталога /places (макет Эскиза v2, 12.12): типы из
+// данных (location_type), сервер фильтрует точным совпадением. «Термальные» —
+// именно hot_spring: гейзеры — отдельный тип и в этот фильтр не входят.
+const PLACE_CLEAN_FILTERS: { value: string; label: string }[] = [
+  { value: '',           label: 'Все места' },
+  { value: 'volcano',    label: 'Вулканы' },
+  { value: 'lake',       label: 'Озёра' },
+  { value: 'hot_spring', label: 'Термальные' },
 ];
 
 // Цвета маркеров на карте по location_type
@@ -500,10 +511,14 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
    * за строкой сразу туры по запросу и найденные места.
    */
   const searching = query.trim().length > 0;
+  // Чистый каталог мест (макет Эскиза v2): плоская шапка, 4 фильтра, карточки
+  // одной ссылкой, без панели поиска/сортировки/карты. Маршруты — прежние.
+  const clean = lockedKind === 'place';
+  const tap44 = clean ? ' min-h-[44px] min-w-[44px] inline-flex items-center justify-center' : '';
 
   return (
     <>
-      <Header />
+      <Header flat={clean} />
       {/*
         Боковые поля 14.09. `ds-page` даёт фон, минимальную высоту и отступ
         под шапку — и НИ ОДНОГО бокового отступа (см. globals.css). Каталог
@@ -516,12 +531,53 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
         `max-w-*` — правка в утилите удвоила бы поля там и сломала
         полноширинные экраны.
       */}
-      <main className="ds-page pt-20 pb-10">
+      <main className={clean ? 'ds-page pb-10 pt-[calc(env(safe-area-inset-top,0px)+52px)]' : 'ds-page pt-20 pb-10'}>
+      {clean && (
+        <div className="border-b border-[var(--border)] bg-[var(--bg-card)]" data-places-top>
+          <div className={pageContainer('showcase') + ' pb-3.5 pt-4'}>
+            <h1 className="text-2xl font-bold leading-[1.2] tracking-[-0.3px] text-[var(--text-primary)]">
+              {KIND_TABS.find(t => t.value === 'place')?.heading}
+            </h1>
+            <p className="mt-1.5 text-sm leading-[1.45] text-[var(--text-secondary)] tabular-nums">
+              {meta.total.toLocaleString('ru-RU')} мест: вулканы, озёра, источники и бухты.
+            </p>
+            {!searching && (
+              <div className="-mx-4 mt-3.5 flex gap-2 overflow-x-auto px-4 pb-0.5 scrollbar-hide sm:mx-0 sm:px-0" role="group" aria-label="Тип места">
+                {PLACE_CLEAN_FILTERS.map(({ value, label }) => (
+                  <button
+                    key={value}
+                    type="button"
+                    onClick={() => { setLocationType(value); setPage(1); }}
+                    aria-pressed={locationType === value}
+                    className={'inline-flex h-11 flex-none items-center rounded-full border px-4 text-sm font-medium ' + (
+                      locationType === value
+                        ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--on-accent)]'
+                        : 'border-[var(--border-strong)] bg-[var(--bg-card)] text-[var(--text-primary)]'
+                    )}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
+            {(searching || activeFiltersCount > 0) && (
+              <button
+                type="button"
+                onClick={() => { setQuery(''); setLocationType(''); resetFilters(); }}
+                className="mt-3 inline-flex h-11 items-center gap-2 rounded-full border border-[var(--border-strong)] px-4 text-sm text-[var(--text-primary)]"
+              >
+                {searching ? <>Поиск: «{query.trim()}»</> : 'Фильтры включены'} · сбросить
+              </button>
+            )}
+          </div>
+        </div>
+      )}
       {/* Витрина (lib/layout/page-width, 14.11): до этого каталог мест и
           маршрутов шёл во всю ширину монитора. */}
       <div className={pageContainer('showcase')}>
 
         {/* ── Вкладки «Места» / «Маршруты» — вверху каталога ── */}
+        {!clean && (
         <nav aria-label="Раздел каталога" className="flex gap-1 mb-4 border-b border-[var(--border)]">
           {[...KIND_TABS].sort((x, y) => (x.value === 'place' ? -1 : 0) - (y.value === 'place' ? -1 : 0)).map(tab => {
             const active = kind === tab.value;
@@ -541,8 +597,10 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
             );
           })}
         </nav>
+        )}
 
         {/* ── Hero ──────────────────────────────────────────── */}
+        {!clean && (
         <div className="mb-3">
           {/* На телефоне заголовок в две строки, а не в четыре (22.11). */}
           <h1 className="ds-h1 mb-1 text-[1.75rem] leading-tight sm:text-[2.5rem]">{KIND_TABS.find(t => t.value === kind)?.heading ?? 'Маршруты и места Камчатки'}</h1>
@@ -575,11 +633,14 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
             </div>
           )}
         </div>
+        )}
+        {clean && <div className="h-3" />}
 
         {/* ── Search + controls ─────────────────────────────── */}
         {/* 02.11: на телефоне поиск — своей строкой во всю ширину (плейсхолдер
             виден), под ним сорт без обрезки «Рекоменд…», фильтры и вид.
             Парки и Виды остаются на виду ниже (решение владельца 02.11). */}
+        {!clean && (
         <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 mb-3" data-testid="routes-toolbar">
           <div className="relative basis-full sm:basis-auto flex-1 min-w-0">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--text-muted)]" />
@@ -645,8 +706,10 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
           </div>
         </div>
 
+        )}
+
         {/* ── Filter panel ──────────────────────────────────── */}
-        {showFilters && (
+        {!clean && showFilters && (
           <div className="bg-[var(--bg-card)] border border-[var(--border)] rounded-lg p-4 mb-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
             {/* Цена — только для маршрутов */}
             {kind === 'route' && (
@@ -727,7 +790,7 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
         {toursSlot}
 
         {/* ── Location type pills (места) ───────────────────── */}
-        {kind === 'place' && !searching && (
+        {kind === 'place' && !clean && !searching && (
           <div className="flex gap-2 overflow-x-auto pb-2 mb-4 scrollbar-hide">
             {PLACE_TYPES.map(({ value, label, Icon }) => (
               <button
@@ -839,11 +902,13 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
                     {ROUTE_PRICE_NOTE_RU}
                   </p>
                 )}
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4" onClickCapture={rememberBeforeCard}>
+                <div className={clean ? 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3' : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4'} onClickCapture={rememberBeforeCard}>
                   {/* Первая строка сетки — в первом экране, её снимки и есть LCP:
                       без ленивой загрузки (21.11). Остальные — лениво. */}
                   {routes.map((route, i) => (
-                    <RouteCard key={route.id} route={route} eager={i < 2} />
+                    clean && route.kind === 'place'
+                      ? <PlaceCatalogCard key={route.id} route={route} eager={i < 2} />
+                      : <RouteCard key={route.id} route={route} eager={i < 2} />
                   ))}
                 </div>
               </>
@@ -856,7 +921,7 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
                   <Link
                     href={pageHref(page - 1)}
                     onClick={e => { e.preventDefault(); setPage(p => p - 1); }}
-                    className="ds-btn ds-btn-secondary px-3 py-2"
+                    className={'ds-btn ds-btn-secondary px-3 py-2' + tap44}
                     aria-label="Предыдущая страница"
                   >
                     <ChevronLeft className="w-4 h-4" />
@@ -877,7 +942,7 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
                       <span
                         key={slot}
                         aria-current="page"
-                        className="min-w-9 rounded-lg px-2 py-1.5 text-center text-sm font-semibold bg-[var(--accent)] text-[var(--bg-card)]"
+                        className={'min-w-9 rounded-lg px-2 py-1.5 text-center text-sm font-semibold bg-[var(--accent)] text-[var(--bg-card)]' + tap44}
                       >
                         {slot}
                       </span>
@@ -886,7 +951,7 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
                         key={slot}
                         href={pageHref(slot)}
                         onClick={e => { e.preventDefault(); setPage(slot); }}
-                        className="min-w-9 rounded-lg px-2 py-1.5 text-center text-sm text-[var(--text-secondary)] transition-all duration-200 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                        className={'min-w-9 rounded-lg px-2 py-1.5 text-center text-sm text-[var(--text-secondary)] transition-all duration-200 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]' + tap44}
                         aria-label={`Страница ${slot}`}
                       >
                         {slot}
@@ -898,7 +963,7 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
                   <Link
                     href={pageHref(page + 1)}
                     onClick={e => { e.preventDefault(); setPage(p => p + 1); }}
-                    className="ds-btn ds-btn-secondary px-3 py-2"
+                    className={'ds-btn ds-btn-secondary px-3 py-2' + tap44}
                     aria-label="Следующая страница"
                   >
                     <ChevronRight className="w-4 h-4" />
@@ -911,6 +976,14 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
               </div>
             )}
           </>
+        )}
+
+        {clean && (
+          <nav aria-label="Другие разделы" className="mt-6 text-center" data-testid="places-routes-link">
+            <Link href="/routes" className="inline-flex min-h-[44px] items-center text-[15px] font-medium text-[var(--accent)] underline-offset-4 hover:underline">
+              Маршруты Камчатки
+            </Link>
+          </nav>
         )}
 
         {/* ── Природные парки и подборки — под результатами (22.11) ──
