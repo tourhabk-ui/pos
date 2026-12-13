@@ -30,6 +30,13 @@ const h = vi.hoisted(() => ({ poolQuery: vi.fn(), sendPdAlert: vi.fn() }));
 vi.mock('@/lib/db-pool', () => ({ pool: { query: h.poolQuery } }));
 vi.mock('@/lib/notifications/pd-alert', () => ({ sendPdAlert: h.sendPdAlert }));
 
+// Тихие часы (14.12, 21:00–09:00 по Камчатке) судит tests/unit/followups-quiet-hours.test.ts;
+// здесь прогон — днём, в какой бы час ни шёл CI.
+vi.mock('@/lib/crm/reminders', async (orig) => ({
+  ...(await orig<typeof import('@/lib/crm/reminders')>()),
+  isQuietHour: () => false,
+}));
+
 import { LEAD_FOLLOWUP_CLOSED_STATUSES, LEAD_STATUSES } from '@/lib/types/statuses';
 
 /** Закрытые для напоминаний статусы — как их задумал разбор 11.12, а не как их отдаёт код. */

@@ -6,6 +6,9 @@
  * Имя и телефон туриста — ПД, поэтому уведомление идёт в MAX через sendPdAlert;
  * в Telegram при недоступности MAX уходит заглушка без ПД.
  *
+ * С 21:00 до 09:00 по Камчатке (тихие часы, lib/crm/reminder-schedule) прогон
+ * ничего не шлёт и очередь не трогает — ночные напоминания уходят утром.
+ *
  * Запускать каждые 30 минут (GitHub Actions: cron-safety-heartbeat.yml, шаг
  * «Trigger follow-up reminders» — до 20.09 был отдельным файлом cron-leads.yml).
  */
@@ -19,6 +22,8 @@ import { sendPdAlert } from '@/lib/notifications/pd-alert';
 import { AI_SCORE_LABEL } from '@/lib/leads/ai-notice';
 import { followupDeliveryOutcome } from '@/lib/leads/followup-delivery';
 import { getPublicBaseUrl } from '@/lib/config';
+import { isQuietHour } from '@/lib/crm/reminders';
+import { QUIET_FROM_HOUR, QUIET_TO_HOUR, quietClock } from '@/lib/crm/reminder-schedule';
 
 export const dynamic     = 'force-dynamic';
 export const maxDuration = 60;
@@ -44,6 +49,17 @@ export async function GET(req: NextRequest) {
   const secret = getCronSecret(req);
   if (!timingSafeCompare(secret, process.env.CRON_SECRET ?? '')) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+
+  // Тихие часы (14.12, слово владельца 11.12: SLA-таймеры и напоминания —
+  // пауза 21:00–09:00 по Камчатке, lib/crm/reminder-schedule). Ночью day1/day2/day5
+  // никому не уходят и не помечаются: остаются pending, первый прогон после
+  // 09:00 их доставит. Это пропуск, а не сбой — ok: true.
+  if (isQuietHour(new Date())) {
+    return NextResponse.json({
+      ok: true, processed: 0, quiet_hours: true,
+      message: `Тихие часы: с ${quietClock(QUIET_FROM_HOUR)} до ${quietClock(QUIET_TO_HOUR)} по Камчатке напоминания не уходят`,
+    });
   }
 
   // Берём до 10 followup-ов срок которых наступил

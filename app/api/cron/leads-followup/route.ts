@@ -38,7 +38,7 @@
  *      к ней через два часа (иначе такие заявки занимали бы весь отбор).
  *   6. Заявка без записанного согласия на передачу данных (присланный контакт
  *      в MAX) компаниям не предлагается вовсе — сразу менеджеру Ведара.
- *   7. С 22:00 до 08:00 по Камчатке (lib/crm/reminder-schedule — те же тихие
+ *   7. С 21:00 до 09:00 по Камчатке (lib/crm/reminder-schedule — те же тихие
  *      часы, что у напоминаний кабинета) очередь никому не пишет: ночные
  *      заявки уходят первым утренним прогоном.
  *   8. Своя проба владельца (`leads.is_self`, 1145) в очередь не входит:
@@ -97,6 +97,7 @@ import { LEADS_FOLLOWUP_SENDS } from '@/lib/leads/followup-switch';
 import { publicPartnerSql } from '@/lib/partners/test-profile';
 import { sendPartnerNotice } from '@/lib/partners/notice';
 import { isQuietHour } from '@/lib/crm/reminders';
+import { QUIET_TO_HOUR, quietClock } from '@/lib/crm/reminder-schedule';
 import { followupDeliveryOutcome } from '@/lib/leads/followup-delivery';
 import {
   adminEscalationAlert, operatorQueueNotice, ESCALATION_EVENT_TITLE, OPERATOR_QUEUE_LINK_TEXT,
@@ -280,15 +281,15 @@ export async function GET(request: NextRequest) {
   }
   const t0 = Date.now();
 
-  // Тихие часы (те же 22:00–08:00 по Камчатке, что у напоминаний кабинета):
+  // Тихие часы (те же 21:00–09:00 по Камчатке, что у напоминаний кабинета):
   // ни компаниям, ни менеджеру ночью не пишем. Заявки никуда не деваются —
-  // их возьмёт первый прогон после 08:00. Отметка прогона остаётся: по ней
+  // их возьмёт первый прогон после 09:00. Отметка прогона остаётся: по ней
   // панель видит, что очередь жива. Это пропуск (`skip_reason`): последним
   // прогоном с работой панель его не показывает, иначе ночной «успех»
   // прятал бы сбой прогона перед ним (ревью 11.12).
   if (quiet && !dryRun) {
     recordCronRun(AGENT_ID, t0, 'success', { items: 0, metadata: { quiet_hours: true, skip_reason: QUIET_HOURS_SKIP_REASON } });
-    return NextResponse.json({ ok: true, processed: 0, quiet_hours: true, message: 'Тихие часы: очередь никому не пишет до 08:00 по Камчатке' });
+    return NextResponse.json({ ok: true, processed: 0, quiet_hours: true, message: `Тихие часы: очередь никому не пишет до ${quietClock(QUIET_TO_HOUR)} по Камчатке` });
   }
 
   try {
