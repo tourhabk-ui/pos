@@ -79,19 +79,27 @@ export function parseMarketplaceSearchParams(
 export function buildToursItemListJsonLd(
   tours: MarketplaceTourRow[],
   site: string,
-  basePath: '/catalog' | '/marketplace'
+  basePath: '/catalog' | '/marketplace',
+  /**
+   * Страница пагинации (/catalog?page=N, 13.12): `tours` — туры именно этой
+   * страницы, `offset` — сколько туров стоит перед ней, чтобы позиции шли
+   * сквозным счётом, а `url` называл адрес самой страницы.
+   */
+  paging?: { offset: number; page: number }
 ): object | null {
   if (tours.length === 0) return null;
+  const offset = paging?.offset ?? 0;
+  const pageUrl = paging && paging.page > 1 ? `${site}${basePath}?page=${paging.page}` : `${site}${basePath}`;
   return {
     '@context': 'https://schema.org',
     '@type': 'ItemList',
     name: 'Реальные туры по Камчатке',
     description: 'Каталог туров по Камчатке от туроператоров',
-    url: `${site}${basePath}`,
+    url: pageUrl,
     numberOfItems: tours.length,
     itemListElement: tours.map((t, i) => ({
       '@type': 'ListItem',
-      position: i + 1,
+      position: offset + i + 1,
       // name и абсолютный url — на самом ListItem (Rich Results / сверка Сыщика 22.11).
       name: t.title,
       url: `${site}${tourPath(t)}`,

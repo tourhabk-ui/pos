@@ -4,6 +4,9 @@
  * /marketplace) для одинакового разбора deep-link параметра price.
  */
 
+/** Туров на странице каталога (/catalog?page=N); выдача больше — следующие страницы пагинации. */
+export const CATALOG_PAGE_SIZE = 24;
+
 export const PRICE_RANGES: { value: string; label: string; min?: number; max?: number }[] = [
   { value: '',              label: 'Любая цена',         min: undefined, max: undefined },
   { value: '0-25000',       label: 'до 25 000 ₽',        min: 0,         max: 25000 },

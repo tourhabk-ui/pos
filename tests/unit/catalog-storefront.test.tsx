@@ -637,47 +637,37 @@ describe('витрина называет правило и показывает
     } finally { window.history.replaceState({}, '', '/catalog'); }
   });
 
-  // #3989: карточками — по CATALOG_FULL_CARDS (24); пока загруженного хватает,
-  // «Показать ещё» запроса не шлёт; не хватило — дозапрос с offset = загружено.
-  it('«Показать ещё» сначала разворачивает загруженное, потом дозапрашивает с offset=50 и дописывает список', async () => {
+  // Шаг 5 Эскиза (13.12): вместо «Показать ещё 24» и хвоста ссылок — страницы
+  // по 24 тура (пагинация). Кнопка «Показать ещё» осталась только для каталога
+  // больше загруженного: она стоит на последней загруженной странице и дозапрашивает
+  // следующую пачку с offset = загружено.
+  it('50 из 75 загружено: на последней странице «Показать ещё 25» дозапрашивает с offset=50, страниц становится 4', async () => {
     const more = Array.from({ length: 25 }, (_, i) => tour({ id: 51 + i, slug: `m${i}`, title: `Ещё тур ${i + 1}` }));
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(JSON.stringify({ tours: more, total: 75 }), { status: 200 }),
     );
-    render(<MarketplaceClient initialTours={many} initialTotal={75} initialKey={KEY} summary={SUMMARY} />);
-    expect(screen.getByText(/Показано 24 из 75 туров, ещё 26 — списком ниже/)).toBeInTheDocument();
-    const btn = screen.getByRole('button', { name: 'Показать ещё 24' });
+    render(<MarketplaceClient initialTours={many} initialTotal={75} initialKey={KEY} summary={SUMMARY} initialPage={3} />);
+    expect(screen.getByText(/Страница 3 из 3\. Показано 2 из 75 туров/)).toBeInTheDocument();
+    const btn = screen.getByRole('button', { name: 'Показать ещё 25' });
     expect(btn.className).toMatch(/min-h-\[44px\]/);
     fireEvent.click(btn);
-    await flush();
-    expect(fetchSpy).not.toHaveBeenCalled();
-    expect(screen.getByText(/Показано 48 из 75 туров, ещё 2 — списком ниже/)).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Показать ещё 24' }));
     await flush();
     const url = String(fetchSpy.mock.calls.at(-1)![0]);
     expect(url).toMatch(/^\/api\/hub\/marketplace\/tours\?/);
     expect(new URL(url, 'https://x').searchParams.get('offset')).toBe('50');
-    expect(screen.getByText(/Показано 72 из 75 туров, ещё 3 — списком ниже/)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Ещё тур 25' })).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Показать ещё 3' }));
-    await flush();
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
-    expect(screen.getByText(/Показано 75 из 75 туров$/)).toBeInTheDocument();
+    expect(screen.getByText(/Страница 3 из 4\. Показано 24 из 75 туров/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Показать ещё/ })).toBeNull();
-    expect(screen.queryByRole('list', { name: /в этой выдаче/ })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Страница 4' }).getAttribute('href')).toBe('/catalog?page=4');
   });
 
   it('отказ «Показать ещё» — слова у кнопки, показанное остаётся', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}', { status: 500 }));
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    render(<MarketplaceClient initialTours={many} initialTotal={75} initialKey={KEY} summary={SUMMARY} />);
-    fireEvent.click(screen.getByRole('button', { name: /Показать ещё/ }));
+    render(<MarketplaceClient initialTours={many} initialTotal={75} initialKey={KEY} summary={SUMMARY} initialPage={3} />);
     fireEvent.click(screen.getByRole('button', { name: /Показать ещё/ }));
     await flush();
     expect(screen.getByRole('alert')).toHaveTextContent('Следующие туры не загрузились');
-    expect(screen.getByText(/Показано 48 из 75 туров, ещё 2 — списком ниже/)).toBeInTheDocument();
+    expect(screen.getByText(/Страница 3 из 3\. Показано 2 из 75 туров/)).toBeInTheDocument();
   });
 
   // Ревью 29.10: страница 2 считалась по свежему дню и свежим датам, а
@@ -699,7 +689,7 @@ describe('витрина называет правило и показывает
         return new Response(JSON.stringify({ tours: all.slice(off, off + lim), total: all.length, day }), { status: 200 });
       });
     }
-    /** Карточки — по фото (у карточки фото с названием тура, у строки списка фото нет). */
+    /** Карточки текущей страницы — по фото. */
     const ids = () => screen.getAllByRole('img', { name: /^Пачка \d+$/ }).map((img) => img.getAttribute('alt'));
     /** Жмёт «Показать ещё», пока кнопка есть (не больше 10 раз). */
     async function openAll() {
@@ -713,13 +703,14 @@ describe('витрина называет правило и показывает
 
     it('полночь между страницами: день первой страницы уходит с запросом, показаны все 75 без потерь', async () => {
       const D = '2026-10-29';
-      const first = orderMarketplaceTours(rows, 'recommended', D).slice(0, 50);
+      const order = orderMarketplaceTours(rows, 'recommended', D);
       const fetchSpy = server('2026-10-30', rows);
-      render(<MarketplaceClient initialTours={first} initialTotal={75} initialDay={D} initialKey={KEY} summary={SUMMARY} />);
+      render(<MarketplaceClient initialTours={order.slice(0, 50)} initialTotal={75} initialDay={D} initialKey={KEY} summary={SUMMARY} initialPage={3} />);
       await openAll();
       expect(new URL(String(fetchSpy.mock.calls.at(-1)![0]), 'https://x').searchParams.get('day')).toBe(D);
-      expect(screen.getByText(/Показано 75 из 75 туров/)).toBeInTheDocument();
-      expect(new Set(ids()).size).toBe(75);
+      // 75 туров = 4 страницы; на странице 3 — туры 49–72 порядка первой страницы, без потерь и повторов.
+      expect(screen.getByText(/Страница 3 из 4\. Показано 24 из 75 туров/)).toBeInTheDocument();
+      expect(ids()).toEqual(order.slice(48, 72).map((r) => r.title));
       expect(screen.queryByRole('button', { name: /Показать ещё/ })).toBeNull();
     });
 
@@ -729,11 +720,13 @@ describe('витрина называет правило и показывает
       const moved = before[60].id;
       const now = rows.map((r) => (r.id === moved ? { ...r, nearest_free_date: '2026-11-05' } : r));
       server(D, now);
-      render(<MarketplaceClient initialTours={before.slice(0, 50)} initialTotal={75} initialDay={D} initialKey={KEY} summary={SUMMARY} />);
+      render(<MarketplaceClient initialTours={before.slice(0, 50)} initialTotal={75} initialDay={D} initialKey={KEY} summary={SUMMARY} initialPage={3} />);
       await openAll();
-      expect(screen.getByText(/Показано 75 из 75 туров/)).toBeInTheDocument();
-      expect(new Set(ids()).size).toBe(75);
-      expect(screen.getByRole('img', { name: `Пачка ${moved}` })).toBeInTheDocument();
+      expect(screen.getByText(/Страница 3 из 4\. Показано 24 из 75 туров/)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Показать ещё/ })).toBeNull();
+      // Все 75 на месте (4 страницы), на странице 3 — 24 разных тура без повторов.
+      expect(ids()).toHaveLength(24);
+      expect(new Set(ids()).size).toBe(24);
     });
   });
 

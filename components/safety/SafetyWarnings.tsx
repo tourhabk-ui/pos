@@ -7,6 +7,7 @@ import {
   ThermometerSnowflake, Skull, CloudFog,
 } from 'lucide-react';
 import { telHref } from '@/lib/safety/emergency-numbers';
+import { plural } from '@/lib/home/data-freshness';
 import { actionLabel } from '@/lib/safety/action-label';
 
 interface HazardSignal {
@@ -147,7 +148,7 @@ export default function SafetyWarnings({ tourId, routeId, compact = false }: Saf
             {LEVEL_LABELS[data.danger_level] || 'ИНФОРМАЦИЯ'}
           </span>
           <span className="text-xs text-[var(--text-muted)]">
-            {data.signals.length} {data.signals.length === 1 ? 'сигнал' : 'сигналов'}
+            {data.signals.length} {plural(data.signals.length, 'сигнал', 'сигнала', 'сигналов')}
           </span>
         </div>
         {expanded ? (

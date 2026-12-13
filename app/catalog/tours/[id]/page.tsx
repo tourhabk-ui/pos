@@ -21,6 +21,7 @@ import { countTourDates, offerAvailability } from '@/lib/tours/open-dates';
 import { acceptsAnyDate, formSeasonNote, requestWindow, seasonWindowView } from '@/lib/tours/request-window';
 import { tourKeepsSchedule } from '@/lib/seat-requests/service';
 import { calendarRangeOf } from '@/lib/tours/season-words';
+import { seasonDay } from '@/lib/tours/season';
 import { kamchatkaToday } from '@/lib/seat-requests/core';
 import { zhTourAlternatePath } from '@/lib/zh/content';
 import { loadPlaceOffersForTour } from '@/lib/places/place-tours';
@@ -226,7 +227,13 @@ export default async function CatalogTourDetailPage({ params }: Props) {
   // (слово владельца 04.12, страница тура; условие Сыщика; #3954). Поля
   // читает только сервер: предел заявки судит бронь (lib/bookings/reserve) и
   // запрос мест (lib/seat-requests/service), а не клиентская форма.
-  const clientTour = withoutGroupSize(tour);
+  // Даты сезона уходят в браузер днями-строками, а не Date: иначе пояс посетителя
+  // сдвигал день на единицу (см. seasonDay).
+  const clientTour = {
+    ...withoutGroupSize(tour),
+    season_start: seasonDay(tour.season_start),
+    season_end: seasonDay(tour.season_end),
+  };
 
   return (
     <>

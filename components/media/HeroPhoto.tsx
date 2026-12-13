@@ -26,6 +26,15 @@ import { photoSrc, photoSrcSet } from '@/lib/images/variant';
  * Next Image у нас unoptimized (без sharp), поэтому srcset/sizes задаём
  * сами из нарезанных вариантов, когда они есть; иначе — один адрес.
  *
+ * Туры на телефоне (вариант 2 владельца, 13.12, шаг 5 Эскиза): `fitMobile=
+ * "contain-blur"` — кадр вписан целиком (`object-contain`), а вокруг него тот
+ * же снимок, размытый. Рыбалка у оператора — портретные 960×1280, и
+ * `object-cover` в полосе 390×212 резал рыбака по пояс, а центровка 50% 30%
+ * не спасала голову. Горизонтальный кадр в той же полосе занимает почти всю
+ * ширину, и размытие видно лишь тонкими боками. LCP не страдает: резкий кадр
+ * первый в разметке (priority, fetchPriority=high), размытый фон — нарезка 320,
+ * лениво, aria-hidden и без нажатий.
+ *
  * Рисуется внутри позиционированного родителя (кнопка героя `absolute inset-0`).
  */
 export function HeroPhoto({ src, alt, objectPosition, filter, onError, priority = true, fitMobile = 'cover' }: {
@@ -37,12 +46,18 @@ export function HeroPhoto({ src, alt, objectPosition, filter, onError, priority 
   onError?: () => void;
   /** Галерея места: высокий приоритет только у первого кадра. */
   priority?: boolean;
-  /** На телефоне: туры и места — cover; маршрут уже был contain. */
-  fitMobile?: 'cover' | 'contain';
+  /**
+   * На телефоне: места — cover; маршрут — contain; туры — contain-blur
+   * (вписан целиком поверх размытого фона того же снимка).
+   */
+  fitMobile?: 'cover' | 'contain' | 'contain-blur';
 }) {
   const sharpSrc = photoSrc(src, 1280);
   const srcSet = photoSrcSet(src);
-  const fitClass = fitMobile === 'contain' ? 'object-contain' : 'object-cover lg:object-contain';
+  const fitClass = fitMobile === 'cover' ? 'object-cover lg:object-contain' : 'object-contain';
+  // Фон на телефоне нужен только там, где кадр вписан с полями (contain-blur):
+  // у cover и contain он по-прежнему с ширины lg и на телефоне не качается.
+  const backdropShow = fitMobile === 'contain-blur' ? 'block' : 'hidden lg:block';
 
   return (
     // Резкий кадр (LCP, priority) идёт в разметке первым, размытый фон — за
@@ -69,17 +84,18 @@ export function HeroPhoto({ src, alt, objectPosition, filter, onError, priority 
           onError={onError}
         />
       </span>
-      {/* Фон широкого экрана. На телефоне его не видно — и не качается
-          (display:none + lazy). Размытому кадру хватает нарезки 320. */}
+      {/* Фон широкого экрана (а у туров — и телефона). Где он не нужен, его не
+          видно и не качается (display:none + lazy). Размытому кадру хватает
+          нарезки 320: тяжёлый фон конкурировал бы с резким кадром за канал. */}
       <Image
         src={photoSrc(src, 320)}
         alt=""
         aria-hidden
         fill
-        sizes="100vw"
+        sizes="320px"
         loading="lazy"
         data-hero-backdrop=""
-        className="hidden lg:block object-cover scale-110 blur-2xl"
+        className={backdropShow + ' pointer-events-none object-cover scale-110 blur-2xl'}
         style={{ objectPosition }}
       />
     </span>
