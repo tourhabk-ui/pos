@@ -10,7 +10,7 @@
  *     E.164 (турист бывает иностранным), 8XXXXXXXXXX и десять цифр без плюса —
  *     российский номер `+7…`; +70…/+71…/+72… и номер из одной повторённой
  *     цифры — мусор;
- *   - либо ник Telegram `@username` (5–32 символа: латиница, цифры, «_»,
+ *   - либо ник Telegram `@username` (5–29 символов — под VARCHAR(30) колонки: латиница, цифры, «_»,
  *     первая — буква) или ссылка `t.me/username`: форма на главной с 2026
  *     просит «Телефон или Telegram», и такие заявки терять нельзя.
  * Записывается нормализованный вид: `+7XXXXXXXXXX` или `@username`.
@@ -24,7 +24,9 @@ export const LEAD_PHONE_INVALID = 'Проверьте телефон: нужен
 /** То же для формы, где можно оставить ник Telegram (главная). */
 export const LEAD_PHONE_OR_TG_INVALID = 'Проверьте контакт: телефон вроде +7 9XX XXX-XX-XX или ник Telegram вроде @ivan_kam';
 
-const TG_USERNAME = /^[A-Za-z][A-Za-z0-9_]{4,31}$/;
+// 5–29 символов, а не 32, как разрешает Telegram: «@» + ник ложится в
+// leads.phone VARCHAR(30) — длиннее база не примет, и заявка упала бы 500.
+const TG_USERNAME = /^[A-Za-z][A-Za-z0-9_]{4,28}$/;
 
 /** Ник Telegram в виде `@username` или null. */
 export function telegramHandle(raw: string): string | null {

@@ -89,6 +89,14 @@ describe('тихие часы cron /api/cron/followups', () => {
     const res = await run();
     expect(res.status).toBe(502);
     expect(await res.json()).toMatchObject({ ok: false, failed: 1 });
+    // Окно отпущено: повтор в том же получасе доставит, а не ответит «занято».
+    expect(h.poolQuery.mock.calls.some(([sql]) => /DELETE FROM cron_leases/.test(String(sql)))).toBe(true);
+  });
+
+  it('всё доставлено — окно держится (повтор не дублирует)', async () => {
+    vi.setSystemTime(kamchatka(14));
+    await run();
+    expect(h.poolQuery.mock.calls.some(([sql]) => /DELETE FROM cron_leases/.test(String(sql)))).toBe(false);
   });
 
   it('чужой секрет — 401 и ночью', async () => {

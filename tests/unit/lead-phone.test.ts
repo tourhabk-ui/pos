@@ -33,7 +33,9 @@ describe('telegramHandle и leadContact', () => {
     expect(telegramHandle('t.me/ivan_kam')).toBe('@ivan_kam');
   });
   it('короткий, с кириллицей, с цифры, без @ — нет', () => {
-    for (const v of ['@abc', '@иван_кам', '@1ivan', 'ivan_kam', '@ivan kam']) expect(telegramHandle(v), v).toBeNull();
+    for (const v of ['@abc', '@иван_кам', '@1ivan', 'ivan_kam', '@ivan kam', '@' + 'a'.repeat(30)]) expect(telegramHandle(v), v).toBeNull();
+    expect(telegramHandle('@abcde')).toBe('@abcde');
+    expect(telegramHandle('@' + 'a'.repeat(29))?.length).toBe(30);
   });
   it('leadContact: телефон или ник', () => {
     expect(leadContact('8 914 202 74 06')).toBe('+79142027406');

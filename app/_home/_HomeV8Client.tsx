@@ -244,7 +244,7 @@ export default function HomeV8Client({ data, weather }: { data: HomeV8Data; weat
       });
     };
     if (name.trim().length < 2) { fail('Укажите имя', 'lead-name'); return; }
-    if (phone.trim().length < 7) { fail('Укажите телефон или Telegram', 'lead-phone'); return; }
+    if (!phone.trim()) { fail('Укажите телефон или Telegram', 'lead-phone'); return; }
     { const p = leadPhoneProblem(phone, { telegram: true }); if (p) { fail(p, 'lead-phone'); return; } }
     if (!pdConsent) { fail('Необходимо согласие на обработку персональных данных', 'pd-consent-home'); return; }
     setSending(true);
