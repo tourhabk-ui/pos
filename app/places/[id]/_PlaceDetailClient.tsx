@@ -35,7 +35,7 @@ import { routeDifficultyLabel } from '@/lib/places/zone-labels';
 import { offerOrderDay } from '@/lib/tours/offer-order';
 import { placeDayStatus, kamchatkaStamp } from '@/lib/safety/place-day-status';
 import { placeOwnAlerts, hasRegionalAlerts } from '@/lib/places/place-own-alerts';
-import { showAdminClosure, adminClosureReason, placeDayNotice } from '@/lib/places/place-status-view';
+import { showAdminClosure, adminClosureReason, adminClosureUsedAlerts, placeDayNotice } from '@/lib/places/place-status-view';
 import PlaceDayNoticeBlock from '@/components/places/PlaceDayNotice';
 import { permitNotRequired } from '@/lib/places/own-permit';
 
@@ -324,11 +324,18 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
   const recountStamp = place.realtime?.updatedAt ? `${kamchatkaStamp(place.realtime.updatedAt)} по Камчатке` : null;
   const closureNote = place.realtime?.alertMessage?.trim() || null;
   // Свежий красный/жёлтый день места — плашкой, даже если в тексте предупреждения место не названо.
-  const dayNotice = day ? placeDayNotice(day, { ownAlerts, note: closureNote, linkedVolcanoes: place.realtime?.linkedVolcanoes }) : null;
+  const dayNotice = day ? placeDayNotice(day, {
+    ownAlerts,
+    note: closureNote,
+    linkedVolcanoes: place.realtime?.linkedVolcanoes,
+    isVolcano: place.locationType === 'volcano',
+    volcanoColor: place.volcanoStatus?.colorCode ?? null,
+  }) : null;
   const adminClosure = showAdminClosure(statusClosed, Boolean(closure?.closed));
   const adminReason = adminClosureReason(closureNote, ownAlerts);
-  // Строки предупреждений, уже названные причиной закрытия, второй раз не печатаем.
-  const shownOwnAlerts = ownAlerts.filter((a) => !(adminClosure && !closureNote && adminReason.includes(a)));
+  // Строки, уже названные причиной закрытия (ровно те, что в блоке), второй раз не печатаем.
+  const reasonAlerts = adminClosure ? adminClosureUsedAlerts(closureNote, ownAlerts) : [];
+  const shownOwnAlerts = ownAlerts.filter((a) => !reasonAlerts.includes(a));
 
   const hazards = place.safety.hazardTypes.slice(0, 3);
   const contacts = placeContacts(place.safety);

@@ -11,75 +11,115 @@
  */
 import { decodeAlertText } from '@/lib/safety/alert-text';
 
-/** Родовые слова названия: по ним «своё» предупреждение не узнать. */
-const TYPE_WORDS = new Set([
+/**
+ * Родовые и географические слова названия: по ним «своё» предупреждение не
+ * узнать — «вулкан», «сопка», «Камчатский (край)» стоят в десятках сводок.
+ * Сравниваются по основе, так что «вулкана», «сопку», «Камчатского» тоже
+ * отпадают.
+ */
+const TYPE_WORDS = [
   'вулкан', 'вулканы', 'озеро', 'река', 'гора', 'сопка', 'водопад', 'бухта', 'залив', 'мыс',
   'долина', 'каньон', 'источник', 'источники', 'горячие', 'термальные', 'парк', 'природный',
   'перевал', 'кратер', 'лагуна', 'остров', 'скалы', 'скала', 'пляж', 'ледник', 'плато', 'хребет',
   'кальдера', 'поле', 'урочище', 'место', 'смотровая', 'площадка', 'пещера', 'пещеры', 'малый',
   'большой', 'малая', 'большая', 'верхний', 'нижний', 'южный', 'северный',
-]);
+  'лавовые', 'лавовый', 'лавовая', 'камчатка', 'камчатский', 'камчатская', 'камчатское', 'камчатские',
+];
 
 /**
- * Падежные окончания, которыми слово названия может кончаться в тексте
- * сводки: «Ключевской» → «Ключевского», «Камень» → «Камня», «Мутновский» →
- * «Мутновского». Слово из сводки совпадает с названием, только если оно —
- * основа плюс одно такое окончание (или основа целиком). Любой другой хвост
- * («ключевой», «каменистый», «камера») — другое слово, не место.
+ * Окончания прилагательного («Ключевской», «Горелый») и существительного
+ * («Паратунка», «Камень»). Название-прилагательное в сводке узнаётся только с
+ * прилагательным окончанием: «горелый/горелого», но не глагол «горела».
  */
-const ENDINGS = [
-  'а', 'я', 'у', 'ю', 'е', 'и', 'ы', 'о', 'ь', 'й',
-  'ой', 'ей', 'ом', 'ем', 'ам', 'ям', 'ах', 'ях', 'ов', 'ев', 'ою', 'ею',
-  'ый', 'ий', 'ая', 'яя', 'ое', 'ее', 'ые', 'ие', 'ого', 'его', 'ому', 'ему', 'ую', 'юю',
-  'ым', 'им', 'ых', 'их', 'ыми', 'ими', 'ами', 'ями',
+const ADJ_ENDINGS = [
+  'ый', 'ий', 'ой', 'ая', 'яя', 'ое', 'ее', 'ые', 'ие', 'ого', 'его', 'ому', 'ему', 'ую', 'юю',
+  'ым', 'им', 'ых', 'их', 'ыми', 'ими', 'ом', 'ем',
 ];
-const ENDING_SET = new Set<string>(['', ...ENDINGS]);
-/** Окончания по убыванию длины — срезаем самое длинное. */
-const ENDINGS_LONGEST_FIRST = [...ENDINGS].sort((x, y) => y.length - x.length);
+const NOUN_ENDINGS = [
+  'а', 'я', 'у', 'ю', 'е', 'и', 'ы', 'о', 'ь', 'й',
+  'ой', 'ей', 'ом', 'ем', 'ам', 'ям', 'ах', 'ях', 'ов', 'ев', 'ою', 'ею', 'ами', 'ями',
+];
+/** Беглая гласная («Камень» → «Камня»): только единственное число, «камни/камней» — это просто камни. */
+const FLEETING_ENDINGS = ['я', 'ю', 'е', 'ем'];
+const ALL_ENDINGS_LONGEST_FIRST = [...new Set([...ADJ_ENDINGS, ...NOUN_ENDINGS])].sort((x, y) => y.length - x.length);
+
+type Kind = 'adj' | 'noun' | 'fleeting';
+export interface NameMatcher { stem: string; accept: ReadonlySet<string> }
+
+const ACCEPT: Record<Kind, ReadonlySet<string>> = {
+  // Без пустого окончания: «горел», «мутновск» — не слова названия.
+  adj: new Set(ADJ_ENDINGS),
+  noun: new Set(['', ...NOUN_ENDINGS]),
+  fleeting: new Set(FLEETING_ENDINGS),
+};
 
 function norm(s: string): string {
   return s.toLowerCase().replace(/ё/g, 'е');
 }
 
-/** Слова текста: только буквы и цифры, без знаков препинания и дефисов. */
+/** Слова текста; составное («Южно-Камчатский») остаётся одним словом. */
 function words(s: string): string[] {
-  return norm(s).split(/[^a-zа-я0-9]+/).filter(Boolean);
+  return norm(s).split(/[^a-zа-я0-9-]+/).map((w) => w.replace(/^-+|-+$/g, '')).filter(Boolean);
 }
 
-/** Основа слова названия без падежного окончания: «мутновский» → «мутновск». */
-function stemOf(word: string): string {
-  for (const e of ENDINGS_LONGEST_FIRST) {
-    if (word.endsWith(e) && word.length - e.length >= 4) return word.slice(0, -e.length);
+/** Основа и род слова: «мутновский» → «мутновск» (прилагательное), «паратунка» → «паратунк». */
+function stemOf(word: string): { stem: string; kind: Kind } {
+  for (const e of ALL_ENDINGS_LONGEST_FIRST) {
+    if (!word.endsWith(e) || word.length - e.length < 4) continue;
+    const stem = word.slice(0, -e.length);
+    const kind: Kind = ADJ_ENDINGS.includes(e) && e !== 'ом' && e !== 'ем' ? 'adj' : 'noun';
+    return { stem, kind };
   }
-  return word;
+  return { stem: word, kind: 'noun' };
 }
+
+// «остров» не режем по «-ов»: иначе его основа «остр» съела бы «Острая».
+const TYPE_STEMS = new Set(TYPE_WORDS.map((w) => (/(?:ов|ев)$/.test(w) ? w : stemOf(w).stem)));
+const isGeneric = (w: string, stem: string) => TYPE_WORDS.includes(w) || TYPE_STEMS.has(stem);
 
 /**
- * Основы значимых слов названия: «Вулкан Мутновский» → ['мутновск'].
- * Беглая гласная («Камень» ↔ «Камня») даёт вторую основу.
+ * Сопоставители значимых слов названия: «Вулкан Мутновский» → «мутновск»
+ * (только с прилагательным окончанием). Беглая гласная («Камень» ↔ «Камня»)
+ * даёт вторую основу, у которой допустимы лишь окончания единственного числа.
  */
-export function placeNameStems(name: string | null | undefined): string[] {
+export function placeNameMatchers(name: string | null | undefined): NameMatcher[] {
   if (!name) return [];
-  const out = new Set<string>();
+  const out = new Map<string, NameMatcher>();
+  const add = (stem: string, kind: Kind) => {
+    if (!out.has(stem)) out.set(stem, { stem, accept: ACCEPT[kind] });
+  };
   for (const w of words(name)) {
-    if (w.length < 4 || TYPE_WORDS.has(w)) continue;
-    const s = stemOf(w);
-    out.add(s);
-    if (/(?:мн|рн|лн|тр|др)$/.test(s)) out.add(s.slice(0, -1) + 'е' + s.slice(-1));
-    if (w.endsWith('ень')) out.add(w.slice(0, -3) + 'н');
+    if (w.length < 4) continue;
+    const { stem, kind } = stemOf(w);
+    if (isGeneric(w, stem)) continue;
+    if (kind === 'noun' && /(?:мн|рн|лн|тр|др)$/.test(stem)) {
+      add(stem, 'fleeting');
+      add(stem.slice(0, -1) + 'е' + stem.slice(-1), 'noun');
+    } else {
+      add(stem, kind);
+    }
+    if (w.endsWith('ень')) {
+      add(w.slice(0, -3) + 'н', 'fleeting');
+      add(w.slice(0, -1), 'noun');
+    }
   }
-  return [...out];
+  return [...out.values()];
 }
 
-/** Слово сводки — это слово названия: основа целиком плюс падежное окончание или без него. */
-function tokenIsStem(token: string, stem: string): boolean {
-  return token.startsWith(stem) && ENDING_SET.has(token.slice(stem.length));
+/** Основы значимых слов названия (для проверок и отладки). */
+export function placeNameStems(name: string | null | undefined): string[] {
+  return placeNameMatchers(name).map((m) => m.stem);
+}
+
+/** Слово сводки — слово названия: основа и допустимое для её рода окончание. */
+function tokenIs(token: string, m: NameMatcher): boolean {
+  return token.startsWith(m.stem) && m.accept.has(token.slice(m.stem.length));
 }
 
 /** Названо ли в тексте место: хотя бы одно слово текста — слово названия целиком. */
-export function mentionsStem(text: string, stems: readonly string[]): boolean {
-  if (stems.length === 0) return false;
-  return words(text).some((tok) => stems.some((s) => tokenIsStem(tok, s)));
+export function mentionsName(text: string, matchers: readonly NameMatcher[]): boolean {
+  if (matchers.length === 0) return false;
+  return words(text).some((tok) => matchers.some((m) => tokenIs(tok, m)));
 }
 
 /**
@@ -93,13 +133,13 @@ export function placeOwnAlerts(
   name: string,
   linkedVolcanoes?: string | null,
 ): string[] {
-  const stems = [...placeNameStems(name), ...placeNameStems(linkedVolcanoes)];
-  if (stems.length === 0 || !alerts) return [];
+  const matchers = [...placeNameMatchers(name), ...placeNameMatchers(linkedVolcanoes)];
+  if (matchers.length === 0 || !alerts) return [];
   const out: string[] = [];
   for (const raw of alerts) {
     const text = decodeAlertText(raw ?? '').trim();
     if (!text || out.includes(text)) continue;
-    if (mentionsStem(text, stems)) out.push(text);
+    if (mentionsName(text, matchers)) out.push(text);
   }
   return out;
 }

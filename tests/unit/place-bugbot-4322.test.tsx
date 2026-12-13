@@ -9,8 +9,8 @@ import { render, cleanup } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { PlaceData } from '@/components/places/types';
-import { placeOwnAlerts, hasRegionalAlerts, placeNameStems, mentionsStem } from '@/lib/places/place-own-alerts';
-import { showAdminClosure, adminClosureReason, placeDayNotice, CLOSURE_REASON_UNKNOWN } from '@/lib/places/place-status-view';
+import { placeOwnAlerts, hasRegionalAlerts, placeNameStems, placeNameMatchers, mentionsName } from '@/lib/places/place-own-alerts';
+import { showAdminClosure, adminClosureReason, adminClosureUsedAlerts, placeDayNotice, CLOSURE_REASON_UNKNOWN } from '@/lib/places/place-status-view';
 import { MUTNOVSKY_CLOSURE, KLYUCHEVSKOY_NOTICE } from '@/lib/routes/closures';
 import { PARK_SEASON_NOTE } from '@/lib/safety/place-day-status';
 
@@ -162,10 +162,15 @@ describe('Bugbot Medium: закрытое место не прячет свои 
 });
 
 describe('Bugbot Medium: имена в сводках — целыми словами', () => {
-  it('основы: без падежных обрубков, беглая гласная', () => {
+  const m = (name: string, linked?: string) => [...placeNameMatchers(name), ...placeNameMatchers(linked)];
+
+  it('основы: без падежных обрубков, родовые слова отброшены в любом падеже', () => {
     expect(placeNameStems('Вулкан Мутновский')).toEqual(['мутновск']);
     expect(placeNameStems('Вулкан Ключевская Сопка')).toEqual(['ключевск']);
     expect(placeNameStems('Озеро')).toEqual([]);
+    expect(placeNameStems('Лавовые пещеры вулкана Горелый')).toEqual(['горел']);
+    expect(placeNameStems('Вид на сопку Острая')).toEqual(['остр']);
+    expect(placeOwnAlerts(['Сопка Острая: закрыта', 'Остро стоит вопрос'], 'Вид на сопку Острая')).toEqual(['Сопка Острая: закрыта']);
     expect(placeNameStems('Камень')).toEqual(expect.arrayContaining(['камен', 'камн']));
     expect(placeNameStems('Долина Камня')).toEqual(expect.arrayContaining(['камн', 'камен']));
   });
@@ -178,15 +183,78 @@ describe('Bugbot Medium: имена в сводках — целыми слов�
     expect(placeOwnAlerts(['Ключевской: код оранжевый'], 'Вулкан Ключевская Сопка', 'Ключевской')).toEqual(['Ключевской: код оранжевый']);
   });
 
+  it('родовое слово названия («вулкан», «сопка») не делает любую сводку про вулкан своей', () => {
+    expect(placeOwnAlerts(['Вулкан Авачинский: код жёлтый', 'Сопка Вилючинская закрыта'], 'Лавовые пещеры вулкана Горелый')).toEqual([]);
+    expect(placeOwnAlerts(['Сопка Вилючинская закрыта'], 'Вид на сопку Острая')).toEqual([]);
+    expect(placeOwnAlerts(['Вулкан Горелый: не приближаться'], 'Лавовые пещеры вулкана Горелый')).toEqual(['Вулкан Горелый: не приближаться']);
+  });
+
+  it('«Камчатский» — не название места: краевые сводки не становятся «своими»', () => {
+    const krai = ['Штормовое предупреждение по Камчатскому краю', 'В Камчатском крае ожидается метель', 'Камчатка: сильный ветер'];
+    for (const name of ['Природный парк Южно-Камчатский', 'Камчатский камень', 'Вид на Петропавловск-Камчатский']) {
+      expect(placeOwnAlerts(krai, name)).toEqual([]);
+      expect(hasRegionalAlerts(krai, name)).toBe(true);
+    }
+    // Сам составной название — по-прежнему своё.
+    expect(placeOwnAlerts(['Южно-Камчатский парк: тропы закрыты'], 'Природный парк Южно-Камчатский')).toEqual(['Южно-Камчатский парк: тропы закрыты']);
+  });
+
+  it('«Горелый» — не глагол «горел/горела/горело/горели»', () => {
+    const fire = ['Горел сухой кустарник у трассы', 'В районе горела трава', 'Горело здание', 'Горели торфяники'];
+    expect(placeOwnAlerts(fire, 'Вулкан Горелый')).toEqual([]);
+    expect(placeOwnAlerts(['На Горелом повышена активность', 'Горелая сопка: пепел', 'у Горелого вулкана'], 'Вулкан Горелый').length).toBe(3);
+  });
+
+  it('«Камень» — не камни, но Камня/Камню/Камне — место', () => {
+    const rocks = ['На тропе камни и осыпи', 'Падение камней возможно', 'Обходите камнями', 'Скользкие камнях'];
+    expect(placeOwnAlerts(rocks, 'Вулкан Камень')).toEqual([]);
+    expect(placeOwnAlerts(rocks, 'Долина Камня')).toEqual([]);
+    for (const txt of ['У вулкана Камень повышена активность', 'Склоны Камня закрыты', 'Подъём на Камне запрещён']) {
+      expect(placeOwnAlerts([txt], 'Вулкан Камень')).toEqual([txt]);
+      expect(placeOwnAlerts([txt], 'Долина Камня')).toEqual([txt]);
+    }
+  });
+
   it('падежи названия узнаются', () => {
-    expect(mentionsStem('Подъём на Ключевскую сопку запрещён', placeNameStems('Вулкан Ключевская Сопка'))).toBe(true);
-    expect(mentionsStem('Выброс пепла у Ключевского вулкана', placeNameStems('Вулкан Ключевская Сопка'))).toBe(true);
-    expect(mentionsStem('Выброс пепла у Ключевского вулкана', placeNameStems('Ключевской'))).toBe(true);
-    expect(mentionsStem('Мутновском: не приближаться', placeNameStems('Вулкан Мутновский'))).toBe(true);
-    expect(mentionsStem('У вулкана Камень повышена активность', placeNameStems('Камень'))).toBe(true);
-    expect(mentionsStem('Склоны Камня закрыты', placeNameStems('Камень'))).toBe(true);
-    expect(mentionsStem('Склоны Камня закрыты', placeNameStems('Долина Камня'))).toBe(true);
-    expect(mentionsStem('Камень упал на тропу', [])).toBe(false);
+    expect(mentionsName('Подъём на Ключевскую сопку запрещён', m('Вулкан Ключевская Сопка'))).toBe(true);
+    expect(mentionsName('Выброс пепла у Ключевского вулкана', m('Ключевской'))).toBe(true);
+    expect(mentionsName('Мутновском: не приближаться', m('Вулкан Мутновский'))).toBe(true);
+    expect(mentionsName('Камень упал на тропу', [])).toBe(false);
+  });
+});
+
+describe('Bugbot Medium: плашка дня называет только известную причину', () => {
+  it('вулкан без привязанного вулкана — шкалы вулкана, не «сводка по району»', () => {
+    const n = placeDayNotice({ level: 'yellow' }, { ownAlerts: [], isVolcano: true })!;
+    expect(n.lines.join(' ')).toMatch(/шкалами вулкана/);
+    expect(n.toSvodka).toBe(false);
+  });
+  it('код KVERT назван словом', () => {
+    const n = placeDayNotice({ level: 'red' }, { ownAlerts: [], isVolcano: true, volcanoColor: 'orange' })!;
+    expect(n.lines.join(' ')).toContain('Код вулкана KVERT — оранжевый');
+  });
+  it('привязанный вулкан называется, а не-вулкан без причины — «причину пересчёт не записал»', () => {
+    expect(placeDayNotice({ level: 'yellow' }, { ownAlerts: [], linkedVolcanoes: 'Авачинский' })!.lines.join(' ')).toContain('Авачинский');
+    const n = placeDayNotice({ level: 'yellow' }, { ownAlerts: [] })!;
+    expect(n.lines.join(' ')).toContain('Причину пересчёт не записал');
+    expect(n.toSvodka).toBe(true);
+  });
+});
+
+describe('Bugbot Low: причина закрытия не съедает чужие строки', () => {
+  it('adminClosureUsedAlerts: без записи человека — ровно первые три, с записью — ни одной', () => {
+    const al = ['Вулкан А: 1', 'Вулкан А: 2', 'Вулкан А: 3', 'Вулкан А: 1'.slice(0, 8)];
+    expect(adminClosureUsedAlerts(null, al)).toEqual(al.slice(0, 3));
+    expect(adminClosureUsedAlerts('Закрыто', al)).toEqual([]);
+  });
+
+  it('четвёртое предупреждение, текст которого — часть склеенной причины, остаётся в блоке опасностей', async () => {
+    const alerts = ['Вулкан Ключевская Сопка: газ', 'Вулкан Ключевская Сопка: пепел', 'Вулкан Ключевская Сопка: не приближаться', 'Вулкан Ключевская Сопка'];
+    const { container } = await card(withRealtime({ isOpen: false, status: 'red', alertMessage: null, activeAlerts: alerts }));
+    const shown = container.querySelector('#place-safety [data-place-own-alerts]')!;
+    expect(shown).not.toBeNull();
+    expect(shown.textContent).toContain('⚠ Вулкан Ключевская Сопка');
+    expect(shown.textContent).not.toContain('газ');
   });
 });
 
