@@ -224,17 +224,21 @@ describe('Bugbot Medium: имена в сводках — целыми слов�
 });
 
 describe('Bugbot Medium: плашка дня называет только известную причину', () => {
-  it('вулкан без привязанного вулкана — шкалы вулкана, не «сводка по району»', () => {
+  it('вулкан без повышенного кода KVERT — не приписываем уровень шкалам вулкана', () => {
     const n = placeDayNotice({ level: 'yellow' }, { ownAlerts: [], isVolcano: true })!;
-    expect(n.lines.join(' ')).toMatch(/шкалами вулкана/);
-    expect(n.toSvodka).toBe(false);
+    expect(n.lines.join(' ')).not.toMatch(/шкал/);
+    expect(n.lines.join(' ')).toContain('Причину пересчёт не записал');
+    expect(n.toSvodka).toBe(true);
   });
   it('код KVERT назван словом', () => {
     const n = placeDayNotice({ level: 'red' }, { ownAlerts: [], isVolcano: true, volcanoColor: 'orange' })!;
     expect(n.lines.join(' ')).toContain('Код вулкана KVERT — оранжевый');
   });
   it('привязанный вулкан называется, а не-вулкан без причины — «причину пересчёт не записал»', () => {
-    expect(placeDayNotice({ level: 'yellow' }, { ownAlerts: [], linkedVolcanoes: 'Авачинский' })!.lines.join(' ')).toContain('Авачинский');
+    // Привязка к вулкану сама по себе не доказывает, что уровень подняли его шкалы.
+    const linked = placeDayNotice({ level: 'yellow' }, { ownAlerts: [], linkedVolcanoes: 'Авачинский' })!.lines.join(' ');
+    expect(linked).not.toMatch(/шкал/);
+    expect(linked).toContain('Причину пересчёт не записал');
     const n = placeDayNotice({ level: 'yellow' }, { ownAlerts: [] })!;
     expect(n.lines.join(' ')).toContain('Причину пересчёт не записал');
     expect(n.toSvodka).toBe(true);
@@ -276,5 +280,60 @@ describe('Bugbot Low: мелкие правки', () => {
     const hero = read1('components/places/PlaceHero.tsx');
     expect(hero).toMatch(/isGallery \? 'bottom-7' : 'bottom-2'/);
     expect(hero).toMatch(/data-place-photo-credit/);
+  });
+});
+
+describe('Bugbot, третий проход: отсылка KVERT, региональные алерты, дефисные названия', () => {
+  it('код KVERT не отсылает к блоку вулкана ниже (его на карточке v2 нет) и ведёт в сводку', () => {
+    for (const color of ['yellow', 'orange', 'red']) {
+      const n = placeDayNotice({ level: 'red' }, { ownAlerts: [], isVolcano: true, volcanoColor: color })!;
+      const text = n.lines.join(' ');
+      expect(text).toContain('Код вулкана KVERT');
+      expect(text).not.toMatch(/ниже|блок/);
+      expect(n.toSvodka).toBe(true);
+    }
+    const src = readFileSync(join(process.cwd(), 'lib/places/place-status-view.ts'), 'utf8');
+    expect(src).not.toContain('в блоке вулкана ниже');
+  });
+
+  it('зелёный код KVERT — не причина повышенного уровня', () => {
+    const n = placeDayNotice({ level: 'yellow' }, { ownAlerts: [], isVolcano: true, volcanoColor: 'green' })!;
+    expect(n.lines.join(' ')).not.toContain('KVERT');
+  });
+
+  it('без своих строк, но с краевыми — повышенный режим по сводкам края, а не «шкалы вулканов»', () => {
+    for (const extra of [{ isVolcano: true }, { linkedVolcanoes: 'Авачинский' }, {}]) {
+      const n = placeDayNotice({ level: 'yellow' }, { ownAlerts: [], regionalAlerts: true, ...extra })!;
+      const text = n.lines.join(' ');
+      expect(text).not.toMatch(/шкал/);
+      expect(text).toContain('по сводкам края');
+      expect(n.toSvodka).toBe(true);
+    }
+  });
+
+  it('повышенный код KVERT важнее краевых строк: назван код вулкана', () => {
+    const n = placeDayNotice({ level: 'red' }, { ownAlerts: [], regionalAlerts: true, isVolcano: true, volcanoColor: 'orange' })!;
+    expect(n.lines.join(' ')).toContain('Код вулкана KVERT — оранжевый');
+  });
+
+  it('карточка передаёт плашке признак краевых строк', () => {
+    const src = readFileSync(join(process.cwd(), 'app/places/[id]/_PlaceDetailClient.tsx'), 'utf8');
+    expect(src).toMatch(/regionalAlerts: regional/);
+  });
+
+  it('дефисное название узнаётся в падежах обеих частей', () => {
+    const name = 'Вид на Петропавловск-Камчатский';
+    for (const t of ['Петропавловск-Камчатский: штормовое предупреждение', 'В Петропавловске-Камчатском сильный ветер', 'Для Петропавловска-Камчатского объявлено предупреждение']) {
+      expect(placeOwnAlerts([t], name)).toEqual([t]);
+      expect(hasRegionalAlerts([t], name)).toBe(false);
+    }
+    expect(placeOwnAlerts(['Южно-Камчатском парке тропы закрыты'], 'Природный парк Южно-Камчатский')).toEqual(['Южно-Камчатском парке тропы закрыты']);
+  });
+
+  it('дефисное название не делает краевые сводки и чужие части своими', () => {
+    const name = 'Вид на Петропавловск-Камчатский';
+    const krai = ['Штормовое предупреждение по Камчатскому краю', 'В Камчатском крае ожидается метель'];
+    expect(placeOwnAlerts(krai, name)).toEqual([]);
+    expect(placeOwnAlerts(['Петропавловский район: метель'], name)).toEqual([]);
   });
 });

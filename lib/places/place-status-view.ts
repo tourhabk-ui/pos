@@ -65,6 +65,8 @@ export function placeDayNotice(
     isVolcano?: boolean;
     /** Код KVERT самого места, если он известен. */
     volcanoColor?: string | null;
+    /** В сводках есть строки НЕ о самом месте (краевые) — hasRegionalAlerts. */
+    regionalAlerts?: boolean;
   },
 ): PlaceDayNotice | null {
   if (day.level !== 'red' && day.level !== 'yellow') return null;
@@ -74,14 +76,18 @@ export function placeDayNotice(
   if (day.parkSeason) lines.push(PARK_SEASON_NOTE);
   let toSvodka = false;
   if (lines.length === 0 && input.ownAlerts.length === 0) {
-    // Те же слова, что у PlaceRealtimeStatus: причину называем только ту, что знаем.
+    // Причину называем только ту, что подтверждена (Bugbot, третий проход):
+    // шкалы вулкана — только при повышенном коде KVERT самого места. Пустой
+    // список «своих» строк не значит, что уровень подняли вулканы: его могли
+    // дать краевые предупреждения, загрузка или неизвестный статус парка.
     const kvert = input.volcanoColor ? KVERT_WORD[input.volcanoColor] : undefined;
     if (kvert) {
-      lines.push('Код вулкана KVERT — ' + kvert + '. Подробности — в блоке вулкана ниже.');
-    } else if (input.linkedVolcanoes) {
-      lines.push('Место у вулкана ' + input.linkedVolcanoes + ': уровень поднят его шкалами KVERT и КФ ЕГС.');
-    } else if (input.isVolcano) {
-      lines.push('Уровень поднят шкалами вулкана — кодом KVERT или сводкой КФ ЕГС.');
+      // Блока вулкана на карточке v2 нет: подробности — в сводке.
+      lines.push('Код вулкана KVERT — ' + kvert + '. Подробности — в сводке Ведара.');
+      toSvodka = true;
+    } else if (input.regionalAlerts) {
+      lines.push('Повышенный режим действует по сводкам края — подробности в сводке Ведара.');
+      toSvodka = true;
     } else {
       lines.push('Причину пересчёт не записал — уточните обстановку у МЧС.');
       toSvodka = true;

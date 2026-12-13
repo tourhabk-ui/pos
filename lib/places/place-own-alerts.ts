@@ -44,7 +44,16 @@ const FLEETING_ENDINGS = ['я', 'ю', 'е', 'ем'];
 const ALL_ENDINGS_LONGEST_FIRST = [...new Set([...ADJ_ENDINGS, ...NOUN_ENDINGS])].sort((x, y) => y.length - x.length);
 
 type Kind = 'adj' | 'noun' | 'fleeting';
-export interface NameMatcher { stem: string; accept: ReadonlySet<string> }
+export interface NameMatcher {
+  stem: string;
+  accept: ReadonlySet<string>;
+  /**
+   * Дефисное название («Петропавловск-Камчатский»): сопоставители частей.
+   * Склоняются обе части («Петропавловске-Камчатском»), поэтому сравниваем
+   * часть с частью, а не всё слово с одной основой (Bugbot, третий проход).
+   */
+  parts?: readonly NameMatcher[];
+}
 
 const ACCEPT: Record<Kind, ReadonlySet<string>> = {
   // Без пустого окончания: «горел», «мутновск» — не слова названия.
@@ -78,6 +87,30 @@ const TYPE_STEMS = new Set(TYPE_WORDS.map((w) => (/(?:ов|ев)$/.test(w) ? w :
 const isGeneric = (w: string, stem: string) => TYPE_WORDS.includes(w) || TYPE_STEMS.has(stem);
 
 /**
+ * Дефисное название целиком. Часть, которая сама по себе родовое слово
+ * («Камчатский»), не отбрасывается — она часть имени, — но обязана совпасть:
+ * краевой «Камчатский край» без дефиса им не считается.
+ * Нет значимой части длиннее трёх букв — сопоставителя нет.
+ */
+function hyphenMatcher(word: string): NameMatcher | null {
+  const segs = word.split('-').filter(Boolean);
+  if (segs.length < 2) return null;
+  const parts: NameMatcher[] = [];
+  let meaningful = false;
+  for (const seg of segs) {
+    const base = stemOf(seg);
+    if (seg.endsWith('ень') && seg.length >= 5) {
+      parts.push({ stem: seg.slice(0, -3) + 'н', accept: ACCEPT.fleeting });
+    } else {
+      parts.push({ stem: base.stem, accept: ACCEPT[base.kind] });
+    }
+    if (seg.length >= 4 && !isGeneric(seg, base.stem)) meaningful = true;
+  }
+  if (!meaningful) return null;
+  return { stem: segs.map((seg) => stemOf(seg).stem).join('-'), accept: ACCEPT.noun, parts };
+}
+
+/**
  * Сопоставители значимых слов названия: «Вулкан Мутновский» → «мутновск»
  * (только с прилагательным окончанием). Беглая гласная («Камень» ↔ «Камня»)
  * даёт вторую основу, у которой допустимы лишь окончания единственного числа.
@@ -89,6 +122,11 @@ export function placeNameMatchers(name: string | null | undefined): NameMatcher[
     if (!out.has(stem)) out.set(stem, { stem, accept: ACCEPT[kind] });
   };
   for (const w of words(name)) {
+    if (w.includes('-')) {
+      const hyphen = hyphenMatcher(w);
+      if (hyphen && !out.has(hyphen.stem)) out.set(hyphen.stem, hyphen);
+      continue;
+    }
     if (w.length < 4) continue;
     const { stem, kind } = stemOf(w);
     if (isGeneric(w, stem)) continue;
@@ -113,7 +151,15 @@ export function placeNameStems(name: string | null | undefined): string[] {
 
 /** Слово сводки — слово названия: основа и допустимое для её рода окончание. */
 function tokenIs(token: string, m: NameMatcher): boolean {
-  return token.startsWith(m.stem) && m.accept.has(token.slice(m.stem.length));
+  if (m.parts) {
+    const segs = token.split('-');
+    return segs.length === m.parts.length && segs.every((seg, i) => partIs(seg, m.parts![i]));
+  }
+  return partIs(token, m);
+}
+
+function partIs(token: string, m: NameMatcher): boolean {
+  return token.length > 0 && token.startsWith(m.stem) && m.accept.has(token.slice(m.stem.length));
 }
 
 /** Названо ли в тексте место: хотя бы одно слово текста — слово названия целиком. */

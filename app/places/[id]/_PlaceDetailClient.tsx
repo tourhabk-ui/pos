@@ -330,6 +330,7 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
     linkedVolcanoes: place.realtime?.linkedVolcanoes,
     isVolcano: place.locationType === 'volcano',
     volcanoColor: place.volcanoStatus?.colorCode ?? null,
+    regionalAlerts: regional,
   }) : null;
   const adminClosure = showAdminClosure(statusClosed, Boolean(closure?.closed));
   const adminReason = adminClosureReason(closureNote, ownAlerts);
