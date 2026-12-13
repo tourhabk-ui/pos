@@ -176,7 +176,7 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
   // С П1 (11.12) добивка берёт аренду окна на 30 минут: тесты зовут крон по несколько раз
   // подряд, и каждый вызов — «новое окно». Сама аренда проверена в cron-lease.test.ts.
   beforeEach(async () => {
-    if (pool) await pool.query(`DELETE FROM cron_leases WHERE agent_id = 'leads-followup'`);
+    if (pool) await pool.query(`DELETE FROM cron_leases WHERE agent_id IN ('leads-followup', 'lead-followups')`);
   });
 
   beforeAll(async () => {

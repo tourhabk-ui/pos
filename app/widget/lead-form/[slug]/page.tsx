@@ -16,6 +16,7 @@
  */
 
 import { useState, useEffect, useRef } from 'react';
+import { leadPhoneProblem } from '@/lib/leads/lead-phone';
 import { useParams } from 'next/navigation';
 import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
 import { PD_CONSENT_POLICY_URL } from '@/lib/legal/pd-consent';
@@ -100,6 +101,7 @@ export default function LeadFormPage() {
     e.preventDefault();
     if (submitting) return;
     if (!pdConsent) { setError(t.consentRequired); return; }
+    if (leadPhoneProblem(phone)) { setError(t.phoneInvalid); return; }
     setError('');
     setSubmitting(true);
     try {

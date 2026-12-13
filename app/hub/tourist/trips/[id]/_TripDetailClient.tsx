@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { leadPhoneProblem } from '@/lib/leads/lead-phone';
 import { useEffect, useState } from 'react';
 import { Protected } from '@/components/auth/Protected';
 import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
@@ -226,6 +227,11 @@ export function TripDetailClient({ tripId }: { tripId: string }) {
   async function submitLead() {
     if (!name.trim() || !phone.trim()) {
       setFormError('Введите имя и телефон');
+      return;
+    }
+    const phoneProblem = leadPhoneProblem(phone);
+    if (phoneProblem) {
+      setFormError(phoneProblem);
       return;
     }
     if (!pdConsent) {

@@ -14,6 +14,7 @@
  */
 
 import { useState, type FormEvent } from 'react';
+import { leadPhoneProblem } from '@/lib/leads/lead-phone';
 import { Send, CheckCircle2, AlertCircle } from 'lucide-react';
 import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
 import { RequestChatLinks } from '@/components/requests/RequestChatLinks';
@@ -59,6 +60,7 @@ export function OperatorLeadForm({ partnerSlug, partnerName, recipientDat = 'о�
     // держится и при отправке клавишей.
     if (!pdConsent) { setOutcome({ kind: 'error', message: 'Нужно согласие на обработку персональных данных.' }); return; }
     if (!ready) return;
+    { const p = leadPhoneProblem(phone); if (p) { setOutcome({ kind: 'error', message: p }); return; } }
     setSubmitting(true);
     setOutcome({ kind: 'idle' });
     try {

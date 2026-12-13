@@ -23,9 +23,14 @@ import { AI_SCORE_LABEL } from '@/lib/leads/ai-notice';
 import { followupDeliveryOutcome } from '@/lib/leads/followup-delivery';
 import { getPublicBaseUrl } from '@/lib/config';
 import { isQuietHour } from '@/lib/crm/reminders';
+import { claimCronWindow, shouldRun, leaseSkipBody } from '@/lib/agents/cron-lease';
 import { QUIET_FROM_HOUR, QUIET_TO_HOUR, quietClock } from '@/lib/crm/reminder-schedule';
 
 export const dynamic     = 'force-dynamic';
+
+/** Ключ окна в cron_leases и его длина — период расписания (30 минут). */
+const FOLLOWUPS_AGENT_ID = 'lead-followups';
+const FOLLOWUPS_WINDOW_MIN = 30;
 export const maxDuration = 60;
 
 interface FollowupRow {
@@ -61,6 +66,13 @@ export async function GET(req: NextRequest) {
       message: `Тихие часы: с ${quietClock(QUIET_FROM_HOUR)} до ${quietClock(QUIET_TO_HOUR)} по Камчатке напоминания не уходят`,
     });
   }
+
+  // Замок окна (14.12): второй вызов в том же получасе (повтор шага workflow,
+  // ручной запуск, второй планировщик) напоминаний не дублирует — выборка и
+  // отметка «sent» разнесены отправкой, и без замка два прогона слали бы одно
+  // напоминание дважды. Отказ базы при захвате — работаем (lib/agents/cron-lease).
+  const lease = await claimCronWindow(FOLLOWUPS_AGENT_ID, FOLLOWUPS_WINDOW_MIN, 'workflow');
+  if (!shouldRun(lease)) return NextResponse.json(leaseSkipBody(FOLLOWUPS_AGENT_ID, FOLLOWUPS_WINDOW_MIN));
 
   // Берём до 10 followup-ов срок которых наступил
   const { rows } = await pool.query<FollowupRow>(`
@@ -185,5 +197,7 @@ export async function GET(req: NextRequest) {
 
   // Прогон, который ничего не доставил при непустой очереди, — отказ, а не
   // успех (§4.0): ok отражает исход, а не факт того, что цикл дошёл до конца.
-  return NextResponse.json({ ok: failed === 0, processed: rows.length, sent, skipped, failed, stubbed });
+  // Код ответа — тот же исход (14.12): шаг workflow судит по HTTP, и «200 с
+  // ok: false» выглядел в мониторинге успехом. Недоставка — 502.
+  return NextResponse.json({ ok: failed === 0, processed: rows.length, sent, skipped, failed, stubbed }, { status: failed === 0 ? 200 : 502 });
 }

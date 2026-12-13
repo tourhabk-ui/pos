@@ -380,7 +380,7 @@ describe('экран после сборки: мелкие отказы и ли�
     wrapFetch((u) => (u === '/api/leads' ? { success: true } : undefined));
     fireEvent.click(screen.getAllByRole('button', { name: /Запросить подробное предложение/ })[0]!);
     fireEvent.change(screen.getByPlaceholderText('Ваше имя'), { target: { value: 'Тест' } });
-    fireEvent.change(screen.getByPlaceholderText('+7 900 000-00-00'), { target: { value: '+70000000000' } });
+    fireEvent.change(screen.getByPlaceholderText('+7 900 000-00-00'), { target: { value: '+79202740651' } });
     fireEvent.click(document.getElementById('pd-consent-planner')!);
     fireEvent.click(screen.getByRole('button', { name: 'Отправить заявку' }));
     await vi.waitFor(() => expect(screen.getAllByText(/Заявка отправлена/).length).toBeGreaterThan(0));

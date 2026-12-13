@@ -78,7 +78,7 @@ describe('заявка без адресата — одно сообщение',
   });
 
   it('низкая заполненность (карточка админа не шлётся) — «Новая заявка» остаётся, заявка не без сигнала', async () => {
-    const res = await post({ name: 'Ив', phone: '1234567' });
+    const res = await post({ name: 'Ив', phone: '+79202740651' });
     expect(res.status).toBe(201);
     expect(h.notifyAdmin).not.toHaveBeenCalled();
     expect(h.notifyOperator).toHaveBeenCalledTimes(1);
@@ -88,6 +88,27 @@ describe('заявка без адресата — одно сообщение',
     await post({ name: 'Иван Иванов', phone: '+79202740651', comment: 'Хотим на вулкан', partner_slug: 'kam' });
     expect(h.notifyOperator).toHaveBeenCalledTimes(1);
     expect((h.notifyOperator.mock.calls[0] as unknown as [{ forPartner?: unknown }])[0].forPartner).toBeTruthy();
+  });
+});
+
+describe('телефон заявки (14.12, lib/leads/lead-phone)', () => {
+  it.each(['0000000', '+7 000 000-00-00', '1234567', 'позвоню сам'])('мусор «%s» — 422, заявки нет, сообщений нет', async (phone) => {
+    const res = await post({ name: 'Иван Иванов', phone });
+    expect(res.status).toBe(422);
+    expect((await res.json()).error).toMatch(/^Проверьте телефон/);
+    expect(h.poolQuery.mock.calls.some(([sql]) => /INSERT INTO leads/.test(String(sql)))).toBe(false);
+    expect(h.notifyAdmin).not.toHaveBeenCalled();
+    expect(h.notifyOperator).not.toHaveBeenCalled();
+  });
+
+  it('номер с пробелами и восьмёркой записывается в виде +7…; ник Telegram — как есть', async () => {
+    for (const [raw, stored] of [['8 (920) 274-06-51', '+79202740651'], ['@ivan_kam', '@ivan_kam']] as const) {
+      h.poolQuery.mockClear();
+      expect((await post({ name: 'Иван Иванов', phone: raw })).status).toBe(201);
+      const insert = h.poolQuery.mock.calls.find(([sql]) => /INSERT INTO leads/.test(String(sql)));
+      expect(insert?.[1], raw).toContain(stored);
+      expect(insert?.[1], raw).not.toContain(raw === stored ? '__never__' : raw);
+    }
   });
 });
 

@@ -212,8 +212,10 @@ jobs:
           fi
 
       # ── Follow-up напоминания (было cron-leads.yml, шаг 2) ──────────────
-      # Поведение прежнее дословно: не проверяет код ответа как отказ job —
-      # так было устроено и в исходном cron-leads.yml.
+      # С 14.12 (аудит воронки заявок) код ответа судится, как у соседей:
+      # до этого шаг не проверял HTTP и не входил в итог, и упавший запрос
+      # выглядел в мониторинге успехом. Роут отвечает 200 на «отправлено»,
+      # тихие часы и «окно занято» (замок окна в роуте), 502 — недоставка.
       - name: Trigger follow-up reminders
         id: followups
         continue-on-error: true
@@ -229,6 +231,13 @@ jobs:
 
           echo "Follow-ups HTTP: $HTTP"
           node scripts/cron-body-summary.mjs /tmp/followups.json "$HTTP" || true
+
+          if [ "$HTTP" = "200" ]; then
+            echo "Follow-ups OK"
+          else
+            echo "Unexpected HTTP $HTTP"
+            exit 1
+          fi
 
       # ── Telegram Webhook Watchdog (было cron-tg-watchdog.yml) ──────────
       - name: Check and repair Telegram webhook
@@ -457,6 +466,7 @@ jobs:
             [rescue]="${{ steps.rescue.outcome }}"
             [kernel_worker]="${{ steps.kernel_worker.outcome }}"
             [leads_process]="${{ steps.leads_process.outcome }}"
+            [followups]="${{ steps.followups.outcome }}"
             [tg_watchdog]="${{ steps.tg_watchdog.outcome }}"
             [channel_sync]="${{ steps.channel_sync.outcome }}"
             [emsd_vmon_sync]="${{ steps.emsd_vmon_sync.outcome }}"
@@ -470,8 +480,7 @@ jobs:
             [kernel_digest]="${{ steps.kernel_digest.outcome }}"
             [season_readiness]="${{ steps.season_readiness.outcome }}"
           )
-          # followups намеренно не входит в сводку — тем же было прежнее
-          # поведение cron-leads.yml: отказ этого шага не считался провалом.
+          # followups входит в сводку с 14.12: его отказ — отказ job.
 
           FAILED=""
           for name in "${!OUTCOMES[@]}"; do
@@ -484,4 +493,4 @@ jobs:
             echo "Отказали:$FAILED"
             exit 1
           fi
-          echo "Все пятнадцать эндпоинтов отработали"
+          echo "Все эндпоинты отработали"

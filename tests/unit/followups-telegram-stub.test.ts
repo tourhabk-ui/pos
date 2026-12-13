@@ -12,6 +12,11 @@ import { NextRequest } from 'next/server';
 const h = vi.hoisted(() => ({ poolQuery: vi.fn(), sendPdAlert: vi.fn() }));
 vi.mock('@/lib/db-pool', () => ({ pool: { query: h.poolQuery } }));
 vi.mock('@/lib/notifications/pd-alert', () => ({ sendPdAlert: h.sendPdAlert }));
+// Замок окна (14.12) судит tests/unit/followups-quiet-hours.test.ts; здесь окно свободно.
+vi.mock('@/lib/agents/cron-lease', async (orig) => ({
+  ...(await orig<typeof import('@/lib/agents/cron-lease')>()),
+  claimCronWindow: async () => 'claimed',
+}));
 
 // Тихие часы (14.12, 21:00–09:00 по Камчатке) судит tests/unit/followups-quiet-hours.test.ts;
 // здесь прогон — днём, в какой бы час ни шёл CI.

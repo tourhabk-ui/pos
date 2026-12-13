@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { leadPhoneProblem } from '@/lib/leads/lead-phone';
 import Link from 'next/link';
 import { Phone, User, Send, CheckCircle, MessageCircle, ArrowLeft, Bot, Sparkles } from 'lucide-react';
 import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
@@ -46,6 +47,7 @@ export default function RequestClient() {
   const [phone, setPhone] = useState('');
   const [comment, setComment] = useState('');
   const [state, setState] = useState<State>('idle');
+  const [phoneError, setPhoneError] = useState<string | null>(null);
   const [pdConsent, setPdConsent] = useState(false);
   // Возврат брошенной заявки (01.11): отдельная галочка, по умолчанию снята;
   // видна только вошедшему с MAX или Telegram. Черновик — только текст пожелания.
@@ -93,6 +95,9 @@ export default function RequestClient() {
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !phone.trim() || !pdConsent) return;
+    const phoneProblem = leadPhoneProblem(phone);
+    setPhoneError(phoneProblem);
+    if (phoneProblem) return;
     setState('sending');
     try {
       const res = await fetch('/api/leads', {
@@ -214,6 +219,9 @@ export default function RequestClient() {
                     rows={3}
                     className={inp + ' resize-none'} />
                 </div>
+                {phoneError && (
+                  <p role="alert" className="text-xs text-[var(--danger)]">{phoneError}</p>
+                )}
                 {state === 'error' && (
                   <p className="text-xs text-[var(--danger)]">Не удалось отправить. Попробуйте ещё раз.</p>
                 )}

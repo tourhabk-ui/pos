@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useRef } from 'react';
+import { leadPhoneProblem } from '@/lib/leads/lead-phone';
 import { X, Phone, User, MessageSquare, CheckCircle, Loader2 } from 'lucide-react';
 import { getSourceData } from '@/hooks/useSourceTracker';
 import { useModalDialog } from '@/hooks/use-modal-dialog';
@@ -44,6 +45,11 @@ export default function LeadModal({ open, onClose, routeId, routeTitle, sourceUr
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError('');
+    const phoneProblem = leadPhoneProblem(phone);
+    if (phoneProblem) {
+      setError(phoneProblem);
+      return;
+    }
     if (!pdConsent) {
       setError('Необходимо согласие на обработку персональных данных');
       return;

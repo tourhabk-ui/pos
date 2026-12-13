@@ -88,6 +88,8 @@ export interface WidgetTexts {
   commentLabel: string;
   commentPlaceholder: string;
   consentRequired: string;
+  /** Телефон не разобран (lib/leads/lead-phone, 14.12). */
+  phoneInvalid: string;
   /** Пометка рядом с русским согласием на en/zh; на ru — пусто. */
   consentNote: string;
   policyLink: string;
@@ -146,6 +148,7 @@ const RU: WidgetTexts = {
   commentLabel: 'Что интересует? (необязательно)',
   commentPlaceholder: 'Маршрут, даты, количество человек...',
   consentRequired: 'Необходимо согласие на обработку персональных данных',
+  phoneInvalid: 'Проверьте телефон: нужен номер вроде +7 9XX XXX-XX-XX',
   consentNote: '',
   policyLink: '',
   submitFailed: 'Ошибка. Попробуйте ещё раз.',
@@ -202,6 +205,7 @@ const EN: WidgetTexts = {
   commentLabel: 'What are you interested in? (optional)',
   commentPlaceholder: 'Route, dates, number of people...',
   consentRequired: 'Please give your consent to the processing of personal data',
+  phoneInvalid: 'Please check the phone number, e.g. +7 9XX XXX-XX-XX or +1 415 555 0134',
   consentNote: 'The personal data consent above is in Russian, and the Russian text is the one that applies.',
   policyLink: 'Privacy policy (in Russian)',
   submitFailed: 'The request was not accepted. Please check your name and phone and try again.',
@@ -258,6 +262,7 @@ const ZH: WidgetTexts = {
   commentLabel: '您对什么感兴趣？（选填）',
   commentPlaceholder: '路线、日期、人数……',
   consentRequired: '请同意处理个人数据',
+  phoneInvalid: '请检查电话号码，例如 +86 138 0013 8000',
   consentNote: '上方的个人数据处理同意书为俄文，以俄文原文为准。',
   policyLink: '隐私政策（俄文）',
   submitFailed: '申请未被接受，请检查姓名和电话后重试。',
