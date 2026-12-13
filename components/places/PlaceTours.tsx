@@ -105,7 +105,16 @@ function TourList({ title, note, tours, day, withOrderNote }: {
     <section className="space-y-3">
       <ListTitle title={title} />
       <p className="text-sm text-[var(--text-secondary)]">{offersSummary(rows.length, groups.length)}</p>
-      {withOrderNote && <p className="text-xs text-[var(--text-muted)]">{OFFER_ORDER_NOTE_GROUPED_RU}</p>}
+      {/* Правило порядка — под компактным «? Как устроен список» (v2.1): нативный <details>, текст в HTML. */}
+      {withOrderNote && (
+        <details className="group text-xs text-[var(--text-muted)]" data-order-note>
+          <summary className="inline-flex min-h-[44px] cursor-pointer list-none items-center gap-1.5 font-medium text-[var(--ocean)] [&::-webkit-details-marker]:hidden">
+            <span aria-hidden className="inline-flex h-4 w-4 items-center justify-center rounded-full border border-current text-[10px] leading-none">?</span>
+            Как устроен список
+          </summary>
+          <p className="pb-1">{OFFER_ORDER_NOTE_GROUPED_RU}</p>
+        </details>
+      )}
       {note && <p className="text-xs text-[var(--text-muted)]">{note}</p>}
       <div className="space-y-3">
         {groups.map((g) => <CompanyBlock key={g.partnerId} group={g} day={day} />)}
@@ -123,9 +132,6 @@ function CompanyBlock({ group, day }: { group: CompanyGroup<Row>; day: string })
     <div className="ds-card p-4 space-y-2" data-company={group.partnerId}>
       <p className="text-sm font-semibold text-[var(--text-primary)] flex flex-wrap items-baseline gap-x-2">
         <OperatorNameLink name={group.partnerName} slug={first?.operatorSlug} isPublic={first?.operatorPublic} />
-        {first?.partnerVerified === true && (
-          <span className="text-xs font-normal text-[var(--success)]">проверен</span>
-        )}
       </p>
       <ul className="space-y-1">
         {shown.map((t) => <TourRow key={t.id} t={t} day={day} />)}

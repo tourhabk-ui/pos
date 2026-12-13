@@ -33,8 +33,7 @@ export function PlaceMapNote({ name, lat, lng, mapRef, note }: {
       <p className="mt-2 text-sm leading-relaxed text-[var(--text-secondary)]">
         {coord ? <>Координата в карточке — {lat.toFixed(3)}, {lng.toFixed(3)}. </> : null}
         {toCity ? <>От Петропавловска-Камчатского — {toCity.label}. </> : null}
-        Откуда снята координата, у нас не записано.{' '}
-        <Link href={mapPlaceHref(mapRef)} className="text-[var(--ocean)] underline">
+                <Link href={mapPlaceHref(mapRef)} className="text-[var(--ocean)] underline">
           Открыть место на карте Ведара
         </Link>
       </p>

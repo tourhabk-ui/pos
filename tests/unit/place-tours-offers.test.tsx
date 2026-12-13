@@ -110,13 +110,12 @@ describe('PlaceTours: предложения к месту по компания
     expect(empty.container.innerHTML).toBe('');
   });
 
-  it('«проверен» — только у компании с partnerVerified === true', () => {
+  it('зелёного бейджа «проверен» у операторов нет ни у кого (v2.1, Эскиз)', () => {
     const { container } = render(<PlaceTours tours={TOURS} state="ok" day={DAY} placeName="Вулкан Тестовый" />);
     const blocks = Object.fromEntries([...container.querySelectorAll('[data-company]')]
       .map((e) => [e.getAttribute('data-company'), text(e)]));
-    expect(blocks['p-a']).toContain('проверен');
-    expect(blocks['p-b']).not.toContain('проверен');
-    expect(blocks['p-c']).not.toContain('проверен');
+    expect(Object.keys(blocks).length).toBeGreaterThan(0);
+    for (const [id, t] of Object.entries(blocks)) expect(t, id).not.toContain('проверен');
   });
 
   it('компания с четырьмя турами — один блок: три видно, «ещё 1» раскрывает', () => {

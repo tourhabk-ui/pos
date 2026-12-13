@@ -44,6 +44,8 @@ import { DIFFICULTY_LABELS } from '@/components/places/types';
 
 export interface PlaceFaqInput {
   name: string;
+  /** Слаг места — для подписи района (lib/places/zone-labels, placeAreaLabel). */
+  slug?: string | null;
   lat: number;
   lng: number;
   coordSource?: CoordSource;
@@ -79,6 +81,41 @@ const withDot = (s: string): string => {
   return /[.!?…]$/.test(t) ? t : `${t}.`;
 };
 
+/** Сокращения, после которых точка не конец предложения («ул. Завойко», «г. Елизово», «см. Ниже»). */
+const ABBREVIATION_TAIL = /(?:^|[\s(«])(?:ул|г|д|пос|пгт|им|р|оз|о|п|см|тел|ок|рис|стр|кв|гг|т\.е|т\.д|т\.п)\.$/i;
+
+/**
+ * Единицы измерения («12 км.», «1200 м.», «3 ч.»). После числа это не сокращение
+ * внутри фразы: если дальше идёт слово с заглавной, предложение закончилось
+ * (Bugbot к #4327). Внутри предложения после единицы слово со строчной, и разрез
+ * туда не попадает («12 км. по грунтовке»).
+ */
+const UNIT_AFTER_NUMBER_TAIL = /(?:^|\s)\d+(?:[.,]\d+)?\s*(?:км|м|см|мм|ч|мин|кг)\.$/i;
+
+/** Предложения текста по концу фразы и заглавной следующего слова, без разрыва на сокращениях. */
+export function splitSentences(text: string): string[] {
+  // Без lookbehind: модуль доходит до клиентского бандла, а Safari < 16.4
+  // падает на ретроспективной проверке при загрузке. Конец фразы ищем по знаку и пробелу перед
+  // заглавной и режем вручную, знак остаётся в своём предложении.
+  const t = text.trim().replace(/\s+/g, ' ');
+  const boundary = /[.!?…]\s+(?=[А-ЯЁA-Z«"(])/g;
+  const raw: string[] = [];
+  let from = 0;
+  for (let m = boundary.exec(t); m; m = boundary.exec(t)) {
+    raw.push(t.slice(from, m.index + 1));
+    from = m.index + m[0].length;
+  }
+  raw.push(t.slice(from));
+  const out: string[] = [];
+  for (const piece of raw) {
+    const last = out.length - 1;
+    const abbrev = ABBREVIATION_TAIL.test(out[last] ?? '') && !UNIT_AFTER_NUMBER_TAIL.test(out[last] ?? '');
+    if (last >= 0 && abbrev) out[last] = `${out[last]} ${piece}`;
+    else out.push(piece);
+  }
+  return out.filter(Boolean);
+}
+
 export function placeFaq(p: PlaceFaqInput): FaqItem[] {
   const name = `«${p.name}»`;
   const items: FaqItem[] = [];
@@ -87,6 +124,7 @@ export function placeFaq(p: PlaceFaqInput): FaqItem[] {
   // турах (§9) и без «где» по угаданной координате.
   const access = composeAccessText({
     name: p.name,
+    slug: p.slug ?? null,
     lat: p.lat,
     lng: p.lng,
     district: p.district,
@@ -98,12 +136,16 @@ export function placeFaq(p: PlaceFaqInput): FaqItem[] {
     toursCount: 0,
   });
   const accessSentences = (p.coordSource && UNSAYABLE_COORDS.has(p.coordSource) ? access.slice(1) : access).slice();
-  const mapNote = p.mapNote?.trim();
-  if (mapNote && !accessSentences.join(' ').includes(mapNote)) {
-    accessSentences.push(withDot(mapNote));
-  }
-  if (accessSentences.length > 0) {
-    items.push({ question: `Как добраться до места ${name}?`, answer: accessSentences.join(' ') });
+  // v2.1 (Сыщик): ответ — не дословная копия раздела «О месте и как добраться»,
+  // который рядом на той же странице, а его короткое начало (1–2 предложения).
+  // Одно предложение в разделе — вопроса нет: ответ был бы тем же текстом дважды,
+  // а разметка и видимый список всё равно берут один массив.
+  // Считаем настоящие предложения, а не куски composeAccessText: записанный
+  // подъезд (accessInfo) — один кусок, но может быть из нескольких предложений.
+  const accessParts = splitSentences(accessSentences.join(' '));
+  const shortAccess = accessParts.slice(0, Math.min(2, accessParts.length - 1));
+  if (shortAccess.length > 0) {
+    items.push({ question: `Как добраться до места ${name}?`, answer: shortAccess.join(' ') });
   }
 
   if (p.bestSeason?.trim()) {

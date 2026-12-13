@@ -91,7 +91,7 @@ describe('режим и тексты', () => {
     expect(CARD_ROW.eco_zone).toBe('zakaznik');
     expect(CARD_ROW.eco_permit_url).toBe(RULES_URL);
     render(<PlaceEco eco={{ zone: 'zakaznik', permitRequired: true, rules: CARD_ROW.eco_rules, permitUrl: RULES_URL }} placeName="Лососевый заказник «Река Коль»" />);
-    expect(screen.getByText('Государственный заказник')).toBeTruthy();
+    expect(screen.getByText('Государственный заказник · Нужен пропуск · Правила')).toBeTruthy();
     const items = screen.getAllByRole('listitem').map((li) => li.textContent ?? '');
     expect(items).toHaveLength(6);
     expect(items[0]).toMatch(/^Государственный экспериментальный биологический \(лососевый\) заказник регионального значения «Река Коль» — с 2006 года/);

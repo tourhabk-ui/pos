@@ -67,7 +67,7 @@ describe('Кроноцкий заповедник: 21 место внутри к
     const v = setValues(s);
     const eco: EcoData = { zone: 'federal_reserve', permitRequired: true, rules: v.eco_rules, permitUrl: v.eco_permit_url };
     render(<PlaceEco eco={eco} placeName="Узон" />);
-    expect(screen.getByText('Нужен пропуск')).toBeTruthy();
+    expect(screen.getByText(/· Нужен пропуск ·/)).toBeTruthy();
     expect(screen.getByRole('link', { name: /Как получить разрешение/ }).getAttribute('href')).toBe('https://kronoki.ru/ru/visit/requests/');
     expect(document.body.textContent).toMatch(/только организованными группами с гидом/);
   });

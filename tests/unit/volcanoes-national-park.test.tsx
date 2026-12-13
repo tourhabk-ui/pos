@@ -90,7 +90,7 @@ describe('места внутри контуров', () => {
 
   it('блок режима: «Национальный парк», две строки фактов, без чужого заповедника и без «пропуска онлайн»', () => {
     render(<PlaceEco eco={{ zone: 'national_park', permitRequired: true, rules: RULES, permitUrl: null }} placeName="Вулкан Ключевская сопка" />);
-    expect(screen.getByText('Национальный парк')).toBeTruthy();
+    expect(screen.getByText('Национальный парк · Нужен пропуск · Правила')).toBeTruthy();
     const items = screen.getAllByRole('listitem').map((li) => li.textContent ?? '');
     expect(items).toHaveLength(2);
     expect(items[0]).toMatch(/^С октября 2026 года — национальный парк в ведении Минприроды России/);
