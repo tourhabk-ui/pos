@@ -189,7 +189,9 @@ describe('карточка места: блок и разметка из одн�
     const section = screen.getByTestId('faq-section');
     const heading = screen.getByRole('heading', { name: 'Вопросы и ответы' });
     expect(heading.closest('section')!.contains(section), 'блок под своим заголовком').toBe(true);
-    const visible = [...section.querySelectorAll('dt')].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]);
+    // Карточка v2: свёрнутый список на нативном <details> (ответ — в HTML).
+    const visible = [...section.querySelectorAll('details')].map((d) => [d.querySelector('summary > span')?.textContent, d.querySelector('p')?.textContent]);
+    expect(section.querySelector('details[open]'), 'свёрнут по умолчанию').toBeNull();
     const expected = placeFaq(PLACE).map((i) => [i.question, i.answer]);
     expect(visible).toEqual(expected);
     expect(visible.map(([q]) => q)).toContain('Нужна ли регистрация в МЧС для посещения места «Вулкан Горелый»?');
@@ -210,7 +212,9 @@ describe('карточка места с посадочной (Сыщик 21.11,
       <PlaceDetailClient id={PLACE.id} initialPlace={PLACE} landingHeading="Горелый: посадочная" />,
     );
     // PlaceHero (dynamic) рисует heading в H1 — здесь заглушка с его пропсом.
-    expect(container.querySelector('[data-dyn="PlaceHero"]')?.getAttribute('data-heading')).toBe('Горелый: посадочная');
+    // Карточка v2: H1 рисует сама карточка под снимком (герой compact без текста).
+    expect(container.querySelector('h1')?.textContent).toBe('Горелый: посадочная');
+    expect(container.querySelectorAll('h1').length).toBe(1);
     expect(screen.queryByTestId('faq-section')).toBeNull();
     const faq = [...container.querySelectorAll('script[type="application/ld+json"]')]
       .filter((s) => (JSON.parse(s.textContent ?? '{}') as { '@type'?: string })['@type'] === 'FAQPage');
@@ -222,7 +226,7 @@ describe('проводка: страница → клиент → FAQ, slug а �
   it('страница передаёт клиенту canonicalId пропом slug; id остаётся arkId', () => {
     const page = readFileSync(join(process.cwd(), 'app/places/[id]/page.tsx'), 'utf-8');
     const client = readFileSync(join(process.cwd(), 'app/places/[id]/_PlaceDetailClient.tsx'), 'utf-8');
-    const render = page.match(/<PlaceDetailClient\b[^/]*\/>/);
+    const render = page.match(/<PlaceDetailClient\b[^>]*>/);
     expect(render, 'вызов PlaceDetailClient на странице не найден').toBeTruthy();
     expect(render![0]).toMatch(/\bid=\{arkId\}/);
     expect(render![0]).toMatch(/\bslug=\{canonicalId\}/);
@@ -238,7 +242,7 @@ describe('проводка: страница → клиент → FAQ, slug а �
       <PlaceDetailClient id={arkId} slug="ozero-kronotskoe" initialPlace={place} />,
     );
     const section = screen.getByTestId('faq-section');
-    const visible = [...section.querySelectorAll('dt')].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]);
+    const visible = [...section.querySelectorAll('details')].map((d) => [d.querySelector('summary > span')?.textContent, d.querySelector('p')?.textContent]);
     const expected = placeFaq({
       ...place,
       officialTerms: officialTermsForPlace('ozero-kronotskoe'),

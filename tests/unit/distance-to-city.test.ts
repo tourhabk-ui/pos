@@ -84,13 +84,13 @@ describe('карточка места показывает строку', () => 
     'utf-8',
   );
 
-  it('факт собирается для героя', () => {
+  it('факт собирается для строки под H1 (карточка v2)', () => {
     expect(CLIENT).toMatch(/distanceToCity\(place\.lat, place\.lng\)/);
-    expect(CLIENT).toMatch(/label: 'от Петропавловска'/);
+    expect(CLIENT).toMatch(/\$\{toCity\.label\} от Петропавловска/);
   });
 
   it('строки нет, когда считать не от чего', () => {
     // `if (toCity)` — а не подстановка прочерка.
-    expect(CLIENT).toMatch(/if \(toCity\) heroFacts\.push/);
+    expect(CLIENT).toMatch(/toCity \? `\$\{toCity\.label\} от Петропавловска` : null/);
   });
 });

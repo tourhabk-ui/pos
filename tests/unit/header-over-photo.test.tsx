@@ -92,7 +92,10 @@ describe('цвет шапки', () => {
   it('карточка места объявляет фото под шапкой', async () => {
     const { readFileSync } = await import('node:fs');
     const src = readFileSync('app/places/[id]/_PlaceDetailClient.tsx', 'utf-8');
-    expect(src, 'PlaceHero лежит под шапкой — без overPhoto её иконки потемнеют на фото').toContain('<Header overPhoto />');
+    // Карточка v2 (макет Эскиза, 12.12): плоская шапка #003580, снимок —
+    // под ней (распорка), а не под полупрозрачной полосой.
+    expect(src).toContain('<Header flat />');
+    expect(src).toContain('height: FLAT_HEADER_SPACER');
   });
 });
 

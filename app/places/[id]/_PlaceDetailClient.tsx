@@ -1,104 +1,106 @@
 'use client';
 
-import { ClosureNotice } from '@/components/routes/ClosureNotice';
 import type { RouteClosure } from '@/lib/routes/closures';
 import { placeVisibleHeading, type PlaceSearchMeta } from '@/lib/seo/place-search-meta';
-import { pageContainer } from '@/lib/layout/page-width';
 import { RecordModified } from '@/components/seo/RecordModified';
 import { useState, useEffect } from 'react';
-import { ownPermitOf, permitNotRequired } from '@/lib/places/own-permit';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
-import { Navigation, Download, Video, ChevronDown, ScrollText } from 'lucide-react';
-import type { PlaceData } from '@/components/places/types';
+import { Video, ChevronDown, ScrollText, Compass } from 'lucide-react';
+import type { PlaceData, PlaceRoute } from '@/components/places/types';
 import { DIFFICULTY_LABELS } from '@/components/places/types';
 import { OWN_ROUTE_ANCHOR } from '@/components/places/PlaceOwnRoute';
 // Опасности на карточке места — ПРЕДЛОЖЕНИЯМИ, а не ярлыками (срез 4
-// направления D). Бейджи остались на маршруте и в инструменте
-// безопасности; слова и уровни у обоих видов общие.
+// направления D); слова и уровни общие с маршрутом.
 import { HazardPhraseList } from '@/components/shared/HazardBadgeStrip';
 import { hasVolcanoCamera, VOLCANO_CAMERAS_URL, VOLCANO_CAMERAS_SOURCE } from '@/lib/safety/volcano-cameras';
-import { advisoryForPlace } from '@/lib/kuzmich/place-advisory';
 import PlaceCoordSource from '@/components/places/PlaceCoordSource';
-import PlaceShortChips from '@/components/places/PlaceShortChips';
-import PlaceHazardsUnknown from '@/components/places/PlaceHazardsUnknown';
 import { distanceToCity } from '@/lib/places/distance-to-city';
 import { useCatalogReturnHref } from '@/hooks/use-catalog-return';
 import { composeAccessText } from '@/lib/places/access-text';
 import { PLACE_PHOTO_UPLOAD_ANCHOR } from '@/components/places/AddPhotoLink';
 import PhotoCredit, { creditFor, creditLine } from '@/components/places/PhotoCredit';
 import { PlaceMapNote } from '@/components/places/PlaceMapNote';
-import { offerOrderDay } from '@/lib/tours/offer-order';
 import { placeFaq } from '@/lib/places/place-faq';
 import { officialTermsForPlace } from '@/lib/places/official-terms';
 import FaqSection from '@/components/faq/FaqSection';
 import { trailLinkForPlace } from '@/lib/on-route/destination';
 import { PLACE_SAFETY_ANCHOR } from '@/components/places/place-now-line';
-import PlaceSectionTabs from '@/components/places/PlaceSectionTabs';
-import {
-  placeSectionTabs,
-  PLACE_ABOUT_ANCHOR, PLACE_KNOW_ANCHOR, PLACE_GETTING_ANCHOR, PLACE_NEXT_ANCHOR, PLACE_FAQ_ANCHOR, PLACE_TABS_MARKER,
-} from '@/components/places/place-section-tabs';
+import { PLACE_ABOUT_ANCHOR, PLACE_NEXT_ANCHOR, PLACE_FAQ_ANCHOR } from '@/components/places/place-section-tabs';
 import PlaceSafetyContacts, { placeContacts } from '@/components/places/PlaceSafetyContacts';
+import PlaceClosureBlock from '@/components/places/PlaceClosureBlock';
+import { locationTypeLabel } from '@/lib/places/location-types';
+import { routeSlugPath } from '@/lib/routes/url-slug';
+import { routeDifficultyLabel } from '@/lib/places/zone-labels';
+import { offerOrderDay } from '@/lib/tours/offer-order';
+import { placeDayStatus, kamchatkaStamp } from '@/lib/safety/place-day-status';
+import { placeOwnAlerts, hasRegionalAlerts } from '@/lib/places/place-own-alerts';
+import { showAdminClosure, adminClosureReason, adminClosureUsedAlerts, placeDayNotice } from '@/lib/places/place-status-view';
+import PlaceDayNoticeBlock from '@/components/places/PlaceDayNotice';
+import { permitNotRequired } from '@/lib/places/own-permit';
 
-// Герой, описание, факты и ссылки на маршруты/туры/соседей рендерятся на
-// сервере (initialPlace): это то, что читает поисковик. До 29.09 вся карточка
-// была ssr:false и собиралась fetch'ем из закрытого в robots.txt /api/ —
-// у 379 мест в HTML не было ни H1, ни текста (аудит SEO, Н1). Карты, баннеры
-// и всё, что трогает браузерные API, по-прежнему только на клиенте.
+/*
+ * КАРТОЧКА МЕСТА v2 — ПЯТЬ ЧИСТЫХ БЛОКОВ (макет Эскиза 04-place-stalo,
+ * слово владельца 12.12.2026: «да»).
+ *
+ *  1. Первый экран: плоская шапка #003580 с «SOS · 112», снимок ~150 px с
+ *     одной подписью автора, крошки, H1, строка фактов, красный блок закрытия
+ *     (только у закрытого места), три кнопки по 44 px и 3–4 заполненных факта.
+ *  2. «О месте и как добраться» — один текст, без опасностей.
+ *  3. «Опасности и связь» — до трёх опасностей самого места и связь.
+ *  4. «Маршруты и места рядом» — одни SSR-ссылки <a href>.
+ *  5. «Вопросы и ответы» — свёрнутый <details>, один FAQPage.
+ *
+ * Нижней фиксированной полосы «112 / МЧС 101» на карточке НЕТ (владелец
+ * 12.12: «и сос дублируеться он же есть в шапке») — SOS несёт шапка на каждом
+ * экране; /sos и sw.js не тронуты. Краевых сводок текстом здесь тоже нет —
+ * только своё закрытие и предупреждения, где названо само место.
+ */
+
+// Герой, описание, факты и ссылки рендерятся на сервере (initialPlace): это
+// то, что читает поисковик (аудит SEO, Н1). Карты и всё, что трогает браузерные
+// API, — только на клиенте.
 const PlaceHero             = dynamic(() => import('@/components/places/PlaceHero'));
 
 /** id ориентира <main> карточки места — цель ссылки «К содержанию». */
 export const PLACE_MAIN_ID = 'place-content';
 /**
  * Ссылка пропуска: скрыта (sr-only), при фокусе с клавиатуры — плашка слева
- * сверху поверх шапки. Справа сверху SOS шапки, снизу SOS-бар — их не
- * перекрывает.
+ * сверху поверх шапки. Справа сверху SOS шапки — его не перекрывает.
  */
 export const PLACE_SKIP_LINK_CLASS =
   'sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[1001] focus:rounded-lg focus:px-4 focus:flex focus:min-h-[44px] focus:items-center focus:py-2 focus:text-sm focus:font-semibold focus:bg-[var(--bg-card)] focus:text-[var(--text-primary)] focus:shadow-lg focus:outline focus:outline-2 focus:outline-[var(--accent)]';
+/** Шапка фиксирована (52 px + safe-area): место под неё держит распорка. */
+const FLAT_HEADER_SPACER = 'calc(env(safe-area-inset-top, 0px) + 52px)';
 const OfflineGPSBanner      = dynamic(() => import('@/components/shared/OfflineGPSBanner'),      { ssr: false });
-// Статус «сейчас» и код вулкана рендерятся сервером: оба трогают window
-// только в useEffect, а с ssr:false они вставлялись после загрузки чанка и
-// сдвигали всё ниже — CLS 0,16 на карточке места (аудит 02.10).
-const PlaceRealtimeStatus   = dynamic(() => import('@/components/places/PlaceRealtimeStatus'));
-const VolcanoAccBadge       = dynamic(() => import('@/components/places/VolcanoAccBadge'));
 const PlaceDescription      = dynamic(() => import('@/components/places/PlaceDescription'));
-const PlaceNowLine          = dynamic(() => import('@/components/places/PlaceNowLine'));
-const PlaceFacts            = dynamic(() => import('@/components/places/PlaceFacts'));
-const PlaceSafety           = dynamic(() => import('@/components/places/PlaceSafety'),           { ssr: false });
-const PlaceAccess           = dynamic(() => import('@/components/places/PlaceAccess'),           { ssr: false });
-const PlaceSeason           = dynamic(() => import('@/components/places/PlaceSeason'),           { ssr: false });
-const PlaceRoutes           = dynamic(() => import('@/components/places/PlaceRoutes'));
-const PlaceTours            = dynamic(() => import('@/components/places/PlaceTours'));
-const PlaceKuzmich          = dynamic(() => import('@/components/places/PlaceKuzmich'),          { ssr: false });
-const PlaceReviews          = dynamic(() => import('@/components/places/PlaceReviews'),          { ssr: false });
-const PlaceNearby           = dynamic(() => import('@/components/places/PlaceNearby'));
-const PlaceEco              = dynamic(() => import('@/components/places/PlaceEco'),              { ssr: false });
-const PlaceLNT              = dynamic(() => import('@/components/places/PlaceLNT'),              { ssr: false });
 const PlaceIndigenous       = dynamic(() => import('@/components/places/PlaceIndigenous'),       { ssr: false });
-// Подвал карточки (источник, дата правки) — в серверном HTML (Сыщик 21.11).
+const PlaceTours            = dynamic(() => import('@/components/places/PlaceTours'));
+const PlaceEco              = dynamic(() => import('@/components/places/PlaceEco'),              { ssr: false });
+const PlaceReviews          = dynamic(() => import('@/components/places/PlaceReviews'),          { ssr: false });
+// Подвал карточки (источник) — в серверном HTML (Сыщик 21.11).
 const PlaceFooter           = dynamic(() => import('@/components/places/PlaceFooter'));
 const PlaceFieldReports     = dynamic(() => import('@/components/places/PlaceFieldReports'),     { ssr: false });
 const PhotoUpload           = dynamic(() => import('@/components/places/PhotoUpload').then(m => ({ default: m.PhotoUpload })), { ssr: false });
 const PlaceUserPhotos       = dynamic(() => import('@/components/places/PlaceUserPhotos'),       { ssr: false });
-const PlaceActionBar        = dynamic(() => import('@/components/places/PlaceActionBar').then(m => ({ default: m.PlaceActionBar })), { ssr: false });
+// Три кнопки трогают localStorage (закладки) — только в браузере; место под
+// строку (44 px) держит заглушка, чтобы первый экран не прыгал.
+const PlaceActionsRow       = dynamic(() => import('@/components/places/PlaceActionsRow'), { ssr: false, loading: () => <div className="h-11" aria-hidden /> });
 const PlaceOwnRoute         = dynamic(() => import('@/components/places/PlaceOwnRoute').then(m => ({ default: m.PlaceOwnRoute })), { ssr: false });
-// Шапка с меню — в серверном HTML, как на парке и посадочных (Сыщик 21.11, §4.11).
+// Шапка с меню — в серверном HTML (Сыщик 21.11, §4.11).
 const Header                = dynamic(() => import('@/components/layout/Header').then(m => ({ default: m.Header })));
 
 function Skeleton() {
   return (
     <div className="animate-pulse">
-      <div className="w-full bg-[var(--bg-hover)]" style={{ height: 'clamp(320px, 62vh, 560px)' }} />
-      <div className="mx-auto w-full max-w-3xl px-4 lg:max-w-6xl lg:px-6 pt-8 space-y-4">
-        <div className="h-5 bg-[var(--bg-hover)] rounded-full w-20" />
-        <div className="h-9 bg-[var(--bg-hover)] rounded-lg w-3/4" />
-        <div className="h-4 bg-[var(--bg-hover)] rounded w-full" />
-        <div className="h-4 bg-[var(--bg-hover)] rounded w-5/6" />
-        <div className="h-4 bg-[var(--bg-hover)] rounded w-4/6" />
-        <div className="flex gap-2 mt-6">
-          {[1,2,3,4].map(i => <div key={i} className="h-9 bg-[var(--bg-hover)] rounded-xl w-28" />)}
+      <div aria-hidden style={{ height: FLAT_HEADER_SPACER }} />
+      <div className="w-full bg-[var(--bg-hover)] h-[150px]" />
+      <div className="mx-auto w-full max-w-3xl px-4 pt-4 space-y-3">
+        <div className="h-4 bg-[var(--bg-hover)] rounded w-32" />
+        <div className="h-7 bg-[var(--bg-hover)] rounded-lg w-3/4" />
+        <div className="h-4 bg-[var(--bg-hover)] rounded w-1/2" />
+        <div className="flex gap-2 pt-2">
+          {[1,2,3].map(i => <div key={i} className="h-11 bg-[var(--bg-hover)] rounded-[10px] flex-1" />)}
         </div>
       </div>
     </div>
@@ -106,98 +108,30 @@ function Skeleton() {
 }
 
 /**
- * ФИКСИРОВАННЫЙ СЛОЙ НА КАРТОЧКЕ ОДИН — SOS, и живёт он в `PlaceSOS`
- * (page.tsx), не здесь.
- *
- * До 24.08 в этом файле был свой `<a href="tel:112">СОС</a>` (кириллица —
- * мимо латинского regex сторожа sos-always-reachable.test.ts), и он рисовался
- * ОДНОВРЕМЕННО с `PlaceSOS`: два `fixed bottom-0` бара поверх друг друга,
- * верхний по z-index прятал нижний. Потом здесь остался бар со скачиванием
- * GPX, разведённый с SOS по высоте вручную.
- *
- * 19.09 (направление D, срез 3) ушёл и он — по двум причинам.
- *
- * Первая: слоёв было ТРИ. Липкая шапка действий, фиксированный бар GPX и
- * фиксированный SOS на экране в 844 пикселя съедали верх и низ, оставляя под
- * чтение середину.
- *
- * Вторая важнее. Бар стоял на `bottom: calc(safe-area + 52px)`, и число 52
- * означало «высота PlaceSOS без safe-area»: два фиксированных бара держались
- * друг от друга КОНСТАНТОЙ, списанной с чужого компонента. Наехать друг на
- * друга они уже успели однажды, и любая правка высоты SOS вернула бы это
- * молча — причём закрыт оказался бы SOS, а закрыл бы его бар со скачиванием
- * файла.
- *
- * Сам файл никуда не делся и не стал дальше: GPX теперь тихой ссылкой рядом с
- * пешим путём — в колонке «как добраться», которая на телефоне идёт сразу под
- * шапкой (порядок DOM выбран ровно для этого, решение владельца 07.09).
- * Действий на первом экране стало меньше, а офлайн-файл остался там, где
- * человек его ищет — рядом с вопросом «как я туда попаду».
- *
- * Прежнее разделение труда при этом сохранено: единственное ДЕЙСТВИЕ-кнопка
- * на карточке — «Проложить путь» в `PlaceActionBar` (07.09, владелец: «почему
- * 2 кнопки навигация?»; 13.09 она же перестала звать чужие навигаторы и будит
- * наш расчёт). Всё остальное — ссылки, а не кнопки.
+ * Блок карточки: заголовок h2 и содержимое. Заголовок объявляется ТОЛЬКО под
+ * содержимое — заголовок над пустотой то же обещание без источника (10.09).
  */
-
-/**
- * Раздел карточки: надзаголовок и тонкая линейка.
- *
- * Заведён 14.09. До этого карточка была стопкой из двадцати с лишним секций
- * подряд — опасности, описание, эко-правила, отзывы и форма загрузки фото
- * шли одинаковыми карточками с одинаковой рамкой, в том порядке, в котором
- * их когда-то дописывали. Владелец: «это не UX».
- *
- * Заголовок объявляется ТОЛЬКО под содержимое: условия `hasNow`/`hasAbout`/
- * `hasNext` считаются на данных выше. Заголовок над пустотой — то же обещание
- * без источника (правило 10.09), только на экране. «Что знать» условия не
- * имеет: кнопка 112 в нём есть у любого места (15.10).
- */
-function Section({ title, children, id }: { title: string; children: React.ReactNode; id?: string }) {
+function Block({ title, id, testId, children }: { title: string; id: string; testId: string; children: React.ReactNode }) {
   return (
-    // С `id` раздел — цель вкладки или ссылки «подробнее»: отступ при прокрутке
-    // держит заголовок ниже липкой шапки (сайт + «Маршрут» + вкладки на
-    // телефоне). Отступ раздела (pt-14, у первого pt-6) в него уже входит.
     <section
       id={id}
-      className={`pt-14 first:pt-6${id ? ' scroll-mt-[calc(var(--header-h)+53px)] first:scroll-mt-[calc(var(--header-h)+85px)] lg:scroll-mt-[calc(var(--header-h)+8px)] lg:first:scroll-mt-[calc(var(--header-h)+33px)]' : ''}`}
+      data-place-block={testId}
+      className="mx-4 mt-3 rounded-xl border border-[var(--border)] bg-[var(--bg-card)] px-4 py-4 scroll-mt-[calc(var(--header-h)+8px)]"
     >
-      {/*
-        Заголовок раздела ВИДЕН.
-
-        Первая редакция (14.09, тем же днём) делала его деликатным: одиннадцать
-        пикселей, разрядка, самый тусклый токен `--text-muted`. На тёмном фоне
-        он попросту исчез — страница осталась ровным серым полем без единой
-        точки опоры, и владелец назвал это одним словом: «муть».
-
-        Голос края — Playfair, крупно (§2 языка Ведара). Рядом короткая черта
-        цветом лавы: единственное место, где акцент работает как метка
-        структуры, а не как призыв к действию.
-      */}
-      <h2
-        className="mb-3 text-[26px] font-bold leading-[1.2] text-[var(--text-primary)]"
-        style={{ fontFamily: 'var(--font-playfair)' }}
-      >
-        {title}
-      </h2>
-      <div className="space-y-5">{children}</div>
+      <h2 className="mb-2 text-[19px] font-bold leading-tight text-[var(--text-primary)]">{title}</h2>
+      <div className="space-y-3">{children}</div>
     </section>
   );
 }
 
 /**
- * Плита раздела — содержимое на своей подложке.
- *
- * Убрать рамки было правильно, но само по себе дало ровное поле: текст,
- * таблица и кнопки лежали на одном фоне без планов. Плита возвращает
- * ПЛАН, не возвращая коробочности: подложка `--bg-card`, щедрые поля,
- * НЕТ рамки и нет вложенных плит — карточка в карточке запрещена
- * (vedar-design §3).
+ * «Разрешение не требуется» — одной строкой, только когда режим это записал
+ * (permitNotRequired): «не записано» — не «не нужно». Нужен пропуск — об этом
+ * говорит блок режима (PlaceEco) и текст подъезда.
  */
-function Plate({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="rounded-lg bg-[var(--bg-card)] p-5 sm:p-6">{children}</div>
-  );
+function PlacePermitLine({ permitFree }: { permitFree: boolean }) {
+  if (!permitFree) return null;
+  return <p className="text-sm text-[var(--text-secondary)]" data-place-permit>Разрешение на посещение не требуется.</p>;
 }
 
 const LS_PREFIX = 'kh_place_';
@@ -221,11 +155,68 @@ function isHeroPhoto(src: string): boolean {
 }
 
 /**
+ * Длина и сложность маршрута одной строкой. Длина с влитым подъездом (#3487)
+ * названа так («вместе с подъездом»), а не выдана за длину тропы; код сложности —
+ * подписью, не кодом.
+ */
+export function routeMeta(r: Pick<PlaceRoute, 'distanceKm' | 'distanceWithApproachKm' | 'difficulty'>): string {
+  const km = r.distanceKm != null
+    ? `${r.distanceKm.toLocaleString('ru-RU')} км`
+    : r.distanceWithApproachKm != null ? `${r.distanceWithApproachKm.toLocaleString('ru-RU')} км вместе с подъездом` : null;
+  return [km, routeDifficultyLabel(r.difficulty)].filter(Boolean).join(' · ');
+}
+
+const KVERT_COLOR: Record<string, string> = {
+  green: 'зелёный', yellow: 'жёлтый', orange: 'оранжевый', red: 'красный',
+};
+
+/** ДД.ММ по Камчатке; не разобралось — null (даты не выдумываем). */
+function dayMonth(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return null;
+  return new Date(t).toLocaleDateString('ru-RU', { timeZone: 'Asia/Kamchatka', day: '2-digit', month: '2-digit' });
+}
+
+/** Факт первого экрана: только заполненный — «не записано» и «—» сюда не попадают. */
+export interface PlaceFirstFact { label: string; value: string; href?: string; external?: boolean; download?: boolean; ariaLabel?: string }
+
+/**
+ * Строки фактов первого экрана (3–4): сначала известные данные места (код
+ * KVERT, сложность, медпомощь — не больше двух), затем две ссылки, которые
+ * есть у любого места: «Как добраться» и точка GPX.
+ */
+export function placeFirstFacts(place: Pick<PlaceData, 'id' | 'safety' | 'volcanoStatus'>): PlaceFirstFact[] {
+  const data: PlaceFirstFact[] = [];
+  const v = place.volcanoStatus;
+  if (v && KVERT_COLOR[v.colorCode]) {
+    const day = dayMonth(v.observedAt);
+    data.push({
+      label: day ? `KVERT · ${day}` : 'KVERT',
+      value: `${KVERT_COLOR[v.colorCode][0].toUpperCase()}${KVERT_COLOR[v.colorCode].slice(1)} код`,
+      ...(v.sourceUrl && /^https?:/.test(v.sourceUrl) ? { href: v.sourceUrl, external: true } : {}),
+    });
+  }
+  if (place.safety.difficultyLevel != null && DIFFICULTY_LABELS[place.safety.difficultyLevel]) {
+    data.push({ label: 'Сложность', value: DIFFICULTY_LABELS[place.safety.difficultyLevel] });
+  }
+  if (place.safety.nearestMedicalKm != null) {
+    data.push({ label: 'До медпомощи', value: `${place.safety.nearestMedicalKm} км` });
+  }
+  return [
+    ...data.slice(0, 2),
+    { label: 'Как добраться', value: 'Описание ›', href: `#${PLACE_ABOUT_ANCHOR}` },
+    // Единственная ссылка на GPX места (#887).
+    { label: 'Точка для навигатора', value: 'GPX ›', href: `/api/places/${place.id}/gpx`, download: true, ariaLabel: 'Скачать точку (GPX)' },
+  ];
+}
+
+/**
  * `landingHeading` — у места с посадочной (lib/landings, апгрейд) видимый H1 —
  * заголовок посадочной, тот же, что Article.headline; шаблонные «Вопросы и
  * ответы» тогда не рисуются: FAQPage один — из текста посадочной (Сыщик 21.11).
  */
-export default function PlaceDetailClient({ id, slug = null, initialPlace = null, landingHeading = null, closure = null, leadAnswer = null, mapNote = null, mapRef = null }: { id: string; slug?: string | null; initialPlace?: PlaceData | null; landingHeading?: string | null; closure?: RouteClosure | null; leadAnswer?: PlaceSearchMeta['leadAnswer'] | null; mapNote?: PlaceSearchMeta['mapNote'] | null; mapRef?: string | null }) {
+export default function PlaceDetailClient({ id, slug = null, initialPlace = null, landingHeading = null, closure = null, leadAnswer = null, mapNote = null, mapRef = null, children = null }: { children?: React.ReactNode; id: string; slug?: string | null; initialPlace?: PlaceData | null; landingHeading?: string | null; closure?: RouteClosure | null; leadAnswer?: PlaceSearchMeta['leadAnswer'] | null; mapNote?: PlaceSearchMeta['mapNote'] | null; mapRef?: string | null }) {
   // Ссылка «назад» — в тот список, откуда пришли (страница, фильтры), не в голый раздел.
   const backHref = useCatalogReturnHref('/places');
   // `?route=1` — человек уже нажал «Навигация» на листе места (карта) и
@@ -292,12 +283,13 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
-  if (loading) return <><Header /><Skeleton /></>;
+  if (loading) return <><Header flat /><Skeleton /></>;
 
   if (error || !place) {
     return (
       <>
-        <Header />
+        <Header flat />
+        <div aria-hidden style={{ height: FLAT_HEADER_SPACER }} />
         <div className="max-w-3xl mx-auto px-4 py-24 text-center">
           <p className="text-[var(--text-secondary)] mb-4">{error ?? 'Место не найдено'}</p>
           <Link href={backHref} className="ds-btn ds-btn-secondary">← Все места</Link>
@@ -306,68 +298,76 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
     );
   }
 
-  const hasSeason = place.safety.openFromDate || place.safety.openToDate || place.bestSeason || place.seasonalNotes;
-
-  // Факты первого экрана — то, что человек спрашивает раньше всего: далеко ли
-  // до помощи, тяжело ли идти, высоко ли. Собираются ЗДЕСЬ, а не в герое:
-  // «не знаем» выражается отсутствием строки, а не прочерком (§4.0), и
-  // решать, что известно, должна карточка, у которой данные на руках.
-  const heroFacts: Array<{ label: string; value: string }> = [];
-
-  // Первым — единственный факт, который производим у ЛЮБОГО места: координаты
-  // у `places` NOT NULL, значит расстояние до города есть всегда. У остальных
-  // фактов источник может молчать.
+  // Строка фактов под H1: высота и расстояние до города — что известно.
   const toCity = distanceToCity(place.lat, place.lng);
-  if (toCity) heroFacts.push({ label: 'от Петропавловска', value: toCity.label });
+  const factLine = [
+    place.safety.altitudeM != null ? `${place.safety.altitudeM.toLocaleString('ru-RU')} м` : null,
+    toCity ? `${toCity.label} от Петропавловска` : null,
+  ].filter((x): x is string => Boolean(x));
+  const firstFacts = placeFirstFacts(place);
 
-  if (place.safety.altitudeM != null) {
-    heroFacts.push({ label: 'высота', value: `${place.safety.altitudeM.toLocaleString('ru-RU')} м` });
-  }
-  if (place.safety.difficultyLevel != null) {
-    heroFacts.push({
-      label: 'сложность',
-      value: DIFFICULTY_LABELS[place.safety.difficultyLevel] ?? String(place.safety.difficultyLevel),
-    });
-  }
-  if (place.safety.nearestMedicalKm != null) {
-    heroFacts.push({ label: 'до медпомощи', value: `${place.safety.nearestMedicalKm} км` });
-  }
+  // Закрытие САМОГО места: проверенное (lib/routes/closures, closed) или
+  // поставленное человеком в статусе места (is_open = false).
+  const day = place.realtime
+    ? placeDayStatus({
+        status: place.realtime.status,
+        isOpen: place.realtime.isOpen,
+        updatedAt: place.realtime.updatedAt,
+        reason: place.realtime.reason,
+        outsideKraiSources: Boolean(place.realtime.outsideKraiSources),
+      })
+    : null;
+  const statusClosed = day?.level === 'closed';
+  const isClosed = Boolean(closure?.closed) || statusClosed;
+  const ownAlerts = place.realtime ? placeOwnAlerts(place.realtime.activeAlerts, place.name, place.realtime.linkedVolcanoes) : [];
+  const regional = place.realtime ? hasRegionalAlerts(place.realtime.activeAlerts, place.name, place.realtime.linkedVolcanoes) : false;
+  const recountStamp = place.realtime?.updatedAt ? `${kamchatkaStamp(place.realtime.updatedAt)} по Камчатке` : null;
+  const closureNote = place.realtime?.alertMessage?.trim() || null;
+  // Свежий красный/жёлтый день места — плашкой, даже если в тексте предупреждения место не названо.
+  const dayNotice = day ? placeDayNotice(day, {
+    ownAlerts,
+    note: closureNote,
+    linkedVolcanoes: place.realtime?.linkedVolcanoes,
+    isVolcano: place.locationType === 'volcano',
+    volcanoColor: place.volcanoStatus?.colorCode ?? null,
+  }) : null;
+  const adminClosure = showAdminClosure(statusClosed, Boolean(closure?.closed));
+  const adminReason = adminClosureReason(closureNote, ownAlerts);
+  // Строки, уже названные причиной закрытия (ровно те, что в блоке), второй раз не печатаем.
+  const reasonAlerts = adminClosure ? adminClosureUsedAlerts(closureNote, ownAlerts) : [];
+  const shownOwnAlerts = ownAlerts.filter((a) => !reasonAlerts.includes(a));
 
-  // Что в карточке ЕСТЬ. Раздел с заголовком объявляется только под
-  // содержимое: заголовок над пустотой — то же обещание без источника
-  // (правило 10.09), только на экране.
-  const hasNow = Boolean(place.realtime)
-    || place.safety.hazardTypes.length > 0
-    || place.safety.registrationRequired
-    || Boolean(place.volcanoStatus)
-    || (place.locationType === 'volcano' && hasVolcanoCamera(place.name));
-  // «Связь» места — только записанное (спутниковый мессенджер, проверенный
-  // номер МЧС). Раздел «Безопасность и связь» — это бывшее «Сейчас» плюс связь;
-  // записано и то и другое — нет, раздела нет и вкладки тоже.
+  const hazards = place.safety.hazardTypes.slice(0, 3);
   const contacts = placeContacts(place.safety);
-  const hasSafetyBlock = hasNow || Boolean(contacts);
   const hideWithdrawnBanner = Boolean(landingHeading);
-  // Описание вынесено под шапку действий (первый экран). «О месте» — только
-  // то, что осталось в разделе: иначе заголовок стоял бы над пустотой.
-  const hasAbout = Boolean(place.indigenous)
-    || place.safety.hazardTypes.length > 0
-    || place.safety.altitudeM != null
-    || place.safety.difficultyLevel != null
-    || Boolean(place.zone)
-    || place.chronicle.length > 0;
-  // «Что знать» — без условия (15.10): в разделе всегда есть кнопка 112 и
-  // инструкции выживания (PlaceSafety), то есть заголовок никогда не стоит
-  // над пустотой. Прежнее условие — режим, сезон, опасности, медпомощь или
-  // лимит — держало раздел у мест без записанного режима только случайной
-  // связью с eco_zone = 'none' 170-й, а у 98 мест с пустым режимом кнопки 112
-  // в теле карточки не было вовсе (перепись place-eco-census).
-  // Туры: «не загрузились» — тоже повод для раздела (§4.0): строка сбоя
-  // стоит там, где были бы туры, а не пропадает вместе с ними.
+
+  // У закрытого места текст подъезда не зовёт на маршрут «лёгким»: маршруты
+  // остаются ссылками в блоке 4, а не советом в описании.
+  const accessText = composeAccessText({
+    name: place.name,
+    lat: place.lat,
+    lng: place.lng,
+    district: place.district,
+    zone: place.zone,
+    accessInfo: place.accessInfo,
+    routes: isClosed ? [] : place.routes,
+    registrationRequired: place.safety.registrationRequired,
+    eco: place.eco ? { zone: place.eco.zone, permitRequired: place.eco.permitRequired } : null,
+    toursCount: place.tours.length,
+  }).join(' ');
+
+  // Блок 4: маршруты через место, в окрестностях, туры и соседние места.
+  // Род связи (§4.1): «через место» — только размеченные точкой пути;
+  // неразмеченные — «связаны с местом», без обещания пройти через него.
+  const throughRoutes = place.routes.filter((r) => r.linkKind === 'waypoint');
+  const linkedRoutes = place.routes.filter((r) => r.linkKind !== 'waypoint' && r.linkKind !== 'nearby');
+  const nearbyRoutes = place.routes.filter((r) => r.linkKind === 'nearby');
   const toursState = place.toursState ?? (place.tours.length > 0 ? 'ok' : 'empty');
   const showTours = toursState === 'failed' || place.tours.length > 0;
   const hasNext = place.routes.length > 0 || showTours || place.nearby.length > 0;
-  // Вопросы и ответы (слово владельца 17.11 «2 да но аккуратно») — словами
-  // разделов этой же карточки, без туров и обстановки дня (lib/places/place-faq).
+
+  // Вопросы и ответы (слово владельца 17.11) — словами этой же карточки. У
+  // места с посадочной FAQPage один — из её текста (Сыщик 21.11).
   const faqItems = landingHeading ? [] : placeFaq({
     ...place,
     mapNote: mapNote
@@ -376,478 +376,319 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
     officialTerms: officialTermsForPlace(slug),
   });
 
-  const sectionTabs = placeSectionTabs({
-    safety: hasSafetyBlock,
-    about: hasAbout,
-    next: hasNext,
-    faq: faqItems.length > 0,
-  });
-
   const heroCredit = creditFor(currentPhoto, place.photoCredits, place.photoRights, place.photoAttribution, isHeroPhoto);
+  const typeLabel = locationTypeLabel(place.locationType, 'Место');
+  const linkCls = 'flex min-h-[44px] items-center justify-between gap-3 border-b border-[var(--border)] py-2 text-[15px] text-[var(--text-primary)] last:border-0 hover:text-[var(--ocean)]';
 
   return (
     <>
-      {/* Ссылка «К содержанию» — первая в документе, видна только при фокусе
-          с клавиатуры (план Firecrawl 07.12, Эскиз): слева сверху, не над SOS
-          (SOS — справа в шапке и нижний бар). H1 не переставляем. */}
+      {/* Ссылка «К содержанию» — первая в документе, видна только при фокусе. */}
       <a href={`#${PLACE_MAIN_ID}`} className={PLACE_SKIP_LINK_CLASS}>К содержанию</a>
-      <Header overPhoto />
+      {/* Плоская синяя шапка 52 px с лупой и белой «SOS · 112» (общая с карточкой тура). */}
+      <Header flat />
+      <div aria-hidden style={{ height: FLAT_HEADER_SPACER }} />
       <OfflineGPSBanner />
 
-      {/* Ориентир <main> карточки. display: contents — коробки нет, раскладка,
-          липкая панель действий и сетка ведут себя ровно как раньше. */}
-      <main className="contents">
-        {/* Цель ссылки «К содержанию». Не сам <main>: у него display: contents,
-            коробки нет, и фокус на нём оставался на body (Эскиз 07.12). Пустой
-            блок без высоты прямо перед героем принимает фокус (tabIndex -1) и
-            ничего не сдвигает; scroll-mt — запас под липкую шапку. */}
-        <div id={PLACE_MAIN_ID} tabIndex={-1} className="scroll-mt-20 outline-none" />
+      <main id={PLACE_MAIN_ID} tabIndex={-1} data-place-v2 className="mx-auto w-full max-w-3xl scroll-mt-[calc(env(safe-area-inset-top,0px)+60px)] pb-24 outline-none md:pb-12">
 
-      {/* 1. Hero — full-width photo with name overlay */}
-      <PlaceHero
-        placeId={place.id}
-        name={place.name}
-        heading={placeVisibleHeading({ slug, name: place.name, ooptMain: place.chronicle.some((c) => c.ooptMain), landingHeading })}
-        locationType={place.locationType}
-        lat={place.lat}
-        lng={place.lng}
-        photoUrl={place.photoUrl}
-        photoCount={place.photoCount}
-        images={place.images as string[]}
-        facts={heroFacts}
-        onCurrentChange={setCurrentPhoto}
-        // Подпись автора кадра на экране: на телефоне — под снимком, рядом с
-        // родом места; на широком экране она ниже, как и была.
-        credit={heroCredit ? <PhotoCredit {...heroCredit} /> : null}
-        captionFor={(src) => creditLine(creditFor(src, place.photoCredits, place.photoRights, place.photoAttribution, isHeroPhoto))}
-      />
+        {/* ═══ 1. ПЕРВЫЙ ЭКРАН ═══ */}
+        <div data-place-block="first-screen">
+          <PlaceHero
+            compact
+            placeId={place.id}
+            name={place.name}
+            locationType={place.locationType}
+            lat={place.lat}
+            lng={place.lng}
+            photoUrl={place.photoUrl}
+            photoCount={place.photoCount}
+            images={place.images as string[]}
+            onCurrentChange={setCurrentPhoto}
+            // Одна подпись кадра — на снимке; второй копии под ним нет. Автора не
+            // знаем — подписи нет: «Wikimedia Commons» по умолчанию не
+            // подставляется (14.09, подпись — утверждение о правах).
+            credit={heroCredit ? <PhotoCredit {...heroCredit} /> : null}
+            captionFor={(src) => creditLine(creditFor(src, place.photoCredits, place.photoRights, place.photoAttribution, isHeroPhoto))}
+          />
 
-      {/* Прямой ответ на вопрос из выдачи — первым абзацем под героем, с
-          источником (lib/seo/place-search-meta, Сыщик 21.11, GSC). */}
-      {leadAnswer && (
-        <div className={`${pageContainer('reading')} pt-4`}>
-          <p className="text-lg leading-relaxed text-[var(--text-primary)]" data-lead-answer>
-            {leadAnswer.text}{' '}
-            <a
-              href={leadAnswer.source.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-sm text-[var(--text-muted)] underline hover:text-[var(--accent)]"
-            >
-              Источник: {leadAnswer.source.title}
-            </a>
-          </p>
+          <div className="border-b border-[var(--border)] bg-[var(--bg-card)] px-4 pb-[14px] pt-3">
+            {/* Хлебные крошки — настоящими ссылками (Сыщик); BreadcrumbList — в page.tsx. */}
+            <nav aria-label="Хлебные крошки" className="mb-1.5 text-[13px] text-[var(--text-secondary)]" data-place-breadcrumbs>
+              <Link href="/" className="hover:underline">Главная</Link>
+              <span aria-hidden> › </span>
+              <Link href="/places" className="hover:underline">Места</Link>
+              {place.locationType && (
+                <>
+                  <span aria-hidden> › </span>
+                  <Link href={`/places?location_type=${encodeURIComponent(place.locationType)}`} className="hover:underline">{typeLabel}</Link>
+                </>
+              )}
+            </nav>
+            <h1 className="text-[24px] font-bold leading-[1.2] tracking-[-0.3px] text-[var(--text-primary)]">
+              {placeVisibleHeading({ slug, name: place.name, ooptMain: place.chronicle.some((ch) => ch.ooptMain), landingHeading })}
+            </h1>
+            {factLine.length > 0 && (
+              <p className="mt-1.5 text-sm text-[var(--text-secondary)] tabular-nums" data-place-fact-line>{factLine.join(' · ')}</p>
+            )}
+          </div>
+
+          {/* Красный блок — только у закрытого места; статус без запрета — спокойной плашкой. */}
+          {/* Административное закрытие (is_open = false) — всегда, даже рядом с записью «статус места». */}
+          {adminClosure && (
+            <div className="mx-4 mt-3">
+              <PlaceClosureBlock
+                label="Закрыто"
+                title={`${place.name}: закрыто`}
+                text={adminReason}
+                asOf={recountStamp ? `Сводки пересчитаны ${recountStamp}` : 'Время пересчёта не записано'}
+                sources={[{ label: 'сводка Ведара', url: '/svodka' }]}
+              />
+            </div>
+          )}
+          {closure && (
+            <div className="mx-4 mt-3">
+              <PlaceClosureBlock
+                tone={closure.closed ? 'closed' : 'notice'}
+                label={closure.closed ? 'Маршрут закрыт' : 'Статус места'}
+                title={closure.title}
+                text={closure.text}
+                asOf={`Проверено на ${closure.asOf}`}
+                sources={closure.sources}
+              />
+            </div>
+          )}
+          {dayNotice && (
+            <div className="mx-4 mt-3">
+              <PlaceDayNoticeBlock notice={dayNotice} asOf={recountStamp ? `Сводки пересчитаны ${recountStamp}` : null} />
+            </div>
+          )}
+
+          {/* Прямой ответ на вопрос из выдачи (Сыщик 21.11) — с источником. */}
+          {leadAnswer && (
+            <p className="mx-4 mt-3 text-[15px] leading-relaxed text-[var(--text-primary)]" data-lead-answer>
+              {leadAnswer.text}{' '}
+              <a href={leadAnswer.source.url} target="_blank" rel="noopener noreferrer" className="text-sm text-[var(--text-muted)] underline">
+                Источник: {leadAnswer.source.title}
+              </a>
+            </p>
+          )}
+
+          <div className="mx-4 mt-2.5">
+            <PlaceActionsRow placeId={place.id} name={place.name} />
+          </div>
+
+          {/* 3–4 заполненных факта: пустых строк и прочерков нет. */}
+          <dl className="mx-4 mt-2 rounded-xl border border-[var(--border)] bg-[var(--bg-card)] px-[14px]" data-place-facts>
+            {firstFacts.map((f) => (
+              <div key={f.label} className="flex min-h-[44px] items-center justify-between gap-3 border-b border-[var(--border)] text-sm last:border-0">
+                <dt className="text-[var(--text-secondary)]">{f.label}</dt>
+                <dd className="text-right font-semibold text-[var(--text-primary)]">
+                  {f.href ? (
+                    <a
+                      href={f.href}
+                      className="inline-flex min-h-[44px] items-center text-[var(--ocean)]"
+                      {...(f.external ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
+                      {...(f.download ? { download: true } : {})}
+                      {...(f.ariaLabel ? { 'aria-label': f.ariaLabel } : {})}
+                    >
+                      {f.value}
+                    </a>
+                  ) : f.value}
+                </dd>
+              </div>
+            ))}
+          </dl>
+
+          {fromCache && (
+            <p className="mx-4 mt-2 flex items-center gap-2 text-xs text-[var(--text-muted)]">
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--warning)]" />
+              Данные из кэша — нет подключения к сети
+            </p>
+          )}
         </div>
-      )}
 
-      {/* Статус вулкана (lib/routes/closures, Сыщик 21.11) — сразу под героем. */}
-      {closure && (
-        <div className={`${pageContainer('reading')} pt-4`}>
-          <ClosureNotice closure={closure} />
-        </div>
-      )}
-
-      {/* Атрибуция фото. Автор и лицензия — что записано, без умолчаний.
-          До 14.09 здесь стояло `author || 'Wikimedia Commons'`: у снимка без
-          автора карточка ПРИПИСЫВАЛА его Wikimedia Commons. Для вики-фото это
-          выглядело безобидно, но подпись — утверждение о правах, и под фото,
-          взятым у правообладателя (ИВиС ДВО РАН / КВЕРТ), она стала бы ложью
-          вдвойне: чужое имя и намёк на свободную лицензию, которой нет.
-          Не знаем автора — не называем его (§4.0). */}
-      {/* Кадр галереи — подпись его автора и только его (04.10, владелец:
-          «если фото Ильи — то и подпись его, если моя — владелец платформы»).
-          Автора кадра не знаем — имени нет, имя героя ему не приписываем.
-          С 15.10 у кадра галереи и его лицензия со страницей файла: снимку
-          Commons одного имени мало (components/places/PhotoCredit). */}
-      {heroCredit && (
-        <div className="mx-auto hidden w-full max-w-3xl px-4 lg:block lg:max-w-6xl lg:px-6">
-          <PhotoCredit {...heroCredit} />
-        </div>
-      )}
-
-      {/* Action bar: navigate, bookmark, share, weather.
-          Полноширинный липкий бар — намеренно вне сетки ниже: он относится ко
-          всей странице, а не к колонке текста. */}
-      <PlaceActionBar lat={place.lat} lng={place.lng} placeId={place.id} name={place.name} trailHref={trailLinkForPlace(place)}>
-        {/* Вкладки разделов: внутри этой же липкой шапки, на телефоне. */}
-        <PlaceSectionTabs tabs={sectionTabs} />
-      </PlaceActionBar>
-
-      {/* Offline cache notice */}
-      {fromCache && (
-        <div className="w-full px-4 py-2 bg-[var(--bg-hover)] border-b border-[var(--border)] flex items-center gap-2 text-xs text-[var(--text-muted)]">
-          <span className="w-1.5 h-1.5 rounded-full bg-[var(--warning)] flex-shrink-0" />
-          Данные из кэша — нет подключения к сети
-        </div>
-      )}
-
-      {/*
-        РАСКЛАДКА КАРТОЧКИ — ОДНА, И ОНА ЗДЕСЬ (14.09).
-
-        До этого дня ширину и поля решал КАЖДЫЙ блок сам: `max-w-3xl mx-auto
-        px-4` стояло в девятнадцати компонентах, а родитель половину из них
-        оборачивал в такой же контейнер ещё раз. Отсюда разъезд, который на
-        широком экране видно сразу: у одних блоков отступ 16 пикселей, у
-        других 32, а `PlaceCharacteristics` и `PlaceNearby` контейнера не имели
-        вовсе и растягивались во всю ширину монитора, пока соседи стояли
-        колонкой посередине. Правило, написанное двадцать раз, — это двадцать
-        правил, и они уже разошлись (тот же урок, что со стандартом линии §12).
-
-        Второе: на мониторе 1440+ вся карточка была лентой в 768 пикселей с
-        пустыми полями по бокам. Поэтому на широком экране появляется вторая
-        колонка — «как добраться»: она прилипает и едет вместе с чтением,
-        вместо того чтобы уезжать вверх и теряться.
-
-        Порядок в исходнике — сначала столбец «как добраться» (PlaceOwnRoute
-        выше описания, сторож place-own-route-wired), потом текст. На телефоне
-        сетка одноколоночная, и порядок на экране другой: сначала вводный
-        абзац (владелец 02.12: описание видно на первом экране), потом ссылки
-        пути, потом «Сейчас». На широком экране описание и текст — левая
-        колонка, «как добраться» — правая. Второй копии действий нет (#887).
-      */}
-      <div className="mx-auto grid w-full max-w-3xl px-4 lg:max-w-6xl lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-10 lg:items-start lg:px-6">
-
-        {/* Как добраться — правый столбец на широком экране; на телефоне
-            ниже вводного абзаца (order-2). */}
-        <aside className="order-2 pt-3 space-y-3 lg:order-none lg:col-start-2 lg:row-start-1 lg:row-span-2 lg:sticky lg:top-[120px]">
-          {/* Свой рассчитанный автопуть (владелец 07.09: «добавить свой трек на
-              место»): до той правки НИ ОДНА ссылка навигации на карточке не
-              вела на платформу, обе уходили во внешние навигаторы.
-
-              13.09 чужие ссылки отсюда УБРАНЫ совсем (владелец: «кнопка
-              навигация до сих пор открывает сторонние сервисы»): 07.09 свой
-              путь только ДОБАВИЛИ, оставив рядом geo: в шапке и om:// в нижнем
-              баре — от этого на одной карточке жили три навигации, две чужие. */}
+        {/* ═══ 2. О МЕСТЕ И КАК ДОБРАТЬСЯ ═══ */}
+        <Block title="О месте и как добраться" id={PLACE_ABOUT_ANCHOR} testId="about">
+          {/* Цель кнопки «Навигатор»: свой расчёт пути (владелец 07.09, 13.09).
+              Выше описания (сторож place-own-route-wired); пока путь не
+              запрошен, блок пуст и места не занимает. */}
           <div id={OWN_ROUTE_ANCHOR} style={{ scrollMarginTop: 112 }}>
             <PlaceOwnRoute lat={place.lat} lng={place.lng} name={place.name} autoStart={autoRoute} hideIdleTrigger />
           </div>
-
-          {/* Дорога считается выше своим графом, здесь начинается то, чего у
-              дорожного пути нет вовсе — тропа. Ищет путь ТЕМ ЖЕ полем поиска,
-              что заполнил бы человек сам — предзаполнен именем места через ?q=.
-              auto=1 (владелец 30.08: «сразу на маршруте от места, где находится
-              пользователь») доводит цель и старт (живой GPS) до автовыбора.
-
-              14.09 переехало сюда снизу: пеший путь и автопуть — один вопрос
-              «как я сюда попаду», и разносить их через всю страницу незачем. */}
-          {/* На телефоне — скромная ссылка, на широком экране — карточка в
-              столбце. Иначе первый экран телефона занимали ЧЕТЫРЕ кнопки
-              навигации подряд («Навигация», автопуть, пеший путь, GPX) и ни
-              одного слова о самом месте. Элемент один и тот же — вторая копия
-              ради второго вида расходится поведением (#887). */}
-          {/* На телефоне эта ссылка — квадрат компаса в PlaceActionBar,
-              рядом с «Проложить путь»: два текстовых действия подряд
-              читались как дубль (владелец 02.12). Здесь остаётся вид
-              широкого экрана, одна ссылка на странице. */}
-          <Link
-            href={trailLinkForPlace(place)}
-            className="hidden items-center gap-2 py-1 text-sm font-medium text-[var(--text-secondary)] transition-colors hover:text-[var(--accent)] lg:flex lg:rounded-lg lg:border lg:border-[var(--border)] lg:bg-[var(--bg-card)] lg:px-4 lg:py-2.5 lg:text-[var(--text-primary)] lg:hover:border-[var(--accent)]"
-          >
-            <Navigation className="h-4 w-4 text-[var(--accent)]" aria-hidden />
-            Пройти сюда с компасом и GPS
-          </Link>
-
-          {/* Офлайн-файл трека — тихой ссылкой рядом с пешим путём, а не
-              фиксированным баром внизу экрана (срез 3, см. комментарий выше).
-              Оба отвечают на один вопрос «как я туда попаду», и разносить их
-              по разным краям экрана было нечем оправдать.
-              Это ЕДИНСТВЕННАЯ ссылка на GPX места: вторая копия действия
-              расходится поведением (#887). */}
-          <a
-            href={`/api/places/${place.id}/gpx`}
-            download
-            className="flex items-center gap-2 py-1 text-sm font-medium text-[var(--text-secondary)] transition-colors hover:text-[var(--accent)] lg:rounded-lg lg:border lg:border-[var(--border)] lg:bg-[var(--bg-card)] lg:px-4 lg:py-2.5 lg:text-[var(--text-primary)] lg:hover:border-[var(--accent)]"
-          >
-            <Download className="h-4 w-4 text-[var(--accent)]" aria-hidden />
-            Скачать точку (GPX)
-          </a>
-
-          {/* Чему верит тот, кто идёт по файлу: угаданная по названию точка
-              и снятая на месте выглядели одинаково (15.10). */}
-          <PlaceCoordSource source={place.coordSource} />
-        </aside>
-
-        {/* Вводный абзац — на телефоне сразу под шапкой действий, на первом
-            экране. В исходнике ниже PlaceOwnRoute (сторож 07.09). */}
-        <div className="order-1 min-w-0 pt-3 lg:order-none lg:col-start-1 lg:row-start-1">
-          {/* Чипы «Коротко» и строка погоды/предупреждений — на первом
-              экране, над вводным абзацем (PR 2). */}
-          <div className="flex flex-col gap-3">
-            <PlaceShortChips
-              zone={place.zone}
-              safety={place.safety}
-              bestSeason={place.bestSeason}
-              shownInHero={heroFacts.slice(0, 3).map((f) => f.label)}
-            />
-            <PlaceNowLine lat={place.lat} lng={place.lng} realtime={place.realtime} />
-            <PlaceDescription
-              name={place.name}
-              essence={place.essence}
-              description={place.description}
-              descriptionSource={place.descriptionSource}
-              descriptionWithdrawn={place.descriptionWithdrawn}
-              hideWithdrawnBanner={hideWithdrawnBanner}
-              byModel={place.descriptionByModel}
-              impression={place.descriptionImpression}
-              placeId={place.id}
-            />
-          </div>
-          {/* Маркер для вкладок: они появляются, когда вводный абзац ушёл под шапку. */}
-          <div id={PLACE_TABS_MARKER} aria-hidden />
-        </div>
-
-        {/* Основной столбец */}
-        <div className="order-3 min-w-0 lg:order-none lg:col-start-1 lg:row-start-2">
-
-          {/* БЕЗОПАСНОСТЬ И СВЯЗЬ (до PR 3 — «Сейчас») — всё, что меняется день
-              ото дня и решает, ехать ли сегодня, и как связаться. Сюда ведёт
-              строка «⚠ Предупреждение · подробнее» с первого экрана: полный
-              текст предупреждений остаётся здесь целиком. На широком экране
-              идёт следом за вводным абзацем. */}
-          {hasSafetyBlock && (
-            <Section title="Безопасность и связь" id={PLACE_SAFETY_ANCHOR}>
-              {place.realtime && (
-                <PlaceRealtimeStatus
-                  realtime={place.realtime}
-                  isVolcano={place.locationType === 'volcano'}
-                  volcanoColor={place.volcanoStatus?.colorCode ?? null}
-                />
-              )}
-
-              {(place.safety.hazardTypes.length > 0 || place.safety.registrationRequired) && (
-                <HazardPhraseList
-                  hazards={place.safety.hazardTypes}
-                  mchsRequired={place.safety.registrationRequired}
-                />
-              )}
-
-              {/* Опасности этого места завела миграция 070 шаблоном по типу и
-                  не измерял никто — API их не отдаёт (lib/safety/profile-source).
-                  Молчание читалось бы как «опасностей нет», поэтому состояние
-                  называется словами: §4.0, третий исход. */}
-              {/* 15.10: и для любого источника профиля — пустой список у
-                  записи «не установлено» читался бы так же, «опасностей нет». */}
-              <PlaceHazardsUnknown hazards={place.safety.hazardTypes} source={place.safety.source} hasEssay={Boolean(place.essence || place.description)} />
-
-              {/* Авиационный цветовой код вулкана (KVERT) */}
-              {place.volcanoStatus && <VolcanoAccBadge status={place.volcanoStatus} />}
-
-              {/* Живая камера вулкана — только для вулканов под видеонаблюдением
-                  КФ ФИЦ ЕГС РАН (lib/safety/volcano-cameras). Внешний онлайн-
-                  ресурс: обычная ссылка, не iframe, с честной пометкой про сеть. */}
-              {place.locationType === 'volcano' && hasVolcanoCamera(place.name) && (
-                <a
-                  href={VOLCANO_CAMERAS_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex items-center gap-3 rounded-lg border border-[var(--border)] bg-[var(--bg-card)] px-4 py-3 hover:bg-[var(--bg-hover)] transition-colors"
-                >
-                  <Video className="w-5 h-5 text-[var(--ocean)] shrink-0" strokeWidth={1.8} />
-                  <span className="min-w-0">
-                    <span className="block text-sm font-semibold text-[var(--text-primary)]">Камеры вулкана вживую</span>
-                    <span className="block text-xs text-[var(--text-secondary)]">{VOLCANO_CAMERAS_SOURCE} · внешний источник, нужна сеть</span>
-                  </span>
+          <PlaceDescription
+            name={place.name}
+            essence={place.essence}
+            description={place.description}
+            descriptionSource={place.descriptionSource}
+            descriptionWithdrawn={place.descriptionWithdrawn}
+            hideWithdrawnBanner={hideWithdrawnBanner}
+            byModel={place.descriptionByModel}
+            impression={place.descriptionImpression}
+            placeId={place.id}
+          />
+          {accessText && (
+            <p className="text-[15px] leading-relaxed text-[var(--text-secondary)]" data-place-access>{accessText}</p>
+          )}
+          {mapNote && mapRef && (
+            <PlaceMapNote name={place.name} lat={place.lat} lng={place.lng} mapRef={mapRef} note={mapNote} />
+          )}
+          {place.chronicle.length > 0 && (
+            <div className="flex flex-col gap-1">
+              {place.chronicle.map((c) => (
+                <a key={c.slug} href={`/letopis/${c.slug}`} className="inline-flex min-h-[44px] items-center gap-2 text-sm font-medium text-[var(--ocean)] hover:underline">
+                  <ScrollText className="h-4 w-4" aria-hidden="true" />
+                  Летопись Камчатки: {c.title}
                 </a>
-              )}
-
-              {/* Связь — только записанное у места (PlaceSafetyContacts). */}
-              {contacts && <PlaceSafetyContacts contacts={contacts} />}
-            </Section>
-          )}
-
-          {/* О МЕСТЕ — что это такое: текст, коренной контекст, показатели. */}
-          {hasAbout && (
-            <Section title="О месте" id={PLACE_ABOUT_ANCHOR}>
-              {/* Летопись Камчатки: статья об истории места целиком — своей
-                  страницей, как справочник рыб (владелец 03.10). */}
-              {place.chronicle.length > 0 && (
-                <div className="mt-3 flex flex-col gap-2">
-                  {place.chronicle.map((c) => (
-                    <Link
-                      key={c.slug}
-                      href={`/letopis/${c.slug}`}
-                      className="inline-flex items-center gap-2 text-sm font-medium text-[var(--ocean)] hover:underline"
-                    >
-                      <ScrollText className="w-4 h-4" aria-hidden="true" />
-                      Летопись Камчатки: {c.title}
-                    </Link>
-                  ))}
-                </div>
-              )}
-
-              {place.indigenous && <PlaceIndigenous indigenous={place.indigenous} />}
-
-              <Plate>
-                <PlaceFacts
-                  locationType={place.locationType}
-                  zone={place.zone}
-                  safety={place.safety}
-                  terrainType={place.safety.terrainType}
-                />
-              </Plate>
-            </Section>
-          )}
-
-          {/* ЧТО ЗНАТЬ — безопасность как свойство места (§9, блок 6), сезон,
-              эко-режим и след. Это подготовка, а не сводка «сейчас». Раздел
-              есть всегда: в нём кнопка 112 (см. выше, у `hasNext`). */}
-          <Section title="Что знать" id={PLACE_KNOW_ANCHOR}>
-            <Plate>
-              <PlaceSafety
-                safety={place.safety}
-                placeId={place.id}
-                ownPermit={ownPermitOf(place.eco)}
-                permitFree={permitNotRequired(place.eco)}
-                contactsAbove={Boolean(contacts)}
-              />
-            </Plate>
-
-            {hasSeason && (
-              <PlaceSeason
-                openFromDate={place.safety.openFromDate}
-                openToDate={place.safety.openToDate}
-                bestSeason={place.bestSeason}
-                seasonalNotes={place.seasonalNotes}
-              />
-            )}
-
-            {place.eco && <PlaceEco eco={place.eco} placeName={place.name} />}
-
-            <PlaceLNT
-              capacityPerDay={place.safety.capacityPerDay}
-              capacitySource={place.safety.capacityPerDaySource ?? null}
-              ecoZone={place.eco?.zone ?? null}
-            />
-          </Section>
-
-          {/* КАК ДОБРАТЬСЯ — карта и подъезд. Расчёт дороги и пеший путь
-              стоят выше, в правом столбце: до 14.09 они были разнесены по
-              разным концам страницы, хотя отвечают на один вопрос.
-              Чужих навигаторов здесь нет с 13.09 (решение владельца). */}
-          <Section title="Как добраться" id={PLACE_GETTING_ANCHOR}>
-            {/* Текст — из данных карточки, собирает lib/places/access-text
-                (решение владельца 02.10): расстояние и сторона от города,
-                записанный access_info, маршруты с километрами, МЧС,
-                территория, туры. Рисуется здесь, а не в PlaceAccess: тот
-                грузится без SSR, а текст обязан быть в первом HTML. */}
-            <p className="text-[var(--text-secondary)] leading-relaxed" style={{ fontSize: '17px', lineHeight: '1.7', maxWidth: '68ch' }}>
-              {composeAccessText({
-                name: place.name,
-                lat: place.lat,
-                lng: place.lng,
-                district: place.district,
-                zone: place.zone,
-                accessInfo: place.accessInfo,
-                routes: place.routes,
-                registrationRequired: place.safety.registrationRequired,
-                eco: place.eco ? { zone: place.eco.zone, permitRequired: place.eco.permitRequired } : null,
-                toursCount: place.tours.length,
-              }).join(' ')}
-            </p>
-            {/* Блок «на карте» — только у мест из lib/seo/place-search-meta с
-                полем mapNote (Сыщик 28.11, GSC «кроноцкое озеро на карте»). */}
-            {mapNote && mapRef && (
-              <PlaceMapNote name={place.name} lat={place.lat} lng={place.lng} mapRef={mapRef} note={mapNote} />
-            )}
-            <PlaceAccess
-              placeId={place.id}
-              name={place.name}
-              lat={place.lat}
-              lng={place.lng}
-              nearbyMarkers={place.nearby}
-            />
-          </Section>
-
-          {/* ДАЛЬШЕ — куда идти с этой страницы. Коммерция остаётся на
-              странице тура, здесь только переходы (§9, блок 11). */}
-          {hasNext && (
-            <Section title="Дальше" id={PLACE_NEXT_ANCHOR}>
-              {place.routes.length > 0 && <PlaceRoutes routes={place.routes} placeId={place.id} />}
-              {showTours && (
-                <PlaceTours
-                  tours={place.tours}
-                  state={toursState}
-                  day={place.toursDay ?? offerOrderDay()}
-                  placeName={place.name}
-                />
-              )}
-              {place.nearby.length > 0 && <PlaceNearby nearby={place.nearby} placeId={place.id} />}
-            </Section>
-          )}
-
-          {/* ВОПРОСЫ И ОТВЕТЫ — для ИИ-поиска: те же факты, что выше, ответом на
-              вопрос. Рисуется на сервере (не dynamic): блок обязан быть в
-              первом HTML вместе с разметкой FAQPage. */}
-          {faqItems.length > 0 && (
-            <Section title="Вопросы и ответы" id={PLACE_FAQ_ANCHOR}>
-              <FaqSection items={faqItems} heading={null} />
-            </Section>
-          )}
-
-          {/* КУЗЬМИЧ — без обёртки раздела: у блока есть собственный
-              заголовок «Кузьмич о месте», и второй над ним был бы тем же
-              дублем, что «Как добраться» над «Как добраться». */}
-          <div className="pt-10">
-            <PlaceKuzmich
-              placeId={place.id}
-              placeName={place.name}
-              kuzmichReview={place.kuzmichReview}
-              // Тот же уровень дня, что у полосы «Сейчас» выше: одна оценка на
-              // экране, а не две. Сборка общая с «Анализатором безопасности».
-              advisory={advisoryForPlace(place)}
-            />
-          </div>
-
-          {/*
-            ОТ ЛЮДЕЙ — под раскрытием.
-
-            Три из этих четырёх блоков рисуются ВСЕГДА, даже когда показывать
-            нечего: «Отзывов пока нет», пустая лента фото и форма загрузки. На
-            карточке с одним абзацем описания они занимали больше места, чем
-            всё содержание вместе, и именно они делали страницу на 3270
-            пикселей прокрутки.
-
-            Раскрытие — нативное <details>: без JS, работает офлайн и не
-            ломается при отказе гидрации. Ничего не спрятано насовсем —
-            перенесено на один тап, который человек делает, когда ему это
-            нужно, а не всем подряд.
-          */}
-          <details className="group mt-8 rounded-lg border border-[var(--border)] bg-[var(--bg-card)]">
-            <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm font-semibold text-[var(--text-primary)]">
-              Отзывы, фото и наблюдения туристов
-              <ChevronDown className="h-4 w-4 shrink-0 text-[var(--text-muted)] transition-transform group-open:rotate-180" aria-hidden />
-            </summary>
-            <div className="space-y-6 border-t border-[var(--border)] px-4 py-5">
-              <PlaceReviews placeId={place.id} reviews={place.reviews} summary={place.reviewsSummary} />
-
-              {/* Одобренные фото ПЕРЕД формой загрузки: человек сначала видит,
-                  куда попадёт его снимок, и только потом загружает. */}
-              <PlaceUserPhotos placeId={place.id} />
-              <div id={PLACE_PHOTO_UPLOAD_ANCHOR} className="scroll-mt-24">
-                <PhotoUpload placeId={place.id} placeName={place.name} />
-              </div>
-
-              <PlaceFieldReports placeId={place.id} />
+              ))}
             </div>
-          </details>
+          )}
+          {place.indigenous && <PlaceIndigenous indigenous={place.indigenous} />}
+          {place.bestSeason && <p className="text-[15px] leading-relaxed text-[var(--text-secondary)]" data-place-season>Когда ехать: {place.bestSeason}</p>}
+          {/* Режим охраняемой территории: правила и пропуск (PlaceEco). */}
+          {place.eco && <PlaceEco eco={place.eco} placeName={place.name} />}
+          <PlacePermitLine permitFree={permitNotRequired(place.eco)} />
+          {/* Пеший путь с компасом. Точка GPX — одной ссылкой, в фактах первого
+              экрана («Точка для навигатора»): вторая копия расходится (#887). */}
+          <a href={trailLinkForPlace(place)} className="inline-flex min-h-[44px] items-center gap-2 text-sm font-medium text-[var(--ocean)]">
+            <Compass className="h-4 w-4" aria-hidden />
+            Пройти сюда с компасом и GPS
+          </a>
+          <PlaceCoordSource source={place.coordSource} />
+        </Block>
 
-          {/* Footer */}
-          <div className="pt-4 mb-24 md:mb-12">
-            {/* Дата правки — в серверном HTML (аудит 20.11): подвал грузится
-                только в браузере (ssr: false), и поисковик даты не видел.
-                Подвал её больше не печатает — иначе строка вдвоём. */}
-            <RecordModified value={place.updatedAt} className="text-xs text-[var(--text-muted)] mb-2" />
-            <PlaceFooter
-              sourceUrl={place.sourceUrl}
-              sourceName={place.sourceName}
-              updatedAt={null}
+        {/* ═══ 3. ОПАСНОСТИ И СВЯЗЬ ═══ Раздел есть всегда: в нём строка про 112. */}
+        <Block title="Опасности и связь" id={PLACE_SAFETY_ANCHOR} testId="safety">
+          {(hazards.length > 0 || place.safety.registrationRequired) ? (
+            <HazardPhraseList hazards={hazards} mchsRequired={place.safety.registrationRequired} />
+          ) : (
+            <p className="text-sm text-[var(--text-secondary)]" data-hazards-unknown>
+              Проверенного списка опасностей этого места нет — это не значит, что их нет. Уточните обстановку перед выходом.
+            </p>
+          )}
+
+          {/* Предупреждения сводок, где названо само место (без краевых). */}
+          {shownOwnAlerts.length > 0 && (
+            <div className="rounded-lg border border-[var(--warning)] px-3 py-2 text-sm" data-place-own-alerts>
+              <ul className="space-y-1 font-semibold text-[var(--text-primary)]">
+                {shownOwnAlerts.slice(0, 3).map((a) => <li key={a}>⚠ {a}</li>)}
+              </ul>
+              {recountStamp && <p className="mt-1 text-xs text-[var(--text-muted)]">Сводки пересчитаны {recountStamp}</p>}
+            </div>
+          )}
+          {regional && (
+            <a href="/svodka" className="inline-flex min-h-[44px] items-center text-sm font-medium text-[var(--ocean)]" data-regional-link>
+              Обстановка по краю на сегодня — в сводке ›
+            </a>
+          )}
+
+          {place.locationType === 'volcano' && hasVolcanoCamera(place.name) && (
+            <a
+              href={VOLCANO_CAMERAS_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex min-h-[44px] items-center gap-3 text-sm"
+            >
+              <Video className="h-5 w-5 shrink-0 text-[var(--ocean)]" strokeWidth={1.8} aria-hidden />
+              <span className="min-w-0">
+                <span className="block font-semibold text-[var(--text-primary)]">Камеры вулкана вживую</span>
+                <span className="block text-xs text-[var(--text-secondary)]">{VOLCANO_CAMERAS_SOURCE} · внешний источник, нужна сеть</span>
+              </span>
+            </a>
+          )}
+
+          {/* Связь — только записанное у места; 112 — всегда, кнопка в шапке. */}
+          {contacts && <PlaceSafetyContacts contacts={contacts} />}
+          <p className="text-sm text-[var(--text-secondary)]" data-place-112>
+            Экстренный вызов — <b className="text-[var(--text-primary)]">112</b>: кнопка «SOS · 112» в шапке, работает и без сети.
+          </p>
+        </Block>
+
+        {/* ═══ 4. МАРШРУТЫ И МЕСТА РЯДОМ ═══ Только SSR-ссылки, без вложенных. */}
+        {hasNext && (
+          <Block title="Маршруты и места рядом" id={PLACE_NEXT_ANCHOR} testId="next">
+            {([
+              ['Через место', throughRoutes],
+              ['Связаны с местом', linkedRoutes],
+              ['В окрестностях', nearbyRoutes],
+            ] as const).map(([title, list]) => list.length > 0 && (
+              <div key={title} data-route-group={title}>
+                <h3 className="text-[13px] font-semibold text-[var(--text-muted)]">Маршруты: {title.toLowerCase()}</h3>
+                <ul>
+                  {list.map((r) => (
+                    <li key={r.id}>
+                      <a href={routeSlugPath(r.slug ?? r.id)} className={linkCls}>
+                        <span>{r.title}</span>
+                        <span className="shrink-0 text-xs text-[var(--text-muted)] tabular-nums">{routeMeta(r)}</span>
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+            {/* Туры к месту — тем же блоком, что прежде (род связи, сбой загрузки,
+                «место не продаётся»): заголовок «туры» в title обещает именно его. */}
+            {showTours && (
+              <PlaceTours
+                tours={place.tours}
+                state={toursState}
+                day={place.toursDay ?? offerOrderDay()}
+                placeName={place.name}
+              />
+            )}
+            {place.nearby.length > 0 && (
+              <div>
+                <h3 className="text-[13px] font-semibold text-[var(--text-muted)]">Рядом</h3>
+                <ul>
+                  {place.nearby.map((n) => (
+                    <li key={n.id}>
+                      <a href={`/places/${n.slug ?? n.id}`} className={linkCls}>
+                        <span>{n.name}</span>
+                        <span className="shrink-0 text-xs text-[var(--text-muted)] tabular-nums">{n.distanceKm} км</span>
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </Block>
+        )}
+
+        {/* ═══ 5. ВОПРОСЫ И ОТВЕТЫ ═══ Нативный <details> в SSR HTML, один FAQPage. */}
+        {faqItems.length > 0 && (
+          <div id={PLACE_FAQ_ANCHOR} data-place-block="faq" className="mx-4 mt-3 scroll-mt-[calc(var(--header-h)+8px)]">
+            <FaqSection
+              items={faqItems}
+              collapsible
+              heading={<h2 className="mb-2 text-[19px] font-bold leading-tight text-[var(--text-primary)]">Вопросы и ответы</h2>}
             />
           </div>
+        )}
 
-        </div>{/* /основной столбец */}
-      </div>{/* /сетка карточки */}
+        {/* Текст посадочной Сыщика (у мест с посадочной) — внутри <main>. */}
+        {children}
+
+        {/* От людей — под раскрытием, без JS (нативное <details>). */}
+        <details className="group mx-4 mt-3 rounded-xl border border-[var(--border)] bg-[var(--bg-card)]">
+          <summary className="flex min-h-[44px] cursor-pointer list-none items-center justify-between gap-3 px-4 py-2 text-sm font-semibold text-[var(--text-primary)]">
+            Отзывы, фото и наблюдения туристов
+            <ChevronDown className="h-4 w-4 shrink-0 text-[var(--text-muted)] transition-transform group-open:rotate-180" aria-hidden />
+          </summary>
+          <div className="space-y-6 border-t border-[var(--border)] px-4 py-5">
+            <PlaceReviews placeId={place.id} reviews={place.reviews} summary={place.reviewsSummary} />
+            <PlaceUserPhotos placeId={place.id} />
+            <div id={PLACE_PHOTO_UPLOAD_ANCHOR} className="scroll-mt-24">
+              <PhotoUpload placeId={place.id} placeName={place.name} />
+            </div>
+            <PlaceFieldReports placeId={place.id} />
+          </div>
+        </details>
+
+        {/* Источник и дата правки — в серверном HTML (аудит 20.11). */}
+        <div className="mx-4 pt-4">
+          <RecordModified value={place.updatedAt} className="text-xs text-[var(--text-muted)] mb-2" />
+          <PlaceFooter sourceUrl={place.sourceUrl} sourceName={place.sourceName} updatedAt={null} />
+        </div>
       </main>
-
     </>
   );
 }

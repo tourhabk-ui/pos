@@ -17,7 +17,6 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { render, cleanup } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import PlaceFacts from '@/components/places/PlaceFacts';
 import type { PlaceSafety } from '@/components/places/types';
 import { ALERT_ZONES } from '@/lib/safety/alert-zones';
 import { COMMANDER_BOX } from '@/lib/safety/krai-far';
@@ -71,9 +70,8 @@ describe('Командоры', () => {
   });
 
   it('карточка называет острова, а не «Авачинский»', () => {
-    render(<PlaceFacts locationType="settlement" zone="commander" safety={SAFETY_EMPTY} terrainType={null} />);
-    expect(document.body.textContent).toMatch(/ЗонаКомандорские о-ва/);
-    expect(document.body.textContent).not.toMatch(/Авачинск/);
+    // Карточка v2: строки «Зона» на карточке нет; подпись зоны — та же функция.
+    expect(placeZoneLabel('commander')).toBe('Командорские о-ва');
   });
 });
 
@@ -111,11 +109,7 @@ describe('подпись зоны — словами, и правдивыми', 
   it('западная и восточная — «Камчатка», не «побережье»: Эссо не на берегу', () => {
     expect(placeZoneLabel('western')).toBe('Западная Камчатка');
     expect(placeZoneLabel('eastern')).toBe('Восточная Камчатка');
-    render(<PlaceFacts locationType="hot_spring" zone="western" safety={SAFETY_EMPTY} terrainType={null} />);
-    expect(document.body.textContent).toMatch(/ЗонаЗападная Камчатка/);
-    // Подпись «Зона», не «Район» (#3473): зона Ведара — не административный район.
-    expect(document.body.textContent).not.toMatch(/Район/);
-    expect(document.body.textContent).not.toMatch(/побережье/);
+    expect(placeZoneLabel('western')).not.toMatch(/побережье/);
   });
 });
 

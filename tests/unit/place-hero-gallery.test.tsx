@@ -226,11 +226,14 @@ describe('подпись автора', () => {
 });
 
 describe('сторож границ PR 1', () => {
-  it('карточка передаёт подпись герою и не рисует вторую на телефоне', () => {
+  it('карточка передаёт подпись герою и не рисует вторую', () => {
     const page = read('app/places/[id]/_PlaceDetailClient.tsx');
     expect(page).toContain('credit={heroCredit ? <PhotoCredit {...heroCredit} /> : null}');
     expect(page).toContain('captionFor={');
-    expect(page).toMatch(/hidden[^"]*lg:block[^"]*"[\s\S]{0,80}<PhotoCredit \{\.\.\.heroCredit\}/);
+    // Карточка v2: подпись одна — на снимке компактного героя; второй копии
+    // (прежняя «hidden lg:block» под героем) нет, в HTML «Фото:» не двоится.
+    expect((page.match(/<PhotoCredit \{\.\.\.heroCredit\}/g) ?? []).length).toBe(1);
+    expect(page).not.toMatch(/hidden[^"]*lg:block[^"]*"[\s\S]{0,80}<PhotoCredit/);
   });
 
   it('герой и просмотрщик без backdrop-filter/blur и без «Сохранить офлайн»', () => {

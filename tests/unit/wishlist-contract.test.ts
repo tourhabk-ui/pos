@@ -31,7 +31,7 @@ const SURFACES = [
   'components/routes/RouteCard.tsx',
   'components/routes/TourCard.tsx',
   'components/routes/RoutePathCard.tsx',
-  'components/places/PlaceActionBar.tsx',
+  'components/places/PlaceActionsRow.tsx',
   'components/map/PlaceMapSheet.tsx',
 ];
 

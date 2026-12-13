@@ -50,9 +50,17 @@ interface Props {
    * null. Подпись автора там обязательна, если автор известен.
    */
   captionFor?: (src: string) => string | null;
+  /**
+   * Чистая карточка места v2 (макет Эскиза 04-place-stalo, слово владельца
+   * 12.12): только снимок высотой ~150 px под плоской шапкой, без текста
+   * поверх. Название, крошки и факты рисует карточка под снимком; подпись
+   * автора — одна, внизу слева на снимке (и только если автор известен).
+   * Без пропа герой прежний.
+   */
+  compact?: boolean;
 }
 
-export default function PlaceHero({ placeId, name, heading, locationType, lat, lng, photoUrl, photoCount, images, facts, onCurrentChange, credit, captionFor }: Props) {
+export default function PlaceHero({ placeId, name, heading, locationType, lat, lng, photoUrl, photoCount, images, facts, onCurrentChange, credit, captionFor, compact = false }: Props) {
   const [copied, setCopied] = useState(false);
   const [currentIdx, setCurrentIdx] = useState(0);
   // Просмотрщик на весь экран: номер кадра, с которого открыт, или null.
@@ -133,11 +141,13 @@ export default function PlaceHero({ placeId, name, heading, locationType, lat, l
   }
 
   return (
-    <div className="relative w-full lg:h-[clamp(320px,62vh,560px)] lg:overflow-hidden lg:bg-[var(--bg-hover)]">
+    <div className={compact ? 'relative w-full' : 'relative w-full lg:h-[clamp(320px,62vh,560px)] lg:overflow-hidden lg:bg-[var(--bg-hover)]'} data-place-hero-compact={compact ? '' : undefined}>
 
       {/* Снимок. До lg — отдельный блок фиксированной высоты, название под ним
           (новая мобильная карточка); от lg — как раньше, на всю высоту героя. */}
-      <div className="relative h-[320px] w-full overflow-hidden bg-[var(--bg-hover)] lg:absolute lg:inset-0 lg:h-auto">
+      <div className={compact
+        ? 'relative h-[150px] w-full overflow-hidden bg-[var(--bg-hover)] sm:h-[220px] lg:h-[300px]'
+        : 'relative h-[320px] w-full overflow-hidden bg-[var(--bg-hover)] lg:absolute lg:inset-0 lg:h-auto'}>
 
       {/* Photo / Gallery */}
       {isGallery ? (
@@ -175,6 +185,7 @@ export default function PlaceHero({ placeId, name, heading, locationType, lat, l
       */}
       {/* На телефоне снимок чистый: затемнение низа нужно только широкому
           экрану, где название лежит на фото; сверху — лёгкая тень под шапку. */}
+      {!compact && (<>
       <div className="hidden lg:block absolute inset-0 bg-black/15 pointer-events-none" />
       <div
         className="hidden lg:block absolute inset-x-0 bottom-0 h-2/3 pointer-events-none"
@@ -187,6 +198,14 @@ export default function PlaceHero({ placeId, name, heading, locationType, lat, l
         className="lg:hidden absolute inset-x-0 top-0 h-[70px] pointer-events-none"
         style={{ background: 'linear-gradient(to bottom, rgba(13,17,23,0.55), transparent)' }}
       />
+      </>)}
+
+      {/* Компактный герой: одна подпись автора — на снимке внизу слева; у галереи — над точками листания (bottom-7), чтобы длинная подпись не уходила под них. */}
+      {compact && credit && (
+        <div data-place-photo-credit className={(isGallery ? 'bottom-7' : 'bottom-2') + ' absolute left-2 z-[3] max-w-[calc(100%-1rem)] rounded-md bg-[rgba(15,23,42,0.6)] px-[7px] py-[2px] [&>div]:pt-0 [&>div]:text-left [&>div]:text-white [&_a]:text-white'}>
+          {credit}
+        </div>
+      )}
 
       {/* Dot indicators for gallery */}
       {isGallery && (
@@ -200,13 +219,15 @@ export default function PlaceHero({ placeId, name, heading, locationType, lat, l
       )}
 
       {/* Top bar */}
-      <div className="absolute top-0 left-0 right-0 flex items-center justify-between px-4 pt-20 pb-4 z-20 pointer-events-none [&>*]:pointer-events-auto">
-        <Link
+      <div className={compact
+        ? 'absolute top-0 left-0 right-0 flex items-center justify-end px-3 pt-2 z-20 pointer-events-none [&>*]:pointer-events-auto'
+        : 'absolute top-0 left-0 right-0 flex items-center justify-between px-4 pt-20 pb-4 z-20 pointer-events-none [&>*]:pointer-events-auto'}>
+        {!compact && <Link
           href="/routes?kind=place"
           className="inline-flex items-center gap-1.5 text-sm text-white/90 bg-black/50 px-3 py-1.5 rounded-full border border-white/15 hover:bg-black/70 transition-colors"
         >
           <ArrowLeft className="w-3.5 h-3.5" /> Все места
-        </Link>
+        </Link>}
 
         <div className="flex items-center gap-2">
           {/* Координаты — прибор, а не заголовок. До 14.09 они стояли
@@ -250,6 +271,7 @@ export default function PlaceHero({ placeId, name, heading, locationType, lat, l
 
       {/* Название, род и подпись автора. До lg — ПОД снимком (чистое фото без
           текста поверх); от lg — как раньше, поверх фото внизу героя. */}
+      {!compact && (
       <div className="relative px-4 pt-3 pb-1 lg:absolute lg:bottom-0 lg:left-0 lg:right-0 lg:z-10 lg:px-6 lg:pt-0 lg:pb-5 lg:pointer-events-none">
         {/* Ширина та же, что у сетки карточки ниже (_PlaceDetailClient):
             иначе на широком экране имя места висит по центру, а текст под ним
@@ -292,6 +314,7 @@ export default function PlaceHero({ placeId, name, heading, locationType, lat, l
           )}
         </div>
       </div>
+      )}
 
       {viewerAt !== null && gallery.length > 0 && (
         <PhotoLightbox

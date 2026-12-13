@@ -69,13 +69,18 @@ function sectionOf(title: string): HTMLElement {
 }
 
 describe('раздел «Что знать»', () => {
-  it('есть у места без режима, опасностей и сезона — и в нём блок безопасности с 112', async () => {
+  it('есть у места без режима, опасностей и сезона — и в нём 112', async () => {
+    // Карточка v2 (макет Эскиза, 12.12): «Что знать» влился в «Опасности и
+    // связь» — раздел есть всегда, в нём строка про 112.
     const { default: PlaceDetailClient } = await import('@/app/places/[id]/_PlaceDetailClient');
     render(<PlaceDetailClient id={BARE_PLACE.id} initialPlace={BARE_PLACE} />);
-    const section = sectionOf('Что знать');
-    expect(section.querySelector('[data-dyn="PlaceSafety"]'), 'блок безопасности под «Что знать»').not.toBeNull();
-    // Режима нет — блока режима нет, и о «нет режима» карточка не говорит.
-    expect(section.querySelector('[data-dyn="PlaceEco"]')).toBeNull();
+    const section = sectionOf('Опасности и связь');
+    expect(section.id).toBe('place-safety');
+    expect(section.querySelector('[data-place-112]')?.textContent, '112 в разделе').toMatch(/112/);
+    // Опасностей не записано — словами, без «у нас не записано».
+    expect(section.querySelector('[data-hazards-unknown]')).not.toBeNull();
+    expect(section.textContent).not.toMatch(/у нас не записан/);
+    // Режима нет — о «нет режима» карточка не говорит.
     expect(within(section).queryByText(/не охраняется|не требуется/)).toBeNull();
   });
 });
@@ -88,7 +93,8 @@ describe('туры к месту на карточке — три исхода �
     const { default: PlaceDetailClient } = await import('@/app/places/[id]/_PlaceDetailClient');
     const failed = { ...BARE_PLACE, tours: [], toursState: 'failed' } as unknown as PlaceData;
     const { container, unmount } = render(<PlaceDetailClient id={BARE_PLACE.id} initialPlace={failed} />);
-    expect(container.querySelector('[data-dyn="PlaceTours"]'), 'при отказе блок туров обязан остаться').not.toBeNull();
+    // Карточка v2: блок туров — в «Маршруты и места рядом».
+    expect(container.querySelector('#place-next [data-dyn="PlaceTours"]'), 'при отказе блок туров обязан остаться').not.toBeNull();
     unmount();
     const empty = { ...BARE_PLACE, tours: [], toursState: 'empty' } as unknown as PlaceData;
     const second = render(<PlaceDetailClient id={BARE_PLACE.id} initialPlace={empty} />);

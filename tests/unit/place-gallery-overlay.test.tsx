@@ -31,8 +31,6 @@ vi.mock('next/navigation', () => ({
 
 import { PhotoLightbox } from '@/components/shared/PhotoLightbox';
 import PlaceHero from '@/components/places/PlaceHero';
-import PlaceSOS from '@/components/places/PlaceSOS';
-import { PlaceActionBar } from '@/components/places/PlaceActionBar';
 import { PHOTO_LIGHTBOX_OPEN_CLASS } from '@/lib/ui/photo-lightbox-open';
 
 const PHOTOS = [
@@ -54,12 +52,11 @@ describe('галерея выше панелей, SOS возвращается',
     expect(src).not.toMatch(/className="fixed inset-0 z-50 /);
   });
 
-  it('открытие вешает класс на body, закрытие снимает — SOS остаётся в дереве', () => {
+  it('открытие вешает класс на body, закрытие снимает', () => {
     function Host() {
       const [open, setOpen] = React.useState(false);
       return (
         <>
-          <PlaceSOS />
           {open ? (
             <PhotoLightbox images={PHOTOS} alt="Тест" startIdx={0} onClose={() => setOpen(false)} />
           ) : (
@@ -69,17 +66,13 @@ describe('галерея выше панелей, SOS возвращается',
       );
     }
     render(<Host />);
-    expect(document.querySelector('[data-place-sos]')).toBeTruthy();
     expect(document.body.classList.contains(PHOTO_LIGHTBOX_OPEN_CLASS)).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'открыть' }));
     expect(document.body.classList.contains(PHOTO_LIGHTBOX_OPEN_CLASS)).toBe(true);
-    expect(document.querySelector('[data-place-sos]')).toBeTruthy();
     const close = screen.getByRole('button', { name: 'Закрыть' });
     expect(close).toBeTruthy();
     fireEvent.click(close);
     expect(document.body.classList.contains(PHOTO_LIGHTBOX_OPEN_CLASS)).toBe(false);
-    expect(document.querySelector('[data-place-sos]')).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'МЧС, пожарные и спасатели, номер 101' })).toBeTruthy();
   });
 
   it('крестик в диалоге есть сразу, без ожидания', () => {
@@ -92,11 +85,10 @@ describe('галерея выше панелей, SOS возвращается',
     expect(css).toMatch(/body\.photo-lightbox-open \[data-place-sos\]/);
     expect(css).toMatch(/body\.photo-lightbox-open \[data-consent-banner\]/);
     expect(css).toMatch(/display:\s*none\s*!important/);
-    expect(read('components/places/PlaceSOS.tsx')).toMatch(/data-place-sos/);
     expect(read('components/legal/ThirdPartyScripts.tsx')).toMatch(/data-consent-banner/);
   });
 
-  it('герой открывает галерею — класс есть; закрыли — класса нет, SOS на месте', () => {
+  it('герой открывает галерею — класс есть; закрыли — класса нет', () => {
     render(
       <>
         <PlaceHero
@@ -109,7 +101,6 @@ describe('галерея выше панелей, SOS возвращается',
           photoCount={2}
           images={PHOTOS}
         />
-        <PlaceSOS />
       </>,
     );
     expect(document.body.classList.contains(PHOTO_LIGHTBOX_OPEN_CLASS)).toBe(false);
@@ -118,27 +109,15 @@ describe('галерея выше панелей, SOS возвращается',
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Закрыть' }));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(document.body.classList.contains(PHOTO_LIGHTBOX_OPEN_CLASS)).toBe(false);
-    expect(document.querySelector('[data-place-sos]')).toBeTruthy();
   });
 
   it('без стекла и blur', () => {
     for (const f of [
       'components/shared/PhotoLightbox.tsx',
       'components/places/PlaceHero.tsx',
-      'components/places/PlaceSOS.tsx',
     ]) {
       expect(read(f), f).not.toMatch(/backdrop-blur|backdrop-filter/);
     }
   });
 });
 
-describe('кнопка маршрута в одну строку', () => {
-  it('не переносит текст: nowrap, на узком экране «Маршрут», доступное имя прежнее', () => {
-    render(<PlaceActionBar lat={52.8} lng={158.6} placeId="p" name="Скалы Три Брата" trailHref="/planning?mode=trail" />);
-    const btn = screen.getByRole('button', { name: 'Проложить путь' });
-    expect(btn.className).toMatch(/whitespace-nowrap/);
-    expect(btn.className).toMatch(/flex-nowrap/);
-    expect(btn.textContent).toMatch(/Маршрут/);
-    expect(btn.getAttribute('aria-label')).toBe('Проложить путь');
-  });
-});

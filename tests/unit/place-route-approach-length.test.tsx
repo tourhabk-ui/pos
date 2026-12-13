@@ -16,7 +16,7 @@ import { render, screen } from '@testing-library/react';
 vi.mock('@/lib/db-pool', () => ({ pool: { query: vi.fn() } }));
 
 import { lineWithApproach, placeRoutesLines, toPlaceRouteRow, type PlaceRouteRow } from '@/lib/places/place-routes';
-import PlaceRoutes from '@/components/places/PlaceRoutes';
+import { routeMeta } from '@/app/places/[id]/_PlaceDetailClient';
 
 /** Точка записи у Ксудача; линия начинается рядом и уходит на ~110 км к северу. */
 const POINT = { route_lat: 51.8, route_lng: 157.53 };
@@ -56,18 +56,11 @@ describe('длина линии с подъездом (#3487, п.17)', () => {
     expect(text).not.toContain('длина маршрута 242.5');
   });
 
-  it('карточка места: «км вместе с подъездом — не длина тропы», «длина 242.5 км» не пишется', () => {
-    render(
-      <PlaceRoutes
-        placeId="p-1"
-        routes={[{
-          id: 'r-1', slug: 'ksudach-i-khodutka', title: 'Ксудач и Ходутка', activityType: 'trek', difficulty: 'hard',
-          distanceKm: null, distanceWithApproachKm: 242.5, durationHours: null, linkKind: 'waypoint',
-        }]}
-      />,
-    );
-    const item = screen.getByText('Ксудач и Ходутка').closest('a') as HTMLElement;
-    expect(item.textContent).toContain('242.5 км вместе с подъездом — не длина тропы');
-    expect(item.textContent).not.toContain('длина 242.5');
+  it('карточка места: «км вместе с подъездом», длиной маршрута это число не называется', () => {
+    // Карточка v2 (макет Эскиза, 12.12): маршрут — одна строка-ссылка.
+    const meta = routeMeta({ distanceKm: null, distanceWithApproachKm: 242.5, difficulty: 'hard' });
+    expect(meta).toContain(`${(242.5).toLocaleString('ru-RU')} км вместе с подъездом`);
+    expect(meta).not.toMatch(/длина/);
+    expect(routeMeta({ distanceKm: 7, distanceWithApproachKm: null, difficulty: null })).toBe('7 км');
   });
 });
