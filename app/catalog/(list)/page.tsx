@@ -59,6 +59,23 @@ function requestedPage(sp: RawSearchParams | undefined): number {
   const n = parseInt(v ?? '1', 10);
   return Number.isFinite(n) && n >= 1 ? n : 1;
 }
+/**
+ * Адрес страницы N с остальными параметрами исходного адреса. Фильтры сервер
+ * не применяет, но и не стирает: их применит клиент после монтирования.
+ * Раньше переход за последнюю страницу вёл на голый /catalog, и
+ * /catalog?activity_type=fishing&page=99 терял фильтр (Bugbot #4326).
+ */
+function catalogPageHref(sp: RawSearchParams | undefined, n: number): string {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(sp ?? {})) {
+    if (k === 'page' || v === undefined) continue;
+    for (const one of Array.isArray(v) ? v : [v]) p.append(k, one);
+  }
+  if (n > 1) p.set('page', String(n));
+  const q = p.toString();
+  return '/catalog' + (q ? '?' + q : '');
+}
+
 const CATALOG_DESCRIPTION =
   'Туры на Камчатку от местных операторов: вулканы, рыбалка, медведи, источники. Программа и свободные даты до заявки, без комиссии; место в списке не продаётся.';
 
@@ -89,6 +106,11 @@ export async function generateMetadata(
   const pageNo = catalogPageParam(sp);
   const paged = pageNo !== null && pageNo > 1 && robotsMeta.robots === undefined;
   const pagedUrl = paged ? SITE + '/catalog?page=' + pageNo : null;
+  // hreflang страницы N называет её же адрес: ru и x-default на /catalog
+  // спорили бы с canonical /catalog?page=N (Bugbot #4326).
+  const languages = pagedUrl
+    ? { ...catalogHreflang(SITE), ru: pagedUrl, 'x-default': pagedUrl }
+    : catalogHreflang(SITE);
   const pageTitle = pagedUrl ? 'Туры на Камчатку — страница ' + pageNo : title;
   return {
     ...robotsMeta,
@@ -105,7 +127,7 @@ export async function generateMetadata(
     ],
     alternates: {
       canonical: pagedUrl ?? `${SITE}/catalog`,
-      languages: catalogHreflang(SITE),
+      languages,
     },
     openGraph: {
       images: defaultOgImages(),
@@ -148,7 +170,19 @@ export default async function CatalogPage(props: { searchParams?: Promise<RawSea
     queryCatalogSummaryForPage(),
     loadPublicTours(),
   ]);
-  const initial: MarketplaceToursResult | null = toursRes.status === 'fulfilled' ? toursRes.value : null;
+  let initial: MarketplaceToursResult | null = toursRes.status === 'fulfilled' ? toursRes.value : null;
+  // Каталог больше потолка одного запроса (100): «Показать ещё» догружает
+  // остальные, и у них появляются свои страницы. Сервер читает весь список,
+  // иначе /catalog?page=N за потолком уводил бы на последнюю загруженную
+  // страницу, и туры после сотого не открывались бы по ссылке (Bugbot #4326).
+  if (initial && initial.tours.length < initial.total) {
+    try {
+      initial = await queryMarketplaceToursForPage({ ...filters, limit: initial.total, offset: 0 });
+    } catch (e) {
+      const err = e as { code?: string; message?: string } | undefined;
+      console.error('[/catalog] SSR: продолжение списка не прочитано', { sqlstate: err?.code, message: err?.message });
+    }
+  }
   const summary: CatalogSummary | null = summaryRes.status === 'fulfilled' ? summaryRes.value : null;
   for (const [name, r] of [['tours', toursRes], ['summary', summaryRes]] as const) {
     if (r.status === 'rejected') {
@@ -160,8 +194,10 @@ export default async function CatalogPage(props: { searchParams?: Promise<RawSea
   // Страница выдачи: 24 тура на страницу, номер больше последнего — на последнюю.
   // Тура нет вовсе (отказ чтения) — страница не переезжает: пустой ответ не повод
   // уводить адрес.
-  const pages = initial && initial.tours.length > 0 ? Math.ceil(initial.tours.length / CATALOG_PAGE_SIZE) : 1;
-  if (initial && wanted > pages) redirect(pages > 1 ? '/catalog?page=' + pages : '/catalog');
+  // Число страниц — по всему каталогу (total), а не только по загруженному куску.
+  const known = initial ? Math.max(initial.tours.length, initial.total) : 0;
+  const pages = known > 0 ? Math.ceil(known / CATALOG_PAGE_SIZE) : 1;
+  if (initial && wanted > pages) redirect(catalogPageHref(sp, pages));
   const page = Math.min(wanted, pages);
   const pageTours = initial ? initial.tours.slice((page - 1) * CATALOG_PAGE_SIZE, page * CATALOG_PAGE_SIZE) : [];
   const structuredData = initial

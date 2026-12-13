@@ -586,6 +586,9 @@ export default function MarketplaceClient({
   const [durationType, setDurationType] = useState('');
   const [showFilters, setShowFilters] = useState(false);
 
+  /** Выбранная страница выдачи, привязанная к набору фильтров, при котором её выбрали. */
+  const [pageSel, setPageSel] = useState({ page: Math.max(1, Math.floor(initialPage) || 1), key: DEFAULT_FILTER_KEY });
+
   // Deep-link: параметры адреса применяются один раз при входе.
   useEffect(() => {
     const sp = new URLSearchParams(window.location.search);
@@ -596,8 +599,22 @@ export default function MarketplaceClient({
     setSort(sortFromUrl(sp.get('sort')));
     setDifficulty(sp.get('difficulty') ?? '');
     const price = sp.get('price') ?? '';
-    setPriceRange(PRICE_RANGES.some(r => r.value === price) ? price : '');
-    setDurationType(sp.get('duration_type') ?? '');
+    const priceOk = PRICE_RANGES.some(r => r.value === price) ? price : '';
+    setPriceRange(priceOk);
+    const duration = sp.get('duration_type') ?? '';
+    setDurationType(duration);
+    // Страница отфильтрованной выдачи из адреса (?sort=price_asc&page=2):
+    // страница привязана к набору фильтров адреса, иначе после их применения
+    // ключ не совпал бы с умолчательным и выдача падала бы на первую
+    // страницу (Bugbot #4326). Без фильтров страницу задаёт сервер.
+    const urlKey = filterKeyOf({
+      search, activity: sp.get('activity_type') ?? '', sort: sortFromUrl(sp.get('sort')),
+      difficulty: sp.get('difficulty') ?? '', price: priceOk, duration,
+    });
+    const urlPage = parseInt(sp.get('page') ?? '1', 10);
+    if (urlKey !== DEFAULT_FILTER_KEY && Number.isFinite(urlPage) && urlPage > 1) {
+      setPageSel({ page: urlPage, key: urlKey });
+    }
   }, []);
 
   // Пока не «потрачен» — первый эффект с совпадающим ключом не рефетчит
@@ -772,7 +789,6 @@ export default function MarketplaceClient({
     search: debouncedSearch, activity: activityFilter, sort, difficulty, price: priceRange, duration: durationType,
   });
   const unfiltered = filterKey === DEFAULT_FILTER_KEY;
-  const [pageSel, setPageSel] = useState({ page: Math.max(1, Math.floor(initialPage) || 1), key: DEFAULT_FILTER_KEY });
   const pageCount = Math.max(1, Math.ceil(tours.length / CATALOG_PAGE_SIZE));
   const page = Math.min(pageSel.key === filterKey ? pageSel.page : 1, pageCount);
   /** Туры выбранной страницы — полные карточки; остальные страницы — по ссылкам пагинации. */
@@ -811,8 +827,11 @@ export default function MarketplaceClient({
     if (difficulty) p.set('difficulty', difficulty);
     if (priceRange) p.set('price', priceRange);
     if (durationType) p.set('duration_type', durationType);
+    // Страница отфильтрованной выдачи тоже в адресе: выбор страницы меняет
+    // только состояние, и без этого перезагрузка / ссылка теряли бы её.
+    if (page > 1) p.set('page', String(page));
     router.replace(`${pathname}${p.size ? '?' + p : ''}`, { scroll: false });
-  }, [debouncedSearch, activityFilter, sort, difficulty, priceRange, durationType, pathname, router]);
+  }, [debouncedSearch, activityFilter, sort, difficulty, priceRange, durationType, page, pathname, router]);
 
   /**
    * Отказ избранного не глушится (§4.0, аудит П5 #50/#59): раньше сердце у
