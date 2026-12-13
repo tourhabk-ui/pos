@@ -2309,6 +2309,8 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
       const processing = await mk('ai_processing');
 
       const { NextRequest } = await import('next/server');
+      // Замок окна крона напоминаний (14.12): каждый вызов сцены — своё окно.
+      await pool.query(`DELETE FROM cron_leases WHERE agent_id = 'lead-followups'`);
       const { GET } = await import('@/app/api/cron/followups/route');
       const res = await GET(new NextRequest('http://localhost/api/cron/followups', { headers: { authorization: `Bearer ${CRON_SECRET}` } }));
       expect(res.status).toBe(200);
@@ -2360,6 +2362,8 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
       expect(buildRequestView(personRow, Date.now()).human).not.toBe('Заявка передана менеджеру Ведара для ручной обработки.');
 
       const { NextRequest } = await import('next/server');
+      // Замок окна крона напоминаний (14.12): каждый вызов сцены — своё окно.
+      await pool.query(`DELETE FROM cron_leases WHERE agent_id = 'lead-followups'`);
       const { GET } = await import('@/app/api/cron/followups/route');
       const res = await GET(new NextRequest('http://localhost/api/cron/followups', { headers: { authorization: `Bearer ${CRON_SECRET}` } }));
       expect(res.status).toBe(200);
