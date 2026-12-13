@@ -65,7 +65,7 @@ BEGIN
     UPDATE ai_route_images i
        SET model = 'withdrawn-photo'
       FROM picked
-     WHERE i.id = picked.id
+     WHERE i.id::text = picked.id::text
     RETURNING picked.place_name, i.route_id::text AS ark_id, i.id::text AS photo_id, picked.prev_model
   LOOP
     hidden := hidden + 1;
