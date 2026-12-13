@@ -178,14 +178,20 @@ export default async function CatalogPage(props: { searchParams?: Promise<RawSea
   // остальные, и у них появляются свои страницы. Сервер читает весь список,
   // иначе /catalog?page=N за потолком уводил бы на последнюю загруженную
   // страницу, и туры после сотого не открывались бы по ссылке (Bugbot #4326).
+  let fullListFailed = false;
   if (initial && initial.tours.length < initial.total) {
     try {
       initial = await queryMarketplaceToursForPage({ ...filters, limit: initial.total, offset: 0 });
     } catch (e) {
       const err = e as { code?: string; message?: string } | undefined;
       console.error('[/catalog] SSR: продолжение списка не прочитано', { sqlstate: err?.code, message: err?.message });
+      fullListFailed = true;
     }
   }
+  // Продолжение списка не прочитано: короткий кусок не годится для страниц
+  // дальше него — срез был бы пустым, а пагинация считалась бы по нему
+  // (Bugbot #4326). Отдаём клиенту «список не прочитан»: он дочитает сам.
+  if (fullListFailed) initial = null;
   const summary: CatalogSummary | null = summaryRes.status === 'fulfilled' ? summaryRes.value : null;
   for (const [name, r] of [['tours', toursRes], ['summary', summaryRes]] as const) {
     if (r.status === 'rejected') {
@@ -204,7 +210,10 @@ export default async function CatalogPage(props: { searchParams?: Promise<RawSea
   // /catalog?page=1 — дубль первой страницы: постоянный переезд на голый
   // /catalog (остальные параметры адреса сохраняются). Сыщик 13.12.
   if (wanted === 1 && catalogPageParam(sp) === 1) permanentRedirect(catalogPageHref(sp, 1));
-  const page = Math.min(wanted, pages);
+  // Список не прочитан (initial = null): страницу не сжимаем до первой —
+  // клиент дозапросит туры и без фильтров берёт страницу из initialPage,
+  // иначе /catalog?page=N после временного отказа показал бы первую (Bugbot #4326).
+  const page = initial ? Math.min(wanted, pages) : wanted;
   const pageTours = initial ? initial.tours.slice((page - 1) * CATALOG_PAGE_SIZE, page * CATALOG_PAGE_SIZE) : [];
   const structuredData = initial
     ? buildToursItemListJsonLd(pageTours, SITE, '/catalog', { offset: (page - 1) * CATALOG_PAGE_SIZE, page })
