@@ -396,6 +396,23 @@ function TourDetailInner({ compactDates = null, tour, reviews = [], askSeatsFirs
   const [decisionAbove, setDecisionAbove] = useState(false);
   const [bookingInView, setBookingInView] = useState(false);
   const [datesInView, setDatesInView] = useState(false);
+  // Блок «Отзывы» без отзывов не показываем (Эскиз 13.12: пустая плашка «Пока
+  // никто не оставил отзыв» — шум). Исключение — гость, пришедший по ссылке из
+  // просьбы об отзыве после тура (#reviews): ему нужна форма, иначе первый
+  // отзыв оставить было бы негде.
+  const [reviewsLinked, setReviewsLinked] = useState(false);
+  useEffect(() => {
+    const check = () => {
+      const linked = window.location.hash === `#${TOUR_REVIEWS_ANCHOR}`;
+      setReviewsLinked(linked);
+      if (linked) {
+        requestAnimationFrame(() => document.getElementById(TOUR_REVIEWS_ANCHOR)?.scrollIntoView({ block: 'start' }));
+      }
+    };
+    check();
+    window.addEventListener('hashchange', check);
+    return () => window.removeEventListener('hashchange', check);
+  }, []);
   const sharedDate = useTourDate();
   useEffect(() => {
     if (typeof IntersectionObserver === 'undefined') {
@@ -639,15 +656,13 @@ function TourDetailInner({ compactDates = null, tour, reviews = [], askSeatsFirs
           <h1 className="text-[var(--text-primary)] max-w-[28ch]" style={{ fontFamily: FD, fontWeight: 700, fontSize: 'clamp(24px,4vw,40px)', lineHeight: 1.15, letterSpacing: '-0.01em', textWrap: 'balance' }}>
             {tour.title}
             {/* Оператор в H1 (Сыщик 21.11, T3): тур с именем места или
-                маршрута повторял их H1. Тире — для текста заголовка, на
-                экране оператор — второй строкой мельче. */}
+                маршрута повторял их H1, поэтому хвост «— тур «Оператор»»
+                остаётся в тексте заголовка для поисковиков и скринридеров.
+                На экране строки нет (Эскиз 13.12, проверка #4326 на проде в
+                390 px: «лишняя мелкая серая строка под заголовком»): оператор
+                назван ниже, в блоке оператора. */}
             {tourHeadingTail(tour.operator_name) && (
-              <>
-                <span className="sr-only"> — </span>
-                <span data-h1-operator="" className="block mt-1 text-[var(--text-secondary)]" style={{ fontSize: 'max(12px, 0.42em)', fontWeight: 500, letterSpacing: 0 }}>
-                  {tourHeadingTail(tour.operator_name)}
-                </span>
-              </>
+              <span data-h1-operator="" className="sr-only"> — {tourHeadingTail(tour.operator_name)}</span>
             )}
           </h1>
 
@@ -1110,9 +1125,10 @@ function TourDetailInner({ compactDates = null, tour, reviews = [], askSeatsFirs
             {/* Отзывы. id — якорь ссылки из просьбы об отзыве после тура
                 (lib/tours/tour-anchors): до 13.10 его не было, и ссылка
                 открывала карточку с начала. */}
+            {(reviews.length > 0 || reviewsLinked) && (
             <section id={TOUR_REVIEWS_ANCHOR} className="scroll-mt-24">
               <SectionTitle icon={Star} iconColor="var(--warning)">
-                Отзывы
+                {reviews.length > 0 ? 'Отзывы' : 'Оставить отзыв'}
                 {reviews.length > 0 && <span className="text-sm font-normal text-[var(--text-muted)] ml-1" style={{ fontFamily: FM }}>({reviews.length})</span>}
               </SectionTitle>
               {/* Есть отзывы — есть рейтинг (владелец 07.08): сводка над
@@ -1172,16 +1188,15 @@ function TourDetailInner({ compactDates = null, tour, reviews = [], askSeatsFirs
                   </div>
                 </div>
               ) : (
-                <div className="text-center py-10 px-6 border border-dashed border-[var(--border)] rounded-lg">
-                  <MessageSquare className="w-7 h-7 mx-auto mb-2.5 text-[var(--text-muted)]" />
-                  <p className="text-[var(--text-secondary)] text-sm">Пока никто не оставил отзыв.<br />Будьте первым, кто расскажет о поездке.</p>
-                  {/* Была нарисованная кнопка: <span> без обработчика и без
-                      ссылки. Выглядела как действие и не делала ничего —
-                      владелец так и написал, «не работает». */}
+                /* Отзывов нет, гость пришёл по ссылке #reviews: только форма,
+                   без плашки «Пока никто не оставил отзыв». Форма сама
+                   говорит, что отзыв оставляют после завершённой поездки. */
+                <div className="text-center">
                   <TourReviewForm tourId={tour.id} />
                 </div>
               )}
             </section>
+            )}
 
             {/* Кузьмич */}
             {/* Оттенки — через color-mix: классы вида border-[var(--x)]/25

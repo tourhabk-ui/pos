@@ -75,10 +75,10 @@ describe('остаток мельче 12px на публичных страни�
     expect(header).not.toContain("fontSize: '11px'");
   });
 
-  it('подзаголовок оператора в H1 карточки тура не падает ниже 12px', () => {
+  it('хвост оператора в H1 карточки тура — не видимая строка мельче 12px, а sr-only (Эскиз 13.12)', () => {
     const src = read('app/catalog/tours/[id]/_TourDetailClient.tsx');
-    expect(src).toMatch(/data-h1-operator[^>]*fontSize:\s*'max\(12px, 0\.42em\)'/);
-    expect(src).not.toMatch(/data-h1-operator[^>]*fontSize:\s*'0\.42em'/);
+    expect(src).toMatch(/data-h1-operator="" className="sr-only"/);
+    expect(src).not.toMatch(/data-h1-operator[^>]*fontSize/);
   });
 });
 

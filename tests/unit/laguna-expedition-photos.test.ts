@@ -24,6 +24,7 @@ const MIG = readFileSync(join(ROOT, 'migrations/1343_laguna_expedition_photos.sq
 const MIG_1339 = readFileSync(join(ROOT, 'migrations/1339_laguna_expedition_tours.sql'), 'utf-8');
 const MIG_1413 = readFileSync(join(ROOT, 'migrations/1413_laguna_expedition_new_tours.sql'), 'utf-8');
 const MIG_1414 = readFileSync(join(ROOT, 'migrations/1414_laguna_expedition_new_tours_photos.sql'), 'utf-8');
+const MIG_1550 = readFileSync(join(ROOT, 'migrations/1550_okhotskoe_more_cover_plate_blur.sql'), 'utf-8');
 const DIR = 'media/s3/photos/laguna-expedition';
 const LOGO = '/images/laguna-expedition/laguna-expedition-logo.png';
 
@@ -37,8 +38,10 @@ function toursOfMigration(sql: string): Map<string, string[]> {
 }
 const TOURS = toursOfMigration(MIG);
 const TOURS_1414 = toursOfMigration(MIG_1414);
-/** Все адреса снимков «Лагуны Экспедиции» в хранилище: 1343 и 1414. */
-const URLS = [...new Set([...TOURS.values(), ...TOURS_1414.values()].flat())];
+/** Все адреса снимков «Лагуны Экспедиции» в хранилище: 1343, 1414 и 1550 (13.12: обложка
+ *  «Охотского моря» без госномера — новый ключ рядом со старым). */
+const URLS_1550 = [...MIG_1550.matchAll(/'(\/api\/images\/s3\/photos\/laguna-expedition\/[a-z0-9._-]+\.jpg)'/g)].map((m) => m[1]);
+const URLS = [...new Set([...TOURS.values(), ...TOURS_1414.values()].flat().concat(URLS_1550))];
 const marker = JSON.parse(readFileSync(join(ROOT, MARKER), 'utf-8')) as {
   upload: boolean; items: Array<{ file: string; key: string }>;
 };

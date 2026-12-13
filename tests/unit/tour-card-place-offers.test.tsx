@@ -51,7 +51,12 @@ afterEach(() => { cleanup(); footerProps.length = 0; lang.v = null; });
 describe('карточка тура рисует строку «ещё N предложений»', () => {
   it('ссылка на туры места — после блока оператора и до отзывов', () => {
     const { container } = render(
-      <TourDetailClient tour={TOUR as never} reviews={[]} placeOffers={{ state: 'ok', place: PLACE, others: 2 }} />,
+      // Блок «Отзывы» без отзывов не рисуется (Эскиз 13.12), поэтому порядок судим с одним отзывом.
+      <TourDetailClient
+        tour={TOUR as never}
+        reviews={[{ id: 1, author_name: 'Анна', author_city: null, rating: 5, comment: 'Отлично', trip_date: null, operator_reply: null, photos: [] } as never]}
+        placeOffers={{ state: 'ok', place: PLACE, others: 2 }}
+      />,
     );
     const link = screen.getByRole('link', { name: 'посмотреть' });
     expect(link.getAttribute('href')).toBe('/places/avachinskiy-pereval#tours');
