@@ -18,7 +18,7 @@ import { LEAD_CANCELLED_STATUS_TEXT } from '@/lib/leads/client-cancelled';
 import { LEAD_CLIENT_CANCELLED } from '@/lib/types/statuses';
 import { LOST_REASON_LABEL, isLostReason, type LostReason } from '@/lib/leads/lost-reason';
 import { LostReasonChooser } from '@/components/leads/LostReasonChooser';
-import { CONTACT_HIDDEN_NOTE } from '@/lib/leads/unclaimed-contact';
+import { CLAIM_FIRST_STATUS_NOTE, CONTACT_HIDDEN_NOTE } from '@/lib/leads/unclaimed-contact';
 
 // ── Типы ──────────────────────────────────────────────────────────────────────
 
@@ -659,6 +659,11 @@ export default function LeadDetailClient({ leadId }: Props) {
         {/* Смена статуса */}
         <div className="ds-card p-5 space-y-3">
           <h2 className="ds-h2 text-base">Статус и действия</h2>
+          {/* Ничейную заявку отмечают только после «Взять заявку» (14.12): иначе
+              «Потерян» одной компании закрывал её для всех. Сервер держит то же. */}
+          {lead.contact_hidden ? (
+            <p data-status-claim-first className="text-sm text-[var(--text-secondary)]">{CLAIM_FIRST_STATUS_NOTE}</p>
+          ) : (
           <div className="flex flex-wrap gap-2">
             {['contacted', 'qualified', 'proposal_sent', 'converted', 'lost'].map(s => (
               <button
@@ -675,7 +680,8 @@ export default function LeadDetailClient({ leadId }: Props) {
               </button>
             ))}
           </div>
-          {choosingLost && lead.status !== 'lost' && lead.status !== LEAD_CLIENT_CANCELLED && (
+          )}
+          {choosingLost && !lead.contact_hidden && lead.status !== 'lost' && lead.status !== LEAD_CLIENT_CANCELLED && (
             <LostReasonChooser
               busy={updatingStatus}
               onChoose={(reason) => handleStatusChange('lost', reason)}

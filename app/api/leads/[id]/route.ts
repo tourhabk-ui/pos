@@ -4,7 +4,7 @@ import { pool } from '@/lib/db-pool';
 import { requireAdmin, requireOperator } from '@/lib/auth/middleware';
 import type { JWTPayload } from '@/lib/auth/jwt';
 import { leadScopeCond, operatorLeadScope } from '@/lib/leads/ownership';
-import { hideUnclaimedContact } from '@/lib/leads/unclaimed-contact';
+import { CLAIM_FIRST_TEXT, hideUnclaimedContact } from '@/lib/leads/unclaimed-contact';
 import { changeLeadStatus, LEAD_STATUSES } from '@/lib/leads/owner-lead-status';
 import { bookingsForLead, type LeadBookings } from '@/lib/leads/lead-bookings';
 import { withLeadOrigin, type LeadOriginInput } from '@/lib/leads/origin';
@@ -83,6 +83,12 @@ export async function PATCH(
   if (outcome.kind === 'not_found') {
     // Взять не удалось: заявки нет или её уже взяла другая компания — сказано так.
     return NextResponse.json({ error: claim ? 'Заявка не найдена или её уже взяла другая компания' : 'Лид не найден' }, { status: 404 });
+  }
+  // Ничейная заявка, которую кабинет ещё не взял (14.12): отметок у неё нет,
+  // ничего не записано. Сначала «Взять заявку» — так её не закроет «Потерян»
+  // любая компания для всех остальных.
+  if (outcome.claimFirst) {
+    return NextResponse.json({ error: CLAIM_FIRST_TEXT }, { status: 409 });
   }
   // Заявку отменил клиент (1427): статус не сменён и не будет — ответить «изменён» было бы неправдой.
   // Заметка, присланная тем же запросом, записана: об этом сказано.
