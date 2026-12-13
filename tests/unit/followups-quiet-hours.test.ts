@@ -11,9 +11,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { NextRequest } from 'next/server';
 
-const h = vi.hoisted(() => ({ poolQuery: vi.fn(), sendPdAlert: vi.fn() }));
+const h = vi.hoisted(() => ({ poolQuery: vi.fn(), sendPdAlert: vi.fn(), lease: 'claimed' as 'claimed' | 'held' | 'unknown' }));
 vi.mock('@/lib/db-pool', () => ({ pool: { query: h.poolQuery } }));
 vi.mock('@/lib/notifications/pd-alert', () => ({ sendPdAlert: h.sendPdAlert }));
+vi.mock('@/lib/agents/cron-lease', async (orig) => ({
+  ...(await orig<typeof import('@/lib/agents/cron-lease')>()),
+  claimCronWindow: async () => h.lease,
+}));
 
 import { QUIET_FROM_HOUR, QUIET_TO_HOUR } from '@/lib/crm/reminder-schedule';
 
@@ -38,6 +42,7 @@ beforeEach(() => {
     return { rows: [] };
   });
   h.sendPdAlert.mockReset().mockResolvedValue({ channel: 'max', delivered: true });
+  h.lease = 'claimed';
 });
 afterEach(() => { vi.useRealTimers(); });
 
@@ -60,6 +65,38 @@ describe('тихие часы cron /api/cron/followups', () => {
     const res = await run();
     expect(await res.json()).toMatchObject({ ok: true, processed: 1, sent: 1 });
     expect(h.sendPdAlert).toHaveBeenCalledTimes(1);
+  });
+
+  it('окно уже занято другим вызовом — ни выборки, ни отправки, пропуск назван', async () => {
+    vi.setSystemTime(kamchatka(14));
+    h.lease = 'held';
+    const res = await run();
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ skipped: 'lease_held', agent_id: 'lead-followups' });
+    expect(h.poolQuery).not.toHaveBeenCalled();
+    expect(h.sendPdAlert).not.toHaveBeenCalled();
+  });
+
+  it('отказ базы при захвате окна — работаем (напоминание важнее дубля)', async () => {
+    vi.setSystemTime(kamchatka(14));
+    h.lease = 'unknown';
+    expect(await (await run()).json()).toMatchObject({ sent: 1 });
+  });
+
+  it('напоминание не ушло никуда — 502, а не «200 с ok: false»', async () => {
+    vi.setSystemTime(kamchatka(14));
+    h.sendPdAlert.mockResolvedValue({ channel: 'none', delivered: false, reason: 'нет каналов' });
+    const res = await run();
+    expect(res.status).toBe(502);
+    expect(await res.json()).toMatchObject({ ok: false, failed: 1 });
+    // Окно отпущено: повтор в том же получасе доставит, а не ответит «занято».
+    expect(h.poolQuery.mock.calls.some(([sql]) => /DELETE FROM cron_leases/.test(String(sql)))).toBe(true);
+  });
+
+  it('всё доставлено — окно держится (повтор не дублирует)', async () => {
+    vi.setSystemTime(kamchatka(14));
+    await run();
+    expect(h.poolQuery.mock.calls.some(([sql]) => /DELETE FROM cron_leases/.test(String(sql)))).toBe(false);
   });
 
   it('чужой секрет — 401 и ночью', async () => {

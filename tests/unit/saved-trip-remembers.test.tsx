@@ -54,7 +54,7 @@ async function sendLead() {
   await screen.findAllByTestId('trip-day');
   fireEvent.click(screen.getByRole('button', { name: /Запросить подробное предложение/ }));
   fireEvent.change(screen.getByPlaceholderText('Ваше имя'), { target: { value: 'Тест' } });
-  fireEvent.change(screen.getByPlaceholderText('+7 900 000-00-00'), { target: { value: '+70000000000' } });
+  fireEvent.change(screen.getByPlaceholderText('+7 900 000-00-00'), { target: { value: '+79202740651' } });
   fireEvent.click(document.getElementById('pd-consent-trip')!);
   fireEvent.click(screen.getByRole('button', { name: /Отправить заявку/ }));
   const call = vi.mocked(fetch).mock.calls.find(([url]) => url === '/api/leads');

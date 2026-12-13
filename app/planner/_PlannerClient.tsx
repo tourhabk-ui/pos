@@ -1,6 +1,7 @@
 'use client';
 
 import { isImeKeyEvent } from '@/lib/ui/ime';
+import { leadPhoneProblem } from '@/lib/leads/lead-phone';
 import { useModalDialog } from '@/hooks/use-modal-dialog';
 import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -2474,6 +2475,7 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
     const phone = contactPhone.trim();
     if (name.length < 2)   { setContactError('Введите имя'); return; }
     if (phone.length < 10) { setContactError('Введите телефон'); return; }
+    { const p = leadPhoneProblem(phone); if (p) { setContactError(p); return; } }
     if (!pdConsent)        { setContactError('Необходимо согласие на обработку персональных данных'); return; }
     setSubmitting(true);
     try {

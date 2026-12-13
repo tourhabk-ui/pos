@@ -27,6 +27,7 @@ import { widgetOrigin } from '@/lib/embed/widget-origin';
 import { withLeadOrigin, type LeadOriginInput } from '@/lib/leads/origin';
 import { visitorFromHeaders } from '@/lib/funnel/record';
 import { aiFoundSubstance, AI_SCORE_LABEL, NO_TOUR_MATCHED } from '@/lib/leads/ai-notice';
+import { leadContact, LEAD_PHONE_INVALID } from '@/lib/leads/lead-phone';
 
 /** Строка списка: поля для подписи «откуда» и всё прочее как есть. */
 type LeadOriginRow = LeadOriginInput & Record<string, unknown>;
@@ -35,7 +36,17 @@ const leadLimiter = createRateLimiter({ windowMs: 60_000, max: 5 }); // 5 зая
 
 const LeadSchema = z.object({
   name:         z.string().min(2, 'Укажите имя').max(120),
-  phone:        z.string().min(7, 'Укажите телефон').max(30),
+  // Телефон (E.164) или ник Telegram — lib/leads/lead-phone (14.12: прежде
+  // проходила любая строка от 7 символов, даже 0000000). Записывается
+  // нормализованный вид.
+  phone:        z.string().max(60).transform((v, ctx) => {
+    const contact = leadContact(v);
+    if (!contact) {
+      ctx.addIssue({ code: 'custom', message: v.trim() ? LEAD_PHONE_INVALID : 'Укажите телефон' });
+      return z.NEVER;
+    }
+    return contact;
+  }),
   comment:      z.string().max(1000).optional(),
   route_id:     z.string().uuid().optional(),
   route_title:  z.string().max(255).optional(),

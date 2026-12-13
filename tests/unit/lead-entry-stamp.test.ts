@@ -51,7 +51,7 @@ function lead(over: Partial<CreateLeadParams> = {}): CreateLeadParams {
   n += 1;
   return {
     name: 'Тест Тестов',
-    phone: '+70000000000',
+    phone: '+79202740651',
     comment: `Хотим на вулкан в августе, 4 человека, бюджет 200000 руб, заявка ${n}`,
     source_url: 'mcp://vedar',
     source_data: { source: 'mcp' },
@@ -125,7 +125,7 @@ describe('вход пишет только граница вызова', () => {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-forwarded-for': '10.2.0.1' },
       body: JSON.stringify({
-        name: 'Тест Тестов', phone: '+70000000000', comment: 'Хотим на вулкан в августе, 4 человека',
+        name: 'Тест Тестов', phone: '+79202740651', comment: 'Хотим на вулкан в августе, 4 человека',
         source_url: 'https://vedarai.ru/contact',
         source_data: { source: 'website', entry: 'mcp', tool: 'create_booking_request' },
         pd_consent: true,
@@ -209,7 +209,7 @@ describe('состояние очереди пишет только очеред
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-forwarded-for': '10.2.0.7' },
       body: JSON.stringify({
-        name: 'Тест Тестов', phone: '+70000000000', comment: 'Хотим на вулкан в августе, 4 человека, заявка с состоянием',
+        name: 'Тест Тестов', phone: '+79202740651', comment: 'Хотим на вулкан в августе, 4 человека, заявка с состоянием',
         source_url: 'https://vedarai.ru/contact',
         source_data: { source: 'website', interests: ['volcano'], group_size: 4, ...SENT_STATE },
         pd_consent: true,

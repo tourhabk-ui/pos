@@ -111,7 +111,7 @@ describe('сохранение помнит просьбы и предупреж
     await buildPlan();
     fireEvent.click(screen.getAllByRole('button', { name: /Запросить подробное предложение/ })[0]!);
     fireEvent.change(screen.getByPlaceholderText('Ваше имя'), { target: { value: 'Тест' } });
-    fireEvent.change(screen.getByPlaceholderText('+7 900 000-00-00'), { target: { value: '+70000000000' } });
+    fireEvent.change(screen.getByPlaceholderText('+7 900 000-00-00'), { target: { value: '+79202740651' } });
     fireEvent.click(document.getElementById('pd-consent-planner')!);
     fireEvent.click(screen.getByRole('button', { name: 'Отправить заявку' }));
     const [, init] = calls((u) => u === '/api/leads')[0]!;

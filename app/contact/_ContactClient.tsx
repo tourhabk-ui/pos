@@ -1,6 +1,7 @@
 'use client';
 
 import { pageContainer } from '@/lib/layout/page-width';
+import { leadPhoneProblem } from '@/lib/leads/lead-phone';
 import { useState } from 'react';
 import Link from 'next/link';
 import { Phone, User, MessageSquare, Calendar, Users, Send, CheckCircle } from 'lucide-react';
@@ -43,6 +44,8 @@ export default function ContactClient() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !phone.trim() || !pdConsent) return;
+    const phoneProblem = leadPhoneProblem(phone);
+    if (phoneProblem) { setError(phoneProblem); return; }
 
     setFormState('sending');
     setError(null);
