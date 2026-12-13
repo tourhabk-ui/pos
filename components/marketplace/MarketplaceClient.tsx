@@ -794,7 +794,8 @@ export default function MarketplaceClient({
   };
   const selectPage = (n: number) => {
     setPageSel({ page: n, key: filterKey });
-    document.getElementById('tours')?.scrollIntoView({ block: 'start' });
+    const anchor = document.getElementById('tours');
+    if (anchor && typeof anchor.scrollIntoView === 'function') anchor.scrollIntoView({ block: 'start' });
   };
 
   // Sync URL — deep-link на текущие фильтры всегда актуален. Первый прогон
