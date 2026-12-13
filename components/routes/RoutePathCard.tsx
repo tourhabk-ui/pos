@@ -4,8 +4,7 @@ import { createElement } from 'react';
 import Link from 'next/link';
 import { catalogHref } from '@/lib/routes/url-slug';
 import { useWishlist, wishlistLabel, WISHLIST_LOCAL_ONLY_HINT } from '@/hooks/use-wishlist';
-import { Heart, Clock, Footprints, Ruler, TrendingUp } from 'lucide-react';
-import { activityIcon } from '@/lib/tours/activity-icons';
+import { Heart, Clock, Ruler, TrendingUp } from 'lucide-react';
 import type { RouteItem } from './RouteCard';
 import RouteTourPriceLine from './RouteTourPriceLine';
 
@@ -28,7 +27,8 @@ const DIFFICULTY_LABEL = {
  * Подписи — из единого словаря. Здесь `boat_trip` назывался «Сплав», хотя
  * сплав — это `rafting`: морская прогулка выдавалась за сплав по реке.
  */
-import { routeKindLabel } from '@/lib/tours/labels';
+import { knownActivityLabel } from '@/lib/tours/labels';
+import { activityIcon } from '@/lib/tours/activity-icons';
 import { difficultyCode } from '@/lib/routes/difficulty-scale';
 
 function daysLabel(n: number) {
@@ -71,15 +71,21 @@ export default function RoutePathCard({ route, eager = false, compactNoPhoto = f
   /**
    * Нет кадра — карточка компактная: строка «значок типа + подпись» и
    * избранное вместо 240-пиксельной пустой коробки со следами ботинок
-   * («Похожие маршруты» карточки маршрута, 13.12). По умолчанию — как было:
-   * у каталога своя заглушка с той же пропорцией, сетка не прыгает.
+   * («Похожие маршруты» карточки маршрута, 13.12, #4325).
    */
   compactNoPhoto?: boolean;
 }) {
   const diffKey      = difficultyCode(route.difficulty);
   const diffLabel    = diffKey ? DIFFICULTY_LABEL[diffKey] : null;
-  const actLabel     = routeKindLabel(route.activityType ?? route.category);
-  const kindIcon     = activityIcon(route.activityType ?? route.category);
+  // Подпись — только из словаря: сырой английский ключ (`wildlife`, `esoteric`)
+  // на карточку не попадает; нет в словаре — нейтральное «Маршрут» (13.12).
+  const actLabel     = knownActivityLabel(route.activityType) ?? knownActivityLabel(route.category) ?? 'Маршрут';
+  // Значок — того же рода, что и подпись: неизвестный activityType уступает
+  // известной category, иначе рядом с «Треккинг» стоял бы общий значок (Bugbot 13.12).
+  const actType      = knownActivityLabel(route.activityType) !== null ? route.activityType
+    : knownActivityLabel(route.category) !== null ? route.category
+    : route.activityType ?? route.category;
+  const typeIcon     = activityIcon(actType);
 
   // imageUrl из каталога всегда разрешается: реальное фото маршрута
   // (/api/images/route/id) → подобранное фото → категорийный фолбэк
@@ -96,13 +102,46 @@ export default function RoutePathCard({ route, eager = false, compactNoPhoto = f
   // Избранное — общий хук: тело запроса, вход гостя и текст ошибки
   // живут в одном месте (диалекты карточек ломали кнопку до 09.08).
   const fav = useWishlist('route', route.id);
-  const compact = compactNoPhoto && !photoSrc;
-  return (
-    <article className="group flex flex-col rounded-lg border border-[var(--border)] bg-[var(--bg-card)] overflow-hidden transition-all duration-200 hover:border-[var(--accent)]/40 hover:shadow-sm" data-testid={compact ? 'route-card-compact' : undefined}>
-      {compact ? (
+  const href = route.href ?? catalogHref(route, '/routes');
+
+  const heart = (
+    <button
+      type="button"
+      onClick={fav.toggle}
+      aria-label={wishlistLabel(fav)}
+      title={fav.localOnly ? WISHLIST_LOCAL_ONLY_HINT : undefined}
+      className="flex h-11 w-11 flex-none items-center justify-center rounded-full border border-[var(--border)] transition-all duration-200"
+      style={{ background: fav.on ? 'var(--accent)' : 'var(--bg-card)', opacity: fav.busy ? 0.5 : 1 }}
+    >
+      <Heart
+        className="w-3.5 h-3.5 transition-all"
+        style={{ color: fav.on ? 'var(--on-accent)' : 'var(--text-secondary)', fill: fav.on ? 'var(--on-accent)' : 'none' }}
+      />
+    </button>
+  );
+
+  const factsBlock = diffLabel || facts.length > 0 ? (
+    <div className="flex items-center gap-x-3 gap-y-1.5 flex-wrap text-[13px] text-[var(--text-secondary)]" data-testid="route-card-facts">
+      {diffLabel ? (
+        <span className="inline-flex items-center font-semibold" data-testid="route-card-difficulty">{diffLabel}</span>
+      ) : null}
+      {facts.map(({ key, Icon, text }) => (
+        <span key={key} className="inline-flex items-center gap-1 tabular-nums">
+          <Icon className="w-3.5 h-3.5 text-[var(--text-muted)]" aria-hidden="true" />
+          {text}
+        </span>
+      ))}
+    </div>
+  ) : null;
+
+  // «Похожие маршруты» просят свой компактный вид (#4325): строка рода и
+  // избранное над телом карточки, без пустой коробки.
+  if (compactNoPhoto && !photoSrc) {
+    return (
+      <article className="group flex flex-col rounded-lg border border-[var(--border)] bg-[var(--bg-card)] overflow-hidden transition-all duration-200 hover:border-[var(--accent)]/40 hover:shadow-sm" data-testid="route-card-compact">
         <div className="flex items-center justify-between gap-2 pl-3 pr-1 pt-1">
           <span className="inline-flex min-w-0 items-center gap-1.5 text-xs font-semibold text-[var(--text-secondary)]">
-            {createElement(kindIcon, { className: 'w-3.5 h-3.5 shrink-0 text-[var(--text-muted)]', 'aria-hidden': true })}
+            {createElement(typeIcon, { className: 'w-3.5 h-3.5 shrink-0 text-[var(--text-muted)]', 'aria-hidden': true })}
             <span className="truncate">{actLabel}</span>
           </span>
           <button
@@ -119,36 +158,75 @@ export default function RoutePathCard({ route, eager = false, compactNoPhoto = f
             />
           </button>
         </div>
-      ) : (
-      <>
+        <Link href={href} className="flex flex-1 flex-col gap-2 p-3">
+          <h2
+            className="font-semibold text-[var(--text-primary)] leading-snug line-clamp-2 group-hover:text-[var(--accent)] transition-colors"
+            style={{ fontFamily: 'var(--font-playfair)', fontSize: '1.0625rem' }}
+          >
+            {route.title}
+          </h2>
+          {factsBlock}
+          <div className="mt-auto">
+            <RouteTourPriceLine price={route.tourPrice} />
+          </div>
+        </Link>
+      </article>
+    );
+  }
+
+  // Маршрут без снимка — компактная карточка: только текст и мини-значок рода
+  // (13.12, слово владельца через Эскиза). Прежняя пустая плашка 16:10 с
+  // следом ботинка занимала на первой странице 18 карточек из 24 по 240 px.
+  // Сердечко — рядом со ссылкой, а не внутри неё.
+  if (!photoSrc) {
+    return (
+      <article className="group flex items-start gap-2 rounded-lg border border-[var(--border)] bg-[var(--bg-card)] p-3 transition-all duration-200 hover:border-[var(--accent)]/40 hover:shadow-sm" data-route-card-compact>
+        <Link href={href} className="flex min-w-0 flex-1 items-start gap-3 min-h-[44px]" data-testid="route-card-nophoto">
+          <span className="mt-0.5 flex h-8 w-8 flex-none items-center justify-center rounded-lg bg-[var(--bg-hover)] text-[var(--text-secondary)]" aria-hidden="true">
+            {createElement(typeIcon, { className: 'h-4 w-4' })}
+          </span>
+          <span className="flex min-w-0 flex-1 flex-col gap-1.5">
+            <h2
+              className="font-semibold text-[var(--text-primary)] leading-snug line-clamp-2 group-hover:text-[var(--accent)] transition-colors"
+              style={{ fontFamily: 'var(--font-playfair)', fontSize: '1.0625rem' }}
+            >
+              {route.title}
+            </h2>
+            <span className="text-xs text-[var(--text-muted)]">{actLabel}</span>
+            {factsBlock}
+            <RouteTourPriceLine price={route.tourPrice} />
+          </span>
+        </Link>
+        {heart}
+      </article>
+    );
+  }
+
+  return (
+    <article className="group flex flex-col rounded-lg border border-[var(--border)] bg-[var(--bg-card)] overflow-hidden transition-all duration-200 hover:border-[var(--accent)]/40 hover:shadow-sm">
       {/* ── Фото маршрута ─────────────────────────────────── */}
       {/* Одна пропорция у всех карточек (22.11, «по стандартам индустрии»):
           без фото — нейтральная заглушка того же размера, сетка не прыгает. */}
-      <Link href={route.href ?? catalogHref(route, '/routes')} className="block relative aspect-[16/10]" data-testid={photoSrc ? undefined : 'route-card-nophoto'}>
-        {photoSrc ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={photoSrc}
-            alt={route.photoAlt || route.title}
-            title={creditLine ?? undefined}
-            width={800}
-            height={500}
-            loading={eager ? 'eager' : 'lazy'}
-            {...(eager ? { fetchPriority: 'high' as const } : {})}
-            className="w-full h-full object-cover"
-          />
-        ) : (
-          <div
-            className="w-full h-full flex items-center justify-center"
-            style={{ background: 'var(--bg-hover)' }}
-          >
-            <Footprints className="w-8 h-8 text-[var(--text-muted)] opacity-40" aria-hidden="true" />
-          </div>
-        )}
+      {/* Рамка 16:10 держит высоту при любом кадре (13.12): вертикальный снимок
+          «Горного массива Вачкажец» раздувал карточку на ~520 px, потому что
+          `h-full` у картинки в блоке с aspect-ratio считается от содержимого, а
+          не от рамки. Снимок — абсолютный, рамка — overflow-hidden, object-cover. */}
+      <Link href={href} className="block relative aspect-[16/10] overflow-hidden bg-[var(--bg-hover)]">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={photoSrc}
+          alt={route.photoAlt || route.title}
+          title={creditLine ?? undefined}
+          width={800}
+          height={500}
+          loading={eager ? 'eager' : 'lazy'}
+          {...(eager ? { fetchPriority: 'high' as const } : {})}
+          className="absolute inset-0 h-full w-full object-cover"
+        />
 
         {/* Тип активности — сплошная плашка, без стекла и подложки (11.12) */}
         <span className="absolute bottom-2 left-2 inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-full bg-[var(--bg-card)] border border-[var(--border)] text-[var(--text-secondary)]">
-          <Footprints className="w-3 h-3" aria-hidden="true" />
+          {createElement(typeIcon, { className: 'w-3 h-3', 'aria-hidden': true })}
           {actLabel}
         </span>
 
@@ -172,33 +250,19 @@ export default function RoutePathCard({ route, eager = false, compactNoPhoto = f
       {creditLine && route.photoCredit && (
         <span className="sr-only" data-testid="route-card-photo-credit">{creditLine}</span>
       )}
-      </>
-      )}
 
       {/* ── Тело ──────────────────────────────────────────── */}
       {/* Карточка каталога — название и цифры пути, как в каталогах
           туристических сервисов (22.11). Пересказ описания — на странице
           маршрута: на карточке он отодвигал цифры, по которым выбирают. */}
-      <Link href={route.href ?? catalogHref(route, '/routes')} className="flex flex-1 flex-col gap-2 p-3">
+      <Link href={href} className="flex flex-1 flex-col gap-2 p-3">
         <h2
           className="font-semibold text-[var(--text-primary)] leading-snug line-clamp-2 group-hover:text-[var(--accent)] transition-colors"
           style={{ fontFamily: 'var(--font-playfair)', fontSize: '1.0625rem' }}
         >
           {route.title}
         </h2>
-        {diffLabel || facts.length > 0 ? (
-          <div className="flex items-center gap-x-3 gap-y-1.5 flex-wrap text-[13px] text-[var(--text-secondary)]" data-testid="route-card-facts">
-            {diffLabel ? (
-              <span className="inline-flex items-center font-semibold" data-testid="route-card-difficulty">{diffLabel}</span>
-            ) : null}
-            {facts.map(({ key, Icon, text }) => (
-              <span key={key} className="inline-flex items-center gap-1 tabular-nums">
-                <Icon className="w-3.5 h-3.5 text-[var(--text-muted)]" aria-hidden="true" />
-                {text}
-              </span>
-            ))}
-          </div>
-        ) : null}
+        {factsBlock}
         {/* Цена маршрута — из его туров (18.11 «1», lib/routes/route-tour-price). */}
         <div className="mt-auto">
           <RouteTourPriceLine price={route.tourPrice} />

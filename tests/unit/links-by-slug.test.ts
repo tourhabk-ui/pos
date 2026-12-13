@@ -54,7 +54,7 @@ describe('источники ссылок отдают ЧПУ', () => {
     // плитки — фото, название и строку туров (20.11). Что ссылки ведут по
     // ЧПУ, судит рендер: tests/unit/place-card-tours.test.tsx.
     expect(code('components/routes/PlaceCard.tsx').match(/route\.href \?\? catalogHref\(route, '\/places'\)/g)).toHaveLength(1);
-    expect(code('components/routes/RoutePathCard.tsx').match(/route\.href \?\? catalogHref\(route, '\/routes'\)/g)).toHaveLength(2);
+    expect(code('components/routes/RoutePathCard.tsx').match(/route\.href \?\? catalogHref\(route, '\/routes'\)/g)).toHaveLength(1);
     expect(code('components/routes/RouteCard.tsx')).toMatch(/route\.href \?\? catalogHref\(route, '\/routes'\)/);
   });
 

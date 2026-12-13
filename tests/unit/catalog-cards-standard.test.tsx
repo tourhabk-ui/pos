@@ -54,13 +54,17 @@ describe('карточка маршрута', () => {
     expect(container.querySelector('h2')?.textContent).toBe('Вулкан Горелый');
   });
 
-  it('без фото — та же пропорция, что с фото: сетка не прыгает', () => {
-    const a = render(<RoutePathCard route={route()} />).container.querySelector('a[data-testid="route-card-nophoto"]');
+  it('со снимком — рамка 16:10 с обрезкой; без снимка — компактная карточка без пустой плашки (13.12)', () => {
+    const a = render(<RoutePathCard route={route()} />).container;
+    expect(a.querySelector('a[data-testid="route-card-nophoto"]')).not.toBeNull();
+    expect(a.querySelector('[class*="aspect-"]')).toBeNull();
+    expect(a.querySelector('img')).toBeNull();
     cleanup();
-    const b = render(<RoutePathCard route={route({ imageUrl: '/api/images/route/x' })} />).container.querySelector('a');
-    const aspect = (cls: string | null | undefined) => cls?.split(' ').find((c) => c.startsWith('aspect-'));
-    expect(a).not.toBeNull();
-    expect(aspect(a?.getAttribute('class'))).toBe(aspect(b?.getAttribute('class')));
+    const b = render(<RoutePathCard route={route({ imageUrl: '/api/images/route/x' })} />).container;
+    const frame = b.querySelector('a');
+    expect(frame?.getAttribute('class')).toContain('aspect-[16/10]');
+    expect(frame?.getAttribute('class')).toContain('overflow-hidden');
+    expect(b.querySelector('img')?.getAttribute('class')).toMatch(/absolute inset-0 h-full w-full object-cover/);
   });
 });
 

@@ -39,6 +39,44 @@ export function pageSlots(page: number, pages: number, allMax = ALL_PAGES_MAX): 
 }
 
 /**
+ * Номера страниц для ОДНОЙ строки пагинации (13.12, «< 1 2 3 … 16 >»): сетка
+ * из 16–17 номеров занимала три-четыре строки. До пяти страниц — все номера;
+ * дальше — не больше пяти слотов вместе с «…», чтобы строка с двумя стрелками
+ * по 44 px помещалась на экране 320 px без переноса:
+ *   начало  — 1 2 3 … N
+ *   середина — 1 … P … N
+ *   конец   — 1 … N-2 N-1 N
+ * Соседние страницы доступны стрелками «назад»/«вперёд».
+ */
+export function compactPageSlots(page: number, pages: number): PageSlot[] {
+  if (pages <= 1) return [];
+  if (pages <= 5) return Array.from({ length: pages }, (_, i) => i + 1);
+  const p = Math.min(Math.max(1, Math.trunc(page) || 1), pages);
+  if (p <= 3) return [1, 2, 3, 'gap', pages];
+  if (p >= pages - 2) return [1, 'gap', pages - 2, pages - 1, pages];
+  return [1, 'gap', p, 'gap', pages];
+}
+
+/**
+ * Номера для УЗКОГО экрана (Bugbot 13.12): на 320 px с полями px-4 строке
+ * остаётся 288 px. Две стрелки и пять номеров по 44 px — уже 308 px, и
+ * каталог из 2–5 страниц, где compactPageSlots показывает все номера,
+ * вылезал за край; «1 2 3 … N» с четырьмя номерами — 284 px без зазоров.
+ * Поэтому здесь не больше ТРЁХ номеров:
+ *   до 3 страниц — все;
+ *   начало — 1 2 … N, конец — 1 … N-1 N, середина — 1 … P … N.
+ * Соседние страницы доступны стрелками.
+ */
+export function narrowPageSlots(page: number, pages: number): PageSlot[] {
+  if (pages <= 1) return [];
+  if (pages <= 3) return Array.from({ length: pages }, (_, i) => i + 1);
+  const p = Math.min(Math.max(1, Math.trunc(page) || 1), pages);
+  if (p <= 2) return [1, 2, 'gap', pages];
+  if (p >= pages - 1) return [1, 'gap', pages - 1, pages];
+  return [1, 'gap', p, 'gap', pages];
+}
+
+/**
  * Компактная пагинация /places в ОДНУ строку (слово владельца 13.12 через
  * Эскиза: «< 1 2 3 … 17 >» вместо четырёх рядов номеров).
  *

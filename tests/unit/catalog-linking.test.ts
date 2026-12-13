@@ -100,9 +100,11 @@ describe('ссылки пагинации', () => {
     expect(client).not.toMatch(/router\.replace\(`\/routes\$\{/);
   });
 
-  it('номера страниц — ссылки', () => {
-    expect(client).toMatch(/pageSlots\(page, meta\.pages\)/);
-    expect(client).toMatch(/href=\{pageHref\(slot\)\}/);
+  it('номера страниц — ссылки (одна строка, CatalogPagination, 13.12)', () => {
+    expect(client).toMatch(/CatalogPagination[\s\S]*hrefFor=\{pageHref\}/);
+    const comp = read('components/routes/CatalogPagination.tsx');
+    expect(comp).toMatch(/compactPageSlots\(page, pages\)/);
+    expect(comp).toMatch(/href=\{hrefFor\(slot\)\}/);
   });
 });
 

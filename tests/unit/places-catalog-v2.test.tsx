@@ -142,12 +142,12 @@ describe('/places — чистый каталог', () => {
   });
 });
 
-describe('/routes — прежний вид', () => {
-  it('обычная шапка, вкладки и панель поиска на месте, чистых карточек мест нет', async () => {
+describe('/routes — чистый верх (13.12, tests/unit/routes-catalog-polish.test.tsx)', () => {
+  it('плоская шапка, панель поиска и сортировки на месте, чистых карточек мест нет', async () => {
     const c = await show('route');
-    expect(c.querySelector('[data-testid="hdr"]')?.getAttribute('data-flat')).toBe('0');
+    expect(c.querySelector('[data-testid="hdr"]')?.getAttribute('data-flat')).toBe('1');
     expect(c.querySelector('[data-testid="routes-toolbar"]')).not.toBeNull();
-    expect(c.querySelector('nav[aria-label="Раздел каталога"]')).not.toBeNull();
+    expect(c.querySelector('nav[aria-label="Раздел каталога"]')).toBeNull();
     expect(c.querySelector('[data-testid="places-routes-link"]')).toBeNull();
   });
 });

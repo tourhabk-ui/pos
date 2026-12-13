@@ -99,7 +99,7 @@ const ACTIVITY_TYPE_LABELS: Record<string, string> = {
   boat_trip: 'Морская прогулка', snowmobile: 'Снегоход', jeep: 'Джип-тур',
   eco: 'Экотуризм', diving: 'Дайвинг', surf: 'Сёрфинг', ski: 'Фрирайд',
   cultural: 'Культура', photo: 'Фототур', camping: 'Кемпинг',
-  sightseeing: 'Осмотр', other: 'Активный отдых',
+  sightseeing: 'Осмотр', wildlife: 'Дикая природа', other: 'Активный отдых',
 };
 
 const LOCATION_TYPE_IMAGES: Record<string, string> = {
