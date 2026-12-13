@@ -144,16 +144,23 @@ export default function SafetyWarnings({ tourId, routeId, compact = false }: Saf
         onClick={() => setExpanded(!expanded)}
         className="w-full flex items-center justify-between px-4 py-3 text-left"
       >
-        <div className="flex items-center gap-2">
-          <Shield className={`w-5 h-5 ${overallStyle.text}`} />
+        {/* На 390 px бейджи «ВНИМАНИЕ» и «1 сигнал» переносились внутри себя
+            (Эскиз, 13.12, Вачкажец): строка переносит бейдж целиком, а сами
+            бейджи не рвутся и не сжимаются. */}
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
+          <Shield className={`w-5 h-5 shrink-0 ${overallStyle.text}`} />
           <span className={`font-semibold text-sm ${overallStyle.text}`}>
             Безопасность маршрута
           </span>
-          <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${overallStyle.badge}`}>
-            {LEVEL_LABELS[data.danger_level] || 'ИНФОРМАЦИЯ'}
-          </span>
-          <span className="text-xs text-[var(--text-muted)]">
-            {data.signals.length} {signalsWord(data.signals.length)}
+          {/* Оба бейджа — одной группой: на узком экране они переносятся вместе,
+              а не по одному. */}
+          <span className="inline-flex items-center gap-2 shrink-0">
+            <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold whitespace-nowrap shrink-0 ${overallStyle.badge}`}>
+              {LEVEL_LABELS[data.danger_level] || 'ИНФОРМАЦИЯ'}
+            </span>
+            <span className="text-xs text-[var(--text-muted)] whitespace-nowrap shrink-0">
+              {data.signals.length} {signalsWord(data.signals.length)}
+            </span>
           </span>
         </div>
         {expanded ? (

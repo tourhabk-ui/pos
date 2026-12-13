@@ -742,7 +742,9 @@ export default function SafetyClient({ live, pushConfigured }: {
                 `updatedAt`, который равен моменту сборки ответа и всегда
                 показывал бы «только что»). Нет отметки — так и говорим.
               */}
-              <div className="src">
+              {/* fmtAgo считает «N мин назад» от Date.now(): сервер и браузер
+                  могут попасть по разные стороны минуты — гасим #418 здесь. */}
+              <div className="src" suppressHydrationWarning>
                 {/*
                   У вулканов ДВЕ отметки, и они отвечают на разные вопросы.
 
