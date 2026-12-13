@@ -81,8 +81,16 @@ const withDot = (s: string): string => {
   return /[.!?…]$/.test(t) ? t : `${t}.`;
 };
 
-/** Сокращения, после которых точка не конец предложения («ул. Завойко», «г. Елизово», «5 км.»). */
-const ABBREVIATION_TAIL = /(?:^|[\s(«])(?:ул|г|д|пос|пгт|им|р|оз|о|п|см|тел|ок|рис|стр|км|м|ч|кв|гг|т\.е|т\.д|т\.п)\.$/i;
+/** Сокращения, после которых точка не конец предложения («ул. Завойко», «г. Елизово», «см. Ниже»). */
+const ABBREVIATION_TAIL = /(?:^|[\s(«])(?:ул|г|д|пос|пгт|им|р|оз|о|п|см|тел|ок|рис|стр|кв|гг|т\.е|т\.д|т\.п)\.$/i;
+
+/**
+ * Единицы измерения («12 км.», «1200 м.», «3 ч.»). После числа это не сокращение
+ * внутри фразы: если дальше идёт слово с заглавной, предложение закончилось
+ * (Bugbot к #4327). Внутри предложения после единицы слово со строчной, и разрез
+ * туда не попадает («12 км. по грунтовке»).
+ */
+const UNIT_AFTER_NUMBER_TAIL = /(?:^|\s)\d+(?:[.,]\d+)?\s*(?:км|м|см|мм|ч|мин|кг)\.$/i;
 
 /** Предложения текста по концу фразы и заглавной следующего слова, без разрыва на сокращениях. */
 export function splitSentences(text: string): string[] {
@@ -90,7 +98,8 @@ export function splitSentences(text: string): string[] {
   const out: string[] = [];
   for (const piece of raw) {
     const last = out.length - 1;
-    if (last >= 0 && ABBREVIATION_TAIL.test(out[last])) out[last] = `${out[last]} ${piece}`;
+    const abbrev = ABBREVIATION_TAIL.test(out[last] ?? '') && !UNIT_AFTER_NUMBER_TAIL.test(out[last] ?? '');
+    if (last >= 0 && abbrev) out[last] = `${out[last]} ${piece}`;
     else out.push(piece);
   }
   return out.filter(Boolean);

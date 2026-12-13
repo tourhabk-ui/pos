@@ -339,10 +339,33 @@ describe('6. SEO/GEO: FAQ, FAQPage, <main>', () => {
     expect(answer).not.toContain('вдоль ручья');
   });
 
-  it('splitSentences не рвёт сокращения «ул.», «г.», «км.»', () => {
+  it('splitSentences не рвёт сокращения «ул.», «г.»', () => {
     expect(splitSentences('Офис на ул. Завойко, 33. Работает с 9 до 18.')).toEqual(['Офис на ул. Завойко, 33.', 'Работает с 9 до 18.']);
-    expect(splitSentences('Дорога 12 км. Затем тропа.')).toEqual(['Дорога 12 км. Затем тропа.']);
+    expect(splitSentences('Едем в г. Елизово, дальше по трассе. Дорога занимает час.')).toEqual(['Едем в г. Елизово, дальше по трассе.', 'Дорога занимает час.']);
+    expect(splitSentences('Подробности см. Ниже на странице.')).toEqual(['Подробности см. Ниже на странице.']);
     expect(splitSentences('Одно предложение без точки')).toEqual(['Одно предложение без точки']);
+  });
+
+  it('единица измерения с точкой в конце предложения не склеивает следующее (Bugbot)', () => {
+    expect(splitSentences('Дорога 12 км. Затем тропа.')).toEqual(['Дорога 12 км.', 'Затем тропа.']);
+    expect(splitSentences('Подъезд около 5 км. Второе предложение про тропу.')).toEqual(['Подъезд около 5 км.', 'Второе предложение про тропу.']);
+    expect(splitSentences('Высота перевала 1200 м. Дальше спуск к озеру.')).toEqual(['Высота перевала 1200 м.', 'Дальше спуск к озеру.']);
+    expect(splitSentences('Путь занимает 3 ч. Обратно столько же.')).toEqual(['Путь занимает 3 ч.', 'Обратно столько же.']);
+    // Внутри предложения после единицы слово со строчной — фраза целая.
+    expect(splitSentences('Первые 12 км. по грунтовке, дальше тропа.')).toEqual(['Первые 12 км. по грунтовке, дальше тропа.']);
+  });
+
+  it('«Как добраться»: подъезд, кончающийся единицей, считается по настоящим предложениям (Bugbot)', () => {
+    const input = {
+      name: 'Место', lat: 53.0, lng: 158.6, coordSource: 'surveyed' as const, district: null, zone: null,
+      accessInfo: 'От посёлка до начала тропы 5 км. Дальше пешком по маркированной тропе. Наверху смотровая площадка.',
+      bestSeason: null, routes: [], eco: null,
+      safety: { difficultyLevel: null, altitudeM: null, nearestMedicalKm: null, satCommunicatorRequired: false, registrationRequired: false, hazardTypes: [], phoneRangerMches: null },
+    };
+    const answer = placeFaq(input).find((i) => i.question.startsWith('Как добраться'))!.answer;
+    expect(answer).toContain('5 км.');
+    expect(answer).not.toContain('Наверху смотровая площадка');
+    expect(answer).not.toContain('Дальше пешком по маркированной тропе. Наверху');
   });
 
   it('у места с посадочной шаблонного FAQ нет и FAQPage на карточке не рисуется второй раз', async () => {
