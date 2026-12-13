@@ -1,9 +1,11 @@
 'use client';
 
+import { createElement } from 'react';
 import Link from 'next/link';
 import { catalogHref } from '@/lib/routes/url-slug';
 import { useWishlist, wishlistLabel, WISHLIST_LOCAL_ONLY_HINT } from '@/hooks/use-wishlist';
 import { Heart, Clock, Footprints, Ruler, TrendingUp } from 'lucide-react';
+import { activityIcon } from '@/lib/tours/activity-icons';
 import type { RouteItem } from './RouteCard';
 import RouteTourPriceLine from './RouteTourPriceLine';
 
@@ -26,7 +28,7 @@ const DIFFICULTY_LABEL = {
  * Подписи — из единого словаря. Здесь `boat_trip` назывался «Сплав», хотя
  * сплав — это `rafting`: морская прогулка выдавалась за сплав по реке.
  */
-import { activityLabel } from '@/lib/tours/labels';
+import { routeKindLabel } from '@/lib/tours/labels';
 import { difficultyCode } from '@/lib/routes/difficulty-scale';
 
 function daysLabel(n: number) {
@@ -63,10 +65,21 @@ export function routeCardFacts(route: Pick<RouteItem, 'distanceKm' | 'distanceNo
   return out;
 }
 
-export default function RoutePathCard({ route, eager = false }: { route: RouteItem; eager?: boolean }) {
+export default function RoutePathCard({ route, eager = false, compactNoPhoto = false }: {
+  route: RouteItem;
+  eager?: boolean;
+  /**
+   * Нет кадра — карточка компактная: строка «значок типа + подпись» и
+   * избранное вместо 240-пиксельной пустой коробки со следами ботинок
+   * («Похожие маршруты» карточки маршрута, 13.12). По умолчанию — как было:
+   * у каталога своя заглушка с той же пропорцией, сетка не прыгает.
+   */
+  compactNoPhoto?: boolean;
+}) {
   const diffKey      = difficultyCode(route.difficulty);
   const diffLabel    = diffKey ? DIFFICULTY_LABEL[diffKey] : null;
-  const actLabel     = activityLabel(route.activityType ?? route.category) || 'Маршрут';
+  const actLabel     = routeKindLabel(route.activityType ?? route.category);
+  const kindIcon     = activityIcon(route.activityType ?? route.category);
 
   // imageUrl из каталога всегда разрешается: реальное фото маршрута
   // (/api/images/route/id) → подобранное фото → категорийный фолбэк
@@ -83,8 +96,31 @@ export default function RoutePathCard({ route, eager = false }: { route: RouteIt
   // Избранное — общий хук: тело запроса, вход гостя и текст ошибки
   // живут в одном месте (диалекты карточек ломали кнопку до 09.08).
   const fav = useWishlist('route', route.id);
+  const compact = compactNoPhoto && !photoSrc;
   return (
-    <article className="group flex flex-col rounded-lg border border-[var(--border)] bg-[var(--bg-card)] overflow-hidden transition-all duration-200 hover:border-[var(--accent)]/40 hover:shadow-sm">
+    <article className="group flex flex-col rounded-lg border border-[var(--border)] bg-[var(--bg-card)] overflow-hidden transition-all duration-200 hover:border-[var(--accent)]/40 hover:shadow-sm" data-testid={compact ? 'route-card-compact' : undefined}>
+      {compact ? (
+        <div className="flex items-center justify-between gap-2 pl-3 pr-1 pt-1">
+          <span className="inline-flex min-w-0 items-center gap-1.5 text-xs font-semibold text-[var(--text-secondary)]">
+            {createElement(kindIcon, { className: 'w-3.5 h-3.5 shrink-0 text-[var(--text-muted)]', 'aria-hidden': true })}
+            <span className="truncate">{actLabel}</span>
+          </span>
+          <button
+            type="button"
+            onClick={fav.toggle}
+            aria-label={wishlistLabel(fav)}
+            title={fav.localOnly ? WISHLIST_LOCAL_ONLY_HINT : undefined}
+            className="w-11 h-11 shrink-0 rounded-full flex items-center justify-center transition-all duration-200"
+            style={{ opacity: fav.busy ? 0.5 : 1 }}
+          >
+            <Heart
+              className="w-3.5 h-3.5 transition-all"
+              style={{ color: fav.on ? 'var(--accent)' : 'var(--text-secondary)', fill: fav.on ? 'var(--accent)' : 'none' }}
+            />
+          </button>
+        </div>
+      ) : (
+      <>
       {/* ── Фото маршрута ─────────────────────────────────── */}
       {/* Одна пропорция у всех карточек (22.11, «по стандартам индустрии»):
           без фото — нейтральная заглушка того же размера, сетка не прыгает. */}
@@ -135,6 +171,8 @@ export default function RoutePathCard({ route, eager = false }: { route: RouteIt
       {/* Подпись снимка тура — только для чтения с экрана (см. creditLine). */}
       {creditLine && route.photoCredit && (
         <span className="sr-only" data-testid="route-card-photo-credit">{creditLine}</span>
+      )}
+      </>
       )}
 
       {/* ── Тело ──────────────────────────────────────────── */}

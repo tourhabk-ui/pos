@@ -44,6 +44,10 @@ export const ACTIVITY_LABELS: Record<string, string> = {
   cultural:      'Культурный тур',
   winter_hiking: 'Зимний поход',
   surf:          'Сёрфинг',
+  // Встречаются у МАРШРУТОВ как занятие и торчали на плитках сырым словом
+  // («geyser», «wildlife» — карточка «Похожих», 13.12).
+  geyser:        'Гейзеры',
+  wildlife:      'Дикая природа',
   // Встречаются у МАРШРУТОВ (kamchatka_routes.activity_type), не только у туров.
   hiking:        'Пеший поход',
   ski:           'Лыжи',
@@ -204,6 +208,18 @@ export function activityLabel(type: string | null | undefined, short = false): s
   const key = canonicalActivity(type);
   if (short) return ACTIVITY_SHORT[key] ?? ACTIVITY_LABELS[key] ?? type;
   return ACTIVITY_LABELS[key] ?? type;
+}
+
+/**
+ * Подпись вида для плитки МАРШРУТА: по-русски всегда. Неизвестный тип с
+ * латинским «сырым» ключом (geyser, wildlife, horseback…) на плитке не
+ * показываем — там «Маршрут»; русское слово записи (как у категорий каталога)
+ * остаётся как есть.
+ */
+export function routeKindLabel(type: string | null | undefined): string {
+  const raw = activityLabel(type);
+  if (!raw) return 'Маршрут';
+  return /[A-Za-z_]/.test(raw) && !/[А-Яа-яЁё]/.test(raw) ? 'Маршрут' : raw;
 }
 
 export function locationLabel(type: string | null | undefined): string {

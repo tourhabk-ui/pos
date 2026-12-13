@@ -76,12 +76,12 @@ export function useRouteVerdict(routeId: string): VerdictResponse | null {
 
 // Слова фактов — lib/routes/verdict-facts: те же, что в ответе Кузьмича и MCP
 // о маршруте (#3302). Своей копии строк здесь быть не должно.
-function Facts({ signals }: { signals: RouteSignals }) {
+function Facts({ signals, omitSeason = false, cardWording = false }: { signals: RouteSignals; omitSeason?: boolean; cardWording?: boolean }) {
   return (
     <dl className="mt-3 space-y-1">
-      {verdictFactLines(signals).map((f) => (
+      {verdictFactLines(signals, { screenWording: cardWording, omitSeason }).map((f) => (
         <div key={f.label} className="flex flex-wrap gap-x-2 text-xs">
-          <dt className="text-[var(--text-muted)]">{f.label}:</dt>
+          <dt className={f.bare ? 'sr-only' : 'text-[var(--text-muted)]'}>{f.label}{f.bare ? '' : ':'}</dt>
           <dd className={f.dim ? 'text-[var(--text-muted)] italic' : 'text-[var(--text-secondary)]'}>
             {f.value}
           </dd>
@@ -91,7 +91,15 @@ function Facts({ signals }: { signals: RouteSignals }) {
   );
 }
 
-export default function RouteVerdict({ routeId, data: given }: { routeId: string; data?: VerdictResponse | null }) {
+export default function RouteVerdict({ routeId, data: given, cardWording = false }: {
+  routeId: string;
+  data?: VerdictResponse | null;
+  /**
+   * Слова карточки маршрута (13.12): «Закрытий нет» вместо «администратор не
+   * отмечал». Другие поверхности (проверка безопасности) прежние.
+   */
+  cardWording?: boolean;
+}) {
   // Хук зовётся всегда (правила хуков), но при переданных данных его ответ
   // не используется: страница уже сходила за вердиктом один раз.
   const fetched = useRouteVerdict(given === undefined ? routeId : '');
@@ -118,7 +126,7 @@ export default function RouteVerdict({ routeId, data: given }: { routeId: string
               Что проверено
             </span>
           </summary>
-          <Facts signals={signals} />
+          <Facts signals={signals} omitSeason={verdict.code === 'out_of_season'} cardWording={cardWording} />
         </details>
       </section>
     );
@@ -142,13 +150,16 @@ export default function RouteVerdict({ routeId, data: given }: { routeId: string
             <p className={`${look.titleClass} leading-none`} style={{ color: look.color }}>
               {verdict.label}
             </p>
-            <span className="text-[10px] uppercase tracking-widest text-[var(--text-muted)]">
-              на сегодня
-            </span>
+            {/* «Не сегодня» уже говорит про сегодня: «Не сегодня на сегодня» — повтор. */}
+            {!/сегодня/i.test(verdict.label) && (
+              <span className="text-[10px] uppercase tracking-widest text-[var(--text-muted)]">
+                на сегодня
+              </span>
+            )}
           </div>
           <p className="mt-1.5 text-sm text-[var(--text-primary)]">{verdict.reason}</p>
 
-          {look.factsOpen && <Facts signals={signals} />}
+          {look.factsOpen && <Facts signals={signals} omitSeason={verdict.code === 'out_of_season'} cardWording={cardWording} />}
 
           {look.disclaimer && (
             <p className="mt-3 text-[10px] leading-relaxed text-[var(--text-muted)]">

@@ -17,7 +17,7 @@ describe('блок регистрации МЧС на карточке марш�
     expect(line.closest('details')).toBeNull();
     // Срок — тоже на виду, а каналы и состав данных остаются под раскрытием.
     expect(screen.getByText(MCHS_DEADLINE_SHORT).closest('details')).toBeNull();
-    expect(screen.getByText(/Как подать заявку и что указать/).closest('details')).not.toBeNull();
+    expect(screen.getByText(/Как подать заявку в МЧС и что указать/).closest('details')).not.toBeNull();
   });
 
   it('источник назван датой памятки, а не месяцем чтения', () => {
