@@ -23,10 +23,29 @@ export const CATALOG_QUERY_ROBOTS: NonNullable<Metadata['robots']> = { index: fa
 
 type RawSearchParams = Record<string, string | string[] | undefined>;
 
-/** Есть ли в адресе хоть один параметр (в том числе `?utm_source=…`). */
+/**
+ * Номер страницы пагинации в адресе — `?page=2` и дальше (шаг 5 Эскиза, 13.12).
+ * Страницы каталога — не варианты фильтра, а продолжение списка: у каждой свой
+ * canonical и свои туры, и закрывать их от индекса нельзя — тогда туры с 25-го
+ * места остались бы без ссылок для поисковика. Первая страница голым адресом.
+ */
+export function catalogPageParam(searchParams: RawSearchParams | null | undefined): number | null {
+  const raw = searchParams?.page;
+  const v = Array.isArray(raw) ? raw[0] : raw;
+  if (typeof v !== 'string' || !/^\d{1,4}$/.test(v)) return null;
+  const n = parseInt(v, 10);
+  return n >= 1 ? n : null;
+}
+
+/**
+ * Есть ли в адресе хоть один параметр (в том числе `?utm_source=…`).
+ * Исключение — одинокий номер страницы: `/catalog?page=2` индексируется.
+ */
 export function hasCatalogQuery(searchParams: RawSearchParams | null | undefined): boolean {
   if (!searchParams) return false;
-  return Object.keys(searchParams).length > 0;
+  const keys = Object.keys(searchParams);
+  if (keys.length === 1 && keys[0] === 'page' && catalogPageParam(searchParams) !== null) return false;
+  return keys.length > 0;
 }
 
 /** `robots: noindex, follow` для /catalog с query; иначе пустой объект — метаданные голого каталога не меняются. */

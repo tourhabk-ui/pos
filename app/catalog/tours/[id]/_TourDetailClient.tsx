@@ -11,6 +11,8 @@ import { sellerRequisitesLine } from '@/lib/tours/seller-requisites';
 import { seasonLabel as formatSeasonLabel } from '@/lib/tours/season';
 import { wishlistFailureText } from '@/lib/wishlist/contract';
 import { useState, useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react';
+import { fixTourTypoList } from '@/lib/tours/text-typos';
+import { useLiftAboveConsent } from '@/hooks/useLiftAboveConsent';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import Image from 'next/image';
@@ -428,6 +430,9 @@ function TourDetailInner({ compactDates = null, tour, reviews = [], askSeatsFirs
     return () => obs.forEach(o => o.disconnect());
   }, []);
   const barShown = decisionAbove && !bookingInView && !datesInView;
+  // Панель не лежит на полосе согласия на cookies (13.12, шаг 5): встаёт над ней.
+  const barRef = useRef<HTMLDivElement>(null);
+  const barLift = useLiftAboveConsent(barRef, barShown);
   const pickedDate = sharedDate?.date ?? '';
   const basePath = tourPath({ id: tour.id, slug: (tour as { slug?: string | null }).slug ?? null });
   const requestLabel = pickedDate ? `Оставить заявку на ${chipLabel(pickedDate).long.replace(/ \d{4}$/, '')}` : 'Оставить заявку';
@@ -522,8 +527,9 @@ function TourDetailInner({ compactDates = null, tour, reviews = [], askSeatsFirs
   const photoCaptions = tourPhotoCaptions(allPhotos, tour.operator_photo_credits);
   const photoCreditLine = tourPhotoCreditLine(photoCaptions);
 
-  const included = Array.isArray(tour.included) ? tour.included : [];
-  const notIncluded = Array.isArray(tour.not_included) ? tour.not_included : [];
+  // Опечатки из базы («Авиабилёты») исправляются при показе — lib/tours/text-typos.
+  const included = fixTourTypoList(tour.included);
+  const notIncluded = fixTourTypoList(tour.not_included);
   const whatToBring = Array.isArray(tour.what_to_bring) ? tour.what_to_bring : [];
   const safetyNotes = Array.isArray(tour.safety_notes) ? tour.safety_notes : [];
 
@@ -598,7 +604,7 @@ function TourDetailInner({ compactDates = null, tour, reviews = [], askSeatsFirs
                 objectPosition 50% 30% (23.08, «чтоб голову не обрезал»): фото
                 операторов сплошь портретные, и центровка оставляла человека
                 без головы. Не шире колонки страницы на мониторе (14.10). */}
-            <HeroPhoto src={heroImg} alt={tour.title} objectPosition="50% 30%" filter="saturate(1.1) contrast(1.03)" />
+            <HeroPhoto src={heroImg} alt={tour.title} objectPosition="50% 30%" filter="saturate(1.1) contrast(1.03)" fitMobile="contain-blur" />
           </button>
           {/* «Фото: автор» — только у записанных кадров (26.10), на кадре в
               углу, как в макете; нет записи об авторе — подписи нет. */}
@@ -705,7 +711,10 @@ function TourDetailInner({ compactDates = null, tour, reviews = [], askSeatsFirs
         {/* ═══ Колонки: контент 8/12 · липкая бронь 4/12 ═══ */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-14 pt-5">
 
-          <div className="lg:col-span-8 space-y-12">
+          {/* min-w-0: колонка сетки по умолчанию не уже своего самого широкого
+              содержимого, и таблица клёва (min-w 520 px) раздвигала её шире
+              телефона — месяцы после июня обрезались (Эскиз 13.12). */}
+          <div className="lg:col-span-8 min-w-0 space-y-12">
             {/* Первый заголовок после H1 страницы — H2 «Безопасность маршрута
                 сегодня» (серверный блок; в герое между H1 и колонкой заголовков
                 нет). Стоит в левой колонке: липкая бронь справа не сдвигается. */}
@@ -1237,7 +1246,9 @@ function TourDetailInner({ compactDates = null, tour, reviews = [], askSeatsFirs
                 {/* scroll-mt: на якорь ведут карточка решения и нижняя панель —
                     без отступа форма уходит под фиксированную шапку. */}
                 <div id="booking" ref={bookingRef} className="scroll-mt-24" data-tour-id={tour.id} data-tour-slug={(tour as { slug?: string | null }).slug ?? undefined}>
-                  <p className="mb-2 text-sm text-gray-600" data-testid="request-not-booking">Заявка — не бронь: оператор подтвердит даты и места, оплата только после подтверждения.</p>
+                  {/* Про оплату говорит щит над формой — здесь вторая плашка с тем же
+                      («оплата только после подтверждения») была дублем (Эскиз 13.12). */}
+                  <p className="mb-2 text-sm text-gray-600" data-testid="request-not-booking">Заявка — не бронь: оператор подтвердит даты и места.</p>
                   <BookingFormClient datesAbove={compactDates !== null} initialGuests={prefill.guests} initialDate={prefill.date} tourId={tour.id} basePrice={price} tourTitle={tour.title}
                     priceUnit={tour.price_unit}
                     askSeatsFirst={askSeatsFirst}
@@ -1296,11 +1307,13 @@ function TourDetailInner({ compactDates = null, tour, reviews = [], askSeatsFirs
           поэтому и резерва под неё нет. Видна только между карточкой решения
           и формой (barShown, IntersectionObserver выше). */}
       <div
+        ref={barRef}
         data-testid="tour-bottom-bar"
+        data-lifted={barLift > 0 ? '' : undefined}
         aria-hidden={!barShown}
-        className={`lg:hidden fixed inset-x-0 z-40 border-t transition-transform duration-200 ${barShown ? 'translate-y-0' : 'translate-y-full pointer-events-none'}`}
+        className={`lg:hidden fixed inset-x-0 z-40 border-t transition-[transform,bottom] duration-200 ${barShown ? 'translate-y-0' : 'translate-y-full pointer-events-none'}`}
         style={{
-          bottom: 0,
+          bottom: barLift,
           background: 'var(--bg-card)',
           borderColor: 'var(--border)',
           paddingBottom: 'env(safe-area-inset-bottom)',

@@ -12,6 +12,7 @@
  */
 
 import Link from 'next/link';
+import { ScrollFade } from '@/components/shared/ScrollFade';
 import { MONTH_SHORT, speciesOutsideMonths, type FishSpecies } from '@/lib/fish-species';
 
 interface Props {
@@ -79,8 +80,12 @@ export default function FishSeasonCalendar({ species, tourMonths = null }: Props
         </p>
       )}
 
-      <div className="ds-card p-4 overflow-x-auto">
-        <div className="min-w-[560px]">
+      {/* Все 12 месяцев доступны на 390 px (Эскиз 13.12): лента прокручивается
+          вбок внутри карточки, а не обрезается на июне; `min-w-0` не даёт
+          минимальной ширине таблицы раздвинуть колонку страницы, справа мягкое
+          затухание и подсказка. */}
+      <ScrollFade data-testid="fish-calendar-scroll" className="ds-card p-4 overflow-x-auto max-w-full min-w-0">
+        <div className="min-w-[520px]">
           {/* Шапка месяцев */}
           <div className="grid items-center" style={{ gridTemplateColumns: '8.5rem repeat(12, 1fr)' }}>
             <span />
@@ -132,7 +137,10 @@ export default function FishSeasonCalendar({ species, tourMonths = null }: Props
             </div>
           ))}
         </div>
-      </div>
+      </ScrollFade>
+      <p className="mt-1.5 text-xs text-[var(--text-muted)] sm:hidden" data-testid="fish-calendar-hint">
+        Листайте таблицу вбок — виден весь год, с января по декабрь.
+      </p>
 
       {outside.length > 0 && tourMonths && (
         <p className="mt-3 text-sm text-[var(--text-secondary)] leading-relaxed">
