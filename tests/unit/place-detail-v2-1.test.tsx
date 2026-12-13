@@ -25,6 +25,7 @@ import { placeVisibleHeading, isOpenQuestionHeading } from '@/lib/seo/place-sear
 import { placeAreaLabel, PLACE_AREA_LABEL_BY_SLUG } from '@/lib/places/zone-labels';
 import { ALERT_ZONES } from '@/lib/safety/alert-zones';
 import { composeAccessText } from '@/lib/places/access-text';
+import { placeFaq, splitSentences } from '@/lib/places/place-faq';
 import { OFFER_ORDER_NOTE_GROUPED_RU } from '@/lib/tours/offer-order';
 import PlaceEco from '@/components/places/PlaceEco';
 import PlaceTours from '@/components/places/PlaceTours';
@@ -307,6 +308,41 @@ describe('6. SEO/GEO: FAQ, FAQPage, <main>', () => {
     expect(about.startsWith(answer)).toBe(true);
     expect(answer.split(/(?<=[.!?])\s+/).length).toBeLessThanOrEqual(2);
     expect(faqLd(container)[0].mainEntity!.find((e) => /Как добраться/.test(e.name))!.acceptedAnswer.text).toBe(answer);
+  });
+
+  it('закрытое место: FAQ не зовёт на маршрут, которого раздел «О месте» не показывает (Bugbot)', async () => {
+    const { MUTNOVSKY_CLOSURE } = await import('@/lib/routes/closures');
+    const { container } = await card(PLACE, { closure: MUTNOVSKY_CLOSURE });
+    const about = container.querySelector('[data-place-access]')!.textContent!.trim();
+    expect(about).not.toMatch(/Через место проходит/);
+    const faq = [...container.querySelectorAll('[data-place-block="faq"] details')].find((d) => /Как добраться/.test(d.textContent ?? ''));
+    if (faq) {
+      const answer = faq.querySelector('p')!.textContent!.trim();
+      expect(answer).not.toMatch(/Через место проходит|маршрут каталога/);
+      expect(about.startsWith(answer)).toBe(true);
+      expect(answer).not.toBe(about);
+    }
+  });
+
+  it('предложения считаются настоящие: многопредложный подъезд не раздувает ответ сверх двух (Bugbot)', () => {
+    const input = {
+      name: 'Место', lat: 53.0, lng: 158.6, coordSource: 'surveyed' as const, district: null, zone: null,
+      accessInfo: 'Едем по трассе до развилки. Поворот налево у указателя. Дальше пешком по тропе вдоль ручья.',
+      bestSeason: null, routes: [], eco: null,
+      safety: { difficultyLevel: null, altitudeM: null, nearestMedicalKm: null, satCommunicatorRequired: false, registrationRequired: false, hazardTypes: [], phoneRangerMches: null },
+    };
+    const answer = placeFaq(input).find((i) => i.question.startsWith('Как добраться'))!.answer;
+    const visible = composeAccessText({ ...input, registrationRequired: false, toursCount: 0 }).join(' ');
+    expect(splitSentences(answer).length).toBeLessThanOrEqual(2);
+    expect(visible.startsWith(answer)).toBe(true);
+    expect(answer.length).toBeLessThan(visible.length);
+    expect(answer).not.toContain('вдоль ручья');
+  });
+
+  it('splitSentences не рвёт сокращения «ул.», «г.», «км.»', () => {
+    expect(splitSentences('Офис на ул. Завойко, 33. Работает с 9 до 18.')).toEqual(['Офис на ул. Завойко, 33.', 'Работает с 9 до 18.']);
+    expect(splitSentences('Дорога 12 км. Затем тропа.')).toEqual(['Дорога 12 км. Затем тропа.']);
+    expect(splitSentences('Одно предложение без точки')).toEqual(['Одно предложение без точки']);
   });
 
   it('у места с посадочной шаблонного FAQ нет и FAQPage на карточке не рисуется второй раз', async () => {

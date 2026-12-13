@@ -375,6 +375,8 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
   const faqItems = landingHeading ? [] : placeFaq({
     ...place,
     slug,
+    // Те же маршруты, что видны в «О месте»: у закрытого места подъезд на маршрут не зовёт — и ответ FAQ тоже.
+    routes: isClosed ? [] : place.routes,
     mapNote: mapNote
       ? `${mapNote.text} Источник: ${mapNote.source.title}, ${mapNote.source.url}`
       : null,

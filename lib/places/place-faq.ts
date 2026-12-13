@@ -81,6 +81,21 @@ const withDot = (s: string): string => {
   return /[.!?…]$/.test(t) ? t : `${t}.`;
 };
 
+/** Сокращения, после которых точка не конец предложения («ул. Завойко», «г. Елизово», «5 км.»). */
+const ABBREVIATION_TAIL = /(?:^|[\s(«])(?:ул|г|д|пос|пгт|им|р|оз|о|п|см|тел|ок|рис|стр|км|м|ч|кв|гг|т\.е|т\.д|т\.п)\.$/i;
+
+/** Предложения текста по концу фразы и заглавной следующего слова, без разрыва на сокращениях. */
+export function splitSentences(text: string): string[] {
+  const raw = text.trim().replace(/\s+/g, ' ').split(/(?<=[.!?…])\s+(?=[А-ЯЁA-Z«"(])/);
+  const out: string[] = [];
+  for (const piece of raw) {
+    const last = out.length - 1;
+    if (last >= 0 && ABBREVIATION_TAIL.test(out[last])) out[last] = `${out[last]} ${piece}`;
+    else out.push(piece);
+  }
+  return out.filter(Boolean);
+}
+
 export function placeFaq(p: PlaceFaqInput): FaqItem[] {
   const name = `«${p.name}»`;
   const items: FaqItem[] = [];
@@ -105,7 +120,10 @@ export function placeFaq(p: PlaceFaqInput): FaqItem[] {
   // который рядом на той же странице, а его короткое начало (1–2 предложения).
   // Одно предложение в разделе — вопроса нет: ответ был бы тем же текстом дважды,
   // а разметка и видимый список всё равно берут один массив.
-  const shortAccess = accessSentences.slice(0, Math.min(2, accessSentences.length - 1));
+  // Считаем настоящие предложения, а не куски composeAccessText: записанный
+  // подъезд (accessInfo) — один кусок, но может быть из нескольких предложений.
+  const accessParts = splitSentences(accessSentences.join(' '));
+  const shortAccess = accessParts.slice(0, Math.min(2, accessParts.length - 1));
   if (shortAccess.length > 0) {
     items.push({ question: `Как добраться до места ${name}?`, answer: shortAccess.join(' ') });
   }
