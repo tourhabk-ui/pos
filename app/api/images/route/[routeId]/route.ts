@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { pool } from '@/lib/db-pool';
-import { shownPhotoSql, PARTNER_NO_CONSENT } from '@/lib/images/origin';
+import { shownPhotoSql, NEVER_SERVED_MODELS } from '@/lib/images/origin';
 import { s3PublicUrl } from '@/lib/storage/s3';
 import { imageTypeByPath, ourStoredUrl, serveStoredObject } from '@/lib/images/serve-stored';
 
@@ -72,13 +72,14 @@ export async function GET(req: NextRequest, { params }: Props) {
     // попадалась первой — та и уходила, включая случаи, когда постер канала
     // выбирал этот URL ради wikimedia-фото, а эндпоинт отдавал другой блоб.
     const { rows } = await pool.query(
-      // Снимок партнёра без согласия (1263) не отдаётся и по прямому адресу.
+      // Снимок партнёра без согласия (1263) и снятый за качество кадра (1549)
+      // не отдаются и по прямому адресу.
       `SELECT image_data, mime_type, s3_url, s3_key, thumb_url FROM ai_route_images
-       WHERE route_id = $1 AND model IS DISTINCT FROM $2
+       WHERE route_id = $1 AND NOT (COALESCE(model, '') = ANY($2::text[]))
        ORDER BY CASE WHEN ${shownPhotoSql('model')} THEN 0 ELSE 1 END,
                 created_at DESC
        LIMIT 1`,
-      [routeId, PARTNER_NO_CONSENT],
+      [routeId, [...NEVER_SERVED_MODELS]],
     );
 
     const row = rows[0];

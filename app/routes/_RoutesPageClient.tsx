@@ -14,6 +14,8 @@ import RouteCard, { type RouteItem } from '@/components/routes/RouteCard';
 import PlaceCatalogCard from '@/components/routes/PlaceCatalogCard';
 import { ROUTE_FALLBACK_HEADING, ROUTE_FALLBACK_LIMIT, showRouteFallback } from '@/lib/search/place-route-fallback';
 import ParksStrip from '@/components/routes/ParksStrip';
+import CompactPagination from '@/components/routes/CompactPagination';
+import ScrollFade from '@/components/routes/ScrollFade';
 import type { ParkLite } from '@/lib/parks/list';
 import CategoriesStrip from '@/components/routes/CategoriesStrip';
 import type { CategoryLink } from '@/lib/routes/live-categories';
@@ -514,7 +516,6 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
   // Чистый каталог мест (макет Эскиза v2): плоская шапка, 4 фильтра, карточки
   // одной ссылкой, без панели поиска/сортировки/карты. Маршруты — прежние.
   const clean = lockedKind === 'place';
-  const tap44 = clean ? ' min-h-[44px] min-w-[44px] inline-flex items-center justify-center' : '';
 
   return (
     <>
@@ -542,7 +543,13 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
               {meta.total.toLocaleString('ru-RU')} мест: вулканы, озёра, источники и бухты.
             </p>
             {!searching && (
-              <div className="-mx-4 mt-3.5 flex gap-2 overflow-x-auto px-4 pb-0.5 scrollbar-hide sm:mx-0 sm:px-0" role="group" aria-label="Тип места">
+              <ScrollFade
+                wrapperClassName="-mx-4 mt-3.5 sm:mx-0"
+                className="flex gap-2 overflow-x-auto px-4 pb-0.5 scrollbar-hide sm:px-0"
+                role="group"
+                ariaLabel="Тип места"
+                fadeFrom="var(--bg-card)"
+              >
                 {PLACE_CLEAN_FILTERS.map(({ value, label }) => (
                   <button
                     key={value}
@@ -558,7 +565,7 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
                     {label}
                   </button>
                 ))}
-              </div>
+              </ScrollFade>
             )}
             {(searching || activeFiltersCount > 0) && (
               <button
@@ -915,13 +922,16 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
             )}
 
             {/* ── Pagination (ссылки, не кнопки — SEO-обход) ── */}
-            {!loading && meta.pages > 1 && (
+            {!loading && meta.pages > 1 && clean && (
+              <CompactPagination page={page} pages={meta.pages} pageHref={pageHref} onPage={setPage} />
+            )}
+            {!loading && meta.pages > 1 && !clean && (
               <div className="flex items-center justify-center gap-2 mt-8">
                 {page > 1 ? (
                   <Link
                     href={pageHref(page - 1)}
                     onClick={e => { e.preventDefault(); setPage(p => p - 1); }}
-                    className={'ds-btn ds-btn-secondary px-3 py-2' + tap44}
+                    className="ds-btn ds-btn-secondary px-3 py-2"
                     aria-label="Предыдущая страница"
                   >
                     <ChevronLeft className="w-4 h-4" />
@@ -942,7 +952,7 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
                       <span
                         key={slot}
                         aria-current="page"
-                        className={'min-w-9 rounded-lg px-2 py-1.5 text-center text-sm font-semibold bg-[var(--accent)] text-[var(--bg-card)]' + tap44}
+                        className="min-w-9 rounded-lg px-2 py-1.5 text-center text-sm font-semibold bg-[var(--accent)] text-[var(--bg-card)]"
                       >
                         {slot}
                       </span>
@@ -951,7 +961,7 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
                         key={slot}
                         href={pageHref(slot)}
                         onClick={e => { e.preventDefault(); setPage(slot); }}
-                        className={'min-w-9 rounded-lg px-2 py-1.5 text-center text-sm text-[var(--text-secondary)] transition-all duration-200 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]' + tap44}
+                        className="min-w-9 rounded-lg px-2 py-1.5 text-center text-sm text-[var(--text-secondary)] transition-all duration-200 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                         aria-label={`Страница ${slot}`}
                       >
                         {slot}
@@ -963,7 +973,7 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
                   <Link
                     href={pageHref(page + 1)}
                     onClick={e => { e.preventDefault(); setPage(p => p + 1); }}
-                    className={'ds-btn ds-btn-secondary px-3 py-2' + tap44}
+                    className="ds-btn ds-btn-secondary px-3 py-2"
                     aria-label="Следующая страница"
                   >
                     <ChevronRight className="w-4 h-4" />

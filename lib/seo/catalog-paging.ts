@@ -38,6 +38,59 @@ export function pageSlots(page: number, pages: number, allMax = ALL_PAGES_MAX): 
   return out;
 }
 
+/**
+ * Компактная пагинация /places в ОДНУ строку (слово владельца 13.12 через
+ * Эскиза: «< 1 2 3 … 17 >» вместо четырёх рядов номеров).
+ *
+ * Номера бывают двух родов видимости:
+ *  - `always` — показаны на любом экране: первая и последняя страницы,
+ *    текущая и пара «краёв» (1 2 3 … N / 1 … N-2 N-1 N);
+ *  - `wide` — соседи текущей страницы и номер между «…» и краем; прячутся
+ *    на узком телефоне, где в 328 px не помещается больше семи кнопок по
+ *    44 px. Соседей на телефоне заменяют стрелки «назад / вперёд».
+ * Многоточие тоже двух родов: `wide` — между номерами широкой строки,
+ * `narrow` — его место на узком экране, когда соседи скрыты. Ровно один из
+ * двух вариантов виден на экране, поэтому «…» всегда стоит там, где на самом
+ * деле пропущены страницы.
+ * Каталог из пяти страниц и короче показывает все номера на любом экране.
+ */
+export type CompactPageItem =
+  | { kind: 'page'; n: number; show: 'always' | 'wide' }
+  | { kind: 'gap'; show: 'wide' | 'narrow' };
+
+function edgeWindow(page: number, pages: number, radius: number): Set<number> {
+  const s = new Set<number>([1, pages]);
+  for (let p = page - radius; p <= page + radius; p++) if (p >= 1 && p <= pages) s.add(p);
+  if (page <= 3) for (let p = 1; p <= Math.min(3, pages); p++) s.add(p);
+  if (page >= pages - 2) for (let p = Math.max(1, pages - 2); p <= pages; p++) s.add(p);
+  return s;
+}
+
+export function compactPageItems(page: number, pages: number): CompactPageItem[] {
+  if (!Number.isInteger(pages) || pages <= 1) return [];
+  const cur = Math.min(Math.max(1, Math.trunc(page) || 1), pages);
+  if (pages <= 5) return Array.from({ length: pages }, (_, i) => ({ kind: 'page' as const, n: i + 1, show: 'always' as const }));
+
+  const narrow = edgeWindow(cur, pages, 0);
+  const wide = edgeWindow(cur, pages, 1);
+  // Пропуск ровно в одну страницу многоточием не закрываем: номер короче.
+  const w = [...wide].sort((a, b) => a - b);
+  for (let i = 1; i < w.length; i++) if (w[i] - w[i - 1] === 2) wide.add(w[i] - 1);
+  const wideSorted = [...wide].sort((a, b) => a - b);
+  const narrowSorted = [...narrow].sort((a, b) => a - b);
+
+  const out: CompactPageItem[] = [];
+  wideSorted.forEach((n, i) => {
+    if (i > 0 && n - wideSorted[i - 1] > 1) out.push({ kind: 'gap', show: 'wide' });
+    out.push({ kind: 'page', n, show: narrow.has(n) ? 'always' : 'wide' });
+    if (narrow.has(n)) {
+      const next = narrowSorted.find((m) => m > n);
+      if (next !== undefined && next - n > 1) out.push({ kind: 'gap', show: 'narrow' });
+    }
+  });
+  return out;
+}
+
 /** Номер страницы из `?page=`; мусор и ноль — первая. */
 export function parsePage(raw: string): number {
   const n = parseInt(raw || '1', 10);
