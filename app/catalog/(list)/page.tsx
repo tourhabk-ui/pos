@@ -193,7 +193,8 @@ export default async function CatalogPage(props: { searchParams?: Promise<RawSea
   // (Bugbot #4326). Отдаём клиенту «список не прочитан»: он дочитает сам.
   // Но если запрошенная страница целиком лежит в уже загруженном куске,
   // кусок оставляем: иначе первый HTML был бы без ссылок на туры (Bugbot #4326).
-  if (fullListFailed && initial && wanted * CATALOG_PAGE_SIZE > initial.tours.length) initial = null;
+  const partialList = fullListFailed && initial !== null && wanted * CATALOG_PAGE_SIZE <= initial.tours.length;
+  if (fullListFailed && initial && !partialList) initial = null;
   const summary: CatalogSummary | null = summaryRes.status === 'fulfilled' ? summaryRes.value : null;
   for (const [name, r] of [['tours', toursRes], ['summary', summaryRes]] as const) {
     if (r.status === 'rejected') {
@@ -284,6 +285,7 @@ export default async function CatalogPage(props: { searchParams?: Promise<RawSea
         initialTotal={initial?.total ?? 0}
         initialDay={initial?.day ?? null}
         initialKey={initial === null ? null : initialKey}
+        refetchInitial={partialList}
         summary={summary}
       />
       {/* Блок «Какие туры выбрать» (хаб Сыщика 21.11, lib/landings/texts-hubs) —

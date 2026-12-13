@@ -546,6 +546,12 @@ interface MarketplaceClientProps {
    * без фильтров — свой адрес для поисковика; с фильтром страница выбирается в клиенте.
    */
   initialPage?: number;
+  /**
+   * Сервер отдал только начало списка (дочитывание полного каталога не
+   * удалось): карточки уже в HTML, но клиент тихо дочитывает весь список,
+   * иначе пагинация считалась бы по куску и поздние туры пропали бы (Bugbot #4326).
+   */
+  refetchInitial?: boolean;
 }
 
 type Notice = { text: string; href?: string; hrefLabel?: string } | null;
@@ -557,6 +563,7 @@ export default function MarketplaceClient({
   initialKey = null,
   summary = null,
   initialPage = 1,
+  refetchInitial = false,
 }: MarketplaceClientProps) {
   const router = useRouter();
   const pathname = usePathname();
@@ -620,6 +627,8 @@ export default function MarketplaceClient({
   // Пока не «потрачен» — первый эффект с совпадающим ключом не рефетчит
   // (данные уже отрендерены сервером; иначе мигание и лишний запрос на вход).
   const initialKeyRef = useRef<string | null>(initialKey);
+  /** Один тихий дозапрос после серверного куска; дальше загрузки идут как обычно. */
+  const quietRefetchRef = useRef(refetchInitial);
 
   // Wishlist
   const [likedMap, setLikedMap] = useState<Map<number, string>>(new Map());
@@ -706,11 +715,14 @@ export default function MarketplaceClient({
       });
       const matched = initialKeyRef.current === currentKey;
       initialKeyRef.current = null;
-      if (matched) return;
+      if (matched && !quietRefetchRef.current) return;
     }
     const params = buildParams();
 
-    setLoading(true);
+    // Тихое дочитывание: уже показанные сервером карточки не прячем за скелет.
+    const quiet = quietRefetchRef.current;
+    quietRefetchRef.current = false;
+    if (!quiet) setLoading(true);
     setError('');
     setMoreError('');
     // Без limit роут отдаёт 50 туров по умолчанию: отфильтрованная выдача
@@ -748,7 +760,8 @@ export default function MarketplaceClient({
       })
       .catch(err => {
         console.error('[catalog] туры не загружены', err instanceof Error ? err.message : err);
-        setError('Не удалось загрузить туры. Попробуйте обновить страницу.');
+        // Тихое дочитывание не удалось — серверные карточки остаются на месте.
+        if (!quiet) setError('Не удалось загрузить туры. Попробуйте обновить страницу.');
       })
       .finally(() => setLoading(false));
   }, [debouncedSearch, activityFilter, sort, difficulty, priceRange, durationType, buildParams]);
