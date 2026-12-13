@@ -44,6 +44,8 @@ export const ACTIVITY_LABELS: Record<string, string> = {
   cultural:      'Культурный тур',
   winter_hiking: 'Зимний поход',
   surf:          'Сёрфинг',
+  // «Курильское озеро» в каталоге маршрутов стояло с сырым `wildlife` (13.12).
+  wildlife:      'Дикая природа',
   // Встречаются у МАРШРУТОВ (kamchatka_routes.activity_type), не только у туров.
   hiking:        'Пеший поход',
   ski:           'Лыжи',

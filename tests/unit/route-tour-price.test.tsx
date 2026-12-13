@@ -258,12 +258,13 @@ describe('страница каталога: цена подписана, ког
   }
   afterEach(() => { vi.unstubAllGlobals(); currentSearch = ''; });
 
-  it('сортировка по цене — подпись правила и цена на карточке', async () => {
+  it('сортировки по цене в списке нет (13.12): старая ссылка ?sort=price_asc открывает «Рекомендуемые»', async () => {
     await show('sort=price_asc');
-    expect(screen.getByTestId('route-price-note').textContent).toBe(ROUTE_PRICE_NOTE_RU);
-    expect(screen.getAllByTestId('route-tour-price').map((n) => n.textContent))
-      .toEqual(['от 9 500 ₽ за человека · самая низкая из 2 туров']);
-    expect((screen.getByRole('combobox', { name: 'Сортировка маршрутов' }) as HTMLSelectElement).value).toBe('price_asc');
+    const select = screen.getByRole('combobox', { name: 'Сортировка маршрутов' }) as HTMLSelectElement;
+    expect(select.value).toBe('recommended');
+    expect([...select.options].some((o) => /Цена/.test(o.textContent ?? ''))).toBe(false);
+    expect(screen.queryByTestId('route-price-note')).toBeNull();
+    expect(screen.getAllByTestId('route-tour-price')).toHaveLength(1);
   });
 
   it('фильтр по цене — та же подпись', async () => {

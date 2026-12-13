@@ -26,7 +26,7 @@ import { shownPhotoSql } from '@/lib/images/origin';
 import { cardImage } from '@/lib/routes/card-image';
 import { placeOnLiveRouteSql } from '@/lib/places/on-route';
 import { loadPlaceTourCounts } from '@/lib/places/place-tours';
-import { loadRouteCardTourPhotos } from '@/lib/routes/tour-photos';
+import { loadRouteCardTourPhotos, routeTourLinksSql, tourPhotoAllowedSql } from '@/lib/routes/tour-photos';
 import { loadPlaceCardTourPhotos } from '@/lib/places/tour-photos';
 import { loadFeedAuthorSlugs } from '@/lib/media/author-feed';
 import type { PhotoCredit } from '@/lib/media/author-credit';
@@ -40,7 +40,7 @@ import {
   routeTourPriceOf,
   type RouteTourPrice,
 } from '@/lib/routes/route-tour-price';
-import { shownDifficultyCode, DIFFICULTY_FILTER_SPELLINGS } from '@/lib/routes/difficulty-scale';
+import { shownDifficultyCode, DIFFICULTY_FILTER_SPELLINGS, DIFFICULTY_SCALE } from '@/lib/routes/difficulty-scale';
 
 /**
  * Сложность записи каталога одним выражением — для выборки и для фильтра
@@ -52,6 +52,84 @@ export function routeDifficultySql(a: string): string {
   return `COALESCE((SELECT NULLIF(btrim(kd.difficulty), '') FROM kamchatka_routes kd
                      WHERE ${a}.kind = 'route' AND (kd.id = ${a}.id OR kd.ark_id = ${a}.id) LIMIT 1),
                    ${a}.payload->>'difficulty')`;
+}
+
+/**
+ * Статья «Камчатского лексикона» в каталоге маршрутов (13.12, решение владельца
+ * через Эскиза): запись `kl-*` лежит в kamchatka_routes как двойник статьи
+ * (`/routes/kl-esso` отвечает 308 на `/articles/esso`, lib/routes/url-slug), и
+ * в списке /routes на четвёртом–шестом местах стояли «Ключи», «Эссо», «Озеро
+ * Ажабачье» — посёлки и озёра без километров и сложности. Это не маршрут.
+ *
+ * Статья-двойник, у которой НЕТ маршрутных цифр (ни длины, ни сложности),
+ * в каталог маршрутов не входит. Двойник с записанными длиной или сложностью —
+ * настоящий маршрут, он остаётся. Условие скалярное, без соединений: то же
+ * стоит в запросе счёта, и «Найдено N» с постраничной выдачей не расходятся.
+ * Включается параметром `exclude_articles=true` — публичный API и планировщик
+ * по умолчанию читают каталог как раньше.
+ */
+export function excludeArticleTwinsSql(arkAlias: string): string {
+  if (!/^[a-z_][a-z0-9_]*$/.test(arkAlias)) throw new Error(`excludeArticleTwinsSql: недопустимый псевдоним ${arkAlias}`);
+  return `NOT (${arkAlias}.kind = 'route' AND EXISTS (
+     SELECT 1 FROM kamchatka_routes kar
+      WHERE (kar.id = ${arkAlias}.id OR kar.ark_id = ${arkAlias}.id)
+        AND kar.slug LIKE 'kl-%'
+        AND COALESCE(kar.distance_km, 0) <= 0
+        AND NULLIF(btrim(COALESCE(kar.difficulty, '')), '') IS NULL))`;
+}
+
+/**
+ * У маршрута есть снимок для обложки карточки — тем же отбором, что кладёт
+ * кадр на карточку (cardImage + загрузчики), но в SQL, чтобы порядок выдачи
+ * считал база, а не страница: свой снимок, снимок главной точки пути (`wp`),
+ * адрес картинки в payload и снимок тура на этот маршрут (lib/routes/tour-photos).
+ * Нужен в ORDER BY `recommended`: маршруты с кадром — на первую страницу.
+ * Псевдонимы: `ark`, `ari` и `wp` — как в запросе каталога.
+ */
+export function routeHasPhotoSql(): string {
+  const arrays = ['photos', 'images', 'gallery']
+    .map((k) => `EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(ark.payload->'${k}') = 'array' THEN ark.payload->'${k}' ELSE '[]'::jsonb END) pe
+                WHERE jsonb_typeof(pe) = 'string' AND (pe #>> '{}') ~ '^\\s*(https?://|/)')`);
+  const singles = ['image', 'cover_image', 'hero_image', 'tour_image']
+    .map((k) => `(ark.payload->>'${k}') ~ '^\\s*(https?://|/)'`);
+  return `((ari.route_id IS NOT NULL AND ${shownPhotoSql('ari.model')})
+    OR wp.photo_id IS NOT NULL
+    OR ${[...arrays, ...singles].join('\n    OR ')}
+    OR EXISTS (
+      SELECT 1
+        FROM kamchatka_routes kph
+        CROSS JOIN LATERAL ${routeTourLinksSql('kph.id')} l
+        JOIN operator_tours ot ON ot.id = l.tour_id
+        JOIN partners pa ON pa.id = ot.operator_id
+        CROSS JOIN LATERAL unnest(ot.photos) AS x(url)
+       WHERE (kph.id = ark.id OR kph.ark_id = ark.id)
+         AND kph.merged_into_id IS NULL
+         AND ${tourPhotoAllowedSql()}))`;
+}
+
+/**
+ * Ступень сложности маршрута числом для сортировки «по сложности»: 1 лёгкий …
+ * 4 экстремальный; NULL — не записана. Те же написания, что у difficultyCode,
+ * и та же оговорка, что на карточке: «лёгкий», опровергнутый цифрами записи
+ * (длина или набор не меньше порога шкалы 21.08), — не записан (shownDifficultyCode).
+ * Без записанной ступени — в конец при любом направлении.
+ */
+export function difficultyRankSql(a: string, kr: string): string {
+  const d = `lower(btrim(replace(${routeDifficultySql(a)}, 'ё', 'е')))`;
+  const easy = DIFFICULTY_SCALE[0];
+  const isEasy = `(${d} = 'easy' OR ${d} LIKE 'лег%')`;
+  return `CASE
+      WHEN ${isEasy} AND (COALESCE(${kr}.distance_km, 0) >= ${easy.maxKm} OR COALESCE(${kr}.elevation_gain_m, 0) >= ${easy.maxGainM}) THEN NULL
+      WHEN ${isEasy} THEN 1
+      WHEN ${d} IN ('medium', 'moderate') OR ${d} LIKE 'сред%' THEN 2
+      WHEN ${d} = 'hard' OR ${d} LIKE 'сложн%' THEN 3
+      WHEN ${d} = 'extreme' OR ${d} LIKE 'экстрем%' THEN 4
+    END`;
+}
+
+/** Длина маршрута для сортировки «по длине»: только записанная и положительная. */
+export function routeLengthSql(kr: string): string {
+  return `CASE WHEN ${kr}.distance_km > 0 THEN ${kr}.distance_km END`;
 }
 
 /** Число из базы — только положительное: 0 и мусор у дистанции — «не записано», а не «0 км». */
@@ -153,7 +231,14 @@ export const CatalogQuerySchema = z.object({
   // брали payload.price_from — число со статьи-источника без тура за ним.
   // Маршрут без тура с ценой в сортировке по цене — в конце, фильтр по цене
   // его не пропускает. У места цены нет вовсе (§9).
-  sort:          z.enum(['title', 'recent', 'price_asc', 'price_desc', 'recommended', 'navigable']).default('title'),
+  //
+  // «По длине» и «По сложности» (13.12): цен на маршрутах нет, а длина и
+  // ступень сложности на карточке есть. Маршрут без записанного значения — в
+  // конце при любом направлении («не знаем» не «самый короткий», §4.0).
+  sort:          z.enum(['title', 'recent', 'price_asc', 'price_desc', 'recommended', 'navigable', 'length_asc', 'length_desc', 'difficulty_asc', 'difficulty_desc']).default('title'),
+  // Без статей-двойников «Камчатского лексикона» без цифр маршрута
+  // (excludeArticleTwinsSql): так /routes не показывает посёлки как маршруты.
+  exclude_articles: z.enum(['true']).optional(),
   difficulty:    z.enum(['easy', 'medium', 'hard']).optional(),
   price_min:     z.coerce.number().min(0).optional(),
   price_max:     z.coerce.number().min(0).optional(),
@@ -293,7 +378,7 @@ function stripGeometryStyle(v: unknown): CatalogItem['geometry'] {
 }
 
 export async function queryCatalog(filters: CatalogFilters, internal: CatalogInternal = {}): Promise<CatalogResult> {
-  const { q, kind, category, location_type, activity_type, page, limit, hasCoords, sort, difficulty, price_min, price_max, near_lat, near_lng, radius_km, has_waypoints, place_type } = filters;
+  const { q, kind, category, location_type, activity_type, page, limit, hasCoords, sort, difficulty, price_min, price_max, near_lat, near_lng, radius_km, has_waypoints, place_type, exclude_articles } = filters;
   const offset = (page - 1) * limit;
 
   const conditions: string[] = ['ark.is_visible = TRUE'];
@@ -347,6 +432,9 @@ export async function queryCatalog(filters: CatalogFilters, internal: CatalogInt
   }
   if (hasCoords === 'true') {
     conditions.push(`ark.lat IS NOT NULL AND ark.lng IS NOT NULL`);
+  }
+  if (exclude_articles === 'true') {
+    conditions.push(excludeArticleTwinsSql('ark'));
   }
   if (difficulty) {
     // Та же сложность, что на карточке: колонка маршрута, затем payload (22.11).
@@ -458,6 +546,13 @@ export async function queryCatalog(filters: CatalogFilters, internal: CatalogInt
     sort === 'recent'      ? 'ark.created_at DESC' :
     sort === 'price_asc'   ? 'tp.price_from ASC NULLS LAST, ark.title ASC' :
     sort === 'price_desc'  ? 'tp.price_from DESC NULLS LAST, ark.title ASC' :
+    // Порядок «по длине» и «по сложности» (13.12): значение не записано — в
+    // конец при любом направлении; равные — по названию и id, чтобы страницы
+    // не теряли и не повторяли записи.
+    sort === 'length_asc'  ? `${routeLengthSql('krl')} ASC NULLS LAST, ark.title ASC, ark.id ASC` :
+    sort === 'length_desc' ? `${routeLengthSql('krl')} DESC NULLS LAST, ark.title ASC, ark.id ASC` :
+    sort === 'difficulty_asc'  ? `${difficultyRankSql('ark', 'krl')} ASC NULLS LAST, ark.title ASC, ark.id ASC` :
+    sort === 'difficulty_desc' ? `${difficultyRankSql('ark', 'krl')} DESC NULLS LAST, ark.title ASC, ark.id ASC` :
     sort === 'recommended' ? `
     -- МЕСТО БЕЗ СНИМКА — В САМЫЙ КОНЕЦ (решение владельца 20.09).
     --
@@ -479,8 +574,16 @@ export async function queryCatalog(filters: CatalogFilters, internal: CatalogInt
     --
     -- Маршрутов и туров ключ не касается: у них ark.kind другой, выражение
     -- всегда 0, и прежний порядок сохраняется.
-    CASE WHEN ark.kind = 'place'
-              AND NOT (ari.route_id IS NOT NULL AND ${shownPhotoSql('ari.model')})
+    --
+    -- МАРШРУТ БЕЗ КАДРА — ТОЖЕ В КОНЕЦ (13.12, слово владельца через Эскиза):
+    -- на первой странице /routes 18 карточек из 24 были пустыми синими
+    -- коробками. Кадр у маршрута — любой из тех, что кладёт на карточку
+    -- каталог (routeHasPhotoSql): свой, точки пути, из payload, снимок тура.
+    -- Внутри групп — прежний порядок, а ключом в конце стоит id: без него
+    -- записи с одним названием могли переходить между страницами.
+    CASE WHEN (ark.kind = 'place'
+               AND NOT (ari.route_id IS NOT NULL AND ${shownPhotoSql('ari.model')}))
+           OR (ark.kind = 'route' AND NOT ${routeHasPhotoSql()})
          THEN 1 ELSE 0 END ASC,
     (
       CASE WHEN ark.payload->>'difficulty'    IS NOT NULL THEN 1 ELSE 0 END +
@@ -502,7 +605,8 @@ export async function queryCatalog(filters: CatalogFilters, internal: CatalogInt
       ELSE 1
     END DESC,
     length(COALESCE(ark.description, '')) DESC,
-    ark.title ASC` :
+    ark.title ASC,
+    ark.id ASC` :
     // Выбор маршрута В ПОЛЕ. Первый ключ — род линии, и только он отвечает на
     // вопрос, который человек на тропе задаёт на самом деле: можно ли по ней
     // идти. Полнота карточки осталась вторым ключом — внутри одного рода

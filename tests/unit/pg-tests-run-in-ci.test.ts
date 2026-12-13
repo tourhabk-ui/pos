@@ -790,7 +790,13 @@ describe('pg-тесты доходят до CI', () => {
     // адресом, миграция ставит номер ЦУКС только пустым — это решает SQL на
     // сервере (btrim, FILTER, срез массива). Своя база `mchs_routes_phone_test`,
     // три сцены; локальный прогон файла — меньше секунды: размен честен.
-    const SEQUENTIAL_BUDGET = 82;
+    // Восемьдесят третий (13.12) — `catalog-routes-polish`: порядок «маршрут с
+    // кадром — выше», сортировки «по длине» и «по сложности» и статьи-двойники
+    // «Камчатского лексикона» вне списка /routes. Порядок и отбор решает SQL
+    // (CASE/EXISTS по payload, точкам пути и фото туров, NULLS LAST) — мок
+    // ответил бы на любую форму. Своя база `catalog_routes_polish_test`, четыре
+    // сцены; локальный прогон — около секунды: размен честен.
+    const SEQUENTIAL_BUDGET = 83;
     const count = readdirSync(INTEGRATION).filter((f) => f.endsWith('.pg.test.ts')).length;
     expect(
       count,

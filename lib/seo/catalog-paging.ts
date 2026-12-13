@@ -38,6 +38,25 @@ export function pageSlots(page: number, pages: number, allMax = ALL_PAGES_MAX): 
   return out;
 }
 
+/**
+ * Номера страниц для ОДНОЙ строки пагинации (13.12, «< 1 2 3 … 16 >»): сетка
+ * из 16–17 номеров занимала три-четыре строки. До пяти страниц — все номера;
+ * дальше — не больше пяти слотов вместе с «…», чтобы строка с двумя стрелками
+ * по 44 px помещалась на экране 320 px без переноса:
+ *   начало  — 1 2 3 … N
+ *   середина — 1 … P … N
+ *   конец   — 1 … N-2 N-1 N
+ * Соседние страницы доступны стрелками «назад»/«вперёд».
+ */
+export function compactPageSlots(page: number, pages: number): PageSlot[] {
+  if (pages <= 1) return [];
+  if (pages <= 5) return Array.from({ length: pages }, (_, i) => i + 1);
+  const p = Math.min(Math.max(1, Math.trunc(page) || 1), pages);
+  if (p <= 3) return [1, 2, 3, 'gap', pages];
+  if (p >= pages - 2) return [1, 'gap', pages - 2, pages - 1, pages];
+  return [1, 'gap', p, 'gap', pages];
+}
+
 /** Номер страницы из `?page=`; мусор и ноль — первая. */
 export function parsePage(raw: string): number {
   const n = parseInt(raw || '1', 10);
