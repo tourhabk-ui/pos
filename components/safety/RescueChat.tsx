@@ -24,10 +24,10 @@ interface RescueMsg {
 }
 
 /**
- * Поверхность. `card` — карточка дизайн-системы (радар). `sos` — экран SOS,
- * тёмный всегда, в той же манере, что остальные блоки /sos (белая альфа на
- * тёмном). Не `data-theme="dark"`: он переопределял бы --accent и --danger на
- * острове, а на экране SOS цвет тревоги и кнопок обязан быть одним (token-gate).
+ * Поверхность. `card` — карточка дизайн-системы (радар). `sos` — экран SOS:
+ * непрозрачная светлая поверхность на тех же токенах темы (без стекла и без
+ * `data-theme`: он переопределял бы --accent и --danger на острове, а на экране
+ * SOS цвет тревоги и кнопок обязан быть одним — token-gate).
  */
 type Surface = 'card' | 'sos';
 
@@ -40,10 +40,10 @@ const SKIN: Record<Surface, {
     line: '1px solid var(--border)', bubble: 'var(--bg-hover)', bubbleText: 'var(--text-primary)', input: {},
   },
   sos: {
-    box: { background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 12 },
-    title: 'rgba(255,255,255,0.92)', sub: 'rgba(255,255,255,0.55)', muted: 'rgba(255,255,255,0.45)',
-    line: '1px solid rgba(255,255,255,0.1)', bubble: 'rgba(255,255,255,0.08)', bubbleText: 'rgba(255,255,255,0.9)',
-    input: { background: 'rgba(255,255,255,0.06)', color: 'white', borderColor: 'rgba(255,255,255,0.15)' },
+    box: { background: 'var(--bg-card)', border: '1px solid var(--border-strong)', borderRadius: 12 },
+    title: 'var(--text-primary)', sub: 'var(--text-secondary)', muted: 'var(--text-secondary)',
+    line: '1px solid var(--border-strong)', bubble: 'var(--bg-hover)', bubbleText: 'var(--text-primary)',
+    input: { background: 'var(--bg-card)', color: 'var(--text-primary)', borderColor: 'var(--text-muted)', minHeight: 44, fontSize: 16 },
   },
 };
 
@@ -138,7 +138,7 @@ export default function RescueChat({ className, style, surface = 'card' }: { cla
         <Bot size={16} color="var(--ocean)" />
         <div style={{ textAlign: 'left' }}>
           <div style={{ fontWeight: 600, color: k.title, fontSize: 14 }}>AI Спасатель</div>
-          <div style={{ color: k.sub, fontSize: 11 }}>Экстренные протоколы · работает офлайн</div>
+          <div style={{ color: k.sub, fontSize: 12 }}>Экстренные протоколы · работает офлайн</div>
         </div>
         <span style={{ marginLeft: 'auto', color: k.sub }}>
           {open ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
@@ -181,7 +181,7 @@ export default function RescueChat({ className, style, surface = 'card' }: { cla
             <button
               type="button"
               className="ds-btn ds-btn-primary"
-              style={{ padding: '8px 12px' }}
+              style={{ padding: '8px 12px', minHeight: 44, minWidth: 44 }}
               onClick={() => void send()}
               disabled={loading || !input.trim()}
               aria-label="Отправить"

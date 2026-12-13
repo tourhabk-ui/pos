@@ -12,20 +12,25 @@ export const dynamic = 'force-dynamic';
 const rateLimitMap = new Map<string, number>();
 const RATE_LIMIT_MS = 10 * 60 * 1000;
 
+// .nullish(), а не .optional(): /sos шлёт {lat: null, lng: null, accuracy: null,
+// tourist_name: null, tourist_phone: null} при отказе GPS и пустых полях, а
+// офлайн-очередь и SW досылают ровно это тело. С .optional() сервер отвечал
+// 400 «expected string, received null», и сигнал не доходил ни в БД, ни в
+// Telegram — турист видел «Сохранено — отправим при появлении сети».
 const SOSSchema = z.object({
-  latitude:       z.number().min(-90).max(90).optional(),
-  longitude:      z.number().min(-180).max(180).optional(),
-  lat:            z.number().min(-90).max(90).optional(),
-  lng:            z.number().min(-180).max(180).optional(),
-  accuracy:       z.number().optional(),
-  message:        z.string().max(500).optional(),
-  emergency_type: z.string().optional(),
-  sessionId:      z.string().optional(),
-  tourist_name:   z.string().max(120).optional(),
-  tourist_phone:  z.string().max(30).optional(),
+  latitude:       z.number().min(-90).max(90).nullish(),
+  longitude:      z.number().min(-180).max(180).nullish(),
+  lat:            z.number().min(-90).max(90).nullish(),
+  lng:            z.number().min(-180).max(180).nullish(),
+  accuracy:       z.number().nullish(),
+  message:        z.string().max(500).nullish(),
+  emergency_type: z.string().nullish(),
+  sessionId:      z.string().nullish(),
+  tourist_name:   z.string().max(120).nullish(),
+  tourist_phone:  z.string().max(30).nullish(),
   // Поля mesh-ретрансляции — проставляются узлом-ретранслятором
-  source:         z.enum(['direct', 'mesh_relay']).optional(),
-  relayed_by:     z.string().max(64).optional(),
+  source:         z.enum(['direct', 'mesh_relay']).nullish(),
+  relayed_by:     z.string().max(64).nullish(),
 });
 
 /**

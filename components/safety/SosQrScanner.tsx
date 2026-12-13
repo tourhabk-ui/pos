@@ -198,9 +198,9 @@ export function SosQrScanner() {
         onClick={() => { void start(); }}
         style={{
           display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px',
-          width: '100%', padding: '12px', borderRadius: '12px',
-          background: 'transparent', border: '1px solid rgba(255,255,255,0.25)',
-          color: 'rgba(255,255,255,0.85)', fontSize: '14px', fontWeight: 600,
+          width: '100%', minHeight: '48px', padding: '12px', borderRadius: '10px',
+          background: 'var(--bg-card)', border: '1px solid var(--text-muted)',
+          color: 'var(--text-primary)', fontSize: '14px', fontWeight: 600,
         }}
       >
         <Camera size={16} />
