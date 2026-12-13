@@ -713,11 +713,34 @@ export default function MarketplaceClient({
     setLoading(true);
     setError('');
     setMoreError('');
-    fetch(`/api/hub/marketplace/tours?${params}`)
-      .then(r => {
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        return r.json();
-      })
+    // Без limit роут отдаёт 50 туров по умолчанию: отфильтрованная выдача
+    // больше 50 теряла бы страницы после второй, и адрес ?…&page=3 при
+    // перезагрузке сжимался бы до последней загруженной (Bugbot #4326).
+    // Берём потолок роута (100) и, если туров больше, дочитываем остальное
+    // тем же порядком (день жребия первой части) до показа списка.
+    const fetchChunk = async (offset: number, day: string | null) => {
+      const p = new URLSearchParams(params);
+      p.set('limit', String(MAX_PAGE));
+      if (offset > 0) p.set('offset', String(offset));
+      if (day) p.set('day', day);
+      const r = await fetch(`/api/hub/marketplace/tours?${p}`);
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return (await r.json()) as { tours?: Tour[]; total?: number; day?: string };
+    };
+    (async () => {
+      const first = await fetchChunk(0, null);
+      let list = first.tours ?? [];
+      const totalAll = first.total ?? list.length;
+      const day = typeof first.day === 'string' ? first.day : null;
+      while (list.length > 0 && list.length < totalAll) {
+        const next = await fetchChunk(list.length, day);
+        const seen = new Set(list.map(t => t.id));
+        const fresh = (next.tours ?? []).filter(t => !seen.has(t.id));
+        if (fresh.length === 0) break;
+        list = [...list, ...fresh];
+      }
+      return { ...first, tours: list };
+    })()
       .then(data => {
         if (data?.tours) setTours(data.tours);
         if (data?.total != null) setTotal(data.total);

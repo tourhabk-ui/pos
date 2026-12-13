@@ -107,9 +107,11 @@ export async function generateMetadata(
   const paged = pageNo !== null && pageNo > 1 && robotsMeta.robots === undefined;
   const pagedUrl = paged ? SITE + '/catalog?page=' + pageNo : null;
   // hreflang страницы N называет её же адрес: ru и x-default на /catalog
-  // спорили бы с canonical /catalog?page=N (Bugbot #4326).
+  // спорили бы с canonical /catalog?page=N (Bugbot #4326). Китайской пары у
+  // страницы N нет: /zh/catalog называет ru-парой /catalog, поэтому zh-CN
+  // здесь не объявляется — иначе связка языков невзаимна.
   const languages = pagedUrl
-    ? { ...catalogHreflang(SITE), ru: pagedUrl, 'x-default': pagedUrl }
+    ? { ru: pagedUrl, 'x-default': pagedUrl }
     : catalogHreflang(SITE);
   const pageTitle = pagedUrl ? 'Туры на Камчатку — страница ' + pageNo : title;
   return {
