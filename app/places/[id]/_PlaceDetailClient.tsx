@@ -624,8 +624,8 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
                   {list.map((r) => (
                     <li key={r.id}>
                       <a href={routeSlugPath(r.slug ?? r.id)} className={linkCls}>
-                        <span className="line-clamp-2 min-w-0">{r.title}</span>
-                        <span className="shrink-0 text-xs text-[var(--text-muted)] tabular-nums">{routeMeta(r)}</span>
+                        <span className="line-clamp-2 min-w-0 flex-1 [overflow-wrap:anywhere]">{r.title}</span>
+                        <span className="min-w-0 max-w-[50%] text-right text-xs text-[var(--text-muted)] tabular-nums [overflow-wrap:anywhere]" data-place-link-meta>{routeMeta(r)}</span>
                       </a>
                     </li>
                   ))}
@@ -649,8 +649,8 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
                   {place.nearby.map((n) => (
                     <li key={n.id}>
                       <a href={`/places/${n.slug ?? n.id}`} className={linkCls}>
-                        <span className="line-clamp-2 min-w-0">{n.name}</span>
-                        <span className="shrink-0 text-xs text-[var(--text-muted)] tabular-nums">{n.distanceKm} км</span>
+                        <span className="line-clamp-2 min-w-0 flex-1 [overflow-wrap:anywhere]">{n.name}</span>
+                        <span className="shrink-0 whitespace-nowrap text-xs text-[var(--text-muted)] tabular-nums" data-place-link-meta>{n.distanceKm} км</span>
                       </a>
                     </li>
                   ))}

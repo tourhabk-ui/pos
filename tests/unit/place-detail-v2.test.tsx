@@ -83,6 +83,24 @@ describe('пять чистых блоков', () => {
     expect(container.textContent).not.toMatch(/Что знать|Коротко|Безопасность и связь|Дальше/);
   });
 
+  it('строки маршрутов и «Рядом» не распирают страницу на 390 px: подпись длины сжимается и переносится', async () => {
+    const long = { ...PLACE, routes: [
+      { id: 'r9', slug: 'x', title: 'Вулкан Мутновский', activityType: 'hiking', difficulty: 'medium', distanceKm: null, distanceWithApproachKm: 11, durationHours: null, linkKind: 'waypoint' },
+    ] } as unknown as PlaceData;
+    const { container } = await card(long);
+    const metas = [...container.querySelectorAll('[data-place-block="next"] [data-place-link-meta]')];
+    expect(metas.length).toBe(2);
+    const route = metas[0];
+    expect(route.textContent).toContain('11 км вместе с подъездом');
+    // Длинная подпись не shrink-0: иначе ряд шире экрана и страница получает горизонтальный скролл.
+    expect(route.className).not.toMatch(/shrink-0/);
+    expect(route.className).toMatch(/min-w-0/);
+    expect(route.className).toMatch(/max-w-\[50%\]/);
+    expect(route.className).toMatch(/overflow-wrap:anywhere/);
+    // Заголовок строки занимает остаток и тоже переносится.
+    expect(route.previousElementSibling?.className).toMatch(/min-w-0 flex-1/);
+  });
+
   it('всё внутри <main>, H1 один, плоская шапка и компактный герой', async () => {
     const { container } = await card(PLACE);
     const main = container.querySelector('main#place-content')!;
