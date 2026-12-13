@@ -59,19 +59,22 @@ export default function ReliefChart({ points, minM, maxM, source, note }: Props)
         </span>
         <span className="tabular-nums">{km < 10 ? km.toFixed(1) : Math.round(km)} км</span>
       </figcaption>
-      <div className="relative w-full h-28 rounded-lg overflow-hidden border border-[var(--border)]"
+      {/* Подписи высот — в своей колонке слева, а не поверх графика: линия
+          профиля начинается у левого края и перечёркивала «487 м» / «490 м»
+          (13.12). Колонка стоит рядом с графиком, а не над ним: линия подписей не касается. */}
+      <div className="flex w-full h-28 rounded-lg overflow-hidden border border-[var(--border)]"
         style={{ background: 'color-mix(in srgb, var(--success) 6%, var(--bg-card))' }}>
-        <svg className="w-full h-full" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none"
+        <div className="flex w-12 shrink-0 flex-col justify-between border-r border-[var(--border)] bg-[var(--bg-card)] px-1.5 py-1.5 text-[10px] tabular-nums leading-none text-[var(--text-secondary)]" data-testid="relief-axis">
+          <span>{top} м</span>
+          <span>{bottom} м</span>
+        </div>
+        <svg className="h-full min-w-0 flex-1" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none"
           role="img" aria-label={`Профиль высот: от ${bottom} до ${top} м на ${km.toFixed(1)} км`}>
           <polyline points={`0,${H} ${line} ${W},${H}`}
             fill="color-mix(in srgb, var(--success) 14%, transparent)" stroke="none" />
           <polyline points={line} fill="none" stroke="var(--success)" strokeWidth="2"
             strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
         </svg>
-        {/* Подписи — HTML поверх, а не текст в SVG: preserveAspectRatio="none"
-            растягивает буквы вместе с графиком. */}
-        <span className="absolute left-1.5 top-1 text-[10px] tabular-nums text-[var(--text-secondary)]">{top} м</span>
-        <span className="absolute left-1.5 bottom-1 text-[10px] tabular-nums text-[var(--text-secondary)]">{bottom} м</span>
       </div>
       {note && <p className="mt-1.5 text-[11px] text-[var(--text-muted)] leading-snug">{note}</p>}
     </figure>

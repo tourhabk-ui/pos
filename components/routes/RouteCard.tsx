@@ -89,9 +89,9 @@ import PlaceCard from './PlaceCard';
 import RoutePathCard from './RoutePathCard';
 import TourCard from './TourCard';
 
-export default function RouteCard({ route, eager = false }: { route: RouteItem; eager?: boolean }) {
+export default function RouteCard({ route, eager = false, compactNoPhoto = false }: { route: RouteItem; eager?: boolean; compactNoPhoto?: boolean }) {
   if (route.kind === 'place') return <PlaceCard route={route} eager={eager} />;
-  if (route.kind === 'route') return <RoutePathCard route={route} eager={eager} />;
+  if (route.kind === 'route') return <RoutePathCard route={route} eager={eager} compactNoPhoto={compactNoPhoto} />;
   if (route.kind === 'tour')  return <TourCard route={route} />;
   // fallback
   return <LegacyCard route={route} />;

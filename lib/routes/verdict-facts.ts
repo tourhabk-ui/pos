@@ -33,6 +33,8 @@ export interface VerdictFact {
   value: string;
   /** Приглушённая строка: «не смогли узнать». */
   dim: boolean;
+  /** Строка без подписи: «Закрытий нет» (карточка), а не «Закрытые точки: …». */
+  bare?: boolean;
 }
 
 export interface VerdictFactsOptions {
@@ -42,6 +44,15 @@ export interface VerdictFactsOptions {
    * предупреждение читалось бы как «его нет».
    */
   maxAlerts?: number;
+  /**
+   * Слова экрана (карточка маршрута, 13.12): «Закрытий нет» вместо админского
+   * «Закрытые точки: администратор не отмечал». Ответ Кузьмича и MCP этого не
+   * задают и читают прежние слова. Применяется только к проверенному
+   * пустому списку: «не смогли узнать» (null) остаётся «не смогли узнать».
+   */
+  screenWording?: boolean;
+  /** Не печатать «Сезон»: причина вердикта уже сказала «вне сезона». */
+  omitSeason?: boolean;
 }
 
 /** Строка факта: что спросили и что ответили. `null` называется словами. */
@@ -78,7 +89,9 @@ export function verdictFactLines(s: RouteSignals, opts: VerdictFactsOptions = {}
       // «Нет» читалось как проверка точек. Закрытие — отметка администратора,
       // и её отсутствие ничего не проверяет (15.10, §0).
       : s.closures.length === 0
-        ? { label: 'Закрытые точки', value: 'администратор не отмечал', dim: false }
+        ? (opts.screenWording
+          ? { label: 'Закрытые точки', value: 'Закрытий нет', dim: false, bare: true }
+          : { label: 'Закрытые точки', value: 'администратор не отмечал', dim: false })
         : {
             label: 'Закрытые точки',
             value: s.closures.map((c) => (c.reason ? `${c.place} — ${c.reason}` : c.place)).join(' · '),
@@ -103,7 +116,7 @@ export function verdictFactLines(s: RouteSignals, opts: VerdictFactsOptions = {}
     }
   }
 
-  if (s.inSeason !== null) {
+  if (s.inSeason !== null && !opts.omitSeason) {
     out.push({ label: 'Сезон', value: s.inSeason ? 'маршрут в своём сезоне' : 'маршрут вне сезона', dim: false });
   }
 

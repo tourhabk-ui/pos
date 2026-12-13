@@ -40,7 +40,7 @@ import {
   routeTourPriceOf,
   type RouteTourPrice,
 } from '@/lib/routes/route-tour-price';
-import { shownDifficultyCode, DIFFICULTY_FILTER_SPELLINGS } from '@/lib/routes/difficulty-scale';
+import { shownDifficultyCode, DIFFICULTY_FILTER_SPELLINGS, DIFFICULTY_SCALE } from '@/lib/routes/difficulty-scale';
 
 /**
  * Сложность записи каталога одним выражением — для выборки и для фильтра
@@ -52,6 +52,22 @@ export function routeDifficultySql(a: string): string {
   return `COALESCE((SELECT NULLIF(btrim(kd.difficulty), '') FROM kamchatka_routes kd
                      WHERE ${a}.kind = 'route' AND (kd.id = ${a}.id OR kd.ark_id = ${a}.id) LIMIT 1),
                    ${a}.payload->>'difficulty')`;
+}
+
+/**
+ * «Лёгкий», опровергнутый числами самой записи маршрута (lib/routes/
+ * difficulty-scale, contradictedEasy): длина от 10 км или набор от 400 м.
+ * Тот же предикат, что скрывает бейдж «Лёгкий» на карточке, — но в SQL, чтобы
+ * фильтр «Лёгкий» и счётчик «Для первого раза» не отличались от того, что
+ * видно на плитках (Bugbot к #4321: 37–45 км попадали в выдачу «лёгких», а
+ * бейджа у них не было). Скаляр без соединений: то же условие стоит в запросе
+ * счёта. Пороги — из шкалы, не вторая копия чисел.
+ */
+export function routeContradictedEasySql(a: string): string {
+  const easy = DIFFICULTY_SCALE[0];
+  return `EXISTS (SELECT 1 FROM kamchatka_routes kce
+                  WHERE ${a}.kind = 'route' AND (kce.id = ${a}.id OR kce.ark_id = ${a}.id)
+                    AND (kce.distance_km >= ${Number(easy.maxKm)} OR kce.elevation_gain_m >= ${Number(easy.maxGainM)}))`;
 }
 
 /** Число из базы — только положительное: 0 и мусор у дистанции — «не записано», а не «0 км». */
@@ -353,6 +369,11 @@ export async function queryCatalog(filters: CatalogFilters, internal: CatalogInt
     conditions.push(`lower(${routeDifficultySql('ark')}) = ANY($${idx}::text[])`);
     params.push(DIFFICULTY_FILTER_SPELLINGS[difficulty]);
     idx++;
+    // «Лёгкий», опровергнутый числами записи, карточка не показывает — значит,
+    // и в выдачу «Лёгкий» / «Для первого раза» он не идёт.
+    if (difficulty === 'easy') {
+      conditions.push(`NOT ${routeContradictedEasySql('ark')}`);
+    }
   }
   // Фильтр по цене — по цене туров маршрута (lib/routes/route-tour-price).
   // Скалярным выражением: то же условие стоит в запросе счёта, где соединений

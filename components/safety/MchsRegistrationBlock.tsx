@@ -140,9 +140,10 @@ export default function MchsRegistrationBlock({
             значит спрятано — если онлайн-форма недоступна, человек обязан
             найти почтовый и очный путь, поэтому они здесь, а не «где-то на
             сайте ведомства». `<details>` работает без JS и без сети (§8). */}
-        <details className="border-t border-[var(--border)] pt-3">
-          <summary className="flex min-h-[44px] cursor-pointer list-none items-center text-xs font-semibold text-[var(--ocean)] transition-opacity duration-200 hover:opacity-80">
-            Как подать заявку и что указать
+        <details className="group border-t border-[var(--border)] pt-3">
+          <summary className="flex min-h-[44px] cursor-pointer list-none items-center justify-between gap-2 text-xs font-semibold text-[var(--ocean)] transition-opacity duration-200 hover:opacity-80">
+            <span>Как подать заявку в МЧС и что указать</span>
+            <span aria-hidden="true" className="transition-transform group-open:rotate-180">▾</span>
           </summary>
 
           <ul className="mt-2 space-y-2">
