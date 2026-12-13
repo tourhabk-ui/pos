@@ -8,7 +8,7 @@ import { OWN_ROUTE_EVENT, OWN_ROUTE_ANCHOR } from '@/components/places/PlaceOwnR
 
 /**
  * Строка из трёх кнопок первого экрана (макет Эскиза v2, слово владельца
- * 12.12): «Навигатор · В закладки · Поделиться», каждая 44 px, сплошные, без
+ * 12.12): «Навигатор · В закладки · Поделиться», каждая ≥44 px, сплошные, без
  * стекла. Не липнет: на карточке нет второй фиксированной полосы, SOS — в шапке.
  *
  * «Навигатор» — наш расчёт пути по дорожному графу (PlaceOwnRoute на этой же
@@ -33,8 +33,8 @@ export default function PlaceActionsRow({ placeId, name }: { placeId: string; na
     document.getElementById(OWN_ROUTE_ANCHOR)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
-  const btn = 'flex h-11 min-w-0 flex-1 items-center justify-center gap-[5px] whitespace-nowrap rounded-[10px] border border-[var(--border)] bg-[var(--bg-card)] px-1 text-[12.5px] font-semibold text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]';
-  const ic = 'h-[17px] w-[17px] shrink-0 text-[var(--ocean)]';
+  const btn = 'flex min-h-[44px] min-w-0 flex-1 flex-col items-center justify-center gap-0.5 whitespace-nowrap rounded-[10px] border border-[var(--border)] bg-[var(--bg-card)] px-1 py-1 text-[11px] font-semibold leading-tight text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)] sm:h-11 sm:flex-row sm:gap-[5px] sm:py-0 sm:text-[12.5px]';
+  const ic = 'h-4 w-4 shrink-0 text-[var(--ocean)] sm:h-[17px] sm:w-[17px]';
 
   return (
     <div data-place-actions>
