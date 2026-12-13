@@ -2384,6 +2384,7 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
 
       // Следующий прогон закрывает остальное; «связались» после передачи П1 — тоже закрыто, без сообщения.
       vi.mocked(sendPdAlert).mockClear();
+      await pool.query(`DELETE FROM cron_leases WHERE agent_id = 'lead-followups'`);
       const again = await GET(new NextRequest('http://localhost/api/cron/followups', { headers: { authorization: `Bearer ${CRON_SECRET}` } }));
       expect(await again.json()).toMatchObject({ processed: 5, sent: 0, skipped: 5 });
       expect(vi.mocked(sendPdAlert)).not.toHaveBeenCalled();
