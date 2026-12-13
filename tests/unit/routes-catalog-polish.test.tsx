@@ -432,3 +432,22 @@ describe('Bugbot 13.12: шесть замечаний к каталогу', () =
     expect(iconClasses(known.cls)).toContain('mountain');
   });
 });
+
+describe('Bugbot 13.12, второй круг', () => {
+  it('пагинация: у узкого и широкого наборов разные ключи — при смене страницы номера не путаются и не дублируются', () => {
+    const errors: string[] = [];
+    const spy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => { errors.push(args.map(String).join(' ')); });
+    const hrefFor = (p: number) => `/routes?page=${p}`;
+    const { container, rerender } = render(<CatalogPagination page={2} pages={5} hrefFor={hrefFor} onPage={() => {}} />);
+    for (const p of [3, 5, 1, 4, 2]) rerender(<CatalogPagination page={p} pages={5} hrefFor={hrefFor} onPage={() => {}} />);
+    for (const p of [1, 3, 8, 14, 16]) rerender(<CatalogPagination page={p} pages={16} hrefFor={hrefFor} onPage={() => {}} />);
+    spy.mockRestore();
+    expect(errors.filter((e) => /same key|unique "key"/i.test(e))).toEqual([]);
+    const nav = container.querySelector('nav[aria-label="Страницы каталога"]')!;
+    const narrow = [...nav.children].filter((el) => el.className.split(' ').includes('sm:hidden')).map((el) => el.textContent).join('');
+    const wide = [...nav.children].filter((el) => el.className.split(' ').includes('sm:inline-flex')).map((el) => el.textContent).join('');
+    expect(narrow).toBe('1…1516');
+    expect(wide).toBe('1…141516');
+    expect(nav.querySelectorAll('[aria-current="page"]')).toHaveLength(2);
+  });
+});

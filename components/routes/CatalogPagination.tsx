@@ -41,13 +41,13 @@ export default function CatalogPagination({
   // дереве доступности и не ловит фокус; ссылки обоих наборов есть в HTML.
   const renderSlots = (list: PageSlot[], visibility: string) => list.map((slot, i) =>
     slot === 'gap' ? (
-      <span key={`gap-${i}`} className={`${visibility} h-11 w-5 flex-none items-center justify-center text-sm text-[var(--text-muted)]`} aria-hidden="true">…</span>
+      <span key={`${visibility}-gap-${i}`} className={`${visibility} h-11 w-5 flex-none items-center justify-center text-sm text-[var(--text-muted)]`} aria-hidden="true">…</span>
     ) : slot === page ? (
-      <span key={slot} aria-current="page" aria-label={`Страница ${slot}, текущая`} className={visibility + ' ' + btnBox + ' bg-[var(--accent)] font-semibold text-[var(--on-accent)]'}>
+      <span key={`${visibility}-${slot}`} aria-current="page" aria-label={`Страница ${slot}, текущая`} className={visibility + ' ' + btnBox + ' bg-[var(--accent)] font-semibold text-[var(--on-accent)]'}>
         {slot}
       </span>
     ) : (
-      <Link key={slot} href={hrefFor(slot)} onClick={go(slot)} aria-label={`Страница ${slot}`} className={visibility + ' ' + btnBox + ' text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'}>
+      <Link key={`${visibility}-${slot}`} href={hrefFor(slot)} onClick={go(slot)} aria-label={`Страница ${slot}`} className={visibility + ' ' + btnBox + ' text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'}>
         {slot}
       </Link>
     ),
