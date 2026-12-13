@@ -1523,6 +1523,14 @@
     ]
   },
   {
+    "src": "/api/images/s3/photos/laguna-expedition/okhotskoe-more-cover-clean.jpg",
+    "widths": [
+      320,
+      640,
+      1280
+    ]
+  },
+  {
     "src": "/api/images/s3/photos/laguna-expedition/okhotskoe-more-cover.jpg",
     "widths": [
       320,

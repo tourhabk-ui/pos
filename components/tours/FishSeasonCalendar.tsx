@@ -83,12 +83,19 @@ export default function FishSeasonCalendar({ species, tourMonths = null }: Props
       {/* Все 12 месяцев доступны на 390 px (Эскиз 13.12): лента прокручивается
           вбок внутри карточки, а не обрезается на июне; `min-w-0` не даёт
           минимальной ширине таблицы раздвинуть колонку страницы, справа мягкое
-          затухание и подсказка. */}
-      <ScrollFade data-testid="fish-calendar-scroll" className="ds-card p-4 overflow-x-auto max-w-full min-w-0">
-        <div className="min-w-[520px]">
+          затухание и подсказка.
+
+          Колонка с названиями рыб закреплена слева (Эскиз 13.12, проверка #4326
+          в 390 px: при прокрутке к августу–декабрю не было видно, чья это
+          полоса): sticky left-0, непрозрачный фон карточки (var(--bg-card), тот
+          же, что у .ds-card — месяцы не просвечивают под названием) и лёгкая
+          правая граница. Левый отступ карточки перенесён внутрь закреплённых
+          ячеек (pl-4), иначе при прокрутке название «уезжало» бы на 16 px. */}
+      <ScrollFade data-testid="fish-calendar-scroll" className="ds-card py-4 overflow-x-auto max-w-full min-w-0">
+        <div className="min-w-[540px] pr-4">
           {/* Шапка месяцев */}
-          <div className="grid items-center" style={{ gridTemplateColumns: '8.5rem repeat(12, 1fr)' }}>
-            <span />
+          <div className="grid items-center" style={{ gridTemplateColumns: '8rem repeat(12, 1fr)' }}>
+            <span aria-hidden className="sticky left-0 z-10 self-stretch bg-[var(--bg-card)] border-r border-[var(--border)]" />
             {MONTH_SHORT.map((m, i) => (
               <span
                 key={m}
@@ -105,11 +112,12 @@ export default function FishSeasonCalendar({ species, tourMonths = null }: Props
             <div
               key={sp.id}
               className="grid items-center border-t border-[var(--border)]"
-              style={{ gridTemplateColumns: '8.5rem repeat(12, 1fr)', minHeight: 40 }}
+              style={{ gridTemplateColumns: '8rem repeat(12, 1fr)', minHeight: 40 }}
             >
               <Link
                 href={`/fish/${sp.id}`}
-                className="flex items-center gap-2 pr-2 text-sm font-medium text-[var(--text-primary)] hover:text-[var(--accent)] transition-colors"
+                data-testid="fish-calendar-name"
+                className="sticky left-0 z-10 self-stretch flex items-center gap-2 pl-4 pr-2 bg-[var(--bg-card)] border-r border-[var(--border)] text-sm font-medium text-[var(--text-primary)] hover:text-[var(--accent)] transition-colors"
               >
                 <span className="w-2 h-2 rounded-full shrink-0" style={{ background: sp.color }} />
                 <span className="truncate">{sp.name}</span>
