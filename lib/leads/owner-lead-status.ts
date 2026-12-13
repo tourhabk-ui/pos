@@ -156,7 +156,10 @@ export async function changeLeadStatus(args: {
           -- Ничейную заявку статусом не занимают (14.12): сначала «Взять заявку»
           -- (пустая смена ниже), потом отметки. Иначе любая компания одним
           -- «Потерян» забирала ничейную и закрывала её для всех.
-          AND NOT ($2::text IS NOT NULL AND prev.operator_id IS NULL AND $5::uuid IS NOT NULL)
+          -- Отменённую клиентом это не касается: её статус не меняется и так, а
+          -- заметка к ней пишется без занятия (1427).
+          AND NOT ($2::text IS NOT NULL AND prev.operator_id IS NULL AND $5::uuid IS NOT NULL
+                   AND prev.status <> '${LEAD_CLIENT_CANCELLED}')
           AND (($2::text IS NOT NULL AND $2::text IS DISTINCT FROM prev.status AND prev.status <> '${LEAD_CLIENT_CANCELLED}')
                OR $3::boolean
                OR (prev.operator_id IS NULL AND $5::uuid IS NOT NULL AND prev.status <> '${LEAD_CLIENT_CANCELLED}'))
@@ -195,7 +198,8 @@ export async function changeLeadStatus(args: {
             COALESCE(upd.status, prev.status) AS status,
             CASE WHEN upd.id IS NULL THEN prev.notes ELSE upd.notes END AS notes,
             prev.status AS prev_status,
-            ($2::text IS NOT NULL AND prev.operator_id IS NULL AND $5::uuid IS NOT NULL) AS claim_first,
+            ($2::text IS NOT NULL AND prev.operator_id IS NULL AND $5::uuid IS NOT NULL
+             AND prev.status <> '${LEAD_CLIENT_CANCELLED}') AS claim_first,
             (SELECT id::text FROM closed) AS closed_id,
             (SELECT id::text FROM note) AS notice_id,
             (SELECT state FROM note) AS notice_state,
