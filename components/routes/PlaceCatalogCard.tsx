@@ -7,8 +7,9 @@ import { LOCATION_TYPE_LABELS } from '@/components/places/types';
 import { catalogHref } from '@/lib/routes/url-slug';
 import { distanceKm } from './place-horizons';
 import { useAnchor } from './useAnchor';
-import { placeToursLine } from '@/lib/places/place-tours-line';
+import { placeToursShort } from '@/lib/places/place-tours-line';
 import { ownCardPhotoUrl } from '@/lib/routes/card-image';
+import { placeClosure } from '@/lib/routes/closures';
 
 /*
  * Чистая карточка места в каталоге /places (макет Эскиза v2 «03-places-stalo»,
@@ -17,14 +18,23 @@ import { ownCardPhotoUrl } from '@/lib/routes/card-image';
  * месту», стрелка справа.
  *
  * Правила (в том числе Сыщика, SEO):
- *  - вся карточка — ОДНА ссылка на страницу места; вложенных <a> нет. «1 тур
- *    к месту» и подпись автора снимка — текст внутри этой ссылки, а не
- *    отдельные ссылки (блок «Туры к этому месту» открывается на странице места);
+ *  - вся карточка — ОДНА ссылка на страницу места; вложенных <a> нет. «1 тур»
+ *    (13.12: без хвоста «к месту», он висел на второй строке) и подпись автора
+ *    снимка — текст внутри этой ссылки, а не отдельные ссылки (блок «Туры к
+ *    этому месту» открывается на странице места);
  *  - сердечка избранного на снимке нет (избранное — на странице места);
  *  - «Закрыто» — только на карточке самого места и только по его собственной
- *    записи isOpen === false. TRUE — умолчание у всех мест («никто не закрыл»,
+ *    записи isOpen === false либо по подтверждённому закрытию самого места
+ *    (placeClosure(urlSlug)?.closed === true, как у Мутновского: в живой базе
+ *    у него is_open = true, а закрытие записано в lib/routes/closures). Список
+ *    закрытий — статичный модуль без обращений к базе, поэтому сервер и
+ *    клиент считают одно и то же. Статус-совет без closed (Ключевская Сопка)
+ *    бейджа не даёт. TRUE — умолчание у всех мест («никто не закрыл»,
  *    а не «проверили — открыто»), поэтому об открытости карточка молчит
- *    (15.10, §0); чужие и общие ограничения сюда не попадают;
+ *    (15.10, §0); чужие и общие ограничения сюда не попадают. Бейдж —
+ *    сплошная непрозрачная заливка --danger с --on-danger (≥ 4.5:1 в обеих
+ *    темах: 6.47 в светлой, 5.65 в тёмной), без стекла и прозрачности: это
+ *    знак закрытия, а не украшение;
  *  - нет снимка — нет и пустой рамки под него.
  * Карточка общая для каталога только с lockedKind="place"; PlaceCard
  * (подборки, планировщик) не тронута.
@@ -41,8 +51,8 @@ export default function PlaceCatalogCard({ route, eager = false }: { route: Rout
   }, [anchor, route.lat, route.lng]);
 
   const href = route.href ?? catalogHref(route, '/places');
-  const toursLine = placeToursLine(route.placeTours);
-  const closed = route.isOpen === false;
+  const toursLine = placeToursShort(route.placeTours);
+  const closed = route.isOpen === false || placeClosure(route.urlSlug)?.closed === true;
 
   return (
     <article className="overflow-hidden rounded-[14px] border border-[var(--border)] bg-[var(--bg-card)]" data-place-card>
@@ -80,11 +90,7 @@ export default function PlaceCatalogCard({ route, eager = false }: { route: Rout
             </p>
             {closed && (
               <span
-                className="mt-2 inline-block rounded-md border px-2 py-[3px] text-[13px] font-bold text-[var(--danger)]"
-                style={{
-                  background: 'color-mix(in srgb, var(--danger) 8%, var(--bg-card))',
-                  borderColor: 'color-mix(in srgb, var(--danger) 30%, var(--bg-card))',
-                }}
+                className="mt-2 inline-block rounded-md bg-[var(--danger)] px-2 py-[3px] text-[13px] font-bold text-[var(--on-danger)]"
                 data-testid="place-card-closed"
               >
                 Закрыто
