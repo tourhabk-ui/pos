@@ -26,7 +26,8 @@
 --     оператор или администратор поставил вместо него, не перетирается;
 --   • партнёру laguna-expedition — подпись «Лагуна Экспедиция» для нового
 --     адреса (карточка пишет «Фото: Лагуна Экспедиция»); записанное прежде
---     остаётся.
+--     остаётся; подпись старого адреса снимается, раз ни один тур его не
+--     показывает.
 --
 -- Идемпотентна, без BEGIN/COMMIT: повтор ничего не меняет (старого адреса
 -- в туре уже нет). Старый файл в хранилище не удалён (удаление объектов —
@@ -52,16 +53,37 @@ UPDATE operator_tours t
      OR '/api/images/s3/photos/laguna-expedition/okhotskoe-more-cover.jpg' = ANY (t.photos)
    );
 
-UPDATE partners
-   SET gallery_credits = COALESCE(gallery_credits, '{}'::jsonb)
-         || jsonb_build_object(
-              '/api/images/s3/photos/laguna-expedition/okhotskoe-more-cover-clean.jpg',
-              'Лагуна Экспедиция')
-         || COALESCE(gallery_credits, '{}'::jsonb),
+-- Подпись: новому адресу — «Лагуна Экспедиция» (записанная прежде подпись того
+-- же адреса побеждает), старому — снимается, если ни один тур партнёра его уже
+-- не показывает: подписи ведутся по снимкам, что стоят у туров (так же судит
+-- сторож операторов — подписанный адрес без тура лишний).
+UPDATE partners p
+   SET gallery_credits = (
+         jsonb_build_object(
+           '/api/images/s3/photos/laguna-expedition/okhotskoe-more-cover-clean.jpg',
+           'Лагуна Экспедиция')
+         || COALESCE(p.gallery_credits, '{}'::jsonb)
+       ) - CASE
+             WHEN EXISTS (
+               SELECT 1 FROM operator_tours t
+                WHERE t.operator_id::text = p.id::text
+                  AND '/api/images/s3/photos/laguna-expedition/okhotskoe-more-cover.jpg' = ANY (t.photos)
+             ) THEN ''
+             ELSE '/api/images/s3/photos/laguna-expedition/okhotskoe-more-cover.jpg'
+           END,
        updated_at = NOW()
- WHERE slug = 'laguna-expedition'
-   AND NOT (COALESCE(gallery_credits, '{}'::jsonb)
-            ? '/api/images/s3/photos/laguna-expedition/okhotskoe-more-cover-clean.jpg');
+ WHERE p.slug = 'laguna-expedition'
+   AND (
+     (p.gallery_credits ->> '/api/images/s3/photos/laguna-expedition/okhotskoe-more-cover-clean.jpg') IS NULL
+     OR (
+       (p.gallery_credits ->> '/api/images/s3/photos/laguna-expedition/okhotskoe-more-cover.jpg') IS NOT NULL
+       AND NOT EXISTS (
+         SELECT 1 FROM operator_tours t
+          WHERE t.operator_id::text = p.id::text
+            AND '/api/images/s3/photos/laguna-expedition/okhotskoe-more-cover.jpg' = ANY (t.photos)
+       )
+     )
+   );
 
 DO $$
 DECLARE
