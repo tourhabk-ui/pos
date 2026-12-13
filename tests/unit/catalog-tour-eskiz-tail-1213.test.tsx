@@ -6,8 +6,8 @@
  *  3. блок «Отзывы» без отзывов не рисуется (плашка «Пока никто не оставил
  *     отзыв» убрана), но гость по ссылке #reviews из просьбы об отзыве после
  *     тура всё равно получает форму;
- *  4. обложка тура «Охотское море» — кадр с заблюренным госномером под новым
- *     ключом, а не исходник с читаемым номером.
+ *  4. обложка тура «Охотское море» — кадр с заблюренным госномером залит под
+ *     новым ключом заранее (адрес туру меняет следующий PR, миграция 1550).
  */
 import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -47,6 +47,9 @@ const REVIEW = {
   id: 1, author_name: 'Анна', author_city: null, rating: 5, comment: 'Отличный тур', trip_date: null,
   operator_reply: null, photos: [],
 };
+
+// jsdom не знает scrollIntoView.
+Element.prototype.scrollIntoView = function () {};
 
 afterEach(() => { cleanup(); window.location.hash = ''; });
 
@@ -99,6 +102,21 @@ describe('3. блок «Отзывы» без отзывов', () => {
     expect(screen.getByTestId('review-form')).toBeTruthy();
   });
 
+  it('ссылка #reviews: после появления секции страница к ней прокручивается (Bugbot #4331)', async () => {
+    const scroll = vi.fn();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scroll;
+    try {
+      window.location.hash = '#reviews';
+      const { container } = render(<TourDetailClient tour={TOUR} reviews={[]} />);
+      await waitFor(() => expect(scroll).toHaveBeenCalled());
+      expect((scroll.mock.contexts[0] as Element).id).toBe('reviews');
+      expect(container.querySelector('#reviews')).not.toBeNull();
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
   it('ссылка #reviews из просьбы об отзыве: без отзывов показывается только форма, без плашки', async () => {
     window.location.hash = '#reviews';
     const { container } = render(<TourDetailClient tour={TOUR} reviews={[]} />);
@@ -110,7 +128,6 @@ describe('3. блок «Отзывы» без отзывов', () => {
 
 describe('4. обложка «Охотского моря» без читаемого госномера', () => {
   const NEW_KEY = 'photos/laguna-expedition/okhotskoe-more-cover-clean';
-  const mig = readFileSync(join(ROOT, 'migrations/1550_okhotskoe_more_cover_plate_blur.sql'), 'utf-8');
   const marker = JSON.parse(readFileSync(join(ROOT, MARKER), 'utf-8')) as { items: Array<{ file: string; key: string }> };
   const manifest = JSON.parse(readFileSync(join(ROOT, 'lib/images/photo-variants.json'), 'utf-8')) as Array<{ src: string; widths: number[] }>;
 
@@ -124,14 +141,6 @@ describe('4. обложка «Охотского моря» без читаем�
       expect(typeof checkItem(row, ROOT), String(checkItem(row, ROOT))).toBe('object');
     }
     expect(manifest.find((m) => m.src === '/api/images/s3/' + NEW_KEY + '.jpg')?.widths).toEqual([320, 640, 1280]);
-  });
-
-  it('миграция меняет у тура старый адрес обложки на новый, не трогая чужое', () => {
-    expect(mig).toContain("t.slug = 'lagexp-okhotskoe-more'");
-    expect(mig).toContain('/api/images/s3/photos/laguna-expedition/okhotskoe-more-cover.jpg');
-    expect(mig).toContain('/api/images/s3/' + NEW_KEY + '.jpg');
-    expect(mig).toMatch(/array_replace/);
-    expect(mig).not.toMatch(/\bBEGIN\b;|\bCOMMIT\b;/);
   });
 
   it('чистый кадр отличается от исходника и не больше его по размеру кадра', () => {

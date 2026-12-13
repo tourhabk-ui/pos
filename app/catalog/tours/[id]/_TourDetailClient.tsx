@@ -402,17 +402,18 @@ function TourDetailInner({ compactDates = null, tour, reviews = [], askSeatsFirs
   // отзыв оставить было бы негде.
   const [reviewsLinked, setReviewsLinked] = useState(false);
   useEffect(() => {
-    const check = () => {
-      const linked = window.location.hash === `#${TOUR_REVIEWS_ANCHOR}`;
-      setReviewsLinked(linked);
-      if (linked) {
-        requestAnimationFrame(() => document.getElementById(TOUR_REVIEWS_ANCHOR)?.scrollIntoView({ block: 'start' }));
-      }
-    };
+    const check = () => setReviewsLinked(window.location.hash === `#${TOUR_REVIEWS_ANCHOR}`);
     check();
     window.addEventListener('hashchange', check);
     return () => window.removeEventListener('hashchange', check);
   }, []);
+  // Прокрутка — отдельным эффектом от reviewsLinked: он срабатывает после
+  // коммита, когда секция #reviews уже в DOM (при пустом списке её не было в
+  // первом HTML, и браузер на якорь сам не встаёт). Bugbot #4331.
+  const noReviews = reviews.length === 0;
+  useEffect(() => {
+    if (reviewsLinked && noReviews) document.getElementById(TOUR_REVIEWS_ANCHOR)?.scrollIntoView({ block: 'start' });
+  }, [reviewsLinked, noReviews]);
   const sharedDate = useTourDate();
   useEffect(() => {
     if (typeof IntersectionObserver === 'undefined') {
