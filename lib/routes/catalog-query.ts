@@ -102,7 +102,10 @@ export function routeHasPhotoSql(): string {
                 WHERE jsonb_typeof(pe) = 'string' AND (pe #>> '{}') ~ '^\\s*(https?://|/)')`);
   const singles = ['image', 'cover_image', 'hero_image', 'tour_image']
     .map((k) => `(ark.payload->>'${k}') ~ '^\\s*(https?://|/)'`);
-  return `((ari.route_id IS NOT NULL AND ${shownPhotoSql('ari.model')})
+  // COALESCE(…, FALSE): сравнение с отсутствующим ключом payload даёт NULL, и
+  // `FALSE OR NULL` — NULL; тогда `NOT routeHasPhotoSql()` не срабатывал, и
+  // маршрут без кадра не уходил в конец «Рекомендуемых» (Bugbot 13.12).
+  return `COALESCE(((ari.route_id IS NOT NULL AND ${shownPhotoSql('ari.model')})
     OR wp.photo_id IS NOT NULL
     OR ${[...arrays, ...singles].join('\n    OR ')}
     OR EXISTS (
@@ -114,7 +117,7 @@ export function routeHasPhotoSql(): string {
         CROSS JOIN LATERAL unnest(ot.photos) AS x(url)
        WHERE (kph.id = ark.id OR kph.ark_id = ark.id)
          AND kph.merged_into_id IS NULL
-         AND ${tourPhotoAllowedSql()}))`;
+         AND ${tourPhotoAllowedSql()})), FALSE)`;
 }
 
 /**

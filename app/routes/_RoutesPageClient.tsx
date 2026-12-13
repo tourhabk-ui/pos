@@ -668,7 +668,7 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
               value={query}
               onChange={e => { setQuery(e.target.value); setPage(1); }}
               placeholder={searchPlaceholder}
-              className={`ds-input w-full ${ctlH} py-1.5 pl-9 pr-9 text-sm`}
+              className={`ds-input w-full ${ctlH} py-1.5 pl-9 ${cleanRoutes ? 'pr-11' : 'pr-9'} text-sm`}
             />
             {query && (
               <button
