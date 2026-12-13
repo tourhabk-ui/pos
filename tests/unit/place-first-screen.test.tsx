@@ -47,7 +47,7 @@ describe('одна кнопка маршрута', () => {
     const buttons = screen.getAllByRole('button');
     expect(buttons.length).toBe(3);
     expect(screen.getByRole('button', { name: 'Навигатор' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'В избранное' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'В закладки' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Поделиться' })).toBeTruthy();
     for (const b of buttons) expect(b.className).toMatch(/\bh-11\b/);
     // Чужих навигаторов нет: кнопка — не ссылка наружу.

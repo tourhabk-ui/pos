@@ -1,0 +1,212 @@
+/**
+ * Ревью Cursor Bugbot к #4322 (карточка места v2): закрытие, дневной цвет,
+ * предупреждения места, точное сопоставление имён, доступное имя закладки,
+ * якорь «К содержанию» и подпись фото над точками галереи.
+ */
+import React from 'react';
+import { describe, it, expect, vi, beforeAll, afterEach } from 'vitest';
+import { render, cleanup } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { PlaceData } from '@/components/places/types';
+import { placeOwnAlerts, hasRegionalAlerts, placeNameStems, mentionsStem } from '@/lib/places/place-own-alerts';
+import { showAdminClosure, adminClosureReason, placeDayNotice, CLOSURE_REASON_UNKNOWN } from '@/lib/places/place-status-view';
+import { MUTNOVSKY_CLOSURE, KLYUCHEVSKOY_NOTICE } from '@/lib/routes/closures';
+import { PARK_SEASON_NOTE } from '@/lib/safety/place-day-status';
+
+vi.mock('next/dynamic', () => ({
+  default: (loader: () => unknown) => {
+    const name = /components\/(?:[\w-]+\/)*(\w+)\.tsx?/.exec(String(loader))?.[1] ?? 'Dynamic';
+    const Stub = () => <div data-dyn={name} />;
+    Stub.displayName = 'Dyn(' + name + ')';
+    return Stub;
+  },
+}));
+vi.mock('next/link', () => ({
+  default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a>,
+}));
+vi.mock('@/hooks/use-catalog-return', () => ({ useCatalogReturnHref: () => '/places' }));
+
+beforeAll(() => {
+  globalThis.fetch = vi.fn(() => new Promise<Response>(() => {})) as unknown as typeof fetch;
+});
+afterEach(cleanup);
+
+const read1 = (f: string) => readFileSync(join(process.cwd(), f), 'utf-8');
+
+const fresh = () => new Date().toISOString();
+
+const PLACE = {
+  id: '4a474632-d8d6-4147-9fa1-ed149edb1a62',
+  name: 'Вулкан Ключевская Сопка',
+  description: null, descriptionSource: null, descriptionByModel: false, descriptionWithdrawn: false, descriptionImpression: false,
+  essence: 'Действующий вулкан.', category: 'volcano', locationType: 'volcano',
+  lat: 56.056, lng: 160.638, zone: 'north', district: null,
+  photoUrl: null, images: [], photoCount: 0, photoAttribution: { author: 'владелец платформы', license: null, licenseUrl: null, sourceUrl: null },
+  photoCredits: {}, photoRights: {},
+  bestSeason: null, seasonalNotes: null, accessInfo: null, sourceUrl: null, sourceName: null,
+  updatedAt: '2026-10-22T11:17:47.862Z', kuzmichReview: null, chronicle: [], coordSource: 'surveyed',
+  eco: null, indigenous: null,
+  safety: {
+    source: 'manual', difficultyLevel: null, altitudeM: 4750, altitudeDiffM: null, distanceKm: null,
+    terrainType: null, nearestMedicalKm: null, emergencyAccess: null,
+    phoneRangerMches: null, satCommunicatorRequired: false, rulesRequired: null, weatherThreshold: null,
+    hazardTypes: ['volcanic_gas'], capacityPerDay: null, capacityPerDaySource: null, optimalGroupSize: null,
+    openFromDate: null, openToDate: null, requiredGear: [], connectivity: null, registrationRequired: true,
+    medicalInfo: null,
+  },
+  volcanoStatus: null,
+  realtime: null,
+  routes: [], tours: [], toursState: 'empty',
+  reviewsSummary: { total: 0, avg: null }, reviews: [], nearby: [],
+} as unknown as PlaceData;
+
+const withRealtime = (rt: Record<string, unknown>) => ({ ...PLACE, realtime: { activeAlerts: [], updatedAt: fresh(), ...rt } }) as unknown as PlaceData;
+
+async function card(place: PlaceData, extra: Record<string, unknown> = {}) {
+  const { default: PlaceDetailClient } = await import('@/app/places/[id]/_PlaceDetailClient');
+  return render(<PlaceDetailClient id={place.id} slug="vulkan-klyuchevskaya-sopka" initialPlace={place} {...extra} />);
+}
+
+describe('Bugbot High: административное закрытие видно всегда', () => {
+  it('showAdminClosure: красный блок нужен, когда закрыто человеком и проверенная запись не «закрыто»', () => {
+    expect(showAdminClosure(true, false)).toBe(true);
+    expect(showAdminClosure(true, true)).toBe(false);
+    expect(showAdminClosure(false, false)).toBe(false);
+  });
+
+  it('is_open=false при записи без запрета (Ключевская): красный «Закрыто» и спокойная плашка вместе', async () => {
+    expect(KLYUCHEVSKOY_NOTICE.closed).toBeFalsy();
+    const { container } = await card(withRealtime({ isOpen: false, status: 'red', alertMessage: 'Закрыто приказом дирекции' }), { closure: KLYUCHEVSKOY_NOTICE });
+    const red = container.querySelector('[data-place-closure="closed"]')!;
+    expect(red).not.toBeNull();
+    expect(red.textContent).toContain('Закрыто приказом дирекции');
+    expect(container.querySelector('[data-place-closure="notice"]')).not.toBeNull();
+  });
+
+  it('проверенное закрытие + is_open=false: красный блок один, без второго такого же', async () => {
+    const { container } = await card(withRealtime({ isOpen: false, status: 'red' }), { closure: MUTNOVSKY_CLOSURE });
+    expect(container.querySelectorAll('[data-place-closure="closed"]').length).toBe(1);
+  });
+});
+
+describe('Bugbot High: свежий красный/жёлтый день места показывается', () => {
+  it('placeDayNotice: только красный и жёлтый дают плашку', () => {
+    expect(placeDayNotice({ level: 'green' }, { ownAlerts: [] })).toBeNull();
+    expect(placeDayNotice({ level: 'unknown' }, { ownAlerts: [] })).toBeNull();
+    expect(placeDayNotice({ level: 'closed' }, { ownAlerts: [] })).toBeNull();
+    expect(placeDayNotice({ level: 'red' }, { ownAlerts: [] })?.tone).toBe('red');
+    expect(placeDayNotice({ level: 'yellow' }, { ownAlerts: [] })?.tone).toBe('yellow');
+  });
+
+  it('межсезонное закрытие троп парка — название и пояснение парка', () => {
+    const n = placeDayNotice({ level: 'yellow', parkSeason: true }, { ownAlerts: [] })!;
+    expect(n.title).toMatch(/Тропы парка закрыты/);
+    expect(n.lines).toContain(PARK_SEASON_NOTE);
+  });
+
+  it('без причины и без своих строк — честная фраза и ссылка в сводку', () => {
+    const n = placeDayNotice({ level: 'red' }, { ownAlerts: [] })!;
+    expect(n.lines.length).toBe(1);
+    expect(n.toSvodka).toBe(true);
+    expect(placeDayNotice({ level: 'red' }, { ownAlerts: ['Вулкан Ключевская Сопка: не приближаться'] })!.toSvodka).toBe(false);
+  });
+
+  it('красный день без названия места в тексте предупреждений — плашка есть', async () => {
+    const { container } = await card(withRealtime({ isOpen: true, status: 'red', activeAlerts: ['Штормовое предупреждение по Камчатскому краю'] }));
+    const n = container.querySelector('[data-place-day-notice="red"]')!;
+    expect(n).not.toBeNull();
+    expect(n.textContent).toContain('Сегодня там опасно');
+    expect(n.textContent).not.toContain('Штормовое');
+    expect(container.querySelector('a[data-regional-link]')?.getAttribute('href')).toBe('/svodka');
+  });
+
+  it('жёлтый от парка — плашка с закрытием троп', async () => {
+    const { container } = await card(withRealtime({ isOpen: true, status: 'yellow', reason: 'park_season' }));
+    expect(container.querySelector('[data-place-day-notice="yellow"]')?.textContent).toContain('Тропы парка закрыты на межсезонье');
+  });
+
+  it('зелёный, устаревший пересчёт и закрытое место плашки дня не дают', async () => {
+    for (const rt of [
+      { isOpen: true, status: 'green' },
+      { isOpen: true, status: 'red', updatedAt: '2020-01-01T00:00:00Z' },
+      { isOpen: false, status: 'red' },
+    ]) {
+      const { container } = await card(withRealtime(rt));
+      expect(container.querySelector('[data-place-day-notice]')).toBeNull();
+      cleanup();
+    }
+  });
+});
+
+describe('Bugbot Medium: закрытое место не прячет свои предупреждения', () => {
+  it('adminClosureReason: запись человека → предупреждения места → «не записана»', () => {
+    expect(adminClosureReason('  Закрыто приказом ', ['Х'])).toBe('Закрыто приказом');
+    expect(adminClosureReason(null, ['Вулкан А: не приближаться', 'Вулкан А: газ'])).toBe('Вулкан А: не приближаться; Вулкан А: газ');
+    expect(adminClosureReason(null, [])).toBe(CLOSURE_REASON_UNKNOWN);
+    expect(adminClosureReason('', [])).toBe(CLOSURE_REASON_UNKNOWN);
+  });
+
+  it('is_open=false без записи причины: причина — предупреждение этого места, а не «не записана»', async () => {
+    const { container } = await card(withRealtime({ isOpen: false, status: 'red', alertMessage: null, activeAlerts: ['Вулкан Ключевская Сопка: не приближаться', 'Метель в районе'] }));
+    const block = container.querySelector('[data-place-closure="closed"]')!;
+    expect(block.textContent).toContain('Вулкан Ключевская Сопка: не приближаться');
+    expect(block.textContent).not.toContain('Причина не записана');
+    expect(block.textContent).not.toContain('Метель');
+  });
+
+  it('при записи причины своё предупреждение остаётся в «Опасности и связь»', async () => {
+    const { container } = await card(withRealtime({ isOpen: false, status: 'red', alertMessage: 'Закрыто приказом', activeAlerts: ['Вулкан Ключевская Сопка: не приближаться'] }));
+    expect(container.querySelector('#place-safety [data-place-own-alerts]')?.textContent).toContain('Вулкан Ключевская Сопка: не приближаться');
+  });
+});
+
+describe('Bugbot Medium: имена в сводках — целыми словами', () => {
+  it('основы: без падежных обрубков, беглая гласная', () => {
+    expect(placeNameStems('Вулкан Мутновский')).toEqual(['мутновск']);
+    expect(placeNameStems('Вулкан Ключевская Сопка')).toEqual(['ключевск']);
+    expect(placeNameStems('Озеро')).toEqual([]);
+    expect(placeNameStems('Камень')).toEqual(expect.arrayContaining(['камен', 'камн']));
+    expect(placeNameStems('Долина Камня')).toEqual(expect.arrayContaining(['камн', 'камен']));
+  });
+
+  it('«ключевой» и «камера» — не Ключевской и не Камень', () => {
+    const regional = ['Ключевой фактор — штормовой ветер', 'Камера наблюдения в районе недоступна', 'Каменистые участки скользкие', 'Ключи от кордона у егеря'];
+    expect(placeOwnAlerts(regional, 'Вулкан Ключевская Сопка')).toEqual([]);
+    expect(placeOwnAlerts(regional, 'Вулкан Камень')).toEqual([]);
+    expect(hasRegionalAlerts(regional, 'Вулкан Ключевская Сопка')).toBe(true);
+    expect(placeOwnAlerts(['Ключевской: код оранжевый'], 'Вулкан Ключевская Сопка', 'Ключевской')).toEqual(['Ключевской: код оранжевый']);
+  });
+
+  it('падежи названия узнаются', () => {
+    expect(mentionsStem('Подъём на Ключевскую сопку запрещён', placeNameStems('Вулкан Ключевская Сопка'))).toBe(true);
+    expect(mentionsStem('Выброс пепла у Ключевского вулкана', placeNameStems('Вулкан Ключевская Сопка'))).toBe(true);
+    expect(mentionsStem('Выброс пепла у Ключевского вулкана', placeNameStems('Ключевской'))).toBe(true);
+    expect(mentionsStem('Мутновском: не приближаться', placeNameStems('Вулкан Мутновский'))).toBe(true);
+    expect(mentionsStem('У вулкана Камень повышена активность', placeNameStems('Камень'))).toBe(true);
+    expect(mentionsStem('Склоны Камня закрыты', placeNameStems('Камень'))).toBe(true);
+    expect(mentionsStem('Склоны Камня закрыты', placeNameStems('Долина Камня'))).toBe(true);
+    expect(mentionsStem('Камень упал на тропу', [])).toBe(false);
+  });
+});
+
+describe('Bugbot Low: мелкие правки', () => {
+  it('«В закладки»: доступное имя совпадает с видимой надписью', async () => {
+    const src = read1('components/places/PlaceActionsRow.tsx');
+    expect(src).not.toMatch(/wishlistLabel/);
+    expect(src).toMatch(/aria-label=\{bookmarkLabel\}/);
+    expect(src).toMatch(/bookmarkLabel = fav\.localOnly \? bookmarkText \+/);
+  });
+
+  it('main#place-content не уезжает под фиксированную шапку: scroll-mt', async () => {
+    const { container } = await card(PLACE);
+    const main = container.querySelector('main#place-content')!;
+    expect(main.className).toMatch(/scroll-mt-\[calc\(env\(safe-area-inset-top,0px\)\+60px\)\]/);
+  });
+
+  it('подпись фото компактного героя у галереи поднята над точками листания', () => {
+    const hero = read1('components/places/PlaceHero.tsx');
+    expect(hero).toMatch(/isGallery \? 'bottom-7' : 'bottom-2'/);
+    expect(hero).toMatch(/data-place-photo-credit/);
+  });
+});

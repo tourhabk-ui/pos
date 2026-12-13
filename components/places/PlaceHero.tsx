@@ -200,9 +200,9 @@ export default function PlaceHero({ placeId, name, heading, locationType, lat, l
       />
       </>)}
 
-      {/* Компактный герой: одна подпись автора — на снимке внизу слева. */}
+      {/* Компактный герой: одна подпись автора — на снимке внизу слева; у галереи — над точками листания (bottom-7), чтобы длинная подпись не уходила под них. */}
       {compact && credit && (
-        <div data-place-photo-credit className="absolute bottom-2 left-2 z-[3] max-w-[calc(100%-1rem)] rounded-md bg-[rgba(15,23,42,0.6)] px-[7px] py-[2px] [&>div]:pt-0 [&>div]:text-left [&>div]:text-white [&_a]:text-white">
+        <div data-place-photo-credit className={(isGallery ? 'bottom-7' : 'bottom-2') + ' absolute left-2 z-[3] max-w-[calc(100%-1rem)] rounded-md bg-[rgba(15,23,42,0.6)] px-[7px] py-[2px] [&>div]:pt-0 [&>div]:text-left [&>div]:text-white [&_a]:text-white'}>
           {credit}
         </div>
       )}

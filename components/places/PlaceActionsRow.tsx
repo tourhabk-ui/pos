@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { Navigation, Bookmark, Share2 } from 'lucide-react';
-import { useWishlist, wishlistLabel, WISHLIST_LOCAL_ONLY_HINT } from '@/hooks/use-wishlist';
+import { useWishlist, WISHLIST_LOCAL_ONLY_HINT } from '@/hooks/use-wishlist';
 import { shareLink, shareOutcomeMessage } from '@/lib/share';
 import { OWN_ROUTE_EVENT, OWN_ROUTE_ANCHOR } from '@/components/places/PlaceOwnRoute';
 
@@ -18,6 +18,10 @@ import { OWN_ROUTE_EVENT, OWN_ROUTE_ANCHOR } from '@/components/places/PlaceOwnR
 export default function PlaceActionsRow({ placeId, name }: { placeId: string; name: string }) {
   const fav = useWishlist('place', placeId);
   const [tempText, setTempText] = useState<string | null>(null);
+  // Доступное имя начинается с видимой надписи («В закладки»): голосовое управление и
+  // скринридер слышат то же слово, что и видят; без связи — с пометкой.
+  const bookmarkText = fav.on ? 'В закладках' : 'В закладки';
+  const bookmarkLabel = fav.localOnly ? bookmarkText + ' — сохранено на этом устройстве, ждёт связи' : bookmarkText;
 
   async function handleShare() {
     const outcome = await shareLink({ title: name, url: window.location.href });
@@ -47,12 +51,12 @@ export default function PlaceActionsRow({ placeId, name }: { placeId: string; na
           type="button"
           onClick={fav.toggle}
           aria-pressed={fav.on}
-          aria-label={wishlistLabel(fav)}
+          aria-label={bookmarkLabel}
           title={fav.localOnly ? WISHLIST_LOCAL_ONLY_HINT : undefined}
           className={btn}
         >
           <Bookmark className={ic} fill={fav.on ? 'currentColor' : 'none'} aria-hidden />
-          {fav.on ? 'В закладках' : 'В закладки'}
+          {bookmarkText}
         </button>
         <button type="button" onClick={handleShare} className={btn} aria-live="polite">
           <Share2 className={ic} aria-hidden />

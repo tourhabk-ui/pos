@@ -20,24 +20,73 @@ const TYPE_WORDS = new Set([
   'большой', 'малая', 'большая', 'верхний', 'нижний', 'южный', 'северный',
 ]);
 
+/**
+ * Падежные окончания, которыми слово названия может кончаться в тексте
+ * сводки: «Ключевской» → «Ключевского», «Камень» → «Камня», «Мутновский» →
+ * «Мутновского». Слово из сводки совпадает с названием, только если оно —
+ * основа плюс одно такое окончание (или основа целиком). Любой другой хвост
+ * («ключевой», «каменистый», «камера») — другое слово, не место.
+ */
+const ENDINGS = [
+  'а', 'я', 'у', 'ю', 'е', 'и', 'ы', 'о', 'ь', 'й',
+  'ой', 'ей', 'ом', 'ем', 'ам', 'ям', 'ах', 'ях', 'ов', 'ев', 'ою', 'ею',
+  'ый', 'ий', 'ая', 'яя', 'ое', 'ее', 'ые', 'ие', 'ого', 'его', 'ому', 'ему', 'ую', 'юю',
+  'ым', 'им', 'ых', 'их', 'ыми', 'ими', 'ами', 'ями',
+];
+const ENDING_SET = new Set<string>(['', ...ENDINGS]);
+/** Окончания по убыванию длины — срезаем самое длинное. */
+const ENDINGS_LONGEST_FIRST = [...ENDINGS].sort((x, y) => y.length - x.length);
+
 function norm(s: string): string {
   return s.toLowerCase().replace(/ё/g, 'е');
 }
 
-/** Основы значимых слов названия: «Вулкан Мутновский» → ['мутнов']. */
+/** Слова текста: только буквы и цифры, без знаков препинания и дефисов. */
+function words(s: string): string[] {
+  return norm(s).split(/[^a-zа-я0-9]+/).filter(Boolean);
+}
+
+/** Основа слова названия без падежного окончания: «мутновский» → «мутновск». */
+function stemOf(word: string): string {
+  for (const e of ENDINGS_LONGEST_FIRST) {
+    if (word.endsWith(e) && word.length - e.length >= 4) return word.slice(0, -e.length);
+  }
+  return word;
+}
+
+/**
+ * Основы значимых слов названия: «Вулкан Мутновский» → ['мутновск'].
+ * Беглая гласная («Камень» ↔ «Камня») даёт вторую основу.
+ */
 export function placeNameStems(name: string | null | undefined): string[] {
   if (!name) return [];
-  return norm(name)
-    .replace(/[«»"'()\-–—.,:;]/g, ' ')
-    .split(/\s+/)
-    .filter((w) => w.length >= 4 && !TYPE_WORDS.has(w))
-    .map((w) => w.slice(0, Math.max(4, Math.min(6, w.length - 2))));
+  const out = new Set<string>();
+  for (const w of words(name)) {
+    if (w.length < 4 || TYPE_WORDS.has(w)) continue;
+    const s = stemOf(w);
+    out.add(s);
+    if (/(?:мн|рн|лн|тр|др)$/.test(s)) out.add(s.slice(0, -1) + 'е' + s.slice(-1));
+    if (w.endsWith('ень')) out.add(w.slice(0, -3) + 'н');
+  }
+  return [...out];
+}
+
+/** Слово сводки — это слово названия: основа целиком плюс падежное окончание или без него. */
+function tokenIsStem(token: string, stem: string): boolean {
+  return token.startsWith(stem) && ENDING_SET.has(token.slice(stem.length));
+}
+
+/** Названо ли в тексте место: хотя бы одно слово текста — слово названия целиком. */
+export function mentionsStem(text: string, stems: readonly string[]): boolean {
+  if (stems.length === 0) return false;
+  return words(text).some((tok) => stems.some((s) => tokenIsStem(tok, s)));
 }
 
 /**
  * Строки предупреждений о самом месте (и о вулкане, к которому оно привязано
  * поимённо), без повторов. Названия не из чего взять — пустой список: краевую
- * строку за «свою» не выдаём.
+ * строку за «свою» не выдаём. Слово названия ищется целым словом (с падежным
+ * окончанием), а не кусочком: «ключевой» — не Ключевской, «камера» — не Камень.
  */
 export function placeOwnAlerts(
   alerts: readonly string[] | null | undefined,
@@ -50,8 +99,7 @@ export function placeOwnAlerts(
   for (const raw of alerts) {
     const text = decodeAlertText(raw ?? '').trim();
     if (!text || out.includes(text)) continue;
-    const t = norm(text);
-    if (stems.some((s) => t.includes(s))) out.push(text);
+    if (mentionsStem(text, stems)) out.push(text);
   }
   return out;
 }

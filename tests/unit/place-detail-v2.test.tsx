@@ -210,7 +210,7 @@ describe('закрытие — только своё, с датой и исто�
 
 describe('placeOwnAlerts', () => {
   it('основы названия без родовых слов', () => {
-    expect(placeNameStems('Вулкан Мутновский')).toEqual(['мутнов']);
+    expect(placeNameStems('Вулкан Мутновский')).toEqual(['мутновск']);
     expect(placeNameStems('Озеро')).toEqual([]);
   });
   it('своё — где названо место или привязанный вулкан; краевое — нет', () => {

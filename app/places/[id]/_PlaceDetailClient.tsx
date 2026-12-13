@@ -35,6 +35,8 @@ import { routeDifficultyLabel } from '@/lib/places/zone-labels';
 import { offerOrderDay } from '@/lib/tours/offer-order';
 import { placeDayStatus, kamchatkaStamp } from '@/lib/safety/place-day-status';
 import { placeOwnAlerts, hasRegionalAlerts } from '@/lib/places/place-own-alerts';
+import { showAdminClosure, adminClosureReason, placeDayNotice } from '@/lib/places/place-status-view';
+import PlaceDayNoticeBlock from '@/components/places/PlaceDayNotice';
 import { permitNotRequired } from '@/lib/places/own-permit';
 
 /*
@@ -321,6 +323,12 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
   const regional = place.realtime ? hasRegionalAlerts(place.realtime.activeAlerts, place.name, place.realtime.linkedVolcanoes) : false;
   const recountStamp = place.realtime?.updatedAt ? `${kamchatkaStamp(place.realtime.updatedAt)} по Камчатке` : null;
   const closureNote = place.realtime?.alertMessage?.trim() || null;
+  // Свежий красный/жёлтый день места — плашкой, даже если в тексте предупреждения место не названо.
+  const dayNotice = day ? placeDayNotice(day, { ownAlerts, note: closureNote, linkedVolcanoes: place.realtime?.linkedVolcanoes }) : null;
+  const adminClosure = showAdminClosure(statusClosed, Boolean(closure?.closed));
+  const adminReason = adminClosureReason(closureNote, ownAlerts);
+  // Строки предупреждений, уже названные причиной закрытия, второй раз не печатаем.
+  const shownOwnAlerts = ownAlerts.filter((a) => !(adminClosure && !closureNote && adminReason.includes(a)));
 
   const hazards = place.safety.hazardTypes.slice(0, 3);
   const contacts = placeContacts(place.safety);
@@ -374,7 +382,7 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
       <div aria-hidden style={{ height: FLAT_HEADER_SPACER }} />
       <OfflineGPSBanner />
 
-      <main id={PLACE_MAIN_ID} tabIndex={-1} data-place-v2 className="mx-auto w-full max-w-3xl pb-24 outline-none md:pb-12">
+      <main id={PLACE_MAIN_ID} tabIndex={-1} data-place-v2 className="mx-auto w-full max-w-3xl scroll-mt-[calc(env(safe-area-inset-top,0px)+60px)] pb-24 outline-none md:pb-12">
 
         {/* ═══ 1. ПЕРВЫЙ ЭКРАН ═══ */}
         <div data-place-block="first-screen">
@@ -418,7 +426,19 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
           </div>
 
           {/* Красный блок — только у закрытого места; статус без запрета — спокойной плашкой. */}
-          {closure ? (
+          {/* Административное закрытие (is_open = false) — всегда, даже рядом с записью «статус места». */}
+          {adminClosure && (
+            <div className="mx-4 mt-3">
+              <PlaceClosureBlock
+                label="Закрыто"
+                title={`${place.name}: закрыто`}
+                text={adminReason}
+                asOf={recountStamp ? `Сводки пересчитаны ${recountStamp}` : 'Время пересчёта не записано'}
+                sources={[{ label: 'сводка Ведара', url: '/svodka' }]}
+              />
+            </div>
+          )}
+          {closure && (
             <div className="mx-4 mt-3">
               <PlaceClosureBlock
                 tone={closure.closed ? 'closed' : 'notice'}
@@ -429,17 +449,12 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
                 sources={closure.sources}
               />
             </div>
-          ) : statusClosed ? (
+          )}
+          {dayNotice && (
             <div className="mx-4 mt-3">
-              <PlaceClosureBlock
-                label="Закрыто"
-                title={`${place.name}: закрыто`}
-                text={closureNote ?? 'Причина не записана — уточните у МЧС перед выходом.'}
-                asOf={recountStamp ? `Сводки пересчитаны ${recountStamp}` : 'Время пересчёта не записано'}
-                sources={[{ label: 'сводка Ведара', url: '/svodka' }]}
-              />
+              <PlaceDayNoticeBlock notice={dayNotice} asOf={recountStamp ? `Сводки пересчитаны ${recountStamp}` : null} />
             </div>
-          ) : null}
+          )}
 
           {/* Прямой ответ на вопрос из выдачи (Сыщик 21.11) — с источником. */}
           {leadAnswer && (
@@ -545,10 +560,10 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
           )}
 
           {/* Предупреждения сводок, где названо само место (без краевых). */}
-          {!statusClosed && ownAlerts.length > 0 && (
+          {shownOwnAlerts.length > 0 && (
             <div className="rounded-lg border border-[var(--warning)] px-3 py-2 text-sm" data-place-own-alerts>
               <ul className="space-y-1 font-semibold text-[var(--text-primary)]">
-                {ownAlerts.slice(0, 3).map((a) => <li key={a}>⚠ {a}</li>)}
+                {shownOwnAlerts.slice(0, 3).map((a) => <li key={a}>⚠ {a}</li>)}
               </ul>
               {recountStamp && <p className="mt-1 text-xs text-[var(--text-muted)]">Сводки пересчитаны {recountStamp}</p>}
             </div>
