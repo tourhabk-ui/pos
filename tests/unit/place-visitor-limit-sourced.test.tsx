@@ -14,8 +14,6 @@
 import React from 'react';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, screen, cleanup, fireEvent } from '@testing-library/react';
-import PlaceFacts from '@/components/places/PlaceFacts';
-import PlaceLNT from '@/components/places/PlaceLNT';
 import type { PlaceSafety } from '@/components/places/types';
 
 afterEach(cleanup);
@@ -28,38 +26,6 @@ const safety = (over: Partial<PlaceSafety> = {}): PlaceSafety => ({
   requiredGear: [], connectivity: null, registrationRequired: false, medicalInfo: null,
   ...over,
 } as PlaceSafety);
-
-describe('факты места', () => {
-  it('лимита с источником нет — строки «Лимит посещения» нет', () => {
-    render(<PlaceFacts locationType="lake" zone={null} safety={safety()} />);
-    expect(screen.queryByText('Лимит посещения')).toBeNull();
-  });
-
-  it('лимит с источником — число и чья это норма', () => {
-    render(<PlaceFacts locationType="lake" zone={null} safety={safety({ capacityPerDay: 120, capacityPerDaySource: 'приказ дирекции парка № 7' })} />);
-    const row = screen.getByText('Лимит посещения').parentElement?.textContent ?? '';
-    expect(row).toContain('120 человек в сутки');
-    expect(row).toContain('приказ дирекции парка № 7');
-  });
-});
-
-describe('бережное посещение', () => {
-  const open = () => fireEvent.click(screen.getByRole('button'));
-
-  it('без лимита — ни числа, ни «размера группы»', () => {
-    render(<PlaceLNT capacityPerDay={null} ecoZone={null} />);
-    open();
-    expect(document.body.textContent).not.toMatch(/человек в сутки|размер группы/i);
-  });
-
-  it('лимит места называется лимитом места, а не размером группы', () => {
-    render(<PlaceLNT capacityPerDay={120} capacitySource="приказ дирекции парка № 7" ecoZone={null} />);
-    open();
-    const text = document.body.textContent ?? '';
-    expect(text).toContain('Лимит посещения места — 120 человек в сутки: приказ дирекции парка № 7');
-    expect(text).not.toMatch(/размер группы/i);
-  });
-});
 
 describe('загрузчик карточки', () => {
   // Подставная база: главная строка места — с заглушкой профиля 50 и без

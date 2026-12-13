@@ -65,7 +65,16 @@ export function routeCardFacts(route: Pick<RouteItem, 'distanceKm' | 'distanceNo
   return out;
 }
 
-export default function RoutePathCard({ route, eager = false }: { route: RouteItem; eager?: boolean }) {
+export default function RoutePathCard({ route, eager = false, compactNoPhoto = false }: {
+  route: RouteItem;
+  eager?: boolean;
+  /**
+   * Нет кадра — карточка компактная: строка «значок типа + подпись» и
+   * избранное вместо 240-пиксельной пустой коробки со следами ботинок
+   * («Похожие маршруты» карточки маршрута, 13.12, #4325).
+   */
+  compactNoPhoto?: boolean;
+}) {
   const diffKey      = difficultyCode(route.difficulty);
   const diffLabel    = diffKey ? DIFFICULTY_LABEL[diffKey] : null;
   // Подпись — только из словаря: сырой английский ключ (`wildlife`, `esoteric`)
@@ -124,6 +133,46 @@ export default function RoutePathCard({ route, eager = false }: { route: RouteIt
       ))}
     </div>
   ) : null;
+
+  // «Похожие маршруты» просят свой компактный вид (#4325): строка рода и
+  // избранное над телом карточки, без пустой коробки.
+  if (compactNoPhoto && !photoSrc) {
+    return (
+      <article className="group flex flex-col rounded-lg border border-[var(--border)] bg-[var(--bg-card)] overflow-hidden transition-all duration-200 hover:border-[var(--accent)]/40 hover:shadow-sm" data-testid="route-card-compact">
+        <div className="flex items-center justify-between gap-2 pl-3 pr-1 pt-1">
+          <span className="inline-flex min-w-0 items-center gap-1.5 text-xs font-semibold text-[var(--text-secondary)]">
+            {createElement(typeIcon, { className: 'w-3.5 h-3.5 shrink-0 text-[var(--text-muted)]', 'aria-hidden': true })}
+            <span className="truncate">{actLabel}</span>
+          </span>
+          <button
+            type="button"
+            onClick={fav.toggle}
+            aria-label={wishlistLabel(fav)}
+            title={fav.localOnly ? WISHLIST_LOCAL_ONLY_HINT : undefined}
+            className="w-11 h-11 shrink-0 rounded-full flex items-center justify-center transition-all duration-200"
+            style={{ opacity: fav.busy ? 0.5 : 1 }}
+          >
+            <Heart
+              className="w-3.5 h-3.5 transition-all"
+              style={{ color: fav.on ? 'var(--accent)' : 'var(--text-secondary)', fill: fav.on ? 'var(--accent)' : 'none' }}
+            />
+          </button>
+        </div>
+        <Link href={href} className="flex flex-1 flex-col gap-2 p-3">
+          <h2
+            className="font-semibold text-[var(--text-primary)] leading-snug line-clamp-2 group-hover:text-[var(--accent)] transition-colors"
+            style={{ fontFamily: 'var(--font-playfair)', fontSize: '1.0625rem' }}
+          >
+            {route.title}
+          </h2>
+          {factsBlock}
+          <div className="mt-auto">
+            <RouteTourPriceLine price={route.tourPrice} />
+          </div>
+        </Link>
+      </article>
+    );
+  }
 
   // Маршрут без снимка — компактная карточка: только текст и мини-значок рода
   // (13.12, слово владельца через Эскиза). Прежняя пустая плашка 16:10 с

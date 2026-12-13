@@ -152,20 +152,23 @@ describe('/places/[id]: <main> и «К содержанию»', () => {
   it('skip-link первым, видим только при фокусе, ведёт на <main>', () => {
     const ret = src.slice(src.indexOf('<a href={`#${PLACE_MAIN_ID}`}'));
     expect(ret.indexOf('К содержанию')).toBeGreaterThan(0);
-    expect(ret.indexOf('<a href')).toBeLessThan(ret.indexOf('<Header overPhoto />'));
+    expect(ret.indexOf('<Header flat />')).toBeGreaterThan(0);
+    expect(ret.indexOf('<a href')).toBeLessThan(ret.indexOf('<Header flat />'));
     expect(src).toMatch(/export const PLACE_MAIN_ID = 'place-content'/);
-    // Цель — пустой div перед героем, а не <main> с display: contents (у него
-    // нет коробки, фокус оставался на body).
-    expect(src).toMatch(/<main className="contents">\s*<div id=\{PLACE_MAIN_ID\} tabIndex=\{-1\}[^>]*\/>\s*<PlaceHero/);
+    // Карточка v2: <main> — настоящая коробка (не display: contents), сам
+    // принимает фокус и стоит перед героем.
+    expect(src).toMatch(/<main id=\{PLACE_MAIN_ID\} tabIndex=\{-1\}[^>]*>[\s\S]{0,200}<PlaceHero/);
+    expect(src).not.toMatch(/<main className="contents">/);
     expect(src).toMatch(/focus:min-h-\[44px\]/);
     expect(src).toMatch(/PLACE_SKIP_LINK_CLASS =\s*'sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3/);
     expect((src.match(/<main\b/g) ?? []).length).toBe(1);
     expect((src.match(/<\/main>/g) ?? []).length).toBe(1);
   });
 
-  it('H1 по-прежнему один и в герое, порядок не меняли', () => {
+  it('H1 один: компактный герой без текста, H1 — у карточки под снимком', () => {
     const hero = read('components/places/PlaceHero.tsx');
     expect((hero.match(/<h1\b/g) ?? []).length).toBe(1);
-    expect(src).not.toMatch(/<h1\b/);
+    expect(hero).toMatch(/\{!compact && \(\s*<div className="relative px-4 pt-3 pb-1/);
+    expect((src.match(/<h1\b/g) ?? []).length).toBe(1);
   });
 });

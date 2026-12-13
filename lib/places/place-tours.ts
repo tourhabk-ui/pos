@@ -229,6 +229,28 @@ export const PLACE_TOUR_COUNTS_SQL = `
      AND ${operatorShownInTourBlocksSql('p')}
    GROUP BY pt.ark_id`;
 
+/**
+ * Есть ли у места (`arkExpr` — выражение с `places.ark_id`, в каталоге
+ * `ark.id`) хотя бы один тур витрины, идущий К НЕМУ: тот же отбор, что у
+ * `PLACE_TOUR_COUNTS_SQL` (те же связи, тот же шлюз витрины, связь
+ * main_place / waypoint), только ответ «есть / нет». Нужен порядку «Все места»
+ * каталога (lib/routes/places-all-order): место с туром выходит на первую
+ * страницу. Два отбора не разошлись бы, поэтому тест
+ * tests/unit/places-all-order.test.ts сверяет их предикаты.
+ */
+export function placeHasToursSql(arkExpr: string): string {
+  return `EXISTS (
+      SELECT 1
+        FROM places pth
+        CROSS JOIN LATERAL ${placeTourLinksSql('pth.id')} lnk
+        JOIN operator_tours oth ON oth.id = lnk.tour_id
+        JOIN partners pah ON pah.id = oth.operator_id
+       WHERE pth.ark_id = ${arkExpr}
+         AND lnk.link_kind IN ('main_place', 'waypoint')
+         AND ${publicTourSql('oth')}
+         AND ${operatorShownInTourBlocksSql('pah')})`;
+}
+
 export type PlaceTourCounts =
   | { state: 'ok'; counts: Map<string, number> }
   | { state: 'failed' };

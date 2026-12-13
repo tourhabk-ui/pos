@@ -16,7 +16,6 @@ vi.mock('react', async (orig) => ({ ...(await orig<typeof import('react')>()), c
 vi.mock('@/lib/database', () => ({ query: (sql: string, params?: unknown[]) => query(sql, params) }));
 vi.mock('@/lib/db-pool', () => ({ pool: { query: vi.fn(async () => ({ rows: [] })) } }));
 vi.mock('@/app/places/[id]/_PlaceDetailClient', () => ({ default: () => null }));
-vi.mock('@/components/places/PlaceSOS', () => ({ default: () => null }));
 vi.mock('@/lib/places/aliases', () => ({ resolveMergedTarget: vi.fn(async () => null) }));
 vi.mock('@/lib/places/place-detail', () => ({
   loadPlaceDetail: vi.fn(async () => ({ status: 200, body: { data: { name: 'Вулкан Ксудач' } } })),

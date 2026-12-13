@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { telHref } from '@/lib/safety/emergency-numbers';
 import { actionLabel } from '@/lib/safety/action-label';
+import { plural } from '@/lib/home/data-freshness';
 
 interface HazardSignal {
   hazard: string;
@@ -100,6 +101,11 @@ interface SafetyWarningsProps {
   compact?: boolean;
 }
 
+/** «1 сигнал», «2 сигнала», «5 сигналов», «21 сигнал», «12 сигналов». */
+export function signalsWord(n: number): string {
+  return plural(n, 'сигнал', 'сигнала', 'сигналов');
+}
+
 export default function SafetyWarnings({ tourId, routeId, compact = false }: SafetyWarningsProps) {
   const [data, setData] = useState<WarningData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -147,7 +153,7 @@ export default function SafetyWarnings({ tourId, routeId, compact = false }: Saf
             {LEVEL_LABELS[data.danger_level] || 'ИНФОРМАЦИЯ'}
           </span>
           <span className="text-xs text-[var(--text-muted)]">
-            {data.signals.length} {data.signals.length === 1 ? 'сигнал' : 'сигналов'}
+            {data.signals.length} {signalsWord(data.signals.length)}
           </span>
         </div>
         {expanded ? (

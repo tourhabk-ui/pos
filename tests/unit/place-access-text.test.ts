@@ -84,10 +84,10 @@ describe('связка с карточкой', () => {
   it('текст рисует сама карточка в первом HTML, а не блок без SSR', () => {
     const card = read('app/places/[id]/_PlaceDetailClient.tsx');
     expect(card).toContain("import { composeAccessText } from '@/lib/places/access-text';");
-    expect(card).toMatch(/<Section title="Как добраться"[^>]*>[\s\S]*?composeAccessText\(\{[\s\S]*?\}\)\.join\(' '\)[\s\S]*?<PlaceAccess/);
-    expect(card).toMatch(/PlaceAccess\s*=\s*dynamic\([\s\S]*?ssr: false/);
-    const access = read('components/places/PlaceAccess.tsx');
-    expect(access).not.toContain('accessInfo');
+    // Карточка v2 (макет Эскиза, 12.12): текст собирается в клиенте карточки и
+    // рисуется в блоке «О месте и как добраться» — в первом HTML, без SSR-дыры.
+    expect(card).toMatch(/const accessText = composeAccessText\(\{[\s\S]*?\}\)\.join\(' '\)/);
+    expect(card).toMatch(/<Block title="О месте и как добраться"[\s\S]*?\{accessText\}/);
   });
 });
 
@@ -132,8 +132,9 @@ describe('«рядом» не выдаётся за маршрут через м
     expect(detail).toContain('loadPlaceTours(');
     const tours = readFileSync(`${process.cwd()}/lib/places/place-tours.ts`, 'utf8');
     expect(tours).toContain("COALESCE(to_jsonb(rw)->>'link_kind', 'unknown') <> 'nearby'");
-    const list = readFileSync(`${process.cwd()}/components/places/PlaceRoutes.tsx`, 'utf8');
-    expect(list).toContain("routes.filter(r => r.linkKind !== 'nearby')");
-    expect(list).toContain('Через само место они не проходят');
+    // Карточка v2: «через место» — только размеченные точкой пути; «рядом» — отдельно.
+    const list = readFileSync(`${process.cwd()}/app/places/[id]/_PlaceDetailClient.tsx`, 'utf8');
+    expect(list).toContain("place.routes.filter((r) => r.linkKind === 'waypoint')");
+    expect(list).toContain("place.routes.filter((r) => r.linkKind === 'nearby')");
   });
 });

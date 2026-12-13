@@ -9,6 +9,12 @@ export interface RouteClosure {
   /** На какую дату проверено (ДД.ММ.ГГГГ). */
   asOf: string;
   sources: ReadonlyArray<{ label: string; url: string }>;
+  /**
+   * Настоящее закрытие (маршрут не открыт, спуск запрещён), а не статус или
+   * совет. Только с этим флагом карточка места рисует красный блок закрытия
+   * (макет Эскиза v2, слово владельца 12.12); без флага — спокойная плашка статуса.
+   */
+  closed?: boolean;
 }
 
 export const MUTNOVSKY_CLOSURE: RouteClosure = {
@@ -19,6 +25,7 @@ export const MUTNOVSKY_CLOSURE: RouteClosure = {
     'кроме вулкана Мутновский. 12.11.2026 туристам советовали не приближаться к вулкану: в его ' +
     'районе высокая сейсмическая активность, возможны оползни и обвалы.',
   asOf: '21.11.2026',
+  closed: true,
   sources: [
     { label: 'Кам 24, 28.07.2022', url: 'https://kam24.ru/news/main/20220728/90732.html' },
     {
@@ -56,6 +63,9 @@ const BY_ROUTE: Readonly<Record<string, RouteClosure>> = {
 };
 
 const BY_PLACE: Readonly<Record<string, RouteClosure>> = {
+  // Карточка места Мутновского (макет Эскиза v2): то же проверенное закрытие,
+  // что у маршрута, — с датой сверки и первоисточниками.
+  'vulkan-mutnovskij': MUTNOVSKY_CLOSURE,
   'vulkan-klyuchevskaya-sopka': KLYUCHEVSKOY_NOTICE,
 };
 

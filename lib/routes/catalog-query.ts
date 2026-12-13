@@ -25,7 +25,8 @@ import { shownPhotoSql } from '@/lib/images/origin';
 // что перепись рассказывала владельцу про градиент.
 import { cardImage } from '@/lib/routes/card-image';
 import { placeOnLiveRouteSql } from '@/lib/places/on-route';
-import { loadPlaceTourCounts } from '@/lib/places/place-tours';
+import { loadPlaceTourCounts, placeHasToursSql } from '@/lib/places/place-tours';
+import { allPlacesOrderSql, isAllPlacesFeed } from '@/lib/routes/places-all-order';
 import { loadRouteCardTourPhotos, routeTourLinksSql, tourPhotoAllowedSql } from '@/lib/routes/tour-photos';
 import { loadPlaceCardTourPhotos } from '@/lib/places/tour-photos';
 import { loadFeedAuthorSlugs } from '@/lib/media/author-feed';
@@ -139,6 +140,22 @@ export function difficultyRankSql(a: string, kr: string): string {
 /** Длина маршрута для сортировки «по длине»: только записанная и положительная. */
 export function routeLengthSql(kr: string): string {
   return `CASE WHEN ${kr}.distance_km > 0 THEN ${kr}.distance_km END`;
+}
+
+/**
+ * «Лёгкий», опровергнутый числами самой записи маршрута (lib/routes/
+ * difficulty-scale, contradictedEasy): длина от 10 км или набор от 400 м.
+ * Тот же предикат, что скрывает бейдж «Лёгкий» на карточке, — но в SQL, чтобы
+ * фильтр «Лёгкий» и счётчик «Для первого раза» не отличались от того, что
+ * видно на плитках (Bugbot к #4321: 37–45 км попадали в выдачу «лёгких», а
+ * бейджа у них не было). Скаляр без соединений: то же условие стоит в запросе
+ * счёта. Пороги — из шкалы, не вторая копия чисел.
+ */
+export function routeContradictedEasySql(a: string): string {
+  const easy = DIFFICULTY_SCALE[0];
+  return `EXISTS (SELECT 1 FROM kamchatka_routes kce
+                  WHERE ${a}.kind = 'route' AND (kce.id = ${a}.id OR kce.ark_id = ${a}.id)
+                    AND (kce.distance_km >= ${Number(easy.maxKm)} OR kce.elevation_gain_m >= ${Number(easy.maxGainM)}))`;
 }
 
 /** Число из базы — только положительное: 0 и мусор у дистанции — «не записано», а не «0 км». */
@@ -450,6 +467,11 @@ export async function queryCatalog(filters: CatalogFilters, internal: CatalogInt
     conditions.push(`lower(${routeDifficultySql('ark')}) = ANY($${idx}::text[])`);
     params.push(DIFFICULTY_FILTER_SPELLINGS[difficulty]);
     idx++;
+    // «Лёгкий», опровергнутый числами записи, карточка не показывает — значит,
+    // и в выдачу «Лёгкий» / «Для первого раза» он не идёт.
+    if (difficulty === 'easy') {
+      conditions.push(`NOT ${routeContradictedEasySql('ark')}`);
+    }
   }
   // Фильтр по цене — по цене туров маршрута (lib/routes/route-tour-price).
   // Скалярным выражением: то же условие стоит в запросе счёта, где соединений
@@ -548,10 +570,35 @@ export async function queryCatalog(filters: CatalogFilters, internal: CatalogInt
       CASE WHEN ark.payload->>'best_months'   IS NOT NULL THEN 1 ELSE 0 END
     ) DESC`;
 
+  // Вес типа места: значимый тип выше. Один на `recommended` и на порядок
+  // «Все места» (lib/routes/places-all-order), чтобы веса не разошлись.
+  const TYPE_TIER_SQL = `CASE ark.location_type
+      WHEN 'volcano'    THEN 6 WHEN 'geyser'  THEN 6
+      WHEN 'hot_spring' THEN 5 WHEN 'lake'    THEN 5
+      WHEN 'waterfall'  THEN 4 WHEN 'bay'     THEN 4
+      WHEN 'mountain'   THEN 3 WHEN 'river'   THEN 3
+      WHEN 'viewpoint'  THEN 2
+      ELSE 1
+    END`;
+  // «Все места» без фильтров: чередование видов и места с турами вперёд
+  // (13.12). Подзапрос про туры считается один раз на место — LATERAL, а не
+  // три копии в ORDER BY.
+  const allPlacesFeed = isAllPlacesFeed(filters, pinnedOrder !== null);
+  const toursJoin = allPlacesFeed
+    ? `LEFT JOIN LATERAL (SELECT ${placeHasToursSql('ark.id')} AS has_tours) ht ON TRUE`
+    : '';
+
   // Цена — только кнопка туриста с подписью (правило 1в): в `recommended` и
   // `navigable` она не входит. Цены нет — в конце при любом направлении.
   const orderBy =
     pinnedOrder !== null   ? pinnedOrder :
+    allPlacesFeed          ? allPlacesOrderSql({
+      noPhoto: `(CASE WHEN ark.kind = 'place'
+                      AND NOT (ari.route_id IS NOT NULL AND ${shownPhotoSql('ari.model')})
+                 THEN 1 ELSE 0 END)`,
+      hasTours: 'ht.has_tours',
+      typeTier: TYPE_TIER_SQL,
+    }) :
     sort === 'recent'      ? 'ark.created_at DESC' :
     sort === 'price_asc'   ? 'tp.price_from ASC NULLS LAST, ark.title ASC' :
     sort === 'price_desc'  ? 'tp.price_from DESC NULLS LAST, ark.title ASC' :
@@ -605,14 +652,7 @@ export async function queryCatalog(filters: CatalogFilters, internal: CatalogInt
     -- Так первый экран /places перестаёт быть алфавитным («300-летняя берёза»).
     -- has_real_image — вычисленная колонка SELECT, своей таблицы у неё нет.
     has_real_image DESC,
-    CASE ark.location_type
-      WHEN 'volcano'    THEN 6 WHEN 'geyser'  THEN 6
-      WHEN 'hot_spring' THEN 5 WHEN 'lake'    THEN 5
-      WHEN 'waterfall'  THEN 4 WHEN 'bay'     THEN 4
-      WHEN 'mountain'   THEN 3 WHEN 'river'   THEN 3
-      WHEN 'viewpoint'  THEN 2
-      ELSE 1
-    END DESC,
+    ${TYPE_TIER_SQL} DESC,
     length(COALESCE(ark.description, '')) DESC,
     ark.title ASC,
     ark.id ASC` :
@@ -708,6 +748,7 @@ export async function queryCatalog(filters: CatalogFilters, internal: CatalogInt
           LIMIT 1
        ) wp ON TRUE
        ${routeTourPriceLateralSql('ark', 'tp')}
+       ${toursJoin}
        ${where}
        ORDER BY ${orderBy}
        LIMIT $${idx} OFFSET $${idx + 1}`,

@@ -19,7 +19,8 @@ export function RelatedRoutes({ routes, activityType }: { routes: RouteItem[]; a
         </Link>
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {routes.map((r) => <RouteCard key={r.id} route={r} />)}
+        {/* Без кадра — компактная карточка, а не пустая коробка 240 px (13.12). */}
+        {routes.map((r) => <RouteCard key={r.id} route={r} compactNoPhoto />)}
       </div>
     </div>
   );

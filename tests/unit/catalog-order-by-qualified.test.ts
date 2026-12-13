@@ -59,7 +59,18 @@ describe('сортировка каталога не зависит от тог�
     const block = orderByBlock();
     expect(block).not.toMatch(/(?<!\.)\bpayload->>/);
     expect(block).not.toMatch(/CASE location_type/);
-    expect(block).toMatch(/CASE ark\.location_type/);
+    // Вес типа вынесен в константу TYPE_TIER_SQL (13.12): ею пользуются и
+    // «recommended», и порядок «Все места»; квалифицирована она сама.
+    expect(block).toContain('${TYPE_TIER_SQL} DESC');
+    expect(SRC).toMatch(/const TYPE_TIER_SQL = `CASE ark\.location_type/);
+    expect(SRC).not.toMatch(/CASE location_type/);
+  });
+
+  it('порядок «Все места» (13.12): каждое имя колонки квалифицировано через ark, имя окна не голое', async () => {
+    const { allPlacesOrderSql } = await import('@/lib/routes/places-all-order');
+    const sql = allPlacesOrderSql({ noPhoto: '0', hasTours: 'ht.has_tours', typeTier: 'CASE ark.location_type WHEN 1 THEN 1 END' });
+    expect(sql).not.toMatch(/(?<!\.)\b(title|description|location_type|id)\b(?!\s*\))/);
+    expect(sql).toMatch(/length\(COALESCE\(ark\.description, ''\)\)/);
   });
 
   it('вычисленная колонка SELECT остаётся без префикса', () => {

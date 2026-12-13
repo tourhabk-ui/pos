@@ -14,6 +14,8 @@ import RouteCard, { type RouteItem } from '@/components/routes/RouteCard';
 import PlaceCatalogCard from '@/components/routes/PlaceCatalogCard';
 import { ROUTE_FALLBACK_HEADING, ROUTE_FALLBACK_LIMIT, showRouteFallback } from '@/lib/search/place-route-fallback';
 import ParksStrip from '@/components/routes/ParksStrip';
+import CompactPagination from '@/components/routes/CompactPagination';
+import ScrollFade from '@/components/routes/ScrollFade';
 import type { ParkLite } from '@/lib/parks/list';
 import CategoriesStrip from '@/components/routes/CategoriesStrip';
 import type { CategoryLink } from '@/lib/routes/live-categories';
@@ -578,7 +580,13 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
               {meta.total.toLocaleString('ru-RU')} мест: вулканы, озёра, источники и бухты.
             </p>
             {!searching && (
-              <div className="-mx-4 mt-3.5 flex gap-2 overflow-x-auto px-4 pb-0.5 scrollbar-hide sm:mx-0 sm:px-0" role="group" aria-label="Тип места">
+              <ScrollFade
+                wrapperClassName="-mx-4 mt-3.5 sm:mx-0"
+                className="flex gap-2 overflow-x-auto px-4 pb-0.5 scrollbar-hide sm:px-0"
+                role="group"
+                ariaLabel="Тип места"
+                fadeFrom="var(--bg-card)"
+              >
                 {PLACE_CLEAN_FILTERS.map(({ value, label }) => (
                   <button
                     key={value}
@@ -594,7 +602,7 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
                     {label}
                   </button>
                 ))}
-              </div>
+              </ScrollFade>
             )}
             {(searching || activeFiltersCount > 0) && (
               <button
@@ -934,8 +942,12 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
             )}
 
             {/* ── Пагинация в одну строку «‹ 1 2 3 … 16 ›» (13.12). Номера — ссылки,
-                не кнопки: обход видит их без JavaScript. ── */}
-            {!loading && (
+                не кнопки: обход видит их без JavaScript. Чистый каталог /places —
+                своя компактная пагинация CompactPagination из #4323. ── */}
+            {!loading && clean && (
+              <CompactPagination page={page} pages={meta.pages} pageHref={pageHref} onPage={setPage} />
+            )}
+            {!loading && !clean && (
               <CatalogPagination
                 page={page}
                 pages={meta.pages}

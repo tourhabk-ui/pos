@@ -43,22 +43,41 @@ export function isRouteSpecificAlert(a: { severity: number; type?: string | null
 /**
  * Вердикт для карточки маршрута или null — показывать нечего.
  * null на входе (ответа ещё нет) — тоже null: пустого места под скелетон нет.
+ *
+ * Вердикт считается по ИЗВЕСТНОМУ (null → «нет ограничений» только внутри
+ * расчёта: незнание — не ограничение). Но в сигналы, которые карточка
+ * показывает под вердиктом, null уходит как null: «не смогли узнать» остаётся
+ * словами «не смогли узнать», а не превращается в «предупреждений нет»,
+ * «вулканов нет», «закрытий нет», пока другое настоящее ограничение держит
+ * блок на экране (Bugbot к #4321).
  */
 export function routeCardVerdict(data: CardVerdictInput | null | undefined): CardVerdictInput | null {
   if (!data) return null;
   const s = data.signals;
-  const signals: RouteSignals = {
-    alerts: (s.alerts ?? []).filter(isRouteSpecificAlert),
-    volcanoes: s.volcanoes ?? [],
+  const alerts = s.alerts == null ? null : s.alerts.filter(isRouteSpecificAlert);
+  // undefined — поле старого ответа сервера: строки о нём нет вовсе.
+  const shown: RouteSignals = {
+    alerts,
+    volcanoes: s.volcanoes ?? null,
     inSeason: s.inSeason,
     weather: s.weather,
-    closures: s.closures ?? [],
+    closures: s.closures,
     // undefined — сигнала нет; null («не прочитан») карточка не предъявляет.
     ...(s.park ? { park: s.park } : {}),
   };
-  const v = goVerdict(signals);
+  const known: RouteSignals = {
+    ...shown,
+    alerts: alerts ?? [],
+    volcanoes: shown.volcanoes ?? [],
+    closures: s.closures ?? [],
+  };
+  const v = goVerdict(known);
   if (v.status === 'go') return null;
-  return { verdict: { ...v, unknown: [], label: VERDICT_LABELS[v.status] }, signals };
+  const unknown: string[] = [];
+  if (alerts === null) unknown.push('предупреждения');
+  if (shown.volcanoes === null) unknown.push('вулканы на маршруте');
+  if (s.closures === null) unknown.push('закрытые точки');
+  return { verdict: { ...v, unknown, label: VERDICT_LABELS[v.status] }, signals: shown };
 }
 
 /**
@@ -70,21 +89,41 @@ export function kmWords(km: number): string {
   return `${km.toLocaleString('ru-RU', { maximumFractionDigits: digits })} км`;
 }
 
-/** Строка «статус не известен / нет данных» — незнание, а не ограничение места. */
-const UNKNOWN_STATUS_TEXT = /не\s+известен|не\s+известно|нет\s+данных/i;
+/**
+ * Техническая заглушка «статус не известен» — строка, которую платформа
+ * сочиняет сама, когда сводку парка не нашла: «Статус парка «Налычево» не
+ * известен: …», «Природный парк X: статус не известен», «Статус парка на этот
+ * день не известен: …», либо сообщение, целиком состоящее из «не известен» /
+ * «нет данных». Настоящие тексты места («Дорога размыта, данных об открытии
+ * нет», «Закрыто до июня, статус тропы не известен») заглушкой не считаются:
+ * совпадение только с НАЧАЛА строки и по точной форме (Bugbot к #4321).
+ */
+const UNKNOWN_STATUS_STUB = new RegExp(
+  '^\\s*(?:'
+  + '(?:природный\\s+парк|парк)(?![а-яё])[^:.]{0,80}:\\s*статус\\s+(?:не\\s+известен|неизвестен)'
+  + '|статус\\s+(?:парка|маршрута|места)(?![а-яё])[^:.]{0,100}?\\s+(?:не\\s+известен|неизвестен)'
+  + '|(?:статус\\s+)?(?:не\\s+известен|не\\s+известно|неизвестен|нет\\s+данных)[\\s.:;…!-]*$'
+  + ')',
+  'i',
+);
+
+/** Строка — техническая заглушка «статус не известен», а не настоящий текст. */
+export function isUnknownStatusStub(text: string | null | undefined): boolean {
+  return typeof text === 'string' && UNKNOWN_STATUS_STUB.test(text);
+}
 
 /**
  * Ограничения мест этого маршрута для карточки: закрытие точки и её
- * собственные сообщения. Строки «статус не известен» снимаются; точка, у
- * которой после этого нечего сказать и которая открыта, уходит из списка.
+ * собственные сообщения. Снимаются только заглушки «статус не известен»
+ * (isUnknownStatusStub); точка, у которой после этого нечего сказать и
+ * которая открыта, уходит из списка. Настоящие сообщения не трогаются.
  */
 export function routePlaceAlerts<T extends { isOpen: boolean; message: string | null; activeAlerts: string[] }>(list: readonly T[]): T[] {
   return list
     .map((a) => ({
       ...a,
-      message: a.message && UNKNOWN_STATUS_TEXT.test(a.message) ? null : a.message,
-      activeAlerts: a.activeAlerts.filter((t) => !UNKNOWN_STATUS_TEXT.test(t)),
+      message: a.message && isUnknownStatusStub(a.message) ? null : a.message,
+      activeAlerts: a.activeAlerts.filter((t) => !isUnknownStatusStub(t)),
     }))
     .filter((a) => !a.isOpen || a.message !== null || a.activeAlerts.length > 0);
 }
-

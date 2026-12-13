@@ -15,7 +15,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import React from 'react';
 
-import { PlaceActionBar } from '@/components/places/PlaceActionBar';
+import PlaceActionsRow from '@/components/places/PlaceActionsRow';
 import PlaceDescription from '@/components/places/PlaceDescription';
 
 vi.mock('next/link', () => ({
@@ -32,7 +32,7 @@ vi.mock('@/lib/share', () => ({ shareLink: async () => 'copied', shareOutcomeMes
 
 const read = (f: string) => readFileSync(join(process.cwd(), f), 'utf-8');
 const CLIENT = read('app/places/[id]/_PlaceDetailClient.tsx');
-const BAR = read('components/places/PlaceActionBar.tsx');
+const BAR = read('components/places/PlaceActionsRow.tsx');
 const DESC = read('components/places/PlaceDescription.tsx');
 
 afterEach(cleanup);
@@ -41,23 +41,23 @@ const ESSENCE = 'Три скалы-кекура на входе в Авачин�
 const BODY = 'По легенде, это были три брата.\nСкалы сложены осадочными туфами.';
 
 describe('одна кнопка маршрута', () => {
-  it('в шапке действий — «Проложить путь» и компас с тем же смыслом, без второго текста', () => {
-    render(<PlaceActionBar lat={52.8} lng={158.6} placeId="p" name="Скалы Три Брата" trailHref="/planning?mode=trail" />);
-    expect(screen.getByRole('button', { name: 'Проложить путь' })).toBeTruthy();
-    const compass = screen.getByRole('link', { name: 'Пройти сюда с компасом и GPS' });
-    expect(compass.getAttribute('href')).toBe('/planning?mode=trail');
-    expect(compass.className).toMatch(/\blg:hidden\b/);
-    expect(screen.queryByText('Пройти сюда с компасом и GPS')).toBeNull();
+  it('три кнопки первого экрана по 44 px: «Навигатор», «В закладки», «Поделиться»', () => {
+    // Карточка v2 (макет Эскиза, 12.12): строка вместо липкой шапки действий.
+    render(<PlaceActionsRow placeId="p" name="Скалы Три Брата" />);
+    const buttons = screen.getAllByRole('button');
+    expect(buttons.length).toBe(3);
+    expect(screen.getByRole('button', { name: 'Навигатор' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'В закладки' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Поделиться' })).toBeTruthy();
+    for (const b of buttons) expect(b.className).toMatch(/\bh-11\b/);
+    // Чужих навигаторов нет: кнопка — не ссылка наружу.
+    expect(screen.queryAllByRole('link').length).toBe(0);
   });
 
-  it('акцентная кнопка по-прежнему одна', () => {
-    expect((BAR.match(/background:\s*'var\(--accent\)'/g) ?? []).length).toBe(1);
-  });
-
-  it('текстовая ссылка компаса на карточке скрыта до lg, href прежний', () => {
-    expect(CLIENT).toContain('href={trailLinkForPlace(place)}');
-    expect(CLIENT).toMatch(/className="hidden[^"]*lg:flex/);
-    expect(CLIENT).toContain('trailHref={trailLinkForPlace(place)}');
+  it('ссылка компаса на карточке одна, href прежний (карточка v2)', () => {
+    expect((CLIENT.match(/href=\{trailLinkForPlace\(place\)\}/g) ?? []).length).toBe(1);
+    // Липкой шапки действий с квадратом компаса на карточке v2 нет.
+    expect(CLIENT).not.toContain('<PlaceActionBar');
   });
 });
 
@@ -87,30 +87,22 @@ describe('вводный абзац на первом экране', () => {
     expect(screen.queryByRole('button', { name: 'Читать полностью' })).toBeNull();
   });
 
-  it('в исходнике PlaceOwnRoute выше описания, на телефоне описание визуально выше (order-1)', () => {
-    const actionBarAt = CLIENT.indexOf('<PlaceActionBar');
-    const ownRouteAt = CLIENT.indexOf('<PlaceOwnRoute', actionBarAt);
-    const descriptionAt = CLIENT.indexOf('<PlaceDescription', actionBarAt);
-    expect(ownRouteAt).toBeGreaterThan(actionBarAt);
+  it('три кнопки первого экрана, затем свой путь и описание; дублей «Коротко» нет', () => {
+    const actionsAt = CLIENT.indexOf('<PlaceActionsRow');
+    const ownRouteAt = CLIENT.indexOf('<PlaceOwnRoute', actionsAt);
+    const descriptionAt = CLIENT.indexOf('<PlaceDescription', actionsAt);
+    expect(actionsAt).toBeGreaterThan(-1);
+    expect(ownRouteAt).toBeGreaterThan(actionsAt);
     expect(descriptionAt).toBeGreaterThan(ownRouteAt);
-    expect(CLIENT).toMatch(/order-1[^"]*lg:col-start-1/);
-    expect(CLIENT).toMatch(/PlaceShortChips/);
-    expect(CLIENT).toMatch(/PlaceNowLine/);
-    const shortAt = CLIENT.indexOf('PlaceShortChips', actionBarAt);
-    const nowAt = CLIENT.indexOf('PlaceNowLine', actionBarAt);
-    expect(shortAt).toBeGreaterThan(actionBarAt);
-    expect(nowAt).toBeGreaterThan(shortAt);
-    expect(descriptionAt).toBeGreaterThan(nowAt);
-    expect(CLIENT).toMatch(/aside className="order-2/);
+    // Макет Эскиза v2: чипы «Коротко» и строка погоды дублировали опасности и факты.
+    expect(CLIENT).not.toMatch(/<PlaceShortChips|<PlaceNowLine/);
     expect((CLIENT.match(/<PlaceDescription/g) ?? []).length, 'описание не должно дублироваться').toBe(1);
   });
 });
 
 describe('запреты', () => {
   it('без стекла и blur', () => {
-    const short = read('components/places/PlaceShortChips.tsx');
-    const now = read('components/places/PlaceNowLine.tsx');
-    for (const src of [BAR, DESC, CLIENT, short, now]) {
+    for (const src of [BAR, DESC, CLIENT]) {
       expect(src).not.toMatch(/backdrop-blur|backdrop-filter/);
     }
   });

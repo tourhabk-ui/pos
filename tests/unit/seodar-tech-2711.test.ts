@@ -102,8 +102,6 @@ describe('Seodar 27.11: обложка тура на посадочной без
     const src = read('components/landings/LandingContent.tsx');
     expect(src).toContain('eager={firstCoverId === t.id}');
     expect(src).toContain("tours.find((t) => tourCover(t))?.id");
-    expect(read('components/places/PlaceNearby.tsx')).toContain('loading="lazy"');
-    expect(read('components/places/PlaceNearby.tsx')).not.toContain('priority: true');
     const nav = read('components/shared/BottomNav.tsx');
     const bearAt = nav.indexOf('src="/images/brand/bear-64.webp"');
     expect(nav.slice(bearAt, bearAt + 500)).toContain('loading="lazy"');

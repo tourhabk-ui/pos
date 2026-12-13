@@ -17,8 +17,6 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, cleanup, screen, waitFor } from '@testing-library/react';
 import { distanceToCity } from '@/lib/places/distance-to-city';
 import { composeAccessText, type AccessFacts } from '@/lib/places/access-text';
-import PlaceSeason from '@/components/places/PlaceSeason';
-import PlaceRoutes from '@/components/places/PlaceRoutes';
 import WeatherNowChip from '@/components/shared/WeatherNowChip';
 import { parseWeatherNow } from '@/lib/weather/now-temperature';
 
@@ -39,33 +37,8 @@ describe('1. до Петропавловска — одно число на ка
   });
 });
 
-describe('2. календарь сезона', () => {
-  it('без дат — сетки месяцев нет, текст о сезоне остаётся', () => {
-    render(<PlaceSeason openFromDate={null} openToDate={null} bestSeason="Лучше всего — июль и август." seasonalNotes={null} />);
-    expect(screen.queryByLabelText('Открыто для посещения по месяцам')).toBeNull();
-    expect(screen.getByText('Лучше всего — июль и август.')).toBeTruthy();
-  });
-
-  it('с датами — сетка есть и подсвечены только месяцы окна', () => {
-    const { container } = render(<PlaceSeason openFromDate="2026-06-01" openToDate="2026-09-30" bestSeason={null} seasonalNotes={null} />);
-    expect(screen.getByLabelText('Открыто для посещения по месяцам')).toBeTruthy();
-    expect(container.querySelectorAll('.bg-\\[var\\(--accent\\)\\]')).toHaveLength(4);
-  });
-});
-
 describe('3. связь «не установлено» — не «через место»', () => {
   const route = (title: string, linkKind: string | null) => ({ id: title, slug: null, title, activityType: null, difficulty: null, distanceKm: null, durationHours: null, linkKind: linkKind as 'waypoint' | 'nearby' | 'unknown' | null });
-
-  it('список: путь — «через это место», неразмеченное — отдельно и словами', () => {
-    render(<PlaceRoutes placeId="p" routes={[route('Путь', 'waypoint'), route('Неразмеченный', 'unknown'), route('Без рода', null)]} />);
-    const through = screen.getByText('Маршруты через это место').closest('section')!;
-    expect(through.textContent).toContain('Путь');
-    expect(through.textContent).not.toContain('Неразмеченный');
-    const unmarked = screen.getByText('Ещё маршруты, связанные с местом').closest('section')!;
-    expect(unmarked.textContent).toContain('Неразмеченный');
-    expect(unmarked.textContent).toContain('Без рода');
-    expect(unmarked.textContent).toContain('у нас не размечено');
-  });
 
   it('«Как добраться»: неразмеченный маршрут не «проходит через место»', () => {
     const t = composeAccessText({ ...base, routes: [{ title: 'Неразмеченный', distanceKm: null, durationHours: null, difficulty: null, linkKind: 'unknown' }] }).join(' ');

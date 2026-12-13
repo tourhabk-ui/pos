@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { Compass } from 'lucide-react';
 import type { CategoryLink } from '@/lib/routes/live-categories';
+import ScrollFade from './ScrollFade';
 
 /**
  * Полоса-навигация по живым категориям каталога (/routes/<slug>).
@@ -11,7 +12,7 @@ import type { CategoryLink } from '@/lib/routes/live-categories';
 export default function CategoriesStrip({ categories }: { categories: CategoryLink[] | null }) {
   if (!categories || categories.length === 0) return null;
   return (
-    <div className="mb-5 flex items-center gap-2 overflow-x-auto pb-1">
+    <ScrollFade wrapperClassName="mb-5" className="flex items-center gap-2 overflow-x-auto pb-1">
       <span className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)] shrink-0">
         <Compass className="w-3.5 h-3.5 text-[var(--ocean)]" />
         Виды
@@ -25,6 +26,6 @@ export default function CategoriesStrip({ categories }: { categories: CategoryLi
           {c.name}
         </Link>
       ))}
-    </div>
+    </ScrollFade>
   );
 }

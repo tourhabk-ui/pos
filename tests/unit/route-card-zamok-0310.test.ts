@@ -25,7 +25,7 @@ const CARD = read('app/routes/[id]/_RouteDetailClient.tsx');
 describe('кнопка «Начать навигацию» — при любой линии', () => {
   it('не зависит от числа путевых точек', () => {
     const buttons = CARD.split('onClick={handleStartNavigation}').slice(0, -1);
-    expect(buttons.length).toBe(2); // основная колонка и боковая
+    expect(buttons.length).toBe(1); // единый блок «Навигация» (13.12: без дубля mobile/desktop)
     for (const before of buttons) {
       const cond = before.slice(before.lastIndexOf('{'), before.length);
       expect(cond).toMatch(/\{hasTrack && \(/);

@@ -54,6 +54,7 @@ export const ACTIVITY_ICONS: Record<string, LucideIcon> = {
   cultural:      Landmark,
   winter_hiking: MountainSnow,
   surf:          Waves,
+  geyser:        Wind,
   wildlife:      PawPrint,
   hiking:        Footprints,
   ski:           MountainSnow,

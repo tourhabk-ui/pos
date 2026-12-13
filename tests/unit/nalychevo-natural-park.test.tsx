@@ -268,8 +268,9 @@ describe('строка «Разрешение» в блоке безопасно
     expect(permitNotRequired({ zone: 'nature_monument', permitRequired: false })).toBe(true);
   });
 
-  it('карточка места передаёт признак в блок безопасности', () => {
+  it('карточка места передаёт признак в строку разрешения', () => {
     const src = readFileSync(join(ROOT, 'app/places/[id]/_PlaceDetailClient.tsx'), 'utf-8');
+    // Карточка v2: строка «Разрешение» — в блоке «О месте и как добраться».
     expect(src).toMatch(/permitFree=\{permitNotRequired\(place\.eco\)\}/);
   });
 });
