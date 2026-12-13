@@ -94,7 +94,18 @@ const UNIT_AFTER_NUMBER_TAIL = /(?:^|\s)\d+(?:[.,]\d+)?\s*(?:км|м|см|мм|�
 
 /** Предложения текста по концу фразы и заглавной следующего слова, без разрыва на сокращениях. */
 export function splitSentences(text: string): string[] {
-  const raw = text.trim().replace(/\s+/g, ' ').split(/(?<=[.!?…])\s+(?=[А-ЯЁA-Z«"(])/);
+  // Без lookbehind: модуль доходит до клиентского бандла, а Safari < 16.4
+  // падает на ретроспективной проверке при загрузке. Конец фразы ищем по знаку и пробелу перед
+  // заглавной и режем вручную, знак остаётся в своём предложении.
+  const t = text.trim().replace(/\s+/g, ' ');
+  const boundary = /[.!?…]\s+(?=[А-ЯЁA-Z«"(])/g;
+  const raw: string[] = [];
+  let from = 0;
+  for (let m = boundary.exec(t); m; m = boundary.exec(t)) {
+    raw.push(t.slice(from, m.index + 1));
+    from = m.index + m[0].length;
+  }
+  raw.push(t.slice(from));
   const out: string[] = [];
   for (const piece of raw) {
     const last = out.length - 1;
