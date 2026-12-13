@@ -109,4 +109,50 @@ withPg('каталог маршрутов: порядок, сортировки,
     expect(desc[0]).toBe('Т Пусто 2');
     expect(desc.slice(5).sort()).toEqual(['Т Лёгкий, но 15 км', 'Т Пусто 3', 'Т Статья с длиной']);
   });
+
+  it('Bugbot: сложность двойника только в metadata.difficulty — карточка её показывает, двойник остаётся', async () => {
+    await pool.query(
+      `INSERT INTO kamchatka_routes (category, title, slug, is_visible, lat, lng, distance_km, difficulty, metadata)
+       VALUES ('hiking', 'Т Статья со сложностью в metadata', 'kl-metadata-slozhnost', TRUE, 53.25, 158.83, NULL, NULL, '{"difficulty":"hard"}'::jsonb),
+              ('hiking', 'Т Статья с пустой сложностью в metadata', 'kl-metadata-pusto', TRUE, 53.25, 158.83, NULL, '  ', '{"difficulty":" "}'::jsonb)`,
+    );
+    const r = await list({ exclude_articles: 'true' });
+    expect(r.titles).toContain('Т Статья со сложностью в metadata');
+    expect(r.titles).not.toContain('Т Статья с пустой сложностью в metadata');
+    const { items } = await queryCatalog(schema.parse({ kind: 'route', exclude_articles: 'true', limit: '2000' }));
+    expect(items.find((i) => i.title === 'Т Статья со сложностью в metadata')?.difficulty).toBe('hard');
+  });
+
+  it('Bugbot: слитый или скрытый двойник kl-* с тем же id не прячет живой маршрут', async () => {
+    // Живой маршрут: id VIEW = ark_id. Чужая строка с id = этому ark_id —
+    // статья kl-* без цифр, слитая или скрытая: во VIEW её нет, но поиск
+    // «по обоим id» её находил и убирал живой маршрут.
+    const cases: Array<[string, string, boolean, boolean]> = [
+      ['Т Живой при слитом двойнике', 't-zhivoj-slityj', true, false],
+      ['Т Живой при скрытом двойнике', 't-zhivoj-skrytyj', false, true],
+    ];
+    for (const [title, slug, merged, hidden] of cases) {
+      const twinId = (await pool.query<{ id: string }>('SELECT uuid_generate_v4()::text AS id')).rows[0].id;
+      const live = await pool.query<{ id: string }>(
+        `INSERT INTO kamchatka_routes (category, title, slug, is_visible, lat, lng, distance_km, difficulty, ark_id)
+         VALUES ('hiking', $1::text, $2::text, TRUE, 53.25, 158.83, 11, 'medium', $3::uuid) RETURNING id::text AS id`,
+        [title, slug, twinId],
+      );
+      await pool.query(
+        `INSERT INTO kamchatka_routes (id, category, title, slug, is_visible, lat, lng, distance_km, difficulty, merged_into_id)
+         VALUES ($1::uuid, 'hiking', $2::text, $3::text, $4::boolean, 53.25, 158.83, NULL, NULL, $5::text)`,
+        [twinId, `${title} (двойник)`, `kl-${slug}`, !hidden, merged ? live.rows[0].id : null],
+      );
+    }
+    const all = await list({});
+    const r = await list({ exclude_articles: 'true' });
+    for (const [title] of cases) {
+      expect(all.titles).toContain(title);
+      expect(r.titles).toContain(title);
+    }
+    // сами статьи-двойники без цифр по-прежнему вне выдачи
+    expect(r.titles).not.toContain('Т Посёлок Эссо');
+    // Само соединение с kamchatka_routes по обоим id может удвоить строку
+    // живого маршрута в выдаче — это отдельный вопрос, здесь проверяется отбор.
+  });
 });

@@ -103,7 +103,7 @@ describe('2. статьи-посёлки не в списке маршрутов
     const cond = excludeArticleTwinsSql('ark');
     expect(cond).toContain("kar.slug LIKE 'kl-%'");
     expect(cond).toContain('COALESCE(kar.distance_km, 0) <= 0');
-    expect(cond).toMatch(/NULLIF\(btrim\(COALESCE\(kar\.difficulty, ''\)\), ''\) IS NULL/);
+    expect(cond).toMatch(/NULLIF\(btrim\(kar\.difficulty\), ''\)/);
     await queryCatalog(CatalogQuerySchema.parse({ kind: 'route', exclude_articles: 'true' }));
     const [data, count] = sqls();
     expect(data).toContain(cond);
@@ -118,7 +118,7 @@ describe('2. статьи-посёлки не в списке маршрутов
   it('двойник с записанной длиной или сложностью — настоящий маршрут, условие его не режет', () => {
     const cond = excludeArticleTwinsSql('ark');
     // отсекается только при ОБОИХ «не записано» (AND), любое записанное цифрой — остаётся
-    expect(cond.match(/AND COALESCE\(kar\.distance_km, 0\) <= 0\s+AND NULLIF/)).not.toBeNull();
+    expect(cond.match(/AND COALESCE\(kar\.distance_km, 0\) <= 0\s+AND COALESCE\(NULLIF/)).not.toBeNull();
   });
 
   it('клиент и сервер просят статьи убрать только у маршрутов', async () => {
@@ -288,7 +288,9 @@ describe('6. пагинация в одну строку', () => {
     const nav = container.querySelector('nav[aria-label="Страницы каталога"]')!;
     expect(nav.className).toContain('flex-nowrap');
     expect(nav.className).not.toContain('flex-wrap');
-    expect(nav.textContent?.replace(/\s/g, '')).toBe('123…16');
+    // Обычный набор (с sm); узкий набор для экранов до sm — отдельной проверкой ниже.
+    const wideText = [...nav.children].filter((el) => !el.className.split(' ').includes('sm:hidden')).map((el) => el.textContent).join('');
+    expect(wideText.replace(/\s/g, '')).toBe('123…16');
     const interactive = [...nav.querySelectorAll('a, span[aria-current], span[aria-disabled]')];
     for (const el of interactive) {
       expect(el.className).toContain('h-11');
@@ -318,5 +320,115 @@ describe('6. пагинация в одну строку', () => {
     expect(html).toMatch(/href="\/routes\?page=2"/);
     expect(html).toMatch(/href="\/routes\?page=16"/);
     expect(html).not.toMatch(/href="\/routes\?page=9"/);
+  });
+});
+
+describe('Bugbot 13.12: шесть замечаний к каталогу', () => {
+  it('статьи-двойники: сложность — как на карточке, колонка или metadata.difficulty', () => {
+    const cond = excludeArticleTwinsSql('ark');
+    expect(cond).toMatch(/COALESCE\(NULLIF\(btrim\(kar\.difficulty\), ''\),\s*NULLIF\(btrim\(kar\.metadata->>'difficulty'\), ''\)\) IS NULL/);
+  });
+
+  it('статьи-двойники: проверяется та же живая строка, что во VIEW (COALESCE(ark_id, id), не слита, видима)', () => {
+    const cond = excludeArticleTwinsSql('ark');
+    expect(cond).toContain('COALESCE(kar.ark_id, kar.id) = ark.id');
+    expect(cond).not.toContain('kar.id = ark.id OR kar.ark_id = ark.id');
+    expect(cond).toContain('kar.merged_into_id IS NULL');
+    expect(cond).toContain('kar.is_visible = TRUE');
+  });
+
+  it('/places: серверный запасной список маршрутов тоже без статей-двойников', async () => {
+    const places = (await import('node:fs')).readFileSync('app/places/page.tsx', 'utf-8');
+    const call = places.slice(places.indexOf('routeFallback = (await queryCatalogForPage('));
+    expect(call.slice(0, call.indexOf(')'))).toContain("exclude_articles: 'true'");
+  });
+
+  it('список мест: «по длине»/«по сложности» из адреса — «Рекомендуемые» и в клиенте, и на сервере /routes', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ success: true, data: [], meta: { total: 0, page: 1, pages: 1 } }),
+      { headers: { 'content-type': 'application/json' } }));
+    vi.stubGlobal('fetch', fetchMock);
+    currentSearch = 'kind=place&sort=length_asc';
+    await act(async () => { render(<RoutesPageClient initialItems={[]} initialMeta={{ total: 0, pages: 1 }} initialError={false} initialKey="" />); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
+    const urls = fetchMock.mock.calls.map((c) => String((c as unknown[])[0]));
+    expect(urls.some((u) => u.includes('kind=place'))).toBe(true);
+    expect(urls.some((u) => /sort=(length|difficulty)_/.test(u))).toBe(false);
+    const select = document.querySelector('select[aria-label="Сортировка маршрутов"]') as HTMLSelectElement;
+    expect(select.value).toBe('recommended');
+    expect([...select.options].some((o) => o.value === select.value)).toBe(true);
+    cleanup();
+
+    // /places (lockedKind) — то же
+    currentSearch = 'sort=difficulty_desc';
+    await act(async () => { render(<RoutesPageClient lockedKind="place" initialItems={[]} initialMeta={{ total: 0, pages: 1 }} initialError={false} initialKey="" />); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
+    const urls2 = fetchMock.mock.calls.map((c) => String((c as unknown[])[0]));
+    expect(urls2.some((u) => /sort=(length|difficulty)_/.test(u))).toBe(false);
+
+    const page = (await import('node:fs')).readFileSync('app/routes/(list)/page.tsx', 'utf-8');
+    expect(page).toMatch(/kind === 'place' && ROUTES_ONLY_SORTS\.includes\(requestedSort\) \? 'recommended' : requestedSort/);
+  });
+
+  it('список маршрутов: «по длине» из адреса остаётся', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ success: true, data: [], meta: { total: 0, page: 1, pages: 1 } }),
+      { headers: { 'content-type': 'application/json' } }));
+    vi.stubGlobal('fetch', fetchMock);
+    currentSearch = 'sort=length_desc';
+    await act(async () => { render(<RoutesPageClient initialItems={[]} initialMeta={{ total: 0, pages: 1 }} initialError={false} initialKey="" />); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
+    const urls = fetchMock.mock.calls.map((c) => String((c as unknown[])[0]));
+    expect(urls.some((u) => u.includes('sort=length_desc') && u.includes('kind=route'))).toBe(true);
+  });
+
+  it('узкий экран: не больше трёх номеров — две стрелки и три номера по 44 px помещаются в 288 px',
+    async () => {
+      const { narrowPageSlots } = await import('@/lib/seo/catalog-paging');
+      for (let pages = 2; pages <= 40; pages++) {
+        for (let p = 1; p <= pages; p++) {
+          const slots = narrowPageSlots(p, pages);
+          expect(slots.filter((s) => s !== 'gap').length).toBeLessThanOrEqual(3);
+          expect(slots).toContain(p);
+          const nums = slots.filter((s): s is number => s !== 'gap');
+          expect([...nums].sort((a, b) => a - b)).toEqual(nums);
+          expect(new Set(nums).size).toBe(nums.length);
+        }
+      }
+      expect(narrowPageSlots(2, 5)).toEqual([1, 2, 'gap', 5]);
+      expect(narrowPageSlots(3, 5)).toEqual([1, 'gap', 3, 'gap', 5]);
+      expect(narrowPageSlots(5, 5)).toEqual([1, 'gap', 4, 5]);
+      expect(narrowPageSlots(1, 3)).toEqual([1, 2, 3]);
+      // 2·44 + 3·44 + 2·20 («…») + зазоры 2 px = 264 ≤ 288
+      expect(2 * 44 + 3 * 44 + 2 * 20 + 6 * 2).toBeLessThanOrEqual(320 - 2 * 16);
+    });
+
+  it('пагинация: узкий набор до sm, обычный с sm; скрытый набор — display:none', () => {
+    const { container } = render(<CatalogPagination page={2} pages={5} hrefFor={(p) => `/routes?page=${p}`} onPage={() => {}} />);
+    const nav = container.querySelector('nav[aria-label="Страницы каталога"]')!;
+    const narrow = [...nav.children].filter((el) => el.className.split(' ').includes('sm:hidden'));
+    const wide = [...nav.children].filter((el) => el.className.split(' ').includes('hidden') && el.className.split(' ').includes('sm:inline-flex'));
+    expect(narrow.map((el) => el.textContent).join('')).toBe('12…5');
+    expect(wide.map((el) => el.textContent).join('')).toBe('12345');
+    for (const el of wide) expect(el.className.split(' ')).not.toContain('inline-flex');
+    for (const el of [...narrow, ...wide]) {
+      expect(el.className).toContain('h-11');
+    }
+    expect(nav.className).toContain('flex-nowrap');
+  });
+
+  it('компактная карточка: значок того же рода, что подпись — неизвестный activityType уступает известной category', () => {
+    const iconOf = (props: Partial<RouteItem>) => {
+      const { container } = render(<RoutePathCard route={route(props)} />);
+      const svg = container.querySelector('[data-route-card-compact] svg')!;
+      const cls = svg.getAttribute('class') ?? '';
+      const label = container.querySelector('[data-route-card-compact] .text-xs')?.textContent;
+      cleanup();
+      return { cls, label };
+    };
+    const known = iconOf({ activityType: 'trekking', category: 'trekking' });
+    const fallbackCat = iconOf({ activityType: 'esoteric-unknown', category: 'trekking' });
+    expect(fallbackCat.label).toBe(known.label);
+    const iconClasses = (cls: string) => cls.split(' ').filter((c) => c.startsWith('lucide')).sort().join(' ');
+    expect(iconClasses(fallbackCat.cls)).toBe(iconClasses(known.cls));
+    expect(iconClasses(known.cls)).toContain('mountain');
   });
 });

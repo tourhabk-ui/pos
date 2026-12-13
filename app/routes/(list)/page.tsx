@@ -129,7 +129,12 @@ export default async function RoutesPage({ searchParams }: PageProps) {
   // же порядок, что выберет клиент, — без лишнего запроса при входе по ссылке.
   // Цена в адресе по-прежнему не живёт; цены в сортировке больше нет (13.12).
   const sortRaw = first(sp.sort);
-  const sort: ListSort = (SORTS as readonly string[]).includes(sortRaw) ? (sortRaw as ListSort) : 'recommended';
+  const requestedSort: ListSort = (SORTS as readonly string[]).includes(sortRaw) ? (sortRaw as ListSort) : 'recommended';
+  // Вкладка «Места»: «по длине» и «по сложности» — только для маршрутов, выбор
+  // их местам не показывает; такой порядок из адреса — «Рекомендуемые», тот же,
+  // что выберет клиент (Bugbot 13.12).
+  const ROUTES_ONLY_SORTS: readonly ListSort[] = ['length_asc', 'length_desc', 'difficulty_asc', 'difficulty_desc'];
+  const sort: ListSort = kind === 'place' && ROUTES_ONLY_SORTS.includes(requestedSort) ? 'recommended' : requestedSort;
 
   // Зеркало initial-состояния клиента.
   const filters: CatalogFilters = {

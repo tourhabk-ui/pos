@@ -57,6 +57,25 @@ export function compactPageSlots(page: number, pages: number): PageSlot[] {
   return [1, 'gap', p, 'gap', pages];
 }
 
+/**
+ * Номера для УЗКОГО экрана (Bugbot 13.12): на 320 px с полями px-4 строке
+ * остаётся 288 px. Две стрелки и пять номеров по 44 px — уже 308 px, и
+ * каталог из 2–5 страниц, где compactPageSlots показывает все номера,
+ * вылезал за край; «1 2 3 … N» с четырьмя номерами — 284 px без зазоров.
+ * Поэтому здесь не больше ТРЁХ номеров:
+ *   до 3 страниц — все;
+ *   начало — 1 2 … N, конец — 1 … N-1 N, середина — 1 … P … N.
+ * Соседние страницы доступны стрелками.
+ */
+export function narrowPageSlots(page: number, pages: number): PageSlot[] {
+  if (pages <= 1) return [];
+  if (pages <= 3) return Array.from({ length: pages }, (_, i) => i + 1);
+  const p = Math.min(Math.max(1, Math.trunc(page) || 1), pages);
+  if (p <= 2) return [1, 2, 'gap', pages];
+  if (p >= pages - 1) return [1, 'gap', pages - 1, pages];
+  return [1, 'gap', p, 'gap', pages];
+}
+
 /** Номер страницы из `?page=`; мусор и ноль — первая. */
 export function parsePage(raw: string): number {
   const n = parseInt(raw || '1', 10);

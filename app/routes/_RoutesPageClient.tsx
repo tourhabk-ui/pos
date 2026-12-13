@@ -160,6 +160,11 @@ interface MapRoute {
   lng: number;
 }
 
+/** Порядок, допустимый для этого вида: «по длине» и «по сложности» — только у маршрутов. */
+function sortForKind(sort: SortValue, kind: KindValue): SortValue {
+  return kind === 'place' && SORT_OPTIONS.some(o => o.value === sort && o.routesOnly) ? 'recommended' : sort;
+}
+
 type SortValue      = 'title' | 'recent' | 'recommended' | 'length_asc' | 'length_desc' | 'difficulty_asc' | 'difficulty_desc';
 type DifficultyValue = '' | 'easy' | 'medium' | 'hard';
 type KindValue      = 'place' | 'route';
@@ -223,7 +228,10 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
   // возвращался в другой список. Неизвестное значение — умолчание.
   const [sort,         setSort]         = useState<SortValue>(() => {
     const v = searchParams.get('sort');
-    return SORT_OPTIONS.some(o => o.value === v) ? (v as SortValue) : 'recommended';
+    const known = SORT_OPTIONS.some(o => o.value === v) ? (v as SortValue) : 'recommended';
+    // Список мест не знает «по длине» и «по сложности»: такой порядок из
+    // адреса — «Рекомендуемые», как и показывает выбор (Bugbot 13.12).
+    return sortForKind(known, kind);
   });
   // Сложность читается из URL, а не начинается с пустой. Клиент её туда ПИСАЛ
   // (см. params.set('difficulty', …) ниже), но при перезагрузке или переходе по
@@ -491,6 +499,7 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
 
   const handleKindChange = (k: KindValue) => {
     setKind(k);
+    setSort(prev => sortForKind(prev, k));
     setPage(1);
     setActivityType('');
     setLocationType('');

@@ -67,15 +67,24 @@ export function routeDifficultySql(a: string): string {
  * стоит в запросе счёта, и «Найдено N» с постраничной выдачей не расходятся.
  * Включается параметром `exclude_articles=true` — публичный API и планировщик
  * по умолчанию читают каталог как раньше.
+ *
+ * Проверяется ТА ЖЕ строка, что стоит во VIEW: её id — COALESCE(ark_id, id),
+ * она не слита и видима. Поиск «по обоим id» находил и чужую строку — слитый
+ * или скрытый двойник `kl-*`, чей id совпал с ark_id живого маршрута, прятал
+ * бы этот маршрут (Bugbot 13.12). Сложность — как на карточке
+ * (routeDifficultySql): колонка, а если пуста — metadata.difficulty.
  */
 export function excludeArticleTwinsSql(arkAlias: string): string {
   if (!/^[a-z_][a-z0-9_]*$/.test(arkAlias)) throw new Error(`excludeArticleTwinsSql: недопустимый псевдоним ${arkAlias}`);
   return `NOT (${arkAlias}.kind = 'route' AND EXISTS (
      SELECT 1 FROM kamchatka_routes kar
-      WHERE (kar.id = ${arkAlias}.id OR kar.ark_id = ${arkAlias}.id)
+      WHERE COALESCE(kar.ark_id, kar.id) = ${arkAlias}.id
+        AND kar.merged_into_id IS NULL
+        AND kar.is_visible = TRUE
         AND kar.slug LIKE 'kl-%'
         AND COALESCE(kar.distance_km, 0) <= 0
-        AND NULLIF(btrim(COALESCE(kar.difficulty, '')), '') IS NULL))`;
+        AND COALESCE(NULLIF(btrim(kar.difficulty), ''),
+                     NULLIF(btrim(kar.metadata->>'difficulty'), '')) IS NULL))`;
 }
 
 /**

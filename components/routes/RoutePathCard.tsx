@@ -71,7 +71,12 @@ export default function RoutePathCard({ route, eager = false }: { route: RouteIt
   // Подпись — только из словаря: сырой английский ключ (`wildlife`, `esoteric`)
   // на карточку не попадает; нет в словаре — нейтральное «Маршрут» (13.12).
   const actLabel     = knownActivityLabel(route.activityType) ?? knownActivityLabel(route.category) ?? 'Маршрут';
-  const typeIcon     = activityIcon(route.activityType ?? route.category);
+  // Значок — того же рода, что и подпись: неизвестный activityType уступает
+  // известной category, иначе рядом с «Треккинг» стоял бы общий значок (Bugbot 13.12).
+  const actType      = knownActivityLabel(route.activityType) !== null ? route.activityType
+    : knownActivityLabel(route.category) !== null ? route.category
+    : route.activityType ?? route.category;
+  const typeIcon     = activityIcon(actType);
 
   // imageUrl из каталога всегда разрешается: реальное фото маршрута
   // (/api/images/route/id) → подобранное фото → категорийный фолбэк
