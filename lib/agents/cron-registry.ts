@@ -295,7 +295,7 @@ export const CRON_REGISTRY: CronEntry[] = [
   },
   {
     key: 'crm-reminders', label: 'CRM Task Reminders',
-    description: 'Подошёл срок задачи CRM → одно напоминание партнёру в MAX (заглушка в Telegram); тихие часы 22–08 по Камчатке.',
+    description: 'Подошёл срок задачи CRM → одно напоминание партнёру в MAX (заглушка в Telegram); тихие часы 21–09 по Камчатке.',
     workflow: 'cron-safety-heartbeat.yml', cron: '12,42 * * * *', schedule: 'каждые 30 мин',
     everyMin: 30, tier: 'ops', agentId: 'crm-reminders', triggerable: false,
     endpoint: 'crm-reminders',

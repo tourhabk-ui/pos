@@ -774,8 +774,8 @@ describe('заявка без записанного согласия на пе�
   });
 });
 
-describe('тихие часы: с 22:00 до 08:00 по Камчатке очередь никому не пишет', () => {
-  it.each([[22, 0], [23, 30], [3, 0], [7, 59]])('в %i:%i — ни выборки, ни сообщений; прогон отмечен, чтобы панель видела живую очередь', async (h, m) => {
+describe('тихие часы: с 21:00 до 09:00 по Камчатке очередь никому не пишет', () => {
+  it.each([[21, 0], [22, 0], [23, 30], [3, 0], [8, 0], [8, 59]])('в %i:%i — ни выборки, ни сообщений; прогон отмечен, чтобы панель видела живую очередь', async (h, m) => {
     vi.setSystemTime(kamchatka(h, m));
     const res = await followup();
     expect(await res.json()).toMatchObject({ ok: true, processed: 0, quiet_hours: true });
@@ -794,7 +794,7 @@ describe('тихие часы: с 22:00 до 08:00 по Камчатке оче�
     expect(heartbeatMock).not.toHaveBeenCalled();
   });
 
-  it.each([[8, 0], [21, 59]])('в %i:%i — очередь работает', async (h, m) => {
+  it.each([[9, 0], [20, 59]])('в %i:%i — очередь работает', async (h, m) => {
     vi.setSystemTime(kamchatka(h, m));
     const res = await followup();
     expect(await res.json()).toMatchObject({ processed: 2 });

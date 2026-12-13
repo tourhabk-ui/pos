@@ -9,9 +9,9 @@
  * дедуп имел (12 ч), партнёру — нет.
  *
  * Правило:
- *  - тихие часы 22–08 по Камчатке — те же, что у напоминаний «Входящих»
+ *  - тихие часы 21–09 по Камчатке — те же, что у напоминаний «Входящих»
  *    (`isQuietHour`, lib/crm/reminders): ночью не шлём, утром первый прогон
- *    после 08:00 напомнит;
+ *    после 09:00 напомнит;
  *  - одна отправка на партнёра, вид и камчатские сутки: замок в
  *    `partner_nudges` (1453) ставится ДО отправки, поэтому два прогона сторожа
  *    (start.js и GitHub) не пошлют дважды;
@@ -25,6 +25,7 @@
  */
 import { pool } from '@/lib/db-pool';
 import { isQuietHour } from '@/lib/crm/reminders';
+import { QUIET_TO_HOUR, quietClock } from '@/lib/crm/reminder-schedule';
 import { kamchatkaDate } from '@/lib/analytics/kamchatka-day';
 import type { NoticeChannel } from '@/lib/partners/notice';
 
@@ -36,7 +37,7 @@ export const NUDGE_KEEP_DAYS = 30;
 
 export type NudgeOutcome =
   | { status: 'sent'; channel: NoticeChannel }
-  | { status: 'quiet' }          // 22–08 по Камчатке
+  | { status: 'quiet' }          // 21–09 по Камчатке (lib/crm/reminder-schedule)
   | { status: 'already_today' }  // сегодня уже было (или идёт в другом прогоне)
   | { status: 'undelivered' }    // ни MAX, ни Telegram не приняли — замок снят
   | { status: 'unknown' };       // база не ответила — не шлём
@@ -129,7 +130,7 @@ export function nudgeSummary(outcomes: readonly NudgeOutcome[]): string {
   const parts: string[] = [];
   if (n('sent') > 0) parts.push(`уведомлено напрямую сейчас: ${n('sent')}`);
   if (n('already_today') > 0) parts.push(`уже напоминали сегодня: ${n('already_today')}`);
-  if (n('quiet') > 0) parts.push(`ночь по Камчатке, напомним после 08:00: ${n('quiet')}`);
+  if (n('quiet') > 0) parts.push(`ночь по Камчатке, напомним после ${quietClock(QUIET_TO_HOUR)}: ${n('quiet')}`);
   if (n('undelivered') > 0) parts.push(`не доставлено (MAX и Telegram отказали, причина в логе): ${n('undelivered')}`);
   if (n('unknown') > 0) parts.push(`не отправлено, журнал напоминаний не ответил: ${n('unknown')}`);
   if (parts.length === 0) return ' Напрямую не уведомлён никто: нет ни MAX, ни Telegram.';

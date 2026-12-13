@@ -53,11 +53,13 @@ describe('тихие часы — по Камчатке', () => {
     expect(kamchatkaHour(new Date('2026-10-09T20:00:00Z'))).toBe(8);
   });
 
-  it('22:00–07:59 — тихо, 08:00–21:59 — можно', () => {
-    expect(isQuietHour(new Date('2026-10-09T09:59:00Z'))).toBe(false); // 21:59
+  it('21:00–08:59 — тихо, 09:00–20:59 — можно (слово владельца 11.12, с 14.12)', () => {
+    expect(isQuietHour(new Date('2026-10-09T08:59:00Z'))).toBe(false); // 20:59
+    expect(isQuietHour(new Date('2026-10-09T09:00:00Z'))).toBe(true); // 21:00
     expect(isQuietHour(new Date('2026-10-09T10:00:00Z'))).toBe(true); // 22:00
-    expect(isQuietHour(new Date('2026-10-09T19:59:00Z'))).toBe(true); // 07:59
-    expect(isQuietHour(new Date('2026-10-09T20:00:00Z'))).toBe(false); // 08:00
+    expect(isQuietHour(new Date('2026-10-09T20:00:00Z'))).toBe(true); // 08:00
+    expect(isQuietHour(new Date('2026-10-09T20:59:00Z'))).toBe(true); // 08:59
+    expect(isQuietHour(new Date('2026-10-09T21:00:00Z'))).toBe(false); // 09:00
   });
 });
 

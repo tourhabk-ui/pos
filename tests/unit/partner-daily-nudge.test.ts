@@ -123,7 +123,10 @@ describe('nudgePartnerOncePerDay', () => {
     await nudgePartnerOncePerDay('p1', 'operator_booking', vi.fn().mockResolvedValue('max'), new Date('2026-11-16T13:30:00Z'));
     // 13:30 UTC — уже 17.11 по Камчатке, но 01:30 — ночь: напоминания нет.
     expect(nudges.size).toBe(0);
+    // 08:30 — ещё тихие часы (21:00–09:00 с 14.12): напоминания нет.
     await nudgePartnerOncePerDay('p1', 'operator_booking', vi.fn().mockResolvedValue('max'), new Date('2026-11-16T20:30:00Z'));
+    expect(nudges.size).toBe(0);
+    await nudgePartnerOncePerDay('p1', 'operator_booking', vi.fn().mockResolvedValue('max'), new Date('2026-11-16T21:30:00Z'));
     expect([...nudges.keys()]).toEqual(['p1|operator_booking|2026-11-17']);
     const prune = poolQueryMock.mock.calls.find(([s]) => s.includes('WHERE day <'));
     expect(prune?.[1]).toEqual(['2026-11-17', NUDGE_KEEP_DAYS]);
@@ -138,7 +141,7 @@ describe('nudgeSummary — «уже напоминали» не выдаётся
     ]);
     expect(s).toMatch(/уведомлено напрямую сейчас: 1/);
     expect(s).toMatch(/уже напоминали сегодня: 1/);
-    expect(s).toMatch(/после 08:00: 1/);
+    expect(s).toMatch(/после 09:00: 1/);
     expect(s).toMatch(/не доставлено.*: 1/);
     expect(s).toMatch(/журнал напоминаний не ответил: 1/);
   });
