@@ -22,7 +22,8 @@
  *     поэтому страницы не пересекаются и не дублируют места.
  *
  * Только для выдачи «все места» без фильтров (kind=place, sort=recommended,
- * без запроса, вида, сложности, радиуса и пр.): отобранные пользователем
+ * без запроса, вида, сложности, радиуса,
+ * фильтра координат hasCoords=true и пр.): отобранные пользователем
  * выдачи (тип, поиск, «рядом») идут прежним порядком, фильтры по вулканам,
  * озёрам и термальным честны как были. Окно считается по отфильтрованному
  * множеству и до LIMIT, то есть номер страницы на порядок не влияет.
@@ -60,7 +61,8 @@ export function isAllPlacesFeed(f: CatalogFilters, pinned = false): boolean {
     && !f.q && !f.category && !f.location_type && !f.activity_type && !f.difficulty
     && f.price_min == null && f.price_max == null
     && f.near_lat == null && f.near_lng == null && f.radius_km == null
-    && !f.has_waypoints && !(f.place_type && f.place_type.length > 0);
+    && !f.has_waypoints && !(f.place_type && f.place_type.length > 0)
+    && f.hasCoords !== 'true';
 }
 
 /**

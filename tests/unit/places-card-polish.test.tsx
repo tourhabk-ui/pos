@@ -21,12 +21,13 @@ import PlaceCatalogCard from '@/components/routes/PlaceCatalogCard';
 import ParksStrip from '@/components/routes/ParksStrip';
 import ScrollFade from '@/components/routes/ScrollFade';
 import { placeToursLine, placeToursShort } from '@/lib/places/place-tours-line';
+import { placeClosure } from '@/lib/routes/closures';
 import type { RouteItem } from '@/components/routes/RouteCard';
 
 afterEach(cleanup);
 
 const place = (over: Partial<RouteItem>): RouteItem => ({
-  id: '11111111-1111-4111-8111-111111111111', kind: 'place', urlSlug: 'vulkan-mutnovskij', category: 'vulkani',
+  id: '11111111-1111-4111-8111-111111111111', kind: 'place', urlSlug: 'vulkan-gorelyj', category: 'vulkani',
   locationType: 'volcano', title: 'Вулкан Мутновский', description: '', lat: 52.45, lng: 158.2,
   difficulty: null, durationDays: null, hasRealImage: false, ...over,
 });
@@ -59,6 +60,30 @@ describe('строка о турах на плитке: «1 тур» / «2 ту�
   it('туров нет — в строке только вид и расстояние', () => {
     const { container } = render(<PlaceCatalogCard route={place({ placeTours: 0 })} />);
     expect(container.querySelector('article p')!.textContent).not.toMatch(/тур/);
+  });
+});
+
+describe('бейдж «Закрыто» по подтверждённому закрытию места (Эскиз, 13.12)', () => {
+  const badge = (over: Partial<RouteItem>) =>
+    render(<PlaceCatalogCard route={place(over)} />).container.querySelector('[data-testid="place-card-closed"]');
+
+  it('Мутновский: placeClosure(vulkan-mutnovskij).closed === true — красный бейдж «Закрыто», хотя isOpen = true', () => {
+    expect(placeClosure('vulkan-mutnovskij')?.closed).toBe(true);
+    const b = badge({ urlSlug: 'vulkan-mutnovskij', isOpen: true });
+    expect(b).not.toBeNull();
+    expect(b!.textContent).toBe('Закрыто');
+    expect(badge({ urlSlug: 'vulkan-mutnovskij', isOpen: null })).not.toBeNull();
+  });
+
+  it('Ключевская Сопка: запись есть, но это статус-совет без closed — бейджа «Закрыто» нет', () => {
+    expect(placeClosure('vulkan-klyuchevskaya-sopka')).not.toBeNull();
+    expect(placeClosure('vulkan-klyuchevskaya-sopka')?.closed).not.toBe(true);
+    expect(badge({ urlSlug: 'vulkan-klyuchevskaya-sopka', title: 'Ключевская Сопка', isOpen: true })).toBeNull();
+  });
+
+  it('место без записи о закрытии и без urlSlug — бейджа нет', () => {
+    expect(badge({ urlSlug: 'kurilskoe-ozero', isOpen: true })).toBeNull();
+    expect(badge({ urlSlug: null, isOpen: true })).toBeNull();
   });
 });
 

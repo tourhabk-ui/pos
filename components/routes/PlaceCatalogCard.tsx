@@ -9,6 +9,7 @@ import { distanceKm } from './place-horizons';
 import { useAnchor } from './useAnchor';
 import { placeToursShort } from '@/lib/places/place-tours-line';
 import { ownCardPhotoUrl } from '@/lib/routes/card-image';
+import { placeClosure } from '@/lib/routes/closures';
 
 /*
  * Чистая карточка места в каталоге /places (макет Эскиза v2 «03-places-stalo»,
@@ -23,7 +24,12 @@ import { ownCardPhotoUrl } from '@/lib/routes/card-image';
  *    этому месту» открывается на странице места);
  *  - сердечка избранного на снимке нет (избранное — на странице места);
  *  - «Закрыто» — только на карточке самого места и только по его собственной
- *    записи isOpen === false. TRUE — умолчание у всех мест («никто не закрыл»,
+ *    записи isOpen === false либо по подтверждённому закрытию самого места
+ *    (placeClosure(urlSlug)?.closed === true, как у Мутновского: в живой базе
+ *    у него is_open = true, а закрытие записано в lib/routes/closures). Список
+ *    закрытий — статичный модуль без обращений к базе, поэтому сервер и
+ *    клиент считают одно и то же. Статус-совет без closed (Ключевская Сопка)
+ *    бейджа не даёт. TRUE — умолчание у всех мест («никто не закрыл»,
  *    а не «проверили — открыто»), поэтому об открытости карточка молчит
  *    (15.10, §0); чужие и общие ограничения сюда не попадают. Бейдж —
  *    сплошная непрозрачная заливка --danger с --on-danger (≥ 4.5:1 в обеих
@@ -46,7 +52,7 @@ export default function PlaceCatalogCard({ route, eager = false }: { route: Rout
 
   const href = route.href ?? catalogHref(route, '/places');
   const toursLine = placeToursShort(route.placeTours);
-  const closed = route.isOpen === false;
+  const closed = route.isOpen === false || placeClosure(route.urlSlug)?.closed === true;
 
   return (
     <article className="overflow-hidden rounded-[14px] border border-[var(--border)] bg-[var(--bg-card)]" data-place-card>

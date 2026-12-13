@@ -66,6 +66,11 @@ describe('миграция 1549', () => {
     expect(code.trim().endsWith('COMMIT;')).toBe(true);
   });
 
+  it('пишет в лог выката прежний род снимка, чтобы кадр можно было вернуть (Bugbot, 13.12)', () => {
+    expect(code).toMatch(/i\.model AS prev_model/);
+    expect(code).toMatch(/RAISE NOTICE '[^']*прежний род %[^']*',[^;]*r\.prev_model/);
+  });
+
   it('номер свободен: другой миграции 1549 нет', () => {
     const files = readdirSync('migrations');
     expect(files.filter((f) => f.startsWith('1549_'))).toHaveLength(1);

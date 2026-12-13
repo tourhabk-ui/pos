@@ -52,18 +52,25 @@ DECLARE
   hidden int := 0;
 BEGIN
   FOR r IN
+    WITH picked AS (
+      SELECT i.id, i.model AS prev_model, i.route_id, p.name AS place_name
+        FROM ai_route_images i
+        JOIN places p ON p.ark_id = i.route_id
+       WHERE p.location_type = 'volcano'
+         AND i.route_id IN ('a85e7905-fbfb-4723-93e5-80ac91ace883'::uuid,
+                            'd9cc68bc-6b56-4746-b123-e87d9b7c6c35'::uuid)
+         AND i.model IN ('wikimedia', 'manual-upload')
+         FOR UPDATE OF i
+    )
     UPDATE ai_route_images i
        SET model = 'withdrawn-photo'
-      FROM places p
-     WHERE p.ark_id = i.route_id
-       AND p.location_type = 'volcano'
-       AND i.route_id IN ('a85e7905-fbfb-4723-93e5-80ac91ace883'::uuid,
-                          'd9cc68bc-6b56-4746-b123-e87d9b7c6c35'::uuid)
-       AND i.model IN ('wikimedia', 'manual-upload')
-    RETURNING p.name AS place_name, i.route_id::text AS ark_id, i.id::text AS photo_id, i.mime_type
+      FROM picked
+     WHERE i.id = picked.id
+    RETURNING picked.place_name, i.route_id::text AS ark_id, i.id::text AS photo_id, picked.prev_model
   LOOP
     hidden := hidden + 1;
-    RAISE NOTICE '[1549] снят с показа снимок места «%» (ark %, строка %)', r.place_name, r.ark_id, r.photo_id;
+    RAISE NOTICE '[1549] снят с показа снимок места «%» (ark %, строка %, прежний род %)',
+      r.place_name, r.ark_id, r.photo_id, r.prev_model;
   END LOOP;
 
   IF hidden = 0 THEN

@@ -35,6 +35,12 @@ describe('когда порядок «Все места» включается',
     }
   });
 
+  it('фильтр координат hasCoords=true — отобранная выдача, прежний порядок (Bugbot, 13.12)', () => {
+    expect(isAllPlacesFeed(parse({ kind: 'place', sort: 'recommended', hasCoords: 'true' }))).toBe(false);
+    // hasCoords=false ничего не отбирает — выдача остаётся «Все места».
+    expect(isAllPlacesFeed(parse({ kind: 'place', sort: 'recommended', hasCoords: 'false' }))).toBe(true);
+  });
+
   it('маршруты, туры и прочие сортировки — не трогаются; места по номерам (главная) — тоже', () => {
     expect(isAllPlacesFeed(parse({ kind: 'route', sort: 'recommended' }))).toBe(false);
     expect(isAllPlacesFeed(parse({ kind: 'tour', sort: 'recommended' }))).toBe(false);
