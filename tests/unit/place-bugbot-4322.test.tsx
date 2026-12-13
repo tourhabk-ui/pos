@@ -227,7 +227,7 @@ describe('Bugbot Medium: плашка дня называет только из�
   it('вулкан без повышенного кода KVERT — не приписываем уровень шкалам вулкана', () => {
     const n = placeDayNotice({ level: 'yellow' }, { ownAlerts: [], isVolcano: true })!;
     expect(n.lines.join(' ')).not.toMatch(/шкал/);
-    expect(n.lines.join(' ')).toContain('Причину пересчёт не записал');
+    expect(n.lines.join(' ')).toContain('Причину пересчёт не записал — подробности в сводке Ведара.');
     expect(n.toSvodka).toBe(true);
   });
   it('код KVERT назван словом', () => {
@@ -238,9 +238,9 @@ describe('Bugbot Medium: плашка дня называет только из�
     // Привязка к вулкану сама по себе не доказывает, что уровень подняли его шкалы.
     const linked = placeDayNotice({ level: 'yellow' }, { ownAlerts: [], linkedVolcanoes: 'Авачинский' })!.lines.join(' ');
     expect(linked).not.toMatch(/шкал/);
-    expect(linked).toContain('Причину пересчёт не записал');
+    expect(linked).toContain('Причину пересчёт не записал — подробности в сводке Ведара.');
     const n = placeDayNotice({ level: 'yellow' }, { ownAlerts: [] })!;
-    expect(n.lines.join(' ')).toContain('Причину пересчёт не записал');
+    expect(n.lines.join(' ')).toContain('Причину пересчёт не записал — подробности в сводке Ведара.');
     expect(n.toSvodka).toBe(true);
   });
 });
@@ -301,24 +301,21 @@ describe('Bugbot, третий проход: отсылка KVERT, регион�
     expect(n.lines.join(' ')).not.toContain('KVERT');
   });
 
-  it('без своих строк, но с краевыми — повышенный режим по сводкам края, а не «шкалы вулканов»', () => {
-    for (const extra of [{ isVolcano: true }, { linkedVolcanoes: 'Авачинский' }, {}]) {
-      const n = placeDayNotice({ level: 'yellow' }, { ownAlerts: [], regionalAlerts: true, ...extra })!;
-      const text = n.lines.join(' ');
-      expect(text).not.toMatch(/шкал/);
-      expect(text).toContain('по сводкам края');
+  it('без своих строк и без повышенного KVERT — нейтрально «причину пересчёт не записал», без догадок о причине', () => {
+    for (const extra of [{ isVolcano: true }, { linkedVolcanoes: 'Авачинский' }, {}, { isVolcano: true, volcanoColor: 'green' }]) {
+      const n = placeDayNotice({ level: 'yellow' }, { ownAlerts: [], ...extra })!;
+      expect(n.lines).toEqual(['Причину пересчёт не записал — подробности в сводке Ведара.']);
+      expect(n.lines.join(' ')).not.toMatch(/шкал|сводкам края|края/);
       expect(n.toSvodka).toBe(true);
     }
+    const src = readFileSync(join(process.cwd(), 'lib/places/place-status-view.ts'), 'utf8');
+    expect(src).not.toContain('по сводкам края');
+    expect(src).not.toContain('regionalAlerts');
   });
 
-  it('повышенный код KVERT важнее краевых строк: назван код вулкана', () => {
-    const n = placeDayNotice({ level: 'red' }, { ownAlerts: [], regionalAlerts: true, isVolcano: true, volcanoColor: 'orange' })!;
+  it('повышенный код KVERT самого места: назван код вулкана', () => {
+    const n = placeDayNotice({ level: 'red' }, { ownAlerts: [], isVolcano: true, volcanoColor: 'orange' })!;
     expect(n.lines.join(' ')).toContain('Код вулкана KVERT — оранжевый');
-  });
-
-  it('карточка передаёт плашке признак краевых строк', () => {
-    const src = readFileSync(join(process.cwd(), 'app/places/[id]/_PlaceDetailClient.tsx'), 'utf8');
-    expect(src).toMatch(/regionalAlerts: regional/);
   });
 
   it('дефисное название узнаётся в падежах обеих частей', () => {

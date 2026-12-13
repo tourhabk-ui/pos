@@ -65,8 +65,6 @@ export function placeDayNotice(
     isVolcano?: boolean;
     /** Код KVERT самого места, если он известен. */
     volcanoColor?: string | null;
-    /** В сводках есть строки НЕ о самом месте (краевые) — hasRegionalAlerts. */
-    regionalAlerts?: boolean;
   },
 ): PlaceDayNotice | null {
   if (day.level !== 'red' && day.level !== 'yellow') return null;
@@ -85,11 +83,10 @@ export function placeDayNotice(
       // Блока вулкана на карточке v2 нет: подробности — в сводке.
       lines.push('Код вулкана KVERT — ' + kvert + '. Подробности — в сводке Ведара.');
       toSvodka = true;
-    } else if (input.regionalAlerts) {
-      lines.push('Повышенный режим действует по сводкам края — подробности в сводке Ведара.');
-      toSvodka = true;
     } else {
-      lines.push('Причину пересчёт не записал — уточните обстановку у МЧС.');
+      // Ни своих строк, ни повышенного кода KVERT: причину не угадываем —
+      // ни шкалы вулкана, ни сводки края (Bugbot 4902556932).
+      lines.push('Причину пересчёт не записал — подробности в сводке Ведара.');
       toSvodka = true;
     }
   }
