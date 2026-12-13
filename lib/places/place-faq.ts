@@ -44,6 +44,8 @@ import { DIFFICULTY_LABELS } from '@/components/places/types';
 
 export interface PlaceFaqInput {
   name: string;
+  /** Слаг места — для подписи района (lib/places/zone-labels, placeAreaLabel). */
+  slug?: string | null;
   lat: number;
   lng: number;
   coordSource?: CoordSource;
@@ -87,6 +89,7 @@ export function placeFaq(p: PlaceFaqInput): FaqItem[] {
   // турах (§9) и без «где» по угаданной координате.
   const access = composeAccessText({
     name: p.name,
+    slug: p.slug ?? null,
     lat: p.lat,
     lng: p.lng,
     district: p.district,
@@ -98,12 +101,13 @@ export function placeFaq(p: PlaceFaqInput): FaqItem[] {
     toursCount: 0,
   });
   const accessSentences = (p.coordSource && UNSAYABLE_COORDS.has(p.coordSource) ? access.slice(1) : access).slice();
-  const mapNote = p.mapNote?.trim();
-  if (mapNote && !accessSentences.join(' ').includes(mapNote)) {
-    accessSentences.push(withDot(mapNote));
-  }
-  if (accessSentences.length > 0) {
-    items.push({ question: `Как добраться до места ${name}?`, answer: accessSentences.join(' ') });
+  // v2.1 (Сыщик): ответ — не дословная копия раздела «О месте и как добраться»,
+  // который рядом на той же странице, а его короткое начало (1–2 предложения).
+  // Одно предложение в разделе — вопроса нет: ответ был бы тем же текстом дважды,
+  // а разметка и видимый список всё равно берут один массив.
+  const shortAccess = accessSentences.slice(0, Math.min(2, accessSentences.length - 1));
+  if (shortAccess.length > 0) {
+    items.push({ question: `Как добраться до места ${name}?`, answer: shortAccess.join(' ') });
   }
 
   if (p.bestSeason?.trim()) {

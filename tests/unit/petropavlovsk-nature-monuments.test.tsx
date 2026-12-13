@@ -192,7 +192,7 @@ describe('режим: «Памятник природы» там, где его 
     const rules = setValues(regimeOf(SOPKA)!).eco_rules;
     const eco: EcoData = { zone: 'nature_monument', permitRequired: null, rules, permitUrl: null };
     render(<PlaceEco eco={eco} placeName="Сопка Никольская" />);
-    expect(screen.getByText('Памятник природы')).toBeTruthy();
+    expect(screen.getByText(/^Памятник природы( · |$)/)).toBeTruthy();
     expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toEqual([
       'Памятник природы с 1983 года',
       'Положение о памятнике — границы и запреты — на платформе не записано',

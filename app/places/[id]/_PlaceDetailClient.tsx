@@ -76,7 +76,8 @@ const OfflineGPSBanner      = dynamic(() => import('@/components/shared/OfflineG
 const PlaceDescription      = dynamic(() => import('@/components/places/PlaceDescription'));
 const PlaceIndigenous       = dynamic(() => import('@/components/places/PlaceIndigenous'),       { ssr: false });
 const PlaceTours            = dynamic(() => import('@/components/places/PlaceTours'));
-const PlaceEco              = dynamic(() => import('@/components/places/PlaceEco'),              { ssr: false });
+// Режим территории и правила — в серверном HTML (v2.1, Сыщик): текст внутри свёрнутого <details>.
+const PlaceEco              = dynamic(() => import('@/components/places/PlaceEco'));
 const PlaceReviews          = dynamic(() => import('@/components/places/PlaceReviews'),          { ssr: false });
 // Подвал карточки (источник) — в серверном HTML (Сыщик 21.11).
 const PlaceFooter           = dynamic(() => import('@/components/places/PlaceFooter'));
@@ -218,7 +219,9 @@ export function placeFirstFacts(place: Pick<PlaceData, 'id' | 'safety' | 'volcan
  */
 export default function PlaceDetailClient({ id, slug = null, initialPlace = null, landingHeading = null, closure = null, leadAnswer = null, mapNote = null, mapRef = null, children = null }: { children?: React.ReactNode; id: string; slug?: string | null; initialPlace?: PlaceData | null; landingHeading?: string | null; closure?: RouteClosure | null; leadAnswer?: PlaceSearchMeta['leadAnswer'] | null; mapNote?: PlaceSearchMeta['mapNote'] | null; mapRef?: string | null }) {
   // Ссылка «назад» — в тот список, откуда пришли (страница, фильтры), не в голый раздел.
-  const backHref = useCatalogReturnHref('/places');
+  // Только список мест: «← Все места» ведёт на /places, а не в каталог маршрутов (v2.1).
+  const savedCatalogHref = useCatalogReturnHref('/places');
+  const backHref = savedCatalogHref.split('?')[0] === '/places' ? savedCatalogHref : '/places';
   // `?route=1` — человек уже нажал «Навигация» на листе места (карта) и
   // приехал сюда за путём. Читается из location, а не через useSearchParams:
   // хук заставил бы обернуть страницу в Suspense ради одного булева флага.
@@ -347,6 +350,7 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
     name: place.name,
     lat: place.lat,
     lng: place.lng,
+    slug,
     district: place.district,
     zone: place.zone,
     accessInfo: place.accessInfo,
@@ -370,6 +374,7 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
   // места с посадочной FAQPage один — из её текста (Сыщик 21.11).
   const faqItems = landingHeading ? [] : placeFaq({
     ...place,
+    slug,
     mapNote: mapNote
       ? `${mapNote.text} Источник: ${mapNote.source.title}, ${mapNote.source.url}`
       : null,
@@ -617,7 +622,7 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
                   {list.map((r) => (
                     <li key={r.id}>
                       <a href={routeSlugPath(r.slug ?? r.id)} className={linkCls}>
-                        <span>{r.title}</span>
+                        <span className="line-clamp-2 min-w-0">{r.title}</span>
                         <span className="shrink-0 text-xs text-[var(--text-muted)] tabular-nums">{routeMeta(r)}</span>
                       </a>
                     </li>
@@ -642,7 +647,7 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
                   {place.nearby.map((n) => (
                     <li key={n.id}>
                       <a href={`/places/${n.slug ?? n.id}`} className={linkCls}>
-                        <span>{n.name}</span>
+                        <span className="line-clamp-2 min-w-0">{n.name}</span>
                         <span className="shrink-0 text-xs text-[var(--text-muted)] tabular-nums">{n.distanceKm} км</span>
                       </a>
                     </li>

@@ -30,7 +30,7 @@
  * координаты у места обязательны.
  */
 import { distanceKm } from '@/lib/geo/kamchatka';
-import { PLACE_ZONE_LABELS, placeZoneLabel, ROUTE_DIFFICULTY_RU as DIFFICULTY_RU } from '@/lib/places/zone-labels';
+import { PLACE_ZONE_LABELS, placeAreaLabel, PLACE_AREA_LABEL_BY_SLUG, ROUTE_DIFFICULTY_RU as DIFFICULTY_RU } from '@/lib/places/zone-labels';
 import { PKC, cityKmRounded } from '@/lib/places/distance-to-city';
 
 /**
@@ -51,6 +51,8 @@ export interface AccessRoute {
 
 export interface AccessFacts {
   name: string;
+  /** Слаг места: у Мутновского, Горелого и Ксудача подпись района — по нему, а не по коду зоны тревог. */
+  slug?: string | null;
   lat: number;
   lng: number;
   district: string | null;
@@ -125,8 +127,9 @@ export function composeAccessText(f: AccessFacts): string[] {
   // 1. Где — считается всегда: координаты обязательны.
   const km = cityKmRounded(distanceKm(PK, { lat: f.lat, lng: f.lng }));
   // Код зоны — только подписью (04.10, Кайныран: «…, avachinsky.»).
-  const zoneLabel = placeZoneLabel(f.zone);
-  const where = f.district?.trim() || (zoneLabel && PLACE_ZONE_LABELS[f.zone!.trim()] ? `район: ${zoneLabel}` : zoneLabel ?? '');
+  const zoneLabel = placeAreaLabel(f.zone, f.slug);
+  const knownArea = Boolean(f.slug && PLACE_AREA_LABEL_BY_SLUG[f.slug]) || Boolean(f.zone && PLACE_ZONE_LABELS[f.zone.trim()]);
+  const where = f.district?.trim() || (zoneLabel && knownArea ? `район: ${zoneLabel}` : zoneLabel ?? '');
   if (km < 15) {
     out.push(`${f.name} — в черте Петропавловска-Камчатского или рядом с ним${where ? ` (${where})` : ''}.`);
   } else {

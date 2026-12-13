@@ -66,10 +66,13 @@ const byQ = (items: ReturnType<typeof placeFaq>) => Object.fromEntries(items.map
 const accessOf = (p: PlaceFaqInput) => composeAccessText({ ...p, registrationRequired: p.safety.registrationRequired, toursCount: 0 });
 
 describe('правило: ответ — словами разделов карточки', () => {
-  it('«как добраться» — те же предложения, что раздел карточки, без туров', () => {
+  it('«как добраться» — начало раздела карточки (1–2 предложения), не его дословная копия, без туров', () => {
     const qa = byQ(placeFaq(FULL));
-    expect(qa['Как добраться до места «Вулкан Горелый»?']).toBe(accessOf(FULL).join(' '));
-    expect(qa['Как добраться до места «Вулкан Горелый»?']).not.toMatch(/тур/i);
+    const full = accessOf(FULL);
+    const a = qa['Как добраться до места «Вулкан Горелый»?'];
+    expect(a).toBe(full.slice(0, 2).join(' '));
+    expect(a).not.toBe(full.join(' '));
+    expect(a).not.toMatch(/тур/i);
   });
 
   it('сезон, сложность, высота, опасности, МЧС, связь, медпомощь', () => {
@@ -96,9 +99,8 @@ describe('правило: ответ — словами разделов кар�
 });
 
 describe('правило: без ответа нет и вопроса', () => {
-  it('ничего не записано — только «как добраться» и номер', () => {
+  it('ничего не записано — только номер: «как добраться» из одного предложения раздела был бы его копией', () => {
     expect(placeFaq(BARE).map((i) => i.question)).toEqual([
-      'Как добраться до места «Паланские источники»?',
       'Куда звонить в экстренной ситуации у места «Паланские источники»?',
     ]);
   });
@@ -118,7 +120,7 @@ describe('правило: без ответа нет и вопроса', () => {
     for (const coordSource of ['geocoded', 'placeholder'] as const) {
       const qa = byQ(placeFaq({ ...FULL, coordSource }));
       const a = qa['Как добраться до места «Вулкан Горелый»?'];
-      expect(a).toBe(accessOf(FULL).slice(1).join(' '));
+      expect(a).toBe(accessOf(FULL).slice(1, 3).join(' '));
       expect(a).not.toMatch(/км по прямой|Петропавловск/);
       expect(Object.keys(byQ(placeFaq({ ...BARE, coordSource }))).some((q) => q.startsWith('Как добраться'))).toBe(false);
     }
@@ -127,13 +129,12 @@ describe('правило: без ответа нет и вопроса', () => {
 
 
 describe('mapNote и официальная страница условий', () => {
-  it('фраза блока «на карте» дописывается к «как добраться», если её ещё нет в ответе', () => {
+  it('фраза блока «на карте» в «как добраться» не дописывается: она уже видна своим блоком (v2.1)', () => {
     const note = 'До озера добираются вертолётом с аэродромов вблизи Елизово. Источник: https://kronoki.ru/ru/visit/information-for-all/excursions/150.html';
     const qa = byQ(placeFaq({ ...FULL, mapNote: note }));
     const a = qa['Как добраться до места «Вулкан Горелый»?'];
-    expect(a.startsWith(accessOf(FULL).join(' '))).toBe(true);
-    expect(a).toContain(note);
-    expect(a).toMatch(/kronoki\.ru/);
+    expect(a).toBe(accessOf(FULL).slice(0, 2).join(' '));
+    expect(a).not.toContain(note);
   });
 
   it('та же фраза повторно не дублируется', () => {

@@ -195,7 +195,7 @@ describe('режим мест обоих кластеров', () => {
 
   it('блок режима: «Национальный парк», две строки — имя с датой и «не объявлено»', () => {
     render(<PlaceEco eco={{ zone: 'national_park', permitRequired: true, rules: RULES, permitUrl: null }} placeName="Вулкан Толбачик" />);
-    expect(screen.getByText('Национальный парк')).toBeTruthy();
+    expect(screen.getByText(/^Национальный парк( · |$)/)).toBeTruthy();
     const items = screen.getAllByRole('listitem').map((li) => li.textContent ?? '');
     expect(items).toHaveLength(2);
     expect(items[0]).toMatch(/^Национальный парк «Вулканы Камчатки» в ведении Минприроды России: создан постановлением Правительства России от 9 октября 2026 года/);

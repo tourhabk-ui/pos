@@ -194,6 +194,11 @@ export function placeSearchMeta(slug: string | null | undefined): PlaceSearchMet
   return slug ? PLACE_SEARCH_META[slug] ?? null : null;
 }
 
+/** «…: открыт ли маршрут», «закрыт ли вулкан» — вопрос о статусе, а не имя места. */
+export function isOpenQuestionHeading(heading: string): boolean {
+  return /(?:^|[\s:,—-])(?:открыт|закрыт)[аоы]?\s+ли(?:[\s?:,.]|$)/i.test(heading);
+}
+
 /**
  * Видимый H1 карточки места: посадочная на том же адресе, иначе явный
  * `h1` из PLACE_SEARCH_META, иначе общий шаблон (имя или хвост ООПТ).
@@ -204,7 +209,12 @@ export function placeVisibleHeading(opts: {
   ooptMain: boolean;
   landingHeading?: string | null;
 }): string {
-  if (opts.landingHeading) return opts.landingHeading;
+  if (opts.landingHeading) {
+    // Вопрос «открыт ли маршрут» — запрос из выдачи: он живёт в <title> и в
+    // статье посадочной. H1 карточки места — чистое имя; открыт/закрыт
+    // говорит блок статуса под ним (v2.1, замечание Эскиза).
+    return isOpenQuestionHeading(opts.landingHeading) ? opts.name : opts.landingHeading;
+  }
   const override = placeSearchMeta(opts.slug)?.h1;
   if (override) return override;
   return placeHeading(opts.name, opts.ooptMain);

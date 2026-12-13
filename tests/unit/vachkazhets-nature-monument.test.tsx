@@ -74,7 +74,7 @@ describe('режим: памятник природы без разрешени�
 
   it('блок режима: памятник природы, правила по одному, без «Нужен пропуск»', () => {
     render(<PlaceEco eco={{ zone: 'nature_monument', permitRequired: false, rules: RULES, permitUrl: null }} placeName="Вачкажец" />);
-    expect(screen.getByText('Памятник природы')).toBeTruthy();
+    expect(screen.getByText(/^Памятник природы( · |$)/)).toBeTruthy();
     expect(document.body.textContent).toMatch(/охранной зоне, если она установлена/);
     const items = screen.getAllByRole('listitem').map((li) => li.textContent ?? '');
     expect(items).toHaveLength(6);

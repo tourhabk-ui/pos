@@ -223,7 +223,7 @@ export default function PlaceHero({ placeId, name, heading, locationType, lat, l
         ? 'absolute top-0 left-0 right-0 flex items-center justify-end px-3 pt-2 z-20 pointer-events-none [&>*]:pointer-events-auto'
         : 'absolute top-0 left-0 right-0 flex items-center justify-between px-4 pt-20 pb-4 z-20 pointer-events-none [&>*]:pointer-events-auto'}>
         {!compact && <Link
-          href="/routes?kind=place"
+          href="/places"
           className="inline-flex items-center gap-1.5 text-sm text-white/90 bg-black/50 px-3 py-1.5 rounded-full border border-white/15 hover:bg-black/70 transition-colors"
         >
           <ArrowLeft className="w-3.5 h-3.5" /> Все места

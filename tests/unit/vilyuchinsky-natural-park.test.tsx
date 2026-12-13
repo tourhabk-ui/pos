@@ -321,7 +321,7 @@ describe('режим парка — по контуру, не по имени', 
 
   it('блок режима: «Природный парк», шесть правил по положению, ссылка на разрешение', () => {
     render(<PlaceEco eco={{ zone: 'natural_park', permitRequired: true, rules: RULES, permitUrl: PARK_PERMIT_SOURCE.url }} placeName="Озеро Зеленое" />);
-    expect(screen.getByText('Природный парк')).toBeTruthy();
+    expect(screen.getByText(/^Природный парк( · |$)/)).toBeTruthy();
     const items = screen.getAllByRole('listitem').map((li) => li.textContent ?? '');
     expect(items).toHaveLength(6);
     expect(items[0]).toBe('Природный парк регионального значения «Вилючинский» — с 2022 года (постановление Правительства Камчатского края № 743-П), в ведении КГБУ «Природный парк „Вулканы Камчатки“»');

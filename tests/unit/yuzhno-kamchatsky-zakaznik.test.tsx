@@ -225,7 +225,7 @@ describe('режим заказника — по контуру, не по им�
 
   it('блок режима: «Государственный заказник», четыре правила — имя, заявка, правила, служба охраны', () => {
     render(<PlaceEco eco={{ zone: 'zakaznik', permitRequired: true, rules: RULES, permitUrl: KRONOKI_REQUESTS.url }} placeName="Курильское озеро" />);
-    expect(screen.getByText('Государственный заказник')).toBeTruthy();
+    expect(screen.getByText(/^Государственный заказник( · |$)/)).toBeTruthy();
     const items = screen.getAllByRole('listitem').map((li) => li.textContent ?? '');
     // Правила делятся по «. » — инициалы «Т. И.» разорвали бы первую строку.
     expect(items).toHaveLength(4);

@@ -30,14 +30,16 @@ const TEMPLATE_CLAIMS = [
 ];
 
 describe('экоблок места без шаблона', () => {
-  it.each(ZONES)('%s без записанных правил: ни календаря, ни шаблонных правил — честное «не записаны»', (zone) => {
+  it.each(ZONES)('%s без записанных правил: ни календаря, ни шаблонных правил, ни пустой заглушки', (zone) => {
     const { container } = render(
       <PlaceEco eco={{ zone, permitRequired: null, rules: null, permitUrl: null }} placeName="Место" />,
     );
     const text = container.textContent ?? '';
     for (const claim of TEMPLATE_CLAIMS) expect(text, `${zone}: ${claim}`).not.toMatch(claim);
     expect(screen.queryAllByRole('listitem')).toHaveLength(0);
-    expect(text).toMatch(/Правила посещения этого места на платформе пока не записаны/);
+    // v2.1: пустой заглушки «правила не записаны» нет — слова «Правила» тоже: их нечем наполнить.
+    expect(text).not.toMatch(/не записан/);
+    expect(text).not.toMatch(/Правила/);
   });
 
   it('записанные правила места показываются как есть, без объяснения «не записаны»', () => {

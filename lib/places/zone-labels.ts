@@ -43,6 +43,25 @@ export function placeZoneLabel(code: string | null | undefined): string | null {
 }
 
 /**
+ * Подпись района на КАРТОЧКЕ места (v2.1). `places.zone` — не только район, но и
+ * адрес тревоги: зон тревог четыре (lib/safety/alert-zones), и Мутновский,
+ * Горелый и Ксудач лежат в «avachinsky» ради тревог Елизова, хотя до Авачинской
+ * сопки им 70–150 км. Код зоны в базе не трогаем — иначе места выпадут из
+ * зональных тревог (перепись place-zone-census); на экране подпись по слагу
+ * называет район правдиво. Слаг не в списке — подпись зоны, как раньше.
+ */
+export const PLACE_AREA_LABEL_BY_SLUG: Readonly<Record<string, string>> = {
+  'vulkan-mutnovskij': 'Южная Камчатка',
+  'vulkan-gorelyj': 'Южная Камчатка',
+  'vulkan-ksudach': 'Южная Камчатка',
+};
+
+export function placeAreaLabel(zone: string | null | undefined, slug: string | null | undefined): string | null {
+  const own = slug ? PLACE_AREA_LABEL_BY_SLUG[slug] : undefined;
+  return own ?? placeZoneLabel(zone);
+}
+
+/**
  * Район места словами — подпись зоны и записанный район через запятую; ничего
  * не записано или только незнакомый код — null. Для промптов агентов и их
  * журнала: «Район: krai_koryak» в промпте — заказ на слаг в публичном тексте.

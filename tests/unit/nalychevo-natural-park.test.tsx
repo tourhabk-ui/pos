@@ -201,8 +201,8 @@ describe('режим мест внутри контура', () => {
 
   it('блок режима: правила со страницы парка по одному, пропуск и ссылка на страницу о разрешениях', () => {
     render(<PlaceEco eco={{ zone: 'natural_park', permitRequired: true, rules: RULES, permitUrl: PARK_PERMIT_SOURCE.url }} placeName="Таловские горячие источники" />);
-    expect(screen.getByText('Природный парк')).toBeTruthy();
-    expect(screen.getByText('Нужен пропуск')).toBeTruthy();
+    // v2.1: одна строка-свёртка «Природный парк · Нужен пропуск · Правила».
+    expect(screen.getByText('Природный парк · Нужен пропуск · Правила')).toBeTruthy();
     const items = screen.getAllByRole('listitem').map((li) => li.textContent ?? '');
     expect(items).toHaveLength(6);
     expect(items[0]).toMatch(/^Посещение — по разрешению КГБУ/);
@@ -214,8 +214,8 @@ describe('режим мест внутри контура', () => {
 
   it('перевал: тот же парк, но без пропуска и без ссылки на оформление', () => {
     render(<PlaceEco eco={{ zone: 'natural_park', permitRequired: false, rules: FREE_RULES, permitUrl: null }} placeName="Авачинский перевал" />);
-    expect(screen.getByText('Природный парк')).toBeTruthy();
-    expect(screen.queryByText('Нужен пропуск')).toBeNull();
+    expect(screen.getByText('Природный парк · Правила')).toBeTruthy();
+    expect(screen.queryByText(/Нужен пропуск/)).toBeNull();
     expect(screen.queryByRole('link', { name: 'Как получить разрешение' })).toBeNull();
     const items = screen.getAllByRole('listitem').map((li) => li.textContent ?? '');
     expect(items[0]).toMatch(/^Территория Авачинского перевала — зона свободного посещения/);

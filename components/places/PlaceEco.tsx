@@ -1,6 +1,6 @@
 'use client';
 
-import { Leaf, ShieldCheck, ExternalLink, Info } from 'lucide-react';
+import { Leaf, ShieldCheck, ExternalLink, Info, ChevronDown } from 'lucide-react';
 import type { PlaceEco as PlaceEcoData } from './types';
 
 interface Props {
@@ -36,9 +36,9 @@ const ZONE_DESCRIPTIONS: Record<string, string> = {
     'и традиционное природопользование. Посещение — по разрешению национального парка.',
   regional_reserve:
     'Особо охраняемая природная территория регионального значения.',
-  natural_park:
-    'Природный парк Камчатки — охраняемая территория с регулируемым экотуризмом. ' +
-    'Здесь совмещаются охрана природы и ответственный туризм.',
+  // У природного парка описания режима нет (v2.1): абзац про «регулируемый
+  // экотуризм» ничего не сообщал — строка свёртки «Природный парк · Нужен
+  // пропуск · Правила» и записанные правила места говорят всё, что известно.
   // Режим по закону об ООПТ (33-ФЗ, ст. 22 и 24), а не по одному месту (14.10,
   // Южно-Камчатский заказник, миграция 1252): прежняя строка «нерест лосося,
   // зимовки медведей» описывала Курильское озеро и встала бы под любым
@@ -92,7 +92,7 @@ function parseRules(rules: string): string[] {
     .filter(s => s.length > 8);
 }
 
-export default function PlaceEco({ eco, placeName, locationType }: Props) {
+export default function PlaceEco({ eco, placeName }: Props) {
   if (!eco.zone || eco.zone === 'none') return null;
 
   const label    = ZONE_LABELS[eco.zone] ?? eco.zone;
@@ -101,64 +101,62 @@ export default function PlaceEco({ eco, placeName, locationType }: Props) {
 
   // Только правила, записанные у места. Шаблона по режиму нет (см. выше).
   const ruleList: string[] = eco.rules ? parseRules(eco.rules) : [];
+  const hasPermitHelp = Boolean(eco.permitRequired);
+  const hasBody = Boolean(desc) || ruleList.length > 0 || hasPermitHelp;
+
+  // v2.1 (Эскиз, Сыщик): режим и правила — ОДНА строка-свёртка на нативном
+  // <details>: «Природный парк · Нужен пропуск · Правила ▾». Текст внутри —
+  // в серверном HTML (компонент без ssr:false), без JS читается и поисковиком.
+  // Пустых заглушек «правила не записаны» нет: нет правил — нет слова «Правила».
+  const summaryParts = [label, eco.permitRequired ? 'Нужен пропуск' : null, ruleList.length > 0 ? 'Правила' : null]
+    .filter((x): x is string => Boolean(x));
+  const iconCls = isStrict ? 'text-[var(--success)]' : 'text-[var(--ocean)]';
+  const rowCls = 'flex min-h-[44px] items-center gap-2 px-3 py-2 text-sm font-semibold text-[var(--text-primary)]';
+
+  if (!hasBody) {
+    return (
+      <section data-place-eco aria-label={`Режим территории: ${placeName}`}>
+        <p className={`rounded-lg border border-[var(--border)] ${rowCls}`}>
+          <Leaf size={16} strokeWidth={2} className={`shrink-0 ${iconCls}`} aria-hidden />
+          <span>{summaryParts.join(' · ')}</span>
+        </p>
+      </section>
+    );
+  }
 
   return (
-    <section>
-      <div className="overflow-hidden rounded-lg bg-[var(--bg-card)]">
+    <section data-place-eco aria-label={`Режим территории: ${placeName}`}>
+      <details className="group rounded-lg border border-[var(--border)] bg-[var(--bg-card)]">
+        <summary className={`${rowCls} cursor-pointer list-none [&::-webkit-details-marker]:hidden`}>
+          <Leaf size={16} strokeWidth={2} className={`shrink-0 ${iconCls}`} aria-hidden />
+          <span className="min-w-0 flex-1">{summaryParts.join(' · ')}</span>
+          <ChevronDown className="h-4 w-4 shrink-0 text-[var(--text-muted)] transition-transform group-open:rotate-180" aria-hidden />
+        </summary>
 
-        {/* ── Header ─────────────────────────────────────────────────────────── */}
-        <div className={`px-5 py-4 flex items-center gap-3 ${isStrict ? 'bg-[var(--success)]/8' : 'bg-[var(--ocean)]/6'}`}>
-          <div className={`p-2 rounded-lg ${isStrict ? 'bg-[var(--success)]/18 text-[var(--success)]' : 'bg-[var(--ocean)]/14 text-[var(--ocean)]'}`}>
-            <Leaf size={18} strokeWidth={2} />
-          </div>
-          <div>
-            <p className="text-xs font-medium text-[var(--text-muted)]">Экология и охрана природы</p>
-            <p className="font-semibold text-[var(--text-primary)] leading-tight">{label}</p>
-          </div>
-          {eco.permitRequired && (
-            <span className="ml-auto text-xs font-semibold px-2.5 py-1 rounded-full bg-[var(--warning)]/15 text-[var(--warning)] shrink-0">
-              Нужен пропуск
-            </span>
-          )}
-        </div>
-
-        <div className="px-5 py-4 space-y-5">
-
-          {/* ── Zone description ───────────────────────────────────────────────── */}
+        <div className="space-y-3 border-t border-[var(--border)] px-3 py-3">
           {desc && (
-            <p className="text-sm text-[var(--text-secondary)] leading-relaxed">{desc}</p>
+            <p className="text-sm leading-relaxed text-[var(--text-secondary)]">{desc}</p>
           )}
 
-          {/* ── Visitor rules ──────────────────────────────────────────────────── */}
-          {ruleList.length === 0 && (
-            <p className="text-sm text-[var(--text-muted)] leading-relaxed">
-              Правила посещения этого места на платформе пока не записаны — уточните их у дирекции
-              охраняемой территории.
-            </p>
-          )}
           {ruleList.length > 0 && (
-            <div>
-              <p className="text-xs font-semibold text-[var(--text-muted)] mb-2.5">Правила посещения</p>
-              <ul className="space-y-1.5">
-                {ruleList.map((rule, i) => (
-                  <li key={i} className="flex items-start gap-2 text-sm text-[var(--text-secondary)]">
-                    <ShieldCheck size={14} className="shrink-0 mt-0.5 text-[var(--success)]" />
-                    <span>{rule}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
+            <ul className="space-y-1.5" data-place-eco-rules>
+              {ruleList.map((rule, i) => (
+                <li key={i} className="flex items-start gap-2 text-sm text-[var(--text-secondary)]">
+                  <ShieldCheck size={14} className="mt-0.5 shrink-0 text-[var(--success)]" aria-hidden />
+                  <span>{rule}</span>
+                </li>
+              ))}
+            </ul>
           )}
 
-          {/* ── Permit link ────────────────────────────────────────────────────── */}
           {eco.permitRequired && eco.permitUrl && (
             <a
               href={eco.permitUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-2 text-sm font-medium text-[var(--ocean)] hover:underline"
+              className="inline-flex min-h-[44px] items-center gap-2 text-sm font-medium text-[var(--ocean)] hover:underline"
             >
-              <ExternalLink size={14} />
+              <ExternalLink size={14} aria-hidden />
               {/* Не «онлайн»: у Кроноцкого заповедника это форма заявки на почту
                   (kronoki.ru), и обещание онлайн-пропуска было неправдой. */}
               Как получить разрешение
@@ -166,14 +164,13 @@ export default function PlaceEco({ eco, placeName, locationType }: Props) {
           )}
 
           {eco.permitRequired && !eco.permitUrl && (
-            <div className="flex items-start gap-2 p-3 rounded-lg bg-[var(--warning)]/8 text-sm text-[var(--text-secondary)]">
-              <Info size={14} className="shrink-0 mt-0.5 text-[var(--warning)]" />
+            <p className="flex items-start gap-2 text-sm text-[var(--text-secondary)]">
+              <Info size={14} className="mt-0.5 shrink-0 text-[var(--warning)]" aria-hidden />
               <span>Требуется разрешение на посещение. Уточните у гида или местной администрации.</span>
-            </div>
+            </p>
           )}
-
         </div>
-      </div>
+      </details>
     </section>
   );
 }

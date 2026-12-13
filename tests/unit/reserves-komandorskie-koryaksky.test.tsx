@@ -171,13 +171,13 @@ describe('снимки 1243', () => {
 describe('блок «Экология и охрана природы»', () => {
   it('заповедник описан как режим, а не как Кроноцкий: у Корякского нет чужого рассказа', () => {
     render(<PlaceEco eco={{ zone: 'federal_reserve', permitRequired: true, rules: null, permitUrl: null }} placeName="Корякский заповедник" />);
-    expect(screen.getByText('Государственный заповедник')).toBeTruthy();
+    expect(screen.getByText(/^Государственный заповедник( · |$)/)).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/Кроноцк/);
   });
 
   it('национальный парк называется национальным парком', () => {
     render(<PlaceEco eco={{ zone: 'national_park', permitRequired: true, rules: null, permitUrl: null }} placeName="Командорские острова" />);
-    expect(screen.getByText('Национальный парк')).toBeTruthy();
+    expect(screen.getByText(/^Национальный парк( · |$)/)).toBeTruthy();
     expect(document.body.textContent).toMatch(/по разрешению национального парка/);
   });
 });

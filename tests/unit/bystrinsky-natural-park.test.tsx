@@ -140,7 +140,7 @@ describe('режим мест внутри контура', () => {
 
   it('блок режима: «Природный парк», две строки правил целиком, ссылка на страницу парка', () => {
     render(<PlaceEco eco={{ zone: 'natural_park', permitRequired: true, rules: RULES, permitUrl: PARK_PERMIT_SOURCE.url }} placeName="Озеро Икар" />);
-    expect(screen.getByText('Природный парк')).toBeTruthy();
+    expect(screen.getByText(/^Природный парк( · |$)/)).toBeTruthy();
     const items = screen.getAllByRole('listitem').map((li) => li.textContent ?? '');
     expect(items).toHaveLength(2);
     expect(items[0]).toMatch(/^Посещение — по разрешению КГБУ/);
