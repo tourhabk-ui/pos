@@ -718,6 +718,7 @@ export default function MarketplaceClient({
       if (matched && !quietRefetchRef.current) return;
     }
     const params = buildParams();
+    let cancelled = false;
 
     // Тихое дочитывание: уже показанные сервером карточки не прячем за скелет.
     const quiet = quietRefetchRef.current;
@@ -754,16 +755,21 @@ export default function MarketplaceClient({
       return { ...first, tours: list };
     })()
       .then(data => {
+        // Ответ устаревшего запроса (например, тихого дочитывания без фильтров,
+        // пока адрес уже применил фильтр) не перетирает текущую выдачу (Bugbot #4326).
+        if (cancelled) return;
         if (data?.tours) setTours(data.tours);
         if (data?.total != null) setTotal(data.total);
         setOrderDay(typeof data?.day === 'string' ? data.day : null);
       })
       .catch(err => {
+        if (cancelled) return;
         console.error('[catalog] туры не загружены', err instanceof Error ? err.message : err);
         // Тихое дочитывание не удалось — серверные карточки остаются на месте.
         if (!quiet) setError('Не удалось загрузить туры. Попробуйте обновить страницу.');
       })
-      .finally(() => setLoading(false));
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
   }, [debouncedSearch, activityFilter, sort, difficulty, priceRange, durationType, buildParams]);
 
   /**
