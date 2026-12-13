@@ -52,8 +52,10 @@ describe('страницы списков не ждут searchParams', () => {
     expect(src).toMatch(/export default async function CatalogPage\(props: \{ searchParams\?: Promise<RawSearchParams> \}/);
     // Из searchParams в теле страницы берётся номер страницы и больше ничего: фильтры из адреса — у клиента.
     const body = src.slice(src.indexOf('export default async function CatalogPage'));
-    expect(body.match(/\bsp\b/g)?.length ?? 0).toBeLessThanOrEqual(3);
+    expect(body.match(/\bsp\b/g)?.length ?? 0).toBeLessThanOrEqual(5);
     expect(body).toMatch(/requestedPage\(sp\)/);
+    // Ещё два чтения sp — переезд /catalog?page=1 на /catalog (Сыщик 13.12): тоже только номер страницы.
+    expect(body).toMatch(/catalogPageParam\(sp\) === 1\) permanentRedirect\(catalogPageHref\(sp, 1\)\)/);
     expect(body).not.toMatch(/sp\.(search|activity_type|sort|difficulty|price|duration_type)/);
     expect(src).not.toMatch(/Suspense/);
     expect(src).toMatch(/export const dynamic = 'force-dynamic'/);

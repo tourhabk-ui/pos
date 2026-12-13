@@ -27,7 +27,7 @@ import {
 import { parseMarketplaceSearchParams, buildToursItemListJsonLd } from '@/lib/tours/marketplace-page';
 import { defaultOgImages } from '@/lib/seo/og-image';
 import { catalogQueryRobotsMeta, catalogPageParam } from '@/lib/seo/catalog-query-robots';
-import { redirect } from 'next/navigation';
+import { redirect, permanentRedirect } from 'next/navigation';
 import Link from 'next/link';
 import { CATALOG_PAGE_SIZE } from '@/lib/tours/marketplace-constants';
 import { catalogHreflang } from '@/lib/zh/pages';
@@ -113,7 +113,8 @@ export async function generateMetadata(
   const languages = pagedUrl
     ? { ru: pagedUrl, 'x-default': pagedUrl }
     : catalogHreflang(SITE);
-  const pageTitle = pagedUrl ? 'Туры на Камчатку — страница ' + pageNo : title;
+  // Сыщик 13.12: к основному title страниц 2–4 добавлено « — страница N», без дублей.
+  const pageTitle = pagedUrl ? title + ' — страница ' + pageNo : title;
   return {
     ...robotsMeta,
     title: pageTitle,
@@ -200,6 +201,9 @@ export default async function CatalogPage(props: { searchParams?: Promise<RawSea
   const known = initial ? Math.max(initial.tours.length, initial.total) : 0;
   const pages = known > 0 ? Math.ceil(known / CATALOG_PAGE_SIZE) : 1;
   if (initial && wanted > pages) redirect(catalogPageHref(sp, pages));
+  // /catalog?page=1 — дубль первой страницы: постоянный переезд на голый
+  // /catalog (остальные параметры адреса сохраняются). Сыщик 13.12.
+  if (wanted === 1 && catalogPageParam(sp) === 1) permanentRedirect(catalogPageHref(sp, 1));
   const page = Math.min(wanted, pages);
   const pageTours = initial ? initial.tours.slice((page - 1) * CATALOG_PAGE_SIZE, page * CATALOG_PAGE_SIZE) : [];
   const structuredData = initial
@@ -274,6 +278,8 @@ export default async function CatalogPage(props: { searchParams?: Promise<RawSea
       {/* Блок «Какие туры выбрать» (хаб Сыщика 21.11, lib/landings/texts-hubs) —
           под витриной, чтобы туры оставались первым экраном. Числа — из базы на
           запросе; «туров всего» — тот же total, что у списка и FAQ. */}
+      {/* Длинный вводный SEO-текст — только на первой странице, на ?page=2..4 не дублируется (Сыщик 13.12). */}
+      {page === 1 && (
       <section aria-label="Какие туры выбрать на Камчатке" className={`${pageContainer('reading')} pb-8`}>
         <LandingContent
           landing={landingWithLiveText(CHOOSE_GUIDE, liveRes.status === 'fulfilled' ? liveRes.value : null, { total: initial?.total ?? null })}
@@ -282,6 +288,7 @@ export default async function CatalogPage(props: { searchParams?: Promise<RawSea
           withJsonLd={false}
         />
       </section>
+      )}
       <section aria-labelledby="catalog-faq" className="mx-auto w-full max-w-[1280px] px-6 xl:px-8 pb-6">
         <h2 id="catalog-faq" className="ds-h2 mb-3">Частые вопросы о турах на Камчатку</h2>
         <dl className="space-y-3">

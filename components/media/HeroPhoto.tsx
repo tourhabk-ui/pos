@@ -37,7 +37,7 @@ import { photoSrc, photoSrcSet } from '@/lib/images/variant';
  *
  * Рисуется внутри позиционированного родителя (кнопка героя `absolute inset-0`).
  */
-export function HeroPhoto({ src, alt, objectPosition, filter, onError, priority = true, fitMobile = 'cover' }: {
+export function HeroPhoto({ src, alt, objectPosition, filter, onError, priority = true, fitMobile = 'cover', fitDesktop = 'contain' }: {
   src: string;
   alt: string;
   /** Точка кадрирования: у туров 50% 30% — «чтоб голову не обрезал» (23.08). */
@@ -51,10 +51,21 @@ export function HeroPhoto({ src, alt, objectPosition, filter, onError, priority 
    * (вписан целиком поверх размытого фона того же снимка).
    */
   fitMobile?: 'cover' | 'contain' | 'contain-blur';
+  /**
+   * От 1024 px: 'contain' (по умолчанию) — резкий кадр вписан в рамку, по
+   * бокам размытый фон; 'cover' — кадр заполняет рамку целиком. Узкая полоса
+   * маршрута (140 px) на десктопе с contain оставляла пустые поля по бокам
+   * (Bugbot к #4321): ей нужен cover.
+   */
+  fitDesktop?: 'cover' | 'contain';
 }) {
   const sharpSrc = photoSrc(src, 1280);
   const srcSet = photoSrcSet(src);
-  const fitClass = fitMobile === 'cover' ? 'object-cover lg:object-contain' : 'object-contain';
+  // contain-blur на телефоне ведёт себя как contain: кадр вписан целиком.
+  const fitClass = fitMobile === 'contain' || fitMobile === 'contain-blur'
+    ? (fitDesktop === 'cover' ? 'object-contain lg:object-cover' : 'object-contain')
+    : (fitDesktop === 'cover' ? 'object-cover' : 'object-cover lg:object-contain');
+  const frameMask = fitDesktop === 'cover' ? '' : ' lg:[mask-image:linear-gradient(to_right,transparent,black_6%,black_94%,transparent)]';
   // Фон на телефоне нужен только там, где кадр вписан с полями (contain-blur):
   // у cover и contain он по-прежнему с ширины lg и на телефоне не качается.
   const backdropShow = fitMobile === 'contain-blur' ? 'block' : 'hidden lg:block';
@@ -67,7 +78,7 @@ export function HeroPhoto({ src, alt, objectPosition, filter, onError, priority 
     <span data-hero-photo="" className="absolute inset-0 isolate">
       <span
         data-hero-frame=""
-        className="absolute inset-y-0 left-1/2 -translate-x-1/2 w-full max-w-6xl z-[1] lg:inset-y-auto lg:top-1/2 lg:h-full lg:max-h-[32rem] lg:-translate-y-1/2 lg:[mask-image:linear-gradient(to_right,transparent,black_6%,black_94%,transparent)]"
+        className={`absolute inset-y-0 left-1/2 -translate-x-1/2 w-full max-w-6xl z-[1] lg:inset-y-auto lg:top-1/2 lg:h-full lg:max-h-[32rem] lg:-translate-y-1/2${frameMask}`}
       >
         {/* next/image при unoptimized не строит srcset — обычный img,
             чтобы браузер брал 320/640/1280 по sizes, а не тянул один адрес. */}

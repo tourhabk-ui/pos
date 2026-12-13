@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { TreePine } from 'lucide-react';
 
 import type { ParkLite } from '@/lib/parks/list';
+import ScrollFade from './ScrollFade';
 
 /**
  * Полоса-навигация по природным паркам.
@@ -32,7 +33,7 @@ export default function ParksStrip({ initialParks = null }: { initialParks?: Par
   if (parks.length === 0) return null;
 
   return (
-    <div className="mb-5 flex items-center gap-2 overflow-x-auto pb-1">
+    <ScrollFade wrapperClassName="mb-5" className="flex items-center gap-2 overflow-x-auto pb-1">
       <span className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)] shrink-0">
         <TreePine className="w-3.5 h-3.5 text-[var(--success)]" />
         Парки
@@ -46,6 +47,6 @@ export default function ParksStrip({ initialParks = null }: { initialParks?: Par
           {p.displayName.replace(/^Природный парк /, '').replace(/[«»]/g, '')}
         </Link>
       ))}
-    </div>
+    </ScrollFade>
   );
 }

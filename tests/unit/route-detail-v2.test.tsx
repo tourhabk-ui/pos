@@ -143,7 +143,9 @@ describe('честный статус карточки (routeCardVerdict)', () =
     expect(v?.verdict.status).toBe('no');
     expect(v?.verdict.label).toBe('Не сегодня');
     expect(v?.verdict.reason).toContain('Авачинский перевал');
-    expect(v?.verdict.unknown).toEqual([]);
+    // Незнание названо, а не обнулено (Bugbot к #4321): блок честно говорит, чего не знает.
+    expect(v?.verdict.unknown).toEqual(['предупреждения']);
+    expect(v?.signals.alerts).toBeNull();
   });
 
   it('свое предупреждение маршрута и оранжевый код — «Осторожно»', () => {

@@ -30,11 +30,3 @@ describe('1158: шаблон по строке', () => {
   });
 });
 
-describe('карточка: рельеф словами, код без подписи не печатается', () => {
-  const FACTS = read('components/places/PlaceFacts.tsx');
-  it('forest → «Лес», и голый код не выводится', () => {
-    expect(FACTS).toContain("forest:   'Лес'");
-    expect(FACTS).toMatch(/if \(terrainType && TERRAIN_LABELS\[terrainType\]\)/);
-    expect(FACTS).not.toMatch(/value: terrainType \}/);
-  });
-});

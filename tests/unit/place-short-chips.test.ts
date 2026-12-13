@@ -95,9 +95,3 @@ describe('shortChipsFor', () => {
   });
 });
 
-describe('разметка', () => {
-  it('без стекла и blur', () => {
-    const src = readFileSync(join(process.cwd(), 'components/places/PlaceShortChips.tsx'), 'utf-8');
-    expect(src).not.toMatch(/backdrop-blur|backdrop-filter|glass/);
-  });
-});

@@ -90,31 +90,32 @@ describe('вкладки — только у существующих разде
 });
 
 describe('раздел «Безопасность и связь» — только из данных', () => {
-  it('у места без обстановки и связи раздела нет, вкладки «Безопасность» тоже', async () => {
-    const { container, queryByText } = await card(BARE);
-    expect(queryByText('Безопасность и связь')).toBeNull();
-    expect(container.querySelector('#place-safety')).toBeNull();
-    expect(tabIds(container)).not.toContain('#place-safety');
-    // «Что знать» с 112 на месте всегда
-    expect(container.querySelector('#place-know [data-dyn="PlaceSafety"]')).not.toBeNull();
+  it('у места без обстановки и связи раздел есть — с 112, без сводок и вкладок', async () => {
+    // Карточка v2 (макет Эскиза, 12.12): «Опасности и связь» есть всегда.
+    const { container, getByText } = await card(BARE);
+    const section = getByText('Опасности и связь').closest('section')!;
+    expect(section.id).toBe('place-safety');
+    expect(section.querySelector('[data-place-112]')?.textContent).toMatch(/112/);
+    expect(section.querySelector('[data-place-own-alerts]')).toBeNull();
+    expect(section.querySelector('[data-regional-link]')).toBeNull();
+    expect(tabIds(container)).toEqual([]);
   });
 
-  it('есть обстановка — раздел с якорем place-safety, вкладка ведёт на него', async () => {
-    const { container, getByText } = await card({ ...BARE, realtime: RT } as unknown as PlaceData);
-    const h = getByText('Безопасность и связь');
-    expect(h.closest('section')?.id).toBe('place-safety');
-    expect(container.querySelector('#place-safety [data-dyn="PlaceRealtimeStatus"]')).not.toBeNull();
-    expect(container.querySelector('#place-safety [data-dyn="PlaceSafetyContacts"]')).toBeNull();
+  it('краевая сводка — не текстом на карточке, а ссылкой в сводку', async () => {
+    const { getByText } = await card({ ...BARE, realtime: RT } as unknown as PlaceData);
+    const section = getByText('Опасности и связь').closest('section')!;
+    expect(section.textContent).not.toContain('Не приближаться');
+    expect(section.querySelector('a[data-regional-link]')?.getAttribute('href')).toBe('/svodka');
   });
 
-  it('связь записана — строки в разделе, а блок 112 остаётся в «Что знать» без их копии', async () => {
+  it('связь записана — строки в разделе «Опасности и связь», 112 рядом', async () => {
     const place = withSafety({ satCommunicatorRequired: true, phoneRangerMches: '+7 (4152) 30-10-89' });
-    const { container, getByText } = await card(place);
-    const section = getByText('Безопасность и связь').closest('section')!;
+    const { getByText } = await card(place);
+    const section = getByText('Опасности и связь').closest('section')!;
+    expect(section.querySelector('[data-dyn="PlaceSafetyContacts"]')).toBeNull();
     expect(section.textContent).toContain('нужен спутниковый мессенджер');
     expect(section.querySelector('a[href="tel:+74152301089"]')).not.toBeNull();
-    const know = container.querySelector('#place-know [data-dyn="PlaceSafety"]')!;
-    expect(know.getAttribute('data-contacts-above')).toBe('1');
+    expect(section.querySelector('[data-place-112]')?.textContent).toMatch(/112/);
   });
 
   it('placeContacts: непроверенный номер из данных не печатается', () => {
@@ -148,8 +149,8 @@ const rootOf = (src: string) => {
 
 describe('«Маршрут» и вкладки — сплошной фон, без стекла', () => {
   const FILES = [
-    'components/places/PlaceActionBar.tsx',
-    'components/places/PlaceSectionTabs.tsx',
+    'components/places/PlaceActionsRow.tsx',
+    'components/places/PlaceClosureBlock.tsx',
     'components/places/PlaceSafetyContacts.tsx',
   ];
   it('нет blur, backdrop-filter, glass, прозрачного фона и 3D', () => {
@@ -160,30 +161,15 @@ describe('«Маршрут» и вкладки — сплошной фон, бе
       expect(src, f).not.toMatch(/bg-\[var\(--[a-z-]+\)\]\/\d+/);
     }
   });
-  it('шапка действий — токен --bg-card и ниже шапки сайта (--header-h), не 56px', () => {
-    const bar = code('components/places/PlaceActionBar.tsx');
-    expect(bar).toContain('bg-[var(--bg-card)]');
-    expect(bar).toContain("top: 'var(--header-h)'");
-    expect(bar).not.toContain("top: '56px'");
-  });
-  it('вкладки висят внутри шапки действий, а не отдельным липким слоем', async () => {
-    const tabs = code('components/places/PlaceSectionTabs.tsx');
-    expect(tabs).toContain('bg-[var(--bg-card)]');
-    expect(tabs).not.toMatch(/\bsticky\b|\bfixed\b/);
+  it('вкладок и липкой шапки действий нет: три сплошные кнопки первого экрана', async () => {
+    const client = code('app/places/[id]/_PlaceDetailClient.tsx');
+    expect(client).not.toMatch(/<PlaceSectionTabs|<PlaceActionBar/);
+    const row = code('components/places/PlaceActionsRow.tsx');
+    expect(row).toContain('bg-[var(--bg-card)]');
+    expect(row).toContain('h-11');
+    expect(row).not.toMatch(/\bsticky\b|\bfixed\b|backdrop|blur/);
     const { container } = await card({ ...BARE, realtime: RT } as unknown as PlaceData);
-    const nav = container.querySelector('[data-dyn="PlaceActionBar"] nav[data-place-tabs]');
-    expect(nav, 'вкладки — дети шапки действий').not.toBeNull();
-    expect(nav!.querySelectorAll('a').length).toBeGreaterThanOrEqual(3);
-  });
-  it('шапка действий отдаёт место вкладкам под своей строкой', async () => {
-    const { PlaceActionBar } = await import('@/components/places/PlaceActionBar');
-    const { container } = render(<PlaceActionBar lat={52.8} lng={158.6} placeId="p" name="Скалы"><nav data-probe /></PlaceActionBar>);
-    const root = container.firstElementChild as HTMLElement;
-    expect(root.style.top).toBe('var(--header-h)');
-    expect(root.querySelector('nav[data-probe]')).not.toBeNull();
-  });
-  it('кнопки вкладок не ниже 44px', () => {
-    expect(code('components/places/PlaceSectionTabs.tsx')).toContain('h-11');
+    expect(container.querySelector('[data-dyn="PlaceActionsRow"]')).not.toBeNull();
   });
 });
 

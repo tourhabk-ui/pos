@@ -31,7 +31,6 @@ vi.mock('@/lib/tours/tour-detail-query', () => ({
 }));
 vi.mock('@/app/catalog/tours/[id]/_TourDetailClient', () => ({ default: () => null }));
 vi.mock('@/app/places/[id]/_PlaceDetailClient', () => ({ default: () => null }));
-vi.mock('@/components/places/PlaceSOS', () => ({ default: () => null }));
 // Курс ЦБ (≈ ¥ у цены) — без сети; по умолчанию его нет, тест с курсом ставит свой.
 const { cnyRate } = vi.hoisted(() => ({ cnyRate: { current: null as null | { code: string; rubPerUnit: number; date: string } } }));
 vi.mock('@/lib/currency/cbr-rate', async (orig) => ({

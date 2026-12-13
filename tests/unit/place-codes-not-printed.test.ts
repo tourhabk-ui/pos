@@ -49,9 +49,9 @@ describe('сложность маршрута места — по-русски',
     expect(placeZoneLabel(null)).toBeNull();
   });
 
-  it('PlaceRoutes печатает подпись, а не код', () => {
-    const src = readFileSync(join(process.cwd(), 'components/places/PlaceRoutes.tsx'), 'utf8');
-    expect(src).toContain('{routeDifficultyLabel(r.difficulty)}');
+  it('карточка места печатает подпись сложности маршрута, а не код', () => {
+    const src = readFileSync(join(process.cwd(), 'app/places/[id]/_PlaceDetailClient.tsx'), 'utf8');
+    expect(src).toContain('routeDifficultyLabel(r.difficulty)');
     expect(src).not.toMatch(/>\s*\{r\.difficulty\}\s*</);
   });
 });

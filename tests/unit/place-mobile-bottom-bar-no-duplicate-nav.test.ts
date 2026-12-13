@@ -35,7 +35,8 @@ import { join } from 'node:path';
 
 const ROOT = process.cwd();
 const CLIENT = readFileSync(join(ROOT, 'app/places/[id]/_PlaceDetailClient.tsx'), 'utf-8');
-const ACTION_BAR = readFileSync(join(ROOT, 'components/places/PlaceActionBar.tsx'), 'utf-8');
+// Карточка v2 (макет Эскиза, 12.12): строка из трёх кнопок первого экрана.
+const ACTION_BAR = readFileSync(join(ROOT, 'components/places/PlaceActionsRow.tsx'), 'utf-8');
 
 /**
  * Код без комментариев — для ЗАПРЕТОВ. Оба файла рассказывают в шапках, что
@@ -59,8 +60,8 @@ function count(src: string, needle: string): number {
 }
 
 describe('карточка места — «Навигация» не дублируется на мобильном', () => {
-  it('PlaceActionBar виден без responsive-скрытия (значит и на мобильном тоже)', () => {
-    expect(ACTION_BAR).toContain('Навигация');
+  it('строка действий видна без responsive-скрытия (значит и на мобильном тоже)', () => {
+    expect(ACTION_BAR).toContain('Навигатор');
     expect(BAR_CODE).not.toMatch(/hidden md:|md:hidden/);
   });
 

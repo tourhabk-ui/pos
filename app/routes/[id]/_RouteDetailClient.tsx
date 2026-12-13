@@ -60,7 +60,7 @@ import { approachCaption as approachCaptionText, reliefPassportNote } from '@/li
 import { checkedAtWords, type TrailFacilities } from '@/lib/routes/trail-facilities';
 import { AssistantButton } from '@/components/shared/AssistantButton';
 import { MarkerType, type MapMarker } from '@/components/shared/leaflet-types';
-import DescriptionWithFishLinks from '@/components/shared/DescriptionWithFishLinks';
+import RouteDescription from '@/components/routes/RouteDescription';
 import { HazardBadgeStrip } from '@/components/shared/HazardBadgeStrip';
 
 import SafetyWarnings from '@/components/safety/SafetyWarnings';
@@ -99,7 +99,7 @@ const ACTIVITY_TYPE_LABELS: Record<string, string> = {
   boat_trip: 'Морская прогулка', snowmobile: 'Снегоход', jeep: 'Джип-тур',
   eco: 'Экотуризм', diving: 'Дайвинг', surf: 'Сёрфинг', ski: 'Фрирайд',
   cultural: 'Культура', photo: 'Фототур', camping: 'Кемпинг',
-  sightseeing: 'Осмотр', other: 'Активный отдых',
+  sightseeing: 'Осмотр', wildlife: 'Дикая природа', other: 'Активный отдых',
 };
 
 const LOCATION_TYPE_IMAGES: Record<string, string> = {
@@ -582,7 +582,6 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
   const [relatedRoutes, setRelatedRoutes] = useState<RouteItem[]>(initialRelated ?? []);
   const [galleryIdx, setGalleryIdx] = useState(0);
   const [showAllOffers, setShowAllOffers] = useState(false);
-  const [descExpanded, setDescExpanded] = useState(false);
   // 'order' — порядок сервера (правило 1в); цену, дату и места включает турист.
   const [sortBy, setSortBy] = useState<RouteOfferSort>('order');
   const [calendarDate, setCalendarDate] = useState<string | null>(null);
@@ -958,7 +957,6 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
     : null;
   const placeAlerts = routePlaceAlerts(route.operationalAlerts ?? []);
   const descParagraphs = route.description?.split('\n').filter(p => p.trim()) ?? [];
-  const isLongDesc = descParagraphs.length > 3;
 
   return (
     <>
@@ -1009,6 +1007,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
               src={heroImage}
               alt={heroAlt(route.title, photos.indexOf(heroImage), wpPhotos, tourShots)}
               objectPosition="50% 50%"
+              fitDesktop="cover"
             />
             {photos.length > 1 && (
               <div className="absolute bottom-1 right-1 z-[2] flex items-center rounded-lg bg-[var(--bg-card)] border border-[var(--border)]">
@@ -1080,13 +1079,18 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
               </div>
             ))}
           </dl>
-          {minPrice > 0 && (
-            <p className="mt-2 text-sm text-[var(--text-secondary)]">
-              Туры по маршруту: <span className="font-semibold text-[var(--text-primary)]">от {minPrice.toLocaleString('ru-RU')} ₽</span>
-              {offers.length > 0 && ` · ${offers.length} ${offers.length === 1 ? 'тур' : offers.length < 5 ? 'тура' : 'туров'}`}
-              {uniqueOperators > 1 ? ` · ${uniqueOperators} операторов` : ''}
-            </p>
-          )}
+        </div>
+      )}
+
+      {/* Цена по турам — не внутри сетки фактов: у маршрута могут быть туры,
+          но ни одного записанного факта, и строка пропадала (Bugbot к #4321). */}
+      {allOffers.length > 0 && Number.isFinite(minPrice) && minPrice > 0 && (
+        <div className="max-w-6xl mx-auto px-4 md:px-8 pt-2">
+          <p className="text-sm text-[var(--text-secondary)]" data-testid="route-tours-price">
+            Туры по маршруту: <span className="font-semibold text-[var(--text-primary)]">от {minPrice.toLocaleString('ru-RU')} ₽</span>
+            {` · ${allOffers.length} ${allOffers.length === 1 ? 'тур' : allOffers.length < 5 ? 'тура' : 'туров'}`}
+            {uniqueOperators > 1 ? ` · ${uniqueOperators} операторов` : ''}
+          </p>
         </div>
       )}
 
@@ -1128,7 +1132,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
           без блока (lib/routes/route-card-status, слово владельца 12.12). */}
       {cardVerdict && (
         <div className="max-w-6xl mx-auto px-4 md:px-8 pt-3">
-          <RouteVerdict routeId={route.id} data={cardVerdict} />
+          <RouteVerdict routeId={route.id} data={cardVerdict} cardWording />
         </div>
       )}
 
@@ -1175,11 +1179,15 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
       )}
 
       {/* ── ОСНОВНОЙ КОНТЕНТ ─────────────────────────────────────────────────── */}
-      <div className="max-w-6xl mx-auto px-4 md:px-8 pt-8 pb-24">
-        <div className="grid lg:grid-cols-[1fr_360px] gap-8 items-start">
+      {/* [overflow-wrap:anywhere] наследуется всем содержимым: длинный голый
+          адрес не распирает колонку шире экрана (Вачкажец, 13.12). Колонки
+          сетки — minmax(0, …): без этого одна непереносимая строка растягивает
+          дорожку до своей ширины. */}
+      <div className="max-w-6xl mx-auto px-4 md:px-8 pt-8 pb-24 min-w-0 [overflow-wrap:anywhere]">
+        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_360px] gap-8 items-start">
 
           {/* ── Левая колонка ───────────────────────────────────────────────── */}
-          <div className="space-y-8">
+          <div className="min-w-0 space-y-8">
 
             {/* Высотный профиль и покрытие — только реальные данные из трека;
                 где null — блок честно не показывается. График — с 03.10
@@ -1239,26 +1247,13 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
               hasDescription={descParagraphs.length > 0}
             />
 
-            {/* Описание */}
+            {/* Описание: выжимка сразу, остаток из паспорта — под <details>;
+                голый длинный адрес — короткой подписью (13.12, Эскиз). */}
             {descParagraphs.length > 0 && (
-              <section>
-                <DescriptionWithFishLinks
-                  paragraphs={descParagraphs}
-                  className={`text-[var(--text-secondary)] leading-relaxed space-y-3 text-sm md:text-base overflow-hidden transition-all duration-300 ${
-                    isLongDesc && !descExpanded ? 'max-h-28' : 'max-h-none'
-                  }`}
-                  style={isLongDesc && !descExpanded ? { maskImage: 'linear-gradient(to bottom, black 60%, transparent 100%)' } : undefined}
-                />
-                {isLongDesc && (
-                  <button
-                    type="button"
-                    onClick={() => setDescExpanded(v => !v)}
-                    className="mt-2 text-sm text-[var(--ocean)] hover:text-[var(--accent)] transition-colors font-medium"
-                  >
-                    {descExpanded ? 'Свернуть' : 'Читать полностью'}
-                  </button>
-                )}
-              </section>
+              <RouteDescription
+                paragraphs={descParagraphs}
+                fromPassport={Boolean(route.officialPassportUrl || route.pdfUrl)}
+              />
             )}
 
             {/*
@@ -1617,7 +1612,105 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
               </section>
             )}
 
-            {/* Экспорт — скачать GPX / открыть в навигаторе.
+          </div>
+
+          {/* ── Правый сайдбар — desktop ─────────────────────────────────────── */}
+          <div className={hasTrack || hasGeo ? 'min-w-0' : 'hidden min-w-0 lg:block'}>
+            {/* На телефоне сайдбар — только «Навигация» и «На карте» (идут после
+                левой колонки); туры, мессенджеры и ссылка оператора — только на
+                десктопе. Один рендер вместо двух копий: карта монтируется ровно
+                один раз (13.12, Эскиз). */}
+            <div className="flex flex-col gap-8 lg:sticky lg:top-32 lg:gap-4">
+
+              <div className="hidden flex-col gap-4 lg:flex">
+
+              {offers.length > 0 ? (
+                <>
+                  <AvailabilityCalendar
+                    offers={offers.map(o => ({
+                      tourId: o.tourId,
+                      tourName: o.tourName,
+                      nextDeparture: o.nextDeparture,
+                      nextSlots: o.nextSlots,
+                    }))}
+                    onDateSelect={(date, tourId) => {
+                      setCalendarDate(date);
+                      const offer = offers.find(o => o.tourId === tourId) ?? offers[0];
+                      if (offer) setBookingOffer(offer);
+                    }}
+                  />
+
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-lg font-playfair font-bold text-[var(--text-primary)]">
+                      {offers.length === 1 ? 'Тур' : `${offers.length} туров`}
+                      {uniqueOperators > 1 ? ` · ${uniqueOperators} оператора` : ''}
+                    </h2>
+                  </div>
+
+                  <div className="space-y-3">
+                    {(showAllOffers ? offers : offers.slice(0, 3)).map(offer => (
+                      <OfferCard key={offer.tourId} offer={offer} activityType={route.activityType} onBook={() => setBookingOffer(offer)} />
+                    ))}
+                  </div>
+
+                  {offers.length > 3 && !showAllOffers && (
+                    <button type="button" onClick={() => setShowAllOffers(true)}
+                      className="w-full py-2.5 text-sm text-[var(--ocean)] border border-[var(--border)] rounded-lg hover:border-[var(--ocean)] transition-colors">
+                      Ещё {offers.length - 3} туров
+                    </button>
+                  )}
+
+                  <button type="button" onClick={() => setShowLead(true)}
+                    className="w-full text-center text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)] transition-colors py-1">
+                    Не нашли нужный вариант? Оставьте заявку →
+                  </button>
+                </>
+              ) : (
+                <div className="ds-card p-6 text-center space-y-3">
+                  <div className="w-10 h-10 rounded-full bg-[var(--accent)]/10 flex items-center justify-center mx-auto">
+                    <Phone className="w-5 h-5 text-[var(--accent)]" />
+                  </div>
+                  <div>
+                    <h3 className="font-semibold text-[var(--text-primary)] text-sm">Хотите на этот маршрут?</h3>
+                    <p className="text-xs text-[var(--text-secondary)] mt-1 leading-relaxed">
+                      Подберём оператора и дату под ваш запрос
+                    </p>
+                  </div>
+                  <button type="button" onClick={() => setShowLead(true)}
+                    className="ds-btn ds-btn-primary w-full flex items-center justify-center gap-1.5 text-sm">
+                    <Send className="w-3.5 h-3.5" /> Оставить заявку
+                  </button>
+                </div>
+              )}
+
+              {/* Мессенджеры — спросить Кузьмича. До 05.12 Telegram открывался с параметром
+                  запуска вида route_<id>, который не разбирал ни один бот; теперь обе ссылки — общие, со стартом lead. */}
+              <div className="space-y-2">
+                <p className="text-xs text-[var(--text-muted)] text-center">Или напишите AI-консьержу</p>
+                <div className="flex gap-2">
+                  <a
+                    href={KUZMICH_TELEGRAM_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-lg text-xs font-semibold text-white transition-opacity hover:opacity-90"
+                    style={{ background: 'var(--telegram)' }}
+                  >
+                    <MessageSquare className="w-3.5 h-3.5" /> Telegram
+                  </a>
+                  <a
+                    href={KUZMICH_MAX_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-lg text-xs font-semibold text-white transition-opacity hover:opacity-90"
+                    style={{ background: 'var(--purple)' }}
+                  >
+                    <MessageSquare className="w-3.5 h-3.5" /> MAX
+                  </a>
+                </div>
+              </div>
+              </div>
+
+            {/* Навигация — один блок на все экраны (13.12): экспорт — скачать GPX / открыть в навигаторе.
                 Только при реальном треке: обещать навигацию по одной
                 координате — обман, из-за которого туристы блуждают */}
             {hasTrack && (
@@ -1709,9 +1802,11 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
               </section>
             )}
 
-            {/* Карта — mobile: трек + точки маршрута, не одинокий пин */}
+            {/* Карта: трек + точки маршрута, не одинокий пин. Один блок на все
+                экраны — раньше стояли две копии (mobile и desktop), и карта
+                грузилась дважды (13.12, Эскиз). */}
             {(hasGeo || hasTrack) && (
-              <section className="lg:hidden">
+              <section>
                 <h2 className="text-lg font-playfair font-bold text-[var(--text-primary)] mb-3 flex items-center gap-1.5">
                   <MapPin className="w-3.5 h-3.5 text-[var(--accent)]" /> На карте
                 </h2>
@@ -1737,178 +1832,9 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
               </section>
             )}
 
-          </div>
-
-          {/* ── Правый сайдбар — desktop ─────────────────────────────────────── */}
-          <div className="hidden lg:block">
-            <div className="sticky top-32 space-y-4">
-
-              {offers.length > 0 ? (
-                <>
-                  <AvailabilityCalendar
-                    offers={offers.map(o => ({
-                      tourId: o.tourId,
-                      tourName: o.tourName,
-                      nextDeparture: o.nextDeparture,
-                      nextSlots: o.nextSlots,
-                    }))}
-                    onDateSelect={(date, tourId) => {
-                      setCalendarDate(date);
-                      const offer = offers.find(o => o.tourId === tourId) ?? offers[0];
-                      if (offer) setBookingOffer(offer);
-                    }}
-                  />
-
-                  <div className="flex items-center justify-between">
-                    <h2 className="text-lg font-playfair font-bold text-[var(--text-primary)]">
-                      {offers.length === 1 ? 'Тур' : `${offers.length} туров`}
-                      {uniqueOperators > 1 ? ` · ${uniqueOperators} оператора` : ''}
-                    </h2>
-                  </div>
-
-                  <div className="space-y-3">
-                    {(showAllOffers ? offers : offers.slice(0, 3)).map(offer => (
-                      <OfferCard key={offer.tourId} offer={offer} activityType={route.activityType} onBook={() => setBookingOffer(offer)} />
-                    ))}
-                  </div>
-
-                  {offers.length > 3 && !showAllOffers && (
-                    <button type="button" onClick={() => setShowAllOffers(true)}
-                      className="w-full py-2.5 text-sm text-[var(--ocean)] border border-[var(--border)] rounded-lg hover:border-[var(--ocean)] transition-colors">
-                      Ещё {offers.length - 3} туров
-                    </button>
-                  )}
-
-                  <button type="button" onClick={() => setShowLead(true)}
-                    className="w-full text-center text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)] transition-colors py-1">
-                    Не нашли нужный вариант? Оставьте заявку →
-                  </button>
-                </>
-              ) : (
-                <div className="ds-card p-6 text-center space-y-3">
-                  <div className="w-10 h-10 rounded-full bg-[var(--accent)]/10 flex items-center justify-center mx-auto">
-                    <Phone className="w-5 h-5 text-[var(--accent)]" />
-                  </div>
-                  <div>
-                    <h3 className="font-semibold text-[var(--text-primary)] text-sm">Хотите на этот маршрут?</h3>
-                    <p className="text-xs text-[var(--text-secondary)] mt-1 leading-relaxed">
-                      Подберём оператора и дату под ваш запрос
-                    </p>
-                  </div>
-                  <button type="button" onClick={() => setShowLead(true)}
-                    className="ds-btn ds-btn-primary w-full flex items-center justify-center gap-1.5 text-sm">
-                    <Send className="w-3.5 h-3.5" /> Оставить заявку
-                  </button>
-                </div>
-              )}
-
-              {/* Мессенджеры — спросить Кузьмича. До 05.12 Telegram открывался с параметром
-                  запуска вида route_<id>, который не разбирал ни один бот; теперь обе ссылки — общие, со стартом lead. */}
-              <div className="space-y-2">
-                <p className="text-xs text-[var(--text-muted)] text-center">Или напишите AI-консьержу</p>
-                <div className="flex gap-2">
-                  <a
-                    href={KUZMICH_TELEGRAM_URL}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-lg text-xs font-semibold text-white transition-opacity hover:opacity-90"
-                    style={{ background: 'var(--telegram)' }}
-                  >
-                    <MessageSquare className="w-3.5 h-3.5" /> Telegram
-                  </a>
-                  <a
-                    href={KUZMICH_MAX_URL}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-lg text-xs font-semibold text-white transition-opacity hover:opacity-90"
-                    style={{ background: 'var(--purple)' }}
-                  >
-                    <MessageSquare className="w-3.5 h-3.5" /> MAX
-                  </a>
-                </div>
+              <div className="hidden lg:block">
+                <OperatorProfileLink offers={offers} />
               </div>
-
-              {/* Экспорт — скачать GPX / открыть в навигаторе (только при реальном треке) */}
-              {hasTrack && (
-                <div>
-                  <h2 className="text-xs font-semibold text-[var(--text-muted)] mb-2 flex items-center gap-1.5">
-                    <Navigation className="w-3 h-3" /> Навигация
-                  </h2>
-                  <div className="flex flex-col gap-2">
-                    {hasTrack && (
-                      <button
-                        onClick={handleStartNavigation}
-                        className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg text-xs font-semibold transition-colors"
-                        style={{ background: 'var(--accent)', color: 'var(--text-primary)' }}
-                      >
-                        <Navigation className="w-3.5 h-3.5" /> Начать навигацию
-                      </button>
-                    )}
-                    <a
-                      href={`/api/routes/${route.id}/export?format=gpx`}
-                      download
-                      className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-[var(--bg-hover)] border border-[var(--border)] text-[var(--text-muted)] text-xs font-medium hover:border-[var(--accent)]/30 transition-colors"
-                    >
-                      <Download className="w-3 h-3" /> GPX
-                    </a>
-                    {/* Подъезд — своим рассчитанным автопутём, не ссылкой на
-                        чужую карту (владелец 08.09); точка — первая вершина
-                        трека, не якорь (см. блок выше). */}
-                    <PlaceOwnRoute lat={trackCoords![0][0]} lng={trackCoords![0][1]} name="Старт маршрута" />
-                    <button
-                      type="button"
-                      onClick={downloadOfflineBundle}
-                      disabled={dlState === 'loading' || dlState === 'downloading'}
-                      className="w-full flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg border text-xs font-semibold transition-colors disabled:opacity-60"
-                      style={{
-                        background: dlState === 'done' ? 'color-mix(in srgb, var(--success) 10%, var(--bg-hover))' : 'var(--bg-hover)',
-                        borderColor: dlState === 'done' ? 'var(--success)' : 'var(--border)',
-                        color: dlState === 'done' ? 'var(--success)' : 'var(--text-muted)',
-                      }}
-                    >
-                      <Download className="w-3 h-3" />
-                      {dlState === 'idle' && 'Скачать для похода'}
-                      {dlState === 'loading' && 'Подготовка…'}
-                      {dlState === 'downloading' && `${dlProgress.done}/${dlProgress.total} ${dlProgress.unit}`}
-                      {dlState === 'done' && 'Готово к офлайн'}
-                      {dlState === 'error' && 'Повторить'}
-                    </button>
-                    {dlNote && (
-                      <p className="text-xs" style={{ color: dlState === 'error' ? 'var(--danger)' : 'var(--text-muted)' }}>{dlNote}</p>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* Карта: трек + точки маршрута, не одинокий пин */}
-              {(hasGeo || hasTrack) && (
-                <div>
-                  <h2 className="text-xs font-semibold text-[var(--text-muted)] mb-2 flex items-center gap-1.5">
-                    <MapPin className="w-3 h-3" /> На карте
-                  </h2>
-                  <LeafletMap
-                    center={mapCenter}
-                    zoom={10}
-                    markers={cardMapMarkers}
-                    height="220px"
-                    className="w-full rounded-lg"
-                  />
-                  {/* Второй канал того же факта: на карточке в 240 пикселей
-                      пунктир от сплошной отличит не каждый глаз, а решение
-                      «идти по этой линии» человек принимает именно здесь. */}
-                  {track && track.caption !== '' && (
-                    <p className="mt-2 text-xs text-[var(--warning)] leading-snug">{track.caption}</p>
-                  )}
-                  {mapData.approachCaption && (
-                    <p className="mt-2 text-xs text-[var(--warning)] leading-snug">{mapData.approachCaption}</p>
-                  )}
-                  {mapData.hiddenCaption && (
-                    <p className="mt-2 text-xs text-[var(--warning)] leading-snug">{mapData.hiddenCaption}</p>
-                  )}
-                </div>
-              )}
-
-              <OperatorProfileLink offers={offers} />
             </div>
           </div>
         </div>
@@ -1993,8 +1919,13 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
           </div>
         )}
 
-        {/* ── Безопасность маршрута ─────────────────────────────────────────── */}
-        <SafetyWarnings routeId={route.id} />
+        {/* ── Безопасность маршрута ───────────────────────────────────────────
+            Отступ сверху — и от паспорта выше, и от подписей под картой
+            (13.12, Эскиз: плашка прилипала к соседям). Пустой блок отступа не
+            рисует: margin пустой обёртки схлопывается с соседним. */}
+        <div className="mt-10">
+          <SafetyWarnings routeId={route.id} />
+        </div>
 
         {/* ── Офлайн-инструкции выживания ───────────────────────────────────── */}
         <div className="mt-10 pt-8 border-t border-[var(--border)]">

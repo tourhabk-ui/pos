@@ -61,7 +61,7 @@ describe('Seodar 27.11: доступность и ориентиры', () => {
   });
 
   it('у /places, /routes, /safety, /sos и /map есть <main>', () => {
-    expect(read('app/routes/_RoutesPageClient.tsx')).toMatch(/<main className=\{clean \? '[^']+' : 'ds-page pt-20 pb-10'\}>/);
+    expect(read('app/routes/_RoutesPageClient.tsx')).toMatch(/<main className=\{flat \? '[^']+' : 'ds-page pt-20 pb-10'\}>/);
     expect(read('app/safety/page.tsx')).toMatch(/<main className="ds-page px-4"/);
     expect(read('app/sos/page.tsx')).toMatch(/<main style=\{\{/);
     expect(read('app/map/_MapPageClient.tsx')).toContain('<main>');
@@ -102,8 +102,6 @@ describe('Seodar 27.11: обложка тура на посадочной без
     const src = read('components/landings/LandingContent.tsx');
     expect(src).toContain('eager={firstCoverId === t.id}');
     expect(src).toContain("tours.find((t) => tourCover(t))?.id");
-    expect(read('components/places/PlaceNearby.tsx')).toContain('loading="lazy"');
-    expect(read('components/places/PlaceNearby.tsx')).not.toContain('priority: true');
     const nav = read('components/shared/BottomNav.tsx');
     const bearAt = nav.indexOf('src="/images/brand/bear-64.webp"');
     expect(nav.slice(bearAt, bearAt + 500)).toContain('loading="lazy"');

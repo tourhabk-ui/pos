@@ -78,7 +78,7 @@ const STATUS = codeOnly(STATUS_FULL);
 const CAPS_ALLOWED: Record<string, string> = {
   // SOS — критичное действие с фиксированным видом (§11, сторож
   // sos-always-reachable). Слово латиницей, и трогать его стиль нельзя.
-  'PlaceSOS.tsx': 'SOS — критичное действие, вид фиксирован §11',
+  // PlaceSOS.tsx ушёл с карточкой v2 (12.12): SOS · 112 — в плоской шапке.
 };
 
 /**
@@ -239,36 +239,8 @@ describe('строка статуса: запреты (поведение — pl
  * (срез 3), вынос фактов вернул бы тот дефект — промежуточное состояние вышло
  * бы хуже обоих концов.
  */
-describe('незнание сказано словами, а не пропущено', () => {
-  const FACTS = codeOnly(readFileSync(join(PLACES, 'PlaceFacts.tsx'), 'utf-8'));
-
-  it('сложность без значения названа, а не пропущена', () => {
-    expect(FACTS).toContain("label: 'Сложность', value: 'у нас не записана'");
-  });
-
-  it('расстояние до медпомощи без значения названо, а не пропущено', () => {
-    expect(FACTS).toContain("label: 'До медпомощи', value: 'у нас не записано'");
-  });
-
-  it('прочерк по-прежнему запрещён — он читается как ноль', () => {
-    expect(FACTS).not.toMatch(/value: '[—–-]'/);
-  });
-
-  it('незнание не красится тревогой: не знаем — не то же, что опасно', () => {
-    const start = FACTS.indexOf('const UNKNOWN_TONE');
-    expect(start).toBeGreaterThan(0);
-    const line = FACTS.slice(start, FACTS.indexOf('\n', start));
-    expect(line).not.toContain('--warning');
-    expect(line).not.toContain('--danger');
-    expect(line).toContain('--text-secondary');
-  });
-
-  it('вес шрифта в тоне не задаётся — иначе исход решала бы сборка', () => {
-    const start = FACTS.indexOf('const UNKNOWN_TONE');
-    const line = FACTS.slice(start, FACTS.indexOf('\n', start));
-    expect(line).not.toMatch(/font-(normal|medium|semibold|bold)/);
-  });
-});
+// Карточка v2 (макет Эскиза, 12.12): «у нас не записано» и прочерков в фактах первого
+// экрана нет — пустой факт не показывается (проверка — place-detail-v2.test.tsx).
 
 /**
  * Срез 3: одно действие-кнопка, один фиксированный слой.
@@ -281,7 +253,8 @@ describe('незнание сказано словами, а не пропуще
  */
 describe('одно действие-кнопка, один фиксированный слой', () => {
   const CLIENT = codeOnly(readFileSync(join(ROOT, 'app', 'places', '[id]', '_PlaceDetailClient.tsx'), 'utf-8'));
-  const BAR = codeOnly(readFileSync(join(PLACES, 'PlaceActionBar.tsx'), 'utf-8'));
+  // Карточка v2 (макет Эскиза, 12.12): строка «Навигатор / В закладки / Поделиться».
+  const BAR = codeOnly(readFileSync(join(PLACES, 'PlaceActionsRow.tsx'), 'utf-8'));
 
   it('в карточке не осталось своего фиксированного бара — SOS единственный', () => {
     expect(CLIENT).not.toMatch(/className="[^"]*\bfixed\b[^"]*"/);
@@ -301,13 +274,15 @@ describe('одно действие-кнопка, один фиксирован�
   it('главное действие названо тем, что делает, а не «Навигация»', () => {
     // «Навигация» исторически означала выбор ЧУЖОГО навигатора; с 13.09 кнопка
     // будит наш расчёт по дорожному графу, и имя должно говорить об этом.
-    expect(BAR).toContain('Проложить путь');
+    // В v2 по макету — «Навигатор», и он будит НАШ расчёт, а не чужое приложение.
+    expect(BAR).toContain('OWN_ROUTE_EVENT');
+    expect(BAR).not.toMatch(/geo:|om:\/\//);
     expect(BAR).not.toMatch(/>\s*Навигация\s*</);
   });
 
-  it('акцентная кнопка в шапке действий одна', () => {
+  it('акцентная кнопка в строке действий не больше одной', () => {
     const accent = BAR.match(/background:\s*'var\(--accent\)'/g) ?? [];
-    expect(accent.length, 'акцент, употреблённый дважды, перестаёт быть акцентом').toBe(1);
+    expect(accent.length, 'акцент, употреблённый дважды, перестаёт быть акцентом').toBeLessThanOrEqual(1);
   });
 });
 
@@ -321,17 +296,12 @@ describe('дружелюбие не отменило тревогу', () => {
 });
 
 describe('район называется словами, а не кодом (аудит UI/UX 29.09)', () => {
-  const FACTS = readFileSync(join(process.cwd(), 'components/places/PlaceFacts.tsx'), 'utf-8');
   const LABELS = readFileSync(join(process.cwd(), 'lib/places/zone-labels.ts'), 'utf-8');
   it('коды сейсмо-зон подписаны', () => {
-    expect(FACTS).toContain("from '@/lib/places/zone-labels'");
     // Вызовом подписи, не текстом файла. «Камчатка», а не «побережье»
     // (16.10): в западную зону входит и Быстринский округ, Эссо.
     expect(placeZoneLabel('eastern')).toBe('Восточная Камчатка');
     expect(placeZoneLabel('western')).toBe('Западная Камчатка');
     expect(LABELS).not.toMatch(/побережье'/);
-  });
-  it('неподписанный код не выводится как есть', () => {
-    expect(FACTS).not.toMatch(/ZONE_LABELS\[zone\] \?\? zone/);
   });
 });

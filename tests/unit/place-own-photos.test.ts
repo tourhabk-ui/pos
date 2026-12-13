@@ -21,7 +21,6 @@ vi.mock('@/lib/places/aliases', async (orig) => ({
   resolveMergedTarget: vi.fn(async () => null),
 }));
 vi.mock('@/app/places/[id]/_PlaceDetailClient', () => ({ default: () => null }));
-vi.mock('@/components/places/PlaceSOS', () => ({ default: () => null }));
 
 import { loadPlaceDetail } from '@/lib/places/place-detail';
 import PlaceDetailPage, { generateMetadata } from '@/app/places/[id]/page';

@@ -23,7 +23,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import PlaceEco from '@/components/places/PlaceEco';
-import PlaceFacts from '@/components/places/PlaceFacts';
+import { placeZoneLabel } from '@/lib/places/zone-labels';
 import { descriptionVoice } from '@/lib/places/description-voice';
 import type { PlaceEco as EcoData, PlaceSafety } from '@/components/places/types';
 import { migrationBody, migrationStatements, setValues } from '../helpers/migration-sql';
@@ -184,9 +184,8 @@ describe('Арка Стеллера: имя объекта и Командоры
     const s = updatesOf(ARKA).find((x) => /SET zone = /.test(x))!;
     expect(setValues(s).zone).toBe('commander');
     expect(s).toMatch(/AND zone = 'avachinsky'/);
-    render(<PlaceFacts locationType="rock" zone="commander" safety={SAFETY_EMPTY} terrainType={null} />);
-    expect(document.body.textContent).toMatch(/ЗонаКомандорские о-ва/);
-    expect(document.body.textContent).not.toMatch(/Авачинск/);
+    // Карточка v2: строки «Зона» на карточке нет; подпись зоны — та же функция.
+    expect(placeZoneLabel('commander')).toBe('Командорские о-ва');
   });
 });
 

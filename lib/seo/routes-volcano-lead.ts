@@ -12,6 +12,15 @@ export const ROUTES_VOLCANO_MORE = {
   label: 'Подробнее о восхождениях',
 } as const;
 
+/**
+ * Внутренние ссылки под ответом (Сыщик 13.12): на карточку главного вулкана
+ * ответа и на каталог мест. Рисуются в серверном HTML, текст виден.
+ */
+export const ROUTES_VOLCANO_LINKS: readonly { href: string; label: string }[] = [
+  { href: '/voshozhdenie-na-avachinskij-vulkan', label: 'Восхождение на Авачинский вулкан' },
+  { href: '/places', label: 'Места Камчатки' },
+] as const;
+
 export const ROUTES_VOLCANO_SOURCES: readonly { label: string; href?: string }[] = [
   {
     label: 'KVERT, ИВиС ДВО РАН, «Авачинский»',
