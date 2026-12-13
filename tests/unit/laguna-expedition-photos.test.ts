@@ -24,6 +24,7 @@ const MIG = readFileSync(join(ROOT, 'migrations/1343_laguna_expedition_photos.sq
 const MIG_1339 = readFileSync(join(ROOT, 'migrations/1339_laguna_expedition_tours.sql'), 'utf-8');
 const MIG_1413 = readFileSync(join(ROOT, 'migrations/1413_laguna_expedition_new_tours.sql'), 'utf-8');
 const MIG_1414 = readFileSync(join(ROOT, 'migrations/1414_laguna_expedition_new_tours_photos.sql'), 'utf-8');
+const MIG_1550 = readFileSync(join(ROOT, 'migrations/1550_okhotskoe_more_cover_plate_blur.sql'), 'utf-8');
 const DIR = 'media/s3/photos/laguna-expedition';
 const LOGO = '/images/laguna-expedition/laguna-expedition-logo.png';
 
@@ -37,16 +38,10 @@ function toursOfMigration(sql: string): Map<string, string[]> {
 }
 const TOURS = toursOfMigration(MIG);
 const TOURS_1414 = toursOfMigration(MIG_1414);
-/** Все адреса снимков «Лагуны Экспедиции» в хранилище: 1343 и 1414. */
-const URLS = [...new Set([...TOURS.values(), ...TOURS_1414.values()].flat())];
-/**
- * Залито заранее, туру ещё не поставлено (13.12): обложка «Охотского моря» без
- * госномера лежит под новым ключом, адрес туру меняет следующий PR (миграция
- * 1550), когда заливка прочитана обратно — иначе деплой мог бы обогнать
- * заливку и дать битую обложку (Bugbot #4331). Снимок попадает в «лишние
- * файлы» только до этой миграции.
- */
-const UPLOADED_AHEAD = ['/api/images/s3/photos/laguna-expedition/okhotskoe-more-cover-clean.jpg'];
+/** 1550 (13.12): обложка «Охотского моря» без госномера — новый ключ рядом со старым. */
+const URLS_1550 = [...MIG_1550.matchAll(/'(\/api\/images\/s3\/photos\/laguna-expedition\/[a-z0-9._-]+\.jpg)'/g)].map((m) => m[1]);
+/** Все адреса снимков «Лагуны Экспедиции» в хранилище: 1343, 1414 и 1550. */
+const URLS = [...new Set([...TOURS.values(), ...TOURS_1414.values()].flat().concat(URLS_1550))];
 const marker = JSON.parse(readFileSync(join(ROOT, MARKER), 'utf-8')) as {
   upload: boolean; items: Array<{ file: string; key: string }>;
 };
@@ -145,7 +140,7 @@ describe('1343: снимки туров «Лагуны Экспедиции» �
     const onDisk = readdirSync(join(ROOT, DIR))
       .filter((f) => !/\.(320|640|1280|plate\d{1,3})\.webp$/.test(f))
       .map((f) => `/api/images/s3/photos/laguna-expedition/${f}`).sort();
-    expect(onDisk, 'файл в media/s3 без тура или тур без файла').toEqual([...URLS, ...UPLOADED_AHEAD].sort());
+    expect(onDisk, 'файл в media/s3 без тура или тур без файла').toEqual([...URLS].sort());
   });
 
   it('снимки пережаты до 1600 px по длинной стороне и без метаданных (EXIF, координаты)', () => {

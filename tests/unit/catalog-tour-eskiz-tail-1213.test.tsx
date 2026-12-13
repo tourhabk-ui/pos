@@ -143,6 +143,15 @@ describe('4. обложка «Охотского моря» без читаем�
     expect(manifest.find((m) => m.src === '/api/images/s3/' + NEW_KEY + '.jpg')?.widths).toEqual([320, 640, 1280]);
   });
 
+  it('миграция меняет у тура старый адрес обложки на новый, не трогая чужое', () => {
+    const mig = readFileSync(join(ROOT, 'migrations/1550_okhotskoe_more_cover_plate_blur.sql'), 'utf-8');
+    expect(mig).toContain("t.slug = 'lagexp-okhotskoe-more'");
+    expect(mig).toContain('/api/images/s3/photos/laguna-expedition/okhotskoe-more-cover.jpg');
+    expect(mig).toContain('/api/images/s3/' + NEW_KEY + '.jpg');
+    expect(mig).toMatch(/array_replace/);
+    expect(mig).not.toMatch(/\bBEGIN\b;|\bCOMMIT\b;/);
+  });
+
   it('чистый кадр отличается от исходника и не больше его по размеру кадра', () => {
     const a = readFileSync(join(ROOT, 'media/s3/photos/laguna-expedition/okhotskoe-more-cover.jpg'));
     const b = readFileSync(join(ROOT, 'media/s3/' + NEW_KEY + '.jpg'));
