@@ -26,6 +26,7 @@ import { shownPhotoSql } from '@/lib/images/origin';
 import { brandedTitle, fitTitleRequired, ROUTE_TITLE_TAILS } from '@/lib/seo/title-fit';
 import { routeTitleFactsTail, ROUTE_NOINDEX } from '@/lib/seo/h1-templates';
 import { payloadText, payloadStrings } from '@/lib/routes/payload-text';
+import { difficultyIfNotContradicted } from '@/lib/routes/difficulty-scale';
 import { publicSourceUrl, stripSourceAttribution } from '@/lib/text/source-attribution';
 
 // ISR: реvalidate každый час для свежести контента в Google
@@ -173,7 +174,13 @@ async function getRouteRaw(idOrSlug: string) {
       // Тип проверяется, а не обещается: у двух маршрутов season — массив, и
       // каст `as string` ронял generateMetadata (500 боту, перепись 13.10).
       season: payloadText(payload.season) ?? payloadText(r.kr_season),
-      difficulty: payloadText(payload.difficulty) ?? payloadText(r.kr_difficulty),
+      // «Лёгкий» при 37–45 км из импорта паспортов в сниппет и разметку не
+      // идёт (lib/routes/difficulty-scale, contradictedEasy, 12.12).
+      difficulty: difficultyIfNotContradicted(
+        payloadText(payload.difficulty) ?? payloadText(r.kr_difficulty),
+        r.distance_km != null ? Number(r.distance_km) : null,
+        r.elevation_gain_m != null ? Number(r.elevation_gain_m) : null,
+      ),
       zone: (r.kr_zone as string | null) ?? null,
       distanceKm: r.distance_km != null ? Number(r.distance_km) : null,
       distanceNote: (r.distance_note as string | null) ?? null,

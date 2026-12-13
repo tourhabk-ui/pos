@@ -169,10 +169,13 @@ describe('карточка места и маршрут: тот же герой,
     expect(sharp.className.split(/\s+/)).not.toContain('object-cover');
   });
 
-  it('маршрут подключает HeroPhoto с contain на телефоне, без sizes=100vw на всю полосу', () => {
+  // С 12.12 (макет Эскиза v2, слово владельца) кадр маршрута — компактная
+  // полоса ~140 px, а не герой на полэкрана: contain в 140 px дал бы тонкую
+  // картинку с пустыми полями — та самая «пустая дыра», которую убирали.
+  it('маршрут подключает HeroPhoto в компактной полосе 140 px, без sizes=100vw на всю полосу', () => {
     const src = fs.readFileSync(path.join(process.cwd(), 'app/routes/[id]/_RouteDetailClient.tsx'), 'utf8');
     expect(src.includes("from '@/components/media/HeroPhoto'"), 'герой маршрута больше не через HeroPhoto').toBe(true);
-    expect(src.includes('fitMobile="contain"'), 'у маршрута пропал contain на телефоне').toBe(true);
+    expect(src.includes('style={{ height: 140 }}'), 'у маршрута пропала компактная полоса фото').toBe(true);
     expect(src.includes('sizes="100vw"') && src.includes('object-contain'), 'герой маршрута снова тянет кадр на 100vw').toBe(false);
   });
 });
