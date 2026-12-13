@@ -14,20 +14,21 @@ const read = (p: string) => readFileSync(join(process.cwd(), p), 'utf8');
 const SOS = read('app/sos/page.tsx');
 
 describe('/sos: чат на экране', () => {
-  it('есть, в манере экрана SOS — без острова темы, который переопределил бы --accent/--danger', () => {
+  it('есть, на токенах светлой темы экрана SOS — без острова темы, который переопределил бы --accent/--danger', () => {
     expect(SOS).toContain("import RescueChat from '@/components/safety/RescueChat'");
     expect(SOS).toContain('<RescueChat surface="sos" />');
     expect(SOS).not.toMatch(/<[a-z]+[^>]*\sdata-theme="dark"/);
   });
 
-  it('сразу под шагами «Что делать» — ниже звонка и координат, выше «Если связи нет» (владелец 04.10: «сложно найти»)', () => {
-    expect(SOS.indexOf('<RescueChat surface="sos" />')).toBeLessThan(SOS.indexOf('Если связи нет'));
+  it('в блоке инструментов наверху — ниже звонка и SMS, выше «Если связи нет» и шагов «Что делать» (владелец 04.10: «сложно найти»; макет 12.12: всё оффлайн-спасение компактно наверху)', () => {
     const chat = SOS.indexOf('<RescueChat surface="sos" />');
-    for (const before of ['Позвонить', 'Что делать\n']) {
+    expect(chat).toBeLessThan(SOS.indexOf('Если связи нет'));
+    for (const before of ['Позвонить', 'sosSmsHref(coords)']) {
       const at = SOS.indexOf(before);
       expect(at, `не найдено «${before.trim()}»`).toBeGreaterThan(-1);
       expect(at, `«${before.trim()}» должно стоять выше чата`).toBeLessThan(chat);
     }
+    expect(SOS.indexOf('Что делать\n'), '«Что делать» ниже инструментов').toBeGreaterThan(chat);
   });
 
   it('радар использует тот же чат, своего нет', () => {

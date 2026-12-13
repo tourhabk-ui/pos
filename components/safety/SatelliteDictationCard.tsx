@@ -1,17 +1,14 @@
 'use client';
 
-// Тёмная карточка SOS-экрана: экран всегда тёмный (§2: SOS непрозрачен), белые с альфой —
-// поверх тёмной подложки (допустимо). Фиолетовый — токен --purple (решение владельца 12.10:
-// «фиолетовый можно использовать»; до этого стоял хардкод #a78bfa, который токен-гейт поймал
-// первым же прогоном после починки #2378). Без data-theme="dark" на корне: токен-гейт CI
-// (scripts/token-gate.mjs) считает любое переопределение --accent/--danger на элементе /sos
-// теневым — ровно тот класс дефекта, ради которого он есть. Поэтому фиолетовым красятся
-// иконка, рамка и подложка, а текст кнопки — белый: в светлой теме --purple (#7C3AED) на
-// тёмной подложке не дотягивает до AA 4,5:1 для 13px. #1a1a1a в <option> — фикс
-// нативного дропдауна.
+// Карточка SOS-экрана на токенах светлой темы: непрозрачные поверхности, без стекла.
+// Цвета — только токены (--bg-*, --text-*, --ocean): ни хардкода, ни переопределения
+// --accent/--danger на элементе (токен-гейт CI считает это теневым). Поля — общий
+// класс .sos-field (≥ 44 px, плейсхолдер курсивом, см. sos-field-css.ts).
+// Раскрывается нативным <details>: работает без JS и офлайн, на экране — одна строка.
 
 import { useState, useCallback } from 'react';
-import { CheckCircle, Copy, Satellite } from 'lucide-react';
+import { CheckCircle, Copy, Satellite, ChevronDown } from 'lucide-react';
+import { SOS_FIELD_CSS } from '@/components/safety/sos-field-css';
 
 interface Props {
   coords: { lat: number; lng: number } | null;
@@ -44,13 +41,15 @@ function buildCard(
   condition: string,
   phone: string,
 ): string {
-  const coordStr = coords
-    ? `${coords.lat.toFixed(5)}°N, ${coords.lng.toFixed(5)}°E`
-    : 'координаты уточняются';
+  // Одна строка про место: с точкой — «Координаты: …», без точки — одно
+  // предложение без повторов (раньше выходило «Координаты: координаты уточняются»).
+  const coordLine = coords
+    ? `Координаты: ${coords.lat.toFixed(5)}°N, ${coords.lng.toFixed(5)}°E`
+    : 'Координаты пока не определились — место назову словами.';
 
   const lines: string[] = [
     'МЧС, вызов. Нам нужна помощь.',
-    `Координаты: ${coordStr}`,
+    coordLine,
     `Ситуация: ${SITUATION_LABELS[situation] ?? situation}.`,
     count ? `В группе ${count} чел.` : '',
     condition || '',
@@ -77,63 +76,64 @@ export function SatelliteDictationCard({ coords, touristName, touristPhone }: Pr
     }).catch(() => {});
   }, [cardText]);
 
+  const label: React.CSSProperties = { fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' };
+
   return (
-    <div style={{
-      borderRadius: '14px',
-      border: '1px solid rgba(147,112,219,0.3)',
-      background: 'rgba(147,112,219,0.06)',
+    <details style={{
+      borderRadius: '12px',
+      border: '1px solid var(--border-strong)',
+      background: 'var(--bg-card)',
       overflow: 'hidden',
+      minWidth: 0,
     }}>
-      {/* Заголовок */}
-      <div style={{
-        padding: '12px 16px',
-        borderBottom: '1px solid rgba(147,112,219,0.2)',
+      {/* Заголовок — свёрнутая строка ≥ 44 px */}
+      <summary style={{
+        padding: '12px 14px',
+        minHeight: '48px',
+        boxSizing: 'border-box',
         display: 'flex',
         alignItems: 'center',
-        gap: '8px',
+        gap: '10px',
+        cursor: 'pointer',
+        listStyle: 'none',
       }}>
-        <Satellite size={15} style={{ color: 'var(--purple)', flexShrink: 0 }} />
-        <span style={{ fontSize: '13px', fontWeight: 700, color: '#fff' }}>
-          SOS через спутниковый телефон
+        <Satellite size={20} style={{ color: 'var(--purple)', flexShrink: 0 }} />
+        <span style={{ minWidth: 0, flex: 1 }}>
+          <span style={{ display: 'block', fontSize: '15px', fontWeight: 700, color: 'var(--text-primary)' }}>
+            SOS через спутниковый телефон
+          </span>
+          <span style={{ display: 'block', fontSize: '13px', color: 'var(--text-secondary)' }}>
+            Готовая фраза для дежурного МЧС · без интернета
+          </span>
         </span>
-        <span style={{ fontSize: '11px', color: 'rgba(255,255,255,0.35)', marginLeft: 'auto' }}>
-          Уровень 0
-        </span>
-      </div>
+        <ChevronDown size={18} style={{ color: 'var(--text-secondary)', flexShrink: 0 }} />
+      </summary>
 
-      <div style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+      <div style={{ padding: '12px 14px 14px', borderTop: '1px solid var(--border-strong)', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+        <style>{SOS_FIELD_CSS}</style>
         {/* Поля */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 80px', gap: '8px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 88px', gap: '8px' }}>
           {/* Тип ситуации */}
-          <div>
-            <label htmlFor="sos-situation" style={{ fontSize: '10px', color: 'rgba(255,255,255,0.4)', display: 'block', marginBottom: '4px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+          <div style={{ minWidth: 0 }}>
+            <label htmlFor="sos-situation" style={label}>
               Ситуация
             </label>
             <select
               id="sos-situation"
               value={situation}
               onChange={e => setSituation(e.target.value)}
-              className="text-[13px]"
-              style={{
-                width: '100%',
-                padding: '7px 10px',
-                borderRadius: '8px',
-                border: '1px solid rgba(255,255,255,0.12)',
-                background: 'rgba(255,255,255,0.06)',
-                color: '#fff',
-                outline: 'none',
-              }}
+              className="sos-field"
             >
               {SITUATION_TYPES.map(t => (
-                <option key={t.value} value={t.value} style={{ background: '#1a1a1a' }}>{t.label}</option>
+                <option key={t.value} value={t.value}>{t.label}</option>
               ))}
             </select>
           </div>
 
           {/* Кол-во людей */}
-          <div>
-            <label htmlFor="sos-count" style={{ fontSize: '10px', color: 'rgba(255,255,255,0.4)', display: 'block', marginBottom: '4px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-              Чел.
+          <div style={{ minWidth: 0 }}>
+            <label htmlFor="sos-count" style={label}>
+              Человек
             </label>
             <input
               id="sos-count"
@@ -142,64 +142,39 @@ export function SatelliteDictationCard({ coords, touristName, touristPhone }: Pr
               max={99}
               value={count}
               onChange={e => setCount(e.target.value)}
-              placeholder="4"
-              className="text-[13px]"
-              style={{
-                width: '100%',
-                padding: '7px 10px',
-                borderRadius: '8px',
-                border: '1px solid rgba(255,255,255,0.12)',
-                background: 'rgba(255,255,255,0.06)',
-                color: '#fff',
-                outline: 'none',
-              }}
+              placeholder="Напр. 4"
+              className="sos-field"
             />
           </div>
         </div>
 
         {/* Уточнение */}
         <div>
-          <label style={{ fontSize: '10px', color: 'rgba(255,255,255,0.4)', display: 'block', marginBottom: '4px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+          <label htmlFor="sos-condition" style={label}>
             Уточнение (необязательно)
           </label>
           <input
+            id="sos-condition"
             type="text"
             value={condition}
             onChange={e => setCondition(e.target.value)}
-            placeholder="Переломаны лыжи, спуститься не можем"
-            className="text-[13px]"
-            style={{
-              width: '100%',
-              padding: '7px 10px',
-              borderRadius: '8px',
-              border: '1px solid rgba(255,255,255,0.12)',
-              background: 'rgba(255,255,255,0.06)',
-              color: '#fff',
-              outline: 'none',
-            }}
+            placeholder="Например: сломана нога, спуститься не можем"
+            className="sos-field"
           />
         </div>
 
         {/* Телефон обратного вызова */}
         <div>
-          <label style={{ fontSize: '10px', color: 'rgba(255,255,255,0.4)', display: 'block', marginBottom: '4px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+          <label htmlFor="sos-callback" style={label}>
             Обратный вызов
           </label>
           <input
+            id="sos-callback"
             type="tel"
             value={phone}
             onChange={e => setPhone(e.target.value)}
-            placeholder="+7..."
-            className="text-[13px]"
-            style={{
-              width: '100%',
-              padding: '7px 10px',
-              borderRadius: '8px',
-              border: '1px solid rgba(255,255,255,0.12)',
-              background: 'rgba(255,255,255,0.06)',
-              color: '#fff',
-              outline: 'none',
-            }}
+            placeholder="+7 900 123-45-67"
+            className="sos-field"
           />
         </div>
 
@@ -207,17 +182,17 @@ export function SatelliteDictationCard({ coords, touristName, touristPhone }: Pr
         <div style={{
           padding: '14px',
           borderRadius: '10px',
-          background: 'rgba(0,0,0,0.35)',
-          border: '1px solid rgba(147,112,219,0.25)',
+          background: 'var(--bg-primary)',
+          border: '1px solid var(--text-muted)',
         }}>
           <p style={{
             fontSize: '16px',
             fontWeight: 700,
-            color: '#fff',
-            lineHeight: 1.8,
+            color: 'var(--text-primary)',
+            lineHeight: 1.7,
             margin: 0,
-            letterSpacing: '0.01em',
             whiteSpace: 'pre-line',
+            overflowWrap: 'anywhere',
             fontFamily: 'system-ui, -apple-system, sans-serif',
           }}>
             {cardText}
@@ -226,32 +201,34 @@ export function SatelliteDictationCard({ coords, touristName, touristPhone }: Pr
 
         {/* Копировать */}
         <button
+          type="button"
           onClick={handleCopy}
           style={{
             width: '100%',
+            minHeight: '48px',
             padding: '11px',
             borderRadius: '10px',
-            border: '1px solid rgba(147,112,219,0.4)',
-            background: copied ? 'rgba(63,185,80,0.15)' : 'rgba(147,112,219,0.15)',
-            color: '#fff',
+            border: 'none',
+            background: copied ? 'var(--success)' : 'var(--ocean)',
+            // --on-danger — контрастная пара к тёмной заливке в обеих темах.
+            color: 'var(--on-danger)',
             fontWeight: 700,
-            fontSize: '13px',
+            fontSize: '15px',
             cursor: 'pointer',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
             gap: '7px',
-            transition: 'all 0.15s',
           }}
         >
-          {copied ? <CheckCircle size={15} /> : <Copy size={15} />}
+          {copied ? <CheckCircle size={16} /> : <Copy size={16} />}
           {copied ? 'Скопировано' : 'Копировать карточку'}
         </button>
 
-        <p style={{ fontSize: '10px', color: 'rgba(255,255,255,0.25)', margin: 0, lineHeight: 1.5 }}>
+        <p style={{ fontSize: '12px', color: 'var(--text-secondary)', margin: 0, lineHeight: 1.5 }}>
           Работает без интернета. Прочитайте текст вслух дежурному МЧС по спутниковому телефону.
         </p>
       </div>
-    </div>
+    </details>
   );
 }

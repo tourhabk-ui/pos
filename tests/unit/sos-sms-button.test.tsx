@@ -44,9 +44,8 @@ describe('текст SMS на 112', () => {
   });
 });
 
-// Тяжёлые части экрана, к SMS не причастные: анимация, камера, чат с моделью,
+// Тяжёлые части экрана, к SMS не причастные: камера, чат с моделью,
 // предложение пушей. Сам экран — настоящий.
-vi.mock('@/components/ui/LottiePlayer', () => ({ default: () => null }));
 vi.mock('@/components/safety/SosQrScanner', () => ({ SosQrScanner: () => null }));
 vi.mock('@/components/safety/RescueChat', () => ({ default: () => null }));
 vi.mock('@/components/PWA/PushSafetyOffer', () => ({ PushSafetyOffer: () => null }));

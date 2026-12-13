@@ -1,12 +1,19 @@
 'use client';
 
-import { Radio, WifiOff, Loader2, Users, Share2 } from 'lucide-react';
+import { Radio, WifiOff, Loader2, Users, Share2, Smartphone } from 'lucide-react';
 import type { MeshStatus, MeshPeer } from '@/lib/mesh/types';
 
 interface Props {
   status: MeshStatus;
   peers: Map<string, MeshPeer>;
   relayedCount: number;
+  /**
+   * Есть ли у экрана координаты. Передача через соседний телефон стартует
+   * только с ними: без них карточка не пропадает, а честно говорит, чего ждёт
+   * (раньше при status === 'idle' не было ничего — человек не знал, что
+   * этот способ вообще есть и почему он не работает).
+   */
+  geo?: 'ready' | 'waiting' | 'failed';
 }
 
 function timeAgo(ts: number): string {
@@ -16,9 +23,43 @@ function timeAgo(ts: number): string {
   return `${min} мин назад`;
 }
 
-export function MeshStatusWidget({ status, peers, relayedCount }: Props) {
-  if (status === 'idle') return null;
+/** Статус одним предложением и пояснение — человеческим языком, без слова «меш». */
+function describe(status: MeshStatus, peerCount: number, geo: 'ready' | 'waiting' | 'failed') {
+  if (status === 'connecting') {
+    return { title: 'Ищем телефоны рядом…', hint: 'Подключаемся к телефонам вашей группы поблизости.' };
+  }
+  if (status === 'reconnecting') {
+    return { title: 'Восстанавливаем связь с телефонами рядом…', hint: 'Подключаемся к телефонам вашей группы заново.' };
+  }
+  if (status === 'connected' && peerCount > 0) {
+    return {
+      title: `${peerCount} ${peerCount === 1 ? 'телефон' : peerCount < 5 ? 'телефона' : 'телефонов'} группы рядом`,
+      hint: 'Если твоя связь оборвётся — SOS передаст сосед по группе, у которого она осталась.',
+    };
+  }
+  if (status === 'connected') {
+    return {
+      title: 'Рядом пока нет телефонов вашей группы',
+      hint: 'SOS идёт напрямую; без сети — QR-код ниже.',
+    };
+  }
+  if (status === 'error') {
+    return { title: 'Передача через соседний телефон недоступна', hint: 'SOS отправляется стандартным способом.' };
+  }
+  // idle / no-gps: меш ещё не запускался — нет места.
+  if (status === 'no-gps' || geo === 'failed') {
+    return {
+      title: 'Без определения места не включится',
+      hint: 'Не нашли, где вы: передача через соседний телефон не запустится. Позвоните 112 или отправьте SMS.',
+    };
+  }
+  return {
+    title: 'Включится, когда определим место',
+    hint: 'Пока ищем координаты, передача через соседний телефон ждёт. Звонок 112 и SMS работают уже сейчас.',
+  };
+}
 
+export function MeshStatusWidget({ status, peers, relayedCount, geo = 'ready' }: Props) {
   const activePeers = Array.from(peers.values()).filter(
     (p) => Date.now() - p.lastSeen < 5 * 60 * 1000
   );
@@ -27,21 +68,14 @@ export function MeshStatusWidget({ status, peers, relayedCount }: Props) {
   const isConnecting = status === 'connecting' || status === 'reconnecting';
   const isConnected = status === 'connected';
   const hasRelay = isConnected && peerCount > 0;
+  const { title, hint } = describe(status, peerCount, geo);
 
-  const borderColor = hasRelay
-    ? 'rgba(63,185,80,0.35)'
-    : isConnected
-    ? 'rgba(37,104,176,0.35)'
-    : isConnecting
-    ? 'rgba(210,153,34,0.35)'
-    : 'rgba(255,255,255,0.1)';
-
-  // Статусные цвета — DS-токены (§2); белые с альфой ниже — glass поверх тёмного, допустимо.
-  const dotColor = hasRelay
+  // Статусные цвета — токены темы (§2); поверхность непрозрачная, без стекла.
+  const accentColor = hasRelay
     ? 'var(--success)'
     : isConnected
     ? 'var(--ocean)'
-    : isConnecting
+    : isConnecting || status === 'idle' || status === 'no-gps'
     ? 'var(--warning)'
     : 'var(--text-muted)';
 
@@ -50,59 +84,43 @@ export function MeshStatusWidget({ status, peers, relayedCount }: Props) {
       style={{
         padding: '12px 14px',
         borderRadius: '12px',
-        background: 'rgba(255,255,255,0.04)',
-        border: `1px solid ${borderColor}`,
+        background: 'var(--bg-card)',
+        border: `1px solid ${accentColor}`,
         display: 'flex',
         flexDirection: 'column',
-        gap: '8px',
+        gap: '6px',
       }}
     >
-      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-        <div
-          style={{
-            width: '8px',
-            height: '8px',
-            borderRadius: '50%',
-            background: dotColor,
-            flexShrink: 0,
-            ...(isConnecting ? { animation: 'kh-mesh-pulse 1.2s ease-in-out infinite' } : {}),
-          }}
-        />
+      <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)' }}>
+        SOS через ближайший телефон
+      </div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
         {isConnecting && (
-          <Loader2 size={13} style={{ color: 'var(--warning)', animation: 'kh-spin 1s linear infinite', flexShrink: 0 }} />
+          <Loader2 size={16} style={{ color: accentColor, animation: 'kh-spin 1s linear infinite', flexShrink: 0 }} />
         )}
-        {!isConnecting && hasRelay && (
-          <Radio size={13} style={{ color: 'var(--success)', flexShrink: 0 }} />
-        )}
-        {!isConnecting && !hasRelay && isConnected && (
-          <WifiOff size={13} style={{ color: 'var(--ocean)', flexShrink: 0 }} />
-        )}
-        <span style={{ fontSize: '13px', fontWeight: 600, color: '#fff', flex: 1 }}>
-          {isConnecting && (status === 'reconnecting' ? 'Меш переподключается...' : 'Меш подключается...')}
-          {isConnected && peerCount > 0 && `${peerCount} ${peerCount === 1 ? 'устройство' : peerCount < 5 ? 'устройства' : 'устройств'} рядом`}
-          {isConnected && peerCount === 0 && 'Меш пуст'}
-          {status === 'error' && 'Меш недоступен'}
+        {!isConnecting && hasRelay && <Radio size={16} style={{ color: accentColor, flexShrink: 0 }} />}
+        {!isConnecting && !hasRelay && isConnected && <WifiOff size={16} style={{ color: accentColor, flexShrink: 0 }} />}
+        {!isConnecting && !hasRelay && !isConnected && <Smartphone size={16} style={{ color: accentColor, flexShrink: 0 }} />}
+        <span style={{ fontSize: '14px', fontWeight: 700, color: 'var(--text-primary)', flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
+          {title}
         </span>
       </div>
 
-      <p style={{ fontSize: '11px', color: 'rgba(255,255,255,0.45)', margin: 0, lineHeight: 1.5 }}>
+      <p style={{ fontSize: '13px', color: 'var(--text-secondary)', margin: 0, lineHeight: 1.45 }}>
         {/* Честно: сосед ретранслирует, только пока у НЕГО есть связь (или
             когда она у него появится — store-and-forward). Обещание «даже
             без интернета» браузерный меш дать не может: без сети связи не
             устанавливаются вовсе. Для полностью офлайн-передачи есть
             QR-эстафета на экране SOS. */}
-        {hasRelay && 'Если твоя связь оборвётся — SOS передаст сосед по группе, у которого она осталась.'}
-        {isConnected && peerCount === 0 && 'Других устройств группы не видно. SOS идёт напрямую; без сети — QR-эстафета выше.'}
-        {isConnecting && 'Ждём подключения к меш-сети...'}
-        {status === 'error' && 'SOS отправляется стандартным способом.'}
+        {hint}
       </p>
 
       {(peerCount > 0 || relayedCount > 0) && (
         <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
           {peerCount > 0 && (
             <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
-              <Users size={11} style={{ color: 'rgba(255,255,255,0.3)' }} />
-              <span style={{ fontSize: '10px', color: 'rgba(255,255,255,0.3)' }}>
+              <Users size={13} style={{ color: 'var(--text-secondary)' }} />
+              <span style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
                 {activePeers
                   .slice(0, 3)
                   .map((p) => `·${timeAgo(p.lastSeen)}`)
@@ -112,9 +130,9 @@ export function MeshStatusWidget({ status, peers, relayedCount }: Props) {
           )}
           {relayedCount > 0 && (
             <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
-              <Share2 size={11} style={{ color: 'rgba(63,185,80,0.6)' }} />
-              <span style={{ fontSize: '10px', color: 'rgba(63,185,80,0.6)' }}>
-                Ретранслировано SOS: {relayedCount}
+              <Share2 size={13} style={{ color: 'var(--success)' }} />
+              <span style={{ fontSize: '12px', color: 'var(--success)', fontWeight: 600 }}>
+                Передано чужих SOS: {relayedCount}
               </span>
             </div>
           )}
@@ -122,10 +140,6 @@ export function MeshStatusWidget({ status, peers, relayedCount }: Props) {
       )}
 
       <style>{`
-        @keyframes kh-mesh-pulse {
-          0%, 100% { opacity: 1; }
-          50% { opacity: 0.3; }
-        }
         @keyframes kh-spin {
           from { transform: rotate(0deg); }
           to { transform: rotate(360deg); }
