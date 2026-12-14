@@ -50,6 +50,9 @@ export const QUEUE_STATE_KEYS = [
   'escalated_at',
   'escalated_reason',
   'declined_by',
+  'handed_off_from',
+  'handed_off_at',
+  'handed_off_reason',
 ] as const;
 
 /** Компаний на витрине — десятки; предел только от мусора в давних строках. */

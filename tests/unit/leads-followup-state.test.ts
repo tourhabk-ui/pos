@@ -136,7 +136,8 @@ describe('queueStateOf: состояние очереди читается ск�
   it('ключи состояния — ровно те, что пишет очередь', () => {
     expect([...QUEUE_STATE_KEYS].sort()).toEqual([
       'declined_by', 'delivered_count', 'escalated_at', 'escalated_reason', 'escalated_to_admin',
-      'followup_count', 'followup_started_at', 'last_followup', 'notified_operators', 'undelivered_operators',
+      'followup_count', 'followup_started_at', 'handed_off_at', 'handed_off_from', 'handed_off_reason',
+      'last_followup', 'notified_operators', 'undelivered_operators',
     ]);
   });
 });

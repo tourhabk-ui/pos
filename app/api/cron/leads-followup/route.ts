@@ -84,6 +84,7 @@ import { reachFrom, type PartnerReachRow } from '@/lib/partners/reach';
 import {
   FOLLOWUP_LEADS_SQL, FOLLOWUP_LEADS_COUNT_SQL, FOLLOWUP_LEADS_PER_RUN, TAKE_LEAD_INTO_WORK_SQL, takeLeadParams,
   followupLeadsParams, followupMaxAgeDays, addressedToPartnerOnly,
+  HAND_OFF_SILENT_ADDRESSEE_SQL, handOffSilentParams, ADDRESSEE_REPLY_WORKING_HOURS, ADDRESSEE_SILENT_REASON,
 } from '@/lib/leads/followup-scope';
 import { queueStateOf, mergeSourceDataSql, partnerInQueueListSql, partnerQueueKeySql } from '@/lib/leads/followup-state';
 import { sqlState } from '@/lib/guides/db-failure';
@@ -131,8 +132,13 @@ interface FollowupLead {
    */
   source_data: Record<string, unknown> | null;
   pd_consent_version: string | null;
-  /** Адресат заявки на большую группу, отказавшийся от неё, — ключом очереди (followup-scope). */
+  /**
+   * Адресат заявки ключом очереди (followup-scope): отказавшийся от большой
+   * группы или молчащий сутки рабочего времени.
+   */
   addressee_slug?: string | null;
+  /** true — адресат молчит сутки рабочего времени (правило 2 владельца, 11.12), а не отказался от группы. */
+  addressee_silent?: boolean | null;
 }
 
 /**
@@ -449,8 +455,12 @@ export async function GET(request: NextRequest) {
       //     отбор уже не взял бы;
       //   - другой прогон за это время предложил её компании или передал
       //     менеджеру: снимок отбора этого уже не знает.
+      // Адресат молчит сутки рабочего времени (правило 2 владельца, 11.12):
+      // взятие ещё раз проверяет, что он так и не ответил.
+      const silentAddressee = Boolean(selectedLead.addressee_slug) && selectedLead.addressee_silent === true;
       const { rows: [taken] } = await pool.query<{ source_data: FollowupLead['source_data'] }>(
-        TAKE_LEAD_INTO_WORK_SQL, takeLeadParams(selectedLead.id, Boolean(selectedLead.addressee_slug)),
+        TAKE_LEAD_INTO_WORK_SQL,
+        takeLeadParams(selectedLead.id, Boolean(selectedLead.addressee_slug) && !silentAddressee, silentAddressee),
       );
       if (!taken) return false;
       // Дальше — заявка такой, какой её оставило взятие: кому её уже
@@ -484,7 +494,23 @@ export async function GET(request: NextRequest) {
       // ключ иначе стоял бы в нём дважды.
       const declinedAddressee = lead.addressee_slug ? [lead.addressee_slug] : [];
       const alreadyNotified = [...new Set([...notifiedBefore, ...declinedAddressee])];
-      if (lead.addressee_slug) {
+      if (lead.addressee_slug && silentAddressee) {
+        // Адресат молчит сутки рабочего времени (правило 2 владельца 11.12, «да»
+        // 14.12): заявка становится ничейной и идёт другим компаниям той же
+        // очередью. Молча адресат её не теряет — запись в журнале заявки и в
+        // ленте событий; молчание перепроверяется в той же команде: ответил
+        // за время прогона — строки нет, заявка остаётся у него.
+        const handed = await pool.query(
+          HAND_OFF_SILENT_ADDRESSEE_SQL, handOffSilentParams(lead.id, lead.addressee_slug, alreadyNotified),
+        );
+        if ((handed.rowCount ?? 0) === 0) return false;
+        console.info(`[cron/leads-followup] заявка ${lead.id}: адресат ${lead.addressee_slug} не ответил за ${ADDRESSEE_REPLY_WORKING_HOURS} рабочих часов — передана другим компаниям`);
+        await recordSourceEventQuietly({
+          kind: 'change', sourceKind: 'lead', sourceId: lead.id, actorKind: 'system',
+          title: `Адресат не ответил за ${ADDRESSEE_REPLY_WORKING_HOURS} рабочих часов — заявка передана другим компаниям`,
+          payload: { handed_off_from: lead.addressee_slug, handed_off_reason: ADDRESSEE_SILENT_REASON },
+        });
+      } else if (lead.addressee_slug) {
         // Заявка становится ничейной (слово владельца 08.11): кабинет оператора
         // видит свои и ничейные лиды (lib/leads/ownership), и следующий оператор
         // по кнопке «Открыть заявку» иначе получил бы «не найден». Первое действие

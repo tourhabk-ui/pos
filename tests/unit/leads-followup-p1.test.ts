@@ -492,8 +492,8 @@ describe('заявку ведёт один прогон: взятие в раб�
     // статуса за время прогона (менеджер отметил «связались») взятие отменяет.
     // Последним — сколько минут отметка закрывает заявку для другого прогона.
     expect(takeCalls).toEqual([
-      ['l-plain', ['new', 'ai_processing', 'ai_qualified'], false, 15],
-      ['l-qualified', ['new', 'ai_qualified', 'lost'], true, 15],
+      ['l-plain', ['new', 'ai_processing', 'ai_qualified'], false, 15, false],
+      ['l-qualified', ['new', 'ai_qualified', 'lost'], true, 15, false],
     ]);
     expect(takeCalls).toEqual([takeLeadParams('l-plain', false), takeLeadParams('l-qualified', true)]);
     const takeOrder = order((sql) => sql === TAKE_LEAD_INTO_WORK_SQL);

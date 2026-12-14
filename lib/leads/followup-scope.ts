@@ -37,6 +37,14 @@
  * отдавал имя и телефон первому попавшемуся туроператору (проба на
  * PostgreSQL). Без ответа такую заявку видит сторож лидов, как и любую.
  *
+ * Исключение второе — адресат молчит сутки рабочего времени (24 часа без
+ * тихих 21:00–09:00 по Камчатке): правило 2 владельца 11.12 («если лид,
+ * адресованный одной компании, без ответа 24 часа — передавать другим
+ * компаниям автоматически»), «да» 14.12. Заявка уходит другим компаниям той же
+ * очередью и жребием дня (`ADDRESSEE_SILENT_LEAD_SQL`, `HAND_OFF_SILENT_ADDRESSEE_SQL`).
+ * Роды «только одному партнёру» (машина, прокат, часть поездки менеджера) не
+ * уходят и по этой ветке.
+ *
  * Псевдолиды чата виджета (первое сообщение посетителя без телефона и
  * согласия, записанные до 15.10) — не заявки вовсе: отбор их не берёт
  * (`lib/leads/widget-chat-pseudo`, аудит 15.10, WID-safety).
@@ -51,6 +59,7 @@ import { LEAD_ANSWER_DATE_SQL } from '@/lib/requests/answer-date';
 import { WIDGET_CHAT_PSEUDO_LEAD_SQL } from '@/lib/leads/widget-chat-pseudo';
 import { UNATTENDED_LEAD_STATUSES } from '@/lib/types/statuses';
 import { mergeSourceDataSql, partnerQueueKeySql } from '@/lib/leads/followup-state';
+import { QUIET_FROM_HOUR, QUIET_TO_HOUR } from '@/lib/crm/reminder-schedule';
 
 /**
  * Роды заявок, адресованных одному партнёру по роду товара: другим партнёрам
@@ -201,9 +210,73 @@ export const LEAD_STILL_IN_QUEUE_AGE_SQL = `(
        )
      )`;
 
+/**
+ * Сколько рабочих часов адресат держит заявку без ответа (слово владельца
+ * 11.12, правило 2: «если лид, адресованный одной компании, без ответа 24 часа —
+ * передавать другим компаниям автоматически»; «да» 14.12). Часы — рабочие:
+ * тихие часы 21:00–09:00 по Камчатке (lib/crm/reminder-schedule, #4335) не
+ * считаются, как и у напоминаний: заявка, пришедшая в 20:00, не уходит
+ * конкуренту в 20:00 следующего дня — у адресата из этих суток была ночь.
+ */
+export const ADDRESSEE_REPLY_WORKING_HOURS = 24;
+
+/** Причина передачи от молчащего адресата — в `source_data.handed_off_reason` и в журнал заявки. */
+export const ADDRESSEE_SILENT_REASON = 'no_reply_24h';
+
+/**
+ * Рабочее время по Камчатке между двумя моментами базы — интервалом SQL.
+ *
+ * Сумма по календарным суткам Камчатки пересечения [from, to] с дневным
+ * окном QUIET_TO_HOUR..QUIET_FROM_HOUR (09:00–21:00). Пояс берётся у базы по
+ * имени, а не числом. `from` позже `to` — ноль. Выражение без параметров: его
+ * можно поставить и в отбор, и в условие записи, где номера параметров свои.
+ */
+export function kamchatkaWorkingTimeSql(from: string, to: string): string {
+  const f = `((${from}) AT TIME ZONE 'Asia/Kamchatka')`;
+  const t = `((${to}) AT TIME ZONE 'Asia/Kamchatka')`;
+  return `(SELECT COALESCE(SUM(GREATEST(
+              LEAST(${t}, wd.d + make_interval(hours => ${QUIET_FROM_HOUR}))
+              - GREATEST(${f}, wd.d + make_interval(hours => ${QUIET_TO_HOUR})),
+              INTERVAL '0')), INTERVAL '0')
+     FROM generate_series(date_trunc('day', ${f}), date_trunc('day', ${t}), INTERVAL '1 day') AS wd(d))`;
+}
+
+/**
+ * Адресат молчит сутки рабочего времени (правило 2 владельца, 11.12; «да»
+ * 14.12). Заявка адресована компании (`operator_id`), с её создания прошло
+ * `ADDRESSEE_REPLY_WORKING_HOURS` рабочих часов, а адресат ничего не сделал:
+ *   - статус заявки — без ответа человека (проверяет ветка отбора и взятие в
+ *     работу): «связались», «отказ», бронь меняют статус;
+ *   - брони по заявке нет;
+ *   - кнопкой в чате адресат не отвечал — ЛЮБЫМ ответом, и «Нет мест» тоже: это
+ *     ответ, а не молчание (большую группу после «Нет мест» передаёт своя ветка,
+ *     `GROUP_DECLINED_LEAD_SQL`);
+ *   - в переписке по заявке адресат не писал (`request_messages.author =
+ *     'owner'` — то же, что «ответил» у смены даты, lib/requests/my-trip-date).
+ * Согласие на передачу записано: без него заявка остаётся у адресата и у
+ * сторожа лидов.
+ *
+ * Выражение без параметров и читает строку `leads` без псевдонима.
+ */
+export const ADDRESSEE_SILENT_LEAD_SQL = `(
+       operator_id IS NOT NULL
+       AND COALESCE(pd_consent_version, '') <> ''
+       AND NOT EXISTS (SELECT 1 FROM operator_bookings ob_s WHERE ob_s.lead_id = leads.id AND ob_s.deleted_at IS NULL)
+       AND NOT EXISTS (
+         SELECT 1 FROM partner_incoming_answers pa_s
+          WHERE pa_s.subject_kind = 'lead' AND pa_s.subject_id = leads.id::text AND pa_s.partner_id = leads.operator_id
+       )
+       AND NOT EXISTS (SELECT 1 FROM request_messages rm_s WHERE rm_s.lead_id = leads.id AND rm_s.author = 'owner')
+       AND ${kamchatkaWorkingTimeSql('leads.created_at', 'NOW()')} >= make_interval(hours => ${ADDRESSEE_REPLY_WORKING_HOURS})
+     )`;
+
+/** Заявка на группу после отказа адресата — её ветка отбора (статусы и отказ). */
+const GROUP_HANDOFF_BRANCH_SQL = `(status IN (${GROUP_HANDOFF_STATUSES.map((s) => `'${s}'`).join(', ')}) AND ${GROUP_DECLINED_LEAD_SQL})`;
+
 /** Условия отбора — одни на список прогона (`FOLLOWUP_LEADS_SQL`) и на счёт всех подходящих (`FOLLOWUP_LEADS_COUNT_SQL`). */
 const FOLLOWUP_LEADS_WHERE = `((status = ANY($4::text[]) AND operator_id IS NULL AND ${LEAD_STILL_IN_QUEUE_AGE_SQL})
-          OR (status IN (${GROUP_HANDOFF_STATUSES.map((s) => `'${s}'`).join(', ')}) AND ${GROUP_DECLINED_LEAD_SQL}))
+          OR ${GROUP_HANDOFF_BRANCH_SQL}
+          OR (status = ANY($4::text[]) AND created_at > NOW() - make_interval(days => $3::int) AND ${ADDRESSEE_SILENT_LEAD_SQL}))
      AND (status <> 'ai_processing' OR updated_at < NOW() - INTERVAL '30 minutes')
      AND created_at < NOW() - INTERVAL '2 hours'
      AND ${NOT_FOLLOWED_UP_LATELY_SQL}
@@ -266,7 +339,8 @@ export const FOLLOWUP_LEADS_PER_RUN = 20;
  */
 export const FOLLOWUP_LEADS_SQL = `
   SELECT id::text, name, phone, source_data, pd_consent_version,
-         (SELECT ${partnerQueueKeySql('p')} FROM partners p WHERE p.id = leads.operator_id) AS addressee_slug
+         (SELECT ${partnerQueueKeySql('p')} FROM partners p WHERE p.id = leads.operator_id) AS addressee_slug,
+         (operator_id IS NOT NULL AND NOT ${GROUP_HANDOFF_BRANCH_SQL}) AS addressee_silent
     FROM leads
    WHERE ${FOLLOWUP_LEADS_WHERE}
    ORDER BY created_at ASC
@@ -340,13 +414,16 @@ export const LEAD_IN_WORK_MIN = 15;
  * $1 — id заявки, $2 — статусы, в которых её ещё предлагают, $3 — true у
  * заявки на группу после отказа адресата: адресата она ещё несёт, его снимает
  * очередь, $4 — на сколько минут отметка закрывает заявку для другого прогона
- * (`LEAD_IN_WORK_MIN`; числом в параметре, а не подстановкой в текст запроса).
+ * (`LEAD_IN_WORK_MIN`; числом в параметре, а не подстановкой в текст запроса),
+ * $5 — true у заявки молчащего адресата (правило 2 владельца, 11.12): взятие
+ * ещё раз проверяет, что адресат так и не ответил (`ADDRESSEE_SILENT_LEAD_SQL`).
  * Параметры собирает `takeLeadParams`.
  */
 export const TAKE_LEAD_INTO_WORK_SQL = `
   UPDATE leads
      SET ${mergeSourceDataSql(`jsonb_build_object('followup_started_at', ${isoStampSql('NOW()')})`)}
    WHERE id = $1 AND status = ANY($2::text[]) AND ($3::boolean OR operator_id IS NULL)
+     AND ($5::boolean IS NOT TRUE OR ${ADDRESSEE_SILENT_LEAD_SQL})
      AND (COALESCE(source_data->>'followup_started_at', '') !~ ${LAST_FOLLOWUP_WRITTEN}
           OR (source_data->>'followup_started_at') COLLATE "C" < ${isoStampSql('NOW() - make_interval(mins => $4::int)')})
      AND ${NOT_FOLLOWED_UP_LATELY_SQL}
@@ -358,13 +435,61 @@ export const TAKE_LEAD_INTO_WORK_SQL = `
  * большую группу, от которой отказался адресат: в отборе у неё есть
  * `addressee_slug`, и статусы у неё свои (`GROUP_HANDOFF_STATUSES`).
  */
-export function takeLeadParams(leadId: string, afterAddresseeDecline: boolean): [string, string[], boolean, number] {
+export function takeLeadParams(
+  leadId: string, afterAddresseeDecline: boolean, addresseeSilent: boolean = false,
+): [string, string[], boolean, number, boolean] {
   return [
     leadId,
-    afterAddresseeDecline ? [...GROUP_HANDOFF_STATUSES] : [...UNATTENDED_LEAD_STATUSES],
-    afterAddresseeDecline,
+    afterAddresseeDecline && !addresseeSilent ? [...GROUP_HANDOFF_STATUSES] : [...UNATTENDED_LEAD_STATUSES],
+    afterAddresseeDecline || addresseeSilent,
     LEAD_IN_WORK_MIN,
+    addresseeSilent,
   ];
+}
+
+/**
+ * Снять заявку с молчащего адресата и записать это в журнал заявки — одной
+ * командой (правило 2 владельца, 11.12; «да» 14.12). Адресат заявку не теряет
+ * молча: в `lead_activity_log` ложится `handed_off_no_reply` — у кого она была
+ * (id и ключ очереди) и через сколько рабочих часов; в `source_data` —
+ * `handed_off_from`, `handed_off_at`, `handed_off_reason`. Заявка становится
+ * ничейной, как после отказа адресата большой группы: следующий оператор по
+ * кнопке «Открыть заявку» её откроет, а первое действие в кабинете делает её
+ * своей — заявка у одной компании за раз (lib/leads/ownership, #4334).
+ *
+ * Молчание перепроверяется в самой записи (`ADDRESSEE_SILENT_LEAD_SQL`):
+ * ответил адресат между взятием в работу и этой строкой — строки нет, заявка
+ * остаётся у него. Статус не меняется.
+ *
+ * $1 — id заявки, $2 — ключ очереди адресата (`addressee_slug`), $3 —
+ * `notified_operators` вместе с адресатом (jsonb), $4 — статусы без ответа человека.
+ */
+export const HAND_OFF_SILENT_ADDRESSEE_SQL = `
+  WITH prev AS (
+    SELECT id AS prev_id, operator_id AS prev_operator FROM leads WHERE id = $1 FOR UPDATE
+  ), freed AS (
+    UPDATE leads
+       SET operator_id = NULL,
+           ${mergeSourceDataSql(`jsonb_build_object(
+             'handed_off_from', $2::text,
+             'handed_off_at', ${isoStampSql('NOW()')},
+             'handed_off_reason', '${ADDRESSEE_SILENT_REASON}',
+             'notified_operators', $3::jsonb)`)},
+           updated_at = NOW()
+      FROM prev
+     WHERE leads.id = prev.prev_id AND leads.status = ANY($4::text[]) AND ${ADDRESSEE_SILENT_LEAD_SQL}
+    RETURNING leads.id, prev.prev_operator
+  )
+  INSERT INTO lead_activity_log (lead_id, actor, action, details)
+  SELECT freed.id, 'system', 'handed_off_no_reply',
+         jsonb_build_object('from_operator_id', freed.prev_operator::text, 'from', $2::text,
+                            'reason', '${ADDRESSEE_SILENT_REASON}', 'working_hours', ${ADDRESSEE_REPLY_WORKING_HOURS})
+    FROM freed
+  RETURNING lead_id::text AS lead_id`;
+
+/** Параметры `HAND_OFF_SILENT_ADDRESSEE_SQL`. */
+export function handOffSilentParams(leadId: string, addresseeKey: string, notified: string[]): [string, string, string, string[]] {
+  return [leadId, addresseeKey, JSON.stringify(notified), [...UNATTENDED_LEAD_STATUSES]];
 }
 
 /**
