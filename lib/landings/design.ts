@@ -41,6 +41,8 @@ export interface LandingPhoto {
   /** Размер исходника — для width/height (CLS). */
   width: number;
   height: number;
+  /** Без подписи и без имени автора (фото владельца). */
+  noCaption?: boolean;
   /** object-position для обрезки в рамку. */
   focus?: string;
 }
@@ -81,6 +83,23 @@ export interface LandingDesign {
   toursAfterLead?: boolean;
   /** В ItemList подборки у каждого тура — TouristTrip с Offer (цена из базы, не из текста). */
   itemListOffers?: boolean;
+  /**
+   * Фото сразу после лида, перед блоком туров (план Сыщика 14.12). Действует
+   * только вместе с toursAfterLead.
+   */
+  afterLeadPhoto?: LandingFigure;
+  /**
+   * UX-ревью #4357 (новые страницы 14.12): «Коротко» → фото → оглавление →
+   * первые N разделов H2 → блок туров → остальной текст. Без флага порядок прежний.
+   */
+  toursAfterH2?: number;
+  /**
+   * UX-ревью #4357: карточка тура без просмотренной обложки — компактная, без
+   * блока картинки (без синей заглушки). Чужих фото не подставляем.
+   */
+  hideMissingTourCover?: boolean;
+  /** UX-ревью #4357: ниже синяя шапка без фото, чтобы «Коротко» было на первом экране телефона. */
+  shortPlainHero?: boolean;
 }
 
 export const CALLOUT_KICKER: Record<CalloutKind, string> = {
@@ -107,6 +126,8 @@ const SNOWMOBILE = p('/images/activities/snowmobile.jpg', 'Снегоход с �
 const VOLCANOES = p('/images/activities/volcanoes.jpg', 'Конусы вулканов над облаками, над одним — шлейф', 'Вулканы Камчатки.', OWNER, 1170, 749, 'center 40%');
 const BEARS = p('/images/hero/bears-kurilskoye.jpg', 'Медведица с медвежатами на берегу озера, за ними вулкан', 'Медведи на Курильском озере.', OWNER, 1152, 718, 'center 70%');
 const AURORA = p('/images/gallery/aurora.jpg', 'Северное сияние над силуэтами вулканов', 'Северное сияние над вулканами. Месяц съёмки не указан.', OWNER, 1200, 800);
+// Фото владельца без подписи и с пустым alt (правило владельца).
+const AURORA_OWNER_PLAIN: LandingFigure = { ...p('/images/gallery/aurora.jpg', '', '', OWNER, 1200, 800), beforeH2: '', noCaption: true };
 const STELA = p('/images/gallery/stela.jpg', 'Стела с фигурами медведей, за ней заснеженные вулканы', 'Стела с медведями на фоне вулканов.', OWNER, 1200, 675);
 const SEA = p('/images/activities/sea.jpg', 'Сивучи на камнях у моря, за ними горы', 'Сивучи на камнях у побережья.', OWNER, 750, 400);
 const CAPE = p('/images/bento/cape.jpg', 'Скалы в прибое на рассвете', 'Скалы в прибое у берега.', OWNER, 1200, 800);
@@ -281,6 +302,16 @@ export const LANDING_DESIGN: Readonly<Record<string, LandingDesign>> = {
       { starts: 'Пока маршруты парка закрыты и действует рекомендация не приближаться', kind: 'warning', kicker: 'Маршрут закрыт' },
     ],
   },
+  // Новые страницы 14.12 (план Сыщика).
+  'severnoe-siyanie-na-kamchatke': {
+    hero: null,
+    toursAfterH2: 3,
+    hideMissingTourCover: true,
+    shortPlainHero: true,
+    itemListOffers: true,
+    afterLeadPhoto: AURORA_OWNER_PLAIN,
+  },
+  'kamchatka-za-3-dnya-zimoy': { hero: null, toursAfterH2: 1, hideMissingTourCover: true, shortPlainHero: true, itemListOffers: true },
   'gde-ostanovitsya-na-kamchatke': { hero: POOLS_STAY, og: og('gde-ostanovitsya-na-kamchatke', 'Бассейны под открытым небом у домиков, вдали вулкан', LAGUNA) },
 };
 

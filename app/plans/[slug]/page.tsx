@@ -324,6 +324,16 @@ export default async function PlanPresetPage({ params }: PageProps) {
                   .
                 </p>
               )}
+              {/* План Сыщика 14.12: обратная ссылка на новую страницу «Камчатка за 3 дня зимой». */}
+              {preset.slug === 'kamchatka-zimoy' && (
+                <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
+                  Короткая поездка — на странице{' '}
+                  <Link href="/kamchatka-za-3-dnya-zimoy" className="underline" style={{ color: 'var(--ocean)' }}>
+                    «Камчатка за 3 дня зимой»
+                  </Link>
+                  .
+                </p>
+              )}
             </section>
           )}
 

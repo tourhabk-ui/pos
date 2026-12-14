@@ -27,7 +27,7 @@ const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://vedarai.ru';
 export function landingOgImages(landing: Landing): Array<{ url: string; width: number; height: number; alt: string }> {
   const d = landingDesign(landing.slug);
   if (d.og) return [{ url: `${SITE}${d.og.src}`, width: d.og.width, height: d.og.height, alt: d.og.alt }];
-  const hero = d.hero;
+  const hero = d.hero ?? d.afterLeadPhoto ?? null;
   if (!hero) return defaultOgImages();
   const path = landingOgImagePath(hero);
   const w = /\.(\d+)\.webp$/.exec(path);
@@ -123,7 +123,7 @@ export async function LandingPage({ slug, middle, footer }: {
       {itemList && <JsonLd data={itemList} />}
       <Header />
       <main className="ds-page">
-        <LandingHero h1={landing.h1} photo={landingDesign(landing.slug).hero} />
+        <LandingHero h1={landing.h1} photo={landingDesign(landing.slug).hero} short={landingDesign(landing.slug).shortPlainHero === true} />
         <div className={`${pageContainer('reading')} py-6 space-y-6`}>
           <LandingContent landing={landing} tours={tours} middle={middle} showH1={false} kuzmich />
           {footer}
