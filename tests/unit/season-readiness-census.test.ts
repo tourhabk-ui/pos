@@ -12,9 +12,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   BOOKING_COUNTS_SQL, COMPANIES_SQL, DATE_EDITS_AFTER_VEDAR_ESTIMATES, GUEST_SAME_PHONE_SQL, MIGRATION_DATE_SOURCES, MIGRATIONS_WITH_PAST_DATES,
   RESPONSE_ROWS_SQL, SUMMER_DATES_SQL,
-  autoConfirmOf, buildSeasonReadinessText, censusTextForPdCheck, channelOf, isSeasonReadinessWindow, migrationParams, readSeasonReadiness,
+  autoConfirmOf, buildSeasonReadinessText, channelOf, isSeasonReadinessWindow, migrationParams, readSeasonReadiness,
   seasonReadinessCounts, seasonReadinessWeek, summerWindow, type CompanyRow, type SeasonReadiness,
 } from '@/lib/bookings/season-readiness-census';
+import { censusTextForPdCheck } from '../census-text-for-pd';
 import { BOOKING_ANSWER_DEADLINE_HOURS } from '@/lib/bookings/answer-ladder';
 import { BOOKING_DIRECT_CALL_SOURCE } from '@/lib/legal/pd-consent';
 
