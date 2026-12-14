@@ -146,6 +146,14 @@ export async function changeLeadStatus(args: {
           SET status = CASE WHEN prev.status = '${LEAD_CLIENT_CANCELLED}' THEN l.status ELSE COALESCE($2::text, l.status) END,
               notes = CASE WHEN $3::boolean THEN $4::text ELSE l.notes END,
               operator_id = CASE WHEN prev.status = '${LEAD_CLIENT_CANCELLED}' THEN l.operator_id ELSE COALESCE(l.operator_id, $5::uuid) END,
+              -- Момент «Взять заявку» (14.12): с него новый хозяин и отвечает.
+              -- Передача от молчащего адресата (lib/leads/followup-scope,
+              -- ADDRESSEE_SILENT_LEAD_SQL) взятую так заявку не снимает —
+              -- взятие уже действие, а не молчание.
+              source_data = CASE WHEN prev.operator_id IS NULL AND $5::uuid IS NOT NULL AND prev.status <> '${LEAD_CLIENT_CANCELLED}'
+                                 THEN COALESCE(l.source_data, '{}'::jsonb)
+                                      || jsonb_build_object('claimed_at', to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
+                                 ELSE l.source_data END,
               -- Причина — только у закрытия этим запросом (1429). Остальное решает
               -- триггер: статус сменился без новой причины — прежняя стирается.
               lost_reason = CASE WHEN $2::text = 'lost' AND prev.status NOT IN ('lost', '${LEAD_CLIENT_CANCELLED}')

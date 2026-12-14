@@ -772,6 +772,133 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
       for (const c of pseudoComments) expect(prompt).not.toContain(c);
     });
   });
+  it('адресат молчит сутки рабочего времени — заявка уходит другой компании, адресат в журнале и в списке уведомлённых (правило 2 владельца 11.12)', async () => {
+    const partnerOf = async (name: string, slug: string, maxChat: string | null) => (await pool.query<{ id: string }>(
+      `INSERT INTO partners (name, category, contact, is_verified, is_public, slug, max_chat_id)
+       VALUES ($1, 'operator', '{"phone":"+79001112244"}', TRUE, TRUE, $2, $3::bigint) RETURNING id`, [name, slug, maxChat],
+    )).rows[0]!.id;
+    const opA = await partnerOf('Тишина А', 'silent-op-a', '7000091');
+    const opB = await partnerOf('Тишина Б', 'silent-op-b', null);
+    for (const op of [opA, opB]) {
+      await pool.query(
+        `INSERT INTO operator_tours (operator_id, title, base_price, max_participants, is_active, is_published, activity_type, difficulty, duration_hours)
+         VALUES ($1, 'Тур тишины', 15000, 10, TRUE, TRUE, 'silent_probe', 'easy', 8)`, [op],
+      );
+    }
+    // Заявка на тур Б с согласием «туроператору» (create_booking_request).
+    const ins = async (name: string, age: string, opts: { status?: string; consent?: string | null; sd?: object; operatorId?: string | null } = {}) => (await pool.query<{ id: string }>(
+      `INSERT INTO leads (name, phone, comment, status, operator_id, source_data, created_at, pd_consent_version)
+       VALUES ($1, '+79990005566', 'тест', $2, $3, $4::jsonb, NOW() - $5::interval, $6) RETURNING id::text AS id`,
+      [name, opts.status ?? 'new', opts.operatorId === undefined ? opB : opts.operatorId,
+        JSON.stringify({ source: 'mcp', interests: ['silent_probe'], ...(opts.operatorId === null ? {} : { addressed_at_creation: true }), ...opts.sd }), age,
+        opts.consent === undefined ? PD_CONSENT_VERSION : opts.consent],
+    )).rows[0].id;
+    // Трое календарных суток — 36 рабочих часов при любом часе создания.
+    const silent = await ins('Тишина трое суток', '3 days');
+    const qualified = await ins('Тишина разобрана ИИ', '3 days', { status: 'ai_qualified' });
+    const fresh = await ins('Тишина три часа', '3 hours');
+    const button = await ins('Ответил кнопкой', '3 days');
+    const wrote = await ins('Ответил в переписке', '3 days');
+    const contacted = await ins('Связались', '3 days', { status: 'contacted' });
+    const noConsent = await ins('Без согласия', '3 days', { consent: null });
+    const tooOld = await ins('Старше потолка', '20 days');
+    // Ничейная трёхсуточная, взятая Б в кабинете («Взять заявку»): взятие — действие,
+    // счёт от создания её у только что взявшей компании не отнимает (ревью Bugbot #4338).
+    const claimed = await ins('Взята в кабинете', '3 days', { operatorId: null });
+    const { changeLeadStatus } = await import('@/lib/leads/owner-lead-status');
+    const took = await changeLeadStatus({
+      leadId: claimed, actor: { kind: 'partner_user', userId: null },
+      scope: { kind: 'owner', partnerId: opB, claimUnowned: true }, via: 'site',
+    });
+    expect(took).toMatchObject({ kind: 'ok' });
+    // Заявка до этого правила (дверь создания ещё не ставила отметку адресата) —
+    // взятая в кабинете раньше или адресованная, не различить: остаётся у адресата.
+    const queued = await ins('До правила', '3 days', { sd: { addressed_at_creation: undefined } });
+    await pool.query(
+      `INSERT INTO partner_incoming_answers (partner_id, subject_kind, subject_id, answer, decline_reason, subject_date)
+       VALUES ($1, 'lead', $2, 'no_seats', NULL, NULL)`, [opB, button],
+    );
+    await pool.query(`INSERT INTO request_messages (lead_id, author, door, body) VALUES ($1::uuid, 'owner', 'max', 'Перезвоню')`, [wrote]);
+    // Сообщение человека — не ответ адресата.
+    await pool.query(`INSERT INTO request_messages (lead_id, author, door, body) VALUES ($1::uuid, 'guest', 'page', 'Есть новости?')`, [silent]);
+
+    const claimedMark = await pool.query<{ operator_id: string | null; at: string | null }>(
+      `SELECT operator_id::text AS operator_id, source_data->>'claimed_at' AS at FROM leads WHERE id = $1`, [claimed],
+    );
+    expect(claimedMark.rows[0]!.operator_id).toBe(opB);
+    expect(claimedMark.rows[0]!.at).toMatch(ISO_MARK);
+
+    const mine = [silent, qualified, fresh, button, wrote, contacted, noConsent, tooOld, claimed, queued];
+    const { FOLLOWUP_LEADS_SQL, FOLLOWUP_LEADS_PARAMS } = await import('@/lib/leads/followup-scope');
+    const { rows } = await pool.query<{ id: string; addressee_slug: string | null; addressee_silent: boolean }>(FOLLOWUP_LEADS_SQL, [...FOLLOWUP_LEADS_PARAMS]);
+    const picked = rows.filter((r) => mine.includes(r.id));
+    expect(picked.map((r) => r.id).sort()).toEqual([silent, qualified].sort());
+    expect(picked.every((r) => r.addressee_slug === 'silent-op-b' && r.addressee_silent === true)).toBe(true);
+
+    await deliverNotices();
+    const { NextRequest } = await import('next/server');
+    const { GET } = await import('@/app/api/cron/leads-followup/route');
+    const run = () => GET(new NextRequest('http://localhost/api/cron/leads-followup', { headers: { authorization: `Bearer ${CRON_SECRET}` } }));
+    expect((await run()).status).toBe(200);
+    const about = async (leadId: string) => (await sentNotices()).filter((n) => n.leadId === leadId);
+    expect((await about(silent)).map((n) => n.maxChatId)).toEqual(['7000091']);
+    expect((await about(qualified)).map((n) => n.maxChatId)).toEqual(['7000091']);
+    for (const untouched of [fresh, button, wrote, contacted, noConsent, tooOld, claimed, queued]) expect(await about(untouched)).toEqual([]);
+
+    // Заявка стала ничейной, статус прежний; молчавший адресат — в «уведомлённых» и в метке передачи.
+    const st = await pool.query<{ status: string; operator_id: string | null; notified: string[]; from: string | null; reason: string | null; at: string | null }>(
+      `SELECT status, operator_id::text AS operator_id, source_data->'notified_operators' AS notified,
+              source_data->>'handed_off_from' AS from, source_data->>'handed_off_reason' AS reason,
+              source_data->>'handed_off_at' AS at FROM leads WHERE id = $1`, [silent],
+    );
+    expect(st.rows[0]).toMatchObject({ status: 'new', operator_id: null, notified: ['silent-op-b', 'silent-op-a'], from: 'silent-op-b', reason: 'no_reply_24h' });
+    expect(st.rows[0]!.at).toMatch(ISO_MARK);
+    // История: запись в журнале заявки — у кого была и почему ушла.
+    const log = await pool.query<{ actor: string; details: Record<string, unknown> }>(
+      `SELECT actor, details FROM lead_activity_log WHERE lead_id = $1::uuid AND action = 'handed_off_no_reply'`, [silent],
+    );
+    expect(log.rows).toEqual([{ actor: 'system', details: { from_operator_id: opB, from: 'silent-op-b', reason: 'no_reply_24h', working_hours: 24 } }]);
+    // Ответившие и свежая — у адресата, журнала передачи у них нет.
+    const kept = await pool.query<{ id: string; operator_id: string | null }>(
+      `SELECT id::text AS id, operator_id::text AS operator_id FROM leads WHERE id = ANY($1::uuid[])`,
+      [[fresh, button, wrote, contacted, noConsent, tooOld, claimed, queued]],
+    );
+    expect(kept.rows.every((r) => r.operator_id === opB)).toBe(true);
+    expect((await pool.query(`SELECT 1 FROM lead_activity_log WHERE lead_id = ANY($1::uuid[]) AND action = 'handed_off_no_reply'`,
+      [[fresh, button, wrote, contacted, noConsent, tooOld, claimed, queued]])).rowCount).toBe(0);
+    // Молчавший адресат — в списке уведомлённых, но счёт предложений его не включает.
+    const { queueStateOf } = await import('@/lib/leads/followup-state');
+    const sd = (await pool.query<{ sd: unknown }>(`SELECT source_data AS sd FROM leads WHERE id = $1`, [silent])).rows[0]!.sd;
+    expect(queueStateOf({ ...(sd as object), followup_count: undefined }).offered).toBe(1);
+
+    // Второй прогон сразу следом: той же компании второй раз не уходит, адресату — тоже.
+    await deliverNotices();
+    expect((await run()).status).toBe(200);
+    expect(await about(silent)).toEqual([]);
+
+    await pool.query(`DELETE FROM request_messages WHERE lead_id = ANY($1::uuid[])`, [mine]);
+    await pool.query(`DELETE FROM partner_incoming_answers WHERE subject_id = ANY($1)`, [mine]);
+    await pool.query(`DELETE FROM lead_activity_log WHERE lead_id = ANY($1::uuid[])`, [mine]);
+    await pool.query(`DELETE FROM leads WHERE id = ANY($1::uuid[])`, [mine]);
+  });
+
+  it('рабочее время по Камчатке: тихие часы 21:00–09:00 не считаются, сутки — 24 рабочих часа', async () => {
+    const { kamchatkaWorkingTimeSql } = await import('@/lib/leads/followup-scope');
+    const hours = async (from: string, to: string) => Number((await pool.query<{ h: string }>(
+      `SELECT (EXTRACT(EPOCH FROM ${kamchatkaWorkingTimeSql('$1::timestamptz', '$2::timestamptz')}) / 3600)::text AS h`, [from, to],
+    )).rows[0]!.h);
+    // Пришла в 20:00 — к 20:00 завтра у адресата 1 + 11 = 12 рабочих часов, не 24.
+    expect(await hours('2026-12-14 20:00+12', '2026-12-15 20:00+12')).toBe(12);
+    // Двое суток с 20:00: 1 + 12 + 11 = 24 — ровно срок.
+    expect(await hours('2026-12-14 20:00+12', '2026-12-16 20:00+12')).toBe(24);
+    expect(await hours('2026-12-14 08:00+12', '2026-12-14 22:00+12')).toBe(12);
+    expect(await hours('2026-12-14 22:00+12', '2026-12-15 08:59+12')).toBe(0);
+    expect(await hours('2026-12-14 10:30+12', '2026-12-14 11:00+12')).toBe(0.5);
+    // Граница суток в UTC не мешает: 23:30 UTC — 11:30 по Камчатке.
+    expect(await hours('2026-12-13 23:30Z', '2026-12-14 00:30Z')).toBe(1);
+    expect(await hours('2026-12-15 10:00+12', '2026-12-14 10:00+12')).toBe(0);
+  });
+
   it('заявка на большую группу после отказа адресата — другим операторам того же вида, не ему (слово владельца 08.11)', async () => {
     // Свои операторы и свой вид туров: крон берёт первого подходящего, и чужие
     // фикстуры файла не должны решать, кому уйдёт заявка.

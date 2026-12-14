@@ -262,6 +262,14 @@ export async function createLeadDetailed(params: CreateLeadParams): Promise<{ id
     }
   }
 
+  // Адресат назначен самой заявкой (форма компании, тур одного владельца, MCP с
+  // адресатом): по этой отметке молчащего сутки адресата заменяют другие
+  // компании (правило 2 владельца 11.12, lib/leads/followup-scope). Ничейная,
+  // взятая потом в кабинете, отметки не несёт — у взявшей её не отнимут.
+  const storedSourceData = resolvedOperatorId
+    ? { ...(source_data ?? {}), addressed_at_creation: true }
+    : source_data;
+
   // ── 4. INSERT ───────────────────────────────────────────────────────────
   let leadId: string | null = null;
   try {
@@ -277,7 +285,7 @@ export async function createLeadDetailed(params: CreateLeadParams): Promise<{ id
         route_id ?? null,
         route_title ?? null,
         source_url ?? null,
-        source_data ? JSON.stringify(source_data) : null,
+        storedSourceData ? JSON.stringify(storedSourceData) : null,
         sourceChannel,
         quickScore,
         isLowQuality || skip_ai_processing ? new Date() : null,   // низкое качество или не про подбор тура — сразу закрываем для cron

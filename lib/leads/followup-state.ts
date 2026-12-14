@@ -50,6 +50,14 @@ export const QUEUE_STATE_KEYS = [
   'escalated_at',
   'escalated_reason',
   'declined_by',
+  'handed_off_from',
+  'handed_off_at',
+  'handed_off_reason',
+  // Не очередь, но тоже пишет только система: адресат назначен при создании
+  // (lib/leads/create) и момент «Взять заявку» (lib/leads/owner-lead-status).
+  // По ним передача от молчащего адресата решает, чья заявка, — форма их не задаёт.
+  'addressed_at_creation',
+  'claimed_at',
 ] as const;
 
 /** Компаний на витрине — десятки; предел только от мусора в давних строках. */
@@ -116,7 +124,10 @@ export function queueStateOf(sourceData: unknown): QueueState {
     : {};
   const notified = stringList(sd.notified_operators, QUEUE_COMPANIES_MAX, COMPANY_KEY_MAX);
   const declinedBy = typeof sd.declined_by === 'string' ? sd.declined_by.trim() : '';
-  const offered = queueCount(sd.followup_count) ?? notified.filter((key) => key !== declinedBy).length;
+  // Молчавший адресат (правило 2 владельца, 11.12) стоит в списке, чтобы второй
+  // раз заявку не получить, но очередь ему её не предлагала — не счёт (ревью Bugbot #4338).
+  const handedOffFrom = typeof sd.handed_off_from === 'string' ? sd.handed_off_from.trim() : '';
+  const offered = queueCount(sd.followup_count) ?? notified.filter((key) => key !== declinedBy && key !== handedOffFrom).length;
   const delivered = Math.min(queueCount(sd.delivered_count) ?? 0, offered);
   return {
     interests: stringList(sd.interests, INTERESTS_MAX, INTEREST_MAX),
