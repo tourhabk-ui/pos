@@ -120,7 +120,7 @@ export default function LeadModal({ open, onClose, routeId, routeTitle, sourceUr
             <div className="py-6 text-center space-y-3">
               <CheckCircle className="w-12 h-12 mx-auto text-[var(--success)]" />
               <h2 className="text-lg font-semibold text-[var(--text-primary)] font-[var(--font-playfair)]">
-                Заявка принята!
+                {leadVerify ? 'Заявка записана' : 'Заявка принята!'}
               </h2>
               {leadVerify ? (
                 <LeadContactVerify verify={leadVerify} />

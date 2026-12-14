@@ -875,7 +875,7 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
           <MessageSquare className="w-4 h-4 shrink-0 mt-0.5 text-[var(--success)]" aria-hidden="true" />
           <div className="space-y-1.5">
             <p>{asked.message}</p>
-            <LeadContactVerify verify={asked.verify} recipient={`Оператор тура «${tourTitle}»`} />
+            <LeadContactVerify verify={asked.verify} to={`оператору тура «${tourTitle}»`} />
             {asked.page && (
               <p>
                 <a href={asked.page} className="font-medium text-[var(--ocean)] underline underline-offset-2">Открыть страницу заявки</a>

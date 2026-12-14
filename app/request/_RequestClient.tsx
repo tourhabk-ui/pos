@@ -186,9 +186,9 @@ export default function RequestClient() {
                 <div className="w-16 h-16 rounded-lg bg-[var(--success)]/10 flex items-center justify-center mx-auto mb-4">
                   <CheckCircle className="w-8 h-8 text-[var(--success)]" />
                 </div>
-                <p className="font-semibold text-[var(--text-primary)] mb-1">Заявка принята!</p>
+                <p className="font-semibold text-[var(--text-primary)] mb-1">{leadVerify ? 'Заявка записана' : 'Заявка принята!'}</p>
                 {leadVerify ? (
-                  <LeadContactVerify verify={leadVerify} recipient="Компании на витрине" />
+                  <LeadContactVerify verify={leadVerify} to="компаниям на витрине" />
                 ) : (
                   <p className="text-sm text-[var(--text-muted)]">Её увидят администратор Ведара и компании на витрине. Ответят по телефону, который вы оставили.</p>
                 )}

@@ -2580,7 +2580,7 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
           <p className="text-sm text-[var(--text-primary)]">
             {leadVerify ? 'Заявка записана.' : 'Заявка отправлена — менеджер свяжется с вами.'} План остаётся здесь: его можно сохранить или отправить.
           </p>
-          <LeadContactVerify verify={leadVerify} recipient="Компании-партнёры Ведара" />
+          <LeadContactVerify verify={leadVerify} to="компаниям-партнёрам Ведара" />
         </div>
       </div>
     ) : !showContact ? (

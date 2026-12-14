@@ -460,7 +460,7 @@ export function TripDetailClient({ tripId }: { tripId: string }) {
             </div>
             <p className="font-semibold text-[var(--text-primary)]">{leadVerify ? 'Заявка записана' : 'Заявка отправлена'}</p>
             {leadVerify
-              ? <LeadContactVerify verify={leadVerify} recipient="Компании-партнёры Ведара" />
+              ? <LeadContactVerify verify={leadVerify} to="компаниям-партнёрам Ведара" />
               : <p className="text-sm text-[var(--text-secondary)]">Свяжемся с вами в ближайшее время.</p>}
           </div>
         ) : !showContact ? (

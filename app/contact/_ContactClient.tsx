@@ -101,7 +101,7 @@ export default function ContactClient() {
           </div>
           <h2 className="text-xl font-bold text-[var(--text-primary)] mb-2">{leadVerify ? 'Заявка записана' : 'Заявка принята'}</h2>
           {leadVerify ? (
-            <LeadContactVerify verify={leadVerify} recipient="Компании-партнёры Ведара" />
+            <LeadContactVerify verify={leadVerify} to="компаниям-партнёрам Ведара" />
           ) : (
             <p className="text-sm text-[var(--text-secondary)]">
               Спасибо! Наш специалист свяжется с вами в ближайшее время.

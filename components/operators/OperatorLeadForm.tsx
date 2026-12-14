@@ -118,7 +118,7 @@ export function OperatorLeadForm({ partnerSlug, partnerName, recipientDat = 'о�
             <>
               <p className="font-semibold text-[var(--text-primary)]">Заявка {recipientDat} «{partnerName}» записана</p>
               <div className="mt-3">
-                <LeadContactVerify verify={leadVerify} recipient={`${recipientNom.charAt(0).toUpperCase() + recipientNom.slice(1)} «${partnerName}»`} />
+                <LeadContactVerify verify={leadVerify} to={`${recipientDat} «${partnerName}»`} />
               </div>
               <p className="text-sm text-[var(--text-secondary)] mt-3">
                 После подтверждения {recipientNom} ответит сам: по телефону или в переписке по ссылке ниже.

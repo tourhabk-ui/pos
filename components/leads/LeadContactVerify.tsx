@@ -35,13 +35,13 @@ export function parseLeadVerify(data: unknown): LeadVerifyLinks | null {
 
 export interface LeadContactVerifyProps {
   verify: LeadVerifyLinks | null;
-  /** Кто получит заявку после подтверждения: «Оператор «Берег»», «Компании». */
-  recipient?: string;
+  /** Кому уйдёт заявка после подтверждения, в дательном: «оператору «Берег»», «компаниям». */
+  to?: string;
   /** Форма живёт на чужом сайте (виджет): ссылки — в новой вкладке и так, но без opener. */
   className?: string;
 }
 
-export function LeadContactVerify({ verify, recipient = 'Компании', className = '' }: LeadContactVerifyProps) {
+export function LeadContactVerify({ verify, to = 'компаниям', className = '' }: LeadContactVerifyProps) {
   const [copied, setCopied] = useState(false);
   if (!verify) return null;
 
@@ -64,14 +64,14 @@ export function LeadContactVerify({ verify, recipient = 'Компании', clas
         Остался один шаг: подтвердите контакт
       </h3>
       <p className="mt-2 text-sm text-[var(--text-secondary)]">
-        {recipient} получит заявку, когда вы подтвердите, что это вы. Откройте бот Ведара в MAX или Telegram и нажмите «Старт».
+        Заявка уйдёт {to}, когда вы подтвердите, что это вы. Откройте бот Ведара в MAX или Telegram и нажмите «Старт».
       </p>
       <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
-        <a href={verify.max_link} target="_blank" rel="noopener noreferrer" className="ds-btn ds-btn-primary inline-flex w-full items-center justify-center gap-2">
+        <a href={verify.max_link} target="_blank" rel="noopener noreferrer" className="ds-btn ds-btn-primary inline-flex w-full items-center justify-center gap-2 whitespace-nowrap">
           <MessageCircle className="w-4 h-4" aria-hidden />
           Подтвердить в MAX
         </a>
-        <a href={verify.telegram_link} target="_blank" rel="noopener noreferrer" className="ds-btn ds-btn-secondary inline-flex w-full items-center justify-center gap-2">
+        <a href={verify.telegram_link} target="_blank" rel="noopener noreferrer" className="ds-btn ds-btn-secondary inline-flex w-full items-center justify-center gap-2 whitespace-nowrap">
           <Send className="w-4 h-4" aria-hidden />
           Подтвердить в Telegram
         </a>

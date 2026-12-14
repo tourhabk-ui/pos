@@ -196,7 +196,7 @@ export default function LeadFormPage() {
         {/* Подтверждение контакта (1551): до него заявка у менеджера Ведара, не у компании. */}
         {leadVerify && (
           <div style={{ marginTop: 16, width: '100%', maxWidth: 360 }}>
-            <LeadContactVerify verify={leadVerify} recipient={config?.name ? `«${config.name}»` : 'Компания'} />
+            <LeadContactVerify verify={leadVerify} to={config?.name ? `компании «${config.name}»` : 'компании'} />
           </div>
         )}
         {/* Страница заявки — по-русски, поэтому ссылки на переписку — в русском окне. */}

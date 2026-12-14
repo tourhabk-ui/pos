@@ -854,7 +854,7 @@ export default function HomeV8Client({ data, weather }: { data: HomeV8Data; weat
             {err && <div className="err" role="alert">{err}</div>}
             <div className="fine">Данные уходят только операторам по вашему запросу. Без спама.</div>
             <div className="ok">{leadVerify
-              ? <LeadContactVerify verify={leadVerify} recipient="Операторы" />
+              ? <LeadContactVerify verify={leadVerify} to="операторам" />
               : 'Заявка принята. Кузьмич собирает подборку — оператор ответит в течение дня.'}</div>
           </div>
         </section>
