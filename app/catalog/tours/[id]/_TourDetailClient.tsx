@@ -612,6 +612,9 @@ function TourDetailInner({ compactDates = null, tour, reviews = [], askSeatsFirs
       {/* Шапка фиксирована, а не липкая: место под неё занимает распорка. */}
       <div aria-hidden style={{ height: FLAT_HEADER_SPACER }} />
 
+      {/* Ориентир <main> карточки тура (Сыщик 14.12). display: contents — коробки нет, вёрстка прежняя. */}
+      <main id="tour-main" className="contents">
+
       {/* ═══ Фото тура — во всю ширину, без наложенного текста ═══
           Нет фото — контейнера нет вовсе (никакой пустой серой полосы). */}
       {heroImg && (
@@ -1355,6 +1358,8 @@ function TourDetailInner({ compactDates = null, tour, reviews = [], askSeatsFirs
           </a>
         </div>
       </div>
+
+      </main>
 
       {/* Футер — только desktop (§2): юрлицо, ИНН, оферта и контакты на
           странице, где продаём (аудит П6, #30). */}

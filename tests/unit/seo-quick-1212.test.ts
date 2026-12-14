@@ -93,7 +93,7 @@ describe('/park/[slug]: description', () => {
   });
   it('страница парка зовёт хелпер; признак разрешения — тот же permit_url, что у карточки', () => {
     const page = read('app/park/[slug]/page.tsx');
-    expect(page).toContain('parkMetaDescription({ name, needsPermit: park !== \'failed\' && Boolean(park.permit_url) })');
+    expect(page).toContain('parkMetaDescription({ name, needsPermit: park !== \'failed\' && Boolean(park.permit_url), slug: park !== \'failed\' ? park.slug : slug })');
     expect(read('app/park/[slug]/_ParkClient.tsx')).toMatch(/\{park\.permit_url && \(/);
   });
 });
