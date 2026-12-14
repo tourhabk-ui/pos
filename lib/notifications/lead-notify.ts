@@ -119,9 +119,16 @@ export async function notifyOperatorNewLead(params: {
    * рабочий чат видит, дошло ли до него, и кого привязывать, если нет.
    */
   forPartner?: { name: string; outcome: PersonalLeadOutcome | null };
+  /**
+   * Контакт ещё не подтверждён (1551): оператору заявка уйдёт после
+   * подтверждения туристом в боте MAX/Telegram, до того она только здесь.
+   */
+  awaitingContact?: boolean;
 }): Promise<PdAlertResult> {
   const baseUrl = getPublicBaseUrl();
-  const partnerLine = personalDeliveryLine(params.forPartner);
+  const partnerLine = params.awaitingContact
+    ? [params.forPartner ? `Адресат: «${esc(params.forPartner.name)}».` : '', AWAITING_CONTACT_LINE].filter(Boolean).join(' ')
+    : personalDeliveryLine(params.forPartner);
 
   const text = [
     '<b>Новая заявка</b>',
@@ -153,6 +160,9 @@ export async function notifyOperatorNewLead(params: {
     ],
   });
 }
+
+/** Строка рабочему чату о заявке, контакт которой ещё не подтверждён (1551). Без ПД. */
+export const AWAITING_CONTACT_LINE = 'Контакт не подтверждён: компаниям заявка уйдёт после подтверждения туристом в MAX или Telegram.';
 
 /** Исход личной доставки оператору — четыре состояния, не два (§4.0). */
 export type PersonalLeadOutcome =

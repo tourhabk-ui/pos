@@ -113,6 +113,8 @@ import { MY_TRIP_BUTTON, isMyTripAsk, myTripMessage } from '@/lib/requests/my-tr
 import { isMyTripWritePayload, pressMyTripWrite } from '@/lib/requests/my-trip-write';
 import { isMyTripCancelPayload, isMyTripDatePayload } from '@/lib/requests/my-trip-ask';
 import { getPublicBaseUrl } from '@/lib/config';
+import { leadVerifyReplyText, leadVerifyTokenFromStart } from '@/lib/leads/contact-verify';
+import { verifyLeadContact } from '@/lib/leads/contact-verify-service';
 
 type ButtonIntent = 'default' | 'positive' | 'negative';
 
@@ -727,6 +729,8 @@ async function createLeadFromContact(
       source_url: 'https://max.ru',
       source_data: { source: 'max_bot', max_chat_id: chatId, timestamp: new Date().toISOString() },
       status: 'new',
+      // Номер пришёл карточкой контакта из MAX — подтверждён мессенджером (1551).
+      contact_verify: 'max',
     });
     if (!id) console.error('[max/kuzmich] заявка из присланного номера не записана: createLead вернул пусто');
     return id !== null;
@@ -1202,6 +1206,13 @@ async function handleUpdate(update: MaxUpdate, opts?: { verifiedOrigin?: boolean
         await sendChatReplies(update.chat_id, await bindGuestChat(chatKey, update.chat_id));
         return;
       }
+      // Турист подтверждает контакт заявки с формы (1551, правило владельца
+      // 11.12, «да» 14.12): до этого заявка только у администратора.
+      const verifyKey = leadVerifyTokenFromStart(startArg);
+      if (verifyKey !== null) {
+        await maxReply(update.chat_id, leadVerifyReplyText(await verifyLeadContact(verifyKey, 'max')));
+        return;
+      }
       const seatToken = statusTokenFromStart(startArg);
       if (seatToken !== null) {
         // Турист хочет получить ответ оператора на запрос мест сюда.
@@ -1449,6 +1460,12 @@ async function handleUpdate(update: MaxUpdate, opts?: { verifiedOrigin?: boolean
       const typedChatKey = guestKeyFromStart(text);
       if (typedChatKey !== null) {
         await sendChatReplies(chatId, await bindGuestChat(typedChatKey, chatId));
+        return;
+      }
+      // Код подтверждения заявки, набранный текстом (lv_…, 1551).
+      const typedVerifyKey = leadVerifyTokenFromStart(text);
+      if (typedVerifyKey !== null) {
+        await maxReply(chatId, leadVerifyReplyText(await verifyLeadContact(typedVerifyKey, 'max')));
         return;
       }
       const relayed = await captureChatText(chatId, text);

@@ -105,6 +105,8 @@ import { swapDays } from '@/lib/planner/weather-plan-b';
 import { DayCompare } from './DayCompare';
 import { DayPlanB } from './DayPlanB';
 import type { PrintPhoto } from '@/lib/planner/print-html';
+import { LeadContactVerify, parseLeadVerify } from '@/components/leads/LeadContactVerify';
+import type { LeadVerifyLinks } from '@/lib/leads/contact-verify';
 
 const LeafletMap = dynamic(() => import('@/components/shared/LeafletMap'), { ssr: false });
 
@@ -1503,6 +1505,8 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
   const [contactError, setContactError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [done, setDone] = useState(false);
+  // Подтверждение контакта (1551): до него заявка только у менеджера Ведара.
+  const [leadVerify, setLeadVerify] = useState<LeadVerifyLinks | null>(null);
 
   // Refs for scrolling to day card
   const dayRefs = useRef<Map<number, HTMLElement>>(new Map());
@@ -2492,7 +2496,7 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
         }),
       });
       const data = await res.json();
-      if (data.success) setDone(true);
+      if (data.success) { setLeadVerify(parseLeadVerify(data)); setDone(true); }
       else setContactError(data.error ?? 'Ошибка');
     } catch { setContactError('Нет соединения'); }
     finally { setSubmitting(false); }
@@ -2572,9 +2576,12 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
       // уже нельзя.
       <div role="status" className="flex items-start gap-2 rounded-lg p-3 border border-[var(--border)] bg-[var(--bg-card)]">
         <Check className="w-4 h-4 mt-0.5 text-[var(--success)] shrink-0" />
-        <p className="text-sm text-[var(--text-primary)]">
-          Заявка отправлена — менеджер свяжется с вами. План остаётся здесь: его можно сохранить или отправить.
-        </p>
+        <div className="min-w-0 flex-1 space-y-2">
+          <p className="text-sm text-[var(--text-primary)]">
+            {leadVerify ? 'Заявка записана.' : 'Заявка отправлена — менеджер свяжется с вами.'} План остаётся здесь: его можно сохранить или отправить.
+          </p>
+          <LeadContactVerify verify={leadVerify} to="компаниям-партнёрам Ведара" />
+        </div>
       </div>
     ) : !showContact ? (
       <button onClick={() => { setShowContact(true); funnelBeacon('lead_start', 'planner'); }} className="w-full ds-btn ds-btn-primary py-2.5 font-semibold">

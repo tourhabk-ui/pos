@@ -34,6 +34,8 @@ vi.mock('@/lib/tours/date-closure', () => ({ isClosedByPlatform: closedMock }));
 vi.mock('@/lib/leads/create', () => ({ createLeadDetailed: createLeadMock, findRecentLeadByCommentPrefix: findRecentMock }));
 vi.mock('@/lib/notifications/lead-notify', () => ({ notifyPartnerNewLeadPersonally: personalMock, notifyOperatorNewLead: managerMock }));
 vi.mock('@/lib/leads/delivery-outcome', () => ({ recordPartnerDelivery: deliveryMock }));
+const VERIFY = { max_link: 'https://max.ru/bot?start=lv_x', telegram_link: 'https://t.me/bot?start=lv_x', code: 'lv_x' };
+vi.mock('@/lib/leads/contact-verify-service', () => ({ issueLeadContactVerify: async () => VERIFY }));
 vi.mock('@/lib/analytics/self-visit', () => ({ isSelfVisit: selfMock }));
 vi.mock('@/lib/requests/operator-predraft', () => ({ operatorPredraft: predraftMock }));
 vi.mock('@/lib/mcp/request-status', async (orig) => ({
@@ -171,12 +173,14 @@ let ipSeq = 0;
 const freshIp = () => `198.51.100.${(ipSeq += 1)}`;
 
 describe('дверь POST /api/leads/tour-date-question', () => {
-  it('новая заявка: человеку — что это вопрос, а не бронь, и страница заявки; оператору — лично; менеджеру — исход доставки', async () => {
+  it('новая заявка: человеку — что это вопрос, а не бронь, страница заявки и подтверждение контакта; оператору лично — только после подтверждения (1551); менеджеру — сразу', async () => {
     const res = await POST(post(BODY, freshIp()));
     expect(res.status).toBe(200);
     const json = await res.json();
     expect(json.success).toBe(true);
-    expect(json.data.message).toContain('Вопрос отправлен оператору');
+    expect(json.data.message).toContain('Вопрос записан');
+    expect(json.data.message).toContain('подтвердите контакт в MAX или Telegram');
+    expect(json.data.verify).toEqual(VERIFY);
     expect(json.data.message).toContain('Это не бронь — места не закреплены.');
     expect(json.data.page).toContain('key_abc');
     // Номера заявки в ответе нет.
@@ -189,15 +193,13 @@ describe('дверь POST /api/leads/tour-date-question', () => {
     // Переписку открывает ключ новой заявки.
     expect(issueKeyMock).toHaveBeenCalledWith({ leadId: 'lead-1' }, 'partner-lead-form', { opensChat: true });
 
+    expect(lead.contact_verify).toBe('required');
+
     await settle();
-    expect(personalMock).toHaveBeenCalledTimes(1);
-    expect(personalMock.mock.calls[0]![0]).toMatchObject({
-      operatorId: 'op-1', leadId: 'lead-1', name: 'Пётр Вопрос', phone: '+79001234567',
-      routeTitle: TOUR.title, origin: 'форма брони тура на Ведаре', predraft: ['На дату свободных мест в календаре: 0'],
-    });
-    expect(personalMock.mock.calls[0]![0].comment).toContain(PLATFORM_CLOSED_LEAD_NOTE);
-    expect(deliveryMock).toHaveBeenCalledWith('lead-1', 'op-1', { state: 'sent', channel: 'max' });
-    expect(managerMock.mock.calls[0]![0]).toMatchObject({ leadId: 'lead-1', forPartner: { name: 'Берег', outcome: { state: 'sent', channel: 'max' } } });
+    expect(personalMock).not.toHaveBeenCalled();
+    expect(deliveryMock).not.toHaveBeenCalled();
+    expect(managerMock.mock.calls[0]![0]).toMatchObject({ leadId: 'lead-1', forPartner: { name: 'Берег', outcome: null }, awaitingContact: true });
+    expect(managerMock.mock.calls[0]![0].comment).toContain(PLATFORM_CLOSED_LEAD_NOTE);
   });
 
   it('без согласия заявки нет: 400 у галочки, в базу и в уведомления ничего не уходит', async () => {

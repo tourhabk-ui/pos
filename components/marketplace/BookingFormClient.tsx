@@ -26,6 +26,8 @@ import { platformAcceptsPayments } from '@/lib/payments/accepting';
 import { BOOKING_FORM_MAX_PARTICIPANTS, bookingRequestCeiling } from '@/lib/tours/group-size';
 import { TOUR_REQUEST_FORM_TOOL, toolParam } from '@/lib/webmcp/form-attrs';
 import { useWebMcpFormSync } from '@/hooks/use-webmcp-form-sync';
+import { LeadContactVerify, parseLeadVerify } from '@/components/leads/LeadContactVerify';
+import type { LeadVerifyLinks } from '@/lib/leads/contact-verify';
 
 interface BookingFormProps {
   tourId: number;
@@ -141,7 +143,7 @@ interface FormError {
 const DATE_CLOSED_BY_PLATFORM = 'DATE_CLOSED_BY_PLATFORM';
 
 /** Вопрос оператору отправлен: слова сервера и ссылки на страницу заявки и MAX (могут не выдаться). */
-interface AskedState { message: string; page: string | null; maxLink: string | null }
+interface AskedState { message: string; page: string | null; maxLink: string | null; verify: LeadVerifyLinks | null }
 
 /** Поля заявки, которые агент WebMCP может заполнить: по `name`, без галочки согласия. */
 const WEBMCP_FIELDS = ['participants_count', 'tourist_name', 'tourist_phone', 'tourist_email', 'special_requests'] as const;
@@ -512,7 +514,7 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
           pd_consent: pdConsent,
         }),
       });
-      const data = await res.json().catch(() => null) as { success?: unknown; error?: unknown; data?: { message?: unknown; page?: unknown; max_link?: unknown } } | null;
+      const data = await res.json().catch(() => null) as { success?: unknown; error?: unknown; data?: { message?: unknown; page?: unknown; max_link?: unknown; verify?: unknown } } | null;
       if (!res.ok || data?.success !== true) {
         const raw = typeof data?.error === 'string' ? data.error : '';
         const said = /[А-Яа-яЁё]/.test(raw) ? raw : 'Не удалось отправить вопрос. Попробуйте позже или свяжитесь с оператором напрямую.';
@@ -526,6 +528,8 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
         message: str(data.data?.message) ?? 'Вопрос отправлен оператору. Это не бронь — места не закреплены.',
         page: str(data.data?.page),
         maxLink: str(data.data?.max_link),
+        // Подтверждение контакта (1551): до него оператор вопроса не получит.
+        verify: parseLeadVerify(data.data),
       });
     } catch (err) {
       console.error('[BookingForm] вопрос оператору не отправлен', err);
@@ -871,6 +875,7 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
           <MessageSquare className="w-4 h-4 shrink-0 mt-0.5 text-[var(--success)]" aria-hidden="true" />
           <div className="space-y-1.5">
             <p>{asked.message}</p>
+            <LeadContactVerify verify={asked.verify} to={`оператору тура «${tourTitle}»`} />
             {asked.page && (
               <p>
                 <a href={asked.page} className="font-medium text-[var(--ocean)] underline underline-offset-2">Открыть страницу заявки</a>

@@ -6,6 +6,8 @@ import { X, Phone, User, MessageSquare, CheckCircle, Loader2 } from 'lucide-reac
 import { getSourceData } from '@/hooks/useSourceTracker';
 import { useModalDialog } from '@/hooks/use-modal-dialog';
 import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
+import { LeadContactVerify, parseLeadVerify } from '@/components/leads/LeadContactVerify';
+import type { LeadVerifyLinks } from '@/lib/leads/contact-verify';
 
 interface LeadModalProps {
   open: boolean;
@@ -22,6 +24,7 @@ export default function LeadModal({ open, onClose, routeId, routeTitle, sourceUr
   const [pdConsent, setPdConsent] = useState(false);
   const [loading, setLoading]   = useState(false);
   const [done, setDone]         = useState(false);
+  const [leadVerify, setLeadVerify] = useState<LeadVerifyLinks | null>(null);
   const [error, setError]       = useState('');
   const nameRef = useRef<HTMLInputElement>(null);
 
@@ -75,6 +78,7 @@ export default function LeadModal({ open, onClose, routeId, routeTitle, sourceUr
       });
       const json: { success: boolean; error?: string } = await res.json();
       if (json.success) {
+        setLeadVerify(parseLeadVerify(json));
         setDone(true);
       } else {
         setError(json.error ?? 'Произошла ошибка. Попробуйте ещё раз.');
@@ -116,11 +120,15 @@ export default function LeadModal({ open, onClose, routeId, routeTitle, sourceUr
             <div className="py-6 text-center space-y-3">
               <CheckCircle className="w-12 h-12 mx-auto text-[var(--success)]" />
               <h2 className="text-lg font-semibold text-[var(--text-primary)] font-[var(--font-playfair)]">
-                Заявка принята!
+                {leadVerify ? 'Заявка записана' : 'Заявка принята!'}
               </h2>
-              <p className="text-sm text-[var(--text-secondary)]">
-                Мы свяжемся с вами в ближайшее время и подберём удобный вариант тура.
-              </p>
+              {leadVerify ? (
+                <LeadContactVerify verify={leadVerify} />
+              ) : (
+                <p className="text-sm text-[var(--text-secondary)]">
+                  Мы свяжемся с вами в ближайшее время и подберём удобный вариант тура.
+                </p>
+              )}
               <button
                 type="button"
                 onClick={onClose}

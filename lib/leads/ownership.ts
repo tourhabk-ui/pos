@@ -1,6 +1,7 @@
 import { pool } from '@/lib/db-pool';
 import type { JWTPayload } from '@/lib/auth/jwt';
 import { operatorAccess } from '@/lib/operators/team-access';
+import { LEAD_RELEASED_SQL } from '@/lib/leads/contact-verify';
 
 /**
  * Скоуп владения лидом — единая формула для всех эндпоинтов /api/leads/*:
@@ -103,9 +104,11 @@ export function leadScopeCond(scope: LeadScope, nextIdx: number): { cond: string
     case 'none':
       return { cond: ' AND FALSE', vals: [] };
     case 'owner':
+      // Заявка с неподтверждённым контактом — только администратору (1551,
+      // правило владельца 11.12, «да» 14.12): ни своя, ни ничейная кабинету не видна.
       return scope.claimUnowned
-        ? { cond: ` AND (operator_id = $${nextIdx} OR operator_id IS NULL)`, vals: [scope.partnerId] }
-        : { cond: ` AND operator_id = $${nextIdx}`, vals: [scope.partnerId] };
+        ? { cond: ` AND (operator_id = $${nextIdx} OR operator_id IS NULL) AND ${LEAD_RELEASED_SQL}`, vals: [scope.partnerId] }
+        : { cond: ` AND operator_id = $${nextIdx} AND ${LEAD_RELEASED_SQL}`, vals: [scope.partnerId] };
   }
 }
 

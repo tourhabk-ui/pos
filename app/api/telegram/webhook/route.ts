@@ -116,6 +116,8 @@ import { groupMonitor } from '@/lib/telegram/group-monitor';
 import { createLead } from '@/lib/leads/create';
 import { getPublicBaseUrl, isTechnicalHost } from '@/lib/config';
 import { applyLeadStatus, LEAD_STATUS_ACTIONS } from '@/lib/leads/status-action';
+import { leadVerifyReplyText, leadVerifyTokenFromStart } from '@/lib/leads/contact-verify';
+import { verifyLeadContact } from '@/lib/leads/contact-verify-service';
 import {
   handleTelegramAdminTurn,
   TELEGRAM_ADMIN_DENY,
@@ -782,6 +784,8 @@ async function createLeadFromTelegramFlow(
       },
       telegram_chat_id: chatId,
       pd_consent: leadConsentRecord(new Date(consentAt)),
+      // Контакт — сам аккаунт Telegram после «Согласен»: подтверждён мессенджером (1551).
+      contact_verify: 'telegram',
     });
   } catch (err) {
     logSwallowedFailure('telegram/webhook', 'запись заявки после /start lead', err);
@@ -1004,6 +1008,18 @@ async function deliverTelegramUpdate(update: TelegramUpdate): Promise<void> {
       }
 
       return;
+    }
+
+    // /start lv_{ключ} или тот же код текстом — турист подтверждает контакт
+    // заявки с формы (1551, правило владельца 11.12, «да» 14.12). Только в
+    // личном чате и раньше прочих веток: код не уходит ни Кузьмичу, ни в
+    // черновик ответа.
+    if (chatType === 'private') {
+      const verifyKey = leadVerifyTokenFromStart(text);
+      if (verifyKey !== null) {
+        await sendHTML(chatId, leadVerifyReplyText(await verifyLeadContact(verifyKey, 'telegram')));
+        return;
+      }
     }
 
     // Ответ клиенту по заявке (30.10): чат ждёт текст после «Ответить

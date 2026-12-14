@@ -10,6 +10,8 @@ import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import { trackLeadSuccess } from '@/lib/analytics/lead-tracking';
 import { funnelBeacon } from '@/lib/funnel/beacon';
 import { getSourceData } from '@/hooks/useSourceTracker';
+import { LeadContactVerify, parseLeadVerify } from '@/components/leads/LeadContactVerify';
+import type { LeadVerifyLinks } from '@/lib/leads/contact-verify';
 
 const RESUME_STORAGE_KEY = 'vedar-request-resume';
 
@@ -44,6 +46,8 @@ const STEPS = [
 
 export default function RequestClient() {
   const [name, setName]   = useState('');
+  // Подтверждение контакта (1551): до него заявка только у менеджера Ведара.
+  const [leadVerify, setLeadVerify] = useState<LeadVerifyLinks | null>(null);
   const [phone, setPhone] = useState('');
   const [comment, setComment] = useState('');
   const [state, setState] = useState<State>('idle');
@@ -114,6 +118,7 @@ export default function RequestClient() {
           pd_consent_purpose: 'operators',
         }),
       });
+      if (res.ok) setLeadVerify(parseLeadVerify(await res.json().catch(() => null)));
       setState(res.ok ? 'done' : 'error');
       if (res.ok) trackLeadSuccess('request_page');
       if (res.ok && draftToken.current) {
@@ -181,8 +186,12 @@ export default function RequestClient() {
                 <div className="w-16 h-16 rounded-lg bg-[var(--success)]/10 flex items-center justify-center mx-auto mb-4">
                   <CheckCircle className="w-8 h-8 text-[var(--success)]" />
                 </div>
-                <p className="font-semibold text-[var(--text-primary)] mb-1">Заявка принята!</p>
-                <p className="text-sm text-[var(--text-muted)]">Её увидят администратор Ведара и компании на витрине. Ответят по телефону, который вы оставили.</p>
+                <p className="font-semibold text-[var(--text-primary)] mb-1">{leadVerify ? 'Заявка записана' : 'Заявка принята!'}</p>
+                {leadVerify ? (
+                  <LeadContactVerify verify={leadVerify} to="компаниям на витрине" />
+                ) : (
+                  <p className="text-sm text-[var(--text-muted)]">Её увидят администратор Ведара и компании на витрине. Ответят по телефону, который вы оставили.</p>
+                )}
                 <Link href="/" className="inline-block mt-5 text-sm text-[var(--ocean)] hover:underline">
                   Вернуться на главную
                 </Link>

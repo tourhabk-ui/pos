@@ -7,6 +7,8 @@ import Link from 'next/link';
 import { Phone, User, MessageSquare, Calendar, Users, Send, CheckCircle } from 'lucide-react';
 import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
 import { getSourceData } from '@/hooks/useSourceTracker';
+import { LeadContactVerify, parseLeadVerify } from '@/components/leads/LeadContactVerify';
+import type { LeadVerifyLinks } from '@/lib/leads/contact-verify';
 
 const ACTIVITIES = [
   { value: 'volcano',    label: 'Вулканы' },
@@ -34,6 +36,8 @@ export default function ContactClient() {
   const [formState, setFormState] = useState<FormState>('idle');
   const [error, setError]       = useState<string | null>(null);
   const [pdConsent, setPdConsent] = useState(false);
+  // Подтверждение контакта (1551): до него заявка только у менеджера Ведара.
+  const [leadVerify, setLeadVerify] = useState<LeadVerifyLinks | null>(null);
 
   const toggleInterest = (val: string) => {
     setInterests(prev =>
@@ -73,6 +77,7 @@ export default function ContactClient() {
 
       const data = await res.json() as { success?: boolean; error?: string };
       if (res.ok && data.success) {
+        setLeadVerify(parseLeadVerify(data));
         setFormState('success');
       } else {
         setError(data.error ?? 'Не удалось отправить заявку. Попробуйте позже.');
@@ -94,11 +99,15 @@ export default function ContactClient() {
           >
             <CheckCircle className="w-8 h-8" style={{ color: 'var(--success)' }} />
           </div>
-          <h2 className="text-xl font-bold text-[var(--text-primary)] mb-2">Заявка принята</h2>
-          <p className="text-sm text-[var(--text-secondary)]">
-            Спасибо! Наш специалист свяжется с вами в ближайшее время.
-            AI Кузьмич уже подбирает маршрут под ваши пожелания.
-          </p>
+          <h2 className="text-xl font-bold text-[var(--text-primary)] mb-2">{leadVerify ? 'Заявка записана' : 'Заявка принята'}</h2>
+          {leadVerify ? (
+            <LeadContactVerify verify={leadVerify} to="компаниям-партнёрам Ведара" />
+          ) : (
+            <p className="text-sm text-[var(--text-secondary)]">
+              Спасибо! Наш специалист свяжется с вами в ближайшее время.
+              AI Кузьмич уже подбирает маршрут под ваши пожелания.
+            </p>
+          )}
           <Link
             href="/"
             className="inline-block mt-6 px-6 py-2.5 rounded-lg text-sm font-medium text-white"

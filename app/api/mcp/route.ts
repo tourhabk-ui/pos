@@ -114,6 +114,8 @@ import { getPublicBaseUrl } from '@/lib/config';
 // теми же функциями, какими их находят сами инструменты.
 import { handoffTargetForTool } from '@/lib/mcp/handoff-targets';
 import { handleSkillMethod, serverCapabilities } from '@/lib/mcp/skills/registry';
+import { issueLeadContactVerify } from '@/lib/leads/contact-verify-service';
+import { contactVerifyForEntry, leadVerifyAgentLine } from '@/lib/leads/contact-verify';
 
 export const dynamic = 'force-dynamic';
 
@@ -821,14 +823,23 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
     source_data: leadSource,
     pd_consent,
     is_self: ctx.self,
+    // Контакт назвал агент — неподтверждённый (1551, «да» 14.12): оператору
+    // заявка уйдёт после подтверждения человеком в боте MAX/Telegram. Чат
+    // Кузьмича в Telegram/MAX — контакт из мессенджера (lib/leads/create).
+    contact_verify: 'required',
   });
   if (!saved) {
     await releaseWriteSlot(admitted.slot);
     throw new McpUserError('Не удалось сохранить заявку — попробуйте позже', 'save_failed');
   }
   const leadId = saved.id;
-  // Оператор тура известен, и заявка — ему: лично, как с формы на сайте.
-  if (saved.created && !ctx.self && tour.operator_id) {
+  // Оператор тура известен, и заявка — ему: лично, как с формы на сайте, —
+  // если контакт уже подтверждён мессенджером (чат Кузьмича в Telegram/MAX).
+  // Иначе — после подтверждения человеком в боте (1551,
+  // lib/leads/contact-verify-service), до того заявку видит менеджер Ведара.
+  const verify = await issueLeadContactVerify(leadId);
+  const released = contactVerifyForEntry(currentLeadEntry()?.entry) !== 'required';
+  if (saved.created && !ctx.self && tour.operator_id && released) {
     notifyPartnerPersonallyAboutMcpLead({
       operatorId: tour.operator_id,
       leadId,
@@ -847,7 +858,7 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
   const offersChat = !ctx.self && Boolean(tour.operator_id);
   const keyTail = await issueKeyWithNotify({ leadId }, BOOKING_REQUEST_TOOL.name, parsed.data.notify_url, 'request', { opensChat: saved.created && offersChat, offersChat, onIssued: collectIssued(ctx, BOOKING_REQUEST_TOOL.name) });
   // Оператор может и не ходить в закрытую Ведаром дату: другие компании к месту — последним блоком, после ссылки статуса.
-  return accepted + keyTail + (platformClosed ? await othersOnDate() : '');
+  return accepted + leadVerifyAgentLine(verify) + keyTail + (platformClosed ? await othersOnDate() : '');
 }
 
 // ── request_charter (решение владельца 10.10) ─────────────────
@@ -1153,6 +1164,8 @@ async function executeCreateLead(rawArgs: Record<string, unknown>, ctx: McpCallC
     // Заказ машины через create_lead (10.10: две вахтовки на Горелый) — не
     // подбор тура: менеджеру уходит как есть, без AI-подбора туров к нему.
     skip_ai_processing: tripPart !== undefined || isVehicleOrder(leadComment),
+    // Контакт назвал агент — до подтверждения в боте заявка только у менеджера (1551).
+    contact_verify: 'required',
   });
   if (!leadId) {
     await releaseWriteSlot(admitted.slot);
@@ -1161,7 +1174,8 @@ async function executeCreateLead(rawArgs: Record<string, unknown>, ctx: McpCallC
   // Номер не называется, как и у заявки на бронь: createLead на точном дубле
   // возвращает номер ПРЕЖНЕЙ заявки, и совпавший номер подтверждал бы, что
   // такой телефон с таким текстом уже писал (проверка MCP 29.09).
-  return 'Заявка принята. Менеджер Ведара свяжется по указанному телефону.' + planAttachNote(planAttach)
+  const verify = await issueLeadContactVerify(leadId);
+  return 'Заявка принята. Менеджер Ведара свяжется по указанному телефону.' + planAttachNote(planAttach) + leadVerifyAgentLine(verify)
     + await issueKeyWithNotify({ leadId }, CREATE_LEAD_TOOL.name, parsed.data.notify_url, 'request', { onIssued: collectIssued(ctx, CREATE_LEAD_TOOL.name) })
     + requestConfirmNote();
 }

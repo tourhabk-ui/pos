@@ -4,8 +4,7 @@ import { pool } from '@/lib/db-pool';
 import { telegramService } from '@/lib/notifications/telegram';
 import { requireRole } from '@/lib/auth/middleware';
 import type { JWTPayload } from '@/lib/auth/jwt';
-import { notifyOperatorNewLead, notifyPartnerNewLeadPersonally } from '@/lib/notifications/lead-notify';
-import { recordPartnerDelivery } from '@/lib/leads/delivery-outcome';
+import { notifyOperatorNewLead } from '@/lib/notifications/lead-notify';
 import { createRateLimiter, getTrustedClientIp } from '@/lib/rate-limit';
 import { leadProcessor } from '@/lib/services/operators/lead-processor.service';
 import { createLeadDetailed } from '@/lib/leads/create';
@@ -28,6 +27,7 @@ import { withLeadOrigin, type LeadOriginInput } from '@/lib/leads/origin';
 import { visitorFromHeaders } from '@/lib/funnel/record';
 import { aiFoundSubstance, AI_SCORE_LABEL, NO_TOUR_MATCHED } from '@/lib/leads/ai-notice';
 import { leadContact, LEAD_PHONE_INVALID } from '@/lib/leads/lead-phone';
+import { issueLeadContactVerify } from '@/lib/leads/contact-verify-service';
 
 /** Строка списка: поля для подписи «откуда» и всё прочее как есть. */
 type LeadOriginRow = LeadOriginInput & Record<string, unknown>;
@@ -229,6 +229,9 @@ export async function POST(req: NextRequest) {
     is_self: isSelf,
     // Суточный хэш визита в шаге воронки «заявка записана» (#4237), как у брони тура.
     visitor: visitorFromHeaders(req.headers, getTrustedClientIp(req.headers)),
+    // Контакт введён в открытую форму — до подтверждения в боте MAX/Telegram
+    // заявка только у администратора (1551, правило владельца 11.12, «да» 14.12).
+    contact_verify: 'required',
   });
 
   if (!created) {
@@ -262,11 +265,6 @@ export async function POST(req: NextRequest) {
   // Уведомления: лично оператору, которому заявка адресована (если он
   // привязан к MAX/Telegram), затем рабочему чату платформы — с исходом личной
   // доставки. Ответ туристу их не ждёт; отказ — в лог, не в тишину.
-  const sourceKind = typeof source_data?.source === 'string' ? source_data.source : '';
-  const origin = sourceKind === 'operator_page'
-    ? 'форма на вашей странице на Ведаре'
-    : sourceKind === 'partner_widget' ? 'виджет на вашем сайте'
-      : sourceKind === 'partner_site' ? 'форма на вашем сайте' : 'форма на Ведаре';
   const partner = operator;
   // Одна заявка — одно сообщение в рабочий чат (разбор 11.12: на одну заявку с
   // /contact приходили «Лид — Человек · 50/100», следом дубль «Новая заявка» и
@@ -276,18 +274,13 @@ export async function POST(req: NextRequest) {
   // за сутки), чтобы заявка не осталась вовсе без сигнала. Заявке оператору
   // «Новая заявка» нужна всегда: в ней исход личной доставки ему.
   const adminCardSent = adminCardSentFor(created);
+  // Ключ подтверждения контакта (1551). Лично оператору заявка уходит только
+  // после подтверждения в боте (lib/leads/contact-verify-service →
+  // releaseVerifiedLead); повтор уже подтверждённой заявки ключа не получает
+  // и оператору второй раз не шлётся. Ключ не записался — заявка остаётся у
+  // администратора, форма говорит об этом словами.
+  const verify = await issueLeadContactVerify(leadId);
   void (async () => {
-    const personal = partner
-      ? await notifyPartnerNewLeadPersonally({
-          operatorId: partner.id, leadId, name, phone, comment,
-          routeTitle: route_title, origin, sourceUrl: source_url,
-          // Своя проба (1145) — без переписки: партнёру некому отвечать.
-          chat: !isSelf,
-        })
-      : null;
-    // Итог личной доставки — в журнал заявки: «дошла ли до оператора» должно
-    // отвечаться данными, а не вопросом оператору (владелец 15.10).
-    if (partner && personal) await recordPartnerDelivery(leadId, partner.id, personal);
     if (!partner && adminCardSent) return;
     await notifyOperatorNewLead({
       leadId,
@@ -295,7 +288,8 @@ export async function POST(req: NextRequest) {
       phone,
       comment:    comment,
       routeTitle: route_title,
-      forPartner: partner ? { name: partner.name ?? widgetSlug ?? partner.id, outcome: personal } : undefined,
+      forPartner: partner ? { name: partner.name ?? widgetSlug ?? partner.id, outcome: null } : undefined,
+      awaitingContact: true,
     });
   })().catch((e: unknown) => {
     console.error(`[leads] уведомления о заявке ${leadId} не отправлены:`, e instanceof Error ? e.message : e);
@@ -311,7 +305,12 @@ export async function POST(req: NextRequest) {
   const key = partner
     ? await issueRequestKey({ leadId }, LEAD_FORM_KEY_NAME, { opensChat: created.created && !isSelf })
     : null;
-  return NextResponse.json({ success: true, id: leadId, ...(partner ? requestPageLinks(key) : {}) }, { status: 201 });
+  return NextResponse.json({
+    success: true, id: leadId, ...(partner ? requestPageLinks(key) : {}),
+    // Подтверждение контакта: ссылки в ботов и код. null — подтверждать нечего
+    // (повтор уже подтверждённой) или ключ не записался.
+    verify,
+  }, { status: 201 });
 }
 
 function escHtml(s: string): string {

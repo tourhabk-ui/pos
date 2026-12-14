@@ -1,0 +1,154 @@
+/**
+ * Подтверждение контакта заявки (1551, правило владельца 11.12, «да» 14.12)
+ * на настоящем PostgreSQL: неподтверждённая заявка не видна кабинету, не
+ * попадает в очередь добивки и в передачу через сутки молчания; «Старт» с
+ * ключом lv_ подтверждает её ровно один раз и отпускает адресатам.
+ *
+ * Своя база `lead_contact_verify_test`. Запуск ТРЕБУЕТ базы:
+ * KERNEL_PG_TEST_URL=postgresql://user:pass@host/db. Без неё файл честно
+ * пропускается — «не прогнано», а не «прошло».
+ */
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { PD_CONSENT_OPERATORS_VERSION, PD_CONSENT_VERSION } from '@/lib/legal/pd-consent';
+import { createTestDatabase } from '../helpers/pg-schema';
+
+vi.mock('@/lib/notifications/pd-alert', () => ({
+  sendPdAlert: vi.fn(async () => ({ channel: 'max', delivered: true, reason: 'test' })),
+}));
+const personal = vi.hoisted(() => vi.fn(async () => ({ state: 'delivered', channel: 'max' })));
+vi.mock('@/lib/notifications/lead-notify', async (orig) => ({
+  ...(await orig<typeof import('@/lib/notifications/lead-notify')>()),
+  notifyPartnerNewLeadPersonally: personal,
+}));
+vi.mock('@/lib/partners/channel-link', async (orig) => ({
+  ...(await orig<typeof import('@/lib/partners/channel-link')>()),
+  maxBot: () => 'https://max.ru/vedar_test_bot',
+  telegramBot: () => 'vedar_test_bot',
+}));
+
+const PG_URL = process.env.KERNEL_PG_TEST_URL ?? '';
+const withPg = PG_URL ? describe : describe.skip;
+if (!PG_URL) {
+  console.warn('[lead-contact-verify.pg] KERNEL_PG_TEST_URL не задан — интеграционные тесты пропущены (не прогнаны, а не зелёные)');
+}
+
+const TEST_DB = 'lead_contact_verify_test';
+
+withPg('подтверждение контакта заявки (1551)', () => {
+  let pool: any;
+  let partnerA = '';
+  const ids: Record<string, string> = {};
+
+  beforeAll(async () => {
+    const { Pool } = await import('pg');
+    const dbUrl = await createTestDatabase(PG_URL, TEST_DB);
+    pool = new Pool({ connectionString: dbUrl, max: 4 });
+    process.env.DATABASE_URL = dbUrl;
+    process.env.DATABASE_SSL = 'false';
+
+    const p = await pool.query(
+      `INSERT INTO partners (name, category, contact, is_verified, is_public, slug, max_chat_id)
+       VALUES ('Оператор А', 'operator', '{"phone":"+70000000000"}', TRUE, TRUE, 'op-verify-a', 7100001) RETURNING id::text AS id`,
+    );
+    partnerA = p.rows[0].id;
+
+    const lead = async (name: string, operatorId: string | null, age: string, required: boolean, sourceData: object, consent: string) => {
+      const r = await pool.query(
+        `INSERT INTO leads (name, phone, comment, status, operator_id, source_data, created_at, pd_consent_version, contact_verify_required)
+         VALUES ($1, '+79990003344', 'тест', 'new', $2, $3::jsonb, NOW() - $4::interval, $5, $6) RETURNING id::text AS id`,
+        [name, operatorId, JSON.stringify(sourceData), age, consent, required],
+      );
+      return r.rows[0].id as string;
+    };
+    // U1 — без адресата, 3 часа, контакт не подтверждён; O1 — такая же прежняя (до 1551).
+    ids.u1 = await lead('Без адресата неподтв.', null, '3 hours', true, { interests: ['hiking'] }, PD_CONSENT_OPERATORS_VERSION);
+    ids.o1 = await lead('Без адресата прежняя', null, '3 hours', false, { interests: ['hiking'] }, PD_CONSENT_OPERATORS_VERSION);
+    // U2 — адресована А при записи, 10 дней, не подтверждена: молчанием адресата не считается.
+    ids.u2 = await lead('Адресату неподтв.', partnerA, '10 days', true, { addressed_at_creation: true }, PD_CONSENT_VERSION);
+  }, 300_000);
+
+  afterAll(async () => {
+    const { pool: appPool } = await import('@/lib/db-pool');
+    await Promise.resolve(appPool.end()).catch(() => undefined);
+    await pool?.end().catch(() => undefined);
+  });
+
+  it('миграция: колонки и CHECK канала', async () => {
+    const cols = await pool.query(
+      `SELECT column_name FROM information_schema.columns WHERE table_name = 'leads' AND column_name LIKE 'contact_verif%' ORDER BY 1`,
+    );
+    expect(cols.rows.map((r: { column_name: string }) => r.column_name)).toEqual([
+      'contact_verified_at', 'contact_verified_via', 'contact_verify_expires_at', 'contact_verify_required', 'contact_verify_token_hash',
+    ]);
+    await expect(pool.query(`UPDATE leads SET contact_verified_via = 'sms' WHERE id = $1`, [ids.o1])).rejects.toThrow(/leads_contact_verified_via_check/);
+  });
+
+  it('кабинет: неподтверждённую не видит ни адресат, ни допущенный к ничейным', async () => {
+    const { leadScopeCond } = await import('@/lib/leads/ownership');
+    const cond = leadScopeCond({ kind: 'owner', partnerId: partnerA, claimUnowned: true }, 1);
+    const { rows } = await pool.query(`SELECT id::text AS id FROM leads WHERE TRUE${cond.cond}`, cond.vals);
+    const seen = rows.map((r: { id: string }) => r.id);
+    expect(seen).toContain(ids.o1);
+    expect(seen).not.toContain(ids.u1);
+    expect(seen).not.toContain(ids.u2);
+    const admin = leadScopeCond({ kind: 'admin' }, 1);
+    const all = await pool.query(`SELECT id::text AS id FROM leads WHERE TRUE${admin.cond}`);
+    expect(all.rows.map((r: { id: string }) => r.id)).toEqual(expect.arrayContaining([ids.u1, ids.u2, ids.o1]));
+  });
+
+  it('очередь: неподтверждённой нет ни в добивке, ни в передаче через сутки', async () => {
+    const { FOLLOWUP_LEADS_SQL, FOLLOWUP_LEADS_PARAMS } = await import('@/lib/leads/followup-scope');
+    const { rows } = await pool.query(FOLLOWUP_LEADS_SQL, [...FOLLOWUP_LEADS_PARAMS]);
+    const found = rows.map((r: { id: string }) => r.id);
+    expect(found).toContain(ids.o1);
+    expect(found).not.toContain(ids.u1);
+    expect(found).not.toContain(ids.u2);
+  });
+
+  it('«Старт» с ключом: один раз подтверждает, адресату — лично; повтор — «уже»; чужой ключ — «не найдена»', async () => {
+    const { issueLeadContactVerify, verifyLeadContact } = await import('@/lib/leads/contact-verify-service');
+    // Прежней заявке (без требования) ключ не выдаётся.
+    expect(await issueLeadContactVerify(ids.o1)).toBeNull();
+    const links = await issueLeadContactVerify(ids.u2);
+    expect(links?.telegram_link).toMatch(/^https:\/\/t\.me\/vedar_test_bot\?start=lv_[A-Za-z0-9_-]{32}$/);
+    const token = links!.code.slice(3);
+    const stored = await pool.query(`SELECT contact_verify_token_hash AS h FROM leads WHERE id = $1`, [ids.u2]);
+    expect(stored.rows[0].h).not.toBe(token);
+    expect(stored.rows[0].h).toMatch(/^[0-9a-f]{64}$/);
+
+    expect(await verifyLeadContact(token, 'telegram')).toEqual({ ok: true, already: false });
+    await vi.waitFor(() => expect(personal).toHaveBeenCalledTimes(1));
+    expect(personal).toHaveBeenCalledWith(expect.objectContaining({ operatorId: partnerA, leadId: ids.u2 }));
+    const row = await pool.query(`SELECT contact_verified_via AS via, contact_verified_at IS NOT NULL AS ok FROM leads WHERE id = $1`, [ids.u2]);
+    expect(row.rows[0]).toEqual({ via: 'telegram', ok: true });
+    const log = await pool.query(`SELECT action FROM lead_activity_log WHERE lead_id = $1 AND action = 'contact_verified'`, [ids.u2]);
+    expect(log.rows).toHaveLength(1);
+
+    expect(await verifyLeadContact(token, 'max')).toEqual({ ok: true, already: true });
+    expect(personal).toHaveBeenCalledTimes(1);
+    expect(await verifyLeadContact('Z'.repeat(32), 'max')).toEqual({ ok: false, reason: 'not_found' });
+  });
+
+  it('устаревший ключ не подтверждает', async () => {
+    const { issueLeadContactVerify, verifyLeadContact } = await import('@/lib/leads/contact-verify-service');
+    const links = await issueLeadContactVerify(ids.u1);
+    await pool.query(`UPDATE leads SET contact_verify_expires_at = NOW() - INTERVAL '1 minute' WHERE id = $1`, [ids.u1]);
+    expect(await verifyLeadContact(links!.code.slice(3), 'max')).toEqual({ ok: false, reason: 'expired' });
+  });
+
+  it('после подтверждения: ничейная — в очереди; сутки молчания адресата считаются от подтверждения', async () => {
+    const { issueLeadContactVerify, verifyLeadContact } = await import('@/lib/leads/contact-verify-service');
+    const links = await issueLeadContactVerify(ids.u1);
+    expect(await verifyLeadContact(links!.code.slice(3), 'max')).toEqual({ ok: true, already: false });
+
+    const { FOLLOWUP_LEADS_SQL, FOLLOWUP_LEADS_PARAMS } = await import('@/lib/leads/followup-scope');
+    let found = (await pool.query(FOLLOWUP_LEADS_SQL, [...FOLLOWUP_LEADS_PARAMS])).rows.map((r: { id: string }) => r.id);
+    expect(found).toContain(ids.u1);
+    // U2 подтверждена только что: адресат видит её с этой минуты — не молчит.
+    expect(found).not.toContain(ids.u2);
+    // Подтверждена 10 дней назад — сутки рабочего времени прошли: уходит другим.
+    await pool.query(`UPDATE leads SET contact_verified_at = NOW() - INTERVAL '10 days' WHERE id = $1`, [ids.u2]);
+    found = (await pool.query(FOLLOWUP_LEADS_SQL, [...FOLLOWUP_LEADS_PARAMS])).rows.map((r: { id: string }) => r.id);
+    expect(found).toContain(ids.u2);
+  });
+});
