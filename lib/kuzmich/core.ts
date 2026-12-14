@@ -12,6 +12,8 @@ import { travelFactsBlock } from '@/lib/kuzmich/travel-facts';
 import { toolSource } from '@/lib/kuzmich/answer-sources';
 import { seasonFactsBlock } from '@/lib/kuzmich/season-facts';
 import { completeTourList, completionSources, questionQueries, type ToursCall } from '@/lib/kuzmich/tour-list-complete';
+import { askedOperator } from '@/lib/telegram/tourist-tours';
+import { parseTourLines } from '@/lib/agents/eval/commercial-checks';
 import { missingKindJournal, questionKindWords } from '@/lib/kuzmich/missing-kind';
 import { VEDAR_SEATS_CATALOG_WORDS } from '@/lib/tours/seats-origin';
 import { sellerLegalName, sellerRequisitesLine } from '@/lib/tours/seller-requisites';
@@ -3176,10 +3178,15 @@ export async function completeAnswerTours(
   surface: ToolSurface = {},
 ): Promise<{ text: string; source: string; missing: string }> {
   const seller = await resolveSellerInText(question);
-  const sellerNamed = seller?.kind === 'seller' && !seller.partialName;
+  // Опечатка в имени компании («лагуны експедиции», прогон 07.12) резолвер
+  // продавца не узнаёт, и дописка «Кто проводит» приписывала ответу тур
+  // другой компании (#3494). Имя компании из каталога с одной опечаткой —
+  // тоже вопрос о продавце.
+  const catalog = await executeTool('get_tours', {}, { ...surface, question });
+  const sellerNamed = (seller?.kind === 'seller' && !seller.partialName)
+    || askedOperator(question, parseTourLines(catalog).map((t) => ({ operator_name: t.operator }))) !== null;
   // Вопрос — инструменту: месяц из него отбирает туры по сезону (21.11).
   const asked: ToolSurface = { ...surface, question };
-  const catalog = await executeTool('get_tours', {}, asked);
   const extra: ToursCall[] = [];
   for (const q of sellerNamed ? [] : questionQueries(question, catalog)) {
     if (toursCalls.some((c) => c.query.toLowerCase() === q)) continue;
