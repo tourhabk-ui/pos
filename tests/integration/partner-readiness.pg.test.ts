@@ -1060,7 +1060,15 @@ withPg('готовность партнёра: факты из базы', () => 
       const { r } = await census();
       const { buildSeasonReadinessText } = await import('@/lib/bookings/season-readiness-census');
       const out = JSON.stringify(r) + buildSeasonReadinessText(r);
-      for (const pd of ['Иван', 'Петров', 'Пётр', '900', '111-22-33', '79001112233', 'test booking']) expect(out).not.toContain(pd);
+      // Три цифры «900» — не улика: они есть в UUID компании общей базы
+      // (Край Вулканов, …b90043…) и могут попасть в счётчик дат. Телефоны
+      // сцены узнаются по записи, которой в UUID и в числе не бывает.
+      const leaked = [
+        'Иван', 'Петров', 'Пётр', 'test booking',
+        '111-22-33', '111 22 33', '000-00-01', '999-88-77',
+        '79001112233', '79000000001', '79009998877',
+      ];
+      for (const pd of leaked) expect(out).not.toContain(pd);
     });
 
     it('правило пробной брони в SQL совпадает с isTestTouristName', async () => {
