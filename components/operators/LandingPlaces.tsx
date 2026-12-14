@@ -57,9 +57,12 @@ export function LandingPlaces({ result }: { result: LandingPlacesResult }) {
       <h2 id="landing-places-title" className="ds-h2 mb-2">Куда водит</h2>
       {result.state === 'failed' ? (
         // Третий исход (§4.0): «не прочиталось» — не «мест нет» и не «всё спокойно».
-        <p className="text-sm text-[var(--text-secondary)]">
-          Обстановку по местам туров сейчас прочитать не удалось — это не значит, что предупреждений нет.
-          Она есть на страницах самих туров и мест.
+        // Эскиз 14.12 (PASS #4350): вместо «прочитать не удалось» — одна строка-ссылка
+        // на /safety. Простая ссылка, не блок-предупреждение, без стекла.
+        <p className="text-sm">
+          <Link href="/safety" className="inline-flex items-center text-[var(--ocean)] underline underline-offset-2" style={{ minHeight: 44 }}>
+            Предупреждения МЧС и закрытия — на странице безопасности
+          </Link>
         </p>
       ) : (
         <>

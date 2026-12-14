@@ -28,6 +28,8 @@ import { splitAboutLegal, splitFeaturesLegal, legalPaymentLine, stripSmallGroups
 
 const G1 = '/api/images/s3/photos/mestechko/kurilskoe-ozero-01.jpg';
 const G2 = '/api/images/s3/photos/mestechko/mys-mayachnyy-04.jpg';
+// Эскиз 14.12: главное фото «Местечка» вместо вертолёта kurilskoe-ozero-01.
+const G_HERO2 = '/api/images/s3/photos/mestechko/oblet-vilyuchinskiy-mutnovskiy-gorelyy-02.jpg';
 
 const MESTECHKO = {
   id: 'p-m', slug: 'mestechko', name: 'Местечко Камчатка', category: 'operator',
@@ -94,7 +96,7 @@ describe('редизайн страницы оператора 14.12', { timeout
   it('главный снимок — нарезанные WebP: srcSet содержит .320.webp', async () => {
     await renderPage();
     const heroImg = document.querySelector('section figure img')!;
-    expect(heroImg.getAttribute('srcset') ?? '').toContain('kurilskoe-ozero-01.320.webp 320w');
+    expect(heroImg.getAttribute('srcset') ?? '').toContain('oblet-vilyuchinskiy-mutnovskiy-gorelyy-02.320.webp 320w');
     expect(heroImg.getAttribute('fetchpriority')).toBe('high');
   });
 
@@ -160,7 +162,7 @@ describe('редизайн страницы оператора 14.12', { timeout
     await renderPage({ ...MESTECHKO, slug: 'fishingkam', gallery_credits: { [G1]: 'Кто-то', [G2]: 'Кто-то' } });
     expect(document.body.textContent).not.toMatch(/Фото:/);
     cleanup();
-    await renderPage({ ...MESTECHKO, gallery_credits: { [G1]: 'владелец платформы', [G2]: 'владелец платформы' } });
+    await renderPage({ ...MESTECHKO, gallery_credits: { [G1]: 'владелец платформы', [G2]: 'владелец платформы', [G_HERO2]: 'владелец платформы' } });
     expect(document.body.textContent).not.toMatch(/Фото:/);
     expect(document.querySelector('section figure img')!.getAttribute('alt')).toBe('');
   });
@@ -199,5 +201,20 @@ describe('замечания ревью #4350', () => {
   it('«для небольших групп» снимается и в вынесенных предложениях', () => {
     const r = splitAboutLegal('Оплата для небольших групп — по договору.');
     expect(r.moved.join(' ')).not.toMatch(/небольших групп/);
+  });
+});
+
+describe('главное фото «Местечка» — не вертолёт с первой карточки тура (Эскиз 14.12)', () => {
+  beforeEach(() => cleanup());
+  it('пока в базе kurilskoe-ozero-01 — показывается другой кадр компании без людей',
+    async () => {
+    await renderPage();
+    const src = document.querySelector('section figure img')!.getAttribute('src') ?? '';
+    expect(src).toContain('oblet-vilyuchinskiy-mutnovskiy-gorelyy-02');
+    expect(document.body.innerHTML).not.toMatch(/section figure[^]*kurilskoe-ozero-01/);
+  });
+  it('«Камчатская рыбалка» с тем же адресом не подменяется', async () => {
+    await renderPage({ ...MESTECHKO, slug: 'fishingkam' });
+    expect(document.querySelector('section figure img')!.getAttribute('src') ?? '').toContain('kurilskoe-ozero-01');
   });
 });
