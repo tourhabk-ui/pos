@@ -76,6 +76,48 @@ export function isWinterTour(t: LandingBlockTour): boolean {
   return Number.isFinite(span) && span < 365 * 86_400_000 && (a >= 11 ? b <= 4 || b >= a : b <= 4 && b >= a);
 }
 
+
+/**
+ * Зимние выезды страницы сияния, которые раньше показывала локальная проверка:
+ * два однодневных выезда за город и зимний маршрут с ночёвками.
+ * Порядок закреплён, чтобы ближайшая дата и жребий дня не меняли тройку.
+ */
+export const AURORA_PREFERRED_SLUGS = [
+  'lagexp-dva-vulkana-avachinskij-pereval',
+  'lagexp-k-domashnim-vulkanam-na-vezdekhode-sever-truck',
+  'lagexp-kamchatka-na-maksimum-zimnij-marshrut',
+] as const;
+
+export function isFishingTour(t: Pick<LandingBlockTour, 'title' | 'activity_type'>): boolean {
+  if ((t.activity_type ?? '').toLowerCase() === 'fishing') return true;
+  return /рыбал/i.test(t.title);
+}
+
+function hasOwnTourCover(t: LandingBlockTour): boolean {
+  return Boolean(t.cover && isOwnImageUrl(t.cover));
+}
+
+/**
+ * До трёх зимних выездов для /severnoe-siyanie-na-kamchatke.
+ * Только туры из выборки страницы, без рыбалки и без карточки без своего фото.
+ * Сначала закреплённые выезды, если они есть в базе; остальные — по slug.
+ */
+export function selectAuroraTours(rows: readonly LandingBlockTour[]): LandingBlockTour[] {
+  const eligible = rows.filter((t) => isWinterTour(t) && !isFishingTour(t) && hasOwnTourCover(t));
+  const rank = (t: LandingBlockTour) => {
+    const i = (AURORA_PREFERRED_SLUGS as readonly string[]).indexOf(t.slug ?? '');
+    return i === -1 ? AURORA_PREFERRED_SLUGS.length : i;
+  };
+  return [...eligible].sort((a, b) => {
+    const d = rank(a) - rank(b);
+    if (d !== 0) return d;
+    const sa = a.slug ?? '';
+    const sb = b.slug ?? '';
+    if (sa !== sb) return sa < sb ? -1 : 1;
+    return String(a.id) < String(b.id) ? -1 : String(a.id) > String(b.id) ? 1 : 0;
+  }).slice(0, 3);
+}
+
 export function tourMatchesSpec(t: LandingBlockTour, spec: LandingTourSpec): boolean {
   switch (spec.kind) {
     case 'none': return false;
@@ -125,6 +167,9 @@ export const loadLandingTours = cache(async (slug: string, spec: LandingTourSpec
     const rows = await loadPublicTours();
     if (rows === null) throw new Error('туры не прочитаны');
     const picked = rows.filter((r) => tourMatchesSpec(r, spec));
+    // Страница сияния: состав не должен зависеть от ближайшей даты и жребия дня.
+    // На проде 15.12 кругом компаний в тройку попали две зимние рыбалки.
+    if (slug === 'severnoe-siyanie-na-kamchatke') return selectAuroraTours(picked);
     // Кругом компаний (#3988): в блоке восемь мест, и без круга их все могла
     // занять одна компания с местами на сегодня. Подпись — OFFER_ORDER_NOTE_TURNS.
     return orderOffersByCompanyTurns(picked, (r) => ({ id: r.id, nearestFreeDate: r.next_open_date ?? null, anyDayOpen: r.any_day_open ?? null, partnerId: r.operator_id })).slice(0, landingToursMax(slug));
