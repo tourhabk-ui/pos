@@ -19,13 +19,25 @@ import type { FeatureItem } from '@/lib/operators/profile-parse';
 const SENTENCES = /[^.!?…]+(?:[.!?…]+|$|\n)\s*/g;
 
 /** Предложение о договоре или оплате на счёт. */
-const CONTRACT_OR_PAYMENT = /(?<![а-яё])(?:договор[а-яё]*|оплат[а-яё]*|предоплат[а-яё]*|расч[её]т[а-яё]*|на\s+(?:банковский\s+|расч[её]тный\s+)?сч[её]т)(?![а-яё])/i;
+// Целыми формами: «по договорённости» — не договор, «расчёт маршрута» — не оплата
+// (ревью Bugbot #4350). «на счёт» — только банковский/расчётный счёт или «на счёт юрлица/компании».
+const CONTRACT_OR_PAYMENT = /(?<![а-яё])(?:договор(?:а|у|ом|е|ы|ов|ам|ами|ах)?|оплат(?:а|ы|е|у|ой|ою)|оплатить|оплачива[а-яё]*|предоплат(?:а|ы|е|у|ой|ою)|на\s+(?:(?:банковский|расч[её]тный)\s+)?сч[её]т\s+(?:юридического\s+лица|компании|юрлица)|на\s+(?:банковский|расч[её]тный)\s+сч[её]т)(?![а-яё])/i;
 
 /** «для небольших групп», «в небольших группах», «небольшими группами» — без числа, но о размере группы. */
 const SMALL_GROUPS = /\s*(?<![а-яё])(?:(?:для|в)\s+)?(?:небольш|мал|маленьк)[а-яё]*\s+групп(?:а|ы|е|у|ой|ах|ами|ам)?(?![а-яё])/gi;
 
+/** Сокращения с точкой, после которых предложение не кончается: «ул.», «г.», «д.», «т. д.». */
+const ABBR = /(?:^|[\s(«"])(?:ул|г|д|кв|обл|пос|с|стр|корп|оф|т|д|п|им|пр|руб|тыс|км|см|ч|мин|тел)\.$/i;
+
 function splitSentences(text: string): string[] {
-  return text.match(SENTENCES) ?? [text];
+  const raw = text.match(SENTENCES) ?? [text];
+  const out: string[] = [];
+  for (const part of raw) {
+    const prev = out[out.length - 1];
+    if (prev !== undefined && ABBR.test(prev.trimEnd())) out[out.length - 1] = prev + part;
+    else out.push(part);
+  }
+  return out;
 }
 
 export function stripSmallGroups(text: string): string {
@@ -41,7 +53,7 @@ export function splitAboutLegal(about: string | null): { about: string | null; m
   const moved: string[] = [];
   const kept: string[] = [];
   for (const s of splitSentences(about)) {
-    if (CONTRACT_OR_PAYMENT.test(s)) moved.push(s.trim());
+    if (CONTRACT_OR_PAYMENT.test(s)) moved.push(stripSmallGroups(s).trim());
     else kept.push(s);
   }
   const rest = stripSmallGroups(kept.join('')).trim();
@@ -55,9 +67,9 @@ export function splitFeaturesLegal(features: readonly FeatureItem[]): { features
   for (const f of features) {
     if (CONTRACT_OR_PAYMENT.test(f.title)) {
       const desc = (f.desc ?? '').trim();
-      moved.push(desc ? (/[.!?…]$/.test(desc) ? desc : `${desc}.`) : `${f.title.trim()}.`);
+      moved.push(stripSmallGroups(desc ? (/[.!?…]$/.test(desc) ? desc : `${desc}.`) : `${f.title.trim()}.`));
     } else {
-      kept.push(f.desc ? { ...f, desc: stripSmallGroups(f.desc) } : f);
+      kept.push({ ...f, title: stripSmallGroups(f.title), ...(f.desc ? { desc: stripSmallGroups(f.desc) } : {}) });
     }
   }
   return { features: kept, moved };

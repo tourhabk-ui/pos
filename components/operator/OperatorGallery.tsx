@@ -18,11 +18,13 @@ import { tourPhotoPosition } from '@/lib/tours/photo-focus';
 
 const SHOWN = 6;
 
-export function OperatorGallery({ images, name, captions }: {
+export function OperatorGallery({ images, name, captions, emptyAlt }: {
   images: string[];
   name: string;
   /** Подпись под снимком (автор) по индексу — у перевозчика; нет — без подписи. */
   captions?: ReadonlyArray<string | null>;
+  /** Снимок владельца платформы — alt пустой (без имени), по индексу. */
+  emptyAlt?: ReadonlyArray<boolean>;
 }) {
   const [open, setOpen] = useState<number | null>(null);
   const shown = images.slice(0, SHOWN);
@@ -40,7 +42,7 @@ export function OperatorGallery({ images, name, captions }: {
             >
               <Image
                 src={url}
-                alt={`${name} ${i + 1}`}
+                alt={emptyAlt?.[i] ? '' : `${name} ${i + 1}`}
                 fill
                 className="object-cover group-hover:scale-105 transition-transform duration-300"
                 style={{ objectPosition: tourPhotoPosition(url) }}

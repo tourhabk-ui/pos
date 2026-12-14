@@ -289,7 +289,13 @@ export default async function OperatorProfilePage(
   if (profile.category === 'cars') permanentRedirect(rentalPagePath(profile.slug));
 
   // Тексты оператора — без размера группы (часть 4 шаблона, lib/operators/landing-operator-text).
-  const services  = landingServices(extractServices(profile.services));
+  // «для небольших групп» снимается во всех текстах оператора на странице (ревью Bugbot #4350).
+  const services  = landingServices(extractServices(profile.services)).map((x) => ({
+    ...x,
+    title: stripSmallGroups(x.title),
+    ...(x.desc ? { desc: stripSmallGroups(x.desc) } : {}),
+    ...(x.includes ? { includes: x.includes.map(stripSmallGroups) } : {}),
+  }));
   const features  = landingFeatures(extractFeatures(profile.features));
   const contacts  = extractContacts(profile.contacts);
   const legalInfo = extractLegalInfo(profile.legal_info);
@@ -299,7 +305,7 @@ export default async function OperatorProfilePage(
   const experienceYears = profile.category === 'guide' ? countOrNull(profile.experience_years) : null;
   // Все снимки: сетка показывает шесть, просмотрщик листает все (OperatorGallery).
   const gallery   = extractGallery(profile.gallery);
-  const faq       = landingFaq(extractFaq(profile.faq));
+  const faq       = landingFaq(extractFaq(profile.faq)).map((x) => ({ q: stripSmallGroups(x.q), a: stripSmallGroups(x.a) }));
 
   const heroImage = profile.hero_image ?? gallery[0] ?? null;
   // Места туров и их статусы читаются вместе с турами; отказ мест страницу не роняет (третий исход).
@@ -520,7 +526,7 @@ export default async function OperatorProfilePage(
             <section className="ds-card p-5">
               <h2 className="font-playfair text-2xl font-bold mb-4">Галерея</h2>
               {/* Снимки открываются (владелец 09.10: «галерея не открывается»). */}
-              <OperatorGallery images={gallery} name={profile.name} captions={galleryCaptionList.some(Boolean) ? galleryCaptionList : undefined} />
+              <OperatorGallery images={gallery} name={profile.name} captions={galleryCaptionList.some(Boolean) ? galleryCaptionList : undefined} emptyAlt={gallery.map((u) => isOwnerPhotoCredit(profile.gallery_credits, u))} />
             </section>
           )}
 
