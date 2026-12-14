@@ -50,8 +50,6 @@ import { executeKuzmichTool } from '@/lib/kuzmich/core';
 import { TOOL_EXECUTION_FAILED } from '@/lib/kuzmich/tool-failure';
 import { logText } from '@/lib/log/log-text';
 import { createLead, createLeadDetailed, findRecentLeadByCommentPrefix } from '@/lib/leads/create';
-import { notifyPartnerNewLeadPersonally } from '@/lib/notifications/lead-notify';
-import { recordPartnerDelivery } from '@/lib/leads/delivery-outcome';
 import { isVehicleOrder } from '@/lib/leads/vehicle-order';
 import { planFromDraft, planSourceFields, planAttachNote, planPeople, planWindowNote, type PlanAttach } from '@/lib/leads/plan-from-draft';
 import { computeQuickScore, LOW_QUALITY_SCORE } from '@/lib/leads/scoring';
@@ -93,7 +91,6 @@ import { createSeatRequest, statusUrl, tourKeepsSchedule } from '@/lib/seat-requ
 import { requestWindow, dateInWindow, outOfSeasonText } from '@/lib/tours/request-window';
 import { bookingParkNote } from '@/lib/mcp/booking-park-note';
 import { currentLeadEntry, leadEntryOf, withLeadEntry } from '@/lib/leads/entry-context';
-import { leadOrigin } from '@/lib/leads/origin';
 import { checkStayDates, submitStayRequest, resolveStayForRequest } from '@/lib/stay/stay-request-service';
 import { busyWithin, guestBusyText } from '@/lib/stay/busy-dates';
 import { loadCharterCarriers } from '@/lib/transfers/charter';
@@ -114,6 +111,8 @@ import { getPublicBaseUrl } from '@/lib/config';
 // теми же функциями, какими их находят сами инструменты.
 import { handoffTargetForTool } from '@/lib/mcp/handoff-targets';
 import { handleSkillMethod, serverCapabilities } from '@/lib/mcp/skills/registry';
+import { issueLeadContactVerify } from '@/lib/leads/contact-verify-service';
+import { leadVerifyAgentLine } from '@/lib/leads/contact-verify';
 
 export const dynamic = 'force-dynamic';
 
@@ -534,19 +533,6 @@ async function requestSeatsFromOperator(a: {
 }
 
 /**
- * Новая MCP-заявка на бронь — ЛИЧНО оператору тура, а не только в рабочий
- * чат платформы (тот уходит из createLead). До этого вызова заявка из
- * внешнего ИИ ложилась оператору в кабинет молча: он узнавал о ней, только
- * зайдя сам (аудит партнёрского пути 18.10, блокер пилота). Механика — та же,
- * что у формы на сайте: notifyPartnerNewLeadPersonally + исход доставки в
- * журнал заявки (recordPartnerDelivery), чтобы «дошла ли» отвечалось данными.
- *
- * Ответ агенту уведомления не ждёт (fire-and-forget, как в /api/leads), а
- * отказ не глушится: исход назван функцией доставки, сбой записи — здесь.
- * Повтор за 24 ч и свой заход владельца оператора не будят: заявка уже
- * доставлена первым вызовом, а self-лид — проверка, не спрос.
- */
-/**
  * Есть ли у оператора тура свой мессенджер (MAX или Telegram). Нет оператора
  * у тура — заявка ложится менеджеру, «оператор свяжется» не обещается.
  * Адреса не прочитались — третий исход, а не «есть» (§4.0).
@@ -556,43 +542,6 @@ async function operatorReachOf(operatorId: string | null): Promise<OperatorReach
   const reach = await reachForPartner(operatorId);
   if (reach === null) return 'unknown';
   return reach.maxChatId || reach.telegramChatId ? 'channel' : 'none';
-}
-
-function notifyPartnerPersonallyAboutMcpLead(params: {
-  operatorId: string;
-  leadId: string;
-  name: string;
-  phone: string;
-  comment?: string;
-  /** Слова самого клиента без служебной части — для перевода оператору, если они не по-русски. */
-  clientText?: string;
-  routeTitle?: string;
-  /** Тур, дата, люди — для черновика оператору (живые места из базы). */
-  draft?: { tourId: number; date: string; participants: number };
-}): void {
-  void (async () => {
-    const { draft, ...rest } = params;
-    let predraft: string[] = [];
-    if (draft) {
-      try {
-        const { operatorPredraft } = await import('@/lib/requests/operator-predraft');
-        predraft = await operatorPredraft(draft.tourId, draft.date, draft.participants);
-      } catch (e) { console.error('[mcp] черновик оператору не собран', e instanceof Error ? e.message : e); }
-    }
-    // Откуда заявка — по входу вызова (08.11): до этого заявка из чата
-    // Кузьмича тоже уходила партнёру как «через ИИ-ассистента (MCP)».
-    const entry = currentLeadEntry();
-    const outcome = await notifyPartnerNewLeadPersonally({
-      ...rest,
-      predraft,
-      origin: entry
-        ? leadOrigin({ source_data: { source: 'mcp', entry: entry.entry, tool: entry.tool } }).label
-        : 'заявка через инструменты Ведара (вход не записан)',
-    });
-    await recordPartnerDelivery(params.leadId, params.operatorId, outcome);
-  })().catch((e: unknown) => {
-    console.error(`[mcp] личное уведомление оператора о заявке ${params.leadId} не отправлено:`, e instanceof Error ? e.message : e);
-  });
 }
 
 async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx: McpCallContext): Promise<string> {
@@ -821,25 +770,19 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
     source_data: leadSource,
     pd_consent,
     is_self: ctx.self,
+    // Контакт назвал агент — неподтверждённый (1551, «да» 14.12): оператору
+    // заявка уйдёт после подтверждения человеком в боте MAX/Telegram.
+    contact_verify: 'required',
   });
   if (!saved) {
     await releaseWriteSlot(admitted.slot);
     throw new McpUserError('Не удалось сохранить заявку — попробуйте позже', 'save_failed');
   }
   const leadId = saved.id;
-  // Оператор тура известен, и заявка — ему: лично, как с формы на сайте.
-  if (saved.created && !ctx.self && tour.operator_id) {
-    notifyPartnerPersonallyAboutMcpLead({
-      operatorId: tour.operator_id,
-      leadId,
-      name,
-      phone,
-      comment: leadComment,
-      clientText: comment,
-      routeTitle: tour.title,
-      draft: { tourId: Number(tour.id), date, participants },
-    });
-  }
+  // Оператор тура известен, и заявка — ему, но лично — только после
+  // подтверждения контакта человеком (1551, lib/leads/contact-verify-service):
+  // телефон назвал агент. До того заявку видит менеджер Ведара.
+  const verify = await issueLeadContactVerify(leadId);
   // Переписку с оператором (1350) открывает только ключ новой заявки: ключ
   // повтора получил бы любой, кто знает чужой телефон, тур и дату. Текст
   // ответа у повтора тот же (анти-оракул 29.09): что ключ только статусный,
@@ -847,7 +790,7 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
   const offersChat = !ctx.self && Boolean(tour.operator_id);
   const keyTail = await issueKeyWithNotify({ leadId }, BOOKING_REQUEST_TOOL.name, parsed.data.notify_url, 'request', { opensChat: saved.created && offersChat, offersChat, onIssued: collectIssued(ctx, BOOKING_REQUEST_TOOL.name) });
   // Оператор может и не ходить в закрытую Ведаром дату: другие компании к месту — последним блоком, после ссылки статуса.
-  return accepted + keyTail + (platformClosed ? await othersOnDate() : '');
+  return accepted + leadVerifyAgentLine(verify) + keyTail + (platformClosed ? await othersOnDate() : '');
 }
 
 // ── request_charter (решение владельца 10.10) ─────────────────
@@ -1153,6 +1096,8 @@ async function executeCreateLead(rawArgs: Record<string, unknown>, ctx: McpCallC
     // Заказ машины через create_lead (10.10: две вахтовки на Горелый) — не
     // подбор тура: менеджеру уходит как есть, без AI-подбора туров к нему.
     skip_ai_processing: tripPart !== undefined || isVehicleOrder(leadComment),
+    // Контакт назвал агент — до подтверждения в боте заявка только у менеджера (1551).
+    contact_verify: 'required',
   });
   if (!leadId) {
     await releaseWriteSlot(admitted.slot);
@@ -1161,7 +1106,8 @@ async function executeCreateLead(rawArgs: Record<string, unknown>, ctx: McpCallC
   // Номер не называется, как и у заявки на бронь: createLead на точном дубле
   // возвращает номер ПРЕЖНЕЙ заявки, и совпавший номер подтверждал бы, что
   // такой телефон с таким текстом уже писал (проверка MCP 29.09).
-  return 'Заявка принята. Менеджер Ведара свяжется по указанному телефону.' + planAttachNote(planAttach)
+  const verify = await issueLeadContactVerify(leadId);
+  return 'Заявка принята. Менеджер Ведара свяжется по указанному телефону.' + planAttachNote(planAttach) + leadVerifyAgentLine(verify)
     + await issueKeyWithNotify({ leadId }, CREATE_LEAD_TOOL.name, parsed.data.notify_url, 'request', { onIssued: collectIssued(ctx, CREATE_LEAD_TOOL.name) })
     + requestConfirmNote();
 }

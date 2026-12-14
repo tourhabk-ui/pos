@@ -28,9 +28,9 @@ import { normalizePhone } from '@/lib/mcp/normalize-phone';
 import { getPublicBaseUrl } from '@/lib/config';
 import { isSelfVisit } from '@/lib/analytics/self-visit';
 import { LEAD_FORM_KEY_NAME, issueRequestKey, requestPageLinks } from '@/lib/mcp/request-status';
-import { notifyOperatorNewLead, notifyPartnerNewLeadPersonally } from '@/lib/notifications/lead-notify';
-import { recordPartnerDelivery } from '@/lib/leads/delivery-outcome';
+import { notifyOperatorNewLead } from '@/lib/notifications/lead-notify';
 import { askOperatorAboutDate, dateQuestionComment, dateQuestionRefusal, dateQuestionSentText } from '@/lib/requests/tour-date-question';
+import { issueLeadContactVerify } from '@/lib/leads/contact-verify-service';
 
 export const dynamic = 'force-dynamic';
 
@@ -83,42 +83,29 @@ export async function POST(req: NextRequest) {
     return fail(refusal?.status ?? 503, refusal?.error ?? 'Не удалось отправить вопрос — попробуйте позже.', refusal?.field);
   }
 
-  // Уведомления — только о новой заявке и не о своей пробе: лично оператору
-  // (если его чат привязан), затем рабочему чату Ведара с исходом личной
-  // доставки. Ответ человеку их не ждёт; отказ — в лог, не в тишину.
+  // Уведомление — только о новой заявке и не о своей пробе: рабочему чату
+  // Ведара. Ответ человеку его не ждёт; отказ — в лог, не в тишину.
   if (outcome.created && !isSelf) {
     const { leadId, operatorId, operatorName, tourTitle } = outcome;
     const leadComment = dateQuestionComment({
       tourTitle, tourId: d.tour_id, date: d.date, participants: d.participants, comment,
     });
-    void (async () => {
-      let predraft: string[] = [];
-      try {
-        const { operatorPredraft } = await import('@/lib/requests/operator-predraft');
-        predraft = await operatorPredraft(d.tour_id, d.date, d.participants);
-      } catch (e) {
-        console.error('[tour-date-question] черновик оператору не собран', e instanceof Error ? e.message : e);
-      }
-      const personal = operatorId
-        ? await notifyPartnerNewLeadPersonally({
-            operatorId, leadId, name: d.name, phone, comment: leadComment,
-            routeTitle: tourTitle, origin: 'форма брони тура на Ведаре', sourceUrl, predraft,
-          })
-        : null;
-      if (operatorId && personal) await recordPartnerDelivery(leadId, operatorId, personal);
-      await notifyOperatorNewLead({
-        leadId, name: d.name, phone, comment: leadComment, routeTitle: tourTitle,
-        forPartner: operatorId ? { name: operatorName ?? operatorId, outcome: personal } : undefined,
-      });
-    })().catch((e: unknown) => {
-      console.error(`[tour-date-question] уведомления о заявке ${leadId} не отправлены:`, e instanceof Error ? e.message : e);
+    // Лично оператору — только после подтверждения контакта в боте (1551,
+    // lib/leads/contact-verify-service); рабочему чату — сразу, с пометкой.
+    void notifyOperatorNewLead({
+      leadId, name: d.name, phone, comment: leadComment, routeTitle: tourTitle,
+      forPartner: operatorId ? { name: operatorName ?? operatorId, outcome: null } : undefined,
+      awaitingContact: true,
+    }).catch((e: unknown) => {
+      console.error(`[tour-date-question] уведомление о заявке ${leadId} не отправлено:`, e instanceof Error ? e.message : e);
     });
   }
 
+  const verify = await issueLeadContactVerify(outcome.leadId);
   const key = await issueRequestKey({ leadId: outcome.leadId }, LEAD_FORM_KEY_NAME, { opensChat: outcome.created && !isSelf });
   const links = requestPageLinks(key);
   return NextResponse.json({
     success: true,
-    data: { message: dateQuestionSentText(links.page !== null), ...links },
+    data: { message: dateQuestionSentText(links.page !== null, verify !== null), ...links, verify },
   });
 }

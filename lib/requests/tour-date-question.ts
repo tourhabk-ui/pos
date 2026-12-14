@@ -134,6 +134,9 @@ export async function askOperatorAboutDate(input: DateQuestionInput, deps: DateQ
     },
     pd_consent: input.consent,
     is_self: input.isSelf === true,
+    // Контакт введён в форму брони — до подтверждения в боте заявка только у
+    // администратора (1551, правило владельца 11.12, «да» 14.12).
+    contact_verify: 'required',
   });
   if (!saved) return { state: 'failed' };
   return {
@@ -159,7 +162,13 @@ export function dateQuestionRefusal(o: DateQuestionOutcome): { status: number; e
 }
 
 /** Что сказать человеку после отправки: это вопрос, не бронь; где ответ — зависит от того, выдана ли страница заявки. */
-export function dateQuestionSentText(hasPage: boolean): string {
+export function dateQuestionSentText(hasPage: boolean, awaitingContact = false): string {
+  // Контакт ещё не подтверждён (1551): оператор получит вопрос после подтверждения в боте.
+  if (awaitingContact) {
+    return 'Вопрос записан: ходит ли оператор в этот день. Это не бронь — места не закреплены. '
+      + 'Оператор получит вопрос, когда вы подтвердите контакт в MAX или Telegram.'
+      + (hasPage ? ' Ответ появится на странице заявки.' : '');
+  }
   return 'Вопрос отправлен оператору: ходит ли он в этот день. Это не бронь — места не закреплены. '
     + (hasPage
       ? 'Ответ оператора появится на странице заявки.'
