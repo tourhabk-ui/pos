@@ -231,6 +231,18 @@ function TourRow({ tour: t }: { tour: OperatorPageTourRow }) {
   );
 }
 
+/**
+ * Эскиз 14.12 (PASS #4350): у «Местечка» главное фото — тот же вертолёт, что на
+ * первой карточке тура. Пока в базе стоит этот снимок, показываем другой кадр
+ * этой же компании без людей (цветы и вулкан, облёт Вилючинского, Мутновского и Горелого, из её галереи).
+ * Кадр самой компании сменился — показываем его. «Камчатской рыбалки» не касается.
+ */
+function displayHero(slug: string, stored: string | null): string | null {
+  return slug === 'mestechko' && stored?.includes('/mestechko/kurilskoe-ozero-01.')
+    ? stored.replace('/mestechko/kurilskoe-ozero-01.', '/mestechko/oblet-vilyuchinskiy-mutnovskiy-gorelyy-02.')
+    : stored;
+}
+
 export async function generateMetadata(
   { params }: { params: Promise<Params> }
 ): Promise<Metadata> {
@@ -265,7 +277,7 @@ export async function generateMetadata(
       type: 'website',
       // Нет своего снимка — картинка сайта: `undefined` снимал og:image вовсе
       // (аудит 01.10, /operators/kamchatka-rafting).
-      images: profile.hero_image ? [{ url: profile.hero_image }] : defaultOgImages(),
+      images: profile.hero_image ? [{ url: displayHero(profile.slug, profile.hero_image) as string }] : defaultOgImages(),
     },
   };
 }
@@ -307,14 +319,7 @@ export default async function OperatorProfilePage(
   const gallery   = extractGallery(profile.gallery);
   const faq       = landingFaq(extractFaq(profile.faq)).map((x) => ({ q: stripSmallGroups(x.q), a: stripSmallGroups(x.a) }));
 
-  const storedHero = profile.hero_image ?? gallery[0] ?? null;
-  // Эскиз 14.12 (PASS #4350): у «Местечка» главное фото — тот же вертолёт, что на
-  // первой карточке тура. Пока в базе стоит этот снимок, показываем другой кадр
-  // этой же компании без людей (цветы и вулкан, облёт Вилючинского, Мутновского и Горелого, из её галереи).
-  // Кадр самой компании сменился — показываем его. «Камчатской рыбалки» не касается.
-  const heroImage = profile.slug === 'mestechko' && storedHero?.includes('/mestechko/kurilskoe-ozero-01.')
-    ? storedHero.replace('/mestechko/kurilskoe-ozero-01.', '/mestechko/oblet-vilyuchinskiy-mutnovskiy-gorelyy-02.')
-    : storedHero;
+  const heroImage = displayHero(profile.slug, profile.hero_image ?? gallery[0] ?? null);
   // Места туров и их статусы читаются вместе с турами; отказ мест страницу не роняет (третий исход).
   const [tours, landingPlaces] = await Promise.all([getOperatorTours(profile.id), loadLandingPlaces(profile.id)]);
   const heroCredit = heroImage ? galleryCaptions(profile.slug, [heroImage], profile.gallery_credits)[0] : null;
