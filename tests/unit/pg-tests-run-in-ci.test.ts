@@ -796,7 +796,12 @@ describe('pg-тесты доходят до CI', () => {
     // (CASE/EXISTS по payload, точкам пути и фото туров, NULLS LAST) — мок
     // ответил бы на любую форму. Своя база `catalog_routes_polish_test`, четыре
     // сцены; локальный прогон — около секунды: размен честен.
-    const SEQUENTIAL_BUDGET = 83;
+    // Восемьдесят четвёртый (14.12) — `lead-contact-verify`: неподтверждённая
+    // заявка не видна кабинету, очереди и передаче через сутки, а «Старт» с
+    // ключом lv_ подтверждает её один раз (1551). Держит это SQL (скоуп,
+    // FOLLOWUP_LEADS_SQL, UPDATE … RETURNING по хэшу) — мок ответил бы на
+    // любую форму. Своя база `lead_contact_verify_test`, шесть сцен: размен честен.
+    const SEQUENTIAL_BUDGET = 84;
     const count = readdirSync(INTEGRATION).filter((f) => f.endsWith('.pg.test.ts')).length;
     expect(
       count,
