@@ -98,7 +98,7 @@ export function HubLayout({ children, sidebarItems, sidebarTitle, requiredRole, 
                 Турист-кабинет теперь несёт BottomNav, значит и SOS: он
                 потребитель в поле, а не оператор за столом. Для back-office
                 (оператор/админ) бара нет и SOS в шапке не навязываем. */}
-            {isTourist && <EmergencyAction />}
+            {isTourist && <EmergencyAction light />}
             {showSensitiveMaskToggle && <SensitiveMaskToggle />}
             <button onClick={toggleTheme} className="inline-flex items-center justify-center min-h-[44px] min-w-[44px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors" aria-label="Переключить тему">
               {isDark ? <Sun size={20} /> : <Moon size={20} />}

@@ -50,12 +50,12 @@ describe('светлая «SOS · 112»', () => {
     expect(sos.style.background).not.toContain('--danger');
   });
 
-  it('без flat шапка и SOS прежние: сплошная --danger с иконкой', () => {
+  it('без flat шапка прежняя, а SOS — та же светлая «SOS · 112» (единый вид, 14.12)', () => {
     const { container } = render(<Header />);
     const sos = sosOf(container);
-    expect(sos.textContent).toBe('SOS');
-    expect(sos.style.background).toBe('var(--danger)');
-    expect(sos.querySelector('svg')).not.toBeNull();
+    expect(sos.textContent).toBe('SOS · 112');
+    expect(sos.getAttribute('href')).toBe('/sos');
+    expect(sos.style.background).toMatch(/#fff|255,\s*255,\s*255/i);
     expect(container.querySelector('header')?.hasAttribute('data-header-flat')).toBe(false);
   });
 

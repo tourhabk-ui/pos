@@ -71,15 +71,16 @@ describe('цвет шапки', () => {
     // тёмный в тёмной, где белый на светлом красном давал 3.35:1.
     const { header } = parts(true);
     const sos = header.querySelector('[data-emergency-action]') as HTMLElement;
-    expect(sos.style.background, 'SOS поверх фото полупрозрачная').toBe('var(--danger)');
-    expect(sos.style.color).toBe('var(--on-danger)');
+    // 14.12: единая светлая «SOS · 112» — белая непрозрачная, красные обводка и текст.
+    expect(sos.style.background, 'SOS поверх фото полупрозрачная').toMatch(/#fff|255,\s*255,\s*255/i);
+    expect(sos.textContent).toBe('SOS · 112');
   });
 
-  it('без фото SOS тоже сплошная: контурная красная на синей шапке не читается', () => {
+  it('без фото SOS — светлая «SOS · 112»: белая непрозрачная, на синей шапке читается', () => {
     const { header } = parts();
     const sos = header.querySelector('[data-emergency-action]') as HTMLElement;
-    expect(sos.style.background).toBe('var(--danger)');
-    expect(sos.style.color).toBe('var(--on-danger)');
+    expect(sos.style.background).toMatch(/#fff|255,\s*255,\s*255/i);
+    expect(sos.textContent).toBe('SOS · 112');
   });
 
   it('поверх фото логотип белый, без фото — токеном', () => {
