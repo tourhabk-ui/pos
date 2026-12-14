@@ -34,6 +34,19 @@ export type LeadVerifyChannel = 'max' | 'telegram';
 export type LeadContactVerify = 'required' | LeadVerifyChannel;
 
 /**
+ * Как записать заявку двери, которая просит подтверждения, по входу вызова
+ * (lib/leads/entry-context — его ставит граница вызова, не клиент): чат
+ * Кузьмича в Telegram или MAX — контакт из мессенджера после «Согласен»,
+ * заявка подтверждена при записи. Прочие входы (MCP, A2A, Кузьмич на сайте,
+ * вызов без входа) — `required`.
+ */
+export function contactVerifyForEntry(entry: string | null | undefined): LeadContactVerify {
+  if (entry === 'kuzmich-tg') return 'telegram';
+  if (entry === 'kuzmich-max') return 'max';
+  return 'required';
+}
+
+/**
  * Заявка отпущена адресатам: подтверждения не требовала или уже подтверждена.
  * Без псевдонима — строка `leads` (как у `leadScopeCond`); с псевдонимом —
  * `leadReleasedSql('l')`.

@@ -150,7 +150,8 @@ describe('POST /api/guide/own/bookings — из заявки', () => {
     expect(res.status).toBe(201);
     expect((await res.json()).data.lead_id).toBe(LEAD);
     const [leadSql, leadParams] = sqlCalls(/FROM leads WHERE id = \$1::uuid/)[0] as [string, unknown[]];
-    expect(leadSql).toMatch(/AND operator_id = \$2 LIMIT 1/);
+    // Заявка с неподтверждённым контактом гиду не видна (1551).
+    expect(leadSql).toMatch(/AND operator_id = \$2 AND \(contact_verify_required IS NOT TRUE OR contact_verified_at IS NOT NULL\) LIMIT 1/);
     expect(leadSql).not.toMatch(/operator_id IS NULL/);
     expect(leadParams).toEqual([LEAD, GUIDE]);
     const insert = insertOf();

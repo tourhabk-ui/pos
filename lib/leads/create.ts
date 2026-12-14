@@ -21,7 +21,7 @@ import type { FunnelRequestKind } from '@/lib/funnel/steps';
 import { TRIP_MANAGER_LEAD_KIND } from '@/lib/leads/followup-scope';
 import { QUEUE_STATE_KEYS } from '@/lib/leads/followup-state';
 import { noteLeadAdminCard } from '@/lib/leads/admin-card';
-import type { LeadContactVerify } from '@/lib/leads/contact-verify';
+import { contactVerifyForEntry, type LeadContactVerify } from '@/lib/leads/contact-verify';
 
 /**
  * Вид заявки для учёта воронки (#3951) — по роду, который лид уже несёт в
@@ -193,6 +193,9 @@ export async function createLeadDetailed(params: CreateLeadParams): Promise<{ id
   // «получили компаний: N», хотя заявку не видел никто.
   const incoming = withoutKeys(params.source_data, [...QUEUE_STATE_KEYS]);
   const entryCtx = currentLeadEntry();
+  // Дверь просит подтверждения, а вызов пришёл из чата Кузьмича в Telegram/MAX —
+  // контакт из мессенджера, заявка подтверждена при записи (1551).
+  const verifyAs = contact_verify === 'required' ? contactVerifyForEntry(entryCtx?.entry) : contact_verify;
   const entered = entryCtx
     ? { ...withoutKeys(incoming, ['entry']), entry: entryCtx.entry, tool: incoming?.tool ?? entryCtx.tool }
     : withoutKeys(incoming, ['entry', 'tool']);
@@ -309,8 +312,8 @@ export async function createLeadDetailed(params: CreateLeadParams): Promise<{ id
         pd_consent?.source ?? null,
         pd_consent?.version ?? null,
         is_self === true,
-        contact_verify === 'required',
-        contact_verify === 'max' || contact_verify === 'telegram' ? contact_verify : null,
+        verifyAs === 'required',
+        verifyAs === 'max' || verifyAs === 'telegram' ? verifyAs : null,
       ],
     );
     leadId = res.rows[0]?.id ?? null;

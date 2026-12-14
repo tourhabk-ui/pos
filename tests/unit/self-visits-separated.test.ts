@@ -125,7 +125,7 @@ describe('свои заявки отделены (1145)', () => {
   it('миграция даёт is_self заявкам; создание пишет флаг; сайт и MCP его передают', () => {
     expect(read('migrations/1145_leads_is_self.sql')).toMatch(/ALTER TABLE leads ADD COLUMN IF NOT EXISTS is_self BOOLEAN NOT NULL DEFAULT FALSE/);
     const create = read('lib/leads/create.ts');
-    expect(create).toMatch(/INSERT INTO leads \([^)]*is_self\)/);
+    expect(create).toMatch(/INSERT INTO leads \([^)]*is_self[,)]/);
     expect(create).toContain('is_self === true');
     expect(create).toContain('isSelf: is_self === true');
     const leadsRoute = read('app/api/leads/route.ts');

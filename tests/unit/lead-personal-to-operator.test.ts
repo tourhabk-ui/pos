@@ -165,10 +165,13 @@ describe('роут /api/leads — по исходнику', () => {
   const ROUTE = read('app/api/leads/route.ts');
   const NOTIFY = read('lib/notifications/lead-notify.ts');
 
-  it('заявка с оператором уходит ему лично, потом — рабочему чату с исходом', () => {
-    expect(ROUTE).toMatch(/notifyPartnerNewLeadPersonally\(\{/);
-    expect(ROUTE.indexOf('notifyPartnerNewLeadPersonally({')).toBeLessThan(ROUTE.indexOf('forPartner:'));
-    expect(ROUTE).toMatch(/outcome: personal/);
+  it('заявка с оператором: лично ему — только после подтверждения контакта (1551), рабочему чату — сразу с пометкой', () => {
+    expect(ROUTE).not.toMatch(/notifyPartnerNewLeadPersonally\(\{/);
+    expect(ROUTE).toMatch(/contact_verify: 'required'/);
+    expect(ROUTE).toMatch(/awaitingContact: true/);
+    const SVC = read('lib/leads/contact-verify-service.ts');
+    expect(SVC).toMatch(/notifyPartnerNewLeadPersonally\(\{/);
+    expect(SVC).toMatch(/recordPartnerDelivery\(lead\.id, lead\.operator_id, outcome\)/);
   });
 
   it('slug со страницы оператора резолвится по публичности карточки, не только по виджету', () => {
@@ -183,7 +186,7 @@ describe('роут /api/leads — по исходнику', () => {
   });
 
   it('отказ уведомлений не глушится пустым catch', () => {
-    const block = ROUTE.slice(ROUTE.indexOf('notifyPartnerNewLeadPersonally({'), ROUTE.indexOf('void autoProcessLead'));
+    const block = ROUTE.slice(ROUTE.indexOf('const verify = await issueLeadContactVerify'), ROUTE.indexOf('void autoProcessLead'));
     expect(block).not.toMatch(/catch\(\(\) => undefined\)/);
     expect(block).toMatch(/console\.error/);
   });

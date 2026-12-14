@@ -121,8 +121,11 @@ describe('вход заявки в момент записи', () => {
     });
     await vi.waitFor(() => expect(partnerOrigins).toEqual(['Человек · Кузьмич в Telegram · заявка на тур']));
     partnerOrigins.length = 0;
+    // Заявка через A2A: контакт назвал агент — оператору лично только после
+    // подтверждения человеком в боте (1551, «да» 14.12), сразу — никому.
     await confirmedCall({ toolName: 'create_booking_request', rawArguments: BOOKING, ip: nextIp(), userAgent: 'test', self: false, via: 'a2a' });
-    await vi.waitFor(() => expect(partnerOrigins).toEqual(['ИИ-агент · A2A · заявка на тур']));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(partnerOrigins).toEqual([]);
   });
 
   it('после вызова входа нет: следующая запись вне инструмента его не наследует', async () => {

@@ -57,9 +57,9 @@ describe('lib/leads/ownership.ts — единственный источник �
   it('формула: продавец — свои и (у допущенного кабинета оператора) ничейные; гид — только свои; без карточки — ничего; админ без скоупа', () => {
     expect(leadScopeCond({ kind: 'admin' }, 3)).toEqual({ cond: '', vals: [] });
     expect(leadScopeCond({ kind: 'owner', partnerId: 'P', claimUnowned: true }, 3))
-      .toEqual({ cond: ' AND (operator_id = $3 OR operator_id IS NULL)', vals: ['P'] });
+      .toEqual({ cond: ' AND (operator_id = $3 OR operator_id IS NULL) AND (contact_verify_required IS NOT TRUE OR contact_verified_at IS NOT NULL)', vals: ['P'] });
     expect(leadScopeCond({ kind: 'owner', partnerId: 'P', claimUnowned: false }, 3))
-      .toEqual({ cond: ' AND operator_id = $3', vals: ['P'] });
+      .toEqual({ cond: ' AND operator_id = $3 AND (contact_verify_required IS NOT TRUE OR contact_verified_at IS NOT NULL)', vals: ['P'] });
     expect(leadScopeCond({ kind: 'none' }, 3)).toEqual({ cond: ' AND FALSE', vals: [] });
   });
 

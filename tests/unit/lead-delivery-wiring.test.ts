@@ -42,7 +42,7 @@ describe('GET /api/admin/operators — last_delivery', () => {
 });
 
 describe('POST /api/leads — производитель: итог личной доставки пишется в журнал заявки', () => {
-  it('заявка с partner_slug: после личной доставки recordPartnerDelivery получает её исход', async () => {
+  it('заявка с partner_slug: лично оператору до подтверждения контакта не уходит, форме — ссылки подтверждения (1551)', async () => {
     vi.resetModules();
     const recordMock = vi.fn(async () => true);
     const personalMock = vi.fn(async () => ({ state: 'delivered', channel: 'max' }));
@@ -61,6 +61,8 @@ describe('POST /api/leads — производитель: итог личной 
     vi.doMock('@/lib/mcp/handoff', () => ({ attachMcpAttribution: vi.fn(async () => null), MCP_ATTRIBUTION: { cookieName: 'mcp_h' } }));
     vi.doMock('@/lib/notifications/pd-alert', () => ({ sendPdAlert: vi.fn(async () => ({ channel: 'max', delivered: true, reason: 'ok' })) }));
     vi.doMock('@/lib/config', () => ({ getPublicBaseUrl: () => 'https://vedarai.ru' }));
+    const verifyLinks = { max_link: 'https://max.ru/bot?start=lv_x', telegram_link: 'https://t.me/bot?start=lv_x', code: 'lv_x' };
+    vi.doMock('@/lib/leads/contact-verify-service', () => ({ issueLeadContactVerify: vi.fn(async () => verifyLinks) }));
     vi.spyOn(console, 'error').mockImplementation(() => {});
 
     const { POST } = await import('@/app/api/leads/route');
@@ -70,8 +72,9 @@ describe('POST /api/leads — производитель: итог личной 
       body: JSON.stringify({ name: 'Тест', phone: '+79000000000', comment: 'проверка', partner_slug: 'mestechko', pd_consent: true }),
     }));
     expect(res.status).toBe(201);
-    await vi.waitFor(() => expect(recordMock).toHaveBeenCalledTimes(1));
-    expect(recordMock).toHaveBeenCalledWith('lead-1', 'op-mestechko', { state: 'delivered', channel: 'max' });
-    expect(personalMock).toHaveBeenCalledTimes(1);
+    expect((await res.json()).verify).toEqual(verifyLinks);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(personalMock).not.toHaveBeenCalled();
+    expect(recordMock).not.toHaveBeenCalled();
   });
 });
