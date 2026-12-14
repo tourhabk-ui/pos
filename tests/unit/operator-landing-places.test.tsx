@@ -169,7 +169,11 @@ describe('блок «Куда водит» рендером', () => {
   it('места не прочитались — третий исход словами, не «всё спокойно» и не пустота', () => {
     render(<LandingPlaces result={{ state: 'failed' }} />);
     const section = screen.getByRole('heading', { level: 2, name: 'Куда водит' }).closest('section') as HTMLElement;
-    expect(section.textContent).toMatch(/прочитать не удалось — это не значит, что предупреждений нет/);
+    // Эскиз 14.12 (PASS #4350): одна строка-ссылка на /safety, без «прочитать не удалось».
+    const link = within(section).getByRole('link', { name: 'Предупреждения МЧС и закрытия — на странице безопасности' });
+    expect(link.getAttribute('href')).toBe('/safety');
+    expect(section.textContent).not.toMatch(/прочитать не удалось/);
+    expect(section.querySelector('[role="alert"]')).toBeNull();
   });
 
   it('ни мест, ни туров без места — блока нет', () => {
@@ -243,7 +247,10 @@ describe('страница компании: «Куда водит» и МЧС �
     await renderPage([TOUR]);
     expect(screen.getByRole('heading', { level: 2, name: 'Туры' })).toBeTruthy();
     const places = screen.getByRole('heading', { level: 2, name: 'Куда водит' }).closest('section') as HTMLElement;
-    expect(places.textContent).toMatch(/прочитать не удалось/);
+    // Эскиз 14.12: вместо «прочитать не удалось» — ссылка на /safety.
+    const safety = within(places).getByRole('link', { name: 'Предупреждения МЧС и закрытия — на странице безопасности' });
+    expect(safety.getAttribute('href')).toBe('/safety');
+    expect(places.textContent).not.toMatch(/прочитать не удалось/);
     // Отказ не глушится: имя проверки и SQLSTATE — в лог.
     expect(err.mock.calls.some((c) => String(c[0]).includes('[landing-places]') && JSON.stringify(c[1]).includes('57014'))).toBe(true);
     err.mockRestore();

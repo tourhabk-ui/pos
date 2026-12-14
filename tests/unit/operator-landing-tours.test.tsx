@@ -184,6 +184,12 @@ describe('нижняя панель заявки', () => {
   });
   afterEach(() => { globalThis.IntersectionObserver = OriginalIO; });
 
+  // Редизайн 14.12: панель прячется, когда страница наверху (scrollY ≤ 8).
+  function scrollTo(y: number) {
+    Object.defineProperty(window, 'scrollY', { value: y, writable: true, configurable: true });
+    act(() => { window.dispatchEvent(new Event('scroll')); });
+  }
+
   function setup() {
     return render(
       <div>
@@ -201,6 +207,7 @@ describe('нижняя панель заявки', () => {
   it('кнопка первого экрана видна — панели нет; пролистана вверх — панель со сплошным фоном и оговоркой; видна форма — снова нет', () => {
     setup();
     expect(screen.queryByRole('region', { name: 'Заявка' })).toBeNull();
+    scrollTo(1200);
     const hero = document.getElementById('hero-btn')!;
     const form = document.getElementById('form')!;
     act(() => fire([passedUp(hero)]));
@@ -226,6 +233,7 @@ describe('нижняя панель заявки', () => {
 
   it('на экране подвал сайта (там ссылка SOS и реквизиты) — панели нет', () => {
     setup();
+    scrollTo(1200);
     act(() => fire([passedUp(document.getElementById('hero-btn')!)]));
     expect(screen.getByRole('region', { name: 'Заявка' })).toBeTruthy();
     act(() => fire([{ target: document.querySelector('footer')!, isIntersecting: true }]));
@@ -236,6 +244,16 @@ describe('нижняя панель заявки', () => {
     // @ts-expect-error — старый встроенный браузер
     delete globalThis.IntersectionObserver;
     setup();
+    expect(screen.queryByRole('region', { name: 'Заявка' })).toBeNull();
+  });
+
+
+  it('вернулся наверх страницы — панель прячется, даже если кнопка первого экрана была пролистана', () => {
+    setup();
+    scrollTo(1200);
+    act(() => fire([passedUp(document.getElementById('hero-btn')!)]));
+    expect(screen.getByRole('region', { name: 'Заявка' })).toBeTruthy();
+    scrollTo(0);
     expect(screen.queryByRole('region', { name: 'Заявка' })).toBeNull();
   });
 });
