@@ -1,4 +1,4 @@
--- 1554: описание маршрута /routes/tropa-medvedya-dolina-smerti-2 — без Кроноцкого заповедника.
+-- 1555: описание маршрута /routes/tropa-medvedya-dolina-smerti-2 — без Кроноцкого заповедника.
 -- Created: 2026-12-14
 --
 -- Эскиз 14.12 заметил на проде: описание маршрута «Тропа медведя (Долина
@@ -66,9 +66,9 @@ BEGIN
    WHERE slug = 'tropa-medvedya-dolina-smerti-2' AND merged_into_id IS NULL
    LIMIT 1;
   IF v_desc IS NULL THEN
-    RAISE WARNING '[1554] маршрута tropa-medvedya-dolina-smerti-2 нет — описание не правлено';
+    RAISE WARNING '[1555] маршрута tropa-medvedya-dolina-smerti-2 нет — описание не правлено';
   ELSIF v_desc LIKE '%Кроноцк%' THEN
-    RAISE WARNING '[1554] в описании маршрута осталось упоминание Кроноцкого: «%…»', left(v_desc, 80);
+    RAISE WARNING '[1555] в описании маршрута осталось упоминание Кроноцкого: «%…»', left(v_desc, 80);
   END IF;
 END $$;
 

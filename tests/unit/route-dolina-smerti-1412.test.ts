@@ -11,10 +11,10 @@ import { join } from 'node:path';
 import { ROUTE_SEARCH_META } from '@/lib/seo/route-search-meta';
 
 const root = join(__dirname, '..', '..');
-const sql = readFileSync(join(root, 'migrations/1554_route_tropa_medvedya_dolina_smerti_description.sql'), 'utf8');
+const sql = readFileSync(join(root, 'migrations/1555_route_tropa_medvedya_dolina_smerti_description.sql'), 'utf8');
 const newDesc = (sql.match(/SET description = '([^']*)'/) ?? [])[1] ?? '';
 
-describe('миграция 1554: описание «Тропа медведя (Долина смерти)»', () => {
+describe('миграция 1555: описание «Тропа медведя (Долина смерти)»', () => {
   it('пишет новое описание только этому маршруту и только поверх текста про Кроноцкий', () => {
     expect(sql).toContain("WHERE kr.slug = 'tropa-medvedya-dolina-smerti-2'");
     expect(sql).toContain("AND kr.description LIKE '%один из самых необычных объектов Кроноцкого заповедника%'");
