@@ -12,6 +12,7 @@ import { createRateLimiter, getTrustedClientIp } from '@/lib/rate-limit';
 import { notifyOperatorOfNewBooking } from '@/lib/bookings/notify-operator';
 import { sendTouristMail } from '@/lib/notifications/tourist-mail';
 import { getUserFromRequest } from '@/lib/auth/jwt';
+import { requireLeadSession } from '@/lib/leads/lead-session';
 import { getPublicBaseUrl } from '@/lib/config';
 import { BOOKING_DIRECT_CALL_SOURCE, bookingConsentSource, buildConsentRecord } from '@/lib/legal/pd-consent';
 import { notifyTouristBookingCreated } from '@/lib/telegram/booking-notify';
@@ -73,6 +74,12 @@ export async function POST(req: NextRequest) {
       { status: 429 },
     );
   }
+
+  // Бронь тура — заявка оператору: только после входа (слово владельца 14.12,
+  // lib/leads/login-gate). Гостевой брони больше нет; аноним получает 401 до
+  // разбора тела, ничего не записывается.
+  const session = await requireLeadSession(req);
+  if (session instanceof NextResponse) return session;
 
   let body: unknown;
   try { body = await req.json(); } catch {

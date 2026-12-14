@@ -22,6 +22,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import { requireLeadSession } from '@/lib/leads/lead-session';
 import { z } from 'zod';
 import { createRateLimiter, getTrustedClientIp } from '@/lib/rate-limit';
 import { buildConsentRecord } from '@/lib/legal/pd-consent';
@@ -76,6 +77,10 @@ const fail = (status: number, error: string, field?: string) =>
 export async function POST(req: NextRequest) {
   const ip = getTrustedClientIp(req.headers);
   if (!limiter.check(ip)) return fail(429, 'Слишком много запросов. Попробуйте через минуту.');
+  // Заявка — только после входа (слово владельца 14.12, lib/leads/login-gate):
+  // аноним получает 401 до разбора тела и ничего не записывает.
+  const session = await requireLeadSession(req);
+  if (session instanceof NextResponse) return session;
 
   let body: unknown;
   try { body = await req.json(); } catch { return fail(400, 'Неверный формат запроса'); }

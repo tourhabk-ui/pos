@@ -33,6 +33,12 @@ import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import { createTestDatabase, dropTestDatabase } from '../helpers/pg-schema';
 import { TEST_STAND_PARTNER_IDS } from '@/lib/seat-requests/test-stand';
+// Заявка — только после входа (слово владельца 14.12): в цикле турист вошёл по почте.
+vi.mock('@/lib/leads/lead-session', async (orig) => ({
+  ...(await orig<typeof import('@/lib/leads/lead-session')>()),
+  requireLeadSession: vi.fn(async () => ({ user: { userId: 'u-test', email: 'tourist@example.test', role: 'tourist' }, messenger: null })),
+}));
+
 
 interface PdSend {
   text: string; stub: string;

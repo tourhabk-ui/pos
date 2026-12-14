@@ -60,6 +60,11 @@ export interface DateQuestionInput {
   consent: PdConsentRecord;
   isSelf?: boolean;
   sourceUrl?: string;
+  /**
+   * Турист вошёл через MAX/Telegram (lib/leads/lead-session, слово владельца
+   * 14.12) — контакт подтверждён мессенджером при записи. Не задано — код в боте.
+   */
+  verifiedVia?: 'max' | 'telegram' | null;
 }
 
 export type DateQuestionOutcome =
@@ -136,7 +141,7 @@ export async function askOperatorAboutDate(input: DateQuestionInput, deps: DateQ
     is_self: input.isSelf === true,
     // Контакт введён в форму брони — до подтверждения в боте заявка только у
     // администратора (1551, правило владельца 11.12, «да» 14.12).
-    contact_verify: 'required',
+    contact_verify: input.verifiedVia ?? 'required',
   });
   if (!saved) return { state: 'failed' };
   return {

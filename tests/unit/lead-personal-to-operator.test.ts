@@ -167,8 +167,8 @@ describe('роут /api/leads — по исходнику', () => {
 
   it('заявка с оператором: лично ему — только после подтверждения контакта (1551), рабочему чату — сразу с пометкой', () => {
     expect(ROUTE).not.toMatch(/notifyPartnerNewLeadPersonally\(\{/);
-    expect(ROUTE).toMatch(/contact_verify: 'required'/);
-    expect(ROUTE).toMatch(/awaitingContact: true/);
+    expect(ROUTE).toMatch(/contact_verify: session\.messenger \?\? 'required'/);
+    expect(ROUTE).toMatch(/awaitingContact: !session\.messenger/);
     const SVC = read('lib/leads/contact-verify-service.ts');
     expect(SVC).toMatch(/notifyPartnerNewLeadPersonally\(\{/);
     expect(SVC).toMatch(/recordPartnerDelivery\(lead\.id, lead\.operator_id, outcome\)/);

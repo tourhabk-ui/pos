@@ -21,6 +21,8 @@ import { Send, CheckCircle2, AlertCircle } from 'lucide-react';
 import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
 import { formatRub, rateOnScreenOf, type CharterRate } from '@/lib/transfers/charter-format';
 import { RequestChatLinks } from '@/components/requests/RequestChatLinks';
+import { goToLeadLogin, takeLeadDraft } from '@/lib/leads/lead-draft';
+import { LeadLoginHint } from '@/components/leads/LeadLoginHint';
 
 /** Своё направление вместо строки прайса. */
 const OTHER = '__other__';
@@ -88,6 +90,17 @@ export function CharterRequestForm({ carrierSlug, carrierName, destinations, ini
   const [phone, setPhone] = useState('');
   const [comment, setComment] = useState('');
   const [pdConsent, setPdConsent] = useState(false);
+  // Вернулись со входа — поля формы на месте (lib/leads/lead-draft).
+  useEffect(() => {
+    const d = takeLeadDraft('charter');
+    if (!d) return;
+    if (d.dateFrom) setDateFrom(d.dateFrom);
+    if (d.dateTo) setDateTo(d.dateTo);
+    if (d.passengers) setPassengers(d.passengers);
+    if (d.name) setName(d.name);
+    if (d.phone) setPhone(d.phone);
+    if (d.comment) setComment(d.comment);
+  }, []);
   const [submitting, setSubmitting] = useState(false);
   // Сервер записал заявку: кнопка показывает галочку перед экраном «принята».
   const [sentOk, setSentOk] = useState(false);
@@ -143,6 +156,9 @@ export function CharterRequestForm({ carrierSlug, carrierName, destinations, ini
           pd_consent: pdConsent,
         }),
       });
+      // Без входа заявку не отправить (слово владельца 14.12): введённое — в
+      // черновик вкладки, на экран входа и обратно сюда.
+      if (res.status === 401) { goToLeadLogin('charter', { dateFrom, dateTo, passengers, name, phone, comment }); return; }
       const data: unknown = await res.json().catch(() => null);
       const body = (data && typeof data === 'object' ? data : {}) as {
         success?: unknown; error?: unknown; field?: unknown;
@@ -289,6 +305,7 @@ export function CharterRequestForm({ carrierSlug, carrierName, destinations, ini
 
       {/* Неактивная — и выглядит неактивной: прежде она оставалась яркой, и
           нажатие без ответа читалось как «не работает». */}
+      <LeadLoginHint />
       <SubmitButton
         phase={sentOk ? 'done' : submitting ? 'sending' : 'idle'}
         className="ds-btn ds-btn-primary w-full disabled:opacity-50 disabled:cursor-not-allowed"

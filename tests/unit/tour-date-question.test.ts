@@ -49,6 +49,12 @@ import {
 } from '@/lib/requests/tour-date-question';
 import { PLATFORM_CLOSED_LEAD_NOTE } from '@/lib/mcp/booking-closed-date';
 import { POST } from '@/app/api/leads/tour-date-question/route';
+// Заявка — только после входа (слово владельца 14.12): в этих проверках турист вошёл по почте.
+vi.mock('@/lib/leads/lead-session', async (orig) => ({
+  ...(await orig<typeof import('@/lib/leads/lead-session')>()),
+  requireLeadSession: vi.fn(async () => ({ user: { userId: 'u-test', email: 'tourist@example.test', role: 'tourist' }, messenger: null })),
+}));
+
 
 const TOUR = { id: '27', title: 'Зимний Мутновский', operator_id: 'op-1', operator_name: 'Берег' };
 const CONSENT = { at: new Date('2026-11-12T00:00:00Z'), ip: '203.0.113.5', source: 'tour-form', version: 'v' };

@@ -35,6 +35,12 @@ vi.mock('@/lib/services/operators/lead-processor.service', () => ({ leadProcesso
 vi.mock('@/lib/mcp/handoff', () => ({ attachMcpAttribution: vi.fn(async () => null), MCP_ATTRIBUTION: { cookieName: 'mcp_h' } }));
 
 import { aiFoundSubstance, AI_SCORE_LABEL, FORM_SCORE_LABEL, NO_TOUR_MATCHED } from '@/lib/leads/ai-notice';
+// Заявка — только после входа (слово владельца 14.12): в этих проверках турист вошёл по почте.
+vi.mock('@/lib/leads/lead-session', async (orig) => ({
+  ...(await orig<typeof import('@/lib/leads/lead-session')>()),
+  requireLeadSession: vi.fn(async () => ({ user: { userId: 'u-test', email: 'tourist@example.test', role: 'tourist' }, messenger: null })),
+}));
+
 
 let ipSeq = 0;
 async function post(body: Record<string, unknown>) {
