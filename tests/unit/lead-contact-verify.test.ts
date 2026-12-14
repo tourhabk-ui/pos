@@ -99,13 +99,13 @@ describe('тексты', () => {
 describe('двери и боты подключены', () => {
   it('форма сайта и вопрос о дате записывают заявку с требованием и выдают ссылки; лично оператору не шлют', () => {
     const leads = read('app/api/leads/route.ts');
-    expect(leads).toContain("contact_verify: 'required'");
+    expect(leads).toContain("contact_verify: session.messenger ?? 'required'");
     expect(leads).toContain('const verify = await issueLeadContactVerify(leadId);');
     expect(leads).not.toContain('notifyPartnerNewLeadPersonally');
     const dq = read('app/api/leads/tour-date-question/route.ts');
     expect(dq).toContain('issueLeadContactVerify(outcome.leadId)');
     expect(dq).not.toContain('notifyPartnerNewLeadPersonally');
-    expect(read('lib/requests/tour-date-question.ts')).toContain("contact_verify: 'required'");
+    expect(read('lib/requests/tour-date-question.ts')).toContain("contact_verify: input.verifiedVia ?? 'required'");
   });
 
   it('MCP: обе пишущие заявки — с требованием и строкой агенту', () => {

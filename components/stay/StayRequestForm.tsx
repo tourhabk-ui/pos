@@ -25,6 +25,8 @@ import { Send, CheckCircle2 } from 'lucide-react';
 import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
 import { RequestChatLinks } from '@/components/requests/RequestChatLinks';
 import { BUSY_HORIZON_DAYS, busyWithin, groupRanges, guestBusyText, rangeWords, shiftYmd } from '@/lib/stay/busy-dates';
+import { goToLeadLogin, takeLeadDraft } from '@/lib/leads/lead-draft';
+import { LeadLoginHint } from '@/components/leads/LeadLoginHint';
 
 type Delivered = 'owner' | 'platform' | 'none';
 
@@ -59,6 +61,17 @@ export function StayRequestForm({ accommodationId, phoneLabel, ownerOnMax }: {
   const [phone, setPhone] = useState('');
   const [comment, setComment] = useState('');
   const [pdConsent, setPdConsent] = useState(false);
+  // Вернулись со входа — поля формы на месте (lib/leads/lead-draft).
+  useEffect(() => {
+    const d = takeLeadDraft('stay');
+    if (!d) return;
+    if (d.checkIn) setCheckIn(d.checkIn);
+    if (d.checkOut) setCheckOut(d.checkOut);
+    if (d.guests) setGuests(d.guests);
+    if (d.name) setName(d.name);
+    if (d.phone) setPhone(d.phone);
+    if (d.comment) setComment(d.comment);
+  }, []);
   const [sending, setSending] = useState(false);
   // Сервер записал заявку: кнопка показывает галочку перед экраном «принята».
   const [sentOk, setSentOk] = useState(false);
@@ -137,6 +150,9 @@ export function StayRequestForm({ accommodationId, phoneLabel, ownerOnMax }: {
           pd_consent: pdConsent,
         }),
       });
+      // Без входа заявку не отправить (слово владельца 14.12): введённое — в
+      // черновик вкладки, на экран входа и обратно сюда.
+      if (res.status === 401) { goToLeadLogin('stay', { checkIn, checkOut, guests, name, phone, comment }); return; }
       const body = (await res.json().catch(() => null)) as
         | { success: true; data: { delivered: Delivered; page?: string | null; max_link?: string | null } }
         | { success: false; error?: string; data?: { busyDates?: unknown } }
@@ -241,6 +257,7 @@ export function StayRequestForm({ accommodationId, phoneLabel, ownerOnMax }: {
           {error}{phoneLabel ? ` Телефон владельца: ${phoneLabel}.` : ''}
         </p>
       )}
+      <LeadLoginHint />
       <SubmitButton
         phase={sentOk ? 'done' : sending ? 'sending' : 'idle'}
         disabled={!pdConsent || chosenBusy.length > 0}

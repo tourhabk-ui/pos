@@ -13,6 +13,7 @@ import { loadReferral, forgetReferral } from '@/lib/referral/link';
 import { safePartnerOAuthReturn } from '@/lib/crm/partner-oauth-public';
 import { safeTeamJoinReturn } from '@/lib/operators/team-join-path';
 import { safePlannerReturn } from '@/lib/planner/login-gate';
+import { safeLeadReturn } from '@/lib/leads/login-gate';
 import { validatePassword, PASSWORD_RULE_HINT } from '@/lib/auth/password-rule';
 import { agentRoleOpen } from '@/lib/auth/agent-role';
 import { registerRoleFromSearch } from '@/lib/auth/register-link';
@@ -63,8 +64,9 @@ export default function AuthPageClient() {
       setUserType('partner');
       setPartnerRoles([linkRole]);
     }
+    // Форма заявки (вход перед заявкой, слово владельца 14.12) — назад к ней.
     const next = search.get('next');
-    setReturnTo(safePartnerOAuthReturn(next) ?? safeTeamJoinReturn(next) ?? safePlannerReturn(next));
+    setReturnTo(safePartnerOAuthReturn(next) ?? safeTeamJoinReturn(next) ?? safePlannerReturn(next) ?? safeLeadReturn(next));
   }, []);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -272,7 +274,7 @@ export default function AuthPageClient() {
       // Полная загрузка, а не router.push: AuthContext держит user=null и
       // закэшированное «гость» — клиентский переход приводил в кабинет, и
       // его страж тут же отправлял на /auth/login?from=… (20.10, прод).
-      window.location.assign(safeTeamJoinReturn(returnTo) ?? safePlannerReturn(returnTo) ?? ROLE_HUB[primaryRole] ?? '/hub/tourist');
+      window.location.assign(safeTeamJoinReturn(returnTo) ?? safePlannerReturn(returnTo) ?? safeLeadReturn(returnTo) ?? ROLE_HUB[primaryRole] ?? '/hub/tourist');
     } catch (err) {
       showRegisterError(
         err instanceof TypeError

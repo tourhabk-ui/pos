@@ -53,6 +53,12 @@ import { kamchatkaToday } from '@/lib/seat-requests/core';
 import { addDays } from '@/lib/transfers/charter-request-service';
 import { checkRentalDates } from '@/lib/rental/rental-request-service';
 import type { RentalCompanyProfile, RentalOffer } from '@/lib/rental/rental-format';
+// Заявка — только после входа (слово владельца 14.12): в этих проверках турист вошёл по почте.
+vi.mock('@/lib/leads/lead-session', async (orig) => ({
+  ...(await orig<typeof import('@/lib/leads/lead-session')>()),
+  requireLeadSession: vi.fn(async () => ({ user: { userId: 'u-test', email: 'tourist@example.test', role: 'tourist' }, messenger: null })),
+}));
+
 
 const offer = (over: Partial<RentalOffer> = {}): RentalOffer => ({
   id: 'o-1', title: 'Toyota Land Cruiser Prado', bodyKind: 'suv', seats: 5, transmission: 'automatic', drive: '4wd',

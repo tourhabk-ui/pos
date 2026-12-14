@@ -13,7 +13,7 @@
  * нам неизвестен, поэтому «ответит сам», а не «в течение часа».
  */
 
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, useEffect } from 'react';
 import { leadPhoneProblem } from '@/lib/leads/lead-phone';
 import { Send, CheckCircle2, AlertCircle } from 'lucide-react';
 import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
@@ -21,6 +21,8 @@ import { RequestChatLinks } from '@/components/requests/RequestChatLinks';
 import { getSourceData } from '@/hooks/useSourceTracker';
 import { LeadContactVerify, parseLeadVerify } from '@/components/leads/LeadContactVerify';
 import type { LeadVerifyLinks } from '@/lib/leads/contact-verify';
+import { goToLeadLogin, takeLeadDraft } from '@/lib/leads/lead-draft';
+import { LeadLoginHint } from '@/components/leads/LeadLoginHint';
 
 interface Props {
   partnerSlug: string;
@@ -48,6 +50,14 @@ export function OperatorLeadForm({ partnerSlug, partnerName, recipientDat = 'о�
   const [phone, setPhone] = useState('');
   const [comment, setComment] = useState('');
   const [pdConsent, setPdConsent] = useState(false);
+  // Вернулись со входа — поля формы на месте (lib/leads/lead-draft).
+  useEffect(() => {
+    const d = takeLeadDraft('operator-lead');
+    if (!d) return;
+    if (d.name) setName(d.name);
+    if (d.phone) setPhone(d.phone);
+    if (d.comment) setComment(d.comment);
+  }, []);
   const [submitting, setSubmitting] = useState(false);
   const [outcome, setOutcome] = useState<Outcome>({ kind: 'idle' });
   // Подтверждение контакта (1551): до него заявка у менеджера Ведара, не у компании.
@@ -83,6 +93,9 @@ export function OperatorLeadForm({ partnerSlug, partnerName, recipientDat = 'о�
           pd_consent: true,
         }),
       });
+      // Без входа заявку не отправить (слово владельца 14.12): введённое — в
+      // черновик вкладки, на экран входа и обратно сюда.
+      if (res.status === 401) { goToLeadLogin('operator-lead', { name, phone, comment }); return; }
       const data: unknown = await res.json().catch(() => null);
       const ok = res.ok
         && typeof data === 'object' && data !== null
@@ -193,6 +206,7 @@ export function OperatorLeadForm({ partnerSlug, partnerName, recipientDat = 'о�
           <span>{outcome.message}</span>
         </p>
       )}
+      <LeadLoginHint />
       <button type="submit" className="ds-btn ds-btn-primary inline-flex items-center gap-2" disabled={!ready}>
         <Send className="w-4 h-4" />
         {submitting ? 'Отправляем…' : `Отправить ${recipientDat}`}

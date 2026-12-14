@@ -33,6 +33,12 @@ vi.mock('@/lib/mcp/request-status', () => ({
 
 import { POST as seatPost } from '@/app/api/seat-requests/route';
 import { POST as stayPost } from '@/app/api/accommodations/[id]/request/route';
+// Заявка — только после входа (слово владельца 14.12): в этих проверках турист вошёл по почте.
+vi.mock('@/lib/leads/lead-session', async (orig) => ({
+  ...(await orig<typeof import('@/lib/leads/lead-session')>()),
+  requireLeadSession: vi.fn(async () => ({ user: { userId: 'u-test', email: 'tourist@example.test', role: 'tourist' }, messenger: null })),
+}));
+
 
 const UA = 'Mozilla/5.0 (Linux; Android 14)';
 const headers = (ip: string) => ({ 'content-type': 'application/json', 'x-forwarded-for': ip, 'x-real-ip': ip, 'user-agent': UA });

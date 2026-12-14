@@ -2,13 +2,15 @@
 
 import { pageContainer } from '@/lib/layout/page-width';
 import { leadPhoneProblem } from '@/lib/leads/lead-phone';
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { Phone, User, MessageSquare, Calendar, Users, Send, CheckCircle } from 'lucide-react';
 import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
 import { getSourceData } from '@/hooks/useSourceTracker';
 import { LeadContactVerify, parseLeadVerify } from '@/components/leads/LeadContactVerify';
 import type { LeadVerifyLinks } from '@/lib/leads/contact-verify';
+import { goToLeadLogin, takeLeadDraft } from '@/lib/leads/lead-draft';
+import { LeadLoginHint } from '@/components/leads/LeadLoginHint';
 
 const ACTIVITIES = [
   { value: 'volcano',    label: 'Вулканы' },
@@ -36,6 +38,15 @@ export default function ContactClient() {
   const [formState, setFormState] = useState<FormState>('idle');
   const [error, setError]       = useState<string | null>(null);
   const [pdConsent, setPdConsent] = useState(false);
+  // Вернулись со входа — поля формы на месте (lib/leads/lead-draft).
+  useEffect(() => {
+    const d = takeLeadDraft('contact');
+    if (!d) return;
+    if (d.name) setName(d.name);
+    if (d.phone) setPhone(d.phone);
+    if (d.dates) setDates(d.dates);
+    if (d.comment) setComment(d.comment);
+  }, []);
   // Подтверждение контакта (1551): до него заявка только у менеджера Ведара.
   const [leadVerify, setLeadVerify] = useState<LeadVerifyLinks | null>(null);
 
@@ -75,6 +86,9 @@ export default function ContactClient() {
         }),
       });
 
+      // Без входа заявку не отправить (слово владельца 14.12): введённое — в
+      // черновик вкладки, на экран входа и обратно сюда.
+      if (res.status === 401) { goToLeadLogin('contact', { name, phone, dates, comment }); return; }
       const data = await res.json() as { success?: boolean; error?: string };
       if (res.ok && data.success) {
         setLeadVerify(parseLeadVerify(data));
@@ -246,6 +260,7 @@ export default function ContactClient() {
 
           <PdConsentCheckbox checked={pdConsent} onChange={setPdConsent} id="pd-consent-contact" purpose="operators" />
 
+          <LeadLoginHint />
           <button
             type="submit"
             disabled={formState === 'sending' || !name.trim() || !phone.trim() || !pdConsent}

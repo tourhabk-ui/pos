@@ -66,6 +66,12 @@ import LeadModal from '@/components/routes/LeadModal';
 import HomeV8Client from '@/app/_home/_HomeV8Client';
 import type { HomeV8Data } from '@/app/_home/data';
 import PrivacyPage from '@/app/legal/privacy/page';
+// Заявка — только после входа (слово владельца 14.12): в этих проверках турист вошёл по почте.
+vi.mock('@/lib/leads/lead-session', async (orig) => ({
+  ...(await orig<typeof import('@/lib/leads/lead-session')>()),
+  requireLeadSession: vi.fn(async () => ({ user: { userId: 'u-test', email: 'tourist@example.test', role: 'tourist' }, messenger: null })),
+}));
+
 
 const ROOT = process.cwd();
 

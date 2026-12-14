@@ -27,6 +27,12 @@ import { sendPendingRequest, consentPurposesForTool, PENDING_PLAN_CHANGED_TEXT }
 import { POST as readRoute } from '@/app/api/requests/pending/route';
 import { POST as sendRoute } from '@/app/api/requests/pending/send/route';
 import { ConfirmClient, expiresAtLabel } from '@/app/confirm/_ConfirmClient';
+// Заявка — только после входа (слово владельца 14.12): в этих проверках турист вошёл по почте.
+vi.mock('@/lib/leads/lead-session', async (orig) => ({
+  ...(await orig<typeof import('@/lib/leads/lead-session')>()),
+  requireLeadSession: vi.fn(async () => ({ user: { userId: 'u-test', email: 'tourist@example.test', role: 'tourist' }, messenger: null })),
+}));
+
 
 const TOKEN = 'A'.repeat(32);
 const BOOKED = 'Заявка оператору принята: "Мутновский вулкан", 2099-11-09. Это заявка, не оплата. Человеку дайте ссылку https://vedarai.ru/request-status#k1.';

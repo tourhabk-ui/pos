@@ -15,6 +15,7 @@
  * 409 без изменения заявки. Это замедление, а не доказательство человека.
  */
 import { NextRequest, NextResponse } from 'next/server';
+import { requireLeadSession } from '@/lib/leads/lead-session';
 import { z } from 'zod';
 import { createRateLimiter, getTrustedClientIp, getTrustedClientIpOrNull } from '@/lib/rate-limit';
 import { fromVedarPage, consentProof } from '@/lib/mcp/pending-request';
@@ -36,6 +37,10 @@ export async function POST(req: NextRequest) {
   if (!limiter.check(ip)) {
     return NextResponse.json({ success: false, error: 'Слишком много запросов. Попробуйте через минуту.' }, { status: 429 });
   }
+  // Заявка — только после входа (слово владельца 14.12, lib/leads/login-gate):
+  // аноним получает 401 до разбора тела и ничего не записывает.
+  const session = await requireLeadSession(req);
+  if (session instanceof NextResponse) return session;
   let body: unknown;
   try { body = await req.json(); } catch {
     return NextResponse.json({ success: false, error: 'Неверный формат запроса' }, { status: 400 });

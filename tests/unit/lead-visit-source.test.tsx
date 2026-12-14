@@ -63,6 +63,12 @@ import { POST } from '@/app/api/leads/route';
 import RequestClient from '@/app/request/_RequestClient';
 import ContactClient from '@/app/contact/_ContactClient';
 import LeadModal from '@/components/routes/LeadModal';
+// Заявка — только после входа (слово владельца 14.12): в этих проверках турист вошёл по почте.
+vi.mock('@/lib/leads/lead-session', async (orig) => ({
+  ...(await orig<typeof import('@/lib/leads/lead-session')>()),
+  requireLeadSession: vi.fn(async () => ({ user: { userId: 'u-test', email: 'tourist@example.test', role: 'tourist' }, messenger: null })),
+}));
+
 
 const VISIT_KEY = 'th_visit';
 

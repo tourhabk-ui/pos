@@ -172,3 +172,28 @@ export async function releaseVerifiedLead(lead: ReleasedLead, channel: LeadVerif
   const res = await sendPdAlert({ text, stub: text });
   if (!res.delivered) console.error(`[leads/contact-verify] сигнал о подтверждении заявки ${lead.id} не доставлен: ${res.channel}`);
 }
+
+/**
+ * Заявка записана подтверждённой при записи: турист вошёл через MAX/Telegram
+ * (lib/leads/lead-session, слово владельца 14.12). Выдаём её адресату тем же
+ * путём, что после «Старта» в боте. Только новую заявку (повтор уже выдан) и
+ * только если подтверждение действительно стоит в строке.
+ */
+export async function releaseLeadVerifiedAtEntry(leadId: string, channel: LeadVerifyChannel): Promise<void> {
+  const { rows } = await pool.query<ReleasedLead>(
+    `SELECT id::text AS id, operator_id::text AS operator_id, name, phone, comment,
+            route_title, source_url, source_data, is_self, pd_consent_source
+       FROM leads
+      WHERE id = $1::uuid AND contact_verified_at IS NOT NULL AND contact_verified_via = $2
+      LIMIT 1`,
+    [leadId, channel],
+  );
+  const lead = rows[0];
+  if (!lead) return;
+  await pool.query(
+    `INSERT INTO lead_activity_log (lead_id, actor, action, details)
+     VALUES ($1::uuid, 'system', 'contact_verified', jsonb_build_object('via', $2::text, 'at', 'signed_in'))`,
+    [lead.id, channel],
+  ).catch((err: unknown) => logFail(`журнал подтверждения заявки ${lead.id}`, err));
+  await releaseVerifiedLead(lead, channel);
+}

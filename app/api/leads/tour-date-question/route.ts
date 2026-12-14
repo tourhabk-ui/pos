@@ -30,7 +30,8 @@ import { isSelfVisit } from '@/lib/analytics/self-visit';
 import { LEAD_FORM_KEY_NAME, issueRequestKey, requestPageLinks } from '@/lib/mcp/request-status';
 import { notifyOperatorNewLead } from '@/lib/notifications/lead-notify';
 import { askOperatorAboutDate, dateQuestionComment, dateQuestionRefusal, dateQuestionSentText } from '@/lib/requests/tour-date-question';
-import { issueLeadContactVerify } from '@/lib/leads/contact-verify-service';
+import { issueLeadContactVerify, releaseLeadVerifiedAtEntry } from '@/lib/leads/contact-verify-service';
+import { requireLeadSession } from '@/lib/leads/lead-session';
 
 export const dynamic = 'force-dynamic';
 
@@ -55,6 +56,9 @@ const fail = (status: number, error: string, field?: string) =>
 export async function POST(req: NextRequest) {
   const ip = getTrustedClientIp(req.headers);
   if (!limiter.check(ip)) return fail(429, 'Слишком много запросов. Попробуйте через минуту.');
+  // Вопрос о дате — заявка: только после входа (слово владельца 14.12).
+  const session = await requireLeadSession(req, { messenger: true });
+  if (session instanceof NextResponse) return session;
 
   let body: unknown;
   try { body = await req.json(); } catch { return fail(400, 'Неверный формат запроса'); }
@@ -77,6 +81,7 @@ export async function POST(req: NextRequest) {
   const outcome = await askOperatorAboutDate({
     tourId: d.tour_id, date: d.date, participants: d.participants,
     name: d.name, phone, comment, consent, isSelf, sourceUrl,
+    verifiedVia: session.messenger,
   });
   const refusal = dateQuestionRefusal(outcome);
   if (refusal || outcome.state !== 'sent') {
@@ -95,12 +100,18 @@ export async function POST(req: NextRequest) {
     void notifyOperatorNewLead({
       leadId, name: d.name, phone, comment: leadComment, routeTitle: tourTitle,
       forPartner: operatorId ? { name: operatorName ?? operatorId, outcome: null } : undefined,
-      awaitingContact: true,
+      awaitingContact: !session.messenger,
     }).catch((e: unknown) => {
       console.error(`[tour-date-question] уведомление о заявке ${leadId} не отправлено:`, e instanceof Error ? e.message : e);
     });
   }
 
+  if (outcome.created && session.messenger) {
+    const via = session.messenger;
+    void releaseLeadVerifiedAtEntry(outcome.leadId, via).catch((e: unknown) => {
+      console.error('[tour-date-question] заявка ' + outcome.leadId + ' после входа через мессенджер не выдана:', e instanceof Error ? e.message : e);
+    });
+  }
   const verify = await issueLeadContactVerify(outcome.leadId);
   const key = await issueRequestKey({ leadId: outcome.leadId }, LEAD_FORM_KEY_NAME, { opensChat: outcome.created && !isSelf });
   const links = requestPageLinks(key);

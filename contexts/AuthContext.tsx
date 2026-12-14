@@ -69,6 +69,13 @@ export class MfaRequiredError extends Error {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+/**
+ * Тот же контекст без исключения вне AuthProvider: строки, которые можно
+ * показать и без него (подсказка «войдите» под формой заявки), не роняют
+ * страницу. Вне провайдера — undefined.
+ */
+export const useOptionalAuth = (): AuthContextType | undefined => useContext(AuthContext);
+
 export const useAuth = () => {
   const context = useContext(AuthContext);
   if (!context) {

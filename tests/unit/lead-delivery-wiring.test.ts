@@ -12,6 +12,12 @@ vi.mock('@/lib/database', () => ({ query: queryMock }));
 vi.mock('@/lib/leads/delivery-outcome', () => ({ lastPartnerDeliveries: lastMock }));
 
 import { GET } from '@/app/api/admin/operators/route';
+// Заявка — только после входа (слово владельца 14.12): в этих проверках турист вошёл по почте.
+vi.mock('@/lib/leads/lead-session', async (orig) => ({
+  ...(await orig<typeof import('@/lib/leads/lead-session')>()),
+  requireLeadSession: vi.fn(async () => ({ user: { userId: 'u-test', email: 'tourist@example.test', role: 'tourist' }, messenger: null })),
+}));
+
 
 const OPS = [{ id: 'op-1', company_name: 'Местечко Камчатка' }, { id: 'op-2', company_name: 'Край Вулканов' }];
 

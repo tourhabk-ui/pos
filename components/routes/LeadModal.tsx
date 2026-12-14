@@ -8,6 +8,8 @@ import { useModalDialog } from '@/hooks/use-modal-dialog';
 import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
 import { LeadContactVerify, parseLeadVerify } from '@/components/leads/LeadContactVerify';
 import type { LeadVerifyLinks } from '@/lib/leads/contact-verify';
+import { goToLeadLogin, takeLeadDraft } from '@/lib/leads/lead-draft';
+import { LeadLoginHint } from '@/components/leads/LeadLoginHint';
 
 interface LeadModalProps {
   open: boolean;
@@ -22,6 +24,14 @@ export default function LeadModal({ open, onClose, routeId, routeTitle, sourceUr
   const [phone, setPhone]       = useState('');
   const [comment, setComment]   = useState('');
   const [pdConsent, setPdConsent] = useState(false);
+  // Вернулись со входа — поля формы на месте (lib/leads/lead-draft).
+  useEffect(() => {
+    const d = takeLeadDraft('route-lead');
+    if (!d) return;
+    if (d.name) setName(d.name);
+    if (d.phone) setPhone(d.phone);
+    if (d.comment) setComment(d.comment);
+  }, []);
   const [loading, setLoading]   = useState(false);
   const [done, setDone]         = useState(false);
   const [leadVerify, setLeadVerify] = useState<LeadVerifyLinks | null>(null);
@@ -76,6 +86,9 @@ export default function LeadModal({ open, onClose, routeId, routeTitle, sourceUr
           pd_consent_purpose: 'operators',
         }),
       });
+      // Без входа заявку не отправить (слово владельца 14.12): введённое — в
+      // черновик вкладки, на экран входа и обратно сюда.
+      if (res.status === 401) { goToLeadLogin('route-lead', { name, phone, comment }); return; }
       const json: { success: boolean; error?: string } = await res.json();
       if (json.success) {
         setLeadVerify(parseLeadVerify(json));
@@ -228,6 +241,7 @@ export default function LeadModal({ open, onClose, routeId, routeTitle, sourceUr
 
                 <PdConsentCheckbox checked={pdConsent} onChange={setPdConsent} id="pd-consent-lead-modal" purpose="operators" />
 
+                <LeadLoginHint />
                 <button
                   type="submit"
                   disabled={loading || !name.trim() || !phone.trim() || !pdConsent}

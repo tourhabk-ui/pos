@@ -22,6 +22,8 @@ import { Loader2, X, Send, MessageCircle, Phone, ExternalLink, Copy, Check } fro
 import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
 import { agentReferralForBooking } from '@/lib/referral/agent-link';
 import { platformAcceptsPayments } from '@/lib/payments/accepting';
+import { goToLeadLogin, takeLeadDraft } from '@/lib/leads/lead-draft';
+import { LeadLoginHint } from '@/components/leads/LeadLoginHint';
 
 type ReplyChannel = 'telegram' | 'max' | 'whatsapp' | 'phone';
 
@@ -94,6 +96,14 @@ export function SeatRequestForm({
   const [phone, setPhone] = useState('');
   const [channel, setChannel] = useState<ReplyChannel>('max');
   const [consent, setConsent] = useState(false);
+  // Вернулись со входа — поля формы на месте (lib/leads/lead-draft).
+  useEffect(() => {
+    const d = takeLeadDraft('seat');
+    if (!d) return;
+    if (d.date) setDate(d.date);
+    if (d.name) setName(d.name);
+    if (d.phone) setPhone(d.phone);
+  }, []);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [existingUrl, setExistingUrl] = useState<string | null>(null);
@@ -145,6 +155,9 @@ export function SeatRequestForm({
           source,
         }),
       });
+      // Без входа заявку не отправить (слово владельца 14.12): введённое — в
+      // черновик вкладки, на экран входа и обратно сюда.
+      if (res.status === 401) { goToLeadLogin('seat', { date, name, phone }); return; }
       const body = await res.json().catch(() => null) as
         | { success: true; data: Created }
         | { success: false; error?: string; reason?: string }
@@ -309,6 +322,7 @@ export function SeatRequestForm({
                 ) : null}
               </div>
             )}
+            <LeadLoginHint />
             <button type="submit" disabled={sending} className="ds-btn ds-btn-primary w-full inline-flex items-center justify-center gap-2">
               {sending && <Loader2 className="w-4 h-4 animate-spin" />}
               Отправить запрос оператору

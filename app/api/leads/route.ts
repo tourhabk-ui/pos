@@ -27,7 +27,8 @@ import { withLeadOrigin, type LeadOriginInput } from '@/lib/leads/origin';
 import { visitorFromHeaders } from '@/lib/funnel/record';
 import { aiFoundSubstance, AI_SCORE_LABEL, NO_TOUR_MATCHED } from '@/lib/leads/ai-notice';
 import { leadContact, LEAD_PHONE_INVALID } from '@/lib/leads/lead-phone';
-import { issueLeadContactVerify } from '@/lib/leads/contact-verify-service';
+import { issueLeadContactVerify, releaseLeadVerifiedAtEntry } from '@/lib/leads/contact-verify-service';
+import { requireLeadSession } from '@/lib/leads/lead-session';
 
 /** Строка списка: поля для подписи «откуда» и всё прочее как есть. */
 type LeadOriginRow = LeadOriginInput & Record<string, unknown>;
@@ -150,6 +151,11 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  // Заявка — только после входа (слово владельца 14.12, lib/leads/login-gate):
+  // аноним получает 401 до разбора тела и ничего не записывает.
+  const session = await requireLeadSession(req, { messenger: true });
+  if (session instanceof NextResponse) return session;
+
   let body: unknown;
   try {
     body = await req.json();
@@ -229,9 +235,10 @@ export async function POST(req: NextRequest) {
     is_self: isSelf,
     // Суточный хэш визита в шаге воронки «заявка записана» (#4237), как у брони тура.
     visitor: visitorFromHeaders(req.headers, getTrustedClientIp(req.headers)),
-    // Контакт введён в открытую форму — до подтверждения в боте MAX/Telegram
-    // заявка только у администратора (1551, правило владельца 11.12, «да» 14.12).
-    contact_verify: 'required',
+    // Вошёл через MAX/Telegram — контакт подтверждён мессенджером при записи;
+    // вход по почте — подтверждение кодом в боте, до него заявка только у
+    // администратора (1551; вход перед формой — слово владельца 14.12).
+    contact_verify: session.messenger ?? 'required',
   });
 
   if (!created) {
@@ -281,6 +288,12 @@ export async function POST(req: NextRequest) {
   // администратора, форма говорит об этом словами.
   const verify = await issueLeadContactVerify(leadId);
   void (async () => {
+    if (session.messenger && created.created) {
+      // Подтверждена при записи — выдаём адресату сразу (как после «Старта»).
+      await releaseLeadVerifiedAtEntry(leadId, session.messenger).catch((e: unknown) => {
+        console.error('[leads] заявка ' + leadId + ' после входа через мессенджер не выдана:', e instanceof Error ? e.message : e);
+      });
+    }
     if (!partner && adminCardSent) return;
     await notifyOperatorNewLead({
       leadId,
@@ -289,7 +302,7 @@ export async function POST(req: NextRequest) {
       comment:    comment,
       routeTitle: route_title,
       forPartner: partner ? { name: partner.name ?? widgetSlug ?? partner.id, outcome: null } : undefined,
-      awaitingContact: true,
+      awaitingContact: !session.messenger,
     });
   })().catch((e: unknown) => {
     console.error(`[leads] уведомления о заявке ${leadId} не отправлены:`, e instanceof Error ? e.message : e);

@@ -53,6 +53,12 @@ import { PD_CONSENT_CARRIER_VERSION } from '@/lib/legal/pd-consent';
 import { kamchatkaToday } from '@/lib/seat-requests/core';
 import { addDays } from '@/lib/transfers/charter-request-service';
 import type { CarrierProfile } from '@/lib/transfers/charter-format';
+// Заявка — только после входа (слово владельца 14.12): в этих проверках турист вошёл по почте.
+vi.mock('@/lib/leads/lead-session', async (orig) => ({
+  ...(await orig<typeof import('@/lib/leads/lead-session')>()),
+  requireLeadSession: vi.fn(async () => ({ user: { userId: 'u-test', email: 'tourist@example.test', role: 'tourist' }, messenger: null })),
+}));
+
 
 const line = (to: string, priceRub: number, note: string | null = null) => ({
   from: 'Петропавловск-Камчатский', to, priceRub, note, conditions: 'при расчёте наличными', validYear: 2026, place: null,

@@ -28,6 +28,7 @@ import { createRateLimiter, getClientIp } from '@/lib/rate-limit';
 import { callAIWithModelDirect } from '@/lib/ai/providers';
 import { getModelForAgent } from '@/lib/ai/agent-models';
 import { getUserFromRequest } from '@/lib/auth/jwt';
+import { KUZMICH_LEAD_LOGIN_TEXT } from '@/lib/leads/login-gate';
 import { extractAndEncryptInterests } from '@/lib/ai/interest-extractor';
 import { PlatformAgent } from '@/lib/agents/platform-agent';
 import {
@@ -428,6 +429,10 @@ async function handleChat(request: NextRequest, onStep?: (label: string) => void
       if (ans === 'no') {
         dropChatRequest(pendKey);
         fastRequestText = PENDING_REQUEST_CANCELLED;
+      } else if (ans === 'yes' && !user?.userId) {
+        // Заявка — только после входа (слово владельца 14.12, lib/leads/login-gate):
+        // сводка остаётся ждать, после входа хватит ещё одного «да».
+        fastRequestText = KUZMICH_LEAD_LOGIN_TEXT;
       } else if (ans === 'yes') {
         const held = takeChatRequest(pendKey);
         if (!held) fastRequestText = PENDING_REQUEST_STALE;

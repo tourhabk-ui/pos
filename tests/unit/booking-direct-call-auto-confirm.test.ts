@@ -61,6 +61,12 @@ vi.mock('@/lib/config', async (importOriginal) => {
 import { POST } from '@/app/api/hub/bookings/create/route';
 import { AUTO_CONFIRM_COMMENT } from '@/lib/bookings/auto-confirm';
 import { BOOKING_DIRECT_CALL_SOURCE } from '@/lib/legal/pd-consent';
+// Заявка — только после входа (слово владельца 14.12): в этих проверках турист вошёл по почте.
+vi.mock('@/lib/leads/lead-session', async (orig) => ({
+  ...(await orig<typeof import('@/lib/leads/lead-session')>()),
+  requireLeadSession: vi.fn(async () => ({ user: { userId: 'u-test', email: 'tourist@example.test', role: 'tourist' }, messenger: null })),
+}));
+
 
 const BODY = {
   tour_id: 79, tourist_name: 'Анна', tourist_email: 'a@example.com', tourist_phone: '+79140001122',
