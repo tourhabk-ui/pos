@@ -792,7 +792,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
           <div className="flex items-center gap-3">
             {/* Инлайн-панель экстренных номеров — офлайн-ветка единой кнопки:
                 без сети навигации не происходит вовсе, номера видны сразу. */}
-            <EmergencyAction onOfflineFallback={() => setShowSos(true)} />
+            <EmergencyAction light onOfflineFallback={() => setShowSos(true)} />
             {/* Зона нажатия 44px (DS §10): иконка 20px без поля — промах пальцем (#1780). */}
             <button onClick={toggleTheme} className="w-11 h-11 flex items-center justify-center rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors" aria-label="Переключить тему">
               {isDark ? <Sun size={20} /> : <Moon size={20} />}
