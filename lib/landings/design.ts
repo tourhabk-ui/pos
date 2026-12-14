@@ -88,6 +88,18 @@ export interface LandingDesign {
    * только вместе с toursAfterLead.
    */
   afterLeadPhoto?: LandingFigure;
+  /**
+   * UX-ревью #4357 (новые страницы 14.12): «Коротко» → фото → оглавление →
+   * первые N разделов H2 → блок туров → остальной текст. Без флага порядок прежний.
+   */
+  toursAfterH2?: number;
+  /**
+   * UX-ревью #4357: карточка тура без просмотренной обложки — компактная, без
+   * блока картинки (без синей заглушки). Чужих фото не подставляем.
+   */
+  hideMissingTourCover?: boolean;
+  /** UX-ревью #4357: ниже синяя шапка без фото, чтобы «Коротко» было на первом экране телефона. */
+  shortPlainHero?: boolean;
 }
 
 export const CALLOUT_KICKER: Record<CalloutKind, string> = {
@@ -293,11 +305,13 @@ export const LANDING_DESIGN: Readonly<Record<string, LandingDesign>> = {
   // Новые страницы 14.12 (план Сыщика).
   'severnoe-siyanie-na-kamchatke': {
     hero: null,
-    toursAfterLead: true,
+    toursAfterH2: 3,
+    hideMissingTourCover: true,
+    shortPlainHero: true,
     itemListOffers: true,
     afterLeadPhoto: AURORA_OWNER_PLAIN,
   },
-  'kamchatka-za-3-dnya-zimoy': { hero: null, toursAfterLead: true, itemListOffers: true },
+  'kamchatka-za-3-dnya-zimoy': { hero: null, toursAfterH2: 1, hideMissingTourCover: true, shortPlainHero: true, itemListOffers: true },
   'gde-ostanovitsya-na-kamchatke': { hero: POOLS_STAY, og: og('gde-ostanovitsya-na-kamchatke', 'Бассейны под открытым небом у домиков, вдали вулкан', LAGUNA) },
 };
 

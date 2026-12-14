@@ -123,7 +123,7 @@ export async function LandingPage({ slug, middle, footer }: {
       {itemList && <JsonLd data={itemList} />}
       <Header />
       <main className="ds-page">
-        <LandingHero h1={landing.h1} photo={landingDesign(landing.slug).hero} />
+        <LandingHero h1={landing.h1} photo={landingDesign(landing.slug).hero} short={landingDesign(landing.slug).shortPlainHero === true} />
         <div className={`${pageContainer('reading')} py-6 space-y-6`}>
           <LandingContent landing={landing} tours={tours} middle={middle} showH1={false} kuzmich />
           {footer}

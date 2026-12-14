@@ -35,6 +35,11 @@ export interface LandingBlockTour extends LandingTourRow {
 /** Сколько туров показывает блок. */
 export const LANDING_TOURS_MAX = 8;
 
+/** Новые страницы 14.12 (UX-ревью #4357): не больше трёх туров, дальше — «Все туры в каталоге». */
+export function landingToursMax(slug: string): number {
+  return slug === 'severnoe-siyanie-na-kamchatke' || slug === 'kamchatka-za-3-dnya-zimoy' ? 3 : LANDING_TOURS_MAX;
+}
+
 function monthOf(v: string | null | undefined): number | null {
   const m = v ? /^\d{4}-(\d{2})-\d{2}/.exec(v) : null;
   const n = m ? Number(m[1]) : NaN;
@@ -60,6 +65,8 @@ export function tourRunsInMonth(t: Pick<LandingTourRow, 'season_start' | 'season
  * внутри ноября–апреля (через Новый год). Круглогодичные и летние не идут.
  */
 export function isWinterTour(t: LandingBlockTour): boolean {
+  // Новогодние программы — не зимние туры для страницы сияния (UX-ревью #4357).
+  if (/новогодн|нов(ый|ого|ом)\s+год/i.test(t.title)) return false;
   if (matchesTopic({ activity_type: t.activity_type ?? null, title: t.title, location_name: t.location_name ?? null }, 'snowmobile')) return true;
   const a = monthOf(t.season_start); const b = monthOf(t.season_end);
   if (a === null || b === null) return false;
@@ -120,7 +127,7 @@ export const loadLandingTours = cache(async (slug: string, spec: LandingTourSpec
     const picked = rows.filter((r) => tourMatchesSpec(r, spec));
     // Кругом компаний (#3988): в блоке восемь мест, и без круга их все могла
     // занять одна компания с местами на сегодня. Подпись — OFFER_ORDER_NOTE_TURNS.
-    return orderOffersByCompanyTurns(picked, (r) => ({ id: r.id, nearestFreeDate: r.next_open_date ?? null, anyDayOpen: r.any_day_open ?? null, partnerId: r.operator_id })).slice(0, LANDING_TOURS_MAX);
+    return orderOffersByCompanyTurns(picked, (r) => ({ id: r.id, nearestFreeDate: r.next_open_date ?? null, anyDayOpen: r.any_day_open ?? null, partnerId: r.operator_id })).slice(0, landingToursMax(slug));
   } catch (err) {
     const code = (err as { code?: unknown })?.code;
     console.error('[landing] туры не прочитаны:', slug, typeof code === 'string' ? `SQLSTATE=${logText(code, 10)}` : '', logText(err instanceof Error ? err.message : err, 200));

@@ -24,6 +24,7 @@ import { RelatedLandings } from '@/components/landings/KamchatkaGuide';
 import { applyContextualLinks } from '@/lib/landings/contextual-links';
 import { tourBlockHeading, tourBlockNote, type LandingBlockTour } from '@/lib/landings/tours';
 import { landingDesign, landingOgImagePath, reviewedTourCover } from '@/lib/landings/design';
+import { isOwnImageUrl } from '@/lib/images/own-image-url';
 import { landingDates, landingDuration, landingPrice, landingSeason } from '@/lib/seo/query-landing-view';
 import { tourPath } from '@/lib/tours/tour-url';
 import { OFFER_ORDER_NOTE_TURNS } from '@/lib/tours/offer-order';
@@ -97,7 +98,12 @@ export function LandingKuzmich() {
   );
 }
 
-function tourCover(t: LandingBlockTour): string | null {
+function tourCover(t: LandingBlockTour, ownIfUnreviewed = false): string | null {
+  if (operatorPausedOnTourBlocks(t.operator_slug)) return null;
+  const reviewed = reviewedTourCover(t.slug, t.cover);
+  // UX-ревью #4357: своё фото тура из базы, если оно есть (только своё, чужое не подставляем).
+  if (!reviewed && ownIfUnreviewed && t.cover && isOwnImageUrl(t.cover)) return t.cover.trim();
+  return reviewed;
   if (operatorPausedOnTourBlocks(t.operator_slug)) return null;
   return reviewedTourCover(t.slug, t.cover);
 }
@@ -125,6 +131,7 @@ function TourCover({ src, eager }: { src: string | null; eager?: boolean }) {
 export function LandingTours({ landing, tours, compact = false }: { landing: Landing; tours: LandingBlockTour[] | null; compact?: boolean }) {
   if (landing.tours.kind === 'none') return null;
   // Без героя первая обложка — LCP (/chto-vzyat-s-soboj-na-kamchatku и ещё три). Остальные и страницы с героем — lazy, как 23.11.
+  const hideMissing = landingDesign(landing.slug).hideMissingTourCover === true;
   const firstCoverId = tours && !landingDesign(landing.slug).hero
     ? tours.find((t) => tourCover(t))?.id
     : undefined;
@@ -145,10 +152,10 @@ export function LandingTours({ landing, tours, compact = false }: { landing: Lan
           {/* Правило порядка — словами на странице (CLAUDE.md §0): блок идёт кругом компаний (#3988). */}
           <p className="text-xs" style={{ color: 'var(--text-secondary)' }} data-landing-order-note>{OFFER_ORDER_NOTE_TURNS.ru}</p>
           <ul className={compact ? 'landing-tours landing-tours--rail' : 'landing-tours'}>
-            {tours.map((t) => { const cover = tourCover(t); return (
-              <li key={t.id} className="landing-tour-card text-sm" data-landing-tour={t.id}>
+            {tours.map((t) => { const cover = tourCover(t, hideMissing); const noImage = hideMissing && !cover; return (
+              <li key={t.id} className={`landing-tour-card text-sm${noImage ? ' landing-tour-card--noimage' : ''}`} data-landing-tour={t.id}>
                 <Link className="landing-tour-link" href={tourPath(t)}>
-                  <TourCover src={cover} eager={firstCoverId === t.id} />
+                  {!noImage && <TourCover src={cover} eager={firstCoverId === t.id} />}
                   <span className="landing-tour-title">{t.title}</span>
                 </Link>
                 <div className="landing-tour-meta">
@@ -221,15 +228,33 @@ export function LandingContent({ landing, tours, showH1 = true, middle, withJson
   // Блок туров сразу под «Коротко» (design.toursAfterLead): «голова» — всё до первого H2
   // и в ней есть «Коротко»; иначе порядок прежний. H2 и id заголовков не меняются.
   const firstH2 = before.findIndex((b) => b.t === 'h2');
-  const headBlocks = showTours && !design.compact && design.toursAfterLead && firstH2 > 0 ? before.slice(0, firstH2) : null;
+  const laterTours = showTours && !design.compact && typeof design.toursAfterH2 === 'number';
+  const headBlocks = showTours && !design.compact && (design.toursAfterLead || laterTours) && firstH2 > 0 ? before.slice(0, firstH2) : null;
   const toursFirst = headBlocks !== null && headBlocks.some(isLeadBlock);
   const lead = toursFirst ? headBlocks : null;
   const rest = toursFirst ? before.slice(firstH2) : before;
   const h2 = (bs: Block[]) => bs.flatMap((b) => (b.t === 'h2' && ids.has(b) ? [{ id: ids.get(b)!, label: b.text }] : []));
   const toursItem = showTours ? [{ id: 'landing-tours', label: tourBlockHeading(landing.tours, landing.slug) }] : [];
-  const tocItems = toursFirst
-    ? [...toursItem, ...h2(rest), ...h2(after)]
-    : [...h2(before), ...toursItem, ...h2(after)];
+  // Разделы до и после блока туров (design.toursAfterH2): считаем H2 подряд по rest + after.
+  const flow = laterTours && lead ? [...rest, ...after] : null;
+  let splitAt = -1;
+  if (flow) {
+    let seen = 0;
+    for (let i = 0; i < flow.length; i += 1) {
+      if (flow[i].t === 'h2') {
+        seen += 1;
+        if (seen > (design.toursAfterH2 ?? 0)) { splitAt = i; break; }
+      }
+    }
+    if (splitAt === -1) splitAt = flow.length;
+  }
+  const flowHead = flow ? flow.slice(0, splitAt) : [];
+  const flowTail = flow ? flow.slice(splitAt) : [];
+  const tocItems = flow
+    ? [...h2(flowHead), ...toursItem, ...h2(flowTail)]
+    : toursFirst
+      ? [...toursItem, ...h2(rest), ...h2(after)]
+      : [...h2(before), ...toursItem, ...h2(after)];
   const toc = tocItems.length >= 3
     ? (design.compact ? <CompactToc items={tocItems} /> : <LandingToc items={tocItems} />)
     : null;
@@ -255,12 +280,18 @@ export function LandingContent({ landing, tours, showH1 = true, middle, withJson
           <>
             {lead && <LandingBody blocks={lead} ids={ids} callouts={callouts} figures={figures} openQa={firstQa} />}
             {lead && design.afterLeadPhoto && <LandingFigureView figure={design.afterLeadPhoto} />}
-            {lead && <LandingTours landing={landing} tours={tours} />}
-            <LandingBody blocks={rest} ids={ids} callouts={callouts} figures={figures} afterLead={toc} openQa={firstQa} />
+            {lead && !flow && <LandingTours landing={landing} tours={tours} />}
+            {flow
+              ? <LandingBody blocks={flowHead} ids={ids} callouts={callouts} figures={figures} afterLead={toc} openQa={firstQa} />
+              : <LandingBody blocks={rest} ids={ids} callouts={callouts} figures={figures} afterLead={toc} openQa={firstQa} />}
+            {flow && <LandingTours landing={landing} tours={tours} />}
           </>
         )}
       {!lead && (middle ?? <LandingTours landing={landing} tours={tours} compact={!!design.compact} />)}
-      {after.length > 0 && (design.compact
+      {flow && flowTail.length > 0 && (
+        <LandingBody blocks={flowTail} ids={ids} callouts={callouts} figures={figures} openQa={firstQa} beforeSources={kuzmich && hasSources ? <LandingKuzmich /> : undefined} />
+      )}
+      {!flow && after.length > 0 && (design.compact
         ? <CompactAfter blocks={after} ids={ids} callouts={callouts} figures={figures} openQa={firstQa} kuzmich={kuzmich && hasSources ? <LandingKuzmich /> : undefined} />
         : <LandingBody blocks={after} ids={ids} callouts={callouts} figures={figures} openQa={firstQa} beforeSources={kuzmich && hasSources ? <LandingKuzmich /> : undefined} />
       )}

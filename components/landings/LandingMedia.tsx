@@ -24,14 +24,14 @@ function Caption({ photo, className }: { photo: LandingPhoto; className: string 
   );
 }
 
-export function LandingHero({ h1, photo }: { h1: string; photo: LandingPhoto | null }) {
+export function LandingHero({ h1, photo, short = false }: { h1: string; photo: LandingPhoto | null; short?: boolean }) {
   const src = photo ? photoSrc(photo.src, 1280) : '';
   const srcSet = photo ? photoSrcSet(photo.src) : undefined;
   if (photo) {
     preload(src, { as: 'image', fetchPriority: 'high', ...(srcSet ? { imageSrcSet: srcSet, imageSizes: '100vw' } : {}) });
   }
   return (
-    <figure className={photo ? 'landing-hero' : 'landing-hero landing-hero--plain'} data-landing-hero={photo ? 'photo' : 'plain'}>
+    <figure className={photo ? 'landing-hero' : `landing-hero landing-hero--plain${short ? ' landing-hero--short' : ''}`} data-landing-hero={photo ? 'photo' : 'plain'}>
       {photo && (
         <img
           src={src}
