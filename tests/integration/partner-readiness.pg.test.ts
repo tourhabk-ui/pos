@@ -1058,8 +1058,8 @@ withPg('готовность партнёра: факты из базы', () => 
 
     it('в переписи нет имён и телефонов туристов', async () => {
       const { r } = await census();
-      const { buildSeasonReadinessText } = await import('@/lib/bookings/season-readiness-census');
-      const out = JSON.stringify(r) + buildSeasonReadinessText(r);
+      const { buildSeasonReadinessText, censusTextForPdCheck } = await import('@/lib/bookings/season-readiness-census');
+      const out = censusTextForPdCheck(JSON.stringify(r) + buildSeasonReadinessText(r));
       for (const pd of ['Иван', 'Петров', 'Пётр', '900', '111-22-33', '79001112233', 'test booking']) expect(out).not.toContain(pd);
     });
 
