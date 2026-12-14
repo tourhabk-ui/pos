@@ -13,6 +13,7 @@ import type { ReactNode } from 'react';
 import { OperatorNameLink } from '@/components/operators/OperatorNameLink';
 import { JsonLd } from '@/components/seo/JsonLd';
 import { LandingBody, SOURCES_RE, isLeadBlock } from '@/components/landings/LandingBody';
+import { LandingFigureView } from '@/components/landings/LandingMedia';
 import { CompactAfter, CompactBefore, CompactToc } from '@/components/landings/CompactLandingBody';
 import { liftSafety } from '@/lib/landings/compact';
 import { formatRecordDate, recordDateIso } from '@/lib/seo/record-modified';
@@ -38,7 +39,8 @@ export const KUZMICH_TG = 'https://t.me/kuzmichai_bot';
 
 export function landingJsonLd(landing: Landing): Record<string, unknown> {
   const blocks = [...parseArticleMarkdown(landing.before), ...parseArticleMarkdown(landing.after)];
-  const hero = landingDesign(landing.slug).hero;
+  const d = landingDesign(landing.slug);
+  const hero = d.hero ?? d.afterLeadPhoto ?? null;
   return articleJsonLd({
     url: `${SITE}${landing.path}`,
     site: SITE,
@@ -128,7 +130,7 @@ export function LandingTours({ landing, tours, compact = false }: { landing: Lan
     : undefined;
   return (
     <section className="space-y-3" aria-labelledby="landing-tours" data-landing-tours>
-      <h2 id="landing-tours" className="ds-h2 landing-h2" style={{ fontFamily: 'var(--font-playfair)' }}>{tourBlockHeading(landing.tours)}</h2>
+      <h2 id="landing-tours" className="ds-h2 landing-h2" style={{ fontFamily: 'var(--font-playfair)' }}>{tourBlockHeading(landing.tours, landing.slug)}</h2>
       {tours === null ? (
         <p className="ds-card p-4 text-sm" style={{ color: 'var(--warning)' }}>
           Туры сейчас не загрузились. Полный список — в <Link className="underline" href="/catalog">каталоге</Link>.
@@ -224,7 +226,7 @@ export function LandingContent({ landing, tours, showH1 = true, middle, withJson
   const lead = toursFirst ? headBlocks : null;
   const rest = toursFirst ? before.slice(firstH2) : before;
   const h2 = (bs: Block[]) => bs.flatMap((b) => (b.t === 'h2' && ids.has(b) ? [{ id: ids.get(b)!, label: b.text }] : []));
-  const toursItem = showTours ? [{ id: 'landing-tours', label: tourBlockHeading(landing.tours) }] : [];
+  const toursItem = showTours ? [{ id: 'landing-tours', label: tourBlockHeading(landing.tours, landing.slug) }] : [];
   const tocItems = toursFirst
     ? [...toursItem, ...h2(rest), ...h2(after)]
     : [...h2(before), ...toursItem, ...h2(after)];
@@ -252,6 +254,7 @@ export function LandingContent({ landing, tours, showH1 = true, middle, withJson
         : (
           <>
             {lead && <LandingBody blocks={lead} ids={ids} callouts={callouts} figures={figures} openQa={firstQa} />}
+            {lead && design.afterLeadPhoto && <LandingFigureView figure={design.afterLeadPhoto} />}
             {lead && <LandingTours landing={landing} tours={tours} />}
             <LandingBody blocks={rest} ids={ids} callouts={callouts} figures={figures} afterLead={toc} openQa={firstQa} />
           </>

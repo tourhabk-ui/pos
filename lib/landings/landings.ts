@@ -20,6 +20,7 @@ import { LANDING_TEXTS_BATCH2 } from '@/lib/landings/texts-batch2';
 import { LANDING_TEXTS_BATCH3 } from '@/lib/landings/texts-batch3';
 import { LANDING_TEXTS_BATCH4 } from '@/lib/landings/texts-batch4';
 import { LANDING_TEXTS_HUBS } from '@/lib/landings/texts-hubs';
+import { LANDING_TEXTS_BATCH5 } from '@/lib/landings/texts-batch5';
 export { LANDINGS_WITH_VOLCANO_HEIGHTS } from '@/lib/facts/kamchatka';
 
 /** Какие туры показывает блок страницы. */
@@ -35,7 +36,9 @@ export type LandingTourSpec =
   /** Все туры витрины (порядок — правило 1в). */
   | { kind: 'all' }
   /** Блока туров у страницы нет: в тексте его не было. */
-  | { kind: 'none' };
+  | { kind: 'none' }
+  /** Зимние туры: снегоходные или сезон оператора целиком в ноябре–апреле (новые страницы 14.12). */
+  | { kind: 'winter' };
 
 export const MONTH_SLUGS = [
   'kamchatka-v-yanvare', 'kamchatka-v-fevrale', 'kamchatka-v-marte', 'kamchatka-v-aprele',
@@ -111,6 +114,9 @@ const TOUR_SPECS: Record<string, LandingTourSpec> = {
   'vilyuchinskij-vodopad': { kind: 'text', pattern: /вилючинск/i },
   // Жилья в базе нет — витрины «лучший отель» не делаем.
   'gde-ostanovitsya-na-kamchatke': { kind: 'none' },
+  // Новые страницы 14.12 (план Сыщика).
+  'severnoe-siyanie-na-kamchatke': { kind: 'winter' },
+  'kamchatka-za-3-dnya-zimoy': { kind: 'topic', topic: 'snowmobile' },
 };
 
 export interface Landing extends LandingText {
@@ -120,7 +126,7 @@ export interface Landing extends LandingText {
 export const LANDINGS: readonly Landing[] = [
   // Хаб «Как добраться» (21.11) заменяет текст первой партии под тем же адресом.
   ...LANDING_TEXTS.filter((t) => !LANDING_TEXTS_HUBS.some((h) => h.slug === t.slug)),
-  ...LANDING_TEXTS_BATCH2, ...LANDING_TEXTS_BATCH3, ...LANDING_TEXTS_BATCH4, ...LANDING_TEXTS_HUBS,
+  ...LANDING_TEXTS_BATCH2, ...LANDING_TEXTS_BATCH3, ...LANDING_TEXTS_BATCH4, ...LANDING_TEXTS_HUBS, ...LANDING_TEXTS_BATCH5,
 ].map((t) => ({ ...t, tours: TOUR_SPECS[t.slug] ?? { kind: 'none' } }));
 
 export function landingBySlug(slug: string): Landing {

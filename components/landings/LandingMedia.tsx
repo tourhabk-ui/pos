@@ -16,6 +16,7 @@ export function LandingCredit({ credit }: { credit: LandingPhotoCredit }) {
 }
 
 function Caption({ photo, className }: { photo: LandingPhoto; className: string }) {
+  if (photo.noCaption) return null;
   return (
     <figcaption className={className}>
       {photo.caption} Фото: <LandingCredit credit={photo.credit} />

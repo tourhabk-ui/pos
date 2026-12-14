@@ -55,6 +55,20 @@ export function tourRunsInMonth(t: Pick<LandingTourRow, 'season_start' | 'season
   return a <= b ? month >= a && month <= b : month >= a || month <= b;
 }
 
+/**
+ * Зимний тур: снегоходный (тема snowmobile) или сезон оператора целиком
+ * внутри ноября–апреля (через Новый год). Круглогодичные и летние не идут.
+ */
+export function isWinterTour(t: LandingBlockTour): boolean {
+  if (matchesTopic({ activity_type: t.activity_type ?? null, title: t.title, location_name: t.location_name ?? null }, 'snowmobile')) return true;
+  const a = monthOf(t.season_start); const b = monthOf(t.season_end);
+  if (a === null || b === null) return false;
+  const inWinter = (m: number) => m >= 11 || m <= 4;
+  if (!inWinter(a) || !inWinter(b)) return false;
+  const span = Date.parse(`${t.season_end!.slice(0, 10)}T00:00:00Z`) - Date.parse(`${t.season_start!.slice(0, 10)}T00:00:00Z`);
+  return Number.isFinite(span) && span < 365 * 86_400_000 && (a >= 11 ? b <= 4 || b >= a : b <= 4 && b >= a);
+}
+
 export function tourMatchesSpec(t: LandingBlockTour, spec: LandingTourSpec): boolean {
   switch (spec.kind) {
     case 'none': return false;
@@ -62,6 +76,7 @@ export function tourMatchesSpec(t: LandingBlockTour, spec: LandingTourSpec): boo
     case 'month': return tourRunsInMonth(t, spec.month);
     case 'topic': return matchesTopic({ activity_type: t.activity_type ?? null, title: t.title, location_name: t.location_name ?? null }, spec.topic);
     case 'text': return spec.pattern.test(`${t.title} ${t.location_name ?? ''}`);
+    case 'winter': return isWinterTour(t);
     case 'easy': {
       const h = Number(t.duration_hours);
       return t.difficulty === 'easy' && Number.isFinite(h) && h > 0 && h <= 24;
@@ -118,7 +133,10 @@ export function loadToursFor(l: Landing): Promise<LandingBlockTour[] | null> {
 }
 
 /** Подпись блока: что в нём, словами из полей базы. */
-export function tourBlockHeading(spec: LandingTourSpec): string {
+export function tourBlockHeading(spec: LandingTourSpec, slug?: string): string {
+  // Нейтральная подпись: сияние не входит ни в один тур каталога (план Сыщика 14.12).
+  if (slug === 'severnoe-siyanie-na-kamchatke') return 'Зимние туры на Камчатке';
+  if (slug === 'kamchatka-za-3-dnya-zimoy') return 'Однодневные зимние туры на Ведаре';
   switch (spec.kind) {
     case 'month': return `Туры на Ведаре с выездом в ${['январе', 'феврале', 'марте', 'апреле', 'мае', 'июне', 'июле', 'августе', 'сентябре', 'октябре', 'ноябре', 'декабре'][spec.month - 1]}`;
     case 'easy': return 'Лёгкие туры до суток';
@@ -127,6 +145,9 @@ export function tourBlockHeading(spec: LandingTourSpec): string {
 }
 
 export function tourBlockNote(spec: LandingTourSpec): string {
+  if (spec.kind === 'winter') {
+    return 'Снегоходные туры и туры, у которых сезон оператора приходится на зиму. Цена и даты — из карточки тура, без добавленного «от»; итог называет оператор.';
+  }
   // Толбачик: «Лёгкий» и «Сложный» у одного направления — разные программы (Сыщик 21.11).
   if (spec.kind === 'topic' && spec.topic === 'tolbachik') {
     return `${TOLBACHIK_DIFFICULTY_NOTE} Цена и даты — из карточки тура, без добавленного «от»; итог называет оператор.`;
