@@ -326,7 +326,7 @@ export default function HomeV8Client({ data, weather }: { data: HomeV8Data; weat
         </a>
         {/* СОС в шапке: одна реализация на всю платформу, офлайн открывает
             инлайн-панель прямо здесь — навигации не происходит вовсе. */}
-        <EmergencyAction onOfflineFallback={() => setSosOpen(true)} />
+        <EmergencyAction light onOfflineFallback={() => setSosOpen(true)} />
         {/* Иконки поиска здесь больше нет. Она была кнопкой без обработчика:
             выглядела рабочей и не делала ничего. Настоящий поиск — карточкой
             сразу под героем, и место в узкой шапке освободилось. */}
