@@ -46,7 +46,6 @@ const ROOT = process.cwd();
  * своим текстом, а не сохраняет заглушку в историю диалога как ответ.
  */
 const UNCHECKED_CALLERS: readonly string[] = [
-  'app/api/agents/rescue-briefing/route.ts',
   'app/api/agents/rescue-consult/route.ts',
   'app/api/ai/judge-rag/route.ts',
   'app/api/ai/route.ts',

@@ -10,7 +10,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/auth/middleware';
 import { pool } from '@/lib/db-pool';
-import { callAIWaterfall } from '@/lib/ai/providers';
+import { callAIWaterfall, isWaterfallErrorResponse } from '@/lib/ai/providers';
 import type { ChatMessage } from '@/lib/ai/prompts';
 import { UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
 import { decodeAlertText, decodeAlertTextOpt } from '@/lib/safety/alert-text';
@@ -78,7 +78,12 @@ export async function GET(req: NextRequest) {
 
   try {
     const response = await callAIWaterfall(messages);
-    if (response) return NextResponse.json({ success: true, response });
+    // Заглушка водопада («Извините, сервис временно недоступен…») — строка, а
+    // не исключение: прежде она уходила на дашборд как сводка и прятала сырые
+    // данные (14.12). Считаем её отказом и отдаём фолбэк ниже.
+    if (response && !isWaterfallErrorResponse(response)) {
+      return NextResponse.json({ success: true, response });
+    }
   } catch {
     // ниже — фолбэк на сырые данные
   }
@@ -86,6 +91,6 @@ export async function GET(req: NextRequest) {
   // AI недоступен — отдаём сырые данные, чтобы дашборд всё равно показал факты.
   return NextResponse.json({
     success: true,
-    response: `Синтез AI недоступен — сырые данные.\n\n${dataBlock}`,
+    response: `Синтез AI недоступен — сырые данные.\n\n${dataBlock}\n\nЭкстренно: 112 — работает без баланса и SIM, переключит на МЧС/спасателей.`,
   });
 }

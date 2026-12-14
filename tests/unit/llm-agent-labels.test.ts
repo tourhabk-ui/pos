@@ -575,8 +575,8 @@ const DIRECT_PATHS: ReadonlyArray<{ file: string; found: string[]; reason: strin
   },
   {
     file: 'app/api/cron/health/route.ts',
-    found: ['callAnthropic', 'callDeepSeek', 'callFugu', 'callOpenrouter', 'callQwen',
-      'env:ANTHROPIC_API_KEY', 'env:DASHSCOPE_API_KEY', 'env:FUGU_API_KEY', 'key:getTimewebAgents'],
+    found: ['callAnthropic', 'callDeepSeek', 'callFugu', 'callOpenrouter', 'callQwen', 'callTimewebGateway',
+      'env:ANTHROPIC_API_KEY', 'env:DASHSCOPE_API_KEY', 'env:FUGU_API_KEY', 'env:TIMEWEB_AI_GATEWAY_KEY', 'key:getTimewebAgents'],
     reason: `${PROBE}; пять листьев через probeAI`,
   },
   {
