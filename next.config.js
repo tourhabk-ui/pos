@@ -392,6 +392,10 @@ const nextConfig = {
       // Точное совпадение пути: соседние /routes/dachnye-* не трогаем.
       // statusCode 301, а не permanent:true — Next за permanent отдаёт 308.
       { source: '/routes/dachnye-istochniki', destination: '/places/dachnye-goryachie-istochniki', statusCode: 301 },
+      // Сыщик 14.12: скрытая запись «Вулкан Авачинский» (битая линия, миграция
+      // 1547) отдавала 404 без редиректа с 12.12. Живая страница восхождения —
+      // /routes/voshozhdenie-na-avachinskij-vulkan. 301, как просил Сыщик.
+      { source: '/routes/vulkan-avachinskiy-a6d00a8e', destination: '/routes/voshozhdenie-na-avachinskij-vulkan', statusCode: 301 },
       // Журнал просмотров 19–21.11.2026: /vulkan-mutnovskij-zakryt отдавал 404.
       // Текст «Мутновский закрыт» — апгрейд карточки /places/vulkan-mutnovskij
       // (slug посадочной не является публичным адресом).

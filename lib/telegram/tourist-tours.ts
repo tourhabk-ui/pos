@@ -18,6 +18,7 @@ import { nearestFreeDateSql } from '@/lib/tours/nearest-free-date';
 import { anyDayOpenSql } from '@/lib/tours/schedule-kind';
 import { orderOffersBy, OFFER_ORDER_NOTE_SHORT_RU } from '@/lib/tours/offer-order';
 import { tourPath } from '@/lib/tours/tour-url';
+import { stemRu } from '@/lib/search/query-words';
 
 /** Сколько туров называем вместе с карточкой. Остальные — числом, без имён и цен. */
 export const NAMED_TOUR_CAP = 8;
@@ -279,7 +280,7 @@ function selectTours(question: string, tours: CatalogTour[]): CatalogTour[] {
   const lookup = showcaseLookup(question);
   if (lookup.kind === 'volcano') {
     const asked = namedVolcanoes(question);
-    return tours.filter((tour) => namedVolcanoes(tourText(tour)).some((name) => asked.includes(name)));
+    return tours.filter((tour) => namedVolcanoes(tourText(tour)).some((name) => asked.some((a) => sameVolcanoGroup(a, name))));
   }
   if (lookup.kind === 'activity') {
     return tours.filter((tour) => {
@@ -288,6 +289,116 @@ function selectTours(question: string, tours: CatalogTour[]): CatalogTour[] {
     });
   }
   return tours;
+}
+
+// «э» — «е»: частая опечатка («експедиции»), для сравнения имён одно и то же.
+const normWord = (w: string) => w.toLowerCase().replace(/ё/g, 'е').replace(/э/g, 'е');
+
+function lev1(a: string, b: string): boolean {
+  if (a === b) return true;
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0;
+  let j = 0;
+  let edits = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { i += 1; j += 1; continue; }
+    edits += 1;
+    if (edits > 1) return false;
+    if (a.length > b.length) i += 1;
+    else if (b.length > a.length) j += 1;
+    else { i += 1; j += 1; }
+  }
+  return edits + (a.length - i) + (b.length - j) <= 1;
+}
+
+/**
+ * Одно слово вопроса называет это слово имени: та же основа («края» —
+ * «край», «лагуны» — «Лагуна») или одна опечатка в слове от пяти букв
+ * («еспедиции» — «Экспедиции», прогон 07.12).
+ */
+function wordNamesIt(asked: string, name: string): boolean {
+  const a = normWord(asked);
+  const n = normWord(name);
+  if (a === n) return true;
+  if (Math.min(a.length, n.length) < 4) return false;
+  if (a.startsWith(stemRu(n)) || n.startsWith(stemRu(a))) return true;
+  if (a.slice(0, 3) === n.slice(0, 3) && Math.abs(a.length - n.length) <= 2 && n.length <= 5) return true;
+  return n.length >= 5 && lev1(a, n);
+}
+
+const wordsIn = (text: string) => normWord(text).split(/[^a-zа-я0-9]+/).filter(Boolean);
+
+/**
+ * Компания, названная в вопросе (#3494): «Покажи туры «Края Вулканов»» —
+ * ответ только её туры. До 14.12 витрина сайта компанию не читала и на этот
+ * вопрос показывала зимние туры «Лагуны» и других компаний.
+ * Совпали все слова имени компании. Одно общее слово («вулканов»,
+ * «камчатка», «рыбалка») компанию не называет: имя из одного слова
+ * засчитывается, только если оно стоит рядом со словом «компания»,
+ * «оператор», «у» или в кавычках — иначе это место или вид отдыха.
+ */
+export function askedOperator(question: string, tours: ReadonlyArray<Pick<CatalogTour, "operator_name">>): string | null {
+  const names = [...new Set(tours.map((t) => t.operator_name ?? '').filter(Boolean))];
+  const qw = wordsIn(question);
+  const hits = names.filter((name) => {
+    const nw = wordsIn(name).filter((w) => w.length >= 3);
+    if (nw.length === 0) return false;
+    if (!nw.every((n) => qw.some((q) => wordNamesIt(q, n)))) return false;
+    if (nw.length > 1) return true;
+    const t = normWord(question);
+    const one = stemRu(nw[0]);
+    return new RegExp(`(компани|оператор|\bу|«|")\s*\S*${one}`).test(t);
+  });
+  if (hits.length === 0) return null;
+  return hits.sort((a, b) => b.length - a.length)[0];
+}
+
+/**
+ * Вулканы одной группы: «Толбачик» и его конусы «Плоский Толбачик».
+ * Справочник держит их отдельными записями (разные конусы), и до 14.12 на
+ * «Есть тур на Толбачик дешевле 70 000?» тур «Вулкан Плоский Толбачик» за
+ * 60 000 ₽ отсеивался как тур другого вулкана — ответ был «нет тура» (#3494).
+ */
+function sameVolcanoGroup(asked: string, tourName: string): boolean {
+  if (asked === tourName) return true;
+  const a = wordsIn(asked);
+  const b = wordsIn(tourName);
+  return a.every((w) => b.includes(w)) || b.every((w) => a.includes(w));
+}
+
+const PLACE_SKIP = new Set([
+  'какие', 'какой', 'какая', 'какое', 'есть', 'покажи', 'покажите', 'подбери', 'подобрать', 'хочу', 'нужен', 'нужна',
+  'дешевле', 'дешевый', 'дешевые', 'дороже', 'бюджет', 'стоит', 'стоимость', 'цена', 'цены', 'сколько',
+  'летом', 'зимой', 'осенью', 'весной', 'захватывают', 'захватывает', 'заходят', 'заходит', 'включают', 'включает',
+  'камчатка', 'камчатке', 'камчатки', 'камчатку', 'можно', 'сейчас', 'сегодня', 'пожалуйста', 'посоветуй', 'посоветуйте',
+  'компания', 'компании', 'оператор', 'оператора', 'человек', 'человека', 'рублей', 'руб',
+]);
+
+/**
+ * Место из вопроса, если это не вулкан и не вид отдыха: слова вопроса от
+ * пяти букв, которые встречаются в текстах туров каталога. «Какие туры
+ * захватывают Налычево?» до 14.12 получал общий зимний список без единого
+ * тура в Налычево (#3494).
+ */
+export function askedPlaceWords(question: string, tours: readonly CatalogTour[], operator: string | null): string[] {
+  const opWords = new Set(operator ? wordsIn(operator).map((w) => stemRu(w)) : []);
+  const hay = tours.map((t) => ` ${wordsIn(tourText(t)).join(' ')} `);
+  const out: string[] = [];
+  for (const w of wordsIn(question)) {
+    if (w.length < 5 || PLACE_SKIP.has(w) || /^\d+$/.test(w)) continue;
+    if (/^(январ|феврал|март|апрел|ма[йя]|июн|июл|август|сентябр|октябр|ноябр|декабр)/.test(w)) continue;
+    const st = stemRu(w);
+    if (opWords.has(st)) continue;
+    if (namedVolcanoes(w).length > 0) continue;
+    if (!hay.some((h) => h.includes(` ${st}`))) continue;
+    if (!out.includes(st)) out.push(st);
+  }
+  return out;
+}
+
+function tourHasStems(tour: CatalogTour, stems: readonly string[]): boolean {
+  const h = ` ${wordsIn(tourText(tour)).join(' ')} `;
+  return stems.every((st) => h.includes(` ${st}`));
 }
 
 function tourUrl(tour: CatalogTour): string {
@@ -368,7 +479,7 @@ function nearestOutside(tours: readonly CatalogTour[], window: DateWindow): Cata
 
 function nearestSentence(tours: readonly CatalogTour[]): string {
   if (tours.length === 0) return '';
-  const bits = tours.map((tour) => `«${tour.title}» — ${seasonPhrase(tour)} — ${tourUrl(tour)}`);
+  const bits = tours.map((tour) => `«${tour.title}»${tour.operator_name ? ` — ${tour.operator_name}` : ''} — ${seasonPhrase(tour)} — ${tourUrl(tour)}`);
   return `Ближайшие по сезону в это окно не попадают: ${bits.join('; ')}. Доступными в названное окно их не называю.`;
 }
 
@@ -395,10 +506,22 @@ export function pickToursForAnswer(
   const window = questionWindow(question, now);
   const today = calendarDay(now);
   const lookup = showcaseLookup(question);
-  const matched = selectTours(question, loaded.tours).filter((tour) => onSite(tour, now));
+  const onSiteTours = loaded.tours.filter((tour) => onSite(tour, now));
+  // Компания и место из вопроса (#3494, 14.12): список витрины сужается до
+  // туров названной компании и до туров, где названо место вопроса.
+  const operator = askedOperator(question, onSiteTours);
+  const placeWords = lookup.kind === 'general' ? askedPlaceWords(question, onSiteTours, operator) : [];
+  const matched = selectTours(question, onSiteTours)
+    .filter((tour) => operator === null || tour.operator_name === operator)
+    .filter((tour) => placeWords.length === 0 || tourHasStems(tour, placeWords));
+  const narrowed = operator !== null || placeWords.length > 0;
   const sawAll = loaded.complete !== false;
-  if (lookup.kind !== 'general' && matched.length === 0 && loaded.tours.length > 0) {
+  if ((lookup.kind !== 'general' || narrowed) && matched.length === 0 && loaded.tours.length > 0) {
     if (!sawAll) return empty;
+    if (narrowed) {
+      const who = operator ? ` у «${operator}»` : '';
+      return { ...empty, kind: 'none', line: `В каталоге Ведара нет тура по этому запросу${who}. Тур другой компании или другого места вместо него не называю и цену не выдумываю.` };
+    }
     const line = lookup.kind === 'volcano'
       ? 'В каталоге Ведара нет живого тура к этому вулкану. Тур к другому вулкану вместо него не называю и цену не выдумываю.'
       : 'В каталоге Ведара нет живого тура этого вида. Чужой тур вместо него не называю и цену не выдумываю.';
@@ -419,12 +542,17 @@ export function pickToursForAnswer(
     const when = window
       ? `На ${seasonAccusative(window.label)} (${ruDate(window.start) ?? window.start} — ${ruDate(window.end) ?? window.end}) в каталоге нет тура, который идёт.`
       : `На сегодня (${ruDate(today.iso) ?? today.iso}) в каталоге нет тура, который идёт.`;
-    const nearest = window ? nearestOutside(source, window) : [];
-    const undated = window
-      ? source.filter((tour) => daysOutside(tour, window) === null)
-      : [];
-    const undatedNote = nearest.length === 0 && undated.length > 0
-      ? 'Сезон у туров этого запроса не записан — идущими их не называю.'
+    // Без окна (судит «сегодня») ближайшие по сезону тоже называются (#3494,
+    // 14.12): «Есть тур на Толбачик дешевле 70 000?» в декабре получал
+    // «нет тура, который идёт. Цену не называю», хотя тур за 60 000 ₽ есть —
+    // его сезон лето 2027.
+    const span: DateWindow = window ?? { start: today.iso, end: today.iso, label: 'сегодня' };
+    const nearest = nearestOutside(source, span);
+    const undated = source.filter((tour) => daysOutside(tour, span) === null);
+    // Туры без записанного сезона тоже называются с ценой (#3494): иначе
+    // «Цену не называю» скрывал туры, которые в каталоге есть.
+    const undatedNote = undated.length > 0
+      ? `Сезон в каталоге не записан у туров: ${undated.slice(0, NEAREST_CAP).map((tour) => `«${tour.title}»${tour.operator_name ? ` — ${tour.operator_name}` : ''} — ${tourUrl(tour)}`).join('; ')}. Идущими их не называю.`
       : '';
     const aside = [nearestSentence(nearest), undatedNote].filter(Boolean).join(' ');
     return {

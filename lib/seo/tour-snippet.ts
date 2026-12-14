@@ -32,6 +32,24 @@ export const SNIPPET_TARGET = 140;
 /** Действие карточки: форма «Оставить заявку» уходит оператору. */
 export const REQUEST_TAIL = 'Заявка оператору на Ведаре.';
 
+/**
+ * Точечные meta description карточек туров (Сыщик, 14.12.2026).
+ *
+ * «Мыс Маячный и Халактырский пляж»: пересобранное описание из трёх
+ * предложений (~1000 px в Arial 14) шире сниппета (~920 px). Убрано среднее
+ * предложение «По четыре человека в машине.»; смысл и ключевые слова
+ * («маяк», «Три Брата», «Халактырского пляжа», «за один день») остаются, первым
+ * словом добавлено имя тура. Только метаданные: H1 и текст карточки не трогаем.
+ */
+export const TOUR_META_DESCRIPTION_OVERRIDES: Readonly<Record<string, string>> = {
+  'mys-mayachnyj-i-halaktyrskij-plyazh':
+    'Мыс Маячный: Петропавловский маяк, скалы «Три Брата» и чёрный песок Халактырского пляжа за один день.',
+};
+
+export function tourMetaDescriptionOverride(slug: string | null | undefined): string | null {
+  return (slug && TOUR_META_DESCRIPTION_OVERRIDES[slug]) ?? null;
+}
+
 /** Имена собственные Камчатки, которые в записях туров встречаются строчными. */
 const PROPER_NAMES = ['мыс Маячный', 'Халактырский пляж'] as const;
 

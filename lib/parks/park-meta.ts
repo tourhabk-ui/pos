@@ -20,9 +20,23 @@ export interface ParkMetaInput {
   name: string;
   /** Есть ли у парка ссылка на разрешение (карточка «Требуется разрешение на посещение»). */
   needsPermit: boolean;
+  /** Слаг парка: для точечных описаний отдельных страниц. */
+  slug?: string | null;
 }
 
-export function parkMetaDescription({ name, needsPermit }: ParkMetaInput): string {
+/**
+ * Точечные описания (Сыщик, 14.12.2026): у /park/kronotsky описание
+ * (~1037 px в Arial 14) шире сниппета (~920 px). Убрана последняя фраза
+ * «Скачайте карту заранее — работает без интернета.»; название, маршруты,
+ * офлайн-карты, регистрация в МЧС и разрешение остаются.
+ */
+const PARK_META_SHORT: Readonly<Record<string, string>> = {
+  kronotsky: 'Кроноцкий заповедник: маршруты, офлайн-карты и регистрация в МЧС. Требуется разрешение на посещение.',
+};
+
+export function parkMetaDescription({ name, needsPermit, slug }: ParkMetaInput): string {
+  const short = slug ? PARK_META_SHORT[slug] : undefined;
+  if (short) return short;
   const head = `${name}: маршруты, офлайн-карты и регистрация в МЧС.`;
   const permit = needsPermit ? ['Требуется разрешение на посещение.'] : [];
   const variants = [
