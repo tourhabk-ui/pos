@@ -42,6 +42,7 @@ import {
   type TgSentMessage,
 } from '@/lib/notifications/tg-sent-messages';
 import { publicPartnerSql } from '@/lib/partners/test-profile';
+import { blockTelegramChannelPost } from '@/lib/notifications/telegram-channels-guard';
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
@@ -108,6 +109,7 @@ interface TgPostDelivery extends TgDeliveryIds {
 }
 
 async function tgPost(chatId: string, text: string, botToken?: string): Promise<TgPostDelivery> {
+  if (blockTelegramChannelPost(chatId, 'tgPost')) return { ok: true, ...noTgIds() };
   const token = botToken ?? process.env.TELEGRAM_BOT_TOKEN;
   if (!token || !chatId) return { ok: false, error: 'not configured', ...noTgIds() };
   const data = await tgFetchWithRetry(
@@ -208,6 +210,7 @@ export async function tgPostMediaGroup(
   caption: string,
   botToken?: string,
 ): Promise<{ ok: boolean; error?: string; sent: number; fellBackToSingle?: boolean } & TgDeliveryIds> {
+  if (blockTelegramChannelPost(chatId, 'tgPostMediaGroup')) return { ok: true, sent: 0, ...noTgIds() };
   const token = botToken ?? process.env.TELEGRAM_BOT_TOKEN;
   if (!token || !chatId) return { ok: false, error: 'not configured', sent: 0, ...noTgIds() };
   if (photoUrls.length === 0) return { ok: false, error: 'нет фотографий', sent: 0, ...noTgIds() };
@@ -286,6 +289,7 @@ export async function tgPostPhoto(
   fallbackPhotoUrl?: string | null,
   opts: { aiLabeledCaption?: string } = {},
 ): Promise<{ ok: boolean; error?: string; fellBackToText?: boolean } & TgDeliveryIds> {
+  if (blockTelegramChannelPost(chatId, 'tgPostPhoto')) return { ok: true, ...noTgIds() };
   const token = botToken ?? process.env.TELEGRAM_BOT_TOKEN;
   if (!token || !chatId) return { ok: false, error: 'not configured', ...noTgIds() };
 
@@ -316,6 +320,7 @@ export async function tgPostVideo(
   caption: string,
   botToken?: string,
 ): Promise<TgPostDelivery> {
+  if (blockTelegramChannelPost(chatId, 'tgPostVideo')) return { ok: true, ...noTgIds() };
   const token = botToken ?? process.env.TELEGRAM_BOT_TOKEN;
   if (!token || !chatId) return { ok: false, error: 'not configured', ...noTgIds() };
   const safeCaption = repairTelegramHtml(caption, TELEGRAM_CAPTION_LIMIT);

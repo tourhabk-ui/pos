@@ -105,6 +105,15 @@ function notifyBrokenConfig(fatal: string[]): void {
 
 export async function register(): Promise<void> {
   if (process.env.NEXT_RUNTIME === 'nodejs') {
+    // Стоп публикаций в Telegram-каналы с 01.01.2027 (владелец 14.12): страховка
+    // для прямых вызовов Bot API, которые не идут через общие публикаторы.
+    try {
+      const { installTelegramChannelsFetchGuard } = await import('@/lib/notifications/telegram-channels-guard');
+      installTelegramChannelsFetchGuard();
+    } catch (err) {
+      console.error('[telegram-channels-off] страховка не установлена:', err instanceof Error ? err.message : String(err));
+    }
+
     // ── 0. Global safety net ───────────────────────────────────
     // Native modules in transformers/onnxruntime/sharp can throw during
     // lazy import on Alpine/musl. Do not let them kill the process and

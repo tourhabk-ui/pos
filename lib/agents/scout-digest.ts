@@ -35,6 +35,7 @@ import {
   relayBase, relayBaseProblem, relayConfigured, relayFetchUrl, relayHeaders, relayStatus, shouldFallbackToRelay,
   type FetchVia, type RelayStatus,
 } from '@/lib/agents/scout-relay';
+import { blockTelegramChannelPost, TELEGRAM_CHANNELS_OFF_REASON } from '@/lib/notifications/telegram-channels-guard';
 import { parseTelegramPreview, telegramPostText, telegramPreviewUrlForPost } from '@/lib/agents/scout-telegram';
 import { safeFetchText } from '@/lib/agents/scout-fetch';
 import type { XSearchResult } from '@/lib/ai/xai-x-search';
@@ -863,6 +864,7 @@ async function tgSendRich(
   coverUrl?: string,
   onError?: SendErrorSink,
 ): Promise<boolean> {
+  if (blockTelegramChannelPost(chatId, 'scout-digest AI-канал')) { onError?.(TELEGRAM_CHANNELS_OFF_REASON); return false; }
   const token = process.env.TELEGRAM_BOT_TOKEN;
   if (!token) { onError?.('TELEGRAM_BOT_TOKEN не задан'); return false; }
 

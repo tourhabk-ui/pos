@@ -24,7 +24,9 @@ import { createHash } from 'node:crypto';
 import { query } from '@/lib/database';
 import { publicTourSql } from '@/lib/tours/public-visibility';
 import { getPublicBaseUrl } from '@/lib/config';
-import { tgPostMediaGroup } from '@/lib/notifications/telegram-channel';
+import { tgPostMediaGroup, maxChannelPost } from '@/lib/notifications/telegram-channel';
+import { telegramChannelsDisabled } from '@/lib/notifications/telegram-channels-guard';
+import { adaptNewsChannelLinks } from '@/lib/seo/news-channel';
 import { fitBodyWithTail, ownAlbumFrames } from '@/lib/notifications/ai-image-label';
 import { TELEGRAM_CAPTION_LIMIT } from '@/lib/notifications/telegram-html';
 import { activityLabel, difficultyLabel, priceUnitLabel } from '@/lib/tours/labels';
@@ -226,6 +228,20 @@ export async function postTourToChannel(tourId: string): Promise<TourPostResult>
     );
     if (dup.rows.length > 0) return { ok: true, duplicate: true, photos: photos.length };
   } catch { /* лог недоступен — публикуем без дедупа, это лучше молчания */ }
+
+  // С 01.01.2027 Telegram-канал закрыт для публикаций, а MAX остаётся: пост
+  // тура доходил до MAX только пересылкой репостером из Telegram-канала,
+  // поэтому при выключенном канале шлём его в MAX напрямую.
+  if (telegramChannelsDisabled()) {
+    console.error('[telegram-channels-off] публикации в Telegram-каналы остановлены с 01.01.2027 (решение владельца 14.12): пост тура в Telegram-канал не отправлен, уходит только в MAX');
+    const max = await maxChannelPost(adaptNewsChannelLinks(text, 'max'), photos[0]);
+    if (!max.ok) return { ok: false, error: `Telegram-канал выключен, MAX: ${max.error ?? 'не ушло'}`, photos: photos.length };
+    await query(
+      `INSERT INTO ai_actions_log (action_type, metadata) VALUES ($1, $2)`,
+      ['tour_channel_post', JSON.stringify({ text_hash: hash, tour_id: row.id, photos: photos.length, max_only: true })],
+    ).catch((err: unknown) => { console.error('[tour-channel-post] запись журнала не удалась:', err instanceof Error ? err.message : err); });
+    return { ok: true, photos: photos.length };
+  }
 
   const sent = await tgPostMediaGroup(channelId, photos, text);
   if (!sent.ok) return { ok: false, error: sent.error, photos: photos.length };

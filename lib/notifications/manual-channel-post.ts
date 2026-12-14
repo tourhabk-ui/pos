@@ -25,6 +25,7 @@ import { tgPostPhoto, tgPostMediaGroup, tgPostVideo, maxChannelPost } from '@/li
 import { recordOwnChannelPosts } from '@/lib/notifications/own-channel-posts';
 import type { TgSentMessage } from '@/lib/notifications/tg-sent-messages';
 import { adaptNewsChannelLinks } from '@/lib/seo/news-channel';
+import { telegramChannelsDisabled } from '@/lib/notifications/telegram-channels-guard';
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://vedarai.ru';
 
@@ -315,10 +316,13 @@ export async function publishManualChannelPost(
   // Успех фиксируется отдельной записью — дедуп по каналам раздельный.
   // Пары пишем до MAX и только при toMax: без toMax пост должен переслать
   // репостер, а записанный id он пропустит.
-  if (result.ok && post.toMax && !post.video) {
+  // Telegram-канал выключен (с 01.01.2027): пост туристического канала без
+  // toMax доходил до MAX только через репостер — теперь шлём в MAX напрямую.
+  const maxViaMirror = !post.toMax && post.channel === 'travel' && telegramChannelsDisabled();
+  if (result.ok && (post.toMax || maxViaMirror) && !post.video) {
     if (result.messages.length > 0) {
       await recordOwnChannelPosts(result.messages);
-    } else {
+    } else if (!telegramChannelsDisabled()) {
       console.error('[manual-channel-post] Telegram не вернул message_id — репостер может отправить пост в MAX второй раз');
     }
     maxChannelPost(coverByAi ? withAiImageLabelMax(maxText) : maxText, coverUrl).then(async r => {
