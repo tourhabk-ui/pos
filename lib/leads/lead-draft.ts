@@ -6,6 +6,7 @@
  * Галочку согласия на ПД не сохраняем: её человек ставит сам ещё раз.
  */
 import { leadLoginHref } from '@/lib/leads/login-gate';
+import { logSwallowedFailure } from '@/lib/observability/swallowed';
 
 type DraftFields = Record<string, string | number | null | undefined>;
 
@@ -15,7 +16,10 @@ function draftKey(form: string): string {
 }
 
 export function saveLeadDraft(form: string, fields: DraftFields): void {
-  try { window.sessionStorage.setItem(draftKey(form), JSON.stringify(fields)); } catch { /* без черновика */ }
+  try { window.sessionStorage.setItem(draftKey(form), JSON.stringify(fields)); } catch (err) {
+    // Хранилище закрыто (приватный режим) — вход без черновика, поля введут заново.
+    logSwallowedFailure('lead-draft', 'запись черновика формы', err);
+  }
 }
 
 /** Черновик этой формы на этой странице — один раз (после чтения стирается). */
@@ -32,7 +36,8 @@ export function takeLeadDraft(form: string): Record<string, string> | null {
       if (typeof v === 'string' || typeof v === 'number') out[k] = String(v);
     }
     return out;
-  } catch {
+  } catch (err) {
+    logSwallowedFailure('lead-draft', 'чтение черновика формы', err);
     return null;
   }
 }
