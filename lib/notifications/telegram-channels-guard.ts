@@ -74,7 +74,10 @@ async function chatIdOf(input: RequestInfo | URL, init?: RequestInit): Promise<u
         return new URLSearchParams(text).get('chat_id');
       }
     }
-  } catch { /* не разобрали — не мешаем отправке */ }
+  } catch (err) {
+    // Не разобрали адресата — не мешаем отправке, но говорим об этом.
+    console.error('[telegram-channels-off] не удалось прочитать адресата запроса:', err instanceof Error ? err.message : String(err));
+  }
   return undefined;
 }
 
@@ -102,7 +105,10 @@ export function installTelegramChannelsFetchGuard(): void {
           );
         }
       }
-    } catch { /* страховка не должна ломать отправку */ }
+    } catch (err) {
+      // Страховка не должна ломать отправку.
+      console.error('[telegram-channels-off] проверка запроса упала, отправка идёт как есть:', err instanceof Error ? err.message : String(err));
+    }
     return original(input as RequestInfo, init);
   };
   g.fetch = wrapped;
