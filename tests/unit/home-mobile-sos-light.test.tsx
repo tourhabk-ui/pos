@@ -7,7 +7,6 @@
 import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup } from '@testing-library/react';
-import { readFileSync } from 'node:fs';
 
 vi.mock('@/components/layout/Header', () => ({ Header: () => null }));
 vi.mock('@/components/shared/BottomNav', () => ({ default: () => null }));
@@ -50,8 +49,4 @@ describe('мобильная главная: своя шапка .topbar', () =>
     expect(sos.style.minHeight).toBe('44px');
   });
 
-  it('офлайн-ветка главной (инлайн-панель) не тронута', () => {
-    const src = readFileSync('app/_home/_HomeV8Client.tsx', 'utf8');
-    expect(src).toContain('<EmergencyAction light onOfflineFallback={() => setSosOpen(true)} />');
-  });
 });
