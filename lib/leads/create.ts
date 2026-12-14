@@ -21,6 +21,7 @@ import type { FunnelRequestKind } from '@/lib/funnel/steps';
 import { TRIP_MANAGER_LEAD_KIND } from '@/lib/leads/followup-scope';
 import { QUEUE_STATE_KEYS } from '@/lib/leads/followup-state';
 import { noteLeadAdminCard } from '@/lib/leads/admin-card';
+import type { LeadContactVerify } from '@/lib/leads/contact-verify';
 
 /**
  * Вид заявки для учёта воронки (#3951) — по роду, который лид уже несёт в
@@ -94,6 +95,14 @@ export interface CreateLeadParams {
    * менеджеру уведомление уходит, а статус остаётся 'new'.
    */
   skip_ai_processing?: boolean;
+  /**
+   * Подтверждение контакта (1551, правило владельца 11.12, «да» 14.12):
+   * `required` — контакт введён в форму, заявка до подтверждения в боте
+   * только у администратора; `max` / `telegram` — контакт взят из
+   * мессенджера (чат Кузьмича после «Согласен»), подтверждена при записи.
+   * Не задано — как до 1551. lib/leads/contact-verify.
+   */
+  contact_verify?: LeadContactVerify;
 }
 
 /**
@@ -165,6 +174,7 @@ export async function createLeadDetailed(params: CreateLeadParams): Promise<{ id
     is_self = false,
     skip_ai_processing = false,
     visitor = null,
+    contact_verify,
   } = params;
 
   // Вход и инструмент заявки через инструменты Ведара (08.11, владелец:
@@ -275,8 +285,10 @@ export async function createLeadDetailed(params: CreateLeadParams): Promise<{ id
   try {
     const res = await pool.query<{ id: string }>(
       `INSERT INTO leads (name, phone, comment, route_id, route_title, source_url, source_data, source_channel, ai_score, processed_at, operator_id, telegram_chat_id, status,
-                          pd_consent_at, pd_consent_ip, pd_consent_source, pd_consent_version, is_self)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+                          pd_consent_at, pd_consent_ip, pd_consent_source, pd_consent_version, is_self,
+                          contact_verify_required, contact_verified_at, contact_verified_via)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
+               $19, CASE WHEN $20::text IS NULL THEN NULL ELSE NOW() END, $20::text)
        RETURNING id`,
       [
         name,
@@ -297,6 +309,8 @@ export async function createLeadDetailed(params: CreateLeadParams): Promise<{ id
         pd_consent?.source ?? null,
         pd_consent?.version ?? null,
         is_self === true,
+        contact_verify === 'required',
+        contact_verify === 'max' || contact_verify === 'telegram' ? contact_verify : null,
       ],
     );
     leadId = res.rows[0]?.id ?? null;

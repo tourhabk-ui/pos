@@ -60,6 +60,7 @@ import { WIDGET_CHAT_PSEUDO_LEAD_SQL } from '@/lib/leads/widget-chat-pseudo';
 import { UNATTENDED_LEAD_STATUSES } from '@/lib/types/statuses';
 import { mergeSourceDataSql, partnerQueueKeySql } from '@/lib/leads/followup-state';
 import { QUIET_FROM_HOUR, QUIET_TO_HOUR } from '@/lib/crm/reminder-schedule';
+import { LEAD_RELEASED_SQL } from '@/lib/leads/contact-verify';
 
 /**
  * Роды заявок, адресованных одному партнёру по роду товара: другим партнёрам
@@ -279,7 +280,8 @@ export const ADDRESSEE_SILENT_LEAD_SQL = `(
        AND COALESCE(source_data->>'claimed_at', '') = ''
        AND COALESCE(source_data->>'declined_by', '') = ''
        AND COALESCE(source_data->>'handed_off_from', '') = ''
-       AND ${kamchatkaWorkingTimeSql('leads.created_at', 'NOW()')} >= make_interval(hours => ${ADDRESSEE_REPLY_WORKING_HOURS})
+       AND ${LEAD_RELEASED_SQL}
+       AND ${kamchatkaWorkingTimeSql('COALESCE(leads.contact_verified_at, leads.created_at)', 'NOW()')} >= make_interval(hours => ${ADDRESSEE_REPLY_WORKING_HOURS})
      )`;
 
 /** Заявка на группу после отказа адресата — её ветка отбора (статусы и отказ). */
@@ -299,7 +301,8 @@ const FOLLOWUP_LEADS_WHERE = `((status = ANY($4::text[]) AND operator_id IS NULL
      AND COALESCE(source_data->>'kind', '') <> '${TRIP_MANAGER_LEAD_KIND}'
      AND COALESCE(pd_consent_version, '') <> $1
      AND COALESCE(pd_consent_version, '') <> $2
-     AND NOT ${WIDGET_CHAT_PSEUDO_LEAD_SQL}`;
+     AND NOT ${WIDGET_CHAT_PSEUDO_LEAD_SQL}
+     AND ${LEAD_RELEASED_SQL}`;
 
 /**
  * Заявку передала менеджеру ПРЕЖНЯЯ очередь и сама поставила ей «связались»
