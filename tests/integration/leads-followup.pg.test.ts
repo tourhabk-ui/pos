@@ -790,7 +790,7 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
       `INSERT INTO leads (name, phone, comment, status, operator_id, source_data, created_at, pd_consent_version)
        VALUES ($1, '+79990005566', 'тест', $2, $3, $4::jsonb, NOW() - $5::interval, $6) RETURNING id::text AS id`,
       [name, opts.status ?? 'new', opts.operatorId === undefined ? opB : opts.operatorId,
-        JSON.stringify({ source: 'mcp', interests: ['silent_probe'], ...opts.sd }), age,
+        JSON.stringify({ source: 'mcp', interests: ['silent_probe'], ...(opts.operatorId === null ? {} : { addressed_at_creation: true }), ...opts.sd }), age,
         opts.consent === undefined ? PD_CONSENT_VERSION : opts.consent],
     )).rows[0].id;
     // Трое календарных суток — 36 рабочих часов при любом часе создания.
@@ -811,8 +811,9 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
       scope: { kind: 'owner', partnerId: opB, claimUnowned: true }, via: 'site',
     });
     expect(took).toMatchObject({ kind: 'ok' });
-    // Взятая до появления отметки взятия: её вела очередь — след очереди в заявке.
-    const queued = await ins('Вела очередь', '3 days', { sd: { notified_operators: ['silent-op-b'], last_followup: '2026-12-10T00:00:00.000Z' } });
+    // Заявка до этого правила (дверь создания ещё не ставила отметку адресата) —
+    // взятая в кабинете раньше или адресованная, не различить: остаётся у адресата.
+    const queued = await ins('До правила', '3 days', { sd: { addressed_at_creation: undefined } });
     await pool.query(
       `INSERT INTO partner_incoming_answers (partner_id, subject_kind, subject_id, answer, decline_reason, subject_date)
        VALUES ($1, 'lead', $2, 'no_seats', NULL, NULL)`, [opB, button],

@@ -53,6 +53,11 @@ export const QUEUE_STATE_KEYS = [
   'handed_off_from',
   'handed_off_at',
   'handed_off_reason',
+  // Не очередь, но тоже пишет только система: адресат назначен при создании
+  // (lib/leads/create) и момент «Взять заявку» (lib/leads/owner-lead-status).
+  // По ним передача от молчащего адресата решает, чья заявка, — форма их не задаёт.
+  'addressed_at_creation',
+  'claimed_at',
 ] as const;
 
 /** Компаний на витрине — десятки; предел только от мусора в давних строках. */

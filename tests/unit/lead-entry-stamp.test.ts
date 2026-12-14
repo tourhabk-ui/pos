@@ -192,6 +192,8 @@ describe('состояние очереди пишет только очеред
     handed_off_from: 'kompaniya-odin',
     handed_off_at: '2026-12-01T00:00:00.000Z',
     handed_off_reason: 'no_reply_24h',
+    addressed_at_creation: true,
+    claimed_at: '2026-12-01T00:00:00.000Z',
   };
 
   /** Заявка без следа очереди — такой её читает очередь после создания. */

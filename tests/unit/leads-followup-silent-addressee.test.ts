@@ -96,9 +96,9 @@ describe('адресат молчит сутки рабочего времени
   });
 
   it('взятая в кабинете и та, которую вела очередь, по ветке молчания не уходят', () => {
+    expect(ADDRESSEE_SILENT_LEAD_SQL).toContain("COALESCE(source_data->>'addressed_at_creation', '') = 'true'");
     expect(ADDRESSEE_SILENT_LEAD_SQL).toContain("COALESCE(source_data->>'claimed_at', '') = ''");
-    expect(ADDRESSEE_SILENT_LEAD_SQL).toContain("COALESCE(source_data->>'last_followup', '') = ''");
-    expect(ADDRESSEE_SILENT_LEAD_SQL).toContain("COALESCE(jsonb_typeof(source_data->'notified_operators'), '') <> 'array'");
+    expect(ADDRESSEE_SILENT_LEAD_SQL).toContain("COALESCE(source_data->>'handed_off_from', '') = ''");
   });
 
   it('молчавший адресат в списке уведомлённых — не предложение очереди', () => {

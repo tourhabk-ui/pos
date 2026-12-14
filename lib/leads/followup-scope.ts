@@ -253,12 +253,14 @@ export function kamchatkaWorkingTimeSql(from: string, to: string): string {
  *     `GROUP_DECLINED_LEAD_SQL`);
  *   - в переписке по заявке адресат не писал (`request_messages.author =
  *     'owner'` — то же, что «ответил» у смены даты, lib/requests/my-trip-date);
- *   - адресатом его сделала сама заявка, а не «Взять заявку» и не очередь.
- *     Взятая в кабинете ничейная несёт `claimed_at` (lib/leads/owner-lead-status):
- *     взятие и есть действие, и счёт от `created_at` снимал бы её с только что
- *     взявшей компании (ревью Bugbot #4338). Заявку, которую вела очередь
- *     (`notified_operators`, `last_followup`, `declined_by`, `handed_off_from`), —
- *     тоже: так она отмечена и у взятых до появления `claimed_at`.
+ *   - адресатом его сделала сама заявка: дверь создания (lib/leads/create)
+ *     ставит `addressed_at_creation`, когда адресат назначен при записи. Отметки
+ *     нет у взятой в кабинете ничейной и у заявок до этого правила — по ветке
+ *     они не уходят: «Взять заявку» уже действие, и счёт от `created_at` снимал
+ *     бы заявку с только что взявшей компании (ревью Bugbot #4338). Заявка,
+ *     однажды освобождённая (`handed_off_from`, `declined_by`) и затем взятая
+ *     (`claimed_at`, lib/leads/owner-lead-status), отметку создания несёт, но
+ *     у нового хозяина её тоже не снимают.
  * Согласие на передачу записано: без него заявка остаётся у адресата и у
  * сторожа лидов.
  *
@@ -273,11 +275,10 @@ export const ADDRESSEE_SILENT_LEAD_SQL = `(
           WHERE pa_s.subject_kind = 'lead' AND pa_s.subject_id = leads.id::text AND pa_s.partner_id = leads.operator_id
        )
        AND NOT EXISTS (SELECT 1 FROM request_messages rm_s WHERE rm_s.lead_id = leads.id AND rm_s.author = 'owner')
+       AND COALESCE(source_data->>'addressed_at_creation', '') = 'true'
        AND COALESCE(source_data->>'claimed_at', '') = ''
-       AND COALESCE(source_data->>'last_followup', '') = ''
        AND COALESCE(source_data->>'declined_by', '') = ''
        AND COALESCE(source_data->>'handed_off_from', '') = ''
-       AND COALESCE(jsonb_typeof(source_data->'notified_operators'), '') <> 'array'
        AND ${kamchatkaWorkingTimeSql('leads.created_at', 'NOW()')} >= make_interval(hours => ${ADDRESSEE_REPLY_WORKING_HOURS})
      )`;
 
