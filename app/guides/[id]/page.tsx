@@ -9,6 +9,9 @@ import { Shield, Award, Star, ArrowLeft, Languages, Mountain, BadgeCheck, Phone,
 import { defaultOgImages } from '@/lib/seo/og-image';
 import { metaDescription } from '@/lib/seo/meta-description';
 import { jsonLdHtml } from '@/lib/seo/json-ld-html';
+import { registryAdvertSql, registryView, registryJsonLd, type GuideRegistryView } from '@/lib/guides/registry-235fz';
+import { readGuideRegistry } from '@/lib/guides/registry-read';
+import RegistryLine from '@/components/guides/RegistryLine';
 
 // Публичный профиль гида — витрина доверия (паттерн 57hours): турист видит
 // ПОДТВЕРЖДЁННЫЕ аттестаты до брони, а не просто «112 аттестованных» цифрой.
@@ -63,7 +66,7 @@ async function countOwnTours(id: string): Promise<number | null> {
   }
 }
 
-async function getGuide(id: string): Promise<{ guide: GuideProfile; certs: Cert[]; ownTours: number | null } | null> {
+async function getGuide(id: string): Promise<{ guide: GuideProfile; certs: Cert[]; ownTours: number | null; registry: GuideRegistryView | null } | null> {
   try {
     const { rows } = await pool.query<GuideProfile>(
       `SELECT p.id, p.name, p.company_name, p.description,
@@ -72,7 +75,7 @@ async function getGuide(id: string): Promise<{ guide: GuideProfile; certs: Cert[
               COALESCE(p.is_verified, false) AS is_verified,
               p.languages, p.specializations, p.experience_years, p.photo_url, p.phone, p.slug
        FROM partners p
-       WHERE p.id = $1 AND ${publicGuideWhere('p')}
+       WHERE p.id = $1 AND ${publicGuideWhere('p')}${registryAdvertSql('p')}
        LIMIT 1`,
       [id],
     );
@@ -97,7 +100,11 @@ async function getGuide(id: string): Promise<{ guide: GuideProfile; certs: Cert[
         `sqlstate=${err?.code ?? 'нет'}`, err?.message ?? String(e));
     }
 
-    return { guide: rows[0], certs, ownTours: await countOwnTours(id) };
+    // 235-ФЗ: запись реестра — отдельным запросом (схема без 1557 не валит профиль).
+    const reg = await readGuideRegistry([String(rows[0].id)]);
+    const registry = registryView(reg?.get(String(rows[0].id)));
+
+    return { guide: rows[0], certs, ownTours: await countOwnTours(id), registry };
   } catch (e) {
     // Отказ не глушится (§4.0). Этот пустой catch стоил страницам гидов
     // всего срока их жизни: запрос выбирал пять колонок, которых не было в
@@ -140,7 +147,7 @@ export default async function GuideProfilePage({ params }: { params: Promise<{ i
   const { id } = await params;
   const data = await getGuide(id);
   if (!data) notFound();
-  const { guide, certs, ownTours } = data;
+  const { guide, certs, ownTours, registry } = data;
   // Страница со своими турами гида — та же, что у оператора (/operators/<slug>):
   // список туров, заявка — на странице тура. is_public у публичного гида TRUE.
   const toursPath = ownTours && ownTours > 0 ? operatorPagePath({ slug: guide.slug, is_public: true }) : null;
@@ -159,6 +166,7 @@ export default async function GuideProfilePage({ params }: { params: Promise<{ i
     aggregateRating: guide.review_count > 0
       ? { '@type': 'AggregateRating', ratingValue: guide.rating, reviewCount: guide.review_count }
       : undefined,
+    identifier: registryJsonLd(registry),
   };
 
   return (
@@ -206,6 +214,16 @@ export default async function GuideProfilePage({ params }: { params: Promise<{ i
             </div>
           </div>
         </div>
+
+        {/* 235-ФЗ: запись в едином федеральном реестре — только сверенная */}
+        {registry && (
+          <section className="ds-card mb-5">
+            <h2 className="ds-label flex items-center gap-2 mb-3">
+              <span className="w-4 h-px bg-[var(--accent)]/70" aria-hidden /> Федеральный реестр
+            </h2>
+            <RegistryLine v={registry} />
+          </section>
+        )}
 
         {/* Аттестаты — ядро доверия */}
         <section className="ds-card mb-5">

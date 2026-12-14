@@ -6,6 +6,9 @@ import { Shield, Award, Star } from 'lucide-react';
 import { publicGuideWhere } from '@/lib/guides/visibility';
 import { defaultOgImages } from '@/lib/seo/og-image';
 import { jsonLdHtml } from '@/lib/seo/json-ld-html';
+import { registryAdvertSql, registryView, registryJsonLd, type GuideRegistryView } from '@/lib/guides/registry-235fz';
+import { readGuideRegistry } from '@/lib/guides/registry-read';
+import RegistryLine from '@/components/guides/RegistryLine';
 
 // Рендер на каждый запрос: без этого Next собирал страницу на сборке Docker,
 // где базы нет, и до следующей сборки отдавал «Не удалось загрузить реестр гидов»
@@ -38,6 +41,8 @@ interface Guide {
   review_count: number;
   is_verified: boolean;
   certifications: string[];
+  /** 235-ФЗ: сверенная запись реестра или null — строку не показываем. */
+  registry: GuideRegistryView | null;
 }
 
 // Кто виден: только гиды, одобренные платформой (решение владельца 25.09),
@@ -72,13 +77,16 @@ async function getGuides(): Promise<Guide[] | null> {
               STRING_AGG(gc.name, '||') AS certs
        FROM partners p
        LEFT JOIN guide_certifications gc ON gc.guide_id = p.id AND gc.is_verified = true
-       WHERE ${publicGuideWhere('p')}
+       WHERE ${publicGuideWhere('p')}${registryAdvertSql('p')}
        GROUP BY p.id, p.name, p.company_name, p.description, p.rating, p.review_count, p.is_verified
        ORDER BY p.is_verified DESC, p.rating DESC NULLS LAST, p.review_count DESC
        LIMIT 100`
     );
+    // 235-ФЗ: строка реестра — отдельным запросом (схема без 1557 не валит список).
+    const reg = await readGuideRegistry(rows.map((r) => String(r.id)));
     return rows.map(r => ({
       ...r,
+      registry: registryView(reg?.get(String(r.id))),
       rating: r.rating == null ? null : Number(r.rating),
       certifications: r.certs ? r.certs.split('||').filter(Boolean) : [],
     }));
@@ -116,9 +124,11 @@ export default async function GuidesPage() {
         worksFor: g.company_name ? { '@type': 'Organization', name: g.company_name } : undefined,
         description: g.description?.slice(0, 200),
         address: { '@type': 'PostalAddress', addressRegion: 'Камчатский край', addressCountry: 'RU' },
+        identifier: registryJsonLd(g.registry),
       },
     })),
-    provider: { '@type': 'TravelAgency', name: 'Ведар', url: 'https://vedarai.ru' },
+    // Ведар — информационный портал, не турагентство (решение владельца).
+    provider: { '@type': 'Organization', name: 'Ведар', url: 'https://vedarai.ru' },
   };
 
   return (
@@ -215,6 +225,9 @@ export default async function GuidesPage() {
                     ))}
                   </div>
                 )}
+
+                {/* 235-ФЗ: ФИО — заголовок карточки; номер и ссылка на запись реестра */}
+                {guide.registry && <RegistryLine v={guide.registry} compact />}
 
                 {/* Профиль гида — витрина доверия (аттестаты, специализации, контакт) */}
                 <a

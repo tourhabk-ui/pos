@@ -4,6 +4,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import {
   Award, RefreshCw, CheckCircle, XCircle, AlertTriangle, ExternalLink, Clock, Loader2,
 } from 'lucide-react';
+import GuideRegistryPanel from './_GuideRegistryPanel';
 
 /**
  * Проверка аттестатов гидов.
@@ -321,6 +322,9 @@ export default function AdminGuideCertifications() {
           </table>
         </div>
       )}
+
+      {/* 235-ФЗ: номер и ссылка на запись в едином федеральном реестре */}
+      <GuideRegistryPanel />
     </div>
   );
 }
