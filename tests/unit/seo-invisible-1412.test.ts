@@ -99,14 +99,15 @@ describe('4. ориентир <main>', () => {
 describe('5. /kamchatka-v-yanvare: dateModified', () => {
   const l = landingBySlug('kamchatka-v-yanvare');
   it('dateModified — дата реальной правки контента 04.12, видимая дата прежняя', () => {
-    expect(JSON.stringify(landingJsonLd(l))).toContain('"dateModified":"2026-12-04');
+    expect(JSON.stringify(landingJsonLd(l))).toContain('"dateModified":"2026-12-14');
     expect(l.date).toBe('2026-11-23');
   });
   it('сторож: контент изменился — обнови dateModified', () => {
     const h = createHash('sha256').update([l.title, l.description, l.h1, l.before, l.after].join('\u0000')).digest('hex').slice(0, 16);
-    expect({ hash: h, dateModified: l.dateModified ?? l.date }).toEqual({ hash: h, dateModified: '2026-12-04' });
+    expect({ hash: h, dateModified: l.dateModified ?? l.date }).toEqual({ hash: h, dateModified: '2026-12-14' });
     // Хеш зафиксирован ниже после первого прогона.
     expect(h).toBe(CONTENT_HASH);
   });
 });
-const CONTENT_HASH = 'e5759b8afed172c2';
+// 14.12: добавлена обратная ссылка на /severnoe-siyanie-na-kamchatke (план Сыщика).
+const CONTENT_HASH = '7ba5c70221a5e6c5';
