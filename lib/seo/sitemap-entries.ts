@@ -24,6 +24,7 @@ import { HAS_ACTIVE_RENTAL_OFFERS_SQL } from '@/lib/rental/rental';
 import { rentalOnSite } from '@/lib/rental/site-pause';
 import { publicAccommodationSql } from '@/lib/stay/moderation';
 import { publicGuideWhere } from '@/lib/guides/visibility';
+import { registryAdvertSql } from '@/lib/guides/registry-235fz';
 import { getCatalogPages } from '@/lib/routes/catalog-sitemap';
 import { PLAN_PRESETS, planLastModified, plansHubLastModified } from '@/lib/plans/presets';
 import { NOT_MERGED } from '@/lib/places/aliases';
@@ -343,7 +344,7 @@ export async function collectSitemapEntriesWithStatus(): Promise<{ entries: Meta
   let publicGuides: number | null = null;
   try {
     const { rows } = await pool.query<{ n: number }>(
-      `SELECT COUNT(*)::int AS n FROM partners p WHERE ${publicGuideWhere('p')}`
+      `SELECT COUNT(*)::int AS n FROM partners p WHERE ${publicGuideWhere('p')}${registryAdvertSql('p')}`
     );
     publicGuides = rows[0]?.n ?? 0;
   } catch (e) {

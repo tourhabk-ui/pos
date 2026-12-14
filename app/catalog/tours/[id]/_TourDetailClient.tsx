@@ -80,6 +80,9 @@ import { programSteps } from '@/lib/tours/describe';
 import { tourCancellation } from '@/lib/tours/cancellation-words';
 import { tourFaq, tourPaymentLine, tourRequestNote, type CuratedTourFaq } from '@/lib/tours/tour-faq';
 import FaqSection from '@/components/faq/FaqSection';
+import RegistryLine from '@/components/guides/RegistryLine';
+import type { GuidePerformer } from '@/lib/guides/registry-performer';
+import { NEUTRAL_PERFORMER_LINE } from '@/lib/guides/registry-235fz';
 
 /* Шрифты платформы: Playfair — дисплей (голос края), JetBrains Mono — метки. */
 const FD = 'var(--font-playfair)';
@@ -349,7 +352,7 @@ function SectionTitle({ children, icon: Icon, iconColor }: {
 
 /* ─── Main Component ─── */
 
-function TourDetailInner({ compactDates = null, tour, reviews = [], askSeatsFirst = false, seasonWindow = null, seasonNote = null, anyDate = false, placeOffers = null, calendarRange = null, promotions = [], prefill = {}, closure = null, safetyToday = null, relatedTours = null, curatedFaq = null, newsChannel }: { /** Ближайшие даты для строки под ценой (SSR): только даты и режим, без чисел мест. */ compactDates?: CompactDates | null; prefill?: { date?: string; guests?: number }; closure?: RouteClosure | null; /** Блок «Безопасность маршрута сегодня» — серверный компонент (SSR), клиент только ставит его на место. */ safetyToday?: ReactNode; /** «Похожие туры» — серверный компонент (SSR), ставится после сетки с формой (Эскиз 07.12). */ relatedTours?: ReactNode; /** Подготовленные ответы FAQ этого тура (Связной, 12.12) — читает сервер, вливаются в тот же FAQPage. */ curatedFaq?: CuratedTourFaq | null; /** Новостной канал подвала — считает сервер по заголовкам запроса (lib/seo/news-channel). */ newsChannel: NewsChannelLink; tour: TourFull; reviews?: TourReview[]; askSeatsFirst?: boolean; seasonWindow?: SeasonWindowView | null; seasonNote?: string | null; /** Тур принимает заявку на любую дату (`acceptsAnyDate`). */ anyDate?: boolean; placeOffers?: PlaceOffersView | null; /** Первая и последняя дата календаря — подпись сезона, когда он не записан (#3487). */ calendarRange?: CalendarRange | null; promotions?: TourPromotionView[] }) {
+function TourDetailInner({ guidePerformer = null, compactDates = null, tour, reviews = [], askSeatsFirst = false, seasonWindow = null, seasonNote = null, anyDate = false, placeOffers = null, calendarRange = null, promotions = [], prefill = {}, closure = null, safetyToday = null, relatedTours = null, curatedFaq = null, newsChannel }: { /** 235-ФЗ: тур продаёт сам гид — запись реестра или нейтральная подпись (lib/guides/registry-performer). */ guidePerformer?: GuidePerformer; /** Ближайшие даты для строки под ценой (SSR): только даты и режим, без чисел мест. */ compactDates?: CompactDates | null; prefill?: { date?: string; guests?: number }; closure?: RouteClosure | null; /** Блок «Безопасность маршрута сегодня» — серверный компонент (SSR), клиент только ставит его на место. */ safetyToday?: ReactNode; /** «Похожие туры» — серверный компонент (SSR), ставится после сетки с формой (Эскиз 07.12). */ relatedTours?: ReactNode; /** Подготовленные ответы FAQ этого тура (Связной, 12.12) — читает сервер, вливаются в тот же FAQPage. */ curatedFaq?: CuratedTourFaq | null; /** Новостной канал подвала — считает сервер по заголовкам запроса (lib/seo/news-channel). */ newsChannel: NewsChannelLink; tour: TourFull; reviews?: TourReview[]; askSeatsFirst?: boolean; seasonWindow?: SeasonWindowView | null; seasonNote?: string | null; /** Тур принимает заявку на любую дату (`acceptsAnyDate`). */ anyDate?: boolean; placeOffers?: PlaceOffersView | null; /** Первая и последняя дата календаря — подпись сезона, когда он не записан (#3487). */ calendarRange?: CalendarRange | null; promotions?: TourPromotionView[] }) {
   const router = useRouter();
   const [wishlisted, setWishlisted] = useState(false);
   const [wishlistLoading, setWishlistLoading] = useState(false);
@@ -1040,7 +1043,11 @@ function TourDetailInner({ compactDates = null, tour, reviews = [], askSeatsFirs
                     <p className="font-semibold text-[var(--text-primary)]" style={{ fontFamily: FD }}>
                       <OperatorNameLink name={tour.operator_name} slug={tour.operator_slug} isPublic={tour.operator_public} />
                     </p>
-                    <p className="text-xs text-[var(--text-secondary)] mt-0.5">Проводит этот тур сам</p>
+                    <p className="text-xs text-[var(--text-secondary)] mt-0.5">{guidePerformer?.mode === 'neutral' ? NEUTRAL_PERFORMER_LINE : 'Проводит этот тур сам'}</p>
+                    {/* 235-ФЗ: гид, который продаёт тур сам, — номер и ссылка на запись реестра (ФИО — имя выше) */}
+                    {guidePerformer?.mode === 'registry' && (
+                      <div className="mt-1"><RegistryLine v={guidePerformer.view} compact /></div>
+                    )}
                     {operatorHref && (
                       <Link href={operatorHref} className="text-[13px] text-[var(--ocean)] inline-flex items-center gap-1 mt-1 hover:underline underline-offset-2">
                         Страница оператора и все его туры

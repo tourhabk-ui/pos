@@ -28,6 +28,8 @@ import { loadPlaceOffersForTour } from '@/lib/places/place-tours';
 import { splitPrefillId } from '@/lib/booking/request-prefill';
 import { loadActiveTourPromotions, promotionView } from '@/lib/tours/tour-promotion';
 import { newsChannelForRequest, type NewsChannelLink } from '@/lib/seo/news-channel';
+import { readGuideRegistry } from '@/lib/guides/registry-read';
+import { guidePerformerOf } from '@/lib/guides/registry-performer';
 import { loadCompactDates } from '@/lib/tours/compact-dates-load';
 import { loadRelatedTours } from '@/lib/tours/related-tours';
 import { RelatedTours } from '@/components/tours/RelatedTours';
@@ -231,6 +233,11 @@ export default async function CatalogTourDetailPage({ params }: Props) {
   // запрос мест (lib/seat-requests/service), а не клиентская форма.
   // Даты сезона уходят в браузер днями-строками, а не Date: иначе пояс посетителя
   // сдвигал день на единицу (см. seasonDay).
+  // 235-ФЗ: тур продаёт сам гид — строка реестра или (после 01.03.2027 без
+  // сверенной записи) нейтральная подпись. Не гид / не прочиталось — null:
+  // блок «Кто проводит» прежний.
+  const guideReg = await readGuideRegistry([String(tour.operator_id)]);
+  const guidePerformer = guidePerformerOf(guideReg, String(tour.operator_id));
   const clientTour = {
     ...withoutGroupSize(tour),
     season_start: seasonDay(tour.season_start),
@@ -243,7 +250,7 @@ export default async function CatalogTourDetailPage({ params }: Props) {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: jsonLdHtml(structuredData) }}
       />
-      <TourDetailClient compactDates={compactDates} newsChannel={newsChannel} prefill={prefill} tour={clientTour} safetyToday={showSafetyToday ? <TourSafetyToday data={safetyToday} /> : null} curatedFaq={curatedTourFaq({ id: tour.id, slug: (tour as { slug?: string | null }).slug ?? null })} reviews={reviews} askSeatsFirst={askSeatsFirst} seasonWindow={seasonWindow} seasonNote={seasonNote} anyDate={anyDate} placeOffers={placeOffers} calendarRange={calendarRangeOf(dates?.first, dates?.last)} promotions={promotions} closure={tourClosure((tour as { slug?: string | null }).slug)} relatedTours={<RelatedTours items={related} />} />
+      <TourDetailClient guidePerformer={guidePerformer} compactDates={compactDates} newsChannel={newsChannel} prefill={prefill} tour={clientTour} safetyToday={showSafetyToday ? <TourSafetyToday data={safetyToday} /> : null} curatedFaq={curatedTourFaq({ id: tour.id, slug: (tour as { slug?: string | null }).slug ?? null })} reviews={reviews} askSeatsFirst={askSeatsFirst} seasonWindow={seasonWindow} seasonNote={seasonNote} anyDate={anyDate} placeOffers={placeOffers} calendarRange={calendarRangeOf(dates?.first, dates?.last)} promotions={promotions} closure={tourClosure((tour as { slug?: string | null }).slug)} relatedTours={<RelatedTours items={related} />} />
     </>
   );
 }
