@@ -161,7 +161,6 @@ async function renderPage(profile: Record<string, unknown> = PROFILE) {
 }
 
 const section = (name: RegExp | string) => screen.getByRole('heading', { level: 2, name }).closest('section') as HTMLElement;
-const stubTitles = (el: HTMLElement) => within(el).getAllByRole('heading', { level: 3 }).map((h) => h.textContent);
 
 describe('страница компании рендером', { timeout: 30_000 }, () => {
   beforeEach(() => {
@@ -169,60 +168,20 @@ describe('страница компании рендером', { timeout: 30_000
     dbQuery.mockReset();
   });
 
-  it('гид, о котором ничего нет: три заглушки «Заполнит гид» без выдуманного текста; отзывов нет — из живых данных', async () => {
-    await renderPage(BARE);
-    const stubs = section('Что дополнит гид');
-    expect(stubs.textContent).toContain('Этого на странице пока нет. Ведар не пишет за гида — дополнит он сам.');
-    expect(within(stubs).getAllByText('Заполнит гид')).toHaveLength(3);
-    expect(stubTitles(stubs)).toEqual(['Биография и стаж', 'Отзывы туристов', 'Фото гида']);
-    expect(stubs.textContent).toContain('Отзывов на Ведаре пока нет.');
-    // Ни снимка, ни чисел, ни слов о стаже за гида.
-    expect(stubs.querySelector('img')).toBeNull();
-    expect(stubs.textContent).not.toMatch(/\d/);
+  // Редизайн страницы оператора 14.12 (одобрен Андреем по разбору Эскиза):
+  // блок «Что дополнит …» с публичной страницы убран — ни у гида, ни у компании.
+  it('блока «Что дополнит …» на публичной странице нет — ни у гида, ни у компании', async () => {
+    for (const profile of [BARE, PROFILE, { ...BARE, photo_url: '/uploads/guide.jpg' }, { ...BARE, category: 'operator' }, { ...BARE, tour_review_count: '2' }]) {
+      await renderPage(profile);
+      expect(screen.queryByRole('heading', { level: 2, name: /Что дополнит/ })).toBeNull();
+      expect(document.body.textContent).not.toMatch(/Заполнит (гид|оператор)|Этого на странице пока нет/);
+      cleanup();
+    }
   });
 
-  // Свежий взгляд #4194: заглушка «данных нет» стояла под «Водим с 2010 года».
-  it('рассказ о себе на странице есть — заглушки биографии нет', async () => {
-    await renderPage();
-    expect(stubTitles(section('Что дополнит гид'))).toEqual(['Отзывы туристов', 'Фото гида']);
-  });
-
-  // Ревью Bugbot #4194: портрет из кабинета гида — «фото нет» не говорится.
-  it('портрет гида записан — заглушки фото нет', async () => {
-    await renderPage({ ...BARE, photo_url: '/uploads/guide.jpg' });
-    expect(stubTitles(section('Что дополнит гид'))).toEqual(['Биография и стаж', 'Отзывы туристов']);
-    cleanup();
-    await renderPage({ ...BARE, photo_url: '   ' });
-    expect(stubTitles(section('Что дополнит гид'))).toContain('Фото гида');
-  });
-
-  it('стаж записан — он стоит в «О гиде» по сведениям гида, заглушки биографии нет', async () => {
+  it('стаж записан — он стоит в «О гиде» по сведениям гида', async () => {
     await renderPage({ ...BARE, experience_years: 12 });
     expect(section('О гиде').textContent).toContain('Стаж — 12 лет, по сведениям гида.');
-    expect(stubTitles(section('Что дополнит гид'))).toEqual(['Отзывы туристов', 'Фото гида']);
-  });
-
-  // Свежий взгляд #4194: partners.review_count с 1101 никто не пересчитывает.
-  it('«отзывов нет» — только когда ноль и в счёте компании, и в живых отзывах о турах; не знаем — молчим', async () => {
-    await renderPage({ ...BARE, tour_review_count: '2' });
-    expect(stubTitles(section('Что дополнит гид'))).not.toContain('Отзывы туристов');
-    cleanup();
-    await renderPage({ ...BARE, tour_review_count: undefined });
-    expect(stubTitles(section('Что дополнит гид'))).not.toContain('Отзывы туристов');
-    cleanup();
-    await renderPage({ ...BARE, review_count: '3' });
-    expect(stubTitles(section('Что дополнит гид'))).not.toContain('Отзывы туристов');
-  });
-
-  it('компания: «оператор», история и отзывы, без фото команды; рассказ и отзывы есть — блока нет', async () => {
-    await renderPage({ ...BARE, category: 'operator' });
-    const stubs = section('Что дополнит оператор');
-    expect(within(stubs).getAllByText('Заполнит оператор')).toHaveLength(2);
-    expect(stubTitles(stubs)).toEqual(['История и опыт компании', 'Отзывы туристов']);
-    expect(stubs.textContent).toContain('Ведар не пишет за компанию — дополнит она сама.');
-    cleanup();
-    await renderPage({ ...PROFILE, review_count: '3', rating: '4.7', category: 'operator' });
-    expect(screen.queryByRole('heading', { level: 2, name: /Что дополнит/ })).toBeNull();
   });
 
   it('услуги, особенности и вопросы — «по сведениям гида», заголовки на ds-h2, без размера группы', async () => {

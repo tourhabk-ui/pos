@@ -34,12 +34,13 @@ import { platformAcceptsPayments } from '@/lib/payments/accepting';
 import { tourPhotoCaptions } from '@/lib/tours/photo-credits';
 import { landingHeroTiles, landingHeroLine, landingWho, landingText, kamchatkaDayKey, dropPeopleCount } from '@/lib/operators/landing-hero';
 import { landingServices, landingFeatures, landingFaq } from '@/lib/operators/landing-operator-text';
-import { LandingGuideStubs } from '@/components/operators/LandingGuideStubs';
 import { landingTourGroups } from '@/lib/operators/landing-tours';
 import { LeadStickyBar } from '@/components/operators/LeadStickyBar';
 import { loadLandingPlaces, operatorReviewCountSql } from '@/lib/operators/landing-places';
 import { LandingPlaces, LandingMchs } from '@/components/operators/LandingPlaces';
 import { kuzmichTelegramHref, kuzmichMaxHref } from '@/lib/kuzmich/start-context';
+import { splitAboutLegal, splitFeaturesLegal, legalPaymentLine, stripSmallGroups } from '@/lib/operators/landing-legal-text';
+import { photoSrc, photoSrcSet } from '@/lib/images/variant';
 
 export const dynamic = 'force-dynamic';
 
@@ -164,6 +165,24 @@ function tourWhen(t: OperatorPageTourRow): string | null {
   return [season, cardDuration(t)].filter(Boolean).join(' · ') || null;
 }
 
+/**
+ * Подписи галереи и главного снимка — только записанный автор из
+ * partners.gallery_credits (lib/tours/photo-credits). Исключения: снимки
+ * «Камчатской рыбалки» без подписей, пока владелец не скажет иначе (05.12:
+ * «это фото камчатской рыбалки оставляем как есть»); снимок самого владельца
+ * (подпись «владелец…») — без подписи и с пустым alt.
+ */
+const NO_GALLERY_CREDITS_SLUGS = new Set(['fishingkam', 'kamchatskaya-rybalka']);
+function galleryCaptions(slug: string, images: readonly string[], credits: unknown): (string | null)[] {
+  if (NO_GALLERY_CREDITS_SLUGS.has(slug)) return images.map(() => null);
+  return tourPhotoCaptions(images, credits).map((c) => (c && /владел/i.test(c) ? null : c));
+}
+function isOwnerPhotoCredit(credits: unknown, image: string | null): boolean {
+  if (!image || !credits || typeof credits !== 'object') return false;
+  const c = (credits as Record<string, unknown>)[image];
+  return typeof c === 'string' && /владел/i.test(c);
+}
+
 /** Главная карточка тура: снимок с подписью автора, название, срок, короткое описание без размера группы, цена. */
 function MainTourCard({ tour: t, credits }: { tour: OperatorPageTourRow; credits: unknown }) {
   const img = tourImage(t);
@@ -277,7 +296,6 @@ export default async function OperatorProfilePage(
   const rating     = parseScore(profile.rating);
   const reviewCount = parseCount(profile.review_count);
   // Не прочиталось — null: «отзывов нет» тогда не утверждается.
-  const tourReviewCount = countOrNull(profile.tour_review_count);
   const experienceYears = profile.category === 'guide' ? countOrNull(profile.experience_years) : null;
   // Все снимки: сетка показывает шесть, просмотрщик листает все (OperatorGallery).
   const gallery   = extractGallery(profile.gallery);
@@ -286,9 +304,18 @@ export default async function OperatorProfilePage(
   const heroImage = profile.hero_image ?? gallery[0] ?? null;
   // Места туров и их статусы читаются вместе с турами; отказ мест страницу не роняет (третий исход).
   const [tours, landingPlaces] = await Promise.all([getOperatorTours(profile.id), loadLandingPlaces(profile.id)]);
-  const heroCredit = heroImage ? tourPhotoCaptions([heroImage], profile.gallery_credits)[0] : null;
+  const heroCredit = heroImage ? galleryCaptions(profile.slug, [heroImage], profile.gallery_credits)[0] : null;
+  const galleryCaptionList = galleryCaptions(profile.slug, gallery, profile.gallery_credits);
   const heroTiles = landingHeroTiles(tours, kamchatkaDayKey(new Date()));
-  const { line: heroLine, about: aboutText } = landingHeroLine(profile.short_description, profile.description);
+  const { line: heroLineRaw, about: aboutRaw } = landingHeroLine(profile.short_description, profile.description);
+  // «для небольших групп» — тоже о размере группы, хотя числа нет (редизайн 14.12).
+  const heroLine = heroLineRaw ? stripSmallGroups(heroLineRaw) || null : null;
+  // Договор и оплата — один раз, в «Юридической информации» (редизайн 14.12).
+  const aboutSplit = splitAboutLegal(aboutRaw);
+  const aboutText = aboutSplit.about;
+  const featuresSplit = splitFeaturesLegal(features);
+  const featureItems = featuresSplit.features;
+  const legalPayment = legalPaymentLine([...aboutSplit.moved, ...featuresSplit.moved]);
   const who = landingWho(profile.category);
   const tourGroups = landingTourGroups(tours);
 
@@ -313,6 +340,10 @@ export default async function OperatorProfilePage(
   return (
     <div className="bg-[var(--bg-primary)] text-[var(--text-primary)] min-h-[100dvh]">
       <JsonLd data={orgJsonLd} />
+      {/* Телефон заранее качает лёгкую .320.webp главного снимка (LCP). */}
+      {heroImage && photoSrcSet(heroImage) && photoSrc(heroImage, 320) !== heroImage && (
+        <link rel="preload" as="image" href={photoSrc(heroImage, 320)} media="(max-width: 640px)" fetchPriority="high" />
+      )}
       <Header />
       <main className="pt-16">
         <div className="max-w-6xl mx-auto px-4 py-8 space-y-6">
@@ -333,13 +364,35 @@ export default async function OperatorProfilePage(
               ставили всем проверенным, а что проверено, страница не раскрывала
               (то же правило, что сняло «Проверен платформой» с карточки тура,
               #4132). Отметка реестра остаётся — она называет реестр и номер. */}
-          <section className="ds-card p-6">
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          {/* Мобильный первый экран (редизайн 14.12, одобрен Андреем): снимок
+              ~180 px, логотип рядом с названием, кнопка заявки и «Туры ↓» — в
+              первых 844 px. Главный снимок — из нарезанных WebP, на телефоне
+              берётся .320.webp (тот же приём, что у туров). */}
+          <section className="ds-card p-4 sm:p-6">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 lg:gap-6">
               <div className="lg:order-2">
                 <figure>
-                  <div className="relative w-full h-64 sm:h-80 rounded-lg overflow-hidden bg-[var(--bg-hover)] border border-[var(--border)]">
+                  <div className="relative w-full h-[180px] sm:h-80 rounded-lg overflow-hidden bg-[var(--bg-hover)] border border-[var(--border)]">
                     {heroImage ? (
-                      <Image src={heroImage} alt={profile.name} fill className="object-cover" style={{ objectPosition: tourPhotoPosition(heroImage) }} sizes="(max-width: 1024px) 100vw, 50vw" priority />
+                      <picture>
+                        {/* Телефон берёт лёгкую .320.webp (плитка ~340 px), планшет — .640.webp;
+                            нет нарезанных копий — остаётся src ниже. */}
+                        {photoSrcSet(heroImage) && photoSrc(heroImage, 320) !== heroImage && (
+                          <source media="(max-width: 640px)" srcSet={photoSrc(heroImage, 320)} type="image/webp" />
+                        )}
+                        {photoSrcSet(heroImage) && (
+                          <source media="(max-width: 1024px)" srcSet={photoSrc(heroImage, 640)} type="image/webp" />
+                        )}
+                      <img
+                        src={photoSrcSet(heroImage) ? photoSrc(heroImage, 640) : heroImage}
+                        srcSet={photoSrcSet(heroImage)}
+                        sizes="(max-width: 640px) 92vw, (max-width: 1024px) 100vw, 50vw"
+                        alt={isOwnerPhotoCredit(profile.gallery_credits, heroImage) ? '' : profile.name}
+                        fetchPriority="high"
+                        className="absolute inset-0 w-full h-full object-cover"
+                        style={{ objectPosition: tourPhotoPosition(heroImage) }}
+                      />
+                      </picture>
                     ) : (
                       <div className="w-full h-full flex items-center justify-center text-[var(--text-muted)]">
                         <MapPin className="w-10 h-10" />
@@ -350,13 +403,15 @@ export default async function OperatorProfilePage(
                 </figure>
               </div>
               <div className="lg:order-1">
-                {profile.logo_image && (
-                  <div className="relative w-16 h-16 sm:w-20 sm:h-20 rounded-xl overflow-hidden mb-3 bg-black border border-[var(--border)]">
-                    <Image src={profile.logo_image} alt={`Логотип ${profile.name}`} fill className="object-contain" sizes="80px" />
-                  </div>
-                )}
-                <h1 className="ds-h1 mb-3">{profile.name}</h1>
-                <div className="flex flex-wrap items-center gap-3 mb-4">
+                <div className="flex items-center gap-3 mb-3">
+                  {profile.logo_image && (
+                    <div className="relative w-14 h-14 sm:w-20 sm:h-20 shrink-0 rounded-xl overflow-hidden bg-black border border-[var(--border)]">
+                      <Image src={profile.logo_image} alt={`Логотип ${profile.name}`} fill className="object-contain" sizes="80px" />
+                    </div>
+                  )}
+                  <h1 className="ds-h1 min-w-0">{profile.name}</h1>
+                </div>
+                <div className="flex flex-wrap items-center gap-3 mb-3">
                   {profile.category && <span className="ds-badge">{CATEGORY_LABEL[profile.category] ?? profile.category}</span>}
                   {profile.registry_status === 'verified' && (
                     <span
@@ -372,10 +427,10 @@ export default async function OperatorProfilePage(
                   )}
                 </div>
                 {heroLine && (
-                  <p className="text-[var(--text-secondary)] mb-4">{heroLine}</p>
+                  <p className="text-[var(--text-secondary)] mb-3">{heroLine}</p>
                 )}
                 {heroTiles.length > 0 && (
-                  <dl className="flex flex-wrap gap-2 mb-4">
+                  <dl className="flex flex-wrap gap-2 mb-3">
                     {heroTiles.map((tile) => (
                       // Число сверху, подпись под ним: «14 / туров», а не «туров / 14».
                       <div key={tile.caption} className="flex flex-col-reverse flex-auto bg-[var(--bg-hover)] rounded-lg p-3">
@@ -385,13 +440,23 @@ export default async function OperatorProfilePage(
                     ))}
                   </dl>
                 )}
-                <div className="mb-4">
-                  <OperatorRating rating={rating} reviewCount={reviewCount} size="lg" trend={null} />
-                </div>
+                {/* Отзывов нет — пустой строки «— нет отзывов» нет (редизайн 14.12). */}
+                {reviewCount > 0 && (
+                  <div className="mb-3">
+                    <OperatorRating rating={rating} reviewCount={reviewCount} size="lg" trend={null} />
+                  </div>
+                )}
                 {/* Заявка-разговор, не бронь: бронь живёт на карточке тура (владелец 02.10). */}
-                <a id="hero-lead-button" href="#lead-form" className="ds-btn ds-btn-primary inline-flex items-center gap-2" style={{ minHeight: 48 }}>
-                  <Send className="w-4 h-4" /> Оставить заявку
-                </a>
+                <div className="flex flex-wrap items-center gap-2">
+                  <a id="hero-lead-button" href="#lead-form" className="ds-btn ds-btn-primary inline-flex items-center gap-2" style={{ minHeight: 48 }}>
+                    <Send className="w-4 h-4" /> Оставить заявку
+                  </a>
+                  {tourGroups.main && (
+                    <a href="#tours" className="ds-btn ds-btn-secondary inline-flex items-center gap-1" style={{ minHeight: 48 }}>
+                      Туры <span aria-hidden>↓</span>
+                    </a>
+                  )}
+                </div>
                 <p className="text-sm text-[var(--text-secondary)] mt-3">
                   Заявка — не бронь: {who.nom} свяжется и подтвердит дату и цену.
                   {platformAcceptsPayments() ? '' : ` Оплата — напрямую ${who.dat}.`}
@@ -412,6 +477,30 @@ export default async function OperatorProfilePage(
             </div>
           </section>
 
+          {/* Туры (часть 2 шаблона лендинга, задание Фло 05.12): одна главная
+              карточка — закреплённый компанией тур, иначе первый по сезону, — и
+              компактные строки в группах. Кнопки заявки у каждого тура больше нет
+              (была по слову владельца 02.10): макет без неё одобрен владельцем
+              04.12 («Да, передавай Фло»). Заявка — одна, в первом экране и в
+              нижней панели; бронь даты — на карточке тура, куда ведёт строка.
+              Размер группы не выводится: ни полей, ни фраз в описании. */}
+          {tourGroups.main && (
+            <section id="tours" className="ds-card p-5 scroll-mt-24">
+              <h2 className="ds-h2 mb-4">Туры</h2>
+              <MainTourCard tour={tourGroups.main} credits={profile.gallery_credits} />
+              {([['Однодневные', tourGroups.oneDay], ['Несколько дней', tourGroups.multiDay], ['Длительность уточняется', tourGroups.unknown]] as const).map(([label, list]) => (
+                list.length > 0 && (
+                  <div key={label} className="mt-6">
+                    <h3 className="text-sm font-semibold text-[var(--text-secondary)] mb-2 text-balance">{label}</h3>
+                    <ul className="divide-y divide-[var(--border)]">
+                      {list.map((t) => <li key={t.id}><TourRow tour={t} /></li>)}
+                    </ul>
+                  </div>
+                )
+              ))}
+            </section>
+          )}
+
           {/* Длинное описание — под первым экраном, не в герое. */}
           {(aboutText || experienceYears !== null) && (
             <section className="ds-card p-5">
@@ -431,31 +520,7 @@ export default async function OperatorProfilePage(
             <section className="ds-card p-5">
               <h2 className="font-playfair text-2xl font-bold mb-4">Галерея</h2>
               {/* Снимки открываются (владелец 09.10: «галерея не открывается»). */}
-              <OperatorGallery images={gallery} name={profile.name} />
-            </section>
-          )}
-
-          {/* Туры (часть 2 шаблона лендинга, задание Фло 05.12): одна главная
-              карточка — закреплённый компанией тур, иначе первый по сезону, — и
-              компактные строки в группах. Кнопки заявки у каждого тура больше нет
-              (была по слову владельца 02.10): макет без неё одобрен владельцем
-              04.12 («Да, передавай Фло»). Заявка — одна, в первом экране и в
-              нижней панели; бронь даты — на карточке тура, куда ведёт строка.
-              Размер группы не выводится: ни полей, ни фраз в описании. */}
-          {tourGroups.main && (
-            <section className="ds-card p-5">
-              <h2 className="ds-h2 mb-4">Туры</h2>
-              <MainTourCard tour={tourGroups.main} credits={profile.gallery_credits} />
-              {([['Однодневные', tourGroups.oneDay], ['Несколько дней', tourGroups.multiDay], ['Длительность уточняется', tourGroups.unknown]] as const).map(([label, list]) => (
-                list.length > 0 && (
-                  <div key={label} className="mt-6">
-                    <h3 className="text-sm font-semibold text-[var(--text-secondary)] mb-2 text-balance">{label}</h3>
-                    <ul className="divide-y divide-[var(--border)]">
-                      {list.map((t) => <li key={t.id}><TourRow tour={t} /></li>)}
-                    </ul>
-                  </div>
-                )
-              ))}
+              <OperatorGallery images={gallery} name={profile.name} captions={galleryCaptionList.some(Boolean) ? galleryCaptionList : undefined} />
             </section>
           )}
 
@@ -501,12 +566,12 @@ export default async function OperatorProfilePage(
           )}
 
           {/* Features */}
-          {features.length > 0 && (
+          {featureItems.length > 0 && (
             <section className="ds-card p-5">
               <h2 className="ds-h2 mb-1">Особенности</h2>
               <p className="text-xs text-[var(--text-muted)] mb-4">По сведениям {who.gen}. Ведар их не проверял.</p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {features.map((f, i) => {
+                {featureItems.map((f, i) => {
                   const Icon = (f.icon && ICON_MAP[f.icon]) ? ICON_MAP[f.icon] : Shield;
                   return (
                     <div key={i} className="flex gap-3 items-start">
@@ -529,26 +594,22 @@ export default async function OperatorProfilePage(
             <section className="ds-card p-5">
               <h2 className="ds-h2 mb-1">Частые вопросы</h2>
               <p className="text-xs text-[var(--text-muted)] mb-4">Ответы по сведениям {who.gen}. Ведар их не проверял.</p>
-              <div className="space-y-4">
+              {/* Свёрнуто в нативный <details>, как на карточках туров: ответы в серверном HTML, без JS. */}
+              <div className="divide-y divide-[var(--border)]" data-faq-collapsible>
                 {faq.map((item, i) => (
-                  <div key={i} className="border-b border-[var(--border)] pb-4 last:border-0 last:pb-0">
-                    <p className="font-semibold text-[var(--text-primary)] mb-1">{item.q}</p>
-                    <p className="text-sm text-[var(--text-secondary)] leading-relaxed">{item.a}</p>
-                  </div>
+                  <details key={i} className="group">
+                    <summary className="flex min-h-[46px] cursor-pointer list-none items-center justify-between gap-3 py-2 font-semibold text-[var(--text-primary)] [&::-webkit-details-marker]:hidden">
+                      <span>{item.q}</span>
+                      <span aria-hidden className="shrink-0 text-xl text-[var(--text-muted)] transition-transform group-open:rotate-90">›</span>
+                    </summary>
+                    <p className="pb-3 text-sm text-[var(--text-secondary)] leading-relaxed">{item.a}</p>
+                  </details>
                 ))}
               </div>
             </section>
           )}
 
-          {/* Что дополнит гид — пустые заглушки, без выдуманного текста (часть 4 шаблона). */}
-          <LandingGuideStubs
-            who={who.nom}
-            isGuide={profile.category === 'guide'}
-            hasBio={Boolean(aboutText) || features.length > 0 || experienceYears !== null}
-            // Портрет из кабинета гида (partners.photo_url) — «фото нет» тогда не говорится (ревью Bugbot #4194).
-            hasPhoto={typeof profile.photo_url === 'string' && profile.photo_url.trim() !== ''}
-            noReviews={reviewCount === 0 && tourReviewCount === 0}
-          />
+          {/* Блок «Что дополнит …» с публичной страницы убран (редизайн 14.12, одобрен Андреем). */}
 
           {/* Lead form — заявка уходит в ящик этого оператора (владелец 13.10: «форму можно») */}
           <section id="lead-form" className="ds-card p-5 scroll-mt-24">
@@ -577,7 +638,7 @@ export default async function OperatorProfilePage(
                           </p>
                         )}
                         {c.phone && (
-                          <a href={`tel:${c.phone.replace(/[^\d+]/g, '')}`} className="text-sm text-[var(--ocean)] hover:underline">
+                          <a href={`tel:${c.phone.replace(/[^\d+]/g, '')}`} className="inline-flex items-center min-h-[44px] min-w-[44px] text-sm text-[var(--ocean)] hover:underline">
                             {formatPhone(c.phone)}
                           </a>
                         )}
@@ -586,7 +647,7 @@ export default async function OperatorProfilePage(
                             href={c.href}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="text-sm text-[var(--ocean)] hover:underline"
+                            className="inline-flex items-center min-h-[44px] min-w-[44px] text-sm text-[var(--ocean)] hover:underline"
                           >
                             {c.label ?? c.href}
                           </a>
@@ -607,6 +668,7 @@ export default async function OperatorProfilePage(
               registryStatus={profile.registry_status}
               registryCheckedAt={profile.registry_checked_at}
               materialsConsent={parseActiveConsent(profile.materials_consent)}
+              paymentNote={legalPayment}
             />
           </div>
 

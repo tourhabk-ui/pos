@@ -22,7 +22,7 @@ export function OperatorGallery({ images, name, captions }: {
   images: string[];
   name: string;
   /** Подпись под снимком (автор) по индексу — у перевозчика; нет — без подписи. */
-  captions?: string[];
+  captions?: ReadonlyArray<string | null>;
 }) {
   const [open, setOpen] = useState<number | null>(null);
   const shown = images.slice(0, SHOWN);

@@ -34,6 +34,11 @@ interface Props {
   registryCheckedAt: string | null;
   /** Действующее согласие партнёра на материалы сайта; нет записи — null. */
   materialsConsent?: MaterialsConsentPublic | null;
+  /**
+   * Договор и оплата — словами оператора, вынесенные из «О компании» и
+   * «Особенностей» (редизайн 14.12): здесь один раз, без повторов.
+   */
+  paymentNote?: string | null;
 }
 
 function registryNote(status: string | null, checkedAt: string | null): { text: string; warn: boolean } {
@@ -58,9 +63,10 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   );
 }
 
-export function OperatorLegalInfo({ legal, registryNumber, registryStatus, registryCheckedAt, materialsConsent }: Props) {
+export function OperatorLegalInfo({ legal, registryNumber, registryStatus, registryCheckedAt, materialsConsent, paymentNote }: Props) {
   const number = registryNumber?.trim() || null;
-  if (!legal && !number && !materialsConsent) return null;
+  const payment = paymentNote?.trim() || null;
+  if (!legal && !number && !materialsConsent && !payment) return null;
   const note = number ? registryNote(registryStatus, registryCheckedAt) : null;
 
   return (
@@ -89,6 +95,11 @@ export function OperatorLegalInfo({ legal, registryNumber, registryStatus, regis
           <Row label="Реестровый номер туроператора">
             {number}
             <span className={`block text-xs ${note.warn ? 'text-[var(--warning)]' : 'text-[var(--text-muted)]'}`}>{note.text}</span>
+          </Row>
+        )}
+        {payment && (
+          <Row label="Договор и оплата">
+            <span data-testid="legal-payment">{payment}</span>
           </Row>
         )}
         {materialsConsent && (

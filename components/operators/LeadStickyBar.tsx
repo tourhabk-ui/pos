@@ -33,6 +33,9 @@ export function LeadStickyBar({ heroButtonId, formId, note }: Props) {
   const [heroPassed, setHeroPassed] = useState(false);
   const [formVisible, setFormVisible] = useState(false);
   const [footerVisible, setFooterVisible] = useState(false);
+  // Вернулся наверх страницы — панели нет (редизайн 14.12): наверху главная
+  // кнопка рядом, даже если сама она ниже края экрана.
+  const [atTop, setAtTop] = useState(true);
 
   useEffect(() => {
     if (typeof IntersectionObserver === 'undefined') return;
@@ -54,10 +57,16 @@ export function LeadStickyBar({ heroButtonId, formId, note }: Props) {
     if (hero) observer.observe(hero);
     if (form) observer.observe(form);
     if (footer) observer.observe(footer);
-    return () => observer.disconnect();
+    const onScroll = () => setAtTop(window.scrollY <= 8);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('scroll', onScroll);
+    };
   }, [heroButtonId, formId]);
 
-  if (!heroPassed || formVisible || footerVisible) return null;
+  if (!heroPassed || formVisible || footerVisible || atTop) return null;
   return (
     <div
       role="region"
