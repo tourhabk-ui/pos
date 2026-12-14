@@ -25,6 +25,8 @@ import { widgetFormIntro, widgetTexts } from '@/lib/embed/widget-i18n';
 import { useWidgetLang } from '@/hooks/use-widget-lang';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import { RequestChatLinks } from '@/components/requests/RequestChatLinks';
+import { LeadContactVerify, parseLeadVerify } from '@/components/leads/LeadContactVerify';
+import type { LeadVerifyLinks } from '@/lib/leads/contact-verify';
 
 interface PartnerConfig {
   name: string;
@@ -46,6 +48,7 @@ export default function LeadFormPage() {
   const [comment, setComment] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [success, setSuccess] = useState(false);
+  const [leadVerify, setLeadVerify] = useState<LeadVerifyLinks | null>(null);
   // Страница заявки с перепиской и MAX (1350) — если ключ выдался.
   const [chatLinks, setChatLinks] = useState<{ page: string | null; maxLink: string | null }>({ page: null, maxLink: null });
   const [error, setError]     = useState('');
@@ -134,6 +137,7 @@ export default function LeadFormPage() {
       const data: unknown = await res.json();
       if (res.ok && (data as { success?: boolean }).success) {
         const d = data as { page?: unknown; max_link?: unknown };
+        setLeadVerify(parseLeadVerify(data));
         setChatLinks({
           page: typeof d.page === 'string' ? d.page : null,
           maxLink: typeof d.max_link === 'string' ? d.max_link : null,
@@ -189,6 +193,12 @@ export default function LeadFormPage() {
         <p style={{ fontSize: 14, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
           {t.successText}
         </p>
+        {/* Подтверждение контакта (1551): до него заявка у менеджера Ведара, не у компании. */}
+        {leadVerify && (
+          <div style={{ marginTop: 16, width: '100%', maxWidth: 360 }}>
+            <LeadContactVerify verify={leadVerify} recipient={config?.name ? `«${config.name}»` : 'Компания'} />
+          </div>
+        )}
         {/* Страница заявки — по-русски, поэтому ссылки на переписку — в русском окне. */}
         {lang === 'ru' && (
           <div style={{ marginTop: 16, width: '100%', maxWidth: 320 }}>

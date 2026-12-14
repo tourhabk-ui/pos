@@ -19,6 +19,8 @@ import { Send, CheckCircle2, AlertCircle } from 'lucide-react';
 import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
 import { RequestChatLinks } from '@/components/requests/RequestChatLinks';
 import { getSourceData } from '@/hooks/useSourceTracker';
+import { LeadContactVerify, parseLeadVerify } from '@/components/leads/LeadContactVerify';
+import type { LeadVerifyLinks } from '@/lib/leads/contact-verify';
 
 interface Props {
   partnerSlug: string;
@@ -48,6 +50,8 @@ export function OperatorLeadForm({ partnerSlug, partnerName, recipientDat = 'о�
   const [pdConsent, setPdConsent] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [outcome, setOutcome] = useState<Outcome>({ kind: 'idle' });
+  // Подтверждение контакта (1551): до него заявка у менеджера Ведара, не у компании.
+  const [leadVerify, setLeadVerify] = useState<LeadVerifyLinks | null>(null);
 
   const ready = name.trim().length >= 2 && phone.trim().length >= 7 && pdConsent && !submitting;
   // Форма на сайте самой компании: переписка на Ведаре — в новой вкладке, сайт компании остаётся.
@@ -86,6 +90,7 @@ export function OperatorLeadForm({ partnerSlug, partnerName, recipientDat = 'о�
       if (ok) {
         // Страница заявки с перепиской и MAX (1350) — если ключ выдался.
         const d = data as { page?: unknown; max_link?: unknown };
+        setLeadVerify(parseLeadVerify(data));
         setOutcome({
           kind: 'sent',
           page: typeof d.page === 'string' ? d.page : null,
@@ -109,10 +114,24 @@ export function OperatorLeadForm({ partnerSlug, partnerName, recipientDat = 'о�
       <div role="status" className="flex items-start gap-3 rounded-lg border border-[var(--border)] bg-[var(--bg-hover)] p-4">
         <CheckCircle2 className="w-5 h-5 text-[var(--success)] flex-shrink-0 mt-0.5" />
         <div>
-          <p className="font-semibold text-[var(--text-primary)]">Заявка ушла {recipientDat} «{partnerName}»</p>
-          <p className="text-sm text-[var(--text-secondary)] mt-1">
-            Она уже в его кабинете на Ведаре. {recipientNom.charAt(0).toUpperCase() + recipientNom.slice(1)} ответит сам: по телефону или в переписке по ссылке ниже.
-          </p>
+          {leadVerify ? (
+            <>
+              <p className="font-semibold text-[var(--text-primary)]">Заявка {recipientDat} «{partnerName}» записана</p>
+              <div className="mt-3">
+                <LeadContactVerify verify={leadVerify} recipient={`${recipientNom.charAt(0).toUpperCase() + recipientNom.slice(1)} «${partnerName}»`} />
+              </div>
+              <p className="text-sm text-[var(--text-secondary)] mt-3">
+                После подтверждения {recipientNom} ответит сам: по телефону или в переписке по ссылке ниже.
+              </p>
+            </>
+          ) : (
+            <>
+              <p className="font-semibold text-[var(--text-primary)]">Заявка ушла {recipientDat} «{partnerName}»</p>
+              <p className="text-sm text-[var(--text-secondary)] mt-1">
+                Она уже в его кабинете на Ведаре. {recipientNom.charAt(0).toUpperCase() + recipientNom.slice(1)} ответит сам: по телефону или в переписке по ссылке ниже.
+              </p>
+            </>
+          )}
           <div className="mt-3">
             <RequestChatLinks page={outcome.page} maxLink={outcome.maxLink} newTab={newTabLinks} />
           </div>

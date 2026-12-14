@@ -19,6 +19,8 @@ import { TripNowCheck } from '@/components/trips/TripNowCheck';
 import { TripGroupVote } from '@/components/trips/TripGroupVote';
 import { ruCalendarDate } from '@/lib/trips/trip-dates';
 import { plannerRebuildHref } from '@/lib/trips/rebuild-link';
+import { LeadContactVerify, parseLeadVerify } from '@/components/leads/LeadContactVerify';
+import type { LeadVerifyLinks } from '@/lib/leads/contact-verify';
 import {
   ArrowLeft, Calendar, MapPin, Loader, AlertTriangle,
   Footprints, Truck, Anchor, Plane, ChevronDown, ChevronUp,
@@ -209,6 +211,8 @@ export function TripDetailClient({ tripId }: { tripId: string }) {
   const [phone, setPhone] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [done, setDone] = useState(false);
+  // Подтверждение контакта (1551): до него заявка только у менеджера Ведара.
+  const [leadVerify, setLeadVerify] = useState<LeadVerifyLinks | null>(null);
   const [formError, setFormError] = useState('');
   const [pdConsent, setPdConsent] = useState(false);
   const [showDays, setShowDays] = useState(true);
@@ -269,7 +273,7 @@ export function TripDetailClient({ tripId }: { tripId: string }) {
         }),
       });
       const data = await res.json();
-      if (data.success) setDone(true);
+      if (data.success) { setLeadVerify(parseLeadVerify(data)); setDone(true); }
       else setFormError(data.error ?? 'Ошибка');
     } catch {
       setFormError('Нет соединения');
@@ -454,8 +458,10 @@ export function TripDetailClient({ tripId }: { tripId: string }) {
             <div className="w-10 h-10 rounded-full bg-[var(--success)]/15 flex items-center justify-center mx-auto">
               <Check className="w-5 h-5 text-[var(--success)]" />
             </div>
-            <p className="font-semibold text-[var(--text-primary)]">Заявка отправлена</p>
-            <p className="text-sm text-[var(--text-secondary)]">Свяжемся с вами в ближайшее время.</p>
+            <p className="font-semibold text-[var(--text-primary)]">{leadVerify ? 'Заявка записана' : 'Заявка отправлена'}</p>
+            {leadVerify
+              ? <LeadContactVerify verify={leadVerify} recipient="Компании-партнёры Ведара" />
+              : <p className="text-sm text-[var(--text-secondary)]">Свяжемся с вами в ближайшее время.</p>}
           </div>
         ) : !showContact ? (
           <button onClick={() => setShowContact(true)}

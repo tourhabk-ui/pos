@@ -62,6 +62,8 @@ import { PlaceSwipeDeck } from '@/components/places/PlaceSwipeDeck';
 import { LiveFreshnessDot } from '@/components/ui/LiveFreshnessDot';
 import { useNow } from '@/hooks/use-now';
 import { geolocationOnce } from '@/lib/geo/current-position';
+import { LeadContactVerify, parseLeadVerify } from '@/components/leads/LeadContactVerify';
+import type { LeadVerifyLinks } from '@/lib/leads/contact-verify';
 
 
 const CHIPS = ['Вулканы', 'Рыбалка', 'Медведи', 'Океан', 'Термы', 'Хели-ски'];
@@ -127,6 +129,8 @@ export default function HomeV8Client({ data, weather }: { data: HomeV8Data; weat
   const [sending, setSending] = useState(false);
   const [pdConsent, setPdConsent] = useState(false);
   const [sent, setSent] = useState(false);
+  // Подтверждение контакта (1551): до него заявка только у менеджера Ведара.
+  const [leadVerify, setLeadVerify] = useState<LeadVerifyLinks | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [plateIdx, setPlateIdx] = useState(0);
   const [sosOpen, setSosOpen] = useState(false);
@@ -263,6 +267,7 @@ export default function HomeV8Client({ data, weather }: { data: HomeV8Data; weat
         }),
       });
       if (!res.ok) throw new Error('fail');
+      setLeadVerify(parseLeadVerify(await res.json().catch(() => null)));
       setSent(true);
     } catch {
       setErr('Не удалось отправить. Попробуйте ещё раз или напишите в Telegram.');
@@ -848,7 +853,9 @@ export default function HomeV8Client({ data, weather }: { data: HomeV8Data; weat
             </div>
             {err && <div className="err" role="alert">{err}</div>}
             <div className="fine">Данные уходят только операторам по вашему запросу. Без спама.</div>
-            <div className="ok">Заявка принята. Кузьмич собирает подборку — оператор ответит в течение дня.</div>
+            <div className="ok">{leadVerify
+              ? <LeadContactVerify verify={leadVerify} recipient="Операторы" />
+              : 'Заявка принята. Кузьмич собирает подборку — оператор ответит в течение дня.'}</div>
           </div>
         </section>
 
