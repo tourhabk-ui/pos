@@ -1373,6 +1373,63 @@ export async function callTimewebGatewayWithTools(
   }
 }
 
+/**
+ * Текстовая нога шлюза Timeweb AI Gateway — тот же клиент, что у цикла
+ * инструментов (тот же адрес, ключ и модель), но БЕЗ tools: обычный чат.
+ *
+ * 14.12 текстовый водопад callAIWaterfall на проде не отвечал ни одной
+ * ногой (Qwen — квота, DeepSeek — 402, OpenRouter — 403 с адреса прода, xAI —
+ * регион, Mistral — 429, Gemini — 401), а шлюз в это время держал 98% вызовов
+ * инструментов Кузьмича. Путь российский, гео-блока нет. Поэтому шлюз
+ * добавлен поздней ступенью текстового водопада: дешёвые ноги идут первыми,
+ * когда вернутся.
+ */
+export async function callTimewebGateway(
+  messages: ChatMessage[],
+  timeoutMs = 25_000,
+): Promise<string | null> {
+  const apiKey = process.env.TIMEWEB_AI_GATEWAY_KEY?.trim();
+  if (!apiKey) { recordAiLegFailure('timeweb-gateway', 'no_key'); return null; }
+  const model = timewebGatewayToolsModel();
+
+  try {
+    const res = await fetchWithRetry(`${TIMEWEB_AI_GATEWAY_BASE}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model,
+        ...timewebGatewaySampling(model, 1500, 0.4),
+        messages: withoutCacheBreak(messages).map(({ role, content }) => ({ role, content })),
+      }),
+    }, { timeoutMs, label: `timeweb-gateway:${model}` });
+
+    if (!res.ok) {
+      recordAiLegFailure('timeweb-gateway', httpFailureReason(res.status, await res.text().catch(() => '')));
+      return null;
+    }
+
+    const data = await res.json() as {
+      choices?: Array<{ message?: { content?: string | null } }>;
+      usage?: ProviderUsage;
+    };
+    const text = data?.choices?.[0]?.message?.content;
+    if (!text?.trim()) {
+      recordAiLegFailure('timeweb-gateway', `empty (${model}): ${describeEmptyCompletion(data)}`);
+      return null;
+    }
+    void logLLMUsage(`timeweb-gateway:${answeredModel(model, data)}`, data.usage).catch((e) => {
+      console.error('[llm-usage] timeweb-gateway: учёт не записан', e instanceof Error ? e.message : e);
+    });
+    return text;
+  } catch (e) {
+    recordAiLegFailure('timeweb-gateway', errorFailureReason(e));
+    return null;
+  }
+}
+
 // xAI tool-calling (callXaiWithTools) — вторая живая нога этого цикла, но
 // живёт она ниже, вместе с остальным xAI: ей нужен resolveXaiModel, а
 // соседние пробы режут этот файл по границам функций и на имени-приставке
@@ -5615,6 +5672,13 @@ export async function callAIWaterfallDetailed(input: ChatMessage[]): Promise<Wat
   // Tier 3: sequential fallback (rarely reached)
   const anthropic = await callAnthropic(input);
   if (anthropic) return { text: anthropic, provider: 'anthropic', tier: 3, failed: false };
+
+  // Поздняя ступень (14.12): шлюз Timeweb AI Gateway, обычный чат без tools.
+  // Стоит ПОСЛЕ всех прежних ног: когда дешёвые провайдеры вернутся, отвечают
+  // они, а шлюз подхватывает только когда не ответил никто. Эшелон записан 3 —
+  // это тоже последовательный запасной путь, а тип эшелона не расширяем.
+  const gateway = await callTimewebGateway(messages);
+  if (gateway?.trim()) return { text: gateway, provider: 'timeweb-gateway', tier: 3, failed: false };
 
   // All providers failed — log for Timeweb server diagnostics
   console.error('[AI] All providers failed. Configured keys:', {

@@ -53,7 +53,7 @@ export const FOREIGN_LLM_CALLERS = [
   'callOpenRouterModel', 'callOpenRouterWithTools', 'callOpenrouter',
   'callQwen', 'callQwenSearch', 'callQwenWithTools',
   // Шлюз Timeweb: хост в РФ, но запрос уходит дальше, к производителю модели (CLAUDE.md §8).
-  'callTimewebAgent', 'callTimewebGatewayWithTools',
+  'callTimewebAgent', 'callTimewebGateway', 'callTimewebGatewayWithTools',
   'callVision', 'callVisionDetailed', 'callXai', 'callXaiWithTools',
 ] as const;
 

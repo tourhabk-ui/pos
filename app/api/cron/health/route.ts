@@ -11,7 +11,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { resolveTelegramBotUsername, botUsernameIssue } from '@/lib/telegram/bot-username';
 import { pool } from '@/lib/db-pool';
 import { checkInvariant as checkEcoInvariant } from '@/lib/eco/ledger';
-import { callAnthropic, callOpenrouter, callDeepSeek, callFugu, callQwen, diagnosticSaysAlive, isAcceptedOpenRouterGeoBlock, probeOpenRouterKeyStatus, probeQwenKeyStatus, probeQwenRegions, qwenRefusalKind, probeDeepSeekKeyStatus, probeAnthropicKeyStatus, probeTimewebAgentStatus, explainDeepSeekFailure, explainAnthropicFailure, isAcceptedAnthropicFromProd, isAcceptedQwenQuota, explainQwenFailure, explainOpenRouterFailure } from '@/lib/ai/providers';
+import { callAnthropic, callOpenrouter, callDeepSeek, callFugu, callQwen, diagnosticSaysAlive, isAcceptedOpenRouterGeoBlock, probeOpenRouterKeyStatus, probeQwenKeyStatus, probeQwenRegions, qwenRefusalKind, probeDeepSeekKeyStatus, probeAnthropicKeyStatus, probeTimewebAgentStatus, explainDeepSeekFailure, explainAnthropicFailure, isAcceptedAnthropicFromProd, isAcceptedQwenQuota, explainQwenFailure, explainOpenRouterFailure, callTimewebGateway } from '@/lib/ai/providers';
 import { getTimewebAgents } from '@/lib/ai/provider-config';
 import { timingSafeCompare } from '@/lib/security/timing-safe';
 import type { ChatMessage } from '@/lib/ai/prompts';
@@ -473,12 +473,15 @@ export async function GET(request: NextRequest) {
   // AI-провайдеры + registration spike (параллельно).
   // MiMo (прямой api.xiaomimimo.com) отключён 04.07.2026 — эндпоинт не отвечал,
   // провайдер убран из живых гонок (см. providers.ts). Поэтому и не мониторим.
-  const [orProbe, anthropicProbe, dsProbe, fuguProbe, qwenProbe, regSpike, orKeyDiag, qwenKeyDiag, dsKeyDiag, timewebDiag, anthropicKeyDiag] = await Promise.all([
+  const [orProbe, anthropicProbe, dsProbe, fuguProbe, qwenProbe, gatewayProbe, regSpike, orKeyDiag, qwenKeyDiag, dsKeyDiag, timewebDiag, anthropicKeyDiag] = await Promise.all([
     probeAI(callOpenrouter),
     probeAI(callAnthropic),
     probeAI(callDeepSeek),
     probeAI(callFugu),
     probeAI(callQwen),
+    // Шлюз Timeweb AI Gateway текстовой ногой (14.12): пока он отвечает, CRIT
+    // «Все AI-провайдеры недоступны» не поднимается. Ключа нет — нога не настроена.
+    process.env.TIMEWEB_AI_GATEWAY_KEY?.trim() ? probeAI(callTimewebGateway) : Promise.resolve<ProbeOutcome>('fail'),
     checkOperatorRegistrationSpike().catch(() => ({ today: 0, baseline_median: 0, is_spike: false })),
     // Диагностика ПРИЧИНЫ падения OpenRouter: 401/кредиты/сеть + какая env
     // переменная реально используется (OR_API_KEY приоритетнее OPENROUTER_API_KEY —
@@ -512,7 +515,8 @@ export async function GET(request: NextRequest) {
   const openrouterAlive = openrouterOk || diagnosticSaysAlive(orKeyDiag?.http_status);
   const qwenAlive       = qwenOk       || diagnosticSaysAlive(qwenKeyDiag?.http_status);
 
-  const anyOk = openrouterAlive || anthropicOk || deepseekAlive || fuguOk || qwenAlive;
+  const gatewayOk = gatewayProbe === 'ok';
+  const anyOk = openrouterAlive || anthropicOk || deepseekAlive || fuguOk || qwenAlive || gatewayOk;
 
   // Разбор причин по каждому провайдеру — ВСЕГДА, а не только когда хоть один
   // жив. До 17.09 он стоял в `else` за `if (!anyOk)`: при пяти отказах разом
@@ -641,6 +645,13 @@ export async function GET(request: NextRequest) {
         level: isAcceptedAnthropicFromProd(anthropicKeyDiag) ? 'known' : 'warn',
         text: `Anthropic недоступен с прода — и напрямую, и через OpenRouter${why}`,
         reason: `Anthropic: недоступен с прода, и напрямую, и через OpenRouter${why}`,
+      });
+    }
+    if (process.env.TIMEWEB_AI_GATEWAY_KEY?.trim() && !gatewayOk) {
+      providerIssues.push({
+        level: 'warn',
+        text: 'Шлюз Timeweb AI Gateway (текст) не отвечает — поздняя ступень текстового водопада и цикл инструментов Кузьмича без этой ноги',
+        reason: 'Шлюз Timeweb AI Gateway: не отвечает',
       });
     }
     if (process.env.FUGU_API_KEY && !fuguOk) {
