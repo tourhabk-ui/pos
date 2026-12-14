@@ -64,6 +64,8 @@ import { useNow } from '@/hooks/use-now';
 import { geolocationOnce } from '@/lib/geo/current-position';
 import { LeadContactVerify, parseLeadVerify } from '@/components/leads/LeadContactVerify';
 import type { LeadVerifyLinks } from '@/lib/leads/contact-verify';
+import { goToLeadLogin, takeLeadDraft } from '@/lib/leads/lead-draft';
+import { LeadLoginHint } from '@/components/leads/LeadLoginHint';
 
 
 const CHIPS = ['Вулканы', 'Рыбалка', 'Медведи', 'Океан', 'Термы', 'Хели-ски'];
@@ -128,6 +130,13 @@ export default function HomeV8Client({ data, weather }: { data: HomeV8Data; weat
   const [name, setName] = useState('');
   const [sending, setSending] = useState(false);
   const [pdConsent, setPdConsent] = useState(false);
+  // Вернулись со входа — поля формы на месте (lib/leads/lead-draft).
+  useEffect(() => {
+    const d = takeLeadDraft('home');
+    if (!d) return;
+    if (d.name) setName(d.name);
+    if (d.phone) setPhone(d.phone);
+  }, []);
   const [sent, setSent] = useState(false);
   // Подтверждение контакта (1551): до него заявка только у менеджера Ведара.
   const [leadVerify, setLeadVerify] = useState<LeadVerifyLinks | null>(null);
@@ -266,6 +275,9 @@ export default function HomeV8Client({ data, weather }: { data: HomeV8Data; weat
           pd_consent_purpose: 'operators',
         }),
       });
+      // Без входа заявку не отправить (слово владельца 14.12): введённое — в
+      // черновик вкладки, на экран входа и обратно сюда.
+      if (res.status === 401) { goToLeadLogin('home', { name, phone }); return; }
       if (!res.ok) throw new Error('fail');
       setLeadVerify(parseLeadVerify(await res.json().catch(() => null)));
       setSent(true);
@@ -846,6 +858,7 @@ export default function HomeV8Client({ data, weather }: { data: HomeV8Data; weat
                   <input id="lead-phone" type="tel" inputMode="tel" autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="Телефон или Telegram" aria-label="Контакт" />
                   <button onClick={submitLead} disabled={sending}>{sending ? '…' : 'Отправить'}</button>
                 </div>
+                <LeadLoginHint />
               </div>
             </div>
             <div className="fine">

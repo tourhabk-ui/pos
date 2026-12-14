@@ -47,7 +47,7 @@ describe('реестр посадочных', () => {
   it('новые — в sitemap с датой ревизии текста', () => {
     const src = readFileSync(join(ROOT, 'lib/seo/sitemap-entries.ts'), 'utf-8');
     expect(src).toMatch(/\.\.\.NEW_LANDINGS\.map\(/);
-    expect(src).toMatch(/lastModified: new Date\(`\$\{l\.date\}T00:00:00Z`\)/);
+    expect(src).toMatch(/lastModified: new Date\(`\$\{l\.dateModified \?\? l\.date\}T00:00:00Z`\)/);
   });
 
   it('в тексте нет ни строки «Обновлено…», ни заглушки блока, ни абсолютных ссылок на свой сайт', () => {

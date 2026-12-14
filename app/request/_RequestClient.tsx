@@ -12,6 +12,8 @@ import { funnelBeacon } from '@/lib/funnel/beacon';
 import { getSourceData } from '@/hooks/useSourceTracker';
 import { LeadContactVerify, parseLeadVerify } from '@/components/leads/LeadContactVerify';
 import type { LeadVerifyLinks } from '@/lib/leads/contact-verify';
+import { goToLeadLogin, takeLeadDraft } from '@/lib/leads/lead-draft';
+import { LeadLoginHint } from '@/components/leads/LeadLoginHint';
 
 const RESUME_STORAGE_KEY = 'vedar-request-resume';
 
@@ -53,6 +55,14 @@ export default function RequestClient() {
   const [state, setState] = useState<State>('idle');
   const [phoneError, setPhoneError] = useState<string | null>(null);
   const [pdConsent, setPdConsent] = useState(false);
+  // Вернулись со входа — поля формы на месте (lib/leads/lead-draft).
+  useEffect(() => {
+    const d = takeLeadDraft('request');
+    if (!d) return;
+    if (d.name) setName(d.name);
+    if (d.phone) setPhone(d.phone);
+    if (d.comment) setComment(d.comment);
+  }, []);
   // Возврат брошенной заявки (01.11): отдельная галочка, по умолчанию снята;
   // видна только вошедшему с MAX или Telegram. Черновик — только текст пожелания.
   const [recontactEligible, setRecontactEligible] = useState(false);
@@ -118,6 +128,9 @@ export default function RequestClient() {
           pd_consent_purpose: 'operators',
         }),
       });
+      // Без входа заявку не отправить (слово владельца 14.12): введённое — в
+      // черновик вкладки, на экран входа и обратно сюда.
+      if (res.status === 401) { goToLeadLogin('request', { name, phone, comment }); return; }
       if (res.ok) setLeadVerify(parseLeadVerify(await res.json().catch(() => null)));
       setState(res.ok ? 'done' : 'error');
       if (res.ok) trackLeadSuccess('request_page');
@@ -238,6 +251,7 @@ export default function RequestClient() {
                 {recontactEligible && (
                   <RecontactConsentCheckbox checked={recontact} onChange={setRecontact} id="recontact-consent-request" />
                 )}
+                <LeadLoginHint />
                 <button type="submit" disabled={state === 'sending' || !name.trim() || !phone.trim() || !pdConsent}
                   className="w-full flex items-center justify-center gap-2 py-3.5 rounded-xl font-semibold text-sm text-white transition-opacity hover:opacity-90 disabled:opacity-50"
                   style={{ background: 'var(--accent)' }}>

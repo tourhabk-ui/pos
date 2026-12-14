@@ -28,6 +28,8 @@ import { TOUR_REQUEST_FORM_TOOL, toolParam } from '@/lib/webmcp/form-attrs';
 import { useWebMcpFormSync } from '@/hooks/use-webmcp-form-sync';
 import { LeadContactVerify, parseLeadVerify } from '@/components/leads/LeadContactVerify';
 import type { LeadVerifyLinks } from '@/lib/leads/contact-verify';
+import { goToLeadLogin, takeLeadDraft } from '@/lib/leads/lead-draft';
+import { LeadLoginHint } from '@/components/leads/LeadLoginHint';
 
 interface BookingFormProps {
   tourId: number;
@@ -236,6 +238,16 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
    * аккаунта, и права на это у неё не было записано нигде.
    */
   const [pdConsent, setPdConsent] = useState(false);
+  // Вернулись со входа — поля формы на месте (lib/leads/lead-draft).
+  useEffect(() => {
+    const d = takeLeadDraft('tour-booking');
+    if (!d) return;
+    setFormData((prev) => {
+      const next = { ...prev };
+      for (const k of Object.keys(prev) as (keyof typeof prev)[]) if (typeof d[k] === 'string' && d[k]) next[k] = d[k];
+      return next;
+    });
+  }, []);
   // Что сейчас с полем даты (#3990): пока календарь грузит даты, подпись у
   // выключенной кнопки говорит «загружаем», а не «выберите в календаре выше» —
   // календаря на экране ещё нет. После сбоя или при ручном вводе дата
@@ -433,6 +445,9 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
         }),
       });
 
+      // Бронь — только после входа (слово владельца 14.12): введённое — в
+      // черновик вкладки, на экран входа и обратно сюда.
+      if (res.status === 401) { goToLeadLogin('tour-booking', { ...formData }); return; }
       const data: unknown = await res.json();
       if (!res.ok) {
         const raw = typeof data === 'object' && data !== null && 'error' in data
@@ -514,6 +529,7 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
           pd_consent: pdConsent,
         }),
       });
+      if (res.status === 401) { goToLeadLogin('tour-booking', { ...formData }); return; }
       const data = await res.json().catch(() => null) as { success?: unknown; error?: unknown; data?: { message?: unknown; page?: unknown; max_link?: unknown; verify?: unknown } } | null;
       if (!res.ok || data?.success !== true) {
         const raw = typeof data?.error === 'string' ? data.error : '';
@@ -911,6 +927,7 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
             (issue #1780), человек жал и не понимал, что не так.
             При отправке текст остаётся рядом со спиннером — ширина кнопки
             не прыгает, и видно, что происходит. */}
+        <LeadLoginHint />
         <SubmitButton
           phase={sentOk ? 'done' : loading ? 'sending' : 'idle'}
           disabled={!formData.booking_date || !pdConsent}

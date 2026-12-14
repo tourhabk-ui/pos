@@ -22,7 +22,8 @@ vi.mock('@/lib/rate-limit', () => ({
 }));
 vi.mock('@/lib/ai/providers', () => ({ callAIWithModelDirect: vi.fn().mockResolvedValue('LEGACY_ANSWER'), callVision: vi.fn() }));
 vi.mock('@/lib/ai/agent-models', () => ({ getModelForAgent: () => 'test-model' }));
-vi.mock('@/lib/auth/jwt', () => ({ getUserFromRequest: vi.fn().mockResolvedValue(null) }));
+// Заявка из чата — только после входа (слово владельца 14.12): турист вошёл.
+vi.mock('@/lib/auth/jwt', () => ({ getUserFromRequest: vi.fn().mockResolvedValue({ userId: 'u-test', email: 'tourist@example.test', role: 'tourist' }) }));
 vi.mock('@/lib/ai/interest-extractor', () => ({ extractAndEncryptInterests: () => null }));
 vi.mock('@/lib/agents/platform-agent', () => ({ PlatformAgent: { dispatch: vi.fn() } }));
 vi.mock('@/lib/ai/user-memory', () => ({

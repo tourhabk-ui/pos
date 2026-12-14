@@ -21,6 +21,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import { requireLeadSession } from '@/lib/leads/lead-session';
 import { isSelfVisit } from '@/lib/analytics/self-visit';
 import { z } from 'zod';
 import { createRateLimiter, getTrustedClientIp } from '@/lib/rate-limit';
@@ -56,6 +57,10 @@ function fail(error: string, status: number, field?: string) {
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const ip = getTrustedClientIp(req.headers);
   if (!limiter.check(ip)) return fail('Слишком много запросов. Попробуйте через минуту.', 429);
+  // Заявка — только после входа (слово владельца 14.12, lib/leads/login-gate):
+  // аноним получает 401 до разбора тела и ничего не записывает.
+  const session = await requireLeadSession(req);
+  if (session instanceof NextResponse) return session;
 
   const idParsed = IdSchema.safeParse((await params).id);
   if (!idParsed.success) return fail('Объект не найден', 404);

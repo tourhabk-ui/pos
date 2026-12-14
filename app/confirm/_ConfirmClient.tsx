@@ -16,6 +16,8 @@ import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Loader2, Send, CheckCircle2, XCircle } from 'lucide-react';
 import { consentWording, PD_CONSENT_POLICY_URL, type PdConsentPurpose } from '@/lib/legal/pd-consent';
+import { goToLeadLogin } from '@/lib/leads/lead-draft';
+import { LeadLoginHint } from '@/components/leads/LeadLoginHint';
 
 type Loaded =
   | { state: 'loading' }
@@ -98,6 +100,9 @@ export function ConfirmClient() {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ token, pd_consent: consent }),
       });
+      // Без входа заявку не отправить (слово владельца 14.12): введённое — в
+      // черновик вкладки, на экран входа и обратно сюда.
+      if (r.status === 401) { goToLeadLogin('confirm', {}); return; }
       const j = await r.json().catch(() => null) as { success?: boolean; error?: string; reason?: string; data?: { created?: boolean; text?: string } } | null;
       if (r.ok && j?.success && j.data?.text) setResult({ ok: j.data.created === true, text: j.data.text });
       else if (r.status === 503) setSendError(j?.error ?? 'Не удалось отправить заявку — она ещё ждёт. Нажмите «Отправить» через минуту.');
@@ -166,6 +171,7 @@ export function ConfirmClient() {
                 <a href={PD_CONSENT_POLICY_URL} target="_blank" rel="noopener noreferrer" className="text-[var(--ocean)] hover:underline">политикой конфиденциальности</a>.
               </span>
             </label>
+            <LeadLoginHint />
             <button type="button" onClick={send} disabled={!consent || sending}
               aria-describedby={!consent ? 'confirm-consent-hint' : undefined}
               className="ds-btn ds-btn-primary w-full inline-flex items-center justify-center gap-2 disabled:opacity-50">

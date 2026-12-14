@@ -27,6 +27,8 @@ import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import { RequestChatLinks } from '@/components/requests/RequestChatLinks';
 import { LeadContactVerify, parseLeadVerify } from '@/components/leads/LeadContactVerify';
 import type { LeadVerifyLinks } from '@/lib/leads/contact-verify';
+import { LeadLoginHint } from '@/components/leads/LeadLoginHint';
+import { LEAD_LOGIN_TEXT, leadLoginHref } from '@/lib/leads/login-gate';
 
 interface PartnerConfig {
   name: string;
@@ -134,6 +136,14 @@ export default function LeadFormPage() {
           pd_consent: true,
         }),
       });
+      // Без входа заявку не отправить (слово владельца 14.12). Виджет живёт в
+      // iframe на чужом сайте — вход и та же форма открываются на странице
+      // компании на Ведаре в новой вкладке.
+      if (res.status === 401) {
+        window.open(leadLoginHref('/operators/' + encodeURIComponent(slug)), '_blank', 'noopener');
+        setError(lang === 'ru' ? LEAD_LOGIN_TEXT : 'Please sign in on vedarai.ru (MAX, Telegram or email) to send the request: it has opened in a new tab.');
+        return;
+      }
       const data: unknown = await res.json();
       if (res.ok && (data as { success?: boolean }).success) {
         const d = data as { page?: unknown; max_link?: unknown };
@@ -336,6 +346,7 @@ export default function LeadFormPage() {
           </p>
         )}
 
+        <LeadLoginHint href={leadLoginHref('/operators/' + encodeURIComponent(slug))} newTab />
         <button
           type="submit"
           disabled={submitting || !name.trim() || !phone.trim() || !pdConsent}

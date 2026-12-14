@@ -44,6 +44,12 @@ import { createLeadDetailed, type CreateLeadParams } from '@/lib/leads/create';
 import { currentLeadEntry, withLeadEntry } from '@/lib/leads/entry-context';
 import { leadOrigin } from '@/lib/leads/origin';
 import { QUEUE_STATE_KEYS, queueStateOf } from '@/lib/leads/followup-state';
+// Заявка — только после входа (слово владельца 14.12): в этих проверках турист вошёл по почте.
+vi.mock('@/lib/leads/lead-session', async (orig) => ({
+  ...(await orig<typeof import('@/lib/leads/lead-session')>()),
+  requireLeadSession: vi.fn(async () => ({ user: { userId: 'u-test', email: 'tourist@example.test', role: 'tourist' }, messenger: null })),
+}));
+
 
 let n = 0;
 /** Заявка с достаточным баллом, чтобы ушло уведомление; телефон — заглушка. */

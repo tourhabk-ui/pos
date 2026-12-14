@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import { tourClosure } from '@/lib/routes/closures';
 import { notFound, permanentRedirect } from 'next/navigation';
-import { capitalizeProperNames, tourSnippetDescription } from '@/lib/seo/tour-snippet';
+import { capitalizeProperNames, tourMetaDescriptionOverride, tourSnippetDescription } from '@/lib/seo/tour-snippet';
 import { brandedTitle, fitTitleRequired, TOUR_TITLE_TAILS } from '@/lib/seo/title-fit';
 import { tourTitleTails } from '@/lib/seo/h1-templates';
 import { cardDuration } from '@/lib/tours/card-facts';
@@ -76,6 +76,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   // пересобираем из предложений той же карточки (lib/seo/tour-snippet, 12.12).
   const desc = tourSnippetDescription(short.length >= 110 ? short : [short, tour.description ?? ''].filter(Boolean).join(' '))
     || `${activity} на Камчатке${byOperator}. Программа, цена и заявка оператору на Ведаре.`;
+  // Точечное описание под ширину сниппета (Сыщик 14.12), только метаданные.
+  const descFinal = tourMetaDescriptionOverride((tour as { slug?: string | null }).slug) ?? desc;
   // Имена собственные в записи тура бывают строчными («Мыс маячный и
   // халактырский пляж»): в title и og:title — с заглавной, H1 не трогаем.
   const metaTitle = capitalizeProperNames(tour.title);
@@ -97,14 +99,14 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       ...tourTitleTails({ duration: cardDuration(tour), basePrice: tour.base_price, priceUnit: tour.price_unit, operatorName: tour.operator_name }),
       ...TOUR_TITLE_TAILS,
     ])),
-    description: desc,
+    description: descFinal,
     alternates: {
       canonical: `${SITE}${tourPath(tour)}`,
       ...(zh ? { languages: { ru: `${SITE}${tourPath(tour)}`, 'zh-CN': `${SITE}${zh}`, 'x-default': `${SITE}${tourPath(tour)}` } } : {}),
     },
     openGraph: {
       title: metaTitle,
-      description: desc,
+      description: descFinal,
       images,
       type: 'website',
       url: `${SITE}${tourPath(tour)}`,

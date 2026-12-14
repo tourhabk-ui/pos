@@ -13,13 +13,15 @@
  * телефон уходит ему.
  */
 
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, useEffect } from 'react';
 import { SubmitButton } from '@/components/ui/SubmitButton';
 import { waitDoneBeat } from '@/lib/ui/motion-pref';
 import { Send, CheckCircle2, AlertCircle } from 'lucide-react';
 import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
 import { formatRub } from '@/lib/transfers/charter-format';
 import { RequestChatLinks } from '@/components/requests/RequestChatLinks';
+import { goToLeadLogin, takeLeadDraft } from '@/lib/leads/lead-draft';
+import { LeadLoginHint } from '@/components/leads/LeadLoginHint';
 
 interface OfferChoice {
   title: string;
@@ -84,6 +86,17 @@ export function RentalRequestForm({ companySlug, companyName, offers, initialOff
   const [phone, setPhone] = useState('');
   const [comment, setComment] = useState('');
   const [pdConsent, setPdConsent] = useState(false);
+  // Вернулись со входа — поля формы на месте (lib/leads/lead-draft).
+  useEffect(() => {
+    const d = takeLeadDraft('rental');
+    if (!d) return;
+    if (d.car) setCar(d.car);
+    if (d.dateFrom) setDateFrom(d.dateFrom);
+    if (d.dateTo) setDateTo(d.dateTo);
+    if (d.name) setName(d.name);
+    if (d.phone) setPhone(d.phone);
+    if (d.comment) setComment(d.comment);
+  }, []);
   const [submitting, setSubmitting] = useState(false);
   // Сервер записал заявку: кнопка показывает галочку перед экраном «принята».
   const [sentOk, setSentOk] = useState(false);
@@ -126,6 +139,9 @@ export function RentalRequestForm({ companySlug, companyName, offers, initialOff
           pd_consent: pdConsent,
         }),
       });
+      // Без входа заявку не отправить (слово владельца 14.12): введённое — в
+      // черновик вкладки, на экран входа и обратно сюда.
+      if (res.status === 401) { goToLeadLogin('rental', { car, dateFrom, dateTo, name, phone, comment }); return; }
       const data: unknown = await res.json().catch(() => null);
       const body = (data && typeof data === 'object' ? data : {}) as {
         success?: unknown; error?: unknown; field?: unknown;
@@ -250,6 +266,7 @@ export function RentalRequestForm({ companySlug, companyName, offers, initialOff
       )}
 
       {/* Неактивная — и выглядит неактивной; под ней сказано, чего не хватает. */}
+      <LeadLoginHint />
       <SubmitButton
         phase={sentOk ? 'done' : submitting ? 'sending' : 'idle'}
         className="ds-btn ds-btn-primary w-full disabled:opacity-50 disabled:cursor-not-allowed"

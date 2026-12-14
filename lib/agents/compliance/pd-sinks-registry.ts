@@ -97,6 +97,7 @@ export const DEVICE_STORAGE: readonly DeviceStorageEntry[] = [
   // --- его данные до закрытия вкладки
   { file: 'app/watch/WatchClient.tsx', personal: 'own-session', holds: 'телефон руководителя группы — им открывается контроль выхода' },
   { file: 'app/request-resume/_ResumeClient.tsx', personal: 'own-session', holds: 'ключ заявки и её комментарий до отправки' },
+  { file: 'lib/leads/lead-draft.ts', personal: 'own-session', holds: 'введённое в форму заявки (имя, телефон, комментарий, даты) на время входа перед заявкой; стирается, как только форма его подставила' },
   { file: 'lib/kuzmich/offline-queue.ts', personal: 'own-session', holds: 'вопросы Кузьмичу, заданные без сети, до отправки' },
 
   // --- его данные нарочно остаются на устройстве

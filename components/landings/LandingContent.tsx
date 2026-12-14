@@ -45,7 +45,7 @@ export function landingJsonLd(landing: Landing): Record<string, unknown> {
     headline: landing.h1,
     description: landing.description,
     datePublished: landing.date,
-    dateModified: landing.date,
+    dateModified: landing.dateModified ?? landing.date,
     faq: faqFromBlocks(blocks),
     image: hero ? landingOgImagePath(hero) : null,
   });

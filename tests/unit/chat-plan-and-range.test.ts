@@ -144,7 +144,8 @@ vi.mock('@/lib/db-pool', () => ({ pool: { query: vi.fn().mockResolvedValue({ row
 vi.mock('@/lib/rate-limit', () => ({ createRateLimiter: () => ({ check: () => true }), getClientIp: () => '10.0.0.1' }));
 vi.mock('@/lib/ai/providers', () => ({ callAIWithModelDirect: vi.fn().mockResolvedValue('ОДИНОЧНЫЙ'), callVision: vi.fn() }));
 vi.mock('@/lib/ai/agent-models', () => ({ getModelForAgent: () => 'test-model' }));
-vi.mock('@/lib/auth/jwt', () => ({ getUserFromRequest: vi.fn().mockResolvedValue(null) }));
+// Заявка из чата — только после входа (слово владельца 14.12): турист вошёл.
+vi.mock('@/lib/auth/jwt', () => ({ getUserFromRequest: vi.fn().mockResolvedValue({ userId: 'u-test', email: 'tourist@example.test', role: 'tourist' }) }));
 vi.mock('@/lib/ai/interest-extractor', () => ({ extractAndEncryptInterests: () => null }));
 vi.mock('@/lib/agents/platform-agent', () => ({ PlatformAgent: { dispatch: vi.fn() } }));
 vi.mock('@/lib/ai/user-memory', () => ({
