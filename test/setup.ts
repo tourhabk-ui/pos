@@ -9,8 +9,24 @@ if (typeof document !== 'undefined') {
 // анкеты планера, lib/planner/form-draft), иначе подхватил бы следующий.
 // Каждый тест начинается с пустого хранилища, как новое устройство.
 if (typeof localStorage !== 'undefined') {
-  const { beforeEach } = await import('vitest');
-  beforeEach(() => localStorage.clear());
+  const { beforeEach, vi } = await import('vitest');
+  beforeEach(() => {
+    localStorage.clear();
+    // jsdom с 31.2 считает окно шириной 1024, и запрос «не уже 1024»
+    // начинает совпадать. Набор написан про телефон: широкий экран тест
+    // подменяет сам. Иначе легенда карты и «Изменить» у даты ведут себя
+    // как на компьютере (прогон dependabot, группа minor-and-patch, 14.12).
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener() {},
+      removeListener() {},
+      addEventListener() {},
+      removeEventListener() {},
+      dispatchEvent() { return false; },
+    }));
+  });
 }
 
 // Кнопки-записи без подписи (lib/chat-cabinet/signed-payload) тесты жмут

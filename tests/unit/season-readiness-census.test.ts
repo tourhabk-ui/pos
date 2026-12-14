@@ -15,6 +15,7 @@ import {
   autoConfirmOf, buildSeasonReadinessText, channelOf, isSeasonReadinessWindow, migrationParams, readSeasonReadiness,
   seasonReadinessCounts, seasonReadinessWeek, summerWindow, type CompanyRow, type SeasonReadiness,
 } from '@/lib/bookings/season-readiness-census';
+import { censusTextForPdCheck } from '../census-text-for-pd';
 import { BOOKING_ANSWER_DEADLINE_HOURS } from '@/lib/bookings/answer-ladder';
 import { BOOKING_DIRECT_CALL_SOURCE } from '@/lib/legal/pd-consent';
 
@@ -430,5 +431,16 @@ describe('реестр миграций с датами', () => {
         .map((x) => Number(x[1] ?? x[2]));
       expect(years.filter((y) => y >= 2027), file).toEqual([]);
     }
+  });
+});
+
+describe('сверка переписи на персональные данные', () => {
+  it('кусок «900» внутри id компании — не телефон, а телефон в тексте остаётся', () => {
+    const id = '50a15d31-e194-4118-aff1-5a8900deb489';
+    const census = JSON.stringify({ partner_id: id, name: 'Лагуна Экспедиция' });
+    expect(census).toContain('900');
+    expect(censusTextForPdCheck(census)).not.toContain('900');
+    expect(censusTextForPdCheck(`${census} 8 900 111-22-33`)).toContain('900');
+    expect(censusTextForPdCheck(`${census} Иван`)).toContain('Иван');
   });
 });
