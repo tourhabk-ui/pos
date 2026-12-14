@@ -45,7 +45,7 @@ export async function generateMetadata(
   const title = fitTitle(name, PARK_TITLE_TAILS);
   // Название — первым словом (прежнее «для ${name}» ломало падеж), дальше только
   // то, что парк показывает на странице (lib/parks/park-meta, 12.12).
-  const description = parkMetaDescription({ name, needsPermit: park !== 'failed' && Boolean(park.permit_url) });
+  const description = parkMetaDescription({ name, needsPermit: park !== 'failed' && Boolean(park.permit_url), slug: park !== 'failed' ? park.slug : slug });
   return {
     title: brandedTitle(title),
     description,
@@ -71,11 +71,13 @@ export default async function ParkPage({ params }: { params: Promise<{ slug: str
     <>
       <Header />
       {park === 'failed' ? (
-        <div className="ds-page pt-24 pb-10 text-center">
+        <main className="ds-page pt-24 pb-10 text-center">
           <p className="text-[var(--text-secondary)]">Не удалось загрузить карточку парка. Обновите страницу.</p>
-        </div>
+        </main>
       ) : (
         <>
+        {/* Ориентир <main> страницы парка (Сыщик 14.12). display: contents — коробки нет, вёрстка прежняя. */}
+        <main id="park-main" className="contents">
         <JsonLd data={parkJsonLd(park, SITE)} />
         {/* Хлебные крошки (seomator 20.11: у места, маршрута и тура были, у парка нет). */}
         <BreadcrumbJsonLd items={[
@@ -102,6 +104,7 @@ export default async function ParkPage({ params }: { params: Promise<{ slug: str
         />
         {/* Посадочная по теме парка (Сыщик, 21.11: пропуск «Устой-М» у «Вилючинского»). */}
         <LandingCrossLink path={`/park/${park.slug}`} />
+        </main>
         </>
       )}
     </>

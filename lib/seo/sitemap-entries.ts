@@ -149,7 +149,7 @@ export async function collectSitemapEntriesWithStatus(): Promise<{ entries: Meta
     { url: `${BASE}/kogda-ehat-na-kamchatku`, changeFrequency: 'daily', priority: 0.8 },
     // Посадочные Сыщика (20.11, lib/landings): lastmod — дата ревизии текста.
     ...NEW_LANDINGS.map((l) => ({
-      url: `${BASE}${l.path}`, lastModified: new Date(`${l.date}T00:00:00Z`), changeFrequency: 'monthly' as const, priority: 0.7,
+      url: `${BASE}${l.path}`, lastModified: new Date(`${l.dateModified ?? l.date}T00:00:00Z`), changeFrequency: 'monthly' as const, priority: 0.7,
     })),
     { url: `${BASE}/plans`,                lastModified: plansHubLastModified(), changeFrequency: 'weekly', priority: 0.85 },
     ...PLAN_PRESETS.map((p) => ({
