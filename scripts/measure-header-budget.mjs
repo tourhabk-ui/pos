@@ -95,13 +95,14 @@ if (!interFamily) {
 }
 
 // EmergencyAction, variant=header — инлайновые стили из компонента.
+// EmergencyAction light — единая «SOS · 112» в шапке мобильной главной (#4359):
+// инлайновые стили из components/shared/EmergencyAction.tsx.
 const SOS_STYLE = [
   'display:inline-flex', 'align-items:center', 'justify-content:center',
-  'min-width:44px', 'min-height:44px', 'color:var(--danger)', 'text-decoration:none',
-  'font-weight:700', 'letter-spacing:0.08em', 'text-transform:uppercase',
-  'flex-shrink:0', 'gap:6px', 'padding:0 12px', 'border-radius:999px', 'font-size:11px',
-  'border:1px solid color-mix(in srgb, var(--danger) 45%, transparent)',
-  'background:color-mix(in srgb, var(--danger) 8%, transparent)',
+  'min-width:44px', 'min-height:44px', 'flex-shrink:0', 'text-decoration:none',
+  'font-weight:700', 'height:44px', 'padding:0 14px', 'border-radius:10px', 'font-size:14px',
+  'letter-spacing:0.02em', 'text-transform:none', 'white-space:nowrap',
+  'color:#C8102E', 'background:#FFFFFF', 'border:2px solid #E11D2E',
 ].join(';');
 const ICON = '<svg class="li" viewBox="0 0 24 24" width="19" height="19"><path d="M12 3v2"/></svg>';
 
@@ -123,8 +124,8 @@ ${CSS}</style></head>
 <body><div class="v7"><div class="topbar">
 <div class="in"${unconstrained ? ' style="max-width:none;flex-wrap:nowrap"' : ''}>
 <span class="sp"></span>
-<a class="pill pill-${pill.tone}" id="pill"><i></i>${pill.text}</a>
-<a id="sos" href="/sos" style="${SOS_STYLE}"><svg viewBox="0 0 24 24" width="15" height="15"><path d="M12 3v2"/></svg><span>SOS</span></a>
+<a class="pill pill-${pill.tone}" id="pill"><i></i>${pill.tone === 'warning' ? `<span class="pt-full">${pill.text}</span><span class="pt-short">${pill.text.replace(/предупреждени[йяе]$/, 'предупр.')}</span>` : pill.text}</a>
+<a id="sos" href="/sos" style="${SOS_STYLE}"><span>SOS · 112</span></a>
 <button class="icn" id="theme" aria-label="Тема">${ICON}</button>
 <a class="icn" id="profile" href="/profile" aria-label="Личный кабинет">${ICON}</a>
 </div></div></div></body></html>`;

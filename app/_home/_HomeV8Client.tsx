@@ -322,7 +322,9 @@ export default function HomeV8Client({ data, weather }: { data: HomeV8Data; weat
         {/* Обстановка одной строкой. Ведёт к радару на этой же странице — не
             кнопка-обещание, а работающий переход. */}
         <a className={`pill pill-${pill.tone}`} href="#radar" suppressHydrationWarning>
-          <i />{pill.text}
+          <i />{pill.tone === 'warning'
+            ? <><span className="pt-full">{pill.text}</span><span className="pt-short">{pill.text.replace(/предупреждени[йяе]$/, 'предупр.')}</span></>
+            : pill.text}
         </a>
         {/* СОС в шапке: одна реализация на всю платформу, офлайн открывает
             инлайн-панель прямо здесь — навигации не происходит вовсе. */}
@@ -1150,6 +1152,12 @@ const CSS = `
 .v7 .pill-warning i{background:var(--warning)}
 .v7 .pill-danger{border-color:color-mix(in srgb,var(--danger) 55%,transparent)}
 .v7 .pill-danger i{background:var(--danger)}
+/* Узкий экран (до 389 px): после «SOS · 112» (#4359) «5+ предупреждений» не
+   влезала на 360 px. Там предупреждения пишутся коротко — «5+ предупр.»,
+   «2 предупр.» — целым словом без многоточия: обрезка статуса запрещена
+   (833120d). Полный текст остаётся с 390 px. SOS не тронута. */
+.v7 .pill .pt-short{display:none}
+@media (max-width:389px){.v7 .pill .pt-full{display:none}.v7 .pill .pt-short{display:inline}}
 /* ГЕРОЙ фото */
 /* Высота героя: 76vh + шапка 56px + нижняя навигация съедали ровно весь первый
    экран — под сгибом не оставалось НИЧЕГО, и «Радар» приходилось искать
