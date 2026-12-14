@@ -30,6 +30,7 @@ import {
   HAND_OFF_SILENT_ADDRESSEE_SQL, TAKE_LEAD_INTO_WORK_SQL, handOffSilentParams, kamchatkaWorkingTimeSql, takeLeadParams,
 } from '@/lib/leads/followup-scope';
 import { QUIET_FROM_HOUR, QUIET_TO_HOUR } from '@/lib/crm/reminder-schedule';
+import { queueStateOf } from '@/lib/leads/followup-state';
 
 const SILENT = {
   id: 'l-silent', name: 'Мария Тишина', phone: '+79990000021', source_data: { interests: ['volcano'] },
@@ -92,6 +93,17 @@ describe('адресат молчит сутки рабочего времени
     expect(HAND_OFF_SILENT_ADDRESSEE_SQL).toContain(ADDRESSEE_SILENT_LEAD_SQL);
     // Роды «только одному партнёру» не уходят и по этой ветке: общие замки отбора.
     expect(FOLLOWUP_LEADS_SQL).toMatch(/COALESCE\(source_data->>'kind', ''\) <> 'charter'/);
+  });
+
+  it('взятая в кабинете и та, которую вела очередь, по ветке молчания не уходят', () => {
+    expect(ADDRESSEE_SILENT_LEAD_SQL).toContain("COALESCE(source_data->>'claimed_at', '') = ''");
+    expect(ADDRESSEE_SILENT_LEAD_SQL).toContain("COALESCE(source_data->>'last_followup', '') = ''");
+    expect(ADDRESSEE_SILENT_LEAD_SQL).toContain("COALESCE(jsonb_typeof(source_data->'notified_operators'), '') <> 'array'");
+  });
+
+  it('молчавший адресат в списке уведомлённых — не предложение очереди', () => {
+    expect(queueStateOf({ notified_operators: ['first-op'], handed_off_from: 'first-op' }).offered).toBe(0);
+    expect(queueStateOf({ notified_operators: ['first-op', 'tour-op'], handed_off_from: 'first-op' }).offered).toBe(1);
   });
 
   it('взятие в работу: статусы без ответа человека, адресат допускается, молчание перепроверяется', () => {

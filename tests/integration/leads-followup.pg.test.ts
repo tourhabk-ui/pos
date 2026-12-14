@@ -786,10 +786,11 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
       );
     }
     // Заявка на тур Б с согласием «туроператору» (create_booking_request).
-    const ins = async (name: string, age: string, opts: { status?: string; consent?: string | null } = {}) => (await pool.query<{ id: string }>(
+    const ins = async (name: string, age: string, opts: { status?: string; consent?: string | null; sd?: object; operatorId?: string | null } = {}) => (await pool.query<{ id: string }>(
       `INSERT INTO leads (name, phone, comment, status, operator_id, source_data, created_at, pd_consent_version)
        VALUES ($1, '+79990005566', 'тест', $2, $3, $4::jsonb, NOW() - $5::interval, $6) RETURNING id::text AS id`,
-      [name, opts.status ?? 'new', opB, JSON.stringify({ source: 'mcp', interests: ['silent_probe'] }), age,
+      [name, opts.status ?? 'new', opts.operatorId === undefined ? opB : opts.operatorId,
+        JSON.stringify({ source: 'mcp', interests: ['silent_probe'], ...opts.sd }), age,
         opts.consent === undefined ? PD_CONSENT_VERSION : opts.consent],
     )).rows[0].id;
     // Трое календарных суток — 36 рабочих часов при любом часе создания.
@@ -801,6 +802,17 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
     const contacted = await ins('Связались', '3 days', { status: 'contacted' });
     const noConsent = await ins('Без согласия', '3 days', { consent: null });
     const tooOld = await ins('Старше потолка', '20 days');
+    // Ничейная трёхсуточная, взятая Б в кабинете («Взять заявку»): взятие — действие,
+    // счёт от создания её у только что взявшей компании не отнимает (ревью Bugbot #4338).
+    const claimed = await ins('Взята в кабинете', '3 days', { operatorId: null });
+    const { changeLeadStatus } = await import('@/lib/leads/owner-lead-status');
+    const took = await changeLeadStatus({
+      leadId: claimed, actor: { kind: 'partner_user', userId: null },
+      scope: { kind: 'owner', partnerId: opB, claimUnowned: true }, via: 'site',
+    });
+    expect(took).toMatchObject({ kind: 'ok' });
+    // Взятая до появления отметки взятия: её вела очередь — след очереди в заявке.
+    const queued = await ins('Вела очередь', '3 days', { sd: { notified_operators: ['silent-op-b'], last_followup: '2026-12-10T00:00:00.000Z' } });
     await pool.query(
       `INSERT INTO partner_incoming_answers (partner_id, subject_kind, subject_id, answer, decline_reason, subject_date)
        VALUES ($1, 'lead', $2, 'no_seats', NULL, NULL)`, [opB, button],
@@ -809,7 +821,13 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
     // Сообщение человека — не ответ адресата.
     await pool.query(`INSERT INTO request_messages (lead_id, author, door, body) VALUES ($1::uuid, 'guest', 'page', 'Есть новости?')`, [silent]);
 
-    const mine = [silent, qualified, fresh, button, wrote, contacted, noConsent, tooOld];
+    const claimedMark = await pool.query<{ operator_id: string | null; at: string | null }>(
+      `SELECT operator_id::text AS operator_id, source_data->>'claimed_at' AS at FROM leads WHERE id = $1`, [claimed],
+    );
+    expect(claimedMark.rows[0]!.operator_id).toBe(opB);
+    expect(claimedMark.rows[0]!.at).toMatch(ISO_MARK);
+
+    const mine = [silent, qualified, fresh, button, wrote, contacted, noConsent, tooOld, claimed, queued];
     const { FOLLOWUP_LEADS_SQL, FOLLOWUP_LEADS_PARAMS } = await import('@/lib/leads/followup-scope');
     const { rows } = await pool.query<{ id: string; addressee_slug: string | null; addressee_silent: boolean }>(FOLLOWUP_LEADS_SQL, [...FOLLOWUP_LEADS_PARAMS]);
     const picked = rows.filter((r) => mine.includes(r.id));
@@ -824,7 +842,7 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
     const about = async (leadId: string) => (await sentNotices()).filter((n) => n.leadId === leadId);
     expect((await about(silent)).map((n) => n.maxChatId)).toEqual(['7000091']);
     expect((await about(qualified)).map((n) => n.maxChatId)).toEqual(['7000091']);
-    for (const untouched of [fresh, button, wrote, contacted, noConsent, tooOld]) expect(await about(untouched)).toEqual([]);
+    for (const untouched of [fresh, button, wrote, contacted, noConsent, tooOld, claimed, queued]) expect(await about(untouched)).toEqual([]);
 
     // Заявка стала ничейной, статус прежний; молчавший адресат — в «уведомлённых» и в метке передачи.
     const st = await pool.query<{ status: string; operator_id: string | null; notified: string[]; from: string | null; reason: string | null; at: string | null }>(
@@ -842,11 +860,15 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
     // Ответившие и свежая — у адресата, журнала передачи у них нет.
     const kept = await pool.query<{ id: string; operator_id: string | null }>(
       `SELECT id::text AS id, operator_id::text AS operator_id FROM leads WHERE id = ANY($1::uuid[])`,
-      [[fresh, button, wrote, contacted, noConsent, tooOld]],
+      [[fresh, button, wrote, contacted, noConsent, tooOld, claimed, queued]],
     );
     expect(kept.rows.every((r) => r.operator_id === opB)).toBe(true);
     expect((await pool.query(`SELECT 1 FROM lead_activity_log WHERE lead_id = ANY($1::uuid[]) AND action = 'handed_off_no_reply'`,
-      [[fresh, button, wrote, contacted, noConsent, tooOld]])).rowCount).toBe(0);
+      [[fresh, button, wrote, contacted, noConsent, tooOld, claimed, queued]])).rowCount).toBe(0);
+    // Молчавший адресат — в списке уведомлённых, но счёт предложений его не включает.
+    const { queueStateOf } = await import('@/lib/leads/followup-state');
+    const sd = (await pool.query<{ sd: unknown }>(`SELECT source_data AS sd FROM leads WHERE id = $1`, [silent])).rows[0]!.sd;
+    expect(queueStateOf({ ...(sd as object), followup_count: undefined }).offered).toBe(1);
 
     // Второй прогон сразу следом: той же компании второй раз не уходит, адресату — тоже.
     await deliverNotices();

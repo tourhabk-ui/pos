@@ -252,7 +252,13 @@ export function kamchatkaWorkingTimeSql(from: string, to: string): string {
  *     ответ, а не молчание (большую группу после «Нет мест» передаёт своя ветка,
  *     `GROUP_DECLINED_LEAD_SQL`);
  *   - в переписке по заявке адресат не писал (`request_messages.author =
- *     'owner'` — то же, что «ответил» у смены даты, lib/requests/my-trip-date).
+ *     'owner'` — то же, что «ответил» у смены даты, lib/requests/my-trip-date);
+ *   - адресатом его сделала сама заявка, а не «Взять заявку» и не очередь.
+ *     Взятая в кабинете ничейная несёт `claimed_at` (lib/leads/owner-lead-status):
+ *     взятие и есть действие, и счёт от `created_at` снимал бы её с только что
+ *     взявшей компании (ревью Bugbot #4338). Заявку, которую вела очередь
+ *     (`notified_operators`, `last_followup`, `declined_by`, `handed_off_from`), —
+ *     тоже: так она отмечена и у взятых до появления `claimed_at`.
  * Согласие на передачу записано: без него заявка остаётся у адресата и у
  * сторожа лидов.
  *
@@ -267,6 +273,11 @@ export const ADDRESSEE_SILENT_LEAD_SQL = `(
           WHERE pa_s.subject_kind = 'lead' AND pa_s.subject_id = leads.id::text AND pa_s.partner_id = leads.operator_id
        )
        AND NOT EXISTS (SELECT 1 FROM request_messages rm_s WHERE rm_s.lead_id = leads.id AND rm_s.author = 'owner')
+       AND COALESCE(source_data->>'claimed_at', '') = ''
+       AND COALESCE(source_data->>'last_followup', '') = ''
+       AND COALESCE(source_data->>'declined_by', '') = ''
+       AND COALESCE(source_data->>'handed_off_from', '') = ''
+       AND COALESCE(jsonb_typeof(source_data->'notified_operators'), '') <> 'array'
        AND ${kamchatkaWorkingTimeSql('leads.created_at', 'NOW()')} >= make_interval(hours => ${ADDRESSEE_REPLY_WORKING_HOURS})
      )`;
 
