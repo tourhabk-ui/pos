@@ -4,6 +4,7 @@ import { LandingCrossLink } from '@/components/landings/LandingCrossLink';
 import { cache } from 'react';
 import { notFound, permanentRedirect } from 'next/navigation';
 import RouteDetailClient, { type RouteDetail } from './_RouteDetailClient';
+import { relatedPlaceLineForRoute } from '@/lib/routes/related-place-line';
 import { loadRouteDetail, logQueryFailure } from '@/lib/routes/route-detail';
 import { relatedRoutesFor, type RelatedRoute } from '@/lib/routes/related';
 import { MAP_PACK_BASE_URL_ENV } from '@/lib/map/pack-source';
@@ -608,6 +609,7 @@ export default async function RouteOrCategoryPage({ params }: Props) {
         initialRelated={initialRelated}
         mapPackBaseUrl={process.env[MAP_PACK_BASE_URL_ENV] || null}
         closure={routeClosure(route.slug)}
+        relatedPlaceLine={relatedPlaceLineForRoute(route.slug, decodeSlug(id))}
         summary={{
           title: route.title,
           description: route.description ? stripTags(route.description).trim() || null : null,

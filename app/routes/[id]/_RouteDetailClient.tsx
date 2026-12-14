@@ -547,7 +547,9 @@ function OfferCard({ offer, activityType, onBook }: {
   );
 }
 
-export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, initialRoute = null, initialRelated = null, recordUpdatedAt = null, closure = null }: {
+export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, initialRoute = null, initialRelated = null, recordUpdatedAt = null, closure = null, relatedPlaceLine = null }: {
+  /** Строка-ссылка на карточку места под описанием — только для поимённых маршрутов (lib/routes/related-place-line). */
+  relatedPlaceLine?: { href: string; text: string } | null;
   id: string;
   /** Маршрут закрыт (lib/routes/closures, 21.11) — плашка под заголовком. */
   closure?: RouteClosure | null;
@@ -1254,6 +1256,20 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
                 paragraphs={descParagraphs}
                 fromPassport={Boolean(route.officialPassportUrl || route.pdfUrl)}
               />
+            )}
+
+            {/* Ссылка на карточку места рядом с описанием (Сыщик, 14.12): одна
+                строка, обычный <a> в первом HTML. Только для маршрутов из
+                lib/routes/related-place-line; предупреждения и закрытия не трогает. */}
+            {relatedPlaceLine && (
+              <p className="text-sm md:text-base" data-testid="route-related-place-line">
+                <a
+                  href={relatedPlaceLine.href}
+                  className="inline-flex min-h-[44px] items-center font-medium text-[var(--ocean)] underline underline-offset-2"
+                >
+                  {relatedPlaceLine.text}
+                </a>
+              </p>
             )}
 
             {/*
