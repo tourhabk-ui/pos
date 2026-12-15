@@ -8,6 +8,7 @@ import { newsChannelForRequest } from '@/lib/seo/news-channel';
 import { PlannerClient } from './_PlannerClient';
 import { PlannerLoginGate } from '@/components/planner/PlannerLoginGate';
 import { PLANNER_NAME } from '@/lib/navigation/tool-names';
+import { plannerTransferOffer } from '@/lib/planner/planner-transfer';
 
 export const metadata: Metadata = {
   alternates: { canonical: '/planner' },
@@ -35,7 +36,8 @@ export default async function PlannerPage() {
       <Header />
       {session?.status === 'valid' ? (
         <Suspense>
-          <PlannerClient initialUserId={session.payload.userId} />
+          {/* Трансфер Kiwitaxi: сервер читает флаг и ссылку, клиент получает готовый результат. */}
+          <PlannerClient initialUserId={session.payload.userId} transferOffer={plannerTransferOffer()} />
         </Suspense>
       ) : (
         <>
