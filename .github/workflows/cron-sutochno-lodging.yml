@@ -1,0 +1,60 @@
+name: Cron — жильё Суточно.ру по Камчатке (фиды)
+
+# Ежедневный импорт жилья Суточно.ру по Камчатке в sutochno_lodging (миграция 1558).
+# Только хранение: на сайте ничего не показывается.
+#
+# Фиды Суточно.ру — статические XML: фид объектов ~2,5 ГБ, фид отелей ~0,9 ГБ.
+# Их скачивает и потоково разбирает РАННЕР GitHub Actions, а не прод-сервер
+# Timeweb. На прод уходит маленький JSON по Камчатке (~1–3 МБ) через
+# POST /api/cron/sutochno-lodging с Bearer CRON_SECRET.
+#
+# Если фид не скачался или неполон (нет закрывающего корня, Count не сошёлся),
+# скрипт выходит с кодом 2 и ничего не отправляет. Если фид резко уменьшился,
+# пропуск решает эндпоинт и отвечает не 200 — прогон красный.
+#
+# Расписание: ежедневно 08:00 UTC = 20:00 по Камчатке, после сборки обоих
+# фидов (старт 05:20 и 06:00 МСК, сборка 3–5 часов).
+#
+# Требует secret CRON_SECRET.
+
+permissions:
+  contents: read
+
+on:
+  schedule:
+    - cron: '0 8 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: sutochno-lodging
+  cancel-in-progress: false
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - name: Зависимости
+        run: npm ci --ignore-scripts
+      - name: Скачать и разобрать фиды (Камчатка)
+        run: npx tsx scripts/sutochno-lodging-extract.ts --out "$RUNNER_TEMP/sutochno-kamchatka.json"
+      - name: Отправить выборку на прод
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then echo "::error::CRON_SECRET не задан в секретах репозитория — эндпоинт не вызван, прогон не состоялся"; exit 1; fi
+          ls -la "$RUNNER_TEMP/sutochno-kamchatka.json"
+          HTTP=$(curl -s -o /tmp/out.json -w "%{http_code}" --max-time 120 \
+            -X POST -H "Authorization: Bearer $CRON_SECRET" -H "Content-Type: application/json" \
+            --data-binary @"$RUNNER_TEMP/sutochno-kamchatka.json" \
+            "https://vedarai.ru/api/cron/sutochno-lodging")
+          echo "HTTP: $HTTP"
+          cat /tmp/out.json || true
+          echo
+          [ "$HTTP" = "200" ] || { echo "::error::импорт не применён (HTTP $HTTP)"; exit 1; }
+          curl -s --max-time 60 -H "Authorization: Bearer $CRON_SECRET" "https://vedarai.ru/api/cron/sutochno-lodging" || true
+          echo
