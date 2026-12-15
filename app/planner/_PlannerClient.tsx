@@ -60,6 +60,7 @@ import { withReferral } from '@/lib/referral/link';
 import { extractContacts } from '@/lib/operators/profile-parse';
 import { TripExtrasSection, type ExtrasLoad } from './TripExtrasSection';
 import { PlannerLodgingProvider, DayLodgingNearby } from './DayLodgingNearby';
+import { PlannerTransferProvider, DayAirportTransfer, type PlannerTransferOffer } from './DayAirportTransfer';
 import { GroupEstimateBlock } from '@/components/planner/GroupEstimate';
 import { dayPrice, dayPriceLine } from '@/lib/planner/day-price';
 import { estimateGroup, type EstimateProfile } from '@/lib/planner/estimate';
@@ -1269,7 +1270,7 @@ function isoInDays(offset: number): string {
   return new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10);
 }
 
-export function PlannerClient({ initialUserId }: { initialUserId?: string | null }) {
+export function PlannerClient({ initialUserId, transferOffer = null }: { initialUserId?: string | null; transferOffer?: PlannerTransferOffer | null }) {
   const searchParams = useSearchParams();
   const router = useRouter();
 
@@ -3285,6 +3286,7 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
                 </p>
               </div>
 
+              <PlannerTransferProvider offer={transferOffer}>
               <PlannerLodgingProvider days={days}>
               <Reorder.Group
                 axis="y"
@@ -3340,6 +3342,8 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
                           date={planStart ? dayDateFrom(planStart, day) : ''} onPut={putOptionOnDay} />
                         {/* «Где переночевать рядом» — жильё Суточно.ру у мест дня; нет вариантов или выключено — ничего. */}
                         <DayLodgingNearby day={day.day} />
+                        {/* «Трансфер аэропорт Елизово» Kiwitaxi — первый и последний день; выключено или нет ссылки с erid — ничего. */}
+                        <DayAirportTransfer index={idx} total={days.length} />
                       </>
                     )}
                     onRef={(el) => {
@@ -3350,6 +3354,7 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
                 ))}
               </Reorder.Group>
               </PlannerLodgingProvider>
+              </PlannerTransferProvider>
 
               <SafetyBlock items={safetyBlock(days, recommendation.warnings ?? [])} planItems={splitPlanShape(recommendation.warnings ?? []).aboutPlan.map((w) => w.message)} />
 
