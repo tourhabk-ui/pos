@@ -88,7 +88,7 @@ describe('линза партнёрских ссылок', () => {
 
   it('шаблонная подстановка маркера считается атрибуцией', () => {
     const templated = `
-      const url = \`https://ostrovok.ru/hotel/russia/petropavlovsk_kamchatsky/?marker=\${MARKER}\`;
+      const url = \`https://ostrovok.ru/hotel/russia/petropavlovsk-kamchatsky/?marker=\${MARKER}\`;
       // Реклама. erid: 2Vtzqv0000.
     `;
     expect(findUnattributedAffiliateLinks(new Map([['components/routes/T.tsx', templated]]))).toHaveLength(0);
