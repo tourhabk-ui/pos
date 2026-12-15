@@ -79,7 +79,7 @@ export async function loadActiveSutochnoLodging(): Promise<SutochnoLodgingRow[]>
     feedCity: r.feed_city,
     lat: Number(r.lat),
     lng: Number(r.lng),
-    pricePerNight: r.price_per_night == null ? null : Number(r.price_per_night),
+    nightPrice: r.price_per_night == null ? null : Number(r.price_per_night),
     priceAsOf: isoDate(r.price_as_of),
     photo: firstPhoto(r.photos),
     url: r.url,
@@ -112,12 +112,12 @@ export async function plannerLodgingForDays(days: readonly PlannerDayPlaces[]): 
     for (const r of pick.rows) {
       const href = links.get(r.id);
       const priceDate = dayMonth(r.priceAsOf);
-      if (!href || !priceDate || r.pricePerNight == null) continue;
+      if (!href || !priceDate || r.nightPrice == null) continue;
       options.push({
         id: r.id,
         title: (r.title ?? '').trim() || 'Жильё на Суточно.ру',
         town: (r.town ?? '').trim(),
-        pricePerNight: Math.round(r.pricePerNight),
+        nightPrice: Math.round(r.nightPrice),
         priceDate,
         photo: cleanSutochnoPhoto(r.photo),
         href,

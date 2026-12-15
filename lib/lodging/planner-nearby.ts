@@ -28,7 +28,7 @@ export interface SutochnoLodgingRow {
   feedCity: string | null;
   lat: number;
   lng: number;
-  pricePerNight: number | null;
+  nightPrice: number | null;
   priceAsOf: string | null; // YYYY-MM-DD
   photo: string | null;
   url: string;
@@ -38,7 +38,7 @@ export interface NearbyLodgingOption {
   id: string;
   title: string;
   town: string;
-  pricePerNight: number;
+  nightPrice: number;
   /** ДД.ММ — дата фида, из которого цена. */
   priceDate: string;
   photo: string | null;
@@ -127,14 +127,14 @@ export function pickNearbyLodging(
   for (const r of rows) {
     if (isSeveroKurilsk(r)) continue;
     if (!validPoint({ lat: r.lat, lng: r.lng })) continue;
-    if (r.pricePerNight == null || !(r.pricePerNight > 0)) continue;
+    if (r.nightPrice == null || !(r.nightPrice > 0)) continue;
     if (!cleanSutochnoUrl(r.url)) continue;
     if (seen.has(r.id)) continue;
     seen.add(r.id);
     const d = Math.min(...pts.map((p) => distanceKm(p, { lat: r.lat, lng: r.lng })));
     if (d <= maxR) candidates.push({ ...r, distanceKm: Math.round(d * 10) / 10 });
   }
-  candidates.sort((a, b) => a.distanceKm - b.distanceKm || (a.pricePerNight! - b.pricePerNight!));
+  candidates.sort((a, b) => a.distanceKm - b.distanceKm || (a.nightPrice! - b.nightPrice!));
 
   let radius = maxR;
   for (const r of radii) {

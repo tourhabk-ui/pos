@@ -23,7 +23,7 @@ export interface LodgingOptionView {
   id: string;
   title: string;
   town: string;
-  pricePerNight: number;
+  nightPrice: number;
   priceDate: string;
   photo: string | null;
   href: string;
@@ -126,7 +126,7 @@ function LodgingCard({ o }: { o: LodgingOptionView }) {
         <p className="text-[13px] font-semibold leading-snug text-[var(--text-primary)] line-clamp-3">{o.title}</p>
         {o.town && <p className="text-xs text-[var(--text-secondary)]">{o.town}</p>}
         <p className="text-xs leading-snug text-[var(--text-primary)]">
-          цена от {rub(o.pricePerNight)} за ночь, <span className="text-[var(--text-secondary)]">по данным Суточно на {o.priceDate}</span>
+          цена от {rub(o.nightPrice)} за ночь, <span className="text-[var(--text-secondary)]">по данным Суточно на {o.priceDate}</span>
         </p>
         <a href={o.href} target="_blank" rel="sponsored nofollow noopener noreferrer"
           className="mt-auto inline-flex items-center justify-center gap-1 min-h-[40px] rounded-md px-2.5 text-[13px] font-semibold whitespace-nowrap text-white bg-[#003580] hover:bg-[#002a66] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#003580]">

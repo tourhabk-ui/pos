@@ -14,7 +14,7 @@ function row(lat: number, lng: number, extra: Partial<SutochnoLodgingRow> = {}):
   seq += 1;
   return {
     id: String(seq), title: 'Квартира', town: 'Петропавловск-Камчатский', feedCity: 'Петропавловск-Камчатский',
-    lat, lng, pricePerNight: 5000, priceAsOf: '2026-12-14', photo: null,
+    lat, lng, nightPrice: 5000, priceAsOf: '2026-12-14', photo: null,
     url: 'https://sutochno.ru/front/searchapp/detail/' + seq, ...extra,
   };
 }
@@ -79,7 +79,7 @@ describe('подбор жилья по радиусу вокруг мест дн
 
   it('без цены, без прямой ссылки на Суточно и без координат дня — не предлагается', () => {
     const p = north(PKC, 1);
-    expect(pickNearbyLodging([PKC], [row(p.lat, p.lng, { pricePerNight: null })]).rows).toEqual([]);
+    expect(pickNearbyLodging([PKC], [row(p.lat, p.lng, { nightPrice: null })]).rows).toEqual([]);
     expect(pickNearbyLodging([PKC], [row(p.lat, p.lng, { url: 'https://example.com/x' })]).rows).toEqual([]);
     expect(pickNearbyLodging([{ lat: 0, lng: 0 }], [row(p.lat, p.lng)]).rows).toEqual([]);
   });
