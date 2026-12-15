@@ -269,6 +269,7 @@ export const CRON_CAPABILITIES: Record<string, readonly Capability[]> = {
   'kuzmich-review-census': ['db_read'],
   'kuzmich-redteam': ['db_read', 'db_write', 'net_out', 'telegram', 'ai'],
   'kvert-acc': ['db_read', 'db_write', 'net_out'],
+  'sutochno-lodging': ['db_read', 'db_write'],
   'leads-followup': ['db_read', 'db_write', 'net_out', 'telegram', 'pd_direct'],
   // 12.11 (1427): имя туриста крон больше не читает и в ответе не отдаёт — ответ печатает
   // workflow в лог публичного репозитория. Работа с ПД ушла из самого роута.

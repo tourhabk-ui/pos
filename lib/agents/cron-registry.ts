@@ -524,6 +524,12 @@ export const CRON_REGISTRY: CronEntry[] = [
     everyMin: DAY, tier: 'growth', agentId: 'osm-traces-scout', triggerable: false,
   },
   {
+    key: 'sutochno-lodging', label: 'Sutochno Lodging Import',
+    description: 'Жильё Суточно.ру по Камчатке из открытых фидов — только хранение, на сайте не показывается.',
+    workflow: 'cron-sutochno-lodging.yml', cron: '0 8 * * *', schedule: 'ежедневно · 08:00 UTC (20:00 КМТ)',
+    everyMin: DAY, tier: 'content', agentId: 'sutochno-lodging', triggerable: false,
+  },
+  {
     // Владелец 14.10 «включай»: проба знания раз в месяц, чтобы увидеть
     // момент, когда модели узнают о нас. Итог — в админский чат Telegram
     // (?notify=1); прогон, где спросить не удалось никого, пишется 'failed'.
