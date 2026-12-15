@@ -212,7 +212,12 @@ export async function applySutochnoPayload(payload: Payload): Promise<FeedOutcom
     }
     await client.query('COMMIT');
   } catch (e) {
-    await client.query('ROLLBACK').catch(() => undefined);
+    try {
+      await client.query('ROLLBACK');
+    } catch (rollbackErr) {
+      // Исходную ошибку бросаем ниже; отказ отката только называем в логе.
+      console.error('[sutochno-lodging] ROLLBACK не прошёл:', rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr));
+    }
     throw e;
   } finally {
     client.release();

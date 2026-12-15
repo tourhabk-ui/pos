@@ -24,6 +24,8 @@
  * Суточно), без сборов и сезонных скидок. Хранится вместе с датой фида.
  */
 
+import { insideKrai } from '@/lib/geo/krai-envelope';
+
 export type SutochnoSource = 'objects' | 'hotels';
 
 export interface SutochnoRoom {
@@ -130,7 +132,10 @@ function cleanPhotos(urls: string[], limit = 10): string[] {
     try {
       const p = new URL(u);
       if (p.protocol === 'https:' && PHOTO_HOSTS.includes(p.hostname) && !out.includes(u)) out.push(u);
-    } catch { /* мусор пропускаем */ }
+    } catch {
+      // Не URL — такую ссылку на фото не сохраняем.
+      continue;
+    }
     if (out.length >= limit) break;
   }
   return out;
@@ -138,12 +143,9 @@ function cleanPhotos(urls: string[], limit = 10): string[] {
 
 // ── Камчатка ──────────────────────────────────────────────────────────────
 
-export const KAMCHATKA_BOX = { latMin: 50.5, latMax: 61.5, lngMin: 155, lngMax: 170 };
-
 export function inKamchatkaBox(lat: number | null, lng: number | null): boolean {
   if (lat == null || lng == null) return false;
-  const l = lng < 0 ? lng + 360 : lng;
-  return lat >= KAMCHATKA_BOX.latMin && lat <= KAMCHATKA_BOX.latMax && l >= KAMCHATKA_BOX.lngMin && l <= KAMCHATKA_BOX.lngMax;
+  return insideKrai(lat, lng) === true;
 }
 
 const TOWNS: Record<string, [number, number]> = {
