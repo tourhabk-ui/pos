@@ -227,6 +227,8 @@ async function collectMetrics(): Promise<PlatformMetrics> {
          FROM operator_tours ot
          JOIN partners p ON p.id = ot.operator_id
          WHERE ot.is_active = true
+           -- служебные тестовые туры Фло не засоряют сводку владельцу
+           AND ot.title !~* '(тестовый тур гида flo|черновик flo|аудит e2e)'
            AND NOT EXISTS (
              SELECT 1 FROM tour_availability ta
              WHERE ta.operator_tour_id = ot.id

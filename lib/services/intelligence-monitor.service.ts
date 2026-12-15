@@ -1145,12 +1145,15 @@ export async function getLatestIntelligence(): Promise<string> {
   const lines: string[] = ['Recent Intelligence:'];
   for (const m of memories) {
     const v = m.value as { domain?: string; summary?: string; urgency?: string; action_items?: string[] };
+    // Пустые записи без вывода не показываем: строки «?: no summary» только шумят в сводке.
+    if (!v || typeof v.summary !== 'string' || v.summary.trim() === '') continue;
     const urgencyTag = v.urgency === 'critical' ? '[!]' : v.urgency === 'notable' ? '[*]' : '[-]';
-    lines.push(`${urgencyTag} ${v.domain ?? '?'}: ${v.summary ?? 'no summary'}`);
+    lines.push(`${urgencyTag} ${v.domain ?? '?'}: ${v.summary}`);
     if (v.action_items && v.action_items.length > 0) {
       v.action_items.forEach(a => lines.push(`  -> ${a}`));
     }
   }
 
+  if (lines.length === 1) return 'Intelligence: no recent data.';
   return lines.join('\n');
 }
