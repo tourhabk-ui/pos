@@ -1,16 +1,16 @@
 # Схема базы данных Ведара
 
-> Снято 2026-12-14 с настоящего PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5): baseline прода (`lib/database/baseline/schema-baseline.sql`, снимок 2026-08-15) + миграции новее него, накатанные штатным раннером. Последняя миграция в снимке: `1557_guide_registry_235fz.sql`.
+> Снято 2026-12-15 с настоящего PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5): baseline прода (`lib/database/baseline/schema-baseline.sql`, снимок 2026-08-15) + миграции новее него, накатанные штатным раннером. Последняя миграция в снимке: `1558_sutochno_lodging.sql`.
 > Файл порождён `scripts/gen-db-schema.ts` (`npm run db:schema-doc`); править руками бессмысленно — следующий прогон перепишет.
 > Что здесь НЕ учтено: дрейф прода после baseline, не отражённый миграциями. Судья дрейфа — `GET /api/cron/schema-drift` на проде (`lib/db/schema-drift.ts`). Значений данных в файле нет — только имена и типы.
 
 | Что | Сколько |
 |---|---:|
-| Таблиц | 347 |
+| Таблиц | 349 |
 | Представлений (VIEW) | 13 |
-| Колонок | 4432 |
+| Колонок | 4476 |
 | Внешних ключей | 411 |
-| Таблиц без единого FK в обе стороны | 96 |
+| Таблиц без единого FK в обе стороны | 98 |
 
 Обозначения в списках колонок: `!` — NOT NULL, `=` — есть DEFAULT, `PK` — первичный ключ, `→` — внешний ключ.
 
@@ -32,7 +32,7 @@
 | [Эко и лояльность](#эко-и-лояльность) | 10 | `eco_achievements` `eco_balances` `eco_compensation_claims` `eco_ledger` `eco_points` `loyalty_levels` `loyalty_transactions` `user_achievements` `user_eco_activities` `user_eco_points` |
 | [Контент, уведомления, поездки туриста](#контент-уведомления-поездки-туриста) | 21 | `articles` `assets` `email_templates` `faqs` `notification_log` `notification_preferences` `notifications` `page_views` `platform_settings` `push_subscriptions` `pwa_installs` `review_assets` `reviews` `smart_notifications_log` `support_tickets` `system_settings` `trip_preparation_events` `trip_preparation_items` `trip_preparation_plans` `trip_preparation_shares` `user_trips` |
 | [Служебные](#служебные) | 2 | `_migration_failures` `_migrations` |
-| [Прочее](#прочее) | 57 | `a2a_contexts` `a2a_dialogs` `a2a_requests` `a2a_tasks` `account_uploads` `admin_chat_actions` `admin_max_bindings` `admin_max_link_tokens` `admin_tg_bindings` `admin_tg_link_tokens` `answer_notices` `car_rental_offers` `car_rental_terms` `carrier_review_invites` `carrier_reviews` `client_errors` `content_translations` `editor_no_write` `magic_link_redemptions` `manager_queue_takes` `max_bot_chats` `messenger_bind_codes` `model_catalog` `operator_chat_date_proposals` `operator_client_notes` `operator_members` `operator_notification_reads` `operator_price_changes` `other_offer_asks` `park_approved_route_links` `park_approved_routes` `password_reset_tokens` `rental_car_busy` `rental_offer_edits` `request_chat_waits` `request_drafts` `request_handoff_codes` `request_messages` `retention_purge_log` `retired_route_hits` `tourist_mail_failures` `tourist_notification_preferences` `tourist_wishlist` `tracker_links` `trip_group_members` `trip_groups` `trip_plan_drafts` `trip_situation_notices` `trip_situations` `trip_vote_links` `trip_votes` `trip_watch_flow` `ugms_forecasts` `user_last_login` `volcano_bulletin_kfegs` `weather_forecast_last_good` `widget_daily` |
+| [Прочее](#прочее) | 59 | `a2a_contexts` `a2a_dialogs` `a2a_requests` `a2a_tasks` `account_uploads` `admin_chat_actions` `admin_max_bindings` `admin_max_link_tokens` `admin_tg_bindings` `admin_tg_link_tokens` `answer_notices` `car_rental_offers` `car_rental_terms` `carrier_review_invites` `carrier_reviews` `client_errors` `content_translations` `editor_no_write` `magic_link_redemptions` `manager_queue_takes` `max_bot_chats` `messenger_bind_codes` `model_catalog` `operator_chat_date_proposals` `operator_client_notes` `operator_members` `operator_notification_reads` `operator_price_changes` `other_offer_asks` `park_approved_route_links` `park_approved_routes` `password_reset_tokens` `rental_car_busy` `rental_offer_edits` `request_chat_waits` `request_drafts` `request_handoff_codes` `request_messages` `retention_purge_log` `retired_route_hits` `sutochno_feed_runs` `sutochno_lodging` `tourist_mail_failures` `tourist_notification_preferences` `tourist_wishlist` `tracker_links` `trip_group_members` `trip_groups` `trip_plan_drafts` `trip_situation_notices` `trip_situations` `trip_vote_links` `trip_votes` `trip_watch_flow` `ugms_forecasts` `user_last_login` `volcano_bulletin_kfegs` `weather_forecast_last_good` `widget_daily` |
 
 ## ER-диаграмма ядра (две дороги туриста)
 
@@ -1665,6 +1665,14 @@ B2B-агенты, продающие туры за комиссию. Не пут
 **retired_route_hits** · 3 кол. · PK day, path · индексов 1
 
 `day date!` `path text!` `n integer!=`
+
+**sutochno_feed_runs** · 15 кол. · PK id · индексов 2
+
+`id bigint!=` `feed text!` `status text!` `reason text` `http_status integer` `bytes bigint` `last_modified timestamptz` `generation_date text` `feed_date date` `rows_total integer` `rows_kept integer` `upserted integer` `deactivated integer` `dedupe_removed integer` `created_at timestamptz!=`
+
+**sutochno_lodging** · 29 кол. · PK id · индексов 4
+
+`id bigint!=` `source text!` `external_id text!` `kind text` `title text` `stars smallint` `town text` `feed_city text` `region text` `address text` `lat float8!` `lng float8!` `price_per_night numeric` `currency text!=` `price_as_of date!` `rooms_count integer` `max_guests integer` `area_m2 numeric` `booking_now boolean` `photos jsonb!=` `photos_count integer!=` `description text` `rooms jsonb` `url text!` `is_active boolean!=` `inactive_since timestamptz` `first_seen_at timestamptz!=` `last_seen_at timestamptz!=` `updated_at timestamptz!=`
 
 **tourist_mail_failures** · 6 кол. · PK id · индексов 2
 
