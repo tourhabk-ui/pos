@@ -10,6 +10,7 @@ import { pageContainer } from '@/lib/layout/page-width';
 import { notFound, permanentRedirect } from 'next/navigation';
 import { query } from '@/lib/database';
 import PlaceDetailClient from './_PlaceDetailClient';
+import { PlaceFirstGroupSizesProvider } from '@/components/places/PlaceFirstGroupSizes';
 import { isUuid } from '@/lib/text/slugify';
 import { resolveMergedTarget } from '@/lib/places/aliases';
 import { JsonLd, BreadcrumbJsonLd } from '@/components/seo/JsonLd';
@@ -409,7 +410,8 @@ export default async function PlaceDetailPage({ params }: Props) {
       {/* Карточка v2 (макет Эскиза, слово владельца 12.12): текст посадочной и
           перекрёстная ссылка — внутри <main> карточки. Нижней полосы SOS нет:
           «SOS · 112» несёт шапка (владелец 12.12: «сос дублируеться»). */}
-      <PlaceDetailClient id={arkId} slug={canonicalId} initialPlace={initialPlace} landingHeading={landing?.h1 ?? null} closure={placeClosure(canonicalId)} leadAnswer={leadAnswer} mapNote={mapNote} mapRef={canonicalId} groupSizes={groupSizes}>
+      <PlaceFirstGroupSizesProvider value={groupSizes}>
+      <PlaceDetailClient id={arkId} slug={canonicalId} initialPlace={initialPlace} landingHeading={landing?.h1 ?? null} closure={placeClosure(canonicalId)} leadAnswer={leadAnswer} mapNote={mapNote} mapRef={canonicalId}>
         {landing && (
           <div className={`${pageContainer('reading')} pb-10`}>
             <LandingContent landing={landing} tours={landingTours} showH1={false} />
@@ -417,6 +419,7 @@ export default async function PlaceDetailPage({ params }: Props) {
         )}
         <LandingCrossLink path={`/places/${canonicalId}`} />
       </PlaceDetailClient>
+      </PlaceFirstGroupSizesProvider>
     </>
   );
 }

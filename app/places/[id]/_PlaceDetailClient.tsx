@@ -40,7 +40,7 @@ import PlaceDayNoticeBlock from '@/components/places/PlaceDayNotice';
 import { permitNotRequired } from '@/lib/places/own-permit';
 import { AvachHowAndWhen, AvachTourCompare, AvachPlaceCare, AvachQuieter } from '@/components/places/PlaceFirstSample';
 import { isPlaceFirstSample } from '@/lib/places/place-first-sample';
-import type { TourGroupSize } from '@/lib/places/place-first-group-size';
+import { usePlaceFirstGroupSizes } from '@/components/places/PlaceFirstGroupSizes';
 
 /*
  * КАРТОЧКА МЕСТА v2 — ПЯТЬ ЧИСТЫХ БЛОКОВ (макет Эскиза 04-place-stalo,
@@ -220,9 +220,10 @@ export function placeFirstFacts(place: Pick<PlaceData, 'id' | 'safety' | 'volcan
  * заголовок посадочной, тот же, что Article.headline; шаблонные «Вопросы и
  * ответы» тогда не рисуются: FAQPage один — из текста посадочной (Сыщик 21.11).
  */
-export default function PlaceDetailClient({ id, slug = null, initialPlace = null, landingHeading = null, closure = null, leadAnswer = null, mapNote = null, mapRef = null, children = null, groupSizes = null }: { groupSizes?: Record<string, TourGroupSize> | null; children?: React.ReactNode; id: string; slug?: string | null; initialPlace?: PlaceData | null; landingHeading?: string | null; closure?: RouteClosure | null; leadAnswer?: PlaceSearchMeta['leadAnswer'] | null; mapNote?: PlaceSearchMeta['mapNote'] | null; mapRef?: string | null }) {
+export default function PlaceDetailClient({ id, slug = null, initialPlace = null, landingHeading = null, closure = null, leadAnswer = null, mapNote = null, mapRef = null, children = null }: { children?: React.ReactNode; id: string; slug?: string | null; initialPlace?: PlaceData | null; landingHeading?: string | null; closure?: RouteClosure | null; leadAnswer?: PlaceSearchMeta['leadAnswer'] | null; mapNote?: PlaceSearchMeta['mapNote'] | null; mapRef?: string | null }) {
   // Ссылка «назад» — в тот список, откуда пришли (страница, фильтры), не в голый раздел.
   // Только список мест: «← Все места» ведёт на /places, а не в каталог маршрутов (v2.1).
+  const groupSizes = usePlaceFirstGroupSizes();
   const savedCatalogHref = useCatalogReturnHref('/places');
   const backHref = savedCatalogHref.split('?')[0] === '/places' ? savedCatalogHref : '/places';
   // `?route=1` — человек уже нажал «Навигация» на листе места (карта) и
