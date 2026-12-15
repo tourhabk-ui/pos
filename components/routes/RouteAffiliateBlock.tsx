@@ -13,6 +13,8 @@ interface Service {
   desc: string;
   url: string;
   color: string;
+  /** Маркировка рекламы (38-ФЗ): показывается мелким текстом под ссылкой. */
+  disclosure?: string;
   activities?: string[];
 }
 
@@ -31,7 +33,9 @@ const SERVICES: Service[] = [
     icon: Hotel,
     label: 'Отели в Петропавловске',
     desc: 'Ostrovok — российский сервис бронирования',
-    url: `https://ostrovok.ru/hotel/russia/petropavlovsk-kamchatsky/?marker=${MARKER}`,
+    // Короткая ссылка Travelpayouts (проект Vedarai 617983): редирект несёт маркер 402896 и erid.
+    url: 'https://ostrovok.tpk.lu/te2bt5by?erid=2Vtzqwaue8p',
+    disclosure: 'Реклама. ООО «Бронирование гостиниц». ИНН 7703389880. erid: 2Vtzqwaue8p',
     color: 'var(--ocean)',
   },
   {
@@ -39,7 +43,9 @@ const SERVICES: Service[] = [
     icon: Home,
     label: 'Квартиры посуточно',
     desc: 'Sutochno — жильё на 7-14 дней поездки',
-    url: `https://sutochno.ru/petropavlovsk-kamchatskiy?marker=${MARKER}`,
+    // Короткая ссылка Travelpayouts (проект Vedarai 617983): редирект несёт маркер 402896 и erid.
+    url: 'https://sutochno.tpk.lu/MJfKkXyG?erid=2Vtzqw5FtVv',
+    disclosure: 'Реклама. АО "СУТОЧНО". ИНН 7300037501. erid: 2Vtzqw5FtVv',
     color: 'var(--success)',
   },
   {
@@ -118,13 +124,13 @@ export default function RouteAffiliateBlock({ activityType, routeId }: Props) {
       </p>
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
         {visible.map(s => (
+          <div key={s.key} className="flex flex-col">
           <a
-            key={s.key}
             href={s.url}
             target="_blank"
-            rel="noopener noreferrer sponsored"
+            rel={s.disclosure ? 'sponsored nofollow noopener' : 'noopener noreferrer sponsored'}
             onClick={() => trackClick(s, routeId)}
-            className="group flex flex-col gap-1.5 p-3 rounded-lg border transition-all hover:shadow-sm hover:-translate-y-0.5"
+            className="group flex flex-1 flex-col gap-1.5 p-3 rounded-lg border transition-all hover:shadow-sm hover:-translate-y-0.5"
             style={{ background: 'var(--bg-card)', borderColor: 'var(--border)' }}
           >
             <div className="flex items-center justify-between">
@@ -142,6 +148,12 @@ export default function RouteAffiliateBlock({ activityType, routeId }: Props) {
               {s.desc}
             </p>
           </a>
+          {s.disclosure && (
+            <p className="mt-1 text-[9px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+              {s.disclosure}
+            </p>
+          )}
+          </div>
         ))}
       </div>
       <p className="mt-3 text-[9px] leading-relaxed" style={{ color: 'var(--text-muted)', opacity: 0.55 }}>

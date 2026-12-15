@@ -78,10 +78,13 @@ describe('партнёрские ссылки не теряют атрибуци
     // Читаем исходник, поэтому идентификатор встречается и подставленным
     // числом, и подстановкой ${MARKER} / ${TP_SUBID} — годится любая форма,
     // важно что ссылка не безымянная: без неё клик уходит бесплатно.
-    const urls = [...AFFILIATE.matchAll(/url:\s*`([^`]+)`/g)].map(m => m[1]);
+    const urls = [...AFFILIATE.matchAll(/url:\s*[`']([^`']+)[`']/g)].map(m => m[1]);
     expect(urls.length).toBeGreaterThan(0);
     for (const u of urls) {
-      const attributed = u.includes(MARKER) || u.includes('${MARKER}') || u.includes('${TP_SUBID}');
+      // Короткие ссылки Travelpayouts (*.tpk.lu) несут маркер в самом
+      // редиректе: 302 ведёт на партнёра с sub_id=…-402896 (проверено 15.12).
+      const attributed = u.includes(MARKER) || u.includes('${MARKER}') || u.includes('${TP_SUBID}')
+        || /^https:\/\/[a-z0-9-]+\.tpk\.lu\//.test(u);
       expect(attributed, `ссылка без маркера: ${u}`).toBe(true);
     }
   });
@@ -105,5 +108,21 @@ describe('карточка тура', () => {
     ]) {
       expect(TOUR, `${block} вернулся на карточку тура`).not.toContain(block);
     }
+  });
+});
+
+describe('Островок и Суточно на /partners — ссылки Travelpayouts с маркировкой (владелец 15.12)', () => {
+  it('ведут на короткие ссылки с erid', () => {
+    expect(AFFILIATE).toContain("'https://ostrovok.tpk.lu/te2bt5by?erid=2Vtzqwaue8p'");
+    expect(AFFILIATE).toContain("'https://sutochno.tpk.lu/MJfKkXyG?erid=2Vtzqw5FtVv'");
+  });
+
+  it('под каждой ссылкой — рекламодатель, ИНН и erid', () => {
+    expect(AFFILIATE).toContain('Реклама. ООО «Бронирование гостиниц». ИНН 7703389880. erid: 2Vtzqwaue8p');
+    expect(AFFILIATE).toContain('Реклама. АО "СУТОЧНО". ИНН 7300037501. erid: 2Vtzqw5FtVv');
+  });
+
+  it('рекламные ссылки помечены sponsored nofollow noopener', () => {
+    expect(AFFILIATE).toContain("'sponsored nofollow noopener'");
   });
 });
