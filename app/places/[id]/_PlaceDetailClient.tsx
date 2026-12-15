@@ -38,6 +38,9 @@ import { placeOwnAlerts, hasRegionalAlerts } from '@/lib/places/place-own-alerts
 import { showAdminClosure, adminClosureReason, adminClosureUsedAlerts, placeDayNotice } from '@/lib/places/place-status-view';
 import PlaceDayNoticeBlock from '@/components/places/PlaceDayNotice';
 import { permitNotRequired } from '@/lib/places/own-permit';
+import { AvachHowAndWhen, AvachTourCompare, AvachPlaceCare, AvachQuieter } from '@/components/places/PlaceFirstSample';
+import { isPlaceFirstSample } from '@/lib/places/place-first-sample';
+import type { TourGroupSize } from '@/lib/places/place-first-group-size';
 
 /*
  * КАРТОЧКА МЕСТА v2 — ПЯТЬ ЧИСТЫХ БЛОКОВ (макет Эскиза 04-place-stalo,
@@ -217,7 +220,7 @@ export function placeFirstFacts(place: Pick<PlaceData, 'id' | 'safety' | 'volcan
  * заголовок посадочной, тот же, что Article.headline; шаблонные «Вопросы и
  * ответы» тогда не рисуются: FAQPage один — из текста посадочной (Сыщик 21.11).
  */
-export default function PlaceDetailClient({ id, slug = null, initialPlace = null, landingHeading = null, closure = null, leadAnswer = null, mapNote = null, mapRef = null, children = null }: { children?: React.ReactNode; id: string; slug?: string | null; initialPlace?: PlaceData | null; landingHeading?: string | null; closure?: RouteClosure | null; leadAnswer?: PlaceSearchMeta['leadAnswer'] | null; mapNote?: PlaceSearchMeta['mapNote'] | null; mapRef?: string | null }) {
+export default function PlaceDetailClient({ id, slug = null, initialPlace = null, landingHeading = null, closure = null, leadAnswer = null, mapNote = null, mapRef = null, children = null, groupSizes = null }: { groupSizes?: Record<string, TourGroupSize> | null; children?: React.ReactNode; id: string; slug?: string | null; initialPlace?: PlaceData | null; landingHeading?: string | null; closure?: RouteClosure | null; leadAnswer?: PlaceSearchMeta['leadAnswer'] | null; mapNote?: PlaceSearchMeta['mapNote'] | null; mapRef?: string | null }) {
   // Ссылка «назад» — в тот список, откуда пришли (страница, фильтры), не в голый раздел.
   // Только список мест: «← Все места» ведёт на /places, а не в каталог маршрутов (v2.1).
   const savedCatalogHref = useCatalogReturnHref('/places');
@@ -383,8 +386,17 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
     officialTerms: officialTermsForPlace(slug),
   });
 
-  const heroCredit = creditFor(currentPhoto, place.photoCredits, place.photoRights, place.photoAttribution, isHeroPhoto);
+  // Образец «место → сравнение туров» только для Авачинского перевала (15.12).
+  const placeFirst = isPlaceFirstSample(slug);
+
+  const heroCreditRaw = creditFor(currentPhoto, place.photoCredits, place.photoRights, place.photoAttribution, isHeroPhoto);
+  // Образец Авачинского перевала: снимок владельца — без подписи (правило «фото владельца — без подписи и имени»).
+  const heroSrcShown = currentPhoto ?? place.photoUrl ?? (place.images as string[] | undefined)?.[0] ?? null;
+  const heroIsOwnerPhoto = ((heroSrcShown ? place.photoCredits?.[heroSrcShown] : null) ?? heroCreditRaw?.author ?? '').trim().toLowerCase() === 'владелец платформы';
+  // Подпись владельца на образце не показываем: heroCredit становится null, разметка подписи ниже прежняя.
+  const heroCredit = placeFirst && heroIsOwnerPhoto ? null : heroCreditRaw;
   const typeLabel = locationTypeLabel(place.locationType, 'Место');
+
   const linkCls = 'flex min-h-[44px] items-center justify-between gap-3 border-b border-[var(--border)] py-2 text-[15px] text-[var(--text-primary)] last:border-0 hover:text-[var(--ocean)]';
 
   return (
@@ -402,6 +414,7 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
         <div data-place-block="first-screen">
           <PlaceHero
             compact
+            photoAlt={placeFirst && heroIsOwnerPhoto ? '' : undefined}
             placeId={place.id}
             name={place.name}
             locationType={place.locationType}
@@ -415,7 +428,7 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
             // знаем — подписи нет: «Wikimedia Commons» по умолчанию не
             // подставляется (14.09, подпись — утверждение о правах).
             credit={heroCredit ? <PhotoCredit {...heroCredit} /> : null}
-            captionFor={(src) => creditLine(creditFor(src, place.photoCredits, place.photoRights, place.photoAttribution, isHeroPhoto))}
+            captionFor={(src) => { const c = creditFor(src, place.photoCredits, place.photoRights, place.photoAttribution, isHeroPhoto); return placeFirst && (c?.author?.trim().toLowerCase() === 'владелец платформы' || heroIsOwnerPhoto) ? null : creditLine(c); }}
           />
 
           <div className="border-b border-[var(--border)] bg-[var(--bg-card)] px-4 pb-[14px] pt-3">
@@ -552,7 +565,8 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
           {place.indigenous && <PlaceIndigenous indigenous={place.indigenous} />}
           {place.bestSeason && <p className="text-[15px] leading-relaxed text-[var(--text-secondary)]" data-place-season>Когда ехать: {place.bestSeason}</p>}
           {/* Режим охраняемой территории: правила и пропуск (PlaceEco). */}
-          {place.eco && <PlaceEco eco={place.eco} placeName={place.name} />}
+          {/* Образец Авачинского перевала: правила парка — один раз, в блоке «Как беречь это место». */}
+          {place.eco && <PlaceEco eco={placeFirst ? { ...place.eco, rules: null } : place.eco} placeName={place.name} />}
           <PlacePermitLine permitFree={permitNotRequired(place.eco)} />
           {/* Пеший путь с компасом. Точка GPX — одной ссылкой, в фактах первого
               экрана («Точка для навигатора»): вторая копия расходится (#887). */}
@@ -561,7 +575,13 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
             Пройти сюда с компасом и GPS
           </a>
           <PlaceCoordSource source={place.coordSource} />
+          {placeFirst && <AvachHowAndWhen />}
         </Block>
+
+        {placeFirst && toursState !== 'failed' && (
+          <AvachTourCompare tours={place.tours} day={place.toursDay ?? offerOrderDay()} groups={groupSizes ?? {}} placeName={place.name} />
+        )}
+        {placeFirst && <AvachPlaceCare rules={place.eco?.rules ?? null} />}
 
         {/* ═══ 3. ОПАСНОСТИ И СВЯЗЬ ═══ Раздел есть всегда: в нём строка про 112. */}
         <Block title="Опасности и связь" id={PLACE_SAFETY_ANCHOR} testId="safety">
@@ -634,7 +654,7 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
             ))}
             {/* Туры к месту — тем же блоком, что прежде (род связи, сбой загрузки,
                 «место не продаётся»): заголовок «туры» в title обещает именно его. */}
-            {showTours && (
+            {showTours && !placeFirst && (
               <PlaceTours
                 tours={place.tours}
                 state={toursState}
@@ -659,6 +679,8 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
             )}
           </Block>
         )}
+
+        {placeFirst && <AvachQuieter />}
 
         {/* ═══ 5. ВОПРОСЫ И ОТВЕТЫ ═══ Нативный <details> в SSR HTML, один FAQPage. */}
         {faqItems.length > 0 && (

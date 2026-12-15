@@ -58,9 +58,14 @@ interface Props {
    * Без пропа герой прежний.
    */
   compact?: boolean;
+  /**
+   * Пустой alt у снимка владельца платформы (правило: фото владельца — без подписи,
+   * без имени, пустой alt). Не задан — alt прежний, название места.
+   */
+  photoAlt?: string;
 }
 
-export default function PlaceHero({ placeId, name, heading, locationType, lat, lng, photoUrl, photoCount, images, facts, onCurrentChange, credit, captionFor, compact = false }: Props) {
+export default function PlaceHero({ placeId, name, heading, locationType, lat, lng, photoUrl, photoCount, images, facts, onCurrentChange, credit, captionFor, compact = false, photoAlt }: Props) {
   const [copied, setCopied] = useState(false);
   const [currentIdx, setCurrentIdx] = useState(0);
   // Просмотрщик на весь экран: номер кадра, с которого открыт, или null.
@@ -159,14 +164,14 @@ export default function PlaceHero({ placeId, name, heading, locationType, lat, l
         >
           {gallery.map((src, i) => (
             <div key={i} className="flex-shrink-0 w-full snap-start relative h-full">
-              <HeroPhoto src={src} alt={`${name} ${i + 1}`} objectPosition="50% 50%" priority={i === 0} onError={() => markBroken(src)} />
+              <HeroPhoto src={src} alt={photoAlt ?? `${name} ${i + 1}`} objectPosition="50% 50%" priority={i === 0} onError={() => markBroken(src)} />
               {opener(i)}
             </div>
           ))}
         </div>
       ) : gallery.length === 1 ? (
         <>
-          <HeroPhoto src={gallery[0]} alt={name} objectPosition="50% 50%" onError={() => markBroken(gallery[0])} />
+          <HeroPhoto src={gallery[0]} alt={photoAlt ?? name} objectPosition="50% 50%" onError={() => markBroken(gallery[0])} />
           {opener(0)}
         </>
       ) : (

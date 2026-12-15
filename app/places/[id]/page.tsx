@@ -28,6 +28,8 @@ import { NEARBY_PLACES_SQL } from '@/lib/places/nearby';
 import { ownPlacePhoto } from '@/lib/images/own-image-url';
 import { zhPlaceAlternatePath } from '@/lib/zh/content';
 import { loadPlaceTours, goesToPlace } from '@/lib/places/place-tours';
+import { isPlaceFirstSample } from '@/lib/places/place-first-sample';
+import { loadTourGroupSizes, type TourGroupSize } from '@/lib/places/place-first-group-size';
 
 interface Props {
   params: Promise<{ id: string }>;
@@ -390,6 +392,13 @@ export default async function PlaceDetailPage({ params }: Props) {
     console.error('[places/page] JSON-LD места не собран:', id, `sqlstate=${err?.code ?? 'нет'}`, err?.message ?? String(e));
   }
 
+  // Образец сравнения: размер группы туров — только для Авачинского перевала.
+  let groupSizes: Record<string, TourGroupSize> | null = null;
+  if (isPlaceFirstSample(canonicalId) && initialPlace?.tours?.length) {
+    const sizes = await loadTourGroupSizes(initialPlace.tours.map((t) => String(t.id)));
+    groupSizes = Object.fromEntries(sizes);
+  }
+
   return (
     <>
       {jsonLd && (
@@ -400,7 +409,7 @@ export default async function PlaceDetailPage({ params }: Props) {
       {/* Карточка v2 (макет Эскиза, слово владельца 12.12): текст посадочной и
           перекрёстная ссылка — внутри <main> карточки. Нижней полосы SOS нет:
           «SOS · 112» несёт шапка (владелец 12.12: «сос дублируеться»). */}
-      <PlaceDetailClient id={arkId} slug={canonicalId} initialPlace={initialPlace} landingHeading={landing?.h1 ?? null} closure={placeClosure(canonicalId)} leadAnswer={leadAnswer} mapNote={mapNote} mapRef={canonicalId}>
+      <PlaceDetailClient id={arkId} slug={canonicalId} initialPlace={initialPlace} landingHeading={landing?.h1 ?? null} closure={placeClosure(canonicalId)} leadAnswer={leadAnswer} mapNote={mapNote} mapRef={canonicalId} groupSizes={groupSizes}>
         {landing && (
           <div className={`${pageContainer('reading')} pb-10`}>
             <LandingContent landing={landing} tours={landingTours} showH1={false} />
