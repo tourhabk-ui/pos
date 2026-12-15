@@ -113,7 +113,7 @@ export const KAMCHATKA_URLS = {
   cheap_calendar: 'https://www.aviasales.ru/search/MOW0000PKC1?marker=402896',
 
   // Проживание
-  ostrovok_hotels: 'https://ostrovok.ru/hotel/russia/petropavlovsk_kamchatsky/',
+  ostrovok_hotels: 'https://ostrovok.ru/hotel/russia/petropavlovsk-kamchatsky/',
   sutochno_apts: 'https://sutochno.ru/petropavlovsk-kamchatskiy',
 
   // Экскурсии и активности

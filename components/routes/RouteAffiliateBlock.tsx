@@ -31,7 +31,7 @@ const SERVICES: Service[] = [
     icon: Hotel,
     label: 'Отели в Петропавловске',
     desc: 'Ostrovok — российский сервис бронирования',
-    url: `https://ostrovok.ru/hotel/russia/petropavlovsk_kamchatsky/?marker=${MARKER}`,
+    url: `https://ostrovok.ru/hotel/russia/petropavlovsk-kamchatsky/?marker=${MARKER}`,
     color: 'var(--ocean)',
   },
   {
