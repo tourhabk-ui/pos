@@ -25,6 +25,7 @@ import { GET as toursForDay } from '@/app/api/planner/tours-for-day/route';
 import { POST as validate } from '@/app/api/planner/validate/route';
 import { POST as tripExtras } from '@/app/api/planner/trip-extras/route';
 import { POST as companion } from '@/app/api/planner/companion/route';
+import { POST as lodgingNearby } from '@/app/api/planner/lodging-nearby/route';
 import { GET as dayOptions } from '@/app/api/planner/day-options/route';
 import { POST as editPhrase } from '@/app/api/planner/edit-phrase/route';
 import { POST as itinerary } from '@/app/api/planner/itinerary/route';
@@ -42,6 +43,7 @@ const DOORS: Array<{ path: string; method: 'GET' | 'POST'; handler: Handler; bod
   { path: '/api/planner/day-options', method: 'GET', handler: dayOptions, query: '?mode=same&activity_type=helicopter&zone=avachinsky&date=2026-11-26&participants=2' },
   { path: '/api/planner/itinerary', method: 'POST', handler: itinerary, body: { profile: {}, zones: [], days: [], warnings: [] } },
   { path: '/api/planner/edit-phrase', method: 'POST', handler: editPhrase, body: { phrase: 'без рыбалки', params: {}, days: [] } },
+  { path: '/api/planner/lodging-nearby', method: 'POST', handler: lodgingNearby, body: { days: [] } },
 ];
 
 let ip = 0;
