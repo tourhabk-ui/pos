@@ -57,12 +57,24 @@ export function AvachTourCompare({
   day,
   groups,
   placeName,
+  failed = false,
 }: {
   tours: PlaceTour[];
   day: string;
   groups: Record<string, TourGroupSize>;
   placeName: string;
+  failed?: boolean;
 }) {
+  if (failed) {
+    return (
+      <section id="tours" className={blockCls} data-place-block="tour-compare" aria-label={`Туры к месту «${placeName}» у разных операторов`}>
+        <h2 className={h2Cls}>Туры к этому месту: сравнение операторов</h2>
+        <p className="text-sm text-[var(--warning)]">
+          Туры к этому месту не загрузились — это сбой, а не «туров нет». Обновите страницу позже.
+        </p>
+      </section>
+    );
+  }
   const here = tours.filter((t) => t.linkKind === 'main_place' || t.linkKind === 'waypoint');
   if (here.length === 0) return null;
   const rows: Row[] = here.map((t) => ({ ...t, partnerName: t.operatorName }));

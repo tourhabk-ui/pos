@@ -4,10 +4,28 @@
  * /api/tours/[id] (maxGroupSize, groupSizeUnlimited). Только сервер.
  */
 import { pool } from '@/lib/db-pool';
+import { placeTourLinksSql } from '@/lib/places/place-tours';
 
 export interface TourGroupSize {
   maxParticipants: number | null;
   unlimited: boolean;
+}
+
+/**
+ * То же по месту (places.id): если серверный снимок карточки не загрузился,
+ * клиент дочитает туры сам, а размеры групп уже будут на странице.
+ */
+export async function loadPlaceTourGroupSizes(placePk: string): Promise<Map<string, TourGroupSize>> {
+  try {
+    const { rows } = await pool.query<{ id: string }>(
+      `SELECT DISTINCT l.tour_id::text AS id FROM ${placeTourLinksSql('$1')} l`,
+      [placePk],
+    );
+    return loadTourGroupSizes(rows.map((r) => String(r.id)));
+  } catch (err) {
+    console.error('[place-first-sample] связи туров места не прочитаны:', err instanceof Error ? err.message : String(err));
+    return new Map();
+  }
 }
 
 export async function loadTourGroupSizes(ids: string[]): Promise<Map<string, TourGroupSize>> {

@@ -414,7 +414,7 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
         <div data-place-block="first-screen">
           <PlaceHero
             compact
-            photoAlt={placeFirst && heroIsOwnerPhoto ? '' : undefined}
+            photoAltEmptyFor={placeFirst ? (src: string) => (place.photoCredits?.[src] ?? '').trim().toLowerCase() === 'владелец платформы' : undefined}
             placeId={place.id}
             name={place.name}
             locationType={place.locationType}
@@ -428,7 +428,7 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
             // знаем — подписи нет: «Wikimedia Commons» по умолчанию не
             // подставляется (14.09, подпись — утверждение о правах).
             credit={heroCredit ? <PhotoCredit {...heroCredit} /> : null}
-            captionFor={(src) => { const c = creditFor(src, place.photoCredits, place.photoRights, place.photoAttribution, isHeroPhoto); return placeFirst && (c?.author?.trim().toLowerCase() === 'владелец платформы' || heroIsOwnerPhoto) ? null : creditLine(c); }}
+            captionFor={(src) => { const c = creditFor(src, place.photoCredits, place.photoRights, place.photoAttribution, isHeroPhoto); return placeFirst && ((place.photoCredits?.[src] ?? c?.author ?? '').trim().toLowerCase() === 'владелец платформы') ? null : creditLine(c); }}
           />
 
           <div className="border-b border-[var(--border)] bg-[var(--bg-card)] px-4 pb-[14px] pt-3">
@@ -578,8 +578,8 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
           {placeFirst && <AvachHowAndWhen />}
         </Block>
 
-        {placeFirst && toursState !== 'failed' && (
-          <AvachTourCompare tours={place.tours} day={place.toursDay ?? offerOrderDay()} groups={groupSizes ?? {}} placeName={place.name} />
+        {placeFirst && (
+          <AvachTourCompare tours={place.tours} day={place.toursDay ?? offerOrderDay()} groups={groupSizes ?? {}} placeName={place.name} failed={toursState === 'failed'} />
         )}
         {placeFirst && <AvachPlaceCare rules={place.eco?.rules ?? null} />}
 

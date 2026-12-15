@@ -29,7 +29,7 @@ import { ownPlacePhoto } from '@/lib/images/own-image-url';
 import { zhPlaceAlternatePath } from '@/lib/zh/content';
 import { loadPlaceTours, goesToPlace } from '@/lib/places/place-tours';
 import { isPlaceFirstSample } from '@/lib/places/place-first-sample';
-import { loadTourGroupSizes, type TourGroupSize } from '@/lib/places/place-first-group-size';
+import { loadPlaceTourGroupSizes, type TourGroupSize } from '@/lib/places/place-first-group-size';
 
 interface Props {
   params: Promise<{ id: string }>;
@@ -394,8 +394,8 @@ export default async function PlaceDetailPage({ params }: Props) {
 
   // Образец сравнения: размер группы туров — только для Авачинского перевала.
   let groupSizes: Record<string, TourGroupSize> | null = null;
-  if (isPlaceFirstSample(canonicalId) && initialPlace?.tours?.length) {
-    const sizes = await loadTourGroupSizes(initialPlace.tours.map((t) => String(t.id)));
+  if (isPlaceFirstSample(canonicalId) && initialPlace?.id) {
+    const sizes = await loadPlaceTourGroupSizes(String(initialPlace.id));
     groupSizes = Object.fromEntries(sizes);
   }
 
