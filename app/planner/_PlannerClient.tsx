@@ -59,6 +59,7 @@ import { useMyReferralCode } from '@/hooks/useMyReferralCode';
 import { withReferral } from '@/lib/referral/link';
 import { extractContacts } from '@/lib/operators/profile-parse';
 import { TripExtrasSection, type ExtrasLoad } from './TripExtrasSection';
+import { PlannerLodgingProvider, DayLodgingNearby } from './DayLodgingNearby';
 import { GroupEstimateBlock } from '@/components/planner/GroupEstimate';
 import { dayPrice, dayPriceLine } from '@/lib/planner/day-price';
 import { estimateGroup, type EstimateProfile } from '@/lib/planner/estimate';
@@ -3284,6 +3285,7 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
                 </p>
               </div>
 
+              <PlannerLodgingProvider days={days}>
               <Reorder.Group
                 axis="y"
                 values={days}
@@ -3336,6 +3338,8 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
                           onPut={putOptionOnDay} onSwap={swapPlanDays} />
                         <DayCompare key={`compare-${planStart ? dayDateFrom(planStart, day) : ''}`} day={day} days={days} people={planPeople}
                           date={planStart ? dayDateFrom(planStart, day) : ''} onPut={putOptionOnDay} />
+                        {/* «Где переночевать рядом» — жильё Суточно.ру у мест дня; нет вариантов или выключено — ничего. */}
+                        <DayLodgingNearby day={day.day} />
                       </>
                     )}
                     onRef={(el) => {
@@ -3345,6 +3349,7 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
                   />
                 ))}
               </Reorder.Group>
+              </PlannerLodgingProvider>
 
               <SafetyBlock items={safetyBlock(days, recommendation.warnings ?? [])} planItems={splitPlanShape(recommendation.warnings ?? []).aboutPlan.map((w) => w.message)} />
 
