@@ -817,7 +817,7 @@ describe('платное ревью — только где ошибка сто�
       'errors', 'events', 'funnel', 'log', 'moderation', 'monitoring', 'observability', 'quality', 'server-errors', 'stats',
     ],
     'база, сборка, внешнее чтение без данных людей': [
-      'build', 'database', 'db', 'scraping', 'types', 'x', 'config.ts', 'database.ts', 'db-pool.ts', 'platform-settings.ts',
+      'build', 'database', 'db', 'lodging', 'scraping', 'types', 'x', 'config.ts', 'database.ts', 'db-pool.ts', 'platform-settings.ts',
     ],
   };
 
