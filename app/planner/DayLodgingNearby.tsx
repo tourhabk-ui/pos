@@ -17,6 +17,7 @@
 
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { ExternalLink } from 'lucide-react';
+import { logSwallowedFailure } from '@/lib/observability/swallowed';
 
 export interface LodgingOptionView {
   id: string;
@@ -92,7 +93,10 @@ export function PlannerLodgingProvider({ days, children }: { days: readonly DayL
       .then((j: { success?: boolean; data?: LodgingResponse } | null) => {
         setData(j?.success && j.data ? j.data : null);
       })
-      .catch(() => { /* блок просто не показывается */ });
+      .catch((err: unknown) => {
+        // Блок просто не показывается, но отказ назван.
+        if ((err as { name?: string } | null)?.name !== 'AbortError') logSwallowedFailure('planner-lodging-nearby', 'fetch', err);
+      });
     return () => ctrl.abort();
   }, [key]);
 
