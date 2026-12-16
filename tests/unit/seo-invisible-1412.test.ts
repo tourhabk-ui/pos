@@ -110,4 +110,4 @@ describe('5. /kamchatka-v-yanvare: dateModified', () => {
   });
 });
 // 14.12: добавлена обратная ссылка на /severnoe-siyanie-na-kamchatke (план Сыщика).
-const CONTENT_HASH = '7ba5c70221a5e6c5';
+const CONTENT_HASH = '87137603d2a335c4';
