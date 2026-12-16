@@ -132,3 +132,31 @@ describe('точка дня для подбора жилья', () => {
     expect(dayLodgingPoint({ day: 1, type: 'arrival', coords: [53.01, 158.65] })).toEqual({ lat: 53.01, lng: 158.65 });
   });
 });
+
+describe('где блок жилья не нужен (прогон 16.12)', () => {
+  it('у дня тура с проживанием и у многодневного тура точки нет', async () => {
+    const { dayLodgingPoint } = await import('@/app/planner/DayLodgingNearby');
+    const base = { type: 'activity', coords: [55.8, 160.3] as [number, number] };
+    expect(dayLodgingPoint({ ...base, day: 5, realTour: { lodgingIncluded: true, durationDays: 4 } })).toBeNull();
+    expect(dayLodgingPoint({ ...base, day: 6, realTour: { lodgingIncluded: null, durationDays: 4 } })).toBeNull();
+    expect(dayLodgingPoint({ ...base, day: 2, realTour: { lodgingIncluded: true, durationDays: 1 } })).toBeNull();
+    // Многодневный тур, где оператор прямо написал «без проживания», — жильё нужно.
+    expect(dayLodgingPoint({ ...base, day: 7, realTour: { lodgingIncluded: false, durationDays: 3 } })).toEqual({ lat: 55.8, lng: 160.3 });
+    // Однодневный тур — как раньше.
+    expect(dayLodgingPoint({ ...base, day: 3, realTour: { lodgingIncluded: null, durationDays: 1 } })).toEqual({ lat: 55.8, lng: 160.3 });
+  });
+
+  it('одинаковый набор вариантов — только у первого дня', async () => {
+    const { lodgingDaysToShow } = await import('@/app/planner/DayLodgingNearby');
+    const city = [{ id: '1' }, { id: '2' }, { id: '3' }];
+    const show = lodgingDaysToShow([
+      { day: 3, options: [...city].reverse() },
+      { day: 1, options: city },
+      { day: 2, options: [{ id: '9' }] },
+      { day: 4, options: [] },
+      { day: 7, options: city },
+    ]);
+    expect(show).toEqual({ 1: true, 2: true });
+  });
+});
+
