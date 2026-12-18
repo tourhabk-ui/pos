@@ -166,7 +166,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   // организация, сайт vedarai.ru» на чужом домене приписала бы сайт партнёра
   // Ведару. Свою разметку организации ставит сама страница партнёра.
   const onPartnerSite = partnerSiteOfRequest(requestHeaders) !== null;
-  // Новостной канал в подвале: в РФ — MAX, иначе Telegram (lib/seo/news-channel).
+  // Новостной канал в подвале: канал MAX для всех (lib/seo/news-channel).
   const newsChannel = newsChannelForRequest(requestHeaders);
   // WebMCP (lib/webmcp): ключ пробного запуска Chrome — из переменной
   // окружения, пустая — тега нет. На домене партнёра нет ни ключа, ни

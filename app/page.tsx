@@ -129,7 +129,7 @@ export default async function Page() {
       return null;
     }),
   ]);
-  // Новостной канал в подвале: в РФ — MAX, иначе Telegram (lib/seo/news-channel).
+  // Новостной канал в подвале: канал MAX для всех (lib/seo/news-channel).
   const newsChannel = newsChannelForRequest(await headers());
 
   return (

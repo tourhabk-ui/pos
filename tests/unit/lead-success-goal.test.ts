@@ -82,10 +82,11 @@ describe('вызовы стоят после успешного ответа с�
 });
 
 describe('футер', () => {
-  it('Telegram-канал — t.me/kamchatka_real, старого kamchatourhub нет', () => {
+  it('новостной канал — MAX, Telegram-канала и старого kamchatourhub нет', () => {
     const footer = read('components/layout/Footer.tsx');
     // Канал — из пропа newsChannel (lib/seo/news-channel); умолчание — реестр.
-    expect(footer).toContain('ORGANIZATION_PROFILES.telegramChannel');
+    expect(footer).toContain('ORGANIZATION_PROFILES.maxChannel');
+    expect(footer).not.toContain('ORGANIZATION_PROFILES.telegramChannel');
     expect(footer).toContain('ORGANIZATION_PROFILES.telegramSupport');
     expect(footer).toContain('href={newsChannel.href}');
     expect(footer).toContain('@kuzmichai_bot');

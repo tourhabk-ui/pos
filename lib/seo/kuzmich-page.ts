@@ -62,7 +62,7 @@ export const KUZMICH_SECTIONS: readonly { id: string; heading: string; paragraph
     paragraphs: [
       'Кузьмич доступен в трёх каналах. На сайте напишите вопрос в поле на этой странице. В Telegram откройте бота @kuzmichai_bot. В MAX откройте бота по адресу max.ru/id4101147649_bot. По данным платформы диалог в этих каналах ведётся с единым контекстом.',
       'В чате на сайте и в MAX Кузьмич может сам провести заявку на тур: спросит тур, дату, число людей, имя и телефон, покажет сводку и отправит заявку только после отдельного согласия человека и согласия на обработку персональных данных. В Telegram имя и телефон он не собирает и даёт ссылку на уже заполненную форму заявки. Это заявка, а не мгновенная бронь: дату, места и условия подтверждает оператор тура, оплата — только после подтверждения.',
-      'Если удобнее говорить с человеком, оставьте заявку на сайте: её получит менеджер. Новости и контакты платформы также есть в Telegram-канале t.me/kamchatka_real и на странице Ведара в MAX max.ru/id4101147649_biz.',
+      'Если удобнее говорить с человеком, оставьте заявку на сайте: её получит менеджер. Новости и контакты платформы также есть в канале Ведара в MAX max.ru/id4101147649_biz.',
     ],
   },
   {
@@ -137,7 +137,6 @@ export const KUZMICH_RELATED_LINKS = [
 export const KUZMICH_TEXT_LINKS = [
   { text: '@kuzmichai_bot', href: 'https://t.me/kuzmichai_bot?start=lead', external: true },
   { text: 'max.ru/id4101147649_bot', href: 'https://max.ru/id4101147649_bot?start=lead', external: true },
-  { text: 't.me/kamchatka_real', href: 'https://t.me/kamchatka_real', external: true },
   { text: 'max.ru/id4101147649_biz', href: 'https://max.ru/id4101147649_biz', external: true },
   { text: 'vedarai.ru/api/mcp', href: 'https://vedarai.ru/api/mcp', external: false },
   { text: 'странице MCP', href: '/mcp', external: false },

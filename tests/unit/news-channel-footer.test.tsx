@@ -1,6 +1,6 @@
 /**
- * Подвал сайта показывает ОДИН новостной канал: в РФ — MAX, иначе Telegram
- * (слово владельца 28.11). Канал считает сервер (newsChannelForRequest) и
+ * Подвал сайта показывает ОДИН новостной канал — MAX для всех посетителей
+ * (решение владельца 14.12: «да с 01.01 закрываем тг каналы»). Канал считает сервер (newsChannelForRequest) и
  * передаёт пропом: подвал живёт и в клиентском дереве карточки тура, где
  * `headers()` звать нельзя, а переменные окружения не `NEXT_PUBLIC`.
  *
@@ -32,11 +32,11 @@ const hrefs = (root: HTMLElement) => [...root.querySelectorAll('a')].map((a) => 
 afterEach(() => { cleanup(); lang.v = null; vi.unstubAllEnvs(); });
 
 describe('подвал: одна ссылка на новостной канал', () => {
-  it('без пропа — Telegram-канал из реестра, канала MAX нет, поддержка на месте', () => {
+  it('без пропа — канал MAX из реестра, Telegram-канала нет, поддержка на месте', () => {
     vi.stubEnv('TELEGRAM_CHANNEL_LINK', 'https://t.me/from_env');
     const { container } = render(<Footer />);
-    expect(screen.getByRole('link', { name: NEWS_CHANNEL_LABELS.telegram }).getAttribute('href')).toBe(TG);
-    expect(hrefs(container)).not.toContain(MAX);
+    expect(screen.getByRole('link', { name: NEWS_CHANNEL_LABELS.max }).getAttribute('href')).toBe(MAX);
+    expect(hrefs(container)).not.toContain(TG);
     // Подвал окружение не читает: переменная действует только на сервере.
     expect(hrefs(container)).not.toContain('https://t.me/from_env');
     expect(hrefs(container)).toContain(ORGANIZATION_PROFILES.telegramSupport);
@@ -50,10 +50,10 @@ describe('подвал: одна ссылка на новостной канал
     expect(hrefs(container)).toContain(ORGANIZATION_PROFILES.telegramSupport);
   });
 
-  it('посетитель не из РФ — «Telegram-канал», канала MAX нет', () => {
+  it('посетитель не из РФ — тоже «Канал в MAX», Telegram-канала нет', () => {
     const { container } = render(<Footer newsChannel={newsChannelForRequest(new Headers({ 'accept-language': 'en-US' }))} />);
-    expect(screen.getByRole('link', { name: 'Telegram-канал' }).getAttribute('href')).toBe(TG);
-    expect(hrefs(container)).not.toContain(MAX);
+    expect(screen.getByRole('link', { name: 'Канал в MAX' }).getAttribute('href')).toBe(MAX);
+    expect(hrefs(container)).not.toContain(TG);
   });
 });
 
@@ -65,12 +65,12 @@ describe('низ каталога считает канал по заголов�
     expect(hrefs(container)).not.toContain(TG);
   });
 
-  it('en и пустые заголовки — Telegram', async () => {
+  it('en и пустые заголовки — тоже MAX', async () => {
     for (const v of ['en', null]) {
       lang.v = v;
       const { container } = render(await CatalogFooter());
-      expect(hrefs(container)).toContain(TG);
-      expect(hrefs(container)).not.toContain(MAX);
+      expect(hrefs(container)).toContain(MAX);
+      expect(hrefs(container)).not.toContain(TG);
       cleanup();
     }
   });

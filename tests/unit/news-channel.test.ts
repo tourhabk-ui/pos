@@ -14,7 +14,6 @@ import { ORGANIZATION_PROFILES, ORGANIZATION_SAME_AS } from '@/lib/seo/organizat
 import {
   adaptNewsChannelLinks,
   newsChannelForRequest,
-  newsChannelDestForRequest,
   NEWS_CHANNEL_LABELS,
 } from '@/lib/seo/news-channel';
 import { crossLinkedTexts } from '@/lib/notifications/telegram-channel';
@@ -131,7 +130,7 @@ describe('адрес канала: реестр, переменная окруж
     vi.stubEnv('TELEGRAM_CHANNEL_LINK', '');
     expect(adaptNewsChannelLinks('@kamchatka_real', 'max')).toBe(MAX);
     expect(newsChannelForRequest(new Headers({ 'accept-language': 'ru' })).href).toBe(MAX);
-    expect(newsChannelForRequest(new Headers()).href).toBe(TG);
+    expect(newsChannelForRequest(new Headers()).href).toBe(MAX);
   });
 
   it('заданная переменная — адрес назначения', () => {
@@ -140,7 +139,7 @@ describe('адрес канала: реестр, переменная окруж
     expect(adaptNewsChannelLinks('Канал: https://t.me/kamchatka_real', 'max')).toBe('Канал: https://max.ru/vedar_test');
     expect(adaptNewsChannelLinks('Канал: https://max.ru/id4101147649_biz', 'telegram')).toBe('Канал: https://t.me/vedar_test');
     expect(newsChannelForRequest(new Headers({ 'accept-language': 'ru-RU' })).href).toBe('https://max.ru/vedar_test');
-    expect(newsChannelForRequest(new Headers({ 'accept-language': 'en' })).href).toBe('https://t.me/vedar_test');
+    expect(newsChannelForRequest(new Headers({ 'accept-language': 'en' })).href).toBe('https://max.ru/vedar_test');
   });
 
   it('переменная не ссылка — адрес реестра и одна строка в лог', () => {
@@ -184,48 +183,22 @@ describe('crossLinkedTexts: в каждом канале — свой канал
   });
 });
 
-describe('сайт: какой канал показать посетителю', () => {
-  const dest = (h: Record<string, string>) => newsChannelDestForRequest(new Headers(h));
-
+describe('сайт: канал подвала — MAX для всех посетителей (решение владельца 14.12)', () => {
   it.each([
-    'cf-ipcountry', 'cloudfront-viewer-country', 'x-vercel-ip-country', 'x-appengine-country', 'x-country-code',
-  ])('страна RU в %s — MAX, другая — Telegram даже при ru-RU', (name) => {
-    expect(dest({ [name]: 'RU' })).toBe('max');
-    expect(dest({ [name]: 'ru' })).toBe('max');
-    expect(dest({ [name]: 'DE', 'accept-language': 'ru-RU' })).toBe('telegram');
-  });
-
-  it('первый найденный заголовок страны решает', () => {
-    expect(dest({ 'cf-ipcountry': 'KZ', 'x-country-code': 'RU' })).toBe('telegram');
-    expect(dest({ 'cf-ipcountry': '', 'x-country-code': 'RU' })).toBe('max');
-  });
-
-  it('без страны — первый язык браузера', () => {
-    expect(dest({ 'accept-language': 'ru' })).toBe('max');
-    expect(dest({ 'accept-language': 'ru-RU,ru;q=0.9,en;q=0.8' })).toBe('max');
-    expect(dest({ 'accept-language': 'RU-ru' })).toBe('max');
-    for (const lang of ['ru-KZ', 'ru-BY', 'ru-UA', 'ru-KZ,ru-RU;q=0.9', 'en-US,ru;q=0.9', 'zh-CN', 'en', '*', ';;', '']) {
-      expect(dest({ 'accept-language': lang }), lang).toBe('telegram');
-    }
-  });
-
-  it('пустые заголовки — Telegram', () => {
-    expect(newsChannelDestForRequest(new Headers())).toBe('telegram');
-  });
-
-  it('раздел /en и /zh — Telegram даже при ru-RU', () => {
-    expect(dest({ 'x-vedar-pathname': '/zh/tours/avacha', 'accept-language': 'ru-RU' })).toBe('telegram');
-    expect(dest({ 'x-vedar-pathname': '/en/places', 'accept-language': 'ru-RU' })).toBe('telegram');
-    expect(dest({ 'x-vedar-pathname': '/en', 'cf-ipcountry': 'RU' })).toBe('telegram');
-    expect(dest({ 'x-vedar-pathname': '/catalog', 'accept-language': 'ru-RU' })).toBe('max');
-  });
-
-  it('ссылка подвала — адрес и подпись своего канала', () => {
-    expect(newsChannelForRequest(new Headers({ 'accept-language': 'ru-RU' })))
+    {},
+    { 'accept-language': 'ru-RU' },
+    { 'accept-language': 'en-US' },
+    { 'accept-language': 'zh-CN' },
+    { 'cf-ipcountry': 'DE', 'accept-language': 'ru-RU' },
+    { 'x-vedar-pathname': '/en/places', 'accept-language': 'ru-RU' },
+    { 'x-vedar-pathname': '/zh/tours/avacha' },
+  ])('заголовки %j — «Канал в MAX», Telegram-канала нет', (h) => {
+    expect(newsChannelForRequest(new Headers(h as Record<string, string>)))
       .toEqual({ href: MAX, label: NEWS_CHANNEL_LABELS.max });
-    expect(newsChannelForRequest(new Headers({ 'accept-language': 'en' })))
-      .toEqual({ href: TG, label: NEWS_CHANNEL_LABELS.telegram });
-    expect(NEWS_CHANNEL_LABELS).toEqual({ telegram: 'Telegram-канал', max: 'Канал в MAX' });
+  });
+
+  it('без заголовков — тоже MAX', () => {
+    expect(newsChannelForRequest()).toEqual({ href: MAX, label: NEWS_CHANNEL_LABELS.max });
   });
 
   it('язык и страна не пишутся в лог', () => {
@@ -236,9 +209,10 @@ describe('сайт: какой канал показать посетителю'
   });
 });
 
-describe('разметка организации не тронута', () => {
-  it('в sameAs оба канала', () => {
-    expect(ORGANIZATION_SAME_AS).toContain(TG);
+describe('разметка организации', () => {
+  it('в sameAs канал MAX и бот поддержки, Telegram-канала нет (решение владельца 14.12)', () => {
+    expect(ORGANIZATION_SAME_AS).not.toContain(TG);
     expect(ORGANIZATION_SAME_AS).toContain(MAX);
+    expect(ORGANIZATION_SAME_AS).toContain(ORGANIZATION_PROFILES.telegramSupport);
   });
 });

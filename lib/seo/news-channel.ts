@@ -1,17 +1,17 @@
 /**
- * Новостной канал Ведара: какой показать и куда вести ссылку (слово владельца
- * 28.11: «в РФ в постах и на сайте ставить канал MAX, в других странах —
- * Telegram»).
+ * Новостной канал Ведара: куда вести ссылку на сайте и в постах.
  *
- * Два правила, оба без сети и без хранения:
- *  - пост: в тексте, который уходит в канал MAX, корень Telegram-канала
- *    заменяется корнем канала MAX, и наоборот (`adaptNewsChannelLinks`).
- *    Меняется только корень канала: ссылка на конкретный пост
- *    `t.me/kamchatka_real/444` в MAX не живёт, её не трогаем;
- *  - сайт: посетителю из РФ — канал MAX, остальным — Telegram
- *    (`newsChannelForRequest`). Страна по заголовку прокси, если он есть,
- *    иначе по первому языку браузера; не знаем — Telegram, потому что MAX вне
- *    РФ часто недоступен.
+ * Сайт: подвал ведёт в канал MAX для всех посетителей (решение владельца
+ * 14.12: «да с 01.01 закрываем тг каналы» — публичные ссылки на
+ * Telegram-канал Ведара заменяются каналом MAX до запрета ФАС). Прежде
+ * (слово владельца 28.11) канал выбирался по стране: в РФ — MAX, иначе
+ * Telegram.
+ *
+ * Посты: в тексте, который уходит в канал MAX, корень Telegram-канала
+ * заменяется корнем канала MAX, и наоборот (`adaptNewsChannelLinks`).
+ * Меняется только корень канала: ссылка на конкретный пост
+ * `t.me/kamchatka_real/444` в MAX не живёт, её не трогаем. Публикации в
+ * сами Telegram-каналы останавливает lib/notifications/telegram-channels-guard.
  *
  * Адреса — из `ORGANIZATION_PROFILES`, единственного реестра. Переменные
  * `TELEGRAM_CHANNEL_LINK` / `MAX_CHANNEL_LINK` могут переопределить адрес и
@@ -19,12 +19,10 @@
  * дереве карточки тура, а эти переменные не `NEXT_PUBLIC`. Подвал импортирует
  * отсюда только тип.
  *
- * Разметка организации (`ORGANIZATION_SAME_AS`) этим модулем не меняется:
- * там остаются оба канала.
+ * Разметка организации (`ORGANIZATION_SAME_AS`) этим модулем не меняется.
  */
 
 import { ORGANIZATION_PROFILES } from '@/lib/seo/organization-profiles';
-import { htmlLangForPath, ROOT_LANG_HEADER } from '@/lib/i18n/root-lang';
 
 export type NewsChannelDest = 'telegram' | 'max';
 
@@ -135,42 +133,7 @@ export function adaptNewsChannelLinks(text: string, dest: NewsChannelDest): stri
 
 // ── Сайт ─────────────────────────────────────────────────────────────────────
 
-/** Заголовки страны, которые ставят распространённые прокси. Timeweb их сейчас не шлёт. */
-const COUNTRY_HEADERS = [
-  'cf-ipcountry',
-  'cloudfront-viewer-country',
-  'x-vercel-ip-country',
-  'x-appengine-country',
-  'x-country-code',
-] as const;
-
-/** Первый (предпочтительный) тег Accept-Language: русский без региона или с регионом RU. */
-function prefersRussianInRussia(acceptLanguage: string | null): boolean {
-  const first = acceptLanguage?.split(',')[0]?.split(';')[0]?.trim().toLowerCase();
-  if (!first) return false;
-  const [lang, ...rest] = first.split('-');
-  if (lang !== 'ru') return false;
-  const region = rest.find((s) => /^[a-z]{2}$/.test(s) || /^\d{3}$/.test(s));
-  return region === undefined || region === 'ru';
-}
-
-/**
- * Куда вести посетителя. Раздел `/en` или `/zh` — Telegram при любом языке
- * браузера. Иначе страна из заголовка прокси, если он пришёл; иначе первый
- * язык браузера. Не знаем — Telegram. Ни IP, ни язык не логируются и не
- * сохраняются.
- */
-export function newsChannelDestForRequest(headers: RequestHeaders): NewsChannelDest {
-  if (htmlLangForPath(headers.get(ROOT_LANG_HEADER)) !== 'ru') return 'telegram';
-  for (const name of COUNTRY_HEADERS) {
-    const country = headers.get(name)?.trim();
-    if (country) return country.toUpperCase() === 'RU' ? 'max' : 'telegram';
-  }
-  return prefersRussianInRussia(headers.get('accept-language')) ? 'max' : 'telegram';
-}
-
-/** Ссылка подвала для этого запроса: адрес и подпись. Только на сервере. */
-export function newsChannelForRequest(headers: RequestHeaders): NewsChannelLink {
-  const dest = newsChannelDestForRequest(headers);
-  return { href: channelUrl(dest), label: NEWS_CHANNEL_LABELS[dest] };
+/** Ссылка подвала: канал MAX для всех посетителей, адрес и подпись. Только на сервере. */
+export function newsChannelForRequest(_headers?: RequestHeaders): NewsChannelLink {
+  return { href: channelUrl('max'), label: NEWS_CHANNEL_LABELS.max };
 }

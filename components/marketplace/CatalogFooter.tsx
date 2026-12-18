@@ -17,8 +17,8 @@ import { catalogCompactGuideOmitPaths } from '@/lib/landings/landings';
  * публикует BottomNav), чтобы реквизиты не лежали под ним. Отступ остался
  * с запасом: плавающей кнопки заявки больше нет (19.10).
  *
- * Серверный: новостной канал подвала считается по заголовкам запроса — в РФ
- * MAX, иначе Telegram (lib/seo/news-channel).
+ * Серверный: новостной канал подвала — канал MAX для всех посетителей
+ * (lib/seo/news-channel).
  */
 export async function CatalogFooter() {
   const newsChannel = newsChannelForRequest(await headers());
