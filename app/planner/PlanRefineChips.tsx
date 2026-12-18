@@ -11,7 +11,7 @@ import { useRef, useState } from 'react';
 import { Loader2, Undo2 } from 'lucide-react';
 import type { DayPlan } from './planner-types';
 import { countEmptyPlanDays, fillFreePlanDays } from '@/lib/planner/fill-free-days';
-import type { SelfPlace } from '@/lib/planner/self-fill';
+import type { SelfPlace } from '@/lib/planner/self-place-day';
 import { loadDayOptions } from './DayCompare';
 import { dayWithOption, isMultiDayTourDay, type CompareDay } from '@/lib/planner/day-options';
 import { swapDays, type PlanBDay } from '@/lib/planner/weather-plan-b';

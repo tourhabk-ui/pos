@@ -13,7 +13,7 @@
  */
 import { FREE_DAY_TITLE } from '@/lib/planner/calendar-days';
 import { NO_SELF_ROUTE_DAY_TITLE, NO_TOUR_DAY_TITLE } from '@/lib/planner/honest-days';
-import { selfPlaceDay, type SelfPlace } from '@/lib/planner/self-fill';
+import { selfPlaceDay, type SelfPlace } from '@/lib/planner/self-place-day';
 import {
   emptyLedger, noteGap, noteVariety, pickVariedPlace, placedVariety, placeVarietyKey,
 } from '@/lib/planner/day-variety';
