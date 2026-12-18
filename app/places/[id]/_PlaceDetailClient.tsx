@@ -41,6 +41,8 @@ import { permitNotRequired } from '@/lib/places/own-permit';
 import { AvachHowAndWhen, AvachTourCompare, AvachPlaceCare, AvachQuieter } from '@/components/places/PlaceFirstSample';
 import { isPlaceFirstSample } from '@/lib/places/place-first-sample';
 import { usePlaceFirstGroupSizes } from '@/components/places/PlaceFirstGroupSizes';
+import PlaceTripsterExcursions from '@/components/places/PlaceTripsterExcursions';
+import type { PlaceTripsterBlockData } from '@/lib/integrations/tripster-place-excursions';
 
 /*
  * КАРТОЧКА МЕСТА v2 — ПЯТЬ ЧИСТЫХ БЛОКОВ (макет Эскиза 04-place-stalo,
@@ -220,7 +222,7 @@ export function placeFirstFacts(place: Pick<PlaceData, 'id' | 'safety' | 'volcan
  * заголовок посадочной, тот же, что Article.headline; шаблонные «Вопросы и
  * ответы» тогда не рисуются: FAQPage один — из текста посадочной (Сыщик 21.11).
  */
-export default function PlaceDetailClient({ id, slug = null, initialPlace = null, landingHeading = null, closure = null, leadAnswer = null, mapNote = null, mapRef = null, children = null }: { children?: React.ReactNode; id: string; slug?: string | null; initialPlace?: PlaceData | null; landingHeading?: string | null; closure?: RouteClosure | null; leadAnswer?: PlaceSearchMeta['leadAnswer'] | null; mapNote?: PlaceSearchMeta['mapNote'] | null; mapRef?: string | null }) {
+export default function PlaceDetailClient({ id, slug = null, initialPlace = null, landingHeading = null, closure = null, leadAnswer = null, mapNote = null, mapRef = null, tripster = null, children = null }: { children?: React.ReactNode; id: string; slug?: string | null; initialPlace?: PlaceData | null; landingHeading?: string | null; closure?: RouteClosure | null; leadAnswer?: PlaceSearchMeta['leadAnswer'] | null; mapNote?: PlaceSearchMeta['mapNote'] | null; mapRef?: string | null; tripster?: PlaceTripsterBlockData | null }) {
   // Ссылка «назад» — в тот список, откуда пришли (страница, фильтры), не в голый раздел.
   // Только список мест: «← Все места» ведёт на /places, а не в каталог маршрутов (v2.1).
   const groupSizes = usePlaceFirstGroupSizes();
@@ -682,6 +684,12 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
         )}
 
         {placeFirst && <AvachQuieter />}
+
+        {/* Экскурсии на Tripster — отдельная карточка после «Маршруты и места рядом»,
+            перед «Вопросы и ответы» (макет Эскиза, слово владельца 18.12 «Да, одобряю
+            такой блок Tripster на страницах мест»). Данные приходят с сервера, весь
+            список — в серверном HTML, включая свёрнутое. Блок «Туры к этому месту» выше не меняется. */}
+        <PlaceTripsterExcursions data={tripster} />
 
         {/* ═══ 5. ВОПРОСЫ И ОТВЕТЫ ═══ Нативный <details> в SSR HTML, один FAQPage. */}
         {faqItems.length > 0 && (

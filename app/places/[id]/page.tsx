@@ -30,6 +30,8 @@ import { ownPlacePhoto } from '@/lib/images/own-image-url';
 import { zhPlaceAlternatePath } from '@/lib/zh/content';
 import { loadPlaceTours, goesToPlace } from '@/lib/places/place-tours';
 import { isPlaceFirstSample } from '@/lib/places/place-first-sample';
+import { loadPlaceTripsterBlock } from '@/lib/integrations/tripster-place-block';
+import { operatorToursItemListJsonLd, tripsterItemListJsonLd } from '@/lib/integrations/tripster-place-jsonld';
 import { loadPlaceTourGroupSizes, type TourGroupSize } from '@/lib/places/place-first-group-size';
 
 interface Props {
@@ -400,6 +402,11 @@ export default async function PlaceDetailPage({ params }: Props) {
     groupSizes = Object.fromEntries(sizes);
   }
 
+  // Экскурсии Tripster к этому месту — только при включённом публичном показе.
+  const tripster = await loadPlaceTripsterBlock(initialPlace?.name ?? null);
+  const tripsterLd = tripsterItemListJsonLd(tripster);
+  const operatorToursLd = initialPlace?.toursState === 'failed' ? null : operatorToursItemListJsonLd(initialPlace?.tours, initialPlace?.toursDay ?? undefined);
+
   return (
     <>
       {jsonLd && (
@@ -407,11 +414,13 @@ export default async function PlaceDetailPage({ params }: Props) {
       )}
       {pageLd && <JsonLd data={pageLd} />}
       {breadcrumbItems && <BreadcrumbJsonLd items={breadcrumbItems} />}
+      {tripsterLd && <JsonLd data={tripsterLd} />}
+      {operatorToursLd && <JsonLd data={operatorToursLd} />}
       {/* Карточка v2 (макет Эскиза, слово владельца 12.12): текст посадочной и
           перекрёстная ссылка — внутри <main> карточки. Нижней полосы SOS нет:
           «SOS · 112» несёт шапка (владелец 12.12: «сос дублируеться»). */}
       <PlaceFirstGroupSizesProvider value={groupSizes}>
-      <PlaceDetailClient id={arkId} slug={canonicalId} initialPlace={initialPlace} landingHeading={landing?.h1 ?? null} closure={placeClosure(canonicalId)} leadAnswer={leadAnswer} mapNote={mapNote} mapRef={canonicalId}>
+      <PlaceDetailClient id={arkId} slug={canonicalId} initialPlace={initialPlace} landingHeading={landing?.h1 ?? null} closure={placeClosure(canonicalId)} leadAnswer={leadAnswer} mapNote={mapNote} mapRef={canonicalId} tripster={tripster}>
         {landing && (
           <div className={`${pageContainer('reading')} pb-10`}>
             <LandingContent landing={landing} tours={landingTours} showH1={false} />
