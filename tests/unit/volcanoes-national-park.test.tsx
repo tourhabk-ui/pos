@@ -25,7 +25,7 @@ import { join } from 'node:path';
 import PlaceEco from '@/components/places/PlaceEco';
 import ParkPermitAction from '@/components/safety/ParkPermitAction';
 import { parkKindLabel } from '@/lib/parks/park-kind';
-import { federalizedPark } from '@/lib/safety/park-permit';
+import { federalizedPark, FEDERAL_PERMIT_UNKNOWN_RU } from '@/lib/safety/park-permit';
 import { descriptionVoice } from '@/lib/places/description-voice';
 import { composeAccessText } from '@/lib/places/access-text';
 
@@ -109,16 +109,21 @@ describe('места внутри контуров', () => {
 });
 
 describe('карточка маршрута: оговорка о переходе', () => {
-  it('маршрут «Ключевского» — оговорка со ссылкой на источник, прежние способы остаются', () => {
+  it('маршрут «Ключевского» — оговорка со ссылкой на источник; с 17.12.2026 — управление Кроноцкого заповедника, без способов КГБУ', () => {
     // 1250: имя парка и дата постановления стали известны (проба 874) —
-    // оговорка называет их, а порядок разрешений по-прежнему «не объявлен».
+    // оговорка называет их. 17.12.2026 Кроноцкий заповедник сообщил, что
+    // парк перешёл под его управление; «Зелёная кнопка» КГБУ не называется.
     render(<ParkPermitAction title="Вулкан Ключевская сопка" parkName="Ключевской" />);
     expect(document.body.textContent).toMatch(/С октября 2026 года «Ключевской» — часть национального парка «Вулканы Камчатки» в ведении Минприроды России/);
-    expect(document.body.textContent).toMatch(/Как теперь выдаются разрешения, ещё не объявлено/);
-    expect(document.body.textContent).toMatch(/положение о парке Минприроды должно утвердить в течение шести месяцев/);
+    expect(document.body.textContent).toContain(FEDERAL_PERMIT_UNKNOWN_RU);
+    expect(document.body.textContent).toMatch(/перешёл под управление этого учреждения/);
+    expect(document.body.textContent).toMatch(/после утверждения паспортов маршрутов в Минприроды России/);
+    expect(document.body.textContent).not.toMatch(/ещё не объявлено/);
     expect(screen.getByRole('link', { name: /постановление Правительства России от 9 октября 2026 года/ }).getAttribute('href'))
       .toBe('https://www.interfax.ru/russia/1121613');
-    expect(screen.getAllByRole('link', { name: /Android/ }).length).toBeGreaterThan(0);
+    expect(screen.queryAllByRole('link', { name: /Android/ })).toHaveLength(0);
+    expect(screen.getByRole('link', { name: /17\.12\.2026/ }).getAttribute('href'))
+      .toBe('https://kronoki.ru/ru/news/newswire/3991.html');
   });
 
   it('Налычево и федеральный заказник-тёзка — без оговорки', () => {

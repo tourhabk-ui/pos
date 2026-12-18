@@ -214,13 +214,13 @@ describe('слова условий', () => {
     expect(text).not.toContain(GREEN_BUTTON.name);
     expect(text).toContain(PERMIT_NOT_MCHS_RU);
   });
-  it('федеральный парк: сказано, что порядок не объявлен, и способы названы прежними', () => {
+  it('федеральный парк: управление Кроноцкого заповедника и статус разрешений, способы КГБУ не называются', () => {
     const lines = routePermitLines(routePermitCase({ title: 'Вулкан Горелый', parkName: 'Южно-Камчатский' }, null));
     expect(lines[0]).toContain('«Южно-Камчатский» — часть национального парка «Вулканы Камчатки» в ведении Минприроды России');
     expect(lines[0]).toContain(FEDERAL_PERMIT_UNKNOWN_RU);
-    expect(lines[1]).toBe(`Способы, которыми разрешение выдавал ${PARK_PERMIT_SOURCE.authority} (${PARK_PERMIT_SOURCE.asOf}):`);
-    expect(lines.join('\n')).not.toContain('Способы получить разрешение:');
-    expect(lines.slice(2, 2 + PARK_PERMIT_CHANNELS.length)).toEqual(kgbuChannelLines());
+    expect(lines[0]).toContain('https://kronoki.ru/ru/news/newswire/3991.html');
+    expect(lines).toHaveLength(2);
+    expect(lines.join('\n')).not.toContain(GREEN_BUTTON.name);
   });
   it('Вачкажец и свободная зона: «не требуется» с названным основанием', () => {
     const vach = routePermitLines(routePermitCase({ title: 'Горный массив Вачкажец', parkName: 'Вачкажец' }, null));

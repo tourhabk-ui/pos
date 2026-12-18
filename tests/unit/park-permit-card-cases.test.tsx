@@ -183,9 +183,11 @@ describe('парк в федеральном ведении — утвержде
   const input = { title: 'Вулкан Горелый', parkName: 'Южно-Камчатский' };
   const { t, links } = shot(<ParkPermitAction {...input} permit={caseOf(input, null)} />);
 
-  it('оговорка о ведении, «Зелёная кнопка» и «Нужны оба» — на месте; условных слов нет', () => {
+  it('статус разрешений по сообщению Кроноцкого заповедника и «Нужны оба» — на месте; «Зелёной кнопки» и условных слов нет', () => {
     expect(t).toContain(FEDERAL_PERMIT_UNKNOWN_RU);
-    expect(links).toContain(GREEN_BUTTON.androidUrl);
+    expect(links).not.toContain(GREEN_BUTTON.androidUrl);
+    expect(links).toContain('https://kronoki.ru/ru/news/newswire/3991.html');
+    expect(t).not.toContain('Другие способы получить разрешение');
     expect(t).toContain('Нужны оба.');
     expect(t).not.toContain(KGBU_IF_IN_PARK_RU);
   });

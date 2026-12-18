@@ -46,6 +46,7 @@ import {
   KRONOKI_REQUESTS,
   KRONOKI_ORDER_RU,
   FEDERAL_PERMIT_UNKNOWN_RU,
+  VOLCANOES_NP_KRONOKI_NEWS,
 } from '@/lib/safety/park-permit';
 import {
   permitCardWording,
@@ -214,6 +215,23 @@ export default function ParkPermitAction({
     );
   }
 
+  // Кластеры национального парка «Вулканы Камчатки» под управлением
+  // Кроноцкого заповедника (17.12.2026): «Зелёная кнопка» краевого КГБУ
+  // для них не называется — вместо неё сообщение о статусе разрешений.
+  if (variant === 'compact' && rule.kind === 'park' && rule.federal) {
+    return (
+      <a
+        href={VOLCANOES_NP_KRONOKI_NEWS.url}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="inline-flex min-h-[44px] items-center gap-1.5 py-1 text-sm font-semibold text-[var(--success)] hover:underline"
+      >
+        <Ticket className="h-3.5 w-3.5" aria-hidden />
+        Разрешения национального парка: сообщение от 17.12.2026
+      </a>
+    );
+  }
+
   if (variant === 'compact') {
     return (
       <span className="inline-flex flex-wrap items-center gap-x-3">
@@ -372,9 +390,13 @@ export default function ParkPermitAction({
             <a href={federal.url} target="_blank" rel="noopener noreferrer" className="underline hover:text-[var(--ocean)]">
               {federal.source}
             </a>
-            ). {FEDERAL_PERMIT_UNKNOWN_RU}
+            ). {FEDERAL_PERMIT_UNKNOWN_RU}{' '}
+            <a href={VOLCANOES_NP_KRONOKI_NEWS.url} target="_blank" rel="noopener noreferrer" className="underline hover:text-[var(--ocean)]">
+              {VOLCANOES_NP_KRONOKI_NEWS.title}
+            </a>
           </p>
         )}
+        {!federal && (
         <div className="flex flex-col gap-3 sm:flex-row">
           {stores.map((st) => (
             <a
@@ -402,13 +424,16 @@ export default function ParkPermitAction({
             </a>
           )}
         </div>
+        )}
 
         {/* Одна строка вместо абзаца: что это за кнопка и куда она ведёт.
             Нет адреса под iPhone — сказано прямо, а не ссылкой наугад. */}
+        {!federal && (
         <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
           Приложение парка: разрешение, маршруты, правила
           {GREEN_BUTTON.iosUrl ? '.' : '. Ссылка ведёт в Google Play; для iPhone ищите по названию в App Store.'}
         </p>
+        )}
 
         {/* Разрешение парка ≠ регистрация в МЧС. Строка короткая намеренно:
             длинное объяснение в поле не читают, а различие знать надо. */}
@@ -421,6 +446,7 @@ export default function ParkPermitAction({
         </p>
         <PermitGuideLink />
 
+        {!federal && (
         <details className="group border-t border-[var(--border)] pt-3">
           <summary className="flex min-h-[44px] cursor-pointer list-none items-center text-xs font-semibold text-[var(--ocean)] transition-opacity duration-200 hover:opacity-80">
             Другие способы получить разрешение
@@ -448,6 +474,7 @@ export default function ParkPermitAction({
             Источник: {PARK_PERMIT_SOURCE.authority}, {PARK_PERMIT_SOURCE.asOf}
           </p>
         </details>
+        )}
       </div>
     </div>
   );
