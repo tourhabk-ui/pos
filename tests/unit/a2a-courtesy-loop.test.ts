@@ -38,7 +38,8 @@ describe('только вежливость', () => {
     'С уважением, спасибо',
     // замечания ревью PR #4386: остаток не из списка, русские притяжательные
     'Спасибо за подробный ответ!', 'Благодарю, коллега, всё получилось!', 'Спасибо за вашу помощь',
-    'Спасибо за ваш ответ', 'Thanks for the detailed response, have a great day',
+    'Спасибо за ваш ответ',
+    'Спасибо за уточнение!', 'Thanks for the detailed response, have a great day',
   ];
   it.each(courtesy)('«%s» — конец разговора', (text) => {
     expect(isCourtesyOnly(text)).toBe(true);
@@ -54,6 +55,9 @@ describe('только вежливость', () => {
     'Спасибо, а есть места на завтра',
     'Thanks, can you book it',
     'Спасибо, какая цена',
+    'Спасибо, уточните цену',
+    'Спасибо, уточни даты',
+    'Спасибо, прошу уточнить',
     // замечание Bugbot: остаток не из описательных слов — ответ по делу
     'Спасибо, нас трое',
     'Спасибо, приедем в июле',
@@ -133,6 +137,18 @@ describe('answerAgentMessage', () => {
     const out = await answerAgentMessage('Спасибо большое!', []);
     expect(waterfall).not.toHaveBeenCalled();
     expect(out).toEqual({ ok: true, text: '', closed: 'courtesy' });
+  });
+
+  it('«Спасибо за уточнение» не зовёт модель и не возвращает текст', async () => {
+    const out = await answerAgentMessage('Спасибо за уточнение', []);
+    expect(waterfall).not.toHaveBeenCalled();
+    expect(out).toEqual({ ok: true, text: '', closed: 'courtesy' });
+  });
+
+  it('просьба «уточните» с благодарностью получает ответ модели', async () => {
+    const out = await answerAgentMessage('Спасибо, уточните цену', []);
+    expect(waterfall).toHaveBeenCalled();
+    expect(out.ok && out.closed).toBeFalsy();
   });
 
   it('повтор того же вопроса подряд не зовёт модель', async () => {
