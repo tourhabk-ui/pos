@@ -15,6 +15,9 @@ import { MAX_REST_DAYS } from '@/lib/planner/travel-style';
 import { createRateLimiter, getTrustedClientIp } from '@/lib/rate-limit';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import { tripDatesProblem } from '@/lib/planner/calendar-days';
+import { tripCalendarDays } from '@/lib/planner/flow-balance';
+import { fetchSelfFillPlaces } from '@/lib/planner/self-fill';
+import { fillFreePlanDays, fillMissingPlanDays } from '@/lib/planner/fill-free-days';
 import { MAX_ADULTS } from '@/lib/planner/party-limits';
 
 /** Потолок заметки о здоровье: коротко, «колено, астма», а не история болезни. */
@@ -63,6 +66,9 @@ const RecommendSchema = z.object({
   // Стиль поездки и дни отдыха (владелец 26.09, lib/planner/travel-style).
   travelStyle: z.enum(['self', 'operator', 'mixed']).optional(),
   restDays: z.number().int().min(0).max(MAX_REST_DAYS).optional(),
+  // Планер 2.0, этап 1 (слово владельца «го», 18.12): пустые дни —
+  // местами из базы, кроме спокойного темпа по просьбе человека.
+  keepFreeDays: z.boolean().optional(),
   // Прилетает человек или живёт в крае (владелец 27.09,
   // lib/planner/trip-origin). Нет — прежнее поведение: считаем, что прилетает.
   tripOrigin: z.enum(['visitor', 'local']).optional(),
@@ -142,6 +148,25 @@ export async function POST(req: NextRequest) {
     const stages: Array<[string, number]> = [];
     const t0 = performance.now();
     const recommendation = await recommendTrip(parsed, { itinerary: 'plain', onStage: (stage, ms) => { stages.push([stage, ms]); } });
+    // Ноль пустых дней по умолчанию: пропуски, хвост и «Свободный день» /
+    // «на своё усмотрение» — самостоятельными местами из базы. Спокойный
+    // темп (keepFreeDays) оставляет их свободными. База не ответила — дни
+    // как были.
+    if (!parsed.keepFreeDays && recommendation.days.length > 0 && parsed.arrivalDate && parsed.departureDate) {
+      try {
+        const month = Number(parsed.arrivalDate.slice(5, 7)) || 1;
+        const places = await fetchSelfFillPlaces(month, 24);
+        const tripDays = tripCalendarDays(parsed.arrivalDate, parsed.departureDate);
+        const missing = fillMissingPlanDays(recommendation.days, tripDays > 0 ? tripDays : null, places, '');
+        const free = fillFreePlanDays(missing.days, places, '');
+        recommendation.days = free.days;
+        if (missing.filled.length + free.filled.length > 0) {
+          recommendation.warnings = recommendation.warnings.filter((w) => !(w.type === 'duration' && /^Наполнили /.test(w.message)));
+        }
+      } catch (err) {
+        console.error('[planner/recommend] пустые дни не заполнились:', err instanceof Error ? err.message : String(err));
+      }
+    }
     const totalMs = Math.round(performance.now() - t0);
 
     // Fire-and-forget: persist preferences for authenticated users
