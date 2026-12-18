@@ -156,8 +156,11 @@ describe('/places/[id]: <main> и «К содержанию»', () => {
     expect(ret.indexOf('<a href')).toBeLessThan(ret.indexOf('<Header flat />'));
     expect(src).toMatch(/export const PLACE_MAIN_ID = 'place-content'/);
     // Карточка v2: <main> — настоящая коробка (не display: contents), сам
-    // принимает фокус и стоит перед героем.
-    expect(src).toMatch(/<main id=\{PLACE_MAIN_ID\} tabIndex=\{-1\}[^>]*>[\s\S]{0,200}<PlaceHero/);
+    // принимает фокус и стоит перед героем. С 19.12 (слово владельца: «шапка /
+    // название места / Фото») между <main> и героем стоит блок названия с крошками.
+    expect(src).toMatch(/<main id=\{PLACE_MAIN_ID\} tabIndex=\{-1\}[^>]*>[\s\S]*?<PlaceHero/);
+    const main = src.indexOf('<main id={PLACE_MAIN_ID}');
+    expect(src.indexOf('data-place-breadcrumbs', main)).toBeLessThan(src.indexOf('<PlaceHero', main));
     expect(src).not.toMatch(/<main className="contents">/);
     expect(src).toMatch(/focus:min-h-\[44px\]/);
     expect(src).toMatch(/PLACE_SKIP_LINK_CLASS =\s*'sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3/);
