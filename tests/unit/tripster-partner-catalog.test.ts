@@ -9,7 +9,7 @@ import {
   resetTripsterAffiliateCache,
   tripsterAffiliatePublicGate,
   tripsterDisclosure,
-} from '@/lib/affiliates/tripster-partner-catalog';
+} from '@/lib/integrations/tripster-partner-catalog';
 
 // Выдуманные значения: настоящий ключ в репозиторий не попадает.
 const FAKE_SECRET = 'a'.repeat(64);
