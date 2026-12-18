@@ -29,6 +29,7 @@ import { POST as lodgingNearby } from '@/app/api/planner/lodging-nearby/route';
 import { GET as dayOptions } from '@/app/api/planner/day-options/route';
 import { POST as editPhrase } from '@/app/api/planner/edit-phrase/route';
 import { POST as itinerary } from '@/app/api/planner/itinerary/route';
+import { GET as selfPlaces } from '@/app/api/planner/self-places/route';
 import { isPublicApiPath } from '@/lib/auth/public-api-routes';
 import { PLANNER_LOGIN_REQUIRED, PLANNER_SESSION_UNCHECKED } from '@/lib/planner/require-session';
 
@@ -44,6 +45,7 @@ const DOORS: Array<{ path: string; method: 'GET' | 'POST'; handler: Handler; bod
   { path: '/api/planner/itinerary', method: 'POST', handler: itinerary, body: { profile: {}, zones: [], days: [], warnings: [] } },
   { path: '/api/planner/edit-phrase', method: 'POST', handler: editPhrase, body: { phrase: 'без рыбалки', params: {}, days: [] } },
   { path: '/api/planner/lodging-nearby', method: 'POST', handler: lodgingNearby, body: { days: [] } },
+  { path: '/api/planner/self-places', method: 'GET', handler: selfPlaces, query: '?month=8' },
 ];
 
 let ip = 0;

@@ -79,6 +79,8 @@ import type {
 } from './planner-types';
 import { planStaleReasons, planStaleText, type PlanSnapshot } from '@/lib/planner/plan-stale';
 import { PhraseEdit, type PhraseApplied } from './PhraseEdit';
+import { PlanRefineChips } from './PlanRefineChips';
+import { parseTripRequest, requestDates, PLANNER_PRESETS } from '@/lib/planner/request-phrase';
 import { TripToday } from '@/components/planner/TripToday';
 import { PlanProgram } from './PlanProgram';
 import type { BriefWeather } from '@/lib/planner/day-brief';
@@ -1385,6 +1387,10 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
   const [restDays, setRestDays] = useState(0);
   // Пока человек не трогал счётчик, дни отдыха считаются от дат (suggestRestDays).
   const [restManual, setRestManual] = useState(false);
+  // Планер 2.0, этап 1 (слово владельца «го», 18.12): спокойный темп —
+  // по слову человека («спокойно») или когда он сам поставил дни отдыха.
+  // Иначе пустые дни заполняются местами из базы.
+  const [relaxedPace, setRelaxedPace] = useState(false);
 
   // Черновик анкеты на этом устройстве (#3347; слово владельца 15.11: «Да, без
   // заметок о здоровье»): возвращается при открытии, если ссылка сама ничего
@@ -2415,6 +2421,8 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
   async function getRecommendation(over: {
     interests?: string[]; arrival?: string; departure?: string;
     travelStyle?: TravelStyle; restDays?: number;
+    keepFreeDays?: boolean; tripOrigin?: TripOrigin; budgetTier?: BudgetTier;
+    adults?: number; children?: number[];
   } = {}) {
     const interests = over.interests ?? allInterests;
     const arr = over.arrival ?? arrival;
@@ -2422,6 +2430,7 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
     const span = calcDays(arr, dep);
     // Потолок отдыха — из того же правила, что и бюджет дней у движка: у
     // прилетающего два дня уходят на самолёт, у местного ни одного.
+    const origin = over.tripOrigin ?? tripOrigin;
     const restCap = span != null && span > 0 ? Math.max(0, activeBudget(span, tripOrigin) - 1) : 0;
     const rest = Math.min(over.restDays ?? (restManual ? restDays : suggestRestDays(span)), restCap);
     if (interests.length === 0) { setError('Выберите место или активность'); return; }
@@ -2443,16 +2452,17 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
           departureDate: dep || undefined,
           flightArrivalTime: flightArrivalTime || undefined,
           flightDepartureTime: flightDepartureTime || undefined,
-          adults,
-          children: knownChildAges,
+          adults: over.adults ?? adults,
+          children: over.children ?? knownChildAges,
           fitnessLevel,
-          budgetTier,
+          budgetTier: over.budgetTier ?? budgetTier,
           seasickness,
           healthNotes: healthNotes.trim() || undefined,
           mobilityLevel,
           travelStyle: over.travelStyle ?? travelStyle,
-          tripOrigin,
+          tripOrigin: origin,
           restDays: rest,
+          keepFreeDays: over.keepFreeDays ?? (relaxedPace || (restManual && rest > 0)),
         }),
       });
       const data = await res.json();
@@ -2461,14 +2471,14 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
         setFormOpen(false);
         setStepError('');
         setRecommendation(data.data);
-        setPlanProfile({ adults, children: knownChildAges, budgetTier, tripOrigin });
-        setBuiltFor({ arrival: arr, departure: dep, adults, children: knownChildAges, tripOrigin, interests, budgetTier });
+        setPlanProfile({ adults: over.adults ?? adults, children: over.children ?? knownChildAges, budgetTier: over.budgetTier ?? budgetTier, tripOrigin: origin });
+        setBuiltFor({ arrival: arr, departure: dep, adults: over.adults ?? adults, children: over.children ?? knownChildAges, tripOrigin: origin, interests, budgetTier: over.budgetTier ?? budgetTier });
         // Номер дня — календарный (lib/planner/calendar-days): недобор движка
         // — свободными днями, а не дырой в номерах, по которой день отъезда
         // съезжал на дату раньше рейса. Конец поездки прилетающего — день
         // отъезда движка; у местного его нет, и незаполненный хвост — тоже
         // свободные дни, до последнего дня по датам.
-        setDays(withUiKeys(fillCalendarGaps(data.data.days ?? [], tripOrigin === 'local' ? span : null)));
+        setDays(withUiKeys(fillCalendarGaps(data.data.days ?? [], origin === 'local' ? span : null)));
         setTransportByDay({});
         setConfirmedDays(new Set());
         setSelectedRoute(null);
@@ -2518,17 +2528,20 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
     finally { setSubmitting(false); }
   }
 
-  async function handleChatFill() {
-    const text = chatInput.trim();
+  /**
+   * Фраза о поездке. Сначала — разбор правилами на экране (Планер 2.0,
+   * этап 1): длительность, месяц, состав, местный житель, интересы, бюджет,
+   * темп. Модель /api/planner/chat дополняет только то, чего правила не
+   * нашли, и её отказ разбору не мешает.
+   */
+  async function handleChatFill(rawText?: string) {
+    const text = (rawText ?? chatInput).trim();
     if (!text) return;
     setChatLoading(true);
+    const local = parseTripRequest(text);
+    const localDates = requestDates(local, kamchatkaToday());
     try {
-      const res = await fetch('/api/planner/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: text }),
-      });
-      const data: {
+      let data: {
         success: boolean;
         places?: string[];
         activities?: string[];
@@ -2538,36 +2551,85 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
         travel_style?: TravelStyle | null;
         rest_days?: number | null;
         error?: string;
-      } = await res.json();
-      if (!data.success) {
+      } = { success: false };
+      try {
+        const res = await fetch('/api/planner/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message: text }),
+        });
+        data = await res.json();
+      } catch {
+        data = { success: false };
+      }
+      const localTiles = local.interests;
+      const localPlaces = localTiles.filter((k) => PLACE_IDS.has(k));
+      const localActs = localTiles.filter((k) => ACTIVITY_IDS.has(k));
+      if (!data.success && localTiles.length === 0 && !localDates && !(arrival && departure)) {
         setChatNote(data.error ?? 'Не получилось разобрать описание — заполните шаги ниже.');
         return;
       }
-      const nextPlaces = data.places && data.places.length > 0 ? data.places : places;
-      const nextActivities = data.activities && data.activities.length > 0 ? data.activities : activities;
+      if (!data.success) data = { success: true };
+      // Пресеты и фраза с интересами задают интересы сами; иначе — как разобрала модель.
+      const nextPlaces = localPlaces.length > 0 ? localPlaces : data.places && data.places.length > 0 ? data.places : places;
+      const nextActivities = localActs.length > 0 || localPlaces.length > 0 ? localActs : data.activities && data.activities.length > 0 ? data.activities : activities;
       setPlaces(nextPlaces);
       setActivities(nextActivities);
-      if (data.arrival)   setArrival(data.arrival);
-      if (data.departure) setDeparture(data.departure);
-      if (data.travel_style) setTravelStyle(data.travel_style);
-      if (typeof data.rest_days === 'number') { setRestDays(data.rest_days); setRestManual(true); }
+      const chatArrival = localDates ? localDates.arrival : data.arrival;
+      const chatDeparture = localDates ? localDates.departure : data.departure;
+      if (chatArrival)   setArrival(chatArrival);
+      if (chatDeparture) setDeparture(chatDeparture);
+      const style = local.travelStyle ?? data.travel_style ?? undefined;
+      if (style) setTravelStyle(style);
+      const restFromText = local.restDays ?? (typeof data.rest_days === 'number' ? data.rest_days : null);
+      if (restFromText != null) { setRestDays(restFromText); setRestManual(true); }
+      if (local.adults != null) setAdults(Math.min(local.adults, MAX_ADULTS));
+      if (local.childAges.length > 0) setChildAges(local.childAges);
+      if (local.local) setTripOrigin('local');
+      if (local.budgetTier) setBudgetTier(local.budgetTier);
+      const relaxed = local.relaxed || (restFromText != null && restFromText > 0);
+      setRelaxedPace(relaxed);
       setChatInput('');
-      const nextArrival = data.arrival || arrival;
-      const nextDeparture = data.departure || departure;
-      const hasDates = Boolean(nextArrival && nextDeparture && nextDeparture > nextArrival);
-      if (data.auto_recommend && hasDates) {
-        setChatNote('');
+      const nextArrival = chatArrival || arrival;
+      const nextDeparture = chatDeparture || departure;
+      const hasDates = Boolean(nextArrival && nextDeparture && (nextDeparture > nextArrival || (local.local && nextDeparture >= nextArrival)));
+      const kidAgeMissing = local.childAges.some((a) => a === null);
+      let interestsNext = [...new Set([...nextPlaces, ...nextActivities])];
+      // Длительность или месяц названы, а интересы — нет («5 дней с ребёнком»,
+      // «живу на Камчатке, выходные»): берём спокойные занятия рядом с
+      // городом и говорим об этом. Без дат интересы за человека не выбираем.
+      let defaultedInterests = false;
+      if (interestsNext.length === 0 && localDates) {
+        const fallback = local.childAges.length > 0 || local.relaxed || local.local ? ['hot_spring', 'sea'] : ['volcano'];
+        interestsNext = fallback;
+        setPlaces(fallback.filter((k) => PLACE_IDS.has(k)));
+        setActivities(fallback.filter((k) => ACTIVITY_IDS.has(k)));
+        defaultedInterests = true;
+      }
+      if (hasDates && interestsNext.length > 0 && !kidAgeMissing && (data.auto_recommend || localTiles.length > 0 || rawText !== undefined)) {
+        setChatNote(defaultedInterests ? 'Интересы во фразе не названы — ' + (interestsNext.includes('volcano') ? 'взяли вулканы; ' : 'взяли спокойные занятия рядом с городом; ') + 'Поменять можно в шаге «Что интересно».' : '');
         void getRecommendation({
-          interests: [...new Set([...nextPlaces, ...nextActivities])],
+          interests: interestsNext,
           arrival: nextArrival,
           departure: nextDeparture,
-          travelStyle: data.travel_style ?? undefined,
-          restDays: typeof data.rest_days === 'number' ? data.rest_days : undefined,
+          travelStyle: style,
+          restDays: restFromText ?? undefined,
+          keepFreeDays: relaxed,
+          tripOrigin: local.local ? 'local' : undefined,
+          budgetTier: local.budgetTier ?? undefined,
+          adults: local.adults ?? undefined,
+          children: local.childAges.length > 0 ? local.childAges.filter((a): a is number => a !== null) : undefined,
         });
       } else if (!hasDates) {
         // Даты не названы — их не выдумываем: остаёмся на шаге «Когда».
         setChatNote('Поняли, что вам интересно. Осталось выбрать даты прилёта и отъезда.');
         setStep(1);
+      } else if (kidAgeMissing) {
+        setChatNote('Укажите возраст ребёнка — от него зависит, какие туры подойдут.');
+        setStep(2);
+      } else if (interestsNext.length === 0) {
+        setChatNote('Даты поставили. Выберите, что интересно, — или допишите это во фразе.');
+        setStep(4);
       } else {
         // Разобрали, но собирать рано — показываем заполненный выбор.
         setChatNote('');
@@ -2731,37 +2793,6 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
 
   const stepWhen = (
     <div className="space-y-6" data-step="when">
-      {/* Быстрый путь — сверху, как было: одна фраза заполняет все шаги. */}
-      <div className="space-y-2">
-        <label htmlFor="planner-quick" className="text-sm font-medium text-[var(--text-primary)] flex items-center gap-2">
-          <Sparkles className="w-4 h-4 text-[var(--accent)]" />
-          Опишите поездку одной фразой
-        </label>
-        <div className="flex gap-2">
-          <input
-            id="planner-quick"
-            type="text"
-            value={chatInput}
-            onChange={e => setChatInput(e.target.value)}
-            onKeyDown={e => { if (!isImeKeyEvent(e.nativeEvent) && e.key === 'Enter' && !chatLoading) void handleChatFill(); }}
-            placeholder="вулканы и рыбалка, 7 дней в июле, сами"
-            maxLength={500}
-            className="ds-input flex-1 text-sm"
-          />
-          <button
-            type="button"
-            onClick={() => void handleChatFill()}
-            disabled={chatLoading || !chatInput.trim()}
-            aria-label="Разобрать описание"
-            className="ds-btn ds-btn-primary min-w-[44px] px-3 disabled:opacity-50"
-          >
-            {chatLoading ? <Loader className="w-4 h-4 animate-spin motion-reduce:animate-none" /> : <Send className="w-4 h-4" />}
-          </button>
-        </div>
-        <p className="text-xs text-[var(--text-secondary)]">Заполним шаги за вас — всё можно поправить.</p>
-        {chatNote && <p className="text-xs text-[var(--text-secondary)]" role="status">{chatNote}</p>}
-      </div>
-
       <div className="flex items-center gap-3" aria-hidden="true">
         <span className="flex-1 h-px bg-[var(--border)]" />
         <span className="text-xs text-[var(--text-muted)]">или по шагам</span>
@@ -3128,6 +3159,51 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
 
   const stepsView = (
     <div className="px-4 pt-5 space-y-6" style={{ paddingBottom: CONTENT_BOTTOM_CLEARANCE }}>
+      {/* Планер 2.0, этап 1 (слово владельца «го», 18.12): фраза и три быстрых
+          запроса над анкетой; анкета из 4 шагов остаётся запасным путём. */}
+      <section aria-label="Расскажите Кузьмичу о поездке" className="rounded-xl border border-[var(--border)] bg-[var(--bg-card)] p-3 space-y-2" data-testid="planner-entry"
+        style={{ fontFamily: 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif' }}>
+        <label htmlFor="planner-quick" className="text-base font-semibold text-[#003580] flex items-center gap-2">
+          <Sparkles className="w-4 h-4" aria-hidden="true" />
+          Расскажите Кузьмичу о поездке
+        </label>
+        <div className="flex flex-col sm:flex-row gap-2">
+          <input
+            id="planner-quick"
+            type="text"
+            value={chatInput}
+            onChange={e => setChatInput(e.target.value)}
+            onKeyDown={e => { if (!isImeKeyEvent(e.nativeEvent) && e.key === 'Enter' && !chatLoading) void handleChatFill(); }}
+            placeholder="7 дней в августе вдвоём, вулканы и океан, бюджет 150к"
+            aria-label="Опишите поездку одной фразой"
+            maxLength={500}
+            className="ds-input flex-1 min-w-0 text-sm min-h-[44px]"
+          />
+          <button
+            type="button"
+            onClick={() => void handleChatFill()}
+            disabled={chatLoading || !chatInput.trim()}
+            aria-label="Разобрать описание"
+            className="inline-flex items-center justify-center gap-2 min-h-[44px] rounded-lg px-4 text-sm font-semibold text-white bg-[#003580] disabled:opacity-50"
+          >
+            {chatLoading ? <Loader className="w-4 h-4 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : null}
+            Собрать план
+          </button>
+        </div>
+        {/* Прежняя кнопка «Разобрать описание» осталась доступным именем для сторожей и чтения с экрана. */}
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Быстрые запросы">
+          {PLANNER_PRESETS.map((p) => (
+            <button key={p.id} type="button" disabled={chatLoading}
+              onClick={() => { setChatInput(p.phrase); void handleChatFill(p.phrase); }}
+              className="min-h-[44px] rounded-full border border-[#003580] bg-[var(--bg-card)] px-3.5 text-sm font-medium text-[#003580] hover:bg-[var(--bg-hover)] disabled:opacity-60">
+              {p.label}
+            </button>
+          ))}
+        </div>
+        <p className="text-xs text-[var(--text-secondary)]">Напишите своими словами или выберите готовый запрос. Шаги ниже можно поправить.</p>
+        {chatNote && <p className="text-xs text-[var(--text-secondary)]" role="status">{chatNote}</p>}
+      </section>
+
       {stepHeader}
       {STEP_VIEWS[step]}
     </div>
@@ -3280,6 +3356,39 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
           {/* Дня на возвращение из дальней зоны нет — после правки на экране (экран-4). */}
           <PlanReturnWarning days={days} origin={tripOrigin} shown={recommendation.warnings.map((w) => w.message)} />
 
+          {/* Чипы правок в один тап (Планер 2.0, этап 1). */}
+          {days.length > 0 && builtFor && (
+            <PlanRefineChips
+              days={days}
+              tier={(planProfile?.budgetTier ?? budgetTier) as BudgetTier}
+              people={planPeople}
+              youngestChild={(() => { const ages = builtFor.children; return ages.length > 0 ? Math.min(...ages) : null; })()}
+              dateOf={(n) => (planStart ? dateOfTripDay(planStart, n) ?? '' : '')}
+              onApply={(next) => {
+                phraseUndoRef.current = null;
+                const list = withUiKeys(next.days);
+                daysRef.current = list;
+                setDays(list);
+                setBudgetTier(next.tier);
+                setBuiltFor((b) => (b ? { ...b, budgetTier: next.tier } : b));
+                setPlanProfile((pp) => (pp ? { ...pp, budgetTier: next.tier } : pp));
+                setEditNote(null);
+                scheduleValidation(list);
+                rereadMovedTours(list);
+              }}
+              onUndo={(prev) => {
+                const list = withUiKeys(prev.days);
+                daysRef.current = list;
+                setDays(list);
+                setBudgetTier(prev.tier);
+                setBuiltFor((b) => (b ? { ...b, budgetTier: prev.tier } : b));
+                setPlanProfile((pp) => (pp ? { ...pp, budgetTier: prev.tier } : pp));
+                scheduleValidation(list);
+                rereadMovedTours(list);
+              }}
+            />
+          )}
+
           {/* Правка фразой — над днями: что сделано и смета до/после, с отменой. */}
           {days.length > 0 && builtFor && (
             <PhraseEdit<DayPlan> current={phraseCurrent} onApply={applyPhrase} onUndo={undoPhrase} />
@@ -3300,7 +3409,7 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
                 </p>
               </div>
 
-              <PlannerLodgingProvider days={days} local={(planProfile?.tripOrigin ?? tripOrigin) === 'local'}>
+              <PlannerLodgingProvider days={days} local={(planProfile?.tripOrigin ?? tripOrigin) === 'local'} tier={(planProfile?.budgetTier ?? budgetTier) as 'economy' | 'comfort' | 'premium'}>
               <Reorder.Group
                 axis="y"
                 values={days}

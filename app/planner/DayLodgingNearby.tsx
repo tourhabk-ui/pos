@@ -1,8 +1,10 @@
 'use client';
 
 /**
- * «Где переночевать рядом» — блок у дня планера: 3–5 вариантов жилья
- * Суточно.ру, ближайших к местам этого дня.
+ * «Где переночевать рядом» — блок у дня планера: ОДИН подходящий вариант
+ * жилья Суточно.ру (Планер 2.0, этап 1, слово владельца «го», 18.12:
+ * «меньше мусора», один вариант на потребность) вместо прежних 3–5 карточек.
+ * Остальные варианты сервера — под неброской ссылкой «Ещё варианты».
  *
  * Показывается только когда сервер ответил enabled (флаг
  * PLANNER_LODGING_ENABLED и заданный SUTOCHNO_ERID) и для дня нашлись
@@ -87,23 +89,72 @@ export function lodgingDaysToShow(days: ReadonlyArray<{ day: number; options: Re
   return out;
 }
 
+export type LodgingTier = 'economy' | 'comfort' | 'premium';
+
+/** Петропавловск-Камчатский — город забора большинства однодневных туров. */
+export const PKC_POINT = { lat: 53.0452, lng: 158.6483 };
+const PKC_RADIUS_KM = 15;
+
+function km(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
+  const dx = (a.lat - b.lat);
+  const dy = (a.lng - b.lng) * Math.cos((a.lat * Math.PI) / 180);
+  return 111.0 * Math.sqrt(dx * dx + dy * dy);
+}
+
+/**
+ * Точка подбора жилья с учётом города забора: однодневный тур с местом вне
+ * Петропавловска (вулкан, бухта) возвращает группу в город, и ночевать
+ * человек будет там, а не у подножия вулкана. Многодневный тур «без
+ * проживания» и дни в дальней зоне ночуют на месте — точка дня как была.
+ */
+export function lodgingSearchPoint(d: DayLike & { zone?: string; zoneShown?: string | null }): { lat: number; lng: number } | null {
+  const pt = dayLodgingPoint(d);
+  if (!pt) return null;
+  const t = d.realTour;
+  const oneDayTour = !!t && (t.durationDays ?? 1) <= 1;
+  if (oneDayTour && km(pt, PKC_POINT) > PKC_RADIUS_KM) return { ...PKC_POINT };
+  return pt;
+}
+
+/**
+ * Один вариант под уровень жилья: «эконом» — самый дешёвый из ближайших,
+ * «премиум» — самый дорогой из ближайших, иначе — ближайший (порядок
+ * сервера: расстояние, затем цена). Цену уровень не меняет.
+ */
+export function pickOneLodging<T extends { nightPrice: number; distanceKm: number }>(
+  options: readonly T[],
+  tier: LodgingTier = 'comfort',
+): { best: T | null; rest: T[] } {
+  if (options.length === 0) return { best: null, rest: [] };
+  let best = options[0]!;
+  if (tier === 'economy') {
+    for (const o of options) if (o.nightPrice < best.nightPrice || (o.nightPrice === best.nightPrice && o.distanceKm < best.distanceKm)) best = o;
+  } else if (tier === 'premium') {
+    for (const o of options) if (o.nightPrice > best.nightPrice || (o.nightPrice === best.nightPrice && o.distanceKm < best.distanceKm)) best = o;
+  }
+  return { best, rest: options.filter((o) => o !== best) };
+}
+
+const TierCtx = createContext<LodgingTier>('comfort');
 const LodgingCtx = createContext<Ctx>({ erid: null, byDay: {} });
 
 function rub(n: number): string {
   return n.toLocaleString('ru-RU').replace(/\u00a0/g, ' ') + ' ₽';
 }
 
-export function PlannerLodgingProvider({ days, local = false, children }: {
+export function PlannerLodgingProvider({ days, local = false, tier = 'comfort', children }: {
   days: readonly DayLike[];
   /** «Живу на Камчатке»: план исходит из того, что человек ночует дома, — блока нет. */
   local?: boolean;
+  /** Уровень жилья плана — какой из ближайших вариантов показать одним. */
+  tier?: LodgingTier;
   children: React.ReactNode;
 }) {
   const [data, setData] = useState<LodgingResponse | null>(null);
 
   // Ночь после дня — в месте этого дня; в день отъезда ночёвки в плане нет.
   const payload = useMemo(() => local ? [] : days.flatMap((d) => {
-    const pt = dayLodgingPoint(d);
+    const pt = lodgingSearchPoint(d);
     return pt ? [{ day: d.day, places: [pt] }] : [];
   }), [days, local]);
   const key = JSON.stringify(payload);
@@ -139,13 +190,17 @@ export function PlannerLodgingProvider({ days, local = false, children }: {
     return { erid: data.erid, byDay };
   }, [data, payload]);
 
-  return <LodgingCtx.Provider value={value}>{children}</LodgingCtx.Provider>;
+  return (
+    <TierCtx.Provider value={tier}>
+      <LodgingCtx.Provider value={value}>{children}</LodgingCtx.Provider>
+    </TierCtx.Provider>
+  );
 }
 
-function LodgingCard({ o }: { o: LodgingOptionView }) {
+function LodgingCard({ o, wide = false }: { o: LodgingOptionView; wide?: boolean }) {
   const [broken, setBroken] = useState(false);
   return (
-    <li className="shrink-0 w-[200px] snap-start rounded-lg border border-[var(--border)] bg-[var(--bg-card)] overflow-hidden flex flex-col"
+    <li className={`${wide ? 'w-full' : 'shrink-0 w-[200px] snap-start'} rounded-lg border border-[var(--border)] bg-[var(--bg-card)] overflow-hidden flex flex-col`}
       data-testid="lodging-nearby-card">
       {o.photo && !broken && (
         // Хотлинк на CDN Суточно: файл к себе не копируется.
@@ -172,18 +227,31 @@ function LodgingCard({ o }: { o: LodgingOptionView }) {
 
 export function DayLodgingNearby({ day }: { day: number }) {
   const { erid, byDay } = useContext(LodgingCtx);
+  const tier = useContext(TierCtx);
   const options = byDay[day];
   if (!erid || !options || options.length === 0) return null;
+  const { best, rest } = pickOneLodging(options, tier);
+  if (!best) return null;
   return (
     <section className="mx-3 mb-2.5 mt-0.5 rounded-lg border border-[var(--border)] bg-[var(--bg-card)] overflow-hidden"
       aria-label="Где переночевать рядом" data-testid="lodging-nearby">
       <div className="flex items-center justify-between gap-2 px-3 py-2 bg-[#003580] text-white">
-        <h4 className="text-[13px] font-semibold">Где переночевать рядом</h4>
+        <h4 className="text-[13px] font-semibold">Где переночевать · 1 вариант</h4>
         <span className="text-[11px] font-medium px-1.5 py-0.5 rounded border border-white/60">Реклама</span>
       </div>
-      <ul className="flex gap-2 overflow-x-auto snap-x px-3 py-2.5">
-        {options.map((o) => <LodgingCard key={o.id} o={o} />)}
+      <ul className="flex flex-col gap-2 px-3 py-2.5">
+        <LodgingCard o={best} wide />
       </ul>
+      {rest.length > 0 && (
+        <details className="px-3 pb-2" data-testid="lodging-more">
+          <summary className="cursor-pointer text-xs text-[var(--text-secondary)] min-h-[32px] flex items-center">
+            Ещё варианты рядом: {rest.length}
+          </summary>
+          <ul className="flex flex-col gap-2 pt-2">
+            {rest.map((o) => <LodgingCard key={o.id} o={o} wide />)}
+          </ul>
+        </details>
+      )}
       <p className="px-3 pb-2 text-[11px] text-[var(--text-secondary)]">
         {'Реклама. АО "СУТОЧНО". ИНН 7300037501'}. erid: {erid}
       </p>
