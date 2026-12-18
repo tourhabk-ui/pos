@@ -88,8 +88,8 @@ const REQUEST_RE = new RegExp([
   'камчат', 'вулкан', 'тур(?:ы|а|ов|е|ом)?(?![а-я])', 'рыбал', 'медвед', 'гейзер', 'заявк', 'поездк', 'погод',
   'маршрут', 'поход', 'дорог', 'закрыт', 'мчс', 'вертол', 'жиль', 'отел', 'трансфер', 'перел[её]т', 'рейс',
   'аэропорт', 'экскурси', 'цен[аыуе](?![а-я])', 'стоимост', 'мест[ао]?(?![а-я])', 'дат[аыу](?![а-я])', 'ги[дт]',
-  'авачин', 'мутновск', 'горел', 'толбач', 'ключевск', 'паратунк', 'эссо', 'халактыр', 'петропавловск', 'елизово', 'ведар',
-  '\\b(?:kamchatka|volcano|tours?|fishing|bears?|geysers?|booking|trips?|weather|routes?|hike|hotel|transfer|flights?|airport|price|vedar|mcp)\\b',
+  'авачин', 'мутновск', 'горел', 'толбач', 'ключевск', 'паратунк', 'эссо', 'халактыр', 'петропавловск', 'елизово',
+  '\\b(?:kamchatka|volcano|tours?|fishing|bears?|geysers?|booking|trips?|weather|routes?|hike|hotel|transfer|flights?|airport|price|mcp)\\b',
 ].join('|'), 'iu');
 
 function normalize(text: string): string {
@@ -110,6 +110,17 @@ export function repeatKey(text: string): string {
 const byLengthDesc = (a: string, b: string) => b.length - a.length;
 const CLOSING = [...CLOSING_PHRASES].map((p) => normalize(p)).sort(byLengthDesc);
 const ACKS = [...ACK_PHRASES].map((p) => normalize(p)).sort(byLengthDesc);
+/** Описательные слова и обращения в благодарности с остатком. */
+const DESCRIPTIVE = new Set([
+  'подробный', 'подробную', 'подробные', 'детальный', 'детальную', 'быстрый', 'быструю', 'оперативный',
+  'оперативную', 'исчерпывающий', 'исчерпывающую', 'полезный', 'полезную', 'полезные', 'хороший', 'отличный',
+  'прекрасный', 'развернутый', 'понятный', 'понятное', 'ясный', 'полный', 'полную', 'ценный', 'ценную',
+  'коллега', 'друзья', 'друг', 'ребят', 'команда', 'пояснение', 'пояснения', 'разъяснение', 'уточнение',
+  'получилось', 'получилось!', 'вышло', 'удалось', 'обращение', 'время', 'уделенное', 'внимание', 'заботу', 'работу', 'обратную', 'связь',
+  'detailed', 'quick', 'fast', 'prompt', 'helpful', 'great', 'good', 'excellent', 'clear', 'kind',
+  'wonderful', 'useful', 'thorough', 'explanation', 'update', 'time', 'colleague', 'team', 'friend', 'feedback',
+].map((w) => normalize(w)));
+
 const FILLERS = new Set(FILLER_WORDS.map((w) => normalize(w)));
 
 /** Снять обороты из списка с границ слов; вернуть остаток и признак, что хоть один снялся. */
@@ -153,16 +164,20 @@ export function isCourtesyOnly(text: string, history: readonly ChatTurn[] = []):
   if (ack.hit && lastAssistantAsked(history)) return false;
   const leftover = ack.rest.split(' ').filter((w) => w && !FILLERS.has(w));
   if (leftover.length === 0) return true;
-  // Остаток есть («спасибо за подробный ответ», «благодарю, коллега»):
-  // вежливость, если в сообщении нет просьбы, вопроса и слов о поездке.
-  return !REQUEST_RE.test(norm.replace(/ё/g, 'е')) && !REQUEST_RE.test(text);
+  // Остаток есть: вежливость, только если каждое оставшееся слово —
+  // описательное слово благодарности или подписи («подробный», «коллега»)
+  // и в сообщении нет просьбы, вопроса и слов о поездке. Иначе это ответ
+  // по делу, жалоба или просьба, и сообщение идёт Кузьмичу.
+  if (!leftover.every((w) => DESCRIPTIVE.has(w))) return false;
+  return !REQUEST_RE.test(norm) && !REQUEST_RE.test(text.toLowerCase().replace(/ё/g, 'е'));
 }
 
-const URL_RE = /(?:https?:\/\/|www\.)\S+/gi;
+/** Параметр запроса в адресе: «?utm_source=…», «&x=…». Знак вопроса в конце фразы сюда не входит. */
+const URL_QUERY_RE = /[?&][\w.-]+=[^\s?]*/g;
 
 /** «?» вне адресов: метка канала дописывает к ссылкам «?utm_source=…». */
 function asksQuestion(text: string): boolean {
-  return text.replace(URL_RE, ' ').includes('?');
+  return text.replace(URL_QUERY_RE, ' ').includes('?');
 }
 
 /** Предыдущее сообщение агента в этом разговоре — то же самое (повтор подряд). */
