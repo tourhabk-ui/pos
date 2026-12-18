@@ -126,3 +126,17 @@ describe('Островок и Суточно на /partners — ссылки Tra
     expect(AFFILIATE).toContain("'sponsored nofollow noopener'");
   });
 });
+
+describe('Aviasales и Sputnik8 на /partners — ссылки Travelpayouts с маркировкой', () => {
+  it('ведут на короткие ссылки с erid', () => {
+    expect(AFFILIATE).toContain("'https://aviasales.tpk.lu/Joo5slIY?erid=2VtzqvEKeT8'");
+    expect(AFFILIATE).toContain("'https://sputnik8.tpk.lu/9cVZAQHA?erid=2VtzqxiUKPt'");
+    expect(AFFILIATE).not.toContain('aviasales.ru/search/MOW0000PKC1?marker=');
+    expect(AFFILIATE).not.toContain('sputnik8.com/ru/petropavlovsk-kamchatsky?marker=');
+  });
+
+  it('под каждой ссылкой — рекламодатель, ИНН и erid', () => {
+    expect(AFFILIATE).toContain('Реклама. Go Travel Un Limited. ИНН 9909520797. erid: 2VtzqvEKeT8');
+    expect(AFFILIATE).toContain('Реклама. ООО «Спутник». ИНН 7814547081. erid: 2VtzqxiUKPt');
+  });
+});

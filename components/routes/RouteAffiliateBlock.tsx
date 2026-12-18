@@ -25,7 +25,9 @@ const SERVICES: Service[] = [
     icon: Plane,
     label: 'Авиабилеты на Камчатку',
     desc: 'Aviasales — лучшие цены на рейсы до PKC',
-    url: `https://www.aviasales.ru/search/MOW0000PKC1?marker=${MARKER}`,
+    // Короткая ссылка Travelpayouts (проект Vedarai 617983): редирект несёт маркер 402896 и erid.
+    url: 'https://aviasales.tpk.lu/Joo5slIY?erid=2VtzqvEKeT8',
+    disclosure: 'Реклама. Go Travel Un Limited. ИНН 9909520797. erid: 2VtzqvEKeT8',
     color: 'var(--ocean)',
   },
   {
@@ -70,7 +72,9 @@ const SERVICES: Service[] = [
     icon: Compass,
     label: 'Туры и активности',
     desc: 'Sputnik8 — групповые и индивидуальные',
-    url: `https://www.sputnik8.com/ru/petropavlovsk-kamchatsky?marker=${MARKER}`,
+    // Короткая ссылка Travelpayouts (проект Vedarai 617983): редирект несёт маркер 402896 и erid.
+    url: 'https://sputnik8.tpk.lu/9cVZAQHA?erid=2VtzqxiUKPt',
+    disclosure: 'Реклама. ООО «Спутник». ИНН 7814547081. erid: 2VtzqxiUKPt',
     color: 'var(--accent)',
   },
   {
