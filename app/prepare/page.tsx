@@ -103,7 +103,7 @@ export default function PreparePage() {
     },
     {
       question: 'Нужно ли разрешение на посещение природного парка?',
-      answer: `Для посещения природного парка нужно разрешение парка; регистрация в МЧС его не заменяет. Оформить: ${PARK_PERMIT_CHANNELS.map((c) => c.title).join(', ')}. Источник: ${PARK_PERMIT_SOURCE.authority}. Парки ${FEDERALIZED_PARKS.map((p) => p.name).join(' и ')} по ${VOLCANOES_DECREE_DOC.title.split(' «')[0]} вошли в национальный парк «Вулканы Камчатки» в ведении Минприроды России. Как теперь выдаются разрешения на этих территориях, ещё не объявлено: положение о парке Минприроды должно утвердить в течение шести месяцев — уточните перед выходом.`,
+      answer: `Для посещения природного парка нужно разрешение парка; регистрация в МЧС его не заменяет. Оформить: ${PARK_PERMIT_CHANNELS.map((c) => c.title).join(', ')}. Источник: ${PARK_PERMIT_SOURCE.authority}. Парки ${FEDERALIZED_PARKS.map((p) => p.name).join(' и ')} по ${VOLCANOES_DECREE_DOC.title.split(' «')[0]} вошли в национальный парк «Вулканы Камчатки» в ведении Минприроды России. ${FEDERAL_PERMIT_UNKNOWN_RU}`,
     },
     {
       question: 'Что делать при встрече с медведем?',
