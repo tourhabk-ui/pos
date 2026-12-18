@@ -44,7 +44,10 @@ export function splitFirstSentence(text: string): { first: string; rest: string 
  */
 export function noticeLeadSentence(text: string): string {
   // Точка внутри даты (19.11.2026) фразу не заканчивает.
-  const sentences = text.trim().split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
+  // Без lookbehind: Safari < 16.4 не разбирает его (сторож client-regex-no-lookbehind).
+  // Знак конца фразы помечается разделителем, который затем режет строку, — результат
+  // тот же, что у прежнего разбиения по пробелам после знака конца фразы.
+  const sentences = text.trim().replace(/([.!?])\s+/g, '$1\u0000').split('\u0000').map((s) => s.trim()).filter(Boolean);
   const i = sentences.findIndex((s) => /советуют не приближаться/.test(s));
   if (i < 0) return splitFirstSentence(text).first;
   let lead = sentences[i].replace(/^По сводке[\s\S]*?\s(?=[Тт]уристам)/, '');
