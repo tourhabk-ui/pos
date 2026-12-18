@@ -659,7 +659,22 @@ function DayCard({
           <p className="px-3 pb-1 text-[12.5px] leading-snug text-[var(--text-secondary)] line-clamp-2" data-day-desc>{day.description}</p>
         )}
         {/* Место или маршрут дня — миниатюрой со ссылкой на его страницу (22.11). */}
-        {placeCard && <DayPlaceCard card={placeCard} />}
+        {placeCard ? <DayPlaceCard card={placeCard} /> : (
+          day.placeHref && /^(https:\/\/[^/\s]+)?\/places\/[^\s]+$/.test(day.placeHref) && (
+            <div className="px-3 pb-1.5">
+              <a
+                href={day.placeHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[var(--accent)] hover:underline"
+                data-day-place-link
+              >
+                Страница места на vedarai.ru
+                <ExternalLink className="w-3 h-3" aria-hidden />
+              </a>
+            </div>
+          )
+        )}
         {/* Row 2 — transport + actions */}
         <div className="flex items-center gap-2 px-3 pb-2.5 pt-0.5">
           {/* У дня с туром транспорт — часть тура: выбирать нечего (#3347). */}

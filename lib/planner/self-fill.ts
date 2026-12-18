@@ -93,7 +93,7 @@ export function selfPlaceDay(day: number, place: SelfPlace, site: string): DayPl
     activityMode: 'self',
     zone: 'avachinsky',
     title: `Самостоятельно: ${place.name}`,
-    description: `День без тура: место из нашей базы рядом с Петропавловском, без гида. Карточка места: ${site}${place.href}`,
+    description: 'День без тура: место из нашей базы рядом с Петропавловском, без гида.',
     activityType: 'self_place',
     priceFrom: 0,
     priceTo: 0,

@@ -264,7 +264,14 @@ describe('разбор 08.11: «вулканы», 6 дней, группа, «с
     expect(rec.days.filter((d) => d.type === 'travel')).toEqual([]);
     expect(rec.days.some((d) => d.zone === 'eastern')).toBe(false);
     const text = rec.warnings.map((w) => w.message).join('\n');
-    expect(text).toMatch(/Восточная зона в план не вошла: туров операторов там под [^\n]*треккинг[^\n]* в ваши даты нет/);
+    expect(text).toMatch(/Восточная зона в план не вошла: туров операторов там под запрос «треккинг» в ваши даты нет/);
+  });
+
+  it('«в план не вошла» с несколькими интересами склеивает их по-русски без «;»', async () => {
+    const rec = await recommendTrip(operator(9, ['hot_spring', 'sea']));
+    const msg = rec.warnings.find((w) => w.message.includes('Восточная зона в план не вошла'))?.message ?? '';
+    expect(msg).toContain('под запросы «горячие источники» и «море» в ваши даты нет');
+    expect(msg).not.toContain(';');
   });
 
   it('интерес без дня — с настоящей причиной; «дня не нашлось» — только когда дня правда нет', () => {

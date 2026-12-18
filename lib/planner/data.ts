@@ -192,6 +192,31 @@ export interface ReviewSignal {
  * 07.11, E5): иначе тур с выездами в дни поездки уступал место туру с выездом
  * завтра. Нет — ближайший выезд вообще, как у витрин.
  */
+const validTourCoord = (v: unknown): number | null => {
+  const n = parseFloat(String(v));
+  return Number.isFinite(n) && n !== 0 ? n : null;
+};
+
+/**
+ * Координаты тура: сначала свои (`ot.latitude/longitude`), если пустые —
+ * точка связанного места (`places.lat/lng` по `main_place_id`). Без обеих
+ * точек — фолбэк в центр Петропавловска с честным `coordsKnown: false`.
+ */
+export function resolveTourCoords(r: {
+  lat: unknown;
+  lng: unknown;
+  place_lat?: unknown;
+  place_lng?: unknown;
+}): { lat: number; lng: number; coordsKnown: boolean } {
+  const tLat = validTourCoord(r.lat);
+  const tLng = validTourCoord(r.lng);
+  if (tLat !== null && tLng !== null) return { lat: tLat, lng: tLng, coordsKnown: true };
+  const pLat = validTourCoord(r.place_lat);
+  const pLng = validTourCoord(r.place_lng);
+  if (pLat !== null && pLng !== null) return { lat: pLat, lng: pLng, coordsKnown: true };
+  return { lat: 53.01, lng: 158.65, coordsKnown: false };
+}
+
 export async function fetchRealToursForZone(
   zone: ZoneId,
   activityType: string,
@@ -318,10 +343,7 @@ export async function fetchRealToursForZone(
         seasonStart: r.season_start,
         seasonEnd: r.season_end,
         included: Array.isArray(r.included) ? r.included : null,
-        lat: parseFloat(String(r.lat)) || 53.01,
-        lng: parseFloat(String(r.lng)) || 158.65,
-        coordsKnown: Number.isFinite(parseFloat(String(r.lat))) && Number.isFinite(parseFloat(String(r.lng)))
-          && parseFloat(String(r.lat)) !== 0 && parseFloat(String(r.lng)) !== 0,
+        ...resolveTourCoords(r),
         zone: r.zone ?? zone,
         activityType: r.activity_type ?? activityType,
         slug: r.tour_slug ?? null,

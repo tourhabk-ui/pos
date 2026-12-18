@@ -2818,6 +2818,15 @@ function listShort(items: string[]): string {
   return items.slice(0, 3).join('; ') + (items.length > 3 ? ` и ещё ${items.length - 3}` : '');
 }
 
+/** Список коротких названий по-русски: «а», «а и б», «а, б и в», «а, б, в и ещё N». */
+function listShortRu(items: string[]): string {
+  const shown = items.slice(0, 3);
+  if (items.length > 3) return `${shown.join(', ')} и ещё ${items.length - 3}`;
+  if (shown.length <= 1) return shown[0] ?? '';
+  if (shown.length === 2) return `${shown[0]} и ${shown[1]}`;
+  return `${shown.slice(0, -1).join(', ')} и ${shown[shown.length - 1]}`;
+}
+
 /**
  * Заметки «что попросили — что вышло». Просьба не выполнена — говорится
  * словами и с причиной; молча выполненная наполовину просьба читалась бы как
@@ -3503,10 +3512,12 @@ export async function recommendTrip(profile: TripProfile, opts: RecommendTripOpt
   for (const z of skippedNoTour) {
     const dropsRequest = z.interests.some((i) => unservedInterests.includes(i));
     for (const i of z.interests) explainedByLeg.add(i);
+    const interestNames = z.interests.map((i) => `«${ACTIVITY_NAMES[i] ?? i}»`);
+    const requestWord = interestNames.length === 1 ? 'запрос' : 'запросы';
     warnings.push({
       type: 'zone_days',
       severity: dropsRequest ? 'important' : 'info',
-      message: `${ZONE_NAMES[z.zone]} в план не вошла: туров операторов там под ${listShort(z.interests.map((i) => ACTIVITY_NAMES[i] ?? i))} в ваши даты нет, `
+      message: `${ZONE_NAMES[z.zone]} в план не вошла: туров операторов там под ${requestWord} ${listShortRu(interestNames)} в ваши даты нет, `
         + 'а ехать туда ради дня без тура план не ставит.',
     });
   }
