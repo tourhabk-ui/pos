@@ -25,8 +25,8 @@ afterEach(() => {
 describe('где приглашение не показывается', () => {
   it.each([
     '/catalog', '/catalog/tours/27', '/marketplace', '/marketplace/tours/27', '/booking-success/5',
-    '/confirm', '/confirm/change',
-  ])('%s — путь покупки', p => {
+    '/confirm', '/confirm/change', '/planner', '/planner/draft',
+  ])('%s — путь покупки или анкета планера', p => {
     expect(installPromptHiddenOn(p)).toBe(true);
   });
 
@@ -59,5 +59,28 @@ describe('компонент', () => {
     for (const name of ['Установить', 'Позже']) {
       expect(screen.getByRole('button', { name }).className, `«${name}» ниже 44px`).toMatch(/min-h-\[44px\]/);
     }
+  });
+
+  it('на /planner не появляется и не перекрывает «Дальше»', () => {
+    vi.useFakeTimers();
+    pathname = '/planner';
+    const { container } = render(<InstallPrompt />);
+    act(() => { fireInstallEvent(); vi.advanceTimersByTime(31000); });
+    expect(container.innerHTML).toBe('');
+  });
+
+  it('после нажатия «Позже» не всплывает снова при повторном beforeinstallprompt', () => {
+    vi.useFakeTimers();
+    pathname = '/map';
+    const { container } = render(<InstallPrompt />);
+    act(() => { fireInstallEvent(); vi.advanceTimersByTime(31000); });
+    const later = screen.getByRole('button', { name: 'Позже' });
+    act(() => { later.click(); });
+    expect(container.innerHTML).toBe('');
+    expect(localStorage.getItem('pwa-install-dismissed')).toBeTruthy();
+
+    // Повторное событие браузера не должно возвращать баннер.
+    act(() => { fireInstallEvent(); vi.advanceTimersByTime(31000); });
+    expect(container.innerHTML).toBe('');
   });
 });

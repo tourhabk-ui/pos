@@ -55,6 +55,8 @@ export interface DayPlan {
   weatherKit?: string;
   /** Род активного дня — производит движок (lib/planner/day-mode). */
   activityMode?: 'operator' | 'self' | 'open';
+  /** Самостоятельный день — карточка места /places/… (lib/planner/self-fill). */
+  placeHref?: string;
   /**
    * Тур дня от движка. Здесь — только то, что читает клиент: включено ли
    * проживание (экран подбора жилья), id тура — по нему общие правила

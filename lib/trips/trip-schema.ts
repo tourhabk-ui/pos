@@ -59,6 +59,12 @@ export const TripDayPlanSchema = z.object({
    * показывала день без них.
    */
   dayWarnings: z.array(z.string().max(2000)).max(50).optional(),
+  /**
+   * Режим дня: с оператором, самостоятельный выход или без тура (проход 18.12).
+   * Без этого поля схема срезала activityMode='self' при сохранении, и смета
+   * в кабинете считала самостоятельные дни как неоценённые туры («2 из 6» вместо «2 из 4»).
+   */
+  activityMode: z.enum(['operator', 'self', 'open']).optional(),
   /** Самостоятельный день — карточка места /places/… (тест 21.11). Чужие ссылки не храним. */
   placeHref: z.string().max(300).regex(/^(https:\/\/[^/\s]+)?\/places\/[^\s]+$/).optional(),
   /**

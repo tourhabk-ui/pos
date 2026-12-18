@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { usePathname } from 'next/navigation';
 import { isForeignSurface, isMiniAppPath } from '@/lib/embed/widget-frame';
 
@@ -15,7 +15,8 @@ import { isForeignSurface, isMiniAppPath } from '@/lib/embed/widget-frame';
  * Сторож: tests/unit/install-prompt-placement.test.tsx.
  */
 // /confirm — отправка заявки агента: карточка выезжала на кнопку «Отправить» (проход 25.11).
-export const INSTALL_PROMPT_HIDDEN_PREFIXES = ['/catalog', '/marketplace', '/booking-success', '/confirm'];
+// /planner — пошаговая анкета планера: карточка перекрывала кнопку «Дальше» (проход 18.12).
+export const INSTALL_PROMPT_HIDDEN_PREFIXES = ['/catalog', '/marketplace', '/booking-success', '/confirm', '/planner'];
 
 export function installPromptHiddenOn(pathname: string | null): boolean {
   if (!pathname) return true;
@@ -36,6 +37,8 @@ export function InstallPrompt() {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [show, setShow] = useState(false);
   const [hidden, setHidden] = useState(true);
+  const dismissedRef = useRef(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     // Не показывать если пользователь уже отклонил (14 дней). Хранилища
@@ -50,19 +53,32 @@ export function InstallPrompt() {
     if (wasDismissed) {
       const dismissedAt = parseInt(wasDismissed, 10);
       if (Date.now() - dismissedAt < 14 * 24 * 60 * 60 * 1000) {
+        dismissedRef.current = true;
         return;
       }
     }
+    dismissedRef.current = false;
     setHidden(false);
 
     const handler = (e: Event) => {
       e.preventDefault();
+      if (dismissedRef.current) return;
       setDeferredPrompt(e as BeforeInstallPromptEvent);
+      if (timerRef.current) clearTimeout(timerRef.current);
       // Показать через 30 секунд чтобы не раздражать сразу
-      setTimeout(() => setShow(true), 30000);
+      timerRef.current = setTimeout(() => {
+        timerRef.current = null;
+        if (!dismissedRef.current) setShow(true);
+      }, 30000);
     };
     window.addEventListener('beforeinstallprompt', handler);
-    return () => window.removeEventListener('beforeinstallprompt', handler);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', handler);
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
   }, []);
 
   const handleInstall = async () => {
@@ -70,18 +86,30 @@ export function InstallPrompt() {
     deferredPrompt.prompt();
     const { outcome } = await deferredPrompt.userChoice;
     if (outcome === 'accepted') {
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      setHidden(true);
       setShow(false);
       setDeferredPrompt(null);
     }
   };
 
   const handleDismiss = () => {
+    dismissedRef.current = true;
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
     try {
       window.localStorage?.setItem('pwa-install-dismissed', Date.now().toString());
     } catch (err) {
       console.warn('[InstallPrompt] отказ не сохранён:', err instanceof Error ? err.name : 'неизвестно');
     }
+    setHidden(true);
     setShow(false);
+    setDeferredPrompt(null);
   };
 
   // Не показывать если: скрыт, не ready, или нет deferredPrompt

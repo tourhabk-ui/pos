@@ -86,6 +86,10 @@ export interface EstimateDay {
    * некому: это не тур, который ещё не выбрали.
    */
   activityMode?: 'operator' | 'self' | 'open';
+  /** Вид дня (для уже сохранённых поездок до 18.12, где activityMode не записывался). */
+  activityType?: string;
+  /** Ссылка на карточку места самостоятельного дня (для поездок до 18.12). */
+  placeHref?: string;
 }
 
 export interface EstimateProfile {
@@ -157,7 +161,13 @@ function isActivityDay(type: DayType): boolean {
 
 /** День, на котором исполнителя нет: самостоятельный выход, не «тур не выбран». */
 function performerWouldPrice(day: EstimateDay): boolean {
-  return isActivityDay(day.type) && day.activityMode !== 'self';
+  if (!isActivityDay(day.type)) return false;
+  if (day.activityMode === 'self') return false;
+  // Старые сохранённые поездки (до 18.12), у которых TripDayPlanSchema срезал activityMode.
+  if (!day.activityMode && (day.activityType === 'self_place' || (!day.realTour && Boolean(day.placeHref)))) {
+    return false;
+  }
+  return true;
 }
 
 const ZONE_GENITIVE: Record<ZoneId, string> = {
