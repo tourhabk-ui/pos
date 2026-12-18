@@ -7,7 +7,7 @@
  * день на клиенте через lib/planner/fill-free-days — тип места и сборка дня
  * живут здесь, а self-fill их реэкспортирует для серверных вызовов.
  */
-import type { DayPlan } from '@/lib/planner/engine';
+import type { ZoneId } from '@/lib/planner/constants';
 
 export interface SelfPlace {
   name: string;
@@ -17,8 +17,35 @@ export interface SelfPlace {
   lng: number;
 }
 
+/**
+ * День, который собирает selfPlaceDay. Форма — DayPlan движка
+ * (lib/planner/engine), но тип задан здесь: ссылка на engine.ts, даже
+ * `import type`, по сторожам клиентского бандла тянет за собой серверные
+ * модули. Совпадение с DayPlan проверяет tsc у вызывающих.
+ */
+export interface SelfPlaceDay {
+  day: number;
+  type: 'activity';
+  activityMode: 'self';
+  zone: ZoneId;
+  title: string;
+  description: string;
+  activityType: 'self_place';
+  priceFrom: 0;
+  priceTo: 0;
+  coords: [number, number];
+  defaultTransport: 'walking';
+  allowedTransports: ['walking'];
+  difficulty: 'easy';
+  childFriendly: true;
+  minChildAge: 0;
+  dayWarnings: string[];
+  placeHref: string;
+  placeKind: string;
+}
+
 /** Самостоятельный день по месту. Цены нет: её не у кого спросить. */
-export function selfPlaceDay(day: number, place: SelfPlace, site: string): DayPlan {
+export function selfPlaceDay(day: number, place: SelfPlace, site: string): SelfPlaceDay {
   return {
     day,
     type: 'activity',

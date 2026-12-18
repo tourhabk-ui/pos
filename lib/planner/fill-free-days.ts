@@ -12,10 +12,11 @@
  * Чистые функции без базы: места передаёт вызывающий.
  */
 import { FREE_DAY_TITLE } from '@/lib/planner/calendar-days';
-import { NO_SELF_ROUTE_DAY_TITLE, NO_TOUR_DAY_TITLE } from '@/lib/planner/honest-days';
+import type { ZoneId } from '@/lib/planner/constants';
+import { NO_SELF_ROUTE_DAY_TITLE, NO_TOUR_DAY_TITLE } from '@/lib/planner/honest-day-titles';
 import { selfPlaceDay, type SelfPlace } from '@/lib/planner/self-place-day';
 import {
-  emptyLedger, noteGap, noteVariety, pickVariedPlace, placedVariety, placeVarietyKey,
+  emptyLedger, noteGap, noteVariety, pickVariedPlace, placedVariety, placeVarietyKey, type VarietyDay,
 } from '@/lib/planner/day-variety';
 
 /** Минимум полей дня, общий для движка и экрана. */
@@ -40,8 +41,7 @@ export interface FillableDay {
   placeHref?: string;
   weatherPoint?: [number, number];
 }
-type EngineDay = import('@/lib/planner/engine').DayPlan;
-type DayPlanZone = EngineDay['zone'];
+type DayPlanZone = ZoneId;
 
 const EMPTY_TITLES = new Set<string>([FREE_DAY_TITLE, NO_TOUR_DAY_TITLE, NO_SELF_ROUTE_DAY_TITLE]);
 
@@ -80,7 +80,7 @@ export function fillFreePlanDays<T extends FillableDay>(
   const out = [...days];
   for (const { d, i } of ordered) {
     if (!isEmptyPlanDay(d) || d.type === ('departure' as string)) {
-      const placed = placedVariety(d as unknown as EngineDay);
+      const placed = placedVariety(d as unknown as VarietyDay);
       if (placed) noteVariety(ledger, placed.key, 1, placed.placeId); else noteGap(ledger);
       continue;
     }
