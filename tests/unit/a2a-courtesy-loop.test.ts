@@ -36,6 +36,9 @@ describe('только вежливость', () => {
     'Thank you!', 'Thanks a lot', 'Thanks so much for your help.', 'Much appreciated', "You're welcome!",
     'Хорошо, спасибо', 'Ок', 'Понял, спасибо', 'До свидания!', 'Всего доброго', 'Bye, thanks!',
     'С уважением, спасибо',
+    // замечания ревью PR #4386: остаток не из списка, русские притяжательные
+    'Спасибо за подробный ответ!', 'Благодарю, коллега, всё получилось!', 'Спасибо за вашу помощь',
+    'Спасибо за ваш ответ', 'Thanks for the detailed response, have a great day',
   ];
   it.each(courtesy)('«%s» — конец разговора', (text) => {
     expect(isCourtesyOnly(text)).toBe(true);
@@ -46,6 +49,11 @@ describe('только вежливость', () => {
     'Спасибо! Какие туры есть на Мутновский',
     'Thanks, what tours go to Avachinsky?',
     'Спасибо, забронируйте на завтра',
+    'Спасибо! А сколько стоит',
+    'Благодарю, подскажите погоду',
+    'Спасибо, а есть места на завтра',
+    'Thanks, can you book it',
+    'Спасибо, какая цена',
     'Какая погода на Авачинском?',
     'Привет',
     'Здравствуйте, подскажите тур',
@@ -66,6 +74,15 @@ describe('только вежливость', () => {
     expect(isCourtesyOnly('ок', asked)).toBe(false);
     expect(isCourtesyOnly('спасибо', asked)).toBe(true);
     expect(isCourtesyOnly('да', [])).toBe(true);
+  });
+
+  it('«?» в ссылке с меткой канала — не вопрос Кузьмича', () => {
+    const linked = [
+      { role: 'user' as const, content: 'где смотреть туры' },
+      { role: 'assistant' as const, content: 'Туры здесь: https://vedarai.ru/tours?utm_source=ai&utm_medium=a2a' },
+    ];
+    expect(isCourtesyOnly('ок', linked)).toBe(true);
+    expect(isCourtesyOnly('понял', linked)).toBe(true);
   });
 });
 

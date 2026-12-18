@@ -62,13 +62,35 @@ const ACK_PHRASES: readonly string[] = [
 
 /** Слова, которые сами ничего не спрашивают и не просят: усилители, обращения, подписи. */
 const FILLER_WORDS: readonly string[] = [
-  'большое', 'огромное', 'еще', 'раз', 'вам', 'вас', 'тебе', 'тебя', 'за', 'помощь', 'информацию',
+  'большое', 'огромное', 'еще', 'раз', 'вам', 'вас', 'ваш', 'вашу', 'ваше', 'ваши', 'вашего', 'тебе', 'тебя', 'за', 'помощь', 'информацию',
   'ответ', 'ответы', 'все', 'и', 'а', 'ну', 'же', 'очень', 'так', 'это', 'уж', 'всего',
   'кузьмич', 'ведар', 'уважением', 'уважением,', 'с',
   'you', 'very', 'much', 'so', 'a', 'lot', 'again', 'for', 'the', 'your', 'help', 'info',
   'information', 'response', 'reply', 'and', 'all', 'of', 'it', 'that', 'this', 'kuzmich', 'vedar',
   'too', 'thanks',
 ];
+
+
+/**
+ * Просьба, вопрос без «?» или слово о поездке и сервисе: такое сообщение —
+ * не «только вежливость», даже если начинается с благодарности. Нужно,
+ * когда остаток не из списка: «спасибо, а сколько стоит тур» идёт Кузьмичу.
+ */
+const REQUEST_RE = new RegExp([
+  // вопросы и просьбы
+  'подскаж', 'скаж', 'расскаж', 'уточн', 'сообщ', 'напиш', 'пришл', 'отправ', 'покаж', 'посовет',
+  'сколько', '(?<![а-я])как(?:ой|ая|ие|ое|ую)?(?![а-я])', '(?<![а-я])где(?![а-я])', '(?<![а-я])когда(?![а-я])',
+  '(?<![а-я])куда(?![а-я])', 'почему', 'зачем', 'можно', 'нужн', 'хочу', 'хотим', 'хотел', 'надо',
+  'заброн', 'брон(?:ь|ир)', 'отмен', 'перенес', '(?<![а-я])есть(?![а-я])', 'помог(?:ите|и)(?![а-я])', 'жду', 'жд[её]м',
+  'просьб', 'вопрос(?![а-я])', 'порекоменд', 'состав', 'посчита', 'рассчита', 'провер',
+  '\\b(?:please|tell|send|show|advise|recommend|how|what|which|where|when|why|can you|could you|would you|need|want|book|cancel|price|cost|available|check|help me)\\b',
+  // поездка, места, сервис
+  'камчат', 'вулкан', 'тур(?:ы|а|ов|е|ом)?(?![а-я])', 'рыбал', 'медвед', 'гейзер', 'заявк', 'поездк', 'погод',
+  'маршрут', 'поход', 'дорог', 'закрыт', 'мчс', 'вертол', 'жиль', 'отел', 'трансфер', 'перел[её]т', 'рейс',
+  'аэропорт', 'экскурси', 'цен[аыуе](?![а-я])', 'стоимост', 'мест[ао]?(?![а-я])', 'дат[аыу](?![а-я])', 'ги[дт]',
+  'авачин', 'мутновск', 'горел', 'толбач', 'ключевск', 'паратунк', 'эссо', 'халактыр', 'петропавловск', 'елизово', 'ведар',
+  '\\b(?:kamchatka|volcano|tours?|fishing|bears?|geysers?|booking|trips?|weather|routes?|hike|hotel|transfer|flights?|airport|price|vedar|mcp)\\b',
+].join('|'), 'iu');
 
 function normalize(text: string): string {
   return text
@@ -107,7 +129,7 @@ function stripPhrases(text: string, phrases: readonly string[]): { rest: string;
 
 function lastAssistantAsked(history: readonly ChatTurn[]): boolean {
   for (let i = history.length - 1; i >= 0; i -= 1) {
-    if (history[i]!.role === 'assistant') return history[i]!.content.includes('?');
+    if (history[i]!.role === 'assistant') return asksQuestion(history[i]!.content);
   }
   return false;
 }
@@ -121,7 +143,7 @@ export function isCourtesyOnly(text: string, history: readonly ChatTurn[] = []):
   const norm = normalize(text).replace(/\?/g, '').trim();
   if (!norm) return false;
   // Длинное сообщение вежливостью не бывает, а перебор оборотов на нём лишний.
-  if (norm.length > 200) return false;
+  if (norm.length > 600) return false;
   if (detectEmergency(text).detected) return false;
 
   const closing = stripPhrases(norm, CLOSING);
@@ -130,7 +152,17 @@ export function isCourtesyOnly(text: string, history: readonly ChatTurn[] = []):
   // Подтверждение — ответ, если Кузьмич спрашивал.
   if (ack.hit && lastAssistantAsked(history)) return false;
   const leftover = ack.rest.split(' ').filter((w) => w && !FILLERS.has(w));
-  return leftover.length === 0;
+  if (leftover.length === 0) return true;
+  // Остаток есть («спасибо за подробный ответ», «благодарю, коллега»):
+  // вежливость, если в сообщении нет просьбы, вопроса и слов о поездке.
+  return !REQUEST_RE.test(norm.replace(/ё/g, 'е')) && !REQUEST_RE.test(text);
+}
+
+const URL_RE = /(?:https?:\/\/|www\.)\S+/gi;
+
+/** «?» вне адресов: метка канала дописывает к ссылкам «?utm_source=…». */
+function asksQuestion(text: string): boolean {
+  return text.replace(URL_RE, ' ').includes('?');
 }
 
 /** Предыдущее сообщение агента в этом разговоре — то же самое (повтор подряд). */
