@@ -25,7 +25,7 @@ import {
   CheckCircle, Download, MessageCircle, Eye,
   Share2, Copy, Compass,
   ArrowLeft, Minus, CalendarDays, Accessibility, HeartPulse,
-  BedDouble, Bus, Car, CloudSun,
+  BedDouble, Bus, Car, CloudSun, WifiOff,
 } from 'lucide-react';
 import { planItemStatus, PLAN_ITEM_STATUS } from '@/lib/planner/item-status';
 import { PlanItemBadge } from '@/components/planner/PlanItemBadge';
@@ -80,6 +80,15 @@ import type {
 import { planStaleReasons, planStaleText, type PlanSnapshot } from '@/lib/planner/plan-stale';
 import { PhraseEdit, type PhraseApplied } from './PhraseEdit';
 import { PlanRefineChips } from './PlanRefineChips';
+import { DayRegenerate, fetchRegenerateCandidates } from './DayRegenerate';
+import { PlanRealismStrip, DayRealismBadges } from './PlanRealismStrip';
+import { buildIcsFilename, buildPlanIcs, downloadIcsFile } from '@/lib/planner/export-ics';
+import { loadOfflinePlan, saveOfflinePlan, type OfflinePlanSnapshot } from '@/lib/planner/offline-plan';
+import { validatePlanRealism } from '@/lib/planner/validate-plan';
+import { applyRegenerateCandidate, pickNextCandidate } from '@/lib/planner/regenerate-day';
+import {
+  buildVoteUrl, DEFAULT_VOTE_HOURS, formatVoteDeadline, formatVoteShareText, parseVoteLinkResponse,
+} from '@/lib/planner/vote-share';
 import { parseTripRequest, requestDates, PLANNER_PRESETS } from '@/lib/planner/request-phrase';
 import { TripToday } from '@/components/planner/TripToday';
 import { PlanProgram } from './PlanProgram';
@@ -1468,6 +1477,14 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
   const [shareStatus, setShareStatus] = useState<'idle' | 'loading' | 'done' | 'error'>('idle');
   /** `failed` — буфер обмена отказал (нет разрешения, не https): ссылка видна, её выделяют руками. */
   const [shareCopied, setShareCopied] = useState<false | true | 'failed'>(false);
+  const [voteStatus, setVoteStatus]   = useState<'idle' | 'loading' | 'done' | 'error'>('idle');
+  const [voteUrl, setVoteUrl]         = useState<string | null>(null);
+  const [voteDeadline, setVoteDeadline] = useState<string>('');
+  const [voteCopied, setVoteCopied]   = useState<boolean | 'failed'>(false);
+  const [voteError, setVoteError]     = useState<string | null>(null);
+  const [offlineSaved, setOfflineSaved] = useState(false);
+  const [offlineSnapshot, setOfflineSnapshot] = useState<OfflinePlanSnapshot | null>(null);
+  const [realismSwappingDay, setRealismSwappingDay] = useState<number | null>(null);
   // «Отправь группе свой план» (стратегия 14.08): ссылка залогиненного несёт
   // его реферальную метку. Код спрашивается заранее — к нажатию ссылка готова.
   const myReferralCode = useMyReferralCode(!!initialUserId);
@@ -2133,6 +2150,180 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
   /** Сколько едет и с какой даты — как у перечитки цены (rereadMovedTours). */
   const planPeople = builtFor ? builtFor.adults + builtFor.children.length : adults + knownChildAges.length;
   const planStart = builtFor?.arrival ?? arrival;
+
+  // Офлайн-копия активного плана в localStorage (Планер 2.0, этап 2).
+  useEffect(() => {
+    const snap = loadOfflinePlan();
+    if (snap) queueMicrotask(() => setOfflineSnapshot(snap));
+  }, []);
+
+  useEffect(() => {
+    if (days.length === 0) return;
+    const saved = saveOfflinePlan({
+      version: 1,
+      savedAt: new Date().toISOString(),
+      tripId,
+      title: (recommendation as { title?: string } | null)?.title ?? 'Маршрут по Камчатке',
+      arrival: planStart || arrival,
+      departure,
+      adults: planProfile?.adults ?? adults,
+      childAges: planProfile?.children ?? knownChildAges,
+      budgetTier: (planProfile?.budgetTier ?? budgetTier) as BudgetTier,
+      days,
+      warnings: recommendation?.warnings ?? [],
+    });
+    queueMicrotask(() => {
+      setOfflineSaved(saved);
+      if (saved) setOfflineSnapshot(loadOfflinePlan());
+    });
+  }, [days, tripId, recommendation, planStart, arrival, departure, planProfile, adults, knownChildAges, budgetTier]);
+
+  const restoreOfflinePlan = useCallback(() => {
+    const snap = offlineSnapshot ?? loadOfflinePlan();
+    if (!snap || snap.days.length === 0) return;
+    const restoredDays = withUiKeys(snap.days);
+    daysRef.current = restoredDays;
+    setDays(restoredDays);
+    if (snap.arrival) setArrival(snap.arrival);
+    if (snap.departure) setDeparture(snap.departure);
+    setAdults(snap.adults);
+    setChildAges(snap.childAges);
+    setBudgetTier(snap.budgetTier);
+    if (snap.tripId) setTripId(snap.tripId);
+    setRecommendation({
+      zones: [],
+      days: restoredDays,
+      warnings: snap.warnings,
+      priceBreakdown: {
+        tours: [0, 0],
+        activityPricing: { tourPriced: 0, open: 0, excluded: 0, unpriced: 0 },
+      },
+      itinerary: '',
+    });
+    setBuiltFor({
+      arrival: snap.arrival,
+      departure: snap.departure,
+      adults: snap.adults,
+      children: snap.childAges,
+      budgetTier: snap.budgetTier,
+      tripOrigin,
+      interests: [],
+    });
+    setPlanProfile({
+      adults: snap.adults,
+      children: snap.childAges,
+      budgetTier: snap.budgetTier,
+      tripOrigin,
+    });
+    setFormOpen(false);
+    setEditNote('Открыта сохранённая офлайн-копия плана.');
+  }, [offlineSnapshot, tripOrigin]);
+
+  // Автопроверка реалистичности плана на экране без задержки на сеть.
+  const realismReport = useMemo(
+    () => validatePlanRealism({
+      days,
+      arrivalDate: planStart || arrival,
+      planWarnings: recommendation?.warnings ?? [],
+      transportByDay,
+    }),
+    [days, planStart, arrival, recommendation, transportByDay],
+  );
+
+  // Замена одного дня («Пересобрать 1 день» и кнопка замены в проверке реалистичности).
+  function replaceSingleDay(dayNum: number, nextDay: DayPlan) {
+    const nextList = withUiKeys(daysRef.current.map((d) => (d.day === dayNum ? nextDay : d)));
+    daysRef.current = nextList;
+    setDays(nextList);
+    setEditNote(null);
+    scheduleValidation(nextList);
+    rereadMovedTours(nextList);
+  }
+
+  async function handleRealismSwapDay(dayNum: number) {
+    const target = daysRef.current.find((d) => d.day === dayNum);
+    if (!target || realismSwappingDay !== null) return;
+    setRealismSwappingDay(dayNum);
+    try {
+      const date = planStart ? (dateOfTripDay(planStart, dayNum) ?? '') : '';
+      const youngestChild = builtFor && builtFor.children.length > 0 ? Math.min(...builtFor.children) : null;
+      const { pool } = await fetchRegenerateCandidates({
+        day: target,
+        days: daysRef.current,
+        date,
+        people: planPeople,
+      });
+      const pick = pickNextCandidate(pool, []);
+      if (!pick.candidate) {
+        setEditNote(`Для дня ${dayNum} других свободных вариантов не нашлось.`);
+        return;
+      }
+      const nextDay = applyRegenerateCandidate(target, pick.candidate, { people: planPeople, youngestChild });
+      replaceSingleDay(dayNum, nextDay);
+      setEditNote(`День ${dayNum} заменён на «${pick.candidate.label}».`);
+    } finally {
+      setRealismSwappingDay(null);
+    }
+  }
+
+  const exportIcs = useCallback(() => {
+    const origin = typeof window !== 'undefined' ? window.location.origin : 'https://vedarai.ru';
+    const ics = buildPlanIcs({
+      tripTitle: (recommendation as { title?: string } | null)?.title ?? 'Маршрут по Камчатке — Ведар',
+      tripId,
+      arrivalDate: planStart || arrival,
+      days,
+      origin,
+    });
+    downloadIcsFile(ics, buildIcsFilename(planStart || arrival));
+  }, [recommendation, tripId, planStart, arrival, days]);
+
+  // «Голосование друзей» — сохраняет актуальные дни и создаёт /vote/[token] поверх /api/trips/[id]/vote-link.
+  const createVoteLink = useCallback(async () => {
+    if (!initialUserId) { router.push(plannerLoginHref()); return; }
+    setVoteStatus('loading');
+    setVoteError(null);
+    const savedId = await saveTrip();
+    if (!savedId) {
+      setVoteStatus('error');
+      setVoteError('Сначала нужно сохранить маршрут — попробуйте ещё раз.');
+      return;
+    }
+    try {
+      const res = await fetch(`/api/trips/${savedId}/vote-link`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ hours: DEFAULT_VOTE_HOURS }),
+      });
+      const body: unknown = await res.json().catch(() => null);
+      const parsed = parseVoteLinkResponse(body);
+      if (!parsed.ok) {
+        setVoteStatus('error');
+        setVoteError(parsed.error);
+        return;
+      }
+      const origin = typeof window !== 'undefined' ? window.location.origin : 'https://vedarai.ru';
+      setVoteUrl(buildVoteUrl(origin, parsed.path));
+      setVoteDeadline(formatVoteDeadline(parsed.deadlineAt));
+      setVoteCopied(false);
+      setVoteStatus('done');
+    } catch {
+      setVoteStatus('error');
+      setVoteError('Сервер не ответил — ссылка для голосования не создалась.');
+    }
+  }, [router, initialUserId, saveTrip]);
+
+  const handleVoteCopy = useCallback(async () => {
+    if (!voteUrl) return;
+    try {
+      await navigator.clipboard.writeText(voteUrl);
+      setVoteCopied(true);
+    } catch {
+      setVoteCopied('failed');
+    }
+    resetLater(() => setVoteCopied(false), 4000);
+  }, [voteUrl, resetLater]);
+
 
   /**
    * «Поставить» из «Сравнить и заменить» и «Плана Б» (супер-планер, 22.11):
@@ -3159,6 +3350,32 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
 
   const stepsView = (
     <div className="px-4 pt-5 space-y-6" style={{ paddingBottom: CONTENT_BOTTOM_CLEARANCE }}>
+      {/* Офлайн-копия предыдущего плана — восстановление в 1 тап без сети */}
+      {days.length === 0 && offlineSnapshot && (
+        <div
+          className="rounded-xl border border-[#003580]/25 bg-[#EEF4FF] p-3 flex flex-wrap items-center justify-between gap-2"
+          data-offline-restore-banner
+        >
+          <div className="flex items-center gap-2 min-w-0 text-[#003580]">
+            <WifiOff className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <div className="min-w-0">
+              <p className="text-xs font-bold leading-snug">Сохранённая офлайн-копия</p>
+              <p className="text-[11px] text-[#003580]/80 truncate">
+                {offlineSnapshot.title} · {offlineSnapshot.days.length} {pluralDaysRu(offlineSnapshot.days.length)}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={restoreOfflinePlan}
+            className="shrink-0 rounded-lg bg-[#003580] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#002863] transition-colors"
+            data-offline-restore-btn
+          >
+            Открыть офлайн-копию
+          </button>
+        </div>
+      )}
+
       {/* Планер 2.0, этап 1 (слово владельца «го», 18.12): фраза и три быстрых
           запроса над анкетой; анкета из 4 шагов остаётся запасным путём. */}
       <section aria-label="Расскажите Кузьмичу о поездке" className="rounded-xl border border-[var(--border)] bg-[var(--bg-card)] p-3 space-y-2" data-testid="planner-entry"
@@ -3389,6 +3606,15 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
             />
           )}
 
+          {/* Автопроверка реалистичности плана (Планер 2.0, этап 2). */}
+          {days.length > 0 && (
+            <PlanRealismStrip
+              report={realismReport}
+              swappingDay={realismSwappingDay}
+              onSwapDay={(dayNum) => void handleRealismSwapDay(dayNum)}
+            />
+          )}
+
           {/* Правка фразой — над днями: что сделано и смета до/после, с отменой. */}
           {days.length > 0 && builtFor && (
             <PhraseEdit<DayPlan> current={phraseCurrent} onApply={applyPhrase} onUndo={undoPhrase} />
@@ -3456,6 +3682,16 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
                     extra={(
                       // key по дате: после обмена дней варианты прежней даты не остаются (ревью #3708).
                       <>
+                        <DayRealismBadges issues={realismReport.byDay[day.day] ?? []} />
+                        <DayRegenerate
+                          key={`regen-${day.day}-${planStart ? dayDateFrom(planStart, day) : ''}`}
+                          day={day}
+                          days={days}
+                          date={planStart ? dayDateFrom(planStart, day) : ''}
+                          people={planPeople}
+                          youngestChild={builtFor && builtFor.children.length > 0 ? Math.min(...builtFor.children) : null}
+                          onReplace={replaceSingleDay}
+                        />
                         <DayPlanB key={`planb-${planStart ? dayDateFrom(planStart, day) : ''}`} day={day} days={days} people={planPeople}
                           date={planStart ? dayDateFrom(planStart, day) : ''}
                           dateOf={(n) => (planStart ? dayDateShort(planDayDate(planStart, n - 1)) : '')}
@@ -3569,11 +3805,28 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
                   <span className="text-xs font-medium text-[var(--success)]">Все дни отмечены вами. Отметки видны только здесь: места и даты подтверждает оператор по заявке.</span>
                 </div>
               )}
-              <button type="button" onClick={exportPDF}
-                className="w-full flex items-center justify-center gap-2 py-2.5 rounded-lg border border-[var(--border)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--accent)] hover:border-[var(--accent)] transition-colors bg-[var(--bg-card)]">
-                <Download className="w-4 h-4" />
-                Скачать PDF маршрута
-              </button>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button type="button" onClick={exportIcs}
+                  className="w-full flex items-center justify-center gap-2 py-2.5 rounded-lg border border-[#003580]/30 text-xs font-semibold text-[#003580] hover:bg-[#EEF4FF] transition-colors bg-white"
+                  data-planner-export-ics>
+                  <CalendarDays className="w-4 h-4" />
+                  В календарь .ics
+                </button>
+                <button type="button" onClick={exportPDF}
+                  className="w-full flex items-center justify-center gap-2 py-2.5 rounded-lg border border-[var(--border)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--accent)] hover:border-[var(--accent)] transition-colors bg-[var(--bg-card)]">
+                  <Download className="w-4 h-4" />
+                  Скачать PDF маршрута
+                </button>
+              </div>
+              {offlineSaved && (
+                <div
+                  className="flex items-center justify-center gap-1.5 rounded-lg border border-[#003580]/20 bg-[#EEF4FF] px-3 py-1.5 text-[11px] font-semibold text-[#003580]"
+                  data-planner-offline-badge
+                >
+                  <WifiOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  Доступен без сети — копия плана сохранена на этом устройстве
+                </div>
+              )}
               {/* Взаимная ссылка (22.11): поход — чек-лист и офлайн-карта. */}
               <p className="text-[11px] text-center text-[var(--text-muted)]">
                 Идёте в поход сами? <Link href="/planning" className="text-[var(--ocean)] hover:underline">{PLANNING_MENU}</Link>: чек-лист и карта без интернета.
@@ -3607,6 +3860,16 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
                   : 'Сохранить маршрут'}
               </button>
               <button
+                onClick={createVoteLink}
+                disabled={voteStatus === 'loading'}
+                className="ds-btn ds-btn-secondary px-3 py-2.5 flex items-center justify-center gap-1.5 text-xs font-semibold"
+                title="Поделиться для голосования компании"
+                data-planner-vote-btn
+              >
+                {voteStatus === 'loading' ? <Loader className="w-4 h-4 animate-spin" /> : <Users className="w-4 h-4" />}
+                <span className="hidden sm:inline">Голосование</span>
+              </button>
+              <button
                 onClick={shareTrip}
                 disabled={shareStatus === 'loading'}
                 className="ds-btn ds-btn-secondary px-3 py-2.5 flex items-center justify-center"
@@ -3630,6 +3893,56 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
             <p className="text-xs text-[var(--text-secondary)]" data-testid="plan-stored-note">
               План лежит в личном кабинете, в «Моих маршрутах». Правки дней сохраняет кнопка «Обновить маршрут».
             </p>
+          )}
+
+          {voteStatus === 'error' && voteError && (
+            <p role="alert" className="text-xs font-medium text-[#991B1B] bg-[#FEE2E2] border border-[#DC2626] rounded-lg px-3 py-2">
+              {voteError}
+            </p>
+          )}
+
+          {voteStatus === 'done' && voteUrl && (
+            <div className="rounded-lg p-4 space-y-2.5 bg-[var(--bg-card)] border border-[#003580]/30" data-planner-vote-card>
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-bold text-[#003580] flex items-center gap-1.5">
+                  <Users className="w-3.5 h-3.5" />
+                  Голосование друзей
+                </p>
+                {voteDeadline && (
+                  <span className="text-[11px] text-[var(--text-muted)]">до {voteDeadline} (Камчатка)</span>
+                )}
+              </div>
+              <p className="text-xs text-[var(--text-secondary)]">
+                Отправьте ссылку компании: участники ставят 👍 или 👎 дням без регистрации, а менять план можете только вы.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" onClick={handleVoteCopy}
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-md text-xs font-semibold bg-[#003580] text-white hover:bg-[#002863]">
+                  {voteCopied === true ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  {voteCopied === true ? 'Скопировано' : 'Скопировать ссылку'}
+                </button>
+                <a href={maxShareUrl(voteUrl, formatVoteShareText((recommendation as { title?: string } | null)?.title ?? 'Маршрут по Камчатке', days.length))}
+                  target="_blank" rel="noopener noreferrer"
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium border border-[var(--border)] bg-[var(--bg-hover)] text-[var(--text-primary)]">
+                  <ExternalLink className="w-3.5 h-3.5" />MAX
+                </a>
+                <a href={telegramShareUrl(voteUrl, formatVoteShareText((recommendation as { title?: string } | null)?.title ?? 'Маршрут по Камчатке', days.length))}
+                  target="_blank" rel="noopener noreferrer"
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium border border-[var(--border)] bg-[var(--bg-hover)] text-[var(--text-primary)]">
+                  <ExternalLink className="w-3.5 h-3.5" />Telegram
+                </a>
+                {tripId && (
+                  <a href={`/hub/tourist/trips/${tripId}`}
+                    className="flex items-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium text-[#003580] hover:underline">
+                    Итоги голосования →
+                  </a>
+                )}
+              </div>
+              <p className="text-[11px] break-all text-[var(--text-muted)] select-all">{voteUrl}</p>
+              {voteCopied === 'failed' && (
+                <p role="status" className="text-xs text-[#92400E]">Не скопировалось — выделите ссылку выше вручную.</p>
+              )}
+            </div>
           )}
 
           {shareStatus === 'done' && shareUrl && (
