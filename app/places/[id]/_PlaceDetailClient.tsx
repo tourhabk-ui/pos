@@ -6,7 +6,7 @@ import { RecordModified } from '@/components/seo/RecordModified';
 import { useState, useEffect } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
-import { Video, ChevronDown, ScrollText, Compass } from 'lucide-react';
+import { Video, ChevronDown, ScrollText, Compass, Route, MapPin } from 'lucide-react';
 import type { PlaceData, PlaceRoute } from '@/components/places/types';
 import { DIFFICULTY_LABELS } from '@/components/places/types';
 import { OWN_ROUTE_ANCHOR } from '@/components/places/PlaceOwnRoute';
@@ -176,6 +176,11 @@ const KVERT_COLOR: Record<string, string> = {
   green: 'зелёный', yellow: 'жёлтый', orange: 'оранжевый', red: 'красный',
 };
 
+/** Цвет точки кода KVERT на плитке — тот же код, что назван словами. */
+const KVERT_DOT: Record<string, string> = {
+  green: '#1E8E3E', yellow: '#E0A800', orange: '#E8710A', red: '#C8102E',
+};
+
 /** ДД.ММ по Камчатке; не разобралось — null (даты не выдумываем). */
 function dayMonth(iso: string | null | undefined): string | null {
   if (!iso) return null;
@@ -341,6 +346,9 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
     volcanoColor: place.volcanoStatus?.colorCode ?? null,
   }) : null;
   const adminClosure = showAdminClosure(statusClosed, Boolean(closure?.closed));
+  const dayAsOf = recountStamp ? `Сводки пересчитаны ${recountStamp}` : null;
+  // Блок дня переносится внутрь блока закрытия/статуса, если тот есть.
+  const dayNoticeMerged = Boolean(dayNotice && (adminClosure || closure));
   const adminReason = adminClosureReason(closureNote, ownAlerts);
   // Строки, уже названные причиной закрытия (ровно те, что в блоке), второй раз не печатаем.
   const reasonAlerts = adminClosure ? adminClosureUsedAlerts(closureNote, ownAlerts) : [];
@@ -415,25 +423,8 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
 
         {/* ═══ 1. ПЕРВЫЙ ЭКРАН ═══ */}
         <div data-place-block="first-screen">
-          <PlaceHero
-            compact
-            photoAltEmptyFor={placeFirst ? (src: string) => (place.photoCredits?.[src] ?? '').trim().toLowerCase() === 'владелец платформы' : undefined}
-            placeId={place.id}
-            name={place.name}
-            locationType={place.locationType}
-            lat={place.lat}
-            lng={place.lng}
-            photoUrl={place.photoUrl}
-            photoCount={place.photoCount}
-            images={place.images as string[]}
-            onCurrentChange={setCurrentPhoto}
-            // Одна подпись кадра — на снимке; второй копии под ним нет. Автора не
-            // знаем — подписи нет: «Wikimedia Commons» по умолчанию не
-            // подставляется (14.09, подпись — утверждение о правах).
-            credit={heroCredit ? <PhotoCredit {...heroCredit} /> : null}
-            captionFor={(src) => { const c = creditFor(src, place.photoCredits, place.photoRights, place.photoAttribution, isHeroPhoto); return placeFirst && ((place.photoCredits?.[src] ?? c?.author ?? '').trim().toLowerCase() === 'владелец платформы') ? null : creditLine(c); }}
-          />
-
+          {/* Порядок первого экрана (слово владельца 19.12: «шапка / название места /
+              Фото / а потом все остальное»): крошки, H1 и расстояние — над снимком. */}
           <div className="border-b border-[var(--border)] bg-[var(--bg-card)] px-4 pb-[14px] pt-3">
             {/* Хлебные крошки — настоящими ссылками (Сыщик); BreadcrumbList — в page.tsx. */}
             <nav aria-label="Хлебные крошки" className="mb-1.5 text-[13px] text-[var(--text-secondary)]" data-place-breadcrumbs>
@@ -455,6 +446,25 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
             )}
           </div>
 
+          <PlaceHero
+            compact
+            photoAltEmptyFor={placeFirst ? (src: string) => (place.photoCredits?.[src] ?? '').trim().toLowerCase() === 'владелец платформы' : undefined}
+            placeId={place.id}
+            name={place.name}
+            locationType={place.locationType}
+            lat={place.lat}
+            lng={place.lng}
+            photoUrl={place.photoUrl}
+            photoCount={place.photoCount}
+            images={place.images as string[]}
+            onCurrentChange={setCurrentPhoto}
+            // Одна подпись кадра — на снимке; второй копии под ним нет. Автора не
+            // знаем — подписи нет: «Wikimedia Commons» по умолчанию не
+            // подставляется (14.09, подпись — утверждение о правах).
+            credit={heroCredit ? <PhotoCredit {...heroCredit} /> : null}
+            captionFor={(src) => { const c = creditFor(src, place.photoCredits, place.photoRights, place.photoAttribution, isHeroPhoto); return placeFirst && ((place.photoCredits?.[src] ?? c?.author ?? '').trim().toLowerCase() === 'владелец платформы') ? null : creditLine(c); }}
+          />
+
           {/* Красный блок — только у закрытого места; статус без запрета — спокойной плашкой. */}
           {/* Административное закрытие (is_open = false) — всегда, даже рядом с записью «статус места». */}
           {adminClosure && (
@@ -465,6 +475,8 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
                 text={adminReason}
                 asOf={recountStamp ? `Сводки пересчитаны ${recountStamp}` : 'Время пересчёта не записано'}
                 sources={[{ label: 'сводка Ведара', url: '/svodka' }]}
+                dayNotice={dayNotice}
+                dayAsOf={dayAsOf}
               />
             </div>
           )}
@@ -477,12 +489,16 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
                 text={closure.text}
                 asOf={`Проверено на ${closure.asOf}`}
                 sources={closure.sources}
+                dayNotice={adminClosure ? null : dayNotice}
+                dayAsOf={dayAsOf}
               />
             </div>
           )}
-          {dayNotice && (
+          {/* Блок дня рядом с блоком закрытия или статуса уходит внутрь него
+              (макет Эскиза 19.12); без них — своя свёрнутая плашка. */}
+          {dayNotice && !dayNoticeMerged && (
             <div className="mx-4 mt-3">
-              <PlaceDayNoticeBlock notice={dayNotice} asOf={recountStamp ? `Сводки пересчитаны ${recountStamp}` : null} />
+              <PlaceDayNoticeBlock notice={dayNotice} asOf={dayAsOf} />
             </div>
           )}
 
@@ -500,26 +516,52 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
             <PlaceActionsRow placeId={place.id} name={place.name} />
           </div>
 
-          {/* 3–4 заполненных факта: пустых строк и прочерков нет. */}
-          <dl className="mx-4 mt-2 rounded-xl border border-[var(--border)] bg-[var(--bg-card)] px-[14px]" data-place-facts>
-            {firstFacts.map((f) => (
-              <div key={f.label} className="flex min-h-[44px] items-center justify-between gap-3 border-b border-[var(--border)] text-sm last:border-0">
-                <dt className="text-[var(--text-secondary)]">{f.label}</dt>
-                <dd className="text-right font-semibold text-[var(--text-primary)]">
-                  {f.href ? (
+          {/* 3–4 заполненных факта: пустых строк и прочерков нет.
+              Компактные плитки в один ряд (макет Эскиза 19.12, слово владельца 19.12
+              «Да, передать Фло» на вопрос о компактных плитках KVERT, «Как добраться» и GPX):
+              три плитки там, где есть код KVERT, иначе две. Вся плитка — одна ссылка
+              <a href> с прежними адресом и атрибутами; подписи и значения те же. */}
+          <dl
+            className="mx-4 mt-2 grid gap-2"
+            style={{ gridTemplateColumns: 'repeat(' + Math.max(firstFacts.length, 1) + ', minmax(0, 1fr))' }}
+            data-place-facts
+            data-place-fact-tiles
+          >
+            {firstFacts.map((f) => {
+              const kvert = f.label.startsWith('KVERT');
+              const kvertDot = kvert ? KVERT_DOT[place.volcanoStatus?.colorCode ?? ''] : undefined;
+              const Icon = f.label === 'Как добраться' ? Route : f.label === 'Точка для навигатора' ? MapPin : null;
+              const body = (
+                <>
+                  <dt className="flex items-start justify-center gap-[5px] px-1 text-center text-xs leading-[15px] text-[var(--text-secondary)]">
+                    {kvertDot && (
+                      <span aria-hidden className="mt-[3px] h-[10px] w-[10px] shrink-0 rounded-full" style={{ background: kvertDot }} data-kvert-dot />
+                    )}
+                    <span className="min-w-0 break-words">{f.label}</span>
+                  </dt>
+                  <dd className="flex min-w-0 items-center justify-center gap-[4px] text-sm font-bold leading-[18px] text-[var(--text-primary)]">
+                    {Icon && <Icon className="h-[18px] w-[18px] shrink-0 text-[#006CE4]" aria-hidden strokeWidth={2} />}
+                    <span className="min-w-0 break-words">{f.value}</span>
+                  </dd>
+                </>
+              );
+              const tileCls = 'flex min-h-[64px] min-w-0 flex-col justify-center gap-[3px] rounded-xl border border-[var(--border)] bg-[var(--bg-card)] px-1 py-2';
+              return (
+                <div key={f.label} className={tileCls + (f.href ? ' relative hover:border-[var(--ocean)]' : '')} data-place-fact-tile>
+                  {body}
+                  {/* Ссылка накрывает всю плитку: кликабельна вся плитка, адрес и атрибуты прежние. */}
+                  {f.href && (
                     <a
                       href={f.href}
-                      className="inline-flex min-h-[44px] items-center text-[var(--ocean)]"
+                      className="absolute inset-0 rounded-xl outline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--ocean)]"
                       {...(f.external ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
                       {...(f.download ? { download: true } : {})}
-                      {...(f.ariaLabel ? { 'aria-label': f.ariaLabel } : {})}
-                    >
-                      {f.value}
-                    </a>
-                  ) : f.value}
-                </dd>
-              </div>
-            ))}
+                      aria-label={f.ariaLabel ?? (f.label + ': ' + f.value.replace(/\s*›\s*$/, ''))}
+                    />
+                  )}
+                </div>
+              );
+            })}
           </dl>
 
           {fromCache && (
