@@ -138,6 +138,7 @@ export function resetTripsterAffiliateCache(): void {
   tokenCache = null;
   markingCache = null;
   catalogCache.clear();
+  scheduleCache.clear();
 }
 
 class HttpError extends Error {
@@ -320,4 +321,48 @@ export async function fetchKamchatkaTripsterExcursions(opts: {
   };
   catalogCache.set(cacheKey, { value: result, until: now + CATALOG_TTL_MS });
   return result;
+}
+
+// ── Расписание экскурсии ─────────────────────────────────────────────────
+
+export interface TripsterScheduleWindow {
+  /** Первая и последняя дата с выездами, 'YYYY-MM-DD', как отдал Tripster. */
+  firstDate: string;
+  lastDate: string;
+  /** Сколько дат с выездами в ответе. */
+  daysCount: number;
+}
+
+const scheduleCache = new Map<number, Cached<TripsterScheduleWindow | null>>();
+const SCHEDULE_TTL_MS = 6 * 60 * 60_000;
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Окно дат экскурсии: GET /api/experiences/{id}/schedule/.
+ * Берутся только даты, на которые в ответе есть выезды. Нет дат или отказ — null,
+ * тогда даты у экскурсии не показываются. Даты не выдумываются.
+ */
+export async function fetchTripsterScheduleWindow(
+  id: number,
+  opts: { env?: Env; fetchImpl?: FetchLike; now?: number } = {},
+): Promise<TripsterScheduleWindow | null> {
+  const cfg = readTripsterAffiliateConfig(opts.env ?? process.env);
+  if (!cfg || !Number.isInteger(id) || id <= 0) return null;
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const now = opts.now ?? Date.now();
+  const cached = scheduleCache.get(id);
+  if (cached && cached.until > now) return cached.value;
+  let value: TripsterScheduleWindow | null = null;
+  try {
+    const data = await authedGet(cfg, fetchImpl, '/api/experiences/' + id + '/schedule/', now) as { schedule?: unknown };
+    const sched = data?.schedule && typeof data.schedule === 'object' ? data.schedule as Record<string, unknown> : {};
+    const days = Object.keys(sched)
+      .filter(k => ISO_DAY.test(k) && Array.isArray(sched[k]) && (sched[k] as unknown[]).length > 0)
+      .sort();
+    if (days.length > 0) value = { firstDate: days[0], lastDate: days[days.length - 1], daysCount: days.length };
+  } catch {
+    return null;
+  }
+  scheduleCache.set(id, { value, until: now + SCHEDULE_TTL_MS });
+  return value;
 }

@@ -1,6 +1,7 @@
 /** Серверная загрузка блока «Экскурсии на Tripster» для страницы места. */
 import {
   fetchKamchatkaTripsterExcursions,
+  fetchTripsterScheduleWindow,
   tripsterAffiliatePublicGate,
 } from '@/lib/integrations/tripster-partner-catalog';
 
@@ -36,8 +37,12 @@ export async function loadPlaceTripsterBlock(placeName: string | null | undefine
         reviewCount: i.reviewCount,
         url: i.url,
       }));
-    if (items.length === 0) return null;
-    return { items, disclosure: catalog.disclosure };
+    // Даты — из расписания Tripster каждой отобранной экскурсии. Отказ — без дат.
+    const withDates = await Promise.all(items.map(async i => {
+      const w = await fetchTripsterScheduleWindow(i.id).catch(() => null);
+      return { ...i, dates: w ? { firstDate: w.firstDate, lastDate: w.lastDate } : null };
+    }));
+    return withDates.length === 0 ? null : { items: withDates, disclosure: catalog.disclosure };
   } catch (e) {
     console.error('[places/tripster] блок Tripster не собран:', e instanceof Error ? e.message : String(e));
     return null;

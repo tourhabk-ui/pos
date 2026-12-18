@@ -20,6 +20,11 @@
  */
 
 
+export interface TripsterDates {
+  firstDate: string;
+  lastDate: string;
+}
+
 export interface PlaceTripsterItem {
   id: number;
   title: string;
@@ -28,6 +33,8 @@ export interface PlaceTripsterItem {
   rating: number | null;
   reviewCount: number | null;
   url: string;
+  /** Даты выездов из расписания Tripster; нет — null, строка дат не пишется. */
+  dates?: TripsterDates | null;
 }
 
 export interface PlaceTripsterBlockData {
@@ -100,8 +107,24 @@ function hasReviews(i: { reviewCount: number | null; rating: number | null }): b
   return (i.reviewCount ?? 0) > 0 && (i.rating ?? 0) > 0;
 }
 
+/**
+ * Обзорная экскурсия, где место — лишь одна из нескольких остановок:
+ * маршрут «от … до …» («От Мишенной сопки до Тихого океана и Авачинского
+ * вулкана») или перечисление через запятую («Скалы Три брата, бухты …»).
+ * Такие остаются в списке, но идут после экскурсий именно к этому месту.
+ */
+export function isBroadSightseeingTitle(title: string): boolean {
+  const t = normalizeRu(title);
+  if (/(^|[\s:—-])от\s.+\sдо\s/.test(t)) return true;
+  if (t.includes(',')) return true;
+  return false;
+}
+
 export function selectTripsterForPlace<T extends PlaceTripsterItem>(items: T[], placeName: string): T[] {
-  return items.filter(i => titleNamesPlace(i.title, placeName));
+  const matched = items.filter(i => titleNamesPlace(i.title, placeName));
+  const specific = matched.filter(i => !isBroadSightseeingTitle(i.title));
+  const broad = matched.filter(i => isBroadSightseeingTitle(i.title));
+  return [...specific, ...broad];
 }
 
 /** «6 ч», «7,5 ч». */
@@ -132,4 +155,23 @@ export function moreExcursionsLabel(n: number): string {
     : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? 'экскурсии'
     : 'экскурсий';
   return 'Ещё ' + n + ' ' + word + ' к этому месту';
+}
+
+const MONTHS_GEN = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
+
+function ruDay(iso: string): string | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (!m) return null;
+  const month = MONTHS_GEN[Number(m[2]) - 1];
+  if (!month) return null;
+  return Number(m[3]) + ' ' + month + ' ' + m[1];
+}
+
+/** «Даты Tripster: 20 декабря 2026 — 16 июня 2027». Нет дат — null. */
+export function tripsterDatesLine(d: TripsterDates | null | undefined): string | null {
+  if (!d) return null;
+  const a = ruDay(d.firstDate);
+  const b = ruDay(d.lastDate);
+  if (!a || !b) return null;
+  return a === b ? 'Даты Tripster: ' + a : 'Даты Tripster: ' + a + ' — ' + b;
 }

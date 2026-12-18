@@ -1,4 +1,4 @@
-import { moreExcursionsLabel, tripsterMetaLine, type PlaceTripsterBlockData } from '@/lib/integrations/tripster-place-excursions';
+import { moreExcursionsLabel, tripsterDatesLine, tripsterMetaLine, type PlaceTripsterBlockData } from '@/lib/integrations/tripster-place-excursions';
 
 /**
  * Блок «Экскурсии на Tripster» на странице места — по макету Эскиза,
@@ -19,6 +19,7 @@ const rowLink = 'flex min-h-[56px] items-center justify-between gap-3 py-2.5 no-
 
 function Row({ item }: { item: PlaceTripsterBlockData['items'][number] }) {
   const meta = tripsterMetaLine(item);
+  const dates = tripsterDatesLine(item.dates);
   return (
     <li className="border-b border-[var(--border)]">
       <a href={item.url} target="_blank" rel="sponsored nofollow noopener noreferrer" className={rowLink}>
@@ -27,6 +28,7 @@ function Row({ item }: { item: PlaceTripsterBlockData['items'][number] }) {
             {item.title.replace(/\u00a0/g, ' ')}
           </span>
           {meta && <span className="mt-[3px] block text-[13px] text-[var(--text-secondary)]">{meta}</span>}
+          {dates && <span className="mt-[2px] block text-[12px] text-[var(--text-secondary)]" data-tripster-dates>{dates}</span>}
         </span>
         <span aria-hidden="true" className="shrink-0 text-[18px] text-[var(--text-muted)]">↗</span>
       </a>

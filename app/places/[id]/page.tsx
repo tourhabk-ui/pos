@@ -31,6 +31,7 @@ import { zhPlaceAlternatePath } from '@/lib/zh/content';
 import { loadPlaceTours, goesToPlace } from '@/lib/places/place-tours';
 import { isPlaceFirstSample } from '@/lib/places/place-first-sample';
 import { loadPlaceTripsterBlock } from '@/lib/integrations/tripster-place-block';
+import { operatorToursItemListJsonLd, tripsterItemListJsonLd } from '@/lib/integrations/tripster-place-jsonld';
 import { loadPlaceTourGroupSizes, type TourGroupSize } from '@/lib/places/place-first-group-size';
 
 interface Props {
@@ -403,6 +404,8 @@ export default async function PlaceDetailPage({ params }: Props) {
 
   // Экскурсии Tripster к этому месту — только при включённом публичном показе.
   const tripster = await loadPlaceTripsterBlock(initialPlace?.name ?? null);
+  const tripsterLd = tripsterItemListJsonLd(tripster);
+  const operatorToursLd = initialPlace?.toursState === 'failed' ? null : operatorToursItemListJsonLd(initialPlace?.tours, initialPlace?.toursDay ?? undefined);
 
   return (
     <>
@@ -411,6 +414,8 @@ export default async function PlaceDetailPage({ params }: Props) {
       )}
       {pageLd && <JsonLd data={pageLd} />}
       {breadcrumbItems && <BreadcrumbJsonLd items={breadcrumbItems} />}
+      {tripsterLd && <JsonLd data={tripsterLd} />}
+      {operatorToursLd && <JsonLd data={operatorToursLd} />}
       {/* Карточка v2 (макет Эскиза, слово владельца 12.12): текст посадочной и
           перекрёстная ссылка — внутри <main> карточки. Нижней полосы SOS нет:
           «SOS · 112» несёт шапка (владелец 12.12: «сос дублируеться»). */}
