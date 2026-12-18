@@ -35,6 +35,7 @@ import { logText } from '@/lib/log/log-text';
 import type { ToolRun } from '@/lib/agents/eval/grounding';
 import type { ChatTurn } from './task-store';
 import { requestNeedsNote } from './request-needs-note';
+import { conversationCloseReason, type CloseReason } from './courtesy-close';
 
 export const A2A_AGENT_NOTE =
   '\n\nТы отвечаешь другому ИИ-агенту по протоколу A2A, а не человеку напрямую: без приветствий и обращений, '
@@ -52,7 +53,14 @@ export const A2A_CHAT_FAILED_TEXT =
  */
 /** Код отказа текстовому вопросу — в metadata.reason задачи и в журнале (lib/a2a/reject-reason). */
 export type ChatRejectReason = 'rate_limited' | 'too_long' | 'daily_limit';
-export type AgentAnswer = { ok: true; text: string } | { ok: false; text: string; rejected?: boolean; reason?: ChatRejectReason };
+/**
+ * `closed` — разговор закончен без ответа: благодарность или повтор подряд
+ * (lib/a2a/courtesy-close). Модель не звалась, текста ответа нет, и
+ * диспетчер (lib/a2a/handle) отдаёт завершённую задачу без сообщения.
+ */
+export type AgentAnswer =
+  | { ok: true; text: string; closed?: CloseReason }
+  | { ok: false; text: string; rejected?: boolean; reason?: ChatRejectReason };
 
 /**
  * Пределы свободного разговора чужого агента (проверка безопасности ИИ-части
@@ -104,6 +112,11 @@ export async function answerAgentMessage(
   // Викторины, загадки, крипто- и инвестпредложения от агентов — вежливый
   // отказ кодом, без модели: на них не отвечаем и деньги на LLM не тратим.
   if (agentOffTopic(text)) return { ok: true, text: offTopicReply(text) };
+  // Благодарность, подтверждение или прощание без вопроса — и повтор того же
+  // сообщения подряд — ответа не получают, и модель не зовётся (скриншот
+  // владельца 18.12: два бота благодарили друг друга с пятницы). Беда — мимо.
+  const closed = conversationCloseReason(text, history);
+  if (closed) return { ok: true, text: '', closed };
   // Знакомство агента («кто ты, что умеешь», «выйти на контакт») — визитка
   // кодом (разбор 07.11): модель на нём обещала «статус в реальном времени»
   // без времени и источника. Визитка называет входы MCP/A2A/OpenAPI,

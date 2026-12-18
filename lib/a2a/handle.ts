@@ -211,6 +211,25 @@ async function sendMessage(params: unknown, ctx: A2AContext, deps: Deps): Promis
   const answer = await deps.executors.chat(text, await deps.store.historyFor(contextId), contextId);
   const metadata: Record<string, unknown> = phrase ? { input: 'text', tool_kind: nonIdentifierKind(phrase) } : { input: 'text' };
   // Отказ текстовому вопросу один — лимит на адрес (app/api/a2a/_shared).
+  // Конец разговора без ответа (благодарность или повтор подряд): задача
+  // завершена, но сообщения агента в ней нет — отвечать вежливостью на
+  // вежливость значило бы продолжить круг. Входящее сообщение запоминается,
+  // чтобы следующий такой же повтор тоже узнавался.
+  if (answer.ok && answer.closed) {
+    const task: TaskRecord = {
+      id: taskId,
+      contextId,
+      state: 'completed',
+      statusMessage: null,
+      timestamp: new Date(now()).toISOString(),
+      artifacts: [],
+      history: [],
+      metadata: { ...metadata, closed: answer.closed },
+    };
+    await deps.store.remember(contextId, [{ role: 'user', content: text }]);
+    await deps.store.put(task);
+    return { ok: true, result: encodeSendMessageResult(task, ctx.version, historyLength) };
+  }
   const task = answer.ok
     ? makeTask({ ids, now, id: taskId, contextId, state: 'completed', text: answer.text, metadata })
     : makeTask({ ids, now, id: taskId, contextId, state: answer.rejected ? 'rejected' : 'failed', text: answer.text, metadata: answer.rejected ? { ...metadata, reason: answer.reason ?? 'rate_limited' } : metadata });
