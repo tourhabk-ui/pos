@@ -14,7 +14,9 @@
 import Link from 'next/link';
 import { maxShareUrl, telegramShareUrl } from '@/lib/trips/share-links';
 import { useEffect, useState } from 'react';
-import { ShieldCheck, Share2, Copy, Check, Backpack, Download, ChevronRight, Loader, Send, MessageCircle, ExternalLink, Link2Off } from 'lucide-react';
+import { ShieldCheck, Share2, Copy, Check, Backpack, Download, ChevronRight, Loader, Send, MessageCircle, ExternalLink, Link2Off, CalendarDays, WifiOff } from 'lucide-react';
+import { buildIcsFilename, buildPlanIcs, downloadIcsFile } from '@/lib/planner/export-ics';
+import { saveOfflineTripCopy } from '@/lib/planner/offline-plan';
 import { MCHS_DEADLINE_SHORT, MCHS_ONLINE_FORM_URL } from '@/lib/safety/mchs-registration';
 import { planGpxPoints } from '@/lib/trips/plan-gpx';
 import { shareLink } from '@/lib/share';
@@ -91,6 +93,37 @@ export function TripActions({ trip }: { trip: TripActionsTrip }) {
   const [closed, setClosed] = useState(false);
   const [copied, setCopied] = useState(false);
   const [gear, setGear] = useState<GearLink[]>([]);
+  const [offlineReady, setOfflineReady] = useState(false);
+
+  useEffect(() => {
+    if (trip.days.length === 0) return;
+    const ok = saveOfflineTripCopy(trip.id, {
+      id: trip.id,
+      title: trip.title,
+      arrival_date: trip.arrival_date,
+      departure_date: trip.departure_date,
+      days: trip.days,
+      savedAt: new Date().toISOString(),
+    });
+    if (ok) queueMicrotask(() => setOfflineReady(true));
+  }, [trip]);
+
+  function onDownloadIcs() {
+    const origin = typeof window !== 'undefined' ? window.location.origin : 'https://vedarai.ru';
+    const ics = buildPlanIcs({
+      tripTitle: trip.title,
+      tripId: trip.id,
+      arrivalDate: trip.arrival_date,
+      days: trip.days.map((d) => ({
+        day: d.day,
+        title: d.title,
+        coords: d.coords ?? null,
+        realTour: d.realTour ? { tourId: d.realTour.tourId } : null,
+      })),
+      origin,
+    });
+    downloadIcsFile(ics, buildIcsFilename(trip.arrival_date));
+  }
 
   const hasPoints = planGpxPoints(trip.days.map((d) => ({ day: d.day, title: d.title, coords: d.coords }))).length > 0;
 
@@ -237,6 +270,22 @@ export function TripActions({ trip }: { trip: TripActionsTrip }) {
                 <span className="truncate max-w-[14rem]">{g.title}</span><ChevronRight className="w-3.5 h-3.5" />
               </Link>
             ))}
+          </Row>
+        )}
+
+        {trip.days.length > 0 && (
+          <Row icon={CalendarDays} title="Календарь и офлайн-копия" hint="События по дням (Asia/Kamchatka) в Apple/Google Календарь и локальная копия на телефоне.">
+            <button type="button" onClick={onDownloadIcs} className={chip} data-trip-download-ics>
+              <CalendarDays className="w-3.5 h-3.5" />В календарь .ics
+            </button>
+            {offlineReady && (
+              <span
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#EEF4FF] border border-[#003580]/25 text-[#003580] text-xs font-semibold"
+                data-trip-offline-badge
+              >
+                <WifiOff className="w-3.5 h-3.5" />Доступен без сети
+              </span>
+            )}
           </Row>
         )}
 

@@ -122,6 +122,11 @@ export const DEVICE_STORAGE: readonly DeviceStorageEntry[] = [
   },
   { file: 'components/planner/SeatRequestForm.tsx', personal: 'own-device', holds: 'ссылки на свои запросы мест с ключом', why: 'запрос делается без входа; ссылка — единственный путь к нему' },
   {
+    file: 'lib/planner/offline-plan.ts', personal: 'own-device',
+    holds: 'офлайн-копия активного плана и открытой поездки: название, даты, состав группы и возраст детей, дни плана — без имени и телефона',
+    why: 'собранный маршрут открывается на Камчатке без связи',
+  },
+  {
     file: 'lib/flights/flight-pin.ts', personal: 'own-device', keys: ['vedar-flights-pin'],
     holds: 'идентификатор закреплённого рейса табло (направление, номер, время расписания) — без имени и телефона',
     why: 'чтобы при следующем открытии /flights свой рейс стоял сверху; запись живёт только на этом устройстве и на сервер не уходит',
