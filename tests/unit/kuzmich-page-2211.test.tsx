@@ -150,7 +150,7 @@ describe('текст «О Кузьмиче» (/o-kuzmiche)', () => {
     const text = kuzmichVisibleText();
     expect(text).toMatch(/@kuzmichai_bot/);
     expect(text).toMatch(/max\.ru\/id4101147649_bot/);
-    expect(text).toMatch(/t\.me\/kamchatka_real/);
+    expect(text).not.toMatch(/t\.me\/kamchatka_real/);
     expect(text).toMatch(/max\.ru\/id4101147649_biz/);
     expect(text).toMatch(/MCP/);
     expect(text).toMatch(/A2A/);

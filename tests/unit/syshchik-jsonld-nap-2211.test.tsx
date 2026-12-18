@@ -99,11 +99,12 @@ describe('Редакция Vedar на посадочных партий 4 и п�
 describe('NAP: подвал и Organization sameAs', () => {
   // Новостной канал в подвале один: без пропа — Telegram, по стране
   // посетителя — проп с сервера (lib/seo/news-channel, слово владельца 28.11).
-  it('в подвале поддержка @kuzmichai_bot и канал Telegram; MAX — не обязателен', () => {
+  it('в подвале поддержка @kuzmichai_bot и канал MAX; Telegram-канала нет', () => {
     const { container } = render(<Footer />);
     const hrefs = [...container.querySelectorAll('a')].map((a) => a.getAttribute('href'));
     expect(hrefs).toContain(ORGANIZATION_PROFILES.telegramSupport);
-    expect(hrefs).toContain(ORGANIZATION_PROFILES.telegramChannel);
+    expect(hrefs).toContain(ORGANIZATION_PROFILES.maxChannel);
+    expect(hrefs).not.toContain(ORGANIZATION_PROFILES.telegramChannel);
     expect(container.textContent).toContain('@kuzmichai_bot');
     expect(container.innerHTML).not.toMatch(/kamchatourhub/);
     expect(hrefs.some((h) => h?.includes('kamchatourhub'))).toBe(false);
@@ -118,8 +119,8 @@ describe('NAP: подвал и Organization sameAs', () => {
     expect(container.textContent).toContain('Канал в MAX');
   });
 
-  it('sameAs содержит канал Telegram, канал MAX _biz, бота поддержки и канал Дзена', () => {
-    expect(ORGANIZATION_SAME_AS).toContain(ORGANIZATION_PROFILES.telegramChannel);
+  it('sameAs содержит канал MAX _biz, бота поддержки и канал Дзена, без Telegram-канала', () => {
+    expect(ORGANIZATION_SAME_AS).not.toContain(ORGANIZATION_PROFILES.telegramChannel);
     expect(ORGANIZATION_SAME_AS).toContain(ORGANIZATION_PROFILES.maxChannel);
     expect(ORGANIZATION_SAME_AS).toContain(ORGANIZATION_PROFILES.telegramSupport);
     expect(ORGANIZATION_SAME_AS).toContain(ORGANIZATION_PROFILES.dzenChannel);

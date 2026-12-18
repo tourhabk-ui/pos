@@ -17,12 +17,13 @@ import { PUBLIC_NAP, REQUISITES } from '@/lib/legal/requisites';
 import type { NewsChannelLink } from '@/lib/seo/news-channel';
 
 /**
- * Без пропа — Telegram-канал из реестра. Переменные окружения здесь не
- * читаются: адрес с их учётом и по стране посетителя считает сервер.
+ * Без пропа — канал MAX из реестра (с 18.12 подвал ведёт в MAX для всех,
+ * решение владельца 14.12 о закрытии Telegram-каналов). Переменные окружения
+ * здесь не читаются: адрес с их учётом считает сервер.
  */
 const DEFAULT_NEWS_CHANNEL: NewsChannelLink = {
-  href: ORGANIZATION_PROFILES.telegramChannel,
-  label: 'Telegram-канал',
+  href: ORGANIZATION_PROFILES.maxChannel,
+  label: 'Канал в MAX',
 };
 
 /** Три ссылки безопасности на виду на телефоне (до 767 px): те же href и подписи, что в «Платформе». */
@@ -70,8 +71,8 @@ export function Footer({
                 <Send className="w-3.5 h-3.5" />
                 Поддержка Telegram @kuzmichai_bot
               </a>
-              {/* Один новостной канал: в РФ — MAX, иначе Telegram (слово
-                  владельца 28.11). Оба адреса остаются в разметке организации. */}
+              {/* Один новостной канал — MAX для всех посетителей (решение
+                  владельца 14.12: Telegram-каналы закрываются с 01.01). */}
               <a
                 href={newsChannel.href}
                 target="_blank"

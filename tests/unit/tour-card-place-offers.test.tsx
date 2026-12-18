@@ -85,7 +85,7 @@ describe('новостной канал подвала карточки — с �
     for (const p of footerProps) expect((p as { newsChannel?: unknown }).newsChannel).toBe(channel);
   });
 
-  it('страница считает канал по заголовкам запроса: ru-RU — MAX, без заголовков — Telegram', async () => {
+  it('страница кладёт в подвал канал MAX при любых заголовках запроса', async () => {
     const props = async () => {
       vi.resetModules();
       vi.doMock('@/lib/tours/tour-detail-query', () => ({
@@ -107,7 +107,7 @@ describe('новостной канал подвала карточки — с �
     lang.v = 'ru-RU';
     expect(await props()).toEqual({ href: 'https://max.ru/id4101147649_biz', label: 'Канал в MAX' });
     lang.v = null;
-    expect(await props()).toEqual({ href: 'https://t.me/kamchatka_real', label: 'Telegram-канал' });
+    expect(await props()).toEqual({ href: 'https://max.ru/id4101147649_biz', label: 'Канал в MAX' });
   });
 });
 

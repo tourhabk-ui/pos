@@ -65,7 +65,7 @@ describe('страница /planner', () => {
     expect(screen.getByRole('link', { name: /Обновить/ }).getAttribute('href')).toBe('/planner');
   });
 
-  it('подвал экрана входа — канал по запросу: ru-RU — MAX, иначе Telegram', async () => {
+  it('подвал экрана входа — канал MAX при любом языке', async () => {
     lang.v = 'ru-RU';
     await page();
     expect(screen.getByRole('link', { name: 'Канал в MAX' }).getAttribute('href')).toBe('https://max.ru/id4101147649_biz');
@@ -73,8 +73,8 @@ describe('страница /planner', () => {
     cleanup();
     lang.v = 'en';
     await page();
-    expect(screen.getByRole('link', { name: 'Telegram-канал' }).getAttribute('href')).toBe('https://t.me/kamchatka_real');
-    expect(screen.queryByRole('link', { name: 'Канал в MAX' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Канал в MAX' }).getAttribute('href')).toBe('https://max.ru/id4101147649_biz');
+    expect(screen.queryByRole('link', { name: 'Telegram-канал' })).toBeNull();
   });
 
   it('вошёл — планер с его id', async () => {
