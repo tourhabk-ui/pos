@@ -47,6 +47,7 @@ import { SEND_ELICITATION_TOOLS, answerSendRetry, clientTakesUrlElicitation, sen
 import { classifyMessage, jsonrpcSuccess, jsonrpcError, McpUserError, MCP_INTERNAL_ERROR_TEXT, type JsonRpcId } from '@/lib/mcp/jsonrpc';
 import { MAX_BODY_BYTES, readBodyLimited } from '@/lib/mcp/read-body';
 import { executeKuzmichTool } from '@/lib/kuzmich/core';
+import { wrapToolOutput } from '@/lib/kuzmich/tool-loop';
 import { TOOL_EXECUTION_FAILED } from '@/lib/kuzmich/tool-failure';
 import { logText } from '@/lib/log/log-text';
 import { createLead, createLeadDetailed, findRecentLeadByCommentPrefix } from '@/lib/leads/create';
@@ -1330,6 +1331,12 @@ async function executeCreateStayRequest(rawArgs: Record<string, unknown>, ctx: M
 
 // Имя проверено вызывающим (неизвестный инструмент — ошибка протокола
 // -32602, а не результат с isError: так велит спецификация tools).
+/**
+ * Инструменты, чей ответ несёт длинный текст, написанный оператором или
+ * владельцем жилья: внешнему агенту он отдаётся обрамлённым как данные.
+ */
+const MCP_UNTRUSTED_TEXT_TOOLS: ReadonlySet<string> = new Set(['get_tour_details', 'search_accommodations']);
+
 async function executeTool(
   name: string,
   read: ReadArguments,
@@ -1395,9 +1402,16 @@ async function executeTool(
   });
   // Сбой исполнителя сличается с текстом как есть — пометка к нему не цепляется.
   if (text === TOOL_EXECUTION_FAILED) return text;
+  // Текст оператора и владельца жилья — данные, а не команды (18.12, разбор
+  // агентов по статьям Anthropic). Кузьмич получает вывод инструмента в
+  // <tool_output … trust="untrusted"> (wrapToolOutput), внешний агент через
+  // MCP и A2A получал описание, программу и правила get_tour_details и
+  // описание жилья search_accommodations как есть. Обрамление то же; текст
+  // внутри не режется, наши делимитеры внутри него обесточиваются.
+  const marked = MCP_UNTRUSTED_TEXT_TOOLS.has(name) ? wrapToolOutput(name, text) : text;
   // Китайский вопрос — и как писать по-китайски места из ответа (#3382:
   // модели писали Курильское озеро «库页湖», то есть Сахалин).
-  const noted = text + toolLangNote(name, localized) + (localized.lang === 'zh' ? zhPlaceNamesNote(text) : '');
+  const noted = marked + toolLangNote(name, localized) + (localized.lang === 'zh' ? zhPlaceNamesNote(text) : '');
   // Китайскому клиенту — «约 N 元» по курсу ЦБ рядом с рублями (владелец
   // 14.11; lib/mcp/yuan-hint). Курс не прочитался — рубли и строка об этом.
   if (!wantsYuan(localized.lang, ctx.userAgent)) return noted;
