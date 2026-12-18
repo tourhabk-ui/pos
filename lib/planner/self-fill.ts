@@ -15,6 +15,7 @@
  */
 import { pool } from '@/lib/db-pool';
 import type { DayPlan } from '@/lib/planner/engine';
+import { selfPlaceDay, type SelfPlace } from '@/lib/planner/self-place-day';
 import { NO_SELF_ROUTE_DAY_TITLE, NO_TOUR_DAY_TITLE } from '@/lib/planner/honest-days';
 import {
   emptyLedger, noteGap, noteVariety, pickVariedPlace, placedVariety, placeVarietyKey,
@@ -33,13 +34,8 @@ const SELF_TYPES_WARM = ['beach', 'park', 'waterfall'];
 const SELF_RADIUS_KM = 45;
 const PKC: [number, number] = [53.0452, 158.6483];
 
-export interface SelfPlace {
-  name: string;
-  href: string;
-  type: string;
-  lat: number;
-  lng: number;
-}
+export type { SelfPlace } from '@/lib/planner/self-place-day';
+export { selfPlaceDay };
 
 /** Тёплый сезон — май…октябрь: пляж зимой не прогулка. Бухта и мыс остаются. */
 export function selfTypesFor(month: number): string[] {
@@ -83,30 +79,6 @@ export async function fetchSelfFillPlaces(month: number, limit = 12): Promise<Se
     console.error('[planner] места для самостоятельного дня не прочитались:', err instanceof Error ? err.message : String(err));
     return null;
   }
-}
-
-/** Самостоятельный день по месту. Цены нет: её не у кого спросить. */
-export function selfPlaceDay(day: number, place: SelfPlace, site: string): DayPlan {
-  return {
-    day,
-    type: 'activity',
-    activityMode: 'self',
-    zone: 'avachinsky',
-    title: `Самостоятельно: ${place.name}`,
-    description: 'День без тура: место из нашей базы рядом с Петропавловском, без гида.',
-    activityType: 'self_place',
-    priceFrom: 0,
-    priceTo: 0,
-    coords: [place.lat, place.lng],
-    defaultTransport: 'walking',
-    allowedTransports: ['walking'],
-    difficulty: 'easy',
-    childFriendly: true,
-    minChildAge: 0,
-    dayWarnings: [],
-    placeHref: `${site}${place.href}`,
-    placeKind: place.type,
-  };
 }
 
 /** День с туром или местом каталога учитывается в разнообразии. Остальное — разрыв. */

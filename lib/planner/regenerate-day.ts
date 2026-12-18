@@ -7,7 +7,7 @@
  * возвращает исходный день. Чистый модуль без сетевых вызовов.
  */
 import { dayWithOption, isMultiDayTourDay, type CompareDay, type DayOption } from './day-options';
-import type { SelfPlace } from './self-fill';
+import type { SelfPlace } from './self-place-day';
 import { normalizeActivity } from './constants';
 
 export type RegenerateCandidate =

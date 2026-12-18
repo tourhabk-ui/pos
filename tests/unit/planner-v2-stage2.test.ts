@@ -13,7 +13,7 @@ import {
   pickNextCandidate,
 } from '@/lib/planner/regenerate-day';
 import type { CompareDay, DayOption } from '@/lib/planner/day-options';
-import type { SelfPlace } from '@/lib/planner/self-fill';
+import type { SelfPlace } from '@/lib/planner/self-place-day';
 import {
   buildIcsFilename,
   buildPlanIcs,

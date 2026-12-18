@@ -9,7 +9,7 @@
 import { useRef, useState } from 'react';
 import { Loader2, RefreshCw, Undo2 } from 'lucide-react';
 import type { DayPlan } from './planner-types';
-import type { SelfPlace } from '@/lib/planner/self-fill';
+import type { SelfPlace } from '@/lib/planner/self-place-day';
 import { loadDayOptions } from './DayCompare';
 import {
   applyRegenerateCandidate,
