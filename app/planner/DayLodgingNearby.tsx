@@ -44,6 +44,8 @@ export interface DayLike {
   pointUnknown?: boolean;
   /** Точка места тура, если движок её знает. */
   weatherPoint?: [number, number];
+  /** Тур дня: ночлег в его программе — свой, жильё рядом не предлагаем. */
+  realTour?: { lodgingIncluded?: boolean | null; durationDays?: number } | null;
 }
 
 /**
@@ -53,6 +55,10 @@ export interface DayLike {
 export function dayLodgingPoint(d: DayLike): { lat: number; lng: number } | null {
   if (d.type === 'departure') return null;
   if (d.pointUnknown) return null;
+  // Ночь в программе тура (палатки, гостиница оператора) или многодневный
+  // тур без отметки «без проживания»: реклама жилья у такого дня лишняя.
+  const t = d.realTour;
+  if (t && (t.lodgingIncluded === true || ((t.durationDays ?? 1) > 1 && t.lodgingIncluded !== false))) return null;
   const c = d.weatherPoint ?? d.coords;
   if (!Array.isArray(c) || !Number.isFinite(c[0]) || !Number.isFinite(c[1]) || (c[0] === 0 && c[1] === 0)) return null;
   return { lat: c[0], lng: c[1] };
@@ -63,20 +69,43 @@ interface Ctx {
   byDay: Record<number, LodgingOptionView[]>;
 }
 
+/**
+ * Дни, у которых блок показывается: один и тот же набор вариантов (город,
+ * Паратунка) — только у первого дня, где он выпал, а не на каждом дне
+ * отдыха и прогулки (прогон 16.12: пять одинаковых блоков на 14 дней).
+ */
+export function lodgingDaysToShow(days: ReadonlyArray<{ day: number; options: ReadonlyArray<{ id: string }> }>): Record<number, true> {
+  const seen = new Set<string>();
+  const out: Record<number, true> = {};
+  for (const d of [...days].sort((a, b) => a.day - b.day)) {
+    if (d.options.length === 0) continue;
+    const key = d.options.map((o) => o.id).sort().join(',');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out[d.day] = true;
+  }
+  return out;
+}
+
 const LodgingCtx = createContext<Ctx>({ erid: null, byDay: {} });
 
 function rub(n: number): string {
   return n.toLocaleString('ru-RU').replace(/\u00a0/g, ' ') + ' ₽';
 }
 
-export function PlannerLodgingProvider({ days, children }: { days: readonly DayLike[]; children: React.ReactNode }) {
+export function PlannerLodgingProvider({ days, local = false, children }: {
+  days: readonly DayLike[];
+  /** «Живу на Камчатке»: план исходит из того, что человек ночует дома, — блока нет. */
+  local?: boolean;
+  children: React.ReactNode;
+}) {
   const [data, setData] = useState<LodgingResponse | null>(null);
 
   // Ночь после дня — в месте этого дня; в день отъезда ночёвки в плане нет.
-  const payload = useMemo(() => days.flatMap((d) => {
+  const payload = useMemo(() => local ? [] : days.flatMap((d) => {
     const pt = dayLodgingPoint(d);
     return pt ? [{ day: d.day, places: [pt] }] : [];
-  }), [days]);
+  }), [days, local]);
   const key = JSON.stringify(payload);
 
   useEffect(() => {
@@ -102,10 +131,13 @@ export function PlannerLodgingProvider({ days, children }: { days: readonly DayL
 
   const value = useMemo<Ctx>(() => {
     if (!data?.enabled || !data.erid || payload.length === 0) return { erid: null, byDay: {} };
+    const asked = new Set(payload.map((p) => p.day));
+    const fresh = data.days.filter((d) => asked.has(d.day));
+    const show = lodgingDaysToShow(fresh);
     const byDay: Record<number, LodgingOptionView[]> = {};
-    for (const d of data.days) if (d.options.length > 0) byDay[d.day] = d.options;
+    for (const d of fresh) if (show[d.day]) byDay[d.day] = d.options;
     return { erid: data.erid, byDay };
-  }, [data, payload.length]);
+  }, [data, payload]);
 
   return <LodgingCtx.Provider value={value}>{children}</LodgingCtx.Provider>;
 }

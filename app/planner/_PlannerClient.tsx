@@ -3285,7 +3285,7 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
                 </p>
               </div>
 
-              <PlannerLodgingProvider days={days}>
+              <PlannerLodgingProvider days={days} local={(planProfile?.tripOrigin ?? tripOrigin) === 'local'}>
               <Reorder.Group
                 axis="y"
                 values={days}
