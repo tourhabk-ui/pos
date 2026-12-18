@@ -8,6 +8,7 @@
  *  - восстановление в один тап при возврате без сети.
  */
 import type { BudgetTier, DayPlan, TripWarning } from '@/app/planner/planner-types';
+import { logSwallowedFailure } from '@/lib/observability/swallowed';
 
 export const OFFLINE_PLAN_KEY = 'vedar_planner_offline_v1';
 export const OFFLINE_TRIP_PREFIX = 'vedar_trip_offline_v1:';
@@ -97,8 +98,8 @@ export function clearOfflinePlan(storage: StorageLike | null = defaultStorage())
   if (!storage) return;
   try {
     storage.removeItem(OFFLINE_PLAN_KEY);
-  } catch {
-    // ignore storage errors
+  } catch (err) {
+    logSwallowedFailure('planner-offline', 'стирание офлайн-копии плана', err);
   }
 }
 
