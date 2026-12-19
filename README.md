@@ -77,7 +77,7 @@ curl -s https://vedarai.ru/api/mcp -H "$H" -H "$A" -d '{"jsonrpc":"2.0","id":3,"
 | API routes | 984 |
 | UI компонентов | 428 |
 | lib-модулей | 1941 |
-| SQL миграций | 1008 (последняя `1561`) |
+| SQL миграций | 1009 (последняя `1562`) |
 | Юнит-тестов | 38531 в 3152 файлах |
 | GitHub Actions | 204 workflow |
 <!-- STATS:END -->
