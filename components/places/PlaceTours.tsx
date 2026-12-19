@@ -7,6 +7,7 @@ import type { PlaceTour, PlaceToursState } from './types';
 import { tourPath } from '@/lib/tours/tour-url';
 import { OperatorNameLink } from '@/components/operators/OperatorNameLink';
 import { cardDuration } from '@/lib/tours/card-facts';
+import { priceSum } from '@/lib/tours/price-label';
 import { PlatePhoto } from '@/components/media/PlatePhoto';
 import {
   groupOffersByCompany,
@@ -71,7 +72,7 @@ function tourDateView(t: PlaceTour, day: string): TourDateView {
       duration_hours: t.durationHours,
     }, day);
     if (w.kind === 'season') {
-      const label = `По заявке · ${formatCompactSeasonRange(w.from, w.to)}`;
+      const label = `По заявке · ${formatCompactSeasonRange(w.seasonStart, w.seasonEnd)}`;
       return { isAvailable: false, compactLabel: label, carouselLabel: label };
     }
     return { isAvailable: false, compactLabel: 'Дата по заявке', carouselLabel: 'Дата по заявке' };
@@ -83,23 +84,48 @@ function tourDateView(t: PlaceTour, day: string): TourDateView {
   return { isAvailable: false, compactLabel: 'Дата по заявке', carouselLabel: 'Дата по заявке' };
 }
 
-function minPricePill(tours: readonly PlaceTour[]): string | null {
-  const prices = tours
-    .map((t) => t.basePrice)
-    .filter((p): p is number => typeof p === 'number' && Number.isFinite(p) && p > 0);
-  if (prices.length === 0) return null;
-  return `от ${Math.round(Math.min(...prices)).toLocaleString('ru-RU')} ₽`;
+type KnownPriceUnit = 'per_person' | 'per_tour' | 'per_day_per_person';
+
+function knownUnit(u: string | null | undefined): KnownPriceUnit | null {
+  if (u === 'per_person' || u === 'per_tour' || u === 'per_day_per_person') return u;
+  return null;
 }
 
-function tourPriceParts(basePrice: number | null, priceUnit: string | null): { num: string; unit: string | null } | null {
-  if (typeof basePrice !== 'number' || !Number.isFinite(basePrice) || basePrice <= 0) return null;
-  const num = `${Math.round(basePrice).toLocaleString('ru-RU')} ₽`;
-  const unit =
-    priceUnit === 'per_person' ? '/ чел.'
-    : priceUnit === 'per_tour' ? '/ группу'
-    : priceUnit === 'per_person_per_day' ? '/ чел. в день'
-    : null;
-  return { num, unit };
+function shortUnitLabel(u: KnownPriceUnit): string {
+  if (u === 'per_person') return '/ чел.';
+  if (u === 'per_tour') return '/ группу';
+  return '/ чел. в день';
+}
+
+function minPricePill(tours: readonly PlaceTour[]): string | null {
+  const priced = tours
+    .map((t) => ({ price: t.basePrice, unit: knownUnit(t.priceUnit) }))
+    .filter((x): x is { price: number; unit: KnownPriceUnit } =>
+      typeof x.price === 'number' && Number.isFinite(x.price) && x.price > 0 && x.unit !== null,
+    );
+  if (priced.length === 0) return null;
+
+  const units = new Set(priced.map((x) => x.unit));
+  if (units.size === 1) {
+    const [onlyUnit] = units;
+    const min = Math.min(...priced.map((x) => x.price));
+    const sum = priceSum(min);
+    if (!sum) return null;
+    return onlyUnit === 'per_person' ? `от ${sum}` : `от ${sum} ${shortUnitLabel(onlyUnit)}`;
+  }
+
+  const perPerson = priced.filter((x) => x.unit === 'per_person');
+  if (perPerson.length === 0) return null;
+  const min = Math.min(...perPerson.map((x) => x.price));
+  const sum = priceSum(min);
+  return sum ? `от ${sum} / чел.` : null;
+}
+
+function tourPriceParts(basePrice: number | null, priceUnit: string | null): { num: string; unit: string } | null {
+  const num = priceSum(basePrice);
+  if (!num) return null;
+  const u = knownUnit(priceUnit);
+  return { num, unit: u ? shortUnitLabel(u) : 'единица не указана' };
 }
 
 /**
@@ -332,11 +358,12 @@ function TourCarousel({ tours, day }: { tours: Row[]; day: string }) {
     if (!rail) return;
     const cards = rail.querySelectorAll<HTMLElement>('[data-tour-card="carousel"]');
     if (cards.length === 0) return;
+    const baseOffset = cards[0]?.offsetLeft ?? 0;
     const left = rail.scrollLeft;
     let best = 0;
     let bestDist = Infinity;
     cards.forEach((card, i) => {
-      const dist = Math.abs(card.offsetLeft - 16 - left);
+      const dist = Math.abs((card.offsetLeft - baseOffset) - left);
       if (dist < bestDist) {
         bestDist = dist;
         best = i;
@@ -349,9 +376,11 @@ function TourCarousel({ tours, day }: { tours: Row[]; day: string }) {
     setActiveIndex(idx);
     const rail = railRef.current;
     if (!rail) return;
-    const card = rail.querySelectorAll<HTMLElement>('[data-tour-card="carousel"]')[idx];
+    const cards = rail.querySelectorAll<HTMLElement>('[data-tour-card="carousel"]');
+    const card = cards[idx];
     if (!card) return;
-    if (typeof rail.scrollTo === 'function') rail.scrollTo({ left: Math.max(0, card.offsetLeft - 16), behavior: 'smooth' });
+    const baseOffset = cards[0]?.offsetLeft ?? 0;
+    if (typeof rail.scrollTo === 'function') rail.scrollTo({ left: Math.max(0, card.offsetLeft - baseOffset), behavior: 'smooth' });
   };
 
   return (
@@ -361,7 +390,7 @@ function TourCarousel({ tours, day }: { tours: Row[]; day: string }) {
         onScroll={handleScroll}
         role="region"
         aria-label="Карусель туров"
-        className="-mx-4 flex snap-x snap-mandatory gap-2.5 overflow-x-auto px-4 pb-1.5 pt-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="relative -mx-4 flex snap-x snap-mandatory gap-2.5 overflow-x-auto px-4 pb-1.5 pt-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {tours.map((t) => {
           const duration = durationWords(t);

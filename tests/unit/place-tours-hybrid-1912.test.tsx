@@ -192,3 +192,40 @@ describe('Авачинский перевал: старый tour-compare и ра
     expect(src).not.toMatch(/бесплатно/i);
   });
 });
+
+describe('Регрессии (Bugbot): единицы цены, копейки, записанный сезон', () => {
+  it('per_day_per_person и неизвестная единица не теряются, копейки не округляются', () => {
+    const tours = [
+      mkTour({ id: 'd1', title: 'Дневной тур', basePrice: 12500.5, priceUnit: 'per_day_per_person' }),
+      mkTour({ id: 'u1', title: 'Тур без единицы', basePrice: 9000, priceUnit: null }),
+    ];
+    const { container } = render(<PlaceTours tours={tours} state="ok" day={DAY} placeName="Место" />);
+    expect(container.textContent).toContain('/ чел. в день');
+    expect(container.textContent).toContain('единица не указана');
+    expect(container.textContent).toMatch(/12\s500,5 ₽/);
+    expect(container.querySelector('[data-min-price-pill]')?.textContent).toMatch(/от 12\s500,5 ₽ \/ чел\. в день/);
+  });
+
+  it('пилюля минимальной цены не смешивает per_tour и per_person', () => {
+    const tours = [
+      mkTour({ id: 'g1', title: 'Групповой', basePrice: 8000, priceUnit: 'per_tour' }),
+      mkTour({ id: 'p1', title: 'С человека', basePrice: 15000, priceUnit: 'per_person' }),
+    ];
+    const { container } = render(<PlaceTours tours={tours} state="ok" day={DAY} placeName="Место" />);
+    expect(container.querySelector('[data-min-price-pill]')?.textContent).toMatch(/от 15\s000 ₽ \/ чел\./);
+  });
+
+  it('сезон многодневного тура показывает записанные seasonStart..seasonEnd, не обрезанный last departure', () => {
+    const t = mkTour({
+      id: 'm1',
+      title: 'Многодневный',
+      durationType: 'multi_day',
+      multiDayCount: 5,
+      durationHours: null,
+      seasonStart: '2027-07-01',
+      seasonEnd: '2027-09-30',
+    });
+    const { container } = render(<PlaceTours tours={[t]} state="ok" day="2027-07-10" placeName="Место" />);
+    expect(container.textContent).toContain('По заявке · 1 июля — 30 сен 2027');
+  });
+});
