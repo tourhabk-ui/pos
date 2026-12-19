@@ -69,20 +69,6 @@ describe('хвосты FAQ после #3632', () => {
   });
 });
 
-describe('ссылки на карточки «Местечка» в текстах статей на время паузы', () => {
-  it('на трёх названных страницах нет ссылок на /catalog/tours/mestechko-*', () => {
-    for (const slug of [
-      'morskie-progulki-kamchatka',
-      'kamchatka-s-detmi',
-      'tolbachik-samostoyatelno',
-    ]) {
-      const hrefs = hrefsOf(slug).filter((h) => /\/catalog\/tours\/mestechko-/.test(h));
-      expect(hrefs, slug).toEqual([]);
-      expect(body(slug), slug).not.toMatch(/\]\(\/catalog\/tours\/mestechko-/);
-    }
-  });
-});
-
 describe('климат, базы, Берингия, лосось, источники «требует проверки»', () => {
   it('на горнолыжных базах — цифры спортшколы, без «самой крупной» базы', () => {
     const text = body('gornolyzhnye-bazy-kamchatki');
