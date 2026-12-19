@@ -39,7 +39,7 @@ export default function PlaceDescription({ essence, description, descriptionSour
       {/* Essence / lede — и вводный абзац, если отдельного essence нет. */}
       {lead && (
         <p
-          className="text-base sm:text-lg text-[var(--text-secondary)] leading-relaxed font-medium"
+          className="text-[14.5px] sm:text-base text-[var(--text-secondary)] leading-[1.5] font-normal"
           style={{ maxWidth: '66ch' }}
         >
           {lead}
@@ -76,8 +76,8 @@ export default function PlaceDescription({ essence, description, descriptionSour
           {rest.map((p, i) => (
             <p
               key={i}
-              className="text-[var(--text-secondary)] leading-relaxed"
-              style={{ fontSize: '16px', lineHeight: '1.75', maxWidth: '68ch' }}
+              className="text-sm sm:text-[15px] font-normal leading-[1.55] text-[var(--text-secondary)]"
+              style={{ maxWidth: '68ch' }}
             >
               {p}
             </p>
@@ -88,7 +88,7 @@ export default function PlaceDescription({ essence, description, descriptionSour
         <button
           type="button"
           onClick={() => setExpanded(v => !v)}
-          className="text-sm font-medium text-[var(--ocean)] hover:text-[var(--accent)] transition-colors"
+          className="mt-2.5 text-sm font-medium text-[var(--ocean)] hover:text-[var(--accent)] transition-colors"
         >
           {expanded ? 'Свернуть' : 'Читать полностью'}
         </button>

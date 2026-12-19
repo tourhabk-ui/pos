@@ -125,9 +125,9 @@ function Block({ title, id, testId, children }: { title: string; id: string; tes
     <section
       id={id}
       data-place-block={testId}
-      className="mx-4 mt-3 rounded-xl border border-[var(--border)] bg-[var(--bg-card)] px-4 py-4 scroll-mt-[calc(var(--header-h)+8px)]"
+      className="mx-4 mt-3 rounded-xl border border-[var(--border)] bg-[var(--bg-card)] p-3.5 sm:p-5 scroll-mt-[calc(var(--header-h)+8px)]"
     >
-      <h2 className="mb-2 text-[19px] font-bold leading-tight text-[var(--text-primary)]">{title}</h2>
+      <h2 className="mb-2 text-[17px] sm:text-xl font-bold leading-snug text-[var(--text-primary)]">{title}</h2>
       <div className="space-y-3">{children}</div>
     </section>
   );
@@ -545,19 +545,19 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
               const Icon = f.label === 'Как добраться' ? Route : f.label === 'Точка для навигатора' ? MapPin : null;
               const body = (
                 <>
-                  <dt className="flex items-start justify-center gap-[5px] px-1 text-center text-xs leading-[15px] text-[var(--text-secondary)]">
+                  <dt className="flex items-start justify-center gap-[5px] px-1 text-center text-[11px] leading-tight text-[var(--text-secondary)]">
                     {kvertDot && (
                       <span aria-hidden className="mt-[3px] h-[10px] w-[10px] shrink-0 rounded-full" style={{ background: kvertDot }} data-kvert-dot />
                     )}
-                    <span className="min-w-0 break-words">{f.label}</span>
+                    <span className={kvert ? 'min-w-0 whitespace-nowrap' : 'min-w-0 break-words'}>{f.label}</span>
                   </dt>
-                  <dd className="flex min-w-0 items-center justify-center gap-[4px] text-sm font-bold leading-[18px] text-[var(--text-primary)]">
-                    {Icon && <Icon className="h-[18px] w-[18px] shrink-0 text-[#006CE4]" aria-hidden strokeWidth={2} />}
-                    <span className="min-w-0 break-words">{f.value}</span>
+                  <dd className="inline-flex min-w-0 items-center justify-center gap-0.5 whitespace-nowrap text-[13px] font-semibold leading-[18px] text-[var(--text-primary)]">
+                    {Icon && <Icon className="h-4 w-4 shrink-0 text-[#006CE4]" aria-hidden strokeWidth={2} />}
+                    <span className="whitespace-nowrap">{f.value}</span>
                   </dd>
                 </>
               );
-              const tileCls = 'flex min-h-[64px] min-w-0 flex-col justify-center gap-[3px] rounded-xl border border-[var(--border)] bg-[var(--bg-card)] px-1 py-2';
+              const tileCls = 'flex min-h-[64px] min-w-0 flex-col justify-center gap-[3px] rounded-xl border border-[var(--border)] bg-[var(--bg-card)] px-2 py-2.5';
               return (
                 <div key={f.label} className={tileCls + (f.href ? ' relative hover:border-[var(--ocean)]' : '')} data-place-fact-tile>
                   {body}
@@ -787,7 +787,7 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
             <FaqSection
               items={faqItems}
               collapsible
-              heading={<h2 className="mb-2 text-[19px] font-bold leading-tight text-[var(--text-primary)]">Вопросы и ответы</h2>}
+              heading={<h2 className="mb-2 text-[17px] sm:text-xl font-bold leading-snug text-[var(--text-primary)]">Вопросы и ответы</h2>}
             />
           </div>
         )}
