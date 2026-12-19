@@ -193,7 +193,7 @@ export function DeskHero({ brief }: { brief: DeskBrief }) {
             {/* Гостю — план в чате Кузьмича, вошедшему — /planner (21.11). */}
             <PlanEntryLink
               className="inline-flex h-12 items-center gap-2 rounded-full px-6 text-[15px] font-semibold text-white shadow-lg shadow-black/30 transition-all duration-200 hover:brightness-110 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white active:scale-[0.98]"
-              style={{ background: 'var(--accent)' }}
+              style={{ background: 'var(--hero-cta-bg)' }}
             >
               <CalendarDays size={18} aria-hidden />
               Собрать план

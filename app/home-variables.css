@@ -15,15 +15,15 @@
   --accent2: var(--ocean);
   --kh-danger: var(--danger);
   --bg-card2: var(--bg-secondary);
-  --accent-glow: color-mix(in srgb, var(--accent) 25%, transparent);
+  --accent-glow: color-mix(in srgb, var(--accent) 20%, transparent);
   --accent2-glow: color-mix(in srgb, var(--ocean) 20%, transparent);
-  --kh-hero-top-gradient: linear-gradient(to bottom, color-mix(in srgb, var(--bg-primary) 50%, transparent) 0%, transparent 40%);
+  --kh-hero-top-gradient: none;
   --kh-activity-hover-bg: color-mix(in srgb, var(--accent) 6%, transparent);
   --kh-activity-hover-border: color-mix(in srgb, var(--accent) 15%, transparent);
   --kh-card-bg: color-mix(in srgb, var(--bg-card) 92%, transparent);
 
   /* Компонентные без базового эквивалента */
-  --kh-ice: #E3F1FA;
+  --kh-ice: #EDF3F7;
   --kh-search-bg: rgba(0, 0, 0, 0.04);
   --kh-nav-shadow: 0 8px 32px rgba(0, 0, 0, 0.1);
 
