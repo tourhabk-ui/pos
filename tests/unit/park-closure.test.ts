@@ -586,11 +586,11 @@ describe('«статус парка не известен»: слова, сро�
     expect(fn).toMatch(/COALESCE\(\$\{PARK_STATUS_UNKNOWN_SQL\}, false\) AS park_unknown/);
     // Сведение повторов — два шага с #4244: по заголовку, затем по набору
     // межсезонных парков; признак проходит через второй, внешний.
-    expect(fn).toMatch(/SELECT DISTINCT ON \(lrs_id, dedup_key\) lrs_id, title, severity, zonal, park_unknown/);
+    expect(fn).toMatch(/SELECT DISTINCT ON \(lrs_id, dedup_key\) lrs_id, title, severity, zonal, mountain_ban, park_unknown/);
     expect(fn).toMatch(/COALESCE\(bool_or\(park_unknown\), false\) AS park_unknown/);
-    const yellow = fn.indexOf("WHEN agg.park_unknown THEN 'yellow'");
+    const yellow = fn.indexOf("WHEN agg.park_unknown THEN 'yellow:park_unknown'");
     expect(yellow).toBeGreaterThan(0);
-    for (const red of ["WHEN agg.place_severity >= 2 THEN 'red'", "WHEN agg.zonal_severity >= 3 THEN 'red'", "WHEN volc.level >= 2 THEN 'red'"]) {
+    for (const red of ["WHEN agg.place_severity >= 2 THEN 'red:place_alert'", "WHEN agg.zonal_severity >= 3 THEN 'red:regional_critical'", "WHEN volc.level >= 2 THEN 'red:volcano_kvert'", "WHEN agg.mountain_ban_severity >= 2 THEN 'red:regional_ban'"]) {
       expect(fn.indexOf(red), red).toBeGreaterThan(0);
       expect(fn.indexOf(red), red).toBeLessThan(yellow);
     }
