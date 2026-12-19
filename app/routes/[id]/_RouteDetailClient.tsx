@@ -551,7 +551,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
   id: string;
   /** Маршрут закрыт (lib/routes/closures, 21.11) — плашка под заголовком. */
   closure?: RouteClosure | null;
-  /** Перекрёстная ссылка посадочной (SSR, внутри <main>). */
+  /** Перекрёстная ссылка посадочной (SSR, внутри основного контента). */
   children?: ReactNode;
   /**
    * Последняя правка записи маршрута (kamchatka_routes.updated_at, ISO) —
