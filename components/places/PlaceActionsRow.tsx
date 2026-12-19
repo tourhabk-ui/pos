@@ -1,26 +1,30 @@
 'use client';
 
 import { useState } from 'react';
-import { Navigation, Bookmark, Share2 } from 'lucide-react';
+import { Navigation, Heart, Share2 } from 'lucide-react';
 import { useWishlist, WISHLIST_LOCAL_ONLY_HINT } from '@/hooks/use-wishlist';
 import { shareLink, shareOutcomeMessage } from '@/lib/share';
 import { OWN_ROUTE_EVENT, OWN_ROUTE_ANCHOR } from '@/components/places/PlaceOwnRoute';
 
 /**
  * Строка из трёх кнопок первого экрана (макет Эскиза v2, слово владельца
- * 12.12): «Навигатор · В закладки · Поделиться», каждая ≥44 px, сплошные, без
- * стекла. Не липнет: на карточке нет второй фиксированной полосы, SOS — в шапке.
+ * 12.12 и 19.12): «Навигатор · Хочу сюда · Поделиться», каждая ≥44 px,
+ * сплошные, без стекла. Не липнет: на карточке нет второй фиксированной
+ * полосы, SOS — в шапке.
  *
  * «Навигатор» — наш расчёт пути по дорожному графу (PlaceOwnRoute на этой же
  * странице), а не чужие карты (решение владельца 13.09): тап будит расчёт и
  * прокручивает к нему, как прежняя «Проложить путь».
+ *
+ * «Хочу сюда» сохраняет место в `tourist_wishlist` аккаунта, чтобы отметка
+ * дальше учитывалась при планировании и в горячих предложениях (19.12).
  */
 export default function PlaceActionsRow({ placeId, name }: { placeId: string; name: string }) {
   const fav = useWishlist('place', placeId);
   const [tempText, setTempText] = useState<string | null>(null);
-  // Доступное имя начинается с видимой надписи («В закладки»): голосовое управление и
+  // Доступное имя начинается с видимой надписи («Хочу сюда»): голосовое управление и
   // скринридер слышат то же слово, что и видят; без связи — с пометкой.
-  const bookmarkText = fav.on ? 'В закладках' : 'В закладки';
+  const bookmarkText = 'Хочу сюда';
   const bookmarkLabel = fav.localOnly ? bookmarkText + ' — сохранено на этом устройстве, ждёт связи' : bookmarkText;
 
   async function handleShare() {
@@ -53,9 +57,9 @@ export default function PlaceActionsRow({ placeId, name }: { placeId: string; na
           aria-pressed={fav.on}
           aria-label={bookmarkLabel}
           title={fav.localOnly ? WISHLIST_LOCAL_ONLY_HINT : undefined}
-          className={btn}
+          className={fav.on ? btn + ' border-[var(--ocean)]' : btn}
         >
-          <Bookmark className={ic} fill={fav.on ? 'currentColor' : 'none'} aria-hidden />
+          <Heart className={ic} fill={fav.on ? 'currentColor' : 'none'} aria-hidden />
           {bookmarkText}
         </button>
         <button type="button" onClick={handleShare} className={btn} aria-live="polite">

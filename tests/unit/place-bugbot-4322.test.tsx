@@ -263,7 +263,7 @@ describe('Bugbot Low: причина закрытия не съедает чуж
 });
 
 describe('Bugbot Low: мелкие правки', () => {
-  it('«В закладки»: доступное имя совпадает с видимой надписью', async () => {
+  it('«Хочу сюда»: доступное имя совпадает с видимой надписью', async () => {
     const src = read1('components/places/PlaceActionsRow.tsx');
     expect(src).not.toMatch(/wishlistLabel/);
     expect(src).toMatch(/aria-label=\{bookmarkLabel\}/);

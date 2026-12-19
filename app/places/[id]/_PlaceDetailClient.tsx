@@ -10,6 +10,7 @@ import { Video, ChevronDown, ScrollText, Compass, Route, MapPin } from 'lucide-r
 import type { PlaceData, PlaceRoute } from '@/components/places/types';
 import { DIFFICULTY_LABELS } from '@/components/places/types';
 import { OWN_ROUTE_ANCHOR } from '@/components/places/PlaceOwnRoute';
+import { placeRouteBrief, placeToursBadge } from '@/components/places/place-route-brief';
 // Опасности на карточке места — ПРЕДЛОЖЕНИЯМИ, а не ярлыками (срез 4
 // направления D); слова и уровни общие с маршрутом.
 import { HazardPhraseList } from '@/components/shared/HazardBadgeStrip';
@@ -383,6 +384,8 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
   const nearbyRoutes = place.routes.filter((r) => r.linkKind === 'nearby');
   const toursState = place.toursState ?? (place.tours.length > 0 ? 'ok' : 'empty');
   const showTours = toursState === 'failed' || place.tours.length > 0;
+  const toursBadge = placeToursBadge(place.tours, toursState);
+  const routeBrief = placeRouteBrief(place);
   const hasNext = place.routes.length > 0 || showTours || place.nearby.length > 0;
 
   // Вопросы и ответы (слово владельца 17.11) — словами этой же карточки. У
@@ -464,6 +467,7 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
             // подставляется (14.09, подпись — утверждение о правах).
             credit={heroCredit ? <PhotoCredit {...heroCredit} /> : null}
             captionFor={(src) => { const c = creditFor(src, place.photoCredits, place.photoRights, place.photoAttribution, isHeroPhoto); return placeFirst && ((place.photoCredits?.[src] ?? c?.author ?? '').trim().toLowerCase() === 'владелец платформы') ? null : creditLine(c); }}
+            toursBadge={toursBadge}
           />
 
           {/* Красный блок — только у закрытого места; статус без запрета — спокойной плашкой. */}
@@ -579,7 +583,7 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
               Выше описания (сторож place-own-route-wired); пока путь не
               запрошен, блок пуст и места не занимает. */}
           <div id={OWN_ROUTE_ANCHOR} style={{ scrollMarginTop: 112 }}>
-            <PlaceOwnRoute lat={place.lat} lng={place.lng} name={place.name} autoStart={autoRoute} hideIdleTrigger />
+            <PlaceOwnRoute lat={place.lat} lng={place.lng} name={place.name} autoStart={autoRoute} hideIdleTrigger brief={routeBrief} />
           </div>
           <PlaceDescription
             name={place.name}
