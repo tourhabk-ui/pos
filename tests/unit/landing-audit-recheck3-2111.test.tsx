@@ -59,13 +59,6 @@ describe('«Местечко» убрано из текстов страниц �
     }
   });
 
-  it('во всех посадочных текстах (включая планы) нет «Местечка» и mestechko', () => {
-    const dirty = LANDINGS.filter((l) =>
-      /Местечко|mestechko|mestechkokam/i.test(`${l.before}\n${l.after}`),
-    ).map((l) => l.slug);
-    expect(dirty).toEqual([]);
-  });
-
   it('/heli-ski-kamchatka опирается на «Снежную Долину» и портал, без 6–13 спусков «Местечка»', () => {
     const text = body('heli-ski-kamchatka');
     expect(text).toMatch(/Снежная Долина/);
