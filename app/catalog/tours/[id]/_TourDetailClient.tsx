@@ -833,6 +833,13 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
                 />
               </section>
             )}
+            {fishSpecies.length === 0 && tour.activity_type === 'fishing' && (
+              <p className="text-sm text-[var(--text-secondary)]">
+                <Link href="/fish" className="font-medium text-[var(--ocean)] underline underline-offset-2 hover:no-underline">
+                  Все виды рыб, сезоны и правила рыбалки на Камчатке →
+                </Link>
+              </p>
+            )}
 
             {/* Программа дня — только если оператор её прислал. Текст шага виден
                 сразу, без клика (#3487): до 17.11 он прятался в аккордеон, и

@@ -324,6 +324,15 @@ export default async function PlanPresetPage({ params }: PageProps) {
                   .
                 </p>
               )}
+              {(preset.slug === 'kamchatka-za-7-dney-rybalka' || preset.slug === 'kamchatka-za-5-dney-rybalka') && (
+                <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
+                  Календарь клёва, виды рыб и нормы вылова — в справочнике{' '}
+                  <Link href="/fish" className="underline" style={{ color: 'var(--ocean)' }}>
+                    «Рыбалка на Камчатке»
+                  </Link>
+                  .
+                </p>
+              )}
               {/* План Сыщика 14.12: обратная ссылка на новую страницу «Камчатка за 3 дня зимой». */}
               {preset.slug === 'kamchatka-zimoy' && (
                 <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>

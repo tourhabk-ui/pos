@@ -150,6 +150,12 @@ export default function FishSeasonCalendar({ species, tourMonths = null }: Props
         Листайте таблицу вбок — виден весь год, с января по декабрь.
       </p>
 
+      <p className="mt-3 text-sm text-[var(--text-secondary)]">
+        <Link href="/fish" className="font-medium text-[var(--ocean)] underline underline-offset-2 hover:no-underline">
+          Все виды рыб, сезоны и правила рыбалки на Камчатке →
+        </Link>
+      </p>
+
       {outside.length > 0 && tourMonths && (
         <p className="mt-3 text-sm text-[var(--text-secondary)] leading-relaxed">
           {`В текстах тура названы ${joinNames(outside)}, а календарь в сезон тура (${tourMonths

@@ -3,18 +3,19 @@ import Link from 'next/link';
 import { FAQJsonLd } from '@/components/seo/JsonLd';
 import { OfficialSeasonNote } from '@/components/fish/OfficialSeasonNote';
 import { formatRecordDate, recordDateIso } from '@/lib/seo/record-modified';
+import { kamchatkaDate } from '@/lib/analytics/kamchatka-day';
+import type { FishingTour } from '@/lib/fish/fishing-tours';
 import { FISH_SPECIES } from '@/lib/fish-species';
 import { fishBaseUrl } from '@/lib/fish/fish-sources';
 import { iceParagraphFromSections, splitIceParagraph } from '@/lib/fish/ice-paragraph';
 import { linkedText } from '@/components/fish/linked-text';
 import {
+  buildFishFaq,
   FISH_AUTHOR,
-  FISH_FAQ,
   FISH_FAQ_HEADING,
   FISH_KICKER,
   FISH_LEAD,
   FISH_KING_SALMON_ANSWER,
-  FISH_PAGE_DATE,
   FISH_PAGE_H1,
   FISH_RELATED_HEADING,
   FISH_RELATED_INTRO,
@@ -79,8 +80,8 @@ function SectionBlock({
   );
 }
 
-export function FishIndexIntro() {
-  const reviewed = formatRecordDate(FISH_PAGE_DATE);
+export function FishIndexIntro({ reviewedDate = kamchatkaDate(new Date()) }: { reviewedDate?: string } = {}) {
+  const reviewed = formatRecordDate(reviewedDate);
   return (
     <header className="mb-10">
       <p className="text-xs font-semibold text-[var(--accent)] uppercase tracking-widest mb-2">
@@ -102,9 +103,9 @@ export function FishIndexIntro() {
         </p>
       </details>
       {reviewed && (
-        <p className="text-xs text-[var(--text-muted)] mt-3" data-record-modified="">
+        <p className="text-xs text-[#5A5C60] mt-3" data-record-modified="">
           {FISH_AUTHOR} · факты проверены{' '}
-          <time dateTime={recordDateIso(FISH_PAGE_DATE) ?? undefined}>{reviewed}</time>
+          <time dateTime={recordDateIso(reviewedDate) ?? undefined}>{reviewed}</time>
         </p>
       )}
     </header>
@@ -128,7 +129,12 @@ export function FishIndexFirstSection() {
  * остаются прямыми детьми витрины, чтобы сохранить ширину и поля страницы.
  * Путёвка вынесена выше туров и здесь не повторяется.
  */
-export default function FishIndexAbout() {
+export default function FishIndexAbout({
+  tours,
+}: {
+  tours?: ReadonlyArray<Pick<FishingTour, 'base_price' | 'duration_hours' | 'multi_day_count'>>;
+} = {}) {
+  const faq = buildFishFaq(tours);
   const iceRaw = iceParagraphFromSections();
   const ice = iceRaw ? splitIceParagraph(iceRaw) : null;
   const rest = FISH_SECTIONS.filter((s) => s.id !== 'kakuyu-rybu' && s.id !== 'putevka');
@@ -158,19 +164,19 @@ export default function FishIndexAbout() {
           {FISH_FAQ_HEADING}
         </h2>
         <div className="fish-faq-stack">
-          {FISH_FAQ.map((item) => (
+          {faq.map((item) => (
             <details key={item.question} className="fish-fold">
               <summary>
                 <h3>{item.question}</h3>
                 <span className="fish-tg" aria-hidden="true" />
               </summary>
               <div className="fish-body">
-                <p>{item.answer}</p>
+                <p className="text-sm leading-relaxed">{linkedText(item.answer)}</p>
               </div>
             </details>
           ))}
         </div>
-        <FAQJsonLd questions={FISH_FAQ.map(({ question, answer }) => ({ question, answer }))} />
+        <FAQJsonLd questions={faq.map(({ question, answer }) => ({ question, answer }))} />
       </section>
 
       <section className="space-y-3" aria-labelledby="fish-related">

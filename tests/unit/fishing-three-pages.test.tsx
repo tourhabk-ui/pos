@@ -26,7 +26,7 @@ import {
 import type { LandingTourRow } from '@/lib/seo/query-landings-data';
 import { landingBySlug } from '@/lib/landings/landings';
 import { FishingGuide } from '@/app/hub/fishing/_FishingGuide';
-import { metadata as fishMetadata } from '@/app/fish/page';
+import { generateMetadata as fishGenerateMetadata } from '@/app/fish/page';
 import {
   FISH_FAQ,
   FISH_LEAD,
@@ -58,7 +58,8 @@ function attr(html: string, name: string): string {
 }
 
 describe('canonical трёх рыболовных страниц — на себя', () => {
-  it('/fish, /hub/fishing и посадочная не канонизируют друг друга', () => {
+  it('/fish, /hub/fishing и посадочная не канонизируют друг друга', async () => {
+    const fishMetadata = await fishGenerateMetadata();
     expect(fishMetadata.alternates?.canonical).toBe(`${SITE}/fish`);
 
     const landing = landingByKey('ru-fishing');
