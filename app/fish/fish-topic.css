@@ -464,3 +464,99 @@
     flex-basis: 240px;
   }
 }
+
+/* Компактные чипы фактов на первом экране (/fish/forel, 390 px). */
+.fish-topic .fish-fact-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.fish-topic .fish-fact-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font: 500 12.5px/1.25 Inter, system-ui, sans-serif;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+}
+.fish-topic .fish-fact-chip-warn {
+  background: var(--fish-warn-bg);
+  border-color: color-mix(in srgb, var(--fish-warn) 30%, transparent);
+  color: var(--fish-warn);
+}
+
+/* Календарь сезона 6×2 без горизонтального скролла на 390 px. */
+.fish-topic .fish-cal-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px;
+}
+.fish-topic .fish-cal-grid {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 4px;
+}
+.fish-topic .fish-cal-cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  border-radius: 8px;
+  font: 500 12px/1 Inter, system-ui, sans-serif;
+  background: var(--bg-hover);
+  color: var(--text-muted);
+  border: 1px solid transparent;
+}
+.fish-topic .fish-cal-cell-active {
+  background: var(--fish-tint);
+  color: var(--accent);
+  font-weight: 700;
+}
+.fish-topic .fish-cal-cell-now {
+  border-color: var(--text-primary);
+}
+
+/* Нативный FAQ (<details>/<summary>, ≥44 px, весь текст в SSR HTML). */
+.fish-topic .fish-faq-item {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.fish-topic .fish-faq-item > summary {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  padding: 12px 14px;
+  font: 600 15px/1.35 Inter, system-ui, sans-serif;
+  color: var(--text-primary);
+}
+.fish-topic .fish-faq-item > summary::-webkit-details-marker {
+  display: none;
+}
+.fish-topic .fish-faq-item > summary::after {
+  content: "+";
+  flex-shrink: 0;
+  font-size: 18px;
+  line-height: 1;
+  color: var(--accent);
+}
+.fish-topic .fish-faq-item[open] > summary::after {
+  content: "−";
+}
+.fish-topic .fish-faq-item[open] > summary {
+  border-bottom: 1px solid var(--border);
+}
+.fish-topic .fish-faq-body {
+  padding: 12px 14px;
+  font-size: 14.5px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}

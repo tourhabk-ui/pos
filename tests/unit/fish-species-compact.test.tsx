@@ -42,7 +42,7 @@ describe('/fish/[id]: компактная вёрстка', () => {
   it('все виды рендерятся, месяцы 12 px и не скрыты на телефоне', async () => {
     for (const s of FISH_SPECIES) {
       const html = await page(s.id);
-      expect(html, s.id).toContain(`>${s.name}</h1>`);
+      expect(html, s.id).toContain(`>${s.h1 ?? s.name}</h1>`);
       expect(html, s.id).not.toContain('text-[9px]');
       expect(html, s.id).not.toContain('hidden sm:block');
     }

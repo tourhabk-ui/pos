@@ -1,3 +1,4 @@
+import React from 'react';
 import type { Metadata } from 'next';
 import { OfficialSeasonNote } from '@/components/fish/OfficialSeasonNote';
 import { FISH_TEXT_REVISION, SALMON_FISH_IDS } from '@/lib/fish/fish-sources';
@@ -8,6 +9,7 @@ import { Sparkles, ArrowLeft } from 'lucide-react';
 import { Header } from '@/components/layout/Header';
 import { FishingToursBlock } from '@/components/fish/FishingToursBlock';
 import { getFishingTours } from '@/lib/fish/fishing-tours';
+import { filterFishingToursBySeason } from '@/lib/fish/season-filter';
 import { FISH_SPECIES, FISH_BY_ID, formatSeasonMonths, getActiveSpecies } from '@/lib/fish-species';
 import DescriptionWithFishLinks from '@/components/shared/DescriptionWithFishLinks';
 import { FishGuide } from '@/components/fish/FishGuide';
@@ -27,8 +29,6 @@ import { jsonLdHtml } from '@/lib/seo/json-ld-html';
 // Сторож: tests/unit/no-build-time-db.test.ts.
 export const dynamic = 'force-dynamic';
 
-const MONTH_FULL = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь',
-  'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
 const MONTH_SHORT = ['Янв', 'Фев', 'Мар', 'Апр', 'Май', 'Июн',
   'Июл', 'Авг', 'Сен', 'Окт', 'Ноя', 'Дек'];
 
@@ -75,28 +75,56 @@ export default async function FishDetailPage({ params }: Props) {
   const species = FISH_BY_ID[id];
   if (!species) notFound();
 
-  const tours = await getFishingTours();
+  const isCompactHero = Boolean(species.factChips?.length);
+  const rawTours = await getFishingTours(species.toursNote ? 20 : 6);
+  const tours = species.toursNote
+    ? filterFishingToursBySeason(rawTours, species.seasonMonths, 3)
+    : rawTours;
+
+  const search = fishSearchMeta(id);
+  const h1Text = species.h1 ?? species.name;
 
   const jsonLd = {
     '@context': 'https://schema.org',
     '@type': 'Article',
-    headline: `${species.name} на Камчатке — ${species.nameLatin}`,
-    description: species.shortDesc,
+    headline: search?.title ?? `${species.name} на Камчатке — ${species.nameLatin}`,
+    description: search?.description ?? species.shortDesc,
     url: `https://vedarai.ru/fish/${id}`,
     inLanguage: 'ru',
     about: { '@type': 'Thing', name: species.name, alternateName: species.nameLatin },
     // Обязательные поля Article (Сыщик 21.11, §4.6): дата — ревизия текста
-    // справочника, как lastmod в sitemap; картинка — своя, иначе og:image.
+    // справочника или дата обновления конкретной карточки; картинка — своя, иначе og:image.
     '@id': `https://vedarai.ru/fish/${id}#article`,
     datePublished: FISH_TEXT_REVISION,
-    dateModified: FISH_TEXT_REVISION,
+    dateModified: species.dateModified ?? FISH_TEXT_REVISION,
     author: { '@id': 'https://vedarai.ru/#organization' },
     publisher: { '@id': 'https://vedarai.ru/#organization' },
     image: `https://vedarai.ru${species.image?.src ?? DEFAULT_OG_IMAGE}`,
   };
 
-  // Other species (exclude current)
-  const others = FISH_SPECIES.filter(f => f.id !== id).slice(0, 6);
+  const faqJsonLd = species.faq?.length
+    ? {
+        '@context': 'https://schema.org',
+        '@type': 'FAQPage',
+        mainEntity: species.faq.map((item) => ({
+          '@type': 'Question',
+          name: item.question,
+          acceptedAnswer: {
+            '@type': 'Answer',
+            text: item.answer,
+          },
+        })),
+      }
+    : null;
+
+  // Другие виды: базовые 6 видов + дополнительные ссылки (relatedSpeciesIds) без вытеснения существующих.
+  const baseOthers = FISH_SPECIES.filter((f) => f.id !== id).slice(0, 6);
+  const baseIds = new Set(baseOthers.map((s) => s.id));
+  const extraOthers = (species.relatedSpeciesIds ?? [])
+    .map((relId) => FISH_BY_ID[relId])
+    .filter((s): s is NonNullable<typeof s> => Boolean(s) && s.id !== id && !baseIds.has(s.id));
+  const others = [...baseOthers, ...extraOthers];
+
   const month = kamchatkaMonth();
   const inSeasonNow = species.seasonMonths.includes(month);
   const catchingNow = getActiveSpecies(month).filter(f => f.id !== id);
@@ -104,9 +132,12 @@ export default async function FishDetailPage({ params }: Props) {
   return (
     <>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml(jsonLd) }} />
+      {faqJsonLd && (
+        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml(faqJsonLd) }} />
+      )}
       <BreadcrumbJsonLd items={[
         { name: 'Главная', url: 'https://vedarai.ru' },
-        { name: 'Рыбы Камчатки', url: 'https://vedarai.ru/fish' },
+        { name: 'Рыбалка на Камчатке', url: 'https://vedarai.ru/fish' },
         { name: species.name, url: `https://vedarai.ru/fish/${id}` },
       ]} />
       <Header />
@@ -114,34 +145,54 @@ export default async function FishDetailPage({ params }: Props) {
 
         {/* Hero banner */}
         <div
-          className="w-full py-14 px-4"
+          className={`w-full ${isCompactHero ? 'py-8 sm:py-12' : 'py-14'} px-4`}
           style={{ background: `linear-gradient(135deg, ${species.color}12 0%, ${species.color}06 100%)` }}
         >
           <div className="max-w-4xl mx-auto">
             <Link
               href="/fish"
-              className="inline-flex items-center gap-1.5 text-sm text-[var(--text-secondary)] hover:text-[var(--accent)] mb-6 transition-colors"
+              className="inline-flex items-center gap-1.5 text-sm text-[var(--text-secondary)] hover:text-[var(--accent)] mb-4 sm:mb-6 transition-colors"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               Все рыбы Камчатки
             </Link>
 
-            <div className="flex items-start gap-5">
+            <div className="flex items-start gap-4 sm:gap-5">
               <FishThumb
                 species={species}
-                size={42}
-                className="w-16 h-16 rounded-lg flex items-center justify-center flex-shrink-0"
+                size={isCompactHero ? 36 : 42}
+                className={`${isCompactHero ? 'w-12 h-12 sm:w-16 sm:h-16' : 'w-16 h-16'} rounded-lg flex items-center justify-center flex-shrink-0`}
               />
-              <div>
+              <div className="min-w-0">
                 <h1
-                  className="text-4xl md:text-5xl font-bold text-[var(--text-primary)] leading-tight"
+                  className={`${isCompactHero ? 'text-3xl sm:text-4xl' : 'text-4xl md:text-5xl'} font-bold text-[var(--text-primary)] leading-tight`}
                   style={{ fontFamily: 'var(--font-playfair)' }}
                 >
-                  {species.name}
+                  {h1Text}
                 </h1>
-                <p className="text-[var(--text-muted)] italic text-lg mt-1">{species.nameLatin}</p>
+                <p className={`text-[var(--text-muted)] italic ${isCompactHero ? 'text-sm sm:text-base' : 'text-lg'} mt-1`}>
+                  {species.nameLatin}
+                </p>
               </div>
             </div>
+
+            {isCompactHero && (
+              <>
+                <p className="mt-4 max-w-2xl text-base text-[var(--text-secondary)] leading-relaxed" data-hero-lead="">
+                  {species.shortDesc}
+                </p>
+                <div className="fish-fact-chips mt-4" data-fact-chips="">
+                  {species.factChips!.map((chip) => (
+                    <span
+                      key={chip.label}
+                      className={`fish-fact-chip ${chip.tone === 'warn' ? 'fish-fact-chip-warn' : ''}`}
+                    >
+                      {chip.label}
+                    </span>
+                  ))}
+                </div>
+              </>
+            )}
 
             {/* Прямой ответ на вопрос из выдачи — первым абзацем, с источником (Сыщик 21.11, GSC). */}
             {species.leadAnswer && (
@@ -171,78 +222,172 @@ export default async function FishDetailPage({ params }: Props) {
               </p>
             )}
 
-            {/* Season bar */}
-            <div className="mt-8">
-              <p className="text-xs font-semibold text-[var(--text-muted)] uppercase tracking-widest mb-2">
-                Сезон ловли
-              </p>
-              <div className="flex gap-1">
-                {MONTH_SHORT.map((m, i) => {
-                  const active = species.seasonMonths.includes(i + 1);
-                  return (
-                    <div key={m} className="flex-1 text-center">
+            {/* Season bar / 6×2 calendar */}
+            {isCompactHero ? (
+              <div className="mt-6 fish-cal-card" data-season-calendar="6x2">
+                <p className="text-xs font-semibold text-[var(--text-muted)] uppercase tracking-widest mb-2.5">
+                  Календарь сезона по месяцам
+                </p>
+                <div className="fish-cal-grid" role="list" aria-label="Сезон ловли по месяцам">
+                  {MONTH_SHORT.map((m, i) => {
+                    const active = species.seasonMonths.includes(i + 1);
+                    const isNow = i + 1 === month;
+                    return (
                       <div
-                        className="h-2 rounded-full mb-1"
-                        style={{
-                          background: active ? species.color : 'var(--bg-hover)',
-                          opacity: active ? 1 : 0.4,
-                        }}
-                      />
-                      <span
-                        className="text-xs font-medium block"
-                        style={{ color: active ? species.color : 'var(--text-muted)' }}
+                        key={m}
+                        role="listitem"
+                        className={`fish-cal-cell ${active ? 'fish-cal-cell-active' : ''} ${isNow ? 'fish-cal-cell-now' : ''}`}
+                        aria-current={isNow ? 'date' : undefined}
                       >
                         {m}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-              <p className="mt-3">
-                <span
-                  className={`fish-tag ${inSeasonNow ? 'fish-tag-now' : 'fish-tag-warn'}`}
-                  data-season-now={inSeasonNow ? 'in' : 'out'}
-                >
+                      </div>
+                    );
+                  })}
+                </div>
+                <p className="text-xs sm:text-sm text-[var(--text-secondary)] mt-2.5 leading-snug" data-season-now={inSeasonNow ? 'in' : 'out'}>
+                  <span className="font-semibold text-[var(--text-primary)]">
+                    Активный сезон: {species.season.toLowerCase()}
+                  </span>
+                  {' · '}
                   {inSeasonNow ? 'сейчас в сезоне' : 'сейчас вне сезона'}
-                </span>
-              </p>
-              <p className="text-sm text-[var(--text-secondary)] mt-2">
-                <span className="font-semibold text-[var(--text-primary)]">{species.season}</span>
-                {' — '}
-                {formatSeasonMonths(species.seasonMonths) === 'Круглый год'
-                  ? 'доступна круглый год'
-                  : `активный сезон: ${formatSeasonMonths(species.seasonMonths)}`}
-              </p>
-              {SALMON_FISH_IDS.has(species.id) && <OfficialSeasonNote />}
-            </div>
+                </p>
+              </div>
+            ) : (
+              <div className="mt-8">
+                <p className="text-xs font-semibold text-[var(--text-muted)] uppercase tracking-widest mb-2">
+                  Сезон ловли
+                </p>
+                <div className="flex gap-1">
+                  {MONTH_SHORT.map((m, i) => {
+                    const active = species.seasonMonths.includes(i + 1);
+                    return (
+                      <div key={m} className="flex-1 text-center">
+                        <div
+                          className="h-2 rounded-full mb-1"
+                          style={{
+                            background: active ? species.color : 'var(--bg-hover)',
+                            opacity: active ? 1 : 0.4,
+                          }}
+                        />
+                        <span
+                          className="text-xs font-medium block"
+                          style={{ color: active ? species.color : 'var(--text-muted)' }}
+                        >
+                          {m}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+                <p className="mt-3">
+                  <span
+                    className={`fish-tag ${inSeasonNow ? 'fish-tag-now' : 'fish-tag-warn'}`}
+                    data-season-now={inSeasonNow ? 'in' : 'out'}
+                  >
+                    {inSeasonNow ? 'сейчас в сезоне' : 'сейчас вне сезона'}
+                  </span>
+                </p>
+                <p className="text-sm text-[var(--text-secondary)] mt-2">
+                  <span className="font-semibold text-[var(--text-primary)]">{species.season}</span>
+                  {' — '}
+                  {formatSeasonMonths(species.seasonMonths) === 'Круглый год'
+                    ? 'доступна круглый год'
+                    : `активный сезон: ${formatSeasonMonths(species.seasonMonths)}`}
+                </p>
+                {SALMON_FISH_IDS.has(species.id) && <OfficialSeasonNote />}
+              </div>
+            )}
           </div>
         </div>
 
-        <div className="max-w-4xl mx-auto px-4 mt-10 space-y-10">
+        <div className="max-w-4xl mx-auto px-4 mt-8 sm:mt-10 space-y-8 sm:space-y-10">
 
-          {/* Описание. Упомянутые виды кликабельны (владелец 07.08: «лосось»
-              перечисляет чавычу-нерку-кижуча — а страницы описаний у нас есть,
-              открытие логично). Текущий вид исключён — сам на себя не ссылаемся. */}
-          <section>
-            {species.image && (
-              <figure className="mb-6 rounded-lg overflow-hidden bg-[var(--bg-card)] border border-[var(--border)]">
-                {/* eslint-disable-next-line @next/next/no-img-element -- images.unoptimized, статичный файл из public */}
-                <img
-                  src={species.image.src}
-                  alt={species.image.alt}
-                  width={1000}
-                  height={500}
-                  loading="eager"
-                  className="w-full h-auto"
+          {/* Какая форель водится на Камчатке — по проверенным источникам */}
+          {species.speciesBreakdown && (
+            <section aria-labelledby={`breakdown-${species.id}`} data-species-breakdown="">
+              <h2
+                id={`breakdown-${species.id}`}
+                className="text-2xl font-bold text-[var(--text-primary)] mb-4"
+                style={{ fontFamily: 'var(--font-playfair)' }}
+              >
+                {species.speciesBreakdown.heading}
+              </h2>
+              <div className="space-y-4">
+                {species.speciesBreakdown.items.map((item) => (
+                  <div key={item.title} className="ds-card space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="text-base sm:text-lg font-bold text-[var(--text-primary)] leading-snug">
+                          {item.title}
+                        </h3>
+                        <p className="text-xs italic text-[var(--text-muted)]">{item.latin}</p>
+                      </div>
+                      {item.badge && (
+                        <span className={`fish-tag ${item.badge.tone === 'warn' ? 'fish-tag-warn' : ''}`}>
+                          {item.badge.label}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-sm sm:text-base text-[var(--text-secondary)] leading-relaxed">
+                      {item.text}
+                    </p>
+                    {item.internalLink && (
+                      <p className="pt-0.5">
+                        <Link
+                          href={item.internalLink.href}
+                          className="inline-flex items-center text-sm font-semibold text-[var(--accent)] hover:underline"
+                        >
+                          {item.internalLink.label}
+                        </Link>
+                      </p>
+                    )}
+                    <p className="text-xs text-[var(--text-muted)] leading-relaxed">
+                      Источники:{' '}
+                      {item.sources.map((src, i) => (
+                        <React.Fragment key={src.url}>
+                          {i > 0 && ', '}
+                          <a
+                            href={src.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="underline hover:text-[var(--accent)]"
+                          >
+                            {src.title}
+                          </a>
+                        </React.Fragment>
+                      ))}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* Описание. Если лид уже выведен в компактной шапке, не дублируем его. */}
+          {(!isCompactHero || species.image) && (
+            <section>
+              {species.image && (
+                <figure className="mb-6 rounded-lg overflow-hidden bg-[var(--bg-card)] border border-[var(--border)]">
+                  {/* eslint-disable-next-line @next/next/no-img-element -- images.unoptimized, статичный файл из public */}
+                  <img
+                    src={species.image.src}
+                    alt={species.image.alt}
+                    width={1000}
+                    height={500}
+                    loading="eager"
+                    className="w-full h-auto"
+                  />
+                </figure>
+              )}
+              {!isCompactHero && (
+                <DescriptionWithFishLinks
+                  paragraphs={[species.shortDesc]}
+                  excludeId={species.id}
+                  className="text-lg text-[var(--text-secondary)] leading-relaxed"
                 />
-              </figure>
-            )}
-            <DescriptionWithFishLinks
-              paragraphs={[species.shortDesc]}
-              excludeId={species.id}
-              className="text-lg text-[var(--text-secondary)] leading-relaxed"
-            />
-          </section>
+              )}
+            </section>
+          )}
 
           {/* Характеристики: три факта строками (макет Эскиза 05.12.2026) */}
           <section>
@@ -294,7 +439,33 @@ export default async function FishDetailPage({ params }: Props) {
             </div>
           </section>
 
-          <FishingToursBlock tours={tours} variant="rail" />
+          <FishingToursBlock
+            tours={tours}
+            variant={species.toursNote ? 'compact' : 'rail'}
+            note={species.toursNote}
+            allToursHref={species.toursNote ? '/hub/fishing' : '/routes?activity_type=fishing'}
+          />
+
+          {/* FAQ (нативные <details>/<summary>, весь текст в SSR HTML) */}
+          {species.faq && species.faq.length > 0 && (
+            <section aria-labelledby={`faq-${species.id}`} data-species-faq="">
+              <h2
+                id={`faq-${species.id}`}
+                className="text-2xl font-bold text-[var(--text-primary)] mb-4"
+                style={{ fontFamily: 'var(--font-playfair)' }}
+              >
+                Частые вопросы
+              </h2>
+              <div className="space-y-2.5">
+                {species.faq.map((item) => (
+                  <details key={item.question} className="fish-faq-item">
+                    <summary>{item.question}</summary>
+                    <div className="fish-faq-body">{item.answer}</div>
+                  </details>
+                ))}
+              </div>
+            </section>
+          )}
 
           {catchingNow.length > 0 && (
             <section aria-label={`Что ловят сейчас, в ${MONTH_PREPOSITIONAL[month - 1]}`} data-catching-now="">

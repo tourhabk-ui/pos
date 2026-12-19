@@ -23,15 +23,19 @@ export interface FishingTour {
   nearest_free_date?: string | null;
   /** Тур «в любой день сезона» открыт сейчас (`anyDayOpenSql`). Ключ правила 1в. */
   any_day_open?: boolean | null;
+  /** Даты сезона тура ('YYYY-MM-DD') — для отбора под сезон вида рыб. */
+  season_start?: string | null;
+  season_end?: string | null;
 }
 
-export async function getFishingTours(): Promise<FishingTour[]> {
+export async function getFishingTours(limit = 6): Promise<FishingTour[]> {
   try {
     const result = await query<FishingTour>(`
       SELECT ot.id::int, ot.slug, ot.title, ot.base_price::float,
              ot.duration_hours::float,
              p.name AS operator_name, p.slug AS operator_slug, p.is_public AS operator_public,
-             ${nearestFreeDateSql('ot')} AS nearest_free_date, ${anyDayOpenSql('ot')} AS any_day_open
+             ${nearestFreeDateSql('ot')} AS nearest_free_date, ${anyDayOpenSql('ot')} AS any_day_open,
+             ot.season_start::text AS season_start, ot.season_end::text AS season_end
       FROM operator_tours ot
       JOIN partners p ON p.id = ot.operator_id
       WHERE ot.activity_type = 'fishing'
@@ -39,7 +43,7 @@ export async function getFishingTours(): Promise<FishingTour[]> {
     `);
     // Порядок — правило 1в (слово владельца 29.10), а не «дешевле выше»;
     // шесть первых — после порядка.
-    return orderOffersBy(result.rows, (r) => ({ id: String(r.id), nearestFreeDate: r.nearest_free_date ?? null, anyDayOpen: r.any_day_open ?? null })).slice(0, 6);
+    return orderOffersBy(result.rows, (r) => ({ id: String(r.id), nearestFreeDate: r.nearest_free_date ?? null, anyDayOpen: r.any_day_open ?? null })).slice(0, limit);
   } catch (e) {
     // Без блока туров, а не с выдуманным, — но отказ виден (§4.0).
     const err = e as { code?: string; message?: string };
