@@ -77,6 +77,7 @@ describe('подбор жилья Суточно.ру рядом с местом
       expect(pickPlaceNearbyLodging({ lat: 52.987, lng: 158.842, coordSource } as never, rows).rows.length).toBeGreaterThan(0);
     }
     expect(pickPlaceNearbyLodging({ lat: 0, lng: 0, coordSource: 'unknown' }, rows).rows).toEqual([]);
+    expect(pickPlaceNearbyLodging({ lat: 53.0444, lng: 158.6483, coordSource: 'unknown' }, rows).rows).toEqual([]);
   });
 
   it('исключает Северо-Курильск, нулевые цены и чужие домены', () => {

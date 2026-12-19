@@ -72,6 +72,10 @@ function validPoint(p: LodgingPoint): boolean {
   );
 }
 
+function isCityCenterStub(lat: number, lng: number): boolean {
+  return Math.round(lat * 1e4) === 530444 && Math.round(lng * 1e4) === 1586483;
+}
+
 /**
  * Отсекаем только заглушки (coord_source='placeholder') и невалидные точки.
  * 'unknown'/null (NULL в БД у большинства мест каталога) при валидных lat/lng допускаем,
@@ -80,6 +84,8 @@ function validPoint(p: LodgingPoint): boolean {
 export function hasTrustworthyPlaceCoords(target: PlaceLodgingTarget | null | undefined): boolean {
   if (!target) return false;
   if (target.coordSource === 'placeholder') return false;
+  // Округлённый центр Петропавловска — заглушка без GPS (см. lib/places/audit.ts).
+  if (isCityCenterStub(target.lat, target.lng)) return false;
   return validPoint({ lat: target.lat, lng: target.lng });
 }
 
