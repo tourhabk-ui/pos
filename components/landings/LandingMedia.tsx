@@ -24,7 +24,7 @@ function Caption({ photo, className }: { photo: LandingPhoto; className: string 
   );
 }
 
-export function LandingHero({ h1, photo, short = false }: { h1: string; photo: LandingPhoto | null; short?: boolean }) {
+export function LandingHero({ h1, photo, short = false, parent }: { h1: string; photo: LandingPhoto | null; short?: boolean; parent?: { name: string; path: string } }) {
   const src = photo ? photoSrc(photo.src, 1280) : '';
   const srcSet = photo ? photoSrcSet(photo.src) : undefined;
   if (photo) {
@@ -49,6 +49,12 @@ export function LandingHero({ h1, photo, short = false }: { h1: string; photo: L
       <div className="landing-hero-inner">
         <nav className="landing-crumbs" aria-label="Хлебные крошки">
           <Link href="/">Главная</Link>
+          {parent && (
+            <>
+              <span aria-hidden="true"> · </span>
+              <Link href={parent.path}>{parent.name}</Link>
+            </>
+          )}
           <span aria-hidden="true"> · </span>
           <span aria-current="page">{h1}</span>
         </nav>

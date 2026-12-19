@@ -49,13 +49,21 @@ export function landingPageMetadata(landing: Landing): Metadata {
 }
 
 export function landingBreadcrumbJsonLd(landing: Landing): Record<string, unknown> {
+  const parent = landingDesign(landing.slug).breadcrumbParent;
+  const items = parent
+    ? [
+      { '@type': 'ListItem', position: 1, name: 'Главная', item: SITE },
+      { '@type': 'ListItem', position: 2, name: parent.name, item: `${SITE}${parent.path}` },
+      { '@type': 'ListItem', position: 3, name: landing.h1, item: `${SITE}${landing.path}` },
+    ]
+    : [
+      { '@type': 'ListItem', position: 1, name: 'Главная', item: SITE },
+      { '@type': 'ListItem', position: 2, name: landing.h1, item: `${SITE}${landing.path}` },
+    ];
   return {
     '@context': 'https://schema.org',
     '@type': 'BreadcrumbList',
-    itemListElement: [
-      { '@type': 'ListItem', position: 1, name: 'Главная', item: SITE },
-      { '@type': 'ListItem', position: 2, name: landing.h1, item: `${SITE}${landing.path}` },
-    ],
+    itemListElement: items,
   };
 }
 
@@ -129,7 +137,7 @@ export async function LandingPage({ slug, beforeLead, afterLead, middle, footer,
       {itemList && <JsonLd data={itemList} />}
       <Header />
       <main className="ds-page">
-        <LandingHero h1={landing.h1} photo={landingDesign(landing.slug).hero} short={landingDesign(landing.slug).shortPlainHero === true} />
+        <LandingHero h1={landing.h1} photo={landingDesign(landing.slug).hero} short={landingDesign(landing.slug).shortPlainHero === true} parent={landingDesign(landing.slug).breadcrumbParent} />
         <div className={`${pageContainer('reading')} py-6 space-y-6`}>
           <LandingContent landing={landing} tours={tours} beforeLead={beforeLead} afterLead={afterLead} middle={middle} showH1={false} kuzmich liveModifiedAt={liveModifiedAt} />
           {footer}

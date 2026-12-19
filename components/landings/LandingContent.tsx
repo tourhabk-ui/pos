@@ -23,7 +23,7 @@ import { articleJsonLd } from '@/lib/articles/article-jsonld';
 import { isMonthLanding, monthLinks, MONTHS_HUB, relatedLandings, guideAnchor, type Landing } from '@/lib/landings/landings';
 import { RelatedLandings } from '@/components/landings/KamchatkaGuide';
 import { applyContextualLinks } from '@/lib/landings/contextual-links';
-import { AVACHA_SUMMIT_SLUGS, tourBlockHeading, tourBlockNote, type LandingBlockTour } from '@/lib/landings/tours';
+import { AVACHA_SUMMIT_SLUGS, isPropuskHeliTour, tourBlockHeading, tourBlockNote, type LandingBlockTour } from '@/lib/landings/tours';
 import { landingDesign, landingOgImagePath, reviewedTourCover } from '@/lib/landings/design';
 import { isOwnImageUrl } from '@/lib/images/own-image-url';
 import { landingDates, landingDuration, landingPrice, landingSeason } from '@/lib/seo/query-landing-view';
@@ -149,7 +149,11 @@ export function LandingTours({ landing, tours, compact = false }: { landing: Lan
         <>
           <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>{tourBlockNote(landing.tours)}</p>
           {/* Правило порядка — словами на странице (CLAUDE.md §0): блок идёт кругом компаний (#3988). */}
-          <p className="text-xs" style={{ color: 'var(--text-secondary)' }} data-landing-order-note>{OFFER_ORDER_NOTE_TURNS.ru}</p>
+          <p className="text-xs" style={{ color: 'var(--text-secondary)' }} data-landing-order-note>
+            {landing.slug === 'propusk-ustoj-m-vilyuchinskij-pereval'
+              ? 'Сначала наземные выезды к Вилючинскому перевалу, затем вертолётные облёты.'
+              : OFFER_ORDER_NOTE_TURNS.ru}
+          </p>
           {(() => {
             const renderCard = (t: LandingBlockTour) => {
               const cover = tourCover(t, hideMissing);
@@ -161,6 +165,16 @@ export function LandingTours({ landing, tours, compact = false }: { landing: Lan
                     <span className="landing-tour-title">{t.title}</span>
                   </Link>
                   <div className="landing-tour-meta">
+                    {landing.slug === 'propusk-ustoj-m-vilyuchinskij-pereval' && isPropuskHeliTour(t) && (
+                      <p>
+                        <span
+                          data-heli-badge=""
+                          className="inline-block rounded-full border border-[#D5E1EA] bg-[#EDF3F7] px-2 py-0.5 text-[11px] font-medium text-[#3A617E]"
+                        >
+                          Вертолёт · без проезда по дороге
+                        </span>
+                      </p>
+                    )}
                     {cover && (
                       <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
                         Фото: <OperatorNameLink name={t.operator_name} slug={t.operator_slug} isPublic={t.operator_public} />
@@ -330,7 +344,7 @@ export function LandingContent({ landing, tours, showH1 = true, beforeLead, afte
             {lead && !flow && <LandingTours landing={landing} tours={tours} />}
             {flow
               ? <LandingBody blocks={flowHead} ids={ids} callouts={callouts} figures={figures} afterLead={toc} openQa={firstQa} />
-              : <LandingBody blocks={rest} ids={ids} callouts={callouts} figures={figures} afterLead={toc} openQa={firstQa} />}
+              : <LandingBody blocks={rest} ids={ids} callouts={callouts} figures={figures} afterLead={!lead && afterLead ? <>{afterLead}{toc}</> : toc} openQa={firstQa} />}
             {flow && <LandingTours landing={landing} tours={tours} />}
           </>
         )}

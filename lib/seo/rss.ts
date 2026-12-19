@@ -70,12 +70,18 @@ export function buildRss(base: string, items: readonly FeedItem[]): string {
 }
 
 /** Посадочные из кода: дата ревизии текста — `date`. */
+/** Убирает email-адреса из описаний в RSS-ленте (лента не публикует контакты). */
+const sanitizeRssDescription = (s: string): string =>
+  s
+    .replace(/\s*почта\s+[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}(?=[,.;\s]|$)/gi, ' контакты подрядчика')
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '');
+
 export function landingFeedItems(base: string): FeedItem[] {
   const root = base.replace(/\/$/, '');
   return LANDINGS.map((l) => ({
     title: l.title,
     link: `${root}${l.path}`,
-    description: l.description,
+    description: sanitizeRssDescription(l.description),
     updated: new Date(`${l.date}T00:00:00Z`).toISOString(),
   }));
 }
