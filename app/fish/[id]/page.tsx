@@ -117,15 +117,13 @@ export default async function FishDetailPage({ params }: Props) {
       }
     : null;
 
-  // Другие виды: сначала приоритетные для перелинковки (relatedSpeciesIds), затем остальные.
-  const priorityOthers = (species.relatedSpeciesIds ?? [])
+  // Другие виды: базовые 6 видов + дополнительные ссылки (relatedSpeciesIds) без вытеснения существующих.
+  const baseOthers = FISH_SPECIES.filter((f) => f.id !== id).slice(0, 6);
+  const baseIds = new Set(baseOthers.map((s) => s.id));
+  const extraOthers = (species.relatedSpeciesIds ?? [])
     .map((relId) => FISH_BY_ID[relId])
-    .filter((s): s is NonNullable<typeof s> => Boolean(s) && s.id !== id);
-  const priorityIds = new Set(priorityOthers.map((s) => s.id));
-  const others = [
-    ...priorityOthers,
-    ...FISH_SPECIES.filter((f) => f.id !== id && !priorityIds.has(f.id)),
-  ].slice(0, 6);
+    .filter((s): s is NonNullable<typeof s> => Boolean(s) && s.id !== id && !baseIds.has(s.id));
+  const others = [...baseOthers, ...extraOthers];
 
   const month = kamchatkaMonth();
   const inSeasonNow = species.seasonMonths.includes(month);

@@ -101,6 +101,7 @@ describe('/fish/forel: усиление под топ-3 (19.12.2026)', () => {
     for (const id of ['kundzha', 'golets', 'kharius']) {
       const html = await renderFish(id);
       expect(html, id).toContain('href="/fish/forel"');
+      expect(html, id).toContain('href="/fish/mikizha"');
     }
     const fishingGuide = landingBySlug('rybalka-na-kamchatke-gde-i-kogda-lovit');
     expect(fishingGuide.before).toContain('[Форель](/fish/forel)');

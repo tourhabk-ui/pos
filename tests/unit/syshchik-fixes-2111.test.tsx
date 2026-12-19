@@ -66,7 +66,7 @@ describe('правки Сыщика 21.11', () => {
 
   it('lastmod карточек рыб — дата ревизии текстов, а не 2026-06-01', () => {
     const src = readFileSync(join(root, 'lib/seo/sitemap-entries.ts'), 'utf-8');
-    expect(src).toContain('url: `${BASE}/fish/${f.id}`, lastModified: new Date(`${FISH_TEXT_REVISION}T00:00:00Z`)');
+    expect(src).toContain('url: `${BASE}/fish/${f.id}`, lastModified: new Date(`${f.dateModified ?? FISH_TEXT_REVISION}T00:00:00Z`)');
   });
 
   it('1486: высота Авачинского на карточке — 2751 м по KVERT, идемпотентно', () => {
