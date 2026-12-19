@@ -44,7 +44,7 @@ describe('/llms.txt: раздел ответов в самом файле', () =
     const { vi } = await import('vitest');
     vi.resetModules();
     vi.doMock('@/lib/db-pool', () => ({ pool: { query: vi.fn(async () => ({ rows: [] })) } }));
-    const { GET } = await import('@/app/llms.txt/route');
+    const { GET } = await import('@/app/llms-full.txt/route');
     const text = await (await GET()).text();
     expect(text).toContain('## Короткие ответы туристу');
     expect(text).toContain('приказ № 24-П от 29.01.2026');
@@ -85,7 +85,7 @@ describe('/llms.txt: раздел ответов в самом файле', () =
         }),
       },
     }));
-    const { GET } = await import('@/app/llms.txt/route');
+    const { GET } = await import('@/app/llms-full.txt/route');
     const text = await (await GET()).text();
     expect(text).toContain('[Демо тур](https://vedarai.ru/catalog/tours/demo-tour)');
     expect(text).toContain('[Дом](https://vedarai.ru/accommodations/acc-1)');

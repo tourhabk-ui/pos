@@ -75,7 +75,7 @@ describe('страницы карточки', () => {
 describe('производители канонических ссылок строят адрес одной функцией', () => {
   const PRODUCERS = [
     'lib/seo/sitemap-entries.ts',
-    'app/llms.txt/route.ts',
+    'lib/mcp/llms-full.ts',
     'lib/seo/indexnow.ts',
     'lib/mcp/handoff-targets.ts',
     'lib/kuzmich/tour-availability-tool.ts',

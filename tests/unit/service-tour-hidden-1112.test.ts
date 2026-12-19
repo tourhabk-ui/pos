@@ -64,7 +64,7 @@ describe('шлюз витрины и прямая ссылка', () => {
   });
 
   it('каталог, sitemap и llms.txt читают туры через publicTourSql', () => {
-    for (const f of ['lib/landings/tours.ts', 'lib/seo/sitemap-entries.ts', 'app/llms.txt/route.ts', 'lib/zh/content.ts', 'lib/zh/entry.ts']) {
+    for (const f of ['lib/landings/tours.ts', 'lib/seo/sitemap-entries.ts', 'lib/mcp/llms-full.ts', 'lib/zh/content.ts', 'lib/zh/entry.ts']) {
       expect(src(f), f).toContain('publicTourSql(');
     }
   });

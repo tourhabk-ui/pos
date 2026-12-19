@@ -89,7 +89,7 @@ describe('китайский текст — один на все поверхн�
     for (const p of ['/api/mcp', '/.well-known/mcp.json', '/.well-known/agent-card.json', '/api/a2a']) {
       expect(s).toContain(`${BASE}${p}`);
     }
-    const ru = read('app/llms.txt/route.ts');
+    const ru = read('lib/mcp/llms-full.ts');
     // 300+ вулканов, 29 действующих, ЮНЕСКО, UTC+12 — из русского раздела.
     expect(ru).toMatch(/300\+ вулканов, 29 действующих/);
     expect(s).toMatch(/300 多座火山（29 座活火山）/);
@@ -99,7 +99,7 @@ describe('китайский текст — один на все поверхн�
   });
 
   it('llms.txt печатает раздел целиком', async () => {
-    const { GET } = await import('@/app/llms.txt/route');
+    const { GET } = await import('@/app/llms-full.txt/route');
     const text = await (await GET()).text();
     expect(text).toContain(llmsSectionZh(BASE));
     // Раздел стоит до динамических секций мест, а не в хвосте после контактов.
@@ -291,6 +291,8 @@ describe('перепись входов для агентов', () => {
       '/robots.txt', '/llms.txt',
       // 17.10: китайский llms-файл — своей строкой, иначе его читателей не отличить от читателей русского.
       '/llms-zh.txt', '/llms-en.txt',
+      // 19.12: полный манифест после разбиения /llms.txt.
+      '/llms-full.txt',
       '/.well-known/mcp.json', '/.well-known/agent-card.json', '/.well-known/agent.json',
       '/api/mcp/server-card', '/.well-known/ai-catalog.json',
       // 20.11: манифест ARD — преемник ai-catalog.json, тот же документ.
@@ -335,6 +337,7 @@ describe('перепись входов для агентов', () => {
       // (путь и семейство в параметрах SQL); здесь — что вход назван.
       '/llms-zh.txt': ['app/llms-zh.txt/route.ts', "recordAgentEntryHit('/llms-zh.txt'"],
       '/llms-en.txt': ['app/llms-en.txt/route.ts', "recordAgentEntryHit('/llms-en.txt'"],
+      '/llms-full.txt': ['app/llms-full.txt/route.ts', "recordAgentEntryHit('/llms-full.txt'"],
       '/.well-known/mcp.json': ['app/.well-known/mcp.json/route.ts', "recordAgentEntryHit('/.well-known/mcp.json'"],
       '/.well-known/agent-card.json': ['app/.well-known/agent-card.json/route.ts', "recordAgentEntryHit('/.well-known/agent-card.json'"],
       '/.well-known/agent.json': ['app/.well-known/agent.json/route.ts', "recordAgentEntryHit('/.well-known/agent.json'"],

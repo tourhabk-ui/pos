@@ -11,7 +11,7 @@ import { landingBySlug, LANDING_CROSS_LINKS } from '@/lib/landings/landings';
 import { PLACE_SEARCH_META, placeSearchMeta, placeVisibleHeading } from '@/lib/seo/place-search-meta';
 import { placeHeading } from '@/lib/seo/h1-templates';
 
-const LLMS_SRC = readFileSync(join(process.cwd(), 'app/llms.txt/route.ts'), 'utf8');
+const LLMS_SRC = readFileSync(join(process.cwd(), 'lib/mcp/llms-full.ts'), 'utf8');
 const GUIDE_PATH = '/zelenovskie-ozerki';
 const PLACE_PATH = '/places/zelenovskie-ozerki';
 const CARD_H1 = 'Зеленовские озерки: источники у Раздольного';

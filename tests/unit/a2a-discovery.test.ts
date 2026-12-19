@@ -64,7 +64,7 @@ describe('обнаружение: robots, манифест MCP, llms.txt, стр
   });
 
   it('llms.txt и страница /mcp называют A2A словами и адресами', () => {
-    const llms = read('app/llms.txt/route.ts');
+    const llms = read('lib/mcp/llms-full.ts');
     expect(llms).toMatch(/A2A \(Agent2Agent 1\.0\)/);
     expect(llms).toContain('/.well-known/agent-card.json');
     expect(llms).toContain('/api/a2a/v1');

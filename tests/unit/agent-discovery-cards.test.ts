@@ -249,7 +249,7 @@ describe('поверхности называют карточку, катало
   });
 
   it('llms.txt: карточка, каталог и реестр', async () => {
-    const { GET } = await import('@/app/llms.txt/route');
+    const { GET } = await import('@/app/llms-full.txt/route');
     const text = await (await GET()).text();
     expect(text).toContain(`${BASE}/api/mcp/server-card`);
     expect(text).toContain(`${BASE}/.well-known/ai-catalog.json`);

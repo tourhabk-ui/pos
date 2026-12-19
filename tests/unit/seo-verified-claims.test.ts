@@ -154,7 +154,7 @@ describe('про конкретного оператора — по его is_ve
       }
       return Promise.resolve({ rows: [] });
     });
-    const { GET } = await import('@/app/llms.txt/route');
+    const { GET } = await import('@/app/llms-full.txt/route');
     const text = await (await GET()).text();
     const line = (title: string) => text.split('\n').find((l) => l.includes(`[${title}]`) && l.includes('/catalog/tours/')) ?? '';
     expect(line('Мыс Маячный')).toMatch(/оператор: Местечко \(проверен платформой\)/);

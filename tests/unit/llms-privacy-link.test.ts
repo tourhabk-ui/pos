@@ -7,7 +7,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const SRC = readFileSync(join(process.cwd(), 'app/llms.txt/route.ts'), 'utf8');
+const SRC = readFileSync(join(process.cwd(), 'lib/mcp/llms-full.ts'), 'utf8');
 
 describe('llms.txt: ссылка на политику конфиденциальности', () => {
   it('в «Основных страницах» есть markdown-ссылка на /legal/privacy', () => {

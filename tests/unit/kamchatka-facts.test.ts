@@ -35,7 +35,7 @@ vi.mock('@/lib/db-pool', () => ({
 }));
 
 const { default: robots } = await import('@/app/robots');
-const { GET: llmsGet } = await import('@/app/llms.txt/route');
+const { GET: llmsGet } = await import('@/app/llms-full.txt/route');
 
 describe('справочник фактов', () => {
   it('срок МЧС, номера и официальный сезон рыбы — те же значения, что в рабочих модулях', () => {

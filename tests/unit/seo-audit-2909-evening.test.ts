@@ -91,7 +91,7 @@ describe('посадочная «Рыбалка» не закрыта загол
 
 describe('машинные файлы отдаются со своим Cache-Control', () => {
   it('sitemap, robots, llms.txt и ленты не попадают под общий no-store', async () => {
-    for (const p of ['/sitemap.xml', '/robots.txt', '/llms.txt', '/api/channels/avito/feed', '/api/channels/yandex/feed']) {
+    for (const p of ['/sitemap.xml', '/robots.txt', '/llms.txt', '/llms-full.txt', '/api/channels/avito/feed', '/api/channels/yandex/feed']) {
       expect(await effective(p, 'Cache-Control'), p).toBeNull();
     }
   });
@@ -99,7 +99,8 @@ describe('машинные файлы отдаются со своим Cache-Con
   it('обещанный ими кэш объявлен в самих роутах — и только для полного ответа', () => {
     // Поведение (урезанный ответ → no-store) держит sitemap-degraded-no-cache.test.ts.
     expect(code('app/sitemap.xml/route.ts')).toMatch(/'Cache-Control': degraded\.length > 0\s*\?\s*'no-store'\s*:\s*'public,[^']*s-maxage=3600/);
-    expect(code('app/llms.txt/route.ts')).toMatch(/'Cache-Control': degraded\.length > 0 \? 'no-store' : 'public,/);
+    expect(code('app/llms.txt/route.ts')).toMatch(/'Cache-Control': degraded \? 'no-store' : 'public,/);
+    expect(code('app/llms-full.txt/route.ts')).toMatch(/'Cache-Control': degraded \? 'no-store' : 'public,/);
   });
 
   it('HTML по-прежнему no-store — статус дня и личные данные не из кэша прокси', async () => {

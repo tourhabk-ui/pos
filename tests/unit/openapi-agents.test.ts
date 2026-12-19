@@ -430,7 +430,7 @@ describe('поверхности и зависимости', () => {
     const json = await (await GET()).json();
     expect(json.openapi).toMatch(/\/openapi\.json$/);
     expect(json.apiCatalog).toMatch(/\/\.well-known\/api-catalog$/);
-    const llms = await (await (await import('@/app/llms.txt/route')).GET()).text();
+    const llms = await (await (await import('@/app/llms-full.txt/route')).GET()).text();
     expect(llms).toContain(`${BASE}${OPENAPI_PATH}`);
     expect(llms).toContain(`${BASE}${API_CATALOG_PATH}`);
     expect(llms).toMatch(/^## Для AI-агентов: REST и OpenAPI/m);

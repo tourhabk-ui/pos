@@ -20,6 +20,8 @@ export const AGENT_ENTRY_PATHS = [
   // агенты, — отвечается только раздельным счётом.
   '/llms-zh.txt',
   '/llms-en.txt',
+  // 19.12: полный манифест после разбиения /llms.txt (≤64 КБ).
+  '/llms-full.txt',
   '/.well-known/mcp.json',
   '/.well-known/agent-card.json',
   '/.well-known/agent.json',

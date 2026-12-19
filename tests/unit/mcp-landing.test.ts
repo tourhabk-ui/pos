@@ -15,7 +15,7 @@ const read = (p: string) => readFileSync(join(process.cwd(), p), 'utf-8');
 const PAGE = read('app/mcp/page.tsx');
 const SITEMAP = read('lib/seo/sitemap-entries.ts');
 const FOOTER = read('components/layout/Footer.tsx');
-const LLMS = read('app/llms.txt/route.ts');
+const LLMS = read('lib/mcp/llms-full.ts');
 const MANIFEST = read('app/.well-known/mcp.json/route.ts');
 const README = read('README.md');
 

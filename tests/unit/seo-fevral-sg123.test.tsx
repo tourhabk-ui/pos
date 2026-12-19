@@ -14,7 +14,7 @@ import { LandingContent, landingJsonLd } from '@/components/landings/LandingCont
 import { landingItemListJsonLd, landingPageMetadata } from '@/components/landings/LandingPage';
 import type { LandingBlockTour } from '@/lib/landings/tours';
 import { TITLE_LIMIT, brandedTitle } from '@/lib/seo/title-fit';
-import { GET } from '@/app/llms.txt/route';
+import { GET } from '@/app/llms-full.txt/route';
 
 afterEach(cleanup);
 

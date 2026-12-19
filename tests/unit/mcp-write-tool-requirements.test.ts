@@ -8,7 +8,7 @@ import { describe, it, expect, vi } from 'vitest';
 
 vi.mock('@/lib/db-pool', () => ({ pool: { query: vi.fn(async () => ({ rows: [] })) } }));
 
-import { GET } from '@/app/llms.txt/route';
+import { GET } from '@/app/llms-full.txt/route';
 import { llmsEnFile } from '@/lib/mcp/en-layer';
 import { PUBLIC_MCP_TOOLS, WRITE_TOOL_NAMES } from '@/lib/mcp/public-tools';
 import { writeToolRequirements, writeToolRequirementsEn, writeToolRequirementsRu } from '@/lib/mcp/write-tool-requirements';

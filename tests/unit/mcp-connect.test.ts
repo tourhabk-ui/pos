@@ -217,7 +217,7 @@ describe('первоисточники читают модуль, а не дер
   });
 
   it('/mcp и llms.txt импортируют модуль; deeplink-схемы в разметке не захардкожены', () => {
-    for (const f of ['app/mcp/page.tsx', 'app/llms.txt/route.ts', 'app/.well-known/mcp.json/route.ts']) {
+    for (const f of ['app/mcp/page.tsx', 'lib/mcp/llms-full.ts', 'app/.well-known/mcp.json/route.ts']) {
       const src = read(f);
       expect(src, f).toMatch(/from '@\/lib\/mcp\/connect'/);
       expect(src, `${f}: схема deeplink захардкожена`).not.toMatch(/cursor:\/\/|vscode:mcp/);
@@ -231,7 +231,7 @@ describe('первоисточники читают модуль, а не дер
     expect(page).toMatch(/Подключить одним касанием/);
     expect(page).toMatch(/Строка для системного промпта/);
     expect(page).toMatch(/MCP_CONNECT_OPTIONS\.filter\(\(o\) => o\.kind === 'link'\)/);
-    const llms = read('app/llms.txt/route.ts');
+    const llms = read('lib/mcp/llms-full.ts');
     expect(llms).toMatch(/System prompt line for hosts: \$\{MCP_SYSTEM_PROMPT_LINE_EN\}/);
   });
 

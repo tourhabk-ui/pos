@@ -336,7 +336,7 @@ describe('подключение в роут MCP и в A2A', () => {
   });
 
   it('llms.txt называет пару для ChatGPT', () => {
-    expect(read('app/llms.txt/route.ts')).toMatch(/search \/ fetch/);
+    expect(read('lib/mcp/llms-full.ts')).toMatch(/search \/ fetch/);
   });
 });
 

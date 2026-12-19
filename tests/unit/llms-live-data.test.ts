@@ -13,7 +13,7 @@ import { join } from 'node:path';
 
 vi.mock('@/lib/db-pool', () => ({ pool: { query: vi.fn().mockResolvedValue({ rows: [] }) } }));
 
-import { GET } from '@/app/llms.txt/route';
+import { GET } from '@/app/llms-full.txt/route';
 import { GET as GET_EN } from '@/app/llms-en.txt/route';
 import { llmsLiveDataEn, llmsLiveDataRu } from '@/lib/mcp/llms-live-data';
 import { TOOL_ANNOTATIONS } from '@/lib/mcp/public-tools';

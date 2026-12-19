@@ -678,7 +678,7 @@ const TOURIST_SELECTIONS: Record<string, string> = {
   'lib/notifications/tour-channel-post.ts': 'пост тура в Telegram-канал',
   'lib/seo/sitemap-entries.ts': 'sitemap',
   'lib/seo/query-landings-data.ts': 'посадочные страницы по запросам',
-  'app/llms.txt/route.ts': 'llms.txt для ИИ-поиска',
+  'lib/mcp/llms-full.ts': 'llms.txt для ИИ-поиска',
   'lib/zh/entry.ts': 'китайский вход /zh',
   'lib/zh/content.ts': 'китайские конспекты туров и мест',
 };
