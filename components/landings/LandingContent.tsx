@@ -17,6 +17,7 @@ import { LandingFigureView } from '@/components/landings/LandingMedia';
 import { CompactAfter, CompactBefore, CompactToc } from '@/components/landings/CompactLandingBody';
 import { liftSafety } from '@/lib/landings/compact';
 import { formatRecordDate, recordDateIso } from '@/lib/seo/record-modified';
+import { latestSnapshotIso } from '@/lib/seo/live-page-jsonld';
 import { parseArticleMarkdown, faqFromBlocks, type Block } from '@/lib/articles/markdown';
 import { articleJsonLd } from '@/lib/articles/article-jsonld';
 import { isMonthLanding, monthLinks, MONTHS_HUB, relatedLandings, guideAnchor, type Landing } from '@/lib/landings/landings';
@@ -201,17 +202,21 @@ export function MonthsNav({ current }: { current?: string }) {
   );
 }
 
-export function LandingContent({ landing, tours, showH1 = true, middle, withJsonLd = true, kuzmich = false }: {
+export function LandingContent({ landing, tours, showH1 = true, beforeLead, middle, withJsonLd = true, kuzmich = false, liveModifiedAt }: {
   landing: Landing;
   tours: LandingBlockTour[] | null;
   /** H1 страницы — у своей страницы посадочной; у апгрейда H1 рисует страница. */
   showH1?: boolean;
+  /** Свой блок сразу под строкой свежести, до «Коротко.» (например, живой статус KVERT). */
+  beforeLead?: ReactNode;
   /** Свой блок на месте блока туров (у /plans — «План по дням»). */
   middle?: ReactNode;
   /** false — у страницы своя разметка FAQPage (/catalog, витрина рыбалки): без дубля. */
   withJsonLd?: boolean;
   /** Блок «Спросите Кузьмича» перед источниками (у своей страницы посадочной). */
   kuzmich?: boolean;
+  /** Живая дата обновления (например, последний опрос KVERT) для dateModified и видимой строки свежести. */
+  liveModifiedAt?: string | null;
 }) {
   const design = landingDesign(landing.slug);
   const reservedAnchors = relatedLandings(landing, 5).map(guideAnchor);
@@ -264,16 +269,27 @@ export function LandingContent({ landing, tours, showH1 = true, middle, withJson
   const figures = design.figures ?? [];
   return (
     <article className="landing-article space-y-6" data-landing={landing.slug} {...(design.compact ? { 'data-compact': '' } : {})}>
-      {withJsonLd && <JsonLd data={landingJsonLd(landing)} />}
-      {showH1 && (
-        <h1 className="font-playfair text-3xl sm:text-4xl font-bold" style={{ color: 'var(--text-primary)' }}>{landing.h1}</h1>
-      )}
-      {formatRecordDate(landing.date) && (
-        <p className="text-xs text-[var(--text-muted)]" data-record-modified="">
-          Редакция Vedar · факты проверены{' '}
-          <time dateTime={recordDateIso(landing.date) ?? undefined}>{formatRecordDate(landing.date)}</time>
-        </p>
-      )}
+      {(() => {
+        const effectiveLive = liveModifiedAt
+          ? (latestSnapshotIso(recordDateIso(liveModifiedAt), recordDateIso(landing.dateModified ?? landing.date)) ?? landing.dateModified ?? landing.date)
+          : null;
+        const shownDate = effectiveLive ?? landing.date;
+        return (
+          <>
+            {withJsonLd && <JsonLd data={landingJsonLd(effectiveLive ? { ...landing, dateModified: effectiveLive } : landing)} />}
+            {showH1 && (
+              <h1 className="font-playfair text-3xl sm:text-4xl font-bold" style={{ color: 'var(--text-primary)' }}>{landing.h1}</h1>
+            )}
+            {formatRecordDate(shownDate) && (
+              <p className="text-xs text-[var(--text-muted)]" data-record-modified="">
+                Редакция Vedar · факты проверены{' '}
+                <time dateTime={recordDateIso(shownDate) ?? undefined}>{formatRecordDate(shownDate)}</time>
+              </p>
+            )}
+          </>
+        );
+      })()}
+      {beforeLead}
       {design.compact
         ? <CompactBefore blocks={before} ids={ids} callouts={callouts} figures={figures} openQa={firstQa} toc={toc} />
         : (

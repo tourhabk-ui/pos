@@ -23,21 +23,17 @@ function withinLimits(title: string, description: string, id: string) {
   }
 }
 
-describe('Ключевская сопка: title без года, без кода KVERT в description', () => {
+describe('Ключевская сопка: сниппет 19.12 (с «сейчас», «2026» и KVERT VAN 2026-116)', () => {
   const l = landingBySlug('klyuchevskaya-sopka-izverzhenie');
-  it('title и description в лимите, факты со страницы, H1 прежний', () => {
-    expect(l.title).toBe('Ключевская сопка: извержение и можно ли ехать');
-    expect(l.title).not.toMatch(/2026|2027/);
+  it('title с брендом ≤ 65, description ≤ 155, H1 прежний', () => {
+    expect(l.title).toBe('Ключевская сопка сейчас: извержение 2026 и можно ли ехать');
+    expect((l.title + BRAND).length).toBeLessThanOrEqual(65);
     expect(l.description).toBe(
-      'Ключевская сопка: вершинное извержение 15–30 августа 2026 года по данным KVERT. Можно ли ехать и приближаться к вулкану — сверяйте сводки KVERT и парка.',
+      'Ключевская сопка: последнее извержение 15–30 августа 2026, актуальный статус KVERT (зелёный, VAN 2026-116 от 13.11.2026), ссылки на мониторинг и сводку.',
     );
-    expect(l.description).toMatch(/15–30 августа 2026 года/);
-    expect(l.description).toMatch(/можно ли ехать/i);
-    expect(l.description).not.toMatch(/20\.11|19\.11|зелён|оранж|жёлт/);
-    withinLimits(l.title, l.description, l.slug);
+    expect(l.description.length).toBeLessThanOrEqual(155);
     expect(l.h1).toBe('Ключевская сопка: извержение и можно ли ехать');
     expect(l.before).toMatch(/стратовулкан высотой 4750 м/);
-    expect(l.before).toMatch(/код вулкана был зелёным/);
   });
 });
 

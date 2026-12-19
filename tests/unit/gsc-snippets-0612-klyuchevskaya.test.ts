@@ -1,34 +1,32 @@
 /**
- * Сниппет /klyuchevskaya-sopka-izverzhenie, 06.12.2026; текст description одобрен владельцем 11.12.2026 22:35 КМЧ.
- * Меняем только title и meta description (og/twitter из тех же полей).
- * H1 и текст страницы не трогаем.
+ * Сниппет /klyuchevskaya-sopka-izverzhenie: обновлён 19.12.2026 по объединённому
+ * брифу Сыщика и Эскиза (одобрение владельца 19.12.2026 «и эскизера подключай»).
  */
 import { describe, it, expect } from 'vitest';
 import { landingBySlug } from '@/lib/landings/landings';
-import { BRAND_SUFFIX } from '@/lib/seo/title-fit';
+import { BRAND_SUFFIX, TITLE_LIMIT } from '@/lib/seo/title-fit';
 
-const TITLE = 'Ключевская сопка: извержение и можно ли ехать';
+const TITLE = 'Ключевская сопка сейчас: извержение 2026 и можно ли ехать';
 const DESCRIPTION =
-  'Ключевская сопка: вершинное извержение 15–30 августа 2026 года по данным KVERT. Можно ли ехать и приближаться к вулкану — сверяйте сводки KVERT и парка.';
+  'Ключевская сопка: последнее извержение 15–30 августа 2026, актуальный статус KVERT (зелёный, VAN 2026-116 от 13.11.2026), ссылки на мониторинг и сводку.';
 const H1 = 'Ключевская сопка: извержение и можно ли ехать';
 
-describe('/klyuchevskaya-sopka-izverzhenie: сниппет под запросы GSC 06.12', () => {
+describe('/klyuchevskaya-sopka-izverzhenie: сниппет под топ-3 GSC (19.12)', () => {
   const l = landingBySlug('klyuchevskaya-sopka-izverzhenie');
 
-  it('title без года, с брендом ≤ 60; description 130–155; H1 прежний', () => {
+  it('title с «сейчас» и «2026», с брендом ≤ 65; description ≤ 155; H1 прежний', () => {
     expect(l.title).toBe(TITLE);
-    expect(l.title).not.toMatch(/2026|2027/);
-    expect((l.title + BRAND_SUFFIX).length).toBeLessThanOrEqual(60);
+    expect(l.title).toMatch(/сейчас/i);
+    expect(l.title).toMatch(/2026/);
+    expect((l.title + BRAND_SUFFIX).length).toBeLessThanOrEqual(TITLE_LIMIT);
     expect(l.description).toBe(DESCRIPTION);
     expect(l.description.length).toBeGreaterThanOrEqual(130);
     expect(l.description.length).toBeLessThanOrEqual(155);
-    expect(l.description).toMatch(/15–30 августа 2026 года/);
-    expect(l.description).toMatch(/по данным KVERT/);
-    expect(l.description).toMatch(/можно ли ехать/i);
-    expect(l.description).toMatch(/сверяйте сводки KVERT и парка/);
-    expect(l.description).not.toMatch(/сегодня|сейчас/);
-    expect(l.description).not.toMatch(/20\.11|19\.11|зелён|оранж|жёлт/);
-    expect(`${l.title}\n${l.description}`).not.toMatch(/₽|руб/);
+    expect(l.description).toMatch(/15–30 августа 2026/);
+    expect(l.description).toMatch(/KVERT/);
+    expect(l.description).toMatch(/VAN 2026-116/);
+    expect(l.description).toMatch(/13\.11\.2026/);
+    expect(l.title + '\n' + l.description).not.toMatch(/₽|руб/);
     expect(l.h1).toBe(H1);
     expect(l.before).toMatch(/стратовулкан высотой 4750 м/);
   });

@@ -493,7 +493,11 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
                 title={closure.title}
                 text={closure.text}
                 asOf={`Проверено на ${closure.asOf}`}
-                sources={closure.sources}
+                sources={
+                  slug === 'vulkan-klyuchevskaya-sopka'
+                    ? [...closure.sources, { label: 'Извержение Ключевской сопки и можно ли ехать', url: '/klyuchevskaya-sopka-izverzhenie' }]
+                    : closure.sources
+                }
                 dayNotice={adminClosure ? null : dayNotice}
                 dayAsOf={dayAsOf}
               />
@@ -614,6 +618,15 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
           )}
           {place.indigenous && <PlaceIndigenous indigenous={place.indigenous} />}
           {place.bestSeason && <p className="text-[15px] leading-relaxed text-[var(--text-secondary)] break-words" data-place-season>Когда ехать: <PlaceLinkedText text={place.bestSeason} /></p>}
+          {slug === 'vulkan-klyuchevskaya-sopka' && (
+            <p className="text-sm leading-relaxed text-[var(--text-secondary)]" data-klyuchevskaya-eruption-link="">
+              Активность и ограничения:{' '}
+              <a href="/klyuchevskaya-sopka-izverzhenie" className="font-medium text-[var(--ocean)] underline">
+                извержение Ключевской сопки 2026 и можно ли ехать
+              </a>
+              .
+            </p>
+          )}
           {/* Режим охраняемой территории: правила и пропуск (PlaceEco). */}
           {/* Образец Авачинского перевала: правила парка — один раз, в блоке «Как беречь это место». */}
           {place.eco && <PlaceEco eco={placeFirst ? { ...place.eco, rules: null } : place.eco} placeName={place.name} />}

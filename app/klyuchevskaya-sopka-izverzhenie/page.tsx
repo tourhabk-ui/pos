@@ -1,6 +1,10 @@
-/** Посадочная Сыщика, четвёртая партия (21.11; lib/landings/texts-batch4.ts). Туры и даты — из базы. */
+/** Посадочная Сыщика, четвёртая партия (21.11; усиление 19.12 — живой статус KVERT и реальные туры). */
 import { LandingPage, landingPageMetadata } from '@/components/landings/LandingPage';
+import { KlyuchevskayaStatusBlock } from '@/components/landings/KlyuchevskayaStatusBlock';
+import { KlyuchevskayaToursBlock } from '@/components/landings/KlyuchevskayaToursBlock';
 import { landingBySlug } from '@/lib/landings/landings';
+import { loadPublicTours } from '@/lib/landings/tours';
+import { loadKlyuchevskayaStatus, resolveKlyuchevskayaTours } from '@/lib/landings/klyuchevskaya-status';
 
 export const dynamic = 'force-dynamic';
 
@@ -10,6 +14,19 @@ export function generateMetadata() {
   return landingPageMetadata(landingBySlug(SLUG));
 }
 
-export default function Page() {
-  return <LandingPage slug={SLUG} />;
+export default async function Page() {
+  const [status, liveTours] = await Promise.all([
+    loadKlyuchevskayaStatus(),
+    loadPublicTours(),
+  ]);
+  const tours = resolveKlyuchevskayaTours(liveTours);
+
+  return (
+    <LandingPage
+      slug={SLUG}
+      beforeLead={<KlyuchevskayaStatusBlock status={status} />}
+      middle={<KlyuchevskayaToursBlock tours={tours} />}
+      liveModifiedAt={status.dateModified}
+    />
+  );
 }

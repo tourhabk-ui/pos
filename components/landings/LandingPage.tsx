@@ -105,12 +105,16 @@ export function tourTripJsonLd(t: LandingBlockTour, url: string): Record<string,
   };
 }
 
-export async function LandingPage({ slug, middle, footer }: {
+export async function LandingPage({ slug, beforeLead, middle, footer, liveModifiedAt }: {
   slug: string;
+  /** Свой блок сразу под строкой свежести, до «Коротко.». */
+  beforeLead?: ReactNode;
   /** Свой блок на месте блока туров (у /kogda-ehat-na-kamchatku — «По месяцам»). */
   middle?: ReactNode;
   /** Блок под текстом (у хаба месяцев — навигация по месяцам). */
   footer?: ReactNode;
+  /** Живая дата обновления (для dateModified и строки свежести). */
+  liveModifiedAt?: string | null;
 }) {
   const base = landingBySlug(slug);
   // Живые числа текста (метки {{…}}, lib/landings/live-text) — из базы на запросе.
@@ -125,7 +129,7 @@ export async function LandingPage({ slug, middle, footer }: {
       <main className="ds-page">
         <LandingHero h1={landing.h1} photo={landingDesign(landing.slug).hero} short={landingDesign(landing.slug).shortPlainHero === true} />
         <div className={`${pageContainer('reading')} py-6 space-y-6`}>
-          <LandingContent landing={landing} tours={tours} middle={middle} showH1={false} kuzmich />
+          <LandingContent landing={landing} tours={tours} beforeLead={beforeLead} middle={middle} showH1={false} kuzmich liveModifiedAt={liveModifiedAt} />
           {footer}
         </div>
       </main>

@@ -143,6 +143,12 @@ export default async function SvodkaPage() {
               </ul>
             )}
             {s.volcanoes && <p className="text-sm text-[var(--text-secondary)]">{s.volcanoes.sources} Код — об активности вулкана, а не разрешение на выход.</p>}
+            <p className="text-sm text-[var(--text-secondary)]">
+              Разбор по Ключевской:{' '}
+              <Link href="/klyuchevskaya-sopka-izverzhenie" className="font-semibold text-[var(--ocean)] underline">
+                Извержение Ключевской сопки 2026: статус и можно ли ехать
+              </Link>
+            </p>
           </section>
 
           <section className="ds-section flex flex-col gap-3" aria-labelledby="svodka-weather">
