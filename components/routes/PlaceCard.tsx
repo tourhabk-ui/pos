@@ -15,6 +15,7 @@ import { distanceKm } from './place-horizons';
 import { useAnchor } from './useAnchor';
 import { placeToursHref, placeToursLine } from '@/lib/places/place-tours-line';
 import { PhotoCreditLink } from '@/components/media/PhotoCreditLink';
+import { photoSrc as variantPhotoSrc } from '@/lib/images/variant';
 import { ownCardPhotoUrl } from '@/lib/routes/card-image';
 
 /*
@@ -61,9 +62,10 @@ export default function PlaceCard({ route, eager = false }: { route: RouteItem; 
   // Свой снимок — копией под карточку, тем же адресом, что у плитки маршрута
   // и подборок (ownCardPhotoUrl). Оригинал на телефоне грузился долго, и рамка
   // стояла белой снизу, пока он не докачается (владелец 22.11).
-  const photoSrc = route.hasRealImage
+  const rawPhoto = route.hasRealImage
     ? ownCardPhotoUrl(route.id)
     : (route.imageUrl ?? null);
+  const photoSrc = rawPhoto ? variantPhotoSrc(rawPhoto, 640) : null;
 
   // Расстояние — от Петропавловска; если человек раньше разрешил геопозицию,
   // useAnchor отдаёт её. Без пеленга и градусов: их читают в поле, не в каталоге.

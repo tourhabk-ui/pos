@@ -8,6 +8,7 @@ import { catalogHref } from '@/lib/routes/url-slug';
 import { distanceKm } from './place-horizons';
 import { useAnchor } from './useAnchor';
 import { placeToursShort } from '@/lib/places/place-tours-line';
+import { photoSrc as variantPhotoSrc } from '@/lib/images/variant';
 import { ownCardPhotoUrl } from '@/lib/routes/card-image';
 import { placeClosure } from '@/lib/routes/closures';
 
@@ -42,7 +43,8 @@ import { placeClosure } from '@/lib/routes/closures';
 export default function PlaceCatalogCard({ route, eager = false }: { route: RouteItem; eager?: boolean }) {
   const locType = route.locationType ?? 'other';
   const label = LOCATION_TYPE_LABELS[locType] ?? 'Место';
-  const photoSrc = route.hasRealImage ? ownCardPhotoUrl(route.id) : (route.imageUrl ?? null);
+  const rawPhoto = route.hasRealImage ? ownCardPhotoUrl(route.id) : (route.imageUrl ?? null);
+  const photoSrc = rawPhoto ? variantPhotoSrc(rawPhoto, 640) : null;
 
   const { anchor, label: anchorLabel } = useAnchor();
   const km = useMemo(() => {

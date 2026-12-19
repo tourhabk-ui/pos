@@ -1,12 +1,8 @@
 /**
- * Ключ снимка из хранилища, который можно отдать по адресу
- * /api/images/s3/<ключ> (14.10, статья летописи о Кроноцком заповеднике).
+ * Проверка и сборка ключа снимка под `photos/` — одна на маршрут и на
+ * строителей адресов. Без импорта Next и хранилища: тянется куда угодно.
  *
- * Только `photos/…` — то, что заливает media-to-s3 (scripts/media-to-s3.ts);
- * строчная латиница, без `..`. Чужие префиксы — `places/<uuid>/` уборки
- * сирот, пакеты карты — этим путём не открываются.
- *
- * С 08.11 — не только JPEG: снимки партнёров переезжают из public/images в
+ * Почему .jpg, .jpeg, .png и .webp (08.11): снимки партнёров уезжают в
  * хранилище вместе с уменьшенными копиями (`.320/.640/.1280.webp`, их режет
  * scripts/optimize-images.mjs) и логотипами PNG. Пока ключ знал один `.jpg`,
  * копиям и логотипам в хранилище не было адреса, и сессии клали снимки
@@ -36,4 +32,33 @@ export function photoTypeOf(key: string): string {
 /** Адрес страницы для снимка под `photos/` — без бакета, его знает сервер. */
 export function photoPath(key: string): string {
   return `/api/images/s3/${key}`;
+}
+
+export type S3WebpWidth = 320 | 640 | 1280;
+
+export interface S3WebpVariant {
+  readonly sourceKey: string;
+  readonly width: S3WebpWidth;
+  readonly cacheKey: string;
+}
+
+/**
+ * Разрешённые пути для нарезки WebP на лету из оригиналов S3 (19.12):
+ *  - снимки туров `images/tours/<name>.jpg` (в т.ч. с фокусом `.fyNN.jpg`);
+ *  - обложки видео `videos/<dir>/<name>.poster.jpg` и `video/<dir>/<name>.poster.jpg`.
+ * Всё остальное (видео .mp4, пакеты карты, чужие префиксы, `..`, заглавные) — null.
+ */
+const S3_TOUR_WEBP = /^(images\/tours\/[a-z0-9][a-z0-9_.-]*)\.(320|640|1280)\.webp$/;
+const S3_POSTER_WEBP = /^(videos?\/[a-z0-9][a-z0-9_-]*\/[a-z0-9][a-z0-9_.-]*\.poster)\.(320|640|1280)\.webp$/;
+
+export function s3WebpVariantOf(parts: readonly string[]): S3WebpVariant | null {
+  const key = parts.join('/');
+  if (key.includes('..')) return null;
+  const match = S3_TOUR_WEBP.exec(key) ?? S3_POSTER_WEBP.exec(key);
+  if (!match) return null;
+  return {
+    sourceKey: `${match[1]!}.jpg`,
+    width: Number(match[2]) as S3WebpWidth,
+    cacheKey: key,
+  };
 }
