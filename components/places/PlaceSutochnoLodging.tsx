@@ -31,7 +31,7 @@ function LodgingCard({ item }: { item: PlaceLodgingItem }) {
       <a
         href={item.href}
         target="_blank"
-        rel="sponsored noopener noreferrer"
+        rel="sponsored nofollow noopener noreferrer"
         className={cardLink}
       >
         {photoUrl && (
