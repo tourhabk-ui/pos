@@ -25,6 +25,9 @@ export function tripsterItemListJsonLd(data: PlaceTripsterBlockData | null | und
         name: i.title.replace(/\u00a0/g, ' '),
         url: i.url,
       };
+      if (typeof i.photoUrl === 'string' && i.photoUrl.startsWith('https://')) {
+        item.image = i.photoUrl;
+      }
       if (i.dates?.firstDate && i.dates?.lastDate) {
         item.startDate = i.dates.firstDate;
         item.endDate = i.dates.lastDate;

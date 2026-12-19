@@ -5,6 +5,7 @@ import {
   buildTripsterPartnerLink,
   fetchKamchatkaTripsterExcursions,
   normalizeTripsterExperience,
+  normalizeTripsterPhotoUrl,
   readTripsterAffiliateConfig,
   resetTripsterAffiliateCache,
   tripsterAffiliatePublicGate,
@@ -114,6 +115,37 @@ describe('ссылки и маркировка', () => {
     expect(item.priceText).toBe('10 000 ₽ за одного');
     expect(normalizeTripsterExperience(exp(6, { status: 'paused' }), 'vedarai', ERID)).toBeNull();
     expect(normalizeTripsterExperience(exp(7, { is_visible: false }), 'vedarai', ERID)).toBeNull();
+    // Аватар гида не используется вместо фото экскурсии
+    expect(item.photoUrl).toBeNull();
+  });
+
+  it('безопасная нормализация URL превью-фото экскурсии', () => {
+    expect(normalizeTripsterPhotoUrl('https://resize.tripster.ru/abc/800x600.jpg')).toBe('https://resize.tripster.ru/abc/800x600.jpg');
+    expect(normalizeTripsterPhotoUrl('https://cdn.tripster.ru/thumbs2/x.jpg')).toBe('https://cdn.tripster.ru/thumbs2/x.jpg');
+    expect(normalizeTripsterPhotoUrl('https://554a875a-71dc-4f5f-b6bf-ae8967f137d5.selcdn.net/thumbs2/x.384x289.jpeg'))
+      .toBe('https://554a875a-71dc-4f5f-b6bf-ae8967f137d5.selcdn.net/thumbs2/x.384x289.jpeg');
+    expect(normalizeTripsterPhotoUrl('https://experience-ireland.s3.amazonaws.com/thumbs2/x.384x289.jpg'))
+      .toBe('https://experience-ireland.s3.amazonaws.com/thumbs2/x.384x289.jpg');
+    expect(normalizeTripsterPhotoUrl('http://resize.tripster.ru/abc.jpg')).toBeNull();
+    expect(normalizeTripsterPhotoUrl('https://evil.example/photo.jpg')).toBeNull();
+    expect(normalizeTripsterPhotoUrl('https://user:pass@cdn.tripster.ru/a.jpg')).toBeNull();
+    expect(normalizeTripsterPhotoUrl('javascript:alert(1)')).toBeNull();
+
+    const withPhotos = normalizeTripsterExperience(exp(8, {
+      photos: [{ thumbnail: 'https://resize.tripster.ru/t.jpg', medium: 'https://resize.tripster.ru/m.jpg' }],
+    }), 'vedarai', ERID)!;
+    expect(withPhotos.photoUrl).toBe('https://resize.tripster.ru/t.jpg');
+
+    const withCover = normalizeTripsterExperience(exp(9, {
+      photos: [],
+      cover_image: 'https://cdn.tripster.ru/cover.jpg',
+    }), 'vedarai', ERID)!;
+    expect(withCover.photoUrl).toBe('https://cdn.tripster.ru/cover.jpg');
+
+    const withBadPhoto = normalizeTripsterExperience(exp(10, {
+      photos: [{ thumbnail: 'https://evil.example/x.jpg' }],
+    }), 'vedarai', ERID)!;
+    expect(withBadPhoto.photoUrl).toBeNull();
   });
 });
 

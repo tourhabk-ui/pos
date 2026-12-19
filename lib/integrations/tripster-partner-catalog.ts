@@ -63,6 +63,8 @@ export interface TripsterExcursion {
   currency: string | null;
   rating: number | null;
   reviewCount: number | null;
+  /** Безопасный HTTPS URL превью-фото экскурсии (только CDN Tripster, без аватара гида). */
+  photoUrl: string | null;
   /** Партнёрская ссылка с метками учёта и erid. */
   url: string;
 }
@@ -227,6 +229,54 @@ function num(v: unknown): number | null {
   return typeof v === 'number' && Number.isFinite(v) ? v : null;
 }
 
+/** Разрешённые хосты превью-фото экскурсий из API Tripster 2.0. */
+const TRIPSTER_PHOTO_HOST = /(?:^|\.)tripster\.ru$|(?:^|\.)selcdn\.net$|^experience-ireland\.s3\.amazonaws\.com$/i;
+
+/**
+ * Безопасный HTTPS URL фото экскурсии Tripster.
+ * Принимает только https: без логина/пароля и только известные CDN-хосты Tripster.
+ */
+export function normalizeTripsterPhotoUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  let u: URL;
+  try {
+    u = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (u.protocol !== 'https:' || u.username || u.password) return null;
+  if (!TRIPSTER_PHOTO_HOST.test(u.hostname)) return null;
+  return u.toString();
+}
+
+function photoCandidateFromObject(obj: unknown): string | null {
+  if (typeof obj === 'string') return normalizeTripsterPhotoUrl(obj);
+  if (!obj || typeof obj !== 'object') return null;
+  const p = obj as Record<string, unknown>;
+  for (const key of ['thumbnail', 'medium', 'small', 'url'] as const) {
+    const valid = normalizeTripsterPhotoUrl(p[key]);
+    if (valid) return valid;
+  }
+  return null;
+}
+
+/** Превью-фото самой экскурсии (photos[0], cover_image, main_photo, photo). Аватар гида не читается. */
+function extractTripsterPhotoUrl(r: Record<string, unknown>): string | null {
+  if (Array.isArray(r.photos)) {
+    for (const entry of r.photos) {
+      const valid = photoCandidateFromObject(entry);
+      if (valid) return valid;
+    }
+  }
+  for (const key of ['cover_image', 'main_photo', 'photo'] as const) {
+    const valid = photoCandidateFromObject(r[key]);
+    if (valid) return valid;
+  }
+  return null;
+}
+
 /** Белый список полей. Гид и прочие данные людей не переносятся. */
 export function normalizeTripsterExperience(
   raw: unknown,
@@ -260,6 +310,7 @@ export function normalizeTripsterExperience(
     currency: str(price.currency),
     rating: num(r.rating),
     reviewCount: num(r.review_count),
+    photoUrl: extractTripsterPhotoUrl(r),
     url: link,
   };
 }
