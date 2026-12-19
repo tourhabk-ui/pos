@@ -17,6 +17,7 @@ import { LandingFigureView } from '@/components/landings/LandingMedia';
 import { CompactAfter, CompactBefore, CompactToc } from '@/components/landings/CompactLandingBody';
 import { liftSafety } from '@/lib/landings/compact';
 import { formatRecordDate, recordDateIso } from '@/lib/seo/record-modified';
+import { latestSnapshotIso } from '@/lib/seo/live-page-jsonld';
 import { parseArticleMarkdown, faqFromBlocks, type Block } from '@/lib/articles/markdown';
 import { articleJsonLd } from '@/lib/articles/article-jsonld';
 import { isMonthLanding, monthLinks, MONTHS_HUB, relatedLandings, guideAnchor, type Landing } from '@/lib/landings/landings';
@@ -268,16 +269,26 @@ export function LandingContent({ landing, tours, showH1 = true, beforeLead, midd
   const figures = design.figures ?? [];
   return (
     <article className="landing-article space-y-6" data-landing={landing.slug} {...(design.compact ? { 'data-compact': '' } : {})}>
-      {withJsonLd && <JsonLd data={landingJsonLd(liveModifiedAt ? { ...landing, dateModified: liveModifiedAt } : landing)} />}
-      {showH1 && (
-        <h1 className="font-playfair text-3xl sm:text-4xl font-bold" style={{ color: 'var(--text-primary)' }}>{landing.h1}</h1>
-      )}
-      {formatRecordDate(liveModifiedAt ?? landing.date) && (
-        <p className="text-xs text-[var(--text-muted)]" data-record-modified="">
-          Редакция Vedar · факты проверены{' '}
-          <time dateTime={recordDateIso(liveModifiedAt ?? landing.date) ?? undefined}>{formatRecordDate(liveModifiedAt ?? landing.date)}</time>
-        </p>
-      )}
+      {(() => {
+        const effectiveLive = liveModifiedAt
+          ? (latestSnapshotIso(recordDateIso(liveModifiedAt), recordDateIso(landing.dateModified ?? landing.date)) ?? landing.dateModified ?? landing.date)
+          : null;
+        const shownDate = effectiveLive ?? landing.date;
+        return (
+          <>
+            {withJsonLd && <JsonLd data={landingJsonLd(effectiveLive ? { ...landing, dateModified: effectiveLive } : landing)} />}
+            {showH1 && (
+              <h1 className="font-playfair text-3xl sm:text-4xl font-bold" style={{ color: 'var(--text-primary)' }}>{landing.h1}</h1>
+            )}
+            {formatRecordDate(shownDate) && (
+              <p className="text-xs text-[var(--text-muted)]" data-record-modified="">
+                Редакция Vedar · факты проверены{' '}
+                <time dateTime={recordDateIso(shownDate) ?? undefined}>{formatRecordDate(shownDate)}</time>
+              </p>
+            )}
+          </>
+        );
+      })()}
       {beforeLead}
       {design.compact
         ? <CompactBefore blocks={before} ids={ids} callouts={callouts} figures={figures} openQa={firstQa} toc={toc} />

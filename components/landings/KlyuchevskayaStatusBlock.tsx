@@ -17,12 +17,17 @@ const DOT_COLOR: Record<KvertCodeColor, string> = {
   yellow: '#ca8a04',
   orange: '#ea580c',
   red: '#dc2626',
+  unassigned: '#6b7280',
 };
 
 export function KlyuchevskayaStatusBlock({ status }: { status: KlyuchevskayaStatus }) {
-  const observationMeta = status.hasLiveKvert
-    ? `наблюдение ${status.observedDate}`
-    : `VAN 2026-116 от ${status.observedDate}`;
+  const metaParts: string[] = [];
+  if (status.hasLiveKvert) {
+    if (status.observedDate) metaParts.push(`наблюдение ${status.observedDate}`);
+    if (status.polledAtLabel) metaParts.push(`опрос ${status.polledAtLabel}`);
+  } else if (status.observedDate) {
+    metaParts.push(`VAN 2026-116 от ${status.observedDate}`);
+  }
 
   return (
     <section
@@ -36,11 +41,10 @@ export function KlyuchevskayaStatusBlock({ status }: { status: KlyuchevskayaStat
           className="inline-block h-2 w-2 shrink-0 rounded-full"
           style={{ background: DOT_COLOR[status.code] }}
         />
-        <span>KVERT: {status.codeWord} код</span>
-        <span className="font-normal text-[var(--text-muted)]">
-          · {observationMeta}
-          {status.polledAtLabel ? ` · опрос ${status.polledAtLabel}` : ''}
-        </span>
+        <span>KVERT: {status.codeLabel}</span>
+        {metaParts.length > 0 && (
+          <span className="font-normal text-[var(--text-muted)]">· {metaParts.join(' · ')}</span>
+        )}
       </p>
 
       <p className="mt-1 text-[var(--text-primary)]">

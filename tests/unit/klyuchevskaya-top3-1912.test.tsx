@@ -64,7 +64,7 @@ describe('buildKlyuchevskayaStatus: живой KVERT + безопасный фо
     };
     const s = buildKlyuchevskayaStatus(input, Date.parse('2026-12-19T02:00:00Z'));
     expect(s.code).toBe('green');
-    expect(s.codeWord).toBe('зелёный');
+    expect(s.codeLabel).toBe('зелёный код');
     expect(s.hasLiveKvert).toBe(true);
     expect(s.observedDate).toBe('13.11.2026');
     expect(s.dateModified).toBe('2026-12-19T00:30:00.000Z');
@@ -79,8 +79,77 @@ describe('buildKlyuchevskayaStatus: живой KVERT + безопасный фо
     expect(s.code).toBe('green');
     expect(s.hasLiveKvert).toBe(false);
     expect(s.observedDate).toBe('13.11.2026');
-    expect(s.dateModified).toBe(KLYUCHEVSKAYA_FALLBACK_DATE);
+    expect(s.dateModified).toMatch(new RegExp('^' + KLYUCHEVSKAYA_FALLBACK_DATE));
     expect(s.neighbors).toEqual([]);
+  });
+  it('не красит unassigned/пустой код в зелёный, не придумывает дату наблюдения и не сдвигает dateModified назад', () => {
+    const input: VolcanoInput = {
+      kvert: [
+        {
+          ark: 'ark-kl',
+          place_name: 'Вулкан Ключевская сопка',
+          name: 'KLYUCHEVSKOY',
+          acc: 'unassigned',
+          ash_height_m: null,
+          observed_at: null,
+          polled_at: '2026-12-10T00:00:00Z',
+        },
+        {
+          ark: 'ark-sh',
+          place_name: 'Шивелуч',
+          name: 'SHEVELUCH',
+          acc: 'yellow',
+          ash_height_m: null,
+          observed_at: '2026-12-18T22:00:00Z',
+          polled_at: '2026-12-10T00:00:00Z',
+        },
+      ],
+      kfegsDate: '2026-12-19',
+      kfegs: [
+        {
+          ark: 'ark-sh',
+          place_name: 'Шивелуч',
+          name: 'Шивелуч',
+          name_en: 'SHEVELUCH',
+          color: 'orange',
+          raw: 'оранжевый',
+          seismicity: null,
+        },
+      ],
+    };
+    const s = buildKlyuchevskayaStatus(input, Date.parse('2026-12-19T02:00:00Z'));
+    expect(s.code).toBe('unassigned');
+    expect(s.codeLabel).toBe('код не назначен');
+    expect(s.observedDate).toBeNull();
+    expect(s.dateModified).toMatch(/^2026-12-19/);
+    expect(s.neighbors[0].summary).toContain('КФ ЕГС: оранжевый');
+  });
+
+  it('resolveKlyuchevskayaTours при живом ответе БД не показывает снятые туры и не подставляет старую цену', () => {
+    const onlyOne = resolveKlyuchevskayaTours([
+      {
+        id: '1',
+        slug: 'volcanoesland-voskhozhdenie-klyuchevskaya-sopka',
+        title: 'Восхождение на вулкан Ключевская Сопка',
+        base_price: null,
+        price_unit: 'per_person',
+        duration_hours: '288',
+        difficulty: 'hard',
+        season_start: '2027-05-01',
+        season_end: '2027-10-01',
+        activity_type: 'volcano',
+        location_name: 'Ключевская',
+        cover: null,
+        operator_id: 'op1',
+        operator_name: 'Край Вулканов',
+        operator_slug: 'volcanoesland',
+        operator_public: true,
+        next_open_date: null,
+        any_day_open: false,
+      },
+    ]);
+    expect(onlyOne).toHaveLength(1);
+    expect(onlyOne[0].priceLabel).toBe('цена по запросу');
   });
 });
 

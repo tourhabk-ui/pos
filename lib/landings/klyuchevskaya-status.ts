@@ -16,6 +16,8 @@ import {
 import { ACC_META, volcanoObservationDate, type AccColor } from '@/lib/services/safety/kvert-vona';
 import { scaleColorWord } from '@/lib/services/safety/volcano-scales';
 import { latestSnapshotIso } from '@/lib/seo/live-page-jsonld';
+import { recordDateIso } from '@/lib/seo/record-modified';
+import { priceWithUnitWords } from '@/lib/tours/price-label';
 import type { LandingBlockTour } from '@/lib/landings/tours';
 
 export const KLYUCHEVSKAYA_FALLBACK_DATE = '2026-12-19';
@@ -23,7 +25,7 @@ export const KLYUCHEVSKAYA_FALLBACK_OBSERVED = '13.11.2026';
 export const KLYUCHEVSKAYA_KVERT_URL = 'http://kvert.febras.net/volc?lang=ru&name=Klyuchevskoy';
 export const KLYUCHEVSKAYA_VAN_URL = 'http://kvert.febras.net/van/index?n=2026-116';
 
-export type KvertCodeColor = 'green' | 'yellow' | 'orange' | 'red';
+export type KvertCodeColor = 'green' | 'yellow' | 'orange' | 'red' | 'unassigned';
 
 export interface KlyuchevskayaNeighbor {
   name: string;
@@ -33,8 +35,8 @@ export interface KlyuchevskayaNeighbor {
 
 export interface KlyuchevskayaStatus {
   code: KvertCodeColor;
-  codeWord: string;
-  observedDate: string;
+  codeLabel: string;
+  observedDate: string | null;
   hasLiveKvert: boolean;
   polledAtIso: string | null;
   polledAtLabel: string | null;
@@ -48,13 +50,19 @@ const KLYUCHEVSKOY_RE = /ключевск|klyuchevsk/i;
 const PRIORITY_NEIGHBOR_RE = /шивелуч|sheveluch|shiveluch|безымян|bezymian/i;
 
 function toCodeColor(acc: string | undefined): KvertCodeColor {
-  if (acc === 'yellow' || acc === 'orange' || acc === 'red') return acc;
-  return 'green';
+  if (acc === 'green' || acc === 'yellow' || acc === 'orange' || acc === 'red') return acc;
+  return 'unassigned';
 }
 
-function codeWordRu(code: KvertCodeColor): string {
+function codeLabelRu(code: KvertCodeColor): string {
+  if (code === 'unassigned') return 'код не назначен';
   const meta = ACC_META[code as AccColor];
-  return meta ? meta.short.toLowerCase() : 'зелёный';
+  return meta ? `${meta.short.toLowerCase()} код` : 'код не назначен';
+}
+
+function codeWordRu(code: 'green' | 'yellow' | 'orange' | 'red'): string {
+  const meta = ACC_META[code as AccColor];
+  return meta ? meta.short.toLowerCase() : code;
 }
 
 /** ДД.ММ ЧЧ:ММ КМЧ без Intl/toLocaleString — одинаково на сервере и в браузере. */
@@ -88,12 +96,13 @@ function formatNeighbor(v: MergedVolcano): KlyuchevskayaNeighbor {
 
   const parts: string[] = [];
   if (accLevel) {
-    parts.push(codeWordRu(accLevel));
+    parts.push(`KVERT: ${codeWordRu(accLevel)}`);
     if (v.kvert?.ash_height_m && v.kvert.ash_height_m > 0) {
       const km = Math.round(v.kvert.ash_height_m / 100) / 10;
       parts.push(`пепел до ${km} км`);
     }
-  } else if (kfLevel) {
+  }
+  if (kfLevel && (!accLevel || rank(kfLevel) > rank(accLevel))) {
     const w = scaleColorWord(kfLevel);
     if (w) parts.push(`КФ ЕГС: ${w}`);
   }
@@ -103,12 +112,18 @@ function formatNeighbor(v: MergedVolcano): KlyuchevskayaNeighbor {
 
 export function buildKlyuchevskayaStatus(input: VolcanoInput | null, nowMs: number = Date.now()): KlyuchevskayaStatus {
   const kRow = findKlyuchevskoy(input?.kvert);
-  const code = kRow ? toCodeColor(kRow.acc) : 'green';
-  const observedDate =
-    (kRow?.observed_at ? volcanoObservationDate(kRow.observed_at) : null) ?? KLYUCHEVSKAYA_FALLBACK_OBSERVED;
-  const polledAtIso = input?.kvert ? latestSnapshotIso(...input.kvert.map((r) => r.polled_at)) : null;
+  const hasLiveKvert = kRow !== null;
+  const code: KvertCodeColor = kRow ? toCodeColor(kRow.acc) : 'green';
+  const observedDate = kRow
+    ? (kRow.observed_at ? volcanoObservationDate(kRow.observed_at) : null)
+    : KLYUCHEVSKAYA_FALLBACK_OBSERVED;
+  const kRowPolledAt = kRow?.polled_at ?? null;
+  const polledAtIso = latestSnapshotIso(kRowPolledAt);
   const polledAtLabel = formatKamchatkaPollStamp(polledAtIso);
-  const dateModified = polledAtIso ?? KLYUCHEVSKAYA_FALLBACK_DATE;
+  const anyKvertPollIso = input?.kvert ? latestSnapshotIso(...input.kvert.map((r) => r.polled_at)) : null;
+  const fallbackIso = recordDateIso(KLYUCHEVSKAYA_FALLBACK_DATE);
+  const dateModified =
+    latestSnapshotIso(fallbackIso, anyKvertPollIso) ?? KLYUCHEVSKAYA_FALLBACK_DATE;
 
   const neighbors: KlyuchevskayaNeighbor[] = [];
   if (input) {
@@ -127,9 +142,9 @@ export function buildKlyuchevskayaStatus(input: VolcanoInput | null, nowMs: numb
 
   return {
     code,
-    codeWord: codeWordRu(code),
+    codeLabel: codeLabelRu(code),
     observedDate,
-    hasLiveKvert: kRow !== null,
+    hasLiveKvert,
     polledAtIso,
     polledAtLabel,
     dateModified,
@@ -165,7 +180,7 @@ export const KLYUCHEVSKAYA_TOUR_DEFAULTS: readonly KlyuchevskayaTourCard[] = [
     daysLabel: '12 дней',
     difficultyLabel: 'Сложный',
     seasonLabel: '1 мая — 1 окт 2027',
-    priceLabel: '320 000 ₽',
+    priceLabel: 'от 320 000 ₽ за человека',
   },
   {
     slug: 'volcanoesland-treking-podnozhie-klyuchevskoy',
@@ -175,7 +190,7 @@ export const KLYUCHEVSKAYA_TOUR_DEFAULTS: readonly KlyuchevskayaTourCard[] = [
     daysLabel: '14 дней',
     difficultyLabel: 'Сложный',
     seasonLabel: '1 мая — 1 окт 2027',
-    priceLabel: '180 000 ₽',
+    priceLabel: 'от 180 000 ₽ за человека',
   },
 ];
 
@@ -215,22 +230,19 @@ function formatSeasonRangeRu(start: string | null | undefined, end: string | nul
   return `${d1} ${RU_MONTHS_SHORT[mo1 - 1]} — ${d2} ${RU_MONTHS_SHORT[mo2 - 1]} ${y2}`;
 }
 
-function formatRubles(priceRaw: string | null | undefined): string | null {
-  const n = Number(priceRaw);
-  if (!Number.isFinite(n) || n <= 0) return null;
-  return `${Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ')} ₽`;
-}
-
 /**
- * Берём живые поля из каталога (если БД ответила), иначе — проверенные
- * каталожные факты. Размер группы и слово «бесплатно» не выводятся.
+ * Если БД ответила (liveTours !== null), показываем только реально
+ * опубликованные туры и их живые цены (с единицей цены; при отсутствии цены —
+ * «цена по запросу»). Статический фолбэк используется только при отказе БД (null).
  */
 export function resolveKlyuchevskayaTours(liveTours: LandingBlockTour[] | null): KlyuchevskayaTourCard[] {
-  const bySlug = new Map((liveTours ?? []).filter((t) => t.slug).map((t) => [t.slug!, t]));
-  return KLYUCHEVSKAYA_TOUR_DEFAULTS.map((def) => {
+  if (liveTours === null) return [...KLYUCHEVSKAYA_TOUR_DEFAULTS];
+  const bySlug = new Map(liveTours.filter((t) => t.slug).map((t) => [t.slug!, t]));
+  const result: KlyuchevskayaTourCard[] = [];
+  for (const def of KLYUCHEVSKAYA_TOUR_DEFAULTS) {
     const live = bySlug.get(def.slug);
-    if (!live) return def;
-    return {
+    if (!live) continue;
+    result.push({
       slug: def.slug,
       href: def.href,
       title: live.title || def.title,
@@ -238,7 +250,8 @@ export function resolveKlyuchevskayaTours(liveTours: LandingBlockTour[] | null):
       daysLabel: formatDaysRu(live.duration_hours) ?? def.daysLabel,
       difficultyLabel: formatDifficultyRu(live.difficulty) ?? def.difficultyLabel,
       seasonLabel: formatSeasonRangeRu(live.season_start, live.season_end) ?? def.seasonLabel,
-      priceLabel: formatRubles(live.base_price) ?? def.priceLabel,
-    };
-  });
+      priceLabel: priceWithUnitWords(live.base_price, live.price_unit) ?? 'цена по запросу',
+    });
+  }
+  return result;
 }
