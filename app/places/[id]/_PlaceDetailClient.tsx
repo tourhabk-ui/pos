@@ -386,7 +386,7 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
   const showTours = toursState === 'failed' || place.tours.length > 0;
   const toursBadge = placeToursBadge(place.tours, toursState);
   const routeBrief = placeRouteBrief(place);
-  const hasNext = place.routes.length > 0 || showTours;
+  const hasNext = place.routes.length > 0 || (showTours && !isPlaceFirstSample(slug));
   // Примечание о турах через несколько мест и «Рядом» — ниже Tripster (слово владельца 19.12).
   const showMultiNote = toursState === 'ok' && place.tours.length > 0;
 
@@ -743,7 +743,7 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
         {((showMultiNote && !placeFirst) || place.nearby.length > 0) && (
           <section
             data-place-block="nearby"
-            aria-label="Места рядом"
+            aria-label={place.nearby.length > 0 ? 'Места рядом' : 'Туры через несколько мест'}
             className="mx-4 mt-3 space-y-3 rounded-xl border border-[var(--border)] bg-[var(--bg-card)] px-4 py-4"
           >
             {showMultiNote && !placeFirst && (
