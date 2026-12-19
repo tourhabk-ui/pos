@@ -11,7 +11,7 @@ const MAX_SOURCE_BYTES = 20 * 1024 * 1024;
 const CACHE_HEADER = 'public, max-age=31536000, immutable';
 
 type BuildOutcome =
-  | { ok: true; buf: Buffer }
+  | { ok: true; buf: Buffer; contentType: 'image/webp' | 'image/jpeg'; fallback?: boolean }
   | { ok: false; status: 404 | 502; error: string };
 
 const inflight = new Map<string, Promise<BuildOutcome>>();
@@ -92,20 +92,21 @@ async function buildVariant(url: string, variant: S3WebpVariant, filePath: strin
       .toBuffer();
 
     await writeCached(filePath, out);
-    return { ok: true, buf: out };
+    return { ok: true, buf: out, contentType: 'image/webp' };
   } catch (err) {
-    console.error('[images/s3-webp] не удалось пережать снимок', { url, width: variant.width, err: err instanceof Error ? err.message : String(err) });
-    return { ok: false, status: 502, error: 'Снимок временно недоступен' };
+    // Если sharp не смог пережать нестандартный JPEG, не теряем фото — отдаём исходный JPEG.
+    console.error('[images/s3-webp] не удалось пережать снимок, отдаю оригинал', { url, width: variant.width, err: err instanceof Error ? err.message : String(err) });
+    return { ok: true, buf: inputBuf, contentType: 'image/jpeg', fallback: true };
   }
 }
 
-function webpResponse(buf: Buffer, cacheStatus: 'hit' | 'miss'): Response {
+function imageResponse(buf: Buffer, contentType: 'image/webp' | 'image/jpeg', cacheStatus: 'hit' | 'miss' | 'fallback'): Response {
   return new Response(new Uint8Array(buf), {
     status: 200,
     headers: {
-      'Content-Type': 'image/webp',
+      'Content-Type': contentType,
       'Content-Length': String(buf.length),
-      'Cache-Control': CACHE_HEADER,
+      'Cache-Control': cacheStatus === 'fallback' ? 'public, max-age=300' : CACHE_HEADER,
       'X-Image-Cache': cacheStatus,
     },
   });
@@ -124,7 +125,7 @@ export async function serveS3WebpVariant(
   const cacheDir = opts?.cacheDir ?? DEFAULT_CACHE_DIR;
   const filePath = cachePathOf(cacheDir, variant.cacheKey);
   const cached = await readCached(filePath);
-  if (cached) return webpResponse(cached, 'hit');
+  if (cached) return imageResponse(cached, 'image/webp', 'hit');
 
   const flightKey = `${cacheDir}::${variant.cacheKey}`;
   let pending = inflight.get(flightKey);
@@ -139,5 +140,5 @@ export async function serveS3WebpVariant(
   if (!outcome.ok) {
     return NextResponse.json({ error: outcome.error }, { status: outcome.status });
   }
-  return webpResponse(outcome.buf, 'miss');
+  return imageResponse(outcome.buf, outcome.contentType, outcome.fallback ? 'fallback' : 'miss');
 }

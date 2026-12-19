@@ -142,6 +142,13 @@ describe('serveS3WebpVariant: реальная пережатка sharp + кэш
 
       vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 500 })));
       expect((await serveS3WebpVariant(variant, { cacheDir })).status).toBe(502);
+
+      const rawBadJpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 1, 2]);
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(rawBadJpeg, { status: 200, headers: { 'Content-Type': 'image/jpeg' } })));
+      const fallbackRes = await serveS3WebpVariant(variant, { cacheDir });
+      expect(fallbackRes.status).toBe(200);
+      expect(fallbackRes.headers.get('content-type')).toBe('image/jpeg');
+      expect(fallbackRes.headers.get('x-image-cache')).toBe('fallback');
     } finally {
       rmSync(cacheDir, { recursive: true, force: true });
     }
