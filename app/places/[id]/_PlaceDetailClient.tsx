@@ -44,6 +44,8 @@ import { AvachHowAndWhen, AvachPlaceCare, AvachQuieter } from '@/components/plac
 import { isPlaceFirstSample } from '@/lib/places/place-first-sample';
 import PlaceTripsterExcursions from '@/components/places/PlaceTripsterExcursions';
 import type { PlaceTripsterBlockData } from '@/lib/integrations/tripster-place-excursions';
+import PlaceSutochnoLodging from '@/components/places/PlaceSutochnoLodging';
+import type { PlaceLodgingBlockData } from '@/lib/lodging/place-nearby';
 
 /*
  * КАРТОЧКА МЕСТА v2 — ПЯТЬ ЧИСТЫХ БЛОКОВ (макет Эскиза 04-place-stalo,
@@ -228,7 +230,7 @@ export function placeFirstFacts(place: Pick<PlaceData, 'id' | 'safety' | 'volcan
  * заголовок посадочной, тот же, что Article.headline; шаблонные «Вопросы и
  * ответы» тогда не рисуются: FAQPage один — из текста посадочной (Сыщик 21.11).
  */
-export default function PlaceDetailClient({ id, slug = null, initialPlace = null, landingHeading = null, closure = null, leadAnswer = null, mapNote = null, mapRef = null, tripster = null, children = null }: { children?: React.ReactNode; id: string; slug?: string | null; initialPlace?: PlaceData | null; landingHeading?: string | null; closure?: RouteClosure | null; leadAnswer?: PlaceSearchMeta['leadAnswer'] | null; mapNote?: PlaceSearchMeta['mapNote'] | null; mapRef?: string | null; tripster?: PlaceTripsterBlockData | null }) {
+export default function PlaceDetailClient({ id, slug = null, initialPlace = null, landingHeading = null, closure = null, leadAnswer = null, mapNote = null, mapRef = null, tripster = null, sutochnoLodging = null, children = null }: { children?: React.ReactNode; id: string; slug?: string | null; initialPlace?: PlaceData | null; landingHeading?: string | null; closure?: RouteClosure | null; leadAnswer?: PlaceSearchMeta['leadAnswer'] | null; mapNote?: PlaceSearchMeta['mapNote'] | null; mapRef?: string | null; tripster?: PlaceTripsterBlockData | null; sutochnoLodging?: PlaceLodgingBlockData | null }) {
   // Ссылка «назад» — в тот список, откуда пришли (страница, фильтры), не в голый раздел.
   // Только список мест: «← Все места» ведёт на /places, а не в каталог маршрутов (v2.1).
   const savedCatalogHref = useCatalogReturnHref('/places');
@@ -743,6 +745,10 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
             такой блок Tripster на страницах мест»). Данные приходят с сервера, весь
             список — в серверном HTML, включая свёрнутое. Блок «Туры к этому месту» выше не меняется. */}
         <PlaceTripsterExcursions data={tripster} />
+
+        {/* Жильё Суточно.ру рядом — компактный свёрнутый SSR-блок строго ниже
+            собственных туров операторов (#tours) и блока Tripster. */}
+        <PlaceSutochnoLodging data={sutochnoLodging} />
 
         {/* Примечание о турах через несколько мест + «Рядом» — ниже Tripster
             (слово владельца 19.12 «опустить ниже трипстера»). */}
