@@ -162,6 +162,34 @@ export function selectAvachaTours(rows: readonly LandingBlockTour[]): LandingBlo
     .slice(0, AVACHA_TOURS_MAX);
 }
 
+export const PROPUKS_VILYUCHINSKIJ_GROUND_SLUGS = [
+  'lagexp-k-gamulam-na-vilyuchinskij-pereval',
+] as const;
+
+export function isPropuskHeliTour(t: Pick<LandingBlockTour, 'slug' | 'title'>): boolean {
+  return /обл[ёе]т|вертол[ёе]т/i.test(t.title) || /oblj?ot|oblet|vertolj?ot/i.test(t.slug ?? '');
+}
+
+/**
+ * Порядок туров на /propusk-ustoj-m-vilyuchinskij-pereval (19.12.2026):
+ * наземный выезд к Вилючинскому перевалу — первым, вертолётные облёты — следом.
+ */
+export function selectPropuskVilyuchinskijTours(rows: readonly LandingBlockTour[]): LandingBlockTour[] {
+  const rank = (t: LandingBlockTour): number => {
+    const idx = (PROPUKS_VILYUCHINSKIJ_GROUND_SLUGS as readonly string[]).indexOf(t.slug ?? '');
+    if (idx !== -1) return idx;
+    return isPropuskHeliTour(t) ? 100 : 50;
+  };
+  return [...rows].sort((a, b) => {
+    const d = rank(a) - rank(b);
+    if (d !== 0) return d;
+    const sa = a.slug ?? '';
+    const sb = b.slug ?? '';
+    if (sa !== sb) return sa < sb ? -1 : 1;
+    return String(a.id) < String(b.id) ? -1 : String(a.id) > String(b.id) ? 1 : 0;
+  }).slice(0, landingToursMax('propusk-ustoj-m-vilyuchinskij-pereval'));
+}
+
 export function tourMatchesSpec(t: LandingBlockTour, spec: LandingTourSpec): boolean {
   switch (spec.kind) {
     case 'none': return false;
@@ -215,6 +243,7 @@ export const loadLandingTours = cache(async (slug: string, spec: LandingTourSpec
     // На проде 15.12 кругом компаний в тройку попали две зимние рыбалки.
     if (slug === 'severnoe-siyanie-na-kamchatke') return selectAuroraTours(picked);
     if (slug === 'voshozhdenie-na-avachinskij-vulkan') return selectAvachaTours(picked);
+    if (slug === 'propusk-ustoj-m-vilyuchinskij-pereval') return selectPropuskVilyuchinskijTours(picked);
     // Кругом компаний (#3988): в блоке восемь мест, и без круга их все могла
     // занять одна компания с местами на сегодня. Подпись — OFFER_ORDER_NOTE_TURNS.
     return orderOffersByCompanyTurns(picked, (r) => ({ id: r.id, nearestFreeDate: r.next_open_date ?? null, anyDayOpen: r.any_day_open ?? null, partnerId: r.operator_id })).slice(0, landingToursMax(slug));

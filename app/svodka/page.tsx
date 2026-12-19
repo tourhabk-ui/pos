@@ -120,6 +120,12 @@ export default async function SvodkaPage() {
                   : ''}
               </p>
             )}
+            <p className="text-sm text-[var(--text-secondary)]">
+              Дорога от п. Термальный к Вилючинскому перевалу:{' '}
+              <Link href="/propusk-ustoj-m-vilyuchinskij-pereval" className="font-semibold text-[var(--ocean)] underline">
+                как получить пропуск «Устой-М» на Вилючинский перевал
+              </Link>
+            </p>
           </section>
 
           <section className="ds-section flex flex-col gap-3" aria-labelledby="svodka-volcanoes">

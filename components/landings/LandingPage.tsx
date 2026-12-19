@@ -49,13 +49,21 @@ export function landingPageMetadata(landing: Landing): Metadata {
 }
 
 export function landingBreadcrumbJsonLd(landing: Landing): Record<string, unknown> {
+  const parent = landingDesign(landing.slug).breadcrumbParent;
+  const items = parent
+    ? [
+      { '@type': 'ListItem', position: 1, name: 'Главная', item: SITE },
+      { '@type': 'ListItem', position: 2, name: parent.name, item: `${SITE}${parent.path}` },
+      { '@type': 'ListItem', position: 3, name: landing.h1, item: `${SITE}${landing.path}` },
+    ]
+    : [
+      { '@type': 'ListItem', position: 1, name: 'Главная', item: SITE },
+      { '@type': 'ListItem', position: 2, name: landing.h1, item: `${SITE}${landing.path}` },
+    ];
   return {
     '@context': 'https://schema.org',
     '@type': 'BreadcrumbList',
-    itemListElement: [
-      { '@type': 'ListItem', position: 1, name: 'Главная', item: SITE },
-      { '@type': 'ListItem', position: 2, name: landing.h1, item: `${SITE}${landing.path}` },
-    ],
+    itemListElement: items,
   };
 }
 

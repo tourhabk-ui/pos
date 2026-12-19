@@ -174,6 +174,11 @@ export const LANDING_CROSS_LINKS: Readonly<Record<string, { href: string; label:
   '/places/vilyuchinskij-pereval': { href: '/propusk-ustoj-m-vilyuchinskij-pereval', label: 'Пропуск «Устой-М» на Вилючинский перевал: официальный порядок' },
   '/routes/vilyuchinskij-pereval-marshrut': { href: '/propusk-ustoj-m-vilyuchinskij-pereval', label: 'Пропуск «Устой-М» на Вилючинский перевал: официальный порядок' },
   '/park/vilyuchinsky': { href: '/propusk-ustoj-m-vilyuchinskij-pereval', label: 'Пропуск «Устой-М» на Вилючинский перевал: официальный порядок' },
+  '/places/vulkan-vilyuchinskij': { href: '/propusk-ustoj-m-vilyuchinskij-pereval', label: 'Как получить пропуск «Устой-М» на Вилючинский перевал' },
+  '/routes/vulkan-vilyuchinskij-marshrut': { href: '/propusk-ustoj-m-vilyuchinskij-pereval', label: 'Пропуск «Устой-М» на Вилючинский перевал: бланки и окна проезда' },
+  '/catalog/tours/lagexp-k-gamulam-na-vilyuchinskij-pereval': { href: '/propusk-ustoj-m-vilyuchinskij-pereval', label: 'Пропуск «Устой-М» на Вилючинский перевал: как оформить' },
+  '/places/vulkan-mutnovskij': { href: '/propusk-ustoj-m-vilyuchinskij-pereval', label: 'Как получить пропуск «Устой-М» на Вилючинский перевал' },
+  '/places/dachnye-goryachie-istochniki': { href: '/propusk-ustoj-m-vilyuchinskij-pereval', label: 'Пропуск «Устой-М» на Вилючинский перевал: порядок проезда' },
   // Третья партия (21.11).
   '/park/komandorskiy': { href: '/komandorskie-ostrova-kak-popast', label: 'Командорские острова: как попасть и какие нужны разрешения' },
   '/routes/splav-po-reke-bystraya': { href: '/splav-na-kamchatke', label: 'Сплав на Камчатке: реки, сезон, рафтинг по Быстрой' },
@@ -326,6 +331,9 @@ export function relatedLandings(current: Landing, limit = 5): Landing[] {
 
 /** Дополнительные перекрёстные ссылки для страниц, у которых уже есть основная в LANDING_CROSS_LINKS. */
 export const LANDING_CROSS_LINKS_EXTRA: Readonly<Record<string, ReadonlyArray<{ href: string; label: string }>>> = {
+  '/places/vulkan-gorelyj': [
+    { href: '/propusk-ustoj-m-vilyuchinskij-pereval', label: 'Пропуск «Устой-М» на Вилючинский перевал для дороги к Горелому' },
+  ],
   '/places/avachinskij-pereval': [
     { href: '/voshozhdenie-na-avachinskij-vulkan', label: 'Восхождение на Авачинский вулкан: маршрут 14 км, цены 2027 и разрешения' },
   ],

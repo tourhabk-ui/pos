@@ -83,6 +83,8 @@ export interface LandingDesign {
   toursAfterLead?: boolean;
   /** В ItemList подборки у каждого тура — TouristTrip с Offer (цена из базы, не из текста). */
   itemListOffers?: boolean;
+  /** Промежуточный уровень в BreadcrumbList (например, карточка места перед гайдом). */
+  breadcrumbParent?: { name: string; path: string };
   /**
    * Фото сразу после лида, перед блоком туров (план Сыщика 14.12). Действует
    * только вместе с toursAfterLead.
@@ -217,6 +219,9 @@ export const LANDING_DESIGN: Readonly<Record<string, LandingDesign>> = {
   'novyj-god-na-kamchatke': { hero: AURORA, toursAfterLead: true, itemListOffers: true },
   'propusk-ustoj-m-vilyuchinskij-pereval': {
     hero: { ...VILYUCH, caption: 'Вулкан Вилючинский, карточка места на Ведаре. Это не пункт пропуска «Устой-М».' },
+    itemListOffers: true,
+    hideMissingTourCover: true,
+    breadcrumbParent: { name: 'Вилючинский перевал', path: '/places/vilyuchinskij-pereval' },
     callouts: [
       { starts: 'Порядок может измениться: перед поездкой проверьте', kind: 'tip' },
       { starts: 'По новости сети природных парков «Вулканы Камчатки» от 02.11.2026', kind: 'warning', kicker: 'Маршрут закрыт' },

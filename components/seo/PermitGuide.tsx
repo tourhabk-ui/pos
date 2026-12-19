@@ -118,6 +118,14 @@ export function PermitGuideView() {
           </section>
         ) : null}
 
+        <section className="ds-card p-4 text-sm space-y-1.5" aria-label="Пропуск «Устой-М» на Вилючинский перевал">
+          <p className="font-semibold" style={{ color: 'var(--text-primary)' }}>Дорога от п. Термальный к Вилючинскому перевалу</p>
+          <Muted>
+            Для проезда к Вилючинскому водопаду, оз. Зелёному, Горелому и Мутновскому через стройку кроме разрешения парка нужен{' '}
+            <Link className="underline font-semibold" style={{ color: 'var(--ocean)' }} href="/propusk-ustoj-m-vilyuchinskij-pereval">пропуск «Устой-М» на Вилючинский перевал</Link>.
+          </Muted>
+        </section>
+
         <section className="space-y-3" aria-labelledby="permit-passports">
           <h2 id="permit-passports" className="ds-h2">Официальные паспорта маршрутов</h2>
           <Muted>
