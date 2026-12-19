@@ -64,10 +64,11 @@ describe('третья партия посадочных', () => {
     }
   });
 
-  it('Авачинский — 2751 м по KVERT, без 2741', () => {
-    const t = text('voshozhdenie-na-avachinskij-vulkan');
-    expect(t).toMatch(/2751/);
-    expect(t).not.toMatch(/2741/);
+  it('Авачинский — 2751 м по KVERT как основная высота (2741 м только в разборе расхождения в FAQ)', () => {
+    const l = landingBySlug('voshozhdenie-na-avachinskij-vulkan');
+    expect(l.before).toMatch(/2751/);
+    expect(l.before).not.toMatch(/2741/);
+    expect(l.after).toMatch(/2751/);
   });
 
   it('новые страницы связаны: погода ↔ купание ↔ что взять, Мутновский ↔ ЮНЕСКО', () => {

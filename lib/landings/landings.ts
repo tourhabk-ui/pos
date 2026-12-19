@@ -179,6 +179,11 @@ export const LANDING_CROSS_LINKS: Readonly<Record<string, { href: string; label:
   '/routes/splav-po-reke-bystraya': { href: '/splav-na-kamchatke', label: 'Сплав на Камчатке: реки, сезон, рафтинг по Быстрой' },
   '/articles/vulkany-kamchatki': { href: '/vulkany-kamchatki-yunesko', label: 'Вулканы Камчатки — объект ЮНЕСКО: что входит и как посетить' },
   '/places/vulkan-avachinskij': { href: '/voshozhdenie-na-avachinskij-vulkan', label: 'Восхождение на Авачинский вулкан: высота, сложность, сезон' },
+  '/places/kordon-avachinskij': { href: '/voshozhdenie-na-avachinskij-vulkan', label: 'Восхождение на Авачинский вулкан: как добраться, разрешения и туры' },
+  '/routes/voshozhdenie-na-avachinskij-vulkan': { href: '/voshozhdenie-na-avachinskij-vulkan', label: 'Восхождение на Авачинский вулкан: гид, цены 2027, снаряжение и МЧС' },
+  '/routes/odnodnevnyj-pohod-k-avachinskomu-vulkanu': { href: '/voshozhdenie-na-avachinskij-vulkan', label: 'Восхождение на Авачинский вулкан: дорога по Сухой речке и туры' },
+  '/weather/avachinsky': { href: '/voshozhdenie-na-avachinskij-vulkan', label: 'Восхождение на Авачинский вулкан: маршрут 14 км, сезон, снаряжение и туры' },
+  '/catalog/tours/zaporozhets-avacha-voskhozhdenie': { href: '/voshozhdenie-na-avachinskij-vulkan', label: 'Гид по восхождению на Авачинский вулкан: высота, дорога, снаряжение и МЧС' },
   '/routes/vulkan-mutnovskiy-874283be': { href: '/places/vulkan-mutnovskij', label: 'Вулкан Мутновский: открыт ли маршрут, высота, как доехать' },
   // Хабы (21.11).
   '/articles/kogda-luchshe-ehat-na-kamchatku': { href: '/kogda-ehat-na-kamchatku', label: 'Когда ехать на Камчатку: лучшее время по месяцам и целям' },
@@ -318,3 +323,10 @@ export function relatedLandings(current: Landing, limit = 5): Landing[] {
   }
   return out;
 }
+
+/** Дополнительные перекрёстные ссылки для страниц, у которых уже есть основная в LANDING_CROSS_LINKS. */
+export const LANDING_CROSS_LINKS_EXTRA: Readonly<Record<string, ReadonlyArray<{ href: string; label: string }>>> = {
+  '/places/avachinskij-pereval': [
+    { href: '/voshozhdenie-na-avachinskij-vulkan', label: 'Восхождение на Авачинский вулкан: маршрут 14 км, цены 2027 и разрешения' },
+  ],
+};

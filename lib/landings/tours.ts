@@ -118,6 +118,50 @@ export function selectAuroraTours(rows: readonly LandingBlockTour[]): LandingBlo
   }).slice(0, 3);
 }
 
+
+/**
+ * Закреплённые туры для /voshozhdenie-na-avachinskij-vulkan (бриф Сыщика и Эскиза 19.12):
+ *  - сначала профильные восхождения на вершину (однодневный 18 000 ₽ первым, затем
+ *    многодневные программы с Авачинским), чтобы зимние снегоходы и облёты не
+ *    вытесняли единственный однодневный тур-восхождение за пределы витрины;
+ *  - далее 2–3 альтернативы по Авачинскому перевалу и облёту.
+ */
+export const AVACHA_SUMMIT_SLUGS = [
+  'zaporozhets-avacha-voskhozhdenie',
+  'volcanoesland-splav-bystraya-gorelyy-avachinskiy',
+  'volcanoesland-kurilskoe-ozero-dolina-geyzerov-gorelyy-avacha',
+] as const;
+
+export const AVACHA_ALT_SLUGS = [
+  'zaporozhets-avachinskiy-pereval-verblyud',
+  'lagexp-dva-vulkana-avachinskij-pereval',
+  'mestechko-oblet-koryakskiy-avachinskiy',
+] as const;
+
+export const AVACHA_PREFERRED_SLUGS = [
+  ...AVACHA_SUMMIT_SLUGS,
+  ...AVACHA_ALT_SLUGS,
+] as const;
+
+export const AVACHA_TOURS_MAX = 6;
+
+export function selectAvachaTours(rows: readonly LandingBlockTour[]): LandingBlockTour[] {
+  const rank = (t: LandingBlockTour) => {
+    const i = (AVACHA_PREFERRED_SLUGS as readonly string[]).indexOf(t.slug ?? '');
+    return i === -1 ? AVACHA_PREFERRED_SLUGS.length : i;
+  };
+  return [...rows]
+    .sort((a, b) => {
+      const d = rank(a) - rank(b);
+      if (d !== 0) return d;
+      const sa = a.slug ?? '';
+      const sb = b.slug ?? '';
+      if (sa !== sb) return sa < sb ? -1 : 1;
+      return String(a.id) < String(b.id) ? -1 : String(a.id) > String(b.id) ? 1 : 0;
+    })
+    .slice(0, AVACHA_TOURS_MAX);
+}
+
 export function tourMatchesSpec(t: LandingBlockTour, spec: LandingTourSpec): boolean {
   switch (spec.kind) {
     case 'none': return false;
@@ -170,6 +214,7 @@ export const loadLandingTours = cache(async (slug: string, spec: LandingTourSpec
     // Страница сияния: состав не должен зависеть от ближайшей даты и жребия дня.
     // На проде 15.12 кругом компаний в тройку попали две зимние рыбалки.
     if (slug === 'severnoe-siyanie-na-kamchatke') return selectAuroraTours(picked);
+    if (slug === 'voshozhdenie-na-avachinskij-vulkan') return selectAvachaTours(picked);
     // Кругом компаний (#3988): в блоке восемь мест, и без круга их все могла
     // занять одна компания с местами на сегодня. Подпись — OFFER_ORDER_NOTE_TURNS.
     return orderOffersByCompanyTurns(picked, (r) => ({ id: r.id, nearestFreeDate: r.next_open_date ?? null, anyDayOpen: r.any_day_open ?? null, partnerId: r.operator_id })).slice(0, landingToursMax(slug));

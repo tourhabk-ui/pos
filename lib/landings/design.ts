@@ -247,6 +247,9 @@ export const LANDING_DESIGN: Readonly<Record<string, LandingDesign>> = {
   'raznica-vo-vremeni-kamchatka-moskva': { hero: null, og: og('raznica-vo-vremeni-kamchatka-moskva', 'Закат над бухтой и силуэтами гор', OWNER) },
   'voshozhdenie-na-avachinskij-vulkan': {
     hero: AVACHA,
+    itemListOffers: true,
+    toursAfterLead: true,
+    hideMissingTourCover: true,
     callouts: [{ starts: 'Региональный портал называет регистрацию туристического маршрута в МЧС обязательной', kind: 'tip' }],
   },
   // Хабы.

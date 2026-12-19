@@ -21,6 +21,7 @@ export interface LiveTourRow {
   season_start?: string | null;
   season_end?: string | null;
   next_open_date?: string | null;
+  base_price?: string | null;
 }
 
 const FORMS: Record<string, [string, string, string]> = {
@@ -76,6 +77,12 @@ export function fillLiveText(text: string, rows: readonly LiveTourRow[] | null, 
         if (!rows) return '—';
         const t = rows.find((r) => r.slug === arg);
         return t ? seasonLabel(t) : 'тур сейчас не опубликован';
+      }
+      case 'tour_price': {
+        if (!rows) return 'смотрите в витрине выше';
+        const t = rows.find((r) => r.slug === arg);
+        const n = t ? Number(t.base_price) : NaN;
+        return Number.isFinite(n) && n > 0 ? `${Math.round(n).toLocaleString('ru-RU')} ₽` : 'смотрите в витрине выше';
       }
       case 'top_kinds': {
         if (!kinds) return '—';

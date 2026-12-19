@@ -3,6 +3,7 @@ import { notFound, permanentRedirect } from 'next/navigation';
 import { Header } from '@/components/layout/Header';
 import BottomNav from '@/components/shared/BottomNav';
 import { WeatherView } from '@/components/weather/WeatherView';
+import { LandingCrossLink } from '@/components/landings/LandingCrossLink';
 import { loadWeatherPage } from '@/lib/weather/weather-page';
 import { DEFAULT_WEATHER_SLUG, weatherPlaceBySlug, weatherPlaceHref } from '@/lib/weather/places';
 import { defaultOgImages } from '@/lib/seo/og-image';
@@ -43,6 +44,7 @@ export default async function WeatherPlacePage({ params }: PageProps) {
       <Header compact />
       <main className="ds-page pt-20 pb-24 max-md:pt-[calc(env(safe-area-inset-top,0px)+50px)]">
         <WeatherView data={data} />
+        <LandingCrossLink path={`/weather/${slug}`} />
       </main>
       <BottomNav activePath="/weather" />
     </>

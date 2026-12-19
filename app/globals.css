@@ -1439,6 +1439,19 @@ button.fx-solid-on-photo:hover {
 .landing-table { min-width: 32rem; }
 .landing-table th { text-align: left; font-weight: 600; background: var(--bg-hover); padding: 8px 12px; border-bottom: 1px solid var(--border); }
 .landing-table td { padding: 8px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+/* График дня /voshozhdenie-na-avachinskij-vulkan: вертикальный таймлайн на < 640px без горизонтального скролла (Эскиз 19.12). */
+.landing-article[data-landing="voshozhdenie-na-avachinskij-vulkan"] .landing-table { min-width: 0; width: 100%; }
+@media (max-width: 639px) {
+  .landing-article[data-landing="voshozhdenie-na-avachinskij-vulkan"] [data-table-scroll] > p.sm\:hidden { display: none; }
+  .landing-article[data-landing="voshozhdenie-na-avachinskij-vulkan"] .landing-table-wrap { background: var(--bg-card); overflow-x: visible; }
+  .landing-article[data-landing="voshozhdenie-na-avachinskij-vulkan"] .landing-table,
+  .landing-article[data-landing="voshozhdenie-na-avachinskij-vulkan"] .landing-table tbody { display: block; width: 100%; }
+  .landing-article[data-landing="voshozhdenie-na-avachinskij-vulkan"] .landing-table thead { display: none; }
+  .landing-article[data-landing="voshozhdenie-na-avachinskij-vulkan"] .landing-table tr { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+  .landing-article[data-landing="voshozhdenie-na-avachinskij-vulkan"] .landing-table tr:last-child { border-bottom: 0; }
+  .landing-article[data-landing="voshozhdenie-na-avachinskij-vulkan"] .landing-table td { padding: 0; border-bottom: 0; }
+  .landing-article[data-landing="voshozhdenie-na-avachinskij-vulkan"] .landing-table td:first-child { font-weight: 600; color: var(--ocean); font-variant-numeric: tabular-nums; }
+}
 .landing-tours { display: grid; grid-template-columns: 1fr; gap: 12px; list-style: none; padding: 0; margin: 0; }
 @media (min-width: 640px) { .landing-tours { grid-template-columns: 1fr 1fr; } }
 .landing-tour-card { display: flex; flex-direction: column; background: var(--bg-card); border: 1px solid var(--border); border-radius: .5rem; overflow: hidden; }
