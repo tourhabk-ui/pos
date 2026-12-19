@@ -1,0 +1,121 @@
+import { describe, expect, it, vi } from 'vitest';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { FISH_BY_ID } from '@/lib/fish-species';
+import { filterFishingToursBySeason } from '@/lib/fish/season-filter';
+import { landingBySlug } from '@/lib/landings/landings';
+
+vi.mock('@/components/layout/Header', () => ({ Header: () => null }));
+vi.mock('@/lib/fish/fishing-tours', () => ({
+  getFishingTours: async () => [
+    {
+      id: 36, title: 'Зимняя рыбалка: ноябрь — январь', slug: 'zimnyaya-rybalka-noyabr-yanvar',
+      base_price: 22000, duration_hours: 24, operator_name: 'Камчатская рыбалка',
+      operator_slug: 'fishingkam', operator_public: true,
+      season_start: '2026-11-01', season_end: '2027-01-31',
+    },
+    {
+      id: 5, title: 'Летняя рыбалка на чавычу и нерку', slug: 'letnyaya-rybalka-na-chavychu-i-nerku',
+      base_price: 28000, duration_hours: 24, operator_name: 'Камчатская рыбалка',
+      operator_slug: 'fishingkam', operator_public: true,
+      season_start: '2027-06-01', season_end: '2027-07-31',
+    },
+    {
+      id: 6, title: 'Летняя рыбалка на кижуча', slug: 'letnyaya-rybalka-na-kizhucha',
+      base_price: 28000, duration_hours: 24, operator_name: 'Камчатская рыбалка',
+      operator_slug: 'fishingkam', operator_public: true,
+      season_start: '2027-08-01', season_end: '2027-09-30',
+    },
+    {
+      id: 9, title: 'Многодневный летний тур (5 дней)', slug: 'mnogodnevnyj-letnij-tur-5-dnej',
+      base_price: 140000, duration_hours: 120, operator_name: 'Камчатская рыбалка',
+      operator_slug: 'fishingkam', operator_public: true,
+      season_start: '2027-06-01', season_end: '2027-09-30',
+    },
+  ],
+}));
+
+async function renderFish(id: string) {
+  const { default: Page } = await import('@/app/fish/[id]/page');
+  return renderToStaticMarkup(await Page({ params: Promise.resolve({ id }) }));
+}
+
+describe('/fish/forel: усиление под топ-3 (19.12.2026)', () => {
+  it('H1, проверенная латынь без Salmo trutta, 3 чипа фактов, календарь 6×2, без слова «бесплатно»', async () => {
+    const html = await renderFish('forel');
+    expect(html).toContain('>Форель на Камчатке</h1>');
+    expect(html).toContain('Parasalmo mykiss');
+    expect(html).toContain('Parasalmo cf. clarkii');
+    expect(html).not.toContain('Salmo trutta');
+    expect(html).not.toMatch(/бесплатн/i);
+
+    expect(html).toContain('data-fact-chips');
+    expect(html).toContain('Микижа (радужная форель)');
+    expect(html).toContain('Сезон: май — сентябрь');
+    expect(html).toContain('Красная книга: есть запреты');
+    expect(html).toContain('fish-fact-chip-warn');
+
+    expect(html).toContain('data-season-calendar="6x2"');
+    for (const m of ['Янв', 'Фев', 'Мар', 'Апр', 'Май', 'Июн', 'Июл', 'Авг', 'Сен', 'Окт', 'Ноя', 'Дек']) {
+      expect(html).toContain(`>${m}</div>`);
+    }
+  });
+
+  it('блок «Какая форель водится на Камчатке» с источниками и ссылкой на /fish/mikizha', async () => {
+    const html = await renderFish('forel');
+    expect(html).toContain('Какая форель водится на Камчатке');
+    expect(html).toContain('href="/fish/mikizha"');
+    expect(html).toContain('Подробно о микиже');
+    expect(html).toContain('https://ru.russiansalmon.org/map/parasalmo-mykiss/');
+    expect(html).toContain('https://ru.russiansalmon.org/map/kamchatka-parasalmo-mykiss/');
+    expect(html).toContain('Остроголовая форель');
+    expect(html).toContain('Тигиль');
+    expect(html).toContain('Крутогорова');
+    expect(html).toContain('https://www.kamchatsky-krai.ru/geography/red-book-1/forel.htm');
+  });
+
+  it('летние туры (без зимних) строго ниже «Путёвка и правила», честная подпись и /hub/fishing', async () => {
+    const html = await renderFish('forel');
+    expect(html).not.toContain('Зимняя рыбалка: ноябрь — январь');
+    expect(html).toContain('Летняя рыбалка на чавычу и нерку');
+    expect(html).toContain('Летняя рыбалка на кижуча');
+    expect(html).toContain('Многодневный летний тур (5 дней)');
+    expect(html).toContain('Это рыболовные туры на лососёвых, а не отдельный тур на форель');
+    expect(html).toContain('href="/hub/fishing"');
+    expect(html).not.toMatch(/Группа:s*до/i);
+
+    expect(html.indexOf('data-species-rules')).toBeLessThan(html.indexOf('data-fishing-tours="compact"'));
+  });
+
+  it('FAQ в нативных <details> после туров + FAQPage JSON-LD + dateModified 2026-12-19', async () => {
+    const html = await renderFish('forel');
+    expect(html).toContain('data-species-faq');
+    expect(html).toContain('<details class="fish-faq-item">');
+    expect(html.indexOf('data-fishing-tours="compact"')).toBeLessThan(html.indexOf('data-species-faq'));
+    expect(html.indexOf('data-species-faq')).toBeLessThan(html.indexOf('Другие виды'));
+
+    expect(html).toContain('"@type":"FAQPage"');
+    expect(html).toContain('"dateModified":"2026-12-19"');
+  });
+
+  it('входящие SSR-ссылки на /fish/forel с kundzha, golets, kharius и /rybalka-na-kamchatke-tury', async () => {
+    for (const id of ['kundzha', 'golets', 'kharius']) {
+      const html = await renderFish(id);
+      expect(html, id).toContain('href="/fish/forel"');
+    }
+    const fishingGuide = landingBySlug('rybalka-na-kamchatke-gde-i-kogda-lovit');
+    expect(fishingGuide.before).toContain('[Форель](/fish/forel)');
+    expect(fishingGuide.before).toContain('[Микижа](/fish/mikizha)');
+  });
+
+  it('filterFishingToursBySeason отсекает зимние туры даже без дат сезона по названию', () => {
+    const res = filterFishingToursBySeason(
+      [
+        { id: 1, slug: null, title: 'Зимняя рыбалка на корюшку', base_price: 10000, duration_hours: 8, operator_name: 'Оп', operator_slug: null, operator_public: false },
+        { id: 2, slug: null, title: 'Летняя рыбалка', base_price: 20000, duration_hours: 12, operator_name: 'Оп', operator_slug: null, operator_public: false },
+      ],
+      FISH_BY_ID.forel.seasonMonths,
+      3,
+    );
+    expect(res.map((t) => t.id)).toEqual([2]);
+  });
+});

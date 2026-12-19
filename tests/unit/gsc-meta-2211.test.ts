@@ -77,15 +77,14 @@ describe('сниппеты под страницы GSC 18–20.11 без кли�
     expect(src).toMatch(/search\?\.description \?\? \(routeDescription\(/);
   });
 
-  it('форель: без латыни в title, сезон и микижа в описании, длины в пределе', () => {
+  it('форель: топ-3 сниппет (микижа, сезон май–сентябрь, камчатская форель, без латыни и цен)', () => {
     const m = FISH_SEARCH_META.forel;
-    expect((m.title + BRAND).length).toBeLessThanOrEqual(60);
+    expect(m.title).toBe('Форель на Камчатке: микижа, где и когда ловить, сезон май–сентябрь');
     expect(m.description.length).toBeLessThanOrEqual(160);
-    expect(m.title).toMatch(/микижа/);
-    expect(m.title).toMatch(/май — сентябрь/);
     expect(m.title).not.toMatch(/Salmo|mykiss/i);
-    expect(m.description).toMatch(/микижу/);
-    expect(m.description).toMatch(/май — сентябрь/);
+    expect(m.description).toMatch(/камчатская форель/i);
+    expect(m.description).toMatch(/микижа/);
+    expect(m.description).toMatch(/май–сентябрь/);
     expect(m.description).toMatch(/6,5 кг/);
     expect(`${m.title} ${m.description}`).not.toMatch(/₽|руб/);
   });

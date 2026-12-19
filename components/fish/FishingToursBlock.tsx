@@ -12,11 +12,81 @@ const SILHOUETTE = { id: 'golets', color: '#5B7C99', name: 'Рыбалка' } as
 export function FishingToursBlock({
   tours,
   variant = 'stack',
+  note,
+  allToursHref = '/routes?activity_type=fishing',
 }: {
   tours: readonly FishingTour[];
-  variant?: 'stack' | 'rail';
+  variant?: 'stack' | 'rail' | 'compact';
+  note?: string;
+  allToursHref?: string;
 }) {
   if (tours.length === 0) return null;
+
+  if (variant === 'compact') {
+    return (
+      <section id="tury" aria-labelledby="h-tury" data-fishing-tours="compact">
+        <h2
+          id="h-tury"
+          className="text-2xl font-bold text-[var(--text-primary)] mb-2"
+          style={{ fontFamily: 'var(--font-playfair)' }}
+        >
+          Туры на рыбалку
+        </h2>
+        {note && (
+          <p className="mb-3 text-sm leading-relaxed text-[var(--text-secondary)]" data-tours-note="">
+            {note}
+          </p>
+        )}
+        <p className="mb-4 text-xs leading-relaxed text-[var(--text-muted)]">{OFFER_ORDER_NOTE.ru}</p>
+        <div className="space-y-2.5" role="list" aria-label="Туры на рыбалку">
+          {tours.map((tour) => (
+            <div
+              key={tour.id}
+              role="listitem"
+              data-tour-id={tour.id}
+              className="ds-card relative flex items-center justify-between gap-3 py-3 px-3.5 hover:shadow-sm transition-all duration-200 group"
+            >
+              <Link href={tourPath(tour)} className="absolute inset-0 z-[1] rounded-lg" aria-label={tour.title} />
+              <div className="relative z-[2] pointer-events-none flex-1 min-w-0">
+                <p className="font-semibold text-sm sm:text-base text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors leading-snug">
+                  {tour.title}
+                </p>
+                <p className="text-xs text-[var(--text-muted)] mt-1">
+                  <OperatorNameLink
+                    name={tour.operator_name}
+                    slug={tour.operator_slug}
+                    isPublic={tour.operator_public}
+                    className="pointer-events-auto"
+                  />
+                  {tour.duration_hours > 0 && (
+                    <>
+                      {' · '}
+                      {tour.duration_hours >= 24
+                        ? `${Math.round(tour.duration_hours / 24)} дн`
+                        : `${tour.duration_hours} ч`}
+                    </>
+                  )}
+                </p>
+              </div>
+              <div className="relative z-[2] pointer-events-none flex items-center gap-1.5 flex-shrink-0">
+                <span className="font-bold text-sm sm:text-base text-[var(--text-primary)] whitespace-nowrap">
+                  {tour.base_price.toLocaleString('ru-RU')} ₽
+                </span>
+                <ChevronRight className="w-4 h-4 text-[var(--text-muted)] group-hover:text-[var(--accent)] transition-colors" />
+              </div>
+            </div>
+          ))}
+        </div>
+        <Link
+          href={allToursHref}
+          className="mt-4 inline-flex items-center gap-1 text-sm font-semibold text-[var(--accent)] hover:underline min-h-11"
+        >
+          Все рыболовные туры →
+        </Link>
+      </section>
+    );
+  }
+
   if (variant === 'rail') {
     return (
       <section id="tury" aria-labelledby="h-tury">
@@ -67,7 +137,7 @@ export function FishingToursBlock({
           ))}
         </div>
         <Link
-          href="/routes?activity_type=fishing"
+          href={allToursHref}
           className="mt-4 inline-flex items-center gap-1 text-sm font-semibold text-[var(--accent)] hover:underline min-h-11"
         >
           Все рыболовные туры <ChevronRight className="w-3.5 h-3.5" />
@@ -115,7 +185,7 @@ export function FishingToursBlock({
           ))}
         </div>
         <Link
-          href="/routes?activity_type=fishing"
+          href={allToursHref}
           className="mt-4 inline-flex items-center gap-1 text-sm font-semibold text-[var(--accent)] hover:underline"
         >
           Все рыболовные туры <ChevronRight className="w-3.5 h-3.5" />
