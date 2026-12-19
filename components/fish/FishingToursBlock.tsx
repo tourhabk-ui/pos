@@ -58,11 +58,11 @@ export function FishingToursBlock({
                     isPublic={tour.operator_public}
                     className="pointer-events-auto"
                   />
-                  {tour.duration_hours > 0 && (
+                  {(tour.duration_hours ?? 0) > 0 && (
                     <>
                       {' · '}
-                      {tour.duration_hours >= 24
-                        ? `${Math.round(tour.duration_hours / 24)} дн`
+                      {(tour.duration_hours ?? 0) >= 24
+                        ? `${Math.round((tour.duration_hours ?? 0) / 24)} дн`
                         : `${tour.duration_hours} ч`}
                     </>
                   )}
@@ -110,10 +110,10 @@ export function FishingToursBlock({
                 <div className="fish-rc-bd">
                   <p className="fish-rc-t">{tour.title}</p>
                   <p className="fish-rc-meta">
-                    {tour.duration_hours > 0 && (
+                    {(tour.duration_hours ?? 0) > 0 && (
                       <>
-                        {tour.duration_hours >= 24
-                          ? `${Math.round(tour.duration_hours / 24)} дн`
+                        {(tour.duration_hours ?? 0) >= 24
+                          ? `${Math.round((tour.duration_hours ?? 0) / 24)} дн`
                           : `${tour.duration_hours} ч`}
                         {' · '}
                       </>
@@ -167,9 +167,9 @@ export function FishingToursBlock({
                 </p>
                 <p className="text-xs text-[var(--text-muted)] mt-0.5">
                   <OperatorNameLink name={tour.operator_name} slug={tour.operator_slug} isPublic={tour.operator_public} className="pointer-events-auto" />
-                  {tour.duration_hours > 0 && (
-                    <> · {tour.duration_hours >= 24
-                      ? `${Math.round(tour.duration_hours / 24)} дн`
+                  {(tour.duration_hours ?? 0) > 0 && (
+                    <> · {(tour.duration_hours ?? 0) >= 24
+                      ? `${Math.round((tour.duration_hours ?? 0) / 24)} дн`
                       : `${tour.duration_hours} ч`}
                     </>
                   )}

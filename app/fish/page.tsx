@@ -30,7 +30,7 @@ export const dynamic = 'force-dynamic';
 const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://vedarai.ru';
 
 export async function generateMetadata(): Promise<Metadata> {
-  const tours = await getFishingTours();
+  const tours = await getFishingTours(100);
   const description = fishMetaDescription(tours);
   return {
     title: FISH_PAGE_TITLE,
@@ -60,7 +60,8 @@ export async function generateMetadata(): Promise<Metadata> {
 // Метаданные в <head> (seomator 20.11): справочник читает туры из базы и
 // отдаёт динамическую дату проверки, сводку туров и два ItemList JSON-LD.
 export default async function FishIndexPage() {
-  const tours = await getFishingTours();
+  const tours = await getFishingTours(100);
+  const railTours = tours.slice(0, 6);
   const today = kamchatkaDate(new Date());
   const toursLd = fishToursJsonLd(tours, SITE);
 
@@ -104,7 +105,7 @@ export default async function FishIndexPage() {
 
         {tours.length > 0 ? (
           <div className="mt-12">
-            <FishingToursBlock tours={tours} variant="rail" />
+            <FishingToursBlock tours={railTours} variant="rail" />
             <div className="mt-4 flex flex-wrap gap-2" data-fish-tours-links="">
               <Link
                 href="/hub/fishing"

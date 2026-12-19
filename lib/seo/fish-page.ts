@@ -207,15 +207,24 @@ export const FISH_FAQ: readonly FaqItem[] = [
 
 /** FAQ для /fish с динамическим диапазоном цен из БД (если туры загружены). */
 export function buildFishFaq(
-  tours?: ReadonlyArray<Pick<FishingTour, 'base_price' | 'duration_hours'>>,
+  tours?: ReadonlyArray<Pick<FishingTour, 'base_price' | 'duration_hours' | 'multi_day_count'>>,
 ): readonly FaqItem[] {
   const valid = (tours ?? []).filter((t) => Number.isFinite(t.base_price) && t.base_price > 0);
   if (valid.length === 0) return FISH_FAQ;
   const prices = valid.map((t) => t.base_price);
   const minPrice = Math.min(...prices);
   const maxPrice = Math.max(...prices);
-  const oneDayPrices = valid.filter((t) => t.duration_hours <= 24).map((t) => t.base_price);
-  const multiDay = valid.filter((t) => t.duration_hours > 24);
+  const isMultiDay = (t: Pick<FishingTour, 'duration_hours' | 'multi_day_count'>) =>
+    (t.multi_day_count != null && t.multi_day_count > 1) ||
+    (t.duration_hours != null && Number.isFinite(t.duration_hours) && t.duration_hours > 24);
+  const isOneDay = (t: Pick<FishingTour, 'duration_hours' | 'multi_day_count'>) =>
+    !isMultiDay(t) &&
+    t.duration_hours != null &&
+    Number.isFinite(t.duration_hours) &&
+    t.duration_hours > 0 &&
+    t.duration_hours <= 24;
+  const oneDayPrices = valid.filter(isOneDay).map((t) => t.base_price);
+  const multiDay = valid.filter(isMultiDay);
   const dayPart =
     oneDayPrices.length > 0 ? `однодневные выезды — от ${formatRub(Math.min(...oneDayPrices))} ₽` : '';
   const multiPart =

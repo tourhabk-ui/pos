@@ -132,7 +132,7 @@ export function FishIndexFirstSection() {
 export default function FishIndexAbout({
   tours,
 }: {
-  tours?: ReadonlyArray<Pick<FishingTour, 'base_price' | 'duration_hours'>>;
+  tours?: ReadonlyArray<Pick<FishingTour, 'base_price' | 'duration_hours' | 'multi_day_count'>>;
 } = {}) {
   const faq = buildFishFaq(tours);
   const iceRaw = iceParagraphFromSections();

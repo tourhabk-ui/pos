@@ -18,7 +18,9 @@ export interface FishingTour {
   /** partners.slug / partners.is_public — страница оператора; закрыта или без адреса — имя текстом (13.10). */
   operator_slug: string | null;
   operator_public: boolean | null;
-  duration_hours: number;
+  duration_hours: number | null;
+  /** Число дней многодневного тура (если > 1 — тур многодневный независимо от duration_hours). */
+  multi_day_count?: number | null;
   /** Ближайшая дата со свободными местами ('YYYY-MM-DD'); нет — null. Ключ правила 1в. */
   nearest_free_date?: string | null;
   /** Тур «в любой день сезона» открыт сейчас (`anyDayOpenSql`). Ключ правила 1в. */
@@ -33,6 +35,7 @@ export async function getFishingTours(limit = 6): Promise<FishingTour[]> {
     const result = await query<FishingTour>(`
       SELECT ot.id::int, ot.slug, ot.title, ot.base_price::float,
              ot.duration_hours::float,
+             ot.multi_day_count::int,
              p.name AS operator_name, p.slug AS operator_slug, p.is_public AS operator_public,
              ${nearestFreeDateSql('ot')} AS nearest_free_date, ${anyDayOpenSql('ot')} AS any_day_open,
              ot.season_start::text AS season_start, ot.season_end::text AS season_end
