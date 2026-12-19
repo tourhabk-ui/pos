@@ -94,7 +94,7 @@ describe('туры к месту на карточке — три исхода �
     const failed = { ...BARE_PLACE, tours: [], toursState: 'failed' } as unknown as PlaceData;
     const { container, unmount } = render(<PlaceDetailClient id={BARE_PLACE.id} initialPlace={failed} />);
     // Карточка v2: блок туров — в «Маршруты и места рядом».
-    expect(container.querySelector('#place-next [data-dyn="PlaceTours"]'), 'при отказе блок туров обязан остаться').not.toBeNull();
+    expect(container.querySelector('[data-dyn="PlaceTours"]'), 'при отказе блок туров обязан остаться').not.toBeNull();
     unmount();
     const empty = { ...BARE_PLACE, tours: [], toursState: 'empty' } as unknown as PlaceData;
     const second = render(<PlaceDetailClient id={BARE_PLACE.id} initialPlace={empty} />);

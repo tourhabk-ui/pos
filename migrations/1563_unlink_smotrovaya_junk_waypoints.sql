@@ -16,6 +16,6 @@
 
 DELETE FROM route_waypoints rw
 USING kamchatka_routes kr
-WHERE rw.route_id = kr.id
-  AND kr.id = 'bc314f94-c58d-4618-b748-09943918f04d'
+WHERE rw.route_id::text = kr.id::text
+  AND kr.id::text = 'bc314f94-c58d-4618-b748-09943918f04d'
   AND COALESCE(rw.link_kind, 'unknown') = 'unknown';
