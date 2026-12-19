@@ -139,6 +139,33 @@ describe('Bugbot High: свежий красный/жёлтый день мес�
     expect(n.querySelector('a[href="/svodka"]')).not.toBeNull();
   });
 
+  it('red:regional_ban показывается даже при наличии более слабых локальных ownAlerts', () => {
+    const n = placeDayNotice(
+      { level: 'red', reason: 'regional_ban' },
+      {
+        ownAlerts: ['Вулкан Авачинский: мелкий ремонт указателя'],
+        activeAlerts: ['Вулкан Авачинский: мелкий ремонт указателя', 'Лавинная опасность в горах Камчатки'],
+      },
+    )!;
+    expect(n.tone).toBe('red');
+    expect(n.title).toBe('Экстренное предупреждение МЧС по краю');
+    expect(n.lines.join(' ')).toContain('Горный или лавиноопасный маршрут');
+    expect(n.lines).toContain('Лавинная опасность в горах Камчатки');
+    expect(n.toSvodka).toBe(true);
+  });
+
+  it('red:regional_critical не приписывает цунами — показывает реальные строки тревоги и ссылку на /svodka', () => {
+    const n = placeDayNotice(
+      { level: 'red', reason: 'regional_critical' },
+      { ownAlerts: [], activeAlerts: ['Росгидромет: ураганный ветер — красный уровень'] },
+    )!;
+    expect(n.tone).toBe('red');
+    expect(n.title).toBe('Экстренное предупреждение МЧС по краю');
+    expect(n.lines).toEqual(['Росгидромет: ураганный ветер — красный уровень']);
+    expect(n.lines.join(' ')).not.toMatch(/цунами/i);
+    expect(n.toSvodka).toBe(true);
+  });
+
   it('зелёный день при краевых сводках — без плашки дня и без регионального шума (правило 12.12)', async () => {
     const { container } = await card(withRealtime({
       isOpen: true,

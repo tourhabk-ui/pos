@@ -541,7 +541,7 @@ async function updateRealTimeStatus(): Promise<{ updated: number; error?: string
           agg.max_severity,
           CASE
             WHEN agg.place_severity >= 2 THEN 'red:place_alert'
-            WHEN agg.zonal_severity >= 3 THEN 'red:tsunami'
+            WHEN agg.zonal_severity >= 3 THEN 'red:regional_critical'
             WHEN volc.level >= 2 THEN 'red:volcano_kvert'
             WHEN agg.mountain_ban_severity >= 2 THEN 'red:regional_ban'
             WHEN lrs.tourists_today >= COALESCE(

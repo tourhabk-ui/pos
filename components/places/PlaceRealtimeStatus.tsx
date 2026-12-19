@@ -90,7 +90,7 @@ function raisedWithoutAlerts(rt: PlaceRealtime, isVolcano: boolean, volcanoColor
   if (isVolcano) return 'Уровень поднят шкалами вулкана — кодом KVERT или сводкой КФ ЕГС.';
   if (rt.reason === 'regional_mchs') return 'По Камчатскому краю действует предупреждение МЧС — подробности в сводке Ведара.';
   if (rt.reason === 'regional_ban') return 'Горный или лавиноопасный маршрут — действует экстренное предупреждение МЧС по краю.';
-  if (rt.reason === 'tsunami') return 'По краю действует предупреждение о цунами.';
+  if (rt.reason === 'regional_critical') return 'По краю действует экстренное предупреждение (красный уровень) — подробности в сводке Ведара.';
   if (rt.reason === 'capacity') return 'Высокая дневная загрузка места.';
   if (rt.reason === 'park_unknown') return 'Статус открытия троп природного парка не подтверждён — уточните перед выходом.';
   return 'Действует предупреждение по сводкам — подробности в сводке Ведара.';

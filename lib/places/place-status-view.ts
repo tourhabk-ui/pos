@@ -120,11 +120,14 @@ export function placeDayNotice(
     };
   }
 
-  // Красный от краевого запрета МЧС на горном/лавиноопасном маршруте (или переходный кэш без своих строк, но с краевыми).
+  // Красный от краевого запрета МЧС на горном/лавиноопасном маршруте или
+  // краевой тревоги уровня 3 (цунами, красный уровень Росгидромета): показываем
+  // всегда, даже если у места есть более слабые локальные строки ownAlerts.
   if (
     day.level === 'red' &&
-    input.ownAlerts.length === 0 &&
-    (day.reason === 'regional_ban' || (!day.reason && !kvert && topRegional.length > 0))
+    (day.reason === 'regional_ban' ||
+      day.reason === 'regional_critical' ||
+      (input.ownAlerts.length === 0 && !day.reason && !kvert && topRegional.length > 0))
   ) {
     if (day.reason === 'regional_ban') {
       lines.push('Горный или лавиноопасный маршрут — МЧС рекомендует воздержаться от выходов.');
@@ -132,7 +135,11 @@ export function placeDayNotice(
     if (topRegional.length > 0) {
       lines.push(...topRegional);
     } else if (lines.length === 0) {
-      lines.push('По Камчатскому краю действует экстренное предупреждение МЧС. Подробности — в сводке Ведара.');
+      lines.push(
+        day.reason === 'regional_critical'
+          ? 'По Камчатскому краю действует экстренное предупреждение (красный уровень). Подробности — в сводке Ведара.'
+          : 'По Камчатскому краю действует экстренное предупреждение МЧС. Подробности — в сводке Ведара.',
+      );
     }
     return {
       tone: 'red',
@@ -144,11 +151,7 @@ export function placeDayNotice(
 
   let toSvodka = false;
   if (lines.length === 0 && input.ownAlerts.length === 0) {
-    if (day.reason === 'tsunami') {
-      lines.push('По краю действует предупреждение о цунами.');
-      if (topRegional.length > 0) lines.push(...topRegional);
-      toSvodka = true;
-    } else if (kvert) {
+    if (kvert) {
       // Блока вулкана на карточке v2 нет: подробности — в сводке.
       lines.push('Код вулкана KVERT — ' + kvert + '. Подробности — в сводке Ведара.');
       toSvodka = true;

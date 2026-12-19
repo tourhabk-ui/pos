@@ -13,7 +13,7 @@ ALTER TABLE location_real_time_status
   ADD CONSTRAINT location_real_time_status_reason_check
   CHECK (status_reason IS NULL OR status_reason IN (
     'place_alert',
-    'tsunami',
+    'regional_critical',
     'volcano_kvert',
     'regional_ban',
     'capacity',
@@ -23,7 +23,7 @@ ALTER TABLE location_real_time_status
   ));
 
 COMMENT ON COLUMN location_real_time_status.status_reason IS
-  'Причина цвета, записанная пересчётом safety-ingest: place_alert, tsunami, volcano_kvert, regional_ban, capacity, regional_mchs, park_season, park_unknown. NULL — только для green.';
+  'Причина цвета, записанная пересчётом safety-ingest: place_alert, regional_critical, volcano_kvert, regional_ban, capacity, regional_mchs, park_season, park_unknown. NULL — только для green.';
 
 -- Rollback:
 -- ALTER TABLE location_real_time_status DROP CONSTRAINT IF EXISTS location_real_time_status_reason_check;

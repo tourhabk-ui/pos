@@ -2985,13 +2985,13 @@ withPg('кого накрывает предупреждение', () => {
         const w = await statusOf(P['a2-s-winter'].ark);
         expect(w).toMatchObject({ status: 'yellow', reason: 'park_season', sev: 2 });
         expect(w.alerts).toContain('Маршруты природного парка «Зимовье» закрыты на период межсезонья');
-        expect(await statusOf(P['a2-s-storm'].ark)).toMatchObject({ status: 'red', reason: null });
-        expect(await statusOf(P['a2-s-mixed'].ark)).toMatchObject({ status: 'red', reason: null });
-        expect(await statusOf(P['a2-s-clip'].ark)).toMatchObject({ status: 'red', reason: null });
-        expect(await statusOf(P['a2-s-crowd'].ark)).toMatchObject({ status: 'yellow', reason: null });
+        expect(await statusOf(P['a2-s-storm'].ark)).toMatchObject({ status: 'red', reason: 'place_alert' });
+        expect(await statusOf(P['a2-s-mixed'].ark)).toMatchObject({ status: 'red', reason: 'place_alert' });
+        expect(await statusOf(P['a2-s-clip'].ark)).toMatchObject({ status: 'red', reason: 'place_alert' });
+        expect(await statusOf(P['a2-s-crowd'].ark)).toMatchObject({ status: 'yellow', reason: 'capacity' });
         // Красный по опасности из описания — и опасность названа первой строкой.
         const v = await statusOf(P['a2-s-volc'].ark);
-        expect(v).toMatchObject({ status: 'red', reason: null });
+        expect(v).toMatchObject({ status: 'red', reason: 'place_alert' });
         expect(v.alerts).toEqual([
           `${VOLC_TITLE}: передвижение в районах вулканов крайне опасно`,
           'Маршруты природного парка «Вулканный» закрыты на период межсезонья',
@@ -3080,14 +3080,14 @@ withPg('кого накрывает предупреждение', () => {
         expect(c1).toMatchObject({ status: 'yellow', reason: 'park_season', sev: 2 });
         expect(c1.alerts).toContain('Природный парк «Налычево» и «Быстринский» — маршруты закрыты');
         expect(await statusOf(P['a2-b-cover2'].ark)).toMatchObject({ status: 'yellow', reason: 'park_season' });
-        expect(await statusOf(P['a2-b-alone'].ark)).toMatchObject({ status: 'red', reason: null });
-        expect(await statusOf(P['a2-b-half'].ark)).toMatchObject({ status: 'red', reason: null });
-        expect(await statusOf(P['a2-b-sudden'].ark)).toMatchObject({ status: 'red', reason: null });
+        expect(await statusOf(P['a2-b-alone'].ark)).toMatchObject({ status: 'red', reason: 'place_alert' });
+        expect(await statusOf(P['a2-b-half'].ark)).toMatchObject({ status: 'red', reason: 'place_alert' });
+        expect(await statusOf(P['a2-b-sudden'].ark)).toMatchObject({ status: 'red', reason: 'place_alert' });
 
         // Межсезонное закрытие снято — голая строка снова красит красным.
         await pool.query(`UPDATE external_alerts SET expires_at = (NOW() AT TIME ZONE 'UTC') - INTERVAL '1 second' WHERE id::text = $1`, [season]);
         await recomputeStatus();
-        expect(await statusOf(P['a2-b-cover1'].ark)).toMatchObject({ status: 'red', reason: null });
+        expect(await statusOf(P['a2-b-cover1'].ark)).toMatchObject({ status: 'red', reason: 'place_alert' });
       } finally {
         const arks = Object.values(P).map((x) => x.ark);
         await pool.query(`DELETE FROM location_real_time_status WHERE agent_route_id = ANY($1::uuid[])`, [arks]);
