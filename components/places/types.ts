@@ -137,6 +137,8 @@ export interface PlaceTour {
   operatorPublic: boolean | null;
   /** partners.is_verified; «проверен» — только при true. */
   partnerVerified: boolean | null;
+  /** Главный кадр тура; нет — null, строка без фото (без заглушки). */
+  imageUrl?: string | null;
   /**
    * Чем тур связан с местом (§4.1): `main_place` — место названо главным
    * местом тура (operator_tours.main_place_id: 1286 по точному совпадению

@@ -177,8 +177,7 @@ describe('4. район Мутновского', () => {
 describe('5. чистка карточки', () => {
   it('«Все места» и маршруты: названия — line-clamp-2, без обрезки в одну строку', async () => {
     const { container } = await card(PLACE);
-    const next = container.querySelector('#place-next')!;
-    const titles = [...next.querySelectorAll('a > span:first-child')];
+    const titles = [...container.querySelectorAll('#place-next a > span:first-child, [data-place-block="nearby"] a > span:first-child')];
     expect(titles.length).toBeGreaterThan(1);
     for (const s of titles) {
       expect(s.className).toContain('line-clamp-2');

@@ -39,6 +39,7 @@ import { operatorShownInTourBlocksSql } from '@/lib/operators/site-pause';
 import { nearestFreeDateSql } from '@/lib/tours/nearest-free-date';
 import { anyDayOpenSql } from '@/lib/tours/schedule-kind';
 import { keepsScheduleSql } from '@/lib/tours/schedule';
+import { tourHeroImageSql } from '@/lib/tours/hero-image';
 import {
   OFFER_ORDER_NOTE_AGENT, groupOffersByCompany, offerDatesPhrase, offerOrderDay, offersSummary, orderOffers,
 } from '@/lib/tours/offer-order';
@@ -59,6 +60,8 @@ export interface PlaceTourOffer {
   partnerPublic: boolean | null;
   /** partners.is_verified; «проверен» говорится только при true. */
   partnerVerified: boolean | null;
+  /** Главный кадр тура (lib/tours/hero-image); нет — null, карточка без фото. */
+  imageUrl: string | null;
   /** NULL — цена не записана (не ноль: Number(null) = 0 — ложь, §4.0). */
   basePrice: number | null;
   priceUnit: string | null;
@@ -116,6 +119,7 @@ export function placeTourLinksSql(placeId: string): string {
 export const PLACE_TOURS_SQL = `
   SELECT DISTINCT ON (ot.id)
          ot.id::text AS id, ot.slug, ot.title,
+         ${tourHeroImageSql('ot')} AS image_url,
          ot.base_price, ot.price_unit,
          ot.duration_type, ot.multi_day_count, ot.duration_hours,
          ot.season_start::text AS season_start, ot.season_end::text AS season_end,
@@ -161,6 +165,7 @@ export function toPlaceTourOffer(r: Record<string, unknown>): PlaceTourOffer {
     partnerSlug: str(r.partner_slug),
     partnerPublic: typeof r.partner_public === 'boolean' ? r.partner_public : null,
     partnerVerified: typeof r.partner_verified === 'boolean' ? r.partner_verified : null,
+    imageUrl: str(typeof r.image_url === 'string' ? r.image_url.trim() : null),
     basePrice: price != null && price > 0 ? price : null,
     priceUnit: str(r.price_unit),
     durationType: str(r.duration_type),
