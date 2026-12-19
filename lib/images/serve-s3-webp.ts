@@ -4,6 +4,7 @@ import sharp from 'sharp';
 import { NextResponse } from 'next/server';
 import { s3PublicUrl } from '@/lib/storage/s3';
 import type { S3WebpVariant } from '@/lib/images/photo-key';
+import { logSwallowedFailure } from '@/lib/observability/swallowed';
 
 const DEFAULT_CACHE_DIR = path.join('/tmp', 'vedar-s3-webp-cache');
 const FETCH_TIMEOUT_MS = 15_000;
@@ -24,7 +25,11 @@ async function readCached(filePath: string): Promise<Buffer | null> {
   try {
     const buf = await fs.readFile(filePath);
     return buf.length > 0 ? buf : null;
-  } catch {
+  } catch (err) {
+    // Нет файла — обычный промах кэша; прочее (права, диск) называем (§4.0).
+    if (!(typeof err === 'object' && err !== null && (err as { code?: unknown }).code === 'ENOENT')) {
+      logSwallowedFailure('images/s3-webp', 'чтение кэша превью', err);
+    }
     return null;
   }
 }
@@ -35,8 +40,9 @@ async function writeCached(filePath: string, buf: Buffer): Promise<void> {
     const tmp = `${filePath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
     await fs.writeFile(tmp, buf);
     await fs.rename(tmp, filePath);
-  } catch {
-    // Кэш в /tmp — ускорение, не обязательство: при нехватке места ответ всё равно уходит.
+  } catch (err) {
+    // Кэш в /tmp — ускорение, не обязательство: ответ всё равно уходит, но сбой называем (§4.0).
+    logSwallowedFailure('images/s3-webp', 'запись кэша превью', err);
   }
 }
 
