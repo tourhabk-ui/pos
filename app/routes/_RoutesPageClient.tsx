@@ -664,7 +664,9 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
           <div className="relative basis-full sm:basis-auto flex-1 min-w-0">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--text-muted)]" />
             <input
-              type="search"
+              type="text"
+              inputMode="search"
+              enterKeyHint="search"
               value={query}
               onChange={e => { setQuery(e.target.value); setPage(1); }}
               placeholder={searchPlaceholder}

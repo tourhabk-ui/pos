@@ -18,7 +18,7 @@
  * владельца 12.10: джип-тур узнаётся машиной, а не общим билетом.
  */
 import Link from 'next/link';
-import { ArrowRight } from 'lucide-react';
+import { ArrowRight, ChevronDown } from 'lucide-react';
 import { activityLabel } from '@/lib/tours/labels';
 import { activityIcon } from '@/lib/tours/activity-icons';
 import { tourPriceFrom } from '@/lib/search/tour-query-match';
@@ -50,7 +50,12 @@ export type ToursForQueryState =
 export const TOURS_FOR_QUERY_ORDER_NOTE =
   'Сначала туры, совпавшие названием или описанием, затем — видом занятия; внутри каждой группы — сначала со свободными местами, затем в любой день сезона, остальные по жребию дня; компании идут по очереди, по одному туру. Место в списке не продаётся.';
 
-export function ToursForQuery({ q, state }: { q: string; state: ToursForQueryState }) {
+/**
+ * collapsed — решение владельца 19.12 («Оставить туры сверху, но свернуть в
+ * компактную строку»): на вкладке «Места», когда места нашлись, список туров
+ * свёрнут в одну строку <details>; карточки остаются в SSR HTML.
+ */
+export function ToursForQuery({ q, state, collapsed = false }: { q: string; state: ToursForQueryState; collapsed?: boolean }) {
   const catalogHref = `/catalog?search=${encodeURIComponent(q)}`;
 
   if (state.status === 'unavailable') {
@@ -75,14 +80,8 @@ export function ToursForQuery({ q, state }: { q: string; state: ToursForQuerySta
     );
   }
 
-  return (
-    <section aria-label="Туры по запросу" data-tours-for-query="ok" className="mb-8">
-      <div className="flex items-baseline justify-between gap-3 mb-3">
-        <h2 className="ds-h2">Туры по запросу</h2>
-        <Link href={catalogHref} className="text-sm font-semibold text-[var(--accent)] inline-flex items-center min-h-[44px] gap-1 shrink-0">
-          В каталоге <ArrowRight size={14} aria-hidden />
-        </Link>
-      </div>
+  const list = (
+    <>
       {(() => {
         const shown = state.tours.length;
         const total = state.total;
@@ -137,6 +136,45 @@ export function ToursForQuery({ q, state }: { q: string; state: ToursForQuerySta
           );
         })}
       </ul>
+    </>
+  );
+
+  if (collapsed) {
+    const prices = state.tours
+      .map(t => Number(t.base_price))
+      .filter(n => Number.isFinite(n) && n > 0);
+    const minPrice = prices.length ? tourPriceFrom(Math.min(...prices)) : null;
+    const count = typeof state.total === 'number' && state.total > state.tours.length ? state.total : state.tours.length;
+    return (
+      <details data-tours-for-query="ok" data-tours-for-query-collapsed className="group mb-4 rounded-xl bg-[var(--bg-card)] border border-[var(--border)]">
+        <summary className="flex items-center gap-2 min-h-[48px] px-4 py-2 cursor-pointer list-none [&::-webkit-details-marker]:hidden">
+          <span className="flex-1 min-w-0 truncate text-sm font-semibold text-[var(--text-primary)]">Туры по запросу</span>
+          <span className="shrink-0 text-xs text-[var(--text-secondary)] whitespace-nowrap">
+            {count} {plural(count, 'тур', 'тура', 'туров')}{minPrice ? ' · ' + minPrice : ''}
+          </span>
+          <ChevronDown size={16} aria-hidden className="shrink-0 text-[var(--text-muted)] transition-transform group-open:rotate-180" />
+        </summary>
+        <section aria-label="Туры по запросу" className="px-3 pb-3">
+          <div className="flex justify-end">
+            <Link href={catalogHref} className="text-sm font-semibold text-[var(--accent)] inline-flex items-center min-h-[44px] gap-1">
+              В каталоге <ArrowRight size={14} aria-hidden />
+            </Link>
+          </div>
+          {list}
+        </section>
+      </details>
+    );
+  }
+
+  return (
+    <section aria-label="Туры по запросу" data-tours-for-query="ok" className="mb-8">
+      <div className="flex items-baseline justify-between gap-3 mb-3">
+        <h2 className="ds-h2">Туры по запросу</h2>
+        <Link href={catalogHref} className="text-sm font-semibold text-[var(--accent)] inline-flex items-center min-h-[44px] gap-1 shrink-0">
+          В каталоге <ArrowRight size={14} aria-hidden />
+        </Link>
+      </div>
+      {list}
     </section>
   );
 }

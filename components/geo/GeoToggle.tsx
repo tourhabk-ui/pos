@@ -61,10 +61,10 @@ export function GeoToggle() {
       aria-label={isActive ? 'Выйти из режима «На Камчатке»' : 'Включить режим «Я на Камчатке»'}
       style={{
         ...btnStyle,
-        color: isActive ? 'var(--badge)' : undefined,
+        color: isActive ? 'var(--badge)' : 'var(--on-header)',
         // `var(--accent)/10` — запись Tailwind, во встроенном стиле браузер её
         // отбрасывал, и включённый режим подложки не имел.
-        background: isActive ? 'color-mix(in srgb, var(--accent) 10%, transparent)' : undefined,
+        background: isActive ? 'color-mix(in srgb, var(--accent) 10%, transparent)' : 'transparent',
       }}
       className="hover:bg-white/10"
       title={isActive ? 'Режим: На Камчатке (нажмите для выхода)' : 'Я на Камчатке'}
