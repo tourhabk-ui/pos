@@ -2,6 +2,7 @@
 
 import { createElement } from 'react';
 import Link from 'next/link';
+import { photoSrc as variantPhotoSrc } from '@/lib/images/variant';
 import { catalogHref } from '@/lib/routes/url-slug';
 import { useWishlist, wishlistLabel, WISHLIST_LOCAL_ONLY_HINT } from '@/hooks/use-wishlist';
 import { Heart, Clock, Ruler, TrendingUp } from 'lucide-react';
@@ -91,7 +92,7 @@ export default function RoutePathCard({ route, eager = false, compactNoPhoto = f
   // (/api/images/route/id) → подобранное фото → категорийный фолбэк
   // (lib/routes/catalog-query.ts). Раньше карточка его просто не рисовала —
   // отсюда пустые тёмные прямоугольники в каталоге.
-  const photoSrc = route.imageUrl ?? null;
+  const photoSrc = route.imageUrl ? variantPhotoSrc(route.imageUrl, 640) : null;
   const facts = routeCardFacts(route);
   // Подпись автора снимка тура (21.11) на карточке не печатается (владелец
   // 11.12: «Фото:» с карточки убрать), но остаётся доступной: всплывающей

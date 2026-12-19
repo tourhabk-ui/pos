@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Play, WifiOff } from 'lucide-react';
 import { clipHint, clipPolicy, type ClipVerdict } from '@/lib/media/clip-policy';
+import { photoSrc } from '@/lib/images/variant';
 
 /**
  * Короткий клип «красота и движ»: ленивый показ.
@@ -124,7 +125,7 @@ export function LazyClip({ url, poster, label, className }: LazyClipProps) {
     <div ref={box} className={`relative overflow-hidden rounded-lg bg-[var(--bg-hover)] ${className ?? ''}`}>
       <video
         ref={video}
-        poster={poster}
+        poster={photoSrc(poster, 640)}
         muted
         loop
         playsInline

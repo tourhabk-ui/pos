@@ -1,4 +1,5 @@
 import type { CharterVideo } from '@/lib/transfers/charter-format';
+import { photoSrc } from '@/lib/images/variant';
 
 /**
  * Ролик перевозчика с кнопками — один на карточку витрины /transfers и
@@ -23,7 +24,7 @@ export function CarrierVideo({ video, name }: { video: CharterVideo; name: strin
         muted
         playsInline
         preload="none"
-        poster={video.poster}
+        poster={video.poster ? photoSrc(video.poster, 640) : undefined}
         className="block w-full aspect-video rounded-lg bg-[var(--bg-hover)] object-contain"
         aria-label={`Видео: ${name}`}
       >
