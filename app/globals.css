@@ -35,6 +35,7 @@
   /* Текст на заливке --accent: на светлой лаве тёмной темы белый даёт ≈3:1,
      тёмный ≈6:1; на тёмной лаве светлой темы — наоборот (белый ≈4.8:1). */
   --on-accent: #0D1117;
+  --hero-cta-bg: #E8734A;
   --header-bg: #0D1117;
   --on-header: #F0F6FC;
   --badge: #FEBB02;
@@ -64,38 +65,40 @@
 }
 
 :root[data-theme="light"] {
-  /* Light = кремовая основа (документированный язык, CLAUDE.md §2) */
-  --bg-primary: #F5F5F5;
-  --bg-secondary: #EBEBEB;
+  /* Light = Nordic Fjord + Obsidian Pine (одобрено владельцем 19.12.2026) */
+  --bg-primary: #EDF3F7;
+  --bg-secondary: #E3ECF2;
   --bg-card: #FFFFFF;
-  --bg-hover: #EEF3FB;
+  --bg-hover: #EDF3F7;
 
-  --text-primary: #1A1A1A;
-  --text-secondary: #595959;
-  /* 4,5:1 на фоне страницы, 5,1:1 на карточке (WCAG AA). Прежний #9A9590 —
-     2,6 и 3,0 (аудит 01.10, решение владельца). */
-  --text-muted: #6B6B6B;
+  --text-primary: #131416;
+  --text-secondary: #5A5C60;
+  /* 5,99:1 на фоне страницы, 6,70:1 на карточке (WCAG AA). */
+  --text-muted: #5A5C60;
 
-  --accent: #006CE4;
-  --accent-hover: #0057B8;
-  --accent-muted: rgba(0,108,228,0.1);
+  --accent: #3A617E;
+  --accent-hover: #2E4F67;
+  --accent-muted: rgba(58,97,126,0.1);
   --on-accent: #FFFFFF;
-  --header-bg: #003580;
+  /* Главная CTA-кнопка поверх тёмного hero-фото: держит высокий контраст и заметность. */
+  --hero-cta-bg: #006CE4;
+  --header-bg: #0F1F2C;
   --on-header: #FFFFFF;
   --badge: #FEBB02;
   --on-badge: #1A1A1A;
-  --ocean: #003580;
+  --ocean: #0F1F2C;
   /* До 24.09 светлого --telegram не было: кнопка Telegram в «Хочу тур»
      становилась прозрачной с белым текстом на белой карточке (аудит П1, #102). */
   --telegram: #2AABEE;     /* Telegram brand color */
-  --success: #008234;
-  --warning: #876316;
+  --success: #1E4D45;
+  /* Янтарный палитры (#A66332 → #A05E2F): держит WCAG AA ≥4,5:1 на #EDF3F7 (4,54:1) и #FFFFFF (5,08:1). */
+  --warning: #A05E2F;
   --danger: #B91C1C;
   --on-danger: #FFFFFF;
   --purple: #7C3AED;       /* violet -- западная зона, акцент */
 
-  --border: rgba(0,0,0,0.07);
-  --border-strong: rgba(0,0,0,0.12);
+  --border: #D5E1EA;
+  --border-strong: #A3BCD0;
   --shadow-sm: 0 1px 3px rgba(0,0,0,0.08);
   --shadow-md: 0 4px 16px rgba(0,0,0,0.1);
   --shadow-lg: 0 8px 32px rgba(0,0,0,0.12);
@@ -109,30 +112,31 @@
 
 /* Fallback: light theme */
 :root:not([data-theme]) {
-  --bg-primary: #F5F5F5;
-  --bg-secondary: #EBEBEB;
+  --bg-primary: #EDF3F7;
+  --bg-secondary: #E3ECF2;
   --bg-card: #FFFFFF;
-  --bg-hover: #EEF3FB;
-  --text-primary: #1A1A1A;
-  --text-secondary: #595959;
-  --text-muted: #6B6B6B;
-  --accent: #006CE4;
-  --accent-hover: #0057B8;
-  --accent-muted: rgba(0,108,228,0.1);
+  --bg-hover: #EDF3F7;
+  --text-primary: #131416;
+  --text-secondary: #5A5C60;
+  --text-muted: #5A5C60;
+  --accent: #3A617E;
+  --accent-hover: #2E4F67;
+  --accent-muted: rgba(58,97,126,0.1);
   --on-accent: #FFFFFF;
-  --header-bg: #003580;
+  --hero-cta-bg: #006CE4;
+  --header-bg: #0F1F2C;
   --on-header: #FFFFFF;
   --badge: #FEBB02;
   --on-badge: #1A1A1A;
-  --ocean: #003580;
+  --ocean: #0F1F2C;
   --telegram: #2AABEE;
-  --success: #008234;
-  --warning: #876316;
+  --success: #1E4D45;
+  --warning: #A05E2F;
   --danger: #B91C1C;
   --on-danger: #FFFFFF;
   --purple: #7C3AED;       /* violet -- западная зона, акцент */
-  --border: rgba(0,0,0,0.07);
-  --border-strong: rgba(0,0,0,0.12);
+  --border: #D5E1EA;
+  --border-strong: #A3BCD0;
   --shadow-sm: 0 1px 3px rgba(0,0,0,0.08);
   --shadow-md: 0 4px 16px rgba(0,0,0,0.1);
   --shadow-lg: 0 8px 32px rgba(0,0,0,0.12);
@@ -718,6 +722,8 @@ body {
 .fx-solid-on-photo {
   --glass-fg: #ffffff;
   --glass-fg-muted: rgba(255, 255, 255, 0.82);
+  --success: #6EE7B7;
+  --warning: #FCD34D;
   background: #003580;
   border: 1px solid rgba(255, 255, 255, 0.15);
 }

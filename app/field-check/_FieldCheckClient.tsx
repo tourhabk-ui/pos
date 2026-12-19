@@ -1371,7 +1371,7 @@ export function FieldCheckClient() {
                   </span>
                   <button onClick={() => void submit(item, 'confirmed')}
                     className="inline-flex items-center justify-center gap-2 rounded-lg font-semibold text-base"
-                    style={{ background: 'var(--success)', color: '#08210f', minHeight: TAP }}>
+                    style={{ background: 'var(--success)', color: 'var(--on-accent)', minHeight: TAP }}>
                     <Check className="w-5 h-5" />
                     Да, всё сходится
                   </button>

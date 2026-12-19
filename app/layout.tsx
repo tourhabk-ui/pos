@@ -36,7 +36,7 @@ export const viewport: Viewport = {
    * работал, предупреждение шло — и разбирающий консоль видел шум, за
    * которым легко пропустить настоящую ошибку.
    */
-  themeColor: '#003580',
+  themeColor: '#0F1F2C',
 };
 
 export const metadata: Metadata = {

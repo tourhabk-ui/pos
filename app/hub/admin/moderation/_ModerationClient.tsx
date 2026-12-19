@@ -400,7 +400,7 @@ export default function ModerationClient() {
                     <button
                       onClick={() => moderate(review.id, 'approve')}
                       disabled={acting === review.id}
-                      className="min-h-[44px] px-3 py-2 rounded-lg bg-[var(--success)] text-[var(--text-primary)] text-sm font-medium inline-flex items-center gap-1 hover:opacity-90 disabled:opacity-50"
+                      className="min-h-[44px] px-3 py-2 rounded-lg bg-[var(--success)] text-[var(--on-accent)] text-sm font-medium inline-flex items-center gap-1 hover:opacity-90 disabled:opacity-50"
                     >
                       {acting === review.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
                       Одобрить
