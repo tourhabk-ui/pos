@@ -60,6 +60,25 @@ export interface PlaceDayInput {
   reason?: string | null;
 }
 
+export const PLACE_STATUS_REASONS = [
+  'place_alert',
+  'regional_critical',
+  'volcano_kvert',
+  'regional_ban',
+  'capacity',
+  'regional_mchs',
+  'park_season',
+  'park_unknown',
+] as const;
+
+export type PlaceStatusReason = (typeof PLACE_STATUS_REASONS)[number];
+
+const PLACE_STATUS_REASON_SET = new Set<string>(PLACE_STATUS_REASONS);
+
+export function isPlaceStatusReason(v: string | null | undefined): v is PlaceStatusReason {
+  return typeof v === 'string' && PLACE_STATUS_REASON_SET.has(v);
+}
+
 export interface PlaceDay {
   level: PlaceDayLevel;
   /** Пересчёт был, но давно: цвет не показываем и говорим почему. */
@@ -74,6 +93,8 @@ export interface PlaceDay {
    * 19.11): «тропы закрыты», а не «опасно». Только при жёлтом и свежем.
    */
   parkSeason?: boolean;
+  /** Причина цвета, записанная пересчётом safety-ingest (1561). */
+  reason?: PlaceStatusReason | null;
 }
 
 /**
@@ -100,11 +121,21 @@ export function placeDayStatus(rt: PlaceDayInput, now: number = Date.now()): Pla
   if (rt.status === 'green' && rt.outsideKraiSources) {
     return { level: 'unknown', stale: false, outsideSources: true };
   }
-  if (rt.status === 'yellow' && rt.reason === 'park_season') {
-    return { level: 'yellow', stale: false, parkSeason: true };
+  const rawReason = isPlaceStatusReason(rt.reason) ? rt.reason : null;
+  const reason =
+    rt.status === 'red' && rawReason && (rawReason === 'place_alert' || rawReason === 'regional_critical' || rawReason === 'volcano_kvert' || rawReason === 'regional_ban' || rawReason === 'capacity')
+      ? rawReason
+      : rt.status === 'yellow' && rawReason && (rawReason === 'capacity' || rawReason === 'volcano_kvert' || rawReason === 'regional_mchs' || rawReason === 'park_season' || rawReason === 'park_unknown')
+        ? rawReason
+        : null;
+  if (rt.status === 'yellow' && reason === 'park_season') {
+    return { level: 'yellow', stale: false, parkSeason: true, reason };
   }
-  if (rt.status === 'red' || rt.status === 'yellow' || rt.status === 'green') {
-    return { level: rt.status, stale: false };
+  if (rt.status === 'red' || rt.status === 'yellow') {
+    return reason ? { level: rt.status, stale: false, reason } : { level: rt.status, stale: false };
+  }
+  if (rt.status === 'green') {
+    return { level: 'green', stale: false };
   }
   return { level: 'unknown', stale: false };
 }
@@ -132,10 +163,11 @@ export interface PlaceStatusFields {
   stale: boolean;
   outside_sources: boolean;
   /**
-   * Почему цвет такой, если пересчёт это записал: `park_season` — жёлтый от
-   * межсезонного закрытия троп парка (#3487). null — причина не записана.
+   * Почему цвет такой, если пересчёт это записал (1461, 1561): `park_season`,
+   * `regional_mchs`, `regional_ban`, `place_alert`, `volcano_kvert`, `regional_critical`,
+   * `capacity`, `park_unknown`. null — для green или если причина не записана.
    */
-  reason: 'park_season' | null;
+  reason: PlaceStatusReason | null;
   status_updated_at: string | null;
 }
 
@@ -149,7 +181,7 @@ export function placeStatusFields(rt: PlaceDayInput, now: number = Date.now()): 
     closed: rt.isOpen === false,
     stale: colour.stale,
     outside_sources: colour.outsideSources === true,
-    reason: colour.parkSeason ? 'park_season' : null,
+    reason: colour.reason ?? (colour.parkSeason ? 'park_season' : null),
     status_updated_at: rt.updatedAt,
   };
 }

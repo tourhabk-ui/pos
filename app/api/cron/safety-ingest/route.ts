@@ -27,6 +27,7 @@ import { pool } from '@/lib/db-pool';
 import { buildAnchorIndex, matchAlertAnchor } from '@/lib/safety/alert-anchor';
 import { buildVolcanoIndex, matchVolcanoPlace } from '@/lib/services/safety/volcano-match';
 import { ALERT_MATCH_SQL, ALERT_ZONAL_ONLY_SQL, PARK_STATUS_UNKNOWN_SQL, TOURIST_BAN_SQL, VOLCANO_ANCHOR_PENDING_SQL } from '@/lib/services/safety/alert-place-scope';
+import { MOUNTAIN_BAN_PLACE_SQL } from '@/lib/services/safety/tourist-ban';
 import { timingSafeCompare } from '@/lib/security/timing-safe';
 import { getCronSecret, diagnoseCronAuth } from '@/lib/auth/cron';
 import { sendPushBroadcast } from '@/lib/notifications/web-push';
@@ -377,11 +378,13 @@ async function updateRealTimeStatus(): Promise<{ updated: number; error?: string
           -- расстояние до эпицентра.
           CASE WHEN hz.phrase IS NOT NULL THEN ea.title || ': ' || hz.phrase ELSE ${ALERT_LINE_WITH_QUAKE_DEPTH_SQL} END AS title,
           ea.severity,
-          -- Пришёл ли алерт только по зоне края (решение владельца 03.10,
-          -- #2195): зональный уровня 2 даёт жёлтый, а не красный.
-          -- Прямой запрет туристам зональным не считается: он красный и по
-          -- зоне (TOURIST_BAN_SQL).
-          COALESCE(${ALERT_ZONAL_ONLY_SQL} AND NOT ${TOURIST_BAN_SQL}, false) AS zonal,
+          -- Пришёл ли алерт только по зоне края (03.10 #2195, уточнение 19.12):
+          -- зональный уровня 2 даёт жёлтый (yellow:regional_mchs) для города,
+          -- бухт, пляжей, терм и равнинных объектов. Для горных/вулканических/
+          -- лавиноопасных мест краевой запрет выхода туристам (TOURIST_BAN_SQL)
+          -- оставляет красный (red:regional_ban).
+          COALESCE(${ALERT_ZONAL_ONLY_SQL}, false) AS zonal,
+          COALESCE(${ALERT_ZONAL_ONLY_SQL} AND ${TOURIST_BAN_SQL} AND ${MOUNTAIN_BAN_PLACE_SQL}, false) AS mountain_ban,
           -- «Статус парка не известен» (06.11): закрытие на межсезонье истекло,
           -- сводки об открытии не было. Жёлтый — своим правилом ниже.
           COALESCE(${PARK_STATUS_UNKNOWN_SQL}, false) AS park_unknown,
@@ -422,11 +425,11 @@ async function updateRealTimeStatus(): Promise<{ updated: number; error?: string
         -- последняя сводка, её словами; разный уровень — обе строки.
         -- Шагов два: сначала повторы одного заголовка, потом закрытия одних
         -- парков (иначе один заголовок разного уровня встал бы дважды).
-        SELECT DISTINCT ON (lrs_id, dedup_key) lrs_id, title, severity, zonal, park_unknown, park_season
+        SELECT DISTINCT ON (lrs_id, dedup_key) lrs_id, title, severity, zonal, mountain_ban, park_unknown, park_season
         FROM (
           SELECT t.*,
                  CASE WHEN t.park_set IS NOT NULL
-                      THEN 'park:' || t.park_set || '|' || t.severity || '|' || t.zonal || '|' || t.park_unknown || '|' || t.park_season
+                      THEN 'park:' || t.park_set || '|' || t.severity || '|' || t.zonal || '|' || t.mountain_ban || '|' || t.park_unknown || '|' || t.park_season
                       ELSE 'title:' || t.title
                  END AS dedup_key
             FROM (
@@ -434,7 +437,7 @@ async function updateRealTimeStatus(): Promise<{ updated: number; error?: string
                 FROM matched
                -- Из повторов одного заголовка остаётся не межсезонный:
                -- сомнение — в сторону красного.
-               ORDER BY lrs_id, title, severity DESC, zonal, park_season, published DESC NULLS LAST
+               ORDER BY lrs_id, title, severity DESC, zonal, NOT mountain_ban, park_season, published DESC NULLS LAST
             ) t
         ) keyed
         -- Из закрытий одних парков — последняя сводка.
@@ -458,15 +461,17 @@ async function updateRealTimeStatus(): Promise<{ updated: number; error?: string
           -- При равном уровне межсезонное закрытие — после прочих: первой
           -- стоит тревога, которая решила цвет (#3607, 21.11).
           COALESCE(
-            array_agg(title ORDER BY severity DESC, park_season, title)
+            array_agg(title ORDER BY severity DESC, zonal, NOT mountain_ban, park_season, title)
               FILTER (WHERE title IS NOT NULL),
             '{}'
           ) AS alerts,
           COALESCE(MAX(severity), 0) AS max_severity,
-          -- Уровень по алертам, привязанным к САМОМУ месту, и по зональным —
-          -- раздельно: красный от зоны только при уровне 3 (цунами).
-          -- Межсезонное закрытие парка красного уровня места не даёт.
+          -- Уровень по алертам, привязанным к САМОМУ месту, по горному
+          -- краевому запрету МЧС и по прочим зональным — раздельно:
+          -- красный от зоны только при уровне 3 (цунами) или на горных местах
+          -- при запрете выхода туристам. Межсезонное закрытие парка красного не даёт.
           COALESCE(MAX(severity) FILTER (WHERE NOT zonal AND NOT park_season), 0) AS place_severity,
+          COALESCE(MAX(severity) FILTER (WHERE mountain_ban), 0) AS mountain_ban_severity,
           COALESCE(MAX(severity) FILTER (WHERE zonal), 0) AS zonal_severity,
           COALESCE(bool_or(park_unknown), false) AS park_unknown,
           COALESCE(bool_or(park_season), false) AS park_season
@@ -535,19 +540,20 @@ async function updateRealTimeStatus(): Promise<{ updated: number; error?: string
           agg.alerts,
           agg.max_severity,
           CASE
-            WHEN agg.place_severity >= 2 THEN 'red'
-            WHEN agg.zonal_severity >= 3 THEN 'red'
-            WHEN volc.level >= 2 THEN 'red'
+            WHEN agg.place_severity >= 2 THEN 'red:place_alert'
+            WHEN agg.zonal_severity >= 3 THEN 'red:regional_critical'
+            WHEN volc.level >= 2 THEN 'red:volcano_kvert'
+            WHEN agg.mountain_ban_severity >= 2 THEN 'red:regional_ban'
             WHEN lrs.tourists_today >= COALESCE(
               (SELECT capacity_per_day FROM location_safety_profile WHERE agent_route_id = lrs.agent_route_id),
               50
-            ) THEN 'red'
+            ) THEN 'red:capacity'
             WHEN lrs.tourists_today >= COALESCE(
               (SELECT ROUND(capacity_per_day * 0.7) FROM location_safety_profile WHERE agent_route_id = lrs.agent_route_id),
               35
-            ) THEN 'yellow'
-            WHEN volc.level >= 1 THEN 'yellow'
-            WHEN agg.zonal_severity >= 2 THEN 'yellow'
+            ) THEN 'yellow:capacity'
+            WHEN volc.level >= 1 THEN 'yellow:volcano_kvert'
+            WHEN agg.zonal_severity >= 2 THEN 'yellow:regional_mchs'
             -- Тропы парка закрыты на межсезонье (#3487, 19.11) — жёлтый с
             -- причиной: карточка скажет «тропы закрыты», а не «опасно». После
             -- прочих жёлтых: при вулкане или зональной тревоге ответ общий.
@@ -555,7 +561,7 @@ async function updateRealTimeStatus(): Promise<{ updated: number; error?: string
             -- Статус парка не известен — жёлтый, а не зелёный: уровень 1 прочих
             -- родов места жёлтого не даёт, а «не знаю» о закрытом парке — даёт.
             -- После красных веток: живое закрытие того же парка красное.
-            WHEN agg.park_unknown THEN 'yellow'
+            WHEN agg.park_unknown THEN 'yellow:park_unknown'
             ELSE 'green'
           END AS verdict
         FROM agg

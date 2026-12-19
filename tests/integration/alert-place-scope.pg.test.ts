@@ -30,7 +30,7 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { join } from 'node:path';
 import { ALERT_MATCH_SQL, ALERT_ZONAL_ONLY_SQL, VOLCANO_ANCHOR_PENDING_SQL } from '@/lib/services/safety/alert-place-scope';
-import { TOURIST_BAN_SQL, BAN_AUDIENCE, BAN_VERB } from '@/lib/services/safety/tourist-ban';
+import { MOUNTAIN_BAN_PLACE_SQL, TOURIST_BAN_SQL, BAN_AUDIENCE, BAN_VERB } from '@/lib/services/safety/tourist-ban';
 import { collectRouteSignals, type QueryFn } from '@/lib/routes/collect-signals';
 import { goVerdict } from '@/lib/routes/go-verdict';
 import { ACTIVE_ZONE_ALERTS_SQL, UNDATED_ALERT_HORIZON_DAYS } from '@/lib/safety/alerts';
@@ -2571,7 +2571,7 @@ withPg('кого накрывает предупреждение', () => {
       expect(start, 'запрос пересчёта найден в кроне').toBeGreaterThan(0);
       expect(end).toBeGreaterThan(start);
       const subs: Record<string, string> = {
-        ALERT_MATCH_SQL, ALERT_ZONAL_ONLY_SQL, TOURIST_BAN_SQL, PARK_STATUS_UNKNOWN_SQL, UTC_WALL_NOW_SQL,
+        ALERT_MATCH_SQL, ALERT_ZONAL_ONLY_SQL, TOURIST_BAN_SQL, MOUNTAIN_BAN_PLACE_SQL, PARK_STATUS_UNKNOWN_SQL, UTC_WALL_NOW_SQL,
         ALERT_LINE_WITH_QUAKE_DEPTH_SQL,
       };
       const sql = fn.slice(start + open.length, end).replace(/\$\{(\w+)\}/g, (_m, name: string) => {
@@ -2985,13 +2985,13 @@ withPg('кого накрывает предупреждение', () => {
         const w = await statusOf(P['a2-s-winter'].ark);
         expect(w).toMatchObject({ status: 'yellow', reason: 'park_season', sev: 2 });
         expect(w.alerts).toContain('Маршруты природного парка «Зимовье» закрыты на период межсезонья');
-        expect(await statusOf(P['a2-s-storm'].ark)).toMatchObject({ status: 'red', reason: null });
-        expect(await statusOf(P['a2-s-mixed'].ark)).toMatchObject({ status: 'red', reason: null });
-        expect(await statusOf(P['a2-s-clip'].ark)).toMatchObject({ status: 'red', reason: null });
-        expect(await statusOf(P['a2-s-crowd'].ark)).toMatchObject({ status: 'yellow', reason: null });
+        expect(await statusOf(P['a2-s-storm'].ark)).toMatchObject({ status: 'red', reason: 'place_alert' });
+        expect(await statusOf(P['a2-s-mixed'].ark)).toMatchObject({ status: 'red', reason: 'place_alert' });
+        expect(await statusOf(P['a2-s-clip'].ark)).toMatchObject({ status: 'red', reason: 'place_alert' });
+        expect(await statusOf(P['a2-s-crowd'].ark)).toMatchObject({ status: 'yellow', reason: 'capacity' });
         // Красный по опасности из описания — и опасность названа первой строкой.
         const v = await statusOf(P['a2-s-volc'].ark);
-        expect(v).toMatchObject({ status: 'red', reason: null });
+        expect(v).toMatchObject({ status: 'red', reason: 'place_alert' });
         expect(v.alerts).toEqual([
           `${VOLC_TITLE}: передвижение в районах вулканов крайне опасно`,
           'Маршруты природного парка «Вулканный» закрыты на период межсезонья',
@@ -3080,14 +3080,14 @@ withPg('кого накрывает предупреждение', () => {
         expect(c1).toMatchObject({ status: 'yellow', reason: 'park_season', sev: 2 });
         expect(c1.alerts).toContain('Природный парк «Налычево» и «Быстринский» — маршруты закрыты');
         expect(await statusOf(P['a2-b-cover2'].ark)).toMatchObject({ status: 'yellow', reason: 'park_season' });
-        expect(await statusOf(P['a2-b-alone'].ark)).toMatchObject({ status: 'red', reason: null });
-        expect(await statusOf(P['a2-b-half'].ark)).toMatchObject({ status: 'red', reason: null });
-        expect(await statusOf(P['a2-b-sudden'].ark)).toMatchObject({ status: 'red', reason: null });
+        expect(await statusOf(P['a2-b-alone'].ark)).toMatchObject({ status: 'red', reason: 'place_alert' });
+        expect(await statusOf(P['a2-b-half'].ark)).toMatchObject({ status: 'red', reason: 'place_alert' });
+        expect(await statusOf(P['a2-b-sudden'].ark)).toMatchObject({ status: 'red', reason: 'place_alert' });
 
         // Межсезонное закрытие снято — голая строка снова красит красным.
         await pool.query(`UPDATE external_alerts SET expires_at = (NOW() AT TIME ZONE 'UTC') - INTERVAL '1 second' WHERE id::text = $1`, [season]);
         await recomputeStatus();
-        expect(await statusOf(P['a2-b-cover1'].ark)).toMatchObject({ status: 'red', reason: null });
+        expect(await statusOf(P['a2-b-cover1'].ark)).toMatchObject({ status: 'red', reason: 'place_alert' });
       } finally {
         const arks = Object.values(P).map((x) => x.ark);
         await pool.query(`DELETE FROM location_real_time_status WHERE agent_route_id = ANY($1::uuid[])`, [arks]);

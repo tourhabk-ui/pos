@@ -104,7 +104,9 @@ describe('полоса «Сейчас»: что видит человек', () =
     expect(strip(rt({ status: 'yellow', activeAlerts: [], linkedVolcanoes: 'Мутновский' })))
       .toContain('Место у вулкана Мутновский');
     cleanup();
-    expect(strip(rt({ status: 'red', activeAlerts: [] }))).toContain('Причину пересчёт не записал');
+    const noAlertsText = strip(rt({ status: 'red', activeAlerts: [] }));
+    expect(noAlertsText).not.toContain('Причину пересчёт не записал');
+    expect(noAlertsText).toContain('подробности в сводке Ведара');
   });
 
   it('закрыто администратором — «закрыто», с его причиной или словами, что её нет', () => {
@@ -271,7 +273,11 @@ describe('межсезонное закрытие троп парка (#3487)', 
 
   it('правило дня: жёлтый с причиной — «тропы закрыты»; причина без жёлтого или при устаревшем пересчёте не читается', () => {
     expect(placeDayStatus({ isOpen: true, status: 'yellow', updatedAt: FRESH, reason: 'park_season' }, NOW))
-      .toEqual({ level: 'yellow', stale: false, parkSeason: true });
+      .toEqual({ level: 'yellow', stale: false, parkSeason: true, reason: 'park_season' });
+    expect(placeDayStatus({ isOpen: true, status: 'yellow', updatedAt: FRESH, reason: 'regional_mchs' }, NOW))
+      .toEqual({ level: 'yellow', stale: false, reason: 'regional_mchs' });
+    expect(placeDayStatus({ isOpen: true, status: 'red', updatedAt: FRESH, reason: 'regional_ban' }, NOW))
+      .toEqual({ level: 'red', stale: false, reason: 'regional_ban' });
     expect(placeDayStatus({ isOpen: true, status: 'red', updatedAt: FRESH, reason: 'park_season' }, NOW).parkSeason).toBeUndefined();
     expect(placeDayStatus({ isOpen: true, status: 'yellow', updatedAt: STALE, reason: 'park_season' }, NOW).parkSeason).toBeUndefined();
     expect(placeDayStatus({ isOpen: false, status: 'yellow', updatedAt: FRESH, reason: 'park_season' }, NOW).level).toBe('closed');

@@ -342,6 +342,7 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
   // Свежий красный/жёлтый день места — плашкой, даже если в тексте предупреждения место не названо.
   const dayNotice = day ? placeDayNotice(day, {
     ownAlerts,
+    activeAlerts: place.realtime?.activeAlerts ?? [],
     note: closureNote,
     linkedVolcanoes: place.realtime?.linkedVolcanoes,
     isVolcano: place.locationType === 'volcano',
