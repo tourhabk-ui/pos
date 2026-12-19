@@ -97,7 +97,7 @@ export default function PlaceClosureBlock({
       role={closed ? 'alert' : undefined}
       data-place-closure={tone}
       data-place-collapsed=""
-      className="rounded-xl px-[14px] pb-1 pt-[10px]"
+      className="rounded-xl px-3 pb-1.5 pt-2.5"
       style={{
         background: 'var(--bg-card)',
         border: `1px solid ${closed ? '#FECACA' : 'var(--border)'}`,
@@ -109,11 +109,11 @@ export default function PlaceClosureBlock({
           {label}
         </p>
       )}
-      <p className={(showLabel ? 'mt-1 ' : '') + 'text-base font-bold leading-snug text-[var(--text-primary)]'}>{title}</p>
+      <p className={(showLabel ? 'mt-1 ' : '') + 'text-sm font-semibold leading-snug text-[var(--text-primary)]'}>{title}</p>
       <p className="mt-0.5 text-sm leading-relaxed text-[var(--text-primary)]" data-place-closure-lead>{lead}</p>
       {dayNotice && (
         <p
-          className="mt-1.5 text-[15px] font-bold leading-snug text-[var(--text-primary)]"
+          className="mt-1.5 text-sm font-semibold leading-snug text-[var(--text-primary)]"
           data-place-day-notice={dayNotice.tone}
           data-place-day-notice-merged=""
         >
@@ -121,7 +121,7 @@ export default function PlaceClosureBlock({
         </p>
       )}
       <details className="group/disc">
-        <summary className={PLACE_DISCLOSURE_SUMMARY_CLASS + ' w-full justify-end text-sm font-semibold'}>
+        <summary className={PLACE_DISCLOSURE_SUMMARY_CLASS + ' w-full justify-end gap-2 whitespace-nowrap text-xs font-medium'}>
           Подробности и источники
           <PlaceDisclosureChevron />
         </summary>

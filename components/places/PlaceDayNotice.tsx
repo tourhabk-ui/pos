@@ -57,7 +57,7 @@ export default function PlaceDayNoticeBlock({ notice, asOf }: { notice: Notice; 
       role={red ? 'alert' : undefined}
       data-place-day-notice={notice.tone}
       data-place-collapsed=""
-      className="rounded-xl px-[14px] py-1"
+      className="rounded-xl px-3 py-2.5"
       style={{
         background: 'var(--bg-card)',
         border: '1px solid ' + (red ? '#FECACA' : 'var(--border)'),
@@ -65,9 +65,9 @@ export default function PlaceDayNoticeBlock({ notice, asOf }: { notice: Notice; 
       }}
     >
       <details className="group/disc">
-        <summary className={PLACE_DISCLOSURE_SUMMARY_CLASS + ' justify-between gap-3 py-1'}>
-          <span className="min-w-0 text-base font-bold leading-snug text-[var(--text-primary)]">{notice.title}</span>
-          <span className="inline-flex min-h-[32px] shrink-0 items-center gap-1 whitespace-nowrap text-sm font-semibold">
+        <summary className={PLACE_DISCLOSURE_SUMMARY_CLASS + ' justify-between gap-2'}>
+          <span className="min-w-0 text-sm font-semibold leading-snug text-[var(--text-primary)]">{notice.title}</span>
+          <span className="inline-flex min-h-[32px] shrink-0 items-center gap-1 whitespace-nowrap text-xs font-medium">
             Подробнее
             <PlaceDisclosureChevron />
           </span>
