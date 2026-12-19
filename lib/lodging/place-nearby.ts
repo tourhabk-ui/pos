@@ -72,10 +72,14 @@ function validPoint(p: LodgingPoint): boolean {
   );
 }
 
-/** Ненадёжные координаты места (заглушка или неизвестно) — жильё рядом не подбираем. */
+/**
+ * Отсекаем только заглушки (coord_source='placeholder') и невалидные точки.
+ * 'unknown'/null (NULL в БД у большинства мест каталога) при валидных lat/lng допускаем,
+ * как в planner-nearby.ts, где жильё подбирается по validPoint.
+ */
 export function hasTrustworthyPlaceCoords(target: PlaceLodgingTarget | null | undefined): boolean {
   if (!target) return false;
-  if (target.coordSource === 'placeholder' || target.coordSource === 'unknown') return false;
+  if (target.coordSource === 'placeholder') return false;
   return validPoint({ lat: target.lat, lng: target.lng });
 }
 

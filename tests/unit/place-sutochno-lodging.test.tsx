@@ -66,10 +66,17 @@ describe('подбор жилья Суточно.ру рядом с местом
     expect(pick.rows).toEqual([]);
   });
 
-  it('не показывает жильё при coordSource=placeholder или unknown', () => {
+  it('не показывает жильё при coordSource=placeholder', () => {
     const rows = [row('1', 53.01, 158.70)];
     expect(pickPlaceNearbyLodging({ lat: 52.987, lng: 158.842, coordSource: 'placeholder' }, rows).rows).toEqual([]);
-    expect(pickPlaceNearbyLodging({ lat: 52.987, lng: 158.842, coordSource: 'unknown' }, rows).rows).toEqual([]);
+  });
+
+  it('допускает unknown/null/undefined и прочие источники при валидных координатах', () => {
+    const rows = [row('1', 53.01, 158.70)];
+    for (const coordSource of ['unknown', null, undefined, 'surveyed', 'geocoded', 'external'] as const) {
+      expect(pickPlaceNearbyLodging({ lat: 52.987, lng: 158.842, coordSource } as never, rows).rows.length).toBeGreaterThan(0);
+    }
+    expect(pickPlaceNearbyLodging({ lat: 0, lng: 0, coordSource: 'unknown' }, rows).rows).toEqual([]);
   });
 
   it('исключает Северо-Курильск, нулевые цены и чужие домены', () => {
