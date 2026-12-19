@@ -108,7 +108,7 @@ export const PLATFORM_SECTIONS: PlatformSection[] = [
       { label: 'Карта Камчатки',      href: '/map',            icon: Map },
       { label: 'Сводка для гидов',    href: '/svodka',         icon: ShieldAlert },
       { label: 'Статьи о Камчатке',   href: '/articles',       icon: Newspaper },
-      { label: 'Рыбы Камчатки',       href: '/fish',           icon: Fish },
+      { label: 'Рыбалка на Камчатке', href: '/fish',           icon: Fish },
       { label: 'Летопись Камчатки',   href: '/letopis',        icon: ScrollText },
       // Список охраняемых территорий (аудит 20.11: адрес /park был 404).
       { label: 'Парки и заповедники', href: '/park',           icon: Trees },

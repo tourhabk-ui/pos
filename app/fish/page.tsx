@@ -1,9 +1,11 @@
 import type { Metadata } from 'next';
 import FishIndexAbout, { FishIndexFirstSection, FishIndexIntro, FishIndexSources } from '@/components/fish/FishIndexAbout';
 import { FishToday } from '@/components/fish/FishToday';
+import { FishFactChips } from '@/components/fish/FishFactChips';
 import { FishChips } from '@/components/fish/FishChips';
 import { FishRiverStrip } from '@/components/fish/FishRiverStrip';
 import { FishSpeciesRows } from '@/components/fish/FishSpeciesRows';
+import { FishCalendarTable } from '@/components/fish/FishCalendarTable';
 import { FishPutevka } from '@/components/fish/FishPutevka';
 import { pageContainer } from '@/lib/layout/page-width';
 import Link from 'next/link';
@@ -12,12 +14,14 @@ import { FISH_SPECIES } from '@/lib/fish-species';
 import { defaultOgImages } from '@/lib/seo/og-image';
 import { FishingToursBlock } from '@/components/fish/FishingToursBlock';
 import { getFishingTours } from '@/lib/fish/fishing-tours';
+import { kamchatkaDate } from '@/lib/analytics/kamchatka-day';
 import './fish-topic.css';
 import { BreadcrumbJsonLd, JsonLd } from '@/components/seo/JsonLd';
 import {
-  FISH_PAGE_DESCRIPTION,
   FISH_PAGE_TITLE,
   fishArticleJsonLd,
+  fishMetaDescription,
+  fishToursJsonLd,
 } from '@/lib/seo/fish-page';
 
 // Рендер на запросе, как у /fish/[id]: туры читаются из базы.
@@ -25,43 +29,45 @@ export const dynamic = 'force-dynamic';
 
 const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://vedarai.ru';
 
-export const metadata: Metadata = {
-  // GSC 18.11–02.12: видовые запросы («рыба камчатки», «какая рыба водится на камчатке»)
-  // дают больше показов, чем «рыбалка на Камчатке». H1 не меняется.
-  title: FISH_PAGE_TITLE,
-  description: FISH_PAGE_DESCRIPTION,
-  keywords: [
-    'рыбалка на Камчатке', 'рыбы Камчатки', 'лосось Камчатка', 'чавыча', 'нерка', 'кижуч', 'горбуша',
-    'путёвка на рыбалку', 'камчатский краб', 'палтус', 'рыболовные туры',
-  ],
-  alternates: { canonical: 'https://vedarai.ru/fish' },
-  openGraph: {
-    images: defaultOgImages(),
+export async function generateMetadata(): Promise<Metadata> {
+  const tours = await getFishingTours();
+  const description = fishMetaDescription(tours);
+  return {
     title: FISH_PAGE_TITLE,
-    description: FISH_PAGE_DESCRIPTION,
-    url: 'https://vedarai.ru/fish',
-    siteName: 'Ведар',
-    locale: 'ru_RU',
-    type: 'article',
-  },
-  twitter: {
-    card: 'summary_large_image',
-    title: FISH_PAGE_TITLE,
-    description: FISH_PAGE_DESCRIPTION,
-  },
-};
+    description,
+    keywords: [
+      'рыбалка на Камчатке', 'рыбы Камчатки', 'лосось Камчатка', 'чавыча', 'нерка', 'кижуч', 'горбуша',
+      'путёвка на рыбалку', 'камчатский краб', 'палтус', 'рыболовные туры',
+    ],
+    alternates: { canonical: 'https://vedarai.ru/fish' },
+    openGraph: {
+      images: defaultOgImages(),
+      title: FISH_PAGE_TITLE,
+      description,
+      url: 'https://vedarai.ru/fish',
+      siteName: 'Ведар',
+      locale: 'ru_RU',
+      type: 'article',
+    },
+    twitter: {
+      card: 'summary_large_image',
+      title: FISH_PAGE_TITLE,
+      description,
+    },
+  };
+}
 
-// Метаданные в <head> (seomator 20.11): справочник был целиком синхронным, и
-// Next 15.5 отдавал людям и обходчикам вне htmlLimitedBots оболочку страницы
-// раньше метаданных — title, canonical и 29 meta уходили в <body>. У страниц с
-// запросом в базу (/fish/[id], /faq) метаданные успевают в <head>. Теперь и
-// индекс читает туры на рыбалку, как карточка вида, и показывает их блоком.
+// Метаданные в <head> (seomator 20.11): справочник читает туры из базы и
+// отдаёт динамическую дату проверки, сводку туров и два ItemList JSON-LD.
 export default async function FishIndexPage() {
   const tours = await getFishingTours();
+  const today = kamchatkaDate(new Date());
+  const toursLd = fishToursJsonLd(tours, SITE);
+
   return (
     <>
       <Header />
-      <JsonLd data={fishArticleJsonLd(SITE)} />
+      <JsonLd data={fishArticleJsonLd(SITE, today)} />
       {/* Список видов (Сыщик 21.11, §4.2): короткие имена, как на карточках. */}
       <JsonLd data={{
         '@context': 'https://schema.org',
@@ -72,6 +78,7 @@ export default async function FishIndexPage() {
         numberOfItems: FISH_SPECIES.length,
         itemListElement: FISH_SPECIES.map((f, i) => ({ '@type': 'ListItem', position: i + 1, name: f.name, url: `https://vedarai.ru/fish/${f.id}` })),
       }} />
+      {toursLd && <JsonLd data={toursLd} />}
       {/* Хлебные крошки (seomator 20.11: у места, маршрута и тура были, у /fish нет). */}
       <BreadcrumbJsonLd items={[
         { name: 'Главная', url: 'https://vedarai.ru' },
@@ -83,19 +90,35 @@ export default async function FishIndexPage() {
         <div className={`${pageContainer('showcase')} pt-6`}>
 
         <div className="fish-topic">
-        <FishIndexIntro />
+        <FishIndexIntro reviewedDate={today} />
 
         <FishToday />
+        <FishFactChips tours={tours} />
         <FishChips />
         <FishRiverStrip />
 
         <FishIndexFirstSection />
         <FishSpeciesRows />
+        <FishCalendarTable />
         <FishPutevka />
 
         {tours.length > 0 ? (
           <div className="mt-12">
             <FishingToursBlock tours={tours} variant="rail" />
+            <div className="mt-4 flex flex-wrap gap-2" data-fish-tours-links="">
+              <Link
+                href="/hub/fishing"
+                className="inline-flex items-center rounded-xl border border-[#D5E1EA] bg-white px-3.5 py-2 text-sm font-medium text-[#0F1F2C] hover:border-[#3A617E] hover:text-[#3A617E] transition-colors"
+              >
+                Фильтр по датам и ценам →
+              </Link>
+              <Link
+                href="/rybalka-na-kamchatke-tury"
+                className="inline-flex items-center rounded-xl border border-[#D5E1EA] bg-white px-3.5 py-2 text-sm font-medium text-[#3A617E] hover:border-[#0F1F2C] transition-colors"
+              >
+                Подборка туров и цены →
+              </Link>
+            </div>
           </div>
         ) : (
         <div className="mt-12 text-center" id="tury">
@@ -108,7 +131,7 @@ export default async function FishIndexPage() {
         </div>
         )}
 
-        <FishIndexAbout />
+        <FishIndexAbout tours={tours} />
 
         <FishIndexSources />
         </div>

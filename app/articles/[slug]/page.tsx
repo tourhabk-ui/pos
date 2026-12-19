@@ -181,6 +181,15 @@ export default async function ArticlePage({ params }: Props) {
               </a>
             </p>
           )}
+          {article.slug === 'zima' && (
+            <p className="mt-6 text-sm text-[var(--text-secondary)]">
+              Зимний подлёдный лов корюшки и наваги, сроки сезона и нормы вылова — в разделе{' '}
+              <Link href="/fish#koryushka-podledka" className="text-[var(--ocean)] underline underline-offset-2 hover:no-underline">
+                «Рыбалка на Камчатке: корюшка и подлёдный лов»
+              </Link>
+              .
+            </p>
+          )}
           <RecordModified value={article.updatedAt} className="mt-4 text-xs text-[var(--text-muted)]" />
         </article>
 

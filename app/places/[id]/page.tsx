@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import type { Metadata } from 'next';
 import { PLACE_CANONICAL_PARENT, PLACE_NOINDEX } from '@/lib/seo/h1-templates';
 import { landingByPath } from '@/lib/landings/landings';
@@ -420,6 +421,17 @@ export default async function PlaceDetailPage({ params }: Props) {
         {landing && (
           <div className={`${pageContainer('reading')} pb-10`}>
             <LandingContent landing={landing} tours={landingTours} showH1={false} />
+          </div>
+        )}
+        {canonicalId === 'reka-kamchatka-rybalka' && (
+          <div className={`${pageContainer('reading')} pb-4`}>
+            <p className="text-sm text-[var(--text-secondary)]">
+              Календарь клёва по месяцам, все виды рыб и правила путёвок — в справочнике{' '}
+              <Link href="/fish" className="text-[var(--ocean)] underline underline-offset-2 hover:no-underline">
+                «Рыбалка на Камчатке»
+              </Link>
+              .
+            </p>
           </div>
         )}
         <LandingCrossLink path={`/places/${canonicalId}`} />

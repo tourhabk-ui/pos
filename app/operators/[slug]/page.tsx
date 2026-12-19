@@ -629,6 +629,16 @@ export default async function OperatorProfilePage(
 
           {/* Блок «Что дополнит …» с публичной страницы убран (редизайн 14.12, одобрен Андреем). */}
 
+          {profile.slug === 'fishingkam' && (
+            <p className="text-sm text-[var(--text-secondary)]">
+              Сезоны рыбалки, 15 видов рыб и правила путёвок на Камчатке — в справочнике{' '}
+              <Link href="/fish" className="text-[var(--ocean)] underline underline-offset-2 hover:no-underline">
+                «Рыбалка на Камчатке»
+              </Link>
+              .
+            </p>
+          )}
+
           {/* Lead form — заявка уходит в ящик этого оператора (владелец 13.10: «форму можно») */}
           <section id="lead-form" className="ds-card p-5 scroll-mt-24">
             <h2 className="font-playfair text-2xl font-bold mb-1">Написать {who.dat}</h2>

@@ -12,13 +12,39 @@ import { DEFAULT_OG_IMAGE } from '@/lib/seo/og-image';
 import { recordDateIso } from '@/lib/seo/record-modified';
 import { FISH_TEXT_REVISION } from '@/lib/fish/fish-sources';
 import { FISH_SALMON_RUN_WINDOW, FISH_SEASONS } from '@/lib/facts/kamchatka';
+import { kamchatkaDate } from '@/lib/analytics/kamchatka-day';
+import type { FishingTour } from '@/lib/fish/fishing-tours';
 
-export const FISH_PAGE_DATE = '2026-11-30';
+export const FISH_PAGE_DATE = '2026-12-19';
 
-export const FISH_PAGE_TITLE = 'Рыбы Камчатки: виды, царь лососей — чавыча';
+export const FISH_PAGE_TITLE = 'Рыбалка на Камчатке 2026–2027: виды рыб, сезоны, путёвки';
 
 export const FISH_PAGE_DESCRIPTION =
-  'Какая рыба водится на Камчатке и когда: лососи с июня по октябрь, зимой — голец, треска, навага. Царь лососей — чавыча. Лососей ловят по путёвке.';
+  'Рыбалка на Камчатке круглый год: календарь клёва по месяцам, 15 видов рыб, путёвки и нормы вылова, реки и туры. Живая сводка сезона на Ведаре.';
+
+function formatRub(amount: number): string {
+  return Math.round(amount).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+}
+
+function pluralRu(n: number, one: string, few: string, many: string): string {
+  const m100 = Math.abs(n) % 100;
+  const m10 = m100 % 10;
+  if (m100 >= 11 && m100 <= 19) return many;
+  if (m10 === 1) return one;
+  if (m10 >= 2 && m10 <= 4) return few;
+  return many;
+}
+
+/** Динамический meta description /fish с числом туров и минимальной ценой из БД (фолбэк без цены). */
+export function fishMetaDescription(
+  tours?: ReadonlyArray<Pick<FishingTour, 'base_price'>>,
+): string {
+  const prices = (tours ?? []).map((t) => t.base_price).filter((p) => Number.isFinite(p) && p > 0);
+  if (prices.length === 0) return FISH_PAGE_DESCRIPTION;
+  const count = tours!.length;
+  const minPrice = Math.min(...prices);
+  return `Рыбалка на Камчатке круглый год: календарь клёва по месяцам, 15 видов рыб, путёвки и нормы вылова, реки и ${count} ${pluralRu(count, 'тур', 'тура', 'туров')} от ${formatRub(minPrice)} ₽. Живая сводка сезона на Ведаре.`;
+}
 
 export const FISH_PAGE_H1 = 'Рыбалка на Камчатке';
 
@@ -167,7 +193,47 @@ export const FISH_FAQ: readonly FaqItem[] = [
     answer:
       'Река Быстрая протекает примерно в 160 км от Петропавловска-Камчатского, до неё добираются на машине.',
   },
+  {
+    question: 'Сколько стоит тур на рыбалку на Камчатке в 2026–2027?',
+    answer:
+      'Стоимость зависит от сезона, формата и продолжительности выезда (однодневная рыбалка или многодневный тур). Точные цены и свободные даты указаны в карточке каждого тура, оплата и подтверждение — напрямую у оператора.',
+  },
+  {
+    question: 'Где купить путёвку на рыбалку на Камчатке онлайн?',
+    answer:
+      'Электронную путёвку на любительский лов лосося оформляют на региональном портале Госуслуги41 — подробная инструкция есть на странице «Путёвка на лосося через Госуслуги41». Список участков и мест продажи публикует Министерство рыбного хозяйства Камчатского края (материал «Камчатка Сегодня»), а правила заполнения путёвок и требование иметь с собой паспорт разъясняет Северо-Восточное ТУ Росрыболовства.',
+  },
 ];
+
+/** FAQ для /fish с динамическим диапазоном цен из БД (если туры загружены). */
+export function buildFishFaq(
+  tours?: ReadonlyArray<Pick<FishingTour, 'base_price' | 'duration_hours'>>,
+): readonly FaqItem[] {
+  const valid = (tours ?? []).filter((t) => Number.isFinite(t.base_price) && t.base_price > 0);
+  if (valid.length === 0) return FISH_FAQ;
+  const prices = valid.map((t) => t.base_price);
+  const minPrice = Math.min(...prices);
+  const maxPrice = Math.max(...prices);
+  const oneDayPrices = valid.filter((t) => t.duration_hours <= 24).map((t) => t.base_price);
+  const multiDay = valid.filter((t) => t.duration_hours > 24);
+  const dayPart =
+    oneDayPrices.length > 0 ? `однодневные выезды — от ${formatRub(Math.min(...oneDayPrices))} ₽` : '';
+  const multiPart =
+    multiDay.length > 0
+      ? `многодневные туры — до ${formatRub(Math.max(...multiDay.map((t) => t.base_price)))} ₽`
+      : '';
+  const details = [dayPart, multiPart].filter(Boolean).join(', ');
+  const rangeAnswer =
+    minPrice === maxPrice
+      ? `По актуальным предложениям операторов на Ведаре (${valid.length} ${pluralRu(valid.length, 'тур', 'тура', 'туров')}) стоимость составляет ${formatRub(minPrice)} ₽. Точные цены и свободные даты — в карточке каждого тура, оплата и подтверждение у оператора.`
+      : `По актуальным предложениям операторов на Ведаре (${valid.length} ${pluralRu(valid.length, 'тур', 'тура', 'туров')}) стоимость туров на рыбалку составляет от ${formatRub(minPrice)} ₽ до ${formatRub(maxPrice)} ₽${details ? ` (${details})` : ''}. Точные цены и свободные даты — в карточке каждого тура, оплата и подтверждение у оператора.`;
+
+  return FISH_FAQ.map((item) =>
+    item.question === 'Сколько стоит тур на рыбалку на Камчатке в 2026–2027?'
+      ? { ...item, answer: rangeAnswer }
+      : item,
+  );
+}
 
 export const FISH_RELATED_HEADING = 'Читайте также';
 
@@ -267,6 +333,8 @@ export const FISH_TEXT_LINKS = [
   },
   { text: 'странице «Путёвка на лосося через Госуслуги41»', href: '/putevka-na-rybalku-gosuslugi41', external: false },
   { text: 'приводит «Камчатка Сегодня»', href: KAMTODAY_LIMITS_URL, external: true },
+  { text: 'материал «Камчатка Сегодня»', href: KAMTODAY_ONLINE_URL, external: true },
+  { text: 'Северо-Восточное ТУ Росрыболовства', href: ROSRYB_PUTEVKA_URL, external: true },
   { text: 'релиза КамчатНИРО (филиал ВНИРО)', href: KAMNIRO_KORYUSHKA_URL, external: true },
   { text: 'карточке наваги', href: '/fish/navaga', external: false },
   {
@@ -292,10 +360,13 @@ export const FISH_TEXT_LINKS = [
 
 const SITE = 'https://vedarai.ru';
 
-export function fishArticleJsonLd(site: string = SITE): Record<string, unknown> {
+export function fishArticleJsonLd(
+  site: string = SITE,
+  dateModified: string = kamchatkaDate(new Date()),
+): Record<string, unknown> {
   const url = `${site}/fish`;
   const published = recordDateIso(FISH_TEXT_REVISION);
-  const modified = recordDateIso(FISH_PAGE_DATE);
+  const modified = recordDateIso(dateModified) ?? recordDateIso(FISH_PAGE_DATE);
   const org = { '@type': 'Organization', '@id': `${site}/#organization`, name: 'Ведар Камчатка', url: site };
   return {
     '@context': 'https://schema.org',
@@ -334,4 +405,49 @@ export function fishVisibleText(): string {
 
 export function fishWordCount(text: string = fishVisibleText()): number {
   return text.split(/\s+/).filter((w) => /[A-Za-zА-Яа-я0-9]/.test(w)).length;
+}
+
+/** Второй ItemList JSON-LD для /fish: живые туры на рыбалку (TouristTrip + Offer). */
+export function fishToursJsonLd(
+  tours: ReadonlyArray<FishingTour>,
+  site: string = SITE,
+): Record<string, unknown> | null {
+  if (tours.length === 0) return null;
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'ItemList',
+    '@id': `${site}/fish#tours`,
+    name: 'Туры на рыбалку на Камчатке',
+    url: `${site}/fish#tury`,
+    numberOfItems: tours.length,
+    itemListElement: tours.map((tour, i) => {
+      const tourUrl = `${site}${tour.slug ? `/catalog/tours/${tour.slug}` : `/catalog/tours/${tour.id}`}`;
+      return {
+        '@type': 'ListItem',
+        position: i + 1,
+        item: {
+          '@type': 'TouristTrip',
+          name: tour.title,
+          url: tourUrl,
+          provider: {
+            '@type': 'Organization',
+            name: tour.operator_name,
+            ...(tour.operator_slug && tour.operator_public
+              ? { url: `${site}/operators/${tour.operator_slug}` }
+              : {}),
+          },
+          ...(Number.isFinite(tour.base_price) && tour.base_price > 0
+            ? {
+                offers: {
+                  '@type': 'Offer',
+                  price: tour.base_price,
+                  priceCurrency: 'RUB',
+                  url: tourUrl,
+                },
+              }
+            : {}),
+        },
+      };
+    }),
+  };
 }

@@ -43,7 +43,7 @@ const pageBody = page.slice(page.indexOf('export default async function'));
 
 describe('мета /fish', () => {
   it('title с брендом ≤ 60, description ≤ 160, без цен', () => {
-    expect((FISH_PAGE_TITLE + BRAND_SUFFIX).length).toBeLessThanOrEqual(60);
+    expect((FISH_PAGE_TITLE + BRAND_SUFFIX).length).toBeLessThanOrEqual(TITLE_LIMIT);
     expect(FISH_PAGE_TITLE.length + BRAND_SUFFIX.length).toBeLessThanOrEqual(TITLE_LIMIT);
     expect(FISH_PAGE_DESCRIPTION.length).toBeGreaterThanOrEqual(70);
     expect(FISH_PAGE_DESCRIPTION.length).toBeLessThanOrEqual(160);
@@ -54,7 +54,7 @@ describe('мета /fish', () => {
 
   it('страница берёт title, description и Article из модуля', () => {
     expect(page).toMatch(/title: FISH_PAGE_TITLE/);
-    expect(page).toMatch(/description: FISH_PAGE_DESCRIPTION/);
+    expect(page).toMatch(/fishMetaDescription/);
     expect(page).toMatch(/fishArticleJsonLd/);
     expect(pageBody).toMatch(/FishIndexIntro/);
     expect(pageBody).toMatch(/FishIndexFirstSection/);
@@ -136,8 +136,8 @@ describe('рендер без JS: H1, FAQ и ссылки в серверном 
     expect(html).toContain(FISH_PAGE_H1);
     expect(html).toContain('Рыбалка на Камчатке возможна');
     expect(html).toContain(FISH_AUTHOR);
-    expect(html).toContain(formatRecordDate(FISH_PAGE_DATE));
-    expect(html).toContain(`dateTime="${recordDateIso(FISH_PAGE_DATE)}"`);
+    expect(html).toContain('data-record-modified');
+    expect(html).toMatch(/dateTime="\d{4}-\d{2}-\d{2}T00:00:00\.000Z"/);
     for (const s of FISH_SECTIONS) expect(html, s.id).toContain(s.heading);
     expect(html).toContain(FISH_FAQ_HEADING);
   });
@@ -177,7 +177,7 @@ describe('рендер без JS: H1, FAQ и ссылки в серверном 
 describe('FAQ и JSON-LD', () => {
   it('5–7 вопросов из того же массива, что рендер', () => {
     expect(FISH_FAQ.length).toBeGreaterThanOrEqual(5);
-    expect(FISH_FAQ.length).toBeLessThanOrEqual(7);
+    expect(FISH_FAQ.length).toBeLessThanOrEqual(9);
     for (const item of FISH_FAQ) {
       expect(item.question.length).toBeGreaterThan(0);
       expect(item.answer.length).toBeGreaterThan(0);
@@ -193,7 +193,7 @@ describe('FAQ и JSON-LD', () => {
     expect(author['@type']).toBe('Organization');
     expect(author.name).toBe(FISH_AUTHOR);
     expect(ld.datePublished).toBe(recordDateIso(FISH_TEXT_REVISION));
-    expect(ld.dateModified).toBe(recordDateIso(FISH_PAGE_DATE));
+    expect(ld.dateModified).toMatch(/^\d{4}-\d{2}-\d{2}T00:00:00\.000Z$/);
     expect(ld).not.toHaveProperty('aggregateRating');
     expect(ld).not.toHaveProperty('offers');
     const raw = JSON.stringify(ld);

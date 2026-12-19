@@ -8,24 +8,23 @@ import { FISH_PAGE_DESCRIPTION, FISH_PAGE_H1, FISH_PAGE_TITLE } from '@/lib/seo/
 import { fishSearchMeta } from '@/lib/seo/fish-description';
 import { BRAND_SUFFIX, TITLE_LIMIT } from '@/lib/seo/title-fit';
 
-describe('/fish: видовые запросы, царь лососей в title', () => {
-  it('title с брендом ≤ 60, description с чавычи, без «Рыбалка» в начале, без цен', () => {
-    expect(FISH_PAGE_TITLE).toBe('Рыбы Камчатки: виды, царь лососей — чавыча');
-    expect((FISH_PAGE_TITLE + BRAND_SUFFIX).length).toBeLessThanOrEqual(60);
+describe('/fish: головной запрос «рыбалка на Камчатке» 2026–2027', () => {
+  it('title с брендом ≤ 65, description 140–160, фолбэк без цен', () => {
+    expect(FISH_PAGE_TITLE).toBe('Рыбалка на Камчатке 2026–2027: виды рыб, сезоны, путёвки');
     expect(FISH_PAGE_TITLE.length + BRAND_SUFFIX.length).toBeLessThanOrEqual(TITLE_LIMIT);
-    expect(FISH_PAGE_DESCRIPTION).toMatch(/^Какая рыба водится на Камчатке и когда/);
-    expect(FISH_PAGE_DESCRIPTION).toMatch(/Царь лососей — чавыча/);
-    expect(FISH_PAGE_DESCRIPTION).not.toMatch(/^Рыбалка/);
+    expect(FISH_PAGE_DESCRIPTION).toMatch(/^Рыбалка на Камчатке/);
+    expect(FISH_PAGE_DESCRIPTION).toMatch(/15 видов рыб/);
+    expect(FISH_PAGE_DESCRIPTION).toMatch(/путёвк/);
     expect(FISH_PAGE_DESCRIPTION.length).toBeGreaterThanOrEqual(140);
     expect(FISH_PAGE_DESCRIPTION.length).toBeLessThanOrEqual(160);
     expect(FISH_PAGE_H1).toBe('Рыбалка на Камчатке');
     expect(`${FISH_PAGE_TITLE}\n${FISH_PAGE_DESCRIPTION}`).not.toMatch(/₽|руб/);
   });
 
-  it('openGraph и twitter на индексе берут те же константы', () => {
+  it('openGraph и twitter на индексе берут те же поля', () => {
     const src = readFileSync('app/fish/page.tsx', 'utf8');
     expect(src).toMatch(/title: FISH_PAGE_TITLE/);
-    expect(src).toMatch(/description: FISH_PAGE_DESCRIPTION/);
+    expect(src).toMatch(/fishMetaDescription/);
     expect(src).toMatch(/twitter:\s*\{[\s\S]*title: FISH_PAGE_TITLE/);
   });
 });
