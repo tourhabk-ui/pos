@@ -10,7 +10,6 @@ import { pageContainer } from '@/lib/layout/page-width';
 import { notFound, permanentRedirect } from 'next/navigation';
 import { query } from '@/lib/database';
 import PlaceDetailClient from './_PlaceDetailClient';
-import { PlaceFirstGroupSizesProvider } from '@/components/places/PlaceFirstGroupSizes';
 import { isUuid } from '@/lib/text/slugify';
 import { resolveMergedTarget } from '@/lib/places/aliases';
 import { JsonLd, BreadcrumbJsonLd } from '@/components/seo/JsonLd';
@@ -29,10 +28,8 @@ import { NEARBY_PLACES_SQL } from '@/lib/places/nearby';
 import { ownPlacePhoto } from '@/lib/images/own-image-url';
 import { zhPlaceAlternatePath } from '@/lib/zh/content';
 import { loadPlaceTours, goesToPlace } from '@/lib/places/place-tours';
-import { isPlaceFirstSample } from '@/lib/places/place-first-sample';
 import { loadPlaceTripsterBlock } from '@/lib/integrations/tripster-place-block';
 import { operatorToursItemListJsonLd, tripsterItemListJsonLd } from '@/lib/integrations/tripster-place-jsonld';
-import { loadPlaceTourGroupSizes, type TourGroupSize } from '@/lib/places/place-first-group-size';
 
 interface Props {
   params: Promise<{ id: string }>;
@@ -396,12 +393,6 @@ export default async function PlaceDetailPage({ params }: Props) {
   }
 
   // Образец сравнения: размер группы туров — только для Авачинского перевала.
-  let groupSizes: Record<string, TourGroupSize> | null = null;
-  if (isPlaceFirstSample(canonicalId) && initialPlace?.id) {
-    const sizes = await loadPlaceTourGroupSizes(String(initialPlace.id));
-    groupSizes = Object.fromEntries(sizes);
-  }
-
   // Экскурсии Tripster к этому месту — только при включённом публичном показе.
   const tripster = await loadPlaceTripsterBlock(initialPlace?.name ?? null);
   const tripsterLd = tripsterItemListJsonLd(tripster);
@@ -419,7 +410,6 @@ export default async function PlaceDetailPage({ params }: Props) {
       {/* Карточка v2 (макет Эскиза, слово владельца 12.12): текст посадочной и
           перекрёстная ссылка — внутри <main> карточки. Нижней полосы SOS нет:
           «SOS · 112» несёт шапка (владелец 12.12: «сос дублируеться»). */}
-      <PlaceFirstGroupSizesProvider value={groupSizes}>
       <PlaceDetailClient id={arkId} slug={canonicalId} initialPlace={initialPlace} landingHeading={landing?.h1 ?? null} closure={placeClosure(canonicalId)} leadAnswer={leadAnswer} mapNote={mapNote} mapRef={canonicalId} tripster={tripster}>
         {landing && (
           <div className={`${pageContainer('reading')} pb-10`}>
@@ -428,7 +418,6 @@ export default async function PlaceDetailPage({ params }: Props) {
         )}
         <LandingCrossLink path={`/places/${canonicalId}`} />
       </PlaceDetailClient>
-      </PlaceFirstGroupSizesProvider>
     </>
   );
 }

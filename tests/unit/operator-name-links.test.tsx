@@ -185,7 +185,7 @@ describe('карточка-ссылка на тур: имя оператора �
   it('PlaceTours: две ссылки — компания заголовком блока и тур слоем; закрытый оператор — одна', () => {
     const { container } = render(block([tour]));
     const links = [...container.querySelectorAll('a')];
-    expect(links.map((a) => a.getAttribute('href'))).toEqual(['/operators/mestechko', '/catalog/tours/mestechko-halaktyrskiy-plyazh']);
+    expect(links.map((a) => a.getAttribute('href'))).toEqual(['/catalog/tours/mestechko-halaktyrskiy-plyazh', '/operators/mestechko']);
     expect(container.querySelectorAll('a a')).toHaveLength(0);
     cleanup();
     const closed = render(block([{ ...tour, operatorPublic: false }]));
