@@ -35,6 +35,7 @@ export async function loadPlaceTripsterBlock(placeName: string | null | undefine
         priceText: i.priceText,
         rating: i.rating,
         reviewCount: i.reviewCount,
+        photoUrl: i.photoUrl,
         url: i.url,
       }));
     // Даты — из расписания Tripster каждой отобранной экскурсии. Отказ — без дат.

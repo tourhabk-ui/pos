@@ -96,6 +96,30 @@ describe('серверный HTML блока', () => {
     expect(html).not.toMatch(/tripster\.ru\/(experience)?\/?"/);
   });
 
+  it('с превью-фото рисует карточку с lazy-картинкой и добавляет image в JSON-LD', () => {
+    const withPhotos = {
+      disclosure: 'Реклама. Тестовый рекламодатель. erid: TestErid123',
+      items: [
+        item(1, 'Экскурсия к Авачинскому вулкану!', {
+          photoUrl: 'https://resize.tripster.ru/avacha-thumb.jpg',
+          dates: { firstDate: '2026-12-20', lastDate: '2027-06-16' },
+        }),
+        item(2, 'Без фото', { photoUrl: null }),
+      ],
+    };
+    const html = renderToStaticMarkup(createElement(PlaceTripsterExcursions, { data: withPhotos }));
+    expect(html).toContain('<img src="https://resize.tripster.ru/avacha-thumb.jpg"');
+    expect(html).toContain('loading="lazy"');
+    expect(html).toContain('decoding="async"');
+    expect(html).toContain('rel="sponsored nofollow noopener noreferrer"');
+    // Только одна картинка — для второй карточки без фото img не рендерится
+    expect(html.match(/<img\b/g)?.length).toBe(1);
+
+    const ld = tripsterItemListJsonLd(withPhotos) as { itemListElement: Array<{ item: Record<string, unknown> }> };
+    expect(ld.itemListElement[0].item.image).toBe('https://resize.tripster.ru/avacha-thumb.jpg');
+    expect(ld.itemListElement[1].item.image).toBeUndefined();
+  });
+
   it('без данных, без экскурсий или без erid блока нет', () => {
     expect(renderToStaticMarkup(createElement(PlaceTripsterExcursions, { data: null }))).toBe('');
     expect(renderToStaticMarkup(createElement(PlaceTripsterExcursions, { data: { ...data, items: [] } }))).toBe('');

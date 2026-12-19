@@ -33,6 +33,8 @@ export interface PlaceTripsterItem {
   rating: number | null;
   reviewCount: number | null;
   url: string;
+  /** Безопасный HTTPS URL превью-фото экскурсии; нет — null. */
+  photoUrl?: string | null;
   /** Даты выездов из расписания Tripster; нет — null, строка дат не пишется. */
   dates?: TripsterDates | null;
 }
