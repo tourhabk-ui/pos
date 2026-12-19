@@ -24,6 +24,7 @@ export interface PropuskWeatherSummary {
   summary: string | null;
   elevationM: number | null;
   fetchedAt: string | null;
+  staleSince: string | null;
 }
 
 export interface PropuskParkSafetySummary {
@@ -49,7 +50,7 @@ function formatTemp(n: number): string {
 
 function summarizeWeather(w: PlaceWeather | null): PropuskWeatherSummary {
   if (!w || w.kind !== 'ok') {
-    return { summary: null, elevationM: null, fetchedAt: null };
+    return { summary: null, elevationM: null, fetchedAt: null, staleSince: null };
   }
   const today = w.days[0];
   const parts: string[] = [];
@@ -71,6 +72,7 @@ function summarizeWeather(w: PlaceWeather | null): PropuskWeatherSummary {
     summary: parts.length > 0 ? parts.join(', ') : null,
     elevationM: w.elevationM ?? null,
     fetchedAt: w.fetchedAt,
+    staleSince: w.staleSince ?? null,
   };
 }
 

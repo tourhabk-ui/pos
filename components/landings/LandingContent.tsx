@@ -149,7 +149,11 @@ export function LandingTours({ landing, tours, compact = false }: { landing: Lan
         <>
           <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>{tourBlockNote(landing.tours)}</p>
           {/* Правило порядка — словами на странице (CLAUDE.md §0): блок идёт кругом компаний (#3988). */}
-          <p className="text-xs" style={{ color: 'var(--text-secondary)' }} data-landing-order-note>{OFFER_ORDER_NOTE_TURNS.ru}</p>
+          <p className="text-xs" style={{ color: 'var(--text-secondary)' }} data-landing-order-note>
+            {landing.slug === 'propusk-ustoj-m-vilyuchinskij-pereval'
+              ? 'Сначала наземные выезды к Вилючинскому перевалу, затем вертолётные облёты.'
+              : OFFER_ORDER_NOTE_TURNS.ru}
+          </p>
           {(() => {
             const renderCard = (t: LandingBlockTour) => {
               const cover = tourCover(t, hideMissing);

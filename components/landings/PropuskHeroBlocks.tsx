@@ -66,12 +66,15 @@ export function PropuskLiveStatus({ status }: { status: PropuskStatus }) {
         <span
           aria-hidden="true"
           className="mt-1.5 h-2 w-2 shrink-0 rounded-full"
-          style={{ backgroundColor: '#1E4D45' }}
+          style={{ backgroundColor: status.weather.staleSince || !status.weather.summary ? '#A66332' : '#1E4D45' }}
         />
         <p className="min-w-0">
           <span className="font-medium">Погода у Мутновского (район перевала):</span>{' '}
           {status.weather.summary ? (
-            <span>{status.weather.summary}</span>
+            <span>
+              {status.weather.summary}
+              {status.weather.staleSince && <span className="text-[#5A5C60]"> (архивный прогноз)</span>}
+            </span>
           ) : (
             <span className="text-[#5A5C60]">прогноз обновляется</span>
           )}
