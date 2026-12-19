@@ -100,6 +100,7 @@ describe('подбор жилья Суточно.ру рядом с местом
   it('форматирует типы жилья, подпись и количество вариантов', () => {
     expect(lodgingKindLabel('house')).toBe('Дом');
     expect(lodgingKindLabel('flat')).toBe('Квартира');
+    expect(lodgingKindLabel('Мини-гостиница')).toBe('Мини-гостиница');
     expect(lodgingKindLabel('hotel')).toBe('Отель');
     expect(lodgingKindLabel('unknown')).toBeNull();
     expect(optionsCountLabel(1)).toBe('1 вариант');

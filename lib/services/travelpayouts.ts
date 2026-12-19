@@ -46,7 +46,9 @@ export async function toAffiliateLink(
   url: string,
   subId?: string
 ): Promise<AffiliateResult> {
-  const cached = getCached(url);
+  // Ключ кэша учитывает sub_id: одна ссылка с разной атрибуцией — разные партнёрские URL.
+  const cacheKey = url + '\u0000' + (subId ?? 'kamchatour');
+  const cached = getCached(cacheKey);
   if (cached) return { affiliate_url: cached, cached: true };
 
   if (!TOKEN) {
@@ -82,7 +84,7 @@ export async function toAffiliateLink(
 
     const link = data.result?.links?.[0];
     if (link?.code === 'success' && link.partner_url) {
-      setCached(url, link.partner_url);
+      setCached(cacheKey, link.partner_url);
       return { affiliate_url: link.partner_url, cached: false };
     }
 
