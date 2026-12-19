@@ -11,7 +11,7 @@ import { describe, it, expect, vi } from 'vitest';
 
 vi.mock('@/lib/db-pool', () => ({ pool: { query: vi.fn(async () => ({ rows: [] })) } }));
 
-import { GET } from '@/app/llms.txt/route';
+import { GET } from '@/app/llms-full.txt/route';
 import { agentRequestRulesRu, agentRequestRulesEn } from '@/lib/mcp/agent-request-rules';
 import { paymentRule } from '@/lib/mcp/payment-rule';
 

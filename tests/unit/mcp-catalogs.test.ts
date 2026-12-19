@@ -139,7 +139,7 @@ describe('первоисточники читают список, а не дер
   });
 
   it('llms.txt и /mcp импортируют список; своих идентификаторов в разметке нет', () => {
-    for (const f of ['app/llms.txt/route.ts', 'app/mcp/page.tsx', 'app/.well-known/mcp.json/route.ts']) {
+    for (const f of ['lib/mcp/llms-full.ts', 'app/mcp/page.tsx', 'app/.well-known/mcp.json/route.ts']) {
       const src = read(f);
       expect(src, f).toMatch(/from '@\/lib\/mcp\/catalogs'/);
       expect(src, f).toMatch(/MCP_CATALOGS/);
@@ -148,7 +148,7 @@ describe('первоисточники читают список, а не дер
     const page = read('app/mcp/page.tsx');
     expect(page).toMatch(/В каталогах MCP/);
     expect(page).toMatch(/sameAs: MCP_CATALOGS\.map/);
-    const llms = read('app/llms.txt/route.ts');
+    const llms = read('lib/mcp/llms-full.ts');
     expect(llms).toMatch(/В каталогах:/);
     expect(llms).toMatch(/English: \$\{MCP_TITLE_EN\}/);
   });

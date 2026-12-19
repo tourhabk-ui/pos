@@ -7,7 +7,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const SRC = readFileSync(join(process.cwd(), 'app/llms.txt/route.ts'), 'utf8');
+const SRC = readFileSync(join(process.cwd(), 'lib/mcp/llms-full.ts'), 'utf8');
 
 const WINTER_PAGES = [
   '/novyj-god-na-kamchatke',
@@ -65,7 +65,7 @@ describe('llms.txt: число туров совпадает со ссылкам
         }),
       },
     }));
-    const { GET } = await import('@/app/llms.txt/route');
+    const { GET } = await import('@/app/llms-full.txt/route');
     const text = await (await GET()).text();
     const links = [...text.matchAll(/https:\/\/vedarai\.ru\/catalog\/tours\/[a-z0-9-]+/g)].map((m) => m[0]);
     const unique = new Set(links);

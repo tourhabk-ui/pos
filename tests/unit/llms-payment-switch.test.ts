@@ -22,7 +22,7 @@ vi.mock('@/lib/payments/accepting', () => ({
 }));
 vi.mock('@/lib/db-pool', () => ({ pool: { query: vi.fn(async () => ({ rows: [] })) } }));
 
-import { GET } from '@/app/llms.txt/route';
+import { GET } from '@/app/llms-full.txt/route';
 import { llmsEnFile } from '@/lib/mcp/en-layer';
 import { llmsZhFile } from '@/lib/mcp/zh-layer';
 import { paymentRule, paymentRuleEn, paymentRuleZh } from '@/lib/mcp/payment-rule';

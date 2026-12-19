@@ -83,7 +83,7 @@ describe.runIf(!PLATFORM_ACCEPTS_PAYMENTS)('оплата выключена вл
     // Файлы для агентов (30.10): прежде «оплаты через платформу нет»
     // безусловно; оба положения выключателя держит вызов в
     // llms-payment-switch.test.ts.
-    'app/llms.txt/route.ts',
+    'lib/mcp/llms-full.ts',
     'lib/mcp/en-layer.ts',
     'lib/mcp/zh-layer.ts',
   ])('%s говорит о платеже по выключателю, а не безусловно', (f) => {

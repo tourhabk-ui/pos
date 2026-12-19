@@ -184,6 +184,7 @@ describe('robots.txt: адреса, которые называют агента
     const out: Array<[string, string]> = [];
     const routes: Array<[string, () => Promise<{ GET: (r?: Request) => Promise<Response> | Response }>]> = [
       ['/llms.txt', () => import('@/app/llms.txt/route')],
+      ['/llms-full.txt', () => import('@/app/llms-full.txt/route')],
       ['/llms-en.txt', () => import('@/app/llms-en.txt/route')],
       ['/llms-zh.txt', () => import('@/app/llms-zh.txt/route')],
       ['/.well-known/mcp.json', () => import('@/app/.well-known/mcp.json/route')],

@@ -16,7 +16,7 @@ import { join } from 'node:path';
 
 const ROOT = process.cwd();
 const SITEMAP = readFileSync(join(ROOT, 'lib/seo/sitemap-entries.ts'), 'utf-8');
-const LLMS = readFileSync(join(ROOT, 'app/llms.txt/route.ts'), 'utf-8');
+const LLMS = readFileSync(join(ROOT, 'lib/mcp/llms-full.ts'), 'utf-8');
 
 describe('sitemap: туры существуют для обходчиков', () => {
   it('фильтр — витринные флаги туров, а не фантомный is_visible', () => {

@@ -14,7 +14,7 @@ vi.mock('@/lib/db-pool', () => ({ pool: { query: vi.fn().mockResolvedValue({ row
 import { GET as skillGet } from '@/app/skills/vedar-kamchatka/SKILL.md/route';
 import { GET as indexGet } from '@/app/.well-known/skills/index.json/route';
 import { GET as llmsEnGet } from '@/app/llms-en.txt/route';
-import { GET as llmsGet } from '@/app/llms.txt/route';
+import { GET as llmsGet } from '@/app/llms-full.txt/route';
 import McpLandingPage from '@/app/mcp/page';
 import { vedarSkillMarkdown, VEDAR_SKILL_URL, VEDAR_SKILL_PATH, VEDAR_SKILL_INSTALL_CLAUDE_CODE } from '@/lib/agent/vedar-skill';
 import { PUBLIC_MCP_TOOLS } from '@/lib/mcp/public-tools';

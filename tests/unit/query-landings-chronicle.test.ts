@@ -38,7 +38,7 @@ describe('поверхности летописи', () => {
     expect(src).toContain('/letopis/${a.slug}');
   });
   it('llms.txt — раздел со ссылками на статьи; llms-zh.txt — ссылка на /letopis', () => {
-    expect(read('app/llms.txt/route.ts')).toContain('## Летопись Камчатки');
+    expect(read('lib/mcp/llms-full.ts')).toContain('## Летопись Камчатки');
     expect(llmsZhFile('https://vedarai.ru')).toContain('https://vedarai.ru/letopis');
   });
 });
@@ -70,7 +70,7 @@ describe('парки', () => {
     expect(page).toContain('parkJsonLd');
     expect(page).toContain('canonical');
     expect(read('lib/seo/sitemap-entries.ts')).toContain('/park/${row.slug}');
-    expect(read('app/llms.txt/route.ts')).toContain('## Природные парки');
+    expect(read('lib/mcp/llms-full.ts')).toContain('## Природные парки');
     expect(llmsZhFile('https://vedarai.ru')).toContain('/park/');
   });
 });

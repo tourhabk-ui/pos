@@ -19,7 +19,7 @@ vi.mock('@/lib/db-pool', () => ({
   },
 }));
 
-import { GET } from '@/app/llms.txt/route';
+import { GET } from '@/app/llms-full.txt/route';
 import { WRITE_TOOL_NAMES } from '@/lib/mcp/public-tools';
 
 const COUNT_WORDS: Record<number, string> = { 4: 'четыре', 5: 'пять', 6: 'шесть', 7: 'семь', 8: 'восемь' };

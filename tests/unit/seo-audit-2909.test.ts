@@ -48,7 +48,7 @@ describe('Н3/Н10: нет захардкоженных ссылок /routes/{uu
     expect(code('app/layout.tsx')).not.toMatch(UUID_ROUTE);
   });
   it('llms.txt: места — из places, ссылки /places/, без VIEW agent_route_knowledge', () => {
-    const src = code('app/llms.txt/route.ts');
+    const src = code('lib/mcp/llms-full.ts');
     expect(src).not.toMatch(UUID_ROUTE);
     expect(src).not.toMatch(/FROM agent_route_knowledge/);
     expect(src).toMatch(/FROM places/);

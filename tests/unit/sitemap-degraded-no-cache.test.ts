@@ -14,7 +14,7 @@ const query = vi.fn();
 vi.mock('@/lib/db-pool', () => ({ pool: { query: (...a: unknown[]) => query(...a) } }));
 
 import { GET as sitemapGET } from '@/app/sitemap.xml/route';
-import { GET as llmsGET } from '@/app/llms.txt/route';
+import { GET as llmsGET } from '@/app/llms-full.txt/route';
 import { collectSitemapEntriesWithStatus } from '@/lib/seo/sitemap-entries';
 
 beforeEach(() => {

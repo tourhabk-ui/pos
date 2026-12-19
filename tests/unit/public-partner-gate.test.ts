@@ -422,7 +422,7 @@ const STOREFRONT_READERS: Record<string, { n: number; what: string; ungated?: { 
   'lib/transfers/charter.ts': { n: 2, what: 'список перевозчиков и страница /transfers/[slug]' },
   'lib/transfers/carrier-reviews.ts': { n: 1, what: 'отзывы перевозчика', ungated: { n: 3, why: 'не витрина: выдача ссылки на отзыв по заявке и список отзывов для администратора' } },
   'lib/rental/rental.ts': { n: 2, what: 'список прокатчиков и страница /car-rental/[slug]' },
-  'app/llms.txt/route.ts': { n: 1, what: 'llms.txt — перевозчики' },
+  'lib/mcp/llms-full.ts': { n: 1, what: 'llms.txt — перевозчики' },
   'app/api/tours-feed/route.ts': { n: 1, what: 'фид туров для площадок', ungated: { n: 1, why: 'условие стоит в массиве conditions: publicTourSql и publicPartnerSql' } },
   'app/api/planner/partners/route.ts': { n: 1, what: 'планер — операторы под интересы' },
   'lib/planner/data.ts': { n: 3, what: 'планер — туры операторов' },
