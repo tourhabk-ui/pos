@@ -168,7 +168,7 @@ export default function RouteVerdict({ routeId, data: given, cardWording = false
                   </span>
                 )}
               </span>
-              <span className="mt-0.5 block text-[13px] leading-snug text-[var(--text-secondary)] line-clamp-2">
+              <span className="mt-0.5 block text-[13px] leading-snug text-[var(--text-secondary)] line-clamp-2 group-open/disc:line-clamp-none">
                 {verdict.reason}
               </span>
             </span>

@@ -43,6 +43,7 @@ describe('1. Карточка маршрута: блок опасности св
     expect(html).toContain('<details class="group/disc">');
     expect(html).toContain('Подробнее');
     expect(html).toContain('var(--danger)');
+    expect(html).toContain('group-open/disc:line-clamp-none');
     // Текст предупреждения встречается ровно один раз (в причине, без дубля в Предупреждения:).
     const count = html.split(title).length - 1;
     expect(count).toBe(1);
