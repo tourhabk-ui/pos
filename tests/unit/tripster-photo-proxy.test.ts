@@ -1,20 +1,30 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { GET } from '@/app/api/images/tripster/route';
 import { isPublicApiPath } from '@/lib/auth/public-api-routes';
-import { tripsterPhotoProxyPath } from '@/lib/integrations/tripster-photo-url';
+import { parseTripsterProxyTarget, tripsterPhotoProxyPath } from '@/lib/integrations/tripster-photo-url';
+
+const WEBP_BYTES = new Uint8Array([
+  0x52, 0x49, 0x46, 0x46, 0x10, 0x00, 0x00, 0x00,
+  0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20,
+]);
 
 afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('tripsterPhotoProxyPath', () => {
+describe('tripsterPhotoProxyPath / parseTripsterProxyTarget', () => {
   it('оборачивает валидный URL CDN Tripster в same-origin путь', () => {
     expect(tripsterPhotoProxyPath('https://resize.tripster.ru/abc/800x600.jpg'))
       .toBe('/api/images/tripster?url=https%3A%2F%2Fresize.tripster.ru%2Fabc%2F800x600.jpg');
+    expect(parseTripsterProxyTarget('https://554a875a-71dc-4f5f-b6bf-ae8967f137d5.selcdn.net/thumbs2/x.jpeg'))
+      .toBe('https://554a875a-71dc-4f5f-b6bf-ae8967f137d5.selcdn.net/thumbs2/x.jpeg');
   });
 
-  it('отклоняет чужой хост, http, нестандартный порт и учётные данные', () => {
+  it('отклоняет произвольные поддомены, пути без расширения картинки, http, порт и учётные данные', () => {
     expect(tripsterPhotoProxyPath('https://evil.example/a.jpg')).toBeNull();
+    expect(tripsterPhotoProxyPath('https://other-tenant.selcdn.net/a.jpg')).toBeNull();
+    expect(tripsterPhotoProxyPath('https://experience.tripster.ru/experience/123/')).toBeNull();
+    expect(tripsterPhotoProxyPath('https://resize.tripster.ru/not-an-image')).toBeNull();
     expect(tripsterPhotoProxyPath('http://resize.tripster.ru/a.jpg')).toBeNull();
     expect(tripsterPhotoProxyPath('https://resize.tripster.ru:8443/a.jpg')).toBeNull();
     expect(tripsterPhotoProxyPath('https://user:pass@resize.tripster.ru/a.jpg')).toBeNull();
@@ -29,11 +39,14 @@ describe('GET /api/images/tripster', () => {
     expect(isPublicApiPath('/api/images/tripster', 'POST')).toBe(false);
   });
 
-  it('отдаёт 400 на отсутствующий, чужой или невалидный url без похода в сеть', async () => {
+  it('отдаёт 400 на отсутствующий, чужой или неразрешённый url без похода в сеть', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
     for (const q of [
       '',
       '?url=https://evil.example/x.jpg',
+      '?url=https://other-tenant.selcdn.net/x.jpg',
+      '?url=https://experience.tripster.ru/api/v2/test.jpg',
+      '?url=https://resize.tripster.ru/path/without-ext',
       '?url=http://resize.tripster.ru/x.jpg',
       '?url=https://resize.tripster.ru:8443/x.jpg',
       '?url=javascript:alert(1)',
@@ -44,14 +57,13 @@ describe('GET /api/images/tripster', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it('проксирует валидное фото Tripster с cache-control и nosniff, без редиректов', async () => {
-    const bytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0]);
+  it('проксирует валидное фото Tripster с проверкой сигнатуры, cache-control и nosniff, без редиректов', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response(bytes, {
+      new Response(WEBP_BYTES, {
         status: 200,
         headers: {
           'content-type': 'image/webp',
-          'content-length': String(bytes.byteLength),
+          'content-length': String(WEBP_BYTES.byteLength),
           etag: '"abc"',
         },
       }),
@@ -69,17 +81,25 @@ describe('GET /api/images/tripster', () => {
     expect((fetchSpy.mock.calls[0]?.[1] as RequestInit | undefined)?.redirect).toBe('manual');
   });
 
-  it('не отдаёт SVG или HTML с upstream — откатывается на image/jpeg', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response('<svg></svg>', {
+  it('отклоняет SVG, HTML, поддельные байты и слишком большие ответы (502)', async () => {
+    const target = 'https://cdn.tripster.ru/photos/1.jpg';
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response('<svg></svg>', { status: 200, headers: { 'content-type': 'image/svg+xml' } }),
+    );
+    expect((await GET(new Request('https://vedarai.ru/api/images/tripster?url=' + encodeURIComponent(target)))).status).toBe(502);
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response('not-actually-a-jpeg', { status: 200, headers: { 'content-type': 'image/jpeg' } }),
+    );
+    expect((await GET(new Request('https://vedarai.ru/api/images/tripster?url=' + encodeURIComponent(target)))).status).toBe(502);
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(WEBP_BYTES, {
         status: 200,
-        headers: { 'content-type': 'image/svg+xml' },
+        headers: { 'content-type': 'image/webp', 'content-length': String(10 * 1024 * 1024) },
       }),
     );
-    const target = 'https://cdn.tripster.ru/photos/1.jpg';
-    const res = await GET(new Request('https://vedarai.ru/api/images/tripster?url=' + encodeURIComponent(target)));
-    expect(res.status).toBe(200);
-    expect(res.headers.get('content-type')).toBe('image/jpeg');
-    expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+    expect((await GET(new Request('https://vedarai.ru/api/images/tripster?url=' + encodeURIComponent(target)))).status).toBe(502);
   });
 });
