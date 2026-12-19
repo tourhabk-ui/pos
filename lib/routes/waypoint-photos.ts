@@ -32,7 +32,10 @@ export const WAYPOINT_PHOTOS_SQL = `
        AND p.is_visible = TRUE
        AND p.merged_into_id IS NULL
        AND p.ark_id IS NOT NULL
-       AND COALESCE(to_jsonb(rw)->>'link_kind', 'unknown') <> 'nearby'
+       -- Строго проверенные точки пути (19.12): неразмеченные unknown-связи
+       -- (например, Долина гейзеров в 185 км от смотровой на Тихий океан)
+       -- не должны подставлять чужие фото на карточку маршрута.
+       AND COALESCE(to_jsonb(rw)->>'link_kind', 'unknown') = 'waypoint'
      GROUP BY p.ark_id, p.name
   )
   SELECT u.url, u.author, wp.name AS place_name,

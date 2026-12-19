@@ -387,7 +387,7 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
   const showTours = toursState === 'failed' || place.tours.length > 0;
   const toursBadge = placeToursBadge(place.tours, toursState);
   const routeBrief = placeRouteBrief(place);
-  const hasNext = place.routes.length > 0 || (showTours && !isPlaceFirstSample(slug));
+  const hasNext = place.routes.length > 0;
   // Примечание о турах через несколько мест и «Рядом» — ниже Tripster (слово владельца 19.12).
   const showMultiNote = toursState === 'ok' && place.tours.length > 0;
 
@@ -725,17 +725,20 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
                 </ul>
               </div>
             ))}
-            {/* Туры к месту — тем же блоком, что прежде (род связи, сбой загрузки,
-                «место не продаётся»): заголовок «туры» в title обещает именно его. */}
-            {showTours && !placeFirst && (
-              <PlaceTours
-                tours={place.tours}
-                state={toursState}
-                day={place.toursDay ?? offerOrderDay()}
-                placeName={place.name}
-              />
-            )}
           </Block>
+        )}
+
+        {/* Туры к месту — отдельной карточкой после «Маршруты и места рядом»
+            (19.12: не прилипают внутри чужой карточки, отдельный отступ и рамка). */}
+        {showTours && !placeFirst && (
+          <div className="mx-4 mt-3 rounded-xl border border-[var(--border)] bg-[var(--bg-card)] p-3.5 sm:p-5">
+            <PlaceTours
+              tours={place.tours}
+              state={toursState}
+              day={place.toursDay ?? offerOrderDay()}
+              placeName={place.name}
+            />
+          </div>
         )}
 
         {placeFirst && <AvachQuieter />}

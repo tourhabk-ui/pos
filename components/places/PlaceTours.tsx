@@ -189,10 +189,7 @@ export default function PlaceTours({ tours, state, day, placeName }: Props) {
 
 function ListTitle({ title }: { title: string }) {
   return (
-    <h2
-      className="text-lg font-bold text-[var(--text-primary)] flex items-center gap-2"
-      style={{ fontFamily: 'var(--font-playfair)' }}
-    >
+    <h2 className="text-[17px] sm:text-xl font-bold leading-snug text-[var(--text-primary)] flex items-center gap-2">
       <Compass className="w-5 h-5 text-[var(--accent)] shrink-0" aria-hidden /> {title}
     </h2>
   );
