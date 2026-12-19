@@ -28,6 +28,7 @@ import { calculatedLine } from '@/lib/map/line-standard';
 import { calculatedCarToLeafletCoordinates, type CalculatedCarRoute } from '@/lib/on-route/calculated-route';
 import type { RouteBuildResult } from '@/lib/on-route/route-build';
 import { geolocationOnce } from '@/lib/geo/current-position';
+import type { PlaceRouteBrief } from './place-route-brief';
 
 const LeafletMap = dynamic(() => import('@/components/shared/LeafletMap'), { ssr: false });
 
@@ -58,6 +59,11 @@ interface Props {
    * выше.
    */
   hideIdleTrigger?: boolean;
+  /**
+   * Реальная сводка по месту для «Навигатора» (сложность, протяжённость,
+   * что необходимо — слово владельца 19.12). Пустые поля не выводятся.
+   */
+  brief?: PlaceRouteBrief | null;
 }
 
 /**
@@ -128,7 +134,37 @@ export function locateFailureText(code: number | undefined): string {
   return 'Не удалось определить ваше местоположение';
 }
 
-export function PlaceOwnRoute({ lat, lng, name, autoStart = false, hideIdleTrigger = false }: Props) {
+function RouteBriefSummary({ brief }: { brief?: PlaceRouteBrief | null }) {
+  if (!brief) return null;
+  if (!brief.difficulty && brief.distanceKm == null && brief.required.length === 0) return null;
+  return (
+    <dl
+      data-place-route-brief
+      className="mb-2 space-y-1 rounded-lg border border-[var(--border)] bg-[var(--bg-hover)] px-3 py-2 text-xs text-[var(--text-secondary)]"
+    >
+      {brief.distanceKm != null && (
+        <div className="flex flex-wrap gap-x-1.5">
+          <dt className="font-semibold text-[var(--text-primary)]">Протяжённость:</dt>
+          <dd className="tabular-nums">{brief.distanceKm} км</dd>
+        </div>
+      )}
+      {brief.difficulty && (
+        <div className="flex flex-wrap gap-x-1.5">
+          <dt className="font-semibold text-[var(--text-primary)]">Сложность:</dt>
+          <dd>{brief.difficulty}</dd>
+        </div>
+      )}
+      {brief.required.length > 0 && (
+        <div className="flex flex-wrap gap-x-1.5">
+          <dt className="font-semibold text-[var(--text-primary)]">Что необходимо:</dt>
+          <dd>{brief.required.join(' · ')}</dd>
+        </div>
+      )}
+    </dl>
+  );
+}
+
+export function PlaceOwnRoute({ lat, lng, name, autoStart = false, hideIdleTrigger = false, brief = null }: Props) {
   const [state, setState] = useState<State>({ phase: 'idle' });
 
   const build = useCallback(function build() {
@@ -218,8 +254,11 @@ export function PlaceOwnRoute({ lat, lng, name, autoStart = false, hideIdleTrigg
 
   if (state.phase === 'locating' || state.phase === 'building') {
     return (
-      <div className="rounded-lg border border-[var(--border)] bg-[var(--bg-card)] px-4 py-3 text-sm text-[var(--text-secondary)]">
-        {state.phase === 'locating' ? 'Определяем ваше местоположение…' : 'Считаем путь пешком и на машине…'}
+      <div className="rounded-lg border border-[var(--border)] bg-[var(--bg-card)] px-4 py-3">
+        <RouteBriefSummary brief={brief} />
+        <p className="text-sm text-[var(--text-secondary)]">
+          {state.phase === 'locating' ? 'Определяем ваше местоположение…' : 'Считаем путь пешком и на машине…'}
+        </p>
       </div>
     );
   }
@@ -233,6 +272,7 @@ export function PlaceOwnRoute({ lat, lng, name, autoStart = false, hideIdleTrigg
     const coords = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
     return (
       <div className="rounded-lg border border-[var(--border)] bg-[var(--bg-card)] px-4 py-3">
+        <RouteBriefSummary brief={brief} />
         <p className="text-sm text-[var(--text-secondary)]">{state.message}</p>
         <p className="mt-2 text-xs text-[var(--text-secondary)]">
           {/* Чья координата — названо (03.10): на карточке маршрута это
@@ -282,6 +322,7 @@ export function PlaceOwnRoute({ lat, lng, name, autoStart = false, hideIdleTrigg
   if (outcome.kind === 'refused') {
     return (
       <div>
+        <RouteBriefSummary brief={brief} />
         {tabs}
         <div className="rounded-lg border border-[var(--border)] bg-[var(--bg-card)] px-4 py-3">
           <p className="text-sm text-[var(--text-secondary)]">{outcome.message}</p>
@@ -295,6 +336,7 @@ export function PlaceOwnRoute({ lat, lng, name, autoStart = false, hideIdleTrigg
   if (!leafletLine || !route.mayDisplay) {
     return (
       <div>
+        <RouteBriefSummary brief={brief} />
         {tabs}
         <div className="rounded-lg border border-[var(--border)] bg-[var(--bg-card)] px-4 py-3">
           <p className="text-sm text-[var(--text-secondary)]">
@@ -338,6 +380,7 @@ export function PlaceOwnRoute({ lat, lng, name, autoStart = false, hideIdleTrigg
 
   return (
     <div>
+      <RouteBriefSummary brief={brief} />
       {tabs}
       {outcome.title && (
         <p className="text-sm font-semibold mb-2 text-[var(--text-primary)]">{outcome.title}</p>

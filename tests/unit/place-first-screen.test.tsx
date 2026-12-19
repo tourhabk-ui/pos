@@ -41,13 +41,13 @@ const ESSENCE = 'Три скалы-кекура на входе в Авачин�
 const BODY = 'По легенде, это были три брата.\nСкалы сложены осадочными туфами.';
 
 describe('одна кнопка маршрута', () => {
-  it('три кнопки первого экрана по 44 px: «Навигатор», «В закладки», «Поделиться»', () => {
+  it('три кнопки первого экрана по 44 px: «Навигатор», «Хочу сюда», «Поделиться»', () => {
     // Карточка v2 (макет Эскиза, 12.12): строка вместо липкой шапки действий.
     render(<PlaceActionsRow placeId="p" name="Скалы Три Брата" />);
     const buttons = screen.getAllByRole('button');
     expect(buttons.length).toBe(3);
     expect(screen.getByRole('button', { name: 'Навигатор' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'В закладки' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Хочу сюда' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Поделиться' })).toBeTruthy();
     for (const b of buttons) expect(b.className).toMatch(/\bh-11\b/);
     // Чужих навигаторов нет: кнопка — не ссылка наружу.

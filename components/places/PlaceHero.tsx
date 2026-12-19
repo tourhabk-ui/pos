@@ -68,9 +68,14 @@ interface Props {
    * владельца, у него пустой alt. Не задан — для всех кадров действует photoAlt.
    */
   photoAltEmptyFor?: (src: string) => boolean;
+  /**
+   * Компактная плашка «Туры сюда от … ₽» поверх фото со ссылкой на #tours
+   * (слово владельца 19.12). Считается строго по турам операторов, без Tripster.
+   */
+  toursBadge?: { href: string; label: string } | null;
 }
 
-export default function PlaceHero({ placeId, name, heading, locationType, lat, lng, photoUrl, photoCount, images, facts, onCurrentChange, credit, captionFor, compact = false, photoAlt, photoAltEmptyFor }: Props) {
+export default function PlaceHero({ placeId, name, heading, locationType, lat, lng, photoUrl, photoCount, images, facts, onCurrentChange, credit, captionFor, compact = false, photoAlt, photoAltEmptyFor, toursBadge }: Props) {
   const [copied, setCopied] = useState(false);
   const [currentIdx, setCurrentIdx] = useState(0);
   // Просмотрщик на весь экран: номер кадра, с которого открыт, или null.
@@ -230,7 +235,9 @@ export default function PlaceHero({ placeId, name, heading, locationType, lat, l
 
       {/* Top bar */}
       <div className={compact
-        ? 'absolute top-0 left-0 right-0 flex items-center justify-end px-3 pt-2 z-20 pointer-events-none [&>*]:pointer-events-auto'
+        ? (toursBadge
+            ? 'absolute top-0 left-0 right-0 flex flex-wrap items-center justify-between gap-1.5 px-3 pt-2 z-20 pointer-events-none [&>*]:pointer-events-auto'
+            : 'absolute top-0 left-0 right-0 flex items-center justify-end px-3 pt-2 z-20 pointer-events-none [&>*]:pointer-events-auto')
         : 'absolute top-0 left-0 right-0 flex items-center justify-between px-4 pt-20 pb-4 z-20 pointer-events-none [&>*]:pointer-events-auto'}>
         {!compact && <Link
           href="/places"
@@ -238,6 +245,15 @@ export default function PlaceHero({ placeId, name, heading, locationType, lat, l
         >
           <ArrowLeft className="w-3.5 h-3.5" /> Все места
         </Link>}
+        {compact && toursBadge && (
+          <a
+            href={toursBadge.href}
+            data-place-tours-badge
+            className="inline-flex items-center rounded-full border border-white/20 bg-[rgba(15,23,42,0.85)] px-2.5 py-1.5 text-xs font-semibold leading-none text-white whitespace-nowrap shadow-sm transition-colors hover:bg-[rgba(15,23,42,0.95)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+          >
+            {toursBadge.label}
+          </a>
+        )}
 
         <div className="flex items-center gap-2">
           {/* Координаты — прибор, а не заголовок. До 14.09 они стояли
