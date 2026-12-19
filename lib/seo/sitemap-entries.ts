@@ -248,3 +248,371 @@ export async function collectSitemapEntriesWithStatus(): Promise<{ entries: Meta
       url: `${BASE}/places/${row.slug ?? row.ark_id}`,
       lastModified: row.updated_at,
       changeFrequency: 'weekly' as const,
+      priority: LOCATION_PRIORITY[row.location_type ?? ''] ?? 0.65,
+    }));
+  } catch (e) {
+    fail('места', e);
+  }
+
+  // Страницы статей (11.08). Оглавление без страниц — половина работы:
+  // обходчик увидел бы раздел и ни одного текста в нём.
+  let articlePages: MetadataRoute.Sitemap = [];
+  let articlesUnread = false;
+  try {
+    const { rows } = await pool.query<{ slug: string; updated_at: Date; source_url: string | null }>(`
+      SELECT slug, updated_at, source_url
+      FROM articles
+      WHERE is_visible = TRUE
+      ORDER BY updated_at DESC
+      LIMIT 500
+    `);
+    // Копии источника (noindex, аудит 20.11) в карту не идут: slug в списке
+    // lib/articles/noindex или источник — kamchatkaland.ru. Переписанные
+    // (миграция 1471) возвращаются с lastmod = updated_at записи.
+    // Статья с canonical на посадочную (LANDING_CANONICAL) в карту не идёт.
+    articlePages = rows.filter((row) => isArticleIndexable(row.slug, row.source_url) && !LANDING_CANONICAL[`/articles/${row.slug}`]).map((row) => ({
+      url: `${BASE}/articles/${row.slug}`,
+      lastModified: row.updated_at,
+      changeFrequency: 'monthly' as const,
+      priority: 0.6,
+    }));
+  } catch (e) {
+    // Без статей, а не выдуманный список адресов — но отказ виден.
+    articlesUnread = true;
+    fail('статьи', e);
+  }
+
+  // Динамические страницы: все видимые маршруты kamchatka_routes
+  let routePages: MetadataRoute.Sitemap = [];
+  try {
+    // id — в пространстве VIEW, COALESCE(ark_id, id): им карточка /routes/[id]
+    // ищет маршрут по UUID. Голый kr.id у записи с заполненным ark_id там не
+    // находится — адрес маршрута без slug отвечал бы 404 (тот же дефект, что
+    // чинили в /api/trending; аудит SEO 29.09, вечер).
+    const { rows } = await pool.query<{
+      id: string;
+      slug: string | null;
+      updated_at: Date;
+    }>(`
+      SELECT COALESCE(kr.ark_id, kr.id) AS id, kr.slug, kr.updated_at
+      FROM kamchatka_routes kr
+      WHERE (kr.is_visible = TRUE OR kr.is_visible IS NULL)
+        AND kr.merged_into_id IS NULL
+        -- Двойник места отвечает 308 на /places/{slug} (решение владельца
+        -- 29.09): адрес с редиректом sitemap не предлагает.
+        AND NOT EXISTS (SELECT 1 FROM places tp WHERE tp.slug = kr.slug AND tp.is_visible = TRUE)
+        -- Статья-двойник «kl-*» отвечает 308 на /articles/{slug} (аудит 02.10):
+        -- тот же текст лежал под двумя адресами, второй — с разметкой маршрута.
+        AND NOT EXISTS (SELECT 1 FROM articles ta WHERE ta.is_visible = TRUE AND kr.slug = 'kl-' || ta.slug)
+      ORDER BY kr.updated_at DESC
+      LIMIT 2000
+    `);
+
+    // Маршрут с canonical на посадочную (LANDING_CANONICAL) sitemap не предлагает.
+    routePages = rows.filter(row => !LANDING_CANONICAL[`/routes/${row.slug ?? row.id}`] && routeInSitemap(row.slug)).map(row => ({
+      url: `${BASE}/routes/${row.slug ?? row.id}`,
+      lastModified: row.updated_at,
+      changeFrequency: 'weekly' as const,
+      priority: 0.7,
+    }));
+  } catch (e) {
+    fail('маршруты', e);
+  }
+
+  // Детальные страницы жилья /accommodations/[id]
+  let accommodationPages: MetadataRoute.Sitemap = [];
+  try {
+    const { rows } = await pool.query<{ id: string; updated_at: Date }>(
+      `SELECT id, updated_at FROM accommodations
+       WHERE ${publicAccommodationSql('')}
+       ORDER BY updated_at DESC LIMIT 500`
+    );
+    accommodationPages = rows.map(row => ({
+      url: `${BASE}/accommodations/${row.id}`,
+      lastModified: row.updated_at,
+      changeFrequency: 'weekly' as const,
+      priority: 0.7,
+    }));
+  } catch (e) {
+    fail('жильё', e);
+  }
+
+  // Реестр гидов: пока одобренных платформой гидов нет, /guides — пустая
+  // страница «профили на проверке» (перепись 13.10: 49 слов), и в sitemap
+  // её не предлагаем, как пустой раздел жилья. Не смогли спросить — раздел
+  // остаётся: «не знаю» не равно «пусто» (§4.0).
+  let publicGuides: number | null = null;
+  try {
+    const { rows } = await pool.query<{ n: number }>(
+      `SELECT COUNT(*)::int AS n FROM partners p WHERE ${publicGuideWhere('p')}${registryAdvertSql('p')}`
+    );
+    publicGuides = rows[0]?.n ?? 0;
+  } catch (e) {
+    fail('гиды', e);
+  }
+
+  // Маркетплейс-туры. Раньше фильтр шёл по is_visible — колонке PLACES,
+  // которой у operator_tours нет: запрос падал, catch молчал, и в sitemap
+  // не было НИ ОДНОЙ карточки тура (аудит «как ИИ видят Ведар», 08.08 —
+  // обходчики не находили каталог). Витринные флаги туров — is_active и
+  // is_published (837).
+  let marketplacePages: MetadataRoute.Sitemap = [];
+  try {
+    // Тот же предикат и та же связка с партнёром, что у витрины и карточки
+    // (lib/tours/public-visibility, tour-detail-query): срез 02.10 — в
+    // sitemap 12 туров, на /about 11; тур без строки партнёра карточкой
+    // не открывается, и в sitemap ему не место.
+    const { rows } = await pool.query<{ id: string; slug: string | null; updated_at: Date }>(
+      `SELECT ot.id, ot.slug, ot.updated_at FROM operator_tours ot
+       JOIN partners p ON ot.operator_id = p.id
+       WHERE ${publicTourSql('ot')}
+       ORDER BY ot.updated_at DESC LIMIT 500`
+    );
+    marketplacePages = rows.map(row => ({
+      url: `${BASE}${tourPath(row)}`,
+      lastModified: row.updated_at,
+      changeFrequency: 'weekly' as const,
+      priority: 0.85,
+    }));
+  } catch (e) {
+    // Молчаливый catch прятал сломанный фильтр — теперь причину видно в логах.
+    fail('туры', e);
+  }
+
+  // Подборки (collections)
+  let collectionPages: MetadataRoute.Sitemap = [];
+  try {
+    const { rows } = await pool.query<{ slug: string; updated_at: Date }>(
+      `SELECT slug, updated_at FROM collections
+       WHERE is_public = true
+       ORDER BY updated_at DESC LIMIT 200`
+    );
+    collectionPages = rows.map(row => ({
+      url: `${BASE}/collections/${row.slug}`,
+      lastModified: row.updated_at,
+      changeFrequency: 'weekly' as const,
+      priority: 0.7,
+    }));
+  } catch (e) {
+    // Молчал годами: колонка называлась is_published, а в таблице is_public —
+    // подборки не попадали в sitemap ни разу, и отличить это от «таблицы нет»
+    // было нечем.
+    fail('подборки', e);
+  }
+
+  // Профили операторов и гидов с турами /operators/[slug]. Правило — в
+  // lib/seo/partner-sitemap (09.11): страница открывается только при
+  // is_public (без него sitemap раздавал 404, Н9); гид — с туром на витрине;
+  // тестовый стенд — никогда.
+  let operatorPages: MetadataRoute.Sitemap = [];
+  try {
+    const rows = await partnerSitemapRows(pool);
+    operatorPages = rows.map(row => ({
+      url: `${BASE}/operators/${row.slug}`,
+      lastModified: row.updated_at,
+      changeFrequency: 'weekly' as const,
+      priority: 0.65,
+    }));
+  } catch (e) {
+    // То же самое: фильтр стоял по partner_type, которого в partners нет —
+    // профили операторов в sitemap не попадали, и отказ был не виден.
+    fail('операторы', e);
+  }
+
+  // Страницы перевозчиков /transfers/[slug] (стандарт карточки трансфера,
+  // 13.10). Условие то же, что у самой страницы: публичный партнёр категории
+  // transfer со slug — иначе sitemap раздавал бы адреса, отвечающие 404.
+  let carrierPages: MetadataRoute.Sitemap = [];
+  try {
+    const { rows } = await pool.query<{ slug: string; updated_at: Date }>(
+      `SELECT slug, updated_at FROM partners
+       WHERE category = 'transfer' AND slug IS NOT NULL AND ${publicPartnerSql('')}
+       ORDER BY updated_at DESC LIMIT 200`
+    );
+    carrierPages = rows.map(row => ({
+      url: `${BASE}${carrierPagePath(row.slug)}`,
+      lastModified: row.updated_at,
+      changeFrequency: 'weekly' as const,
+      priority: 0.6,
+    }));
+  } catch (e) {
+    fail('перевозчики', e);
+  }
+
+  // Страницы прокатчиков /car-rental/[slug] (витрина проката, 23.10). Условие
+  // то же, что у самой страницы: публичный партнёр со slug и живым прайсом
+  // проката — не категория карточки («Лагуна Прокат» заведена перевозчиком).
+  let rentalPages: MetadataRoute.Sitemap = [];
+  try {
+    const { rows } = await pool.query<{ slug: string; updated_at: Date }>(
+      `SELECT p.slug, p.updated_at FROM partners p
+       WHERE p.slug IS NOT NULL AND ${publicPartnerSql('p')}
+         AND ${HAS_ACTIVE_RENTAL_OFFERS_SQL('p')}
+       ORDER BY p.updated_at DESC LIMIT 200`
+    );
+    // Прокатчик под паузой (lib/rental/site-pause) в sitemap не стоит: его
+    // страница открывается только по прямой ссылке из MCP и A2A.
+    rentalPages = rentalOnSite(rows).shown.map(row => ({
+      url: `${BASE}${rentalPagePath(row.slug)}`,
+      lastModified: row.updated_at,
+      changeFrequency: 'weekly' as const,
+      priority: 0.6,
+    }));
+  } catch (e) {
+    fail('прокатчики', e);
+  }
+
+  // Карточки парков (01.10): с серверной отрисовкой у них есть содержимое —
+  // прежде страница собиралась в браузере, и поисковик видел 12–13 слов.
+  let parkPages: MetadataRoute.Sitemap = [];
+  try {
+    const { rows } = await pool.query<{ slug: string; updated_at: Date }>(
+      `SELECT slug, updated_at FROM parks
+       WHERE is_active = true
+       ORDER BY display_name LIMIT 50`
+    );
+    parkPages = rows.map(row => ({
+      url: `${BASE}/park/${row.slug}`,
+      lastModified: row.updated_at,
+      changeFrequency: 'monthly' as const,
+      priority: 0.75,
+    }));
+  } catch (e) {
+    fail('парки', e);
+  }
+
+  // Китайские страницы из базы. Туры — все живые (китайские факты, не
+  // дожидаясь перевода прозы). Места — только со свежим переводом: иначе под
+  // китайским адресом был бы русский текст. Переводы не прочитались — туры
+  // остаются (они от таблицы не зависят), места не выдаются за «переводов нет».
+  // Адреса собирает тот же zhPageUrls, что у пинга IndexNow.
+  let zhDetailPages: MetadataRoute.Sitemap = [];
+  const zhDetailToPages = (detail: { path: string; lastModified: Date | null }[]): MetadataRoute.Sitemap => {
+    const lastmod = new Map(detail.map((d) => [`${BASE}${d.path}`, d.lastModified]));
+    return zhPageUrls(BASE, detail.map((d) => d.path))
+      .filter((url) => lastmod.has(url))
+      .map((url) => ({
+        url,
+        lastModified: lastmod.get(url) ?? undefined,
+        changeFrequency: 'weekly' as const,
+        priority: 0.6,
+      }));
+  };
+  try {
+    zhDetailPages = zhDetailToPages(await loadZhDetailEntries());
+  } catch (e) {
+    if (e instanceof ZhTranslationsUnread) {
+      fail('переводы китайских мест', e);
+      zhDetailPages = zhDetailToPages(e.tours);
+    } else {
+      fail('китайские страницы', e);
+    }
+  }
+
+  // Пустой раздел жилья — тонкая страница с обещанием «реальных цен»: пока нет
+  // ни одного опубликованного объекта, в sitemap её не предлагаем (Н9).
+  const staticLive = staticPages
+    .filter((p) => accommodationPages.length > 0 || p.url !== `${BASE}/accommodations`)
+    // Оглавление статей закрыто noindex, пока в индексе нет ни одной статьи
+    // (lib/articles/noindex). Секция не прочиталась — оглавление остаётся.
+    .filter((p) => articlePages.length > 0 || articlesUnread || p.url !== `${BASE}/articles`)
+    .filter((p) => publicGuides !== 0 || p.url !== `${BASE}/guides`);
+
+  // Страница-список меняется, когда меняется её содержимое. `new Date()` у
+  // /places, /routes, /catalog говорил «изменено сейчас» на каждом запросе
+  // sitemap — и поисковик учится не верить lastmod сайта целиком (аудит
+  // 01.10). Секция не прочиталась — у списка остаётся прежняя дата.
+  const listOf: Array<[string, MetadataRoute.Sitemap]> = [
+    [`${BASE}/places`, placesPages],
+    [`${BASE}/routes`, routePages],
+    [`${BASE}/catalog`, marketplacePages],
+    [`${BASE}/hub/fishing`, marketplacePages],
+    [`${BASE}/accommodations`, accommodationPages],
+    [`${BASE}/collections`, collectionPages],
+    [`${BASE}/operators`, operatorPages],
+    [`${BASE}/articles`, articlePages],
+    [`${BASE}/park`, parkPages],
+    [`${BASE}/calendar`, marketplacePages],
+  ];
+  for (const [url, section] of listOf) {
+    const at = latestModified(section);
+    const page = staticLive.find((e) => e.url === url);
+    if (at && page) page.lastModified = at;
+  }
+  // Живые страницы (/, /safety, /svodka, /flights и др.): lastmod —
+  // время СНИМКА их данных или дата правки записей, из которых они считаются, а
+  // не время запроса карты (Сыщик 05.12; прежде у 18 адресов стоял `new Date()`,
+  // и поисковик перестаёт верить lastmod сайта целиком). Времени нет — у адреса
+  // нет `<lastmod>`, а не «сейчас». Источники и правила — lib/seo/live-snapshot.
+  {
+    const snapshots = await loadLiveSnapshotTimes();
+    const live = liveLastmods(
+      snapshots,
+      { tours: latestModified(marketplacePages), stays: latestModified(accommodationPages) },
+      BASE,
+    );
+    for (const page of staticLive) {
+      if (!live.has(page.url)) continue;
+      const at = live.get(page.url);
+      if (at) page.lastModified = at;
+      else delete page.lastModified;
+    }
+  }
+  // Хаб /park: вводный текст (21.11) — тоже правка страницы; дата — позднейшая
+  // из записей парков и ревизии текста.
+  {
+    const hub = staticLive.find((e) => e.url === `${BASE}/park`);
+    const rev = new Date(`${PARK_HUB_TEXT_REVISION}T00:00:00Z`);
+    if (hub && (!hub.lastModified || new Date(hub.lastModified) < rev)) hub.lastModified = rev;
+  }
+  // Посадочные под запросы — списки туров (и одна — перевозчиков). Дата — самое
+  // позднее изменение туров и перевозчиков; не прочиталось ничего — даты нет
+  // вовсе: «не знаю» честнее, чем «изменено сейчас» (§4.0).
+  const landingAt = latestModified([...marketplacePages, ...carrierPages]);
+  if (landingAt) {
+    const landingUrls = new Set(QUERY_LANDINGS.map((l) => `${BASE}${l.path}`));
+    for (const page of staticLive) if (landingUrls.has(page.url)) page.lastModified = landingAt;
+  }
+  // Апгрейды посадочных Сыщика (страница жила раньше, текст — посадочной):
+  // lastmod — дата ревизии текста, та же, что Article.dateModified на странице
+  // (Сыщик 21.11: у /dolina-gejzerov-ekskursiya стояла дата туров, у Паратунки —
+  // дата записи места).
+  const upgradeAt = new Map(LANDINGS.filter((l) => l.type === 'upgrade').map((l) => [`${BASE}${l.path}`, new Date(`${l.date}T00:00:00Z`)]));
+  for (const page of [...staticLive, ...placesPages]) {
+    const at = upgradeAt.get(page.url);
+    if (at) page.lastModified = at;
+  }
+
+  const entries: MetadataRoute.Sitemap = [
+    ...staticLive,
+    ...categoryPages,
+    ...placesPages,
+    ...articlePages,
+    ...routePages,
+    ...accommodationPages,
+    ...marketplacePages,
+    ...collectionPages,
+    ...operatorPages,
+    ...carrierPages,
+    ...rentalPages,
+    ...parkPages,
+    ...zhDetailPages,
+  ];
+  return { entries: tourFirstOrder(entries, BASE), degraded };
+}
+
+/** Только записи — для IndexNow bulk, которому полнота не нужна для ответа. */
+export async function collectSitemapEntries(): Promise<MetadataRoute.Sitemap> {
+  return (await collectSitemapEntriesWithStatus()).entries;
+}
+
+/** Самая поздняя дата изменения в секции; `null` — дат нет. */
+export function latestModified(section: MetadataRoute.Sitemap): Date | null {
+  let max: number | null = null;
+  for (const e of section) {
+    if (e.lastModified == null) continue;
+    const t = new Date(e.lastModified).getTime();
+    if (!Number.isNaN(t) && (max === null || t > max)) max = t;
+  }
+  return max === null ? null : new Date(max);
+}
