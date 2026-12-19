@@ -76,7 +76,8 @@ describe('пять чистых блоков', () => {
   it('первый экран, «О месте и как добраться», «Опасности и связь», «Маршруты и места рядом», FAQ — по порядку', async () => {
     const { container } = await card(PLACE);
     const blocks = [...container.querySelectorAll('[data-place-block]')].map((b) => b.getAttribute('data-place-block'));
-    expect(blocks).toEqual(['first-screen', 'about', 'safety', 'next', 'faq']);
+    // «Рядом» — отдельной карточкой ниже Tripster (слово владельца 19.12).
+    expect(blocks).toEqual(['first-screen', 'about', 'safety', 'next', 'nearby', 'faq']);
     const h2 = [...container.querySelectorAll('h2')].map((h) => h.textContent);
     expect(h2).toEqual(['О месте и как добраться', 'Опасности и связь', 'Маршруты и места рядом', 'Вопросы и ответы']);
     // Старых разделов-дублей нет.
@@ -88,7 +89,7 @@ describe('пять чистых блоков', () => {
       { id: 'r9', slug: 'x', title: 'Вулкан Мутновский', activityType: 'hiking', difficulty: 'medium', distanceKm: null, distanceWithApproachKm: 11, durationHours: null, linkKind: 'waypoint' },
     ] } as unknown as PlaceData;
     const { container } = await card(long);
-    const metas = [...container.querySelectorAll('[data-place-block="next"] [data-place-link-meta]')];
+    const metas = [...container.querySelectorAll('[data-place-block="next"] [data-place-link-meta], [data-place-block="nearby"] [data-place-link-meta]')];
     expect(metas.length).toBe(2);
     const route = metas[0];
     expect(route.textContent).toContain('11 км вместе с подъездом');
@@ -137,8 +138,7 @@ describe('пять чистых блоков', () => {
 
   it('блок 4 — одни SSR-ссылки, без вложенных <a>', async () => {
     const { container } = await card(PLACE);
-    const next = container.querySelector('#place-next')!;
-    const hrefs = [...next.querySelectorAll('a')].map((a) => a.getAttribute('href'));
+    const hrefs = [...container.querySelectorAll('#place-next a, [data-place-block="nearby"] a')].map((a) => a.getAttribute('href'));
     expect(hrefs).toEqual(['/routes/vulkan-mutnovskiy-874283be', '/routes/dachnye', '/places/fumarola']);
     expect(container.querySelectorAll('a a').length).toBe(0);
   });

@@ -386,7 +386,9 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
   const showTours = toursState === 'failed' || place.tours.length > 0;
   const toursBadge = placeToursBadge(place.tours, toursState);
   const routeBrief = placeRouteBrief(place);
-  const hasNext = place.routes.length > 0 || showTours || place.nearby.length > 0;
+  const hasNext = place.routes.length > 0 || (showTours && !isPlaceFirstSample(slug));
+  // Примечание о турах через несколько мест и «Рядом» — ниже Tripster (слово владельца 19.12).
+  const showMultiNote = toursState === 'ok' && place.tours.length > 0;
 
   // Вопросы и ответы (слово владельца 17.11) — словами этой же карточки. У
   // места с посадочной FAQPage один — из её текста (Сыщик 21.11).
@@ -725,8 +727,32 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
                 placeName={place.name}
               />
             )}
+          </Block>
+        )}
+
+        {placeFirst && <AvachQuieter />}
+
+        {/* Экскурсии на Tripster — отдельная карточка после «Маршруты и места рядом»,
+            перед «Вопросы и ответы» (макет Эскиза, слово владельца 18.12 «Да, одобряю
+            такой блок Tripster на страницах мест»). Данные приходят с сервера, весь
+            список — в серверном HTML, включая свёрнутое. Блок «Туры к этому месту» выше не меняется. */}
+        <PlaceTripsterExcursions data={tripster} />
+
+        {/* Примечание о турах через несколько мест + «Рядом» — ниже Tripster
+            (слово владельца 19.12 «опустить ниже трипстера»). */}
+        {((showMultiNote && !placeFirst) || place.nearby.length > 0) && (
+          <section
+            data-place-block="nearby"
+            aria-label={place.nearby.length > 0 ? 'Места рядом' : 'Туры через несколько мест'}
+            className="mx-4 mt-3 space-y-3 rounded-xl border border-[var(--border)] bg-[var(--bg-card)] px-4 py-4"
+          >
+            {showMultiNote && !placeFirst && (
+              <p className="text-xs text-[var(--text-muted)]" data-place-multi-note>
+                Туры, которые проходят через несколько мест (облёты, многодневные), здесь не показаны: у них нет одного главного места.
+              </p>
+            )}
             {place.nearby.length > 0 && (
-              <div>
+              <div data-place-nearby>
                 <h3 className="text-[13px] font-semibold text-[var(--text-muted)]">Рядом</h3>
                 <ul>
                   {place.nearby.map((n) => (
@@ -740,16 +766,8 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
                 </ul>
               </div>
             )}
-          </Block>
+          </section>
         )}
-
-        {placeFirst && <AvachQuieter />}
-
-        {/* Экскурсии на Tripster — отдельная карточка после «Маршруты и места рядом»,
-            перед «Вопросы и ответы» (макет Эскиза, слово владельца 18.12 «Да, одобряю
-            такой блок Tripster на страницах мест»). Данные приходят с сервера, весь
-            список — в серверном HTML, включая свёрнутое. Блок «Туры к этому месту» выше не меняется. */}
-        <PlaceTripsterExcursions data={tripster} />
 
         {/* ═══ 5. ВОПРОСЫ И ОТВЕТЫ ═══ Нативный <details> в SSR HTML, один FAQPage. */}
         {faqItems.length > 0 && (

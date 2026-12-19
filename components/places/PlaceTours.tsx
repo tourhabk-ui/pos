@@ -8,6 +8,7 @@ import { tourPath } from '@/lib/tours/tour-url';
 import { OperatorNameLink } from '@/components/operators/OperatorNameLink';
 import { priceWithUnitWords } from '@/lib/tours/price-label';
 import { cardDuration } from '@/lib/tours/card-facts';
+import { PlatePhoto } from '@/components/media/PlatePhoto';
 import {
   groupOffersByCompany,
   offerDatesPhrase,
@@ -78,9 +79,6 @@ export default function PlaceTours({ tours, state, day, placeName }: Props) {
           withOrderNote={through.length === 0}
         />
       )}
-      <p className="text-xs text-[var(--text-muted)]">
-        Туры, которые проходят через несколько мест (облёты, многодневные), здесь не показаны: у них нет одного главного места.
-      </p>
     </section>
   );
 }
@@ -177,8 +175,17 @@ function TourRow({ t, day }: { t: PlaceTour; day: string }) {
   return (
     <li className="relative rounded-lg -mx-2 px-2 py-2 flex items-center justify-between gap-3 hover:bg-[var(--bg-hover)] transition-colors duration-200 group">
       <Link href={tourPath(t)} className="absolute inset-0 z-[1] rounded-lg" aria-label={t.title} />
+      {t.imageUrl && (
+        <span className="relative z-[2] pointer-events-none shrink-0" data-tour-photo>
+          <PlatePhoto
+            src={t.imageUrl}
+            fallback={null}
+            className="block w-[88px] h-[68px] rounded-xl object-cover bg-[var(--bg-hover)]"
+          />
+        </span>
+      )}
       <div className="flex-1 min-w-0 relative z-[2] pointer-events-none">
-        <p className="text-sm font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors duration-200">
+        <p className="text-sm font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors duration-200 [overflow-wrap:anywhere]">
           {t.title}
         </p>
         <p className="mt-0.5 text-xs text-[var(--text-secondary)]">{facts.join(' · ')}</p>

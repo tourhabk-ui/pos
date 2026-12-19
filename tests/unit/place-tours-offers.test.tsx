@@ -140,9 +140,9 @@ describe('PlaceTours: предложения к месту по компания
     expect(text(container)).not.toMatch(/сортир/i);
   });
 
-  it('строка тура — ссылка на карточку тура; про туры через несколько мест — словами', () => {
+  it('строка тура — ссылка на карточку тура; примечание о турах через несколько мест — ниже Tripster, не здесь (19.12)', () => {
     const { container } = render(<PlaceTours tours={[base({ id: '61', slug: 'alfa-tur', title: 'Тур по ЧПУ', partnerId: 'p-a', operatorName: 'Компания Альфа' })]} state="ok" day={DAY} placeName="Вулкан Тестовый" />);
     expect(container.querySelector('a[aria-label="Тур по ЧПУ"]')?.getAttribute('href')).toBe('/catalog/tours/alfa-tur');
-    expect(text(container)).toContain('Туры, которые проходят через несколько мест (облёты, многодневные), здесь не показаны');
+    expect(text(container)).not.toContain('Туры, которые проходят через несколько мест');
   });
 });

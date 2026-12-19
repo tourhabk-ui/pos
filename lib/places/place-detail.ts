@@ -662,6 +662,7 @@ export function toPlaceTour(t: PlaceTourOffer): PlaceTour {
     operatorSlug: t.partnerSlug,
     operatorPublic: t.partnerPublic,
     partnerVerified: t.partnerVerified,
+    imageUrl: t.imageUrl ?? null,
     linkKind: t.linkKind,
   };
 }
