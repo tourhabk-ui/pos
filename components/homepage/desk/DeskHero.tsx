@@ -122,7 +122,7 @@ function AlertCard({ brief }: { brief: DeskBrief }) {
   if (!hasTop || !safety.topTitle) {
     return (
       <Link href="/safety" className="fx-solid-on-photo group block rounded-2xl px-5 py-4 transition-all duration-200" style={{ color: 'var(--glass-fg)' }}>
-        <span className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.14em]" style={{ color: 'var(--success)' }}>
+        <span className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.14em]" style={{ color: 'var(--glass-success)' }}>
           <ShieldCheck size={14} aria-hidden /> Сводка дня
         </span>
         <span className="mt-2 block text-[17px] font-semibold leading-snug">Действующих предупреждений нет</span>
@@ -135,9 +135,9 @@ function AlertCard({ brief }: { brief: DeskBrief }) {
     <Link
       href="/safety"
       className="fx-solid-on-photo group block rounded-2xl border-l-[3px] px-5 py-4 transition-all duration-200"
-      style={{ color: 'var(--glass-fg)', borderLeftColor: 'var(--warning)' }}
+      style={{ color: 'var(--glass-fg)', borderLeftColor: 'var(--glass-warning)' }}
     >
-      <span className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.14em]" style={{ color: 'var(--warning)' }}>
+      <span className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.14em]" style={{ color: 'var(--glass-warning)' }}>
         <ShieldAlert size={14} aria-hidden /> Главное сегодня · {alertSeverityWord(safety.maxSeverity)}
       </span>
       {/* Обрезка — общий clip(): та же, что у ленты /safety, чтобы две

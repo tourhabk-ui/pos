@@ -722,6 +722,8 @@ body {
 .fx-solid-on-photo {
   --glass-fg: #ffffff;
   --glass-fg-muted: rgba(255, 255, 255, 0.82);
+  --glass-success: #86EFAC;
+  --glass-warning: #FCD34D;
   background: #003580;
   border: 1px solid rgba(255, 255, 255, 0.15);
 }
