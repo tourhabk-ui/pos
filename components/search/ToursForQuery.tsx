@@ -140,17 +140,24 @@ export function ToursForQuery({ q, state, collapsed = false }: { q: string; stat
   );
 
   if (collapsed) {
+    const shownN = state.tours.length;
+    // Bugbot 19.12: цена «от» и число — честные. Минимум по превью верен,
+    // только когда превью — вся выдача; при total === null число не точное.
+    const exactAll = state.total === undefined || (typeof state.total === 'number' && state.total <= shownN);
     const prices = state.tours
       .map(t => Number(t.base_price))
       .filter(n => Number.isFinite(n) && n > 0);
-    const minPrice = prices.length ? tourPriceFrom(Math.min(...prices)) : null;
-    const count = typeof state.total === 'number' && state.total > state.tours.length ? state.total : state.tours.length;
+    const minPrice = exactAll && prices.length ? tourPriceFrom(Math.min(...prices)) : null;
+    const count = typeof state.total === 'number' && state.total > shownN ? state.total : shownN;
+    const countLabel = state.total === null
+      ? shownN + '+ ' + plural(shownN, 'тура', 'туров', 'туров')
+      : count + ' ' + plural(count, 'тур', 'тура', 'туров');
     return (
       <details data-tours-for-query="ok" data-tours-for-query-collapsed className="group mb-4 rounded-xl bg-[var(--bg-card)] border border-[var(--border)]">
         <summary className="flex items-center gap-2 min-h-[48px] px-4 py-2 cursor-pointer list-none [&::-webkit-details-marker]:hidden">
           <span className="flex-1 min-w-0 truncate text-sm font-semibold text-[var(--text-primary)]">Туры по запросу</span>
           <span className="shrink-0 text-xs text-[var(--text-secondary)] whitespace-nowrap">
-            {count} {plural(count, 'тур', 'тура', 'туров')}{minPrice ? ' · ' + minPrice : ''}
+            {countLabel}{minPrice ? ' · ' + minPrice : ''}
           </span>
           <ChevronDown size={16} aria-hidden className="shrink-0 text-[var(--text-muted)] transition-transform group-open:rotate-180" />
         </summary>
