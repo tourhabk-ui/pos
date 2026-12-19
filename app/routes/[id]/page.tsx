@@ -613,8 +613,9 @@ export default async function RouteOrCategoryPage({ params }: Props) {
           description: route.description ? stripTags(route.description).trim() || null : null,
           waypoints: waypoints.map((w) => ({ name: w.name, slug: w.slug })),
         }}
-      />
-      <LandingCrossLink path={`/routes/${route.slug ?? id}`} />
+      >
+        <LandingCrossLink path={`/routes/${route.slug ?? id}`} />
+      </RouteDetailClient>
     </>
   );
 }

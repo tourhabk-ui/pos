@@ -3,7 +3,7 @@
 import type { RouteClosure } from '@/lib/routes/closures';
 import { ClosureNotice } from '@/components/routes/ClosureNotice';
 import { seasonLabel } from '@/lib/routes/season-label';
-import { createElement, useState, useEffect, useCallback, useMemo } from 'react';
+import { createElement, useState, useEffect, useCallback, useMemo, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { OperatorNameLink } from '@/components/operators/OperatorNameLink';
@@ -547,10 +547,12 @@ function OfferCard({ offer, activityType, onBook }: {
   );
 }
 
-export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, initialRoute = null, initialRelated = null, recordUpdatedAt = null, closure = null }: {
+export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, initialRoute = null, initialRelated = null, recordUpdatedAt = null, closure = null, children = null }: {
   id: string;
   /** Маршрут закрыт (lib/routes/closures, 21.11) — плашка под заголовком. */
   closure?: RouteClosure | null;
+  /** Перекрёстная ссылка посадочной (SSR, внутри основного контента). */
+  children?: ReactNode;
   /**
    * Последняя правка записи маршрута (kamchatka_routes.updated_at, ISO) —
    * видимая дата в первом HTML (аудит 20.11). null — даты нет, строки нет.
@@ -2006,6 +2008,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
       {/* Нижняя навигация платформы — как на остальных экранах (§2).
           activePath — настоящий адрес: карточка маршрута не является ни одним
           из пяти пунктов, и подсвечивать чужой было бы неправдой. */}
+      {children}
       </main>
 
       <BottomNav activePath={`/routes/${route.id}`} />

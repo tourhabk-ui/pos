@@ -32,6 +32,7 @@ import { readGuideRegistry } from '@/lib/guides/registry-read';
 import { guidePerformerOf } from '@/lib/guides/registry-performer';
 import { loadCompactDates } from '@/lib/tours/compact-dates-load';
 import { loadRelatedTours } from '@/lib/tours/related-tours';
+import { LandingCrossLink } from '@/components/landings/LandingCrossLink';
 import { RelatedTours } from '@/components/tours/RelatedTours';
 
 // Страница рендерится на каждый запрос: заголовки запроса (`headers()` ниже и
@@ -250,7 +251,7 @@ export default async function CatalogTourDetailPage({ params }: Props) {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: jsonLdHtml(structuredData) }}
       />
-      <TourDetailClient guidePerformer={guidePerformer} compactDates={compactDates} newsChannel={newsChannel} prefill={prefill} tour={clientTour} safetyToday={showSafetyToday ? <TourSafetyToday data={safetyToday} /> : null} curatedFaq={curatedTourFaq({ id: tour.id, slug: (tour as { slug?: string | null }).slug ?? null })} reviews={reviews} askSeatsFirst={askSeatsFirst} seasonWindow={seasonWindow} seasonNote={seasonNote} anyDate={anyDate} placeOffers={placeOffers} calendarRange={calendarRangeOf(dates?.first, dates?.last)} promotions={promotions} closure={tourClosure((tour as { slug?: string | null }).slug)} relatedTours={<RelatedTours items={related} />} />
+      <TourDetailClient guidePerformer={guidePerformer} compactDates={compactDates} newsChannel={newsChannel} prefill={prefill} tour={clientTour} safetyToday={showSafetyToday ? <TourSafetyToday data={safetyToday} /> : null} curatedFaq={curatedTourFaq({ id: tour.id, slug: (tour as { slug?: string | null }).slug ?? null })} reviews={reviews} askSeatsFirst={askSeatsFirst} seasonWindow={seasonWindow} seasonNote={seasonNote} anyDate={anyDate} placeOffers={placeOffers} calendarRange={calendarRangeOf(dates?.first, dates?.last)} promotions={promotions} closure={tourClosure((tour as { slug?: string | null }).slug)} relatedTours={<RelatedTours items={related} />} crossLink={(tour as { slug?: string | null }).slug ? <LandingCrossLink path={`/catalog/tours/${(tour as { slug?: string | null }).slug}`} /> : null} />
     </>
   );
 }
