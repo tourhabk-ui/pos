@@ -108,7 +108,7 @@ describe('серверный HTML блока', () => {
       ],
     };
     const html = renderToStaticMarkup(createElement(PlaceTripsterExcursions, { data: withPhotos }));
-    expect(html).toContain('<img src="https://resize.tripster.ru/avacha-thumb.jpg"');
+    expect(html).toContain('<img src="/api/images/tripster?url=https%3A%2F%2Fresize.tripster.ru%2Favacha-thumb.jpg"');
     expect(html).toContain('loading="lazy"');
     expect(html).toContain('decoding="async"');
     expect(html).toContain('rel="sponsored nofollow noopener noreferrer"');

@@ -1,4 +1,5 @@
 import { moreExcursionsLabel, tripsterDatesLine, tripsterMetaLine, type PlaceTripsterBlockData } from '@/lib/integrations/tripster-place-excursions';
+import { tripsterPhotoProxyPath } from '@/lib/integrations/tripster-photo-url';
 
 /**
  * Блок «Экскурсии на Tripster» на странице места — компактные карточки
@@ -22,12 +23,12 @@ function ExcursionCard({ item }: { item: PlaceTripsterBlockData['items'][number]
   const cleanTitle = item.title.replace(/\u00a0/g, ' ');
   const meta = tripsterMetaLine(item);
   const dates = tripsterDatesLine(item.dates);
-  const photoUrl = typeof item.photoUrl === 'string' && item.photoUrl.startsWith('https://') ? item.photoUrl : null;
+  const photoUrl = tripsterPhotoProxyPath(item.photoUrl);
   return (
     <li className="list-none">
       <a href={item.url} target="_blank" rel="sponsored nofollow noopener noreferrer" className={cardLink}>
         {photoUrl && (
-          /* eslint-disable-next-line @next/next/no-img-element -- внешнее превью 384×289 с CDN Tripster, без проксирования через next/image */
+          /* eslint-disable-next-line @next/next/no-img-element -- превью экскурсии Tripster через same-origin /api/images/tripster */
           <img
             src={photoUrl}
             alt=""

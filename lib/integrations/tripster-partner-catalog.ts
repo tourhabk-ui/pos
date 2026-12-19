@@ -1,3 +1,6 @@
+import { normalizeTripsterPhotoUrl } from '@/lib/integrations/tripster-photo-url';
+export { normalizeTripsterPhotoUrl };
+
 /**
  * Партнёрский каталог экскурсий Tripster (Tripster API 2.0, партнёр vedarai).
  *
@@ -229,27 +232,7 @@ function num(v: unknown): number | null {
   return typeof v === 'number' && Number.isFinite(v) ? v : null;
 }
 
-/** Разрешённые хосты превью-фото экскурсий из API Tripster 2.0. */
-const TRIPSTER_PHOTO_HOST = /(?:^|\.)tripster\.ru$|(?:^|\.)selcdn\.net$|^experience-ireland\.s3\.amazonaws\.com$/i;
 
-/**
- * Безопасный HTTPS URL фото экскурсии Tripster.
- * Принимает только https: без логина/пароля и только известные CDN-хосты Tripster.
- */
-export function normalizeTripsterPhotoUrl(raw: unknown): string | null {
-  if (typeof raw !== 'string') return null;
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  let u: URL;
-  try {
-    u = new URL(trimmed);
-  } catch {
-    return null;
-  }
-  if (u.protocol !== 'https:' || u.username || u.password) return null;
-  if (!TRIPSTER_PHOTO_HOST.test(u.hostname)) return null;
-  return u.toString();
-}
 
 function photoCandidateFromObject(obj: unknown): string | null {
   if (typeof obj === 'string') return normalizeTripsterPhotoUrl(obj);
