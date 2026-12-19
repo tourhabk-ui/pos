@@ -149,7 +149,7 @@ describe('SSR-компонент PlaceSutochnoLodging', () => {
     ],
   };
 
-  it('рендерит свёрнутый <details> в SSR HTML с ценами, фото, rel="sponsored noopener noreferrer" и маркировкой erid', () => {
+  it('рендерит свёрнутый <details> в SSR HTML с ценами, фото, rel="sponsored nofollow noopener noreferrer" и маркировкой erid', () => {
     const html = renderToStaticMarkup(createElement(PlaceSutochnoLodging, { data: sampleData }));
     expect(html).toContain('id="place-sutochno"');
     expect(html).toContain('data-place-block="sutochno"');
@@ -159,7 +159,7 @@ describe('SSR-компонент PlaceSutochnoLodging', () => {
     expect(html).toContain('2 варианта');
     expect(html).toContain('Реклама');
     expect(html).toContain('АО &quot;СУТОЧНО&quot;. ИНН 7300037501. erid: 2VtzqwTest123');
-    expect(html).toContain('rel="sponsored noopener noreferrer"');
+    expect(html).toContain('rel="sponsored nofollow noopener noreferrer"');
     expect(html).toContain('target="_blank"');
     expect(html).toContain('https://i.sutochno.ru/sample/photo1.webp');
     expect(html).toMatch(/referrerpolicy="no-referrer"/i);
