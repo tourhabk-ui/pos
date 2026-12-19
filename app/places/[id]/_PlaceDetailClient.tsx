@@ -18,6 +18,7 @@ import PlaceCoordSource from '@/components/places/PlaceCoordSource';
 import { distanceToCity } from '@/lib/places/distance-to-city';
 import { useCatalogReturnHref } from '@/hooks/use-catalog-return';
 import { composeAccessText } from '@/lib/places/access-text';
+import PlaceLinkedText from '@/components/places/PlaceLinkedText';
 import { PLACE_PHOTO_UPLOAD_ANCHOR } from '@/components/places/AddPhotoLink';
 import PhotoCredit, { creditFor, creditLine } from '@/components/places/PhotoCredit';
 import { PlaceMapNote } from '@/components/places/PlaceMapNote';
@@ -592,7 +593,7 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
             placeId={place.id}
           />
           {accessText && (
-            <p className="text-[15px] leading-relaxed text-[var(--text-secondary)]" data-place-access>{accessText}</p>
+            <p className="text-[15px] leading-relaxed text-[var(--text-secondary)] break-words" data-place-access><PlaceLinkedText text={accessText} /></p>
           )}
           {mapNote && mapRef && (
             <PlaceMapNote name={place.name} lat={place.lat} lng={place.lng} mapRef={mapRef} note={mapNote} />
@@ -608,7 +609,7 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
             </div>
           )}
           {place.indigenous && <PlaceIndigenous indigenous={place.indigenous} />}
-          {place.bestSeason && <p className="text-[15px] leading-relaxed text-[var(--text-secondary)]" data-place-season>Когда ехать: {place.bestSeason}</p>}
+          {place.bestSeason && <p className="text-[15px] leading-relaxed text-[var(--text-secondary)] break-words" data-place-season>Когда ехать: <PlaceLinkedText text={place.bestSeason} /></p>}
           {/* Режим охраняемой территории: правила и пропуск (PlaceEco). */}
           {/* Образец Авачинского перевала: правила парка — один раз, в блоке «Как беречь это место». */}
           {place.eco && <PlaceEco eco={placeFirst ? { ...place.eco, rules: null } : place.eco} placeName={place.name} />}
