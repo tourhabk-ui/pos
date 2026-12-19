@@ -138,7 +138,7 @@ describe('пороги, ради которых всё это делается',
     expect(ingest).toMatch(/severity >= 2 OR alert_type = 'tsunami_warning'/);
     // Красный — двойка по алертам самого места (03.10, решение владельца,
     // #2195: зональная двойка даёт жёлтый, зональная тройка — красный).
-    expect(ingest).toMatch(/place_severity >= 2 THEN 'red'/);
-    expect(ingest).toMatch(/zonal_severity >= 3 THEN 'red'/);
+    expect(ingest).toMatch(/place_severity >= 2 THEN 'red:place_alert'/);
+    expect(ingest).toMatch(/zonal_severity >= 3 THEN 'red:regional_critical'/);
   });
 });
