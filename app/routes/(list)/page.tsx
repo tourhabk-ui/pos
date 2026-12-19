@@ -262,7 +262,7 @@ export default async function RoutesPage({ searchParams }: PageProps) {
           initialPage={page}
           initialParks={parks}
           initialCategories={categories}
-          toursSlot={toursState ? <ToursForQuery q={q} state={toursState} collapsed={kind === 'place' && (initial?.items?.length ?? 0) > 0} /> : null}
+          toursSlot={toursState ? <ToursForQuery q={q} state={toursState} collapsed={kind === 'place' && first(sp.radius) === '' && (initial?.items?.length ?? 0) > 0} /> : null}
         />
       </Suspense>
     </>
