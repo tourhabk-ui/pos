@@ -83,10 +83,12 @@ describe('подбор жилья Суточно.ру рядом с местом
     expect(pick.rows.map((r) => r.id)).toEqual(['ok']);
   });
 
-  it('ворота показа требуют PLACE_LODGING_ENABLED=true/1 и валидный SUTOCHNO_ERID', () => {
+  it('блок включён по умолчанию при валидном SUTOCHNO_ERID, выключается PLACE_LODGING_ENABLED=false/0', () => {
     expect(placeLodgingGate({}).show).toBe(false);
     expect(placeLodgingGate({ PLACE_LODGING_ENABLED: 'true' }).show).toBe(false);
-    expect(placeLodgingGate({ SUTOCHNO_ERID: '2VtzqwTest123' }).show).toBe(false);
+    expect(placeLodgingGate({ SUTOCHNO_ERID: '2VtzqwTest123' }).show).toBe(true);
+    expect(placeLodgingGate({ PLACE_LODGING_ENABLED: 'false', SUTOCHNO_ERID: '2VtzqwTest123' }).show).toBe(false);
+    expect(placeLodgingGate({ PLACE_LODGING_ENABLED: '0', SUTOCHNO_ERID: '2VtzqwTest123' }).show).toBe(false);
     expect(placeLodgingGate({ PLACE_LODGING_ENABLED: 'true', SUTOCHNO_ERID: '<bad>' }).show).toBe(false);
     expect(placeLodgingGate({ PLACE_LODGING_ENABLED: 'true', SUTOCHNO_ERID: '2VtzqwTest123' })).toEqual({
       show: true,

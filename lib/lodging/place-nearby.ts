@@ -158,12 +158,12 @@ export interface PlaceLodgingGate {
 }
 
 /**
- * Показ на /places/[slug] только при PLACE_LODGING_ENABLED=true (или 1)
- * и валидном SUTOCHNO_ERID.
+ * Показ на /places/[slug] по умолчанию включён при валидном SUTOCHNO_ERID;
+ * выключается только явным PLACE_LODGING_ENABLED=false (или 0).
  */
 export function placeLodgingGate(env: Record<string, string | undefined> = process.env): PlaceLodgingGate {
   const flag = (env.PLACE_LODGING_ENABLED ?? '').trim().toLowerCase();
-  const on = flag === 'true' || flag === '1';
+  const on = flag !== 'false' && flag !== '0';
   const erid = (env.SUTOCHNO_ERID ?? '').trim();
   const eridOk = /^[\p{L}\p{N}_-]{4,40}$/u.test(erid);
   return { show: on && eridOk, erid: eridOk ? erid : null };
