@@ -322,6 +322,7 @@ export function PlaceOwnRoute({ lat, lng, name, autoStart = false, hideIdleTrigg
   if (outcome.kind === 'refused') {
     return (
       <div>
+        <RouteBriefSummary brief={brief} />
         {tabs}
         <div className="rounded-lg border border-[var(--border)] bg-[var(--bg-card)] px-4 py-3">
           <p className="text-sm text-[var(--text-secondary)]">{outcome.message}</p>
@@ -335,6 +336,7 @@ export function PlaceOwnRoute({ lat, lng, name, autoStart = false, hideIdleTrigg
   if (!leafletLine || !route.mayDisplay) {
     return (
       <div>
+        <RouteBriefSummary brief={brief} />
         {tabs}
         <div className="rounded-lg border border-[var(--border)] bg-[var(--bg-card)] px-4 py-3">
           <p className="text-sm text-[var(--text-secondary)]">

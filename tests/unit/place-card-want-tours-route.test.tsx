@@ -52,7 +52,7 @@ function tour(over: Partial<PlaceTour> = {}): PlaceTour {
     slug: 't1',
     title: 'Тур к вулкану',
     basePrice: 18000,
-    priceUnit: 'за человека',
+    priceUnit: 'per_person',
     durationType: 'day',
     multiDayCount: null,
     durationHours: 8,
@@ -150,6 +150,38 @@ describe('placeToursBadge и PlaceHero: плашка «Туры сюда от �
     expect(badge).toEqual({ href: '#tours', label: 'Туры сюда' });
   });
 
+  it('не смешивает несовместимые единицы цены и подписывает единицу для per_tour', () => {
+    const mixed = placeToursBadge(
+      [
+        tour({ id: 'g', basePrice: 8000, priceUnit: 'per_day_per_person' }),
+        tour({ id: 'p', basePrice: 18000, priceUnit: 'per_person' }),
+      ],
+      'ok',
+    );
+    expect(mixed).toEqual({
+      href: '#tours',
+      label: `Туры сюда от ${(18000).toLocaleString('ru-RU')} ₽`,
+    });
+
+    const onlyGroup = placeToursBadge([tour({ basePrice: 48000, priceUnit: 'per_tour' })], 'ok');
+    expect(onlyGroup).toEqual({
+      href: '#tours',
+      label: `Туры сюда от ${(48000).toLocaleString('ru-RU')} ₽/группа`,
+    });
+
+    const incompatible = placeToursBadge(
+      [
+        tour({ id: 'g', basePrice: 48000, priceUnit: 'per_tour' }),
+        tour({ id: 'd', basePrice: 12000, priceUnit: 'per_day_per_person' }),
+      ],
+      'ok',
+    );
+    expect(incompatible).toEqual({ href: '#tours', label: 'Туры сюда' });
+
+    const unknownUnit = placeToursBadge([tour({ basePrice: 15000, priceUnit: null })], 'ok');
+    expect(unknownUnit).toEqual({ href: '#tours', label: 'Туры сюда' });
+  });
+
   it('не показывает плашку, если туров нет, все unknown или toursState !== ok', () => {
     expect(placeToursBadge([], 'empty')).toBeNull();
     expect(placeToursBadge([tour({ linkKind: 'unknown' })], 'ok')).toBeNull();
@@ -244,5 +276,65 @@ describe('placeRouteBrief и PlaceOwnRoute: сводка пути в «Нави�
     expect(box.textContent).toContain('Что необходимо:');
     expect(box.textContent).toContain('треккинговые палки');
     expect(screen.queryByText(/Начать маршрут/i)).toBeNull();
+  });
+
+  it('сохраняет сводку при переключении на вкладку режима с отказом', async () => {
+    vi.stubGlobal('navigator', {
+      geolocation: {
+        getCurrentPosition: (ok: (p: { coords: { latitude: number; longitude: number } }) => void) =>
+          ok({ coords: { latitude: 53.0, longitude: 158.0 } }),
+      },
+    });
+    vi.stubGlobal('fetch', vi.fn((_url: string, init: { body: string }) => {
+      const mode = (JSON.parse(init.body) as { mode: 'foot' | 'car' }).mode;
+      if (mode === 'foot') {
+        return Promise.resolve({
+          json: () => Promise.resolve({ success: true, result: { status: 'not_found', reason: 'Тропы нет' } }),
+        });
+      }
+      return Promise.resolve({
+        json: () => Promise.resolve({
+          success: true,
+          result: {
+            status: 'found',
+            options: [{
+              id: 'calculated-car',
+              title: 'Вулкан Авачинский',
+              distanceKm: 25,
+              lineGrade: null,
+              difficulty: null,
+              elevationGainM: null,
+              waypointNames: [],
+              calculated: {
+                geometry: { type: 'LineString', coordinates: [[158.0, 53.0], [158.836, 53.255]] },
+                distanceM: 25000,
+                durationS: 2400,
+                originSnapped: { lat: 53.0, lon: 158.0, snapDistanceM: 10 },
+                destinationSnapped: { lat: 53.255, lon: 158.836, snapDistanceM: 10 },
+                provider: 'Ведар — свой дорожный граф Камчатки',
+                builtAt: new Date().toISOString(),
+                traffic: false,
+                mayDisplay: true,
+                mayNavigate: false,
+                mayPersist: false,
+                travelMode: 'car',
+              },
+            }],
+          },
+        }),
+      });
+    }));
+
+    const brief = placeRouteBrief(placeSafetyEco({ difficultyLevel: 4, requiredGear: ['кошки'] }));
+    const { container } = render(
+      <PlaceOwnRoute lat={53.255} lng={158.836} name="Вулкан Авачинский" brief={brief} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Построить путь/ }));
+    await waitFor(() => {
+      expect(screen.getByText(/Пешком — нет/)).toBeTruthy();
+    });
+    fireEvent.click(screen.getByText(/Пешком — нет/));
+    expect(container.querySelector('[data-place-route-brief]')?.textContent).toContain('кошки');
+    expect(container.querySelector('[data-place-route-brief]')?.textContent).toContain('Сложный');
   });
 });
