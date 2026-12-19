@@ -31,13 +31,13 @@ describe('recommender_status поднимается вулканическими
   });
 
   it('оранжевый/красный — red, жёлтый — yellow (правило радара levelForColor)', () => {
-    expect(FN).toMatch(/WHEN volc\.level >= 2 THEN 'red'/);
-    expect(FN).toMatch(/WHEN volc\.level >= 1 THEN 'yellow'/);
+    expect(FN).toMatch(/WHEN volc\.level >= 2 THEN 'red(?::[a-z_]+)?'/);
+    expect(FN).toMatch(/WHEN volc\.level >= 1 THEN 'yellow(?::[a-z_]+)?'/);
     expect(FN).toMatch(/WHEN 'orange' THEN 2/);
   });
 
   it('красный по вулкану стоит до веток загрузки: пустое место под пеплом не зелёное', () => {
-    const red = FN.indexOf("WHEN volc.level >= 2 THEN 'red'");
+    const red = FN.search(/WHEN volc\.level >= 2 THEN 'red(?::[a-z_]+)?'/);
     const crowd = FN.indexOf('WHEN lrs.tourists_today >=');
     expect(red).toBeGreaterThan(0);
     expect(red).toBeLessThan(crowd);

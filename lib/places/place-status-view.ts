@@ -1,7 +1,7 @@
 /**
  * Что карточка места говорит о его статусе — чистая логика без вёрстки
- * (ревью Bugbot к #4322: закрытие, дневной цвет и предупреждения места не
- * должны пропадать друг из-за друга).
+ * (ревью Bugbot к #4322; уточнение 19.12 — разделение локальной опасности и
+ * краевого предупреждения МЧС, без пустой заглушки).
  *
  *  - административное закрытие (is_open = false) показывается ВСЕГДА, даже
  *    когда у места есть проверенная запись closure без запрета (Ключевская:
@@ -9,8 +9,10 @@
  *  - когда проверенная запись сама «закрыто», второй такой же красный блок не
  *    рисуем;
  *  - свежий красный или жёлтый цвет пересчёта (в том числе жёлтый от
- *    межсезонного закрытия троп парка) показывается плашкой, независимо от
- *    того, названо ли место в тексте предупреждения;
+ *    межсезонного закрытия троп парка или краевого предупреждения МЧС)
+ *    показывается плашкой с реальной причиной;
+ *  - на спокойных (green) местах плашка не рисуется и краевые сводки МЧС /
+ *    Росгидромета карточку не захламляют (правило 12.12);
  *  - причина административного закрытия — запись человека, а если её нет —
  *    действующие предупреждения самого места, и только потом «не записана».
  */
@@ -21,6 +23,8 @@ import { placeDayAnswer } from '@/lib/safety/place-day-words';
 const KVERT_WORD: Record<string, string> = { yellow: 'жёлтый', orange: 'оранжевый', red: 'красный' };
 
 export const CLOSURE_REASON_UNKNOWN = 'Причина не записана — уточните у МЧС перед выходом.';
+export const REGIONAL_MCHS_YELLOW_TITLE = 'По краю действует предупреждение МЧС';
+export const REGIONAL_MCHS_RED_TITLE = 'Экстренное предупреждение МЧС по краю';
 
 /** Рисовать ли красный блок административного закрытия. */
 export function showAdminClosure(statusClosed: boolean, officialClosed: boolean): boolean {
@@ -45,9 +49,9 @@ export function adminClosureReason(note: string | null | undefined, ownAlerts: r
 export interface PlaceDayNotice {
   tone: 'red' | 'yellow';
   title: string;
-  /** Пояснение к цвету: причина, а не повтор строк предупреждений (они рисуются отдельно). */
+  /** Пояснение к цвету: причина, а не повтор строк предупреждений самого места (они рисуются отдельно). */
   lines: string[];
-  /** Причины в самом месте нет — карточка ведёт в сводку. */
+  /** Причина из краевой сводки или шкал — карточка ведёт на /svodka. */
   toSvodka: boolean;
 }
 
@@ -56,9 +60,11 @@ export interface PlaceDayNotice {
  * плашки не дают (закрытие — свой красный блок).
  */
 export function placeDayNotice(
-  day: Pick<PlaceDay, 'level' | 'parkSeason'>,
+  day: Pick<PlaceDay, 'level' | 'parkSeason' | 'reason'>,
   input: {
     ownAlerts: readonly string[];
+    /** Все активные предупреждения точки (уже отсортированы по опасности: первые — главные). */
+    activeAlerts?: readonly string[] | null;
     note?: string | null;
     linkedVolcanoes?: string | null;
     /** Место — вулкан: его шкалы (KVERT, КФ ЕГС) поднимают уровень места. */
@@ -68,31 +74,112 @@ export function placeDayNotice(
   },
 ): PlaceDayNotice | null {
   if (day.level !== 'red' && day.level !== 'yellow') return null;
+
   const lines: string[] = [];
   const note = input.note?.trim();
   if (note && !input.ownAlerts.includes(note)) lines.push(note);
-  if (day.parkSeason) lines.push(PARK_SEASON_NOTE);
+
+  const regionalAlerts = (input.activeAlerts ?? [])
+    .map((a) => a.trim())
+    .filter((a) => Boolean(a) && !input.ownAlerts.includes(a) && a !== note);
+  const topRegional = regionalAlerts.slice(0, 2);
+
+  if (day.parkSeason) {
+    lines.push(PARK_SEASON_NOTE);
+    return {
+      tone: 'yellow',
+      title: PARK_SEASON_ANSWER,
+      lines,
+      toSvodka: false,
+    };
+  }
+
+  const kvert = input.volcanoColor ? KVERT_WORD[input.volcanoColor] : undefined;
+
+  // Жёлтый от краевого предупреждения МЧС / Росгидромета (или переходный кэш без своих строк, но с краевыми).
+  if (
+    day.level === 'yellow' &&
+    (day.reason === 'regional_mchs' ||
+      (input.ownAlerts.length === 0 &&
+        topRegional.length > 0 &&
+        !kvert &&
+        day.reason !== 'volcano_kvert' &&
+        day.reason !== 'capacity' &&
+        day.reason !== 'park_unknown'))
+  ) {
+    if (topRegional.length > 0) {
+      lines.push(...topRegional);
+    } else if (lines.length === 0) {
+      lines.push('По Камчатскому краю действует предупреждение МЧС. Подробности — в сводке Ведара.');
+    }
+    return {
+      tone: 'yellow',
+      title: REGIONAL_MCHS_YELLOW_TITLE,
+      lines,
+      toSvodka: true,
+    };
+  }
+
+  // Красный от краевого запрета МЧС на горном/лавиноопасном маршруте (или переходный кэш без своих строк, но с краевыми).
+  if (
+    day.level === 'red' &&
+    input.ownAlerts.length === 0 &&
+    (day.reason === 'regional_ban' || (!day.reason && !kvert && topRegional.length > 0))
+  ) {
+    if (day.reason === 'regional_ban') {
+      lines.push('Горный или лавиноопасный маршрут — МЧС рекомендует воздержаться от выходов.');
+    }
+    if (topRegional.length > 0) {
+      lines.push(...topRegional);
+    } else if (lines.length === 0) {
+      lines.push('По Камчатскому краю действует экстренное предупреждение МЧС. Подробности — в сводке Ведара.');
+    }
+    return {
+      tone: 'red',
+      title: REGIONAL_MCHS_RED_TITLE,
+      lines,
+      toSvodka: true,
+    };
+  }
+
   let toSvodka = false;
   if (lines.length === 0 && input.ownAlerts.length === 0) {
-    // Причину называем только ту, что подтверждена (Bugbot, третий проход):
-    // шкалы вулкана — только при повышенном коде KVERT самого места. Пустой
-    // список «своих» строк не значит, что уровень подняли вулканы: его могли
-    // дать краевые предупреждения, загрузка или неизвестный статус парка.
-    const kvert = input.volcanoColor ? KVERT_WORD[input.volcanoColor] : undefined;
-    if (kvert) {
+    if (day.reason === 'tsunami') {
+      lines.push('По краю действует предупреждение о цунами.');
+      if (topRegional.length > 0) lines.push(...topRegional);
+      toSvodka = true;
+    } else if (kvert) {
       // Блока вулкана на карточке v2 нет: подробности — в сводке.
       lines.push('Код вулкана KVERT — ' + kvert + '. Подробности — в сводке Ведара.');
       toSvodka = true;
+    } else if (day.reason === 'volcano_kvert') {
+      lines.push('Повышена вулканическая активность по данным KVERT / КФ ЕГС. Подробности — в сводке Ведара.');
+      toSvodka = true;
+    } else if (day.reason === 'capacity') {
+      lines.push(day.level === 'red' ? 'Достигнут дневной предел посещаемости места.' : 'Высокая дневная загрузка места.');
+      toSvodka = true;
+    } else if (day.reason === 'park_unknown') {
+      lines.push('Статус открытия троп природного парка не подтверждён — уточните перед выходом.');
+      toSvodka = true;
+    } else if (day.reason === 'place_alert' && topRegional.length > 0) {
+      lines.push(...topRegional);
+      toSvodka = true;
+    } else if (topRegional.length > 0) {
+      lines.push(...topRegional);
+      toSvodka = true;
     } else {
-      // Ни своих строк, ни повышенного кода KVERT: причину не угадываем —
-      // ни шкалы вулкана, ни сводки края (Bugbot 4902556932).
-      lines.push('Причину пересчёт не записал — подробности в сводке Ведара.');
+      lines.push(
+        day.level === 'red'
+          ? 'Действует предупреждение безопасности — подробности в сводке Ведара.'
+          : 'По сводкам есть предупреждение — подробности в сводке Ведара.',
+      );
       toSvodka = true;
     }
   }
+
   return {
     tone: day.level,
-    title: day.parkSeason ? PARK_SEASON_ANSWER : placeDayAnswer({ level: day.level, parkSeason: day.parkSeason }, input.ownAlerts.length),
+    title: placeDayAnswer({ level: day.level, parkSeason: day.parkSeason }, input.ownAlerts.length),
     lines,
     toSvodka,
   };

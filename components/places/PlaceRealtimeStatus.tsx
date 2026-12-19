@@ -88,8 +88,12 @@ function raisedWithoutAlerts(rt: PlaceRealtime, isVolcano: boolean, volcanoColor
     return `Место у вулкана ${rt.linkedVolcanoes}: уровень поднят его шкалами KVERT и КФ ЕГС.`;
   }
   if (isVolcano) return 'Уровень поднят шкалами вулкана — кодом KVERT или сводкой КФ ЕГС.';
-  // Пересчёт поднял уровень и не оставил заголовка — так и говорим (§4.0).
-  return 'Причину пересчёт не записал — уточните обстановку у МЧС.';
+  if (rt.reason === 'regional_mchs') return 'По Камчатскому краю действует предупреждение МЧС — подробности в сводке Ведара.';
+  if (rt.reason === 'regional_ban') return 'Горный или лавиноопасный маршрут — действует экстренное предупреждение МЧС по краю.';
+  if (rt.reason === 'tsunami') return 'По краю действует предупреждение о цунами.';
+  if (rt.reason === 'capacity') return 'Высокая дневная загрузка места.';
+  if (rt.reason === 'park_unknown') return 'Статус открытия троп природного парка не подтверждён — уточните перед выходом.';
+  return 'Действует предупреждение по сводкам — подробности в сводке Ведара.';
 }
 
 export default function PlaceRealtimeStatus({ realtime, isVolcano = false, volcanoColor, now }: Props) {

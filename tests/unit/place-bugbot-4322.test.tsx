@@ -112,13 +112,41 @@ describe('Bugbot High: свежий красный/жёлтый день мес�
     expect(placeDayNotice({ level: 'red' }, { ownAlerts: ['Вулкан Ключевская Сопка: не приближаться'] })!.toSvodka).toBe(false);
   });
 
-  it('красный день без названия места в тексте предупреждений — плашка есть', async () => {
-    const { container } = await card(withRealtime({ isOpen: true, status: 'red', activeAlerts: ['Штормовое предупреждение по Камчатскому краю'] }));
+  it('красный день без названия места в тексте предупреждений — плашка показывает реальную краевую причину и ссылку в сводку', async () => {
+    const { container } = await card(withRealtime({ isOpen: true, status: 'red', reason: 'regional_ban', activeAlerts: ['Лавинная опасность в горах Камчатки', 'Мощный циклон 19–21 декабря'] }));
     const n = container.querySelector('[data-place-day-notice="red"]')!;
     expect(n).not.toBeNull();
-    expect(n.textContent).toContain('Сегодня там опасно');
-    expect(n.textContent).not.toContain('Штормовое');
-    expect(container.querySelector('a[data-regional-link]')?.getAttribute('href')).toBe('/svodka');
+    expect(n.textContent).toContain('Экстренное предупреждение МЧС по краю');
+    expect(n.textContent).toContain('Лавинная опасность в горах Камчатки');
+    expect(n.textContent).not.toContain('Причину пересчёт не записал');
+    expect(n.querySelector('a[href="/svodka"]')).not.toBeNull();
+  });
+
+  it('жёлтый день от краевого предупреждения МЧС — честный заголовок, 1–2 строки и ссылка /svodka', async () => {
+    const { container } = await card(withRealtime({
+      isOpen: true,
+      status: 'yellow',
+      reason: 'regional_mchs',
+      activeAlerts: ['Камчатка под влиянием циклона', 'Росгидромет: ветер — оранжевый уровень', 'Третья строка не должна попадать'],
+    }));
+    const n = container.querySelector('[data-place-day-notice="yellow"]')!;
+    expect(n).not.toBeNull();
+    expect(n.textContent).toContain('По краю действует предупреждение МЧС');
+    expect(n.textContent).toContain('Камчатка под влиянием циклона');
+    expect(n.textContent).toContain('Росгидромет: ветер — оранжевый уровень');
+    expect(n.textContent).not.toContain('Третья строка не должна попадать');
+    expect(n.textContent).not.toContain('Причину пересчёт не записал');
+    expect(n.querySelector('a[href="/svodka"]')).not.toBeNull();
+  });
+
+  it('зелёный день при краевых сводках — без плашки дня и без регионального шума (правило 12.12)', async () => {
+    const { container } = await card(withRealtime({
+      isOpen: true,
+      status: 'green',
+      activeAlerts: ['Росгидромет: ветер — жёлтый уровень (юг края)'],
+    }));
+    expect(container.querySelector('[data-place-day-notice]')).toBeNull();
+    expect(container.textContent).not.toContain('Росгидромет: ветер');
   });
 
   it('жёлтый от парка — плашка с закрытием троп', async () => {
@@ -224,23 +252,23 @@ describe('Bugbot Medium: имена в сводках — целыми слов�
 });
 
 describe('Bugbot Medium: плашка дня называет только известную причину', () => {
-  it('вулкан без повышенного кода KVERT — не приписываем уровень шкалам вулкана', () => {
+  it('вулкан без повышенного кода KVERT — не приписываем уровень шкалам вулкана и не показываем заглушку', () => {
     const n = placeDayNotice({ level: 'yellow' }, { ownAlerts: [], isVolcano: true })!;
     expect(n.lines.join(' ')).not.toMatch(/шкал/);
-    expect(n.lines.join(' ')).toContain('Причину пересчёт не записал — подробности в сводке Ведара.');
+    expect(n.lines.join(' ')).not.toContain('Причину пересчёт не записал');
     expect(n.toSvodka).toBe(true);
   });
   it('код KVERT назван словом', () => {
     const n = placeDayNotice({ level: 'red' }, { ownAlerts: [], isVolcano: true, volcanoColor: 'orange' })!;
     expect(n.lines.join(' ')).toContain('Код вулкана KVERT — оранжевый');
   });
-  it('привязанный вулкан называется, а не-вулкан без причины — «причину пересчёт не записал»', () => {
+  it('без своих строк и без краевых алертов — без догадок про шкалы и без заглушки «Причину пересчёт не записал»', () => {
     // Привязка к вулкану сама по себе не доказывает, что уровень подняли его шкалы.
     const linked = placeDayNotice({ level: 'yellow' }, { ownAlerts: [], linkedVolcanoes: 'Авачинский' })!.lines.join(' ');
     expect(linked).not.toMatch(/шкал/);
-    expect(linked).toContain('Причину пересчёт не записал — подробности в сводке Ведара.');
+    expect(linked).not.toContain('Причину пересчёт не записал');
     const n = placeDayNotice({ level: 'yellow' }, { ownAlerts: [] })!;
-    expect(n.lines.join(' ')).toContain('Причину пересчёт не записал — подробности в сводке Ведара.');
+    expect(n.lines.join(' ')).not.toContain('Причину пересчёт не записал');
     expect(n.toSvodka).toBe(true);
   });
 });
@@ -301,16 +329,15 @@ describe('Bugbot, третий проход: отсылка KVERT, регион�
     expect(n.lines.join(' ')).not.toContain('KVERT');
   });
 
-  it('без своих строк и без повышенного KVERT — нейтрально «причину пересчёт не записал», без догадок о причине', () => {
+  it('без своих строк и без повышенного KVERT — нейтральное сообщение со ссылкой в сводку, без заглушки и без догадок про шкалы', () => {
     for (const extra of [{ isVolcano: true }, { linkedVolcanoes: 'Авачинский' }, {}, { isVolcano: true, volcanoColor: 'green' }]) {
       const n = placeDayNotice({ level: 'yellow' }, { ownAlerts: [], ...extra })!;
-      expect(n.lines).toEqual(['Причину пересчёт не записал — подробности в сводке Ведара.']);
-      expect(n.lines.join(' ')).not.toMatch(/шкал|сводкам края|края/);
+      expect(n.lines.join(' ')).not.toContain('Причину пересчёт не записал');
+      expect(n.lines.join(' ')).not.toMatch(/шкал/);
       expect(n.toSvodka).toBe(true);
     }
     const src = readFileSync(join(process.cwd(), 'lib/places/place-status-view.ts'), 'utf8');
-    expect(src).not.toContain('по сводкам края');
-    expect(src).not.toContain('regionalAlerts');
+    expect(src).not.toContain('Причину пересчёт не записал');
   });
 
   it('повышенный код KVERT самого места: назван код вулкана', () => {
