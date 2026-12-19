@@ -32,7 +32,7 @@ export interface PartnerMcpTool {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
-  annotations: { readOnlyHint: boolean; destructiveHint: false; openWorldHint: false };
+  annotations: { readOnlyHint: boolean; destructiveHint: false; idempotentHint: boolean; openWorldHint: false };
 }
 
 /** Инструменты для этого ключа: пишущие — только при праве записи. */
@@ -44,6 +44,9 @@ export function partnerMcpTools(canWrite: boolean): PartnerMcpTool[] {
     annotations: {
       readOnlyHint: !CRM_WRITE_TOOL_NAMES.includes(d.function.name),
       destructiveHint: false,
+      // Чтение CRM повтором ничего не добавляет; запись (касание, задача,
+      // выполнение) — каждый вызов ложится отдельной записью.
+      idempotentHint: !CRM_WRITE_TOOL_NAMES.includes(d.function.name),
       openWorldHint: false,
     },
   }));

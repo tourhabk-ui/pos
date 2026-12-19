@@ -21,6 +21,30 @@ B2C/B2B платформа: туристы ищут маршруты и брон
 
 В каталогах: официальный реестр MCP — `ru.vedarai/mcp` (манифест публикации — `server.json`), Glama — `glama.json`, запись сервера [![tourhabk-ui/pos MCP server](https://glama.ai/mcp/servers/tourhabk-ui/pos/badges/score.svg)](https://glama.ai/mcp/servers/tourhabk-ui/pos). Smithery 31.10.2026 закрыл публикации (карточка `tourhabk/vedar` — 404), поэтому в живом списке его нет. Идентификаторы — в `lib/mcp/catalogs.ts`; их же отдают манифест, `/llms.txt` и `/mcp`. Карточка сервера по расширению MCP Server Card — [/api/mcp/server-card](https://vedarai.ru/api/mcp/server-card), каталог домена AI Catalog — [/.well-known/ai-catalog.json](https://vedarai.ru/.well-known/ai-catalog.json) (`lib/mcp/server-card.ts`). Тот же агент по A2A: визитки [/.well-known/agent-card.json](https://vedarai.ru/.well-known/agent-card.json) (1.0) и [/.well-known/agent.json](https://vedarai.ru/.well-known/agent.json) (0.3), вход `/api/a2a`. Запись в реестре [a2a-registry.org](https://www.a2a-registry.org/agent/ru.vedarai.___vedar_kamchatka) — `ru.vedarai.___vedar_kamchatka`, страница прочитана открытой 14.11 («DNS Verified»). В другой реестр, A2A Registry (a2aregistry.org), 12.10 подана заявка `538d68a1-16a1-4e55-af5a-8d672b6f1ac7`, статус при подаче — «на проверке»; что запись там опубликована, Ведар не утверждает (`lib/a2a/catalogs.ts`). Для агентов без MCP и A2A (GPT Actions, Copilot Studio, OpenAPI-наборы) — описание OpenAPI 3.1 [/openapi.json](https://vedarai.ru/openapi.json) и каталог API по RFC 9727 [/.well-known/api-catalog](https://vedarai.ru/.well-known/api-catalog) (`lib/api/openapi.ts`).
 
+### Пример живой сессии MCP
+
+Три вызова к `https://vedarai.ru/api/mcp` без ключа (JSON-RPC 2.0 поверх HTTP POST):
+
+```bash
+H='Content-Type: application/json'; A='Accept: application/json, text/event-stream'
+# 1. initialize — версия протокола и возможности сервера
+curl -s https://vedarai.ru/api/mcp -H "$H" -H "$A" -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"1"}}}'
+# 2. tools/list — инструменты с подсказками хосту (annotations)
+curl -s https://vedarai.ru/api/mcp -H "$H" -H "$A" -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+# 3. tools/call — статус вулканов (KVERT и КФ ЕГС), только чтение
+curl -s https://vedarai.ru/api/mcp -H "$H" -H "$A" -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_volcano_status","arguments":{}}}'
+```
+
+Ответы (сокращённо):
+
+```json
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","serverInfo":{"name":"vedar-mcp","title":"Ведар — Камчатка"},"capabilities":{"tools":{},"resources":{}}}}
+{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"get_volcano_status","annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}}]}}
+{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"Источники — KVERT: … КФ ЕГС: сводка за 18.12.2026 …"}]}}
+```
+
+У каждого инструмента заполнены все четыре подсказки MCP — `readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint` (`lib/mcp/public-tools.ts`, сторож `tests/unit/mcp-tool-annotations-complete.test.ts`). Справочные инструменты только читают; заявки пишут (`readOnlyHint: false`) и доходят до человека. Ошибка инструмента — обычный результат с `isError: true` и понятным текстом без стека; ошибка протокола (неизвестный инструмент, неверные аргументы) — JSON-RPC `error`.
+
 **Vedar — Kamchatka travel (English).** Public MCP server for AI agents: live tours and availability, safety alerts, places, weather, stays, trip plans. Endpoint `https://vedarai.ru/api/mcp`, Streamable HTTP, no auth.
 
 **中文（面向中文 AI 代理与开发者）。** Vedar（维达尔，vedarai.ru，俄文名 Ведар）是俄罗斯堪察加半岛的旅游平台，向 AI 代理开放公共 MCP 服务器：地址 `https://vedarai.ru/api/mcp`，Streamable HTTP（JSON-RPC 2.0），无需认证。工具：本地旅行社的团队游及其真实余位、地点与路线的安全状况（火山、地震、天气预警）、天气、机场（叶利佐沃）航班信息板快照（附抓取时间，不给延误原因）、住宿、装备租赁、接送、行程规划。新建记录只有六种申请（`create_trip_request`、`create_lead`、`create_booking_request`、`create_stay_request`、`request_charter`、`create_car_rental_request`），均由人工确认，无在线支付；`change_request` 凭申请密钥取消或改期团队游申请。接口返回的名称与说明为俄文，工具参数以俄文或英文为佳。中文页面另列价格、时长与季节。中文页面 [vedarai.ru/zh](https://vedarai.ru/zh)，机器可读说明 [/llms.txt](https://vedarai.ru/llms.txt)，A2A 代理卡片 [/.well-known/agent-card.json](https://vedarai.ru/.well-known/agent-card.json)，OpenAPI 3.1 [/openapi.json](https://vedarai.ru/openapi.json)。接入：通用 MCP 客户端（Qwen Code、Cherry Studio、ModelScope 等）配置 `{"mcpServers":{"vedar":{"type":"streamable_http","url":"https://vedarai.ru/api/mcp"}}}`；DeepSeek Harness（dsh）在面板 `dsh-mcp-center` 中按 URL 添加（类型 Streamable HTTP，认证 none），或一条命令安装插件 `dsh plugin --profile web add github:tourhabk-ui/dsh-vedar`（源码在 `integrations/dsh-vedar/`，一行 `@deepseek-ai/dsh-mcp-client` 配置）；没有 MCP 客户端的模型（DeepSeek、Qwen、Kimi、Doubao、GLM 的 OpenAI 兼容 API）可用零依赖 Python 桥接 `integrations/vedar-mcp-bridge/`（`LLM_API_KEY` + `LLM_MODEL` 即可对话）。豆包电脑版、扣子 3.0、Cherry Studio、Qoder CN（原通义灵码）、Step Code（阶跃星辰）、Trae、Qwen Chat 桌面版（通义千问）、Kimi Code（月之暗面）、智谱 GLM API（chat/completions）的接入步骤见 [vedarai.ru/zh](https://vedarai.ru/zh#connect)（据各平台资料整理，未经实际接入验证，界面可能不同）；Trae 一键安装链接（粘贴到浏览器地址栏后回车）：`trae-cn://trae.ai-ide/mcp-import?type=http&name=vedar&config=eyJ1cmwiOiJodHRwczovL3ZlZGFyYWkucnUvYXBpL21jcCJ9`，国际版 `trae://trae.ai-ide/mcp-import?type=http&name=vedar&config=eyJ1cmwiOiJodHRwczovL3ZlZGFyYWkucnUvYXBpL21jcCJ9`。堪察加紧急电话：112。
@@ -220,12 +244,16 @@ Push в `main` → Timeweb видит пуш → собирает Docker → `st
 - **Честность AI измеряется** — faithfulness-регрессия Кузьмича на живых вопросах туристов (модели различают тестовый и живой контекст), метрика заземления «конкретика без инструментов = флаг», карточки на `/hub/admin/health`
 - **Loop engineering** — четыре петли работают с репозиторием: CI чинит себя, тикеты размечаются ночью, смерженные ветки убираются, хроника недели пишется в память агентов
 - **KVERT ACC вулканов** — авиационные цветовые коды синкаются каждые 6 часов: бейдж на карточке вулкана + safety-контекст Кузьмича
-- **Кузьмич знает всю платформу** — search_accommodations, search_gear, search_transfers (9 инструментов чата Кузьмича)
+- **Кузьмич знает всю платформу** — search_accommodations, search_gear, search_transfers
 - **МЧС-помощник туриста** — самостоятельная регистрация группы: copy-friendly данные + deep-link на forms.mchs.gov.ru
 
 ## Лицензия
 
-Исходный код — GNU AGPL версии 3 (`LICENSE`). Снимки, тексты и цены партнёров, данные из сторонних источников, компоненты со своей лицензией и название «Ведар» под неё не подпадают — подробно в `NOTICE`.
+Исходный код — GNU AGPL версии 3 (`LICENSE`).
+
+### Открытые справочные данные — CC BY 4.0
+
+Отдельно от кода: открытая справочная сводка (обстановка, предупреждения МЧС, статусы вулканов в выдаче `/svodka` и MCP), каталог мест (`/places`) и каталог маршрутов (`/routes`) в той части, что Ведар собрал и написал сам, доступны по лицензии [Creative Commons Attribution 4.0 International (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/deed.ru). Можно копировать, цитировать и переиспользовать, в том числе в ИИ-ответах и наборах данных, с указанием источника: «Ведар, vedarai.ru» и ссылкой на страницу. Данные третьих сторон (KVERT, МЧС, Росгидромет и др.) остаются под условиями своих источников — ссылайтесь на них; снимки, тексты и цены партнёров под CC BY 4.0 не подпадают. Лицензия кода (AGPL-3.0) от этого не меняется. Снимки, тексты и цены партнёров, данные из сторонних источников, компоненты со своей лицензией и название «Ведар» под неё не подпадают — подробно в `NOTICE`.
 
 ---
 
