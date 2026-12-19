@@ -53,6 +53,8 @@ export interface VerdictFactsOptions {
   screenWording?: boolean;
   /** Не печатать «Сезон»: причина вердикта уже сказала «вне сезона». */
   omitSeason?: boolean;
+  /** Не повторять предупреждения, чей текст уже назван в verdict.reason (карточка маршрута, 19.12). */
+  omitReasonDuplicates?: string;
 }
 
 /** Строка факта: что спросили и что ответили. `null` называется словами. */
@@ -64,11 +66,20 @@ export function verdictFactLines(s: RouteSignals, opts: VerdictFactsOptions = {}
   } else if (s.alerts.length === 0) {
     out.push({ label: 'Предупреждения', value: 'действующих нет', dim: false });
   } else {
-    const titles = s.alerts.map((a) => a.title);
-    const max = opts.maxAlerts != null && opts.maxAlerts > 0 ? opts.maxAlerts : titles.length;
-    const rest = titles.length - max;
-    const shown = titles.slice(0, max).join(' · ');
-    out.push({ label: 'Предупреждения', value: rest > 0 ? `${shown} · и ещё ${rest}` : shown, dim: false });
+    const dedup = opts.omitReasonDuplicates?.trim();
+    const titles = dedup
+      ? s.alerts.map((a) => a.title).filter((t) => !dedup.includes(t))
+      : s.alerts.map((a) => a.title);
+    if (titles.length > 0) {
+      const max = opts.maxAlerts != null && opts.maxAlerts > 0 ? opts.maxAlerts : titles.length;
+      const rest = titles.length - max;
+      const shown = titles.slice(0, max).join(' · ');
+      out.push({
+        label: dedup && titles.length < s.alerts.length ? 'Ещё предупреждения' : 'Предупреждения',
+        value: rest > 0 ? `${shown} · и ещё ${rest}` : shown,
+        dim: false,
+      });
+    }
   }
 
   out.push(s.volcanoes === null

@@ -76,7 +76,7 @@ describe('маршрут без своих кадров: фото точки п�
 
   it('связь «рядом» кадров маршруту не даёт, генерации не показываются', () => {
     const sql = read('lib/routes/waypoint-photos.ts');
-    expect(sql).toContain("<> 'nearby'");
+    expect(sql).toContain("= 'waypoint'");
     expect(sql).toContain("shownPhotoSql('ai.model')");
   });
 

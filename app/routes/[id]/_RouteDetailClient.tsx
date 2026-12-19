@@ -951,9 +951,10 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
     elevationGainM: route.elevationGainM,
     season: route.season,
   });
-  // Место, к которому ведёт маршрут, — первая точка ПУТИ со slug (§4.1:
-  // «рядом» не место маршрута). Нет slug — ссылки нет, а не 404.
-  const primaryPlaceWp = pathWaypoints.find((w) => w.placeSlug);
+  // Место, к которому ведёт маршрут, — первая проверенная точка ПУТИ
+  // (linkKind === 'waypoint') со slug (§4.1, 19.12: неразмеченные unknown
+  // и «рядом» не должны выдавать чужое место за цель маршрута).
+  const primaryPlaceWp = pathWaypoints.find((w) => w.linkKind === 'waypoint' && w.placeSlug);
   const primaryPlace = primaryPlaceWp?.placeSlug
     ? { slug: primaryPlaceWp.placeSlug, name: primaryPlaceWp.placeName }
     : null;

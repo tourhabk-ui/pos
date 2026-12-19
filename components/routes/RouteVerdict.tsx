@@ -19,7 +19,7 @@
  */
 
 import React, { useEffect, useState } from 'react';
-import { CircleCheck, TriangleAlert, OctagonX } from 'lucide-react';
+import { CircleCheck, TriangleAlert, OctagonX, ChevronDown } from 'lucide-react';
 import type { VerdictStatus, RouteSignals, Verdict } from '@/lib/routes/go-verdict';
 import { verdictLook } from '@/lib/routes/verdict-presentation';
 import { verdictFactLines, VERDICT_DISCLAIMER_RU } from '@/lib/routes/verdict-facts';
@@ -76,10 +76,20 @@ export function useRouteVerdict(routeId: string): VerdictResponse | null {
 
 // Слова фактов — lib/routes/verdict-facts: те же, что в ответе Кузьмича и MCP
 // о маршруте (#3302). Своей копии строк здесь быть не должно.
-function Facts({ signals, omitSeason = false, cardWording = false }: { signals: RouteSignals; omitSeason?: boolean; cardWording?: boolean }) {
+function Facts({
+  signals,
+  omitSeason = false,
+  omitReasonDuplicates,
+  cardWording = false,
+}: {
+  signals: RouteSignals;
+  omitSeason?: boolean;
+  omitReasonDuplicates?: string;
+  cardWording?: boolean;
+}) {
   return (
-    <dl className="mt-3 space-y-1">
-      {verdictFactLines(signals, { screenWording: cardWording, omitSeason }).map((f) => (
+    <dl className="mt-2 space-y-1">
+      {verdictFactLines(signals, { screenWording: cardWording, omitSeason, omitReasonDuplicates }).map((f) => (
         <div key={f.label} className="flex flex-wrap gap-x-2 text-xs">
           <dt className={f.bare ? 'sr-only' : 'text-[var(--text-muted)]'}>{f.label}{f.bare ? '' : ':'}</dt>
           <dd className={f.dim ? 'text-[var(--text-muted)] italic' : 'text-[var(--text-secondary)]'}>
@@ -127,6 +137,59 @@ export default function RouteVerdict({ routeId, data: given, cardWording = false
             </span>
           </summary>
           <Facts signals={signals} omitSeason={verdict.code === 'out_of_season'} cardWording={cardWording} />
+        </details>
+      </section>
+    );
+  }
+
+  // ── Карточка маршрута (19.12, слово владельца): свёрнутый компактный блок ──
+  // На виду — статус, короткая причина и «Подробнее»; факты (без дубля
+  // предупреждения из причины) и оговорка — в нативном <details> (SSR HTML).
+  if (cardWording) {
+    return (
+      <section
+        role={verdict.status === 'no' ? 'alert' : undefined}
+        data-route-verdict-collapsed=""
+        className="rounded-xl border border-[var(--border)] bg-[var(--bg-card)] px-3 py-2.5"
+        style={{ borderLeft: `4px solid ${look.color}` }}
+        aria-label="Вердикт на сегодня"
+      >
+        <details className="group/disc">
+          <summary className="flex items-start gap-2.5 cursor-pointer list-none [&::-webkit-details-marker]:hidden">
+            <Icon className="w-4 h-4 shrink-0 mt-0.5" style={{ color: look.color }} aria-hidden="true" />
+            <span className="min-w-0 flex-1">
+              <span className="flex items-baseline gap-2 flex-wrap">
+                <span className="text-[14px] font-bold leading-snug" style={{ color: look.color }}>
+                  {verdict.label}
+                </span>
+                {!/сегодня/i.test(verdict.label) && (
+                  <span className="text-[10px] uppercase tracking-widest text-[var(--text-muted)]">
+                    на сегодня
+                  </span>
+                )}
+              </span>
+              <span className="mt-0.5 block text-[13px] leading-snug text-[var(--text-secondary)] line-clamp-2 group-open/disc:line-clamp-none">
+                {verdict.reason}
+              </span>
+            </span>
+            <span className="ml-auto inline-flex min-h-[32px] shrink-0 items-center gap-1 text-[12.5px] font-medium text-[var(--ocean)]">
+              Подробнее
+              <ChevronDown className="w-4 h-4 shrink-0 transition-transform group-open/disc:rotate-180" aria-hidden="true" />
+            </span>
+          </summary>
+          <div className="mt-2 border-t border-[var(--border)] pt-2">
+            <Facts
+              signals={signals}
+              omitSeason={verdict.code === 'out_of_season'}
+              omitReasonDuplicates={verdict.reason}
+              cardWording
+            />
+            {look.disclaimer && (
+              <p className="mt-2.5 text-[11px] leading-relaxed text-[var(--text-muted)]">
+                {VERDICT_DISCLAIMER_RU}
+              </p>
+            )}
+          </div>
         </details>
       </section>
     );
