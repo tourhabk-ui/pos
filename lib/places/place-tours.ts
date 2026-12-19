@@ -40,6 +40,7 @@ import { nearestFreeDateSql } from '@/lib/tours/nearest-free-date';
 import { anyDayOpenSql } from '@/lib/tours/schedule-kind';
 import { keepsScheduleSql } from '@/lib/tours/schedule';
 import { tourHeroImageSql } from '@/lib/tours/hero-image';
+import { tourPhotoCaptions } from '@/lib/tours/photo-credits';
 import {
   OFFER_ORDER_NOTE_AGENT, groupOffersByCompany, offerDatesPhrase, offerOrderDay, offersSummary, orderOffers,
 } from '@/lib/tours/offer-order';
@@ -62,6 +63,8 @@ export interface PlaceTourOffer {
   partnerVerified: boolean | null;
   /** Главный кадр тура (lib/tours/hero-image); нет — null, карточка без фото. */
   imageUrl: string | null;
+  /** Подпись автора главного кадра («Фото: Автор») из partners.gallery_credits; нет — null. */
+  photoCredit: string | null;
   /** NULL — цена не записана (не ноль: Number(null) = 0 — ложь, §4.0). */
   basePrice: number | null;
   priceUnit: string | null;
@@ -125,6 +128,7 @@ export const PLACE_TOURS_SQL = `
          ot.season_start::text AS season_start, ot.season_end::text AS season_end,
          p.id::text AS partner_id, p.name AS partner_name, p.slug AS partner_slug,
          p.is_public AS partner_public, p.is_verified AS partner_verified,
+         p.gallery_credits AS partner_gallery_credits,
          ${nearestFreeDateSql('ot')} AS nearest_free_date, ${anyDayOpenSql('ot')} AS any_day_open,
          ${keepsScheduleSql('ot.id')} AS keeps_schedule,
          link.link_kind
@@ -156,6 +160,8 @@ function linkKindOf(v: unknown): PlaceTourLinkKind {
 export function toPlaceTourOffer(r: Record<string, unknown>): PlaceTourOffer {
   const price = num(r.base_price);
   const keeps = r.keeps_schedule === true;
+  const imageUrl = str(typeof r.image_url === 'string' ? r.image_url.trim() : null);
+  const photoCredit = imageUrl ? (tourPhotoCaptions([imageUrl], r.partner_gallery_credits)[0] ?? null) : null;
   return {
     id: String(r.id),
     slug: str(r.slug),
@@ -165,7 +171,8 @@ export function toPlaceTourOffer(r: Record<string, unknown>): PlaceTourOffer {
     partnerSlug: str(r.partner_slug),
     partnerPublic: typeof r.partner_public === 'boolean' ? r.partner_public : null,
     partnerVerified: typeof r.partner_verified === 'boolean' ? r.partner_verified : null,
-    imageUrl: str(typeof r.image_url === 'string' ? r.image_url.trim() : null),
+    imageUrl,
+    photoCredit,
     basePrice: price != null && price > 0 ? price : null,
     priceUnit: str(r.price_unit),
     durationType: str(r.duration_type),

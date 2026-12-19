@@ -26,11 +26,11 @@ const tour = (over: Partial<PlaceTour> = {}): PlaceTour => ({
 const html = (t: PlaceTour) => renderToString(<PlaceTours tours={[t]} state="ok" day="2026-12-19" placeName="Авачинский" />);
 
 describe('превью-фото тура на карточке места', () => {
-  it('тур с фото — картинка 88×68 с lazy', () => {
+  it('тур с фото — квадратное превью 78×78 с lazy (Вариант А)', () => {
     const h = html(tour({ imageUrl: 'https://s3.twcstorage.ru/x/tour.jpg' }));
     expect(h).toContain('data-tour-photo');
     expect(h).toMatch(/<img[^>]*loading="lazy"/);
-    expect(h).toContain('w-[88px] h-[68px] rounded-xl object-cover');
+    expect(h).toContain('h-[78px] w-[78px]');
   });
   it('тур без фото — чистая текстовая строка, без заглушки', () => {
     for (const imageUrl of [null, undefined]) {

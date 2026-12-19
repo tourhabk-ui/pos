@@ -40,9 +40,8 @@ import { placeOwnAlerts, hasRegionalAlerts } from '@/lib/places/place-own-alerts
 import { showAdminClosure, adminClosureReason, adminClosureUsedAlerts, placeDayNotice } from '@/lib/places/place-status-view';
 import PlaceDayNoticeBlock from '@/components/places/PlaceDayNotice';
 import { permitNotRequired } from '@/lib/places/own-permit';
-import { AvachHowAndWhen, AvachTourCompare, AvachPlaceCare, AvachQuieter } from '@/components/places/PlaceFirstSample';
+import { AvachHowAndWhen, AvachPlaceCare, AvachQuieter } from '@/components/places/PlaceFirstSample';
 import { isPlaceFirstSample } from '@/lib/places/place-first-sample';
-import { usePlaceFirstGroupSizes } from '@/components/places/PlaceFirstGroupSizes';
 import PlaceTripsterExcursions from '@/components/places/PlaceTripsterExcursions';
 import type { PlaceTripsterBlockData } from '@/lib/integrations/tripster-place-excursions';
 
@@ -232,7 +231,6 @@ export function placeFirstFacts(place: Pick<PlaceData, 'id' | 'safety' | 'volcan
 export default function PlaceDetailClient({ id, slug = null, initialPlace = null, landingHeading = null, closure = null, leadAnswer = null, mapNote = null, mapRef = null, tripster = null, children = null }: { children?: React.ReactNode; id: string; slug?: string | null; initialPlace?: PlaceData | null; landingHeading?: string | null; closure?: RouteClosure | null; leadAnswer?: PlaceSearchMeta['leadAnswer'] | null; mapNote?: PlaceSearchMeta['mapNote'] | null; mapRef?: string | null; tripster?: PlaceTripsterBlockData | null }) {
   // Ссылка «назад» — в тот список, откуда пришли (страница, фильтры), не в голый раздел.
   // Только список мест: «← Все места» ведёт на /places, а не в каталог маршрутов (v2.1).
-  const groupSizes = usePlaceFirstGroupSizes();
   const savedCatalogHref = useCatalogReturnHref('/places');
   const backHref = savedCatalogHref.split('?')[0] === '/places' ? savedCatalogHref : '/places';
   // `?route=1` — человек уже нажал «Навигация» на листе места (карта) и
@@ -644,8 +642,15 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
           {placeFirst && <AvachHowAndWhen />}
         </Block>
 
-        {placeFirst && (
-          <AvachTourCompare tours={place.tours} day={place.toursDay ?? offerOrderDay()} groups={groupSizes ?? {}} placeName={place.name} failed={toursState === 'failed'} />
+        {placeFirst && showTours && (
+          <div className="mx-4 mt-3 rounded-xl border border-[var(--border)] bg-[var(--bg-card)] px-4 py-4">
+            <PlaceTours
+              tours={place.tours}
+              state={toursState}
+              day={place.toursDay ?? offerOrderDay()}
+              placeName={place.name}
+            />
+          </div>
         )}
         {placeFirst && <AvachPlaceCare rules={place.eco?.rules ?? null} />}
 

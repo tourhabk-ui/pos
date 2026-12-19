@@ -257,7 +257,12 @@ describe('цена: одна строка, без «от», с единицей 
       expect(flat(card.textContent)).not.toMatch(new RegExp(`от ${flat(priceSum(f.base_price))}`));
       cleanup();
 
-      expect(flat(renderPlaceBlock(f).textContent)).toContain(said);
+      const placeBlock = renderPlaceBlock(f);
+      const cardText = flat(placeBlock.querySelector('[data-tour-card]')?.textContent);
+      expect(cardText).toContain(flat(priceSum(f.base_price)));
+      if (f.price_unit === 'per_person') expect(cardText).toContain('/ чел.');
+      else if (f.price_unit === 'per_tour') expect(cardText).toContain('/ группу');
+      expect(cardText).not.toMatch(new RegExp(`от ${flat(priceSum(f.base_price))}`));
       expect(flat((await apiTour(f)).priceText as string)).toBe(said);
 
       const mcp = await mcpDetails(f);

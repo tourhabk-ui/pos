@@ -61,14 +61,15 @@ const TOURS: PlaceTour[] = [
 const text = (el: Element | null) => (el?.textContent ?? '').replace(/\s+/g, ' ');
 
 describe('PlaceTours: предложения к месту по компаниям', () => {
-  it('компания со свободной датой — первой; порядок блоков как у правила', () => {
+  it('компания со свободной датой — первой; порядок карточек следует правилу компаний', () => {
     const { container } = render(<PlaceTours tours={TOURS} state="ok" day={DAY} placeName="Вулкан Тестовый" />);
-    const order = [...container.querySelectorAll('[data-company]')].map((e) => e.getAttribute('data-company'));
+    const cardCompanies = [...container.querySelectorAll('[data-company]')].map((e) => e.getAttribute('data-company'));
+    const uniqueOrder = cardCompanies.filter((id, i) => cardCompanies.indexOf(id) === i);
     const expected = groupOffersByCompany(TOURS.map((t) => ({ ...t, partnerName: t.operatorName })), { day: DAY })
       .map((g) => g.partnerId);
-    expect(order).toEqual(expected);
-    expect(order[0]).toBe('p-a');
-    expect(new Set(order).size).toBe(3);
+    expect(uniqueOrder).toEqual(expected);
+    expect(uniqueOrder[0]).toBe('p-a');
+    expect(uniqueOrder).toHaveLength(3);
   });
 
   it('сводка и подпись правила: «5 предложений от 3 компаний», «Место в списке не продаётся.»', () => {
@@ -78,23 +79,25 @@ describe('PlaceTours: предложения к месту по компания
     expect(note?.textContent?.trim().endsWith('Место в списке не продаётся.')).toBe(true);
   });
 
-  it('цена с единицей словами; нет цены — «цена не указана», а не ноль', () => {
+  it('честная минимальная цена в пилюле и компактная цена в карточке; нет цены — «цена не указана», а не ноль', () => {
     const { container } = render(<PlaceTours tours={TOURS} state="ok" day={DAY} placeName="Вулкан Тестовый" />);
-    const all = text(container);
-    expect(all).toMatch(/48\s000 ₽ за группу/);
-    expect(all).toMatch(/15\s000 ₽ за человека/);
-    expect(all).toContain('цена не указана');
-    expect(all).not.toMatch(/(^|\s)0 ₽/);
-    expect(all).not.toMatch(/от [\d\s]+₽/);
+    const pill = text(container.querySelector('[data-min-price-pill]'));
+    expect(pill).toMatch(/от 15\s000 ₽/);
+    const cardsText = [...container.querySelectorAll('[data-tour-card]')].map((c) => text(c)).join(' | ');
+    expect(cardsText).toMatch(/48\s000 ₽\s*\/\s*группу/);
+    expect(cardsText).toMatch(/15\s000 ₽\s*\/\s*чел\./);
+    expect(cardsText).toContain('цена не указана');
+    expect(cardsText).not.toMatch(/(^|\s)0 ₽/);
+    expect(cardsText).not.toMatch(/от [\d\s]+₽/);
   });
 
   it('фраза о датах каждого вида', () => {
     const { container } = render(<PlaceTours tours={TOURS} state="ok" day={DAY} placeName="Вулкан Тестовый" />);
     const all = text(container);
-    expect(all).toContain('ближайшая дата со свободными местами — 3 ноября 2026');
-    expect(all).toContain('даты по заявке, сезон 15 июля 2027 — 15 октября 2027');
-    expect(all).toContain('даты не записаны — оператор подтвердит дату по заявке');
-    expect(all).toContain('на открытые даты мест нет');
+    expect(all).toContain('Ближайшая: 3 ноября 2026');
+    expect(all).toContain('По заявке · 15 июля — 15 окт 2027');
+    expect(all).toContain('Дата по заявке');
+    expect(all).toContain('На открытые даты мест нет');
     expect(all).toContain('4 дня');
   });
 
@@ -118,18 +121,13 @@ describe('PlaceTours: предложения к месту по компания
     for (const [id, t] of Object.entries(blocks)) expect(t, id).not.toContain('проверен');
   });
 
-  it('компания с четырьмя турами — один блок: три видно, «ещё 1» раскрывает', () => {
+  it('3+ туров рендерятся каруселью со всеми карточками и ссылками сразу в DOM', () => {
     const four = [1, 2, 3, 4].map((i) => base({ id: String(40 + i), title: `Тур Лагуны ${i}`, partnerId: 'p-l', operatorName: 'Лагуна Тест' }));
     const one = base({ id: '50', title: 'Тур соседа', partnerId: 'p-s', operatorName: 'Сосед Тест' });
     const { container } = render(<PlaceTours tours={[...four, one]} state="ok" day={DAY} placeName="Вулкан Тестовый" />);
-    expect(container.querySelectorAll('[data-company]')).toHaveLength(2);
-    const block = container.querySelector('[data-company="p-l"]')!;
-    expect(block.querySelectorAll('li')).toHaveLength(3);
-    const more = within(block as HTMLElement).getByRole('button', { name: 'ещё 1' });
-    expect(more.getAttribute('aria-expanded')).toBe('false');
-    fireEvent.click(more);
-    expect(block.querySelectorAll('li')).toHaveLength(4);
-    expect(within(block as HTMLElement).getByRole('button').getAttribute('aria-expanded')).toBe('true');
+    expect(container.querySelector('[data-tours-variant="carousel"]')).not.toBeNull();
+    expect(container.querySelectorAll('[data-tour-card="carousel"]')).toHaveLength(5);
+    expect(container.querySelectorAll('[data-carousel-dots] button')).toHaveLength(5);
   });
 
   it('нет брони и выбора: ни «Забронировать», ни полей ввода, ни сортировок (§9)', () => {
