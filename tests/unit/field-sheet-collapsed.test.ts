@@ -46,7 +46,7 @@ describe('нижний лист «На маршруте» свёрнут по у
   });
 
   it('ручка — кнопка с именем и aria-expanded, видимая на поверхности', () => {
-    expect(SRC).toMatch(/onClick=\{toggleSheet\}[\s\S]{0,200}aria-expanded=\{sheetOpen\}/);
+    expect(SRC).toMatch(/onClick=\{onSheetHandleClick\}[\s\S]{0,300}aria-expanded=\{sheetOpen\}/);
     expect(SRC).toMatch(/aria-label=\{sheetOpen \? 'Свернуть приборы' : 'Развернуть приборы'\}/);
     // Пилюля цветом текста, не границы: --border на тёмной карте терялась (08:18).
     expect(SHEET).toMatch(/w-10 h-1 rounded-full" style=\{\{ background: 'var\(--text-muted\)' \}\}/);
