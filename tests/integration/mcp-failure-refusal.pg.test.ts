@@ -30,6 +30,7 @@ vi.mock('@/lib/auth/middleware', () => ({ requireAdmin: async () => ({ userId: '
 
 import { GET as panelGet } from '@/app/api/admin/analytics/mcp/route';
 import { GET as censusGet } from '@/app/api/cron/mcp-census/route';
+import { sweepPendingRequests } from '@/lib/mcp/pending-request';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createTestDatabase, dropTestDatabase } from '../helpers/pg-schema';
@@ -307,5 +308,165 @@ withPg('заметки Кузьмича — только с источником
     expect(await recentPublishedDigests()).toEqual(['выпуск ушёл', 'старая запись без поля']);
     expect(await recentPublishedDigests(1)).toEqual(['выпуск ушёл']);
     await pool.query(`DELETE FROM agent_knowledge WHERE slug LIKE 'intel/%'`);
+  });
+});
+
+/**
+ * ── Третья часть файла: перепись MCP #4292 на настоящем PostgreSQL ──
+ *
+ * Воронка до заявки, пары соседних инструментов, отказы «заявка не того вида»,
+ * накопление суточного итога черновиков при SWEEP_PENDING_SQL и честные нули
+ * с пометкой «вызовов не было» на пустом журнале (§4.0).
+ */
+const FUNNEL_TEST_DB = 'mcp_census_funnel_4292_test';
+
+withPg('перепись MCP #4292: воронка, пары соседей и суточный итог черновиков', () => {
+  let pool: Pool;
+
+  beforeAll(async () => {
+    const dbUrl = await createTestDatabase(PG_URL, FUNNEL_TEST_DB);
+    pool = new Pool({ connectionString: dbUrl, max: 2 });
+    holder.pool = pool;
+    process.env.CRON_SECRET = 'mcp-failure-refusal-secret';
+  }, 300_000);
+
+  afterAll(async () => {
+    await pool?.end();
+    await dropTestDatabase(PG_URL, FUNNEL_TEST_DB);
+  });
+
+  it('пустой журнал — нули с пометкой «вызовов не было», без отказа переписи (§4.0)', async () => {
+    const res = await censusGet(new NextRequest('http://localhost/api/cron/mcp-census?days=30', {
+      headers: { authorization: 'Bearer mcp-failure-refusal-secret' },
+    }));
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.ok).toBe(true);
+    expect(json.failed_measures).toEqual([]);
+    expect(json.funnel).toMatchObject({
+      empty: true,
+      status: 'вызовов не было',
+      caller_days: 0,
+      write_caller_days: 0,
+      drafts_created: 0,
+      drafts_opened: 0,
+      drafts_sent: 0,
+      drafts_expired: 0,
+    });
+    expect(json.neighbor_pairs).toEqual({
+      place_info_and_guardian: 0,
+      safety_and_volcano: 0,
+      consecutive_two_writes: 0,
+    });
+    expect(json.wrong_tool_refusals).toEqual({ total: 0, by_code: [] });
+    expect(json.pending_by_tool).toEqual([]);
+  });
+
+  it('подставные вызовы и черновики: воронка, пары соседей, отказы и итог после уборки (пробы и свои исключены)', async () => {
+    // Клиенты: e1, e2, e3 — внешние; p1 — проба (vedar-deploy-smoke); s1 — свой (is_self=TRUE).
+    await pool.query(`
+      INSERT INTO mcp_clients (caller_hash, day, client_name) VALUES
+        ('e1', (NOW() - interval '1 day')::date, 'ClaudeDesktop'),
+        ('e2', (NOW() - interval '1 day')::date, 'BrickBlueBot'),
+        ('e3', (NOW() - interval '2 days')::date, 'Cursor'),
+        ('p1', (NOW() - interval '1 day')::date, 'vedar-deploy-smoke');
+
+      INSERT INTO mcp_tool_calls (tool, ok, error_kind, error_code, caller_hash, is_self, arg_key, arg_value, created_at) VALUES
+        -- e1: пара get_place_info + get_guardian_context с ОДНИМ аргументом (разный регистр),
+        -- затем отказ create_booking_request (tour_ambiguous) и сразу create_lead подряд.
+        ('get_place_info',         TRUE,  NULL,      NULL,              'e1', FALSE, 'name',  'Авачинский', NOW() - interval '1 day' + interval '1 minute'),
+        ('get_guardian_context',   TRUE,  NULL,      NULL,              'e1', FALSE, 'place', 'авачинский', NOW() - interval '1 day' + interval '2 minutes'),
+        ('create_booking_request', FALSE, 'refused', 'tour_ambiguous',  'e1', FALSE, 'tour',  NULL,         NOW() - interval '1 day' + interval '3 minutes'),
+        ('create_lead',            TRUE,  NULL,      NULL,              'e1', FALSE, 'name',  NULL,         NOW() - interval '1 day' + interval '4 minutes'),
+
+        -- e2: пара safety_status + get_volcano_status в пределах суток;
+        -- также get_place_info + get_guardian_context с РАЗНЫМИ аргументами (не пара!);
+        -- также отказ create_stay_request (stay_other_path).
+        ('safety_status',          TRUE,  NULL,      NULL,              'e2', FALSE, NULL,    NULL,         NOW() - interval '1 day' + interval '10 minutes'),
+        ('get_volcano_status',     TRUE,  NULL,      NULL,              'e2', FALSE, 'volcano', 'Шивелуч',  NOW() - interval '1 day' + interval '11 minutes'),
+        ('get_place_info',         TRUE,  NULL,      NULL,              'e2', FALSE, 'name',  'Горелый',    NOW() - interval '1 day' + interval '12 minutes'),
+        ('get_guardian_context',   TRUE,  NULL,      NULL,              'e2', FALSE, 'place', 'Мутновский', NOW() - interval '1 day' + interval '13 minutes'),
+        ('create_stay_request',    FALSE, 'refused', 'stay_other_path', 'e2', FALSE, 'accommodation', NULL, NOW() - interval '1 day' + interval '14 minutes'),
+
+        -- e3: только читающий вызов (не пишущий).
+        ('get_weather',            TRUE,  NULL,      NULL,              'e3', FALSE, NULL,    NULL,         NOW() - interval '2 days'),
+
+        -- p1 (проба) и s1 (свой): вызывают обе пары и два пишущих подряд — в счёт НЕ входят.
+        ('get_place_info',         TRUE,  NULL,      NULL,              'p1', FALSE, 'name',  'Авачинский', NOW() - interval '1 day' + interval '20 minutes'),
+        ('get_guardian_context',   TRUE,  NULL,      NULL,              'p1', FALSE, 'place', 'Авачинский', NOW() - interval '1 day' + interval '21 minutes'),
+        ('create_booking_request', FALSE, 'refused', 'tour_not_found',  'p1', FALSE, 'tour',  NULL,         NOW() - interval '1 day' + interval '22 minutes'),
+        ('create_lead',            TRUE,  NULL,      NULL,              'p1', FALSE, 'name',  NULL,         NOW() - interval '1 day' + interval '23 minutes'),
+        ('safety_status',          TRUE,  NULL,      NULL,              's1', TRUE,  NULL,    NULL,         NOW() - interval '1 day' + interval '30 minutes'),
+        ('get_volcano_status',     TRUE,  NULL,      NULL,              's1', TRUE,  NULL,    NULL,         NOW() - interval '1 day' + interval '31 minutes');
+
+      -- Черновики:
+      --  1) старый отправленный (> 1 дня назад) — будет убран SWEEP_PENDING_SQL и попадёт в mcp_pending_daily;
+      --  2) старый просроченный (открыт, не отправлен) — будет убран SWEEP_PENDING_SQL и попадёт в mcp_pending_daily;
+      --  3) живой свежий (открыт, не отправлен) — останется в mcp_pending_requests;
+      --  4) свой (is_self=TRUE) — уберётся, но во внешнюю воронку НЕ пойдёт.
+      INSERT INTO mcp_pending_requests (token_hash, tool, args, draft_text, via, is_self, created_at, expires_at, opened_at, sent_at) VALUES
+        ('tok_sent_old', 'create_lead',            '{}'::jsonb, 'd1', 'mcp', FALSE, NOW() - interval '2 days', NOW() - interval '2 days' + interval '1 hour', NOW() - interval '2 days' + interval '5 minutes', NOW() - interval '2 days' + interval '6 minutes'),
+        ('tok_exp_old',  'create_booking_request', '{}'::jsonb, 'd2', 'mcp', FALSE, NOW() - interval '2 days', NOW() - interval '2 days' + interval '1 hour', NOW() - interval '2 days' + interval '5 minutes', NULL),
+        ('tok_live',     'create_lead',            '{}'::jsonb, 'd3', 'mcp', FALSE, NOW() - interval '5 minutes', NOW() + interval '55 minutes', NOW() - interval '2 minutes', NULL),
+        ('tok_self_old', 'create_lead',            '{}'::jsonb, 'd4', 'mcp', TRUE,  NOW() - interval '2 days', NOW() - interval '2 days' + interval '1 hour', NOW() - interval '2 days' + interval '5 minutes', NULL);
+    `);
+
+    // Уборка: 3 отживших строки удаляются и копятся в mcp_pending_daily, 1 живая остаётся.
+    const swept = await sweepPendingRequests();
+    expect(swept).toBe(3);
+
+    const remaining = await pool.query<{ n: string }>('SELECT COUNT(*) AS n FROM mcp_pending_requests');
+    expect(Number(remaining.rows[0]!.n)).toBe(1);
+
+    const daily = await pool.query<{ tool: string; is_self: boolean; created: number; opened: number; sent: number; expired: number }>(
+      'SELECT tool, is_self, created, opened, sent, expired FROM mcp_pending_daily ORDER BY tool, is_self',
+    );
+    expect(daily.rows).toEqual([
+      { tool: 'create_booking_request', is_self: false, created: 1, opened: 1, sent: 0, expired: 1 },
+      { tool: 'create_lead', is_self: false, created: 1, opened: 1, sent: 1, expired: 0 },
+      { tool: 'create_lead', is_self: true, created: 1, opened: 1, sent: 0, expired: 1 },
+    ]);
+
+    // Перепись складывает живые + убранные без двойного счёта и без проб/своих.
+    const res = await censusGet(new NextRequest('http://localhost/api/cron/mcp-census?days=30', {
+      headers: { authorization: 'Bearer mcp-failure-refusal-secret' },
+    }));
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.ok).toBe(true);
+    expect(json.failed_measures).toEqual([]);
+
+    expect(json.funnel).toMatchObject({
+      empty: false,
+      status: 'ok',
+      caller_days: 3,       // e1, e2, e3 (p1 и s1 исключены)
+      write_caller_days: 2, // e1, e2
+      drafts_created: 3,    // 2 убранных внешних + 1 живой (is_self исключён)
+      drafts_opened: 3,
+      drafts_sent: 1,
+      drafts_expired: 1,
+    });
+    expect(json.funnel.summary).toContain('клиенты 3');
+    expect(json.funnel.summary).toContain('пишущие 2');
+    expect(json.funnel.summary).toContain('отправлено 1');
+
+    expect(json.pending_by_tool).toEqual([
+      { tool: 'create_lead', created: 2, opened: 2, sent: 1, expired: 0 },
+      { tool: 'create_booking_request', created: 1, opened: 1, sent: 0, expired: 1 },
+    ]);
+
+    expect(json.neighbor_pairs).toEqual({
+      place_info_and_guardian: 1, // только e1 (у e2 разные аргументы, p1 — проба)
+      safety_and_volcano: 1,      // только e2 (s1 — свой)
+      consecutive_two_writes: 1,  // только e1 (create_booking_request -> create_lead; p1 — проба)
+    });
+
+    expect(json.wrong_tool_refusals).toEqual({
+      total: 2,
+      by_code: [
+        { tool: 'create_booking_request', error_code: 'tour_ambiguous', n: 1, caller_days: 1 },
+        { tool: 'create_stay_request', error_code: 'stay_other_path', n: 1, caller_days: 1 },
+      ],
+    });
   });
 });

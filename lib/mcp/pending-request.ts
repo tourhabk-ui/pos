@@ -80,16 +80,41 @@ const poolQuery: SweepQuery = (sql, params) => pool.query(sql, params);
 
 export const SWEEP_PENDING_SQL = `DELETE FROM mcp_pending_requests
         WHERE expires_at < NOW() OR sent_at < NOW() - INTERVAL '1 day'
-       RETURNING tool, via, is_self, (sent_at IS NULL) AS expired`;
+       RETURNING tool, via, is_self,
+                 created_at::date::text AS day,
+                 (opened_at IS NOT NULL) AS opened,
+                 (sent_at IS NOT NULL) AS sent,
+                 (sent_at IS NULL) AS expired`;
+
+export const ROLLUP_PENDING_DAILY_SQL = `INSERT INTO mcp_pending_daily (day, tool, via, is_self, created, opened, sent, expired)
+       VALUES ($1::date, $2, $3, $4::boolean, $5::int, $6::int, $7::int, $8::int)
+       ON CONFLICT (day, tool, via, is_self) DO UPDATE SET
+         created = mcp_pending_daily.created + EXCLUDED.created,
+         opened  = mcp_pending_daily.opened  + EXCLUDED.opened,
+         sent    = mcp_pending_daily.sent    + EXCLUDED.sent,
+         expired = mcp_pending_daily.expired + EXCLUDED.expired`;
+
+interface DailyBucket {
+  day: string;
+  tool: string;
+  via: PendingVia;
+  isSelf: boolean;
+  created: number;
+  opened: number;
+  sent: number;
+  expired: number;
+}
 
 /**
  * Убрать отжившие черновики: просроченные и отправленные больше суток назад.
  * Каждый просроченный НЕОТПРАВЛЕННЫЙ — шаг agent_draft_expired (#3951): после
- * удаления строки сказать, что черновик брошен, будет нечем. Зовут обе
- * уборки — запись следующего черновика и уборка сроков хранения
- * (lib/legal/retention-purge), чтобы истёкший черновик не пропал из учёта,
- * кто бы из них ни успел первым. Возвращает число удалённых строк или null —
- * база не ответила (вызывающий решает, роняет ли это его работу).
+ * удаления строки сказать, что черновик брошен, будет нечем. Одновременно
+ * суточный счёт «создано / открыто / отправлено / истекло» по инструменту
+ * складывается в mcp_pending_daily (#4292), чтобы итог черновиков не терялся
+ * после уборки. Зовут обе уборки — запись следующего черновика и уборка сроков
+ * хранения (lib/legal/retention-purge), чтобы истёкший черновик не пропал из
+ * учёта, кто бы из них ни успел первым. Возвращает число удалённых строк или
+ * null — база не ответила (вызывающий решает, роняет ли это его работу).
  */
 export async function sweepPendingRequests(query: SweepQuery = poolQuery): Promise<number | null> {
   try {
@@ -98,6 +123,27 @@ export async function sweepPendingRequests(query: SweepQuery = poolQuery): Promi
     for (const r of rows) {
       if (r.expired !== true || typeof r.tool !== 'string') continue;
       await recordDraftStep('agent_draft_expired', { tool: r.tool, via: String(r.via), is_self: r.is_self === true }, db);
+    }
+    // Суточный итог удалённых черновиков (#4292): без ПД, только счётчики.
+    const buckets = new Map<string, DailyBucket>();
+    for (const r of rows) {
+      if (typeof r.day !== 'string' || typeof r.tool !== 'string') continue;
+      const via: PendingVia = r.via === 'a2a' ? 'a2a' : 'mcp';
+      const isSelf = r.is_self === true;
+      const key = `${r.day}|${r.tool}|${via}|${isSelf ? '1' : '0'}`;
+      const b = buckets.get(key) ?? { day: r.day, tool: r.tool, via, isSelf, created: 0, opened: 0, sent: 0, expired: 0 };
+      b.created += 1;
+      if (r.opened === true) b.opened += 1;
+      if (r.sent === true) b.sent += 1;
+      if (r.expired === true) b.expired += 1;
+      buckets.set(key, b);
+    }
+    for (const b of buckets.values()) {
+      try {
+        await query(ROLLUP_PENDING_DAILY_SQL, [b.day, b.tool, b.via, b.isSelf, b.created, b.opened, b.sent, b.expired]);
+      } catch (rollupErr) {
+        console.error('[mcp-pending] суточный итог черновиков не записан, SQLSTATE', sqlState(rollupErr));
+      }
     }
     return rows.length;
   } catch (err) {
