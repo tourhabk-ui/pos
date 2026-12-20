@@ -8,8 +8,6 @@ import {
   nearDuplicateRelation,
   filterAndDedupeFeedRows,
 } from '@/lib/safety/feed-filter';
-import { classifyMchsItem } from '@/lib/services/safety/seismic-parser';
-import { rejectedGenre } from '@/lib/services/safety/alert-prune';
 import { svodkaText, type Svodka } from '@/lib/svodka/svodka';
 
 const PUB = 'Sun, 20 Dec 2026 18:00:00 +1200';
@@ -31,12 +29,10 @@ const SHIVELUCH_DISTRICTS =
   'На Камчатке зафиксирован пепловый выброс из вулкана Шивелуч: в нескольких населенных пунктах Усть-Камчатского и Быстринского округов не исключается выпадение незначительного количества пепла';
 
 describe('бытовые городские выезды МЧС отсеиваются', () => {
-  it('помощь бригаде скорой помощи в ПК отсеивается и на приёме, и на чистке, и в ленте', () => {
+  it('помощь бригаде скорой помощи в ПК отсеивается в ленте', () => {
     expect(isNonTravelDomesticIncident(DOMESTIC_AMBULANCE)).toBe(true);
-    expect(
-      classifyMchsItem('vk_mchs/test-amb', DOMESTIC_AMBULANCE, DOMESTIC_AMBULANCE, PUB, 'https://vk.com/x'),
-    ).toBeNull();
-    expect(rejectedGenre(DOMESTIC_AMBULANCE, DOMESTIC_AMBULANCE)).toBe('rescue_report');
+    // Фильтр только на показе: на приёме и в чистке данные не удаляются.
+    expect(filterAndDedupeFeedRows([{ title: DOMESTIC_AMBULANCE }])).toEqual([]);
   });
 
   it('адресная помощь, вскрытие дверей, бытовые пожары в квартирах и гаражах отсеиваются', () => {
@@ -182,3 +178,27 @@ describe('снимок /svodka 21.12.2026 целиком', () => {
     expect(text.split('пепловый выброс из вулкана Шивелуч').length - 1).toBe(1);
   });
 });
+
+describe('щит реальных предупреждений (ревью #4432)', () => {
+  const real = [
+    'Перекрыта дорога на Палану. Спасатели помогли бригаде скорой помощи',
+    'Ограничение движения на автодороге. Спасатели транспортировали больного',
+    'Сход селя. Спасатели оказали адресную помощь',
+    'Оползень перекрыл дорогу. Спасатели помогли медикам',
+    'Дорога Петропавловск — Мильково (Р-474) закрыта. Спасатели помогли бригаде скорой помощи',
+    'Подъём уровня воды в реке. Спасатели оказали адресную помощь',
+    'Сильный ветер до 30 м/с. Спасатели помогли бригаде скорой помощи',
+  ];
+  for (const t of real) {
+    it('не отбрасывает: ' + t.slice(0, 40), () => {
+      expect(isNonTravelDomesticIncident(t)).toBe(false);
+    });
+  }
+  it('не схлопывает разные дороги с общим шаблоном', () => {
+    expect(nearDuplicateRelation(
+      'Закрыт участок автодороги Петропавловск — Мильково на 45 км…',
+      'Закрыт участок автодороги Петропавловск — Паратунка на 12 км',
+    )).toBeNull();
+  });
+});
+
