@@ -61,6 +61,9 @@ jobs:
         run: |
           set -uo pipefail
           curl -s --max-time 60 "$BASE/llms.txt"    -o llms.txt    || true
+          # Компактный /llms.txt ≤64 КБ (#4414) перечисляет не все туры — полный
+          # список у /llms-full.txt, сверка каналов идёт по нему (#4426).
+          curl -s --max-time 60 "$BASE/llms-full.txt" -o llms-full.txt || true
           curl -s --max-time 60 "$BASE/sitemap.xml" -o sitemap.xml || true
           # Код ответа снимается ОТДЕЛЬНО: `|| true` глушит и сетевой отказ, и
           # пятисотку, а разбор тела их не различает — тело в обоих случаях
@@ -98,7 +101,7 @@ jobs:
           fi
           # Второй домен: интересует КОД ответа, а не тело.
           echo "$(curl -s -o alt.body -w '%{http_code}' --max-time 60 "$ALT_DOMAIN/llms.txt" || echo 000)" > alt.code
-          for f in llms.txt sitemap.xml mcp.json; do
+          for f in llms.txt llms-full.txt sitemap.xml mcp.json; do
             echo "$f: $( [ -s "$f" ] && wc -c < "$f" || echo 0) байт"
           done
 
