@@ -46,6 +46,25 @@ describe('статус места на сегодня — правило и сл
       .toMatchObject({ level: 'red', answer: 'Сегодня там опасно' });
   });
 
+  it('краевое предупреждение МЧС (regional_mchs / regional_ban) — спокойная подача без «Сегодня там опасно» и янтарной подложки', () => {
+    const r = landingPlacesFromRows([
+      row({ place_id: 'p-1', place_name: 'Вулкан Горелый', status: 'red', status_reason: 'regional_ban', active_alerts: ['Экстренное предупреждение на 19-21 декабря (лавины)'] }),
+      row({ place_id: 'p-2', place_name: 'Бухта Русская', location_type: 'bay', status: 'yellow', status_reason: 'regional_mchs', active_alerts: ['По краю действует предупреждение МЧС'] }),
+    ], [], NOW);
+    expect(r.places[0]).toMatchObject({ level: 'red', regional: true, answer: 'Экстренное предупреждение МЧС по краю' });
+    expect(r.places[1]).toMatchObject({ level: 'yellow', regional: true, answer: 'По краю действует предупреждение МЧС' });
+    render(<LandingPlaces result={r} />);
+    const section = screen.getByRole('heading', { level: 2, name: 'Куда водит' }).closest('section') as HTMLElement;
+    expect(section.textContent).not.toContain('Сегодня там опасно');
+    expect(section.querySelector('[data-testid="landing-places-regional"]')?.textContent).toContain('Сводка Ведара');
+    const gorely = within(section).getByRole('link', { name: /Вулкан Горелый/ });
+    const ans = gorely.querySelector('[data-level="red"]') as HTMLElement;
+    expect(ans.getAttribute('data-regional')).toBe('true');
+    expect(ans.className).not.toContain('text-[var(--warning)]');
+    expect(gorely.textContent).not.toContain('лавины');
+    cleanup();
+  });
+
   it('закрыто человеком — причина записанная, иначе без выдуманной', () => {
     expect(landingPlace(row({ is_open: false, alert_message: 'Закрыто дирекцией парка' }), NOW))
       .toMatchObject({ level: 'closed', answer: 'Закрыто для посещения', reason: 'Закрыто дирекцией парка' });

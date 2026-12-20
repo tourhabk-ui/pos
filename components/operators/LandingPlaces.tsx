@@ -31,7 +31,9 @@ function quotedList(titles: readonly string[]): string {
 }
 
 function PlaceRow({ place }: { place: LandingPlace }) {
-  const warn = WARNING_LEVELS.has(place.level);
+  // Краевое предупреждение — не тревога самого места: строка спокойная, без
+  // значка и подложки, предупреждение названо один раз над списком.
+  const warn = WARNING_LEVELS.has(place.level) && !place.regional;
   return (
     <Link href={place.href} className="group flex items-start gap-3 py-3" style={{ minHeight: 44 }}>
       <div className="min-w-0 flex-1">
@@ -39,11 +41,11 @@ function PlaceRow({ place }: { place: LandingPlace }) {
           {place.name}
           {place.type && <span className="font-normal text-xs text-[var(--text-muted)]"> · {place.type}</span>}
         </p>
-        <p className={`text-sm ${warn ? 'text-[var(--warning)] font-medium bg-[var(--warning)]/10 rounded px-1.5 py-0.5 w-fit' : 'text-[var(--text-secondary)]'}`} data-level={place.level}>
+        <p className={`text-sm ${warn ? 'text-[var(--warning)] font-medium bg-[var(--warning)]/10 rounded px-1.5 py-0.5 w-fit' : 'text-[var(--text-secondary)]'}`} data-level={place.level} data-regional={place.regional ? 'true' : undefined}>
           {warn && <AlertTriangle className="inline w-4 h-4 mr-1 -mt-0.5" aria-hidden />}
           {place.answer}
         </p>
-        {place.reason && <p className="text-xs text-[var(--text-secondary)]">{place.reason}</p>}
+        {place.reason && !place.regional && <p className="text-xs text-[var(--text-secondary)]">{place.reason}</p>}
       </div>
       <ChevronRight className="w-4 h-4 mt-1 shrink-0 text-[var(--text-muted)]" aria-hidden />
     </Link>
@@ -79,6 +81,17 @@ export function LandingPlaces({ result }: { result: LandingPlacesResult }) {
                   ? `Это сегодняшняя обстановка, а не прогноз на даты туров.${result.checkedAt ? ` Сводки пересчитаны ${kamchatkaStamp(result.checkedAt)} по Камчатке.` : ''}`
                   : 'Обстановку на сегодня по этим местам не знаем. Это и не прогноз на даты туров.'}
               </p>
+              {/* Краевое предупреждение МЧС — одна спокойная строка на блок, а не
+                  «Сегодня там опасно» у каждого места (проверка 390×844 19.12:
+                  зимняя сводка пугала на странице летних туров 2027 года).
+                  Правда не теряется: строка ведёт на сводку Ведара, место — на
+                  свою карточку, где обстановка показана полностью. */}
+              {result.places.some((p) => p.regional) && (
+                <p className="text-sm text-[var(--text-secondary)] mt-2" data-testid="landing-places-regional">
+                  По Камчатскому краю сейчас действует предупреждение МЧС — оно не про даты туров.{' '}
+                  <Link href="/svodka" className="text-[var(--ocean)] underline underline-offset-2">Сводка Ведара</Link>
+                </p>
+              )}
               <ul className="divide-y divide-[var(--border)] mt-3">
                 {result.places.map((p) => <li key={p.id}><PlaceRow place={p} /></li>)}
               </ul>

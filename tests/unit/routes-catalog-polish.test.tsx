@@ -251,6 +251,15 @@ describe('4. плоская шапка, абзац внизу, сортиров�
   });
 });
 
+describe('4б. карточка маршрута со снимком без визуальной плашки типа на фото (макет 02-routes-stalo)', () => {
+  it('на снимке нет плашки типа (absolute bottom-2 left-2); сложность под названием остаётся', () => {
+    const { container } = render(<RoutePathCard route={route({ title: 'Авачинский перевал', activityType: 'trekking', difficulty: 'easy', distanceKm: 5, durationDays: 1, imageUrl: '/x' })} />);
+    expect(container.querySelector('.bottom-2.left-2')).toBeNull();
+    expect(container.querySelector('[data-testid="route-card-difficulty"]')?.textContent).toBe('Лёгкий');
+    expect(container.querySelector('.sr-only')?.textContent).toBe('Треккинг');
+  });
+});
+
 describe('5. сырой английский ключ вида переведён', () => {
   it('wildlife — «Дикая природа» в словаре, значок есть, подпись на карточке русская', () => {
     expect(ACTIVITY_LABELS.wildlife).toBe('Дикая природа');

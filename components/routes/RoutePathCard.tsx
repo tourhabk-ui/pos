@@ -225,11 +225,12 @@ export default function RoutePathCard({ route, eager = false, compactNoPhoto = f
           className="absolute inset-0 h-full w-full object-cover"
         />
 
-        {/* Тип активности — сплошная плашка, без стекла и подложки (11.12) */}
-        <span className="absolute bottom-2 left-2 inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-full bg-[var(--bg-card)] border border-[var(--border)] text-[var(--text-secondary)]">
-          {createElement(typeIcon, { className: 'w-3 h-3', 'aria-hidden': true })}
-          {actLabel}
-        </span>
+        {/* Плашки типа («Треккинг», «Дикая природа») на снимке нет: утверждённый
+            владельцем макет /routes (12.12, «мне нравиться», 02-routes-stalo)
+            показывает снимок без плашки, а под названием — сложность, длину
+            и срок. Тип остаётся в фильтрах и у карточек без снимка. Для чтения
+            с экрана вид маршрута не теряется. */}
+        <span className="sr-only">{actLabel}</span>
 
         {/* Избранное — сплошной круг (без стекла, 11.12) */}
         <button
