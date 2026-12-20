@@ -50,7 +50,9 @@ async function main(): Promise<void> {
   const mcpKeys = await resolveMcpTourKeys(mcpIds, lookupTour);
   const channels: ChannelTours[] = [
     { channel: 'mcp', ids: mcpKeys.keys },
-    { channel: 'llms', ids: urlTourKeys(read('llms.txt')) },
+    // Компактный llms.txt ≤64 КБ (#4414) называет не все туры; полный перечень
+    // у llms-full.txt (#4426). Нет полного файла — сверяем по компактному.
+    { channel: 'llms', ids: urlTourKeys(read('llms-full.txt') || read('llms.txt')) },
     { channel: 'sitemap', ids: urlTourKeys(sitemap) },
   ];
 
