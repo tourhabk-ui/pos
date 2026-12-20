@@ -35,6 +35,7 @@ const { resolveBuildSha, SHA_ENV_NAMES } = require_(join(process.cwd(), 'scripts
   resolveBuildSha: (
     env?: NodeJS.ProcessEnv,
     gitDir?: string,
+    archiveFile?: string,
   ) => { sha: string | null; reason: string; source: string | null; envProbe: string[]; envMalformed: string[] };
   SHA_ENV_NAMES: string[];
 };
@@ -210,5 +211,30 @@ describe('проба прода: спросить окружение, не за�
 
   it('объявлена ручной в реестре запускающих — молчание не ответ', () => {
     expect(MANUAL_ENDPOINTS['build-sha-probe']).toMatchObject({ kind: 'manual', writes: false });
+  });
+});
+
+describe('sha сборки: архивный штамп .build-commit (git archive export-subst)', () => {
+  it('.gitattributes включает export-subst для .build-commit, а .build-commit держит $Format:%H$', () => {
+    const attrs = readFileSync(join(ROOT, '.gitattributes'), 'utf8');
+    expect(attrs).toMatch(/^\.build-commit\s+.*export-subst/m);
+    const stamp = readFileSync(join(ROOT, '.build-commit'), 'utf8').trim();
+    expect(stamp).toBe('$Format:%H$');
+  });
+
+  it('когда нет ни env, ни .git, берётся раскрытый 40-hex sha из .build-commit', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bsha-arch-'));
+    const stamp = join(dir, '.build-commit');
+    writeFileSync(stamp, `${SHA_40}\n`);
+    const res = resolveBuildSha({}, NO_GIT, stamp);
+    expect(res).toMatchObject({ sha: SHA_40, reason: 'ok', source: 'archive' });
+  });
+
+  it('нераскрытый $Format:%H$ в обычном клоне не выдаётся за sha', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bsha-arch-'));
+    const stamp = join(dir, '.build-commit');
+    writeFileSync(stamp, '$Format:%H$\n');
+    const res = resolveBuildSha({}, NO_GIT, stamp);
+    expect(res).toMatchObject({ sha: null, reason: 'no_git_head', source: null });
   });
 });

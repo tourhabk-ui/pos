@@ -147,7 +147,7 @@ export function CharterPriceEditQueue({ loading, error, edits, actingId, actionE
                       type="button"
                       onClick={() => onApprove(edit.id)}
                       disabled={busy}
-                      className="min-h-[44px] px-3 py-2 rounded-lg bg-[var(--success)] text-[var(--text-primary)] text-sm font-medium inline-flex items-center gap-1 hover:opacity-90 disabled:opacity-50"
+                      className="min-h-[44px] px-3 py-2 rounded-lg bg-[var(--success)] text-[var(--on-accent)] text-sm font-medium inline-flex items-center gap-1 hover:opacity-90 disabled:opacity-50"
                     >
                       {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
                       Одобрить
@@ -156,7 +156,7 @@ export function CharterPriceEditQueue({ loading, error, edits, actingId, actionE
                       type="button"
                       onClick={() => onReject(edit.id, reason.trim())}
                       disabled={busy || !reasonOk}
-                      className="min-h-[44px] px-3 py-2 rounded-lg bg-[var(--danger)] text-[var(--text-primary)] text-sm font-medium inline-flex items-center gap-1 hover:opacity-90 disabled:opacity-50"
+                      className="min-h-[44px] px-3 py-2 rounded-lg bg-[var(--danger)] text-[var(--on-danger)] text-sm font-medium inline-flex items-center gap-1 hover:opacity-90 disabled:opacity-50"
                     >
                       <X className="w-4 h-4" />
                       Отклонить

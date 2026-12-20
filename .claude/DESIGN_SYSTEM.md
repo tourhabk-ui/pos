@@ -16,7 +16,7 @@
 | `--bg-primary` | фон страницы | #0D1117 | #EDF3F7 |
 | `--bg-secondary` | фон секций | #161B22 | #E3ECF2 |
 | `--bg-card` | карточки | #21262D | #FFFFFF |
-| `--bg-hover` | hover | #30363D | #EDF3F7 |
+| `--bg-hover` | hover | #30363D | #E3ECF2 |
 | `--text-primary` | заголовки | #F0F6FC | #131416 |
 | `--text-secondary` | подписи | #8B949E | #5A5C60 |
 | `--text-muted` | плейсхолдеры, подписи (AA 4,5:1, 01.10) | #838D9A | #5A5C60 |
