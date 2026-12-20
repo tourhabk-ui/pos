@@ -6,14 +6,14 @@ import { catalogHref } from '@/lib/routes/url-slug';
 import { useWishlist, wishlistLabel, WISHLIST_LOCAL_ONLY_HINT } from '@/hooks/use-wishlist';
 import {
   Heart, MapPin, Flame, Wind, Thermometer, Droplets,
-  Mountain, Waves, Anchor, TreePine, Landmark, Eye, Home, Ticket, ChevronRight, Navigation,
+  Mountain, Waves, Anchor, TreePine, Landmark, Eye, Home, Navigation,
 } from 'lucide-react';
 import type { RouteItem } from './RouteCard';
 import { LOCATION_TYPE_LABELS } from '@/components/places/types';
 import { getElementForType, NEUTRAL_ELEMENT_COLOR } from '@/lib/stats/element-groups';
 import { distanceKm } from './place-horizons';
 import { useAnchor } from './useAnchor';
-import { formatCompactToursBadge, placeToursHref } from '@/lib/places/place-tours-line';
+import { formatPhotoPricePill } from '@/lib/places/place-tours-line';
 import { placeClosure } from '@/lib/routes/closures';
 import { PhotoCreditLink } from '@/components/media/PhotoCreditLink';
 import { photoSrc as variantPhotoSrc } from '@/lib/images/variant';
@@ -79,18 +79,11 @@ export default function PlaceCard({ route, eager = false }: { route: RouteItem; 
   const placeHref = route.href ?? catalogHref(route, '/places');
   const closed = route.isOpen === false || placeClosure(route.urlSlug)?.closed === true;
   const tourCount = route.tourCount ?? route.placeTours ?? 0;
-  const toursBadge = !closed && tourCount > 0 ? formatCompactToursBadge(tourCount, route.minTourPrice) : null;
+  const toursBadge = !closed && tourCount > 0 ? formatPhotoPricePill(tourCount, route.minTourPrice) : null;
   const fav = useWishlist('place', route.id);
 
   return (
-    <article
-      className={
-        'group flex flex-col overflow-hidden rounded-lg border bg-[var(--bg-card)] transition-all duration-200 hover:border-[var(--accent)]/40 hover:shadow-sm ' +
-        (toursBadge
-          ? 'border-[var(--success-border-strong)] border-l-4 border-l-[var(--success)]'
-          : 'border-[var(--border)]')
-      }
-    >
+    <article className="group flex flex-col overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--bg-card)] transition-all duration-200 hover:border-[var(--accent)]/40 hover:shadow-sm">
       {/* Заливка рамки — пока снимок грузится, место под ним видно как место,
           а не как белая дыра посреди карточки. */}
       <Link href={placeHref} className="relative block aspect-[4/3] overflow-hidden bg-[var(--bg-hover)]">
@@ -113,6 +106,14 @@ export default function PlaceCard({ route, eager = false }: { route: RouteItem; 
           >
             <Icon className="h-9 w-9 opacity-40" style={{ color: elColor }} aria-hidden="true" />
           </div>
+        )}
+        {toursBadge && (
+          <span
+            className="absolute top-2 left-2 inline-flex items-center rounded-full bg-[#FFFFFF] px-2.5 py-1 text-[13px] font-semibold leading-none text-[#131416] whitespace-nowrap tabular-nums shadow-[0_2px_6px_rgba(15,31,44,0.18)]"
+            data-testid="place-card-tours-badge"
+          >
+            {toursBadge}
+          </span>
         )}
         <button
           type="button"
@@ -166,18 +167,7 @@ export default function PlaceCard({ route, eager = false }: { route: RouteItem; 
           </p>
         )}
 
-        {/* Туры к месту — компактная хвойная плашка внизу тела карточки (не поверх фото). */}
-        {toursBadge && (
-          <Link
-            href={placeToursHref(placeHref)}
-            className="mt-auto block pt-1.5"
-            data-testid="place-card-tours-badge"
-          >
-            <span className="inline-flex min-h-[28px] max-w-full items-center rounded-lg border border-[var(--success-border)] bg-[var(--success-soft)] px-2 py-1 text-xs font-semibold leading-tight text-[var(--success)] whitespace-nowrap truncate tabular-nums">
-              {toursBadge}
-            </span>
-          </Link>
-        )}
+
       </div>
     </article>
   );

@@ -99,9 +99,9 @@ describe('карточка каталога: цена туров, скачанн
   const base = { id: 'r1', category: 'rybalka', title: 'Рыболовная база', description: 'Река и база.',
     lat: null, lng: null, difficulty: 'medium', durationDays: 3 };
 
-  it('маршрут с турами — компактная хвойная плашка «Туры от N ₽» (слово владельца 20.12)', () => {
+  it('маршрут с турами — белая пилюля «от N ₽» (слово владельца 20.12 «на фото просто ценна от»)', () => {
     render(<RouteCard route={{ ...base, kind: 'route', tourPrice: { priceFrom: 9500, tours: 2 } } as RouteItem} />);
-    expect(screen.getByTestId('route-card-tours-badge').textContent).toBe('Туры от 9 500 ₽');
+    expect(screen.getByTestId('route-card-tours-badge').textContent).toBe('от 9 500 ₽');
   });
 
   it('маршрут без тура и старые поля цены записи — без «₽»', () => {

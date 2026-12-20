@@ -80,3 +80,19 @@ export function formatCompactToursBadge(
   if (price == null) return countText;
   return `Туры от ${price.toLocaleString('ru-RU')} ₽`;
 }
+
+/**
+ * Белая пилюля цены поверх фото карточки (/places и /routes, слово владельца 20.12
+ * «на фото просто ценна от»): «от 12 000 ₽» (реальный минимум активных operator_tours
+ * без округления) или «Туры · N», если у активных туров нет цены.
+ * При tourCount <= 0 возвращает null (никогда «0 туров»).
+ */
+export function formatPhotoPricePill(
+  tourCount: number | null | undefined,
+  minTourPrice?: number | null,
+): string | null {
+  if (typeof tourCount !== 'number' || !Number.isInteger(tourCount) || tourCount <= 0) return null;
+  const price = validTourPrice(minTourPrice);
+  if (price != null) return `от ${price.toLocaleString('ru-RU')} ₽`;
+  return `Туры · ${tourCount}`;
+}

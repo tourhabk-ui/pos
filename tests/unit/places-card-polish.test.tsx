@@ -50,12 +50,12 @@ describe('строка о турах на плитке: «1 тур» / «2 ту�
     expect(placeToursLine(5)).toBe('5 туров к месту');
   });
 
-  it('плитка каталога: старый серый хвост «· 2 тура» убран из подзаголовка, вынесена плашка туров без «к месту»', () => {
-    const { container } = render(<PlaceCatalogCard route={place({ placeTours: 2, tourCount: 2, minTourPrice: 12000 })} />);
+  it('плитка каталога: старый серый хвост «· 2 тура» убран, белая пилюля «от 12 000 ₽» (без «к месту»)', () => {
+    const { container } = render(<PlaceCatalogCard route={place({ placeTours: 2, tourCount: 2, minTourPrice: 12000, imageUrl: '/p.jpg' })} />);
     const meta = container.querySelector('article p')!.textContent!;
     expect(meta).not.toMatch(/тур/);
     const badge = container.querySelector('[data-testid="place-card-tours-badge"]')!.textContent!;
-    expect(badge).toBe('2 тура · от 12 000 ₽');
+    expect(badge).toBe('от 12 000 ₽');
     expect(badge).not.toContain('к месту');
   });
 

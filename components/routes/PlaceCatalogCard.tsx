@@ -7,8 +7,7 @@ import { LOCATION_TYPE_LABELS } from '@/components/places/types';
 import { catalogHref } from '@/lib/routes/url-slug';
 import { distanceKm } from './place-horizons';
 import { useAnchor } from './useAnchor';
-import { Mountain } from 'lucide-react';
-import { formatWideToursBadge } from '@/lib/places/place-tours-line';
+import { formatPhotoPricePill } from '@/lib/places/place-tours-line';
 import { photoSrc as variantPhotoSrc } from '@/lib/images/variant';
 import { ownCardPhotoUrl } from '@/lib/routes/card-image';
 import { placeClosure } from '@/lib/routes/closures';
@@ -56,18 +55,10 @@ export default function PlaceCatalogCard({ route, eager = false }: { route: Rout
   const href = route.href ?? catalogHref(route, '/places');
   const closed = route.isOpen === false || placeClosure(route.urlSlug)?.closed === true;
   const tourCount = route.tourCount ?? route.placeTours ?? 0;
-  const toursBadge = !closed && tourCount > 0 ? formatWideToursBadge(tourCount, route.minTourPrice) : null;
+  const toursBadge = !closed && tourCount > 0 ? formatPhotoPricePill(tourCount, route.minTourPrice) : null;
 
   return (
-    <article
-      className={
-        'overflow-hidden rounded-[14px] border bg-[var(--bg-card)] ' +
-        (toursBadge
-          ? 'border-[var(--success-border-strong)] border-l-4 border-l-[var(--success)]'
-          : 'border-[var(--border)]')
-      }
-      data-place-card
-    >
+    <article className="overflow-hidden rounded-[14px] border border-[var(--border)] bg-[var(--bg-card)]" data-place-card>
       <Link href={href} className="block">
         {photoSrc && (
           <div className="relative h-[140px] overflow-hidden bg-[var(--bg-hover)] sm:h-[168px]">
@@ -84,10 +75,21 @@ export default function PlaceCatalogCard({ route, eager = false }: { route: Rout
             />
             {route.photoCredit && (
               <span
-                className="absolute bottom-2 left-2 max-w-[calc(100%-16px)] truncate rounded-md bg-[rgba(15,23,42,0.6)] px-[7px] py-0.5 text-[11px] text-white"
+                className={
+                  'absolute bottom-2 left-2 truncate rounded-md bg-[rgba(15,23,42,0.6)] px-[7px] py-0.5 text-[11px] text-white ' +
+                  (toursBadge ? 'max-w-[calc(100%-150px)]' : 'max-w-[calc(100%-16px)]')
+                }
                 data-testid="place-card-photo-credit"
               >
                 Фото: {route.photoCredit.name}
+              </span>
+            )}
+            {toursBadge && (
+              <span
+                className="absolute bottom-2.5 right-2.5 inline-flex items-center rounded-full bg-[#FFFFFF] px-3 py-1.5 text-[13px] font-semibold leading-none text-[#131416] whitespace-nowrap tabular-nums shadow-[0_2px_6px_rgba(15,31,44,0.18)]"
+                data-testid="place-card-tours-badge"
+              >
+                {toursBadge}
               </span>
             )}
           </div>
@@ -107,13 +109,12 @@ export default function PlaceCatalogCard({ route, eager = false }: { route: Rout
                 Закрыто
               </span>
             )}
-            {toursBadge && (
+            {!photoSrc && toursBadge && (
               <span
-                className="mt-2 inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-[var(--success-border)] bg-[var(--success-soft)] px-2.5 py-1 text-sm font-semibold leading-tight text-[var(--success)] tabular-nums"
+                className="mt-2 inline-flex items-center rounded-full border border-[var(--border)] bg-[#FFFFFF] px-3 py-1.5 text-[13px] font-semibold leading-none text-[#131416] whitespace-nowrap tabular-nums shadow-[0_2px_6px_rgba(15,31,44,0.18)]"
                 data-testid="place-card-tours-badge"
               >
-                <Mountain className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>{toursBadge}</span>
+                {toursBadge}
               </span>
             )}
           </div>

@@ -1,15 +1,14 @@
 // @vitest-environment jsdom
 /**
- * Выделение карточек мест и маршрутов с турами (слово владельца 20.12):
- *  - склонение и форматирование широкой («3 тура · от 12 000 ₽») и компактной
- *    («Туры от 12 000 ₽») плашки; без «0 туров», без округления цен;
- *  - PlaceCatalogCard (/places), PlaceCard (/routes?kind=place), RoutePathCard (/routes):
- *    SSR <span>, хвойная кромка, приоритет статуса «Закрыто» (при isOpen === false
- *    плашка туров скрывается);
- *  - has_tours=1 в hasFilters (/places и /routes: canonical на раздел, noindex,follow,
- *    без Offer в JSON-LD);
- *  - SQL PLACE_TOUR_COUNTS_SQL, routeHasToursSql, routeTourPriceLateralSql и queryCatalog
- *    (withToursCount, has_tours=1, sort=with_tours, строго без Tripster);
+ * Выделение карточек мест и маршрутов с турами (слово владельца 20.12:
+ * «с маршрутами а где туры коротки й ценик от и цена у многих ресурсов я это видел»,
+ * «на фото просто ценна от»):
+ *  - белая пилюля «от 12 000 ₽» поверх фото (или «Туры · N», если цены нет; никогда «0 туров»);
+ *  - PlaceCatalogCard (/places): bottom-2.5 right-2.5 на фото, без левой полосы 4px и без нижней хвойной строки;
+ *  - PlaceCard (/routes?kind=place) и RoutePathCard (/routes): top-2 left-2 на фото (не пересекается с сердцем справа);
+ *  - приоритет «Закрыто»: при isOpen === false пилюля цены не показывается;
+ *  - has_tours=1 в hasFilters (/places и /routes: canonical на раздел, noindex,follow, без Offer в JSON-LD);
+ *  - SQL PLACE_TOUR_COUNTS_SQL, routeHasToursSql, routeTourPriceLateralSql и queryCatalog (строго без Tripster);
  *  - чип «● С турами N» и лид «· для N есть туры» в _RoutesPageClient.
  */
 import React from 'react';
@@ -32,7 +31,7 @@ import PlaceCatalogCard from '@/components/routes/PlaceCatalogCard';
 import PlaceCard from '@/components/routes/PlaceCard';
 import RoutePathCard from '@/components/routes/RoutePathCard';
 import type { RouteItem } from '@/components/routes/RouteCard';
-import { formatWideToursBadge, formatCompactToursBadge } from '@/lib/places/place-tours-line';
+import { formatPhotoPricePill, formatWideToursBadge, formatCompactToursBadge } from '@/lib/places/place-tours-line';
 import { PLACE_TOUR_COUNTS_SQL } from '@/lib/places/place-tours';
 import { routeHasToursSql, routeTourPriceLateralSql } from '@/lib/routes/route-tour-price';
 import { CatalogQuerySchema, queryCatalog } from '@/lib/routes/catalog-query';
@@ -55,6 +54,7 @@ const basePlace = (over: Partial<RouteItem> = {}): RouteItem => ({
   difficulty: null,
   durationDays: null,
   hasRealImage: false,
+  imageUrl: '/images/avacha.jpg',
   ...over,
 });
 
@@ -71,80 +71,83 @@ const baseRoute = (over: Partial<RouteItem> = {}): RouteItem => ({
   difficulty: 'medium',
   durationDays: 1,
   hasRealImage: false,
+  imageUrl: '/images/avacha-route.jpg',
   ...over,
 });
 
-describe('форматирование плашки туров (склонение + цена без округления)', () => {
-  it('широкая карточка: правильное склонение + «от <цена> ₽» или без цены', () => {
-    expect(formatWideToursBadge(1, 12000)).toBe('1 тур · от 12 000 ₽');
-    expect(formatWideToursBadge(3, 12500)).toBe('3 тура · от 12 500 ₽');
-    expect(formatWideToursBadge(5, 9990)).toBe('5 туров · от 9 990 ₽');
-    expect(formatWideToursBadge(11, 15000)).toBe('11 туров · от 15 000 ₽');
-    expect(formatWideToursBadge(21, 8000)).toBe('21 тур · от 8 000 ₽');
-    expect(formatWideToursBadge(3, null)).toBe('3 тура');
-    expect(formatWideToursBadge(1, 0)).toBe('1 тур');
-  });
-
-  it('компактная карточка: «Туры от <цена> ₽» или «N тура» без цены', () => {
-    expect(formatCompactToursBadge(3, 12000)).toBe('Туры от 12 000 ₽');
-    expect(formatCompactToursBadge(1, 7500)).toBe('Туры от 7 500 ₽');
-    expect(formatCompactToursBadge(3, null)).toBe('3 тура');
-    expect(formatCompactToursBadge(5, undefined)).toBe('5 туров');
+describe('форматирование пилюли цены на фото (без округления, без «0 туров»)', () => {
+  it('formatPhotoPricePill: «от <цена> ₽» при цене, «Туры · N» без цены', () => {
+    expect(formatPhotoPricePill(1, 12000)).toBe('от 12 000 ₽');
+    expect(formatPhotoPricePill(3, 12500)).toBe('от 12 500 ₽');
+    expect(formatPhotoPricePill(5, 9990)).toBe('от 9 990 ₽');
+    expect(formatPhotoPricePill(3, null)).toBe('Туры · 3');
+    expect(formatPhotoPricePill(1, 0)).toBe('Туры · 1');
   });
 
   it('0, отрицательные, NaN, null/undefined → null (никогда «0 туров»)', () => {
     for (const n of [0, -2, 1.5, Number.NaN, null, undefined]) {
+      expect(formatPhotoPricePill(n as number | null | undefined, 10000)).toBeNull();
       expect(formatWideToursBadge(n as number | null | undefined, 10000)).toBeNull();
       expect(formatCompactToursBadge(n as number | null | undefined, 10000)).toBeNull();
     }
   });
 });
 
-describe('карточки каталога: выделение, SSR <span>, приоритет закрытия', () => {
-  it('PlaceCatalogCard: хвойная кромка, <span> с «3 тура · от 12 000 ₽», без старого серого хвоста', () => {
+describe('карточки каталога: белая пилюля поверх фото, без 4px полосы, приоритет «Закрыто»', () => {
+  it('PlaceCatalogCard (/places): белая пилюля в bottom-2.5 right-2.5 на фото, без border-l-4 и без старого серого хвоста', () => {
     const { container } = render(
       <PlaceCatalogCard route={basePlace({ tourCount: 3, placeTours: 3, minTourPrice: 12000 })} />,
     );
     const article = container.querySelector('article')!;
-    expect(article.className).toContain('border-l-4');
-    expect(article.className).toContain('var(--success)');
+    expect(article.className).not.toContain('border-l-4');
     expect(container.querySelector('article p')!.textContent).not.toMatch(/тур/);
 
     const badge = screen.getByTestId('place-card-tours-badge');
     expect(badge.tagName).toBe('SPAN');
-    expect(badge.textContent).toBe('3 тура · от 12 000 ₽');
-    expect(badge.textContent).not.toMatch(/Купить|Бронировать|Группа:/);
+    expect(badge.className).toContain('bottom-2.5');
+    expect(badge.className).toContain('right-2.5');
+    expect(badge.className).toContain('bg-[#FFFFFF]');
+    expect(badge.className).toContain('text-[#131416]');
+    expect(badge.className).toContain('rounded-full');
+    expect(badge.textContent).toBe('от 12 000 ₽');
   });
 
-  it('PlaceCatalogCard: при isOpen === false («Закрыто») плашка туров скрыта, статус закрытия главный', () => {
-    const { container } = render(
+  it('PlaceCatalogCard: при isOpen === false («Закрыто») пилюля цены не показывается', () => {
+    render(
       <PlaceCatalogCard route={basePlace({ isOpen: false, tourCount: 3, placeTours: 3, minTourPrice: 12000 })} />,
     );
     expect(screen.getByTestId('place-card-closed').textContent).toBe('Закрыто');
     expect(screen.queryByTestId('place-card-tours-badge')).toBeNull();
-    expect(container.querySelector('article')!.className).not.toContain('border-l-4');
   });
 
-  it('PlaceCard (/routes?kind=place): компактная плашка «Туры от 12 000 ₽» внизу тела, скрыта при закрытии', () => {
-    render(<PlaceCard route={basePlace({ tourCount: 3, placeTours: 3, minTourPrice: 12000 })} />);
+  it('PlaceCard (/routes?kind=place): белая пилюля в top-2 left-2 на фото, скрыта при закрытии', () => {
+    const { container } = render(
+      <PlaceCard route={basePlace({ tourCount: 3, placeTours: 3, minTourPrice: 12000 })} />,
+    );
+    expect(container.querySelector('article')!.className).not.toContain('border-l-4');
     const badge = screen.getByTestId('place-card-tours-badge');
-    expect(badge.textContent).toBe('Туры от 12 000 ₽');
-    expect(badge.querySelector('span')!.className).toContain('whitespace-nowrap');
+    expect(badge.tagName).toBe('SPAN');
+    expect(badge.className).toContain('top-2');
+    expect(badge.className).toContain('left-2');
+    expect(badge.className).toContain('whitespace-nowrap');
+    expect(badge.textContent).toBe('от 12 000 ₽');
     cleanup();
 
     render(<PlaceCard route={basePlace({ isOpen: false, tourCount: 3, placeTours: 3, minTourPrice: 12000 })} />);
     expect(screen.queryByTestId('place-card-tours-badge')).toBeNull();
   });
 
-  it('RoutePathCard (/routes): компактная плашка «Туры от 15 000 ₽», без «0 туров», скрыта при закрытии', () => {
+  it('RoutePathCard (/routes): белая пилюля в top-2 left-2 на фото, без border-l-4, скрыта при 0 туров или закрытии', () => {
     const { container } = render(
       <RoutePathCard route={baseRoute({ tourCount: 2, minTourPrice: 15000 })} />,
     );
+    expect(container.querySelector('article')!.className).not.toContain('border-l-4');
     const badge = screen.getByTestId('route-card-tours-badge');
     expect(badge.tagName).toBe('SPAN');
-    expect(badge.className).toContain('whitespace-nowrap');
-    expect(badge.textContent).toBe('Туры от 15 000 ₽');
-    expect(container.querySelector('article')!.className).toContain('border-l-4');
+    expect(badge.className).toContain('top-2');
+    expect(badge.className).toContain('left-2');
+    expect(badge.className).toContain('bg-[#FFFFFF]');
+    expect(badge.textContent).toBe('от 15 000 ₽');
     cleanup();
 
     render(<RoutePathCard route={baseRoute({ tourCount: 0, minTourPrice: null })} />);

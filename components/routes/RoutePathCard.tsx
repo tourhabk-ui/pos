@@ -7,7 +7,7 @@ import { catalogHref } from '@/lib/routes/url-slug';
 import { useWishlist, wishlistLabel, WISHLIST_LOCAL_ONLY_HINT } from '@/hooks/use-wishlist';
 import { Heart, Clock, Ruler, TrendingUp } from 'lucide-react';
 import type { RouteItem } from './RouteCard';
-import { formatCompactToursBadge } from '@/lib/places/place-tours-line';
+import { formatPhotoPricePill } from '@/lib/places/place-tours-line';
 import { placeClosure } from '@/lib/routes/closures';
 
 /**
@@ -139,24 +139,21 @@ export default function RoutePathCard({ route, eager = false, compactNoPhoto = f
   const closed = route.isOpen === false || placeClosure(route.urlSlug)?.closed === true;
   const tourCount = route.tourCount ?? route.tourPrice?.tours ?? 0;
   const minTourPrice = route.minTourPrice ?? route.tourPrice?.priceFrom ?? null;
-  const toursBadge = !closed && tourCount > 0 ? formatCompactToursBadge(tourCount, minTourPrice) : null;
-  const toursBadgeEl = toursBadge ? (
+  const toursBadge = !closed && tourCount > 0 ? formatPhotoPricePill(tourCount, minTourPrice) : null;
+  const toursBadgeInlineEl = toursBadge ? (
     <span
-      className="inline-flex min-h-[28px] max-w-full items-center rounded-lg border border-[var(--success-border)] bg-[var(--success-soft)] px-2 py-1 text-xs font-semibold leading-tight text-[var(--success)] whitespace-nowrap truncate tabular-nums"
+      className="inline-flex items-center rounded-full border border-[var(--border)] bg-[#FFFFFF] px-2.5 py-1 text-[13px] font-semibold leading-none text-[#131416] whitespace-nowrap tabular-nums shadow-[0_2px_6px_rgba(15,31,44,0.18)]"
       data-testid="route-card-tours-badge"
     >
       {toursBadge}
     </span>
   ) : null;
-  const cardBorderCls = toursBadge
-    ? 'border-[var(--success-border-strong)] border-l-4 border-l-[var(--success)]'
-    : 'border-[var(--border)]';
 
   // «Похожие маршруты» просят свой компактный вид (#4325): строка рода и
   // избранное над телом карточки, без пустой коробки.
   if (compactNoPhoto && !photoSrc) {
     return (
-      <article className={`group flex flex-col rounded-lg border ${cardBorderCls} bg-[var(--bg-card)] overflow-hidden transition-all duration-200 hover:border-[var(--accent)]/40 hover:shadow-sm`} data-testid="route-card-compact">
+      <article className="group flex flex-col rounded-lg border border-[var(--border)] bg-[var(--bg-card)] overflow-hidden transition-all duration-200 hover:border-[var(--accent)]/40 hover:shadow-sm" data-testid="route-card-compact">
         <div className="flex items-center justify-between gap-2 pl-3 pr-1 pt-1">
           <span className="inline-flex min-w-0 items-center gap-1.5 text-xs font-semibold text-[var(--text-secondary)]">
             {createElement(typeIcon, { className: 'w-3.5 h-3.5 shrink-0 text-[var(--text-muted)]', 'aria-hidden': true })}
@@ -184,7 +181,7 @@ export default function RoutePathCard({ route, eager = false, compactNoPhoto = f
             {route.title}
           </h2>
           {factsBlock}
-          {toursBadgeEl && <div className="mt-auto pt-1">{toursBadgeEl}</div>}
+          {toursBadgeInlineEl && <div className="mt-auto pt-1">{toursBadgeInlineEl}</div>}
         </Link>
       </article>
     );
@@ -196,7 +193,7 @@ export default function RoutePathCard({ route, eager = false, compactNoPhoto = f
   // Сердечко — рядом со ссылкой, а не внутри неё.
   if (!photoSrc) {
     return (
-      <article className={`group flex items-start gap-2 rounded-lg border ${cardBorderCls} bg-[var(--bg-card)] p-3 transition-all duration-200 hover:border-[var(--accent)]/40 hover:shadow-sm`} data-route-card-compact>
+      <article className="group flex items-start gap-2 rounded-lg border border-[var(--border)] bg-[var(--bg-card)] p-3 transition-all duration-200 hover:border-[var(--accent)]/40 hover:shadow-sm" data-route-card-compact>
         <Link href={href} className="flex min-w-0 flex-1 items-start gap-3 min-h-[44px]" data-testid="route-card-nophoto">
           <span className="mt-0.5 flex h-8 w-8 flex-none items-center justify-center rounded-lg bg-[var(--bg-hover)] text-[var(--text-secondary)]" aria-hidden="true">
             {createElement(typeIcon, { className: 'h-4 w-4' })}
@@ -210,7 +207,7 @@ export default function RoutePathCard({ route, eager = false, compactNoPhoto = f
             </h2>
             <span className="text-xs text-[var(--text-muted)]">{actLabel}</span>
             {factsBlock}
-            {toursBadgeEl && <span className="pt-0.5">{toursBadgeEl}</span>}
+            {toursBadgeInlineEl && <span className="pt-0.5">{toursBadgeInlineEl}</span>}
           </span>
         </Link>
         {heart}
@@ -219,7 +216,7 @@ export default function RoutePathCard({ route, eager = false, compactNoPhoto = f
   }
 
   return (
-    <article className={`group flex flex-col rounded-lg border ${cardBorderCls} bg-[var(--bg-card)] overflow-hidden transition-all duration-200 hover:border-[var(--accent)]/40 hover:shadow-sm`}>
+    <article className="group flex flex-col rounded-lg border border-[var(--border)] bg-[var(--bg-card)] overflow-hidden transition-all duration-200 hover:border-[var(--accent)]/40 hover:shadow-sm">
       {/* ── Фото маршрута ─────────────────────────────────── */}
       {/* Одна пропорция у всех карточек (22.11, «по стандартам индустрии»):
           без фото — нейтральная заглушка того же размера, сетка не прыгает. */}
@@ -246,6 +243,16 @@ export default function RoutePathCard({ route, eager = false, compactNoPhoto = f
             и срок. Тип остаётся в фильтрах и у карточек без снимка. Для чтения
             с экрана вид маршрута не теряется. */}
         <span className="sr-only">{actLabel}</span>
+
+        {/* Белая пилюля цены поверх фото (20.12, «на фото просто ценна от») */}
+        {toursBadge && (
+          <span
+            className="absolute top-2 left-2 inline-flex items-center rounded-full bg-[#FFFFFF] px-2.5 py-1 text-[13px] font-semibold leading-none text-[#131416] whitespace-nowrap tabular-nums shadow-[0_2px_6px_rgba(15,31,44,0.18)]"
+            data-testid="route-card-tours-badge"
+          >
+            {toursBadge}
+          </span>
+        )}
 
         {/* Избранное — сплошной круг (без стекла, 11.12) */}
         <button
@@ -280,8 +287,7 @@ export default function RoutePathCard({ route, eager = false, compactNoPhoto = f
           {route.title}
         </h2>
         {factsBlock}
-        {/* Компактная плашка туров маршрута — внизу тела карточки (не поверх фото). */}
-        {toursBadgeEl && <div className="mt-auto pt-1">{toursBadgeEl}</div>}
+
       </Link>
     </article>
   );
