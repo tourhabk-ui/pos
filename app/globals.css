@@ -43,6 +43,9 @@
   --ocean: #00A8CC;        /* ocean -- ссылки, иконки */
   --telegram: #2AABEE;     /* Telegram brand color */
   --success: #3FB950;      /* moss -- успех, эко */
+  --success-soft: #13281C;
+  --success-border: #234D34;
+  --success-border-strong: #2E6B46;
   --warning: #D29922;
   --danger: #F85149;       /* ash-red -- SOS, опасность */
   /* Текст на заливке --danger (аудит 09.11, п. 9в): белый на светлом красном
@@ -91,6 +94,9 @@
      становилась прозрачной с белым текстом на белой карточке (аудит П1, #102). */
   --telegram: #2AABEE;     /* Telegram brand color */
   --success: #1E4D45;
+  --success-soft: #E7F2EF;
+  --success-border: #BFDCD3;
+  --success-border-strong: #9CC7BA;
   /* Янтарный палитры (#A66332 → #A05E2F): держит WCAG AA ≥4,5:1 на #EDF3F7 (4,54:1) и #FFFFFF (5,08:1). */
   --warning: #A05E2F;
   --danger: #B91C1C;
@@ -131,6 +137,9 @@
   --ocean: #0F1F2C;
   --telegram: #2AABEE;
   --success: #1E4D45;
+  --success-soft: #E7F2EF;
+  --success-border: #BFDCD3;
+  --success-border-strong: #9CC7BA;
   --warning: #A05E2F;
   --danger: #B91C1C;
   --on-danger: #FFFFFF;

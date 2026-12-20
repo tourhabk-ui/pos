@@ -24,7 +24,7 @@ import { catalogHref } from '@/lib/routes/url-slug';
 const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://vedarai.ru';
 const LIMIT = 24;
 /** Порядок, который клиент пишет в адрес (`?sort=`); неизвестное — «Рекомендуемые». */
-const SORTS = ['recommended', 'title', 'recent', 'length_asc', 'length_desc', 'difficulty_asc', 'difficulty_desc'] as const;
+const SORTS = ['recommended', 'with_tours', 'title', 'recent', 'length_asc', 'length_desc', 'difficulty_asc', 'difficulty_desc'] as const;
 type ListSort = (typeof SORTS)[number];
 /** Сколько туров показать над выдачей мест: три ряда на десктопе. */
 const TOURS_LIMIT = 9;
@@ -85,7 +85,7 @@ export async function generateMetadata({ searchParams }: PageProps): Promise<Met
   const pageParam = first(sp.page);
   const page = parsePage(pageParam);
   const isPlaces = first(sp.kind) === 'place';
-  const hasFilters = ['q', 'activity_type', 'location_type', 'difficulty', 'price', 'radius', 'sort'].some(k => first(sp[k]) !== '');
+  const hasFilters = ['q', 'activity_type', 'location_type', 'difficulty', 'price', 'radius', 'sort', 'has_tours'].some(k => first(sp[k]) !== '');
   const { canonical, robots } = routesListIndexing(SITE, {
     page,
     hasPageParam: pageParam !== '',
@@ -123,6 +123,7 @@ export default async function RoutesPage({ searchParams }: PageProps) {
   // ни он, ни сервер не читали обратно — ссылка выглядела рабочей и не была.
   const difficulty: '' | 'easy' | 'medium' | 'hard' =
     difficultyRaw === 'easy' || difficultyRaw === 'medium' || difficultyRaw === 'hard' ? difficultyRaw : '';
+  const hasTours = first(sp.has_tours) === '1' || first(sp.has_tours) === 'true';
   const requestedPage = parsePage(first(sp.page));
   let page = requestedPage;
   // Порядок живёт в адресе (клиент читает и пишет `?sort=`): сервер рисует тот
@@ -143,6 +144,7 @@ export default async function RoutesPage({ searchParams }: PageProps) {
     ...(activityType ? { activity_type: activityType } : {}),
     ...(locationType ? { location_type: locationType } : {}),
     ...(difficulty ? { difficulty } : {}),
+    ...(hasTours ? { has_tours: '1' as const } : {}),
     page,
     limit: LIMIT,
     sort,
@@ -227,6 +229,7 @@ export default async function RoutesPage({ searchParams }: PageProps) {
     difficulty,
     priceRange: '',
     radius: '',
+    hasTours,
   });
 
   const itemListJsonLd = initial && initial.items.length > 0
@@ -256,7 +259,7 @@ export default async function RoutesPage({ searchParams }: PageProps) {
       <Suspense>
         <RoutesPageClient
           initialItems={withCardExcerpts(initial?.items ?? [])}
-          initialMeta={initial ? { total: initial.meta.total, pages: initial.meta.pages } : { total: 0, pages: 1 }}
+          initialMeta={initial ? { total: initial.meta.total, pages: initial.meta.pages, withToursCount: initial.meta.withToursCount } : { total: 0, pages: 1, withToursCount: 0 }}
           initialError={initial === null}
           initialKey={initialKey}
           initialPage={page}

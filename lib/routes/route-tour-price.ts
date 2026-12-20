@@ -77,11 +77,25 @@ export function routeTourPriceFromSql(arkAlias: string): string {
  * То же соединением: `price_from` и `tours` (сколько туров с ценой за человека)
  * под псевдонимом `alias`. Для SELECT и ORDER BY.
  */
+/** Есть ли у маршрута хотя бы один активный тур витрины (v_route_marketplace, строго без Tripster). */
+export function routeHasToursSql(arkAlias: string): string {
+  return `EXISTS (
+      SELECT 1
+        FROM ${routeMarketplaceSql('vrt')}
+       WHERE ${arkAlias}.kind = 'route'
+         AND ${routeToursKeySql('vrt', `${arkAlias}.id`)}
+    )`;
+}
+
 export function routeTourPriceLateralSql(arkAlias: string, alias: string): string {
   return `LEFT JOIN LATERAL (
-         SELECT MIN(v.tour_price_base) AS price_from, COUNT(*)::int AS tours
+         SELECT MIN(v.tour_price_base) FILTER (WHERE v.price_unit = '${ROUTE_PRICE_UNIT}' AND v.tour_price_base > 0) AS price_from,
+                COUNT(*) FILTER (WHERE v.price_unit = '${ROUTE_PRICE_UNIT}' AND v.tour_price_base > 0)::int AS tours,
+                COUNT(DISTINCT v.tour_id)::int AS all_tours,
+                MIN(v.tour_price_base) FILTER (WHERE v.tour_price_base > 0) AS any_price_from
            FROM ${routeMarketplaceSql('v')}
-          WHERE ${pricedToursWhere(arkAlias)}
+          WHERE ${arkAlias}.kind = 'route'
+            AND ${routeToursKeySql('v', `${arkAlias}.id`)}
        ) ${alias} ON TRUE`;
 }
 

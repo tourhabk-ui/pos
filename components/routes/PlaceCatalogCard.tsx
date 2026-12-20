@@ -7,7 +7,8 @@ import { LOCATION_TYPE_LABELS } from '@/components/places/types';
 import { catalogHref } from '@/lib/routes/url-slug';
 import { distanceKm } from './place-horizons';
 import { useAnchor } from './useAnchor';
-import { placeToursShort } from '@/lib/places/place-tours-line';
+import { Mountain } from 'lucide-react';
+import { formatWideToursBadge } from '@/lib/places/place-tours-line';
 import { photoSrc as variantPhotoSrc } from '@/lib/images/variant';
 import { ownCardPhotoUrl } from '@/lib/routes/card-image';
 import { placeClosure } from '@/lib/routes/closures';
@@ -53,11 +54,20 @@ export default function PlaceCatalogCard({ route, eager = false }: { route: Rout
   }, [anchor, route.lat, route.lng]);
 
   const href = route.href ?? catalogHref(route, '/places');
-  const toursLine = placeToursShort(route.placeTours);
   const closed = route.isOpen === false || placeClosure(route.urlSlug)?.closed === true;
+  const tourCount = route.tourCount ?? route.placeTours ?? 0;
+  const toursBadge = !closed && tourCount > 0 ? formatWideToursBadge(tourCount, route.minTourPrice) : null;
 
   return (
-    <article className="overflow-hidden rounded-[14px] border border-[var(--border)] bg-[var(--bg-card)]" data-place-card>
+    <article
+      className={
+        'overflow-hidden rounded-[14px] border bg-[var(--bg-card)] ' +
+        (toursBadge
+          ? 'border-[var(--success-border-strong)] border-l-4 border-l-[var(--success)]'
+          : 'border-[var(--border)]')
+      }
+      data-place-card
+    >
       <Link href={href} className="block">
         {photoSrc && (
           <div className="relative h-[140px] overflow-hidden bg-[var(--bg-hover)] sm:h-[168px]">
@@ -88,7 +98,6 @@ export default function PlaceCatalogCard({ route, eager = false }: { route: Rout
             <p className="mt-1 text-sm text-[var(--text-secondary)] tabular-nums">
               {label}
               {km != null && <> · {km} км {anchorLabel}</>}
-              {toursLine && <> · {toursLine}</>}
             </p>
             {closed && (
               <span
@@ -96,6 +105,15 @@ export default function PlaceCatalogCard({ route, eager = false }: { route: Rout
                 data-testid="place-card-closed"
               >
                 Закрыто
+              </span>
+            )}
+            {toursBadge && (
+              <span
+                className="mt-2 inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-[var(--success-border)] bg-[var(--success-soft)] px-2.5 py-1 text-sm font-semibold leading-tight text-[var(--success)] tabular-nums"
+                data-testid="place-card-tours-badge"
+              >
+                <Mountain className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>{toursBadge}</span>
               </span>
             )}
           </div>

@@ -44,3 +44,39 @@ export function placeToursShort(n: number | null | undefined): string | null {
 export function placeToursHref(placeHref: string): string {
   return `${placeHref.split('#')[0]}#tours`;
 }
+
+function validTourPrice(price: number | null | undefined): number | null {
+  return typeof price === 'number' && Number.isFinite(price) && price > 0 ? price : null;
+}
+
+/**
+ * Короткая плашка туров для широкой 1-колоночной карточки (/places):
+ * «3 тура · от 12 000 ₽» или «3 тура», если цена не указана.
+ * При count <= 0 возвращает null (никогда «0 туров»).
+ */
+export function formatWideToursBadge(
+  tourCount: number | null | undefined,
+  minTourPrice?: number | null,
+): string | null {
+  const countText = placeToursShort(tourCount);
+  if (!countText) return null;
+  const price = validTourPrice(minTourPrice);
+  if (price == null) return countText;
+  return `${countText} · от ${price.toLocaleString('ru-RU')} ₽`;
+}
+
+/**
+ * Компактная плашка туров для узкой 2-колоночной карточки (/routes):
+ * «Туры от 12 000 ₽» (в 1 строку без переноса) или «3 тура», если цены нет.
+ * При count <= 0 возвращает null (никогда «0 туров»).
+ */
+export function formatCompactToursBadge(
+  tourCount: number | null | undefined,
+  minTourPrice?: number | null,
+): string | null {
+  const countText = placeToursShort(tourCount);
+  if (!countText) return null;
+  const price = validTourPrice(minTourPrice);
+  if (price == null) return countText;
+  return `Туры от ${price.toLocaleString('ru-RU')} ₽`;
+}

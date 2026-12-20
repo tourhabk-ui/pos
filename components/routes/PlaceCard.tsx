@@ -13,7 +13,8 @@ import { LOCATION_TYPE_LABELS } from '@/components/places/types';
 import { getElementForType, NEUTRAL_ELEMENT_COLOR } from '@/lib/stats/element-groups';
 import { distanceKm } from './place-horizons';
 import { useAnchor } from './useAnchor';
-import { placeToursHref, placeToursLine } from '@/lib/places/place-tours-line';
+import { formatCompactToursBadge, placeToursHref } from '@/lib/places/place-tours-line';
+import { placeClosure } from '@/lib/routes/closures';
 import { PhotoCreditLink } from '@/components/media/PhotoCreditLink';
 import { photoSrc as variantPhotoSrc } from '@/lib/images/variant';
 import { ownCardPhotoUrl } from '@/lib/routes/card-image';
@@ -76,11 +77,20 @@ export default function PlaceCard({ route, eager = false }: { route: RouteItem; 
   }, [anchor, route.lat, route.lng]);
 
   const placeHref = route.href ?? catalogHref(route, '/places');
-  const toursLine = placeToursLine(route.placeTours);
+  const closed = route.isOpen === false || placeClosure(route.urlSlug)?.closed === true;
+  const tourCount = route.tourCount ?? route.placeTours ?? 0;
+  const toursBadge = !closed && tourCount > 0 ? formatCompactToursBadge(tourCount, route.minTourPrice) : null;
   const fav = useWishlist('place', route.id);
 
   return (
-    <article className="group flex flex-col overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--bg-card)] transition-all duration-200 hover:border-[var(--accent)]/40 hover:shadow-sm">
+    <article
+      className={
+        'group flex flex-col overflow-hidden rounded-lg border bg-[var(--bg-card)] transition-all duration-200 hover:border-[var(--accent)]/40 hover:shadow-sm ' +
+        (toursBadge
+          ? 'border-[var(--success-border-strong)] border-l-4 border-l-[var(--success)]'
+          : 'border-[var(--border)]')
+      }
+    >
       {/* Заливка рамки — пока снимок грузится, место под ним видно как место,
           а не как белая дыра посреди карточки. */}
       <Link href={placeHref} className="relative block aspect-[4/3] overflow-hidden bg-[var(--bg-hover)]">
@@ -135,7 +145,7 @@ export default function PlaceCard({ route, eager = false }: { route: RouteItem; 
           </Link>
           {/* Только закрытие. TRUE в is_open — умолчание у всех мест: «никто
               не закрыл», а не «проверили — открыто» (15.10, §0). */}
-          {route.isOpen === false && (
+          {closed && (
             <span className="text-xs font-semibold" style={{ color: 'var(--danger)' }}>
               Закрыто
             </span>
@@ -156,16 +166,16 @@ export default function PlaceCard({ route, eager = false }: { route: RouteItem; 
           </p>
         )}
 
-        {/* Туры к месту — факт и ссылка на блок туров страницы места. */}
-        {toursLine && (
+        {/* Туры к месту — компактная хвойная плашка внизу тела карточки (не поверх фото). */}
+        {toursBadge && (
           <Link
             href={placeToursHref(placeHref)}
-            className="mt-auto flex items-center gap-1.5 border-t border-[var(--border)] pt-2 text-[13px] font-semibold text-[var(--ocean)] transition-colors duration-200 hover:text-[var(--accent)]"
-            style={{ minHeight: 44 }}
+            className="mt-auto block pt-1.5"
+            data-testid="place-card-tours-badge"
           >
-            <Ticket className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>{toursLine}</span>
-            <ChevronRight className="ml-auto h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span className="inline-flex min-h-[28px] max-w-full items-center rounded-lg border border-[var(--success-border)] bg-[var(--success-soft)] px-2 py-1 text-xs font-semibold leading-tight text-[var(--success)] whitespace-nowrap truncate tabular-nums">
+              {toursBadge}
+            </span>
           </Link>
         )}
       </div>

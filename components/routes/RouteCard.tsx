@@ -41,6 +41,10 @@ export interface RouteItem {
    * плитка о турах молчит.
    */
   placeTours?: number | null;
+  /** Число активных туров операторов (строго без Tripster) к месту или маршруту. */
+  tourCount?: number | null;
+  /** Минимальная цена активного тура оператора (₽) без округления; null — цены нет. */
+  minTourPrice?: number | null;
   difficulty: string | null;
   durationDays: number | null;
   /** Цифры маршрута (kamchatka_routes); нет — не записано (22.11). */

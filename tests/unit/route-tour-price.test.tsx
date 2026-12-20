@@ -99,9 +99,9 @@ describe('карточка каталога: цена туров, скачанн
   const base = { id: 'r1', category: 'rybalka', title: 'Рыболовная база', description: 'Река и база.',
     lat: null, lng: null, difficulty: 'medium', durationDays: 3 };
 
-  it('маршрут с турами — «от N ₽ за человека» и откуда цена', () => {
+  it('маршрут с турами — компактная хвойная плашка «Туры от N ₽» (слово владельца 20.12)', () => {
     render(<RouteCard route={{ ...base, kind: 'route', tourPrice: { priceFrom: 9500, tours: 2 } } as RouteItem} />);
-    expect(screen.getByTestId('route-tour-price').textContent).toBe('от 9 500 ₽ за человека · самая низкая из 2 туров');
+    expect(screen.getByTestId('route-card-tours-badge').textContent).toBe('Туры от 9 500 ₽');
   });
 
   it('маршрут без тура и старые поля цены записи — без «₽»', () => {
@@ -264,7 +264,7 @@ describe('страница каталога: цена подписана, ког
     expect(select.value).toBe('recommended');
     expect([...select.options].some((o) => /Цена/.test(o.textContent ?? ''))).toBe(false);
     expect(screen.queryByTestId('route-price-note')).toBeNull();
-    expect(screen.getAllByTestId('route-tour-price')).toHaveLength(1);
+    expect(screen.getAllByTestId('route-card-tours-badge')).toHaveLength(1);
   });
 
   it('фильтр по цене — та же подпись', async () => {
@@ -272,9 +272,9 @@ describe('страница каталога: цена подписана, ког
     expect(screen.getByTestId('route-price-note').textContent).toBe(ROUTE_PRICE_NOTE_RU);
   });
 
-  it('порядок по умолчанию — подписи нет, цена на карточке есть', async () => {
+  it('порядок по умолчанию — подписи нет, плашка туров на карточке есть', async () => {
     await show('');
     expect(screen.queryByTestId('route-price-note')).toBeNull();
-    expect(screen.getAllByTestId('route-tour-price')).toHaveLength(1);
+    expect(screen.getAllByTestId('route-card-tours-badge')).toHaveLength(1);
   });
 });

@@ -36,6 +36,7 @@ import { arkUrlSlugSql } from '@/lib/routes/url-slug';
 import { PLACE_TYPE_PARAM } from '@/lib/routes/place-type-param';
 import { publicSourceUrl } from '@/lib/text/source-attribution';
 import {
+  routeHasToursSql,
   routeTourPriceFromSql,
   routeTourPriceLateralSql,
   routeTourPriceOf,
@@ -264,7 +265,9 @@ export const CatalogQuerySchema = z.object({
   // «По длине» и «По сложности» (13.12): цен на маршрутах нет, а длина и
   // ступень сложности на карточке есть. Маршрут без записанного значения — в
   // конце при любом направлении («не знаем» не «самый короткий», §4.0).
-  sort:          z.enum(['title', 'recent', 'price_asc', 'price_desc', 'recommended', 'navigable', 'length_asc', 'length_desc', 'difficulty_asc', 'difficulty_desc']).default('title'),
+  sort:          z.enum(['title', 'recent', 'price_asc', 'price_desc', 'recommended', 'navigable', 'length_asc', 'length_desc', 'difficulty_asc', 'difficulty_desc', 'with_tours']).default('title'),
+  // Только места или маршруты, к которым есть активные туры операторов (строго без Tripster).
+  has_tours:     z.enum(['1', 'true']).optional(),
   // Без статей-двойников «Камчатского лексикона» без цифр маршрута
   // (excludeArticleTwinsSql): так /routes не показывает посёлки как маршруты.
   exclude_articles: z.enum(['true']).optional(),
@@ -339,6 +342,10 @@ export interface CatalogItem {
    * null — не место или число не прочиталось (плитка тогда молчит о турах).
    */
   placeTours: number | null;
+  /** Число активных туров операторов (строго без Tripster) к месту или маршруту. */
+  tourCount?: number | null;
+  /** Минимальная цена активного тура оператора (₽) без округления; null — цены нет. */
+  minTourPrice?: number | null;
   season: string | null;
   difficulty: string | null;
   durationDays: number | null;
@@ -388,7 +395,7 @@ export interface CatalogItem {
 
 export interface CatalogResult {
   items: CatalogItem[];
-  meta: { total: number; page: number; limit: number; pages: number };
+  meta: { total: number; page: number; limit: number; pages: number; withToursCount: number };
 }
 
 /**
@@ -407,7 +414,7 @@ function stripGeometryStyle(v: unknown): CatalogItem['geometry'] {
 }
 
 export async function queryCatalog(filters: CatalogFilters, internal: CatalogInternal = {}): Promise<CatalogResult> {
-  const { q, kind, category, location_type, activity_type, page, limit, hasCoords, sort, difficulty, price_min, price_max, near_lat, near_lng, radius_km, has_waypoints, place_type, exclude_articles } = filters;
+  const { q, kind, category, location_type, activity_type, page, limit, hasCoords, sort, difficulty, price_min, price_max, near_lat, near_lng, radius_km, has_waypoints, place_type, exclude_articles, has_tours } = filters;
   const offset = (page - 1) * limit;
 
   const conditions: string[] = ['ark.is_visible = TRUE'];
@@ -537,6 +544,14 @@ export async function queryCatalog(filters: CatalogFilters, internal: CatalogInt
     idx += 3;
   }
 
+  const hasToursExpr =
+    kind === 'place' ? placeHasToursSql('ark.id') :
+    kind === 'route' ? routeHasToursSql('ark') :
+    `((ark.kind = 'place' AND ${placeHasToursSql('ark.id')}) OR (ark.kind = 'route' AND ${routeHasToursSql('ark')}))`;
+  const hasToursActive = has_tours === '1' || has_tours === 'true';
+  if (hasToursActive) {
+    conditions.push(hasToursExpr);
+  }
   const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
 
   /**
@@ -612,6 +627,7 @@ export async function queryCatalog(filters: CatalogFilters, internal: CatalogInt
     sort === 'length_desc' ? `${routeLengthSql('krl')} DESC NULLS LAST, ark.title ASC, ark.id ASC` :
     sort === 'difficulty_asc'  ? `${difficultyRankSql('ark', 'krl')} ASC NULLS LAST, ark.title ASC, ark.id ASC` :
     sort === 'difficulty_desc' ? `${difficultyRankSql('ark', 'krl')} DESC NULLS LAST, ark.title ASC, ark.id ASC` :
+    sort === 'with_tours'      ? `(CASE WHEN ${hasToursExpr} THEN 1 ELSE 0 END) DESC, has_real_image DESC, ${cardRichness}, ${TYPE_TIER_SQL} DESC, ark.title ASC, ark.id ASC` :
     sort === 'recommended' ? `
     -- МЕСТО БЕЗ СНИМКА — В САМЫЙ КОНЕЦ (решение владельца 20.09).
     --
@@ -644,6 +660,7 @@ export async function queryCatalog(filters: CatalogFilters, internal: CatalogInt
                AND NOT (ari.route_id IS NOT NULL AND ${shownPhotoSql('ari.model')}))
            OR (ark.kind = 'route' AND NOT ${routeHasPhotoSql()})
          THEN 1 ELSE 0 END ASC,
+    (CASE WHEN ark.kind = 'route' AND COALESCE(tp.all_tours, 0) > 0 THEN 1 ELSE 0 END) DESC,
     (
       CASE WHEN ark.payload->>'difficulty'    IS NOT NULL THEN 1 ELSE 0 END +
       CASE WHEN ark.payload->>'duration_days' IS NOT NULL THEN 1 ELSE 0 END +
@@ -696,6 +713,8 @@ export async function queryCatalog(filters: CatalogFilters, internal: CatalogInt
          -- Цена маршрута — из его туров (lib/routes/route-tour-price).
          tp.price_from                  AS tour_price_from,
          tp.tours                       AS priced_tours,
+         tp.all_tours                   AS route_tour_count,
+         tp.any_price_from              AS route_min_tour_price,
          COALESCE(ark.payload->'season', to_jsonb(krl.season)) AS season,
          ${routeDifficultySql('ark')} AS difficulty,
          ark.payload->'duration_days'   AS duration_days,
@@ -758,12 +777,15 @@ export async function queryCatalog(filters: CatalogFilters, internal: CatalogInt
       [...params, limit, offset]
     ),
     query(
-      `SELECT COUNT(*)::int AS total FROM agent_route_knowledge ark ${where}`,
+      hasToursActive
+        ? `SELECT COUNT(*)::int AS total, COUNT(*)::int AS with_tours FROM agent_route_knowledge ark ${where}`
+        : `SELECT COUNT(*)::int AS total, COUNT(*) FILTER (WHERE ${hasToursExpr})::int AS with_tours FROM agent_route_knowledge ark ${where}`,
       params
     ),
   ]);
 
   const total = Number(countResult.rows[0]?.total ?? 0);
+  const withToursCount = Number(countResult.rows[0]?.with_tours ?? (hasToursActive ? total : 0));
 
   const items: CatalogItem[] = dataResult.rows.map(r => {
     const payload = (r.payload as Record<string, unknown>) ?? {};
@@ -798,6 +820,14 @@ export async function queryCatalog(filters: CatalogFilters, internal: CatalogInt
       sourceName:   (r.source_name as string | null) ?? null,
       tourPrice:    routeTourPriceOf(r.tour_price_from, r.priced_tours),
       placeTours:   null,
+      tourCount:    ((r.kind as string | null) ?? 'place') === 'route'
+        ? (r.route_tour_count != null ? Number(r.route_tour_count) : 0)
+        : null,
+      minTourPrice: ((r.kind as string | null) ?? 'place') === 'route'
+        ? (r.route_min_tour_price != null && Number.isFinite(Number(r.route_min_tour_price)) && Number(r.route_min_tour_price) > 0
+            ? Number(r.route_min_tour_price)
+            : null)
+        : null,
       season:      (r.season as string | null) ?? null,
       // «Лёгкий» при 37–45 км из импорта паспортов — не показываем (12.12).
       difficulty:   shownDifficultyCode(r.difficulty, positiveOrNull(r.route_distance_km), positiveOrNull(r.route_elevation_gain_m)),
@@ -869,12 +899,14 @@ export async function queryCatalog(filters: CatalogFilters, internal: CatalogInt
     for (const it of items) {
       if (it.kind !== 'place') continue;
       it.placeTours = counts.state === 'ok' ? (counts.counts.get(it.id) ?? 0) : null;
+      it.tourCount = it.placeTours;
+      it.minTourPrice = counts.state === 'ok' ? (counts.minPrices.get(it.id) ?? null) : null;
     }
   }
 
   return {
     items,
-    meta: { total, page, limit, pages: Math.ceil(total / limit) },
+    meta: { total, page, limit, pages: Math.ceil(total / limit), withToursCount },
   };
 }
 

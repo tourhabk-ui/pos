@@ -230,7 +230,9 @@ export function goesToPlace(o: Pick<PlaceTourOffer, 'linkKind'>): boolean {
  * Места без таких туров в ответ не попадают.
  */
 export const PLACE_TOUR_COUNTS_SQL = `
-  SELECT pt.ark_id::text AS ark_id, COUNT(DISTINCT ot.id)::int AS tours
+  SELECT pt.ark_id::text AS ark_id,
+         COUNT(DISTINCT ot.id)::int AS tours,
+         MIN(ot.base_price) FILTER (WHERE ot.base_price > 0) AS min_price
     FROM places pt
     CROSS JOIN LATERAL ${placeTourLinksSql('pt.id')} link
     JOIN operator_tours ot ON ot.id = link.tour_id
@@ -264,18 +266,27 @@ export function placeHasToursSql(arkExpr: string): string {
 }
 
 export type PlaceTourCounts =
-  | { state: 'ok'; counts: Map<string, number> }
+  | { state: 'ok'; counts: Map<string, number>; minPrices: Map<string, number> }
   | { state: 'failed' };
 
 /**
- * Число туров к местам списка одним запросом. Сбой — `failed` и причина в
+ * Число туров и минимальная цена к местам списка одним запросом. Сбой — `failed` и причина в
  * логе: плитки тогда молчат о турах, а не говорят «туров нет» (§4.0).
  */
 export async function loadPlaceTourCounts(arkIds: string[]): Promise<PlaceTourCounts> {
-  if (arkIds.length === 0) return { state: 'ok', counts: new Map() };
+  if (arkIds.length === 0) return { state: 'ok', counts: new Map(), minPrices: new Map() };
   try {
-    const { rows } = await pool.query<{ ark_id: string; tours: number }>(PLACE_TOUR_COUNTS_SQL, [arkIds]);
-    return { state: 'ok', counts: new Map(rows.map((r) => [r.ark_id, Number(r.tours)])) };
+    const { rows } = await pool.query<{ ark_id: string; tours: number; min_price?: string | number | null }>(PLACE_TOUR_COUNTS_SQL, [arkIds]);
+    const counts = new Map<string, number>();
+    const minPrices = new Map<string, number>();
+    for (const r of rows) {
+      counts.set(r.ark_id, Number(r.tours));
+      if (r.min_price != null) {
+        const p = Number(r.min_price);
+        if (Number.isFinite(p) && p > 0) minPrices.set(r.ark_id, p);
+      }
+    }
+    return { state: 'ok', counts, minPrices };
   } catch (err) {
     const code = (err as { code?: unknown })?.code;
     console.error('[place-tours] число туров мест не прочитано', {
