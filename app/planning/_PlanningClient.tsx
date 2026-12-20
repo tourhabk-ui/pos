@@ -100,7 +100,7 @@ import { FieldDistance } from '@/components/field/FieldDistance';
 import { PlacesLayerButton } from '@/components/field/PlacesLayerButton';
 import { LEAFLET_ATTRIBUTION } from '@/components/shared/leaflet-types';
 import type { LeafletZoomHandle } from '@/components/shared/LeafletMap';
-import { sheetSwipeDecision } from '@/lib/field/sheet-swipe';
+import { sheetSwipeDecision, SHEET_SWIPE_MIN_PX } from '@/lib/field/sheet-swipe';
 import { bearingDeg } from '@/lib/on-route/bearing';
 import { isUuid } from '@/lib/text/slugify';
 import { coordIsTrustworthy, coordSourceLabel, asCoordSource, type CoordSource } from '@/lib/places/coord-source';
@@ -604,7 +604,10 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
   const onSheetPointerUp = useCallback((e: ReactPointerEvent<HTMLButtonElement>) => {
     const st = sheetDragRef.current;
     if (!st) return;
-    st.moved = applySheetSwipe(e.clientY - st.y);
+    const dy = e.clientY - st.y;
+    applySheetSwipe(dy);
+    // Любой заметный сдвиг — жест, а не тап: клик после него не переключает.
+    st.moved = Math.abs(dy) >= SHEET_SWIPE_MIN_PX;
   }, [applySheetSwipe]);
   const onSheetHandleClick = useCallback(() => {
     const st = sheetDragRef.current;
@@ -612,18 +615,6 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
     if (st?.moved) return;
     toggleSheet();
   }, [toggleSheet]);
-  const sheetBodyTouchRef = useRef<number | null>(null);
-  const onSheetBodyTouchStart = useCallback((e: ReactTouchEvent<HTMLDivElement>) => {
-    sheetBodyTouchRef.current = e.currentTarget.scrollTop > 0 ? null : e.touches[0]?.clientY ?? null;
-  }, []);
-  const onSheetBodyTouchEnd = useCallback((e: ReactTouchEvent<HTMLDivElement>) => {
-    const y0 = sheetBodyTouchRef.current;
-    sheetBodyTouchRef.current = null;
-    const y1 = e.changedTouches[0]?.clientY;
-    if (y0 === null || y1 === undefined || !sheetOpen) return;
-    // Только сворачивание: свайп вверх по телу — это прокрутка.
-    if (sheetSwipeDecision(y1 - y0, true, 60) === 'collapse') toggleSheet();
-  }, [sheetOpen, toggleSheet]);
   /**
    * Слой всех мест платформы — ВЫКЛЮЧЕН по умолчанию (решение владельца
    * 13.09 по его же скрину: «получается всё в одной карте и очень сложно
@@ -1760,6 +1751,23 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
    * ровно то, что соответствует моменту.
    */
   const hasRoute = waypoints.length > 0 || Boolean(activeRouteTitle);
+  // Свайп вниз по телу листа (20.12) — после hasRoute: deps читают его при рендере.
+  const sheetBodyTouchRef = useRef<number | null>(null);
+  const onSheetBodyTouchStart = useCallback((e: ReactTouchEvent<HTMLDivElement>) => {
+    const t = e.target as Element | null;
+    // Только активный лист, один палец и не по встроенной карте выбора точки.
+    const onMap = !!t?.closest?.('.leaflet-container, .maplibregl-map, canvas');
+    sheetBodyTouchRef.current = !hasRoute || e.touches.length !== 1 || onMap || e.currentTarget.scrollTop > 0
+      ? null : e.touches[0]?.clientY ?? null;
+  }, [hasRoute]);
+  const onSheetBodyTouchEnd = useCallback((e: ReactTouchEvent<HTMLDivElement>) => {
+    const y0 = sheetBodyTouchRef.current;
+    sheetBodyTouchRef.current = null;
+    const y1 = e.changedTouches[0]?.clientY;
+    if (y0 === null || y1 === undefined || !sheetOpen || e.touches.length > 0) return;
+    // Только сворачивание: свайп вверх по телу — это прокрутка.
+    if (sheetSwipeDecision(y1 - y0, true, 60) === 'collapse') toggleSheet();
+  }, [sheetOpen, toggleSheet]);
   /**
    * Верхняя плашка свёрнута в одну строку (владелец 26.09, шаг 1 «как у
    * основных навигаторов»): «карта сохранена · условия», подложка и покрытие
