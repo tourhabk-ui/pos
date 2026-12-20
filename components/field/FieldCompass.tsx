@@ -119,15 +119,14 @@ export function FieldCompass({ heading, state, targetBearing, size = 300, headin
         карта просвечивает. Размытие даёт круглая подложка fx-glass-dense,
         SVG рисует поверх полупрозрачные кольца. Без поддержки размытия или
         при prefers-reduced-transparency подложка сплошная (globals.css). */}
-    <div
-      className={`relative fx-glass-dense rounded-full ${onToggleOrientation ? 'cursor-pointer active:scale-95 transition-transform' : ''}`}
-      style={{ width: size, height: size, border: 'none' }}
-      role={onToggleOrientation ? 'button' : undefined}
-      tabIndex={onToggleOrientation ? 0 : undefined}
-      aria-label={onToggleOrientation ? (mapOrientation === 'course' ? 'Ориентация карты: по курсу. Нажмите, чтобы вернуть север сверху' : 'Ориентация карты: север сверху. Нажмите, чтобы повернуть по курсу') : undefined}
+    <button
+      type="button"
+      className="relative fx-glass-dense rounded-full"
+      style={{ width: size, height: size, border: 'none', padding: 0, cursor: onToggleOrientation ? 'pointer' : 'default' }}
+      aria-label={onToggleOrientation ? (mapOrientation === 'course' ? 'Ориентация карты: по курсу. Нажмите, чтобы вернуть север сверху' : 'Ориентация карты: север сверху. Нажмите, чтобы повернуть по курсу') : 'Компас'}
       title={onToggleOrientation ? (mapOrientation === 'course' ? 'По курсу — тап возвращает север сверху' : 'Север сверху — тап поворачивает по курсу') : undefined}
       onClick={onToggleOrientation}
-      onKeyDown={onToggleOrientation ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onToggleOrientation(); } } : undefined}
+      disabled={!onToggleOrientation}
     >
       <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden>
         {/* Корпус прибора: полупрозрачный, с фаской по краю */}
@@ -196,7 +195,7 @@ export function FieldCompass({ heading, state, targetBearing, size = 300, headin
         <circle cx={c} cy={c} r={size * 0.022} fill="#0a0e12" />
       </svg>
 
-      </div>
+      </button>
       {/* Азимут словами — то же число, что показывает стрелка. Без стрелки
           оно остаётся единственным честным ответом прибора. На крупном
           приборе — под осью внутри шкалы, на бейдже — под циферблатом

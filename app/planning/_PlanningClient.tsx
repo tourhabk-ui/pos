@@ -4013,7 +4013,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
         hint: downloading
           ? `${tileDl!.done}/${tileDl!.total} ${tileDl!.unit}`
           : (mapPlan.mb > 0 ? `${mapPlan.mb} МБ` : null),
-        onPress: () => { const id = activeRouteId(); if (id) void saveMap(id); else setSaveMapError('Маршрут не выбран — выберите маршрут и повторите'); },
+        onPress: () => { const id = crumbsRouteRef.current; if (id) void saveMap(id); },
       });
     }
 
@@ -4417,7 +4417,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
             {unsaved && (
               <div className="flex items-center gap-2 min-h-[44px]">
                 <Download className="w-4 h-4 shrink-0" />
-                <span className="flex-1 min-w-0">Нет офлайн-карты</span>
+                <span className="flex-1 min-w-0 truncate">Карта не сохранена — офлайн не откроется</span>
                 {mapPlan && (
                   <button type="button" disabled={downloading}
                     onClick={() => { const id = activeRouteId(); if (id) void saveMap(id); else setSaveMapError('Маршрут не выбран — выберите маршрут и повторите'); }}
@@ -6263,7 +6263,7 @@ export function PlanningClient({ mapPackBaseUrl = null, intro = null }: Planning
     <div className={tab === 'trail'
         ? 'h-[100dvh] overflow-hidden overscroll-none flex flex-col bg-[var(--bg-primary)] text-[var(--text-primary)]'
         : 'min-h-screen bg-[var(--bg-primary)] text-[var(--text-primary)]'}
-      style={tab === 'planning' ? { paddingTop: 'var(--header-h)' } : { overscrollBehavior: 'none' }}
+      style={tab === 'planning' ? { paddingTop: 'var(--header-h)' } : undefined}
       data-planning-root>
       {tab === 'planning' && <Header />}
 
