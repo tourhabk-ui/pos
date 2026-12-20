@@ -16,7 +16,7 @@ describe('/gonka-beringiya: описание и текст про 2027 год с
   const l = landingBySlug('gonka-beringiya');
   const text = l.before + l.after;
   it('description прежний, текст называет ту же дату и источники организаторов', () => {
-    expect(l.description).toContain('В 2027-м старт 27 февраля в Мильково');
+    expect(l.description).toContain('Старт 27 февраля 2027 в Мильково');
     expect(l.before).toContain('27 февраля 2027 года в селе Мильково');
     expect(l.before).not.toMatch(/Даты 2027 года на 21 ноября/);
     expect(text).not.toMatch(/на 21 ноября 2026 года расписания/);

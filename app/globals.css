@@ -1442,6 +1442,9 @@ button.fx-solid-on-photo:hover {
 .landing-table { min-width: 32rem; }
 .landing-table th { text-align: left; font-weight: 600; background: var(--bg-hover); padding: 8px 12px; border-bottom: 1px solid var(--border); }
 .landing-table td { padding: 8px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+/* /gonka-beringiya (Эскиз 20.12): липкая 1-я колонка с непрозрачным фоном. */
+.landing-article[data-landing="gonka-beringiya"] .landing-table :is(th, td):first-child { position: sticky; left: 0; z-index: 1; background: #FFFFFF; min-width: 8.5rem; max-width: 11rem; box-shadow: 1px 0 0 var(--border); }
+:root[data-theme="dark"] .landing-article[data-landing="gonka-beringiya"] .landing-table :is(th, td):first-child { background: var(--bg-card); }
 /* График дня /voshozhdenie-na-avachinskij-vulkan: вертикальный таймлайн на < 640px без горизонтального скролла (Эскиз 19.12). */
 .landing-article[data-landing="voshozhdenie-na-avachinskij-vulkan"] .landing-table { min-width: 0; width: 100%; }
 @media (max-width: 639px) {

@@ -331,6 +331,21 @@ export function relatedLandings(current: Landing, limit = 5): Landing[] {
 
 /** Дополнительные перекрёстные ссылки для страниц, у которых уже есть основная в LANDING_CROSS_LINKS. */
 export const LANDING_CROSS_LINKS_EXTRA: Readonly<Record<string, ReadonlyArray<{ href: string; label: string }>>> = {
+  '/calendar': [
+    { href: '/gonka-beringiya', label: 'Гонка «Берингия» 2027: даты, маршрут, где смотреть' },
+  ],
+  '/articles/esso': [
+    { href: '/gonka-beringiya', label: 'Гонка «Берингия» 2027: даты, маршрут, где смотреть' },
+  ],
+  '/routes/gonka-na-sobachih-upryazhkah-beringiya-avacha': [
+    { href: '/gonka-beringiya', label: 'Гонка «Берингия» 2027: даты, маршрут, где смотреть' },
+  ],
+  '/catalog/tours/lagexp-pitomnik-ezdovykh-sobak-snezhnye-psy': [
+    { href: '/gonka-beringiya', label: 'Гонка «Берингия» 2027: даты, маршрут, где смотреть' },
+  ],
+  '/catalog/tours/lagexp-dukh-kamchatki': [
+    { href: '/gonka-beringiya', label: 'Гонка «Берингия» 2027: даты, маршрут, где смотреть' },
+  ],
   '/places/vulkan-gorelyj': [
     { href: '/propusk-ustoj-m-vilyuchinskij-pereval', label: 'Пропуск «Устой-М» на Вилючинский перевал для дороги к Горелому' },
   ],

@@ -1,0 +1,48 @@
+/**
+ * Статус-плашка «Берингии-2027» сразу после лида (UX-спека Эскиза 20.12, аудит Сыщика
+ * /workspace/seo/top3-beringiya-2026-12-20.md). Спокойный акцент #3A617E — красный
+ * только для МЧС и закрытий. Только объявленные факты, без выдуманных дат финиша.
+ */
+export const BERINGIYA_2027_CHECKED = '2026-12-20';
+
+export function BeringiyaStatus() {
+  return (
+    <section
+      aria-label="Статус гонки «Берингия-2027»"
+      data-beringiya-status=""
+      className="rounded-lg bg-[#FFFFFF] px-4 py-3 space-y-1"
+      style={{ border: '1px solid #D5E1EA', borderLeft: '3px solid #3A617E' }}
+    >
+      <p className="text-sm font-semibold text-[#131416]">Берингия-2027: старт 27 февраля в Мильково</p>
+      <p className="text-sm text-[#131416]">Мильково → Палана → Эссо (~1 200 км)</p>
+      <p className="text-xs text-[#5A5C60]">
+        Даты финиша, Елизовского спринта, пролога и «Берингии. Авача» на 2027 год пока не объявлены.
+      </p>
+      <p className="text-xs text-[#5A5C60]">
+        Источник:{' '}
+        <a className="underline text-[#3A617E]" href="https://tass.ru/obschestvo/28300585" target="_blank" rel="noopener noreferrer">ТАСС</a>
+        {' '}· Проверено 20 декабря 2026
+      </p>
+    </section>
+  );
+}
+
+/** SportsEvent без endDate: дата финиша не объявлена. */
+export function beringiyaEventJsonLd(): Record<string, unknown> {
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'SportsEvent',
+    '@id': 'https://vedarai.ru/gonka-beringiya#event',
+    name: 'Гонка на собачьих упряжках «Берингия» 2027',
+    sport: 'Гонки на собачьих упряжках',
+    startDate: '2027-02-27',
+    eventStatus: 'https://schema.org/EventScheduled',
+    eventAttendanceMode: 'https://schema.org/OfflineEventAttendanceMode',
+    location: {
+      '@type': 'Place',
+      name: 'с. Мильково',
+      address: { '@type': 'PostalAddress', addressLocality: 'с. Мильково', addressRegion: 'Камчатский край', addressCountry: 'RU' },
+    },
+    url: 'https://vedarai.ru/gonka-beringiya',
+  };
+}
