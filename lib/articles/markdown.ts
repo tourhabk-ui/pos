@@ -34,6 +34,7 @@ export function safeHref(raw: string): string | null {
   if (SITE_RE.test(href)) return href.replace(SITE_RE, '') || '/';
   if (/^https?:\/\/[^\s]+$/i.test(href)) return publicExternalHref(href) ?? null;
   if (/^\/(?!\/)[^\s]*$/.test(href)) return href;
+  if (/^tel:\+?[0-9-]{5,20}$/i.test(href)) return href;
   return null;
 }
 

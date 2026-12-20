@@ -22,13 +22,17 @@ export function renderLandingInline(nodes: Inline[], keyBase: string): ReactNode
           </sup>
         );
       case 'link':
-        return n.href.startsWith('/')
-          ? <Link key={key} href={n.href} className="text-[var(--ocean)] underline underline-offset-2">{renderLandingInline(n.c, key)}</Link>
-          : (
-            <a key={key} href={n.href} target="_blank" rel="noopener noreferrer" className="text-[var(--ocean)] underline underline-offset-2 break-words">
-              {renderLandingInline(n.c, key)}
-            </a>
-          );
+        if (n.href.startsWith('/')) {
+          return <Link key={key} href={n.href} className="text-[var(--ocean)] underline underline-offset-2">{renderLandingInline(n.c, key)}</Link>;
+        }
+        if (n.href.startsWith('tel:')) {
+          return <a key={key} href={n.href} className="text-[var(--ocean)] underline underline-offset-2 whitespace-nowrap">{renderLandingInline(n.c, key)}</a>;
+        }
+        return (
+          <a key={key} href={n.href} target="_blank" rel="noopener noreferrer" className="text-[var(--ocean)] underline underline-offset-2 break-words">
+            {renderLandingInline(n.c, key)}
+          </a>
+        );
     }
   });
 }

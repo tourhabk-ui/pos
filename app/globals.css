@@ -1445,6 +1445,9 @@ button.fx-solid-on-photo:hover {
 /* /gonka-beringiya (Эскиз 20.12): липкая 1-я колонка с непрозрачным фоном. */
 .landing-article[data-landing="gonka-beringiya"] .landing-table :is(th, td):first-child { position: sticky; left: 0; z-index: 1; background: #FFFFFF; min-width: 8.5rem; max-width: 11rem; box-shadow: 1px 0 0 var(--border); }
 :root[data-theme="dark"] .landing-article[data-landing="gonka-beringiya"] .landing-table :is(th, td):first-child { background: var(--bg-card); }
+/* /komandorskie-ostrova-kak-popast (Эскиз 20.12): липкая 1-я колонка ≥ 130px с непрозрачным фоном. */
+.landing-article[data-landing="komandorskie-ostrova-kak-popast"] .landing-table :is(th, td):first-child { position: sticky; left: 0; z-index: 1; background: #FFFFFF; min-width: 130px; max-width: 11rem; box-shadow: 1px 0 0 var(--border); }
+:root[data-theme="dark"] .landing-article[data-landing="komandorskie-ostrova-kak-popast"] .landing-table :is(th, td):first-child { background: var(--bg-card); }
 /* График дня /voshozhdenie-na-avachinskij-vulkan: вертикальный таймлайн на < 640px без горизонтального скролла (Эскиз 19.12). */
 .landing-article[data-landing="voshozhdenie-na-avachinskij-vulkan"] .landing-table { min-width: 0; width: 100%; }
 @media (max-width: 639px) {

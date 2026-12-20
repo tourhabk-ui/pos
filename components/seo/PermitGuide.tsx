@@ -126,6 +126,14 @@ export function PermitGuideView() {
           </Muted>
         </section>
 
+        <section className="ds-card p-4 text-sm space-y-1.5" aria-label="Разрешения и погранпропуск на Командорские острова">
+          <p className="font-semibold" style={{ color: 'var(--text-primary)' }}>Национальный парк «Командорские острова» и погранпропуск</p>
+          <Muted>
+            Хозяйственная зона острова Беринга открыта без разрешения, в буферную зону нужно платное разрешение нацпарка в Никольском, а для выхода в море — погранпропуск:{' '}
+            <Link className="underline font-semibold" style={{ color: 'var(--ocean)' }} href="/komandorskie-ostrova-kak-popast">как добраться до Командорских островов и оформить разрешения</Link>.
+          </Muted>
+        </section>
+
         <section className="space-y-3" aria-labelledby="permit-passports">
           <h2 id="permit-passports" className="ds-h2">Официальные паспорта маршрутов</h2>
           <Muted>
