@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, type ReactNode } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, type ReactNode, type PointerEvent as ReactPointerEvent, type TouchEvent as ReactTouchEvent } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import Logo from '@/components/shared/Logo';
@@ -100,6 +100,7 @@ import { FieldDistance } from '@/components/field/FieldDistance';
 import { PlacesLayerButton } from '@/components/field/PlacesLayerButton';
 import { LEAFLET_ATTRIBUTION } from '@/components/shared/leaflet-types';
 import type { LeafletZoomHandle } from '@/components/shared/LeafletMap';
+import { sheetSwipeDecision, SHEET_SWIPE_MIN_PX } from '@/lib/field/sheet-swipe';
 import { bearingDeg } from '@/lib/on-route/bearing';
 import { isUuid } from '@/lib/text/slugify';
 import { coordIsTrustworthy, coordSourceLabel, asCoordSource, type CoordSource } from '@/lib/places/coord-source';
@@ -589,6 +590,31 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
       return next;
     });
   }, []);
+  // Жест по ручке и телу листа (владелец 20.12: «не сворачиваеться
+  // информационная панель» — смахивание вниз ничего не делало).
+  const sheetDragRef = useRef<{ y: number; moved: boolean } | null>(null);
+  const applySheetSwipe = useCallback((dy: number) => {
+    const d = sheetSwipeDecision(dy, sheetOpen);
+    if (d) toggleSheet();
+    return d !== null;
+  }, [sheetOpen, toggleSheet]);
+  const onSheetPointerDown = useCallback((e: ReactPointerEvent<HTMLButtonElement>) => {
+    sheetDragRef.current = { y: e.clientY, moved: false };
+  }, []);
+  const onSheetPointerUp = useCallback((e: ReactPointerEvent<HTMLButtonElement>) => {
+    const st = sheetDragRef.current;
+    if (!st) return;
+    const dy = e.clientY - st.y;
+    applySheetSwipe(dy);
+    // Любой заметный сдвиг — жест, а не тап: клик после него не переключает.
+    st.moved = Math.abs(dy) >= SHEET_SWIPE_MIN_PX;
+  }, [applySheetSwipe]);
+  const onSheetHandleClick = useCallback(() => {
+    const st = sheetDragRef.current;
+    sheetDragRef.current = null;
+    if (st?.moved) return;
+    toggleSheet();
+  }, [toggleSheet]);
   /**
    * Слой всех мест платформы — ВЫКЛЮЧЕН по умолчанию (решение владельца
    * 13.09 по его же скрину: «получается всё в одной карте и очень сложно
@@ -1725,6 +1751,23 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
    * ровно то, что соответствует моменту.
    */
   const hasRoute = waypoints.length > 0 || Boolean(activeRouteTitle);
+  // Свайп вниз по телу листа (20.12) — после hasRoute: deps читают его при рендере.
+  const sheetBodyTouchRef = useRef<number | null>(null);
+  const onSheetBodyTouchStart = useCallback((e: ReactTouchEvent<HTMLDivElement>) => {
+    const t = e.target as Element | null;
+    // Только активный лист, один палец и не по встроенной карте выбора точки.
+    const onMap = !!t?.closest?.('.leaflet-container, .maplibregl-map, canvas');
+    sheetBodyTouchRef.current = !hasRoute || e.touches.length !== 1 || onMap || e.currentTarget.scrollTop > 0
+      ? null : e.touches[0]?.clientY ?? null;
+  }, [hasRoute]);
+  const onSheetBodyTouchEnd = useCallback((e: ReactTouchEvent<HTMLDivElement>) => {
+    const y0 = sheetBodyTouchRef.current;
+    sheetBodyTouchRef.current = null;
+    const y1 = e.changedTouches[0]?.clientY;
+    if (y0 === null || y1 === undefined || !sheetOpen || e.touches.length > 0) return;
+    // Только сворачивание: свайп вверх по телу — это прокрутка.
+    if (sheetSwipeDecision(y1 - y0, true, 60) === 'collapse') toggleSheet();
+  }, [sheetOpen, toggleSheet]);
   /**
    * Верхняя плашка свёрнута в одну строку (владелец 26.09, шаг 1 «как у
    * основных навигаторов»): «карта сохранена · условия», подложка и покрытие
@@ -4611,8 +4654,11 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
           paddingBottom: 'env(safe-area-inset-bottom)',
         }}>
       {/* Ручка — кнопка 44px в обоих режимах (активное ведение и выбор цели). */}
-      <button type="button" onClick={toggleSheet}
+      <button type="button" onClick={onSheetHandleClick}
+        onPointerDown={onSheetPointerDown} onPointerUp={onSheetPointerUp}
+        onPointerCancel={() => { sheetDragRef.current = null; }}
         aria-label={sheetOpen ? 'Свернуть приборы' : 'Развернуть приборы'} aria-expanded={sheetOpen}
+        style={{ touchAction: 'none' }}
         className="shrink-0 w-full flex flex-col items-center justify-center pt-2 pb-1 min-h-[44px]">
         <span className="w-10 h-1 rounded-full" style={{ background: 'var(--text-muted)' }} />
         {sheetOpen
@@ -4620,7 +4666,11 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
           : <ChevronUp className="w-5 h-5 mt-0.5" style={{ color: 'var(--text-secondary)' }} />}
       </button>
       {/* Тело листа — единственная прокручиваемая часть. */}
-      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain"
+        onTouchStart={onSheetBodyTouchStart} onTouchEnd={onSheetBodyTouchEnd}
+        // Низ прокрутки гаснет, а не режет строку пополам (скрин 20.12:
+        // жёлтая оговорка обрезалась прямо над кнопками).
+        style={sheetOpen ? { maskImage: 'linear-gradient(to bottom, #000 calc(100% - 14px), transparent)', WebkitMaskImage: 'linear-gradient(to bottom, #000 calc(100% - 14px), transparent)' } : undefined}>
       <div className="px-4 pb-4 flex flex-col items-center gap-6 max-w-sm mx-auto w-full">
 
         {/* Отказ загрузки выбранного маршрута — словами и с повтором, а не
