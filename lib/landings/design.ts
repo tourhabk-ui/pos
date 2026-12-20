@@ -240,7 +240,14 @@ export const LANDING_DESIGN: Readonly<Record<string, LandingDesign>> = {
   'pogoda-na-kamchatke-po-mesyacam': { hero: SUNSET },
   'chto-vzyat-s-soboj-na-kamchatku': { hero: null, og: og('chto-vzyat-s-soboj-na-kamchatku', 'Розовые облака на закате над горами', OWNER) },
   'svyaz-i-internet-na-kamchatke': { hero: null, og: og('svyaz-i-internet-na-kamchatke', 'Стела с фигурами медведей, за ней заснеженные вулканы', OWNER) },
-  'komandorskie-ostrova-kak-popast': { hero: BERINGA_LETO, og: og('komandorskie-ostrova-kak-popast', 'Зелёный берег острова Беринга, вдали посёлок у моря', EHRENSVARD) },
+  'komandorskie-ostrova-kak-popast': {
+    toursAfterLead: true,
+    hideMissingTourCover: true,
+    itemListOffers: true,
+    breadcrumbParent: { name: 'Национальный парк «Командорские острова»', path: '/park/komandorskiy' },
+    hero: BERINGA_LETO,
+    og: og('komandorskie-ostrova-kak-popast', 'Зелёный берег острова Беринга, вдали посёлок у моря', EHRENSVARD),
+  },
   'splav-na-kamchatke': { hero: BYSTRAYA_REKA, og: og('splav-na-kamchatke', 'Река среди сопок, вдали вулканы', RAFT) },
   'vulkany-kamchatki-yunesko': {
     hero: { ...AVACHA, caption: 'Авачинский вулкан, карточка места на Ведаре. Это один из вулканов, а не весь объект ЮНЕСКО.' },

@@ -181,6 +181,9 @@ export const LANDING_CROSS_LINKS: Readonly<Record<string, { href: string; label:
   '/places/dachnye-goryachie-istochniki': { href: '/propusk-ustoj-m-vilyuchinskij-pereval', label: 'Пропуск «Устой-М» на Вилючинский перевал: порядок проезда' },
   // Третья партия (21.11).
   '/park/komandorskiy': { href: '/komandorskie-ostrova-kak-popast', label: 'Командорские острова: как попасть и какие нужны разрешения' },
+  '/catalog/tours/volcanoesland-kruiz-komandorskie-ostrova': { href: '/komandorskie-ostrova-kak-popast', label: 'Как добраться до Командорских островов: самолёт, теплоход, круиз и разрешения' },
+  '/places/komandorskij-gosudarstvennyj-prirodnyj-biosfernyj-zapovednik': { href: '/komandorskie-ostrova-kak-popast', label: 'Как добраться до Командорских островов: самолёт, теплоход и разрешения' },
+  '/places/arka-stellera-komandorskie-ostrova': { href: '/komandorskie-ostrova-kak-popast', label: 'Как добраться до Командорских островов: рейсы, теплоход и погранпропуск' },
   '/routes/splav-po-reke-bystraya': { href: '/splav-na-kamchatke', label: 'Сплав на Камчатке: реки, сезон, рафтинг по Быстрой' },
   '/articles/vulkany-kamchatki': { href: '/vulkany-kamchatki-yunesko', label: 'Вулканы Камчатки — объект ЮНЕСКО: что входит и как посетить' },
   '/places/vulkan-avachinskij': { href: '/voshozhdenie-na-avachinskij-vulkan', label: 'Восхождение на Авачинский вулкан: высота, сложность, сезон' },

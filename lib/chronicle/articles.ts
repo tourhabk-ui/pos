@@ -556,6 +556,7 @@ export const CHRONICLE_ARTICLES: ChronicleArticle[] = [
     links: [
       { href: '/places/komandorskij-gosudarstvennyj-prirodnyj-biosfernyj-zapovednik', label: 'Командорские острова на карте', hint: 'Карточка национального парка: что знать, разрешение и пограничный пропуск' },
       { href: '/park/komandorskiy', label: 'Как получить разрешение', hint: 'Отдел охраны национального парка в Никольском: адрес, часы, почта' },
+      { href: '/komandorskie-ostrova-kak-popast', label: 'Как добраться до Командорских островов', hint: 'Самолёт КАП, теплоход «Василий Завойко», круиз, разрешения и погранпропуск' },
     ],
     sections: [
       {
