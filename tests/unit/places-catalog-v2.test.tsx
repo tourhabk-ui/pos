@@ -107,7 +107,7 @@ describe('/places — чистый каталог', () => {
     expect(c.querySelectorAll('a a')).toHaveLength(0);
     expect(c.querySelector('[aria-label*="избранное" i]')).toBeNull();
     const first = cards[0];
-    expect(first.textContent).toContain('1 тур');
+    expect(first.querySelector('[data-testid="place-card-tours-badge"]')?.textContent).toBe('Туры · 1');
     expect(first.textContent).not.toContain('к месту');
     expect(first.textContent).toContain('Вулкан');
     expect(first.querySelector('[data-testid="place-card-photo-credit"]')?.textContent).toBe('Фото: Иван');

@@ -111,6 +111,7 @@ const LOCATION_COLORS: Record<string, string> = {
 // значения идёт в конец при любом направлении. Для мест — только общие виды.
 const SORT_OPTIONS: { value: SortValue; label: string; routesOnly?: boolean }[] = [
   { value: 'recommended',     label: 'Рекомендуемые' },
+  { value: 'with_tours',      label: 'Сначала с турами' },
   { value: 'title',           label: 'А — Я' },
   { value: 'length_asc',      label: 'По длине: короче',      routesOnly: true },
   { value: 'length_desc',     label: 'По длине: длиннее',     routesOnly: true },
@@ -151,7 +152,7 @@ const LIMIT = 24;
 interface RoutesResponse {
   success: boolean;
   data: RouteItem[];
-  meta: { total: number; page: number; pages: number };
+  meta: { total: number; page: number; pages: number; withToursCount?: number };
 }
 
 interface MapRoute {
@@ -167,7 +168,7 @@ function sortForKind(sort: SortValue, kind: KindValue): SortValue {
   return kind === 'place' && SORT_OPTIONS.some(o => o.value === sort && o.routesOnly) ? 'recommended' : sort;
 }
 
-type SortValue      = 'title' | 'recent' | 'recommended' | 'length_asc' | 'length_desc' | 'difficulty_asc' | 'difficulty_desc';
+type SortValue      = 'title' | 'recent' | 'recommended' | 'with_tours' | 'length_asc' | 'length_desc' | 'difficulty_asc' | 'difficulty_desc';
 type DifficultyValue = '' | 'easy' | 'medium' | 'hard';
 type KindValue      = 'place' | 'route';
 
@@ -182,7 +183,7 @@ const KIND_TABS: { value: KindValue; label: string; desc: string; heading: strin
 interface RoutesPageClientProps {
   /** Первый рендер приходит с сервера (SEO): данные, снятые RSC-страницей. */
   initialItems: RouteItem[];
-  initialMeta: { total: number; pages: number };
+  initialMeta: { total: number; pages: number; withToursCount?: number };
   initialError: boolean;
   /** Ключ фильтров серверного рендера — чтобы не дублировать fetch на маунте. */
   initialKey: string;
@@ -225,6 +226,10 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
   const [query,        setQuery]        = useState(searchParams.get('q') ?? '');
   const [activityType, setActivityType] = useState(searchParams.get('activity_type') ?? '');
   const [locationType, setLocationType] = useState(searchParams.get('location_type') ?? '');
+  const [hasTours,     setHasTours]     = useState(() => {
+    const v = searchParams.get('has_tours');
+    return v === '1' || v === 'true';
+  });
   // Сортировка, цена и радиус — тоже из адреса (возврат из карточки 01.10):
   // пока они жили только в состоянии, кнопка «назад» их теряла, и турист
   // возвращался в другой список. Неизвестное значение — умолчание.
@@ -266,7 +271,11 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
   const [showFilters,  setShowFilters]  = useState(false);
 
   const [routes,    setRoutes]    = useState<RouteItem[]>(initialItems);
-  const [meta,      setMeta]      = useState(initialMeta);
+  const [meta,      setMeta]      = useState({
+    total: initialMeta.total,
+    pages: initialMeta.pages,
+    withToursCount: initialMeta.withToursCount ?? 0,
+  });
   const [loading,   setLoading]   = useState(false);
   const [dbError,   setDbError]   = useState(initialError);
   // Вкладка «Места» без мест по запросу — маршруты по тому же запросу
@@ -315,6 +324,7 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
     q: string, act: string, locType: string, pg: number, srt: string,
     diff: string, k: KindValue, price_min?: number, price_max?: number,
     near?: { lat: number; lng: number; radiusKm: number },
+    onlyWithTours?: boolean,
   ) => {
     setLoading(true);
     const params = new URLSearchParams({ page: String(pg), limit: String(LIMIT), sort: srt, kind: k });
@@ -322,6 +332,7 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
     if (k === 'route' && act) params.set('activity_type', act);
     if (k === 'place' && locType) params.set('location_type', locType);
     if (diff)                params.set('difficulty', diff);
+    if (onlyWithTours)       params.set('has_tours', '1');
     // В списке маршрутов статей-посёлков нет (excludeArticleTwinsSql).
     if (k === 'route')       params.set('exclude_articles', 'true');
     if (k === 'route') {
@@ -337,7 +348,11 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
       const res  = await fetch(`/api/routes?${params}`);
       const json: RoutesResponse = await res.json();
       if (json.success) {
-        setMeta({ total: json.meta.total, pages: json.meta.pages });
+        setMeta({
+          total: json.meta.total,
+          pages: json.meta.pages,
+          withToursCount: json.meta.withToursCount ?? 0,
+        });
         setDbError(false);
         // Страницы с таким номером больше нет (фильтр сузил выдачу, пока
         // карточка была открыта) — показываем последнюю существующую, а не
@@ -382,6 +397,7 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
     if (kind === 'place' && locationType) params.set('location_type', locationType);
     if (query)      params.set('q', query);
     if (difficulty) params.set('difficulty', difficulty);
+    if (hasTours)   params.set('has_tours', '1');
     if (kind === 'route') params.set('exclude_articles', 'true');
     if (nearRadius) {
       params.set('near_lat', String(nearAnchor.lat));
@@ -400,7 +416,7 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
       }
     } catch { /* silent */ }
     setMapLoading(false);
-  }, [activityType, locationType, query, difficulty, kind, nearRadius, nearAnchor]);
+  }, [activityType, locationType, query, difficulty, hasTours, kind, nearRadius, nearAnchor]);
 
   // ── Trigger grid fetch ───────────────────────────────────────
   useEffect(() => {
@@ -417,6 +433,7 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
         difficulty,
         priceRange,
         radius: nearRadius,
+        hasTours,
       });
       const matched = initialKeyRef.current === currentKey;
       initialKeyRef.current = null;
@@ -428,9 +445,9 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
       : undefined;
     clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(() => {
-      fetchRoutes(query, activityType, locationType, page, sort, difficulty, kind, price_min, price_max, near);
+      fetchRoutes(query, activityType, locationType, page, sort, difficulty, kind, price_min, price_max, near, hasTours);
     }, query ? 300 : 0);
-  }, [query, activityType, locationType, page, sort, difficulty, priceRange, kind, nearRadius, nearAnchor, fetchRoutes, getPriceParams]);
+  }, [query, activityType, locationType, page, sort, difficulty, priceRange, kind, nearRadius, nearAnchor, hasTours, fetchRoutes, getPriceParams]);
 
   useEffect(() => {
     if (view === 'map') fetchMapRoutes();
@@ -453,10 +470,11 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
     if (difficulty)        p.set('difficulty', difficulty);
     if (kind === 'route' && priceRange) p.set('price', priceRange);
     if (nearRadius)        p.set('radius', nearRadius);
+    if (hasTours)          p.set('has_tours', '1');
     if (sort !== 'recommended') p.set('sort', sort);
     if (pg > 1)            p.set('page', String(pg));
     return `${basePath}${p.size ? '?' + p : ''}`;
-  }, [lockedKind, kind, query, activityType, locationType, difficulty, priceRange, nearRadius, sort, basePath]);
+  }, [lockedKind, kind, query, activityType, locationType, difficulty, priceRange, nearRadius, hasTours, sort, basePath]);
 
   useEffect(() => {
     router.replace(listUrl(page), { scroll: false });
@@ -487,7 +505,7 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
     rememberCatalogReturn(listUrl(page), window.scrollY);
   }, [listUrl, page]);
 
-  const resetFilters = () => { setDifficulty(''); setPriceRange(''); setNearRadius(''); setPage(1); };
+  const resetFilters = () => { setDifficulty(''); setPriceRange(''); setNearRadius(''); setHasTours(false); setPage(1); };
 
   const retryFetch = () => {
     const { price_min, price_max } = getPriceParams();
@@ -566,6 +584,7 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
             </h1>
             <p className="mt-1.5 text-sm leading-[1.45] text-[var(--text-secondary)] tabular-nums">
               {meta.total.toLocaleString('ru-RU')} {KIND_TABS.find(t => t.value === 'route')?.desc}
+              {meta.withToursCount > 0 && <> · для {meta.withToursCount.toLocaleString('ru-RU')} есть туры</>}
             </p>
           </div>
         </div>
@@ -578,6 +597,7 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
             </h1>
             <p className="mt-1.5 text-sm leading-[1.45] text-[var(--text-secondary)] tabular-nums">
               {meta.total.toLocaleString('ru-RU')} мест: вулканы, озёра, источники и бухты.
+              {meta.withToursCount > 0 && <> · для {meta.withToursCount.toLocaleString('ru-RU')} есть туры</>}
             </p>
             {!searching && (
               <ScrollFade
@@ -587,20 +607,41 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
                 ariaLabel="Тип места"
                 fadeFrom="var(--bg-card)"
               >
-                {PLACE_CLEAN_FILTERS.map(({ value, label }) => (
-                  <button
-                    key={value}
-                    type="button"
-                    onClick={() => { setLocationType(value); setPage(1); }}
-                    aria-pressed={locationType === value}
-                    className={'inline-flex h-11 flex-none items-center rounded-full border px-4 text-sm font-medium ' + (
-                      locationType === value
-                        ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--on-accent)]'
-                        : 'border-[var(--border-strong)] bg-[var(--bg-card)] text-[var(--text-primary)]'
+                {PLACE_CLEAN_FILTERS.map(({ value, label }, idx) => (
+                  <span key={value || 'all'} className="contents">
+                    <button
+                      type="button"
+                      onClick={() => { setLocationType(value); if (value === '') setHasTours(false); setPage(1); }}
+                      aria-pressed={value === '' ? (locationType === '' && !hasTours) : locationType === value}
+                      className={'inline-flex h-11 flex-none items-center rounded-full border px-4 text-sm font-medium ' + (
+                        (value === '' ? (locationType === '' && !hasTours) : locationType === value)
+                          ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--on-accent)]'
+                          : 'border-[var(--border-strong)] bg-[var(--bg-card)] text-[var(--text-primary)]'
+                      )}
+                    >
+                      {label}
+                    </button>
+                    {idx === 0 && (meta.withToursCount > 0 || hasTours) && (
+                      <button
+                        type="button"
+                        onClick={() => { setHasTours(v => !v); setPage(1); }}
+                        aria-pressed={hasTours}
+                        data-testid="filter-has-tours"
+                        className={'inline-flex h-11 flex-none items-center gap-1.5 rounded-full border px-4 text-sm font-semibold tabular-nums transition-colors ' + (
+                          hasTours
+                            ? 'border-[var(--success)] bg-[var(--success)] text-[var(--on-accent)]'
+                            : 'border-[var(--success-border-strong)] bg-[var(--success-soft)] text-[var(--success)]'
+                        )}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={'h-2 w-2 rounded-full ' + (hasTours ? 'bg-[var(--on-accent)]' : 'bg-[var(--success)]')}
+                        />
+                        <span>С турами</span>
+                        <span className="font-bold">{meta.withToursCount.toLocaleString('ru-RU')}</span>
+                      </button>
                     )}
-                  >
-                    {label}
-                  </button>
+                  </span>
                 ))}
               </ScrollFade>
             )}
@@ -648,8 +689,9 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
         <div className="mb-3">
           {/* На телефоне заголовок в две строки, а не в четыре (22.11). */}
           <h1 className="ds-h1 mb-1 text-[1.75rem] leading-tight sm:text-[2.5rem]">{KIND_TABS.find(t => t.value === kind)?.heading ?? 'Маршруты и места Камчатки'}</h1>
-          <p className="text-[var(--text-secondary)] text-sm md:text-base">
+          <p className="text-[var(--text-secondary)] text-sm md:text-base tabular-nums">
             {meta.total.toLocaleString('ru-RU')} {KIND_TABS.find(t => t.value === kind)?.desc}
+            {meta.withToursCount > 0 && <> · для {meta.withToursCount.toLocaleString('ru-RU')} есть туры</>}
           </p>
         </div>
         )}
@@ -816,19 +858,41 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
         {/* ── Location type pills (места) ───────────────────── */}
         {kind === 'place' && !clean && !searching && (
           <div className="flex gap-2 overflow-x-auto pb-2 mb-4 scrollbar-hide">
-            {PLACE_TYPES.map(({ value, label, Icon }) => (
-              <button
-                key={value}
-                onClick={() => { setLocationType(value); setPage(1); }}
-                className={`flex-shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-sm font-medium border transition-all duration-150 ${
-                  locationType === value
-                    ? 'bg-[var(--accent)] border-[var(--accent)] text-white'
-                    : 'border-[var(--border)] text-[var(--text-secondary)] hover:border-[var(--accent)]/40 hover:text-[var(--text-primary)] bg-[var(--bg-card)]'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" />
-                {label}
-              </button>
+            {PLACE_TYPES.map(({ value, label, Icon }, idx) => (
+              <span key={value || 'all'} className="contents">
+                <button
+                  onClick={() => { setLocationType(value); if (value === '') setHasTours(false); setPage(1); }}
+                  aria-pressed={value === '' ? (locationType === '' && !hasTours) : locationType === value}
+                  className={`flex-shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-sm font-medium border transition-all duration-150 ${
+                    (value === '' ? (locationType === '' && !hasTours) : locationType === value)
+                      ? 'bg-[var(--accent)] border-[var(--accent)] text-white'
+                      : 'border-[var(--border)] text-[var(--text-secondary)] hover:border-[var(--accent)]/40 hover:text-[var(--text-primary)] bg-[var(--bg-card)]'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  {label}
+                </button>
+                {idx === 0 && (meta.withToursCount > 0 || hasTours) && (
+                  <button
+                    type="button"
+                    onClick={() => { setHasTours(v => !v); setPage(1); }}
+                    aria-pressed={hasTours}
+                    data-testid="filter-has-tours"
+                    className={`flex-shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-sm font-semibold border tabular-nums transition-all duration-150 ${
+                      hasTours
+                        ? 'border-[var(--success)] bg-[var(--success)] text-[var(--on-accent)]'
+                        : 'border-[var(--success-border-strong)] bg-[var(--success-soft)] text-[var(--success)]'
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={'h-2 w-2 rounded-full ' + (hasTours ? 'bg-[var(--on-accent)]' : 'bg-[var(--success)]')}
+                    />
+                    <span>С турами</span>
+                    <span className="font-bold">{meta.withToursCount.toLocaleString('ru-RU')}</span>
+                  </button>
+                )}
+              </span>
             ))}
           </div>
         )}
@@ -837,19 +901,40 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
         {kind === 'route' && !searching && (
           <div className="relative mb-4">
           <div className="flex gap-2 overflow-x-auto pb-2 scrollbar-hide" role="group" aria-label="Занятие">
-            {ACTIVITIES.map(act => (
-              <button
-                key={act.value}
-                onClick={() => { setActivityType(act.value); setPage(1); }}
-                aria-pressed={activityType === act.value}
-                className={`inline-flex h-11 flex-shrink-0 items-center px-4 rounded-full text-sm font-medium border transition-all duration-150 ${
-                  activityType === act.value
-                    ? 'bg-[var(--accent)] border-[var(--accent)] text-white'
-                    : 'border-[var(--border)] text-[var(--text-secondary)] hover:border-[var(--accent)]/40 hover:text-[var(--text-primary)] bg-[var(--bg-card)]'
-                }`}
-              >
-                {act.label}
-              </button>
+            {ACTIVITIES.map((act, idx) => (
+              <span key={act.value || 'all'} className="contents">
+                <button
+                  onClick={() => { setActivityType(act.value); if (act.value === '') setHasTours(false); setPage(1); }}
+                  aria-pressed={act.value === '' ? (activityType === '' && !hasTours) : activityType === act.value}
+                  className={`inline-flex h-11 flex-shrink-0 items-center px-4 rounded-full text-sm font-medium border transition-all duration-150 ${
+                    (act.value === '' ? (activityType === '' && !hasTours) : activityType === act.value)
+                      ? 'bg-[var(--accent)] border-[var(--accent)] text-white'
+                      : 'border-[var(--border)] text-[var(--text-secondary)] hover:border-[var(--accent)]/40 hover:text-[var(--text-primary)] bg-[var(--bg-card)]'
+                  }`}
+                >
+                  {act.label}
+                </button>
+                {idx === 0 && (meta.withToursCount > 0 || hasTours) && (
+                  <button
+                    type="button"
+                    onClick={() => { setHasTours(v => !v); setPage(1); }}
+                    aria-pressed={hasTours}
+                    data-testid="filter-has-tours"
+                    className={`inline-flex h-11 flex-shrink-0 items-center gap-1.5 px-4 rounded-full text-sm font-semibold border tabular-nums transition-all duration-150 ${
+                      hasTours
+                        ? 'border-[var(--success)] bg-[var(--success)] text-[var(--on-accent)]'
+                        : 'border-[var(--success-border-strong)] bg-[var(--success-soft)] text-[var(--success)]'
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={'h-2 w-2 rounded-full ' + (hasTours ? 'bg-[var(--on-accent)]' : 'bg-[var(--success)]')}
+                    />
+                    <span>С турами</span>
+                    <span className="font-bold">{meta.withToursCount.toLocaleString('ru-RU')}</span>
+                  </button>
+                )}
+              </span>
             ))}
           </div>
           {/* Мягкий край справа: лента прокручивается, и без него не видно, что чипы продолжаются. */}

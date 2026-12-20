@@ -7,7 +7,8 @@ import { catalogHref } from '@/lib/routes/url-slug';
 import { useWishlist, wishlistLabel, WISHLIST_LOCAL_ONLY_HINT } from '@/hooks/use-wishlist';
 import { Heart, Clock, Ruler, TrendingUp } from 'lucide-react';
 import type { RouteItem } from './RouteCard';
-import RouteTourPriceLine from './RouteTourPriceLine';
+import { formatPhotoPricePill } from '@/lib/places/place-tours-line';
+import { placeClosure } from '@/lib/routes/closures';
 
 /**
  * Ступени сложности — только слово, без цвета (владелец 11.12, «остальное да»:
@@ -135,6 +136,19 @@ export default function RoutePathCard({ route, eager = false, compactNoPhoto = f
     </div>
   ) : null;
 
+  const closed = route.isOpen === false || placeClosure(route.urlSlug)?.closed === true;
+  const tourCount = route.tourCount ?? route.tourPrice?.tours ?? 0;
+  const minTourPrice = route.minTourPrice ?? route.tourPrice?.priceFrom ?? null;
+  const toursBadge = !closed && tourCount > 0 ? formatPhotoPricePill(tourCount, minTourPrice) : null;
+  const toursBadgeInlineEl = toursBadge ? (
+    <span
+      className="inline-flex items-center rounded-full border border-[var(--border)] bg-[#FFFFFF] px-2.5 py-1 text-[13px] font-semibold leading-none text-[#131416] whitespace-nowrap tabular-nums shadow-[0_2px_6px_rgba(15,31,44,0.18)]"
+      data-testid="route-card-tours-badge"
+    >
+      {toursBadge}
+    </span>
+  ) : null;
+
   // «Похожие маршруты» просят свой компактный вид (#4325): строка рода и
   // избранное над телом карточки, без пустой коробки.
   if (compactNoPhoto && !photoSrc) {
@@ -167,9 +181,7 @@ export default function RoutePathCard({ route, eager = false, compactNoPhoto = f
             {route.title}
           </h2>
           {factsBlock}
-          <div className="mt-auto">
-            <RouteTourPriceLine price={route.tourPrice} />
-          </div>
+          {toursBadgeInlineEl && <div className="mt-auto pt-1">{toursBadgeInlineEl}</div>}
         </Link>
       </article>
     );
@@ -195,7 +207,7 @@ export default function RoutePathCard({ route, eager = false, compactNoPhoto = f
             </h2>
             <span className="text-xs text-[var(--text-muted)]">{actLabel}</span>
             {factsBlock}
-            <RouteTourPriceLine price={route.tourPrice} />
+            {toursBadgeInlineEl && <span className="pt-0.5">{toursBadgeInlineEl}</span>}
           </span>
         </Link>
         {heart}
@@ -232,6 +244,16 @@ export default function RoutePathCard({ route, eager = false, compactNoPhoto = f
             с экрана вид маршрута не теряется. */}
         <span className="sr-only">{actLabel}</span>
 
+        {/* Белая пилюля цены поверх фото (20.12, «на фото просто ценна от») */}
+        {toursBadge && (
+          <span
+            className="absolute top-2 left-2 inline-flex items-center rounded-full bg-[#FFFFFF] px-2.5 py-1 text-[13px] font-semibold leading-none text-[#131416] whitespace-nowrap tabular-nums shadow-[0_2px_6px_rgba(15,31,44,0.18)]"
+            data-testid="route-card-tours-badge"
+          >
+            {toursBadge}
+          </span>
+        )}
+
         {/* Избранное — сплошной круг (без стекла, 11.12) */}
         <button
           type="button"
@@ -265,10 +287,7 @@ export default function RoutePathCard({ route, eager = false, compactNoPhoto = f
           {route.title}
         </h2>
         {factsBlock}
-        {/* Цена маршрута — из его туров (18.11 «1», lib/routes/route-tour-price). */}
-        <div className="mt-auto">
-          <RouteTourPriceLine price={route.tourPrice} />
-        </div>
+
       </Link>
     </article>
   );

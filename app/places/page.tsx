@@ -56,9 +56,12 @@ function first(v: string | string[] | undefined): string {
 export async function generateMetadata({ searchParams }: PageProps): Promise<Metadata> {
   const sp = await searchParams;
   const page = parsePage(first(sp.page));
-  const hasFilters = ['q', 'location_type', 'difficulty', 'radius', 'sort'].some(k => first(sp[k]) !== '');
+  const hasFilters = ['q', 'location_type', 'difficulty', 'radius', 'sort', 'has_tours'].some(k => first(sp[k]) !== '');
   const canonical = catalogCanonical(SITE, '/places', page, hasFilters);
-  if (page <= 1 || hasFilters) return { ...BASE_METADATA, alternates: { canonical } };
+  if (hasFilters) {
+    return { ...BASE_METADATA, alternates: { canonical }, robots: { index: false, follow: true } };
+  }
+  if (page <= 1) return { ...BASE_METADATA, alternates: { canonical } };
   const title = `Места Камчатки — страница ${page}`;
   return {
     ...BASE_METADATA,
@@ -84,6 +87,7 @@ export default async function PlacesPage({ searchParams }: PageProps) {
   const difficultyRaw = first(sp.difficulty);
   const difficulty: '' | 'easy' | 'medium' | 'hard' =
     difficultyRaw === 'easy' || difficultyRaw === 'medium' || difficultyRaw === 'hard' ? difficultyRaw : '';
+  const hasTours = first(sp.has_tours) === '1' || first(sp.has_tours) === 'true';
   const requestedPage = parsePage(first(sp.page));
   let page = requestedPage;
 
@@ -92,6 +96,7 @@ export default async function PlacesPage({ searchParams }: PageProps) {
     kind: 'place',
     ...(locationType ? { location_type: locationType } : {}),
     ...(difficulty ? { difficulty } : {}),
+    ...(hasTours ? { has_tours: '1' as const } : {}),
     page,
     limit: LIMIT,
     sort: 'recommended',
@@ -148,13 +153,14 @@ export default async function PlacesPage({ searchParams }: PageProps) {
     difficulty,
     priceRange: '',
     radius: '',
+    hasTours,
   });
 
   // ItemList (Сыщик 21.11, §4.1): на первой странице без фильтров — весь
   // каталог мест канонические слагами; на прочих — видимая порция, тоже по
   // слагам (адрес карточки), без UUID.
   let itemListJsonLd: Record<string, unknown> | null = null;
-  const hasFilters = ['q', 'location_type', 'difficulty', 'radius', 'sort'].some(k => first(sp[k]) !== '');
+  const hasFilters = ['q', 'location_type', 'difficulty', 'radius', 'sort', 'has_tours'].some(k => first(sp[k]) !== '');
   if (!hasFilters && page === 1) {
     try {
       itemListJsonLd = placesItemListJsonLd(await loadPlacesForItemList(), SITE);
@@ -192,7 +198,7 @@ export default async function PlacesPage({ searchParams }: PageProps) {
       <Suspense>
         <RoutesPageClient
           initialItems={withCardExcerpts(initial?.items ?? [])}
-          initialMeta={initial ? { total: initial.meta.total, pages: initial.meta.pages } : { total: 0, pages: 1 }}
+          initialMeta={initial ? { total: initial.meta.total, pages: initial.meta.pages, withToursCount: initial.meta.withToursCount } : { total: 0, pages: 1, withToursCount: 0 }}
           initialError={initial === null}
           initialKey={initialKey}
           initialPage={page}

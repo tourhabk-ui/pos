@@ -61,7 +61,7 @@ export function isAllPlacesFeed(f: CatalogFilters, pinned = false): boolean {
     && !f.q && !f.category && !f.location_type && !f.activity_type && !f.difficulty
     && f.price_min == null && f.price_max == null
     && f.near_lat == null && f.near_lng == null && f.radius_km == null
-    && !f.has_waypoints && !(f.place_type && f.place_type.length > 0)
+    && !f.has_waypoints && !f.has_tours && !(f.place_type && f.place_type.length > 0)
     && f.hasCoords !== 'true';
 }
 

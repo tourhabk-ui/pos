@@ -6,14 +6,15 @@ import { catalogHref } from '@/lib/routes/url-slug';
 import { useWishlist, wishlistLabel, WISHLIST_LOCAL_ONLY_HINT } from '@/hooks/use-wishlist';
 import {
   Heart, MapPin, Flame, Wind, Thermometer, Droplets,
-  Mountain, Waves, Anchor, TreePine, Landmark, Eye, Home, Ticket, ChevronRight, Navigation,
+  Mountain, Waves, Anchor, TreePine, Landmark, Eye, Home, Navigation,
 } from 'lucide-react';
 import type { RouteItem } from './RouteCard';
 import { LOCATION_TYPE_LABELS } from '@/components/places/types';
 import { getElementForType, NEUTRAL_ELEMENT_COLOR } from '@/lib/stats/element-groups';
 import { distanceKm } from './place-horizons';
 import { useAnchor } from './useAnchor';
-import { placeToursHref, placeToursLine } from '@/lib/places/place-tours-line';
+import { formatPhotoPricePill } from '@/lib/places/place-tours-line';
+import { placeClosure } from '@/lib/routes/closures';
 import { PhotoCreditLink } from '@/components/media/PhotoCreditLink';
 import { photoSrc as variantPhotoSrc } from '@/lib/images/variant';
 import { ownCardPhotoUrl } from '@/lib/routes/card-image';
@@ -76,7 +77,9 @@ export default function PlaceCard({ route, eager = false }: { route: RouteItem; 
   }, [anchor, route.lat, route.lng]);
 
   const placeHref = route.href ?? catalogHref(route, '/places');
-  const toursLine = placeToursLine(route.placeTours);
+  const closed = route.isOpen === false || placeClosure(route.urlSlug)?.closed === true;
+  const tourCount = route.tourCount ?? route.placeTours ?? 0;
+  const toursBadge = !closed && tourCount > 0 ? formatPhotoPricePill(tourCount, route.minTourPrice) : null;
   const fav = useWishlist('place', route.id);
 
   return (
@@ -103,6 +106,14 @@ export default function PlaceCard({ route, eager = false }: { route: RouteItem; 
           >
             <Icon className="h-9 w-9 opacity-40" style={{ color: elColor }} aria-hidden="true" />
           </div>
+        )}
+        {toursBadge && (
+          <span
+            className="absolute top-2 left-2 inline-flex items-center rounded-full bg-[#FFFFFF] px-2.5 py-1 text-[13px] font-semibold leading-none text-[#131416] whitespace-nowrap tabular-nums shadow-[0_2px_6px_rgba(15,31,44,0.18)]"
+            data-testid="place-card-tours-badge"
+          >
+            {toursBadge}
+          </span>
         )}
         <button
           type="button"
@@ -135,7 +146,7 @@ export default function PlaceCard({ route, eager = false }: { route: RouteItem; 
           </Link>
           {/* Только закрытие. TRUE в is_open — умолчание у всех мест: «никто
               не закрыл», а не «проверили — открыто» (15.10, §0). */}
-          {route.isOpen === false && (
+          {closed && (
             <span className="text-xs font-semibold" style={{ color: 'var(--danger)' }}>
               Закрыто
             </span>
@@ -156,18 +167,7 @@ export default function PlaceCard({ route, eager = false }: { route: RouteItem; 
           </p>
         )}
 
-        {/* Туры к месту — факт и ссылка на блок туров страницы места. */}
-        {toursLine && (
-          <Link
-            href={placeToursHref(placeHref)}
-            className="mt-auto flex items-center gap-1.5 border-t border-[var(--border)] pt-2 text-[13px] font-semibold text-[var(--ocean)] transition-colors duration-200 hover:text-[var(--accent)]"
-            style={{ minHeight: 44 }}
-          >
-            <Ticket className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>{toursLine}</span>
-            <ChevronRight className="ml-auto h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          </Link>
-        )}
+
       </div>
     </article>
   );

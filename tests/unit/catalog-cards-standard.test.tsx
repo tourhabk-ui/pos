@@ -98,13 +98,12 @@ describe('карточка места', () => {
     expect(container.querySelector('[data-testid="place-card-distance"]')).toBeNull();
   });
 
-  it('туры к месту — строкой со ссылкой на блок туров; нет туров — строки нет', () => {
-    const withTours = render(<PlaceCard route={place({ placeTours: 3 })} />).container;
-    const link = [...withTours.querySelectorAll('a')].find((a) => a.getAttribute('href')?.endsWith('#tours'));
-    expect(link?.textContent).toMatch(/3 тура/);
+  it('туры к месту — белой пилюлей поверх фото; нет туров — пилюли нет', () => {
+    const withTours = render(<PlaceCard route={place({ placeTours: 3, minTourPrice: 12000 })} />).container;
+    expect(withTours.querySelector('[data-testid="place-card-tours-badge"]')?.textContent).toBe('от 12\u00A0000 ₽');
     cleanup();
     const none = render(<PlaceCard route={place({ placeTours: 0 })} />).container;
-    expect([...none.querySelectorAll('a')].some((a) => a.getAttribute('href')?.endsWith('#tours'))).toBe(false);
+    expect(none.querySelector('[data-testid="place-card-tours-badge"]')).toBeNull();
   });
 });
 
