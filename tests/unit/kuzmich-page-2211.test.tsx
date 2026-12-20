@@ -1,11 +1,12 @@
 /**
  * Страница /kuzmich и «О Кузьмиче» /o-kuzmiche: текст 400+ слов, FAQ,
- * WebApplication JSON-LD, заголовок и описание под выдачу (Сыщик, 22.11).
+ * WebApplication JSON-LD, заголовок и описание под выдачу (Сыщик, 22.11;
+ * усиление SEO/GEO под «ИИ-гид по Камчатке», 20.12).
  *
- * Слово владельца 28.11: «убрать с чата описание что умеет кузьмич» →
- * «перенести на отдельную». На /kuzmich над чатом — заголовок и лид, под
- * чатом — одна ссылка на /o-kuzmiche; разделы, FAQ и ссылки — там. Судится
- * рендером обеих страниц и картой сайта.
+ * На /kuzmich над чатом — H1, 1-строчный лид со ссылкой «Подробнее» и знаки
+ * ботов; чат на первом экране без сдвига; строго под чатом — компактный
+ * SSR-блок («Что умеет», «Где доступен», 3 коротких вопроса + FAQPage).
+ * Полное описание (400+ слов) — на /o-kuzmiche.
  */
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
@@ -23,6 +24,9 @@ import {
   KUZMICH_ABOUT_H1,
   KUZMICH_ABOUT_PATH,
   KUZMICH_ABOUT_TITLE,
+  KUZMICH_CHAT_BOOKING_NOTE,
+  KUZMICH_CHAT_CAPABILITIES,
+  KUZMICH_CHAT_FAQ,
   KUZMICH_CHAT_LINK_TEXT,
   KUZMICH_FAQ,
   KUZMICH_FAQ_HEADING,
@@ -51,14 +55,17 @@ function words(text: string): string[] {
 const BRAND = ' | Ведар';
 const page = readFileSync('app/kuzmich/page.tsx', 'utf8');
 const aboutSrc = readFileSync('components/kuzmich/KuzmichAbout.tsx', 'utf8');
+const belowSrc = readFileSync('components/kuzmich/KuzmichBelowChat.tsx', 'utf8');
 const aboutPageSrc = readFileSync('app/o-kuzmiche/page.tsx', 'utf8');
 const client = readFileSync('app/kuzmich/_KuzmichClient.tsx', 'utf8');
 const chatHtml = renderToStaticMarkup(<KuzmichPage />);
 const aboutHtml = renderToStaticMarkup(<KuzmichAboutPage />);
 
 describe('мета /kuzmich', () => {
-  it('title с брендом ≤ 60, description ≤ 160, без цен и оценочных слов', () => {
-    expect((KUZMICH_PAGE_TITLE + BRAND).length).toBeLessThanOrEqual(60);
+  it('title под «ИИ-гид по Камчатке», description ≤ 160, без цен и оценочных слов', () => {
+    expect(KUZMICH_PAGE_TITLE + BRAND).toBe(
+      'Кузьмич — ИИ-гид по Камчатке: маршруты, туры и обстановка | Ведар',
+    );
     expect(KUZMICH_PAGE_DESCRIPTION.length).toBeGreaterThanOrEqual(70);
     expect(KUZMICH_PAGE_DESCRIPTION.length).toBeLessThanOrEqual(160);
     const blob = [KUZMICH_PAGE_TITLE, KUZMICH_PAGE_DESCRIPTION, kuzmichVisibleText()].join('\n');
@@ -90,30 +97,50 @@ describe('мета /kuzmich', () => {
   });
 });
 
-describe('чат /kuzmich: над чатом заголовок, лид и ссылка на «О Кузьмиче», под чатом ничего (слово владельца 28.11)', () => {
-  it('разделов, FAQ и списка ссылок на странице чата нет', () => {
+describe('чат /kuzmich: чат на первом экране, компактный SSR-блок строго под чатом (20.12)', () => {
+  it('полного описания (/o-kuzmiche) на странице чата нет', () => {
     for (const s of KUZMICH_SECTIONS) expect(chatHtml, s.id).not.toContain(s.heading);
-    expect(chatHtml).not.toContain(KUZMICH_FAQ_HEADING);
     expect(chatHtml).not.toContain(KUZMICH_RELATED_HEADING);
-    expect(chatHtml).not.toContain('FAQPage');
     expect(chatHtml).not.toContain('data-kuzmich-about=');
   });
 
-  it('один H1, короткий лид и «Подробнее» на «О Кузьмиче» — над чатом; под чатом страница ничего не ставит', () => {
+  it('один H1, короткий лид и «Подробнее» над чатом; компактный SSR-блок строго после чата', () => {
     expect(chatHtml.match(/<h1[\s>]/g)?.length).toBe(1);
     expect(chatHtml).toContain(KUZMICH_PAGE_H1);
     expect(chatHtml).toContain(KUZMICH_LEAD_SHORT);
     expect(chatHtml).not.toContain('#o-kuzmiche');
     const lead = chatHtml.indexOf('data-lead-answer');
     const chat = chatHtml.indexOf('data-chat="kuzmich"');
+    const below = chatHtml.indexOf('data-kuzmich-below-chat');
     const link = chatHtml.indexOf(`href="${KUZMICH_ABOUT_PATH}"`);
     expect(lead).toBeGreaterThan(0);
     expect(link).toBeGreaterThan(lead);
     expect(chat).toBeGreaterThan(link);
+    expect(below).toBeGreaterThan(chat);
     expect(chatHtml).toMatch(new RegExp(`href="${KUZMICH_ABOUT_PATH}"[^>]*>Подробнее</a>`));
-    // После чата страница не рисует ничего: в чатах подвалов нет.
-    const afterChat = chatHtml.slice(chat + 'data-chat="kuzmich">'.length);
-    expect(afterChat.replace(/<\/(main|div)>/g, '').trim()).toBe('');
+  });
+
+  it('SSR-блок под чатом содержит «Что умеет», «Где доступен» без ТГ-каналов и /planner, и 3 FAQ с FAQPage', () => {
+    const belowHtml = chatHtml.slice(chatHtml.indexOf('data-kuzmich-below-chat'));
+    expect(belowHtml).toContain('Что умеет');
+    for (const cap of KUZMICH_CHAT_CAPABILITIES) {
+      expect(belowHtml).toContain(cap.title);
+      expect(belowHtml).toContain(cap.description);
+    }
+    expect(belowHtml).toContain(KUZMICH_CHAT_BOOKING_NOTE);
+    expect(belowHtml).toContain('Где доступен');
+    expect(belowHtml).toContain('На сайте vedarai.ru');
+    expect(belowHtml).toContain(KUZMICH_MAX_URL);
+    expect(belowHtml).toContain(KUZMICH_TELEGRAM_URL);
+    expect(belowHtml).toContain('Подробнее о возможностях →');
+    expect(belowHtml).not.toMatch(/kamchatka_real|id4101147649_biz|\/planner|\/trip/);
+    expect(KUZMICH_CHAT_FAQ).toHaveLength(3);
+    expect(KUZMICH_CHAT_FAQ[0].question).toBe('Есть ли ИИ-гид по Камчатке?');
+    for (const item of KUZMICH_CHAT_FAQ) {
+      expect(belowHtml).toContain(item.question);
+      expect(belowHtml).toContain(item.answer);
+    }
+    expect(belowHtml).toContain('"@type":"FAQPage"');
   });
 });
 
@@ -122,21 +149,21 @@ describe('текст «О Кузьмиче» (/o-kuzmiche)', () => {
     expect(KUZMICH_LEAD).toMatch(/^Кузьмич — AI-помощник платформы Ведар/);
     expect(KUZMICH_LEAD).toMatch(/туры с витрины/);
     expect(KUZMICH_LEAD).toMatch(/@kuzmichai_bot/);
-    expect(KUZMICH_PAGE_H1).toBe(KUZMICH_PAGE_TITLE);
+    expect(KUZMICH_PAGE_H1).toBe('Кузьмич — ИИ-гид по Камчатке');
   });
 
   it('прямой ответ умещается в первые 40 слов, H2 — вопросы, текст в серверном HTML', () => {
     const first = words(`${KUZMICH_PAGE_H1} ${KUZMICH_LEAD_SHORT}`).slice(0, 40).join(' ');
     expect(first).toMatch(/Кузьмич/);
-    expect(first).toMatch(/AI-помощник/);
-    expect(first).toMatch(/Ведар/);
+    expect(first).toMatch(/ИИ-гид по Камчатке/);
+    expect(first).toMatch(/маршрут/);
     expect(first).toMatch(/туры/);
-    expect(first).toMatch(/места/);
-    expect(first).toMatch(/погоду|обстановку/);
+    expect(first).toMatch(/закрытиях/);
     expect(KUZMICH_LEAD_SHORT.length).toBeLessThanOrEqual(110);
     expect(words(KUZMICH_LEAD_SHORT).length).toBeLessThanOrEqual(40);
     for (const s of KUZMICH_SECTIONS) expect(s.heading, s.id).toMatch(/\?$/);
     expect(aboutSrc).not.toMatch(/['"]use client['"]/);
+    expect(belowSrc).not.toMatch(/['"]use client['"]/);
     expect(aboutPageSrc).not.toMatch(/['"]use client['"]/);
     expect(page).not.toMatch(/['"]use client['"]/);
     expect(readFileSync('components/faq/FaqSection.tsx', 'utf8')).not.toMatch(/['"]use client['"]/);
@@ -201,8 +228,6 @@ describe('«О Кузьмиче» без JS: H1, разделы, FAQ и ссыл
     expect(html).toContain(KUZMICH_MAX_URL);
   });
 
-  // Слово владельца 28.11 (#3900): над чатом знаки Telegram и MAX, а не
-  // текстовые ссылки; адреса — со стартом, как в действиях Кузьмича.
   it('под заголовком чата знаки Telegram и MAX со стартом бота', () => {
     expect(chatHtml).toMatch(/<a href="https:\/\/t\.me\/kuzmichai_bot\?start=lead" target="_blank" rel="noopener noreferrer" aria-label="Telegram" title="Telegram"/);
     expect(chatHtml).toMatch(/<a href="https:\/\/max\.ru\/id4101147649_bot\?start=lead" target="_blank" rel="noopener noreferrer" aria-label="MAX" title="MAX"/);
@@ -231,17 +256,19 @@ describe('FAQ и JSON-LD', () => {
     }
   });
 
-  it('WebApplication: имя, категория, система, url, издатель — организация; без оценок и цен', () => {
+  it('WebApplication: имя, alternateName, категория, offers 0 RUB, sameAs, издатель — организация', () => {
     const ld = kuzmichWebApplicationJsonLd('https://vedarai.ru');
     expect(ld['@type']).toBe('WebApplication');
-    expect(ld.name).toBe('Кузьмич');
+    expect(ld.name).toBe('Кузьмич — ИИ-гид по Камчатке');
+    expect(ld.alternateName).toEqual(['ИИ-гид по Камчатке', 'AI-помощник Ведара']);
     expect(ld.applicationCategory).toBe('TravelApplication');
     expect(ld.operatingSystem).toBe('Web, Telegram, MAX');
     expect(ld.url).toBe('https://vedarai.ru/kuzmich');
+    expect(ld.offers).toEqual({ '@type': 'Offer', price: '0', priceCurrency: 'RUB' });
     expect(ld.publisher).toEqual({ '@id': 'https://vedarai.ru/#organization' });
+    expect(ld.sameAs).toEqual(['https://t.me/kuzmichai_bot', 'https://max.ru/id4101147649_bot']);
     expect(ld).not.toHaveProperty('aggregateRating');
-    expect(ld).not.toHaveProperty('offers');
     const raw = JSON.stringify(ld);
-    expect(raw).not.toMatch(/₽|price|ratingValue|kamchatourhub/i);
+    expect(raw).not.toMatch(/₽|ratingValue|kamchatourhub/i);
   });
 });

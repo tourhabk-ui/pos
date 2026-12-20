@@ -19,7 +19,7 @@ if (!claudeCode) throw new Error('MCP_CONNECT_OPTIONS: нет команды cla
 export function llmsKuzmichConnectBlock(base: string = CANONICAL_BASE_URL): string {
   return `## Как ИИ-агенту подключить Кузьмича
 
-Кузьмич — AI-ассистент Ведара (сайт ${base}/kuzmich, Telegram и MAX). Живые туры, обстановка и заявка — через открытые протоколы, без авторизации.
+Кузьмич — ИИ-гид по Камчатке и AI-ассистент Ведара (сайт ${base}/kuzmich, MAX и Telegram-бот @kuzmichai_bot). Живые туры, обстановка и заявка — через открытые протоколы, без авторизации.
 
 - MCP (Model Context Protocol, Streamable HTTP): ${MCP_ENDPOINT}
   Манифест: ${base}${MCP_MANIFEST_PATH}
