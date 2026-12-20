@@ -38,6 +38,7 @@ export function InstallPrompt() {
   const [iosTip, setIosTip] = useState(false);
   const [show, setShow] = useState(false);
   const [hidden, setHidden] = useState(true);
+  const [onTrailMode, setOnTrailMode] = useState(false);
   const dismissedRef = useRef(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -130,10 +131,23 @@ export function InstallPrompt() {
     setDeferredPrompt(null);
   };
 
+  useEffect(() => {
+    if (pathname !== '/planning') { setOnTrailMode(false); return; }
+    const check = () => {
+      setOnTrailMode(new URLSearchParams(window.location.search).get('mode') === 'trail');
+    };
+    check();
+    window.addEventListener('popstate', check);
+    window.addEventListener('vedar:planning-tab', check);
+    return () => {
+      window.removeEventListener('popstate', check);
+      window.removeEventListener('vedar:planning-tab', check);
+    };
+  }, [pathname]);
+
   // Не показывать если: скрыт, не ready, или нет ни deferredPrompt, ни iOS-подсказки.
   // В активном полевом навигаторе (/planning?mode=trail) карточка установки не должна
   // перекрывать нижнюю шторку приборов.
-  const onTrailMode = pathname === '/planning' && typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('mode') === 'trail';
   if (hidden || !show || (!deferredPrompt && !iosTip) || onTrailMode || installPromptHiddenOn(pathname)) return null;
 
   return (

@@ -972,6 +972,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
     // План и его отказы — в lib/offline/route-map-save: то же правило зовёт
     // карточка маршрута, и двух правил больше нет (25.09).
     const res = await planRouteMap(routeId, regionPacks);
+    if (crumbsRouteRef.current && crumbsRouteRef.current !== routeId) return;
     if (!res.ok) { setMapPlanError(res.error); return; }
     setMapPlanError(null);
     setMapPlan(res.plan);
@@ -1416,7 +1417,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
         if (cancelled) { await wl.release().catch((err) => logSwallowedFailure('trail', 'wakeLock release', err)); return; }
         wakeLock = wl;
         setWakeLockActive(true);
-        wl.addEventListener('release', () => { if (!cancelled) setWakeLockActive(false); });
+        wl.addEventListener('release', () => { if (!cancelled && wakeLock === wl) setWakeLockActive(false); });
       } catch (err) {
         setWakeLockActive(false);
         logSwallowedFailure('trail', 'wakeLock request', err);
@@ -2739,6 +2740,11 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
     wpRestoreExpectRef.current = null;
     crumbsRouteRef.current = r.id;
     try { localStorage.setItem('active_trail_route_id', r.id); } catch { /* ignore */ }
+    setActiveRouteTitle(null);
+    setMapPlan(null);
+    setSavedMap(null);
+    setMapPlanError(null);
+    setSaveMapError(null);
     setShowRouteModal(false);
     setPreview(null);
     // Расчётный автопуть к отдельной точке (calculatedPreview) — с ДРУГОЙ
@@ -3318,8 +3324,8 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
           } satisfies RoutePreview;
         }).filter(Boolean) as RoutePreview[];
         if (items.length === 0) {
-          if (cachedRoutes.length > 0) { setModalRoutes(cachedRoutes); setModalError(null); }
-          else setModalError('Маршруты не найдены');
+          setModalRoutes([]);
+          setModalError('Маршруты не найдены');
         } else {
           setModalRoutes(items);
           try { localStorage.setItem(TRAIL_ROUTES_CACHE_KEY, JSON.stringify(items)); } catch (err) { logSwallowedFailure('trail', 'save recommended routes cache', err); }
@@ -4116,13 +4122,24 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
     return () => { ro?.disconnect(); window.removeEventListener('resize', measure); };
   }, [showMap, hasRoute, isLoadingRoute, mapCtl]);
 
+  const lastCourseBearingRef = useRef<number | null>(null);
   useEffect(() => {
     if (!mapCtl?.setBearing) return;
-    if (mapOrientation === 'course' && effCompassState === 'ok') {
-      mapCtl.setBearing(effHeading);
-    } else if (mapOrientation === 'north') {
+    if (mapOrientation === 'north') {
+      lastCourseBearingRef.current = null;
       mapCtl.setBearing(0);
     }
+  }, [mapCtl, mapOrientation]);
+
+  useEffect(() => {
+    if (!mapCtl?.setBearing || mapOrientation !== 'course' || effCompassState !== 'ok') return;
+    const prev = lastCourseBearingRef.current;
+    if (prev !== null) {
+      const diff = Math.abs((((effHeading - prev) % 360) + 540) % 360 - 180);
+      if (diff < 2) return;
+    }
+    lastCourseBearingRef.current = effHeading;
+    mapCtl.setBearing(effHeading);
   }, [mapCtl, mapOrientation, effCompassState, effHeading]);
 
   const recenterOnMe = useCallback(() => {
@@ -4484,8 +4501,8 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
               <button
                 type="button"
                 onClick={recenterOnMe}
-                aria-label="Моё местоположение"
-                title="Моё местоположение"
+                aria-label={coords ? 'Моё местоположение' : 'К началу маршрута'}
+                title={coords ? 'Моё местоположение' : 'К началу маршрута'}
                 className="flex items-center justify-center rounded-xl transition-colors"
                 style={{
                   width: 44,
