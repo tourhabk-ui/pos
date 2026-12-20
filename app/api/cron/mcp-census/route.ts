@@ -27,6 +27,7 @@ import { PROBE_PARAMS, probeCallSql } from '@/lib/mcp/probe-clients';
 import { WRITE_TOOL_NAMES, CHANGE_TOOL_NAMES } from '@/lib/mcp/public-tools';
 import { clientRegion, CHINA_REGION_LABEL } from '@/lib/mcp/china-clients';
 import { RU_REGION_LABEL } from '@/lib/mcp/ru-clients';
+import { WRONG_TOOL_ERROR_CODES, buildFunnelSummary } from '@/lib/mcp/census-wrong-tool';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -61,7 +62,11 @@ export async function GET(req: NextRequest) {
   const p = [...PROBE_PARAMS, String(days)];
   const startedAt = Date.now();
 
-  const [origins, byTool, errors, errorsByClient, requested, clients, writes, marks] = await Promise.all([
+  const writeTools = [...WRITE_TOOL_NAMES];
+  const [
+    origins, byTool, errors, errorsByClient, requested, clients, writes, marks,
+    funnelCallers, pendingTotals, neighborPairs, wrongTool,
+  ] = await Promise.all([
     measure('origins', async () => (await pool.query<{ origin: string; calls: string; errors: string; caller_days: string }>(
       `SELECT ${ORIGIN} AS origin, COUNT(*) AS calls, COUNT(*) FILTER (WHERE NOT t.ok) AS errors,
               COUNT(DISTINCT t.caller_hash) AS caller_days
@@ -115,9 +120,127 @@ export async function GET(req: NextRequest) {
               COUNT(*) AS rows_total,
               COUNT(*) FILTER (WHERE NOT t.ok AND t.error_code IS NULL) AS rows_without_code
          FROM mcp_tool_calls t WHERE t.created_at >= NOW() - ($1 || ' days')::interval`, [String(days)])).rows[0]),
+
+    // Воронка по суточным клиентам (без проб и своих, #4292).
+    measure('funnel_callers', async () => (await pool.query<{ caller_days: string; write_caller_days: string; external_calls: string }>(
+      `SELECT COUNT(DISTINCT t.caller_hash) AS caller_days,
+              COUNT(DISTINCT t.caller_hash) FILTER (WHERE t.tool = ANY($5::text[])) AS write_caller_days,
+              COUNT(*) AS external_calls
+         FROM mcp_tool_calls t
+        WHERE ${W} AND t.is_self = FALSE AND NOT ${PROBE}`, [...p, writeTools])).rows[0] ?? { caller_days: '0', write_caller_days: '0', external_calls: '0' }),
+
+    // Итог черновиков за окно (#4292): живые строки mcp_pending_requests плюс
+    // уже убранные из суточной таблицы mcp_pending_daily (без двойного счёта).
+    measure('pending_totals', async () => (await pool.query<{ tool: string; created: string; opened: string; sent: string; expired: string }>(
+      `SELECT tool,
+              SUM(created) AS created,
+              SUM(opened)  AS opened,
+              SUM(sent)    AS sent,
+              SUM(expired) AS expired
+         FROM (
+           SELECT r.tool,
+                  1 AS created,
+                  CASE WHEN r.opened_at IS NOT NULL THEN 1 ELSE 0 END AS opened,
+                  CASE WHEN r.sent_at IS NOT NULL THEN 1 ELSE 0 END AS sent,
+                  CASE WHEN r.sent_at IS NULL AND r.expires_at < NOW() THEN 1 ELSE 0 END AS expired
+             FROM mcp_pending_requests r
+            WHERE r.created_at >= NOW() - ($1 || ' days')::interval
+              AND r.is_self = FALSE
+              AND r.via = 'mcp'
+              AND r.tool = ANY($2::text[])
+           UNION ALL
+           SELECT d.tool, d.created, d.opened, d.sent, d.expired
+             FROM mcp_pending_daily d
+            WHERE d.day >= (NOW() - ($1 || ' days')::interval)::date
+              AND d.is_self = FALSE
+              AND d.via = 'mcp'
+              AND d.tool = ANY($2::text[])
+         ) s
+        GROUP BY tool
+        ORDER BY SUM(created) DESC, tool ASC`, [String(days), writeTools])).rows),
+
+    // Сомнение в выборе (#4292): суточные клиенты (внешние), вызвавшие в
+    // пределах суток оба соседних инструмента с одним аргументом, либо любые
+    // два разных пишущих инструмента подряд.
+    measure('neighbor_pairs', async () => (await pool.query<{ place_info_and_guardian: string; safety_and_volcano: string; consecutive_two_writes: string }>(
+      `WITH ext AS (
+         SELECT t.id, t.caller_hash, t.created_at, t.created_at::date AS day, t.tool,
+                NULLIF(LOWER(TRIM(COALESCE(t.arg_value, ''))), '') AS norm_arg
+           FROM mcp_tool_calls t
+          WHERE ${W}
+            AND t.is_self = FALSE
+            AND NOT ${PROBE}
+            AND t.caller_hash IS NOT NULL
+       ),
+       place_pair AS (
+         SELECT COUNT(*) AS caller_days FROM (
+           SELECT DISTINCT a.caller_hash, a.day
+             FROM ext a
+             JOIN ext b ON b.caller_hash = a.caller_hash AND b.day = a.day
+            WHERE a.tool = 'get_place_info'
+              AND b.tool = 'get_guardian_context'
+              AND a.norm_arg IS NOT NULL
+              AND b.norm_arg IS NOT NULL
+              AND a.norm_arg <> '[скрыто]'
+              AND b.norm_arg <> '[скрыто]'
+              AND a.norm_arg = b.norm_arg
+         ) x
+       ),
+       safety_pair AS (
+         SELECT COUNT(*) AS caller_days FROM (
+           SELECT DISTINCT a.caller_hash, a.day
+             FROM ext a
+             JOIN ext b ON b.caller_hash = a.caller_hash AND b.day = a.day
+            WHERE a.tool = 'safety_status'
+              AND b.tool = 'get_volcano_status'
+              AND (
+                a.norm_arg IS NULL
+                OR b.norm_arg IS NULL
+                OR (a.norm_arg <> '[скрыто]' AND b.norm_arg <> '[скрыто]' AND a.norm_arg = b.norm_arg)
+              )
+         ) x
+       ),
+       seq AS (
+         SELECT caller_hash, day, tool,
+                LAG(tool) OVER (PARTITION BY caller_hash, day ORDER BY created_at ASC, id ASC) AS prev_tool
+           FROM ext
+       ),
+       write_seq AS (
+         SELECT COUNT(*) AS caller_days FROM (
+           SELECT DISTINCT caller_hash, day
+             FROM seq
+            WHERE prev_tool IS NOT NULL
+              AND tool <> prev_tool
+              AND tool = ANY($5::text[])
+              AND prev_tool = ANY($5::text[])
+         ) x
+       )
+       SELECT (SELECT caller_days FROM place_pair)  AS place_info_and_guardian,
+              (SELECT caller_days FROM safety_pair) AS safety_and_volcano,
+              (SELECT caller_days FROM write_seq)   AS consecutive_two_writes`, [...p, writeTools])).rows[0] ?? { place_info_and_guardian: '0', safety_and_volcano: '0', consecutive_two_writes: '0' }),
+
+    // Заявка не того вида (#4292): отказы пишущих инструментов с кодом
+    // «нужен другой инструмент» — отдельной строкой.
+    measure('wrong_tool_refusals', async () => (await pool.query<{ tool: string; error_code: string; n: string; caller_days: string }>(
+      `SELECT t.tool, t.error_code, COUNT(*) AS n, COUNT(DISTINCT t.caller_hash) AS caller_days
+         FROM mcp_tool_calls t
+        WHERE ${W}
+          AND NOT t.ok
+          AND t.is_self = FALSE
+          AND NOT ${PROBE}
+          AND t.tool = ANY($5::text[])
+          AND t.error_code = ANY($6::text[])
+        GROUP BY 1, 2
+        ORDER BY COUNT(*) DESC, 1 ASC, 2 ASC`, [...p, writeTools, [...WRONG_TOOL_ERROR_CODES]])).rows),
   ]);
 
-  const failed = ([['origins', origins], ['by_tool_external', byTool], ['errors_external', errors], ['errors_by_client_external', errorsByClient], ['requested_unknown', requested], ['clients', clients], ['write_calls', writes], ['marks', marks]] as const)
+  const failed = ([
+    ['origins', origins], ['by_tool_external', byTool], ['errors_external', errors],
+    ['errors_by_client_external', errorsByClient], ['requested_unknown', requested],
+    ['clients', clients], ['write_calls', writes], ['marks', marks],
+    ['funnel_callers', funnelCallers], ['pending_totals', pendingTotals],
+    ['neighbor_pairs', neighborPairs], ['wrong_tool_refusals', wrongTool],
+  ] as const)
     .filter(([, m]) => m.failed !== null)
     .map(([name, m]) => ({ measure: name, error: m.failed }));
 
@@ -156,6 +279,35 @@ export async function GET(req: NextRequest) {
       };
     })() : null,
     write_calls: writes.value,
+    funnel: funnelCallers.value && pendingTotals.value ? buildFunnelSummary({
+      caller_days: Number(funnelCallers.value.caller_days),
+      write_caller_days: Number(funnelCallers.value.write_caller_days),
+      drafts_created: pendingTotals.value.reduce((s, r) => s + Number(r.created), 0),
+      drafts_opened: pendingTotals.value.reduce((s, r) => s + Number(r.opened), 0),
+      drafts_sent: pendingTotals.value.reduce((s, r) => s + Number(r.sent), 0),
+      drafts_expired: pendingTotals.value.reduce((s, r) => s + Number(r.expired), 0),
+    }, Number(funnelCallers.value.external_calls)) : null,
+    pending_by_tool: pendingTotals.value ? pendingTotals.value.map((r) => ({
+      tool: r.tool,
+      created: Number(r.created),
+      opened: Number(r.opened),
+      sent: Number(r.sent),
+      expired: Number(r.expired),
+    })) : null,
+    neighbor_pairs: neighborPairs.value ? {
+      place_info_and_guardian: Number(neighborPairs.value.place_info_and_guardian),
+      safety_and_volcano: Number(neighborPairs.value.safety_and_volcano),
+      consecutive_two_writes: Number(neighborPairs.value.consecutive_two_writes),
+    } : null,
+    wrong_tool_refusals: wrongTool.value ? {
+      total: wrongTool.value.reduce((s, r) => s + Number(r.n), 0),
+      by_code: wrongTool.value.map((r) => ({
+        tool: r.tool,
+        error_code: r.error_code,
+        n: Number(r.n),
+        caller_days: Number(r.caller_days),
+      })),
+    } : null,
     marks: marks.value ? {
       self_since: marks.value.self_since,
       error_code_since: marks.value.code_since,

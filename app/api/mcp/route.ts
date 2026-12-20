@@ -81,6 +81,7 @@ import { tourRequestPrefix } from '@/lib/requests/tour-date-question';
 import { loadTourPlaceStatus, tourPlaceRequestNote, TOUR_PLACE_NOT_READ_NOTE } from '@/lib/safety/tour-place-status';
 import type { RequestKind, ConsentPurpose } from '@/lib/mcp/request-status-schema';
 import { logMcpToolCall, logMcpClient } from '@/lib/mcp/call-log';
+import type { WrongToolErrorCode } from '@/lib/mcp/census-wrong-tool';
 import type { PublicToolOutcome } from '@/lib/mcp/tool-outcome';
 import { CONNECTOR_TOOL_NAMES, runConnectorTool } from '@/lib/mcp/connector-tools';
 import { REQUEST_STATUS_TOOL_NAME, runRequestStatusTool, issueRequestKey, keyLine, requestStatusPageUrl, HUMAN_CONSENT_SOURCE } from '@/lib/mcp/request-status';
@@ -197,6 +198,8 @@ interface McpCallContext {
   draftPurposes?: PdConsentPurpose[];
   /** Заявку отправил человек на /confirm: согласие — его, с адресом страницы. */
   sentByHuman?: { ip: string | null; proof?: ConsentProof };
+  /** Отказ пишущего инструмента «нужен другой инструмент» (#4292) — для переписи. */
+  wrongToolCode?: WrongToolErrorCode;
 }
 
 /**
@@ -614,6 +617,7 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
     throw new McpUserError('Не удалось проверить тур — заявка не создана, повторите позже.', 'tour_lookup_failed');
   });
   if (choice.kind === 'none') {
+    ctx.wrongToolCode = 'tour_not_found';
     return `Тур по запросу "${tourQuery}" не найден среди активных — заявка не создана. Уточните тур через get_tours или get_tour_availability.`;
   }
   // Туры нескольких компаний (слово владельца 29.10, «1в 2б 3 да»): пишущий
@@ -621,6 +625,7 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
   // чьё название короче, — телефон человека получал продавец, которого он не
   // называл. Теперь заявки нет, пока агент не передаст номер тура.
   if (choice.kind === 'ambiguous') {
+    ctx.wrongToolCode = 'tour_ambiguous';
     return [
       `По запросу «${tourQuery}» подходят туры разных компаний — заявка не создана. Повторите create_booking_request с номером тура (поле tour):`,
       ...candidateLines(choice.candidates),
@@ -632,6 +637,7 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
   // имя компании из двух слов находило по одному общему слову туры ДРУГОЙ
   // компании, и будь она одна — заявка с телефоном человека уходила ей.
   if (choice.kind === 'seller' || choice.kind === 'weak') {
+    ctx.wrongToolCode = 'tour_ambiguous';
     return [
       `По запросу «${tourQuery}» ${choiceListReason(choice)} — заявка не создана. Повторите create_booking_request с номером тура (поле tour).`,
       ...choiceListLines(tourQuery, choice),
@@ -1253,12 +1259,15 @@ async function executeCreateStayRequest(rawArgs: Record<string, unknown>, ctx: M
   });
   const base = getPublicBaseUrl();
   if (found.kind === 'not_found') {
+    ctx.wrongToolCode = 'stay_not_found';
     return `Жильё по запросу "${accommodation}" не найдено среди опубликованных — заявка не создана. Найдите объект через search_accommodations и передайте его название или ID.`;
   }
   if (found.kind === 'ambiguous') {
+    ctx.wrongToolCode = 'stay_ambiguous';
     return `Под "${accommodation}" подходит несколько объектов: ${found.names.join('; ')}. Заявка не создана — передайте точное название или ID.`;
   }
   if (found.kind === 'other_path') {
+    ctx.wrongToolCode = 'stay_other_path';
     const where = found.path === 'site' ? 'бронь и свободные даты — на сайте объекта, ссылка на карточке'
       : found.path === 'rooms' ? 'у него свои номера на платформе — бронь номера на карточке'
       : 'телефона владельца на платформе нет';
@@ -1771,7 +1780,11 @@ async function runPublicToolCore(call: PublicToolCall): Promise<PublicToolOutcom
       confirmUrl = confirmPageUrl(token);
       shown = `${text}\n\n${askHumanToSend(confirmUrl)}`;
     }
-    logMcpToolCall({ tool: toolName, aliasKind: call.aliasKind, ok: true, durationMs: Date.now() - startedAt, argKey: arg.key, argValue: arg.value, ip, userAgent, self });
+    if (ctx.wrongToolCode) {
+      logMcpToolCall({ tool: toolName, aliasKind: call.aliasKind, ok: false, errorKind: 'refused', errorCode: ctx.wrongToolCode, durationMs: Date.now() - startedAt, argKey: arg.key, argValue: arg.value, ip, userAgent, self });
+    } else {
+      logMcpToolCall({ tool: toolName, aliasKind: call.aliasKind, ok: true, durationMs: Date.now() - startedAt, argKey: arg.key, argValue: arg.value, ip, userAgent, self });
+    }
 
     // Мост «ответ агента → действие человека»: отдельная проверяемая
     // ссылка с непрозрачным токеном. Сбой выпуска не ломает ответ, но
