@@ -219,6 +219,10 @@ export interface VedarMapHandle {
   onMove(cb: (center: { lat: number; lng: number }) => void): () => void;
   /** Подогнать вид под линию ([lng, lat]) — рассчитанный автопуть целиком в кадре. */
   fitLine(coordinates: Array<[number, number]>): void;
+  /** Плавно вернуть центр карты на координаты (кнопка «Моё местоположение»). */
+  centerOn?(lat: number, lng: number, minZoom?: number): void;
+  /** Повернуть карту на заданный азимут в градусах (0 — север сверху). */
+  setBearing?(bearing: number): void;
 }
 
 /**
@@ -307,6 +311,13 @@ function handleFor(map: MLMap): VedarMapHandle {
       }
       // Отступ снизу больше: нижний лист приборов накрывает треть экрана.
       map.fitBounds([[west, south], [east, north]], { padding: { top: 80, left: 40, right: 40, bottom: 260 }, duration: 600, maxZoom: 14 });
+    },
+    centerOn: (lat, lng, minZoom) => {
+      const z = minZoom !== undefined ? Math.max(map.getZoom(), minZoom) : map.getZoom();
+      map.easeTo({ center: [lng, lat], zoom: z, duration: 500 });
+    },
+    setBearing: (bearing) => {
+      map.easeTo({ bearing, duration: 300 });
     },
   };
 }
@@ -445,6 +456,9 @@ export function mapErrorText(input: {
   mapLoaded: boolean;
   retrying?: boolean;
 }): string {
+  if (input.message && /worker failed to load|failed to fetch dynamically imported module.*worker/i.test(input.message)) {
+    return 'Карта не загрузилась офлайн — сохраните пакет карты заранее';
+  }
   const detail = input.message ? input.message.slice(0, 160) : 'неизвестная ошибка';
   // Имя источника — запасной ответ, когда адрес файла не нашёлся: он всё
   // равно называет слой («osm-paths»), а «не знаю» здесь было бы шагом

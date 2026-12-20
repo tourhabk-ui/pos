@@ -37,6 +37,9 @@ export interface FieldCompassProps {
    * источник словами, а не выдаёт один за другой.
    */
   headingSource?: 'sensor' | 'motion' | null;
+  /** Режим ориентации карты по тапу на компас: север сверху или по курсу. */
+  mapOrientation?: 'north' | 'course';
+  onToggleOrientation?: () => void;
 }
 
 const CARDINALS = [
@@ -60,7 +63,7 @@ const DEGREE_LABELS = [30, 60, 120, 150, 210, 240, 300, 330];
  */
 const BADGE_MAX = 160;
 
-export function FieldCompass({ heading, state, targetBearing, size = 300, headingSource }: FieldCompassProps) {
+export function FieldCompass({ heading, state, targetBearing, size = 300, headingSource, mapOrientation = 'north', onToggleOrientation }: FieldCompassProps) {
   const trusted = state === 'ok';
   const badge = size < BADGE_MAX;
   const c = size / 2;
@@ -116,7 +119,16 @@ export function FieldCompass({ heading, state, targetBearing, size = 300, headin
         карта просвечивает. Размытие даёт круглая подложка fx-glass-dense,
         SVG рисует поверх полупрозрачные кольца. Без поддержки размытия или
         при prefers-reduced-transparency подложка сплошная (globals.css). */}
-    <div className="relative fx-glass-dense rounded-full" style={{ width: size, height: size, border: 'none' }}>
+    <div
+      className={`relative fx-glass-dense rounded-full ${onToggleOrientation ? 'cursor-pointer active:scale-95 transition-transform' : ''}`}
+      style={{ width: size, height: size, border: 'none' }}
+      role={onToggleOrientation ? 'button' : undefined}
+      tabIndex={onToggleOrientation ? 0 : undefined}
+      aria-label={onToggleOrientation ? (mapOrientation === 'course' ? 'Ориентация карты: по курсу. Нажмите, чтобы вернуть север сверху' : 'Ориентация карты: север сверху. Нажмите, чтобы повернуть по курсу') : undefined}
+      title={onToggleOrientation ? (mapOrientation === 'course' ? 'По курсу — тап возвращает север сверху' : 'Север сверху — тап поворачивает по курсу') : undefined}
+      onClick={onToggleOrientation}
+      onKeyDown={onToggleOrientation ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onToggleOrientation(); } } : undefined}
+    >
       <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden>
         {/* Корпус прибора: полупрозрачный, с фаской по краю */}
         <circle cx={c} cy={c} r={rOuter} fill="rgba(18,24,31,0.35)" stroke="rgba(255,255,255,0.18)" strokeWidth={2 * k} />
@@ -204,11 +216,16 @@ export function FieldCompass({ heading, state, targetBearing, size = 300, headin
             style={{ color: trusted ? 'var(--success)' : 'var(--text-muted)', fontSize: 20 }}>
             {formatBearing(targetBearing)}
           </span>
-          <span className="leading-tight whitespace-nowrap" style={{ color: 'rgba(255,255,255,0.6)', fontSize: 10, marginTop: 2 }}>
+          <span className="leading-tight whitespace-nowrap" style={{ color: 'rgba(255,255,255,0.78)', fontSize: 10, marginTop: 2 }}>
             {trusted
               ? (headingSource === 'motion' ? 'на точку · по GPS' : 'на точку · датчик')
               : 'стрелка скрыта'}
           </span>
+          {onToggleOrientation && (
+            <span className="leading-tight whitespace-nowrap" style={{ color: mapOrientation === 'course' ? 'var(--success)' : 'rgba(255,255,255,0.65)', fontSize: 9, marginTop: 2 }}>
+              {mapOrientation === 'course' ? 'По курсу' : 'Север ↑'}
+            </span>
+          )}
         </div>
       )}
       {targetBearing !== null && !badge && (

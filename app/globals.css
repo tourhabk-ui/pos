@@ -681,6 +681,7 @@ body {
 .fx-glass {
   --glass-fg: rgba(255, 255, 255, 0.94);
   --glass-fg-muted: rgba(255, 255, 255, 0.72);
+  --success: #4ADE80;
   background: rgba(0, 0, 0, 0.4);
   -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
@@ -689,7 +690,8 @@ body {
 .fx-glass-dense {
   --glass-fg: rgba(255, 255, 255, 0.94);
   --glass-fg-muted: rgba(255, 255, 255, 0.72);
-  background: rgba(0, 0, 0, 0.68);
+  --success: #4ADE80;
+  background: rgba(15, 31, 44, 0.86);
   -webkit-backdrop-filter: blur(16px);
   backdrop-filter: blur(16px);
   border: 1px solid rgba(255, 255, 255, 0.15);
@@ -699,6 +701,7 @@ body {
   .fx-glass-dense {
     --glass-fg: var(--text-primary);
     --glass-fg-muted: var(--text-secondary);
+    --success: #1E4D45;
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
     background: var(--bg-card);

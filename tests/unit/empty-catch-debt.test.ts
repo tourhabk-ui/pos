@@ -137,7 +137,7 @@ const KNOWN_EMPTY_CATCHES: Record<string, number> = {
   'app/p/[code]/_SelectionClient.tsx': 1,
   'app/places/[id]/_PlaceDetailClient.tsx': 1,
   'app/places/[id]/opengraph-image.tsx': 1,
-  'app/planning/_PlanningClient.tsx': 35,
+  'app/planning/_PlanningClient.tsx': 33,
   'app/register/page.tsx': 1,
   'app/return/ReturnClient.tsx': 1,
   'app/routes/[id]/_RouteDetailClient.tsx': 5,
