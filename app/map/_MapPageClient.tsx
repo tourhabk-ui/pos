@@ -887,7 +887,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
               // activity:* фильтров у слоя нет — на них показываем как есть.
               placesFilter={filterNow !== 'all' && !quakesMode && !filterNow.startsWith('activity:') ? filterNow : null}
               placesVisible={!quakesMode}
-              onDiagnostic={setMapDiag}
+              onDiagnostic={setMapDiag} diagnosticOutside
               // Угол top-right занят кнопкой «моё место» (z-500): компактный
               // контрол атрибуции лежал под ней целиком — подписи OSM не было
               // видно, а Lighthouse (прогон 14) считал его недоступной целью.

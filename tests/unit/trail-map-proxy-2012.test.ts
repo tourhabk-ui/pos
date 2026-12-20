@@ -110,7 +110,7 @@ describe('пакеты карты через свой домен (20.12)', () =>
 
 describe('вёрстка «На маршруте» по скрину владельца 20.12', () => {
   it('VedarMap не рисует свою плашку диагностики, когда сообщение забирает onDiagnostic', () => {
-    expect(read('components/shared/VedarMap.tsx')).toContain('{(mapError || diag) && !onDiagnostic && (');
+    expect(read('components/shared/VedarMap.tsx')).toContain('{(mapError || diag) && !diagnosticOutside && (');
   });
 
   it('развёрнутый лист с маршрутом не ниже минимума, где видны цифра и кнопки', () => {

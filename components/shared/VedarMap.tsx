@@ -131,6 +131,13 @@ interface VedarMapProps {
    */
   onDiagnostic?: (message: string | null) => void;
   /**
+   * Вызывающий рисует диагностику сам и она сейчас видна — своя плашка карты
+   * не нужна (иначе дубль, низ которого выглядывал над GPS, скрин 20.12).
+   * Если вызывающий свою колонку спрятал (режим «Карта» на «На маршруте»),
+   * передаётся false, и плашка карты снова показывает сбой (Bugbot #4425).
+   */
+  diagnosticOutside?: boolean;
+  /**
    * Пакеты соседних районов (02.09, скрин владельца «карты нет других
    * районов»). Основной стиль описывает один район; эти подкладываются на
    * живую карту, когда попадают в видимую область. `baseRegion` — район
@@ -607,6 +614,7 @@ export default function VedarMap({
   showUserLocation = false,
   height = '100%',
   onDiagnostic,
+  diagnosticOutside = false,
   packs = [],
   baseRegion,
   showZoomButtons = true,
@@ -1400,7 +1408,7 @@ export default function VedarMap({
           сам (приборная колонка «На маршруте», /map), своя плашка карты —
           дубль. На «На маршруте» она лежит под шапкой, и её низ выглядывал
           обрезанной строкой над GPS (скрин владельца 20.12). */}
-      {(mapError || diag) && !onDiagnostic && (
+      {(mapError || diag) && !diagnosticOutside && (
         <div role="status"
           style={{
             position: 'absolute', left: 12, right: 12, top: 12, zIndex: 5,

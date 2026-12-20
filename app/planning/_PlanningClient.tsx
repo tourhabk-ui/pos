@@ -4226,6 +4226,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
             showUserLocation
             lines={vedarLines}
             onDiagnostic={setVedarDiag}
+            diagnosticOutside={!showMap}
             placesVisible={showAllPlaces}
             packs={regionPacks}
             baseRegion={fieldBaseMap.region}
