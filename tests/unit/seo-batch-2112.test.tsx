@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { LANDING_CROSS_LINKS } from '@/lib/landings/landings';
 import { LandingCrossLink } from '@/components/landings/LandingCrossLink';
+import { BreadcrumbJsonLd } from '@/components/seo/JsonLd';
 import {
   FISH_PAGE_DESCRIPTION,
   FISH_PAGE_TITLE,
@@ -66,5 +67,27 @@ describe('3. Сниппет /fish (title и description)', () => {
     expect(FISH_PAGE_DESCRIPTION).toBe(expectedDesc);
     expect(fishMetaDescription([])).toBe(expectedDesc);
     expect(fishMetaDescription([{ base_price: 18000 }])).toBe(expectedDesc);
+  });
+});
+
+describe('4. /flights BreadcrumbList JSON-LD без Unnamed item', () => {
+  it('BreadcrumbJsonLd задаёт верхнеуровневый name и name/item у каждого ListItem', () => {
+    const html = renderToStaticMarkup(
+      <BreadcrumbJsonLd
+        items={[
+          { name: 'Главная', url: 'https://vedarai.ru/' },
+          { name: 'Табло аэропорта Елизово', url: 'https://vedarai.ru/flights' },
+        ]}
+      />,
+    );
+    const match = html.match(/<script[^>]*>([\s\S]*?)<\/script>/);
+    expect(match).not.toBeNull();
+    const ld = JSON.parse(match![1]);
+    expect(ld['@type']).toBe('BreadcrumbList');
+    expect(ld.name).toBe('Табло аэропорта Елизово');
+    expect(ld.itemListElement).toEqual([
+      { '@type': 'ListItem', position: 1, name: 'Главная', item: 'https://vedarai.ru/' },
+      { '@type': 'ListItem', position: 2, name: 'Табло аэропорта Елизово', item: 'https://vedarai.ru/flights' },
+    ]);
   });
 });
