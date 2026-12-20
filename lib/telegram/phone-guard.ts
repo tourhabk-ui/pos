@@ -18,7 +18,7 @@ const DETECTOR_PHONE = '[телефон]';
 
 export const PHONE_MASK = '[номер скрыт]';
 export const SITE_REQUEST_URL = 'https://vedarai.ru/contact';
-export const MAX_KUZMICH_URL = 'https://max.ru/id4101147649_biz';
+export const MAX_KUZMICH_URL = 'https://max.ru/id4101147649_bot';
 
 const count = (text: string, part: string): number => text.split(part).length - 1;
 

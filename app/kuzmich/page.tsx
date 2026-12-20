@@ -8,6 +8,7 @@ import {
   kuzmichWebApplicationJsonLd,
 } from '@/lib/seo/kuzmich-page';
 import { KuzmichIntro } from '@/components/kuzmich/KuzmichAbout';
+import { KuzmichBelowChat } from '@/components/kuzmich/KuzmichBelowChat';
 import KuzmichClient from './_KuzmichClient';
 
 const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://vedarai.ru';
@@ -33,12 +34,13 @@ export default function KuzmichPage() {
     <div className="bg-[var(--bg-primary)] text-[var(--text-primary)] min-h-[100dvh] flex flex-col">
       <Header />
       <JsonLd data={kuzmichWebApplicationJsonLd(SITE)} />
-      {/* Порядок в DOM = порядок на экране (слово владельца 28.11): заголовок,
-          чат. Описание и FAQ — на странице «О Кузьмиче» (/o-kuzmiche): под
-          чатом страница сама ничего не ставит, в чатах подвалов нет. */}
+      {/* Порядок в DOM = порядок на экране: заголовок, чат на первом экране,
+          затем компактный SSR-блок (20.12, SEO/GEO под «ИИ-гид по Камчатке»).
+          Полное описание — на /o-kuzmiche. */}
       <main className="flex-1 flex flex-col max-w-3xl w-full mx-auto px-2 sm:px-4 pb-6 pt-16">
         <KuzmichIntro />
         <KuzmichClient />
+        <KuzmichBelowChat />
       </main>
     </div>
   );

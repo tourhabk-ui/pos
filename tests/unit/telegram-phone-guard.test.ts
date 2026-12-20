@@ -24,7 +24,7 @@ describe('распознавание номера', () => {
 
 describe('ответ', () => {
   it('сайт и MAX, без обещаний брони и оплаты', () => {
-    expect(TG_PHONE_REFUSAL_BUTTONS.flat().map((b) => b.url)).toEqual(['https://vedarai.ru/contact', 'https://max.ru/id4101147649_biz']);
+    expect(TG_PHONE_REFUSAL_BUTTONS.flat().map((b) => b.url)).toEqual(['https://vedarai.ru/contact', 'https://max.ru/id4101147649_bot']);
     expect(TG_PHONE_REFUSAL_TEXT).toContain('не бронь');
     expect(TG_PHONE_REFUSAL_TEXT).toContain('не сохраняю');
   });

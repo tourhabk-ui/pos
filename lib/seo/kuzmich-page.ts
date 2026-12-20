@@ -10,12 +10,12 @@
 
 import type { FaqItem } from '@/lib/seo/faq';
 
-export const KUZMICH_PAGE_TITLE = 'Кузьмич — AI-помощник Ведара по Камчатке';
+export const KUZMICH_PAGE_TITLE = 'Кузьмич — ИИ-гид по Камчатке: маршруты, туры и обстановка';
 
 export const KUZMICH_PAGE_DESCRIPTION =
-  'Кузьмич — AI-помощник платформы Ведар: подбирает туры с витрины, отвечает про места, погоду и обстановку. Работает на сайте, в Telegram и в MAX.';
+  'Кузьмич — ИИ-гид по Камчатке от Ведара: подбор маршрута, цены и даты туров местных операторов, свежие закрытия дорог и вулканов. Сайт, MAX и Telegram-бот.';
 
-export const KUZMICH_PAGE_H1 = KUZMICH_PAGE_TITLE;
+export const KUZMICH_PAGE_H1 = 'Кузьмич — ИИ-гид по Камчатке';
 
 /**
  * Страница «О Кузьмиче» (слово владельца 28.11: «убрать с чата описание что
@@ -41,7 +41,7 @@ export const KUZMICH_LEAD =
  * странице «О Кузьмиче» (/o-kuzmiche), ссылка «Подробнее» ведёт туда.
  */
 export const KUZMICH_LEAD_SHORT =
-  'Кузьмич подскажет туры, места, погоду и обстановку на Камчатке.';
+  'Подберёт маршрут, покажет туры местных операторов с ценами и датами и предупредит о закрытиях.';
 
 export const KUZMICH_SECTIONS: readonly { id: string; heading: string; paragraphs: readonly string[] }[] = [
   {
@@ -153,17 +153,58 @@ export const KUZMICH_TEXT_LINKS = [
 
 const SITE = 'https://vedarai.ru';
 
+export const KUZMICH_CHAT_CAPABILITIES: readonly { title: string; description: string }[] = [
+  {
+    title: 'Маршруты',
+    description: 'Подбор по сезону и уровню.',
+  },
+  {
+    title: 'Туры операторов',
+    description: 'Живые цены и даты из витрины Ведара.',
+  },
+  {
+    title: 'Обстановка и закрытия',
+    description: 'Дороги, тропы, вулканы.',
+  },
+];
+
+export const KUZMICH_CHAT_BOOKING_NOTE =
+  'Заявка через Ведар — не бронь: даты и условия подтверждает оператор.';
+
+export const KUZMICH_CHAT_FAQ: readonly FaqItem[] = [
+  {
+    question: 'Есть ли ИИ-гид по Камчатке?',
+    answer:
+      'Да — Кузьмич, ИИ-гид по Камчатке от платформы Ведар. Он подбирает маршрут, показывает туры местных операторов с ценами и датами и предупреждает о закрытиях дорог и вулканов. Доступен на сайте vedarai.ru, в MAX и в Telegram-боте @kuzmichai_bot.',
+  },
+  {
+    question: 'Какие туры и маршруты показывает Кузьмич?',
+    answer:
+      'Туры местных операторов с витрины Ведара (рыбалка, восхождения на вулканы, морские прогулки в бухту Русскую и другие направления) с актуальными ценами и датами, а также маршруты, места и свежие ограничения по краю.',
+  },
+  {
+    question: 'Заявка через Кузьмича — это сразу бронь?',
+    answer:
+      'Нет. Заявка через Ведар — не бронь: наличие мест, даты и условия подтверждает оператор тура, а оплата проходит только после его подтверждения.',
+  },
+];
+
 export function kuzmichWebApplicationJsonLd(site: string = SITE): Record<string, unknown> {
   return {
     '@context': 'https://schema.org',
     '@type': 'WebApplication',
-    name: 'Кузьмич',
-    alternateName: 'AI-помощник Ведара',
+    name: 'Кузьмич — ИИ-гид по Камчатке',
+    alternateName: ['ИИ-гид по Камчатке', 'AI-помощник Ведара'],
     description: KUZMICH_PAGE_DESCRIPTION,
     url: `${site}/kuzmich`,
     applicationCategory: 'TravelApplication',
     operatingSystem: 'Web, Telegram, MAX',
     inLanguage: 'ru',
+    offers: {
+      '@type': 'Offer',
+      price: '0',
+      priceCurrency: 'RUB',
+    },
     publisher: { '@id': `${site}/#organization` },
     sameAs: ['https://t.me/kuzmichai_bot', 'https://max.ru/id4101147649_bot'],
   };

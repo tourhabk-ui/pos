@@ -396,7 +396,7 @@ describe('личка: свободный текст идёт в мозг Куз�
     expect(body.text).toContain('Телефон в Telegram не принимаю');
     expect(body.text).not.toContain('914');
     const links = body.replyMarkup?.inline_keyboard?.flat() ?? [];
-    expect(links.map((b) => b.url)).toEqual(['https://vedarai.ru/contact', 'https://max.ru/id4101147649_biz']);
+    expect(links.map((b) => b.url)).toEqual(['https://vedarai.ru/contact', 'https://max.ru/id4101147649_bot']);
     expect(JSON.stringify([m.db.mock.calls, m.pool.mock.calls])).not.toMatch(/914[\s-]*123/);
   });
 
