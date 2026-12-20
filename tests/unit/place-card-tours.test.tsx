@@ -40,34 +40,30 @@ const place = (placeTours: number | null | undefined, extra: Partial<RouteItem> 
   difficulty: null, durationDays: null, placeTours, ...extra,
 });
 
-describe('плитка места: туры к месту', () => {
-  it('туры есть — строка «3 тура к месту» ведёт к блоку туров страницы места', () => {
-    render(<PlaceCard route={place(3)} />);
-    const link = screen.getByRole('link', { name: /3 тура к месту/ });
-    const href = link.getAttribute('href') ?? '';
-    expect(href.endsWith('#tours')).toBe(true);
-    // Та же страница, куда ведёт название места.
-    const title = screen.getByText('Вулкан Горелый').closest('a');
-    expect(title?.getAttribute('href')).toBe('/places/vulkan-gorelyy');
-    expect(href).toBe('/places/vulkan-gorelyy#tours');
+describe('плитка места: белая пилюля туров/цены поверх фото (слово владельца 20.12)', () => {
+  it('туры есть с ценой — белая пилюля «от 12 000 ₽» поверх фото ведёт на страницу места', () => {
+    render(<PlaceCard route={place(3, { minTourPrice: 12000 })} />);
+    const badge = screen.getByTestId('place-card-tours-badge');
+    expect(badge.textContent).toBe('от 12\u00A0000 ₽');
+    expect(badge.closest('a')?.getAttribute('href')).toBe('/places/vulkan-gorelyy');
   });
 
-  it('цен и компаний на плитке нет', () => {
+  it('туры есть без цены — пилюля «Туры · N», выдуманной цены нет', () => {
     const { container } = render(<PlaceCard route={place(5)} />);
     expect(container.textContent).not.toMatch(/₽|от \d/);
-    expect(screen.getByText('5 туров к месту')).toBeTruthy();
+    expect(screen.getByTestId('place-card-tours-badge').textContent).toBe('Туры · 5');
   });
 
-  it('готовый адрес вызывающего — тоже с якорем туров', () => {
+  it('готовый адрес вызывающего — ссылка фото с пилюлей ведёт по нему', () => {
     render(<PlaceCard route={place(1, { href: '/places/gorelyy' })} />);
-    expect(screen.getByRole('link', { name: /1 тур к месту/ }).getAttribute('href')).toBe('/places/gorelyy#tours');
+    expect(screen.getByTestId('place-card-tours-badge').closest('a')?.getAttribute('href')).toBe('/places/gorelyy');
   });
 
   for (const n of [0, null, undefined]) {
-    it(`туров ${String(n)} — строки нет, «туров нет» не утверждается`, () => {
+    it(`туров ${String(n)} — пилюли нет, «туров нет» не утверждается`, () => {
       const { container } = render(<PlaceCard route={place(n)} />);
-      expect(container.textContent).not.toMatch(/\d+\s+тур|к месту|туров нет/i);
-      expect(container.querySelector('a[href$="#tours"]')).toBeNull();
+      expect(container.textContent).not.toMatch(/\d+\s+тур|к месту|туров нет|Туры ·/i);
+      expect(screen.queryByTestId('place-card-tours-badge')).toBeNull();
     });
   }
 });
