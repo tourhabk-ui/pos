@@ -194,6 +194,7 @@ describe('статья «Командорские острова»', () => {
     expect((article.links ?? []).map((l) => l.href)).toEqual([
       '/places/komandorskij-gosudarstvennyj-prirodnyj-biosfernyj-zapovednik',
       '/park/komandorskiy',
+      '/komandorskie-ostrova-kak-popast',
     ]);
   });
 
@@ -216,7 +217,7 @@ describe('статья «Командорские острова»', () => {
     const dates = screen.getByRole('region', { name: 'Главные даты' });
     expect(within(dates).getAllByRole('listitem')).toHaveLength(article.timeline!.length);
     const nav = screen.getByRole('navigation', { name: 'На карте и в маршрутах' });
-    expect(within(nav).getAllByRole('link')).toHaveLength(2);
+    expect(within(nav).getAllByRole('link')).toHaveLength(3);
   });
 
   it('главный кадр залит в хранилище', () => {

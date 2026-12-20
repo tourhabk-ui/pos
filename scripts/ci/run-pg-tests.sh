@@ -49,7 +49,7 @@ MISSED=""
 for f in "$DIR"/*.pg.test.ts; do
   [ -e "$f" ] || continue
   base=$(basename "$f")
-  echo "$SELECTED" | grep -q "$base" || MISSED="$MISSED $base"
+  grep -q "$base" <<<"$SELECTED" || MISSED="$MISSED $base"
 done
 
 if [ -n "$MISSED" ]; then
