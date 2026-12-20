@@ -774,3 +774,16 @@ export const BUILT_GRID_CELLS: readonly GridCellId[] = [
   'cell-64n167e',
   'cell-64n168e',
 ];
+
+/**
+ * База пакетов на своём домене: `/api/map-packs/<файл>` проксирует
+ * `<хранилище>/map-packs/<файл>` (app/api/map-packs/[...path]/route.ts).
+ * Адреса пакетов строятся как `${base}/${packKey(...)}`, а packKey уже
+ * начинается с `map-packs/`, поэтому база — `/api`.
+ *
+ * Зачем: 20.12.2026 владелец с телефона (4G+, VPN) открыл vedarai.ru, а
+ * файлы пакета с s3.twcstorage.ru не ответили за 10 с — чужой хост с
+ * телефона недоступен, свой доступен. Через свой домен карта идёт туда же,
+ * куда и сама страница.
+ */
+export const MAP_PACK_PROXY_BASE = '/api';

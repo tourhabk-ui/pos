@@ -1391,7 +1391,11 @@ export default function VedarMap({
           <VedarZoomButtons handle={inlineHandle} />
         </div>
       )}
-      {(mapError || diag) && (
+      {/* Когда вызывающий забирает сообщение через onDiagnostic и рисует его
+          сам (приборная колонка «На маршруте», /map), своя плашка карты —
+          дубль. На «На маршруте» она лежит под шапкой, и её низ выглядывал
+          обрезанной строкой над GPS (скрин владельца 20.12). */}
+      {(mapError || diag) && !onDiagnostic && (
         <div role="status"
           style={{
             position: 'absolute', left: 12, right: 12, top: 12, zIndex: 5,
