@@ -835,6 +835,7 @@ export function buildOpenApiDocument(base: string): Json {
           query('near_lng', { type: 'number', minimum: -180, maximum: 180 }, 'Центр радиуса'),
           query('radius_km', { type: 'number', minimum: 1, maximum: 1000 }, 'Радиус'),
           query('has_waypoints', { type: 'string', enum: ['true'] }, 'Только маршруты с двумя и более путевыми точками'),
+            query('has_tours', { type: 'string', enum: ['1', 'true'] }, 'Только места и маршруты с активными турами операторов'),
           query(
             'place_type',
             // Правило входа — то же, чем проверяет сервер (lib/routes/place-type-param).
