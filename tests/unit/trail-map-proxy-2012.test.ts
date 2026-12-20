@@ -17,20 +17,20 @@ describe('пакеты карты через свой домен (20.12)', () =>
   it('страница навигатора отдаёт клиенту базу /api, пока хранилище настроено', () => {
     const page = read('app/planning/page.tsx');
     expect(page).toContain('process.env[MAP_PACK_BASE_URL_ENV] ? MAP_PACK_PROXY_BASE : null');
-    expect(MAP_PACK_PROXY_BASE).toBe('/api');
+    expect(MAP_PACK_PROXY_BASE).toBe('/');
   });
 
-  it('адреса пакета с базой /api ведут на /api/map-packs/<файл>', () => {
+  it('адреса пакета с базой /api ведут на /map-packs/<файл>', () => {
     const region = BUILT_PACK_REGIONS.find((r) => r === 'mutnovsky-gorely') ?? BUILT_PACK_REGIONS[0];
     const src = resolvePackSource(region, BUILT_PACK_REGIONS, MAP_PACK_PROXY_BASE);
     expect(src.state).toBe('ready');
     if (src.state !== 'ready') return;
-    expect(src.terrainUrl.startsWith(`pmtiles:///api/map-packs/${region}.terrain.pmtiles`)).toBe(true);
-    expect(src.contoursUrl.startsWith(`/api/map-packs/${region}.contours.geojson`)).toBe(true);
-    if (src.glyphsUrl) expect(src.glyphsUrl.startsWith('/api/map-packs/glyphs/')).toBe(true);
+    expect(src.terrainUrl.startsWith(`pmtiles:///map-packs/${region}.terrain.pmtiles`)).toBe(true);
+    expect(src.contoursUrl.startsWith(`/map-packs/${region}.contours.geojson`)).toBe(true);
+    if (src.glyphsUrl) expect(src.glyphsUrl.startsWith('/map-packs/glyphs/')).toBe(true);
   });
 
-  describe('посредник /api/map-packs/[...path]', () => {
+  describe('посредник /map-packs/[...path]', () => {
     afterEach(() => {
       vi.unstubAllGlobals();
       delete process.env[MAP_PACK_BASE_URL_ENV];
@@ -46,9 +46,9 @@ describe('пакеты карты через свой домен (20.12)', () =>
           headers: { 'Content-Type': 'application/octet-stream', 'Content-Range': 'bytes 0-15/100', 'Content-Length': '16' },
         });
       });
-      const { GET } = await import('@/app/api/map-packs/[...path]/route');
+      const { GET } = await import('@/app/map-packs/[...path]/route');
       const res = await GET(
-        new Request('https://vedarai.ru/api/map-packs/mutnovsky-gorely.terrain.pmtiles?e=20260924', { headers: { range: 'bytes=0-15' } }),
+        new Request('https://vedarai.ru/map-packs/mutnovsky-gorely.terrain.pmtiles?e=20260924', { headers: { range: 'bytes=0-15' } }),
         { params: Promise.resolve({ path: ['mutnovsky-gorely.terrain.pmtiles'] }) },
       );
       expect(res.status).toBe(206);
@@ -60,10 +60,10 @@ describe('пакеты карты через свой домен (20.12)', () =>
       process.env[MAP_PACK_BASE_URL_ENV] = 'https://s3.example/bucket';
       const spy = vi.fn();
       vi.stubGlobal('fetch', spy);
-      const { GET } = await import('@/app/api/map-packs/[...path]/route');
-      const bad = await GET(new Request('https://vedarai.ru/api/map-packs/x'), { params: Promise.resolve({ path: ['..', 'secret'] }) });
+      const { GET } = await import('@/app/map-packs/[...path]/route');
+      const bad = await GET(new Request('https://vedarai.ru/map-packs/x'), { params: Promise.resolve({ path: ['..', 'secret'] }) });
       expect(bad.status).toBe(400);
-      const bad2 = await GET(new Request('https://vedarai.ru/api/map-packs/x'), { params: Promise.resolve({ path: ['a?b'] }) });
+      const bad2 = await GET(new Request('https://vedarai.ru/map-packs/x'), { params: Promise.resolve({ path: ['a?b'] }) });
       expect(bad2.status).toBe(400);
       expect(spy).not.toHaveBeenCalled();
     });
@@ -72,8 +72,8 @@ describe('пакеты карты через свой домен (20.12)', () =>
       process.env[MAP_PACK_BASE_URL_ENV] = 'https://s3.example/bucket';
       let seen = '';
       vi.stubGlobal('fetch', async (url: string) => { seen = String(url); return new Response('x', { status: 200 }); });
-      const { GET } = await import('@/app/api/map-packs/[...path]/route');
-      const res = await GET(new Request('https://vedarai.ru/api/map-packs/glyphs'), {
+      const { GET } = await import('@/app/map-packs/[...path]/route');
+      const res = await GET(new Request('https://vedarai.ru/map-packs/glyphs'), {
         params: Promise.resolve({ path: ['glyphs', 'Noto Sans Regular', '0-255.pbf'] }),
       });
       expect(res.status).toBe(200);
@@ -81,7 +81,7 @@ describe('пакеты карты через свой домен (20.12)', () =>
     });
   });
 
-  it('service worker обслуживает /api/map-packs/ как пакет и находит копию, сохранённую по адресу хранилища', async () => {
+  it('service worker обслуживает /map-packs/ как пакет и находит копию, сохранённую по адресу хранилища', async () => {
     const sw = read('public/sw.js');
     const ctx: Record<string, unknown> = {
       self: { location: { origin: 'https://vedarai.ru' }, addEventListener: () => {}, location__: null },
@@ -91,7 +91,7 @@ describe('пакеты карты через свой домен (20.12)', () =>
     vm.createContext(ctx);
     vm.runInContext(sw + '\n;this.__isPackRequest = isPackRequest; this.__matchPack = matchPack;', ctx);
     const isPack = ctx.__isPackRequest as (u: URL) => boolean;
-    expect(isPack(new URL('https://vedarai.ru/api/map-packs/mutnovsky-gorely.terrain.pmtiles?e=1'))).toBe(true);
+    expect(isPack(new URL('https://vedarai.ru/map-packs/mutnovsky-gorely.terrain.pmtiles?e=1'))).toBe(true);
     expect(isPack(new URL('https://vedarai.ru/api/places/1'))).toBe(false);
     expect(isPack(new URL('https://s3.twcstorage.ru/b/map-packs/a.terrain.pmtiles'))).toBe(true);
 
@@ -101,9 +101,9 @@ describe('пакеты карты через свой домен (20.12)', () =>
       keys: async () => [{ url: stored }],
     };
     const matchPack = ctx.__matchPack as (c: typeof cache, u: string) => Promise<Response | undefined>;
-    const hit = await matchPack(cache, 'https://vedarai.ru/api/map-packs/mutnovsky-gorely.terrain.pmtiles?e=20260924');
+    const hit = await matchPack(cache, 'https://vedarai.ru/map-packs/mutnovsky-gorely.terrain.pmtiles?e=20260924');
     expect(hit && (await hit.text())).toBe('saved');
-    const miss = await matchPack(cache, 'https://vedarai.ru/api/map-packs/other.terrain.pmtiles?e=20260924');
+    const miss = await matchPack(cache, 'https://vedarai.ru/map-packs/other.terrain.pmtiles?e=20260924');
     expect(miss).toBeUndefined();
   });
 });
@@ -119,5 +119,33 @@ describe('вёрстка «На маршруте» по скрину владе�
     const m = c.match(/const SHEET_OPEN_MIN_PX = (\d+);/);
     expect(m).not.toBeNull();
     expect(Number(m![1])).toBeGreaterThanOrEqual(320);
+  });
+});
+
+describe('второй скрин владельца 20.12 («Скалы Три Брата», без VPN)', () => {
+  it('все адреса готового пакета, включая places.geojson, идут через свой домен', () => {
+    const region = BUILT_PACK_REGIONS.find((r) => r === 'avacha-group') ?? BUILT_PACK_REGIONS[0];
+    const src = resolvePackSource(region, BUILT_PACK_REGIONS, MAP_PACK_PROXY_BASE);
+    expect(src.state).toBe('ready');
+    if (src.state !== 'ready') return;
+    const urls = [src.terrainUrl, src.contoursUrl, src.glyphsUrl, src.vectorUrl, src.placesUrl, src.manifestUrl, src.oceanUrl, ...Object.values(src.osmUrls)]
+      .filter((u): u is string => typeof u === 'string');
+    expect(urls.length).toBeGreaterThanOrEqual(3);
+    for (const u of urls) {
+      expect(u.replace(/^pmtiles:\/\//, '').startsWith('/map-packs/'), u).toBe(true);
+      expect(u).not.toContain('twcstorage');
+    }
+    if (src.placesUrl) expect(src.placesUrl.startsWith('/map-packs/' + region + '.places.geojson')).toBe(true);
+  });
+
+  it('кнопки масштаба в приборном ряду остаются на месте, даже пока карта не поднялась', () => {
+    expect(read('app/planning/_PlanningClient.tsx')).toContain('<VedarZoomButtons handle={mapCtl ?? leafletZoomCtl} keepVisible />');
+    expect(read('components/shared/VedarMap.tsx')).toContain('if (!handle && !keepVisible) return null;');
+  });
+
+  it('азимут под компасом не зависит от --success светлой темы', () => {
+    const c = read('components/field/FieldCompass.tsx');
+    expect(c).toContain("const COMPASS_BEARING_COLOR = '#4ADE80';");
+    expect(c).not.toContain("color: trusted ? 'var(--success)' : 'var(--text-muted)'");
   });
 });

@@ -39,14 +39,14 @@ const PACK_CACHE_NAME = 'kh-packs-v1';
 const SAVED_TRIPS_CACHE_NAME = 'kh-trips-saved-v1';
 function isPackRequest(url) {
   if (url.hostname.endsWith('twcstorage.ru') && url.pathname.includes('/map-packs/')) return true;
-  // Свой домен как посредник (20.12): /api/map-packs/<файл> — тот же пакет.
-  return url.origin === self.location.origin && url.pathname.startsWith('/api/map-packs/');
+  // Свой домен как посредник (20.12): /map-packs/<файл> — тот же пакет.
+  return url.origin === self.location.origin && url.pathname.startsWith('/map-packs/');
 }
 
 /**
  * Найти сохранённый файл пакета. До 20.12 страница сохраняла файлы по адресу
  * хранилища (s3.twcstorage.ru/…/map-packs/<файл>?e=…), теперь просит их у
- * своего домена (/api/map-packs/<файл>?e=…). Карта, сохранённая раньше,
+ * своего домена (/map-packs/<файл>?e=…). Карта, сохранённая раньше,
  * обязана открыться офлайн и после смены адреса — поэтому при промахе по
  * точному адресу ищем в кэше запись с тем же путём /map-packs/<файл> и тем
  * же запросом.

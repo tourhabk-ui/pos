@@ -24,7 +24,7 @@ export const metadata: Metadata = {
 export const dynamic = 'force-dynamic';
 
 export default function PlanningPage() {
-  // Пакеты — через свой домен (/api/map-packs/…), а не напрямую с
+  // Пакеты — через свой домен (/map-packs/…), а не напрямую с
   // s3.twcstorage.ru: скрин владельца 20.12 с телефона через VPN — страница
   // открылась, а оба файла пакета «нет ответа за 10.0 с». Признак «хранилище
   // настроено» остаётся прежним: пустая переменная — по-прежнему null.

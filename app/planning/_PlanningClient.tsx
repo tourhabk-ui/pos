@@ -4498,7 +4498,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
       {!showMap && (hasRoute || isLoadingRoute || mapCtl || leafletZoomCtl) && (
         <div ref={instrumentRowRef} className="relative z-20 flex justify-between items-start px-3 pt-2">
           <div className="flex flex-col gap-2">
-            <VedarZoomButtons handle={mapCtl ?? leafletZoomCtl} />
+            <VedarZoomButtons handle={mapCtl ?? leafletZoomCtl} keepVisible />
             {(coords || waypoints[0]) && (
               <button
                 type="button"

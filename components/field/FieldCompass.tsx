@@ -63,6 +63,14 @@ const DEGREE_LABELS = [30, 60, 120, 150, 210, 240, 300, 330];
  */
 const BADGE_MAX = 160;
 
+/**
+ * Азимут на тёмной плашке компаса. Плашка тёмная в обеих темах сайта, а
+ * --success светлой темы — тёмно-зелёный #1E4D45: на скрине владельца 20.12
+ * («Скалы Три Брата», светлая тема) «111°» почти не читалось. Цвет задан
+ * здесь и от темы не зависит.
+ */
+const COMPASS_BEARING_COLOR = '#4ADE80';
+
 export function FieldCompass({ heading, state, targetBearing, size = 300, headingSource, mapOrientation = 'north', onToggleOrientation }: FieldCompassProps) {
   const trusted = state === 'ok';
   const badge = size < BADGE_MAX;
@@ -212,7 +220,7 @@ export function FieldCompass({ heading, state, targetBearing, size = 300, headin
             : 'стрелка скрыта: азимут не подтверждён'}
           >
           <span className="font-bold tabular-nums leading-none"
-            style={{ color: trusted ? 'var(--success)' : 'var(--text-muted)', fontSize: 20 }}>
+            style={{ color: trusted ? COMPASS_BEARING_COLOR : 'var(--text-muted)', fontSize: 20 }}>
             {formatBearing(targetBearing)}
           </span>
           <span className="leading-tight whitespace-nowrap" style={{ color: 'rgba(255,255,255,0.78)', fontSize: 10, marginTop: 2 }}>
@@ -246,7 +254,7 @@ export function FieldCompass({ heading, state, targetBearing, size = 300, headin
             }}>На точку:</span>
             <span className="font-bold tabular-nums"
               style={{
-                color: trusted ? 'var(--success)' : 'var(--text-muted)',
+                color: trusted ? COMPASS_BEARING_COLOR : 'var(--text-muted)',
                 // Пол в 17px: ниже этого азимут перестаёт читаться на ходу,
                 // а он — единственный честный ответ без стрелки.
                 fontSize: Math.max(17, 26 * k),

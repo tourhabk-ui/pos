@@ -357,7 +357,7 @@ export { VEDAR_ATTRIBUTION } from '@/lib/map/attribution';
  */
 // Кнопкам нужна только эта часть ручки — её же отдаёт запасной Leaflet
 // (LeafletMap onZoomHandle), чтобы у экрана была одна плашка масштаба.
-export function VedarZoomButtons({ handle }: { handle: Pick<VedarMapHandle, 'zoomIn' | 'zoomOut' | 'getZoom' | 'onZoom'> | null }) {
+export function VedarZoomButtons({ handle, keepVisible = false }: { handle: Pick<VedarMapHandle, 'zoomIn' | 'zoomOut' | 'getZoom' | 'onZoom'> | null; keepVisible?: boolean }) {
   // Число зума под кнопками — просьба владельца 05.09 («чтоб отражался зум
   // для инфы, рядом с + и −»). Читается с карты через ту же ручку, что и
   // кнопки, — одно число на карте и в приборном ряду снаружи, второго
@@ -371,7 +371,12 @@ export function VedarZoomButtons({ handle }: { handle: Pick<VedarMapHandle, 'zoo
       setZoom((prev) => (prev !== null && Math.round(prev * 10) === Math.round(z * 10) ? prev : z));
     });
   }, [handle]);
-  if (!handle) return null;
+  // Без ручки кнопок не было вовсе. Ручка живёт от 'load' карты: пока своя
+  // карта не поднялась или не отрисовалась (скрин владельца 20.12, «Скалы
+  // Три Брата»: «где + - масштаб карты»), слева оставалась одна «Места», и
+  // человек не понимал, где масштаб. keepVisible оставляет плашку на месте,
+  // кнопки неактивны, пока карте нечем ответить.
+  if (!handle && !keepVisible) return null;
   // Одна плашка вместо трёх отдельных (24.09, скрин владельца «похож на
   // помойку»): «+», число и «−» стопкой в общем корпусе, как у навигаторов.
   // Три коробки с зазорами были на 26 px выше, и колонка вместе с «Все
@@ -386,7 +391,7 @@ export function VedarZoomButtons({ handle }: { handle: Pick<VedarMapHandle, 'zoo
   const btn = { width: '100%', height: 44, display: 'grid', placeItems: 'center' } as const;
   return (
     <div style={{ ...box, display: 'flex', flexDirection: 'column' }}>
-      <button type="button" aria-label="Приблизить" onClick={() => handle.zoomIn()} style={btn}>
+      <button type="button" aria-label="Приблизить" disabled={!handle} onClick={() => handle?.zoomIn()} style={{ ...btn, opacity: handle ? 1 : 0.45 }}>
         <Plus className="w-5 h-5" />
       </button>
       {/* Показание, не действие: непрозрачное, как и кнопки (§2). */}
@@ -398,7 +403,7 @@ export function VedarZoomButtons({ handle }: { handle: Pick<VedarMapHandle, 'zoo
           <div className="tabular-nums" style={{ fontSize: 12, fontWeight: 700 }}>{zoom.toFixed(1)}</div>
         </div>
       )}
-      <button type="button" aria-label="Отдалить" onClick={() => handle.zoomOut()} style={btn}>
+      <button type="button" aria-label="Отдалить" disabled={!handle} onClick={() => handle?.zoomOut()} style={{ ...btn, opacity: handle ? 1 : 0.45 }}>
         <Minus className="w-5 h-5" />
       </button>
     </div>
