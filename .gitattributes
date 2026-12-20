@@ -1,0 +1,4 @@
+# GitHub tarball/zipball (git archive) подставляет в .build-commit полный
+# 40-значный sha коммита. Используется scripts/write-version.js как источник
+# версии, когда сборочный контекст Timeweb приходит архивом без .git и ARG.
+.build-commit export-subst

@@ -145,7 +145,30 @@ function resolveHeadSha(gitDir = '.git') {
  *   envProbe: string[], envMalformed: string[]
  * }} source: 'env:<ИМЯ>' | 'git' | null. reason='ok' при успехе.
  */
-function resolveBuildSha(env = process.env, gitDir = '.git') {
+/**
+ * Sha из архивного штампа `.build-commit`, который GitHub (git archive)
+ * заполняет через `.gitattributes` (`export-subst`). В обычном git-клоне
+ * файл содержит литерал `$Format:%H$` и пропускается.
+ * @param {string} [archiveFile]
+ * @returns {{ sha: string|null, reason: string }}
+ */
+function resolveArchiveSha(archiveFile = '.build-commit') {
+  if (!fs.existsSync(archiveFile)) {
+    return { sha: null, reason: 'no_archive_stamp' };
+  }
+  let raw;
+  try {
+    raw = fs.readFileSync(archiveFile, 'utf8').trim();
+  } catch (err) {
+    return { sha: null, reason: err && err.code === 'ENOENT' ? 'no_archive_stamp' : 'archive_read_error' };
+  }
+  if (/^[0-9a-f]{40}$/i.test(raw)) {
+    return { sha: raw.toLowerCase(), reason: 'ok' };
+  }
+  return { sha: null, reason: 'unexpanded_archive_stamp' };
+}
+
+function resolveBuildSha(env = process.env, gitDir = '.git', archiveFile = '.build-commit') {
   // Что вообще ДОШЛО до сборки под известными именами. Пустой список —
   // содержательный ответ: переменных не передают, и просить надо панель.
   const envProbe = SHA_ENV_NAMES.filter((n) => String(env[n] ?? '').trim() !== '');
@@ -164,6 +187,8 @@ function resolveBuildSha(env = process.env, gitDir = '.git') {
 
   const git = resolveHeadShaDetailed(gitDir);
   if (git.sha) return { sha: git.sha, reason: 'ok', source: 'git', envProbe, envMalformed };
+  const archive = resolveArchiveSha(archiveFile);
+  if (archive.sha) return { sha: archive.sha, reason: 'ok', source: 'archive', envProbe, envMalformed };
   return { sha: null, reason: git.reason, source: null, envProbe, envMalformed };
 }
 
@@ -196,6 +221,6 @@ function main() {
   );
 }
 
-module.exports = { resolveHeadSha, resolveHeadShaDetailed, resolveBuildSha, SHA_ENV_NAMES };
+module.exports = { resolveHeadSha, resolveHeadShaDetailed, resolveArchiveSha, resolveBuildSha, SHA_ENV_NAMES };
 
 if (require.main === module) main();
