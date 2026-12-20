@@ -35,8 +35,10 @@ interface BeforeInstallPromptEvent extends Event {
 export function InstallPrompt() {
   const pathname = usePathname();
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [iosTip, setIosTip] = useState(false);
   const [show, setShow] = useState(false);
   const [hidden, setHidden] = useState(true);
+  const [onTrailMode, setOnTrailMode] = useState(false);
   const dismissedRef = useRef(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -72,6 +74,23 @@ export function InstallPrompt() {
       }, 30000);
     };
     window.addEventListener('beforeinstallprompt', handler);
+    // iOS Safari не шлёт beforeinstallprompt: аккуратная подсказка «Поделиться → На экран Домой»
+    // один раз через 30 с, если приложение ещё не запущено в standalone.
+    const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+    const isIosSafari = /iPhone|iPad|iPod/i.test(ua) && /Safari/i.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS/i.test(ua);
+    const isStandalone = typeof window !== 'undefined' && (
+      window.matchMedia?.('(display-mode: standalone)').matches === true
+      || (navigator as Navigator & { standalone?: boolean }).standalone === true
+    );
+    if (isIosSafari && !isStandalone) {
+      timerRef.current = setTimeout(() => {
+        timerRef.current = null;
+        if (!dismissedRef.current) {
+          setIosTip(true);
+          setShow(true);
+        }
+      }, 30000);
+    }
     return () => {
       window.removeEventListener('beforeinstallprompt', handler);
       if (timerRef.current) {
@@ -112,8 +131,24 @@ export function InstallPrompt() {
     setDeferredPrompt(null);
   };
 
-  // Не показывать если: скрыт, не ready, или нет deferredPrompt
-  if (hidden || !show || !deferredPrompt || installPromptHiddenOn(pathname)) return null;
+  useEffect(() => {
+    if (pathname !== '/planning') { setOnTrailMode(false); return; }
+    const check = () => {
+      setOnTrailMode(new URLSearchParams(window.location.search).get('mode') === 'trail');
+    };
+    check();
+    window.addEventListener('popstate', check);
+    window.addEventListener('vedar:planning-tab', check);
+    return () => {
+      window.removeEventListener('popstate', check);
+      window.removeEventListener('vedar:planning-tab', check);
+    };
+  }, [pathname]);
+
+  // Не показывать если: скрыт, не ready, или нет ни deferredPrompt, ни iOS-подсказки.
+  // В активном полевом навигаторе (/planning?mode=trail) карточка установки не должна
+  // перекрывать нижнюю шторку приборов.
+  if (hidden || !show || (!deferredPrompt && !iosTip) || onTrailMode || installPromptHiddenOn(pathname)) return null;
 
   return (
     <div className="fixed bottom-24 left-4 right-4 md:bottom-4 md:left-auto md:right-4 md:w-96 bg-[var(--bg-card)] shadow-lg rounded-lg p-4 z-[110] border border-[var(--border)]">
@@ -127,20 +162,24 @@ export function InstallPrompt() {
         <div className="flex-1">
           <h3 className="font-medium text-[var(--text-primary)]">Камчатка в кармане</h3>
           <p className="text-sm text-[var(--text-secondary)] mt-1">
-            Установите приложение для офлайн-доступа к маршрутам и SOS.
+            {iosTip && !deferredPrompt
+              ? 'Чтобы открыть офлайн как приложение: нажмите «Поделиться» внизу Safari, затем «На экран Домой».'
+              : 'Установите приложение для офлайн-доступа к маршрутам и SOS.'}
           </p>
           <div className="flex gap-2 mt-3">
-            <button
-              onClick={handleInstall}
-              className="px-4 min-h-[44px] bg-[var(--accent)] text-white rounded-full text-sm font-medium hover:opacity-90 transition-opacity"
-            >
-              Установить
-            </button>
+            {deferredPrompt && (
+              <button
+                onClick={handleInstall}
+                className="px-4 min-h-[44px] bg-[var(--accent)] text-white rounded-full text-sm font-medium hover:opacity-90 transition-opacity"
+              >
+                Установить
+              </button>
+            )}
             <button
               onClick={handleDismiss}
               className="px-4 min-h-[44px] text-[var(--text-secondary)] text-sm hover:text-[var(--text-primary)] transition-colors"
             >
-              Позже
+              {iosTip && !deferredPrompt ? 'Понятно' : 'Позже'}
             </button>
           </div>
         </div>

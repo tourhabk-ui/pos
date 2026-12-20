@@ -485,7 +485,7 @@ describe('мини-приложение /m: вариант «б» — без п�
     await sw.activate();
     expect(world.fetched, 'установка на /m не делает ни одного запроса').toEqual([]);
     expect(sw.stores.has('kh-shell-v1')).toBe(false);
-    for (const path of ['/sos', '/emergency', '/offline', '/']) expect(sw.has('kamchatour-v33', path), path).toBe(false);
+    for (const path of ['/sos', '/emergency', '/offline', '/']) expect(sw.has('kamchatour-v34', path), path).toBe(false);
   });
 
   it('вкладки на /m/…: тоже без прекэша; хоть одна вкладка вне /m — прекэш как раньше', async () => {
@@ -496,16 +496,16 @@ describe('мини-приложение /m: вариант «б» — без п�
     const mixed: World = { online: true, build: 'b1', broken: new Set(), fetched: [], windows: [`${MINI}`, `${ORIGIN}/catalog`] };
     const sw = loadWorker(mixed);
     await sw.install();
-    expect(sw.has('kamchatour-v33', '/sos')).toBe(true);
-    expect(sw.has('kamchatour-v33', '/offline')).toBe(true);
+    expect(sw.has('kamchatour-v34', '/sos')).toBe(true);
+    expect(sw.has('kamchatour-v34', '/offline')).toBe(true);
   });
 
   it('вкладок нет (как у обычной установки сайта) — прекэш прежний', async () => {
     const world: World = { online: true, build: 'b1', broken: new Set(), fetched: [] };
     const sw = loadWorker(world);
     await sw.install();
-    expect(sw.has('kamchatour-v33', '/sos')).toBe(true);
-    expect(sw.has('kamchatour-v33', '/emergency')).toBe(true);
+    expect(sw.has('kamchatour-v34', '/sos')).toBe(true);
+    expect(sw.has('kamchatour-v34', '/emergency')).toBe(true);
     expect(sw.has('kh-shell-v1', '/_next/static/chunks/app/sos/page-b1.js')).toBe(true);
   });
 
@@ -513,11 +513,11 @@ describe('мини-приложение /m: вариант «б» — без п�
     const world: World = { online: true, build: 'b1', broken: new Set(), fetched: [], windows: [MINI] };
     const sw = loadWorker(world);
     await sw.install();
-    expect(sw.has('kamchatour-v33', '/sos')).toBe(false);
+    expect(sw.has('kamchatour-v34', '/sos')).toBe(false);
     await sw.refresh('/_next/static/chunks/webpack-b1.js');
     expect(sw.posted).toContainEqual({ type: 'SHELL_REFRESHED', status: 'refreshed' });
-    expect(sw.has('kamchatour-v33', '/sos')).toBe(true);
-    expect(sw.has('kamchatour-v33', '/offline')).toBe(true);
+    expect(sw.has('kamchatour-v34', '/sos')).toBe(true);
+    expect(sw.has('kamchatour-v34', '/offline')).toBe(true);
   });
 
   it('/m онлайн — сеть первой, свежая страница ложится в кэш, туда же экран «Нет связи» и SOS /m', async () => {
@@ -528,11 +528,11 @@ describe('мини-приложение /m: вариант «б» — без п�
     expect(res?.status).toBe(200);
     expect(await res!.text()).toContain('<main>m</main>');
     await settle();
-    expect(sw.has('kamchatour-v33', '/m')).toBe(true);
-    expect(sw.has('kamchatour-v33', '/m/offline')).toBe(true);
-    expect(sw.has('kamchatour-v33', '/m/sos')).toBe(true);
+    expect(sw.has('kamchatour-v34', '/m')).toBe(true);
+    expect(sw.has('kamchatour-v34', '/m/offline')).toBe(true);
+    expect(sw.has('kamchatour-v34', '/m/sos')).toBe(true);
     // Из сайта докладывается только простой экран SOS /emergency (разбор Эскиза 11.12).
-    expect(sw.has('kamchatour-v33', '/emergency')).toBe(true);
+    expect(sw.has('kamchatour-v34', '/emergency')).toBe(true);
     const siteFetched = world.fetched.filter((u) => !new URL(u).pathname.startsWith('/m') && !new URL(u).pathname.startsWith('/_next/static/'));
     expect([...new Set(siteFetched.map((u) => new URL(u).pathname))]).toEqual(['/emergency']);
   });
@@ -585,7 +585,7 @@ describe('мини-приложение /m: вариант «б» — без п�
     }
     await settle();
     for (const path of ['/m/voucher', '/m/cabinet', '/m/route/55cb0779-4e54-4a2b-9f8d-d84828274a0f', '/m/solo']) {
-      expect(sw.has('kamchatour-v33', path), path).toBe(false);
+      expect(sw.has('kamchatour-v34', path), path).toBe(false);
     }
   });
 
@@ -615,10 +615,10 @@ describe('мини-приложение /m: вариант «б» — без п�
     await sw.warmMini('/m/trip');
     await settle();
     for (const path of ['/m/trip', '/m/offline', '/m/sos', '/emergency']) {
-      expect(sw.has('kamchatour-v33', path), path).toBe(true);
+      expect(sw.has('kamchatour-v34', path), path).toBe(true);
     }
     // файлы страницы тоже легли
-    expect(sw.has('kamchatour-v33', '/_next/static/css/app-b1.css')).toBe(true);
+    expect(sw.has('kamchatour-v34', '/_next/static/css/app-b1.css')).toBe(true);
     world.online = false;
     expect(await (await sw.request('/m/trip', nav))!.text()).toContain('<main>m-trip</main>');
     expect(await (await sw.request('/m/sos', nav))!.text()).toContain('<main>m-sos</main>');
@@ -636,7 +636,7 @@ describe('мини-приложение /m: вариант «б» — без п�
     }
     await sw.warmMini('/m', 'https://evil.example');
     await settle();
-    const cached = [...(sw.stores.get('kamchatour-v33')?.keys() ?? [])].map((u) => new URL(u).pathname);
+    const cached = [...(sw.stores.get('kamchatour-v34')?.keys() ?? [])].map((u) => new URL(u).pathname);
     for (const path of ['/m/voucher', '/m/cabinet', '/m/route/55cb0779-4e54-4a2b-9f8d-d84828274a0f', '/hub/operator', '/api/miniapp/my-trip', '/m']) {
       expect(cached, path).not.toContain(path);
     }

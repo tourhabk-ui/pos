@@ -9,7 +9,7 @@ import {
   Check, ChevronRight, ChevronUp, ChevronDown, ChevronLeft, Navigation, MapPin,
   Map as MapIcon, CloudSun, Phone,
   AlertCircle, Wifi, WifiOff, X, ExternalLink, Download, Bot, Users,
-  Trash2, Binoculars, MapPinPlus, Square, Route, Crosshair, Search, Plus,
+  Trash2, Binoculars, MapPinPlus, Square, Route, Crosshair, Search, Plus, LocateFixed,
 } from 'lucide-react';
 import { FieldActionBar, type FieldAction } from '@/components/field/FieldActionBar';
 import { useTrackRecorder } from '@/hooks/useTrackRecorder';
@@ -42,6 +42,7 @@ import { connectorLine, CONNECTOR_TITLES, TRAIL_TITLE, trackLine, calculatedLine
 import { builtRegionPacks, chooseFieldBaseMap, fieldMapStartCenter } from '@/lib/map/field-base-map';
 import type { PackFile } from '@/lib/offline/pack-files';
 import { planRouteMap, saveRouteMap } from '@/lib/offline/route-map-save';
+import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import { coverageNotice, parsePackManifest } from '@/lib/map/pack-manifest';
 import { VedarZoomButtons, VEDAR_ATTRIBUTION, type VedarMapHandle, type VedarMapLine, type VedarMapPoint } from '@/components/shared/VedarMap';
 import { readLastFix, writeLastFix, type LastFix } from '@/lib/offline/last-fix';
@@ -109,6 +110,9 @@ import { PLANNER_NAME } from '@/lib/navigation/tool-names';
 
 /** Ключ памяти «лист развёрнут» (см. sheetOpen). */
 const SHEET_OPEN_KEY = 'field_sheet_open_v1';
+
+/** Ключ кэша списка рекомендуемых маршрутов для офлайн-экрана выбора цели (аудит PWA 20.12). */
+const TRAIL_ROUTES_CACHE_KEY = 'vedar_trail_recommended_routes_v1';
 
 /** Ключ памяти «слой всех мест включён» (см. showAllPlaces и PlacesLayerButton). */
 const ALL_PLACES_KEY = 'field_all_places_v1';
@@ -629,6 +633,15 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
    * владельца 02.09 08:18: тёмный квадрат торчал из-под карточки).
    */
   const [mapCtl, setMapCtl] = useState<VedarMapHandle | null>(null);
+  // Ориентация карты по тапу на компас: север сверху или по курсу (аудит 20.12).
+  const [mapOrientation, setMapOrientation] = useState<'north' | 'course'>('north');
+  const toggleMapOrientation = useCallback(() => {
+    setMapOrientation((prev) => {
+      const next = prev === 'north' ? 'course' : 'north';
+      if (next === 'north') mapCtl?.setBearing?.(0);
+      return next;
+    });
+  }, [mapCtl]);
   // Ручка масштаба запасной Leaflet-подложки — только для кнопок «+ / −» в
   // приборном ряду (макет 24.09). fitLine и прочее своё ей не положено:
   // у Leaflet вид по маркерам строится внутри него самого.
@@ -959,6 +972,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
     // План и его отказы — в lib/offline/route-map-save: то же правило зовёт
     // карточка маршрута, и двух правил больше нет (25.09).
     const res = await planRouteMap(routeId, regionPacks);
+    if (crumbsRouteRef.current && crumbsRouteRef.current !== routeId) return;
     if (!res.ok) { setMapPlanError(res.error); return; }
     setMapPlanError(null);
     setMapPlan(res.plan);
@@ -1108,6 +1122,11 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
     } finally {
       setDropping(false);
     }
+  }, []);
+
+  const activeRouteId = useCallback((): string | null => {
+    if (crumbsRouteRef.current) return crumbsRouteRef.current;
+    try { return localStorage.getItem('active_trail_route_id'); } catch (err) { logSwallowedFailure('trail', 'read active_trail_route_id', err); return null; }
   }, []);
 
   const saveMap = useCallback(async (routeId: string) => {
@@ -1383,14 +1402,37 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [fetchRouteWaypoints]);
 
-  // Wake Lock
+  // Wake Lock: активен во время ведения по маршруту и перезахватывается после возврата из фона.
+  const [wakeLockActive, setWakeLockActive] = useState(false);
   useEffect(() => {
+    const routeActive = waypoints.length > 0 || Boolean(activeRouteTitle);
+    if (!routeActive) { setWakeLockActive(false); return; }
+    if (typeof navigator === 'undefined' || !('wakeLock' in navigator)) return;
+    let cancelled = false;
     let wakeLock: WakeLockSentinel | null = null;
-    if ('wakeLock' in navigator) {
-      (navigator.wakeLock as WakeLock).request('screen').then(wl => { wakeLock = wl; }).catch(() => {});
-    }
-    return () => { wakeLock?.release().catch(() => {}); };
-  }, []);
+    const acquire = async () => {
+      if (cancelled || document.visibilityState !== 'visible') return;
+      try {
+        const wl = await (navigator.wakeLock as WakeLock).request('screen');
+        if (cancelled) { await wl.release().catch((err) => logSwallowedFailure('trail', 'wakeLock release', err)); return; }
+        wakeLock = wl;
+        setWakeLockActive(true);
+        wl.addEventListener('release', () => { if (!cancelled && wakeLock === wl) setWakeLockActive(false); });
+      } catch (err) {
+        setWakeLockActive(false);
+        logSwallowedFailure('trail', 'wakeLock request', err);
+      }
+    };
+    const onVis = () => { if (document.visibilityState === 'visible') void acquire(); };
+    void acquire();
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVis);
+      setWakeLockActive(false);
+      if (wakeLock) void wakeLock.release().catch((err) => logSwallowedFailure('trail', 'wakeLock cleanup', err));
+    };
+  }, [waypoints.length, activeRouteTitle]);
 
   // Прогрев куска карты убран сразу после ввода (09.08). Замысел был верный —
   // грузить, пока человек смотрит на компас, — но неудачная попытка отравляет
@@ -2696,7 +2738,13 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
     wpRestoredForRef.current = null;
     wpProgressReadyRef.current = false;
     wpRestoreExpectRef.current = null;
+    crumbsRouteRef.current = r.id;
     try { localStorage.setItem('active_trail_route_id', r.id); } catch { /* ignore */ }
+    setActiveRouteTitle(null);
+    setMapPlan(null);
+    setSavedMap(null);
+    setMapPlanError(null);
+    setSaveMapError(null);
     setShowRouteModal(false);
     setPreview(null);
     // Расчётный автопуть к отдельной точке (calculatedPreview) — с ДРУГОЙ
@@ -3238,10 +3286,27 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
     // линия не проверена → линии нет), а полноту карточки оставляет вторым.
     // Ничего не прячет: маршрут без линии остаётся в списке со своим бейджем,
     // он просто перестаёт быть первым предложением стоящему на тропе.
+    // Сначала пробуем поднять кэш рекомендуемых маршрутов для офлайна (аудит PWA 20.12).
+    let cachedRoutes: RoutePreview[] = [];
+    try {
+      const raw = localStorage.getItem(TRAIL_ROUTES_CACHE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as unknown;
+        if (Array.isArray(parsed)) cachedRoutes = parsed as RoutePreview[];
+      }
+    } catch (err) {
+      logSwallowedFailure('trail', 'read recommended routes cache', err);
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false && cachedRoutes.length > 0) {
+      setModalRoutes(cachedRoutes);
+      setModalError(null);
+      return;
+    }
     fetch('/api/routes?limit=10&sort=navigable&kind=route&has_waypoints=true')
       .then(r => r.json())
       .then((d: unknown) => {
         if (typeof d !== 'object' || d === null || !(d as Record<string, unknown>).success) {
+          if (cachedRoutes.length > 0) { setModalRoutes(cachedRoutes); setModalError(null); return; }
           setModalError('Не удалось загрузить маршруты');
           return;
         }
@@ -3258,10 +3323,23 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
             lineGrade: (row.lineGrade as PassportGrade | null) ?? null,
           } satisfies RoutePreview;
         }).filter(Boolean) as RoutePreview[];
-        if (items.length === 0) setModalError('Маршруты не найдены');
-        else setModalRoutes(items);
+        if (items.length === 0) {
+          setModalRoutes([]);
+          setModalError('Маршруты не найдены');
+        } else {
+          setModalRoutes(items);
+          try { localStorage.setItem(TRAIL_ROUTES_CACHE_KEY, JSON.stringify(items)); } catch (err) { logSwallowedFailure('trail', 'save recommended routes cache', err); }
+        }
       })
-      .catch(() => { setModalError('Ошибка сети — проверьте соединение'); });
+      .catch((err) => {
+        logSwallowedFailure('trail', 'fetch recommended routes', err);
+        if (cachedRoutes.length > 0) {
+          setModalRoutes(cachedRoutes);
+          setModalError(null);
+        } else {
+          setModalError('Нет связи — список маршрутов сохранится после первого открытия онлайн');
+        }
+      });
   }
 
   function renderDestinationPicker(): React.ReactNode {
@@ -4018,7 +4096,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
 
     return list;
   }, [recorder, sendingTrack, stopAndSendTrack, activeRouteTitle, obsQueueLen, trackRefusal,
-    hasRoute, mapPlan, savedMap, tileDl, saveMap]);
+    hasRoute, mapPlan, savedMap, tileDl, saveMap, activeRouteId]);
   /** Те же действия для меню «+»: выбор закрывает меню (шаг 2, 26.09). */
   const collapsedActions = useMemo<FieldAction[]>(
     () => fieldActions.map(a => ({ ...a, onPress: () => { setActionsOpen(false); a.onPress(); } })),
@@ -4044,10 +4122,40 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
     return () => { ro?.disconnect(); window.removeEventListener('resize', measure); };
   }, [showMap, hasRoute, isLoadingRoute, mapCtl]);
 
+  const lastCourseBearingRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!mapCtl?.setBearing) return;
+    if (mapOrientation === 'north') {
+      lastCourseBearingRef.current = null;
+      mapCtl.setBearing(0);
+    }
+  }, [mapCtl, mapOrientation]);
+
+  useEffect(() => {
+    if (!mapCtl?.setBearing || mapOrientation !== 'course' || effCompassState !== 'ok') return;
+    const prev = lastCourseBearingRef.current;
+    if (prev !== null) {
+      const diff = Math.abs((((effHeading - prev) % 360) + 540) % 360 - 180);
+      if (diff < 2) return;
+    }
+    lastCourseBearingRef.current = effHeading;
+    mapCtl.setBearing(effHeading);
+  }, [mapCtl, mapOrientation, effCompassState, effHeading]);
+
+  const recenterOnMe = useCallback(() => {
+    const target = coords ?? (waypoints[0] ? { lat: waypoints[0].lat, lng: waypoints[0].lng } : null);
+    if (!target) return;
+    if (mapCtl?.centerOn) {
+      mapCtl.centerOn(target.lat, target.lng, 12);
+    } else {
+      setMapCenter([target.lat, target.lng]);
+    }
+  }, [coords, waypoints, mapCtl]);
+
   // ─── Render ────────────────────────────────────────────────────────────────
 
   return (
-    <div className="relative min-h-[calc(100vh-56px)]" style={{ color: 'var(--text-primary)' }}>
+    <div className="relative flex-1 min-h-0 overflow-hidden overscroll-none" style={{ color: 'var(--text-primary)', overscrollBehavior: 'none' }}>
       {/* Предупреждение о зоне опасности — под прибором, а не у нижнего края:
           внизу листа SOS и полевые действия, и тревога не должна их закрывать;
           сверху — азимут и главная цифра навигации (#2095). */}
@@ -4221,8 +4329,8 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
               dataLine={savedMap
                 ? `Карта сохранена${packStates?.find(s => s.kind === 'safety_snapshot')?.note
                     ? ` · ${packStates.find(s => s.kind === 'safety_snapshot')!.note.toLowerCase()}`
-                    : ''}`
-                : null}
+                    : ''}${wakeLockActive ? ' · экран активен' : ''}`
+                : (wakeLockActive ? 'Экран не погаснет во время ведения' : null)}
               dataOk={Boolean(savedMap)}
               expanded={statusOpen}
               onToggle={() => setStatusOpen(o => !o)}
@@ -4324,13 +4432,13 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
               color: 'var(--warning)',
             }}>
             {unsaved && (
-              <div className="flex items-center gap-2 min-h-[28px]">
+              <div className="flex items-center gap-2 min-h-[44px]">
                 <Download className="w-4 h-4 shrink-0" />
                 <span className="flex-1 min-w-0 truncate">Карта не сохранена — офлайн не откроется</span>
                 {mapPlan && (
                   <button type="button" disabled={downloading}
-                    onClick={() => { const id = crumbsRouteRef.current; if (id) void saveMap(id); }}
-                    className="shrink-0 rounded-lg px-2.5 py-1.5 text-xs font-semibold"
+                    onClick={() => { const id = activeRouteId(); if (id) void saveMap(id); else setSaveMapError('Маршрут не выбран — выберите маршрут и повторите'); }}
+                    className="shrink-0 rounded-lg px-3 min-h-[44px] text-xs font-semibold inline-flex items-center"
                     style={{ background: 'var(--warning)', color: 'var(--bg-primary)', opacity: downloading ? 0.7 : 1 }}>
                     {downloading ? `${tileDl!.done}/${tileDl!.total} ${tileDl!.unit}` : 'Сохранить'}
                   </button>
@@ -4345,7 +4453,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
                 </span>
                 {mapPlan && (
                   <button type="button"
-                    onClick={() => { const id = crumbsRouteRef.current; if (id) void saveMap(id); }}
+                    onClick={() => { const id = activeRouteId(); if (id) void saveMap(id); else setSaveMapError('Маршрут не выбран — выберите маршрут и повторите'); }}
                     className="shrink-0 rounded-lg px-2.5 py-1.5 text-xs font-semibold"
                     style={{ background: 'var(--warning)', color: 'var(--bg-primary)' }}>
                     Докачать
@@ -4357,6 +4465,12 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
               <div className="flex items-center gap-2 min-h-[20px]" title={warn.detail ?? warn.text}>
                 <AlertCircle className="w-4 h-4 shrink-0" />
                 <span className="flex-1 min-w-0 truncate">{warn.text}</span>
+              </div>
+            )}
+            {saveMapError && (
+              <div className="flex items-center gap-2 min-h-[24px]">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span className="flex-1 min-w-0">{saveMapError}</span>
               </div>
             )}
           </div>
@@ -4383,6 +4497,25 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
         <div ref={instrumentRowRef} className="relative z-20 flex justify-between items-start px-3 pt-2">
           <div className="flex flex-col gap-2">
             <VedarZoomButtons handle={mapCtl ?? leafletZoomCtl} />
+            {(coords || waypoints[0]) && (
+              <button
+                type="button"
+                onClick={recenterOnMe}
+                aria-label={coords ? 'Моё местоположение' : 'К началу маршрута'}
+                title={coords ? 'Моё местоположение' : 'К началу маршрута'}
+                className="flex items-center justify-center rounded-xl transition-colors"
+                style={{
+                  width: 44,
+                  height: 44,
+                  background: 'var(--bg-card)',
+                  color: coords ? 'var(--accent)' : 'var(--text-secondary)',
+                  border: '1px solid var(--border)',
+                  boxShadow: '0 2px 8px rgba(0,0,0,0.25)',
+                }}
+              >
+                <LocateFixed className="w-5 h-5" />
+              </button>
+            )}
             {/* Тумблер слоя мест — рядом с масштабом, в том же столбце
                 управления картой. Второй его экземпляр стоит в режиме
                 «Карта» (ниже): одновременно смонтирован ровно один — этот
@@ -4399,7 +4532,8 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
                 ширины и закрывали карту — «не юзабельно». 104 — как у
                 мокапа: азимут и стрелка читаются, карта под ним видна. */}
             <FieldCompass heading={effHeading} state={effCompassState}
-              targetBearing={calculatedPreview ? calcBearing : targetBearing} headingSource={headingSource} size={100} />
+              targetBearing={calculatedPreview ? calcBearing : targetBearing} headingSource={headingSource} size={100}
+              mapOrientation={mapOrientation} onToggleOrientation={toggleMapOrientation} />
             {/* Лекарство — на самом приборе: кнопка в строке статуса от
                 мёртвого компаса жила в другом углу экрана, и их не связывали. */}
             {compassState === 'blocked' && (
@@ -4464,22 +4598,15 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
           boxShadow: '0 -8px 24px rgba(0,0,0,0.35)',
           paddingBottom: 'env(safe-area-inset-bottom)',
         }}>
-      {(hasRoute || isLoadingRoute) ? (
-        /* Ручка — кнопка: 44px по высоте, чтобы попадать пальцем в перчатке.
-           Пилюля и шеврон — видимыми токенами текста, не цветом границы. */
-        <button type="button" onClick={toggleSheet}
-          aria-label={sheetOpen ? 'Свернуть приборы' : 'Развернуть приборы'} aria-expanded={sheetOpen}
-          className="shrink-0 w-full flex flex-col items-center justify-center pt-2 pb-1 min-h-[44px]">
-          <span className="w-10 h-1 rounded-full" style={{ background: 'var(--text-muted)' }} />
-          {sheetOpen
-            ? <ChevronDown className="w-5 h-5 mt-0.5" style={{ color: 'var(--text-secondary)' }} />
-            : <ChevronUp className="w-5 h-5 mt-0.5" style={{ color: 'var(--text-secondary)' }} />}
-        </button>
-      ) : (
-        <div className="shrink-0 flex justify-center pt-2 pb-1">
-          <span className="w-10 h-1 rounded-full" style={{ background: 'var(--text-muted)' }} />
-        </div>
-      )}
+      {/* Ручка — кнопка 44px в обоих режимах (активное ведение и выбор цели). */}
+      <button type="button" onClick={toggleSheet}
+        aria-label={sheetOpen ? 'Свернуть приборы' : 'Развернуть приборы'} aria-expanded={sheetOpen}
+        className="shrink-0 w-full flex flex-col items-center justify-center pt-2 pb-1 min-h-[44px]">
+        <span className="w-10 h-1 rounded-full" style={{ background: 'var(--text-muted)' }} />
+        {sheetOpen
+          ? <ChevronDown className="w-5 h-5 mt-0.5" style={{ color: 'var(--text-secondary)' }} />
+          : <ChevronUp className="w-5 h-5 mt-0.5" style={{ color: 'var(--text-secondary)' }} />}
+      </button>
       {/* Тело листа — единственная прокручиваемая часть. */}
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
       <div className="px-4 pb-4 flex flex-col items-center gap-6 max-w-sm mx-auto w-full">
@@ -4793,7 +4920,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
                   {([['foot', 'Пешком'], ['car', 'На машине']] as const).map(([m, label]) => (
                     <button key={m} onClick={() => changeTravelMode(m)}
                       aria-pressed={travelMode === m}
-                      className="text-xs font-medium px-3 py-1.5"
+                      className="text-xs font-medium px-3 min-h-[44px] inline-flex items-center"
                       style={travelMode === m
                         ? { background: 'color-mix(in srgb, var(--success) 12%, transparent)', color: 'var(--success)' }
                         : { color: 'var(--text-muted)' }}>
@@ -4802,7 +4929,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
                   ))}
                 </div>
                 <button onClick={openRouteModal}
-                  className="inline-flex items-center gap-1 text-xs font-medium px-3 py-1.5 rounded-lg"
+                  className="inline-flex items-center gap-1 text-xs font-medium px-3 min-h-[44px] rounded-lg"
                   style={{ background: 'color-mix(in srgb, var(--success) 10%, transparent)', color: 'var(--success)', border: '1px solid color-mix(in srgb, var(--success) 20%, transparent)' }}>
                   Сменить маршрут <ChevronRight className="w-3.5 h-3.5" />
                 </button>
@@ -5077,7 +5204,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
                   : `Карта сохранена · ${savedMapSummary(savedMap)}`}
               </span>
               {mapPlan && (
-                <button onClick={() => { const id = crumbsRouteRef.current; if (id) void saveMap(id); }}
+                <button onClick={() => { const id = activeRouteId(); if (id) void saveMap(id); else setSaveMapError('Маршрут не выбран — выберите маршрут и повторите'); }}
                   className="underline underline-offset-2" style={{ color: 'var(--ocean)' }}>
                   Обновить
                 </button>
@@ -5136,7 +5263,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
             </div>
           ) : mapPlan ? (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <button onClick={() => { const id = crumbsRouteRef.current; if (id) void saveMap(id); }}
+              <button onClick={() => { const id = activeRouteId(); if (id) void saveMap(id); else setSaveMapError('Маршрут не выбран — выберите маршрут и повторите'); }}
                 className="inline-flex items-center gap-1.5 font-semibold px-3 py-1.5 rounded-lg"
                 style={{
                   background: 'color-mix(in srgb, var(--success) 10%, transparent)',
@@ -6098,6 +6225,7 @@ export function PlanningClient({ mapPackBaseUrl = null, intro = null }: Planning
       if (next === 'trail') url.searchParams.set('mode', 'trail');
       else url.searchParams.delete('mode');
       window.history.replaceState(null, '', url.toString());
+      window.dispatchEvent(new Event('vedar:planning-tab'));
     } catch { /* URL не обновился — не повод ломать переключение */ }
   }
 
@@ -6122,6 +6250,18 @@ export function PlanningClient({ mapPackBaseUrl = null, intro = null }: Planning
     return () => ro.disconnect();
   }, [tab]);
 
+  useEffect(() => {
+    if (tab !== 'trail') return;
+    const prevHtml = document.documentElement.style.overscrollBehavior;
+    const prevBody = document.body.style.overscrollBehavior;
+    document.documentElement.style.overscrollBehavior = 'none';
+    document.body.style.overscrollBehavior = 'none';
+    return () => {
+      document.documentElement.style.overscrollBehavior = prevHtml;
+      document.body.style.overscrollBehavior = prevBody;
+    };
+  }, [tab]);
+
   function handleStartTrail(routeId: string) {
     // «Начать» по ДРУГОМУ маршруту — с начала; по тому же, что уже идёт, —
     // продолжение (прогресс старше суток всё равно не восстановится).
@@ -6137,15 +6277,22 @@ export function PlanningClient({ mapPackBaseUrl = null, intro = null }: Planning
     // в потоке её нет, и до 22.11 полоса вкладок липла на 56px (на 8px под
     // шапкой), а начало вкладки — видимый H1 «Подготовка к походу» — уезжало
     // под шапку и полосу. Отступ на высоту шапки и липкость ровно под ней.
-    <div className="min-h-screen bg-[var(--bg-primary)] text-[var(--text-primary)]"
+    <div className={tab === 'trail'
+        ? 'h-[100dvh] overflow-hidden overscroll-none flex flex-col bg-[var(--bg-primary)] text-[var(--text-primary)]'
+        : 'min-h-screen bg-[var(--bg-primary)] text-[var(--text-primary)]'}
       style={tab === 'planning' ? { paddingTop: 'var(--header-h)' } : undefined}
       data-planning-root>
       {tab === 'planning' && <Header />}
 
       {/* Tab bar */}
-      <div ref={tabBarRef} className="sticky z-40"
-        style={{ top: tab === 'planning' ? 'var(--header-h)' : 0, background: tab === 'trail' ? 'var(--bg-primary)' : 'var(--bg-card)', borderBottom: `1px solid ${tab === 'trail' ? 'var(--bg-card)' : 'var(--border)'}` }}>
-        <div className={`max-w-2xl mx-auto flex gap-0 ${tab === 'trail' ? 'pl-1 pr-4' : 'px-4'}`}>
+      <div ref={tabBarRef} className="sticky z-40 shrink-0"
+        style={{
+          top: tab === 'planning' ? 'var(--header-h)' : 0,
+          paddingTop: tab === 'trail' ? 'env(safe-area-inset-top)' : undefined,
+          background: tab === 'trail' ? 'var(--bg-primary)' : 'var(--bg-card)',
+          borderBottom: `1px solid ${tab === 'trail' ? 'var(--bg-card)' : 'var(--border)'}`,
+        }}>
+        <div role="tablist" aria-label="Режимы планирования и навигатора" className={`max-w-2xl mx-auto flex gap-0 ${tab === 'trail' ? 'pl-1 pr-4' : 'px-4'}`}>
           {/* Домой (владелец 26.09: «маленький косячок — нет домой»). На
               «На маршруте» нет ни общей шапки, ни нижнего меню — выйти с
               экрана было некуда, кроме кнопки браузера. Цель 44 px. */}
@@ -6159,6 +6306,8 @@ export function PlanningClient({ mapPackBaseUrl = null, intro = null }: Planning
             </Link>
           )}
           <button
+            role="tab"
+            aria-selected={tab === 'planning'}
             onClick={() => switchTab('planning')}
             className={`flex items-center gap-2 px-3 min-[440px]:px-5 py-3 text-sm font-medium whitespace-nowrap border-b-2 transition-colors ${
               tab === 'planning'
@@ -6169,6 +6318,8 @@ export function PlanningClient({ mapPackBaseUrl = null, intro = null }: Planning
             <Navigation className="w-4 h-4 hidden min-[400px]:block" /> Планирование
           </button>
           <button
+            role="tab"
+            aria-selected={tab === 'trail'}
             onClick={() => switchTab('trail')}
             className={`flex items-center gap-2 px-3 min-[440px]:px-5 py-3 text-sm font-medium whitespace-nowrap border-b-2 transition-colors ${
               tab === 'trail'
