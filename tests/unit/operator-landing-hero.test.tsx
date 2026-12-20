@@ -245,6 +245,18 @@ describe('первый экран страницы компании — ренд
     expect(hero.querySelector('dl')?.textContent).not.toMatch(/сезон/);
   });
 
+  it('без hero_image и gallery берёт обложкой снимок первого тура с фото (без серого прямоугольника)', async () => {
+    await renderPage(
+      { ...PROFILE, hero_image: null, gallery: [], gallery_credits: { '/api/images/s3/photos/gid/tour1.jpg': 'Гид Тестовый' } },
+      [tour({ id: 't-1', slug: 'tour-1', base_price: '15000', season_start: '01.07.2027', season_end: '30.09.2027', photos: ['/api/images/s3/photos/gid/tour1.jpg'] })],
+    );
+    const hero = screen.getByRole('heading', { level: 1 }).closest('section') as HTMLElement;
+    const img = hero.querySelector('img');
+    expect(img).not.toBeNull();
+    expect(img?.getAttribute('src')).toContain('/api/images/s3/photos/gid/tour1.jpg');
+    expect(hero.textContent).toContain('Фото: Гид Тестовый');
+  });
+
   it('подписи автора нет в записи — подписи нет; туров нет — плиток нет', async () => {
     await renderPage({ ...PROFILE, gallery_credits: {} }, []);
     const hero = screen.getByRole('heading', { level: 1 }).closest('section') as HTMLElement;

@@ -28,6 +28,8 @@ import { isOutsideKraiSources } from '@/lib/safety/kuril-north';
 import { decodeAlertText } from '@/lib/safety/alert-text';
 import { placeDayStatus, type PlaceDayLevel } from '@/lib/safety/place-day-status';
 import { placeDayAnswer } from '@/lib/safety/place-day-words';
+import { REGIONAL_MCHS_RED_TITLE, REGIONAL_MCHS_YELLOW_TITLE } from '@/lib/places/place-status-view';
+import type { PlaceStatusReason } from '@/lib/safety/place-day-status';
 import { locationTypeLabelLower } from '@/lib/places/location-types';
 import { ruPlacePath } from '@/lib/zh/pages';
 import { logText } from '@/lib/log/log-text';
@@ -120,6 +122,15 @@ export interface LandingPlace {
   /** Ответ словами карточки места: «Сегодня там опасно», «Серьёзных предупреждений нет». */
   answer: string;
   /**
+   * Цвет дало краевое предупреждение МЧС (regional_mchs, regional_ban,
+   * regional_critical), а не своя опасность места. Тогда answer — заголовок
+   * плашки карточки места («По краю действует предупреждение МЧС»), а блок
+   * говорит об этом одной спокойной строкой над списком (20.12).
+   */
+  regional: boolean;
+  /** Причина цвета, записанная пересчётом, — чтобы блок знал, краевая ли она. */
+  statusReason: PlaceStatusReason | null;
+  /**
    * Первое записанное предупреждение или причина закрытия; у «не знаем» —
    * предупреждение последнего пересчёта с рамкой «В последнем пересчёте:», как на
    * карточке места. Нет — null, своего не придумываем.
@@ -160,6 +171,14 @@ export function landingPlace(r: LandingPlaceRow, now: number): LandingPlace {
     reason: r.status_reason,
   }, now);
   const alerts = alertsOf(r);
+  // Краевое предупреждение МЧС — словами плашки самой карточки места
+  // (разделение 19.12, #4399): «По краю действует предупреждение МЧС» или
+  // «Экстренное предупреждение МЧС по краю», а не «Сегодня там опасно».
+  const regional = (day.level === 'yellow' && day.reason === 'regional_mchs')
+    || (day.level === 'red' && (day.reason === 'regional_ban' || day.reason === 'regional_critical'));
+  const answer = regional
+    ? (day.level === 'red' ? REGIONAL_MCHS_RED_TITLE : REGIONAL_MCHS_YELLOW_TITLE)
+    : placeDayAnswer(day, alerts.length);
   const note = r.alert_message?.trim() || null;
   // У «не знаем» прошлое предупреждение не роняется (тихо уронить ещё
   // действующее опаснее, чем показать его с рамкой давности — карточка места),
@@ -175,7 +194,9 @@ export function landingPlace(r: LandingPlaceRow, now: number): LandingPlace {
     href: ruPlacePath({ id: r.place_id, slug: r.place_slug, ark_id: r.place_ark_id }),
     type: r.location_type ? locationTypeLabelLower(r.location_type) : null,
     level: day.level,
-    answer: placeDayAnswer(day, alerts.length),
+    answer,
+    regional,
+    statusReason: day.reason ?? null,
     reason,
     statusAt: r.status_at,
     parkSeason: day.parkSeason === true,

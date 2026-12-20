@@ -319,10 +319,20 @@ export default async function OperatorProfilePage(
   const gallery   = extractGallery(profile.gallery);
   const faq       = landingFaq(extractFaq(profile.faq)).map((x) => ({ q: stripSmallGroups(x.q), a: stripSmallGroups(x.a) }));
 
-  const heroImage = displayHero(profile.slug, profile.hero_image ?? gallery[0] ?? null);
+  const storedHero = displayHero(profile.slug, profile.hero_image ?? gallery[0] ?? null);
   // Места туров и их статусы читаются вместе с турами; отказ мест страницу не роняет (третий исход).
   const [tours, landingPlaces] = await Promise.all([getOperatorTours(profile.id), loadLandingPlaces(profile.id)]);
-  const heroCredit = heroImage ? galleryCaptions(profile.slug, [heroImage], profile.gallery_credits)[0] : null;
+  // Ни обложки, ни снимков галереи у компании нет — на первом экране стоял
+  // пустой серый прямоугольник со значком метки (Андрей Запорожец, проверка
+  // 390×844 19.12). Тогда обложкой служит снимок первого её тура, у которого
+  // снимок есть: это её собственный кадр, уже показанный ниже в «Турах».
+  const tourHero = storedHero ? null : tours.map(tourImage).find((u): u is string => Boolean(u && u.trim())) ?? null;
+  const heroImage = storedHero ?? tourHero;
+  // Подпись автора обложки из снимка тура — та же записанная, что у главной
+  // карточки тура; у снимков «Камчатской рыбалки» подписей нет (05.12).
+  const heroCredit = !heroImage ? null
+    : tourHero ? (NO_GALLERY_CREDITS_SLUGS.has(profile.slug) ? null : tourPhotoCaptions([heroImage], profile.gallery_credits)[0] ?? null)
+    : galleryCaptions(profile.slug, [heroImage], profile.gallery_credits)[0];
   const galleryCaptionList = galleryCaptions(profile.slug, gallery, profile.gallery_credits);
   const heroTiles = landingHeroTiles(tours, kamchatkaDayKey(new Date()));
   const { line: heroLineRaw, about: aboutRaw } = landingHeroLine(profile.short_description, profile.description);
