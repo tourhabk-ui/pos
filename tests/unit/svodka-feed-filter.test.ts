@@ -1,0 +1,184 @@
+/**
+ * Фильтр бытовых городских выездов МЧС и дедупликация похожих строк
+ * «Что меняет планы» на /svodka (снимок 21.12.2026).
+ */
+import { describe, it, expect } from 'vitest';
+import {
+  isNonTravelDomesticIncident,
+  nearDuplicateRelation,
+  filterAndDedupeFeedRows,
+} from '@/lib/safety/feed-filter';
+import { classifyMchsItem } from '@/lib/services/safety/seismic-parser';
+import { rejectedGenre } from '@/lib/services/safety/alert-prune';
+import { svodkaText, type Svodka } from '@/lib/svodka/svodka';
+
+const PUB = 'Sun, 20 Dec 2026 18:00:00 +1200';
+
+// Настоящие строки с живой /svodka (21.12.2026)
+const ROAD_BLIZZARD =
+  'Движение закрыто в связи с ограниченной видимостью, снежными осадками, сильным ветром и метелью';
+const WINTER_ROAD =
+  'Временно ограничено движение для легкового транспорта на участке автозимника продлённого действия «Анавгай — Палана»';
+const DOMESTIC_AMBULANCE =
+  'В Петропавловске-Камчатском спасатели МЧС России помогли бригаде скорой помощи транспортировать больного';
+const WIND_ORANGE = 'Росгидромет: ветер — оранжевый уровень (юг края)';
+const AVALANCHE = 'Лавинная опасность';
+const PALANA_ROAD =
+  'Дорога на Палану вновь закрыта, сообщили в Камчатском управлении автодорог.';
+const SHIVELUCH_GENERAL =
+  'На Камчатке зафиксирован пепловый выброс из вулкана Шивелуч: в нескольких населённых пунктах не исключается выпадение незначительного количества пепла';
+const SHIVELUCH_DISTRICTS =
+  'На Камчатке зафиксирован пепловый выброс из вулкана Шивелуч: в нескольких населенных пунктах Усть-Камчатского и Быстринского округов не исключается выпадение незначительного количества пепла';
+
+describe('бытовые городские выезды МЧС отсеиваются', () => {
+  it('помощь бригаде скорой помощи в ПК отсеивается и на приёме, и на чистке, и в ленте', () => {
+    expect(isNonTravelDomesticIncident(DOMESTIC_AMBULANCE)).toBe(true);
+    expect(
+      classifyMchsItem('vk_mchs/test-amb', DOMESTIC_AMBULANCE, DOMESTIC_AMBULANCE, PUB, 'https://vk.com/x'),
+    ).toBeNull();
+    expect(rejectedGenre(DOMESTIC_AMBULANCE, DOMESTIC_AMBULANCE)).toBe('rescue_report');
+  });
+
+  it('адресная помощь, вскрытие дверей, бытовые пожары в квартирах и гаражах отсеиваются', () => {
+    const domestic = [
+      'Спасатели МЧС России оказали адресную помощь пенсионерке в Петропавловске-Камчатском',
+      'В Петропавловске-Камчатском спасатели вскрыли входную дверь квартиры, где находился пожилой человек',
+      'Пожарные ликвидировали возгорание в гараже в Елизове',
+      'Пожар в квартире многоквартирного дома на ул. Океанской потушен',
+      'Спасатели помогли медикам донести пациента до машины скорой помощи',
+    ];
+    for (const line of domestic) {
+      expect(isNonTravelDomesticIncident(line), line).toBe(true);
+    }
+  });
+
+  it('если рядом есть реальная дорога/метель/лавина/циклон — строка сохраняется', () => {
+    const withRealWarning = [
+      'Из-за метели и перекрытия дороги в Елизове спасатели помогли бригаде скорой помощи добраться до пациента',
+      'В условиях охотоморского циклона и штормового предупреждения спасатели оказали адресную помощь жителям',
+    ];
+    for (const line of withRealWarning) {
+      expect(isNonTravelDomesticIncident(line), line).toBe(false);
+    }
+  });
+
+  it('настоящие туристические и природные предупреждения сохраняются без потерь', () => {
+    const real = [
+      ROAD_BLIZZARD,
+      WINTER_ROAD,
+      WIND_ORANGE,
+      AVALANCHE,
+      PALANA_ROAD,
+      SHIVELUCH_GENERAL,
+      SHIVELUCH_DISTRICTS,
+      'Природные парки «Налычево» и «Южно-Камчатский» закрыты для посещения',
+      'К берегам Камчатки приближается охотоморский циклон: ожидается ветер до 34 м/с',
+      'Землетрясение магнитудой 5.4 зафиксировано у берегов Камчатки',
+    ];
+    for (const line of real) {
+      expect(isNonTravelDomesticIncident(line), line).toBe(false);
+    }
+  });
+});
+
+describe('дедупликация почти одинаковых строк МЧС по одному событию', () => {
+  it('схлопывает общую строку Шивелуча и уточнённую с округами, оставляя конкретную', () => {
+    expect(nearDuplicateRelation(SHIVELUCH_GENERAL, SHIVELUCH_DISTRICTS)).toBe('b_refines');
+    expect(nearDuplicateRelation(SHIVELUCH_DISTRICTS, SHIVELUCH_GENERAL)).toBe('a_refines');
+
+    // Общая первой -> заменяется уточнённой на той же позиции
+    const res1 = filterAndDedupeFeedRows([
+      { title: SHIVELUCH_GENERAL, zones: ['kluchevskaya'] },
+      { title: SHIVELUCH_DISTRICTS, zones: ['esso'] },
+    ]);
+    expect(res1).toHaveLength(1);
+    expect(res1[0].title).toBe(SHIVELUCH_DISTRICTS);
+    expect(res1[0].zones).toEqual(['esso', 'kluchevskaya']);
+
+    // Уточнённая первой -> остаётся уточнённой
+    const res2 = filterAndDedupeFeedRows([
+      { title: SHIVELUCH_DISTRICTS, zones: ['esso'] },
+      { title: SHIVELUCH_GENERAL, zones: ['kluchevskaya'] },
+    ]);
+    expect(res2).toHaveLength(1);
+    expect(res2[0].title).toBe(SHIVELUCH_DISTRICTS);
+    expect(res2[0].zones).toEqual(['esso', 'kluchevskaya']);
+  });
+
+  it('нормализует ё/е и обрезанные копии с многоточием', () => {
+    const res = filterAndDedupeFeedRows([
+      { title: 'Населённых пунктах Усть-Камчатского округа объявлен режим повышенной готовности' },
+      { title: 'Населенных пунктах Усть-Камчатского округа объявлен режим повышенной готовности.' },
+    ]);
+    expect(res).toHaveLength(1);
+
+    const trunc = filterAndDedupeFeedRows([
+      { title: 'На Камчатке зафиксирован пепловый выброс из вулкана…' },
+      { title: SHIVELUCH_DISTRICTS },
+    ]);
+    expect(trunc).toHaveLength(1);
+    expect(trunc[0].title).toBe(SHIVELUCH_DISTRICTS);
+  });
+
+  it('не склеивает разные события (другой вулкан, короткая строка, разные дороги)', () => {
+    const bezy =
+      'На Камчатке зафиксирован пепловый выброс из вулкана Безымянный: в нескольких населенных пунктах Усть-Камчатского округа не исключается выпадение незначительного количества пепла';
+    expect(nearDuplicateRelation(SHIVELUCH_DISTRICTS, bezy)).toBeNull();
+    expect(nearDuplicateRelation(WINTER_ROAD, PALANA_ROAD)).toBeNull();
+    expect(nearDuplicateRelation(AVALANCHE, 'Лавинная опасность в Елизовском районе')).toBeNull();
+  });
+});
+
+describe('снимок /svodka 21.12.2026 целиком', () => {
+  it('убирает скорую и дубль Шивелуча, оставляет все реальные предупреждения в списке и тексте пересылки', () => {
+    const raw = [
+      { title: ROAD_BLIZZARD },
+      { title: WINTER_ROAD },
+      { title: DOMESTIC_AMBULANCE },
+      { title: WIND_ORANGE },
+      { title: AVALANCHE },
+      { title: PALANA_ROAD },
+      { title: SHIVELUCH_GENERAL },
+      { title: SHIVELUCH_DISTRICTS },
+    ];
+    const cleaned = filterAndDedupeFeedRows(raw);
+    const titles = cleaned.map((r) => r.title);
+
+    expect(titles).toEqual([
+      ROAD_BLIZZARD,
+      WINTER_ROAD,
+      WIND_ORANGE,
+      AVALANCHE,
+      PALANA_ROAD,
+      SHIVELUCH_DISTRICTS,
+    ]);
+    expect(titles).not.toContain(DOMESTIC_AMBULANCE);
+    expect(titles).not.toContain(SHIVELUCH_GENERAL);
+
+    const svodka: Svodka = {
+      dateLabel: '21 декабря',
+      generatedAt: '2026-12-20T19:59:00.000Z',
+      safety: {
+        hasAlert: true,
+        maxSeverity: 2,
+        activeCount: 55,
+        topTitle: ROAD_BLIZZARD,
+        topType: 'road_closure',
+        dataUpdatedAt: null,
+        source: 'МЧС России по Камчатскому краю (VK)',
+        feedCount: titles.length,
+        feedTitles: titles,
+      },
+      volcanoes: { sources: 'KVERT', complete: true, more: 0, items: [] },
+      weather: [],
+    };
+    const text = svodkaText(svodka);
+    expect(text).not.toContain('скорой помощи');
+    expect(text).toContain(ROAD_BLIZZARD);
+    expect(text).toContain(WINTER_ROAD);
+    expect(text).toContain(WIND_ORANGE);
+    expect(text).toContain(AVALANCHE);
+    expect(text).toContain(SHIVELUCH_DISTRICTS);
+    expect(text.split('пепловый выброс из вулкана Шивелуч').length - 1).toBe(1);
+  });
+});

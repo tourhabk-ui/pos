@@ -21,6 +21,7 @@ import { BAN_AUDIENCE, BAN_VERB } from '@/lib/services/safety/tourist-ban';
 import { datedWarningHours, DATED_WARNING_TYPES, namedDayEnded, untilWarningMatch } from '@/lib/safety/dated-warning';
 import { warningSystemTest, warningTestHours } from '@/lib/safety/warning-system-test';
 import { isPastForecast, isWarningEnded } from '@/lib/safety/resolution-notice';
+import { isNonTravelDomesticIncident } from '@/lib/safety/feed-filter';
 import { KRAI_SOUTH_ZONE, namesKraiSouth } from '@/lib/safety/krai-south';
 import { KRAI_COMMANDER_ZONE, KRAI_FAR_ZONES, KRAI_KORYAK_ZONE } from '@/lib/safety/krai-far';
 import { KRAI_WIDE_ZONES } from '@/lib/safety/alert-zones';
@@ -3140,7 +3141,7 @@ export function classifyMchsItem(
   // Найдены переписью вердиктов 10.08: вместе они давали «Не сегодня» на 144
   // маршрутах из 421, причём всё содержательное из бюллетеня приходит тем же
   // фидом отдельными предупреждениями. Подробности — у функций.
-  if (isDailyBulletin(text) || isRescueOperationReport(text) || isServiceStatistics(text) || isAnniversaryPost(text) || isServiceDuties(text)) {
+  if (isDailyBulletin(text) || isRescueOperationReport(text) || isNonTravelDomesticIncident(text) || isServiceStatistics(text) || isAnniversaryPost(text) || isServiceDuties(text)) {
     return null;
   }
   // Встреча службы с детьми, экскурсия, награда, итоги (#3487): рассказ о

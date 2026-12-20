@@ -37,6 +37,7 @@
 
 import { isDailyBulletin, isRescueOperationReport, isServiceStatistics, isServiceDuties, isRetrospectivePost, isPublicOutreachPost } from '@/lib/services/safety/seismic-parser';
 import { isPastForecast, isWarningEnded } from '@/lib/safety/resolution-notice';
+import { isNonTravelDomesticIncident } from '@/lib/safety/feed-filter';
 import { UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
 import { alertLineIsTitleSql } from '@/lib/safety/alert-line';
 
@@ -61,7 +62,7 @@ export function emptyGenreCounts(): Record<RejectedGenre, number> {
  */
 function genreOf(text: string): RejectedGenre | null {
   if (isDailyBulletin(text)) return 'daily_bulletin';
-  if (isRescueOperationReport(text)) return 'rescue_report';
+  if (isRescueOperationReport(text) || isNonTravelDomesticIncident(text)) return 'rescue_report';
   // 07.09: отчёт службы о собственной работе за сутки. На главной висели
   // «привлекались один раз» и «…два раза» — счёт выездов там, где стоят угрозы.
   if (isServiceStatistics(text)) return 'service_statistics';

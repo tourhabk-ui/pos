@@ -34,6 +34,7 @@ import { alertDayLabel } from '@/lib/safety/alert-dates';
 import { decodeAlertText, decodeAlertTextOpt } from '@/lib/safety/alert-text';
 import { PARK_UNKNOWN_MAX_DAYS } from '@/lib/safety/park-closure-terms';
 import { FEED_ALERT_TYPES, isFeedAlertType } from '@/lib/services/safety/feed-types';
+import { filterAndDedupeFeedRows } from '@/lib/safety/feed-filter';
 
 export interface CurrentSafetyStatus {
   hasAlert: boolean;
@@ -252,13 +253,17 @@ export async function getCurrentSafetyStatus(): Promise<CurrentSafetyStatus | nu
         ) t
         ORDER BY severity DESC, created_at DESC
       `, [[...FEED_ALERT_TYPES]]);
-      feedCount = feed.rows.length;
-      feedTitles = feed.rows.slice(0, AGENT_FEED_TITLES_LIMIT).map((r) => decodeAlertText(r.title));
-      feedBasis = feed.rows.slice(0, AGENT_FEED_TITLES_LIMIT).map((r) => basisOf(r));
+      const cleanedFeed = filterAndDedupeFeedRows(
+        feed.rows.map((r) => ({ ...r, title: decodeAlertText(r.title) })),
+      );
+      feedCount = cleanedFeed.length;
+      const topFeed = cleanedFeed.slice(0, AGENT_FEED_TITLES_LIMIT);
+      feedTitles = topFeed.map((r) => r.title);
+      feedBasis = topFeed.map((r) => basisOf(r));
       // Время в external_alerts — стенное UTC у всех писателей (миграция
       // external_alerts_utc_wall перевела ручные записи, писавшие NOW() в
       // поясе сессии; UTC_WALL_NOW_SQL держит это дальше).
-      feedWhen = feed.rows.slice(0, AGENT_FEED_TITLES_LIMIT).map((r) => {
+      feedWhen = topFeed.map((r) => {
         const origin = alertOrigin(r.external_id, r.source_url)?.key;
         return {
           createdAt: r.created_iso,
@@ -267,7 +272,7 @@ export async function getCurrentSafetyStatus(): Promise<CurrentSafetyStatus | nu
           ...(origin === 'park_unknown' ? { derived: true } : {}),
         };
       });
-      feedZones = feed.rows.slice(0, AGENT_FEED_TITLES_LIMIT).map((r) => (Array.isArray(r.zones) ? r.zones : []));
+      feedZones = topFeed.map((r) => (Array.isArray(r.zones) ? r.zones : []));
     } catch (err) {
       console.error('[current-status] лента предупреждений не прочитана:', err instanceof Error ? err.message : err);
     }
