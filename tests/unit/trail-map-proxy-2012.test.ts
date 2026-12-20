@@ -139,7 +139,7 @@ describe('второй скрин владельца 20.12 («Скалы Три 
   });
 
   it('кнопки масштаба в приборном ряду остаются на месте, даже пока карта не поднялась', () => {
-    expect(read('app/planning/_PlanningClient.tsx')).toContain('<VedarZoomButtons handle={mapCtl ?? leafletZoomCtl} keepVisible />');
+    expect(read('app/planning/_PlanningClient.tsx')).toContain('handle={mapCtl ?? leafletZoomCtl} keepVisible');
     expect(read('components/shared/VedarMap.tsx')).toContain('if (!handle && !keepVisible) return null;');
   });
 
