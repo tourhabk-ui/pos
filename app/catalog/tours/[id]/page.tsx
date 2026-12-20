@@ -103,10 +103,12 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       ...TOUR_TITLE_TAILS,
     ])),
     description: descFinal,
-    alternates: {
-      canonical: `${SITE}${tourPath(tour)}`,
-      ...(zh ? { languages: { ru: `${SITE}${tourPath(tour)}`, 'zh-CN': `${SITE}${zh}`, 'x-default': `${SITE}${tourPath(tour)}` } } : {}),
-    },
+    ...(isServiceTour(tour) ? {} : {
+      alternates: {
+        canonical: `${SITE}${tourPath(tour)}`,
+        ...(zh ? { languages: { ru: `${SITE}${tourPath(tour)}`, 'zh-CN': `${SITE}${zh}`, 'x-default': `${SITE}${tourPath(tour)}` } } : {}),
+      },
+    }),
     openGraph: {
       title: metaTitle,
       description: descFinal,
@@ -247,10 +249,12 @@ export default async function CatalogTourDetailPage({ params }: Props) {
 
   return (
     <>
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: jsonLdHtml(structuredData) }}
-      />
+      {!isServiceTour(tour) && (
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: jsonLdHtml(structuredData) }}
+        />
+      )}
       <TourDetailClient guidePerformer={guidePerformer} compactDates={compactDates} newsChannel={newsChannel} prefill={prefill} tour={clientTour} safetyToday={showSafetyToday ? <TourSafetyToday data={safetyToday} /> : null} curatedFaq={curatedTourFaq({ id: tour.id, slug: (tour as { slug?: string | null }).slug ?? null })} reviews={reviews} askSeatsFirst={askSeatsFirst} seasonWindow={seasonWindow} seasonNote={seasonNote} anyDate={anyDate} placeOffers={placeOffers} calendarRange={calendarRangeOf(dates?.first, dates?.last)} promotions={promotions} closure={tourClosure((tour as { slug?: string | null }).slug)} relatedTours={<RelatedTours items={related} />} crossLink={(tour as { slug?: string | null }).slug ? <LandingCrossLink path={`/catalog/tours/${(tour as { slug?: string | null }).slug}`} /> : null} />
     </>
   );

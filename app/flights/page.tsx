@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { Header } from '@/components/layout/Header';
 import BottomNav from '@/components/shared/BottomNav';
 import { FlightBoardView } from '@/components/flights/FlightBoardView';
+import { LandingCrossLink } from '@/components/landings/LandingCrossLink';
 import { kamchatkaStamp, loadPkcBoard } from '@/lib/flights/pkc-board';
 import { loadAirportMetar } from '@/lib/flights/metar';
 import { defaultOgImages } from '@/lib/seo/og-image';
@@ -57,6 +58,7 @@ export default async function FlightsPage() {
       <Header />
       <main className="flights-page">
         <FlightBoardView board={board} metar={metar} />
+        <LandingCrossLink path="/flights" />
       </main>
       <BottomNav activePath="/flights" />
     </>

@@ -716,6 +716,33 @@ const nextConfig = {
           { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
         ],
       },
+      // Служебный тур проверки оплаты (решение владельца 11.12 и 21.12):
+      // карточка открывается по прямой ссылке для проверки оплаты, но отдаёт
+      // X-Robots-Tag: noindex, nofollow на уровне HTTP-заголовков.
+      {
+        source: '/catalog/tours/sluzhebnaya-proverka-oplaty-ne-pokupat',
+        headers: [
+          { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
+        ],
+      },
+      {
+        source: '/catalog/tours/sluzhebnaya-proverka-oplaty-ne-pokupat/:path*',
+        headers: [
+          { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
+        ],
+      },
+      {
+        source: '/zh/tours/sluzhebnaya-proverka-oplaty-ne-pokupat',
+        headers: [
+          { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
+        ],
+      },
+      {
+        source: '/zh/tours/sluzhebnaya-proverka-oplaty-ne-pokupat/:path*',
+        headers: [
+          { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
+        ],
+      },
     ];
     // Узкий вход карты для мини-приложения MAX: CSP страниц плюс мост MAX в
     // script-src. Правило стоит ПОСЛЕ общего: из двух совпавших правил с

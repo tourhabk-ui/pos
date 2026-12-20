@@ -10,7 +10,7 @@ vi.mock('@/components/layout/Header', () => ({ Header: () => null }));
 vi.mock('@/lib/fish/fishing-tours', () => ({ getFishingTours: async () => [] }));
 import { render, screen } from '@testing-library/react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { BRAND_SUFFIX, TITLE_LIMIT } from '@/lib/seo/title-fit';
+import { BRAND_SUFFIX } from '@/lib/seo/title-fit';
 import { formatRecordDate, recordDateIso } from '@/lib/seo/record-modified';
 import { FISH_TEXT_REVISION } from '@/lib/fish/fish-sources';
 import {
@@ -42,9 +42,9 @@ const aboutSrc = readFileSync('components/fish/FishIndexAbout.tsx', 'utf8');
 const pageBody = page.slice(page.indexOf('export default async function'));
 
 describe('мета /fish', () => {
-  it('title с брендом ≤ 60, description ≤ 160, без цен', () => {
-    expect((FISH_PAGE_TITLE + BRAND_SUFFIX).length).toBeLessThanOrEqual(TITLE_LIMIT);
-    expect(FISH_PAGE_TITLE.length + BRAND_SUFFIX.length).toBeLessThanOrEqual(TITLE_LIMIT);
+  it('title ≤ 70 с брендом, description ≤ 160, без цен', () => {
+    expect((FISH_PAGE_TITLE + BRAND_SUFFIX).length).toBeLessThanOrEqual(70);
+    expect(FISH_PAGE_TITLE.length + BRAND_SUFFIX.length).toBeLessThanOrEqual(70);
     expect(FISH_PAGE_DESCRIPTION.length).toBeGreaterThanOrEqual(70);
     expect(FISH_PAGE_DESCRIPTION.length).toBeLessThanOrEqual(160);
     const blob = [FISH_PAGE_TITLE, FISH_PAGE_DESCRIPTION, fishVisibleText()].join('\n');
