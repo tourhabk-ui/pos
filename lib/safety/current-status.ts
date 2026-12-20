@@ -34,6 +34,7 @@ import { alertDayLabel } from '@/lib/safety/alert-dates';
 import { decodeAlertText, decodeAlertTextOpt } from '@/lib/safety/alert-text';
 import { PARK_UNKNOWN_MAX_DAYS } from '@/lib/safety/park-closure-terms';
 import { FEED_ALERT_TYPES, isFeedAlertType } from '@/lib/services/safety/feed-types';
+import { filterAndDedupeFeedRows, isNonTravelDomesticIncident } from '@/lib/safety/feed-filter';
 
 export interface CurrentSafetyStatus {
   hasAlert: boolean;
@@ -218,6 +219,7 @@ export async function getCurrentSafetyStatus(): Promise<CurrentSafetyStatus | nu
     // общее число всё равно верно, и обнулять ответ целиком незачем. Условие и
     // порядок те же, что у ленты сайта (app/_home/data.ts, fetchSafety). На /safety потолок — SAFETY_PAGE_ALERTS_LIMIT, на главной — HOME_ALERTS_LIMIT.
     let feedCount: number | null = null;
+    let domesticDropped = 0;
     let feedTitles: string[] | null = null;
     let feedBasis: (AlertBasis | null)[] | null = null;
     let feedWhen: (FeedWhen | null)[] | null = null;
@@ -252,13 +254,17 @@ export async function getCurrentSafetyStatus(): Promise<CurrentSafetyStatus | nu
         ) t
         ORDER BY severity DESC, created_at DESC
       `, [[...FEED_ALERT_TYPES]]);
-      feedCount = feed.rows.length;
-      feedTitles = feed.rows.slice(0, AGENT_FEED_TITLES_LIMIT).map((r) => decodeAlertText(r.title));
-      feedBasis = feed.rows.slice(0, AGENT_FEED_TITLES_LIMIT).map((r) => basisOf(r));
+      const decodedFeed = feed.rows.map((r) => ({ ...r, title: decodeAlertText(r.title) }));
+      domesticDropped = decodedFeed.filter((r) => isNonTravelDomesticIncident(r.title)).length;
+      const cleanedFeed = filterAndDedupeFeedRows(decodedFeed);
+      feedCount = cleanedFeed.length;
+      const topFeed = cleanedFeed.slice(0, AGENT_FEED_TITLES_LIMIT);
+      feedTitles = topFeed.map((r) => r.title);
+      feedBasis = topFeed.map((r) => basisOf(r));
       // Время в external_alerts — стенное UTC у всех писателей (миграция
       // external_alerts_utc_wall перевела ручные записи, писавшие NOW() в
       // поясе сессии; UTC_WALL_NOW_SQL держит это дальше).
-      feedWhen = feed.rows.slice(0, AGENT_FEED_TITLES_LIMIT).map((r) => {
+      feedWhen = topFeed.map((r) => {
         const origin = alertOrigin(r.external_id, r.source_url)?.key;
         return {
           createdAt: r.created_iso,
@@ -267,7 +273,7 @@ export async function getCurrentSafetyStatus(): Promise<CurrentSafetyStatus | nu
           ...(origin === 'park_unknown' ? { derived: true } : {}),
         };
       });
-      feedZones = feed.rows.slice(0, AGENT_FEED_TITLES_LIMIT).map((r) => (Array.isArray(r.zones) ? r.zones : []));
+      feedZones = topFeed.map((r) => (Array.isArray(r.zones) ? r.zones : []));
     } catch (err) {
       console.error('[current-status] лента предупреждений не прочитана:', err instanceof Error ? err.message : err);
     }
@@ -290,7 +296,7 @@ export async function getCurrentSafetyStatus(): Promise<CurrentSafetyStatus | nu
         byType: byType.rows
           .filter((r) => !isFeedAlertType(r.alert_type))
           .map((r) => ({ type: r.alert_type, count: r.n })),
-        repeats: feedCount === null ? 0 : Math.max(0, feedRows - feedCount),
+        repeats: feedCount === null ? 0 : Math.max(0, feedRows - feedCount - domesticDropped),
       };
     } catch (err) {
       console.error('[current-status] остаток вне ленты не посчитан:', err instanceof Error ? err.message : err);
@@ -348,7 +354,13 @@ export async function getCurrentSafetyStatus(): Promise<CurrentSafetyStatus | nu
       hasAlert: activeCount > 0,
       maxSeverity: parseInt(agg?.max_severity ?? '0'),
       activeCount,
-      topTitle: top?.title != null ? decodeAlertText(top.title) : null,
+      // Бытовой городской выезд не называем «наиболее значимым»: берём
+      // первую строку очищенной ленты (тот же порядок severity DESC).
+      topTitle: top?.title != null
+        ? (isNonTravelDomesticIncident(decodeAlertText(top.title))
+            ? (feedTitles?.[0] ?? null)
+            : decodeAlertText(top.title))
+        : null,
       topType: top?.alert_type ?? null,
       topZones: top ? (Array.isArray(top.affected_zones) ? top.affected_zones : []) : null,
       ...topDepthField(top),
