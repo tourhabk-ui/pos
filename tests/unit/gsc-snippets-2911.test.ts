@@ -39,10 +39,10 @@ describe('каталог /routes: запрос «маршруты к вулка�
 describe('гонка «Берингия»: description — старт 2027 в Мильково (подтверждён организаторами)', () => {
   const l = landingBySlug('gonka-beringiya');
   it('title и description в лимите, H1 и даты в тексте прежние', () => {
-    expect(l.title).toBe('Гонка «Берингия»: даты и где смотреть');
+    expect(l.title).toBe('Гонка «Берингия» 2027: даты, маршрут, где смотреть');
     expect((l.title + BRAND_SUFFIX).length).toBeLessThanOrEqual(TITLE_LIMIT);
     expect(l.description).toBe(
-      'Гонка на собачьих упряжках «Берингия» с 1990 года. В 2027-м старт 27 февраля в Мильково. Заявки — orgeo.ru, календарь — берингия.рф.',
+      'Старт 27 февраля 2027 в Мильково, маршрут Мильково → Палана → Эссо (~1 200 км), дистанции, где смотреть и зимние туры с собачьими упряжками.',
     );
     expect(l.description.length).toBeLessThanOrEqual(160);
     expect(l.h1).toBe('Гонка «Берингия»');

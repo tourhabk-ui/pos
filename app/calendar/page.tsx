@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import CalendarClient from './_CalendarClient';
+import { LandingCrossLink } from '@/components/landings/LandingCrossLink';
 
 export const metadata: Metadata = {
   title: 'Календарь туров',
@@ -8,5 +9,10 @@ export const metadata: Metadata = {
 };
 
 export default function CalendarPage() {
-  return <CalendarClient />;
+  return (
+    <>
+      <CalendarClient />
+      <LandingCrossLink path="/calendar" />
+    </>
+  );
 }

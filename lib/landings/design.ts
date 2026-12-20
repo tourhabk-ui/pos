@@ -274,6 +274,8 @@ export const LANDING_DESIGN: Readonly<Record<string, LandingDesign>> = {
   },
   'sobachi-upryazhki-kamchatka': { hero: PITOMNIK_SOBAKI, og: og('sobachi-upryazhki-kamchatka', 'Упряжка ездовых собак на снегу у домика', LAGUNA) },
   'gonka-beringiya': {
+    toursAfterLead: true,
+    itemListOffers: true,
     hero: { ...PITOMNIK_SOBAKI, caption: 'Ездовые собаки в питомнике. Это не финиш гонки «Берингия».' },
     og: og('gonka-beringiya', 'Упряжка ездовых собак на снегу у домика', LAGUNA),
   },
