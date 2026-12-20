@@ -88,7 +88,7 @@ describe('своя карта принимает жесты', () => {
     expect(MAP).toMatch(/zoomOut: \(\) => map\.zoomOut\(\)/);
     // 24.09 кнопки собраны в одну плашку «+ / зум / −» (field-screen-no-overlap):
     // держится то же — кнопки зовут ручку и подписаны для экранных читалок.
-    expect(MAP).toMatch(/aria-label="Приблизить" onClick=\{\(\) => handle\.zoomIn\(\)\}/);
-    expect(MAP).toMatch(/aria-label="Отдалить" onClick=\{\(\) => handle\.zoomOut\(\)\}/);
+    expect(MAP).toMatch(/aria-label="Приблизить"[^>]* onClick=\{\(\) => handle\??\.zoomIn\(\)\}/);
+    expect(MAP).toMatch(/aria-label="Отдалить"[^>]* onClick=\{\(\) => handle\??\.zoomOut\(\)\}/);
   });
 });

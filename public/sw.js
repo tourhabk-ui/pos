@@ -11,7 +11,7 @@
 // за всю историю. Деплой идёт на каждый пуш в main, с 02.09 их прошло 1301 —
 // столько наборов чанков успело осесть. Впредь копиться не даст эвикция статики
 // (evictOldStaticAssets ниже), а этот бамп разбирает уже накопленное.
-const CACHE_NAME = 'kamchatour-v34';
+const CACHE_NAME = 'kamchatour-v35';
 const MAX_PLACE_PAGES = 30; // последние 30 карточек мест — туристы просматривают маршрут заранее
 const MAX_TOUR_PAGES = 30;  // столько же карточек туров — иначе evictOldTourPages сравнивал с undefined и не чистил ничего
 const MAX_TRIP_PAGES = 10;  // планы поездок /trip/[token] — свой план + пара чужих по ссылкам
@@ -38,7 +38,40 @@ const PACK_CACHE_NAME = 'kh-packs-v1';
 // Отдаётся он глобальным caches.match в ветках плана ниже.
 const SAVED_TRIPS_CACHE_NAME = 'kh-trips-saved-v1';
 function isPackRequest(url) {
-  return url.hostname.endsWith('twcstorage.ru') && url.pathname.includes('/map-packs/');
+  if (url.hostname.endsWith('twcstorage.ru') && url.pathname.includes('/map-packs/')) return true;
+  // Свой домен как посредник (20.12): /map-packs/<файл> — тот же пакет.
+  return url.origin === self.location.origin && url.pathname.startsWith('/map-packs/');
+}
+
+/**
+ * Найти сохранённый файл пакета. До 20.12 страница сохраняла файлы по адресу
+ * хранилища (s3.twcstorage.ru/…/map-packs/<файл>?e=…), теперь просит их у
+ * своего домена (/map-packs/<файл>?e=…). Карта, сохранённая раньше,
+ * обязана открыться офлайн и после смены адреса — поэтому при промахе по
+ * точному адресу ищем в кэше запись с тем же путём /map-packs/<файл> и тем
+ * же запросом.
+ */
+async function matchPack(cache, requestUrl) {
+  const hit = await cache.match(requestUrl);
+  if (hit) return hit;
+  const url = new URL(requestUrl);
+  const at = url.pathname.indexOf('/map-packs/');
+  if (at < 0) return undefined;
+  const tail = url.pathname.slice(at);
+  const keys = await cache.keys();
+  for (const k of keys) {
+    try {
+      const ku = new URL(k.url);
+      const kat = ku.pathname.indexOf('/map-packs/');
+      if (kat >= 0 && ku.pathname.slice(kat) === tail && ku.search === url.search) {
+        return await cache.match(k);
+      }
+    } catch (err) {
+      // Битый ключ кэша — пропускаем, ищем дальше.
+      continue;
+    }
+  }
+  return undefined;
 }
 
 // Массовая закачка тайлов с tile.openstreetmap.org — УБРАНА (владелец 28.08,
@@ -850,7 +883,7 @@ async function servePack(request) {
   let hit;
   try {
     const cache = await caches.open(PACK_CACHE_NAME);
-    hit = await cache.match(request.url);
+    hit = await matchPack(cache, request.url);
   } catch (err) {
     hit = undefined;
   }

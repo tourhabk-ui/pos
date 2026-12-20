@@ -110,6 +110,8 @@ import { PLANNER_NAME } from '@/lib/navigation/tool-names';
 
 /** Ключ памяти «лист развёрнут» (см. sheetOpen). */
 const SHEET_OPEN_KEY = 'field_sheet_open_v1';
+/** Минимальная высота развёрнутого листа с маршрутом: ручка + главная цифра + панель действий + атрибуция. */
+const SHEET_OPEN_MIN_PX = 330;
 
 /** Ключ кэша списка рекомендуемых маршрутов для офлайн-экрана выбора цели (аудит PWA 20.12). */
 const TRAIL_ROUTES_CACHE_KEY = 'vedar_trail_recommended_routes_v1';
@@ -4224,6 +4226,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
             showUserLocation
             lines={vedarLines}
             onDiagnostic={setVedarDiag}
+            diagnosticOutside={!showMap}
             placesVisible={showAllPlaces}
             packs={regionPacks}
             baseRegion={fieldBaseMap.region}
@@ -4496,7 +4499,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
       {!showMap && (hasRoute || isLoadingRoute || mapCtl || leafletZoomCtl) && (
         <div ref={instrumentRowRef} className="relative z-20 flex justify-between items-start px-3 pt-2">
           <div className="flex flex-col gap-2">
-            <VedarZoomButtons handle={mapCtl ?? leafletZoomCtl} />
+            <VedarZoomButtons handle={mapCtl ?? leafletZoomCtl} keepVisible />
             {(coords || waypoints[0]) && (
               <button
                 type="button"
@@ -4592,7 +4595,16 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
           // Пол в 200 px — героическая цифра и панель действий должны
           // оставаться видны даже на совсем низком экране.
           ...(instrumentBottom !== null && !showMap
-            ? { maxHeight: `min(${sheetOpen ? 60 : 32}vh, max(200px, calc(100dvh - ${Math.round(instrumentBottom) + 8}px)))` }
+            ? {
+              maxHeight: `min(${sheetOpen ? 60 : 32}vh, max(200px, calc(100dvh - ${Math.round(instrumentBottom) + 8}px)))`,
+              // Развёрнутый лист не ниже своего содержимого до главной цифры
+              // и панели действий: на невысоком экране (телефон с панелью
+              // браузера) при высокой плашке диагностики потолок падал до
+              // 200 px, и от цифры оставались только верхушки над кнопками
+              // (скрин владельца 20.12). Лучше перекрыть низ приборов, чем
+              // обрезать цифру.
+              ...(sheetOpen && hasRoute ? { minHeight: `min(${SHEET_OPEN_MIN_PX}px, 92dvh)` } : {}),
+            }
             : {}),
           borderTop: '1px solid var(--border)',
           boxShadow: '0 -8px 24px rgba(0,0,0,0.35)',
