@@ -32,8 +32,10 @@ export async function GET(request: NextRequest) {
   const hours = Number.isFinite(rawHours) ? Math.min(168, Math.max(1, Math.round(rawHours))) : 48;
   const tabParam = sp.get('tab') ?? 'people';
   const tab: VisitTab = isVisitTab(tabParam) ? tabParam : 'people';
-  const utmOnly = sp.get('utm') === '1';
-  const nfOnly = sp.get('nf') === '1';
+  // На вкладке «ИИ-краулеры» фильтры «Только с UTM» и «Только 404» скрыты —
+  // выбранные на другой вкладке, они не должны сужать её строки маяка.
+  const utmOnly = tab !== 'ai' && sp.get('utm') === '1';
+  const nfOnly = tab !== 'ai' && sp.get('nf') === '1';
 
   try {
     let withUtm = true;
@@ -54,7 +56,7 @@ export async function GET(request: NextRequest) {
         const days = Math.max(1, Math.ceil(hours / 24));
         const srv = await pool.query<{ hits: number }>(
           `SELECT COALESCE(SUM(hits), 0)::int AS hits FROM ai_crawler_hits_daily
-            WHERE day > (NOW() AT TIME ZONE 'Asia/Kamchatka')::date - $1::int`,
+            WHERE day >= (NOW() AT TIME ZONE 'Asia/Kamchatka')::date - $1::int`,
           [days],
         );
         countsRow.ai = Number(countsRow.ai ?? 0) + Number(srv.rows[0]?.hits ?? 0);
@@ -72,7 +74,7 @@ export async function GET(request: NextRequest) {
         const list = await pool.query(
           `SELECT to_char(day, 'DD.MM') AS day, ua_family, path, status_code, hits
              FROM ai_crawler_hits_daily
-            WHERE day > (NOW() AT TIME ZONE 'Asia/Kamchatka')::date - $1::int
+            WHERE day >= (NOW() AT TIME ZONE 'Asia/Kamchatka')::date - $1::int
             ORDER BY day DESC, hits DESC
             LIMIT 300`,
           [days],
@@ -80,13 +82,13 @@ export async function GET(request: NextRequest) {
         aiServer = list.rows;
         const crawlers = await pool.query(
           `SELECT ua_family, SUM(hits)::int AS hits FROM ai_crawler_hits_daily
-            WHERE day > (NOW() AT TIME ZONE 'Asia/Kamchatka')::date - $1::int
+            WHERE day >= (NOW() AT TIME ZONE 'Asia/Kamchatka')::date - $1::int
             GROUP BY ua_family ORDER BY hits DESC`,
           [days],
         );
         const top = await pool.query(
           `SELECT path, SUM(hits)::int AS hits FROM ai_crawler_hits_daily
-            WHERE day > (NOW() AT TIME ZONE 'Asia/Kamchatka')::date - $1::int
+            WHERE day >= (NOW() AT TIME ZONE 'Asia/Kamchatka')::date - $1::int
             GROUP BY path ORDER BY hits DESC LIMIT 5`,
           [days],
         );

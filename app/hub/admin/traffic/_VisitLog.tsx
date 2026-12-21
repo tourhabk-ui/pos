@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { List } from 'lucide-react';
 import { VISIT_TABS, VISIT_TAB_LABEL, type AiCrawlerRow, type VisitLogRow, type VisitTab } from '@/lib/analytics/visit-log';
 import { utmChip } from '@/lib/analytics/utm';
@@ -39,23 +39,34 @@ export default function VisitLog() {
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
 
+  // Номер последнего запроса: медленный ответ прежней вкладки или фильтра
+  // не должен перезаписать данные уже выбранной вкладки.
+  const requestSeq = useRef(0);
+
   const load = useCallback(async () => {
+    const seq = ++requestSeq.current;
     setError(null);
     try {
       const qs = new URLSearchParams({ hours: '48', tab });
-      if (utmOnly) qs.set('utm', '1');
-      if (nfOnly) qs.set('nf', '1');
+      // Скрытые на вкладке «ИИ-краулеры» фильтры её выдачу не сужают.
+      if (tab !== 'ai' && utmOnly) qs.set('utm', '1');
+      if (tab !== 'ai' && nfOnly) qs.set('nf', '1');
       const res = await fetch(`/api/admin/analytics/visit-log?${qs.toString()}`);
       const json = await res.json();
+      if (seq !== requestSeq.current) return;
       if (json.success) setData(json.data);
       else setError(json.error ?? 'Журнал не загрузился');
     } catch (err) {
+      if (seq !== requestSeq.current) return;
       console.error('[visit-log] журнал не загрузился:', err instanceof Error ? err.message : 'ошибка');
       setError('Журнал не загрузился');
     }
   }, [tab, utmOnly, nfOnly]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    void load();
+    return () => { requestSeq.current += 1; };
+  }, [load]);
 
   const chip = (active: boolean) =>
     `px-2.5 py-1 text-xs rounded-full border transition-colors ${

@@ -15,8 +15,13 @@ export function isTargetStepKind(v: unknown): v is TargetStepKind {
 export function targetStepForPath(path: string | null | undefined): Exclude<TargetStepKind, 'max'> | null {
   if (!path) return null;
   const p = path.split('?')[0].split('#')[0].replace(/\/+$/, '') || '/';
+  // Заявка тура (/catalog/tours/<id>/request) — раньше карточки: шаблон
+  // карточки ниже подошёл бы и к ней, и заявка записалась бы как тур.
+  if (
+    p === '/request' || p.startsWith('/request/') || p === '/trip-request'
+    || /^\/(?:catalog\/)?tours\/[^/]+\/request(?:\/|$)/.test(p)
+  ) return 'request';
   if (/^\/(catalog\/)?tours\/[^/]+/.test(p) || /^\/zh\/tours\/[^/]+/.test(p) || /^\/en\/tours\/[^/]+/.test(p)) return 'tour';
-  if (p === '/request' || p.startsWith('/request/') || p === '/trip-request' || /^\/catalog\/tours\/[^/]+\/request$/.test(p)) return 'request';
   if (p === '/kuzmich' || p.startsWith('/kuzmich/')) return 'kuzmich';
   return null;
 }

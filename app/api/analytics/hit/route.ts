@@ -19,7 +19,7 @@ import { isPlatformBoxIp } from '@/lib/analytics/box-ip';
 import { classifyPageHit } from '@/lib/analytics/visit-class';
 import { stripPathToken, stripUrlToken } from '@/lib/analytics/token-path';
 import { classifyAddressBurst, ENGAGED_DWELL_MS } from '@/lib/analytics/address-burst';
-import { kamchatkaDayBounds } from '@/lib/analytics/kamchatka-day';
+import { kamchatkaDayBounds, shiftDate } from '@/lib/analytics/kamchatka-day';
 import { deviceClass } from '@/lib/analytics/visit-sources';
 import { pageViewUtm } from '@/lib/analytics/utm';
 import { targetStepForPath } from '@/lib/analytics/target-step';
@@ -85,28 +85,40 @@ export async function POST(req: NextRequest) {
   }
 
   // Поздний маркер 404: поправить строку, нового просмотра не создавать.
+  // Строка правится, только если она принадлежит этому же посетителю
+  // (ревью безопасности 21.12): id последовательный, и без этой проверки
+  // чужой просмотр можно было пометить 404 подбором viewId.
   if (parsed.data.notFoundFix === true) {
     if (parsed.data.viewId !== undefined) {
-      await pool.query(
-        `UPDATE page_views SET is_not_found = TRUE WHERE id = $1 AND path = $2`,
-        [String(parsed.data.viewId), path],
-      ).catch((e: { code?: string }) => {
-        console.error('[analytics/hit] флаг 404 не поправлен:', e?.code ?? 'нет SQLSTATE');
-      });
+      await markOwnView(
+        `UPDATE page_views SET is_not_found = TRUE
+          WHERE id = $1 AND path = $2
+            AND (visitor_hash = ANY($3::text[]) OR ip_hash = ANY($4::text[]))`,
+        [String(parsed.data.viewId), path, ownVisitorHashes(req), ownIpHashes(req)],
+        'флаг 404 не поправлен',
+      );
     }
     return NextResponse.json({ ok: true });
   }
 
   // Клик MAX: пометить строку просмотра, нового просмотра не создавать.
+  // Страницы тура, заявки и Кузьмича уже несут свой шаг — клик дописывается
+  // к нему через «+» (tour+max), а не теряется. Повторный клик не дублирует.
+  // Принадлежность строки — как у поправки 404.
   if (parsed.data.maxClick === true) {
-    if (parsed.data.viewId !== undefined && !path.startsWith('/hub/admin')) {
-      await pool.query(
-        `UPDATE page_views SET target_step = 'max' WHERE id = $1 AND path = $2 AND target_step IS NULL`,
-        [String(parsed.data.viewId), path],
-      ).catch((e: { code?: string }) => {
-        if (e?.code === '42703') return;
-        console.error('[analytics/hit] клик MAX не отмечен:', e?.code ?? 'нет SQLSTATE');
-      });
+    if (parsed.data.viewId !== undefined) {
+      await markOwnView(
+        `UPDATE page_views
+            SET target_step = CASE
+              WHEN target_step IS NULL OR target_step = '' THEN 'max'
+              WHEN 'max' = ANY(string_to_array(target_step, '+')) THEN target_step
+              ELSE target_step || '+max'
+            END
+          WHERE id = $1 AND path = $2
+            AND (visitor_hash = ANY($3::text[]) OR ip_hash = ANY($4::text[]))`,
+        [String(parsed.data.viewId), path, ownVisitorHashes(req), ownIpHashes(req)],
+        'клик MAX не отмечен',
+      );
     }
     return NextResponse.json({ ok: true });
   }
@@ -318,4 +330,45 @@ async function addressDayStats(
     if (code !== '42703') console.error('[analytics/hit] сутки адреса не прочитаны:', code);
     return null;
   }
+}
+
+/**
+ * Суточные хэши посетителя этого запроса: сегодняшние сутки UTC и вчерашние —
+ * поправка 404 или клик MAX могут прийти сразу после смены суток, когда строка
+ * просмотра записана ещё вчерашним хэшем.
+ */
+function ownVisitorHashes(req: NextRequest): string[] {
+  const ip = getClientIp(req.headers);
+  const ua = req.headers.get('user-agent') ?? '';
+  const salt = process.env.CRON_SECRET ?? 'vedar';
+  const now = new Date();
+  const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+  return [visitorHash(ip, ua, currentDay(now), salt), visitorHash(ip, ua, currentDay(yesterday), salt)];
+}
+
+/**
+ * Суточные хэши адреса этого запроса (камчатские сутки, сегодня и вчера) —
+ * так же, как их пишет строка просмотра. Нет доверенного адреса — пустой
+ * список: NULL = ANY('{}') не совпадает, и строки без хэша адреса не
+ * открываются всем без заголовка.
+ */
+function ownIpHashes(req: NextRequest): string[] {
+  const trustedIp = getTrustedClientIpOrNull(req.headers);
+  if (!trustedIp) return [];
+  const salt = process.env.CRON_SECRET ?? 'vedar';
+  const { day } = kamchatkaDayBounds();
+  return [ipHash(trustedIp, day, salt), ipHash(trustedIp, shiftDate(day, -1), salt)];
+}
+
+/**
+ * Поправка уже записанной строки просмотра (404, клик MAX). Условие запроса
+ * требует совпадения visitor_hash или ip_hash с хэшами этого запроса
+ * (ревью безопасности 21.12): чужая строка по подобранному viewId не меняется.
+ * Колонки ещё нет — 42703, просмотр важнее пометки.
+ */
+async function markOwnView(sql: string, params: unknown[], what: string): Promise<void> {
+  await pool.query(sql, params).catch((e: { code?: string }) => {
+    if (e?.code === '42703') return;
+    console.error(`[analytics/hit] ${what}:`, e?.code ?? 'нет SQLSTATE');
+  });
 }

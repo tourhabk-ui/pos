@@ -111,6 +111,29 @@ function beaconDwell(id: string, ms: number): void {
   }).catch((err: unknown) => { logSwallowedFailure('page-view', 'доклад времени', err); });
 }
 
+/** Текущий просмотр страницы: промис id строки и отложенный клик по MAX. */
+interface CurrentView {
+  path: string;
+  id: Promise<string | null>;
+  maxPending: boolean;
+}
+
+/** Пометка клика по MAX на строке просмотра. sendBeacon переживает уход со страницы. */
+function sendMaxClick(id: string, path: string | undefined): void {
+  const payload = JSON.stringify({ path, maxClick: true, viewId: id });
+  try {
+    if (navigator.sendBeacon?.('/api/analytics/hit', new Blob([payload], { type: 'application/json' }))) return;
+  } catch (err) {
+    logSwallowedFailure('page-view', 'sendBeacon клика MAX', err);
+  }
+  fetch('/api/analytics/hit', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: payload,
+    keepalive: true,
+  }).catch((err: unknown) => { logSwallowedFailure('page-view', 'клик MAX', err); });
+}
+
 export default function PageViewTracker() {
   const pathname = usePathname();
   const lastPath = useRef<string>('');
@@ -120,6 +143,8 @@ export default function PageViewTracker() {
   const shownAt = useRef<number | null>(null);
   /** Накопленное видимое время: вкладку могут свернуть и вернуть. */
   const visibleMs = useRef(0);
+  /** Просмотр, открытый сейчас: клик по MAX до ответа сервера ждёт его id. */
+  const currentView = useRef<CurrentView | null>(null);
 
   /** Досказать время текущего просмотра. Один просмотр — один доклад. */
   const flushDwell = useRef(() => {
@@ -132,6 +157,8 @@ export default function PageViewTracker() {
 
   useEffect(() => {
     if (!pathname || pathname === lastPath.current) return;
+    // Смена страницы: промис id прежнего просмотра больше не отдаёт id клику.
+    currentView.current = null;
     // Виджет в iframe на сайте партнёра — не визит на Ведар: без этой строки
     // каждый просмотр fishingkam.ru писался в page_views как /widget/<slug>.
     // Сайт партнёра на его домене (22.10) — тоже: там путь «/», и визит
@@ -158,6 +185,14 @@ export default function PageViewTracker() {
     // разметкой и, если маркер появился (потоковая отдача), досылаем поправку
     // по id строки.
     const state = { id: null as string | null, late: false, done: false };
+    // Клик по MAX до возврата id не теряется: он ждёт этот промис.
+    let settleView: (id: string | null) => void = () => undefined;
+    const view: CurrentView = {
+      path: pathname,
+      id: new Promise<string | null>((resolve) => { settleView = resolve; }),
+      maxPending: false,
+    };
+    currentView.current = view;
     const correct = () => {
       if (!state.late || !state.id || state.done) return;
       state.done = true;
@@ -188,8 +223,24 @@ export default function PageViewTracker() {
       }),
     })
       .then(r => r.json())
-      .then((j: { id?: string | null }) => { viewId.current = j?.id ?? null; state.id = viewId.current; correct(); })
-      .catch((err: unknown) => { logSwallowedFailure('page-view', 'просмотр страницы', err); });
+      .then((j: { id?: string | null }) => {
+        // Ответ прежней страницы, пришедший после перехода, не подменяет id новой.
+        if (currentView.current !== view) { settleView(j?.id ?? null); return; }
+        viewId.current = j?.id ?? null;
+        state.id = viewId.current;
+        settleView(state.id);
+        correct();
+        // Страницу уже покинули кликом в MAX в этой же вкладке: id пришёл
+        // позже клика — досылаем пометку сейчас.
+        if (view.maxPending && state.id) {
+          view.maxPending = false;
+          sendMaxClick(state.id, stripPathToken(view.path));
+        }
+      })
+      .catch((err: unknown) => {
+        settleView(null);
+        logSwallowedFailure('page-view', 'просмотр страницы', err);
+      });
     if (nf) return;
     const observer = typeof MutationObserver !== 'undefined'
       ? new MutationObserver(() => {
@@ -214,20 +265,25 @@ export default function PageViewTracker() {
     const onClick = (e: MouseEvent) => {
       const target = e.target instanceof Element ? e.target.closest('a[href]') : null;
       if (!target || !isMaxHref(target.getAttribute('href'))) return;
+      // Путь — тот, что трекер записал в строку просмотра (usePathname):
+      // сервер сверяет его со строкой.
+      const view = currentView.current;
+      if (!view) return;
+      const path = stripPathToken(view.path);
       const id = viewId.current;
-      if (!id) return;
-      const payload = JSON.stringify({ path: stripPathToken(window.location.pathname), maxClick: true, viewId: id });
-      try {
-        if (navigator.sendBeacon?.('/api/analytics/hit', new Blob([payload], { type: 'application/json' }))) return;
-      } catch (err) {
-        logSwallowedFailure('page-view', 'sendBeacon клика MAX', err);
+      if (id) {
+        sendMaxClick(id, path);
+        return;
       }
-      fetch('/api/analytics/hit', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: payload,
-        keepalive: true,
-      }).catch((err: unknown) => { logSwallowedFailure('page-view', 'клик MAX', err); });
+      // id просмотра ещё не вернулся: клик ждёт промис и уходит, когда id придёт.
+      view.maxPending = true;
+      view.id
+        .then((lateId) => {
+          if (!lateId || !view.maxPending) return;
+          view.maxPending = false;
+          sendMaxClick(lateId, path);
+        })
+        .catch((err: unknown) => { logSwallowedFailure('page-view', 'ожидание id для клика MAX', err); });
     };
     document.addEventListener('click', onClick, true);
     return () => document.removeEventListener('click', onClick, true);
