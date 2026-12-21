@@ -16,8 +16,12 @@ const fetchMock = vi.fn();
 vi.stubGlobal('fetch', fetchMock);
 
 function future(daysAhead: number): string {
+  // Берём дни внутри следующего месяца (10 + offset), чтобы два соседних слота
+  // никогда не расходились по разным месяцам в конце текущего месяца (21.12).
   const d = new Date();
-  d.setDate(d.getDate() + daysAhead);
+  d.setDate(1);
+  d.setMonth(d.getMonth() + 1);
+  d.setDate(daysAhead);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 const answer = (slots: unknown[]) => fetchMock.mockResolvedValue({ ok: true, status: 200, json: () => Promise.resolve({ success: true, slots }) });
