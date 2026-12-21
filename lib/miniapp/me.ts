@@ -71,8 +71,8 @@ const ROLE_ORDER: MiniappPartnerRole[] = ['operator', 'guide', 'stay', 'carrier'
 export const ROLE_HOME: Record<MiniappPartnerRole, string> = {
   operator: '/m/cabinet/operator',
   guide: '/m/cabinet/guide',
-  stay: '/m/cabinet/partner',
-  carrier: '/m/cabinet/partner',
+  stay: '/m/cabinet/stay',
+  carrier: '/m/cabinet/carrier',
 };
 
 export const MINIAPP_PARTNER_CATEGORIES_SQL = `

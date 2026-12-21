@@ -255,6 +255,8 @@ export const PUBLIC_API_ROUTES: Record<string, PublicApiMethods> = {
   '/api/miniapp/voucher': ['POST'],
   // P1a (22.12): «кто я» и роли — вход по подписи initData или сессии мини-приложения внутри роута.
   '/api/miniapp/me': ['GET', 'POST'],
+  // P1b (22.12): кабинеты ролей и календарь в 1 тап — вход по сессии мини-приложения внутри роута, POST только JSON со своего origin.
+  '/api/miniapp/partner': ['GET', 'POST'],
 };
 
 /**

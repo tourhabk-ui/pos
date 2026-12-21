@@ -101,7 +101,7 @@ describe('/api/miniapp/me', () => {
   it('initData в теле POST тоже принимается', async () => {
     const r = await resolveMiniappMe(h(), { initData: init(30), platform: 'max' },
       { query: db({ categories: ['stay'] }).query, env: ENV, nowSec: NOW });
-    expect(r.me).toMatchObject({ partner: true, roles: ['stay'], home: '/m/cabinet/partner' });
+    expect(r.me).toMatchObject({ partner: true, roles: ['stay'], home: '/m/cabinet/stay' });
   });
 
   it('сессия читается, даже когда initData протухла (> 5 минут)', async () => {

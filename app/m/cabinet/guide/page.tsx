@@ -1,6 +1,6 @@
-import { GuideScreen } from '@/components/miniapp/app/roles';
+import { PartnerRoleScreen } from '@/components/miniapp/app/partner-roles';
 
-/** 10 Гид: двери в кабинет на сайте и в чат бота. */
-export default function MiniAppGuideScreenPage() {
-  return <GuideScreen />;
+/** P1b: экран роли «guide» в мини-приложении MAX. */
+export default function Page() {
+  return <PartnerRoleScreen role="guide" />;
 }

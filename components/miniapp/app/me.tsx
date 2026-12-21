@@ -33,8 +33,8 @@ const PARTNER_ROLES: PartnerRole[] = ['operator', 'guide', 'stay', 'carrier'];
 const ROLE_VIEW: Record<PartnerRole, { title: string; href: string; icon: typeof Home; sub: string }> = {
   operator: { title: 'Туроператор', href: '/m/cabinet/operator', icon: Mountain, sub: 'заявки, бронирования, календарь' },
   guide: { title: 'Гид', href: '/m/cabinet/guide', icon: Users, sub: 'входящие, расписание, мои туры' },
-  stay: { title: 'Жильё', href: '/m/cabinet/partner', icon: Home, sub: 'входящие и календарь жилья' },
-  carrier: { title: 'Перевозчик и прокат', href: '/m/cabinet/partner', icon: Truck, sub: 'трансфер и прокат авто' },
+  stay: { title: 'Жильё', href: '/m/cabinet/stay', icon: Home, sub: 'входящие и календарь жилья' },
+  carrier: { title: 'Перевозчик и прокат', href: '/m/cabinet/carrier', icon: Truck, sub: 'трансфер и прокат авто' },
 };
 
 export function parseMe(body: unknown): Me | null {
@@ -86,6 +86,12 @@ export function MiniAppStart() {
   const [tourist, setTourist] = useState(asTourist);
 
   useEffect(() => {
+    // «Смотреть как турист» с экрана роли (P1b) ведёт на /m?as=tourist.
+    try {
+      if (new URLSearchParams(window.location.search).get('as') === 'tourist') { asTourist = true; setTourist(true); }
+    } catch (err) {
+      logSwallowedFailure('miniapp/me', 'параметр as не прочитался', err);
+    }
     let alive = true;
     let timer: number | undefined;
     const t0 = Date.now();

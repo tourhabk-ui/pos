@@ -1,6 +1,6 @@
-import { OperatorScreen } from '@/components/miniapp/app/roles';
+import { PartnerRoleScreen } from '@/components/miniapp/app/partner-roles';
 
-/** 11 Оператор: двери в кабинет на сайте и в чат бота. */
-export default function MiniAppOperatorScreenPage() {
-  return <OperatorScreen />;
+/** P1b: экран роли «operator» в мини-приложении MAX. */
+export default function Page() {
+  return <PartnerRoleScreen role="operator" />;
 }
