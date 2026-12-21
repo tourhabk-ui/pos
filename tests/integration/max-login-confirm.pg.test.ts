@@ -1487,11 +1487,11 @@ withPg('вход через MAX подтверждается вопросом в
         await sayPost(`пост\n${POST} Справки: +70000000000`);
         expect(lastText()).toContain('Внимание: в тексте телефон или почта');
         await pressAs(yesButton()!.payload);
-        expect(lastText()).toContain('Опубликовано в Telegram. В MAX не ушло: Chat not found — выложите там сами.');
+        expect(lastText()).toContain('Опубликовано в Telegram. В MAX не ушло: not.found: Chat not found — выложите там сами.');
         expect(tgSent).toHaveLength(1);
         const [row] = await postRows();
         expect(row.status).toBe('done');
-        expect(row.outcome).toMatchObject({ kind: 'post_done', telegram: { ok: true }, max: { ok: false, error: 'Chat not found' } });
+        expect(row.outcome).toMatchObject({ kind: 'post_done', telegram: { ok: true }, max: { ok: false, error: 'not.found: Chat not found' } });
       });
 
       it('Telegram не принял — итог говорит, где вышло; не принял никто — «не опубликовано», строка refused', async () => {
@@ -1502,7 +1502,7 @@ withPg('вход через MAX подтверждается вопросом в
         maxChannel.fail = true;
         await sayPost(`пост\n${POST} Ещё раз.`);
         await pressAs(yesButton()!.payload);
-        expect(lastText()).toContain('Не опубликовано ни в Telegram (Bad Request: chat not found), ни в MAX (Chat not found).');
+        expect(lastText()).toContain('Не опубликовано ни в Telegram (Bad Request: chat not found), ни в MAX (not.found: Chat not found).');
         const rows = await postRows();
         expect(rows.map((r) => r.status)).toEqual(['done', 'refused']);
         expect(rows[1].outcome).toMatchObject({ kind: 'post_refused', reason: 'failed' });
