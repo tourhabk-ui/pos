@@ -19,7 +19,7 @@ import { isPlatformBoxIp } from '@/lib/analytics/box-ip';
 import { classifyPageHit } from '@/lib/analytics/visit-class';
 import { stripPathToken, stripUrlToken } from '@/lib/analytics/token-path';
 import { classifyAddressBurst, ENGAGED_DWELL_MS } from '@/lib/analytics/address-burst';
-import { kamchatkaDayBounds, shiftDate } from '@/lib/analytics/kamchatka-day';
+import { kamchatkaDayBounds } from '@/lib/analytics/kamchatka-day';
 import { deviceClass } from '@/lib/analytics/visit-sources';
 import { pageViewUtm } from '@/lib/analytics/utm';
 import { targetStepForPath } from '@/lib/analytics/target-step';
@@ -93,8 +93,8 @@ export async function POST(req: NextRequest) {
       await markOwnView(
         `UPDATE page_views SET is_not_found = TRUE
           WHERE id = $1 AND path = $2
-            AND (visitor_hash = ANY($3::text[]) OR ip_hash = ANY($4::text[]))`,
-        [String(parsed.data.viewId), path, ownVisitorHashes(req), ownIpHashes(req)],
+            AND visitor_hash = ANY($3::text[])`,
+        [String(parsed.data.viewId), path, ownVisitorHashes(req)],
         'флаг 404 не поправлен',
       );
     }
@@ -115,8 +115,8 @@ export async function POST(req: NextRequest) {
               ELSE target_step || '+max'
             END
           WHERE id = $1 AND path = $2
-            AND (visitor_hash = ANY($3::text[]) OR ip_hash = ANY($4::text[]))`,
-        [String(parsed.data.viewId), path, ownVisitorHashes(req), ownIpHashes(req)],
+            AND visitor_hash = ANY($3::text[])`,
+        [String(parsed.data.viewId), path, ownVisitorHashes(req)],
         'клик MAX не отмечен',
       );
     }
@@ -347,22 +347,8 @@ function ownVisitorHashes(req: NextRequest): string[] {
 }
 
 /**
- * Суточные хэши адреса этого запроса (камчатские сутки, сегодня и вчера) —
- * так же, как их пишет строка просмотра. Нет доверенного адреса — пустой
- * список: NULL = ANY('{}') не совпадает, и строки без хэша адреса не
- * открываются всем без заголовка.
- */
-function ownIpHashes(req: NextRequest): string[] {
-  const trustedIp = getTrustedClientIpOrNull(req.headers);
-  if (!trustedIp) return [];
-  const salt = process.env.CRON_SECRET ?? 'vedar';
-  const { day } = kamchatkaDayBounds();
-  return [ipHash(trustedIp, day, salt), ipHash(trustedIp, shiftDate(day, -1), salt)];
-}
-
-/**
  * Поправка уже записанной строки просмотра (404, клик MAX). Условие запроса
- * требует совпадения visitor_hash или ip_hash с хэшами этого запроса
+ * требует совпадения visitor_hash с хэшем этого запроса
  * (ревью безопасности 21.12): чужая строка по подобранному viewId не меняется.
  * Колонки ещё нет — 42703, просмотр важнее пометки.
  */

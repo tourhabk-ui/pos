@@ -7,8 +7,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { readFileSync } from 'fs';
 import { NextRequest } from 'next/server';
 import { targetStepForPath } from '@/lib/analytics/target-step';
-import { visitorHash, ipHash, currentDay } from '@/lib/analytics/visitor-hash';
-import { kamchatkaDayBounds, shiftDate } from '@/lib/analytics/kamchatka-day';
+import { visitorHash, currentDay } from '@/lib/analytics/visitor-hash';
 import { POST } from '@/app/api/analytics/hit/route';
 
 const query = vi.fn();
@@ -42,40 +41,36 @@ beforeEach(() => {
 });
 
 describe('поправка строки просмотра только своему посетителю', () => {
-  it('поправка 404 требует совпадения visitor_hash или ip_hash запроса', async () => {
+  it('поправка 404 требует совпадения visitor_hash запроса', async () => {
     await post({ path: '/no-such', notFoundFix: true, viewId: '123456' });
     const [u] = updates();
     expect(u).toBeDefined();
-    expect(u.sql).toMatch(/visitor_hash = ANY\(\$3::text\[\]\) OR ip_hash = ANY\(\$4::text\[\]\)/);
-    const visitors = u.params[2] as string[];
-    const ips = u.params[3] as string[];
-    expect(visitors).toContain(visitorHash('203.0.113.7', CHROME, currentDay(), SALT));
-    expect(ips).toContain(ipHash('203.0.113.7', kamchatkaDayBounds().day, SALT));
+    expect(u.sql).toMatch(/AND visitor_hash = ANY\(\$3::text\[\]\)/);
+    // Общий адрес (NAT) не доказательство: ip_hash в условие не входит.
+    expect(u.sql).not.toContain('ip_hash');
+    expect(u.params[2] as string[]).toContain(visitorHash('203.0.113.7', CHROME, currentDay(), SALT));
   });
 
-  it('чужой посетитель с подобранным viewId не совпадает ни одним хэшем', async () => {
-    await post({ path: '/catalog/tours/lagexp-x', maxClick: true, viewId: '123456' }, '198.51.100.9', CHROME + ' Other');
+  it('чужой visitor_hash при попытке обновить чужой viewId не совпадает', async () => {
+    // Тот же адрес, другой браузер — сосед по NAT.
+    await post({ path: '/catalog/tours/lagexp-x', maxClick: true, viewId: '123456' }, '203.0.113.7', CHROME + ' Other');
     const [u] = updates();
     const visitors = u.params[2] as string[];
-    const ips = u.params[3] as string[];
-    // Хэши владельца строки (другой адрес и браузер) в условие не попадают.
     expect(visitors).not.toContain(visitorHash('203.0.113.7', CHROME, currentDay(), SALT));
-    expect(ips).not.toContain(ipHash('203.0.113.7', kamchatkaDayBounds().day, SALT));
-    expect(visitors).toContain(visitorHash('198.51.100.9', CHROME + ' Other', currentDay(), SALT));
+    expect(visitors).toContain(visitorHash('203.0.113.7', CHROME + ' Other', currentDay(), SALT));
   });
 
-  it('вчерашние хэши учтены: поправка сразу после смены суток находит свою строку', async () => {
+  it('вчерашний хэш учтён: поправка сразу после смены суток UTC находит свою строку', async () => {
     await post({ path: '/', notFoundFix: true, viewId: 5 });
     const [u] = updates();
     const yesterdayUtc = currentDay(new Date(Date.now() - 86_400_000));
     expect(u.params[2] as string[]).toContain(visitorHash('203.0.113.7', CHROME, yesterdayUtc, SALT));
-    expect(u.params[3] as string[]).toContain(ipHash('203.0.113.7', shiftDate(kamchatkaDayBounds().day, -1), SALT));
   });
 
   it('клик MAX тоже проверяет принадлежность строки', async () => {
     await post({ path: '/', maxClick: true, viewId: '77' });
     const [u] = updates();
-    expect(u.sql).toMatch(/visitor_hash = ANY\(\$3::text\[\]\) OR ip_hash = ANY\(\$4::text\[\]\)/);
+    expect(u.sql).toMatch(/AND visitor_hash = ANY\(\$3::text\[\]\)/);
     expect(u.params[0]).toBe('77');
   });
 });
@@ -115,5 +110,15 @@ describe('окно серверного среза ИИ-краулеров', () 
     const src = readFileSync('app/api/admin/analytics/visit-log/route.ts', 'utf8');
     expect(src).toContain("const utmOnly = tab !== 'ai' && sp.get('utm') === '1';");
     expect(src).toContain("const nfOnly = tab !== 'ai' && sp.get('nf') === '1';");
+  });
+});
+
+describe('цель визита', () => {
+  it('составной шаг tour+max не дублирует «тур» в цели визита', async () => {
+    const { visitLogSql, EXPORT_SQL } = await import('@/lib/analytics/suspected-bot');
+    for (const sql of [visitLogSql('people', false, false, true), EXPORT_SQL]) {
+      expect(sql).toContain("unnest(string_to_array(target_step, '+'))");
+      expect(sql).not.toContain('string_agg(DISTINCT target_step');
+    }
   });
 });

@@ -113,8 +113,9 @@ export const EXPORT_SQL = `${SUSPECTED_CTE},
      WHERE created_at >= NOW() - make_interval(hours => $1::int)
   ),
   goals AS (
-    SELECT session_id, string_agg(DISTINCT target_step, '+') AS visit_target
-      FROM judged WHERE session_id IS NOT NULL AND target_step IS NOT NULL
+    SELECT session_id, string_agg(DISTINCT step, '+') AS visit_target
+      FROM (SELECT session_id, unnest(string_to_array(target_step, '+')) AS step
+              FROM judged WHERE session_id IS NOT NULL AND target_step IS NOT NULL) gs
      GROUP BY session_id
   )
   SELECT ${BASE_COLUMNS},
@@ -166,8 +167,9 @@ export function visitLogSql(tab: VisitLogTab, utmOnly: boolean, nfOnly: boolean,
      WHERE created_at >= NOW() - make_interval(hours => $1::int)
   ),
   goals AS (
-    SELECT session_id, string_agg(DISTINCT target_step, '+') AS visit_target
-      FROM j WHERE session_id IS NOT NULL AND target_step IS NOT NULL
+    SELECT session_id, string_agg(DISTINCT step, '+') AS visit_target
+      FROM (SELECT session_id, unnest(string_to_array(target_step, '+')) AS step
+              FROM j WHERE session_id IS NOT NULL AND target_step IS NOT NULL) gs
      GROUP BY session_id
   )
   SELECT j.id, j.time_kamchatka, j.path, j.is_not_found, j.device, j.referrer_host, j.from_path,

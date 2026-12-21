@@ -224,10 +224,10 @@ export default function PageViewTracker() {
     })
       .then(r => r.json())
       .then((j: { id?: string | null }) => {
-        // Ответ прежней страницы, пришедший после перехода, не подменяет id новой.
-        if (currentView.current !== view) { settleView(j?.id ?? null); return; }
-        viewId.current = j?.id ?? null;
-        state.id = viewId.current;
+        // Ответ прежней страницы, пришедший после перехода, не подменяет id новой,
+        // но поправку 404 своей строки всё равно досылает.
+        state.id = j?.id ?? null;
+        if (currentView.current === view) viewId.current = state.id;
         settleView(state.id);
         correct();
         // Страницу уже покинули кликом в MAX в этой же вкладке: id пришёл

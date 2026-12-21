@@ -23,7 +23,8 @@ interface LogData {
 
 function targetLabel(v: string | null): string | null {
   if (!v) return null;
-  return v.split('+').map((k) => (isTargetStepKind(k) ? TARGET_STEP_LABEL[k] : k)).join(', ');
+  return [...new Set(v.split('+').filter(Boolean))]
+    .map((k) => (isTargetStepKind(k) ? TARGET_STEP_LABEL[k] : k)).join(', ');
 }
 
 function dwell(ms: number | null): string {
