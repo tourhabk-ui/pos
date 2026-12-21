@@ -16,7 +16,7 @@ export function KomandoryContext() {
       aria-label="Погода и транспортная зависимость Командорских островов"
       data-komandory-context=""
       className="rounded-lg bg-[#FFFFFF] px-4 py-3 space-y-1.5"
-      style={{ border: '1px solid #D5E1EA', borderLeft: '3px solid #3A617E' }}
+      style={{ border: '1px solid #D0E4F1', borderLeft: '3px solid #3A617E' }}
     >
       <p className="text-sm font-semibold text-[#131416]">
         Транспорт на Никольское напрямую зависит от погоды

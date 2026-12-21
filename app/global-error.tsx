@@ -21,7 +21,7 @@ export default function GlobalError({
       <head>
         <style>{`
           :root {
-            --bg-primary: #EDF3F7;
+            --bg-primary: #E9F4FB;
             --text-primary: #131416;
             --text-secondary: #5A5C60;
             --text-muted: #5A5C60;

@@ -169,7 +169,7 @@ export function LandingTours({ landing, tours, compact = false }: { landing: Lan
                       <p>
                         <span
                           data-heli-badge=""
-                          className="inline-block rounded-full border border-[#D5E1EA] bg-[#EDF3F7] px-2 py-0.5 text-[11px] font-medium text-[#3A617E]"
+                          className="inline-block rounded-full border border-[#D0E4F1] bg-[#E9F4FB] px-2 py-0.5 text-[11px] font-medium text-[#3A617E]"
                         >
                           Вертолёт · без проезда по дороге
                         </span>
