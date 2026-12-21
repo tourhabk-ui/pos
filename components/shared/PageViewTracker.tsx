@@ -244,7 +244,9 @@ export default function PageViewTracker() {
     if (nf) return;
     const observer = typeof MutationObserver !== 'undefined'
       ? new MutationObserver(() => {
-          if (!isNotFoundPage()) return;
+          // После перехода наблюдатель прежней страницы может увидеть маркер
+          // следующей (404) до очистки эффекта — чужой маркер не считаем.
+          if (currentView.current !== view || !isNotFoundPage()) return;
           state.late = true;
           observer?.disconnect();
           correct();
@@ -255,7 +257,7 @@ export default function PageViewTracker() {
     });
     const timer = window.setTimeout(() => {
       observer?.disconnect();
-      if (isNotFoundPage()) { state.late = true; correct(); }
+      if (currentView.current === view && isNotFoundPage()) { state.late = true; correct(); }
     }, NOT_FOUND_RECHECK_MS);
     return () => { window.clearTimeout(timer); observer?.disconnect(); };
   }, [pathname]);
