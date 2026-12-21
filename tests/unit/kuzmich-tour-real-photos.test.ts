@@ -74,7 +74,7 @@ describe('postToAllChannels: альбом настоящих фото — пер
     const start = TG.indexOf('async function postToAllChannels');
     const body = TG.slice(start, start + 2500);
     expect(body).toMatch(/photoUrls && photoUrls\.length > 0/);
-    expect(body).toMatch(/tgPostMediaGroup\(mainChannelId, photoUrls, tgText\)/);
+    expect(body).toMatch(/tgPostMediaGroup\(mainChannelId, photoUrls, tgText[,)]/);
   });
 });
 

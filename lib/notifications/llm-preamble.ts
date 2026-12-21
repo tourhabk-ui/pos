@@ -67,8 +67,23 @@ export function stripLlmPreamble(input: string): PreambleStripResult {
   return { text: rest, removed: stripTags(first).trim() };
 }
 
+/**
+ * Что делать с первой строкой в месте отправки.
+ *
+ * - `clean` — снять служебную вводную модели (по умолчанию);
+ * - `keep` — текст человека (пост администратора из MAX): публикуется слово
+ *   в слово, как показало превью «Так выйдет в канале». Служебная вводная —
+ *   реплика модели, а администратор пишет сам, и его первая строка
+ *   «Пост для канала:» — часть поста (Bugbot, PR #4449);
+ * - `cleaned` — вводная уже снята раньше, до проверок длины и до подгонки
+ *   подписи под лимит. Второй раз не снимаем: иначе ушла бы и вторая строка,
+ *   если она тоже похожа на вводную.
+ */
+export type ChannelTextMode = 'clean' | 'keep' | 'cleaned';
+
 /** То же для мест отправки: очищенный текст, снятое — в лог с местом. */
-export function cleanChannelText(input: string, where: string): string {
+export function cleanChannelText(input: string, where: string, mode: ChannelTextMode = 'clean'): string {
+  if (mode !== 'clean') return input;
   const r = stripLlmPreamble(input);
   if (r.removed) {
     console.error(`[${where}] снята служебная вводная модели перед публикацией: ${JSON.stringify(r.removed)}`);
