@@ -234,6 +234,14 @@ export default function OperatorHelpClient() {
               <p className="text-sm font-medium text-[var(--text-primary)] mb-1">Откройте бот в Telegram или MAX</p>
               <div className="flex flex-wrap gap-2">
                 <a
+                  href="https://max.ru/id4101147649_bot?start=lead"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded bg-[color-mix(in_srgb,var(--ocean)_10%,transparent)] text-[var(--ocean)] hover:bg-[color-mix(in_srgb,var(--ocean)_20%,transparent)] transition-colors"
+                >
+                  <ExternalLink size={11} /> MAX @id4101147649_bot
+                </a>
+                <a
                   href="https://t.me/kuzmichai_bot"
                   target="_blank"
                   rel="noopener noreferrer"
@@ -242,7 +250,7 @@ export default function OperatorHelpClient() {
                   <ExternalLink size={11} /> Telegram @kuzmichai_bot
                 </a>
               </div>
-              <p className="text-xs text-[var(--text-muted)] mt-1">В MAX мессенджере найдите Кузьмич по нику kuzmichai_bot</p>
+              <p className="text-xs text-[var(--text-muted)] mt-1">В мессенджере MAX найдите Кузьмича по нику @id4101147649_bot</p>
             </div>
           </div>
 

@@ -22,7 +22,7 @@ export function CabinetScreen() {
   return (
     <Screen title="Кабинет" back="/m">
       <h1 className="t">Какой у вас кабинет?</h1>
-      <p className="sub">Вход — на сайте или в чате бота: там вас узнают по аккаунту.</p>
+      <p className="sub">В MAX работает чат-кабинет Кузьмича: заявки, ответы клиентам и закрытие дат приходят прямо в мессенджер.</p>
       <Rows items={[
         { icon: Footprints, title: 'Гид', href: '/m/cabinet/guide' },
         { icon: Mountain, title: 'Туроператор', href: '/m/cabinet/operator' },
@@ -30,7 +30,7 @@ export function CabinetScreen() {
       ]} />
       <ExtBtn href="/auth/login" icon={LogIn} title="Войти в кабинет" sub="на сайте · откроется в браузере" />
       <details className="card" style={{ padding: '0 16px' }}>
-        <summary>Нет кабинета? Стать партнёром</summary>
+        <summary>Работаете на Камчатке? Подключить кабинет</summary>
         {JOIN.map(([n, u]) => (
           <ExtLink key={u} className="rl" href={u}><span><b>{n}</b></span><ExternalLink size={18} aria-hidden className="ic" /></ExtLink>
         ))}
@@ -55,7 +55,7 @@ function RoleHome({ title, path, first = 'Открыть кабинет на с�
 }
 
 export function GuideScreen() {
-  return <RoleHome title="Гид" path="/hub/guide" first="Открыть кабинет на сайте" botHint="Сегодня, Входящие, Клиенты" sections={[
+  return <RoleHome title="Гид" path="/hub/guide" first="Открыть кабинет на сайте" botHint="Чат-кабинет: заявки, расписание и правка туров" sections={[
     { icon: Mail, title: 'Входящие', href: '/hub/guide/inbox' },
     { icon: Calendar, title: 'Расписание', href: '/hub/guide/schedule' },
     { icon: MapIcon, title: 'Мои туры', href: '/hub/guide/tours' },
@@ -64,7 +64,7 @@ export function GuideScreen() {
 }
 
 export function OperatorScreen() {
-  return <RoleHome title="Оператор" path="/hub/operator" first="Открыть кабинет на сайте" botHint="заявки, туры и цены, Сегодня" note="Обстановка по выездам приходит оператору в чат бота." sections={[
+  return <RoleHome title="Оператор" path="/hub/operator" first="Открыть кабинет на сайте" botHint="Чат-кабинет: входящие, даты и сводка дня" note="Обстановка по выездам приходит оператору в чат бота." sections={[
     { icon: Mail, title: 'Заявки с сайта', href: '/hub/operator/leads' },
     { icon: FileText, title: 'Бронирования', href: '/hub/operator/bookings' },
     { icon: Calendar, title: 'Календарь', href: '/hub/operator/calendar' },
@@ -73,7 +73,7 @@ export function OperatorScreen() {
 }
 
 export function PartnerScreen() {
-  return <RoleHome title="Партнёр" path="/hub/stay" first="Кабинет жилья" botHint="жильё и перевозчик: входящие"
+  return <RoleHome title="Партнёр" path="/hub/stay" first="Кабинет жилья" botHint="Чат-кабинет: заявки жилья, «Беру / Не могу» и парк"
     extra={<ExtBtn href="/hub/carrier" icon={Truck} title="Кабинет перевозчика" sub="на сайте · трансфер и прокат авто" />}
     sections={[
       { icon: Mail, title: 'Жильё: входящие', href: '/hub/stay/inbox' },

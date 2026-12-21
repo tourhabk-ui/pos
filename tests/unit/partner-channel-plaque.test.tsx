@@ -92,7 +92,7 @@ describe('плашка канала партнёра', () => {
     serve({ value: NOTHING });
     const first = render(<PartnerChannelBanner />);
     const line = await screen.findByText(NOT_DELIVERED);
-    expect(line.textContent).toMatch(/Ссылка действует 72 часа/);
+    expect(line.textContent).toMatch(/Ссылка действует 14 дней/);
     expect(line.className).not.toMatch(/\btruncate\b/);
     fireEvent.click(screen.getByRole('button', { name: 'Скрыть подсказку' }));
     first.unmount();

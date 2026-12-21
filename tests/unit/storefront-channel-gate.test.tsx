@@ -180,7 +180,7 @@ describe('справка: шаг подключения — одними сло�
   it('оператор и гид читают одну и ту же фразу', () => {
     expect(JSON.stringify(OPERATORS)).toContain(CONNECT_CHANNEL_HELP);
     expect(JSON.stringify(GUIDES)).toContain(CONNECT_CHANNEL_HELP);
-    for (const word of ['«Подключить MAX»', '«Подключить Telegram»', '«Старт»', '72 часа']) {
+    for (const word of ['«Подключить MAX»', '«Подключить Telegram»', '«Старт»', '14 дней']) {
       expect(CONNECT_CHANNEL_HELP, word).toContain(word);
     }
   });

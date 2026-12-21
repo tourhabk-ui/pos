@@ -27,8 +27,7 @@ export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
   title: 'Карта обстановки Камчатки',
-  alternates: { canonical: '/map' },
-  robots: { index: false, follow: true },
+  robots: { index: false, follow: false },
 };
 
 export default async function MapCompactPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {

@@ -9,17 +9,29 @@
  * телефона гида. Телефон оператора — только у подтверждённой брони, и
  * только если сервер его отдал (решение владельца 06.12).
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { isTelegramLaunch } from '@/lib/miniapp/bridge';
 import { Check, Clock, FileText, Map as MapIcon, MessageCircle, Phone, RefreshCw, Ticket, LogIn } from 'lucide-react';
 import { MiniAppCall112 } from '@/components/shared/EmergencyAction';
 import type { MiniappSituation, MiniappTripItem } from '@/lib/miniapp/trip-item';
-import { Alert, BotBtn, Btn, ExtBtn, Screen, Skeleton, ruDay } from './ui';
+import { Alert, BotBtn, Btn, ExtBtn, Screen, Skeleton, kamchatkaNowHHMM, ruDay } from './ui';
 import { ExtLink } from './links';
 import { miniappHeaders, primaryItem, useMiniApp, useMyTripRetry, type TripView } from './state';
 
 /** Вход на сайте — единственная дверь (аккаунт из мессенджера здесь не создаётся). */
+function useIsTelegram(): boolean {
+  const { launch } = useMiniApp();
+  const [tgHint, setTgHint] = useState(false);
+  useEffect(() => {
+    if (isTelegramLaunch(window.location.hash, window.sessionStorage)) setTgHint(true);
+  }, []);
+  return launch?.platform === 'telegram' || tgHint;
+}
+
 function SignInBtn({ primary = false }: { primary?: boolean }) {
-  return <ExtBtn primary={primary} big={primary} href="/auth/login" icon={LogIn} title="Войти на сайте" sub="откроется в браузере · там же согласие и вход через Telegram или MAX" />;
+  const isTg = useIsTelegram();
+  const via = isTg ? 'Telegram' : 'MAX';
+  return <ExtBtn primary={primary} big={primary} href="/auth/login" icon={LogIn} title="Войти на сайте" sub={`откроется в браузере · там же согласие и вход через ${via}`} />;
 }
 
 const SIGN_IN = new Set(['unlinked', 'outside', 'closed']);
@@ -36,10 +48,21 @@ function RetryBtn({ onClick, label, sub }: { onClick: () => void; label: string;
 }
 
 export function NoTripScreen({ reason, onRetry }: { reason: 'none' | 'unlinked' | 'outside' | 'closed' | 'expired' | 'failed'; onRetry?: () => void }) {
+  const isTg = useIsTelegram();
   const head = {
-    none: { t: 'Заявок пока нет', s: 'Заявку оставляют на сайте, в браузере. Здесь личные данные не вводятся. Оператор ответит сам, ответ появится в «Моей поездке».' },
-    unlinked: { t: 'Не знаю, чьи это брони', s: 'Этот аккаунт мессенджера не связан с аккаунтом Ведара. Войдите на сайте через Telegram или MAX — после этого брони появятся здесь.' },
-    outside: { t: 'Откройте приложение из чата бота', s: 'Брони показываются только в Telegram или MAX, когда приложение открыто из чата Кузьмича. В браузере — в кабинете на сайте.' },
+    none: { t: 'Заявок пока нет', s: 'Выберите тур или попросите Кузьмича подобрать вариант в чате. Заявка — не бронь: Ведар не берёт оплату, даты и детали подтверждает местный оператор.' },
+    unlinked: {
+      t: 'Пока не видим ваши заявки',
+      s: isTg
+        ? 'Привяжите этот аккаунт Telegram к профилю Ведара на сайте или пришлите код заявки в чат Кузьмича — поездка и ваучер появятся здесь.'
+        : 'Привяжите этот аккаунт MAX к профилю Ведара на сайте или пришлите код заявки в чат Кузьмича — поездка и ваучер появятся здесь.',
+    },
+    outside: {
+      t: 'Откройте приложение из чата Кузьмича',
+      s: isTg
+        ? 'Ваши заявки и ваучер открываются внутри Telegram — перейдите из чата Кузьмича (@kuzmichai_bot). В браузере они доступны в кабинете на vedarai.ru.'
+        : 'Ваши заявки и ваучер открываются внутри MAX — перейдите из чата Кузьмича (@id4101147649_bot). В браузере они доступны в кабинете на vedarai.ru.',
+    },
     closed: { t: 'Брони — в кабинете на сайте', s: 'Список броней здесь сейчас не открылся. Ваши брони и ваучеры есть в кабинете на сайте после входа.' },
     expired: { t: 'Откройте приложение заново', s: 'Подпись мессенджера устарела. Нажмите «Обновить»; если не помогло, закройте приложение и откройте его из чата бота ещё раз.' },
     failed: { t: 'Список броней не загрузился', s: 'Это сбой на нашей стороне, а не «заявок нет». Нажмите «Повторить» или попробуйте через минуту.' },
@@ -122,12 +145,19 @@ export function TripScreen({ items }: { items: MiniappTripItem[] }) {
     );
   }
   const waiting = it.state === 'waiting';
+  const kmchNow = waiting ? kamchatkaNowHHMM() : '';
   return (
     <Screen title="Моя поездка" back="/m">
       <span className={waiting ? 'pill in' : 'pill mu'}><Clock size={16} aria-hidden className="ic" />{waiting ? 'Ждём ответа оператора' : 'Бронь закрыта'}</span>
       <h1 className="t" style={{ marginTop: 10 }}>{it.tour}</h1>
       {it.date && <p className="sub">Заявка на {ruDay(it.date)}</p>}
-      <Alert kind="in" title={waiting ? 'Брони ещё нет' : 'Статус'} text={waiting ? `${it.human} Спрашивать статус чаще раза в час не нужно.` : it.human} />
+      <Alert
+        kind="in"
+        title={waiting ? 'Заявка на рассмотрении' : 'Статус'}
+        text={waiting
+          ? `${it.human} Сейчас на Камчатке ${kmchNow} — партнёр обычно отвечает в рабочие часы по камчатскому времени. Заявка — не бронь: оплаты на сайте нет, детали подтверждает партнёр. Как только оператор ответит, Кузьмич напишет вам в чат MAX.`
+          : it.human}
+      />
       {waiting
         ? <BotBtn primary big icon={MessageCircle} title="Написать оператору" sub="сменить дату или отменить — там же" />
         : <ExtBtn primary big href="/catalog" icon={MapIcon} title="Выбрать тур на сайте" sub="откроется в браузере" />}

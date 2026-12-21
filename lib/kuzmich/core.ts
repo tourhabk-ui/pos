@@ -85,7 +85,7 @@ import { planFromBookingFlow, planChatRequest, parseChatContact, chatPastDateAsk
 import { isYes, isNo } from '@/lib/kuzmich/yes-no';
 import { holdChatRequest, hasPendingChatRequest, takeChatRequest, dropChatRequest, answerToSummary, PENDING_REQUEST_CANCELLED, PENDING_REQUEST_STALE } from '@/lib/kuzmich/pending-request';
 import { submitChatRequest } from '@/lib/kuzmich/chat-request-submit';
-import { type QuickReplies, tourPickButtons, parseTourPick, GUEST_BUTTONS, CONFIRM_BUTTONS, CANCEL_BUTTONS, isCorrection } from '@/lib/kuzmich/quick-replies';
+import { type QuickReplies, tourPickButtons, parseTourPick, GUEST_BUTTONS, CONFIRM_BUTTONS, CANCEL_BUTTONS, PHONE_BUTTONS, isCorrection } from '@/lib/kuzmich/quick-replies';
 import { tourBookingFormPath, tourPath } from '@/lib/tours/tour-url';
 import { sendPdAlert } from '@/lib/notifications/pd-alert';
 import { containsPattern } from '@/lib/db/like';
@@ -2474,7 +2474,7 @@ export async function handleBookingStep(
     const digitCount = (phone.match(/\d/g) ?? []).length;
     // Must be phone-like: mostly digits, starts with + or digit, 10-15 chars
     if (digitCount < 10 || !/^[+\d]/.test(phone) || phone.length > 20) {
-      await reply(chatId, 'Укажите полный номер телефона, например: <b>+7 900 000-00-00</b>');
+      await reply(chatId, 'Укажите полный номер телефона, например: <b>+7 900 000-00-00</b>, или нажмите кнопку ниже.', PHONE_BUTTONS);
       return true;
     }
     b.phone = phone;
@@ -2488,7 +2488,7 @@ export async function handleBookingStep(
   if (b.step === 'confirm') {
     if (isNo(t)) {
       await deleteBookingFlow(chatId, mode, pending);
-      await reply(chatId, 'Заявка отменена. Если что — пиши, помогу.');
+      await reply(chatId, 'Заявка отменена. Если что — пишите, помогу.');
       return true;
     }
     if (isCorrection(t)) {
@@ -2693,7 +2693,7 @@ async function askNextBookingStep(chatId: number, b: PendingBooking, reply: Repl
   if (b.step === 'name') { await reply(chatId, 'Как вас зовут?', CANCEL_BUTTONS); return; }
   if (b.step === 'date') { await reply(chatId, 'На какую дату? Например: <b>15 июля</b>', CANCEL_BUTTONS); return; }
   if (b.step === 'participants') { await reply(chatId, 'Сколько человек едет?', GUEST_BUTTONS); return; }
-  if (b.step === 'phone') { await reply(chatId, 'Телефон для связи с оператором? Например: <b>+7 900 000-00-00</b>', CANCEL_BUTTONS); return; }
+  if (b.step === 'phone') { await reply(chatId, 'Телефон для связи с оператором? Нажмите кнопку ниже или введите вручную, например: <b>+7 900 000-00-00</b>', PHONE_BUTTONS); return; }
   await reply(chatId, bookingSummaryText(b), CONFIRM_BUTTONS);
 }
 
@@ -3993,18 +3993,19 @@ export async function processMessage(opts: {
 
   // /start
   if (cmd === '/start') {
-    const name = userName ?? 'друг';
+    const greeting = userName ? `Здравствуйте, ${userName}!` : 'Здравствуйте!';
     await replyFn(chatId, [
-      `Привет, ${name}! Я Кузьмич — AI-агент платформы Ведар.`,
+      `${greeting} Я Кузьмич — помощник Ведара (vedarai.ru) по Камчатке.`,
       '',
-      '<b>Что умею:</b>',
-      '- Подобрать тур: рыбалка, вулканы, медведи, термальные источники...',
-      '- Открыть заявку на тур прямо в чате',
-      '- Рассказать про маршруты, сезоны, снаряжение',
-      '- Предупредить об опасностях на маршруте',
-      '- Определить место по фото',
+      '<b>Чем помогу:</b>',
+      '- Подобрать маршруты и туры местных операторов: рыбалка, вулканы, медведи, термальные источники',
+      '- Проверить закрытия дорог и вулканов, сводку и памятку МЧС',
+      '- Оформить заявку на тур прямо в чате',
+      '- Определить место на Камчатке по фото',
       '',
-      'Пиши что интересует — или просто пришли фото.',
+      'Заявка — не бронь: Ведар не берёт оплату, даты и детали подтверждает партнёр.',
+      '',
+      'Напишите, что интересует, пришлите фото или откройте мини-приложение внизу.',
     ].join('\n'));
     return;
   }
@@ -4012,12 +4013,12 @@ export async function processMessage(opts: {
   // /help
   if (cmd === '/help') {
     await replyFn(chatId, [
-      '<b>Кузьмич — многофункциональный агент Ведара</b>',
+      '<b>Кузьмич — помощник Ведара по Камчатке</b>',
       '',
       '<b>Туры и заявки оператору:</b>',
       '"хочу рыбалку в июле, 3 человека"',
       '"медведи, бюджет 20к" → тур + цена',
-      '"бронирую" → запускает форму заявки',
+      '"хочу заявку" → поможет оформить заявку оператору (оплата напрямую партнёру)',
       '',
       '<b>Советы и маршруты:</b>',
       '"что взять на восхождение на Авачу?"',
@@ -4027,10 +4028,10 @@ export async function processMessage(opts: {
       '<b>Безопасность:</b>',
       '"иду на Чёртов мост, вернусь к 19:00, если задержусь — сообщите Марине +7 914 …" → поставлю на контроль выхода (в MAX)',
       '"вернулся" → закрою контроль, "+2 ч" → перенесу срок',
-      'SOS → vedarai.ru → кнопка SOS',
+      'SOS · 112 → на каждом экране мини-приложения и на vedarai.ru',
       'Экстренная: 112 — работает без баланса и SIM',
       '',
-      '<b>Фото:</b> пришли снимок — скажу где это',
+      '<b>Фото:</b> пришлите снимок — подскажу, где это',
       '',
       '/reset — очистить историю',
     ].join('\n'));

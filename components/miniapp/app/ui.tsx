@@ -121,6 +121,15 @@ export function kamchatkaTime(d: Date | string | number): string {
     .replace('.', '');
 }
 
+/** Текущее локальное время на Камчатке («HH:MM», Asia/Kamchatka, UTC+12). */
+export function kamchatkaNowHHMM(now: Date = new Date()): string {
+  return new Intl.DateTimeFormat('ru-RU', {
+    timeZone: 'Asia/Kamchatka',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(now);
+}
+
 /** «11 декабря» из YYYY-MM-DD, без сдвига часового пояса. */
 export function ruDay(iso: string): string {
   const [y, m, d] = iso.slice(0, 10).split('-').map(Number);

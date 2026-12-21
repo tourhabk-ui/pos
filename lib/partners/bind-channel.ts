@@ -30,6 +30,7 @@ import { telegramService } from '@/lib/notifications/telegram';
 import { maxSendDm } from '@/lib/notifications/max-channel';
 import { escapeHtml } from '@/lib/text/escape-html';
 import { partnerTokenFromStart, verifyPartnerLinkToken } from '@/lib/partners/channel-link';
+import { bindCodeRenewUrl } from '@/lib/partners/bind-code';
 import { rentalCabinetBar } from '@/lib/rental/cabinet-bar';
 import { isRentalPilotSlug, rentalPilotBoundText } from '@/lib/rental/operator-pilot';
 import { operatorBoundText, operatorDeskButtons } from '@/lib/telegram/operator-desk';
@@ -381,7 +382,7 @@ export function channelBoundText(channel: PartnerChannel, result: BindResult): s
 
 /** Текст для недействительной ссылки. */
 export function badLinkReplyText(reason: 'malformed' | 'bad_signature' | 'expired' | 'no_secret'): string {
-  if (reason === 'expired') return 'Ссылка для подключения устарела (действует 72 часа). Попросите у администратора платформы новую.';
+  if (reason === 'expired') return 'Ссылка для подключения устарела (действует 14 дней). Получите новую ссылку в кабинете на сайте или попросите у администратора платформы.';
   if (reason === 'no_secret') return 'Подключение сейчас недоступно — на платформе не настроена проверка ссылок. Администратор уже может это видеть в логе.';
   return 'Ссылка для подключения недействительна. Попросите у администратора платформы новую.';
 }
@@ -401,7 +402,7 @@ export async function handlePartnerStart(
   chatId: number,
   reply: (
     text: string,
-    buttons?: ReadonlyArray<ReadonlyArray<{ text: string; payload: string }>>,
+    buttons?: ReadonlyArray<ReadonlyArray<{ text: string; payload: string; url?: string }>>,
   ) => Promise<unknown>,
   /** Кто открыл ссылку — только из личного диалога (см. bindPartnerChannel). */
   ownerUserId: number | null = null,
@@ -411,7 +412,10 @@ export async function handlePartnerStart(
   const check = verifyPartnerLinkToken(token);
   if (!check.ok) {
     console.error(`[bind-channel] ссылка привязки оператора (${CHANNEL_LABEL[channel]}) отклонена: ${check.reason}`);
-    await reply(badLinkReplyText(check.reason));
+    const expiredButtons = check.reason === 'expired'
+      ? [[{ text: 'Получить новую ссылку', payload: '', url: bindCodeRenewUrl() }]]
+      : undefined;
+    await reply(badLinkReplyText(check.reason), expiredButtons);
     return true;
   }
   const bound = await bindPartnerChannel(check.partnerId, channel, chatId, ownerUserId);

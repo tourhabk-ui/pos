@@ -1110,7 +1110,16 @@ async function deliverTelegramUpdate(update: TelegramUpdate): Promise<void> {
         const check = verifyPartnerLinkToken(partnerToken);
         if (!check.ok) {
           console.error(`[telegram-webhook] ссылка привязки оператора отклонена: ${check.reason}`);
-          await sendHTML(chatId, badLinkReplyText(check.reason));
+          if (check.reason === 'expired') {
+            await sendHtmlKeyboard(
+              chatId,
+              badLinkReplyText(check.reason),
+              { inline_keyboard: [[{ text: 'Получить новую ссылку', url: bindCodeRenewUrl() }]] },
+              'partner-link-expired',
+            );
+          } else {
+            await sendHTML(chatId, badLinkReplyText(check.reason));
+          }
           return;
         }
         const bound = await bindPartnerChannel(check.partnerId, 'telegram', update.message.chat.id, linkOpener);
@@ -1641,7 +1650,7 @@ async function deliverTelegramUpdate(update: TelegramUpdate): Promise<void> {
         ].join('\n');
         const buttons = [
           [{ text: 'CLAUDE.md — конституция агентов', url: 'https://github.com/tourhabk-ui/pos/blob/main/CLAUDE.md' }],
-          [{ text: 'Платформа на агентах', url: 'https://t.me/kamchatka_real' }],
+          [{ text: 'Канал Ведара в MAX', url: 'https://max.ru/join/hEuIPbUbyUw2jjR-VuYOtoHGyzXYwbMoOZJFLausWdc' }],
         ];
         try {
           const res = await fetch(`${process.env.TELEGRAM_API_BASE||'https://api.telegram.org'}/bot${token}/sendPhoto`, {
