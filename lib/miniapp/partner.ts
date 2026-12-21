@@ -20,6 +20,7 @@ import { kamchatkaDate, isRealDate } from '@/lib/analytics/kamchatka-day';
 import { closeTourDates } from '@/lib/tours/availability-close';
 import { setObjectBusy } from '@/lib/stay/busy-flow';
 import { setOperatorMark, loadCalendarCars } from '@/lib/rental/car-calendar-store';
+import { holdsRoomSql } from '@/lib/stay/availability';
 
 export type Query = <T>(text: string, params?: unknown[]) => Promise<{ rows: T[] }>;
 
@@ -175,7 +176,7 @@ async function toursOf(q: Query, cardIds: string[]): Promise<TourRow[]> {
   const { rows } = await q<TourRow>(
     'SELECT t.id::text AS id, t.title FROM operator_tours t' +
     ' WHERE t.operator_id = ANY($1::uuid[]) AND t.deleted_at IS NULL' +
-    ' ORDER BY t.is_active DESC NULLS LAST, t.title, t.id LIMIT 60',
+    ' ORDER BY t.is_active DESC NULLS LAST, t.title, t.id',
     [cardIds],
   );
   return rows;
@@ -199,10 +200,11 @@ async function tourDays(q: Query, tourIds: string[], from: string, to: string): 
     );
     for (const r of c.rows) closed.set(r.d, Number(r.n));
     const b = await q<{ d: string }>(
-      'SELECT DISTINCT b.booking_date::text AS d FROM operator_bookings b' +
+      'SELECT DISTINCT d.day::date::text AS d FROM operator_bookings b' +
+      " CROSS JOIN LATERAL generate_series(b.booking_date, GREATEST(COALESCE(b.end_date, b.booking_date), b.booking_date), INTERVAL '1 day') AS d(day)" +
       " WHERE b.operator_tour_id = ANY($1::bigint[]) AND b.deleted_at IS NULL" +
       " AND b.booking_status NOT IN ('cancelled', 'rejected', 'no_show')" +
-      ' AND b.booking_date BETWEEN $2::date AND $3::date',
+      ' AND d.day::date BETWEEN $2::date AND $3::date',
       [tourIds, from, to],
     );
     for (const r of b.rows) trips.add(r.d);
@@ -218,13 +220,14 @@ async function guideAssignments(q: Query, guideIds: string[], from: string, to: 
   const out = new Set<string>();
   if (guideIds.length === 0) return out;
   const { rows } = await q<{ d: string }>(
-    'SELECT DISTINCT b.booking_date::text AS d FROM operator_bookings b' +
+    'SELECT DISTINCT d.day::date::text AS d FROM operator_bookings b' +
+    " CROSS JOIN LATERAL generate_series(b.booking_date, GREATEST(COALESCE(b.end_date, b.booking_date), b.booking_date), INTERVAL '1 day') AS d(day)" +
     ' JOIN operator_tours t ON t.id = b.operator_tour_id' +
     ' JOIN partners g ON g.id = b.guide_partner_id' +
     ' WHERE b.guide_partner_id = ANY($1::uuid[]) AND g.guide_operator_id = t.operator_id' +
     " AND b.deleted_at IS NULL AND t.deleted_at IS NULL" +
     " AND b.booking_status NOT IN ('cancelled', 'rejected', 'no_show')" +
-    ' AND b.booking_date BETWEEN $2::date AND $3::date',
+    ' AND d.day::date BETWEEN $2::date AND $3::date',
     [guideIds, from, to],
   );
   for (const r of rows) out.add(r.d);
@@ -302,13 +305,13 @@ async function stayDays(q: Query, accId: string, from: string, to: string): Prom
   const booked = new Set<string>();
   const b = await q<{ d: string }>(
     'SELECT av.date::text AS d FROM accommodation_availability av' +
-    ' WHERE av.accommodation_id = $1::uuid AND av.is_blocked IS TRUE AND av.date BETWEEN $2::date AND $3::date',
+    ' WHERE av.accommodation_id = $1::uuid AND av.room_id IS NULL AND av.is_blocked IS TRUE AND av.date BETWEEN $2::date AND $3::date',
     [accId, from, to],
   );
   for (const r of b.rows) blocked.add(r.d);
   const k = await q<{ ci: string; co: string }>(
     'SELECT b.check_in_date::text AS ci, b.check_out_date::text AS co FROM accommodation_bookings b' +
-    " WHERE b.accommodation_id = $1::uuid AND b.status IN ('pending', 'confirmed')" +
+    " WHERE b.accommodation_id = $1::uuid AND " + holdsRoomSql('b') +
     ' AND b.check_out_date > $2::date AND b.check_in_date <= $3::date',
     [accId, from, to],
   );
@@ -329,7 +332,7 @@ async function stayCounts(q: Query, cardIds: string[], today: string): Promise<R
     [cardIds, today]);
   const arrivals = async (day: string) => count(q,
     'SELECT COUNT(*)::int AS n FROM accommodation_bookings b JOIN accommodations a ON a.id = b.accommodation_id' +
-    " WHERE a.partner_id = ANY($1::uuid[]) AND b.status IN ('pending', 'confirmed') AND b.check_in_date = $2::date",
+    " WHERE a.partner_id = ANY($1::uuid[]) AND " + holdsRoomSql('b') + " AND b.check_in_date = $2::date",
     [cardIds, day]);
   return { waiting, arrivalsToday: await arrivals(today), arrivalsTomorrow: await arrivals(addDays(today, 1)) };
 }
@@ -493,7 +496,11 @@ async function toggleTourDay(q: Query, tours: Array<TourRow & { owner: string }>
   const closedTours = new Set(rows.filter((r) => r.closed).map((r) => r.tour));
   const allClosed = ids.every((id) => closedTours.has(id));
   if (!allClosed) {
+    // Дату, закрытую Ведаром, не трогаем: повторное закрытие стёрло бы closed_by,
+    // и следующий тап открыл бы её (Bugbot, PR #4458).
+    const platform = new Set(rows.filter((r) => r.platform).map((r) => r.tour));
     for (const t of tours) {
+      if (platform.has(t.id)) continue;
       const r = await closeTourDates({ query: <T,>(sql: string, p?: unknown[]) => q<T>(sql, p) } as never, {
         operatorId: t.owner, tourId: t.id, dates: [date], reason,
       });
@@ -521,7 +528,7 @@ async function toursWithOwner(q: Query, cardIds: string[], only: string | null):
   const { rows } = await q<TourRow & { owner: string }>(
     'SELECT t.id::text AS id, t.title, t.operator_id::text AS owner FROM operator_tours t' +
     ' WHERE t.operator_id = ANY($1::uuid[]) AND t.deleted_at IS NULL' +
-    ' AND ($2::bigint IS NULL OR t.id = $2::bigint) ORDER BY t.id LIMIT 60',
+    ' AND ($2::bigint IS NULL OR t.id = $2::bigint) ORDER BY t.id',
     [cardIds, only],
   );
   return rows;
@@ -565,13 +572,13 @@ export async function writePartner(
       if (!partnerId) return { outcome: 'not_partner' };
       const booked = await count(q,
         'SELECT COUNT(*)::int AS n FROM accommodation_bookings b' +
-        " WHERE b.accommodation_id = $1::uuid AND b.status IN ('pending', 'confirmed')" +
+        " WHERE b.accommodation_id = $1::uuid AND " + holdsRoomSql('b') +
         ' AND b.check_in_date <= $2::date AND b.check_out_date > $2::date',
         [input.resource, input.date]);
       if (booked > 0) return { outcome: 'locked' };
       const cur = await count(q,
         'SELECT COUNT(*)::int AS n FROM accommodation_availability av' +
-        ' WHERE av.accommodation_id = $1::uuid AND av.is_blocked IS TRUE AND av.date = $2::date',
+        ' WHERE av.accommodation_id = $1::uuid AND av.room_id IS NULL AND av.is_blocked IS TRUE AND av.date = $2::date',
         [input.resource, input.date]);
       const r = await setObjectBusy({
         partnerId, accommodationId: input.resource, from: input.date, to: input.date,

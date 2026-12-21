@@ -10,11 +10,13 @@
  * (прямая правка владельца 22.12: «2 позвонить и написать»).
  * Размер группы и «проверенный оператор» здесь не показываются.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ChevronLeft, ChevronRight, MessageCircle, Phone, LogIn, ExternalLink } from 'lucide-react';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
+import { miniAppLaunch } from '@/lib/miniapp/bridge';
 import { Screen, Skeleton } from './ui';
+import { loadMe } from './me';
 import { BotLink, ExtLink } from './links';
 
 export type PartnerRole = 'guide' | 'operator' | 'stay' | 'carrier';
@@ -92,7 +94,26 @@ function parseView(body: unknown, role: PartnerRole): PartnerView | null {
   };
 }
 
+let sessionReady: Promise<unknown> | null = null;
+
+/**
+ * Диплинк startapp на экран роли уходит с /m раньше, чем старт обменяет подпись
+ * MAX на сессию. Поэтому экран роли сам один раз зовёт /api/miniapp/me
+ * (POST с подписью выдаёт cookie vedar_miniapp на 4 часа), потом читает кабинет.
+ */
+function ensureSession(): Promise<unknown> {
+  if (!sessionReady) {
+    sessionReady = (async () => {
+      const t0 = Date.now();
+      while (!miniAppLaunch() && Date.now() - t0 < 3000) await new Promise((r) => setTimeout(r, 100));
+      return loadMe();
+    })();
+  }
+  return sessionReady;
+}
+
 async function loadView(role: PartnerRole, month: string | null, resource: string | null): Promise<PartnerView> {
+  await ensureSession();
   const p = new URLSearchParams({ role });
   if (month) p.set('month', month);
   if (resource) p.set('resource', resource);
@@ -202,12 +223,10 @@ function Stats({ items }: { items: Array<[number | undefined, string]> }) {
 
 function Chips({ items, selected, allLabel, onPick }: { items: Resource[]; selected: string | null; allLabel?: string; onPick: (id: string | null) => void }) {
   if (items.length === 0) return null;
-  const shown = items.slice(0, 6);
   return (
     <div className="vchips" role="group" aria-label="Выбор">
       {allLabel && <button type="button" className={selected === null ? 'on' : ''} onClick={() => onPick(null)}>{allLabel}</button>}
-      {shown.map((r) => <button key={r.id} type="button" className={selected === r.id ? 'on' : ''} onClick={() => onPick(r.id)}>{r.title}</button>)}
-      {items.length > shown.length && <span className="more">Ещё {items.length - shown.length}…</span>}
+      {items.map((r) => <button key={r.id} type="button" className={selected === r.id ? 'on' : ''} onClick={() => onPick(r.id)}>{r.title}</button>)}
     </div>
   );
 }
@@ -278,9 +297,12 @@ export function PartnerRoleScreen({ role }: { role: PartnerRole }) {
   const [saving, setSaving] = useState(false);
   const [note, setNote] = useState<string | null>(null);
 
+  const seq = useRef(0);
   const reload = useCallback(async () => {
+    const mine = ++seq.current;
     const v = await loadView(role, month, resource);
-    setView(v);
+    // Ответ на прошлый месяц или прошлый выбор не затирает более новый.
+    if (mine === seq.current) setView(v);
   }, [role, month, resource]);
 
   useEffect(() => { void reload(); }, [reload]);
@@ -302,7 +324,7 @@ export function PartnerRoleScreen({ role }: { role: PartnerRole }) {
   };
 
   const ok = view?.outcome === 'ok';
-  const back = '/m';
+  const back = '/m/cabinet';
 
   return (
     <Screen title={TITLES[role]} back={back}>

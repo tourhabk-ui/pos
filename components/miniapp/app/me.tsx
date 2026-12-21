@@ -88,7 +88,14 @@ export function MiniAppStart() {
   useEffect(() => {
     // «Смотреть как турист» с экрана роли (P1b) ведёт на /m?as=tourist.
     try {
-      if (new URLSearchParams(window.location.search).get('as') === 'tourist') { asTourist = true; setTourist(true); }
+      const url = new URL(window.location.href);
+      if (url.searchParams.get('as') === 'tourist') {
+        asTourist = true;
+        setTourist(true);
+        // Параметр одноразовый: убираем из адреса, чтобы «Вернуться в режим партнёра» не сбрасывался.
+        url.searchParams.delete('as');
+        window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+      }
     } catch (err) {
       logSwallowedFailure('miniapp/me', 'параметр as не прочитался', err);
     }
