@@ -77,6 +77,8 @@ function toCompactPlace(item: CatalogItem): RouteItem {
     category: item.category,
     locationType: item.locationType ?? null,
     zone: item.zone ?? null,
+    onRoute: item.onRoute ?? null,
+    accessInfo: item.accessInfo ?? null,
     title: item.title,
     description: item.description,
     lat: item.lat,
