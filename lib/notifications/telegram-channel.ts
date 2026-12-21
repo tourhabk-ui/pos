@@ -7,6 +7,7 @@
  */
 
 import { maxFetch } from '@/lib/max/max-fetch';
+import { sendWithChannelKeyboard, type MaxInlineKeyboardAttachment } from '@/lib/max/channel-keyboard';
 import { cleanChannelText, type ChannelTextMode } from '@/lib/notifications/llm-preamble';
 import { publicTourSql } from '@/lib/tours/public-visibility';
 import { channelHeadline, channelKicker, channelFacts, channelPost, escHtml } from '@/lib/notifications/channel-style';
@@ -404,6 +405,31 @@ export async function maxChannelPost(
     attachments.push({ type: 'image', payload: { url: photoUrl } });
   }
 
+  // Кнопки под постом канала: «Открыть мини-приложение» и «Спросить Кузьмича»
+  // (lib/max/channel-keyboard). MAX не принял пост с кнопками — один повтор без них.
+  return sendWithChannelKeyboard(
+    (keyboard) => sendMaxChannelPost(token, channelId, text, attachments, keyboard),
+    (error) => console.error(`[maxChannelPost] MAX не принял пост с кнопками, повтор без кнопок: ${error}`),
+  );
+}
+
+/**
+ * Отказ 400 на попытку С кнопками — не окончательный: sendWithChannelKeyboard
+ * один раз повторяет пост без кнопок. Такой отказ в журнал не пишется; если
+ * повтор без кнопок тоже откажет, отказ запишет он (Bugbot #4452).
+ */
+function keyboardRejectedForRetry(keyboard: MaxInlineKeyboardAttachment | null, status: number): boolean {
+  return keyboard !== null && status === 400;
+}
+
+async function sendMaxChannelPost(
+  token: string,
+  channelId: string,
+  text: string,
+  baseAttachments: Array<Record<string, unknown>>,
+  keyboard: MaxInlineKeyboardAttachment | null,
+): Promise<{ ok: boolean; error?: string; status?: number }> {
+  const attachments = keyboard ? [...baseAttachments, keyboard as unknown as Record<string, unknown>] : baseAttachments;
   try {
     const body: Record<string, unknown> = {
       text,
@@ -436,11 +462,12 @@ export async function maxChannelPost(
     // считала такую строку успехом, и отказ MAX записывался как отправленный пост.
     const created = data.message;
     if (res.ok && typeof created === 'object' && created !== null) return { ok: true };
+    const status = res.status;
     const detail = data.description ?? (typeof created === 'string' ? created : undefined);
     const error = [data.code, detail].filter(Boolean).join(': ')
       || `HTTP ${res.status}: ${raw.replace(/\s+/g, ' ').slice(0, 200) || 'пустой ответ'}`;
-    await recordMaxFailure(error, text);
-    return { ok: false, error };
+    if (!keyboardRejectedForRetry(keyboard, status)) await recordMaxFailure(error, text);
+    return { ok: false, error, status };
   } catch (e) {
     const error = e instanceof Error ? e.message : 'MAX fetch error';
     await recordMaxFailure(error, text);

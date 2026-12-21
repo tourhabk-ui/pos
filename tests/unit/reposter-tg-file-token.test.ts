@@ -11,6 +11,7 @@
  * отправки. Картинка не скачалась или не загрузилась в MAX — уходит одна
  * подпись, и в ней токена тоже нет.
  */
+import { maxChannelPostKeyboard } from '@/lib/max/channel-keyboard';
 import { format } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
@@ -391,7 +392,7 @@ describe('репостер', () => {
     expect(Buffer.isBuffer(source) && source.equals(PIXEL)).toBe(true);
     expect(sentToMax[0].text).toBe(CAPTION);
     expect(sentToMax).toHaveLength(1);
-    expect(sentToMax[0].extra).toMatchObject({ attachments: [{ type: 'image', payload: { token: 'max-upload-token' } }] });
+    expect(sentToMax[0].extra).toMatchObject({ attachments: [{ type: 'image', payload: { token: 'max-upload-token' } }, maxChannelPostKeyboard()] });
     expect(textSent()).toEqual([]);
     // Подтверждённый пост не пишет в лог ни «не подтвердил», ни «мог дойти».
     expect(r.logged).toBe('');
@@ -692,7 +693,8 @@ describe('репостер', () => {
     const r = await run(postPhotoToWebhook);
     expect(r.body).toMatchObject({ ok: true });
     expect(sentToMax).toHaveLength(1);
-    expect(sentToMax[0].extra).toEqual({ attachments: [{ type: 'image', payload: answer }], format: 'html' });
+    // С 21.12 под постом основного канала MAX — кнопки «Открыть мини-приложение» и «Спросить Кузьмича».
+    expect(sentToMax[0].extra).toEqual({ attachments: [{ type: 'image', payload: answer }, maxChannelPostKeyboard()], format: 'html' });
     expect(textSent()).toEqual([]);
     expect(r.logged).toBe('');
 
@@ -729,7 +731,7 @@ describe('репостер', () => {
     expect(uploaded).toHaveLength(1);
     expect(sentToMax).toHaveLength(1);
     expect(sentToMax[0].text).toBe(CAPTION);
-    expect(sentToMax[0].extra).toMatchObject({ attachments: [{ type: 'image', payload: { token: 'max-upload-token' } }] });
+    expect(sentToMax[0].extra).toMatchObject({ attachments: [{ type: 'image', payload: { token: 'max-upload-token' } }, maxChannelPostKeyboard()] });
     expect(textSent()).toEqual([]);
     expect(r.logged).toBe('');
   });

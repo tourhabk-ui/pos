@@ -259,6 +259,7 @@ describe('подписка покрывает события чатов', () => 
     expect(subscriptionCoversBotChats(undefined)).toBe(false);
     expect(subscriptionCoversBotChats([
       'bot_started', 'message_created', 'message_callback', 'bot_added', 'bot_removed', 'chat_title_changed', 'message_edited',
+      'comment_created', 'comment_edited', 'comment_removed',
     ])).toBe(true);
   });
 });

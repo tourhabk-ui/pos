@@ -93,6 +93,10 @@ export function mapTargetFromSearch(params: Search): MapTarget {
   if (ref) return { kind: 'place', ref };
   const fromMax = mapTargetFromStartParam(first(params[MAX_START_PARAM]));
   if (fromMax) return fromMax;
+  // `startapp` — тот же payload: его кладёт в адрес переход из `/m`
+  // (lib/miniapp/start-param), если мини-приложение открыли ссылкой карты.
+  const fromStartApp = mapTargetFromStartParam(first(params.startapp));
+  if (fromStartApp) return fromStartApp;
   const fromTelegram = mapTargetFromStartParam(first(params[TG_START_PARAM]));
   if (fromTelegram) return fromTelegram;
   if (first(params.show) === 'safety') return { kind: 'safety' };
@@ -107,7 +111,8 @@ export function mapTargetFromSearch(params: Search): MapTarget {
  * не держат: это подсказки страницы `/map`, не payload startapp.
  */
 export function compactMapOpensHome(params: Search): boolean {
-  return mapTargetFromStartParam(first(params[MAX_START_PARAM])) === null;
+  return mapTargetFromStartParam(first(params[MAX_START_PARAM])) === null
+    && mapTargetFromStartParam(first(params.startapp)) === null;
 }
 
 /** Ссылка сайта на карту с местом. Битая ссылка на место — обзор карты. */

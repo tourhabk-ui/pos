@@ -12,6 +12,9 @@ const DEV_EVAL = process.env.NODE_ENV === 'development' ? " 'unsafe-eval'" : '';
 // тот же заголовок страниц плюс один адрес в script-src: собирается в
 // headers() из общего блока, а не копией строки.
 const MAX_BRIDGE_ORIGIN = 'https://st.max.ru';
+// Кто может встроить мини-приложение MAX (`/m`, `/map/compact`): сам сайт и MAX.
+const MINIAPP_FRAME_ANCESTORS = "'self' https://max.ru https://web.max.ru";
+const MINIAPP_FRAME_SOURCES = ['/m', '/m/:path*', '/map/compact', '/map/compact/:path*'];
 const withMaxBridge = (csp) => csp.replace(/script-src ([^;]*);/, (_m, src) => `script-src ${src} ${MAX_BRIDGE_ORIGIN};`);
 
 // Permissions-Policy (аудит 16.11, #3463): что странице и встроенным в неё
@@ -756,6 +759,19 @@ const nextConfig = {
     // та же CSP страниц плюс один адрес в script-src — и только на этих путях.
     rules.push({ source: '/m', headers: [{ key: 'Content-Security-Policy', value: withMaxBridge(pageCsp) }] });
     rules.push({ source: '/m/:path*', headers: [{ key: 'Content-Security-Policy', value: withMaxBridge(pageCsp) }] });
+    // Web-версия MAX открывает мини-приложение во фрейме (21.12.2026, владелец:
+    // «делаем но в команде»). Общее правило ставит X-Frame-Options: DENY, и
+    // браузер отказывался показывать `/m` и `/map/compact` внутри web.max.ru.
+    // Только для этих путей (и подпутей `/m`): X-Frame-Options снимается
+    // пустым значением — Next при совпадении нескольких правил берёт последнее
+    // значение заголовка, а пустой X-Frame-Options браузеры не учитывают, — и
+    // встраивание ограничивает CSP frame-ancestors: свой сайт и MAX.
+    // Остальные маршруты остаются с DENY. CSP — та же, что выше, плюс директива.
+    const miniAppFrameHeaders = [
+      { key: 'X-Frame-Options', value: '' },
+      { key: 'Content-Security-Policy', value: `${withMaxBridge(pageCsp).replace(/;\s*$/, '')}; frame-ancestors ${MINIAPP_FRAME_ANCESTORS};` },
+    ];
+    for (const source of MINIAPP_FRAME_SOURCES) rules.push({ source, headers: miniAppFrameHeaders });
     return rules;
   },
 }

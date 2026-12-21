@@ -9,19 +9,27 @@
  * телефон оператора и ответы API живут только в памяти открытой страницы
  * (правило «кэш не держит данные пользователя»). Закрыли приложение — пусто.
  */
-import { createContext, useContext, useEffect, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { miniAppLaunch, type MiniAppLaunch } from '@/lib/miniapp/bridge';
 import type { MiniappTripItem } from '@/lib/miniapp/trip-item';
+import { StartParamGate } from '@/components/miniapp/StartParamGate';
 
-interface Ctx { ready: boolean; launch: MiniAppLaunch | null; online: boolean }
-const MiniAppCtx = createContext<Ctx>({ ready: false, launch: null, online: true });
+interface Ctx {
+  ready: boolean;
+  launch: MiniAppLaunch | null;
+  online: boolean;
+  /** Метка источника запуска (`startapp`: `pin`, `m04`…`m10`, `bio`, `channel`); нет — null. */
+  startSource: string | null;
+}
+const MiniAppCtx = createContext<Ctx>({ ready: false, launch: null, online: true, startSource: null });
 
 export const useMiniApp = () => useContext(MiniAppCtx);
 
 const WAIT_MS = 3000;
 
 export function MiniAppProvider({ children }: { children: React.ReactNode }) {
-  const [state, setState] = useState<Ctx>({ ready: false, launch: null, online: true });
+  const [state, setState] = useState<Ctx>({ ready: false, launch: null, online: true, startSource: null });
+  const markSource = useCallback((source: string) => setState((s) => (s.startSource === source ? s : { ...s, startSource: source })), []);
   const [dark, setDark] = useState(false);
 
   useEffect(() => {
@@ -48,7 +56,8 @@ export function MiniAppProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <MiniAppCtx.Provider value={state}>
-      <div className="vm" data-vm-theme={dark ? 'dark' : 'light'}>{children}</div>
+      <StartParamGate onSource={markSource} />
+      <div className="vm" data-vm-theme={dark ? 'dark' : 'light'} data-start-source={state.startSource ?? undefined}>{children}</div>
     </MiniAppCtx.Provider>
   );
 }
