@@ -22,6 +22,7 @@ import {
   ActiveFacetChips,
   FacetDrawer,
   FacetSidebar,
+  PlacesTravelerPartyCard,
   QuickPresetStrip,
 } from '@/components/search/facets';
 import {
@@ -337,6 +338,13 @@ export default function PlacesPageClient({
               evaluation={evaluation}
               onChange={updateFacetState}
               onReset={resetAllFilters}
+              topSlot={
+                <PlacesTravelerPartyCard
+                  state={facetState}
+                  evaluation={evaluation}
+                  onChange={updateFacetState}
+                />
+              }
             />
 
             <div className="flex-1 min-w-0">
@@ -557,6 +565,13 @@ export default function PlacesPageClient({
         onChange={updateFacetState}
         onReset={resetAllFilters}
         applyLabel={applyLabel}
+        topSlot={
+          <PlacesTravelerPartyCard
+            state={facetState}
+            evaluation={evaluation}
+            onChange={updateFacetState}
+          />
+        }
       />
     </>
   );

@@ -336,6 +336,7 @@ describe('сводка витрины: направления только с т
       'Новичку',
       'Есть свободные даты',
       'До 25 000 ₽',
+      'С детьми',
       'Без вертолёта',
     ]);
     for (const b of presets) expect(b.getAttribute('aria-pressed')).toBe('false');

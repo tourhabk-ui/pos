@@ -39,6 +39,8 @@ export interface FacetSpec<T> {
   label: string;
   kind: FacetKind;
   defaultOpen?: boolean;
+  /** Скрыть из списка аккордеонов FacetSections (рендерится в отдельной верхней карточке). */
+  hiddenInSections?: boolean;
   /** Пояснение под заголовком или опциями (например, честная пометка о турах без сезона). */
   note?: string;
   /** Статический список опций или динамический вывод из элементов. */
@@ -299,8 +301,9 @@ const MULTI_QUERY_KEYS = [
   'operator',
 ] as const;
 
-const SINGLE_QUERY_KEYS = ['month'] as const;
-const BOOLEAN_QUERY_KEYS = ['has_availability'] as const;
+const SINGLE_QUERY_KEYS = ['month', 'party'] as const;
+const BOOLEAN_QUERY_KEYS = ['has_availability', 'kids'] as const;
+const VALID_PARTY_VALUES = new Set(['1', '2', '3-4', '5+']);
 
 /** Сериализация состояния фасетов в URLSearchParams. Пустое состояние → пустой URLSearchParams (голый /catalog). */
 export function serializeFacetStateToParams(
@@ -405,7 +408,9 @@ export function parseFacetStateFromParams(
 
   for (const key of SINGLE_QUERY_KEYS) {
     const raw = readParam(source, key).trim();
-    if (raw) state.single[key] = raw;
+    if (!raw) continue;
+    if (key === 'party' && !VALID_PARTY_VALUES.has(raw)) continue;
+    state.single[key] = raw;
   }
 
   for (const key of BOOLEAN_QUERY_KEYS) {

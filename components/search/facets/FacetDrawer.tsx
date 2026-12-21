@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { useOverlayEscape } from '@/hooks/use-modal-dialog';
 import type { FacetEvaluation, FacetSpec, FacetState } from '@/lib/search/facets';
@@ -17,6 +17,8 @@ interface FacetDrawerProps<T> {
   priceChips?: readonly PriceChipDef[];
   /** Подпись главной кнопки внизу, например «Показать 11 туров». */
   applyLabel: string;
+  /** Компактная верхняя карточка (например «Кто и как едет»). */
+  topSlot?: ReactNode;
 }
 
 /**
@@ -33,6 +35,7 @@ export function FacetDrawer<T>({
   onReset,
   priceChips,
   applyLabel,
+  topSlot,
 }: FacetDrawerProps<T>) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   useOverlayEscape(open, onClose, rootRef);
@@ -84,6 +87,7 @@ export function FacetDrawer<T>({
 
       {/* Тело с аккордеонами */}
       <div className="flex-1 overflow-y-auto px-3 py-3">
+        {topSlot && <div className="mb-2.5">{topSlot}</div>}
         <FacetSections
           specs={specs}
           state={state}

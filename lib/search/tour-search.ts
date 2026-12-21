@@ -11,7 +11,8 @@
 
 import { searchTerms } from '@/lib/search/query-words';
 import { fuzzyMatchSql, normRu } from '@/lib/search/fuzzy';
-import { nearestFreeDateSql } from '@/lib/tours/nearest-free-date';
+import { maxFreeSpotsSql, nearestFreeDateSql } from '@/lib/tours/nearest-free-date';
+import { computeTourPartyBuckets, type PartySizeBucket } from '@/lib/search/catalog-facets';
 import { anyDayOpenSql } from '@/lib/tours/schedule-kind';
 import { keepsScheduleSql } from '@/lib/tours/schedule';
 import { compareTourOffers, offerOrderDay, orderOffersByCompanyTurns, pinnedOfferDay } from '@/lib/tours/offer-order';
@@ -64,7 +65,8 @@ export interface MarketplaceTourRow {
   location_type: string;
   location_name: string | null;
   tour_image: string | null;
-  max_participants: number | null;
+  /** Обезличенные бакеты числа участников (вычисляются на сервере; сырая вместимость на клиент не уходит). */
+  party_buckets?: PartySizeBucket[];
   duration_hours: number | null;
   duration_type: string | null;
   multi_day_count: number | null;
@@ -145,7 +147,9 @@ export async function queryMarketplaceTours(filters: MarketplaceToursFilters): P
       ot.location_name,
       -- Главный кадр — первый кадр галереи, как в карточке тура (lib/tours/hero-image).
       ${tourHeroImageSql('ot')} AS tour_image,
+      ot.min_participants,
       ot.max_participants,
+      ${maxFreeSpotsSql('ot')} AS max_free_spots,
       ot.duration_hours,
       ot.duration_type,
       ot.multi_day_count,
@@ -248,12 +252,30 @@ export async function queryMarketplaceTours(filters: MarketplaceToursFilters): P
     GROUP BY ot.id, p.id`;
 
   const day = pinnedOfferDay(requestedDay);
-  const { rows } = await pool.query<MarketplaceTourRow>(dataQuery, params);
-  const all = orderMarketplaceTours(
-    rows.map((r) => ({ ...r, has_availability: r.nearest_free_date != null })),
-    sort,
-    day,
+  type RawMarketplaceTourRow = MarketplaceTourRow & {
+    min_participants?: number | null;
+    max_participants?: number | null;
+    max_free_spots?: number | null;
+  };
+  const { rows } = await pool.query<RawMarketplaceTourRow>(dataQuery, params);
+  const sanitized: MarketplaceTourRow[] = rows.map(
+    ({ min_participants, max_participants, max_free_spots, ...publicRow }) => {
+      const hasAvailability = publicRow.nearest_free_date != null;
+      return {
+        ...publicRow,
+        has_availability: hasAvailability,
+        party_buckets: computeTourPartyBuckets({
+          minParticipants: min_participants,
+          maxParticipants: max_participants,
+          maxFreeSpots: max_free_spots,
+          keepsSchedule: publicRow.keeps_schedule,
+          hasAvailability,
+          anyDayOpen: publicRow.any_day_open,
+        }),
+      };
+    },
   );
+  const all = orderMarketplaceTours(sanitized, sort, day);
 
   return {
     tours: all.slice(offset, offset + limit),
@@ -322,7 +344,8 @@ export async function queryMarketplaceToursForPage(filters: MarketplaceToursFilt
     // минут после выката отдавался бы прежний порядок под новой подписью.
     // v7 — строка несёт keeps_schedule (02.12): без поля карточка не знала
     // бы, что тур принимает любую дату, и до 10 минут писала прежнее.
-    ['marketplace-tours-query-v7', offerOrderDay(), JSON.stringify(filters)],
+    // v8 — max_participants снят из публичной строки, добавлены обезличенные party_buckets.
+    ['marketplace-tours-query-v8', offerOrderDay(), JSON.stringify(filters)],
     { revalidate: 600 }
   )();
 }

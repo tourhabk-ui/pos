@@ -253,7 +253,7 @@ function uiRow(id: number, over: Partial<MarketplaceTourRow> = {}): MarketplaceT
   return {
     id, title: `Тур ${id}`, description: '', short_description: null, base_price: 13000, price_old: null,
     price_unit: 'per_person', activity_type: 'rafting', location_type: 'river', location_name: null, tour_image: null,
-    max_participants: 10, duration_hours: null, duration_type: 'day', multi_day_count: null, difficulty: null,
+    party_buckets: ['1', '2', '3-4', '5+'], duration_hours: null, duration_type: 'day', multi_day_count: null, difficulty: null,
     included: null, season_start: null, season_end: null, operator_name: 'Оператор Один', operator_id: 'o1',
     operator_verified: true, bookings_count: 0, has_availability: true, ...over,
   };

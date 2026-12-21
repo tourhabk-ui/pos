@@ -59,6 +59,8 @@ export interface RouteItem {
   isOpen?: boolean | null;
   /** Зона/район места в базе (avachinsky, northern, western, eastern, krai_koryak, kuril_north, commander). */
   zone?: string | null;
+  onRoute?: boolean | null;
+  accessInfo?: string | null;
 }
 
 const CATEGORY_META: Record<string, { label: string; icon: React.ElementType; accent: string }> = {

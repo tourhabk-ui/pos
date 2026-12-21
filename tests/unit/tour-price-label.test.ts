@@ -166,7 +166,7 @@ describe('голос Алисы не произносит «от нуля руб
     return {
       id: 1, title: 'Восхождение на Авачинский', description: 'Поход на вулкан.', short_description: null,
       base_price: 8500, price_old: null, price_unit: 'per_person', activity_type: 'trekking',
-      location_type: 'volcano', location_name: 'Авачинский вулкан', tour_image: null, max_participants: 12,
+      location_type: 'volcano', location_name: 'Авачинский вулкан', tour_image: null, party_buckets: ['1', '2', '3-4', '5+'],
       duration_hours: 10, duration_type: 'day', multi_day_count: null, difficulty: 'medium', included: null,
       season_start: null, season_end: null, operator_name: 'Тестовый оператор', operator_id: 'op-1',
       bookings_count: 0, has_availability: true, ...overrides,

@@ -33,6 +33,135 @@ export interface PlaceFacetItem {
   placeTours?: number | null;
   minTourPrice?: number | null;
   isOpen?: boolean | null;
+  difficulty?: string | null;
+  onRoute?: boolean | null;
+  accessInfo?: string | null;
+}
+
+export type PlaceAccessMode = 'car' | '4x4' | 'walk';
+
+export const PLACE_ACCESS_OPTIONS: readonly { value: PlaceAccessMode; label: string }[] = [
+  { value: 'car', label: 'Обычная машина' },
+  { value: '4x4', label: '4×4' },
+  { value: 'walk', label: 'Пешком' },
+];
+
+const VALID_ACCESS_MODES: ReadonlySet<string> = new Set(PLACE_ACCESS_OPTIONS.map((o) => o.value));
+
+const PLACE_GUIDED_OR_HELI_ONLY_RE =
+  /только\s+в\s+сопровождении|только\s+с\s+(?:гидом|сотрудник|инспектор|экскурсовод)|только\s+(?:на\s+)?вертол[её]т|вертол[её]тн(?:ая|ой|ым)\s+заброск|добраться\s+можно\s+только\s+(?:на\s+)?вертол[её]т|закрыт[оа]?\s+для\s+самостоятельн/i;
+
+const PLACE_NO_REGULAR_CAR_RE =
+  /(?:легков(?:ая|ой|ушк)|обычн(?:ая|ой|ом)\s+(?:машин[аыеу]?|авто\w*))\s+(?:машин[аыеу]?\s+)?не\s+(?:пройд|проед|проех|дойд|доед)|на\s+(?:обычн(?:ой|ом)|легков(?:ой|ом))\s+(?:машин[еыа]?|авто\w*)\s+не\s+(?:пройд|проед|проех|доех|добрат)/i;
+
+const PLACE_4X4_RE =
+  /4\s*[xх×]\s*4|внедорожн|вахтовк|высокопроходим|повышенной\s+проходимост|полный\s+привод|вездеход|технологическ(?:им|ий|ому)\s+проезд|только\s+на\s+джип|проходим(?:а|о)?\s+для\s+внедорожн/i;
+
+const PLACE_CAR_RE =
+  /асфальт|обычн(?:ой|ом|ая)\s+(?:машин|авто|легков)|легков(?:ой|ом|ая|ушк)|рейсов(?:ый|ым|ого)\s+автобус|\bавтобус|маршрутк|в\s+черте\s+(?:города|петропавловск)|от\s+набережной|автодорог[аиеу]|трасс[аыеу]|шоссе|от\s+автостоянк|есть\s+парковк|на\s+автомобиле\s+по\s+дорог/i;
+
+const PLACE_WALK_RE =
+  /пешк|пеш(?:ая|ей|ую|ий|им|ие)\s+троп|пешеходн|туристическ(?:ая|ой|ую)\s+троп|троп[аыеу]\s+(?:от|к|на|вед[её]т|идёт|проходит)|минут\s+ходьбы|час(?:а|ов)?\s+ходьбы|км\s+пешком|подъ[её]м\s+по\s+тропе/i;
+
+const PLACE_SELF_ACCESS_EXPLICIT_RE =
+  /свободн(?:ого|ый)\s+посещени|разрешение\s+(?:на\s+посещение\s+)?не\s+нужно|самостоятельн/i;
+
+const PLACE_KIDS_EXCLUDE_RE =
+  /без\s+детей|не\s+(?:подходит\s+)?для\s+детей|детям\s+запрещ|опасно\s+для\s+детей|\b18\+/i;
+
+const PLACE_KIDS_INCLUDE_RE =
+  /дет[ьиейя]|реб[её]н|семейн|с\s+детьми|для\s+всей\s+семьи/i;
+
+const PLACE_ACCESSIBLE_TYPES = new Set([
+  'beach',
+  'hot_spring',
+  'viewpoint',
+  'park',
+  'city',
+  'bay',
+  'lake',
+  'waterfall',
+  'river',
+  'cape',
+]);
+
+const PLACE_KIDS_GENTLE_TYPES = new Set([
+  'beach',
+  'hot_spring',
+  'viewpoint',
+  'park',
+  'city',
+  'bay',
+  'museum',
+  'waterfall',
+]);
+
+/**
+ * Извлекает способы добраться («Обычная машина», «4×4», «Пешком») из accessInfo
+ * (с fallback на description только если accessInfo пуст).
+ */
+export function placeAccessModes(item: Pick<PlaceFacetItem, 'accessInfo' | 'description'>): PlaceAccessMode[] {
+  const primary = item.accessInfo?.trim() ?? '';
+  const text = primary || (item.description?.trim() ?? '');
+  if (!text) return [];
+  if (PLACE_GUIDED_OR_HELI_ONLY_RE.test(text)) return [];
+
+  const modes: PlaceAccessMode[] = [];
+  if (PLACE_CAR_RE.test(text) && !PLACE_NO_REGULAR_CAR_RE.test(text)) {
+    modes.push('car');
+  }
+  if (PLACE_4X4_RE.test(text)) {
+    modes.push('4x4');
+  }
+  if (PLACE_WALK_RE.test(text)) {
+    modes.push('walk');
+  }
+  return modes;
+}
+
+/**
+ * «Сам, без тура»: место открыто (не isOpen === false), не требует строго
+ * вертолёта или обязательного сопровождения, и имеет подтверждённый наземный
+ * способ добраться, открытый маршрут или доступную локацию рядом с городом.
+ */
+export function isPlaceSelfGuided(
+  item: Pick<PlaceFacetItem, 'accessInfo' | 'description' | 'isOpen' | 'onRoute' | 'zone' | 'locationType'>,
+): boolean {
+  if (item.isOpen === false) return false;
+  const combined = [item.accessInfo ?? '', item.description ?? ''].join(' ');
+  if (PLACE_GUIDED_OR_HELI_ONLY_RE.test(combined)) return false;
+  if (placeAccessModes(item).length > 0) return true;
+  if (item.accessInfo && PLACE_SELF_ACCESS_EXPLICIT_RE.test(item.accessInfo)) return true;
+  if (item.onRoute === true) return true;
+  const lt = item.locationType?.trim() ?? '';
+  if (item.zone?.trim() === 'avachinsky' && PLACE_ACCESSIBLE_TYPES.has(lt)) return true;
+  return false;
+}
+
+/**
+ * «С детьми»: открытое место без сложной/экстремальной категории и возрастных
+ * запретов; семейное упоминание, лёгкая сложность или мягкий доступный тип рядом.
+ */
+export function isPlaceKidsFriendly(
+  item: Pick<PlaceFacetItem, 'accessInfo' | 'description' | 'isOpen' | 'difficulty' | 'zone' | 'locationType'>,
+): boolean {
+  if (item.isOpen === false) return false;
+  const diff = item.difficulty?.toLowerCase().replace(/ё/g, 'е') ?? '';
+  if (diff === 'hard' || diff === 'extreme' || diff.startsWith('сложн') || diff.startsWith('экстрем')) {
+    return false;
+  }
+  const combined = [item.accessInfo ?? '', item.description ?? ''].join(' ');
+  if (PLACE_KIDS_EXCLUDE_RE.test(combined)) return false;
+  if (PLACE_KIDS_INCLUDE_RE.test(combined)) return true;
+  if (diff === 'easy' || diff.startsWith('лег')) return true;
+  const lt = item.locationType?.trim() ?? '';
+  if (PLACE_KIDS_GENTLE_TYPES.has(lt)) {
+    const modes = placeAccessModes(item);
+    if (modes.includes('car') || modes.includes('walk') || item.zone?.trim() === 'avachinsky') {
+      return true;
+    }
+  }
+  return false;
 }
 
 export const PETROPAVLOVSK_ANCHOR: GeoPoint = { lat: 53.0195, lng: 158.6505 };
@@ -150,6 +279,44 @@ export function buildPlacesFacetSpecs(
   const majorTypes = computeMajorLocationTypes(items);
 
   return [
+    {
+      id: 'self_guided',
+      label: 'Сам, без тура',
+      kind: 'boolean',
+      hiddenInSections: true,
+      matches: (item, state) => !state.booleans.self_guided || isPlaceSelfGuided(item),
+      optionMatches: (item) => isPlaceSelfGuided(item),
+      chipLabel: () => 'Сам, без тура',
+    },
+    {
+      id: 'kids',
+      label: 'С детьми',
+      kind: 'boolean',
+      hiddenInSections: true,
+      matches: (item, state) => !state.booleans.kids || isPlaceKidsFriendly(item),
+      optionMatches: (item) => isPlaceKidsFriendly(item),
+      chipLabel: () => 'С детьми',
+    },
+    {
+      id: 'access',
+      label: 'Как добраться',
+      kind: 'multi',
+      hiddenInSections: true,
+      deriveOptions: (list) => {
+        const present = new Set<PlaceAccessMode>();
+        for (const it of list) {
+          for (const m of placeAccessModes(it)) present.add(m);
+        }
+        return PLACE_ACCESS_OPTIONS.filter((opt) => present.has(opt.value));
+      },
+      matches: (item, state) => {
+        const sel = state.multi.access;
+        if (!sel || sel.length === 0) return true;
+        const modes = placeAccessModes(item);
+        return sel.some((v) => modes.includes(v as PlaceAccessMode));
+      },
+      optionMatches: (item, optVal) => placeAccessModes(item).includes(optVal as PlaceAccessMode),
+    },
     {
       id: 'zone',
       label: 'Район',
@@ -272,6 +439,18 @@ export const PLACES_QUICK_PRESETS: readonly QuickPreset[] = [
     isActive: (s) => Boolean(s.booleans.has_tours),
     toggle: (s) => toggleBooleanValue(s, 'has_tours'),
   },
+  {
+    id: 'self_guided',
+    label: 'Сам, без тура',
+    isActive: (s) => Boolean(s.booleans.self_guided),
+    toggle: (s) => toggleBooleanValue(s, 'self_guided'),
+  },
+  {
+    id: 'kids',
+    label: 'С детьми',
+    isActive: (s) => Boolean(s.booleans.kids),
+    toggle: (s) => toggleBooleanValue(s, 'kids'),
+  },
 ];
 
 function normText(s: string): string {
@@ -366,9 +545,24 @@ export function parsePlacesFacetStateFromParams(
     if (vals.length > 0) state.multi[key] = vals;
   }
 
-  const hasToursRaw = readParam(source, 'has_tours').trim().toLowerCase();
-  if (hasToursRaw === '1' || hasToursRaw === 'true') {
-    state.booleans.has_tours = true;
+  for (const key of ['has_tours', 'self_guided', 'kids'] as const) {
+    const raw = readParam(source, key).trim().toLowerCase();
+    if (raw === '1' || raw === 'true') {
+      state.booleans[key] = true;
+    }
+  }
+
+  const accessRaw = readParam(source, 'access');
+  if (accessRaw) {
+    const vals = Array.from(
+      new Set(
+        accessRaw
+          .split(',')
+          .map((s) => s.trim())
+          .filter((v) => VALID_ACCESS_MODES.has(v)),
+      ),
+    );
+    if (vals.length > 0) state.multi.access = vals;
   }
 
   const radiusRaw = readParam(source, 'radius').trim();
@@ -394,6 +588,10 @@ export function serializePlacesFacetStateToParams(
   }
 
   if (state.booleans.has_tours) params.set('has_tours', '1');
+  if (state.booleans.self_guided) params.set('self_guided', '1');
+  if (state.booleans.kids) params.set('kids', '1');
+  const accessVals = (state.multi.access ?? []).filter((v) => VALID_ACCESS_MODES.has(v));
+  if (accessVals.length > 0) params.set('access', accessVals.join(','));
   if (state.single.radius && VALID_RADIUS.has(state.single.radius)) {
     params.set('radius', state.single.radius);
   }

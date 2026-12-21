@@ -56,6 +56,7 @@ export function FacetSections<T>({
   return (
     <div className={variant === 'drawer' ? 'space-y-2.5' : ''}>
       {specs.map((spec) => {
+        if (spec.hiddenInSections) return null;
         if (spec.id === 'has_availability' && hasMonthSpec) return null;
 
         const isOpen = openMap[spec.id] ?? true;

@@ -248,6 +248,7 @@ describe('lib/search/facets + catalog-facets (Фаза 1)', () => {
       'Новичку',
       'Есть свободные даты',
       'До 25 000 ₽',
+      'С детьми',
       'Без вертолёта',
     ]);
     for (const preset of CATALOG_QUICK_PRESETS) {
@@ -323,10 +324,11 @@ describe('MarketplaceClient: SSR-ссылки, шторка по ?open_filters=1
     const tourLinks = container.querySelectorAll('a[href^="/catalog/tours/"]');
     expect(tourLinks.length).toBeGreaterThanOrEqual(4);
 
-    // В левой панели фильтров нет ни одной <a href>
+    // В левой панели фильтров нет фасетных ссылок /catalog?... (допускается только мостик на /places?self_guided=1)
     const sidebar = container.querySelector('#catalog-facets-sidebar');
     expect(sidebar).not.toBeNull();
-    expect(sidebar?.querySelectorAll('a[href]').length).toBe(0);
+    const sidebarLinks = Array.from(sidebar?.querySelectorAll('a[href]') ?? []).map((a) => a.getAttribute('href'));
+    expect(sidebarLinks).toEqual(['/places?self_guided=1']);
 
     // Стоп-правила: нет «Проверенный оператор», half_day, размера группы, канцелярита
     const text = container.textContent ?? '';
