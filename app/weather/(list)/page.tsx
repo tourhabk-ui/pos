@@ -3,6 +3,8 @@ import { notFound } from 'next/navigation';
 import { Header } from '@/components/layout/Header';
 import BottomNav from '@/components/shared/BottomNav';
 import { WeatherView } from '@/components/weather/WeatherView';
+import { MaxPromoCard } from '@/components/shared/MaxPromoCard';
+import { pageContainer } from '@/lib/layout/page-width';
 import { loadWeatherPage } from '@/lib/weather/weather-page';
 import { DEFAULT_WEATHER_SLUG } from '@/lib/weather/places';
 import { defaultOgImages } from '@/lib/seo/og-image';
@@ -42,6 +44,10 @@ export default async function WeatherPage() {
       <Header compact />
       <main className="ds-page pt-20 pb-24 max-md:pt-[calc(env(safe-area-inset-top,0px)+50px)]">
         <WeatherView data={data} />
+        {/* Карточка MAX — ниже прогноза и строки про 112, ничего из них не перекрывает. */}
+        <div className={`${pageContainer('card')} mt-6`}>
+          <MaxPromoCard section="weather" />
+        </div>
       </main>
       <BottomNav activePath="/weather" />
     </>

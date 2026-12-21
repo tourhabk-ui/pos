@@ -14,6 +14,7 @@ import {
   safetyArticleJsonLd,
 } from '@/lib/seo/safety-page';
 import SafetyAbout, { SafetyIntro, SafetyLiveIntro } from './SafetyAbout';
+import { MaxPromoCard } from '@/components/shared/MaxPromoCard';
 import SafetyClient from './_SafetyClient';
 import SafetySnapshotJsonLd from './SafetySnapshotJsonLd';
 
@@ -98,6 +99,8 @@ export default function SafetyPage() {
           <SafetyLive />
         </Suspense>
         <SafetyAbout />
+        {/* Карточка MAX — в самом низу /safety, после статьи; радар, алерты МЧС/KVERT и SOS · 112 в шапке не тронуты. */}
+        <MaxPromoCard section="safety" className="mt-8" />
       </main>
     </>
   );

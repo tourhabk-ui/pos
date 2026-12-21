@@ -3,6 +3,7 @@
 import type { RouteClosure } from '@/lib/routes/closures';
 import { placeVisibleHeading, type PlaceSearchMeta } from '@/lib/seo/place-search-meta';
 import { RecordModified } from '@/components/seo/RecordModified';
+import { MaxPromoCard } from '@/components/shared/MaxPromoCard';
 import { useState, useEffect } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
@@ -818,6 +819,11 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
         <div className="mx-4 pt-4">
           <RecordModified value={place.updatedAt} className="text-xs text-[var(--text-muted)] mb-2" />
           <PlaceFooter sourceUrl={place.sourceUrl} sourceName={place.sourceName} updatedAt={null} />
+        </div>
+
+        {/* Карточка MAX — последним блоком карточки места (одобрено владельцем 21.12). */}
+        <div className="mx-4 mt-6">
+          <MaxPromoCard section="place" />
         </div>
       </main>
     </>
