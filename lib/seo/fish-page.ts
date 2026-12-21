@@ -17,10 +17,10 @@ import type { FishingTour } from '@/lib/fish/fishing-tours';
 
 export const FISH_PAGE_DATE = '2026-12-19';
 
-export const FISH_PAGE_TITLE = 'Рыбалка на Камчатке 2026–2027: виды рыб, сезоны, путёвки';
+export const FISH_PAGE_TITLE = 'Рыба Камчатки и рыбалка 2026–2027: 15 видов, сезоны, путёвки';
 
 export const FISH_PAGE_DESCRIPTION =
-  'Рыбалка на Камчатке круглый год: календарь клёва по месяцам, 15 видов рыб, путёвки и нормы вылова, реки и туры. Живая сводка сезона на Ведаре.';
+  'Какая рыба водится на Камчатке (чавыча, нерка, кижуч, горбуша, кета, микижа, голец) и когда клюёт: 15 видов, календарь по месяцам, путёвки, реки и туры.';
 
 function formatRub(amount: number): string {
   return Math.round(amount).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
@@ -35,15 +35,12 @@ function pluralRu(n: number, one: string, few: string, many: string): string {
   return many;
 }
 
-/** Динамический meta description /fish с числом туров и минимальной ценой из БД (фолбэк без цены). */
+/** Meta description /fish (единый утверждённый сниппет, 21.12). */
 export function fishMetaDescription(
-  tours?: ReadonlyArray<Pick<FishingTour, 'base_price'>>,
+  _tours?: ReadonlyArray<Pick<FishingTour, 'base_price'>>,
 ): string {
-  const prices = (tours ?? []).map((t) => t.base_price).filter((p) => Number.isFinite(p) && p > 0);
-  if (prices.length === 0) return FISH_PAGE_DESCRIPTION;
-  const count = tours!.length;
-  const minPrice = Math.min(...prices);
-  return `Рыбалка на Камчатке круглый год: календарь клёва по месяцам, 15 видов рыб, путёвки и нормы вылова, реки и ${count} ${pluralRu(count, 'тур', 'тура', 'туров')} от ${formatRub(minPrice)} ₽. Живая сводка сезона на Ведаре.`;
+  void _tours;
+  return FISH_PAGE_DESCRIPTION;
 }
 
 export const FISH_PAGE_H1 = 'Рыбалка на Камчатке';

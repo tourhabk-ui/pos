@@ -63,8 +63,8 @@ describe('/flights: табло вылета и прилёта Елизово', (
 
 describe('/fish: царь лососей — чавыча', () => {
   it('сниппет под головной запрос «Рыбалка на Камчатке» и остаётся в пределах', () => {
-    expect(FISH_PAGE_DESCRIPTION).toMatch(/^Рыбалка на Камчатке/);
-    expect(FISH_PAGE_DESCRIPTION).toMatch(/15 видов рыб/);
+    expect(FISH_PAGE_DESCRIPTION).toMatch(/^Какая рыба водится на Камчатке/);
+    expect(FISH_PAGE_DESCRIPTION).toMatch(/15 видов/);
     expect(FISH_PAGE_DESCRIPTION).toMatch(/путёвк/);
     expect(FISH_PAGE_DESCRIPTION.length).toBeGreaterThanOrEqual(140);
     expect(FISH_PAGE_DESCRIPTION.length).toBeLessThanOrEqual(160);

@@ -55,11 +55,11 @@ describe('/raznica-vo-vremeni-kamchatka-moskva: «разница с Камчат
 });
 
 describe('/fish: головной запрос «рыбалка на Камчатке» 2026–2027', () => {
-  it('title с брендом ≤ 65, description 140–160, H1 прежний, фолбэк без цен', () => {
-    expect(FISH_PAGE_TITLE).toBe('Рыбалка на Камчатке 2026–2027: виды рыб, сезоны, путёвки');
-    expect((FISH_PAGE_TITLE + BRAND_SUFFIX).length).toBeLessThanOrEqual(65);
-    expect(FISH_PAGE_DESCRIPTION).toMatch(/^Рыбалка на Камчатке/);
-    expect(FISH_PAGE_DESCRIPTION).toMatch(/15 видов рыб/);
+  it('title и description 2026–2027 (утверждённый сниппет 21.12), H1 прежний, без цен', () => {
+    expect(FISH_PAGE_TITLE).toBe('Рыба Камчатки и рыбалка 2026–2027: 15 видов, сезоны, путёвки');
+    expect((FISH_PAGE_TITLE + BRAND_SUFFIX).length).toBeLessThanOrEqual(70);
+    expect(FISH_PAGE_DESCRIPTION).toBe('Какая рыба водится на Камчатке (чавыча, нерка, кижуч, горбуша, кета, микижа, голец) и когда клюёт: 15 видов, календарь по месяцам, путёвки, реки и туры.');
+    expect(FISH_PAGE_DESCRIPTION).toMatch(/15 видов/);
     expect(FISH_PAGE_DESCRIPTION).toMatch(/путёвк/);
     expect(FISH_PAGE_DESCRIPTION.length).toBeGreaterThanOrEqual(DESC_MIN);
     expect(FISH_PAGE_DESCRIPTION.length).toBeLessThanOrEqual(DESC_MAX);

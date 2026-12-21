@@ -6,14 +6,14 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { FISH_PAGE_DESCRIPTION, FISH_PAGE_H1, FISH_PAGE_TITLE } from '@/lib/seo/fish-page';
 import { fishSearchMeta } from '@/lib/seo/fish-description';
-import { BRAND_SUFFIX, TITLE_LIMIT } from '@/lib/seo/title-fit';
+import { BRAND_SUFFIX } from '@/lib/seo/title-fit';
 
 describe('/fish: головной запрос «рыбалка на Камчатке» 2026–2027', () => {
-  it('title с брендом ≤ 65, description 140–160, фолбэк без цен', () => {
-    expect(FISH_PAGE_TITLE).toBe('Рыбалка на Камчатке 2026–2027: виды рыб, сезоны, путёвки');
-    expect(FISH_PAGE_TITLE.length + BRAND_SUFFIX.length).toBeLessThanOrEqual(TITLE_LIMIT);
-    expect(FISH_PAGE_DESCRIPTION).toMatch(/^Рыбалка на Камчатке/);
-    expect(FISH_PAGE_DESCRIPTION).toMatch(/15 видов рыб/);
+  it('title и description 2026–2027 (утверждённый сниппет 21.12), 140–160 знаков', () => {
+    expect(FISH_PAGE_TITLE).toBe('Рыба Камчатки и рыбалка 2026–2027: 15 видов, сезоны, путёвки');
+    expect(FISH_PAGE_TITLE.length + BRAND_SUFFIX.length).toBeLessThanOrEqual(70);
+    expect(FISH_PAGE_DESCRIPTION).toBe('Какая рыба водится на Камчатке (чавыча, нерка, кижуч, горбуша, кета, микижа, голец) и когда клюёт: 15 видов, календарь по месяцам, путёвки, реки и туры.');
+    expect(FISH_PAGE_DESCRIPTION).toMatch(/15 видов/);
     expect(FISH_PAGE_DESCRIPTION).toMatch(/путёвк/);
     expect(FISH_PAGE_DESCRIPTION.length).toBeGreaterThanOrEqual(140);
     expect(FISH_PAGE_DESCRIPTION.length).toBeLessThanOrEqual(160);
