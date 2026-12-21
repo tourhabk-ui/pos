@@ -103,7 +103,8 @@ describe('NAP: подвал и Organization sameAs', () => {
     const { container } = render(<Footer />);
     const hrefs = [...container.querySelectorAll('a')].map((a) => a.getAttribute('href'));
     expect(hrefs).toContain(ORGANIZATION_PROFILES.telegramSupport);
-    expect(hrefs).toContain(ORGANIZATION_PROFILES.maxChannel);
+    // Подвал — именная ссылка «Сайт» канала MAX (21.12); sameAs — публичный адрес.
+    expect(hrefs).toContain(ORGANIZATION_PROFILES.maxChannelSiteInvite);
     expect(hrefs).not.toContain(ORGANIZATION_PROFILES.telegramChannel);
     expect(container.textContent).toContain('@kuzmichai_bot');
     expect(container.innerHTML).not.toMatch(/kamchatourhub/);

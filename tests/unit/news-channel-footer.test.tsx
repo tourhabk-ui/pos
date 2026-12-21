@@ -25,7 +25,8 @@ import { ORGANIZATION_PROFILES } from '@/lib/seo/organization-profiles';
 import { newsChannelForRequest, NEWS_CHANNEL_LABELS } from '@/lib/seo/news-channel';
 
 const TG = ORGANIZATION_PROFILES.telegramChannel;
-const MAX = ORGANIZATION_PROFILES.maxChannel;
+// Подвал на сайте ведёт по именной ссылке «Сайт» канала MAX (21.12).
+const MAX = ORGANIZATION_PROFILES.maxChannelSiteInvite;
 const read = (p: string) => readFileSync(join(process.cwd(), p), 'utf8');
 const hrefs = (root: HTMLElement) => [...root.querySelectorAll('a')].map((a) => a.getAttribute('href'));
 

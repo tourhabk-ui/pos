@@ -137,7 +137,8 @@ export const KUZMICH_RELATED_LINKS = [
 export const KUZMICH_TEXT_LINKS = [
   { text: '@kuzmichai_bot', href: 'https://t.me/kuzmichai_bot?start=lead', external: true },
   { text: 'max.ru/id4101147649_bot', href: 'https://max.ru/id4101147649_bot?start=lead', external: true },
-  { text: 'max.ru/id4101147649_biz', href: 'https://max.ru/id4101147649_biz', external: true },
+  // Видимый текст — публичный адрес канала, переход — по именной ссылке «Сайт» (21.12).
+  { text: 'max.ru/id4101147649_biz', href: 'https://max.ru/join/hEuIPbUbyUw2jjR-VuYOtlvCowXTeakuI_pX-5_1koU', external: true },
   { text: 'vedarai.ru/api/mcp', href: 'https://vedarai.ru/api/mcp', external: false },
   { text: 'странице MCP', href: '/mcp', external: false },
   { text: '/.well-known/agent-card.json', href: '/.well-known/agent-card.json', external: false },

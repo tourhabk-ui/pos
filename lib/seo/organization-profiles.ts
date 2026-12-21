@@ -13,6 +13,14 @@ export const ORGANIZATION_PROFILES = {
   telegramChannel: 'https://t.me/kamchatka_real',
   telegramSupport: 'https://t.me/kuzmichai_bot',
   maxChannel: 'https://max.ru/id4101147649_biz',
+  /**
+   * Именная пригласительная ссылка «Сайт» канала MAX со счётчиком подписчиков —
+   * только для кликабельных ссылок на канал на сайте (подвал, MaxPromoCard,
+   * текст /o-kuzmiche), чтобы видеть переходы и подписки с сайта
+   * (поручение владельца 21.12, «го»). Для поисковиков и ИИ (sameAs,
+   * llms.txt, .well-known) и в постах остаётся публичный maxChannel.
+   */
+  maxChannelSiteInvite: 'https://max.ru/join/hEuIPbUbyUw2jjR-VuYOtlvCowXTeakuI_pX-5_1koU',
   maxBot: 'https://max.ru/id4101147649_bot',
   dzenChannel: 'https://dzen.ru/id/6adbca4abefc9746e6422d74',
   github: 'https://github.com/tourhabk-ui/pos',
