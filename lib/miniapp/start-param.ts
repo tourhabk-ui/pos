@@ -75,13 +75,89 @@ export function compactMapHrefForStartParam(payload: string): string {
 export type MiniAppStartDecision =
   | { kind: 'none' }
   | { kind: 'map'; payload: string; href: string }
+  | { kind: 'screen'; payload: string; href: string }
   | { kind: 'source'; payload: string };
+
+const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+
+/** Экраны по точному имени `startapp` (единая схема — план Сыщика `1.1, 21.12). */
+const SCREEN_EXACT: Record<string, string> = {
+  solo: '/m/solo',
+  safety: '/m/solo',
+  tours: '/m/solo',
+  trip: '/m/trip',
+  sos: '/m/sos',
+  voucher: '/m/voucher',
+  partner: '/m/cabinet',
+  cabinet: '/m/cabinet',
+  guide: '/m/cabinet/guide',
+  guide_today: '/m/cabinet/guide',
+  guide_cal: '/m/cabinet/guide',
+  operator: '/m/cabinet/operator',
+  op_cal: '/m/cabinet/operator',
+  stay: '/m/cabinet/partner',
+  stay_cal: '/m/cabinet/partner',
+  carrier: '/m/cabinet/partner',
+  rental: '/m/cabinet/partner',
+  rental_cal: '/m/cabinet/partner',
+  // Точки входа с сайта без своего экрана в /m — старт.
+  site: '/m',
+  site_partner: '/m/cabinet',
+  site_safety: '/m/solo',
+  site_weather: '/m/solo',
+  site_places: '/m/solo',
+  site_place: '/m/solo',
+  site_fish: '/m/solo',
+  site_flights: '/m/trip',
+};
+
+/**
+ * Экран `/m` для `startapp`, или null — это только метка источника
+ * (`bio`, `pin`, `channel`, `m04`…`m99` без суффикса экрана).
+ * Payload карты (`map`, `map-safety`, `place-*`, `volcano-*`) сюда не входит:
+ * его решает `isMapStartParam` раньше. Дефисы в ролевых именах (`op-cal`)
+ * принимаются наравне с подчёркиванием.
+ */
+export function miniAppScreenForStartParam(payload: string | null): string | null {
+  if (!payload) return null;
+  let p = payload.toLowerCase();
+  // Шеринг внутри MAX: sh_route_<id>, sh_tour_<id>.
+  if (p.startsWith('sh_')) p = p.slice(3);
+  // Метка поста канала с суффиксом экрана: m04_solo, m05_route_<id>.
+  const post = /^m\d{2}_(.+)$/.exec(p);
+  if (post) p = post[1]!;
+  const exact = SCREEN_EXACT[p] ?? SCREEN_EXACT[p.replace(/-/g, '_')];
+  if (exact) return exact;
+  const route = new RegExp('^route[_-](' + UUID + ')$').exec(p);
+  if (route) return '/m/route/' + route[1];
+  if (/^(?:trip|tour|site_tour|guide_trip)[_-].+$/.test(p)) return '/m/trip';
+  if (/^(?:site_)?place[_-].+$/.test(p)) return '/m/solo';
+  if (/^site_[a-z0-9_]+$/.test(p)) return '/m';
+  return null;
+}
 
 /** Что делать с найденным стартовым параметром на `/m`. */
 export function decideMiniAppStart(payload: string | null): MiniAppStartDecision {
   if (!payload) return { kind: 'none' };
   if (isMapStartParam(payload)) return { kind: 'map', payload, href: compactMapHrefForStartParam(payload) };
+  const screen = miniAppScreenForStartParam(payload);
+  if (screen) return { kind: 'screen', payload, href: screen };
   return { kind: 'source', payload };
+}
+
+/**
+ * Адрес перехода по `startapp`: экран + все параметры исходного адреса
+ * (UTM, сам `startapp`, метки) и фрагмент — атрибуция не теряется.
+ */
+export function startScreenHref(href: string, search: string, hash = ''): string {
+  const q = search.startsWith('?') ? search.slice(1) : search;
+  return href + (q ? '?' + q : '') + hash;
+}
+
+/** Тот же экран уже открыт: переходить некуда (защита от цикла). */
+export function isSameScreen(pathname: string, href: string): boolean {
+  const norm = (s: string) => (s.length > 1 ? s.replace(/\/+$/, '') : s);
+  return norm(pathname) === norm(href);
 }
 
 /** Имя события окна: метка источника запуска `/m` определена. */

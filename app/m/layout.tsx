@@ -4,6 +4,7 @@ import { MAX_BRIDGE_SRC } from '@/lib/miniapp/bridge';
 import { TelegramBridgeScript } from '@/components/miniapp/TelegramBridgeScript';
 import { MiniAppProvider } from '@/components/miniapp/app/state';
 import { OfflineGate } from '@/components/miniapp/app/offline';
+import { MiniAppMaxBridge } from '@/components/miniapp/MiniAppMaxBridge';
 import './miniapp.css';
 
 /**
@@ -36,6 +37,7 @@ export default function MiniAppLayout({ children }: { children: React.ReactNode 
     <>
       <Script src={MAX_BRIDGE_SRC} strategy="afterInteractive" />
       <TelegramBridgeScript />
+      <MiniAppMaxBridge />
       <MiniAppProvider>
         <OfflineGate>{children}</OfflineGate>
       </MiniAppProvider>

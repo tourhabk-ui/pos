@@ -253,6 +253,8 @@ export const PUBLIC_API_ROUTES: Record<string, PublicApiMethods> = {
   // не JWT. Слово владельца «да, открывай адреса my-trip и voucher».
   '/api/miniapp/my-trip': ['GET'],
   '/api/miniapp/voucher': ['POST'],
+  // P1a (22.12): «кто я» и роли — вход по подписи initData или сессии мини-приложения внутри роута.
+  '/api/miniapp/me': ['GET', 'POST'],
 };
 
 /**
