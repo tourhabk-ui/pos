@@ -174,7 +174,7 @@ export function humanChatConfirm(toolText: string, tourTitle?: string | null): s
     hour: '2-digit',
     minute: '2-digit',
   }).format(new Date());
-  parts.push(`${contact} Сейчас на Камчатке ${kmchNow} — партнёр обычно отвечает в рабочие часы по камчатскому времени. Заявка — не бронь: мгновенного бронирования нет — подтверждает человек, оплата не через платформу.`);
+  parts.push(`${contact} Сейчас на Камчатке ${kmchNow} — партнёр обычно отвечает в рабочие часы по камчатскому времени. Заявка — не бронь. Мгновенного бронирования нет — подтверждает человек, оплата не через платформу.`);
   if (tripUrl) parts.push(`Вся поездка, статус каждой части и согласие на обработку данных: ${tripUrl}`);
   else if (links.length) parts.push(`Статус заявки и согласие на обработку данных: ${links.join(' , ')}`);
   parts.push(reach === 'channel'

@@ -99,9 +99,9 @@ describe('страница /map/compact', () => {
     expect(client?.props).toMatchObject({ compact: true, focus: FOCUS, openSafety: false });
   });
 
-  it('в поиск не идёт, каноническая страница — /map', () => {
-    expect(compactMeta.robots).toMatchObject({ index: false });
-    expect(compactMeta.alternates?.canonical).toBe('/map');
+  it('в поиск не идёт: noindex, nofollow, без canonical на /map', () => {
+    expect(compactMeta.robots).toMatchObject({ index: false, follow: false });
+    expect(compactMeta.alternates?.canonical).toBeUndefined();
   });
 
   async function compactOutcome(params: Record<string, string | string[] | undefined>) {

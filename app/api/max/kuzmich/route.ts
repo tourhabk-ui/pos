@@ -1720,7 +1720,7 @@ async function handleUpdate(update: MaxUpdate, opts?: { verifiedOrigin?: boolean
             chatId, text: vcfPhone, userName: contactName, userId,
             mode: 'max', createdVia: 'max', pending, reply: maxReply,
             platform: 'max',
-            verifiedOrigin: true,
+            verifiedOrigin: opts?.verifiedOrigin === true,
           });
           return;
         }
@@ -1734,7 +1734,7 @@ async function handleUpdate(update: MaxUpdate, opts?: { verifiedOrigin?: boolean
           minute: '2-digit',
         }).format(new Date());
         await maxReply(chatId, saved
-          ? `Спасибо, ${escapeHtml(contactName)}! Номер <b>${escapeHtml(phone)}</b> получен.\n\nСейчас на Камчатке <b>${kmchNow}</b> — партнёр обычно отвечает в рабочие часы по камчатскому времени. Заявка — не бронь: оплаты на сайте нет, детали подтверждает партнёр.`
+          ? `Спасибо, ${escapeHtml(contactName)}! Номер получен: <b>${escapeHtml(phone)}</b>.\n\nСейчас на Камчатке <b>${kmchNow}</b> — партнёр обычно отвечает в рабочие часы по камчатскому времени. Заявка — не бронь: оплаты на сайте нет, детали подтверждает партнёр.`
           : 'Номер не сохранился — сбой на нашей стороне. Попробуйте ещё раз через минуту.',
         );
       } else {
