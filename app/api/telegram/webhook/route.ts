@@ -1641,7 +1641,7 @@ async function deliverTelegramUpdate(update: TelegramUpdate): Promise<void> {
         ].join('\n');
         const buttons = [
           [{ text: 'CLAUDE.md — конституция агентов', url: 'https://github.com/tourhabk-ui/pos/blob/main/CLAUDE.md' }],
-          [{ text: 'Платформа на агентах', url: 'https://t.me/kamchatka_real' }],
+          [{ text: 'Канал Ведара в MAX', url: 'https://max.ru/join/hEuIPbUbyUw2jjR-VuYOtoHGyzXYwbMoOZJFLausWdc' }],
         ];
         try {
           const res = await fetch(`${process.env.TELEGRAM_API_BASE||'https://api.telegram.org'}/bot${token}/sendPhoto`, {

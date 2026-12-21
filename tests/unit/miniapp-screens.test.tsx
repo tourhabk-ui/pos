@@ -109,7 +109,7 @@ describe('крупная 112 и красный цвет', () => {
     await screen.findByText('Маршрут закрыт');
     expect(r.container.querySelectorAll('[data-alert="rd"]').length).toBe(1);
     expect(r.container.textContent).toMatch(/Не выходите на этот маршрут/);
-    expect(r.container.textContent).toMatch(/Регистрация в МЧС: уточните/);
+    expect(r.container.textContent).toMatch(/Регистрация в МЧС: проверьте заранее/);
     r.unmount();
     const p = render(<PlacesScreen />);
     await screen.findByText(/маршруты закрыты/);
@@ -178,7 +178,7 @@ describe('загрузка «Моей поездки»', () => {
     a.unmount();
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ outcome: 'unlinked' }), { status: 200 })));
     render(<MiniAppProvider><TripPage /></MiniAppProvider>);
-    await screen.findByText('Не знаю, чьи это брони');
+    await screen.findByText('Пока не видим ваши заявки');
   });
 
   it('подпись уходит в заголовке, не в адресе; ответ не кэшируется', async () => {
@@ -199,7 +199,7 @@ describe('загрузка «Моей поездки»', () => {
     vi.stubGlobal('fetch', f);
     render(<MiniAppProvider><TripPage /></MiniAppProvider>);
     await act(async () => { vi.advanceTimersByTime(3200); });
-    await screen.findByText('Откройте приложение из чата бота');
+    await screen.findByText('Откройте приложение из чата Кузьмича');
     expect(f).not.toHaveBeenCalled();
   });
 });
@@ -254,7 +254,9 @@ describe('SOS и роли', () => {
       unmount();
     }
     const { container } = render(<CabinetScreen />);
-    expect(container.querySelector('a[href="https://vedarai.ru/auth/login"]')).not.toBeNull();
+    const loginHref = container.querySelector('a[href^="https://vedarai.ru/auth/login"]')?.getAttribute('href') ?? '';
+    expect(loginHref).toContain('utm_source=max');
+    expect(loginHref).toContain('utm_medium=miniapp');
   });
 });
 
@@ -381,7 +383,7 @@ describe('11.12: заглушки, повтор, время сервера', () 
     await screen.findByText('Откройте приложение заново');
     expect(screen.queryByRole('button', { name: /Повторить/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /Обновить/ }));
-    await screen.findByText('Не знаю, чьи это брони');
+    await screen.findByText('Пока не видим ваши заявки');
     expect(f).toHaveBeenCalledTimes(2);
   });
 

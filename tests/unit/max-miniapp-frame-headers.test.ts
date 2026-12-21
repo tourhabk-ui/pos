@@ -35,6 +35,7 @@ describe('фрейм web-MAX только для мини-приложения',
       expect(h['content-security-policy']).toMatch(/script-src [^;]*https:\/\/st\.max\.ru/);
       expect(h['content-security-policy']).not.toContain('frame-ancestors *');
       expect(h['x-content-type-options']).toBe('nosniff');
+      expect(h['x-robots-tag']).toBe('noindex, nofollow');
     });
   }
 
@@ -43,6 +44,7 @@ describe('фрейм web-MAX только для мини-приложения',
       const h = await effective(p);
       expect(h['x-frame-options']).toBe('DENY');
       expect(h['content-security-policy'] ?? '').not.toContain('frame-ancestors');
+      expect(h['x-robots-tag'] ?? '').not.toContain('noindex');
     });
   }
 });

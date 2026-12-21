@@ -12,7 +12,7 @@
  */
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Footprints, Users, Mountain, Search, FileText, Ban } from 'lucide-react';
+import { Footprints, Users, Mountain, Search, FileText, Ban, Copy, Check } from 'lucide-react';
 import { MiniAppCall112 } from '@/components/shared/EmergencyAction';
 import { Alert, Btn, ExtBtn, Rows, Screen, Skeleton, kamchatkaTime } from './ui';
 import { ExtLink } from './links';
@@ -24,7 +24,7 @@ export function StartScreen() {
   return (
     <Screen title="Ведар">
       <h1 className="t">Как вы едете?</h1>
-      <Btn big href="/m/solo" icon={Footprints} title="Еду сам" sub="маршруты и закрытия" />
+      <Btn big href="/m/solo" icon={Footprints} title="Еду сам" sub="маршруты, закрытия и сводка МЧС" />
       <Btn big href="/m/trip" icon={Users} title="Еду с гидом или оператором" sub="моя заявка и поездка" />
       <Link className="pr" href="/m/cabinet">Я гид · оператор · партнёр</Link>
     </Screen>
@@ -110,7 +110,7 @@ export function PlacesScreen() {
       {routes.kind === 'ok' && routes.data.length > 0 && (
         <Rows items={routes.data.map((r) => ({ icon: Mountain, title: r.title, sub: km(r.distanceKm), href: `/m/route/${r.id}` }))} />
       )}
-      {routes.kind === 'ok' && routes.data.length === 0 && <p className="sm">Маршрутов в каталоге не нашлось.</p>}
+      {routes.kind === 'ok' && routes.data.length === 0 && <p className="sm">По этому запросу маршрутов не нашлось. Сбросьте фильтр или спросите Кузьмича в чате — подскажет по месту и сезону.</p>}
     </Screen>
   );
 }
@@ -196,7 +196,7 @@ export function RouteScreen({ id }: { id: string }) {
         );
       })()}
       <Btn primary={closed} href="/m/solo" icon={Search} title="Выбрать другой маршрут" />
-      <Alert kind="in" title="Регистрация в МЧС: уточните" text="Ведар не знает точно, нужна ли она на этом маршруте. Не считайте, что не нужна. Ведар в МЧС ничего не передаёт." source="Источник: МЧС России" />
+      <Alert kind="in" title="Регистрация в МЧС: проверьте заранее" text="Для маршрутов с повышенным риском уведомление подают за 10 рабочих дней до старта и сообщают в ЦУКС о возвращении. Ведар в МЧС за группу не подаёт." source="Источник: МЧС России" />
       <ExtBtn href={MCHS_FORM} icon={FileText} title="Форма МЧС России" sub="откроется в браузере · личные данные здесь не вводятся" />
     </Screen>
   );
@@ -204,9 +204,25 @@ export function RouteScreen({ id }: { id: string }) {
 
 /* ─── 07 SOS ───────────────────────────────────────────────────────────── */
 export function SosScreen() {
+  const [copied, setCopied] = useState(false);
+  const copy112 = () => {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText('112').then(
+        () => setCopied(true),
+        () => setCopied(false),
+      );
+    }
+  };
   return (
     <Screen title="SOS" back="/m" sosScreen>
       <MiniAppCall112 />
+      <button type="button" className="btn" onClick={copy112} data-copy-112>
+        {copied ? <Check size={22} aria-hidden className="ic" /> : <Copy size={22} aria-hidden className="ic" />}
+        <span>
+          {copied ? 'Номер 112 скопирован' : 'Скопировать 112'}
+          <small>на компьютере наберите 112 с телефона (работает без баланса и SIM)</small>
+        </span>
+      </button>
       <div className="card">
         <h2>Что делать</h2>
         <ol className="ol">
@@ -215,7 +231,7 @@ export function SosScreen() {
           <li>Есть спутниковый маяк или трекер — включите его сейчас.</li>
         </ol>
       </div>
-      <p className="sm">Если звонок не открылся, наберите 112 на телефоне вручную. Другие номера: 101 — пожарные и спасатели · 102 — полиция · 103 — скорая.</p>
+      <p className="sm">Единый номер экстренных служб — 112 (работает без баланса и SIM-карты). На компьютере наберите 112 с телефона. Другие номера: 101 — пожарные и спасатели · 102 — полиция · 103 — скорая.</p>
     </Screen>
   );
 }

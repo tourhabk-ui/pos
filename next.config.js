@@ -769,6 +769,7 @@ const nextConfig = {
     // Остальные маршруты остаются с DENY. CSP — та же, что выше, плюс директива.
     const miniAppFrameHeaders = [
       { key: 'X-Frame-Options', value: '' },
+      { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
       { key: 'Content-Security-Policy', value: `${withMaxBridge(pageCsp).replace(/;\s*$/, '')}; frame-ancestors ${MINIAPP_FRAME_ANCESTORS};` },
     ];
     for (const source of MINIAPP_FRAME_SOURCES) rules.push({ source, headers: miniAppFrameHeaders });

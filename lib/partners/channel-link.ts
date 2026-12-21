@@ -29,7 +29,7 @@
  * туриста; подпись известным всем ключом значила бы, что чужой чат можно
  * назначить любому оператору. Секрета нет — ссылки нет, и причина названа.
  *
- * Срок — 72 часа: ссылку пересылают человеку, который может ответить не сразу,
+ * Срок — 14 дней: на Камчатке гиды и директора бывают в море и на маршрутах без связи по 3–5 дней и дольше,
  * а утёкшая ссылка должна протухнуть быстро. Перепривязка видна: о ней узнают
  * и администратор, и прежний чат (lib/partners/bind-channel).
  */
@@ -38,7 +38,7 @@ import { createHmac, timingSafeEqual } from 'crypto';
 import { cachedBotUsername, envBotUsername, DEFAULT_BOT_USERNAME } from '@/lib/telegram/bot-username';
 
 export const PARTNER_LINK_PREFIX = 'op_';
-export const PARTNER_LINK_TTL_MS = 72 * 60 * 60 * 1000;
+export const PARTNER_LINK_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 
 const DOMAIN = 'partner-channel-link:v1';
 const MAC_BYTES = 12;

@@ -41,7 +41,8 @@ import type { Api } from '@maxhub/max-bot-api';
 import { maxBot } from '@/lib/max/max-fetch';
 import { applyChatMemory } from '@/lib/max/bot-chats';
 import { MAX_BOT_UPDATE_TYPES } from '@/lib/max/update-types';
-import { type PendingBooking, beginBookingForTour, cleanupPending, hasLiveBookingFlow, processMessage } from '@/lib/kuzmich/core';
+import { type PendingBooking, beginBookingForTour, cleanupPending, hasLiveBookingFlow, loadBookingFlow, processMessage } from '@/lib/kuzmich/core';
+import { CONTACT_REQUEST_LABEL } from '@/lib/kuzmich/quick-replies';
 import { dropChatRequest } from '@/lib/kuzmich/pending-request';
 import { parseStartContext } from '@/lib/kuzmich/start-context';
 import {
@@ -236,7 +237,17 @@ function requestOrigin(request: NextRequest): string {
 async function maxReply(chatId: number, text: string, quick?: string[][]): Promise<void> {
   // Кнопки шагов заявки (lib/kuzmich/quick-replies): нажатие шлёт их текст.
   if (quick?.length) {
-    await maxReplyWithButtons(chatId, text, quick.map((row) => row.map((label): MaxButton => ({ type: 'message', text: label }))));
+    await maxReplyWithButtons(
+      chatId,
+      text,
+      quick.map((row) =>
+        row.map((label): MaxButton =>
+          label === CONTACT_REQUEST_LABEL
+            ? { type: 'request_contact', text: label }
+            : { type: 'message', text: label },
+        ),
+      ),
+    );
     return;
   }
   const api = getApi();
@@ -1700,9 +1711,25 @@ async function handleUpdate(update: MaxUpdate, opts?: { verifiedOrigin?: boolean
       const contactName = contactAtt.payload?.tam_info?.name ?? userName ?? 'Турист';
 
       if (phone) {
+        // Если турист сейчас на шаге «телефон» мастера заявки — подставляем номер туда, а не создаём отдельный пустой лид.
+        const activeBooking = await loadBookingFlow(chatId, 'max', pending);
+        if (activeBooking?.step === 'phone') {
+          await processMessage({
+            chatId, text: phone, userName: contactName, userId,
+            mode: 'max', createdVia: 'max', pending, reply: maxReply,
+            platform: 'max',
+            verifiedOrigin: true,
+          });
+          return;
+        }
         const saved = await createLeadFromContact(chatId, phone, contactName, 'Заявка из MAX бота');
+        const kmchNow = new Intl.DateTimeFormat('ru-RU', {
+          timeZone: 'Asia/Kamchatka',
+          hour: '2-digit',
+          minute: '2-digit',
+        }).format(new Date());
         await maxReply(chatId, saved
-          ? `Отлично, ${contactName}! Номер получен.\n\nОператор свяжется с вами в течение <b>1-2 часов</b> по номеру <b>${phone}</b>.`
+          ? `Спасибо, ${escapeHtml(contactName)}! Номер <b>${escapeHtml(phone)}</b> получен.\n\nСейчас на Камчатке <b>${kmchNow}</b> — партнёр обычно отвечает в рабочие часы по камчатскому времени. Заявка — не бронь: оплаты на сайте нет, детали подтверждает партнёр.`
           : 'Номер не сохранился — сбой на нашей стороне. Попробуйте ещё раз через минуту.',
         );
       } else {

@@ -65,10 +65,10 @@ describe('токен ссылки', () => {
     expect(start).toMatch(/^[A-Za-z0-9_-]+$/);
   });
 
-  it('срок — 72 часа, после него «устарела», а не «подделка»', () => {
+  it('срок — 14 дней, после него «устарела», а не «подделка»', () => {
     const t = createPartnerLinkToken(PID, NOW);
     if (!t.ok) throw new Error('нет токена');
-    expect(PARTNER_LINK_TTL_MS).toBe(72 * 3600 * 1000);
+    expect(PARTNER_LINK_TTL_MS).toBe(14 * 24 * 3600 * 1000);
     expect(verifyPartnerLinkToken(t.token, NOW + PARTNER_LINK_TTL_MS - 60_000).ok).toBe(true);
     expect(verifyPartnerLinkToken(t.token, NOW + PARTNER_LINK_TTL_MS + 120_000)).toEqual({ ok: false, reason: 'expired' });
   });

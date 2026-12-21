@@ -43,6 +43,13 @@ export const CONFIRM_BUTTONS: QuickReplies = [[CONFIRM_YES], [CONFIRM_FIX, 'От
 
 export const CANCEL_BUTTONS: QuickReplies = [['Отмена']];
 
+/**
+ * Нативная кнопка запроса номера телефона в MAX (в Telegram работает как
+ * текстовая подсказка; в MAX вебхук превращает её в `{ type: 'request_contact' }`).
+ */
+export const CONTACT_REQUEST_LABEL = 'Отправить мой номер';
+export const PHONE_BUTTONS: QuickReplies = [[CONTACT_REQUEST_LABEL], ['Отмена']];
+
 /** «Исправить» на шаге проверки: данные заново, тур остаётся. */
 export function isCorrection(text: string): boolean {
   return /^(исправ|поправ|изменить|не так)/i.test(text.trim());

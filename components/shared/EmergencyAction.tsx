@@ -276,13 +276,33 @@ function watchCallFallback(): void {
   }, MINIAPP_CALL_FALLBACK_MS);
 }
 
-/** «SOS · 112» шапки мини-приложения: сразу звонок. */
+/**
+ * Десктопный браузер (в т. ч. web.max.ru во фрейме): переход по `tel:112`
+ * сносит iframe на серый экран ошибки (проверено 21.12.2026). На телефоне
+ * (iOS / Android) остаётся прямой звонок 112.
+ */
+export function isDesktopMiniAppBrowser(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return ua.length > 0 && !/Android|iPhone|iPad|iPod|Mobile|iOS|jsdom/i.test(ua);
+}
+
+/** «SOS · 112» шапки мини-приложения: на телефоне — сразу звонок, в десктопном web-MAX — экран /m/sos без падения фрейма. */
 export function MiniAppSosButton() {
+  const router = useRouter();
+  const handleClick = useCallback((e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (isDesktopMiniAppBrowser()) {
+      e.preventDefault();
+      router.push('/m/sos');
+      return;
+    }
+    watchCallFallback();
+  }, [router]);
   return (
     <a
       href="tel:112"
       aria-label="SOS · 112 — позвонить 112"
-      onClick={watchCallFallback}
+      onClick={handleClick}
       data-emergency-action
       data-miniapp-sos
       style={{
@@ -315,11 +335,19 @@ export function MiniAppSosButton() {
  * неё: это и есть звонок SOS (правило красного, светлый набор §4).
  */
 export function MiniAppCall112({ compact = false }: { compact?: boolean }) {
+  const handleClick = useCallback((e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (isDesktopMiniAppBrowser()) {
+      e.preventDefault();
+      window.dispatchEvent(new Event(CALL_FALLBACK_EVENT));
+      return;
+    }
+    watchCallFallback();
+  }, []);
   return (
     <a
       href="tel:112"
       aria-label="Позвонить 112 — работает без интернета и SIM"
-      onClick={watchCallFallback}
+      onClick={handleClick}
       data-emergency-action
       data-miniapp-call112
       style={{

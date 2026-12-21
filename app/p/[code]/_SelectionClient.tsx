@@ -325,7 +325,7 @@ export default function SelectionClient({ code }: { code: string }) {
           <Shield size={16} style={{ display: 'inline', marginRight: '6px', color: 'var(--success)' }} />
           Безопасность туристов — приоритет Ведар.
           Вопросы? {' '}
-          <a href="https://t.me/KuzmichKam_bot" style={{ color: 'var(--ocean)' }}>
+          <a href="https://max.ru/id4101147649_bot" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--ocean)' }}>
             Спросите Кузьмича
           </a>
         </div>
