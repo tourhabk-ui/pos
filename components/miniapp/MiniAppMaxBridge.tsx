@@ -6,8 +6,9 @@
  *
  * - `ready()` — клиент MAX убирает свой спиннер сразу, не дожидаясь таймера.
  * - `BackButton`: на вложенных экранах `/m/**` показывается; нажатие — шаг
- *   назад через Next router, а если внутри приложения шагов назад нет
- *   (человек пришёл по `startapp` прямо на экран) — на `/m`. На корне `/m`
+ *   на родительский экран — тот же адрес, что у стрелки «Назад» в шапке
+ *   (`Screen back`), через Next router. Так нативная кнопка и стрелка шапки
+ *   всегда ведут одинаково, а вход по `startapp` не путает историю. На корне `/m`
  *   кнопка скрыта. Подписки снимаются при размонтировании.
  *
  * Вне MAX (браузер, Telegram без этих методов) ничего не делает и не падает.
@@ -37,6 +38,20 @@ export function maxApp(w: unknown = typeof window !== 'undefined' ? window : und
 export function isMiniAppRoot(pathname: string | null | undefined): boolean {
   if (!pathname) return true;
   return pathname.replace(/\/+$/, '') === '/m' || pathname === '';
+}
+
+/**
+ * Родительский экран — как стрелка «Назад» в шапке (Screen back):
+ * маршрут → «Еду сам», ваучер → «Моя поездка», роль кабинета → «Кабинет»,
+ * остальные экраны → /m. На корне null.
+ */
+export function miniAppParent(pathname: string | null | undefined): string | null {
+  if (isMiniAppRoot(pathname)) return null;
+  const p = (pathname ?? '').replace(/\/+$/, '');
+  if (p.startsWith('/m/route/')) return '/m/solo';
+  if (p === '/m/voucher') return '/m/trip';
+  if (p.startsWith('/m/cabinet/')) return '/m/cabinet';
+  return '/m';
 }
 
 /** Безопасно вызвать `WebApp.ready()`. Вышло — true. */
@@ -92,16 +107,9 @@ export function attachBackButton(app: MaxAppLike | null, onBack: () => void): { 
 export function MiniAppMaxBridge() {
   const router = useRouter();
   const pathname = usePathname();
-  /** Сколько переходов между экранами /m было после открытия: 0 — назад внутри приложения некуда. */
-  const steps = useRef(0);
-  const seen = useRef<string | null>(null);
   const ctl = useRef<ReturnType<typeof attachBackButton> | null>(null);
   const rootRef = useRef(isMiniAppRoot(pathname));
-
-  useEffect(() => {
-    if (seen.current === null) { seen.current = pathname; return; }
-    if (seen.current !== pathname) { steps.current += 1; seen.current = pathname; }
-  }, [pathname]);
+  const pathNow = useRef(pathname);
 
   useEffect(() => {
     let stop = false;
@@ -109,8 +117,8 @@ export function MiniAppMaxBridge() {
     const t0 = Date.now();
     const onBack = () => {
       try {
-        if (steps.current > 0 && window.history.length > 1) router.back();
-        else router.push('/m');
+        const parent = miniAppParent(pathNow.current);
+        if (parent) router.push(parent);
       } catch (err) {
         logSwallowedFailure('miniapp/bridge', 'переход назад', err);
       }
@@ -138,6 +146,7 @@ export function MiniAppMaxBridge() {
 
   useEffect(() => {
     rootRef.current = isMiniAppRoot(pathname);
+    pathNow.current = pathname;
     ctl.current?.update(rootRef.current);
   }, [pathname]);
 

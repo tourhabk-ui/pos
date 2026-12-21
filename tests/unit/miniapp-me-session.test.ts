@@ -1,6 +1,7 @@
 import { createHmac } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { resolveMiniappMe, rolesFromCategories } from '@/lib/miniapp/me';
+import { bodyAllowed } from '@/app/api/miniapp/me/route';
 import {
   issueMiniappSession, readMiniappSession, sessionSetCookie, MINIAPP_SESSION_COOKIE, MINIAPP_SESSION_TTL_SEC,
 } from '@/lib/miniapp/session';
@@ -52,6 +53,36 @@ describe('сессия мини-приложения', () => {
 });
 
 describe('/api/miniapp/me', () => {
+  it('сессия другого человека не переживает запуск с чужой подписью', async () => {
+    const s0 = issueMiniappSession({ platform: 'max', messengerId: 999, userId: null }, { nowSec: NOW - 60, env: ENV })!;
+    const cookie = MINIAPP_SESSION_COOKIE + '=' + s0.token;
+    // свежая подпись другого человека — новая сессия ему
+    const fresh = await resolveMiniappMe(h({ cookie, 'x-vedar-platform': 'max', 'x-vedar-init-data': init(30) }), null,
+      { query: db({ categories: ['guide'] }).query, env: ENV, nowSec: NOW });
+    expect(fresh.me.via).toBe('init_data');
+    expect(readMiniappSession(fresh.setCookie!.token, { nowSec: NOW, env: ENV })!.messengerId).toBe(4242);
+    // протухшая (час) подпись другого человека — старая сессия снимается, вход не выдаётся
+    const stale = await resolveMiniappMe(h({ cookie, 'x-vedar-platform': 'max', 'x-vedar-init-data': init(3600) }), null,
+      { query: db({ categories: ['guide'] }).query, env: ENV, nowSec: NOW });
+    expect(stale.me.outcome).toBe('anonymous');
+    expect(stale.clearCookie).toBe(true);
+    expect(stale.setCookie).toBeUndefined();
+  });
+
+  it('подпись того же человека не мешает сессии', async () => {
+    const s0 = issueMiniappSession({ platform: 'max', messengerId: 4242, userId: UID }, { nowSec: NOW - 60, env: ENV })!;
+    const r = await resolveMiniappMe(h({ cookie: MINIAPP_SESSION_COOKIE + '=' + s0.token, 'x-vedar-platform': 'max', 'x-vedar-init-data': init(3600) }), null,
+      { query: db({ user: UID, categories: ['guide'] }).query, env: ENV, nowSec: NOW });
+    expect(r.me.via).toBe('session');
+  });
+
+  it('тело POST принимается только как JSON (форма с чужого сайта — нет)', async () => {
+    const req = (ct: string) => ({ headers: new Headers({ 'content-type': ct }) }) as unknown as Parameters<typeof bodyAllowed>[0];
+    expect(bodyAllowed(req('application/json'))).toBe(true);
+    expect(bodyAllowed(req('application/x-www-form-urlencoded'))).toBe(false);
+    expect(bodyAllowed(req('text/plain'))).toBe(false);
+  });
+
   it('вне MAX и без сессии — anonymous турист, без ошибки', async () => {
     const r = await resolveMiniappMe(h(), null, { query: db().query, env: ENV, nowSec: NOW });
     expect(r.me).toMatchObject({ outcome: 'anonymous', roles: ['tourist'], partner: false, home: null });

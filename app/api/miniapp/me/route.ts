@@ -12,19 +12,32 @@ import type { NextRequest } from 'next/server';
 import { query } from '@/lib/database';
 import { createRateLimiter, getTrustedClientIp } from '@/lib/rate-limit';
 import { resolveMiniappMe } from '@/lib/miniapp/me';
-import { sessionSetCookie, MINIAPP_SESSION_TTL_SEC } from '@/lib/miniapp/session';
+import { MINIAPP_INIT_HEADER } from '@/lib/miniapp/my-trip';
+import { sessionClearCookie, sessionSetCookie, MINIAPP_SESSION_TTL_SEC } from '@/lib/miniapp/session';
 import { json } from '@/lib/miniapp/respond';
 
 export const dynamic = 'force-dynamic';
 
 const limiter = createRateLimiter({ windowMs: 60_000, max: 60 });
 
+/**
+ * Подпись из тела принимается только как JSON: HTML-форма с чужого сайта
+ * умеет слать лишь form/text-plain, а JSON с чужого origin не пройдёт
+ * preflight. Так чужая страница не подложит свою сессию (Bugbot, PR #4457).
+ * Заголовки x-vedar-* форма тоже выставить не может.
+ */
+export function bodyAllowed(req: NextRequest): boolean {
+  const ct = (req.headers.get('content-type') ?? '').toLowerCase();
+  return ct.startsWith('application/json');
+}
+
 async function handle(req: NextRequest, body: { initData?: unknown; platform?: unknown } | null) {
   if (!limiter.check(getTrustedClientIp(req.headers))) return json({ outcome: 'rate_limited' }, 429);
   try {
-    const { me, setCookie } = await resolveMiniappMe(req.headers, body, { query });
+    const { me, setCookie, clearCookie } = await resolveMiniappMe(req.headers, body, { query });
     const res = json(me);
     if (setCookie) res.headers.append('Set-Cookie', sessionSetCookie(setCookie.token, MINIAPP_SESSION_TTL_SEC));
+    else if (clearCookie) res.headers.append('Set-Cookie', sessionClearCookie());
     return res;
   } catch (err) {
     console.error('[miniapp/me] ответ не собрался:', err instanceof Error ? err.name : 'unknown');
@@ -40,7 +53,7 @@ export async function POST(req: NextRequest) {
   let body: { initData?: unknown; platform?: unknown } | null = null;
   try {
     const text = await req.text();
-    body = text ? (JSON.parse(text) as { initData?: unknown; platform?: unknown }) : null;
+    body = text && bodyAllowed(req) ? (JSON.parse(text) as { initData?: unknown; platform?: unknown }) : null;
   } catch (err) {
     // Пустое или битое тело — считаем, что подписи в теле нет.
     console.error('[miniapp/me] тело запроса не разобралось:', err instanceof Error ? err.name : 'unknown');

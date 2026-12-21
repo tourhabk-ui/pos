@@ -47,7 +47,14 @@ export interface MiniappMeResult {
   me: MiniappMe;
   /** Новая cookie сессии, если её надо выдать. */
   setCookie?: { token: string };
+  /** Снять cookie сессии (она принадлежит другому человеку запуска). */
+  clearCookie?: boolean;
 }
+
+/** До какого возраста подпись запуска сверяется с сессией по личности (вход по ней не выдаётся). */
+export const LAUNCH_IDENTITY_MAX_AGE_SEC = 24 * 60 * 60;
+
+type LaunchCheck = ReturnType<typeof verifyInitData> | { outcome: 'forbidden'; reason: 'expired'; identity: number };
 
 const ROLE_OF_CATEGORY: Record<string, MiniappPartnerRole> = {
   guide: 'guide',
@@ -157,7 +164,29 @@ export async function resolveMiniappMe(
   const nowSec = deps.nowSec ?? Math.floor(Date.now() / 1000);
 
   const session = readMiniappSession(sessionCookieFrom(headers), { env, nowSec });
-  if (session) {
+
+  const platform = platformOf(headers.get(MINIAPP_PLATFORM_HEADER)) ?? platformOf(body?.platform);
+  const headerInit = headers.get(MINIAPP_INIT_HEADER) ?? '';
+  const initData = headerInit !== '' ? headerInit : typeof body?.initData === 'string' ? body.initData : '';
+
+  // Подпись запуска проверяется и при живой сессии: если запуск — другого
+  // человека (другой аккаунт MAX на том же устройстве), старая сессия не
+  // годится. Для сверки личности допускается подпись до суток; вход по ней
+  // всё равно только в обычном 5-минутном окне.
+  let launch: LaunchCheck | null = null;
+  if (platform && initData !== '') {
+    launch = verifyInitData(platform, initData, { env, nowSec });
+    if (launch.outcome === 'forbidden' && launch.reason === 'expired') {
+      const wide = verifyInitData(platform, initData, { env, nowSec, maxAgeSec: LAUNCH_IDENTITY_MAX_AGE_SEC });
+      if (wide.outcome === 'ok') launch = { outcome: 'forbidden', reason: 'expired', identity: wide.user.id };
+    }
+  }
+  const launchId = launch === null ? null
+    : launch.outcome === 'ok' ? launch.user.id
+      : launch.outcome === 'forbidden' && 'identity' in launch ? launch.identity : null;
+  const foreign = session !== null && launchId !== null && (launchId !== session.messengerId || platform !== session.platform);
+
+  if (session && !foreign) {
     try {
       // Аккаунт мог связаться уже после выдачи сессии — перечитываем, если его не было.
       const userId = session.userId ?? (await accountOf(deps.query, session.platform, session.messengerId)).userId;
@@ -168,14 +197,11 @@ export async function resolveMiniappMe(
     }
   }
 
-  const platform = platformOf(headers.get(MINIAPP_PLATFORM_HEADER)) ?? platformOf(body?.platform);
-  const headerInit = headers.get(MINIAPP_INIT_HEADER) ?? '';
-  const initData = headerInit !== '' ? headerInit : typeof body?.initData === 'string' ? body.initData : '';
-  if (!platform || initData === '') return { me: anonymous() };
+  if (!platform || initData === '' || launch === null) return foreign ? { me: anonymous(), clearCookie: true } : { me: anonymous() };
 
-  const v = verifyInitData(platform, initData, { env, nowSec });
-  if (v.outcome === 'not_configured') return { me: anonymous('not_configured') };
-  if (v.outcome === 'forbidden') return { me: anonymous(v.reason) };
+  const v = launch;
+  if (v.outcome === 'not_configured') return { me: anonymous('not_configured'), ...(foreign ? { clearCookie: true } : {}) };
+  if (v.outcome === 'forbidden') return { me: anonymous(v.reason), ...(foreign ? { clearCookie: true } : {}) };
 
   try {
     const { userId } = await accountOf(deps.query, platform, v.user.id);

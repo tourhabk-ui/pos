@@ -107,6 +107,10 @@ export function sessionCookieFrom(headers: Headers): string | null {
   return null;
 }
 
+export function sessionClearCookie(): string {
+  return MINIAPP_SESSION_COOKIE + '=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=None';
+}
+
 export function sessionSetCookie(token: string, ttlSec = MINIAPP_SESSION_TTL_SEC): string {
   return `${MINIAPP_SESSION_COOKIE}=${token}; Path=/; Max-Age=${ttlSec}; HttpOnly; Secure; SameSite=None`;
 }

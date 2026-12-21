@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   decideMiniAppStart, isSameScreen, miniAppScreenForStartParam, startParamFromMaxBridge, startParamFromSearch, startScreenHref,
 } from '@/lib/miniapp/start-param';
-import { attachBackButton, callMaxReady, isMiniAppRoot, maxApp } from '@/components/miniapp/MiniAppMaxBridge';
+import { attachBackButton, callMaxReady, isMiniAppRoot, maxApp, miniAppParent } from '@/components/miniapp/MiniAppMaxBridge';
 
 const UUID = '0b6f1c2e-3d4a-4b5c-8d6e-7f8091a2b3c4';
 
@@ -43,6 +43,14 @@ describe('единые startapp-диплинки /m', () => {
 });
 
 describe('мост MAX: ready() и BackButton', () => {
+  it('нативная «Назад» ведёт туда же, куда стрелка шапки', () => {
+    expect(miniAppParent('/m')).toBeNull();
+    expect(miniAppParent('/m/sos')).toBe('/m');
+    expect(miniAppParent('/m/route/' + UUID)).toBe('/m/solo');
+    expect(miniAppParent('/m/voucher')).toBe('/m/trip');
+    expect(miniAppParent('/m/cabinet/guide')).toBe('/m/cabinet');
+  });
+
   it('вне MAX ничего не делает и не падает', () => {
     expect(maxApp({})).toBeNull();
     expect(callMaxReady(null)).toBe(false);
