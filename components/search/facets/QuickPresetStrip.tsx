@@ -1,7 +1,6 @@
 'use client';
 
-import type { FacetState } from '@/lib/search/facets';
-import type { QuickPreset } from '@/lib/search/catalog-facets';
+import type { FacetState, QuickPreset } from '@/lib/search/facets';
 
 interface QuickPresetStripProps {
   presets: readonly QuickPreset[];

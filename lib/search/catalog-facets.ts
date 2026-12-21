@@ -11,7 +11,8 @@
  */
 
 import { activityLabel, locationLabel } from '@/lib/tours/labels';
-import type { FacetOptionDef, FacetSpec, FacetState } from '@/lib/search/facets';
+import type { FacetOptionDef, FacetSpec, FacetState, QuickPreset } from '@/lib/search/facets';
+export type { QuickPreset };
 
 export interface CatalogFacetTour {
   id: number;
@@ -105,13 +106,6 @@ export const CATALOG_EXCLUDE_OPTIONS: readonly FacetOptionDef[] = [
   { value: 'helicopter', label: 'Без вертолёта' },
   { value: 'hard_climb', label: 'Без сложного подъёма' },
 ];
-
-export interface QuickPreset {
-  id: string;
-  label: string;
-  isActive: (state: FacetState) => boolean;
-  toggle: (state: FacetState) => FacetState;
-}
 
 export const CATALOG_QUICK_PRESETS: readonly QuickPreset[] = [
   {

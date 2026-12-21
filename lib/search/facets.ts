@@ -52,6 +52,13 @@ export interface FacetSpec<T> {
   chipLabel?: (value: string, optionLabel: string) => string;
 }
 
+export interface QuickPreset {
+  id: string;
+  label: string;
+  isActive: (state: FacetState) => boolean;
+  toggle: (state: FacetState) => FacetState;
+}
+
 export interface ActiveChip {
   id: string;
   facetId: string;
