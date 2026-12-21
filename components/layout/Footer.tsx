@@ -22,7 +22,8 @@ import type { NewsChannelLink } from '@/lib/seo/news-channel';
  * здесь не читаются: адрес с их учётом считает сервер.
  */
 const DEFAULT_NEWS_CHANNEL: NewsChannelLink = {
-  href: ORGANIZATION_PROFILES.maxChannel,
+  // Именная ссылка «Сайт» со счётчиком подписчиков (21.12).
+  href: ORGANIZATION_PROFILES.maxChannelSiteInvite,
   label: 'Канал в MAX',
 };
 

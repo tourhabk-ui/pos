@@ -20,6 +20,8 @@ import { crossLinkedTexts } from '@/lib/notifications/telegram-channel';
 
 const TG = ORGANIZATION_PROFILES.telegramChannel; // https://t.me/kamchatka_real
 const MAX = ORGANIZATION_PROFILES.maxChannel; // https://max.ru/id4101147649_biz
+// Подвал на сайте — именная ссылка «Сайт» со счётчиком подписчиков (21.12).
+const SITE = ORGANIZATION_PROFILES.maxChannelSiteInvite;
 
 afterEach(() => { vi.unstubAllEnvs(); });
 
@@ -129,8 +131,8 @@ describe('адрес канала: реестр, переменная окруж
     vi.stubEnv('MAX_CHANNEL_LINK', '');
     vi.stubEnv('TELEGRAM_CHANNEL_LINK', '');
     expect(adaptNewsChannelLinks('@kamchatka_real', 'max')).toBe(MAX);
-    expect(newsChannelForRequest(new Headers({ 'accept-language': 'ru' })).href).toBe(MAX);
-    expect(newsChannelForRequest(new Headers()).href).toBe(MAX);
+    expect(newsChannelForRequest(new Headers({ 'accept-language': 'ru' })).href).toBe(SITE);
+    expect(newsChannelForRequest(new Headers()).href).toBe(SITE);
   });
 
   it('заданная переменная — адрес назначения', () => {
@@ -194,11 +196,11 @@ describe('сайт: канал подвала — MAX для всех посет
     { 'x-vedar-pathname': '/zh/tours/avacha' },
   ])('заголовки %j — «Канал в MAX», Telegram-канала нет', (h) => {
     expect(newsChannelForRequest(new Headers(h as Record<string, string>)))
-      .toEqual({ href: MAX, label: NEWS_CHANNEL_LABELS.max });
+      .toEqual({ href: SITE, label: NEWS_CHANNEL_LABELS.max });
   });
 
   it('без заголовков — тоже MAX', () => {
-    expect(newsChannelForRequest()).toEqual({ href: MAX, label: NEWS_CHANNEL_LABELS.max });
+    expect(newsChannelForRequest()).toEqual({ href: SITE, label: NEWS_CHANNEL_LABELS.max });
   });
 
   it('язык и страна не пишутся в лог', () => {
@@ -214,5 +216,26 @@ describe('разметка организации', () => {
     expect(ORGANIZATION_SAME_AS).not.toContain(TG);
     expect(ORGANIZATION_SAME_AS).toContain(MAX);
     expect(ORGANIZATION_SAME_AS).toContain(ORGANIZATION_PROFILES.telegramSupport);
+  });
+});
+
+describe('именная ссылка «Сайт» в подвале (поручение владельца 21.12)', () => {
+  it('ссылка «Сайт» — приглашение max.ru/join, публичный адрес канала прежний', () => {
+    expect(SITE).toBe('https://max.ru/join/hEuIPbUbyUw2jjR-VuYOtlvCowXTeakuI_pX-5_1koU');
+    expect(MAX).toBe('https://max.ru/id4101147649_biz');
+    expect(ORGANIZATION_SAME_AS).toContain(MAX);
+    expect(ORGANIZATION_SAME_AS).not.toContain(SITE);
+  });
+
+  it('MAX_CHANNEL_LINK с публичным адресом канала — не переопределение, подвал ведёт по ссылке «Сайт»', () => {
+    vi.stubEnv('MAX_CHANNEL_LINK', 'https://max.ru/id4101147649_biz');
+    expect(newsChannelForRequest().href).toBe(SITE);
+    // Посты по-прежнему получают публичный адрес канала.
+    expect(adaptNewsChannelLinks('@kamchatka_real', 'max')).toBe(MAX);
+  });
+
+  it('другая MAX_CHANNEL_LINK по-прежнему переопределяет адрес подвала', () => {
+    vi.stubEnv('MAX_CHANNEL_LINK', 'https://max.ru/vedar_test');
+    expect(newsChannelForRequest().href).toBe('https://max.ru/vedar_test');
   });
 });

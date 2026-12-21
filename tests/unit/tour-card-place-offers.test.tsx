@@ -105,9 +105,9 @@ describe('новостной канал подвала карточки — с �
       return (Card.mock.calls[0] as unknown as [{ newsChannel: unknown }])[0].newsChannel;
     };
     lang.v = 'ru-RU';
-    expect(await props()).toEqual({ href: 'https://max.ru/id4101147649_biz', label: 'Канал в MAX' });
+    expect(await props()).toEqual({ href: 'https://max.ru/join/hEuIPbUbyUw2jjR-VuYOtlvCowXTeakuI_pX-5_1koU', label: 'Канал в MAX' });
     lang.v = null;
-    expect(await props()).toEqual({ href: 'https://max.ru/id4101147649_biz', label: 'Канал в MAX' });
+    expect(await props()).toEqual({ href: 'https://max.ru/join/hEuIPbUbyUw2jjR-VuYOtlvCowXTeakuI_pX-5_1koU', label: 'Канал в MAX' });
   });
 });
 

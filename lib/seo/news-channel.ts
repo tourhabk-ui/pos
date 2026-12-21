@@ -133,7 +133,20 @@ export function adaptNewsChannelLinks(text: string, dest: NewsChannelDest): stri
 
 // ── Сайт ─────────────────────────────────────────────────────────────────────
 
-/** Ссылка подвала: канал MAX для всех посетителей, адрес и подпись. Только на сервере. */
+/**
+ * Ссылка подвала: канал MAX для всех посетителей, адрес и подпись. Только на сервере.
+ *
+ * По умолчанию — именная пригласительная ссылка «Сайт» со счётчиком
+ * подписчиков (maxChannelSiteInvite, 21.12). Явно заданная
+ * MAX_CHANNEL_LINK по-прежнему переопределяет адрес, кроме случая, когда
+ * в ней записан сам публичный адрес канала из реестра: это не переопределение,
+ * а повтор значения по умолчанию (так в .env.example), и подвал ведёт по
+ * ссылке «Сайт». Посты (adaptNewsChannelLinks) этой ссылкой не меняются.
+ */
 export function newsChannelForRequest(_headers?: RequestHeaders): NewsChannelLink {
-  return { href: channelUrl('max'), label: NEWS_CHANNEL_LABELS.max };
+  const override = channelUrl('max');
+  const href = override === ORGANIZATION_PROFILES.maxChannel
+    ? ORGANIZATION_PROFILES.maxChannelSiteInvite
+    : override;
+  return { href, label: NEWS_CHANNEL_LABELS.max };
 }

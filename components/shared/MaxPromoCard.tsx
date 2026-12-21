@@ -11,7 +11,8 @@ import { ORGANIZATION_PROFILES } from '@/lib/seo/organization-profiles';
  *
  * Две ссылки: «Открыть Кузьмича» — бот MAX (та же ссылка со стартом, что у
  * остальных кнопок Кузьмича, components/shared/KuzmichActions), «Канал
- * новостей» — новостной канал MAX из реестра lib/seo/organization-profiles.
+ * новостей» — именная пригласительная ссылка «Сайт» канала MAX из реестра
+ * lib/seo/organization-profiles (maxChannelSiteInvite, 21.12).
  * Обе открываются в новой вкладке (rel="noopener noreferrer").
  *
  * Цвета — только токены темы (--bg-card, --border, --accent, --on-accent,
@@ -39,7 +40,7 @@ export const MAX_PROMO_TEXTS: Record<MaxPromoSection, string> = {
 };
 
 export const MAX_PROMO_BOT_HREF = kuzmichMaxHref();
-export const MAX_PROMO_CHANNEL_HREF = ORGANIZATION_PROFILES.maxChannel;
+export const MAX_PROMO_CHANNEL_HREF = ORGANIZATION_PROFILES.maxChannelSiteInvite;
 
 export function MaxPromoCard({
   section,

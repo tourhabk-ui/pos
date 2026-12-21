@@ -68,12 +68,12 @@ describe('страница /planner', () => {
   it('подвал экрана входа — канал MAX при любом языке', async () => {
     lang.v = 'ru-RU';
     await page();
-    expect(screen.getByRole('link', { name: 'Канал в MAX' }).getAttribute('href')).toBe('https://max.ru/id4101147649_biz');
+    expect(screen.getByRole('link', { name: 'Канал в MAX' }).getAttribute('href')).toBe('https://max.ru/join/hEuIPbUbyUw2jjR-VuYOtlvCowXTeakuI_pX-5_1koU');
     expect(screen.queryByRole('link', { name: 'Telegram-канал' })).toBeNull();
     cleanup();
     lang.v = 'en';
     await page();
-    expect(screen.getByRole('link', { name: 'Канал в MAX' }).getAttribute('href')).toBe('https://max.ru/id4101147649_biz');
+    expect(screen.getByRole('link', { name: 'Канал в MAX' }).getAttribute('href')).toBe('https://max.ru/join/hEuIPbUbyUw2jjR-VuYOtlvCowXTeakuI_pX-5_1koU');
     expect(screen.queryByRole('link', { name: 'Telegram-канал' })).toBeNull();
   });
 

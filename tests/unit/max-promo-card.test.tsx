@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { ORGANIZATION_PROFILES } from '@/lib/seo/organization-profiles';
 import {
   MaxPromoCard,
   MAX_PROMO_TEXTS,
@@ -37,8 +38,10 @@ describe('MaxPromoCard', () => {
     expect(MAX_PROMO_BOT_HREF.startsWith('https://max.ru/id4101147649_bot')).toBe(true);
 
     const channel = screen.getByRole('link', { name: 'Канал новостей' });
-    expect(channel.getAttribute('href')).toBe('https://max.ru/id4101147649_biz');
-    expect(MAX_PROMO_CHANNEL_HREF).toBe('https://max.ru/id4101147649_biz');
+    // Именная пригласительная ссылка «Сайт» со счётчиком подписчиков (21.12).
+    expect(channel.getAttribute('href')).toBe('https://max.ru/join/hEuIPbUbyUw2jjR-VuYOtlvCowXTeakuI_pX-5_1koU');
+    expect(MAX_PROMO_CHANNEL_HREF).toBe('https://max.ru/join/hEuIPbUbyUw2jjR-VuYOtlvCowXTeakuI_pX-5_1koU');
+    expect(ORGANIZATION_PROFILES.maxChannel).toBe('https://max.ru/id4101147649_biz');
 
     for (const a of [bot, channel]) {
       expect(a.getAttribute('target')).toBe('_blank');
