@@ -109,13 +109,13 @@ export default async function FishIndexPage() {
             <div className="mt-4 flex flex-wrap gap-2" data-fish-tours-links="">
               <Link
                 href="/hub/fishing"
-                className="inline-flex items-center rounded-xl border border-[#D5E1EA] bg-white px-3.5 py-2 text-sm font-medium text-[#0F1F2C] hover:border-[#3A617E] hover:text-[#3A617E] transition-colors"
+                className="inline-flex items-center rounded-xl border border-[#C0D3E2] bg-white px-3.5 py-2 text-sm font-medium text-[#0F1F2C] hover:border-[#3A617E] hover:text-[#3A617E] transition-colors"
               >
                 Фильтр по датам и ценам →
               </Link>
               <Link
                 href="/rybalka-na-kamchatke-tury"
-                className="inline-flex items-center rounded-xl border border-[#D5E1EA] bg-white px-3.5 py-2 text-sm font-medium text-[#3A617E] hover:border-[#0F1F2C] transition-colors"
+                className="inline-flex items-center rounded-xl border border-[#C0D3E2] bg-white px-3.5 py-2 text-sm font-medium text-[#3A617E] hover:border-[#0F1F2C] transition-colors"
               >
                 Подборка туров и цены →
               </Link>

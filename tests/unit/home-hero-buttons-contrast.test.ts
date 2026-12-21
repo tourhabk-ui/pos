@@ -1,8 +1,9 @@
 /**
- * Правые круглые кнопки героя мобильной главной (поделиться, Telegram, MAX,
- * Кузьмич): после #4144 заливка #003580 терялась на тёмном фото. Сплошная
- * заливка без стекла и blur, белая обводка 2px и лёгкая тень. Контраст
- * белого значка/обводки с тёмным фото и с заливкой — не ниже 3:1.
+ * Правые кнопки героя мобильной главной (поделиться, фильтры, MAX, Кузьмич).
+ * До 21.12 — круги #003580 с белой обводкой 2px (после #4144 заливка терялась
+ * на тёмном фото). Владелец 21.12: «убрать подложки у иконок на шапке» —
+ * подложки сняты, значки остаются белыми/фирменными, а читаемость на фото
+ * держит drop-shadow. Зона нажатия 40×40 px сохранена.
  */
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -13,29 +14,19 @@ const rule = (name: string) => {
   return m?.[0] ?? '';
 };
 
-function lum(hex: string): number {
-  const [r, g, b] = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
-    .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
-function contrast(a: string, b: string): number {
-  const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
-  return (hi + 0.05) / (lo + 0.05);
-}
-
-describe('кнопки героя главной: обводка и контраст', () => {
-  it.each(['hero-share', 'hero-chat'])('%s: сплошная заливка, белая обводка 2px, тень, без blur', (name) => {
+describe('кнопки героя главной: без подложек, со тенью на фото (владелец 21.12)', () => {
+  it.each(['hero-share', 'hero-chat'])('%s: прозрачный фон, без обводки и тени-плашки, тень значка', (name) => {
     const css = rule(name);
-    expect(css).toMatch(/background:#003580/);
-    expect(css).toMatch(/border:2px solid #fff/);
-    expect(css).toMatch(/box-shadow:/);
-    expect(css).not.toMatch(/backdrop-filter|blur\(/);
+    expect(css).toMatch(/background:transparent/);
+    expect(css).toMatch(/border:none/);
+    expect(css).toMatch(/box-shadow:none/);
+    expect(css).toMatch(/filter:drop-shadow\(0 1px 4px rgba\(0,0,0,\.65\)\)/);
+    expect(css).toMatch(/width:40px;height:40px/);
+    expect(css).not.toMatch(/#003580|border:2px solid #fff|backdrop-filter:(?!none)/);
   });
 
-  it('белый значок и обводка держат ≥3:1 к заливке и к тёмному фото героя', () => {
-    expect(contrast('ffffff', '003580')).toBeGreaterThanOrEqual(3);
-    // типичный тёмный кадр справа на герое (ночь / склон)
-    expect(contrast('ffffff', '0a1528')).toBeGreaterThanOrEqual(3);
-    expect(contrast('ffffff', '1a2740')).toBeGreaterThanOrEqual(3);
+  it('наведение и нажатие — лёгкая подсветка без тяжёлой плашки', () => {
+    expect(src).toMatch(/\.v7 \.hero-share:hover,\.v7 \.hero-share:active\{opacity:\.85;background:rgba\(255,255,255,\.12\)\}/);
+    expect(src).toMatch(/\.v7 \.hero-chat:hover,\.v7 \.hero-chat:active\{opacity:\.85;background:rgba\(255,255,255,\.12\)\}/);
   });
 });

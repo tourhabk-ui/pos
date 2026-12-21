@@ -9,10 +9,10 @@
  * Шрифт системный.
  */
 .vm {
-  --vm-bg: #EDF3F7; --vm-card: #FFFFFF; --vm-tp: #131416; --vm-ts: #5A5C60; --vm-tm: #5A5C60;
+  --vm-bg: #DCE8F0; --vm-card: #FFFFFF; --vm-tp: #131416; --vm-ts: #5A5C60; --vm-tm: #5A5C60;
   --vm-ac: #3A617E; --vm-onac: #FFFFFF; --vm-ok: #1E4D45; --vm-wn: #A05E2F;
   --vm-dg: #B91C1C; --vm-sos: #B91C1C; --vm-on-sos: #FFFFFF; --vm-sos-bg: #FFFFFF;
-  --vm-bd: #D5E1EA; --vm-hdr: #0F1F2C; --vm-in: #E3ECF2; --vm-am: #FBF4E4;
+  --vm-bd: #C0D3E2; --vm-hdr: #0F1F2C; --vm-in: #D1E0EB; --vm-am: #FBF4E4;
   --vm-sat: max(env(safe-area-inset-top, 0px), calc(var(--tg-safe-area-inset-top, 0px) + var(--tg-content-safe-area-inset-top, 0px)));
   --vm-sab: max(env(safe-area-inset-bottom, 0px), var(--tg-safe-area-inset-bottom, 0px));
   min-height: 100dvh;

@@ -23,7 +23,7 @@
   --kh-card-bg: color-mix(in srgb, var(--bg-card) 92%, transparent);
 
   /* Компонентные без базового эквивалента */
-  --kh-ice: #EDF3F7;
+  --kh-ice: #DCE8F0;
   --kh-search-bg: rgba(0, 0, 0, 0.04);
   --kh-nav-shadow: 0 8px 32px rgba(0, 0, 0, 0.1);
 

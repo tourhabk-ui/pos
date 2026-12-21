@@ -6,7 +6,7 @@
  *  2. AvachinskyParamsGrid — сетка 7 проверенных параметров маршрута:
  *     2 колонки на 375–390 px, 3–4 на десктопе, короткие значения без ломки строк.
  *
- * Серверные компоненты (SSR HTML), палитра Nordic Fjord (#EDF3F7 / #0F1F2C / #FFFFFF / #D5E1EA).
+ * Серверные компоненты (SSR HTML), палитра Nordic Fjord (#DCE8F0 / #0F1F2C / #FFFFFF / #C0D3E2).
  */
 import Link from 'next/link';
 import type { AvachinskyKvertColor, AvachinskyStatus } from '@/lib/landings/avachinsky-status';
@@ -33,7 +33,7 @@ export function AvachinskyLiveStatus({ status }: { status: AvachinskyStatus }) {
     ? 'rgba(176, 58, 46, 0.45)'
     : isWarning
       ? 'rgba(166, 99, 50, 0.4)'
-      : 'var(--border, #D5E1EA)';
+      : 'var(--border, #C0D3E2)';
 
   return (
     <section
@@ -105,7 +105,7 @@ export function AvachinskyParamsGrid({ tourPriceLabel }: { tourPriceLabel: strin
         {items.map((it) => (
           <div
             key={it.label}
-            className="rounded-xl border border-[var(--border,#D5E1EA)] bg-[var(--bg-card,#FFFFFF)] px-3 py-2.5"
+            className="rounded-xl border border-[var(--border,#C0D3E2)] bg-[var(--bg-card,#FFFFFF)] px-3 py-2.5"
           >
             <dt className="text-[11px] font-medium uppercase tracking-wide text-[var(--text-muted,#5A5C60)]">
               {it.label}

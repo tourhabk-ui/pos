@@ -44,7 +44,7 @@ describe('PWA-навигатор /planning?mode=trail (20.12)', () => {
   });
 
   it('манифест обновлён под Nordic Fjord и содержит ярлыки на Навигатор и SOS', () => {
-    expect(MANIFEST.background_color).toBe('#EDF3F7');
+    expect(MANIFEST.background_color).toBe('#DCE8F0');
     expect(MANIFEST.theme_color).toBe('#0F1F2C');
     const urls = MANIFEST.shortcuts.map((s) => s.url);
     expect(urls).toContain('/planning?mode=trail');
