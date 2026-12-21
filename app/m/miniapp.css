@@ -23,7 +23,10 @@
 }
 .vm[data-vm-theme="dark"] {
   --vm-bg: #0D1117; --vm-card: #21262D; --vm-tp: #F0F6FC; --vm-ts: #8B949E; --vm-tm: #838D9A;
-  --vm-ac: #E8734A; --vm-onac: #0D1117; --vm-ok: #3FB950; --vm-wn: #D29922; --vm-dg: #F85149;
+  /* 22.12: акцент «Глубокого фьорда» вместо прежнего рыжего акцента (слово владельца через Эскиза). */
+  --vm-ac: #7DB3D5; --vm-onac: #0D1117; --vm-ok: #3FB950; --vm-wn: #D29922; --vm-dg: #F85149;
+  /* SOS · 112 — белая кнопка с чистой красной рамкой и текстом: единственный красный элемент. */
+  --vm-sos: #DC2626; --vm-on-sos: #FFFFFF; --vm-sos-bg: #FFFFFF;
   --vm-bd: rgba(255,255,255,.14); --vm-in: #1B2A3D; --vm-am: #2C2410;
 }
 .vm *, .vm *::before, .vm *::after { box-sizing: border-box; }
