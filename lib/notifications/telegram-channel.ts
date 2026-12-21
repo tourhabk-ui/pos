@@ -7,6 +7,7 @@
  */
 
 import { maxFetch } from '@/lib/max/max-fetch';
+import { cleanChannelText } from '@/lib/notifications/llm-preamble';
 import { publicTourSql } from '@/lib/tours/public-visibility';
 import { channelHeadline, channelKicker, channelFacts, channelPost, escHtml } from '@/lib/notifications/channel-style';
 import { query } from '@/lib/database';
@@ -114,7 +115,7 @@ async function tgPost(chatId: string, text: string, botToken?: string): Promise<
   if (!token || !chatId) return { ok: false, error: 'not configured', ...noTgIds() };
   const data = await tgFetchWithRetry(
     `${process.env.TELEGRAM_API_BASE||'https://api.telegram.org'}/bot${token}/sendMessage`,
-    { chat_id: chatId, text, parse_mode: 'HTML', disable_web_page_preview: false },
+    { chat_id: chatId, text: cleanChannelText(text, 'tgPost'), parse_mode: 'HTML', disable_web_page_preview: false },
   );
   return { ok: data.ok, error: data.description, ...tgDeliveryIds(data.sent) };
 }
@@ -210,6 +211,7 @@ export async function tgPostMediaGroup(
   caption: string,
   botToken?: string,
 ): Promise<{ ok: boolean; error?: string; sent: number; fellBackToSingle?: boolean } & TgDeliveryIds> {
+  caption = cleanChannelText(caption, 'tgPostMediaGroup');
   if (blockTelegramChannelPost(chatId, 'tgPostMediaGroup')) return { ok: true, sent: 0, ...noTgIds() };
   const token = botToken ?? process.env.TELEGRAM_BOT_TOKEN;
   if (!token || !chatId) return { ok: false, error: 'not configured', sent: 0, ...noTgIds() };
@@ -289,6 +291,8 @@ export async function tgPostPhoto(
   fallbackPhotoUrl?: string | null,
   opts: { aiLabeledCaption?: string } = {},
 ): Promise<{ ok: boolean; error?: string; fellBackToText?: boolean } & TgDeliveryIds> {
+  caption = cleanChannelText(caption, 'tgPostPhoto');
+  if (opts.aiLabeledCaption) opts = { ...opts, aiLabeledCaption: cleanChannelText(opts.aiLabeledCaption, 'tgPostPhoto') };
   if (blockTelegramChannelPost(chatId, 'tgPostPhoto')) return { ok: true, ...noTgIds() };
   const token = botToken ?? process.env.TELEGRAM_BOT_TOKEN;
   if (!token || !chatId) return { ok: false, error: 'not configured', ...noTgIds() };
@@ -388,6 +392,9 @@ export async function maxChannelPost(
     return { ok: false, error };
   }
 
+  // Служебная вводная модели («Вот текст для поста:», 19.12) в канал не идёт.
+  text = cleanChannelText(text, 'maxChannelPost');
+
   const attachments: Array<Record<string, unknown>> = [];
   if (photoUrl) {
     attachments.push({ type: 'image', payload: { url: photoUrl } });
@@ -417,11 +424,17 @@ export async function maxChannelPost(
     // end of JSON input» скрыл бы настоящий ответ (тот же урок, что с
     // сохранением тура 05.08).
     const raw = await res.text();
-    let data: { message?: Record<string, unknown>; code?: string; description?: string } = {};
+    let data: { message?: unknown; code?: string; description?: string } = {};
     try { data = JSON.parse(raw); } catch { /* оставляем пустым, ниже покажем raw */ }
-    if (data.message) return { ok: true };
-    const error = data.description ?? data.code
-      ?? `HTTP ${res.status}: ${raw.replace(/\s+/g, ' ').slice(0, 200) || 'пустой ответ'}`;
+    // Успех POST /messages — HTTP 200 и объект созданного сообщения в `message`.
+    // При отказе `message` — СТРОКА с пояснением рядом с `code` (с ноября 2026
+    // MAX добавляет `code` к ошибкам). Прежняя проверка `if (data.message)`
+    // считала такую строку успехом, и отказ MAX записывался как отправленный пост.
+    const created = data.message;
+    if (res.ok && typeof created === 'object' && created !== null) return { ok: true };
+    const detail = data.description ?? (typeof created === 'string' ? created : undefined);
+    const error = [data.code, detail].filter(Boolean).join(': ')
+      || `HTTP ${res.status}: ${raw.replace(/\s+/g, ' ').slice(0, 200) || 'пустой ответ'}`;
     await recordMaxFailure(error, text);
     return { ok: false, error };
   } catch (e) {

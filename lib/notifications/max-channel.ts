@@ -9,6 +9,7 @@
 
 import type { Api } from '@maxhub/max-bot-api';
 import { maxBot } from '@/lib/max/max-fetch';
+import { cleanChannelText } from '@/lib/notifications/llm-preamble';
 
 // ── Lazy API init ─────────────────────────────────────────────────────────────
 
@@ -56,7 +57,7 @@ export async function maxPostToChannel(text: string, targetChatId?: number | str
   if (isNaN(chatId)) return { ok: false, notSent: true, error: 'MAX_CHANNEL_ID is not a valid number' };
 
   try {
-    const maxText = convertTgToMax(text);
+    const maxText = convertTgToMax(cleanChannelText(text, 'maxPostToChannel'));
     await api.sendMessageToChat(chatId, maxText, { format: 'html' });
     return { ok: true };
   } catch (e) {
@@ -129,7 +130,7 @@ export async function maxPostPhotoToChannel(
   }
 
   try {
-    await api.sendMessageToChat(chatId, caption, {
+    await api.sendMessageToChat(chatId, cleanChannelText(caption, 'maxPostPhotoToChannel'), {
       attachments: [image],
       format: 'html',
     });
