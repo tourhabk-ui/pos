@@ -162,7 +162,7 @@ describe('источники данных отдают slug и is_public ряд�
     // v4 (29.10, правило 1в): строка несёт nearest_free_date, в ключе — день Камчатки.
     // v6 (#3988): порядок по умолчанию идёт кругом компаний.
     // v7 (02.12): строка несёт keeps_schedule — «любая дата» на карточке.
-    expect(read('lib/search/tour-search.ts')).toMatch(/\['marketplace-tours-query-v7', offerOrderDay\(\), JSON\.stringify\(filters\)\]/);
+    expect(read('lib/search/tour-search.ts')).toMatch(/\['marketplace-tours-query-v8', offerOrderDay\(\), JSON\.stringify\(filters\)\]/);
   });
 
   it('«Туры по запросу»: страница копирует slug и is_public в блок', () => {

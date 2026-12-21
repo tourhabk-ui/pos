@@ -36,9 +36,9 @@ export function CatalogTravelerPartyCard<T>({
       data-traveler-party-card="catalog"
       className="rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)] p-2.5"
     >
-      <h3 className="text-[13px] font-semibold text-[var(--text-primary)] mb-2">
+      <p className="text-[13px] font-semibold text-[var(--text-primary)] mb-2">
         Кто и как едет
-      </h3>
+      </p>
 
       <div
         role="group"
@@ -50,7 +50,7 @@ export function CatalogTravelerPartyCard<T>({
           const count = evaluation.optionCounts.party?.[opt.value] ?? 0;
           const disabled = !active && count === 0;
           const cls = [
-            'min-h-[34px] rounded-lg border text-[13px] font-semibold tabular-nums transition-colors',
+            'min-h-[44px] rounded-lg border text-[13px] font-semibold tabular-nums transition-colors',
             active
               ? 'bg-[var(--accent)] text-[var(--on-accent)] border-[var(--accent)]'
               : disabled
@@ -78,7 +78,7 @@ export function CatalogTravelerPartyCard<T>({
           aria-pressed={kidsActive}
           onClick={() => onChange(toggleBooleanValue(state, 'kids'))}
           className={[
-            'inline-flex items-center gap-1.5 min-h-[32px] rounded-full border px-2.5 text-xs font-medium transition-colors',
+            'inline-flex items-center gap-1.5 min-h-[44px] rounded-full border px-2.5 text-xs font-medium transition-colors',
             kidsActive
               ? 'bg-[var(--accent)] text-[var(--on-accent)] border-[var(--accent)]'
               : 'bg-[var(--bg-card)] text-[var(--text-primary)] border-[var(--border)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]',
@@ -147,9 +147,9 @@ export function PlacesTravelerPartyCard<T>({
       data-traveler-party-card="places"
       className="rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)] p-2.5"
     >
-      <h3 className="text-[13px] font-semibold text-[var(--text-primary)] mb-2">
+      <p className="text-[13px] font-semibold text-[var(--text-primary)] mb-2">
         Кто и как едет
-      </h3>
+      </p>
 
       <div className="flex flex-wrap gap-1.5" role="group" aria-label="Формат поездки">
         <button
@@ -157,7 +157,7 @@ export function PlacesTravelerPartyCard<T>({
           aria-pressed={selfGuidedActive}
           onClick={() => onChange(toggleBooleanValue(state, 'self_guided'))}
           className={[
-            'inline-flex items-center gap-1.5 min-h-[34px] rounded-full border px-2.5 text-xs font-medium transition-colors',
+            'inline-flex items-center gap-1.5 min-h-[44px] rounded-full border px-2.5 text-xs font-medium transition-colors',
             selfGuidedActive
               ? 'bg-[var(--accent)] text-[var(--on-accent)] border-[var(--accent)]'
               : 'bg-[var(--bg-card)] text-[var(--text-primary)] border-[var(--border)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]',
@@ -179,7 +179,7 @@ export function PlacesTravelerPartyCard<T>({
           aria-pressed={kidsActive}
           onClick={() => onChange(toggleBooleanValue(state, 'kids'))}
           className={[
-            'inline-flex items-center gap-1.5 min-h-[34px] rounded-full border px-2.5 text-xs font-medium transition-colors',
+            'inline-flex items-center gap-1.5 min-h-[44px] rounded-full border px-2.5 text-xs font-medium transition-colors',
             kidsActive
               ? 'bg-[var(--accent)] text-[var(--on-accent)] border-[var(--accent)]'
               : 'bg-[var(--bg-card)] text-[var(--text-primary)] border-[var(--border)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]',
@@ -212,7 +212,7 @@ export function PlacesTravelerPartyCard<T>({
                   aria-pressed={active}
                   onClick={() => onChange(toggleMultiValue(state, 'access', opt.value))}
                   className={[
-                    'inline-flex items-center gap-1 min-h-[30px] rounded-lg border px-2 text-xs font-medium transition-colors',
+                    'inline-flex items-center gap-1 min-h-[44px] rounded-lg border px-2 text-xs font-medium transition-colors',
                     active
                       ? 'bg-[var(--accent)] text-[var(--on-accent)] border-[var(--accent)]'
                       : 'bg-[var(--bg-card)] text-[var(--text-primary)] border-[var(--border)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]',

@@ -11,8 +11,7 @@
 
 import { searchTerms } from '@/lib/search/query-words';
 import { fuzzyMatchSql, normRu } from '@/lib/search/fuzzy';
-import { nearestFreeDateSql } from '@/lib/tours/nearest-free-date';
-import { freeSlotsSql, occupiedOnDaySql } from '@/lib/bookings/occupancy';
+import { maxFreeSpotsSql, nearestFreeDateSql } from '@/lib/tours/nearest-free-date';
 import { computeTourPartyBuckets, type PartySizeBucket } from '@/lib/search/catalog-facets';
 import { anyDayOpenSql } from '@/lib/tours/schedule-kind';
 import { keepsScheduleSql } from '@/lib/tours/schedule';
@@ -150,15 +149,7 @@ export async function queryMarketplaceTours(filters: MarketplaceToursFilters): P
       ${tourHeroImageSql('ot')} AS tour_image,
       ot.min_participants,
       ot.max_participants,
-      (SELECT MAX(${freeSlotsSql('ta_mf', 'ot', 'occ_mf.taken')})
-         FROM tour_availability ta_mf
-         CROSS JOIN LATERAL (${occupiedOnDaySql({ booking: 'ob_mf', day: 'ta_mf.date', tourId: 'ta_mf.operator_tour_id' })}) occ_mf
-        WHERE ta_mf.operator_tour_id = ot.id
-          AND ta_mf.date >= (NOW() AT TIME ZONE 'Asia/Kamchatka')::date
-          AND ta_mf.date <= (NOW() AT TIME ZONE 'Asia/Kamchatka')::date + INTERVAL '1 year'
-          AND COALESCE(ta_mf.is_cancelled, false) = false
-          AND ta_mf.deleted_at IS NULL
-          AND ${freeSlotsSql('ta_mf', 'ot', 'occ_mf.taken')} > 0) AS max_free_spots,
+      ${maxFreeSpotsSql('ot')} AS max_free_spots,
       ot.duration_hours,
       ot.duration_type,
       ot.multi_day_count,

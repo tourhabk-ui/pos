@@ -57,6 +57,31 @@ export function nearestFreeDateSql(tourAlias: string): string {
 }
 
 /**
+ * Наибольшее число свободных мест на будущих датах тура (то же окно и те же
+ * условия «дата свободна», что у ближайшей свободной даты). Нужен блоку
+ * «Кто и как едет»: бакеты числа участников считаются на сервере, сырые
+ * места в браузер не уходят. NULL — свободных дат нет.
+ *
+ * Живёт рядом с ближайшей свободной датой, чтобы каталог (lib/search/tour-search)
+ * не держал своей копии выборки по tour_availability (сторож home-plates-tours).
+ */
+export function maxFreeSpotsSql(tourAlias: string): string {
+  if (!ALIAS.test(tourAlias)) {
+    throw new Error(`maxFreeSpotsSql: недопустимый алиас «${tourAlias}»`);
+  }
+  const a = tourAlias;
+  return `(SELECT MAX(${freeSlotsSql('ta_mf', a, 'occ_mf.taken')})
+     FROM tour_availability ta_mf
+     CROSS JOIN LATERAL (${occupiedOnDaySql({ booking: 'ob_mf', day: 'ta_mf.date', tourId: 'ta_mf.operator_tour_id' })}) occ_mf
+    WHERE ta_mf.operator_tour_id = ${a}.id
+      AND ta_mf.date >= (NOW() AT TIME ZONE 'Asia/Kamchatka')::date
+      AND ta_mf.date <= (NOW() AT TIME ZONE 'Asia/Kamchatka')::date + INTERVAL '1 year'
+      AND COALESCE(ta_mf.is_cancelled, false) = false
+      AND ta_mf.deleted_at IS NULL
+      AND ${freeSlotsSql('ta_mf', a, 'occ_mf.taken')} > 0)`;
+}
+
+/**
  * То же условие в окне дат поездки: ближайшая дата со свободными местами не
  * раньше начала окна (и не раньше сегодняшнего дня по Камчатке) и не позже
  * его конца. Планировщик (аудит 07.11, E5) упорядочивает туры зоны по
