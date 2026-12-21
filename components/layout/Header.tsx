@@ -182,7 +182,7 @@ export function Header({ overPhoto = false, compact = false, flat = false }: Hea
   // Функция, а не компонент: компонент, объявленный в теле, пересоздавался бы
   // на каждый показ и сбрасывал состояние вложенных кнопок.
   const flatHide = (node: React.ReactNode): React.ReactNode =>
-    flat ? <span className="hidden md:contents">{node}</span> : node;
+    <span className="hidden md:contents">{node}</span>;
   const iconColor = onPhoto ? 'rgba(255,255,255,0.85)' : 'var(--on-header)';
   const iconBtn: React.CSSProperties = {
     ...iconBtnBase,
@@ -277,13 +277,11 @@ export function Header({ overPhoto = false, compact = false, flat = false }: Hea
             оставалось 0-40px — «Ведар» обрезался до «В…». Теперь на узком
             экране знак целиком, слова — там, где помещаются. */}
         <span
-          className={flat
-            ? 'flex min-w-0 flex-col overflow-hidden leading-none md:flex-row md:items-baseline md:gap-1'
-            : 'hidden min-[440px]:flex min-w-0 flex-col overflow-hidden leading-none md:flex-row md:items-baseline md:gap-1'}
+          className="flex min-w-0 flex-col overflow-hidden leading-none md:flex-row md:items-baseline md:gap-1"
           style={{ marginLeft: 8, fontFamily: 'var(--font-playfair)', fontWeight: 600 }}
         >
           <span className="truncate" style={{ fontSize: 16 }}>{brand.first}</span>
-          <span className={`truncate text-[11px] md:text-[16px]${flat ? ' hidden min-[440px]:inline md:inline' : ''}`} style={{ fontWeight: 500 }}>{brand.second}</span>
+          <span className={`truncate text-[11px] md:text-[16px] hidden min-[440px]:inline md:inline`} style={{ fontWeight: 500 }}>{brand.second}</span>
         </span>
       </Link>
 
