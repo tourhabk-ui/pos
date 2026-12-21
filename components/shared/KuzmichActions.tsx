@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { SlidersHorizontal } from 'lucide-react';
 import { TelegramIcon, MaxIcon, VedarChatIcon } from '@/components/shared/MessengerIcons';
 import { kuzmichMaxHref, kuzmichTelegramHref, type StartContext } from '@/lib/kuzmich/start-context';
 
@@ -64,6 +65,7 @@ export function KuzmichActions({
   compact = false,
   startContext = null,
   labels = false,
+  filtersInsteadOfTelegram = false,
 }: {
   primaryHref: string;
   primaryLabel?: string;
@@ -73,6 +75,8 @@ export function KuzmichActions({
   startContext?: StartContext | null;
   /** Видимые подписи под знаками: «Чат», «Telegram», «MAX». */
   labels?: boolean;
+  /** На главной (решение владельца 21.12): заменить кнопку Telegram на «Фильтры» (/catalog?open_filters=1). */
+  filtersInsteadOfTelegram?: boolean;
 }) {
   const height = compact ? 'min-h-[48px]' : 'min-h-[52px]';
   const labelClass = 'mt-0.5 text-xs font-medium leading-none ' + (tone === 'dark' ? 'text-white' : 'text-[var(--text-secondary)]');
@@ -93,18 +97,34 @@ export function KuzmichActions({
         <VedarChatIcon size={compact ? 30 : 32} variant="accent-bubble" />
         {labels && <span className={labelClass} data-kuzmich-label="">Чат</span>}
       </Link>
-      <a
-        className={glassClass + stack}
-        href={kuzmichTelegramHref(startContext)}
-        target="_blank"
-        rel="noopener noreferrer"
-        aria-label="Telegram"
-        title="Telegram"
-        data-kuzmich-action="telegram"
-      >
-        <TelegramIcon size={compact ? 26 : 28} />
-        {labels && <span className={labelClass} data-kuzmich-label="">Telegram</span>}
-      </a>
+      {filtersInsteadOfTelegram ? (
+        <Link
+          className={glassClass + stack}
+          href="/catalog?open_filters=1"
+          aria-label="Фильтры"
+          title="Фильтры"
+          data-kuzmich-action="filters"
+        >
+          <SlidersHorizontal
+            size={compact ? 22 : 24}
+            className={tone === 'dark' ? 'text-white' : 'text-[var(--text-primary)]'}
+          />
+          {labels && <span className={labelClass} data-kuzmich-label="">Фильтры</span>}
+        </Link>
+      ) : (
+        <a
+          className={glassClass + stack}
+          href={kuzmichTelegramHref(startContext)}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="Telegram"
+          title="Telegram"
+          data-kuzmich-action="telegram"
+        >
+          <TelegramIcon size={compact ? 26 : 28} />
+          {labels && <span className={labelClass} data-kuzmich-label="">Telegram</span>}
+        </a>
+      )}
       <a
         className={glassClass + stack}
         href={kuzmichMaxHref(startContext)}

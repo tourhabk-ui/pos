@@ -326,73 +326,30 @@ describe('сводка витрины: направления только с т
     expect(sent).toHaveLength(2);
     for (const sql of sent) expect(sql).toContain(publicTourSql('ot'));
   });
-  it('чипы — из сводки: значок из единого словаря, короткое слово вида и число; aria-pressed и цель 44px', () => {
-    // Разбор 390×844 (11.12): по значку и числу («19», «10») направление не
-    // понять — у каждого чипа снова слово. Ряд прокручивается вбок.
-    const fish = iconToken('fishing');
-    const car = iconToken('jeep_safari');
+  it('быстрый подбор (пресеты) и фасет «Вид отдыха» работают с aria-pressed', () => {
     storefront();
-    const group = screen.getByRole('group', { name: 'Направления' });
-    const chips = within(group).getAllByRole('button');
-    // Видимый текст чипа — значок, слово и число.
-    expect(chips.map(seen)).toEqual(['Все · 37', `${activityLabel('fishing', true)} 7`, `${activityLabel('jeep_safari', true)} 8`]);
-    expect(group.textContent).toBe(`Все · 37, ${activityLabel('fishing', true)} 7, ${activityLabel('jeep_safari', true)} 8`);
-    expect(chips[1]!.querySelector('svg')?.classList.contains(fish)).toBe(true);
-    expect(chips[2]!.querySelector('svg')?.classList.contains(car)).toBe(true);
-    expect(chips.slice(1).map((b) => b.getAttribute('aria-label'))).toEqual([
-      `${activityLabel('fishing', true)} — 7 туров`,
-      `${activityLabel('jeep_safari', true)} — 8 туров`,
+    const group = screen.getByRole('group', { name: 'Быстрый подбор' });
+    const presets = within(group).getAllByRole('button');
+    expect(presets.map((b) => b.textContent?.trim())).toEqual([
+      'На 1 день',
+      'Многодневные',
+      'Новичку',
+      'Есть свободные даты',
+      'До 25 000 ₽',
+      'Без вертолёта',
     ]);
-    expect(chips.slice(1).map((b) => b.getAttribute('title'))).toEqual([
-      activityLabel('fishing', true),
-      activityLabel('jeep_safari', true),
-    ]);
-    expect(chips.map((b) => b.getAttribute('aria-pressed'))).toEqual(['true', 'false', 'false']);
-    for (const b of chips) expect(b.className).toMatch(/min-h-\[44px\]/);
+    for (const b of presets) expect(b.getAttribute('aria-pressed')).toBe('false');
   });
-  it('выбранный вид — значок и слово, как у остальных (вход по ?activity_type=)', async () => {
+  it('вход по ?activity_type=fishing отмечает вид отдыха в фасетах и активных чипах', async () => {
     window.history.replaceState({}, '', '/catalog?activity_type=fishing');
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true, json: async () => ({ tours: [], total: 0 }) } as unknown as Response);
     try {
       storefront();
       await flush();
-      const chips = within(screen.getByRole('group', { name: 'Направления' })).getAllByRole('button');
-      expect(chips.map((b) => b.getAttribute('aria-pressed'))).toEqual(['false', 'true', 'false']);
-      expect(seen(chips[1]!)).toBe(`${activityLabel('fishing', true)} 7`);
-      expect(chips[1]!.querySelector('svg')?.classList.contains(iconToken('fishing'))).toBe(true);
-      expect(seen(chips[2]!)).toBe(`${activityLabel('jeep_safari', true)} 8`);
+      const activeRegion = screen.getByRole('region', { name: 'Активные фильтры' });
+      expect(within(activeRegion).getByRole('button', { name: /Рыбалка/ })).toBeInTheDocument();
     } finally {
       window.history.replaceState({}, '', '/catalog');
     }
-  });
-  it('слово у каждого вида: и у общего значка, и у двух одинаковых значков в ряду', () => {
-    render(
-      <MarketplaceClient
-        initialTours={TOURS}
-        initialTotal={TOURS.length}
-        initialKey={KEY}
-        summary={{
-          total: 6,
-          minPrice: 7000,
-          byActivity: [
-            { activity_type: 'horseback', count: 1 },
-            { activity_type: 'rafting', count: 2 },
-            { activity_type: 'surf', count: 1 },
-            { activity_type: 'helicopter', count: 2 },
-          ],
-        }}
-      />,
-    );
-    const chips = within(screen.getByRole('group', { name: 'Направления' })).getAllByRole('button');
-    expect(chips.map(seen)).toEqual([
-      'Все · 6',
-      `${activityLabel('horseback', true)} 1`,
-      `${activityLabel('rafting', true)} 2`,
-      `${activityLabel('surf', true)} 1`,
-      `${activityLabel('helicopter', true)} 2`,
-    ]);
-    for (const b of chips.slice(1)) expect(b.querySelector('svg')).not.toBeNull();
-    expect(chips[4]!.querySelector('svg')?.classList.contains(iconToken('helicopter'))).toBe(true);
   });
 });
 

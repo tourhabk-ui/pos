@@ -114,15 +114,13 @@ describe('каталог: 24 карточки на странице, остал�
   });
 
   it('смена фильтра — снова первая страница по новой выдаче', async () => {
-    const all = tours(77);
-    const reversed = [...all].reverse().map((t) => t.title);
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
-      new Response(JSON.stringify({ tours: [...all].reverse(), total: 77 }), { status: 200 }));
+    const all = tours(77).map((t, i) => ({ ...t, base_price: 100000 - i * 1000 }));
+    const sortedAsc = [...all].sort((a, b) => a.base_price - b.base_price).map((t) => t.title);
     storefront(all, 77, 3);
     expect(cardTitles()).toEqual(all.slice(48, 72).map((t) => t.title));
 
     fireEvent.change(screen.getByLabelText('Сортировка'), { target: { value: 'price_asc' } });
     await flush();
-    expect(cardTitles()).toEqual(reversed.slice(0, 24));
+    expect(cardTitles()).toEqual(sortedAsc.slice(0, 24));
   });
 });

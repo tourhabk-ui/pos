@@ -32,8 +32,13 @@ export const MarketplaceToursQuerySchema = z.object({
                    .transform((s) => (s === 'recent' ? 'recommended' : s)),
   difficulty:    z.enum(['easy', 'medium', 'hard']).optional(),
   duration_type: z.enum(['day', 'half_day', 'multi_day']).optional(),
-  price_min:     z.coerce.number().min(0).optional(),
-  price_max:     z.coerce.number().min(0).optional(),
+  price_min:        z.coerce.number().min(0).optional(),
+  price_max:        z.coerce.number().min(0).optional(),
+  has_availability: z.union([z.boolean(), z.enum(['1', 'true', '0', 'false'])])
+                      .transform((v) => v === true || v === '1' || v === 'true')
+                      .optional(),
+  exclude:          z.string().max(120).optional(),
+  operator_id:      z.string().max(80).optional(),
   id:            z.coerce.number().int().optional(),
   limit:         z.coerce.number().int().min(1).max(100).default(50),
   offset:        z.coerce.number().int().min(0).default(0),
@@ -122,6 +127,7 @@ export async function queryMarketplaceTours(filters: MarketplaceToursFilters): P
   const {
     search, activity_type, location_type, sort,
     difficulty, duration_type, price_min, price_max,
+    has_availability, exclude, operator_id,
     id, limit, offset, day: requestedDay,
   } = filters;
 
@@ -200,8 +206,24 @@ export async function queryMarketplaceTours(filters: MarketplaceToursFilters): P
     params.push(price_min);
   }
   if (price_max != null) {
-    conditions.push(`ot.base_price <= $${idx++}`);
+    conditions.push(`ot.base_price <= ${idx++}`);
     params.push(price_max);
+  }
+  if (has_availability) {
+    conditions.push(hasAvailabilitySql());
+  }
+  if (operator_id) {
+    conditions.push(`ot.operator_id = ${idx++}`);
+    params.push(operator_id);
+  }
+  if (exclude) {
+    const excl = exclude.split(',').map((s) => s.trim()).filter(Boolean);
+    if (excl.includes('helicopter')) {
+      conditions.push(`(ot.activity_type IS DISTINCT FROM 'helicopter' AND ot.title NOT ILIKE '%вертол%')`);
+    }
+    if (excl.includes('hard_climb')) {
+      conditions.push(`ot.difficulty IS DISTINCT FROM 'hard'`);
+    }
   }
   if (search) {
     // Плюс нечётко по словам в названии (lib/search/fuzzy, 21.11): и/ы, е/ё/э,
