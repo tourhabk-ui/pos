@@ -57,6 +57,8 @@ export interface RouteItem {
   topOperatorName?: string;
   /** Живой статус точки (location_real_time_status); null/undefined — данных нет */
   isOpen?: boolean | null;
+  /** Зона/район места в базе (avachinsky, northern, western, eastern, krai_koryak, kuril_north, commander). */
+  zone?: string | null;
 }
 
 const CATEGORY_META: Record<string, { label: string; icon: React.ElementType; accent: string }> = {

@@ -202,14 +202,15 @@ describe('SQL и queryCatalog: operator_tours (без Tripster), has_tours=1, wi
 });
 
 describe('SEO-контракт has_tours=1 на /places и /routes', () => {
-  it('has_tours включён в hasFilters (canonical на раздел, noindex,follow), без Offer в JSON-LD', () => {
-    for (const file of ['app/places/page.tsx', 'app/routes/(list)/page.tsx']) {
-      const src = readFileSync(file, 'utf-8');
-      expect(src, file).toMatch(/hasFilters = \[[^\]]*'has_tours'/);
-      expect(src, file).not.toContain("'@type': 'Offer'");
-    }
+  it('has_tours закрыт от индекса (canonical на раздел, noindex,follow), без Offer в JSON-LD', () => {
     const placesSrc = readFileSync('app/places/page.tsx', 'utf-8');
-    expect(placesSrc).toContain('robots: { index: false, follow: true }');
+    expect(placesSrc).toContain('catalogQueryRobotsMeta');
+    expect(placesSrc).toContain('hasCatalogQuery');
+    expect(placesSrc).not.toContain("'@type': 'Offer'");
+
+    const routesSrc = readFileSync('app/routes/(list)/page.tsx', 'utf-8');
+    expect(routesSrc).toMatch(/hasFilters = \[[^\]]*'has_tours'/);
+    expect(routesSrc).not.toContain("'@type': 'Offer'");
   });
 });
 

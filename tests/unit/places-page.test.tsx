@@ -1,6 +1,9 @@
 /**
- * Раздел «Места» (/places): SSR-страница фиксирует kind=place, блокирует
- * переключатель у клиента (lockedKind) и строит JSON-LD ссылки на /places/[id].
+ * Раздел «Места» (/places) на едином движке фасетов (Фаза 2A):
+ * SSR-страница загружает компактный список всех мест (kind=place),
+ * передаёт начальное состояние фасетов клиенту, строит JSON-LD ссылки
+ * на /places/[id] и закрывает любые query-параметры (кроме ?page=N) через
+ * catalogQueryRobotsMeta.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { ReactElement } from 'react';
@@ -10,9 +13,8 @@ vi.mock('@/lib/routes/catalog-query', () => ({
   queryCatalogForPage: (...args: unknown[]) => queryMock(...args),
 }));
 
-import PlacesPage from '@/app/places/page';
+import PlacesPage, { generateMetadata } from '@/app/places/page';
 
-// Рекурсивно ищет в дереве элементов первый с заданным пропом.
 function findByProp(node: unknown, prop: string): Record<string, unknown> | null {
   if (!node || typeof node !== 'object') return null;
   const el = node as ReactElement & { props?: Record<string, unknown> };
@@ -39,24 +41,21 @@ function collectHtml(node: unknown, out: string[]): void {
 describe('/places SSR page', () => {
   beforeEach(() => queryMock.mockReset());
 
-  it('запрашивает каталог с kind=place и передаёт клиенту lockedKind', async () => {
+  it('запрашивает каталог с kind=place и передаёт клиенту allPlaces и JSON-LD на /places/', async () => {
     queryMock.mockResolvedValue({
-      items: [{ id: 'p1', title: 'Вулкан Горелый', kind: 'place' }],
-      meta: { total: 1, pages: 1 },
+      items: [{ id: 'p1', title: 'Вулкан Горелый', kind: 'place', category: 'vulkani', description: '', lat: 52.5, lng: 158.0 }],
+      meta: { total: 1, pages: 1, withToursCount: 0 },
     });
 
     const tree = await PlacesPage({ searchParams: Promise.resolve({}) });
 
-    // Каталог спрошен именно про места
     expect(queryMock).toHaveBeenCalledTimes(1);
-    expect(queryMock.mock.calls[0][0]).toMatchObject({ kind: 'place' });
+    expect(queryMock.mock.calls[0][0]).toMatchObject({ kind: 'place', page: 1 });
 
-    // Клиент получил lockedKind='place' (переключатель мест/маршрутов скрыт)
-    const clientProps = findByProp(tree, 'lockedKind');
-    expect(clientProps?.lockedKind).toBe('place');
-    expect(clientProps?.initialItems).toHaveLength(1);
+    const clientProps = findByProp(tree, 'allPlaces');
+    expect(clientProps?.allPlaces).toHaveLength(1);
+    expect(clientProps?.initialError).toBe(false);
 
-    // JSON-LD ведёт на /places/[id], не на /routes/
     const htmls: string[] = [];
     collectHtml(tree, htmls);
     const jsonld = htmls.join(' ');
@@ -65,22 +64,51 @@ describe('/places SSR page', () => {
   });
 
   it('пустой каталог: клиент получает пустой список без ошибки', async () => {
-    queryMock.mockResolvedValue({ items: [], meta: { total: 0, pages: 1 } });
+    queryMock.mockResolvedValue({ items: [], meta: { total: 0, pages: 1, withToursCount: 0 } });
 
     const tree = await PlacesPage({ searchParams: Promise.resolve({}) });
-    const clientProps = findByProp(tree, 'lockedKind');
+    const clientProps = findByProp(tree, 'allPlaces');
     expect(clientProps?.initialError).toBe(false);
-    expect(clientProps?.initialItems).toEqual([]);
-    // Пустой каталог → JSON-LD ItemList не рендерится
+    expect(clientProps?.allPlaces).toEqual([]);
+
     const htmls: string[] = [];
     collectHtml(tree, htmls);
     expect(htmls.join(' ')).not.toContain('ItemList');
   });
 
-  it('пробрасывает location_type и page в запрос каталога', async () => {
-    queryMock.mockResolvedValue({ items: [], meta: { total: 0, pages: 1 } });
+  it('парсит location_type и zone в initialState клиента', async () => {
+    queryMock.mockResolvedValue({
+      items: [
+        { id: 'p1', title: 'Вулкан Авачинский', kind: 'place', category: 'vulkani', locationType: 'volcano', zone: 'avachinsky', description: '', lat: 53.2, lng: 158.8 },
+      ],
+      meta: { total: 1, pages: 1, withToursCount: 0 },
+    });
 
-    await PlacesPage({ searchParams: Promise.resolve({ location_type: 'volcano', page: '2' }) });
-    expect(queryMock.mock.calls[0][0]).toMatchObject({ kind: 'place', location_type: 'volcano', page: 2 });
+    const tree = await PlacesPage({
+      searchParams: Promise.resolve({ location_type: 'volcano', zone: 'avachinsky', page: '2' }),
+    });
+    const clientProps = findByProp(tree, 'initialState');
+    expect((clientProps?.initialState as { multi?: Record<string, string[]> })?.multi).toEqual({
+      zone: ['avachinsky'],
+      location_type: ['volcano'],
+    });
+  });
+
+  it('generateMetadata: noindex,follow и canonical /places для любого query кроме одиночного ?page=N', async () => {
+    const bare = await generateMetadata({ searchParams: Promise.resolve({}) });
+    expect(bare.robots).toBeUndefined();
+    expect(bare.alternates?.canonical).toBe('https://vedarai.ru/places');
+
+    const paged = await generateMetadata({ searchParams: Promise.resolve({ page: '2' }) });
+    expect(paged.robots).toBeUndefined();
+    expect(paged.alternates?.canonical).toBe('https://vedarai.ru/places?page=2');
+
+    const filtered = await generateMetadata({ searchParams: Promise.resolve({ zone: 'avachinsky' }) });
+    expect(filtered.robots).toEqual({ index: false, follow: true });
+    expect(filtered.alternates?.canonical).toBe('https://vedarai.ru/places');
+
+    const utm = await generateMetadata({ searchParams: Promise.resolve({ utm_source: 'vk' }) });
+    expect(utm.robots).toEqual({ index: false, follow: true });
+    expect(utm.alternates?.canonical).toBe('https://vedarai.ru/places');
   });
 });
