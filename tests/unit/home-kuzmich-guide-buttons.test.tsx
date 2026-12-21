@@ -110,25 +110,24 @@ describe('ряд иконок Кузьмича', () => {
 // Слово владельца 23.10: «кнопки чатов хочу сделать ниже кнопки поделиться,
 // размер как у иконки поделиться, сверху вниз, нижняя будет наш сайт».
 describe('чаты Кузьмича в герое главной', () => {
-  it('сверху вниз: Telegram, MAX, чат на сайте — последним', () => {
+  it('сверху вниз: Фильтры и подбор, MAX, чат на сайте — последним (решение владельца 21.12)', () => {
     render(<HeroKuzmichChats />);
     const links = screen.getAllByRole('link');
-    expect(links.map((l) => l.getAttribute('aria-label'))).toEqual(['Telegram', 'MAX', 'Спросить на сайте']);
+    expect(links.map((l) => l.getAttribute('aria-label'))).toEqual(['Фильтры и подбор', 'MAX', 'Спросить на сайте']);
     expect(screen.getByRole('group', { name: 'Спросить Кузьмича' })).toBeTruthy();
   });
 
-  it('те же адреса, что у единой системы; мессенджеры — в новой вкладке, сайт — нет', () => {
+  it('верхняя кнопка ведёт на /catalog?open_filters=1; MAX — в новой вкладке, сайт — нет', () => {
     render(<HeroKuzmichChats />);
-    const tg = screen.getByRole('link', { name: 'Telegram' });
+    const filters = screen.getByRole('link', { name: 'Фильтры и подбор' });
     const max = screen.getByRole('link', { name: 'MAX' });
     const site = screen.getByRole('link', { name: 'Спросить на сайте' });
-    expect(tg.getAttribute('href')).toBe(KUZMICH_TELEGRAM_URL);
+    expect(filters.getAttribute('href')).toBe('/catalog?open_filters=1');
+    expect(filters.getAttribute('target')).toBeNull();
     expect(max.getAttribute('href')).toBe(KUZMICH_MAX_URL);
+    expect(max.getAttribute('target')).toBe('_blank');
+    expect(max.getAttribute('rel')).toContain('noopener');
     expect(site.getAttribute('href')).toBe('/kuzmich');
-    for (const l of [tg, max]) {
-      expect(l.getAttribute('target')).toBe('_blank');
-      expect(l.getAttribute('rel')).toContain('noopener');
-    }
     expect(site.getAttribute('target')).toBeNull();
   });
 
@@ -139,7 +138,7 @@ describe('чаты Кузьмича в герое главной', () => {
       expect(l.textContent?.trim()).toBe('');
       expect(l.getAttribute('title')).toBe(l.getAttribute('aria-label'));
     }
-    expect(screen.getByRole('link', { name: 'Telegram' }).querySelector('svg')?.getAttribute('width')).toBe('22');
+    expect(screen.getByRole('link', { name: 'Фильтры и подбор' }).querySelector('svg')?.getAttribute('width')).toBe('22');
     expect(screen.getByRole('link', { name: 'MAX' }).querySelector('svg')?.getAttribute('width')).toBe('22');
     const mark = screen.getByRole('link', { name: 'Спросить на сайте' }).querySelector('[data-vedar-chat-icon="true"]');
     expect(mark?.getAttribute('data-vedar-chat-variant')).toBe('accent-bubble');

@@ -3,7 +3,7 @@
 import React from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Sun, Moon, UserCircle, Search, LogIn, Menu } from 'lucide-react';
+import { Sun, Moon, UserCircle, Search, SlidersHorizontal, LogIn, Menu } from 'lucide-react';
 import EmergencyAction from '@/components/shared/EmergencyAction';
 import { useScrollY } from '@/hooks/useScrollY';
 import { useTheme } from '@/contexts/ThemeContext';
@@ -13,6 +13,7 @@ import { sessionState } from '@/lib/auth/session-state';
 import { htmlLangForPath } from '@/lib/i18n/root-lang';
 
 const FO = "var(--font-outfit,'Outfit',system-ui,sans-serif)";
+const FILTER_DRAWER_ROUTES = new Set(['/catalog', '/places', '/routes', '/fish', '/accommodations']);
 
 // 44px — минимальная тач-цель DS (§10 vedar-design); 32 px в шапке были
 // ниже правила и промахивались пальцем в перчатке (#1780).
@@ -382,6 +383,7 @@ export function Header({ overPhoto = false, compact = false, flat = false }: Hea
 
         {/* Search */}
         <button
+          type="button"
           onClick={() => window.dispatchEvent(new Event('open-search'))}
           aria-label="Поиск (Ctrl+K)"
           style={iconBtn}
@@ -389,6 +391,28 @@ export function Header({ overPhoto = false, compact = false, flat = false }: Hea
         >
           <Search size={18} />
         </button>
+
+        {/* Фильтры и подбор (решение владельца 21.12) */}
+        {FILTER_DRAWER_ROUTES.has(pathname ?? '') ? (
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new Event('open-filters'))}
+            aria-label="Фильтры и подбор"
+            style={iconBtn}
+            className="hover:bg-white/10"
+          >
+            <SlidersHorizontal size={18} />
+          </button>
+        ) : (
+          <Link
+            href="/catalog?open_filters=1"
+            aria-label="Фильтры и подбор"
+            style={iconBtn}
+            className="hover:bg-white/10"
+          >
+            <SlidersHorizontal size={18} />
+          </Link>
+        )}
 
         {/* Я на Камчатке */}
         {flatHide(<GeoToggle />)}

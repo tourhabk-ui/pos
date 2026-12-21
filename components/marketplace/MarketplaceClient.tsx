@@ -5,18 +5,37 @@ import { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { ScrollFade } from '@/components/shared/ScrollFade';
 import { CatalogPagination } from '@/components/marketplace/CatalogPagination';
-import { PRICE_RANGES, CATALOG_PAGE_SIZE } from '@/lib/tours/marketplace-constants';
+import { CATALOG_PAGE_SIZE } from '@/lib/tours/marketplace-constants';
+import {
+  createEmptyFacetState,
+  evaluateFacets,
+  parseFacetStateFromParams,
+  removeActiveChip,
+  serializeFacetStateToParams,
+  type ActiveChip,
+  type FacetState,
+} from '@/lib/search/facets';
+import {
+  CATALOG_PRICE_CHIPS,
+  CATALOG_QUICK_PRESETS,
+  buildCatalogFacetSpecs,
+  matchCatalogTourSearch,
+} from '@/lib/search/catalog-facets';
+import {
+  ActiveFacetChips,
+  FacetDrawer,
+  FacetSidebar,
+  QuickPresetStrip,
+} from '@/components/search/facets';
 import { wishlistFailureText } from '@/lib/wishlist/contract';
 import {
   ChevronRight, Heart,
   AlertCircle, Sparkles, Search, SlidersHorizontal,
-  X, ChevronDown, Mountain, ArrowRight, Send,
+  X, Mountain, ArrowRight, Send,
 } from 'lucide-react';
 import type { CatalogSummary } from '@/lib/search/tour-search';
 import { OFFER_ORDER_NOTE_TURNS, SORT_CHOICE_NOTE_RU } from '@/lib/tours/offer-order';
-import { activityIcon } from '@/lib/tours/activity-icons';
 import {
   catalogAvailability, AVAILABILITY_LABEL,
 } from '@/lib/tours/catalog-availability';
@@ -131,11 +150,6 @@ const SORT_OPTIONS = [
   { value: 'price_desc',  label: 'Цена: дороже' },
 ];
 
-/** Старый адрес `?sort=recent` — порядок по правилу; незнакомое — тоже. */
-function sortFromUrl(v: string | null): string {
-  return SORT_OPTIONS.some(o => o.value === v) ? (v as string) : 'recommended';
-}
-
 /** Сколько туров дозапрашивает «Показать ещё» — тот же размер, что первая страница. */
 const PAGE_SIZE = 50;
 /**
@@ -149,26 +163,8 @@ const PAGE_SIZE = 50;
  */
 export const CATALOG_FULL_CARDS = CATALOG_PAGE_SIZE;
 
-/** Ключ набора фильтров: страница выдачи сбрасывается на первую, когда он меняется. */
-function filterKeyOf(f: { search: string; activity: string; sort: string; difficulty: string; price: string; duration: string }): string {
-  return JSON.stringify(f);
-}
-const DEFAULT_FILTER_KEY = filterKeyOf({ search: '', activity: '', sort: 'recommended', difficulty: '', price: '', duration: '' });
 /** Потолок `limit` роута (MarketplaceToursQuerySchema): перечитывание с начала не просит больше. */
 const MAX_PAGE = 100;
-
-const DIFFICULTY_OPTIONS = [
-  { value: '',       label: 'Любая' },
-  { value: 'easy',   label: 'Лёгкая' },
-  { value: 'medium', label: 'Средняя' },
-  { value: 'hard',   label: 'Сложная' },
-];
-
-const DURATION_OPTIONS = [
-  { value: '',          label: 'Любая' },
-  { value: 'day',       label: '1 день' },
-  { value: 'multi_day', label: 'Многодневный' },
-];
 
 /**
  * Прозрачность токена — через color-mix, а не классом `bg-[var(--x)]/N`:
@@ -538,7 +534,7 @@ interface MarketplaceClientProps {
   /**
    * Сводка витрины (без фильтров), посчитанная на сервере: число туров, цена
    * «от» и счётчики направлений. null — не посчитана (отказ записан в лог
-   * страницей): герой без факта, чипов направлений нет.
+   * страницей): герой без факта.
    */
   summary?: CatalogSummary | null;
   /**
@@ -568,8 +564,8 @@ export default function MarketplaceClient({
   const router = useRouter();
   const pathname = usePathname();
 
-  const [tours, setTours] = useState<Tour[]>(initialTours ?? []);
-  const [total, setTotal] = useState(initialTotal);
+  const [allTours, setAllTours] = useState<Tour[]>(initialTours ?? []);
+  const [serverTotal, setServerTotal] = useState(initialTotal);
   const [orderDay, setOrderDay] = useState<string | null>(initialDay);
   const [loading, setLoading] = useState(initialKey === null);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -579,88 +575,92 @@ export default function MarketplaceClient({
 
   // Первый рендер — список по умолчанию, тот же, что отдал сервер (страница
   // без `searchParams` не стримится, см. app/catalog/(list)/page.tsx).
-  // Фильтры из адреса читаются ПОСЛЕ монтирования: `useSearchParams` на
-  // сервере дал бы другой первый HTML, чем у страницы, — расхождение гидратации.
-  const [searchTerm, setSearchTerm] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
+  // Фильтры из адреса читаются ПОСЛЕ монтирования (без useSearchParams).
+  const [facetState, setFacetState] = useState<FacetState>(() => createEmptyFacetState('recommended'));
+  const [searchInput, setSearchInput] = useState('');
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [page, setPage] = useState(Math.max(1, initialPage));
+  const [mounted, setMounted] = useState(false);
+
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  // Filters
-  const [activityFilter, setActivityFilter] = useState('');
-  const [sort, setSort] = useState('recommended');
-  const [difficulty, setDifficulty] = useState('');
-  const [priceRange, setPriceRange] = useState('');
-  const [durationType, setDurationType] = useState('');
-  const [showFilters, setShowFilters] = useState(false);
-
-  /** Выбранная страница выдачи, привязанная к набору фильтров, при котором её выбрали. */
-  const [pageSel, setPageSel] = useState({ page: Math.max(1, Math.floor(initialPage) || 1), key: DEFAULT_FILTER_KEY });
-
-  // Deep-link: параметры адреса применяются один раз при входе.
-  useEffect(() => {
-    const sp = new URLSearchParams(window.location.search);
-    const search = sp.get('search') ?? '';
-    setSearchTerm(search);
-    setDebouncedSearch(search);
-    setActivityFilter(sp.get('activity_type') ?? '');
-    setSort(sortFromUrl(sp.get('sort')));
-    setDifficulty(sp.get('difficulty') ?? '');
-    const price = sp.get('price') ?? '';
-    const priceOk = PRICE_RANGES.some(r => r.value === price) ? price : '';
-    setPriceRange(priceOk);
-    const duration = sp.get('duration_type') ?? '';
-    setDurationType(duration);
-    // Страница отфильтрованной выдачи из адреса (?sort=price_asc&page=2):
-    // страница привязана к набору фильтров адреса, иначе после их применения
-    // ключ не совпал бы с умолчательным и выдача падала бы на первую
-    // страницу (Bugbot #4326). Без фильтров страницу задаёт сервер.
-    const urlKey = filterKeyOf({
-      search, activity: sp.get('activity_type') ?? '', sort: sortFromUrl(sp.get('sort')),
-      difficulty: sp.get('difficulty') ?? '', price: priceOk, duration,
-    });
-    const urlPage = parseInt(sp.get('page') ?? '1', 10);
-    if (urlKey !== DEFAULT_FILTER_KEY && Number.isFinite(urlPage) && urlPage > 1) {
-      setPageSel({ page: urlPage, key: urlKey });
-    }
-  }, []);
-
-  // Пока не «потрачен» — первый эффект с совпадающим ключом не рефетчит
-  // (данные уже отрендерены сервером; иначе мигание и лишний запрос на вход).
-  const initialKeyRef = useRef<string | null>(initialKey);
-  /** Один тихий дозапрос после серверного куска; дальше загрузки идут как обычно. */
-  const quietRefetchRef = useRef(refetchInitial);
-
-  // Wishlist
+  const urlSyncArmedRef = useRef(false);
   const [likedMap, setLikedMap] = useState<Map<number, string>>(new Map());
 
-  const activeFiltersCount = useMemo(
-    () => [difficulty, priceRange, durationType].filter(Boolean).length,
-    [difficulty, priceRange, durationType],
-  );
+  const openFilterUi = useCallback(() => {
+    if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
+      const el = document.getElementById('catalog-facets-sidebar');
+      if (el) {
+        el.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+        el.focus({ preventScroll: true });
+      }
+      return;
+    }
+    setDrawerOpen(true);
+  }, []);
 
-  /**
-   * Чипы направлений — только те, где туры есть (сводка GROUP BY по живым
-   * турам), с числом: «Рыбалка · 7», «Сплав · 1». Направление, пришедшее
-   * deep-link'ом без туров, показывается выбранным с нулём — чтобы его было
-   * видно и можно было снять, а не чтобы звать в него.
-   */
-  const chips = useMemo(() => {
-    const list = (summary?.byActivity ?? []).map(a => ({ value: a.activity_type, count: a.count }));
-    if (activityFilter && !list.some(c => c.value === activityFilter)) list.push({ value: activityFilter, count: 0 });
-    return list;
-  }, [summary, activityFilter]);
-
-  const getPriceParams = useCallback(() => {
-    const range = PRICE_RANGES.find(r => r.value === priceRange);
-    return { price_min: range?.min, price_max: range?.max };
-  }, [priceRange]);
-
-  // Debounce search
+  // Чтение URL-фильтров и ?open_filters=1 на маунте + подписка на open-filters из шапки
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const shouldOpen = params.get('open_filters') === '1';
+    const parsed = parseFacetStateFromParams(params, 'recommended');
+    setFacetState(parsed);
+    setSearchInput(parsed.search);
+
+    setMounted(true);
+
+    if (shouldOpen) {
+      params.delete('open_filters');
+      const qs = params.toString();
+      const cleaned = qs ? `${pathname || '/catalog'}?${qs}` : (pathname || '/catalog');
+      window.history.replaceState(null, '', cleaned);
+      openFilterUi();
+    }
+
+    const onOpenFilters = () => openFilterUi();
+    window.addEventListener('open-filters', onOpenFilters);
+    return () => window.removeEventListener('open-filters', onOpenFilters);
+  }, [pathname, openFilterUi]);
+
+  // Дебаунс поискового поля -> facetState.search
+  useEffect(() => {
+    if (!mounted) return;
     if (debounceRef.current) clearTimeout(debounceRef.current);
-    debounceRef.current = setTimeout(() => setDebouncedSearch(searchTerm), 350);
-    return () => { if (debounceRef.current) clearTimeout(debounceRef.current); };
-  }, [searchTerm]);
+    debounceRef.current = setTimeout(() => {
+      setFacetState((prev) => (prev.search === searchInput ? prev : { ...prev, search: searchInput }));
+    }, 200);
+    return () => {
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+    };
+  }, [searchInput, mounted]);
+
+  // Дочитываем полный список только если SSR не отдал его целиком
+  useEffect(() => {
+    if (initialKey !== null && !refetchInitial) return;
+    let cancelled = false;
+    const loadAll = async () => {
+      if (initialKey === null) setLoading(true);
+      setError('');
+      try {
+        const r = await fetch(`/api/hub/marketplace/tours?limit=${MAX_PAGE}&offset=0`);
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const data = (await r.json()) as { tours?: Tour[]; total?: number; day?: string };
+        if (cancelled) return;
+        const list = data.tours ?? [];
+        setAllTours(list);
+        setServerTotal(data.total ?? list.length);
+        setOrderDay(data.day ?? null);
+      } catch (e) {
+        if (!cancelled && initialKey === null) {
+          console.error('[catalog] не удалось загрузить туры', e instanceof Error ? e.message : e);
+          setError('Не удалось загрузить туры. Попробуйте обновить страницу.');
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+    void loadAll();
+    return () => { cancelled = true; };
+  }, [initialKey, refetchInitial]);
 
   // Тост гаснет сам
   useEffect(() => {
@@ -672,220 +672,143 @@ export default function MarketplaceClient({
   // Load wishlist — только вошедшему: у гостя роут отвечал 401 (аудит 01.10).
   useEffect(() => {
     sessionState()
-      .then(authed => (authed === true
-        ? fetch('/api/tourist/wishlist?type=tour').then(r => (r.ok ? r.json() : null))
-        : null))
-      .then(data => {
+      .then((authed) =>
+        authed === true
+          ? fetch('/api/tourist/wishlist?type=tour').then((r) => (r.ok ? r.json() : null))
+          : null,
+      )
+      .then((data) => {
         if (data?.data) {
           const map = new Map<number, string>();
           for (const item of data.data as { item_id: string; id: string | number }[]) {
-            map.set(parseInt(item.item_id), String(item.id));
+            map.set(parseInt(item.item_id, 10), String(item.id));
           }
           setLikedMap(map);
         }
       })
-      .catch(err => console.warn('[catalog] избранное не загружено', err instanceof Error ? err.message : err));
+      .catch((err) => console.warn('[catalog] избранное не загружено', err instanceof Error ? err.message : err));
   }, []);
 
-  /** Параметры запроса из текущих фильтров — один сборщик для списка и «Показать ещё». */
-  const buildParams = useCallback(() => {
-    const params = new URLSearchParams();
-    if (debouncedSearch) params.append('search', debouncedSearch);
-    if (activityFilter) params.append('activity_type', activityFilter);
-    if (sort && sort !== 'recommended') params.append('sort', sort);
-    if (difficulty) params.append('difficulty', difficulty);
-    if (durationType) params.append('duration_type', durationType);
-    const { price_min, price_max } = getPriceParams();
-    if (price_min != null) params.append('price_min', String(price_min));
-    if (price_max != null) params.append('price_max', String(price_max));
-    return params;
-  }, [debouncedSearch, activityFilter, sort, difficulty, durationType, getPriceParams]);
+  // Фасетная оценка в памяти (<1 мс для 77–300 туров)
+  const specs = useMemo(() => buildCatalogFacetSpecs(allTours), [allTours]);
+  const evaluation = useMemo(
+    () => evaluateFacets(allTours, specs, facetState, matchCatalogTourSearch),
+    [allTours, specs, facetState],
+  );
 
-  // Fetch tours
-  useEffect(() => {
-    if (initialKeyRef.current !== null) {
-      // Тот же формат ключа, что собирает RSC-страница.
-      const currentKey = JSON.stringify({
-        search: debouncedSearch,
-        activityFilter,
-        sort,
-        difficulty,
-        priceRange,
-        durationType,
-      });
-      const matched = initialKeyRef.current === currentKey;
-      initialKeyRef.current = null;
-      if (matched && !quietRefetchRef.current) return;
+  const sortedTours = useMemo(() => {
+    const list = evaluation.filtered;
+    if (facetState.sort === 'price_asc') {
+      return [...list].sort((a, b) => Number(a.base_price) - Number(b.base_price));
     }
-    const params = buildParams();
-    let cancelled = false;
+    if (facetState.sort === 'price_desc') {
+      return [...list].sort((a, b) => Number(b.base_price) - Number(a.base_price));
+    }
+    return list;
+  }, [evaluation.filtered, facetState.sort]);
 
-    // Тихое дочитывание: уже показанные сервером карточки не прячем за скелет.
-    const quiet = quietRefetchRef.current;
-    quietRefetchRef.current = false;
-    if (!quiet) setLoading(true);
-    setError('');
-    setMoreError('');
-    // Без limit роут отдаёт 50 туров по умолчанию: отфильтрованная выдача
-    // больше 50 теряла бы страницы после второй, и адрес ?…&page=3 при
-    // перезагрузке сжимался бы до последней загруженной (Bugbot #4326).
-    // Берём потолок роута (100) и, если туров больше, дочитываем остальное
-    // тем же порядком (день жребия первой части) до показа списка.
-    const fetchChunk = async (offset: number, day: string | null) => {
-      const p = new URLSearchParams(params);
-      p.set('limit', String(MAX_PAGE));
-      if (offset > 0) p.set('offset', String(offset));
-      if (day) p.set('day', day);
-      const r = await fetch(`/api/hub/marketplace/tours?${p}`);
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      return (await r.json()) as { tours?: Tour[]; total?: number; day?: string };
-    };
-    (async () => {
-      const first = await fetchChunk(0, null);
-      let list = first.tours ?? [];
-      const totalAll = first.total ?? list.length;
-      const day = typeof first.day === 'string' ? first.day : null;
-      while (list.length > 0 && list.length < totalAll) {
-        const next = await fetchChunk(list.length, day);
-        const seen = new Set(list.map(t => t.id));
-        const fresh = (next.tours ?? []).filter(t => !seen.has(t.id));
-        if (fresh.length === 0) break;
-        list = [...list, ...fresh];
-      }
-      return { ...first, tours: list };
-    })()
-      .then(data => {
-        // Ответ устаревшего запроса (например, тихого дочитывания без фильтров,
-        // пока адрес уже применил фильтр) не перетирает текущую выдачу (Bugbot #4326).
-        if (cancelled) return;
-        if (data?.tours) setTours(data.tours);
-        if (data?.total != null) setTotal(data.total);
-        setOrderDay(typeof data?.day === 'string' ? data.day : null);
-      })
-      .catch(err => {
-        if (cancelled) return;
-        console.error('[catalog] туры не загружены', err instanceof Error ? err.message : err);
-        // Тихое дочитывание не удалось — серверные карточки остаются на месте.
-        if (!quiet) setError('Не удалось загрузить туры. Попробуйте обновить страницу.');
-      })
-      .finally(() => { if (!cancelled) setLoading(false); });
-    return () => { cancelled = true; };
-  }, [debouncedSearch, activityFilter, sort, difficulty, priceRange, durationType, buildParams]);
+  const unfiltered =
+    evaluation.activeCount === 0 &&
+    facetState.search.trim() === '' &&
+    facetState.sort === 'recommended';
 
-  /**
-   * «Показать ещё»: следующая страница того же порядка, дописывается в
-   * список. До 29.10 каталог показывал 50 туров и молчал об остальных.
-   * Отказ не глушится: сообщение у кнопки, уже показанное остаётся.
-   *
-   * Страница режется из порядка ПЕРВОЙ страницы: с запросом уходит её день
-   * жребия. Если ответ всё же не добавил ни одного нового тура, хотя показано
-   * меньше, чем всего (у тура за это время открылась или занялась дата, и он
-   * переехал между страницами), — список перечитывается с начала на ту же
-   * длину, а не остаётся с кнопкой, которая ничего не добавляет.
-   *
-   * С 13.12 кнопка стоит только на последней странице и только когда на
-   * сервере туров больше, чем загружено (каталог больше потолка роута).
-   */
+  // Синхронизация URL без перезагрузки (при сбросе — голый /catalog)
+  useEffect(() => {
+    if (!urlSyncArmedRef.current) { urlSyncArmedRef.current = true; return; }
+    const base = pathname || '/catalog';
+    const params = serializeFacetStateToParams(facetState, 'recommended');
+    if (page > 1) params.set('page', String(page));
+    const qs = params.toString();
+    const nextUrl = qs ? `${base}?${qs}` : base;
+    window.history.replaceState(null, '', nextUrl);
+    router.replace(nextUrl, { scroll: false });
+  }, [facetState, page, pathname, router]);
+
+  const updateFacetState = useCallback((next: FacetState) => {
+    setFacetState(next);
+    setPage(1);
+  }, []);
+
+  const resetAllFilters = useCallback(() => {
+    setFacetState(createEmptyFacetState('recommended'));
+    setSearchInput('');
+    setPage(1);
+  }, []);
+
+  const handleRemoveChip = useCallback((chip: ActiveChip) => {
+    if (chip.kind === 'search') setSearchInput('');
+    setFacetState((prev) => removeActiveChip(prev, chip));
+    setPage(1);
+  }, []);
+
   const loadMore = useCallback(async () => {
-    const shown = tours;
-    const fetchPage = async (offset: number, limit: number, day: string | null) => {
-      const params = buildParams();
-      params.append('offset', String(offset));
-      params.append('limit', String(limit));
-      if (day) params.append('day', day);
-      const r = await fetch(`/api/hub/marketplace/tours?${params}`);
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      return (await r.json()) as { tours?: Tour[]; total?: number; day?: string };
-    };
     setLoadingMore(true);
     setMoreError('');
     try {
-      const data = await fetchPage(shown.length, PAGE_SIZE, orderDay);
-      const seen = new Set(shown.map(t => t.id));
-      const fresh = (data.tours ?? []).filter(t => !seen.has(t.id));
-      const nextTotal = data.total ?? total;
-      if (fresh.length === 0 && shown.length < nextTotal) {
-        const again = await fetchPage(0, Math.min(shown.length + PAGE_SIZE, MAX_PAGE), null);
-        setTours(again.tours ?? shown);
-        if (again.total != null) setTotal(again.total);
-        setOrderDay(typeof again.day === 'string' ? again.day : null);
-        return;
+      const params = new URLSearchParams();
+      params.append('offset', String(allTours.length));
+      params.append('limit', String(PAGE_SIZE));
+      if (orderDay) params.append('day', orderDay);
+      const r = await fetch(`/api/hub/marketplace/tours?${params}`);
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const data = (await r.json()) as { tours?: Tour[]; total?: number; day?: string };
+      const seen = new Set(allTours.map((t) => t.id));
+      const fresh = (data.tours ?? []).filter((t) => !seen.has(t.id));
+      if (fresh.length > 0) {
+        setAllTours((prev) => [...prev, ...fresh]);
+        if (data.total != null) setServerTotal(data.total);
+      } else if (allTours.length < (data.total ?? serverTotal)) {
+        const reloadParams = new URLSearchParams();
+        reloadParams.append('offset', '0');
+        reloadParams.append('limit', String(Math.min(MAX_PAGE, allTours.length + PAGE_SIZE)));
+        const r2 = await fetch(`/api/hub/marketplace/tours?${reloadParams}`);
+        if (!r2.ok) throw new Error(`HTTP ${r2.status}`);
+        const d2 = (await r2.json()) as { tours?: Tour[]; total?: number; day?: string };
+        setAllTours(d2.tours ?? []);
+        if (d2.total != null) setServerTotal(d2.total);
+        if (d2.day) setOrderDay(d2.day);
       }
-      setTours([...shown, ...fresh]);
-      if (data.total != null) setTotal(data.total);
-    } catch (err) {
-      console.error('[catalog] следующие туры не загружены', err instanceof Error ? err.message : err);
+    } catch (e) {
+      console.error('[catalog] догрузка туров не удалась', e instanceof Error ? e.message : e);
       setMoreError('Следующие туры не загрузились. Попробуйте ещё раз.');
     } finally {
       setLoadingMore(false);
     }
-  }, [buildParams, tours, total, orderDay]);
+  }, [allTours, orderDay, serverTotal]);
 
-  /**
-   * Страница выдачи. Без фильтров страницы — настоящие адреса /catalog?page=N
-   * (сервер рендерит свою, ссылки идут через переход). С фильтром, поиском или
-   * сортировкой выдача живёт в клиенте, и страница выбирается здесь; смена
-   * любого фильтра возвращает на первую (ключ набора фильтров).
-   */
-  const filterKey = filterKeyOf({
-    search: debouncedSearch, activity: activityFilter, sort, difficulty, price: priceRange, duration: durationType,
-  });
-  const unfiltered = filterKey === DEFAULT_FILTER_KEY;
-  const pageCount = Math.max(1, Math.ceil(tours.length / CATALOG_PAGE_SIZE));
-  const page = Math.min(pageSel.key === filterKey ? pageSel.page : 1, pageCount);
-  /** Туры выбранной страницы — полные карточки; остальные страницы — по ссылкам пагинации. */
-  const cards = tours.slice((page - 1) * CATALOG_PAGE_SIZE, page * CATALOG_PAGE_SIZE);
-  /** Всего туров выдачи: не меньше загруженного, даже если сервер назвал меньше. */
-  const outOf = Math.max(total, tours.length);
+  const pageCount = Math.max(1, Math.ceil(sortedTours.length / CATALOG_FULL_CARDS));
+  const safePage = Math.min(page, pageCount);
+  const cards = useMemo(
+    () => sortedTours.slice((safePage - 1) * CATALOG_FULL_CARDS, safePage * CATALOG_FULL_CARDS),
+    [sortedTours, safePage],
+  );
 
-  /** Адрес страницы N с текущими фильтрами; первая страница — без ?page. */
-  const pageHref = (n: number) => {
-    const p = new URLSearchParams();
-    if (debouncedSearch) p.set('search', debouncedSearch);
-    if (activityFilter) p.set('activity_type', activityFilter);
-    if (sort !== 'recommended') p.set('sort', sort);
-    if (difficulty) p.set('difficulty', difficulty);
-    if (priceRange) p.set('price', priceRange);
-    if (durationType) p.set('duration_type', durationType);
-    if (n > 1) p.set('page', String(n));
-    return '/catalog' + (p.size ? '?' + p : '');
-  };
-  const selectPage = (n: number) => {
-    setPageSel({ page: n, key: filterKey });
-    const anchor = document.getElementById('tours');
-    if (anchor && typeof anchor.scrollIntoView === 'function') anchor.scrollIntoView({ block: 'start' });
-  };
+  const pageHref = useCallback(
+    (p: number) => {
+      const params = serializeFacetStateToParams(facetState, 'recommended');
+      if (p > 1) params.set('page', String(p));
+      const qs = params.toString();
+      return qs ? `/catalog?${qs}` : '/catalog';
+    },
+    [facetState],
+  );
 
-  // Sync URL — deep-link на текущие фильтры всегда актуален. Первый прогон
-  // пропускается: состояние ещё умолчательное, а адрес мог нести фильтры —
-  // переписать его здесь значило бы стереть их раньше, чем они применились.
-  const urlSyncArmedRef = useRef(false);
-  useEffect(() => {
-    if (!urlSyncArmedRef.current) { urlSyncArmedRef.current = true; return; }
-    const p = new URLSearchParams();
-    if (debouncedSearch) p.set('search', debouncedSearch);
-    if (activityFilter) p.set('activity_type', activityFilter);
-    if (sort !== 'recommended') p.set('sort', sort);
-    if (difficulty) p.set('difficulty', difficulty);
-    if (priceRange) p.set('price', priceRange);
-    if (durationType) p.set('duration_type', durationType);
-    // Страница отфильтрованной выдачи тоже в адресе: выбор страницы меняет
-    // только состояние, и без этого перезагрузка / ссылка теряли бы её.
-    if (page > 1) p.set('page', String(page));
-    router.replace(`${pathname}${p.size ? '?' + p : ''}`, { scroll: false });
-  }, [debouncedSearch, activityFilter, sort, difficulty, priceRange, durationType, page, pathname, router]);
+  const selectPage = useCallback((p: number) => {
+    setPage(p);
+    if (typeof window !== 'undefined') {
+      document.getElementById('tours')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+    }
+  }, []);
 
-  /**
-   * Отказ избранного не глушится (§4.0, аудит П5 #50/#59): раньше сердце у
-   * гостя молча откатывалось. 401 — «войдите», и это ожидаемый исход, в лог
-   * уходит предупреждением; иной отказ — ошибкой с кодом.
-   */
   const reportWishlistFailure = useCallback((status: number | null, op: 'add' | 'remove') => {
     if (status === 401) {
       console.warn(`[catalog] избранное: ${op} → 401, гость`);
-      setNotice({ text: 'Войдите, чтобы сохранить тур в избранное', href: `/auth/login?from=${encodeURIComponent(pathname ?? '/catalog')}`, hrefLabel: 'Войти' });
+      setNotice({
+        text: 'Войдите, чтобы сохранить тур в избранное',
+        href: `/auth/login?from=${encodeURIComponent(pathname ?? '/catalog')}`,
+        hrefLabel: 'Войти',
+      });
     } else if (status === 403) {
-      // 403 — аккаунт не туриста: ожидаемый исход, причина названа словами.
       console.warn(`[catalog] избранное: ${op} → 403, роль не туриста`);
       setNotice({ text: wishlistFailureText(403) });
     } else {
@@ -899,17 +822,19 @@ export default function MarketplaceClient({
     const isLiked = likedMap.has(tourId);
 
     if (isLiked && wishlistRowId) {
-      setLikedMap(prev => { const next = new Map(prev); next.delete(tourId); return next; });
+      setLikedMap((prev) => { const next = new Map(prev); next.delete(tourId); return next; });
       let status: number | null = null;
       try {
         const res = await fetch(`/api/tourist/wishlist?id=${wishlistRowId}`, { method: 'DELETE' });
         if (res.ok) return;
         status = res.status;
-      } catch { /* сеть: status остаётся null и называется в логе */ }
-      setLikedMap(prev => { const next = new Map(prev); next.set(tourId, wishlistRowId); return next; });
+      } catch (e) {
+        console.warn('[catalog] избранное remove network', e instanceof Error ? e.message : e);
+      }
+      setLikedMap((prev) => { const next = new Map(prev); next.set(tourId, wishlistRowId); return next; });
       reportWishlistFailure(status, 'remove');
     } else {
-      setLikedMap(prev => { const next = new Map(prev); next.set(tourId, ''); return next; });
+      setLikedMap((prev) => { const next = new Map(prev); next.set(tourId, ''); return next; });
       let status: number | null = null;
       try {
         const res = await fetch('/api/tourist/wishlist', {
@@ -918,346 +843,286 @@ export default function MarketplaceClient({
           body: JSON.stringify({ itemType: 'tour', itemId: String(tourId) }),
         });
         if (res.ok) {
-          const data = await res.json() as { data?: { id?: string | number } };
-          setLikedMap(prev => { const next = new Map(prev); next.set(tourId, String(data?.data?.id ?? '')); return next; });
+          const data = (await res.json()) as { data?: { id?: string | number } };
+          setLikedMap((prev) => { const next = new Map(prev); next.set(tourId, String(data?.data?.id ?? '')); return next; });
           return;
         }
         status = res.status;
-      } catch { /* сеть: status остаётся null и называется в логе */ }
-      setLikedMap(prev => { const next = new Map(prev); next.delete(tourId); return next; });
+      } catch (e) {
+        console.warn('[catalog] избранное add network', e instanceof Error ? e.message : e);
+      }
+      setLikedMap((prev) => { const next = new Map(prev); next.delete(tourId); return next; });
       reportWishlistFailure(status, 'add');
     }
   }, [likedMap, reportWishlistFailure]);
 
-  const resetFilters = () => {
-    setDifficulty('');
-    setPriceRange('');
-    setDurationType('');
-  };
-
   const sortSelect = (extra: string) => (
     <select
-      value={sort}
-      onChange={e => setSort(e.target.value)}
+      value={facetState.sort}
+      onChange={(e) => updateFacetState({ ...facetState, sort: e.target.value })}
       aria-label="Сортировка"
-      className={`ds-input min-h-[44px] pr-8 text-sm rounded-lg ${extra}`}
+      className={`ds-input min-h-[44px] pr-8 text-sm rounded-xl bg-[var(--bg-card)] border-[var(--border)] ${extra}`}
     >
-      {SORT_OPTIONS.map(opt => (
+      {SORT_OPTIONS.map((opt) => (
         <option key={opt.value} value={opt.value}>{opt.label}</option>
       ))}
     </select>
   );
 
-  const optionGroup = (
-    title: string,
-    options: { value: string; label: string }[],
-    value: string,
-    set: (v: string) => void,
-  ) => (
-    <div>
-      <p className="ds-label mb-2.5 text-xs font-semibold uppercase tracking-wider">{title}</p>
-      <div className="flex flex-wrap gap-2">
-        {options.map(opt => (
-          <button
-            key={opt.value}
-            type="button"
-            aria-pressed={value === opt.value}
-            onClick={() => set(value === opt.value ? '' : opt.value)}
-            className={`${CHIP_BASE} ${value === opt.value ? CHIP_ON : CHIP_OFF}`}
-          >
-            {opt.label}
-          </button>
-        ))}
-      </div>
-    </div>
-  );
+  const activityFilter = (facetState.multi.activity_type ?? [])[0] ?? '';
+  const emptyTitle =
+    activityFilter && !facetState.search && evaluation.activeCount === 1
+      ? 'Готовых туров по направлению пока нет'
+      : 'Туров по этому запросу нет';
 
-  // «По направлению» — только когда пустоту дал сам выбор направления, а не
-  // поиск или фильтры поверх него (у «Сплав · 1» туры есть).
-  const emptyTitle = activityFilter && !debouncedSearch && activeFiltersCount === 0
-    ? 'Готовых туров по направлению пока нет'
-    : 'Туров по этому запросу нет';
+  const filteredCount = sortedTours.length;
+  const totalCount = Math.max(allTours.length, serverTotal);
+  const applyLabel = `Показать ${filteredCount} ${plural(filteredCount, 'тур', 'тура', 'туров')}`;
 
   return (
     <div className="ds-page pb-8 !pt-[calc(env(safe-area-inset-top,0px)+52px)]">
-      {/* ─── Hero (на всю ширину, без отрицательных полей) ─── */}
+      {/* ─── Hero ─── */}
       <HeroSection summary={summary} />
 
-      {/* Локальная обёртка контента: поля и ширина. Общий .ds-page не трогаем. */}
       <div className="px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto">
-        {/* ─── Tours Section ─── */}
-        <div id="tours" className="scroll-mt-20">
-          {/* Заголовок списка для скринридера: названия туров в карточках —
-              h3, и без h2 между ними и h1 героя порядок рвался (Lighthouse,
-              прогон 14: heading-order). Видимого заголовка здесь нет намеренно —
-              герой над списком уже называет страницу. */}
-          <h2 className="sr-only">Список туров</h2>
-          {/* Направления — одна строка чипов: значок из единого словаря,
-              короткое слово вида и число («Джип-сафари 19»). Раньше чип был
-              значком с числом (владелец 16.10), и по «19», «10» было не
-              понять, что за направление (разбор 390×844, 11.12). Ряд
-              прокручивается вбок внутри себя и страницу шире экрана не
-              делает. Полное название — в доступном имени и подсказке. */}
-          {chips.length > 0 && (
-            <ScrollFade className="relative flex gap-2 overflow-x-auto max-w-full pb-1 mb-3 scrollbar-hide -mx-4 px-4 sm:mx-0 sm:px-0" role="group" aria-label="Направления">
-              <button
-                type="button"
-                aria-pressed={activityFilter === ''}
-                onClick={() => setActivityFilter('')}
-                className={`flex-shrink-0 ${CHIP_BASE} ${activityFilter === '' ? CHIP_ON : CHIP_OFF}`}
+        <div id="tours" className="scroll-mt-20 flex items-start gap-6">
+          {/* Десктопная левая колонка фильтров (288 px, всегда открыта на lg+) */}
+          <FacetSidebar
+            specs={specs}
+            state={facetState}
+            evaluation={evaluation}
+            onChange={updateFacetState}
+            onReset={resetAllFilters}
+            priceChips={CATALOG_PRICE_CHIPS}
+          />
+
+          {/* Правая колонка: поиск, пресеты, сортировка, чипы, карточки */}
+          <div className="flex-1 min-w-0">
+            <h2 className="sr-only">Список туров</h2>
+
+            {/* Строка поиска (с WebMCP-атрибутами) */}
+            <div className="mb-3">
+              <form
+                role="search"
+                action="/catalog"
+                method="get"
+                className="relative w-full"
+                {...CATALOG_SEARCH_FORM_TOOL}
+                onSubmit={(e) => {
+                  if (isAgentInvokedSubmit(e.nativeEvent)) return;
+                  e.preventDefault();
+                  setFacetState((prev) => ({ ...prev, search: searchInput }));
+                  setPage(1);
+                }}
               >
-                Все{summary ? ` · ${summary.total}` : ''}
-                {/* Разделитель для чтения без CSS (план Firecrawl 07.12): без него
-                    ряд читался «Все · 761998865443322…». sr-only — absolute, в
-                    gap и ряд не входит, на экране ничего не меняется. */}
-                <span className="sr-only">, </span>
-              </button>
-              {chips.map((c, chipIndex) => {
-                const on = activityFilter === c.value;
-                const lastChip = chipIndex === chips.length - 1;
-                const label = activityLabel(c.value, true);
-                const Icon = activityIcon(c.value);
-                return (
+                <Search className="w-4 h-4 text-[var(--text-secondary)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden />
+                <input
+                  type="search"
+                  name="search"
+                  value={searchInput}
+                  onChange={(e) => setSearchInput(e.target.value)}
+                  placeholder="Поиск тура"
+                  aria-label="Поиск тура по названию"
+                  {...toolParam('Слова из названия тура, района, вулкана или оператора')}
+                  className="ds-input w-full pl-10 pr-9 min-h-[44px] rounded-xl bg-[var(--bg-card)] border-[var(--border)] text-sm"
+                />
+                {searchInput && (
                   <button
-                    key={c.value}
                     type="button"
-                    aria-pressed={on}
-                    aria-label={`${label} — ${c.count} ${plural(c.count, 'тур', 'тура', 'туров')}`}
-                    title={label}
-                    onClick={() => setActivityFilter(on ? '' : c.value)}
-                    className={`flex-shrink-0 gap-1.5 ${CHIP_BASE} ${on ? CHIP_ON : CHIP_OFF}`}
+                    aria-label="Очистить поиск"
+                    onClick={() => {
+                      setSearchInput('');
+                      setFacetState((prev) => ({ ...prev, search: '' }));
+                      setPage(1);
+                    }}
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
                   >
-                    <Icon className="w-[18px] h-[18px] shrink-0" aria-hidden />
-                    {/* Слово видно всегда: агент и читалка без CSS видят
-                        «Рыбалка 19», а не «19». Число отделено от слова
-                        неразрывным пробелом и не переносится. */}
-                    <span className="whitespace-nowrap">{label} <span className="tabular-nums">{c.count}</span></span>
-                    {/* После последнего чипа запятой нет: читалка не должна
-                        заканчивать ряд висящей запятой (Эскиз 07.12). */}
-                    {!lastChip && <span className="sr-only">, </span>}
+                    <X size={15} />
                   </button>
-                );
-              })}
-            </ScrollFade>
-          )}
-
-          {/* Поиск + сортировка + фильтры: на телефоне одна строка */}
-          <div className="flex gap-2 sm:gap-3 mb-3 sm:mb-4">
-            {/* Форма — ради WebMCP (lib/webmcp/form-attrs): агент в браузере
-                ищет туры этим полем и открывает /catalog?search=… тем же
-                адресом, что разбирает страница. Человеку отбор приходит без
-                перезагрузки, как и раньше: свою отправку форма гасит. */}
-            <form
-              role="search"
-              action="/catalog"
-              method="get"
-              className="relative flex-1 min-w-0"
-              onSubmit={(e) => { if (!isAgentInvokedSubmit(e.nativeEvent)) e.preventDefault(); }}
-              {...CATALOG_SEARCH_FORM_TOOL}
-            >
-              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--text-muted)]" aria-hidden />
-              <input
-                type="search"
-                name="search"
-                {...toolParam('Слова из названия тура: вулкан, рыбалка, медведи, вертолёт')}
-                placeholder="Поиск тура"
-                aria-label="Поиск тура по названию"
-                value={searchTerm}
-                onChange={e => setSearchTerm(e.target.value)}
-                className="ds-input w-full min-h-[44px] pl-10 pr-11 rounded-lg [&::-webkit-search-cancel-button]:appearance-none"
-              />
-              {searchTerm && (
-                <button
-                  type="button"
-                  onClick={() => setSearchTerm('')}
-                  aria-label="Очистить поиск"
-                  className="absolute right-0 top-1/2 -translate-y-1/2 w-11 h-11 grid place-items-center text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              )}
-            </form>
-
-            {sortSelect('hidden sm:block w-auto')}
-
-            <button
-              type="button"
-              onClick={() => setShowFilters(v => !v)}
-              aria-expanded={showFilters}
-              aria-controls="catalog-filters"
-              className={`relative ds-btn ds-btn-secondary shrink-0 text-sm rounded-lg ${
-                showFilters ? 'border-[var(--accent)] text-[var(--accent)]' : ''
-              }`}
-            >
-              <SlidersHorizontal className="w-4 h-4" aria-hidden />
-              <span>Фильтры</span>
-              {activeFiltersCount > 0 && (
-                <span className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-[var(--accent)] text-white text-xs flex items-center justify-center font-bold">
-                  {activeFiltersCount}
-                </span>
-              )}
-              <ChevronDown className={`w-3 h-3 transition-transform duration-200 ${showFilters ? 'rotate-180' : ''}`} aria-hidden />
-            </button>
-          </div>
-
-          {/* Правило порядка называется словами на самой странице (CLAUDE.md
-              §0, правило 1в). Обе строки видны всегда: при сортировке по цене
-              вторая говорит, что её включил сам турист, а без неё порядок —
-              как в первой. */}
-          {/* 02.11: свёрнуто в одну строку «Как устроен порядок ⓘ» — два
-              абзаца над лентой отодвигали первую карточку на ~520px. Текст
-              правила тот же, раскрывается одним тапом; сам порядок не менялся. */}
-          <details className="group mb-1 sm:mb-3 text-xs leading-relaxed text-[var(--text-secondary)]" data-testid="catalog-order-note">
-            <summary className="inline-flex items-center gap-1 cursor-pointer select-none py-1.5 font-medium list-none [&::-webkit-details-marker]:hidden">
-              Как устроен порядок <span aria-hidden>ⓘ</span>
-            </summary>
-            <div className="mt-1 space-y-1">
-              {/* Каталог идёт кругом компаний (#3988) — подпись называет круг. */}
-              <p>{OFFER_ORDER_NOTE_TURNS.ru}</p>
-              <p>{SORT_CHOICE_NOTE_RU}</p>
+                )}
+              </form>
             </div>
-          </details>
 
-          {/* Expandable Filter Panel */}
-          {showFilters && (
-            <div id="catalog-filters" className="bg-[var(--bg-card)] border border-[var(--border)] rounded-lg p-5 mb-5 shadow-sm">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
-                <div className="sm:hidden">
-                  <p className="ds-label mb-2.5 text-xs font-semibold uppercase tracking-wider">Сортировка</p>
-                  {sortSelect('w-full')}
-                </div>
-                {optionGroup('Цена', PRICE_RANGES, priceRange, setPriceRange)}
-                {optionGroup('Сложность', DIFFICULTY_OPTIONS, difficulty, setDifficulty)}
-                {optionGroup('Длительность', DURATION_OPTIONS, durationType, setDurationType)}
-              </div>
-
-              {activeFiltersCount > 0 && (
-                <button
-                  type="button"
-                  onClick={resetFilters}
-                  className="mt-4 ds-btn ds-btn-secondary text-sm rounded-lg"
-                >
-                  Сбросить фильтры
-                </button>
-              )}
-            </div>
-          )}
-
-          {/* Строки «Показано 4 из 76 туров» больше нет (разбор 390×844,
-              11.12): рядом с «76 туров» в шапке она читалась так, будто
-              остальные туры скрыты, хотя дальше есть «Показать ещё» и список
-              «Ещё N туров в этой выдаче». Для читалки остаётся счёт без
-              видимой строки. */}
-          {!loading && !error && outOf > 0 && (
-            <p className="sr-only" aria-live="polite">
-              {pageCount > 1 && 'Страница ' + page + ' из ' + pageCount + '. '}
-              Показано {cards.length} из {outOf} {plural(outOf, 'тура', 'туров', 'туров')}
-            </p>
-          )}
-
-          {/* Grid */}
-          {loading ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6">
-              {Array.from({ length: 6 }).map((_, i) => <TourCardSkeleton key={i} />)}
-            </div>
-          ) : error ? (
-            <div
-              role="alert"
-              className="flex items-center gap-3 text-[var(--danger)] border rounded-lg p-5"
-              style={{ background: mix('--danger', 10), borderColor: mix('--danger', 30) }}
-            >
-              <AlertCircle className="w-5 h-5 flex-shrink-0" />
-              <p className="text-sm">{error}</p>
-            </div>
-          ) : tours.length === 0 ? (
-            <div className="text-center py-14">
-              <div className="w-16 h-16 rounded-lg bg-[var(--bg-hover)] flex items-center justify-center mx-auto mb-4">
-                <Search className="w-7 h-7 text-[var(--text-muted)]" />
-              </div>
-              <p className="ds-h2 mb-2">{emptyTitle}</p>
-              <p className="text-sm text-[var(--text-secondary)] mb-5 max-w-md mx-auto">
-                Оставьте заявку — оператор предложит поездку под ваши даты. Но
-                Камчатка — это не только готовые туры: сотни маршрутов и мест,
-                поездку можно собрать самому.
-              </p>
-              {/* Первой — заявка через существующую форму /request (продажа не
-                  теряется в тупике), второй — маршруты. КОНТЕКСТНО: искал
-                  «Сплав» и туров нет → ведём на сплав-МАРШРУТЫ, а не в общий
-                  список (жалоба Ярослава). Числа не хардкодим (CLAUDE.md). */}
-              <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
-                <Link href="/request" className="ds-btn ds-btn-primary text-sm rounded-lg">
-                  <Send className="w-4 h-4" /> Оставить заявку
-                </Link>
-                <Link
-                  href={activityFilter ? `/routes?kind=route&activity_type=${encodeURIComponent(activityFilter)}` : '/routes'}
-                  className="ds-btn ds-btn-secondary text-sm rounded-lg"
-                >
-                  <Mountain className="w-4 h-4" />
-                  {activityFilter
-                    ? `Маршруты: ${activityLabel(activityFilter)}`
-                    : 'Все маршруты'}
-                </Link>
-              </div>
-              {(activeFiltersCount > 0 || activityFilter || searchTerm) && (
-                <button
-                  type="button"
-                  onClick={() => { resetFilters(); setActivityFilter(''); setSearchTerm(''); }}
-                  className="mt-4 min-h-[44px] px-3 text-sm text-[var(--ocean)] hover:underline"
-                >
-                  Сбросить все фильтры
-                </button>
-              )}
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6">
-              {cards.map((tour, i) => (
-                <FragmentWithBanner key={tour.id} showBanner={i === Math.min(2, cards.length - 1)}>
-                  {/* Фото первой карточки — элемент LCP витрины на телефоне
-                      (прогон 9, 14.10: LCP 3,6 с, из них 2,1 с — задержка
-                      ленивой загрузки). Остальные карточки — лениво. */}
-                  <TourCard
-                    tour={tour}
-                    isLiked={likedMap.has(tour.id)}
-                    onToggleLike={handleToggleLike}
-                    priority={i === 0}
-                  />
-                </FragmentWithBanner>
-              ))}
-            </div>
-          )}
-
-          {/* Страницы выдачи — одна строка ссылок (Эскиз 13.12): вместо хвоста из
-              53 туров без фото страница кончается пагинацией, а у каждого тура
-              остаётся ссылка в HTML какой-то из страниц. */}
-          {!loading && !error && cards.length > 0 && (
-            <CatalogPagination
-              page={page}
-              pages={pageCount}
-              hrefFor={pageHref}
-              onSelect={unfiltered ? undefined : selectPage}
+            {/* Горизонтальная лента быстрых пресетов */}
+            <QuickPresetStrip
+              presets={CATALOG_QUICK_PRESETS}
+              state={facetState}
+              onChange={updateFacetState}
             />
-          )}
 
-          {!loading && !error && cards.length > 0 && page === pageCount && tours.length < outOf && (
-            <div className="mt-6 flex flex-col items-center gap-2">
+            {/* Строка управления: мобильная кнопка «Фильтры · N» + единая сортировка */}
+            <div className="flex items-center justify-between gap-2 mb-3">
               <button
                 type="button"
-                onClick={() => void loadMore()}
-                disabled={loadingMore}
-                aria-busy={loadingMore}
-                className="ds-btn ds-btn-secondary min-h-[44px] text-sm rounded-lg disabled:opacity-60"
+                onClick={() => setDrawerOpen(true)}
+                aria-expanded={drawerOpen}
+                aria-controls="catalog-filters"
+                data-open-filters-btn=""
+                className={`inline-flex lg:hidden items-center justify-center gap-2 min-h-[44px] px-4 rounded-xl border text-sm font-semibold transition-colors shrink-0 ${
+                  evaluation.activeCount > 0
+                    ? 'bg-[var(--accent)] text-[var(--on-accent)] border-[var(--accent)]'
+                    : 'bg-[var(--bg-card)] text-[var(--text-primary)] border-[var(--border-strong)] hover:bg-[var(--bg-hover)]'
+                }`}
               >
-                {loadingMore ? 'Загружаем…' : 'Показать ещё ' + Math.min(PAGE_SIZE, outOf - tours.length)}
+                <SlidersHorizontal size={16} aria-hidden />
+                <span>Фильтры</span>
+                {evaluation.activeCount > 0 && (
+                  <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[var(--bg-card)] px-1.5 text-xs font-bold text-[var(--accent)] tabular-nums">
+                    {evaluation.activeCount}
+                  </span>
+                )}
               </button>
-              {moreError && (
-                <p role="alert" className="text-sm text-[var(--danger)]">{moreError}</p>
+              {sortSelect('flex-1 min-w-0 lg:flex-none lg:w-auto')}
+            </div>
+
+            {/* Строка активных чипов со снятием и «Сбросить» */}
+            <ActiveFacetChips
+              chips={evaluation.chips}
+              onRemove={handleRemoveChip}
+              onResetAll={resetAllFilters}
+            />
+
+            {/* Компактная строка порядка и живого счёта при активных фильтрах */}
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <details
+                className="group text-xs leading-relaxed text-[var(--text-secondary)]"
+                data-testid="catalog-order-note"
+              >
+                <summary className="cursor-pointer select-none list-none inline-flex items-center gap-1 hover:text-[var(--text-primary)]">
+                  <span>Как устроен порядок туров</span>
+                </summary>
+                <div className="mt-1 space-y-1 max-w-2xl">
+                  <p>{OFFER_ORDER_NOTE_TURNS.ru}</p>
+                  <p>{SORT_CHOICE_NOTE_RU}</p>
+                </div>
+              </details>
+              {!unfiltered && !loading && (
+                <p className="text-xs font-medium text-[var(--text-secondary)] tabular-nums" aria-live="polite">
+                  {filteredCount} из {totalCount} {plural(totalCount, 'тура', 'туров', 'туров')}
+                </p>
               )}
             </div>
-          )}
+
+            {!loading && !error && sortedTours.length > 0 && (
+              <p className="sr-only" aria-live="polite">
+                {`${pageCount > 1 ? `Страница ${safePage} из ${pageCount}. ` : ''}Показано ${cards.length} из ${unfiltered ? totalCount : filteredCount} ${plural(unfiltered ? totalCount : filteredCount, 'тура', 'туров', 'туров')}`}
+              </p>
+            )}
+
+            {/* Карточки туров */}
+            {loading ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-5">
+                {Array.from({ length: 6 }).map((_, i) => (
+                  <div key={i} className="rounded-2xl border border-[var(--border)] bg-[var(--bg-card)] overflow-hidden animate-pulse">
+                    <div className="aspect-[16/10] bg-[var(--bg-hover)]" />
+                    <div className="p-4 space-y-2.5">
+                      <div className="h-4 bg-[var(--bg-hover)] rounded w-3/4" />
+                      <div className="h-3 bg-[var(--bg-hover)] rounded w-1/2" />
+                      <div className="h-8 bg-[var(--bg-hover)] rounded w-full mt-3" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : error ? (
+              <div
+                role="alert"
+                className="flex items-center gap-3 text-[var(--danger)] border rounded-lg p-5"
+                style={{ background: mix('--danger', 10), borderColor: mix('--danger', 30) }}
+              >
+                <AlertCircle className="w-5 h-5 flex-shrink-0" />
+                <p className="text-sm">{error}</p>
+              </div>
+            ) : sortedTours.length === 0 ? (
+              <div className="text-center py-14">
+                <div className="w-16 h-16 rounded-lg bg-[var(--bg-hover)] flex items-center justify-center mx-auto mb-4">
+                  <Search className="w-7 h-7 text-[var(--text-muted)]" />
+                </div>
+                <p className="ds-h2 mb-2">{emptyTitle}</p>
+                <p className="text-sm text-[var(--text-secondary)] mb-5 max-w-md mx-auto">
+                  Оставьте заявку — оператор предложит поездку под ваши даты. Но
+                  Камчатка — это не только готовые туры: сотни маршрутов и мест,
+                  поездку можно собрать самому.
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+                  <Link href="/request" className="ds-btn ds-btn-primary text-sm rounded-lg">
+                    <Send className="w-4 h-4" /> Оставить заявку
+                  </Link>
+                  <Link
+                    href={activityFilter ? `/routes?kind=route&activity_type=${encodeURIComponent(activityFilter)}` : '/routes'}
+                    className="ds-btn ds-btn-secondary text-sm rounded-lg"
+                  >
+                    <Mountain className="w-4 h-4" />
+                    {activityFilter ? `Маршруты: ${activityLabel(activityFilter)}` : 'Все маршруты'}
+                  </Link>
+                </div>
+                {(evaluation.activeCount > 0 || facetState.search) && (
+                  <button
+                    type="button"
+                    onClick={resetAllFilters}
+                    className="mt-4 min-h-[44px] px-3 text-sm text-[var(--ocean)] hover:underline"
+                  >
+                    Сбросить все фильтры
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-5">
+                {cards.map((tour, i) => (
+                  <FragmentWithBanner key={tour.id} showBanner={i === Math.min(2, cards.length - 1)}>
+                    <TourCard
+                      tour={tour}
+                      isLiked={likedMap.has(tour.id)}
+                      onToggleLike={handleToggleLike}
+                      priority={i === 0}
+                    />
+                  </FragmentWithBanner>
+                ))}
+              </div>
+            )}
+
+            {!loading && !error && cards.length > 0 && (
+              <CatalogPagination
+                page={safePage}
+                pages={pageCount}
+                hrefFor={pageHref}
+                onSelect={unfiltered ? undefined : selectPage}
+              />
+            )}
+
+            {!loading && !error && cards.length > 0 && safePage === pageCount && allTours.length < serverTotal && (
+              <div className="mt-6 flex flex-col items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void loadMore()}
+                  disabled={loadingMore}
+                  aria-busy={loadingMore}
+                  className="ds-btn ds-btn-secondary min-h-[44px] text-sm rounded-lg disabled:opacity-60"
+                >
+                  {loadingMore ? 'Загружаем…' : 'Показать ещё ' + Math.min(PAGE_SIZE, serverTotal - allTours.length)}
+                </button>
+                {moreError && (
+                  <p role="alert" className="text-sm text-[var(--danger)]">{moreError}</p>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
-      {/* Тост: непрозрачный, над таб-баром и кнопкой заявки */}
+      {/* Полноэкранная мобильная шторка фильтров (390 px) */}
+      <FacetDrawer
+        open={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        specs={specs}
+        state={facetState}
+        evaluation={evaluation}
+        onChange={updateFacetState}
+        onReset={resetAllFilters}
+        priceChips={CATALOG_PRICE_CHIPS}
+        applyLabel={applyLabel}
+      />
+
+      {/* Тост: непрозрачный, над таб-баром */}
       {notice && (
         <div
           role="status"
@@ -1268,7 +1133,12 @@ export default function MarketplaceClient({
           {notice.href && (
             <Link href={notice.href} className="ds-btn ds-btn-primary shrink-0">{notice.hrefLabel}</Link>
           )}
-          <button type="button" onClick={() => setNotice(null)} aria-label="Закрыть" className="w-11 h-11 -m-2 grid place-items-center text-[var(--text-secondary)]">
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            aria-label="Закрыть"
+            className="w-11 h-11 -m-2 grid place-items-center text-[var(--text-secondary)]"
+          >
             <X className="w-4 h-4" />
           </button>
         </div>

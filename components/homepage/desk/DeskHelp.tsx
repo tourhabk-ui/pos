@@ -25,7 +25,7 @@ export function DeskHelp() {
             «Спросить на сайте» с фирменным знаком чата и равные
             Telegram/MAX с официальными знаками. Цели не ниже 48px. */}
         <div className="mt-auto">
-          <KuzmichActions primaryHref="/kuzmich" tone="dark" />
+          <KuzmichActions primaryHref="/kuzmich" tone="dark" filtersInsteadOfTelegram />
         </div>
       </div>
 

@@ -66,7 +66,7 @@ describe('блок «Спросить Кузьмича»', () => {
     expect(read('components/tours/TourKuzmichAsk.tsx')).toContain('KuzmichActions');
     // Мобильная главная: чаты — столбиком в герое под «Поделиться» (23.10).
     expect(read('app/_home/_HomeV8Client.tsx')).toContain('HeroKuzmichChats');
-    expect(read('components/homepage/HeroKuzmichChats.tsx')).toContain('KUZMICH_TELEGRAM_URL');
+    expect(read('components/homepage/HeroKuzmichChats.tsx')).toContain('/catalog?open_filters=1');
     // Десктопная главная — отдельное дерево (DeskHelp), не HomeV8Client.
     expect(read('components/homepage/desk/DeskHelp.tsx')).toContain('KuzmichActions');
     // Единая система и её адреса живут в одном месте.

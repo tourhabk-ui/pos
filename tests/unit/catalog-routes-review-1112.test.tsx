@@ -69,23 +69,18 @@ describe('/catalog: разбор 390×844 (11.12)', () => {
     expect(input.placeholder).toBe('Поиск тура');
   });
 
-  it('каждый чип направления — значок, короткое слово вида и число', () => {
+  it('каждый пресет быстрого подбора — с читаемой подписью', () => {
     catalog();
-    const chips = within(screen.getByRole('group', { name: 'Направления' })).getAllByRole('button');
-    expect(chips.slice(1).map(visible)).toEqual(
-      SUMMARY.byActivity.map((a) => `${activityLabel(a.activity_type, true)} ${a.count}`),
-    );
-    // Ни одного чипа, где видно только число.
-    for (const c of chips.slice(1)) expect(visible(c)).toMatch(/\p{L}/u);
+    const chips = within(screen.getByRole('group', { name: 'Быстрый подбор' })).getAllByRole('button');
+    expect(chips.length).toBeGreaterThanOrEqual(6);
+    for (const c of chips) expect(visible(c)).toMatch(/\p{L}/u);
   });
 
-  it('чипы не мельче 12 px, ряд прокручивается вбок внутри себя', () => {
+  it('пресеты не мельче 12 px, ряд прокручивается вбок внутри себя', () => {
     catalog();
-    const group = screen.getByRole('group', { name: 'Направления' });
+    const group = screen.getByRole('group', { name: 'Быстрый подбор' });
     expect(group.className).toMatch(/\boverflow-x-auto\b/);
     expect(group.className).toMatch(/\bmax-w-full\b/);
-    // Запятые-разделители sr-only — absolute; без relative у ряда они
-    // позиционировались от страницы и растягивали её до ~608 px (11.12).
     expect(group.className).toMatch(/\brelative\b/);
     for (const b of within(group).getAllByRole('button')) {
       expect(b.className).toMatch(/\btext-(sm|base)\b/);
