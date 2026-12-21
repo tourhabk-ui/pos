@@ -210,6 +210,7 @@ export async function resolveMiniappMe(
     return issued ? { me, setCookie: { token: issued.token } } : { me };
   } catch (err) {
     sqlFail('аккаунт или роли не прочитались', err);
-    return { me: anonymous('failed') };
+    // Смена человека не удалась — прежнюю чужую сессию всё равно снимаем.
+    return { me: anonymous('failed'), ...(foreign ? { clearCookie: true } : {}) };
   }
 }

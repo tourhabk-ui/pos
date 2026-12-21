@@ -117,7 +117,8 @@ export function MiniAppMaxBridge() {
     const t0 = Date.now();
     const onBack = () => {
       try {
-        const parent = miniAppParent(pathNow.current);
+        // Без связи OfflineGate показывает экран «Нет связи», у которого стрелка ведёт на /m.
+        const parent = navigator.onLine === false && !isMiniAppRoot(pathNow.current) ? '/m' : miniAppParent(pathNow.current);
         if (parent) router.push(parent);
       } catch (err) {
         logSwallowedFailure('miniapp/bridge', 'переход назад', err);
