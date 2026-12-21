@@ -270,6 +270,18 @@ describe('/places классификация accessInfo, «Сам, без тур
     expect(placeAccessModes(SAMPLE_PLACES[1])).toEqual(['4x4', 'walk']);
     expect(placeAccessModes(SAMPLE_PLACES[2])).toEqual(['walk']);
     expect(placeAccessModes(SAMPLE_PLACES[3])).toEqual([]);
+    expect(
+      placeAccessModes({
+        accessInfo: 'Обычная машина не проедет, нужен внедорожник 4×4.',
+        description: '',
+      }),
+    ).toEqual(['4x4']);
+    expect(
+      placeAccessModes({
+        accessInfo: 'На обычной машине не проехать — дорога только для вахтовки.',
+        description: '',
+      }),
+    ).toEqual(['4x4']);
 
     expect(isPlaceSelfGuided(SAMPLE_PLACES[0])).toBe(true);
     expect(isPlaceSelfGuided(SAMPLE_PLACES[1])).toBe(true);

@@ -84,7 +84,7 @@ function toCompactPlace(item: CatalogItem): RouteItem {
     placeTours: item.placeTours ?? null,
     tourCount: item.tourCount ?? null,
     minTourPrice: item.minTourPrice ?? null,
-    difficulty: null,
+    difficulty: item.difficulty ?? null,
     durationDays: null,
     isOpen: item.isOpen ?? null,
   };

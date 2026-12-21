@@ -565,6 +565,13 @@ export default function PlacesPageClient({
         onChange={updateFacetState}
         onReset={resetAllFilters}
         applyLabel={applyLabel}
+        topSlot={
+          <PlacesTravelerPartyCard
+            state={facetState}
+            evaluation={evaluation}
+            onChange={updateFacetState}
+          />
+        }
       />
     </>
   );
