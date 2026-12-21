@@ -3,7 +3,7 @@
  *
  * Все стоп-правила соблюдены:
  * - «Проверенный оператор» / verified_only отсутствует;
- * - размер группы (max_participants) не показывается и не фильтруется;
+ * - сырые поля вместимости (max_participants / min_participants / maxGroupSize) не отдаются в клиент — используется только обезличенный серверный массив party_buckets;
  * - пустой half_day убран;
  * - исключения «Без …» безопасны к NULL (как IS DISTINCT FROM в SQL);
  * - при выключенном фильтре сложности туры с difficulty = null не скрываются;
@@ -13,6 +13,73 @@
 import { activityLabel, locationLabel } from '@/lib/tours/labels';
 import type { FacetOptionDef, FacetSpec, FacetState, QuickPreset } from '@/lib/search/facets';
 export type { QuickPreset };
+
+export type PartySizeBucket = '1' | '2' | '3-4' | '5+';
+
+export const PARTY_SIZE_OPTIONS: readonly { value: PartySizeBucket; label: string; chipLabel: string }[] = [
+  { value: '1', label: '1', chipLabel: '1 человек' },
+  { value: '2', label: '2', chipLabel: '2 человека' },
+  { value: '3-4', label: '3–4', chipLabel: '3–4 человека' },
+  { value: '5+', label: '5+', chipLabel: '5+ человек' },
+];
+
+export const VALID_PARTY_BUCKETS: ReadonlySet<string> = new Set(PARTY_SIZE_OPTIONS.map((o) => o.value));
+
+export interface TourPartyBucketInput {
+  minParticipants?: number | null;
+  maxParticipants?: number | null;
+  maxFreeSpots?: number | null;
+  keepsSchedule?: boolean | null;
+  hasAvailability?: boolean | null;
+  anyDayOpen?: boolean | null;
+}
+
+/**
+ * Вычисляет обезличенные серверные бакеты числа участников из вместимости и
+ * свободных мест. Сырые числа вместимости в браузер, DOM и JSON не передаются.
+ */
+export function computeTourPartyBuckets(input: TourPartyBucketInput): PartySizeBucket[] {
+  const minRaw = input.minParticipants != null ? Number(input.minParticipants) : 1;
+  const minP = Number.isFinite(minRaw) && minRaw >= 1 ? Math.floor(minRaw) : 1;
+
+  const maxRaw = input.maxParticipants != null ? Number(input.maxParticipants) : null;
+  const maxP = maxRaw != null && Number.isFinite(maxRaw) && maxRaw >= 1 ? Math.floor(maxRaw) : null;
+
+  const freeRaw = input.maxFreeSpots != null ? Number(input.maxFreeSpots) : null;
+  const freeSpots = freeRaw != null && Number.isFinite(freeRaw) && freeRaw >= 1 ? Math.floor(freeRaw) : null;
+
+  let effectiveMax: number | null = maxP;
+  if (input.keepsSchedule && input.hasAvailability && !input.anyDayOpen && freeSpots != null) {
+    effectiveMax = maxP != null ? Math.min(maxP, freeSpots) : freeSpots;
+  }
+
+  const buckets: PartySizeBucket[] = [];
+  if (minP <= 1 && (effectiveMax == null || effectiveMax >= 1)) buckets.push('1');
+  if (minP <= 2 && (effectiveMax == null || effectiveMax >= 2)) buckets.push('2');
+  if (minP <= 4 && (effectiveMax == null || effectiveMax >= 3)) buckets.push('3-4');
+  if (effectiveMax == null || effectiveMax >= 5) buckets.push('5+');
+  return buckets;
+}
+
+const TOUR_KIDS_EXCLUDE_RE =
+  /без\s+детей|не\s+(?:подходит\s+)?для\s+детей|детям\s+запрещ|только\s+18\+|(?:от|с)\s+1[4-9]\s+лет|\b18\+/i;
+const TOUR_KIDS_INCLUDE_RE =
+  /дет[ьиейя]|реб[её]н|семейн|с\s+детьми|для\s+всей\s+семьи/i;
+
+/**
+ * Честная проверка «С детьми» по реальным полям тура (без выдуманного min_age):
+ * лёгкий маршрут или явное семейное/детское упоминание, без сложной категории и возрастных ограничений.
+ */
+export function isTourKidsFriendly(
+  tour: Pick<CatalogFacetTour, 'difficulty' | 'title' | 'short_description' | 'description'>,
+): boolean {
+  const diff = normalizeTourDifficulty(tour.difficulty);
+  if (diff === 'hard') return false;
+  const text = [tour.title, tour.short_description ?? '', tour.description ?? ''].join(' ');
+  if (TOUR_KIDS_EXCLUDE_RE.test(text)) return false;
+  if (diff === 'easy') return true;
+  return TOUR_KIDS_INCLUDE_RE.test(text);
+}
 
 export interface CatalogFacetTour {
   id: number;
@@ -33,6 +100,8 @@ export interface CatalogFacetTour {
   operator_id: string;
   operator_name: string;
   has_availability?: boolean | null;
+  /** Обезличенные серверные бакеты числа участников (сырые числа вместимости в клиент не передаются). */
+  party_buckets?: readonly PartySizeBucket[] | null;
 }
 
 export const CATALOG_PRICE_CHIPS: readonly { label: string; max: number }[] = [
@@ -170,6 +239,17 @@ export const CATALOG_QUICK_PRESETS: readonly QuickPreset[] = [
         : { ...s, priceMin: null, priceMax: 25000 },
   },
   {
+    id: 'kids',
+    label: 'С детьми',
+    isActive: (s) => Boolean(s.booleans.kids),
+    toggle: (s) => {
+      const booleans = { ...s.booleans };
+      if (booleans.kids) delete booleans.kids;
+      else booleans.kids = true;
+      return { ...s, booleans };
+    },
+  },
+  {
     id: 'no-helicopter',
     label: 'Без вертолёта',
     isActive: (s) => s.exclude.includes('helicopter'),
@@ -292,6 +372,31 @@ export function buildCatalogFacetSpecs<T extends CatalogFacetTour>(
       : undefined;
 
   return [
+    {
+      id: 'party',
+      label: 'Сколько человек',
+      kind: 'single',
+      hiddenInSections: true,
+      options: PARTY_SIZE_OPTIONS.map(({ value, label }) => ({ value, label })),
+      optionMatches: (tour, val) =>
+        Array.isArray(tour.party_buckets) && tour.party_buckets.includes(val as PartySizeBucket),
+      matches: (tour, state) => {
+        const val = state.single.party;
+        if (!val || !VALID_PARTY_BUCKETS.has(val)) return true;
+        return Array.isArray(tour.party_buckets) && tour.party_buckets.includes(val as PartySizeBucket);
+      },
+      chipLabel: (val, fallback) =>
+        PARTY_SIZE_OPTIONS.find((o) => o.value === val)?.chipLabel ?? fallback,
+    },
+    {
+      id: 'kids',
+      label: 'С детьми',
+      kind: 'boolean',
+      hiddenInSections: true,
+      optionMatches: (tour) => isTourKidsFriendly(tour),
+      matches: (tour, state) => !state.booleans.kids || isTourKidsFriendly(tour),
+      chipLabel: () => 'С детьми',
+    },
     {
       id: 'price',
       label: 'Цена за человека, ₽',

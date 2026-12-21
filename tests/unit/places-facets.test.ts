@@ -48,7 +48,7 @@ describe('lib/search/places-facets', () => {
   it('строит фасеты без пустой «Сложности», без «Только открытые», без «Проверенный оператор» и без размера группы', () => {
     const specs = buildPlacesFacetSpecs(SAMPLE_PLACES);
     const ids = specs.map((s) => s.id);
-    expect(ids).toEqual(['zone', 'location_type', 'has_tours', 'radius']);
+    expect(ids).toEqual(['self_guided', 'kids', 'access', 'zone', 'location_type', 'has_tours', 'radius']);
     const labels = specs.map((s) => s.label).join(' ');
     expect(labels).not.toMatch(/Сложност|Проверенн|групп|ООПТ|235-ФЗ|Открыт/i);
   });
@@ -105,6 +105,8 @@ describe('lib/search/places-facets', () => {
       'Горячие источники',
       'Рядом с Петропавловском',
       'С турами',
+      'Сам, без тура',
+      'С детьми',
     ]);
     let st = createEmptyFacetState('recommended');
     for (const preset of PLACES_QUICK_PRESETS) {

@@ -21,9 +21,11 @@ import {
   CATALOG_QUICK_PRESETS,
   buildCatalogFacetSpecs,
   matchCatalogTourSearch,
+  type PartySizeBucket,
 } from '@/lib/search/catalog-facets';
 import {
   ActiveFacetChips,
+  CatalogTravelerPartyCard,
   FacetDrawer,
   FacetSidebar,
   QuickPresetStrip,
@@ -894,6 +896,13 @@ export default function MarketplaceClient({
             onChange={updateFacetState}
             onReset={resetAllFilters}
             priceChips={CATALOG_PRICE_CHIPS}
+            topSlot={
+              <CatalogTravelerPartyCard
+                state={facetState}
+                evaluation={evaluation}
+                onChange={updateFacetState}
+              />
+            }
           />
 
           {/* Правая колонка: поиск, пресеты, сортировка, чипы, карточки */}
@@ -1120,6 +1129,13 @@ export default function MarketplaceClient({
         onReset={resetAllFilters}
         priceChips={CATALOG_PRICE_CHIPS}
         applyLabel={applyLabel}
+        topSlot={
+          <CatalogTravelerPartyCard
+            state={facetState}
+            evaluation={evaluation}
+            onChange={updateFacetState}
+          />
+        }
       />
 
       {/* Тост: непрозрачный, над таб-баром */}

@@ -24,7 +24,7 @@ function row(overrides: Partial<MarketplaceTourRow> = {}): MarketplaceTourRow {
     location_type: 'volcano',
     location_name: 'Авачинский вулкан',
     tour_image: null,
-    max_participants: 12,
+    party_buckets: ['1', '2', '3-4', '5+'],
     duration_hours: 10,
     duration_type: 'day',
     multi_day_count: null,

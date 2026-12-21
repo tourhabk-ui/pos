@@ -1,5 +1,6 @@
 'use client';
 
+import type { ReactNode } from 'react';
 import type { FacetEvaluation, FacetSpec, FacetState } from '@/lib/search/facets';
 import { FacetSections, type PriceChipDef } from '@/components/search/facets/FacetSections';
 
@@ -11,6 +12,8 @@ interface FacetSidebarProps<T> {
   onChange: (next: FacetState) => void;
   onReset: () => void;
   priceChips?: readonly PriceChipDef[];
+  /** Компактная верхняя карточка (например «Кто и как едет»). */
+  topSlot?: ReactNode;
 }
 
 /**
@@ -25,6 +28,7 @@ export function FacetSidebar<T>({
   onChange,
   onReset,
   priceChips,
+  topSlot,
 }: FacetSidebarProps<T>) {
   return (
     <aside
@@ -48,6 +52,7 @@ export function FacetSidebar<T>({
             </button>
           )}
         </div>
+        {topSlot && <div className="mt-2.5">{topSlot}</div>}
         <div className="mt-2">
           <FacetSections
             specs={specs}

@@ -391,6 +391,8 @@ export interface CatalogItem {
    * расстоянию, а движок подбирает дни по этой, записанной.
    */
   zone: string | null;
+  /** Текст «Как добраться» из places.access_info (для фасетов /places). */
+  accessInfo?: string | null;
 }
 
 export interface CatalogResult {
@@ -744,7 +746,15 @@ export async function queryCatalog(filters: CatalogFilters, internal: CatalogInt
          CASE WHEN ark.kind = 'place' THEN EXISTS (
            SELECT 1 FROM places pp
             WHERE pp.ark_id = ark.id AND ${placeOnLiveRouteSql('pp.id')}
-         ) END AS on_route
+         ) END AS on_route,
+         CASE WHEN ark.kind = 'place' THEN (
+           SELECT NULLIF(btrim(p_acc.access_info), '')
+             FROM places p_acc
+            WHERE p_acc.ark_id = ark.id
+              AND p_acc.merged_into_id IS NULL
+            ORDER BY p_acc.updated_at DESC NULLS LAST
+            LIMIT 1
+         ) END AS access_info
        FROM agent_route_knowledge ark
        LEFT JOIN ai_route_images ari ON ari.route_id = ark.id
        LEFT JOIN location_real_time_status lrs ON lrs.agent_route_id = ark.id
@@ -855,6 +865,7 @@ export async function queryCatalog(filters: CatalogFilters, internal: CatalogInt
         : null,
       onRoute: r.on_route == null ? null : Boolean(r.on_route),
       zone:    typeof r.zone === 'string' && r.zone.trim() !== '' ? r.zone.trim() : null,
+      accessInfo: typeof r.access_info === 'string' && r.access_info.trim() !== '' ? r.access_info.trim() : null,
     };
   });
 
@@ -918,7 +929,7 @@ export async function queryCatalogForPage(filters: CatalogFilters): Promise<Cata
   if (filters.q) return queryCatalog(filters);
   return unstable_cache(
     () => queryCatalog(filters),
-    ['catalog-query', JSON.stringify(filters)],
+    ['catalog-query-v2', JSON.stringify(filters)],
     { revalidate: 600 },
   )();
 }
