@@ -23,8 +23,9 @@ describe('выдержка описания карточки', () => {
   });
 
   it('обе страницы каталога отдают клиенту выдержки', () => {
-    for (const f of ['app/routes/(list)/page.tsx', 'app/places/page.tsx']) {
-      expect(readFileSync(f, 'utf-8'), f).toMatch(/initialItems=\{withCardExcerpts\(initial\?\.items \?\? \[\]\)\}/);
-    }
+    expect(readFileSync('app/routes/(list)/page.tsx', 'utf-8')).toMatch(
+      /initialItems=\{withCardExcerpts\(initial\?\.items \?\? \[\]\)\}/,
+    );
+    expect(readFileSync('app/places/page.tsx', 'utf-8')).toContain('withCardExcerpts(catalog.items)');
   });
 });

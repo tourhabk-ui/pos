@@ -144,13 +144,17 @@ describe('связка в коде каталога', () => {
   });
 
   it('сервер обеих страниц ужимает номер и передаёт клиенту отрисованную страницу', () => {
-    for (const p of ['app/routes/(list)/page.tsx', 'app/places/page.tsx']) {
-      const src = read(p);
-      expect(src, p).toContain('clampPage(requestedPage, initial.meta.pages)');
-      expect(src, p).toContain('initialPage={page}');
-      // Фильтры в адресе — вид раздела, canonical на раздел (catalog-paging).
-      expect(src, p).toMatch(/hasFilters = \[[^\]]*'radius'[^\]]*'sort'/);
-    }
+    const routesSrc = read('app/routes/(list)/page.tsx');
+    expect(routesSrc).toContain('clampPage(requestedPage, initial.meta.pages)');
+    expect(routesSrc).toContain('initialPage={page}');
+    expect(routesSrc).toMatch(/hasFilters = \[[^\]]*'radius'[^\]]*'sort'/);
+
+    const placesSrc = read('app/places/page.tsx');
+    expect(placesSrc).toContain('clampPage(requestedPage, filteredPages)');
+    expect(placesSrc).toContain('initialPage={page}');
+    expect(placesSrc).toContain('hasCatalogQuery');
+    expect(placesSrc).toContain('catalogQueryRobotsMeta');
+
     expect(client).toContain('if (initialPage != null');
   });
 
