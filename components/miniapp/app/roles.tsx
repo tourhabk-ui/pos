@@ -26,7 +26,8 @@ export function CabinetScreen() {
       <Rows items={[
         { icon: Footprints, title: 'Гид', href: '/m/cabinet/guide' },
         { icon: Mountain, title: 'Туроператор', href: '/m/cabinet/operator' },
-        { icon: Home, title: 'Партнёр', sub: 'жильё, трансфер, прокат авто', href: '/m/cabinet/partner' },
+        { icon: Home, title: 'Жильё', sub: 'брони, заезды и календарь', href: '/m/cabinet/stay' },
+        { icon: Truck, title: 'Перевозчик и прокат', sub: 'машины на линии и занятость', href: '/m/cabinet/carrier' },
       ]} />
       <ExtBtn href="/auth/login" icon={LogIn} title="Войти в кабинет" sub="на сайте · откроется в браузере" />
       <details className="card" style={{ padding: '0 16px' }}>

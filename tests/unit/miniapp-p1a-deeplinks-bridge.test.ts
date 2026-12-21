@@ -13,7 +13,7 @@ describe('единые startapp-диплинки /m', () => {
     ['partner', '/m/cabinet'], ['site_partner', '/m/cabinet'],
     ['op_cal', '/m/cabinet/operator'], ['op-cal', '/m/cabinet/operator'],
     ['guide_today', '/m/cabinet/guide'], ['guide-cal', '/m/cabinet/guide'],
-    ['stay_cal', '/m/cabinet/partner'], ['rental_cal', '/m/cabinet/partner'],
+    ['stay_cal', '/m/cabinet/stay'], ['rental_cal', '/m/cabinet/carrier'],
     ['site', '/m'], ['site_safety', '/m/solo'], ['site_flights', '/m/trip'],
     ['route_' + UUID, '/m/route/' + UUID], ['sh_route_' + UUID, '/m/route/' + UUID],
     ['sh_tour_9', '/m/trip'], ['m04_solo', '/m/solo'], ['m05_route_' + UUID, '/m/route/' + UUID],

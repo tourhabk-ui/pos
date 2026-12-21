@@ -1,6 +1,9 @@
-import { PartnerScreen } from '@/components/miniapp/app/roles';
+import { redirect } from 'next/navigation';
 
-/** 12 Партнёр: двери в кабинет на сайте и в чат бота. */
+/**
+ * 12 Партнёр: прежний адрес дверей. P1b развёл жильё и перевозчика по своим
+ * экранам; старые ссылки на /m/cabinet/partner ведут в выбор кабинета.
+ */
 export default function MiniAppPartnerScreenPage() {
-  return <PartnerScreen />;
+  redirect('/m/cabinet');
 }
