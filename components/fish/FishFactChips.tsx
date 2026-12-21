@@ -23,10 +23,10 @@ export function FishFactChips({ tours }: { tours: ReadonlyArray<Pick<FishingTour
       data-fish-fact-chips=""
       aria-label="Коротко о рыбалке на Камчатке"
     >
-      <div className="rounded-xl border border-[#C0D3E2] bg-white px-2.5 py-2 text-[12.5px] leading-snug text-[#131416]">
+      <div className="rounded-xl border border-[#D0E4F1] bg-white px-2.5 py-2 text-[12.5px] leading-snug text-[#131416]">
         <span className="font-semibold">Лососи:</span> 1 июня – 31 октября (128 участков)
       </div>
-      <div className="rounded-xl border border-[#C0D3E2] bg-white px-2.5 py-2 text-[12.5px] leading-snug text-[#131416]">
+      <div className="rounded-xl border border-[#D0E4F1] bg-white px-2.5 py-2 text-[12.5px] leading-snug text-[#131416]">
         <span className="font-semibold">Подлёдный лов:</span> декабрь – апрель
       </div>
       <div className="rounded-xl border border-[#E7D3A3] bg-[#FBF3E0] px-2.5 py-2 text-[12.5px] leading-snug text-[#6B4E0F]">
@@ -34,7 +34,7 @@ export function FishFactChips({ tours }: { tours: ReadonlyArray<Pick<FishingTour
       </div>
       <a
         href="#tury"
-        className="rounded-xl border border-[#C0D3E2] bg-white px-2.5 py-2 text-[12.5px] leading-snug text-[#3A617E] font-medium hover:border-[#A3BCD0] transition-colors"
+        className="rounded-xl border border-[#D0E4F1] bg-white px-2.5 py-2 text-[12.5px] leading-snug text-[#3A617E] font-medium hover:border-[#A3BCD0] transition-colors"
       >
         {minPrice !== null ? (
           <>

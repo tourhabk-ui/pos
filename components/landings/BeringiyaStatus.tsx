@@ -11,7 +11,7 @@ export function BeringiyaStatus() {
       aria-label="Статус гонки «Берингия-2027»"
       data-beringiya-status=""
       className="rounded-lg bg-[#FFFFFF] px-4 py-3 space-y-1"
-      style={{ border: '1px solid #C0D3E2', borderLeft: '3px solid #3A617E' }}
+      style={{ border: '1px solid #D0E4F1', borderLeft: '3px solid #3A617E' }}
     >
       <p className="text-sm font-semibold text-[#131416]">Берингия-2027: старт 27 февраля в Мильково</p>
       <p className="text-sm text-[#131416]">Мильково → Палана → Эссо (~1 200 км)</p>

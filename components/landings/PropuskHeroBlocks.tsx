@@ -8,7 +8,7 @@
  *  3. PropuskAccessTable — открытая SSR HTML-таблица «Что нужно для поездки
  *     за КПП „Устой-М“» с липкой 1-й колонкой + карточка-чек-лист бланков ustoym.ru.
  *
- * Палитра Nordic Fjord (#DCE8F0 / #0F1F2C / #FFFFFF / #C0D3E2).
+ * Палитра Nordic Fjord (#E9F4FB / #0F1F2C / #FFFFFF / #D0E4F1).
  */
 import Link from 'next/link';
 import { PROPUKS_USTOY_URL, type PropuskAlertTone, type PropuskStatus } from '@/lib/landings/propusk-status';
@@ -28,7 +28,7 @@ export function PropuskLiveStatus({ status }: { status: PropuskStatus }) {
     <section
       aria-label="Актуальный статус проезда и парка"
       data-propusk-live-status=""
-      className="rounded-xl border border-[#C0D3E2] bg-white p-3 space-y-1.5 text-[13px] leading-snug text-[#131416]"
+      className="rounded-xl border border-[#D0E4F1] bg-white p-3 space-y-1.5 text-[13px] leading-snug text-[#131416]"
     >
       <div className="flex items-start gap-2">
         <span
@@ -95,13 +95,13 @@ export function PropuskFactChips() {
       data-propusk-fact-chips=""
       className="grid grid-cols-2 sm:grid-cols-4 gap-2"
     >
-      <div className="rounded-lg border border-[#C0D3E2] bg-white px-2.5 py-2 text-[12.5px] leading-snug text-[#131416]">
+      <div className="rounded-lg border border-[#D0E4F1] bg-white px-2.5 py-2 text-[12.5px] leading-snug text-[#131416]">
         С 15.07.2026 — проезд по пропускам
       </div>
-      <div className="rounded-lg border border-[#C0D3E2] bg-white px-2.5 py-2 text-[12.5px] leading-snug text-[#131416]">
+      <div className="rounded-lg border border-[#D0E4F1] bg-white px-2.5 py-2 text-[12.5px] leading-snug text-[#131416]">
         Окна 07–08 · 13–14 · 19–20 (по СМИ)
       </div>
-      <div className="rounded-lg border border-[#C0D3E2] bg-white px-2.5 py-2 text-[12.5px] leading-snug text-[#131416] min-w-0">
+      <div className="rounded-lg border border-[#D0E4F1] bg-white px-2.5 py-2 text-[12.5px] leading-snug text-[#131416] min-w-0">
         <span className="block text-[#5A5C60]">Почта:</span>
         <a
           href="mailto:Propusk@ustoy-m.ru"
@@ -171,13 +171,13 @@ export function PropuskAccessTable() {
         </p>
       </div>
 
-      <div className="overflow-x-auto rounded-xl border border-[#C0D3E2] bg-white">
+      <div className="overflow-x-auto rounded-xl border border-[#D0E4F1] bg-white">
         <table className="w-full min-w-[560px] border-collapse text-left text-[13px] leading-snug text-[#131416]">
           <thead>
-            <tr className="border-b border-[#C0D3E2] bg-[#DCE8F0] text-[#0F1F2C]">
+            <tr className="border-b border-[#D0E4F1] bg-[#E9F4FB] text-[#0F1F2C]">
               <th
                 scope="col"
-                className="sticky left-0 z-20 min-w-[124px] border-r border-[#C0D3E2] bg-[#DCE8F0] px-3 py-2.5 font-semibold"
+                className="sticky left-0 z-20 min-w-[124px] border-r border-[#D0E4F1] bg-[#E9F4FB] px-3 py-2.5 font-semibold"
               >
                 Направление
               </th>
@@ -192,12 +192,12 @@ export function PropuskAccessTable() {
               </th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-[#C0D3E2]">
+          <tbody className="divide-y divide-[#D0E4F1]">
             {ACCESS_ROWS.map((row) => (
               <tr key={row.destination}>
                 <th
                   scope="row"
-                  className="sticky left-0 z-10 min-w-[124px] border-r border-[#C0D3E2] bg-white px-3 py-2.5 font-semibold text-[#131416] align-top"
+                  className="sticky left-0 z-10 min-w-[124px] border-r border-[#D0E4F1] bg-white px-3 py-2.5 font-semibold text-[#131416] align-top"
                 >
                   {row.destination}
                 </th>
@@ -212,7 +212,7 @@ export function PropuskAccessTable() {
 
       <div
         data-propusk-blanks-checklist=""
-        className="rounded-xl border border-[#C0D3E2] bg-white p-4 space-y-2.5 text-[13px] leading-snug text-[#131416]"
+        className="rounded-xl border border-[#D0E4F1] bg-white p-4 space-y-2.5 text-[13px] leading-snug text-[#131416]"
       >
         <p className="font-semibold text-[#0F1F2C]">
           Чек-лист бланков на ustoym.ru (по регламенту 2023 и бланкам 2026)

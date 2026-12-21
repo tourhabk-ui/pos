@@ -69,10 +69,10 @@
 
 :root[data-theme="light"] {
   /* Light = Nordic Fjord + Obsidian Pine (одобрено владельцем 19.12.2026) */
-  --bg-primary: #DCE8F0;
-  --bg-secondary: #D1E0EB;
+  --bg-primary: #E9F4FB;
+  --bg-secondary: #E0EFF8;
   --bg-card: #FFFFFF;
-  --bg-hover: #D1E0EB;
+  --bg-hover: #E0EFF8;
 
   --text-primary: #131416;
   --text-secondary: #5A5C60;
@@ -97,13 +97,13 @@
   --success-soft: #E7F2EF;
   --success-border: #BFDCD3;
   --success-border-strong: #9CC7BA;
-  /* Янтарный палитры (#A66332 → #A05E2F): на прежней подложке #EDF3F7 держал 4,54:1, на #FFFFFF — 5,08:1; на подложке «Глубокий фьорд» #DCE8F0 — 4,07:1 (текст предупреждений в основном лежит на белых карточках). */
+  /* Янтарный палитры (#A66332 → #A05E2F): на прежней подложке #EDF3F7 держал 4,54:1, на #FFFFFF — 5,08:1. На «Глубоком фьорде» #DCE8F0 было 4,07:1; владелец 21.12: «Оставь янтарный #A05E2F как есть и осветли подложку до прохождения контраста» — подложка осветлена до #E9F4FB, где #A05E2F даёт 4,54:1 (WCAG AA). */
   --warning: #A05E2F;
   --danger: #B91C1C;
   --on-danger: #FFFFFF;
   --purple: #7C3AED;       /* violet -- западная зона, акцент */
 
-  --border: #C0D3E2;
+  --border: #D0E4F1;
   --border-strong: #A3BCD0;
   --shadow-sm: 0 1px 3px rgba(0,0,0,0.08);
   --shadow-md: 0 4px 16px rgba(0,0,0,0.1);
@@ -118,10 +118,10 @@
 
 /* Fallback: light theme */
 :root:not([data-theme]) {
-  --bg-primary: #DCE8F0;
-  --bg-secondary: #D1E0EB;
+  --bg-primary: #E9F4FB;
+  --bg-secondary: #E0EFF8;
   --bg-card: #FFFFFF;
-  --bg-hover: #D1E0EB;
+  --bg-hover: #E0EFF8;
   --text-primary: #131416;
   --text-secondary: #5A5C60;
   --text-muted: #5A5C60;
@@ -144,7 +144,7 @@
   --danger: #B91C1C;
   --on-danger: #FFFFFF;
   --purple: #7C3AED;       /* violet -- западная зона, акцент */
-  --border: #C0D3E2;
+  --border: #D0E4F1;
   --border-strong: #A3BCD0;
   --shadow-sm: 0 1px 3px rgba(0,0,0,0.08);
   --shadow-md: 0 4px 16px rgba(0,0,0,0.1);
