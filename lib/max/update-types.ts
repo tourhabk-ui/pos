@@ -26,6 +26,10 @@ export const MAX_BOT_UPDATE_TYPES = [
   'bot_added',
   'bot_removed',
   'chat_title_changed',
+  // Комментарии к постам канала (21.12.2026): модерация спама и ответы Кузьмича.
+  'comment_created',
+  'comment_edited',
+  'comment_removed',
 ] as const;
 
 export type MaxBotUpdateType = (typeof MAX_BOT_UPDATE_TYPES)[number];

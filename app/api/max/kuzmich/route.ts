@@ -1156,6 +1156,16 @@ async function handleUpdateTracked(update: MaxUpdate, opts: { verifiedOrigin?: b
 }
 
 async function handleUpdate(update: MaxUpdate, opts?: { verifiedOrigin?: boolean; take?: InboundTake }): Promise<void> {
+  // Комментарии к постам канала (21.12.2026): новый комментарий — модерация
+  // спама и короткий ответ Кузьмича на вопрос туриста (lib/max/channel-comment-handler).
+  // Правка и удаление комментария ничего не делают. До веток чатов: у
+  // комментария свой адресат — ветка под постом, а не диалог.
+  if (update.update_type === 'comment_created' || update.update_type === 'comment_edited' || update.update_type === 'comment_removed') {
+    const { handleMaxCommentUpdate } = await import('@/lib/max/channel-comment-handler');
+    await handleMaxCommentUpdate(update, opts?.verifiedOrigin === true);
+    return;
+  }
+
   // ── ВХОД ЧЕРЕЗ MAX ─────────────────────────────────────────────────────────
   // Решение о подтверждении входа принимается ТОЛЬКО по verifiedOrigin —
   // это серверный флаг (секрет в URL вебхука / long-polling), НЕ поле из тела

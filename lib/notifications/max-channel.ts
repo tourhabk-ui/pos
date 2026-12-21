@@ -10,6 +10,7 @@
 import type { Api } from '@maxhub/max-bot-api';
 import { maxBot } from '@/lib/max/max-fetch';
 import { cleanChannelText } from '@/lib/notifications/llm-preamble';
+import { sendWithChannelKeyboard, type MaxInlineKeyboardAttachment } from '@/lib/max/channel-keyboard';
 
 // ── Lazy API init ─────────────────────────────────────────────────────────────
 
@@ -58,11 +59,36 @@ export async function maxPostToChannel(text: string, targetChatId?: number | str
 
   try {
     const maxText = convertTgToMax(cleanChannelText(text, 'maxPostToChannel'));
-    await api.sendMessageToChat(chatId, maxText, { format: 'html' });
-    return { ok: true };
+    // Кнопки под постом — только в основном канале Ведара (MAX_CHANNEL_ID):
+    // чужой канал мульти-канального репостера кнопками нашего бота не украшаем.
+    const post = async (keyboard: MaxInlineKeyboardAttachment | null) => {
+      try {
+        await api.sendMessageToChat(chatId, maxText, keyboard
+          ? { format: 'html', attachments: [keyboard as never] }
+          : { format: 'html' });
+        return { ok: true };
+      } catch (e) {
+        return {
+          ok: false,
+          error: e instanceof Error ? e.message : 'MAX API error',
+          status: typeof (e as { status?: unknown })?.status === 'number' ? (e as { status: number }).status : undefined,
+        };
+      }
+    };
+    if (!isMainMaxChannel(chatId)) return post(null);
+    return await sendWithChannelKeyboard(post, (error) =>
+      console.error(`[maxPostToChannel] MAX не принял пост с кнопками, повтор без кнопок: ${error}`));
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : 'MAX API error' };
   }
+}
+
+/** Основной канал Ведара в MAX — MAX_CHANNEL_ID из env. */
+function isMainMaxChannel(chatId: number): boolean {
+  const main = process.env.MAX_CHANNEL_ID;
+  if (!main) return false;
+  const id = parseInt(main, 10);
+  return !isNaN(id) && id === chatId;
 }
 
 /**
@@ -129,15 +155,26 @@ export async function maxPostPhotoToChannel(
     return { ok: false, notUploaded: true, error: 'картинка не загрузилась в MAX: сервер загрузки не вернул картинку' };
   }
 
-  try {
-    await api.sendMessageToChat(chatId, cleanChannelText(caption, 'maxPostPhotoToChannel'), {
-      attachments: [image],
-      format: 'html',
-    });
-    return { ok: true };
-  } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : 'MAX API error' };
-  }
+  const captionText = cleanChannelText(caption, 'maxPostPhotoToChannel');
+  const post = async (keyboard: MaxInlineKeyboardAttachment | null) => {
+    try {
+      await api.sendMessageToChat(chatId, captionText, {
+        attachments: keyboard ? [image, keyboard as never] : [image],
+        format: 'html',
+      });
+      return { ok: true };
+    } catch (e) {
+      return {
+        ok: false,
+        error: e instanceof Error ? e.message : 'MAX API error',
+        status: typeof (e as { status?: unknown })?.status === 'number' ? (e as { status: number }).status : undefined,
+      };
+    }
+  };
+  // Кнопки — только под постом основного канала Ведара (см. maxPostToChannel).
+  if (!isMainMaxChannel(chatId)) return post(null);
+  return sendWithChannelKeyboard(post, (error) =>
+    console.error(`[maxPostPhotoToChannel] MAX не принял пост с кнопками, повтор без кнопок: ${error}`));
 }
 
 /**
