@@ -60,11 +60,14 @@ describe('/komandorskie-ostrova-kak-popast: топ-3 и GEO 20.12', () => {
     expect(l.before + l.after).not.toContain('Группа:');
   });
 
-  it('перелинковка с 5 проверенных страниц (и не тронуты /flights и /routes/*)', () => {
+  it('перелинковка с проверенных страниц, включая /flights и оба маршрута Командор (21.12)', () => {
     for (const p of [
       '/catalog/tours/volcanoesland-kruiz-komandorskie-ostrova',
       '/places/komandorskij-gosudarstvennyj-prirodnyj-biosfernyj-zapovednik',
       '/places/arka-stellera-komandorskie-ostrova',
+      '/flights',
+      '/routes/ostrov-priklyuchenij-komandorskie-ostrova',
+      '/routes/buhta-komandora-o-beringa',
     ]) {
       expect(LANDING_CROSS_LINKS[p]?.href, p).toBe('/komandorskie-ostrova-kak-popast');
     }
@@ -72,10 +75,6 @@ describe('/komandorskie-ostrova-kak-popast: топ-3 и GEO 20.12', () => {
     expect(chron?.links.some((x) => x.href === '/komandorskie-ostrova-kak-popast')).toBe(true);
     const permitSrc = readFileSync(join(process.cwd(), 'components/seo/PermitGuide.tsx'), 'utf8');
     expect(permitSrc).toContain('/komandorskie-ostrova-kak-popast');
-    // Замороженные страницы не должны вести сюда из LANDING_CROSS_LINKS
-    expect(LANDING_CROSS_LINKS['/flights']).toBeUndefined();
-    expect(LANDING_CROSS_LINKS['/routes/ostrov-priklyuchenij-komandorskie-ostrova']).toBeUndefined();
-    expect(LANDING_CROSS_LINKS['/routes/buhta-komandora-o-beringa']).toBeUndefined();
   });
 
   it('строка про /komandorskie-ostrova-kak-popast есть в llms-full.ts', () => {
