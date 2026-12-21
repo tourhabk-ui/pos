@@ -9,7 +9,8 @@
  * телефона гида. Телефон оператора — только у подтверждённой брони, и
  * только если сервер его отдал (решение владельца 06.12).
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { isTelegramLaunch } from '@/lib/miniapp/bridge';
 import { Check, Clock, FileText, Map as MapIcon, MessageCircle, Phone, RefreshCw, Ticket, LogIn } from 'lucide-react';
 import { MiniAppCall112 } from '@/components/shared/EmergencyAction';
 import type { MiniappSituation, MiniappTripItem } from '@/lib/miniapp/trip-item';
@@ -18,9 +19,18 @@ import { ExtLink } from './links';
 import { miniappHeaders, primaryItem, useMiniApp, useMyTripRetry, type TripView } from './state';
 
 /** Вход на сайте — единственная дверь (аккаунт из мессенджера здесь не создаётся). */
-function SignInBtn({ primary = false }: { primary?: boolean }) {
+function useIsTelegram(): boolean {
   const { launch } = useMiniApp();
-  const via = launch?.platform === 'telegram' ? 'Telegram' : 'MAX';
+  const [tgHint, setTgHint] = useState(false);
+  useEffect(() => {
+    if (isTelegramLaunch(window.location.hash, window.sessionStorage)) setTgHint(true);
+  }, []);
+  return launch?.platform === 'telegram' || tgHint;
+}
+
+function SignInBtn({ primary = false }: { primary?: boolean }) {
+  const isTg = useIsTelegram();
+  const via = isTg ? 'Telegram' : 'MAX';
   return <ExtBtn primary={primary} big={primary} href="/auth/login" icon={LogIn} title="Войти на сайте" sub={`откроется в браузере · там же согласие и вход через ${via}`} />;
 }
 
@@ -38,8 +48,7 @@ function RetryBtn({ onClick, label, sub }: { onClick: () => void; label: string;
 }
 
 export function NoTripScreen({ reason, onRetry }: { reason: 'none' | 'unlinked' | 'outside' | 'closed' | 'expired' | 'failed'; onRetry?: () => void }) {
-  const { launch } = useMiniApp();
-  const isTg = launch?.platform === 'telegram';
+  const isTg = useIsTelegram();
   const head = {
     none: { t: 'Заявок пока нет', s: 'Выберите тур или попросите Кузьмича подобрать вариант в чате. Заявка — не бронь: Ведар не берёт оплату, даты и детали подтверждает местный оператор.' },
     unlinked: {

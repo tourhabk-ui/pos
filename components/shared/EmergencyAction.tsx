@@ -283,10 +283,11 @@ function watchCallFallback(): void {
  */
 export function isDesktopMiniAppBrowser(): boolean {
   if (typeof navigator === 'undefined') return false;
-  // iPadOS Safari и телефоны в «версии для ПК» отдают Macintosh UA, но имеют мультитач.
-  if (typeof navigator.maxTouchPoints === 'number' && navigator.maxTouchPoints > 1) return false;
   const ua = navigator.userAgent || '';
-  return ua.length > 0 && !/Android|iPhone|iPad|iPod|Mobile|iOS|jsdom/i.test(ua);
+  if (ua.length === 0) return false;
+  // iPadOS Safari отдаёт Macintosh UA, но с мультитачем (в отличие от Windows-ноутбуков с тачскрином).
+  if (/Macintosh/i.test(ua) && typeof navigator.maxTouchPoints === 'number' && navigator.maxTouchPoints > 1) return false;
+  return !/Android|iPhone|iPad|iPod|Mobile|iOS|jsdom/i.test(ua);
 }
 
 /** «SOS · 112» шапки мини-приложения: на телефоне — сразу звонок, в десктопном web-MAX — экран /m/sos без падения фрейма. */
