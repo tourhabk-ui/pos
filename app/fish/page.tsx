@@ -10,6 +10,7 @@ import { FishPutevka } from '@/components/fish/FishPutevka';
 import { pageContainer } from '@/lib/layout/page-width';
 import Link from 'next/link';
 import { Header } from '@/components/layout/Header';
+import { MaxPromoCard } from '@/components/shared/MaxPromoCard';
 import { FISH_SPECIES } from '@/lib/fish-species';
 import { defaultOgImages } from '@/lib/seo/og-image';
 import { FishingToursBlock } from '@/components/fish/FishingToursBlock';
@@ -135,6 +136,8 @@ export default async function FishIndexPage() {
         <FishIndexAbout tours={tours} />
 
         <FishIndexSources />
+
+        <MaxPromoCard section="fish" className="mt-10" />
         </div>
         </div>
       </main>

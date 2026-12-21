@@ -42,6 +42,7 @@ import {
   type PlacesSortValue,
 } from '@/lib/search/places-facets';
 import { pageContainer } from '@/lib/layout/page-width';
+import { MaxPromoCard } from '@/components/shared/MaxPromoCard';
 import { plural } from '@/lib/home/data-freshness';
 import { clampPage, rememberCatalogReturn, takeCatalogScroll } from '@/lib/routes/catalog-return';
 import { ROUTE_FALLBACK_HEADING, showRouteFallback } from '@/lib/search/place-route-fallback';
@@ -550,6 +551,9 @@ export default function PlacesPageClient({
                   </div>
                 </div>
               )}
+
+              {/* Карточка MAX — в самом низу каталога, под ссылками; карточки мест и фильтры не тронуты. */}
+              {!searching && <MaxPromoCard section="places" className="mt-8" />}
             </div>
           </div>
         </div>
