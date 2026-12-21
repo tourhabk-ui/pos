@@ -107,7 +107,11 @@ function ensureSession(): Promise<unknown> {
       const t0 = Date.now();
       while (!miniAppLaunch() && Date.now() - t0 < 3000) await new Promise((r) => setTimeout(r, 100));
       return loadMe();
-    })();
+    })().then((me) => {
+      // Неудачная попытка (мост опоздал, сеть) не запоминается — следующий запрос попробует снова.
+      if (!me) sessionReady = null;
+      return me;
+    });
   }
   return sessionReady;
 }

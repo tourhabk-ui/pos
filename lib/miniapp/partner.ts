@@ -508,19 +508,22 @@ async function toggleTourDay(q: Query, tours: Array<TourRow & { owner: string }>
     }
     return { outcome: 'saved', state: 'closed' };
   }
-  if (rows.some((r) => r.platform)) return { outcome: 'locked' };
+  // Дни, закрытые Ведаром, остаются закрытыми; свои закрытия владелец снимает (Bugbot, PR #4458).
+  const platform = new Set(rows.filter((r) => r.platform).map((r) => r.tour));
+  const reopen = ids.filter((id) => !platform.has(id));
+  if (reopen.length === 0) return { outcome: 'locked' };
   // Как DELETE /api/operator/calendar/block: дата с местами открывается, пустая от блокировки удаляется.
   await q(
     'UPDATE tour_availability SET is_cancelled = false, cancellation_reason = NULL, updated_at = NOW()' +
     ' WHERE operator_tour_id = ANY($1::bigint[]) AND date = $2::date AND available_slots > 0 AND deleted_at IS NULL',
-    [ids, date],
+    [reopen, date],
   );
   await q(
     'DELETE FROM tour_availability WHERE operator_tour_id = ANY($1::bigint[]) AND date = $2::date' +
     ' AND available_slots = 0 AND COALESCE(is_cancelled, FALSE)',
-    [ids, date],
+    [reopen, date],
   );
-  return { outcome: 'saved', state: 'open' };
+  return { outcome: 'saved', state: platform.size > 0 ? 'closed' : 'open' };
 }
 
 async function toursWithOwner(q: Query, cardIds: string[], only: string | null): Promise<Array<TourRow & { owner: string }>> {
