@@ -165,12 +165,12 @@ export default function VisitLog() {
       <table className="hidden md:table w-full text-xs table-fixed">
         <thead>
           <tr className="text-left text-[var(--text-muted)] border-b border-[var(--border)]">
-            <th className="py-1.5 w-[64px] md:w-[92px] font-medium">Время</th>
+            <th className="py-1.5 w-[64px] md:w-[124px] md:pr-3 font-medium">Время</th>
             <th className="py-1.5 font-medium">Страница</th>
             <th className="py-1.5 w-[76px] md:w-[130px] font-medium">Источник</th>
             <th className="hidden md:table-cell py-1.5 w-[64px] font-medium">Устр.</th>
             <th className="hidden md:table-cell py-1.5 w-[56px] text-right font-medium">Время на стр.</th>
-            <th className="py-1.5 w-[60px] md:w-[90px] font-medium pl-2 md:pl-3">Цель визита</th>
+            <th className="py-1.5 w-[60px] md:w-[124px] font-medium pl-2 md:pl-3">Цель визита</th>
           </tr>
         </thead>
         <tbody>
@@ -183,7 +183,7 @@ export default function VisitLog() {
                   className="border-b border-[var(--border)]/60 cursor-pointer hover:bg-[var(--bg-hover)]"
                   onClick={() => setOpen(expanded ? null : r.id)}
                 >
-                  <td className="py-1.5 font-mono text-[var(--text-secondary)] md:whitespace-nowrap break-words">{r.time_kamchatka}</td>
+                  <td className="py-1.5 md:pr-3 font-mono text-[var(--text-secondary)] whitespace-nowrap">{r.time_kamchatka}</td>
                   <td className="py-1.5 font-mono text-[var(--text-primary)] break-all">
                     {r.path}
                     {r.is_not_found && (

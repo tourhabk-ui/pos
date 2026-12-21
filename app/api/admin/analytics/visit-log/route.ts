@@ -46,6 +46,23 @@ export async function GET(request: NextRequest) {
       rows = await pool.query(visitLogSql(tab, utmOnly, nfOnly, false), [hours, SUSPECTED_MIN_REPEATS, MAX_ROWS, AI_FAMILY_NAMES]);
     }
     const counts = await pool.query<Record<string, number>>(VISIT_LOG_COUNTS_SQL, [hours, SUSPECTED_MIN_REPEATS, AI_FAMILY_NAMES]);
+    const countsRow: Record<string, number> | null = counts.rows[0] ? { ...counts.rows[0] } : null;
+    // Счётчик вкладки «ИИ-краулеры» = строки маяка + серверные хиты: ИИ-краулеры
+    // без JS в маяк не попадают, иначе вкладка показывала бы 0 при непустом срезе.
+    if (countsRow) {
+      try {
+        const days = Math.max(1, Math.ceil(hours / 24));
+        const srv = await pool.query<{ hits: number }>(
+          `SELECT COALESCE(SUM(hits), 0)::int AS hits FROM ai_crawler_hits_daily
+            WHERE day > (NOW() AT TIME ZONE 'Asia/Kamchatka')::date - $1::int`,
+          [days],
+        );
+        countsRow.ai = Number(countsRow.ai ?? 0) + Number(srv.rows[0]?.hits ?? 0);
+      } catch (e) {
+        // Таблицы ещё нет (миграция 1565 не накатана) — остаётся счёт маяка.
+        logSwallowedFailure('admin/visit-log', 'счётчик серверных хитов ИИ-краулеров', e);
+      }
+    }
 
     let aiServer: unknown[] | null = null;
     let aiSummary: { crawlers: Array<{ ua_family: string; hits: number }>; top_paths: Array<{ path: string; hits: number }> } | null = null;
@@ -84,7 +101,7 @@ export async function GET(request: NextRequest) {
       success: true,
       data: {
         tab, hours, utm_columns: withUtm,
-        counts: counts.rows[0] ?? null,
+        counts: countsRow,
         rows: rows.rows,
         ai_server: aiServer,
         ai_summary: aiSummary,
