@@ -7,6 +7,7 @@
  */
 
 import { maxFetch } from '@/lib/max/max-fetch';
+import { cleanChannelText, type ChannelTextMode } from '@/lib/notifications/llm-preamble';
 import { publicTourSql } from '@/lib/tours/public-visibility';
 import { channelHeadline, channelKicker, channelFacts, channelPost, escHtml } from '@/lib/notifications/channel-style';
 import { query } from '@/lib/database';
@@ -108,13 +109,13 @@ interface TgPostDelivery extends TgDeliveryIds {
   error?: string;
 }
 
-async function tgPost(chatId: string, text: string, botToken?: string): Promise<TgPostDelivery> {
+async function tgPost(chatId: string, text: string, botToken?: string, preamble: ChannelTextMode = 'clean'): Promise<TgPostDelivery> {
   if (blockTelegramChannelPost(chatId, 'tgPost')) return { ok: true, ...noTgIds() };
   const token = botToken ?? process.env.TELEGRAM_BOT_TOKEN;
   if (!token || !chatId) return { ok: false, error: 'not configured', ...noTgIds() };
   const data = await tgFetchWithRetry(
     `${process.env.TELEGRAM_API_BASE||'https://api.telegram.org'}/bot${token}/sendMessage`,
-    { chat_id: chatId, text, parse_mode: 'HTML', disable_web_page_preview: false },
+    { chat_id: chatId, text: cleanChannelText(text, 'tgPost', preamble), parse_mode: 'HTML', disable_web_page_preview: false },
   );
   return { ok: data.ok, error: data.description, ...tgDeliveryIds(data.sent) };
 }
@@ -209,7 +210,11 @@ export async function tgPostMediaGroup(
   photoUrls: string[],
   caption: string,
   botToken?: string,
+  preamble: ChannelTextMode = 'clean',
 ): Promise<{ ok: boolean; error?: string; sent: number; fellBackToSingle?: boolean } & TgDeliveryIds> {
+  caption = cleanChannelText(caption, 'tgPostMediaGroup', preamble);
+  // Вводная снята (или текст человека оставлен) — ниже, в tgPostPhoto, второй раз не трогаем.
+  preamble = preamble === 'keep' ? 'keep' : 'cleaned';
   if (blockTelegramChannelPost(chatId, 'tgPostMediaGroup')) return { ok: true, sent: 0, ...noTgIds() };
   const token = botToken ?? process.env.TELEGRAM_BOT_TOKEN;
   if (!token || !chatId) return { ok: false, error: 'not configured', sent: 0, ...noTgIds() };
@@ -266,8 +271,8 @@ export async function tgPostMediaGroup(
   }
 
   const single = await tgPostPhoto(chatId, photos[0], caption, token, undefined, imageUrlMadeByAi(photos[0])
-    ? { aiLabeledCaption: withAiImageLabel(caption, TELEGRAM_CAPTION_LIMIT) }
-    : {});
+    ? { aiLabeledCaption: withAiImageLabel(caption, TELEGRAM_CAPTION_LIMIT), preamble }
+    : { preamble });
   return { ...single, sent: single.ok ? 1 : 0, fellBackToSingle: photos.length > 1 };
 }
 
@@ -287,8 +292,10 @@ export async function tgPostPhoto(
   caption: string,
   botToken?: string,
   fallbackPhotoUrl?: string | null,
-  opts: { aiLabeledCaption?: string } = {},
+  opts: { aiLabeledCaption?: string; preamble?: ChannelTextMode } = {},
 ): Promise<{ ok: boolean; error?: string; fellBackToText?: boolean } & TgDeliveryIds> {
+  caption = cleanChannelText(caption, 'tgPostPhoto', opts.preamble);
+  if (opts.aiLabeledCaption) opts = { ...opts, aiLabeledCaption: cleanChannelText(opts.aiLabeledCaption, 'tgPostPhoto', opts.preamble) };
   if (blockTelegramChannelPost(chatId, 'tgPostPhoto')) return { ok: true, ...noTgIds() };
   const token = botToken ?? process.env.TELEGRAM_BOT_TOKEN;
   if (!token || !chatId) return { ok: false, error: 'not configured', ...noTgIds() };
@@ -305,7 +312,7 @@ export async function tgPostPhoto(
     logPhotoFallback(photoUrl, first.error, 'text_only');
   }
 
-  const textResult = await tgPost(chatId, caption, token);
+  const textResult = await tgPost(chatId, caption, token, 'cleaned');
   return { ...textResult, fellBackToText: true };
 }
 
@@ -379,6 +386,7 @@ async function recordMaxFailure(error: string, text: string): Promise<void> {
 export async function maxChannelPost(
   text: string,
   photoUrl?: string | null,
+  preamble: ChannelTextMode = 'clean',
 ): Promise<{ ok: boolean; error?: string }> {
   const token = process.env.MAX_BOT_TOKEN;
   const channelId = process.env.MAX_CHANNEL_ID;
@@ -387,6 +395,9 @@ export async function maxChannelPost(
     await recordMaxFailure(error, text);
     return { ok: false, error };
   }
+
+  // Служебная вводная модели («Вот текст для поста:», 19.12) в канал не идёт.
+  text = cleanChannelText(text, 'maxChannelPost', preamble);
 
   const attachments: Array<Record<string, unknown>> = [];
   if (photoUrl) {
@@ -417,11 +428,17 @@ export async function maxChannelPost(
     // end of JSON input» скрыл бы настоящий ответ (тот же урок, что с
     // сохранением тура 05.08).
     const raw = await res.text();
-    let data: { message?: Record<string, unknown>; code?: string; description?: string } = {};
+    let data: { message?: unknown; code?: string; description?: string } = {};
     try { data = JSON.parse(raw); } catch { /* оставляем пустым, ниже покажем raw */ }
-    if (data.message) return { ok: true };
-    const error = data.description ?? data.code
-      ?? `HTTP ${res.status}: ${raw.replace(/\s+/g, ' ').slice(0, 200) || 'пустой ответ'}`;
+    // Успех POST /messages — HTTP 200 и объект созданного сообщения в `message`.
+    // При отказе `message` — СТРОКА с пояснением рядом с `code` (с ноября 2026
+    // MAX добавляет `code` к ошибкам). Прежняя проверка `if (data.message)`
+    // считала такую строку успехом, и отказ MAX записывался как отправленный пост.
+    const created = data.message;
+    if (res.ok && typeof created === 'object' && created !== null) return { ok: true };
+    const detail = data.description ?? (typeof created === 'string' ? created : undefined);
+    const error = [data.code, detail].filter(Boolean).join(': ')
+      || `HTTP ${res.status}: ${raw.replace(/\s+/g, ' ').slice(0, 200) || 'пустой ответ'}`;
     await recordMaxFailure(error, text);
     return { ok: false, error };
   } catch (e) {
@@ -538,7 +555,11 @@ export function crossLinkedTexts(text: string): { telegram: string; max: string 
 }
 
 export async function postToAllChannels(post: ChannelPost): Promise<ChannelPostResult> {
-  const { channelId: mainChannelId, postType, text, photoUrl, fallbackPhotoUrl, photoUrls, awaitMax } = post;
+  const { channelId: mainChannelId, postType, photoUrl, fallbackPhotoUrl, photoUrls, awaitMax } = post;
+  // Вводная модели снимается ДО проверок длины и подгонки подписи (Bugbot, PR #4449).
+  // Пост администратора ('keep') — слово в слово, как в превью «Так выйдет в канале».
+  const preamble: ChannelTextMode = postType === 'admin_max' ? 'keep' : 'cleaned';
+  const text = preamble === 'keep' ? post.text : cleanChannelText(post.text, 'postToAllChannels');
   const album = Boolean(photoUrls && photoUrls.length > 0);
   // Одиночная картинка помечается по слову публикатора или по адресу. Адрес
   // сильнее слова: картинка Pollinations — рисунок модели, кто бы её ни
@@ -572,12 +593,13 @@ export async function postToAllChannels(post: ChannelPost): Promise<ChannelPostR
   // путь: sendMediaGroup со своей честной деградацией (альбом → одно фото →
   // текст, каждый шаг логируется). Иначе прежнее: фото → куратор-фото → текст.
   const mainResult = album && photoUrls
-    ? await tgPostMediaGroup(mainChannelId, photoUrls, tgText)
+    ? await tgPostMediaGroup(mainChannelId, photoUrls, tgText, undefined, preamble)
     : photoUrl
       ? await tgPostPhoto(mainChannelId, photoUrl, tgText, undefined, fallbackPhotoUrl, {
         ...(singleByAi ? { aiLabeledCaption: withAiImageLabel(tgText, TELEGRAM_CAPTION_LIMIT) } : {}),
+        preamble,
       })
-      : await tgPost(mainChannelId, tgText);
+      : await tgPost(mainChannelId, tgText, undefined, preamble);
 
   // Свой пост уже уходит в MAX отсюда. Репостер получит channel_post сразу
   // после ответа Telegram: пары (chat.id, message_id) пишем до MAX, иначе
@@ -602,7 +624,7 @@ export async function postToAllChannels(post: ChannelPost): Promise<ChannelPostR
   // — первая картинка модели, с пометкой.
   const maxPhoto = album && photoUrls ? (ownAlbumFrames(photoUrls).frames[0] ?? photoUrls[0]) : photoUrl;
   const maxByAi = album ? imageUrlMadeByAi(maxPhoto) : singleByAi;
-  const maxSent = maxChannelPost(maxByAi ? withAiImageLabelMax(maxText) : maxText, maxPhoto).then((r) => {
+  const maxSent = maxChannelPost(maxByAi ? withAiImageLabelMax(maxText) : maxText, maxPhoto, preamble).then((r) => {
     if (!r.ok) console.error('[postToAllChannels] MAX channel error:', r.error);
     return r;
   }, (e: unknown) => {
@@ -1537,6 +1559,18 @@ ${signalCtx}
     postText = gated;
   }
 
+  // Служебная вводная модели снимается до ворот текста и до подвала: подвал
+  // ужимает тело под 1024, и строка вводной съедала бы хвост поста, который
+  // при отправке всё равно ушёл бы (Bugbot, PR #4449). Остаток после снятия
+  // снова проходит проверку длины — вводная не должна её добирать.
+  postText = cleanChannelText(postText, 'postAINewsToChannel');
+  const cleanedIssue = blockingTextIssue(postText);
+  if (cleanedIssue) {
+    const error = `Публикация отменена: ${cleanedIssue}`;
+    console.error('[postAINewsToChannel]', error);
+    return { ok: false, error };
+  }
+
   // 3. Generate image — сюжет/стиль/палитра от хэша новости, а не один и тот
   // же «неоновый мозг» на каждый пост (см. lib/notifications/post-image.ts)
   // 3. Обложка: умный путь (DashScope Qwen-Image) при включённой модели, иначе
@@ -1572,7 +1606,7 @@ ${signalCtx}
     ? withAiChannelFooter(ruThousands(postText), TELEGRAM_CAPTION_LIMIT, repairTelegramHtml, AI_IMAGE_LABEL_HTML)
     : undefined;
   postText = withAiChannelFooter(ruThousands(postText), TELEGRAM_CAPTION_LIMIT, repairTelegramHtml);
-  const result = await tgPostPhoto(channelId, cover.url, postText, undefined, undefined, aiLabeledCaption ? { aiLabeledCaption } : {});
+  const result = await tgPostPhoto(channelId, cover.url, postText, undefined, undefined, aiLabeledCaption ? { aiLabeledCaption, preamble: 'cleaned' } : { preamble: 'cleaned' });
 
   // 5. Log action
   if (result.ok) {

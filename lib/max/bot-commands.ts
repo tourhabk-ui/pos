@@ -53,11 +53,13 @@ export async function syncMaxBotCommands(token: string): Promise<MaxBotCommandsO
       body: JSON.stringify({ commands: MAX_BOT_COMMANDS }),
     });
     const body: unknown = await res.json().catch(() => null);
-    const data = body && typeof body === 'object' ? (body as { success?: unknown; message?: unknown; commands?: unknown }) : {};
+    const data = body && typeof body === 'object' ? (body as { success?: unknown; message?: unknown; code?: unknown; commands?: unknown }) : {};
+    // `code` — код ошибки MAX (с ноября 2026), пишем его перед `message`.
+    const maxCode = typeof data.code === 'string' && data.code ? `${data.code.slice(0, 60)}: ` : '';
     if (!res.ok) {
-      reason = `HTTP ${res.status}${typeof data.message === 'string' ? `: ${data.message.slice(0, 120)}` : ''}`;
+      reason = `HTTP ${res.status}${typeof data.message === 'string' ? `: ${maxCode}${data.message.slice(0, 120)}` : maxCode ? `: ${maxCode.slice(0, -2)}` : ''}`;
     } else if (data.success === false) {
-      reason = `MAX ответил success: false${typeof data.message === 'string' ? ` (${data.message.slice(0, 120)})` : ''}`;
+      reason = `MAX ответил success: false${typeof data.message === 'string' ? ` (${maxCode}${data.message.slice(0, 120)})` : maxCode ? ` (${maxCode.slice(0, -2)})` : ''}`;
     } else {
       // Ответ MAX — список команд бота; если он пришёл, он обязан совпасть с нашим.
       const got = namesOf(data.commands);

@@ -66,14 +66,20 @@ export async function readMaxAction(res: Response): Promise<MaxActionOutcome> {
     typeof body === 'object' && body !== null ? (body as Record<string, unknown>)[name] : undefined;
   const rawMessage = field('message');
   const message = typeof rawMessage === 'string' && rawMessage ? scrubMaxReason(rawMessage) : '';
+  // С ноября 2026 MAX добавляет к отказу `code` — код ошибки рядом с `message`.
+  // Исход по-прежнему решают HTTP-код и `success`; `code` идёт в причину,
+  // чтобы отказ читался по коду, а не по тексту, который MAX может поменять.
+  const rawCode = field('code');
+  const code = typeof rawCode === 'string' && rawCode ? scrubMaxReason(rawCode) : '';
+  const detail = [code, message].filter(Boolean).join(': ');
 
   if (!res.ok) {
-    return { ok: false, reason: [`HTTP ${res.status}`, message].filter(Boolean).join(': ') };
+    return { ok: false, reason: [`HTTP ${res.status}`, detail].filter(Boolean).join(': ') };
   }
   const success = field('success');
   if (success === true) return { ok: true };
   if (success === false) {
-    return { ok: false, reason: `HTTP ${res.status}, success: false${message ? `: ${message}` : ''}` };
+    return { ok: false, reason: `HTTP ${res.status}, success: false${detail ? `: ${detail}` : ''}` };
   }
   return {
     ok: false,

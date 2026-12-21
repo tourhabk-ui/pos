@@ -128,7 +128,7 @@ describe('подписка MAX при старте', () => {
     m.maxFetch
       .mockResolvedValueOnce(json({ subscriptions: [] }))
       .mockResolvedValueOnce(json({ code: 'error' }, 400));
-    expect(await ensureMaxSubscriptionOnStart()).toEqual({ outcome: 'failed', step: 'register', reason: 'HTTP 400' });
+    expect(await ensureMaxSubscriptionOnStart()).toEqual({ outcome: 'failed', step: 'register', reason: 'HTTP 400: error' });
     expect(logged()).toContain('HTTP 400');
     expect(logged()).toContain('s=[secret]');
     expect(logged()).not.toContain(KEY);
