@@ -6,7 +6,7 @@
  * моста (обычный браузер) или он не открыл ссылку — обычный переход по
  * адресу, а не тишина.
  */
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import { isTelegramLaunch, miniAppBridge } from '@/lib/miniapp/bridge';
 
@@ -63,11 +63,12 @@ export function ExtLink({ href, children, ...rest }: AnchorProps & { href: strin
  * По умолчанию — MAX (`BOT_MAX`); Telegram — только при запуске из Telegram.
  */
 export function BotLink({ children, ...rest }: AnchorProps) {
-  const isTg = typeof window !== 'undefined' && (
-    miniAppBridge()?.platform === 'telegram' ||
-    isTelegramLaunch(window.location.hash, window.sessionStorage)
-  );
-  const fallbackHref = isTg ? BOT_TG : BOT_MAX;
+  const [fallbackHref, setFallbackHref] = useState(BOT_MAX);
+  useEffect(() => {
+    const isTg = miniAppBridge()?.platform === 'telegram' ||
+      isTelegramLaunch(window.location.hash, window.sessionStorage);
+    if (isTg) setFallbackHref(BOT_TG);
+  }, []);
   const onClick = useCallback((e: React.MouseEvent<HTMLAnchorElement>) => {
     const bridge = miniAppBridge();
     if (!bridge) return;

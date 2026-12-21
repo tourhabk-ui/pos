@@ -1110,7 +1110,16 @@ async function deliverTelegramUpdate(update: TelegramUpdate): Promise<void> {
         const check = verifyPartnerLinkToken(partnerToken);
         if (!check.ok) {
           console.error(`[telegram-webhook] ссылка привязки оператора отклонена: ${check.reason}`);
-          await sendHTML(chatId, badLinkReplyText(check.reason));
+          if (check.reason === 'expired') {
+            await sendHtmlKeyboard(
+              chatId,
+              badLinkReplyText(check.reason),
+              { inline_keyboard: [[{ text: 'Получить новую ссылку', url: bindCodeRenewUrl() }]] },
+              'partner-link-expired',
+            );
+          } else {
+            await sendHTML(chatId, badLinkReplyText(check.reason));
+          }
           return;
         }
         const bound = await bindPartnerChannel(check.partnerId, 'telegram', update.message.chat.id, linkOpener);

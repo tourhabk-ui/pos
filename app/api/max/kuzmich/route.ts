@@ -1705,23 +1705,28 @@ async function handleUpdate(update: MaxUpdate, opts?: { verifiedOrigin?: boolean
         return;
       }
       const vcf = contactAtt.payload?.vcf_info ?? '';
-      const phone = parsePhoneFromVcf(vcf)
+      const vcfPhone = parsePhoneFromVcf(vcf);
+      const phone = vcfPhone
         ?? contactAtt.payload?.tam_info?.user_id?.toString()
         ?? null;
       const contactName = contactAtt.payload?.tam_info?.name ?? userName ?? 'Турист';
 
-      if (phone) {
-        // Если турист сейчас на шаге «телефон» мастера заявки — подставляем номер туда, а не создаём отдельный пустой лид.
+      // Если турист сейчас в живом (не протухшем) мастере заявки на шаге «телефон»
+      // и VCF содержит настоящий телефон (не user_id) — подставляем номер туда.
+      if (vcfPhone && await hasLiveBookingFlow(chatId, 'max', pending)) {
         const activeBooking = await loadBookingFlow(chatId, 'max', pending);
         if (activeBooking?.step === 'phone') {
           await processMessage({
-            chatId, text: phone, userName: contactName, userId,
+            chatId, text: vcfPhone, userName: contactName, userId,
             mode: 'max', createdVia: 'max', pending, reply: maxReply,
             platform: 'max',
             verifiedOrigin: true,
           });
           return;
         }
+      }
+
+      if (phone) {
         const saved = await createLeadFromContact(chatId, phone, contactName, 'Заявка из MAX бота');
         const kmchNow = new Intl.DateTimeFormat('ru-RU', {
           timeZone: 'Asia/Kamchatka',
