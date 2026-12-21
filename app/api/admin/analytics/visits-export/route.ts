@@ -24,6 +24,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/auth/middleware';
 import { pool } from '@/lib/db-pool';
 import { toCSV } from '@/lib/operator/csv';
+import { SUSPECTED_MIN_REPEATS, EXPORT_SQL, EXPORT_SQL_NO_UTM } from '@/lib/analytics/suspected-bot';
+
+export { EXPORT_SQL, EXPORT_SQL_NO_UTM };
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -33,7 +36,8 @@ const MAX_HOURS = 168;
 /** Потолок строк: больше Excel откроет, но файл перестанет быть разбором. */
 export const MAX_ROWS = 50_000;
 
-export const EXPORT_SQL = `
+/** Прежний состав — если и признак посчитать нельзя. */
+export const EXPORT_SQL_LEGACY = `
   SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS time_utc,
          to_char(created_at AT TIME ZONE 'Asia/Kamchatka', 'YYYY-MM-DD HH24:MI:SS') AS time_kamchatka,
          split_part(split_part(path, '?', 1), '#', 1) AS path,
@@ -62,7 +66,20 @@ export const HEADERS: Record<string, string> = {
   from_path: 'Предыдущая страница',
   dwell_ms: 'Видимое время, мс',
   session_id: 'Визит',
+  utm_source: 'utm_source',
+  utm_medium: 'utm_medium',
+  utm_campaign: 'utm_campaign',
+  target_step: 'Целевой шаг',
+  visit_target: 'Целевой шаг визита',
+  suspected_bot: 'Подозрение на автоматику',
 };
+
+const HEADERS_NO_UTM: Record<string, string> = Object.fromEntries(
+  Object.entries(HEADERS).filter(([k]) => !['utm_source', 'utm_medium', 'utm_campaign', 'target_step', 'visit_target'].includes(k)),
+);
+const HEADERS_LEGACY: Record<string, string> = Object.fromEntries(
+  Object.entries(HEADERS_NO_UTM).filter(([k]) => k !== 'suspected_bot'),
+);
 
 export async function GET(request: NextRequest) {
   const auth = await requireAdmin(request);
@@ -72,11 +89,25 @@ export async function GET(request: NextRequest) {
   const hours = Number.isFinite(raw) ? Math.min(MAX_HOURS, Math.max(1, Math.round(raw))) : DEFAULT_HOURS;
 
   try {
-    const res = await pool.query<Record<string, unknown>>(EXPORT_SQL, [hours, MAX_ROWS + 1]);
+    let headers = HEADERS;
+    let res: { rows: Record<string, unknown>[] };
+    try {
+      res = await pool.query<Record<string, unknown>>(EXPORT_SQL, [hours, SUSPECTED_MIN_REPEATS, MAX_ROWS + 1]);
+    } catch (err) {
+      if ((err as { code?: string })?.code !== '42703') throw err;
+      try {
+        res = await pool.query<Record<string, unknown>>(EXPORT_SQL_NO_UTM, [hours, SUSPECTED_MIN_REPEATS, MAX_ROWS + 1]);
+        headers = HEADERS_NO_UTM;
+      } catch (err2) {
+        if ((err2 as { code?: string })?.code !== '42703') throw err2;
+        res = await pool.query<Record<string, unknown>>(EXPORT_SQL_LEGACY, [hours, MAX_ROWS + 1]);
+        headers = HEADERS_LEGACY;
+      }
+    }
     const truncated = res.rows.length > MAX_ROWS;
     const rows = truncated ? res.rows.slice(0, MAX_ROWS) : res.rows;
     const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
-    return new NextResponse(toCSV(rows, HEADERS), {
+    return new NextResponse(toCSV(rows, headers), {
       status: 200,
       headers: {
         'Content-Type': 'text/csv; charset=utf-8',

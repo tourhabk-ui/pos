@@ -21,5 +21,7 @@ export default function NotFoundMarker() {
     return () => { delete document.documentElement.dataset.notFound; };
   }, []);
 
-  return null;
+  // Маркер в самой разметке: он есть в SSR-HTML до любых эффектов и виден
+  // счётчику даже там, где порядок эффектов или поток разметки сдвинулся.
+  return <span hidden data-vedar-not-found="1" />;
 }

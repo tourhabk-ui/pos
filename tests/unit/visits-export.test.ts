@@ -14,6 +14,7 @@ vi.mock('@/lib/db-pool', () => ({
 }));
 
 import { GET, EXPORT_SQL, HEADERS, MAX_ROWS } from '@/app/api/admin/analytics/visits-export/route';
+import { SUSPECTED_MIN_REPEATS } from '@/lib/analytics/suspected-bot';
 
 const req = (qs = '') => new NextRequest(`https://vedarai.ru/api/admin/analytics/visits-export${qs}`);
 
@@ -27,16 +28,20 @@ describe('журнал просмотров файлом', () => {
 
   it('окно по умолчанию 48 часов, не больше недели; потолок строк', async () => {
     await GET(req());
-    expect(state.params).toEqual([48, MAX_ROWS + 1]);
+    expect(state.params).toEqual([48, SUSPECTED_MIN_REPEATS, MAX_ROWS + 1]);
     await GET(req('?hours=10000'));
     expect(state.params[0]).toBe(168);
   });
 
   it('в выборке нет IP, User-Agent, хэшей и полной ссылки источника; путь без параметров', () => {
-    const select = EXPORT_SQL.slice(0, EXPORT_SQL.indexOf('FROM page_views'));
-    expect(select).not.toMatch(/ip_hash|visitor_hash|user_agent|\breferrer\b(?! from)/);
-    expect(select).toMatch(/split_part\(split_part\(path, '\?', 1\), '#', 1\) AS path/);
-    expect(select).toMatch(/AS referrer_host/);
+    // Итоговая выборка — после последнего FROM judged; CTE внутри читает ip_hash
+    // только чтобы посчитать повтор с адреса, наружу хэш не выходит.
+    const select = EXPORT_SQL.slice(EXPORT_SQL.lastIndexOf('SELECT'));
+    expect(select).not.toMatch(/ip_hash|visitor_hash|user_agent|\breferrer\b(?!_host)/);
+    expect(EXPORT_SQL).not.toMatch(/visitor_hash|user_agent/);
+    // Путь и источник режутся до пути без параметров и хоста — во внутреннем SELECT.
+    expect(EXPORT_SQL).toMatch(/split_part\(split_part\(path, '\?', 1\), '#', 1\) AS path/);
+    expect(EXPORT_SQL).toMatch(/AS referrer_host/);
     expect(Object.keys(HEADERS)).not.toContain('ip_hash');
   });
 
