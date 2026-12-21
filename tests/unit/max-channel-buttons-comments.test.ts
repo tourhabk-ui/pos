@@ -10,11 +10,13 @@ type Body = { text: string; attachments?: Array<{ type: string; payload?: unknow
 const maxBodies: Body[] = [];
 const maxCalls: Array<{ url: string; method: string; body?: unknown }> = [];
 let rejectKeyboard = false;
+let rejectAll = false;
 vi.mock('@/lib/max/max-fetch', () => ({
   maxFetch: async (url: unknown, init?: { body?: unknown; method?: string }) => {
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     maxCalls.push({ url: String(url), method: init?.method ?? 'GET', body });
     if (body && typeof body === 'object' && 'format' in (body as object)) maxBodies.push(body as Body);
+    if (rejectAll) return new Response(JSON.stringify({ code: 'internal', message: 'boom' }), { status: 500 });
     const hasKb = Array.isArray((body as Body | undefined)?.attachments)
       && (body as Body).attachments!.some((a) => a.type === 'inline_keyboard');
     if (rejectKeyboard && hasKb) {
@@ -45,6 +47,7 @@ beforeEach(() => {
   maxBodies.length = 0;
   maxCalls.length = 0;
   rejectKeyboard = false;
+  rejectAll = false;
   aiChatMock.mockClear();
   resetCommentAnswerSlots();
   clearMaxMessageDedup();
@@ -86,6 +89,19 @@ describe('кнопки под постом MAX-канала', () => {
     expect(maxBodies).toHaveLength(2);
     expect(kb(maxBodies[0])).toBeTruthy();
     expect(kb(maxBodies[1])).toBeFalsy();
+  });
+
+  it('отказ кнопкам с повтором без них — не отказ в журнале; окончательный отказ — в журнале (Bugbot #4452)', async () => {
+    const journal = () => queryMock.mock.calls.filter((c) => JSON.stringify(c).includes('max_post_failed'));
+    rejectKeyboard = true;
+    expect(await maxChannelPost('Пост')).toEqual({ ok: true });
+    expect(journal()).toHaveLength(0);
+    queryMock.mockClear();
+    // Окончательный отказ (MAX отвечает 500 на любую попытку) — в журнале ровно одна запись.
+    rejectAll = true;
+    expect((await maxChannelPost('Пост')).ok).toBe(false);
+    expect(journal()).toHaveLength(1);
+    rejectAll = false;
   });
 
   it('MAX_CHANNEL_POST_BUTTONS=off — пост без кнопок', async () => {
@@ -134,6 +150,9 @@ describe('классификация комментариев', () => {
       expect(isSpamComment(t), t).toBe(true);
     }
     expect(isSpamComment('Как погода на Аваче?')).toBe(false);
+    // Вопрос туриста про оплату — не спам (Bugbot #4452).
+    expect(isSpamComment('Можно ли оплатить тур криптой или картой?')).toBe(false);
+    expect(isSpamComment('Подскажите наш канал t.me/kamchatka_real, там погода?')).toBe(false);
   });
 
   it('вопрос туриста', () => {
@@ -193,6 +212,15 @@ describe('обработка comment_created', () => {
     await handleMaxCommentUpdate(comment('Где посмотреть медведей на Курильском озере?', undefined, 'c8'), true);
     expect(await handleMaxCommentUpdate(comment('Где посмотреть медведей на Курильском озере?', undefined, 'c8'), true)).toBe('ignored');
     expect(posts()).toHaveLength(1);
+  });
+
+  it('комментарий в чужом канале или без MAX_CHANNEL_ID — ничего', async () => {
+    const other = comment('Казино онлайн', undefined, 'c20');
+    other.message.recipient.chat_id = -111;
+    expect(await handleMaxCommentUpdate(other, true)).toBe('ignored');
+    vi.stubEnv('MAX_CHANNEL_ID', '');
+    expect(await handleMaxCommentUpdate(comment('Казино онлайн', undefined, 'c21'), true)).toBe('ignored');
+    expect(maxCalls).toHaveLength(0);
   });
 
   it('незаверенный апдейт и выключатель — ничего', async () => {

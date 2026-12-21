@@ -18,6 +18,7 @@
 import { maxFetch } from '@/lib/max/max-fetch';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import {
+  type ParsedMaxComment,
   COMMENT_EMERGENCY_REPLY, COMMENT_FALLBACK_REPLY, decideComment, parseMaxComment, tidyCommentReply,
 } from '@/lib/max/channel-comments';
 
@@ -141,9 +142,27 @@ export async function handleMaxCommentUpdate(update: unknown, verifiedOrigin: bo
   if (!verifiedOrigin || !maxChannelCommentsEnabled()) return 'ignored';
   const c = parseMaxComment(update);
   if (!c) return 'ignored';
+  // Только основной канал Ведара: в других каналах, где бот админ, комментарии не трогаем (Bugbot #4452).
+  const channelId = envInt('MAX_CHANNEL_ID');
+  if (channelId === null || c.chatId !== channelId) return 'ignored';
 
-  const { isRepeatedMaxMessage } = await import('@/lib/max/update-dedup');
-  if (isRepeatedMaxMessage(`comment:${c.commentId}`, true)) return 'ignored';
+  // Повтор узнаётся и после перезапуска процесса: память + база chat_inbound_seen
+  // (источник max_message, ключ с приставкой comment:). База не ответила — решает память.
+  const [{ isRepeatedMaxMessage }, { admitInbound, markInboundDone }] = await Promise.all([
+    import('@/lib/max/update-dedup'),
+    import('@/lib/chat/inbound-seen'),
+  ]);
+  const dedupKey = `comment:${c.commentId}`;
+  const admitted = await admitInbound('max_message', dedupKey, () => isRepeatedMaxMessage(dedupKey, true));
+  if (admitted === 'repeat') return 'ignored';
+  try {
+    return await actOnComment(c, channelId);
+  } finally {
+    if (admitted === 'new') await markInboundDone('max_message', dedupKey);
+  }
+}
+
+async function actOnComment(c: ParsedMaxComment, channelId: number): Promise<CommentHandleOutcome> {
 
   const decision = decideComment(c, { channelId: envInt('MAX_CHANNEL_ID') });
   if (decision.action === 'ignore') return 'ignored';
@@ -154,14 +173,16 @@ export async function handleMaxCommentUpdate(update: unknown, verifiedOrigin: bo
     return ok ? 'deleted' : 'delete_failed';
   }
 
-  if (!takeAnswerSlot()) {
+  const { detectEmergency } = await import('@/lib/safety/sos-detector');
+  const emergency = detectEmergency(c.text).detected;
+  // Беда — ответ 112 без модели, часовой предел его не глушит (Bugbot #4452).
+  if (!emergency && !takeAnswerSlot()) {
     console.error(`[max/comments] предел ${COMMENT_ANSWERS_PER_HOUR} ответов в час исчерпан — вопрос без ответа (пост ${c.postId})`);
     return 'limited';
   }
 
-  const { detectEmergency } = await import('@/lib/safety/sos-detector');
   let text: string;
-  if (detectEmergency(c.text).detected) {
+  if (emergency) {
     text = COMMENT_EMERGENCY_REPLY;
   } else {
     text = tidyCommentReply(await askKuzmich(c.text, c.senderId)) ?? COMMENT_FALLBACK_REPLY;

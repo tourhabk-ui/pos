@@ -413,6 +413,15 @@ export async function maxChannelPost(
   );
 }
 
+/**
+ * Отказ 400 на попытку С кнопками — не окончательный: sendWithChannelKeyboard
+ * один раз повторяет пост без кнопок. Такой отказ в журнал не пишется; если
+ * повтор без кнопок тоже откажет, отказ запишет он (Bugbot #4452).
+ */
+function keyboardRejectedForRetry(keyboard: MaxInlineKeyboardAttachment | null, status: number): boolean {
+  return keyboard !== null && status === 400;
+}
+
 async function sendMaxChannelPost(
   token: string,
   channelId: string,
@@ -457,7 +466,7 @@ async function sendMaxChannelPost(
     const detail = data.description ?? (typeof created === 'string' ? created : undefined);
     const error = [data.code, detail].filter(Boolean).join(': ')
       || `HTTP ${res.status}: ${raw.replace(/\s+/g, ' ').slice(0, 200) || 'пустой ответ'}`;
-    await recordMaxFailure(error, text);
+    if (!keyboardRejectedForRetry(keyboard, status)) await recordMaxFailure(error, text);
     return { ok: false, error, status };
   } catch (e) {
     const error = e instanceof Error ? e.message : 'MAX fetch error';

@@ -29,7 +29,8 @@ export function StartParamGate({ onSource }: { onSource: (source: string) => voi
     const apply = (payload: string): boolean => {
       const d = decideMiniAppStart(payload);
       if (d.kind === 'map') {
-        window.location.replace(d.href);
+        // Фрагмент адреса сохраняется: в нём мессенджер может нести данные запуска.
+        window.location.replace(d.href + window.location.hash);
         return true;
       }
       if (d.kind === 'source') {

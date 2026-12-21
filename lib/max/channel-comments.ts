@@ -90,16 +90,20 @@ export function isCourtesyOnly(text: string): boolean {
   return words.every((w) => COURTESY_WORDS.has(w));
 }
 
+/** Свои адреса Ведара в Telegram: их упоминание в комментарии не реклама чужого канала. */
+const OWN_TG_RE = /(?:https?:\/\/)?(?:t\.me|telegram\.me)\/(?:kamchatka_real|kuzmichai_bot)\b/gi;
+
 const SPAM_PATTERNS: RegExp[] = [
   /казино|casino|1xbet|1хбет|вавада|vavada|pin[- ]?up|букмекер|ставки на спорт|слоты|фриспин/i,
-  /крипт|crypto|bitcoin|биткоин|usdt|binance|трейдинг|заработок в интернете|пассивный доход|инвестиц/i,
+  /(крипт|crypto|bitcoin|биткоин|usdt|binance|трейдинг)\S*.{0,40}(зарабо|доход|сигнал|бонус|влож|инвест|profit|earn)|(зарабо|доход|сигнал|бонус|profit|earn).{0,40}(крипт|crypto|bitcoin|биткоин|usdt|binance|трейдинг)|(заработок в интернете|пассивный доход)/i,
   /(?:^|\s|\()(?:https?:\/\/)?(?:t\.me|telegram\.me)\/[a-z0-9_+/-]+/i,
   /подписывай(?:ся|тесь) на (?:наш|мой) (?:канал|телеграм)|переходи(?:те)? в (?:наш|мой) (?:канал|телеграм)/i,
 ];
 
 /** Явный спам: казино, крипта, реклама чужих Telegram-каналов. */
 export function isSpamComment(text: string): boolean {
-  const t = norm(text);
+  // Ссылка на свой канал или бота Ведара — не спам.
+  const t = norm(text.replace(OWN_TG_RE, ' '));
   return SPAM_PATTERNS.some((re) => re.test(t));
 }
 
