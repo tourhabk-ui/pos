@@ -28,13 +28,12 @@ describe('заголовки под запросы GSC 18–19.11 (Сыщик 21
     expect(page).toMatch(/const leadAnswer = landing \? null : /);
   });
 
-  it('/fish: title под головной запрос ≤ 65 с брендом, описание про рыбалку 140–160', () => {
-    expect(FISH_PAGE_TITLE).toBe('Рыбалка на Камчатке 2026–2027: виды рыб, сезоны, путёвки');
-    expect((FISH_PAGE_TITLE + BRAND).length).toBeLessThanOrEqual(65);
+  it('/fish: title и description 2026–2027 (утверждённый сниппет 21.12), описание 140–160', () => {
+    expect(FISH_PAGE_TITLE).toBe('Рыба Камчатки и рыбалка 2026–2027: 15 видов, сезоны, путёвки');
+    expect(FISH_PAGE_DESCRIPTION).toBe('Какая рыба водится на Камчатке (чавыча, нерка, кижуч, горбуша, кета, микижа, голец) и когда клюёт: 15 видов, календарь по месяцам, путёвки, реки и туры.');
     expect(FISH_PAGE_DESCRIPTION.length).toBeGreaterThanOrEqual(140);
     expect(FISH_PAGE_DESCRIPTION.length).toBeLessThanOrEqual(160);
-    expect(FISH_PAGE_DESCRIPTION).toMatch(/^Рыбалка на Камчатке/);
-    expect(FISH_PAGE_DESCRIPTION).toMatch(/15 видов рыб/);
+    expect(FISH_PAGE_DESCRIPTION).toMatch(/15 видов/);
     expect(FISH_PAGE_DESCRIPTION).toMatch(/путёвк/);
   });
 

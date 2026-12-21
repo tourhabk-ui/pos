@@ -28,9 +28,11 @@ interface BreadcrumbJsonLdProps {
 }
 
 export function BreadcrumbJsonLd({ items }: BreadcrumbJsonLdProps) {
+  const listName = items[items.length - 1]?.name?.trim();
   const jsonLd = {
     '@context': 'https://schema.org',
     '@type': 'BreadcrumbList',
+    ...(listName ? { name: listName } : {}),
     itemListElement: items.map((item, itemIdx) => ({
       '@type': 'ListItem',
       position: itemIdx + 1,

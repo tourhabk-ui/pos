@@ -48,11 +48,11 @@ const SAMPLE_TOURS: FishingTour[] = [
 ];
 
 describe('/fish топ-3 и GEO: мета, JSON-LD, UX-блоки', () => {
-  it('title 2026–2027 и динамический description с ценой из БД + фолбэк без цены', () => {
-    expect(FISH_PAGE_TITLE).toBe('Рыбалка на Камчатке 2026–2027: виды рыб, сезоны, путёвки');
+  it('title 2026–2027 и утверждённый description /fish (21.12)', () => {
+    expect(FISH_PAGE_TITLE).toBe('Рыба Камчатки и рыбалка 2026–2027: 15 видов, сезоны, путёвки');
     expect(fishMetaDescription([])).toBe(FISH_PAGE_DESCRIPTION);
     const dynamicDesc = fishMetaDescription(SAMPLE_TOURS);
-    expect(dynamicDesc).toContain('2 тура от 18 000 ₽');
+    expect(dynamicDesc).toBe('Какая рыба водится на Камчатке (чавыча, нерка, кижуч, горбуша, кета, микижа, голец) и когда клюёт: 15 видов, календарь по месяцам, путёвки, реки и туры.');
     expect(dynamicDesc.length).toBeLessThanOrEqual(160);
   });
 
