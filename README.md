@@ -1,4 +1,6 @@
 # Vedar（维达尔）— Ведар, туристическая ОС Камчатки
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-tourhabk-ui-pos-9ea771a7/badge.svg)](https://www.tensorblock.co/mcp/servers/github-tourhabk-ui-pos-9ea771a7)
+
 
 Платформа полного цикла — от поиска маршрута до экстренной помощи в поле.
 Ранее известна как **TourHab / KamchatourHub / Volcano OS**.
