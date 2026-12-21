@@ -59,7 +59,7 @@ function clientAddressHeaders(headers, remoteAddress) {
 // page_views пишет маяк браузера, а GPTBot, ClaudeBot, PerplexityBot JS не
 // исполняют. Прокси видит каждый ответ и его код. Для запросов, чей
 // User-Agent сам называет себя ИИ-краулером, после ответа fire-and-forget
-// сообщаем Next (POST /api/analytics/ai-crawler): путь, код, UA. Пишет
+// сообщаем Next (POST /api/analytics/hit с внутренним заголовком): путь, код, UA. Пишет
 // lib/analytics/ai-crawler-hits — только семейство, без IP и UA (152-ФЗ).
 // Предфильтр ниже — лишь чтобы не слать доклад на каждый заход браузера;
 // окончательно решает реестр lib/analytics/bot-detect на стороне Next.
@@ -86,10 +86,10 @@ function reportAiCrawler(req, statusCode) {
     const ua = String(req.headers['user-agent'] || '');
     if (!ua || !AI_UA_HINT.test(ua)) return;
     const path = String(req.url || '/');
-    if (AI_REPORT_SKIP.test(path.split('?')[0]) || path.startsWith('/api/analytics/ai-crawler')) return;
+    if (AI_REPORT_SKIP.test(path.split('?')[0]) || path.startsWith('/api/analytics/hit')) return;
     const body = JSON.stringify({ path: path.slice(0, 2000), status: Number(statusCode) || 0, ua: ua.slice(0, 1000) });
     const r = http.request({
-      hostname: '127.0.0.1', port: 3001, path: '/api/analytics/ai-crawler', method: 'POST',
+      hostname: '127.0.0.1', port: 3001, path: '/api/analytics/hit', method: 'POST',
       headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body), [AI_REPORT_HEADER]: aiReportKey },
     }, (resp) => { resp.resume(); if (resp.statusCode >= 400) aiReportFailed('HTTP ' + resp.statusCode); });
     r.on('error', (e) => aiReportFailed(e.code || e.message));

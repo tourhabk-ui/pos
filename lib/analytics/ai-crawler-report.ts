@@ -1,5 +1,5 @@
 /**
- * POST /api/analytics/ai-crawler — служебный доклад прокси start.js о ответе
+ * Доклад прокси start.js (приходит в POST /api/analytics/hit с внутренним заголовком; отдельного публичного пути нет) — служебный доклад прокси start.js о ответе
  * сервера: путь, код ответа, User-Agent запроса. Пишутся только ИИ-краулеры,
  * только семейство (152-ФЗ). Принимается лишь с внутренним ключом, который
  * start.js выводит из CRON_SECRET; снаружи ключ не угадать, а сам заголовок
@@ -17,7 +17,7 @@ const Schema = z.object({
   ua: z.string().max(1000).optional(),
 });
 
-export async function POST(req: NextRequest) {
+export async function handleAiCrawlerReport(req: NextRequest) {
   const expected = internalReportKey(process.env.CRON_SECRET);
   const got = req.headers.get(INTERNAL_REPORT_HEADER) ?? '';
   if (!expected || !got || !constantTimeEqual(got, expected)) {

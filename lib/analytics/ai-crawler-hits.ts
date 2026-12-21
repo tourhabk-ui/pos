@@ -25,7 +25,7 @@ const STATIC_RE = /^\/(?:_next|icons|images|img|fonts|video)\/|\.(?:png|jpe?g|we
 /** Стоит ли вообще считать этот ответ: не статика, не служебное. */
 export function isCountedAiPath(path: string): boolean {
   if (!path.startsWith('/')) return false;
-  if (path.startsWith('/api/analytics/ai-crawler')) return false;
+  if (path.startsWith('/api/analytics/hit')) return false;
   if (path === '/api/health' || path === '/api/ready') return false;
   if (path.startsWith('/hub/admin') || path.startsWith('/api/admin')) return false;
   return !STATIC_RE.test(path);

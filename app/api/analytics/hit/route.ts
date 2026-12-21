@@ -23,6 +23,8 @@ import { kamchatkaDayBounds } from '@/lib/analytics/kamchatka-day';
 import { deviceClass } from '@/lib/analytics/visit-sources';
 import { pageViewUtm } from '@/lib/analytics/utm';
 import { targetStepForPath } from '@/lib/analytics/target-step';
+import { handleAiCrawlerReport } from '@/lib/analytics/ai-crawler-report';
+import { INTERNAL_REPORT_HEADER } from '@/lib/analytics/internal-report-key';
 
 const HitSchema = z.object({
   path:      z.string().min(1).max(500),
@@ -55,6 +57,9 @@ const HitSchema = z.object({
 const hitLimiter = createRateLimiter({ windowMs: 10_000, max: 20 });
 
 export async function POST(req: NextRequest) {
+  // Доклад прокси start.js об ответе сервера (срез ИИ-краулеров, 21.12).
+  // Идёт через уже публичный приём hit, чтобы не открывать новый публичный путь.
+  if (req.headers.has(INTERNAL_REPORT_HEADER)) return handleAiCrawlerReport(req);
   // Базовая защита от флуда (ботов она не отсекает — для них ниже is_bot)
   const ip = getClientIp(req.headers);
   if (!hitLimiter.check(ip)) {
