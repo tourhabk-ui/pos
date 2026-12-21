@@ -6,6 +6,7 @@ import { Footprints, RefreshCw, ExternalLink, ArrowRight, Bot, TriangleAlert, La
 import { externalHref } from '@/lib/analytics/traffic-links';
 import FunnelWindow from './_FunnelWindow';
 import SelfVisitToggle from './_SelfVisitToggle';
+import VisitLog from './_VisitLog';
 import { PageBehaviorTable, PathLink, pct, DWELL_COLUMNS_NOTE, type PageBehaviorRow } from './_PageBehaviorTable';
 import { ADDRESS_BURST_OVER, ENGAGED_DWELL_MS } from '@/lib/analytics/address-burst';
 
@@ -118,6 +119,9 @@ export default function AdminTrafficPage() {
 
       {/* Свои заходы — отдельно от внешних (владелец 02.10): метка в этом браузере */}
       <SelfVisitToggle selfMonthHits={data?.self?.month_hits ?? null} selfSince={data?.self?.since ?? null} />
+
+      {/* Журнал заходов по вкладкам (сводное ТЗ 21.12) */}
+      <VisitLog />
 
       {/* Воронка за день, вчера, неделю, месяц или любые сутки — владелец 29.09 */}
       <FunnelWindow />

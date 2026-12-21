@@ -4,6 +4,9 @@ import { useEffect, useRef } from 'react';
 import { usePathname } from 'next/navigation';
 import { isForeignSurface } from '@/lib/embed/widget-frame';
 import { stripPathToken, stripUrlToken } from '@/lib/analytics/token-path';
+import { cleanUtmMarks, hasUtm, utmFromSearch, type UtmMarks } from '@/lib/analytics/utm';
+import { isMaxHref } from '@/lib/analytics/target-step';
+import { logSwallowedFailure } from '@/lib/observability/swallowed';
 
 /**
  * Первичный счётчик платформы. Пишет не только факт захода, но и поведение:
@@ -17,6 +20,10 @@ import { stripPathToken, stripUrlToken } from '@/lib/analytics/token-path';
  */
 
 const SESSION_KEY = 'vedar_sid';
+/** Первые метки визита (first-touch): живут в sessionStorage вместе с визитом. */
+const UTM_KEY = 'vedar_utm_first';
+/** Сколько следить за появлением маркера 404 после отправки просмотра. */
+const NOT_FOUND_RECHECK_MS = 1200;
 
 /**
  * Случайный id визита. Только криптостойкий источник: randomUUID есть не
@@ -45,11 +52,43 @@ function sessionId(): string | undefined {
     if (!fresh) return undefined;
     sessionStorage.setItem(SESSION_KEY, fresh);
     return fresh;
-  } catch {
+  } catch (err) {
     // Приватный режим или заблокированное хранилище: визит останется
     // безымянным. Просмотр важнее, чем связка переходов.
+    logSwallowedFailure('page-view', 'id визита', err);
     return undefined;
   }
+}
+
+
+/**
+ * First-touch UTM визита. Первый просмотр вкладки запоминает метки из адреса
+ * (даже если их нет — пустая запись, чтобы поздняя метка не стала «первой»).
+ * Дальше каждый просмотр визита несёт именно первые метки: так по визиту
+ * видно, что переход из Дзена или ответа ИИ дошёл до тура или заявки.
+ */
+function firstTouchUtm(): UtmMarks {
+  const current = utmFromSearch(window.location.search);
+  try {
+    const raw = sessionStorage.getItem(UTM_KEY);
+    if (raw !== null) {
+      const parsed: unknown = JSON.parse(raw);
+      return cleanUtmMarks(parsed);
+    }
+    sessionStorage.setItem(UTM_KEY, JSON.stringify(current));
+    return current;
+  } catch (err) {
+    // Хранилище недоступно: метки есть только у страницы входа с ними.
+    if (hasUtm(current)) return current;
+    logSwallowedFailure('page-view', 'первые метки визита', err);
+    return {};
+  }
+}
+
+/** Страница 404: маркер в разметке not-found (есть уже в SSR) или прежняя метка. */
+function isNotFoundPage(): boolean {
+  return document.documentElement.dataset.notFound === '1'
+    || document.querySelector('[data-vedar-not-found]') !== null;
 }
 
 /**
@@ -63,13 +102,13 @@ function beaconDwell(id: string, ms: number): void {
       navigator.sendBeacon('/api/analytics/dwell', new Blob([payload], { type: 'application/json' }));
       return;
     }
-  } catch { /* падаем в fetch ниже */ }
+  } catch (err) { logSwallowedFailure('page-view', 'sendBeacon времени', err); }
   fetch('/api/analytics/dwell', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: payload,
     keepalive: true,
-  }).catch(() => { /* некритично */ });
+  }).catch((err: unknown) => { logSwallowedFailure('page-view', 'доклад времени', err); });
 }
 
 export default function PageViewTracker() {
@@ -108,6 +147,28 @@ export default function PageViewTracker() {
     visibleMs.current = 0;
     shownAt.current = Date.now();
 
+    const utm = firstTouchUtm();
+    // Next рендерит not-found.tsx, не меняя адрес: страницу опознаём по
+    // маркеру в разметке not-found. Вложенные not-found (/places/[id],
+    // /routes/[id], /catalog/tours/[id]) маркера не ставили, а при потоковой
+    // отдаче маркер мог появиться позже эффекта — поэтому без маркера
+    // проверяем ещё раз короткой задержкой, до отправки.
+    // Просмотр уходит сразу, как раньше: задержка ломала бы доклад времени
+    // при быстром уходе. Если маркера 404 ещё нет, короткое время следим за
+    // разметкой и, если маркер появился (потоковая отдача), досылаем поправку
+    // по id строки.
+    const state = { id: null as string | null, late: false, done: false };
+    const correct = () => {
+      if (!state.late || !state.id || state.done) return;
+      state.done = true;
+      fetch('/api/analytics/hit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: stripPathToken(pathname), notFoundFix: true, viewId: state.id }),
+        keepalive: true,
+      }).catch((err: unknown) => { logSwallowedFailure('page-view', 'поправка флага 404', err); });
+    };
+    const nf = isNotFoundPage();
     fetch('/api/analytics/hit', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -116,19 +177,61 @@ export default function PageViewTracker() {
         referrer: stripUrlToken(document.referrer) || undefined,
         sessionId: sessionId(),
         fromPath: stripPathToken(prevPath),
-        // Next рендерит not-found.tsx, не меняя адрес: страницу опознаём по
-        // маркеру, который она сама ставит (см. app/not-found.tsx).
-        notFound: document.documentElement.dataset.notFound === '1' || undefined,
+        notFound: nf || undefined,
         // Приём без этих полей — не маяк. webdriver автоматический браузер
         // выставляет сам; обычный Chrome туриста — false.
         beacon: true,
         webdriver: navigator.webdriver === true,
+        utmSource: utm.utm_source,
+        utmMedium: utm.utm_medium,
+        utmCampaign: utm.utm_campaign,
       }),
     })
       .then(r => r.json())
-      .then((j: { id?: string | null }) => { viewId.current = j?.id ?? null; })
-      .catch(() => { /* некритично */ });
+      .then((j: { id?: string | null }) => { viewId.current = j?.id ?? null; state.id = viewId.current; correct(); })
+      .catch((err: unknown) => { logSwallowedFailure('page-view', 'просмотр страницы', err); });
+    if (nf) return;
+    const observer = typeof MutationObserver !== 'undefined'
+      ? new MutationObserver(() => {
+          if (!isNotFoundPage()) return;
+          state.late = true;
+          observer?.disconnect();
+          correct();
+        })
+      : null;
+    observer?.observe(document.documentElement, {
+      childList: true, subtree: true, attributes: true, attributeFilter: ['data-not-found', 'data-vedar-not-found'],
+    });
+    const timer = window.setTimeout(() => {
+      observer?.disconnect();
+      if (isNotFoundPage()) { state.late = true; correct(); }
+    }, NOT_FOUND_RECHECK_MS);
+    return () => { window.clearTimeout(timer); observer?.disconnect(); };
   }, [pathname]);
+
+  // Клик по ссылке в MAX — целевой шаг текущего просмотра, не новый просмотр.
+  useEffect(() => {
+    const onClick = (e: MouseEvent) => {
+      const target = e.target instanceof Element ? e.target.closest('a[href]') : null;
+      if (!target || !isMaxHref(target.getAttribute('href'))) return;
+      const id = viewId.current;
+      if (!id) return;
+      const payload = JSON.stringify({ path: stripPathToken(window.location.pathname), maxClick: true, viewId: id });
+      try {
+        if (navigator.sendBeacon?.('/api/analytics/hit', new Blob([payload], { type: 'application/json' }))) return;
+      } catch (err) {
+        logSwallowedFailure('page-view', 'sendBeacon клика MAX', err);
+      }
+      fetch('/api/analytics/hit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: payload,
+        keepalive: true,
+      }).catch((err: unknown) => { logSwallowedFailure('page-view', 'клик MAX', err); });
+    };
+    document.addEventListener('click', onClick, true);
+    return () => document.removeEventListener('click', onClick, true);
+  }, []);
 
   // Время считаем только пока страница видима: свёрнутая вкладка — не чтение.
   useEffect(() => {

@@ -55,6 +55,51 @@ function clientAddressHeaders(headers, remoteAddress) {
   return out;
 }
 // </clientAddress>
+// ── Серверный срез ИИ-краулеров без JS (сводное ТЗ 21.12) ────────────────
+// page_views пишет маяк браузера, а GPTBot, ClaudeBot, PerplexityBot JS не
+// исполняют. Прокси видит каждый ответ и его код. Для запросов, чей
+// User-Agent сам называет себя ИИ-краулером, после ответа fire-and-forget
+// сообщаем Next (POST /api/analytics/ai-crawler): путь, код, UA. Пишет
+// lib/analytics/ai-crawler-hits — только семейство, без IP и UA (152-ФЗ).
+// Предфильтр ниже — лишь чтобы не слать доклад на каждый заход браузера;
+// окончательно решает реестр lib/analytics/bot-detect на стороне Next.
+// Доклад не ждётся и ответ клиенту не задерживает; отказ пишется в лог не
+// чаще раза в 10 минут. Ключ — производная CRON_SECRET, та же формула в
+// lib/analytics/internal-report-key.ts.
+const AI_REPORT_HEADER = 'x-vedar-internal-report';
+const AI_UA_HINT = /(gptbot|oai-searchbot|chatgpt-user|claudebot|anthropic-ai|claude-web|claude-user|claude-searchbot|perplexitybot|perplexity-user|google-extended|applebot-extended|youbot|cohere-ai|ai2bot|mistralai|grokbot|xai-grok|deepseekbot|kimibot|kimi-searchbot|kimi-user|duckassistbot)/i;
+const AI_REPORT_SKIP = /^\/(?:_next|icons|images|img|fonts|video)\/|\.(?:png|jpe?g|webp|gif|svg|ico|css|js|map|woff2?|ttf|mp4|webm)$/i;
+const aiReportKey = process.env.CRON_SECRET
+  ? require('crypto').createHash('sha256').update(`vedar-ai-crawler-report:${process.env.CRON_SECRET}`).digest('hex')
+  : null;
+let aiReportLoggedAt = 0;
+function aiReportFailed(msg) {
+  const now = Date.now();
+  if (now - aiReportLoggedAt < 10 * 60 * 1000) return;
+  aiReportLoggedAt = now;
+  console.error('[proxy] доклад о ИИ-краулере не дошёл:', msg);
+}
+function reportAiCrawler(req, statusCode) {
+  try {
+    if (!aiReportKey) return;
+    if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'POST') return;
+    const ua = String(req.headers['user-agent'] || '');
+    if (!ua || !AI_UA_HINT.test(ua)) return;
+    const path = String(req.url || '/');
+    if (AI_REPORT_SKIP.test(path.split('?')[0]) || path.startsWith('/api/analytics/ai-crawler')) return;
+    const body = JSON.stringify({ path: path.slice(0, 2000), status: Number(statusCode) || 0, ua: ua.slice(0, 1000) });
+    const r = http.request({
+      hostname: '127.0.0.1', port: 3001, path: '/api/analytics/ai-crawler', method: 'POST',
+      headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body), [AI_REPORT_HEADER]: aiReportKey },
+    }, (resp) => { resp.resume(); if (resp.statusCode >= 400) aiReportFailed('HTTP ' + resp.statusCode); });
+    r.on('error', (e) => aiReportFailed(e.code || e.message));
+    r.setTimeout(5000, () => r.destroy());
+    r.end(body);
+  } catch (e) {
+    aiReportFailed(e instanceof Error ? e.message : 'ошибка');
+  }
+}
+
 // ── Надзор за Next ────────────────────────────────────────────────────────
 // До 14.10 Next запускался голым spawn без обработчика выхода, а /api/health
 // прокси отвечал 200 безусловно. Умри Next (убит по памяти, упёрся в предел
@@ -184,8 +229,11 @@ const proxy = http.createServer((req, res) => {
     'x-forwarded-host':  req.headers['x-forwarded-host']  || req.headers['host'] || '',
     'x-forwarded-proto': req.headers['x-forwarded-proto'] || 'https',
   };
+  // Доклад о ИИ-краулерах не принимается от клиента: внутренний заголовок стирается.
+  delete forwardedHeaders[AI_REPORT_HEADER];
   const p = http.request({ hostname:'127.0.0.1', port:3001, path:req.url, method:req.method, headers:forwardedHeaders },
     r => {
+      reportAiCrawler(req, r.statusCode);
       if (shouldGzip(req.method, r.statusCode, r.headers, req.headers['accept-encoding'])) {
         const headers = { ...r.headers, 'content-encoding': 'gzip' };
         delete headers['content-length'];

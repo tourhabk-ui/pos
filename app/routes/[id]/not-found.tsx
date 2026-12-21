@@ -1,3 +1,4 @@
+import NotFoundMarker from '@/components/shared/NotFoundMarker';
 import Link from 'next/link';
 
 export default function RouteNotFound() {
@@ -6,6 +7,8 @@ export default function RouteNotFound() {
       className="min-h-screen flex items-center justify-center p-6"
       style={{ backgroundColor: 'var(--bg-primary)' }}
     >
+      {/* 404 вложенного раздела: без маркера счётчик писал заход как обычный просмотр (/places/sitemap.xml, 21.12). */}
+      <NotFoundMarker />
       <div className="text-center max-w-md">
         <p className="text-6xl font-bold mb-4" style={{ color: 'var(--text-muted)' }}>404</p>
         <h1 className="text-xl font-semibold mb-2" style={{ color: 'var(--text-primary)' }}>

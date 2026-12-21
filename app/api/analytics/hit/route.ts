@@ -21,6 +21,8 @@ import { stripPathToken, stripUrlToken } from '@/lib/analytics/token-path';
 import { classifyAddressBurst, ENGAGED_DWELL_MS } from '@/lib/analytics/address-burst';
 import { kamchatkaDayBounds } from '@/lib/analytics/kamchatka-day';
 import { deviceClass } from '@/lib/analytics/visit-sources';
+import { pageViewUtm } from '@/lib/analytics/utm';
+import { targetStepForPath } from '@/lib/analytics/target-step';
 
 const HitSchema = z.object({
   path:      z.string().min(1).max(500),
@@ -35,6 +37,19 @@ const HitSchema = z.object({
   beacon:    z.boolean().optional(),
   /** navigator.webdriver: автоматический браузер сам это сообщает. */
   webdriver: z.boolean().optional(),
+  /**
+   * Первые метки визита (first-touch, sessionStorage). Длина с запасом:
+   * негодную метку отбрасывает очистка, а не отказ всему просмотру.
+   */
+  utmSource:   z.string().max(300).optional(),
+  utmMedium:   z.string().max(300).optional(),
+  utmCampaign: z.string().max(300).optional(),
+  /** Клик по ссылке в MAX на текущей странице: не новый просмотр, а пометка строки. */
+  maxClick:    z.boolean().optional(),
+  /** id строки текущего просмотра для пометки клика MAX. */
+  viewId:      z.union([z.string().regex(/^\d+$/), z.number().int().positive()]).optional(),
+  /** Маркер 404 появился в разметке после отправки просмотра: пометить строку. */
+  notFoundFix: z.boolean().optional(),
 });
 
 const hitLimiter = createRateLimiter({ windowMs: 10_000, max: 20 });
@@ -63,6 +78,38 @@ export async function POST(req: NextRequest) {
   if (path.startsWith('/api/') || path.startsWith('/_next/') || path.startsWith('/hub/admin')) {
     return NextResponse.json({ ok: true });
   }
+
+  // Поздний маркер 404: поправить строку, нового просмотра не создавать.
+  if (parsed.data.notFoundFix === true) {
+    if (parsed.data.viewId !== undefined) {
+      await pool.query(
+        `UPDATE page_views SET is_not_found = TRUE WHERE id = $1 AND path = $2`,
+        [String(parsed.data.viewId), path],
+      ).catch((e: { code?: string }) => {
+        console.error('[analytics/hit] флаг 404 не поправлен:', e?.code ?? 'нет SQLSTATE');
+      });
+    }
+    return NextResponse.json({ ok: true });
+  }
+
+  // Клик MAX: пометить строку просмотра, нового просмотра не создавать.
+  if (parsed.data.maxClick === true) {
+    if (parsed.data.viewId !== undefined && !path.startsWith('/hub/admin')) {
+      await pool.query(
+        `UPDATE page_views SET target_step = 'max' WHERE id = $1 AND path = $2 AND target_step IS NULL`,
+        [String(parsed.data.viewId), path],
+      ).catch((e: { code?: string }) => {
+        if (e?.code === '42703') return;
+        console.error('[analytics/hit] клик MAX не отмечен:', e?.code ?? 'нет SQLSTATE');
+      });
+    }
+    return NextResponse.json({ ok: true });
+  }
+
+  const utmSource = pageViewUtm(parsed.data.utmSource);
+  const utmMedium = pageViewUtm(parsed.data.utmMedium);
+  const utmCampaign = pageViewUtm(parsed.data.utmCampaign);
+  const targetStep = targetStepForPath(path);
 
   const userAgent = req.headers.get('user-agent') ?? '';
   const cookie = req.headers.get('cookie');
@@ -121,7 +168,19 @@ export async function POST(req: NextRequest) {
   const device = isBot ? null : deviceClass(userAgent);
   const base = [path, referrer ?? null, hash, sessionId ?? null, fromPath ?? null, isBot, notFound === true, isSelf];
 
+  // Метки и целевой шаг — новые колонки (миграция 1565). Нет их — 42703, и
+  // просмотр пишется прежним составом ниже: счётчик важнее меток.
   let res = await pool.query<{ id: string }>(
+    `INSERT INTO page_views (path, referrer, visitor_hash, session_id, from_path, is_bot, is_not_found, is_self, device, ua_family, client_beacon, ip_hash, anomaly_bot, utm_source, utm_medium, utm_campaign, target_step)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+     RETURNING id`,
+    [...base, device, classified.family, parsed.data.beacon === true, addressHash, anomaly, utmSource, utmMedium, utmCampaign, targetStep],
+  ).catch((e: { code?: string; message?: string }) => {
+    if (e?.code === '42703') return undefined;
+    console.error('[analytics/hit] запись с метками не удалась:', e?.code ?? 'нет SQLSTATE', (e?.message ?? '').slice(0, 200));
+    return null;
+  });
+  if (res === undefined) res = await pool.query<{ id: string }>(
     `INSERT INTO page_views (path, referrer, visitor_hash, session_id, from_path, is_bot, is_not_found, is_self, device, ua_family, client_beacon, ip_hash, anomaly_bot)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
      RETURNING id`,
