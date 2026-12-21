@@ -80,13 +80,13 @@ export const MINIAPP_PARTNER_CATEGORIES_SQL = `
     FROM partners p
    WHERE ($1::uuid IS NOT NULL AND p.user_id = $1::uuid)
       OR ($3 = 'max' AND p.max_owner_user_id = $2::bigint)
-      OR ($3 = 'telegram' AND (p.telegram_owner_user_id = $2::bigint OR p.telegram_chat_id = $2::bigint))
+      OR ($3 = 'telegram' AND (p.telegram_owner_user_id = $2::bigint OR p.telegram_chat_id IN ($2::bigint)))
   UNION
   SELECT 'operator' AS category
     FROM operator_members m
    WHERE m.status = 'active'
      AND (($1::uuid IS NOT NULL AND m.user_id = $1::uuid)
-       OR ($3 = 'telegram' AND m.telegram_chat_id = $2::bigint))`;
+       OR ($3 = 'telegram' AND m.telegram_chat_id IN ($2::bigint)))`;
 
 export function rolesFromCategories(categories: Array<string | null>): MiniappPartnerRole[] {
   const set = new Set<MiniappPartnerRole>();
