@@ -285,8 +285,16 @@ export function isDesktopMiniAppBrowser(): boolean {
   if (typeof navigator === 'undefined') return false;
   const ua = navigator.userAgent || '';
   if (ua.length === 0) return false;
-  // iPadOS Safari отдаёт Macintosh UA, но с мультитачем (в отличие от Windows-ноутбуков с тачскрином).
-  if (/Macintosh/i.test(ua) && typeof navigator.maxTouchPoints === 'number' && navigator.maxTouchPoints > 1) return false;
+  // iPadOS Safari отдаёт Macintosh UA, а Android-телефоны в «версии для ПК» и Android-планшеты —
+  // Linux x86_64 без Android/Mobile; и те и другие с мультитачем. Windows-ноутбуки с тачскрином
+  // остаются десктопом: у них основной указатель — мышь (pointer: fine).
+  const touch = typeof navigator.maxTouchPoints === 'number' && navigator.maxTouchPoints > 1;
+  if (touch && /Macintosh/i.test(ua)) return false;
+  if (touch && /Linux|X11|CrOS/i.test(ua) && !/Windows/i.test(ua)) {
+    const finePointer = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      && window.matchMedia('(pointer: fine)').matches;
+    if (!finePointer) return false;
+  }
   return !/Android|iPhone|iPad|iPod|Mobile|iOS|jsdom/i.test(ua);
 }
 
