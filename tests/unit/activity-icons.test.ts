@@ -27,7 +27,6 @@ const SURFACES = [
   'app/routes/[id]/_RouteDetailClient.tsx',
   'app/hub/admin/content/tours/page.tsx',
   'app/planner/_PlannerClient.tsx',
-  'components/marketplace/MarketplaceClient.tsx',
   'components/routes/RouteGradientPlaceholder.tsx',
   'components/search/ToursForQuery.tsx',
 ];

@@ -869,9 +869,9 @@ export default function MarketplaceClient({
     </select>
   );
 
-  const primaryActivity = (facetState.multi.activity_type ?? [])[0] ?? '';
+  const activityFilter = (facetState.multi.activity_type ?? [])[0] ?? '';
   const emptyTitle =
-    primaryActivity && !facetState.search && evaluation.activeCount === 1
+    activityFilter && !facetState.search && evaluation.activeCount === 1
       ? 'Готовых туров по направлению пока нет'
       : 'Туров по этому запросу нет';
 
@@ -921,7 +921,7 @@ export default function MarketplaceClient({
                   name="search"
                   value={searchInput}
                   onChange={(e) => setSearchInput(e.target.value)}
-                  placeholder="Поиск тура, вулкана или реки…"
+                  placeholder="Поиск тура"
                   aria-label="Поиск тура по названию"
                   {...toolParam('Слова из названия тура, района, вулкана или оператора')}
                   className="ds-input w-full pl-10 pr-9 min-h-[44px] rounded-xl bg-[var(--bg-card)] border-[var(--border)] text-sm"
@@ -1048,11 +1048,11 @@ export default function MarketplaceClient({
                     <Send className="w-4 h-4" /> Оставить заявку
                   </Link>
                   <Link
-                    href={primaryActivity ? `/routes?kind=route&activity_type=${encodeURIComponent(primaryActivity)}` : '/routes'}
+                    href={activityFilter ? `/routes?kind=route&activity_type=${encodeURIComponent(activityFilter)}` : '/routes'}
                     className="ds-btn ds-btn-secondary text-sm rounded-lg"
                   >
                     <Mountain className="w-4 h-4" />
-                    {primaryActivity ? `Маршруты: ${activityLabel(primaryActivity)}` : 'Все маршруты'}
+                    {activityFilter ? `Маршруты: ${activityLabel(activityFilter)}` : 'Все маршруты'}
                   </Link>
                 </div>
                 {(evaluation.activeCount > 0 || facetState.search) && (

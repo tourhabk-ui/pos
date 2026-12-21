@@ -97,13 +97,12 @@ describe('радар /safety', () => {
   });
 });
 
-describe('чипы каталога', () => {
-  const src = read('components/marketplace/MarketplaceClient.tsx');
-  it('у чипа видимое название и число, между чипами — разделитель', () => {
-    expect((src.match(/<span className="sr-only">, <\/span>/g) ?? []).length).toBeGreaterThanOrEqual(2);
-    // Слово вида видно на каждом чипе (разбор 390×844, 11.12): не только число.
-    expect(src).toMatch(/<span className="whitespace-nowrap">\{label\} <span className="tabular-nums">\{c\.count\}<\/span><\/span>/);
-    expect(src).not.toMatch(/speaks && !on/);
+describe('чипы каталога (Фаза 1)', () => {
+  const src = read('components/search/facets/QuickPresetStrip.tsx');
+  it('у пресета видимое название, ряд не шире экрана', () => {
+    expect(src).toMatch(/\{preset\.label\}/);
+    expect(src).toMatch(/overflow-x-auto/);
+    expect(src).toMatch(/max-w-full/);
   });
 });
 

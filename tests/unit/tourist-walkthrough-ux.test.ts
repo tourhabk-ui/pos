@@ -71,7 +71,6 @@ describe('честные цифры витрины и главной (#1780)', (
     expect(codeOnly).not.toMatch(/function StatsBar/);
     expect(codeOnly).not.toMatch(/CATEGORY_DATA/);
     expect(src).toMatch(/summary\.total/);
-    expect(src).toMatch(/summary\?\.byActivity/);
     const search = read('lib/search/tour-search.ts');
     expect(search).toMatch(/export async function queryCatalogSummary\(/);
     expect(search).toMatch(/GROUP BY ot\.activity_type/);

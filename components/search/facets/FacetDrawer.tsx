@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
+import { useOverlayEscape } from '@/hooks/use-modal-dialog';
 import type { FacetEvaluation, FacetSpec, FacetState } from '@/lib/search/facets';
 import { FacetSections, type PriceChipDef } from '@/components/search/facets/FacetSections';
 
@@ -33,24 +34,23 @@ export function FacetDrawer<T>({
   priceChips,
   applyLabel,
 }: FacetDrawerProps<T>) {
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  useOverlayEscape(open, onClose, rootRef);
+
   useEffect(() => {
     if (!open) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
     return () => {
       document.body.style.overflow = prevOverflow;
-      window.removeEventListener('keydown', onKey);
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 
   return (
     <div
+      ref={rootRef}
       id="catalog-filters"
       role="dialog"
       aria-modal="true"

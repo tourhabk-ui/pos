@@ -12,7 +12,7 @@ interface QuickPresetStripProps {
 export function QuickPresetStrip({ presets, state, onChange }: QuickPresetStripProps) {
   return (
     <div
-      className="flex items-center gap-2 overflow-x-auto pb-1 mb-3 scrollbar-hide -mx-4 px-4 sm:mx-0 sm:px-0"
+      className="relative flex items-center gap-2 overflow-x-auto max-w-full pb-1 mb-3 scrollbar-hide -mx-4 px-4 sm:mx-0 sm:px-0"
       role="group"
       aria-label="Быстрый подбор"
       data-quick-presets=""
