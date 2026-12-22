@@ -43,17 +43,33 @@ const DATED_RE = new RegExp(
 );
 
 /**
+ * «До 21 декабря включительно» — автор назвал последний день сам (#4499,
+ * 22.12). Лавинная опасность МЧС «до 21 декабря включительно на территории
+ * края» жила своим типовым сроком в 72 часа от публикации и 22 декабря стояла
+ * верхним предупреждением края с датой в ленте до 24-го. Голое «до N месяца»
+ * сюда по-прежнему не входит (решение 01.12: «ограничения до 5 октября» —
+ * чаще срок работ, чем явления); слово «включительно» делает оборот сроком.
+ */
+const INCLUSIVE_RE = new RegExp(
+  `(?:^|[^а-яё])до\\s+(\\d{1,2})\\s+${MONTH}(?:\\s+(\\d{4}))?(?:\\s*г\\.?)?\\s+включительно`,
+);
+
+/**
  * Конец названного дня по Камчатке (12:00 UTC того же числа) без проверок
  * срока. Год — из заголовка, если он назван («на 5 декабря 2025 г.»), иначе
  * год публикации с переходом через Новый год. До 20.11 год из заголовка не
  * читался: прошлогоднее «на 5 декабря 2025 г.», перепубликованное лентой МЧС
  * 19.11.2026, считалось предупреждением на 5 декабря 2026-го.
+ * Оборота два: «на N месяца» и «до N месяца включительно» (#4499).
  */
 function namedDayEnd(title: string, publishedAt: Date): number | null {
   if (Number.isNaN(publishedAt.getTime())) return null;
-  const m = title.toLowerCase().match(DATED_RE);
-  if (!m) return null;
-  return dayEndUtc(Number(m[2] ?? m[1]), m[3], m[4], publishedAt);
+  const lower = title.toLowerCase();
+  const m = lower.match(DATED_RE);
+  if (m) return dayEndUtc(Number(m[2] ?? m[1]), m[3], m[4], publishedAt);
+  const incl = lower.match(INCLUSIVE_RE);
+  if (!incl) return null;
+  return dayEndUtc(Number(incl[1]), incl[2], incl[3], publishedAt);
 }
 
 /** Конец дня «N месяца [год]» по Камчатке, 12:00 UTC; год — названный или год публикации с переходом через Новый год. */
@@ -165,5 +181,10 @@ export function untilWarningHours(text: string, publishedAt: Date): number | nul
   return end ? Math.ceil((end.getTime() - publishedAt.getTime()) / 3_600_000) : null;
 }
 
-/** Категории, к которым правило применяется: погодное окно МЧС. */
-export const DATED_WARNING_TYPES = ['weather', 'flood'] as const;
+/**
+ * Категории, к которым правило применяется: погодное окно МЧС и лавинная
+ * опасность. Лавины — с 22.12 (#4499): противолавинный центр объявляет
+ * период датами («до 21 декабря включительно»), а типовые 72 часа держали
+ * предупреждение в ленте на три дня после названного конца.
+ */
+export const DATED_WARNING_TYPES = ['weather', 'flood', 'avalanche'] as const;
