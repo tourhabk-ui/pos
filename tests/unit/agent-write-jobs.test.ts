@@ -22,6 +22,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
+import { PROTECTED_ZONES } from '../../scripts/protected-zones.mjs';
 import { refusalFor } from '../../scripts/sweeper-path-gate.mjs';
 import { AGENT_INSTRUCTION_BASENAMES } from '@/lib/agents/execution/code-change-paths';
 import { evalIf, evalTemplate, loadWorkflow, stepByName, type WorkflowJob, type WorkflowStep } from '../helpers/workflow-semantics';
@@ -463,7 +464,7 @@ describe('свипер: защищённое не пушится ни под к�
     }
     expect(why('docs/ＳＫＩＬＬ.md')).toBe('автоматика репозитория');
     // Обычный код с похожим словом в имени чинить можно.
-    for (const path of ['lib/agent/trip-request.ts', 'lib/agents/editor.ts', 'docs/skills.md', 'tests/unit/mcp-skills.test.ts', 'lib/server.ts', 'lib/integrations/uon.ts', 'app/m/[id]/page.tsx']) expect(why(path), path).toBeNull();
+    for (const path of ['lib/agents/editor.ts', 'docs/skills.md', 'tests/unit/mcp-skills.test.ts', 'lib/server.ts', 'lib/integrations/uon.ts', 'app/m/[id]/page.tsx']) expect(why(path), path).toBeNull();
   });
 
   it('то, что читают чужие агенты, не правится и под обычными именами', () => {
@@ -474,7 +475,8 @@ describe('свипер: защищённое не пушится ни под к�
       expect(why(path), path).toBe('автоматика репозитория');
     }
     for (const path of [
-      'lib/agent/vedar-skill.ts', 'app/llms.txt/route.ts',
+      'lib/agent/vedar-skill.ts', 'app/llms.txt/route.ts', 'lib/mcp/connect.ts', 'lib/mcp/payment-rule.ts',
+      'lib/mcp/server-instructions.ts', 'lib/a2a/chat.ts', 'app/api/mcp/route.ts', 'app/api/a2a/_shared.ts',
       'lib/mcp/llms-full.ts', 'integrations/dsh-vedar/index.js', 'integrations/glama/server/tools.json',
     ]) {
       expect(existsSync(join(process.cwd(), path)), path).toBe(true);
@@ -488,8 +490,13 @@ describe('свипер: защищённое не пушится ни под к�
       expect(why(path), JSON.stringify(path)).toBe('имя, которое на диске может стать другим файлом');
     }
     // Регистр и ширина букв — тот же файл, в том числе у зон.
-    expect(why('Middleware.ts')).toMatch(/^зона §7/);
-    expect(why('Lib/Payments/Accepting.ts')).toMatch(/^зона §7/);
+    // Каждый путь реестра зон — в своём виде, в верхнем и в нижнем регистре.
+    for (const zone of PROTECTED_ZONES) {
+      for (const p of zone.paths) {
+        const file = p.endsWith('/**') ? `${p.slice(0, -2)}x.ts` : p;
+        for (const v of [file, file.toUpperCase(), file.toLowerCase()]) expect(why(v), v).toMatch(/^зона §7/);
+      }
+    }
     expect(why('App/api/Payments/x.ts')).toMatch(/^зона §7|SOS и приём оплаты/);
     expect(why('Scripts/Sweeper-Path-Gate.mjs')).toBe('автоматика репозитория');
   });
