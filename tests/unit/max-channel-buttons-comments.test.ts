@@ -11,11 +11,18 @@ const maxBodies: Body[] = [];
 const maxCalls: Array<{ url: string; method: string; body?: unknown }> = [];
 let rejectKeyboard = false;
 let rejectAll = false;
+/** Ответ MAX на первый запрос задерживается, пока тест его не отпустит. */
+let holdFirst: Promise<boolean> | null = null;
 vi.mock('@/lib/max/max-fetch', () => ({
   maxFetch: async (url: unknown, init?: { body?: unknown; method?: string }) => {
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     maxCalls.push({ url: String(url), method: init?.method ?? 'GET', body });
     if (body && typeof body === 'object' && 'format' in (body as object)) maxBodies.push(body as Body);
+    if (holdFirst) {
+      const hold = holdFirst;
+      holdFirst = null;
+      if (!(await hold)) return new Response('{}', { status: 502 });
+    }
     if (rejectAll) return new Response(JSON.stringify({ code: 'internal', message: 'boom' }), { status: 500 });
     const hasKb = Array.isArray((body as Body | undefined)?.attachments)
       && (body as Body).attachments!.some((a) => a.type === 'inline_keyboard');
@@ -263,6 +270,20 @@ describe('обработка comment_created', () => {
     expect(await handleMaxCommentUpdate(comment('sos', from(730), 'g1'), true)).toBe('answer_failed');
     rejectAll = false;
     expect(await handleMaxCommentUpdate(comment('sos', from(730), 'g2'), true)).toBe('answered');
+  });
+
+  it.each([
+    [false, ['answer_failed', 'answered', 'limited'], 2],
+    [true, ['answered', 'limited', 'limited'], 1],
+  ] as const)('три «sos» разом, первый ответ вышел: %s — ответ 112 один и он дошёл', async (sent, outcomes, tries) => {
+    let release: (v: boolean) => void = () => {};
+    holdFirst = new Promise((r) => { release = r; });
+    const all = [1, 2, 3].map((i) => handleMaxCommentUpdate(comment(`sos ${i}`, from(740), `k${i}`), true));
+    // Второй и третий не решают за первый: пока он в пути, их исхода нет.
+    expect(await Promise.race([all[1], new Promise((r) => { setTimeout(() => r('ждёт'), 30); })])).toBe('ждёт');
+    release(sent);
+    expect((await Promise.all(all)).sort()).toEqual([...outcomes]);
+    expect(posts()).toHaveLength(tries);
   });
 
   it('часовой предел вопросов исчерпан — беда всё равно получает 112', async () => {

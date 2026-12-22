@@ -41,15 +41,33 @@ function takeAnswerSlot(now = Date.now()): boolean {
 
 /** Сколько не повторять ответ 112 одному человеку. */
 export const EMERGENCY_REPEAT_MS = 10 * 60 * 1000;
-const emergencyAnswered = new Map<number, number>();
+/** Ответы 112 за последние десять минут: чей, когда начат и вышел ли. */
+const emergencyAnswered = new Map<number, { at: number; sent: Promise<boolean> }>();
 
-/** Отвечать ли этому человеку 112. Автор неизвестен — отвечать: промолчать хуже, чем повториться. */
-function takeEmergencySlot(senderId: number | null, now = Date.now()): boolean {
-  for (const [id, at] of emergencyAnswered) if (now - at >= EMERGENCY_REPEAT_MS) emergencyAnswered.delete(id);
-  if (senderId === null) return true;
-  if (emergencyAnswered.has(senderId)) return false;
-  emergencyAnswered.set(senderId, now);
-  return true;
+function recentEmergency(senderId: number): { at: number; sent: Promise<boolean> } | undefined {
+  const now = Date.now();
+  for (const [id, e] of emergencyAnswered) if (now - e.at >= EMERGENCY_REPEAT_MS) emergencyAnswered.delete(id);
+  return emergencyAnswered.get(senderId);
+}
+
+/**
+ * Ответить 112. Прежний ответ этому человеку ещё в пути — ждём его исхода, а не
+ * молчим: не выйдет он, ответ получит этот комментарий (Bugbot #4492). Автор
+ * неизвестен — отвечать: промолчать хуже, чем повториться.
+ */
+async function replyEmergency(c: ParsedMaxComment): Promise<CommentHandleOutcome> {
+  const send = () => replyToComment(c.postId, c.commentId, COMMENT_EMERGENCY_REPLY);
+  if (c.senderId === null) return (await send()) ? 'answered' : 'answer_failed';
+  for (let prev = recentEmergency(c.senderId); prev; prev = recentEmergency(c.senderId)) {
+    if (await prev.sent) return 'limited';
+    if (emergencyAnswered.get(c.senderId) === prev) emergencyAnswered.delete(c.senderId);
+  }
+  const mine = { at: Date.now(), sent: send() };
+  emergencyAnswered.set(c.senderId, mine);
+  if (await mine.sent) return 'answered';
+  // Ответ не вышел — следующий комментарий этого человека обязан его получить.
+  if (emergencyAnswered.get(c.senderId) === mine) emergencyAnswered.delete(c.senderId);
+  return 'answer_failed';
 }
 
 /** Для тестов: сбросить счётчики ответов. */
@@ -192,13 +210,7 @@ async function actOnComment(c: ParsedMaxComment, channelId: number): Promise<Com
   }
 
   // Беда — ответ 112 без модели, часовой предел его не глушит (Bugbot #4452).
-  if (decision.action === 'emergency') {
-    if (!takeEmergencySlot(c.senderId)) return 'limited';
-    if (await replyToComment(c.postId, c.commentId, COMMENT_EMERGENCY_REPLY)) return 'answered';
-    // Ответ не вышел — следующий комментарий этого человека обязан его получить.
-    if (c.senderId !== null) emergencyAnswered.delete(c.senderId);
-    return 'answer_failed';
-  }
+  if (decision.action === 'emergency') return replyEmergency(c);
 
   if (!takeAnswerSlot()) {
     console.error(`[max/comments] предел ${COMMENT_ANSWERS_PER_HOUR} ответов в час исчерпан — вопрос без ответа (пост ${c.postId})`);
