@@ -21,9 +21,13 @@
  *    правку по чужому логу CI исполнил бы чужой агент (ревью безопасности #4465);
  *  - каталоги, из которых собирается текст для чужих агентов: lib/agent
  *    (скилл), lib/mcp и app/api/mcp (инструменты, правила, инструкция хосту),
- *    lib/a2a и app/api/a2a, integrations/, файлы llms*, адреса сервера MCP в
- *    mcp.json и server.json. Каталогами, а не списком модулей: список из
- *    одного файла пропускал то, что в этот файл подставляется (Bugbot, #4485);
+ *    lib/a2a и app/api/a2a, lib/webmcp, integrations/, файлы llms* и openapi*,
+ *    адреса сервера MCP в mcp.json и server.json. Каталогами, а не списком
+ *    модулей: список из одного файла пропускал то, что в этот файл
+ *    подставляется (Bugbot, #4485). Модули вне этих каталогов — поимённо, и
+ *    сторож требует здесь каждый, где есть константа *_AGENT_NOTE. Предел
+ *    назван: данные в ответ инструмента собирает почти весь lib, и закрыт не
+ *    он, а текст, написанный как указание агенту;
  *  - имя, которое на диске у человека может стать другим файлом: невидимый
  *    символ, «\\», «:», «~1», точка или пробел в конце куска пути. Регистр и
  *    ширина букв сводятся к одному виду до сверки, в том числе с зонами;
@@ -45,10 +49,11 @@ export const AGENT_RULES = new Set([
   'claude.md', 'claude.local.md', 'agents.md', 'agent.md', 'skill.md', 'gemini.md',
   'gemini-extension.json', 'skills-lock.json', 'mcp.json', 'server.json',
 ]);
-/** Откуда под обычными именами читают чужие агенты: каталоги от корня и начало имени на любой глубине. */
+/** Откуда под обычными именами читают чужие агенты: каталоги от корня, начало имени на любой глубине, модули с указаниями агенту. */
 const PUBLISHED = {
-  dirs: ['integrations/', 'lib/agent/', 'lib/mcp/', 'lib/a2a/', 'app/api/mcp/', 'app/api/a2a/'],
-  prefix: 'llms',
+  dirs: ['integrations/', 'lib/agent/', 'lib/mcp/', 'lib/a2a/', 'lib/webmcp/', 'app/api/mcp/', 'app/api/a2a/'],
+  names: /^(llms|openapi)/,
+  files: new Set(['lib/tours/seats-origin.ts', 'lib/tours/price-label.ts']),
 };
 /** Зоны §7 в нижнем регистре: путь сверяется уже сведённым к одному виду. */
 const ZONES = PROTECTED_ZONES.map((z) => ({ ...z, paths: z.paths.map((p) => p.toLowerCase()) }));
@@ -88,7 +93,7 @@ export function refusalFor({ path, modes }) {
   if (names.some((n) => n.startsWith('.') || n === 'skills') || AGENT_RULES.has(names[names.length - 1]) || folded === SELF) {
     return 'автоматика репозитория';
   }
-  if (PUBLISHED.dirs.some((d) => folded.startsWith(d)) || names.some((n) => n.startsWith(PUBLISHED.prefix))) {
+  if (PUBLISHED.dirs.some((d) => folded.startsWith(d)) || names.some((n) => PUBLISHED.names.test(n)) || PUBLISHED.files.has(folded)) {
     return 'то, что читают чужие агенты';
   }
   if (ALIAS.test(folded)) return 'имя, которое на диске может стать другим файлом';
