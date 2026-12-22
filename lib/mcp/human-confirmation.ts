@@ -23,11 +23,11 @@
  */
 import { PENDING_REQUEST_TTL_MIN } from '@/lib/mcp/pending-request';
 
-/** Что агент делает с черновиком: отдать человеку ссылку. */
-export function askHumanToSend(url: string): string {
+/** Что агент делает с черновиком: отдать человеку ссылку. Минут — сколько ссылка ещё живёт. */
+export function askHumanToSend(url: string, minutes: number = PENDING_REQUEST_TTL_MIN): string {
   return 'Черновик: заявка ещё НЕ создана и никому не передана. Отправить её может только сам человек: '
     + `дай ему эту ссылку — ${url} — на странице Ведара он увидит, что и кому уйдёт, и нажмёт «Отправить» `
-    + `(ссылка действует ${PENDING_REQUEST_TTL_MIN} мин). Не открывай ссылку и не нажимай за человека. `
+    + `(ссылка действует ${minutes < 1 ? 'меньше минуты' : `${minutes} мин`}). Не открывай ссылку и не нажимай за человека. `
     + `EN: Draft only — not sent. Only the person can send it: give them this link — ${url} — they will see what goes to whom and press «Отправить» (Send).`;
 }
 

@@ -9,7 +9,7 @@
  * тем же правилом, что в чате Кузьмича (chatToolReply): «создана» — только
  * по признаку успеха исполнителя.
  */
-import { claimPendingRequest, releasePendingRequest, recordPendingSent, PENDING_MIN_OPEN_SECONDS, type ConsentProof } from '@/lib/mcp/pending-request';
+import { claimPendingRequest, releasePendingRequest, recordPendingSent, markPendingRecorded, PENDING_MIN_OPEN_SECONDS, type ConsentProof } from '@/lib/mcp/pending-request';
 import { runPublicTool, planRevisionOf } from '@/app/api/mcp/route';
 import { chatToolReply, chatRequestUnconfirmed } from '@/lib/kuzmich/chat-request';
 import type { PdConsentPurpose } from '@/lib/legal/pd-consent';
@@ -49,6 +49,7 @@ export async function sendPendingRequest(token: string, from: { ip: string; cons
   if (claim.kind === 'failed') return { kind: 'failed' };
   const planId = typeof claim.args.plan_id === 'string' ? claim.args.plan_id.trim() : '';
   if (planId && claim.planRevision !== null && (await planRevisionOf(planId)) !== claim.planRevision) {
+    await markPendingRecorded(token, false);
     return { kind: 'plan_changed' };
   }
   try {
@@ -74,6 +75,11 @@ export async function sendPendingRequest(token: string, from: { ip: string; cons
     // Шаг воронки «черновик отправлен» (#3951) — только когда заявка записана:
     // отказ исполнителя (тура нет, мест нет) отправкой не считается.
     if (reply.created) await recordPendingSent(claim);
+    // Повтор агента с тем же idempotency_key читает этот исход (#4466): записана
+    // — второй не будет, до записи не дошло — ключ свободен. Говорят его сами
+    // места записи, а не текст ответа: в тексте есть слова агента (ревью #4473).
+    const recorded = out.kind === 'ok' || out.kind === 'refused' || out.kind === 'failed' ? out.recorded ?? null : null;
+    if (recorded !== null) await markPendingRecorded(token, recorded);
     return { kind: 'sent', created: reply.created, text: reply.text };
   } catch (err) {
     // Исключение после того, как заявка забрана: дошла ли запись, неизвестно —

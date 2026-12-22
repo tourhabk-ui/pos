@@ -3,11 +3,40 @@
  * Отправка email через SMTP (Timeweb Mail).
  */
 
+import nodemailer from 'nodemailer';
+
 export interface EmailOptions {
   to: string;
   subject: string;
   text: string;
   html?: string;
+}
+
+/** Один адрес без пробелов, переносов и угловых скобок: ими дописывают команду серверу. */
+const SENDABLE_ADDRESS = /^[^\s<>,;"]+@[^\s<>,;"]+$/;
+
+/** Собирает письмо и никуда не шлёт: отправка — ниже, транспорт прежний. */
+const composer = nodemailer.createTransport({ streamTransport: true, buffer: true, newline: 'windows' });
+
+/**
+ * Письмо целиком, готовое для DATA.
+ *
+ * До 22.12 оно склеивалось вручную и держалось на честности данных. Тема шла в
+ * заголовок как есть, а в неё попадает имя руководителя из открытой формы
+ * контроля выхода: перенос строки дописывал свой заголовок. Строка из одной
+ * точки кончала письмо, и дальше сервер читал чужие команды. Тело называлось
+ * quoted-printable, но не кодировалось: в ссылке `return?id=3fa8…` почтовая
+ * программа читала `=3f` как код знака, и ссылка приходила контакту битой
+ * (docs/ARCHITECTURE_AUDIT_2026-10.md, Д1-1).
+ *
+ * Заголовки и тело кодирует nodemailer, переносы в теме убирает он же. Точку в
+ * начале строки удваиваем сами: это правило SMTP, а не письма (RFC 5321, 4.5.2).
+ */
+async function composeMessage(from: string, opts: EmailOptions): Promise<string> {
+  const { message } = await composer.sendMail({
+    from, to: opts.to, subject: opts.subject, text: opts.text, html: opts.html,
+  });
+  return message.toString().replace(/^\./gm, '..');
 }
 
 export async function sendEmail(opts: EmailOptions): Promise<{ success: boolean; error?: string }> {
@@ -21,37 +50,17 @@ export async function sendEmail(opts: EmailOptions): Promise<{ success: boolean;
     return { success: false, error: 'SMTP не настроен' };
   }
 
-  // Формируем MIME-сообщение вручную (без nodemailer, чтобы не тянуть зависимость)
-  const boundary = `----=_Part_${Date.now()}`;
-  const body = [
-    `From: ${from}`,
-    `To: ${opts.to}`,
-    `Subject: ${opts.subject}`,
-    `MIME-Version: 1.0`,
-    `Content-Type: multipart/alternative; boundary="${boundary}"`,
-    ``,
-    `--${boundary}`,
-    `Content-Type: text/plain; charset=UTF-8`,
-    `Content-Transfer-Encoding: quoted-printable`,
-    ``,
-    opts.text,
-    ``,
-  ];
-
-  if (opts.html) {
-    body.push(
-      `--${boundary}`,
-      `Content-Type: text/html; charset=UTF-8`,
-      `Content-Transfer-Encoding: quoted-printable`,
-      ``,
-      opts.html,
-      ``,
-    );
+  // Адрес уходит и в команду серверу (RCPT TO), а не только в заголовок.
+  if (!SENDABLE_ADDRESS.test(opts.to)) {
+    return { success: false, error: 'Адрес получателя записан не по форме' };
   }
 
-  body.push(`--${boundary}--`);
-
-  const message = body.join('\r\n');
+  let message: string;
+  try {
+    message = await composeMessage(from, opts);
+  } catch (err) {
+    return { success: false, error: `Письмо не собрано: ${err instanceof Error ? err.message : 'нет причины'}` };
+  }
 
   // SMTP через raw TCP — используем node:net
   // Для production лучше добавить nodemailer, но для MVP хватит

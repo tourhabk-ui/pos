@@ -1625,6 +1625,10 @@
               false
             ]
           },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Optional random 16–128 chars (UUID): retry with the same key and data returns the same request."
+          },
           "consent": {
             "type": "boolean",
             "description": "Explicit consent to process name and phone and pass them to Vedar's partner tour operators (the request has no named operator and may reach several); ask the person and pass true, otherwise the request is not created.",
@@ -1720,11 +1724,34 @@
               },
               "expires_in_min": {
                 "type": "integer"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "waiting",
+                  "sent",
+                  "unconfirmed"
+                ]
               }
             },
             "required": [
               "url",
               "expires_in_min"
+            ]
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
             ]
           }
         },
@@ -1796,6 +1823,10 @@
             "examples": [
               false
             ]
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Optional random 16–128 chars (UUID): retry with the same key and data returns the same request."
           },
           "consent": {
             "type": "boolean",
@@ -2043,11 +2074,34 @@
               },
               "expires_in_min": {
                 "type": "integer"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "waiting",
+                  "sent",
+                  "unconfirmed"
+                ]
               }
             },
             "required": [
               "url",
               "expires_in_min"
+            ]
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
             ]
           }
         },
@@ -2126,6 +2180,10 @@
             "examples": [
               false
             ]
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Optional random 16–128 chars (UUID): retry with the same key and data returns the same request."
           },
           "consent": {
             "type": "boolean",
@@ -2222,11 +2280,34 @@
               },
               "expires_in_min": {
                 "type": "integer"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "waiting",
+                  "sent",
+                  "unconfirmed"
+                ]
               }
             },
             "required": [
               "url",
               "expires_in_min"
+            ]
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
             ]
           }
         },
@@ -2315,6 +2396,10 @@
             "examples": [
               false
             ]
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Optional random 16–128 chars (UUID): retry with the same key and data returns the same request."
           },
           "consent": {
             "type": "boolean",
@@ -2412,11 +2497,34 @@
               },
               "expires_in_min": {
                 "type": "integer"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "waiting",
+                  "sent",
+                  "unconfirmed"
+                ]
               }
             },
             "required": [
               "url",
               "expires_in_min"
+            ]
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
             ]
           }
         },
@@ -2505,6 +2613,10 @@
             "examples": [
               false
             ]
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Optional random 16–128 chars (UUID): retry with the same key and data returns the same request."
           },
           "consent": {
             "type": "boolean",
@@ -2601,11 +2713,34 @@
               },
               "expires_in_min": {
                 "type": "integer"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "waiting",
+                  "sent",
+                  "unconfirmed"
+                ]
               }
             },
             "required": [
               "url",
               "expires_in_min"
+            ]
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
             ]
           }
         },
@@ -2717,6 +2852,10 @@
             "examples": [
               false
             ]
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Optional random 16–128 chars (UUID): retry with the same key and data returns the same request."
           },
           "consent": {
             "type": "boolean",
@@ -2962,11 +3101,34 @@
               },
               "expires_in_min": {
                 "type": "integer"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "waiting",
+                  "sent",
+                  "unconfirmed"
+                ]
               }
             },
             "required": [
               "url",
               "expires_in_min"
+            ]
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
             ]
           }
         },

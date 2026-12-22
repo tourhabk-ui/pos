@@ -703,6 +703,10 @@
               "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"
             ]
           },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Optional random 16–128 chars (UUID): retry with the same key and data returns the same request."
+          },
           "consent": {
             "type": "boolean",
             "description": "Explicit consent to process name and phone and pass them to Vedar's partner tour operators (the request has no named operator and may reach several); ask the person and pass true, otherwise the request is not created.",
@@ -764,6 +768,10 @@
             "examples": [
               "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"
             ]
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Optional random 16–128 chars (UUID): retry with the same key and data returns the same request."
           },
           "consent": {
             "type": "boolean",
@@ -834,6 +842,10 @@
             "examples": [
               "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"
             ]
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Optional random 16–128 chars (UUID): retry with the same key and data returns the same request."
           },
           "consent": {
             "type": "boolean",
@@ -914,6 +926,10 @@
               "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"
             ]
           },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Optional random 16–128 chars (UUID): retry with the same key and data returns the same request."
+          },
           "consent": {
             "type": "boolean",
             "description": "Explicit consent to process name and phone for this request; ask the person and pass true, otherwise the request is not created.",
@@ -993,6 +1009,10 @@
             "examples": [
               "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"
             ]
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Optional random 16–128 chars (UUID): retry with the same key and data returns the same request."
           },
           "consent": {
             "type": "boolean",
@@ -1095,6 +1115,10 @@
             "examples": [
               "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"
             ]
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Optional random 16–128 chars (UUID): retry with the same key and data returns the same request."
           },
           "consent": {
             "type": "boolean",

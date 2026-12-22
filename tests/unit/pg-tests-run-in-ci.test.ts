@@ -801,7 +801,13 @@ describe('pg-тесты доходят до CI', () => {
     // ключом lv_ подтверждает её один раз (1551). Держит это SQL (скоуп,
     // FOLLOWUP_LEADS_SQL, UPDATE … RETURNING по хэшу) — мок ответил бы на
     // любую форму. Своя база `lead_contact_verify_test`, шесть сцен: размен честен.
-    const SEQUENTIAL_BUDGET = 84;
+    // Восемьдесят пятый (22.12) — `mcp-idempotency`: повтор заявки агента по
+    // ключу. Один черновик на три вызова разом, ключ, свободный после отказа,
+    // вторая заявка с новым ключом и порог номера — это ON CONFLICT … WHERE,
+    // уникальный хэш и счёт попыток на сервере, мок ответил бы на любую форму.
+    // Своя база `mcp_idempotency_test`, двенадцать сцен; локальный прогон файла
+    // на PostgreSQL 16 — 7 с: размен честен.
+    const SEQUENTIAL_BUDGET = 85;
     const count = readdirSync(INTEGRATION).filter((f) => f.endsWith('.pg.test.ts')).length;
     expect(
       count,

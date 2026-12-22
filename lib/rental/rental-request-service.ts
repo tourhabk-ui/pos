@@ -85,6 +85,8 @@ export interface SaveRentalLeadInput {
   sourceUrl: string;
   /** Свой ключ повтора (пробная заявка из MCP): иначе — rentalDedupPrefix. */
   dedupPrefix?: string;
+  /** Новый idempotency_key агента — новая заявка, прежняя к ней не подставляется (#4466). */
+  distinct?: boolean;
 }
 
 /**
@@ -107,7 +109,7 @@ export async function saveRentalLead(i: SaveRentalLeadInput): Promise<string | n
  * прокатчика не будит: заявка до него уже дошла первым вызовом.
  */
 export async function saveRentalLeadDetailed(i: SaveRentalLeadInput): Promise<{ id: string; created: boolean } | null> {
-  const existing = await findRecentLeadByCommentPrefix(i.phone, i.dedupPrefix ?? rentalDedupPrefix(i.facts.company.name, i.facts.dateFrom));
+  const existing = i.distinct ? null : await findRecentLeadByCommentPrefix(i.phone, i.dedupPrefix ?? rentalDedupPrefix(i.facts.company.name, i.facts.dateFrom));
   if (existing) return { id: existing, created: false };
   const saved = await createLeadDetailed({
     name: i.name,
@@ -120,6 +122,7 @@ export async function saveRentalLeadDetailed(i: SaveRentalLeadInput): Promise<{ 
     pd_consent: i.consent,
     is_self: i.isSelf,
     skip_ai_processing: true,
+    distinct: i.distinct,
   });
   if (saved?.created && !i.isSelf) deliverToCompany(saved.id, i);
   return saved;
