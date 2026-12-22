@@ -142,11 +142,8 @@ describe('свои заявки отделены (1145)', () => {
     const charterRoute = read('app/api/charter-requests/route.ts');
     expect(charterRoute).toContain("const isSelf = isSelfVisit(req.headers.get('cookie'));");
     expect(charterRoute).toMatch(/saveCharterLeadDetailed\(\{[\s\S]*?isSelf,/);
-    // Второй аргумент — разобранные аргументы с формой (lib/mcp/tool-arguments, 08.10); флаг self — в контексте, как был.
-    // С 08.11 контекст несёт и пробу (test: true, lib/mcp/test-run) — флаг self тот же.
-    // С 08.11 он же собирает место тура у заявок (place_status, lib/safety/tour-place-status).
-    expect(mcp).toContain('const ctx: McpCallContext = { ip, userAgent, self, consentFrom, sentByHuman, test: testRun || asDraft, draft: asDraft, issued: [], places: [] };');
-    expect(mcp).toContain('executeTool(toolName, execRead, ctx)');
+    // Что флаг вызова доходит до заявки, судит поведение: «свой вызов MCP» в
+    // tests/unit/mcp-write-path-truth.test.ts.
   });
 
   it('follow-up по своей заявке не шлётся; счёт заявок — без своих; уведомление с пометкой, не спрятано', () => {

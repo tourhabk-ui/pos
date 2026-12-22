@@ -16,6 +16,7 @@ import { SEARCH_TOOL, FETCH_TOOL } from '@/lib/mcp/connector-schemas';
 import { GET_REQUEST_STATUS_TOOL, REQUEST_KEY_MIN_CHARS, REQUEST_KEY_MAX_CHARS, ANSWER_RELAY_RULE_EN } from '@/lib/mcp/request-status-schema';
 import { CHANGE_ACTIONS, CHANGE_REQUEST_OUTPUT_SCHEMA } from '@/lib/mcp/change-request-schema';
 import { NOTIFY_URL_PROPERTY, NOTIFY_TOOL_PHRASE } from '@/lib/mcp/request-notify-schema';
+import { IDEMPOTENCY_MIN_CHARS, IDEMPOTENCY_MAX_CHARS } from '@/lib/mcp/idempotency';
 import { WRITE_OUTPUT_SCHEMA, WRITE_NO_TOUR_OUTPUT_SCHEMA } from '@/lib/mcp/test-run';
 import { GUARDIAN_OUTPUT_SCHEMA } from '@/lib/mcp/place-status-schema';
 import { compactOutputSchema } from '@/lib/mcp/compact-output-schema';
@@ -44,6 +45,13 @@ const WRITE_TEST_PROPERTY = {
     + 'но заявка не записывается и никому не уходит — ни партнёру, ни менеджеру. В ответе пробный ключ test_…; '
     + 'get_request_status ответит состоянием test.',
 } as const;
+
+/** Ключ повтора — один у шести заявок (lib/mcp/idempotency, #4466). */
+const IDEMPOTENCY_PROPERTY = {
+  type: 'string',
+  description: `Необязательно: случайная строка ${IDEMPOTENCY_MIN_CHARS}–${IDEMPOTENCY_MAX_CHARS} знаков, лучше UUID. Не пришёл ответ — повтори вызов с тем же ключом и данными: вернётся та же заявка, а не вторая. Другая заявка — новый ключ.`,
+} as const;
+const IDEMPOTENCY_ENGLISH = { lead: `Optional random ${IDEMPOTENCY_MIN_CHARS}–${IDEMPOTENCY_MAX_CHARS} chars (UUID): retry with the same key and data returns the same request.` } as const;
 
 const WRITE_CONTRACT_PHRASE = ' Проверить интеграцию или показать заявку, не отправляя её, — test: true: те же проверки, ничего не записывается и никому не уходит;'
   + ' ключ статуса, страница заявки и подписка приходят и в structuredContent (поле requests).';
@@ -76,6 +84,7 @@ export const CREATE_LEAD_TOOL = {
       plan_id: { type: 'string', description: 'Номер плана из make_trip_plan, если заявка — на этот план: менеджер получит план целиком (состав, туры по дням, смету) и не будет переспрашивать.' },
       notify_url: NOTIFY_URL_PROPERTY,
       test: WRITE_TEST_PROPERTY,
+      idempotency_key: IDEMPOTENCY_PROPERTY,
       consent: { type: 'boolean', description: 'Человек согласен на обработку своих персональных данных (имя, телефон) и их передачу туроператорам — партнёрам Ведара для связи по этой заявке. Спроси человека; отправляет заявку он сам по ссылке из ответа. Без согласия заявка не создаётся.' },
     },
     required: ['name', 'phone', 'comment', 'consent'],
@@ -108,6 +117,7 @@ export const BOOKING_REQUEST_TOOL = {
       plan_id: { type: 'string', description: 'Номер плана из make_trip_plan, если тур — из этого плана: оператор увидит, частью какой поездки он стоит.' },
       notify_url: NOTIFY_URL_PROPERTY,
       test: WRITE_TEST_PROPERTY,
+      idempotency_key: IDEMPOTENCY_PROPERTY,
       consent: { type: 'boolean', description: 'Человек согласен на обработку своих персональных данных (имя, телефон) для связи по этой заявке. Спроси человека; отправляет заявку он сам по ссылке из ответа. Без согласия заявка не создаётся.' },
     },
     required: ['tour', 'date', 'name', 'phone', 'consent'],
@@ -142,6 +152,7 @@ export const STAY_REQUEST_TOOL = {
       plan_id: { type: 'string', description: 'Номер плана из make_trip_plan, если заявка — по этому плану: владелец увидит, частью какой поездки она стоит; даты и гости, если не названы, берутся из плана, а расхождение с планом ответ назовёт.' },
       notify_url: NOTIFY_URL_PROPERTY,
       test: WRITE_TEST_PROPERTY,
+      idempotency_key: IDEMPOTENCY_PROPERTY,
       consent: { type: 'boolean', description: 'Человек согласен на обработку своих персональных данных (имя, телефон) и их передачу владельцу жилья для связи по заявке. Спроси человека; отправляет заявку он сам по ссылке из ответа. Без согласия заявка не создаётся.' },
     },
     required: ['accommodation', 'name', 'phone', 'consent'],
@@ -176,6 +187,7 @@ export const CAR_RENTAL_REQUEST_TOOL = {
       plan_id: { type: 'string', description: 'Номер плана из make_trip_plan, если заявка — по этому плану: менеджер и прокатчик увидит, частью какой поездки она стоит; даты, если не названы, берутся из плана, а расхождение с планом ответ назовёт.' },
       notify_url: NOTIFY_URL_PROPERTY,
       test: WRITE_TEST_PROPERTY,
+      idempotency_key: IDEMPOTENCY_PROPERTY,
       consent: { type: 'boolean', description: 'Человек согласен на обработку своих персональных данных (имя, телефон) и их передачу прокатчику для связи по заявке. Спроси человека; отправляет заявку он сам по ссылке из ответа. Без согласия заявка не создаётся.' },
     },
     required: ['car', 'name', 'phone', 'consent'],
@@ -211,6 +223,7 @@ export const REQUEST_CHARTER_TOOL = {
       plan_id: { type: 'string', description: 'Номер плана из make_trip_plan, если заявка — по этому плану: менеджер и перевозчик увидит, частью какой поездки она стоит; число людей, если не названо, берутся из плана, а расхождение с планом ответ назовёт.' },
       notify_url: NOTIFY_URL_PROPERTY,
       test: WRITE_TEST_PROPERTY,
+      idempotency_key: IDEMPOTENCY_PROPERTY,
       consent: { type: 'boolean', description: 'Человек согласен на обработку своих персональных данных (имя, телефон) и их передачу перевозчику для связи по заявке. Спроси человека; отправляет заявку он сам по ссылке из ответа. Без согласия заявка не создаётся.' },
     },
     required: ['destination', 'date_from', 'name', 'phone', 'consent'],
@@ -249,6 +262,7 @@ export const TRIP_REQUEST_TOOL = {
       plan_id: { type: 'string', description: 'Номер плана из make_trip_plan, если поездка — по этому плану: каждая часть уходит с планом; не названы — число людей, дата тура (по номеру тура из плана) и даты жилья берутся из плана, и ответ это скажет.' },
       notify_url: NOTIFY_URL_PROPERTY,
       test: WRITE_TEST_PROPERTY,
+      idempotency_key: IDEMPOTENCY_PROPERTY,
       consent: { type: 'boolean', description: 'Человек согласен на обработку имени и телефона и их передачу партнёрам поездки (оператор, владелец жилья, перевозчик). Спроси человека; отправляет заявку он сам по ссылке из ответа.' },
     },
     required: ['name', 'phone', 'consent'],
@@ -678,6 +692,7 @@ export const PARAM_ENGLISH: Record<string, Record<string, { lead: string; exampl
     plan_id: { lead: 'Plan ID from make_trip_plan when the request is for that plan: the manager gets the whole plan (group, tours by day, estimate).', example: '1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed' },
     notify_url: { lead: NOTIFY_URL_ENGLISH },
     test: WRITE_TEST_ENGLISH,
+    idempotency_key: IDEMPOTENCY_ENGLISH,
     consent: { lead: "Explicit consent to process name and phone and pass them to Vedar's partner tour operators (the request has no named operator and may reach several); ask the person and pass true, otherwise the request is not created.", example: true },
   },
   create_booking_request: {
@@ -690,6 +705,7 @@ export const PARAM_ENGLISH: Record<string, Record<string, { lead: string; exampl
     plan_id: { lead: 'Plan ID from make_trip_plan when this tour is part of that plan: the operator sees the whole trip.', example: '1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed' },
     notify_url: { lead: NOTIFY_URL_ENGLISH },
     test: WRITE_TEST_ENGLISH,
+    idempotency_key: IDEMPOTENCY_ENGLISH,
     consent: { lead: 'Explicit consent to process name and phone for this request; ask the person and pass true, otherwise the request is not created.', example: true },
   },
   create_trip_request: {
@@ -709,6 +725,7 @@ export const PARAM_ENGLISH: Record<string, Record<string, { lead: string; exampl
     plan_id: { lead: 'Plan ID from make_trip_plan when the trip follows that plan: every part carries the plan; omitted people, tour date (for a tour ID from the plan) and stay dates are taken from the plan.', example: '1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed' },
     notify_url: { lead: NOTIFY_URL_ENGLISH },
     test: WRITE_TEST_ENGLISH,
+    idempotency_key: IDEMPOTENCY_ENGLISH,
     consent: { lead: 'Explicit consent to process name and phone and pass them to every partner of the trip; pass true, otherwise refused.', example: true },
   },
   create_stay_request: {
@@ -722,6 +739,7 @@ export const PARAM_ENGLISH: Record<string, Record<string, { lead: string; exampl
     plan_id: { lead: 'Plan ID from make_trip_plan when the request belongs to that plan: the owner sees the whole trip; omitted dates and guests are taken from the plan, and a mismatch with the plan is named in the reply.', example: '1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed' },
     notify_url: { lead: NOTIFY_URL_ENGLISH },
     test: WRITE_TEST_ENGLISH,
+    idempotency_key: IDEMPOTENCY_ENGLISH,
     consent: { lead: "Explicit consent to process name and phone and pass them to the stay's owner; ask the person and pass true, otherwise the request is not created.", example: true },
   },
   create_car_rental_request: {
@@ -736,6 +754,7 @@ export const PARAM_ENGLISH: Record<string, Record<string, { lead: string; exampl
     plan_id: { lead: 'Plan ID from make_trip_plan when the request belongs to that plan: the manager and the rental company see the whole trip; omitted dates are taken from the plan, and a mismatch with the plan is named in the reply.', example: '1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed' },
     notify_url: { lead: NOTIFY_URL_ENGLISH },
     test: WRITE_TEST_ENGLISH,
+    idempotency_key: IDEMPOTENCY_ENGLISH,
     consent: { lead: 'Explicit consent to process name and phone and pass them to the rental company; ask the person and pass true, otherwise the request is not created.', example: true },
   },
   request_charter: {
@@ -750,6 +769,7 @@ export const PARAM_ENGLISH: Record<string, Record<string, { lead: string; exampl
     plan_id: { lead: 'Plan ID from make_trip_plan when the request belongs to that plan: the manager and the carrier see the whole trip; an omitted number of people is taken from the plan, and a mismatch with the plan is named in the reply.', example: '1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed' },
     notify_url: { lead: NOTIFY_URL_ENGLISH },
     test: WRITE_TEST_ENGLISH,
+    idempotency_key: IDEMPOTENCY_ENGLISH,
     consent: { lead: 'Explicit consent to process name and phone for this request; ask the person and pass true, otherwise the request is not created.', example: true },
   },
 };
