@@ -82,9 +82,9 @@ const BARE_PAIR = new RegExp(`^(\\d{4,})[${DASHES}](\\d{4,})$`);
 const PHONE_START = new RegExp(`^(?:\\+|\\(\\d{3,5}\\)|[78](?:$|\\(|[${DASHES}]\\d)|\\(?9\\d\\d(?:\\)|$|[${DASHES}]))`);
 
 /**
- * Шов второго чтения: здесь между двумя цифрами что-то было. Без него номер
- * слипся бы с соседним числом и перестал быть номером. Знак — редкий пробел
- * (огамический): в обычном тексте его нет.
+ * Шов второго чтения: здесь стоял знак, которого не видно. Он мог быть ничем
+ * («Ив|ан») и мог быть пробелом («Иван|Петров») — читается и так и так. Знак —
+ * редкий пробел (огамический): в обычном тексте его нет.
  */
 const SEAM = '\u1680';
 const digitsOf = (s: string): string => s.replace(/\D/g, '');
@@ -269,11 +269,9 @@ function redactCandidate(candidate: string, label: (phone: string) => string): s
   return out;
 }
 
-const phoneLabel = (keepTail: boolean) => (phone: string): string =>
-  keepTail ? `[телефон …${digitsOf(phone).slice(-4)}]` : '[телефон]';
-
 function redactPhones(segment: string, keepTail: boolean): string {
-  const label = phoneLabel(keepTail);
+  const label = (phone: string): string =>
+    keepTail ? `[телефон …${digitsOf(phone).slice(-4)}]` : '[телефон]';
   return segment.replace(PHONE_CANDIDATE, (m) => redactCandidate(m, label));
 }
 
@@ -311,7 +309,103 @@ function plainDigits(ch: string): string {
   const row = SIGN_DIGITS.find(([from, , n]) => at >= from && at < from + n);
   if (row) return String(row[1] + at - row[0]);
   const same = ch.normalize('NFKC');
-  return /^\D*\d+\D*$/.test(same) ? same.replace(/\D/g, '') : ch;
+  return /^\D*\d+\D*$/.test(same) ? same.replace(/\D/g, '') : same;
+}
+
+/** Один знак с надстрочными — самыми обычными знаками; управляющий на экране — пробел. */
+function plainSign(sign: string): string {
+  const first = String.fromCodePoint(sign.codePointAt(0)!);
+  if (/[\p{Cc}\u1680]/u.test(first)) return /[\t\n\r\v\f]/.test(first) ? first : ' ';
+  if (/[^\P{Nd}0-9]|\p{No}/u.test(first)) return plainDigits(first);
+  // Надстрочное снимается и с самой буквы: ударение над «к» склеилось бы в другую
+  // букву, «ќ». Остаются «й» и «ё» — это буквы, на них держатся правила имён.
+  const same = sign.normalize('NFKD')
+    .replace(/[Ии]\p{M}*?\u0306|[Ее]\p{M}*?\u0308/gu, (m) => (m[0] + m[m.length - 1]).normalize('NFC'));
+  // «´» разложился бы на пробел и ударение и разрезал бы ссылку пополам.
+  return (/\s/.test(sign) ? same : same.replace(/\s/g, '')).replace(UNSEEN, SEAM);
+}
+
+/** «Голый» текст, и у каждого его знака — место в исходном. */
+interface Bare { text: string; from: number[]; to: number[] }
+
+/**
+ * Текст, где каждая цифра, буква и тире — самые обычные, а на месте невидимого
+ * — шов. Шов стоит и там, где сменилось письмо цифр: «7９».
+ */
+function bareOf(text: string): Bare {
+  const chars: string[] = [];
+  const from: number[] = [];
+  const to: number[] = [];
+  const add = (unit: string, a: number, b: number): void => { chars.push(unit); from.push(a); to.push(b); };
+  const isDigit = (unit: string | undefined): boolean => unit !== undefined && /^\d$/.test(unit);
+  // Обычные знаки — рядом, как есть; прочие — по одному, вместе с надстрочными.
+  const sign = /[\t\n\r -~\u0401\u0410-\u044F\u0451]+(?!\p{M})|\P{M}\p{M}*|\p{M}+/gu;
+  let zero = 0;
+  for (let m = sign.exec(text); m; m = sign.exec(text)) {
+    const usual = /^[\t\n\r -~\u0401\u0410-\u044F\u0451]+$/.test(m[0]);
+    const plain = usual ? m[0] : plainSign(m[0]);
+    for (let i = 0; i < plain.length; i++) {
+      const a = usual ? m.index + i : m.index;
+      const last = chars[chars.length - 1];
+      if (plain[i] === SEAM && last === SEAM) continue;
+      if (isDigit(plain[i])) {
+        // Где у этого письма ноль: у соседних цифр одного письма он один.
+        const own = text.codePointAt(a)! - Number(plain[i]);
+        if (own !== zero && isDigit(last)) add(SEAM, a, a);
+        zero = own;
+      }
+      add(plain[i], a, usual ? a + 1 : m.index + m[0].length);
+    }
+  }
+  // Точка-двойник («․») между цифрами — тоже шов: иначе номер за ней сошёл бы за дробь.
+  for (let i = 1; i + 1 < chars.length; i++) {
+    if (chars[i] === '.' && text[from[i]] !== '.' && isDigit(chars[i - 1]) && isDigit(chars[i + 1])) chars[i] = SEAM;
+  }
+  return { text: chars.join(''), from, to };
+}
+
+/** Шов — пробел. */
+const spaceSeams = (bare: Bare): Bare => ({ ...bare, text: bare.text.split(SEAM).join(' ') });
+
+/** Шва нет. */
+function joinSeams(bare: Bare): Bare {
+  const keep = (_: unknown, i: number): boolean => bare.text[i] !== SEAM;
+  return { text: bare.text.split(SEAM).join(''), from: bare.from.filter(keep), to: bare.to.filter(keep) };
+}
+
+/** Закрытое место текста и метка на нём. */
+interface Hidden { from: number; to: number; label: string }
+
+const LABEL = /\[+(?:ссылка|email|ник|имя|телефон(?: …\d*)?)\]+/g;
+
+/**
+ * Что закрыла маска: места в тексте — по тому, что она вернула. Оставленные
+ * куски ищутся слева и ещё раз справа; закрытое — от самого левого конца
+ * одного до самого правого начала следующего, то есть с запасом, но не меньше
+ * настоящего. Куски не сошлись с текстом — закрыт он весь.
+ */
+function hiddenBy(mask: (t: string) => string, text: string): Hidden[] {
+  const shown = mask(text);
+  const labels = shown.match(LABEL) ?? [];
+  const kept = shown.split(LABEL);
+  const all: Hidden[] = [{ from: 0, to: text.length, label: '[скрыто]' }];
+  const ends: number[] = [];
+  let at = 0;
+  for (const piece of kept) {
+    const i = text.indexOf(piece, at);
+    if (i < 0) return all;
+    at = i + piece.length;
+    ends.push(at);
+  }
+  const out: Hidden[] = [];
+  at = text.length;
+  for (let k = kept.length - 1; k > 0; k--) {
+    if (at < kept[k].length) return all;
+    at = text.lastIndexOf(kept[k], at - kept[k].length);
+    if (at < ends[k - 1]) return all;
+    out.push({ from: ends[k - 1], to: at, label: labels[k - 1] });
+  }
+  return out;
 }
 
 /**
@@ -321,31 +415,22 @@ function plainDigits(ch: string): string {
  */
 const BARE_EMAIL = /[\p{L}\d._%+\-\u1680]{1,200}@[\p{L}\d.\-\u1680]{1,300}\.\p{L}{2,30}/gu;
 
-/** Текст, где каждая цифра, буква и тире — самые обычные, а невидимого нет. Управляющий символ на экране — пробел. */
-function bareOf(text: string): string {
-  return text
-    .replace(/[\p{Cc}\u1680]/gu, (c) => (/[\t\n\r\v\f]/.test(c) ? c : ' '))
-    // \u0001 после строки выше свободен: им помечено место, где был снятый или заменённый знак.
-    .replace(/[^\P{Nd}0-9]|\p{No}/gu, (c) => `\u0001${plainDigits(c)}\u0001`)
-    // «…» стоит в самой метке «[телефон …4567]», её читает поиск клиента.
-    .replace(/[^…]+/g, (part) => part.normalize('NFKC'))
-    .replace(UNSEEN, '\u0001')
-    .replace(/(\d)\u0001+(?=\d)/g, `$1${SEAM}`)
-    .replace(/\u0001/g, '');
-}
-
 /**
  * Почта и цепочки цифр со швами. Цифры там прятали или писали необычно: где в
- * цепочке номер, гадать незачем — от десяти цифр вырезается вся. Обычные номера
- * найдёт сама маска, после ников и ссылок.
+ * цепочке номер, гадать незачем — от десяти цифр закрывается вся.
  */
-function maskSeamed(bare: string, keepTail: boolean): string {
-  const label = phoneLabel(keepTail);
-  return bare.replace(BARE_EMAIL, '[email]')
-    .replace(PHONE_CANDIDATE, (m) => (m.includes(SEAM) && digitCount(m) >= 10 ? label(m) : m));
+function hiddenWhole(text: string): Hidden[] {
+  const out: Hidden[] = [];
+  const find = (re: RegExp, label: string, fits: (found: string) => boolean): void => {
+    text.replace(re, (found: string, at: number) => {
+      if (fits(found)) out.push({ from: at, to: at + found.length, label });
+      return found;
+    });
+  };
+  find(BARE_EMAIL, '[email]', () => true);
+  find(PHONE_CANDIDATE, '[телефон]', (m) => /\d\u1680+\d/.test(m) && digitCount(m) >= 10);
+  return out;
 }
-
-const joined = (bare: string): string => bare.replace(/\u1680/g, '');
 
 /**
  * Маска по тексту как есть и по нему же «голому» (ревью безопасности #4495).
@@ -354,20 +439,50 @@ const joined = (bare: string): string => bare.replace(/\u1680/g, '');
  * как номер, а маска — нет. Уберёт знак тот, кто печатает текст после маски, —
  * и номер склеится у всех на виду.
  *
- * Второе чтение идёт по исходному тексту, а не по закрытому первым: метка
- * посреди имени или почты спрятала бы от него остаток («[имя] Петров»). Почта
- * и номер ищутся до снятия швов, остальное — после.
+ * Каждое чтение только называет места, а закрывается всё, что назвало хотя бы
+ * одно: найденное первым второе не откроет, что бы ни сделало с соседними
+ * знаками «голое» чтение. Остальной текст остаётся до знака: эмодзи-семья,
+ * «м²», персидское слово.
  *
- * Второе чтение нашло то же самое — отдаётся первое, и текст человека остаётся
- * до знака: эмодзи-семья, «м²», персидское слово. Нашло больше — отдаётся второе.
+ * Чтения стоят по точности: шов — пробел («Иван|Петров», номер рядом с чужим
+ * числом), шва нет («Ив|ан», ссылка целиком), текст как есть, почта и цепочка
+ * цифр целиком.
+ * Метку места даёт первое, что в нём что-то нашло.
  *
- * Предел назван: номер словами, иероглифами («一三») или через буквы и точки
- * маска не узнаёт.
+ * Предел назван: номер словами, иероглифами («一三») или через буквы и точки и
+ * имя с подменёнными буквами (латинская «a» среди русских) маска не узнаёт;
+ * имя и ссылку — если невидимый знак стоит и внутри них, и вместо пробела рядом.
  */
-function masked(text: string, mask: (t: string) => string, keepTail = false): string {
-  const shown = mask(text);
-  const again = mask(joined(maskSeamed(bareOf(text), keepTail)));
-  return again === joined(bareOf(shown)) ? shown : again;
+function masked(text: string, mask: (t: string) => string): string {
+  const seamed = bareOf(text);
+  // Обычный текст читается один раз; исключение — почта русскими буквами.
+  if (seamed.text === text && !hiddenWhole(text).some((h) => /[^ -~]/.test(text.slice(h.from, h.to)))) return mask(text);
+  const spaced = spaceSeams(seamed);
+  const joined = joinSeams(seamed);
+  const inText = (bare: Bare, found: Hidden[]): Hidden[] => found.filter((h) => h.to > h.from)
+    .map((h) => ({ from: bare.from[h.from], to: bare.to[h.to - 1], label: h.label }));
+  const readings = [
+    inText(spaced, hiddenBy(mask, spaced.text)),
+    inText(joined, hiddenBy(mask, joined.text)),
+    hiddenBy(mask, text),
+    inText(seamed, hiddenWhole(seamed.text)),
+  ];
+  const found = readings.flatMap((list, reading) => list.map((h) => ({ ...h, reading }))).sort((a, b) => a.from - b.from || a.to - b.to);
+
+  let out = '';
+  let shownTo = 0;
+  for (let i = 0; i < found.length;) {
+    const { from } = found[i];
+    let { to } = found[i];
+    const labels: string[][] = readings.map(() => []);
+    for (; i < found.length && (found[i].from < to || found[i].from === from); i++) {
+      to = Math.max(to, found[i].to);
+      labels[found[i].reading].push(found[i].label);
+    }
+    out += text.slice(shownTo, from) + (labels.find((l) => l.length > 0) ?? []).join(' ');
+    shownTo = to;
+  }
+  return out + text.slice(shownTo);
 }
 
 export interface RedactOptions {
@@ -382,7 +497,7 @@ export interface RedactOptions {
 
 /** Заменяет email и телефоны на нейтральные плейсхолдеры. */
 export function redactPII(text: string | null | undefined, opts: RedactOptions = {}): string {
-  return text ? masked(text, (t) => maskPII(t, opts), opts.keepPhoneTail === true) : '';
+  return text ? masked(text, (t) => maskPII(t, opts)) : '';
 }
 
 function maskPII(text: string, opts: RedactOptions = {}): string {
@@ -521,7 +636,7 @@ export function cutBeforeRedact(text: string, max: number): { text: string; cut:
  */
 export function redactChatPD(text: string | null | undefined, names: ReadonlyArray<string | null | undefined> = []): string {
   // Известное имя ищется и в том виде, в каком записано, и «голым».
-  const known = names.flatMap((n) => (n ? [n, joined(bareOf(n))] : []));
+  const known = names.flatMap((n) => (n ? [n, joinSeams(bareOf(n)).text, spaceSeams(bareOf(n)).text] : []));
   return text ? masked(text, (t) => maskChatPD(t, known)) : '';
 }
 

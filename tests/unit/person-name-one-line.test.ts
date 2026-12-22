@@ -140,9 +140,10 @@ it('схемы дверей: имя клиента без приведения �
   const REASON: Record<string, string> = {
     'app/api/mesh/sos-relay/route.ts': 'тревога SOS — защищённая зона, правка по слову владельца',
     'app/api/safety/sos/route.ts': 'тревога SOS — защищённая зона, правка по слову владельца',
+    'app/api/safety/register/route.ts': 'контроль выхода — защищённая зона, правка по слову владельца',
   };
   const walk = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(`${dir}/${e.name}`) : e.name.endsWith('.ts') ? [`${dir}/${e.name}`] : []);
-  const NAME = /\b(tourist_name|client_name|customer_name|guest_name|full_name)\s*:\s*z\.string\(\)(?!.*(oneLine|ONE_LINE))/;
+  const NAME = /\b(tourist_name|client_name|customer_name|guest_name|full_name|leader_name|emergency_contact_name)\s*:\s*z\.string\(\)(?!.*(oneLine|ONE_LINE))/;
   const open = [...walk('app/api'), ...walk('lib')].filter((f) => readFileSync(f, 'utf8').split('\n').some((l) => NAME.test(l)));
   expect(open.sort()).toEqual(Object.keys(REASON).sort());
 });

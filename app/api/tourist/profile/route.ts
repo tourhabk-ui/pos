@@ -28,7 +28,7 @@ const UpdateProfileSchema = z.object({
   preferred_group_size: z.string().optional(),
   budget_range: z.string().optional(),
   preferred_seasons: z.array(z.string()).optional(),
-  emergency_contact_name: z.string().optional(),
+  emergency_contact_name: z.string().overwrite(oneLine).optional(),
   emergency_contact_phone: z.string().optional(),
   emergency_contact_relation: z.string().optional(),
   home_address: z.string().optional(),
