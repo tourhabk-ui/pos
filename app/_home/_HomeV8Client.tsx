@@ -136,6 +136,8 @@ export default function HomeV8Client({ data, weather }: { data: HomeV8Data; weat
     if (!d) return;
     if (d.name) setName(d.name);
     if (d.phone) setPhone(d.phone);
+    const picked = (d.chips ?? '').split(',').filter((c) => CHIPS.includes(c));
+    if (picked.length) setChips(Object.fromEntries(picked.map((c) => [c, true])));
   }, []);
   const [sent, setSent] = useState(false);
   // Подтверждение контакта (1551): до него заявка только у менеджера Ведара.
@@ -277,7 +279,7 @@ export default function HomeV8Client({ data, weather }: { data: HomeV8Data; weat
       });
       // Без входа заявку не отправить (слово владельца 14.12): введённое — в
       // черновик вкладки, на экран входа и обратно сюда.
-      if (res.status === 401) { goToLeadLogin('home', { name, phone }); return; }
+      if (res.status === 401) { goToLeadLogin('home', { name, phone, chips: interests.join(',') }); return; }
       if (!res.ok) throw new Error('fail');
       setLeadVerify(parseLeadVerify(await res.json().catch(() => null)));
       setSent(true);

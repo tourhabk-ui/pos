@@ -90,17 +90,6 @@ export function CharterRequestForm({ carrierSlug, carrierName, destinations, ini
   const [phone, setPhone] = useState('');
   const [comment, setComment] = useState('');
   const [pdConsent, setPdConsent] = useState(false);
-  // Вернулись со входа — поля формы на месте (lib/leads/lead-draft).
-  useEffect(() => {
-    const d = takeLeadDraft('charter');
-    if (!d) return;
-    if (d.dateFrom) setDateFrom(d.dateFrom);
-    if (d.dateTo) setDateTo(d.dateTo);
-    if (d.passengers) setPassengers(d.passengers);
-    if (d.name) setName(d.name);
-    if (d.phone) setPhone(d.phone);
-    if (d.comment) setComment(d.comment);
-  }, []);
   const [submitting, setSubmitting] = useState(false);
   // Сервер записал заявку: кнопка показывает галочку перед экраном «принята».
   const [sentOk, setSentOk] = useState(false);
@@ -113,6 +102,21 @@ export function CharterRequestForm({ carrierSlug, carrierName, destinations, ini
     const d2 = q.get('date_to'); if (d2 && /^\d{4}-\d{2}-\d{2}$/.test(d2)) setDateTo(d2);
     const g = q.get('guests') ?? q.get('passengers') ?? q.get('participants');
     if (g && /^\d{1,2}$/.test(g)) setPassengers(g);
+  }, []);
+  // Вернулись со входа — поля формы на месте (lib/leads/lead-draft). Стоит после
+  // чтения адреса: введённое человеком сильнее параметров ссылки.
+  useEffect(() => {
+    const d = takeLeadDraft('charter');
+    if (!d) return;
+    if (d.pick && (d.pick === OTHER || destinations.includes(d.pick))) setPick(d.pick);
+    if (d.custom) setCustom(d.custom);
+    if (d.dateFrom) setDateFrom(d.dateFrom);
+    if (d.dateTo) setDateTo(d.dateTo);
+    if (d.passengers) setPassengers(d.passengers);
+    if (d.name) setName(d.name);
+    if (d.phone) setPhone(d.phone);
+    if (d.comment) setComment(d.comment);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // «Заказать» у другой строки прайса на той же странице: меняется только
@@ -158,7 +162,7 @@ export function CharterRequestForm({ carrierSlug, carrierName, destinations, ini
       });
       // Без входа заявку не отправить (слово владельца 14.12): введённое — в
       // черновик вкладки, на экран входа и обратно сюда.
-      if (res.status === 401) { goToLeadLogin('charter', { dateFrom, dateTo, passengers, name, phone, comment }); return; }
+      if (res.status === 401) { goToLeadLogin('charter', { pick, custom, dateFrom, dateTo, passengers, name, phone, comment }); return; }
       const data: unknown = await res.json().catch(() => null);
       const body = (data && typeof data === 'object' ? data : {}) as {
         success?: unknown; error?: unknown; field?: unknown;

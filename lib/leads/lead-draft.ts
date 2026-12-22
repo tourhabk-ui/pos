@@ -42,6 +42,14 @@ export function takeLeadDraft(form: string): Record<string, string> | null {
   }
 }
 
+/** Есть ли черновик этой формы — не стирая: окно с формой надо сначала открыть. */
+export function hasLeadDraft(form: string): boolean {
+  try { return window.sessionStorage.getItem(draftKey(form)) !== null; } catch (err) {
+    logSwallowedFailure('lead-draft', 'проверка черновика формы', err);
+    return false;
+  }
+}
+
 /** Сохранить введённое и перейти на экран входа с возвратом сюда. */
 export function goToLeadLogin(form: string, fields: DraftFields): void {
   saveLeadDraft(form, fields);
