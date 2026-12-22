@@ -4,8 +4,8 @@
  * POST /api/hub/bookings/create — booking-БАГ: user_id никогда не проставлялся
  * при создании брони, из-за чего lib/recommendations/engine.ts всегда получал
  * пустую историю и показывал одинаковый fallback всем пользователям.
- * Контракт: авторизованный юзер → user_id пишется; гость (без токена) →
- * user_id = null, поведение не меняется (гостевой чек-аут остаётся рабочим).
+ * Контракт: user_id брони — аккаунт сессии. Гостевого чек-аута нет с 14.12
+ * (вход обязателен, tests/unit/lead-login-gate.test.ts).
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -38,13 +38,9 @@ vi.mock('@/lib/integrations/uon', () => ({
   createUonRequest: vi.fn().mockResolvedValue(null),
 }));
 
-// getUserFromRequest (не голый verifyToken) — с P1-фиксом отзыва сессии
-// (аудит 28.08) роут сверяет ещё и user_sessions, поэтому мокается сама
-// точка входа, а не низкоуровневая verifyToken.
-const getUserFromRequestMock = vi.fn();
-vi.mock('@/lib/auth/jwt', () => ({
-  getUserFromRequest: (req: unknown) => getUserFromRequestMock(req),
-}));
+// Токен формы живой: что без него брони нет, судит booking-direct-call-auto-confirm.test.ts (#4477).
+vi.mock('@/lib/bookings/form-token', () => ({ claimBookingFormToken: vi.fn(async () => 'ok' as const) }));
+
 
 import { POST } from '@/app/api/hub/bookings/create/route';
 import { OWN_LIVE_BOOKING_SQL } from '@/lib/bookings/reserve';
@@ -144,44 +140,7 @@ beforeEach(() => {
 });
 
 describe('POST /api/hub/bookings/create — user_id linkage', () => {
-  it('гость без почты — 400 на поле tourist_email, бронь не создаётся (владелец 04.10)', async () => {
-    getUserFromRequestMock.mockResolvedValue(null);
-    const { tourist_email: _drop, ...noEmail } = VALID_BODY;
-    void _drop;
-    const res = await POST(postReq(noEmail));
-    expect(res.status).toBe(400);
-    expect(await res.json()).toMatchObject({ field: 'tourist_email' });
-    expect(clientQueryMock.mock.calls.some(([sql]) => String(sql).includes('INSERT INTO operator_bookings'))).toBe(false);
-  });
-
-  it('внешний гость без pd_consent — 400 на поле pd_consent, бронь не создаётся (01.11)', async () => {
-    getUserFromRequestMock.mockResolvedValue(null);
-    const { pd_consent: _drop, ...noConsent } = VALID_BODY;
-    void _drop;
-    const res = await POST(postReq(noConsent));
-    expect(res.status).toBe(400);
-    expect(await res.json()).toMatchObject({ field: 'pd_consent' });
-    expect(clientQueryMock.mock.calls.some(([sql]) => String(sql).includes('INSERT INTO operator_bookings'))).toBe(false);
-  });
-
-  it('заголовок своей поверхности больше не пропуск: аноним без галочки — 400 на любой из пяти (06.11)', async () => {
-    // До 06.11 X-Vedar-Client пропускал анонима без согласия, и виджет Кузьмича
-    // с подборкой /p/[code] писали имя и телефон без галочки; подделать
-    // заголовок мог кто угодно.
-    getUserFromRequestMock.mockResolvedValue(null);
-    const { pd_consent: _drop, ...noConsent } = VALID_BODY;
-    void _drop;
-    for (const client of ['tour-form', 'cart', 'kuzmich', 'kuzmich-widget', 'selection']) {
-      clientQueryMock.mockClear();
-      const res = await POST(postReq(noConsent, { 'X-Vedar-Client': client }));
-      expect(res.status, client).toBe(400);
-      expect(await res.json(), client).toMatchObject({ field: 'pd_consent' });
-      expect(clientQueryMock.mock.calls.some(([sql]) => String(sql).includes('INSERT INTO operator_bookings')), client).toBe(false);
-    }
-  });
-
   it('заголовок — подпись канала согласия: форма записана словом из словаря, чужое значение — «api»', async () => {
-    getUserFromRequestMock.mockResolvedValue(null);
     const insertParams = (): unknown[] => {
       const call = clientQueryMock.mock.calls.find(([sql]) => String(sql).includes('INSERT INTO operator_bookings'));
       return (call?.[1] as unknown[] | undefined) ?? [];
@@ -205,40 +164,15 @@ describe('POST /api/hub/bookings/create — user_id linkage', () => {
   });
 
   it('вошедший без почты — бронь создаётся: у него есть каналы аккаунта', async () => {
-    getUserFromRequestMock.mockResolvedValue({ userId: 'user-123', email: 'a@b.com', role: 'tourist' });
     const { tourist_email: _drop, ...noEmail } = VALID_BODY;
     void _drop;
-    const res = await POST(postReq(noEmail, { Authorization: 'Bearer faketoken' }));
+    const res = await POST(postReq(noEmail));
     expect(res.status).toBe(200);
   });
 
-  it('авторизованный юзер → user_id пишется в INSERT', async () => {
-    getUserFromRequestMock.mockResolvedValue({ userId: 'user-123', email: 'a@b.com', role: 'tourist' });
-
-    const res = await POST(postReq(VALID_BODY, { Authorization: 'Bearer faketoken' }));
-    expect(res.status).toBe(200);
-
-    expect(insertedValueOf('user_id')).toBe('user-123');
-  });
-
-  it('гость без токена → user_id = null, бронь всё равно создаётся', async () => {
-    getUserFromRequestMock.mockResolvedValue(null);
-
+  it('аккаунт сессии пишется в INSERT', async () => {
     const res = await POST(postReq(VALID_BODY));
     expect(res.status).toBe(200);
-
-    expect(insertedValueOf('user_id')).toBeNull();
-  });
-
-  it('невалидный/просроченный/отозванный токен → user_id = null (fail-open, не 401)', async () => {
-    // getUserFromRequest сам решает «нет» и для битой подписи, и для
-    // валидной подписи с отозванной (signout) сессией — оба случая роуту
-    // видны одинаково: null.
-    getUserFromRequestMock.mockResolvedValue(null);
-
-    const res = await POST(postReq(VALID_BODY, { Authorization: 'Bearer expired' }));
-    expect(res.status).toBe(200);
-
-    expect(insertedValueOf('user_id')).toBeNull();
+    expect(insertedValueOf('user_id')).toBe('u-test');
   });
 });

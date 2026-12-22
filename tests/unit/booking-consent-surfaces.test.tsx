@@ -59,6 +59,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     calls.push([String(url), init]);
     if (String(url) === '/api/p/CODE') return { ok: true, status: 200, json: async () => SELECTION } as Response;
+    if (String(url).includes('/api/hub/bookings/form-token')) return { ok: true, status: 200, json: async () => ({ token: 'form-token-test' }) } as Response;
     if (String(url).includes('/api/hub/bookings/create')) {
       return { ok: true, status: 200, json: async () => ({ id: 77, access_token: 'tok-77' }) } as Response;
     }
@@ -94,7 +95,7 @@ describe('подборка /p/[code]: бронь только с согласи�
     fireEvent.click(submit);
     await waitFor(() => expect(createCalls()).toHaveLength(1));
     const [, init] = createCalls()[0];
-    expect(JSON.parse(String(init?.body))).toMatchObject({ pd_consent: true, tour_id: 51 });
+    expect(JSON.parse(String(init?.body))).toMatchObject({ pd_consent: true, tour_id: 51, form_token: 'form-token-test' });
     expect((init?.headers as Record<string, string>)['X-Vedar-Client']).toBe('selection');
   });
 
@@ -131,7 +132,7 @@ describe('виджет Кузьмича: карточка брони тольк�
     fireEvent.click(submit);
     await waitFor(() => expect(onDone).toHaveBeenCalledWith(77));
     const [, init] = createCalls()[0];
-    expect(JSON.parse(String(init?.body))).toMatchObject({ pd_consent: true, tour_id: 51 });
+    expect(JSON.parse(String(init?.body))).toMatchObject({ pd_consent: true, tour_id: 51, form_token: 'form-token-test' });
     expect((init?.headers as Record<string, string>)['X-Vedar-Client']).toBe('kuzmich-widget');
   });
 
@@ -156,6 +157,19 @@ describe('виджет Кузьмича: карточка брони тольк�
 
 describe('страница /kuzmich: у каждой карточки брони своя галочка', () => {
   const DATA = { tourId: 51, tourTitle: 'Тестовый тур на вулкан', tourPrice: 5000, tourImage: null, operatorName: 'Оператор' };
+
+  it('карточка шлёт согласие и токен формы (#4477)', async () => {
+    const onConfirmed = vi.fn();
+    render(<BookingFormCard data={DATA} onConfirmed={onConfirmed} />);
+    const value = { date: futureDate(), tel: '+79001234567', email: 'ivan@example.com', text: 'Иван Петров' } as Record<string, string>;
+    for (const i of document.querySelectorAll('input')) if (value[i.type]) fireEvent.change(i, { target: { value: value[i.type] } });
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.submit(document.querySelector('form') as HTMLFormElement);
+    await waitFor(() => expect(onConfirmed).toHaveBeenCalled());
+    const [, init] = createCalls()[0];
+    expect(JSON.parse(String(init?.body))).toMatchObject({ pd_consent: true, tour_id: 51, form_token: 'form-token-test' });
+    expect((init?.headers as Record<string, string>)['X-Vedar-Client']).toBe('kuzmich');
+  });
 
   it('подпись второй карточки отмечает согласие во второй, а не в первой', () => {
     render(<><BookingFormCard data={DATA} onConfirmed={vi.fn()} /><BookingFormCard data={DATA} onConfirmed={vi.fn()} /></>);

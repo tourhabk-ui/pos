@@ -50,6 +50,9 @@ function mockApi(slots: Array<{ date: string; free_slots: number }>, create: Cre
     if (String(url).includes('/slots')) {
       return Promise.resolve({ ok: true, json: () => Promise.resolve({ success: true, slots }) });
     }
+    if (String(url).includes('/api/hub/bookings/form-token')) {
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ token: 'form-token-test' }) });
+    }
     if (String(url).includes('/api/hub/bookings/create')) {
       if (create === 'network') return Promise.reject(new TypeError('Failed to fetch'));
       if (create === 'pending') return new Promise(() => {});
@@ -226,6 +229,8 @@ describe('П2: поля, подписи, итог', () => {
     const body = JSON.parse(String((call?.[1] as RequestInit).body)) as Record<string, unknown>;
     expect(body.tourist_email).toBe('ivan@example.com');
     expect(body.pd_consent).toBe(true);
+    // Токен сервера — чем он узнаёт форму Ведара (#4477).
+    expect(body.form_token).toBe('form-token-test');
   });
 
   it('без email заявка не уходит, поле подсвечено', async () => {

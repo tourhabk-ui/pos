@@ -30,6 +30,7 @@ import { LeadContactVerify, parseLeadVerify } from '@/components/leads/LeadConta
 import type { LeadVerifyLinks } from '@/lib/leads/contact-verify';
 import { goToLeadLogin, hasLeadDraft, takeLeadDraft } from '@/lib/leads/lead-draft';
 import { LeadLoginHint } from '@/components/leads/LeadLoginHint';
+import { bookingFormToken } from '@/lib/bookings/form-token-client';
 
 interface BookingFormProps {
   tourId: number;
@@ -426,6 +427,7 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
     const referralCode = agentReferralForBooking(window.location.search, Date.now()) ?? undefined;
 
     try {
+      const formToken = await bookingFormToken(Number(tourId));
       const res = await fetch('/api/hub/bookings/create', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Vedar-Client': 'tour-form' },
@@ -434,6 +436,7 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
           // но форма обязана слать число сама (issue #1769).
           tour_id: Number(tourId),
           ...formData,
+          form_token: formToken,
           tourist_phone: phone,
           // Почта необязательна (решение владельца 24.09): пустую строку не
           // шлём вовсе — сервер ждёт `email().optional()`, и '' он отверг бы

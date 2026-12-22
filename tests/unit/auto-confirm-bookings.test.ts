@@ -15,7 +15,9 @@ vi.mock('@/lib/database', () => ({ query: (...a: unknown[]) => queryMock(...a) }
 vi.mock('@/lib/bookings/booking.service', () => ({ confirmBooking: (...a: unknown[]) => confirmMock(...a) }));
 
 import { autoConfirmIfAllowed, AUTO_CONFIRM_COMMENT } from '@/lib/bookings/auto-confirm';
-import { BOOKING_DIRECT_CALL_SOURCE, bookingConsentSource } from '@/lib/legal/pd-consent';
+
+/** Бронь с формы Ведара: токен погашен дверью (lib/bookings/form-token, #4477). */
+const FORM = { fromVedarForm: true };
 
 beforeEach(() => {
   queryMock.mockReset();
@@ -26,13 +28,19 @@ beforeEach(() => {
 describe('autoConfirmIfAllowed', () => {
   it('оператор включил, дата в расписании — бронь подтверждается', async () => {
     queryMock.mockResolvedValue({ rows: [{ allowed: true }] });
-    expect(await autoConfirmIfAllowed(42, 7, '2099-07-01', 'tour-form')).toBe('confirmed');
+    expect(await autoConfirmIfAllowed(42, 7, '2099-07-01', FORM)).toBe('confirmed');
     expect(confirmMock).toHaveBeenCalledWith('42', null, AUTO_CONFIRM_COMMENT);
+  });
+
+  it('настройка выключена, а дата в расписании есть — ждёт оператора', async () => {
+    queryMock.mockResolvedValueOnce({ rows: [{ allowed: false }] }).mockResolvedValue({ rows: [{ allowed: true }] });
+    expect(await autoConfirmIfAllowed(42, 7, '2099-07-02', FORM)).toBe('new');
+    expect(confirmMock).not.toHaveBeenCalled();
   });
 
   it('настройка выключена или даты нет в расписании — ждёт оператора', async () => {
     queryMock.mockResolvedValue({ rows: [{ allowed: false }] });
-    expect(await autoConfirmIfAllowed(42, 7, '2099-07-02', 'tour-form')).toBe('new');
+    expect(await autoConfirmIfAllowed(42, 7, '2099-07-02', FORM)).toBe('new');
     expect(confirmMock).not.toHaveBeenCalled();
   });
 
@@ -40,7 +48,7 @@ describe('autoConfirmIfAllowed', () => {
   it('дни тура условие не прошли — ждёт оператора; проверен весь срок тура', async () => {
     queryMock.mockResolvedValueOnce({ rows: [{ allowed: true, multi_day_count: 3, duration_hours: null }] })
       .mockResolvedValueOnce({ rows: [{ allowed: false }] });
-    expect(await autoConfirmIfAllowed(42, 7, '2099-07-30', 'tour-form')).toBe('new');
+    expect(await autoConfirmIfAllowed(42, 7, '2099-07-30', FORM)).toBe('new');
     expect(confirmMock).not.toHaveBeenCalled();
     expect(queryMock.mock.calls[1]?.[1]).toEqual([7, '2099-07-30', '2099-08-01', 'platform_capacity']);
   });
@@ -48,43 +56,32 @@ describe('autoConfirmIfAllowed', () => {
   it('дни тура не прочитались — ручное подтверждение и лог', async () => {
     queryMock.mockResolvedValueOnce({ rows: [{ allowed: true }] })
       .mockRejectedValueOnce(Object.assign(new Error('boom'), { code: '57P01' }));
-    expect(await autoConfirmIfAllowed(42, 7, '2099-07-01', 'tour-form')).toBe('new');
+    expect(await autoConfirmIfAllowed(42, 7, '2099-07-01', FORM)).toBe('new');
     expect(confirmMock).not.toHaveBeenCalled();
     expect(console.error).toHaveBeenCalled();
   });
 
   it('база не ответила — не подтверждение, а ручное подтверждение и лог', async () => {
     queryMock.mockRejectedValue(Object.assign(new Error('boom'), { code: '57P01' }));
-    expect(await autoConfirmIfAllowed(42, 7, '2099-07-01', 'tour-form')).toBe('new');
+    expect(await autoConfirmIfAllowed(42, 7, '2099-07-01', FORM)).toBe('new');
     expect(confirmMock).not.toHaveBeenCalled();
     expect(console.error).toHaveBeenCalled();
   });
 
-  // Пункт 0.1 плана броней (ответ владельца 06.12 на вопрос 5): бронь прямого
-  // вызова адреса, а не формы Ведара, автомат не подтверждает, даже когда
+  // Вариант 2 вопроса 5 плана броней (решение владельца 22.12, #4477): дверь
+  // отвечает сама, с формы ли бронь. Не с формы — автомата нет, даже когда
   // оператор включил настройку и дата есть в расписании.
-  it('бронь прямого вызова — ждёт оператора, настройку даже не читает', async () => {
+  it('бронь не с формы Ведара — ждёт оператора, настройку даже не читает', async () => {
     queryMock.mockResolvedValue({ rows: [{ allowed: true }] });
-    expect(bookingConsentSource(null)).toBe(BOOKING_DIRECT_CALL_SOURCE);
-    expect(await autoConfirmIfAllowed(42, 7, '2099-07-01', bookingConsentSource(null))).toBe('new');
-    expect(await autoConfirmIfAllowed(42, 7, '2099-07-01', bookingConsentSource('чужое'))).toBe('new');
+    expect(await autoConfirmIfAllowed(42, 7, '2099-07-01', { fromVedarForm: false })).toBe('new');
     expect(queryMock).not.toHaveBeenCalled();
     expect(confirmMock).not.toHaveBeenCalled();
-  });
-
-  it('каждая форма Ведара — канал не прямого вызова, автомат для неё работает', async () => {
-    queryMock.mockResolvedValue({ rows: [{ allowed: true }] });
-    for (const client of ['tour-form', 'cart', 'kuzmich', 'kuzmich-widget', 'selection']) {
-      confirmMock.mockClear();
-      expect(await autoConfirmIfAllowed(42, 7, '2099-07-01', bookingConsentSource(client)), client).toBe('confirmed');
-      expect(confirmMock, client).toHaveBeenCalledTimes(1);
-    }
   });
 
   it('подтверждение упало — бронь остаётся new, отказ в логе', async () => {
     queryMock.mockResolvedValue({ rows: [{ allowed: true }] });
     confirmMock.mockRejectedValue(new Error('переход запрещён'));
-    expect(await autoConfirmIfAllowed(42, 7, '2099-07-01', 'tour-form')).toBe('new');
+    expect(await autoConfirmIfAllowed(42, 7, '2099-07-01', FORM)).toBe('new');
     expect(console.error).toHaveBeenCalled();
   });
 });

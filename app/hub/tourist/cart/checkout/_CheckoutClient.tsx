@@ -11,6 +11,7 @@ import {
 import { useCart, type CartItem } from '@/contexts/CartContext';
 import TourDateField from '@/components/marketplace/TourDateField';
 import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
+import { bookingFormToken } from '@/lib/bookings/form-token-client';
 
 /**
  * Чекаут корзины: контакты — один раз, дата/участники — на каждый тур.
@@ -103,6 +104,7 @@ export default function CheckoutClient() {
       if (!form.booking_date) continue;
 
       try {
+        const formToken = await bookingFormToken(item.tourId);
         const res = await fetch('/api/hub/bookings/create', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'X-Vedar-Client': 'cart' },
@@ -115,6 +117,7 @@ export default function CheckoutClient() {
             participants_count: parseInt(form.participants_count) || 1,
             special_requests: form.special_requests || undefined,
             pd_consent: pdConsent,
+            form_token: formToken,
           }),
         });
 
@@ -141,11 +144,11 @@ export default function CheckoutClient() {
             : 'Не удалось создать заявку';
           setResults(prev => ({ ...prev, [item.tourId]: { status: 'error', message: msg } }));
         }
-      } catch {
-        setResults(prev => ({
-          ...prev,
-          [item.tourId]: { status: 'error', message: 'Ошибка сети. Попробуйте ещё раз.' },
-        }));
+      } catch (err) {
+        // Свои слова (токен формы не выдан, тур снят) — как есть; прочее — связь.
+        const said = err instanceof Error && /[А-Яа-яЁё]/.test(err.message) ? err.message : 'Ошибка сети. Попробуйте ещё раз.';
+        console.error('[cart-checkout] заявка не отправлена', err);
+        setResults(prev => ({ ...prev, [item.tourId]: { status: 'error', message: said } }));
       }
     }
 

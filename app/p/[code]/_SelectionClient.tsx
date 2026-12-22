@@ -5,6 +5,7 @@ import { MapPin, Clock, Shield, AlertTriangle, Phone, ChevronRight, Users, Copy 
 import { platformAcceptsPayments } from '@/lib/payments/accepting';
 import { goToLeadLogin, takeLeadDraft } from '@/lib/leads/lead-draft';
 import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
+import { bookingFormToken } from '@/lib/bookings/form-token-client';
 
 interface TourItem {
   item_id: string;
@@ -240,6 +241,7 @@ export default function SelectionClient({ code }: { code: string }) {
     setSending(true);
     setBookErr(null);
     try {
+      const formToken = await bookingFormToken(Number(bookTour.tour_id));
       const res = await fetch('/api/hub/bookings/create', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Vedar-Client': 'selection' },
@@ -251,6 +253,7 @@ export default function SelectionClient({ code }: { code: string }) {
           participants_count: people,
           booking_date:       date,
           pd_consent:         pdConsent,
+          form_token:         formToken,
         }),
       });
       // Бронь — только после входа (слово владельца 14.12): введённое — в
