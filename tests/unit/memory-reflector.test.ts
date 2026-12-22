@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { formatEpisodesForSynthesis, parseInsights } from '@/lib/agents/memory-reflector';
+import { hasPII } from '@/lib/security/pii-redact';
 import type { MemoryEntry } from '@/lib/agents/memory/agent-memory';
 
 function entry(value: Record<string, unknown>, over: Partial<MemoryEntry> = {}): MemoryEntry {
@@ -29,6 +30,30 @@ describe('formatEpisodesForSynthesis', () => {
     expect(out).toContain('trends: рост вертолётных');
     expect(out).toContain('price: 15000');
     expect(out).not.toContain('empty');
+  });
+
+  // 23.12: на проде стадия отвечала empty_corpus — форму записи разведки по
+  // расписанию (domain/summary) рефлектор не читал.
+  it('читает записи разведки по расписанию: домен и вывод; наши планы сигналом не считаются', () => {
+    const out = formatEpisodesForSynthesis([
+      entry({ domain: 'travel_tech', summary: 'Туристы чаще бронируют через ИИ-агентов', urgency: 'notable', action_items: ['проверить MCP', { text: 'обновить фид', done: true }], signal_count: 4 }, { key: 'intel_travel_tech_2026-12-22_21' }),
+    ]);
+    expect(out).toContain('travel_tech (notable) — Туристы чаще бронируют через ИИ-агентов');
+    expect(out).not.toMatch(/проверить MCP|обновить фид|object Object/);
+    expect(out).toContain('2026-06-29');
+  });
+
+  it('телефон и почта из сводки в корпус модели не попадают', () => {
+    const out = formatEpisodesForSynthesis([
+      entry({ domain: 'local', summary: 'Сплав 13000 рублей, звонить +79990000000, почта test@example.com' }),
+      entry({ group_title: 'Гиды', signals: ['места есть, +7 999 000-00-00'] }),
+    ]);
+    expect(out).toContain('13000');
+    expect(hasPII(out)).toBe(false);
+  });
+
+  it('служебная отметка дайджеста (только числа) материалом не считается', () => {
+    expect(formatEpisodesForSynthesis([entry({ slug: 'scout/2026-12-22', signals: 12, sources: ['RSS'] })])).toBe('');
   });
 
   it('skips episodes with no usable content', () => {

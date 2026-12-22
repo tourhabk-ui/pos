@@ -48,7 +48,7 @@ import { summaryEnabledFor } from '@/lib/seat-requests/summary';
 import { bookingChatActionsEnabledFor, leadChatActionsEnabledFor } from '@/lib/bookings/chat-owner-press';
 import { detectEmergency } from '@/lib/safety/sos-detector';
 import { isWatchTrigger } from '@/lib/kuzmich/watch-flow';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeLine } from '@/lib/text/escape-html';
 import { fmtKamchatka, kamchatkaDate, shiftDate } from '@/lib/analytics/kamchatka-day';
 import { liveSeatsForItem, loadDepartures } from '@/lib/operators/live-seats';
 import { parseCabinetPress, type CabinetPress, type DigestMode, type RemindWhen, type TouchOutcome } from '@/lib/chat-cabinet/payload';
@@ -523,7 +523,7 @@ async function taskDone(c: Ctx, channel: CabinetChannel, taskId: string, nowMs: 
   try {
     const r = await completeTask(c.ctx.partnerId, taskId, c.ctx.userId, pool, 'partner_user');
     notice = r.outcome === 'done'
-      ? (channel === 'max' ? `Готово: «${escapeHtml(r.task.title)}».` : 'Задача отмечена выполненной.')
+      ? (channel === 'max' ? `Готово: «${escapeLine(r.task.title)}».` : 'Задача отмечена выполненной.')
       : TASK_GONE;
   } catch (err) {
     logFail('отметка задачи', err);
@@ -546,7 +546,7 @@ async function taskTomorrow(c: Ctx, channel: CabinetChannel, taskId: string, now
       notice = !moved
         ? TASK_GONE
         : channel === 'max'
-          ? `Перенёс «${escapeHtml(moved.title)}» на завтра, 10:00.`
+          ? `Перенёс «${escapeLine(moved.title)}» на завтра, 10:00.`
           : 'Задача перенесена на завтра, 10:00.';
     }
   } catch (err) {
@@ -666,7 +666,7 @@ async function vehicleActive(c: Ctx, press: Extract<CabinetPress, { kind: 'vehic
     if (r.code === 'db_error') return noticeScreen(CABINET_TEXT.dbFailed);
     return fleetView(c, 'Эта машина не найдена среди ваших — ничего не изменено.');
   }
-  const title = escapeHtml(r.value.title);
+  const title = escapeLine(r.value.title);
   return fleetView(c, press.active ? `«${title}» снова на линии.` : `«${title}» снята с линии: на витрине её нет.`);
 }
 

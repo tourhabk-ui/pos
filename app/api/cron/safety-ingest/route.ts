@@ -46,7 +46,7 @@ import {
 } from '@/lib/services/safety/source-health';
 import { UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
 import { tgSend } from '@/lib/notifications/tg-send';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeHtml, escapeLine } from '@/lib/text/escape-html';
 
 /**
  * Статус источника по его результату: канал жив, если прислал хоть один
@@ -737,7 +737,7 @@ async function dispatchPushAlerts(): Promise<{ dispatched: number; suppressed: n
         // случае, и следующий прогон повторит и пуш, и тревогу.
         await tgSend(
           'safety-ingest',
-          `КРИТИЧНО: Push-алерт не доставлен\n${escapeHtml(alert.title)}\nПодписок: ${result.total}, доставлено: 0, ошибок: ${result.failed}\nТуристы без предупреждения. Проверь VAPID и push_subscriptions.`,
+          `КРИТИЧНО: Push-алерт не доставлен\n${escapeLine(alert.title)}\nПодписок: ${result.total}, доставлено: 0, ошибок: ${result.failed}\nТуристы без предупреждения. Проверь VAPID и push_subscriptions.`,
         );
         continue;
       }

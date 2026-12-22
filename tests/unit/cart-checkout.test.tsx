@@ -49,6 +49,11 @@ function setupFetch() {
     if (u.includes('/slots')) {
       return Promise.resolve({ ok: true, json: () => Promise.resolve({ success: true, slots: [] }) });
     }
+    if (u.includes('/api/hub/bookings/form-token')) {
+      // Токен на каждый тур свой: им сервер узнаёт форму Ведара (#4477).
+      const { tour_id } = JSON.parse(init!.body!) as { tour_id: number };
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ token: `token-of-${tour_id}` }) });
+    }
     if (u.includes('/api/hub/bookings/create')) {
       const body = JSON.parse(init!.body!) as { tour_id: number };
       return createHandler(body).then(r => ({
@@ -111,6 +116,8 @@ describe('Чекаут корзины', () => {
     expect(createCalls).toHaveLength(2);
     const bodies = createCalls.map(([, init]) => JSON.parse((init as { body: string }).body));
     expect(bodies.map(b => b.tour_id).sort()).toEqual([1, 2]);
+    // На каждый тур — свой токен формы (#4477).
+    for (const b of bodies) expect(b.form_token).toBe(`token-of-${b.tour_id}`);
     expect(bodies[0].tourist_name).toBe('Иван Иванов');
     expect(bodies[0].participants_count).toBe(1);
 
@@ -153,6 +160,24 @@ describe('Чекаут корзины', () => {
       .filter(([u]) => String(u).includes('bookings/create'))
       .at(-1)![1] as { body: string }).body);
     expect(lastBody.tour_id).toBe(2);
+  });
+
+  it('токен формы не выдан — слова сервера у этого тура, бронь на него не отправлена', async () => {
+    createHandler = () => Promise.resolve({ status: 200, json: { booking_id: 501 } });
+    const usual = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((url: string, init?: { body?: string }) => {
+      if (String(url).includes('/form-token') && JSON.parse(init!.body!).tour_id === 2) {
+        return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve({ error: 'Тур не найден или снят с витрины.' }) });
+      }
+      return usual(url, init);
+    });
+    await fillFormAndDates();
+    const submit = screen.getByRole('button', { name: /Оформить заявки/ });
+    await waitFor(() => expect(submit).not.toBeDisabled());
+    fireEvent.click(submit);
+    expect(await screen.findByText('Тур не найден или снят с витрины.')).toBeInTheDocument();
+    const sent = fetchMock.mock.calls.filter(([u]) => String(u).includes('bookings/create')).map(([, init]) => JSON.parse((init as { body: string }).body).tour_id);
+    expect(sent).toEqual([1]);
   });
 
   it('429 на втором → цикл прерван, честное сообщение «Оформлено 1 из 2»', async () => {

@@ -44,7 +44,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { timingSafeCompare } from '@/lib/security/timing-safe';
 import { getCronSecret } from '@/lib/auth/cron';
 import { pool } from '@/lib/db-pool';
-import { a2aAgentKind, type A2aAgentKind } from '@/lib/a2a/agent-kind';
+import { a2aAgentKind, A2A_AGENT_KIND_RULE_ID, type A2aAgentKind } from '@/lib/a2a/agent-kind';
+import { PROBE_CLIENT_NAMES } from '@/lib/mcp/probe-clients';
 import { clientRegion, CHINA_REGION_LABEL } from '@/lib/mcp/china-clients';
 import { RU_REGION_LABEL } from '@/lib/mcp/ru-clients';
 import { WRITE_TOOL_NAMES, CHANGE_TOOL_NAMES } from '@/lib/mcp/public-tools';
@@ -63,6 +64,8 @@ export const CAVEATS = [
   'вызовы инструментов через MCP считает mcp-census; обходчиков визиток и манифестов — agent-entry-census',
   'external_tools — только сообщения A2A с вызовом инструмента (DataPart); вопросы текстом Кузьмичу в них не входят; tool: null — имя инструмента в журнал не записано',
   'named_like_ours — имя начинается с «vedar», в списке проверок его нет: чьи это программы, перепись не знает; в числе внешних они есть',
+  'kind_rule.id — отпечаток правила рода (список проверок и образцы имён): другой id у соседнего прогона значит, что разница по родам может быть от смены правила, а не трафика; так было между прогонами 215 и 217 (22.12, #4487)',
+  'first_seen и last_seen — по времени Камчатки (time_zone), generated_at — UTC',
   'client_blocked и client_rate_limited — наши отказы 403 и 429 по lib/a2a/client-throttle, в protocol_errors и sends не входят (отказанное сообщение до диспетчера не дошло); external_without_refused — внешние без этих отказов, как в сводке суток',
 ] as const;
 
@@ -284,6 +287,10 @@ export async function GET(request: NextRequest) {
       ok: true,
       window_days: days,
       generated_at: new Date().toISOString(),
+      // Метки времени агентов — по Камчатке (AT TIME ZONE в запросе); называем зону, а не оставляем угадывать.
+      time_zone: 'Asia/Kamchatka',
+      // Правило рода называет себя: сравнивать прогоны можно только при одном id.
+      kind_rule: { id: A2A_AGENT_KIND_RULE_ID, probe_names: PROBE_CLIENT_NAMES.length },
       window_total: summary.window_total,
       // Пусто за окно — не «никто не ходит», пока не видно, с какого дня журнал ведётся.
       empty: summary.window_total === 0,

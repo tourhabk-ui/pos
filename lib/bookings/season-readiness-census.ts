@@ -63,7 +63,7 @@ import { responseStats } from '@/lib/crm/inbox';
 import { RESPONSE_MIN_SAMPLE, RESPONSE_WINDOW_DAYS } from '@/lib/crm/inbox-kinds';
 import { KAMCHATKA_UTC_OFFSET_HOURS, kamchatkaDate } from '@/lib/analytics/kamchatka-day';
 import { WATCHDOG_MESSAGE_LIMIT } from '@/lib/agents/watchdog-message';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeLine } from '@/lib/text/escape-html';
 
 export const SEASON_READINESS_AGENT_ID = 'season-readiness-census';
 
@@ -677,7 +677,7 @@ function companyBlock(c: CompanyReadiness): string {
       + (c.any_day_no_season > 0 ? `, без записанного сезона — ${c.any_day_no_season}` : '') + '.'
     : null;
   return [
-    `<b>${escapeHtml(c.name)}</b> — туров на витрине ${c.live_tours}`,
+    `<b>${escapeLine(c.name)}</b> — туров на витрине ${c.live_tours}`,
     datesLine(c.dates),
     ...(anyDay ? [anyDay] : []),
     GOAL_WORDS(c),

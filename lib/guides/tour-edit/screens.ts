@@ -8,7 +8,7 @@
  */
 
 import { tourTextLines } from './text-ask';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeHtml, escapeLine } from '@/lib/text/escape-html';
 import { cabinetNavRows, type CabinetButton, type CabinetScreen } from '@/lib/chat-cabinet/screens';
 import { cabinetPayload, TOUR_DATES_MAX_PAGE } from '@/lib/chat-cabinet/payload';
 import { ruShort } from '@/lib/analytics/kamchatka-day';
@@ -70,11 +70,11 @@ export function shortTourName(title: string): string {
 
 export const FORMAT_LINES = (name: string): string[] => [
   'Править текст тура — одним сообщением, тур и поле через двоеточие:',
-  `• <code>${escapeHtml(name)}: описание: …</code>`,
-  `• <code>${escapeHtml(name)}: анонс: …</code> — короткая строка под названием`,
-  `• <code>${escapeHtml(name)}: цена 16000</code>`,
-  `• <code>${escapeHtml(name)}: программа:</code> и шаги с новой строки: «1. Дорога: выезд в 7:00…»`,
-  `• <code>${escapeHtml(name)}: что взять: ботинки, куртка, перчатки</code>`,
+  `• <code>${escapeLine(name)}: описание: …</code>`,
+  `• <code>${escapeLine(name)}: анонс: …</code> — короткая строка под названием`,
+  `• <code>${escapeLine(name)}: цена 16000</code>`,
+  `• <code>${escapeLine(name)}: программа:</code> и шаги с новой строки: «1. Дорога: выезд в 7:00…»`,
+  `• <code>${escapeLine(name)}: что взять: ботинки, куртка, перчатки</code>`,
   '• ещё поля: название, что включено, не входит, безопасность.',
   'Я покажу, что было и что станет, — запишется только после кнопки «Сохранить».',
 ];
@@ -109,7 +109,7 @@ export function myToursScreen(tours: readonly ChatTour[], siteBase: string, noti
   const lines: string[] = [];
   if (notice) lines.push(notice);
   lines.push('<b>Мои туры</b>');
-  for (const t of tours) lines.push(`• ${escapeHtml(t.title)} — ${storefrontWords(t)} · ${priceWords(t.basePrice, t.priceUnit)}`);
+  for (const t of tours) lines.push(`• ${escapeLine(t.title)} — ${storefrontWords(t)} · ${priceWords(t.basePrice, t.priceUnit)}`);
   lines.push('Нажмите тур: даты, правка текста и цены, на сайт или с сайта. «Новый тур» — завести ещё один.');
   return screen(lines, [...tours.slice(0, 12).map((t) => [{ text: buttonText(t.title), payload: cabinetPayload.tour(t.id) }]), NEW_TOUR_ROW]);
 }
@@ -130,7 +130,7 @@ export function tourScreen(t: ChatTour, siteBase: string, notice?: string | null
   if (notice) lines.push(notice);
   const onSite = gate === 'unknown' ? t.isActive && t.isPublished : gate.onStorefront;
   lines.push(
-    `<b>${escapeHtml(t.title)}</b>`,
+    `<b>${escapeLine(t.title)}</b>`,
     `Состояние: ${gate === 'unknown' ? storefrontWords(t) : ownTourStateWords(gate.onStorefront)}. Цена: ${priceWords(t.basePrice, t.priceUnit)}.`,
     `Группа: ${t.maxParticipants === null ? 'не записана' : `до ${t.maxParticipants} чел.`}`,
     `Анонс — ${filled(t, 'short_description')}; описание — ${filled(t, 'description')}; программа — ${filled(t, 'program')}.`,
@@ -152,7 +152,7 @@ export function tourScreen(t: ChatTour, siteBase: string, notice?: string | null
   } else if (gate.onStorefront) {
     publish.push({ text: 'Снять с сайта', payload: cabinetPayload.tourUnpublish(t.id), intent: 'negative' });
   } else if (gate.blockers.length > 0) {
-    lines.push('Чего не хватает до сайта:', ...gate.blockers.map((b) => `• ${escapeHtml(publishBlockerLabel(b))}`));
+    lines.push('Чего не хватает до сайта:', ...gate.blockers.map((b) => `• ${escapeLine(publishBlockerLabel(b))}`));
   } else {
     lines.push(t.isPublished
       ? 'До сайта всего хватает: «Вернуть на сайт» — и тур снова увидят туристы.'
@@ -171,7 +171,7 @@ export function tourScreen(t: ChatTour, siteBase: string, notice?: string | null
 export function hintScreen(t: ChatTour): CabinetScreen {
   return screen(
     [
-      `<b>${escapeHtml(t.title)}</b> — правка текста`, ...FORMAT_LINES(shortTourName(t.title)),
+      `<b>${escapeLine(t.title)}</b> — правка текста`, ...FORMAT_LINES(shortTourName(t.title)),
       'Весь текст тура сразу — документом Word (.docx) в диалог с ботом в MAX: разложу по полям и покажу, что было и что станет.',
     ],
     [[{ text: '‹ Тур', payload: cabinetPayload.tour(t.id) }]],
@@ -193,7 +193,7 @@ function renderValue(field: EditField, v: unknown, max: number, unit: string | n
     out = (v as TourProgramStep[]).map((s, i) => {
       const text = s.text ?? '';
       if (text.length > PREVIEW_STEP_MAX) clipped = true;
-      return `${i + 1}. <b>${escapeHtml(s.title)}</b>${text ? ` — ${escapeHtml(clip(text, PREVIEW_STEP_MAX))}` : ''}`;
+      return `${i + 1}. <b>${escapeLine(s.title)}</b>${text ? ` — ${escapeHtml(clip(text, PREVIEW_STEP_MAX))}` : ''}`;
     }).join('\n');
   } else if (Array.isArray(v)) {
     out = v.map((x) => `• ${escapeHtml(String(x))}`).join('\n');
@@ -241,7 +241,7 @@ export function previewScreen(args: {
   if (args.changedNotice) {
     lines.push('Пока черновик ждал, это поле тура изменили (на сайте или другой кнопкой). Ничего не записал — вот что в нём сейчас.');
   }
-  lines.push(`<b>${escapeHtml(tour.title)}</b> — ${FIELD_LABEL[field]}`);
+  lines.push(`<b>${escapeLine(tour.title)}</b> — ${FIELD_LABEL[field]}`);
   if (field === 'base_price') {
     lines.push(`Было: ${priceWords(typeof args.liveValue === 'number' ? args.liveValue : null, tour.priceUnit)}`);
     lines.push(`Станет: <b>${priceWords(Number(args.newValue), tour.priceUnit)}</b>`);
@@ -282,7 +282,7 @@ export function savedScreen(args: {
   back?: DatesBack;
 }): CabinetScreen {
   const url = `${base(args.siteBase)}${tourPath({ id: args.tourId, slug: args.slug })}`;
-  const what = `${FIELD_LABEL[args.field].toLowerCase()} тура «${escapeHtml(args.title)}»`;
+  const what = `${FIELD_LABEL[args.field].toLowerCase()} тура «${escapeLine(args.title)}»`;
   const lines = args.pending
     // «На сайте — сразу» при правке на проверке было бы неправдой.
     ? [`Принято: ${what}.`, escapeHtml(args.pending)]
@@ -350,7 +350,7 @@ export function tourTextScreen(t: ChatTour, siteOwnUrl: string, back: DatesBack 
 export function noticeWithTours(text: string, tours: readonly ChatTour[] | null, back: DatesBack = 'tour'): CabinetScreen {
   const lines = [text];
   if (tours && tours.length) {
-    lines.push('Ваши туры:', ...tours.slice(0, 30).map((t) => `• ${escapeHtml(t.title)}`));
+    lines.push('Ваши туры:', ...tours.slice(0, 30).map((t) => `• ${escapeLine(t.title)}`));
     lines.push(...FORMAT_LINES(shortTourName(tours[0]!.title)));
   }
   return screen(lines, [backRow(back, null)]);
@@ -416,7 +416,7 @@ export function datesScreen(args: { tour: ChatTour; days: readonly TourDay[]; pa
   const { tour, days, page } = args;
   const lines: string[] = [];
   if (args.notice) lines.push(args.notice);
-  lines.push(`<b>${escapeHtml(tour.title)}</b> — даты`, scheduleKindLine(tour));
+  lines.push(`<b>${escapeLine(tour.title)}</b> — даты`, scheduleKindLine(tour));
   const anyDay = tour.scheduleKind === 'any_day';
   const buttons: CabinetButton[] = [];
   let vedarShown = false;

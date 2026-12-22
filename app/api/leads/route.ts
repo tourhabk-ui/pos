@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
+import { oneLine } from '@/lib/security/one-line';
 import { pool } from '@/lib/db-pool';
 import { telegramService } from '@/lib/notifications/telegram';
 import { requireRole } from '@/lib/auth/middleware';
@@ -36,7 +37,7 @@ type LeadOriginRow = LeadOriginInput & Record<string, unknown>;
 const leadLimiter = createRateLimiter({ windowMs: 60_000, max: 5 }); // 5 заявок/мин с одного IP
 
 const LeadSchema = z.object({
-  name:         z.string().min(2, 'Укажите имя').max(120),
+  name:         z.string().overwrite(oneLine).min(2, 'Укажите имя').max(120),
   // Телефон (E.164) или ник Telegram — lib/leads/lead-phone (14.12: прежде
   // проходила любая строка от 7 символов, даже 0000000). Записывается
   // нормализованный вид.
@@ -50,8 +51,8 @@ const LeadSchema = z.object({
   }),
   comment:      z.string().max(1000).optional(),
   route_id:     z.string().uuid().optional(),
-  route_title:  z.string().max(255).optional(),
-  source_url:   z.string().max(500).optional(),
+  route_title:  z.string().overwrite(oneLine).max(255).optional(),
+  source_url:   z.string().overwrite(oneLine).max(500).optional(),
   source_data:  z.record(z.string(), z.unknown()).optional(),
   partner_slug: z.string().max(100).optional(), // widget embed: resolve to operator_id
   // Согласие на обработку ПД. Обязательно и обязано быть именно true: форма
@@ -329,7 +330,7 @@ export async function POST(req: NextRequest) {
 }
 
 function escHtml(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return oneLine(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 // ── Авто-обработка лида: AI квалифицирует + подбирает туры + уведомляет ──────

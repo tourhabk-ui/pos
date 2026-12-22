@@ -11,6 +11,7 @@
 
 import { pool } from '@/lib/db-pool';
 import { publicTourSql } from '@/lib/tours/public-visibility';
+import { howConfirmedFor } from '@/lib/bookings/how-confirmed';
 import { tourKeepsSchedule } from '@/lib/seat-requests/service';
 import { getPublicBaseUrl } from '@/lib/config';
 import { tourPath } from '@/lib/tours/tour-url';
@@ -1227,7 +1228,7 @@ async function onRequestWindow(
     ...runs.map((r) => `- ${r.from === r.to ? dayIn(r.from, today)
       : `${r.from.slice(0, 4) === r.to.slice(0, 4) ? shortDate(r.from) : dayIn(r.from, today)}–${dayIn(r.to, today)}`}: ${runWord}, ${r.label}`),
     'Числа мест у тура без календаря нет — дату и группу подтверждает оператор. '
-      + 'create_booking_request с датой отправит ему заявку в мессенджер, ответ — до 2 часов. Не обещай, что место закреплено, до его ответа.',
+      + 'Заявку на дату отправляет create_booking_request; дойдёт ли она до оператора напрямую — в строке «Как подтвердится» ниже. Не обещай, что место закреплено, до его ответа.',
     ...(people !== null && tour.base_price != null
       ? [`Итог — сумма, которую посчитает заявка на эту дату и число людей (правила цены тура). ${GROUP_TOTAL_EXCLUDES_SENTENCE}`]
       : ['Итоговую сумму за группу на дату даёт этот же инструмент с параметром people.']),
@@ -1548,7 +1549,8 @@ export async function getTourAvailabilityForKuzmich(args: AvailabilityArgs): Pro
   const body = await availabilityForTour(tour, args, dateFrom, today);
   const head = choice.kind === 'ambiguous' ? [ambiguityNote(tourQuery, choice.candidates)] : [];
   const tail = choice.kind === 'one' ? await samePlaceOffersLine(choice.tour) : '';
-  return [...head, body, ...(tail ? [tail] : [])].join('\n');
+  // Как подтвердится заявка и свежи ли даты — до заявки, а не после (#4478).
+  return [...head, body, await howConfirmedFor(tour.id), ...(tail ? [tail] : [])].join('\n');
 }
 
 async function availabilityForTour(

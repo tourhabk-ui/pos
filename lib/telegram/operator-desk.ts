@@ -5,7 +5,7 @@
  */
 
 import { pool } from '@/lib/db-pool';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeHtml, escapeLine } from '@/lib/text/escape-html';
 import { priceWithUnitWords } from '@/lib/tours/price-label';
 import { publicTourSql } from '@/lib/tours/public-visibility';
 import { tourPath } from '@/lib/tours/tour-url';
@@ -44,7 +44,7 @@ export function operatorReplyMarkup(): {
 }
 
 export function operatorBoundText(name: string, channel: 'telegram' | 'max' = 'telegram'): string {
-  const who = escapeHtml(name);
+  const who = escapeLine(name);
   const contacts = channel === 'max'
     ? 'Имя и телефон туриста приходят в этот чат.'
     : 'Имя и телефон туриста в этот чат не приходят — их принимает MAX.';
@@ -128,7 +128,7 @@ export function operatorToursText(tours: ReadonlyArray<{ title: string; price: s
   }
   const lines = ['<b>Мои туры и цены</b>', 'Цена — как в каталоге.'];
   for (const tour of tours) {
-    lines.push(`• ${escapeHtml(tour.title)} — ${tour.price ? escapeHtml(tour.price) : 'цена не указана'}`);
+    lines.push(`• ${escapeLine(tour.title)} — ${tour.price ? escapeHtml(tour.price) : 'цена не указана'}`);
     lines.push(escapeHtml(tour.url));
   }
   // Правка цены фразой (09.11, lib/guides/tour-edit): «было → станет», пишет только кнопка.

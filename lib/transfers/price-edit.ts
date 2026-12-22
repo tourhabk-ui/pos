@@ -14,7 +14,7 @@
  * сайте формой.
  */
 
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeHtml, escapeLine } from '@/lib/text/escape-html';
 import {
   formatRub, rateLabel, vehicleKindWord, type CharterRateUnit, type CharterVehicleKind,
 } from '@/lib/transfers/charter-format';
@@ -224,7 +224,7 @@ export function charterPriceDbErrorText(): string {
 
 export function charterPriceSavedText(row: { label: string; livePrice: number; draftPrice: number; live: boolean }): string {
   const lines = [
-    `Черновик записан: ${escapeHtml(row.label)}. На сайте пока прежняя цена — новая появится после одобрения.`,
+    `Черновик записан: ${escapeLine(row.label)}. На сайте пока прежняя цена — новая появится после одобрения.`,
     `Новая цена за машину: ${formatRub(row.draftPrice)}. Сейчас в прайсе: ${formatRub(row.livePrice)}.`,
   ];
   if (!row.live) lines.push('Эта строка сейчас скрыта с сайта; черновик цены её не показывает — вернуть строку можно в кабинете на сайте.');

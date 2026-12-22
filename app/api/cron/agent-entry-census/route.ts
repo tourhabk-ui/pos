@@ -60,7 +60,7 @@ const MAX_DAYS = 90;
 interface FamilyRow { family: string; hits: number }
 interface PathRow { path: string; family: string; hits: number }
 interface DayRow { day: string; hits: number }
-interface BoundsRow { first_day: string | null; last_day: string | null; total: number }
+interface BoundsRow { first_day: string | null; last_day: string | null; total: number; time_zone: string | null }
 
 export function readDays(raw: string | null): number {
   const n = Number(raw ?? DEFAULT_DAYS);
@@ -106,7 +106,8 @@ export async function GET(request: NextRequest) {
         [days],
       ),
       pool.query<BoundsRow>(
-        `SELECT MIN(day)::text AS first_day, MAX(day)::text AS last_day, COALESCE(SUM(hits), 0)::int AS total
+        `SELECT MIN(day)::text AS first_day, MAX(day)::text AS last_day, COALESCE(SUM(hits), 0)::int AS total,
+                current_setting('TimeZone') AS time_zone
            FROM agent_entry_hits`,
       ),
     ]);
@@ -118,7 +119,7 @@ export async function GET(request: NextRequest) {
       vendor: vendorOf.get(family) ?? null,
       hits: families.find((f) => f.family === family)?.hits ?? 0,
     }));
-    const b = bounds.rows[0] ?? { first_day: null, last_day: null, total: 0 };
+    const b = bounds.rows[0] ?? { first_day: null, last_day: null, total: 0, time_zone: null };
 
     return NextResponse.json({
       ok: true,
@@ -127,6 +128,8 @@ export async function GET(request: NextRequest) {
       // Пусто за окно — не «никто не ходит», пока не видно, с какого дня
       // счётчик вообще считает.
       empty: windowTotal === 0,
+      // Сутки счётчика — CURRENT_DATE базы: зона названа из самой базы, не угадана (22.12).
+      time_zone: b.time_zone,
       counter_first_day: b.first_day,
       counter_last_day: b.last_day,
       counter_total_all_time: b.total,

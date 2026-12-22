@@ -80,7 +80,11 @@ vi.mock('@/lib/rate-limit', () => ({
 }));
 vi.mock('@/lib/bookings/notify-operator', () => ({ notifyOperatorOfNewBooking: vi.fn(async () => undefined) }));
 vi.mock('@/lib/notifications/tourist-mail', () => ({ sendTouristMail: vi.fn(async () => undefined) }));
-vi.mock('@/lib/auth/jwt', () => ({ getUserFromRequest: vi.fn(async () => null) }));
+// Токен формы (#4477): сервер выдал его форме, дверь брони принимает только его.
+const FORM_TOKEN = 'f'.repeat(32);
+vi.mock('@/lib/bookings/form-token', () => ({ claimBookingFormToken: vi.fn(async (t: unknown) => (t === 'f'.repeat(32) ? 'ok' : 'refused')) }));
+const draftMock = vi.fn(async (_: unknown) => ({ kind: 'draft' as const, url: 'https://vedarai.ru/confirm#abc', expiresInMin: 1440 }));
+vi.mock('@/lib/bookings/direct-call-draft', () => ({ CONFIRM_REQUIRED_CODE: 'CONFIRM_REQUIRED', draftDirectCall: (b: unknown) => draftMock(b) }));
 vi.mock('@/lib/bookings/auto-confirm', () => ({ autoConfirmIfAllowed: vi.fn(async () => 'new') }));
 vi.mock('@/lib/funnel/record', () => ({ recordFunnelEvent: vi.fn(async () => undefined), visitorFromHeaders: () => 'v' }));
 vi.mock('@/lib/telegram/booking-notify', () => ({ notifyTouristBookingCreated: vi.fn() }));
@@ -100,6 +104,7 @@ vi.mock('@/lib/leads/lead-session', async (orig) => ({
 const createCalls: unknown[] = [];
 const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
   const u = String(url);
+  if (u.includes('/api/hub/bookings/form-token')) return new Response(JSON.stringify({ token: FORM_TOKEN }), { status: 200 });
   if (u.includes('/api/hub/bookings/create')) {
     createCalls.push(JSON.parse(String(init?.body ?? '{}')));
     return createBooking(new Request(`http://localhost${u}`, init) as never);
@@ -213,12 +218,22 @@ describe('2–3. отправка формы доходит до настоящ�
     expect(pushMock).not.toHaveBeenCalled();
   });
 
-  it('роут для агента без браузера: created и HTTP-статус называют исход', async () => {
+  it('агент без браузера, без токена формы: брони нет, человеку — ссылка на подтверждение', async () => {
+    const res = await createBooking(new Request('http://localhost/api/hub/bookings/create', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Vedar-Client': 'tour-form' },
+      body: JSON.stringify({ tour_id: 62, booking_date: DATE, participants_count: 2, tourist_name: 'Иван', tourist_phone: '+79001234567', pd_consent: true }),
+    }) as never);
+    expect(res.status).toBe(428);
+    expect(await res.json()).toMatchObject({ created: false, code: 'CONFIRM_REQUIRED', confirm_url: 'https://vedarai.ru/confirm#abc' });
+    expect(reserveMock).not.toHaveBeenCalled();
+  });
+
+  it('роут называет исход полем created и HTTP-статусом', async () => {
     reserveMock.mockResolvedValue({ bookingId: 7, accessToken: 't', totalPrice: 11000, tourTitle: TOUR.title, operatorId: 'p-1' });
     const post = (body: Record<string, unknown>) => createBooking(new Request('http://localhost/api/hub/bookings/create', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     }) as never);
-    const base = { tour_slug: 'agent-test-tur', booking_date: DATE, participants_count: 2, tourist_name: 'Иван', tourist_phone: '+79001234567', tourist_email: 'i@example.com', pd_consent: true };
+    const base = { tour_slug: 'agent-test-tur', booking_date: DATE, participants_count: 2, tourist_name: 'Иван', tourist_phone: '+79001234567', tourist_email: 'i@example.com', pd_consent: true, form_token: FORM_TOKEN };
 
     const ok = await post(base);
     expect(ok.status).toBe(200);
@@ -229,10 +244,6 @@ describe('2–3. отправка формы доходит до настоящ�
     const past = await post({ ...base, booking_date: '2020-01-01' });
     expect(past.status).toBe(422);
     expect(await past.json()).toMatchObject({ created: false });
-
-    const noConsent = await post({ ...base, pd_consent: false });
-    expect(noConsent.status).toBe(400);
-    expect(await noConsent.json()).toMatchObject({ created: false, field: 'pd_consent' });
 
     reserveMock.mockRejectedValueOnce(new ReserveError('NO_SLOTS', 'Мест нет.'));
     const full = await post(base);

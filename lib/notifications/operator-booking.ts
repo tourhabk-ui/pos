@@ -11,6 +11,7 @@
  */
 
 import { sendPdAlert } from '@/lib/notifications/pd-alert';
+import { oneLine } from '@/lib/security/one-line';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import { notifyTeam } from '@/lib/operators/team-notify';
 import { getPublicBaseUrl } from '@/lib/config';
@@ -36,8 +37,9 @@ async function tgSend(chatId: string, text: string): Promise<void> {
   }
 }
 
+/** Подставленное значение — одна строка: иначе имя «Иван⏎Телефон: …» вписало бы в уведомление свой номер. */
 function esc(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return oneLine(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 export interface BookingNotifyPayload {
@@ -59,7 +61,7 @@ export interface BookingNotifyPayload {
    */
   operator_phone?: string | null;
   operator_email?: string | null;
-  via?: string; // 'website' | 'website_auto_confirmed' | 'website_direct' | 'direct_contact' | 'api' | 'agent' | 'seat_request'
+  via?: string; // 'website' | 'website_auto_confirmed' | 'direct_contact' | 'api' | 'agent' | 'seat_request'
   /**
    * Кабинет оператора (partners.id). Есть — копия уходит и активным менеджерам
    * его команды с подключённым мессенджером (CRM 2г-4, lib/operators/team-notify).
@@ -111,7 +113,6 @@ export async function notifyNewBooking(payload: BookingNotifyPayload): Promise<O
   const viaLabel: Record<string, string> = {
     website: 'Сайт',
     website_auto_confirmed: 'Сайт — подтверждена автоматически (ваша настройка: дата из расписания, места есть)',
-    website_direct: 'Прислана программой напрямую, а не с формы сайта — подтвердите сами: автоподтверждение на такие заявки не действует',
     direct_contact: 'Телефон/мессенджер',
     api: 'API',
     agent: 'Агент платформы (за клиента)',

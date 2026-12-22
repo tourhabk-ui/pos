@@ -29,7 +29,7 @@
 
 import type { PartnerChatContext } from '@/lib/kuzmich/operator-chat';
 import { guideSellsOwnTours } from '@/lib/roles/role-menu';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeHtml, escapeLine } from '@/lib/text/escape-html';
 import { getPublicBaseUrl } from '@/lib/config';
 import { kamchatkaDate, shiftDate } from '@/lib/analytics/kamchatka-day';
 import { failedScreen, noticeScreen, type CabinetScreen } from '@/lib/chat-cabinet/screens';
@@ -186,8 +186,8 @@ async function tourTextAnswer(partner: PartnerChatContext, ask: TextAsk): Promis
   const head = ask.tourWords === null
     ? 'Какой тур? Напишите «текст тура» и название, например «текст тура Горелый».'
     : pick.kind === 'missing'
-      ? `Тур «${escapeHtml(ask.tourWords)}» не нашёл среди ваших. Напишите «текст тура» и название из списка.`
-      : `Под «${escapeHtml(ask.tourWords)}» подходит несколько туров — уточните название.`;
+      ? `Тур «${escapeLine(ask.tourWords)}» не нашёл среди ваших. Напишите «текст тура» и название из списка.`
+      : `Под «${escapeLine(ask.tourWords)}» подходит несколько туров — уточните название.`;
   return noticeWithTours(head, named, back);
 }
 
@@ -380,13 +380,13 @@ async function onSitePress(partnerId: string, tourId: string, publish: boolean, 
   }
   let notice: string;
   switch (r.outcome) {
-    case 'published': notice = `Опубликовано: «${escapeHtml(r.title)}» на сайте — ${site.replace(/\/$/, '')}${tourPath({ id: tourId, slug: r.slug })}`; break;
-    case 'requested': notice = `«${escapeHtml(r.title)}» отправлен на проверку. Туристы увидят тур после одобрения администратором — о решении напишу сюда.`; break;
-    case 'already_requested': notice = `«${escapeHtml(r.title)}» уже ждёт проверки администратором — второй раз отправлять не нужно.`; break;
-    case 'already_on': notice = `«${escapeHtml(r.title)}» уже на сайте — ничего не менял.`; break;
-    case 'blocked': notice = `Не опубликовал «${escapeHtml(r.title)}»: тур остался черновиком, не хватает того, что ниже.`; break;
-    case 'unpublished': notice = `Снято с сайта: «${escapeHtml(r.title)}» — теперь черновик, туристы его не видят. Брони и даты не тронуты.`; break;
-    case 'already_off': notice = `«${escapeHtml(r.title)}» и так не на сайте — ничего не менял.`; break;
+    case 'published': notice = `Опубликовано: «${escapeLine(r.title)}» на сайте — ${site.replace(/\/$/, '')}${tourPath({ id: tourId, slug: r.slug })}`; break;
+    case 'requested': notice = `«${escapeLine(r.title)}» отправлен на проверку. Туристы увидят тур после одобрения администратором — о решении напишу сюда.`; break;
+    case 'already_requested': notice = `«${escapeLine(r.title)}» уже ждёт проверки администратором — второй раз отправлять не нужно.`; break;
+    case 'already_on': notice = `«${escapeLine(r.title)}» уже на сайте — ничего не менял.`; break;
+    case 'blocked': notice = `Не опубликовал «${escapeLine(r.title)}»: тур остался черновиком, не хватает того, что ниже.`; break;
+    case 'unpublished': notice = `Снято с сайта: «${escapeLine(r.title)}» — теперь черновик, туристы его не видят. Брони и даты не тронуты.`; break;
+    case 'already_off': notice = `«${escapeLine(r.title)}» и так не на сайте — ничего не менял.`; break;
   }
   const t = await readEditTour(partnerId, tourId);
   if (t.outcome !== 'ok') return noticeScreen(notice);

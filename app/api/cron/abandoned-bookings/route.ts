@@ -31,6 +31,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import { oneLine } from '@/lib/security/one-line';
 import { pool } from '@/lib/db-pool';
 import { reachFrom, type PartnerReachRow } from '@/lib/partners/reach';
 import { timingSafeCompare } from '@/lib/security/timing-safe';
@@ -124,7 +125,7 @@ export async function GET(req: NextRequest) {
         '',
         `Автоматически отменится через ${Math.max(0, 24 - hoursAgo)} ч.`,
       ];
-      const text = [...common.slice(0, 3), `Турист: ${escHtml(row.tourist_name)}`, ...common.slice(3)].join('\n');
+      const text = [...common.slice(0, 3), `Турист: ${escHtml(oneLine(row.tourist_name))}`, ...common.slice(3)].join('\n');
       const stub = [...common, 'Имя туриста — в MAX и в кабинете.'].join('\n');
 
       if (dryRun) { reminded++; continue; }

@@ -12,7 +12,7 @@
  * Флаг тот же, что у /сводки (summaryEnabledFor). Без ПД туриста.
  */
 import { pool } from '@/lib/db-pool';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeHtml, escapeLine } from '@/lib/text/escape-html';
 import { answerPayload } from '@/lib/seat-requests/core';
 
 /** Лимит текста сообщения MAX (POST/PUT /messages). */
@@ -83,7 +83,7 @@ export function nextRequestCard(r: NextPending, answerUrl: string | null): { tex
   const deadlineLocal = r.deadlineAt.toLocaleTimeString('ru-RU', { timeZone: 'Asia/Kamchatka', hour: '2-digit', minute: '2-digit' });
   const text = [
     '<b>Запрос мест</b>',
-    `«${escapeHtml(r.title)}», ${r.tourDate}, ${r.participants} чел.`,
+    `«${escapeLine(r.title)}», ${r.tourDate}, ${r.participants} чел.`,
     `Ответ до ${deadlineLocal} (Камчатка). «Есть места» — бронь сразу.`,
   ].join('\n');
   const buttons: CardButton[][] = [[

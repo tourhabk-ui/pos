@@ -30,6 +30,10 @@
  * место однодневного тура и на последнее место третьего дня трёхдневного —
  * выигрывает ровно один, второй получает отказ с датой своего дня.
  *
+ * Токен формы брони (#4477): кому, на какой тур, на сколько и сколько раз он
+ * годится, решает один UPDATE — и две разом пришедшие отправки одного токена
+ * дают одну бронь. Без токена роут кладёт черновик, а не бронь.
+ *
  * Своя база `booking_writers_test`. Запуск ТРЕБУЕТ базы:
  * KERNEL_PG_TEST_URL=postgresql://user:pass@host/db. Без неё файл честно
  * пропускается — «не прогнано», а не «прошло».
@@ -68,6 +72,19 @@ vi.mock('@/lib/auth', async (importOriginal) => {
     },
   };
 });
+
+// Дверь брони с сайта входит через requireLeadSession — тем же заголовком теста.
+vi.mock('@/lib/auth/jwt', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/auth/jwt')>()),
+  getUserFromRequest: async (req: Request) => {
+    const user = req.headers.get('x-test-user');
+    return user ? { userId: user, role: 'tourist', email: `${user}@test.local` } : null;
+  },
+}));
+// Письма и сообщения о брони — наружу; здесь проверяется запись.
+vi.mock('@/lib/bookings/notify-operator', () => ({ notifyOperatorOfNewBooking: vi.fn(async () => undefined) }));
+vi.mock('@/lib/notifications/tourist-mail', () => ({ sendTouristMail: vi.fn(async () => undefined) }));
+vi.mock('@/lib/telegram/booking-notify', () => ({ notifyTouristBookingCreated: vi.fn() }));
 
 const PG_URL = process.env.KERNEL_PG_TEST_URL ?? '';
 const withPg = PG_URL ? describe : describe.skip;
@@ -964,6 +981,121 @@ withPg('общая вставка и гейт брони на настоящем
       const both = await Promise.all([1, 2].map(() =>
         attempt(() => reserveBooking({ ...base, tourId: Number(tourId), date: '2098-10-01', userId: gleb }))));
       expect(both.sort()).toEqual(['DUPLICATE', 'ok']);
+    });
+  });
+
+  describe('токен формы брони (#4477, решение владельца 22.12)', () => {
+    async function account(email: string): Promise<string> {
+      const r = await pool.query<{ id: string }>(
+        `INSERT INTO users (email, name, password_hash, role) VALUES ($1, 'Турист', 'x', 'tourist') RETURNING id::text AS id`,
+        [email],
+      );
+      return r.rows[0]!.id;
+    }
+    async function issued(user: string, tour = Number(tourId)): Promise<string> {
+      const { issueBookingFormToken } = await import('@/lib/bookings/form-token');
+      const r = await issueBookingFormToken(user, tour);
+      if (r.kind !== 'ok') throw new Error(`токен не выдан: ${r.kind}`);
+      return r.token;
+    }
+
+    it('годится один раз, своему аккаунту, на свой тур и до срока; причина отказа одна', async () => {
+      const { claimBookingFormToken, issueBookingFormToken } = await import('@/lib/bookings/form-token');
+      const [anna, boris] = [await account('form-anna@test.local'), await account('form-boris@test.local')];
+      const tour = Number(tourId);
+      const other = Number((await pool.query<{ id: string }>(
+        `INSERT INTO operator_tours (operator_id, title, base_price, max_participants, is_active, is_published, activity_type, difficulty)
+         VALUES ($1, 'Другой тур', 9000, 4, TRUE, TRUE, 'hiking', 'easy') RETURNING id::text AS id`, [operatorId],
+      )).rows[0]!.id);
+
+      const token = await issued(anna);
+      // Чужая попытка токен не портит: он остаётся живым для своего аккаунта.
+      expect(await claimBookingFormToken(token, boris, tour)).toBe('refused');
+      expect(await claimBookingFormToken(token, anna, other)).toBe('refused');
+      expect(await claimBookingFormToken(token, anna, tour)).toBe('ok');
+      expect(await claimBookingFormToken(token, anna, tour)).toBe('refused');
+
+      const late = await issued(anna);
+      await pool.query(`UPDATE booking_form_tokens SET expires_at = NOW() - INTERVAL '1 second' WHERE used_at IS NULL`);
+      expect(await claimBookingFormToken(late, anna, tour)).toBe('refused');
+
+      // В базе только sha256, срок — два часа; просроченное сутки назад убирает следующая выдача.
+      await pool.query(`UPDATE booking_form_tokens SET expires_at = NOW() - INTERVAL '25 hours'`);
+      const fresh = await issued(boris);
+      const rows = await pool.query<{ token_hash: string; min: number }>(
+        `SELECT token_hash, ROUND(EXTRACT(EPOCH FROM (expires_at - created_at)) / 60)::int AS min FROM booking_form_tokens`,
+      );
+      expect(rows.rows).toHaveLength(1);
+      expect(rows.rows[0]!.token_hash).toMatch(/^[0-9a-f]{64}$/);
+      expect(rows.rows[0]!.token_hash).not.toContain(fresh);
+      expect(rows.rows[0]!.min).toBe(120);
+
+      expect(await issueBookingFormToken(anna, 999_999_999)).toEqual({ kind: 'no_tour' });
+    });
+
+    it('восемь отправок одного токена разом — погасила одна', async () => {
+      const { claimBookingFormToken } = await import('@/lib/bookings/form-token');
+      const vera = await account('form-vera@test.local');
+      const token = await issued(vera);
+      const all = await Promise.all(Array.from({ length: 8 }, () => claimBookingFormToken(token, vera, Number(tourId))));
+      expect(all.filter((r) => r === 'ok')).toHaveLength(1);
+      expect(all.filter((r) => r === 'refused')).toHaveLength(7);
+    });
+
+    it('дверь брони: две отправки одного токена — одна бронь и одна ссылка; без токена брони нет и места свободны', async () => {
+      const { POST } = await import('@/app/api/hub/bookings/create/route');
+      const { NextRequest } = await import('next/server');
+      const gleb = await account('form-gleb@test.local');
+      const send = (date: string, form_token?: string) => POST(new NextRequest('https://vedarai.ru/api/hub/bookings/create', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-vedar-client': 'tour-form', 'x-test-user': gleb },
+        body: JSON.stringify({
+          tour_id: Number(tourId), tourist_name: 'Глеб', tourist_phone: '+79140001144', tourist_email: 'form-gleb@test.local',
+          participants_count: 2, booking_date: date, pd_consent: true, ...(form_token ? { form_token } : {}),
+        }),
+      }));
+      const bookings = async (date: string) => (await pool.query<{ n: number }>(
+        `SELECT COUNT(*)::int AS n FROM operator_bookings WHERE operator_tour_id = $1 AND booking_date = $2::date`, [tourId, date],
+      )).rows[0]!.n;
+      const drafts = async () => (await pool.query<{ args: Record<string, unknown>; tool: string }>(
+        `SELECT tool, args FROM mcp_pending_requests WHERE args->>'phone' = '+79140001144'`,
+      )).rows;
+
+      const token = await issued(gleb);
+      const both = await Promise.all([send('2097-06-01', token), send('2097-06-01', token)]);
+      expect(both.map((r) => r.status).sort()).toEqual([200, 428]);
+      expect(await bookings('2097-06-01')).toBe(1);
+
+      // Заголовок формы без токена: места на этот день остаются свободны.
+      const forged = await send('2097-07-01');
+      expect(forged.status).toBe(428);
+      expect(await bookings('2097-07-01')).toBe(0);
+      const rows = await drafts();
+      expect(rows).toHaveLength(2);
+      expect(rows.map((r) => r.tool)).toEqual(['create_booking_request', 'create_booking_request']);
+      expect(rows.map((r) => r.args.date).sort()).toEqual(['2097-06-01', '2097-07-01']);
+    });
+
+    it('черновик прямого вызова уходит после «Отправить»: заявка оператору с согласием человека, а не бронь', async () => {
+      const { draftDirectCall } = await import('@/lib/bookings/direct-call-draft');
+      const { sendPendingRequest } = await import('@/lib/mcp/pending-confirm');
+      vi.stubEnv('MCP_HASH_SALT', 'соль-теста-броней');
+      const day = '2097-08-01';
+      await pool.query(`INSERT INTO tour_availability (operator_tour_id, date, available_slots) VALUES ($1, $2::date, 4)`, [tourId, day]);
+      // Группа и имя — на границе того, что пропускает черновик: заявка обязана их принять.
+      const draft = await draftDirectCall({ tourId: Number(tourId), date: day, participants: 4, name: 'Д'.repeat(120), phone: '89140001155', isSelf: false });
+      if (draft.kind !== 'draft') throw new Error(`черновика нет: ${draft.kind}`);
+      const token = draft.url.split('#')[1]!;
+      await pool.query(`UPDATE mcp_pending_requests SET opened_at = NOW() - INTERVAL '1 minute' WHERE args->>'phone' = '89140001155'`);
+      const sent = await sendPendingRequest(token, { ip: '203.0.113.77', consentIp: '203.0.113.77', userAgent: 'browser', proof: 'browser' });
+      expect(sent, JSON.stringify(sent)).toMatchObject({ kind: 'sent', created: true });
+      vi.unstubAllEnvs();
+      const leads = await pool.query<{ status: string; operator_id: string; pd_consent_source: string }>(
+        `SELECT status, operator_id::text, pd_consent_source FROM leads WHERE phone = '+79140001155'`,
+      );
+      expect(leads.rows).toEqual([{ status: 'new', operator_id: operatorId, pd_consent_source: 'request-page' }]);
+      const bookings = await pool.query(`SELECT 1 FROM operator_bookings WHERE operator_tour_id = $1 AND booking_date = $2::date`, [tourId, day]);
+      expect(bookings.rows).toHaveLength(0);
     });
   });
 

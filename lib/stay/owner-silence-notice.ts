@@ -25,7 +25,7 @@ import { inTime, otherStaysLines, sendGuestMax } from '@/lib/stay/other-stays-no
 import { loadOtherStays } from '@/lib/stay/other-stays';
 import { SILENCE_CALL_RU, silenceHuman, stayAnswerDeadlineSql, type SilenceDelivery } from '@/lib/stay/owner-silence';
 import { ruDate } from '@/lib/stay/stay-request';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeLine } from '@/lib/text/escape-html';
 
 const LOG = '[stay-owner-silence]';
 
@@ -91,13 +91,13 @@ type Stays = Awaited<ReturnType<typeof loadOtherStays>> | null;
 export function guestSilenceText(r: SilentRow, stays: Stays): string {
   const delivery: SilenceDelivery = r.owner_got_it ? 'owner' : 'platform';
   const lines = [
-    `<b>Ответа по заявке пока нет — «${escapeHtml(r.accommodation_name)}»</b>`,
+    `<b>Ответа по заявке пока нет — «${escapeLine(r.accommodation_name)}»</b>`,
     `С ${ruDate(r.check_in)} по ${ruDate(r.check_out)}, гостей: ${r.guests}. Это сообщение Ведара. ${silenceHuman(delivery)}`,
     SILENCE_CALL_RU,
-    `Спросить самому можно по телефону на карточке: ${escapeHtml(`${getPublicBaseUrl()}/accommodations/${r.accommodation_id}`)}`,
+    `Спросить самому можно по телефону на карточке: ${escapeLine(`${getPublicBaseUrl()}/accommodations/${r.accommodation_id}`)}`,
   ];
   if (stays?.state === 'ok') {
-    lines.push('', `<b>Другое жильё на ваши даты — ${escapeHtml(stays.zoneName)}</b>`, ...otherStaysLines(stays.items, r.guests));
+    lines.push('', `<b>Другое жильё на ваши даты — ${escapeLine(stays.zoneName)}</b>`, ...otherStaysLines(stays.items, r.guests));
   }
   return lines.join('\n');
 }
@@ -105,8 +105,8 @@ export function guestSilenceText(r: SilentRow, stays: Stays): string {
 /** Менеджеру, без имени и телефона гостя. */
 export function managerSilenceText(r: SilentRow, told: 'max' | 'page'): string {
   return [
-    `Нет ответа хозяина жилья на заявку <code>${escapeHtml(r.id)}</code>: срок вышел.`,
-    `Объект: ${escapeHtml(r.accommodation_name)} · с ${ruDate(r.check_in)} по ${ruDate(r.check_out)} · гостей: ${r.guests}`,
+    `Нет ответа хозяина жилья на заявку <code>${escapeLine(r.id)}</code>: срок вышел.`,
+    `Объект: ${escapeLine(r.accommodation_name)} · с ${ruDate(r.check_in)} по ${ruDate(r.check_out)} · гостей: ${r.guests}`,
     r.owner_got_it ? 'Заявка хозяину доставлена. Мог ответить гостю звонком — этого Ведар не видит.' : 'Хозяину заявка в MAX не дошла — передайте её ему.',
     told === 'max' ? 'Гостю сообщено в MAX.' : 'В MAX гостю сообщение не ушло: он увидит это, только если откроет страницу заявки. Позвоните ему.',
   ].join('\n');

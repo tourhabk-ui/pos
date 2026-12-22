@@ -33,7 +33,7 @@ import { UNATTENDED_LEAD_STATUSES } from '@/lib/types/statuses';
 import { WIDGET_CHAT_PSEUDO_LEAD_SQL } from '@/lib/leads/widget-chat-pseudo';
 import { readDaySummary } from '@/lib/analytics/day-summary';
 import type { Metric } from '@/lib/analytics/day-summary-types';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeLine } from '@/lib/text/escape-html';
 import { VEDAR_SEATS_ADMIN_CHAT_NOTE, vedarSeatsChatTag } from '@/lib/tours/seats-origin';
 import { ADMIN_LEAD_BUTTONS, adminBookingOpenButtons, adminLeadOpenButtons } from '@/lib/max/admin-actions';
 import { adminQueueButton } from '@/lib/roles/role-menu';
@@ -157,7 +157,7 @@ export async function readOpenDates(nowMs: number = Date.now()): Promise<AdminRe
   // Строки с пометкой «число назвал Ведар»: объяснение к ним — одно, в шапке.
   const tagged: string[] = [];
   for (const t of tours) {
-    const who = `${escapeHtml(t.operator ?? 'оператор не указан')} · ${escapeHtml(t.title)}`;
+    const who = `${escapeLine(t.operator ?? 'оператор не указан')} · ${escapeLine(t.title)}`;
     try {
       const slots = await fetchAvailabilityForTour(t.id, from, to, cache);
       if (slots.length === 0) {
@@ -229,9 +229,9 @@ export async function readPendingBookings(): Promise<AdminReply> {
   const items = rows.map((r, i) => {
     const age = r.age_h >= 48 ? `ждёт ${r.age_h} ч — оператор молчит больше двух суток`
       : r.age_h >= 24 ? `ждёт ${r.age_h} ч — больше суток` : `ждёт ${r.age_h} ч`;
-    const who = [r.tourist_name, r.tourist_phone].filter(Boolean).map(escapeHtml).join(', ') || 'контакт не записан';
-    return `${i < ADMIN_LEAD_BUTTONS ? `${i + 1}.` : '•'} №${r.id} · ${escapeHtml(r.title ?? 'тур удалён')} · `
-      + `${escapeHtml(r.operator ?? 'оператор не указан')} · ${dm(r.booking_date)} · ${r.participants} чел · ${who} · ${age}`;
+    const who = [r.tourist_name, r.tourist_phone].filter(Boolean).map(escapeLine).join(', ') || 'контакт не записан';
+    return `${i < ADMIN_LEAD_BUTTONS ? `${i + 1}.` : '•'} №${r.id} · ${escapeLine(r.title ?? 'тур удалён')} · `
+      + `${escapeLine(r.operator ?? 'оператор не указан')} · ${dm(r.booking_date)} · ${r.participants} чел · ${who} · ${age}`;
   });
   const head = [`<b>Ждут подтверждения оператора: ${total}</b>${total > rows.length ? ` (показаны ${rows.length} старших)` : ''}`];
   return {
@@ -278,9 +278,9 @@ export async function readWaitingLeads(): Promise<AdminReply> {
   const total = rows[0].total;
   // Номер строки — номер кнопки «Заявка N» под списком (первые ADMIN_LEAD_BUTTONS).
   const items = rows.map((r, i) => {
-    const who = [r.name, r.phone].filter(Boolean).map(escapeHtml).join(', ') || 'контакт не записан';
-    const what = r.route_title ? escapeHtml(r.route_title) : r.kind ? escapeHtml(r.kind) : 'без темы';
-    const to = r.addressee ? `оператору ${escapeHtml(r.addressee)}` : 'без адресата';
+    const who = [r.name, r.phone].filter(Boolean).map(escapeLine).join(', ') || 'контакт не записан';
+    const what = r.route_title ? escapeLine(r.route_title) : r.kind ? escapeLine(r.kind) : 'без темы';
+    const to = r.addressee ? `оператору ${escapeLine(r.addressee)}` : 'без адресата';
     const age = r.age_h >= 2 ? `ждёт ${r.age_h} ч — больше двух часов` : 'меньше двух часов';
     return `${i < ADMIN_LEAD_BUTTONS ? `${i + 1}.` : '•'} ${who} · ${what} · ${to} · ${age}`;
   });
@@ -372,11 +372,11 @@ export async function readHealth(): Promise<AdminReply> {
   const when = row.age_min < 60 ? `${row.age_min} мин назад` : `${Math.floor(row.age_min / 60)} ч назад`;
   const late = row.age_min > 85 ? ' — дольше обычного, сторож мог остановиться' : '';
   const verdict = row.status === 'success' ? 'всё проверено'
-    : row.status === 'partial' ? `проверено не всё: ${escapeHtml(row.error_msg ?? 'причина не записана')}`
-      : `прогон упал: ${escapeHtml(row.error_msg ?? 'причина не записана')}`;
+    : row.status === 'partial' ? `проверено не всё: ${escapeLine(row.error_msg ?? 'причина не записана')}`
+      : `прогон упал: ${escapeLine(row.error_msg ?? 'причина не записана')}`;
   const alerts = row.alerts === null ? 'тревоги в прогоне не записаны'
     : row.alerts === 0 ? 'тревог нет'
-      : `тревог: ${row.alerts} (${(row.alert_types ?? []).filter(Boolean).map(escapeHtml).join(', ') || 'виды не записаны'})`;
+      : `тревог: ${row.alerts} (${(row.alert_types ?? []).filter(Boolean).map(escapeLine).join(', ') || 'виды не записаны'})`;
   return {
     text: [`<b>Сторож платформы</b>: последний прогон ${when}${late}.`, `• ${verdict};`, `• ${alerts}.`,
       'Подробно — в админке, раздел «Здоровье».'].join('\n'),

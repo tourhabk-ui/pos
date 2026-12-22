@@ -45,7 +45,7 @@ import { notifyOperatorOfNewBooking } from '@/lib/bookings/notify-operator';
 import { encrypt, decrypt } from '@/lib/encryption';
 import { telegramBot, maxBot } from '@/lib/partners/channel-link';
 import { normalizePhone } from '@/lib/mcp/normalize-phone';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeLine } from '@/lib/text/escape-html';
 import type { PdConsentRecord } from '@/lib/legal/pd-consent';
 import {
   SEAT_REQUEST_DEADLINE_MS, answerPayload, effectiveStatus, hashStatusToken,
@@ -378,7 +378,7 @@ export async function createSeatRequest(input: CreateSeatRequestInput): Promise<
   });
 
   const answerUrl = operatorAnswerUrl(requestId);
-  const what = `«${escapeHtml(tour.title)}», ${input.date}, ${input.participants} чел.`;
+  const what = `«${escapeLine(tour.title)}», ${input.date}, ${input.participants} чел.`;
   const deadlineLocal = deadlineAt.toLocaleTimeString('ru-RU', { timeZone: 'Asia/Kamchatka', hour: '2-digit', minute: '2-digit' });
   // Текст БЕЗ ПД: сообщение уходит и в MAX, и в Telegram-заглушку. Через дверь
   // pd-alert он идёт ради кнопок MAX и строгой доставки названному адресату.

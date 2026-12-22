@@ -64,6 +64,66 @@ describe('страница /kuzmich', () => {
     fireEvent.keyDown(box, { key: 'Enter' });
   };
 
+  it('после ответа к нижнему краю экрана встаёт конец чата, а не блок под чатом', async () => {
+    const calls: Array<{ el: Element; block: unknown }> = [];
+    Element.prototype.scrollIntoView = function scrollIntoView(this: Element, o?: boolean | ScrollIntoViewOptions) {
+      calls.push({ el: this, block: typeof o === 'object' ? o.block : o });
+    };
+    hang = false;
+    render(<KuzmichClient />);
+    await waitFor(() => expect(screen.getByPlaceholderText(/Спросите про тур/)).toBeTruthy());
+    ask('Погода на Авачинском?');
+    await waitFor(() => expect(screen.getByText('Ветер 12 м/с.')).toBeTruthy());
+    expect(calls.length).toBeGreaterThan(0);
+    for (const c of calls) {
+      expect(c.el.hasAttribute('data-kuzmich-end')).toBe(true);
+      expect(c.block).toBe('end');
+    }
+  });
+
+  it('плашка согласия, висящая внизу, не закрывает конец ответа', async () => {
+    const banner = document.createElement('div');
+    banner.setAttribute('data-consent-banner', '');
+    banner.style.position = 'fixed';
+    const card = document.createElement('div');
+    card.getBoundingClientRect = () => ({ top: window.innerHeight - 150 }) as DOMRect;
+    banner.append(card);
+    document.body.append(banner);
+    try {
+      hang = false;
+      render(<KuzmichClient />);
+      await waitFor(() => expect(screen.getByPlaceholderText(/Спросите про тур/)).toBeTruthy());
+      ask('Погода на Авачинском?');
+      await waitFor(() => expect(screen.getByText('Ветер 12 м/с.')).toBeTruthy());
+      const end = document.querySelector<HTMLElement>('[data-kuzmich-end]');
+      expect(end?.style.scrollMarginBottom).toBe('158px');
+    } finally {
+      banner.remove();
+    }
+  });
+
+  it('блок ожидания растёт — конец чата следует; ушёл с экрана — человека не дёргаем', async () => {
+    let grow: () => void = () => {};
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(cb: () => void) { grow = cb; }
+      observe() {}
+      disconnect() {}
+    });
+    render(<KuzmichClient />);
+    await waitFor(() => expect(screen.getByPlaceholderText(/Спросите про тур/)).toBeTruthy());
+    ask('Погода на Авачинском?');
+    await waitFor(() => expect(document.querySelector('[data-kuzmich-end]')).toBeTruthy());
+    const end = document.querySelector<HTMLElement>('[data-kuzmich-end]')!;
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    end.getBoundingClientRect = () => ({ top: window.innerHeight - 60 }) as DOMRect;
+    grow();
+    expect(scroll).toHaveBeenCalledTimes(1);
+    end.getBoundingClientRect = () => ({ top: window.innerHeight + 400 }) as DOMRect;
+    grow();
+    expect(scroll).toHaveBeenCalledTimes(1);
+  });
+
   it('«Остановить» обрывает ожидание и говорит, что ответ не показан; «Ещё раз» задаёт тот же вопрос', async () => {
     render(<KuzmichClient />);
     await waitFor(() => expect(screen.getByPlaceholderText(/Спросите про тур/)).toBeTruthy());

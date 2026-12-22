@@ -44,7 +44,7 @@
  * так и сказано. В Telegram адресата перевод идёт с той же маской ПД, что и
  * сами слова клиента.
  */
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeHtml, escapeLine } from '@/lib/text/escape-html';
 import { redactChatPD } from '@/lib/security/pii-redact';
 import { ruDate } from '@/lib/stay/stay-request';
 import { scriptFamily } from '@/lib/ai/russian-text';
@@ -203,7 +203,7 @@ export function leadDates(raw: string | null | undefined): string | null {
  * туда ПД не уходят, а в поле «куда ехать» человек мог вписать и телефон.
  */
 function factsLine(f: ChatFacts, redact = false): string {
-  const clean = (v: string) => escapeHtml(redact ? redactChatPD(v) : v);
+  const clean = (v: string) => escapeLine(redact ? redactChatPD(v) : v);
   const parts = [
     f.dates ? clean(f.dates) : null,
     f.people != null ? `${f.target === 'stay' ? 'гостей' : 'человек'}: ${f.people}` : null,
@@ -213,7 +213,7 @@ function factsLine(f: ChatFacts, redact = false): string {
 
 /** Название заявки для заглушки Telegram — без ПД. */
 function stubTitle(f: ChatFacts): string {
-  return escapeHtml(redactChatPD(f.title));
+  return escapeLine(redactChatPD(f.title));
 }
 
 /** Кто клиент для адресата: у жилья — гость, у остальных — клиент. */
@@ -224,7 +224,7 @@ function client(f: ChatFacts): { gen: string; nom: string; dat: string } {
 }
 
 function counterpart(f: ChatFacts): string {
-  return f.counterpartName ? `${ROLE_WORDS[f.role].title} «${escapeHtml(f.counterpartName)}»` : ROLE_WORDS[f.role].title;
+  return f.counterpartName ? `${ROLE_WORDS[f.role].title} «${escapeLine(f.counterpartName)}»` : ROLE_WORDS[f.role].title;
 }
 
 /** Адресат словами для экрана (React экранирует сам): «Перевозчик «Шатун»». */
@@ -284,9 +284,9 @@ function ownerTranslationLines(tr: TranslationShown | undefined, mask = false, n
 export function ownerIncomingText(f: ChatFacts, guestName: string, body: string, tr?: TranslationShown): string {
   const c = client(f);
   return [
-    `<b>Сообщение ${c.gen} по заявке: ${escapeHtml(f.title)}</b>`,
+    `<b>Сообщение ${c.gen} по заявке: ${escapeLine(f.title)}</b>`,
     factsLine(f) || null,
-    `${c.nom}: ${escapeHtml(guestName)}`,
+    `${c.nom}: ${escapeLine(guestName)}`,
     '',
     escapeHtml(body),
     ...ownerTranslationLines(tr),
@@ -352,7 +352,7 @@ export function draftPreviewText(f: ChatFacts, body: string, channel: 'max' | 't
   const c = client(f);
   const shown = channel === 'telegram' ? maskChatText(body) : body;
   return [
-    `<b>Проверьте ответ ${c.dat}</b> по заявке: ${channel === 'telegram' ? stubTitle(f) : escapeHtml(f.title)}`,
+    `<b>Проверьте ответ ${c.dat}</b> по заявке: ${channel === 'telegram' ? stubTitle(f) : escapeLine(f.title)}`,
     '',
     escapeHtml(shown),
     '',
@@ -371,11 +371,11 @@ export const DRAFT_TEXT = {
 export function platformIncomingText(f: ChatFacts, guestName: string, body: string, why: string, tr?: TranslationShown): string {
   const c = client(f);
   return [
-    `<b>Сообщение ${c.gen} не дошло до адресата: ${escapeHtml(f.title)}</b>`,
+    `<b>Сообщение ${c.gen} не дошло до адресата: ${escapeLine(f.title)}</b>`,
     `Адресат: ${counterpart(f)}`,
     factsLine(f) || null,
-    `${c.nom}: ${escapeHtml(guestName)}`,
-    `Причина: ${escapeHtml(why)}`,
+    `${c.nom}: ${escapeLine(guestName)}`,
+    `Причина: ${escapeLine(why)}`,
     '',
     escapeHtml(body),
     ...ownerTranslationLines(tr),
@@ -402,7 +402,7 @@ function guestTranslationLines(tr: TranslationShown | undefined): string[] {
 export function guestIncomingText(f: ChatFacts, body: string, tr?: TranslationShown): string {
   return [
     `<b>Ответ: ${counterpart(f)}</b>`,
-    `По вашей заявке «${escapeHtml(f.title)}»${f.dates ? `, ${escapeHtml(f.dates)}` : ''}`,
+    `По вашей заявке «${escapeLine(f.title)}»${f.dates ? `, ${escapeLine(f.dates)}` : ''}`,
     '',
     escapeHtml(body),
     ...guestTranslationLines(tr),
@@ -413,7 +413,7 @@ export function guestIncomingText(f: ChatFacts, body: string, tr?: TranslationSh
 
 /** Ответ на кнопку: что делать дальше. */
 export function waitPrompt(side: ChatSide, f: ChatFacts | null): string {
-  const about = f ? ` по заявке «${escapeHtml(f.title)}»${f.dates ? `, ${escapeHtml(f.dates)}` : ''}` : '';
+  const about = f ? ` по заявке «${escapeLine(f.title)}»${f.dates ? `, ${escapeLine(f.dates)}` : ''}` : '';
   const whom = side === 'owner'
     ? `ответ ${f ? client(f).dat : 'клиенту'}`
     : `сообщение ${f ? ROLE_WORDS[f.role].dative : 'адресату'}`;
@@ -501,7 +501,7 @@ export const CHAT_TEXT = {
 
 /** Клиенту после «Старта» по ссылке заявки. */
 export function guestBoundText(f: ChatFacts, ownerMessages: number): string {
-  const head = `Готово: ответы по заявке «${escapeHtml(f.title)}» (${counterpart(f)}) будут приходить сюда.`;
+  const head = `Готово: ответы по заявке «${escapeLine(f.title)}» (${counterpart(f)}) будут приходить сюда.`;
   const tail = ownerMessages > 0
     ? ' Уже есть ответ — сообщения ниже.'
     : ` Написать — кнопка «${chatButtonText('guest', f)}».`;

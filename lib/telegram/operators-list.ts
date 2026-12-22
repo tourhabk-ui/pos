@@ -16,7 +16,7 @@ import { sqlState } from '@/lib/guides/db-failure';
 import { queryOperatorLinks } from '@/lib/operators/list-query';
 import { OPERATORS_ORDER_NOTE } from '@/lib/operators/order-note';
 import { RENTAL_SITE_PAUSE, rentalHiddenOnSite } from '@/lib/rental/site-pause';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeLine } from '@/lib/text/escape-html';
 
 /** Сколько компаний называем в чате. Остальные — на /operators. */
 export const OPERATORS_IN_CHAT = 10;
@@ -42,7 +42,7 @@ export async function touristOperatorsList(now: Date = new Date()): Promise<stri
     ? `<b>Операторы на Ведаре</b> — первые ${found.items.length} из ${found.total}.`
     : `<b>Операторы на Ведаре</b> — все ${found.total}.`;
   const lines = found.items.map((p) => (
-    `<a href="${SITE}/operators/${encodeURIComponent(p.slug)}">${escapeHtml(p.name)}</a>`
+    `<a href="${SITE}/operators/${encodeURIComponent(p.slug)}">${escapeLine(p.name)}</a>`
   ));
   return [
     head,

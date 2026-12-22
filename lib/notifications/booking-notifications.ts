@@ -13,6 +13,7 @@ import { telegramService } from './telegram';
 import { emailService } from './email-service';
 import { pool } from '@/lib/db-pool';
 import { logSwallowedFailure, logUndelivered } from '@/lib/observability/swallowed';
+import { oneLine } from '@/lib/security/one-line';
 
 interface TouristContact {
   name: string;
@@ -57,7 +58,7 @@ async function getTouristContact(userId: string): Promise<TouristContact | null>
 }
 
 function esc(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return oneLine(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 // ── Подтверждение бронирования ────────────────────────────────────

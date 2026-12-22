@@ -22,7 +22,7 @@
  * Модуль без базы и сети. Сторож: tests/unit/chat-dates-wizard.test.ts.
  */
 
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeLine } from '@/lib/text/escape-html';
 import { horizonLastDate, MAX_SLOTS_PER_DATE } from '@/lib/tours/availability-open';
 import { type ChatTour, MAX_TOUR_BUTTONS, weekdayOf } from './parse';
 
@@ -141,7 +141,7 @@ function monthLabel(month: string, today: string): string {
   return y === Number(today.slice(0, 4)) ? NOM_MONTH[m - 1]! : `${NOM_MONTH[m - 1]} ${y}`;
 }
 
-const tourLine = (title: string): string => `Тур: «${escapeHtml(title.replace(/\s+/g, ' ').trim())}»`;
+const tourLine = (title: string): string => `Тур: «${escapeLine(title.replace(/\s+/g, ' ').trim())}»`;
 const clipButton = (s: string): string => {
   const t = s.replace(/\s+/g, ' ').trim();
   return t.length > 40 ? `${t.slice(0, 39).trimEnd()}…` : t;

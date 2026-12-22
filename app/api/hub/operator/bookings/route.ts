@@ -11,6 +11,7 @@ import { notifyNewBooking } from '@/lib/notifications/operator-booking';
 import { query } from '@/lib/database';
 import { createManualBooking } from '@/lib/bookings/manual-booking';
 import { z } from 'zod';
+import { oneLine } from '@/lib/security/one-line';
 import { leadOwnershipCond } from '@/lib/leads/ownership';
 import {
   managerMay, operatorAccess, ownerOnlyDenied, permissionDenied, type OperatorAccessOk,
@@ -24,7 +25,7 @@ const CreateBookingSchema = z.object({
   participants: z.number().int().positive().max(100),
   adult_count: z.number().int().nonnegative().optional(),
   child_count: z.number().int().nonnegative().optional(),
-  tourist_name: z.string().max(255).optional(),
+  tourist_name: z.string().overwrite(oneLine).max(255).optional(),
   tourist_phone: z.string().max(20).optional(),
   tourist_email: z.string().email().max(255).optional(),
   final_price: z.number().nonnegative().optional(),

@@ -5,7 +5,7 @@
  */
 
 import { pool } from '@/lib/db-pool';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeLine } from '@/lib/text/escape-html';
 import { formatRub } from '@/lib/transfers/charter-format';
 import { offerEditFormatHint } from '@/lib/rental/offer-edit';
 import { rentalAnswerButtons } from '@/lib/rental/request-answer';
@@ -196,13 +196,13 @@ export function rentalRequestsView(
   }
   const buttons: CabinetButton[][] = [];
   shown.forEach((r, i) => {
-    const car = r.title ? escapeHtml(r.title) : 'машина в заявке не названа';
+    const car = r.title ? escapeLine(r.title) : 'машина в заявке не названа';
     const dates = r.dateFrom && r.dateTo
-      ? `${escapeHtml(r.dateFrom)} — ${escapeHtml(r.dateTo)}`
+      ? `${escapeLine(r.dateFrom)} — ${escapeLine(r.dateTo)}`
       : 'даты не записаны';
     const ans = r.answer === 'take' ? 'ответ: беру' : r.answer === 'decline' ? 'ответ: не могу' : 'ответа нет';
     const who = channel === 'max'
-      ? ` ${escapeHtml(r.name.trim() || 'имя не записано')}, ${escapeHtml(r.phone.trim() || 'телефон не записан')}.`
+      ? ` ${escapeLine(r.name.trim() || 'имя не записано')}, ${escapeLine(r.phone.trim() || 'телефон не записан')}.`
       : '';
     lines.push(`${i + 1}. ${car}. ${dates}. ${ans}.${who}`);
     if (!r.answer) {
@@ -226,12 +226,12 @@ export function rentalEditsText(loaded: CabinetEdits): string {
   }
   const lines = ['Правки на модерации. На сайте до одобрения прежняя строка.'];
   for (const r of loaded.rows) {
-    const bits = [`«${escapeHtml(r.title)}»`];
+    const bits = [`«${escapeLine(r.title)}»`];
     if (r.draftPrice !== null) {
       bits.push(`черновик цены ${formatRub(r.draftPrice)} за сутки, в прайсе сейчас ${formatRub(r.livePrice)}`);
       if (r.priceIsFrom) bits.push('в прайсе цена записана как «от», черновик эту пометку не снимает');
     }
-    if (r.draftConditions !== null) bits.push(`черновик описания: ${escapeHtml(r.draftConditions)}`);
+    if (r.draftConditions !== null) bits.push(`черновик описания: ${escapeLine(r.draftConditions)}`);
     lines.push(`- ${bits.join('. ')}.`);
   }
   lines.push(offerEditFormatHint());

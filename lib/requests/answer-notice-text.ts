@@ -39,7 +39,7 @@
  * свободный ввод заказчика (там бывает адрес или имя): в Telegram вызывающий
  * его не отдаёт вовсе (`vehicleTitleHidden`), здесь оно экранируется как есть.
  */
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeLine } from '@/lib/text/escape-html';
 import { DECLINE_REASON_LABEL, type DeclineReason } from '@/lib/requests/chat-answer-buttons';
 import { myTripDateMenuPayload, myTripDatePickPayload } from '@/lib/requests/my-trip-ask';
 import { signPayload } from '@/lib/chat-cabinet/signed-payload';
@@ -232,11 +232,11 @@ export function datesLine(dates: readonly string[], around: string | null): stri
 /** Точка в конце, если её ещё нет («…, 3 чел.» кончается своей). */
 const endDot = (line: string) => (line.endsWith('.') ? line : `${line}.`);
 
-const who = (f: NoticeFacts) => (f.operatorName ? `Оператор «${escapeHtml(f.operatorName)}»` : 'Оператор');
+const who = (f: NoticeFacts) => (f.operatorName ? `Оператор «${escapeLine(f.operatorName)}»` : 'Оператор');
 
 function head(f: NoticeFacts): string {
   const parts = [
-    f.tourTitle ? `Тур «${escapeHtml(f.tourTitle)}»` : 'Заявка на тур',
+    f.tourTitle ? `Тур «${escapeLine(f.tourTitle)}»` : 'Заявка на тур',
     f.date ? ruDay(f.date) : null,
     f.people && f.people > 0 ? `${f.people} чел.` : null,
   ].filter(Boolean);
@@ -267,7 +267,7 @@ export const DATE_CHECK_SHORT = 'прогноз на дату, уже выпущ
  * проверку не входит (ревью 2в).
  */
 export function dateCheckWords(c: { place: string; zoneAssessed: boolean }): string {
-  const place = `«${escapeHtml(c.place)}»`;
+  const place = `«${escapeLine(c.place)}»`;
   return `прогноз погоды на дату и уже выпущенные официальные предупреждения по главному месту тура (${place}); `
     + `статус места${c.zoneAssessed ? ' и оценка опасности зоны' : ''} — на сейчас`;
 }
@@ -281,13 +281,13 @@ const WEATHER_NO_BLOCK = `${WEATHER_NO_OFFER}: назвать можно тол�
 
 /** Что данные Ведара называют опасным на дату заявки — не больше трёх пунктов, чужой текст экранирован. */
 function risksWords(risks: readonly string[]): string {
-  const shown = risks.slice(0, 3).map((r) => escapeHtml(r.length > 200 ? `${r.slice(0, 199)}…` : r));
+  const shown = risks.slice(0, 3).map((r) => escapeLine(r.length > 200 ? `${r.slice(0, 199)}…` : r));
   return shown.join('; ') + (risks.length > shown.length ? ` и ещё ${risks.length - shown.length}` : '');
 }
 
 /** Заголовки предупреждений — не больше трёх, в кавычках; чужой текст экранирован и обрезан. */
 function titlesWords(titles: readonly string[]): string {
-  const shown = titles.slice(0, 3).map((t) => `«${escapeHtml(t.length > 200 ? `${t.slice(0, 199)}…` : t)}»`);
+  const shown = titles.slice(0, 3).map((t) => `«${escapeLine(t.length > 200 ? `${t.slice(0, 199)}…` : t)}»`);
   return shown.join(', ') + (titles.length > shown.length ? ` и ещё ${titles.length - shown.length}` : '');
 }
 
@@ -334,10 +334,10 @@ function checkedDatesText(f: NoticeFacts, c: DateCheck, dates: readonly string[]
       return `${WEATHER_NO_OFFER}: ваша дата вне прогноза, и проверить, чем она опасна и чем от неё отличаются соседние, Ведару нечем. ${FORECAST_SPAN}; ближе к дате ${ASK}.`;
     case 'place_risk': {
       const now = c.level === 'closed' ? 'отмечено закрытым' : `в статусе ${PLACE_COLOR_WORD[c.level]}`;
-      return `${WEATHER_NO_OFFER}: главное место тура «${escapeHtml(c.place)}» сейчас ${now} — пока это так, назвать другую дату проверенной нельзя. Позже ${ASK}.`;
+      return `${WEATHER_NO_OFFER}: главное место тура «${escapeLine(c.place)}» сейчас ${now} — пока это так, назвать другую дату проверенной нельзя. Позже ${ASK}.`;
     }
     case 'zone_risk':
-      return `${WEATHER_NO_OFFER}: опасность в зоне «${escapeHtml(c.zone)}» сейчас оценена как ${ZONE_LEVEL_WORD[c.level]} — пока это так, назвать другую дату проверенной нельзя. Позже ${ASK}.`;
+      return `${WEATHER_NO_OFFER}: опасность в зоне «${escapeLine(c.zone)}» сейчас оценена как ${ZONE_LEVEL_WORD[c.level]} — пока это так, назвать другую дату проверенной нельзя. Позже ${ASK}.`;
     case 'unchecked':
       return `${WEATHER_NO_OFFER}: проверить обстановку на вашу дату сейчас не удалось. Позже ${ASK}.`;
     case 'unconfirmed': {
@@ -414,14 +414,14 @@ function offersText(f: NoticeFacts, o: Extract<OffersBlock, { kind: 'offers' }>,
   const lines = o.offers.slice(0, count).map((x, i) => {
     const seats = otherOfferSeatsWords(x.seats, f.people, x.said ?? null);
     const more = x.moreTours > 0 ? `; ${otherOfferMoreToursWords(x.moreTours)}` : '';
-    return `${i + 1}. «${escapeHtml(clip(x.partnerName, OFFER_NAME_CHARS))}» — тур «${escapeHtml(clip(x.title, OFFER_NAME_CHARS))}», `
-      + `${escapeHtml(x.price ?? 'цена не указана')}; ${seats}${more}. Заявка: ${escapeHtml(x.url)}`;
+    return `${i + 1}. «${escapeLine(clip(x.partnerName, OFFER_NAME_CHARS))}» — тур «${escapeLine(clip(x.title, OFFER_NAME_CHARS))}», `
+      + `${escapeLine(x.price ?? 'цена не указана')}; ${seats}${more}. Заявка: ${escapeLine(x.url)}`;
   });
   const rest = o.more + (o.offers.length - count);
   return [
-    `<b>К месту «${escapeHtml(clip(o.placeName, OFFER_NAME_CHARS))}»${on} — другие компании</b>`,
+    `<b>К месту «${escapeLine(clip(o.placeName, OFFER_NAME_CHARS))}»${on} — другие компании</b>`,
     ...lines,
-    rest > 0 ? `${otherOffersMoreCompaniesWords(rest)} — на странице места: ${escapeHtml(o.placeUrl)}` : null,
+    rest > 0 ? `${otherOffersMoreCompaniesWords(rest)} — на странице места: ${escapeLine(o.placeUrl)}` : null,
     otherOffersNoteWords(o.offers.slice(0, count).some((x) => x.said === 'take')),
     OFFER_ORDER_NOTE_ON_DATE_RU,
   ].filter((l): l is string => !!l).join('\n');
@@ -500,14 +500,14 @@ const isoDay = (v: string | null | undefined): string | null => (typeof v === 's
 /** Кто ответил по заявке на машину или прокат — с вывеской, если она записана. */
 function vehiclePartner(f: NoticeFacts, form: 'nom' | 'gen'): string {
   const word = f.kind === 'rental' ? (form === 'nom' ? 'Прокат' : 'проката') : (form === 'nom' ? 'Перевозчик' : 'перевозчика');
-  return f.operatorName ? `${word} «${escapeHtml(f.operatorName)}»` : word;
+  return f.operatorName ? `${word} «${escapeLine(f.operatorName)}»` : word;
 }
 
 /** Предмет заявки одной строкой: направление и даты у машины, машина и дни у проката. */
 function vehicleSubject(f: NoticeFacts): string {
   const from = isoDay(f.vehicleFrom);
   const to = isoDay(f.vehicleTo);
-  const title = f.vehicleTitle ? `«${escapeHtml(f.vehicleTitle)}»` : null;
+  const title = f.vehicleTitle ? `«${escapeLine(f.vehicleTitle)}»` : null;
   if (f.kind === 'rental') {
     const span = from && to ? `с ${ruDay(from)} по ${ruDay(to)}` : from ? `с ${ruDay(from)}` : null;
     return [title ?? 'машина не названа', span].filter(Boolean).join(', ');
@@ -593,13 +593,13 @@ function managerSeatsWords(seats: OtherOfferSeats): string {
 function managerOffersNote(f: NoticeFacts, o: OffersBlock): string | null {
   if (!answerWantsOffers(f) || o.kind !== 'offers' || o.offers.length === 0) return null;
   const shown = o.offers.slice(0, MANAGER_OFFERS_MAX);
-  const names = shown.map((x) => `«${escapeHtml(clip(x.partnerName, OFFER_NAME_CHARS))}» — тур «${escapeHtml(clip(x.title, OFFER_NAME_CHARS))}» `
+  const names = shown.map((x) => `«${escapeLine(clip(x.partnerName, OFFER_NAME_CHARS))}» — тур «${escapeLine(clip(x.title, OFFER_NAME_CHARS))}» `
     + `(${x.said === 'take' ? 'ответила Ведару: возьмёт' : managerSeatsWords(x.seats)})`);
   const rest = o.more + (o.offers.length - shown.length);
   const basis = shown.some((x) => x.said === 'take') ? 'по календарю Ведара и ответам компаний' : 'по календарю Ведара, это не ответ компаний';
-  return `Кого ещё можно назвать клиенту на эту дату — к месту «${escapeHtml(clip(o.placeName, OFFER_NAME_CHARS))}», ${basis}: `
+  return `Кого ещё можно назвать клиенту на эту дату — к месту «${escapeLine(clip(o.placeName, OFFER_NAME_CHARS))}», ${basis}: `
     + `${names.join('; ')}${rest > 0 ? `; ${otherOffersMoreCompaniesWords(rest).toLowerCase()}` : ''}. `
-    + `Все туры к месту: ${escapeHtml(o.placeUrl)} Заявку другой компании клиент оставляет сам.`;
+    + `Все туры к месту: ${escapeLine(o.placeUrl)} Заявку другой компании клиент оставляет сам.`;
 }
 
 /** Ответ оператора словами — для менеджера. */
@@ -643,23 +643,23 @@ export function managerUndeliveredText(
   const vehicle = personOf(f.kind) === 'client';
   const tour = vehicle
     ? `${f.kind === 'rental' ? 'прокат' : 'машина под заказ'} — ${vehicleSubject(f)}`
-    : [f.tourTitle ? `тур «${escapeHtml(f.tourTitle)}»` : 'тур', f.date ? ruDay(f.date) : null, f.people ? `${f.people} чел.` : null]
+    : [f.tourTitle ? `тур «${escapeLine(f.tourTitle)}»` : 'тур', f.date ? ruDay(f.date) : null, f.people ? `${f.people} чел.` : null]
       .filter(Boolean).join(', ');
   const title = vehicle
     ? `<b>Ответ ${f.kind === 'rental' ? 'прокатчика' : 'перевозчика'} не доставлен клиенту — позвонить</b>`
     : '<b>Ответ оператора не доставлен клиенту — позвонить</b>';
   const answer = vehicle
     ? `Ответ ${vehiclePartner(f, 'gen')}: выполнить заявку не может.`
-    : `Ответ ${f.operatorName ? `оператора «${escapeHtml(f.operatorName)}»` : 'оператора'}: ${answerShort(f)}.`;
+    : `Ответ ${f.operatorName ? `оператора «${escapeLine(f.operatorName)}»` : 'оператора'}: ${answerShort(f)}.`;
   const datesNote = dates.length === 0 ? null : isWeatherDecline(f)
     ? `Свободные даты рядом, на которые Ведар не нашёл ни опасной погоды, ни предупреждений (${DATE_CHECK_SHORT}): ${datesLine(dates, f.date)} — выезд и места подтверждает оператор.`
     : `Свободные даты рядом по календарю: ${datesLine(dates, f.date)} — места подтверждает оператор.`;
   const text = [
     title,
-    `Заявка <code>${escapeHtml(f.leadId)}</code>: ${endDot(tour)}`,
+    `Заявка <code>${escapeLine(f.leadId)}</code>: ${endDot(tour)}`,
     answer,
-    `<b>Имя:</b> ${escapeHtml(contact.name ?? 'не записано')}`,
-    `<b>Телефон:</b> ${escapeHtml(contact.phone ?? 'не записан')}`,
+    `<b>Имя:</b> ${escapeLine(contact.name ?? 'не записано')}`,
+    `<b>Телефон:</b> ${escapeLine(contact.phone ?? 'не записан')}`,
     `Куда пробовали: ${triedWords(tried)}.`,
     datesNote,
     managerOffersNote(f, offers),
@@ -670,7 +670,7 @@ export function managerUndeliveredText(
   // (lib/stay/stay-request.ts).
   const stub = [
     title,
-    `Заявка <code>${escapeHtml(f.leadId)}</code>: ${endDot(tour)} ${answer}`,
+    `Заявка <code>${escapeLine(f.leadId)}</code>: ${endDot(tour)} ${answer}`,
     'MAX не сработал: имя и телефон — в админке (кнопка ниже), в Telegram они не передаются.',
   ].join('\n');
   return { text, stub };
@@ -686,7 +686,7 @@ const VIA_WORDS: Record<'agent_webhook' | 'agent_read' | 'page_seen', string> = 
 export function managerClearedText(leadId: string, via: NoticeOutcome & { state: 'delivered' }, kind: NoticeKind = 'tour'): string {
   const how = via.via === 'max' || via.via === 'telegram' ? `сообщение принял ${via.via === 'max' ? 'MAX' : 'Telegram'}` : VIA_WORDS[via.via];
   const whose = kind === 'charter' ? 'перевозчика' : kind === 'rental' ? 'прокатчика' : 'оператора';
-  return `Заявка <code>${escapeHtml(leadId)}</code>: ответ ${whose} до клиента дошёл (${how}) — звонить не нужно.`;
+  return `Заявка <code>${escapeLine(leadId)}</code>: ответ ${whose} до клиента дошёл (${how}) — звонить не нужно.`;
 }
 
 /** Слова о человеке в строке партнёру: турист у тура, заказчик у машины и проката. */

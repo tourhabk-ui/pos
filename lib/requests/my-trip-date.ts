@@ -40,7 +40,7 @@
  */
 import { pool } from '@/lib/db-pool';
 import { logText } from '@/lib/log/log-text';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeLine } from '@/lib/text/escape-html';
 import { getPublicBaseUrl } from '@/lib/config';
 import { signPayload } from '@/lib/chat-cabinet/signed-payload';
 import { LEAD_WAITING_STATUSES } from '@/lib/leads/owner-lead-words';
@@ -323,7 +323,7 @@ async function menu(channel: LinkChannel, chatId: string | number, leadId: strin
   const u = usable(lead, today);
   if (isBlock(u)) return reply(TEXT[u]);
   if (u.lead.date_actions >= MY_TRIP_DATE_DAILY_LIMIT) return reply(TEXT.limit);
-  const head = `Тур «${escapeHtml(u.title)}», в заявке ${ruDate(u.date)}, участников ${u.people}.`;
+  const head = `Тур «${escapeLine(u.title)}», в заявке ${ruDate(u.date)}, участников ${u.people}.`;
   // Даты, на которые оператор уже ответил «Нет мест», не предлагаются: по
   // календарю они могут быть свободны, но ответ оператора — правда о них.
   const refused = refusedOf(u.lead);
@@ -374,7 +374,7 @@ export function operatorDateText(
   /** Под сообщением есть кнопки ответа — только тогда текст зовёт к ним. */
   withButtons = true,
 ): string {
-  const tour = `Тур «${escapeHtml(u.title)}», участников ${u.people}`;
+  const tour = `Тур «${escapeLine(u.title)}», участников ${u.people}`;
   const seats = u.vedar === true
     ? `По календарю на ${ruDate(u.to)} свободно мест: ${u.free} (${vedarSeatsChatTag(u.slots)}).\n${VEDAR_SEATS_OPERATOR_CHAT_NOTE}`
     : `По календарю на ${ruDate(u.to)} свободно мест: ${u.free}.`;
@@ -569,7 +569,7 @@ function dateReply(o: DateOutcome, leadId: string): ChatReply {
       return reply('Дату по заявке только что изменили в другом окне — ничего не изменено. Откройте «Изменить дату» заново.');
     case 'changed': {
       const told = operatorTold(o.told) ? 'Оператору ушло сообщение о переносе.' : `${NOT_TOLD}, уже с новой датой.`;
-      return reply(`Дата в заявке изменена: тур «${escapeHtml(o.title)}», теперь ${ruDate(o.date)}. ${told} Заявку по-прежнему подтверждает оператор.`);
+      return reply(`Дата в заявке изменена: тур «${escapeLine(o.title)}», теперь ${ruDate(o.date)}. ${told} Заявку по-прежнему подтверждает оператор.`);
     }
     case 'requested':
       return operatorTold(o.told)

@@ -19,6 +19,7 @@
  * workflow не задваивает пост в канале.
  */
 
+import { oneLine } from '@/lib/security/one-line';
 import { channelHeadline, channelKicker, channelFacts, channelLink, channelPost } from '@/lib/notifications/channel-style';
 import { createHash } from 'node:crypto';
 import { query } from '@/lib/database';
@@ -106,7 +107,7 @@ function tourPostBlocks(row: TourPostRow, baseUrl: string): { body: string; link
     channelFacts([
       facts.length > 0 ? facts.join(' · ') : null,
       priceLine,
-      row.operator_name ? `Оператор: ${escapeHtml(row.operator_name)}` : null,
+      row.operator_name ? `Оператор: ${escapeHtml(oneLine(row.operator_name))}` : null,
     ]),
   ]);
   return { body, link: channelLink('Подробности и заявка оператору', url) };
