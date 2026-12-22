@@ -466,6 +466,12 @@ jobs:
             echo "::warning::$src не разобран — записывать нечего"; exit 0
           fi
           if [ "$(jq -r .action "$dst/sweep.json")" = fix ]; then
+            # Правка — это коммиты поверх упавшего. Агент ушёл на другой коммит
+            # или влил чужую ветку — патч «база → HEAD» откатил бы работу автора
+            # или принёс чужую одним коммитом бота (находка Bugbot на #4465).
+            if ! git merge-base --is-ancestor "$BASE" HEAD || [ -n "$(git rev-list --merges "$BASE..HEAD")" ]; then
+              echo "::error::правка агента не продолжает упавший коммит ${BASE:0:7} — не отправляю"; exit 1
+            fi
             git diff --binary --full-index --no-renames --ignore-submodules=none --no-ext-diff --no-textconv --no-color "$BASE" HEAD > "$dst/fix.patch"
           fi
           echo "ready=true" >> "$GITHUB_OUTPUT"

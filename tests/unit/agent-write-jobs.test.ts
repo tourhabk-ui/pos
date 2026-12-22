@@ -183,6 +183,8 @@ interface SweepOpts {
   attempt?: number;
   /** Файлы, закоммиченные в саму ветку PR. */
   committed?: Record<string, string>;
+  /** Шаг сбора вывода обязан отказать (по умолчанию — обязан пройти). */
+  collectFails?: boolean;
   /** Раннер агента захвачен: артефакт и выходы работы — какие угодно. */
   tamper?: (dir: string) => void;
   base?: (w: World) => string;
@@ -250,9 +252,9 @@ function sweep(o: SweepOpts): Sweep {
   steps[result.id ?? ''] = { outputs: {}, outcome: 'skipped' };
   if (evalIf(result.if, { ...ctx, job: { status } })) {
     const r = runStep(w, result, ctx, cwd, agentTemp);
-    expect(r.code, r.out).toBe(0);
+    expect(r.code === 0, r.out).toBe(!o.collectFails);
     out += r.out;
-    steps[result.id ?? ''] = { outputs: r.outputs, outcome: 'success' };
+    steps[result.id ?? ''] = { outputs: r.outputs, outcome: r.code === 0 ? 'success' : 'failure' };
   }
   o.meanwhile?.(w);
 
@@ -352,6 +354,29 @@ describe('свипер: правка агента доезжает до ветк
       const s = sweep({ agent: fix, hand: 'failure', ...o });
       expect(s.delivered).toBe(false);
       expect(s.out).toMatch(/::warning::/);
+      expect(s.tip('feat/x')).toBe(s.base);
+    }
+  });
+
+  it('агент ушёл со своего коммита или влил чужую ветку — не отправляем', () => {
+    const cases: Array<(cwd: string, w: World) => void> = [
+      (cwd, w) => { // откат к старому main: патч стёр бы правку автора
+        w.git(cwd, 'fetch', '-q', '--unshallow', 'origin', 'main');
+        w.git(cwd, 'reset', '-q', '--hard', 'FETCH_HEAD');
+        fix(cwd, w);
+      },
+      (cwd, w) => { // слияние: чужая работа уехала бы одним коммитом бота
+        w.git(cwd, 'checkout', '-q', '-b', 'side');
+        commitFix(cwd, w, { 'lib/side.ts': 'x\n' }, 'чужое');
+        w.git(cwd, 'checkout', '-q', '-');
+        fix(cwd, w);
+        w.git(cwd, 'merge', '-q', '--no-edit', 'side');
+      },
+    ];
+    for (const agent of cases) {
+      const s = sweep({ agent, pr: '42', collectFails: true });
+      expect(s.out).toMatch(/::error::правка агента не продолжает упавший коммит/);
+      expect(s.delivered).toBe(false);
       expect(s.tip('feat/x')).toBe(s.base);
     }
   });
