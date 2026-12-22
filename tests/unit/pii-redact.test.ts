@@ -289,7 +289,7 @@ describe('невидимый знак внутри номера, почты и �
     expect(redactChatPD('Иван Петро\u200Bв, привет', ['Иван Петров'])).toBe('[имя], привет');
     // Необычно может быть записано и само известное имя — тогда ищется и оно «голым».
     for (const known of ['Аслан\u200Bбек', 'Аслан\u2060бек Ахмедов']) expect(redactChatPD('Приехал Асланбек вечером', [known])).toBe('Приехал [имя] вечером');
-    for (const mask of Object.values(masks)) for (const mail of ['ivan@почта.рф', 'иван@почта.рф', 'pet\u0301rov@example.ru']) expect(mask(`пишите ${mail}`), mail).toMatch(/^пишите \[(email|имя)\]$/);
+    for (const mask of Object.values(masks)) for (const mail of ['ivan@почта.рф', 'иван@почта.рф', 'pet\u0301rov@example.ru', 'ivan@mail.р\u200Bф', 'иван@почта.р\u200Bф', 'ив\u00ADан@по\u200Bчта\u2060.рф\u0301']) expect(mask(`пишите ${mail}`), mail).toMatch(/^пишите \[(email|имя)\]$/);
   });
   it('второе чтение не открывает номер, который закрыло первое', () => {
     // «Голым» это слово в 16 цифр — уже не номер; закрытое остаётся закрытым.

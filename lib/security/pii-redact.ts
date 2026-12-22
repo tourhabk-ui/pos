@@ -410,26 +410,22 @@ function hiddenBy(mask: (t: string) => string, text: string): Hidden[] {
 }
 
 /**
- * Почта во втором чтении — с буквами любого письма: «иван@почта.рф» и адрес с
- * ударением над буквой. Длина ограничена: без предела строка в сто тысяч букв
- * без «@» вешала бы маску.
+ * Почта буквами любого письма: «иван@почта.рф» и адрес с ударением над буквой.
+ * Длина ограничена: без предела строка в сто тысяч букв без «@» вешала бы маску.
  */
-const BARE_EMAIL = /[\p{L}\d._%+\-\u1680]{1,200}@[\p{L}\d.\-\u1680]{1,300}\.\p{L}{2,30}/gu;
-
+const BARE_EMAIL = /[\p{L}\d._%+-]{1,200}@[\p{L}\d.-]{1,300}\.\p{L}{2,30}/gu;
 /**
- * Почта и цепочки цифр со швами. Цифры там прятали или писали необычно: где в
- * цепочке номер, гадать незачем — от десяти цифр закрывается вся.
+ * Цепочка цифр со швом внутри. Цифры там прятали или писали необычно: где в
+ * ней номер, гадать незачем — от десяти цифр закрывается вся.
  */
-function hiddenWhole(text: string): Hidden[] {
+const isSeamedChain = (found: string): boolean => /\d\u1680+\d/.test(found) && digitCount(found) >= 10;
+
+function hiddenAll(re: RegExp, text: string, label: string, fits: (found: string) => boolean = () => true): Hidden[] {
   const out: Hidden[] = [];
-  const find = (re: RegExp, label: string, fits: (found: string) => boolean): void => {
-    text.replace(re, (found: string, at: number) => {
-      if (fits(found)) out.push({ from: at, to: at + found.length, label });
-      return found;
-    });
-  };
-  find(BARE_EMAIL, '[email]', () => true);
-  find(PHONE_CANDIDATE, '[телефон]', (m) => /\d\u1680+\d/.test(m) && digitCount(m) >= 10);
+  text.replace(re, (found: string, at: number) => {
+    if (fits(found)) out.push({ from: at, to: at + found.length, label });
+    return found;
+  });
   return out;
 }
 
@@ -457,7 +453,7 @@ function hiddenWhole(text: string): Hidden[] {
 function masked(text: string, mask: (t: string) => string): string {
   const seamed = bareOf(text);
   // Обычный текст читается один раз; исключение — почта русскими буквами.
-  if (seamed.text === text && !hiddenWhole(text).some((h) => /[^ -~]/.test(text.slice(h.from, h.to)))) return mask(text);
+  if (seamed.text === text && hiddenAll(BARE_EMAIL, text, '', (found) => /[^ -~]/.test(found)).length === 0) return mask(text);
   const spaced = spaceSeams(seamed);
   const joined = joinSeams(seamed);
   const inText = (bare: Bare, found: Hidden[]): Hidden[] => found.filter((h) => h.to > h.from)
@@ -466,7 +462,9 @@ function masked(text: string, mask: (t: string) => string): string {
     inText(spaced, hiddenBy(mask, spaced.text)),
     inText(joined, hiddenBy(mask, joined.text)),
     hiddenBy(mask, text),
-    inText(seamed, hiddenWhole(seamed.text)),
+    // Почта — там, где швов уже нет: знак мог стоять и в самой зоне, «р|ф».
+    inText(joined, hiddenAll(BARE_EMAIL, joined.text, '[email]')),
+    inText(seamed, hiddenAll(PHONE_CANDIDATE, seamed.text, '[телефон]', isSeamedChain)),
   ];
   const found = readings.flatMap((list, reading) => list.map((h) => ({ ...h, reading }))).sort((a, b) => a.from - b.from || a.to - b.to);
 
