@@ -22,6 +22,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
+import { AGENT_ENTRY_PATHS } from '@/lib/analytics/agent-entry-paths';
 import { PROTECTED_ZONES } from '../../scripts/protected-zones.mjs';
 import { refusalFor } from '../../scripts/sweeper-path-gate.mjs';
 import { AGENT_INSTRUCTION_BASENAMES } from '@/lib/agents/execution/code-change-paths';
@@ -488,13 +489,30 @@ describe('свипер: защищённое не пушится ни под к�
     for (const path of [
       'lib/agent/vedar-skill.ts', 'app/llms.txt/route.ts', 'lib/mcp/connect.ts', 'lib/mcp/payment-rule.ts',
       'lib/mcp/server-instructions.ts', 'lib/a2a/chat.ts', 'app/api/mcp/route.ts', 'app/api/a2a/_shared.ts',
-      'lib/kuzmich/agent-handshake.ts', 'lib/kuzmich/tool-schemas.ts', 'lib/kuzmich/core.ts', 'lib/crm/tools.ts', 'components/shared/WebMcpTools.tsx',
+      'lib/kuzmich/agent-handshake.ts', 'lib/kuzmich/tool-schemas.ts', 'lib/kuzmich/core.ts', 'lib/crm/tools.ts', 'app/mcp/page.tsx', 'app/mcp/h/[token]/route.ts', 'components/shared/WebMcpTools.tsx',
       'lib/webmcp/page-tools.ts', 'lib/api/openapi.ts', 'app/openapi.json/route.ts',
       'lib/mcp/llms-full.ts', 'integrations/dsh-vedar/index.js', 'integrations/glama/server/tools.json',
     ]) {
       expect(existsSync(join(process.cwd(), path)), path).toBe(true);
       expect(why(path), path).toBe('то, что читают чужие агенты');
     }
+  });
+
+  it('входы для агентов: файл каждого адреса из реестра закрыт', () => {
+    for (const url of AGENT_ENTRY_PATHS) {
+      const dir = `app${url.replace(/\/\*$/, '')}`;
+      const source = [`${dir}/route.ts`, `${dir}/page.tsx`, `${dir.replace(/\.(txt|xml)$/, '')}.ts`]
+        .find((f) => existsSync(join(process.cwd(), f)));
+      expect(source, `не найден файл входа ${url}`).toBeDefined();
+      expect(refusalFor({ path: source!, modes: ['100644', '100644'] }), source).not.toBeNull();
+    }
+  });
+
+  it('ключи и вход партнёрского MCP: каждый экран и роут, который их выдаёт, закрыт', () => {
+    const out = spawnSync('git', ['grep', '-lE', "from '@/lib/crm/(agent-keys|partner-oauth)", '--', 'app'], { cwd: process.cwd(), encoding: 'utf8' });
+    const files = out.stdout.split('\n').filter(Boolean);
+    for (const known of ['app/api/hub/crm/keys/route.ts', 'app/oauth/partner/authorize/page.tsx']) expect(files, out.stderr).toContain(known);
+    for (const path of files) expect(refusalFor({ path, modes: ['100644', '100644'] }), path).not.toBeNull();
   });
 
   it('указание агенту в обычном модуле: каждый файл с константой для агента закрыт', () => {
