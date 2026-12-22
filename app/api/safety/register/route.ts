@@ -7,6 +7,7 @@ import { createTripWatchOnce, submitKeyHash } from '@/lib/safety/trip-watch';
 import { verifyAuth } from '@/lib/auth';
 import { generateMchsStatementPDF } from '@/lib/pdf/mchs-statement';
 import { SUBMIT_KEY, TELEGRAM_CHAT_ID } from '@/lib/safety/register-submit';
+import { oneLine } from '@/lib/security/one-line';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,25 +18,28 @@ function isRealDay(ymd: string): boolean {
 }
 const Day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isRealDay, 'Такой даты нет в календаре');
 
+// Имена, названия и телефоны — одной строкой: они стоят в тревоге контакту и
+// дежурному, и перенос в них вписывал бы туда чужой номер (lib/security/one-line).
+// Описание маршрута — текст, его строки остаются.
 const RegistrationSchema = z.object({
-  route_name: z.string().min(1).max(200),
+  route_name: z.string().overwrite(oneLine).min(1).max(200),
   route_description: z.string().max(2000).optional(),
   start_date: Day,
   end_date: Day,
   expected_return_time: z.string().regex(/^\d{2}:\d{2}$/).optional(),
-  region: z.string().max(200).default('Камчатский край'),
+  region: z.string().overwrite(oneLine).max(200).default('Камчатский край'),
   group_size: z.number().int().min(1).max(30),
   group_members: z.array(z.object({
-    name: z.string().max(120),
-    phone: z.string().max(30).optional(),
+    name: z.string().overwrite(oneLine).max(120),
+    phone: z.string().overwrite(oneLine).max(30).optional(),
     birth_year: z.number().int().optional(),
   })).max(30, 'В составе группы не больше 30 человек').optional(),
-  leader_name: z.string().min(1).max(120),
-  leader_phone: z.string().min(5).max(30),
+  leader_name: z.string().overwrite(oneLine).min(1).max(120),
+  leader_phone: z.string().overwrite(oneLine).min(5).max(30),
   leader_email: z.string().email().optional().or(z.literal('')),
-  emergency_contact_name: z.string().min(1).max(120),
-  emergency_contact_phone: z.string().min(5).max(30),
-  emergency_contact_relation: z.string().max(60).optional(),
+  emergency_contact_name: z.string().overwrite(oneLine).min(1).max(120),
+  emergency_contact_phone: z.string().overwrite(oneLine).min(5).max(30),
+  emergency_contact_relation: z.string().overwrite(oneLine).max(60).optional(),
   // Колонка — bigint. Имя с «@» раньше доходило до базы и возвращалось пустой
   // ошибкой; повтор не помогал никогда, а поле не называлось.
   emergency_contact_telegram_chat_id: z.string()

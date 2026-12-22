@@ -3,7 +3,8 @@ import { z } from 'zod';
 import { query } from '@/lib/database';
 import { verifyAuth } from '@/lib/auth';
 import { classifySosOrigin } from '@/lib/safety/sos-origin';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeLine } from '@/lib/text/escape-html';
+import { oneLine } from '@/lib/security/one-line';
 import { decodeHtmlEntities } from '@/lib/html/entities';
 
 export const dynamic = 'force-dynamic';
@@ -17,6 +18,10 @@ const RATE_LIMIT_MS = 10 * 60 * 1000;
 // офлайн-очередь и SW досылают ровно это тело. С .optional() сервер отвечал
 // 400 «expected string, received null», и сигнал не доходил ни в БД, ни в
 // Telegram — турист видел «Сохранено — отправим при появлении сети».
+//
+// Имя, телефон, тип и узел приводятся к одной строке, а не проверяются: сигнал
+// из-за переноса в имени не отвергается никогда. Сообщение в базе остаётся
+// таким, каким его написал человек.
 const SOSSchema = z.object({
   latitude:       z.number().min(-90).max(90).nullish(),
   longitude:      z.number().min(-180).max(180).nullish(),
@@ -24,13 +29,13 @@ const SOSSchema = z.object({
   lng:            z.number().min(-180).max(180).nullish(),
   accuracy:       z.number().nullish(),
   message:        z.string().max(500).nullish(),
-  emergency_type: z.string().nullish(),
+  emergency_type: z.string().overwrite(oneLine).nullish(),
   sessionId:      z.string().nullish(),
-  tourist_name:   z.string().max(120).nullish(),
-  tourist_phone:  z.string().max(30).nullish(),
+  tourist_name:   z.string().overwrite(oneLine).max(120).nullish(),
+  tourist_phone:  z.string().overwrite(oneLine).max(30).nullish(),
   // Поля mesh-ретрансляции — проставляются узлом-ретранслятором
   source:         z.enum(['direct', 'mesh_relay']).nullish(),
-  relayed_by:     z.string().max(64).nullish(),
+  relayed_by:     z.string().overwrite(oneLine).max(64).nullish(),
 });
 
 /**
@@ -178,11 +183,13 @@ export async function POST(request: NextRequest) {
     const mapsLink = finalLat && finalLng
       ? `https://www.google.com/maps?q=${finalLat},${finalLng}`
       : '';
-    // Всё, что прислал человек или его сеть, — через escapeHtml: сообщение
+    // Всё, что прислал человек или его сеть, — через escapeLine: сообщение
     // уходит с parse_mode HTML, и «<» или «&» в тексте («до лагеря < 2 км»,
     // «Q&A»), в имени или в заголовке X-Forwarded-For ломали разметку.
     // Telegram отвечал 400, и тревога не доходила вовсе (аудит 22.10).
-    const h = escapeHtml;
+    // Каждое значение — одной строкой: «помогите⏎📞 Тел: +7999…» вписывал бы
+    // дежурному чужой номер, и перезвонили бы не тому, кто в беде.
+    const h = escapeLine;
     const text = [
       '<b>🆘 SOS! ЭКСТРЕННЫЙ СИГНАЛ</b>',
       finalSource === 'mesh_relay' ? `<i>(ретрансляция через меш, узел: ${h(relayed_by ?? '?')})</i>` : '',
@@ -193,7 +200,7 @@ export async function POST(request: NextRequest) {
       '',
       `📍 Координаты: ${loc}`,
       mapsLink ? `🗺 <a href="${mapsLink}">Открыть на карте</a>` : '',
-      `⚠️ Тип: ${h(emergency_type ?? 'не указан')}`,
+      `⚠️ Тип: ${h(emergency_type || 'не указан')}`,
       message       ? `💬 Сообщение: ${h(message)}`   : '',
       `🌐 IP: ${h(ip)}`,
       // Без этой строки тревога про слепую пробу эндпоинта выглядит ровно

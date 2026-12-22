@@ -22,6 +22,7 @@ import { tgSend } from '@/lib/notifications/tg-send';
 import { exolveConfigured, makeExolveVoiceCall } from '@/lib/notifications/exolve';
 import { telegramService } from '@/lib/notifications/telegram';
 import { escapeHtml } from '@/lib/text/escape-html';
+import { oneLine } from '@/lib/security/one-line';
 import { logText } from '@/lib/log/log-text';
 import { formatKamchatkaTime, type TripKind } from '@/lib/safety/checkin-escalation';
 import { kamchatkaDate } from '@/lib/analytics/kamchatka-day';
@@ -81,24 +82,27 @@ interface Queryable {
  * Значения записи контроля в порядке колонок INSERT. Один список на запись и
  * на поиск «такой же открытый контроль»: разойдись они — повтор формы перестал
  * бы узнавать собственную запись.
+ *
+ * Имена, названия и телефоны приводятся к одной строке здесь, а не только в
+ * форме: чат пишет через этот же список, а имя там — из профиля MAX.
  */
 function watchParams(input: TripWatchInput): unknown[] {
   const tripKind = input.tripKind ?? (input.startDate === input.endDate ? 'day' : 'multi');
   return [
     input.userId,
-    input.routeName,
+    oneLine(input.routeName),
     input.routeDescription,
     input.startDate,
     input.endDate,
-    input.region,
+    oneLine(input.region),
     input.groupSize,
     input.groupMembers ? JSON.stringify(input.groupMembers) : null,
-    input.leaderName,
-    input.leaderPhone,
+    oneLine(input.leaderName),
+    oneLine(input.leaderPhone),
     input.leaderEmail,
-    input.contactName,
-    input.contactPhone,
-    input.contactRelation,
+    oneLine(input.contactName),
+    oneLine(input.contactPhone),
+    input.contactRelation === null ? null : oneLine(input.contactRelation),
     input.contactTelegramChatId,
     input.contactEmail,
     input.contactConsent,
@@ -441,7 +445,8 @@ async function announceToAlerted(id: string, textFor: (w: AlertedWatch) => strin
       [id],
     );
     if (sent.length === 0) return;
-    const text = textFor(w);
+    // Запись могла лечь в базу до правила «одной строкой» — приводим и при чтении.
+    const text = textFor({ ...w, route_name: oneLine(w.route_name), leader_name: oneLine(w.leader_name) });
 
     const toDuty = sent.some((n) => n.channel === 'admin_only' || n.recipient === 'admin');
     const toContactTg = sent.some((n) => n.channel === 'telegram' && n.recipient !== 'admin' && n.recipient !== 'tourist');
