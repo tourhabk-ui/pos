@@ -112,6 +112,35 @@ withPg('вход через мессенджер → кабинет партнё
     expect((await row(a)).max_user_id).toBeNull();
   });
 
+  it('мини-приложение: открывший чужую op_ видит одну карточку, а не весь аккаунт партнёра', async () => {
+    // Ревью безопасности #4457: до 22.12 /api/miniapp/me и кабинеты ролей брали
+    // владельца карточки по чату и открывали все его карточки.
+    const { readPartnerView } = await import('@/lib/miniapp/partner');
+    const { resolveMiniappMe } = await import('@/lib/miniapp/me');
+    const { issueMiniappSession, MINIAPP_SESSION_COOKIE } = await import('@/lib/miniapp/session');
+    const env = { ...process.env, JWT_SECRET: 'x'.repeat(48) } as NodeJS.ProcessEnv;
+    const owner = await user('op-mini@example.test', 'operator', { max_user_id: 820_050 });
+    await partner(owner, { max_owner_user_id: 820_051 }); // подключена чужим «Стартом» по op_
+    const guideCard = (await pool.query<{ id: string }>(
+      `INSERT INTO partners (name, category, contact, user_id) VALUES ('Гид mini', 'guide', '{}', $1) RETURNING id::text`, [owner])).rows[0].id;
+    const q = async <T,>(sql: string, params: unknown[] = []) => ({ rows: (await pool.query(sql, params)).rows as T[] });
+    const ask = async (messengerId: number, userId: string | null) => {
+      const s = issueMiniappSession({ platform: 'max', messengerId, userId }, { env });
+      const headers = new Headers({ cookie: `${MINIAPP_SESSION_COOKIE}=${s!.token}` });
+      const me = (await resolveMiniappMe(headers, null, { query: q, env })).me;
+      const guide = await readPartnerView(headers, { role: 'guide', month: null, resource: null }, { query: q, env });
+      return { roles: me.roles, linked: me.linked, guide: (guide as { outcome: string }).outcome };
+    };
+    // Чужой: и с пустой сессией, и с cookie прежней версии, где лежит аккаунт владельца.
+    for (const old of [null, owner]) {
+      expect(await ask(820_051, old)).toEqual({ roles: ['operator'], linked: false, guide: 'not_partner' });
+    }
+    // Владелец, чей MAX записан в аккаунт, видит всё своё.
+    expect(await ask(820_050, null)).toMatchObject({ roles: ['operator', 'guide'], linked: true });
+    expect((await ask(820_050, null)).guide).not.toBe('not_partner');
+    await pool.query('DELETE FROM partners WHERE id = $1::uuid', [guideCard]);
+  });
+
   it('разовый перенос 1386 переносит пустой дубль и идемпотентен', async () => {
     const op = await user('op-e@example.test', 'operator');
     await partner(op, { max_owner_user_id: 820_005 });
