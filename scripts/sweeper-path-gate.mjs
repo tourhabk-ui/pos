@@ -22,10 +22,13 @@
  *  - каталоги, из которых собирается текст для чужих агентов: lib/agent
  *    (скилл), lib/mcp и app/api/mcp (инструменты, правила, инструкция хосту),
  *    lib/a2a и app/api/a2a, lib/webmcp, integrations/, файлы llms* и openapi*,
- *    адреса сервера MCP в mcp.json и server.json. Каталогами, а не списком
- *    модулей: список из одного файла пропускал то, что в этот файл
- *    подставляется (Bugbot, #4485). Модули вне этих каталогов — поимённо, и
- *    сторож требует здесь каждый, где есть константа *_AGENT_NOTE. Предел
+ *    адреса сервера MCP в mcp.json и server.json. lib/kuzmich — целиком: там
+ *    описания инструментов, которые MCP отдаёт чужому агенту (tool-schemas), и
+ *    сами ответы (core); закрытые по одному agent-* их пропускали (ревью
+ *    безопасности #4485). Каталогами, а не списком модулей: список из одного
+ *    файла пропускал то, что в этот файл подставляется (Bugbot, #4485). Модули
+ *    вне этих каталогов — поимённо, и сторож требует здесь каждый, где
+ *    экспортирована константа *_AGENT, *_AGENT_NOTE или *_NOTE_AGENT*. Предел
  *    назван: строку в ответ агенту добавляет и обычный модуль (подпись поля
  *    формы брони, lib/leads/contact-verify). Такие файлы открыты: в них и
  *    чинят CI, а правку чинильщика до main читает человек в PR;
@@ -50,12 +53,12 @@ export const AGENT_RULES = new Set([
   'claude.md', 'claude.local.md', 'agents.md', 'agent.md', 'skill.md', 'gemini.md',
   'gemini-extension.json', 'skills-lock.json', 'mcp.json', 'server.json',
 ]);
-/** Откуда под обычными именами читают чужие агенты: каталоги от корня (у Кузьмича — ответы agent-*), начало имени на любой глубине, модули с указаниями агенту. */
+/** Откуда под обычными именами читают чужие агенты: каталоги от корня, начало имени на любой глубине, модули с указаниями агенту. */
 const PUBLISHED = {
-  dirs: ['integrations/', 'lib/agent/', 'lib/mcp/', 'lib/a2a/', 'lib/webmcp/', 'lib/kuzmich/agent-', 'app/api/mcp/', 'app/api/a2a/'],
+  dirs: ['integrations/', 'lib/agent/', 'lib/mcp/', 'lib/a2a/', 'lib/webmcp/', 'lib/kuzmich/', 'app/api/mcp/', 'app/api/a2a/'],
   names: /^(llms|openapi)/,
   files: new Set([
-    'lib/tours/seats-origin.ts', 'lib/tours/price-label.ts',
+    'lib/tours/seats-origin.ts', 'lib/tours/price-label.ts', 'lib/transfers/charter-request.ts',
     'components/shared/webmcptools.tsx',
   ]),
 };

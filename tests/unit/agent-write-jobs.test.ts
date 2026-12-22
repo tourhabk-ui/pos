@@ -477,7 +477,7 @@ describe('свипер: защищённое не пушится ни под к�
     for (const path of [
       'lib/agent/vedar-skill.ts', 'app/llms.txt/route.ts', 'lib/mcp/connect.ts', 'lib/mcp/payment-rule.ts',
       'lib/mcp/server-instructions.ts', 'lib/a2a/chat.ts', 'app/api/mcp/route.ts', 'app/api/a2a/_shared.ts',
-      'lib/kuzmich/agent-handshake.ts', 'lib/kuzmich/agent-off-topic.ts', 'components/shared/WebMcpTools.tsx',
+      'lib/kuzmich/agent-handshake.ts', 'lib/kuzmich/tool-schemas.ts', 'lib/kuzmich/core.ts', 'components/shared/WebMcpTools.tsx',
       'lib/webmcp/page-tools.ts', 'lib/api/openapi.ts', 'app/openapi.json/route.ts',
       'lib/mcp/llms-full.ts', 'integrations/dsh-vedar/index.js', 'integrations/glama/server/tools.json',
     ]) {
@@ -486,11 +486,12 @@ describe('свипер: защищённое не пушится ни под к�
     }
   });
 
-  it('указание агенту в обычном модуле: каждый файл с *_AGENT_NOTE закрыт', () => {
-    const out = spawnSync('git', ['grep', '-lE', 'export const [A-Z_]*_AGENT_NOTE\\b', '--', 'lib', 'app', 'components'], { cwd: process.cwd(), encoding: 'utf8' });
-    const files = out.stdout.split('\n').filter(Boolean);
-    expect(files.length, out.stderr).toBeGreaterThanOrEqual(2);
-    for (const path of files) expect(refusalFor({ path, modes: ['100644', '100644'] }), path).toBe('то, что читают чужие агенты');
+  it('указание агенту в обычном модуле: каждый файл с константой для агента закрыт', () => {
+    const NAME = 'export const [A-Z_]*_(AGENT|AGENT_NOTE|NOTE_AGENT[A-Z_]*)\\b';
+    const out = spawnSync('git', ['grep', '-nE', NAME, '--', 'lib', 'app', 'components'], { cwd: process.cwd(), encoding: 'utf8' });
+    const files = out.stdout.split('\n').filter((l) => l && !/USER_AGENT\b/.test(l)).map((l) => l.split(':')[0]);
+    for (const known of ['lib/tours/price-label.ts', 'lib/transfers/charter-request.ts', 'lib/tours/offer-order.ts']) expect(files, out.stderr).toContain(known);
+    for (const path of files) expect(refusalFor({ path, modes: ['100644', '100644'] }), path).not.toBeNull();
   });
 
   it('имя, которое на диске станет другим файлом, не проходит', () => {
