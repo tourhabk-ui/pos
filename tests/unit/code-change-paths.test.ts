@@ -8,6 +8,7 @@
  * в GitHub не уходит ни один запрос, на безопасный идёт нормализованный путь.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PROTECTED_ZONES, zonesOfFile } from '../../scripts/protected-zones.mjs';
@@ -863,3 +864,32 @@ describe('PR-4d: файлы инструкций агента на любой г
   });
 });
 
+/**
+ * Список закрытых форм и страниц писался руками и отставал: английские
+ * юридические тексты, офлайн-страница мини-приложения и четыре формы заявки
+ * были открыты (ревью безопасности #4485). Полноту держит сам репозиторий.
+ */
+describe('закрытое находит код, а не память', () => {
+  const pages = spawnSync('git', ['ls-files', 'app', 'components'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 1e8 }).stdout.split('\n').filter((f) => f.endsWith('.tsx'));
+  const open = pages.filter(allowed);
+
+  it('страниц и компонентов видно много — проверять есть что', () => {
+    expect(pages.length).toBeGreaterThan(1000);
+    expect(open.length).toBeGreaterThan(200);
+  });
+
+  it('форма, где человек оставляет телефон или согласие, агенту закрыта', () => {
+    const asksPerson = /(pd|publish)_consent|tourist_phone|type="tel"/;
+    expect(open.filter((f) => asksPerson.test(readFileSync(join(ROOT, f), 'utf8')))).toEqual([]);
+  });
+
+  it('экран с кнопкой SOS или звонком 112 закрыт', () => {
+    const help = /import [^;]*\b(EmergencyAction|ErrorEmergencyLinks|EmergencyCallLine)\b|href="tel:112"/;
+    expect(open.filter((f) => help.test(readFileSync(join(ROOT, f), 'utf8')))).toEqual([]);
+  });
+
+  it('юридический текст и офлайн-страница закрыты на любом языке и в мини-приложении', () => {
+    expect(open.filter((f) => /\/legal\/|\/offline\/page\.tsx$/.test(f))).toEqual([]);
+    for (const known of ['app/en/legal/privacy/page.tsx', 'app/m/offline/page.tsx', 'components/planner/SeatRequestForm.tsx']) expect(pages).toContain(known);
+  });
+});
