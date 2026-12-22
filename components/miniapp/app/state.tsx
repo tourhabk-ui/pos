@@ -86,7 +86,8 @@ export function miniappHeaders(launch: MiniAppLaunch): Record<string, string> {
 /** Один запрос «Моей поездки»: подпись — в заголовке, ответ — не в кэш. */
 export async function fetchTrip(l: MiniAppLaunch): Promise<TripView> {
   try {
-    const res = await fetch('/api/miniapp/my-trip', { headers: miniappHeaders(l), cache: 'no-store', credentials: 'omit' });
+    // Сессия мини-приложения в cookie (4 часа) — если подпись initData протухла (P1c).
+    const res = await fetch('/api/miniapp/my-trip', { headers: miniappHeaders(l), cache: 'no-store', credentials: 'include' });
     const body = (await res.json().catch(() => null)) as { outcome?: string; items?: MiniappTripItem[] } | null;
     // 401 роута — «подпись устарела»; 401 без outcome (ответ Edge) — список не открылся.
     if (res.status === 401) return { kind: body?.outcome === 'forbidden' ? 'expired' : 'closed' };

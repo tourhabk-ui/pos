@@ -2,7 +2,10 @@
  * POST /api/miniapp/voucher — полный PDF ваучера владельцу брони из
  * мини-приложения (решение владельца 06.12, шаг #3909).
  *
- * AUTH: та же подписанная initData, что у /api/miniapp/my-trip. Номер брони —
+ * AUTH: подписанная initData, что у /api/miniapp/my-trip, а если её нет или
+ * она протухла (5 минут) — сессия мини-приложения (cookie vedar_miniapp,
+ * 4 часа, P1a): ваучер открывается и позже, пока жива сессия (P1c, блок 3).
+ * Номер брони —
  * в теле запроса, не в адресе: ни токена, ни вечной ссылки, которую можно
  * переслать. Чужая, неподтверждённая или несуществующая бронь — одинаковый
  * 404, без «нет доступа». Бронь с датой раньше сегодняшней (Камчатка) — тоже
@@ -18,7 +21,9 @@ import { createRateLimiter, getTrustedClientIp } from '@/lib/rate-limit';
 import { normalizeBookingId } from '@/lib/bookings/booking-id';
 import { generateBookingVoucherPDF } from '@/lib/pdf/booking-voucher';
 import { kamchatkaToday } from '@/lib/seat-requests/core';
-import { MINIAPP_VOUCHER_SQL, miniappAuth } from '@/lib/miniapp/my-trip';
+import { MINIAPP_INIT_HEADER, MINIAPP_PLATFORM_HEADER, MINIAPP_USER_SQL, MINIAPP_VOUCHER_SQL, miniappAuth, type MiniappAuth } from '@/lib/miniapp/my-trip';
+import { readMiniappSession, sessionCookieFrom } from '@/lib/miniapp/session';
+import { verifyInitData } from '@/lib/miniapp/init-data';
 import { NO_STORE, json, refusal } from '@/lib/miniapp/respond';
 
 export const dynamic = 'force-dynamic';
@@ -30,9 +35,51 @@ interface VoucherRow {
   status: string | null; payment_status: string | null; tour_name: string; operator_name: string | null;
 }
 
+/**
+ * Вход: свежая initData, иначе сессия мини-приложения. Сессия даёт того же
+ * человека, что и initData (аккаунт сайта по id мессенджера); без аккаунта —
+ * unlinked. Причина отказа initData сохраняется, если сессии нет.
+ */
+export async function voucherAuth(headers: Headers): Promise<MiniappAuth> {
+  const auth = await miniappAuth(headers, { query });
+  if (auth.outcome !== 'forbidden') return auth;
+  const session = readMiniappSession(sessionCookieFrom(headers));
+  if (!session) return auth;
+  // Если запуск прислал подпись (пусть и протухшую), она должна быть настоящей
+  // и принадлежать тому же человеку, что сессия: чужая оставшаяся cookie не
+  // открывает брони другому открывшему (Bugbot, #4460).
+  const initData = headers.get(MINIAPP_INIT_HEADER) ?? '';
+  if (initData !== '') {
+    const platform = headers.get(MINIAPP_PLATFORM_HEADER);
+    if (platform !== 'max' && platform !== 'telegram') return auth;
+    const v = verifyInitData(platform, initData, { maxAgeSec: STALE_INIT_MAX_AGE_SEC });
+    if (v.outcome !== 'ok') return auth;
+    if (platform !== session.platform || v.user.id !== session.messengerId) return auth;
+  }
+  try {
+    // Аккаунт — тем же правилом, что у свежей подписи: ровно один активный по id мессенджера.
+    const { rows } = await query<{ id: string }>(MINIAPP_USER_SQL[session.platform], [session.messengerId]);
+    if (rows.length !== 1) return { outcome: 'unlinked', platform: session.platform };
+    return { outcome: 'ok', userId: rows[0]!.id, platform: session.platform };
+  } catch (err) {
+    const code = (err as { code?: unknown })?.code;
+    console.error('[miniapp/voucher] сессия не разобралась:', typeof code === 'string' ? 'SQLSTATE=' + code.slice(0, 10) : 'нет SQLSTATE');
+    return { outcome: 'failed' };
+  }
+}
+
+/** Протухшая подпись принимается для сверки с сессией не дольше суток. */
+const STALE_INIT_MAX_AGE_SEC = 24 * 60 * 60;
+
+/** Имя файла — только цифры номера брони, без кавычек и переводов строк. */
+export function voucherDisposition(id: string): string {
+  const safe = String(id).replace(/[^0-9]/g, '').slice(0, 19) || 'booking';
+  return 'inline; filename="vedar-voucher-' + safe + '.pdf"';
+}
+
 export async function POST(req: NextRequest) {
   if (!limiter.check(getTrustedClientIp(req.headers))) return json({ outcome: 'rate_limited' }, 429);
-  const auth = await miniappAuth(req.headers, { query });
+  const auth = await voucherAuth(req.headers);
   const refused = refusal(auth);
   if (refused || auth.outcome !== 'ok') return refused!;
 
@@ -40,7 +87,9 @@ export async function POST(req: NextRequest) {
   try {
     const body = (await req.json()) as { ref?: unknown };
     ref = typeof body?.ref === 'string' ? normalizeBookingId(body.ref) : null;
-  } catch {
+  } catch (err) {
+    // Пустое или битое тело — номера брони нет, ответ 404 как у чужой брони.
+    console.error('[miniapp/voucher] тело запроса не разобралось:', err instanceof Error ? err.name : 'unknown');
     ref = null;
   }
   if (!ref) return json({ outcome: 'not_found' }, 404);
@@ -64,7 +113,7 @@ export async function POST(req: NextRequest) {
       headers: {
         ...NO_STORE,
         'Content-Type': 'application/pdf',
-        'Content-Disposition': `inline; filename="vedar-voucher-${b.id}.pdf"`,
+        'Content-Disposition': voucherDisposition(b.id),
       },
     });
   } catch (err) {

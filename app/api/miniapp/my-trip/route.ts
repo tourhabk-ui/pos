@@ -12,7 +12,9 @@ import type { NextRequest } from 'next/server';
 import { query } from '@/lib/database';
 import { createRateLimiter, getTrustedClientIp } from '@/lib/rate-limit';
 
-import { loadMiniappTrip, miniappAuth } from '@/lib/miniapp/my-trip';
+import { loadMiniappTrip } from '@/lib/miniapp/my-trip';
+// P1c: та же проверка входа, что у ваучера — initData или сессия vedar_miniapp.
+import { voucherAuth as miniappAuth } from '@/app/api/miniapp/voucher/route';
 import { json, refusal } from '@/lib/miniapp/respond';
 
 export const dynamic = 'force-dynamic';
@@ -21,7 +23,7 @@ const limiter = createRateLimiter({ windowMs: 60_000, max: 30 });
 
 export async function GET(req: NextRequest) {
   if (!limiter.check(getTrustedClientIp(req.headers))) return json({ outcome: 'rate_limited' }, 429);
-  const auth = await miniappAuth(req.headers, { query });
+  const auth = await miniappAuth(req.headers);
   const refused = refusal(auth);
   if (refused || auth.outcome !== 'ok') return refused!;
   try {

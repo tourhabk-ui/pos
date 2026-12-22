@@ -14,11 +14,12 @@ import { WifiOff, Ticket } from 'lucide-react';
 import { MiniAppCall112 } from '@/components/shared/EmergencyAction';
 import { Alert, Screen, kamchatkaTime, ruDay } from './ui';
 import { lastLoadedTrip, primaryItem, useMiniApp } from './state';
+import { pickedTrip } from './trip';
 import { TelOperator } from './trip';
 import type { MiniappTripItem } from '@/lib/miniapp/trip-item';
 
 export function OfflineScreen({ trip }: { trip: { items: MiniappTripItem[]; loadedAt: number } | null }) {
-  const it = trip ? primaryItem(trip.items) : null;
+  const it = trip ? (pickedTrip(trip.items) ?? primaryItem(trip.items)) : null;
   return (
     <Screen title="Нет связи" back="/m">
       <Alert
