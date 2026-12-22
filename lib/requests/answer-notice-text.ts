@@ -40,6 +40,7 @@
  * его не отдаёт вовсе (`vehicleTitleHidden`), здесь оно экранируется как есть.
  */
 import { escapeHtml } from '@/lib/text/escape-html';
+import { oneLine } from '@/lib/security/one-line';
 import { DECLINE_REASON_LABEL, type DeclineReason } from '@/lib/requests/chat-answer-buttons';
 import { myTripDateMenuPayload, myTripDatePickPayload } from '@/lib/requests/my-trip-ask';
 import { signPayload } from '@/lib/chat-cabinet/signed-payload';
@@ -658,8 +659,8 @@ export function managerUndeliveredText(
     title,
     `Заявка <code>${escapeHtml(f.leadId)}</code>: ${endDot(tour)}`,
     answer,
-    `<b>Имя:</b> ${escapeHtml(contact.name ?? 'не записано')}`,
-    `<b>Телефон:</b> ${escapeHtml(contact.phone ?? 'не записан')}`,
+    `<b>Имя:</b> ${escapeHtml(oneLine(contact.name ?? 'не записано'))}`,
+    `<b>Телефон:</b> ${escapeHtml(oneLine(contact.phone ?? 'не записан'))}`,
     `Куда пробовали: ${triedWords(tried)}.`,
     datesNote,
     managerOffersNote(f, offers),

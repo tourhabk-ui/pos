@@ -11,6 +11,7 @@
  * tests/unit/offer-asks.test.ts.
  */
 import { signPayload } from '@/lib/chat-cabinet/signed-payload';
+import { oneLine } from '@/lib/security/one-line';
 import { escapeHtml } from '@/lib/text/escape-html';
 
 export type OfferAskAnswer = 'take' | 'decline';
@@ -177,8 +178,8 @@ export function managerTookText(a: {
     title,
     what,
     `Это слово компании, ещё не бронь: заявку клиент оставляет ей сам — ${escapeHtml(a.url)}`,
-    `<b>Имя:</b> ${escapeHtml(contact.name ?? 'не записано')}`,
-    `<b>Телефон:</b> ${escapeHtml(contact.phone ?? 'не записан')}`,
+    `<b>Имя:</b> ${escapeHtml(oneLine(contact.name ?? 'не записано'))}`,
+    `<b>Телефон:</b> ${escapeHtml(oneLine(contact.phone ?? 'не записан'))}`,
     `Почему письмо: ${triedChatsWords(a.tried)}.`,
     'На странице заявки клиента ответ компании стоит. ИИ-агенту клиента, если заявку создавал он, уведомление о «Беру» не уходит — он прочтёт ответ в статусе заявки.',
   ].join('\n');

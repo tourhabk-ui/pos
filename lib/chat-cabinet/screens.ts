@@ -23,6 +23,7 @@
  */
 
 import { PERIOD_LABEL, REPORT_PERIODS, periodReportText, type PeriodReport, type ReportPeriod } from '@/lib/crm/report-period';
+import { oneLine } from '@/lib/security/one-line';
 import { holdButtons } from '@/lib/operators/seat-hold-buttons';
 import { escapeHtml } from '@/lib/text/escape-html';
 import { ROLE_HUB } from '@/lib/auth/role-routes';
@@ -560,8 +561,8 @@ export function clientCardScreen(args: {
   notice?: string | null;
 }): CabinetScreen {
   const c = args.card;
-  const lines: Array<string | null> = [`<b>${escapeHtml(c.display_name?.trim() || 'Клиент без имени')}</b>`, noticeLine(args.notice)];
-  if (c.phone) lines.push(`Телефон: ${escapeHtml(c.phone)}`);
+  const lines: Array<string | null> = [`<b>${escapeHtml(oneLine(c.display_name ?? '') || 'Клиент без имени')}</b>`, noticeLine(args.notice)];
+  if (c.phone) lines.push(`Телефон: ${escapeHtml(oneLine(c.phone))}`);
   if (c.email) lines.push(`Почта: ${escapeHtml(c.email)}`);
   if (c.tags.length) lines.push(`Метки: ${c.tags.map((t) => escapeHtml(t)).join(', ')}`);
   lines.push(`Последнее касание: ${ruShort(kamchatkaDate(new Date(c.last_activity_at)))}.`);

@@ -8,6 +8,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import { oneLine } from '@/lib/security/one-line';
 import { pool } from '@/lib/db-pool';
 import { requireOperatorTeam } from '@/lib/operators/team-access';
 
@@ -129,7 +130,7 @@ export async function GET(request: NextRequest) {
     const startDay  = icalDate(b.booking_date);
     const price     = b.final_price ? Number(b.final_price).toLocaleString('ru-RU') + ' ₽' : '';
     const descParts = [
-      b.tourist_name  ? `Турист: ${b.tourist_name}` : '',
+      b.tourist_name  ? `Турист: ${oneLine(b.tourist_name)}` : '',
       b.tourist_phone ? `Тел: ${b.tourist_phone}`   : '',
       price           ? `Сумма: ${price}`            : '',
       b.special_requests ? `Запросы: ${b.special_requests}` : '',

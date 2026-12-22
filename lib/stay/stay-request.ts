@@ -21,6 +21,7 @@
  */
 
 import { escapeHtml } from '@/lib/text/escape-html';
+import { oneLine } from '@/lib/security/one-line';
 
 /** Сколько ночей можно спросить одной заявкой: больше — уже не заявка, а разговор. */
 export const MAX_REQUEST_NIGHTS = 60;
@@ -90,9 +91,9 @@ export function stayRequestTexts(m: StayRequestMessage): { text: string; ownerSt
     price,
   ].filter(Boolean) as string[];
   const contacts = [
-    `Гость: ${escapeHtml(m.guestName)}`,
-    `Телефон: ${escapeHtml(m.guestPhone)}`,
-    m.comment ? `Комментарий: ${escapeHtml(m.comment)}` : null,
+    `Гость: ${escapeHtml(oneLine(m.guestName))}`,
+    `Телефон: ${escapeHtml(oneLine(m.guestPhone))}`,
+    m.comment ? `Комментарий: ${escapeHtml(oneLine(m.comment))}` : null,
     ...(m.translation ?? []).map((l) => escapeHtml(l)),
   ].filter(Boolean) as string[];
   // Под этим сообщением в MAX — три кнопки ответа (lib/stay/owner-answer,

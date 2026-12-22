@@ -9,6 +9,7 @@
  */
 
 import { travelFactsBlock } from '@/lib/kuzmich/travel-facts';
+import { oneLine } from '@/lib/security/one-line';
 import { toolSource } from '@/lib/kuzmich/answer-sources';
 import { seasonFactsBlock } from '@/lib/kuzmich/season-facts';
 import { completeTourList, completionSources, questionQueries, type ToursCall } from '@/lib/kuzmich/tour-list-complete';
@@ -2173,14 +2174,14 @@ async function notifyOperatorNewBooking(
     const common = [
       `<b>Новое бронирование #${bookingId}</b>`,
       '',
-      `Тур: ${b.tour.title}`,
+      `Тур: ${escapeHtml(oneLine(b.tour.title))}`,
       `Дата: ${dateStr}`,
       `Человек: ${b.participants}`,
       `Сумма: ${priceStr}`,
       '',
     ];
 
-    const text = [...common, `Турист: ${b.name}`, `Телефон: ${b.phone}`].join('\n');
+    const text = [...common, `Турист: ${escapeHtml(oneLine(b.name ?? 'не записано'))}`, `Телефон: ${escapeHtml(oneLine(b.phone ?? 'не записан'))}`].join('\n');
     const stub = [...common, 'Имя и телефон туриста — в MAX и в кабинете.'].join('\n');
     const buttons = [{ text: 'Открыть бронирование', url: payLink }];
 

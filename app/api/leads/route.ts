@@ -52,7 +52,7 @@ const LeadSchema = z.object({
   comment:      z.string().max(1000).optional(),
   route_id:     z.string().uuid().optional(),
   route_title:  z.string().overwrite(oneLine).max(255).optional(),
-  source_url:   z.string().max(500).optional(),
+  source_url:   z.string().overwrite(oneLine).max(500).optional(),
   source_data:  z.record(z.string(), z.unknown()).optional(),
   partner_slug: z.string().max(100).optional(), // widget embed: resolve to operator_id
   // Согласие на обработку ПД. Обязательно и обязано быть именно true: форма

@@ -34,6 +34,7 @@
  */
 
 import { sendPdAlert, type PdAlertButton } from '@/lib/notifications/pd-alert';
+import { oneLine } from '@/lib/security/one-line';
 import { reachForPartner } from '@/lib/partners/reach';
 import type { PersonalLeadOutcome } from '@/lib/notifications/lead-notify';
 import { isRentalPilotSlug } from '@/lib/rental/operator-pilot';
@@ -41,8 +42,9 @@ import { rentalAnswerButtons } from '@/lib/rental/request-answer';
 import { isChatTargetId, ownerReplyButton } from '@/lib/requests/request-chat';
 import { clientTranslationLines, type ForeignPart } from '@/lib/requests/foreign-text';
 
+/** Подставленное значение — одна строка: иначе имя «Иван⏎Телефон: …» вписало бы в уведомление свой номер. */
 function esc(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return oneLine(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 export type PartnerRequestKind = 'charter' | 'car_rental';

@@ -56,13 +56,14 @@ const Schema = z.object({
   contact_name: z.string().overwrite(oneLine).min(2, 'Укажите контактное лицо').max(120),
   contact: z.string().overwrite(oneLine).min(5, 'Укажите телефон, MAX или Telegram').max(120),
   wants: z.string().trim().max(1000).optional(),
-  utm: z.record(z.string(), z.string().max(100)).optional(),
+  utm: z.record(z.string(), z.string().overwrite(oneLine).max(100)).optional(),
   website: z.string().max(200).optional(), // honeypot
   pd_consent: z.literal(true, { message: 'Необходимо согласие на обработку персональных данных' }),
 });
 
+/** Подставленное значение — одна строка: иначе имя «Иван⏎Телефон: …» вписало бы в уведомление свой номер. */
 function esc(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return oneLine(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 export async function POST(req: NextRequest) {

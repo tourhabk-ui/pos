@@ -13,6 +13,7 @@
  * «Trigger follow-up reminders» — до 20.09 был отдельным файлом cron-leads.yml).
  */
 import { NextRequest, NextResponse } from 'next/server';
+import { oneLine } from '@/lib/security/one-line';
 import { pool } from '@/lib/db-pool';
 import { LEAD_FOLLOWUP_CLOSED_STATUSES } from '@/lib/types/statuses';
 import { legacyAtManagerSql } from '@/lib/leads/followup-scope';
@@ -143,8 +144,8 @@ export async function GET(req: NextRequest) {
     const text = [
       `<b>${label}</b>`,
       ``,
-      `Турист: <b>${escHtml(row.lead_name)}</b>`,
-      `Телефон: <code>${escHtml(row.lead_phone)}</code>`,
+      `Турист: <b>${escHtml(oneLine(row.lead_name))}</b>`,
+      `Телефон: <code>${escHtml(oneLine(row.lead_phone))}</code>`,
       row.ai_score ? `${AI_SCORE_LABEL}: ${scoreBar} ${row.ai_score}/100` : '',
       ``,
       row.message_text ? `<i>${escHtml(row.message_text)}</i>` : '',

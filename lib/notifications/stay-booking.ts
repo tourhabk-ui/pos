@@ -15,6 +15,7 @@
  */
 
 import { sendPdAlert } from '@/lib/notifications/pd-alert';
+import { oneLine } from '@/lib/security/one-line';
 import { reachForPartner } from '@/lib/partners/reach';
 import { sendPartnerNotice, type NoticeTarget } from '@/lib/partners/notice';
 import { getPublicBaseUrl } from '@/lib/config';
@@ -54,8 +55,9 @@ async function tgSend(chatId: string, text: string): Promise<boolean> {
   }
 }
 
+/** Подставленное значение — одна строка: иначе имя «Иван⏎Телефон: …» вписало бы в уведомление свой номер. */
 function esc(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return oneLine(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 function money(v: number | null | undefined): string {

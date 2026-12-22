@@ -81,7 +81,7 @@ beforeEach(() => { seen.written.length = 0; vi.spyOn(console, 'error').mockImple
 
 describe('двери, которые приводят имя к одной строке', () => {
   const doors: Record<string, () => Promise<Response>> = {
-    'заявка с сайта': () => leads(req({ name: FORGED, phone: PHONE, route_title: FORGED, pd_consent: true })),
+    'заявка с сайта': () => leads(req({ name: FORGED, phone: PHONE, route_title: FORGED, source_url: FORGED, pd_consent: true })),
     'место в группе': () => seats(req({
       tour_id: 1, date: soon(30), participants: 1, tourist_name: FORGED, tourist_phone: PHONE, reply_channel: 'max', pd_consent: true,
     })),
@@ -97,7 +97,7 @@ describe('двери, которые приводят имя к одной ст�
       rental: { startDate: soon(30), endDate: soon(32), quantity: 1 }, pd_consent: true,
     })),
     'заявка партнёра': () => partner(req({
-      company: FORGED, business_type: 'tours', contact_name: FORGED, contact: FORGED, pd_consent: true,
+      company: FORGED, business_type: 'tours', contact_name: FORGED, contact: FORGED, utm: { utm_source: FORGED }, pd_consent: true,
     })),
   };
   for (const [name, call] of Object.entries(doors)) {
