@@ -55,9 +55,8 @@ jobs:
     #
     # actions/untrusted-checkout/high (CodeQL, язык actions, 23.08.2026):
     # workflow_run — привилегированный триггер. Джоб получает секреты
-    # репозитория и права contents/pull-requests/actions/id-token: write, а
-    # затем делает checkout ветки, у которой упал CI, и запускает над ней
-    # агента. Выполнить чужой код с нашим токеном — ровно та фигура, ради
+    # репозитория (права на запись у этой работы сняты 22.12), а затем делает
+    # checkout ветки, у которой упал CI, и запускает над ней агента. Выполнить чужой код с нашим токеном — ровно та фигура, ради
     # которой правило заведено.
     #
     # Сейчас у actions/checkout ниже передан только `ref`, без `repository`, —
@@ -72,18 +71,19 @@ jobs:
       !contains(github.event.workflow_run.head_commit.message, '[ci-sweep]')
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # Только чтение: push, PR, комментарий и перезапуск — в работе deliver ниже.
     permissions:
-      contents: write
-      pull-requests: write
-      issues: write
-      actions: write # read — логи упавшего рана; write — gh run rerun при флаки
-      id-token: write
+      contents: read
+      actions: read # список прогонов CI и лог упавшего рана
     # Учёт расхода руки — отдельной работой usage-books ниже (аудит 15.10,
     # AC-1): ей нужен исход шага руки и путь файла выполнения, названный
     # самим экшеном, — чтобы отличить «рука не дошла до модели» от потери.
     outputs:
       hand_outcome: ${{ steps.hand.outcome }}
       execution_file: ${{ steps.hand.outputs.execution_file }}
+      # Коммит, на котором агент чинил; записан ДО агента.
+      base: ${{ steps.log.outputs.base }}
+      ready: ${{ steps.result.outputs.ready }}
     steps:
       # ── На main решает последнее красное состояние (аудит 15.10, AR-deploy) ──
       #
@@ -157,16 +157,18 @@ jobs:
         id: branch
         env:
           GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
         run: |
           set +e
-          gh api "repos/${{ github.repository }}/git/ref/heads/${{ github.event.workflow_run.head_branch }}" --silent
+          gh api "repos/$REPO/git/ref/heads/$BRANCH" --silent
           code=$?
           set -e
           if [ "$code" -eq 0 ]; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
-            echo "Branch ${{ github.event.workflow_run.head_branch }} is gone. Nothing to sweep."
+            echo "Branch $BRANCH is gone. Nothing to sweep."
           fi
 
       - name: Checkout failing branch
@@ -178,16 +180,18 @@ jobs:
           persist-credentials: false
 
       - name: Лог падения и PR — агенту файлами
+        id: log
         if: steps.branch.outputs.exists == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ github.event.workflow_run.id }}
           BRANCH: ${{ github.event.workflow_run.head_branch }}
         run: |
-          mkdir -p .agent-out
-          if [ -d .git/info ]; then echo '.agent-out/' >> .git/info/exclude; fi
+          # Вывод агента — только его: файл, закоммиченный в саму ветку, не сойдёт.
+          rm -rf .agent-out && mkdir -p .agent-out
+          if [ -d .git/info ]; then printf '%s\n' '.agent-out/' '.xai-shim/' >> .git/info/exclude; fi
           gh run view "$RUN_ID" --log-failed 2>&1 | tail -n 4000 > .agent-out/failed.log || true
-          git rev-parse HEAD > "${RUNNER_TEMP:-/tmp}/sweep-base-sha" 2>/dev/null || true
+          echo "base=$(git rev-parse HEAD 2>/dev/null || true)" >> "$GITHUB_OUTPUT"
 
       - name: Read codebase rules
         if: steps.branch.outputs.exists == 'true'
@@ -256,12 +260,17 @@ jobs:
         id: hand
         if: steps.branch.outputs.exists == 'true'
         uses: anthropics/claude-code-action@115e0b2c49222c831de6748ccdf365bb8d3ea9a3 # v1 от 06.11.2026, ставит Claude Code 2.1.319
-        # Токена GitHub у агента нет (аудит агентов 02.11, разрыв №1): ни
-        # GH_TOKEN в env, ни учётки git в .git/config (persist-credentials:
-        # false), а SUBPROCESS_ENV_SCRUB вычищает из окружения Bash и токен,
-        # который экшен выпускает себе сам. Данные агент получает файлами из
-        # шагов ДО, запись делает шаг ПОСЛЕ по его выводу в .agent-out/.
-        # Сторож: tests/unit/loop-agents-no-token.test.ts.
+        # У агента нет токена GitHub с правом записи (22.12, слово владельца
+        # «го»). Экшен сам пишет токен в .git/config (configureGitAuth: origin
+        # становится https://x-access-token:…@github.com/…), и агент его видит:
+        # persist-credentials и SUBPROCESS_ENV_SCRUB от этого не защищают. До
+        # 22.12 там лежал токен приложения Claude с правом записи, а ветка main
+        # не защищена. Теперь у работы права только на чтение, id-token нет, и
+        # экшену отдан токен этой же работы (github_token ниже). Данные агент
+        # получает файлами из шагов ДО, запись делает отдельная работа на
+        # чистом раннере по его выводу.
+        # Сторожа: tests/unit/loop-agents-no-token.test.ts,
+        # tests/unit/agent-write-jobs.test.ts.
         env:
           ANTHROPIC_BASE_URL: ${{ vars.AGENTS_PROVIDER == 'openrouter' && 'https://openrouter.ai/api' || vars.AGENTS_PROVIDER == 'xai' && 'http://127.0.0.1:8787' || 'https://api.anthropic.com' }}
           ANTHROPIC_DEFAULT_HAIKU_MODEL: ${{ vars.AGENTS_PROVIDER == 'openrouter' && 'anthropic/claude-haiku-5.5' || vars.AGENTS_PROVIDER == 'xai' && 'grok-4.7' || '' }}
@@ -311,6 +320,9 @@ jobs:
           #
           # Комментарии ТОЛЬКО снаружи блока: содержимое claude_args уходит в
           # CLI как аргументы, и строка с решёткой стала бы аргументом «#».
+          # Токен работы — только на чтение (permissions выше). Без этого входа
+          # экшен выпускает себе токен приложения с правом записи.
+          github_token: ${{ github.token }}
           claude_args: |
             --model ${{ vars.AGENTS_PROVIDER == 'openrouter' && 'anthropic/claude-opus-5.5' || vars.AGENTS_PROVIDER == 'xai' && 'grok-4.7' || 'claude-opus-5-5' }}
             --allowedTools "Bash,Read,Write,Edit,Glob,Grep"
@@ -328,7 +340,7 @@ jobs:
             ПЕРВЫМ ДЕЛОМ прочитай лог падения: .agent-out/failed.log
             (последние 4000 строк `gh run view --log-failed`). Доступа к
             GitHub у тебя нет — ни gh, ни git push работать не будут, и это
-            нарочно: запись делает следующий шаг по твоему выводу.
+            нарочно: запись делает отдельная работа по твоему выводу.
 
             Затем прочитай файлы вокруг места падения (CLAUDE.md уже в контексте —
             целиком не перечитывай) — не угадывай
@@ -351,71 +363,25 @@ jobs:
             {"action": "fix" | "rerun" | "diagnose", "summary": "<одна строка>"}
               fix      — починил: закоммить ЛОКАЛЬНО в текущую ветку (без
                          push, без новых веток), сообщение коммита ОБЯЗАНО
-                         содержать маркер [ci-sweep]. Шаг после тебя запушит
-                         (в ветку PR, а для main — в новую ветку
-                         claude/ci-hotfix-<ран> с draft-PR) и оставит
-                         комментарий «CI починен: <summary>».
+                         содержать маркер [ci-sweep]. Работа после тебя
+                         запушит правку одним коммитом (в ветку PR, а для
+                         main — в новую ветку claude/ci-hotfix-<ран> с
+                         draft-PR) и оставит комментарий с твоим summary.
               rerun    — падение флаки (сеть, таймаут раннера), код не
-                         виноват: ничего не коммить, шаг после перезапустит ран.
+                         виноват: ничего не коммить, ран перезапустят за тебя.
               diagnose — чинить нельзя по границам ниже: ничего не коммить,
                          в summary — диагноз; он уйдёт комментарием в PR
                          (или issue для main).
 
             ══ ГРАНИЦЫ (нарушение = остановись и позови человека) ══
-            Если для починки нужно менять app/api/payments/, app/api/safety/sos,
-            middleware.ts, lib/auth.ts или .github/ — НЕ чини, исход diagnose.
-            Шаг после тебя такой коммит всё равно не запушит.
+            Если для починки нужно менять защищённую зону (реестр путей —
+            scripts/protected-zones.mjs: вход, оплата, SOS, middleware.ts и
+            другие), CLAUDE.md, AGENTS.md или что-то с точки в имени (.github/,
+            .claude/, .husky/, .mcp.json…) — НЕ чини, исход diagnose.
+            Такую правку работа после тебя всё равно не запушит.
 
             ЗАПРЕЩЕНО В КОДЕ (правила репозитория):
             ${{ steps.ctx.outputs.RULES }}
-
-      # ── Запись — отдельным шагом ПОСЛЕ агента (аудит агентов 02.11) ──────
-      # Токен есть только здесь. Вывод агента — данные, а не команды: исход
-      # из белого списка, summary — строкой, коммиты проверяются (маркер,
-      # запретные пути) до push.
-      - name: Исход свипа — push, PR, комментарий, перезапуск
-        if: steps.hand.outcome == 'success'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ github.event.workflow_run.id }}
-          BRANCH: ${{ github.event.workflow_run.head_branch }}
-          REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          out=.agent-out/sweep.json
-          if [ ! -f "$out" ]; then echo "::warning::Агент не оставил $out — записывать нечего"; exit 0; fi
-          action=$(jq -r '.action // ""' "$out")
-          summary=$(jq -r '.summary // "" | tostring | .[0:300]' "$out" | tr '\n' ' ')
-          base=$(cat "$RUNNER_TEMP/sweep-base-sha")
-          pr=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty' || true)
-          case "$action" in
-            rerun)
-              gh run rerun "$RUN_ID" --failed ;;
-            diagnose)
-              body="CI Sweeper не стал чинить: $summary"
-              if [ "$BRANCH" = main ]; then gh issue create --title "CI на main красный — нужен человек (ран $RUN_ID)" --body "$body"
-              elif [ -n "$pr" ]; then gh pr comment "$pr" --body "$body"; fi ;;
-            fix)
-              commits=$(git rev-list "$base..HEAD")
-              [ -n "$commits" ] || { echo "::warning::fix без коммитов"; exit 0; }
-              for c in $commits; do
-                git log -1 --format=%B "$c" | grep -qF '[ci-sweep]' || { echo "::error::коммит $c без [ci-sweep]"; exit 1; }
-              done
-              if git diff --name-only "$base" HEAD | grep -E '^(app/api/payments/|app/api/safety/sos|middleware\.ts$|lib/auth\.ts$|\.github/)'; then
-                echo "::error::агент тронул запретный путь — не пушу"; exit 1
-              fi
-              auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
-              if [ "$BRANCH" = main ]; then
-                hot="claude/ci-hotfix-$RUN_ID"
-                git -c http.extraheader="$auth" push "https://github.com/$REPO.git" "HEAD:refs/heads/$hot"
-                gh pr create --draft --base main --head "$hot" --title "ГОРЯЧО: CI на main красный — hotfix" --body "CI Sweeper: $summary"
-              else
-                git -c http.extraheader="$auth" push "https://github.com/$REPO.git" "HEAD:refs/heads/$BRANCH"
-                [ -z "$pr" ] || gh pr comment "$pr" --body "CI починен: $summary"
-              fi ;;
-            *)
-              echo "::warning::неизвестный исход «$action» — ничего не делаю" ;;
-          esac
 
       # ── Расход руки — в книги (аудит 15.10, AC-1) ──────────────────────
       # К работе учёта usage-books уезжают ОДНИ СЧЁТЧИКИ, а не файл выполнения.
@@ -473,6 +439,215 @@ jobs:
           if-no-files-found: warn
           retention-days: 1
           overwrite: true
+
+      # ── Вывод агента — данными в работу записи (22.12) ───────────────────
+      # Уезжают исход (две строки из sweep.json) и сама правка патчем
+      # «коммит до агента → его HEAD»: ни рабочая копия, ни .git агента в работу
+      # с правом записи не попадают.
+      #
+      # Условие — не «шаг агента успешен». Замер 11–22.12: из 49 прогонов, где
+      # агент работал дольше минуты, 22 кончились готовой правкой с коммитом и
+      # были выброшены: агент закончил сам, но за 51–73 хода, а экшен считает
+      # отказом всё, что больше --max-turns. Прогон оплачен, правка есть —
+      # решает её CI, как и любую другую. Потолок ходов прежний (решение
+      # владельца 06.09). Отменённый свип (его заменил более свежий) не пишет.
+      - name: Вывод агента — к записи
+        id: result
+        if: ${{ !cancelled() && steps.hand.outcome != 'skipped' }}
+        env:
+          BASE: ${{ steps.log.outputs.base }}
+        run: |
+          set -euo pipefail
+          src=.agent-out/sweep.json
+          dst="$RUNNER_TEMP/sweep-output"
+          mkdir -p "$dst"
+          if [ ! -f "$src" ]; then echo "::warning::Агент не оставил $src — записывать нечего"; exit 0; fi
+          if ! jq -ces 'if length == 1 and (.[0] | type) == "object" then .[0] | {action: (.action // "" | tostring | .[0:20]), summary: (.summary // "" | tostring | gsub("[[:cntrl:]]"; " ") | .[0:300])} else error("ждали один объект") end' "$src" > "$dst/sweep.json"; then
+            echo "::warning::$src не разобран — записывать нечего"; exit 0
+          fi
+          if [ "$(jq -r .action "$dst/sweep.json")" = fix ]; then
+            # Правка — это коммиты поверх упавшего. Агент ушёл на другой коммит
+            # или влил чужую ветку — патч «база → HEAD» откатил бы работу автора
+            # или принёс чужую одним коммитом бота (находка Bugbot на #4465).
+            if ! git merge-base --is-ancestor "$BASE" HEAD || [ -n "$(git rev-list --merges "$BASE..HEAD")" ]; then
+              echo "::error::правка агента не продолжает упавший коммит ${BASE:0:7} — не отправляю"; exit 1
+            fi
+            git diff --binary --full-index --no-renames --ignore-submodules=none --no-ext-diff --no-textconv --no-color "$BASE" HEAD > "$dst/fix.patch"
+          fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Вывод агента — артефактом
+        if: ${{ !cancelled() && steps.result.outputs.ready == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: sweep-output
+          path: ${{ runner.temp }}/sweep-output/
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+  # ── Запись — отдельной работой (22.12, слово владельца «го») ────────────
+  # Чистый раннер: рабочей копии, .git, хуков и процессов агента здесь нет. От
+  # него — исход и патч, и это данные, а не команды: исход из белого списка,
+  # summary — строкой, патч ложится в индекс (без рабочей копии) на коммит,
+  # записанный до агента, и пути проверяются до коммита по реестру зон §7 из
+  # main (scripts/sweeper-path-gate.mjs) — без переименований, с нулевым
+  # разделителем и с подмодулями, иначе `git mv`, имя с кириллицей или
+  # .gitmodules прятали бы путь.
+  # Коммит с маркером [ci-sweep] делает эта работа. Сторож:
+  # tests/unit/agent-write-jobs.test.ts.
+  deliver:
+    needs: sweep
+    if: ${{ !cancelled() && needs.sweep.outputs.ready == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      actions: write # gh run rerun при флаки
+    steps:
+      # Коммит самого workflow — голова main, а не ветка, которую чинят.
+      - name: Сторож путей из main
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          sparse-checkout: |
+            scripts/protected-zones.mjs
+            scripts/sweeper-path-gate.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Вывод агента — из его работы
+        uses: actions/download-artifact@v8
+        with:
+          name: sweep-output
+          path: ${{ runner.temp }}/sweep
+
+      - name: Исход свипа — push, PR, комментарий, перезапуск
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          BASE: ${{ needs.sweep.outputs.base }}
+          SWEEP_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          in="$RUNNER_TEMP/sweep"
+          # Ровно один объект: несколько подряд дали бы многострочный summary, а с
+          # ним — свои строки в сообщении коммита и в комментарии.
+          if ! jq -ces 'if length == 1 and (.[0] | type) == "object" then .[0] | {action: (.action // "" | tostring | .[0:20]), summary: (.summary // "" | tostring | gsub("[[:cntrl:]]"; " ") | .[0:300])} else error("ждали один объект") end' "$in/sweep.json" > "$RUNNER_TEMP/outcome.json"; then
+            echo "::error::исход агента не разобран — ничего не делаю"; exit 1
+          fi
+          action=$(jq -r .action "$RUNNER_TEMP/outcome.json")
+          summary=$(jq -r .summary "$RUNNER_TEMP/outcome.json")
+          asked=yes
+          pr=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty') || { pr=""; asked=no; }
+          # Сказать человеку: в PR, а о main — задачей. Открытого PR уже нет —
+          # говорить некому, и это видно в логе. GitHub не ответил, есть ли он, —
+          # прогон красный: молчаливый зелёный отказ не увидел бы никто (§4.0).
+          tell() {
+            if [ "$BRANCH" = main ]; then gh issue create --title "$1 (ран $RUN_ID)" --body "$2"
+            elif [ -n "$pr" ]; then gh pr comment "$pr" --body "$2"
+            elif [ "$asked" = yes ]; then echo "::warning::открытого PR у ветки нет, сказать некому: $2"
+            else echo "::error::GitHub не ответил, есть ли у ветки PR, — сказать не смог: $2"; return 1; fi
+          }
+          case "$action" in
+            rerun)
+              # Один перезапуск на ран: второе «случайно упало» решает человек.
+              if [ "$ATTEMPT" = 1 ]; then gh run rerun "$RUN_ID" --failed
+              else tell "CI на main красный — нужен человек" "CI Sweeper снова счёл падение случайным, но этот ран уже перезапускали (попытка $ATTEMPT). Нужен человек: $summary"; fi ;;
+            diagnose)
+              tell "CI на main красный — нужен человек" "CI Sweeper не стал чинить: $summary" ;;
+            fix)
+              if [ ! -s "$in/fix.patch" ]; then echo "::warning::fix без правок — пушить нечего"; exit 0; fi
+              if ! [[ "$BASE" =~ ^[0-9a-f]{40}$ ]]; then echo "::error::коммит, на котором чинил агент, не записан"; exit 1; fi
+              auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+              export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" GIT_CONFIG_VALUE_0="$auth"
+              git init -q "$RUNNER_TEMP/repo"
+              cd "$RUNNER_TEMP/repo"
+              git remote add origin "https://github.com/$REPO.git"
+
+              # Ветка изменилась, пока агент чинил, — не пушим: наш коммит лёг бы
+              # поверх чужой работы и отменил её прогон CI. Решит прогон новой
+              # головы — то же правило, что у main в шаге «Решит ли более свежий
+              # прогон». Правка не пропадает: патч лежит в артефакте. Не смогли
+              # прочитать ветку — шаг падает, а не считает её ушедшей (§4.0).
+              tip() { git ls-remote origin "refs/heads/$BRANCH" | cut -f1; }
+              late() {
+                echo "::warning::ветка изменилась после ${BASE:0:7} — правка не запушена, патч в артефакте sweep-output"
+                tell "" "CI Sweeper починил упавший коммит ${BASE:0:7}, но ветка за это время изменилась, и правка не запушена. Что починил: $summary. Патч — артефакт sweep-output: $SWEEP_URL"
+                exit 0
+              }
+              if [ "$BRANCH" = main ]; then
+                target="claude/ci-hotfix-$RUN_ID"
+                # Пути ниже сверяются с BASE: он обязан быть коммитом main.
+                rel=$(gh api "repos/$REPO/compare/$BASE...main" --jq .status) || { echo "::error::не смог спросить GitHub, из main ли коммит ${BASE:0:7}, — правку не пушу"; exit 1; }
+                case "$rel" in
+                  ahead|identical) ;;
+                  *) echo "::error::коммит ${BASE:0:7} — не из main, правку не пушу"; exit 1 ;;
+                esac
+              else
+                target="$BRANCH"
+                head=$(tip)
+                if [ -z "$head" ]; then echo "Ветки $BRANCH больше нет — пушить некуда"; exit 0; fi
+                if [ "$head" != "$BASE" ]; then late; fi
+              fi
+
+              git fetch -q --depth 1 origin "$BASE"
+              git update-ref --no-deref HEAD "$BASE"
+              git read-tree HEAD
+              # Слова git о патче — через %q: имя файла в них может начинать строку
+              # командой раннера.
+              if ! git apply --cached --whitespace=nowarn "$in/fix.patch" 2> "$RUNNER_TEMP/apply.err"; then
+                echo "::error::патч агента не лёг: $(printf '%q' "$(head -c 500 "$RUNNER_TEMP/apply.err")")"; exit 1
+              fi
+              git diff --cached --raw -z --no-renames --ignore-submodules=none HEAD > "$RUNNER_TEMP/changes"
+              if [ ! -s "$RUNNER_TEMP/changes" ]; then echo "::warning::fix без правок — пушить нечего"; exit 0; fi
+              rc=0
+              refused=$(node "$GITHUB_WORKSPACE/scripts/sweeper-path-gate.mjs" --raw "$RUNNER_TEMP/changes") || rc=$?
+              if [ "$rc" = 3 ]; then
+                echo "::warning::правка трогает защищённое — не пушу: $refused"
+                tell "CI на main красный — правка трогает защищённое" "CI Sweeper починил, но правка трогает то, что робот без человека не меняет, и не запушена: $refused. Что починил: $summary. Патч — артефакт sweep-output: $SWEEP_URL"
+                exit 0
+              elif [ "$rc" != 0 ]; then
+                echo "::error::сторож путей не отработал — не пушу"; exit 1
+              fi
+
+              # Скобки в summary заменены: «[skip ci]» в сообщении выключил бы CI.
+              subject=$(jq -r '.summary | gsub("\\["; "(") | gsub("\\]"; ")") | .[0:160]' "$RUNNER_TEMP/outcome.json")
+              git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+                commit -q -m "fix(ci): $subject [ci-sweep]"
+              # --force-with-lease здесь строже обычного пуша, а не мягче: наш
+              # коммит — потомок BASE, и ветка обязана всё ещё стоять ровно на
+              # BASE. Обычный пуш создал бы заново ветку, удалённую секунду назад.
+              lease=()
+              [ "$BRANCH" = main ] || lease=("--force-with-lease=refs/heads/$target:$BASE")
+              if ! git push -q "${lease[@]}" origin "HEAD:refs/heads/$target"; then
+                if [ "$BRANCH" != main ]; then
+                  head=$(tip)
+                  if [ "$head" != "$BASE" ]; then late; fi
+                else
+                  tell "ГОРЯЧО: CI на main красный — правка готова, push не прошёл" "CI Sweeper: $summary. Ветку $target запушить не вышло (возможно, она уже есть). Патч — артефакт sweep-output: $SWEEP_URL"
+                fi
+                echo "::error::push в $target не прошёл"; exit 1
+              fi
+
+              if [ "$BRANCH" = main ]; then
+                # Открывать PR из Actions может быть запрещено настройкой
+                # репозитория (так было 14.12: ветка ушла, PR нет, и о правке
+                # никто не узнал). Тогда о ней скажет задача.
+                gh pr create --draft --base main --head "$target" --title "ГОРЯЧО: CI на main красный — hotfix" --body "CI Sweeper: $summary" \
+                  || tell "ГОРЯЧО: CI на main красный — правка готова, PR не открылся" "CI Sweeper: $summary. Правка — в ветке $target; PR из Actions открыть не вышло, причина в логе: $SWEEP_URL"
+              else
+                [ -z "$pr" ] || gh pr comment "$pr" --body "CI Sweeper запушил правку: $summary. Она ещё не проверена: на коммит бота проверки сами могут не пойти — их запускает подтверждение в PR или новый пуш."
+              fi ;;
+            *)
+              echo "::warning::неизвестный исход «$(printf '%q' "$action")» — ничего не делаю" ;;
+          esac
 
   # ── Расход руки — в книги llm_usage_log (аудит 15.10, AC-1) ─────────────
   #

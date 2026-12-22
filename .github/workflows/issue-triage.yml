@@ -5,7 +5,8 @@ name: Issue Triage
 # ушёл в существующий конвейер claude.yml через лейбл agent-proposal
 # и превратился в draft-PR.
 #
-# Кода петля не касается вовсе: permissions только issues. Идемпотентность —
+# Кода петля не касается вовсе. Агент работает без права записи; лейблы и
+# комментарии ставит отдельная работа labels по его выводу. Идемпотентность —
 # лейбл triaged: размеченный тикет второй раз не трогается.
 #
 # Маршрутизация:
@@ -59,16 +60,19 @@ jobs:
     if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # Только чтение: запись — в работе labels ниже.
     permissions:
-      issues: write
       contents: read
-      id-token: write
+      issues: read
     # Учёт расхода руки — отдельной работой usage-books ниже (аудит 15.10,
     # AC-1): ей нужен исход шага руки и путь файла выполнения, названный
     # самим экшеном, — чтобы отличить «рука не дошла до модели» от потери.
     outputs:
       hand_outcome: ${{ steps.hand.outcome }}
       execution_file: ${{ steps.hand.outputs.execution_file }}
+      # Номера собраны ДО агента: править список он уже не может.
+      numbers: ${{ steps.pending.outputs.numbers }}
+      ready: ${{ steps.result.outputs.ready }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -76,30 +80,12 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
 
-      - name: Ensure labels exist
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set +e
-          gh label create triaged        --color BFD4F2 --description "Размечен ночным триажем" 2>/dev/null
-          gh label create needs-owner    --color D93F0B --description "Решение за владельцем (safety/деньги/крупное)" 2>/dev/null
-          gh label create size-S         --color C2E0C6 --description "Мелкая задача" 2>/dev/null
-          gh label create size-M         --color FBCA04 --description "Средняя задача" 2>/dev/null
-          gh label create size-L         --color B60205 --description "Крупная задача" 2>/dev/null
-          gh label create type-bug       --color D73A4A --description "Баг" 2>/dev/null
-          gh label create type-feature   --color A2EEEF --description "Фича" 2>/dev/null
-          gh label create type-content   --color 0E8A16 --description "Контент/данные" 2>/dev/null
-          gh label create type-infra     --color 5319E7 --description "Инфраструктура/CI" 2>/dev/null
-          gh label create type-safety    --color B60205 --description "Безопасность туристов" 2>/dev/null
-          gh label create type-money     --color 006B75 --description "Платежи/деньги" 2>/dev/null
-          exit 0
-
       - name: Collect untriaged issues
         id: pending
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p .agent-out
+          rm -rf .agent-out && mkdir -p .agent-out
           if [ -d .git/info ]; then echo '.agent-out/' >> .git/info/exclude; fi
           # Задачи наблюдения за сайтами партнёров (метка partner-site) адресованы
           # человеку тем workflow, что их заводит, и в зарубежную разметку не идут
@@ -107,6 +93,7 @@ jobs:
           gh issue list --state open --search '-label:triaged -label:partner-site' --limit 100 --json number,title,body,author > .agent-out/issues.json
           COUNT=$(jq 'length' .agent-out/issues.json)
           echo "count=$COUNT" >> "$GITHUB_OUTPUT"
+          echo "numbers=$(jq -c 'map(.number)' .agent-out/issues.json)" >> "$GITHUB_OUTPUT"
           echo "Непроразмеченных issues: $COUNT"
 
       # Claude Code (с 2.1.288) с CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 требует
@@ -164,12 +151,17 @@ jobs:
         id: hand
         if: steps.pending.outputs.count != '0'
         uses: anthropics/claude-code-action@115e0b2c49222c831de6748ccdf365bb8d3ea9a3 # v1 от 06.11.2026, ставит Claude Code 2.1.319
-        # Токена GitHub у агента нет (аудит агентов 02.11, разрыв №1): ни
-        # GH_TOKEN в env, ни учётки git в .git/config (persist-credentials:
-        # false), а SUBPROCESS_ENV_SCRUB вычищает из окружения Bash и токен,
-        # который экшен выпускает себе сам. Данные агент получает файлами из
-        # шагов ДО, запись делает шаг ПОСЛЕ по его выводу в .agent-out/.
-        # Сторож: tests/unit/loop-agents-no-token.test.ts.
+        # У агента нет токена GitHub с правом записи (22.12, слово владельца
+        # «го»). Экшен сам пишет токен в .git/config (configureGitAuth: origin
+        # становится https://x-access-token:…@github.com/…), и агент его видит:
+        # persist-credentials и SUBPROCESS_ENV_SCRUB от этого не защищают. До
+        # 22.12 там лежал токен приложения Claude с правом записи, а ветка main
+        # не защищена. Теперь у работы права только на чтение, id-token нет, и
+        # экшену отдан токен этой же работы (github_token ниже). Данные агент
+        # получает файлами из шагов ДО, запись делает отдельная работа на
+        # чистом раннере по его выводу.
+        # Сторожа: tests/unit/loop-agents-no-token.test.ts,
+        # tests/unit/agent-write-jobs.test.ts.
         env:
           ANTHROPIC_BASE_URL: ${{ vars.AGENTS_PROVIDER == 'openrouter' && 'https://openrouter.ai/api' || vars.AGENTS_PROVIDER == 'xai' && 'http://127.0.0.1:8787' || 'https://api.anthropic.com' }}
           ANTHROPIC_DEFAULT_HAIKU_MODEL: ${{ vars.AGENTS_PROVIDER == 'openrouter' && 'anthropic/claude-haiku-5.5' || vars.AGENTS_PROVIDER == 'xai' && 'grok-4.7' || '' }}
@@ -214,6 +206,9 @@ jobs:
           # звёздочка пустила бы к руке любое приложение с правом писать в
           # репозиторий, а нам нужен один известный инициатор.
           allowed_bots: github-actions
+          # Токен работы — только на чтение (permissions выше). Без этого входа
+          # экшен выпускает себе токен приложения с правом записи.
+          github_token: ${{ github.token }}
           claude_args: |
             --model ${{ vars.AGENTS_PROVIDER == 'openrouter' && 'anthropic/claude-opus-5.5' || vars.AGENTS_PROVIDER == 'xai' && 'grok-4.7' || 'claude-opus-5-5' }}
             --allowedTools "Read,Write,Glob,Grep"
@@ -230,7 +225,7 @@ jobs:
 
             Список неразмеченных тикетов уже лежит в .agent-out/issues.json
             (number, title, body, author). Доступа к GitHub у тебя нет —
-            разметку применяет следующий шаг по твоему выводу.
+            разметку применит отдельная работа по твоему выводу.
 
             Для КАЖДОГО тикета:
             1. Тип — один лейбл: type-bug / type-feature / type-content /
@@ -296,32 +291,6 @@ jobs:
           fi
           echo "::warning title=Агент сообщил о проблеме::$msg"
 
-      # ── Запись — отдельным шагом ПОСЛЕ агента (аудит агентов 02.11) ──────
-      # Токен только здесь. Номер — из собранного списка, лейблы — из белого
-      # списка, triaged ставится всегда; комментарий — строкой, до 1500 знаков.
-      - name: Разметка — применить вывод триажа
-        if: steps.hand.outcome == 'success'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          out=.agent-out/triage.json
-          if [ ! -f "$out" ]; then echo "::warning::Агент не оставил $out"; exit 0; fi
-          allowed='["type-bug","type-feature","type-content","type-infra","type-safety","type-money","size-S","size-M","size-L","needs-owner","agent-proposal","triaged"]'
-          jq -c --argjson ok "$allowed" --slurpfile known .agent-out/issues.json '
-            ($known[0] | map(.number)) as $nums
-            | if type == "array" then .[] else empty end
-            | select((.number | type) == "number" and (.number as $n | $nums | index($n)))
-            | {number, labels: ((.labels // []) | map(select(type == "string" and ($ok | index(.)))) + ["triaged"] | unique),
-               comment: ((.comment // "") | tostring | .[0:1500])}' "$out" |
-          while read -r row; do
-            n=$(jq -r .number <<<"$row")
-            labels=$(jq -r '.labels | join(",")' <<<"$row")
-            comment=$(jq -r .comment <<<"$row")
-            gh issue edit "$n" --add-label "$labels"
-            [ -z "$comment" ] || gh issue comment "$n" --body "$comment"
-          done
-
       # ── Расход руки — в книги (аудит 15.10, AC-1) ──────────────────────
       # К работе учёта usage-books уезжают ОДНИ СЧЁТЧИКИ, а не файл выполнения.
       # Файл выполнения — полный транскрипт агента: выводы Bash и Read, тексты
@@ -378,6 +347,102 @@ jobs:
           if-no-files-found: warn
           retention-days: 1
           overwrite: true
+
+      # ── Вывод агента — данными в работу записи (22.12) ───────────────────
+      - name: Вывод агента — к записи
+        id: result
+        if: steps.hand.outcome == 'success'
+        run: |
+          if [ -f .agent-out/triage.json ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Агент не оставил .agent-out/triage.json — размечать нечего"
+          fi
+
+      - name: Вывод агента — артефактом
+        if: steps.result.outputs.ready == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: agent-output
+          path: .agent-out/triage.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  # ── Запись — отдельной работой (22.12, слово владельца «го») ────────────
+  # Чистый раннер: файлов и процессов агента здесь нет, от него — один JSON, и
+  # это данные, а не команды. Номер — из списка, собранного до агента; лейблы —
+  # из белого списка; triaged ставится всегда; комментарий — строкой, до 1500
+  # знаков. Сторож: tests/unit/agent-write-jobs.test.ts.
+  labels:
+    needs: triage
+    if: ${{ !cancelled() && needs.triage.outputs.ready == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Вывод агента — из его работы
+        uses: actions/download-artifact@v8
+        with:
+          name: agent-output
+          path: ${{ runner.temp }}/agent
+
+      - name: Ensure labels exist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set +e
+          gh label create triaged        --color BFD4F2 --description "Размечен ночным триажем" 2>/dev/null
+          gh label create needs-owner    --color D93F0B --description "Решение за владельцем (safety/деньги/крупное)" 2>/dev/null
+          gh label create size-S         --color C2E0C6 --description "Мелкая задача" 2>/dev/null
+          gh label create size-M         --color FBCA04 --description "Средняя задача" 2>/dev/null
+          gh label create size-L         --color B60205 --description "Крупная задача" 2>/dev/null
+          gh label create type-bug       --color D73A4A --description "Баг" 2>/dev/null
+          gh label create type-feature   --color A2EEEF --description "Фича" 2>/dev/null
+          gh label create type-content   --color 0E8A16 --description "Контент/данные" 2>/dev/null
+          gh label create type-infra     --color 5319E7 --description "Инфраструктура/CI" 2>/dev/null
+          gh label create type-safety    --color B60205 --description "Безопасность туристов" 2>/dev/null
+          gh label create type-money     --color 006B75 --description "Платежи/деньги" 2>/dev/null
+          exit 0
+
+      - name: Разметка — применить вывод триажа
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NUMBERS: ${{ needs.triage.outputs.numbers }}
+        run: |
+          set -euo pipefail
+          allowed='["type-bug","type-feature","type-content","type-infra","type-safety","type-money","size-S","size-M","size-L","needs-owner","agent-proposal","triaged"]'
+          # Одна строка на задачу, лейблы повторов складываются. Безопасность,
+          # деньги и крупное решает владелец: needs-owner ставится, а
+          # agent-proposal снимается кодом, а не словами промпта. Без типа или
+          # объёма (пусто, не массив, чужие лейблы) — тоже needs-owner: triaged
+          # второй раз не разбирают, и неразмеченная задача иначе потерялась бы.
+          jq -cs --argjson ok "$allowed" --argjson nums "$NUMBERS" '
+            (if length == 1 and (.[0] | type) == "array" then .[0] else [] end)
+            | map(objects
+                | select((.number | type) == "number" and (.number as $n | $nums | index($n)))
+                | (if (.labels | type) == "array" then .labels else [] end
+                   | map(select(type == "string" and (. as $l | $ok | index($l))))) as $l
+                | {number, labels: $l, comment: ((.comment // "") | tostring | .[0:1500])})
+            | group_by(.number) | .[]
+            | (map(.labels) | add) as $l
+            | (($l | any(. == "needs-owner" or . == "type-safety" or . == "type-money" or . == "size-L"))
+               or ($l | any(startswith("type-")) | not) or ($l | any(startswith("size-")) | not)) as $owner
+            | {number: .[0].number,
+               labels: ((if $owner then $l + ["needs-owner"] - ["agent-proposal"] else $l end) + ["triaged"] | unique),
+               comment: (map(.comment | select(. != "")) | .[0] // "")}' "$RUNNER_TEMP/agent/triage.json" > "$RUNNER_TEMP/rows.jsonl"
+          while read -r row; do
+            n=$(jq -r .number <<<"$row")
+            labels=$(jq -r '.labels | join(",")' <<<"$row")
+            comment=$(jq -r .comment <<<"$row")
+            gh issue edit "$n" --add-label "$labels"
+            [ -z "$comment" ] || gh issue comment "$n" --body "$comment"
+          done < "$RUNNER_TEMP/rows.jsonl"
 
   # ── Расход руки — в книги llm_usage_log (аудит 15.10, AC-1) ─────────────
   #
