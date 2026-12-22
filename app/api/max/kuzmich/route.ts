@@ -42,7 +42,7 @@ import { maxBot } from '@/lib/max/max-fetch';
 import { applyChatMemory } from '@/lib/max/bot-chats';
 import { MAX_BOT_UPDATE_TYPES } from '@/lib/max/update-types';
 import { type PendingBooking, beginBookingForTour, cleanupPending, hasLiveBookingFlow, loadBookingFlow, processMessage } from '@/lib/kuzmich/core';
-import { CONTACT_REQUEST_LABEL } from '@/lib/kuzmich/quick-replies';
+import { buildMaxQuickReplyButtons, parsePhoneFromVcf } from '@/lib/max/contact-button';
 import { dropChatRequest } from '@/lib/kuzmich/pending-request';
 import { parseStartContext } from '@/lib/kuzmich/start-context';
 import {
@@ -237,17 +237,7 @@ function requestOrigin(request: NextRequest): string {
 async function maxReply(chatId: number, text: string, quick?: string[][]): Promise<void> {
   // Кнопки шагов заявки (lib/kuzmich/quick-replies): нажатие шлёт их текст.
   if (quick?.length) {
-    await maxReplyWithButtons(
-      chatId,
-      text,
-      quick.map((row) =>
-        row.map((label): MaxButton =>
-          label === CONTACT_REQUEST_LABEL
-            ? { type: 'request_contact', text: label }
-            : { type: 'message', text: label },
-        ),
-      ),
-    );
+    await maxReplyWithButtons(chatId, text, buildMaxQuickReplyButtons(quick));
     return;
   }
   const api = getApi();
@@ -706,12 +696,7 @@ const BOOKING_BUTTONS: MaxButton[][] = [
   ],
 ];
 
-// Парсинг телефона из VCF-строки (формат: TEL:+7... или TEL;TYPE=...:+7...)
-function parsePhoneFromVcf(vcf: string): string | null {
-  const match = vcf.match(/^TEL[^:]*:(.+)$/m);
-  if (!match) return null;
-  return match[1].trim().replace(/\s+/g, '');
-}
+// Разбор телефона из VCF вынесен в lib/max/contact-button.ts
 
 /** Ответ партнёру на карточку контакта в его привязанном чате. */
 function partnerContactReply(partnerName: string): string {

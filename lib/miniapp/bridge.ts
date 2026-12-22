@@ -20,6 +20,8 @@
  * менялось), затем Telegram.
  */
 
+import { logSwallowedFailure } from '@/lib/observability/swallowed';
+
 /** Адрес скрипта моста MAX — тот же, что разрешён CSP узкого входа (next.config.js). */
 export const MAX_BRIDGE_SRC = 'https://st.max.ru/js/max-web-app.js';
 
@@ -49,6 +51,7 @@ interface BridgeApp {
   openLink?: unknown;
   openTelegramLink?: unknown;
   openMaxLink?: unknown;
+  shareMaxContent?: unknown;
 }
 
 interface BridgeWindow {
@@ -159,4 +162,65 @@ export function miniAppLaunch(w: unknown = typeof window !== 'undefined' ? windo
     return { platform: 'telegram', initData: tg.initData as string, colorScheme: scheme === 'dark' || scheme === 'light' ? scheme : null };
   }
   return null;
+}
+
+export interface ShareMaxContentInput {
+  text: string;
+  link?: string;
+}
+
+export type ShareMaxContentOutcome = 'max' | 'web' | 'copied' | 'unavailable';
+
+interface ShareNavigator {
+  share?: (data: { text?: string; url?: string }) => Promise<void>;
+  clipboard?: { writeText?: (text: string) => Promise<void> };
+}
+
+/**
+ * Поделиться контентом через нативный MAX WebApp share API (`WebApp.shareMaxContent`)
+ * с безопасным фолбэком на Web Share API (`navigator.share`) и копирование в буфер.
+ */
+export async function shareMaxContent(
+  input: ShareMaxContentInput,
+  w: unknown = typeof window !== 'undefined' ? window : undefined,
+  nav: ShareNavigator | undefined = typeof navigator !== 'undefined' ? (navigator as ShareNavigator) : undefined,
+): Promise<ShareMaxContentOutcome> {
+  const text = input.text.trim();
+  const link = input.link?.trim() || undefined;
+  if (!text && !link) return 'unavailable';
+
+  if (w && typeof w === 'object') {
+    const app = (w as BridgeWindow).WebApp;
+    if (insideMessenger(app) && typeof app.shareMaxContent === 'function') {
+      try {
+        const payload = link ? { text, link } : { text };
+        await (app.shareMaxContent as (p: { text: string; link?: string }) => unknown).call(app, payload);
+        return 'max';
+      } catch (err) {
+        logSwallowedFailure('miniapp/bridge', 'shareMaxContent не сработал', err);
+      }
+    }
+  }
+
+  if (nav && typeof nav.share === 'function') {
+    try {
+      await nav.share(link ? { text, url: link } : { text });
+      return 'web';
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') return 'unavailable';
+      logSwallowedFailure('miniapp/bridge', 'navigator.share не сработал', err);
+    }
+  }
+
+  if (nav?.clipboard && typeof nav.clipboard.writeText === 'function') {
+    try {
+      const full = link ? (text ? `${text}\n${link}` : link) : text;
+      await nav.clipboard.writeText(full);
+      return 'copied';
+    } catch (err) {
+      logSwallowedFailure('miniapp/bridge', 'clipboard.writeText не сработал', err);
+    }
+  }
+
+  return 'unavailable';
 }
