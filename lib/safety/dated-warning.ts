@@ -64,16 +64,23 @@ const INCLUSIVE_RE = new RegExp(
  * Оборота два: «на N месяца» (последний день диапазона) и каждое «до N месяца
  * включительно» (#4499): «объявленная до 19 декабря включительно продлена до
  * 23 декабря включительно» даёт оба дня, а срок выбирает вызывающий.
+ * Год, названный у одной даты, относится и к остальным датам заголовка без
+ * года (ревью #4502): «на 5 декабря 2025 г. … до 7 декабря включительно» —
+ * оба дня 2025-го, иначе старое выглядело бы действующим.
  */
 function namedDayEnds(title: string, publishedAt: Date): number[] {
   if (Number.isNaN(publishedAt.getTime())) return [];
   const lower = title.toLowerCase();
-  const ends: number[] = [];
+  const found: Array<{ day: number; month: string; year: string | undefined }> = [];
   const m = lower.match(DATED_RE);
-  const onDay = m ? dayEndUtc(Number(m[2] ?? m[1]), m[3], m[4], publishedAt) : null;
-  if (onDay !== null) ends.push(onDay);
+  if (m) found.push({ day: Number(m[2] ?? m[1]), month: m[3]!, year: m[4] });
   for (const incl of lower.matchAll(INCLUSIVE_RE)) {
-    const end = dayEndUtc(Number(incl[1]), incl[2], incl[3], publishedAt);
+    found.push({ day: Number(incl[1]), month: incl[2]!, year: incl[3] });
+  }
+  const namedYear = found.find((f) => f.year !== undefined)?.year;
+  const ends: number[] = [];
+  for (const f of found) {
+    const end = dayEndUtc(f.day, f.month, f.year ?? namedYear, publishedAt);
     if (end !== null) ends.push(end);
   }
   return ends;
@@ -110,16 +117,16 @@ export const DATED_WARNING_MAX_HOURS = 7 * 24;
  * того же числа. `null` — даты нет, она до публикации или дальше недели.
  */
 export function datedWarningEnd(title: string, publishedAt: Date): Date | null {
-  // Самый поздний из дней впереди и не дальше недели: «на 19 декабря … до
-  // 31 декабря включительно» даёт 19-е, а не «не знаю» — дальняя дата не
-  // отменяет ближнюю (ревью #4502).
-  let latest: number | null = null;
-  for (const end of namedDayEnds(title, publishedAt)) {
-    const hours = (end - publishedAt.getTime()) / 3_600_000;
-    if (hours <= 0 || hours > DATED_WARNING_MAX_HOURS) continue;
-    if (latest === null || end > latest) latest = end;
-  }
-  return latest === null ? null : new Date(latest);
+  // Срок задаёт самая поздняя названная дата: «объявленная до 19 декабря
+  // включительно, продлена до 31 декабря включительно» кончается 31-го, и
+  // раз 31-е дальше недели — «не знаю», а не отменённое 19-е (ревью #4502:
+  // ошибиться в сторону «дольше» безопаснее, в сторону «короче» — нет).
+  const ends = namedDayEnds(title, publishedAt);
+  if (ends.length === 0) return null;
+  const end = Math.max(...ends);
+  const hours = (end - publishedAt.getTime()) / 3_600_000;
+  if (hours <= 0 || hours > DATED_WARNING_MAX_HOURS) return null;
+  return new Date(end);
 }
 
 /** То же в часах от публикации (для `expires_hours` классификатора). */
