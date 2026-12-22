@@ -135,18 +135,20 @@ withPg('китайский контур на схеме прода (CN-quick)', 
     await toolCall('vedar-research', 'safety_status', 'completed');
     await toolCall('Qwen-Agent', 'get_weather', 'completed', 1, '40 days');
     // Наши отказы клиенту (#4488): закрытый по имени агент — три строки 403 и ни одного сообщения;
-    // живой внешний раз упёрся в предел (429) и раз ошибся версией — это и есть ошибка протокола.
-    const refused = async (agent: string, code: string, count = 1) => {
+    // живой внешний упёрся в предел дважды — до тела (op invalid) и на пределе текста (op SendMessage,
+    // как пишет роут) — и раз ошибся версией: это и есть ошибка протокола.
+    const refused = async (agent: string, code: string, count = 1, op = 'invalid') => {
       for (let i = 0; i < count; i++) {
         await pool.query(
           `INSERT INTO a2a_requests (created_at, binding, op, version, ok, error_code, agent, ua_family, caller_hash)
-           VALUES (NOW() - '30 minutes'::interval, 'jsonrpc', 'invalid', '1.0', FALSE, $1, $2, 'other', $3)`,
-          [code, agent, `hash-${agent}`],
+           VALUES (NOW() - '30 minutes'::interval, 'jsonrpc', $4, '1.0', FALSE, $1, $2, 'other', $3)`,
+          [code, agent, `hash-${agent}`, op],
         );
       }
     };
     await refused('Oliver-World-Agent-Network', 'ClientBlocked', 3);
     await refused('Qwen-Agent', 'ClientRateLimited');
+    await refused('Qwen-Agent', 'ClientRateLimited', 1, 'SendMessage');
     await refused('Qwen-Agent', 'VersionNotSupported');
 
     // Китайские конспекты: маршрут живого тура и маршрут снятого тура, четыре
@@ -266,24 +268,25 @@ withPg('китайский контур на схеме прода (CN-quick)', 
       external_refused: Record<string, unknown>;
       external_without_refused: Record<string, unknown>;
     };
-    expect(body.window_total).toBe(23);
-    expect(body.journal_total_all_time).toBe(29);
+    expect(body.window_total).toBe(24);
+    expect(body.journal_total_all_time).toBe(30);
     expect(body.by_agent.map((a) => a.agent)).not.toContain('Kimi-Old');
-    expect(body.china.external).toEqual({ agents: 1, requests: 8 });
+    expect(body.china.external).toEqual({ agents: 1, requests: 9 });
     expect(body.china.own_and_probes).toEqual({ agents: 1, requests: 2 });
     expect(body.ru.external.requests).toBe(2);
     expect(body.by_kind.registry.requests).toBe(4);
     // Своя проверка по имени (vedar-eval) — среди проб, не среди внешних.
     expect(body.by_kind.probe).toEqual({ agents: 2, requests: 5 });
-    // Сырые числа внешних — как в журнале, с закрытым агентом; наши отказы (403/429) — не ошибки протокола.
+    // Сырые числа внешних — как в журнале, с закрытым агентом; наши отказы (403/429) — не ошибки протокола
+    // и не сообщения: отказанный на пределе текста SendMessage в sends не попал (sends 9, не 10).
     expect(body.external).toEqual({
-      agents: 4, requests: 14, card_reads: 0, protocol_errors: 1, client_blocked: 3, client_rate_limited: 1,
+      agents: 4, requests: 15, card_reads: 0, protocol_errors: 1, client_blocked: 3, client_rate_limited: 2,
       sends: 9, text_sends: 4, tool_sends: 5, completed: 7, rejected: 1, failed: 1,
     });
     expect(body.external_refused).toEqual({
-      agents: 2, requests: 4, client_blocked: 3, client_rate_limited: 1,
+      agents: 2, requests: 5, client_blocked: 3, client_rate_limited: 2,
       // Порядок — как у строк агентов: по числу запросов.
-      names: ['Qwen-Agent (закрыт 0, предел 1)', 'Oliver-World-Agent-Network (закрыт 3, предел 0)'],
+      names: ['Qwen-Agent (закрыт 0, предел 2)', 'Oliver-World-Agent-Network (закрыт 3, предел 0)'],
     });
     // Спрос без наших «нет»: закрытый агент выпал, живой остался без одного отказанного запроса.
     expect(body.external_without_refused).toMatchObject({ agents: 3, requests: 10, protocol_errors: 1, client_blocked: 0, client_rate_limited: 0, sends: 9 });

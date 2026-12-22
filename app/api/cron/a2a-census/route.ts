@@ -63,7 +63,7 @@ export const CAVEATS = [
   'вызовы инструментов через MCP считает mcp-census; обходчиков визиток и манифестов — agent-entry-census',
   'external_tools — только сообщения A2A с вызовом инструмента (DataPart); вопросы текстом Кузьмичу в них не входят; tool: null — имя инструмента в журнал не записано',
   'named_like_ours — имя начинается с «vedar», в списке проверок его нет: чьи это программы, перепись не знает; в числе внешних они есть',
-  'client_blocked и client_rate_limited — наши отказы 403 и 429 по lib/a2a/client-throttle, в protocol_errors не входят; external_without_refused — внешние без этих отказов, как в сводке суток',
+  'client_blocked и client_rate_limited — наши отказы 403 и 429 по lib/a2a/client-throttle, в protocol_errors и sends не входят (отказанное сообщение до диспетчера не дошло); external_without_refused — внешние без этих отказов, как в сводке суток',
 ] as const;
 
 /** Имя как у наших программ. Это примета, а не род: `vedar-eval` стал проверкой по списку, не по ней. */
@@ -74,6 +74,7 @@ export interface A2aCensusAgentRow {
   ua_family: string;
   is_self: boolean;
   requests: number;
+  /** Сообщения, дошедшие до диспетчера; отказанные до него (403/429) — в client_*, не здесь. */
   sends: number;
   text_sends: number;
   tool_sends: number;
@@ -237,7 +238,7 @@ export async function GET(request: NextRequest) {
       pool.query<A2aCensusAgentRow>(
         `SELECT agent, ua_family, is_self,
                 COUNT(*)::int                                    AS requests,
-                COUNT(*) FILTER (WHERE op = 'SendMessage')::int  AS sends,
+                COUNT(*) FILTER (WHERE op = 'SendMessage' AND COALESCE(error_code, '') <> ALL($2::text[]))::int AS sends,
                 COUNT(*) FILTER (WHERE input = 'text')::int      AS text_sends,
                 COUNT(*) FILTER (WHERE input = 'tool')::int      AS tool_sends,
                 COUNT(*) FILTER (WHERE state = 'completed')::int AS completed,
