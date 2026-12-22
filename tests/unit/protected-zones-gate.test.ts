@@ -545,6 +545,8 @@ describe('реестр зон против репозитория и CLAUDE.md �
     'app/feed/news/(...)register/page.tsx': 'trip-watch', 'app/(.)return/page.tsx': 'trip-watch', 'app/feed/(..)watch/page.tsx': 'trip-watch',
     'app/feed/@modal/(..)register/page.tsx': 'trip-watch', 'app/a/b/(..)(..)auth/login/page.tsx': 'auth-doors',
     'app/(x\u2028y)/api/auth/x/route.ts': 'auth-doors', 'app/(x\ny)/api/payments/route.ts': 'payments', 'app/@s\u2029t/api/safety/sos/route.ts': 'sos',
+    'pages/api/auth/(..)x.ts': 'auth-doors', 'src/pages/api/payments/(...)x.ts': 'payments', 'pages/api/payments/(x).ts': 'payments',
+    'app/(g)/api/auth/(..)x/route.ts': 'auth-doors',
     'app/news/(x\u2028y)/(..)register/page.tsx': 'trip-watch', 'app/(..)(g)/api/auth/x/route.ts': 'auth-doors', 'app/((g))/api/payments/route.ts': 'payments',
   };
 

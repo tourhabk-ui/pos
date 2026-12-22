@@ -409,17 +409,26 @@ export function isListedPath(file, pattern) {
  *  - `app/x/(...)register/page.tsx` — перехват: при переходе внутри сайта
  *    показывает себя вместо `/register`;
  *  - `pages/api/payments.ts` и `src/…` — те же адреса и файлы для Next.js.
+ *
+ * Прочтений два — с перехватом и без: в `pages/` его нет, и `(..)x` там просто
+ * имя (ревью #4513). Файл в зоне, если в неё попало хоть одно.
+ *
+ * @param {string} file
+ * @returns {string[]}
  */
 export function openedBy(file) {
   const p = file.replace(/^src\//, '').replace(/\.[cm]?[jt]sx?$/, '').replace(/\/index$/, '');
   const [root, ...segments] = p.split('/');
-  if (segments.length === 0 || (root !== 'app' && root !== 'pages')) return p;
+  if (segments.length === 0 || (root !== 'app' && root !== 'pages')) return [p];
+  /** @type {string[]} */
+  const plain = [];
   /** @type {string[]} */
   const url = [];
   for (const seg of segments) {
     // Буквально как у Next.js (normalizeAppPath): точка в регулярке не видит
     // переноса строки, а в имени папки он допустим (ревью #4513).
     if ((seg.startsWith('(') && seg.endsWith(')')) || seg.startsWith('@')) continue;
+    plain.push(seg);
     const caught = /^((?:\(\.{1,3}\))+)([^]+)$/.exec(seg);
     if (caught) {
       for (const up of caught[1].match(/\(\.+\)/g) ?? []) {
@@ -429,8 +438,10 @@ export function openedBy(file) {
     }
     url.push(caught ? caught[2] : seg);
   }
-  if (root === 'app' && /^(route|page)$/.test(url.at(-1) ?? '')) url.pop();
-  return ['app', ...url].join('/');
+  return [plain, url].map((parts) => {
+    const leaf = root === 'app' && /^(route|page)$/.test(parts.at(-1) ?? '');
+    return ['app', ...(leaf ? parts.slice(0, -1) : parts)].join('/');
+  });
 }
 
 /** Путь под шаблоном зоны: сам файл, каталог с `/**` или копия, которая открывает то же. */
@@ -438,9 +449,9 @@ export function matchesZonePath(file, pattern) {
   if (typeof file !== 'string' || file === '') return false;
   if (isListedPath(file, pattern)) return true;
   const opened = openedBy(file);
-  if (!pattern.endsWith('/**')) return opened === openedBy(pattern);
+  if (!pattern.endsWith('/**')) return opened.includes(openedBy(pattern)[0]);
   const dir = pattern.slice(0, -3);
-  return opened === dir || opened.startsWith(`${dir}/`);
+  return opened.some((o) => o === dir || o.startsWith(`${dir}/`));
 }
 
 /** Путь зоны, копией которого файл оказался; null — файл записан в зоне сам или вне её. */
