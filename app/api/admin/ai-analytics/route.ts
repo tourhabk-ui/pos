@@ -35,7 +35,7 @@ export async function GET(req: NextRequest) {
   type Row = NonNullable<Parameters<typeof buildChannels>[0]>[number];
   type A2aRow = NonNullable<Parameters<typeof buildChannels>[2]>[number];
   const [messengers, web, a2a, trend, memory, topActivities, utmSources] = await Promise.all([
-    read<Row>('Telegram и MAX', MESSENGER_CHANNELS_SQL),
+    read<Row>('Telegram, MAX и WhatsApp', MESSENGER_CHANNELS_SQL),
     read<Row>('Сайт и виджеты', WEB_CHANNELS_SQL),
     read<A2aRow>('ИИ-агенты', A2A_CHANNEL_SQL),
     read<TrendRow>('Сообщения по дням', CHANNEL_TREND_SQL),

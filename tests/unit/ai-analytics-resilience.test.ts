@@ -39,11 +39,11 @@ describe('ai-analytics устойчивость', () => {
     });
     const { status, body } = await call();
     expect(status).toBe(200);
-    expect(body.failed).toEqual(['Telegram и MAX']);
+    expect(body.failed).toEqual(['Telegram, MAX и WhatsApp']);
     expect(body.channels.telegram).toBeNull();
     expect(body.channels.max).toBeNull();
     expect(body.channels.web).toEqual({ chats: 3, msgs: 5, last: '2026-12-22T10:00:00Z' });
-    expect(log).toHaveBeenCalledWith(expect.any(String), 'Telegram и MAX', 'SQLSTATE', '42703');
+    expect(log).toHaveBeenCalledWith(expect.any(String), 'Telegram, MAX и WhatsApp', 'SQLSTATE', '42703');
   });
 
   it('база не отвечает совсем — ни одного нуля', async () => {

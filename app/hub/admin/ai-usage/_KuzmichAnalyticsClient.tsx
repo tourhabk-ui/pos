@@ -136,6 +136,9 @@ const CHANNEL_META = {
   whatsapp: { label: 'WhatsApp', color: 'var(--text-secondary)', mark: 'W' },
 } satisfies Record<string, { label: string; color: string; mark: string | LucideIcon }>;
 
+/** Каналы людей на графике по дням. */
+const TREND_KEYS = ['telegram', 'max', 'web', 'widget', 'whatsapp'] as const;
+
 /** Строка канала: имя с последним сообщением и два числа — все каналы на одном экране телефона. */
 function ChannelRow({ id, stats }: { id: keyof typeof CHANNEL_META; stats: ChannelStats | null }) {
   const meta = CHANNEL_META[id];
@@ -508,7 +511,8 @@ export default function AIAnalyticsClient() {
           c.probes.web === null ? null : `чатов сайта — ${c.probes.web}`,
           c.probes.a2a === null ? null : `диалогов A2A — ${c.probes.a2a}`,
         ].filter(Boolean).join(', ');
-        const peak = Math.max(...(data.trend ?? []).map((d) => d.telegram + d.max + d.web), 1);
+        const peak = Math.max(...(data.trend ?? []).map((d) => TREND_KEYS.reduce((n, k) => n + d[k], 0)), 1);
+        const trendKeys = TREND_KEYS.filter((k) => k !== 'whatsapp' || data.trend?.some((d) => d.whatsapp > 0));
 
         return (
           <>
@@ -533,7 +537,7 @@ export default function AIAnalyticsClient() {
                   <ChannelRow id="max"      stats={c.max} />
                   <ChannelRow id="web"      stats={c.web} />
                   <ChannelRow id="widget"   stats={c.widget} />
-                  {c.whatsapp?.last && <ChannelRow id="whatsapp" stats={c.whatsapp} />}
+                  {(c.whatsapp === null || c.whatsapp.last) && <ChannelRow id="whatsapp" stats={c.whatsapp} />}
                   <tr className="border-t border-[var(--border)] text-sm font-semibold text-[var(--text-primary)]" data-channel="people">
                     <th scope="row" className="py-2 pr-2 text-left font-semibold">Итого с людьми</th>
                     {known ? (
@@ -565,7 +569,7 @@ export default function AIAnalyticsClient() {
                 Сообщения людей по дням
               </h2>
               <div className="mb-3 flex flex-wrap items-center gap-4 text-xs text-[var(--text-muted)]">
-                {(['telegram', 'max', 'web'] as const).map((k) => (
+                {trendKeys.map((k) => (
                   <span key={k} className="flex items-center gap-1.5">
                     <span className="w-2.5 h-2.5 rounded inline-block" style={{ background: CHANNEL_META[k].color }} />
                     {CHANNEL_META[k].label}
@@ -580,9 +584,9 @@ export default function AIAnalyticsClient() {
                 <div className="flex items-end gap-1 w-full">
                   {data.trend.map((d) => (
                     <div key={d.day} className="flex-1 min-w-0 flex flex-col items-center gap-1"
-                      title={`${d.day}: Telegram ${d.telegram}, MAX ${d.max}, сайт ${d.web}`}>
+                      title={`${d.day}: ${trendKeys.map((k) => `${CHANNEL_META[k].label} ${d[k]}`).join(', ')}`}>
                       <div className="w-full flex flex-col justify-end rounded-t overflow-hidden" style={{ height: 64 }}>
-                        {(['web', 'max', 'telegram'] as const).map((k) => (
+                        {trendKeys.map((k) => (
                           <div key={k} style={{ height: `${(d[k] / peak) * 100}%`, background: CHANNEL_META[k].color }} />
                         ))}
                       </div>
@@ -592,7 +596,7 @@ export default function AIAnalyticsClient() {
                 </div>
               )}
               <p className="mt-3 text-xs text-[var(--text-muted)]">
-                Сутки по Камчатке, дни без сообщений не показаны. Чат на сайте стоит в дне последнего сообщения.
+                Сутки по Камчатке, дни без сообщений не показаны. Чат на сайте и в виджете стоит в дне последнего сообщения.
               </p>
             </div>
 

@@ -43,7 +43,7 @@ export interface KuzmichChannels {
   probes: { web: number | null; a2a: number | null };
 }
 
-export interface TrendRow { day: string; telegram: number; max: number; web: number }
+export interface TrendRow { day: string; telegram: number; max: number; web: number; widget: number; whatsapp: number }
 
 export const MESSENGER_CHANNELS_SQL = `
   SELECT CASE WHEN platform IN ('max', 'whatsapp') THEN platform ELSE 'telegram' END AS channel,
@@ -54,10 +54,27 @@ export const MESSENGER_CHANNELS_SQL = `
    WHERE mode IS DISTINCT FROM 'admin'
    GROUP BY 1`;
 
+/**
+ * Сообщения человека в чате сайта за последние `days` дней. `user_message_count`
+ * — счётчик за всю жизнь чата, и у начатого раньше окна он приносил бы старые
+ * сообщения (ревью #4493). У такого чата считаются реплики со своим временем;
+ * хранятся последние 20 реплик, а виджет времени не пишет, поэтому это счёт
+ * снизу, но не меньше одного: сама правка чата в окне и есть сообщение.
+ */
+const webMessagesInWindow = (days: number): string => `CASE
+    WHEN created_at >= NOW() - INTERVAL '1 day' * ${days} THEN COALESCE(user_message_count, 0)
+    ELSE GREATEST(1, (
+      SELECT COUNT(*)
+        FROM jsonb_array_elements(CASE WHEN jsonb_typeof(messages) = 'array' THEN messages ELSE '[]'::jsonb END) AS m
+       WHERE m->>'role' = 'user'
+         AND CASE WHEN jsonb_typeof(m->'timestamp') = 'number' THEN (m->>'timestamp')::numeric ELSE 0 END
+             >= EXTRACT(EPOCH FROM NOW() - INTERVAL '1 day' * ${days}) * 1000
+    ))::int END`;
+
 export const WEB_CHANNELS_SQL = `
   SELECT ${WEB_CHAT_SOURCE_SQL} AS channel,
          COUNT(*) FILTER (WHERE updated_at >= NOW() - INTERVAL '1 day' * ${CHANNEL_DAYS})::int AS chats,
-         COALESCE(SUM(user_message_count) FILTER (WHERE updated_at >= NOW() - INTERVAL '1 day' * ${CHANNEL_DAYS}), 0)::int AS msgs,
+         COALESCE(SUM(${webMessagesInWindow(CHANNEL_DAYS)}) FILTER (WHERE updated_at >= NOW() - INTERVAL '1 day' * ${CHANNEL_DAYS}), 0)::int AS msgs,
          to_json(MAX(updated_at))#>>'{}' AS last
     FROM chat_sessions
    WHERE user_message_count > 0
@@ -79,16 +96,18 @@ export const CHANNEL_TREND_SQL = `
       FROM tg_conversations
      WHERE role = 'user' AND mode IS DISTINCT FROM 'admin' AND created_at >= NOW() - INTERVAL '1 day' * ${TREND_DAYS}
     UNION ALL
-    SELECT (updated_at AT TIME ZONE 'Asia/Kamchatka')::date, ${WEB_CHAT_SOURCE_SQL}, user_message_count
+    SELECT (updated_at AT TIME ZONE 'Asia/Kamchatka')::date, ${WEB_CHAT_SOURCE_SQL}, ${webMessagesInWindow(TREND_DAYS)}
       FROM chat_sessions
-     WHERE updated_at >= NOW() - INTERVAL '1 day' * ${TREND_DAYS}
+     WHERE user_message_count > 0 AND updated_at >= NOW() - INTERVAL '1 day' * ${TREND_DAYS}
   )
   SELECT to_char(day, 'DD.MM') AS day,
          COALESCE(SUM(n) FILTER (WHERE channel = 'telegram'), 0)::int AS telegram,
          COALESCE(SUM(n) FILTER (WHERE channel = 'max'), 0)::int AS max,
-         COALESCE(SUM(n) FILTER (WHERE channel = 'web'), 0)::int AS web
+         COALESCE(SUM(n) FILTER (WHERE channel = 'web'), 0)::int AS web,
+         COALESCE(SUM(n) FILTER (WHERE channel = 'widget'), 0)::int AS widget,
+         COALESCE(SUM(n) FILTER (WHERE channel = 'whatsapp'), 0)::int AS whatsapp
     FROM d
-   WHERE channel IN ('telegram', 'max', 'web')
+   WHERE channel IN ('telegram', 'max', 'web', 'widget', 'whatsapp')
    GROUP BY d.day
    ORDER BY d.day`;
 

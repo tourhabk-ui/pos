@@ -20,7 +20,7 @@ const DATA = {
     a2a: { chats: 7, msgs: 9, last: '2026-12-22T01:00:00Z' },
     probes: { web: 135, a2a: 40 },
   },
-  trend: [{ day: '21.12', telegram: 0, max: 0, web: 3 }],
+  trend: [{ day: '21.12', telegram: 0, max: 0, web: 3, widget: 2, whatsapp: 0 }],
   memory: { totalWithMemory: 4, withNotes: 2, avgSessions: 1.5 },
   topActivities: [], utmSources: [], failed: [] as string[],
 };
@@ -44,16 +44,18 @@ describe('экран каналов', () => {
     expect(screen.getByText(/чатов сайта — 135, диалогов A2A — 40/)).toBeTruthy();
     expect(card('people').getByText('26')).toBeTruthy(); // люди: 24 + 2, без агентов
     expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByTitle('21.12: Telegram 0, MAX 0, Сайт 3, Виджеты партнёров 2')).toBeTruthy();
   });
 
   it('непрочитанный источник — словами, а не нулём, и сумма по людям не выдумана', async () => {
     const card = await show({
-      ...DATA, failed: ['Telegram и MAX'], trend: null,
+      ...DATA, failed: ['Telegram, MAX и WhatsApp'], trend: null,
       channels: { ...DATA.channels, telegram: null, max: null, whatsapp: null },
     });
-    expect(screen.getByRole('alert').textContent).toContain('Telegram и MAX');
+    expect(screen.getByRole('alert').textContent).toContain('Telegram, MAX и WhatsApp');
     expect(card('telegram').getByText('Не прочиталось — это не ноль')).toBeTruthy();
     expect(card('telegram').queryByText('0')).toBeNull();
+    expect(card('whatsapp').getByText('Не прочиталось — это не ноль')).toBeTruthy();
     expect(card('people').getByText('не прочиталось')).toBeTruthy();
   });
 });

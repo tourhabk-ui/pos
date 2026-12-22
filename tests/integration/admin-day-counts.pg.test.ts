@@ -319,17 +319,31 @@ withPg('числа суток в админке', () => {
       await pool.query(`INSERT INTO tg_conversations (chat_id, mode, role, content, platform) VALUES (900, 'admin', 'user', 'сводка', 'telegram')`);
       await pool.query(`INSERT INTO tg_conversations (chat_id, mode, role, content, platform, created_at) VALUES (505, 'max', 'user', 'давно', 'max', NOW() - INTERVAL '90 days')`);
       await session('tg_171', 4);
+      // Чаты, начатые до окна (ревью #4493): 9 и 7 сообщений за всю жизнь, а в
+      // окне — две реплики со временем у сайта и одна без времени у виджета.
+      const now = Date.now();
+      const old = (id: string, n: number, messages: unknown) => pool.query(
+        `INSERT INTO chat_sessions (session_id, user_message_count, messages, created_at, updated_at)
+         VALUES ($1, $2, $3::jsonb, NOW() - INTERVAL '60 days', NOW() - INTERVAL '1 hour')`, [id, n, JSON.stringify(messages)]);
+      await old('old-guest', 9, [
+        { role: 'user', content: 'давно', timestamp: now - 60 * 86_400_000 },
+        { role: 'user', content: 'снова', timestamp: now - 7_200_000 },
+        { role: 'assistant', content: 'ответ', timestamp: now - 7_100_000 },
+        { role: 'user', content: 'и ещё', timestamp: now - 3_600_000 },
+      ]);
+      await old('widget_fishingkam_old', 7, [{ role: 'user', content: 'без времени' }]);
       const analytics = await import('@/app/api/admin/ai-analytics/route');
       const stats = await (await analytics.GET(new NextRequest('http://localhost/api/admin/ai-analytics'))).json();
       expect(stats.failed).toEqual([]);
       const nums = Object.fromEntries(['telegram', 'max', 'whatsapp', 'web', 'widget', 'a2a']
         .map((k) => [k, [stats.channels[k].chats, stats.channels[k].msgs]]));
-      expect(nums).toEqual({ telegram: [3, 3], max: [1, 1], whatsapp: [1, 1], web: [1, 2], widget: [1, 1], a2a: [1, 2] });
+      expect(nums).toEqual({ telegram: [3, 3], max: [1, 1], whatsapp: [1, 1], web: [2, 4], widget: [2, 2], a2a: [1, 2] });
       expect(stats.channels.probes).toEqual({ web: 1, a2a: 1 });
       expect(Number.isNaN(Date.parse(stats.channels.web.last))).toBe(false);
-      expect(stats.trend.reduce((n: number, d: { telegram: number }) => n + d.telegram, 0)).toBe(3);
+      const total = (k: string) => stats.trend.reduce((n: number, d: Record<string, number>) => n + d[k], 0);
+      expect(['telegram', 'max', 'web', 'widget', 'whatsapp'].map(total)).toEqual([3, 1, 4, 2, 1]);
       await pool.query(`DELETE FROM tg_conversations WHERE chat_id IN (900, 505)`);
-      await pool.query(`DELETE FROM chat_sessions WHERE session_id = 'tg_171'`);
+      await pool.query(`DELETE FROM chat_sessions WHERE session_id IN ('tg_171', 'old-guest', 'widget_fishingkam_old')`);
 
       const hist = await (await GET(new NextRequest('http://localhost/api/admin/ai-analytics/chats?chat_id=ctx-1&platform=a2a'))).json();
       expect(hist.messages.map((m: { role: string; content: string }) => [m.role, m.content])).toEqual([
