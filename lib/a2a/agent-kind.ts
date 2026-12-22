@@ -24,6 +24,26 @@ const PROBE_RE = new RegExp(PROBE_NAME_PATTERN, 'i');
  */
 const KNOWN_PROBE_NAMES: ReadonlySet<string> = new Set(PROBE_CLIENT_NAMES.map((n) => n.toLowerCase()));
 
+/**
+ * Отпечаток правила рода: меняется, когда меняется список проверок, образец
+ * ремесла или образец реестра. Повод — прогоны prod-check 215 и 217 (22.12):
+ * между ними влит #4487, пробы выросли с 7 агентов до 26 без смены трафика, а
+ * ответ переписи не говорил, что считал по другому правилу. Разные отпечатки у
+ * двух прогонов — разница по родам может быть от правила, а не от спроса (§4.0).
+ * FNV-1a 32 бита: без node:crypto, чтобы модуль остался чистой функцией.
+ */
+export function agentKindRuleId(registryPattern: string, probePattern: string, probeNames: readonly string[]): string {
+  const text = JSON.stringify([registryPattern, probePattern, [...probeNames].map((n) => n.toLowerCase()).sort()]);
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, '0');
+}
+
+export const A2A_AGENT_KIND_RULE_ID = agentKindRuleId(A2A_REGISTRY_PATTERN, PROBE_NAME_PATTERN, [...KNOWN_PROBE_NAMES]);
+
 /** Параметры предиката a2aExternalSql — всегда в этом порядке: образец реестра, образец проб, имена проверок. */
 export const A2A_EXTERNAL_PARAMS: [string, string, string[]] = [A2A_REGISTRY_PATTERN, PROBE_NAME_PATTERN, [...KNOWN_PROBE_NAMES]];
 

@@ -42,7 +42,8 @@ import { GET as indexnowGET, deployPageUrls } from '@/app/api/cron/indexnow-plan
 import { LOGGED_URLS_MAX, pingIndexNow } from '@/lib/seo/indexnow';
 import { PLAN_PRESETS } from '@/lib/plans/presets';
 import { ZH_CONTENT_LANGUAGE, ZH_PAGE_PATHS, zhPageUrls } from '@/lib/zh/pages';
-import { isProbeClient } from '@/lib/mcp/probe-clients';
+import { isProbeClient, PROBE_CLIENT_NAMES, PROBE_NAME_PATTERN } from '@/lib/mcp/probe-clients';
+import { agentKindRuleId, A2A_AGENT_KIND_RULE_ID, A2A_REGISTRY_PATTERN } from '@/lib/a2a/agent-kind';
 import { clientRegion, CHINA_REGION_LABEL } from '@/lib/mcp/china-clients';
 import { RU_REGION_LABEL } from '@/lib/mcp/ru-clients';
 import { MANUAL_ENDPOINTS } from '@/lib/agents/cron-schedulers';
@@ -365,6 +366,18 @@ describe('5. перепись A2A', () => {
     expect(CAVEATS.join(' ')).toMatch(/client_blocked и client_rate_limited — наши отказы 403 и 429/);
   });
 
+  // Прогоны 215 и 217 (22.12): между ними влит #4487, пробы выросли с 7 до 26 агентов без смены
+  // трафика, а ответ не говорил, что правило рода другое.
+  it('правило рода называет себя: отпечаток один при том же списке, другой — при другом; регистр и порядок имён не в счёт', () => {
+    const base = agentKindRuleId(A2A_REGISTRY_PATTERN, PROBE_NAME_PATTERN, PROBE_CLIENT_NAMES);
+    expect(base).toMatch(/^[0-9a-f]{8}$/);
+    expect(base).toBe(A2A_AGENT_KIND_RULE_ID);
+    expect(agentKindRuleId(A2A_REGISTRY_PATTERN, PROBE_NAME_PATTERN, [...PROBE_CLIENT_NAMES].reverse().map((n) => n.toUpperCase()))).toBe(base);
+    expect(agentKindRuleId(A2A_REGISTRY_PATTERN, PROBE_NAME_PATTERN, [...PROBE_CLIENT_NAMES, 'NewCatalogBot'])).not.toBe(base);
+    expect(agentKindRuleId(A2A_REGISTRY_PATTERN, PROBE_NAME_PATTERN + '|zzz', PROBE_CLIENT_NAMES)).not.toBe(base);
+    expect(CAVEATS.join(' ')).toMatch(/kind_rule\.id — отпечаток правила рода/);
+  });
+
   it('инструменты — только внешних агентов; пишущий отмечен, «имя не записано» — отдельная строка', () => {
     const t = (agent: string, ua_family: string, tool: string | null, sends: number, over: Partial<A2aCensusToolRow> = {}): A2aCensusToolRow =>
       ({ agent, ua_family, is_self: false, tool, sends, completed: sends, rejected: 0, failed: 0, ...over });
@@ -420,9 +433,12 @@ describe('5. перепись A2A', () => {
       ok: boolean; window_days: number; empty: boolean; china: { external: { requests: number } }; journal_since: string;
       external: { agents: number; sends: number }; named_like_ours: { agents: number; names: string[] };
       external_tools: { tools: Array<{ tool: string | null; write: boolean; sends: number }>; write_sends: number };
-      external_refused: Record<string, unknown>;
+      external_refused: Record<string, unknown>; kind_rule: Record<string, unknown>; time_zone: string;
     };
     expect(body).toMatchObject({ ok: true, window_days: 7, empty: false, journal_since: '2026-10-12' });
+    // Ответ называет правило рода и зону времени меток, а не оставляет угадывать.
+    expect(body.kind_rule).toEqual({ id: A2A_AGENT_KIND_RULE_ID, probe_names: PROBE_CLIENT_NAMES.length });
+    expect(body.time_zone).toBe('Asia/Kamchatka');
     expect(body.china.external.requests).toBe(5);
     expect(body.external).toMatchObject({ agents: 2, sends: 7 });
     expect(body.named_like_ours).toMatchObject({ agents: 0, names: [] });

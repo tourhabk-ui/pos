@@ -291,6 +291,18 @@ export async function GET(req: NextRequest) {
         names: rows.map((r) => `${r.client} (${r.origin}, ${r.calls})`),
       };
     })() : null,
+    // Имя как у наших программ, а в списке проверок его нет (прогон 215, 22.12:
+    // vedar-dataset-builder, 15 вызовов за день — чьё, не установлено). У A2A такая
+    // строка есть с 12.11; здесь её не было, и вопрос остался без ответа. Род не
+    // подменяется: в clients и origins они по-прежнему external.
+    named_like_ours: clients.value ? (() => {
+      const rows = clients.value.filter((r) => /^vedar/i.test(r.client) && r.origin === 'external');
+      return {
+        clients: rows.length,
+        calls: rows.reduce((s, r) => s + Number(r.calls), 0),
+        names: rows.map((r) => `${r.client} (${r.origin}, ${r.calls})`),
+      };
+    })() : null,
     query_langs_external: num(langs.value),
     write_calls: writes.value,
     funnel: funnelCallers.value && pendingTotals.value ? buildFunnelSummary({

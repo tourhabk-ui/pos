@@ -24,12 +24,14 @@ concurrency:
   group: prod-check
   cancel-in-progress: true
 
-# Токену — только чтение: checkout и запись выката, по которой
-# scripts/wait-for-deploy.sh ждёт свою сборку (15.10). Другим шагам
-# этого workflow токен не нужен.
+# Токену — чтение: checkout и запись выката, по которой
+# scripts/wait-for-deploy.sh ждёт свою сборку (15.10). Запись — только в
+# issues: итог прогона ложится комментарием в постоянную issue «Журнал
+# прогонов prod-check» (22.12, scripts/ci/prod-check-record.sh).
 permissions:
   contents: read
   deployments: read
+  issues: write
 
 jobs:
   check:
@@ -86,16 +88,29 @@ jobs:
             # агента, а доступны только аннотации и сводка прогона. Замер,
             # чей результат лежит там, куда читатель не дотянется, — половина
             # замера: работа сделана, ответа нет.
+            #
+            # С 22.12 тот же текст копится в /tmp/report.md: шаг «Record result»
+            # кладёт его комментарием в постоянную issue (см. ниже). Голова и
+            # хвост, как в аннотации: у JSON интересное часто в конце.
             {
               echo "### $URL"
               echo ""
               echo "HTTP $CODE, байт: $BYTES"
               echo ""
               echo '```json'
-              head -c 3000 /tmp/body | tr -d '\0'
+              if [ "$BYTES" -gt 6000 ]; then
+                head -c 4000 /tmp/body | tr -d '\0'
+                echo ""
+                echo "…СЕРЕДИНА ОПУЩЕНА ($BYTES байт всего)…"
+                tail -c 2000 /tmp/body | tr -d '\0'
+              else
+                cat /tmp/body | tr -d '\0'
+              fi
               echo ""
               echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
+              echo ""
+            } >> /tmp/report.md
+            cat /tmp/report.md > "$GITHUB_STEP_SUMMARY"
 
             # ТЕЛО — в саму аннотацию, ГОЛОВА И ХВОСТ.
             #
@@ -149,3 +164,15 @@ jobs:
             fi
             echo ""
           done <<< "$URLS"
+
+      # Итог — в постоянную issue «Журнал прогонов prod-check», комментарием на
+      # прогон. Повод (22.12): итоги жили в голове сессии и в логе; в триггере
+      # четыре записи «итог у другой сессии, сюда не перенесён», а номер 216 в
+      # один день заняли две сессии. Номер здесь даёт GitHub. always(): прогон,
+      # упавший на адресе, тоже записывается — отказ, а не молчание (§4.0).
+      - name: Record result
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRIGGER_FILE: .github/triggers/prod-check.json
+        run: bash scripts/ci/prod-check-record.sh /tmp/report.md
