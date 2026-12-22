@@ -366,11 +366,14 @@ def to_openai_tools(tools):
 # секундами и оплачивают как выход. Параметр — только им: модели, которая
 # думает всегда, enable_thinking: false может вернуть invalid_parameter_error.
 # То же правило, что qwenThinkingOff в lib/ai/providers.ts.
-_QWEN_HYBRID = re.compile(r"^qwen3\.\d+-(plus(-latest|-\d{4}-\d{2}-\d{2})?|max(-latest)?)$", re.I)
+_QWEN_HYBRID = re.compile(r"^qwen3\.\d+-(plus|max)(-latest|-\d{4}-\d{2}-\d{2}|-\d{4})?$", re.I)
+_QWEN_THINKING_ONLY = {"qwen3.7-max-2026-05-17"}
 
 
 def thinking_off(model):
-    return {"enable_thinking": False} if model and _QWEN_HYBRID.match(model) else {}
+    if not model or not _QWEN_HYBRID.match(model) or model.lower() in _QWEN_THINKING_ONLY:
+        return {}
+    return {"enable_thinking": False}
 
 
 def llm_chat(cfg, messages, tools):

@@ -166,9 +166,14 @@ describe('модель цикла инструментов и рассужден
     // qwen3.8-max — гибрид с рассуждением по умолчанию, запасная решателя.
     expect(qwenThinkingOff('qwen3.8-max')).toEqual({ enable_thinking: false });
     expect(qwenThinkingOff('qwen3.8-max-latest')).toEqual({ enable_thinking: false });
-    // Снимки max бывают «только рассуждение» — им параметр не шлём.
+    // Снимки max-гибриды (страница Alibaba) и короткий снимок подмены квоты.
+    expect(qwenThinkingOff('qwen3.7-max-2026-05-20')).toEqual({ enable_thinking: false });
+    expect(qwenThinkingOff('qwen3.8-max-0902')).toEqual({ enable_thinking: false });
+    // «Только рассуждение» по странице Alibaba — им параметр не шлём.
     expect(qwenThinkingOff('qwen3.7-max-2026-05-17')).toEqual({});
+    expect(qwenThinkingOff('QWEN3.7-MAX-2026-05-17')).toEqual({});
     expect(qwenThinkingOff('qwen3.7-max-preview')).toEqual({});
+    expect(qwenThinkingOff('qwen3.8-2.4t-a95b')).toEqual({});
     expect(qwenThinkingOff('qwen-plus')).toEqual({});
     expect(qwenThinkingOff('qwen3.5-27b')).toEqual({});
   });
