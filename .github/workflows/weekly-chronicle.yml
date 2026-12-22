@@ -84,10 +84,14 @@ jobs:
       # (.agent-out/problem.json) не должно попасть в «изменённые файлы» —
       # иначе хроника не уедет. Там же переходник xAI (.xai-shim): он лежит в
       # рабочей копии, и с AGENTS_PROVIDER=xai шаг проверки счёл бы его правкой
-      # агента (22.12).
+      # агента (22.12). Агент правит КОПИЮ .agent-out/MEMORY.md: правку файлов в
+      # .claude/ Claude Code отклоняет («which is a sensitive file» — свип
+      # 50741119572, .claude/DESIGN_SYSTEM.md, Edit был разрешён), и хроника
+      # кончалась бы словами «не изменилась».
       - name: Каталог вывода агента вне git
         run: |
-          mkdir -p .agent-out
+          rm -rf .agent-out && mkdir -p .agent-out
+          cp .claude/MEMORY.md .agent-out/MEMORY.md
           if [ -d .git/info ]; then printf '%s\n' '.agent-out/' '.xai-shim/' >> .git/info/exclude; fi
 
       # Claude Code (с 2.1.288) с CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 требует
@@ -198,14 +202,16 @@ jobs:
           show_full_output: true
           prompt: |
             Ты — летописец кодовой базы Ведар. Раз в неделю ты дописываешь
-            короткую «Хронику недели» в .claude/MEMORY.md, чтобы следующие
-            рабочие сессии агентов начинали с актуального контекста.
+            короткую «Хронику недели» в память проекта (.claude/MEMORY.md),
+            чтобы следующие рабочие сессии агентов начинали с актуального
+            контекста. Сам этот файл тебе править не дадут — правь его копию
+            .agent-out/MEMORY.md, на место её положит работа после тебя.
 
             ══ СМЕРЖЕНО ЗА НЕДЕЛЮ ══
             ${{ steps.merged.outputs.LIST }}
 
             Задача:
-            1. Прочитай .claude/MEMORY.md — пойми его структуру и стиль.
+            1. Прочитай .agent-out/MEMORY.md — пойми его структуру и стиль.
             2. Добавь (или дополни, если раздел уже есть) раздел
                «## Хроника» с подразделом за эту неделю (дата — сегодня):
                3-6 строк СУТИ — что уехало на прод, какие новые конвенции,
@@ -224,7 +230,7 @@ jobs:
             {"kind": "environment" | "task", "summary": "<одна строка>", "detail": "<подробности>"}
             Шаг после тебя покажет его владельцу предупреждением в прогоне.
 
-            Меняй ТОЛЬКО .claude/MEMORY.md (и при нужде .agent-out/problem.json) —
+            Меняй ТОЛЬКО .agent-out/MEMORY.md (и при нужде .agent-out/problem.json) —
             иначе PR не откроется.
 
       # ── Сообщение агента о проблеме (аудит инструкций 11.12, п. 3) ─────────
@@ -313,15 +319,16 @@ jobs:
           overwrite: true
 
       # ── Вывод агента — данными в работу записи (22.12) ───────────────────
-      # Уезжает один .claude/MEMORY.md; правка любого другого файла — отказ.
+      # Уезжает одна копия MEMORY.md; правка любого файла репозитория — отказ.
       - name: Вывод агента — к записи
         id: result
         if: steps.hand.outcome == 'success'
         run: |
           set -euo pipefail
-          changed=$(git status --porcelain --untracked-files=all | awk '{print $2}')
-          [ -n "$changed" ] || { echo "Хроника не изменилась"; exit 0; }
-          if [ "$changed" != ".claude/MEMORY.md" ]; then echo "::error::агент менял не только MEMORY.md: $(tr '\n' ' ' <<<"$changed")"; exit 1; fi
+          changed=$(git status --porcelain --untracked-files=all)
+          if [ -n "$changed" ]; then echo "::error::агент менял файлы репозитория, а не копию: $(printf '%q' "$changed")"; exit 1; fi
+          if [ ! -s .agent-out/MEMORY.md ]; then echo "::error::копии MEMORY.md нет или она пуста"; exit 1; fi
+          if cmp -s .agent-out/MEMORY.md .claude/MEMORY.md; then echo "Хроника не изменилась"; exit 0; fi
           echo "ready=true" >> "$GITHUB_OUTPUT"
 
       - name: Вывод агента — артефактом
@@ -329,7 +336,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: agent-output
-          path: .claude/MEMORY.md
+          path: .agent-out/MEMORY.md
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 1

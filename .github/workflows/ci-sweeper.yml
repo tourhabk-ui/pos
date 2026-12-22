@@ -157,16 +157,18 @@ jobs:
         id: branch
         env:
           GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
         run: |
           set +e
-          gh api "repos/${{ github.repository }}/git/ref/heads/${{ github.event.workflow_run.head_branch }}" --silent
+          gh api "repos/$REPO/git/ref/heads/$BRANCH" --silent
           code=$?
           set -e
           if [ "$code" -eq 0 ]; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
-            echo "Branch ${{ github.event.workflow_run.head_branch }} is gone. Nothing to sweep."
+            echo "Branch $BRANCH is gone. Nothing to sweep."
           fi
 
       - name: Checkout failing branch
@@ -185,7 +187,8 @@ jobs:
           RUN_ID: ${{ github.event.workflow_run.id }}
           BRANCH: ${{ github.event.workflow_run.head_branch }}
         run: |
-          mkdir -p .agent-out
+          # Вывод агента — только его: файл, закоммиченный в саму ветку, не сойдёт.
+          rm -rf .agent-out && mkdir -p .agent-out
           if [ -d .git/info ]; then printf '%s\n' '.agent-out/' '.xai-shim/' >> .git/info/exclude; fi
           gh run view "$RUN_ID" --log-failed 2>&1 | tail -n 4000 > .agent-out/failed.log || true
           echo "base=$(git rev-parse HEAD 2>/dev/null || true)" >> "$GITHUB_OUTPUT"
@@ -371,8 +374,9 @@ jobs:
                          (или issue для main).
 
             ══ ГРАНИЦЫ (нарушение = остановись и позови человека) ══
-            Если для починки нужно менять app/api/payments/, app/api/safety/sos,
-            middleware.ts, lib/auth.ts или .github/ — НЕ чини, исход diagnose.
+            Если для починки нужно менять защищённую зону (реестр путей —
+            scripts/protected-zones.mjs: вход, оплата, SOS, middleware.ts и
+            другие), .github/ или .claude/ — НЕ чини, исход diagnose.
             Такую правку работа после тебя всё равно не запушит.
 
             ЗАПРЕЩЕНО В КОДЕ (правила репозитория):
@@ -457,11 +461,11 @@ jobs:
           dst="$RUNNER_TEMP/sweep-output"
           mkdir -p "$dst"
           if [ ! -f "$src" ]; then echo "::warning::Агент не оставил $src — записывать нечего"; exit 0; fi
-          if ! jq -ce 'select(type == "object") | {action: (.action // "" | tostring | .[0:20]), summary: (.summary // "" | tostring | .[0:300])}' "$src" > "$dst/sweep.json"; then
+          if ! jq -ces 'if length == 1 and (.[0] | type) == "object" then .[0] | {action: (.action // "" | tostring | .[0:20]), summary: (.summary // "" | tostring | gsub("[[:cntrl:]]"; " ") | .[0:300])} else error("ждали один объект") end' "$src" > "$dst/sweep.json"; then
             echo "::warning::$src не разобран — записывать нечего"; exit 0
           fi
           if [ "$(jq -r .action "$dst/sweep.json")" = fix ]; then
-            git diff --binary --full-index --no-renames --no-ext-diff --no-textconv --no-color "$BASE" HEAD > "$dst/fix.patch"
+            git diff --binary --full-index --no-renames --ignore-submodules=none --no-ext-diff --no-textconv --no-color "$BASE" HEAD > "$dst/fix.patch"
           fi
           echo "ready=true" >> "$GITHUB_OUTPUT"
 
@@ -479,8 +483,10 @@ jobs:
   # Чистый раннер: рабочей копии, .git, хуков и процессов агента здесь нет. От
   # него — исход и патч, и это данные, а не команды: исход из белого списка,
   # summary — строкой, патч ложится в индекс (без рабочей копии) на коммит,
-  # записанный до агента, и пути проверяются до коммита — без переименований и
-  # с нулевым разделителем, иначе `git mv` и имя с кириллицей прятали бы путь.
+  # записанный до агента, и пути проверяются до коммита по реестру зон §7 из
+  # main (scripts/sweeper-path-gate.mjs) — без переименований, с нулевым
+  # разделителем и с подмодулями, иначе `git mv`, имя с кириллицей или
+  # .gitmodules прятали бы путь.
   # Коммит с маркером [ci-sweep] делает эта работа. Сторож:
   # tests/unit/agent-write-jobs.test.ts.
   deliver:
@@ -494,6 +500,17 @@ jobs:
       issues: write
       actions: write # gh run rerun при флаки
     steps:
+      # Коммит самого workflow — голова main, а не ветка, которую чинят.
+      - name: Сторож путей из main
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          sparse-checkout: |
+            scripts/protected-zones.mjs
+            scripts/sweeper-path-gate.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
       - name: Вывод агента — из его работы
         uses: actions/download-artifact@v8
         with:
@@ -507,44 +524,61 @@ jobs:
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.event.workflow_run.id }}
           BRANCH: ${{ github.event.workflow_run.head_branch }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
           BASE: ${{ needs.sweep.outputs.base }}
           SWEEP_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
           in="$RUNNER_TEMP/sweep"
-          action=$(jq -r '.action // "" | tostring | .[0:20]' "$in/sweep.json")
-          summary=$(jq -r '.summary // "" | tostring | gsub("[[:cntrl:]]"; " ") | .[0:300]' "$in/sweep.json")
+          # Ровно один объект: несколько подряд дали бы многострочный summary, а с
+          # ним — свои строки в сообщении коммита и в комментарии.
+          if ! jq -ces 'if length == 1 and (.[0] | type) == "object" then .[0] | {action: (.action // "" | tostring | .[0:20]), summary: (.summary // "" | tostring | gsub("[[:cntrl:]]"; " ") | .[0:300])} else error("ждали один объект") end' "$in/sweep.json" > "$RUNNER_TEMP/outcome.json"; then
+            echo "::error::исход агента не разобран — ничего не делаю"; exit 1
+          fi
+          action=$(jq -r .action "$RUNNER_TEMP/outcome.json")
+          summary=$(jq -r .summary "$RUNNER_TEMP/outcome.json")
           pr=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty' || true)
+          # Сказать человеку: в PR, а о main — задачей.
+          tell() {
+            if [ "$BRANCH" = main ]; then gh issue create --title "$1 (ран $RUN_ID)" --body "$2"
+            elif [ -n "$pr" ]; then gh pr comment "$pr" --body "$2"; fi
+          }
           case "$action" in
             rerun)
-              gh run rerun "$RUN_ID" --failed ;;
+              # Один перезапуск на ран: второе «случайно упало» решает человек.
+              if [ "$ATTEMPT" = 1 ]; then gh run rerun "$RUN_ID" --failed
+              else tell "CI на main красный — нужен человек" "CI Sweeper снова счёл падение случайным, но этот ран уже перезапускали (попытка $ATTEMPT). Нужен человек: $summary"; fi ;;
             diagnose)
-              body="CI Sweeper не стал чинить: $summary"
-              if [ "$BRANCH" = main ]; then gh issue create --title "CI на main красный — нужен человек (ран $RUN_ID)" --body "$body"
-              elif [ -n "$pr" ]; then gh pr comment "$pr" --body "$body"; fi ;;
+              tell "CI на main красный — нужен человек" "CI Sweeper не стал чинить: $summary" ;;
             fix)
               if [ ! -s "$in/fix.patch" ]; then echo "::warning::fix без правок — пушить нечего"; exit 0; fi
+              if ! [[ "$BASE" =~ ^[0-9a-f]{40}$ ]]; then echo "::error::коммит, на котором чинил агент, не записан"; exit 1; fi
               auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
               export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" GIT_CONFIG_VALUE_0="$auth"
               git init -q "$RUNNER_TEMP/repo"
               cd "$RUNNER_TEMP/repo"
               git remote add origin "https://github.com/$REPO.git"
 
-              # Ветка ушла вперёд, пока агент чинил, — не пушим: наш коммит лёг бы
+              # Ветка изменилась, пока агент чинил, — не пушим: наш коммит лёг бы
               # поверх чужой работы и отменил её прогон CI. Решит прогон новой
               # головы — то же правило, что у main в шаге «Решит ли более свежий
               # прогон». Правка не пропадает: патч лежит в артефакте. Не смогли
               # прочитать ветку — шаг падает, а не считает её ушедшей (§4.0).
               tip() { git ls-remote origin "refs/heads/$BRANCH" | cut -f1; }
               late() {
-                echo "::warning::ветка ушла вперёд с ${BASE:0:7} — правка не запушена, патч в артефакте sweep-output"
-                [ -z "$pr" ] || gh pr comment "$pr" --body "CI Sweeper починил упавший коммит ${BASE:0:7}, но ветка за это время ушла вперёд, и правка не запушена. Что починил: $summary. Патч — артефакт sweep-output: $SWEEP_URL"
+                echo "::warning::ветка изменилась после ${BASE:0:7} — правка не запушена, патч в артефакте sweep-output"
+                [ -z "$pr" ] || gh pr comment "$pr" --body "CI Sweeper починил упавший коммит ${BASE:0:7}, но ветка за это время изменилась, и правка не запушена. Что починил: $summary. Патч — артефакт sweep-output: $SWEEP_URL"
                 exit 0
               }
-              target="$BRANCH"
               if [ "$BRANCH" = main ]; then
                 target="claude/ci-hotfix-$RUN_ID"
+                # Пути ниже сверяются с BASE: он обязан быть коммитом main.
+                case "$(gh api "repos/$REPO/compare/$BASE...main" --jq .status)" in
+                  ahead|identical) ;;
+                  *) echo "::error::коммит ${BASE:0:7} — не из main, правку не пушу"; exit 1 ;;
+                esac
               else
+                target="$BRANCH"
                 head=$(tip)
                 if [ -z "$head" ]; then echo "Ветки $BRANCH больше нет — пушить некуда"; exit 0; fi
                 if [ "$head" != "$BASE" ]; then late; fi
@@ -553,22 +587,33 @@ jobs:
               git fetch -q --depth 1 origin "$BASE"
               git update-ref --no-deref HEAD "$BASE"
               git read-tree HEAD
-              git apply --cached --whitespace=nowarn "$in/fix.patch"
-              git diff --cached --name-only -z --no-renames HEAD > "$RUNNER_TEMP/paths"
-              if [ ! -s "$RUNNER_TEMP/paths" ]; then echo "::warning::fix без правок — пушить нечего"; exit 0; fi
-              bad=""
-              while IFS= read -r -d '' f; do
-                case "$f" in
-                  app/api/payments/*|app/api/safety/sos*|middleware.ts|lib/auth.ts|.github/*) bad="$bad $(printf '%q' "$f")" ;;
-                esac
-              done < "$RUNNER_TEMP/paths"
-              if [ -n "$bad" ]; then echo "::error::агент тронул запретный путь — не пушу:$bad"; exit 1; fi
+              # Слова git о патче — через %q: имя файла в них может начинать строку
+              # командой раннера.
+              if ! git apply --cached --whitespace=nowarn "$in/fix.patch" 2> "$RUNNER_TEMP/apply.err"; then
+                echo "::error::патч агента не лёг: $(printf '%q' "$(head -c 500 "$RUNNER_TEMP/apply.err")")"; exit 1
+              fi
+              git diff --cached --raw -z --no-renames --ignore-submodules=none HEAD > "$RUNNER_TEMP/changes"
+              if [ ! -s "$RUNNER_TEMP/changes" ]; then echo "::warning::fix без правок — пушить нечего"; exit 0; fi
+              rc=0
+              refused=$(node "$GITHUB_WORKSPACE/scripts/sweeper-path-gate.mjs" --raw "$RUNNER_TEMP/changes") || rc=$?
+              if [ "$rc" = 3 ]; then
+                echo "::warning::правка трогает защищённое — не пушу: $refused"
+                tell "CI на main красный — правка трогает защищённое" "CI Sweeper починил, но правка трогает то, что робот без человека не меняет, и не запушена: $refused. Что починил: $summary. Патч — артефакт sweep-output: $SWEEP_URL"
+                exit 0
+              elif [ "$rc" != 0 ]; then
+                echo "::error::сторож путей не отработал — не пушу"; exit 1
+              fi
 
               # Скобки в summary заменены: «[skip ci]» в сообщении выключил бы CI.
-              subject=$(jq -rn --arg s "$summary" '$s | gsub("\\["; "(") | gsub("\\]"; ")") | .[0:160]')
+              subject=$(jq -r '.summary | gsub("\\["; "(") | gsub("\\]"; ")") | .[0:160]' "$RUNNER_TEMP/outcome.json")
               git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
                 commit -q -m "fix(ci): $subject [ci-sweep]"
-              if ! git push -q origin "HEAD:refs/heads/$target"; then
+              # --force-with-lease здесь строже обычного пуша, а не мягче: наш
+              # коммит — потомок BASE, и ветка обязана всё ещё стоять ровно на
+              # BASE. Обычный пуш создал бы заново ветку, удалённую секунду назад.
+              lease=()
+              [ "$BRANCH" = main ] || lease=("--force-with-lease=refs/heads/$target:$BASE")
+              if ! git push -q "${lease[@]}" origin "HEAD:refs/heads/$target"; then
                 if [ "$BRANCH" != main ]; then
                   head=$(tip)
                   if [ "$head" != "$BASE" ]; then late; fi
@@ -581,7 +626,7 @@ jobs:
                 # репозитория (так было 14.12: ветка ушла, PR нет, и о правке
                 # никто не узнал). Тогда о ней скажет задача.
                 gh pr create --draft --base main --head "$target" --title "ГОРЯЧО: CI на main красный — hotfix" --body "CI Sweeper: $summary" \
-                  || gh issue create --title "ГОРЯЧО: CI на main красный — правка готова, PR не открылся (ран $RUN_ID)" --body "CI Sweeper: $summary. Правка — в ветке $target; PR из Actions открыть не вышло, причина в логе: $SWEEP_URL"
+                  || tell "ГОРЯЧО: CI на main красный — правка готова, PR не открылся" "CI Sweeper: $summary. Правка — в ветке $target; PR из Actions открыть не вышло, причина в логе: $SWEEP_URL"
               else
                 [ -z "$pr" ] || gh pr comment "$pr" --body "CI Sweeper запушил правку: $summary. Она ещё не проверена: на коммит бота проверки сами могут не пойти — их запускает подтверждение в PR или новый пуш."
               fi ;;

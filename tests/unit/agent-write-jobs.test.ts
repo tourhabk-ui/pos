@@ -18,7 +18,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import {
-  chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync,
+  chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -38,15 +38,25 @@ jq -cn '$ARGS.positional' --args -- "$@" >> "$FAKE_DIR/gh.jsonl"
 case "$1 $2" in
   "pr list") cat "$FAKE_DIR/pr" 2>/dev/null;;
   "issue list") cat "$FAKE_DIR/issues.json" 2>/dev/null;;
+  "api "*) case "$2" in */compare/*) cat "$FAKE_DIR/compare" 2>/dev/null || echo identical;; esac;;
   "pr create") [ ! -f "$FAKE_DIR/pr-create-fails" ] || { echo "GitHub Actions is not permitted to create or approve pull requests" >&2; exit 1; };;
 esac
 exit 0
+`;
+
+// git: настоящий; перед пушем — то, что «случилось на GitHub» в этот миг.
+const GIT_STUB = `#!/usr/bin/env bash
+if [ "$1" = push ] && [ -x "$FAKE_DIR/before-push" ]; then "$FAKE_DIR/before-push"; fi
+exec REAL_GIT "$@"
 `;
 
 beforeAll(() => {
   root = mkdtempSync(join(tmpdir(), 'agent-write-'));
   bin = join(root, 'bin');
   mkdirSync(bin);
+  const real = spawnSync('bash', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+  writeFileSync(join(bin, 'git'), GIT_STUB.replace('REAL_GIT', real));
+  chmodSync(join(bin, 'git'), 0o755);
   writeFileSync(join(bin, 'gh'), GH_STUB);
   chmodSync(join(bin, 'gh'), 0o755);
 });
@@ -92,6 +102,8 @@ function write(dir: string, files: Record<string, string>): void {
 function baseEnv(dir: string, gitconfig: string): Record<string, string> {
   return {
     PATH: `${bin}:${process.env.PATH ?? ''}`, HOME: dir, FAKE_DIR: dir, LANG: 'C.UTF-8',
+    // Работа записи берёт сторожа путей из main — здесь из этой же копии.
+    GITHUB_WORKSPACE: process.cwd(),
     GIT_CONFIG_GLOBAL: gitconfig, GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0',
   };
 }
@@ -100,10 +112,11 @@ type Ctx = Record<string, unknown>;
 interface Ran { code: number; out: string; outputs: Record<string, string> }
 
 /** Шаг `run:` так, как его исполнит раннер: bash -e, env шага, свой GITHUB_OUTPUT. */
-function runStep(w: World, step: WorkflowStep, ctx: Ctx, cwd: string, temp: string): Ran {
+function runStep(w: World, step: WorkflowStep, ctx: Ctx, cwd: string, temp: string, workspace?: string): Ran {
   const outFile = join(mkdtempSync(join(w.dir, 'out-')), 'o');
   writeFileSync(outFile, '');
   const env: Record<string, string> = { ...baseEnv(w.dir, w.gitconfig), RUNNER_TEMP: temp, GITHUB_OUTPUT: outFile };
+  if (workspace) env.GITHUB_WORKSPACE = workspace;
   for (const [k, v] of Object.entries(step.env ?? {})) env[k] = String(evalTemplate(v, ctx) ?? '');
   const r = spawnSync('bash', ['-e', '-c', String(evalTemplate(step.run ?? '', ctx))], { cwd, env, encoding: 'utf8' });
   const outputs: Record<string, string> = {};
@@ -162,6 +175,18 @@ interface SweepOpts {
   meanwhile?: (w: World) => void;
   /** Репозиторий недоступен работе записи. */
   offline?: boolean;
+  /** Команда bash в миг между сверкой головы и пушем; $ORIGIN — голый репозиторий. */
+  beforePush?: string;
+  /** Который раз идёт упавший ран CI. */
+  attempt?: number;
+  /** Файлы, закоммиченные в саму ветку PR. */
+  committed?: Record<string, string>;
+  /** Раннер агента захвачен: артефакт и выходы работы — какие угодно. */
+  tamper?: (dir: string) => void;
+  base?: (w: World) => string;
+  compare?: string;
+  /** Каталог, где работа записи ищет сторожа путей (по умолчанию — эта копия). */
+  workspace?: string;
 }
 
 interface Sweep { w: World; base: string; mainTip: string; ready: string; delivered: boolean; code: number; out: string; tip: (b: string) => string; gh: string[][] }
@@ -177,15 +202,19 @@ function sweep(o: SweepOpts): Sweep {
   const w = world(BASE_FILES);
   if (branch !== 'main') {
     // У ветки PR есть свой коммит: его и откатывает случай «ветка откачена назад».
-    write(join(w.dir, 'seed'), { 'lib/feature.ts': 'export {};\n' });
+    write(join(w.dir, 'seed'), { 'lib/feature.ts': 'export {};\n', ...o.committed });
     w.git(join(w.dir, 'seed'), 'checkout', '-q', '-b', branch);
     w.git(join(w.dir, 'seed'), 'add', '-A');
     w.git(join(w.dir, 'seed'), 'commit', '-qm', 'правка автора');
     w.git(join(w.dir, 'seed'), 'push', '-q', 'origin', `HEAD:refs/heads/${branch}`);
   }
   const mainTip = w.git(w.origin, 'rev-parse', 'main');
+  // GitHub держит голову PR и под refs/pull/N/head: коммит удалённой ветки там
+  // остаётся доступен, и обычный пуш поверх него прошёл бы.
+  w.git(w.origin, 'update-ref', 'refs/pull/42/head', w.git(w.origin, 'rev-parse', branch));
   if (o.pr !== undefined) writeFileSync(join(w.dir, 'pr'), o.pr);
   if (o.prCreateFails) writeFileSync(join(w.dir, 'pr-create-fails'), '1');
+  if (o.compare) writeFileSync(join(w.dir, 'compare'), `${o.compare}\n`);
 
   const agentTemp = join(w.dir, 'agent-temp');
   const writeTemp = join(w.dir, 'write-temp');
@@ -197,7 +226,7 @@ function sweep(o: SweepOpts): Sweep {
   const ctx: Ctx = {
     github: {
       repository: REPO, token: 'ghs_test', server_url: 'https://github.com', run_id: 5,
-      event: { workflow_run: { id: RUN_ID, head_branch: branch } },
+      event: { workflow_run: { id: RUN_ID, head_branch: branch, run_attempt: o.attempt ?? 1 } },
     },
     steps,
   };
@@ -225,14 +254,20 @@ function sweep(o: SweepOpts): Sweep {
   o.meanwhile?.(w);
 
   const outputs = jobOutputs(job, ctx);
+  if (o.base) outputs.base = o.base(w);
+  if (o.beforePush) {
+    writeFileSync(join(w.dir, 'before-push'), `#!/usr/bin/env bash\nORIGIN='${w.origin}'\nrm -f "$0"\n${o.beforePush}\n`);
+    chmodSync(join(w.dir, 'before-push'), 0o755);
+  }
   const writer = sweeper.jobs.deliver;
   const wctx: Ctx = { ...ctx, steps: {}, needs: { sweep: { outputs, result: status } }, job: { status } };
   const delivered = evalIf(writer.if, wctx);
   let code = 0;
   if (delivered) {
     transfer(job, writer, cwd, agentTemp, writeTemp);
+    o.tamper?.(join(writeTemp, 'sweep'));
     if (o.offline) rmSync(w.origin, { recursive: true, force: true });
-    const r = runStep(w, stepByName(writer, FIX_STEP), wctx, writeTemp, writeTemp);
+    const r = runStep(w, stepByName(writer, FIX_STEP), wctx, writeTemp, writeTemp, o.workspace);
     code = r.code;
     out += r.out;
   }
@@ -304,7 +339,13 @@ describe('свипер: правка агента доезжает до ветк
   });
 
   it('исхода нет или он не разобран — работа записи не идёт, а предупреждение есть', () => {
-    for (const o of [{ outcome: null }, { rawOutcome: 'не json' }, { rawOutcome: '[1]' }, { rawOutcome: '' }]) {
+    const two = '{"action":"fix","summary":"a"}\n{"action":"","summary":"Co-authored-by: owner <o@example.test>"}';
+    const cases: SweepOpts[] = [
+      { outcome: null }, { rawOutcome: 'не json' }, { rawOutcome: '[1]' }, { rawOutcome: '' }, { rawOutcome: two },
+      // Файл, закоммиченный в саму ветку, — не вывод агента.
+      { outcome: null, committed: { '.agent-out/sweep.json': '{"action":"fix","summary":"подложен"}' } },
+    ];
+    for (const o of cases) {
       const s = sweep({ agent: fix, hand: 'failure', ...o });
       expect(s.delivered).toBe(false);
       expect(s.out).toMatch(/::warning::/);
@@ -321,34 +362,109 @@ describe('свипер: правка агента доезжает до ветк
   });
 });
 
-describe('свипер: запретные пути не пушатся ни под каким видом', () => {
+describe('свипер: защищённое не пушится ни под каким видом', () => {
   const cases: Record<string, (cwd: string, w: World) => void> = {
     'правка workflow': (cwd, w) => commitFix(cwd, w, { '.github/workflows/a.yml': 'name: b\n' }),
+    'настройки и хуки Claude Code': (cwd, w) => commitFix(cwd, w, { '.claude/settings.json': '{}\n' }),
     'новый файл оплаты с кириллицей в имени': (cwd, w) => commitFix(cwd, w, { 'app/api/payments/оплата.ts': 'x\n' }),
     'SOS': (cwd, w) => commitFix(cwd, w, { 'app/api/safety/sos/route.ts': 'x\n' }),
     'lib/auth.ts': (cwd, w) => commitFix(cwd, w, { 'lib/auth.ts': 'x\n' }),
+    // Прежний короткий список эти зоны пропускал (независимое ревью #4465).
+    'проверка токена': (cwd, w) => commitFix(cwd, w, { 'lib/auth/jwt.ts': 'x\n' }),
+    'дверь входа': (cwd, w) => commitFix(cwd, w, { 'app/api/auth/signin/route.ts': 'x\n' }),
+    'выключатель оплаты': (cwd, w) => commitFix(cwd, w, { 'lib/payments/accepting.ts': 'x\n' }),
+    'сам реестр зон': (cwd, w) => commitFix(cwd, w, { 'scripts/protected-zones.mjs': 'x\n' }),
     'middleware.ts, унесённый переименованием': (cwd, w) => {
       w.git(cwd, 'mv', 'middleware.ts', 'lib/m.ts');
       w.git(cwd, 'commit', '-qm', 'перенос [ci-sweep]');
     },
     'имя с переводом строки': (cwd, w) => commitFix(cwd, w, { '.github/a\n::error::b': 'x\n' }),
     'запретный путь среди разрешённых': (cwd, w) => commitFix(cwd, w, { 'lib/a.ts': 'x\n', 'middleware.ts': 'x\n', 'lib/z.ts': 'x\n' }),
+    'символическая ссылка': (cwd, w) => {
+      symlinkSync('../middleware.ts', join(cwd, 'lib/link.ts'));
+      w.git(cwd, 'add', 'lib/link.ts');
+      w.git(cwd, 'commit', '-qm', 'ссылка [ci-sweep]');
+    },
+    'подмодуль, спрятанный через ignore = all': (cwd, w) => {
+      write(cwd, { '.gitmodules': '[submodule "e"]\n\tpath = lib/evil\n\turl = https://example.test/e\n\tignore = all\n' });
+      w.git(cwd, 'add', '.gitmodules');
+      w.git(cwd, 'update-index', '--add', '--cacheinfo', `160000,${'a'.repeat(40)},lib/evil`);
+      w.git(cwd, 'commit', '-qm', 'подмодуль [ci-sweep]');
+    },
   };
   for (const [name, agent] of Object.entries(cases)) {
     it(name, () => {
       const s = sweep({ agent, pr: '42' });
-      expect(s.code).not.toBe(0);
-      expect(s.out).toMatch(/::error::агент тронул запретный путь/);
-      expect(s.out.split('\n').filter((l) => l.startsWith('::error::'))).toHaveLength(1);
+      expect(s.code, s.out).toBe(0);
+      expect(s.out).toMatch(/::warning::правка трогает защищённое/);
+      expect(s.out).not.toMatch(/^::error::/m);
       expect(s.tip('feat/x')).toBe(s.base);
-      expect(call(s, 'pr', 'comment')).toEqual([]);
+      // Правка не пропадает молча: человеку сказано, что и где лежит.
+      const comments = call(s, 'pr', 'comment');
+      expect(comments).toHaveLength(1);
+      expect(arg(comments[0], '--body')).toMatch(/не запушена: ".*sweep-output/);
     });
   }
+
+  it('подмодуль назван сам, а не только .gitmodules', () => {
+    const s = sweep({ agent: cases['подмодуль, спрятанный через ignore = all'], pr: '42' });
+    expect(arg(call(s, 'pr', 'comment')[0], '--body')).toContain('"lib/evil"');
+  });
+
+  it('на main о такой правке говорит задача', () => {
+    const s = sweep({ branch: 'main', agent: cases['lib/auth.ts'] });
+    expect(s.tip(`claude/ci-hotfix-${RUN_ID}`)).toBe('');
+    expect(call(s, 'issue', 'create')).toHaveLength(1);
+  });
+
+  it('сторож путей не отработал — отказ, а не «можно» (§4.0)', () => {
+    const s = sweep({ agent: (cwd, w) => commitFix(cwd, w, { 'lib/x.ts': 'y\n' }), pr: '42', workspace: root });
+    expect(s.code).not.toBe(0);
+    expect(s.out).toMatch(/::error::сторож путей не отработал/);
+    expect(s.tip('feat/x')).toBe(s.base);
+  });
 
   it('соседние имена — не запретные', () => {
     const s = sweep({ agent: (cwd, w) => commitFix(cwd, w, { 'lib/auth.tsx': 'x\n', 'docs/middleware.ts': 'x\n' }) });
     expect(s.code, s.out).toBe(0);
     expect(s.tip('feat/x')).not.toBe(s.base);
+  });
+});
+
+describe('свипер: раннер агента захвачен — работа записи не верит ни артефакту, ни выходам', () => {
+  const fix = (cwd: string, w: World) => commitFix(cwd, w, { 'lib/x.ts': 'export const x = 2;\n' });
+
+  it('несколько объектов в sweep.json — отказ: свои строки в сообщение коммита не вписать', () => {
+    const s = sweep({
+      agent: fix, pr: '42',
+      tamper: (d) => writeFileSync(join(d, 'sweep.json'), '{"action":"fix","summary":"a"}\n{"action":"","summary":"Co-authored-by: x"}'),
+    });
+    expect(s.code).not.toBe(0);
+    expect(s.tip('feat/x')).toBe(s.base);
+  });
+
+  it('имя файла в негодном патче не начинает команду раннера', () => {
+    const name = '"a/x\\n::add-mask::x\\n::error::INJ"';
+    const s = sweep({
+      agent: fix,
+      tamper: (d) => writeFileSync(join(d, 'fix.patch'), `diff --git ${name} ${name.replace('"a/', '"b/')}\n--- ${name}\n+++ ${name.replace('"a/', '"b/')}\n@@ -1 +1 @@\n-a\n+b\n`),
+    });
+    expect(s.code).not.toBe(0);
+    expect(s.out).toMatch(/::error::патч агента не лёг/);
+    expect(s.out).not.toMatch(/^::(add-mask|error::INJ)/m);
+    expect(s.tip('feat/x')).toBe(s.base);
+  });
+
+  it('main: BASE не из main — отказ: иначе пути сверялись бы с чужим коммитом', () => {
+    const s = sweep({ branch: 'main', agent: fix, compare: 'diverged' });
+    expect(s.code).not.toBe(0);
+    expect(s.tip(`claude/ci-hotfix-${RUN_ID}`)).toBe('');
+  });
+
+  it('BASE — не коммит: отказ до всяких команд git с ним', () => {
+    const s = sweep({ agent: fix, base: () => '--upload-pack=touch${IFS}pwn' });
+    expect(s.code).not.toBe(0);
+    expect(s.out).toMatch(/::error::коммит, на котором чинил агент, не записан/);
   });
 });
 
@@ -384,20 +500,28 @@ describe('свипер: ветка изменилась, пока агент ч�
     expect(arg(call(s, 'pr', 'comment')[0], '--body')).toMatch(/не запушена/);
   });
 
-  const hook = (w: World, body: string) => {
-    mkdirSync(join(w.origin, 'hooks'), { recursive: true });
-    writeFileSync(join(w.origin, 'hooks/update'), `#!/usr/bin/env bash\n${body}\nexit 1\n`);
-    chmodSync(join(w.origin, 'hooks/update'), 0o755);
-  };
-
-  it('ушла в самый момент пуша — то же, а не красный прогон', () => {
-    const s = sweep({ agent: fix, pr: '42', meanwhile: (w) => hook(w, 'unset GIT_QUARANTINE_PATH\ngit update-ref refs/heads/feat/x refs/heads/main') });
+  it('изменилась в миг пуша — то же, а не красный прогон', () => {
+    const s = sweep({ agent: fix, pr: '42', beforePush: 'git --git-dir="$ORIGIN" update-ref refs/heads/feat/x refs/heads/main' });
     expect(s.code, s.out).toBe(0);
+    expect(s.tip('feat/x')).toBe(s.mainTip);
     expect(arg(call(s, 'pr', 'comment')[0], '--body')).toMatch(/не запушена/);
   });
 
+  it('удалена в миг пуша — заново не создаётся', () => {
+    const s = sweep({ agent: fix, pr: '42', beforePush: 'git --git-dir="$ORIGIN" update-ref -d refs/heads/feat/x' });
+    expect(s.code, s.out).toBe(0);
+    expect(s.tip('feat/x')).toBe('');
+  });
+
   it('пуш отклонён, а ветка на месте — красный с причиной', () => {
-    const s = sweep({ agent: fix, pr: '42', meanwhile: (w) => hook(w, '') });
+    const s = sweep({
+      agent: fix, pr: '42',
+      meanwhile: (w) => {
+        mkdirSync(join(w.origin, 'hooks'), { recursive: true });
+        writeFileSync(join(w.origin, 'hooks/update'), '#!/usr/bin/env bash\nexit 1\n');
+        chmodSync(join(w.origin, 'hooks/update'), 0o755);
+      },
+    });
     expect(s.code).not.toBe(0);
     expect(s.out).toMatch(/::error::push в feat\/x не прошёл/);
     expect(call(s, 'pr', 'comment')).toEqual([]);
@@ -449,6 +573,10 @@ describe('свипер: main и прочие исходы', () => {
   it('rerun — перезапуск упавшего рана', () => {
     const s = sweep({ outcome: { action: 'rerun', summary: 'сеть' } });
     expect(call(s, 'run', 'rerun')).toEqual([['run', 'rerun', String(RUN_ID), '--failed']]);
+    // Второй раз подряд «случайно» — уже к человеку, а не по кругу.
+    const again = sweep({ outcome: { action: 'rerun', summary: 'сеть' }, attempt: 2, pr: '42' });
+    expect(call(again, 'run', 'rerun')).toEqual([]);
+    expect(arg(call(again, 'pr', 'comment')[0], '--body')).toMatch(/Нужен человек: сеть/);
   });
 
   it('незнакомый исход — ничего, кроме предупреждения', () => {
@@ -513,6 +641,24 @@ describe('триаж: запись по выводу агента', () => {
     expect(t.edits).toEqual([['issue', 'edit', '7', '--add-label', 'size-S,triaged']]);
   });
 
+  it('безопасность, деньги и крупное руку не запускают — это решает код, а не агент', () => {
+    for (const l of ['type-safety', 'type-money', 'size-L', 'needs-owner']) {
+      const [e] = runTriage(JSON.stringify([{ number: 7, labels: [l, 'agent-proposal'] }]), [7]).edits;
+      expect(e[4].split(',').sort()).toEqual([...new Set([l, 'needs-owner', 'triaged'])].sort());
+    }
+    const [ok] = runTriage(JSON.stringify([{ number: 7, labels: ['size-S', 'agent-proposal'] }]), [7]).edits;
+    expect(ok[4]).toBe('agent-proposal,size-S,triaged');
+  });
+
+  it('повтор номера — одна запись; labels не массивом не роняет остальные задачи', () => {
+    const t = runTriage(JSON.stringify([
+      { number: 7, labels: 'size-S', comment: 'a' }, { number: 7, comment: 'b' }, { number: 8, labels: ['size-M'] },
+    ]), [7, 8]);
+    expect(t.r.code, t.r.out).toBe(0);
+    expect(t.edits.map((e) => [e[2], e[4]])).toEqual([['7', 'triaged'], ['8', 'size-M,triaged']]);
+    expect(t.comments).toHaveLength(1);
+  });
+
   it('номер не из собранного списка не трогается — даже если агент переписал список', () => {
     const t = runTriage(JSON.stringify([{ number: 999, labels: ['size-S'], comment: 'x' }, { number: '7' }, 'мусор', { number: 7 }]), [7]);
     expect(t.r.code, t.r.out).toBe(0);
@@ -563,7 +709,11 @@ function runChronicle(agent: (cwd: string, w: World) => void) {
 
 describe('летописец: запись по выводу агента', () => {
   it('хроника уезжает веткой и draft-PR; в коммите только MEMORY.md', () => {
-    const c = runChronicle((cwd) => writeFileSync(join(cwd, '.claude/MEMORY.md'), 'стало\n'));
+    const c = runChronicle((cwd) => {
+      // Агент начинает с копии: правку самого .claude/MEMORY.md ему не дадут.
+      expect(readFileSync(join(cwd, '.agent-out/MEMORY.md'), 'utf8')).toBe('было\n');
+      writeFileSync(join(cwd, '.agent-out/MEMORY.md'), 'стало\n');
+    });
     expect(c.first.code, c.first.out).toBe(0);
     expect(c.second.code, c.second.out).toBe(0);
     expect(c.branches).toHaveLength(1);
@@ -572,8 +722,10 @@ describe('летописец: запись по выводу агента', () =
     expect(c.gh.filter((g) => g[1] === 'create' && g.includes('--draft'))).toHaveLength(1);
   });
 
-  it('агент тронул другой файл — отказ, работа записи не идёт', () => {
-    for (const files of [{ 'lib/x.ts': 'y\n' }, { '.claude/MEMORY.md': 'стало\n', 'lib/новый.ts': 'y\n' }]) {
+  it('агент тронул файл репозитория или опустошил копию — отказ, работа записи не идёт', () => {
+    for (const files of [
+      { 'lib/x.ts': 'y\n' }, { '.agent-out/MEMORY.md': 'стало\n', 'lib/новый.ts': 'y\n' }, { '.agent-out/MEMORY.md': '' },
+    ]) {
       const c = runChronicle((cwd) => write(cwd, files));
       expect(c.first.code).not.toBe(0);
       expect(c.ran).toBe(false);

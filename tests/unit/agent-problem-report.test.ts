@@ -228,11 +228,12 @@ describe('летописец: сообщение о проблеме не лом
 
     execFileSync('bash', ['-e', '-c', steps[excl].run as string], { cwd: dir });
     writeFileSync(join(dir, '.agent-out/problem.json'), '{"kind":"task","summary":"x"}');
-    writeFileSync(join(dir, '.claude/MEMORY.md'), 'стало\n');
+    // Агент правит копию (22.12): файлов репозитория он не трогает вовсе.
+    writeFileSync(join(dir, '.agent-out/MEMORY.md'), 'стало\n');
 
-    // Та же выборка, что у шага «Хроника — ветка и draft-PR».
+    // Та же выборка, что у шага «Вывод агента — к записи».
     const changed = git('status', '--porcelain', '--untracked-files=all')
       .split('\n').filter(Boolean).map((l) => l.slice(3));
-    expect(changed).toEqual(['.claude/MEMORY.md']);
+    expect(changed).toEqual([]);
   });
 });
