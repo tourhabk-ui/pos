@@ -551,9 +551,31 @@ describe('свипер: защищённое не пушится ни под к�
     expect(why('Scripts/Sweeper-Path-Gate.mjs')).toBe('автоматика репозитория');
   });
 
+  it('двойник закрытого файла закрыт, даже если его уже завёл сам PR', () => {
+    const why = (path: string) => refusalFor({ path, modes: ['100644', '100644'] });
+    for (const path of [
+      'app/(g)/api/payments/route.ts', 'app/api/(g)/safety/sos/route.ts', 'app/(.)api/payments/route.ts', 'app/@slot/api/payments/route.ts',
+      'src/middleware.ts', 'middleware.js', 'pages/api/payments/webhook.ts', 'pages/api/safety/sos.ts',
+      'lib/auth/jwt.tsx', 'lib/auth/jwt.js', 'lib/auth.mjs', 'lib/payments/accepting.js', 'tests/helpers/repo-code.js',
+    ]) expect(why(path), path).toMatch(/^зона §7|^SOS и приём оплаты/);
+    for (const path of ['app/(g)/api/mcp/route.ts', 'lib/tours/price-label.js', 'src/lib/mcp/connect.ts', 'pages/mcp.tsx']) {
+      expect(why(path), path).toBe('то, что читают чужие агенты');
+    }
+    expect(why('scripts/sweeper-path-gate.js')).toBe('автоматика репозитория');
+    // Настоящие группы маршрутов в репозитории чинить можно.
+    for (const path of ['app/catalog/(list)/page.tsx', 'app/guides/(list)/layout.tsx', 'lib/authz.ts']) expect(why(path), path).toBeNull();
+  });
+
+  it('экран партнёрских ключей: страницы кабинетов, на которых он стоит, закрыты', () => {
+    const out = spawnSync('git', ['grep', '-lE', "components/crm/(TasksScreen|AgentKeysPanel)'", '--', 'app'], { cwd: process.cwd(), encoding: 'utf8' });
+    const files = out.stdout.split('\n').filter(Boolean);
+    expect(files.length, out.stderr).toBeGreaterThan(0);
+    for (const path of files) expect(refusalFor({ path, modes: ['100644', '100644'] }), path).toBe('то, что читают чужие агенты');
+  });
+
   it('создать и удалить нельзя ничего, и тест тоже', () => {
     const why = (path: string, modes: string[]) => refusalFor({ path, modes });
-    for (const path of ['lib/new.ts', 'pages/api/payments.ts', 'next.config.mjs', 'app/(g)/api/mcp/x/route.ts', 'tests/helpers/repo-code.js', 'tests/unit/new.test.ts']) {
+    for (const path of ['lib/new.ts', 'pages/about.tsx', 'next.config.mjs', 'tests/helpers/new.js', 'tests/unit/new.test.ts']) {
       expect(why(path, ['000000', '100644']), path).toBe('новый файл');
     }
     for (const path of ['lib/x.ts', 'tests/unit/x.test.ts']) expect(why(path, ['100644', '000000']), path).toBe('удаление файла');

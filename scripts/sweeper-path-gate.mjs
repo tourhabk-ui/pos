@@ -44,6 +44,9 @@
  *    назван: строку в ответ агенту добавляет и обычный модуль (подпись поля
  *    формы брони, lib/leads/contact-verify). Такой файл открыт, если его меняет
  *    сама упавшая правка: до main её читает человек в PR;
+ *  - двойник закрытого файла, даже если его завёл сам PR: путь сверяется во
+ *    всех видах, под которыми его прочтёт Next или импорт без расширения —
+ *    без групп `(g)` и слотов `@x`, из src/ и pages/, с другим расширением;
  *  - имя, которое на диске у человека может стать другим файлом: невидимый
  *    символ, «\\», «:», «~1», точка или пробел в конце куска пути. Регистр и
  *    ширина букв сводятся к одному виду до сверки, в том числе с зонами;
@@ -79,6 +82,8 @@ export const AGENT_RULES = new Set([
 const PUBLISHED = {
   dirs: ['integrations/', 'lib/agent/', 'lib/mcp/', 'lib/a2a/', 'lib/webmcp/', 'lib/kuzmich/', 'lib/crm/', 'app/api/mcp/', 'app/api/a2a/', 'app/api/hub/crm/', 'components/crm/', 'app/mcp/', 'app/oauth/', 'app/zh/'],
   names: /^(llms|openapi|robots|sitemap)/,
+  /** Страницы кабинетов, на которых стоит экран партнёрских ключей (components/crm/TasksScreen). */
+  pages: /^app\/hub\/[^/]+\/tasks\//,
   files: new Set([
     'lib/tours/seats-origin.ts', 'lib/tours/price-label.ts', 'lib/transfers/charter-request.ts',
     'components/shared/webmcptools.tsx',
@@ -108,6 +113,25 @@ export function parseRaw(raw) {
 }
 
 /**
+ * Все пути, под которыми этот файл могут прочесть: сам путь и его двойники.
+ * @param {string} folded
+ * @returns {string[]}
+ */
+function readAs(folded) {
+  const plain = folded.split('/')
+    .map((n) => n.replace(/^(\(\.+\))+/, ''))
+    .filter((n) => n !== '' && !/^\([^)]*\)$/.test(n) && !n.startsWith('@'))
+    .join('/')
+    .replace(/^src\//, '');
+  const forms = [folded, plain];
+  const page = /^pages\/(.+?)(?:\/index)?\.[a-z]+$/.exec(plain);
+  if (page) forms.push(`app/${page[1]}/route.ts`, `app/${page[1]}/page.tsx`);
+  const code = /^(.+)\.(?:[cm]?[jt]s|[jt]sx|json)$/.exec(plain);
+  if (code) for (const ext of ['ts', 'tsx', 'js', 'mjs']) forms.push(`${code[1]}.${ext}`);
+  return [...new Set(forms)];
+}
+
+/**
  * Почему этот путь нельзя пушить роботу; null — можно.
  * @param {{ path: string; modes: string[] }} change modes — до и после правки
  * @returns {string | null}
@@ -115,14 +139,18 @@ export function parseRaw(raw) {
 export function refusalFor({ path, modes }) {
   // NFKC и регистр: «ＳＫＩＬＬ.md» и «Middleware.ts» на диске у человека станут теми же файлами.
   const folded = path.normalize('NFKC').toLowerCase();
-  const zones = zonesOfFile(folded, ZONES);
-  if (zones.length > 0) return `зона §7 «${zones[0].title}»`;
-  if (folded.startsWith('app/api/safety/sos') || folded.startsWith('app/api/payments/')) return 'SOS и приём оплаты';
+  const forms = readAs(folded);
+  for (const form of forms) {
+    const zones = zonesOfFile(form, ZONES);
+    if (zones.length > 0) return `зона §7 «${zones[0].title}»`;
+    if (form.startsWith('app/api/safety/sos') || form.startsWith('app/api/payments/')) return 'SOS и приём оплаты';
+  }
   const names = folded.split('/');
-  if (names.some((n) => n.startsWith('.') || n === 'skills') || AGENT_RULES.has(names[names.length - 1]) || folded === SELF) {
+  if (names.some((n) => n.startsWith('.') || n === 'skills') || AGENT_RULES.has(names[names.length - 1]) || forms.includes(SELF)) {
     return 'автоматика репозитория';
   }
-  if (PUBLISHED.dirs.some((d) => folded.startsWith(d)) || names.some((n) => PUBLISHED.names.test(n)) || PUBLISHED.files.has(folded)) {
+  if (names.some((n) => PUBLISHED.names.test(n))
+    || forms.some((f) => PUBLISHED.dirs.some((d) => f.startsWith(d)) || PUBLISHED.files.has(f) || PUBLISHED.pages.test(f))) {
     return 'то, что читают чужие агенты';
   }
   if (ALIAS.test(folded)) return 'имя, которое на диске может стать другим файлом';
