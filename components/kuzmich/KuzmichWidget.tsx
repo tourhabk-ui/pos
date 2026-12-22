@@ -19,6 +19,7 @@ import SpeakButton from '@/components/kuzmich/SpeakButton';
 import { tourPath } from '@/lib/tours/tour-url';
 import { PRICE_AT_OPERATOR, priceWithUnitWordsOrSay } from '@/lib/tours/price-label';
 import { platformAcceptsPayments } from '@/lib/payments/accepting';
+import { ChatLoginNote } from '@/components/kuzmich/ChatLoginNote';
 import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
 import { trackLeadSuccess } from '@/lib/analytics/lead-tracking';
 
@@ -61,6 +62,7 @@ export function BookingWidget({ data, onDone }: { data: BookingFormData; onDone:
   const [qty,   setQty]   = useState(1);
   const [busy,  setBusy]  = useState(false);
   const [err,   setErr]   = useState('');
+  const [needLogin, setNeedLogin] = useState(false);
   const [done,  setDone]  = useState(false);
   const [bookingId, setBookingId] = useState<number | null>(null);
   // Согласие на ПД (06.11): без галочки сервер брони анониму отказывает.
@@ -81,7 +83,7 @@ export function BookingWidget({ data, onDone }: { data: BookingFormData; onDone:
     // доходит до гостя только письмом.
     if (!name.trim() || !phone.trim() || !email.trim() || !date) { setErr('Заполните все поля'); return; }
     if (!pdConsent) { setErr('Отметьте согласие на обработку персональных данных'); return; }
-    setBusy(true); setErr('');
+    setBusy(true); setErr(''); setNeedLogin(false);
     try {
       const res = await fetch('/api/hub/bookings/create', {
         method: 'POST',
@@ -96,6 +98,7 @@ export function BookingWidget({ data, onDone }: { data: BookingFormData; onDone:
           pd_consent: pdConsent,
         }),
       });
+      if (res.status === 401) { setNeedLogin(true); return; }
       const json = await res.json() as { id?: number; access_token?: string; error?: string };
       if (!res.ok) throw new Error(json.error ?? 'Ошибка сервера');
       const id = json.id!;
@@ -180,6 +183,7 @@ export function BookingWidget({ data, onDone }: { data: BookingFormData; onDone:
       </div>
       <PdConsentCheckbox id={consentId} checked={pdConsent} onChange={setPdConsent} />
       {err && <p role="alert" className="text-xs text-[var(--danger)]">{err}</p>}
+      {needLogin && <ChatLoginNote />}
       <button type="submit" disabled={busy}
         className="w-full py-2 rounded-lg bg-[var(--accent)] text-white text-xs font-medium disabled:opacity-50 hover:opacity-90 transition-opacity flex items-center justify-center gap-1.5">
         {busy ? <><Loader2 size={11} className="animate-spin" /> Отправляем...</> : 'Отправить заявку'}

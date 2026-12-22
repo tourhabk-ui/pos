@@ -3,6 +3,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { MapPin, Clock, Shield, AlertTriangle, Phone, ChevronRight, Users, Copy } from 'lucide-react';
 import { platformAcceptsPayments } from '@/lib/payments/accepting';
+import { goToLeadLogin, takeLeadDraft } from '@/lib/leads/lead-draft';
 import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
 
 interface TourItem {
@@ -215,6 +216,20 @@ export default function SelectionClient({ code }: { code: string }) {
       });
   }, [code, logEvent]);
 
+  // Вернулись со входа — та же форма того же тура (lib/leads/lead-draft).
+  useEffect(() => {
+    if (!sel) return;
+    const d = takeLeadDraft('selection');
+    const tour = d ? sel.tours.find((t) => String(t.tour_id) === d.tourId) : undefined;
+    if (!d || !tour) return;
+    setBookTour(tour);
+    if (d.name) setName(d.name);
+    if (d.phone) setPhone(d.phone);
+    if (d.email) setEmail(d.email);
+    if (d.date) setDate(d.date);
+    if (Number(d.people) >= 1) setPeople(Number(d.people));
+  }, [sel]);
+
   const handleBook = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!bookTour) return;
@@ -238,6 +253,9 @@ export default function SelectionClient({ code }: { code: string }) {
           pd_consent:         pdConsent,
         }),
       });
+      // Бронь — только после входа (слово владельца 14.12): введённое — в
+      // черновик вкладки, на экран входа и обратно сюда.
+      if (res.status === 401) { goToLeadLogin('selection', { tourId: bookTour.tour_id, name, phone, email, date, people }); return; }
       const data = await res.json() as { error?: string; id?: number; access_token?: string };
       if (!res.ok) throw new Error(data.error ?? 'Ошибка');
       if (data.id && data.access_token) {

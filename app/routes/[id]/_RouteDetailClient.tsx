@@ -2014,7 +2014,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
 
       <BottomNav activePath={`/routes/${route.id}`} />
 
-      <LeadModal open={showLead} onClose={() => setShowLead(false)} routeId={route.id} routeTitle={route.title} />
+      <LeadModal open={showLead} onClose={() => setShowLead(false)} onRestore={() => setShowLead(true)} routeId={route.id} routeTitle={route.title} />
       {bookingOffer && (
         <TourPaymentModal
           open={bookingOffer !== null}

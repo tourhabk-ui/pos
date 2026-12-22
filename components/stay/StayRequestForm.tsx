@@ -61,17 +61,6 @@ export function StayRequestForm({ accommodationId, phoneLabel, ownerOnMax }: {
   const [phone, setPhone] = useState('');
   const [comment, setComment] = useState('');
   const [pdConsent, setPdConsent] = useState(false);
-  // Вернулись со входа — поля формы на месте (lib/leads/lead-draft).
-  useEffect(() => {
-    const d = takeLeadDraft('stay');
-    if (!d) return;
-    if (d.checkIn) setCheckIn(d.checkIn);
-    if (d.checkOut) setCheckOut(d.checkOut);
-    if (d.guests) setGuests(d.guests);
-    if (d.name) setName(d.name);
-    if (d.phone) setPhone(d.phone);
-    if (d.comment) setComment(d.comment);
-  }, []);
   const [sending, setSending] = useState(false);
   // Сервер записал заявку: кнопка показывает галочку перед экраном «принята».
   const [sentOk, setSentOk] = useState(false);
@@ -101,6 +90,18 @@ export function StayRequestForm({ accommodationId, phoneLabel, ownerOnMax }: {
     const g = q.get('guests') ?? q.get('participants') ?? q.get('passengers') ?? q.get('guest_count');
     if (g && /^\d{1,2}$/.test(g) && +g >= 1) setGuests(g);
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // Вернулись со входа — поля формы на месте (lib/leads/lead-draft). Стоит после
+  // чтения адреса: введённое человеком сильнее параметров ссылки.
+  useEffect(() => {
+    const d = takeLeadDraft('stay');
+    if (!d) return;
+    if (d.checkIn) setCheckIn(d.checkIn);
+    if (d.checkOut) setCheckOut(d.checkOut);
+    if (d.guests) setGuests(d.guests);
+    if (d.name) setName(d.name);
+    if (d.phone) setPhone(d.phone);
+    if (d.comment) setComment(d.comment);
   }, []);
 
   useEffect(() => {

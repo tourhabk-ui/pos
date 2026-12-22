@@ -28,7 +28,7 @@ import { TOUR_REQUEST_FORM_TOOL, toolParam } from '@/lib/webmcp/form-attrs';
 import { useWebMcpFormSync } from '@/hooks/use-webmcp-form-sync';
 import { LeadContactVerify, parseLeadVerify } from '@/components/leads/LeadContactVerify';
 import type { LeadVerifyLinks } from '@/lib/leads/contact-verify';
-import { goToLeadLogin, takeLeadDraft } from '@/lib/leads/lead-draft';
+import { goToLeadLogin, hasLeadDraft, takeLeadDraft } from '@/lib/leads/lead-draft';
 import { LeadLoginHint } from '@/components/leads/LeadLoginHint';
 
 interface BookingFormProps {
@@ -240,8 +240,12 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
   const [pdConsent, setPdConsent] = useState(false);
   // Вернулись со входа — поля формы на месте (lib/leads/lead-draft).
   useEffect(() => {
+    // Окно «Спросить места» закрыто при загрузке: открываем, поля вернёт оно само.
+    if (hasLeadDraft(`seat:${tourId}`)) setSeatsOpen(true);
     const d = takeLeadDraft('tour-booking');
     if (!d) return;
+    // Человек заполнял обычную заявку — показываем её, а не шаг «Спросить места».
+    setPlainBooking(true);
     setFormData((prev) => {
       const next = { ...prev };
       for (const k of Object.keys(prev) as (keyof typeof prev)[]) if (typeof d[k] === 'string' && d[k]) next[k] = d[k];
