@@ -13,6 +13,7 @@
  * «Trigger follow-up reminders» — до 20.09 был отдельным файлом cron-leads.yml).
  */
 import { NextRequest, NextResponse } from 'next/server';
+import { oneLine } from '@/lib/security/one-line';
 import { pool } from '@/lib/db-pool';
 import { LEAD_FOLLOWUP_CLOSED_STATUSES } from '@/lib/types/statuses';
 import { legacyAtManagerSql } from '@/lib/leads/followup-scope';
@@ -46,8 +47,9 @@ interface FollowupRow {
   lead_legacy_at_manager?: boolean | null;
 }
 
+/** Подставленное значение — одна строка; текст напоминания тоже: в нём имя туриста. */
 function escHtml(s: string) {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return oneLine(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 export async function GET(req: NextRequest) {

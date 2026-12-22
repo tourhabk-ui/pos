@@ -7,7 +7,7 @@
  * сначала один пилот.
  */
 import { pool } from '@/lib/db-pool';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeLine } from '@/lib/text/escape-html';
 import { TEST_STAND_PARTNER_IDS } from '@/lib/seat-requests/test-stand';
 
 /** Партнёры, которым доступна /сводка. Пилот — «Камчатская рыбалка». */
@@ -72,7 +72,7 @@ export function summaryText(s: SeatSummary): string {
     : `Среднее время ответа за 7 дней: ${formatDuration(s.avgResponseMin7d)} (ответов: ${s.answered7d})`);
   if (s.nearest) {
     lines.push(
-      `Ближайший срок: до ${kamchatkaDateTime(s.nearest.deadlineAt)} — «${escapeHtml(s.nearest.title)}», `
+      `Ближайший срок: до ${kamchatkaDateTime(s.nearest.deadlineAt)} — «${escapeLine(s.nearest.title)}», `
       + `${ruDate(s.nearest.tourDate)}, ${s.nearest.participants} чел.`,
     );
   }

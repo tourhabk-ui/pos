@@ -90,7 +90,8 @@ async function db(sql: string, params: unknown[] = []): Promise<{ rows: unknown[
     return { rows: [{ id: '1' }] };
   }
   if (sql.includes('SELECT ot.title FROM operator_tours')) return { rows: tourPublic ? [{ title: 'Толбачик' }] : [] };
-  if (sql.includes('auto_confirm_bookings')) return { rows: [{ allowed: true }] };
+  // Настройка оператора и дни тура в расписании — два чтения автоподтверждения.
+  if (sql.includes('auto_confirm_bookings') || sql.includes('FROM tour_availability ta')) return { rows: [{ allowed: true }] };
   throw new Error('неизвестный запрос: ' + sql);
 }
 const askedSettings = () => queryMock.mock.calls.some(([sql]) => String(sql).includes('auto_confirm_bookings'));

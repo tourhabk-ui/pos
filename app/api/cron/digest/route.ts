@@ -35,7 +35,7 @@ import { logAgentRun } from '@/lib/agents/run-logger';
 import {
   DAILY_DIGEST_AGENT_ID, DIGEST_TEXT_SQL_READ, dailyDigestAlreadySent, dailyDigestDate, digestLeadInterest, isDailyDigestWindow,
 } from '@/lib/leads/daily-digest';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeHtml, escapeLine } from '@/lib/text/escape-html';
 import { untrustedField } from '@/lib/ai/untrusted';
 
 export const dynamic = 'force-dynamic';
@@ -460,7 +460,7 @@ export async function GET(request: NextRequest) {
 
   if (metrics.toursNoSlots.length > 0) {
     // Название тура — текст оператора: знак «<» в нём отклонял бы весь дайджест.
-    lines.push(``, `⚠️ Нет слотов (30д): ${metrics.toursNoSlots.map(t => escapeHtml(t.title)).join(', ')}`);
+    lines.push(``, `⚠️ Нет слотов (30д): ${metrics.toursNoSlots.map(t => escapeLine(t.title)).join(', ')}`);
   }
 
   // ── Блок с лидами ─────────────────────────────────────────────────────────

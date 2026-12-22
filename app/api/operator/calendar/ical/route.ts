@@ -8,6 +8,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import { oneLine } from '@/lib/security/one-line';
 import { pool } from '@/lib/db-pool';
 import { requireOperatorTeam } from '@/lib/operators/team-access';
 
@@ -125,16 +126,18 @@ export async function GET(request: NextRequest) {
 
   const events = rows.map(b => {
     const status    = STATUS_ICAL[b.booking_status] ?? 'TENTATIVE';
-    const summary   = escapeIcal(`${b.tour_title} — ${b.tourist_name ?? 'Гость'} (${b.participants} чел)`);
+    const summary   = escapeIcal(oneLine(`${b.tour_title} — ${b.tourist_name ?? 'Гость'} (${b.participants} чел)`));
     const startDay  = icalDate(b.booking_date);
     const price     = b.final_price ? Number(b.final_price).toLocaleString('ru-RU') + ' ₽' : '';
     const descParts = [
-      b.tourist_name  ? `Турист: ${b.tourist_name}` : '',
-      b.tourist_phone ? `Тел: ${b.tourist_phone}`   : '',
+      b.tourist_name  ? `Турист: ${oneLine(b.tourist_name)}` : '',
+      b.tourist_phone ? `Тел: ${oneLine(b.tourist_phone)}`   : '',
       price           ? `Сумма: ${price}`            : '',
-      b.special_requests ? `Запросы: ${b.special_requests}` : '',
+      b.special_requests ? `Запросы: ${oneLine(b.special_requests)}` : '',
     ].filter(Boolean);
-    const description = escapeIcal(descParts.join('\\n'));
+    // Перенос настоящий: escapeIcal сам пишет его как «\n». Готовое «\n» он
+    // экранировал второй раз, и календарь показывал его буквами.
+    const description = escapeIcal(descParts.join('\n'));
 
     return [
       'BEGIN:VEVENT',
@@ -160,7 +163,7 @@ export async function GET(request: NextRequest) {
     'PRODID:-//Vedar//TourCalendar//RU',
     'CALSCALE:GREGORIAN',
     'METHOD:PUBLISH',
-    foldLine(`X-WR-CALNAME:Туры — ${escapeIcal(operatorName)}`),
+    foldLine(`X-WR-CALNAME:Туры — ${escapeIcal(oneLine(operatorName))}`),
     'X-WR-TIMEZONE:Asia/Kamchatka',
     'X-WR-CALDESC:Бронирования туров на платформе Ведар',
     ...events,

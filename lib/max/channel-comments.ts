@@ -11,15 +11,18 @@
  *  1. свой бот, канал или другой бот, комментарий без автора — молчим
  *     (петли вежливости между ботами, владелец 18.12: «чтоб такого не было»);
  *  2. явный спам (казино, крипто-раздачи, реклама чужих TG-каналов) — удалить;
- *  3. вежливость и короткие реплики («спасибо», «ок», «👍») — молчим;
- *  4. вопрос туриста о Камчатке, маршрутах, погоде, безопасности — ответить;
- *  5. всё прочее (мнения, отзывы) — молчим.
+ *  3. беда словами («помогите, заблудились») — ответ 112, вопрос это или нет:
+ *     до 22.12 беда, написанная не вопросом, оставалась без ответа;
+ *  4. вежливость и короткие реплики («спасибо», «ок», «👍») — молчим;
+ *  5. вопрос туриста о Камчатке, маршрутах, погоде, безопасности — ответить;
+ *  6. всё прочее (мнения, отзывы) — молчим.
  *
  * Модуль чистый: без сети и базы, его проверяют тесты.
  */
 
 import { decodeHtmlEntities } from '@/lib/html/entities';
 import { stripTags } from '@/lib/html/text';
+import { detectEmergency } from '@/lib/safety/sos-detector';
 
 export interface MaxCommentUpdate {
   update_type?: unknown;
@@ -121,6 +124,7 @@ export function isTouristQuestion(text: string): boolean {
 export type CommentDecision =
   | { action: 'ignore'; reason: 'bot_or_channel' | 'courtesy' | 'not_question' | 'empty' }
   | { action: 'delete_spam' }
+  | { action: 'emergency' }
   | { action: 'answer' };
 
 /** Что сделать с новым комментарием. */
@@ -133,6 +137,7 @@ export function decideComment(
   if (opts.channelId != null && c.senderId === opts.channelId) return { action: 'ignore', reason: 'bot_or_channel' };
   if (!c.text) return { action: 'ignore', reason: 'empty' };
   if (isSpamComment(c.text)) return { action: 'delete_spam' };
+  if (detectEmergency(c.text).detected) return { action: 'emergency' };
   if (isCourtesyOnly(c.text)) return { action: 'ignore', reason: 'courtesy' };
   if (isTouristQuestion(c.text)) return { action: 'answer' };
   return { action: 'ignore', reason: 'not_question' };

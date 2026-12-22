@@ -3,6 +3,7 @@ import { query } from '@/lib/database';
 import { requireAdmin } from '@/lib/auth/middleware';
 import { Partner, ApiResponse, PaginatedResponse, Asset, ContactInfo } from '@/types';
 import { PartnerAdminRow, CountRow } from '@/lib/types/db-rows';
+import { oneLine } from '@/lib/security/one-line';
 import { z } from 'zod';
 import { slugify } from '@/lib/text/slugify';
 import { safeMsg } from '@/lib/errors/sanitize';
@@ -201,7 +202,7 @@ export async function GET(request: NextRequest) {
  */
 
 export const CreatePartnerSchema = z.object({
-  name: z.string().trim().min(2, 'Название обязательно'),
+  name: z.string().overwrite(oneLine).min(2, 'Название обязательно'),
   category: z.enum(['operator', 'guide', 'transfer', 'agent', 'restaurant'], {
     message: 'Категория обязательна: оператор, гид, трансфер, агент или ресторан',
   }),

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { oneLine } from '@/lib/security/one-line';
 import { z } from 'zod';
 import { query } from '@/lib/database';
 import { ApiResponse } from '@/types';
@@ -8,8 +9,8 @@ import { requireAuth } from '@/lib/auth/middleware';
 export const dynamic = 'force-dynamic';
 
 const UpdateGearProfileSchema = z.object({
-  name: z.string().min(1, 'Имя обязательно').optional(),
-  partnerName: z.string().min(1, 'Имя партнёра обязательно').optional(),
+  name: z.string().overwrite(oneLine).min(1, 'Имя обязательно').optional(),
+  partnerName: z.string().overwrite(oneLine).min(1, 'Имя партнёра обязательно').optional(),
   description: z.string().optional(),
   contact: z.record(z.string(), z.unknown()).optional(),
 });

@@ -11,6 +11,7 @@
  *  3. Уведомление через Telegram (если есть telegram_id) или Email
  */
 
+import { oneLine } from '@/lib/security/one-line';
 import { NextRequest, NextResponse } from 'next/server';
 import { publicTourSql } from '@/lib/tours/public-visibility';
 import { pool } from '@/lib/db-pool';
@@ -98,10 +99,10 @@ export async function GET(req: NextRequest) {
       if (recent.length > 0) continue;
 
       const tourList = matching.slice(0, 3).map(t =>
-        `  - <b>${escHtml(t.title)}</b> — ${t.base_price} rub`,
+        `  - <b>${escHtml(oneLine(t.title))}</b> — ${t.base_price} rub`,
       ).join('\n');
 
-      const text = `Привет, ${escHtml(user.name)}!\n\nПоявились новые туры по вашим интересам:\n${tourList}\n\nСмотреть: https://vedarai.ru/routes`;
+      const text = `Привет, ${escHtml(oneLine(user.name))}!\n\nПоявились новые туры по вашим интересам:\n${tourList}\n\nСмотреть: https://vedarai.ru/routes`;
 
       if (user.telegram_id) {
         await tgNotify(user.telegram_id, text);

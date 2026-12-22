@@ -10,11 +10,12 @@
 
 import { z } from 'zod';
 import { normalizePhone } from '@/lib/mcp/normalize-phone';
+import { oneLine } from '@/lib/security/one-line';
 
 export const CLIENT_STATUSES = ['prospect', 'active', 'inactive'] as const;
 
 export const ClientFieldsSchema = z.object({
-  name:    z.string().trim().min(2, 'Имя клиента: минимум 2 символа').max(255),
+  name:    z.string().overwrite(oneLine).trim().min(2, 'Имя клиента: минимум 2 символа').max(255),
   phone:   z.string().trim().min(5, 'Укажите телефон клиента').max(50),
   email:   z.union([z.string().trim().email('Некорректный email').max(255), z.literal('')]).optional(),
   company: z.string().trim().max(255).optional(),

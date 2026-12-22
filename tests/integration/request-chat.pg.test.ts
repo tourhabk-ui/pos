@@ -689,6 +689,92 @@ withPg('переписка по заявке на настоящем PostgreSQL'
       await pool.query(`DELETE FROM accommodations WHERE id = ANY($1::uuid[])`, [[refused, withRooms, byRequest, closed, elsewhere, unzoned]]);
     });
 
+    it('хозяин не ответил в срок (#4479): гостю — одно сообщение с другим жильём, статус «ответа нет»; ответил, не дошло, рано — сообщения нет', async () => {
+      const { runStayOwnerSilence, CLAIM_SILENT_STAY_SQL } = await import('@/lib/stay/owner-silence-notice');
+      const { stayAnswerDeadlineSql } = await import('@/lib/stay/owner-silence');
+      const { answerStayRequest } = await import('@/lib/stay/owner-answer-flow');
+      const { PD_CONSENT_STAY_VERSION } = await import('@/lib/legal/pd-consent');
+      // Чужие заявки сцены выше сюда не относятся.
+      await pool.query(`UPDATE stay_requests SET no_answer_at = NOW(), no_answer_told = 'page'`);
+      const GUEST = 9_300_977;
+      const owner = (await pool.query<{ id: string }>(
+        `INSERT INTO partners (name, category, contact, is_public, is_verified) VALUES ('Дом 6', 'stay', '{}', FALSE, FALSE) RETURNING id`)).rows[0].id;
+      const acc = async (name: string) => (await pool.query<{ id: string }>(
+        `INSERT INTO accommodations (name, type, coordinates, contact_phone, partner_id, planner_zone, price_per_night_from, is_active, moderation_status)
+         VALUES ($1, 'guesthouse', '{"lat":56.3,"lng":160.8}', '+70000000005', $2, 'northern', 5000, TRUE, 'approved') RETURNING id::text AS id`, [name, owner])).rows[0].id;
+      const silentAcc = await acc('6 молчит');
+      const otherAcc = await acc('6 другое');
+      const mk = async (o: { ago: string; owner?: string; platform?: string; chat?: number | null; inDays?: number }) => {
+        const id = (await pool.query<{ id: string }>(
+          `INSERT INTO stay_requests (accommodation_id, check_in_date, check_out_date, guests, guest_name, guest_phone,
+                                      pd_consent_at, pd_consent_ip, pd_consent_source, pd_consent_version, door, guest_max_chat_id, guest_chat_bound_at,
+                                      created_at, owner_channel, platform_channel, delivery_recorded_at)
+           VALUES ($1, (NOW() AT TIME ZONE 'Asia/Kamchatka')::date + $2::int, (NOW() AT TIME ZONE 'Asia/Kamchatka')::date + $2::int + 2, 2, 'Глеб Шестой', '+79995550966',
+                   NOW(), '203.0.113.9', 'stay-request', $3, 'form', $4, CASE WHEN $4::bigint IS NULL THEN NULL ELSE NOW() END,
+                   NOW() - $5::interval, $6, $7, NOW()) RETURNING id`,
+          [silentAcc, o.inDays ?? 60, PD_CONSENT_STAY_VERSION, o.chat === undefined ? GUEST : o.chat, o.ago, o.owner ?? 'max', o.platform ?? 'max'])).rows[0].id;
+        return { id, key: (await status.issueRequestKey({ stayRequestId: id }, status.STAY_FORM_KEY_NAME, { opensChat: true })) ?? '' };
+      };
+      const told = async (id: string) => (await pool.query<{ t: string | null }>(`SELECT no_answer_told AS t FROM stay_requests WHERE id = $1`, [id])).rows[0].t;
+
+      const early = await mk({ ago: '47 hours' });
+      const lost = await mk({ ago: '49 hours', owner: 'none', platform: 'none' });
+      const written = await mk({ ago: '49 hours' });
+      await pool.query(`INSERT INTO request_messages (stay_request_id, author, door, body) VALUES ($1, 'owner', 'max', 'Позвоню вечером')`, [written.id]);
+      const silent = await mk({ ago: '49 hours' });
+      const noChat = await mk({ ago: '49 hours', owner: 'no_address', chat: null });
+      // Заезд сегодня: ждать двое суток нельзя, срок — три часа с заявки.
+      const soon = await mk({ ago: '4 hours', inDays: 0 });
+
+      const day = () => Date.parse('2026-12-22T01:00:00Z'); // 13:00 по Камчатке — не тихий час
+      const dm: string[] = [];
+      const manager: string[] = [];
+      const deps = {
+        now: day,
+        sendMax: async (_c: string, t: string) => { dm.push(t); return { ok: true }; },
+        notifyManager: async (t: string) => { manager.push(t); return { ok: true }; },
+      };
+      expect(await runStayOwnerSilence({ ...deps, now: () => Date.parse('2026-12-22T12:00:00Z') })).toMatchObject({ quiet: true, picked: 0 });
+      expect(await runStayOwnerSilence(deps)).toMatchObject({ picked: 3, told_max: 2, told_page: 1, manager_failed: 0 });
+      expect(await Promise.all([early, lost, written, silent, noChat, soon].map((r) => told(r.id)))).toEqual([null, null, null, 'max', 'page', 'max']);
+      expect(dm).toHaveLength(2);
+      expect(dm[0]).toContain('Ответа по заявке пока нет — «6 молчит»');
+      expect(dm[0]).toContain('«6 другое»');
+      expect(dm.join() + manager.join()).not.toMatch(/Глеб|79995550966/);
+      expect(manager.join()).toContain('Хозяину заявка в MAX не дошла');
+      // Хозяин ответил, пока готовилось сообщение: гостю «ответа нет» не уходит.
+      const raced = await mk({ ago: '49 hours' });
+      const race = await runStayOwnerSilence({
+        ...deps,
+        load: async () => { await pool.query(`UPDATE stay_requests SET owner_answer = 'free', owner_answered_at = NOW(), owner_answer_via = 'max' WHERE id = $1`, [raced.id]); return { state: 'none' }; },
+      });
+      expect(race).toMatchObject({ picked: 1, answered: 1, told_max: 0 });
+      expect(dm).toHaveLength(2);
+      // Второй прогон ничего не повторяет.
+      expect(await runStayOwnerSilence(deps)).toMatchObject({ picked: 0 });
+      expect((await pool.query(CLAIM_SILENT_STAY_SQL)).rows).toEqual([]);
+
+      // Статус считает срок сам: «ответа нет» и то же другое жильё; рано и «написал в переписке» — нет.
+      const view = await status.readRequestStatus(silent.key, { reader: 'agent' });
+      expect(view.state).toBe('no_answer');
+      expect(view.other_stays).toMatchObject({ state: 'listed' });
+      expect(view.other_stays!.stays.map((x) => x.accommodation_id)).toEqual([otherAcc]);
+      expect(await Promise.all([early, lost, written].map(async (r) => (await status.readRequestStatus(r.key)).state))).toEqual(['delivered', 'failed', 'delivered']);
+
+      // Хозяин ответил позже: ответ записан, он главнее срока, хозяину сказано, что гость уже знает.
+      const late = await answerStayRequest({ partner: { partnerId: owner, partnerName: 'Дом 6' }, requestId: silent.id, answer: 'free', via: 'max', db: pool, notifyManager: async () => undefined });
+      expect(late.tell).toMatchObject({ kind: 'answered', answer: 'free', late: true });
+      expect(await status.readRequestStatus(silent.key)).toMatchObject({ state: 'in_progress', other_stays: null, deadline: null });
+
+      // Срок: 48 часов; при скором заезде — полдень дня перед заездом; не раньше трёх часов.
+      const at = async (created: string, checkIn: string) => (await pool.query<{ d: Date }>(
+        `SELECT ${stayAnswerDeadlineSql('x')} AS d FROM (SELECT $1::timestamptz AS created_at, $2::date AS check_in_date) x`, [created, checkIn])).rows[0].d.toISOString();
+      expect(await at('2027-07-01T00:00:00Z', '2027-07-20')).toBe('2027-07-03T00:00:00.000Z');
+      expect(await at('2027-07-01T00:00:00Z', '2027-07-03')).toBe('2027-07-02T00:00:00.000Z');
+      expect(await at('2027-07-01T00:00:00Z', '2027-07-01')).toBe('2027-07-01T03:00:00.000Z');
+      await pool.query(`DELETE FROM accommodations WHERE id = ANY($1::uuid[])`, [[silentAcc, otherAcc]]);
+    });
+
     it('удалили заявку — переписка и ожидания ушли с ней', async () => {
       await pool.query(`DELETE FROM stay_requests WHERE id = $1`, [requestId]);
       const m = await pool.query(`SELECT count(*)::int AS n FROM request_messages WHERE stay_request_id = $1`, [requestId]);

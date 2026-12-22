@@ -13,6 +13,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireLeadSession } from '@/lib/leads/lead-session';
 import { isSelfVisit } from '@/lib/analytics/self-visit';
 import { z } from 'zod';
+import { oneLine } from '@/lib/security/one-line';
 import { createRateLimiter, getTrustedClientIp } from '@/lib/rate-limit';
 import { buildConsentRecord } from '@/lib/legal/pd-consent';
 import { REPLY_CHANNELS, SEAT_REQUEST_FAILURE } from '@/lib/seat-requests/core';
@@ -27,7 +28,7 @@ const Schema = z.object({
   tour_id:       z.coerce.number().int().positive({ message: 'Укажите тур' }),
   date:          z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Формат даты: ГГГГ-ММ-ДД'),
   participants:  z.coerce.number().int().min(1, 'Минимум 1 человек').max(100, 'Не больше 100 человек'),
-  tourist_name:  z.string().trim().min(2, 'Имя: минимум 2 символа').max(255),
+  tourist_name:  z.string().overwrite(oneLine).min(2, 'Имя: минимум 2 символа').max(255),
   tourist_phone: z.string().trim().min(10, 'Телефон слишком короткий').max(20, 'Телефон слишком длинный'),
   reply_channel: z.enum(REPLY_CHANNELS, { message: 'Выберите, где получить ответ' }),
   pd_consent:    z.literal(true, { message: 'Нужно согласие на обработку персональных данных' }),

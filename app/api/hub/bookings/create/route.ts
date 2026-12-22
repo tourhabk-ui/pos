@@ -1,3 +1,4 @@
+import { oneLine } from '@/lib/security/one-line';
 import { normalizeToolHeadcount } from '@/lib/agent/headcount';
 /**
  * POST /api/hub/bookings/create
@@ -19,7 +20,7 @@ import { CONFIRM_REQUIRED_CODE, draftDirectCall } from '@/lib/bookings/direct-ca
 import { isSelfVisit } from '@/lib/analytics/self-visit';
 import { notifyTouristBookingCreated } from '@/lib/telegram/booking-notify';
 import { autoConfirmIfAllowed } from '@/lib/bookings/auto-confirm';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeLine } from '@/lib/text/escape-html';
 import { platformAcceptsPayments } from '@/lib/payments/accepting';
 import { recordFunnelEvent, visitorFromHeaders } from '@/lib/funnel/record';
 import type { BookingRejectReason } from '@/lib/funnel/steps';
@@ -42,7 +43,7 @@ const BookingSchema = z.object({
   tour_id:            z.coerce.number().int().positive({ message: 'Укажите тур' }).optional(),
   /** Адрес тура (slug из /catalog/tours/<slug>) — внешним агентам числовой id знать не обязательно. */
   tour_slug:          z.string().regex(/^[a-z0-9][a-z0-9-]{1,120}$/, 'Неверный адрес тура').optional(),
-  tourist_name:       z.string().min(2, 'Имя: минимум 2 символа').max(255),
+  tourist_name:       z.string().overwrite(oneLine).min(2, 'Имя: минимум 2 символа').max(255),
   tourist_email:      z.string().email('Неверный формат email').optional(),
   tourist_phone:      z.string().min(10, 'Телефон слишком короткий').max(20),
   participants_count: z.number().min(1, 'Минимум 1 участник').max(100),
@@ -265,7 +266,7 @@ export async function POST(req: NextRequest) {
         html: `
           <h2>${autoConfirmed ? 'Заявка подтверждена оператором' : 'Заявка принята'}</h2>
           <p><strong>Номер заявки:</strong> ${result.bookingId}</p>
-          <p><strong>Тур:</strong> ${escapeHtml(String(result.tourTitle))}</p>
+          <p><strong>Тур:</strong> ${escapeLine(String(result.tourTitle))}</p>
           <p><strong>Дата:</strong> ${data.booking_date}</p>
           <p><strong>Участники:</strong> ${data.participants_count}</p>
           <p><strong>Сумма:</strong> ${result.totalPrice.toLocaleString('ru-RU')} ₽</p>

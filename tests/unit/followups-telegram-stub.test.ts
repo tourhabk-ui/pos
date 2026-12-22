@@ -61,6 +61,17 @@ describe('followupDeliveryOutcome', () => {
 });
 
 describe('cron /api/cron/followups', () => {
+  it('имя с переносом не вписывает свою строку телефона — ни в поле, ни в готовом тексте напоминания', async () => {
+    const name = 'Иван\nТелефон: +7999';
+    h.poolQuery.mockImplementation(async (sql: string) => (/FROM lead_followups f/.test(sql)
+      ? { rows: [{ ...ROW, lead_name: name, message_text: `Первый follow-up: ${name} оставил заявку вчера.` }] } : { rows: [] }));
+    h.sendPdAlert.mockResolvedValue({ channel: 'max', delivered: true, reason: '' });
+    await run();
+    const text = String((h.sendPdAlert.mock.calls[0]![0] as { text: string }).text).replace(/<[^>]+>/g, '');
+    expect(text.split('\n').filter((l) => l.startsWith('Телефон:'))).toEqual(['Телефон: +79202740651']);
+    expect(text).toContain('Иван Телефон: +7999 оставил заявку');
+  });
+
   it('ушла заглушка в Telegram — напоминание закрыто (status sent), повтора не будет', async () => {
     h.sendPdAlert.mockResolvedValue({ channel: 'telegram-stub', delivered: false, reason: 'MAX недоступен' });
     const res = await run();

@@ -1,3 +1,5 @@
+import { oneLine } from '@/lib/security/one-line';
+
 /**
  * lib/text/escape-html.ts — одно экранирование на платформу.
  *
@@ -21,6 +23,11 @@ export function escapeHtml(value: unknown): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+/** Имя, название, причина в сообщении: ещё и одной строкой — свою строку значение не впишет (lib/security/one-line). */
+export function escapeLine(value: unknown): string {
+  return escapeHtml(oneLine(String(value ?? '')));
 }
 
 /**

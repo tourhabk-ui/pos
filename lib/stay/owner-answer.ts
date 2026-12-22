@@ -17,7 +17,7 @@
  * оплату не принимает (1206). Поэтому ни одно слово здесь не говорит
  * «забронировано».
  */
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeLine } from '@/lib/text/escape-html';
 import { ruDate } from '@/lib/stay/stay-request';
 
 export type StayOwnerAnswer = 'free' | 'busy' | 'call';
@@ -73,7 +73,7 @@ export type GuestTold = boolean | null;
 export type OthersTold = { state: 'sent' | 'page'; names: string[] } | null;
 
 export type StayAnswerTell =
-  | { kind: 'answered'; answer: StayOwnerAnswer; guestTold: GuestTold; others?: OthersTold }
+  | { kind: 'answered'; answer: StayOwnerAnswer; guestTold: GuestTold; others?: OthersTold; /** Гостю уже сообщено, что ответа в срок нет (#4479). */ late?: boolean }
   | { kind: 'already'; answer: StayOwnerAnswer }
   | { kind: 'not_yours' }
   | { kind: 'missing' }
@@ -129,11 +129,12 @@ export function ownerStayAnswerText(tell: StayAnswerTell): string {
         : tell.answer === 'busy'
           ? 'Больше ничего делать не нужно.'
           : 'Телефон гостя — в заявке выше.';
+      const late = tell.late && tell.answer !== 'busy' ? 'Срок ответа вышел раньше, и гость об этом знает: уточните, ждёт ли он ещё.' : '';
       const others = tell.answer === 'busy' ? othersToldLine(tell.others) : '';
-      return `<b>Ваш ответ:</b> ${escapeHtml(word)}. ${guestToldLine(tell.guestTold)} ${others} ${tail}`.replace(/\s+/g, ' ').trim();
+      return `<b>Ваш ответ:</b> ${escapeLine(word)}. ${guestToldLine(tell.guestTold)} ${others} ${late} ${tail}`.replace(/\s+/g, ' ').trim();
     }
     case 'already':
-      return `Ответ уже записан: ${escapeHtml(STAY_ANSWER_WORDS[tell.answer].toLowerCase())}. Второй раз ничего не меняю.`;
+      return `Ответ уже записан: ${escapeLine(STAY_ANSWER_WORDS[tell.answer].toLowerCase())}. Второй раз ничего не меняю.`;
     case 'not_yours':
       return 'Эта заявка не ваша. Ответ не записан.';
     case 'missing':
@@ -156,14 +157,14 @@ export function managerStayAnswerText(opts: {
 }): string {
   const word = STAY_ANSWER_WORDS[opts.answer].toLowerCase();
   const lines = [
-    `Хозяин жилья «${escapeHtml(opts.partnerName)}» ответил «${word}» на заявку <code>${escapeHtml(opts.requestId)}</code>.`,
-    `Объект: ${escapeHtml(opts.facts.accommodationName)} · ${datesWords(opts.facts)} · гостей: ${opts.facts.guests}`,
+    `Хозяин жилья «${escapeLine(opts.partnerName)}» ответил «${word}» на заявку <code>${escapeLine(opts.requestId)}</code>.`,
+    `Объект: ${escapeLine(opts.facts.accommodationName)} · ${datesWords(opts.facts)} · гостей: ${opts.facts.guests}`,
   ];
   if (opts.answer === 'busy') {
     lines.push('Гостю сказано, что занято; если нужна помощь с другим жильём — он напишет или позвонит.');
     const others = opts.others;
     if (others && others.names.length > 0) {
-      const shown = others.names.slice(0, MANAGER_STAYS_MAX).map((n) => `«${escapeHtml(n)}»`).join(', ');
+      const shown = others.names.slice(0, MANAGER_STAYS_MAX).map((n) => `«${escapeLine(n)}»`).join(', ');
       const rest = others.names.length - Math.min(others.names.length, MANAGER_STAYS_MAX);
       lines.push(
         `Другое жильё на эти даты в той же зоне (по календарю Ведара, это не ответ хозяев): ${shown}${rest > 0 ? ` и ещё ${rest}` : ''}. `

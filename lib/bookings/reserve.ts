@@ -108,6 +108,7 @@ import { requestWindow, dateInWindow, outOfSeasonText, type WindowInput } from '
 import { kamchatkaToday } from '@/lib/seat-requests/core';
 import { SLOTS_ORIGIN_PLATFORM, VEDAR_SEATS_SHORT_TEXT } from '@/lib/tours/seats-origin';
 import { recordFunnelEvent, type VisitorContext } from '@/lib/funnel/record';
+import { oneLine } from '@/lib/security/one-line';
 
 /** Причины отказа. Текст решает вызывающий: у чата и формы он разный. */
 export type ReserveErrorCode =
@@ -573,6 +574,9 @@ export async function insertBookingRow(
   const durationDays = tourDurationDays(duration);
   const values: Record<string, unknown> = {
     ...row,
+    // Имя — одной строкой, какой бы дверью оно ни пришло (чат, ручная бронь
+    // гида): в кабинете и выгрузках под ним стоит телефон.
+    ...(row.tourist_name ? { tourist_name: oneLine(row.tourist_name) || null } : {}),
     // `end_date IS NULL` все читатели занятости понимают как «ровно один
     // день», а не «неизвестно», — оставить его пустым у многодневного тура
     // значит отдать дни 2..N на повторную продажу.

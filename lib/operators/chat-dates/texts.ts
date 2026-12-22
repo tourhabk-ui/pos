@@ -20,6 +20,7 @@
  * Сторож: tests/unit/chat-open-dates-texts.test.ts.
  */
 
+import { oneLine } from '@/lib/security/one-line';
 import { escapeHtml } from '@/lib/text/escape-html';
 import { ownerCalendarUrl, ownerToursUrl } from '@/lib/partners/cabinet-links';
 import { windowLabel } from '@/lib/tours/request-window';
@@ -69,7 +70,7 @@ function orCabinet(voice: DatesVoice): string {
 function hiddenTourText(title: string, seller: DatesSeller): string {
   return seller === 'guide'
     // В разделе «Свои туры» кнопки «Показать» нет: тур гида включает менеджер.
-    ? `Тур «${title}» скрыт — туристы его не видят, и даты ему не открыты. Включает его менеджер Ведара; ` +
+    ? `Тур «${oneLine(title)}» скрыт — туристы его не видят, и даты ему не открыты. Включает его менеджер Ведара; ` +
       'после включения откройте даты ещё раз — сами они не откроются.'
     : tourHiddenText(title);
 }

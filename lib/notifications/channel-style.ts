@@ -32,7 +32,7 @@ export function escHref(url: string): string {
 
 /** Заголовок: жирный, со ссылкой на страницу, если она есть. */
 export function channelHeadline(title: string, url?: string | null): string {
-  const t = escHtml(title.trim());
+  const t = escHtml(oneLine(title.trim()));
   return url ? `<b><a href="${escHref(url)}">${t}</a></b>` : `<b>${t}</b>`;
 }
 
@@ -53,7 +53,7 @@ export function channelFacts(lines: Array<string | null | undefined>): string | 
 
 /** Текстовая ссылка: подпись — ссылка, без голого адреса и стрелок. */
 export function channelLink(label: string, url: string): string {
-  return `<a href="${escHref(url)}">${escHtml(label)}</a>`;
+  return `<a href="${escHref(url)}">${escHtml(oneLine(label))}</a>`;
 }
 
 /**
@@ -65,4 +65,5 @@ export function channelPost(blocks: Array<Array<string | null | undefined> | str
     .map((b) => (Array.isArray(b) ? b.filter((x): x is string => !!x).join('\n') : b ?? ''))
     .filter((b) => b.trim().length > 0)
     .join('\n\n');
-}
+}import { oneLine } from '@/lib/security/one-line';
+

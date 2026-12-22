@@ -21,7 +21,8 @@
  */
 
 import { isRealDate, shiftDate } from '@/lib/analytics/kamchatka-day';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeHtml, escapeLine } from '@/lib/text/escape-html';
+import { oneLine } from '@/lib/security/one-line';
 import { redactPII } from '@/lib/security/pii-redact';
 import { operatorOutcomeLine, type NoticeOutcome } from '@/lib/requests/answer-notice-text';
 
@@ -83,9 +84,9 @@ export function requestAnswerListHead(opts: {
   from: string | null;
   to: string | null;
 }): string {
-  const car = opts.title?.trim() ? escapeHtml(opts.title.trim()) : 'машина в заявке не названа';
+  const car = opts.title?.trim() ? escapeLine(opts.title.trim()) : 'машина в заявке не названа';
   const dates = opts.from && opts.to
-    ? `${escapeHtml(opts.from)} — ${escapeHtml(opts.to)}`
+    ? `${escapeLine(opts.from)} — ${escapeLine(opts.to)}`
     : 'даты не записаны';
   return `<b>Заявка №${opts.listNo} из списка:</b> ${car}, ${dates}.`;
 }
@@ -143,7 +144,7 @@ export function partnerAnswerText(tell: AnswerTell): string {
     case 'decline':
       return `<b>Ваш ответ:</b> не могу. Дни не отмечал. ${declineNoticeLine(tell.notice)}`;
     case 'take':
-      return `<b>Ваш ответ:</b> беру. Дни с ${escapeHtml(tell.from)} по ${escapeHtml(tell.to)} отмечены занятыми (${tell.marked}).`;
+      return `<b>Ваш ответ:</b> беру. Дни с ${escapeLine(tell.from)} по ${escapeLine(tell.to)} отмечены занятыми (${tell.marked}).`;
     case 'take_no_car':
       return '<b>Ваш ответ:</b> беру. Машину в вашем прайсе не нашёл — дни не отметил.';
     case 'take_bad_dates':
@@ -200,7 +201,7 @@ function clientToldLine(told: ClientTold, what: string): string {
  * отслеживала: заявка закрывалась как отказ, и напомнить менеджеру было нечем.
  */
 export function clientCharterTakeText(partnerName: string): string {
-  const who = partnerName.trim() || 'Перевозчик';
+  const who = oneLine(partnerName) || 'Перевозчик';
   return `Перевозчик «${who}» берёт вашу заявку и свяжется с вами по телефону из заявки. Условия и сумму вы согласуете с ним напрямую.`;
 }
 
@@ -275,24 +276,24 @@ export function managerAnswerText(opts: {
   /** Только у «Не могу»: что ушло заказчику. */
   notice?: DeclineNotice;
 }): string {
-  const who = escapeHtml(opts.partnerName);
+  const who = escapeLine(opts.partnerName);
   const verb = opts.answer === 'take' ? 'беру' : 'не могу';
-  const title = opts.carTitle ? escapeHtml(redactPII(opts.carTitle)) : null;
+  const title = opts.carTitle ? escapeLine(redactPII(opts.carTitle)) : null;
   if (opts.kind === 'charter') {
     const lines = [
-      `Перевозчик «${who}» ответил «${verb}» на заявку на машину <code>${escapeHtml(opts.leadId)}</code>.`,
+      `Перевозчик «${who}» ответил «${verb}» на заявку на машину <code>${escapeLine(opts.leadId)}</code>.`,
     ];
-    if (opts.from) lines.push(opts.to ? `Даты: с ${escapeHtml(opts.from)} по ${escapeHtml(opts.to)}` : `Дата выезда: ${escapeHtml(opts.from)}`);
+    if (opts.from) lines.push(opts.to ? `Даты: с ${escapeLine(opts.from)} по ${escapeLine(opts.to)}` : `Дата выезда: ${escapeLine(opts.from)}`);
     lines.push(opts.answer === 'take'
       ? 'Перевозчик свяжется с заказчиком сам; машина заявкой не закреплена.'
       : `Нужен другой перевозчик: заявка остаётся у менеджера. ${managerDeclineNoticeLine(opts.notice ?? null)}`);
     return lines.join('\n');
   }
   const lines = [
-    `Прокатчик «${who}» ответил «${verb}» на заявку <code>${escapeHtml(opts.leadId)}</code>.`,
+    `Прокатчик «${who}» ответил «${verb}» на заявку <code>${escapeLine(opts.leadId)}</code>.`,
   ];
   if (title) lines.push(`Машина: ${title}`);
-  if (opts.from && opts.to) lines.push(`Даты: с ${escapeHtml(opts.from)} по ${escapeHtml(opts.to)}`);
+  if (opts.from && opts.to) lines.push(`Даты: с ${escapeLine(opts.from)} по ${escapeLine(opts.to)}`);
   if (opts.answer === 'decline') lines.push('Дни не отмечал.', managerDeclineNoticeLine(opts.notice ?? null));
   else if (opts.marked === null) lines.push('Дни не отметил: машину в прайсе или даты разобрать не удалось.');
   else lines.push(`Дни отмечены занятыми: ${opts.marked}.`);

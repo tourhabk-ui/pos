@@ -21,8 +21,8 @@
  * машиной у перевозчика «под заказ») и create_car_rental_request (заявка
  * прокатчику): не бронь и не оплата, идут в общий createLead() со скорингом и
  * дедупом; create_stay_request (заявка хозяину жилья на даты) — тем же путём,
- * что форма на карточке объекта (lib/stay/stay-request-service). У первых
- * четырёх — необязательный notify_url: подписка на уведомление об изменении
+ * что форма на карточке объекта (lib/stay/stay-request-service). У всех
+ * — необязательный notify_url: подписка на уведомление об изменении
  * заявки (lib/mcp/request-notify, 29.10). Бронирование анонимному внешнему
  * агенту не отдаём сознательно. Единственное исключение по форме — тур без
  * расписания: вместо ложного «нет мест» уходит запрос мест оператору
@@ -36,6 +36,7 @@ import { wantsYuan, withYuan } from '@/lib/mcp/yuan-hint';
 import { loadCnyRate } from '@/lib/currency/cbr-rate';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
+import { ONE_LINE, oneLine } from '@/lib/security/one-line';
 import { validateToolArgs } from '@/lib/kuzmich/tool-schemas';
 import { PUBLIC_MCP_TOOLS, PUBLIC_MCP_TOOL_NAMES, WRITE_TOOL_NAMES, KEY_ARG_TOOL_NAMES, CREATE_LEAD_TOOL, BOOKING_REQUEST_TOOL, REQUEST_CHARTER_TOOL, STAY_REQUEST_TOOL, CAR_RENTAL_REQUEST_TOOL, TRIP_REQUEST_TOOL, MCP_SERVER_INFO, MCP_READ_PER_MINUTE } from '@/lib/mcp/public-tools';
 import { SERVER_INSTRUCTIONS } from '@/lib/mcp/server-instructions';
@@ -84,9 +85,9 @@ import { logMcpToolCall, logMcpClient } from '@/lib/mcp/call-log';
 import type { WrongToolErrorCode } from '@/lib/mcp/census-wrong-tool';
 import type { PublicToolOutcome } from '@/lib/mcp/tool-outcome';
 import { CONNECTOR_TOOL_NAMES, runConnectorTool } from '@/lib/mcp/connector-tools';
-import { REQUEST_STATUS_TOOL_NAME, runRequestStatusTool, issueRequestKey, keyLine, requestStatusPageUrl, HUMAN_CONSENT_SOURCE } from '@/lib/mcp/request-status';
+import { REQUEST_STATUS_TOOL_NAME, runRequestStatusTool, requestStatusPageUrl, HUMAN_CONSENT_SOURCE } from '@/lib/mcp/request-status';
 import { CHANGE_REQUEST_TOOL_NAME, runChangeRequestTool } from '@/lib/mcp/change-request';
-import { issueKeyWithNotify, STAY_NOTIFY_REFUSAL, type SubscribeOutcome } from '@/lib/mcp/request-notify';
+import { issueKeyWithNotify, type SubscribeOutcome } from '@/lib/mcp/request-notify';
 import { notifyUrlField } from '@/lib/mcp/request-notify-schema';
 import { randomUUID } from 'node:crypto';
 import { issueMcpHandoff } from '@/lib/mcp/handoff';
@@ -292,13 +293,6 @@ function collectIssued(ctx: McpCallContext, tool: string): (r: { key: string | n
   };
 }
 
-/** Ключ заявки на жильё — подписки у неё нет (STAY_NOTIFY_REFUSAL); ключ — в структурный итог. */
-async function issueStayKey(ctx: McpCallContext, stayRequestId: string): Promise<string | null> {
-  const key = await issueRequestKey({ stayRequestId }, STAY_REQUEST_TOOL.name, { opensChat: true });
-  collectIssued(ctx, STAY_REQUEST_TOOL.name)({ key, notify: null });
-  return key;
-}
-
 /**
  * Проба останавливается здесь — перед допуском к записи, в каждом из
  * исполнителей (lib/mcp/test-run). Согласие требуется так же, как у
@@ -425,12 +419,12 @@ const consentField = z.boolean({
 /**
  * Имя — одной строкой: в уведомлении менеджеру оно стоит прямо над
  * настоящим телефоном, и «Иван\nТел: +7999…» подделывал бы строку номера
- * (проверка MCP 29.09). Управляющие символы не проходят.
+ * (проверка MCP 29.09). Правило одно на все двери — lib/security/one-line.
  */
 const personName = z.string().trim()
   .min(2, 'Имя короче 2 символов')
   .max(120, 'Имя длиннее 120 символов')
-  .regex(/^[^\p{Cc}]+$/u, 'Имя — одной строкой, без переводов строки и управляющих символов');
+  .regex(ONE_LINE, 'Имя — одной строкой, без переводов строки и управляющих символов');
 
 const createLeadArgsSchema = z.object({
   name: personName,
@@ -875,7 +869,7 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
 // перевозчика (createLead: скоринг, дедуп, уведомление, клиент в CRM
 // перевозчика); бронь и оплата отсюда не заводятся.
 const charterRequestArgsSchema = z.object({
-  destination: z.string().trim().min(2, 'Укажите, куда ехать').max(200, 'Направление длиннее 200 символов'),
+  destination: z.string().overwrite(oneLine).trim().min(2, 'Укажите, куда ехать').max(200, 'Направление длиннее 200 символов'),
   date_from: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'Дата выезда в формате YYYY-MM-DD'),
   date_to: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'Дата возвращения в формате YYYY-MM-DD').optional(),
   // Не названо — из плана (plan_id, аудит 07.11, M7); без плана — обязательно.
@@ -1227,6 +1221,7 @@ const stayRequestArgsSchema = z.object({
   phone: z.string().trim().min(5, 'Телефон обязателен — по нему перезвонит владелец').max(50, 'Телефон длиннее 50 символов'),
   comment: z.string().trim().max(1000, 'Комментарий длиннее 1000 символов').optional(),
   plan_id: planIdField,
+  notify_url: notifyUrlField,
   consent: consentField,
 });
 
@@ -1331,10 +1326,8 @@ async function executeCreateStayRequest(rawArgs: Record<string, unknown>, ctx: M
     + `Карточка объекта: ${base}/accommodations/${found.id}.`
     + planNotes(planAttach, people.note, parsed.data.check_in ? check_in : null, parsed.data.check_out ? check_out : null)
     // Заявка на жильё всегда новая строка (склейки нет) — ключ открывает переписку с владельцем (1349).
-    + keyLine(await issueStayKey(ctx, r.requestId), 'stay')
-    // Подписки у заявки на жильё нет (её состояние после передачи не
-    // меняется); агент, передавший адрес, слышит это, а не тишину.
-    + (typeof rawArgs.notify_url === 'string' && rawArgs.notify_url.trim() !== '' ? STAY_NOTIFY_REFUSAL : '')
+    // Подписка (#4479) — тем же путём, что у остальных заявок.
+    + await issueKeyWithNotify({ stayRequestId: r.requestId }, STAY_REQUEST_TOOL.name, parsed.data.notify_url, 'stay', { opensChat: true, onIssued: collectIssued(ctx, STAY_REQUEST_TOOL.name) })
     + requestConfirmNote();
 }
 

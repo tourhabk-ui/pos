@@ -45,7 +45,7 @@ import { buildWatchdogMessage, rejectedAsBadMessage } from '@/lib/agents/watchdo
 import { sendPartnerNotice, type NoticeChannel, type NoticeTarget } from '@/lib/partners/notice';
 import { nudgePartnerOncePerDay, nudgeSummary, type NudgeOutcome } from '@/lib/partners/daily-nudge';
 import { ownerBookingsListUrl } from '@/lib/partners/cabinet-links';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeLine } from '@/lib/text/escape-html';
 import { findIdleCrons, formatIdleCrons, IDLE_RUNS_THRESHOLD, type CronRunRow } from '@/lib/agents/cron-idle';
 import { findFailingCrons, formatFailingCrons, FAILING_RUNS_THRESHOLD, type CronStatusRow } from '@/lib/agents/cron-failing';
 import { findFruitlessCrons, formatFruitlessCrons, FRUITLESS_RUNS_THRESHOLD, type CronOutcomeRow } from '@/lib/agents/cron-fruitless';
@@ -303,7 +303,7 @@ async function notifyOperatorDirectly(
   category: string | null,
 ): Promise<NoticeChannel | null> {
   const body = [
-    `<b>Привет, ${escapeHtml(partnerName)}!</b>`,
+    `<b>Привет, ${escapeLine(partnerName)}!</b>`,
     '',
     `У тебя ${count} ${count === 1 ? 'бронирование ожидает' : 'бронирований ожидают'} ответа уже больше ${hoursGenitive(BOOKING_OPERATOR_NUDGE_HOURS)}.`,
     `Самое раннее — ${oldest}.`,
@@ -494,7 +494,7 @@ async function notifyStayOwnerDirectly(
   oldest: string,
 ): Promise<NoticeChannel | null> {
   const body = [
-    `<b>Привет, ${escapeHtml(ownerName)}!</b>`,
+    `<b>Привет, ${escapeLine(ownerName)}!</b>`,
     '',
     `У тебя ${count} ${count === 1 ? 'бронь жилья ожидает' : 'броней жилья ожидают'} подтверждения уже больше 24 часов.`,
     `Самая ранняя — ${oldest}. Подтверди или отклони.`,
@@ -570,7 +570,7 @@ async function notifyGearPartnerDirectly(
   oldest: string,
 ): Promise<NoticeChannel | null> {
   const body = [
-    `<b>Привет, ${escapeHtml(partnerName)}!</b>`,
+    `<b>Привет, ${escapeLine(partnerName)}!</b>`,
     '',
     `${count} заявк(и) на аренду снаряжения ждут подтверждения уже больше суток (самая ранняя — ${oldest}). Подтверди или отклони.`,
   ].join('\n');
@@ -844,7 +844,7 @@ async function notifyTransferOperatorDirectly(
   oldest: string,
 ): Promise<NoticeChannel | null> {
   const body = [
-    `<b>Привет, ${escapeHtml(operatorName)}!</b>`,
+    `<b>Привет, ${escapeLine(operatorName)}!</b>`,
     '',
     `${count} запрос(ов) мест в трансфере ждут ответа уже больше суток (самый ранний — ${oldest}).`,
   ].join('\n');

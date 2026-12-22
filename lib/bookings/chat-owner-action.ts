@@ -81,7 +81,7 @@ import { appendMenu, type MenuButton } from '@/lib/roles/chat-menu';
 import { partnerMenu, roleMenuAsk } from '@/lib/roles/role-menu';
 import { guideKeyboardAction } from '@/lib/telegram/guide-desk';
 import { kamchatkaDate, ruShort } from '@/lib/analytics/kamchatka-day';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeHtml, escapeLine } from '@/lib/text/escape-html';
 import { getPublicBaseUrl } from '@/lib/config';
 import { GUIDE_OWN_PATH } from '@/lib/partners/cabinet-links';
 
@@ -158,7 +158,7 @@ interface BookingFacts {
 }
 
 function factsLine(b: BookingFacts): string {
-  return `№${escapeHtml(b.id)} («${escapeHtml(b.title)}», ${ruShort(b.date.slice(0, 10))}, ${b.participants} чел)`;
+  return `№${escapeHtml(b.id)} («${escapeLine(b.title)}», ${ruShort(b.date.slice(0, 10))}, ${b.participants} чел)`;
 }
 
 function statusWord(status: string): string {
@@ -368,7 +368,7 @@ async function readOwnLead(partnerId: string, leadId: string): Promise<LeadFacts
 
 /** «Тур», 2 чел, от 28.10 — без имени, телефона и свободного текста туриста. */
 function leadFactsLine(l: LeadFacts): string {
-  const bits = [`«${escapeHtml(redactPII(l.title))}»`];
+  const bits = [`«${escapeLine(redactPII(l.title))}»`];
   if (l.people !== null && l.people > 0) bits.push(`${l.people} чел`);
   bits.push(`от ${ruShort(l.day)}`);
   return bits.join(', ');
@@ -398,7 +398,7 @@ function lostQuestionText(l: LeadFacts | null): string {
   // Причины — теми же подписями, что на кнопках ниже; разделитель не запятая:
   // она есть внутри подписи «Погода, безопасность».
   const groups = LOST_REASON_GROUPS.map((g) => (
-    `<b>${escapeHtml(g.title)}</b> — ${g.reasons.map((r) => escapeHtml(LOST_REASON_LABEL[r])).join(' · ')}. ${escapeHtml(g.note)}`
+    `<b>${escapeLine(g.title)}</b> — ${g.reasons.map((r) => escapeHtml(LOST_REASON_LABEL[r])).join(' · ')}. ${escapeHtml(g.note)}`
   ));
   return [`${head} Выберите причину — от неё зависит, что узнает турист.`, ...groups].join('\n\n');
 }
@@ -486,13 +486,13 @@ export function outcomeText(o: StoredOutcome): string {
     if (!o.changed) return leadAlreadyText(o.status);
     const head = `Заявка отмечена: «${escapeHtml(LEAD_STATUS_WORDS[o.status] ?? o.status)}».`;
     // После «Отказа» с причиной — что на деле ушло туристу (исход отправки); строка без ПД.
-    return o.tourist ? `${head} ${escapeHtml(o.tourist)}` : `${head} Туристу ничего не отправлено.`;
+    return o.tourist ? `${head} ${escapeLine(o.tourist)}` : `${head} Туристу ничего не отправлено.`;
   }
   if (o.kind === 'lead_refused') {
     if (o.reason === 'not_found') return OWNER_ACTION_TEXT.leadNotFound;
     return `Не удалось записать отметку: не знаю, изменилась ли заявка. Проверьте её в разделе «Свои туры»: ${ownUrl()}`;
   }
-  const n = escapeHtml(o.booking);
+  const n = escapeLine(o.booking);
   if (o.kind === 'done') {
     if (!o.changed) return alreadyInStatusText(o.booking, o.status);
     const head = `Бронь №${n} ${DONE_WORD[o.status] ?? `в статусе «${escapeHtml(o.status)}»`}.`;

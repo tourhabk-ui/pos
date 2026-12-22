@@ -266,7 +266,8 @@ describe('request_charter через MCP: заявка принята', () => {
   });
 
   it('направления нет в прайсе — заказ принимается без цены, прайс показан целиком', async () => {
-    const r = await send({ ...base(), destination: 'аэропорт Елизово' });
+    // Перенос строки вписал бы в сообщение перевозчику свою строку (#4495).
+    const r = await send({ ...base(), destination: 'аэропорт\nЕлизово' });
     expect(r.isError).toBe(false);
     expect(r.text).toContain('в прайсе нет — это заказ вне прайса, цену называет перевозчик');
     expect(r.text).toContain('Вулкан Авачинский 65000 руб за машину');
@@ -274,6 +275,7 @@ describe('request_charter через MCP: заявка принята', () => {
     const lead = (createLeadMock.mock.calls[0] as unknown as [Record<string, unknown>])[0];
     expect(lead.source_data).toMatchObject({ in_price_list: false, price_line_rub: null });
     expect(String(lead.comment)).toContain('в прайсе такого направления нет');
+    expect(JSON.stringify([lead.comment, lead.source_data])).toContain('аэропорт Елизово');
   });
 
   it('группа больше одной машины — сказано, сколько машин нужно по местам, цена не умножается', async () => {
