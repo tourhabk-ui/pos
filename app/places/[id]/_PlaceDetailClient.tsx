@@ -428,13 +428,13 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
       <div aria-hidden style={{ height: FLAT_HEADER_SPACER }} />
       <OfflineGPSBanner />
 
-      <main id={PLACE_MAIN_ID} tabIndex={-1} data-place-v2 className="mx-auto w-full max-w-3xl scroll-mt-[calc(env(safe-area-inset-top,0px)+60px)] pb-24 outline-none md:pb-12">
+      <main id={PLACE_MAIN_ID} tabIndex={-1} data-place-v2 className="mx-auto w-full max-w-3xl lg:grid lg:max-w-[1920px] lg:grid-cols-2 lg:items-start lg:px-2 xl:px-4 2xl:px-6 scroll-mt-[calc(env(safe-area-inset-top,0px)+60px)] pb-24 outline-none md:pb-12">
 
         {/* ═══ 1. ПЕРВЫЙ ЭКРАН ═══ */}
-        <div data-place-block="first-screen">
+        <div data-place-block="first-screen" className="min-w-0">
           {/* Порядок первого экрана (слово владельца 19.12: «шапка / название места /
               Фото / а потом все остальное»): крошки, H1 и расстояние — над снимком. */}
-          <div className="border-b border-[var(--border)] bg-[var(--bg-card)] px-4 pb-[14px] pt-3">
+          <div className="border-b border-[var(--border)] bg-[var(--bg-card)] px-4 pb-[14px] pt-3 lg:border-b-0 lg:bg-transparent">
             {/* Хлебные крошки — настоящими ссылками (Сыщик); BreadcrumbList — в page.tsx. */}
             <nav aria-label="Хлебные крошки" className="mb-1.5 text-[13px] text-[var(--text-secondary)]" data-place-breadcrumbs>
               <Link href="/" className="hover:underline">Главная</Link>
@@ -455,6 +455,7 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
             )}
           </div>
 
+          <div className="lg:mx-4 lg:overflow-hidden lg:rounded-xl">
           <PlaceHero
             compact
             photoAltEmptyFor={placeFirst ? (src: string) => (place.photoCredits?.[src] ?? '').trim().toLowerCase() === 'владелец платформы' : undefined}
@@ -474,6 +475,7 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
             captionFor={(src) => { const c = creditFor(src, place.photoCredits, place.photoRights, place.photoAttribution, isHeroPhoto); return placeFirst && ((place.photoCredits?.[src] ?? c?.author ?? '').trim().toLowerCase() === 'владелец платформы') ? null : creditLine(c); }}
             toursBadge={toursBadge}
           />
+          </div>
 
           {/* Красный блок — только у закрытого места; статус без запрета — спокойной плашкой. */}
           {/* Административное закрытие (is_open = false) — всегда, даже рядом с записью «статус места». */}
@@ -586,6 +588,10 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
           )}
         </div>
 
+        {/* С lg (23.12, сетка на всю ширину): первый экран — левая половина, разделы —
+            правая; с 2xl разделы встают в два столбца. Порядок в HTML прежний. */}
+        <div className="min-w-0 2xl:grid 2xl:grid-cols-2 2xl:items-start">
+        <div className="min-w-0">
         {/* ═══ 2. О МЕСТЕ И КАК ДОБРАТЬСЯ ═══ */}
         <Block title="О месте и как добраться" id={PLACE_ABOUT_ANCHOR} testId="about">
           {/* Цель кнопки «Навигатор»: свой расчёт пути (владелец 07.09, 13.09).
@@ -753,6 +759,8 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
         )}
 
         {placeFirst && <AvachQuieter />}
+        </div>
+        <div className="min-w-0">
 
         {/* Экскурсии на Tripster — отдельная карточка после «Маршруты и места рядом»,
             перед «Вопросы и ответы» (макет Эскиза, слово владельца 18.12 «Да, одобряю
@@ -834,6 +842,8 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
         {/* Карточка MAX — последним блоком карточки места (одобрено владельцем 21.12). */}
         <div className="mx-4 mt-6">
           <MaxPromoCard section="place" />
+        </div>
+        </div>
         </div>
       </main>
     </>

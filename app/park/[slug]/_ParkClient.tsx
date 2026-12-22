@@ -10,6 +10,7 @@ import { VERIFIED_REGIONAL } from '@/lib/safety/emergency-numbers';
 import type { ParkPageData } from '@/lib/parks/park-page';
 import { parkKindLabel } from '@/lib/parks/park-kind';
 import { publicExternalHref } from '@/lib/seo/public-external-href';
+import { pageContainer } from '@/lib/layout/page-width';
 
 /**
  * Региональный номер МЧС на карточке экстренного вызова берётся из ЕДИНОГО
@@ -70,7 +71,7 @@ export default function ParkClient({ park, chronicle = [] }: { park: ParkPageDat
   return (
     // Поля 16 px по бокам: ds-page даёт только отступ сверху, и на телефоне
     // текст карточки лежал вплотную к краю экрана (снимок 14.10, 390 px).
-    <div className="ds-page" style={{ maxWidth: 720, margin: '0 auto', paddingInline: 16 }}>
+    <div className={`${pageContainer('card')} ds-page`}>
 
       {/* Hero */}
       <div style={{ marginBottom: 28 }}>
@@ -86,7 +87,7 @@ export default function ParkClient({ park, chronicle = [] }: { park: ParkPageDat
           .map((para) => para.trim())
           .filter(Boolean)
           .map((para, i) => (
-            <p key={i} style={{ color: 'var(--text-secondary)', fontSize: 15, lineHeight: 1.6, marginTop: i > 0 ? 10 : 0 }}>
+            <p key={i} className="max-w-[80ch]" style={{ color: 'var(--text-secondary)', fontSize: 15, lineHeight: 1.6, marginTop: i > 0 ? 10 : 0 }}>
               {para}
             </p>
           ))}
@@ -190,7 +191,7 @@ export default function ParkClient({ park, chronicle = [] }: { park: ParkPageDat
       {chronicle.length > 0 && (
         <section aria-labelledby="park-chronicle" style={{ marginBottom: 28 }}>
           <h2 id="park-chronicle" className="ds-h2" style={{ marginBottom: 12 }}>Летопись</h2>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-2 2xl:grid-cols-3">
             {chronicle.map((a) => (
               <Link
                 key={a.slug}
@@ -224,7 +225,7 @@ export default function ParkClient({ park, chronicle = [] }: { park: ParkPageDat
             </p>
           </div>
         ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-2 2xl:grid-cols-3">
             {park.routes.map(route => {
               const diffColor = DIFFICULTY_COLORS[route.difficulty ?? ''] ?? 'var(--text-secondary)';
               const diffLabel = DIFFICULTY_LABELS[route.difficulty ?? ''] ?? route.difficulty ?? '';

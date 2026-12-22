@@ -6,6 +6,7 @@ import { pool } from '@/lib/db-pool';
 import { stripTags } from '@/lib/html/text';
 import { BLOG_DIGEST_SCOPE_SQL } from '@/lib/blog/digest-scope';
 import { defaultOgImages } from '@/lib/seo/og-image';
+import { pageContainer } from '@/lib/layout/page-width';
 
 export const dynamic = 'force-dynamic';
 
@@ -221,8 +222,8 @@ export default async function BlogPage() {
       <main className="bg-[var(--bg-primary)] min-h-screen">
 
         {/* Hero */}
-        <section className="pt-24 pb-12 px-6">
-          <div className="max-w-4xl mx-auto">
+        <section className="pt-24 pb-12">
+          <div className={pageContainer('showcase')}>
             <span className="text-[var(--accent)] font-bold tracking-[0.4em] uppercase text-[10px] mb-6 inline-block">
               Блог
             </span>
@@ -239,12 +240,12 @@ export default async function BlogPage() {
         </section>
 
         {/* Static articles */}
-        <section className="px-6 pb-12">
-          <div className="max-w-4xl mx-auto">
+        <section className="pb-12">
+          <div className={pageContainer('showcase')}>
             <p className="text-[10px] font-semibold uppercase tracking-widest text-[var(--text-muted)] mb-6">
               Материалы редакции
             </p>
-            <div className="grid md:grid-cols-3 gap-6">
+            <div className="grid md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-6">
               {SHOWN_STATIC_ARTICLES.map((a) => (
                 <Link
                   key={a.slug}
@@ -273,8 +274,8 @@ export default async function BlogPage() {
 
         {/* Scout digests */}
         {digests.length > 0 && (
-          <section className="px-6 pb-16 border-t border-[var(--border)] pt-12">
-            <div className="max-w-4xl mx-auto">
+          <section className="pb-16 border-t border-[var(--border)] pt-12">
+            <div className={pageContainer('showcase')}>
               <div className="flex items-center gap-2 mb-6">
                 <Rss className="w-4 h-4 text-[var(--accent)]" />
                 <p className="text-[10px] font-semibold uppercase tracking-widest text-[var(--text-muted)]">
@@ -307,8 +308,8 @@ export default async function BlogPage() {
         )}
 
         {/* CTA */}
-        <section className="py-12 px-6 border-t border-[var(--border)]">
-          <div className="max-w-4xl mx-auto flex flex-col sm:flex-row gap-4">
+        <section className="py-12 border-t border-[var(--border)]">
+          <div className={`${pageContainer('showcase')} flex flex-col sm:flex-row gap-4`}>
             <Link
               href="/routes"
               className="ds-btn ds-btn-primary inline-flex items-center gap-2"

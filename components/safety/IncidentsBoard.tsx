@@ -1,6 +1,7 @@
 import { AlertTriangle, MapPin, ShieldQuestion, CloudOff } from 'lucide-react';
 import { alertSeverityWord } from '@/lib/safety/severity-words';
 import { kamchatkaStamp, recomputeIsStale } from '@/lib/safety/place-day-status';
+import { pageContainer } from '@/lib/layout/page-width';
 
 export interface IncidentAlert {
   place_name: string;
@@ -49,8 +50,8 @@ export default function IncidentsBoard({ alerts, closed, recomputedAt, now }: Pr
 
   return (
     <>
-      <section className="px-6 pb-10">
-        <div className="max-w-4xl mx-auto">
+      <section className="pb-10">
+        <div className={pageContainer('showcase')}>
           <h2 className="text-[10px] font-semibold uppercase tracking-widest text-[var(--text-muted)] mb-2">
             Активные предупреждения
           </h2>
@@ -105,8 +106,8 @@ export default function IncidentsBoard({ alerts, closed, recomputedAt, now }: Pr
         </div>
       </section>
 
-      <section className="px-6 pb-10 border-t border-[var(--border)] pt-10">
-        <div className="max-w-4xl mx-auto">
+      <section className="pb-10 border-t border-[var(--border)] pt-10">
+        <div className={pageContainer('showcase')}>
           <h2 className="text-[10px] font-semibold uppercase tracking-widest text-[var(--text-muted)] mb-4">
             Временно закрытые места
           </h2>

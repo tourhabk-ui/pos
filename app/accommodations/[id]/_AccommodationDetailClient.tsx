@@ -17,6 +17,7 @@ import { funnelBeacon } from '@/lib/funnel/beacon';
 import { formatContactPhone, messengerLinks, type NumberMessenger } from '@/lib/stay/contact-phone';
 import { ROOM_TYPE_LABELS, RoomType } from '@/lib/stay/room-types';
 import { ACCOMMODATION_TYPE_LABELS, AccommodationType } from '@/lib/stay/accommodation-types';
+import { pageContainer } from '@/lib/layout/page-width';
 
 /**
  * Публичная детальная страница объекта размещения — до неё карточки
@@ -173,12 +174,16 @@ export default function AccommodationDetailClient({ accommodationId, initialData
   return (
     <>
       <Header />
-      <div className="ds-page pt-20 pb-12 max-w-4xl mx-auto">
+      <div className={`${pageContainer('card')} ds-page pt-20 pb-12`}>
 
         <Link href="/accommodations" className="inline-flex items-center gap-1 text-xs text-[var(--text-muted)] hover:text-[var(--accent)] transition-colors mb-4">
           <ChevronLeft className="w-3.5 h-3.5" /> Каталог жилья
         </Link>
 
+        {/* С lg — две колонки: снимки и рассказ слева, номера и заявка справа
+            (23.12, сетка на всю ширину). Порядок в HTML прежний. */}
+        <div className="lg:grid lg:grid-cols-12 lg:items-start lg:gap-10">
+        <div className="min-w-0 lg:col-span-7">
         {/* Фото. До 10.10 карточка рисовала только первый снимок: у «Кутхи»
             девятнадцать из двадцати фото было не увидеть никак. Главный кадр
             открывается на весь экран, остальные — сеткой под ним; просмотрщик
@@ -187,7 +192,7 @@ export default function AccommodationDetailClient({ accommodationId, initialData
           <button
             type="button"
             onClick={() => setPhoto(0)}
-            className="relative block w-full h-64 sm:h-80 rounded-lg overflow-hidden mb-3 bg-[var(--bg-hover)]"
+            className="relative block w-full h-64 sm:h-80 xl:h-[460px] rounded-lg overflow-hidden mb-3 bg-[var(--bg-hover)]"
             aria-label={`Открыть фото 1 из ${data.images.length}`}
           >
             <Image
@@ -197,7 +202,7 @@ export default function AccommodationDetailClient({ accommodationId, initialData
               // Первый экран карточки (аудит 27.11): без ленивой загрузки.
               priority
               className="object-cover"
-              sizes="(max-width: 896px) 100vw, 896px"
+              sizes="(max-width: 1023px) 100vw, 60vw"
             />
           </button>
         )}
@@ -257,7 +262,7 @@ export default function AccommodationDetailClient({ accommodationId, initialData
 
         {/* Описание */}
         {data.description && (
-          <p className="text-[var(--text-secondary)] leading-relaxed mb-6 whitespace-pre-line">
+          <p className="text-[var(--text-secondary)] mb-6 max-w-[80ch] leading-relaxed whitespace-pre-line">
             {data.description}
           </p>
         )}
@@ -288,6 +293,8 @@ export default function AccommodationDetailClient({ accommodationId, initialData
           ) : null;
         })()}
 
+        </div>
+        <div className="min-w-0 lg:col-span-5">
         {/* Объект без своего сайта брони (миграция 1179, «Кутха»): цены и даты
             у владельца, связь — звонком. Номер уходит только сюда: в ответы
             Кузьмича и MCP он не попадает (pd-guard). Нажатие считается как
@@ -451,11 +458,14 @@ export default function AccommodationDetailClient({ accommodationId, initialData
           </>
         )}
 
+        </div>
+        </div>
+
         {/* Похожие */}
         {data.similar.length > 0 && (
           <>
             <h2 className="ds-h2 mb-4">Похожее жильё рядом</h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
               {data.similar.map(item => (
                 <Link key={item.id} href={`/accommodations/${item.id}`} className="ds-card p-4 block hover:border-[var(--accent)] transition-colors">
                   <p className="text-sm font-semibold text-[var(--text-primary)] truncate">{item.name}</p>

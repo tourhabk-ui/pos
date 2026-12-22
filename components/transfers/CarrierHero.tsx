@@ -13,6 +13,7 @@ import { Bus } from 'lucide-react';
 import { HeroPhoto } from '@/components/media/HeroPhoto';
 import { PhotoLightbox } from '@/components/shared/PhotoLightbox';
 import type { CharterPhoto } from '@/lib/transfers/charter-format';
+import { pageContainer } from '@/lib/layout/page-width';
 
 export function CarrierHero({ name, photos, children }: {
   name: string;
@@ -44,7 +45,7 @@ export function CarrierHero({ name, photos, children }: {
           логотип прокатчика обрезало сверху). pt-24 — место под прозрачную
           шапку сайта. */}
       <div className="relative pt-24 pointer-events-none">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 pb-8 pointer-events-auto">{children}</div>
+        <div className={`${pageContainer('card')} pb-8 pointer-events-auto`}>{children}</div>
       </div>
       {hero && (
         <p className="absolute right-3 bottom-2 text-[11px] text-white/75 pointer-events-none">{captions[0]}</p>

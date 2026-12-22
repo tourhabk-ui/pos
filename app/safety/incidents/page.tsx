@@ -21,6 +21,7 @@ import {
   SAFETY_PAGE_H1,
   SAFETY_RELATED_LINKS,
 } from '@/lib/seo/safety-page';
+import { pageContainer } from '@/lib/layout/page-width';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 300;
@@ -146,8 +147,8 @@ export default async function IncidentsPage() {
         <SectionSwipeBar items={SAFETY_SECTION_ITEMS} label="Разделы безопасности" />
 
         {/* Hero */}
-        <section className="pt-6 pb-10 px-6">
-          <div className="max-w-4xl mx-auto">
+        <section className="pt-6 pb-10">
+          <div className={pageContainer('showcase')}>
             <div className="flex items-center gap-2 mb-6">
               <AlertTriangle className="w-4 h-4 text-[var(--danger)]" />
               <span className="text-[var(--danger)] font-bold tracking-[0.4em] uppercase text-[10px]">
@@ -178,8 +179,8 @@ export default async function IncidentsPage() {
         </section>
 
         {/* Emergency contacts — always first */}
-        <section className="px-6 pb-10">
-          <div className="max-w-4xl mx-auto">
+        <section className="pb-10">
+          <div className={pageContainer('showcase')}>
             {/* Плашка — постоянный тёмно-красный, а не --danger: в тёмной теме
                 --danger светлеет до #F85149, и белый текст на нём даёт 3,4:1
                 (ниже WCAG AA 4,5:1). #B91C1C с белым — 6,5:1 в обеих темах. */}
@@ -190,7 +191,7 @@ export default async function IncidentsPage() {
                   Экстренные контакты
                 </p>
               </div>
-              <div className="grid sm:grid-cols-2 gap-3">
+              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 {EMERGENCY_CONTACTS.map((c) => (
                   <a
                     key={c.number}
@@ -211,8 +212,8 @@ export default async function IncidentsPage() {
         <IncidentsBoard alerts={alerts} closed={closed} recomputedAt={recomputedAt} />
 
         {/* Rules reminder */}
-        <section className="px-6 pb-10 border-t border-[var(--border)] pt-10">
-          <div className="max-w-4xl mx-auto">
+        <section className="pb-10 border-t border-[var(--border)] pt-10">
+          <div className={pageContainer('showcase')}>
             <h2 className="font-playfair text-2xl font-bold text-[var(--text-primary)] mb-6">
               {SAFETY_INCIDENTS_PREP_HEADING}
             </h2>
@@ -244,10 +245,10 @@ export default async function IncidentsPage() {
           </div>
         </section>
 
-        <section className="px-6 pb-10">
-          <div className="max-w-4xl mx-auto">
+        <section className="pb-10">
+          <div className={pageContainer('showcase')}>
             <h2 className="font-playfair text-2xl font-bold text-[var(--text-primary)] mb-4">Читайте также</h2>
-            <ul className="flex flex-col gap-2 text-sm">
+            <ul className="flex flex-col gap-2 text-sm md:block md:columns-2 md:space-y-2 xl:columns-4">
               <li>
                 <Link href="/safety" className="underline" style={{ color: 'var(--ocean)' }}>
                   {SAFETY_PAGE_H1}
@@ -265,8 +266,8 @@ export default async function IncidentsPage() {
         </section>
 
         {/* CTA */}
-        <section className="py-10 px-6 border-t border-[var(--border)]">
-          <div className="max-w-4xl mx-auto flex flex-col sm:flex-row gap-4">
+        <section className="py-10 border-t border-[var(--border)]">
+          <div className={`${pageContainer('showcase')} flex flex-col sm:flex-row gap-4`}>
             <Link
               href="/sos"
               className="ds-btn ds-btn-danger inline-flex items-center gap-2"
