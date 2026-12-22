@@ -393,7 +393,8 @@ async function admitWrite(
     tool,
     phone,
     consent: consent === true,
-    subject,
+    // С ключом агента предмет свой: заявка с новым idempotency_key — не повтор прежней (#4466).
+    subject: subject !== null && ctx.requestMark ? `${subject}|k:${ctx.requestMark}` : subject,
     consentProof: ctx.sentByHuman?.proof ?? null,
   });
   // «Не смог проверить» здесь читается как отказ, и это решение вызывающего,
@@ -416,9 +417,6 @@ async function admitWrite(
 
 /** Предмет заявки на тур: тур и дата — тот же ключ, что у повтора заявки. */
 const bookingSubject = (tourId: number | string, date: string) => `${tourId}|${date}`;
-
-/** Предмет с ключом агента — свой: заявка с новым idempotency_key повтором прежней не считается (#4466). */
-const markedSubject = (ctx: McpCallContext, subject: string) => (ctx.requestMark ? `${subject}|k:${ctx.requestMark}` : subject);
 
 /** Номер плана из make_trip_plan — одна форма у всех шести записей. */
 const planIdField = z.string().trim().max(64, 'ID плана длиннее 64 символов').optional();
@@ -821,7 +819,7 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
   // Проба говорит о парке и месте тура то же, что настоящая заявка.
   if (trial) return trial + parkNote + placeNote + planAttachNote(planAttach);
 
-  const admitted = await admitWrite(ctx, BOOKING_REQUEST_TOOL.name, phone, parsed.data.consent, 'operator', markedSubject(ctx, bookingSubject(tour.id, date)));
+  const admitted = await admitWrite(ctx, BOOKING_REQUEST_TOOL.name, phone, parsed.data.consent, 'operator', bookingSubject(tour.id, date));
   const pd_consent = admitted.consent;
 
   // Аудит 08.08, замечание 3 — явная идемпотентность по (телефон, тур, дата):
@@ -1018,7 +1016,7 @@ async function executeRequestCharter(rawArgs: Record<string, unknown>, ctx: McpC
     'перевозчику');
   if (trial) return trial + planNotes(planAttach, people.note, dateFrom, dateTo);
 
-  const admitted = await admitWrite(ctx, REQUEST_CHARTER_TOOL.name, phone, parsed.data.consent, 'carrier', markedSubject(ctx, `${carrier.partnerId}|${dateFrom}`));
+  const admitted = await admitWrite(ctx, REQUEST_CHARTER_TOOL.name, phone, parsed.data.consent, 'carrier', `${carrier.partnerId}|${dateFrom}`);
   const pd_consent = admitted.consent;
 
   // Ответ на повтор совпадает с ответом на новую заявку (оракул «этот телефон
@@ -1156,7 +1154,7 @@ async function executeCarRentalRequest(rawArgs: Record<string, unknown>, ctx: Mc
 
   // Телефон уходит прокатчику — согласие текстом, который его и называет.
   // Предмет — прокатчик и дата начала: по ним сохранение узнаёт повтор (rentalDedupPrefix).
-  const admitted = await admitWrite(ctx, CAR_RENTAL_REQUEST_TOOL.name, phone, parsed.data.consent, 'rental', markedSubject(ctx, `${company.slug}|${dateFrom}`));
+  const admitted = await admitWrite(ctx, CAR_RENTAL_REQUEST_TOOL.name, phone, parsed.data.consent, 'rental', `${company.slug}|${dateFrom}`);
   const pd_consent = admitted.consent;
   const saved = await saveRentalLeadDetailed({
     facts, lead, name, phone, consent: pd_consent,

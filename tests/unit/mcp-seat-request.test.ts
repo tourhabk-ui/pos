@@ -54,12 +54,18 @@ vi.mock('@/lib/db-pool', () => {
   return { pool: { query: q, connect: async () => ({ query: q, release: () => {} }) } };
 });
 
+const subjects = vi.hoisted(() => [] as Array<string | null | undefined>);
+vi.mock('@/lib/mcp/write-guard', async (orig) => {
+  const real = await orig<typeof import('@/lib/mcp/write-guard')>();
+  return { ...real, checkMcpWrite: (i: Parameters<typeof real.checkMcpWrite>[0]) => { subjects.push(i.subject); return real.checkMcpWrite(i); } };
+});
+
 // Отложенные заявки агента — в памяти: отправку «нажимает» тест за человека.
 vi.mock('@/lib/mcp/pending-request', async (orig) => (await import('../helpers/mcp-two-step')).memoryPendingModule(await orig()));
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { POST } from '@/app/api/mcp/route';
+import { POST, runPublicTool } from '@/app/api/mcp/route';
 import { isDraft, sendAsHuman } from '../helpers/mcp-two-step';
 
 function call(args: Record<string, unknown>) {
@@ -158,6 +164,24 @@ describe('тур без расписания', () => {
     expect(r.text).not.toMatch(/нет свободных мест/);
     // Комментарий оператору не уходит — и агенту об этом сказано прямо.
     expect(r.text).toMatch(/Комментарий оператору не передан/);
+  });
+
+  it('новый ключ агента — новая заявка и для суточного предела номера (ревью #4473)', async () => {
+    keepsScheduleMock.mockResolvedValue(false);
+    createSeatMock.mockResolvedValue({ ok: true, requestId: 'r1', statusToken: 'TOK', deadlineAt: new Date('2099-01-01T05:00:00Z'), operatorDelivery: 'max' });
+    const press = async (key?: string) => {
+      subjects.length = 0;
+      await runPublicTool({ toolName: 'create_booking_request', rawArguments: { ...args, idempotency_key: key }, ip: '10.0.9.1', userAgent: 'test', self: false, sentByHuman: { ip: null, proof: 'browser' } });
+      expect(subjects).toHaveLength(1);
+      return subjects[0];
+    };
+    const plain = await press();
+    const first = await press('a'.repeat(20));
+    expect(plain).toBe('7|2099-07-10');
+    expect(await press('a'.repeat(20))).toBe(first);
+    expect(new Set([plain, first, await press('b'.repeat(20))]).size).toBe(3);
+    // Сам ключ в предмет не попадает — только его отпечаток.
+    expect(first).not.toContain('aaaa');
   });
 
   it('отказ сервиса (дубль, некому писать, потолок) — понятный текст и путь через create_lead, а не тишина', async () => {
