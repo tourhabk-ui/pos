@@ -46,6 +46,24 @@ export function readToolArguments(raw: unknown): ReadArguments {
   return { args: {}, shape: Array.isArray(raw) ? 'array' : 'other' };
 }
 
+/** Поля заявки, у которых строки — не уловка: пожелания пишут абзацами. Имя судит своя схема. */
+const MULTILINE_ARGS: ReadonlySet<string> = new Set(['comment', 'name']);
+
+/**
+ * Короткие поля заявки — одной строкой. Название тура, жильё, перевозчик,
+ * машина и направление возвращаются в ответе и в черновике на /confirm, где
+ * каждая строка что-то значит: перенос внутри названия вписал бы туда чужую
+ * сводку «Поездка TRIP-…: создано» (ревью безопасности #4473). Правило стоит
+ * на входе вызова, а не в схеме каждого инструмента: поездка целиком берёт
+ * поля до схем своих частей.
+ */
+export function oneLineArgs(args: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(args).map(([k, v]) => [
+    k,
+    typeof v === 'string' && !MULTILINE_ARGS.has(k) ? v.replace(/[\s\p{Cc}\u2028\u2029]+/gu, ' ').trim() : v,
+  ]));
+}
+
 const SHAPE_RU: Partial<Record<ArgumentsShape, string>> = {
   string: 'строкой, и в ней не JSON-объект',
   array: 'массивом',

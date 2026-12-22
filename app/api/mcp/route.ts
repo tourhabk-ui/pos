@@ -64,7 +64,7 @@ import { primaryArg, classifyExecutionError } from '@/lib/mcp/call-reason';
 import { normalizeToolHeadcount } from '@/lib/agent/headcount';
 import { runTripRequest, type TripManagerPart } from '@/lib/agent/trip-request';
 import { TRIP_MANAGER_LEAD_KIND } from '@/lib/leads/followup-scope';
-import { readToolArguments, argsRefusal, type ReadArguments } from '@/lib/mcp/tool-arguments';
+import { oneLineArgs, readToolArguments, argsRefusal, type ReadArguments } from '@/lib/mcp/tool-arguments';
 import { resolveToolAliasDetailed, unknownToolResponse, type ToolAliasKind } from '@/lib/mcp/unknown-tool';
 import { normalizePhone, implausiblePhone } from '@/lib/mcp/normalize-phone';
 import {
@@ -934,9 +934,7 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
 // перевозчика (createLead: скоринг, дедуп, уведомление, клиент в CRM
 // перевозчика); бронь и оплата отсюда не заводятся.
 const charterRequestArgsSchema = z.object({
-  // Одной строкой: направление стоит в ответе человеку, и перенос строки позволил
-  // бы вписать туда чужую сводку «Поездка TRIP-…: не создано» (ревью #4473).
-  destination: z.string().trim().min(2, 'Укажите, куда ехать').max(200, 'Направление длиннее 200 символов').transform((v) => v.replace(/\s+/g, ' ')),
+  destination: z.string().trim().min(2, 'Укажите, куда ехать').max(200, 'Направление длиннее 200 символов'),
   date_from: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'Дата выезда в формате YYYY-MM-DD'),
   date_to: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'Дата возвращения в формате YYYY-MM-DD').optional(),
   // Не названо — из плана (plan_id, аудит 07.11, M7); без плана — обязательно.
@@ -1736,7 +1734,8 @@ async function runPublicToolCore(call: PublicToolCall): Promise<PublicToolOutcom
   const read0 = readToolArguments(call.rawArguments);
   // Число людей под любым именем — в каноническое поле инструмента
   // (lib/agent/headcount): `guests` у тура больше не теряется молча.
-  const read: ReadArguments = { ...read0, args: normalizeToolHeadcount(toolName, read0.args) };
+  const headcounted = normalizeToolHeadcount(toolName, read0.args);
+  const read: ReadArguments = { ...read0, args: WRITE_TOOLS.has(toolName) ? oneLineArgs(headcounted) : headcounted };
   const toolArgs = read.args;
 
   // Журнал вызовов (Рост-6): факт, исход, длительность. Из аргументов в
