@@ -380,8 +380,11 @@ export default function KuzmichClient() {
       .finally(() => setHistoryDone(true));
   }, []);
 
+  // Конец переписки — к НИЖНЕМУ краю экрана. Без block он вставал к верхнему, и
+  // на экране оставалось то, что ниже чата (владелец 23.12: «уходит в самый низ,
+  // а не в конец чата»). Высоту липкого поля ввода держит scroll-mb у метки.
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [messages, loading]);
 
   // Выбор изображения. Большое фото не отклоняем, а прозрачно сжимаем в браузере
@@ -721,7 +724,7 @@ export default function KuzmichClient() {
                 <RetryTurnButton messages={messages} onRetry={(q) => void send(q)} />
               </div>
             )}
-            <div ref={messagesEndRef} />
+            <div ref={messagesEndRef} data-kuzmich-end className="scroll-mb-24" />
           </div>
         )}
 

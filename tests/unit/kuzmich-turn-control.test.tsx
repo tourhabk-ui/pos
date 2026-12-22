@@ -64,6 +64,23 @@ describe('страница /kuzmich', () => {
     fireEvent.keyDown(box, { key: 'Enter' });
   };
 
+  it('после ответа к нижнему краю экрана встаёт конец чата, а не блок под чатом', async () => {
+    const calls: Array<{ el: Element; block: unknown }> = [];
+    Element.prototype.scrollIntoView = function scrollIntoView(this: Element, o?: boolean | ScrollIntoViewOptions) {
+      calls.push({ el: this, block: typeof o === 'object' ? o.block : o });
+    };
+    hang = false;
+    render(<KuzmichClient />);
+    await waitFor(() => expect(screen.getByPlaceholderText(/Спросите про тур/)).toBeTruthy());
+    ask('Погода на Авачинском?');
+    await waitFor(() => expect(screen.getByText('Ветер 12 м/с.')).toBeTruthy());
+    expect(calls.length).toBeGreaterThan(0);
+    for (const c of calls) {
+      expect(c.el.hasAttribute('data-kuzmich-end')).toBe(true);
+      expect(c.block).toBe('end');
+    }
+  });
+
   it('«Остановить» обрывает ожидание и говорит, что ответ не показан; «Ещё раз» задаёт тот же вопрос', async () => {
     render(<KuzmichClient />);
     await waitFor(() => expect(screen.getByPlaceholderText(/Спросите про тур/)).toBeTruthy());
