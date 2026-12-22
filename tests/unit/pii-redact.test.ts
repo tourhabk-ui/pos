@@ -229,7 +229,7 @@ describe('redactChatPD — маска Telegram (разбор 03.11)', () => {
 });
 
 describe('невидимый знак внутри номера, почты и имени маску не обманывает (ревью #4495)', () => {
-  const HIDDEN = ['\u202E', '\u2066', '\u200B', '\u200D', '\u00AD', '\uFEFF', '\u2060', '\u0007'];
+  const HIDDEN = ['\u202E', '\u2066', '\u200B', '\u200D', '\u00AD', '\uFEFF', '\u2060', '\u034F', '\uFE0F', '\u{E0100}', '\u3164', '\u115F', '\uFFF9', '\u0007'];
   const masks: Record<string, (t: string) => string> = {
     redactPII, redactTurnPD, redactChatPD: (t) => redactChatPD(t, ['Иван Петров']),
   };
@@ -255,8 +255,19 @@ describe('невидимый знак внутри номера, почты и �
     expect(hasPII('+7 914\u202E123-45-67')).toBe(true);
     expect(hasPII('Хотим на\u200B Горелый')).toBe(false);
   });
+  it('цифры другого письма, значок поверх цифры и цифры-эмодзи — тот же номер', () => {
+    const digits = (zero: number) => '79141234567'.replace(/\d/g, (d) => String.fromCodePoint(zero + Number(d)));
+    for (const phone of [
+      `+${digits(0xFF10)}`, digits(0x0660), digits(0x1D7CE), digits(0x1D7E2), '+7 914\u0301 123-45-67', '79141234567'.replace(/\d/g, '$&\uFE0F\u20E3'),
+    ]) {
+      for (const mask of Object.values(masks)) expect(mask(`звоните ${phone}`), phone).toBe('звоните [телефон]');
+      expect(hasPII(phone), phone).toBe(true);
+    }
+    // Число не меняет значения: математические цифры стоят пятью рядами подряд.
+    expect(redactPII(`группа ５ человек, ٣ дня, ${String.fromCodePoint(0x1D7E2 + 7)} мест`)).toBe('группа 5 человек, 3 дня, 7 мест');
+  });
   it('знак, который часть письма, остаётся: эмодзи-семья и персидское слово', () => {
-    for (const t of ['\u{1F468}\u200D\u{1F469}\u200D\u{1F467}', 'می\u200Cخواهم', 'Хотим на Горелый\nв июле']) expect(redactPII(t)).toBe(t);
+    for (const t of ['\u{1F468}\u200D\u{1F469}\u200D\u{1F467}', 'می\u200Cخواهم', '\u{1F3D4}\uFE0F', 'cafe\u0301', '20 м², ½ дня', 'Хотим на Горелый\nв июле']) expect(redactPII(t)).toBe(t);
   });
   it('длинный ряд невидимых знаков не вешает маску', () => {
     const t0 = performance.now();

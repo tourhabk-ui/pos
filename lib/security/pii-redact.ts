@@ -271,20 +271,35 @@ function redactPhones(segment: string, keepTail: boolean): string {
 
 /** Рядом с такими знаками невидимый знак ничего не значит: латиница, цифры, кириллица, пробел. */
 const PLAIN = /[\x21-\x7E\sА-Яа-яЁё]/;
+/** Знаки, которые на экране не рисуются, — свойство Unicode, а не наш перечень. */
+const UNSEEN = /[\p{Cf}\p{Default_Ignorable_Code_Point}]+/gu;
+
+/** Цифра любого письма — та же цифра: «９», «٩», «𝟗» → «9». */
+function asciiDigit(ch: string): string {
+  const same = ch.normalize('NFKC');
+  if (/^\d$/.test(same)) return same;
+  const code = ch.codePointAt(0)!;
+  let zero = code;
+  while (code - zero < 9 && /\p{Nd}/u.test(String.fromCodePoint(zero - 1))) zero -= 1;
+  return String(code - zero);
+}
 
 /**
- * Текст таким, каким его увидит человек: без невидимых знаков внутри слов и
+ * Текст таким, каким его прочтёт человек: без невидимых знаков внутри слов и
  * чисел. «+7 914» и «123-45-67» с невидимым знаком между ними на экране один
  * номер, а маске — два куска. Уберёт знак тот, кто печатает текст после маски, —
  * и номер склеится у всех на виду (ревью безопасности #4495). Поэтому маска
- * снимает их сама и раньше поиска. Управляющий символ на экране — пробел.
- * Знак между эмодзи или в персидском слове — часть письма и остаётся.
+ * снимает их сама и раньше поиска; то же со значками поверх цифр и с цифрами
+ * другого письма. Управляющий символ на экране — пробел. Невидимый знак между
+ * эмодзи или в персидском слове — часть письма и остаётся.
  */
 function asSeen(text: string): string {
   return text
     .replace(/\p{Cc}/gu, (c) => (/\s/.test(c) ? c : ' '))
-    .replace(/\p{Cf}+/gu, (m, at: number, all: string) =>
-      (PLAIN.test(all.charAt(at - 1)) || PLAIN.test(all.charAt(at + m.length)) ? '' : m));
+    .replace(UNSEEN, (m, at: number, all: string) =>
+      (PLAIN.test(all.charAt(at - 1)) || PLAIN.test(all.charAt(at + m.length)) ? '' : m))
+    .replace(/[^\P{Nd}0-9]/gu, asciiDigit)
+    .replace(/(\d)\p{M}+/gu, '$1');
 }
 
 export interface RedactOptions {
