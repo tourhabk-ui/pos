@@ -151,6 +151,13 @@ describe('create_trip_request по плану', () => {
   const base = { name: 'Тест', phone: '+79990000000', consent: true, plan_id: PLAN };
   const argsOf = (fn: ReturnType<typeof vi.fn>) => (fn.mock.calls[0] as unknown as [Record<string, unknown>])[0];
 
+  it('адрес уведомлений доходит и до части «жильё», не только до тура (#4479)', async () => {
+    const d = { ...deps(), readPlan: vi.fn(async () => attached) };
+    await runTripRequest({ ...base, tour: '27', stay: 'Кутха', notify_url: 'https://hooks.agent-example.ru/in' }, d as never);
+    expect(argsOf(d.bookTour)).toMatchObject({ notify_url: 'https://hooks.agent-example.ru/in' });
+    expect(argsOf(d.requestStay)).toMatchObject({ notify_url: 'https://hooks.agent-example.ru/in' });
+  });
+
   it('люди, дата тура и даты жилья — из плана; номер плана — в каждой части; сказано один раз', async () => {
     const d = { ...deps(), readPlan: vi.fn(async () => attached) };
     const r = await runTripRequest({ ...base, tour: '27', stay: 'Кутха' }, d as never);

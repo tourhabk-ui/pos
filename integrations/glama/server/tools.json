@@ -1609,7 +1609,7 @@
           },
           "notify_url": {
             "type": "string",
-            "description": "Optional HTTPS URL of your receiver (host name, port 443): a signed Standard Webhooks POST on changes of state, date, offered date, tour or group size; the signing key is shown once in the reply. Not for stays. No receiver — omit, never invent one."
+            "description": "Optional HTTPS URL of your receiver (host name, port 443): a signed Standard Webhooks POST on changes of state, date, offered date, tour or group size; the signing key is shown once in the reply. No receiver — omit, never invent one."
           },
           "test": {
             "type": "boolean",
@@ -1781,7 +1781,7 @@
           },
           "notify_url": {
             "type": "string",
-            "description": "Optional HTTPS URL of your receiver (host name, port 443): a signed Standard Webhooks POST on changes of state, date, offered date, tour or group size; the signing key is shown once in the reply. Not for stays. No receiver — omit, never invent one."
+            "description": "Optional HTTPS URL of your receiver (host name, port 443): a signed Standard Webhooks POST on changes of state, date, offered date, tour or group size; the signing key is shown once in the reply. No receiver — omit, never invent one."
           },
           "test": {
             "type": "boolean",
@@ -2102,6 +2102,10 @@
               "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"
             ]
           },
+          "notify_url": {
+            "type": "string",
+            "description": "Optional HTTPS URL of your receiver (host name, port 443): a signed Standard Webhooks POST on changes of state, date, offered date, tour or group size; the signing key is shown once in the reply. No receiver — omit, never invent one."
+          },
           "test": {
             "type": "boolean",
             "description": "true for a dry run: the same checks as a real request, nothing stored or sent; the reply has a test_ key, and get_request_status answers state test.",
@@ -2289,7 +2293,7 @@
           },
           "notify_url": {
             "type": "string",
-            "description": "Optional HTTPS URL of your receiver (host name, port 443): a signed Standard Webhooks POST on changes of state, date, offered date, tour or group size; the signing key is shown once in the reply. Not for stays. No receiver — omit, never invent one."
+            "description": "Optional HTTPS URL of your receiver (host name, port 443): a signed Standard Webhooks POST on changes of state, date, offered date, tour or group size; the signing key is shown once in the reply. No receiver — omit, never invent one."
           },
           "test": {
             "type": "boolean",
@@ -2479,7 +2483,7 @@
           },
           "notify_url": {
             "type": "string",
-            "description": "Optional HTTPS URL of your receiver (host name, port 443): a signed Standard Webhooks POST on changes of state, date, offered date, tour or group size; the signing key is shown once in the reply. Not for stays. No receiver — omit, never invent one."
+            "description": "Optional HTTPS URL of your receiver (host name, port 443): a signed Standard Webhooks POST on changes of state, date, offered date, tour or group size; the signing key is shown once in the reply. No receiver — omit, never invent one."
           },
           "test": {
             "type": "boolean",
@@ -2691,7 +2695,7 @@
           },
           "notify_url": {
             "type": "string",
-            "description": "Optional HTTPS URL of your receiver (host name, port 443): a signed Standard Webhooks POST on changes of state, date, offered date, tour or group size; the signing key is shown once in the reply. Not for stays. No receiver — omit, never invent one."
+            "description": "Optional HTTPS URL of your receiver (host name, port 443): a signed Standard Webhooks POST on changes of state, date, offered date, tour or group size; the signing key is shown once in the reply. No receiver — omit, never invent one."
           },
           "test": {
             "type": "boolean",

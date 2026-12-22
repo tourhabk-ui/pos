@@ -16,14 +16,13 @@ import { REQUEST_KINDS, REQUEST_STATES } from '@/lib/mcp/request-status-schema';
 export { NOTIFY_PUBLIC_REASONS, publicDisabledReason, NOTIFY_STATUS_PROPERTY, type NotifyPublicReason, type RequestNotifyStatus } from '@/lib/mcp/request-status-schema';
 
 /**
- * Инструменты, принимающие notify_url. Заявки на жильё здесь нет: подписка
- * для неё не заведена. До 11.11 причиной стояло «состояние после передачи не
- * меняется» — с 1359 владелец отвечает кнопкой, и ответ виден в
- * get_request_status; подписку для жилья заводить — отдельной правкой.
+ * Инструменты, принимающие notify_url, — все шесть заявок. Жильё — с 22.12
+ * (#4479): состояние его заявки меняют ответ хозяина кнопкой (1359) и
+ * вышедший срок ответа (1567), а агент узнавал об этом только опросом.
  */
 export const NOTIFY_TOOL_NAMES = [
   'create_lead', 'create_booking_request', 'request_charter', 'create_car_rental_request',
-  'create_trip_request',
+  'create_stay_request', 'create_trip_request',
 ] as const;
 
 /** Что сверка сравнивает — ровно поля отпечатка; `changed` в теле — подмножество этого списка. */
@@ -35,7 +34,7 @@ export const NOTIFY_DISABLED_REASONS = ['gone', 'rejected', 'undeliverable', 'ex
 export type NotifyDisabledReason = (typeof NOTIFY_DISABLED_REASONS)[number];
 
 /**
- * Поле notify_url в inputSchema четырёх инструментов. Слов secret/token/
+ * Поле notify_url в inputSchema пишущих инструментов. Слов secret/token/
  * password латиницей здесь нет: описания уходят в OpenAPI и карточку A2A, а
  * их сторожа такие слова запрещают.
  */
@@ -57,7 +56,7 @@ export const notifyUrlField = z.preprocess(
     .optional(),
 );
 
-/** Фраза в описании четырёх инструментов. */
+/** Фраза в описании этих инструментов. */
 export const NOTIFY_TOOL_PHRASE = ' Необязательный notify_url — адрес вашего приёмника: при изменении заявки на него придёт подписанный POST (Standard Webhooks).';
 
 /** Как приёмнику проверить подпись и защититься от повтора — один текст на ответ инструмента, OpenAPI и /mcp. */
