@@ -22,6 +22,7 @@ import { platformAcceptsPayments } from '@/lib/payments/accepting';
 import { ChatLoginNote } from '@/components/kuzmich/ChatLoginNote';
 import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
 import { trackLeadSuccess } from '@/lib/analytics/lead-tracking';
+import { bookingFormToken } from '@/lib/bookings/form-token-client';
 
 // Страницы где виджет не нужен
 const HIDDEN_PATHS = ['/', '/kuzmich', '/hub/admin', '/hub/operator', '/planning', '/ai-assistant', '/sos', '/register', '/safety/offline'];
@@ -85,11 +86,13 @@ export function BookingWidget({ data, onDone }: { data: BookingFormData; onDone:
     if (!pdConsent) { setErr('Отметьте согласие на обработку персональных данных'); return; }
     setBusy(true); setErr(''); setNeedLogin(false);
     try {
+      const formToken = await bookingFormToken(Number(data.tourId));
       const res = await fetch('/api/hub/bookings/create', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Vedar-Client': 'kuzmich-widget' },
         body: JSON.stringify({
           tour_id: data.tourId,
+          form_token: formToken,
           tourist_name: name.trim(),
           tourist_phone: phone.trim(),
           tourist_email: email.trim() || undefined,

@@ -51,6 +51,8 @@ beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     const u = String(url);
+    // Вход просрочен: токена формы сервер не даёт, и форма узнаёт об этом от двери брони (#4477).
+    if (u === '/api/hub/bookings/form-token') return new Response(JSON.stringify({ code: 'login_required' }), { status: 401 });
     if (DOORS.test(u)) { refused += 1; return new Response(JSON.stringify({ code: 'login_required', error: 'войдите' }), { status: 401 }); }
     if (u.startsWith('/api/p/')) return new Response(JSON.stringify(SELECTION));
     if (u === '/api/requests/pending') {

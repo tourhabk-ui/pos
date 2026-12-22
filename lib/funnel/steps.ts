@@ -121,7 +121,7 @@ export const BOOKING_REJECT_REASONS = [
   'PRICE_UNKNOWN',        // суммы нет: группа вне ступеней цены или у тура цены нет
   'DUPLICATE',            // у аккаунта уже есть живая бронь на этот тур и дату
   'DATE_PAST',           // дата в прошлом (проверка формы сайта)
-  'GUEST_EMAIL_REQUIRED', // гость без e-mail (форма сайта)
+  'GUEST_EMAIL_REQUIRED', // гость без e-mail — только в истории: с 14.12 гостевой брони нет
   'INVALID_FORM',         // форма не прошла проверку схемы
   'SERVER_ERROR',         // сбой сервера при заведении брони
 ] as const;

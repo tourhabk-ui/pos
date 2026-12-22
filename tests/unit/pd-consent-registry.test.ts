@@ -246,9 +246,10 @@ describe('сервер записывает согласие, а не тольк
 
   it('бронь: согласие в схеме опционально — у вошедшего «не спрашивали» ≠ «отказано»', () => {
     const src = read('app/api/hub/bookings/create/route.ts');
-    // Жёсткое z.literal(true) потребовало бы галочку и у вошедшего, которого
-    // роут сознательно пропускает. Аноним без `true` получает 400 кодом роута
-    // на любой из пяти поверхностей — это держит bookings-create-user-id.
+    // Жёсткое z.literal(true) потребовало бы галочку там, где о ней не
+    // спрашивали. Анонима дверь не пускает вовсе (lead-login-gate), а вызов без
+    // токена формы брони не создаёт: согласие даёт человек на /confirm
+    // (booking-direct-call-auto-confirm).
     expect(src).not.toMatch(/pd_consent:\s*z\.literal\(true\)/);
     expect(src).toMatch(/pd_consent:\s*z\.boolean\(\)\.optional\(\)/);
     expect(src).toContain('buildConsentRecord');
