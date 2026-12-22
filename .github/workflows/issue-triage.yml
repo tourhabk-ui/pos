@@ -90,7 +90,10 @@ jobs:
           # Задачи наблюдения за сайтами партнёров (метка partner-site) адресованы
           # человеку тем workflow, что их заводит, и в зарубежную разметку не идут
           # (ревью безопасности на #4174, 05.12).
-          gh issue list --state open --search '-label:triaged -label:partner-site' --limit 100 --json number,title,body,author > .agent-out/issues.json
+          # Предложения разведки (метка scout-proposal) собраны из чужих лент и ждут
+          # метку руки от человека. Разбор ставил бы agent-proposal сам, и текст из
+          # чужой ленты запускал бы руку с правом записи (ревью #4508, 23.12).
+          gh issue list --state open --search '-label:triaged -label:partner-site -label:scout-proposal' --limit 100 --json number,title,body,author > .agent-out/issues.json
           COUNT=$(jq 'length' .agent-out/issues.json)
           echo "count=$COUNT" >> "$GITHUB_OUTPUT"
           echo "numbers=$(jq -c 'map(.number)' .agent-out/issues.json)" >> "$GITHUB_OUTPUT"

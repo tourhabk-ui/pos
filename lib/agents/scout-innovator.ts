@@ -23,6 +23,9 @@ import { agentMemory } from '@/lib/agents/memory/agent-memory';
 import type { ChatMessage } from '@/lib/ai/prompts';
 import { repairTelegramHtml } from '@/lib/notifications/telegram-html';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
+import { scrubInjectionLines } from '@/lib/agents/evo/memory-guard';
+import { wrapUntrusted } from '@/lib/ai/untrusted';
+import { redactPII } from '@/lib/security/pii-redact';
 import { loadRepoFiles, apiRoutesFromFiles, realFileListForPrompt, validateProposalPaths } from '@/lib/agents/scout-path-guard';
 import { buildProposalIssue, scoutAutoPrEnabled, HAND_LABEL, SCOUT_PROPOSAL_LABEL } from '@/lib/agents/scout-proposal-issue';
 import { loadPlatformWeekStats, platformWeekLine, platformWeekPromptLines, type PlatformWeekRead } from '@/lib/agents/platform-week-stats';
@@ -217,6 +220,17 @@ export function parseProposalsResponse(raw: string): { proposals: StructuredProp
  */
 export { salvageTruncatedArray };
 
+/**
+ * Разведка для промпта. Это пересказ чужих лент (RSS, Telegram, X): строки,
+ * которые командуют моделью, снимаются, телефоны и почта чистятся до отправки
+ * за границу — и до обрезки, иначе половина номера прошла бы мимо чистки.
+ */
+export function intelForPrompt(pages: ReadonlyArray<{ slug: string; compiled_truth: string | null }>): string {
+  return pages
+    .map((p) => `[${p.slug}]\n${redactPII(scrubInjectionLines(p.compiled_truth ?? '')).slice(0, 300)}`)
+    .join('\n\n---\n\n');
+}
+
 /** Экспорт для тестов: зовётся только из runScoutInnovator ниже. */
 export async function generateStructuredProposals(
   repoContext: string,
@@ -282,7 +296,7 @@ ${repoContext}
 ${apiRoutesSection}
 
 === РАЗВЕДДАННЫЕ ИЗ BRAIN ===
-${intelContext}
+${wrapUntrusted('разведка', intelContext)}
 
 === СТАТИСТИКА ПЛАТФОРМЫ ЗА 7 ДНЕЙ ===
 ${platformWeekPromptLines(platformStats).join('\n')}
@@ -603,9 +617,7 @@ export async function runScoutInnovator(
   }
 
   // 3. Строим контекст
-  const intelContext = allPages
-    .map(p => `[${p.slug}]\n${(p.compiled_truth ?? '').slice(0, 300)}`)
-    .join('\n\n---\n\n');
+  const intelContext = intelForPrompt(allPages);
 
   const repoContext = [
     codebaseRules ? `=== ПРАВИЛА КОДОВОЙ БАЗЫ (CLAUDE.md) ===\n${codebaseRules}` : '',

@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { formatEpisodesForSynthesis, parseInsights } from '@/lib/agents/memory-reflector';
+import { hasPII } from '@/lib/security/pii-redact';
 import type { MemoryEntry } from '@/lib/agents/memory/agent-memory';
 
 function entry(value: Record<string, unknown>, over: Partial<MemoryEntry> = {}): MemoryEntry {
@@ -40,6 +41,15 @@ describe('formatEpisodesForSynthesis', () => {
     expect(out).toContain('travel_tech (notable) — Туристы чаще бронируют через ИИ-агентов');
     expect(out).not.toMatch(/проверить MCP|обновить фид|object Object/);
     expect(out).toContain('2026-06-29');
+  });
+
+  it('телефон и почта из сводки в корпус модели не попадают', () => {
+    const out = formatEpisodesForSynthesis([
+      entry({ domain: 'local', summary: 'Сплав 13000 рублей, звонить +79990000000, почта test@example.com' }),
+      entry({ group_title: 'Гиды', signals: ['места есть, +7 999 000-00-00'] }),
+    ]);
+    expect(out).toContain('13000');
+    expect(hasPII(out)).toBe(false);
   });
 
   it('служебная отметка дайджеста (только числа) материалом не считается', () => {
