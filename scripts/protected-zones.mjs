@@ -417,8 +417,10 @@ export function openedBy(file) {
   /** @type {string[]} */
   const url = [];
   for (const seg of segments) {
-    if (/^(\(.*\)|@.*)$/.test(seg)) continue;
-    const caught = /^((?:\(\.{1,3}\))+)(.+)$/.exec(seg);
+    // Буквально как у Next.js (normalizeAppPath): точка в регулярке не видит
+    // переноса строки, а в имени папки он допустим (ревью #4513).
+    if ((seg.startsWith('(') && seg.endsWith(')')) || seg.startsWith('@')) continue;
+    const caught = /^((?:\(\.{1,3}\))+)([^]+)$/.exec(seg);
     if (caught) {
       for (const up of caught[1].match(/\(\.+\)/g) ?? []) {
         if (up === '(...)') url.length = 0;

@@ -544,7 +544,8 @@ describe('реестр зон против репозитория и CLAUDE.md �
     'pages/api/bookings/[id].ts': 'payments', 'lib/agents/pulse.ts': 'limiters', 'scripts/protected-zones.js': 'zones-gate',
     'app/feed/news/(...)register/page.tsx': 'trip-watch', 'app/(.)return/page.tsx': 'trip-watch', 'app/feed/(..)watch/page.tsx': 'trip-watch',
     'app/feed/@modal/(..)register/page.tsx': 'trip-watch', 'app/a/b/(..)(..)auth/login/page.tsx': 'auth-doors',
-    'app/(..)(g)/api/auth/x/route.ts': 'auth-doors', 'app/((g))/api/payments/route.ts': 'payments',
+    'app/(x\u2028y)/api/auth/x/route.ts': 'auth-doors', 'app/(x\ny)/api/payments/route.ts': 'payments', 'app/@s\u2029t/api/safety/sos/route.ts': 'sos',
+    'app/news/(x\u2028y)/(..)register/page.tsx': 'trip-watch', 'app/(..)(g)/api/auth/x/route.ts': 'auth-doors', 'app/((g))/api/payments/route.ts': 'payments',
   };
 
   it('копия защищённого файла — та же зона, и без слова владельца красная', () => {
