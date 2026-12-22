@@ -1,9 +1,11 @@
 {
-  "note": "22.12. ТОЛЬКО ЧТЕНИЕ: перепись A2A за 7 суток после #4490 — наши отказы (client_blocked / client_rate_limited) отдельно от ошибок протокола (слово владельца 22.12 «да, запусти»)",
-  "run": 217,
-  "why": "Прогон 215 показал Oliver-World-Agent-Network первым среди внешних с 4723 «ошибками протокола»; это наши отказы 403 по чёрному списку. После #4490 (c5725d2, на проде с 15:46 UTC) ждём: его строки в client_blocked, protocol_errors внешних без них, external_without_refused — настоящий спрос A2A.",
+  "note": "22.12. ТОЛЬКО ЧТЕНИЕ: первая автозапись итога в issue после #4504 (слово владельца 22.12 «действуй»)",
+  "run": 218,
+  "why": "После #4504 (58ee8e0) шаг Record result должен сам записать итог комментарием в issue «Журнал прогонов prod-check». Ждём: issue заведена, комментарий есть; в a2a-census и mcp-census есть kind_rule и time_zone (id у переписей разные), в mcp-census есть named_like_ours, в agent-entry-census есть time_zone.",
   "urls": [
-    "https://vedarai.ru/api/cron/a2a-census?days=7"
+    "https://vedarai.ru/api/cron/a2a-census?days=7",
+    "https://vedarai.ru/api/cron/mcp-census?days=7",
+    "https://vedarai.ru/api/cron/agent-entry-census?days=7"
   ],
   "run217_result": "22.12, 20:20 UTC (прогон Diag 238): a2a-census?days=7 HTTP 200 после #4490 (на проде с 15:46 UTC). Разделение сработало: Oliver-World-Agent-Network — 4609 запросов, все client_blocked (наши отказы 403 по чёрному списку с 13.12), protocol_errors у него 0, сообщений 0; в external_refused он один. Внешних по журналу 19 агентов / 5430 запросов, без отказанных (external_without_refused) — 18 агентов / 821 запрос: чтений визитки 744 (из них 734 — «браузер»), ошибок протокола 33, сообщений 46 (18 текстом, 26 с инструментом), выполнено 42, отклонено 2. Инструменты внешних: get_tours 4, search 3, availability/details/volcano/weather по 2; пишущих вызовов 1, выполнено 0. Настоящий спрос A2A за неделю — несколько десятков сообщений, почти все от «не представился» (29). Между прогонами 215 и 217 влит #4487: боты каталогов и мониторы (A2AP-Indexer 872, SealKeeperBot 226, AgenstryBot 56, LocalMarkProtocolCheck, TreatyAgentsBot и ещё ~20 имён) теперь род probe, поэтому проб 26 агентов / 1363 запроса против 7 / 57 в 215 — это смена правила рода, не смена трафика. client_rate_limited за окно 0: предел на клиента никто не выбирал. Ошибки протокола внешних (33) — Roi 8, agent-tools.cloud-a2a 7, Maps-bot 4, браузер 3, BrickBlueBot 3, hultra-link 3, pv-research 3, по одной у LAtlas и ziwei-rpc.",
   "run216_result": "Итог прогона 216 (22.12, доля китайских клиентов за 30 суток и язык запросов MCP, #4483) — у другой сессии, сюда не перенесён.",
