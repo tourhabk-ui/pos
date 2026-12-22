@@ -29,7 +29,7 @@ import { PROBE_PARAMS, probeCallSql } from '@/lib/mcp/probe-clients';
 import { WRITE_TOOL_NAMES, CHANGE_TOOL_NAMES } from '@/lib/mcp/public-tools';
 import { clientRegion, CHINA_REGION_LABEL } from '@/lib/mcp/china-clients';
 import { RU_REGION_LABEL } from '@/lib/mcp/ru-clients';
-import { LOCALIZABLE_FIELDS, LOCALIZABLE_TOOLS, queryLangSql } from '@/lib/mcp/query-lang';
+import { queryLangSql } from '@/lib/mcp/query-lang';
 import { WRONG_TOOL_ERROR_CODES, buildFunnelSummary } from '@/lib/mcp/census-wrong-tool';
 
 export const dynamic = 'force-dynamic';
@@ -237,14 +237,13 @@ export async function GET(req: NextRequest) {
         ORDER BY COUNT(*) DESC, 1 ASC, 2 ASC`, [...p, writeTools, [...WRONG_TOOL_ERROR_CODES]])).rows),
 
     // На каком языке спрашивают (#4483). Сам текст запроса наружу не идёт:
-    // только язык, число вызовов и суточных клиентов. Судятся поля, где человек
-    // пишет словами, — те же, что переводит слой языка; `id` у fetch и даты в
-    // счёт не идут, иначе номер записи латиницей был бы «английским».
+    // только язык, число вызовов и суточных клиентов. У fetch аргумент — всегда
+    // номер записи, языка у него нет.
     measure('query_langs_external', async () => (await pool.query<{ lang: string; calls: string; caller_days: string }>(
-      `SELECT CASE WHEN t.tool = ANY($5::text[]) AND t.arg_key = ANY($6::text[]) THEN ${queryLangSql('t.arg_value')} ELSE 'no_text' END AS lang,
+      `SELECT CASE WHEN t.tool = 'fetch' THEN 'no_text' ELSE ${queryLangSql('t.arg_value')} END AS lang,
               COUNT(*) AS calls, COUNT(DISTINCT t.caller_hash) AS caller_days
          FROM mcp_tool_calls t WHERE ${W} AND t.is_self = FALSE AND NOT ${PROBE}
-        GROUP BY 1 ORDER BY COUNT(*) DESC, 1 ASC`, [...p, [...LOCALIZABLE_TOOLS], [...LOCALIZABLE_FIELDS]])).rows),
+        GROUP BY 1 ORDER BY COUNT(*) DESC, 1 ASC`, p)).rows),
   ]);
 
   const failed = ([
@@ -337,7 +336,7 @@ export async function GET(req: NextRequest) {
       'вызовы неотличимы от внешних; до error_code_since у ошибок нет причины; ' +
       'до refused_since отказ по входу писался как execution. ' +
       'caller_days — человеко-дни суточного hash, не люди. ' +
-      'query_langs_external: no_text — у вызова нет поля, где человек пишет словами, или значение скрыто, other — одни цифры и знаки; ' +
+      'query_langs_external: no_text — аргумента нет, значение скрыто или это номер записи, other — одни цифры и знаки; ' +
       'доля языка считается от ru + en + zh. Агент может перевести вопрос человека до вызова, а вид тура часто называет словом из схемы.',
     duration_ms: Date.now() - startedAt,
   });

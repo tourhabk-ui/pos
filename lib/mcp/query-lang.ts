@@ -42,17 +42,19 @@ export function detectQueryLang(text: string): QueryLang {
 
 /**
  * То же правило языка — выражением SQL для журнала вызовов (перепись
- * mcp-census, #4483). `no_text` — аргумента нет, его значение скрыто
- * (lib/mcp/call-reason) или это адрес записи латиницей («avacha-5»,
- * «tour:62»): языка у них нет. `col` — имя колонки из кода, не
- * ввод. Совпадение с detectQueryLang держит настоящая база —
- * tests/integration/mcp-failure-refusal.pg.test.ts.
+ * mcp-census, #4483). Иероглифы и кириллица — всегда речь человека, под каким
+ * бы именем аргумент ни пришёл. Латиницей пишут и номера записей, поэтому
+ * строка, где в каждом слове есть цифра, «:» или «_» («tour:62; tour:70»), —
+ * `no_text`; «Petropavlovsk-Kamchatsky» и «4 day trek» — английский. Туда же
+ * аргумент, которого нет или значение которого скрыто (lib/mcp/call-reason).
+ * `col` — имя колонки из кода, не ввод. Совпадение с detectQueryLang держит
+ * настоящая база — tests/integration/mcp-failure-refusal.pg.test.ts.
  */
 export function queryLangSql(col: string): string {
-  return `CASE WHEN ${col} IS NULL OR BTRIM(${col}) = '' OR ${col} LIKE '%[скрыто]%'
-                 OR BTRIM(${col}) ~ '^[A-Za-z0-9]+([-_:][A-Za-z0-9]+)+$' THEN 'no_text'
+  return `CASE WHEN ${col} IS NULL OR BTRIM(${col}) = '' OR ${col} LIKE '%[скрыто]%' THEN 'no_text'
                WHEN ${col} ~ '[\u3400-\u9fff]' THEN 'zh'
                WHEN ${col} ~ '[а-яёА-ЯЁ]' THEN 'ru'
+               WHEN ${col} ~ '[a-zA-Z]' AND ${col} ~ '^[;,[:space:]]*([^;,[:space:]]*[0-9:_][^;,[:space:]]*[;,[:space:]]*)+$' THEN 'no_text'
                WHEN ${col} ~ '[a-zA-Z]' THEN 'en'
                ELSE 'other' END`;
 }

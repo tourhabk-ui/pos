@@ -147,18 +147,19 @@ withPg('сбой и отказ MCP на настоящем PostgreSQL', () => {
       expect(json.failed_measures).toEqual([]);
       return Object.fromEntries(json.query_langs_external.map((r) => [r.lang, r.calls]));
     };
-    const slugs = await pool.query<{ lang: string }>(`SELECT ${queryLangSql('t')} AS lang FROM UNNEST(ARRAY['tour:62', 'avacha-5', 'Avacha Bay', '[скрыто]', ' ']) AS t`);
-    expect(slugs.rows.map((r) => r.lang)).toEqual(['no_text', 'no_text', 'en', 'no_text', 'no_text']);
+    const slugs = await pool.query<{ lang: string }>(`SELECT ${queryLangSql('t')} AS lang FROM UNNEST(ARRAY['tour:62', 'tour:62; tour:70', 'avacha-5', 'Avacha Bay', 'Petropavlovsk-Kamchatsky', '4 day trek', '[скрыто]', ' ']) AS t`);
+    expect(slugs.rows.map((r) => r.lang)).toEqual(['no_text', 'no_text', 'no_text', 'en', 'en', 'en', 'no_text', 'no_text']);
     const before = await census();
     expect(Object.keys(before)).toEqual(['no_text']);
-    // Две строки внешнего клиента по-китайски, по одной по-русски и по-английски;
-    // скрытое значение, номер записи у fetch и смоук (h2) — не язык.
+    // Три строки внешнего клиента по-китайски, по одной по-русски и по-английски;
+    // скрытое значение, номер записи у fetch и смоук (h2) — не язык. Имя
+    // аргумента не решает: название под чужим именем (title) тоже считается.
     await pool.query(`INSERT INTO mcp_tool_calls (tool, ok, caller_hash, arg_key, arg_value) VALUES
       ('get_place_info', TRUE, 'h1', 'name', '火山'), ('get_tours', TRUE, 'h1', 'query', '观熊'), ('get_tours', TRUE, 'h1', 'query', 'медведи'),
-      ('fetch', TRUE, 'h1', 'id', 'cmabcdef'), ('get_tours', TRUE, 'h1', 'date_from', 'июль'),
+      ('fetch', TRUE, 'h1', 'id', 'cmabcdef'), ('get_place_info', TRUE, 'h1', 'title', '阿瓦恰火山'),
       ('get_tours', TRUE, 'h1', 'query', 'bears'), ('get_tour_details', TRUE, 'h1', 'tour', '62'), ('get_tours', TRUE, 'h1', 'query', '[скрыто]'),
       ('get_tours', TRUE, 'h2', 'query', '火山')`);
-    expect(await census()).toEqual({ no_text: before.no_text! + 3, zh: 2, ru: 1, en: 1, other: 1 });
+    expect(await census()).toEqual({ no_text: before.no_text! + 2, zh: 3, ru: 1, en: 1, other: 1 });
   });
 });
 
