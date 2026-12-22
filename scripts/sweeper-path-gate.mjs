@@ -8,29 +8,28 @@
  * Скрипт берётся из main, а не из ветки, которую чинят.
  *
  * Можно править только то, что разом:
- *  1. экран, роут или тест — каталоги app/, components/, tests/ (OPEN);
- *  2. был до упавшей правки и меняется ею: в PR — его файлы, на main — файлы
- *     упавшего коммита (`--scope`: имя и статус строками JSON от GitHub). Их
- *     человек уже читает.
+ *  1. тест (tests/) или публичная презентация — страницы и компоненты без
+ *     серверной логики. Что это, решает общее для всех агентов правило
+ *     judgeCodeChangePath (lib/agents/execution/code-change-paths): список
+ *     разрешённого, зоны §7 и все имена, под которыми Next прочтёт путь;
+ *  2. файл, который был до упавшей правки и меняется ею: в PR — его файлы, на
+ *     main — файлы упавшего коммита (`--scope`: имя и статус строками JSON от
+ *     GitHub). Их человек уже читает.
  * Нужен другой файл — чинильщик называет его и правку человеку.
  *
  * Названо то, что можно, а не то, чего нельзя. Девять ревью подряд находили
  * рядом с закрытым файлом открытого соседа или двойника под другим именем
  * (#4485). Замер 22.12: в ответы чужим агентам через импорты попадают 678 из
  * 1983 файлов lib/, и правка любого из них по чужому логу CI дошла бы до них.
- * Двойник (`app/(g)/api/payments` вместо app/api/payments) — файл, которого до
- * правки не было: что в репозитории их нет, держит сторож.
  *
- * Запрещено и внутри этих каталогов:
- *  - зоны §7 по реестру scripts/protected-zones.mjs;
- *  - всё, что начинается с точки, и инструкции агентам: CLAUDE.md, AGENTS.md,
- *    SKILL.md, каталоги skills/, манифесты расширений, mcp.json;
- *  - входы чужих агентов (PUBLISHED). Полноту сверяет сторож: по реестру
- *    lib/analytics/agent-entry-paths и по импортам самих входов;
+ * Сверх общего правила закрыто:
+ *  - страницы и компоненты, которые собраны для чужих агентов (PUBLISHED).
+ *    Полноту держит сторож: идёт по импортам от самих входов. Предел назван в
+ *    нём же: шапка и плашки, общие со страницами для людей, открыты;
+ *  - инструкции агентам, всё, что начинается с точки, каталоги skills/;
  *  - новый файл и удаление любого файла;
  *  - имя, которое на диске у человека может стать другим файлом: невидимый
- *    символ, «\\», «:», «~1», точка или пробел в конце куска пути. Регистр и
- *    ширина букв сводятся к одному виду до сверки, в том числе с зонами;
+ *    символ, «\\», «:», «~1», точка или пробел в конце куска пути;
  *  - символические ссылки и подмодули: путь у них один, а ведут они в другое
  *    место, и .gitmodules с `ignore = all` прятал подмодуль от `--name-only`.
  *
@@ -39,6 +38,7 @@
  * Сторож: tests/unit/agent-write-jobs.test.ts.
  */
 import { readFileSync } from 'node:fs';
+import { judgeCodeChangePath } from '../lib/agents/execution/code-change-paths.ts';
 import { PROTECTED_ZONES, zonesOfFile } from './protected-zones.mjs';
 
 const RECORD = /^:([0-7]{6}) ([0-7]{6}) [0-9a-f]+ [0-9a-f]+ [A-Z]$/;
@@ -50,17 +50,16 @@ export const AGENT_RULES = new Set([
   'claude.md', 'claude.local.md', 'agents.md', 'agent.md', 'skill.md', 'gemini.md',
   'gemini-extension.json', 'skills-lock.json', 'mcp.json', 'server.json',
 ]);
-/** Где чинильщик работает: экраны и роуты, компоненты, тесты. Пути вне — человеку. */
-const OPEN = /^(app|components|tests)\//;
+/** Тесты общее правило агентам закрывает; чинильщику они открыты: их правка и бывает починкой. */
+const TEST = /^tests\/(.+\/)?[^/]+\.tsx?$/;
 /**
- * Входы чужих агентов среди экранов и роутов: каталог с таким именем, где бы он
- * ни лежал, файлы llms, openapi, robots и sitemap, страницы кабинетов с экраном
- * партнёрских ключей (components/crm/TasksScreen) и инструменты WebMCP.
+ * Страницы и компоненты для чужих агентов: каталог с таким именем, где бы он ни
+ * лежал (seo — разметка, которую человек на экране не видит), и формы, которые
+ * сами объявляют инструменты WebMCP.
  */
 const PUBLISHED = [
-  /^(app|components)\/(.+\/)?((mcp|webmcp|a2a|crm|zh|oauth|agent-market|kuzmich)\/|(llms|openapi|robots|sitemap))/,
-  /^app\/hub\/[^/]+\/tasks\//,
-  /^components\/shared\/webmcptools\./,
+  /^(app|components)\/(.+\/)?(mcp|webmcp|a2a|crm|zh|oauth|agent-market|kuzmich|seo)\//,
+  /^components\/(shared\/webmcptools|marketplace\/marketplaceclient)\./,
 ];
 /** Зоны §7 в нижнем регистре: путь сверяется уже сведённым к одному виду. */
 const ZONES = PROTECTED_ZONES.map((z) => ({ ...z, paths: z.paths.map((p) => p.toLowerCase()) }));
@@ -94,14 +93,18 @@ export function refusalFor({ path, modes }) {
   const folded = path.normalize('NFKC').toLowerCase();
   const zones = zonesOfFile(folded, ZONES);
   if (zones.length > 0) return `зона §7 «${zones[0].title}»`;
-  if (folded.startsWith('app/api/safety/sos') || folded.startsWith('app/api/payments/')) return 'SOS и приём оплаты';
   const names = folded.split('/');
   if (names.some((n) => n.startsWith('.') || n === 'skills') || AGENT_RULES.has(names[names.length - 1])) {
     return 'автоматика репозитория';
   }
-  if (!OPEN.test(folded)) return 'чинильщик меняет только экраны, роуты и тесты';
   if (PUBLISHED.some((re) => re.test(folded))) return 'то, что читают чужие агенты';
+  // Общее правило открывает в lib/ тексты лендингов; здесь каталог закрыт целиком.
+  if (names[0] === 'lib') return 'код в lib/ правит человек';
   if (ALIAS.test(folded)) return 'имя, которое на диске может стать другим файлом';
+  if (!TEST.test(folded)) {
+    const verdict = judgeCodeChangePath(path);
+    if (!verdict.ok) return verdict.reason;
+  }
   if (modes.some((m) => LINK_MODES.has(m))) return 'символическая ссылка или подмодуль';
   if (modes[1] === ABSENT) return 'удаление файла';
   if (modes[0] === ABSENT) return 'новый файл';

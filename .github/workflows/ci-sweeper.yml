@@ -381,8 +381,9 @@ jobs:
                          (или issue для main).
 
             ══ ГРАНИЦЫ (нарушение = остановись и позови человека) ══
-            Менять можно только экраны, роуты и тесты (app/, components/,
-            tests/), которые были в main и которые меняет сама упавшая правка
+            Менять можно только тесты (tests/) и страницы с компонентами без
+            серверной логики (app/**/page.tsx, _*Client.tsx, components/), которые
+            были в main и которые меняет сама упавшая правка
             (список — .agent-out/touched.txt). Тест не из списка не правь:
             ослабить проверку — не починка. Новых файлов не создавай.
             Корень в другом файле — НЕ чини, исход diagnose: в summary назови
@@ -391,8 +392,8 @@ jobs:
             scripts/protected-zones.mjs: вход, оплата, SOS, middleware.ts и
             другие), CLAUDE.md, AGENTS.md или что-то с точки в имени (.github/,
             .claude/, .husky/, .mcp.json…) — НЕ чини, исход diagnose. Так же —
-            если нужны правка в lib/, входа чужих агентов (app/mcp, app/zh,
-            llms, openapi и другие), новый файл или удаление файла.
+            если нужны правка в lib/, в роуте (app/api, route.ts), страницы для
+            чужих агентов (app/mcp, app/zh), новый файл или удаление файла.
             Такую правку работа после тебя всё равно не запушит.
 
             ЗАПРЕЩЕНО В КОДЕ (правила репозитория):
@@ -530,8 +531,14 @@ jobs:
           sparse-checkout: |
             scripts/protected-zones.mjs
             scripts/sweeper-path-gate.mjs
+            lib/agents/execution/code-change-paths.ts
           sparse-checkout-cone-mode: false
           persist-credentials: false
+
+      # Сторож путей зовёт общее правило на TypeScript: Node 22 читает его сам.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
 
       - name: Вывод агента — из его работы
         uses: actions/download-artifact@v8

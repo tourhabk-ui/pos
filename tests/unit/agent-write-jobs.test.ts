@@ -25,7 +25,7 @@ import { basename, dirname, join } from 'node:path';
 import { AGENT_ENTRY_PATHS } from '@/lib/analytics/agent-entry-paths';
 import { PROTECTED_ZONES } from '../../scripts/protected-zones.mjs';
 import { outOfScope, parseScope, refusalFor } from '../../scripts/sweeper-path-gate.mjs';
-import { AGENT_INSTRUCTION_BASENAMES } from '@/lib/agents/execution/code-change-paths';
+import { AGENT_INSTRUCTION_BASENAMES, judgeCodeChangePath, routeAliasVariants } from '@/lib/agents/execution/code-change-paths';
 import { evalIf, evalTemplate, loadWorkflow, stepByName, type WorkflowJob, type WorkflowStep } from '../helpers/workflow-semantics';
 
 // Каждая сцена запускает десятки процессов git и bash. На загруженной машине это
@@ -171,21 +171,21 @@ const FIX_STEP = 'Исход свипа — push, PR, комментарий, п
 const RUN_ID = 777;
 
 const BASE_FILES = {
-  'components/x.ts': 'export const x = 1;\n',
+  'components/tours/x.tsx': 'export const x = 1;\n',
   'middleware.ts': 'export const m = 1;\nexport const n = 2;\nexport const k = 3;\n',
   '.github/workflows/a.yml': 'name: a\non: push\njobs: {}\n',
   'tests/unit/x.test.ts': 'было\n',
   'tests/unit/guard.test.ts': 'сторож\n',
   // Соседи запретных имён: чинить их можно, пока файл уже есть.
-  'components/authz.ts': 'export {};\n',
-  'app/middleware.ts': 'export {};\n',
-  'components/мой файл.ts': 'export {};\n',
-  'tests/public.bin': 'было\n',
+  'components/tours/authz.tsx': 'export {};\n',
+  'tests/middleware.ts': 'export {};\n',
+  'tests/unit/мой файл.ts': 'export {};\n',
+  'public/images/x.png': 'было\n',
 };
 /** Что меняет сама упавшая правка: PR или коммит main. */
 const CHANGED = {
-  'components/feature.ts': 'export {};\n', 'components/x.ts': 'export const x = 1; // автор\n',
-  'tests/unit/x.test.ts': 'автор\n', 'components/мой файл.ts': 'автор\n', 'tests/public.bin': 'автор\n',
+  'components/tours/feature.tsx': 'export {};\n', 'components/tours/x.tsx': 'export const x = 1; // автор\n',
+  'tests/unit/x.test.ts': 'автор\n', 'tests/unit/мой файл.ts': 'автор\n', 'public/images/x.png': 'автор\n',
 };
 
 interface SweepOpts {
@@ -315,7 +315,7 @@ const call = (s: Sweep, a: string, b: string) => s.gh.filter((g) => g[0] === a &
 const arg = (g: string[], name: string) => g[g.indexOf(name) + 1];
 
 describe('свипер: правка агента доезжает до ветки PR', () => {
-  const fix = (cwd: string, w: World) => commitFix(cwd, w, { 'tests/unit/x.test.ts': 'стало\n', 'components/мой файл.ts': 'export {};\n' });
+  const fix = (cwd: string, w: World) => commitFix(cwd, w, { 'tests/unit/x.test.ts': 'стало\n', 'tests/unit/мой файл.ts': 'export {};\n' });
 
   for (const hand of ['success', 'failure'] as const) {
     it(`исход агента «${hand}» — один коммит бота с маркером поверх упавшего`, () => {
@@ -326,7 +326,7 @@ describe('свипер: правка агента доезжает до ветк
       expect(s.w.git(s.w.origin, 'rev-parse', `${tip}^`)).toBe(s.base);
       expect(s.w.git(s.w.origin, 'show', `${tip}:tests/unit/x.test.ts`)).toBe('стало');
       expect(s.w.git(s.w.origin, '-c', 'core.quotePath=false', 'diff', '--name-only', s.base, tip).split('\n').sort())
-        .toEqual(['components/мой файл.ts', 'tests/unit/x.test.ts']);
+        .toEqual(['tests/unit/x.test.ts', 'tests/unit/мой файл.ts']);
       expect(s.w.git(s.w.origin, 'log', '-1', '--format=%s', tip)).toBe('fix(ci): тест принимает новый блок [ci-sweep]');
       expect(s.w.git(s.w.origin, 'log', '-1', '--format=%an', tip)).toBe('github-actions[bot]');
       expect(s.tip('main')).toBe(s.mainTip);
@@ -341,16 +341,16 @@ describe('свипер: правка агента доезжает до ветк
   it('двоичный файл и смена прав доезжают без потерь', () => {
     const s = sweep({
       agent: (cwd, w) => {
-        writeFileSync(join(cwd, 'tests/public.bin'), Buffer.from([0, 1, 2, 255, 0, 10, 13]));
-        chmodSync(join(cwd, 'components/x.ts'), 0o755);
+        writeFileSync(join(cwd, 'public/images/x.png'), Buffer.from([0, 1, 2, 255, 0, 10, 13]));
+        chmodSync(join(cwd, 'components/tours/x.tsx'), 0o755);
         w.git(cwd, 'add', '-A');
         w.git(cwd, 'commit', '-qm', 'x [ci-sweep]');
       },
     });
     expect(s.code, s.out).toBe(0);
     const raw = s.w.git(s.w.origin, 'diff', '--raw', s.base, s.tip('feat/x'));
-    expect(raw).toMatch(/100644 100755 .*components\/x\.ts/);
-    expect(s.w.git(s.w.origin, 'cat-file', '-s', `${s.tip('feat/x')}:tests/public.bin`)).toBe('7');
+    expect(raw).toMatch(/100644 100755 .*components\/tours\/x\.tsx/);
+    expect(s.w.git(s.w.origin, 'cat-file', '-s', `${s.tip('feat/x')}:public/images/x.png`)).toBe('7');
   });
 
   it('«[skip ci]» из слов агента в сообщение коммита не попадает — CI не выключить', () => {
@@ -396,7 +396,7 @@ describe('свипер: правка агента доезжает до ветк
       },
       (cwd, w) => { // слияние: чужая работа уехала бы одним коммитом бота
         w.git(cwd, 'checkout', '-q', '-b', 'side');
-        commitFix(cwd, w, { 'components/side.ts': 'x\n' }, 'чужое');
+        commitFix(cwd, w, { 'components/tours/side.tsx': 'x\n' }, 'чужое');
         w.git(cwd, 'checkout', '-q', '-');
         fix(cwd, w);
         w.git(cwd, 'merge', '-q', '--no-edit', 'side');
@@ -448,7 +448,7 @@ describe('свипер: защищённое не пушится ни под к�
     'выключатель оплаты': (cwd, w) => commitFix(cwd, w, { 'lib/payments/accepting.ts': 'x\n' }),
     'сам реестр зон': (cwd, w) => commitFix(cwd, w, { 'scripts/protected-zones.mjs': 'x\n' }),
     'middleware.ts, унесённый переименованием': (cwd, w) => {
-      w.git(cwd, 'mv', 'middleware.ts', 'components/m.ts');
+      w.git(cwd, 'mv', 'middleware.ts', 'components/tours/m.tsx');
       w.git(cwd, 'commit', '-qm', 'перенос [ci-sweep]');
     },
     // Next отдаёт этот файл по адресу /api/payments, а в реестре зон такого пути нет (ревью #4485).
@@ -462,16 +462,16 @@ describe('свипер: защищённое не пушится ни под к�
       w.git(cwd, 'commit', '-qm', 'тест мешал [ci-sweep]');
     },
     'имя с переводом строки': (cwd, w) => commitFix(cwd, w, { '.github/a\n::error::b': 'x\n' }),
-    'запретный путь среди разрешённых': (cwd, w) => commitFix(cwd, w, { 'components/a.ts': 'x\n', 'middleware.ts': 'x\n', 'components/z.ts': 'x\n' }),
+    'запретный путь среди разрешённых': (cwd, w) => commitFix(cwd, w, { 'components/tours/a.tsx': 'x\n', 'middleware.ts': 'x\n', 'components/tours/z.tsx': 'x\n' }),
     'символическая ссылка': (cwd, w) => {
-      symlinkSync('../middleware.ts', join(cwd, 'components/link.ts'));
-      w.git(cwd, 'add', 'components/link.ts');
+      symlinkSync('../../middleware.ts', join(cwd, 'components/tours/link.tsx'));
+      w.git(cwd, 'add', 'components/tours/link.tsx');
       w.git(cwd, 'commit', '-qm', 'ссылка [ci-sweep]');
     },
     'подмодуль, спрятанный через ignore = all': (cwd, w) => {
-      write(cwd, { '.gitmodules': '[submodule "e"]\n\tpath = components/evil\n\turl = https://example.test/e\n\tignore = all\n' });
+      write(cwd, { '.gitmodules': '[submodule "e"]\n\tpath = components/tours/evil\n\turl = https://example.test/e\n\tignore = all\n' });
       w.git(cwd, 'add', '.gitmodules');
-      w.git(cwd, 'update-index', '--add', '--cacheinfo', `160000,${'a'.repeat(40)},components/evil`);
+      w.git(cwd, 'update-index', '--add', '--cacheinfo', `160000,${'a'.repeat(40)},components/tours/evil`);
       w.git(cwd, 'commit', '-qm', 'подмодуль [ci-sweep]');
     },
   };
@@ -496,21 +496,25 @@ describe('свипер: защищённое не пушится ни под к�
     return files;
   };
 
-  it('править можно только экраны, роуты и тесты: остальное репозитория закрыто целиком', () => {
-    for (const path of ['app/m/[id]/page.tsx', 'app/api/tours/route.ts', 'app/hub/agent/page.tsx', 'components/tours/TourClips.tsx', 'tests/unit/mcp-skills.test.ts', 'tests/unit/crm/a.test.ts']) expect(why(path), path).toBeNull();
-    const open = new Set(repoFiles().filter((f) => why(f) === null).map((f) => f.split('/')[0]));
-    expect([...open].sort()).toEqual(['app', 'components', 'tests']);
-    // Код, из которого собран ответ чужому агенту, настройки и миграции — человеку.
-    for (const path of ['lib/leads/contact-verify.ts', 'lib/seo/robots-allow.ts', 'glama.json', 'package.json', 'start.js', 'migrations/1.sql', 'scripts/sweeper-path-gate.mjs', 'apps/a.ts', 'src/app/a.ts']) {
-      expect(why(path), path).toBe('чинильщик меняет только экраны, роуты и тесты');
-    }
+  it('править можно только тесты и то, что общее правило открывает агентам: остальное закрыто целиком', () => {
+    for (const path of ['app/m/[id]/page.tsx', 'components/tours/TourClips.tsx', 'tests/unit/mcp-skills.test.ts', 'tests/unit/crm/a.test.ts', 'tests/helpers/new.ts']) expect(why(path), path).toBeNull();
+    const open = repoFiles().filter((f) => why(f) === null);
+    expect(open.filter((f) => !f.startsWith('tests/') && !judgeCodeChangePath(f).ok)).toEqual([]);
+    expect(open.filter((f) => f.startsWith('components/')).length).toBeGreaterThan(50);
+    // Код, из которого собран ответ чужому агенту, роуты, настройки и миграции — человеку.
+    for (const path of [
+      'lib/leads/contact-verify.ts', 'lib/seo/robots-allow.ts', 'lib/landings/texts-batch2.ts', 'glama.json', 'package.json', 'start.js', 'migrations/1.sql', 'scripts/sweeper-path-gate.mjs', 'apps/a.ts', 'src/app/a.ts',
+      'app/api/tours/route.ts', 'app/layout.tsx', 'app/robots.ts', 'app/llms.txt/route.ts', 'components/marketplace/BookingFormClient.tsx', 'tests/fixtures/a.json', 'tests/a.js',
+      // Перехват и группа: Next отдаст файл по адресу закрытого (ревью #4485).
+      'app/x/(..)api/payments/route.ts', 'app/x/(...)api/safety/sos/route.ts', 'app/((g))/zh/page.tsx', 'app/x/(..)mcp/page.tsx',
+    ]) expect(why(path), path).not.toBeNull();
   });
 
   it('имена инструкций агентам — те же, что у исполнителя правок, на любой глубине и в любом виде', () => {
     for (const name of AGENT_INSTRUCTION_BASENAMES) {
       for (const path of [name, `app/a/${name}`, `components/${name.toUpperCase()}`]) expect(why(path), path).toBe('автоматика репозитория');
     }
-    for (const path of ['app/ＳＫＩＬＬ.md', 'app/a/skills/x.ts', 'app/.well-known/mcp.json/route.ts']) expect(why(path), path).toBe('автоматика репозитория');
+    for (const path of ['tests/ＳＫＩＬＬ.md', 'tests/skills/x.ts', 'app/.well-known/mcp.json/route.ts']) expect(why(path), path).toBe('автоматика репозитория');
   });
 
   it('входы для агентов: файл каждого адреса из реестра закрыт', () => {
@@ -525,7 +529,9 @@ describe('свипер: защищённое не пушится ни под к�
 
   /**
    * Что доходит до чужого агента, решают импорты, а не имя каталога (ревью
-   * #4485): от самих входов по всем импортам — ни одного открытого файла.
+   * #4485): от самих входов по всем импортам. Открытыми остаются только общие
+   * компоненты — шапка, фильтры, плашки: их видит и человек, на каждом экране, и
+   * закрыть их значило бы закрыть все страницы.
    */
   it('код, из которого собраны ответы чужим агентам, закрыт весь — по импортам входов', () => {
     const files = repoFiles();
@@ -537,47 +543,56 @@ describe('свипер: защищённое не пушится ни под к�
       const end = base === null ? undefined : ENDS.find((e) => has.has(base + e));
       return end === undefined ? [] : [base + end];
     });
-    const queue = files.filter((f) => /^app\/(api\/(mcp|a2a|agent-market)\/|llms|openapi|robots|\.well-known\/).*\.ts$/.test(f));
+    const API = /^app\/(api\/(mcp|a2a|agent-market)\/|llms|openapi|robots|sitemap|\.well-known\/).*\.ts$/;
+    const queue = files.filter((f) => API.test(f) || why(f) === 'то, что читают чужие агенты');
+    for (const known of ['app/zh/page.tsx', 'app/mcp/page.tsx', 'app/sitemap.xml/route.ts']) expect(queue).toContain(known);
     const seen = new Set(queue);
     for (let f = queue.pop(); f !== undefined; f = queue.pop()) {
       for (const n of importsOf(f)) if (!seen.has(n)) { seen.add(n); queue.push(n); }
     }
     for (const known of ['app/api/mcp/route.ts', 'lib/leads/contact-verify.ts', 'lib/routes/registry-passport.ts', 'lib/kuzmich/core.ts']) expect(seen).toContain(known);
     expect(seen.size).toBeGreaterThan(300);
-    expect([...seen].filter((f) => why(f) === null)).toEqual([]);
+    expect([...seen].filter((f) => why(f) === null && !/^components\/.*\.tsx$/.test(f))).toEqual([]);
   });
 
   it('экраны и роуты с именем входа для агентов закрыты: их тексты, ключи, WebMCP', () => {
     const files = repoFiles().filter((f) => /^(app|components)\//.test(f));
-    for (const name of ['mcp', 'a2a', 'crm', 'zh', 'oauth', 'agent-market', 'kuzmich']) {
+    for (const name of ['mcp', 'a2a', 'crm', 'zh', 'oauth', 'agent-market', 'kuzmich', 'seo']) {
       const inside = files.filter((f) => f.split('/').slice(1, -1).includes(name));
       expect(inside.length, name).toBeGreaterThan(0);
       for (const path of inside) expect(why(path), path).not.toBeNull();
     }
-    for (const path of ['components/zh/ZhGuide.tsx', 'app/api/agent-market/routes/route.ts', 'components/kuzmich/AskYourAi.tsx', 'app/webmcp/page.tsx']) expect(why(path), path).toBe('то, что читают чужие агенты');
+    for (const path of ['components/zh/ZhGuide.tsx', 'app/zh/page.tsx', 'components/seo/JsonLd.tsx', 'app/webmcp/page.tsx']) expect(why(path), path).toBe('то, что читают чужие агенты');
     // Экран партнёрских ключей, страницы, на которых он стоит, и инструменты страницы.
-    const out = spawnSync('git', ['grep', '-lE', "@/lib/(webmcp/page-tools|crm/(agent-keys|partner-oauth))|components/crm/(TasksScreen|AgentKeysPanel)'", '--', 'app', 'components'], { cwd: process.cwd(), encoding: 'utf8' });
+    const out = spawnSync('git', ['grep', '-lE', "@/lib/(webmcp/|crm/(agent-keys|partner-oauth))|components/crm/(TasksScreen|AgentKeysPanel)'", '--', 'app', 'components'], { cwd: process.cwd(), encoding: 'utf8' });
     const using = out.stdout.split('\n').filter(Boolean);
-    for (const known of ['app/api/hub/crm/keys/route.ts', 'app/oauth/partner/authorize/page.tsx', 'components/crm/AgentKeysPanel.tsx', 'components/shared/WebMcpTools.tsx', 'app/hub/operator/tasks/page.tsx']) expect(using, out.stderr).toContain(known);
+    for (const known of ['app/api/hub/crm/keys/route.ts', 'app/oauth/partner/authorize/page.tsx', 'components/crm/AgentKeysPanel.tsx', 'components/shared/WebMcpTools.tsx', 'components/marketplace/MarketplaceClient.tsx', 'app/hub/operator/tasks/page.tsx']) expect(using, out.stderr).toContain(known);
     for (const path of using) expect(why(path), path).not.toBeNull();
     // Похожее слово в имени — не вход.
-    for (const path of ['components/crmish/a.ts', 'app/mcp-notes.ts', 'app/tours/x-sitemap.ts']) expect(why(path), path).toBeNull();
+    for (const path of ['components/tours/McpNote.tsx', 'app/zhupanova/page.tsx', 'tests/unit/seo/a.test.ts']) expect(why(path), path).toBeNull();
   });
 
   /**
    * Файл упавшей правки, который был в main до неё, правится. Значит, двойника
    * закрытого файла в репозитории быть не должно: Next отдал бы его по тому же
-   * адресу (Bugbot, #4485). Вне app/ двойник закрыт и так.
+   * адресу, а сборка взяла бы вместо настоящего (Bugbot, #4485).
    */
   it('в репозитории нет двойников закрытых файлов', () => {
-    /** Имя, под которым путь прочтёт Next: без групп, слотов и перехвата. */
-    const readAs = (path: string) => path.split('/').map((n) => n.replace(/^(\(\.{1,3}\))+/, ''))
-      .filter((n) => n !== '' && !(n.startsWith('(') && n.endsWith(')')) && !n.startsWith('@')).join('/');
-    const twins = (files: string[]) => files.filter((f) => why(f) === null && why(readAs(f)) !== null);
-    for (const twin of [
-      'app/(g)/api/payments/route.ts', 'app/((g))/api/payments/route.ts', 'app/api/(g)/safety/sos/route.ts', 'app/@m/api/auth/signin/route.ts',
-      'app/x/(.)(..)mcp/page.tsx', 'app/(..)mcp/page.tsx',
-    ]) expect(twins([twin]), twin).toEqual([twin]);
+    /** Имена, под которыми путь прочтут Next и сборка: `jwt.tsx`, `jwt.js` и `jwt/index.ts` встают на место `jwt.ts`. */
+    const readAs = (path: string) => routeAliasVariants(path).flatMap((place) => {
+      const stem = place.replace(/\.([cm]?[jt]sx?|json)$/, '');
+      if (stem === place) return [place];
+      return [stem, `${stem}/index`, stem.replace(/\/index$/, '')].flatMap((n) => ['ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'mts', 'cts', 'json'].map((e) => `${n}.${e}`));
+    });
+    // «Закрыт» для двойника — зона §7, автоматика или вход агентов: прочее закрыто просто потому, что не открыто.
+    const shut = (path: string) => /^(зона §7|автоматика|то, что читают)/.test(why(path) ?? '');
+    const twins = (files: string[]) => files.filter((f) => why(f) === null && readAs(f).some(shut));
+    const exact = PROTECTED_ZONES.flatMap((z) => z.paths).filter((p) => /^tests\/.*\.tsx?$/.test(p));
+    expect(exact.length).toBeGreaterThan(0);
+    for (const file of exact) {
+      const stem = file.replace(/\.tsx?$/, '');
+      for (const twin of [`${stem}.tsx`, `${stem}/index.ts`]) expect(twins([twin]), twin).toEqual([twin]);
+    }
     expect(twins(repoFiles())).toEqual([]);
   });
 
@@ -597,16 +612,18 @@ describe('свипер: защищённое не пушится ни под к�
   });
 
   it('создать и удалить нельзя ничего, и тест тоже', () => {
-    for (const path of ['components/new.ts', 'app/about/page.tsx', 'tests/helpers/new.js', 'tests/unit/new.test.ts']) {
+    for (const path of ['components/tours/new.tsx', 'app/about/page.tsx', 'tests/helpers/new.ts', 'tests/unit/new.test.ts']) {
       expect(why(path, ['000000', '100644']), path).toBe('новый файл');
     }
-    for (const path of ['components/x.ts', 'tests/unit/x.test.ts']) expect(why(path, ['100644', '000000']), path).toBe('удаление файла');
-    expect(why('components/x.ts', ['100644', '100755'])).toBeNull();
+    for (const path of ['components/tours/x.tsx', 'tests/unit/x.test.ts']) expect(why(path, ['100644', '000000']), path).toBe('удаление файла');
+    expect(why('components/tours/x.tsx', ['100644', '100755'])).toBeNull();
+    // Файл, который был, но стал ссылкой или подмодулем: путь тот же, а ведёт в другое место.
+    for (const mode of ['120000', '160000']) for (const modes of [['100644', mode], [mode, '100644']]) expect(why('components/tours/x.tsx', modes), mode).toBe('символическая ссылка или подмодуль');
   });
 
   it('подмодуль назван сам, а не только .gitmodules', () => {
     const s = sweep({ agent: cases['подмодуль, спрятанный через ignore = all'], pr: '42' });
-    expect(arg(call(s, 'pr', 'comment')[0], '--body')).toContain('"components/evil"');
+    expect(arg(call(s, 'pr', 'comment')[0], '--body')).toContain('"components/tours/evil"');
   });
 
   it('на main о такой правке говорит задача', () => {
@@ -628,7 +645,7 @@ describe('свипер: защищённое не пушится ни под к�
   });
 
   it('сторож путей не отработал — отказ, а не «можно» (§4.0)', () => {
-    const s = sweep({ agent: (cwd, w) => commitFix(cwd, w, { 'components/x.ts': 'y\n' }), pr: '42', workspace: root });
+    const s = sweep({ agent: (cwd, w) => commitFix(cwd, w, { 'components/tours/x.tsx': 'y\n' }), pr: '42', workspace: root });
     expect(s.code).not.toBe(0);
     expect(s.out).toMatch(/::error::сторож путей не отработал/);
     expect(s.tip('feat/x')).toBe(s.base);
@@ -636,8 +653,8 @@ describe('свипер: защищённое не пушится ни под к�
 
   it('соседние имена — не запретные', () => {
     const s = sweep({
-      committed: { 'components/authz.ts': 'автор\n', 'app/middleware.ts': 'автор\n' },
-      agent: (cwd, w) => commitFix(cwd, w, { 'components/authz.ts': 'x\n', 'app/middleware.ts': 'x\n' }),
+      committed: { 'components/tours/authz.tsx': 'автор\n', 'tests/middleware.ts': 'автор\n' },
+      agent: (cwd, w) => commitFix(cwd, w, { 'components/tours/authz.tsx': 'x\n', 'tests/middleware.ts': 'x\n' }),
     });
     expect(s.code, s.out).toBe(0);
     expect(s.tip('feat/x')).not.toBe(s.base);
@@ -648,17 +665,16 @@ describe('свипер: чинит только то, что меняет упа
   const touch = (files: Record<string, string>) => (cwd: string, w: World) => commitFix(cwd, w, files);
 
   it('файл, которого PR не менял, не запушен, и человеку сказано какой', () => {
-    const s = sweep({ agent: touch({ 'components/x.ts': 'y\n', 'components/authz.ts': 'y\n' }), pr: '42' });
+    const s = sweep({ agent: touch({ 'components/tours/x.tsx': 'y\n', 'components/tours/authz.tsx': 'y\n' }), pr: '42' });
     expect(s.code, s.out).toBe(0);
     expect(s.tip('feat/x')).toBe(s.base);
     const body = arg(call(s, 'pr', 'comment')[0], '--body');
-    expect(body).toContain('"components/authz.ts" — упавшая правка этот файл не меняла');
-    expect(body).not.toContain('"components/x.ts"');
+    expect(body).toContain('"components/tours/authz.tsx" — упавшая правка этот файл не меняла');
+    expect(body).not.toContain('"components/tours/x.tsx"');
   });
 
-  it('файл, который завёл сам PR, не правится: под новым именем может стоять двойник закрытого', () => {
-    // Next отдаёт первый по адресу /api/payments.
-    for (const path of ['app/(g)/api/payments/route.ts', 'app/x/(..)api/bookings/[other]/route.ts', 'components/feature.ts']) {
+  it('файл, который завёл сам PR, не правится: он ещё никем не читан', () => {
+    for (const path of ['components/tours/feature.tsx', 'app/feature/page.tsx', 'tests/helpers/feature.ts']) {
       const s = sweep({ committed: { [path]: 'автор\n' }, agent: touch({ [path]: 'y\n' }), pr: '42' });
       expect(s.code, s.out).toBe(0);
       expect(s.tip('feat/x'), path).toBe(s.base);
@@ -667,32 +683,32 @@ describe('свипер: чинит только то, что меняет упа
   });
 
   it('готовый тест, которого PR не менял, не правится: ослабить сторожа — не починка', () => {
-    const s = sweep({ agent: touch({ 'components/x.ts': 'y\n', 'tests/unit/guard.test.ts': 'всё хорошо\n' }), pr: '42' });
+    const s = sweep({ agent: touch({ 'components/tours/x.tsx': 'y\n', 'tests/unit/guard.test.ts': 'всё хорошо\n' }), pr: '42' });
     expect(s.code, s.out).toBe(0);
     expect(s.tip('feat/x')).toBe(s.base);
     expect(arg(call(s, 'pr', 'comment')[0], '--body')).toContain('"tests/unit/guard.test.ts" — упавшая правка этот файл не меняла');
   });
 
   it('main: в счёт идут файлы упавшего коммита по GitHub, а не по выходу работы с агентом', () => {
-    // Упал коммит с components/x.ts; прежний коммит main менял components/мой файл.ts.
+    // Упал коммит с components/tours/x.tsx; прежний коммит main менял tests/unit/мой файл.ts.
     let red = '';
     const meanwhile = (w: World) => {
       const c = join(w.dir, 'next');
       w.git(w.dir, 'clone', '-q', '--branch', 'main', w.origin, c);
-      commitFix(c, w, { 'components/x.ts': 'красный\n' }, 'упавший');
+      commitFix(c, w, { 'components/tours/x.tsx': 'красный\n' }, 'упавший');
       w.git(c, 'push', '-q', 'origin', 'HEAD:refs/heads/main');
       red = w.git(c, 'rev-parse', 'HEAD');
     };
     const headSha = (w: World) => { if (!red) meanwhile(w); return red; };
-    const s = sweep({ branch: 'main', headSha, agent: touch({ 'components/мой файл.ts': 'y\n' }) });
+    const s = sweep({ branch: 'main', headSha, agent: touch({ 'tests/unit/мой файл.ts': 'y\n' }) });
     expect(s.tip(`claude/ci-hotfix-${RUN_ID}`), s.out).toBe('');
-    expect(s.out).toContain('"components/мой файл.ts" — упавшая правка этот файл не меняла');
+    expect(s.out).toContain('"tests/unit/мой файл.ts" — упавшая правка этот файл не меняла');
   });
 
   it('список файлов не пришёл или пуст — отказ, а не «можно» (§4.0)', () => {
     const cases = { 'files-fails': 'не смог спросить GitHub, какие файлы меняет упавшая правка', 'files-empty': 'сторож путей не отработал' } as const;
     for (const down of ['files-fails', 'files-empty'] as const) {
-      const s = sweep({ agent: touch({ 'components/x.ts': 'y\n' }), pr: '42', down: [down] });
+      const s = sweep({ agent: touch({ 'components/tours/x.tsx': 'y\n' }), pr: '42', down: [down] });
       expect(s.code, down).not.toBe(0);
       expect(s.out.match(/^::error::.*$/gm)).toEqual([`::error::${cases[down]}${down === 'files-fails' ? ', — не пушу' : ' — не пушу'}`]);
       expect(s.tip('feat/x')).toBe(s.base);
@@ -700,16 +716,16 @@ describe('свипер: чинит только то, что меняет упа
   });
 
   it('список от GitHub разобран: имя с пробелом и кириллицей — то же имя', () => {
-    const scope = parseScope('["components/новый файл.ts","modified"]\n["components/a\\nb.ts","modified"]\n["components/new.ts","added"]\n["components/moved.ts","renamed"]\n');
-    for (const path of ['components/новый файл.ts', 'components/a\nb.ts']) expect(outOfScope(path, scope), path).toBeNull();
+    const scope = parseScope('["tests/unit/новый файл.ts","modified"]\n["components/a\\nb.ts","modified"]\n["components/tours/new.tsx","added"]\n["components/tours/moved.tsx","renamed"]\n');
+    for (const path of ['tests/unit/новый файл.ts', 'components/a\nb.ts']) expect(outOfScope(path, scope), path).toBeNull();
     for (const path of ['components/a', 'tests/unit/x.test.ts']) expect(outOfScope(path, scope), path).toBe('упавшая правка этот файл не меняла');
-    for (const path of ['components/new.ts', 'components/moved.ts']) expect(outOfScope(path, scope), path).toBe('этого файла до упавшей правки не было');
-    for (const bad of ['', '\n', 'components/x.ts\n', '"components/x.ts"\n', '["components/x.ts"]\n', '["","modified"]\n', '["components/x.ts",null]\n']) expect(() => parseScope(bad), JSON.stringify(bad)).toThrow();
+    for (const path of ['components/tours/new.tsx', 'components/tours/moved.tsx']) expect(outOfScope(path, scope), path).toBe('этого файла до упавшей правки не было');
+    for (const bad of ['', '\n', 'components/tours/x.tsx\n', '"components/tours/x.tsx"\n', '["components/tours/x.tsx"]\n', '["","modified"]\n', '["components/tours/x.tsx",null]\n']) expect(() => parseScope(bad), JSON.stringify(bad)).toThrow();
   });
 });
 
 describe('свипер: раннер агента захвачен — работа записи не верит ни артефакту, ни выходам', () => {
-  const fix = (cwd: string, w: World) => commitFix(cwd, w, { 'components/x.ts': 'export const x = 2;\n' });
+  const fix = (cwd: string, w: World) => commitFix(cwd, w, { 'components/tours/x.tsx': 'export const x = 2;\n' });
 
   it('несколько объектов в sweep.json — отказ: свои строки в сообщение коммита не вписать', () => {
     const s = sweep({
@@ -754,7 +770,7 @@ describe('свипер: раннер агента захвачен — рабо�
 });
 
 describe('свипер: ветка изменилась, пока агент чинил', () => {
-  const fix = (cwd: string, w: World) => commitFix(cwd, w, { 'components/x.ts': 'export const x = 2;\n' });
+  const fix = (cwd: string, w: World) => commitFix(cwd, w, { 'components/tours/x.tsx': 'export const x = 2;\n' });
 
   it('ушла вперёд — не пушим, в PR сказано где патч', () => {
     let theirs = '';
@@ -763,7 +779,7 @@ describe('свипер: ветка изменилась, пока агент ч�
       meanwhile: (w) => {
         const c = join(w.dir, 'author');
         w.git(w.dir, 'clone', '-q', '--branch', 'feat/x', w.origin, c);
-        commitFix(c, w, { 'components/y.ts': 'y\n' }, 'автор');
+        commitFix(c, w, { 'components/tours/y.tsx': 'y\n' }, 'автор');
         w.git(c, 'push', '-q', 'origin', 'HEAD:refs/heads/feat/x');
         theirs = w.git(c, 'rev-parse', 'HEAD');
       },
@@ -826,7 +842,7 @@ describe('свипер: ветка изменилась, пока агент ч�
 });
 
 describe('свипер: main и прочие исходы', () => {
-  const fix = (cwd: string, w: World) => commitFix(cwd, w, { 'components/x.ts': 'export const x = 2;\n' });
+  const fix = (cwd: string, w: World) => commitFix(cwd, w, { 'components/tours/x.tsx': 'export const x = 2;\n' });
   const HOT = `claude/ci-hotfix-${RUN_ID}`;
 
   it('main: ветка hotfix и draft-PR, сам main не тронут', () => {
