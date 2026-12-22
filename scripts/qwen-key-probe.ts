@@ -19,6 +19,7 @@
  */
 import { keyIdentity } from '@/lib/ai/key-identity';
 import { classifyModels } from '@/lib/ai/model-resolver';
+import { qwenThinkingOff } from '@/lib/ai/qwen-thinking';
 
 const BASES = {
   intl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
@@ -80,7 +81,11 @@ async function pingVision(base: string, key: string, model: string): Promise<str
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
       body: JSON.stringify({
         model,
-        max_tokens: 20,
+        // Как живой путь зрения (lib/ai/providers, visionChatBody и
+        // qwenThinkingOff): гибридная модель с рассуждением потратила бы 20
+        // токенов на мысли и не назвала цвет — проба записала бы «не видит».
+        max_tokens: 600,
+        ...qwenThinkingOff(model),
         messages: [{ role: 'user', content: [
           { type: 'image_url', image_url: { url: `data:image/png;base64,${RED_PNG}` } },
           { type: 'text', text: 'Какого цвета этот квадрат? Одно слово.' },

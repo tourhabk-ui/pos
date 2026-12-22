@@ -57,6 +57,9 @@ import { runPlace, keyReport, type RunPlace, type KeyReport } from '@/lib/ai/key
 import { openRouterAttribution } from '@/lib/ai/attribution';
 import { isFreeQuotaExhausted, markFreeQuotaExhausted, isMarkedExhausted, exhaustedModels, freeQuotaSiblings, firstUnexhausted } from '@/lib/ai/qwen-free-quota';
 import { isQwenRetired } from '@/lib/ai/qwen-retired';
+import { qwenThinkingOff } from '@/lib/ai/qwen-thinking';
+
+export { qwenThinkingOff };
 import { assertBackgroundLlmBudget, assertDailyLlmBudget, isDailyBudgetStopped } from '@/lib/ai/daily-spend-gate';
 import { llmBudgetKernelEnabled } from '@/lib/ai/daily-budget';
 import { stripImageMetadata } from '@/lib/images/strip-metadata';
@@ -2370,18 +2373,6 @@ export function qwenToolsModel(): string {
     return QWEN_TOOLS_DEFAULT;
   }
   return env;
-}
-
-/**
- * Рассуждение выключено там, где ждёт человек (22.12). У qwen3.5/3.6/3.7-plus
- * рассуждение включено по умолчанию (страница Alibaba «Deep thinking»), и
- * ответ шёл бы с цепочкой мыслей, которую оплачиваем как выход и ждём
- * секундами. Параметр шлётся только этим гибридным моделям: модели, которая
- * думает всегда или не думает вовсе, `enable_thinking: false` может вернуть
- * invalid_parameter_error (так у glm-5.4 по той же странице).
- */
-export function qwenThinkingOff(model: string): { enable_thinking?: false } {
-  return /^qwen3\.\d+-plus(-\d{4}-\d{2}-\d{2})?$/i.test(model) ? { enable_thinking: false } : {};
 }
 
 export function getQwenConfig(): { apiKey: string | null; base: string; model: string } {

@@ -157,11 +157,18 @@ describe('модель цикла инструментов и рассужден
     expect(qwenVisionModel()).toBe('qwen3.7-plus');
   });
 
-  it('enable_thinking: false — только гибридным qwen3.x-plus, остальным ничего', async () => {
+  it('enable_thinking: false — только гибридным qwen3.x-plus и qwen3.x-max, остальным ничего', async () => {
     const { qwenThinkingOff } = await import('@/lib/ai/providers');
     expect(qwenThinkingOff('qwen3.7-plus')).toEqual({ enable_thinking: false });
     expect(qwenThinkingOff('qwen3.7-plus-2026-05-26')).toEqual({ enable_thinking: false });
-    expect(qwenThinkingOff('qwen3.8-max')).toEqual({});
+    // Алиас -latest берёт подмена при исчерпанной квоте (ревью Bugbot 22.12).
+    expect(qwenThinkingOff('qwen3.7-plus-latest')).toEqual({ enable_thinking: false });
+    // qwen3.8-max — гибрид с рассуждением по умолчанию, запасная решателя.
+    expect(qwenThinkingOff('qwen3.8-max')).toEqual({ enable_thinking: false });
+    expect(qwenThinkingOff('qwen3.8-max-latest')).toEqual({ enable_thinking: false });
+    // Снимки max бывают «только рассуждение» — им параметр не шлём.
+    expect(qwenThinkingOff('qwen3.7-max-2026-05-17')).toEqual({});
+    expect(qwenThinkingOff('qwen3.7-max-preview')).toEqual({});
     expect(qwenThinkingOff('qwen-plus')).toEqual({});
     expect(qwenThinkingOff('qwen3.5-27b')).toEqual({});
   });

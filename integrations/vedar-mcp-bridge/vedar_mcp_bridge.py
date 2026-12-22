@@ -361,6 +361,18 @@ def to_openai_tools(tools):
 
 # ---------------------------------------------------------------- LLM
 
+# Гибридные Qwen3.x (plus и max) думают по умолчанию (страница Alibaba «Deep
+# thinking», 22.12): каждый ход цикла шёл бы с цепочкой мыслей, которую ждут
+# секундами и оплачивают как выход. Параметр — только им: модели, которая
+# думает всегда, enable_thinking: false может вернуть invalid_parameter_error.
+# То же правило, что qwenThinkingOff в lib/ai/providers.ts.
+_QWEN_HYBRID = re.compile(r"^qwen3\.\d+-(plus(-latest|-\d{4}-\d{2}-\d{2})?|max(-latest)?)$", re.I)
+
+
+def thinking_off(model):
+    return {"enable_thinking": False} if model and _QWEN_HYBRID.match(model) else {}
+
+
 def llm_chat(cfg, messages, tools):
     if not cfg["key"]:
         raise RuntimeError("Не задан ключ: LLM_API_KEY (или DASHSCOPE_API_KEY и т.п.)")
@@ -377,6 +389,7 @@ def llm_chat(cfg, messages, tools):
     if tools:
         payload["tools"] = tools
         payload["tool_choice"] = "auto"
+    payload.update(thinking_off(cfg["model"]))
     res = _post(
         f"{cfg['base_url']}/chat/completions",
         payload,
