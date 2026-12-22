@@ -21,6 +21,7 @@
  */
 
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
+import { shareLink } from '@/lib/share';
 
 /** Адрес скрипта моста MAX — тот же, что разрешён CSP узкого входа (next.config.js). */
 export const MAX_BRIDGE_SRC = 'https://st.max.ru/js/max-web-app.js';
@@ -171,19 +172,18 @@ export interface ShareMaxContentInput {
 
 export type ShareMaxContentOutcome = 'max' | 'web' | 'copied' | 'unavailable';
 
-interface ShareNavigator {
-  share?: (data: { text?: string; url?: string }) => Promise<void>;
+interface ShareClipboard {
   clipboard?: { writeText?: (text: string) => Promise<void> };
 }
 
 /**
- * Поделиться контентом через нативный MAX WebApp share API (`WebApp.shareMaxContent`)
- * с безопасным фолбэком на Web Share API (`navigator.share`) и копирование в буфер.
+ * Поделиться контентом через нативный MAX WebApp share API (WebApp.shareMaxContent)
+ * с безопасным фолбэком на единый shareLink из lib/share.ts и копирование в буфер.
  */
 export async function shareMaxContent(
   input: ShareMaxContentInput,
   w: unknown = typeof window !== 'undefined' ? window : undefined,
-  nav: ShareNavigator | undefined = typeof navigator !== 'undefined' ? (navigator as ShareNavigator) : undefined,
+  nav?: ShareClipboard,
 ): Promise<ShareMaxContentOutcome> {
   const text = input.text.trim();
   const link = input.link?.trim() || undefined;
@@ -209,20 +209,28 @@ export async function shareMaxContent(
     }
   }
 
-  if (nav && typeof nav.share === 'function') {
-    try {
-      await nav.share(link ? { text, url: link } : { text });
-      return 'web';
-    } catch (err) {
-      if (err instanceof Error && err.name === 'AbortError') return 'unavailable';
-      logSwallowedFailure('miniapp/bridge', 'navigator.share не сработал', err);
-    }
-  }
-
   if (nav?.clipboard && typeof nav.clipboard.writeText === 'function') {
     try {
       const full = link ? (text ? `${text}\n${link}` : link) : text;
       await nav.clipboard.writeText(full);
+      return 'copied';
+    } catch (err) {
+      logSwallowedFailure('miniapp/bridge', 'clipboard.writeText не сработал', err);
+      return 'unavailable';
+    }
+  }
+
+  if (link) {
+    const outcome = await shareLink({ title: text || link, text, url: link });
+    if (outcome === 'shared') return 'web';
+    if (outcome === 'copied') return 'copied';
+    return 'unavailable';
+  }
+
+  const clip = typeof navigator !== 'undefined' ? navigator.clipboard : undefined;
+  if (clip && typeof clip.writeText === 'function') {
+    try {
+      await clip.writeText(text);
       return 'copied';
     } catch (err) {
       logSwallowedFailure('miniapp/bridge', 'clipboard.writeText не сработал', err);
