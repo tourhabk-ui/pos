@@ -258,6 +258,14 @@ function MapGeofenceAlerts({ nearbyPlace, userPos, onDismiss }: {
 const PLACE_FOCUS_ZOOM = 10;
 const PLACE_FOCUS_ZOOM_LEAFLET = PLACE_FOCUS_ZOOM + 1;
 
+/**
+ * Высота карты узкого входа: экран минус всё, что над ней, — шапка, строка 112,
+ * фильтры и строка тревог (280 px на телефоне 390×844) — и поле снизу. Так
+ * полуостров виден целиком без прокрутки (#4467); на низком экране карта не
+ * сжимается меньше 320 px.
+ */
+const COMPACT_MAP_HEIGHT = 'max(320px, calc(100vh - 296px))';
+
 export default function MapPageClient({ mapPackBaseUrl = null, focus = null, openSafety = false, compact = false }: MapPageClientProps = {}) {
   const { isDark, toggleTheme } = useTheme();
   const focusPlace = focus?.state === 'place' ? focus.place : null;
@@ -890,6 +898,15 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
         />
       )}
 
+      {/* Узкий вход (MAX): тревоги — строкой над картой, а не поверх неё.
+          На 390 px плашка закрывала полуостров (владелец 22.12: «предупреждение
+          закрывает карту», #4467). На /map — прежняя плашка на стекле. */}
+      {compact && (
+        <div className="relative z-[600] px-4 pb-2">
+          <MapThreatChip bar defaultOpen={openSafety} />
+        </div>
+      )}
+
       {/* Карта */}
       <div className="px-4 pb-4">
         <div className="relative rounded-lg overflow-hidden border border-[var(--border)]">
@@ -914,7 +931,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
               } : null}
               center={focusCenter ?? OVERVIEW_CENTER}
               zoom={focusCenter ? PLACE_FOCUS_ZOOM : OVERVIEW_ZOOM}
-              height="calc(100vh - 180px)"
+              height={compact ? COMPACT_MAP_HEIGHT : 'calc(100vh - 180px)'}
               showUserLocation={showMyLocation}
               packs={regionPacks}
               baseRegion={OVERVIEW_ID}
@@ -951,7 +968,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
               // изолированная карта (LeafletMap, isolation) прятала под ним
               // подпись OpenStreetMap и плашку об отказе геолокации — до
               // изоляции их z-index просто рисовал их поверх бара.
-              height="calc(100vh - 180px - var(--bottom-nav-h, 0px))"
+              height={compact ? COMPACT_MAP_HEIGHT : 'calc(100vh - 180px - var(--bottom-nav-h, 0px))'}
               onMarkerClick={handleMarkerClick}
               showUserLocation={showMyLocation}
               locationPriority="highAccuracy"
@@ -983,7 +1000,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
               кнопка «моё место»: плашка встаёт между ними, а не поверх
               «+»/«−» (владелец 02.10: «тревоги перекрывают кнопку масштаб»). */}
           <div className="absolute top-3 left-16 right-16 z-[500] flex flex-col items-start gap-2">
-            <MapThreatChip defaultOpen={openSafety} />
+            {!compact && <MapThreatChip defaultOpen={openSafety} />}
             <MapFocusNotice focus={focus} />
             {userPos && <MapWeatherChip lat={userPos.lat} lng={userPos.lng} />}
             {/* Сбой своей карты — здесь, в той же колонке, что и тревоги:
