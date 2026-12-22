@@ -188,4 +188,38 @@ withPg('даты тура одним выражением (P3-14)', () => {
     await pool.query(`UPDATE operator_tours SET is_published = FALSE WHERE id = $1::bigint`, [id]);
     expect(await readHowConfirmed(id)).toEqual({ kind: 'unknown' });
   });
+
+  it('автоподтверждение: день Ведара в любом месте тура и оператор без чата — нет (пункт 2.2 плана)', async () => {
+    const { autoConfirmAllowed } = await import('@/lib/bookings/auto-confirm');
+    const u = await pool.query<{ id: string }>(
+      `INSERT INTO users (email, name, role, password_hash) VALUES ('p22@example.test', 'Оператор 2.2', 'operator', 'x') RETURNING id::text`);
+    await pool.query(`UPDATE partners SET user_id = $2::uuid, max_chat_id = 990001 WHERE id = $1`, [operatorId, u.rows[0].id]);
+    await pool.query(`INSERT INTO operator_settings (user_id, auto_confirm_bookings) VALUES ($1::uuid, TRUE)`, [u.rows[0].id]);
+    const t = await pool.query<{ id: string }>(
+      `INSERT INTO operator_tours (operator_id, title, slug, activity_type, base_price, price_unit,
+                                   min_participants, max_participants, duration_hours, multi_day_count, difficulty, is_active, is_published)
+       VALUES ($1, 'Тур 2.2', 'tour-p22', 'hiking', 5000, 'per_person', 1, 10, 72, 3, 'easy', TRUE, TRUE)
+       RETURNING id::text`,
+      [operatorId],
+    );
+    const id = Number(t.rows[0].id);
+    const open = (date: string, origin: string | null) => pool.query(
+      `INSERT INTO tour_availability (operator_tour_id, date, available_slots, slots_origin) VALUES ($1::bigint, $2::date, 10, $3)`, [id, date, origin]);
+    await open('2027-07-10', null);
+    await open('2027-07-20', null);
+    await open('2027-07-22', 'platform_capacity');
+    await open('2027-07-25', 'platform_capacity');
+
+    expect(await autoConfirmAllowed(id, '2027-07-10')).toBe(true);   // дни 2–3 без строк календаря
+    expect(await autoConfirmAllowed(id, '2027-07-20')).toBe(false);  // метка на последнем дне
+    expect(await autoConfirmAllowed(id, '2027-07-25')).toBe(false);  // метка на дне выезда
+    expect(await autoConfirmAllowed(id, '2027-07-11')).toBe(false);  // выезда в расписании нет
+
+    // Оператор сам изменил число мест — метка снята триггером 1543, дата его.
+    await pool.query(`UPDATE tour_availability SET available_slots = 7 WHERE operator_tour_id = $1::bigint AND date = '2027-07-25'`, [id]);
+    expect(await autoConfirmAllowed(id, '2027-07-25')).toBe(true);
+
+    await pool.query(`UPDATE partners SET max_chat_id = NULL WHERE id = $1`, [operatorId]);
+    expect(await autoConfirmAllowed(id, '2027-07-10')).toBe(false);
+  });
 });
