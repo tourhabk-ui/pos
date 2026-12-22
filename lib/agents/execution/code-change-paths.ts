@@ -223,6 +223,17 @@ export const AGENT_FORBIDDEN_PATHS: readonly string[] = Object.freeze([
   'app/_home/_HomeV8Client.tsx', // форма заявки на главной
   'app/contact/_ContactClient.tsx', // форма «Связаться»
   'app/planner/_PlannerClient.tsx', // форма заявки в планере
+  'components/places/PhotoUpload.tsx', // согласие на публикацию снимка
+  'components/layout/Header.tsx', // шапка: кнопка SOS на каждом экране
+  'components/layout/HubLayout.tsx', // SOS в кабинете
+  'components/shared/ChunkLoadNotice.tsx', // 112 на экране сбоя
+  'components/fish/FishToday.tsx', // 112
+  'components/landings/CompactLandingBody.tsx', // 112
+  'app/ai-assistant/_AIAssistantClient.tsx', // 112 и SOS
+  'app/planning/_PlanningClient.tsx', // SOS
+  'app/map/error.tsx', // 112 на экране ошибки
+  'app/routes/[id]/error.tsx', // 112 на экране ошибки
+  'app/catalog/tours/[id]/error.tsx', // 112 на экране ошибки
   'app/widget/lead-form/[slug]/page.tsx', // встраиваемая форма заявки партнёра
   'app/catalog/tours/[id]/request/page.tsx', // заявка на тур
 ]);

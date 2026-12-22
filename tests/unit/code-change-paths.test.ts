@@ -879,8 +879,13 @@ describe('закрытое находит код, а не память', () => {
   });
 
   it('форма, где человек оставляет телефон или согласие, агенту закрыта', () => {
-    const asksPerson = /pd_consent|tourist_phone|type="tel"/;
+    const asksPerson = /(pd|publish)_consent|tourist_phone|type="tel"/;
     expect(open.filter((f) => asksPerson.test(readFileSync(join(ROOT, f), 'utf8')))).toEqual([]);
+  });
+
+  it('экран с кнопкой SOS или звонком 112 закрыт', () => {
+    const help = /import [^;]*\b(EmergencyAction|ErrorEmergencyLinks|EmergencyCallLine)\b|href="tel:112"/;
+    expect(open.filter((f) => help.test(readFileSync(join(ROOT, f), 'utf8')))).toEqual([]);
   });
 
   it('юридический текст и офлайн-страница закрыты на любом языке и в мини-приложении', () => {
