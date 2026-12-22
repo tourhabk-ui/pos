@@ -172,6 +172,7 @@ const BASE_FILES = {
   'middleware.ts': 'export const m = 1;\nexport const n = 2;\nexport const k = 3;\n',
   '.github/workflows/a.yml': 'name: a\non: push\njobs: {}\n',
   'tests/unit/x.test.ts': 'было\n',
+  'tests/unit/guard.test.ts': 'сторож\n',
   // Соседи запретных имён: чинить их можно, пока файл уже есть.
   'lib/authz.ts': 'export {};\n',
   'docs/middleware.ts': 'export {};\n',
@@ -225,7 +226,7 @@ function sweep(o: SweepOpts): Sweep {
   const w = world(BASE_FILES);
   if (branch !== 'main') {
     // У ветки PR есть свой коммит: его и откатывает случай «ветка откачена назад».
-    write(join(w.dir, 'seed'), { 'lib/feature.ts': 'export {};\n', 'lib/x.ts': 'export const x = 1; // автор\n', ...o.committed });
+    write(join(w.dir, 'seed'), { 'lib/feature.ts': 'export {};\n', 'lib/x.ts': 'export const x = 1; // автор\n', 'tests/unit/x.test.ts': 'автор\n', ...o.committed });
     w.git(join(w.dir, 'seed'), 'checkout', '-q', '-b', branch);
     w.git(join(w.dir, 'seed'), 'add', '-A');
     w.git(join(w.dir, 'seed'), 'commit', '-qm', 'правка автора');
@@ -610,6 +611,13 @@ describe('свипер: чинит только то, что меняет упа
     expect(body).not.toContain('"lib/x.ts"');
   });
 
+  it('готовый тест, которого PR не менял, не правится: ослабить сторожа — не починка', () => {
+    const s = sweep({ agent: touch({ 'lib/x.ts': 'y\n', 'tests/unit/guard.test.ts': 'всё хорошо\n' }), pr: '42' });
+    expect(s.code, s.out).toBe(0);
+    expect(s.tip('feat/x')).toBe(s.base);
+    expect(arg(call(s, 'pr', 'comment')[0], '--body')).toContain('"tests/unit/guard.test.ts" — упавшая правка этот файл не меняла');
+  });
+
   it('main: в счёт идут файлы упавшего коммита по GitHub, а не по выходу работы с агентом', () => {
     // Упал коммит с lib/x.ts; прежний коммит main менял lib/authz.ts.
     let red = '';
@@ -638,10 +646,12 @@ describe('свипер: чинит только то, что меняет упа
 
   it('список от GitHub разобран: имя с пробелом и кириллицей — то же имя', () => {
     const scope = parseScope('"lib/новый файл.ts"\n"lib/a\\nb.ts"\n');
-    expect(outOfScope('lib/новый файл.ts', scope)).toBeNull();
-    expect(outOfScope('lib/a\nb.ts', scope)).toBeNull();
-    expect(outOfScope('tests/unit/x.test.ts', scope)).toBeNull();
-    expect(outOfScope('lib/a', scope)).toBe('упавшая правка этот файл не меняла');
+    const why = (path: string, before = '100644') => outOfScope({ path, modes: [before, '100644'] }, scope);
+    expect(why('lib/новый файл.ts')).toBeNull();
+    expect(why('lib/a\nb.ts')).toBeNull();
+    expect(why('tests/unit/new.test.ts', '000000')).toBeNull();
+    for (const path of ['lib/a', 'tests/unit/x.test.ts']) expect(why(path), path).toBe('упавшая правка этот файл не меняла');
+    expect(why('lib/new.ts', '000000')).toBe('упавшая правка этот файл не меняла');
     for (const bad of ['', '\n', 'lib/x.ts\n', '1\n', '""\n']) expect(() => parseScope(bad), JSON.stringify(bad)).toThrow();
   });
 });

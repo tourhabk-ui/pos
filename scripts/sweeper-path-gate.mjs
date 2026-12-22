@@ -8,8 +8,10 @@
  * Скрипт берётся из main, а не из ветки, которую чинят.
  *
  * Разрешено только то, что упавшая правка и так меняет, — файлы PR, а на main
- * файлы упавшего коммита (`--scope`: имена строками JSON от GitHub), — и
- * tests/. Эти файлы человек уже читает. Прежде разрешалось всё, кроме перечня
+ * файлы упавшего коммита (`--scope`: имена строками JSON от GitHub), — и новый
+ * файл в tests/. Эти файлы человек уже читает. Готовый тест, которого правка не
+ * меняла, закрыт: переписать его — способ сделать CI зелёным, не починив
+ * (ревью безопасности #4485). Прежде разрешалось всё, кроме перечня
  * ниже, и четыре ревью подряд находили рядом с закрытым файлом открытого
  * соседа: кнопку, которая копирует адрес MCP, next.config.js, сборщик карты
  * сайта (#4485). Нужна правка другого файла — чинильщик скажет о ней человеку.
@@ -142,12 +144,13 @@ export function parseScope(text) {
 
 /**
  * Почему файл — не дело чинильщика; null — его дело.
- * @param {string} path
+ * @param {{ path: string; modes: string[] }} change
  * @param {Set<string>} scope
  * @returns {string | null}
  */
-export function outOfScope(path, scope) {
-  return scope.has(path) || path.startsWith('tests/') ? null : 'упавшая правка этот файл не меняла';
+export function outOfScope({ path, modes }, scope) {
+  if (scope.has(path) || (path.startsWith('tests/') && modes[0] === ABSENT)) return null;
+  return 'упавшая правка этот файл не меняла';
 }
 
 /** Значение аргумента; нет его — проверка не отработала, а не «можно». */
@@ -161,7 +164,7 @@ function arg(name) {
 if (process.argv.includes('--raw')) {
   const scope = parseScope(readFileSync(arg('--scope'), 'utf8'));
   const refused = parseRaw(readFileSync(arg('--raw'), 'utf8'))
-    .flatMap((c) => { const why = refusalFor(c) ?? outOfScope(c.path, scope); return why ? [`${JSON.stringify(c.path)} — ${why}`] : []; });
+    .flatMap((c) => { const why = refusalFor(c) ?? outOfScope(c, scope); return why ? [`${JSON.stringify(c.path)} — ${why}`] : []; });
   const shown = refused.slice(0, 5);
   if (refused.length > shown.length) shown.push(`и ещё ${refused.length - shown.length}`);
   if (refused.length > 0) {
