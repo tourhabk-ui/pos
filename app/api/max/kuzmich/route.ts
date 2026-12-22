@@ -1690,19 +1690,18 @@ async function handleUpdate(update: MaxUpdate, opts?: { verifiedOrigin?: boolean
         return;
       }
       const vcf = contactAtt.payload?.vcf_info ?? '';
-      const vcfPhone = parsePhoneFromVcf(vcf);
-      const phone = vcfPhone
-        ?? contactAtt.payload?.tam_info?.user_id?.toString()
-        ?? null;
+      // Телефон — только из карточки. Id аккаунта MAX номером не является: до
+      // 22.12 он вставал в заявку вместо телефона, а человек читал «Номер получен».
+      const phone = parsePhoneFromVcf(vcf);
       const contactName = contactAtt.payload?.tam_info?.name ?? userName ?? 'Турист';
 
       // Если турист сейчас в живом (не протухшем) мастере заявки на шаге «телефон»
-      // и VCF содержит настоящий телефон (не user_id) — подставляем номер туда.
-      if (vcfPhone && await hasLiveBookingFlow(chatId, 'max', pending)) {
+      // — подставляем номер туда.
+      if (phone && await hasLiveBookingFlow(chatId, 'max', pending)) {
         const activeBooking = await loadBookingFlow(chatId, 'max', pending);
         if (activeBooking?.step === 'phone') {
           await processMessage({
-            chatId, text: vcfPhone, userName: contactName, userId,
+            chatId, text: phone, userName: contactName, userId,
             mode: 'max', createdVia: 'max', pending, reply: maxReply,
             platform: 'max',
             verifiedOrigin: opts?.verifiedOrigin === true,

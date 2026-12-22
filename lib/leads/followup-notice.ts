@@ -68,6 +68,7 @@ function esc(s: string): string {
 const NOTICE_KEYS = [
   'interests', 'group_over_seats', 'participants', 'date',
   'arrival', 'departure', 'date_from', 'date_to', 'trip_days', 'party', 'wishes', 'plan',
+  'desired_dates', 'trip_group_size',
 ] as const;
 
 /**

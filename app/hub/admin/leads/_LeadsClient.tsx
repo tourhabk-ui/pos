@@ -9,7 +9,8 @@ import { Sensitive } from '@/components/admin/shared/Sensitive';
 import { LeadsKanban } from './_LeadsKanban';
 import { LeadConversation } from './_LeadConversation';
 import { asPlanForLead, planLeadLines } from '@/lib/planner/plan-for-lead';
-import { tripFactsOf, tripPartyWords, wishesWords } from '@/lib/planner/trip-request-lines';
+import { leadInterestWords } from '@/lib/leads/interest-words';
+import { tripDatesTextLine, tripFactsOf, tripPartyWords, wishesWords } from '@/lib/planner/trip-request-lines';
 import { LeadOriginLine, type LeadOriginView } from '@/components/leads/LeadOriginLine';
 import { visitSourceWords } from '@/lib/leads/visit-source';
 
@@ -53,6 +54,8 @@ export interface Lead {
   operator_id?: string | null;
   /** Кабинет оператора (14.11): заявка без адресата им не взята — имени и контактов в ответе нет. */
   contact_hidden?: boolean;
+  /** Контакт ещё не подтверждён в боте (1551): компаниям заявка не уходит. */
+  awaiting_contact?: boolean;
   status: LeadStatus;
   notes: string | null;
   ai_score: number | null;
@@ -87,6 +90,24 @@ export function ScoreBadge({ score, ai = false }: { score: number | null; ai?: b
   );
 }
 
+/**
+ * Контакт с формы не подтверждён (1551): заявку не видит ни одна компания.
+ * До 22.12 об этом говорило только сообщение в рабочий чат, а в списке такая
+ * заявка не отличалась от обычной.
+ */
+export function AwaitingContactBadge({ awaiting }: { awaiting?: boolean }) {
+  if (awaiting !== true) return null;
+  return (
+    <span
+      data-testid="lead-awaiting-contact"
+      className="text-xs px-2 py-0.5 rounded-full font-medium bg-[var(--warning)]/10 text-[var(--warning)]"
+      title="Турист не подтвердил контакт в MAX или Telegram. До этого заявку видит только администратор."
+    >
+      Контакт не подтверждён
+    </span>
+  );
+}
+
 export const STATUS_META: Record<LeadStatus, { label: string; color: string }> = {
   new:             { label: 'Новый',              color: 'bg-[var(--ocean)]/10 text-[var(--ocean)]' },
   contacted:       { label: 'Позвонили',          color: 'bg-[var(--warning)]/10 text-[var(--warning)]' },
@@ -104,24 +125,6 @@ export const STATUS_META: Record<LeadStatus, { label: string; color: string }> =
 // На случай статуса, которого нет в карте (новые значения в БД) — не крашимся.
 const STATUS_FALLBACK = { label: 'Без статуса', color: 'bg-[var(--bg-hover)] text-[var(--text-muted)]' };
 
-
-
-const INTEREST_LABELS: Record<string, string> = {
-  volcano:      'Вулкан',
-  trekking:     'Треккинг',
-  fishing:      'Рыбалка',
-  thermal:      'Термальный',
-  helicopter:   'Вертолёт',
-  boat_trip:    'Море',
-  snowmobile:   'Снегоходы',
-  skiing:       'Лыжи',
-  diving:       'Дайвинг',
-  kayak:        'Байдарки',
-  photography:  'Фото',
-  birdwatching: 'Орнитология',
-  horseback:    'Конный',
-  other:        'Другое',
-};
 
 const TABS: Array<{ key: LeadStatus | 'all'; label: string }> = [
   { key: 'all',       label: 'Все' },
@@ -218,9 +221,9 @@ function SourceDataBlock({ sd }: { sd: LeadSourceData }) {
       {interests.length > 0 && (
         <div className="flex flex-wrap gap-1.5 items-center">
           <MapPin size={12} className="text-[var(--text-muted)] shrink-0" />
-          {interests.map(i => (
+          {leadInterestWords(interests).map(i => (
             <span key={i} className="text-xs px-2 py-0.5 rounded-full bg-[var(--accent)]/10 text-[var(--accent)]">
-              {INTEREST_LABELS[i] ?? i}
+              {i}
             </span>
           ))}
         </div>
@@ -236,6 +239,9 @@ function SourceDataBlock({ sd }: { sd: LeadSourceData }) {
           {sd.trip_days ? ` (${sd.trip_days} дн.)` : ''}
         </div>
       )}
+
+      {facts.dates_text && <p className="text-xs text-[var(--text-secondary)]">{tripDatesTextLine(facts.dates_text)}</p>}
+      {!plan && !facts.party && facts.people && <p className="text-xs text-[var(--text-secondary)]">Группа: {facts.people} чел.</p>}
 
       {(wishes || (!plan && facts.party)) && (
         <div className="space-y-0.5" data-testid="lead-wishes">
@@ -327,6 +333,7 @@ function LeadCard({ lead, onUpdate, onDelete }: { lead: Lead; onUpdate: (id: str
           <div className="flex items-center gap-2 flex-wrap">
             <Sensitive as="span" className="font-semibold text-[var(--text-primary)]">{lead.name}</Sensitive>
             <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${sm.color}`}>{sm.label}</span>
+            <AwaitingContactBadge awaiting={lead.awaiting_contact} />
             <ScoreBadge score={lead.ai_score} ai={!!lead.ai_summary} />
             <LeadOriginLine origin={lead.origin} className="text-xs text-[var(--text-muted)]" />
           </div>
@@ -346,9 +353,9 @@ function LeadCard({ lead, onUpdate, onDelete }: { lead: Lead; onUpdate: (id: str
           {/* Interests preview in header */}
           {interests.length > 0 ? (
             <div className="flex gap-1 mt-1 flex-wrap">
-              {interests.slice(0, 4).map(i => (
+              {leadInterestWords(interests).slice(0, 4).map(i => (
                 <span key={i} className="text-xs px-1.5 py-0.5 rounded bg-[var(--accent)]/10 text-[var(--accent)]">
-                  {INTEREST_LABELS[i] ?? i}
+                  {i}
                 </span>
               ))}
             </div>
@@ -392,6 +399,12 @@ function LeadCard({ lead, onUpdate, onDelete }: { lead: Lead; onUpdate: (id: str
               <Zap size={12} className="inline mr-1" />
               {lead.ai_summary}
             </div>
+          )}
+
+          {lead.awaiting_contact === true && (
+            <p className="text-sm text-[var(--text-secondary)]">
+              Компаниям заявка не уходит, пока турист не подтвердит контакт в MAX или Telegram. Позвоните сами, если ответ нужен раньше.
+            </p>
           )}
 
           {/* Source data */}

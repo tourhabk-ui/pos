@@ -131,7 +131,7 @@ const OPERATOR = {
 };
 
 /** Карточка контакта: номер выдуманный. */
-function maxContact(): Promise<Response> {
+function maxContact(payload: Record<string, unknown> = { vcf_info: 'BEGIN:VCARD\nTEL:+79000000000\nEND:VCARD', tam_info: { name: 'Анна' } }): Promise<Response> {
   return max.POST(new NextRequest(`http://localhost/api/max/kuzmich?s=${MAX_KEY}`, {
     method: 'POST',
     body: JSON.stringify({
@@ -142,7 +142,7 @@ function maxContact(): Promise<Response> {
         recipient: { chat_id: MAX_CHAT, chat_type: 'dialog' },
         body: {
           mid: `mid-${nextUpdate++}`, seq: 1, text: '',
-          attachments: [{ type: 'contact', payload: { vcf_info: 'BEGIN:VCARD\nTEL:+79000000000\nEND:VCARD', tam_info: { name: 'Анна' } } }],
+          attachments: [{ type: 'contact', payload }],
         },
       },
     }),
@@ -207,5 +207,15 @@ describe('MAX: карточка контакта в привязанном ча�
 
     expect(createLead).toHaveBeenCalledTimes(1);
     expect(maxSent().join('\n')).toContain('Номер получен');
+  });
+
+  it('в карточке нет телефона — id аккаунта MAX в заявку не встаёт, номер спрашивают текстом (22.12)', async () => {
+    await maxContact({ vcf_info: 'BEGIN:VCARD\nFN:Анна\nEND:VCARD', tam_info: { user_id: 5551234567, name: 'Анна' } });
+
+    expect(createLead).not.toHaveBeenCalled();
+    const out = maxSent().join('\n');
+    expect(out).toContain('Не удалось получить номер');
+    expect(out).not.toContain('Номер получен');
+    expect(out).not.toContain('5551234567');
   });
 });

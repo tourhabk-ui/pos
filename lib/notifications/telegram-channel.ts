@@ -31,6 +31,7 @@ import { repairTelegramHtml, TELEGRAM_CAPTION_LIMIT } from '@/lib/notifications/
 import { BEAR_PHOTOS } from '@/lib/media/wildlife-photos';
 import { fetchPhotoForUpload, isFetched } from '@/lib/notifications/telegram-upload';
 import { asPlanForLead, planLeadLines } from '@/lib/planner/plan-for-lead';
+import { leadInterestWords } from '@/lib/leads/interest-words';
 import { tripFactsOf, tripPartyWords, wishesWords, PLAN_UNREADABLE } from '@/lib/planner/trip-request-lines';
 import { adaptNewsChannelLinks } from '@/lib/seo/news-channel';
 import { redactPII } from '@/lib/security/pii-redact';
@@ -1860,13 +1861,6 @@ interface LeadSourceData {
   referrer?: string;
 }
 
-const LEAD_INTEREST_LABELS: Record<string, string> = {
-  volcano: 'Вулкан', trekking: 'Треккинг', fishing: 'Рыбалка',
-  thermal: 'Термальный', helicopter: 'Вертолёт', boat_trip: 'Море',
-  snowmobile: 'Снегоходы', skiing: 'Лыжи', diving: 'Дайвинг',
-  kayak: 'Байдарки', photography: 'Фото', other: 'Другое',
-};
-
 export async function notifyAdminNewLead(lead: {
   id: string;
   name: string;
@@ -1927,7 +1921,7 @@ export async function notifyAdminNewLead(lead: {
   if (agentLine) lines.push(agentLine);
 
   if (interests.length > 0) {
-    const labels = interests.map(i => LEAD_INTEREST_LABELS[i] ?? i).join(', ');
+    const labels = leadInterestWords(interests).join(', ');
     lines.push(`<b>Интересы:</b> ${esc(labels)}`);
   }
   if (dateFrom) {
@@ -1947,7 +1941,10 @@ export async function notifyAdminNewLead(lead: {
   // Имени и телефона в этих строках нет; поля плана — свободный ввод публичной
   // формы, поэтому в заглушку они идут сквозь чистку (ниже).
   const facts = tripFactsOf(lead.sourceData);
+  // Даты словами — свободный ввод: только в MAX, в заглушку Telegram не идут.
+  if (facts.dates_text) lines.push(`<b>Даты со слов туриста:</b> ${esc(facts.dates_text)}`);
   if (!plan && facts.party) planLines.push(`<b>Группа:</b> ${esc(tripPartyWords(facts.party))}`);
+  else if (!plan && facts.people) planLines.push(`<b>Группа:</b> ${facts.people} чел.`);
   const wishes = wishesWords(facts.wishes);
   if (wishes) planLines.push(`<b>Пожелания из анкеты:</b> ${esc(wishes)}`);
   if (plan) {

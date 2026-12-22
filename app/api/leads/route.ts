@@ -120,7 +120,9 @@ export async function GET(req: NextRequest) {
               group_size, budget_rub, desired_dates,
               status, notes,
               ai_score, ai_summary, ai_intent, matched_tour_ids, proposal_id, processed_at,
-              operator_id, created_at, updated_at, pd_consent_source
+              operator_id, created_at, updated_at, pd_consent_source,
+              -- Контакт с формы не подтверждён (1551): компаниям заявка не видна, администратору — с отметкой.
+              (contact_verify_required IS TRUE AND contact_verified_at IS NULL) AS awaiting_contact
        FROM leads ${where} ORDER BY created_at DESC LIMIT $${lIdx} OFFSET $${oIdx}`,
       vals
     ),

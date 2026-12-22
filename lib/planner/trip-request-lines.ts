@@ -53,6 +53,14 @@ export interface TripRequestFacts {
   arrival?: string | null;
   departure?: string | null;
   trip_days?: number | null;
+  /**
+   * Даты словами из формы «Связаться» («Июль 2027»). Свободный ввод: телефон
+   * или имя в нём возможны, поэтому в заглушку Telegram строка не идёт, а
+   * компании до взятия заявки — только сквозь маску.
+   */
+  dates_text?: string | null;
+  /** Сколько человек едет — число из формы «Связаться»; состава (взрослые, дети) форма не спрашивает. */
+  people?: number | null;
   party?: TripParty | null;
   wishes?: TripWishes | null;
   plan?: PlanForLead | null;
@@ -82,6 +90,11 @@ export function tripPartyWords(p: TripParty): string {
   return `${base}; ещё ${unknown === 1 ? 'ребёнок' : `детей: ${unknown}`}, возраст не указан`;
 }
 
+/** Даты словами человека — одной строкой на все экраны и сообщения. */
+export function tripDatesTextLine(text: string): string {
+  return `Даты со слов туриста: ${text}`;
+}
+
 const ddmmyyyy = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}`;
 
 /** Узнать пожелания в `source_data` (форма — с полями обоих видов). */
@@ -103,6 +116,21 @@ export function asTripParty(v: unknown): TripParty | null {
   return { adults: p.adults, children, ...(unknown > 0 ? { children_age_unknown: unknown } : {}) };
 }
 
+/** Даты словами длиннее не печатаются: поле публичной формы без предела. */
+const DATES_TEXT_MAX = 200;
+
+function datesText(v: unknown): string | null {
+  if (typeof v !== 'string') return null;
+  const t = v.replace(/\s+/g, ' ').trim();
+  if (!t) return null;
+  return t.length > DATES_TEXT_MAX ? `${t.slice(0, DATES_TEXT_MAX)}…` : t;
+}
+
+/** Число людей — только целое и правдоподобное: поле приходит из публичной формы. */
+function peopleCount(v: unknown): number | null {
+  return typeof v === 'number' && Number.isInteger(v) && v > 0 && v <= 1000 ? v : null;
+}
+
 /** Факты поездки из `source_data` любой заявки; чего нет — того нет. */
 export function tripFactsOf(sd: unknown): TripRequestFacts {
   if (!sd || typeof sd !== 'object') return {};
@@ -116,6 +144,9 @@ export function tripFactsOf(sd: unknown): TripRequestFacts {
     arrival: date('arrival') ?? date('date_from'),
     departure: date('departure') ?? date('date_to'),
     trip_days: typeof o.trip_days === 'number' ? o.trip_days : null,
+    // Форма «Связаться» (22.12): до этого дня оба поля записывались, и не читал их никто.
+    dates_text: datesText(o.desired_dates),
+    people: peopleCount(o.trip_group_size),
     party: asTripParty(o.party),
     wishes: asTripWishes(o.wishes),
     plan: asPlanForLead(o.plan),
@@ -137,7 +168,9 @@ export function tripRequestLines(f: TripRequestFacts): string[] {
     const to = f.departure ? ddmmyyyy(f.departure) : '?';
     lines.push(`Даты: ${from} — ${to}${f.trip_days ? ` (${f.trip_days} дн.)` : ''}`);
   }
+  if (f.dates_text) lines.push(tripDatesTextLine(f.dates_text));
   if (!f.plan && f.party) lines.push(`Группа: ${tripPartyWords(f.party)}`);
+  else if (!f.plan && f.people) lines.push(`Группа: ${f.people} чел.`);
   const wishes = wishesWords(f.wishes);
   if (wishes) lines.push(`Пожелания из анкеты: ${wishes}`);
   if (f.plan) {

@@ -46,6 +46,8 @@ export default function ContactClient() {
     if (d.phone) setPhone(d.phone);
     if (d.dates) setDates(d.dates);
     if (d.comment) setComment(d.comment);
+    if (d.groupSize) setGroupSize(d.groupSize);
+    if (d.interests) setInterests(d.interests.split(',').filter(Boolean));
   }, []);
   // Подтверждение контакта (1551): до него заявка только у менеджера Ведара.
   const [leadVerify, setLeadVerify] = useState<LeadVerifyLinks | null>(null);
@@ -88,7 +90,7 @@ export default function ContactClient() {
 
       // Без входа заявку не отправить (слово владельца 14.12): введённое — в
       // черновик вкладки, на экран входа и обратно сюда.
-      if (res.status === 401) { goToLeadLogin('contact', { name, phone, dates, comment }); return; }
+      if (res.status === 401) { goToLeadLogin('contact', { name, phone, dates, comment, groupSize, interests: interests.join(',') }); return; }
       const data = await res.json() as { success?: boolean; error?: string };
       if (res.ok && data.success) {
         setLeadVerify(parseLeadVerify(data));
