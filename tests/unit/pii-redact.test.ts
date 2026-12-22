@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { redactPII, hasPII, redactChatPD } from '@/lib/security/pii-redact';
+import { redactPII, hasPII, redactChatPD, redactTurnPD } from '@/lib/security/pii-redact';
+import { oneLine } from '@/lib/security/one-line';
 
 describe('redactPII — режет телефоны и email перед зарубежным LLM', () => {
   it('российский телефон в разных форматах → [телефон]', () => {
@@ -224,5 +225,42 @@ describe('redactChatPD — маска Telegram (разбор 03.11)', () => {
   it('места и почту не путает с ником', () => {
     expect(redactChatPD('Едем к Мутновскому 5 ноября')).toBe('Едем к Мутновскому 5 ноября');
     expect(redactChatPD('почта a.b@mail.ru')).toBe('почта [email]');
+  });
+});
+
+describe('невидимый знак внутри номера, почты и имени маску не обманывает (ревью #4495)', () => {
+  const HIDDEN = ['\u202E', '\u2066', '\u200B', '\u200D', '\u00AD', '\uFEFF', '\u2060', '\u0007'];
+  const masks: Record<string, (t: string) => string> = {
+    redactPII, redactTurnPD, redactChatPD: (t) => redactChatPD(t, ['Иван Петров']),
+  };
+  for (const [name, mask] of Object.entries(masks)) {
+    it.each(HIDDEN)(`${name}: %j`, (h) => {
+      // Номер печатают после маски: очистка строки не должна склеить его обратно.
+      const phone = oneLine(mask(`звоните +7 914${h}123-45-67 вечером`));
+      expect(phone).toBe('звоните [телефон] вечером');
+      if (h !== '\u0007') expect(oneLine(mask(`пишите iv${h}an@exa${h}mple.ru, жду`))).toBe('пишите [email], жду');
+    });
+  }
+  it('известное имя, разбитое невидимым знаком', () => {
+    expect(redactChatPD('Ив\u200Bан будет с женой', ['Иван Петров'])).toBe('[имя] будет с женой');
+  });
+  it('ник, ссылка на профиль и «меня зовут» с невидимым знаком — у реплики и у переписки', () => {
+    for (const mask of [redactTurnPD, (t: string) => redactChatPD(t)]) {
+      expect(mask('пишите @an\u200Bna_kam')).toBe('пишите [ник]');
+      expect(mask('я тут vk.c\u200Bom/anna_p')).toBe('я тут [ссылка]');
+      expect(mask('меня зо\u200Bвут Анна')).toBe('меня зовут [имя]');
+    }
+  });
+  it('hasPII видит спрятанный номер, а один невидимый знак — ещё не ПД', () => {
+    expect(hasPII('+7 914\u202E123-45-67')).toBe(true);
+    expect(hasPII('Хотим на\u200B Горелый')).toBe(false);
+  });
+  it('знак, который часть письма, остаётся: эмодзи-семья и персидское слово', () => {
+    for (const t of ['\u{1F468}\u200D\u{1F469}\u200D\u{1F467}', 'می\u200Cخواهم', 'Хотим на Горелый\nв июле']) expect(redactPII(t)).toBe(t);
+  });
+  it('длинный ряд невидимых знаков не вешает маску', () => {
+    const t0 = performance.now();
+    redactPII(`я${'\u200B'.repeat(200_000)}`);
+    expect(performance.now() - t0).toBeLessThan(1000);
   });
 });

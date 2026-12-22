@@ -269,6 +269,24 @@ function redactPhones(segment: string, keepTail: boolean): string {
   return segment.replace(PHONE_CANDIDATE, (m) => redactCandidate(m, label));
 }
 
+/** Рядом с такими знаками невидимый знак ничего не значит: латиница, цифры, кириллица, пробел. */
+const PLAIN = /[\x21-\x7E\sА-Яа-яЁё]/;
+
+/**
+ * Текст таким, каким его увидит человек: без невидимых знаков внутри слов и
+ * чисел. «+7 914» и «123-45-67» с невидимым знаком между ними на экране один
+ * номер, а маске — два куска. Уберёт знак тот, кто печатает текст после маски, —
+ * и номер склеится у всех на виду (ревью безопасности #4495). Поэтому маска
+ * снимает их сама и раньше поиска. Управляющий символ на экране — пробел.
+ * Знак между эмодзи или в персидском слове — часть письма и остаётся.
+ */
+function asSeen(text: string): string {
+  return text
+    .replace(/\p{Cc}/gu, (c) => (/\s/.test(c) ? c : ' '))
+    .replace(/\p{Cf}+/gu, (m, at: number, all: string) =>
+      (PLAIN.test(all.charAt(at - 1)) || PLAIN.test(all.charAt(at + m.length)) ? '' : m));
+}
+
 export interface RedactOptions {
   /**
    * Оставить четыре последние цифры номера: «[телефон …4567]». Для помощника
@@ -282,7 +300,7 @@ export interface RedactOptions {
 /** Заменяет email и телефоны на нейтральные плейсхолдеры. */
 export function redactPII(text: string | null | undefined, opts: RedactOptions = {}): string {
   if (!text) return '';
-  let out = text;
+  let out = asSeen(text);
 
   // Email
   out = out.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[email]');
@@ -370,7 +388,7 @@ function maskIntroducedNames(text: string): string {
  */
 export function redactTurnPD(text: string | null | undefined): string {
   if (!text) return '';
-  let out = text;
+  let out = asSeen(text);
   out = out.replace(/\b(?:https?:\/\/)?(?:www\.|m\.)?(?:vk\.com|vk\.ru|t\.me|telegram\.me|instagram\.com|ok\.ru|wa\.me|max\.ru)\/\S+/gi, '[ссылка]');
   // Почта — раньше ников: «a@b.ru» не должен стать «a[ник]».
   out = out.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[email]');
@@ -388,7 +406,8 @@ export function redactTurnPD(text: string | null | undefined): string {
 /** Есть ли в тексте детектируемые ПД (телефон/email). */
 export function hasPII(text: string | null | undefined): boolean {
   if (!text) return false;
-  return redactPII(text) !== text;
+  const seen = asSeen(text);
+  return redactPII(seen) !== seen;
 }
 
 /**
@@ -418,7 +437,7 @@ export function cutBeforeRedact(text: string, max: number): { text: string; cut:
  */
 export function redactChatPD(text: string | null | undefined, names: ReadonlyArray<string | null | undefined> = []): string {
   if (!text) return '';
-  let out = text;
+  let out = asSeen(text);
   // Ссылки: со схемой и голые домены соцсетей.
   out = out.replace(/\bhttps?:\/\/\S+/gi, '[ссылка]');
   out = out.replace(/\b(?:www\.)?(?:vk\.com|vk\.ru|m\.vk\.com|t\.me|telegram\.me|instagram\.com|ok\.ru|wa\.me|max\.ru)\/\S+/gi, '[ссылка]');
