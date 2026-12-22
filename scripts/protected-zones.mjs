@@ -392,11 +392,59 @@ export const PROTECTED_ZONES = Object.freeze([
   },
 ]);
 
-/** Путь под шаблоном зоны: точный файл либо каталог с `/**`. */
+/** Путь под шаблоном зоны буква в букву: точный файл либо каталог с `/**`. */
+export function isListedPath(file, pattern) {
+  return pattern.endsWith('/**') ? file.startsWith(pattern.slice(0, -2)) : file === pattern;
+}
+
+/**
+ * Что файл открывает: модуль для импорта или адрес сайта (слово владельца
+ * 22.12). До этого дня путь сверялся буква в букву, и копия рядом проходила
+ * мимо зоны, хотя работает вместо защищённого файла или на его адресе:
+ *  - `lib/auth/jwt.js`, `.tsx`, `lib/auth/jwt/index.ts` — импорт
+ *    `@/lib/auth/jwt` расширения не называет, а `.js` и `.tsx` сборка
+ *    пробует раньше `.ts`; так же `middleware.js`;
+ *  - `app/(любое)/api/payments/route.ts`, `app/@любое/…` — папка в скобках
+ *    и слот в адрес не входят;
+ *  - `app/x/(...)register/page.tsx` — перехват: при переходе внутри сайта
+ *    показывает себя вместо `/register`;
+ *  - `pages/api/payments.ts` и `src/…` — те же адреса и файлы для Next.js.
+ */
+export function openedBy(file) {
+  const p = file.replace(/^src\//, '').replace(/\.[cm]?[jt]sx?$/, '').replace(/\/index$/, '');
+  const [root, ...segments] = p.split('/');
+  if (segments.length === 0 || (root !== 'app' && root !== 'pages')) return p;
+  /** @type {string[]} */
+  const url = [];
+  for (const seg of segments) {
+    if (/^(\(.*\)|@.*)$/.test(seg)) continue;
+    const caught = /^((?:\(\.{1,3}\))+)(.+)$/.exec(seg);
+    if (caught) {
+      for (const up of caught[1].match(/\(\.+\)/g) ?? []) {
+        if (up === '(...)') url.length = 0;
+        else if (up === '(..)') url.pop();
+      }
+    }
+    url.push(caught ? caught[2] : seg);
+  }
+  if (root === 'app' && /^(route|page)$/.test(url.at(-1) ?? '')) url.pop();
+  return ['app', ...url].join('/');
+}
+
+/** Путь под шаблоном зоны: сам файл, каталог с `/**` или копия, которая открывает то же. */
 export function matchesZonePath(file, pattern) {
   if (typeof file !== 'string' || file === '') return false;
-  if (pattern.endsWith('/**')) return file.startsWith(pattern.slice(0, -2));
-  return file === pattern;
+  if (isListedPath(file, pattern)) return true;
+  const opened = openedBy(file);
+  if (!pattern.endsWith('/**')) return opened === openedBy(pattern);
+  const dir = pattern.slice(0, -3);
+  return opened === dir || opened.startsWith(`${dir}/`);
+}
+
+/** Путь зоны, копией которого файл оказался; null — файл записан в зоне сам или вне её. */
+export function copiedZonePath(file, zone) {
+  if (zone.paths.some((p) => isListedPath(file, p))) return null;
+  return zone.paths.find((p) => matchesZonePath(file, p)) ?? null;
 }
 
 /** Зоны, в которые попадает файл (обычно одна, пусто — вне зон). */
@@ -663,7 +711,13 @@ export function formatVerdict(verdict) {
     );
   }
   for (const r of verdict.zones) {
-    const files = r.files.map((f) => f.path).join(', ');
+    // Путь копии в реестре не найти глазами — называем, что она открывает.
+    const files = r.files
+      .map((f) => {
+        const original = copiedZonePath(f.path, r.zone);
+        return original ? `${f.path} (копия: открывает то же, что ${original})` : f.path;
+      })
+      .join(', ');
     if (r.status === 'missing') {
       out.push(
         `::error::${escapeAnnotation(

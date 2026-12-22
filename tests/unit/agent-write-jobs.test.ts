@@ -473,7 +473,7 @@ describe('свипер: защищённое не пушится ни под к�
   });
 
   it('соседние имена — не запретные', () => {
-    const s = sweep({ agent: (cwd, w) => commitFix(cwd, w, { 'lib/auth.tsx': 'x\n', 'docs/middleware.ts': 'x\n' }) });
+    const s = sweep({ agent: (cwd, w) => commitFix(cwd, w, { 'lib/author.ts': 'x\n', 'docs/middleware.ts': 'x\n' }) });
     expect(s.code, s.out).toBe(0);
     expect(s.tip('feat/x')).not.toBe(s.base);
   });
