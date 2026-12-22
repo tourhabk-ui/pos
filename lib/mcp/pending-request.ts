@@ -224,46 +224,49 @@ export async function readKeyedPending(id: RequestIdentity): Promise<KeyedPendin
 
 /**
  * Отложить заявку с idempotency_key. Повтор с теми же данными второй строки не
- * заводит: ссылка та же, срок — заново от этого вызова, текст черновика — от
- * него же (места на дату могли измениться). Два повтора разом разводит
- * уникальный token_hash: вторая вставка попадает в ON CONFLICT.
+ * заводит: ссылка та же, текст черновика — от этого вызова (места на дату могли
+ * измениться), а срок — от первого: в черновике имя и телефон, и повторами их
+ * хранение не продлить (ревью #4473). Сколько осталось, говорит `minutesLeft`.
+ * Срок вышел — повтор заводит новый черновик, как вызов без ключа. Два повтора
+ * разом разводит уникальный token_hash: вторая вставка попадает в ON CONFLICT.
  *
  * Черновик, который исполнитель отверг при отправке, ключ освобождает: строка
  * остаётся в суточном счёте под другим хэшем, а заявка собирается заново.
  */
 export async function createKeyedPendingRequest(
   p: NewPendingRequest, id: RequestIdentity,
-): Promise<{ state: KeyedPendingState; repeated: boolean } | null> {
+): Promise<{ state: KeyedPendingState; repeated: boolean; minutesLeft: number } | null> {
   if ((await sweepPendingRequests()) === null) return null;
-  let inserted: boolean | undefined;
+  let row: { inserted: boolean; minutes_left: number } | undefined;
   try {
     await pool.query(
       `UPDATE mcp_pending_requests SET token_hash = token_hash || ':' || id::text
         WHERE token_hash = $1 AND sent_at IS NOT NULL AND request_recorded IS FALSE`,
       [hashToken(id.token)],
     );
-    const { rows } = await pool.query<{ inserted: boolean }>(
+    const { rows } = await pool.query<{ inserted: boolean; minutes_left: number }>(
       `INSERT INTO mcp_pending_requests AS t (token_hash, tool, args, draft_text, consent_purposes, plan_revision, via, expires_at, is_self, args_fingerprint)
        VALUES ($1, $2, $3::jsonb, $4, $5::text[], $6, $7, NOW() + make_interval(mins => $8::int), $9::boolean, $10::text)
        ON CONFLICT (token_hash) DO UPDATE
-          SET draft_text = EXCLUDED.draft_text, consent_purposes = EXCLUDED.consent_purposes, expires_at = EXCLUDED.expires_at
+          SET draft_text = EXCLUDED.draft_text, consent_purposes = EXCLUDED.consent_purposes,
+              expires_at = CASE WHEN t.expires_at > NOW() THEN t.expires_at ELSE EXCLUDED.expires_at END
         WHERE t.sent_at IS NULL AND t.args_fingerprint = EXCLUDED.args_fingerprint
-       RETURNING (xmax = 0) AS inserted`,
+       RETURNING (xmax = 0) AS inserted, FLOOR(EXTRACT(EPOCH FROM t.expires_at - NOW()) / 60)::int AS minutes_left`,
       [hashToken(id.token), p.tool, JSON.stringify(p.args), p.draftText, p.consentPurposes, p.planRevision, p.via, PENDING_REQUEST_TTL_MIN, p.isSelf === true, id.fingerprint],
     );
-    inserted = rows[0]?.inserted;
+    row = rows[0];
   } catch (err) {
     console.error('[mcp-pending] заявка с ключом повтора не отложена, SQLSTATE', sqlState(err));
     return null;
   }
-  if (inserted === undefined) {
+  if (row === undefined) {
     // Строка под ключом есть, но не ждёт с теми же данными: её отправили
     // между чтением и записью, или данные другие.
     const state = await readKeyedPending(id);
-    return state === 'none' || state === 'failed' ? null : { state, repeated: true };
+    return state === 'none' || state === 'failed' ? null : { state, repeated: true, minutesLeft: 0 };
   }
-  if (inserted) await recordDraftStep('agent_draft_created', { tool: p.tool, via: p.via, is_self: p.isSelf === true });
-  return { state: 'waiting', repeated: !inserted };
+  if (row.inserted) await recordDraftStep('agent_draft_created', { tool: p.tool, via: p.via, is_self: p.isSelf === true });
+  return { state: 'waiting', repeated: !row.inserted, minutesLeft: row.minutes_left };
 }
 
 /**

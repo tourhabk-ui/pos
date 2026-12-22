@@ -92,7 +92,7 @@ export const IDEMPOTENCY_KEY_REUSED_TEXT =
   + 'EN: This idempotency_key was already used with different data; no new request was created. To retry, send the same data; for a different request use a new key.';
 
 /** Повтор, пока черновик ждёт человека. */
-export const IDEMPOTENT_REPEAT_NOTE = 'Это повтор по idempotency_key: черновик и ссылка те же, второй заявки нет.';
+export const IDEMPOTENT_REPEAT_NOTE = 'Это повтор по idempotency_key: черновик и ссылка те же, второй заявки нет; срок ссылки — от первого вызова. Истечёт — повтори ещё раз, соберётся новый черновик.';
 
 /** Повтор после того, как человек нажал «Отправить». */
 export function idempotentSettledText(state: 'sent' | 'unconfirmed', url: string): string {

@@ -1854,7 +1854,7 @@ async function runPublicToolCore(call: PublicToolCall): Promise<PublicToolOutcom
     // Черновик дошёл до записи — заявка откладывается до нажатия человека,
     // агенту — ссылка; не дошёл (тура нет, мест нет) — ответ как есть.
     let confirmUrl: string | null = null;
-    let repeated = false;
+    let linkMinutes = PENDING_REQUEST_TTL_MIN;
     let shown = text;
     if (asDraft && ctx.draftReached) {
       const draft: NewPendingRequest = {
@@ -1877,8 +1877,8 @@ async function runPublicToolCore(call: PublicToolCall): Promise<PublicToolOutcom
         return { kind: 'refused', text: CONFIRM_UNAVAILABLE_TEXT, code: 'confirm_unavailable' };
       }
       confirmUrl = confirmPageUrl(token);
-      repeated = keyed?.repeated === true;
-      shown = `${text}\n\n${repeated ? `${IDEMPOTENT_REPEAT_NOTE} ` : ''}${askHumanToSend(confirmUrl)}`;
+      if (keyed) linkMinutes = keyed.minutesLeft;
+      shown = `${text}\n\n${keyed?.repeated ? `${IDEMPOTENT_REPEAT_NOTE} ` : ''}${askHumanToSend(confirmUrl, linkMinutes)}`;
     }
     if (ctx.wrongToolCode) {
       logMcpToolCall({ tool: toolName, aliasKind: call.aliasKind, ok: false, errorKind: 'refused', errorCode: ctx.wrongToolCode, durationMs: Date.now() - startedAt, argKey: arg.key, argValue: arg.value, ip, userAgent, self });
@@ -1911,7 +1911,7 @@ async function runPublicToolCore(call: PublicToolCall): Promise<PublicToolOutcom
           // Отказ — полем, только когда заявки нет вовсе: у поездки часть могла пройти.
           error: ctx.draftReached || (ctx.issued ?? []).length > 0 ? undefined : ctx.notCreated,
         }),
-        ...(confirmUrl ? { confirmation: { url: confirmUrl, expires_in_min: PENDING_REQUEST_TTL_MIN, ...(identity ? { state: 'waiting' } : {}) } } : {}),
+        ...(confirmUrl ? { confirmation: { url: confirmUrl, expires_in_min: linkMinutes, ...(identity ? { state: 'waiting' } : {}) } } : {}),
       }
       : ctx.structured
         ?? (CONNECTOR_TOOL_NAMES.has(toolName) || toolName === REQUEST_STATUS_TOOL_NAME || toolName === CHANGE_REQUEST_TOOL_NAME

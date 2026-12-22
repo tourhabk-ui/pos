@@ -146,13 +146,31 @@ withPg('повтор заявки агента по ключу', () => {
     expect(await count('mcp_pending_requests')).toBe(1);
   });
 
-  it('повтор продлевает ссылку от этого вызова, а отметку «страницу открыли» не трогает', async () => {
-    await call({ ...base(), idempotency_key: KEY_A });
-    await pool.query(`UPDATE mcp_pending_requests SET expires_at = NOW() + INTERVAL '2 minutes', opened_at = NOW() - INTERVAL '1 minute'`);
-    await call({ ...base(), idempotency_key: KEY_A });
-    const { rows } = await pool.query<{ fresh: boolean; opened: boolean }>(
-      `SELECT expires_at > NOW() + INTERVAL '55 minutes' AS fresh, opened_at IS NOT NULL AS opened FROM mcp_pending_requests`);
-    expect(rows).toEqual([{ fresh: true, opened: true }]);
+  it('повтор срок не продлевает: имя и телефон живут час от первого вызова, и ответ говорит, сколько осталось', async () => {
+    const first = await call({ ...base(), idempotency_key: KEY_A });
+    await pool.query(`UPDATE mcp_pending_requests SET expires_at = NOW() + INTERVAL '150 seconds', opened_at = NOW() - INTERVAL '1 minute'`);
+    for (let i = 0; i < 3; i += 1) {
+      const again = await call({ ...base(), idempotency_key: KEY_A });
+      expect(again.sc.confirmation).toEqual({ url: first.sc.confirmation!.url, state: 'waiting', expires_in_min: 2 });
+      expect(again.text).toContain('(ссылка действует 2 мин)');
+      expect(again.text).toContain('срок ссылки — от первого вызова');
+    }
+    const { rows } = await pool.query<{ kept: boolean; opened: boolean }>(
+      `SELECT expires_at < NOW() + INTERVAL '3 minutes' AS kept, opened_at IS NOT NULL AS opened FROM mcp_pending_requests`);
+    expect(rows).toEqual([{ kept: true, opened: true }]);
+
+    // Последняя минута — не «0 мин».
+    await pool.query(`UPDATE mcp_pending_requests SET expires_at = NOW() + INTERVAL '20 seconds'`);
+    const last = await call({ ...base(), idempotency_key: KEY_A });
+    expect(last.text).toContain('(ссылка действует меньше минуты)');
+    expect(last.sc.confirmation!.expires_in_min).toBe(0);
+
+    // Срок вышел — прежний черновик удалён, повтор собирает новый на полный час.
+    await pool.query(`UPDATE mcp_pending_requests SET expires_at = NOW() - INTERVAL '1 second'`);
+    const fresh = await call({ ...base(), idempotency_key: KEY_A });
+    expect(fresh.sc.confirmation).toMatchObject({ state: 'waiting', expires_in_min: 60 });
+    expect(fresh.text).not.toContain('Это повтор');
+    expect(await count('mcp_pending_requests')).toBe(1);
   });
 
   it('ключи не обходят порог номера: на один телефон за сутки — не больше шести заявок', async () => {
