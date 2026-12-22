@@ -325,6 +325,24 @@ export function TourMiniCard({ tour }: { tour: TourCard }) {
   );
 }
 
+/** Липкое поле ввода с запасом: ниже него конец переписки не виден. */
+const CHAT_INPUT_CLEARANCE = 96;
+
+/**
+ * Конец переписки — к НИЖНЕМУ краю экрана, над полем ввода. Без `block` он
+ * вставал к верхнему, и на экране оставалось то, что ниже чата (владелец 23.12:
+ * «уходит в самый низ, а не в конец чата»). На широком экране внизу висит ещё
+ * и плашка согласия — тогда конец встаёт над ней.
+ */
+function scrollToChatEnd(end: HTMLElement | null) {
+  if (!end) return;
+  const banner = document.querySelector('[data-consent-banner]');
+  const card = banner && getComputedStyle(banner).position === 'fixed' ? banner.firstElementChild : null;
+  const covered = card ? window.innerHeight - card.getBoundingClientRect().top + 8 : 0;
+  end.style.scrollMarginBottom = `${Math.max(CHAT_INPUT_CLEARANCE, covered)}px`;
+  end.scrollIntoView({ behavior: 'smooth', block: 'end' });
+}
+
 // ── Основной компонент ─────────────────────────────────────────────
 
 export default function KuzmichClient() {
@@ -381,8 +399,22 @@ export default function KuzmichClient() {
   }, []);
 
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    scrollToChatEnd(messagesEndRef.current);
   }, [messages, loading]);
+
+  // Пока Кузьмич думает, шаги и «дольше обычного» растят блок ожидания, и
+  // «Остановить» уходила бы под поле ввода. Следуем за ростом, только если
+  // конец переписки на экране: кто листает вверх, того не дёргаем.
+  useEffect(() => {
+    const end = messagesEndRef.current;
+    if (!loading || !end?.parentElement || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => {
+      const { top } = end.getBoundingClientRect();
+      if (top > 0 && top < window.innerHeight) scrollToChatEnd(end);
+    });
+    ro.observe(end.parentElement);
+    return () => ro.disconnect();
+  }, [loading]);
 
   // Выбор изображения. Большое фото не отклоняем, а прозрачно сжимаем в браузере
   // под лимит 3 МБ — турист просто отправляет снимок, не думая про мегабайты.
@@ -721,7 +753,7 @@ export default function KuzmichClient() {
                 <RetryTurnButton messages={messages} onRetry={(q) => void send(q)} />
               </div>
             )}
-            <div ref={messagesEndRef} />
+            <div ref={messagesEndRef} data-kuzmich-end />
           </div>
         )}
 

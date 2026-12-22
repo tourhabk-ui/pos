@@ -48,11 +48,11 @@ vi.mock('@/lib/mcp/pending-request', async (orig) => (await import('../helpers/m
 
 import { POST } from '@/app/api/mcp/route';
 import { PUBLIC_MCP_TOOLS } from '@/lib/mcp/public-tools';
-import { GUARDIAN_OUTPUT_SCHEMA } from '@/lib/mcp/place-status-schema';
+import { GUARDIAN_OUTPUT_SCHEMA, TOUR_PLACE_ENTRY_SCHEMA } from '@/lib/mcp/place-status-schema';
 import { compactOutputSchema } from '@/lib/mcp/compact-output-schema';
 import { WRITE_OUTPUT_SCHEMA } from '@/lib/mcp/test-run';
 import { isDraft, sendAsHuman } from '../helpers/mcp-two-step';
-import { placeStatusFields } from '@/lib/safety/place-day-status';
+import { PLACE_STATUS_REASONS, placeStatusFields, type PlaceStatusReason } from '@/lib/safety/place-day-status';
 import { TOUR_PLACE_NOT_READ_NOTE } from '@/lib/safety/tour-place-status';
 import { getGuardianContextDetailed } from '@/lib/kuzmich/guardian-context';
 import { getTourDetails } from '@/lib/kuzmich/core';
@@ -240,6 +240,44 @@ describe('MCP get_guardian_context: structuredContent по своей схеме
     expect(validGuardian({ found: false, places: [], routes: [{ ...route, today: 'green' }] })).toBe(false);
     expect(validGuardian({ found: false, places: [], routes: [{ ...route, code: 'whatever' }] })).toBe(false);
     expect(validGuardian({ found: false, places: [] })).toBe(false);
+  });
+});
+
+/**
+ * Причина цвета — любая из словаря пересчёта (1561), а не только park_season
+ * (#4500). С выката 19.12 (#4399) каждое красное и жёлтое место шло клиенту с
+ * кодом, которого схема не объявляла, и строгий MCP-клиент отбрасывал ответ
+ * целиком: 22.12 семь из семи вулканов с предупреждением отвечали ошибкой
+ * «reason must be equal to one of the allowed values». Сторож держит связку:
+ * ответ инструмента на каждом коде сходится со своей же outputSchema, а код
+ * вне словаря схема не принимает. Запись `Record<PlaceStatusReason, …>` не
+ * соберётся при новом коде в словаре — он войдёт сюда вместе с цветом.
+ */
+describe('get_guardian_context: причина цвета — весь словарь пересчёта (#4500)', () => {
+  /** Цвет, при котором правило карточки сохраняет этот код (placeDayStatus). */
+  const COLOUR_OF: Record<PlaceStatusReason, 'red' | 'yellow'> = {
+    place_alert: 'red', regional_critical: 'red', regional_ban: 'red', volcano_kvert: 'red',
+    capacity: 'yellow', regional_mchs: 'yellow', park_season: 'yellow', park_unknown: 'yellow',
+  };
+  const validTourPlace = ajv.compile(TOUR_PLACE_ENTRY_SCHEMA);
+
+  it.each(PLACE_STATUS_REASONS)('место с причиной %s: ответ есть, поле reason несёт код, схема сходится', async (reason) => {
+    guardianPlace = { ...PLACE_BASE, recommender_status: COLOUR_OF[reason], status_reason: reason };
+    const r = await call('get_guardian_context', { place: 'Вулкан Авачинский' });
+    expect(r.isError).toBeUndefined();
+    expect(validGuardian(r.structuredContent), JSON.stringify(validGuardian.errors)).toBe(true);
+    expect(r.structuredContent).toMatchObject({ found: true, places: [{ level: COLOUR_OF[reason], reason }] });
+    // Место тура в заявке — те же поля, та же схема.
+    const entry = [{ tool: 'create_booking_request', tour_id: 27, read: 'ok', place: { place_id: 'place-1', place: 'x', ...placeStatusFields({ isOpen: true, status: COLOUR_OF[reason], updatedAt: fresh(), reason }, NOW) } }];
+    expect(validTourPlace(entry), JSON.stringify(validTourPlace.errors)).toBe(true);
+  });
+
+  it('код вне словаря схема не принимает; словарь в схеме — тот же, что у правила карточки', () => {
+    const place = { id: 'p', name: 'x', location_type: null, match: 'high', level: 'red', color: 'red', closed: false, stale: false, outside_sources: false, reason: 'whatever', status_updated_at: null, alerts: [] };
+    expect(validGuardian({ found: true, places: [place], routes: [] })).toBe(false);
+    expect(validGuardian({ found: true, places: [{ ...place, reason: null }], routes: [] })).toBe(true);
+    const declared = (GUARDIAN_OUTPUT_SCHEMA.properties.places.items.properties.reason as { enum: ReadonlyArray<string | null> }).enum;
+    expect([...declared].sort()).toEqual([...PLACE_STATUS_REASONS, null].sort());
   });
 });
 
