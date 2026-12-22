@@ -23,6 +23,9 @@ import { agentMemory } from '@/lib/agents/memory/agent-memory';
 import type { ChatMessage } from '@/lib/ai/prompts';
 import { repairTelegramHtml } from '@/lib/notifications/telegram-html';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
+import { scrubInjectionLines } from '@/lib/agents/evo/memory-guard';
+import { wrapUntrusted } from '@/lib/ai/untrusted';
+import { redactPII } from '@/lib/security/pii-redact';
 import { loadRepoFiles, apiRoutesFromFiles, realFileListForPrompt, validateProposalPaths } from '@/lib/agents/scout-path-guard';
 import { buildProposalIssue, scoutAutoPrEnabled, HAND_LABEL, SCOUT_PROPOSAL_LABEL } from '@/lib/agents/scout-proposal-issue';
 import { loadPlatformWeekStats, platformWeekLine, platformWeekPromptLines, type PlatformWeekRead } from '@/lib/agents/platform-week-stats';
@@ -217,6 +220,17 @@ export function parseProposalsResponse(raw: string): { proposals: StructuredProp
  */
 export { salvageTruncatedArray };
 
+/**
+ * Разведка для промпта. Это пересказ чужих лент (RSS, Telegram, X): строки,
+ * которые командуют моделью, снимаются, телефоны и почта чистятся до отправки
+ * за границу — и до обрезки, иначе половина номера прошла бы мимо чистки.
+ */
+export function intelForPrompt(pages: ReadonlyArray<{ slug: string; compiled_truth: string | null }>): string {
+  return pages
+    .map((p) => `[${p.slug}]\n${redactPII(scrubInjectionLines(p.compiled_truth ?? '')).slice(0, 300)}`)
+    .join('\n\n---\n\n');
+}
+
 /** Экспорт для тестов: зовётся только из runScoutInnovator ниже. */
 export async function generateStructuredProposals(
   repoContext: string,
@@ -255,7 +269,7 @@ export async function generateStructuredProposals(
 
 КРИТЕРИИ ХОРОШЕГО ПРЕДЛОЖЕНИЯ:
 - Решает наблюдаемую проблему, а не "было бы неплохо". В поле why — назови триггер дословно (цифра/факт из контекста) + измеримый эффект.
-- Реализуемо за 1-4 СУЩЕСТВУЮЩИХ файла. Пути в files_to_change копируй ДОСЛОВНО из переданного списка реальных файлов (lib/ и app/api/.../route.ts). Новые файлы не указывай. Любой /api/... в тексте предложения обязан быть из списка существующих API-роутов. Код сверяет каждый путь и эндпоинт с деревом репозитория: предложение с несуществующим файлом или роутом выбрасывается целиком.
+- Реализуемо за 1-4 СУЩЕСТВУЮЩИХ файла. Пути в files_to_change копируй ДОСЛОВНО из переданного списка реальных файлов lib/; файл роута /api/x/y из списка роутов — app/api/x/y/route.ts. Новые файлы не указывай. Любой /api/... в тексте предложения обязан быть из списка существующих API-роутов. Код сверяет каждый путь и эндпоинт с деревом репозитория: предложение с несуществующим файлом или роутом выбрасывается целиком.
 - acceptance_criteria — проверяемые утверждения (что покажет тест/запрос/экран), не "работает корректно".
 - implementation_steps — конкретные действия по файлам, а не пересказ why.
 
@@ -282,13 +296,13 @@ ${repoContext}
 ${apiRoutesSection}
 
 === РАЗВЕДДАННЫЕ ИЗ BRAIN ===
-${intelContext}
+${wrapUntrusted('разведка', intelContext)}
 
 === СТАТИСТИКА ПЛАТФОРМЫ ЗА 7 ДНЕЙ ===
 ${platformWeekPromptLines(platformStats).join('\n')}
 ${gitSection}
 
-Прежде чем писать JSON, мысленно выбери 2-3 САМЫХ ОСТРЫХ триггера выше (не общие идеи). Для каждого проверь: (а) нет ли уже такого в открытых/закрытых задачах и прошлых запусках, (б) что все пути в files_to_change есть в списках выше или это явно новый файл в существующей структуре, (в) что why ссылается на дословный факт из контекста. Если острых триггеров меньше трёх — верни меньше предложений, не добивай водой. Если в контексте недостаточно данных для предложения — верни пустой массив [].
+Прежде чем писать JSON, мысленно выбери 2-3 САМЫХ ОСТРЫХ триггера выше (не общие идеи). Для каждого проверь: (а) нет ли уже такого в открытых/закрытых задачах и прошлых запусках, (б) что все пути в files_to_change есть в списках выше (новых файлов не предлагай), (в) что why ссылается на дословный факт из контекста. Если острых триггеров меньше трёх — верни меньше предложений, не добивай водой. Если в контексте недостаточно данных для предложения — верни пустой массив [].
 
 Ответь ТОЛЬКО JSON-массивом, без markdown и без текста вокруг.`,
     },
@@ -603,14 +617,12 @@ export async function runScoutInnovator(
   }
 
   // 3. Строим контекст
-  const intelContext = allPages
-    .map(p => `[${p.slug}]\n${(p.compiled_truth ?? '').slice(0, 300)}`)
-    .join('\n\n---\n\n');
+  const intelContext = intelForPrompt(allPages);
 
   const repoContext = [
     codebaseRules ? `=== ПРАВИЛА КОДОВОЙ БАЗЫ (CLAUDE.md) ===\n${codebaseRules}` : '',
     inventoryStr ? `=== ИНВЕНТАРЬ ПЛАТФОРМЫ ===\n${inventoryStr}` : '',
-    libFilesList ? `=== СУЩЕСТВУЮЩИЕ ФАЙЛЫ В lib/ (проверяй перед предложением новой утилиты) ===\n${libFilesList}\nПравило: если предлагаешь новую утилиту — сначала проверь список выше. Если похожий файл уже есть — предлагай РАСШИРИТЬ его, не создавать новый.` : '',
+    libFilesList ? `=== СУЩЕСТВУЮЩИЕ ФАЙЛЫ В lib/ ===\n${libFilesList}\nПравило: новых файлов не предлагай — расширяй существующий из списка выше.` : '',
     selfBriefing.recentRuns ? `=== МОИ ПРЕДЫДУЩИЕ ЗАПУСКИ (не повторять уже созданные предложения) ===\n${selfBriefing.recentRuns}` : '',
     openIssues ? `=== УЖЕ ОТКРЫТЫЕ ЗАДАЧИ (agent-proposal issues, не дублировать) ===\n${openIssues}` : '',
     closedIssues ? `=== УЖЕ РЕАЛИЗОВАННЫЕ ПРЕДЛОЖЕНИЯ (закрытые issues) ===\n${closedIssues}` : '',
@@ -731,7 +743,7 @@ export async function runScoutInnovator(
       intel_entries: allPages.length,
       duration_ms: Date.now() - start,
       issues_created: [],
-      phase1_diag: `${phase1Diag}; после дедупа/сверки/критика осталось 0 (dup=${skipped_duplicates}, paths=${pathSkips.length}, critic=${skipped_by_critic})`,
+      phase1_diag: `${phase1Diag}; после дедупа/сверки/критика осталось 0 (dup=${skipped_duplicates}, paths=${pathSkips.length}, critic=${skipped_by_critic})${pathSkips.length > 0 ? `; ${pathSkips[0].slice(0, 200)}` : ''}`,
     };
   }
 
