@@ -217,11 +217,12 @@ type PdfState = 'idle' | 'loading' | 'opened' | 'failed' | 'expired';
 export function VoucherScreen({ item, others = [], onPick }: { item: MiniappTripItem | null; others?: MiniappTripItem[]; onPick?: (ref: string) => void }) {
   const { launch } = useMiniApp();
   const [pdf, setPdf] = useState<PdfState>('idle');
+  const [fileUrl, setFileUrl] = useState<string | null>(null);
   const busy = useRef(false);
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
-    return () => { alive.current = false; };
+    return () => { alive.current = false; setFileUrl((old) => { if (old) URL.revokeObjectURL(old); return null; }); };
   }, []);
 
   const open = async () => {
@@ -255,7 +256,9 @@ export function VoucherScreen({ item, others = [], onPick }: { item: MiniappTrip
       document.body.appendChild(a);
       a.click();
       a.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      // Ссылку на файл держим на экране: если скачивание blob: в WebView MAX
+      // не сработало, турист открывает PDF отдельным нажатием (жест пользователя).
+      setFileUrl((old) => { if (old) URL.revokeObjectURL(old); return url; });
       setPdf('opened');
     } catch (err) {
       logSwallowedFailure('miniapp/voucher', 'ваучер не открылся', err);
@@ -284,6 +287,12 @@ export function VoucherScreen({ item, others = [], onPick }: { item: MiniappTrip
       </button>
       {pdf === 'failed' && <Alert kind="am" title="Ваучер не открылся" text="Повторите через минуту. Ваучер есть и в кабинете на сайте." source={<ExtLink className="lk" href="/hub/tourist/bookings">Мои брони на сайте ↗</ExtLink>} />}
       {pdf === 'expired' && <Alert kind="am" title="Откройте приложение заново" text="Подпись мессенджера устарела: закройте приложение и откройте его из чата бота." />}
+      {pdf === 'opened' && fileUrl && (
+        <a className="btn" href={fileUrl} target="_blank" rel="noopener" download="vedar-voucher.pdf" data-voucher-file>
+          <FileText size={22} aria-hidden className="ic" />
+          <span>Открыть файл ваучера<small>если PDF не открылся сам</small></span>
+        </a>
+      )}
       {pdf === 'opened' && <p className="sm">Файл не появился? Ваучер есть в кабинете на сайте: <ExtLink className="lk" href="/hub/tourist/bookings">Мои брони ↗</ExtLink></p>}
       {others.length > 0 && (
         <div className="card" data-voucher-others>

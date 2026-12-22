@@ -21,8 +21,9 @@ import { createRateLimiter, getTrustedClientIp } from '@/lib/rate-limit';
 import { normalizeBookingId } from '@/lib/bookings/booking-id';
 import { generateBookingVoucherPDF } from '@/lib/pdf/booking-voucher';
 import { kamchatkaToday } from '@/lib/seat-requests/core';
-import { MINIAPP_VOUCHER_SQL, miniappAuth, type MiniappAuth } from '@/lib/miniapp/my-trip';
-import { whoFromSession } from '@/lib/miniapp/partner';
+import { MINIAPP_INIT_HEADER, MINIAPP_PLATFORM_HEADER, MINIAPP_USER_SQL, MINIAPP_VOUCHER_SQL, miniappAuth, type MiniappAuth } from '@/lib/miniapp/my-trip';
+import { readMiniappSession, sessionCookieFrom } from '@/lib/miniapp/session';
+import { verifyInitData } from '@/lib/miniapp/init-data';
 import { NO_STORE, json, refusal } from '@/lib/miniapp/respond';
 
 export const dynamic = 'force-dynamic';
@@ -42,17 +43,33 @@ interface VoucherRow {
 export async function voucherAuth(headers: Headers): Promise<MiniappAuth> {
   const auth = await miniappAuth(headers, { query });
   if (auth.outcome !== 'forbidden') return auth;
+  const session = readMiniappSession(sessionCookieFrom(headers));
+  if (!session) return auth;
+  // Если запуск прислал подпись (пусть и протухшую), она должна быть настоящей
+  // и принадлежать тому же человеку, что сессия: чужая оставшаяся cookie не
+  // открывает брони другому открывшему (Bugbot, #4460).
+  const initData = headers.get(MINIAPP_INIT_HEADER) ?? '';
+  if (initData !== '') {
+    const platform = headers.get(MINIAPP_PLATFORM_HEADER);
+    if (platform !== 'max' && platform !== 'telegram') return auth;
+    const v = verifyInitData(platform, initData, { maxAgeSec: STALE_INIT_MAX_AGE_SEC });
+    if (v.outcome !== 'ok') return auth;
+    if (platform !== session.platform || v.user.id !== session.messengerId) return auth;
+  }
   try {
-    const who = await whoFromSession(headers, query);
-    if (!who) return auth;
-    if (!who.userId) return { outcome: 'unlinked', platform: who.platform };
-    return { outcome: 'ok', userId: who.userId, platform: who.platform };
+    // Аккаунт — тем же правилом, что у свежей подписи: ровно один активный по id мессенджера.
+    const { rows } = await query<{ id: string }>(MINIAPP_USER_SQL[session.platform], [session.messengerId]);
+    if (rows.length !== 1) return { outcome: 'unlinked', platform: session.platform };
+    return { outcome: 'ok', userId: rows[0]!.id, platform: session.platform };
   } catch (err) {
     const code = (err as { code?: unknown })?.code;
     console.error('[miniapp/voucher] сессия не разобралась:', typeof code === 'string' ? 'SQLSTATE=' + code.slice(0, 10) : 'нет SQLSTATE');
     return { outcome: 'failed' };
   }
 }
+
+/** Протухшая подпись принимается для сверки с сессией не дольше суток. */
+const STALE_INIT_MAX_AGE_SEC = 24 * 60 * 60;
 
 /** Имя файла — только цифры номера брони, без кавычек и переводов строк. */
 export function voucherDisposition(id: string): string {

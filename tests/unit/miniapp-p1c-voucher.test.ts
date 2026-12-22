@@ -3,6 +3,7 @@
  * (cookie vedar_miniapp, 4 часа), когда подпись initData протухла; строгий
  * IDOR: бронь ищется только по аккаунту вошедшего; безопасное имя файла.
  */
+import { createHmac } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const db = vi.hoisted(() => ({ query: vi.fn() }));
@@ -17,6 +18,14 @@ import { issueMiniappSession, MINIAPP_SESSION_COOKIE } from '@/lib/miniapp/sessi
 
 process.env.JWT_SECRET = 'x'.repeat(48);
 const USER = '11111111-1111-4111-8111-111111111111';
+const MAX_TOKEN = 'max-test-token-p1c';
+
+function signMax(userId: number, ageSec: number): string {
+  const fields: Record<string, string> = { auth_date: String(Math.floor(Date.now() / 1000) - ageSec), query_id: 'q1', user: JSON.stringify({ id: userId, first_name: 'Т' }) };
+  const line = Object.keys(fields).sort().map((k) => k + '=' + fields[k]).join('\n');
+  const key = createHmac('sha256', 'WebAppData').update(MAX_TOKEN).digest();
+  return new URLSearchParams({ ...fields, hash: createHmac('sha256', key).update(line).digest('hex') }).toString();
+}
 
 function sessionCookie(userId: string | null = USER): string {
   const issued = issueMiniappSession({ platform: 'max', messengerId: 777, userId }, { env: { ...process.env, JWT_SECRET: 'x'.repeat(48) } as NodeJS.ProcessEnv });
@@ -73,9 +82,24 @@ describe('P1c: ваучер по сессии мини-приложения', ()
     expect(MINIAPP_VOUCHER_SQL).toMatch(/b\.user_id = \$2::uuid/);
   });
 
-  it('протухшая initData + живая сессия — ваучер открывается', async () => {
-    const res = await post({ cookie: sessionCookie(), 'x-vedar-platform': 'max', 'x-vedar-init-data': 'auth_date=1&hash=00' }, { ref: '101' });
+  it('протухшая, но настоящая initData того же человека + живая сессия — ваучер открывается', async () => {
+    vi.stubEnv('MAX_BOT_TOKEN', MAX_TOKEN);
+    const res = await post({ cookie: sessionCookie(), 'x-vedar-platform': 'max', 'x-vedar-init-data': signMax(777, 3600) }, { ref: '101' });
     expect(res.status).toBe(200);
+  });
+
+  it('протухшая initData другого человека + чужая оставшаяся сессия — 401', async () => {
+    vi.stubEnv('MAX_BOT_TOKEN', MAX_TOKEN);
+    const res = await post({ cookie: sessionCookie(), 'x-vedar-platform': 'max', 'x-vedar-init-data': signMax(888, 3600) }, { ref: '101' });
+    expect(res.status).toBe(401);
+    expect(pdf.gen).not.toHaveBeenCalled();
+  });
+
+  it('поддельная initData + живая сессия — 401', async () => {
+    vi.stubEnv('MAX_BOT_TOKEN', MAX_TOKEN);
+    const res = await post({ cookie: sessionCookie(), 'x-vedar-platform': 'max', 'x-vedar-init-data': 'auth_date=1&hash=' + '0'.repeat(64) }, { ref: '101' });
+    expect(res.status).toBe(401);
+    expect(pdf.gen).not.toHaveBeenCalled();
   });
 
   it('имя файла — только цифры', () => {
