@@ -330,7 +330,7 @@ export async function POST(req: NextRequest) {
 }
 
 function escHtml(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return oneLine(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 // ── Авто-обработка лида: AI квалифицирует + подбирает туры + уведомляет ──────

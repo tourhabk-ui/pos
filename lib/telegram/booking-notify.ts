@@ -13,9 +13,10 @@ import { telegramService } from '@/lib/notifications/telegram';
 import { query } from '@/lib/database';
 import { logSwallowedFailure, logUndelivered } from '@/lib/observability/swallowed';
 import { platformAcceptsPayments } from '@/lib/payments/accepting';
+import { oneLine } from '@/lib/security/one-line';
 
 function esc(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return oneLine(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 /** Для значения атрибута (href): кавычки тоже, иначе адрес закрывает атрибут. */

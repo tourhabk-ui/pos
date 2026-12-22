@@ -267,10 +267,11 @@ describe('невидимый знак внутри номера, почты и �
     for (const phone of [digits(0xFF10), digits(0x0660), digits(0x1D7E2)]) expect(redactPII(phone, { keepPhoneTail: true })).toBe('[телефон …4567]');
   });
   it('невидимый знак между цифрами другого письма, верхние индексы и цифры в кружках — тот же номер', () => {
-    const by = (ten: string) => '79141234567'.replace(/\d/g, (d) => [...ten][Number(d)]);
+    const by = (ten: string) => '79001234567'.replace(/\d/g, (d) => [...ten][Number(d)]);
     for (const phone of [
       '+7 914 １２\u200B３-45-67', '+7 914 ١٢\u200D٣ 45 67', '+7 914 ¹²³⁴⁵⁶⁷', '+7 914 ①②③④⑤⑥⑦', '+7 914 ❶❷❸❹❺❻❼',
-      by('⁰¹²³⁴⁵⁶⁷⁸⁹'), by('₀₁₂₃₄₅₆₇₈₉'), by('⓪①②③④⑤⑥⑦⑧⑨'), by('➉➀➁➂➃➄➅➆➇➈'), by('➓➊➋➌➍➎➏➐➑➒'), by('⓾⓵⓶⓷⓸⓹⓺⓻⓼⓽'),
+      by('⁰¹²³⁴⁵⁶⁷⁸⁹'), by('₀₁₂₃₄₅₆₇₈₉'), by('⓪①②③④⑤⑥⑦⑧⑨'), by('🄋➀➁➂➃➄➅➆➇➈'), by('🄌➊➋➌➍➎➏➐➑➒'), by('⓿⓵⓶⓷⓸⓹⓺⓻⓼⓽'), by('⓿፩፪፫፬፭፮፯፰፱'),
+      '+7 ❾⓿⓿ 123-45-67',
     ]) {
       for (const mask of Object.values(masks)) expect(mask(`звоните ${phone}`), phone).toBe('звоните [телефон]');
       expect(hasPII(phone), phone).toBe(true);

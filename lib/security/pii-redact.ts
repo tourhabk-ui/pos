@@ -271,8 +271,21 @@ function redactPhones(segment: string, keepTail: boolean): string {
 
 /** Знаки, которых на экране нет или которые стоят поверх других, — по свойствам Unicode, а не нашим перечнем. */
 const UNSEEN = /[\p{Cf}\p{Default_Ignorable_Code_Point}\p{M}]+/gu;
-/** Цифры в кружках, которые Unicode обычными не считает: ❶, ➀, ➊ и ⓵ — рядами по десять. */
-const CIRCLED = /[\u2776-\u2793\u24F5-\u24FE]/g;
+/**
+ * Знаки-цифры, которые `normalize` цифрами не делает: ⓵, ⓿, ❶, ➀, ➊, эфиопские
+ * и других древних писем. Ряд — [первый знак, его цифра, сколько подряд]; все
+ * знаки с Numeric_Type=Digit из Unicode 14 и два нуля в кружке.
+ */
+const SIGN_DIGITS = [
+  [0x24F5, 1, 9], [0x24FF, 0, 1], [0x2776, 1, 9], [0x2780, 1, 9], [0x278A, 1, 9], [0x1F10B, 0, 1], [0x1F10C, 0, 1],
+  [0x1369, 1, 9], [0x19DA, 1, 1], [0x10A40, 1, 4], [0x10E60, 1, 9], [0x11052, 1, 9],
+] as const;
+
+function signDigit(ch: string): string {
+  const at = ch.codePointAt(0)!;
+  const row = SIGN_DIGITS.find(([from, , n]) => at >= from && at < from + n);
+  return row ? String(row[1] + at - row[0]) : ch;
+}
 
 /** Цифра письма, у которого свои цифры: «٩», «९» → «9». Они идут подряд, от нуля. */
 function asciiDigit(ch: string): string {
@@ -290,7 +303,7 @@ function bareOf(text: string): string {
     .replace(UNSEEN, '')
     .replace(/\p{Cc}/gu, (c) => (/\s/.test(c) ? c : ' '))
     .replace(/[^\P{Nd}0-9]/gu, asciiDigit)
-    .replace(CIRCLED, (c) => String((c.charCodeAt(0) - (c < '\u2776' ? 0x24F4 : 0x2775)) % 10));
+    .replace(/\p{No}/gu, signDigit);
 }
 
 /**

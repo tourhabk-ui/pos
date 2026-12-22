@@ -56,7 +56,7 @@ import { kamchatkaHour } from '@/lib/crm/reminders';
 import { kamchatkaDate, kamchatkaDayStart, shiftDate } from '@/lib/analytics/kamchatka-day';
 import { sendPdAlert, type PdAlertParams, type PdAlertResult } from '@/lib/notifications/pd-alert';
 import { telegramService } from '@/lib/notifications/telegram';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeHtml, escapeLine } from '@/lib/text/escape-html';
 import { menuRoleOf } from '@/lib/roles/role-menu';
 import { waitingAge } from '@/lib/roles/inbox-text';
 import { cabinetPayload } from '@/lib/chat-cabinet/payload';
@@ -190,8 +190,8 @@ export function digestText(
     lines.push(`Задачи на сегодня: ${f.due.length}, из них просрочено: ${f.overdue}.`);
     if (channel === 'max') {
       for (const t of f.due.slice(0, DIGEST_TASKS_SHOWN)) {
-        const who = t.contact ? ` · ${escapeHtml(contactLabel(t.contact.display_name))}` : '';
-        lines.push(`• ${escapeHtml(t.title)} — ${dueWords(t.due_at, nowMs)}${who}`);
+        const who = t.contact ? ` · ${escapeLine(contactLabel(t.contact.display_name))}` : '';
+        lines.push(`• ${escapeLine(t.title)} — ${dueWords(t.due_at, nowMs)}${who}`);
       }
       if (f.due.length > DIGEST_TASKS_SHOWN) lines.push(`…и ещё ${f.due.length - DIGEST_TASKS_SHOWN}`);
     } else {

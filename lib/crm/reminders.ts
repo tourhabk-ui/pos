@@ -37,7 +37,7 @@
 import { pool } from '@/lib/db-pool';
 import { KAMCHATKA_UTC_OFFSET_HOURS } from '@/lib/analytics/kamchatka-day';
 import { ROLE_HUB } from '@/lib/auth/role-routes';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeHtml, escapeLine } from '@/lib/text/escape-html';
 import { reachForPartner, type PartnerReach } from '@/lib/partners/reach';
 import { sendPdAlert, type PdAlertParams, type PdAlertResult } from '@/lib/notifications/pd-alert';
 import { notifyTeam, type TeamMessage, type TeamNotifyResult } from '@/lib/operators/team-notify';
@@ -139,8 +139,8 @@ export function reminderMessage(tasks: readonly DueTaskRow[]): ReminderMessage {
   const shown = tasks.slice(0, SHOWN_PER_MESSAGE);
   const numbered = shown.length > 1;
   const lines = shown.map((t, i) => {
-    const who = t.contact_name ? ` — ${escapeHtml(t.contact_name)}` : '';
-    return `${numbered ? `${i + 1}.` : '•'} ${escapeHtml(t.title)}${who} · срок ${escapeHtml(dueLabel(t.due_at))}`;
+    const who = t.contact_name ? ` — ${escapeLine(t.contact_name)}` : '';
+    return `${numbered ? `${i + 1}.` : '•'} ${escapeLine(t.title)}${who} · срок ${escapeHtml(dueLabel(t.due_at))}`;
   });
   const rest = n - lines.length;
   if (rest > 0) lines.push(`…и ещё ${rest}`);

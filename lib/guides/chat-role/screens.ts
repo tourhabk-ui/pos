@@ -12,7 +12,7 @@
  * разбирает мессенджер.
  */
 
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeHtml, escapeLine } from '@/lib/text/escape-html';
 import { cabinetNavRows, type CabinetButton, type CabinetChannel, type CabinetScreen } from '@/lib/chat-cabinet/screens';
 import { cabinetPayload, SCHEDULE_MAX_PAGE } from '@/lib/chat-cabinet/payload';
 import { ruShort } from '@/lib/analytics/kamchatka-day';
@@ -76,7 +76,7 @@ export function reviewsScreen(args: { reviews: readonly ChatReview[]; total: num
   lines.push(`Всего: ${total}. На этой странице без ответа: ${unanswered}.`);
   reviews.forEach((r, i) => {
     const n = page * REVIEWS_PAGE_SIZE + i + 1;
-    const who = args.channel === 'max' ? ` · ${escapeHtml(r.author)}` : '';
+    const who = args.channel === 'max' ? ` · ${escapeLine(r.author)}` : '';
     const text = r.comment ? ` — «${escapeHtml(clip(r.comment.replace(/\s+/g, ' '), LIST_COMMENT_MAX))}»` : '';
     lines.push(`${n}. ${ruShort(r.createdAt)} · ${stars(r.rating)}${who}${r.reply ? ' · есть ответ' : ' · без ответа'}${text}`);
   });
@@ -95,7 +95,7 @@ export function reviewsScreen(args: { reviews: readonly ChatReview[]; total: num
 export function reviewScreen(args: { review: ChatReview; channel: CabinetChannel; notice?: string | null; fromInbox?: boolean }): CabinetScreen {
   const { review: r, channel } = args;
   const lines: Array<string | null> = [notice(args.notice), `<b>Отзыв · ${stars(r.rating)}</b>`, `Оставлен ${ruShort(r.createdAt)}.`];
-  if (channel === 'max') lines.push(`Автор: ${escapeHtml(r.author)} (так подписан на странице гида).`);
+  if (channel === 'max') lines.push(`Автор: ${escapeLine(r.author)} (так подписан на странице гида).`);
   if (!r.isPublic) lines.push('Отзыв скрыт с публичной страницы.');
   if (r.comment && (channel === 'max' || r.isPublic)) lines.push(`«${escapeHtml(clip(r.comment, COMMENT_MAX))}»`);
   else if (r.comment) lines.push('Текст скрытого отзыва — в MAX или в кабинете на сайте.');

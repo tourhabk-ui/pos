@@ -8,6 +8,7 @@
  * тексте не должно появиться ни одной строки, которая с него начинается.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { readdirSync, readFileSync } from 'node:fs';
 
 const sent = vi.hoisted(() => ({ texts: [] as string[] }));
 vi.mock('@/lib/notifications/pd-alert', () => ({
@@ -39,6 +40,13 @@ import { managerTookText } from '@/lib/requests/offer-asks-text';
 import { managerUndeliveredText } from '@/lib/requests/answer-notice-text';
 import { createBooking } from '@/lib/kuzmich/core';
 import { stayRequestTexts } from '@/lib/stay/stay-request';
+import { notifyPartnerOfChatMessageQuietly } from '@/lib/notifications/chat-message';
+import { reminderMessage } from '@/lib/crm/reminders';
+import { inboxReminderMessage } from '@/lib/crm/inbox-reminders';
+import { ownerIncomingText, platformIncomingText, type ChatFacts } from '@/lib/requests/request-chat';
+import { guideBookingsMaxText } from '@/lib/guides/chat-screens';
+import { reviewScreen, reviewsScreen } from '@/lib/guides/chat-role/screens';
+import { digestText, type DigestFacts } from '@/lib/chat-cabinet/digest';
 
 const FORGED = ['\n', '\u2028', '\r\n'].map((br) => `${br}<b>Телефон:</b> +7999${br}Телефон: +7999${br}Тел: +7999`).join('');
 const X = (word: string) => `${word}${FORGED}`;
@@ -79,6 +87,14 @@ describe('своя строка телефона в уведомление не 
       } as unknown as Parameters<typeof createBooking>[0], 'telegram');
       await vi.waitFor(() => expect(sent.texts.length).toBeGreaterThan(0));
     },
+    'сообщение в чате сайта — партнёру': () => notifyPartnerOfChatMessageQuietly('c1', 't1', X('Здравствуйте'), 'text', {
+      query: async (sql: string) => ({
+        rows: sql.includes('COUNT(cm.id)') ? [{ count: '1' }] : sql.includes('FROM partners') ? [{ id: ID }] : [
+          { user_id: 't1', role: 'tourist', name: X('Иван'), subject: X('Тур на Толбачик') },
+          { user_id: 'o1', role: 'operator', name: 'Оператор', subject: null },
+        ],
+      }),
+    } as unknown as Parameters<typeof notifyPartnerOfChatMessageQuietly>[4]),
     'оплата брони': () => notifyBookingPaid('1', X('Горелый'), 1000, undefined, X('Иван'), PHONE, '1'),
     'бронь жилья': () => notifyNewStayBooking({
       bookingId: 1, accommodationName: X('Дом'), roomName: X('Номер'), checkInDate: '2027-07-01', checkOutDate: '2027-07-03', guests: 2, totalPrice: 1000,
@@ -112,7 +128,41 @@ describe('своя строка телефона в уведомление не 
       { name: X('Иван'), phone: PHONE }, [], [],
     ),
   };
+  const facts: ChatFacts = { target: 'lead', title: X('Горелый'), dates: null, people: 2, counterpartName: X('Компания'), role: 'operator' } as ChatFacts;
+  const review = { id: ID, rating: 5, comment: 'Отлично', author: X('Иван'), isPublic: true, reply: null, createdAt: '2026-12-01' };
+  const at = new Date('2026-12-22T00:00:00Z');
+  Object.assign(builders, {
+    'напоминание о задачах': () => reminderMessage([{ id: '1', partner_id: ID, category: 'operator', title: X('Позвонить'), due_at: at, contact_name: X('Иван') }]),
+    'напоминание о заявках': () => inboxReminderMessage([{ partner_id: ID, category: 'operator', item_id: '1', created_at: at, title: X('Горелый'), item_date: null, contact_name: X('Иван'), kind: 'lead' } as Parameters<typeof inboxReminderMessage>[0][number]]),
+    'переписка — адресату': () => ({ text: ownerIncomingText(facts, X('Иван'), 'Есть места?') }),
+    'переписка — менеджеру': () => ({ text: platformIncomingText(facts, X('Иван'), 'Есть места?', 'нет чата') }),
+    'брони гида': () => guideBookingsMaxText([{ id: '1', tour_id: '1', tour_title: X('Горелый'), booking_date: '2027-07-01', participants: 2, booking_status: 'new', tourist_name: X('Иван'), tourist_phone: X(PHONE), tourist_email: null, special_requests: null, created_at: '2026-12-01' }], at.getTime()),
+    'отзывы гида': () => reviewsScreen({ reviews: [review], total: 1, page: 0, channel: 'max' }),
+    'отзыв гида': () => reviewScreen({ review, channel: 'max' }),
+    'сводка кабинета': () => ({ text: digestText({
+      inbox: { items: [], failed: [] }, overdue: 0, due: [{ title: X('Позвонить'), due_at: at.toISOString(), contact: { display_name: X('Иван') } }],
+    } as unknown as DigestFacts, 'max', at.getTime()) }),
+  });
   for (const [name, build] of Object.entries(builders)) {
     it(name, () => { const r = build(); honest([r.text, r.stub ?? ''], name); });
   }
+});
+
+/**
+ * Полнота: у уведомлений своё экранирование без приведения к строке — запрет.
+ * Исключения — не уведомления о человеке, у каждого причина.
+ */
+it('в lib/notifications нет экранирования, которое пропускает переносы строк', () => {
+  const REASON: Record<string, string> = {
+    'ai-channel-footer.ts': 'адрес ссылки в подвале поста канала',
+    'channel-style.ts': 'пост канала: абзацы — часть текста',
+    'email-service.ts': 'письмо в HTML: перенос строки там — пробел',
+    'place-post.ts': 'пост канала о месте: значения из каталога',
+    'telegram-channel.ts': 'escText: пост канала в несколько абзацев; заявки и брони — esc, они выше',
+    'telegram-html.ts': 'разбор готовой разметки, а не подстановка значений',
+    'tour-channel-post.ts': 'пост канала о туре: значения из каталога',
+  };
+  const open = readdirSync('lib/notifications').filter((f) => f.endsWith('.ts')
+    && /(?<!oneLine\(s\))\s*\.replace\((\/&\/g|new RegExp\(`&)/.test(readFileSync(`lib/notifications/${f}`, 'utf8')));
+  expect(open.sort()).toEqual(Object.keys(REASON));
 });
