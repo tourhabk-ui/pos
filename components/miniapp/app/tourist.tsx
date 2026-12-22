@@ -102,7 +102,8 @@ const pickTop16 = (b: unknown): Top16Route[] | null => {
 
 const DIFFICULTY_WORD: Record<string, string> = { easy: 'лёгкая', medium: 'средняя', hard: 'сложная', extreme: 'экстремальная' };
 const plain = (s: string) => s.toLowerCase().replace(/ё/g, 'е');
-const kmWord = (n: number) => `${String(n).replace('.', ',')} км`;
+/** Число и «км» не разрываются по строкам. */
+const kmWord = (n: number) => `${String(n).replace('.', ',')}\u00A0км`;
 const km = (n: number | null) => (n === null ? 'маршрут' : `маршрут · ${kmWord(n)}`);
 
 /**

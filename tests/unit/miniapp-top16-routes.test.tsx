@@ -82,8 +82,8 @@ const item = (label: string, over: Partial<Top16Route> = {}): Top16Route => ({
 
 describe('строка места', () => {
   it('километраж и сложность рядом', () => {
-    expect(top16Line(item('Вулкан Горелый'))).toBe('маршрут · 12,2 км · средняя');
-    expect(top16Line(item('Вулкан Горелый', { distanceKm: 4, distanceNote: 'в одну сторону', difficulty: 'easy' }))).toBe('маршрут · 4 км в одну сторону · лёгкая');
+    expect(top16Line(item('Вулкан Горелый'))).toBe('маршрут · 12,2\u00A0км · средняя');
+    expect(top16Line(item('Вулкан Горелый', { distanceKm: 4, distanceNote: 'в одну сторону', difficulty: 'easy' }))).toBe('маршрут · 4\u00A0км в одну сторону · лёгкая');
     expect(top16Line(item('Вулкан Толбачик', { difficulty: 'extreme' }))).toMatch(/экстремальная$/);
   });
   it('маршрут зовётся не как место — он назван; ё и е не различаются', () => {
@@ -92,7 +92,7 @@ describe('строка места', () => {
   });
   it('чего нет в базе — сказано, а не пропущено; длина с дорогой — не длина тропы', () => {
     expect(top16Line(item('Вачкажец', { distanceKm: null, difficulty: null }))).toBe('маршрут · длина не записана · сложность не записана');
-    expect(top16Line(item('Вачкажец', { distanceKm: null, distanceWithApproachKm: 242.5 }))).toBe('маршрут · 242,5 км с дорогой · средняя');
+    expect(top16Line(item('Вачкажец', { distanceKm: null, distanceWithApproachKm: 242.5 }))).toBe('маршрут · 242,5\u00A0км с дорогой · средняя');
   });
 });
 
@@ -112,7 +112,7 @@ describe('экран «Еду сам»', () => {
     expect(f.mock.calls.map((c) => c[0])).toContain('/api/routes?top16=1');
     const rows = [...container.querySelectorAll('a.rl')];
     expect(rows.map((a) => a.textContent)).toEqual([
-      expect.stringContaining('маршрут · 12,2 км · средняя'), expect.stringContaining('маршрут · 12,2 км · сложная'),
+      expect.stringContaining('маршрут · 12,2\u00A0км · средняя'), expect.stringContaining('маршрут · 12,2\u00A0км · сложная'),
     ]);
     // Один маршрут на два места — обе строки на экране, и ключи у них разные.
     expect(JSON.stringify(err.mock.calls)).not.toMatch(/same key/);
