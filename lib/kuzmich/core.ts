@@ -39,6 +39,7 @@ import { OFFER_ORDER_NOTE_AGENT, OFFER_ORDER_NOTE_AGENT_TURNS, offerOrderDay, or
 import { kamchatkaToday } from '@/lib/seat-requests/core';
 import { kamchatkaDateContext } from '@/lib/kuzmich/date-context';
 import { reachForTour } from '@/lib/partners/reach';
+import { howConfirmedFor } from '@/lib/bookings/how-confirmed';
 import { notifyTeamOfTour } from '@/lib/operators/team-notify';
 import { groupPriceNote, groupSizeNote, priceForAgent, priceForAgentOrSay, priceWithUnitWords } from '@/lib/tours/price-label';
 import { groupClaimConflictLine, groupClaimConflicts } from '@/lib/tours/description-conflicts';
@@ -1986,6 +1987,8 @@ export async function getTourDetails(query: string, opts: { context?: string } =
       ?? `${t.operator_name ? `оператор «${t.operator_name}», ` : ''}реквизиты на платформе не записаны`}. `
       + operatorPaymentClause(platformAcceptsPayments())
       + ' Итоговую сумму за людей и дату даёт get_tour_availability с параметром people.');
+    // Как подтвердится заявка — теми же словами, что у get_tour_availability (#4478).
+    parts.push(await howConfirmedFor(t.id));
     // Контакты оператора — только адресом его страницы (operatorPagePath: нужен
     // slug и открытая карточка). Телефон, почту и мессенджеры инструмент
     // не отдаёт: их показывает страница оператора, а заявка идёт через Ведар.
