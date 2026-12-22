@@ -742,6 +742,14 @@ withPg('переписка по заявке на настоящем PostgreSQL'
       expect(dm[0]).toContain('«6 другое»');
       expect(dm.join() + manager.join()).not.toMatch(/Глеб|79995550966/);
       expect(manager.join()).toContain('Хозяину заявка в MAX не дошла');
+      // Хозяин ответил, пока готовилось сообщение: гостю «ответа нет» не уходит.
+      const raced = await mk({ ago: '49 hours' });
+      const race = await runStayOwnerSilence({
+        ...deps,
+        load: async () => { await pool.query(`UPDATE stay_requests SET owner_answer = 'free', owner_answered_at = NOW(), owner_answer_via = 'max' WHERE id = $1`, [raced.id]); return { state: 'none' }; },
+      });
+      expect(race).toMatchObject({ picked: 1, answered: 1, told_max: 0 });
+      expect(dm).toHaveLength(2);
       // Второй прогон ничего не повторяет.
       expect(await runStayOwnerSilence(deps)).toMatchObject({ picked: 0 });
       expect((await pool.query(CLAIM_SILENT_STAY_SQL)).rows).toEqual([]);

@@ -10,7 +10,8 @@
  * Правила:
  *  - одна заявка — одно сообщение: строка захватывается условием записи;
  *    оборванная отправка берётся снова через час;
- *  - ответом считается и кнопка, и сообщение хозяина в переписке;
+ *  - ответом считается и кнопка, и сообщение хозяина в переписке; перед самой
+ *    отправкой это проверяется ещё раз — ответивший хозяин не «молчит»;
  *  - заявка, не дошедшая никому, сюда не входит: гостю об этом сказано сразу;
  *  - заезд прошёл или заявка старше недели — писать поздно;
  *  - ночью (по Камчатке) не пишем, утром догоняется;
@@ -59,6 +60,12 @@ export const CLAIM_SILENT_STAY_SQL = `
             s.check_in_date::text AS check_in, s.check_out_date::text AS check_out, s.guests::int AS guests,
             s.guest_max_chat_id::text AS guest_chat, (s.owner_channel = 'max') AS owner_got_it`;
 
+/** Перед самой отправкой: не ответил ли хозяин, пока читалось другое жильё. */
+export const STILL_SILENT_STAY_SQL = `
+  SELECT 1 FROM stay_requests s
+   WHERE s.id = $1::uuid AND s.owner_answer IS NULL
+     AND NOT EXISTS (SELECT 1 FROM request_messages m WHERE m.stay_request_id = s.id AND m.author = 'owner')`;
+
 export const MARK_SILENT_STAY_SQL = `UPDATE stay_requests SET no_answer_told = $2 WHERE id = $1::uuid`;
 
 interface SilentRow {
@@ -75,7 +82,7 @@ export interface SilenceDeps {
 }
 
 export interface SilenceReport {
-  quiet: boolean; picked: number; told_max: number; told_page: number; manager_failed: number;
+  quiet: boolean; picked: number; answered: number; told_max: number; told_page: number; manager_failed: number;
 }
 
 type Stays = Awaited<ReturnType<typeof loadOtherStays>> | null;
@@ -108,7 +115,7 @@ export function managerSilenceText(r: SilentRow, told: 'max' | 'page'): string {
 export async function runStayOwnerSilence(deps: SilenceDeps = {}): Promise<SilenceReport> {
   const now = deps.now ?? Date.now;
   const q = deps.query ?? ((sql: string, params?: unknown[]) => pool.query(sql, params));
-  const report: SilenceReport = { quiet: false, picked: 0, told_max: 0, told_page: 0, manager_failed: 0 };
+  const report: SilenceReport = { quiet: false, picked: 0, answered: 0, told_max: 0, told_page: 0, manager_failed: 0 };
   if (isQuietHour(new Date(now()))) return { ...report, quiet: true };
 
   const started = now();
@@ -124,6 +131,10 @@ export async function runStayOwnerSilence(deps: SilenceDeps = {}): Promise<Silen
       : null;
     if (row.guest_chat && (!stays || stays.state === 'failed')) {
       console.warn(`${LOG} другое жильё по заявке ${row.id} не прочиталось — сообщение уходит без него`);
+    }
+    if ((await q(STILL_SILENT_STAY_SQL, [row.id])).rows.length === 0) {
+      report.answered++;
+      continue;
     }
     const sent = row.guest_chat
       ? await inTime((deps.sendMax ?? sendGuestMax)(row.guest_chat, guestSilenceText(row, stays)), STEP_TIMEOUT_MS)

@@ -10,8 +10,8 @@
 --   no_answer_at   — взято в отправку (захват: второй прогон ту же строку не берёт);
 --   no_answer_told — max: сообщение принял MAX гостя; page: чата нет или он не
 --                    принял, гость увидит на странице заявки; NULL при
---                    заполненном no_answer_at — прогон оборвался, строка
---                    берётся снова через час.
+--                    заполненном no_answer_at — прогон оборвался (строка
+--                    берётся снова через час) или хозяин успел ответить.
 -- Ответ хозяина после срока записывается как обычно и главнее этих колонок.
 
 BEGIN;
@@ -25,7 +25,7 @@ ALTER TABLE stay_requests ADD CONSTRAINT stay_requests_no_answer_told_check
   CHECK (no_answer_told IS NULL OR (no_answer_told IN ('max', 'page') AND no_answer_at IS NOT NULL));
 
 COMMENT ON COLUMN stay_requests.no_answer_at IS 'Когда Ведар взялся сообщить гостю, что ответа хозяина в срок нет (lib/stay/owner-silence-notice).';
-COMMENT ON COLUMN stay_requests.no_answer_told IS 'Чем кончилось: max — сообщение принял MAX гостя, page — гость увидит на странице заявки. NULL при заполненном no_answer_at — отправка оборвалась.';
+COMMENT ON COLUMN stay_requests.no_answer_told IS 'Чем кончилось: max — сообщение принял MAX гостя, page — гость увидит на странице заявки. NULL при заполненном no_answer_at — отправка оборвалась или хозяин успел ответить.';
 
 COMMIT;
 

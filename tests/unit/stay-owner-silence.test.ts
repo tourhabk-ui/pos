@@ -10,7 +10,8 @@ vi.mock('@/lib/db-pool', () => ({ pool: { query: vi.fn() } }));
 
 import { buildRequestView, type StatusRow } from '@/lib/mcp/request-status';
 import { ownerStayAnswerText } from '@/lib/stay/owner-answer';
-import { MARK_SILENT_STAY_SQL, runStayOwnerSilence } from '@/lib/stay/owner-silence-notice';
+import { requestSteps } from '@/lib/requests/request-steps';
+import { MARK_SILENT_STAY_SQL, STILL_SILENT_STAY_SQL, runStayOwnerSilence } from '@/lib/stay/owner-silence-notice';
 
 const DEADLINE = '2027-07-03T00:00:00.000Z';
 const AFTER = Date.parse('2027-07-03T00:00:01Z');
@@ -43,10 +44,15 @@ describe('вид заявки после срока', () => {
   });
 });
 
+it('шаги страницы: у жилья ответ ещё может прийти, у тура срок окончателен', () => {
+  expect(requestSteps('no_answer', 'stay')?.at(-1)).toMatchObject({ label: 'Ответа пока нет', mark: 'current' });
+  expect(requestSteps('no_answer', 'operator')?.at(-1)).toMatchObject({ label: 'Нет ответа в срок', mark: 'done' });
+});
+
 describe('отправка', () => {
   const NOON = Date.parse('2027-07-03T01:00:00Z');
   const claimed = { id: 'r1', accommodation_id: 'a1', accommodation_name: 'Дом <1>', check_in: '2027-07-20', check_out: '2027-07-22', guests: 2, guest_chat: '77', owner_got_it: true };
-  const run = async (over: Parameters<typeof runStayOwnerSilence>[0] = {}) => {
+  const run = async (over: Parameters<typeof runStayOwnerSilence>[0] = {}, answeredMeanwhile = false) => {
     const marks: unknown[] = [];
     let left = [claimed];
     const texts: string[] = [];
@@ -55,6 +61,7 @@ describe('отправка', () => {
       now: () => NOON,
       query: async (sql, params) => {
         if (sql === MARK_SILENT_STAY_SQL) { marks.push(params); return { rows: [] }; }
+        if (sql === STILL_SILENT_STAY_SQL) return { rows: answeredMeanwhile ? [] : [{}] };
         const rows = left; left = []; return { rows };
       },
       load: async () => ({ state: 'none' }),
@@ -73,6 +80,12 @@ describe('отправка', () => {
       expect(r.texts[0]).toContain('/accommodations/a1');
       expect(r.texts[0]).not.toContain('Другое жильё');
     }
+  });
+
+  it('хозяин ответил, пока готовилось сообщение, — ни гостю, ни менеджеру «ответа нет» не уходит', async () => {
+    const r = await run({}, true);
+    expect([r.texts, r.manager, r.marks]).toEqual([[], [], []]);
+    expect(r.report).toMatchObject({ picked: 1, answered: 1, told_max: 0, told_page: 0 });
   });
 
   it('MAX не принял — записано «на странице», менеджеру сказано позвонить; отказ менеджеру назван в отчёте', async () => {
