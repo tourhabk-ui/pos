@@ -121,6 +121,11 @@ describe('«до N месяца включительно» — последни�
     expect(datedWarningEnd(AVALANCHE, PUB_DEC21)?.toISOString()).toBe(END_DEC21);
     expect(datedWarningEnd('Лавинная опасность сохраняется до 21 декабря 2026 г. включительно', PUB_DEC21)?.toISOString()).toBe(END_DEC21);
     expect(datedWarningHours(AVALANCHE, PUB_DEC21)).toBe(HOURS_TO_END);
+    expect(datedWarningEnd('Лавинная опасность до 21 декабря 2026 года включительно', PUB_DEC21)?.toISOString()).toBe(END_DEC21);
+    expect(datedWarningEnd('Лавинная опасность до 21 декабря (включительно)', PUB_DEC21)?.toISOString()).toBe(END_DEC21);
+    // Два названных дня — срок по позднему, а не по первому попавшемуся.
+    expect(datedWarningEnd('Прогноз на 19 декабря: лавинная опасность до 21 декабря включительно', new Date('2026-12-18T22:00:00Z'))?.toISOString()).toBe(END_DEC21);
+    expect(datedWarningEnd('Лавинная опасность до 19 декабря включительно, предупреждение на 21 декабря', new Date('2026-12-18T22:00:00Z'))?.toISOString()).toBe(END_DEC21);
     expect(datedWarningEnd('До 21 декабря на территории края действует лавинная опасность', PUB_DEC21)).toBeNull();
     expect(datedWarningEnd('Ограничения до 5 октября', PUB)).toBeNull();
   });

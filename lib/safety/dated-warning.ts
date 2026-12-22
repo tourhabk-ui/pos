@@ -51,7 +51,7 @@ const DATED_RE = new RegExp(
  * чаще срок работ, чем явления); слово «включительно» делает оборот сроком.
  */
 const INCLUSIVE_RE = new RegExp(
-  `(?:^|[^а-яё])до\\s+(\\d{1,2})\\s+${MONTH}(?:\\s+(\\d{4}))?(?:\\s*г\\.?)?\\s+включительно`,
+  `(?:^|[^а-яё])до\\s+(\\d{1,2})\\s+${MONTH}(?:\\s+(\\d{4}))?(?:\\s*(?:г\\.?|года))?\\s*\\(?включительно`,
 );
 
 /**
@@ -66,10 +66,14 @@ function namedDayEnd(title: string, publishedAt: Date): number | null {
   if (Number.isNaN(publishedAt.getTime())) return null;
   const lower = title.toLowerCase();
   const m = lower.match(DATED_RE);
-  if (m) return dayEndUtc(Number(m[2] ?? m[1]), m[3], m[4], publishedAt);
+  const onDay = m ? dayEndUtc(Number(m[2] ?? m[1]), m[3], m[4], publishedAt) : null;
   const incl = lower.match(INCLUSIVE_RE);
-  if (!incl) return null;
-  return dayEndUtc(Number(incl[1]), incl[2], incl[3], publishedAt);
+  const inclusive = incl ? dayEndUtc(Number(incl[1]), incl[2], incl[3], publishedAt) : null;
+  // «Прогноз на 19 декабря: лавинная опасность до 21 декабря включительно» —
+  // срок кончается позже обоих названных дней, а не раньше.
+  if (onDay === null) return inclusive;
+  if (inclusive === null) return onDay;
+  return Math.max(onDay, inclusive);
 }
 
 /** Конец дня «N месяца [год]» по Камчатке, 12:00 UTC; год — названный или год публикации с переходом через Новый год. */
