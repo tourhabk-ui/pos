@@ -107,7 +107,7 @@ describe('/llms.txt — актуально и честно', () => {
     expect(text).toMatch(/notify_url/);
     expect(text).toMatch(/Standard Webhooks/);
     expect(text).toMatch(/requested_date/);
-    expect(text).toMatch(/у заявки на жильё уведомление приходит,\s+когда владелец ответил кнопкой или не ответил в срок/);
+    expect(text).toMatch(/у заявки на жильё уведомление приходит,\s+когда владелец ответил кнопкой, не ответил в срок или написал в переписке\s+уже после срока/);
     // Правило ответа приёмника — тот же текст, что у инструмента и OpenAPI.
     expect(text).toContain(NOTIFY_RESPONSE_RULES);
     expect(text).not.toMatch(/ответ 410 отключает;/);

@@ -507,7 +507,15 @@ withPg('get_request_status на настоящем PostgreSQL', () => {
     expect(mine(busy.ref)[0]).toMatchObject({ kind: 'stay_request', tool: 'create_stay_request', state: 'declined', previous_state: 'delivered', changed: ['state'], date: '2027-08-10', tour: null });
     expect(mine(silent.ref)).toHaveLength(1);
     expect(mine(silent.ref)[0]).toMatchObject({ state: 'no_answer', previous_state: 'delivered', changed: ['state'] });
-    expect(sent.join()).not.toMatch(/Мария|7999000|whsec_|request-status/);
+
+    // Хозяин написал после срока: «не ответил» снято — одно уведомление, второе сообщение нового не шлёт (ревью #4497).
+    for (const body of ['Извините, был в море', 'Свободно']) {
+      await pool.query(`INSERT INTO request_messages (stay_request_id, author, door, body) VALUES ($1, 'owner', 'max', $2)`, [silent.id, body]);
+      await runRequestNotify({ send });
+    }
+    expect(mine(silent.ref)).toHaveLength(2);
+    expect(mine(silent.ref)[1]).toMatchObject({ state: 'delivered', previous_state: 'no_answer', human: expect.stringContaining('уже ответил в переписке') });
+    expect(sent.join()).not.toMatch(/Мария|7999000|whsec_|request-status|был в море/);
   });
 
   it('сцена уведомлений: отказ приёмника — повтор через 30 мин; предел — undeliverable; 410 — сразу; захват; уборка', async () => {

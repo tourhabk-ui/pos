@@ -156,6 +156,7 @@ describe('хвост ответа', () => {
   it('у жилья — ответ владельца кнопкой или срок, а не дата и тур; о переписке сказано, где читать (#4479)', () => {
     const line = notifyLine({ ok: true, ref: 'nr_x', signingKey: 'whsec_y' }, 'stay');
     expect(line).toMatch(/не ответит в срок/);
+    expect(line).toMatch(/только если срок уже вышел/);
     expect(line).toMatch(/partner_messages/);
     expect(line).not.toMatch(/тур или число человек/);
   });
