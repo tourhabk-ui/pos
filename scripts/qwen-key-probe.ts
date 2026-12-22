@@ -26,7 +26,7 @@ const BASES = {
 } as const;
 
 /** Что зовёт код сегодня: дефолт цикла инструментов и зрение, и замена (22.12). */
-const ALWAYS = ['qwen-plus', 'qwen3-vl-plus', 'qwen3.7-plus'];
+const ALWAYS = ['qwen3.7-plus', 'qwen-plus', 'qwen3-vl-plus'];
 
 /**
  * Замена 22.12: qwen-plus и qwen3-vl-plus Alibaba отключает 01.03.2027

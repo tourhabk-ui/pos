@@ -71,7 +71,9 @@ PROVIDERS = {
         # Ключ DashScope привязан к контуру: китайский — dashscope.aliyuncs.com,
         # международный — dashscope-intl.aliyuncs.com (LLM_BASE_URL=...).
         "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
-        "model": "qwen-plus",
+        # qwen-plus Alibaba отключает 01.03.2027 (страница отключений Model
+        # Studio, 22.12) — пресет на qwen3.7-plus, её в списках нет.
+        "model": "qwen3.7-plus",
         "key_env": ("LLM_API_KEY", "DASHSCOPE_API_KEY"),
     },
     "moonshot": {

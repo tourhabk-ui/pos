@@ -21,7 +21,7 @@
  *                             ТОЛЬКО через OPENROUTER_BASE_URL-релей + OPENROUTER_API_KEY.
  *                             Не задан ключ/релей → падаем на DeepSeek/Qwen.
  *   EVO_DECISION_MODEL      — модель-решатель эволюции (DeepSeek, default: авторезолв из /v1/models)
- *   EVO_DECISION_QWEN_MODEL — фоллбэк-решатель (Qwen, default qwen-max-latest)
+ *   EVO_DECISION_QWEN_MODEL — фоллбэк-решатель (Qwen, default: авторезолв, крайний — qwen3.8-max)
  *   QWEN_MODEL              — override модели Qwen. Без него callQwen резолвит
  *                             сильнейшую из /v1/models. Tools-цикл Кузьмича
  *                             (callQwenWithTools) берёт QWEN_MODEL как есть —
@@ -1480,6 +1480,7 @@ export async function callQwenWithTools(
           messages: sent,
           tools,
           tool_choice: 'auto',
+          ...qwenThinkingOff(model),
         }),
       }, { timeoutMs, label: `qwen-tools:${model}` });
 
@@ -2335,8 +2336,54 @@ export async function callKimi(
 // ── Qwen (Alibaba DashScope — OpenAI-совместимый) ─────────────
 // Китайский провайдер, доступен из РФ (как DeepSeek), сильный агентный
 // tool-calling. База и модель — из env: QWEN_BASE_URL (default
-// dashscope-intl — интернациональный шлюз), QWEN_MODEL (default qwen-plus).
-// Сменить регион-шлюз или тир (qwen-plus/qwen-max) — без правки кода.
+// dashscope-intl — интернациональный шлюз), QWEN_MODEL (default
+// QWEN_TOOLS_DEFAULT). Сменить регион-шлюз или тир — без правки кода.
+
+/**
+ * Модель цикла инструментов Кузьмича и проб ключа — одно умолчание (22.12).
+ *
+ * До 22.12 здесь стоял qwen-plus, а Alibaba отключает его 01.03.2027 вместе с
+ * qwen-plus-latest — той самой заменой, на которую уходит вызов при
+ * исчерпанной квоте (lib/ai/qwen-retired). Замену выбрал владелец 22.12:
+ * qwen3.7-plus — в списках на отключение её нет, она зовёт инструменты и
+ * видит картинки, так что одна модель закрывает и цикл инструментов, и
+ * зрение. Цена по странице Alibaba (Сингапур, 22.12): $0.4 вход и $1.6 выход
+ * за 1М против $0.4 и $1.2 у qwen-plus.
+ *
+ * Не проверено: ответ на нашем ключе. Проба 22.12 (qwen-key-probe, прогон 4)
+ * получила 403 «free quota exhausted» у всех 26 опрошенных моделей, включая
+ * qwen3.7-plus и нынешние qwen-plus и qwen3-vl-plus: ключ работает в режиме
+ * «только бесплатная квота», и она кончилась. Нога Qwen отказывает и сейчас;
+ * правка не делает хуже, а после оплаты пойдёт на неотключаемую модель.
+ */
+const QWEN_TOOLS_DEFAULT = 'qwen3.7-plus';
+
+/**
+ * Модель цикла инструментов: QWEN_MODEL, если задана и не отключается; иначе —
+ * умолчание. Заданная, но отключаемая — замена и строка в лог, как у зрения.
+ */
+export function qwenToolsModel(): string {
+  const env = process.env.QWEN_MODEL?.trim();
+  if (!env) return QWEN_TOOLS_DEFAULT;
+  if (isQwenRetired(env)) {
+    console.error(`[qwen] QWEN_MODEL=${env} отключается Alibaba (lib/ai/qwen-retired) — беру ${QWEN_TOOLS_DEFAULT}`);
+    return QWEN_TOOLS_DEFAULT;
+  }
+  return env;
+}
+
+/**
+ * Рассуждение выключено там, где ждёт человек (22.12). У qwen3.5/3.6/3.7-plus
+ * рассуждение включено по умолчанию (страница Alibaba «Deep thinking»), и
+ * ответ шёл бы с цепочкой мыслей, которую оплачиваем как выход и ждём
+ * секундами. Параметр шлётся только этим гибридным моделям: модели, которая
+ * думает всегда или не думает вовсе, `enable_thinking: false` может вернуть
+ * invalid_parameter_error (так у glm-5.4 по той же странице).
+ */
+export function qwenThinkingOff(model: string): { enable_thinking?: false } {
+  return /^qwen3\.\d+-plus(-\d{4}-\d{2}-\d{2})?$/i.test(model) ? { enable_thinking: false } : {};
+}
+
 export function getQwenConfig(): { apiKey: string | null; base: string; model: string } {
   return {
     apiKey: process.env.DASHSCOPE_API_KEY || null,
@@ -2345,7 +2392,7 @@ export function getQwenConfig(): { apiKey: string | null; base: string; model: s
     // на таком «другом» URL честно, но бесполезно ругалось (кейс 08.08:
     // владелец поставил верный intl-шлюз, а health твердил «настроен другой»).
     base: (process.env.QWEN_BASE_URL || 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1').trim().replace(/\/+$/, ''),
-    model: process.env.QWEN_MODEL || 'qwen-plus',
+    model: qwenToolsModel(),
   };
 }
 
@@ -2378,6 +2425,7 @@ export async function callQwen(
           temperature: 0.4,
           max_tokens: maxTokens,
           messages: payload,
+          ...qwenThinkingOff(model),
         }),
       }, { timeoutMs: 25_000, label: `qwen:${model}` });
       if (!res.ok) {
@@ -2660,7 +2708,9 @@ const DECISION_FALLBACK: Record<'deepseek' | 'qwen', string> = {
   // deepseek-v4-pro, но на chat/completions он возвращал пустой body (полевой
   // прогон 02.08 → решатель нем). Страховка обязана быть заведомо рабочей.
   deepseek: 'deepseek-chat',
-  qwen: 'qwen-max-latest',
+  // qwen-max-latest Alibaba отключила 13.05.2026, qwen-max уходит 01.03.2027
+  // (lib/ai/qwen-retired). qwen3.8-max ни в одном списке на отключение нет.
+  qwen: 'qwen3.8-max',
 };
 
 /**
@@ -3578,7 +3628,7 @@ export async function probeQwenKeyStatus(): Promise<{
       const res = await fetch(`${base}/chat/completions`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-        body: JSON.stringify({ model, max_tokens: 1, messages: [{ role: 'user', content: 'ping' }] }),
+        body: JSON.stringify({ model, max_tokens: 1, messages: [{ role: 'user', content: 'ping' }], ...qwenThinkingOff(model) }),
         signal: AbortSignal.timeout(10_000),
       });
       const body = (await res.text()).slice(0, 300);
@@ -3667,7 +3717,7 @@ export async function probeQwenRegions(): Promise<{
       const res = await fetch(`${t.base}/chat/completions`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-        body: JSON.stringify({ model, max_tokens: 1, messages: [{ role: 'user', content: 'ping' }] }),
+        body: JSON.stringify({ model, max_tokens: 1, messages: [{ role: 'user', content: 'ping' }], ...qwenThinkingOff(model) }),
         signal: AbortSignal.timeout(10_000),
       });
       return { ...t, http_status: res.status, detail: (await res.text()).slice(0, 200) };
@@ -4456,8 +4506,15 @@ export interface VisionOptions {
  * qwen3-vl-plus видит красный квадрат и называет цвет за 0,6 с, в списке на
  * отключение её нет (уходят только её датированные снимки). Id без резолва —
  * ради задержки живого пути, как и было.
+ *
+ * 22.12: qwen3-vl-plus Alibaba отключает 01.03.2027 (страница отключений Model
+ * Studio, прочитана 22.12). Замена — та же qwen3.7-plus, что у цикла
+ * инструментов (QWEN_TOOLS_DEFAULT): по странице модели она принимает
+ * картинки и видео. Видит ли она снимок на нашем ключе — не проверено:
+ * проба 22.12 получила 403 исчерпанной бесплатной квоты у всех моделей,
+ * включая и qwen3-vl-plus. Рассуждение выключается (qwenThinkingOff).
  */
-const QWEN_VISION_DEFAULT = 'qwen3-vl-plus';
+const QWEN_VISION_DEFAULT = 'qwen3.7-plus';
 
 /**
  * Модель зрения: QWEN_VISION_MODEL, если задана и не отключается; иначе —
@@ -4468,7 +4525,7 @@ export function qwenVisionModel(): string {
   const env = process.env.QWEN_VISION_MODEL?.trim();
   if (!env) return QWEN_VISION_DEFAULT;
   if (isQwenRetired(env)) {
-    console.error(`[vision] QWEN_VISION_MODEL=${env} отключается Alibaba 10.10.2026 — беру ${QWEN_VISION_DEFAULT}`);
+    console.error(`[vision] QWEN_VISION_MODEL=${env} отключается Alibaba (lib/ai/qwen-retired) — беру ${QWEN_VISION_DEFAULT}`);
     return QWEN_VISION_DEFAULT;
   }
   return env;
@@ -4641,7 +4698,7 @@ export async function callVisionDetailed(
         const res = await fetch(`${qwenBase}/chat/completions`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${qwenKey}` },
-          body: JSON.stringify(visionChatBody(model, imageBase64, mimeType, prompt)),
+          body: JSON.stringify({ ...visionChatBody(model, imageBase64, mimeType, prompt), ...qwenThinkingOff(model) }),
           signal: AbortSignal.timeout(30_000),
         });
         if (!res.ok) {
@@ -5394,7 +5451,7 @@ export async function preflightProviders(): Promise<{
       const res = await fetch(`${base}/chat/completions`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-        body: JSON.stringify({ model, max_tokens: 5, messages: testMsg, response_format: { type: 'json_object' } }),
+        body: JSON.stringify({ model, max_tokens: 5, messages: testMsg, response_format: { type: 'json_object' }, ...qwenThinkingOff(model) }),
         signal: AbortSignal.timeout(5000),
       });
       if (!res.ok) {
@@ -6129,7 +6186,7 @@ const TOOLS_PROBE_MESSAGES = [
 async function probeToolsCall(opts: {
   provider: string; model: string; url: string; headers: Record<string, string>; bodyModel: string;
   /** Лимит и температура, если поля у адреса свои (шлюз: `timewebGatewaySampling`). */
-  sampling?: Record<string, number | string>;
+  sampling?: Record<string, number | string | boolean>;
 }): Promise<WaterfallDebugResult> {
   const start = Date.now();
   try {
@@ -6172,6 +6229,7 @@ export async function probeQwenTools(): Promise<WaterfallDebugResult[]> {
     out.push(await probeToolsCall({
       provider: 'qwen:tools', model: m, url: `${base}/chat/completions`,
       headers: { Authorization: `Bearer ${apiKey}` }, bodyModel: m,
+      sampling: { temperature: 0.1, max_tokens: 200, ...qwenThinkingOff(m) },
     }));
   }
   if (!sibling) out[0].note = 'замены с отдельной квотой в каталоге DashScope нет (или каталог не прочитан)';
@@ -6252,7 +6310,7 @@ export async function callAIWaterfallDebug(messages: ChatMessage[]): Promise<Wat
         const res = await fetch(`${base}/chat/completions`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-          body: JSON.stringify({ model, temperature: 0.4, max_tokens: 200, messages: payload }),
+          body: JSON.stringify({ model, temperature: 0.4, max_tokens: 200, messages: payload, ...qwenThinkingOff(model) }),
           signal: AbortSignal.timeout(15_000),
         });
         const ms = Date.now() - start;
