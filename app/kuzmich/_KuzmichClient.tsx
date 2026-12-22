@@ -34,6 +34,7 @@ import { OfflineError, browserOffline, isOfflineFailure, offlineKuzmichReply } f
 import { askedOfflineCaption, waitingReply, waitingStrip, type AskedOffline } from '@/lib/kuzmich/offline-queue';
 import { useKuzmichWaiting } from '@/hooks/use-kuzmich-waiting';
 import { readSavedRouteFacts } from '@/lib/offline/route-facts';
+import { bookingFormToken } from '@/lib/bookings/form-token-client';
 
 // ── Типы ──────────────────────────────────────────────────────────
 
@@ -146,11 +147,13 @@ export function BookingFormCard({
     setSubmitting(true);
     try {
       // 1. Создаём бронирование
+      const formToken = await bookingFormToken(Number(data.tourId));
       const bookRes = await fetch('/api/hub/bookings/create', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Vedar-Client': 'kuzmich' },
         body: JSON.stringify({
           tour_id: data.tourId,
+          form_token: formToken,
           tourist_name: name.trim(),
           tourist_email: email.trim(),
           tourist_phone: phone.trim(),

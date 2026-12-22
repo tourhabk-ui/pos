@@ -1,7 +1,7 @@
 import { normalizeToolHeadcount } from '@/lib/agent/headcount';
 /**
  * POST /api/hub/bookings/create
- * Create new booking + уведомление оператору в Telegram
+ * Бронь тура с формы Ведара + уведомление оператору. Без токена формы — ссылка на /confirm (#4477).
  */
 
 import { NextRequest, NextResponse } from 'next/server';
@@ -11,12 +11,13 @@ import { z } from 'zod';
 import { createRateLimiter, getTrustedClientIp } from '@/lib/rate-limit';
 import { notifyOperatorOfNewBooking } from '@/lib/bookings/notify-operator';
 import { sendTouristMail } from '@/lib/notifications/tourist-mail';
-import { getUserFromRequest } from '@/lib/auth/jwt';
 import { requireLeadSession } from '@/lib/leads/lead-session';
 import { getPublicBaseUrl } from '@/lib/config';
-import { BOOKING_DIRECT_CALL_SOURCE, bookingConsentSource, buildConsentRecord } from '@/lib/legal/pd-consent';
+import { bookingConsentSource, buildConsentRecord } from '@/lib/legal/pd-consent';
+import { claimBookingFormToken } from '@/lib/bookings/form-token';
+import { CONFIRM_REQUIRED_CODE, draftDirectCall } from '@/lib/bookings/direct-call-draft';
+import { isSelfVisit } from '@/lib/analytics/self-visit';
 import { notifyTouristBookingCreated } from '@/lib/telegram/booking-notify';
-import { GUEST_EMAIL_REQUIRED_MESSAGE } from '@/lib/bookings/guest-contact';
 import { autoConfirmIfAllowed } from '@/lib/bookings/auto-confirm';
 import { escapeHtml } from '@/lib/text/escape-html';
 import { platformAcceptsPayments } from '@/lib/payments/accepting';
@@ -48,14 +49,10 @@ const BookingSchema = z.object({
   booking_date:       z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Формат даты: YYYY-MM-DD'),
   special_requests:   z.string().max(2000).optional(),
   /**
-   * Согласие на обработку ПД. В схеме — необязательное, потому что вошедшему
-   * его не задают (ниже); у анонима без `true` бронь не создаётся вовсе —
-   * на любой поверхности (06.11).
-   *
-   * У эндпоинта пять клиентов: форма тура, корзина, страница Кузьмича, виджет
-   * Кузьмича и подборка `/p/[code]`; галочка есть у всех пяти. Отсутствие
-   * согласия у вошедшего записывается как NULL — «не спрашивали», а не
-   * «отказано» (§4.0).
+   * Согласие на обработку ПД. У эндпоинта пять клиентов: форма тура, корзина,
+   * страница Кузьмича, виджет Кузьмича и подборка `/p/[code]`; галочка есть у
+   * всех пяти. Отсутствие согласия записывается как NULL — «не спрашивали», а
+   * не «отказано» (§4.0).
    */
   pd_consent:         z.boolean().optional(),
   /**
@@ -64,7 +61,15 @@ const BookingSchema = z.object({
    * транзакции: плохой код даёт бронь без атрибуции, а не отказ туристу.
    */
   referral_code:      z.string().trim().max(32).optional(),
+  /** Токен формы (`POST /api/hub/bookings/form-token`, #4477). Без него брони нет — ссылка на /confirm. */
+  form_token:         z.string().max(64).optional(),
 });
+
+/** Не смогли проверить или записать — заявки нет, и это сказано (§4.0). */
+const bookingUnavailable = () => NextResponse.json(
+  { created: false, error: 'Не удалось отправить заявку. Попробуйте через минуту.' },
+  { status: 503 },
+);
 
 export async function POST(req: NextRequest) {
   const ip = getTrustedClientIp(req.headers);
@@ -96,7 +101,7 @@ export async function POST(req: NextRequest) {
   }
 
   // Воронка брони (#2882): отказы двери сайта до общего модуля — дата в
-  // прошлом, гость без e-mail, форма не прошла проверку — тоже след, иначе
+  // прошлом, форма не прошла проверку — тоже след, иначе
   // «0 броней» неотличимо от «все, кто дошёл до формы, получили отказ».
   // Отказы по существу (нет мест, дата закрыта …) и саму заявку пишет
   // reserveBooking. Без ПД: id тура, код и суточный хэш.
@@ -137,39 +142,39 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ created: false, error: DATE_PAST_MESSAGE }, { status: 422 });
   }
 
-  // Гостевой чек-аут остаётся рабочим — авторизация опциональна (fail-open).
-  // Если юзер залогинен, линкуем бронь к его аккаунту: без этого
-  // lib/recommendations/engine.ts не может найти историю броней ни для кого.
-  // getUserFromRequest (не голый verifyToken) — чтобы отозванная сессия
-  // (signout) не привязывала бронь чужому аккаунту по мёртвому токену.
-  const authedUser = await getUserFromRequest(req);
-  const userId = authedUser?.userId ?? null;
+  // Бронь линкуется к аккаунту сессии: по нему её находят «Мои поездки» и
+  // рекомендации.
+  const userId = String(session.user.userId);
 
-  // Аноним без согласия на ПД брони не заводит — ни через API, ни с формы
-  // Ведара (152-ФЗ). До 06.11 своя поверхность пропускалась по заголовку
-  // X-Vedar-Client: подборка /p/[code] слала имя и телефон без галочки, и
-  // так же написан виджет Кузьмича (на сайте он сейчас не рисуется);
-  // подделать заголовок мог любой. Теперь заголовок — только заявленный
-  // клиентом канал согласия (bookingConsentSource), а не пропуск.
-  if (userId === null && data.pd_consent !== true) {
-    await rejected('INVALID_FORM', tourId);
-    return NextResponse.json(
-      { created: false, error: 'Нужно согласие на обработку персональных данных: pd_consent: true (https://vedarai.ru/legal/privacy).', field: 'pd_consent' },
-      { status: 400 },
-    );
+  // Что бронь прислала форма Ведара, решает сервер: токен выдан этому аккаунту
+  // на этот тур и гасится здесь (#4477, lib/bookings/form-token). Нет токена —
+  // брони нет и места не заняты: человек отправит заявку сам на /confirm
+  // (решение владельца 22.12, вариант 2 вопроса 5 плана броней).
+  const form = await claimBookingFormToken(data.form_token, userId, tourId);
+  if (form === 'failed') return bookingUnavailable();
+  if (form === 'refused') {
+    const draft = await draftDirectCall({
+      tourId, date: data.booking_date, participants: data.participants_count,
+      name: data.tourist_name, phone: data.tourist_phone, comment: data.special_requests,
+      isSelf: isSelfVisit(req.headers.get('cookie')),
+    });
+    if (draft.kind === 'failed') return bookingUnavailable();
+    if (draft.kind === 'not_found') {
+      await rejected('NOT_FOUND', tourId);
+      return NextResponse.json({ created: false, error: 'Тур не найден или снят с витрины.', code: 'NOT_FOUND' }, { status: 404 });
+    }
+    // 428: вызов верный, но нужен шаг человека. Ссылка стоит и в тексте — форма,
+    // закэшированная до 22.12, показывает только его.
+    return NextResponse.json({
+      created: false,
+      code: CONFIRM_REQUIRED_CODE,
+      error: `Заявка ещё не отправлена. Откройте страницу и нажмите «Отправить»: ${draft.url}`,
+      confirm_url: draft.url,
+      expires_in_min: draft.expiresInMin,
+    }, { status: 428 });
   }
 
-  if (userId === null && !data.tourist_email) {
-    await rejected('GUEST_EMAIL_REQUIRED', tourId);
-    return NextResponse.json(
-      { created: false, error: GUEST_EMAIL_REQUIRED_MESSAGE, field: 'tourist_email' },
-      { status: 400 },
-    );
-  }
-
-  // Канал брони — форма Ведара, назвавшая себя заголовком, или прямой вызов
-  // адреса (`BOOKING_DIRECT_CALL_SOURCE`). Им подписано согласие, и он же
-  // решает, может ли бронь подтвердиться автоматом (пункт 0.1 плана броней).
+  // Канал согласия — какая из пяти форм; прав он не даёт, их дал токен.
   const channel = bookingConsentSource(req.headers.get('x-vedar-client'));
 
   try {
@@ -191,7 +196,7 @@ export async function POST(req: NextRequest) {
       userId,
       // Обстоятельства согласия, а не булево: время, адрес, канал и версия
       // формулировки. Канал — форма, на которой поставили галочку. null —
-      // только у вошедшего без галочки: честное «не спрашивали».
+      // галочки не было: честное «не спрашивали».
       pdConsent:       buildConsentRecord(data.pd_consent, ip, channel),
       referralCode:    data.referral_code ?? null,
     });
@@ -199,31 +204,26 @@ export async function POST(req: NextRequest) {
     // Автоподтверждение по выбору оператора (решение владельца 04.10): дата
     // из его расписания, места есть, настройка включена — бронь сразу
     // 'confirmed', и оплата открывается на странице брони. Иначе — 'new',
-    // как раньше (lib/bookings/auto-confirm). Бронь прямого вызова, а не
-    // формы Ведара, автомат не подтверждает никогда (пункт 0.1 плана броней):
-    // оператор видит её в сообщении отдельной строкой и решает сам.
-    const bookingStatus = await autoConfirmIfAllowed(result.bookingId, tourId, data.booking_date, channel);
+    // как раньше (lib/bookings/auto-confirm). Токен формы погашен выше: вызов
+    // без него досюда не доходит.
+    const bookingStatus = await autoConfirmIfAllowed(result.bookingId, tourId, data.booking_date, { fromVedarForm: true });
     const autoConfirmed = bookingStatus === 'confirmed';
-    const directCall = channel === BOOKING_DIRECT_CALL_SOURCE;
 
     // Турист узнаёт, что заявка дошла. Раньше уведомление шло только
     // ОПЕРАТОРУ: человек отправлял бронь и молчал до подтверждения, а
     // Watchdog бьёт тревогу лишь через сутки. Функция для этого была написана
     // и не звалась ниоткуда (перепись 22.08.2026); её соседи о подтверждении
     // и отмене подключены давно.
-    if (userId !== null) {
-      // accessToken — тот же ключ, что уходит письмом (#1889): без него
-      // ссылка на оплату из Telegram-уведомления вела бы в тупик, хотя
-      // канал доставки есть.
-      notifyTouristBookingCreated(userId, {
-        id: String(result.bookingId),
-        tourTitle: String(result.tourTitle),
-        date: new Date(data.booking_date),
-        participants: data.participants_count,
-        totalAmount: result.totalPrice,
-        accessToken: result.accessToken,
-      });
-    }
+    // accessToken — тот же ключ, что уходит письмом (#1889): без него ссылка
+    // на оплату из Telegram-уведомления вела бы в тупик, хотя канал есть.
+    notifyTouristBookingCreated(userId, {
+      id: String(result.bookingId),
+      tourTitle: String(result.tourTitle),
+      date: new Date(data.booking_date),
+      participants: data.participants_count,
+      totalAmount: result.totalPrice,
+      accessToken: result.accessToken,
+    });
 
     // Уведомление оператору + U-ON sync — fire-and-forget, не блокирует ответ.
     // Хвост общий с запросом мест (lib/bookings/notify-operator): копия этого
@@ -239,7 +239,7 @@ export async function POST(req: NextRequest) {
       touristPhone:    data.tourist_phone,
       touristEmail:    data.tourist_email,
       specialRequests: data.special_requests,
-      via:             autoConfirmed ? 'website_auto_confirmed' : directCall ? 'website_direct' : 'website',
+      via:             autoConfirmed ? 'website_auto_confirmed' : 'website',
       bookingStatus,
     });
 

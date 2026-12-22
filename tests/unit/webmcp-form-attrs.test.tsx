@@ -89,6 +89,7 @@ describe('форма заявки на тур — инструмент без а
       const u = String(url);
       if (u.includes('/slots')) return Promise.resolve({ ok: true, json: () => Promise.resolve({ success: true, slots: [{ date: slotDate, free_slots: 5 }] }) });
       if (u.includes('/price')) return Promise.resolve({ ok: true, json: () => Promise.resolve({ success: false }) });
+      if (u.includes('/api/hub/bookings/form-token')) return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ token: 'form-token-test' }) });
       if (u.includes('/api/hub/bookings/create')) return Promise.resolve({ ok: false, status: 503, json: () => Promise.resolve({ error: 'тест' }) });
       return Promise.reject(new Error('unexpected fetch: ' + u));
     });

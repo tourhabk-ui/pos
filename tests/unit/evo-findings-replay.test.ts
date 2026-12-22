@@ -5,8 +5,9 @@
  * 24–25.07.2026 Growth Scan завёл пятнадцать critical-issues (#757–#776), почти
  * все — про `app/api/hub/bookings/create/route.ts`. 28.07 каждое утверждение
  * сверено с файлом:
- *   - «нет requireAuth» (десять раз) — авторизация в роуте опциональна ПО
- *     ЗАМЫСЛУ, гостевой чек-аут, и это написано комментарием в коде;
+ *   - «нет requireAuth» (десять раз) — авторизация в роуте была опциональна ПО
+ *     ЗАМЫСЛУ, гостевой чек-аут; с 14.12 вход обязателен, и держит его
+ *     requireLeadSession;
  *   - «нет try/catch» — try/catch стоит;
  *   - «race condition, нужен FOR UPDATE» — FOR UPDATE стоит;
  *   - «SQL-инъекция», с цитатой кода — конкатенации в файле нет ни одной,
@@ -125,7 +126,7 @@ describe('ложные находки Growth Scan не проходят стра
     // молчаливо прошедшего issue.
     expect(RESERVE_SRC, 'пропала блокировка').toMatch(/FOR\s+UPDATE/i);
     expect(BOOKING_SRC, 'пропал try/catch').toMatch(/\btry\s*\{/);
-    expect(BOOKING_SRC, 'пропала проверка токена').toMatch(/verifyToken|extractToken/);
+    expect(BOOKING_SRC, 'пропала проверка входа').toMatch(/await requireLeadSession\(req\)/);
   });
 });
 
