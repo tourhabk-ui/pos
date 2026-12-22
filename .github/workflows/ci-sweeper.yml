@@ -468,7 +468,9 @@ jobs:
             if ! git merge-base --is-ancestor "$BASE" HEAD || [ -n "$(git rev-list --merges "$BASE..HEAD")" ]; then
               echo "::error::правка агента не продолжает упавший коммит ${BASE:0:7} — не отправляю"; exit 1
             fi
-            git diff --binary --full-index --no-renames --ignore-submodules=none --no-ext-diff --no-textconv --no-color "$BASE" HEAD > "$dst/fix.patch"
+            # Имена — как есть: git сам писал бы русское имя кодами, а коды в имени
+            # файла работа записи считает поводом не предлагать патч.
+            git -c core.quotePath=false diff --binary --full-index --no-renames --ignore-submodules=none --no-ext-diff --no-textconv --no-color "$BASE" HEAD > "$dst/fix.patch"
           fi
           echo "ready=true" >> "$GITHUB_OUTPUT"
 
@@ -552,10 +554,15 @@ jobs:
             fix)
               if [ ! -s "$in/fix.patch" ]; then echo "::warning::fix без правок — показывать нечего"; exit 0; fi
               if ! [[ "$BASE" =~ ^[0-9a-f]{40}$ ]]; then echo "::error::коммит, на котором чинил агент, не записан"; exit 1; fi
-              hidden=$(jq -Rs --arg unseen "$UNSEEN" '[scan($unseen)] | length' "$in/fix.patch") || { echo "::error::патч не прочитан — не предлагаю"; exit 1; }
+              # Имя с управляющим знаком git пишет кодами в кавычках: для глаз это
+              # буквы и цифры, а git apply сделает из них сам знак (ревью #4485).
+              # Строка кода так начаться не может — кроме «-- "…» и «++ "…»: тогда
+              # человек посмотрит сам.
+              CODED='\A(?:diff --git .*|(?:---|\+\+\+|(?:rename|copy) (?:from|to|old|new)) )"'
+              hidden=$(jq -Rs --arg unseen "$UNSEEN" --arg coded "$CODED" '[scan($unseen)] + [split("\n")[] | select(test($coded))] | length' "$in/fix.patch") || { echo "::error::патч не прочитан — не предлагаю"; exit 1; }
               if [ "$hidden" != 0 ]; then
-                echo "::warning::в патче знаки, которых может быть не видно: $hidden — не предлагаю"
-                tell "CI на main красный — нужен человек" "CI Sweeper подготовил правку, но в ней есть знаки, которых может быть не видно ($hidden): глазами такую не проверить, и применять её не предлагаю. Что чинил: $summary. Прогон: $SWEEP_URL"
+                echo "::warning::в патче знаки, которых может быть не видно, или имя файла кодами: $hidden — не предлагаю"
+                tell "CI на main красный — нужен человек" "CI Sweeper подготовил правку, но в ней есть знаки, которых может быть не видно, или имя файла записано кодами ($hidden): глазами такую не проверить, и применять её не предлагаю. Что чинил: $summary. Прогон: $SWEEP_URL"
                 exit 0
               fi
               tell "CI на main красный — правка готова, отправить должен человек" "$(cat <<EOF

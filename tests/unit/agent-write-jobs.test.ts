@@ -350,9 +350,35 @@ describe('свипер только готовит правку, отправл�
       });
       expect(s.code, s.out).toBe(0);
       expect(said(s), JSON.stringify(bad)).toHaveLength(1);
-      expect(said(s)[0]).toMatch(/знаки, которых может быть не видно \(\d+\)/);
+      expect(said(s)[0]).toMatch(/знаки, которых может быть не видно, или имя файла записано кодами \([1-9]\d*\)/);
       expect(said(s)[0]).not.toContain('git apply');
     }
+  });
+
+  it('имя файла с невидимым знаком — тоже не предлагается: git пишет такие имена кодами', () => {
+    const refused = (o: SweepOpts, why: string) => {
+      const s = sweep({ pr: '42', ...o });
+      expect(s.code, s.out).toBe(0);
+      expect(said(s), why).toHaveLength(1);
+      expect(said(s)[0], why).toMatch(/имя файла записано кодами \([1-9]\d*\)/);
+      expect(said(s)[0], why).not.toContain('git apply');
+    };
+    for (const name of ['lib/x\u202Egpj.ts', 'lib/x\n::error::b.ts', 'lib/x\u001b[2K.ts', 'lib/x\u200B.ts']) {
+      refused({ agent: (cwd, w) => commitFix(cwd, w, { [name]: 'x\n' }) }, JSON.stringify(name));
+    }
+    // Раннер агента захвачен: патч написан руками, и имя кодами стоит в любой из строк, где его читает git apply.
+    const coded = '"b/lib/x\\342\\200\\256gpj.ts"';
+    for (const line of [
+      `diff --git ${coded} ${coded}`, `diff --git a/lib/x.ts ${coded}`, `--- ${coded}`, `+++ ${coded}`,
+      `rename from ${coded}`, `rename to ${coded}`, `rename old ${coded}`, `rename new ${coded}`, `copy from ${coded}`, `copy to ${coded}`,
+    ]) {
+      refused({ agent: fix, tamper: (d) => writeFileSync(join(d, 'fix.patch'), `${readFileSync(join(d, 'fix.patch'), 'utf8')}${line}\n`) }, line);
+    }
+  });
+
+  it('кавычки в самом коде и русское имя файла предложить не мешают', () => {
+    const s = sweep({ pr: '42', agent: (cwd, w) => commitFix(cwd, w, { 'lib/новое имя.ts': '"a/b"\n// diff --git "a/x" "b/x"\n+++ "b/x"\n' }) });
+    expect(said(s)[0], s.out).toContain('git apply --index');
   });
 
   it('отменённый свип (его заменил более свежий) не говорит ничего', () => {
