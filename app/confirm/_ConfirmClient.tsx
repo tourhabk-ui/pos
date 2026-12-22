@@ -16,7 +16,7 @@ import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Loader2, Send, CheckCircle2, XCircle } from 'lucide-react';
 import { consentWording, PD_CONSENT_POLICY_URL, type PdConsentPurpose } from '@/lib/legal/pd-consent';
-import { goToLeadLogin } from '@/lib/leads/lead-draft';
+import { goToLeadLogin, takeLeadDraft } from '@/lib/leads/lead-draft';
 import { LeadLoginHint } from '@/components/leads/LeadLoginHint';
 
 type Loaded =
@@ -70,7 +70,11 @@ export function ConfirmClient() {
   useEffect(() => { if (result) resultRef.current?.focus(); }, [result]);
 
   useEffect(() => {
-    const t = window.location.hash.replace(/^#/, '').trim();
+    // Ключ заявки живёт в #-части ссылки и на сервер не уходит, поэтому в адрес
+    // возврата со входа его не кладём: ждёт в этой вкладке (lib/leads/lead-draft).
+    const back = takeLeadDraft('confirm')?.token ?? '';
+    const t = window.location.hash.replace(/^#/, '').trim() || back;
+    if (!window.location.hash && back) window.history.replaceState(null, '', `#${back}`);
     if (!/^[A-Za-z0-9_-]{32}$/.test(t)) { setLoaded({ state: 'bad_link' }); return; }
     setToken(t);
     fetch('/api/requests/pending', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: t }) })
@@ -102,7 +106,7 @@ export function ConfirmClient() {
       });
       // Без входа заявку не отправить (слово владельца 14.12): введённое — в
       // черновик вкладки, на экран входа и обратно сюда.
-      if (r.status === 401) { goToLeadLogin('confirm', {}); return; }
+      if (r.status === 401) { goToLeadLogin('confirm', { token }); return; }
       const j = await r.json().catch(() => null) as { success?: boolean; error?: string; reason?: string; data?: { created?: boolean; text?: string } } | null;
       if (r.ok && j?.success && j.data?.text) setResult({ ok: j.data.created === true, text: j.data.text });
       else if (r.status === 503) setSendError(j?.error ?? 'Не удалось отправить заявку — она ещё ждёт. Нажмите «Отправить» через минуту.');
