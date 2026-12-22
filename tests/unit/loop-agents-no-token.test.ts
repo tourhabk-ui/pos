@@ -150,10 +150,12 @@ for (const file of LOOPS) {
       expect(writers.map(([id]) => id)).toHaveLength(1);
       const steps = writers[0][1].steps ?? [];
       expect(steps.filter((s) => isAction(s) || isCli(s))).toEqual([]);
-      // Сторонних экшенов рядом с токеном записи нет, а checkout — только свой
+      // Сторонних экшенов рядом с токеном записи нет — только свои у GitHub, а checkout — только свой
       // коммит workflow (без ref): ветка с чужой правкой сюда не выбирается.
       const uses = steps.flatMap((s) => (s.uses ? [s] : []));
-      expect(uses.filter((s) => !/^actions\/(checkout|download-artifact)@/.test(s.uses ?? ''))).toEqual([]);
+      expect(uses.filter((s) => !/^actions\/(checkout|download-artifact|setup-node)@/.test(s.uses ?? ''))).toEqual([]);
+      // setup-node ставит только сам Node: кэш пакетов положил бы рядом с токеном чужие файлы.
+      for (const s of uses.filter((x) => x.uses?.startsWith('actions/setup-node@'))) expect(Object.keys(s.with ?? {})).toEqual(['node-version']);
       for (const s of uses.filter((x) => x.uses?.startsWith('actions/checkout'))) {
         expect(s.with?.ref).toBeUndefined();
         expect(s.with?.['persist-credentials']).toBe(false);
