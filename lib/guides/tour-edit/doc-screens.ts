@@ -8,7 +8,7 @@
  * Поле, которое записать нельзя, названо с причиной.
  */
 
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeHtml, escapeLine } from '@/lib/text/escape-html';
 import { cabinetNavRows, type CabinetButton, type CabinetScreen } from '@/lib/chat-cabinet/screens';
 import { cabinetPayload } from '@/lib/chat-cabinet/payload';
 import type { TourProgramStep } from '@/lib/tours/tour-write';
@@ -61,7 +61,7 @@ export function docPreviewScreen(args: {
   notice?: string | null;
 }): CabinetScreen {
   const { draft, tour } = args;
-  const lines: Array<string | null> = [args.notice ?? null, `<b>Документ → тур «${escapeHtml(tour.title)}»</b>`];
+  const lines: Array<string | null> = [args.notice ?? null, `<b>Документ → тур «${escapeLine(tour.title)}»</b>`];
   const fields = docFieldsOf(draft.values);
   const pending = fields.filter((f) => !draft.saved.includes(f));
   for (const f of fields) {

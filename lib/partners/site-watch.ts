@@ -888,7 +888,7 @@ export function baselineMessage(pages: WatchedPage[]): string | null {
     byPartner.set(p.partnerName, { n: was.n + 1, ours: was.ours || p.managedByUs === true });
   }
   const lines = [...byPartner.entries()].map(([name, { n, ours }]) =>
-    `${escapeHtml(name)} — страниц: ${n}${ours ? ' · сайт ведём мы' : ''}`);
+    `${escapeLine(name)} — страниц: ${n}${ours ? ' · сайт ведём мы' : ''}`);
   return [
     '<b>Сайты партнёров: наблюдение начато</b>',
     '',

@@ -1,3 +1,4 @@
+import { oneLine } from '@/lib/security/one-line';
 import { normalizeToolHeadcount } from '@/lib/agent/headcount';
 /**
  * POST /api/hub/bookings/create
@@ -8,7 +9,6 @@ import { NextRequest, NextResponse } from 'next/server';
 import { reserveBooking, ReserveError } from '@/lib/bookings/reserve';
 import { loadTourCard } from '@/lib/tours/tour-detail-query';
 import { z } from 'zod';
-import { oneLine } from '@/lib/security/one-line';
 import { createRateLimiter, getTrustedClientIp } from '@/lib/rate-limit';
 import { notifyOperatorOfNewBooking } from '@/lib/bookings/notify-operator';
 import { sendTouristMail } from '@/lib/notifications/tourist-mail';
@@ -19,7 +19,7 @@ import { BOOKING_DIRECT_CALL_SOURCE, bookingConsentSource, buildConsentRecord } 
 import { notifyTouristBookingCreated } from '@/lib/telegram/booking-notify';
 import { GUEST_EMAIL_REQUIRED_MESSAGE } from '@/lib/bookings/guest-contact';
 import { autoConfirmIfAllowed } from '@/lib/bookings/auto-confirm';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeLine } from '@/lib/text/escape-html';
 import { platformAcceptsPayments } from '@/lib/payments/accepting';
 import { recordFunnelEvent, visitorFromHeaders } from '@/lib/funnel/record';
 import type { BookingRejectReason } from '@/lib/funnel/steps';
@@ -262,7 +262,7 @@ export async function POST(req: NextRequest) {
         html: `
           <h2>${autoConfirmed ? 'Заявка подтверждена оператором' : 'Заявка принята'}</h2>
           <p><strong>Номер заявки:</strong> ${result.bookingId}</p>
-          <p><strong>Тур:</strong> ${escapeHtml(String(result.tourTitle))}</p>
+          <p><strong>Тур:</strong> ${escapeLine(String(result.tourTitle))}</p>
           <p><strong>Дата:</strong> ${data.booking_date}</p>
           <p><strong>Участники:</strong> ${data.participants_count}</p>
           <p><strong>Сумма:</strong> ${result.totalPrice.toLocaleString('ru-RU')} ₽</p>

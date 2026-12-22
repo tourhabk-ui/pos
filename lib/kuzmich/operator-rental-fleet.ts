@@ -17,7 +17,7 @@ import { pool } from '@/lib/db-pool';
 import { containsPattern } from '@/lib/db/like';
 import { bodyKindWord, driverWord, priceOnScreen, type RentalBodyKind, type RentalDriver } from '@/lib/rental/rental-format';
 import { rentalHiddenOnSite, RENTAL_SITE_PAUSE } from '@/lib/rental/site-pause';
-import { escapeHtml, escapeLine } from '@/lib/text/escape-html';
+import { escapeLine } from '@/lib/text/escape-html';
 import { formatRub } from '@/lib/transfers/charter-format';
 
 export const RENTAL_FLEET_TOOL_NAME = 'operator_rental_fleet';
@@ -53,12 +53,12 @@ interface FleetRow {
 const BODY_KINDS = new Set<RentalBodyKind>(['car', 'suv', 'minibus', 'offroad_truck', 'vahtovka']);
 
 function kindWord(kind: string): string {
-  return BODY_KINDS.has(kind as RentalBodyKind) ? bodyKindWord(kind as RentalBodyKind) : `род «${escapeHtml(kind)}»`;
+  return BODY_KINDS.has(kind as RentalBodyKind) ? bodyKindWord(kind as RentalBodyKind) : `род «${escapeLine(kind)}»`;
 }
 
 function driverLine(driver: string): string {
   if (driver === 'self' || driver === 'optional') return driverWord(driver as RentalDriver);
-  return `водитель в прайсе записан как «${escapeHtml(driver)}»`;
+  return `водитель в прайсе записан как «${escapeLine(driver)}»`;
 }
 
 function depositLine(rub: number | null): string {
@@ -109,7 +109,7 @@ export async function runOperatorRentalFleet(
 
   if (rows.length === 0) {
     const empty = q
-      ? `В прайсе нет машины, в названии которой есть «${escapeHtml(q)}».`
+      ? `В прайсе нет машины, в названии которой есть «${escapeLine(q)}».`
       : 'В прайсе нет ни одной машины.';
     const head = pause ? `${empty}\n${pause}` : empty;
     return `${head}\n${editHint}`;
@@ -122,7 +122,7 @@ export async function runOperatorRentalFleet(
   for (const r of rows) {
     const price = priceOnScreen({ priceRubPerDay: r.price_rub_per_day, priceIsFrom: r.price_is_from === true });
     const visible = r.is_active ? 'в прайсе' : 'скрыта из прайса';
-    lines.push(`- ${escapeHtml(r.title)} | ${kindWord(r.body_kind)} | ${price} | ${depositLine(r.deposit_rub)} | ${visible} | ${driverLine(r.driver)}`);
+    lines.push(`- ${escapeLine(r.title)} | ${kindWord(r.body_kind)} | ${price} | ${depositLine(r.deposit_rub)} | ${visible} | ${driverLine(r.driver)}`);
   }
   lines.push(editHint);
   return lines.join('\n');

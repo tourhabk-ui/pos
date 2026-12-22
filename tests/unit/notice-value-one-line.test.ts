@@ -38,7 +38,10 @@ import { notifyNewGearRental } from '@/lib/notifications/gear-rental';
 import { adminEscalationAlert } from '@/lib/leads/followup-notice';
 import { managerTookText } from '@/lib/requests/offer-asks-text';
 import { managerUndeliveredText, type OffersBlock } from '@/lib/requests/answer-notice-text';
-import { createBooking } from '@/lib/kuzmich/core';
+import { bookingSummaryText, createBooking } from '@/lib/kuzmich/core';
+import { channelBoundText } from '@/lib/partners/bind-channel';
+import { baselineMessage } from '@/lib/partners/site-watch';
+import { tourHiddenText } from '@/lib/tours/availability-open';
 import { stayRequestTexts } from '@/lib/stay/stay-request';
 import { notifyPartnerOfChatMessageQuietly } from '@/lib/notifications/chat-message';
 import { reminderMessage } from '@/lib/crm/reminders';
@@ -70,6 +73,16 @@ function honest(texts: string[], name: string) {
   for (const t of texts) {
     expect(screenLines(t).filter((l) => /^Тел(ефон)?:.*7999/.test(l)), `${name}:\n${t}`).toEqual([]);
   }
+}
+
+/** Сколько значений файл вставляет в разметку, не приводя к одной строке. */
+function rawEscapes(src: string): number {
+  return ['escapeHtml', 'escHtml', 'esc'].reduce((sum, name) => {
+    const own = new RegExp(`(?:function ${name}\\(|const ${name} = )[^]{0,200}?(?:\\n}|;)`).exec(src)?.[0];
+    if (own?.includes('oneLine(')) return sum;
+    const calls = src.match(new RegExp(`(?<!function )\\b${name}\\((?!oneLine\\()|\\.map\\(${name}\\)`, 'g')) ?? [];
+    return sum + calls.length;
+  }, 0);
 }
 
 beforeEach(() => { sent.texts.length = 0; vi.spyOn(console, 'error').mockImplementation(() => undefined); });
@@ -197,6 +210,7 @@ it('название и причина — тоже одной строкой: �
     'входящие': inboxItemLine({ kind: 'lead', title: X('Горелый'), date: X('2027-07-01'), people: 2, waiting_minutes: 5 } as unknown as Parameters<typeof inboxItemLine>[0]),
     'правка отклонена': editDecisionText({ partnerId: ID, subject: 'tour', outcome: 'rejected', label: X('Горелый'), fieldsWords: X('цена'), reason: X('дорого') } as unknown as Parameters<typeof editDecisionText>[0]),
     'назначение гида': guideAssignmentText({ change: 'assigned', tourTitle: X('Горелый'), date: '2027-07-01' } as unknown as Parameters<typeof guideAssignmentText>[0]),
+    'тур скрыт': tourHiddenText(X('Горелый')),
     'туры гида': guideToursText([{ title: X('Горелый'), open_dates: 1 }] as unknown as Parameters<typeof guideToursText>[0]),
   };
   for (const [name, t] of Object.entries(texts)) {
@@ -231,13 +245,17 @@ it('переписка в Telegram: название заявки — без и�
   }
 });
 
-it('название компании — тоже одной строкой: ответ перевозчика заказчику и менеджеру, итог поездки', () => {
+it('название компании — тоже одной строкой: ответ перевозчика, итог поездки, сводка брони, общий чат, наблюдение за сайтами', () => {
   const facts = { partnerName: X('Вездеход'), leadId: ID, carTitle: X('Горелый'), from: X('2027-07-01'), to: X('2027-07-02'), marked: 1 };
   const ride = { partnerName: X('Вездеход'), leadId: ID, destination: X('Горелый'), dateFrom: X('2027-07-01'), dateTo: X('2027-07-02'), forwardUrl: null };
   const texts = [
     clientCharterTakeText(X('Вездеход')), clientRideHeldText(X('Вездеход'), 'https://vedarai.ru/x'),
     managerAnswerText({ ...facts, kind: 'charter', answer: 'take' }), managerAnswerText({ ...facts, answer: 'decline' }),
     managerRideText({ ...ride, outcome: 'held' }), managerRideText({ ...ride, outcome: 'not_held' }),
+    bookingSummaryText({ tour: { id: 1, title: X('Горелый'), operator_name: X('Вездеход'), base_price: 1000 }, date: '2027-07-01', participants: 2, name: X('Иван'), phone: X(PHONE) } as unknown as Parameters<typeof bookingSummaryText>[0]),
+    baselineMessage([{ partnerName: X('Вездеход'), url: 'https://example.test' }] as unknown as Parameters<typeof baselineMessage>[0])!,
+    channelBoundText('telegram', { ok: true, partnerName: X('Вездеход'), cabinetOf: X('Вездеход'), others: [] } as unknown as Parameters<typeof channelBoundText>[1]),
+    channelBoundText('telegram', { ok: true, partnerName: X('Вездеход'), cabinetOf: null, others: [X('Вездеход')] } as unknown as Parameters<typeof channelBoundText>[1]),
   ];
   for (const t of texts) {
     expect(t).toContain('Вездеход');
@@ -246,21 +264,103 @@ it('название компании — тоже одной строкой: о
   expect(clientCharterTakeText(' \u202E\n')).toContain('Перевозчик «Перевозчик»');
 });
 
-/** Запрет: название компании партнёр пишет себе сам, и строка в нём выглядела бы словами Ведара. */
-it('название компании нигде не вставлено без приведения к строке', () => {
-  const COMPANY = /\b(escapeHtml|escHtml|esc)\((?![^)]*oneLine)[^;]*?(partner_?name|operator_?name|company_?name|owner_?name|accommodation_?name)\b/i;
-  const REASON: Record<string, string> = {
-    'app/api/accommodations/[id]/book/route.ts': 'письмо в HTML: перенос строки там — пробел',
-    'app/api/max/kuzmich/route.ts': 'вход через MAX — защищённая зона; сообщение самому партнёру',
-    'lib/notifications/operator-booking.ts': 'esc этого файла приводит к строке',
-    'lib/notifications/stay-booking.ts': 'esc этого файла приводит к строке; escapeHtml — в письме',
-    'lib/operator/approval-email.ts': 'письмо в HTML',
-    'lib/operator/rejection-email.ts': 'письмо в HTML',
-    'lib/safety/mchs-letter-text.ts': 'письмо в HTML',
+/**
+ * Запрет: значение в сообщение вставляется через escapeLine, как бы ни звалась
+ * переменная (ревью #4495: `s.name`, `op`, `n` прошли мимо поиска по имени поля).
+ * Сырой вызов остаётся там, где строк много по замыслу: комментарий, описание,
+ * готовое сообщение, письмо в HTML. Их число по файлам заморожено: новый сырой
+ * вызов — красный. Нужен именно он — подними число и скажи в PR зачем.
+ */
+it('новых вставок без приведения к строке нет: сырых вызовов не больше, чем записано', () => {
+  const FROZEN: Record<string, number> = {
+    'app/api/accommodations/[id]/book/route.ts': 2,
+    'app/api/bookings/[id]/cancel/route.ts': 3,
+    'app/api/cron/checkin-watchdog/route.ts': 2,
+    'app/api/cron/client-errors-census/route.ts': 3,
+    'app/api/cron/digest/route.ts': 4,
+    'app/api/cron/model-knowledge-probe/route.ts': 12,
+    'app/api/cron/ptwc-check/route.ts': 1,
+    'app/api/cron/safety-check/route.ts': 2,
+    'app/api/cron/safety-ingest/route.ts': 1,
+    'app/api/cron/trip-reminders/route.ts': 3,
+    'app/api/cron/user-photo-moderate/route.ts': 4,
+    'app/api/hub/admin/support/tickets/[id]/route.ts': 2,
+    'app/api/max/kuzmich/route.ts': 7,
+    'app/api/miniapp/voucher/route.ts': 2,
+    'app/api/payments/tochka/webhook/route.ts': 1,
+    'app/api/payments/webhook/route.ts': 2,
+    'app/api/safety/reports/route.ts': 2,
+    'app/api/safety/wishes/route.ts': 1,
+    'app/api/telegram/webhook/route.ts': 25,
+    'lib/agents/kernel-digest.ts': 4,
+    'lib/agents/scout-ai-features.ts': 9,
+    'lib/agents/watchdog-message.ts': 3,
+    'lib/bookings/chat-owner-action.ts': 17,
+    'lib/bookings/owner-status.ts': 3,
+    'lib/chat/conversation-reply.ts': 1,
+    'lib/chat/trip-wizard.ts': 2,
+    'lib/field/track-recorder.ts': 1,
+    'lib/guides/chat-role/flow.ts': 2,
+    'lib/guides/chat-role/screens.ts': 5,
+    'lib/guides/chat-screens.ts': 1,
+    'lib/guides/tour-edit/create-screens.ts': 2,
+    'lib/guides/tour-edit/doc-flow.ts': 5,
+    'lib/guides/tour-edit/doc-screens.ts': 6,
+    'lib/guides/tour-edit/flow.ts': 3,
+    'lib/guides/tour-edit/screens.ts': 5,
+    'lib/guides/tour-edit/text-ask.ts': 3,
+    'lib/kuzmich/answer-quality.ts': 2,
+    'lib/kuzmich/core.ts': 13,
+    'lib/kuzmich/start-context-entry.ts': 2,
+    'lib/kuzmich/watch-flow.ts': 16,
+    'lib/leads/proposal-delivery.ts': 4,
+    'lib/map/label-pin.ts': 1,
+    'lib/max/admin-actions.ts': 3,
+    'lib/max/admin-post.ts': 8,
+    'lib/max/startup-subscription.ts': 1,
+    'lib/notifications/channel-style.ts': 1,
+    'lib/notifications/email-service.ts': 12,
+    'lib/notifications/password-reset-email.ts': 3,
+    'lib/notifications/place-post.ts': 1,
+    'lib/notifications/stay-booking.ts': 4,
+    'lib/notifications/telegram-channel.ts': 2,
+    'lib/notifications/tour-channel-post.ts': 3,
+    'lib/notifications/tourist-mail.ts': 3,
+    'lib/operator/approval-email.ts': 2,
+    'lib/operator/rejection-email.ts': 3,
+    'lib/operators/chat-dates/texts.ts': 34,
+    'lib/partners/site-watch.ts': 6,
+    'lib/payments/paid-unconfirmed-alert.ts': 2,
+    'lib/payments/payment-anomaly-alert.ts': 2,
+    'lib/planner/interests.ts': 1,
+    'lib/rental/offer-edit.ts': 3,
+    'lib/rental/request-answer.ts': 1,
+    'lib/requests/request-chat.ts': 8,
+    'lib/safety/mchs-letter-text.ts': 2,
+    'lib/safety/trip-watch.ts': 4,
+    'lib/seat-requests/answer-edit.ts': 1,
+    'lib/server-errors/digest.ts': 4,
+    'lib/services/ingest/osm-traces-scout.ts': 2,
+    'lib/stay/busy-dates.ts': 1,
+    'lib/telegram/admin-chat.ts': 1,
+    'lib/telegram/lead-consent.ts': 1,
+    'lib/telegram/operator-availability.ts': 5,
+    'lib/telegram/operator-desk.ts': 2,
+    'lib/telegram/tourist-tours.ts': 5,
+    'lib/transfers/carrier-summary.ts': 1,
+    'lib/transfers/price-edit.ts': 5,
   };
   const walk = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(`${dir}/${e.name}`) : e.name.endsWith('.ts') ? [`${dir}/${e.name}`] : []);
-  const open = [...walk('lib'), ...walk('app')].filter((f) => readFileSync(f, 'utf8').split('\n').some((l) => COMPANY.test(l)));
-  expect(open.sort()).toEqual(Object.keys(REASON).sort());
+  const raw = Object.fromEntries([...walk('lib'), ...walk('app')].map((f) => [f, rawEscapes(readFileSync(f, 'utf8'))]).filter(([, n]) => n !== 0)) as Record<string, number>;
+  expect(Object.entries(raw).filter(([f, n]) => n > (FROZEN[f] ?? 0)).map(([f, n]) => `${f}: ${n}, записано ${FROZEN[f] ?? 0}`)).toEqual([]);
+  // Список только сокращается: файла или сырых вызовов в нём больше нет — запись уходит.
+  expect(Object.keys(FROZEN).filter((f) => !(f in raw))).toEqual([]);
+});
+
+it('счёт сырых вызовов: своё экранирование с oneLine и обёрнутое значение — не сырые', () => {
+  expect(rawEscapes("const t = `${escapeHtml(a)} ${escapeLine(b)} ${escapeHtml(oneLine(c))}`;")).toBe(1);
+  expect(rawEscapes("function esc(s: string) { return oneLine(s).replace(/&/g, '&amp;'); } const t = esc(a);")).toBe(0);
+  expect(rawEscapes("function esc(s: string): string {\n  return s.replace(/&/g, '&amp;');\n}\nconst t = esc(a) + esc(oneLine(b)) + [c].map(esc);")).toBe(2);
 });
 
 /**
@@ -273,10 +373,8 @@ it('имя и телефон клиента нигде не вставлены �
   const PERSON = /\b(escapeHtml|escHtml|esc)\((?![^)]*oneLine)[^;]*?(tourist_?name|tourist_?phone|guest_?name|guest_?phone|customer_?(name|phone)|lead_?(name|phone)|contact_?name|display_name|sender_?name|\b[a-z]\.phone\b)/i;
   const REASON: Record<string, string> = {
     'app/api/cron/client-errors-census/route.ts': 'адреса страниц в сводке ошибок, не контакт',
-    'lib/kuzmich/core.ts': 'человеку показаны его же имя и телефон',
     'lib/kuzmich/watch-flow.ts': 'контроль выхода — защищённая зона; показано тому, кто сам это ввёл',
     'lib/notifications/email-service.ts': 'письмо в HTML: перенос строки там — пробел',
-    'lib/notifications/guest-experience-copy.ts': 'сообщение самому туристу',
     'lib/notifications/stay-booking.ts': 'esc этого файла приводит к строке; escapeHtml — в письме',
     'lib/operator/approval-email.ts': 'письмо в HTML',
     'lib/operator/rejection-email.ts': 'письмо в HTML',

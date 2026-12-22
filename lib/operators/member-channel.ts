@@ -32,7 +32,7 @@
 
 import { createHmac, timingSafeEqual } from 'crypto';
 import { pool } from '@/lib/db-pool';
-import { escapeHtml, escapeLine } from '@/lib/text/escape-html';
+import { escapeLine } from '@/lib/text/escape-html';
 import { maxSendDm } from '@/lib/notifications/max-channel';
 import { telegramService } from '@/lib/notifications/telegram';
 import { reachForPartner } from '@/lib/partners/reach';
@@ -158,7 +158,7 @@ async function announceMemberBinding(
   row: { partner_id: string; partner_name: string; label: string | null; previous: string | null },
   rebound: boolean,
 ): Promise<void> {
-  const who = row.label ? `«${escapeHtml(row.label)}»` : 'команды';
+  const who = row.label ? `«${escapeLine(row.label)}»` : 'команды';
   const reach = await reachForPartner(row.partner_id);
   if (reach?.reachable) {
     const sent = await sendPartnerNotice(

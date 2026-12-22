@@ -18,7 +18,7 @@ import { query } from '@/lib/database';
 import { GUIDE_CERT_COLUMNS, toGuideCert, type GuideCertRow } from '@/lib/guides/certification-input';
 import { REATTESTATION_DEADLINE, reattestationStatus } from '@/lib/guides/reattestation';
 import { ruShort } from '@/lib/analytics/kamchatka-day';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeLine } from '@/lib/text/escape-html';
 
 export type GuideCert = ReturnType<typeof toGuideCert>;
 
@@ -63,7 +63,7 @@ export function certReminderLines(certs: readonly GuideCert[], today: string): s
     if (c.review === 'rejected' || !c.expiryDate) continue;
     const left = daysBetween(today, c.expiryDate);
     if (!CERT_REMIND_DAYS.includes(left)) continue;
-    lines.push(`Аттестат «${escapeHtml(c.name)}» истекает ${whenWords(left, c.expiryDate)}. Новый — в кабинете на сайте, раздел «Аттестаты».`);
+    lines.push(`Аттестат «${escapeLine(c.name)}» истекает ${whenWords(left, c.expiryDate)}. Новый — в кабинете на сайте, раздел «Аттестаты».`);
   }
   const live = certs.filter((c) => c.review !== 'rejected').map((c) => ({ issue_date: c.issueDate }));
   if (reattestationStatus(live) === 'needed') {

@@ -96,7 +96,7 @@ export function bookingButtons<T extends OwnBookingNoPd>(rows: readonly T[], now
 function line(b: OwnBookingNoPd, contact: string | null): string {
   const bits = [`№${escapeHtml(b.id)}`, escapeLine(b.tour_title), ruShort(b.booking_date.slice(0, 10)), `${b.participants} чел`];
   if (b.booking_status !== 'new' && b.booking_status !== 'confirmed') {
-    bits.push(escapeHtml(OWNER_BOOKING_STATUS_LABEL[b.booking_status] ?? b.booking_status));
+    bits.push(escapeLine(OWNER_BOOKING_STATUS_LABEL[b.booking_status] ?? b.booking_status));
   }
   if (contact) bits.push(contact);
   return `• ${bits.join(' · ')}`;

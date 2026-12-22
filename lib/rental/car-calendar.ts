@@ -10,7 +10,7 @@
  */
 
 import { isRealDate, ruShort, shiftDate } from '@/lib/analytics/kamchatka-day';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeLine } from '@/lib/text/escape-html';
 
 export const RENTAL_CALENDAR_DAYS = 30;
 export const RENTAL_CALENDAR_PAGE = 7;
@@ -148,13 +148,13 @@ export function calendarBody(opts: {
   if (opts.notice) lines.push(opts.notice);
   if (opts.cars.length === 0) {
     lines.push(opts.query
-      ? `В прайсе нет машины, в названии которой есть «${escapeHtml(opts.query)}».`
+      ? `В прайсе нет машины, в названии которой есть «${escapeLine(opts.query)}».`
       : 'В прайсе нет ни одной машины. Календарь отмечать не на чем.');
     return lines.join('\n');
   }
   if (!opts.focus) {
     lines.push('Какую машину показать? День без отметки — не «свободна».');
-    for (const car of opts.cars) lines.push(`- ${escapeHtml(car.title)} — ${visibility(car)}`);
+    for (const car of opts.cars) lines.push(`- ${escapeLine(car.title)} — ${visibility(car)}`);
     lines.push(opts.canMark
       ? 'Нажмите машину ниже или напишите «календарь» и часть названия.'
       : 'Напишите «календарь» и часть названия. Кнопки «Свободна» и «Занята» есть в MAX, здесь отметку не ставлю.');
@@ -162,7 +162,7 @@ export function calendarBody(opts: {
   }
   const end = horizonEnd(opts.today);
   lines.push(
-    `${escapeHtml(opts.focus.title)} — ${visibility(opts.focus)}. `
+    `${escapeLine(opts.focus.title)} — ${visibility(opts.focus)}. `
     + `Отметки с ${ruShort(opts.today)} по ${ruShort(end)} (Камчатка).`,
   );
   lines.push('День «не отмечено» — отметки нет. Это не «свободна».');

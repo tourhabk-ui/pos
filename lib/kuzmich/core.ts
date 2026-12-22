@@ -9,7 +9,6 @@
  */
 
 import { travelFactsBlock } from '@/lib/kuzmich/travel-facts';
-import { oneLine } from '@/lib/security/one-line';
 import { toolSource } from '@/lib/kuzmich/answer-sources';
 import { seasonFactsBlock } from '@/lib/kuzmich/season-facts';
 import { completeTourList, completionSources, questionQueries, type ToursCall } from '@/lib/kuzmich/tour-list-complete';
@@ -1766,11 +1765,11 @@ function bookingListText(choice: Exclude<TourChoice, { kind: 'one' } | { kind: '
     return bookingChoiceText([{ tours: choice.candidates }],
       'Тура со всеми словами вашего запроса нет — совпала только часть. Если нужный тур есть в списке, напишите его номер:');
   }
-  const names = choice.sellers.map((s) => `<b>${escapeHtml(s.name)}</b>`).join(', ');
+  const names = choice.sellers.map((s) => `<b>${escapeLine(s.name)}</b>`).join(', ');
   const many = choice.sellers.length > 1;
   const pages = choice.sellers.flatMap((s) => {
     const url = sellerPageUrl(s);
-    return url ? [`Все туры ${escapeHtml(sellerGenitive(s))}: ${url}`] : [];
+    return url ? [`Все туры ${escapeLine(sellerGenitive(s))}: ${url}`] : [];
   });
   if (choice.basis === 'words') {
     return bookingChoiceText(
@@ -2174,14 +2173,14 @@ async function notifyOperatorNewBooking(
     const common = [
       `<b>Новое бронирование #${bookingId}</b>`,
       '',
-      `Тур: ${escapeHtml(oneLine(b.tour.title))}`,
+      `Тур: ${escapeLine(b.tour.title)}`,
       `Дата: ${dateStr}`,
       `Человек: ${b.participants}`,
       `Сумма: ${priceStr}`,
       '',
     ];
 
-    const text = [...common, `Турист: ${escapeHtml(oneLine(b.name ?? 'не записано'))}`, `Телефон: ${escapeHtml(oneLine(b.phone ?? 'не записан'))}`].join('\n');
+    const text = [...common, `Турист: ${escapeLine(b.name ?? 'не записано')}`, `Телефон: ${escapeLine(b.phone ?? 'не записан')}`].join('\n');
     const stub = [...common, 'Имя и телефон туриста — в MAX и в кабинете.'].join('\n');
     const buttons = [{ text: 'Открыть бронирование', url: payLink }];
 
@@ -2497,7 +2496,7 @@ export async function handleBookingStep(
       b.name = undefined; b.date = undefined; b.participants = undefined; b.phone = undefined;
       b.step = 'name';
       await saveBookingFlow(chatId, mode, b, pending);
-      await reply(chatId, `Тур тот же: <b>${escapeHtml(b.tour!.title)}</b>. Если нужен другой — нажмите «Отмена» и напишите название.\n\nКак вас зовут?`, CANCEL_BUTTONS);
+      await reply(chatId, `Тур тот же: <b>${escapeLine(b.tour!.title)}</b>. Если нужен другой — нажмите «Отмена» и напишите название.\n\nКак вас зовут?`, CANCEL_BUTTONS);
       return true;
     }
     // «Да» засчитывается только на показанную сводку и без вопроса в том же
@@ -2708,11 +2707,11 @@ export function bookingSummaryText(b: PendingBooking): string {
   const op = b.tour!.operator_name?.trim();
   return [
     '<b>Проверьте заявку:</b>',
-    `Тур: <b>${escapeHtml(b.tour!.title)}</b>`,
-    op ? `Оператор: <b>${escapeHtml(op)}</b>` : 'Оператор: не записан — заявку получит менеджер Ведара',
+    `Тур: <b>${escapeLine(b.tour!.title)}</b>`,
+    op ? `Оператор: <b>${escapeLine(op)}</b>` : 'Оператор: не записан — заявку получит менеджер Ведара',
     `Дата: <b>${dateStr}</b> · Человек: <b>${b.participants}</b>`,
     bookingSumLine(b.tour!, b.participants!),
-    `Оператору уйдут: имя <b>${escapeHtml(b.name!)}</b> и телефон <b>${escapeHtml(b.phone!)}</b>`,
+    `Оператору уйдут: имя <b>${escapeLine(b.name!)}</b> и телефон <b>${escapeLine(b.phone!)}</b>`,
     '',
     bookingConsentLine(op),
   ].join('\n');

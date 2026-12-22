@@ -615,7 +615,7 @@ export function catalogFacts(
     const aside = humanWindow(missedMonths(tour, months, window));
     // Компания — у каждого тура: туры к одному месту продают разные компании (29.10).
     const company = tour.operator_name ? ` — ${escapeLine(tour.operator_name)}` : '';
-    return `<a href="${tourUrl(tour)}">${escapeHtml(tour.title)}</a>${company} — ${escapeHtml(daysPhrase(tour))}, ${escapeHtml(seasonPhrase(tour))}, ${escapeHtml(endSentence(touristPrice(tour)))}${aside ? ` ${escapeHtml(aside)}` : ''}`;
+    return `<a href="${tourUrl(tour)}">${escapeLine(tour.title)}</a>${company} — ${escapeHtml(daysPhrase(tour))}, ${escapeHtml(seasonPhrase(tour))}, ${escapeHtml(endSentence(touristPrice(tour)))}${aside ? ` ${escapeHtml(aside)}` : ''}`;
   });
   // Правило порядка названо и в кнопке «Туры» (§0, ревью 29.10).
   const order = show.length > 1 || picked.unnamedMore > 0 ? [`<i>${escapeHtml(OFFER_ORDER_NOTE_SHORT_RU)}</i>`] : [];

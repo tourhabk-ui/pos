@@ -56,7 +56,7 @@ import { kamchatkaHour } from '@/lib/crm/reminders';
 import { kamchatkaDate, kamchatkaDayStart, shiftDate } from '@/lib/analytics/kamchatka-day';
 import { sendPdAlert, type PdAlertParams, type PdAlertResult } from '@/lib/notifications/pd-alert';
 import { telegramService } from '@/lib/notifications/telegram';
-import { escapeHtml, escapeLine } from '@/lib/text/escape-html';
+import { escapeLine } from '@/lib/text/escape-html';
 import { menuRoleOf } from '@/lib/roles/role-menu';
 import { waitingAge } from '@/lib/roles/inbox-text';
 import { cabinetPayload } from '@/lib/chat-cabinet/payload';
@@ -201,7 +201,7 @@ export function digestText(
   // Оператор: выезды завтра и стоп-продажи — числа без ПД, в оба канала.
   if (f.tomorrow && f.tomorrow.length > 0) {
     const people = f.tomorrow.reduce((s, d) => s + d.people, 0);
-    lines.push(`Выезды завтра: ${f.tomorrow.map((d) => `${escapeHtml(d.title)} — ${d.people} чел.`).join('; ')} (всего ${people}).`);
+    lines.push(`Выезды завтра: ${f.tomorrow.map((d) => `${escapeLine(d.title)} — ${d.people} чел.`).join('; ')} (всего ${people}).`);
   } else if (f.tomorrow === null) {
     lines.push('Выезды завтра не прочитались — это не «выездов нет».');
   }

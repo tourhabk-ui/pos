@@ -43,7 +43,7 @@
 import type { PoolClient } from 'pg';
 import { pool } from '@/lib/db-pool';
 import { kamchatkaDate } from '@/lib/analytics/kamchatka-day';
-import { escapeHtml, escapeLine } from '@/lib/text/escape-html';
+import { escapeLine } from '@/lib/text/escape-html';
 import { WRITTEN_RESULTS, openTourDatesTx } from '@/lib/tours/availability-open';
 import { type ChatTour, type DatesProposal, chatDatesIntent, parseDatesPhrase } from '@/lib/operators/chat-dates/parse';
 import { chatOpenInput, previewDates, readAutoConfirm } from '@/lib/operators/chat-dates/proposals';
@@ -88,8 +88,8 @@ const ADMIN_DATES_TEXT = {
   seatsNeeded: (today: string) =>
     `Сколько мест на каждый выезд? Напишите фразу целиком с местами, например ${example(today)}. Ничего не открыто.`,
   hidden: (titles: string[]) => (titles.length === 1
-    ? `Тур «${escapeHtml(titles[0]!)}» скрыт — туристы его не видят, и даты ему не открываются. Ничего не открыто.`
-    : `Туры ${titles.map((t) => `«${escapeHtml(t)}»`).join(', ')} скрыты — туристы их не видят, и даты им не открываются. `
+    ? `Тур «${escapeLine(titles[0]!)}» скрыт — туристы его не видят, и даты ему не открываются. Ничего не открыто.`
+    : `Туры ${titles.map((t) => `«${escapeLine(t)}»`).join(', ')} скрыты — туристы их не видят, и даты им не открываются. `
       + 'Ничего не открыто.'),
   tourGone: 'Тура больше нет или он сменил оператора — ничего не открыто.',
   cancelled: 'Хорошо, даты не открываю.',
@@ -288,8 +288,8 @@ export function datesOutcomeText(o: StoredOutcome, operatorName: string | null, 
   if (o.kind === 'refused') return o.reason === 'tour_inactive' ? ADMIN_DATES_TEXT.hidden([o.title]) : ADMIN_DATES_TEXT.tourGone;
   const who = operatorName ? ` за оператора «${escapeLine(operatorName)}»` : '';
   const head = o.written > 0
-    ? `Готово: даты открыты${who}, «${escapeHtml(o.tourTitle)}», ${seatsWord(o.seats)} на выезд.`
-    : `Ничего не открыто: «${escapeHtml(o.tourTitle)}», ${seatsWord(o.seats)} на выезд.`;
+    ? `Готово: даты открыты${who}, «${escapeLine(o.tourTitle)}», ${seatsWord(o.seats)} на выезд.`
+    : `Ничего не открыто: «${escapeLine(o.tourTitle)}», ${seatsWord(o.seats)} на выезд.`;
   const lines = [head, ...perDateLines(o.perDate, o.seats, 'done', 'admin')];
   const vedar = vedarAlreadyNote(o.perDate, 'admin');
   if (vedar) lines.push(vedar);
@@ -310,7 +310,7 @@ const DATES_BLOCKED: BlockedWords = {
 
 /** Сообщение оператору — без ПД: тур, даты, места и кто открыл. */
 function operatorNoticeText(tourTitle: string, dates: string[], seats: number): string {
-  return `Администратор Ведара открыл даты на ваш тур «${escapeHtml(tourTitle)}»: ${datesList(dates)} — по ${seatsWord(seats)}. `
+  return `Администратор Ведара открыл даты на ваш тур «${escapeLine(tourTitle)}»: ${datesList(dates)} — по ${seatsWord(seats)}. `
     + 'Если это ошибка — закройте дату в календаре кабинета или напишите менеджеру Ведара.';
 }
 
