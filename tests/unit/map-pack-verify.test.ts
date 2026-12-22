@@ -20,7 +20,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { sourceUrlIndex, buildVedarStyle, buildRegionOverlay } from '@/lib/map/vedar-style';
 import { mapErrorText } from '@/components/shared/VedarMap';
-import { packKeysToVerify, jsonFailure, verifyPacks, packUrl } from '@/scripts/map-tiles/verify-packs';
+import { packKeysToVerify, jsonFailure, verifyPacks, verifyPacksWithRetry, RETRY_PAUSES_MS, packUrl } from '@/scripts/map-tiles/verify-packs';
 import {
   BUILT_PACK_REGIONS, OSM_BUILT_REGIONS, OSM_LAYERS, BUILT_GRID_CELLS, OVERVIEW_BUILT,
 } from '@/lib/map/pack-source';
@@ -316,5 +316,73 @@ describe('verifyPacks: у каждого файла ровно один верд
     const arch = out.find(c => c.key.endsWith('.terrain.pmtiles'))!;
     expect(arch.verdict).toBe('bad_json');
     expect(arch.detail).toMatch(/заголовок не PMTiles/);
+  });
+});
+
+describe('verifyPacksWithRetry: обрыв связи не красит проверку, порча — красит (#4453)', () => {
+  const ONE = 'map-packs/avacha-group.contours.geojson';
+  const BODY = '{"type":"FeatureCollection","features":[]}';
+
+  /** answer(попытка по файлу ONE); остальные JSON целы, архивы с заголовком. */
+  async function run(answer: (attempt: number) => Response) {
+    const calls = new Map<string, number>();
+    const pauses: number[] = [];
+    const impl = (async (input: string) => {
+      const url = String(input);
+      const attempt = (calls.get(url) ?? 0) + 1;
+      calls.set(url, attempt);
+      if (url.endsWith(ONE)) return answer(attempt);
+      if (url.endsWith('.pmtiles')) return new Response('PMTiles....', { status: 206 });
+      return new Response(url.endsWith('json') ? BODY : 'x'.repeat(2000), { status: 200 });
+    }) as unknown as typeof fetch;
+    const checks = await verifyPacksWithRetry('https://s3.example.ru/b', impl, async ms => { pauses.push(ms); });
+    const others = [...calls].filter(([url]) => !url.endsWith(ONE)).map(([, n]) => n);
+    return { checks, pauses, one: checks.find(c => c.key === ONE)!, attempts: calls.get(packUrl('https://s3.example.ru/b', ONE)), others };
+  }
+  const drop = (): never => { throw new TypeError('fetch failed'); };
+
+  it('связь оборвалась один раз — повтор прочитал файл, остальные файлы второй раз не качаются', async () => {
+    const r = await run(n => (n === 1 ? drop() : new Response(BODY, { status: 200 })));
+    expect(r.checks.every(c => c.verdict === 'ok')).toBe(true);
+    expect(r.attempts).toBe(2);
+    expect(r.pauses).toEqual([RETRY_PAUSES_MS[0]]);
+    expect(new Set(r.others)).toEqual(new Set([1]));
+  });
+
+  it('не ответил ни разу — остаётся «не смог проверить», а не «цел»', async () => {
+    const r = await run(drop);
+    expect(r.one.verdict).toBe('unreachable');
+    expect(r.attempts).toBe(1 + RETRY_PAUSES_MS.length);
+  });
+
+  it('испорченный файл повтором не проверяется: приговор с первого раза', async () => {
+    const r = await run(() => new Response('{"features":[1,2', { status: 200 }));
+    expect(r.one.verdict).toBe('bad_json');
+    expect(r.attempts).toBe(1);
+    expect(r.pauses).toEqual([]);
+  });
+
+  it('после обрыва пришёл испорченный файл — назван испорченным', async () => {
+    const r = await run(n => (n === 1 ? drop() : new Response('{"features":[1,2', { status: 200 })));
+    expect(r.one.verdict).toBe('bad_json');
+  });
+
+  it('связь оборвалась на чтении заголовка архива — проверка не падает, повтор читает его (ревью #4474)', async () => {
+    let broken = 0;
+    const seen = new Set<string>();
+    const impl = (async (input: string) => {
+      const url = String(input);
+      if (!url.endsWith('.pmtiles')) return new Response(url.endsWith('json') ? BODY : 'x'.repeat(2000), { status: 200 });
+      if (seen.has(url)) return new Response('PMTiles....', { status: 206 });
+      seen.add(url);
+      broken += 1;
+      return new Response(new ReadableStream({ start: c => c.error(new TypeError('terminated')) }), { status: 206 });
+    }) as unknown as typeof fetch;
+    const once = await verifyPacks('https://s3.example.ru/b', impl);
+    expect(broken).toBeGreaterThan(0);
+    expect(once.filter(c => c.verdict === 'unreachable')).toHaveLength(broken);
+    seen.clear();
+    const checks = await verifyPacksWithRetry('https://s3.example.ru/b', impl, async () => undefined);
+    expect(checks.every(c => c.verdict === 'ok')).toBe(true);
   });
 });
