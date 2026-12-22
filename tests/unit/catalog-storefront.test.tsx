@@ -269,7 +269,7 @@ describe('тур — на первом экране (рендер)', () => {
     // Якорь не прячется под липкую шапку; контент — в обёртке с полями, общий .ds-page не трогается.
     const tours = container.querySelector('#tours') as HTMLElement;
     expect(tours.className).toMatch(/\bscroll-mt-20\b/);
-    expect(tours.parentElement?.className).toMatch(/px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto/);
+    expect(tours.parentElement?.className).toMatch(/mx-auto w-full max-w-\[1920px\] px-4 sm:px-6/);
   });
 
   it('без сводки факта в герое нет, а не «0 туров»', () => {
