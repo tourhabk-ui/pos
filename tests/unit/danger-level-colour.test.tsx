@@ -78,4 +78,26 @@ describe('цвет «высокого» уровня опасности', () => 
     const bad = files.filter((f) => scale.test(readFileSync(f, 'utf-8')));
     expect(bad).toEqual([]);
   });
+
+  /* Шкала с числовым ключом (лавинная опасность 4) и `return` в функции цвета
+     магнитуды прежнему правилу не видны (ревью #4510). Признак шкалы здесь —
+     соседство: рядом стоят и --warning, и --danger. Только экраны обстановки:
+     в админке те же три цвета означают статус задачи, а не опасность. */
+  it('экраны обстановки: между «внимание» и «критично» нет --accent', () => {
+    const files = execSync(
+      "git ls-files app/safety app/hub/safety app/svodka app/park components/safety components/homepage/desk components/weather components/places lib/services/safety",
+      { encoding: 'utf-8' },
+    ).split('\n').filter((f) => /\.tsx?$/.test(f));
+    expect(files.length).toBeGreaterThan(30);
+    const bad: string[] = [];
+    for (const f of files) {
+      const lines = readFileSync(f, 'utf-8').split('\n');
+      lines.forEach((line, i) => {
+        if (!/['"(\s]var\(--accent\)/.test(line) || /-\[var\(--accent\)/.test(line)) return;
+        const around = lines.slice(Math.max(0, i - 3), i + 4).join('\n');
+        if (around.includes('var(--warning)') && around.includes('var(--danger)')) bad.push(`${f}:${i + 1}`);
+      });
+    }
+    expect(bad).toEqual([]);
+  });
 });
