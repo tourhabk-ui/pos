@@ -33,12 +33,12 @@ describe('formatEpisodesForSynthesis', () => {
 
   // 23.12: на проде стадия отвечала empty_corpus — форму записи разведки по
   // расписанию (domain/summary) рефлектор не читал.
-  it('читает записи разведки по расписанию: домен, вывод, действия', () => {
+  it('читает записи разведки по расписанию: домен и вывод; наши планы сигналом не считаются', () => {
     const out = formatEpisodesForSynthesis([
-      entry({ domain: 'travel_tech', summary: 'Туристы чаще бронируют через ИИ-агентов', urgency: 'notable', action_items: ['проверить MCP'], signal_count: 4 }, { key: 'intel_travel_tech_2026-12-22_21' }),
+      entry({ domain: 'travel_tech', summary: 'Туристы чаще бронируют через ИИ-агентов', urgency: 'notable', action_items: ['проверить MCP', { text: 'обновить фид', done: true }], signal_count: 4 }, { key: 'intel_travel_tech_2026-12-22_21' }),
     ]);
     expect(out).toContain('travel_tech (notable) — Туристы чаще бронируют через ИИ-агентов');
-    expect(out).toContain('действия: проверить MCP');
+    expect(out).not.toMatch(/проверить MCP|обновить фид|object Object/);
     expect(out).toContain('2026-06-29');
   });
 
