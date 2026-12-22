@@ -77,18 +77,33 @@ function namedDayEnds(title: string, publishedAt: Date): number[] {
   for (const incl of lower.matchAll(INCLUSIVE_RE)) {
     found.push({ day: Number(incl[1]), month: incl[2]!, year: incl[3] });
   }
-  // Дата с годом — опора для дат без года: их год считается от неё с тем же
-  // переходом через Новый год, что и от даты публикации («на 30 декабря
-  // 2026 г. … до 2 января включительно» — 2 января 2027-го, а не 2026-го).
+  // Дата с годом — опора для дат без года: из трёх соседних лет берётся тот,
+  // в котором дата ближе всего к опоре. «На 30 декабря 2026 г. … до 2 января
+  // включительно» — 2 января 2027-го; «до 30 декабря включительно, продлена
+  // до 2 января 2027 г. включительно» — 30 декабря 2026-го (ревью #4502).
   const anchored = found.find((f) => f.year !== undefined);
   const anchorEnd = anchored ? dayEndUtc(anchored.day, anchored.month, anchored.year, publishedAt) : null;
-  const anchor = anchorEnd === null ? publishedAt : new Date(anchorEnd);
   const ends: number[] = [];
   for (const f of found) {
-    const end = dayEndUtc(f.day, f.month, f.year, f.year === undefined ? anchor : publishedAt);
+    const end = f.year === undefined && anchorEnd !== null
+      ? nearestYearEnd(f.day, f.month, anchorEnd)
+      : dayEndUtc(f.day, f.month, f.year, publishedAt);
     if (end !== null) ends.push(end);
   }
   return ends;
+}
+
+/** Конец дня «N месяца» в том из соседних с опорой лет, где он ближе всего к ней; null — не дата. */
+function nearestYearEnd(day: number, monthWord: string, anchorMs: number): number | null {
+  const month = MONTHS[monthWord];
+  if (day < 1 || day > 31 || month === undefined) return null;
+  const anchorYear = new Date(anchorMs).getUTCFullYear();
+  let best: number | null = null;
+  for (const year of [anchorYear - 1, anchorYear, anchorYear + 1]) {
+    const end = Date.UTC(year, month, day, 12, 0, 0);
+    if (best === null || Math.abs(end - anchorMs) < Math.abs(best - anchorMs)) best = end;
+  }
+  return best;
 }
 
 /** Конец дня «N месяца [год]» по Камчатке, 12:00 UTC; год — названный или год публикации с переходом через Новый год. */

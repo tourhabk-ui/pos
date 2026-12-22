@@ -144,6 +144,13 @@ describe('«до N месяца включительно» — последни�
     const newYear = 'Экстренное предупреждение на 30 декабря 2026 г.: метель сохранится до 2 января включительно';
     expect(datedWarningEnd(newYear, DEC30)?.toISOString()).toBe('2027-01-02T12:00:00.000Z');
     expect(namedDayEnded(newYear, DEC30)).toBe(false);
+    // Год назван у январской даты — декабрьская без года остаётся в уходящем году, а не через год.
+    const prolongedNY = 'Лавинная опасность, объявленная до 30 декабря включительно, продлена до 2 января 2027 г. включительно';
+    expect(datedWarningEnd(prolongedNY, DEC30)?.toISOString()).toBe('2027-01-02T12:00:00.000Z');
+    expect(namedDayEnded(prolongedNY, DEC30)).toBe(false);
+    // Дата без года задолго до опоры — прошлая, а не следующего года: срок — по опоре.
+    expect(datedWarningEnd('Предупреждение на 5 декабря 2026 г. (ветер): ограничения, введённые до 1 ноября включительно, сняты', new Date('2026-12-04T22:00:00Z'))?.toISOString())
+      .toBe('2026-12-05T12:00:00.000Z');
     expect(datedWarningEnd('До 21 декабря на территории края действует лавинная опасность', PUB_DEC21)).toBeNull();
     expect(datedWarningEnd('Ограничения до 5 октября', PUB)).toBeNull();
   });
