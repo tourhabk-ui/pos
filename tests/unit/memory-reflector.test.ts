@@ -31,6 +31,21 @@ describe('formatEpisodesForSynthesis', () => {
     expect(out).not.toContain('empty');
   });
 
+  // 23.12: на проде стадия отвечала empty_corpus — форму записи разведки по
+  // расписанию (domain/summary) рефлектор не читал.
+  it('читает записи разведки по расписанию: домен, вывод, действия', () => {
+    const out = formatEpisodesForSynthesis([
+      entry({ domain: 'travel_tech', summary: 'Туристы чаще бронируют через ИИ-агентов', urgency: 'notable', action_items: ['проверить MCP'], signal_count: 4 }, { key: 'intel_travel_tech_2026-12-22_21' }),
+    ]);
+    expect(out).toContain('travel_tech (notable) — Туристы чаще бронируют через ИИ-агентов');
+    expect(out).toContain('действия: проверить MCP');
+    expect(out).toContain('2026-06-29');
+  });
+
+  it('служебная отметка дайджеста (только числа) материалом не считается', () => {
+    expect(formatEpisodesForSynthesis([entry({ slug: 'scout/2026-12-22', signals: 12, sources: ['RSS'] })])).toBe('');
+  });
+
   it('skips episodes with no usable content', () => {
     const out = formatEpisodesForSynthesis([entry({ group_title: 'Пусто', intel: { a: null, b: [] } })]);
     expect(out).toBe('');

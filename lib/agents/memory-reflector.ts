@@ -77,6 +77,17 @@ export function formatEpisodesForSynthesis(entries: MemoryEntry[]): string {
       lines.push(`[${when}] ${title} — горячие сигналы: ${v.signals.map(String).join('; ')}`);
       continue;
     }
+    // Записи разведки по расписанию и ручные сигналы (intelligence-monitor).
+    // До 23.12 этой формы здесь не было, и при молчащих группах Telegram
+    // рефлектор отвечал empty_corpus, хотя записи в памяти лежали.
+    if (typeof v.summary === 'string' && v.summary.trim()) {
+      const domain = typeof v.domain === 'string' ? v.domain : title;
+      const urgency = typeof v.urgency === 'string' ? ` (${v.urgency})` : '';
+      const actions = Array.isArray(v.action_items) && v.action_items.length > 0
+        ? ` | действия: ${v.action_items.map(String).join('; ')}` : '';
+      lines.push(`[${when}] ${domain}${urgency} — ${v.summary.trim()}${actions}`.slice(0, 400));
+      continue;
+    }
     // обычные intel записи
     const intel = v.intel as Record<string, unknown> | undefined;
     if (intel) {
