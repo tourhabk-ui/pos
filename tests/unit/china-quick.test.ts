@@ -356,9 +356,10 @@ describe('5. перепись A2A', () => {
       agents: 2, requests: 4725, client_blocked: 4723, client_rate_limited: 2,
       names: ['Oliver-World-Agent-Network (закрыт 4723, предел 0)', 'Qwen-Agent (закрыт 0, предел 2)'],
     });
-    // Спрос без наших «нет»: закрытый агент выпал целиком, живой — без двух отказанных запросов.
+    // Спрос без наших «нет»: закрытый агент выпал целиком, живой — без двух отказанных запросов;
+    // столбцы отказов здесь нули, а не остаток от строки агента.
     expect(s.external_without_refused).toEqual({
-      agents: 1, requests: 10, card_reads: 0, protocol_errors: 1, client_blocked: 0, client_rate_limited: 2,
+      agents: 1, requests: 10, card_reads: 0, protocol_errors: 1, client_blocked: 0, client_rate_limited: 0,
       sends: 9, text_sends: 9, tool_sends: 0, completed: 9, rejected: 0, failed: 0,
     });
     expect(CAVEATS.join(' ')).toMatch(/client_blocked и client_rate_limited — наши отказы 403 и 429/);

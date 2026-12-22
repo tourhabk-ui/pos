@@ -286,7 +286,7 @@ withPg('китайский контур на схеме прода (CN-quick)', 
       names: ['Qwen-Agent (закрыт 0, предел 1)', 'Oliver-World-Agent-Network (закрыт 3, предел 0)'],
     });
     // Спрос без наших «нет»: закрытый агент выпал, живой остался без одного отказанного запроса.
-    expect(body.external_without_refused).toMatchObject({ agents: 3, requests: 10, protocol_errors: 1, sends: 9 });
+    expect(body.external_without_refused).toMatchObject({ agents: 3, requests: 10, protocol_errors: 1, client_blocked: 0, client_rate_limited: 0, sends: 9 });
     expect(body.by_agent.find((a) => a.agent === 'Oliver-World-Agent-Network')).toMatchObject({ protocol_errors: 0, client_blocked: 3 });
     // Инструменты — только внешних и только в окне; пишущий отмечен; сумма сходится со сводкой.
     expect(body.external_tools.tools).toEqual([

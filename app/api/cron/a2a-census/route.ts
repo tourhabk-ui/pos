@@ -151,8 +151,9 @@ export function summarizeA2aAgents(rows: readonly A2aCensusAgentRow[]) {
   // Наши отказы клиенту (403/429) — не спрос: отдельной строкой, и внешние без них.
   const refusedOf = (a: A2aCensusAgentRow) => a.client_blocked + a.client_rate_limited;
   const refused = external.filter((a) => refusedOf(a) > 0);
+  // Без отказов — значит и столбцы отказов здесь нули, а не остаток от строки агента.
   const withoutRefused = external
-    .map((a) => ({ ...a, requests: a.requests - refusedOf(a) }))
+    .map((a) => ({ ...a, requests: a.requests - refusedOf(a), client_blocked: 0, client_rate_limited: 0 }))
     .filter((a) => a.requests > 0);
   return {
     by_agent: agents,
