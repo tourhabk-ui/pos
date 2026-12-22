@@ -417,21 +417,25 @@ jobs:
         run: |
           set -euo pipefail
           allowed='["type-bug","type-feature","type-content","type-infra","type-safety","type-money","size-S","size-M","size-L","needs-owner","agent-proposal","triaged"]'
-          # Одна строка на задачу. Безопасность, деньги и крупное решает владелец:
-          # needs-owner ставится, а agent-proposal снимается кодом, а не словами
-          # промпта. Не массив на месте labels — пустой список, а не падение всей
-          # разметки.
+          # Одна строка на задачу, лейблы повторов складываются. Безопасность,
+          # деньги и крупное решает владелец: needs-owner ставится, а
+          # agent-proposal снимается кодом, а не словами промпта. Без типа или
+          # объёма (пусто, не массив, чужие лейблы) — тоже needs-owner: triaged
+          # второй раз не разбирают, и неразмеченная задача иначе потерялась бы.
           jq -cs --argjson ok "$allowed" --argjson nums "$NUMBERS" '
             (if length == 1 and (.[0] | type) == "array" then .[0] else [] end)
             | map(objects
                 | select((.number | type) == "number" and (.number as $n | $nums | index($n)))
                 | (if (.labels | type) == "array" then .labels else [] end
                    | map(select(type == "string" and (. as $l | $ok | index($l))))) as $l
-                | ($l | any(. == "needs-owner" or . == "type-safety" or . == "type-money" or . == "size-L")) as $owner
-                | {number,
-                   labels: ((if $owner then $l + ["needs-owner"] - ["agent-proposal"] else $l end) + ["triaged"] | unique),
-                   comment: ((.comment // "") | tostring | .[0:1500])})
-            | unique_by(.number) | .[]' "$RUNNER_TEMP/agent/triage.json" > "$RUNNER_TEMP/rows.jsonl"
+                | {number, labels: $l, comment: ((.comment // "") | tostring | .[0:1500])})
+            | group_by(.number) | .[]
+            | (map(.labels) | add) as $l
+            | (($l | any(. == "needs-owner" or . == "type-safety" or . == "type-money" or . == "size-L"))
+               or ($l | any(startswith("type-")) | not) or ($l | any(startswith("size-")) | not)) as $owner
+            | {number: .[0].number,
+               labels: ((if $owner then $l + ["needs-owner"] - ["agent-proposal"] else $l end) + ["triaged"] | unique),
+               comment: (map(.comment | select(. != "")) | .[0] // "")}' "$RUNNER_TEMP/agent/triage.json" > "$RUNNER_TEMP/rows.jsonl"
           while read -r row; do
             n=$(jq -r .number <<<"$row")
             labels=$(jq -r '.labels | join(",")' <<<"$row")

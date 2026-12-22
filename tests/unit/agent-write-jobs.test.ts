@@ -36,9 +36,9 @@ let bin: string;
 const GH_STUB = `#!/usr/bin/env bash
 jq -cn '$ARGS.positional' --args -- "$@" >> "$FAKE_DIR/gh.jsonl"
 case "$1 $2" in
-  "pr list") cat "$FAKE_DIR/pr" 2>/dev/null;;
+  "pr list") [ ! -f "$FAKE_DIR/pr-list-fails" ] || { echo "HTTP 502: Bad Gateway" >&2; exit 1; }; cat "$FAKE_DIR/pr" 2>/dev/null;;
   "issue list") cat "$FAKE_DIR/issues.json" 2>/dev/null;;
-  "api "*) case "$2" in */compare/*) cat "$FAKE_DIR/compare" 2>/dev/null || echo identical;; esac;;
+  "api "*) case "$2" in */compare/*) [ ! -f "$FAKE_DIR/compare-fails" ] || { echo "HTTP 502: Bad Gateway" >&2; exit 1; }; cat "$FAKE_DIR/compare" 2>/dev/null || echo identical;; esac;;
   "pr create") [ ! -f "$FAKE_DIR/pr-create-fails" ] || { echo "GitHub Actions is not permitted to create or approve pull requests" >&2; exit 1; };;
 esac
 exit 0
@@ -171,6 +171,8 @@ interface SweepOpts {
   cancelled?: boolean;
   pr?: string;
   prCreateFails?: boolean;
+  /** Чего GitHub не ответил (502): имена файлов-признаков заглушки gh. */
+  down?: Array<'pr-list-fails' | 'compare-fails'>;
   /** Что случилось с веткой на GitHub, пока агент чинил. */
   meanwhile?: (w: World) => void;
   /** Репозиторий недоступен работе записи. */
@@ -214,6 +216,7 @@ function sweep(o: SweepOpts): Sweep {
   w.git(w.origin, 'update-ref', 'refs/pull/42/head', w.git(w.origin, 'rev-parse', branch));
   if (o.pr !== undefined) writeFileSync(join(w.dir, 'pr'), o.pr);
   if (o.prCreateFails) writeFileSync(join(w.dir, 'pr-create-fails'), '1');
+  for (const f of o.down ?? []) writeFileSync(join(w.dir, f), '1');
   if (o.compare) writeFileSync(join(w.dir, 'compare'), `${o.compare}\n`);
 
   const agentTemp = join(w.dir, 'agent-temp');
@@ -365,6 +368,13 @@ describe('свипер: правка агента доезжает до ветк
 describe('свипер: защищённое не пушится ни под каким видом', () => {
   const cases: Record<string, (cwd: string, w: World) => void> = {
     'правка workflow': (cwd, w) => commitFix(cwd, w, { '.github/workflows/a.yml': 'name: b\n' }),
+    // Автоматика — правило, а не перечень (повторное независимое чтение #4465).
+    'инструкции агентам в корне': (cwd, w) => commitFix(cwd, w, { 'CLAUDE.md': 'x\n' }),
+    'инструкции агентам в глубине': (cwd, w) => commitFix(cwd, w, { 'lib/maps/AGENTS.md': 'x\n' }),
+    'хук, который исполнится у человека': (cwd, w) => commitFix(cwd, w, { '.husky/pre-commit': 'x\n' }),
+    'скилл за ссылкой из .claude/skills': (cwd, w) => commitFix(cwd, w, { '.agents/skills/a/SKILL.md': 'x\n' }),
+    'серверы MCP': (cwd, w) => commitFix(cwd, w, { '.mcp.json': '{}\n' }),
+    'сам сторож путей': (cwd, w) => commitFix(cwd, w, { 'scripts/sweeper-path-gate.mjs': 'x\n' }),
     'настройки и хуки Claude Code': (cwd, w) => commitFix(cwd, w, { '.claude/settings.json': '{}\n' }),
     'новый файл оплаты с кириллицей в имени': (cwd, w) => commitFix(cwd, w, { 'app/api/payments/оплата.ts': 'x\n' }),
     'SOS': (cwd, w) => commitFix(cwd, w, { 'app/api/safety/sos/route.ts': 'x\n' }),
@@ -417,6 +427,18 @@ describe('свипер: защищённое не пушится ни под к�
     expect(call(s, 'issue', 'create')).toHaveLength(1);
   });
 
+  it('GitHub не ответил, есть ли PR, — прогон красный: молчаливый отказ никто не увидит', () => {
+    const agent = cases['lib/auth.ts'];
+    const s = sweep({ agent, pr: '42', down: ['pr-list-fails'] });
+    expect(s.code).not.toBe(0);
+    expect(s.out).toMatch(/^::error::GitHub не ответил, есть ли у ветки PR/m);
+    expect(s.tip('feat/x')).toBe(s.base);
+    // PR за это время закрыли — говорить некому, но в логе это есть.
+    const closed = sweep({ agent });
+    expect(closed.code, closed.out).toBe(0);
+    expect(closed.out).toMatch(/^::warning::открытого PR у ветки нет/m);
+  });
+
   it('сторож путей не отработал — отказ, а не «можно» (§4.0)', () => {
     const s = sweep({ agent: (cwd, w) => commitFix(cwd, w, { 'lib/x.ts': 'y\n' }), pr: '42', workspace: root });
     expect(s.code).not.toBe(0);
@@ -458,6 +480,14 @@ describe('свипер: раннер агента захвачен — рабо�
   it('main: BASE не из main — отказ: иначе пути сверялись бы с чужим коммитом', () => {
     const s = sweep({ branch: 'main', agent: fix, compare: 'diverged' });
     expect(s.code).not.toBe(0);
+    expect(s.tip(`claude/ci-hotfix-${RUN_ID}`)).toBe('');
+  });
+
+  it('main: GitHub не ответил на сверку — «не смог спросить», а не «не из main» (§4.0)', () => {
+    const s = sweep({ branch: 'main', agent: fix, down: ['compare-fails'] });
+    expect(s.code).not.toBe(0);
+    expect(s.out).toMatch(/::error::не смог спросить GitHub/);
+    expect(s.out).not.toMatch(/не из main/);
     expect(s.tip(`claude/ci-hotfix-${RUN_ID}`)).toBe('');
   });
 
@@ -561,6 +591,13 @@ describe('свипер: main и прочие исходы', () => {
     expect(arg(call(s, 'issue', 'create')[0], '--body')).toContain(HOT);
   });
 
+  it('main: ветка hotfix уже есть — прогон красный, и о правке говорит задача', () => {
+    const s = sweep({ branch: 'main', agent: fix, meanwhile: (w) => { w.git(w.origin, 'update-ref', `refs/heads/${HOT}`, w.git(w.origin, 'commit-tree', '-m', 'прежняя', 'main^{tree}')); } });
+    expect(s.code).not.toBe(0);
+    expect(arg(call(s, 'issue', 'create')[0], '--body')).toMatch(/sweep-output/);
+    expect(s.w.git(s.w.origin, 'log', '-1', '--format=%s', HOT)).toBe('прежняя');
+  });
+
   it('diagnose: в PR — комментарий, на main — задача; ветка прежняя', () => {
     const outcome = { action: 'diagnose', summary: 'нужен middleware.ts' };
     const pr = sweep({ outcome, pr: '42', hand: 'failure' });
@@ -637,26 +674,38 @@ describe('триаж: запись по выводу агента', () => {
   it('лейбл не из белого списка не ставится', () => {
     // До 22.12 белый список не действовал: `$ok | index(.)` искал сам список в
     // себе и пропускал любой лейбл — в том числе включающий чужую автоматику.
-    const t = runTriage(JSON.stringify([{ number: 7, labels: ['security-review', 'evo-approved', 'size-S', 5, null] }]), [7]);
-    expect(t.edits).toEqual([['issue', 'edit', '7', '--add-label', 'size-S,triaged']]);
+    const t = runTriage(JSON.stringify([{ number: 7, labels: ['security-review', 'evo-approved', 'type-bug', 'size-S', 5, null] }]), [7]);
+    expect(t.edits).toEqual([['issue', 'edit', '7', '--add-label', 'size-S,triaged,type-bug']]);
   });
 
   it('безопасность, деньги и крупное руку не запускают — это решает код, а не агент', () => {
     for (const l of ['type-safety', 'type-money', 'size-L', 'needs-owner']) {
-      const [e] = runTriage(JSON.stringify([{ number: 7, labels: [l, 'agent-proposal'] }]), [7]).edits;
-      expect(e[4].split(',').sort()).toEqual([...new Set([l, 'needs-owner', 'triaged'])].sort());
+      const [e] = runTriage(JSON.stringify([{ number: 7, labels: [l, 'type-bug', 'size-S', 'agent-proposal'] }]), [7]).edits;
+      expect(e[4].split(',').sort()).toEqual([...new Set([l, 'type-bug', 'size-S', 'needs-owner', 'triaged'])].sort());
     }
-    const [ok] = runTriage(JSON.stringify([{ number: 7, labels: ['size-S', 'agent-proposal'] }]), [7]).edits;
-    expect(ok[4]).toBe('agent-proposal,size-S,triaged');
+    const [ok] = runTriage(JSON.stringify([{ number: 7, labels: ['type-bug', 'size-S', 'agent-proposal'] }]), [7]).edits;
+    expect(ok[4]).toBe('agent-proposal,size-S,triaged,type-bug');
   });
 
-  it('повтор номера — одна запись; labels не массивом не роняет остальные задачи', () => {
+  it('без типа или объёма — к владельцу, а не в «размечено» без следа', () => {
+    for (const labels of [undefined, [], 'size-S', ['agent-proposal'], ['type-bug', 'agent-proposal'], ['size-S', 'agent-proposal'], ['чужой']]) {
+      const [e] = runTriage(JSON.stringify([{ number: 7, labels }, { number: 8, labels: ['type-bug', 'size-S'] }]), [7, 8]).edits;
+      expect(e[4].split(','), JSON.stringify(labels)).toEqual(expect.arrayContaining(['needs-owner', 'triaged']));
+      expect(e[4]).not.toContain('agent-proposal');
+    }
+  });
+
+  it('повтор номера — одна запись: лейблы складываются, опасный не теряется', () => {
     const t = runTriage(JSON.stringify([
-      { number: 7, labels: 'size-S', comment: 'a' }, { number: 7, comment: 'b' }, { number: 8, labels: ['size-M'] },
+      { number: 7, labels: ['type-bug', 'size-S', 'agent-proposal'] },
+      { number: 7, labels: ['type-safety'], comment: 'a' }, { number: 7, comment: 'b' },
+      { number: 8, labels: ['type-bug', 'size-M'] },
     ]), [7, 8]);
     expect(t.r.code, t.r.out).toBe(0);
-    expect(t.edits.map((e) => [e[2], e[4]])).toEqual([['7', 'triaged'], ['8', 'size-M,triaged']]);
-    expect(t.comments).toHaveLength(1);
+    expect(t.edits.map((e) => [e[2], e[4]])).toEqual([
+      ['7', 'needs-owner,size-S,triaged,type-bug,type-safety'], ['8', 'size-M,triaged,type-bug'],
+    ]);
+    expect(t.comments).toEqual([['issue', 'comment', '7', '--body', 'a']]);
   });
 
   it('номер не из собранного списка не трогается — даже если агент переписал список', () => {

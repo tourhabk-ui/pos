@@ -376,7 +376,8 @@ jobs:
             ══ ГРАНИЦЫ (нарушение = остановись и позови человека) ══
             Если для починки нужно менять защищённую зону (реестр путей —
             scripts/protected-zones.mjs: вход, оплата, SOS, middleware.ts и
-            другие), .github/ или .claude/ — НЕ чини, исход diagnose.
+            другие), CLAUDE.md, AGENTS.md или что-то с точки в имени (.github/,
+            .claude/, .husky/, .mcp.json…) — НЕ чини, исход diagnose.
             Такую правку работа после тебя всё равно не запушит.
 
             ЗАПРЕЩЕНО В КОДЕ (правила репозитория):
@@ -537,11 +538,16 @@ jobs:
           fi
           action=$(jq -r .action "$RUNNER_TEMP/outcome.json")
           summary=$(jq -r .summary "$RUNNER_TEMP/outcome.json")
-          pr=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty' || true)
-          # Сказать человеку: в PR, а о main — задачей.
+          asked=yes
+          pr=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty') || { pr=""; asked=no; }
+          # Сказать человеку: в PR, а о main — задачей. Открытого PR уже нет —
+          # говорить некому, и это видно в логе. GitHub не ответил, есть ли он, —
+          # прогон красный: молчаливый зелёный отказ не увидел бы никто (§4.0).
           tell() {
             if [ "$BRANCH" = main ]; then gh issue create --title "$1 (ран $RUN_ID)" --body "$2"
-            elif [ -n "$pr" ]; then gh pr comment "$pr" --body "$2"; fi
+            elif [ -n "$pr" ]; then gh pr comment "$pr" --body "$2"
+            elif [ "$asked" = yes ]; then echo "::warning::открытого PR у ветки нет, сказать некому: $2"
+            else echo "::error::GitHub не ответил, есть ли у ветки PR, — сказать не смог: $2"; return 1; fi
           }
           case "$action" in
             rerun)
@@ -567,13 +573,14 @@ jobs:
               tip() { git ls-remote origin "refs/heads/$BRANCH" | cut -f1; }
               late() {
                 echo "::warning::ветка изменилась после ${BASE:0:7} — правка не запушена, патч в артефакте sweep-output"
-                [ -z "$pr" ] || gh pr comment "$pr" --body "CI Sweeper починил упавший коммит ${BASE:0:7}, но ветка за это время изменилась, и правка не запушена. Что починил: $summary. Патч — артефакт sweep-output: $SWEEP_URL"
+                tell "" "CI Sweeper починил упавший коммит ${BASE:0:7}, но ветка за это время изменилась, и правка не запушена. Что починил: $summary. Патч — артефакт sweep-output: $SWEEP_URL"
                 exit 0
               }
               if [ "$BRANCH" = main ]; then
                 target="claude/ci-hotfix-$RUN_ID"
                 # Пути ниже сверяются с BASE: он обязан быть коммитом main.
-                case "$(gh api "repos/$REPO/compare/$BASE...main" --jq .status)" in
+                rel=$(gh api "repos/$REPO/compare/$BASE...main" --jq .status) || { echo "::error::не смог спросить GitHub, из main ли коммит ${BASE:0:7}, — правку не пушу"; exit 1; }
+                case "$rel" in
                   ahead|identical) ;;
                   *) echo "::error::коммит ${BASE:0:7} — не из main, правку не пушу"; exit 1 ;;
                 esac
@@ -617,6 +624,8 @@ jobs:
                 if [ "$BRANCH" != main ]; then
                   head=$(tip)
                   if [ "$head" != "$BASE" ]; then late; fi
+                else
+                  tell "ГОРЯЧО: CI на main красный — правка готова, push не прошёл" "CI Sweeper: $summary. Ветку $target запушить не вышло (возможно, она уже есть). Патч — артефакт sweep-output: $SWEEP_URL"
                 fi
                 echo "::error::push в $target не прошёл"; exit 1
               fi

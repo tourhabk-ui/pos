@@ -10,7 +10,12 @@
  * Запрещено:
  *  - зоны §7 по реестру scripts/protected-zones.mjs. До 22.12 здесь стоял свой
  *    короткий список, и из зон он закрывал две (независимое ревью #4465);
- *  - .github/ и .claude/ — автоматика репозитория: права, хуки, инструкции;
+ *  - всё, что начинается с точки, на любой глубине (.github, .claude, .agents,
+ *    .husky, .mcp.json, .npmrc…), CLAUDE.md и AGENTS.md — автоматика
+ *    репозитория: права, хуки, инструкции агентам. Правило, а не перечень:
+ *    перечень из двух каталогов пропускал .husky/pre-commit, который
+ *    исполнится у человека, и .agents/, куда ведёт ссылка из .claude/skills;
+ *  - сам этот сторож;
  *  - символические ссылки и подмодули: путь у них один, а ведут они в другое
  *    место, и .gitmodules с `ignore = all` прятал подмодуль от `--name-only`.
  *
@@ -23,6 +28,8 @@ import { zonesOfFile } from './protected-zones.mjs';
 
 const RECORD = /^:([0-7]{6}) ([0-7]{6}) [0-9a-f]+ [0-9a-f]+ [A-Z]$/;
 const LINK_MODES = new Set(['120000', '160000']);
+const AGENT_RULES = new Set(['claude.md', 'agents.md']);
+const SELF = 'scripts/sweeper-path-gate.mjs';
 
 /**
  * @param {string} raw вывод `git diff --raw -z --no-renames`
@@ -50,8 +57,11 @@ export function refusalFor({ path, modes }) {
   const zones = zonesOfFile(path);
   if (zones.length > 0) return `зона §7 «${zones[0].title}»`;
   if (path.startsWith('app/api/safety/sos') || path.startsWith('app/api/payments/')) return 'SOS и приём оплаты';
-  if (path.startsWith('.github/') || path.startsWith('.claude/')) return 'автоматика репозитория';
-  if (path === '.gitmodules' || modes.some((m) => LINK_MODES.has(m))) return 'символическая ссылка или подмодуль';
+  const names = path.split('/');
+  if (names.some((n) => n.startsWith('.')) || AGENT_RULES.has(names[names.length - 1].toLowerCase()) || path === SELF) {
+    return 'автоматика репозитория';
+  }
+  if (modes.some((m) => LINK_MODES.has(m))) return 'символическая ссылка или подмодуль';
   return null;
 }
 
