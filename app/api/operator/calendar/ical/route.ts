@@ -126,7 +126,7 @@ export async function GET(request: NextRequest) {
 
   const events = rows.map(b => {
     const status    = STATUS_ICAL[b.booking_status] ?? 'TENTATIVE';
-    const summary   = escapeIcal(`${b.tour_title} — ${b.tourist_name ?? 'Гость'} (${b.participants} чел)`);
+    const summary   = escapeIcal(oneLine(`${b.tour_title} — ${b.tourist_name ?? 'Гость'} (${b.participants} чел)`));
     const startDay  = icalDate(b.booking_date);
     const price     = b.final_price ? Number(b.final_price).toLocaleString('ru-RU') + ' ₽' : '';
     const descParts = [
@@ -163,7 +163,7 @@ export async function GET(request: NextRequest) {
     'PRODID:-//Vedar//TourCalendar//RU',
     'CALSCALE:GREGORIAN',
     'METHOD:PUBLISH',
-    foldLine(`X-WR-CALNAME:Туры — ${escapeIcal(operatorName)}`),
+    foldLine(`X-WR-CALNAME:Туры — ${escapeIcal(oneLine(operatorName))}`),
     'X-WR-TIMEZONE:Asia/Kamchatka',
     'X-WR-CALDESC:Бронирования туров на платформе Ведар',
     ...events,

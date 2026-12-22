@@ -81,6 +81,12 @@ const BARE_PAIR = new RegExp(`^(\\d{4,})[${DASHES}](\\d{4,})$`);
  */
 const PHONE_START = new RegExp(`^(?:\\+|\\(\\d{3,5}\\)|[78](?:$|\\(|[${DASHES}]\\d)|\\(?9\\d\\d(?:\\)|$|[${DASHES}]))`);
 
+/**
+ * Шов второго чтения: здесь между двумя цифрами что-то было. Без него номер
+ * слипся бы с соседним числом и перестал быть номером. Знак — редкий пробел
+ * (огамический): в обычном тексте его нет.
+ */
+const SEAM = '\u1680';
 const digitsOf = (s: string): string => s.replace(/\D/g, '');
 const digitCount = (s: string): number => digitsOf(s).length;
 
@@ -263,9 +269,11 @@ function redactCandidate(candidate: string, label: (phone: string) => string): s
   return out;
 }
 
+const phoneLabel = (keepTail: boolean) => (phone: string): string =>
+  keepTail ? `[телефон …${digitsOf(phone).slice(-4)}]` : '[телефон]';
+
 function redactPhones(segment: string, keepTail: boolean): string {
-  const label = (phone: string): string =>
-    keepTail ? `[телефон …${digitsOf(phone).slice(-4)}]` : '[телефон]';
+  const label = phoneLabel(keepTail);
   return segment.replace(PHONE_CANDIDATE, (m) => redactCandidate(m, label));
 }
 
@@ -285,12 +293,6 @@ const SIGN_DIGITS = [
   [0x1369, 1, 9], [0x19DA, 1, 1], [0x10A40, 1, 4], [0x10E60, 1, 9], [0x11052, 1, 9],
 ] as const;
 
-function signDigit(ch: string): string {
-  const at = ch.codePointAt(0)!;
-  const row = SIGN_DIGITS.find(([from, , n]) => at >= from && at < from + n);
-  return row ? String(row[1] + at - row[0]) : ch;
-}
-
 /** Цифра письма, у которого свои цифры: «٩», «९» → «9». Они идут подряд, от нуля. */
 function asciiDigit(ch: string): string {
   const code = ch.codePointAt(0)!;
@@ -299,35 +301,73 @@ function asciiDigit(ch: string): string {
   return String(code - zero);
 }
 
-/** Текст, где каждая цифра, буква и тире — самые обычные, а невидимого нет. Управляющий символ на экране — пробел. */
-function bareOf(text: string): string {
-  return text
-    // «…» стоит в самой метке «[телефон …4567]», её читает поиск клиента.
-    .replace(/[^…]+/g, (part) => part.normalize('NFKC'))
-    .replace(UNSEEN, '')
-    .replace(/\p{Cc}/gu, (c) => (/\s/.test(c) ? c : ' '))
-    .replace(/[^\P{Nd}0-9]/gu, asciiDigit)
-    .replace(/\p{No}/gu, signDigit);
+/** Цифры знака: «²» → 2, «⑴» и «🄂» → 1 без скобок и точек. Не цифра и дробь — как есть. */
+function plainDigits(ch: string): string {
+  if (/\p{Nd}/u.test(ch)) {
+    const same = ch.normalize('NFKC');
+    return /^\d$/.test(same) ? same : asciiDigit(ch);
+  }
+  const at = ch.codePointAt(0)!;
+  const row = SIGN_DIGITS.find(([from, , n]) => at >= from && at < from + n);
+  if (row) return String(row[1] + at - row[0]);
+  const same = ch.normalize('NFKC');
+  return /^\D*\d+\D*$/.test(same) ? same.replace(/\D/g, '') : ch;
 }
 
 /**
- * Маска по тексту как есть и ещё раз по нему же «голому» (ревью безопасности
- * #4495). «+7 914» и «123-45-67» с невидимым знаком между ними, номер
- * арабскими цифрами, верхними индексами или цифрами в кружках человек и модель
- * прочтут как номер, а маска — нет. Уберёт знак тот, кто печатает текст
- * после маски, — и номер склеится у всех на виду.
+ * Почта во втором чтении — с буквами любого письма: «иван@почта.рф» и адрес с
+ * ударением над буквой. Длина ограничена: без предела строка в сто тысяч букв
+ * без «@» вешала бы маску.
+ */
+const BARE_EMAIL = /[\p{L}\d._%+\-\u1680]{1,200}@[\p{L}\d.\-\u1680]{1,300}\.\p{L}{2,30}/gu;
+
+/** Текст, где каждая цифра, буква и тире — самые обычные, а невидимого нет. Управляющий символ на экране — пробел. */
+function bareOf(text: string): string {
+  return text
+    .replace(/[\p{Cc}\u1680]/gu, (c) => (/[\t\n\r\v\f]/.test(c) ? c : ' '))
+    // \u0001 после строки выше свободен: им помечено место, где был снятый или заменённый знак.
+    .replace(/[^\P{Nd}0-9]|\p{No}/gu, (c) => `\u0001${plainDigits(c)}\u0001`)
+    // «…» стоит в самой метке «[телефон …4567]», её читает поиск клиента.
+    .replace(/[^…]+/g, (part) => part.normalize('NFKC'))
+    .replace(UNSEEN, '\u0001')
+    .replace(/(\d)\u0001+(?=\d)/g, `$1${SEAM}`)
+    .replace(/\u0001/g, '');
+}
+
+/**
+ * Почта и цепочки цифр со швами. Цифры там прятали или писали необычно: где в
+ * цепочке номер, гадать незачем — от десяти цифр вырезается вся. Обычные номера
+ * найдёт сама маска, после ников и ссылок.
+ */
+function maskSeamed(bare: string, keepTail: boolean): string {
+  const label = phoneLabel(keepTail);
+  return bare.replace(BARE_EMAIL, '[email]')
+    .replace(PHONE_CANDIDATE, (m) => (m.includes(SEAM) && digitCount(m) >= 10 ? label(m) : m));
+}
+
+const joined = (bare: string): string => bare.replace(/\u1680/g, '');
+
+/**
+ * Маска по тексту как есть и по нему же «голому» (ревью безопасности #4495).
+ * «+7 914» и «123-45-67» с невидимым знаком между ними, номер арабскими
+ * цифрами, верхними индексами или цифрами в кружках человек и модель прочтут
+ * как номер, а маска — нет. Уберёт знак тот, кто печатает текст после маски, —
+ * и номер склеится у всех на виду.
  *
- * Нашлось что-то только во втором чтении — отдаётся оно. Не нашлось — текст
- * человека остаётся до знака: эмодзи-семья, «м²», персидское слово.
+ * Второе чтение идёт по исходному тексту, а не по закрытому первым: метка
+ * посреди имени или почты спрятала бы от него остаток («[имя] Петров»). Почта
+ * и номер ищутся до снятия швов, остальное — после.
+ *
+ * Второе чтение нашло то же самое — отдаётся первое, и текст человека остаётся
+ * до знака: эмодзи-семья, «м²», персидское слово. Нашло больше — отдаётся второе.
  *
  * Предел назван: номер словами, иероглифами («一三») или через буквы и точки
  * маска не узнаёт.
  */
-function masked(text: string, mask: (t: string) => string): string {
+function masked(text: string, mask: (t: string) => string, keepTail = false): string {
   const shown = mask(text);
-  const bare = bareOf(shown);
-  const again = mask(bare);
-  return again === bare ? shown : again;
+  const again = mask(joined(maskSeamed(bareOf(text), keepTail)));
+  return again === joined(bareOf(shown)) ? shown : again;
 }
 
 export interface RedactOptions {
@@ -342,7 +382,7 @@ export interface RedactOptions {
 
 /** Заменяет email и телефоны на нейтральные плейсхолдеры. */
 export function redactPII(text: string | null | undefined, opts: RedactOptions = {}): string {
-  return text ? masked(text, (t) => maskPII(t, opts)) : '';
+  return text ? masked(text, (t) => maskPII(t, opts), opts.keepPhoneTail === true) : '';
 }
 
 function maskPII(text: string, opts: RedactOptions = {}): string {
@@ -480,7 +520,9 @@ export function cutBeforeRedact(text: string, max: number): { text: string; cut:
  * «Камчатка», и «Авачинский».
  */
 export function redactChatPD(text: string | null | undefined, names: ReadonlyArray<string | null | undefined> = []): string {
-  return text ? masked(text, (t) => maskChatPD(t, names)) : '';
+  // Известное имя ищется и в том виде, в каком записано, и «голым».
+  const known = names.flatMap((n) => (n ? [n, joined(bareOf(n))] : []));
+  return text ? masked(text, (t) => maskChatPD(t, known)) : '';
 }
 
 function maskChatPD(text: string, names: ReadonlyArray<string | null | undefined>): string {

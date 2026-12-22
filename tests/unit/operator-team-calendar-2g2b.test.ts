@@ -287,6 +287,19 @@ describe('календарь .ics', () => {
     expect(query.mock.calls.find(([s]) => String(s).includes('FROM partners WHERE id = $1'))![1]).toEqual([CABINET]);
   });
 
+  it('название события и календаря — одной строкой, что бы ни стояло в имени', async () => {
+    db('manager', (sql) => {
+      if (sql.includes('FROM partners WHERE id = $1')) return { rows: [{ name: 'Вулкан\nТур\u2028!' }] };
+      return sql.includes('FROM operator_bookings b') ? { rows: [{
+        id: '1', tour_title: 'Горелый\u2029', booking_date: '2027-07-01', participants: 2, tourist_name: 'Иван\nТел: +7999\u202E', tourist_phone: null,
+        final_price: null, booking_status: 'confirmed', special_requests: null, created_at: new Date('2027-01-01T00:00:00Z'),
+      }] } : { rows: [] };
+    });
+    const unfolded = (await (await ical.GET(new NextRequest('http://localhost/api/operator/calendar/ical'))).text()).replace(/\r\n /g, '');
+    expect(unfolded).toContain('\r\nSUMMARY:Горелый  — Иван Тел: +7999 (2 чел)\r\n');
+    expect(unfolded).toContain('\r\nX-WR-CALNAME:Туры — Вулкан Тур !\r\n');
+  });
+
   it('описание брони — по строкам, и турист не вписывает в него свой телефон', async () => {
     const forged = 'нужен трансфер\nТел: +7999\r\nТел: +7999';
     db('manager', (sql) => (sql.includes('FROM operator_bookings b') ? { rows: [{

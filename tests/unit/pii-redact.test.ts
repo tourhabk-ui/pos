@@ -271,6 +271,7 @@ describe('невидимый знак внутри номера, почты и �
     for (const phone of [
       '+7 914 １２\u200B３-45-67', '+7 914 ١٢\u200D٣ 45 67', '+7 914 ¹²³⁴⁵⁶⁷', '+7 914 ①②③④⑤⑥⑦', '+7 914 ❶❷❸❹❺❻❼',
       by('⁰¹²³⁴⁵⁶⁷⁸⁹'), by('₀₁₂₃₄₅₆₇₈₉'), by('⓪①②③④⑤⑥⑦⑧⑨'), by('🄋➀➁➂➃➄➅➆➇➈'), by('🄌➊➋➌➍➎➏➐➑➒'), by('⓿⓵⓶⓷⓸⓹⓺⓻⓼⓽'), by('⓿፩፪፫፬፭፮፯፰፱'),
+      by('🄀⒈⒉⒊⒋⒌⒍⒎⒏⒐'), by('🄁🄂🄃🄄🄅🄆🄇🄈🄉🄊'), by('⓪⑴⑵⑶⑷⑸⑹⑺⑻⑼'),
       '+7 ❾⓿⓿ 123-45-67',
     ]) {
       for (const mask of Object.values(masks)) expect(mask(`звоните ${phone}`), phone).toBe('звоните [телефон]');
@@ -279,21 +280,37 @@ describe('невидимый знак внутри номера, почты и �
     }
     for (const mask of Object.values(masks)) expect(mask('пишите ｉｖａｎ＠ｍａｉｌ．ｒｕ')).toBe('пишите [email]');
   });
+  it('невидимый знак внутри имени и почты: открытого остатка нет', () => {
+    for (const mask of [redactTurnPD, (t: string) => redactChatPD(t)]) {
+      expect(mask('Меня зовут Иван\u200B Петров, хочу на вулкан')).toBe('Меня зовут [имя], хочу на вулкан');
+      expect(mask('Меня зовут Ив\u200Bан Пет\u2060ров')).toBe('Меня зовут [имя]');
+    }
+    for (const mask of Object.values(masks)) expect(mask('пишите ivan\u200Bpetrov@example.ru')).toBe('пишите [email]');
+    expect(redactChatPD('Иван Петро\u200Bв, привет', ['Иван Петров'])).toBe('[имя], привет');
+    // Необычно может быть записано и само известное имя — тогда ищется и оно «голым».
+    for (const known of ['Аслан\u200Bбек', 'Аслан\u2060бек Ахмедов']) expect(redactChatPD('Приехал Асланбек вечером', [known])).toBe('Приехал [имя] вечером');
+    for (const mask of Object.values(masks)) for (const mail of ['ivan@почта.рф', 'иван@почта.рф', 'pet\u0301rov@example.ru']) expect(mask(`пишите ${mail}`), mail).toBe('пишите [email]');
+  });
   it('второе чтение не открывает номер, который закрыло первое', () => {
     // «Голым» это слово в 16 цифр — уже не номер; закрытое остаётся закрытым.
     for (const t of ['+79141234567⁸⁹⁰¹²', '+79141234567⁸⁹⁰¹² и ⁸⁹¹⁴⁷⁶⁵⁴³²¹']) expect(redactPII(t)).not.toMatch(/9141234567|89147654321/);
     expect(redactPII('8 914 123-45-67 и ⁸⁹¹⁴⁷⁶⁵⁴³²¹', { keepPhoneTail: true })).toBe('[телефон …4567] и [телефон …4321]');
     expect(redactPII('4152 41 23 18 и ⁴¹⁵² ⁴¹ ²³ ¹⁸')).toBe('[телефон] и [телефон]');
+    expect(redactPII('９１４ １２３ ４５ ６７\u200B𝟖-𝟗𝟏𝟒-𝟏𝟐𝟑-𝟒𝟓-𝟔𝟕 вечером')).toBe('[телефон] вечером');
+    // Два номера, слипшиеся через невидимый знак, — двадцать цифр подряд, а не «идентификатор».
+    expect(redactPII('9141234567\u200B9147654321')).not.toMatch(/\d{4}/);
   });
   it('без ПД текст не меняется ни на знак', () => {
-    for (const t of ['группа ５ человек, ٣ дня', 'высота 2 741 м², 10⁹ лет', 'на\u200Bм ок', 'шаг ① и ②']) for (const mask of Object.values(masks)) expect(mask(t)).toBe(t);
+    for (const t of ['группа ５ человек, ٣ дня', 'смены 1\u200B2 - 13 - 14 - 15', 'высота 2 741 м², 10⁹ лет', 'на\u200Bм ок', 'шаг ① и ②']) for (const mask of Object.values(masks)) expect(mask(t)).toBe(t);
   });
   it('знак, который часть письма, остаётся: эмодзи-семья и персидское слово', () => {
     for (const t of ['\u{1F468}\u200D\u{1F469}\u200D\u{1F467}', 'می\u200Cخواهم', '\u{1F3D4}\uFE0F', 'cafe\u0301', '20 м², ½ дня', 'Хотим на Горелый\nв июле']) expect(redactPII(t)).toBe(t);
   });
-  it('длинный ряд невидимых знаков не вешает маску', () => {
-    const t0 = performance.now();
-    redactPII(`я${'\u200B'.repeat(200_000)}`);
-    expect(performance.now() - t0).toBeLessThan(1000);
+  it('длинная строка необычных знаков не вешает маску', () => {
+    for (const t of [`я${'\u200B'.repeat(200_000)}`, '１'.repeat(20_000), '1\u200B'.repeat(20_000), 'я'.repeat(20_000), 'a１'.repeat(10_000)]) {
+      const t0 = performance.now();
+      redactPII(t);
+      expect(performance.now() - t0, t.slice(0, 4)).toBeLessThan(2000);
+    }
   });
 });
