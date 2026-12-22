@@ -69,6 +69,19 @@ function clip(text: string, max = 80): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
+/** Список другого жилья с пояснениями — одни строки после «Занято» и после срока без ответа (#4479). */
+export function otherStaysLines(items: readonly OtherStay[], guests: number | null): string[] {
+  return [
+    ...items.map((s, i) => {
+      const type = otherStayTypeWords(s.type);
+      return `${i + 1}. «${escapeHtml(clip(s.name))}»${type ? ` (${type.toLowerCase()})` : ''} — ${otherStayDatesWords(s, guests)}. Заявка: ${escapeHtml(s.url)}`;
+    }),
+    `${OTHER_STAYS_LIMIT_NOTE_RU} ${escapeHtml(`${getPublicBaseUrl()}/accommodations`)}`,
+    OTHER_STAYS_NOT_ANSWER_RU,
+    OTHER_STAYS_ORDER_NOTE_RU,
+  ];
+}
+
 /**
  * Сообщение гостю. HTML для MAX. Сказано, чьё это сообщение, что «свободно» —
  * календарь, а не слово хозяина, кому уйдут данные и каким правилом идёт
@@ -77,26 +90,20 @@ function clip(text: string, max = 80): string {
 export function guestOtherStaysText(a: {
   refusedName: string; zoneName: string; checkIn: string; checkOut: string; guests: number | null; items: readonly OtherStay[];
 }): string {
-  const lines = a.items.map((s, i) => {
-    const type = otherStayTypeWords(s.type);
-    return `${i + 1}. «${escapeHtml(clip(s.name))}»${type ? ` (${type.toLowerCase()})` : ''} — ${otherStayDatesWords(s, a.guests)}. Заявка: ${escapeHtml(s.url)}`;
-  });
   return [
     `<b>Другое жильё на ваши даты — ${escapeHtml(a.zoneName)}</b>`,
     `С ${ruDay(a.checkIn)} по ${ruDay(a.checkOut)}${a.guests ? `, гостей: ${a.guests}` : ''}. Это сообщение Ведара, а не хозяина «${escapeHtml(clip(a.refusedName))}».`,
-    ...lines,
-    `${OTHER_STAYS_LIMIT_NOTE_RU} ${escapeHtml(`${getPublicBaseUrl()}/accommodations`)}`,
-    OTHER_STAYS_NOT_ANSWER_RU,
-    OTHER_STAYS_ORDER_NOTE_RU,
+    ...otherStaysLines(a.items, a.guests),
   ].join('\n');
 }
 
-async function defaultSendMax(chatId: string, text: string): Promise<{ ok: boolean }> {
+export async function sendGuestMax(chatId: string, text: string): Promise<{ ok: boolean }> {
   const { maxSendDm } = await import('@/lib/notifications/max-channel');
   return maxSendDm(chatId, text);
 }
 
-async function inTime<T>(p: Promise<T>, ms: number): Promise<T | null> {
+/** Дождаться не дольше срока; отказ и опоздание — null. */
+export async function inTime<T>(p: Promise<T>, ms: number): Promise<T | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), ms); });
   try {
@@ -132,7 +139,7 @@ export async function tellGuestOtherStays(requestId: string, deps: OtherStaysNot
       refusedName: subject.accommodation_name, zoneName: stays.zoneName, checkIn: subject.check_in, checkOut: subject.check_out,
       guests, items: stays.items,
     });
-    const sent = await inTime((deps.sendMax ?? defaultSendMax)(subject.guest_chat, text), deps.timeoutMs ?? OTHER_STAYS_SEND_TIMEOUT_MS);
+    const sent = await inTime((deps.sendMax ?? sendGuestMax)(subject.guest_chat, text), deps.timeoutMs ?? OTHER_STAYS_SEND_TIMEOUT_MS);
     if (sent?.ok) return { state: 'sent', names };
     console.warn(`${LOG} MAX гостя по заявке ${requestId} сообщение о другом жилье не принял — список остаётся на странице заявки`);
     return { state: 'page', names };
