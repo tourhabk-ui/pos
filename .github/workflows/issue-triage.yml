@@ -150,7 +150,7 @@ jobs:
       - name: Run Claude triage
         id: hand
         if: steps.pending.outputs.count != '0'
-        uses: anthropics/claude-code-action@115e0b2c49222c831de6748ccdf365bb8d3ea9a3 # v1 от 06.11.2026, ставит Claude Code 2.1.319
+        uses: anthropics/claude-code-action@42fe31ceb91c00e91831f65c280aa1daebd1b29f # v1 от 06.11.2026, ставит Claude Code 2.1.319
         # У агента нет токена GitHub с правом записи (22.12, слово владельца
         # «го»). Экшен сам пишет токен в .git/config (configureGitAuth: origin
         # становится https://x-access-token:…@github.com/…), и агент его видит:
