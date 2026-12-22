@@ -28,7 +28,7 @@ import { zonesOfFile } from './protected-zones.mjs';
 
 const RECORD = /^:([0-7]{6}) ([0-7]{6}) [0-9a-f]+ [0-9a-f]+ [A-Z]$/;
 const LINK_MODES = new Set(['120000', '160000']);
-const AGENT_RULES = new Set(['claude.md', 'agents.md']);
+const AGENT_RULES = new Set(['claude.md', 'claude.local.md', 'agents.md']);
 const SELF = 'scripts/sweeper-path-gate.mjs';
 
 /**

@@ -395,6 +395,7 @@ describe('свипер: защищённое не пушится ни под к�
     'правка workflow': (cwd, w) => commitFix(cwd, w, { '.github/workflows/a.yml': 'name: b\n' }),
     // Автоматика — правило, а не перечень (повторное независимое чтение #4465).
     'инструкции агентам в корне': (cwd, w) => commitFix(cwd, w, { 'CLAUDE.md': 'x\n' }),
+    'местные инструкции Claude Code': (cwd, w) => commitFix(cwd, w, { 'CLAUDE.local.md': 'x\n' }),
     'инструкции агентам в глубине': (cwd, w) => commitFix(cwd, w, { 'lib/maps/AGENTS.md': 'x\n' }),
     'хук, который исполнится у человека': (cwd, w) => commitFix(cwd, w, { '.husky/pre-commit': 'x\n' }),
     'скилл за ссылкой из .claude/skills': (cwd, w) => commitFix(cwd, w, { '.agents/skills/a/SKILL.md': 'x\n' }),
