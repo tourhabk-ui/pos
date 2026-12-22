@@ -86,9 +86,9 @@ describe('howConfirmedLine', () => {
       .toMatch(/подтвердить контакт в боте — только после этого/);
   });
 
-  it('ни расписания, ни мессенджера — запрос мест не уйдёт, передачу командой не обещаем (ревью #4498)', () => {
+  it('ни расписания, ни мессенджера — запрос мест может не уйти: ни отказ, ни передачу командой не обещаем (ревью #4498)', () => {
     const line = howConfirmedLine({ kind: 'operator', reach: 'none', hasCalendar: false, datesConfirmedOn: null });
-    expect(line).toContain('запрос мест на дату ему не уйдёт');
+    expect(line).toContain('если create_booking_request ответит, что запрос мест не отправлен');
     expect(line).toContain('create_lead');
     expect(line).not.toContain('заявку ему передаст команда');
   });
