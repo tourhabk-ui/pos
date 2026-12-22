@@ -11,19 +11,22 @@
  */
 export function RadarSkeleton() {
   return (
-    <div data-safety-skeleton="" aria-hidden="true" style={{ marginBottom: 24 }}>
+    <div data-safety-skeleton="" aria-hidden="true" className="lg:grid lg:grid-cols-2 lg:gap-10" style={{ marginBottom: 24 }}>
+      {/* С lg радар — левая колонка из двух, шкала до 440 px (как .scope). */}
+      <div>
       <div
         className="motion-safe:animate-pulse"
         style={{ background: 'var(--bg-hover)', borderRadius: 16, border: '1px solid transparent', padding: 16, marginBottom: 24 }}
       >
         {/* Квадрат шкалы: как .scope радара — 100% ширины, не больше 300 px. */}
-        <div style={{ width: '100%', maxWidth: 300, aspectRatio: '1 / 1', margin: '0 auto' }} />
+        <div className="max-w-[300px] lg:max-w-[440px]" style={{ width: '100%', aspectRatio: '1 / 1', margin: '0 auto' }} />
         {/* Центр, «Моё местоположение», легенда (.rmeta): 181 px / 108 px + margin-top 14 px, как у .rmeta. */}
         <div className="h-[181px] md:h-[108px]" style={{ marginTop: 14 }} />
       </div>
       <div className="motion-safe:animate-pulse" style={{ display: 'grid', gap: 10 }}>
         <div style={{ height: 14, width: '82%', borderRadius: 6, background: 'var(--bg-hover)' }} />
         <div style={{ height: 14, width: '58%', borderRadius: 6, background: 'var(--bg-hover)' }} />
+      </div>
       </div>
     </div>
   );

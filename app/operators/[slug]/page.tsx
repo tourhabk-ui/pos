@@ -191,7 +191,7 @@ function MainTourCard({ tour: t, credits }: { tour: OperatorPageTourRow; credits
   const when = tourWhen(t);
   const blurb = dropPeopleCount((t.short_description ?? '').trim()).text;
   return (
-    <Link href={tourPath(t)} className="group block bg-[var(--bg-hover)] rounded-lg overflow-hidden lg:grid lg:grid-cols-2 hover:ring-1 hover:ring-[var(--accent)] transition-all duration-200">
+    <Link href={tourPath(t)} className={`group block bg-[var(--bg-hover)] rounded-lg overflow-hidden hover:ring-1 hover:ring-[var(--accent)] transition-all duration-200${img ? ' lg:grid lg:grid-cols-2' : ''}`}>
       {img && (
         <div className="relative h-48 sm:h-64 lg:row-span-2 lg:h-72">
           {/* alt пустой: название тура — текст этой же ссылки, диктор не читает его дважды. */}

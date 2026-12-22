@@ -499,9 +499,11 @@ function TourCard({
 
 function PlannerBanner() {
   return (
+    // Стоит четвёртым. В два и в четыре столбца — плитка в ряду с турами: полоса
+    // во всю ширину оставляла дыру рядом с третьей карточкой (23.12).
     <Link
       href="/planner"
-      className="col-span-full group flex items-center gap-4 p-5 rounded-lg border transition-all duration-200 hover:shadow-md"
+      className="col-span-full sm:col-span-1 xl:col-span-full 2xl:col-span-1 group flex items-center gap-4 p-5 rounded-lg border transition-all duration-200 hover:shadow-md"
       style={{
         borderColor: mix('--accent', 25),
         background: `linear-gradient(90deg, ${mix('--accent', 10)}, ${mix('--accent', 3)})`,
@@ -1075,7 +1077,7 @@ export default function MarketplaceClient({
                 )}
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 grid-flow-row-dense gap-5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-5">
                 {cards.map((tour, i) => (
                   <FragmentWithBanner key={tour.id} showBanner={i === Math.min(2, cards.length - 1)}>
                     <TourCard

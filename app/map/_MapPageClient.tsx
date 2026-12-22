@@ -32,7 +32,7 @@ class MapErrorBoundary extends Component<{ children: ReactNode }, { failed: bool
   }
 }
 import {
-  Sun, Moon, User, X, MapPin, WifiOff, Navigation, Target, AlertTriangle, Phone, Loader2, CheckCircle, Route,
+  Menu, Sun, Moon, User, X, MapPin, WifiOff, Navigation, Target, AlertTriangle, Phone, Loader2, CheckCircle, Route,
   Sparkles, Flame, Droplet, Anchor, Waves, Mountain, Droplets, Zap, CloudRain, Binoculars, Gem,
   Palmtree, Umbrella, TreePine, Landmark, History, Home, Activity, Tent,
 } from 'lucide-react';
@@ -840,6 +840,11 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
             {!compact && <Link href="/profile" className="w-11 h-11 flex items-center justify-center rounded-full text-[var(--on-header)] hover:bg-white/10 transition-colors" aria-label="Личный кабинет">
               <User size={20} />
             </Link>}
+            {/* «Ещё» — с планшета: таб-бар там скрыт, а ряд разделов встаёт
+                только с xl; на телефоне разделы держит таб-бар (ревью #4514). */}
+            {!compact && <Link href="/menu" className="hidden w-11 h-11 md:flex items-center justify-center rounded-full text-[var(--on-header)] hover:bg-white/10 transition-colors" aria-label="Ещё — все разделы">
+              <Menu size={20} />
+            </Link>}
           </div>
         </div>
       </header>
@@ -856,7 +861,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
           когда чипы с загрузкой мест переставали помещаться, и сдвигала карту
           вниз — CLS 0,18 (Lighthouse, прогон 16, сдвиги из трассы). */}
       <div className="relative z-[600] px-4 sm:px-6 xl:px-8 2xl:px-10 py-2 md:py-3 overflow-x-auto scrollbar-hide bg-[var(--bg-primary)]">
-        <div className="flex flex-nowrap md:flex-wrap gap-2 pb-1 md:pb-0">
+        <div className="mx-auto w-full max-w-[1840px] flex flex-nowrap md:flex-wrap gap-2 pb-1 md:pb-0">
           {LOCATION_FILTERS.map(f => {
             const cnt = countFor(f.id);
             if (f.id !== 'all' && cnt === 0) return null;
@@ -911,7 +916,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
       )}
 
       {/* Карта */}
-      <div className="px-4 pb-4 sm:px-6 xl:px-8 2xl:px-10">
+      <div className="mx-auto w-full max-w-[1920px] px-4 pb-4 sm:px-6 xl:px-8 2xl:px-10">
         <div className="relative rounded-lg overflow-hidden border border-[var(--border)]">
           <MapErrorBoundary>
           {vedarReady ? (
