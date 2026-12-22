@@ -151,9 +151,9 @@ const LEGS: Leg[] = [
     route: 'timeweb-gateway:anthropic/claude-haiku-5-5', prompt: 6_000, completion: 310, cache: 18_000,
   },
   {
-    name: 'Qwen', model: 'qwen-plus', usage: OAI_USAGE,
+    name: 'Qwen', model: 'qwen3.7-plus', usage: OAI_USAGE,
     run: (p) => p.callQwenWithTools(MESSAGES, []),
-    route: 'qwen:qwen-plus', prompt: 6_000, completion: 310, cache: 18_000,
+    route: 'qwen:qwen3.7-plus', prompt: 6_000, completion: 310, cache: 18_000,
   },
   {
     name: 'xAI', model: 'grok-build-0.1', usage: { prompt_tokens: 900, completion_tokens: 40 },
@@ -177,7 +177,7 @@ describe('каждая нога цикла пишет расход в книги
     vi.stubEnv('DATABASE_URL', '');
     vi.stubEnv('DEEPSEEK_API_KEY', 'sk-test');
     vi.stubEnv('DASHSCOPE_API_KEY', 'sk-test');
-    vi.stubEnv('QWEN_MODEL', 'qwen-plus');
+    vi.stubEnv('QWEN_MODEL', 'qwen3.7-plus');
     vi.stubEnv('XAI_API_KEY', 'xai-test');
     vi.stubEnv('XAI_FAST_MODEL', 'grok-build-0.1');
     vi.stubEnv('OR_API_KEY', 'sk-or-test');

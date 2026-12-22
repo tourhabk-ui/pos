@@ -1,4 +1,7 @@
-import webpush from 'web-push';
+// С 4.0 у web-push нет экспорта по умолчанию, а типы (@types/web-push 3.6) его
+// обещают: tsc молчит, а на сервере `webpush` был бы undefined. Сторож —
+// tests/unit/web-push-library.test.ts.
+import * as webpush from 'web-push';
 import { pool } from '@/lib/db-pool';
 import { checkNotificationAllowed, type NotificationKind } from '@/lib/notifications/preferences-gate';
 

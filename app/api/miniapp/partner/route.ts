@@ -12,30 +12,12 @@ import type { NextRequest } from 'next/server';
 import { query } from '@/lib/database';
 import { createRateLimiter, getTrustedClientIp } from '@/lib/rate-limit';
 import { json } from '@/lib/miniapp/respond';
+import { writeAllowed } from '@/lib/miniapp/write-guard';
 import { isPartnerRole, parseWrite, readPartnerView, writePartner } from '@/lib/miniapp/partner';
 
 export const dynamic = 'force-dynamic';
 
 const limiter = createRateLimiter({ windowMs: 60_000, max: 120 });
-
-/** JSON и свой origin: чужая страница не переключит день партнёра через cookie (SameSite=None). */
-export function writeAllowed(req: NextRequest): boolean {
-  const ct = (req.headers.get('content-type') ?? '').toLowerCase();
-  if (!ct.startsWith('application/json')) return false;
-  const site = req.headers.get('sec-fetch-site');
-  if (site && site !== 'same-origin' && site !== 'none') return false;
-  const origin = req.headers.get('origin');
-  if (origin) {
-    try {
-      const host = req.headers.get('x-forwarded-host') ?? req.headers.get('host');
-      if (!host || new URL(origin).host !== host) return false;
-    } catch (err) {
-      console.error('[miniapp/partner] Origin не разобрался:', err instanceof Error ? err.name : 'unknown');
-      return false;
-    }
-  }
-  return true;
-}
 
 export async function GET(req: NextRequest) {
   if (!limiter.check(getTrustedClientIp(req.headers))) return json({ outcome: 'rate_limited' }, 429);

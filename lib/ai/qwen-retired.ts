@@ -1,14 +1,27 @@
 /**
- * Модели Alibaba Model Studio (DashScope), которые отключаются 10.10.2026
- * 00:00 UTC+8 — 2026-10-09T16:00Z.
+ * Модели Alibaba Model Studio (DashScope), которые отключены или отключаются.
+ * Выбирать их незачем: после даты вызов «не вернёт результата» — живой путь
+ * получит отказ там, где вчера был ответ.
  *
- * Источник — два уведомления Alibaba, прочитанные целиком 01.10 (письмо
- * владельцу от 28.09 само списка не несло, только ссылки):
- *   - id=2000, «Notice on the Postponed Retirement of Selected Legacy Models»;
- *   - id=2009, «Notice of Retirement for Selected Legacy Models», 91 модель
- *     с названной заменой у каждой.
- * После отключения вызов такой модели «не вернёт результата» — то есть живой
- * путь получит отказ там, где вчера был ответ.
+ * Три волны, у каждой свой источник:
+ *
+ * 1. 10.10.2026 00:00 UTC+8 — 2026-10-09T16:00Z. Два уведомления Alibaba,
+ *    прочитанные целиком 01.10 (письмо владельцу от 28.09 само списка не
+ *    несло, только ссылки):
+ *      - id=2000, «Notice on the Postponed Retirement of Selected Legacy Models»;
+ *      - id=2009, «Notice of Retirement for Selected Legacy Models», 91 модель
+ *        с названной заменой у каждой.
+ * 2. 19.01.2027 10:00 UTC+8 — четыре модели Qwen3.5 (письмо Alibaba владельцу
+ *    21.12, «Selected Legacy Qwen3.5 Models Decommissioning: 2nd Notice», и
+ *    страница отключений Model Studio, прочитана 22.12). Ведар их не звал;
+ *    в списке они затем, чтобы их не выбрал резолвер.
+ * 3. 01.03.2027 — большой список той же страницы (прочитана 22.12). Здесь —
+ *    его модели с префиксами qwen, deepseek, glm, kimi и MiniMax, то есть всё,
+ *    что резолвер мог бы взять из каталога; среди них qwen-plus и
+ *    qwen-plus-latest (цикл инструментов Кузьмича до 22.12) и qwen3-vl-plus
+ *    (зрение до 22.12). Модели без этих префиксов (cosyvoice, deepsearch и
+ *    др.) наш код по имени не выбирает. Плюс qwen-max-latest и её снимки —
+ *    отключены 13.05.2026 по той же странице, а решатель держал её запасной.
  *
  * Зачем список в коде, а не только в памяти. Две двери выбирают модель сами,
  * без нашего id: резолвер «сильнейшей» (lib/ai/model-resolver) и подмена при
@@ -18,9 +31,17 @@
  * выбирал qwen3.6-max-preview, затем qwen3-max — обе в списке. Отказ модели
  * здесь не «не знаю», а заранее известный ответ, и выбирать её незачем.
  *
- * Только DashScope. deepseek-* и glm-* в уведомлениях — их копии на
- * площадке Alibaba; наши вызовы DeepSeek и z.ai идут к самим провайдерам и
- * этого списка не касаются.
+ * Список не зависит от даты: обречённое не выбираем и до отключения, чтобы
+ * переход случился в спокойный день, а не в день отказа.
+ *
+ * Только DashScope. deepseek-*, glm-*, kimi-* и MiniMax-* в уведомлениях —
+ * их копии на площадке Alibaba; наши вызовы DeepSeek и z.ai идут к самим
+ * провайдерам и этого списка не касаются.
+ *
+ * Чего в списке нет: голоса. Синтез речи (lib/ai/tts) выбирает модель по
+ * каталогу своим правилом, и qwen3-tts-flash с qwen-tts-flash уходят
+ * 01.03.2027 — замены в линейке tts к 22.12 не названо. Голос телефона
+ * читает первым (#3430), отдельная задача.
  */
 
 const RETIRED = new Set<string>(([
@@ -75,9 +96,28 @@ const RETIRED = new Set<string>(([
   'qwen3-vl-flash-2026-01-22-us',
   // id=2009: DeepSeek на DashScope (замена — deepseek-v4-flash-0731)
   'deepseek-v4-flash', 'deepseek-v4-flash-us',
+  // 13.05.2026, страница отключений (прочитана 22.12)
+  'qwen-max-latest', 'qwen-max-2025-01-25', 'qwen-max-0919', 'qwen-max-0428',
+  // 19.01.2027: Qwen3.5 (письмо Alibaba 21.12, страница отключений 22.12)
+  'qwen3.5-plus', 'qwen3.5-plus-2026-02-15', 'qwen3.5-plus-2026-04-20', 'qwen3.5-397b-a17b',
+  // 01.03.2027: страница отключений (прочитана 22.12), префиксы qwen-
+  'qwen-14b-diandian', 'qwen-audio-asr', 'qwen-audio-turbo', 'qwen-audio-turbo-latest',
+  'qwen-bailian-pure-docbot-v3-pro', 'qwen-coder-plus-1106', 'qwen-flash', 'qwen-flash-2025-07-28',
+  'qwen-image-2.0-pro-2026-03-03', 'qwen-long', 'qwen-max', 'qwen-mt-image',
+  'qwen-plus', 'qwen-plus-2025-01-25', 'qwen-plus-2025-04-28', 'qwen-plus-2025-07-14', 'qwen-plus-2025-12-01',
+  'qwen-plus-latest', 'qwen-tts-flash', 'qwen-tts-vc-realtime-2025-08-20',
+  // 01.03.2027: префиксы qwen3
+  'qwen3-asr-flash', 'qwen3-asr-flash-filetrans', 'qwen3-asr-flash-realtime', 'qwen3-coder-flash',
+  'qwen3-coder-flash-2025-07-28', 'qwen3-livetranslate-flash', 'qwen3-livetranslate-flash-2025-12-01',
+  'qwen3-omni-flash', 'qwen3-omni-flash-realtime-2025-09-15', 'qwen3-tts-flash', 'qwen3-tts-flash-realtime',
+  'qwen3-vl-plus', 'qwen3-vl-plus-2025-12-19-us', 'qwen3-vl-plus-us',
+  'qwen3.5-122b-a10b', 'qwen3.5-27b', 'qwen3.5-35b-a3b', 'qwen3.5-flash', 'qwen3.5-flash-2026-02-23',
+  // 01.03.2027: сторонние на DashScope
+  'deepseek-r1-distill-llama-70b', 'deepseek-r1-distill-llama-8b', 'deepseek-r1-distill-qwen-1.5b',
+  'glm-5', 'kimi-k2.5', 'MiniMax-M2.5',
 ] as const).map((id) => id.toLowerCase()));
 
-/** Отключается ли модель DashScope 10.10.2026. Регистр id не важен. */
+/** Отключена или отключается ли модель DashScope (волны выше). Регистр id не важен. */
 export function isQwenRetired(model: string): boolean {
   return RETIRED.has(model.toLowerCase());
 }

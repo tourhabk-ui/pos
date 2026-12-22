@@ -83,9 +83,12 @@ jobs:
           # что на живом пути Кузьмича: сперва модель пресета, на 403 по квоте —
           # её алиас -latest. Другой 403 (регион, права) алиасом не лечится и
           # остаётся красным с причиной.
+          #
+          # 22.12: qwen-plus и qwen-plus-latest Alibaba отключает 01.03.2027,
+          # пресет моста перешёл на qwen3.7-plus; запасной — её снимок с датой.
           if [ "$LLM_PROVIDER" = "qwen" ]; then
             BASES="https://dashscope-intl.aliyuncs.com/compatible-mode/v1 https://dashscope.aliyuncs.com/compatible-mode/v1"
-            MODELS="preset qwen-plus-latest"
+            MODELS="preset qwen3.7-plus-2026-05-26"
           else
             BASES="preset"
             MODELS="preset"
