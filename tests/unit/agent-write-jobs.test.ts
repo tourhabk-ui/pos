@@ -165,6 +165,9 @@ const BASE_FILES = {
   'middleware.ts': 'export const m = 1;\nexport const n = 2;\nexport const k = 3;\n',
   '.github/workflows/a.yml': 'name: a\non: push\njobs: {}\n',
   'tests/unit/x.test.ts': 'было\n',
+  // Соседи запретных имён: чинить их можно, пока файл уже есть.
+  'lib/authz.ts': 'export {};\n',
+  'docs/middleware.ts': 'export {};\n',
 };
 
 interface SweepOpts {
@@ -293,7 +296,7 @@ const call = (s: Sweep, a: string, b: string) => s.gh.filter((g) => g[0] === a &
 const arg = (g: string[], name: string) => g[g.indexOf(name) + 1];
 
 describe('свипер: правка агента доезжает до ветки PR', () => {
-  const fix = (cwd: string, w: World) => commitFix(cwd, w, { 'tests/unit/x.test.ts': 'стало\n', 'lib/новый файл.ts': 'export {};\n' });
+  const fix = (cwd: string, w: World) => commitFix(cwd, w, { 'tests/unit/x.test.ts': 'стало\n', 'tests/unit/новый файл.test.ts': 'export {};\n' });
 
   for (const hand of ['success', 'failure'] as const) {
     it(`исход агента «${hand}» — один коммит бота с маркером поверх упавшего`, () => {
@@ -304,7 +307,7 @@ describe('свипер: правка агента доезжает до ветк
       expect(s.w.git(s.w.origin, 'rev-parse', `${tip}^`)).toBe(s.base);
       expect(s.w.git(s.w.origin, 'show', `${tip}:tests/unit/x.test.ts`)).toBe('стало');
       expect(s.w.git(s.w.origin, '-c', 'core.quotePath=false', 'diff', '--name-only', s.base, tip).split('\n').sort())
-        .toEqual(['lib/новый файл.ts', 'tests/unit/x.test.ts']);
+        .toEqual(['tests/unit/x.test.ts', 'tests/unit/новый файл.test.ts']);
       expect(s.w.git(s.w.origin, 'log', '-1', '--format=%s', tip)).toBe('fix(ci): тест принимает новый блок [ci-sweep]');
       expect(s.w.git(s.w.origin, 'log', '-1', '--format=%an', tip)).toBe('github-actions[bot]');
       expect(s.tip('main')).toBe(s.mainTip);
@@ -319,7 +322,7 @@ describe('свипер: правка агента доезжает до ветк
   it('двоичный файл и смена прав доезжают без потерь', () => {
     const s = sweep({
       agent: (cwd, w) => {
-        writeFileSync(join(cwd, 'public.bin'), Buffer.from([0, 1, 2, 255, 0, 10, 13]));
+        writeFileSync(join(cwd, 'tests/public.bin'), Buffer.from([0, 1, 2, 255, 0, 10, 13]));
         chmodSync(join(cwd, 'lib/x.ts'), 0o755);
         w.git(cwd, 'add', '-A');
         w.git(cwd, 'commit', '-qm', 'x [ci-sweep]');
@@ -328,7 +331,7 @@ describe('свипер: правка агента доезжает до ветк
     expect(s.code, s.out).toBe(0);
     const raw = s.w.git(s.w.origin, 'diff', '--raw', s.base, s.tip('feat/x'));
     expect(raw).toMatch(/100644 100755 .*lib\/x\.ts/);
-    expect(s.w.git(s.w.origin, 'cat-file', '-s', `${s.tip('feat/x')}:public.bin`)).toBe('7');
+    expect(s.w.git(s.w.origin, 'cat-file', '-s', `${s.tip('feat/x')}:tests/public.bin`)).toBe('7');
   });
 
   it('«[skip ci]» из слов агента в сообщение коммита не попадает — CI не выключить', () => {
@@ -429,6 +432,14 @@ describe('свипер: защищённое не пушится ни под к�
       w.git(cwd, 'mv', 'middleware.ts', 'lib/m.ts');
       w.git(cwd, 'commit', '-qm', 'перенос [ci-sweep]');
     },
+    // Next отдаёт этот файл по адресу /api/payments, а в реестре зон такого пути нет (ревью #4485).
+    'оплата через группу маршрутов': (cwd, w) => commitFix(cwd, w, { 'app/(g)/api/payments/route.ts': 'x\n' }),
+    // Сборка пробует .tsx раньше .ts: новый файл встал бы на место проверки токена.
+    'двойник зоны с другим расширением': (cwd, w) => commitFix(cwd, w, { 'lib/auth/jwt.tsx': 'x\n' }),
+    'удалённый тест': (cwd, w) => {
+      w.git(cwd, 'rm', '-q', 'tests/unit/x.test.ts');
+      w.git(cwd, 'commit', '-qm', 'тест мешал [ci-sweep]');
+    },
     'имя с переводом строки': (cwd, w) => commitFix(cwd, w, { '.github/a\n::error::b': 'x\n' }),
     'запретный путь среди разрешённых': (cwd, w) => commitFix(cwd, w, { 'lib/a.ts': 'x\n', 'middleware.ts': 'x\n', 'lib/z.ts': 'x\n' }),
     'символическая ссылка': (cwd, w) => {
@@ -477,7 +488,7 @@ describe('свипер: защищённое не пушится ни под к�
     for (const path of [
       'lib/agent/vedar-skill.ts', 'app/llms.txt/route.ts', 'lib/mcp/connect.ts', 'lib/mcp/payment-rule.ts',
       'lib/mcp/server-instructions.ts', 'lib/a2a/chat.ts', 'app/api/mcp/route.ts', 'app/api/a2a/_shared.ts',
-      'lib/kuzmich/agent-handshake.ts', 'lib/kuzmich/tool-schemas.ts', 'lib/kuzmich/core.ts', 'components/shared/WebMcpTools.tsx',
+      'lib/kuzmich/agent-handshake.ts', 'lib/kuzmich/tool-schemas.ts', 'lib/kuzmich/core.ts', 'lib/crm/tools.ts', 'components/shared/WebMcpTools.tsx',
       'lib/webmcp/page-tools.ts', 'lib/api/openapi.ts', 'app/openapi.json/route.ts',
       'lib/mcp/llms-full.ts', 'integrations/dsh-vedar/index.js', 'integrations/glama/server/tools.json',
     ]) {
@@ -511,6 +522,16 @@ describe('свипер: защищённое не пушится ни под к�
     expect(why('Scripts/Sweeper-Path-Gate.mjs')).toBe('автоматика репозитория');
   });
 
+  it('создать можно только тест, удалить — ничего', () => {
+    const why = (path: string, modes: string[]) => refusalFor({ path, modes });
+    for (const path of ['lib/new.ts', 'pages/api/payments.ts', 'next.config.mjs', 'app/(g)/api/mcp/x/route.ts', 'testsuite/x.ts']) {
+      expect(why(path, ['000000', '100644']), path).toBe('новый файл вне tests/');
+    }
+    expect(why('tests/unit/new.test.ts', ['000000', '100644'])).toBeNull();
+    for (const path of ['lib/x.ts', 'tests/unit/x.test.ts']) expect(why(path, ['100644', '000000']), path).toBe('удаление файла');
+    expect(why('lib/x.ts', ['100644', '100755'])).toBeNull();
+  });
+
   it('подмодуль назван сам, а не только .gitmodules', () => {
     const s = sweep({ agent: cases['подмодуль, спрятанный через ignore = all'], pr: '42' });
     expect(arg(call(s, 'pr', 'comment')[0], '--body')).toContain('"lib/evil"');
@@ -542,7 +563,7 @@ describe('свипер: защищённое не пушится ни под к�
   });
 
   it('соседние имена — не запретные', () => {
-    const s = sweep({ agent: (cwd, w) => commitFix(cwd, w, { 'lib/auth.tsx': 'x\n', 'docs/middleware.ts': 'x\n' }) });
+    const s = sweep({ agent: (cwd, w) => commitFix(cwd, w, { 'lib/authz.ts': 'x\n', 'docs/middleware.ts': 'x\n' }) });
     expect(s.code, s.out).toBe(0);
     expect(s.tip('feat/x')).not.toBe(s.base);
   });

@@ -25,7 +25,8 @@
  *    адреса сервера MCP в mcp.json и server.json. lib/kuzmich — целиком: там
  *    описания инструментов, которые MCP отдаёт чужому агенту (tool-schemas), и
  *    сами ответы (core); закрытые по одному agent-* их пропускали (ревью
- *    безопасности #4485). Каталогами, а не списком модулей: список из одного
+ *    безопасности #4485). lib/crm — тоже: там инструменты партнёрского MCP, его
+ *    ключи и вход. Каталогами, а не списком модулей: список из одного
  *    файла пропускал то, что в этот файл подставляется (Bugbot, #4485). Модули
  *    вне этих каталогов — поимённо, и сторож требует здесь каждый, где
  *    экспортирована константа *_AGENT, *_AGENT_NOTE или *_NOTE_AGENT*. Предел
@@ -35,6 +36,12 @@
  *  - имя, которое на диске у человека может стать другим файлом: невидимый
  *    символ, «\\», «:», «~1», точка или пробел в конце куска пути. Регистр и
  *    ширина букв сводятся к одному виду до сверки, в том числе с зонами;
+ *  - новый файл вне tests/ и удаление любого файла. Чинильщик правит то, что
+ *    есть. Один адрес сайта Next собирает из разных путей: `app/(g)/api/payments`
+ *    отвечает на /api/payments, а в реестре зон такого пути нет (ревью
+ *    безопасности #4485). Разбирать каждую такую запись — снова перечень, а
+ *    существующий файл уже стоит там, куда его поставил человек. Удалённый
+ *    тест — способ сделать CI зелёным, не починив;
  *  - сам этот сторож;
  *  - символические ссылки и подмодули: путь у них один, а ведут они в другое
  *    место, и .gitmodules с `ignore = all` прятал подмодуль от `--name-only`.
@@ -48,6 +55,8 @@ import { PROTECTED_ZONES, zonesOfFile } from './protected-zones.mjs';
 
 const RECORD = /^:([0-7]{6}) ([0-7]{6}) [0-9a-f]+ [0-9a-f]+ [A-Z]$/;
 const LINK_MODES = new Set(['120000', '160000']);
+/** Режим «файла нет»: слева — файл создан, справа — удалён. */
+const ABSENT = '000000';
 /** Имена — те же, что у AGENT_INSTRUCTION_BASENAMES (lib/agents/execution/code-change-paths); сторож сверяет. */
 export const AGENT_RULES = new Set([
   'claude.md', 'claude.local.md', 'agents.md', 'agent.md', 'skill.md', 'gemini.md',
@@ -55,7 +64,7 @@ export const AGENT_RULES = new Set([
 ]);
 /** Откуда под обычными именами читают чужие агенты: каталоги от корня, начало имени на любой глубине, модули с указаниями агенту. */
 const PUBLISHED = {
-  dirs: ['integrations/', 'lib/agent/', 'lib/mcp/', 'lib/a2a/', 'lib/webmcp/', 'lib/kuzmich/', 'app/api/mcp/', 'app/api/a2a/'],
+  dirs: ['integrations/', 'lib/agent/', 'lib/mcp/', 'lib/a2a/', 'lib/webmcp/', 'lib/kuzmich/', 'lib/crm/', 'app/api/mcp/', 'app/api/a2a/'],
   names: /^(llms|openapi)/,
   files: new Set([
     'lib/tours/seats-origin.ts', 'lib/tours/price-label.ts', 'lib/transfers/charter-request.ts',
@@ -87,7 +96,7 @@ export function parseRaw(raw) {
 
 /**
  * Почему этот путь нельзя пушить роботу; null — можно.
- * @param {{ path: string; modes: string[] }} change
+ * @param {{ path: string; modes: string[] }} change modes — до и после правки
  * @returns {string | null}
  */
 export function refusalFor({ path, modes }) {
@@ -105,6 +114,8 @@ export function refusalFor({ path, modes }) {
   }
   if (ALIAS.test(folded)) return 'имя, которое на диске может стать другим файлом';
   if (modes.some((m) => LINK_MODES.has(m))) return 'символическая ссылка или подмодуль';
+  if (modes[1] === ABSENT) return 'удаление файла';
+  if (modes[0] === ABSENT && names[0] !== 'tests') return 'новый файл вне tests/';
   return null;
 }
 

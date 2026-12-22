@@ -377,7 +377,10 @@ jobs:
             Если для починки нужно менять защищённую зону (реестр путей —
             scripts/protected-zones.mjs: вход, оплата, SOS, middleware.ts и
             другие), CLAUDE.md, AGENTS.md или что-то с точки в имени (.github/,
-            .claude/, .husky/, .mcp.json…) — НЕ чини, исход diagnose.
+            .claude/, .husky/, .mcp.json…) — НЕ чини, исход diagnose. Так же —
+            если нужны правка того, что читают чужие агенты (lib/mcp,
+            lib/a2a, lib/kuzmich, lib/crm, integrations/ и другие), новый файл
+            вне tests/ или удаление файла.
             Такую правку работа после тебя всё равно не запушит.
 
             ЗАПРЕЩЕНО В КОДЕ (правила репозитория):
