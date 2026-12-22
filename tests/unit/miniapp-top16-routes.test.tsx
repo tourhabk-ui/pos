@@ -5,7 +5,7 @@
  *
  * Роут /api/routes?top16=1 — вызовом с подставной базой, экран — рендером.
  * Сам отбор маршрута к месту исполняется на настоящем PostgreSQL:
- * tests/integration/top16-routes.pg.test.ts.
+ * tests/integration/catalog-routes-polish.pg.test.ts.
  */
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
