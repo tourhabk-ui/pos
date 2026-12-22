@@ -27,10 +27,13 @@ export interface WorkflowStep {
   if?: string;
   run?: string;
   env?: Record<string, string>;
+  with?: Record<string, unknown>;
 }
 
 export interface WorkflowJob {
   if?: string;
+  needs?: string | string[];
+  outputs?: Record<string, string>;
   permissions?: Record<string, string>;
   steps?: WorkflowStep[];
 }
