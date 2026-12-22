@@ -17,7 +17,7 @@
  *     страница заявки, а ответа владельца, которого платформа не видит, хвост
  *     не обещает; не дошло никому — ключа нет.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { NextRequest } from 'next/server';
 import { createHash } from 'node:crypto';
 
@@ -312,17 +312,39 @@ describe('ключ статуса заявки на жильё (14.10, мигр�
 });
 
 describe('notify_url у заявки на жильё (29.10)', () => {
-  it('подписки нет — состояние после передачи не меняется; агенту это сказано, ключ статуса выдан', async () => {
-    const r = await send({ ...ARGS, notify_url: 'https://hooks.agent-example.ru/in' });
+  const URL_ = 'https://hooks.agent-example.ru/in';
+  const notifyInserts = () => query.mock.calls.filter(([sql]) => /INSERT INTO agent_request_notify/.test(String(sql)));
+  let savedKey: string | undefined;
+  beforeEach(() => { savedKey = process.env.ENCRYPTION_KEY; process.env.ENCRYPTION_KEY = 'c'.repeat(64); });
+  afterEach(() => { if (savedKey === undefined) delete process.env.ENCRYPTION_KEY; else process.env.ENCRYPTION_KEY = savedKey; });
+
+  it('подписка заводится на ключ этой заявки; агенту сказано, когда придёт уведомление (#4479)', async () => {
+    const base = query.getMockImplementation();
+    query.mockImplementation(async (sql: string, params?: unknown[]) => {
+      if (/INSERT INTO agent_request_keys/.test(sql)) return { rows: [{ id: 'key-1' }] };
+      if (/INSERT INTO agent_request_notify/.test(sql)) return { rows: [{ id: 'n-1' }] };
+      return base!(sql, params);
+    });
+    const r = await send({ ...ARGS, notify_url: URL_ });
     expect(r.isError).toBeUndefined();
     const text = r.content[0]!.text;
-    expect(text).toMatch(/notify_url для заявки на жильё не заводится/);
     expect(text).toMatch(/Ключ статуса заявки:/);
-    expect(query.mock.calls.some(([sql]) => /INSERT INTO agent_request_notify/.test(String(sql)))).toBe(false);
+    expect(text).toMatch(/номер подписки nr_/);
+    expect(text).toMatch(/владелец ответит кнопкой .*или не ответит в срок/);
+    expect(notifyInserts()).toHaveLength(1);
+    expect((notifyInserts()[0]![1] as unknown[])[0]).toBe('key-1');
+  });
+
+  it('неверный адрес — заявка не создаётся, отказ называет поле', async () => {
+    const r = await send({ ...ARGS, notify_url: 'http://127.0.0.1/in' });
+    expect(r.isError).toBe(true);
+    expect(r.content[0]!.text).toMatch(/notify_url/);
+    expect(inserts()).toHaveLength(0);
   });
 
   it('без notify_url — фразы нет', async () => {
     const r = await send(ARGS);
     expect(r.content[0]!.text).not.toMatch(/notify_url/);
+    expect(notifyInserts()).toHaveLength(0);
   });
 });

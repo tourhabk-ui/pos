@@ -153,6 +153,13 @@ describe('хвост ответа', () => {
     expect(line).not.toMatch(/\b(secret|token|password)\b/i);
   });
 
+  it('у жилья — ответ владельца кнопкой или срок, а не дата и тур; о переписке сказано, где читать (#4479)', () => {
+    const line = notifyLine({ ok: true, ref: 'nr_x', signingKey: 'whsec_y' }, 'stay');
+    expect(line).toMatch(/не ответит в срок/);
+    expect(line).toMatch(/partner_messages/);
+    expect(line).not.toMatch(/тур или число человек/);
+  });
+
   it('подписки нет — сказано, что заявка создана и что опрашивать', () => {
     for (const reason of ['no_encryption', 'db_error', 'no_key'] as const) {
       const line = notifyLine({ ok: false, reason });
@@ -868,15 +875,16 @@ describe('сверка: исходы прогона и хранение', () => 
 });
 
 // ── Объявление (правило 10.09: объявленное — с производителем и потребителем) ──
-import { PUBLIC_MCP_TOOLS, PARAM_ENGLISH, MCP_SERVER_INFO } from '@/lib/mcp/public-tools';
+import { PUBLIC_MCP_TOOLS, PARAM_ENGLISH, MCP_SERVER_INFO, WRITE_TOOL_NAMES } from '@/lib/mcp/public-tools';
 import { NOTIFY_TOOL_NAMES, NOTIFY_URL_PROPERTY, NOTIFY_TOOL_PHRASE, NOTIFY_DISABLED_REASONS } from '@/lib/mcp/request-notify-schema';
 import { GET_REQUEST_STATUS_TOOL, NOTIFY_PUBLIC_REASONS } from '@/lib/mcp/request-status-schema';
 import { readFileSync } from 'node:fs';
 
 describe('объявление notify_url', () => {
-  it('поле есть ровно у четырёх инструментов уведомлений — у жилья нет; описание и английский слой называют его', () => {
+  it('поле есть у всех шести заявок, жильё в их числе; описание и английский слой называют его', () => {
     const withField = PUBLIC_MCP_TOOLS.filter((t) => (t.inputSchema as { properties?: Record<string, unknown> }).properties?.notify_url).map((t) => t.name);
     expect(withField.sort()).toEqual([...NOTIFY_TOOL_NAMES].sort());
+    expect(withField.sort()).toEqual([...WRITE_TOOL_NAMES].sort());
     for (const name of NOTIFY_TOOL_NAMES) {
       const t = PUBLIC_MCP_TOOLS.find((x) => x.name === name)!;
       // С 26.11 наружу — один английский текст поля, без повтора в описании

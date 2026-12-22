@@ -473,6 +473,43 @@ withPg('get_request_status на настоящем PostgreSQL', () => {
     expect((await readRequestStatus(B.key)).notify).toEqual({ ref: B.ref, active: true, disabled_reason: null });
   });
 
+  it('сцена уведомлений: жильё — «Занято» и вышедший срок ответа, по одному уведомлению (#4479)', async () => {
+    process.env.ENCRYPTION_KEY = 'b'.repeat(64);
+    const { issueKeyWithNotify, runRequestNotify } = await import('@/lib/mcp/request-notify');
+    const acc = (await pool.query<{ id: string }>(
+      `INSERT INTO accommodations (name, type, coordinates, contact_phone)
+       VALUES ('Сцена уведомлений', 'guesthouse', '{"lat":53.0,"lng":158.6}', '+70000000001') RETURNING id`)).rows[0].id;
+    const stay = async (path: string) => {
+      const id = (await pool.query<{ id: string }>(
+        `INSERT INTO stay_requests (accommodation_id, check_in_date, check_out_date, guests, guest_name, guest_phone, door,
+                                    owner_channel, owner_reason, platform_channel, platform_reason,
+                                    delivery_recorded_at, pd_consent_at, pd_consent_ip, pd_consent_source, pd_consent_version)
+         VALUES ($1, '2027-08-10', '2027-08-12', 2, 'Мария Тестовая', '+79990009911', 'mcp',
+                 'max', 'доставлено в MAX', 'max', 'доставлено в MAX', NOW(), NOW(), '203.0.113.9', 'mcp', 'сцена') RETURNING id`, [acc])).rows[0].id;
+      const tail = await issueKeyWithNotify({ stayRequestId: id }, 'create_stay_request', `https://stay.agent-example.ru/${path}`, 'stay', { opensChat: true });
+      return { id, ref: /номер подписки (nr_[A-Za-z0-9_-]+)/.exec(tail)![1]! };
+    };
+    const busy = await stay('busy');
+    const silent = await stay('silent');
+    const sent: string[] = [];
+    const send = async (_u: string, body: string) => { sent.push(body); return { kind: 'delivered', code: 'http_204' } as const; };
+    const mine = (ref: string) => sent.map((b) => JSON.parse(b)).filter((b) => b.ref === ref);
+
+    await runRequestNotify({ send });
+    expect([...mine(busy.ref), ...mine(silent.ref)]).toHaveLength(0);
+
+    await pool.query(`UPDATE stay_requests SET owner_answer = 'busy', owner_answered_at = NOW() WHERE id = $1`, [busy.id]);
+    // Заявке трое суток: срок ответа (48 часов) вышел сам, строку никто не менял по существу.
+    await pool.query(`UPDATE stay_requests SET created_at = NOW() - INTERVAL '3 days' WHERE id = $1`, [silent.id]);
+    await runRequestNotify({ send });
+    await runRequestNotify({ send });
+    expect(mine(busy.ref)).toHaveLength(1);
+    expect(mine(busy.ref)[0]).toMatchObject({ kind: 'stay_request', tool: 'create_stay_request', state: 'declined', previous_state: 'delivered', changed: ['state'], date: '2027-08-10', tour: null });
+    expect(mine(silent.ref)).toHaveLength(1);
+    expect(mine(silent.ref)[0]).toMatchObject({ state: 'no_answer', previous_state: 'delivered', changed: ['state'] });
+    expect(sent.join()).not.toMatch(/Мария|7999000|whsec_|request-status/);
+  });
+
   it('сцена уведомлений: отказ приёмника — повтор через 30 мин; предел — undeliverable; 410 — сразу; захват; уборка', async () => {
     const { issueKeyWithNotify, runRequestNotify, CLAIM_SQL, NOTIFY_MAX_FAILURES } = await import('@/lib/mcp/request-notify');
     const { readRequestStatus } = await import('@/lib/mcp/request-status');

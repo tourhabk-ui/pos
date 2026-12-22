@@ -255,13 +255,25 @@ export async function subscribeNotify(key: IssuedRequestKey, rawUrl: string): Pr
   return { ok: true, ref, signingKey };
 }
 
+/**
+ * Когда придёт уведомление — словами рода заявки. У жилья меняется только
+ * состояние: ответ хозяина кнопкой или вышедший срок (дат и тура сверка у неё
+ * не меняет). Сообщение хозяина в переписке состояния не меняет, и об этом
+ * сказано: молчание приёмника не значит «хозяин не ответил».
+ */
+const NOTIFY_WHEN: Record<'request' | 'stay', string> = {
+  request: ' На notify_url придёт POST с JSON, когда изменятся состояние, дата, предложенная дата, тур или число человек.',
+  stay: ' На notify_url придёт POST с JSON, когда владелец ответит кнопкой («свободно», «занято», «позвоню сам») или не ответит в срок.'
+    + ' О сообщении владельца в переписке уведомления нет: его слова — в partner_messages у get_request_status.',
+};
+
 /** Хвост ответа пишущего инструмента про уведомления. */
-export function notifyLine(o: SubscribeOutcome): string {
+export function notifyLine(o: SubscribeOutcome, kind: 'request' | 'stay' = 'request'): string {
   if (!o.ok) {
     return ' Уведомления об изменении заявки не заведены: сбой на стороне Ведара. Заявка создана; о переменах узнавайте опросом get_request_status.';
   }
   return ` Уведомления об изменении заявки: номер подписки ${o.ref}; ключ подписи ${o.signingKey} — показан один раз, сохраните его у себя и не публикуйте.`
-    + ' На notify_url придёт POST с JSON, когда изменятся состояние, дата, предложенная дата, тур или число человек.'
+    + NOTIFY_WHEN[kind]
     + ` ${NOTIFY_HOW_TO_VERIFY}`
     + ' Сверка идёт по расписанию примерно раз в 30 минут, срок не гарантирован — задержка бывает часами; get_request_status отвечает сразу.'
     + ` ${NOTIFY_RESPONSE_RULES}`
@@ -303,17 +315,8 @@ export async function issueKeyWithNotify(
   }
   const sub = await subscribeNotify(issued, notifyUrl);
   chat.onIssued?.({ key: issued.key, notify: sub });
-  return keyLine(issued.key, kind, offers) + notifyLine(sub);
+  return keyLine(issued.key, kind, offers) + notifyLine(sub, kind);
 }
-
-/**
- * Агент передал notify_url заявке на жильё: подписки нет, и это сказано
- * словами. До 11.11 причиной стояло «после передачи её состояние не
- * меняется» — неправда с 1359: владелец отвечает кнопкой, и ответ виден в
- * get_request_status. Подписки нет потому, что её не завели, а не потому,
- * что сообщать нечего.
- */
-export const STAY_NOTIFY_REFUSAL = ' notify_url для заявки на жильё не заводится. Ответ владельца кнопкой («свободно», «занято», «позвоню сам») появится в get_request_status — спрашивайте не чаще раза в час; что он написал в переписке заявки, покажут partner_replies и partner_messages.';
 
 // ── Сверка (крон) ───────────────────────────────────────────────────────────
 
