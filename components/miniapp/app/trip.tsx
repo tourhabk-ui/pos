@@ -295,6 +295,12 @@ export function VoucherScreen({ item, others = [], onPick }: { item: MiniappTrip
         <iframe className="card" title="PDF-ваучер" src={fileUrl} data-voucher-file
           style={{ width: '100%', height: '70vh', border: 0, padding: 0 }} />
       )}
+      {pdf === 'opened' && fileUrl && (
+        <a className="btn" href={fileUrl} target="_blank" rel="noopener" data-voucher-open>
+          <FileText size={22} aria-hidden className="ic" />
+          <span>Открыть PDF отдельным окном<small>если выше пусто</small></span>
+        </a>
+      )}
       {pdf === 'opened' && <p className="sm">Файл не появился? Ваучер есть в кабинете на сайте: <ExtLink className="lk" href="/hub/tourist/bookings">Мои брони ↗</ExtLink></p>}
       {others.length > 0 && (
         <div className="card" data-voucher-others>
