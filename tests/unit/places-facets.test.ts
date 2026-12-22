@@ -48,7 +48,7 @@ describe('lib/search/places-facets', () => {
   it('строит фасеты без пустой «Сложности», без «Только открытые», без «Проверенный оператор» и без размера группы', () => {
     const specs = buildPlacesFacetSpecs(SAMPLE_PLACES);
     const ids = specs.map((s) => s.id);
-    expect(ids).toEqual(['self_guided', 'kids', 'access', 'zone', 'location_type', 'has_tours', 'radius']);
+    expect(ids).toEqual(['self_guided', 'kids', 'access', 'zone', 'location_type', 'top16', 'has_tours', 'radius']);
     const labels = specs.map((s) => s.label).join(' ');
     expect(labels).not.toMatch(/Сложност|Проверенн|групп|ООПТ|235-ФЗ|Открыт/i);
   });
@@ -101,6 +101,7 @@ describe('lib/search/places-facets', () => {
 
   it('быстрые пресеты (Вулканы, Горячие источники, Рядом с Петропавловском, С турами) включаются и выключаются', () => {
     expect(PLACES_QUICK_PRESETS.map((p) => p.label)).toEqual([
+      'Популярные (Топ-16 МЧС)',
       'Вулканы',
       'Горячие источники',
       'Рядом с Петропавловском',

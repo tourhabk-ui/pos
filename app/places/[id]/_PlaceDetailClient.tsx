@@ -16,6 +16,7 @@ import { placeRouteBrief, placeToursBadge } from '@/components/places/place-rout
 // направления D); слова и уровни общие с маршрутом.
 import { HazardPhraseList } from '@/components/shared/HazardBadgeStrip';
 import { hasVolcanoCamera, VOLCANO_CAMERAS_URL, VOLCANO_CAMERAS_SOURCE } from '@/lib/safety/volcano-cameras';
+import { isMchsTop16Slug, mchsTop16PlaceLine } from '@/lib/mchs-top16';
 import PlaceCoordSource from '@/components/places/PlaceCoordSource';
 import { distanceToCity } from '@/lib/places/distance-to-city';
 import { useCatalogReturnHref } from '@/hooks/use-catalog-return';
@@ -702,6 +703,15 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
           <p className="text-sm text-[var(--text-secondary)]" data-place-112>
             Экстренный вызов — <b className="text-[var(--text-primary)]">112</b>: кнопка «SOS · 112» в шапке, работает и без сети.
           </p>
+          {/* Топ-16 МЧС-2026 (T-346): одна проверяемая строка только у 17 мест списка. */}
+          {isMchsTop16Slug(slug) && (
+            <p className="text-sm text-[var(--text-secondary)]" data-mchs-top16>
+              {mchsTop16PlaceLine()}{' '}
+              <a href="/safety#mchs" className="font-medium text-[var(--ocean)] hover:underline">
+                Как зарегистрировать группу в МЧС
+              </a>
+            </p>
+          )}
         </Block>
 
         {/* ═══ 4. МАРШРУТЫ И МЕСТА РЯДОМ ═══ Только SSR-ссылки, без вложенных. */}

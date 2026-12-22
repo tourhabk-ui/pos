@@ -28,6 +28,7 @@ import { publicAccommodationSql } from '@/lib/stay/moderation';
 import { carrierPagePath } from '@/lib/transfers/charter-format';
 import { touristAnswersRu } from '@/lib/seo/tourist-answers';
 import { llmsKuzmichConnectBlock } from '@/lib/mcp/llms-connect-block';
+import { mchsTop16LlmsParagraph } from '@/lib/mchs-top16';
 import { llmsLiveDataRu } from '@/lib/mcp/llms-live-data';
 import { publicPartnerSql } from '@/lib/partners/test-profile';
 
@@ -235,6 +236,8 @@ ${llmsLiveDataRu(BASE)}
 - Флора и фауна: бурые медведи, камчатский краб, лосось всех видов
 - Климат субарктический; когда идут туры — посчитано по базе ниже, в «Коротких ответах туристу»
 - Главный город: Петропавловск-Камчатский (+12 часов от Москвы, UTC+12)
+
+${mchsTop16LlmsParagraph(BASE)}
 
 ## Коммерческие запросы: куда вести туриста
 

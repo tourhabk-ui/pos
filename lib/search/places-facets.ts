@@ -19,6 +19,11 @@ import {
   type FacetState,
   type QuickPreset,
 } from '@/lib/search/facets';
+import {
+  MCHS_TOP16_FILTER_LABEL,
+  MCHS_TOP16_PARAM,
+  isMchsTop16Slug,
+} from '@/lib/mchs-top16';
 
 export interface PlaceFacetItem {
   id: string;
@@ -36,6 +41,8 @@ export interface PlaceFacetItem {
   difficulty?: string | null;
   onRoute?: boolean | null;
   accessInfo?: string | null;
+  /** places.slug — для фильтра «Топ-16 МЧС» (lib/mchs-top16). */
+  urlSlug?: string | null;
 }
 
 export type PlaceAccessMode = 'car' | '4x4' | 'walk';
@@ -377,6 +384,15 @@ export function buildPlacesFacetSpecs(
         normalizedPlaceLocationType(item.locationType, majorTypes) === optVal,
     },
     {
+      id: MCHS_TOP16_PARAM,
+      label: MCHS_TOP16_FILTER_LABEL,
+      kind: 'boolean',
+      defaultOpen: true,
+      matches: (item, state) => !state.booleans[MCHS_TOP16_PARAM] || isMchsTop16Slug(item.urlSlug),
+      optionMatches: (item) => isMchsTop16Slug(item.urlSlug),
+      chipLabel: () => 'Топ-16 МЧС',
+    },
+    {
       id: 'has_tours',
       label: 'Есть туры',
       kind: 'boolean',
@@ -415,6 +431,12 @@ export function buildPlacesFacetSpecs(
 }
 
 export const PLACES_QUICK_PRESETS: readonly QuickPreset[] = [
+  {
+    id: MCHS_TOP16_PARAM,
+    label: MCHS_TOP16_FILTER_LABEL,
+    isActive: (s) => Boolean(s.booleans[MCHS_TOP16_PARAM]),
+    toggle: (s) => toggleBooleanValue(s, MCHS_TOP16_PARAM),
+  },
   {
     id: 'volcano',
     label: 'Вулканы',
@@ -545,7 +567,7 @@ export function parsePlacesFacetStateFromParams(
     if (vals.length > 0) state.multi[key] = vals;
   }
 
-  for (const key of ['has_tours', 'self_guided', 'kids'] as const) {
+  for (const key of ['has_tours', 'self_guided', 'kids', MCHS_TOP16_PARAM] as const) {
     const raw = readParam(source, key).trim().toLowerCase();
     if (raw === '1' || raw === 'true') {
       state.booleans[key] = true;
@@ -590,6 +612,7 @@ export function serializePlacesFacetStateToParams(
   if (state.booleans.has_tours) params.set('has_tours', '1');
   if (state.booleans.self_guided) params.set('self_guided', '1');
   if (state.booleans.kids) params.set('kids', '1');
+  if (state.booleans[MCHS_TOP16_PARAM]) params.set(MCHS_TOP16_PARAM, '1');
   const accessVals = (state.multi.access ?? []).filter((v) => VALID_ACCESS_MODES.has(v));
   if (accessVals.length > 0) params.set('access', accessVals.join(','));
   if (state.single.radius && VALID_RADIUS.has(state.single.radius)) {

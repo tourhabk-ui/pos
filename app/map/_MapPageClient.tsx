@@ -68,6 +68,8 @@ import { useInsetAbove, useInsetBelow } from '@/hooks/useInsetBelow';
 import { geolocationWatch } from '@/lib/geo/current-position';
 import type { MapFocus } from '@/lib/map/map-target';
 import { MapFocusNotice } from '@/components/map/MapFocusNotice';
+import { MapMchsTop16List, MapMchsTop16Toggle } from '@/components/map/MapMchsTop16';
+import type { VedarMapHandle } from '@/components/shared/VedarMap';
 
 const LeafletMap = dynamic(() => import('@/components/shared/LeafletMap'), {
   ssr: false,
@@ -170,6 +172,8 @@ interface RoutePoint {
   restrictionsAt?: number | null;
   /** Через место идёт живой маршрут; undefined/null — не знаем (офлайн-кэш). */
   onRoute?: boolean | null;
+  /** places.slug — для списка «Топ-16 МЧС» (T-346). */
+  urlSlug?: string | null;
 }
 
 const VOLCANO_STATUS_COLOR: Record<string, string> = {
@@ -269,6 +273,19 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   // из живого списка allRoutes — карточка строится прямо из тапа, детали
   // подтягивает сама (PlaceMapSheet, /api/places/[id]).
   // Место по ссылке открывается тем же листом, что и тап по карте.
+  // Список «Топ-16 МЧС» над картой и ручка своей карты, чтобы подвинуть центр к выбранному месту.
+  const [top16Open, setTop16Open] = useState(false);
+  const mapHandleRef = useRef<VedarMapHandle | null>(null);
+  // Место из списка, выбранное до того, как своя карта отдала ручку (IdleMount): центр применится, когда ручка появится.
+  const pendingCenterRef = useRef<{ lat: number; lng: number } | null>(null);
+  const handleMapControls = useCallback((h: VedarMapHandle | null) => {
+    mapHandleRef.current = h;
+    const pending = pendingCenterRef.current;
+    if (h && pending) {
+      pendingCenterRef.current = null;
+      h.centerOn?.(pending.lat, pending.lng, PLACE_FOCUS_ZOOM);
+    }
+  }, []);
   const [vedarPlaceHit, setVedarPlaceHit] = useState<VedarMapPlaceHit | null>(() => (focusPlace
     ? { id: focusPlace.id, name: focusPlace.title, kind: focusPlace.locationType, lat: focusPlace.lat, lng: focusPlace.lng }
     : null));
@@ -420,7 +437,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
         if (!data.success) return;
         const points: RoutePoint[] = (data.data ?? [])
           .filter((r: { lat: number | null; lng: number | null }) => r.lat != null && r.lng != null)
-          .map((r: { id: string; title: string; locationType: string | null; activityType: string | null; lat: number; lng: number; description: string; volcanoStatus?: string | null; geometry?: MapMarkerGeometry | null; isOpen?: boolean | null; onRoute?: boolean | null }) => ({
+          .map((r: { id: string; title: string; locationType: string | null; activityType: string | null; lat: number; lng: number; description: string; volcanoStatus?: string | null; geometry?: MapMarkerGeometry | null; isOpen?: boolean | null; onRoute?: boolean | null; urlSlug?: string | null }) => ({
             id:           r.id,
             title:         r.title,
             locationType:  r.locationType ?? 'other',
@@ -434,6 +451,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
             // получает «Закрыто» в попапе, как в скачанном пакете.
             restrictions:  withClosure([], r.isOpen),
             onRoute:       r.onRoute ?? null,
+            urlSlug:       r.urlSlug ?? null,
           }));
         setAllRoutes(points);
       } catch {
@@ -842,8 +860,35 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
               </button>
             );
           })}
+          {!compact && (
+            <MapMchsTop16Toggle open={top16Open} onToggle={() => setTop16Open((v) => !v)} />
+          )}
         </div>
       </div>
+
+      {!compact && top16Open && (
+        <MapMchsTop16List
+          points={allRoutes}
+          loading={loading}
+          onClose={() => setTop16Open(false)}
+          onPick={(pt) => {
+            setTop16Open(false);
+            // Место видно при любом фильтре: «на маршруте», тип или землетрясения могли бы его спрятать.
+            setActiveFilter('all');
+            if (vedarReady) {
+              // Лист своей карты; лист запасной карты (selectedPlaceId) не открываем — иначе два листа.
+              setSelectedPlaceId(null);
+              setVedarPlaceHit({ id: pt.id, name: pt.title, kind: pt.locationType, lat: pt.lat, lng: pt.lng });
+              const h = mapHandleRef.current;
+              if (h) h.centerOn?.(pt.lat, pt.lng, PLACE_FOCUS_ZOOM);
+              else pendingCenterRef.current = { lat: pt.lat, lng: pt.lng };
+            } else {
+              setVedarPlaceHit(null);
+              setSelectedPlaceId(pt.id);
+            }
+          }}
+        />
+      )}
 
       {/* Карта */}
       <div className="px-4 pb-4">
@@ -878,6 +923,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
               // (владелец 06.09, «замкнуть /map на VedarMap», решение
               // «сначала просто карта-подложка»).
               onPlaceClick={setVedarPlaceHit}
+              onControls={handleMapControls}
               quakes={quakesMode ? quakes : undefined}
               onQuakeClick={setQuakeHit}
               // Фильтр-чипсы над картой должны действовать на саму карту —
