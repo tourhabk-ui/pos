@@ -105,6 +105,13 @@ describe('mutate: сломать, прогнать, вернуть', () => {
     expect(mutateOnce({ name: 'm', file, old: 'LIMIT = 10', new: 'LIMIT = 11', test: 'tests/x.test.ts' }, failedWithText).verdict).toBe('RED');
   });
 
+  it('замена вставляется как есть: «$\'» и «$&» — не подстановки', () => {
+    const file = setup();
+    let seen = '';
+    mutateOnce({ name: 'm', file, old: 'LIMIT = 10', new: "LIMIT = '$' + '$&'", cmd: ['x'] }, () => { seen = readFileSync(file, 'utf8'); return { status: 1, output: '' }; });
+    expect(seen).toBe("export const LIMIT = '$' + '$&';\n");
+  });
+
   it('поломка не дала файлу теста загрузиться — NO-LOAD, а не поимка', () => {
     const file = setup();
     const verdict = (output: string) => mutateOnce({ name: 'm', file, old: 'LIMIT = 10', new: 'LIMIT = = 11', test: 'tests/x.test.ts' }, () => ({ status: 1, output })).verdict;

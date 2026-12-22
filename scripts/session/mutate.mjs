@@ -110,7 +110,8 @@ export function mutateOnce(m, run) {
   process.once('SIGINT', onSignal);
   process.once('SIGTERM', onSignal);
   try {
-    writeFileSync(m.file, original.replace(m.old, m.new));
+    // Функцией: в строке замены «$'» и «$&» — подстановки, и файл портился бы не так.
+    writeFileSync(m.file, original.replace(m.old, () => m.new));
     const r = run(commandOf(m));
     if (noTestsRan(r.output)) return { name: m.name, verdict: 'NO-TESTS', detail: 'тестов не найдено', output: r.output };
     if (notLoaded(r.output)) return { name: m.name, verdict: 'NO-LOAD', detail: 'файл теста не загрузился', output: r.output };
