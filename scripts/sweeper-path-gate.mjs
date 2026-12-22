@@ -50,13 +50,13 @@ export const AGENT_RULES = new Set([
   'claude.md', 'claude.local.md', 'agents.md', 'agent.md', 'skill.md', 'gemini.md',
   'gemini-extension.json', 'skills-lock.json', 'mcp.json', 'server.json',
 ]);
-/** Откуда под обычными именами читают чужие агенты: каталоги от корня, начало имени на любой глубине, модули с указаниями агенту. */
+/** Откуда под обычными именами читают чужие агенты: каталоги от корня (у Кузьмича — ответы agent-*), начало имени на любой глубине, модули с указаниями агенту. */
 const PUBLISHED = {
-  dirs: ['integrations/', 'lib/agent/', 'lib/mcp/', 'lib/a2a/', 'lib/webmcp/', 'app/api/mcp/', 'app/api/a2a/'],
+  dirs: ['integrations/', 'lib/agent/', 'lib/mcp/', 'lib/a2a/', 'lib/webmcp/', 'lib/kuzmich/agent-', 'app/api/mcp/', 'app/api/a2a/'],
   names: /^(llms|openapi)/,
   files: new Set([
     'lib/tours/seats-origin.ts', 'lib/tours/price-label.ts',
-    'lib/kuzmich/agent-handshake.ts', 'components/shared/webmcptools.tsx',
+    'components/shared/webmcptools.tsx',
   ]),
 };
 /** Зоны §7 в нижнем регистре: путь сверяется уже сведённым к одному виду. */

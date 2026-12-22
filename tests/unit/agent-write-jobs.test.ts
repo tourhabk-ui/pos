@@ -477,7 +477,7 @@ describe('свипер: защищённое не пушится ни под к�
     for (const path of [
       'lib/agent/vedar-skill.ts', 'app/llms.txt/route.ts', 'lib/mcp/connect.ts', 'lib/mcp/payment-rule.ts',
       'lib/mcp/server-instructions.ts', 'lib/a2a/chat.ts', 'app/api/mcp/route.ts', 'app/api/a2a/_shared.ts',
-      'lib/kuzmich/agent-handshake.ts', 'components/shared/WebMcpTools.tsx',
+      'lib/kuzmich/agent-handshake.ts', 'lib/kuzmich/agent-off-topic.ts', 'components/shared/WebMcpTools.tsx',
       'lib/webmcp/page-tools.ts', 'lib/api/openapi.ts', 'app/openapi.json/route.ts',
       'lib/mcp/llms-full.ts', 'integrations/dsh-vedar/index.js', 'integrations/glama/server/tools.json',
     ]) {
