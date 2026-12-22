@@ -81,6 +81,18 @@ describe('howConfirmedLine', () => {
     }
   });
 
+  it('мессенджер есть — приход заявки оговорён подтверждением контакта (ревью #4498)', () => {
+    expect(howConfirmedLine({ kind: 'operator', reach: 'channel', hasCalendar: true, datesConfirmedOn: null }))
+      .toMatch(/подтвердить контакт в боте — только после этого/);
+  });
+
+  it('ни расписания, ни мессенджера — запрос мест не уйдёт, передачу командой не обещаем (ревью #4498)', () => {
+    const line = howConfirmedLine({ kind: 'operator', reach: 'none', hasCalendar: false, datesConfirmedOn: null });
+    expect(line).toContain('запрос мест на дату ему не уйдёт');
+    expect(line).toContain('create_lead');
+    expect(line).not.toContain('заявку ему передаст команда');
+  });
+
   it('у тура без календаря о свежести дат речи нет', () => {
     expect(howConfirmedLine({ kind: 'operator', reach: 'channel', hasCalendar: false, datesConfirmedOn: null }))
       .not.toMatch(/Даты этого тура|даты этого тура/);

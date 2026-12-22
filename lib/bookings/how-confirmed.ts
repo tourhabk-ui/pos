@@ -28,7 +28,7 @@ import { pool } from '@/lib/db-pool';
 import { reachFrom, type PartnerReachRow } from '@/lib/partners/reach';
 import type { OperatorReach } from '@/lib/mcp/request-confirm-note';
 import { publicTourSql } from '@/lib/tours/public-visibility';
-import { calendarDatesWhereSql } from '@/lib/tours/open-dates';
+import { keepsScheduleSql } from '@/lib/tours/schedule';
 
 /** Исходы даты в итоге открытия, при которых дата названа открытой. */
 const HAS_OPEN_RESULT = (outcome: string) => `EXISTS (
@@ -39,7 +39,7 @@ const HAS_OPEN_RESULT = (outcome: string) => `EXISTS (
 /** $1 — номер тура. Адреса оператора из строки наружу не выходят: только «есть» или «нет». */
 export const HOW_CONFIRMED_SQL = `
   SELECT p.telegram_chat_id, u_reach.telegram_id AS user_telegram_id, p.max_chat_id,
-         EXISTS (SELECT 1 FROM tour_availability ta WHERE ${calendarDatesWhereSql('ta', 'ot.id')}) AS has_calendar,
+         ${keepsScheduleSql('ot.id')} AS has_calendar,
          to_char(GREATEST(
            (SELECT MAX(pr.used_at) FROM operator_chat_date_proposals pr
              WHERE pr.tour_id = ot.id AND pr.partner_id = ot.operator_id AND pr.status = 'done'
@@ -58,7 +58,10 @@ export type HowConfirmed =
   | {
       kind: 'operator';
       reach: Exclude<OperatorReach, 'unknown'>;
-      /** Есть ли у тура будущие даты в календаре: нет — о свежести дат речи нет. */
+      /**
+       * Ведёт ли тур расписание — то же правило, каким create_booking_request
+       * выбирает путь: без расписания уходит запрос мест, а не заявка.
+       */
       hasCalendar: boolean;
       /** ДД.ММ.ГГГГ по Камчатке; null — записи нет (не «никогда»). */
       datesConfirmedOn: string | null;
@@ -94,9 +97,15 @@ export function howConfirmedLine(h: HowConfirmed): string {
   if (h.kind === 'unknown') {
     return `${HEAD} Дойдёт ли она до него напрямую, проверить не удалось.`;
   }
+  // Заявка MCP, A2A и чата на сайте ждёт, пока человек подтвердит контакт
+  // (lib/leads/contact-verify); запрос мест и чат в мессенджере — нет.
+  // Без расписания и без мессенджера запрос мест не создаётся вовсе
+  // (`operator_unreachable`), и команде его никто не передаёт (ревью #4498).
   const way = h.reach === 'channel'
-    ? 'Заявка приходит ему в мессенджер.'
-    : 'Мессенджер он пока не подключил: заявку ему передаст команда Ведара, поэтому ответ может занять больше времени.';
+    ? 'Заявка приходит ему в мессенджер; если Ведар попросит человека подтвердить контакт в боте — только после этого.'
+    : h.hasCalendar
+      ? 'Мессенджер он пока не подключил: заявку ему передаст команда Ведара, поэтому ответ может занять больше времени.'
+      : 'Мессенджер он пока не подключил, а расписания у тура нет: запрос мест на дату ему не уйдёт — оставь заявку через create_lead, с оператором свяжется команда Ведара.';
   const fresh = !h.hasCalendar ? ''
     : h.datesConfirmedOn
       ? ` Даты этого тура оператор последний раз подтверждал ${h.datesConfirmedOn}.`
