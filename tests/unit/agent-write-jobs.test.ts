@@ -520,9 +520,9 @@ describe('свипер: защищённое не пушится ни под к�
   });
 
   it('ключи и вход партнёрского MCP: каждый экран и роут, который их выдаёт, закрыт', () => {
-    const out = spawnSync('git', ['grep', '-lE', "from '@/lib/crm/(agent-keys|partner-oauth)", '--', 'app'], { cwd: process.cwd(), encoding: 'utf8' });
+    const out = spawnSync('git', ['grep', '-lE', "from '@/lib/crm/(agent-keys|partner-oauth)", '--', 'app', 'components', 'lib'], { cwd: process.cwd(), encoding: 'utf8' });
     const files = out.stdout.split('\n').filter(Boolean);
-    for (const known of ['app/api/hub/crm/keys/route.ts', 'app/oauth/partner/authorize/page.tsx']) expect(files, out.stderr).toContain(known);
+    for (const known of ['app/api/hub/crm/keys/route.ts', 'app/oauth/partner/authorize/page.tsx', 'components/crm/AgentKeysPanel.tsx']) expect(files, out.stderr).toContain(known);
     for (const path of files) expect(refusalFor({ path, modes: ['100644', '100644'] }), path).not.toBeNull();
   });
 

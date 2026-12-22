@@ -34,7 +34,8 @@
  *    описания инструментов, которые MCP отдаёт чужому агенту (tool-schemas), и
  *    сами ответы (core); закрытые по одному agent-* их пропускали (ревью
  *    безопасности #4485). lib/crm — тоже: там инструменты партнёрского MCP, его
- *    ключи и вход; двери к ним — app/api/hub/crm и app/oauth. Адреса, куда
+ *    ключи и вход; двери к ним — app/api/hub/crm и app/oauth, экран —
+ *    components/crm. Адреса, куда
  *    ходят агенты (app/mcp, app/zh, robots*, sitemap*), сторож сверяет с
  *    реестром входов lib/analytics/agent-entry-paths. Каталогами, а не списком модулей: список из одного
  *    файла пропускал то, что в этот файл подставляется (Bugbot, #4485). Модули
@@ -76,7 +77,7 @@ export const AGENT_RULES = new Set([
 ]);
 /** Откуда под обычными именами читают чужие агенты: каталоги от корня, начало имени на любой глубине, модули с указаниями агенту. */
 const PUBLISHED = {
-  dirs: ['integrations/', 'lib/agent/', 'lib/mcp/', 'lib/a2a/', 'lib/webmcp/', 'lib/kuzmich/', 'lib/crm/', 'app/api/mcp/', 'app/api/a2a/', 'app/api/hub/crm/', 'app/mcp/', 'app/oauth/', 'app/zh/'],
+  dirs: ['integrations/', 'lib/agent/', 'lib/mcp/', 'lib/a2a/', 'lib/webmcp/', 'lib/kuzmich/', 'lib/crm/', 'app/api/mcp/', 'app/api/a2a/', 'app/api/hub/crm/', 'components/crm/', 'app/mcp/', 'app/oauth/', 'app/zh/'],
   names: /^(llms|openapi|robots|sitemap)/,
   files: new Set([
     'lib/tours/seats-origin.ts', 'lib/tours/price-label.ts', 'lib/transfers/charter-request.ts',
