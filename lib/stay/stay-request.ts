@@ -94,7 +94,7 @@ export function stayRequestTexts(m: StayRequestMessage): { text: string; ownerSt
     `Гость: ${escapeHtml(oneLine(m.guestName))}`,
     `Телефон: ${escapeHtml(oneLine(m.guestPhone))}`,
     m.comment ? `Комментарий: ${escapeHtml(oneLine(m.comment))}` : null,
-    ...(m.translation ?? []).map((l) => escapeHtml(l)),
+    ...(m.translation ?? []).map((l) => escapeHtml(oneLine(l))),
   ].filter(Boolean) as string[];
   // Под этим сообщением в MAX — три кнопки ответа (lib/stay/owner-answer,
   // 30.10) и «Ответить гостю» (1349). Слова — для хозяина, который с

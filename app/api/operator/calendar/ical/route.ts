@@ -131,11 +131,13 @@ export async function GET(request: NextRequest) {
     const price     = b.final_price ? Number(b.final_price).toLocaleString('ru-RU') + ' ₽' : '';
     const descParts = [
       b.tourist_name  ? `Турист: ${oneLine(b.tourist_name)}` : '',
-      b.tourist_phone ? `Тел: ${b.tourist_phone}`   : '',
+      b.tourist_phone ? `Тел: ${oneLine(b.tourist_phone)}`   : '',
       price           ? `Сумма: ${price}`            : '',
-      b.special_requests ? `Запросы: ${b.special_requests}` : '',
+      b.special_requests ? `Запросы: ${oneLine(b.special_requests)}` : '',
     ].filter(Boolean);
-    const description = escapeIcal(descParts.join('\\n'));
+    // Перенос настоящий: escapeIcal сам пишет его как «\n». Готовое «\n» он
+    // экранировал второй раз, и календарь показывал его буквами.
+    const description = escapeIcal(descParts.join('\n'));
 
     return [
       'BEGIN:VEVENT',

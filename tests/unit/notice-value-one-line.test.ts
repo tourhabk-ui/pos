@@ -97,7 +97,7 @@ describe('своя строка телефона в уведомление не 
       partnerId: ID, leadId: ID, kind: 'charter', lines: [X('Куда: Горелый')], name: X('Иван'), phone: PHONE, comment: X('с детьми'),
     }),
     'жильё — хозяину': () => stayRequestTexts({
-      accommodationName: 'Дом', checkIn: '2027-07-01', checkOut: '2027-07-03', nights: 2, guests: 2, guestName: X('Иван'), guestPhone: PHONE, comment: X('поздний заезд'), priceFrom: null, priceTo: null,
+      accommodationName: 'Дом', checkIn: '2027-07-01', checkOut: '2027-07-03', nights: 2, guests: 2, guestName: X('Иван'), guestPhone: PHONE, comment: X('поздний заезд'), translation: [X('Перевод: поздний заезд')], priceFrom: null, priceTo: null,
     }),
     'заявка без ответа — менеджеру': () => adminEscalationAlert(
       { id: ID, name: X('Иван'), phone: PHONE, source_data: { interests: [X('вулканы')] } } as unknown as Parameters<typeof adminEscalationAlert>[0],

@@ -47,8 +47,9 @@ interface FollowupRow {
   lead_legacy_at_manager?: boolean | null;
 }
 
+/** Подставленное значение — одна строка; текст напоминания тоже: в нём имя туриста. */
 function escHtml(s: string) {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return oneLine(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 export async function GET(req: NextRequest) {
@@ -144,8 +145,8 @@ export async function GET(req: NextRequest) {
     const text = [
       `<b>${label}</b>`,
       ``,
-      `Турист: <b>${escHtml(oneLine(row.lead_name))}</b>`,
-      `Телефон: <code>${escHtml(oneLine(row.lead_phone))}</code>`,
+      `Турист: <b>${escHtml(row.lead_name)}</b>`,
+      `Телефон: <code>${escHtml(row.lead_phone)}</code>`,
       row.ai_score ? `${AI_SCORE_LABEL}: ${scoreBar} ${row.ai_score}/100` : '',
       ``,
       row.message_text ? `<i>${escHtml(row.message_text)}</i>` : '',

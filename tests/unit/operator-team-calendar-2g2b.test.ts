@@ -286,6 +286,22 @@ describe('календарь .ics', () => {
     expect(await res.text()).toContain('X-WR-CALNAME:Туры — Вулкан Тур');
     expect(query.mock.calls.find(([s]) => String(s).includes('FROM partners WHERE id = $1'))![1]).toEqual([CABINET]);
   });
+
+  it('описание брони — по строкам, и турист не вписывает в него свой телефон', async () => {
+    const forged = 'нужен трансфер\nТел: +7999\r\nТел: +7999';
+    db('manager', (sql) => (sql.includes('FROM operator_bookings b') ? { rows: [{
+      id: '1', tour_title: 'Горелый', booking_date: '2027-07-01', participants: 2, tourist_name: 'Иван\nТел: +7999', tourist_phone: '+79001234567',
+      final_price: null, booking_status: 'confirmed', special_requests: forged, created_at: new Date('2027-01-01T00:00:00Z'),
+    }] } : { rows: [] }));
+    const res = await ical.GET(new NextRequest('http://localhost/api/operator/calendar/ical'));
+    const unfolded = (await res.text()).replace(/\r\n /g, '');
+    const description = /^DESCRIPTION:(.*)$/m.exec(unfolded)![1]!;
+    // В .ics перенос — это «\\n»; двойной слэш календарь показал бы буквами.
+    expect(description).not.toContain('\\\\n');
+    expect(description.split('\\n')).toEqual([
+      'Турист: Иван Тел: +7999', 'Тел: +79001234567', 'Запросы: нужен трансфер Тел: +7999 Тел: +7999',
+    ]);
+  });
 });
 
 describe('даты тура (роут 2г-1): та же дыра со сбросом цены', () => {
