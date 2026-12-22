@@ -1,0 +1,125 @@
+/**
+ * Каналы Кузьмича за 30 дней: кто писал людям и агентам — для вкладки
+ * «Аналитика Кузьмича» (жалоба владельца 22.12: «аналитика не ведётся по
+ * каналам, по сайту сломана»).
+ *
+ * До правки «Сайт» считал всё, что лежит в chat_sessions: из 154 «чатов» около
+ * 135 были еженедельной проверкой безопасности (safety-eval, 27 вопросов —
+ * 27 сессий по одному сообщению), виджеты партнёров стояли там же, а разговоров
+ * ИИ-агентов (A2A) не было вовсе. Telegram и MAX при отказе базы показывали тот
+ * же ноль, что и при тишине.
+ *
+ * Правила:
+ *  - наши проверки — отдельным числом, не «чатами людей»;
+ *  - чат администратора с ботом (`admin`) — не разговор с Кузьмичом;
+ *  - WhatsApp — свой канал: раньше его строка затирала Telegram;
+ *  - `last` — последнее сообщение за всё время, не за окно: ноль за месяц и
+ *    «последнее 3 ноября» читаются иначе, чем ноль и «не писали никогда»;
+ *  - источник не прочитался — null, а не ноль (§4.0).
+ *
+ * Чего здесь нет: нажатия кнопок меню бота, запросы без номера сессии и
+ * сообщения MAX, не прошедшие сверку, переписки не оставляют.
+ *
+ * Сторожа: tests/integration/admin-day-counts.pg.test.ts,
+ * tests/unit/kuzmich-analytics-page.test.tsx.
+ */
+import { a2aAgentKind } from '@/lib/a2a/agent-kind';
+import { WEB_CHAT_SOURCE_SQL } from '@/lib/kuzmich/chat-source';
+
+export const CHANNEL_DAYS = 30;
+export const TREND_DAYS = 14;
+
+export interface ChannelStats { chats: number; msgs: number; last: string | null }
+
+export interface KuzmichChannels {
+  /** null — источник не прочитался. */
+  telegram: ChannelStats | null;
+  max: ChannelStats | null;
+  whatsapp: ChannelStats | null;
+  web: ChannelStats | null;
+  widget: ChannelStats | null;
+  a2a: ChannelStats | null;
+  /** Наши проверки и реестры за окно — в каналы не входят. */
+  probes: { web: number | null; a2a: number | null };
+}
+
+export interface TrendRow { day: string; telegram: number; max: number; web: number }
+
+export const MESSENGER_CHANNELS_SQL = `
+  SELECT CASE WHEN platform IN ('max', 'whatsapp') THEN platform ELSE 'telegram' END AS channel,
+         COUNT(DISTINCT chat_id) FILTER (WHERE role = 'user' AND created_at >= NOW() - INTERVAL '${CHANNEL_DAYS} days')::int AS chats,
+         COUNT(*) FILTER (WHERE role = 'user' AND created_at >= NOW() - INTERVAL '${CHANNEL_DAYS} days')::int AS msgs,
+         to_json(MAX(created_at) FILTER (WHERE role = 'user'))#>>'{}' AS last
+    FROM tg_conversations
+   WHERE mode IS DISTINCT FROM 'admin'
+   GROUP BY 1`;
+
+export const WEB_CHANNELS_SQL = `
+  SELECT ${WEB_CHAT_SOURCE_SQL} AS channel,
+         COUNT(*) FILTER (WHERE updated_at >= NOW() - INTERVAL '${CHANNEL_DAYS} days')::int AS chats,
+         COALESCE(SUM(user_message_count) FILTER (WHERE updated_at >= NOW() - INTERVAL '${CHANNEL_DAYS} days'), 0)::int AS msgs,
+         to_json(MAX(updated_at))#>>'{}' AS last
+    FROM chat_sessions
+   WHERE user_message_count > 0
+   GROUP BY 1`;
+
+export const A2A_CHANNEL_SQL = `
+  SELECT agent, ua_family, is_self,
+         COUNT(DISTINCT COALESCE(context_key, 'row:' || id::text)) FILTER (WHERE created_at >= NOW() - INTERVAL '${CHANNEL_DAYS} days')::int AS chats,
+         COUNT(*) FILTER (WHERE created_at >= NOW() - INTERVAL '${CHANNEL_DAYS} days')::int AS msgs,
+         to_json(MAX(created_at))#>>'{}' AS last
+    FROM a2a_dialogs
+   GROUP BY 1, 2, 3`;
+
+/** Сообщения людей по камчатским дням; у сайта день — последнего сообщения чата. */
+export const CHANNEL_TREND_SQL = `
+  WITH d AS (
+    SELECT (created_at AT TIME ZONE 'Asia/Kamchatka')::date AS day,
+           CASE WHEN platform IN ('max', 'whatsapp') THEN platform ELSE 'telegram' END AS channel, 1 AS n
+      FROM tg_conversations
+     WHERE role = 'user' AND mode IS DISTINCT FROM 'admin' AND created_at >= NOW() - INTERVAL '${TREND_DAYS} days'
+    UNION ALL
+    SELECT (updated_at AT TIME ZONE 'Asia/Kamchatka')::date, ${WEB_CHAT_SOURCE_SQL}, user_message_count
+      FROM chat_sessions
+     WHERE updated_at >= NOW() - INTERVAL '${TREND_DAYS} days'
+  )
+  SELECT to_char(day, 'DD.MM') AS day,
+         COALESCE(SUM(n) FILTER (WHERE channel = 'telegram'), 0)::int AS telegram,
+         COALESCE(SUM(n) FILTER (WHERE channel = 'max'), 0)::int AS max,
+         COALESCE(SUM(n) FILTER (WHERE channel = 'web'), 0)::int AS web
+    FROM d
+   WHERE channel IN ('telegram', 'max', 'web')
+   GROUP BY d.day
+   ORDER BY d.day`;
+
+interface Row { channel: string; chats: number; msgs: number; last: string | null }
+interface A2aRow { agent: string; ua_family: string; is_self: boolean; chats: number; msgs: number; last: string | null }
+
+const EMPTY: ChannelStats = { chats: 0, msgs: 0, last: null };
+
+/** Собрать каналы из трёх чтений; непрочитанное чтение — null у своих каналов. */
+export function buildChannels(messengers: Row[] | null, web: Row[] | null, a2a: A2aRow[] | null): KuzmichChannels {
+  const pick = (rows: Row[] | null, name: string): ChannelStats | null => {
+    if (!rows) return null;
+    const r = rows.find((x) => x.channel === name);
+    return r ? { chats: r.chats, msgs: r.msgs, last: r.last } : EMPTY;
+  };
+  const agents = a2a?.map((r) => ({ ...r, kind: a2aAgentKind(r.agent, r.ua_family, r.is_self) })) ?? null;
+  const external = agents?.filter((r) => r.kind === 'external') ?? null;
+  return {
+    telegram: pick(messengers, 'telegram'),
+    max: pick(messengers, 'max'),
+    whatsapp: pick(messengers, 'whatsapp'),
+    web: pick(web, 'web'),
+    widget: pick(web, 'widget'),
+    a2a: external && {
+      chats: external.reduce((n, r) => n + r.chats, 0),
+      msgs: external.reduce((n, r) => n + r.msgs, 0),
+      last: external.reduce<string | null>((m, r) => (r.last && (!m || Date.parse(r.last) > Date.parse(m)) ? r.last : m), null),
+    },
+    probes: {
+      web: web ? pick(web, 'probe')!.chats : null,
+      a2a: agents && agents.filter((r) => r.kind !== 'external').reduce((n, r) => n + r.chats, 0),
+    },
+  };
+}

@@ -1,245 +1,68 @@
 /**
  * GET /api/admin/ai-analytics
- * Аналитика Кузьмича по всем каналам: Telegram, Max, Сайт.
+ * Аналитика Кузьмича по каналам (lib/analytics/kuzmich-channels), память
+ * пользователей и источники перехода.
+ *
+ * Каждый источник читается отдельно: отказ одного не гасит страницу, но и
+ * нулём не становится — в ответе null, а имя источника в `failed`.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/auth/middleware';
 import { pool } from '@/lib/db-pool';
+import {
+  A2A_CHANNEL_SQL, CHANNEL_TREND_SQL, MESSENGER_CHANNELS_SQL, WEB_CHANNELS_SQL, buildChannels, type TrendRow,
+} from '@/lib/analytics/kuzmich-channels';
 
 export const dynamic = 'force-dynamic';
 
-/**
- * Обёртка запроса: при ошибке отдаёт пустые строки и пишет причину в errors —
- * чтобы один недоступный источник (нет таблицы/колонки на проде) не ронял всю
- * страницу «AI Кузьмич». Тот же приём устойчивости, что в /api/admin/dashboard.
- */
-async function safeRows<T>(
-  label: string,
-  errors: string[],
-  fn: () => Promise<{ rows: T[] }>,
-): Promise<{ rows: T[] }> {
-  try {
-    return await fn();
-  } catch (e) {
-    errors.push(`${label}: ${e instanceof Error ? e.message : String(e)}`);
-    return { rows: [] };
-  }
-}
-
 export async function GET(req: NextRequest) {
-  try {
-    const auth = await requireAdmin(req);
-    if (auth instanceof NextResponse) return auth;
+  const auth = await requireAdmin(req);
+  if (auth instanceof NextResponse) return auth;
 
-    const errors: string[] = [];
-
-    const [
-      tgStats,
-      tgTrend,
-      tgRatings,
-      webStats,
-      webTrend,
-      memoryStats,
-      actionsStats,
-      topActivities,
-    ] = await Promise.all([
-
-      // ── Telegram + Max статистика ────────────────────────────────────────────
-      safeRows<{
-        platform: string;
-        unique_chats: string;
-        total_msgs: string;
-        user_msgs: string;
-        last_msg: string;
-      }>('tgStats', errors, () => pool.query(`
-        SELECT
-          platform,
-          COUNT(DISTINCT chat_id)::text                  AS unique_chats,
-          COUNT(*)::text                                 AS total_msgs,
-          COUNT(*) FILTER (WHERE role = 'user')::text    AS user_msgs,
-          MAX(created_at)::text                          AS last_msg
-        FROM tg_conversations
-        WHERE created_at >= NOW() - INTERVAL '30 days'
-        GROUP BY platform
-      `)),
-
-      // ── Тренд Telegram+Max за 14 дней ────────────────────────────────────────
-      safeRows<{ day: string; platform: string; chats: string; msgs: string }>('tgTrend', errors, () => pool.query(`
-        SELECT
-          TO_CHAR(DATE_TRUNC('day', created_at), 'DD.MM') AS day,
-          platform,
-          COUNT(DISTINCT chat_id)::text                   AS chats,
-          COUNT(*) FILTER (WHERE role = 'user')::text     AS msgs
-        FROM tg_conversations
-        WHERE created_at >= NOW() - INTERVAL '14 days'
-        GROUP BY DATE_TRUNC('day', created_at), platform
-        ORDER BY DATE_TRUNC('day', created_at)
-      `)),
-
-      // ── Рейтинги (👍/👎) ──────────────────────────────────────────────────────
-      safeRows<{ rating: string; cnt: string }>('tgRatings', errors, () => pool.query(`
-        SELECT rating::text, COUNT(*)::text AS cnt
-        FROM tg_ratings
-        GROUP BY rating
-      `)),
-
-      // ── Сайт: статистика chat_sessions ───────────────────────────────────────
-      safeRows<{
-        total: string; authenticated: string; guests: string;
-        avg_messages: string; total_messages: string;
-      }>('webStats', errors, () => pool.query(`
-        SELECT
-          COUNT(*)                                              AS total,
-          COUNT(*) FILTER (WHERE is_authenticated = true)      AS authenticated,
-          COUNT(*) FILTER (WHERE is_authenticated = false)      AS guests,
-          ROUND(AVG(user_message_count), 1)                    AS avg_messages,
-          SUM(user_message_count)                              AS total_messages
-        FROM chat_sessions
-        WHERE created_at >= NOW() - INTERVAL '30 days'
-      `)),
-
-      // ── Тренд сайта за 14 дней ───────────────────────────────────────────────
-      safeRows<{ day: string; total: string; auth: string }>('webTrend', errors, () => pool.query(`
-        SELECT
-          TO_CHAR(DATE_TRUNC('day', created_at), 'DD.MM') AS day,
-          COUNT(*)                                         AS total,
-          COUNT(*) FILTER (WHERE is_authenticated = true) AS auth
-        FROM chat_sessions
-        WHERE created_at >= NOW() - INTERVAL '14 days'
-        GROUP BY DATE_TRUNC('day', created_at)
-        ORDER BY DATE_TRUNC('day', created_at)
-      `)),
-
-      // ── Память пользователей ─────────────────────────────────────────────────
-      safeRows<{
-        total_with_memory: string; with_notes: string; avg_sessions: string;
-      }>('memoryStats', errors, () => pool.query(`
-        SELECT
-          COUNT(*)                                          AS total_with_memory,
-          COUNT(*) FILTER (WHERE ai_notes IS NOT NULL
-            AND ai_notes != '')                             AS with_notes,
-          ROUND(AVG(sessions_count), 1)                    AS avg_sessions
-        FROM user_ai_memory
-      `)),
-
-      // ── События AI за 30 дней ────────────────────────────────────────────────
-      safeRows<{ action_type: string; cnt: string }>('actionsStats', errors, () => pool.query(`
-        SELECT action_type, COUNT(*) AS cnt
-        FROM ai_actions_log
-        WHERE created_at >= NOW() - INTERVAL '30 days'
-          AND action_type IN (
-            'payment_confirmed', 'booking_created', 'tour_recommended',
-            'vision_analysis', 'memory_synth', 'lead_qualified',
-            'chat_limit_reached'
-          )
-        GROUP BY action_type
-        ORDER BY cnt DESC
-      `)),
-
-      // ── Топ активностей из памяти ─────────────────────────────────────────────
-      safeRows<{ activity: string; cnt: string }>('topActivities', errors, () => pool.query(`
-        SELECT UNNEST(preferred_activities) AS activity, COUNT(*) AS cnt
-        FROM user_ai_memory
-        WHERE preferred_activities IS NOT NULL
-        GROUP BY activity
-        ORDER BY cnt DESC
-        LIMIT 8
-      `)),
-    ]);
-
-    // UTM (опционально, migration 136)
-    const utmSources: Array<{ source: string; cnt: number }> = [];
+  const failed: string[] = [];
+  const read = async <T extends object>(label: string, sql: string): Promise<T[] | null> => {
     try {
-      const { rows } = await pool.query<{ source: string; cnt: string }>(`
-        SELECT utm_source AS source, COUNT(*) AS cnt
+      return (await pool.query<T>(sql)).rows;
+    } catch (e) {
+      const code = (e as { code?: unknown })?.code;
+      console.error('[ai-analytics] источник не прочитан:', label, 'SQLSTATE', typeof code === 'string' ? code : 'нет');
+      failed.push(label);
+      return null;
+    }
+  };
+
+  type Row = NonNullable<Parameters<typeof buildChannels>[0]>[number];
+  type A2aRow = NonNullable<Parameters<typeof buildChannels>[2]>[number];
+  const [messengers, web, a2a, trend, memory, topActivities, utmSources] = await Promise.all([
+    read<Row>('Telegram и MAX', MESSENGER_CHANNELS_SQL),
+    read<Row>('Сайт и виджеты', WEB_CHANNELS_SQL),
+    read<A2aRow>('ИИ-агенты', A2A_CHANNEL_SQL),
+    read<TrendRow>('Сообщения по дням', CHANNEL_TREND_SQL),
+    read<{ total: number; with_notes: number; avg_sessions: number }>('Память', `
+      SELECT COUNT(*)::int AS total,
+             COUNT(*) FILTER (WHERE ai_notes IS NOT NULL AND ai_notes <> '')::int AS with_notes,
+             COALESCE(ROUND(AVG(sessions_count), 1), 0)::float AS avg_sessions
+        FROM user_ai_memory`),
+    read<{ activity: string; cnt: number }>('Интересы', `
+      SELECT UNNEST(preferred_activities) AS activity, COUNT(*)::int AS cnt
+        FROM user_ai_memory
+       WHERE preferred_activities IS NOT NULL
+       GROUP BY activity ORDER BY cnt DESC, activity LIMIT 8`),
+    read<{ source: string; cnt: number }>('Источники', `
+      SELECT utm_source AS source, COUNT(*)::int AS cnt
         FROM chat_sessions
-        WHERE created_at >= NOW() - INTERVAL '30 days'
-          AND utm_source IS NOT NULL
-        GROUP BY utm_source
-        ORDER BY cnt DESC
-        LIMIT 8
-      `);
-      utmSources.push(...rows.map(r => ({ source: r.source, cnt: parseInt(r.cnt, 10) })));
-    } catch { /* migration 136 not applied yet */ }
+       WHERE created_at >= NOW() - INTERVAL '30 days' AND utm_source IS NOT NULL
+       GROUP BY utm_source ORDER BY cnt DESC, source LIMIT 8`),
+  ]);
 
-    // ── Build channel map ─────────────────────────────────────────────────────
-    interface ChannelStats {
-      uniqueChats: number;
-      totalMsgs: number;
-      userMsgs: number;
-      lastMsg: string | null;
-    }
-    const channels: Record<string, ChannelStats> = {
-      telegram: { uniqueChats: 0, totalMsgs: 0, userMsgs: 0, lastMsg: null },
-      max:      { uniqueChats: 0, totalMsgs: 0, userMsgs: 0, lastMsg: null },
-    };
-    for (const row of tgStats.rows) {
-      const key = row.platform === 'max' ? 'max' : 'telegram';
-      channels[key] = {
-        uniqueChats: parseInt(row.unique_chats, 10),
-        totalMsgs:   parseInt(row.total_msgs, 10),
-        userMsgs:    parseInt(row.user_msgs, 10),
-        lastMsg:     row.last_msg,
-      };
-    }
-
-    // ── Ratings breakdown ─────────────────────────────────────────────────────
-    let thumbsUp = 0;
-    let thumbsDown = 0;
-    for (const r of tgRatings.rows) {
-      const n = parseInt(r.rating, 10);
-      const cnt = parseInt(r.cnt, 10);
-      if (n >= 4) thumbsUp += cnt;
-      else thumbsDown += cnt;
-    }
-
-    // ── Web sessions ──────────────────────────────────────────────────────────
-    const s = webStats.rows[0] ?? {};
-    const m = memoryStats.rows[0] ?? {};
-
-    const actionsMap: Record<string, number> = {};
-    for (const row of actionsStats.rows) {
-      actionsMap[row.action_type] = parseInt(row.cnt, 10);
-    }
-
-    return NextResponse.json({
-      channels,
-      tgTrend: tgTrend.rows.map(r => ({
-        day:      r.day,
-        platform: r.platform,
-        chats:    parseInt(r.chats, 10),
-        msgs:     parseInt(r.msgs, 10),
-      })),
-      ratings: { thumbsUp, thumbsDown },
-      sessions: {
-        total:         parseInt(s.total ?? '0', 10),
-        authenticated: parseInt(s.authenticated ?? '0', 10),
-        guests:        parseInt(s.guests ?? '0', 10),
-        avgMessages:   parseFloat(s.avg_messages ?? '0'),
-        totalMessages: parseInt(s.total_messages ?? '0', 10),
-      },
-      webTrend: webTrend.rows.map(r => ({
-        day:  r.day,
-        total: parseInt(r.total, 10),
-        auth:  parseInt(r.auth, 10),
-      })),
-      memory: {
-        totalWithMemory: parseInt(m.total_with_memory ?? '0', 10),
-        withNotes:       parseInt(m.with_notes ?? '0', 10),
-        avgSessions:     parseFloat(m.avg_sessions ?? '0'),
-      },
-      actions: actionsMap,
-      topActivities: topActivities.rows.map(r => ({
-        activity: r.activity,
-        cnt: parseInt(r.cnt, 10),
-      })),
-      utmSources,
-      ...(errors.length > 0 ? { _errors: errors } : {}),
-    });
-
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Ошибка';
-    return NextResponse.json({ error: msg }, { status: 500 });
-  }
+  const m = memory?.[0];
+  return NextResponse.json({
+    channels: buildChannels(messengers, web, a2a),
+    trend,
+    memory: m ? { totalWithMemory: m.total, withNotes: m.with_notes, avgSessions: m.avg_sessions } : null,
+    topActivities,
+    utmSources,
+    failed,
+  });
 }

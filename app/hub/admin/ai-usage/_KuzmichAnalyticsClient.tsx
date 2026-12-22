@@ -2,42 +2,22 @@
 
 import { useEffect, useState, useCallback } from 'react';
 import {
-  MessageSquare, Users, Brain, CreditCard, RefreshCw,
-  TrendingUp, Sparkles, BarChart2, Activity, ThumbsUp, ThumbsDown, Globe,
-  ChevronDown, ChevronRight, Send, User, Copy, Check, type LucideIcon,
+  MessageSquare, Users, Brain, RefreshCw, TrendingUp, Sparkles, Globe, ChevronDown, ChevronRight, Send, User, Copy, Check, Bot, type LucideIcon,
 } from 'lucide-react';
 import { surfaceLine, type WebChatSource } from '@/lib/kuzmich/chat-source';
+import type { ChannelStats, KuzmichChannels, TrendRow } from '@/lib/analytics/kuzmich-channels';
 import type { DaySummary } from '@/lib/analytics/day-summary-types';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-interface ChannelStats {
-  uniqueChats: number;
-  totalMsgs: number;
-  userMsgs: number;
-  lastMsg: string | null;
-}
-
 interface AnalyticsData {
-  channels: Record<string, ChannelStats>;
-  tgTrend: Array<{ day: string; platform: string; chats: number; msgs: number }>;
-  ratings: { thumbsUp: number; thumbsDown: number };
-  sessions: {
-    total: number;
-    authenticated: number;
-    guests: number;
-    avgMessages: number;
-    totalMessages: number;
-  };
-  webTrend: Array<{ day: string; total: number; auth: number }>;
-  memory: {
-    totalWithMemory: number;
-    withNotes: number;
-    avgSessions: number;
-  };
-  actions: Record<string, number>;
-  topActivities: Array<{ activity: string; cnt: number }>;
-  utmSources: Array<{ source: string; cnt: number }>;
+  channels: KuzmichChannels;
+  trend: TrendRow[] | null;
+  memory: { totalWithMemory: number; withNotes: number; avgSessions: number } | null;
+  topActivities: Array<{ activity: string; cnt: number }> | null;
+  utmSources: Array<{ source: string; cnt: number }> | null;
+  /** Источники, которые не прочитались: их числа — «не прочиталось», а не ноль. */
+  failed: string[];
 }
 
 interface TgChat {
@@ -169,100 +149,58 @@ function StatCard({
   );
 }
 
-function MiniBar({ data, keyFn, valueFn, colorFn }: {
-  data: unknown[];
-  keyFn: (d: unknown) => string;
-  valueFn: (d: unknown) => number;
-  colorFn?: (d: unknown) => string;
-}) {
-  if (!data.length) return <p className="text-xs text-[var(--text-muted)]">Нет данных</p>;
-  const max = Math.max(...data.map(d => valueFn(d)), 1);
-  return (
-    <div className="flex items-end gap-1 h-20 w-full">
-      {data.map(d => (
-        <div key={keyFn(d)} className="flex-1 flex flex-col items-center gap-0.5 group">
-          <div className="relative w-full flex flex-col justify-end" style={{ height: 64 }}>
-            <div
-              className="w-full rounded-t transition-all"
-              style={{
-                height: `${Math.max(4, (valueFn(d) / max) * 100)}%`,
-                background: colorFn ? colorFn(d) : 'var(--accent)',
-                opacity: 0.7,
-              }}
-            />
-          </div>
-          <span className="text-[9px] text-[var(--text-muted)] leading-none">{keyFn(d)}</span>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-const ACTION_LABELS: Record<string, string> = {
-  payment_confirmed:  'Оплаты СБП',
-  booking_created:    'Бронирований',
-  tour_recommended:   'Рекомендаций',
-  vision_analysis:    'Анализ фото',
-  memory_synth:       'Синтез памяти',
-  lead_qualified:     'Квалиф. лидов',
-  chat_limit_reached: 'Лимит гостей',
-};
-
-const ACTION_COLORS: Record<string, string> = {
-  payment_confirmed:  'text-[var(--success)]',
-  booking_created:    'text-[var(--ocean)]',
-  tour_recommended:   'text-[var(--accent)]',
-  vision_analysis:    'text-[var(--warning)]',
-  memory_synth:       'text-[var(--text-secondary)]',
-  lead_qualified:     'text-[var(--ocean)]',
-  chat_limit_reached: 'text-[var(--text-muted)]',
-};
-
 function fmtDate(iso: string | null): string {
   if (!iso) return 'нет';
-  return new Date(iso).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  return new Date(iso).toLocaleString('ru-RU', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
 // ─── Channel card ─────────────────────────────────────────────────────────────
 
-const CHANNEL_META: Record<string, { label: string; color: string; mark: string | LucideIcon }> = {
+const CHANNEL_META = {
   telegram: { label: 'Telegram', color: 'var(--ocean)',   mark: Send },
-  max:      { label: 'Max',      color: 'var(--accent)',  mark: 'M' },
-  web:      { label: 'Сайт',    color: 'var(--success)', mark: Globe },
-};
+  max:      { label: 'MAX',      color: 'var(--accent)',  mark: 'M' },
+  web:      { label: 'Сайт',     color: 'var(--success)', mark: Globe },
+  widget:   { label: 'Виджеты на сайтах партнёров', color: 'var(--purple)', mark: MessageSquare },
+  a2a:      { label: 'ИИ-агенты (A2A)', color: 'var(--warning)', mark: Bot },
+  whatsapp: { label: 'WhatsApp', color: 'var(--text-secondary)', mark: 'W' },
+} satisfies Record<string, { label: string; color: string; mark: string | LucideIcon }>;
 
-function ChannelCard({ id, stats }: { id: string; stats: ChannelStats }) {
-  const meta = CHANNEL_META[id] ?? { label: id, color: 'var(--text-secondary)', mark: '?' };
+function ChannelCard({ id, stats }: { id: keyof typeof CHANNEL_META; stats: ChannelStats | null }) {
+  const meta = CHANNEL_META[id];
+  const Mark = meta.mark;
+  const cells = stats && [
+    [stats.chats.toLocaleString('ru-RU'), 'чатов'],
+    [stats.msgs.toLocaleString('ru-RU'), 'сообщений'],
+    [stats.chats > 0 ? (stats.msgs / stats.chats).toFixed(1) : '—', 'в среднем на чат'],
+  ];
   return (
-    <div className="ds-card p-5 flex flex-col gap-3">
+    <div className="ds-card p-5 flex flex-col gap-3" data-channel={id}>
       <div className="flex items-center gap-2">
         <div
-          className="w-8 h-8 rounded-lg flex items-center justify-center text-sm font-bold text-white shrink-0"
-          style={{ background: meta.color }}
+          className="w-8 h-8 rounded-lg flex items-center justify-center text-sm font-semibold shrink-0 border"
+          style={{ borderColor: meta.color, color: meta.color }}
         >
-          {typeof meta.mark === 'string' ? meta.mark : <meta.mark size={16} aria-hidden />}
+          {typeof Mark === 'string' ? Mark : <Mark size={16} aria-hidden />}
         </div>
         <span className="font-semibold text-sm" style={{ color: 'var(--text-primary)' }}>{meta.label}</span>
       </div>
-      <div className="grid grid-cols-3 gap-2 text-center">
-        <div>
-          <p className="text-xl font-bold" style={{ color: meta.color }}>{stats.uniqueChats.toLocaleString('ru-RU')}</p>
-          <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>чатов</p>
-        </div>
-        <div>
-          <p className="text-xl font-bold" style={{ color: 'var(--text-primary)' }}>{stats.userMsgs.toLocaleString('ru-RU')}</p>
-          <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>сообщений</p>
-        </div>
-        <div>
-          <p className="text-xl font-bold" style={{ color: 'var(--text-primary)' }}>
-            {stats.uniqueChats > 0 ? (stats.userMsgs / stats.uniqueChats).toFixed(1) : '0'}
+      {cells ? (
+        <>
+          <div className="grid grid-cols-3 gap-2 text-center">
+            {cells.map(([value, label]) => (
+              <div key={label}>
+                <p className="text-2xl font-semibold" style={{ color: 'var(--text-primary)' }}>{value}</p>
+                <p className="text-xs" style={{ color: 'var(--text-muted)' }}>{label}</p>
+              </div>
+            ))}
+          </div>
+          <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+            {stats.last ? `Последнее сообщение: ${fmtDate(stats.last)}` : 'Сообщений в базе нет'}
           </p>
-          <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>сред./чат</p>
-        </div>
-      </div>
-      <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-        Последний: {fmtDate(stats.lastMsg)}
-      </p>
+        </>
+      ) : (
+        <p className="text-sm" style={{ color: 'var(--danger)' }}>Не прочиталось — это не ноль</p>
+      )}
     </div>
   );
 }
@@ -559,14 +497,14 @@ export default function AIAnalyticsClient() {
     <div className="ds-page py-8 space-y-8">
 
       {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="min-w-0">
           <h1 className="ds-h1 flex items-center gap-2">
-            <Sparkles className="w-6 h-6 text-[var(--accent)]" />
+            <Sparkles className="w-6 h-6 shrink-0 text-[var(--accent)]" />
             Аналитика Кузьмича
           </h1>
           <p className="text-sm text-[var(--text-secondary)] mt-1">
-            Все каналы: Telegram, Max, Сайт — последние 30 дней
+            Кто писал Кузьмичу по каналам — последние 30 дней
           </p>
         </div>
         <div className="flex items-center gap-3">
@@ -598,183 +536,85 @@ export default function AIAnalyticsClient() {
       )}
 
       {data && (() => {
-        const tg  = data.channels['telegram'] ?? { uniqueChats: 0, totalMsgs: 0, userMsgs: 0, lastMsg: null };
-        const max = data.channels['max']      ?? { uniqueChats: 0, totalMsgs: 0, userMsgs: 0, lastMsg: null };
-        const web: ChannelStats = {
-          uniqueChats: data.sessions.total,
-          totalMsgs:   data.sessions.totalMessages,
-          userMsgs:    data.sessions.totalMessages,
-          lastMsg:     null,
-        };
-
-        // Aggregate for totals
-        const totalChats = tg.uniqueChats + max.uniqueChats + data.sessions.total;
-        const totalMsgs  = tg.userMsgs + max.userMsgs + data.sessions.totalMessages;
-        const ratingTotal = data.ratings.thumbsUp + data.ratings.thumbsDown;
-        const ratingPct   = ratingTotal > 0 ? Math.round((data.ratings.thumbsUp / ratingTotal) * 100) : null;
-
-        // Build TG trend pivot: days × platform
-        type TrendDay = { day: string; telegram: number; max: number };
-        const trendMap = new Map<string, TrendDay>();
-        for (const row of data.tgTrend) {
-          if (!trendMap.has(row.day)) trendMap.set(row.day, { day: row.day, telegram: 0, max: 0 });
-          const entry = trendMap.get(row.day)!;
-          if (row.platform === 'max') entry.max += row.msgs;
-          else entry.telegram += row.msgs;
-        }
-        const trendDays = Array.from(trendMap.values());
+        const c = data.channels;
+        const people = [c.telegram, c.max, c.whatsapp, c.web, c.widget];
+        const known = people.every((x) => x !== null);
+        const sum = (k: 'chats' | 'msgs') => people.reduce((n, x) => n + (x?.[k] ?? 0), 0).toLocaleString('ru-RU');
+        const probes = [
+          c.probes.web === null ? null : `чатов сайта — ${c.probes.web}`,
+          c.probes.a2a === null ? null : `диалогов A2A — ${c.probes.a2a}`,
+        ].filter(Boolean).join(', ');
+        const peak = Math.max(...(data.trend ?? []).map((d) => d.telegram + d.max + d.web), 1);
 
         return (
           <>
-            {/* Channel cards */}
+            {data.failed.length > 0 && (
+              <div className="ds-card p-4 text-sm" role="alert" style={{ color: 'var(--danger)' }}>
+                Не прочиталось: {data.failed.join(', ')}. Нажмите «Обновить».
+              </div>
+            )}
+
             <section className="space-y-3">
               <h2 className="ds-h2">Каналы</h2>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <ChannelCard id="telegram" stats={tg} />
-                <ChannelCard id="max"      stats={max} />
-                <ChannelCard id="web"      stats={web} />
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                <ChannelCard id="telegram" stats={c.telegram} />
+                <ChannelCard id="max"      stats={c.max} />
+                <ChannelCard id="web"      stats={c.web} />
+                <ChannelCard id="widget"   stats={c.widget} />
+                <ChannelCard id="a2a"      stats={c.a2a} />
+                {c.whatsapp?.last && <ChannelCard id="whatsapp" stats={c.whatsapp} />}
               </div>
+              <p className="text-xs text-[var(--text-muted)]">
+                Считаются сообщения, на которые отвечает Кузьмич; нажатия кнопок меню в Telegram и MAX сюда не входят.
+                {probes && ` Наши автоматические проверки в числа не входят: ${probes}.`}
+              </p>
             </section>
 
-            {/* Summary stats */}
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-              <StatCard icon={MessageSquare} label="Всего чатов (30 дн.)" value={totalChats.toLocaleString('ru-RU')} sub={`${totalMsgs.toLocaleString()} сообщений`} color="accent" />
-              <StatCard icon={Users}         label="С памятью AI"         value={data.memory.totalWithMemory} sub={`${data.memory.withNotes} с заметками`} color="ocean" />
-              <StatCard icon={ThumbsUp}      label="Лайков" value={data.ratings.thumbsUp} sub={ratingPct != null ? `${ratingPct}% позитивных` : 'нет оценок'} color="success" />
-              <StatCard icon={Brain}         label="Сред. сессий/юзер" value={data.memory.avgSessions.toFixed(1)} sub="повторные визиты" color="warning" />
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <StatCard icon={MessageSquare} label="Чатов с людьми за 30 дней" value={known ? sum('chats') : 'не прочиталось'} sub={known ? `${sum('msgs')} сообщений` : undefined} color="accent" />
+              <StatCard icon={Users} label="Людей с памятью Кузьмича" value={data.memory ? data.memory.totalWithMemory : 'не прочиталось'} sub={data.memory ? `${data.memory.withNotes} с заметками` : undefined} color="ocean" />
+              <StatCard icon={Brain} label="Сессий на человека" value={data.memory ? data.memory.avgSessions.toFixed(1) : 'не прочиталось'} sub="среди людей с памятью" color="warning" />
             </div>
 
-            {/* Trend + Actions */}
-            <div className="grid md:grid-cols-2 gap-6">
-
-              {/* TG/Max trend */}
-              <div className="ds-card p-5">
-                <h2 className="ds-h2 flex items-center gap-2 mb-4">
-                  <TrendingUp size={16} className="text-[var(--accent)]" />
-                  Сообщения TG + Max по дням
-                </h2>
-                <div className="mb-3 flex items-center gap-4 text-xs text-[var(--text-muted)]">
-                  <span className="flex items-center gap-1.5">
-                    <span className="w-2.5 h-2.5 rounded inline-block" style={{ background: 'var(--ocean)' }} />
-                    Telegram
+            <div className="ds-card p-5">
+              <h2 className="ds-h2 flex items-center gap-2 mb-4">
+                <TrendingUp size={16} className="text-[var(--accent)]" />
+                Сообщения людей по дням
+              </h2>
+              <div className="mb-3 flex flex-wrap items-center gap-4 text-xs text-[var(--text-muted)]">
+                {(['telegram', 'max', 'web'] as const).map((k) => (
+                  <span key={k} className="flex items-center gap-1.5">
+                    <span className="w-2.5 h-2.5 rounded inline-block" style={{ background: CHANNEL_META[k].color }} />
+                    {CHANNEL_META[k].label}
                   </span>
-                  <span className="flex items-center gap-1.5">
-                    <span className="w-2.5 h-2.5 rounded inline-block" style={{ background: 'var(--accent)' }} />
-                    Max
-                  </span>
-                </div>
-                {trendDays.length === 0 ? (
-                  <p className="text-xs" style={{ color: 'var(--text-muted)' }}>Нет данных за 14 дней</p>
-                ) : (
-                  <div className="flex items-end gap-1 h-20 w-full">
-                    {trendDays.map(d => {
-                      const total = d.telegram + d.max;
-                      const maxVal = Math.max(...trendDays.map(x => x.telegram + x.max), 1);
-                      return (
-                        <div key={d.day} className="flex-1 flex flex-col items-center gap-0.5 group">
-                          <div className="relative w-full flex flex-col justify-end overflow-hidden rounded-t" style={{ height: 64 }}>
-                            <div className="absolute bottom-0 w-full" style={{
-                              height: `${Math.max(4, (total / maxVal) * 100)}%`,
-                              background: 'var(--ocean)', opacity: 0.3,
-                            }} />
-                            <div className="absolute bottom-0 w-full" style={{
-                              height: `${Math.max(0, (d.max / maxVal) * 100)}%`,
-                              background: 'var(--accent)', opacity: 0.7,
-                            }} />
-                          </div>
-                          <span className="text-[9px] text-[var(--text-muted)] leading-none">{d.day}</span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
+                ))}
               </div>
-
-              {/* Actions */}
-              <div className="ds-card p-5">
-                <h2 className="ds-h2 flex items-center gap-2 mb-4">
-                  <BarChart2 size={16} className="text-[var(--ocean)]" />
-                  Ключевые события AI
-                </h2>
-                {Object.keys(data.actions).length === 0 ? (
-                  <p className="text-xs text-[var(--text-muted)]">Нет событий за период</p>
-                ) : (
-                  <div className="space-y-2.5">
-                    {Object.entries(ACTION_LABELS).map(([key, label]) => {
-                      const cnt = data.actions[key] ?? 0;
-                      return (
-                        <div key={key} className="flex items-center justify-between">
-                          <span className="text-sm text-[var(--text-secondary)]">{label}</span>
-                          <span className={`text-sm font-semibold ${ACTION_COLORS[key] ?? ''}`}>
-                            {cnt.toLocaleString('ru-RU')}
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Ratings row */}
-            <div className="grid md:grid-cols-2 gap-6">
-              {/* Ratings */}
-              <div className="ds-card p-5">
-                <h2 className="ds-h2 flex items-center gap-2 mb-4">
-                  <Activity size={16} className="text-[var(--success)]" />
-                  Оценки в Telegram/Max
-                </h2>
-                <div className="flex items-center gap-6">
-                  <div className="flex items-center gap-2">
-                    <ThumbsUp className="w-5 h-5 text-[var(--success)]" />
-                    <span className="text-2xl font-bold text-[var(--success)]">{data.ratings.thumbsUp}</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <ThumbsDown className="w-5 h-5 text-[var(--danger)]" />
-                    <span className="text-2xl font-bold text-[var(--danger)]">{data.ratings.thumbsDown}</span>
-                  </div>
-                  {ratingPct != null && (
-                    <div className="flex-1">
-                      <div className="h-2 rounded-full overflow-hidden" style={{ background: 'var(--bg-hover)' }}>
-                        <div className="h-full rounded-full" style={{ width: `${ratingPct}%`, background: 'var(--success)' }} />
+              {data.trend === null ? (
+                <p className="text-sm" style={{ color: 'var(--danger)' }}>Не прочиталось — это не ноль</p>
+              ) : data.trend.length === 0 ? (
+                <p className="text-sm text-[var(--text-muted)]">За 14 дней люди не писали</p>
+              ) : (
+                <div className="flex items-end gap-1 w-full">
+                  {data.trend.map((d) => (
+                    <div key={d.day} className="flex-1 min-w-0 flex flex-col items-center gap-1"
+                      title={`${d.day}: Telegram ${d.telegram}, MAX ${d.max}, сайт ${d.web}`}>
+                      <div className="w-full flex flex-col justify-end rounded-t overflow-hidden" style={{ height: 64 }}>
+                        {(['web', 'max', 'telegram'] as const).map((k) => (
+                          <div key={k} style={{ height: `${(d[k] / peak) * 100}%`, background: CHANNEL_META[k].color }} />
+                        ))}
                       </div>
-                      <p className="text-xs mt-1" style={{ color: 'var(--text-muted)' }}>{ratingPct}% положительных</p>
+                      <span className="text-xs text-[var(--text-muted)] leading-none">{d.day.slice(0, 2)}</span>
                     </div>
-                  )}
+                  ))}
                 </div>
-              </div>
-
-              {/* Memory */}
-              <div className="ds-card p-5">
-                <h2 className="ds-h2 flex items-center gap-2 mb-4">
-                  <Brain size={16} className="text-[var(--ocean)]" />
-                  Память пользователей
-                </h2>
-                <div className="space-y-3">
-                  <div>
-                    <div className="flex justify-between text-xs mb-1" style={{ color: 'var(--text-muted)' }}>
-                      <span>С AI-заметками</span>
-                      <span>{data.memory.withNotes} / {data.memory.totalWithMemory}</span>
-                    </div>
-                    <div className="h-2 rounded-full overflow-hidden" style={{ background: 'var(--bg-hover)' }}>
-                      <div className="h-full rounded-full" style={{
-                        width: `${Math.round((data.memory.withNotes / Math.max(data.memory.totalWithMemory, 1)) * 100)}%`,
-                        background: 'var(--success)',
-                      }} />
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 p-3 rounded-lg" style={{ background: 'var(--bg-hover)' }}>
-                    <CreditCard size={14} className="text-[var(--success)] shrink-0" />
-                    <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                      Оплаты через Кузьмича: <strong style={{ color: 'var(--success)' }}>{(data.actions['payment_confirmed'] ?? 0).toLocaleString('ru-RU')}</strong>
-                    </p>
-                  </div>
-                </div>
-              </div>
+              )}
+              <p className="mt-3 text-xs text-[var(--text-muted)]">
+                Сутки по Камчатке, дни без сообщений не показаны. Чат на сайте стоит в дне последнего сообщения.
+              </p>
             </div>
 
             {/* Top interests */}
-            {data.topActivities.length > 0 && (
+            {data.topActivities && data.topActivities.length > 0 && (
               <div className="ds-card p-5">
                 <h2 className="ds-h2 flex items-center gap-2 mb-4">
                   <Sparkles size={16} className="text-[var(--warning)]" />
@@ -797,7 +637,7 @@ export default function AIAnalyticsClient() {
             <ChatsSection />
 
             {/* UTM Sources */}
-            {data.utmSources.length > 0 && (
+            {data.utmSources && data.utmSources.length > 0 && (
               <div className="ds-card p-5">
                 <h2 className="ds-h2 flex items-center gap-2 mb-4">
                   <Globe size={16} className="text-[var(--accent)]" />
@@ -805,7 +645,7 @@ export default function AIAnalyticsClient() {
                 </h2>
                 <div className="space-y-2">
                   {data.utmSources.map(({ source, cnt }) => {
-                    const maxCnt = data.utmSources[0]?.cnt ?? 1;
+                    const maxCnt = data.utmSources?.[0]?.cnt ?? 1;
                     return (
                       <div key={source} className="flex items-center gap-3">
                         <span className="text-xs w-24 truncate shrink-0" style={{ color: 'var(--text-secondary)' }}>{source}</span>

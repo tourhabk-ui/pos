@@ -313,6 +313,24 @@ withPg('числа суток в админке', () => {
       expect(list.a2aChats.map((c: { dialogKey: string; agent: string; kind: string; turns: number }) => [c.dialogKey, c.agent, c.kind, c.turns]))
         .toEqual([['ctx-1', 'TravelAgent/2.1', 'external', 2], [`row:${lone.rows[0].id}`, 'A2A-Registry-TaskProbe/1.0', 'registry', 1]]);
 
+      // Числа каналов (жалоба владельца 22.12) — те же строки, другим роутом:
+      // WhatsApp не затирает Telegram, виджет и проверка — не сайт, чат
+      // администратора с ботом и история tg_ в чатах сайта не считаются.
+      await pool.query(`INSERT INTO tg_conversations (chat_id, mode, role, content, platform) VALUES (900, 'admin', 'user', 'сводка', 'telegram')`);
+      await pool.query(`INSERT INTO tg_conversations (chat_id, mode, role, content, platform, created_at) VALUES (505, 'max', 'user', 'давно', 'max', NOW() - INTERVAL '90 days')`);
+      await session('tg_171', 4);
+      const analytics = await import('@/app/api/admin/ai-analytics/route');
+      const stats = await (await analytics.GET(new NextRequest('http://localhost/api/admin/ai-analytics'))).json();
+      expect(stats.failed).toEqual([]);
+      const nums = Object.fromEntries(['telegram', 'max', 'whatsapp', 'web', 'widget', 'a2a']
+        .map((k) => [k, [stats.channels[k].chats, stats.channels[k].msgs]]));
+      expect(nums).toEqual({ telegram: [3, 3], max: [1, 1], whatsapp: [1, 1], web: [1, 2], widget: [1, 1], a2a: [1, 2] });
+      expect(stats.channels.probes).toEqual({ web: 1, a2a: 1 });
+      expect(Number.isNaN(Date.parse(stats.channels.web.last))).toBe(false);
+      expect(stats.trend.reduce((n: number, d: { telegram: number }) => n + d.telegram, 0)).toBe(3);
+      await pool.query(`DELETE FROM tg_conversations WHERE chat_id IN (900, 505)`);
+      await pool.query(`DELETE FROM chat_sessions WHERE session_id = 'tg_171'`);
+
       const hist = await (await GET(new NextRequest('http://localhost/api/admin/ai-analytics/chats?chat_id=ctx-1&platform=a2a'))).json();
       expect(hist.messages.map((m: { role: string; content: string }) => [m.role, m.content])).toEqual([
         ['user', 'Какая погода на Авачинском?'], ['assistant', 'ответ на «Какая погода на Авачинском?»'],

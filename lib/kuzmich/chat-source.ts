@@ -17,6 +17,16 @@ export function webChatSource(sessionId: string): WebChatSource {
   return 'web';
 }
 
+/**
+ * То же правило для счёта в SQL. `tg_…` — история Telegram до перевода 15.10
+ * (миграция 1287 скопировала её в tg_conversations): сайтом она не была.
+ */
+export const WEB_CHAT_SOURCE_SQL = `CASE
+    WHEN session_id LIKE 'widget\\_%' THEN 'widget'
+    WHEN session_id LIKE 'safety-eval-%' THEN 'probe'
+    WHEN session_id LIKE 'tg\\_%' THEN 'old_telegram'
+    ELSE 'web' END`;
+
 /** Имена входов, на которых Кузьмич отвечает (lib/kuzmich/answer-timing, AnswerSurface). */
 export const SURFACE_LABELS: Record<string, string> = {
   web: 'сайт', 'web-stream': 'сайт', telegram: 'Telegram', max: 'MAX', widget: 'виджет', a2a: 'A2A', other: 'прочее',
