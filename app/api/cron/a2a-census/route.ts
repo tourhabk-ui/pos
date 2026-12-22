@@ -24,6 +24,16 @@
  * проверок, — отдельной строкой и без переноса в другой род: чьи они, перепись
  * не знает и так и говорит.
  *
+ * Перепись 22.12 (prod-check 215, #4488): закрытый по имени агент
+ * (Oliver-World-Agent-Network, lib/a2a/client-throttle, 13.12) дал 4723 строки
+ * за неделю — все наши отказы 403, записанные в журнал с ok = false, — и
+ * перепись показала их как «ошибки протокола» внешнего агента, а его самого
+ * первым среди внешних. Теперь NOT ok разложено на три столбца: отказ по
+ * чёрному списку (client_blocked), отказ по пределу (client_rate_limited) и
+ * настоящие ошибки протокола (protocol_errors — без кодов отказа). Коды — из
+ * lib/a2a/client-refusal-codes, теми же их не считает сводка суток. Внешние
+ * без отказанных — external_without_refused: спрос, а не наше «нет».
+ *
  * Сырых User-Agent и IP в журнале нет by construction; caller_hash наружу не
  * отдаётся — только число суточных ключей. Ничего не пишет ни при каком
  * аргументе. Запуск — рукой или из prod-check.json (род manual в
@@ -38,6 +48,7 @@ import { a2aAgentKind, type A2aAgentKind } from '@/lib/a2a/agent-kind';
 import { clientRegion, CHINA_REGION_LABEL } from '@/lib/mcp/china-clients';
 import { RU_REGION_LABEL } from '@/lib/mcp/ru-clients';
 import { WRITE_TOOL_NAMES, CHANGE_TOOL_NAMES } from '@/lib/mcp/public-tools';
+import { A2A_CLIENT_BLOCKED_CODE, A2A_CLIENT_RATE_LIMITED_CODE, A2A_CLIENT_REFUSAL_CODES } from '@/lib/a2a/client-refusal-codes';
 import { logText } from '@/lib/log/log-text';
 
 export const dynamic = 'force-dynamic';
@@ -52,6 +63,7 @@ export const CAVEATS = [
   'вызовы инструментов через MCP считает mcp-census; обходчиков визиток и манифестов — agent-entry-census',
   'external_tools — только сообщения A2A с вызовом инструмента (DataPart); вопросы текстом Кузьмичу в них не входят; tool: null — имя инструмента в журнал не записано',
   'named_like_ours — имя начинается с «vedar», в списке проверок его нет: чьи это программы, перепись не знает; в числе внешних они есть',
+  'client_blocked и client_rate_limited — наши отказы 403 и 429 по lib/a2a/client-throttle, в protocol_errors не входят; external_without_refused — внешние без этих отказов, как в сводке суток',
 ] as const;
 
 /** Имя как у наших программ. Это примета, а не род: `vedar-eval` стал проверкой по списку, не по ней. */
@@ -68,7 +80,12 @@ export interface A2aCensusAgentRow {
   completed: number;
   rejected: number;
   failed: number;
+  /** Ошибки A2A/JSON-RPC без наших отказов клиенту. */
   protocol_errors: number;
+  /** Отказ по чёрному списку имён (403, ClientBlocked). */
+  client_blocked: number;
+  /** Отказ по пределу на клиента (429, ClientRateLimited). */
+  client_rate_limited: number;
   card_reads: number;
   caller_days: number;
   first_seen: string;
@@ -99,7 +116,7 @@ interface Tally { agents: number; requests: number }
 const tally = (rows: ReadonlyArray<{ requests: number }>): Tally =>
   ({ agents: rows.length, requests: rows.reduce((s, r) => s + r.requests, 0) });
 
-const VOLUME_KEYS = ['requests', 'card_reads', 'protocol_errors', 'sends', 'text_sends', 'tool_sends', 'completed', 'rejected', 'failed'] as const;
+const VOLUME_KEYS = ['requests', 'card_reads', 'protocol_errors', 'client_blocked', 'client_rate_limited', 'sends', 'text_sends', 'tool_sends', 'completed', 'rejected', 'failed'] as const;
 type Volume = { agents: number } & Record<(typeof VOLUME_KEYS)[number], number>;
 
 /** Сумма по строкам агентов: запросы, чтения визитки, сообщения и их исходы. */
@@ -131,6 +148,12 @@ export function summarizeA2aAgents(rows: readonly A2aCensusAgentRow[]) {
   };
   const external = agents.filter((a) => a.kind === 'external');
   const likeOurs = external.filter((a) => NAMED_LIKE_OURS_RE.test(a.agent));
+  // Наши отказы клиенту (403/429) — не спрос: отдельной строкой, и внешние без них.
+  const refusedOf = (a: A2aCensusAgentRow) => a.client_blocked + a.client_rate_limited;
+  const refused = external.filter((a) => refusedOf(a) > 0);
+  const withoutRefused = external
+    .map((a) => ({ ...a, requests: a.requests - refusedOf(a) }))
+    .filter((a) => a.requests > 0);
   return {
     by_agent: agents,
     by_kind: byKind,
@@ -141,6 +164,14 @@ export function summarizeA2aAgents(rows: readonly A2aCensusAgentRow[]) {
       ...volume(likeOurs),
     },
     external_without_named_like_ours: volume(external.filter((a) => !NAMED_LIKE_OURS_RE.test(a.agent))),
+    external_refused: {
+      agents: refused.length,
+      requests: refused.reduce((s, a) => s + refusedOf(a), 0),
+      client_blocked: refused.reduce((s, a) => s + a.client_blocked, 0),
+      client_rate_limited: refused.reduce((s, a) => s + a.client_rate_limited, 0),
+      names: refused.map((a) => `${a.agent} (закрыт ${a.client_blocked}, предел ${a.client_rate_limited})`),
+    },
+    external_without_refused: volume(withoutRefused),
     china: region(CHINA_REGION_LABEL),
     ru: region(RU_REGION_LABEL),
     window_total: agents.reduce((s, a) => s + a.requests, 0),
@@ -211,7 +242,9 @@ export async function GET(request: NextRequest) {
                 COUNT(*) FILTER (WHERE state = 'completed')::int AS completed,
                 COUNT(*) FILTER (WHERE state = 'rejected')::int  AS rejected,
                 COUNT(*) FILTER (WHERE state = 'failed')::int    AS failed,
-                COUNT(*) FILTER (WHERE NOT ok)::int              AS protocol_errors,
+                COUNT(*) FILTER (WHERE NOT ok AND COALESCE(error_code, '') <> ALL($2::text[]))::int AS protocol_errors,
+                COUNT(*) FILTER (WHERE NOT ok AND error_code = $3::text)::int AS client_blocked,
+                COUNT(*) FILTER (WHERE NOT ok AND error_code = $4::text)::int AS client_rate_limited,
                 COUNT(*) FILTER (WHERE op = 'card')::int         AS card_reads,
                 COUNT(DISTINCT caller_hash)::int                 AS caller_days,
                 to_char(MIN(created_at) AT TIME ZONE 'Asia/Kamchatka', 'YYYY-MM-DD HH24:MI') AS first_seen,
@@ -220,7 +253,7 @@ export async function GET(request: NextRequest) {
           WHERE created_at >= NOW() - ($1::int * INTERVAL '1 day')
           GROUP BY agent, ua_family, is_self
           ORDER BY COUNT(*) DESC, agent ASC`,
-        [days],
+        [days, [...A2A_CLIENT_REFUSAL_CODES], A2A_CLIENT_BLOCKED_CODE, A2A_CLIENT_RATE_LIMITED_CODE],
       ),
       pool.query<A2aCensusToolRow>(
         `SELECT agent, ua_family, is_self, tool,
@@ -268,6 +301,9 @@ export async function GET(request: NextRequest) {
       // Имя «как у наших», а в списке проверок его нет: чьё — не установлено.
       named_like_ours: summary.named_like_ours,
       external_without_named_like_ours: summary.external_without_named_like_ours,
+      // Наши отказы клиенту (403/429) — не спрос и не ошибки протокола (#4488).
+      external_refused: summary.external_refused,
+      external_without_refused: summary.external_without_refused,
       // Регионы: внешние отдельно от своих и проверок.
       china: summary.china,
       ru: summary.ru,

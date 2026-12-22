@@ -134,6 +134,20 @@ withPg('китайский контур на схеме прода (CN-quick)', 
     await toolCall('vedar-eval', 'get_tours', 'completed', 3);
     await toolCall('vedar-research', 'safety_status', 'completed');
     await toolCall('Qwen-Agent', 'get_weather', 'completed', 1, '40 days');
+    // Наши отказы клиенту (#4488): закрытый по имени агент — три строки 403 и ни одного сообщения;
+    // живой внешний раз упёрся в предел (429) и раз ошибся версией — это и есть ошибка протокола.
+    const refused = async (agent: string, code: string, count = 1) => {
+      for (let i = 0; i < count; i++) {
+        await pool.query(
+          `INSERT INTO a2a_requests (created_at, binding, op, version, ok, error_code, agent, ua_family, caller_hash)
+           VALUES (NOW() - '30 minutes'::interval, 'jsonrpc', 'invalid', '1.0', FALSE, $1, $2, 'other', $3)`,
+          [code, agent, `hash-${agent}`],
+        );
+      }
+    };
+    await refused('Oliver-World-Agent-Network', 'ClientBlocked', 3);
+    await refused('Qwen-Agent', 'ClientRateLimited');
+    await refused('Qwen-Agent', 'VersionNotSupported');
 
     // Китайские конспекты: маршрут живого тура и маршрут снятого тура, четыре
     // места с разной связью и видимостью, имена места из двух источников.
@@ -244,25 +258,36 @@ withPg('китайский контур на схеме прода (CN-quick)', 
       china: { external: { agents: number; requests: number }; own_and_probes: { agents: number; requests: number } };
       ru: { external: { requests: number } };
       by_kind: { registry: { requests: number }; probe: { agents: number; requests: number } };
-      by_agent: Array<{ agent: string }>;
+      by_agent: Array<{ agent: string; protocol_errors: number; client_blocked: number }>;
       external: Record<string, number>;
       external_tools: { tools: Array<Record<string, unknown>>; total_sends: number; write_sends: number; write_completed: number };
       named_like_ours: { names: string[]; agents: number; sends: number };
       external_without_named_like_ours: { agents: number; sends: number };
+      external_refused: Record<string, unknown>;
+      external_without_refused: Record<string, unknown>;
     };
-    expect(body.window_total).toBe(18);
-    expect(body.journal_total_all_time).toBe(24);
+    expect(body.window_total).toBe(23);
+    expect(body.journal_total_all_time).toBe(29);
     expect(body.by_agent.map((a) => a.agent)).not.toContain('Kimi-Old');
-    expect(body.china.external).toEqual({ agents: 1, requests: 6 });
+    expect(body.china.external).toEqual({ agents: 1, requests: 8 });
     expect(body.china.own_and_probes).toEqual({ agents: 1, requests: 2 });
     expect(body.ru.external.requests).toBe(2);
     expect(body.by_kind.registry.requests).toBe(4);
     // Своя проверка по имени (vedar-eval) — среди проб, не среди внешних.
     expect(body.by_kind.probe).toEqual({ agents: 2, requests: 5 });
+    // Сырые числа внешних — как в журнале, с закрытым агентом; наши отказы (403/429) — не ошибки протокола.
     expect(body.external).toEqual({
-      agents: 3, requests: 9, card_reads: 0, protocol_errors: 0,
+      agents: 4, requests: 14, card_reads: 0, protocol_errors: 1, client_blocked: 3, client_rate_limited: 1,
       sends: 9, text_sends: 4, tool_sends: 5, completed: 7, rejected: 1, failed: 1,
     });
+    expect(body.external_refused).toEqual({
+      agents: 2, requests: 4, client_blocked: 3, client_rate_limited: 1,
+      // Порядок — как у строк агентов: по числу запросов.
+      names: ['Qwen-Agent (закрыт 0, предел 1)', 'Oliver-World-Agent-Network (закрыт 3, предел 0)'],
+    });
+    // Спрос без наших «нет»: закрытый агент выпал, живой остался без одного отказанного запроса.
+    expect(body.external_without_refused).toMatchObject({ agents: 3, requests: 10, protocol_errors: 1, sends: 9 });
+    expect(body.by_agent.find((a) => a.agent === 'Oliver-World-Agent-Network')).toMatchObject({ protocol_errors: 0, client_blocked: 3 });
     // Инструменты — только внешних и только в окне; пишущий отмечен; сумма сходится со сводкой.
     expect(body.external_tools.tools).toEqual([
       { tool: 'get_tours', write: false, sends: 2, completed: 2, rejected: 0, failed: 0, agents: 1, agent_names: ['Qwen-Agent'] },
@@ -273,7 +298,7 @@ withPg('китайский контур на схеме прода (CN-quick)', 
     expect(body.external_tools).toMatchObject({ total_sends: body.external.tool_sends, write_sends: 1, write_completed: 0 });
     // Имя «как у наших» вне списка проверок: названо, род не подменён.
     expect(body.named_like_ours).toMatchObject({ names: ['vedar-research (1, сообщений 1)'], agents: 1, sends: 1 });
-    expect(body.external_without_named_like_ours).toMatchObject({ agents: 2, sends: 8 });
+    expect(body.external_without_named_like_ours).toMatchObject({ agents: 3, sends: 8 });
     const after = (await pool.query(`SELECT COUNT(*)::int AS n FROM a2a_requests`)).rows[0].n;
     expect(after).toBe(before);
   });
