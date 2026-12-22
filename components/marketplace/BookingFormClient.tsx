@@ -241,7 +241,7 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
   // Вернулись со входа — поля формы на месте (lib/leads/lead-draft).
   useEffect(() => {
     // Окно «Спросить места» закрыто при загрузке: открываем, поля вернёт оно само.
-    if (hasLeadDraft('seat')) setSeatsOpen(true);
+    if (hasLeadDraft(`seat:${tourId}`)) setSeatsOpen(true);
     const d = takeLeadDraft('tour-booking');
     if (!d) return;
     // Человек заполнял обычную заявку — показываем её, а не шаг «Спросить места».

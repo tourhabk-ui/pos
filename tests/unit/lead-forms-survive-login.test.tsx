@@ -143,7 +143,7 @@ describe('после входа введённое на месте', () => {
     expect(screen.getByRole('button', { name: 'WhatsApp' })).toHaveAttribute('aria-pressed', 'true');
   });
 
-  it('запрос мест: черновик одного тура не попадает в другой', async () => {
+  it('запрос мест: черновик одного тура не попадает в другой и ждёт своего', async () => {
     const form = (id: string) => <SeatRequestForm tour={{ id, title: 'Т' }} defaultDate="" defaultParticipants={1} onClose={() => undefined} />;
     render(form('5'));
     type('input[type="date"]', DAY);
@@ -151,6 +151,9 @@ describe('после входа введённое на месте', () => {
     fireEvent.submit(q('form'));
     await comeBack(form('6'));
     expect(q('input[type="date"]').value).toBe('');
+    cleanup();
+    render(form('5'));
+    expect(q('input[type="date"]').value).toBe(DAY);
   });
 
   it('карточка тура: заполнял обычную заявку — видит её, а не шаг «Спросить места»', async () => {
