@@ -24,7 +24,10 @@ const BIDI_MARKS = new RegExp(`[${BIDI}]`, 'gu');
 /** Строка без переносов, управляющих символов и знаков, меняющих порядок букв. */
 export const ONE_LINE = new RegExp(`^[^\\p{Cc}\\p{Zl}\\p{Zp}${BIDI}]+$`, 'u');
 
-/** То же приведением: переносы и повторы пробелов — один пробел, края обрезаны. */
+/**
+ * То же приведением: перенос строки — пробел, края обрезаны. Прочие пробелы не
+ * трогаются: неразрывный в «39 000 ₽» не даёт цене разорваться по строкам.
+ */
 export function oneLine(value: string): string {
-  return value.replace(BIDI_MARKS, '').replace(/[\s\p{Cc}]+/gu, ' ').trim();
+  return value.replace(BIDI_MARKS, '').replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ').trim();
 }
