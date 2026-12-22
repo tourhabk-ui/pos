@@ -9,13 +9,15 @@
  * телефона гида. Телефон оператора — только у подтверждённой брони, и
  * только если сервер его отдал (решение владельца 06.12).
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { isTelegramLaunch } from '@/lib/miniapp/bridge';
 import { Check, Clock, FileText, Map as MapIcon, MessageCircle, Phone, RefreshCw, Ticket, LogIn } from 'lucide-react';
 import { MiniAppCall112 } from '@/components/shared/EmergencyAction';
 import type { MiniappSituation, MiniappTripItem } from '@/lib/miniapp/trip-item';
 import { Alert, BotBtn, Btn, ExtBtn, Screen, Skeleton, kamchatkaNowHHMM, ruDay } from './ui';
 import { ExtLink } from './links';
+import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import { miniappHeaders, primaryItem, useMiniApp, useMyTripRetry, type TripView } from './state';
 
 /** Вход на сайте — единственная дверь (аккаунт из мессенджера здесь не создаётся). */
@@ -94,13 +96,27 @@ function SituationLine({ s, today }: { s: MiniappSituation; today: boolean }) {
   return null;
 }
 
-function OtherTrips({ items, primary }: { items: MiniappTripItem[]; primary: MiniappTripItem }) {
+/* Выбранная из «Других броней» бронь — только в памяти страницы: номер брони
+   в адрес не кладётся (то же правило, что у POST ваучера). */
+let pickedRef: string | null = null;
+export const pickTrip = (ref: string | null) => { pickedRef = ref; };
+export function pickedTrip(items: MiniappTripItem[]): MiniappTripItem | null {
+  return (pickedRef && items.find((i) => i.ref === pickedRef)) || null;
+}
+
+function OtherTrips({ items, primary, onPick }: { items: MiniappTripItem[]; primary: MiniappTripItem; onPick: (ref: string) => void }) {
   const rest = items.filter((i) => i.ref !== primary.ref);
   if (rest.length === 0) return null;
   return (
-    <div className="card">
+    <div className="card" data-other-trips>
       <h2>Другие брони</h2>
-      {rest.map((i) => <p key={i.ref}><b>{i.tour}</b>{i.date ? ` · ${ruDay(i.date)}` : ''}<br /><span className="sm">{i.human}</span></p>)}
+      {rest.map((i) => (
+        <Link key={i.ref} href="/m/trip" className="lk other-trip" data-other-trip onClick={() => { pickTrip(i.ref); onPick(i.ref); }}
+          style={{ display: 'block', padding: '8px 0' }}>
+          <b>{i.tour}</b>{i.date ? ' · ' + ruDay(i.date) : ''}<br />
+          <span className="sm">{i.human}{i.voucher ? ' · открыть поездку и ваучер →' : ' · открыть поездку →'}</span>
+        </Link>
+      ))}
     </div>
   );
 }
@@ -109,7 +125,9 @@ const CHAT = <BotBtn icon={MessageCircle} title="Чат с оператором"
 
 /* ─── 05a / 05 / 05b ───────────────────────────────────────────────────── */
 export function TripScreen({ items }: { items: MiniappTripItem[] }) {
-  const it = primaryItem(items);
+  const [pick, setPick] = useState<string | null>(pickedRef);
+  const want = pick ?? pickedRef;
+  const it = (want && items.find((i) => i.ref === want)) || primaryItem(items);
   if (!it) return <NoTripScreen reason="none" />;
   const call = it.operatorPhone ? <TelOperator phone={it.operatorPhone} /> : null;
 
@@ -124,7 +142,7 @@ export function TripScreen({ items }: { items: MiniappTripItem[] }) {
         {it.voucher && <Btn href="/m/voucher" icon={Ticket} title="Ваучер" sub="показать гиду" />}
         {CHAT}
         <p className="sm">Вернулись — сообщите оператору в чате. Решение о выезде принимает оператор.</p>
-        <OtherTrips items={items} primary={it} />
+        <OtherTrips items={items} primary={it} onPick={setPick} />
       </Screen>
     );
   }
@@ -140,7 +158,7 @@ export function TripScreen({ items }: { items: MiniappTripItem[] }) {
         {CHAT}
         <SituationLine s={it.situation} today={false} />
         <p className="sm">Оплата — оператору напрямую, он скажет как. Через Ведар оплаты нет.</p>
-        <OtherTrips items={items} primary={it} />
+        <OtherTrips items={items} primary={it} onPick={setPick} />
       </Screen>
     );
   }
@@ -162,7 +180,7 @@ export function TripScreen({ items }: { items: MiniappTripItem[] }) {
         ? <BotBtn primary big icon={MessageCircle} title="Написать оператору" sub="сменить дату или отменить — там же" />
         : <ExtBtn primary big href="/catalog" icon={MapIcon} title="Выбрать тур на сайте" sub="откроется в браузере" />}
       <p className="sm">Решение о выезде принимает оператор.</p>
-      <OtherTrips items={items} primary={it} />
+      <OtherTrips items={items} primary={it} onPick={setPick} />
     </Screen>
   );
 }
@@ -196,39 +214,55 @@ export function TripPage() {
 /* ─── 06 Ваучер ────────────────────────────────────────────────────────── */
 type PdfState = 'idle' | 'loading' | 'opened' | 'failed' | 'expired';
 
-export function VoucherScreen({ item }: { item: MiniappTripItem | null }) {
+export function VoucherScreen({ item, others = [], onPick }: { item: MiniappTripItem | null; others?: MiniappTripItem[]; onPick?: (ref: string) => void }) {
   const { launch } = useMiniApp();
   const [pdf, setPdf] = useState<PdfState>('idle');
+  const busy = useRef(false);
 
   const open = async () => {
-    if (!launch || !item) return;
+    if (!item || busy.current) return;
+    busy.current = true;
     setPdf('loading');
     try {
       const res = await fetch('/api/miniapp/voucher', {
         method: 'POST',
-        headers: { ...miniappHeaders(launch), 'content-type': 'application/json' },
+        headers: { ...(launch ? miniappHeaders(launch) : {}), 'content-type': 'application/json' },
         body: JSON.stringify({ ref: item.ref }),
         cache: 'no-store',
-        credentials: 'omit',
+        credentials: 'include',
       });
       if (res.status === 401) {
-        const body = (await res.json().catch(() => null)) as { outcome?: string } | null;
+        const body = (await res.json().catch((err: unknown) => { logSwallowedFailure('miniapp/voucher', 'ответ отказа не разобрался', err); return null; })) as { outcome?: string } | null;
         return setPdf(body?.outcome === 'forbidden' ? 'expired' : 'failed');
       }
       if (!res.ok) return setPdf('failed');
       // Файл — только в памяти страницы: ни адреса с токеном, ни копии в кэше.
       const url = URL.createObjectURL(await res.blob());
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'vedar-voucher.pdf';
-      a.rel = 'noopener';
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
+      // Сначала пробуем открыть PDF в просмотрщике: скачивание blob: в WebView
+      // MAX на iOS/Android часто молча не срабатывает. Если окно не открылось —
+      // прежний путь через ссылку со скачиванием.
+      let opened = false;
+      try {
+        opened = window.open(url, '_blank', 'noopener') !== null;
+      } catch (err) {
+        logSwallowedFailure('miniapp/voucher', 'окно PDF не открылось', err);
+      }
+      if (!opened) {
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'vedar-voucher.pdf';
+        a.rel = 'noopener';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      }
       window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
       setPdf('opened');
-    } catch {
+    } catch (err) {
+      logSwallowedFailure('miniapp/voucher', 'ваучер не открылся', err);
       setPdf('failed');
+    } finally {
+      busy.current = false;
     }
   };
 
@@ -252,6 +286,17 @@ export function VoucherScreen({ item }: { item: MiniappTripItem | null }) {
       {pdf === 'failed' && <Alert kind="am" title="Ваучер не открылся" text="Повторите через минуту. Ваучер есть и в кабинете на сайте." source={<ExtLink className="lk" href="/hub/tourist/bookings">Мои брони на сайте ↗</ExtLink>} />}
       {pdf === 'expired' && <Alert kind="am" title="Откройте приложение заново" text="Подпись мессенджера устарела: закройте приложение и откройте его из чата бота." />}
       {pdf === 'opened' && <p className="sm">Файл не появился? Ваучер есть в кабинете на сайте: <ExtLink className="lk" href="/hub/tourist/bookings">Мои брони ↗</ExtLink></p>}
+      {others.length > 0 && (
+        <div className="card" data-voucher-others>
+          <h2>Ваучеры других броней</h2>
+          {others.map((o) => (
+            <button key={o.ref} type="button" className="btn" data-voucher-other onClick={() => { setPdf('idle'); onPick?.(o.ref); }}>
+              <Ticket size={22} aria-hidden className="ic" />
+              <span>{o.tour}<small>{o.date ? ruDay(o.date) : 'дата уточняется'}</small></span>
+            </button>
+          ))}
+        </div>
+      )}
       <p className="sm">Без связи ваучер не откроется: копия на телефоне пока не сохраняется.</p>
       <details className="card" style={{ padding: '0 16px' }}>
         <summary>Что в ваучере</summary>
@@ -270,10 +315,14 @@ export function VoucherScreen({ item }: { item: MiniappTripItem | null }) {
 }
 
 export function VoucherRoute({ view, onRetry }: { view: TripView; onRetry?: () => void }) {
+  const [pick, setPick] = useState<string | null>(null);
   if (view.kind === 'loading') return <Loading title="Ваучер" />;
   if (view.kind !== 'ok') return <NoTripScreen reason={view.kind} onRetry={onRetry} />;
-  const it = primaryItem(view.items.filter((i) => i.voucher));
-  return <VoucherScreen item={it} />;
+  const withVoucher = view.items.filter((i) => i.voucher);
+  const want = pick ?? pickedRef;
+  const it = (want && withVoucher.find((i) => i.ref === want)) || primaryItem(withVoucher);
+  const others = it ? withVoucher.filter((i) => i.ref !== it.ref) : [];
+  return <VoucherScreen key={it?.ref ?? 'none'} item={it} others={others} onPick={(ref) => { pickTrip(ref); setPick(ref); }} />;
 }
 
 export function VoucherPage() {

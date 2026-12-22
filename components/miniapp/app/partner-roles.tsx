@@ -15,7 +15,7 @@ import Link from 'next/link';
 import { ChevronLeft, ChevronRight, MessageCircle, Phone, LogIn, ExternalLink } from 'lucide-react';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import { miniAppLaunch } from '@/lib/miniapp/bridge';
-import { Screen, Skeleton } from './ui';
+import { Screen, Skeleton, ruDay } from './ui';
 import { loadMe } from './me';
 import { BotLink, ExtLink } from './links';
 
@@ -25,6 +25,7 @@ interface Day { date: string; state: DayState }
 interface Resource { id: string; title: string }
 interface RentalCar { id: string; title: string; days: Array<{ date: string; busy: boolean }> }
 interface Vehicle { id: string; title: string; kind: string; active: boolean }
+interface WaitingItem { id: string; resource: string; title: string; date: string; closed: boolean }
 interface GuideToday { tour: string; meetingPoint: string | null; operatorName: string | null; operatorPhone: string | null }
 export interface PartnerView {
   outcome: 'ok' | 'guest' | 'not_partner' | 'failed';
@@ -36,6 +37,7 @@ export interface PartnerView {
   days: Day[];
   counts: Record<string, number>;
   guideToday?: GuideToday | null;
+  waiting?: WaitingItem[];
   vehicles?: Vehicle[];
   rental?: { from: string; cars: RentalCar[]; editable: boolean };
 }
@@ -89,6 +91,7 @@ function parseView(body: unknown, role: PartnerRole): PartnerView | null {
     days: Array.isArray(b.days) ? b.days : [],
     counts: b.counts && typeof b.counts === 'object' ? b.counts : {},
     guideToday: b.guideToday ?? null,
+    waiting: Array.isArray(b.waiting) ? b.waiting : [],
     vehicles: Array.isArray(b.vehicles) ? b.vehicles : [],
     rental: b.rental,
   };
@@ -195,6 +198,51 @@ export function TapCalendar({ role, month, days, today, busy, onMonth, onTap, re
       <div className="vcal-legend">
         {LEGEND[role].map(([s, t]) => <span key={s}><i className={'s-' + s} aria-hidden />{t}</span>)}
       </div>
+    </div>
+  );
+}
+
+/**
+ * P1c, блок 4: «Нет мест → закрыть эту дату». У заявки, ждущей ответа, кнопка
+ * «Нет мест» сразу предлагает в 1 тап закрыть её дату в календаре, чтобы новые
+ * заявки на эту дату не приходили. Ответ туристу остаётся в чате бота.
+ * Закрытие идемпотентно (повторный тап не открывает дату), кнопка блокируется
+ * на время записи.
+ */
+function WaitingRequests({ role, items, own, busy, onClose }: {
+  role: PartnerRole; items: WaitingItem[]; own: Set<string>; busy: boolean; onClose: (w: WaitingItem) => Promise<void>;
+}) {
+  const [asking, setAsking] = useState<string | null>(null);
+  const list = items.filter((w) => own.has(w.resource));
+  if (list.length === 0) return null;
+  const what = role === 'stay' ? 'объекта' : 'тура';
+  return (
+    <div className="card" data-miniapp-waiting>
+      <h2>Заявки ждут ответа · {list.length}</h2>
+      <p className="sm">Ответить туристу можно в чате бота. Если мест нет — нажмите «Нет мест» и закройте эту дату в календаре.</p>
+      {list.map((w) => (
+        <div key={w.id} className="vwait" data-waiting-item style={{ padding: '10px 0', borderTop: '1px solid var(--vm-line, rgba(0,0,0,.08))' }}>
+          <p style={{ margin: 0 }}><b>{w.title}</b> · {ruDay(w.date)}</p>
+          {w.closed ? (
+            <p className="sm" data-waiting-closed>✓ Эта дата уже закрыта в календаре</p>
+          ) : asking === w.id ? (
+            <div data-waiting-ask>
+              <p className="sm">Закрыть {ruDay(w.date)} в календаре {what}, чтобы новые заявки на эту дату не приходили?</p>
+              <div className="vacts">
+                <button type="button" className="btn p" disabled={busy} data-close-date
+                  onClick={() => { void onClose(w).then(() => setAsking(null)); }}>
+                  <span>Закрыть эту дату в календаре</span>
+                </button>
+                <button type="button" className="btn" disabled={busy} onClick={() => setAsking(null)}><span>Не закрывать</span></button>
+              </div>
+            </div>
+          ) : (
+            <button type="button" className="btn" disabled={busy} data-no-seats onClick={() => setAsking(w.id)}>
+              <span>Нет мест</span>
+            </button>
+          )}
+        </div>
+      ))}
     </div>
   );
 }
@@ -320,6 +368,12 @@ export function PartnerRoleScreen({ role }: { role: PartnerRole }) {
     setSaving(false);
   };
 
+  const closeWaiting = async (w: WaitingItem) => {
+    setSaving(true);
+    await afterWrite(await post({ role, action: 'close_date', date: w.date, resource: w.resource }));
+  };
+  const ownIds = new Set((view?.resources ?? []).map((r) => r.id));
+
   const tapDay = async (d: Day) => {
     if (!view) return;
     setSaving(true);
@@ -343,6 +397,7 @@ export function PartnerRoleScreen({ role }: { role: PartnerRole }) {
       {view && ok && role === 'guide' && (
         <>
           <GuideTodayCard g={view.guideToday} />
+          <WaitingRequests role={role} items={view.waiting ?? []} own={ownIds} busy={saving} onClose={closeWaiting} />
           <div className="card" id="tours">
             <h2>Мои занятые дни{view.resources.length > 0 ? ' · все ' + view.resources.length + ' ' + (view.resources.length === 1 ? 'тур' : view.resources.length < 5 ? 'тура' : 'туров') : ''}</h2>
             <p className="sm">{view.resources.length > 0 ? '1 тап закрывает день сразу по всем вашим турам.' : 'Своих туров пока нет — дни закрываются в чате бота.'}</p>
@@ -358,6 +413,7 @@ export function PartnerRoleScreen({ role }: { role: PartnerRole }) {
           <h1 className="t">Сегодня у оператора</h1>
           <Stats items={[[view.counts.waiting, 'Ждут ответа'], [view.counts.today, 'Выезды сегодня'], [view.counts.tomorrow, 'Выезды завтра']]} />
           <BotLink className="btn p"><MessageCircle size={22} aria-hidden className="ic" /><span>Ответить на заявки в чате{view.counts.waiting ? ' · ' + view.counts.waiting : ''}</span></BotLink>
+          <WaitingRequests role={role} items={view.waiting ?? []} own={ownIds} busy={saving} onClose={closeWaiting} />
           <div className="card">
             <h2>Календарь и стоп-продажи</h2>
             <Chips items={view.resources} selected={view.selected} allLabel="Все туры" onPick={setResource} />
@@ -371,6 +427,7 @@ export function PartnerRoleScreen({ role }: { role: PartnerRole }) {
       {view && ok && role === 'stay' && (
         <>
           <Stats items={[[view.counts.waiting, 'Ждут ответа'], [view.counts.arrivalsToday, 'Заезды сегодня'], [view.counts.arrivalsTomorrow, 'Заезды завтра']]} />
+          <WaitingRequests role={role} items={view.waiting ?? []} own={ownIds} busy={saving} onClose={closeWaiting} />
           <div className="card">
             <h2>{view.resources.find((r) => r.id === view.selected)?.title ?? 'Жильё'}</h2>
             {view.resources.length > 1 && <Chips items={view.resources} selected={view.selected} onPick={setResource} />}

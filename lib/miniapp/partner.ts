@@ -152,8 +152,68 @@ export interface PartnerView {
   days: CalendarDay[];
   counts: Record<string, number>;
   guideToday?: GuideToday | null;
+  /** Заявки, ждущие ответа (P1c, блок 4): тур/объект и дата, без ПД и без числа людей. */
+  waiting?: WaitingItem[];
   vehicles?: Vehicle[];
   rental?: { from: string; cars: RentalCar[]; editable: boolean };
+}
+
+/** Заявка, ждущая ответа партнёра. id — «s:<uuid>» запрос мест, «b:<номер>» бронь, «h:<uuid>» жильё. */
+export interface WaitingItem {
+  id: string;
+  /** Тур (туры/гид) или объект жилья — ресурс для закрытия даты. */
+  resource: string;
+  title: string;
+  date: string;
+  /** Дата уже закрыта владельцем или Ведаром. */
+  closed: boolean;
+}
+
+const WAITING_LIMIT = 10;
+
+async function waitingTours(q: Query, cardIds: string[], today: string, guide: boolean): Promise<WaitingItem[]> {
+  if (cardIds.length === 0) return [];
+  const ownTour = guide
+    ? 't.operator_id = ANY($1::uuid[])'
+    : 't.operator_id = ANY($1::uuid[])';
+  const seat = await q<{ id: string; resource: string; title: string; date: string; closed: boolean }>(
+    'SELECT r.id::text AS id, r.tour_id::text AS resource, t.title AS title, r.tour_date::text AS date,' +
+    ' EXISTS (SELECT 1 FROM tour_availability ta WHERE ta.operator_tour_id = r.tour_id AND ta.date = r.tour_date' +
+    '   AND ta.is_cancelled IS TRUE AND ta.deleted_at IS NULL) AS closed' +
+    ' FROM tour_seat_requests r JOIN operator_tours t ON t.id = r.tour_id' +
+    " WHERE " + ownTour + " AND t.deleted_at IS NULL AND r.status = 'pending' AND r.answered_at IS NULL" +
+    ' AND r.tour_date >= $2::date ORDER BY r.tour_date, r.id LIMIT ' + WAITING_LIMIT,
+    [cardIds, today],
+  );
+  const book = await q<{ id: string; resource: string; title: string; date: string; closed: boolean }>(
+    'SELECT b.id::text AS id, b.operator_tour_id::text AS resource, t.title AS title, b.booking_date::text AS date,' +
+    ' EXISTS (SELECT 1 FROM tour_availability ta WHERE ta.operator_tour_id = b.operator_tour_id AND ta.date = b.booking_date' +
+    '   AND ta.is_cancelled IS TRUE AND ta.deleted_at IS NULL) AS closed' +
+    ' FROM operator_bookings b JOIN operator_tours t ON t.id = b.operator_tour_id' +
+    ' WHERE ' + (guide ? '(t.operator_id = ANY($1::uuid[]) OR b.guide_partner_id = ANY($1::uuid[]))' : 't.operator_id = ANY($1::uuid[])') +
+    " AND b.deleted_at IS NULL AND t.deleted_at IS NULL AND b.booking_status = 'new' AND b.booking_date >= $2::date" +
+    ' ORDER BY b.booking_date, b.id LIMIT ' + WAITING_LIMIT,
+    [cardIds, today],
+  );
+  const items: WaitingItem[] = [
+    ...seat.rows.map((r) => ({ id: 's:' + r.id, resource: r.resource, title: r.title, date: r.date, closed: r.closed === true })),
+    ...book.rows.map((r) => ({ id: 'b:' + r.id, resource: r.resource, title: r.title, date: r.date, closed: r.closed === true })),
+  ];
+  return items.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)).slice(0, WAITING_LIMIT);
+}
+
+async function waitingStay(q: Query, cardIds: string[], today: string): Promise<WaitingItem[]> {
+  if (cardIds.length === 0) return [];
+  const { rows } = await q<{ id: string; resource: string; title: string; date: string; closed: boolean }>(
+    'SELECT s.id::text AS id, s.accommodation_id::text AS resource, a.name AS title, s.check_in_date::text AS date,' +
+    ' EXISTS (SELECT 1 FROM accommodation_availability av WHERE av.accommodation_id = s.accommodation_id AND av.room_id IS NULL' +
+    '   AND av.is_blocked IS TRUE AND av.date = s.check_in_date) AS closed' +
+    ' FROM stay_requests s JOIN accommodations a ON a.id = s.accommodation_id' +
+    ' WHERE a.partner_id = ANY($1::uuid[]) AND s.owner_answer IS NULL AND s.check_in_date >= $2::date' +
+    ' ORDER BY s.check_in_date, s.id LIMIT ' + WAITING_LIMIT,
+    [cardIds, today],
+  );
+  return rows.map((r) => ({ id: 'h:' + r.id, resource: r.resource, title: r.title, date: r.date, closed: r.closed === true }));
 }
 
 function emptyView(outcome: PartnerView['outcome'], role: PartnerRole, today: string, month: string): PartnerView {
@@ -397,6 +457,7 @@ export async function readPartnerView(
     const cards = await cardsForRole(q, who, role);
     if (cards.length === 0) return emptyView('not_partner', role, today, month);
     const ids = cards.map((c) => c.id);
+
     const { from, to } = monthBounds(month);
     const view = emptyView('ok', role, today, month);
 
@@ -408,6 +469,7 @@ export async function readPartnerView(
       view.days = days.map((d) => (d.state === 'open' && assigned.has(d.date) ? { ...d, state: 'trip' } : d));
       view.guideToday = await guideToday(q, ids, today);
       view.counts = { tours: tours.length, closed: view.days.filter((d) => d.state === 'closed').length };
+      view.waiting = await waitingTours(q, ids, today, true);
       return view;
     }
 
@@ -419,6 +481,7 @@ export async function readPartnerView(
       const scope = sel ? [sel] : tours.map((t) => t.id);
       view.days = await tourDays(q, scope, from, to);
       view.counts = { ...(await operatorCounts(q, ids, today)), tours: tours.length };
+      view.waiting = await waitingTours(q, ids, today, false);
       return view;
     }
 
@@ -430,6 +493,7 @@ export async function readPartnerView(
       if (sel) view.days = await stayDays(q, sel, from, to);
       else for (let d = from; d <= to; d = addDays(d, 1)) view.days.push({ date: d, state: 'open' });
       view.counts = { ...(await stayCounts(q, ids, today)), busy: view.days.filter((d) => d.state === 'busy' || d.state === 'booked').length };
+      view.waiting = await waitingStay(q, ids, today);
       return view;
     }
 
@@ -451,6 +515,8 @@ export async function readPartnerView(
 
 export type WriteInput =
   | { role: 'guide' | 'operator'; action: 'toggle_day'; date: string; resource?: string | null }
+  /** P1c, блок 4: «Нет мест → закрыть эту дату» — только закрыть, никогда не открыть (повтор безопасен). */
+  | { role: 'guide' | 'operator' | 'stay'; action: 'close_date'; date: string; resource: string }
   | { role: 'stay'; action: 'toggle_day'; date: string; resource: string }
   | { role: 'carrier'; action: 'toggle_rental'; date: string; resource: string }
   | { role: 'carrier'; action: 'toggle_vehicle'; resource: string };
@@ -464,6 +530,11 @@ export function parseWrite(body: unknown): WriteInput | null {
   const b = body as Record<string, unknown>;
   if (!isPartnerRole(b.role)) return null;
   const resource = typeof b.resource === 'string' ? b.resource : null;
+  if (b.action === 'close_date' && (b.role === 'guide' || b.role === 'operator' || b.role === 'stay')) {
+    if (!isDay(b.date) || !resource) return null;
+    if (b.role === 'stay' ? !UUID_RE.test(resource) : !/^\d{1,18}$/.test(resource)) return null;
+    return { role: b.role, action: 'close_date', date: b.date, resource };
+  }
   if (b.action === 'toggle_day' && (b.role === 'guide' || b.role === 'operator' || b.role === 'stay')) {
     if (!isDay(b.date)) return null;
     if (b.role === 'stay') {
@@ -557,6 +628,36 @@ export async function writePartner(
     const cards = await cardsForRole(q, who, input.role);
     if (cards.length === 0) return { outcome: 'not_partner' };
     const ids = cards.map((c) => c.id);
+
+    if (input.action === 'close_date') {
+      if (input.role === 'stay') {
+        const own = await q<{ partner_id: string }>(
+          'SELECT a.partner_id::text AS partner_id FROM accommodations a WHERE a.id = $1::uuid AND a.partner_id = ANY($2::uuid[])',
+          [input.resource, ids],
+        );
+        const partnerId = own.rows[0]?.partner_id;
+        if (!partnerId) return { outcome: 'not_partner' };
+        const booked = await count(q,
+          'SELECT COUNT(*)::int AS n FROM accommodation_bookings b' +
+          " WHERE b.accommodation_id = $1::uuid AND " + holdsRoomSql('b') +
+          ' AND b.check_in_date <= $2::date AND b.check_out_date > $2::date',
+          [input.resource, input.date]);
+        if (booked > 0) return { outcome: 'locked' };
+        const r = await setObjectBusy({ partnerId, accommodationId: input.resource, from: input.date, to: input.date, action: 'block', via: 'max' });
+        if (r.outcome === 'not_yours') return { outcome: 'not_partner' };
+        if (r.outcome === 'db_error') return { outcome: 'failed' };
+        return { outcome: 'saved', state: 'busy' };
+      }
+      // Тур должен принадлежать карточке этого человека — чужой тур не закрывается (IDOR).
+      const tours = await toursWithOwner(q, ids, input.resource);
+      const t = tours.find((x) => x.id === input.resource);
+      if (!t) return { outcome: 'not_partner' };
+      const r = await closeTourDates({ query: <T,>(sql: string, p?: unknown[]) => q<T>(sql, p) } as never, {
+        operatorId: t.owner, tourId: t.id, dates: [input.date], reason: 'Нет мест',
+      });
+      if (!r.ok) return { outcome: r.reason === 'tour_not_found' ? 'not_partner' : 'failed' };
+      return { outcome: 'saved', state: 'closed' };
+    }
 
     if (input.role === 'guide' || input.role === 'operator') {
       // Гид: 1 тап закрывает день сразу по всем своим турам. Оператор: по выбранному туру или по всем.
