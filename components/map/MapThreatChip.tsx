@@ -22,6 +22,13 @@
  * Стекло плотное (fx-glass-dense): на плашке текст, а под ней светлая карта
  * или её подложка. На тонком стекле (чёрный 40%) строка «Действующих тревог
  * нет» давала 3,5:1 — Lighthouse, прогон 14 (14.10), color-contrast на /map.
+ *
+ * `bar` — та же плашка строкой НАД картой, в потоке страницы, а не поверх неё:
+ * узкий вход /map/compact в MAX (#4467, владелец 22.12: «предупреждение
+ * закрывает карту»). Под строкой не карта, а фон страницы, поэтому стекла нет:
+ * сплошная карточка и токены темы (§2). Пока ответа нет, строка держит своё
+ * место словами «Обстановка загружается…» — появись она позже, карта прыгнула
+ * бы вниз под пальцем.
  */
 
 import { useEffect, useId, useRef, useState } from 'react';
@@ -51,7 +58,12 @@ function writeCache(key: string, data: unknown): void {
 /** Ответ для панели и его возраст (null — свежий из сети); pending — ещё идёт запрос. */
 interface Known<T> { data: T | null; ageMs: number | null; pending?: boolean }
 
-export function MapThreatChip({ defaultOpen = false }: { defaultOpen?: boolean } = {}) {
+/** Цвета двух поверхностей: стекло поверх карты и карточка на фоне страницы. */
+const GLASS = { box: 'fx-glass-dense', fg: 'var(--glass-fg)', muted: 'var(--glass-fg-muted)', edge: 'rgba(255,255,255,0.15)', warn: 'var(--warning)' } as const;
+const PLAIN = { box: 'border bg-[var(--bg-card)]', fg: 'var(--text-primary)', muted: 'var(--text-secondary)', edge: 'var(--border)', warn: 'var(--warning)' } as const;
+type Surface = typeof GLASS | typeof PLAIN;
+
+export function MapThreatChip({ defaultOpen = false, bar = false }: { defaultOpen?: boolean; bar?: boolean } = {}) {
   const [summary, setSummary] = useState<MapThreatSummary | null>(null);
   const [feed, setFeed] = useState<Known<SafetyStatusPayload>>({ data: null, ageMs: null });
   const [risk, setRisk] = useState<Known<DangerSummaryPayload> | null>(null);
@@ -123,11 +135,52 @@ export function MapThreatChip({ defaultOpen = false }: { defaultOpen?: boolean }
       });
   }, [open]);
 
-  if (!summary) return null;
+  if (!summary) {
+    return bar ? (
+      <p role="status" data-threat-bar className="flex items-center min-h-[44px] px-3 rounded-lg border border-[var(--border)] bg-[var(--bg-card)] text-sm text-[var(--text-secondary)]">
+        Обстановка загружается…
+      </p>
+    ) : null;
+  }
 
   const Icon = summary.state === 'alert' ? ShieldAlert : summary.state === 'calm' ? ShieldCheck : ShieldQuestion;
   const edge = summary.state === 'alert' ? 'var(--warning)' : 'rgba(255,255,255,0.15)';
   const Chevron = open ? ChevronUp : ChevronDown;
+  const panel = (surface: Surface) => open && (
+    <ZoneThreatsPanel
+      id={panelId}
+      surface={surface}
+      threats={mapZoneThreats(feed.data, risk?.data ?? null)}
+      feedAgeMs={feed.ageMs}
+      riskAgeMs={risk?.ageMs ?? null}
+      riskPending={risk?.pending === true}
+    />
+  );
+  const buttonLabel = `${summary.label}${summary.detail ? `. ${summary.detail}` : ''}. ${open ? 'Свернуть' : 'Показать'} угрозы по районам`;
+
+  if (bar) {
+    return (
+      <div className="flex flex-col gap-2 min-w-0" data-threat-bar>
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={panelId}
+          aria-label={buttonLabel}
+          onClick={() => setOpen((v) => !v)}
+          className="flex items-center gap-2 w-full min-w-0 min-h-[44px] px-3 rounded-lg border bg-[var(--bg-card)] text-left text-sm text-[var(--text-primary)] transition-all duration-200"
+          style={{ borderColor: summary.state === 'alert' ? 'var(--warning)' : 'var(--border)' }}
+        >
+          <Icon className="w-4 h-4 flex-shrink-0" style={{ color: summary.state === 'alert' ? 'var(--warning)' : 'var(--text-secondary)' }} aria-hidden="true" />
+          <span className="min-w-0 flex-1 truncate">
+            <b className="font-semibold">{summary.label}</b>
+            {summary.detail && <span className="text-[var(--text-secondary)]">{` · ${summary.detail}`}</span>}
+          </span>
+          <Chevron className="w-4 h-4 flex-shrink-0 text-[var(--text-secondary)]" aria-hidden="true" />
+        </button>
+        {panel(PLAIN)}
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-2 max-w-[300px]">
@@ -135,7 +188,7 @@ export function MapThreatChip({ defaultOpen = false }: { defaultOpen?: boolean }
         type="button"
         aria-expanded={open}
         aria-controls={panelId}
-        aria-label={`${summary.label}${summary.detail ? `. ${summary.detail}` : ''}. ${open ? 'Свернуть' : 'Показать'} угрозы по районам`}
+        aria-label={buttonLabel}
         onClick={() => setOpen((v) => !v)}
         className="fx-glass-dense flex items-start gap-2 max-w-[260px] px-3 py-2 rounded-2xl text-left transition-all duration-200"
         style={{ borderColor: edge, color: 'var(--glass-fg)' }}
@@ -151,29 +204,21 @@ export function MapThreatChip({ defaultOpen = false }: { defaultOpen?: boolean }
         </span>
         <Chevron className="w-4 h-4 mt-0.5 flex-shrink-0" style={{ color: 'var(--glass-fg-muted)' }} aria-hidden="true" />
       </button>
-      {open && (
-        <ZoneThreatsPanel
-          id={panelId}
-          threats={mapZoneThreats(feed.data, risk?.data ?? null)}
-          feedAgeMs={feed.ageMs}
-          riskAgeMs={risk?.ageMs ?? null}
-          riskPending={risk?.pending === true}
-        />
-      )}
+      {panel(GLASS)}
     </div>
   );
 }
 
-function ZoneThreatsPanel({ id, threats, feedAgeMs, riskAgeMs, riskPending }: {
-  id: string; threats: ZoneThreats; feedAgeMs: number | null; riskAgeMs: number | null; riskPending: boolean;
+function ZoneThreatsPanel({ id, surface, threats, feedAgeMs, riskAgeMs, riskPending }: {
+  id: string; surface: Surface; threats: ZoneThreats; feedAgeMs: number | null; riskAgeMs: number | null; riskPending: boolean;
 }) {
-  const muted = { color: 'var(--glass-fg-muted)' };
+  const muted = { color: surface.muted };
   return (
     <section
       id={id}
       aria-label="Угрозы по районам"
-      className="fx-glass-dense rounded-2xl px-3 py-2.5 max-h-[50vh] overflow-y-auto"
-      style={{ color: 'var(--glass-fg)' }}
+      className={`${surface.box} ${surface === GLASS ? 'rounded-2xl' : 'rounded-lg'} px-3 py-2.5 max-h-[50vh] overflow-y-auto`}
+      style={{ color: surface.fg, ...(surface === PLAIN ? { borderColor: surface.edge } : {}) }}
     >
       <h2 className="text-xs font-bold leading-tight">Угрозы по районам</h2>
       <p className="text-[11px] leading-snug mt-0.5" style={muted}>
@@ -198,7 +243,7 @@ function ZoneThreatsPanel({ id, threats, feedAgeMs, riskAgeMs, riskPending }: {
 
       <ul className="mt-2 space-y-2">
         {threats.districts.map((d) => (
-          <li key={d.zone} className="pl-2" style={{ borderLeft: `2px solid ${d.state === 'alert' ? 'var(--warning)' : 'rgba(255,255,255,0.15)'}` }}>
+          <li key={d.zone} className="pl-2" style={{ borderLeft: `2px solid ${d.state === 'alert' ? surface.warn : surface.edge}` }}>
             <div className="text-[11px] font-bold leading-tight">{d.name}</div>
             <div className="text-[11px] leading-snug" style={d.state === 'alert' ? undefined : muted}>{districtStateLine(d)}</div>
             {d.alerts.length > 0 && (
