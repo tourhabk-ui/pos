@@ -19,7 +19,11 @@ export type PublicToolOutcome =
    * `no_consent`, `bad_phone`, `invalid_args:<поле>`, `write_guard`… По нему
    * журнал A2A называет причину отказа, не читая текст (13.11).
    */
-  | { kind: 'refused'; text: string; code?: string }
+  | {
+    kind: 'refused'; text: string; code?: string;
+    /** У заявок — тот же отказ полями (`error.code`, #4466): агент не разбирает текст. */
+    structured?: Record<string, unknown>;
+  }
   /** Наш код упал или не смог получить данные — сбой, не «ничего нет». */
   | { kind: 'failed'; text: string }
   /**

@@ -306,7 +306,11 @@ describe('настоящая заявка: ключ, страница и под�
   it('заявка не создана (тура нет) — accepted 0, список пуст', async () => {
     query.mockImplementation(async (sql: string) => (/COUNT\(\*\)/.test(sql) ? { rows: [{ a: '0', b: '0', c: '0' }] } : { rows: [] }));
     const r = await call('create_booking_request', { ...ARGS.create_booking_request, tour: 'Несуществующий тур' });
-    expect(r.structuredContent).toEqual({ test: false, accepted: 0, requests: [] });
+    // Причина — кодом, а не только текстом (#4466): агент не разбирает фразу.
+    expect(r.structuredContent).toEqual({
+      test: false, accepted: 0, requests: [],
+      error: { code: 'tour_not_found', message: expect.stringContaining('заявка не создана') },
+    });
   });
 
   it('у всех шести пишущих инструментов объявлены поле test и outputSchema', () => {

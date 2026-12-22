@@ -92,6 +92,9 @@ export interface IssuedWrite {
     | null;
 }
 
+/** Почему заявки нет: код для агента и первая фраза ответа (#4466). */
+export interface WriteError { code: string; message: string }
+
 /** structuredContent пишущего инструмента. */
 export interface WriteStructured {
   test: boolean;
@@ -102,12 +105,14 @@ export interface WriteStructured {
   place_status?: TourPlaceEntry[];
   /** Заявка на группу сверх мест — запросом оператору (lib/mcp/booking-capacity). */
   group?: GroupOverSeats;
+  /** Заявка не создана: маршрут закрыт, мест нет, тур не найден… Есть — `accepted` равен 0. */
+  error?: WriteError;
 }
 
 export function writeStructured(
   test: boolean,
   issued: readonly IssuedWrite[],
-  extra: { places?: readonly TourPlaceEntry[]; group?: GroupOverSeats } = {},
+  extra: { places?: readonly TourPlaceEntry[]; group?: GroupOverSeats; error?: WriteError } = {},
 ): WriteStructured {
   const places = extra.places ?? [];
   return {
@@ -116,6 +121,7 @@ export function writeStructured(
     requests: [...issued],
     ...(places.length ? { place_status: [...places] } : {}),
     ...(extra.group ? { group: extra.group } : {}),
+    ...(extra.error ? { error: extra.error } : {}),
   };
 }
 
@@ -172,8 +178,15 @@ export const WRITE_OUTPUT_SCHEMA = {
       properties: {
         url: { type: 'string', description: 'Page where the person sends the request; never open it for them' },
         expires_in_min: { type: 'integer', description: 'Minutes the link stays valid' },
+        state: { type: 'string', enum: ['waiting', 'sent', 'unconfirmed'], description: 'With idempotency_key: waiting — the draft waits for the person; sent — already sent and recorded; unconfirmed — Send pressed, outcome unknown yet' },
       },
       required: ['url', 'expires_in_min'],
+    },
+    error: {
+      type: 'object',
+      description: 'No request was created and why: route_closed, no_seats, out_of_season, tour_not_found, idempotency_key_reused…',
+      properties: { code: { type: 'string' }, message: { type: 'string' } },
+      required: ['code', 'message'],
     },
   },
   required: ['test', 'accepted', 'requests'],
@@ -187,9 +200,9 @@ export const WRITE_OUTPUT_SCHEMA = {
  * writeStructured добавляет их, лишь когда они есть. Схема называет ровно
  * то, что инструмент отдаёт, и не повторяет в tools/list чужие поля.
  */
-const { test, accepted, requests, confirmation } = WRITE_OUTPUT_SCHEMA.properties;
+const { test, accepted, requests, confirmation, error } = WRITE_OUTPUT_SCHEMA.properties;
 export const WRITE_NO_TOUR_OUTPUT_SCHEMA = {
   type: 'object',
-  properties: { test, accepted, requests, confirmation },
+  properties: { test, accepted, requests, confirmation, error },
   required: WRITE_OUTPUT_SCHEMA.required,
 } as const;

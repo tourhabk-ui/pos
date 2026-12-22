@@ -71,7 +71,7 @@ import {
   CONSENT_ALSO_NOTE, argsRefusalEn, consentProblem, inputRefusalText, phoneProblem, problemsFromIssues, unknownFields,
   type InputProblem, type PhoneCase, type SchemaIssue,
 } from '@/lib/mcp/input-refusal';
-import { issueTestKey, testRunText, writeStructured, type IssuedWrite } from '@/lib/mcp/test-run';
+import { issueTestKey, testRunText, writeStructured, type IssuedWrite, type WriteError } from '@/lib/mcp/test-run';
 import type { TourPlaceEntry } from '@/lib/mcp/place-status-schema';
 import { loadTourGroupFacts, groupOverSeats, groupOverSeatsLine, type GroupOverSeats } from '@/lib/mcp/booking-capacity';
 import { SLOTS_ORIGIN_PLATFORM, VEDAR_SEATS_AGENT_NOTE, VEDAR_SEATS_LEAD_NOTE, VEDAR_SEATS_REQUEST_TEXT, VEDAR_SEATS_TAG } from '@/lib/tours/seats-origin';
@@ -93,7 +93,11 @@ import { issueMcpHandoff } from '@/lib/mcp/handoff';
 import { SEAT_REQUEST_FAILURE, kamchatkaToday, isRealDate, seatRequestPaymentNote } from '@/lib/seat-requests/core';
 import { createSeatRequest, statusUrl, tourKeepsSchedule } from '@/lib/seat-requests/service';
 import { requestWindow, dateInWindow, outOfSeasonText } from '@/lib/tours/request-window';
-import { bookingParkNote } from '@/lib/mcp/booking-park-note';
+import { checkBookingPark } from '@/lib/mcp/booking-park-note';
+import {
+  BAD_IDEMPOTENCY_KEY_TEXT, IDEMPOTENCY_ARG, IDEMPOTENCY_KEY_REUSED_TEXT, IDEMPOTENT_REPEAT_NOTE,
+  idempotencyMark, idempotentSettledText, readIdempotencyKey, requestIdentity, type RequestIdentity,
+} from '@/lib/mcp/idempotency';
 import { currentLeadEntry, leadEntryOf, withLeadEntry } from '@/lib/leads/entry-context';
 import { leadOrigin } from '@/lib/leads/origin';
 import { checkStayDates, submitStayRequest, resolveStayForRequest } from '@/lib/stay/stay-request-service';
@@ -106,7 +110,7 @@ import { rentalPagePath, type RentalCompany, type RentalOffer } from '@/lib/rent
 import { rentalDays } from '@/lib/rental/rental-request';
 import { askHumanToSend, draftText } from '@/lib/mcp/human-confirmation';
 import { SEAT_REQUEST_DUPLICATE_TEXT } from '@/lib/agent/request-outcome';
-import { createPendingRequest, confirmPageUrl, PENDING_REQUEST_TTL_MIN, type ConsentProof } from '@/lib/mcp/pending-request';
+import { createKeyedPendingRequest, createPendingRequest, confirmPageUrl, readKeyedPending, PENDING_REQUEST_TTL_MIN, type ConsentProof, type NewPendingRequest } from '@/lib/mcp/pending-request';
 import { buildRentalLead, checkRentalDates, saveRentalLeadDetailed } from '@/lib/rental/rental-request-service';
 import { matchOffers } from '@/lib/kuzmich/car-rental-search';
 import { recordSourceEventQuietly } from '@/lib/crm/events';
@@ -200,7 +204,24 @@ interface McpCallContext {
   sentByHuman?: { ip: string | null; proof?: ConsentProof };
   /** Отказ пишущего инструмента «нужен другой инструмент» (#4292) — для переписи. */
   wrongToolCode?: WrongToolErrorCode;
+  /** Почему заявки нет — кодом для агента (structuredContent.error, #4466). */
+  notCreated?: WriteError;
+  /**
+   * Метка idempotency_key у отправки человеком (#4466): заявки с разными
+   * ключами — разные, даже с одними данными, поэтому склейка по телефону и
+   * тексту к ним не применяется. Повтор по одному ключу до записи не доходит:
+   * его останавливает черновик, который забирается один раз.
+   */
+  requestMark?: string;
 }
+
+/** Заявка не создана: текст — агенту и человеку, код — полем ответа. */
+function notCreated(ctx: McpCallContext, code: string, text: string): string {
+  ctx.notCreated ??= writeError(code, text);
+  return text;
+}
+
+const writeError = (code: string, text: string): WriteError => ({ code, message: text.split('\n')[0]!.slice(0, 300) });
 
 /**
  * Статус главного места тура для заявки (ревью MCP 08.11): закрытое, красное
@@ -380,6 +401,9 @@ async function admitWrite(
 /** Предмет заявки на тур: тур и дата — тот же ключ, что у повтора заявки. */
 const bookingSubject = (tourId: number | string, date: string) => `${tourId}|${date}`;
 
+/** Предмет с ключом агента — свой: заявка с новым idempotency_key повтором прежней не считается (#4466). */
+const markedSubject = (ctx: McpCallContext, subject: string) => (ctx.requestMark ? `${subject}|k:${ctx.requestMark}` : subject);
+
 /** Номер плана из make_trip_plan — одна форма у всех шести записей. */
 const planIdField = z.string().trim().max(64, 'ID плана длиннее 64 символов').optional();
 
@@ -526,7 +550,7 @@ async function requestSeatsFromOperator(a: {
     const failure = reason === 'duplicate'
       ? { error: SEAT_REQUEST_DUPLICATE_TEXT }
       : SEAT_REQUEST_FAILURE[reason] ?? SEAT_REQUEST_FAILURE.check_failed!;
-    return `${failure.error} Запрос мест по туру "${a.tourTitle}" на ${a.date} не отправлен. Можно оставить заявку через create_lead — менеджер свяжется с оператором сам.`;
+    return notCreated(a.ctx, `seats_${reason}`, `${failure.error} Запрос мест по туру "${a.tourTitle}" на ${a.date} не отправлен. Можно оставить заявку через create_lead — менеджер свяжется с оператором сам.`);
   }
   const deadline = result.deadlineAt.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kamchatka' });
   const keyTail = await issueKeyWithNotify({ seatRequestId: result.requestId }, BOOKING_REQUEST_TOOL.name, a.notifyUrl, 'request', { onIssued: collectIssued(a.ctx, BOOKING_REQUEST_TOOL.name) });
@@ -618,7 +642,7 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
   });
   if (choice.kind === 'none') {
     ctx.wrongToolCode = 'tour_not_found';
-    return `Тур по запросу "${tourQuery}" не найден среди активных — заявка не создана. Уточните тур через get_tours или get_tour_availability.`;
+    return notCreated(ctx, 'tour_not_found', `Тур по запросу "${tourQuery}" не найден среди активных — заявка не создана. Уточните тур через get_tours или get_tour_availability.`);
   }
   // Туры нескольких компаний (слово владельца 29.10, «1в 2б 3 да»): пишущий
   // инструмент продавца не выбирает. До 29.10 заявка уходила той компании,
@@ -626,11 +650,11 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
   // называл. Теперь заявки нет, пока агент не передаст номер тура.
   if (choice.kind === 'ambiguous') {
     ctx.wrongToolCode = 'tour_ambiguous';
-    return [
+    return notCreated(ctx, 'tour_ambiguous', [
       `По запросу «${tourQuery}» подходят туры разных компаний — заявка не создана. Повторите create_booking_request с номером тура (поле tour):`,
       ...candidateLines(choice.candidates),
       'Порядок списка — правило платформы, а не рекомендация. Спросите человека, какой тур и какая компания ему нужны.',
-    ].join('\n');
+    ].join('\n'));
   }
   // Имя продавца вместо тура или совпала только часть слов (ловушка MCP
   // 29.10, name-search): заявки нет ни при каком числе компаний. До 29.10
@@ -638,11 +662,11 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
   // компании, и будь она одна — заявка с телефоном человека уходила ей.
   if (choice.kind === 'seller' || choice.kind === 'weak') {
     ctx.wrongToolCode = 'tour_ambiguous';
-    return [
+    return notCreated(ctx, 'tour_ambiguous', [
       `По запросу «${tourQuery}» ${choiceListReason(choice)} — заявка не создана. Повторите create_booking_request с номером тура (поле tour).`,
       ...choiceListLines(tourQuery, choice),
       'Спросите человека, какой тур ему нужен; не выбирайте тур и компанию за него.',
-    ].join('\n');
+    ].join('\n'));
   }
   const tour = choice.tour;
 
@@ -656,12 +680,20 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
   // прошедший там день принималась и уходила менеджеру (проверка MCP 29.09).
   const today = kamchatkaToday();
   if (date < today) {
-    return `Дата ${date} уже прошла — заявка не создана. Свободные даты: get_tour_availability.`;
+    return notCreated(ctx, 'date_past', `Дата ${date} уже прошла — заявка не создана. Свободные даты: get_tour_availability.`);
   }
-  // Закрыт ли парк тура на эту дату (08.11): заявку закрытие не отменяет —
-  // её подтверждает оператор, — но агент и человек узнают о нём до звонка.
-  // Тем же правилом, что день плана; строка не зависит от телефона.
-  const parkNote = await bookingParkNote(tour.id, date, today);
+  // Закрыт ли парк тура на эту дату (08.11) — тем же правилом, что день плана;
+  // ответ не зависит от телефона. Действующее закрытие заявку останавливает
+  // (#4466), и проверяется оно дважды: при черновике и когда человек нажал
+  // «Отправить», — за час между ними сводка могла смениться.
+  const park = await checkBookingPark(tour.id, date, today);
+  if (park.closed) {
+    throw new McpUserError(
+      `Маршрут тура "${tour.title}" закрыт на ${date} — заявка не создана. ${park.closed} Предложите человеку другую дату (get_tour_availability) или другой тур.`,
+      'route_closed',
+    );
+  }
+  const parkNote = park.note;
 
   const placeNote = await tourPlaceForRequest(ctx, BOOKING_REQUEST_TOOL.name, Number(tour.id));
 
@@ -703,7 +735,7 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
         duration_hours: tour.duration_hours ?? null,
       }, today);
       if (window.kind === 'season' && !dateInWindow(window, date)) {
-        return `${outOfSeasonText(window, date)} Заявка не создана — предложите дату внутри сезона.`;
+        return notCreated(ctx, 'out_of_season', `${outOfSeasonText(window, date)} Заявка не создана — предложите дату внутри сезона.`);
       }
     }
     const facts = await loadTourGroupFacts(Number(tour.id));
@@ -735,11 +767,11 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
         // Число мест назвал Ведар (1543): его не называем, а «занято бронями» — только если брони есть.
         : vedarSeats ? `мест на ${participants} чел. не хватает${(slots[0]?.bookedSlots ?? 0) > 0 ? ', часть уже занята бронями' : ''}: число мест на дате назвал Ведар, а не оператор, и оператор его не подтверждал`
         : `только ${remaining} мест, а нужно ${participants}`;
-      return `На ${date} у тура "${tour.title}" ${short} — заявка не создана. ` +
+      return notCreated(ctx, 'no_seats', `На ${date} у тура "${tour.title}" ${short} — заявка не создана. ` +
         (nearestWords.length > 0 ? `Ближайшие даты с местами: ${nearestWords.join(', ')}.`
           : others ? 'В ближайшие 30 дней подходящих дат у этого тура нет.' : 'В ближайшие 30 дней подходящих дат нет — предложите другой тур.')
         + (vedarNearest ? ` ${VEDAR_SEATS_AGENT_NOTE}` : '')
-        + others;
+        + others);
     }
   }
 
@@ -772,7 +804,7 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
   // Проба говорит о парке и месте тура то же, что настоящая заявка.
   if (trial) return trial + parkNote + placeNote + planAttachNote(planAttach);
 
-  const admitted = await admitWrite(ctx, BOOKING_REQUEST_TOOL.name, phone, parsed.data.consent, 'operator', bookingSubject(tour.id, date));
+  const admitted = await admitWrite(ctx, BOOKING_REQUEST_TOOL.name, phone, parsed.data.consent, 'operator', markedSubject(ctx, bookingSubject(tour.id, date)));
   const pd_consent = admitted.consent;
 
   // Аудит 08.08, замечание 3 — явная идемпотентность по (телефон, тур, дата):
@@ -811,7 +843,9 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
     + requestConfirmNote(undefined, operatorReach);
   // Префикс один у MCP и у формы сайта (вопрос о дате, закрытой Ведаром): повтор узнаётся между дверями.
   const bookingPrefix = tourRequestPrefix(tour.title, tour.id, date);
-  const existing = await findRecentLeadByCommentPrefix(phone, bookingPrefix);
+  // Заявка с idempotency_key сюда доходит один раз, а новый ключ — новая
+  // заявка (#4466): прежнюю по телефону и туру к ней не подставляем.
+  const existing = ctx.requestMark ? null : await findRecentLeadByCommentPrefix(phone, bookingPrefix);
   // Повтор (тот же телефон, тур и дата за 24 ч) идёт тем же выходом, что и
   // новая заявка: текст тот же, второго лида нет, а ключ статуса — свой на
   // каждый вызов (случайный, новую от прежней он не отличает). Повтор
@@ -834,6 +868,7 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
     // заявка уйдёт после подтверждения человеком в боте MAX/Telegram. Чат
     // Кузьмича в Telegram/MAX — контакт из мессенджера (lib/leads/create).
     contact_verify: 'required',
+    distinct: ctx.requestMark !== undefined,
   });
   if (!saved) {
     await releaseWriteSlot(admitted.slot);
@@ -918,11 +953,11 @@ async function executeRequestCharter(rawArgs: Record<string, unknown>, ctx: McpC
       case 'not_in_calendar':
         throw new McpUserError('Такой даты нет в календаре — заявка не создана. Проверьте даты.', 'date_not_in_calendar');
       case 'past':
-        return `Дата выезда ${dateFrom} уже прошла — заявка не создана. Назовите дату не раньше ${dates.today}.`;
+        return notCreated(ctx, 'date_past', `Дата выезда ${dateFrom} уже прошла — заявка не создана. Назовите дату не раньше ${dates.today}.`);
       case 'too_far':
-        return `Дата выезда ${dateFrom} слишком далека: прайс перевозчика годовой — заявка не создана. Назовите дату в пределах ${dates.maxDaysAhead} дней.`;
+        return notCreated(ctx, 'date_too_far', `Дата выезда ${dateFrom} слишком далека: прайс перевозчика годовой — заявка не создана. Назовите дату в пределах ${dates.maxDaysAhead} дней.`);
       case 'bad_return':
-        return `Дата возвращения ${dateTo} не может быть раньше выезда или позже чем через ${dates.maxTripDays} дн. — заявка не создана. Уточните даты.`;
+        return notCreated(ctx, 'bad_dates', `Дата возвращения ${dateTo} не может быть раньше выезда или позже чем через ${dates.maxTripDays} дн. — заявка не создана. Уточните даты.`);
     }
   }
 
@@ -934,22 +969,22 @@ async function executeRequestCharter(rawArgs: Record<string, unknown>, ctx: McpC
   });
   const pick = pickCarrier(carriers, parsed.data.carrier);
   if (pick.kind === 'none') {
-    return 'Перевозчиков «под заказ» с прайсом сейчас нет в системе — заявка не создана. Можно оставить заявку на подбор через create_lead.';
+    return notCreated(ctx, 'no_carriers', 'Перевозчиков «под заказ» с прайсом сейчас нет в системе — заявка не создана. Можно оставить заявку на подбор через create_lead.');
   }
   if (pick.kind === 'ambiguous') {
-    return `Перевозчиков несколько (${pick.names.join(', ')}) — укажите, кому адресовать заявку (параметр carrier). Заявка не создана.`;
+    return notCreated(ctx, 'carrier_ambiguous', `Перевозчиков несколько (${pick.names.join(', ')}) — укажите, кому адресовать заявку (параметр carrier). Заявка не создана.`);
   }
   if (pick.kind === 'unknown') {
-    return `Перевозчик «${parsed.data.carrier}» не найден среди тех, у кого есть прайс (${pick.names.join(', ')}). Заявка не создана.`;
+    return notCreated(ctx, 'carrier_not_found', `Перевозчик «${parsed.data.carrier}» не найден среди тех, у кого есть прайс (${pick.names.join(', ')}). Заявка не создана.`);
   }
   const carrier = pick.carrier;
 
   const plan = planCharterRequest(carrier, destination, passengers);
   if (plan.kind === 'too_many') {
-    return `В парке «${carrier.name}» всего ${plan.seatsTotal} мест, а нужно ${passengers} — заявка не создана. Разделите группу на несколько поездок или уточните число человек.`;
+    return notCreated(ctx, 'too_many_people', `В парке «${carrier.name}» всего ${plan.seatsTotal} мест, а нужно ${passengers} — заявка не создана. Разделите группу на несколько поездок или уточните число человек.`);
   }
   if (plan.kind === 'ambiguous') {
-    return `Под «${destination}» в прайсе «${carrier.name}» подходит несколько направлений: ${plan.options.join('; ')}. Уточните, какое нужно, — заявка не создана.`;
+    return notCreated(ctx, 'destination_ambiguous', `Под «${destination}» в прайсе «${carrier.name}» подходит несколько направлений: ${plan.options.join('; ')}. Уточните, какое нужно, — заявка не создана.`);
   }
   const facts = { carrier, plan, destination, dateFrom, dateTo, passengers, comment };
 
@@ -965,7 +1000,7 @@ async function executeRequestCharter(rawArgs: Record<string, unknown>, ctx: McpC
     'перевозчику');
   if (trial) return trial + planNotes(planAttach, people.note, dateFrom, dateTo);
 
-  const admitted = await admitWrite(ctx, REQUEST_CHARTER_TOOL.name, phone, parsed.data.consent, 'carrier', `${carrier.partnerId}|${dateFrom}`);
+  const admitted = await admitWrite(ctx, REQUEST_CHARTER_TOOL.name, phone, parsed.data.consent, 'carrier', markedSubject(ctx, `${carrier.partnerId}|${dateFrom}`));
   const pd_consent = admitted.consent;
 
   // Ответ на повтор совпадает с ответом на новую заявку (оракул «этот телефон
@@ -974,6 +1009,7 @@ async function executeRequestCharter(rawArgs: Record<string, unknown>, ctx: McpC
   const accepted = charterAcceptedText(facts, phone, getPublicBaseUrl());
   const saved = await saveCharterLeadDetailed({
     facts, lead, name, phone, consent: pd_consent, isSelf: ctx.self, sourceUrl: 'mcp://vedar/charter',
+    distinct: ctx.requestMark !== undefined,
   });
   if (!saved) {
     await releaseWriteSlot(admitted.slot);
@@ -1058,11 +1094,11 @@ async function executeCarRentalRequest(rawArgs: Record<string, unknown>, ctx: Mc
       case 'not_in_calendar':
         throw new McpUserError('Такой даты нет в календаре — заявка не создана. Проверьте даты.', 'date_not_in_calendar');
       case 'past':
-        return `Дата начала аренды ${dateFrom} уже прошла — заявка не создана. Назовите дату не раньше ${dates.today}.`;
+        return notCreated(ctx, 'date_past', `Дата начала аренды ${dateFrom} уже прошла — заявка не создана. Назовите дату не раньше ${dates.today}.`);
       case 'too_far':
-        return `Дата начала аренды ${dateFrom} слишком далека: прайс прокатчика годовой — заявка не создана. Назовите дату в пределах ${dates.maxDaysAhead} дней.`;
+        return notCreated(ctx, 'date_too_far', `Дата начала аренды ${dateFrom} слишком далека: прайс прокатчика годовой — заявка не создана. Назовите дату в пределах ${dates.maxDaysAhead} дней.`);
       case 'bad_return':
-        return `Дата возврата ${dateTo} не может быть раньше начала или позже чем через ${dates.maxDays} дн. — заявка не создана. Уточните даты.`;
+        return notCreated(ctx, 'bad_dates', `Дата возврата ${dateTo} не может быть раньше начала или позже чем через ${dates.maxDays} дн. — заявка не создана. Уточните даты.`);
     }
   }
 
@@ -1071,15 +1107,15 @@ async function executeCarRentalRequest(rawArgs: Record<string, unknown>, ctx: Mc
     throw new McpUserError('Не удалось проверить прокатчиков — заявка не создана, повторите позже.', 'rental_lookup_failed');
   });
   const pick = pickRentalCompany(companies, parsed.data.company);
-  if (pick.kind === 'none') return 'Прокатчиков с прайсом сейчас нет на платформе — заявка не создана. Можно оставить заявку на подбор через create_lead.';
-  if (pick.kind === 'ambiguous') return `Прокатчиков несколько (${pick.names.join(', ')}) — укажите, кому адресовать заявку (параметр company). Заявка не создана.`;
-  if (pick.kind !== 'ok') return `Прокатчик «${parsed.data.company}» не найден среди тех, у кого есть прайс (${pick.names.join(', ')}). Заявка не создана.`;
+  if (pick.kind === 'none') return notCreated(ctx, 'no_companies', 'Прокатчиков с прайсом сейчас нет на платформе — заявка не создана. Можно оставить заявку на подбор через create_lead.');
+  if (pick.kind === 'ambiguous') return notCreated(ctx, 'company_ambiguous', `Прокатчиков несколько (${pick.names.join(', ')}) — укажите, кому адресовать заявку (параметр company). Заявка не создана.`);
+  if (pick.kind !== 'ok') return notCreated(ctx, 'company_not_found', `Прокатчик «${parsed.data.company}» не найден среди тех, у кого есть прайс (${pick.names.join(', ')}). Заявка не создана.`);
   const company = pick.company;
 
   const offer = pickRentalOffer(company.offers, parsed.data.car);
   if (Array.isArray(offer)) {
     const list = (offer.length > 1 ? offer : company.offers).map((o) => o.title).join(', ');
-    return `Машины «${parsed.data.car}» нет в прайсе «${company.name}» как одной строки — назовите одну из: ${list}. Заявка не создана.`;
+    return notCreated(ctx, 'car_not_found', `Машины «${parsed.data.car}» нет в прайсе «${company.name}» как одной строки — назовите одну из: ${list}. Заявка не создана.`);
   }
 
   const notes = [
@@ -1101,12 +1137,13 @@ async function executeCarRentalRequest(rawArgs: Record<string, unknown>, ctx: Mc
 
   // Телефон уходит прокатчику — согласие текстом, который его и называет.
   // Предмет — прокатчик и дата начала: по ним сохранение узнаёт повтор (rentalDedupPrefix).
-  const admitted = await admitWrite(ctx, CAR_RENTAL_REQUEST_TOOL.name, phone, parsed.data.consent, 'rental', `${company.slug}|${dateFrom}`);
+  const admitted = await admitWrite(ctx, CAR_RENTAL_REQUEST_TOOL.name, phone, parsed.data.consent, 'rental', markedSubject(ctx, `${company.slug}|${dateFrom}`));
   const pd_consent = admitted.consent;
   const saved = await saveRentalLeadDetailed({
     facts, lead, name, phone, consent: pd_consent,
     isSelf: ctx.self,
     sourceUrl: 'mcp://vedar/car-rental',
+    distinct: ctx.requestMark !== undefined,
   });
   if (!saved) {
     await releaseWriteSlot(admitted.slot);
@@ -1173,6 +1210,7 @@ async function executeCreateLead(rawArgs: Record<string, unknown>, ctx: McpCallC
     skip_ai_processing: tripPart !== undefined || isVehicleOrder(leadComment),
     // Контакт назвал агент — до подтверждения в боте заявка только у менеджера (1551).
     contact_verify: 'required',
+    distinct: ctx.requestMark !== undefined,
   });
   if (!leadId) {
     await releaseWriteSlot(admitted.slot);
@@ -1260,18 +1298,18 @@ async function executeCreateStayRequest(rawArgs: Record<string, unknown>, ctx: M
   const base = getPublicBaseUrl();
   if (found.kind === 'not_found') {
     ctx.wrongToolCode = 'stay_not_found';
-    return `Жильё по запросу "${accommodation}" не найдено среди опубликованных — заявка не создана. Найдите объект через search_accommodations и передайте его название или ID.`;
+    return notCreated(ctx, 'stay_not_found', `Жильё по запросу "${accommodation}" не найдено среди опубликованных — заявка не создана. Найдите объект через search_accommodations и передайте его название или ID.`);
   }
   if (found.kind === 'ambiguous') {
     ctx.wrongToolCode = 'stay_ambiguous';
-    return `Под "${accommodation}" подходит несколько объектов: ${found.names.join('; ')}. Заявка не создана — передайте точное название или ID.`;
+    return notCreated(ctx, 'stay_ambiguous', `Под "${accommodation}" подходит несколько объектов: ${found.names.join('; ')}. Заявка не создана — передайте точное название или ID.`);
   }
   if (found.kind === 'other_path') {
     ctx.wrongToolCode = 'stay_other_path';
     const where = found.path === 'site' ? 'бронь и свободные даты — на сайте объекта, ссылка на карточке'
       : found.path === 'rooms' ? 'у него свои номера на платформе — бронь номера на карточке'
       : 'телефона владельца на платформе нет';
-    return `"${found.name}" заявку владельцу через Ведар не принимает: ${where}. Карточка: ${base}/accommodations/${found.id}. Заявка не создана.`;
+    return notCreated(ctx, 'stay_other_path', `"${found.name}" заявку владельцу через Ведар не принимает: ${where}. Карточка: ${base}/accommodations/${found.id}. Заявка не создана.`);
   }
 
   // Проба — до согласия и квоты, как у остальных заявок. Занятость дат
@@ -1306,11 +1344,11 @@ async function executeCreateStayRequest(rawArgs: Record<string, unknown>, ctx: M
   if (!r.ok) {
     if (r.reason === 'not_accepting') {
       // Объект сняли или завели номера между поиском и записью.
-      return `"${found.name}" сейчас заявку владельцу не принимает — заявка не создана. Карточка: ${base}/accommodations/${found.id}.`;
+      return notCreated(ctx, 'stay_not_accepting', `"${found.name}" сейчас заявку владельцу не принимает — заявка не создана. Карточка: ${base}/accommodations/${found.id}.`);
     }
     if (r.reason === 'busy') {
       // Хозяин отметил даты занятыми (30.10): заявка не создана, даты названы.
-      return `"${found.name}": ${guestBusyText(busyWithin(r.busyDates, check_in, check_out))} Заявка не создана. Карточка: ${base}/accommodations/${found.id}.`;
+      return notCreated(ctx, 'stay_busy', `"${found.name}": ${guestBusyText(busyWithin(r.busyDates, check_in, check_out))} Заявка не создана. Карточка: ${base}/accommodations/${found.id}.`);
     }
     await releaseWriteSlot(admitted.slot);
     throw new McpUserError(`Не удалось сохранить заявку — попробуйте позже или позвоните владельцу: телефон на карточке ${base}/accommodations/${found.id}.`, 'save_failed');
@@ -1379,7 +1417,8 @@ async function executeTool(
       test: ctx.test === true,
       readPlan: planFromDraft,
     });
-    return r.text;
+    // Ни одной части: чего не хватило, сказано текстом и кодом. Отказ части — свой код у части.
+    return r.tripId === null ? notCreated(ctx, 'trip_incomplete', r.text) : r.text;
   }
   // Пара коннекторов ChatGPT (search/fetch, ступень 2): не из реестра
   // Кузьмича, свои схемы и свой исполнитель (lib/mcp/connector-tools).
@@ -1555,8 +1594,10 @@ async function handleToolsCall(
     }
     case 'rate_limited':
     case 'refused':
-    case 'failed':
-      return jsonrpcSuccess(id, { content: [{ type: 'text', text: outcome.text }], isError: true });
+    case 'failed': {
+      const structured = outcome.kind === 'refused' ? outcome.structured : undefined;
+      return jsonrpcSuccess(id, { content: [{ type: 'text', text: outcome.text }], ...(structured ? { structuredContent: structured } : {}), isError: true });
+    }
     case 'ok': {
       const { text } = outcome;
       const handoff = outcome.handoffUrl ? { url: outcome.handoffUrl } : null;
@@ -1740,13 +1781,45 @@ async function runPublicToolCore(call: PublicToolCall): Promise<PublicToolOutcom
   const testRun = testFlag;
   // Код подтверждения проката (до 17.11) больше не принимается: старый агент,
   // приславший его, получает тот же черновик и ссылку.
-  const stripped = ['test', 'confirmation'];
+  // Ключ повтора (#4466) — тоже дело вызова, а не исполнителя.
+  const stripped = ['test', 'confirmation', IDEMPOTENCY_ARG];
   const execRead: ReadArguments = isWrite && stripped.some((k) => k in toolArgs)
     ? { ...read, args: Object.fromEntries(Object.entries(toolArgs).filter(([k]) => !stripped.includes(k))) }
     : read;
   const asDraft = draftStep;
   const ctx: McpCallContext = { ip, userAgent, self, consentFrom, sentByHuman, test: testRun || asDraft, draft: asDraft, issued: [], places: [] };
+  const journalOk = () => logMcpToolCall({ tool: toolName, aliasKind: call.aliasKind, ok: true, durationMs: Date.now() - startedAt, argKey: arg.key, argValue: arg.value, ip, userAgent, self });
+  /** Заявку под этим ключом человек уже отправлял: второй нет, ссылка прежняя. */
+  const settled = (state: 'sent' | 'unconfirmed', token: string): PublicToolOutcome => {
+    journalOk();
+    const url = confirmPageUrl(token);
+    return {
+      kind: 'ok', text: idempotentSettledText(state, url), handoffUrl: null,
+      structured: { ...writeStructured(false, []), confirmation: { url, expires_in_min: 0, state } },
+    };
+  };
   try {
+    // Повтор по ключу агента (lib/mcp/idempotency, #4466). Уже отправленная
+    // заявка узнаётся ДО исполнителя: места, которые заняла она сама, иначе
+    // ответили бы на повтор «мест нет — заявка не создана».
+    const idem = isWrite ? readIdempotencyKey(toolArgs[IDEMPOTENCY_ARG]) : { kind: 'none' as const };
+    if (idem.kind === 'bad') throw new McpUserError(BAD_IDEMPOTENCY_KEY_TEXT, 'bad_idempotency_key');
+    if (idem.kind === 'ok' && sentByHuman) ctx.requestMark = idempotencyMark(idem.key);
+    const draftArgs = Object.fromEntries(Object.entries(execRead.args).filter(([k]) => k !== 'consent'));
+    const planId = typeof toolArgs.plan_id === 'string' ? toolArgs.plan_id.trim() : '';
+    let identity: RequestIdentity | null = null;
+    let planRevision: string | null = null;
+    // Негодный телефон — дело исполнителя: он назовёт все неверные поля разом.
+    const keyPhone = idem.kind === 'ok' && asDraft && typeof toolArgs.phone === 'string' ? normalizePhone(toolArgs.phone) : null;
+    if (idem.kind === 'ok' && keyPhone) {
+      planRevision = planId ? await planRevisionOf(planId) : null;
+      identity = requestIdentity({ tool: toolName, key: idem.key, phone: keyPhone, args: draftArgs, planRevision, isSelf: self });
+      const known = identity ? await readKeyedPending(identity) : 'failed';
+      // Не смогли проверить повтор — черновика нет: молча собранный второй и есть дубль.
+      if (!identity || known === 'failed') throw new McpUserError(CONFIRM_UNAVAILABLE_TEXT, 'confirm_unavailable');
+      if (known === 'conflict') throw new McpUserError(IDEMPOTENCY_KEY_REUSED_TEXT, 'idempotency_key_reused');
+      if (known === 'sent' || known === 'unconfirmed') return settled(known, identity.token);
+    }
     const text = await executeTool(toolName, execRead, ctx);
 
     // Исполнитель Кузьмича ловит своё падение и возвращает этот текст — для
@@ -1760,30 +1833,36 @@ async function runPublicToolCore(call: PublicToolCall): Promise<PublicToolOutcom
     // Черновик дошёл до записи — заявка откладывается до нажатия человека,
     // агенту — ссылка; не дошёл (тура нет, мест нет) — ответ как есть.
     let confirmUrl: string | null = null;
+    let repeated = false;
     let shown = text;
     if (asDraft && ctx.draftReached) {
-      const planId = typeof toolArgs.plan_id === 'string' ? toolArgs.plan_id.trim() : '';
-      const keep = Object.fromEntries(Object.entries(execRead.args).filter(([k]) => k !== 'consent'));
-      const token = await createPendingRequest({
+      const draft: NewPendingRequest = {
         tool: toolName,
-        args: keep,
+        // Ключ едет с черновиком: отправка человеком метит им заявку как новую.
+        args: idem.kind === 'ok' ? { ...draftArgs, [IDEMPOTENCY_ARG]: idem.key } : draftArgs,
         draftText: text,
         consentPurposes: ctx.draftPurposes ?? [],
-        planRevision: planId ? await planRevisionOf(planId) : null,
+        planRevision: identity ? planRevision : planId ? await planRevisionOf(planId) : null,
         via: call.via === 'a2a' ? 'a2a' : 'mcp',
         isSelf: self,
-      });
+      };
+      const keyed = identity ? await createKeyedPendingRequest(draft, identity) : null;
+      // Отправили или подменили данные, пока исполнитель проверял.
+      if (identity && keyed?.state === 'conflict') throw new McpUserError(IDEMPOTENCY_KEY_REUSED_TEXT, 'idempotency_key_reused');
+      if (identity && (keyed?.state === 'sent' || keyed?.state === 'unconfirmed')) return settled(keyed.state, identity.token);
+      const token = identity ? (keyed ? identity.token : null) : await createPendingRequest(draft);
       if (!token) {
         logMcpToolCall({ tool: toolName, aliasKind: call.aliasKind, ok: false, errorKind: 'refused', errorCode: 'confirm_unavailable', argKey: arg.key, ip, userAgent, self });
         return { kind: 'refused', text: CONFIRM_UNAVAILABLE_TEXT, code: 'confirm_unavailable' };
       }
       confirmUrl = confirmPageUrl(token);
-      shown = `${text}\n\n${askHumanToSend(confirmUrl)}`;
+      repeated = keyed?.repeated === true;
+      shown = `${text}\n\n${repeated ? `${IDEMPOTENT_REPEAT_NOTE} ` : ''}${askHumanToSend(confirmUrl)}`;
     }
     if (ctx.wrongToolCode) {
       logMcpToolCall({ tool: toolName, aliasKind: call.aliasKind, ok: false, errorKind: 'refused', errorCode: ctx.wrongToolCode, durationMs: Date.now() - startedAt, argKey: arg.key, argValue: arg.value, ip, userAgent, self });
     } else {
-      logMcpToolCall({ tool: toolName, aliasKind: call.aliasKind, ok: true, durationMs: Date.now() - startedAt, argKey: arg.key, argValue: arg.value, ip, userAgent, self });
+      journalOk();
     }
 
     // Мост «ответ агента → действие человека»: отдельная проверяемая
@@ -1806,8 +1885,12 @@ async function runPublicToolCore(call: PublicToolCall): Promise<PublicToolOutcom
     // кладут поля в ctx.structured — текст ответа от этого не меняется.
     const structured = isWrite
       ? {
-        ...writeStructured(testRun, asDraft ? [] : ctx.issued ?? [], { places: ctx.places ?? [], group: ctx.group }),
-        ...(confirmUrl ? { confirmation: { url: confirmUrl, expires_in_min: PENDING_REQUEST_TTL_MIN } } : {}),
+        ...writeStructured(testRun, asDraft ? [] : ctx.issued ?? [], {
+          places: ctx.places ?? [], group: ctx.group,
+          // Отказ — полем, только когда заявки нет вовсе: у поездки часть могла пройти.
+          error: ctx.draftReached || (ctx.issued ?? []).length > 0 ? undefined : ctx.notCreated,
+        }),
+        ...(confirmUrl ? { confirmation: { url: confirmUrl, expires_in_min: PENDING_REQUEST_TTL_MIN, ...(identity ? { state: 'waiting' } : {}) } } : {}),
       }
       : ctx.structured
         ?? (CONNECTOR_TOOL_NAMES.has(toolName) || toolName === REQUEST_STATUS_TOOL_NAME || toolName === CHANGE_REQUEST_TOOL_NAME
@@ -1845,7 +1928,10 @@ async function runPublicToolCore(call: PublicToolCall): Promise<PublicToolOutcom
       self,
     });
     if (!userFacing) return { kind: 'failed', text: MCP_INTERNAL_ERROR_TEXT };
-    return { kind: 'refused', text: withConsentNote(toolName, toolArgs, toolErr.message), code: toolErr.code };
+    return {
+      kind: 'refused', text: withConsentNote(toolName, toolArgs, toolErr.message), code: toolErr.code,
+      ...(isWrite ? { structured: { ...writeStructured(testRun, [], { error: writeError(toolErr.code, toolErr.message) }) } } : {}),
+    };
   }
 }
 
@@ -2009,7 +2095,9 @@ async function handleModernToolsCall(
   if (reply.result.isError === true) return reply;
   const sc = reply.result.structuredContent;
   const confirmation = isPlainObject(sc) ? sc.confirmation : undefined;
-  const url = isPlainObject(confirmation) && typeof confirmation.url === 'string' ? confirmation.url : null;
+  // Уже отправленную заявку (повтор по idempotency_key) нажимать не просим.
+  const awaiting = isPlainObject(confirmation) && confirmation.state !== 'sent' && confirmation.state !== 'unconfirmed';
+  const url = awaiting && typeof confirmation.url === 'string' ? confirmation.url : null;
   if (!url) return reply;
   const inputRequired = sendInputRequired({ tool: toolName, args: params.arguments, confirmUrl: url });
   // Запечатать нечем (нет ключа) — прежний ответ: черновик и ссылка текстом.

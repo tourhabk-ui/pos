@@ -9,9 +9,11 @@
  * тем же правилом, что в чате Кузьмича (chatToolReply): «создана» — только
  * по признаку успеха исполнителя.
  */
-import { claimPendingRequest, releasePendingRequest, recordPendingSent, PENDING_MIN_OPEN_SECONDS, type ConsentProof } from '@/lib/mcp/pending-request';
+import { claimPendingRequest, releasePendingRequest, recordPendingSent, markPendingRecorded, PENDING_MIN_OPEN_SECONDS, type ConsentProof } from '@/lib/mcp/pending-request';
 import { runPublicTool, planRevisionOf } from '@/app/api/mcp/route';
 import { chatToolReply, chatRequestUnconfirmed } from '@/lib/kuzmich/chat-request';
+import { requestOutcome } from '@/lib/agent/request-outcome';
+import type { PublicToolOutcome } from '@/lib/mcp/tool-outcome';
 import type { PdConsentPurpose } from '@/lib/legal/pd-consent';
 
 export type PendingSendOutcome =
@@ -38,6 +40,19 @@ export const PENDING_FAILED_TEXT =
   'Не удалось отправить заявку: база Ведара не ответила. Попробуйте через минуту — заявка ещё ждёт.';
 
 /**
+ * Записана ли заявка — для повтора с тем же idempotency_key (#4466). null —
+ * неизвестно: исполнитель упал или ответил без признака записи. «Записана, но
+ * владельцу не передана» — записана: второй строки быть не должно.
+ */
+export function recordedOutcome(out: PublicToolOutcome): boolean | null {
+  if (out.kind !== 'ok' && out.kind !== 'refused') return null;
+  if (/Заявка записана/.test(out.text)) return true;
+  if (out.kind === 'refused') return false;
+  const kind = requestOutcome(out.text).kind;
+  return kind === 'unknown' ? null : kind === 'created';
+}
+
+/**
  * `ip` — ключ лимита записи (всегда строка); `consentIp` — адрес, который
  * ляжет в запись согласия: null, если прокси его не прислал (без выдуманного
  * 127.0.0.1, ревью #3418).
@@ -49,6 +64,7 @@ export async function sendPendingRequest(token: string, from: { ip: string; cons
   if (claim.kind === 'failed') return { kind: 'failed' };
   const planId = typeof claim.args.plan_id === 'string' ? claim.args.plan_id.trim() : '';
   if (planId && claim.planRevision !== null && (await planRevisionOf(planId)) !== claim.planRevision) {
+    await markPendingRecorded(token, false);
     return { kind: 'plan_changed' };
   }
   try {
@@ -74,6 +90,11 @@ export async function sendPendingRequest(token: string, from: { ip: string; cons
     // Шаг воронки «черновик отправлен» (#3951) — только когда заявка записана:
     // отказ исполнителя (тура нет, мест нет) отправкой не считается.
     if (reply.created) await recordPendingSent(claim);
+    // Повтор агента с тем же idempotency_key читает этот исход (#4466): записана
+    // — второй не будет, отказ — ключ свободен. Сбой исполнителя не отмечается:
+    // дошла ли запись, неизвестно. «Записана, но хозяину не передана» — записана.
+    const recorded = recordedOutcome(out);
+    if (recorded !== null) await markPendingRecorded(token, recorded);
     return { kind: 'sent', created: reply.created, text: reply.text };
   } catch (err) {
     // Исключение после того, как заявка забрана: дошла ли запись, неизвестно —
