@@ -288,10 +288,12 @@ export function VoucherScreen({ item, others = [], onPick }: { item: MiniappTrip
       {pdf === 'failed' && <Alert kind="am" title="Ваучер не открылся" text="Повторите через минуту. Ваучер есть и в кабинете на сайте." source={<ExtLink className="lk" href="/hub/tourist/bookings">Мои брони на сайте ↗</ExtLink>} />}
       {pdf === 'expired' && <Alert kind="am" title="Откройте приложение заново" text="Подпись мессенджера устарела: закройте приложение и откройте его из чата бота." />}
       {pdf === 'opened' && fileUrl && (
-        <a className="btn" href={fileUrl} target="_blank" rel="noopener" download="vedar-voucher.pdf" data-voucher-file>
-          <FileText size={22} aria-hidden className="ic" />
-          <span>Открыть файл ваучера<small>если PDF не открылся сам</small></span>
-        </a>
+        // Показ прямо на экране: скачивание blob: и переход по blob:-ссылке в
+        // WebView MAX часто не срабатывают, а встроенный просмотр остаётся в
+        // текущем окне. Если WebView не показывает PDF, ниже остаётся ссылка
+        // «Мои брони на сайте».
+        <iframe className="card" title="PDF-ваучер" src={fileUrl} data-voucher-file
+          style={{ width: '100%', height: '70vh', border: 0, padding: 0 }} />
       )}
       {pdf === 'opened' && <p className="sm">Файл не появился? Ваучер есть в кабинете на сайте: <ExtLink className="lk" href="/hub/tourist/bookings">Мои брони ↗</ExtLink></p>}
       {others.length > 0 && (
