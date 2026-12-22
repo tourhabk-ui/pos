@@ -197,7 +197,7 @@ jobs:
           echo "base=$base" >> "$GITHUB_OUTPUT"
           # Подсказка агенту; решает по своему запросу работа записи.
           if [ "$BRANCH" = main ]; then changed="commits/$HEAD_SHA"; else changed="compare/main...$base"; fi
-          gh api "repos/$REPO/$changed" --jq '.files[]?.filename' > .agent-out/touched.txt \
+          gh api "repos/$REPO/$changed" --jq '.files[]? | select(.status == "modified") | .filename' > .agent-out/touched.txt \
             || { rm -f .agent-out/touched.txt; echo "::warning::GitHub не ответил, какие файлы меняет упавшая правка, — агент работает без списка"; }
 
       - name: Read codebase rules
@@ -381,8 +381,8 @@ jobs:
                          (или issue для main).
 
             ══ ГРАНИЦЫ (нарушение = остановись и позови человека) ══
-            Менять можно только файлы, которые меняет сама упавшая правка
-            (список — .agent-out/touched.txt). Тест не из списка не правь:
+            Менять можно только файлы, которые были в main и которые меняет
+            сама упавшая правка (список — .agent-out/touched.txt). Тест не из списка не правь:
             ослабить проверку — не починка. Новых файлов не создавай.
             Корень в другом файле — НЕ чини, исход diagnose: в summary назови
             файл и правку.
@@ -625,10 +625,10 @@ jobs:
               git diff --cached --raw -z --no-renames --ignore-submodules=none HEAD > "$RUNNER_TEMP/changes"
               if [ ! -s "$RUNNER_TEMP/changes" ]; then echo "::warning::fix без правок — пушить нечего"; exit 0; fi
               # Чинильщик меняет только то, что меняет сама упавшая правка: в PR —
-              # его файлы, на main — файлы упавшего коммита. GitHub отдаёт до 300
+              # его файлы, на main — файлы упавшего коммита; заведённые ею — нет. GitHub отдаёт до 300
               # файлов; остальные окажутся вне списка, и о них скажут человеку.
               if [ "$BRANCH" = main ]; then changed="commits/$HEAD_SHA"; else changed="compare/main...$BASE"; fi
-              if ! gh api "repos/$REPO/$changed" --jq '.files[]?.filename | @json' > "$RUNNER_TEMP/scope"; then
+              if ! gh api "repos/$REPO/$changed" --jq '.files[]? | [.filename, .status] | @json' > "$RUNNER_TEMP/scope"; then
                 echo "::error::не смог спросить GitHub, какие файлы меняет упавшая правка, — не пушу"; exit 1
               fi
               rc=0

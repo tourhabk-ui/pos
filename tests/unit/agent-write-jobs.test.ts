@@ -50,8 +50,11 @@ case "$1 $2" in
     */compare/main...*|*/commits/*) [ ! -f "$FAKE_DIR/files-fails" ] || { echo "HTTP 502: Bad Gateway" >&2; exit 1; }
       [ ! -f "$FAKE_DIR/files-empty" ] || exit 0
       case "$2" in */commits/*) range=(show --format= "\${2##*/}");; *) range=(diff "\${2##*/compare/}");; esac
-      raw='split("\\u0000")[] | select(. != "")'; case "$*" in *@json*) raw="$raw | @json";; esac
-      git -C "$FAKE_DIR/origin.git" "\${range[@]}" --name-only -z | jq -Rrs "$raw";;
+      # Ответ — как у GitHub; фильтр --jq исполняется тот, что написан в workflow.
+      while [ $# -gt 0 ] && [ "$1" != --jq ]; do shift; done
+      git -C "$FAKE_DIR/origin.git" "\${range[@]}" --name-status --no-renames -z \\
+        | jq -Rs 'split("\\u0000")[:-1] | {files: [range(0; length; 2) as $i | {filename: .[$i + 1], status: {M: "modified", A: "added", D: "removed"}[.[$i]]}]}' \\
+        | jq -r "$2";;
     */compare/*) [ ! -f "$FAKE_DIR/compare-fails" ] || { echo "HTTP 502: Bad Gateway" >&2; exit 1; }; cat "$FAKE_DIR/compare" 2>/dev/null || echo identical;; esac;;
   "pr create") [ ! -f "$FAKE_DIR/pr-create-fails" ] || { echo "GitHub Actions is not permitted to create or approve pull requests" >&2; exit 1; };;
 esac
@@ -176,6 +179,13 @@ const BASE_FILES = {
   // Соседи запретных имён: чинить их можно, пока файл уже есть.
   'lib/authz.ts': 'export {};\n',
   'docs/middleware.ts': 'export {};\n',
+  'lib/мой файл.ts': 'export {};\n',
+  'public.bin': 'было\n',
+};
+/** Что меняет сама упавшая правка: PR или коммит main. */
+const CHANGED = {
+  'lib/feature.ts': 'export {};\n', 'lib/x.ts': 'export const x = 1; // автор\n',
+  'tests/unit/x.test.ts': 'автор\n', 'lib/мой файл.ts': 'автор\n', 'public.bin': 'автор\n',
 };
 
 interface SweepOpts {
@@ -224,14 +234,13 @@ const commitFix = (cwd: string, w: World, files: Record<string, string>, msg = '
 function sweep(o: SweepOpts): Sweep {
   const branch = o.branch ?? 'feat/x';
   const w = world(BASE_FILES);
-  if (branch !== 'main') {
-    // У ветки PR есть свой коммит: его и откатывает случай «ветка откачена назад».
-    write(join(w.dir, 'seed'), { 'lib/feature.ts': 'export {};\n', 'lib/x.ts': 'export const x = 1; // автор\n', 'tests/unit/x.test.ts': 'автор\n', 'lib/мой файл.ts': 'автор\n', 'public.bin': 'автор\n', ...o.committed });
-    w.git(join(w.dir, 'seed'), 'checkout', '-q', '-b', branch);
-    w.git(join(w.dir, 'seed'), 'add', '-A');
-    w.git(join(w.dir, 'seed'), 'commit', '-qm', 'правка автора');
-    w.git(join(w.dir, 'seed'), 'push', '-q', 'origin', `HEAD:refs/heads/${branch}`);
-  }
+  // Свой коммит есть и у ветки PR, и у main: его и откатывает случай «ветка откачена назад».
+  const seed = join(w.dir, 'seed');
+  write(seed, { ...CHANGED, ...o.committed });
+  if (branch !== 'main') w.git(seed, 'checkout', '-q', '-b', branch);
+  w.git(seed, 'add', '-A');
+  w.git(seed, 'commit', '-qm', 'правка автора');
+  w.git(seed, 'push', '-q', 'origin', `HEAD:refs/heads/${branch}`);
   const mainTip = w.git(w.origin, 'rev-parse', 'main');
   // GitHub держит голову PR и под refs/pull/N/head: коммит удалённой ветки там
   // остаётся доступен, и обычный пуш поверх него прошёл бы.
@@ -551,21 +560,6 @@ describe('свипер: защищённое не пушится ни под к�
     expect(why('Scripts/Sweeper-Path-Gate.mjs')).toBe('автоматика репозитория');
   });
 
-  it('двойник закрытого файла закрыт, даже если его уже завёл сам PR', () => {
-    const why = (path: string) => refusalFor({ path, modes: ['100644', '100644'] });
-    for (const path of [
-      'app/(g)/api/payments/route.ts', 'app/api/(g)/safety/sos/route.ts', 'app/(.)api/payments/route.ts', 'app/@slot/api/payments/route.ts',
-      'src/middleware.ts', 'middleware.js', 'pages/api/payments/webhook.ts', 'pages/api/safety/sos.ts',
-      'lib/auth/jwt.tsx', 'lib/auth/jwt.js', 'lib/auth.mjs', 'lib/payments/accepting.js', 'tests/helpers/repo-code.js',
-    ]) expect(why(path), path).toMatch(/^зона §7|^SOS и приём оплаты/);
-    for (const path of ['app/(g)/api/mcp/route.ts', 'lib/tours/price-label.js', 'src/lib/mcp/connect.ts', 'pages/mcp.tsx']) {
-      expect(why(path), path).toBe('то, что читают чужие агенты');
-    }
-    expect(why('scripts/sweeper-path-gate.js')).toBe('автоматика репозитория');
-    // Настоящие группы маршрутов в репозитории чинить можно.
-    for (const path of ['app/catalog/(list)/page.tsx', 'app/guides/(list)/layout.tsx', 'lib/authz.ts']) expect(why(path), path).toBeNull();
-  });
-
   it('экран партнёрских ключей: страницы кабинетов, на которых он стоит, закрыты', () => {
     const out = spawnSync('git', ['grep', '-lE', "components/crm/(TasksScreen|AgentKeysPanel)'", '--', 'app'], { cwd: process.cwd(), encoding: 'utf8' });
     const files = out.stdout.split('\n').filter(Boolean);
@@ -634,6 +628,16 @@ describe('свипер: чинит только то, что меняет упа
     expect(body).not.toContain('"lib/x.ts"');
   });
 
+  it('файл, который завёл сам PR, не правится: под новым именем может стоять двойник закрытого', () => {
+    // Next отдаёт первый по адресу /api/payments, второй сборка берёт раньше jwt.ts.
+    for (const path of ['app/(g)/api/payments/route.ts', 'lib/auth/jwt.tsx', 'app/x/(..)api/bookings/[other]/route.ts', 'lib/feature.ts']) {
+      const s = sweep({ committed: { [path]: 'автор\n' }, agent: touch({ [path]: 'y\n' }), pr: '42' });
+      expect(s.code, s.out).toBe(0);
+      expect(s.tip('feat/x'), path).toBe(s.base);
+      expect(arg(call(s, 'pr', 'comment')[0], '--body')).toContain(`"${path}" — этого файла до упавшей правки не было`);
+    }
+  });
+
   it('готовый тест, которого PR не менял, не правится: ослабить сторожа — не починка', () => {
     const s = sweep({ agent: touch({ 'lib/x.ts': 'y\n', 'tests/unit/guard.test.ts': 'всё хорошо\n' }), pr: '42' });
     expect(s.code, s.out).toBe(0);
@@ -642,7 +646,7 @@ describe('свипер: чинит только то, что меняет упа
   });
 
   it('main: в счёт идут файлы упавшего коммита по GitHub, а не по выходу работы с агентом', () => {
-    // Упал коммит с lib/x.ts; прежний коммит main менял lib/authz.ts.
+    // Упал коммит с lib/x.ts; прежний коммит main менял lib/мой файл.ts.
     let red = '';
     const meanwhile = (w: World) => {
       const c = join(w.dir, 'next');
@@ -652,9 +656,9 @@ describe('свипер: чинит только то, что меняет упа
       red = w.git(c, 'rev-parse', 'HEAD');
     };
     const headSha = (w: World) => { if (!red) meanwhile(w); return red; };
-    const s = sweep({ branch: 'main', headSha, agent: touch({ 'lib/authz.ts': 'y\n' }) });
+    const s = sweep({ branch: 'main', headSha, agent: touch({ 'lib/мой файл.ts': 'y\n' }) });
     expect(s.tip(`claude/ci-hotfix-${RUN_ID}`), s.out).toBe('');
-    expect(s.out).toContain('"lib/authz.ts" — упавшая правка этот файл не меняла');
+    expect(s.out).toContain('"lib/мой файл.ts" — упавшая правка этот файл не меняла');
   });
 
   it('список файлов не пришёл или пуст — отказ, а не «можно» (§4.0)', () => {
@@ -668,10 +672,11 @@ describe('свипер: чинит только то, что меняет упа
   });
 
   it('список от GitHub разобран: имя с пробелом и кириллицей — то же имя', () => {
-    const scope = parseScope('"lib/новый файл.ts"\n"lib/a\\nb.ts"\n');
+    const scope = parseScope('["lib/новый файл.ts","modified"]\n["lib/a\\nb.ts","modified"]\n["lib/new.ts","added"]\n["lib/moved.ts","renamed"]\n');
     for (const path of ['lib/новый файл.ts', 'lib/a\nb.ts']) expect(outOfScope(path, scope), path).toBeNull();
     for (const path of ['lib/a', 'tests/unit/x.test.ts']) expect(outOfScope(path, scope), path).toBe('упавшая правка этот файл не меняла');
-    for (const bad of ['', '\n', 'lib/x.ts\n', '1\n', '""\n']) expect(() => parseScope(bad), JSON.stringify(bad)).toThrow();
+    for (const path of ['lib/new.ts', 'lib/moved.ts']) expect(outOfScope(path, scope), path).toBe('этого файла до упавшей правки не было');
+    for (const bad of ['', '\n', 'lib/x.ts\n', '"lib/x.ts"\n', '["lib/x.ts"]\n', '["","modified"]\n', '["lib/x.ts",null]\n']) expect(() => parseScope(bad), JSON.stringify(bad)).toThrow();
   });
 });
 
