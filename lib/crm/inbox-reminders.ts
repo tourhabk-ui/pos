@@ -25,7 +25,7 @@
  */
 import { pool } from '@/lib/db-pool';
 import { ROLE_HUB } from '@/lib/auth/role-routes';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeLine } from '@/lib/text/escape-html';
 import { reachForPartner, type PartnerReach } from '@/lib/partners/reach';
 import { sendPdAlert, type PdAlertParams, type PdAlertResult } from '@/lib/notifications/pd-alert';
 import { isQuietHour } from '@/lib/crm/reminders';
@@ -219,9 +219,9 @@ export function inboxReminderMessage(items: readonly Item[]): Pick<PdAlertParams
   const n = items.length;
   const head = `<b>Ждут ответа больше 2 часов: ${n}</b>`;
   const lines = items.slice(0, INBOX_SHOWN_PER_MESSAGE).map((it) => {
-    const what = it.title ? ` «${escapeHtml(it.title)}»` : '';
+    const what = it.title ? ` «${escapeLine(it.title)}»` : '';
     const when = shortDate(it.item_date);
-    const who = it.contact_name ? ` — ${escapeHtml(it.contact_name)}` : '';
+    const who = it.contact_name ? ` — ${escapeLine(it.contact_name)}` : '';
     return `• ${INBOX_KIND_LABELS[it.kind]}${what}${when ? ` · ${when}` : ''}${who}`;
   });
   const rest = n - lines.length;

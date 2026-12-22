@@ -14,6 +14,8 @@
  *  - внешние ошибки по КЛИЕНТУ (08.10): двенадцать отказов `invalid_args`
  *    с пустыми аргументами нельзя было ни приписать, ни отличить от пробы —
  *    чей это мост, отвечает имя программы из рукопожатия;
+ *  - язык запроса у внешних вызовов (#4483): доля китайского среди тех, где
+ *    запрос вообще был текстом;
  *  - с какого дня стоят метки «свой», «причина» — до них разделения нет,
  *    и перепись это называет числом строк без метки, а не молчит.
  *
@@ -27,6 +29,7 @@ import { PROBE_PARAMS, probeCallSql } from '@/lib/mcp/probe-clients';
 import { WRITE_TOOL_NAMES, CHANGE_TOOL_NAMES } from '@/lib/mcp/public-tools';
 import { clientRegion, CHINA_REGION_LABEL } from '@/lib/mcp/china-clients';
 import { RU_REGION_LABEL } from '@/lib/mcp/ru-clients';
+import { queryLangSql } from '@/lib/mcp/query-lang';
 import { WRONG_TOOL_ERROR_CODES, buildFunnelSummary } from '@/lib/mcp/census-wrong-tool';
 
 export const dynamic = 'force-dynamic';
@@ -65,7 +68,7 @@ export async function GET(req: NextRequest) {
   const writeTools = [...WRITE_TOOL_NAMES];
   const [
     origins, byTool, errors, errorsByClient, requested, clients, writes, marks,
-    funnelCallers, pendingTotals, neighborPairs, wrongTool,
+    funnelCallers, pendingTotals, neighborPairs, wrongTool, langs,
   ] = await Promise.all([
     measure('origins', async () => (await pool.query<{ origin: string; calls: string; errors: string; caller_days: string }>(
       `SELECT ${ORIGIN} AS origin, COUNT(*) AS calls, COUNT(*) FILTER (WHERE NOT t.ok) AS errors,
@@ -232,6 +235,15 @@ export async function GET(req: NextRequest) {
           AND t.error_code = ANY($6::text[])
         GROUP BY 1, 2
         ORDER BY COUNT(*) DESC, 1 ASC, 2 ASC`, [...p, writeTools, [...WRONG_TOOL_ERROR_CODES]])).rows),
+
+    // На каком языке спрашивают (#4483). Сам текст запроса наружу не идёт:
+    // только язык, число вызовов и суточных клиентов. У fetch аргумент — всегда
+    // номер записи, языка у него нет.
+    measure('query_langs_external', async () => (await pool.query<{ lang: string; calls: string; caller_days: string }>(
+      `SELECT CASE WHEN t.tool = 'fetch' THEN 'no_text' ELSE ${queryLangSql('t.arg_value')} END AS lang,
+              COUNT(*) AS calls, COUNT(DISTINCT t.caller_hash) AS caller_days
+         FROM mcp_tool_calls t WHERE ${W} AND t.is_self = FALSE AND NOT ${PROBE}
+        GROUP BY 1 ORDER BY COUNT(*) DESC, 1 ASC`, p)).rows),
   ]);
 
   const failed = ([
@@ -240,6 +252,7 @@ export async function GET(req: NextRequest) {
     ['clients', clients], ['write_calls', writes], ['marks', marks],
     ['funnel_callers', funnelCallers], ['pending_totals', pendingTotals],
     ['neighbor_pairs', neighborPairs], ['wrong_tool_refusals', wrongTool],
+    ['query_langs_external', langs],
   ] as const)
     .filter(([, m]) => m.failed !== null)
     .map(([name, m]) => ({ measure: name, error: m.failed }));
@@ -278,6 +291,7 @@ export async function GET(req: NextRequest) {
         names: rows.map((r) => `${r.client} (${r.origin}, ${r.calls})`),
       };
     })() : null,
+    query_langs_external: num(langs.value),
     write_calls: writes.value,
     funnel: funnelCallers.value && pendingTotals.value ? buildFunnelSummary({
       caller_days: Number(funnelCallers.value.caller_days),
@@ -321,7 +335,9 @@ export async function GET(req: NextRequest) {
       '(is_self миграции 1142, реестр lib/mcp/probe-clients). До self_since свои ' +
       'вызовы неотличимы от внешних; до error_code_since у ошибок нет причины; ' +
       'до refused_since отказ по входу писался как execution. ' +
-      'caller_days — человеко-дни суточного hash, не люди.',
+      'caller_days — человеко-дни суточного hash, не люди. ' +
+      'query_langs_external: no_text — аргумента нет, значение скрыто или это номер записи, other — одни цифры и знаки; ' +
+      'доля языка считается от ru + en + zh. Агент может перевести вопрос человека до вызова, а вид тура часто называет словом из схемы.',
     duration_ms: Date.now() - startedAt,
   });
 }

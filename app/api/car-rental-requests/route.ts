@@ -24,6 +24,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireLeadSession } from '@/lib/leads/lead-session';
 import { z } from 'zod';
+import { ONE_LINE } from '@/lib/security/one-line';
 import { createRateLimiter, getTrustedClientIp } from '@/lib/rate-limit';
 import { buildConsentRecord } from '@/lib/legal/pd-consent';
 import { normalizePhone } from '@/lib/mcp/normalize-phone';
@@ -54,7 +55,7 @@ const Schema = z.object({
   date_to:    z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'Выберите дату возврата'),
   // Имя — одной строкой: в уведомлении менеджеру оно стоит над телефоном.
   name:       z.string().trim().min(2, 'Имя: минимум 2 символа').max(120, 'Имя длиннее 120 символов')
-    .regex(/^[^\p{Cc}]+$/u, 'Имя — одной строкой'),
+    .regex(ONE_LINE, 'Имя — одной строкой'),
   phone:      z.string().trim().min(5, 'Укажите телефон — по нему подтвердят заявку').max(50),
   comment:    z.string().trim().max(1000, 'Комментарий длиннее 1000 символов').optional(),
   pd_consent: z.literal(true, { message: 'Нужно согласие на обработку персональных данных' }),

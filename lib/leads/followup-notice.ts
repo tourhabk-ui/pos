@@ -30,6 +30,7 @@
  * только в MAX, в Telegram — заглушка без них, тем же составом, что у компании.
  */
 import { cutBeforeRedact, redactChatPD } from '@/lib/security/pii-redact';
+import { oneLine } from '@/lib/security/one-line';
 import { tripFactsOf, tripRequestLines } from '@/lib/planner/trip-request-lines';
 import { CONTACT_HIDDEN_NOTE, unclaimedSourceData } from '@/lib/leads/unclaimed-contact';
 import { QUEUE_COMPANIES_MAX } from '@/lib/leads/followup-state';
@@ -59,7 +60,7 @@ export const ESCALATION_EVENT_TITLE: Record<EscalationReason, string> = {
 
 /** Разметка мессенджера: значения стоят только в тексте, не в атрибутах. */
 function esc(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return oneLine(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 // ── Что из заявки попадает в сообщение ────────────────────────────────────────

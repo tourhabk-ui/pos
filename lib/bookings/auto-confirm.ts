@@ -11,7 +11,7 @@
  *
  * ── Когда бронь подтверждается сама ────────────────────────────────────────
  *
- * Все четыре условия сразу:
+ * Все условия сразу:
  *   0. бронь прислала форма Ведара, а не прямой вызов (канал согласия не
  *      `BOOKING_DIRECT_CALL_SOURCE`). Прямой вызов адреса брони — данные и
  *      согласие прислала программа, а не человек на странице; такую бронь
@@ -28,13 +28,23 @@
  *      Дата, введённая туристом руками мимо календаря, автоматом не
  *      подтверждается никогда;
  *   3. места на неё есть — это проверил `reserveBooking` в транзакции брони,
- *      иначе брони бы не было.
+ *      иначе брони бы не было;
+ *   4. ни на один день тура (у многодневного — от выезда до последнего)
+ *      число мест не назвал Ведар (`slots_origin`, 1543). Такую дату открыл
+ *      не оператор, и мест на ней он не подтверждал — подтвердить бронь за
+ *      него значило бы сказать «он сам выложил» о том, чего он не выкладывал
+ *      (пункт 2.2 плана броней);
+ *   5. оператор достижим — есть MAX или Telegram (`reachFrom`). Иначе бронь
+ *      подтвердилась бы от имени оператора, который о ней не узнает.
  *
  * «Не смог проверить» (база не ответила) — НЕ подтверждение: бронь остаётся
  * `new`, оператор подтвердит руками, отказ — в лог (§4.0).
  */
 import { query } from '@/lib/database';
 import { confirmBooking } from '@/lib/bookings/booking.service';
+import { tourDurationDays, tourEndDate } from '@/lib/bookings/duration';
+import { NO_CHANNEL_SQL } from '@/lib/partners/reach';
+import { SLOTS_ORIGIN_PLATFORM } from '@/lib/tours/seats-origin';
 import { BOOKING_DIRECT_CALL_SOURCE } from '@/lib/legal/pd-consent';
 
 export const AUTO_CONFIRM_COMMENT =
@@ -43,25 +53,40 @@ export const AUTO_CONFIRM_COMMENT =
 /** true — подтверждать; false — нет; null — не смог проверить (значит, нет). */
 export async function autoConfirmAllowed(tourId: number, date: string): Promise<boolean | null> {
   try {
-    const { rows } = await query<{ allowed: boolean }>(
-      `SELECT (COALESCE(os.auto_confirm_bookings, false)
-               AND EXISTS (
-                 SELECT 1 FROM tour_availability ta
-                  WHERE ta.operator_tour_id = ot.id
-                    AND ta.date = $2::date
-                    AND ta.is_cancelled = false
-                    AND ta.deleted_at IS NULL
-               )) AS allowed
+    const { rows } = await query<{ allowed: boolean; multi_day_count: unknown; duration_hours: unknown }>(
+      `SELECT (COALESCE(os.auto_confirm_bookings, false) AND NOT ${NO_CHANNEL_SQL}) AS allowed,
+              ot.multi_day_count, ot.duration_hours
          FROM operator_tours ot
          JOIN partners p ON p.id = ot.operator_id
+         LEFT JOIN users u_reach ON u_reach.id = p.user_id
          LEFT JOIN operator_settings os ON os.user_id = p.user_id
         WHERE ot.id = $1`,
-      [tourId, date],
+      [tourId],
     );
-    return rows[0]?.allowed === true;
+    const tour = rows[0];
+    if (tour?.allowed !== true) return false;
+
+    // Последний день — тем же правилом длительности, что у самой брони.
+    const num = (v: unknown): number | null => (v == null || v === '' ? null : Number(v));
+    const endDate = tourEndDate(date, tourDurationDays({
+      multi_day_count: num(tour.multi_day_count), duration_hours: num(tour.duration_hours),
+    }));
+    // День выезда — в расписании; остальные дни строки могут не иметь (их
+    // держит предел тура), но метки Ведара нет ни на одном.
+    const days = await query<{ allowed: boolean }>(
+      `SELECT (COALESCE(bool_or(ta.date = $2::date), false)
+               AND NOT COALESCE(bool_or(ta.slots_origin IS NOT DISTINCT FROM $4::text), false)) AS allowed
+         FROM tour_availability ta
+        WHERE ta.operator_tour_id = $1
+          AND ta.date BETWEEN $2::date AND $3::date
+          AND ta.is_cancelled = false
+          AND ta.deleted_at IS NULL`,
+      [tourId, date, endDate, SLOTS_ORIGIN_PLATFORM],
+    );
+    return days.rows[0]?.allowed === true;
   } catch (err) {
     const e = err as { code?: string; message?: string };
-    console.error('[auto-confirm] настройка оператора не прочитана — бронь остаётся на ручном подтверждении:',
+    console.error('[auto-confirm] условия автоподтверждения не прочитаны — бронь остаётся на ручном подтверждении:',
       `tour=${tourId}`, `sqlstate=${e?.code ?? 'нет'}`, e?.message ?? String(err));
     return null;
   }
@@ -70,8 +95,8 @@ export async function autoConfirmAllowed(tourId: number, date: string): Promise<
 /**
  * Подтвердить свежую бронь, если оператор так решил. Возвращает статус, в
  * котором бронь осталась: 'confirmed' — подтверждена сейчас, 'new' — ждёт
- * оператора (прямой вызов, настройка выключена, даты нет в расписании или не
- * смогли).
+ * оператора (прямой вызов, настройка выключена, даты нет в расписании, число
+ * мест на ней назвал Ведар, оператору некуда написать или не смогли).
  *
  * `channel` — канал брони (`bookingConsentSource`). Параметр обязателен:
  * каждая дверь, которая зовёт автоподтверждение, называет свой канал сама

@@ -55,7 +55,6 @@ const KNOWN_EMPTY_CATCHES: Record<string, number> = {
   'app/_home/_HomeV8Client.tsx': 3,
   'app/accommodations/_AccommodationsClient.tsx': 1,
   'app/ai-assistant/_AIAssistantClient.tsx': 1,
-  'app/api/admin/ai-analytics/route.ts': 1,
   'app/api/admin/channels/test/route.ts': 1,
   'app/api/admin/content/partners/[id]/upload/route.ts': 2,
   'app/api/admin/content/reviews/[id]/moderate/route.ts': 1,

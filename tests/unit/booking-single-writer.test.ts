@@ -162,6 +162,14 @@ describe('бронь из чата видна там, где её ищут', () 
     expect(inserted('booking_status')).toBe(NEW_BOOKING_STATUS);
   });
 
+  it('имя с переносом строки ложится в бронь одной строкой; из одних знаков — пусто', async () => {
+    await createBooking({ ...PENDING, name: 'Иван\nТел: +7999\u202E' } as never, 'kuzmich_tg', 555, 'tg');
+    expect(inserted('tourist_name')).toBe('Иван Тел: +7999');
+    clientQueryMock.mockClear();
+    await createBooking({ ...PENDING, name: '\u202E\n' } as never, 'kuzmich_tg', 555, 'tg');
+    expect(inserted('tourist_name')).toBeNull();
+  });
+
   it('«ситуация туриста» принимает этот статус — иначе бронь снова невидима', () => {
     const situation = /booking_status IN \(([^)]*)\)/.exec(CORE)?.[1] ?? '';
     expect(situation, 'не найден список статусов в loadUserSituation').not.toBe('');

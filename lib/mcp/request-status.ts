@@ -80,6 +80,7 @@ import { logText } from '@/lib/log/log-text';
 import { isTestKey, testKeyStatus } from '@/lib/mcp/test-run';
 import type { RequestOtherOffers } from '@/lib/requests/other-offers-status';
 import type { RequestOtherStays } from '@/lib/stay/other-stays-status';
+import { SILENCE_CALL_RU, silenceHuman, stayAnswerDeadlineSql } from '@/lib/stay/owner-silence';
 import type { PartnerMessages } from '@/lib/mcp/partner-messages';
 import { effectiveStatus, type SeatRequestStatus, type FailureKind } from '@/lib/seat-requests/core';
 import {
@@ -448,6 +449,8 @@ export interface StatusRow {
   /** Ключ ведёт к лиду без адресата (`operator_id IS NULL`) — его видят компании на витрине. */
   lead_unaddressed?: boolean | null;
   stay_owner_answer?: string | null;
+  /** Срок ответа хозяина (lib/stay/owner-silence, #4479). */
+  stay_answer_deadline?: Date | string | null;
   /**
    * Причина, с которой продавец закрыл заявку «Отказ» в кабинете (12.11, этап
    * 3а; `leads.lost_reason`, 1429). Есть только у текущего закрытия: при любой
@@ -582,6 +585,10 @@ const STAY_NEXT: Record<StayDelivery, string> = {
   none: `Человеку стоит позвонить владельцу самому: ${STAY_CALL_SELF}`,
   not_recorded: `Если владелец не позвонил, человеку стоит позвонить ему самому: ${STAY_CALL_SELF}`,
 };
+
+/** Срок ответа хозяина вышел (#4479): что агенту делать дальше. */
+const STAY_SILENT_NEXT = `${SILENCE_CALL_RU} Человеку стоит позвонить владельцу самому: ${STAY_CALL_SELF} `
+  + 'Другое жильё в той же зоне на эти ночи — в поле other_stays (если оно не null); искать шире — search_accommodations.';
 
 /**
  * Состояние словами — с тем адресатом, кому ушла заявка: оператор,
@@ -1058,7 +1065,7 @@ const REQUEST_STATUS_SELECT = `
          pd.id AS lead_declined_answer_id, pd.answer AS lead_declined_answer, pd.decline_reason AS lead_declined_reason,
          l.source_data->>'kind' AS lead_kind,
          (k.lead_id IS NOT NULL AND l.operator_id IS NULL) AS lead_unaddressed,
-         s.owner_answer AS stay_owner_answer,
+         s.owner_answer AS stay_owner_answer, ${stayAnswerDeadlineSql('s')} AS stay_answer_deadline,
          l.lost_reason AS lead_lost_reason, lc.id AS lead_closed_id
     FROM k
     LEFT JOIN leads l ON l.id = k.lead_id
@@ -1247,12 +1254,17 @@ export function buildRequestView(row: StatusRow, now: number): RequestCore {
     const delivery = stayDelivery(row.stay_owner_channel, row.stay_platform_channel, row.stay_delivery_recorded_at);
     // Ответ владельца кнопкой (1359) — главнее доставки: заявка до него дошла.
     const answered = exists ? stayAnswerView(row.stay_owner_answer) : null;
-    const state = answered ? answered.state : exists ? stayState(delivery) : 'unknown';
     // Переписка (1349): сколько написал владелец; сами слова агенту читает readRequestStatus.
     const chat = exists && row.opens_chat === true;
     const replies = Number(row.chat_partner_replies ?? 0);
-    const stayHuman = answered ? answered.human : STAY_HUMAN[delivery];
-    const stayNext = answered ? answered.next : STAY_NEXT[delivery];
+    // Срок ответа (#4479): вышел, а ни кнопки, ни сообщения хозяина нет. Не
+    // дошла никому или не записано, куда дошла, — прежние слова, это не молчание.
+    const deadline = exists && !answered && replies === 0 ? iso(row.stay_answer_deadline ?? null) : null;
+    const reached = delivery === 'owner' || delivery === 'platform' ? delivery : null;
+    const silent = reached !== null && deadline !== null && Date.parse(deadline) <= now ? reached : null;
+    const state = answered ? answered.state : !exists ? 'unknown' : silent ? 'no_answer' : stayState(delivery);
+    const stayHuman = answered ? answered.human : silent ? silenceHuman(silent) : STAY_HUMAN[delivery];
+    const stayNext = answered ? answered.next : silent ? STAY_SILENT_NEXT : STAY_NEXT[delivery];
     return {
       state,
       kind: 'stay_request',
@@ -1264,7 +1276,7 @@ export function buildRequestView(row: StatusRow, now: number): RequestCore {
       check_out: row.stay_check_out,
       participants: row.stay_guests,
       alt_date: null,
-      deadline: null,
+      deadline: reached ? deadline : null,
       human: !exists ? HUMAN.unknown
         : chat && replies > 0 ? `${stayHuman} Владелец уже ответил в переписке (сообщений: ${replies}); текст — на странице заявки.`
         : stayHuman,
@@ -1439,10 +1451,10 @@ export async function readRequestStatus(rawKey: unknown, opts: StatusReader = {}
     const { readStatusOtherOffers } = await import('@/lib/requests/other-offers-status');
     other_offers = await readStatusOtherOffers(row, core);
   }
-  // Другое жильё на те же ночи (этап 5): только после «Занято» хозяина. Тем же
+  // Другое жильё на те же ночи (этап 5): после «Занято» хозяина или срока без ответа (#4479). Тем же
   // порядком: вид важнее списка, список не бросает.
   let other_stays: RequestOtherStays | null = null;
-  if (core.kind === 'stay_request' && core.state === 'declined') {
+  if (core.kind === 'stay_request' && (core.state === 'declined' || core.state === 'no_answer')) {
     const { readStatusOtherStays } = await import('@/lib/stay/other-stays-status');
     other_stays = await readStatusOtherStays(row, core);
   }

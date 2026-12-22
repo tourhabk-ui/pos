@@ -18,6 +18,7 @@ import { query } from '@/lib/database';
 import { requireAuth } from '@/lib/auth/middleware';
 import { ensurePartnerForRole } from '@/lib/auth/partner-profile';
 import { PARTNER_ROLES } from '@/lib/auth/role-routes';
+import { oneLine } from '@/lib/security/one-line';
 import { z } from 'zod';
 
 export const dynamic = 'force-dynamic';
@@ -46,7 +47,7 @@ function checkRole(role: string): NextResponse | null {
 }
 
 const PatchSchema = z.object({
-  name:                z.string().min(1).max(255).optional(),
+  name:                z.string().overwrite(oneLine).min(1).max(255).optional(),
   description:         z.string().max(2000).optional(),
   short_description:   z.string().max(300).optional(),
   phone:               z.string().max(30).optional(),

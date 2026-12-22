@@ -189,7 +189,12 @@ describe('панель MCP: внешние, свои, проверки', () => {
     for (const n of ['katalir-readonly-verifier', 'agent-index-prober', 'glama-mcp-inspector', 'mcphub-probe', 'vouch-census', 'grok-audit', 'tendle-review', 'probe', 'connectors-manager']) {
       expect(isProbeClient(n, null), n).toBe(true);
     }
-    for (const n of ['claude', 'Anthropic/ClaudeAI', 'claude-code', 'brick.blue', 'Tendle', 'mira-bot', 'lmstudio-mcp-server-session', 'cursor']) {
+    // Перепись 22.12 (prod-check 215): каталоги и сканеры MCP — по образцу и по списку.
+    for (const n of ['mcp-index', 'agent-index', 'BOTERNITY-MCP-Index', 'toolhub-crawler', 'MCP Tower scanner', 'evyAI MCP Check',
+      'fansachat-check', 'agent-collector', 'creora-verified-execution', 'SealKeeper']) {
+      expect(isProbeClient(n, null), n).toBe(true);
+    }
+    for (const n of ['claude', 'Anthropic/ClaudeAI', 'claude-code', 'brick.blue', 'Tendle', 'mira-bot', 'lmstudio-mcp-server-session', 'cursor', 'roinworld-travel-test', 'checkin-helper', 'python']) {
       expect(isProbeClient(n, null), n).toBe(false);
     }
   });

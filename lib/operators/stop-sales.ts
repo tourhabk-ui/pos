@@ -19,7 +19,7 @@ import { signPayload } from '@/lib/chat-cabinet/signed-payload';
 import { occupiedOnDaySql } from '@/lib/bookings/occupancy';
 import { kamchatkaDate, shiftDate } from '@/lib/analytics/kamchatka-day';
 import { forgetLiveSeats } from '@/lib/operators/live-seats';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeLine } from '@/lib/text/escape-html';
 
 export const STOP_REASON = 'Стоп-продажа оператора';
 export const STOP_PERIODS = [7, 14, 30] as const;
@@ -161,7 +161,7 @@ export async function stopSalesPress(opts: {
     }
     const tour = await ownTour(opts.partnerId, p.tourId);
     if (!tour) return { text: 'Этого тура среди ваших нет. Ничего не записал.', rows: [[back]] };
-    const title = escapeHtml(tour.title);
+    const title = escapeLine(tour.title);
 
     if (p.step === 'tour') {
       const stopped = await stoppedDays(tour.id, today);

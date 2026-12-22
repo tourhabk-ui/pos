@@ -21,7 +21,7 @@
  * Раз в час — аренда окна 60 мин в роуте /api/cron/tour-edit-signal.
  */
 import { pool } from '@/lib/db-pool';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeLine } from '@/lib/text/escape-html';
 import { notifyAdminTourEdits } from '@/lib/telegram/admin-notify';
 
 /** Сколько названий тура в одном сообщении; остальные — числом. */
@@ -71,11 +71,11 @@ export function tourEditSignalText(p: PartnerEdits): string {
     edits > 0 ? `правок туров на сайте: ${edits}` : '',
   ].filter(Boolean).join(', ');
   const titles = p.items.slice(0, SIGNAL_TITLES_MAX)
-    .map((i) => `«${i.title?.trim() ? escapeHtml(i.title.trim()) : 'без названия'}»`);
+    .map((i) => `«${i.title?.trim() ? escapeLine(i.title.trim()) : 'без названия'}»`);
   const rest = p.items.length - SIGNAL_TITLES_MAX;
   return [
     '<b>Туры ждут проверки</b>',
-    `Компания: ${p.partnerName?.trim() ? escapeHtml(p.partnerName.trim()) : 'без названия'}`,
+    `Компания: ${p.partnerName?.trim() ? escapeLine(p.partnerName.trim()) : 'без названия'}`,
     `${counts.charAt(0).toUpperCase()}${counts.slice(1)}.`,
     ...titles,
     ...(rest > 0 ? [`и ещё ${rest}`] : []),

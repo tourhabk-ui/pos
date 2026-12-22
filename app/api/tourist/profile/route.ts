@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
+import { oneLine } from '@/lib/security/one-line';
 import { query } from '@/lib/database';
 import { ApiResponse } from '@/types';
 import { requireAuth } from '@/lib/auth/middleware';
@@ -10,7 +11,7 @@ const UpdateProfileSchema = z.object({
   // null — «очистить поле»: клиент профиля шлёт пустое поле именно так, и
   // прежняя схема без .nullable() отвечала на это 400 с английским текстом
   // Zod — сохранить профиль было нельзя, пока не заполнишь все три поля.
-  full_name: z.string().min(1, 'Имя не может быть пустым').nullable().optional(),
+  full_name: z.string().overwrite(oneLine).min(1, 'Имя не может быть пустым').nullable().optional(),
   phone: z.string().max(40, 'Телефон слишком длинный').nullable().optional(),
   bio: z.string().max(2000, 'Текст «О себе» слишком длинный').nullable().optional(),
   date_of_birth: z.string().optional(),
@@ -27,7 +28,7 @@ const UpdateProfileSchema = z.object({
   preferred_group_size: z.string().optional(),
   budget_range: z.string().optional(),
   preferred_seasons: z.array(z.string()).optional(),
-  emergency_contact_name: z.string().optional(),
+  emergency_contact_name: z.string().overwrite(oneLine).optional(),
   emergency_contact_phone: z.string().optional(),
   emergency_contact_relation: z.string().optional(),
   home_address: z.string().optional(),

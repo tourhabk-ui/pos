@@ -11,6 +11,7 @@
 
 import { pool } from '@/lib/db-pool';
 import { publicTourSql } from '@/lib/tours/public-visibility';
+import { howConfirmedFor } from '@/lib/bookings/how-confirmed';
 import { tourKeepsSchedule } from '@/lib/seat-requests/service';
 import { getPublicBaseUrl } from '@/lib/config';
 import { tourPath } from '@/lib/tours/tour-url';
@@ -1548,7 +1549,8 @@ export async function getTourAvailabilityForKuzmich(args: AvailabilityArgs): Pro
   const body = await availabilityForTour(tour, args, dateFrom, today);
   const head = choice.kind === 'ambiguous' ? [ambiguityNote(tourQuery, choice.candidates)] : [];
   const tail = choice.kind === 'one' ? await samePlaceOffersLine(choice.tour) : '';
-  return [...head, body, ...(tail ? [tail] : [])].join('\n');
+  // Как подтвердится заявка и свежи ли даты — до заявки, а не после (#4478).
+  return [...head, body, await howConfirmedFor(tour.id), ...(tail ? [tail] : [])].join('\n');
 }
 
 async function availabilityForTour(

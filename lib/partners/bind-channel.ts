@@ -28,7 +28,7 @@
 import { pool } from '@/lib/db-pool';
 import { telegramService } from '@/lib/notifications/telegram';
 import { maxSendDm } from '@/lib/notifications/max-channel';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeLine } from '@/lib/text/escape-html';
 import { partnerTokenFromStart, verifyPartnerLinkToken } from '@/lib/partners/channel-link';
 import { bindCodeRenewUrl } from '@/lib/partners/bind-code';
 import { rentalCabinetBar } from '@/lib/rental/cabinet-bar';
@@ -183,7 +183,7 @@ export function boundMenuRow(result: BindResult): MenuButton[] | null {
  */
 export function stayBoundText(name: string, channel: PartnerChannel, menu: readonly MenuButton[] | null = null): string {
   const lines = [
-    `Вы подключены как хозяин жилья «${escapeHtml(name)}».`,
+    `Вы подключены как хозяин жилья «${escapeLine(name)}».`,
     channel === 'max'
       ? 'Сюда будут приходить заявки гостей: даты, сколько человек, имя и телефон.'
       : 'Сюда будут приходить заявки гостей: даты и сколько человек. Имя и телефон гостя по закону о персональных данных приходят только в MAX — подключите и его, если ещё нет.',
@@ -244,14 +244,14 @@ async function sharedChat(
 
 /** Строка об общем чате — одна для партнёра и администратора; пусто — чат только этой карточки. */
 function sharedChatNote(partnerName: string, cabinetOf: string | null, others: readonly string[]): string {
-  const me = escapeHtml(partnerName);
+  const me = escapeLine(partnerName);
   if (cabinetOf) {
-    return `Учтите: этот чат уже подключён к «${escapeHtml(cabinetOf)}», и кабинет в нём — «${escapeHtml(cabinetOf)}»: `
+    return `Учтите: этот чат уже подключён к «${escapeLine(cabinetOf)}», и кабинет в нём — «${escapeLine(cabinetOf)}»: `
       + `помощник, «Входящие» и кнопки здесь работают для неё. Заявки «${me}» тоже будут приходить сюда. `
       + `Чтобы вести «${me}» отдельно, откройте ссылку в другом аккаунте.`;
   }
   if (others.length > 0) {
-    return `В этом чате подключены и ${others.map((n) => `«${escapeHtml(n)}»`).join(', ')}: кабинет здесь — «${me}», `
+    return `В этом чате подключены и ${others.map((n) => `«${escapeLine(n)}»`).join(', ')}: кабинет здесь — «${me}», `
       + 'их заявки тоже приходят сюда.';
   }
   return '';
@@ -276,7 +276,7 @@ async function announceBinding(
   const guide = category === 'guide';
   const adminChat = process.env.TELEGRAM_CHAT_ID;
   if (adminChat) {
-    const name = escapeHtml(partnerName);
+    const name = escapeLine(partnerName);
     const who = guide ? 'Гид' : 'Оператор';
     const head = rebound
       ? `${who} «${name}»: заявки в ${label} ПЕРЕНЕСЕНЫ в другой чат по ссылке привязки. Если перенос не согласован — выдайте ${guide ? 'гиду' : 'оператору'} новую ссылку.`
@@ -290,7 +290,7 @@ async function announceBinding(
   }
 
   if (!rebound || previous === null) return;
-  const notice = `Заявки ${guide ? 'гида' : 'оператора'} «${escapeHtml(partnerName)}» больше не приходят в этот чат — их перенесли в другой по ссылке привязки. Если это сделали не вы, сообщите администратору платформы.`;
+  const notice = `Заявки ${guide ? 'гида' : 'оператора'} «${escapeLine(partnerName)}» больше не приходят в этот чат — их перенесли в другой по ссылке привязки. Если это сделали не вы, сообщите администратору платформы.`;
   if (channel === 'telegram') {
     const res = await telegramService.sendMessage({ chatId: previous, text: notice });
     if (!res.success) console.error(`[bind-channel] прежний Telegram-чат не уведомлён: ${res.error ?? 'нет ответа'}`);
@@ -310,7 +310,7 @@ export function bindReplyText(channel: PartnerChannel, result: BindResult): stri
   const tail = channel === 'telegram'
     ? 'Сюда будут приходить номера заявок и ссылки в кабинет. Имя и телефон туриста по закону о персональных данных приходят только в MAX — подключите и его, если ещё нет.'
     : 'Сюда будут приходить заявки туристов с именем и телефоном.';
-  return `Готово: ${CHANNEL_LABEL[channel]} подключён к оператору «${escapeHtml(result.partnerName)}». ${tail}`;
+  return `Готово: ${CHANNEL_LABEL[channel]} подключён к оператору «${escapeLine(result.partnerName)}». ${tail}`;
 }
 
 /**
@@ -337,7 +337,7 @@ export function guideBoundText(
     ? 'Имя и телефон туриста приходят в этот чат.'
     : 'Имя и телефон туриста в этот чат не приходят — по закону о персональных данных их принимает MAX.';
   const lines = [
-    `Вы подключены как гид «${escapeHtml(name)}».`,
+    `Вы подключены как гид «${escapeLine(name)}».`,
     'Сюда будут приходить брони, заявки и запросы мест на туры, которые вы продаёте сами, и сообщения туристов из чата платформы.',
     contacts,
   ];

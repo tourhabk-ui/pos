@@ -22,7 +22,7 @@
  * администратор не видит, нельзя. Сколько случаев не вошло — названо числом.
  * Строка о не прочитавшейся части и подсказка под списком не режутся.
  */
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeLine } from '@/lib/text/escape-html';
 import { menuRows, type MenuButton } from '@/lib/roles/chat-menu';
 import { adminActionReply, adminQueueTakePayload, type AdminActionReply } from '@/lib/max/admin-actions';
 import { ADMIN_MAX_MESSAGE_CHARS, type AdminReply } from '@/lib/max/admin-read';
@@ -50,7 +50,7 @@ export const ADMIN_QUEUE_TEXT = {
 } as const;
 
 function sourceFailed(kind: QueueKind): string {
-  return `<b>${escapeHtml(QUEUE_SECTION[kind].title)}</b> — эта часть не прочиталась: сбой, а не «никого нет».`;
+  return `<b>${escapeLine(QUEUE_SECTION[kind].title)}</b> — эта часть не прочиталась: сбой, а не «никого нет».`;
 }
 
 /** Обрезка по символам, а не по половинкам пар: строка уходит в сообщение. */
@@ -64,7 +64,7 @@ function itemLine(mark: string, i: QueueItem): string {
   const name = i.contact_name ? clip(String(i.contact_name), ADMIN_QUEUE_NAME_CHARS) : null;
   const who = [name, i.contact_phone].filter(Boolean).join(', ') || 'контакт не записан';
   const line = `${who} · ${queueSubjectLine(i)} · ${queueStateLines(i).join(' ')}`;
-  return `${mark} ${escapeHtml(clip(line, ADMIN_QUEUE_ITEM_CHARS))}`;
+  return `${mark} ${escapeLine(clip(line, ADMIN_QUEUE_ITEM_CHARS))}`;
 }
 
 /** Строка списка: случай (может не войти в сообщение) или строка, которая обязана остаться. */
@@ -86,7 +86,7 @@ export function adminQueueReply(q: ManagerQueue, limit: number = ADMIN_MAX_MESSA
     const items = source.items as QueueItem[];
     takenTotal += items.filter((i) => i.take).length;
     const waiting = items.filter((i) => !i.take);
-    const title = `<b>${escapeHtml(QUEUE_SECTION[kind].title)}</b>`;
+    const title = `<b>${escapeLine(QUEUE_SECTION[kind].title)}</b>`;
     waiting.forEach((item, at) => {
       waitingTotal++;
       // Номер строки — номер кнопки «Взял N» (первые ADMIN_QUEUE_BUTTONS).
@@ -156,7 +156,7 @@ export function adminTakeText(o: TakeOutcome): string {
       const at = Number.isNaN(when.getTime()) ? '' : ` — ${kamchatkaStamp(when)} по Камчатке`;
       return o.mine
         ? `Этот случай уже взяли вы${at}.`
-        : `Этот случай уже взял другой администратор: ${escapeHtml(o.by ?? 'имя не записано')}${at}.`;
+        : `Этот случай уже взял другой администратор: ${escapeLine(o.by ?? 'имя не записано')}${at}.`;
     }
     case 'not_in_queue':
       return ADMIN_QUEUE_TEXT.gone;

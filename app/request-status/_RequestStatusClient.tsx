@@ -33,6 +33,7 @@ import { RequestOtherStays, type OtherStaysBlock } from '@/components/requests/R
 import { RequestSteps } from '@/components/requests/RequestSteps';
 import { RequestTicket } from '@/components/requests/RequestTicket';
 import { requestSteps } from '@/lib/requests/request-steps';
+import { SILENCE_CALL_RU } from '@/lib/stay/owner-silence';
 import { platformAcceptsPayments } from '@/lib/payments/accepting';
 import {
   REQUEST_KEY_MIN_CHARS, REQUEST_KEY_MAX_CHARS, ADDRESSEE_WORDS, capitalized,
@@ -59,7 +60,7 @@ interface View {
   consent_wording?: PdConsentPurpose;
   /** Другие компании к месту на дату после отказа туроператора (4а); нет поля — к заявке не относится. */
   other_offers?: OtherOffersBlock | null;
-  /** Другое жильё на те же ночи после «Занято» хозяина (этап 5). */
+  /** Другое жильё на те же ночи после «Занято» хозяина (этап 5) или срока без ответа (#4479). */
   other_stays?: OtherStaysBlock | null;
 }
 
@@ -113,6 +114,8 @@ const STAY_TEXT: Partial<Record<RequestState, StateText>> = {
   delivered: { title: 'Заявка передана', tone: 'var(--ocean)', next: 'Владелец позвонит по телефону из заявки или ответит в переписке ниже и подтвердит даты и цену. Если ответа долго нет, позвоните сами: телефон на карточке объекта.' },
   in_progress: { title: 'Владелец ответил', tone: 'var(--ocean)', next: 'Даты и цену владелец подтвердит звонком или в переписке ниже. Если звонка долго нет, позвоните сами: телефон на карточке объекта.' },
   declined: { title: 'Владелец ответил: занято', tone: 'var(--text-secondary)', next: 'Другое жильё на эти даты — на странице жилья.' },
+  // Срок ответа вышел (#4479). Не «отказал» и не «не ответил»: он мог позвонить, а звонков платформа не видит.
+  no_answer: { title: 'Ответа владельца пока нет', tone: 'var(--warning)', next: `${SILENCE_CALL_RU} Можно позвонить самому: телефон на карточке объекта.` },
   failed: { title: 'Заявка не дошла до владельца', tone: 'var(--danger)', next: 'Позвоните владельцу сами: телефон на карточке объекта.' },
   unknown: { title: 'Не записано, куда дошла заявка', tone: 'var(--warning)', next: 'Если владелец не позвонил, позвоните ему сами: телефон на карточке объекта.' },
 };

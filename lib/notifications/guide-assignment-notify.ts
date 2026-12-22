@@ -23,7 +23,7 @@ import { cabinetPayload } from '@/lib/chat-cabinet/payload';
 import { sendPdAlert } from '@/lib/notifications/pd-alert';
 import type { PersonalLeadOutcome } from '@/lib/notifications/lead-notify';
 import { reachForPartner } from '@/lib/partners/reach';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeLine } from '@/lib/text/escape-html';
 
 export interface GuideAssignmentNotice {
   guidePartnerId: string;
@@ -43,7 +43,7 @@ function dayWords(iso: string): string {
 }
 
 export function guideAssignmentText(n: GuideAssignmentNotice): string {
-  const what = `«${escapeHtml(n.tourTitle)}», ${escapeHtml(dayWords(n.date))}`;
+  const what = `«${escapeLine(n.tourTitle)}», ${escapeLine(dayWords(n.date))}`;
   if (n.change === 'assigned') {
     return [
       '<b>Вас назначили на тур</b>',

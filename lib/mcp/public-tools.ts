@@ -150,6 +150,7 @@ export const STAY_REQUEST_TOOL = {
       phone: { type: 'string', description: 'Телефон гостя — по нему перезвонит владелец (обязателен)' },
       comment: { type: 'string', description: 'Пожелания владельцу: баня, время заезда, дети' },
       plan_id: { type: 'string', description: 'Номер плана из make_trip_plan, если заявка — по этому плану: владелец увидит, частью какой поездки она стоит; даты и гости, если не названы, берутся из плана, а расхождение с планом ответ назовёт.' },
+      notify_url: NOTIFY_URL_PROPERTY,
       test: WRITE_TEST_PROPERTY,
       idempotency_key: IDEMPOTENCY_PROPERTY,
       consent: { type: 'boolean', description: 'Человек согласен на обработку своих персональных данных (имя, телефон) и их передачу владельцу жилья для связи по заявке. Спроси человека; отправляет заявку он сам по ссылке из ответа. Без согласия заявка не создаётся.' },
@@ -582,8 +583,8 @@ const NAME_ASK_ENGLISH = 'ask the person.';
  * только по-русски и без примеров. Пример даётся там, где формат однозначен
  * (дата, число, тип); текстовые поля без примера честнее, чем с выдуманным.
  */
-/** notify_url — одна английская фраза на четыре пишущих инструмента (29.10). Слов secret/token здесь нет: их запрещают сторожа OpenAPI и карточки A2A. */
-const NOTIFY_URL_ENGLISH = 'Optional HTTPS URL of your receiver (host name, port 443): a signed Standard Webhooks POST on changes of state, date, offered date, tour or group size; the signing key is shown once in the reply. Not for stays. No receiver — omit, never invent one.';
+/** notify_url — одна английская фраза на все пишущие инструменты (29.10). Слов secret/token здесь нет: их запрещают сторожа OpenAPI и карточки A2A. */
+const NOTIFY_URL_ENGLISH = 'Optional HTTPS URL of your receiver (host name, port 443): a signed Standard Webhooks POST on changes of state, date, offered date, tour or group size; the signing key is shown once in the reply. No receiver — omit, never invent one.';
 
 export const PARAM_ENGLISH: Record<string, Record<string, { lead: string; example?: string | boolean }>> = {
   // Пара коннекторов ChatGPT (ступень 2, 12.10) — схемы в lib/mcp/connector-schemas.
@@ -736,6 +737,7 @@ export const PARAM_ENGLISH: Record<string, Record<string, { lead: string; exampl
     phone: { lead: `Phone the owner will call back, required; ${PHONE_ASK_ENGLISH}` },
     comment: { lead: 'Wishes for the owner.' },
     plan_id: { lead: 'Plan ID from make_trip_plan when the request belongs to that plan: the owner sees the whole trip; omitted dates and guests are taken from the plan, and a mismatch with the plan is named in the reply.', example: '1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed' },
+    notify_url: { lead: NOTIFY_URL_ENGLISH },
     test: WRITE_TEST_ENGLISH,
     idempotency_key: IDEMPOTENCY_ENGLISH,
     consent: { lead: "Explicit consent to process name and phone and pass them to the stay's owner; ask the person and pass true, otherwise the request is not created.", example: true },

@@ -36,6 +36,23 @@ describe('autoConfirmIfAllowed', () => {
     expect(confirmMock).not.toHaveBeenCalled();
   });
 
+  // Пункт 2.2 плана: настройка и канал есть, но на днях тура стоит метка Ведара.
+  it('дни тура условие не прошли — ждёт оператора; проверен весь срок тура', async () => {
+    queryMock.mockResolvedValueOnce({ rows: [{ allowed: true, multi_day_count: 3, duration_hours: null }] })
+      .mockResolvedValueOnce({ rows: [{ allowed: false }] });
+    expect(await autoConfirmIfAllowed(42, 7, '2099-07-30', 'tour-form')).toBe('new');
+    expect(confirmMock).not.toHaveBeenCalled();
+    expect(queryMock.mock.calls[1]?.[1]).toEqual([7, '2099-07-30', '2099-08-01', 'platform_capacity']);
+  });
+
+  it('дни тура не прочитались — ручное подтверждение и лог', async () => {
+    queryMock.mockResolvedValueOnce({ rows: [{ allowed: true }] })
+      .mockRejectedValueOnce(Object.assign(new Error('boom'), { code: '57P01' }));
+    expect(await autoConfirmIfAllowed(42, 7, '2099-07-01', 'tour-form')).toBe('new');
+    expect(confirmMock).not.toHaveBeenCalled();
+    expect(console.error).toHaveBeenCalled();
+  });
+
   it('база не ответила — не подтверждение, а ручное подтверждение и лог', async () => {
     queryMock.mockRejectedValue(Object.assign(new Error('boom'), { code: '57P01' }));
     expect(await autoConfirmIfAllowed(42, 7, '2099-07-01', 'tour-form')).toBe('new');
@@ -80,7 +97,7 @@ describe('связка: настройка — дверь брони — пра�
 
   it('правило требует и настройку, и дату из расписания оператора', () => {
     expect(RULE).toMatch(/os\.auto_confirm_bookings/);
-    expect(RULE).toMatch(/FROM tour_availability ta[\s\S]*ta\.date = \$2::date[\s\S]*ta\.is_cancelled = false/);
+    expect(RULE).toMatch(/FROM tour_availability ta[\s\S]*ta\.is_cancelled = false/);
   });
 
   it('дверь брони зовёт правило после reserveBooking и отдаёт статус', () => {

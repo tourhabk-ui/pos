@@ -304,8 +304,9 @@ describe('W8/W12/W14: отказы — внятные и по-русски', () 
     expect(r.content[0]!.text).toMatch(/нет в календаре/);
   });
 
-  it('перевод строки в имени не проходит', async () => {
-    const r = await send('create_lead', { ...LEAD, name: 'Иван\nТел: +79990000000' });
+  // U+2028 и U+2029 — тоже переносы строки, а U+202E переворачивает номер на экране (ревью #4473).
+  it.each(['\n', '\u2028', '\u2029', '\u202E'])('перевод строки в имени не проходит: %j', async (br) => {
+    const r = await send('create_lead', { ...LEAD, name: `Иван${br}Тел: +79990000000` });
     expect(r.isError).toBe(true);
     expect(r.content[0]!.text).toMatch(/одной строкой/);
     expect(createLeadMock).not.toHaveBeenCalled();

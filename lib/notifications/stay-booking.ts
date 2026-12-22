@@ -15,13 +15,14 @@
  */
 
 import { sendPdAlert } from '@/lib/notifications/pd-alert';
+import { oneLine } from '@/lib/security/one-line';
 import { reachForPartner } from '@/lib/partners/reach';
 import { sendPartnerNotice, type NoticeTarget } from '@/lib/partners/notice';
 import { getPublicBaseUrl } from '@/lib/config';
 import { query } from '@/lib/database';
 import { emailService } from '@/lib/notifications/email-service';
 import { sendPushToUser } from '@/lib/notifications/web-push';
-import { escapeHtml, safeSubject } from '@/lib/text/escape-html';
+import { escapeHtml, safeSubject, escapeLine } from '@/lib/text/escape-html';
 
 import { STAY_PAY_ON_SITE } from '@/lib/stay/pay-on-site';
 export { STAY_PAY_ON_SITE };
@@ -54,8 +55,9 @@ async function tgSend(chatId: string, text: string): Promise<boolean> {
   }
 }
 
+/** Подставленное значение — одна строка: иначе имя «Иван⏎Телефон: …» вписало бы в уведомление свой номер. */
 function esc(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return oneLine(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 function money(v: number | null | undefined): string {
@@ -267,8 +269,8 @@ export async function notifyStayGuestStatus(p: StayGuestStatusPayload): Promise<
     try {
       const html = `
         <h2>${title}</h2>
-        <p><strong>Объект:</strong> ${escapeHtml(p.accommodationName)}</p>
-        ${p.roomName ? `<p><strong>Номер:</strong> ${escapeHtml(p.roomName)}</p>` : ''}
+        <p><strong>Объект:</strong> ${escapeLine(p.accommodationName)}</p>
+        ${p.roomName ? `<p><strong>Номер:</strong> ${escapeLine(p.roomName)}</p>` : ''}
         <p><strong>Даты:</strong> ${dates}</p>
         ${p.totalPrice != null ? `<p><strong>Стоимость:</strong> ${money(p.totalPrice)}</p>` : ''}
         ${reason ? `<p><strong>Причина:</strong> ${escapeHtml(reason)}</p>` : ''}

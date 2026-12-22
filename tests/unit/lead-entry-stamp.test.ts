@@ -259,3 +259,12 @@ describe('состояние очереди пишет только очеред
     expect(queueStateOf(raw === null ? null : data)).toEqual({ interests: [], ...UNTOUCHED });
   });
 });
+
+describe('имя и название — одной строкой, откуда бы ни пришла заявка', () => {
+  it('имя из профиля мессенджера с переносом не подделывает строку телефона', async () => {
+    await createLeadDetailed(lead({ name: 'Иван\nТел: +7\u20289990000000', route_title: 'Горелый\nТел: 1' }));
+    expect(inserted('name')).toBe('Иван Тел: +7 9990000000');
+    expect(inserted('route_title')).toBe('Горелый Тел: 1');
+    expect(notifyAdmin.mock.calls[0]![0]).toMatchObject({ name: 'Иван Тел: +7 9990000000' });
+  });
+});

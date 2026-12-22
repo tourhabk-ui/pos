@@ -24,6 +24,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireLeadSession } from '@/lib/leads/lead-session';
 import { z } from 'zod';
+import { ONE_LINE, oneLine } from '@/lib/security/one-line';
 import { createRateLimiter, getTrustedClientIp } from '@/lib/rate-limit';
 import { buildConsentRecord } from '@/lib/legal/pd-consent';
 import { normalizePhone } from '@/lib/mcp/normalize-phone';
@@ -49,14 +50,14 @@ const limiter = createRateLimiter({ windowMs: 60_000, max: 5 });
 
 const Schema = z.object({
   carrier:     z.string().trim().min(1, 'Не указан перевозчик').max(100),
-  destination: z.string().trim().min(2, 'Укажите, куда ехать').max(200, 'Направление длиннее 200 символов'),
+  destination: z.string().overwrite(oneLine).trim().min(2, 'Укажите, куда ехать').max(200, 'Направление длиннее 200 символов'),
   date_from:   z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'Выберите дату выезда'),
   date_to:     z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'Дата возвращения в формате ГГГГ-ММ-ДД').optional(),
   passengers:  z.coerce.number({ error: 'Сколько человек — числом' }).int('Сколько человек — целым числом')
     .min(1, 'Не меньше одного человека').max(60, 'Не больше 60 человек в одной заявке'),
   // Имя — одной строкой: в уведомлении менеджеру оно стоит над телефоном.
   name:        z.string().trim().min(2, 'Имя: минимум 2 символа').max(120, 'Имя длиннее 120 символов')
-    .regex(/^[^\p{Cc}]+$/u, 'Имя — одной строкой'),
+    .regex(ONE_LINE, 'Имя — одной строкой'),
   phone:       z.string().trim().min(5, 'Укажите телефон — по нему подтвердят заявку').max(50),
   comment:     z.string().trim().max(1000, 'Комментарий длиннее 1000 символов').optional(),
   pd_consent:  z.literal(true, { message: 'Нужно согласие на обработку персональных данных' }),
