@@ -516,6 +516,18 @@ describe('канал согласия: чат Кузьмича — не аген
     expect(consentOf()).toMatchObject({ source: 'kuzmich-web', ip: '10.9.0.7' });
   });
 
+  it('свой вызов MCP помечен в заявке, внешний — нет (1145)', async () => {
+    for (const self of [true, false]) {
+      createLeadMock.mockClear();
+      await runPublicTool({
+        toolName: 'create_lead', rawArguments: LEAD, ip: '10.9.0.6', userAgent: 'kuzmich-web-chat', self,
+        consentFrom: { source: 'kuzmich-web', ip: '10.9.0.6' },
+      });
+      expect(createLeadMock).toHaveBeenCalledTimes(1);
+      expect(createLeadMock.mock.calls[0]![0]).toMatchObject({ is_self: self });
+    }
+  });
+
   it('внешний агент без канала чата — согласие не его: человека на странице отправки (request-page)', async () => {
     // Внешний агент: черновик ничего не пишет; запись — нажатие человека на
     // /confirm, и согласие записано как данное там, с адресом страницы, а не
