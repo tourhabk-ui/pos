@@ -23,6 +23,7 @@ vi.mock('@/lib/tours/honest-price', () => ({ honestTourPrice: (...a: unknown[]) 
 import { pool } from '@/lib/db-pool';
 import { getTourAvailabilityForKuzmich } from '@/lib/kuzmich/tour-availability-tool';
 import { parseAvailabilityText } from '@/lib/quality/channel-parity';
+import { HOW_CONFIRMED_SQL } from '@/lib/bookings/how-confirmed';
 
 const q = pool.query as unknown as ReturnType<typeof vi.fn>;
 const TOUR = { id: 37, title: 'Зимняя рыбалка', operator_id: 'op', base_price: 18000, price_unit: 'per_day_per_person', slug: 'zimnyaya', multi_day_count: null, duration_hours: null };
@@ -244,8 +245,9 @@ describe('get_tour_availability: исход гейта на дате, где м�
     expect(out).toContain('свободных мест с 15.01.2027 по 16.01.2027 нет');
     expect(out).toContain('Группе на 4 чел. create_booking_request не откажет из-за мест на дату этого окна: заявка идёт оператору запросом на всю группу');
     expect(out).toContain('Ушла ли заявка, скажет ответ create_booking_request.');
-    // Расписание уже прочитано до пустого окна — второй раз не читается.
-    expect(q.mock.calls.filter(([sql]) => /ta_sched/.test(String(sql)))).toHaveLength(1);
+    // Расписание уже прочитано до пустого окна — второй раз не читается. Строка
+    // «как подтвердится» (#4478) — свой один запрос с тем же правилом внутри.
+    expect(q.mock.calls.filter(([sql]) => /ta_sched/.test(String(sql)) && sql !== HOW_CONFIRMED_SQL)).toHaveLength(1);
     expect(out).not.toMatch(/предложи другой тур/);
   });
 
