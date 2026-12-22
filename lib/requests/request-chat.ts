@@ -203,7 +203,7 @@ export function leadDates(raw: string | null | undefined): string | null {
  * туда ПД не уходят, а в поле «куда ехать» человек мог вписать и телефон.
  */
 function factsLine(f: ChatFacts, redact = false): string {
-  const clean = (v: string) => escapeHtml(redact ? redactChatPD(v) : v);
+  const clean = (v: string) => escapeLine(redact ? redactChatPD(v) : v);
   const parts = [
     f.dates ? clean(f.dates) : null,
     f.people != null ? `${f.target === 'stay' ? 'гостей' : 'человек'}: ${f.people}` : null,
@@ -213,7 +213,7 @@ function factsLine(f: ChatFacts, redact = false): string {
 
 /** Название заявки для заглушки Telegram — без ПД. */
 function stubTitle(f: ChatFacts): string {
-  return escapeHtml(redactChatPD(f.title));
+  return escapeLine(redactChatPD(f.title));
 }
 
 /** Кто клиент для адресата: у жилья — гость, у остальных — клиент. */
@@ -375,7 +375,7 @@ export function platformIncomingText(f: ChatFacts, guestName: string, body: stri
     `Адресат: ${counterpart(f)}`,
     factsLine(f) || null,
     `${c.nom}: ${escapeLine(guestName)}`,
-    `Причина: ${escapeHtml(why)}`,
+    `Причина: ${escapeLine(why)}`,
     '',
     escapeHtml(body),
     ...ownerTranslationLines(tr),
@@ -402,7 +402,7 @@ function guestTranslationLines(tr: TranslationShown | undefined): string[] {
 export function guestIncomingText(f: ChatFacts, body: string, tr?: TranslationShown): string {
   return [
     `<b>Ответ: ${counterpart(f)}</b>`,
-    `По вашей заявке «${escapeLine(f.title)}»${f.dates ? `, ${escapeHtml(f.dates)}` : ''}`,
+    `По вашей заявке «${escapeLine(f.title)}»${f.dates ? `, ${escapeLine(f.dates)}` : ''}`,
     '',
     escapeHtml(body),
     ...guestTranslationLines(tr),
@@ -413,7 +413,7 @@ export function guestIncomingText(f: ChatFacts, body: string, tr?: TranslationSh
 
 /** Ответ на кнопку: что делать дальше. */
 export function waitPrompt(side: ChatSide, f: ChatFacts | null): string {
-  const about = f ? ` по заявке «${escapeLine(f.title)}»${f.dates ? `, ${escapeHtml(f.dates)}` : ''}` : '';
+  const about = f ? ` по заявке «${escapeLine(f.title)}»${f.dates ? `, ${escapeLine(f.dates)}` : ''}` : '';
   const whom = side === 'owner'
     ? `ответ ${f ? client(f).dat : 'клиенту'}`
     : `сообщение ${f ? ROLE_WORDS[f.role].dative : 'адресату'}`;

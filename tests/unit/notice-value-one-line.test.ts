@@ -43,9 +43,11 @@ import { stayRequestTexts } from '@/lib/stay/stay-request';
 import { notifyPartnerOfChatMessageQuietly } from '@/lib/notifications/chat-message';
 import { reminderMessage } from '@/lib/crm/reminders';
 import { inboxReminderMessage } from '@/lib/crm/inbox-reminders';
-import { ownerIncomingText, platformIncomingText, type ChatFacts } from '@/lib/requests/request-chat';
+import { ownerIncomingStub, ownerIncomingText, platformIncomingStub, platformIncomingText, type ChatFacts } from '@/lib/requests/request-chat';
 import { guideBookingsMaxText } from '@/lib/guides/chat-screens';
-import { reviewScreen, reviewsScreen } from '@/lib/guides/chat-role/screens';
+import { reviewScreen, reviewsScreen, scheduleScreen } from '@/lib/guides/chat-role/screens';
+import { rentalRequestsView } from '@/lib/rental/cabinet-read';
+import { mchsGroupText } from '@/lib/safety/mchs-chat';
 import { digestText, type DigestFacts } from '@/lib/chat-cabinet/digest';
 
 const FORGED = ['\n', '\u2028', '\r\n'].map((br) => `${br}<b>Телефон:</b> +7999${br}Телефон: +7999${br}Тел: +7999`).join('');
@@ -136,6 +138,17 @@ describe('своя строка телефона в уведомление не 
     'напоминание о заявках': () => inboxReminderMessage([{ partner_id: ID, category: 'operator', item_id: '1', created_at: at, title: X('Горелый'), item_date: null, contact_name: X('Иван'), kind: 'lead' } as Parameters<typeof inboxReminderMessage>[0][number]]),
     'переписка — адресату': () => ({ text: ownerIncomingText(facts, X('Иван'), 'Есть места?') }),
     'переписка — менеджеру': () => ({ text: platformIncomingText(facts, X('Иван'), 'Есть места?', 'нет чата') }),
+    'расписание гида': () => scheduleScreen({
+      from: '2027-07-01', to: '2027-07-07', page: 0, channel: 'max', siteBase: 'https://vedarai.ru',
+      schedule: { schedule: [{ date: '2027-07-01', startTime: '09:00', endTime: null, title: X('Выезд'), locationName: X('Елизово'), status: 'new' }], assignments: [], ownBookings: [], conflicts: [] },
+      groups: { inTeam: true, groups: [{ date: '2027-07-01', tourTitle: X('Горелый'), totalParticipants: 2, operatorName: X('Компания'), meetingPoint: X('Порт'), bookings: [{ touristName: X('Иван'), touristPhone: X(PHONE), participants: 2, status: 'confirmed' }] }] },
+    } as unknown as Parameters<typeof scheduleScreen>[0]),
+    'заявки на прокат': () => rentalRequestsView({
+      outcome: 'ok', rows: [{ leadId: ID, title: X('УАЗ'), dateFrom: X('2027-07-01'), dateTo: X('2027-07-03'), answer: null, name: X('Иван'), phone: X(PHONE) }],
+    } as unknown as Parameters<typeof rentalRequestsView>[0], 'max'),
+    'данные выезда для МЧС': () => ({ text: mchsGroupText({
+      date: '2027-07-01', endDate: '2027-07-02', title: X('Горелый'), routeTitle: X('Горелый'), people: 2, bookings: 1, required: true, mchsPhone: null, contacts: [{ name: X('Иван'), phone: X(PHONE), participants: 2 }],
+    } as unknown as Parameters<typeof mchsGroupText>[0], at.getTime()) }),
     'брони гида': () => guideBookingsMaxText([{ id: '1', tour_id: '1', tour_title: X('Горелый'), booking_date: '2027-07-01', participants: 2, booking_status: 'new', tourist_name: X('Иван'), tourist_phone: X(PHONE), tourist_email: null, special_requests: null, created_at: '2026-12-01' }], at.getTime()),
     'отзывы гида': () => reviewsScreen({ reviews: [review], total: 1, page: 0, channel: 'max' }),
     'отзыв гида': () => reviewScreen({ review, channel: 'max' }),
@@ -165,4 +178,40 @@ it('в lib/notifications нет экранирования, которое пр�
   const open = readdirSync('lib/notifications').filter((f) => f.endsWith('.ts')
     && /(?<!oneLine\(s\))\s*\.replace\((\/&\/g|new RegExp\(`&)/.test(readFileSync(`lib/notifications/${f}`, 'utf8')));
   expect(open.sort()).toEqual(Object.keys(REASON));
+});
+
+it('переписка в Telegram: название заявки — без имени и одной строкой', () => {
+  const facts = { target: 'lead', title: X('Горелый'), dates: X('в июле'), people: 2, counterpartName: X('Компания'), role: 'operator' } as ChatFacts;
+  for (const t of [ownerIncomingStub(facts, 'Есть места?', undefined, ['Иван']), ownerIncomingStub(facts), platformIncomingStub(facts)]) {
+    expect(t).toContain('Горелый');
+    expect(screenLines(t).filter((l) => /^Тел/.test(l)), t).toEqual([]);
+  }
+});
+
+/**
+ * Запрет: имя и телефон клиента в сообщение другому человеку — только через
+ * escapeLine. Экранов с ними три десятка, и новый не узнает о правиле сам.
+ */
+it('имя и телефон клиента нигде не вставлены без приведения к строке', () => {
+  const PERSON = /\b(escapeHtml|escHtml|esc)\((?![^)]*oneLine)[^;]*?(tourist_?name|tourist_?phone|guest_?name|guest_?phone|customer_?(name|phone)|lead_?(name|phone)|contact_?name|display_name|sender_?name|\b[a-z]\.phone\b)/i;
+  const REASON: Record<string, string> = {
+    'lib/kuzmich/core.ts': 'человеку показаны его же имя и телефон',
+    'lib/kuzmich/watch-flow.ts': 'контроль выхода — защищённая зона; показано тому, кто сам это ввёл',
+    'lib/notifications/email-service.ts': 'письмо в HTML: перенос строки там — пробел',
+    'lib/notifications/guest-experience-copy.ts': 'сообщение самому туристу',
+    'lib/notifications/stay-booking.ts': 'esc этого файла приводит к строке; escapeHtml — в письме',
+    'lib/operator/approval-email.ts': 'письмо в HTML',
+    'lib/operator/rejection-email.ts': 'письмо в HTML',
+    'app/api/max/kuzmich/route.ts': 'вход через MAX — защищённая зона; сообщение самому человеку',
+    'app/api/payments/tochka/webhook/route.ts': 'приём оплаты — защищённая зона, правка по слову владельца; оплата выключена',
+    'app/api/payments/webhook/route.ts': 'приём оплаты — защищённая зона; письмо в HTML',
+  };
+  const walk = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(`${dir}/${e.name}`) : e.name.endsWith('.ts') ? [`${dir}/${e.name}`] : []);
+  const open = [...walk('lib'), ...walk('app')].filter((f) => {
+    const src = readFileSync(f, 'utf8');
+    // Своё экранирование файла уже приводит к строке — вызовы в нём чисты.
+    if (/function (esc|escHtml)\([^]{0,60}?return oneLine\(/.test(src) && !/\bescapeHtml\(/.test(src)) return false;
+    return src.split('\n').some((l) => PERSON.test(l));
+  });
+  expect(open.sort()).toEqual(Object.keys(REASON).sort());
 });
