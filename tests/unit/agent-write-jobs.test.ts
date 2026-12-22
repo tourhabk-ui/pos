@@ -272,7 +272,7 @@ describe('свипер только готовит правку, отправл�
       expect(more).toEqual([]);
       expect(c[2]).toBe('42');
       const body = arg(c, '--body');
-      expect(body.split('\n')[0]).toBe('CI Sweeper подготовил правку: тест принимает новый блок');
+      expect(body.split('\n')[0]).toBe('CI Sweeper подготовил правку: `тест принимает новый блок`');
       expect(body).toMatch(/не отправлена и не проверена CI — отправляет человек/);
       expect(body).toContain(`от коммита ${s.base.slice(0, 7)}`);
       expect(body).toContain('https://github.com/tourhabk-ui/pos/actions/runs/5');
@@ -314,11 +314,29 @@ describe('свипер только готовит правку, отправл�
     expect(readFileSync(join(human, 'tests/unit/x.test.ts'), 'utf8')).toBe('стало\n');
   });
 
-  it('слова агента остаются одной строкой и команд оболочки не исполняют', () => {
-    const s = sweep({ agent: fix, pr: '42', outcome: { action: 'fix', summary: 'правка\n\n## Готово\n$(touch "$FAKE_DIR/pwn") `id` \\' } });
+  it('слова агента — одна строка кода: ни разметки рядом с командами, ни команд оболочки', () => {
+    const s = sweep({ agent: fix, pr: '42', outcome: { action: 'fix', summary: 'правка\n\n## Готово\n<details>` @team $(touch "$FAKE_DIR/pwn") `id` \\' } });
     expect(s.code, s.out).toBe(0);
-    expect(said(s)[0].split('\n')[0]).toBe('CI Sweeper подготовил правку: правка  ## Готово $(touch "$FAKE_DIR/pwn") `id` \\');
+    // Обратных кавычек внутри нет — значит, из кода в разметку не выйти.
+    expect(said(s)[0].split('\n')[0]).toBe('CI Sweeper подготовил правку: `правка  ## Готово <details>\' @team $(touch "$FAKE_DIR/pwn") \'id\' \\`');
     expect(existsSync(join(s.w.dir, 'pwn'))).toBe(false);
+    for (const summary of ['', '  ', undefined]) expect(said(sweep({ agent: fix, pr: '42', outcome: { action: 'fix', summary } }))[0]).toContain('правку: агент не назвал\n');
+  });
+
+  it('патч с невидимыми знаками человеку не предлагается: глазами его не проверить', () => {
+    for (const bad of ['\u001b[2K\u001b[1A', '\r', '\u202E', '\u200B', '\u2028', Buffer.from([0xff, 0xfe])]) {
+      const s = sweep({
+        pr: '42',
+        agent: (cwd, w) => {
+          writeFileSync(join(cwd, 'lib/x.ts'), Buffer.concat([Buffer.from('export const x = 1; // '), Buffer.from(bad), Buffer.from('\n')]));
+          w.git(cwd, 'commit', '-qam', 'x');
+        },
+      });
+      expect(s.code, s.out).toBe(0);
+      expect(said(s), JSON.stringify(bad)).toHaveLength(1);
+      expect(said(s)[0]).toMatch(/невидимые или управляющие знаки \(\d+\)/);
+      expect(said(s)[0]).not.toContain('git apply');
+    }
   });
 
   it('отменённый свип (его заменил более свежий) не говорит ничего', () => {
@@ -394,7 +412,7 @@ describe('свипер только готовит правку, отправл�
 
   it('diagnose: в PR — комментарий, на main — задача', () => {
     const outcome = { action: 'diagnose', summary: 'нужен middleware.ts' };
-    expect(said(sweep({ outcome, pr: '42', hand: 'failure' }))).toEqual(['CI Sweeper не стал чинить: нужен middleware.ts']);
+    expect(said(sweep({ outcome, pr: '42', hand: 'failure' }))).toEqual(['CI Sweeper не стал чинить: `нужен middleware.ts`']);
     expect(call(sweep({ outcome, branch: 'main' }), 'issue', 'create')).toHaveLength(1);
   });
 
@@ -404,7 +422,7 @@ describe('свипер только готовит правку, отправл�
     // Второй раз подряд «случайно» — уже к человеку, а не по кругу.
     const again = sweep({ outcome: { action: 'rerun', summary: 'сеть' }, attempt: 2, pr: '42' });
     expect(call(again, 'run', 'rerun')).toEqual([]);
-    expect(said(again)[0]).toMatch(/Нужен человек: сеть/);
+    expect(said(again)[0]).toMatch(/Нужен человек: `сеть`/);
   });
 
   it('незнакомый исход — ничего, кроме предупреждения', () => {

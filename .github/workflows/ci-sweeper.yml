@@ -523,7 +523,10 @@ jobs:
             echo "::error::исход агента не разобран — ничего не делаю"; exit 1
           fi
           action=$(jq -r .action "$RUNNER_TEMP/outcome.json")
-          summary=$(jq -r .summary "$RUNNER_TEMP/outcome.json")
+          # Слова агента — в сообщении рядом с нашими командами. Показываем их как
+          # код: разметка, HTML и упоминания внутри не действуют, а выйти из него
+          # нечем — обратные кавычки заменены (Bugbot на #4485).
+          summary=$(jq -r '.summary | gsub("`"; "\u0027") | if test("[^ ]") then "`" + . + "`" else "агент не назвал" end' "$RUNNER_TEMP/outcome.json")
           asked=yes
           pr=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty') || { pr=""; asked=no; }
           # Сказать человеку: в PR, а о main — задачей. Открытого PR уже нет —
@@ -545,6 +548,15 @@ jobs:
             fix)
               if [ ! -s "$in/fix.patch" ]; then echo "::warning::fix без правок — показывать нечего"; exit 0; fi
               if ! [[ "$BASE" =~ ^[0-9a-f]{40}$ ]]; then echo "::error::коммит, на котором чинил агент, не записан"; exit 1; fi
+              # Проверка этой правки — глаза человека. Знаки, которые терминал или
+              # редактор не покажет (управляющие, меняющие порядок букв, нулевой
+              # ширины, негодный UTF-8), спрятали бы от них часть патча.
+              hidden=$(jq -Rs '[scan("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}\\x{FFFD}]") | select(. != "\n" and . != "\t")] | length' "$in/fix.patch") || { echo "::error::патч не прочитан — не предлагаю"; exit 1; }
+              if [ "$hidden" != 0 ]; then
+                echo "::warning::в патче невидимые знаки: $hidden — не предлагаю"
+                tell "CI на main красный — нужен человек" "CI Sweeper подготовил правку, но в ней есть невидимые или управляющие знаки ($hidden): глазами такую не проверить, и применять её не предлагаю. Что чинил: $summary. Прогон: $SWEEP_URL"
+                exit 0
+              fi
               tell "CI на main красный — правка готова, отправить должен человек" "$(cat <<EOF
           CI Sweeper подготовил правку: $summary
 
@@ -552,7 +564,7 @@ jobs:
 
           \`\`\`
           gh run download $SWEEP_RUN -R $GH_REPO -n sweep-output -D /tmp/sweep-$SWEEP_RUN
-          cat /tmp/sweep-$SWEEP_RUN/fix.patch
+          less /tmp/sweep-$SWEEP_RUN/fix.patch
           git apply --index /tmp/sweep-$SWEEP_RUN/fix.patch
           \`\`\`
 
