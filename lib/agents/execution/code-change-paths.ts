@@ -210,13 +210,19 @@ export const AGENT_FORBIDDEN_PATHS: readonly string[] = Object.freeze([
   'app/globals.css', // глобальные стили сайта
   'components/shared/WebMcpTools.tsx', // инструменты WebMCP в браузере (вызовы API от имени человека)
   'app/legal/**', // юридические тексты
+  'app/en/legal/**', // то же по-английски
   'app/zh/booking/**', // бронирование (китайская версия)
   // PR-4b, читатель 4: заявки и безопасность людей — поимённо, как карта и Кузьмич.
   'app/park/[slug]/_ParkClient.tsx', // страница парка: SOS (EmergencyAction)
   'app/offline/page.tsx', // офлайн-страница: экстренные номера
+  'app/m/offline/**', // она же в мини-приложении
   'components/routes/LeadModal.tsx', // заявка с маршрута
   'components/stay/StayRequestForm.tsx', // заявка на проживание
   'components/rental/RentalRequestForm.tsx', // заявка на аренду
+  'components/planner/SeatRequestForm.tsx', // заявка на место в группе
+  'app/_home/_HomeV8Client.tsx', // форма заявки на главной
+  'app/contact/_ContactClient.tsx', // форма «Связаться»
+  'app/planner/_PlannerClient.tsx', // форма заявки в планере
   'app/widget/lead-form/[slug]/page.tsx', // встраиваемая форма заявки партнёра
   'app/catalog/tours/[id]/request/page.tsx', // заявка на тур
 ]);
