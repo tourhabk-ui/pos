@@ -32,7 +32,6 @@ export const PROBE_CLIENT_NAMES: readonly string[] = [
   'AgenstryBot',          // A2A: 28 одинаковых вопросов Кузьмичу, каталог агентов
   'DuamiBot',             // A2A: один вопрос в сутки, монитор
   'TreatyAgentsBot',      // A2A: только ошибки протокола
-  'BrickBlueBot',         // MCP и A2A: вызовы с пустыми аргументами, отказ за отказом
   'AgentNativeBot',       // A2A: только ошибки протокола
   'SERankingBacklinksBot', // SEO-сканер, читает визитку
 ];
