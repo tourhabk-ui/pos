@@ -15,6 +15,10 @@
  *    репозитория: права, хуки, инструкции агентам. Правило, а не перечень:
  *    перечень из двух каталогов пропускал .husky/pre-commit, который
  *    исполнится у человека, и .agents/, куда ведёт ссылка из .claude/skills;
+ *  - инструкции агентам под обычными именами: SKILL.md, AGENT.md, GEMINI.md на
+ *    любой глубине, всё в каталогах skills/ и манифесты расширений. Корневой
+ *    SKILL.md и skills/vedar-kamchatka раздаются наружу скиллом Ведара, и
+ *    правку по чужому логу CI исполнил бы чужой агент (ревью безопасности #4465);
  *  - сам этот сторож;
  *  - символические ссылки и подмодули: путь у них один, а ведут они в другое
  *    место, и .gitmodules с `ignore = all` прятал подмодуль от `--name-only`.
@@ -28,7 +32,11 @@ import { zonesOfFile } from './protected-zones.mjs';
 
 const RECORD = /^:([0-7]{6}) ([0-7]{6}) [0-9a-f]+ [0-9a-f]+ [A-Z]$/;
 const LINK_MODES = new Set(['120000', '160000']);
-const AGENT_RULES = new Set(['claude.md', 'claude.local.md', 'agents.md']);
+/** Имена — те же, что у AGENT_INSTRUCTION_BASENAMES (lib/agents/execution/code-change-paths); сторож сверяет. */
+export const AGENT_RULES = new Set([
+  'claude.md', 'claude.local.md', 'agents.md', 'agent.md', 'skill.md', 'gemini.md',
+  'gemini-extension.json', 'skills-lock.json',
+]);
 const SELF = 'scripts/sweeper-path-gate.mjs';
 
 /**
@@ -57,8 +65,9 @@ export function refusalFor({ path, modes }) {
   const zones = zonesOfFile(path);
   if (zones.length > 0) return `зона §7 «${zones[0].title}»`;
   if (path.startsWith('app/api/safety/sos') || path.startsWith('app/api/payments/')) return 'SOS и приём оплаты';
-  const names = path.split('/');
-  if (names.some((n) => n.startsWith('.')) || AGENT_RULES.has(names[names.length - 1].toLowerCase()) || path === SELF) {
+  // NFKC и регистр: «ＳＫＩＬＬ.md» на диске у человека станет тем же файлом инструкций.
+  const names = path.normalize('NFKC').toLowerCase().split('/');
+  if (names.some((n) => n.startsWith('.') || n === 'skills') || AGENT_RULES.has(names[names.length - 1]) || path === SELF) {
     return 'автоматика репозитория';
   }
   if (modes.some((m) => LINK_MODES.has(m))) return 'символическая ссылка или подмодуль';

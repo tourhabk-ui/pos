@@ -15,14 +15,20 @@
  * агент уложился в 51–73 хода, а экшен считает отказом всё, что больше
  * --max-turns.
  */
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import {
   chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
+import { refusalFor } from '../../scripts/sweeper-path-gate.mjs';
+import { AGENT_INSTRUCTION_BASENAMES } from '@/lib/agents/execution/code-change-paths';
 import { evalIf, evalTemplate, loadWorkflow, stepByName, type WorkflowJob, type WorkflowStep } from '../helpers/workflow-semantics';
+
+// Каждая сцена запускает десятки процессов git и bash. На загруженной машине это
+// дольше пяти секунд по умолчанию, и сцена краснела бы без причины (22.12).
+vi.setConfig({ testTimeout: 60_000 });
 
 const REPO = 'tourhabk-ui/pos';
 const OUT = 'Вывод агента — к записи';
@@ -399,6 +405,13 @@ describe('свипер: защищённое не пушится ни под к�
     'инструкции агентам в глубине': (cwd, w) => commitFix(cwd, w, { 'lib/maps/AGENTS.md': 'x\n' }),
     'хук, который исполнится у человека': (cwd, w) => commitFix(cwd, w, { '.husky/pre-commit': 'x\n' }),
     'скилл за ссылкой из .claude/skills': (cwd, w) => commitFix(cwd, w, { '.agents/skills/a/SKILL.md': 'x\n' }),
+    // Скилл Ведара раздаётся наружу из обычных путей (ревью безопасности #4465).
+    'корневой скилл': (cwd, w) => commitFix(cwd, w, { 'SKILL.md': 'x\n' }),
+    'скилл для чужих агентов': (cwd, w) => commitFix(cwd, w, { 'skills/vedar-kamchatka/SKILL.md': 'x\n' }),
+    'файл рядом со скиллом': (cwd, w) => commitFix(cwd, w, { 'skills/vedar-kamchatka/scripts/run.sh': 'x\n' }),
+    'навык MCP': (cwd, w) => commitFix(cwd, w, { 'lib/mcp/skills/tour-pick.ts': 'x\n' }),
+    'инструкции в другом регистре': (cwd, w) => commitFix(cwd, w, { 'docs/Skill.MD': 'x\n' }),
+    'манифест расширения': (cwd, w) => commitFix(cwd, w, { 'gemini-extension.json': '{}\n' }),
     'серверы MCP': (cwd, w) => commitFix(cwd, w, { '.mcp.json': '{}\n' }),
     'сам сторож путей': (cwd, w) => commitFix(cwd, w, { 'scripts/sweeper-path-gate.mjs': 'x\n' }),
     'настройки и хуки Claude Code': (cwd, w) => commitFix(cwd, w, { '.claude/settings.json': '{}\n' }),
@@ -441,6 +454,16 @@ describe('свипер: защищённое не пушится ни под к�
       expect(arg(comments[0], '--body')).toMatch(/не запушена: ".*sweep-output/);
     });
   }
+
+  it('имена инструкций агентам — те же, что у исполнителя правок, на любой глубине и в любом виде', () => {
+    const why = (path: string) => refusalFor({ path, modes: ['100644', '100644'] });
+    for (const name of AGENT_INSTRUCTION_BASENAMES) {
+      for (const path of [name, `docs/a/${name}`, `docs/${name.toUpperCase()}`]) expect(why(path), path).toBe('автоматика репозитория');
+    }
+    expect(why('docs/ＳＫＩＬＬ.md')).toBe('автоматика репозитория');
+    // Обычный код с похожим словом в имени чинить можно.
+    for (const path of ['lib/agent/vedar-skill.ts', 'lib/agents/editor.ts', 'docs/skills.md', 'tests/unit/mcp-skills.test.ts']) expect(why(path), path).toBeNull();
+  });
 
   it('подмодуль назван сам, а не только .gitmodules', () => {
     const s = sweep({ agent: cases['подмодуль, спрятанный через ignore = all'], pr: '42' });
