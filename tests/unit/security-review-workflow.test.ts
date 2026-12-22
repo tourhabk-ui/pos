@@ -809,7 +809,7 @@ describe('платное ревью — только где ошибка сто�
     ],
     'тексты, страницы, переводы, оформление': [
       'articles', 'blog', 'calendar', 'chronicle', 'currency', 'dates', 'docs', 'fish', 'help', 'html', 'http', 'hub', 'i18n', 'landings', 'layout',
-      'partner-sites', 'seo', 'facts', 'text', 'ui', 'utils', 'zh', 'share.ts', 'text-links.ts', 'theme.ts',
+      'partner-sites', 'seo', 'facts', 'text', 'ui', 'utils', 'zh', 'mchs-top16.ts', 'share.ts', 'text-links.ts', 'theme.ts',
     ],
     'снимки и видео': ['images', 'media'],
     'кэш статичных дополнений карточек (в кэш попадает сокращённое публичное имя автора отзыва «Имя Ф.», не полное users.name; без входа и оплаты)': ['cache/static-extras.ts'],

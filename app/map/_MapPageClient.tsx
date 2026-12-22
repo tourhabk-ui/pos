@@ -278,8 +278,6 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   const mapHandleRef = useRef<VedarMapHandle | null>(null);
   // Место из списка, выбранное до того, как своя карта отдала ручку (IdleMount): центр применится, когда ручка появится.
   const pendingCenterRef = useRef<{ lat: number; lng: number } | null>(null);
-  // Запасная Leaflet-карта ручки не отдаёт: центр ей задаётся пропами.
-  const [leafletCenter, setLeafletCenter] = useState<[number, number] | null>(null);
   const handleMapControls = useCallback((h: VedarMapHandle | null) => {
     mapHandleRef.current = h;
     const pending = pendingCenterRef.current;
@@ -887,7 +885,6 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
             } else {
               setVedarPlaceHit(null);
               setSelectedPlaceId(pt.id);
-              setLeafletCenter([pt.lat, pt.lng]);
             }
           }}
         />
@@ -946,8 +943,8 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
             </IdleMount>
           ) : (
             <LeafletMap
-              center={leafletCenter ?? focusCenter ?? OVERVIEW_CENTER}
-              zoom={leafletCenter || focusCenter ? PLACE_FOCUS_ZOOM_LEAFLET : OVERVIEW_ZOOM_LEAFLET}
+              center={focusCenter ?? OVERVIEW_CENTER}
+              zoom={focusCenter ? PLACE_FOCUS_ZOOM_LEAFLET : OVERVIEW_ZOOM_LEAFLET}
               markers={allMarkers}
               // Низ рамки — над таб-баром телефона (--bottom-nav-h, на
               // компьютере 0). Без вычета рамка уходила под бар на 33 px, и
