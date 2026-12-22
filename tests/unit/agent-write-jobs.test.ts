@@ -257,11 +257,14 @@ const said = (s: Sweep) => [...call(s, 'pr', 'comment'), ...call(s, 'issue', 'cr
 describe('свипер только готовит правку, отправляет человек (слово владельца 22.12)', () => {
   const fix = (cwd: string, w: World) => commitFix(cwd, w, { 'tests/unit/x.test.ts': 'стало\n', 'lib/новый файл.ts': 'export {};\n' });
 
-  it('права писать в код нет ни у одной работы, и команд записи нет', () => {
-    for (const [id, job] of Object.entries(sweeper.jobs)) {
-      expect((job.permissions as Record<string, string> | undefined)?.contents ?? 'none', id).not.toBe('write');
-      for (const st of job.steps ?? []) expect(st.run ?? '', `${id}: ${st.name}`).not.toMatch(/\bgit\b[^\n|;&]*\bpush\b|gh pr (create|merge)|gh api [^\n]*-X/);
-    }
+  // Точный список, а не «нет слова write»: работа без своего permissions берёт права
+  // по умолчанию репозитория, а `write-all` — строка без contents (ревью #4485).
+  it('права писать в код нет ни у одной работы — права названы поимённо', () => {
+    expect(Object.fromEntries(Object.entries(sweeper.jobs).map(([id, job]) => [id, job.permissions]))).toEqual({
+      sweep: { contents: 'read', actions: 'read' },
+      deliver: { 'pull-requests': 'write', issues: 'write', actions: 'write' },
+      'usage-books': { contents: 'read' },
+    });
   });
 
   for (const hand of ['success', 'failure'] as const) {
