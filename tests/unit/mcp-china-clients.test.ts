@@ -13,8 +13,7 @@
  * Отрисовка меток — tests/unit/admin-china-badge.test.tsx.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { A2A_AGENT_KIND_RULE_ID } from '@/lib/a2a/agent-kind';
-import { PROBE_CLIENT_NAMES } from '@/lib/mcp/probe-clients';
+import { PROBE_CLIENT_NAMES, PROBE_PARAMS, probeRuleId } from '@/lib/mcp/probe-clients';
 import { NextRequest } from 'next/server';
 import { uaFamily } from '@/lib/mcp/client-id';
 import { chinaClientFamily, clientRegion, CHINA_CLIENT_FAMILIES, CHINA_REGION_LABEL } from '@/lib/mcp/china-clients';
@@ -191,8 +190,16 @@ describe('перепись mcp-census считает клиентов КНР о�
     expect(body.named_like_ours).toEqual({ clients: 2, calls: 17, names: ['vedar-dataset-builder (external, 15)', 'Vedar-Research (external, 2)'] });
     // В clients они по-прежнему внешние: примета — не род.
     expect(body.clients.find((c: { client: string }) => c.client === 'vedar-dataset-builder').origin).toBe('external');
-    // Зона времени меток — из самой базы; правило рода — тот же отпечаток, что у переписи A2A.
+    // Зона времени меток — из самой базы; отпечаток правила — по параметрам запроса.
     expect(body.time_zone).toBe('Etc/UTC');
-    expect(body.kind_rule).toEqual({ id: A2A_AGENT_KIND_RULE_ID, probe_names: PROBE_CLIENT_NAMES.length });
+    expect(body.kind_rule).toEqual({ id: probeRuleId(PROBE_PARAMS), probe_names: PROBE_CLIENT_NAMES.length });
+    // Всё, что меняет род вызова MCP, меняет и отпечаток: имя, его регистр, семейство, образец.
+    const [names, families, pattern] = PROBE_PARAMS;
+    const base = probeRuleId(PROBE_PARAMS);
+    expect(probeRuleId([[...names].reverse(), families, pattern])).toBe(base);
+    expect(probeRuleId([[...names, 'NewBot'], families, pattern])).not.toBe(base);
+    expect(probeRuleId([names.map((n) => n.toUpperCase()), families, pattern])).not.toBe(base);
+    expect(probeRuleId([names, [...families, 'wget'], pattern])).not.toBe(base);
+    expect(probeRuleId([names, families, pattern + '|zzz'])).not.toBe(base);
   });
 });

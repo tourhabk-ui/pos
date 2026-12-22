@@ -64,9 +64,12 @@ BODY=$(mktemp)
   fi
 } > "$BODY"
 
-# Постоянная issue — одна, по точному заголовку; нет — заводится.
-NUM=$(gh api -X GET search/issues -f q="repo:${GITHUB_REPOSITORY} is:issue is:open in:title \"${TITLE}\"" \
-  --jq ".items[] | select(.title == \"${TITLE}\") | .number" | head -n 1 || true)
+# Постоянная issue — одна, по метке и точному заголовку; нет — заводится.
+# Список, а не поиск: индекс поиска отстаёт и мог бы не увидеть свежую issue.
+# Отказ запроса роняет шаг: «не смог прочитать» — не «issue нет», иначе журнал
+# разошёлся бы по двум issue (§4.0). Из двух одноимённых берётся старшая.
+NUM=$(gh api "repos/${GITHUB_REPOSITORY}/issues?state=open&labels=monitoring&sort=created&direction=asc&per_page=100" \
+  --jq "[.[] | select(.title == \"${TITLE}\" and .pull_request == null) | .number][0] // empty")
 if [ -z "$NUM" ]; then
   NUM=$(gh api "repos/${GITHUB_REPOSITORY}/issues" \
     -f title="$TITLE" \

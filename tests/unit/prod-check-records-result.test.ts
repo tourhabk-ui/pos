@@ -47,8 +47,8 @@ describe('scripts/ci/prod-check-record.sh', () => {
   let dir: string;
   let calls: string;
 
-  /** Подставной gh: пишет аргументы в файл и отвечает по сценарию из env FAKE_GH_SEARCH. */
-  function installFakeGh(searchJson: string): void {
+  /** Подставной gh: пишет аргументы в файл; список issue прогоняет через --jq скрипта; null — запрос списка отказал. */
+  function installFakeGh(listJson: string | null): void {
     const bin = join(dir, 'bin');
     execFileSync('mkdir', ['-p', bin]);
     const gh = join(bin, 'gh');
@@ -57,7 +57,7 @@ printf '%s\\n' "$*" >> "${calls}"
 # тело комментария из -F body=@файл — копируем, чтобы сторож прочитал
 for a in "$@"; do case "$a" in body=@*) cp "\${a#body=@}" "${dir}/last-body.md";; esac; done
 case "$*" in
-  *search/issues*) printf '%s' '${searchJson}' | jq -r '.items[] | select(.title == "Журнал прогонов prod-check") | .number' ;;
+  *"/issues?"*) ${listJson === null ? 'echo "HTTP 502" >&2; exit 1' : `printf '%s' '${listJson}' | jq -r "\${@: -1}"`} ;;
   *"/issues/"*"/comments"*) echo "https://github.com/o/r/issues/X#issuecomment-1" ;;
   *"repos/o/r/issues"*) echo 77 ;;
 esac
@@ -92,7 +92,7 @@ esac
   const REPORT = '### https://vedarai.ru/api/cron/a2a-census?days=7\n\nHTTP 200, байт: 21555\n\n```json\n{"ok":true,"external_refused":{"agents":1}}\n```\n';
 
   it('issue нет — заводит её и пишет комментарий с номером прогона GitHub, триггером, заметкой и телом ответа', () => {
-    installFakeGh('{"items":[]}');
+    installFakeGh('[]');
     const out = run(REPORT);
     const log = readFileSync(calls, 'utf8');
     expect(log).toMatch(/repos\/o\/r\/issues -f title=Журнал прогонов prod-check/);
@@ -109,15 +109,23 @@ esac
   });
 
   it('issue есть — новую не заводит, комментирует существующую', () => {
-    installFakeGh('{"items":[{"number":55,"title":"Журнал прогонов prod-check"},{"number":56,"title":"Журнал прогонов prod-check (старый)"}]}');
+    installFakeGh('[{"number":55,"title":"Журнал прогонов prod-check"},{"number":56,"title":"Журнал прогонов prod-check (старый)"}]');
     run(REPORT);
     const log = readFileSync(calls, 'utf8');
     expect(log).not.toMatch(/-f title=/);
     expect(log).toMatch(/repos\/o\/r\/issues\/55\/comments/);
   });
 
+  it('список issue не прочитался — шаг падает и новую issue не заводит: «не смог» не равно «нет»', () => {
+    installFakeGh(null);
+    expect(() => run(REPORT)).toThrow();
+    const log = readFileSync(calls, 'utf8');
+    expect(log).not.toMatch(/-f title=/);
+    expect(log).not.toMatch(/comments/);
+  });
+
   it('ручной запуск — без триггера и заметки; отчёта нет — сказано вслух, запись всё равно есть', () => {
-    installFakeGh('{"items":[{"number":55,"title":"Журнал прогонов prod-check"}]}');
+    installFakeGh('[{"number":55,"title":"Журнал прогонов prod-check"}]');
     run(null, { GITHUB_EVENT_NAME: 'workflow_dispatch' });
     const body = readFileSync(join(dir, 'last-body.md'), 'utf8');
     expect(body).toContain('## Прогон 238 · ручной запуск');
@@ -126,7 +134,7 @@ esac
   });
 
   it('длинный отчёт режется с явной строкой, сколько осталось за краем', () => {
-    installFakeGh('{"items":[{"number":55,"title":"Журнал прогонов prod-check"}]}');
+    installFakeGh('[{"number":55,"title":"Журнал прогонов prod-check"}]');
     run(`### https://vedarai.ru/x\n\n${'a'.repeat(70000)}\n`);
     const body = readFileSync(join(dir, 'last-body.md'), 'utf8');
     expect(body.length).toBeLessThan(65000);
