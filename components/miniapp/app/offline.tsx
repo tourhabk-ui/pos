@@ -82,9 +82,11 @@ export function OfflineScreen({
                   Старт: {r.startLat.toFixed(4)}, {r.startLng.toFixed(4)}
                 </p>
               )}
-              <p className="sm" style={{ marginTop: 2 }}>
-                данные на {kamchatkaTime(r.checkedAt ?? r.savedAt)} по Камчатке
-              </p>
+              {r.checkedAt !== null && (
+                <p className="sm" style={{ marginTop: 2 }}>
+                  данные на {kamchatkaTime(r.checkedAt)} по Камчатке
+                </p>
+              )}
             </div>
           ))}
         </div>

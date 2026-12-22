@@ -17,7 +17,7 @@ import { isMaxHost, maxBot, maxFetch } from '@/lib/max/max-fetch';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 
 const UPLOAD_TIMEOUT_MS = 15_000;
-const NOT_READY_RETRY_MS = 800;
+const NOT_READY_RETRY_DELAYS_MS = [1500, 2500, 4000] as const;
 
 export interface SendMaxPdfInput {
   maxUserId: number;
@@ -143,21 +143,23 @@ export async function sendMaxPdfToUser(
   });
   const wait = deps.delayMs ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
 
-  try {
-    await send(token, input.maxUserId, input.caption, fileToken);
-    return { ok: true };
-  } catch (err) {
-    if (isAttachmentNotReady(err)) {
-      try {
-        await wait(NOT_READY_RETRY_MS);
-        await send(token, input.maxUserId, input.caption, fileToken);
-        return { ok: true };
-      } catch (retryErr) {
-        logSwallowedFailure('max/send-file', 'повтор отправки PDF в чат MAX не удался', retryErr);
-        return { ok: false, reason: 'send_failed' };
+  for (let attempt = 0; attempt <= NOT_READY_RETRY_DELAYS_MS.length; attempt += 1) {
+    try {
+      await send(token, input.maxUserId, input.caption, fileToken);
+      return { ok: true };
+    } catch (err) {
+      const delay = NOT_READY_RETRY_DELAYS_MS[attempt];
+      if (isAttachmentNotReady(err) && delay !== undefined) {
+        await wait(delay);
+        continue;
       }
+      logSwallowedFailure(
+        'max/send-file',
+        attempt > 0 ? 'повтор отправки PDF в чат MAX не удался' : 'отправка PDF в чат MAX не удалась',
+        err,
+      );
+      return { ok: false, reason: 'send_failed' };
     }
-    logSwallowedFailure('max/send-file', 'отправка PDF в чат MAX не удалась', err);
-    return { ok: false, reason: 'send_failed' };
   }
+  return { ok: false, reason: 'send_failed' };
 }

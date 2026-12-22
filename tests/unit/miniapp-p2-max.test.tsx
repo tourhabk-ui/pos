@@ -237,6 +237,9 @@ describe('P2 блок 3: shareMaxContent, /map/compact и офлайн-сним�
     expect(await shareMaxContent({ text: 'Авача — Осторожно', link: 'https://vedarai.ru/routes/avacha' }, maxWin, {})).toBe('max');
     expect(shareMax).toHaveBeenCalledWith({ text: 'Авача — Осторожно', link: 'https://vedarai.ru/routes/avacha' });
 
+    const cancelledWin = { WebApp: { initData: 'hash=1', shareMaxContent: vi.fn(async () => ({ status: 'cancelled' })) } };
+    expect(await shareMaxContent({ text: 'Авача', link: 'https://vedarai.ru/routes/avacha' }, cancelledWin, {})).toBe('unavailable');
+
     const writeText = vi.fn(async () => {});
     expect(await shareMaxContent({ text: 'Авача', link: 'https://vedarai.ru/routes/avacha' }, {}, { clipboard: { writeText } })).toBe('copied');
     expect(writeText).toHaveBeenCalledWith('Авача\nhttps://vedarai.ru/routes/avacha');
@@ -279,7 +282,7 @@ describe('P2 блок 3: shareMaxContent, /map/compact и офлайн-сним�
     const fetchMock = vi.fn(async (url: string) => {
       if (url.includes('/verdict')) {
         return new Response(JSON.stringify({
-          verdict: { status: 'caution', code: 'alert_warning', reason: 'Ветер', unknown: [], label: 'caution' },
+          verdict: { status: 'caution', code: 'alert_warning', reason: 'Ветер', unknown: ['лавины'], label: 'caution' },
           signals: { closures: [] },
           checked_at: '2026-12-22T02:00:00.000Z',
         }), { status: 200 });
@@ -301,7 +304,9 @@ describe('P2 блок 3: shareMaxContent, /map/compact и офлайн-сним�
     expect(screen.getByRole('button', { name: /Поделиться маршрутом и статусом/i })).toBeTruthy();
 
     await waitFor(() => {
-      expect(loadPublicRouteSnapshots()).toHaveLength(1);
+      const snaps = loadPublicRouteSnapshots();
+      expect(snaps).toHaveLength(1);
+      expect(snaps[0]?.verdictReason).toContain('Не смог узнать: лавины');
     });
 
     cleanup();

@@ -194,7 +194,14 @@ export async function shareMaxContent(
     if (insideMessenger(app) && typeof app.shareMaxContent === 'function') {
       try {
         const payload = link ? { text, link } : { text };
-        await (app.shareMaxContent as (p: { text: string; link?: string }) => unknown).call(app, payload);
+        const res = await (app.shareMaxContent as (p: { text: string; link?: string }) => unknown).call(app, payload);
+        if (res === false) return 'unavailable';
+        if (res && typeof res === 'object' && 'status' in res) {
+          const st = String((res as { status?: unknown }).status ?? '').toLowerCase();
+          if (st === 'cancelled' || st === 'canceled' || st === 'cancel' || st === 'error' || st === 'failed') {
+            return 'unavailable';
+          }
+        }
         return 'max';
       } catch (err) {
         logSwallowedFailure('miniapp/bridge', 'shareMaxContent не сработал', err);

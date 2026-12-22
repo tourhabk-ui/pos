@@ -191,7 +191,7 @@ export function RouteScreen({ id }: { id: string }) {
       verdictStatus: v.status,
       verdictCode: v.code,
       verdictTitle: a.title,
-      verdictReason: v.reason,
+      verdictReason: verdictText(v.reason, a.kind === 'rd', v.unknown),
       closures: verdict.data.signals?.closures ?? [],
       startLat: route.data.lat ?? null,
       startLng: route.data.lng ?? null,
@@ -210,7 +210,11 @@ export function RouteScreen({ id }: { id: string }) {
       ? ` (${String(route.data.distanceKm).replace('.', ',')} км)`
       : '';
     const statusPart = verdict.kind === 'ok'
-      ? ` — ${verdictAlert(verdict.data.verdict).title}. ${verdict.data.verdict.reason}`
+      ? (() => {
+          const v = verdict.data.verdict;
+          const a = verdictAlert(v);
+          return ` — ${a.title}. ${verdictText(v.reason, a.kind === 'rd', v.unknown)}`;
+        })()
       : '';
     const link = `https://vedarai.ru/routes/${slug || id}`;
     const outcome = await shareMaxContent({ text: `${title}${kmPart}${statusPart}`, link });
