@@ -7,7 +7,14 @@
  * `git diff --cached --raw -z --no-renames --ignore-submodules=none HEAD`.
  * Скрипт берётся из main, а не из ветки, которую чинят.
  *
- * Запрещено:
+ * Разрешено только то, что упавшая правка и так меняет, — файлы PR, а на main
+ * файлы упавшего коммита (`--scope`: имена строками JSON от GitHub), — и
+ * tests/. Эти файлы человек уже читает. Прежде разрешалось всё, кроме перечня
+ * ниже, и четыре ревью подряд находили рядом с закрытым файлом открытого
+ * соседа: кнопку, которая копирует адрес MCP, next.config.js, сборщик карты
+ * сайта (#4485). Нужна правка другого файла — чинильщик скажет о ней человеку.
+ *
+ * Запрещено и внутри этих файлов:
  *  - зоны §7 по реестру scripts/protected-zones.mjs. До 22.12 здесь стоял свой
  *    короткий список, и из зон он закрывал две (независимое ревью #4465);
  *  - всё, что начинается с точки, на любой глубине (.github, .claude, .agents,
@@ -33,8 +40,8 @@
  *    вне этих каталогов — поимённо, и сторож требует здесь каждый, где
  *    экспортирована константа *_AGENT, *_AGENT_NOTE или *_NOTE_AGENT*. Предел
  *    назван: строку в ответ агенту добавляет и обычный модуль (подпись поля
- *    формы брони, lib/leads/contact-verify). Такие файлы открыты: в них и
- *    чинят CI, а правку чинильщика до main читает человек в PR;
+ *    формы брони, lib/leads/contact-verify). Такой файл открыт, если его меняет
+ *    сама упавшая правка: до main её читает человек в PR;
  *  - имя, которое на диске у человека может стать другим файлом: невидимый
  *    символ, «\\», «:», «~1», точка или пробел в конце куска пути. Регистр и
  *    ширина букв сводятся к одному виду до сверки, в том числе с зонами;
@@ -121,11 +128,40 @@ export function refusalFor({ path, modes }) {
   return null;
 }
 
+/**
+ * Файлы упавшей правки: имена строками JSON. Пустой список — не «ничего не
+ * меняла», а не прочитанный ответ: правка без файлов CI не роняет.
+ * @param {string} text
+ * @returns {Set<string>}
+ */
+export function parseScope(text) {
+  const names = text.split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  if (names.length === 0 || names.some((n) => typeof n !== 'string' || n === '')) throw new Error('список файлов упавшей правки не разобран');
+  return new Set(names);
+}
+
+/**
+ * Почему файл — не дело чинильщика; null — его дело.
+ * @param {string} path
+ * @param {Set<string>} scope
+ * @returns {string | null}
+ */
+export function outOfScope(path, scope) {
+  return scope.has(path) || path.startsWith('tests/') ? null : 'упавшая правка этот файл не меняла';
+}
+
+/** Значение аргумента; нет его — проверка не отработала, а не «можно». */
+function arg(name) {
+  const i = process.argv.indexOf(name);
+  if (i < 0 || !process.argv[i + 1]) throw new Error(`нет аргумента ${name}`);
+  return process.argv[i + 1];
+}
+
 // Запуск — явным путём к файлу; импорт из сторожа ничего не исполняет.
-const at = process.argv.indexOf('--raw');
-if (at > 0) {
-  const refused = parseRaw(readFileSync(process.argv[at + 1], 'utf8'))
-    .flatMap((c) => { const why = refusalFor(c); return why ? [`${JSON.stringify(c.path)} — ${why}`] : []; });
+if (process.argv.includes('--raw')) {
+  const scope = parseScope(readFileSync(arg('--scope'), 'utf8'));
+  const refused = parseRaw(readFileSync(arg('--raw'), 'utf8'))
+    .flatMap((c) => { const why = refusalFor(c) ?? outOfScope(c.path, scope); return why ? [`${JSON.stringify(c.path)} — ${why}`] : []; });
   const shown = refused.slice(0, 5);
   if (refused.length > shown.length) shown.push(`и ещё ${refused.length - shown.length}`);
   if (refused.length > 0) {

@@ -24,7 +24,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { AGENT_ENTRY_PATHS } from '@/lib/analytics/agent-entry-paths';
 import { PROTECTED_ZONES } from '../../scripts/protected-zones.mjs';
-import { refusalFor } from '../../scripts/sweeper-path-gate.mjs';
+import { outOfScope, parseScope, refusalFor } from '../../scripts/sweeper-path-gate.mjs';
 import { AGENT_INSTRUCTION_BASENAMES } from '@/lib/agents/execution/code-change-paths';
 import { evalIf, evalTemplate, loadWorkflow, stepByName, type WorkflowJob, type WorkflowStep } from '../helpers/workflow-semantics';
 
@@ -46,7 +46,13 @@ jq -cn '$ARGS.positional' --args -- "$@" >> "$FAKE_DIR/gh.jsonl"
 case "$1 $2" in
   "pr list") [ ! -f "$FAKE_DIR/pr-list-fails" ] || { echo "HTTP 502: Bad Gateway" >&2; exit 1; }; cat "$FAKE_DIR/pr" 2>/dev/null;;
   "issue list") cat "$FAKE_DIR/issues.json" 2>/dev/null;;
-  "api "*) case "$2" in */compare/*) [ ! -f "$FAKE_DIR/compare-fails" ] || { echo "HTTP 502: Bad Gateway" >&2; exit 1; }; cat "$FAKE_DIR/compare" 2>/dev/null || echo identical;; esac;;
+  "api "*) case "$2" in
+    */compare/main...*|*/commits/*) [ ! -f "$FAKE_DIR/files-fails" ] || { echo "HTTP 502: Bad Gateway" >&2; exit 1; }
+      [ ! -f "$FAKE_DIR/files-empty" ] || exit 0
+      case "$2" in */commits/*) range=(show --format= "\${2##*/}");; *) range=(diff "\${2##*/compare/}");; esac
+      raw='split("\\u0000")[] | select(. != "")'; case "$*" in *@json*) raw="$raw | @json";; esac
+      git -C "$FAKE_DIR/origin.git" "\${range[@]}" --name-only -z | jq -Rrs "$raw";;
+    */compare/*) [ ! -f "$FAKE_DIR/compare-fails" ] || { echo "HTTP 502: Bad Gateway" >&2; exit 1; }; cat "$FAKE_DIR/compare" 2>/dev/null || echo identical;; esac;;
   "pr create") [ ! -f "$FAKE_DIR/pr-create-fails" ] || { echo "GitHub Actions is not permitted to create or approve pull requests" >&2; exit 1; };;
 esac
 exit 0
@@ -183,7 +189,7 @@ interface SweepOpts {
   pr?: string;
   prCreateFails?: boolean;
   /** Чего GitHub не ответил (502): имена файлов-признаков заглушки gh. */
-  down?: Array<'pr-list-fails' | 'compare-fails'>;
+  down?: Array<'pr-list-fails' | 'compare-fails' | 'files-fails' | 'files-empty'>;
   /** Что случилось с веткой на GitHub, пока агент чинил. */
   meanwhile?: (w: World) => void;
   /** Репозиторий недоступен работе записи. */
@@ -199,6 +205,8 @@ interface SweepOpts {
   /** Раннер агента захвачен: артефакт и выходы работы — какие угодно. */
   tamper?: (dir: string) => void;
   base?: (w: World) => string;
+  /** Коммит, на котором упал CI, — от GitHub; по умолчанию голова ветки. */
+  headSha?: (w: World) => string;
   compare?: string;
   /** Каталог, где работа записи ищет сторожа путей (по умолчанию — эта копия). */
   workspace?: string;
@@ -217,7 +225,7 @@ function sweep(o: SweepOpts): Sweep {
   const w = world(BASE_FILES);
   if (branch !== 'main') {
     // У ветки PR есть свой коммит: его и откатывает случай «ветка откачена назад».
-    write(join(w.dir, 'seed'), { 'lib/feature.ts': 'export {};\n', ...o.committed });
+    write(join(w.dir, 'seed'), { 'lib/feature.ts': 'export {};\n', 'lib/x.ts': 'export const x = 1; // автор\n', ...o.committed });
     w.git(join(w.dir, 'seed'), 'checkout', '-q', '-b', branch);
     w.git(join(w.dir, 'seed'), 'add', '-A');
     w.git(join(w.dir, 'seed'), 'commit', '-qm', 'правка автора');
@@ -242,7 +250,7 @@ function sweep(o: SweepOpts): Sweep {
   const ctx: Ctx = {
     github: {
       repository: REPO, token: 'ghs_test', server_url: 'https://github.com', run_id: 5,
-      event: { workflow_run: { id: RUN_ID, head_branch: branch, run_attempt: o.attempt ?? 1 } },
+      event: { workflow_run: { id: RUN_ID, head_branch: branch, head_sha: o.headSha?.(w) ?? w.git(w.origin, 'rev-parse', branch), run_attempt: o.attempt ?? 1 } },
     },
     steps,
   };
@@ -581,9 +589,60 @@ describe('свипер: защищённое не пушится ни под к�
   });
 
   it('соседние имена — не запретные', () => {
-    const s = sweep({ agent: (cwd, w) => commitFix(cwd, w, { 'lib/authz.ts': 'x\n', 'docs/middleware.ts': 'x\n' }) });
+    const s = sweep({
+      committed: { 'lib/authz.ts': 'автор\n', 'docs/middleware.ts': 'автор\n' },
+      agent: (cwd, w) => commitFix(cwd, w, { 'lib/authz.ts': 'x\n', 'docs/middleware.ts': 'x\n' }),
+    });
     expect(s.code, s.out).toBe(0);
     expect(s.tip('feat/x')).not.toBe(s.base);
+  });
+});
+
+describe('свипер: чинит только то, что меняет упавшая правка', () => {
+  const touch = (files: Record<string, string>) => (cwd: string, w: World) => commitFix(cwd, w, files);
+
+  it('файл, которого PR не менял, не запушен, и человеку сказано какой', () => {
+    const s = sweep({ agent: touch({ 'lib/x.ts': 'y\n', 'lib/authz.ts': 'y\n' }), pr: '42' });
+    expect(s.code, s.out).toBe(0);
+    expect(s.tip('feat/x')).toBe(s.base);
+    const body = arg(call(s, 'pr', 'comment')[0], '--body');
+    expect(body).toContain('"lib/authz.ts" — упавшая правка этот файл не меняла');
+    expect(body).not.toContain('"lib/x.ts"');
+  });
+
+  it('main: в счёт идут файлы упавшего коммита по GitHub, а не по выходу работы с агентом', () => {
+    // Упал коммит с lib/x.ts; прежний коммит main менял lib/authz.ts.
+    let red = '';
+    const meanwhile = (w: World) => {
+      const c = join(w.dir, 'next');
+      w.git(w.dir, 'clone', '-q', '--branch', 'main', w.origin, c);
+      commitFix(c, w, { 'lib/x.ts': 'красный\n' }, 'упавший');
+      w.git(c, 'push', '-q', 'origin', 'HEAD:refs/heads/main');
+      red = w.git(c, 'rev-parse', 'HEAD');
+    };
+    const headSha = (w: World) => { if (!red) meanwhile(w); return red; };
+    const s = sweep({ branch: 'main', headSha, agent: touch({ 'lib/authz.ts': 'y\n' }) });
+    expect(s.tip(`claude/ci-hotfix-${RUN_ID}`), s.out).toBe('');
+    expect(s.out).toContain('"lib/authz.ts" — упавшая правка этот файл не меняла');
+  });
+
+  it('список файлов не пришёл или пуст — отказ, а не «можно» (§4.0)', () => {
+    const cases = { 'files-fails': 'не смог спросить GitHub, какие файлы меняет упавшая правка', 'files-empty': 'сторож путей не отработал' } as const;
+    for (const down of ['files-fails', 'files-empty'] as const) {
+      const s = sweep({ agent: touch({ 'lib/x.ts': 'y\n' }), pr: '42', down: [down] });
+      expect(s.code, down).not.toBe(0);
+      expect(s.out.match(/^::error::.*$/gm)).toEqual([`::error::${cases[down]}${down === 'files-fails' ? ', — не пушу' : ' — не пушу'}`]);
+      expect(s.tip('feat/x')).toBe(s.base);
+    }
+  });
+
+  it('список от GitHub разобран: имя с пробелом и кириллицей — то же имя', () => {
+    const scope = parseScope('"lib/новый файл.ts"\n"lib/a\\nb.ts"\n');
+    expect(outOfScope('lib/новый файл.ts', scope)).toBeNull();
+    expect(outOfScope('lib/a\nb.ts', scope)).toBeNull();
+    expect(outOfScope('tests/unit/x.test.ts', scope)).toBeNull();
+    expect(outOfScope('lib/a', scope)).toBe('упавшая правка этот файл не меняла');
+    for (const bad of ['', '\n', 'lib/x.ts\n', '1\n', '""\n']) expect(() => parseScope(bad), JSON.stringify(bad)).toThrow();
   });
 });
 
@@ -755,7 +814,8 @@ describe('свипер: main и прочие исходы', () => {
     expect(s.code).toBe(0);
     expect(s.out).not.toMatch(/^::error::/m);
     expect(s.tip('feat/x')).toBe(s.base);
-    expect(s.gh.filter((g) => g.join(' ') !== '' && g[1] !== 'list' && g[1] !== 'view')).toEqual([]);
+    const reads = (g: string[]) => g[1] === 'list' || g[1] === 'view' || (g[0] === 'api' && !g.some((x) => /^(-X|-f|-F|--(method|input|field|raw-field))/.test(x)));
+    expect(s.gh.filter((g) => g.join(' ') !== '' && !reads(g))).toEqual([]);
   });
 });
 
