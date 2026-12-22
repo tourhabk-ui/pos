@@ -400,32 +400,34 @@ withPg('перепись MCP #4292: воронка, пары соседей и �
         ('p1', (NOW() - interval '1 day')::date, 'vedar-deploy-smoke');
 
       INSERT INTO mcp_tool_calls (tool, ok, error_kind, error_code, caller_hash, is_self, arg_key, arg_value, created_at) VALUES
+        -- «Вчера» — от полудня: от NOW() после 23:29 UTC минуты вызова уходили в следующий
+        -- день, проба p1 теряла строку клиента за свой день и попадала в счёт внешних.
         -- e1: пара get_place_info + get_guardian_context с ОДНИМ аргументом (разный регистр),
         -- затем отказ create_booking_request (tour_ambiguous) и сразу create_lead подряд.
-        ('get_place_info',         TRUE,  NULL,      NULL,              'e1', FALSE, 'name',  'Авачинский', NOW() - interval '1 day' + interval '1 minute'),
-        ('get_guardian_context',   TRUE,  NULL,      NULL,              'e1', FALSE, 'place', 'авачинский', NOW() - interval '1 day' + interval '2 minutes'),
-        ('create_booking_request', FALSE, 'refused', 'tour_ambiguous',  'e1', FALSE, 'tour',  NULL,         NOW() - interval '1 day' + interval '3 minutes'),
-        ('create_lead',            TRUE,  NULL,      NULL,              'e1', FALSE, 'name',  NULL,         NOW() - interval '1 day' + interval '4 minutes'),
+        ('get_place_info',         TRUE,  NULL,      NULL,              'e1', FALSE, 'name',  'Авачинский', date_trunc('day', NOW()) - interval '12 hours' + interval '1 minute'),
+        ('get_guardian_context',   TRUE,  NULL,      NULL,              'e1', FALSE, 'place', 'авачинский', date_trunc('day', NOW()) - interval '12 hours' + interval '2 minutes'),
+        ('create_booking_request', FALSE, 'refused', 'tour_ambiguous',  'e1', FALSE, 'tour',  NULL,         date_trunc('day', NOW()) - interval '12 hours' + interval '3 minutes'),
+        ('create_lead',            TRUE,  NULL,      NULL,              'e1', FALSE, 'name',  NULL,         date_trunc('day', NOW()) - interval '12 hours' + interval '4 minutes'),
 
         -- e2: пара safety_status + get_volcano_status в пределах суток;
         -- также get_place_info + get_guardian_context с РАЗНЫМИ аргументами (не пара!);
         -- также отказ create_stay_request (stay_other_path).
-        ('safety_status',          TRUE,  NULL,      NULL,              'e2', FALSE, NULL,    NULL,         NOW() - interval '1 day' + interval '10 minutes'),
-        ('get_volcano_status',     TRUE,  NULL,      NULL,              'e2', FALSE, 'volcano', 'Шивелуч',  NOW() - interval '1 day' + interval '11 minutes'),
-        ('get_place_info',         TRUE,  NULL,      NULL,              'e2', FALSE, 'name',  'Горелый',    NOW() - interval '1 day' + interval '12 minutes'),
-        ('get_guardian_context',   TRUE,  NULL,      NULL,              'e2', FALSE, 'place', 'Мутновский', NOW() - interval '1 day' + interval '13 minutes'),
-        ('create_stay_request',    FALSE, 'refused', 'stay_other_path', 'e2', FALSE, 'accommodation', NULL, NOW() - interval '1 day' + interval '14 minutes'),
+        ('safety_status',          TRUE,  NULL,      NULL,              'e2', FALSE, NULL,    NULL,         date_trunc('day', NOW()) - interval '12 hours' + interval '10 minutes'),
+        ('get_volcano_status',     TRUE,  NULL,      NULL,              'e2', FALSE, 'volcano', 'Шивелуч',  date_trunc('day', NOW()) - interval '12 hours' + interval '11 minutes'),
+        ('get_place_info',         TRUE,  NULL,      NULL,              'e2', FALSE, 'name',  'Горелый',    date_trunc('day', NOW()) - interval '12 hours' + interval '12 minutes'),
+        ('get_guardian_context',   TRUE,  NULL,      NULL,              'e2', FALSE, 'place', 'Мутновский', date_trunc('day', NOW()) - interval '12 hours' + interval '13 minutes'),
+        ('create_stay_request',    FALSE, 'refused', 'stay_other_path', 'e2', FALSE, 'accommodation', NULL, date_trunc('day', NOW()) - interval '12 hours' + interval '14 minutes'),
 
         -- e3: только читающий вызов (не пишущий).
         ('get_weather',            TRUE,  NULL,      NULL,              'e3', FALSE, NULL,    NULL,         NOW() - interval '2 days'),
 
         -- p1 (проба) и s1 (свой): вызывают обе пары и два пишущих подряд — в счёт НЕ входят.
-        ('get_place_info',         TRUE,  NULL,      NULL,              'p1', FALSE, 'name',  'Авачинский', NOW() - interval '1 day' + interval '20 minutes'),
-        ('get_guardian_context',   TRUE,  NULL,      NULL,              'p1', FALSE, 'place', 'Авачинский', NOW() - interval '1 day' + interval '21 minutes'),
-        ('create_booking_request', FALSE, 'refused', 'tour_not_found',  'p1', FALSE, 'tour',  NULL,         NOW() - interval '1 day' + interval '22 minutes'),
-        ('create_lead',            TRUE,  NULL,      NULL,              'p1', FALSE, 'name',  NULL,         NOW() - interval '1 day' + interval '23 minutes'),
-        ('safety_status',          TRUE,  NULL,      NULL,              's1', TRUE,  NULL,    NULL,         NOW() - interval '1 day' + interval '30 minutes'),
-        ('get_volcano_status',     TRUE,  NULL,      NULL,              's1', TRUE,  NULL,    NULL,         NOW() - interval '1 day' + interval '31 minutes');
+        ('get_place_info',         TRUE,  NULL,      NULL,              'p1', FALSE, 'name',  'Авачинский', date_trunc('day', NOW()) - interval '12 hours' + interval '20 minutes'),
+        ('get_guardian_context',   TRUE,  NULL,      NULL,              'p1', FALSE, 'place', 'Авачинский', date_trunc('day', NOW()) - interval '12 hours' + interval '21 minutes'),
+        ('create_booking_request', FALSE, 'refused', 'tour_not_found',  'p1', FALSE, 'tour',  NULL,         date_trunc('day', NOW()) - interval '12 hours' + interval '22 minutes'),
+        ('create_lead',            TRUE,  NULL,      NULL,              'p1', FALSE, 'name',  NULL,         date_trunc('day', NOW()) - interval '12 hours' + interval '23 minutes'),
+        ('safety_status',          TRUE,  NULL,      NULL,              's1', TRUE,  NULL,    NULL,         date_trunc('day', NOW()) - interval '12 hours' + interval '30 minutes'),
+        ('get_volcano_status',     TRUE,  NULL,      NULL,              's1', TRUE,  NULL,    NULL,         date_trunc('day', NOW()) - interval '12 hours' + interval '31 minutes');
 
       -- Черновики:
       --  1) старый отправленный (> 1 дня назад) — будет убран SWEEP_PENDING_SQL и попадёт в mcp_pending_daily;

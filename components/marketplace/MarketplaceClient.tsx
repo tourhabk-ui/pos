@@ -497,13 +497,14 @@ function TourCard({
 
 /* ─── Planner Banner ─── */
 
-function PlannerBanner() {
+function PlannerBanner({ wide }: { wide: boolean }) {
   return (
     // Стоит четвёртым. В два и в четыре столбца — плитка в ряду с турами: полоса
-    // во всю ширину оставляла дыру рядом с третьей карточкой (23.12).
+    // во всю ширину оставляла дыру рядом с третьей карточкой (23.12). Туров ровно
+    // два — полоса: плитка сама оставила бы пустую половину ряда.
     <Link
       href="/planner"
-      className="col-span-full sm:col-span-1 xl:col-span-full 2xl:col-span-1 group flex items-center gap-4 p-5 rounded-lg border transition-all duration-200 hover:shadow-md"
+      className={`col-span-full ${wide ? '' : 'sm:col-span-1 xl:col-span-full 2xl:col-span-1 '}group flex items-center gap-4 p-5 rounded-lg border transition-all duration-200 hover:shadow-md`}
       style={{
         borderColor: mix('--accent', 25),
         background: `linear-gradient(90deg, ${mix('--accent', 10)}, ${mix('--accent', 3)})`,
@@ -1079,7 +1080,7 @@ export default function MarketplaceClient({
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-5">
                 {cards.map((tour, i) => (
-                  <FragmentWithBanner key={tour.id} showBanner={i === Math.min(2, cards.length - 1)}>
+                  <FragmentWithBanner key={tour.id} showBanner={i === Math.min(2, cards.length - 1)} wideBanner={cards.length === 2}>
                     <TourCard
                       tour={tour}
                       isLiked={likedMap.has(tour.id)}
@@ -1169,11 +1170,11 @@ export default function MarketplaceClient({
  * Баннер планировщика — после третьей карточки (или после последней, если
  * туров меньше), а не над выдачей: на первом экране должен быть тур (#7/#9).
  */
-function FragmentWithBanner({ showBanner, children }: { showBanner: boolean; children: React.ReactNode }) {
+function FragmentWithBanner({ showBanner, wideBanner, children }: { showBanner: boolean; wideBanner: boolean; children: React.ReactNode }) {
   return (
     <>
       {children}
-      {showBanner && <PlannerBanner />}
+      {showBanner && <PlannerBanner wide={wideBanner} />}
     </>
   );
 }

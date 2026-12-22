@@ -286,10 +286,13 @@ describe('тур — на первом экране (рендер)', () => {
     expect(banner.getAttribute('href')).toBe('/planner');
     const grid = banner.parentElement as HTMLElement;
     expect([...grid.children].indexOf(banner)).toBe(3);
+    expect(banner.className).toContain('sm:col-span-1');
     cleanup();
     storefront(five.slice(0, 2));
     const short = screen.getByText('Не знаете, что выбрать?').closest('a') as HTMLElement;
     expect([...(short.parentElement as HTMLElement).children].indexOf(short)).toBe(2);
+    // Два тура заполняют ряд — приглашение полосой, а не плиткой с пустой половиной рядом.
+    expect(short.className).not.toContain('sm:col-span-1');
   });
 });
 
