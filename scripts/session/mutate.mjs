@@ -33,6 +33,7 @@ import { readFileSync, writeFileSync, mkdtempSync, appendFileSync } from 'node:f
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 
 /**
  * Строка аргументов → массив, как её разобрал бы shell: пробелы делят,
@@ -74,11 +75,12 @@ export function noTestsRan(output) {
 }
 
 /**
- * Файл теста не загрузился: упал хотя бы один файл и ни один тест не упал. Набор,
- * где рядом с упавшим файлом упал и тест, — поимка.
+ * Файл теста не загрузился: vitest пишет у него «(0 test)», а в итоге — ни одного
+ * упавшего теста. Упавший тест рядом — поимка. Упавший beforeAll — тоже: файл
+ * загружен, тесты в нём названы и пропущены (Bugbot, #4494).
  */
 export function notLoaded(output) {
-  return /^\s*Test Files\s+\d+ failed/m.test(output) && !/^\s*Tests\s+\d+ failed/m.test(output);
+  return /^\s*(?:❯|FAIL).*\(0 test\)|^\s*Tests\s+no tests/m.test(output) && !/^\s*Tests\s+\d+ failed/m.test(output);
 }
 
 const commandOf = (m) => (Array.isArray(m.cmd) && m.cmd.length > 0
@@ -126,7 +128,8 @@ export function mutateOnce(m, run) {
 
 function spawnRun(cmd) {
   const r = spawnSync(cmd[0], cmd.slice(1), { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-  return { status: r.status ?? 1, output: `${r.stdout ?? ''}${r.stderr ?? ''}` };
+  // Без цвета: коды ANSI стоят внутри итоговых строк vitest, и ни одно правило выше их не узнало бы.
+  return { status: r.status ?? 1, output: stripVTControlCharacters(`${r.stdout ?? ''}${r.stderr ?? ''}`) };
 }
 
 function main() {

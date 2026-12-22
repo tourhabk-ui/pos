@@ -115,9 +115,11 @@ describe('mutate: сломать, прогнать, вернуть', () => {
   it('поломка не дала файлу теста загрузиться — NO-LOAD, а не поимка', () => {
     const file = setup();
     const verdict = (output: string) => mutateOnce({ name: 'm', file, old: 'LIMIT = 10', new: 'LIMIT = = 11', test: 'tests/x.test.ts' }, () => ({ status: 1, output })).verdict;
-    expect(verdict(' FAIL  tests/x.test.ts\nError: Transform failed\n Test Files  1 failed (1)\n      Tests  no tests\n')).toBe('NO-LOAD');
+    expect(verdict(' ❯ |node| tests/x.test.ts (0 test)\n Test Files  1 failed (1)\n      Tests  no tests\n')).toBe('NO-LOAD');
     // Второй файл набора прошёл, а этот не собрался — правило всё равно не проверено.
-    expect(verdict(' Test Files  1 failed | 1 passed (2)\n      Tests  7 passed (7)\n')).toBe('NO-LOAD');
+    expect(verdict(' ❯ |node| tests/x.test.ts (0 test)\n ✓ |node| tests/y.test.ts (7 tests) 5ms\n Test Files  1 failed | 1 passed (2)\n      Tests  7 passed (7)\n')).toBe('NO-LOAD');
+    // Файл загружен, упал beforeAll: тесты названы и пропущены — поломку заметили.
+    expect(verdict(' ❯ |node| tests/x.test.ts (3 tests | 3 skipped) 5ms\n Test Files  1 failed (1)\n      Tests  3 skipped (3)\n')).toBe('RED');
     expect(verdict(' Test Files  2 failed (2)\n      Tests  1 failed | 7 passed (8)\n')).toBe('RED');
   });
 
@@ -146,6 +148,21 @@ describe('mutate: сломать, прогнать, вернуть', () => {
     expect(r.stdout).toContain('итог: 1 из 2 пойманы');
     expect(r.status).toBe(1);
     expect(readFileSync(file, 'utf8')).toBe('export const LIMIT = 10;\n');
+  });
+
+  it('вывод vitest с цветом: незагруженный файл — NO-LOAD, упавший beforeAll — RED', () => {
+    const file = setup();
+    const list = join(mkdtempSync(join(tmpdir(), 'mut-list-')), 'list.json');
+    // Итоговые строки с кодами цвета, как их печатает vitest при FORCE_COLOR.
+    const colored = (tests: string, files: string) => ['node', '-e',
+      `const t=require('fs').readFileSync(${JSON.stringify(file)},'utf8');if(t.includes('LIMIT = 10'))process.exit(0);process.stdout.write(${JSON.stringify(`\u001b[31m❯\u001b[39m |node| tests/x.test.ts \u001b[2m(\u001b[22m${files}\u001b[2m)\u001b[22m\n\u001b[2m Test Files \u001b[22m \u001b[1m\u001b[31m1 failed\u001b[39m\u001b[22m (1)\n\u001b[2m      Tests \u001b[22m ${tests}\n`)});process.exit(1)`];
+    writeFileSync(list, JSON.stringify([
+      { name: 'не загрузился', file, old: 'LIMIT = 10', new: 'LIMIT = 11', cmd: colored('no tests', '0 test') },
+      { name: 'упал хук', file, old: 'LIMIT = 10', new: 'LIMIT = 11', cmd: colored('3 skipped (3)', '3 tests') },
+    ]));
+    const r = spawnSync('node', [resolve('scripts/session/mutate.mjs'), list], { encoding: 'utf8' });
+    expect(r.stdout).toMatch(/^NO-LOAD\s+не загрузился/m);
+    expect(r.stdout).toMatch(/^RED\s+упал хук/m);
   });
 
   it('прогон упал с исключением — файл всё равно возвращён', () => {
