@@ -68,7 +68,6 @@ const KNOWN_COPIES = new Set([
   'app/hub/admin/places-photos/_PlacesPhotosClient.tsx',
   'components/map/PlaceMapSheet.tsx',
   'components/safety/LiveStatus.tsx',
-  'lib/notifications/telegram-channel.ts',
 ]);
 
 describe('копии словаря типов — только сокращаются', () => {

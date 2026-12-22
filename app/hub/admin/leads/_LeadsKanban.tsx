@@ -11,7 +11,8 @@ import { Phone, AlertTriangle } from 'lucide-react';
 import { LEAD_CLIENT_CANCELLED, MANUAL_LEAD_STATUSES, type LeadStatus } from '@/lib/types/statuses';
 import { LEADS_PAGE_MAX, leadsPageUrl } from '@/lib/leads/list-page';
 import { Sensitive } from '@/components/admin/shared/Sensitive';
-import { STATUS_META, ScoreBadge, formatDate, type Lead } from './_LeadsClient';
+import { leadInterestWords } from '@/lib/leads/interest-words';
+import { AwaitingContactBadge, STATUS_META, ScoreBadge, formatDate, type Lead } from './_LeadsClient';
 import { LeadOriginLine } from '@/components/leads/LeadOriginLine';
 
 /**
@@ -133,6 +134,7 @@ function KanbanCard({ lead, columnKey, href }: { lead: Lead; columnKey: LeadStat
       {exactStatus && (
         <span className={`inline-block mt-1 text-[10px] px-1.5 py-0.5 rounded-full font-medium ${exactStatus.color}`}>{exactStatus.label}</span>
       )}
+      <AwaitingContactBadge awaiting={lead.awaiting_contact} />
       {lead.contact_hidden ? (
         // Заявка без адресата, кабинетом не взята (14.11): контактов в ответе нет.
         <div data-contact-hidden className="mt-1 text-xs text-[var(--text-secondary)]">Контакты — после взятия заявки</div>
@@ -145,7 +147,7 @@ function KanbanCard({ lead, columnKey, href }: { lead: Lead; columnKey: LeadStat
       <LeadOriginLine origin={lead.origin} className="mt-1 text-[11px] text-[var(--text-muted)]" />
       {interests.length > 0 && (
         <div className="flex flex-wrap gap-1 mt-2">
-          {interests.slice(0, 3).map(i => (
+          {leadInterestWords(interests).slice(0, 3).map(i => (
             <span key={i} className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--accent)]/10 text-[var(--accent)]">
               {i}
             </span>
