@@ -411,11 +411,13 @@ ${parks.length ? parks.map((p) => `- [${p.displayName}](${BASE}/park/${p.slug})`
   дата брони (оператор мог перенести), requested_date — дата из заявки
 - ${ANSWER_RELAY_RULE}
 - Уведомление об изменении заявки — необязательный notify_url у create_lead,
-  create_booking_request, request_charter, create_car_rental_request и create_trip_request:
+  create_booking_request, request_charter, create_car_rental_request,
+  create_stay_request и create_trip_request:
   подписанный POST (Standard Webhooks: webhook-id, webhook-timestamp,
   webhook-signature), ключ подписи — в ответе один раз; сверка примерно раз
-  в 30 минут, срок не гарантирован; у заявки на жильё уведомлений нет — ответ
-  владельца кнопкой виден в get_request_status. ${NOTIFY_RESPONSE_RULES}
+  в 30 минут, срок не гарантирован; у заявки на жильё уведомление приходит,
+  когда владелец ответил кнопкой, не ответил в срок или написал в переписке
+  уже после срока. ${NOTIFY_RESPONSE_RULES}
 - Мгновенного подтверждения и оплаты через MCP нет by design. Rate-limit по IP.
 - Для коннекторов ChatGPT (и deep research) есть пара search / fetch: поиск по
   турам, местам, жилью и маршрутам и полный текст записи по id с адресом страницы
@@ -447,7 +449,7 @@ ${parks.length ? parks.map((p) => `- [${p.displayName}](${BASE}/park/${p.slug})`
   вызов даёт ссылку, подтверждает человек на странице Ведара;
   CancelTask отменяет задачу A2A, а не заявку
 - Об изменении заявки — необязательный notify_url в аргументах пишущего
-  инструмента (кроме заявки на жильё): подписанный POST по Standard Webhooks,
+  инструмента: подписанный POST по Standard Webhooks,
   ключ подписи — в ответе один раз; состояние без уведомлений — get_request_status
 - English: A2A agent card ${BASE}/.well-known/agent-card.json; JSON-RPC
   ${BASE}/api/a2a, REST ${BASE}/api/a2a/v1; free text or DataPart tool calls; no auth.
