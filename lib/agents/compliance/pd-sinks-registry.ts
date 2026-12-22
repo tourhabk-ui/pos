@@ -108,6 +108,7 @@ export const DEVICE_STORAGE: readonly DeviceStorageEntry[] = [
   },
   { file: 'lib/offline/db.ts', personal: 'own-device', holds: 'офлайн-карты, свои треки и наблюдения на маршруте', why: 'работа на маршруте без сети' },
   { file: 'lib/offline/trip-save.ts', personal: 'own-device', holds: 'страница своего плана поездки по ссылке', why: 'план нужен без сети' },
+  { file: 'lib/miniapp/route-snapshot.ts', personal: 'none', holds: 'публичный офлайн-снимок просмотренного маршрута в /m (id, slug, название, вердикт, закрытия, координаты старта) — строго без ПД', why: 'статус маршрута доступен на /m/offline без сети' },
   { file: 'app/planning/_PlanningClient.tsx', personal: 'own-device', holds: 'трек пройденного пути, настройки экрана, чек-листы', why: 'трек нужен на маршруте без сети' },
   { file: 'components/tracking/LastPositionTracker.tsx', personal: 'own-device', holds: 'последняя координата устройства в сети', why: 'SOS без сети называет последнюю точку' },
   { file: 'hooks/useOfflineGPS.ts', personal: 'own-device', holds: 'последняя координата устройства', why: 'SOS и карта без сети' },

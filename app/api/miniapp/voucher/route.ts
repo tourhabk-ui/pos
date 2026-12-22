@@ -1,6 +1,7 @@
 /**
  * POST /api/miniapp/voucher — полный PDF ваучера владельцу брони из
- * мини-приложения (решение владельца 06.12, шаг #3909).
+ * мини-приложения (решение владельца 06.12, шаг #3909) и отправка PDF в личный
+ * чат бота MAX (P2, `action: 'send_to_chat'`).
  *
  * AUTH: подписанная initData, что у /api/miniapp/my-trip, а если её нет или
  * она протухла (5 минут) — сессия мини-приложения (cookie vedar_miniapp,
@@ -25,10 +26,13 @@ import { MINIAPP_INIT_HEADER, MINIAPP_PLATFORM_HEADER, MINIAPP_USER_SQL, MINIAPP
 import { readMiniappSession, sessionCookieFrom } from '@/lib/miniapp/session';
 import { verifyInitData } from '@/lib/miniapp/init-data';
 import { NO_STORE, json, refusal } from '@/lib/miniapp/respond';
+import { sendMaxPdfToUser } from '@/lib/max/send-file';
 
 export const dynamic = 'force-dynamic';
 
 const limiter = createRateLimiter({ windowMs: 60_000, max: 10 });
+
+const USER_MAX_ID_SQL = 'SELECT max_user_id::text AS max_user_id FROM users WHERE id = $1::uuid AND is_active IS NOT FALSE LIMIT 1';
 
 interface VoucherRow {
   id: string; date: string; participants: number | null; total_price: number | string | null;
@@ -72,9 +76,17 @@ export async function voucherAuth(headers: Headers): Promise<MiniappAuth> {
 const STALE_INIT_MAX_AGE_SEC = 24 * 60 * 60;
 
 /** Имя файла — только цифры номера брони, без кавычек и переводов строк. */
-export function voucherDisposition(id: string): string {
+function voucherFilename(id: string): string {
   const safe = String(id).replace(/[^0-9]/g, '').slice(0, 19) || 'booking';
-  return 'inline; filename="vedar-voucher-' + safe + '.pdf"';
+  return 'vedar-voucher-' + safe + '.pdf';
+}
+
+export function voucherDisposition(id: string): string {
+  return 'inline; filename="' + voucherFilename(id) + '"';
+}
+
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 export async function POST(req: NextRequest) {
@@ -84,9 +96,11 @@ export async function POST(req: NextRequest) {
   if (refused || auth.outcome !== 'ok') return refused!;
 
   let ref: string | null = null;
+  let action: 'download' | 'send_to_chat' = 'download';
   try {
-    const body = (await req.json()) as { ref?: unknown };
+    const body = (await req.json()) as { ref?: unknown; action?: unknown };
     ref = typeof body?.ref === 'string' ? normalizeBookingId(body.ref) : null;
+    if (body?.action === 'send_to_chat') action = 'send_to_chat';
   } catch (err) {
     // Пустое или битое тело — номера брони нет, ответ 404 как у чужой брони.
     console.error('[miniapp/voucher] тело запроса не разобралось:', err instanceof Error ? err.name : 'unknown');
@@ -108,6 +122,36 @@ export async function POST(req: NextRequest) {
       status: b.status,
       paymentStatus: b.payment_status,
     });
+
+    if (action === 'send_to_chat') {
+      if (auth.platform !== 'max') {
+        return json({ outcome: 'max_only' }, 400);
+      }
+      const userRes = await query<{ max_user_id: string | null }>(USER_MAX_ID_SQL, [auth.userId]);
+      const rawMaxId = userRes.rows[0]?.max_user_id;
+      const maxUserId = rawMaxId ? Number(rawMaxId) : NaN;
+      if (!Number.isSafeInteger(maxUserId) || maxUserId <= 0) {
+        return json({ outcome: 'no_max_user_id' }, 400);
+      }
+      const caption = [
+        '<b>Ваучер по брони</b>',
+        `Тур: ${escapeHtml(b.tour_name)}`,
+        b.date ? `Дата: ${escapeHtml(b.date)}` : null,
+        'Сохраните файл в чате — он откроется и без связи.',
+      ].filter(Boolean).join('\n');
+      const sent = await sendMaxPdfToUser({
+        maxUserId,
+        pdf,
+        filename: voucherFilename(b.id),
+        caption,
+      });
+      if (!sent.ok) {
+        const outcome = sent.reason === 'not_configured' ? 'not_configured' : 'send_failed';
+        return json({ outcome }, 503);
+      }
+      return json({ outcome: 'sent' }, 200);
+    }
+
     return new NextResponse(new Uint8Array(pdf), {
       status: 200,
       headers: {

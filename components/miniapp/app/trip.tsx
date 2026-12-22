@@ -12,7 +12,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { isTelegramLaunch } from '@/lib/miniapp/bridge';
-import { Check, Clock, FileText, Map as MapIcon, MessageCircle, Phone, RefreshCw, Ticket, LogIn } from 'lucide-react';
+import { Check, Clock, FileText, Map as MapIcon, MessageCircle, Phone, RefreshCw, Send, Ticket, LogIn } from 'lucide-react';
 import { MiniAppCall112 } from '@/components/shared/EmergencyAction';
 import type { MiniappSituation, MiniappTripItem } from '@/lib/miniapp/trip-item';
 import { Alert, BotBtn, Btn, ExtBtn, Screen, Skeleton, kamchatkaNowHHMM, ruDay } from './ui';
@@ -213,12 +213,16 @@ export function TripPage() {
 
 /* ─── 06 Ваучер ────────────────────────────────────────────────────────── */
 type PdfState = 'idle' | 'loading' | 'opened' | 'failed' | 'expired';
+type ChatSendState = 'idle' | 'sending' | 'sent' | 'expired' | 'no_max' | 'failed';
 
 export function VoucherScreen({ item, others = [], onPick }: { item: MiniappTripItem | null; others?: MiniappTripItem[]; onPick?: (ref: string) => void }) {
   const { launch } = useMiniApp();
+  const isTg = useIsTelegram();
   const [pdf, setPdf] = useState<PdfState>('idle');
+  const [chatSend, setChatSend] = useState<ChatSendState>('idle');
   const [fileUrl, setFileUrl] = useState<string | null>(null);
   const busy = useRef(false);
+  const sendBusy = useRef(false);
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -268,6 +272,37 @@ export function VoucherScreen({ item, others = [], onPick }: { item: MiniappTrip
     }
   };
 
+  const sendToChat = async () => {
+    if (!item || sendBusy.current) return;
+    sendBusy.current = true;
+    setChatSend('sending');
+    try {
+      const res = await fetch('/api/miniapp/voucher', {
+        method: 'POST',
+        headers: { ...(launch ? miniappHeaders(launch) : {}), 'content-type': 'application/json' },
+        body: JSON.stringify({ ref: item.ref, action: 'send_to_chat' }),
+        cache: 'no-store',
+        credentials: 'include',
+      });
+      const body = (await res.json().catch((err: unknown) => {
+        logSwallowedFailure('miniapp/voucher', 'ответ отправки в чат не разобрался', err);
+        return null;
+      })) as { outcome?: string } | null;
+      if (!alive.current) return;
+      if (res.ok && body?.outcome === 'sent') return setChatSend('sent');
+      if (res.status === 401 && body?.outcome === 'forbidden') return setChatSend('expired');
+      if (res.status === 400 && (body?.outcome === 'no_max_user_id' || body?.outcome === 'max_only')) {
+        return setChatSend('no_max');
+      }
+      setChatSend('failed');
+    } catch (err) {
+      logSwallowedFailure('miniapp/voucher', 'ваучер не отправился в чат MAX', err);
+      if (alive.current) setChatSend('failed');
+    } finally {
+      sendBusy.current = false;
+    }
+  };
+
   if (!item) {
     return (
       <Screen title="Ваучер" back="/m/trip">
@@ -285,6 +320,27 @@ export function VoucherScreen({ item, others = [], onPick }: { item: MiniappTrip
         <FileText size={24} aria-hidden className="ic" />
         <span>{pdf === 'loading' ? 'Открываю ваучер…' : 'Открыть ваучер (PDF)'}<small>полный документ с данными брони</small></span>
       </button>
+      {!isTg && (
+        <button type="button" className="btn big" onClick={sendToChat} disabled={chatSend === 'sending'} data-voucher-send-chat>
+          {chatSend === 'sent' ? <Check size={24} aria-hidden className="ic" /> : <Send size={24} aria-hidden className="ic" />}
+          <span>
+            {chatSend === 'sending' ? 'Отправляю в чат Кузьмича…' : chatSend === 'sent' ? 'Отправил в чат Кузьмича' : 'Прислать ваучер в чат MAX'}
+            <small>PDF сохранится в диалоге с ботом и откроется без связи</small>
+          </span>
+        </button>
+      )}
+      {chatSend === 'sent' && (
+        <Alert kind="in" title="Отправил в чат Кузьмича" text="PDF-ваучер уже в вашем личном чате с ботом MAX — он откроется в любом телефоне и останется доступен офлайн." />
+      )}
+      {chatSend === 'no_max' && (
+        <Alert kind="am" title="Чат MAX не привязан" text="Не нашли ваш аккаунт MAX для отправки в чат. Откройте PDF выше или привяжите MAX в профиле на сайте." source={<ExtLink className="lk" href="/hub/tourist/bookings">Мои брони на сайте ↗</ExtLink>} />
+      )}
+      {chatSend === 'expired' && (
+        <Alert kind="am" title="Откройте приложение заново" text="Подпись мессенджера устарела: закройте приложение и откройте его из чата бота." />
+      )}
+      {chatSend === 'failed' && (
+        <Alert kind="am" title="Не удалось отправить в чат MAX" text="Повторите через минуту или откройте PDF выше." source={<ExtLink className="lk" href="/hub/tourist/bookings">Мои брони на сайте ↗</ExtLink>} />
+      )}
       {pdf === 'failed' && <Alert kind="am" title="Ваучер не открылся" text="Повторите через минуту. Ваучер есть и в кабинете на сайте." source={<ExtLink className="lk" href="/hub/tourist/bookings">Мои брони на сайте ↗</ExtLink>} />}
       {pdf === 'expired' && <Alert kind="am" title="Откройте приложение заново" text="Подпись мессенджера устарела: закройте приложение и откройте его из чата бота." />}
       {pdf === 'opened' && fileUrl && (
@@ -306,7 +362,7 @@ export function VoucherScreen({ item, others = [], onPick }: { item: MiniappTrip
         <div className="card" data-voucher-others>
           <h2>Ваучеры других броней</h2>
           {others.map((o) => (
-            <button key={o.ref} type="button" className="btn" data-voucher-other disabled={pdf === 'loading'} onClick={() => { setPdf('idle'); onPick?.(o.ref); }}>
+            <button key={o.ref} type="button" className="btn" data-voucher-other disabled={pdf === 'loading'} onClick={() => { setPdf('idle'); setChatSend('idle'); onPick?.(o.ref); }}>
               <Ticket size={22} aria-hidden className="ic" />
               <span>{o.tour}<small>{o.date ? ruDay(o.date) : 'дата уточняется'}</small></span>
             </button>

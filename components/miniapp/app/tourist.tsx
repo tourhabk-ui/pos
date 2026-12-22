@@ -12,7 +12,10 @@
  */
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Footprints, Users, Mountain, Search, FileText, Ban, Copy, Check } from 'lucide-react';
+import { Footprints, Users, Mountain, Search, FileText, Ban, Copy, Check, Map as MapIcon, Share2 } from 'lucide-react';
+import { shareMaxContent } from '@/lib/miniapp/bridge';
+import { MAP_START_PAYLOADS } from '@/lib/map/map-target';
+import { savePublicRouteSnapshot } from '@/lib/miniapp/route-snapshot';
 import { MiniAppCall112 } from '@/components/shared/EmergencyAction';
 import { Alert, Btn, ExtBtn, Rows, Screen, Skeleton, kamchatkaTime } from './ui';
 import { ExtLink } from './links';
@@ -89,7 +92,7 @@ export function RegionLine() {
 }
 
 /* ─── 02 Куда идёте ────────────────────────────────────────────────────── */
-interface RouteBrief { id: string; title: string; distanceKm: number | null }
+interface RouteBrief { id: string; slug?: string | null; title: string; distanceKm: number | null; lat?: number | null; lng?: number | null }
 const pickRoutes = (b: unknown): RouteBrief[] | null => {
   const d = (b as { data?: unknown } | null)?.data;
   if (!Array.isArray(d)) return null;
@@ -134,7 +137,15 @@ export function serverCheckedAt(v: Verdict | null): number | null {
 }
 const pickRoute = (b: unknown): RouteBrief | null => {
   const d = (b as { data?: RouteBrief } | null)?.data;
-  return d && typeof d.title === 'string' ? { id: d.id, title: d.title, distanceKm: typeof d.distanceKm === 'number' ? d.distanceKm : null } : null;
+  if (!d || typeof d.title !== 'string') return null;
+  return {
+    id: d.id,
+    slug: typeof d.slug === 'string' && d.slug.trim() ? d.slug.trim() : null,
+    title: d.title,
+    distanceKm: typeof d.distanceKm === 'number' && Number.isFinite(d.distanceKm) ? d.distanceKm : null,
+    lat: typeof d.lat === 'number' && Number.isFinite(d.lat) ? d.lat : null,
+    lng: typeof d.lng === 'number' && Number.isFinite(d.lng) ? d.lng : null,
+  };
 };
 
 /** Запрет, который красный: прямой запрет МЧС или закрытие точки/маршрута парком. */
@@ -162,9 +173,56 @@ export function RouteScreen({ id }: { id: string }) {
   const valid = /^[0-9a-f-]{36}$/i.test(id);
   const route = useJson(valid ? `/api/routes/${id}` : null, pickRoute);
   const verdict = useJson(valid ? `/api/routes/${id}/verdict` : null, pickVerdict);
+  const [shareState, setShareState] = useState<'idle' | 'shared' | 'copied' | 'failed'>('idle');
   const title = route.kind === 'ok' ? route.data.title : 'Маршрут';
+  const slug = route.kind === 'ok' ? (route.data.slug ?? null) : null;
   const closed = verdict.kind === 'ok' && verdict.data.verdict.status === 'no';
   const checkedAt = verdict.kind === 'ok' ? serverCheckedAt(verdict.data) : null;
+
+  useEffect(() => {
+    if (!valid || route.kind !== 'ok' || verdict.kind !== 'ok') return;
+    const v = verdict.data.verdict;
+    const a = verdictAlert(v);
+    savePublicRouteSnapshot({
+      id: route.data.id || id,
+      slug: route.data.slug ?? null,
+      title: route.data.title,
+      distanceKm: route.data.distanceKm,
+      verdictStatus: v.status,
+      verdictCode: v.code,
+      verdictTitle: a.title,
+      verdictReason: verdictText(v.reason, a.kind === 'rd', v.unknown),
+      closures: verdict.data.signals?.closures ?? [],
+      startLat: route.data.lat ?? null,
+      startLng: route.data.lng ?? null,
+      checkedAt,
+      savedAt: Date.now(),
+    });
+  }, [valid, id, route, verdict, checkedAt]);
+
+  const mapPayload = slug && /^[A-Za-z0-9_-]{1,120}$/.test(slug)
+    ? MAP_START_PAYLOADS.place(slug)
+    : MAP_START_PAYLOADS.overview;
+  const mapHref = `/map/compact?startapp=${mapPayload}`;
+
+  const shareRoute = async () => {
+    const kmPart = route.kind === 'ok' && route.data.distanceKm !== null
+      ? ` (${String(route.data.distanceKm).replace('.', ',')} км)`
+      : '';
+    const statusPart = verdict.kind === 'ok'
+      ? (() => {
+          const v = verdict.data.verdict;
+          const a = verdictAlert(v);
+          return ` — ${a.title}. ${verdictText(v.reason, a.kind === 'rd', v.unknown)}`;
+        })()
+      : '';
+    const link = `https://vedarai.ru/routes/${slug || id}`;
+    const outcome = await shareMaxContent({ text: `${title}${kmPart}${statusPart}`, link });
+    if (outcome === 'max' || outcome === 'web') setShareState('shared');
+    else if (outcome === 'copied') setShareState('copied');
+    else setShareState('failed');
+  };
+
   return (
     <Screen title={title} back="/m/solo">
       {valid && <p className="sub" style={{ minHeight: 20 }}>{[
@@ -195,7 +253,25 @@ export function RouteScreen({ id }: { id: string }) {
           </>
         );
       })()}
-      <Btn primary={closed} href="/m/solo" icon={Search} title="Выбрать другой маршрут" />
+      {valid && (
+        <>
+          <Btn href={mapHref} icon={MapIcon} title="Открыть на карте" sub="карта обстановки внутри приложения" />
+          <button type="button" className="btn" onClick={shareRoute} data-route-share>
+            {shareState === 'shared' || shareState === 'copied'
+              ? <Check size={22} aria-hidden className="ic" />
+              : <Share2 size={22} aria-hidden className="ic" />}
+            <span>
+              {shareState === 'copied'
+                ? 'Маршрут и статус скопированы'
+                : shareState === 'shared'
+                  ? 'Отправлено'
+                  : 'Поделиться маршрутом и статусом'}
+              <small>название, вердикт, километраж и ссылка</small>
+            </span>
+          </button>
+        </>
+      )}
+            <Btn primary={closed} href="/m/solo" icon={Search} title="Выбрать другой маршрут" />
       <Alert kind="in" title="Регистрация в МЧС: проверьте заранее" text="Для маршрутов с повышенным риском уведомление подают за 10 рабочих дней до старта и сообщают в ЦУКС о возвращении. Ведар в МЧС за группу не подаёт." source="Источник: МЧС России" />
       <ExtBtn href={MCHS_FORM} icon={FileText} title="Форма МЧС России" sub="откроется в браузере · личные данные здесь не вводятся" />
     </Screen>
