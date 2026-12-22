@@ -13,6 +13,7 @@
  * Отрисовка меток — tests/unit/admin-china-badge.test.tsx.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
+import { PROBE_CLIENT_NAMES, PROBE_PARAMS, probeRuleId } from '@/lib/mcp/probe-clients';
 import { NextRequest } from 'next/server';
 import { uaFamily } from '@/lib/mcp/client-id';
 import { chinaClientFamily, clientRegion, CHINA_CLIENT_FAMILIES, CHINA_REGION_LABEL } from '@/lib/mcp/china-clients';
@@ -166,5 +167,39 @@ describe('перепись mcp-census считает клиентов КНР о�
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.clients_china).toEqual({ clients: 2, calls: 7, names: ['Qwen Code (external, 5)', 'kimi (external, 2)'] });
+  });
+
+  // Прогон 215 (22.12): vedar-dataset-builder с 15 вызовами стоял среди внешних, и спросить «чей он» было негде.
+  it('named_like_ours — имя на «vedar» вне списка проверок: названо отдельно, род не подменён', async () => {
+    mockPool((sql) => {
+      if (/AS client,/.test(sql) && !/NOT t\.ok/.test(sql)) {
+        return [
+          { client: 'claude', origin: 'external', calls: '313', caller_days: '40', last_seen: '2026-12-22' },
+          { client: 'vedar-dataset-builder', origin: 'external', calls: '15', caller_days: '1', last_seen: '2026-12-19' },
+          { client: 'vedar-deploy-smoke', origin: 'probe', calls: '76', caller_days: '76', last_seen: '2026-12-22' },
+          { client: 'Vedar-Research', origin: 'external', calls: '2', caller_days: '1', last_seen: '2026-12-20' },
+        ];
+      }
+      if (/AS self_since/.test(sql)) return [{ self_since: null, code_since: null, refused_since: null, rows_total: '406', rows_without_code: '0', time_zone: 'Etc/UTC' }];
+      return [];
+    });
+    vi.stubEnv('CRON_SECRET', 'test-secret');
+    const { GET } = await import('@/app/api/cron/mcp-census/route');
+    const res = await GET(new NextRequest('https://vedarai.ru/api/cron/mcp-census?days=7', { headers: { authorization: 'Bearer test-secret' } }));
+    const body = await res.json();
+    expect(body.named_like_ours).toEqual({ clients: 2, calls: 17, names: ['vedar-dataset-builder (external, 15)', 'Vedar-Research (external, 2)'] });
+    // В clients они по-прежнему внешние: примета — не род.
+    expect(body.clients.find((c: { client: string }) => c.client === 'vedar-dataset-builder').origin).toBe('external');
+    // Зона времени меток — из самой базы; отпечаток правила — по параметрам запроса.
+    expect(body.time_zone).toBe('Etc/UTC');
+    expect(body.kind_rule).toEqual({ id: probeRuleId(PROBE_PARAMS), probe_names: PROBE_CLIENT_NAMES.length });
+    // Всё, что меняет род вызова MCP, меняет и отпечаток: имя, его регистр, семейство, образец.
+    const [names, families, pattern] = PROBE_PARAMS;
+    const base = probeRuleId(PROBE_PARAMS);
+    expect(probeRuleId([[...names].reverse(), families, pattern])).toBe(base);
+    expect(probeRuleId([[...names, 'NewBot'], families, pattern])).not.toBe(base);
+    expect(probeRuleId([names.map((n) => n.toUpperCase()), families, pattern])).not.toBe(base);
+    expect(probeRuleId([names, [...families, 'wget'], pattern])).not.toBe(base);
+    expect(probeRuleId([names, families, pattern + '|zzz'])).not.toBe(base);
   });
 });

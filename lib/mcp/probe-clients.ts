@@ -75,6 +75,26 @@ export const PROBE_PARAMS: [string[], string[], string] = [
   PROBE_CLIENT_NAMES as string[], PROBE_UA_FAMILIES as string[], PROBE_NAME_PATTERN,
 ];
 
+/** Отпечаток правила: FNV-1a 32 бита, без node:crypto — модуль остаётся чистым. */
+export function ruleFingerprint(parts: readonly unknown[]): string {
+  const text = JSON.stringify(parts);
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, '0');
+}
+
+/**
+ * Отпечаток правила «проверка» у MCP. Свой, не общий с A2A: probeCallSql
+ * сравнивает имена с учётом регистра и смотрит на семейства заголовка, а род
+ * агента A2A — нет. Считается по тем же параметрам, что уходят в запрос.
+ */
+export function probeRuleId([names, families, pattern]: readonly [readonly string[], readonly string[], string]): string {
+  return ruleFingerprint(['mcp', [...names].sort(), [...families].sort(), pattern]);
+}
+
 /**
  * SQL-предикат «вызов t — проверка»: соединение с mcp_clients по суточному
  * ключу журнала. Параметры — $names (text[]), $families (text[]), $pattern (text).
