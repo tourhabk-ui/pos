@@ -242,6 +242,6 @@ describe('/operators: ширина витрины', () => {
   it('карточки компаний — внутри контейнера витрины', () => {
     renderPage();
     const shell = card('Местечко Камчатка').closest('[class*="max-w-"]') as HTMLElement;
-    expect(shell.className).toContain('max-w-[1280px]');
+    expect(shell.className).toContain('max-w-[1920px]');
   });
 });

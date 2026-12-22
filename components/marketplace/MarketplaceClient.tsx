@@ -262,7 +262,7 @@ function HeroSection({ summary }: { summary: CatalogSummary | null }) {
         className="absolute inset-0 w-full h-full object-cover"
       />
       <div className="absolute inset-0 bg-gradient-to-r from-black/80 via-black/55 to-black/20" />
-      <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 sm:py-12 lg:py-14">
+      <div className="relative mx-auto w-full max-w-[1920px] px-4 sm:px-6 xl:px-8 2xl:px-10 py-3 sm:py-12 lg:py-14">
         {/* «Туры на Камчатку» — ровно запрос, с которым сюда приходят
             (аудит SEO 29.09, вечер); «Туры Камчатки» его не содержал. */}
         <h1
@@ -886,7 +886,7 @@ export default function MarketplaceClient({
       {/* ─── Hero ─── */}
       <HeroSection summary={summary} />
 
-      <div className="px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto">
+      <div className="mx-auto w-full max-w-[1920px] px-4 sm:px-6 xl:px-8 2xl:px-10">
         <div id="tours" className="scroll-mt-20 flex items-start gap-6">
           {/* Десктопная левая колонка фильтров (288 px, всегда открыта на lg+) */}
           <FacetSidebar
@@ -1020,7 +1020,7 @@ export default function MarketplaceClient({
 
             {/* Карточки туров */}
             {loading ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-5">
                 {Array.from({ length: 6 }).map((_, i) => (
                   <div key={i} className="rounded-2xl border border-[var(--border)] bg-[var(--bg-card)] overflow-hidden animate-pulse">
                     <div className="aspect-[16/10] bg-[var(--bg-hover)]" />
@@ -1075,7 +1075,7 @@ export default function MarketplaceClient({
                 )}
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 grid-flow-row-dense gap-5">
                 {cards.map((tour, i) => (
                   <FragmentWithBanner key={tour.id} showBanner={i === Math.min(2, cards.length - 1)}>
                     <TourCard

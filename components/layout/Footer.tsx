@@ -42,7 +42,7 @@ export function Footer({
   const guideCount = featuredGuideLandings().filter((l) => !omit.has(l.path)).length;
   return (
     <footer className="border-t border-[var(--border)] bg-[var(--bg-primary)]">
-      <div className="mx-auto w-full max-w-[1280px] px-6 xl:px-8 py-12">
+      <div className="mx-auto w-full max-w-[1920px] px-6 xl:px-8 2xl:px-10 py-12">
         {/* Сетка шириной главной (lib/home/desktop-layout); длинный список
             «Платформа» — колонками, а не одной лентой на 40 строк (25.09). */}
         <div className="footer-grid grid md:grid-cols-4 lg:grid-cols-6 gap-10">
@@ -100,7 +100,7 @@ export function Footer({
             <summary className="footer-group-summary">
               <span>Платформа<span className="footer-count"> · {PLATFORM.length}</span></span>
             </summary>
-            <ul className="columns-2 lg:columns-3 gap-x-8 [&>li]:mb-2.5 [&>li]:break-inside-avoid">
+            <ul className="columns-2 lg:columns-3 2xl:columns-4 gap-x-8 [&>li]:mb-2.5 [&>li]:break-inside-avoid">
               {PLATFORM.map((item) => (
                 <li key={item.href}>
                   <Link

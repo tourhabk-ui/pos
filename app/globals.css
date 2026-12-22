@@ -757,6 +757,14 @@ button.fx-solid-on-photo:hover {
    glass поверх него держится на этих фиксированных цветах, а не на
    var(--text-*)/var(--ocean) (те следуют теме и на светлом фоне страницы
    читались бы неверно поверх принудительно тёмной подложки). */
+/* Поля шапки = поля страницы (lib/layout/page-width, PAGE_GUTTER): логотип стоит
+   над левым краем содержимого, меню — над правым. До 640px прежние 12px: там
+   каждый пиксель нужен SOS. Потолок сетки 1920 — тот же, что у страницы. */
+.site-header-grid { --header-gutter: 12px; }
+@media (min-width: 640px) { .site-header-grid { --header-gutter: 24px; } }
+@media (min-width: 1280px) { .site-header-grid { --header-gutter: 32px; } }
+@media (min-width: 1536px) { .site-header-grid { --header-gutter: max(40px, calc((100% - 1920px) / 2 + 40px)); } }
+
 .fx-dark-panel { background: #0b1014; color: #F0F6FC; }
 .fx-dark-muted { color: #8B949E; }
 .fx-dark-dim { color: #6B7280; }

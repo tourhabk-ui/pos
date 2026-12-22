@@ -108,7 +108,7 @@ export function CollectionsClient({ collections: all, failed }: { collections: C
             <p>Подборок пока нет</p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-6">
             {collections.map(col => (
               <CollectionCard key={col.id} col={col} />
             ))}

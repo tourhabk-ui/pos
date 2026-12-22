@@ -73,7 +73,7 @@ describe('плоская шапка', () => {
     const header = container.querySelector('header') as HTMLElement;
     expect(header.hasAttribute('data-header-flat')).toBe(true);
     expect(header.style.background).toBe('var(--header-bg)');
-    expect(header.style.padding).toMatch(/\+ 4px\) 12px 4px/);
+    expect(header.style.padding).toMatch(/\+ 4px\) var\(--header-gutter\) 4px/);
     expect(within(header).getByText('Ведар').className).toContain('truncate');
   });
 

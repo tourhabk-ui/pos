@@ -1,3 +1,4 @@
+import { pageContainer } from '@/lib/layout/page-width';
 import { RadarSkeleton } from '@/components/safety/RadarSkeleton';
 
 /**
@@ -16,8 +17,8 @@ import { RadarSkeleton } from '@/components/safety/RadarSkeleton';
 export default function Loading() {
   return (
     <div
-      className="ds-page px-4"
-      style={{ maxWidth: 680, margin: '0 auto', paddingBottom: 96 }}
+      className={`ds-page ${pageContainer('showcase')}`}
+      style={{ paddingBottom: 96 }}
       aria-busy="true"
     >
       <RadarSkeleton />

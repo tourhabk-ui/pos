@@ -28,9 +28,9 @@ import { HOME_CONTAINER } from '@/lib/home/desktop-layout';
 afterEach(cleanup);
 
 describe('правило ширины', () => {
-  it('три рода: витрина 1280, карточка 1152, чтение 768; поля одни', () => {
-    expect(pageContainer('showcase')).toContain('max-w-[1280px]');
-    expect(pageContainer('card')).toContain('max-w-6xl');
+  it('три рода: витрина и карточка — вся ширина окна (потолок 1920), чтение 768; поля одни', () => {
+    expect(pageContainer('showcase')).toContain('max-w-[1920px]');
+    expect(pageContainer('card')).toContain('max-w-[1920px]');
     expect(pageContainer('reading')).toContain('max-w-3xl');
     for (const w of ['showcase', 'card', 'reading'] as const) {
       expect(pageContainer(w)).toMatch(/\bmx-auto\b/);
@@ -53,8 +53,8 @@ describe('/fish: у витрины есть ширина и поля', () => {
   it('сетка видов — внутри контейнера витрины, а не от края до края', async () => {
     const { container } = render(await FishIndexPage());
     const row = container.querySelector('a.fish-sp-row[href^="/fish/"]') as HTMLElement;
-    const shell = row.closest('[class*="max-w-[1280px]"]') as HTMLElement;
-    expect(shell.className).toContain('max-w-[1280px]');
+    const shell = row.closest('[class*="max-w-[1920px]"]') as HTMLElement;
+    expect(shell.className).toContain('max-w-[1920px]');
     expect(shell.className).toContain('px-4');
   });
 });

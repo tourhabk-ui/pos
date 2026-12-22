@@ -347,7 +347,7 @@ export function AccommodationsClient({ initial = null }: { initial?: Accommodati
 
           {/* Grid */}
           {loading && accommodations.length === 0 ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4">
               {Array.from({ length: 6 }).map((_, i) => (
                 <AccommodationCardSkeleton key={i} />
               ))}
@@ -373,7 +373,7 @@ export function AccommodationsClient({ initial = null }: { initial?: Accommodati
                   </button>
                 </div>
               )}
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4">
                 {accommodations.map((acc, i) => (
                   <AccommodationCard
                     key={acc.id}

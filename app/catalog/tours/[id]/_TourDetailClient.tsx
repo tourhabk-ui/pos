@@ -644,7 +644,7 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
         </div>
       )}
 
-      <div className="max-w-6xl mx-auto px-4 sm:px-6">
+      <div className="mx-auto w-full max-w-[1920px] px-4 sm:px-6 xl:px-8 2xl:px-10">
         <div data-testid="tour-first-screen" className="pt-1 lg:pt-3">
           {/* Крошки — настоящие ссылки; тур без вида занятия не получает
               пункт со ссылкой на /catalog?activity_type=null (28.11). */}
@@ -736,7 +736,8 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
           {/* min-w-0: колонка сетки по умолчанию не уже своего самого широкого
               содержимого, и таблица клёва (min-w 520 px) раздвигала её шире
               телефона — месяцы после июня обрезались (Эскиз 13.12). */}
-          <div className="lg:col-span-8 min-w-0 space-y-12">
+          {/* Абзац — не длиннее 80 знаков: колонка широкая, строка — нет (23.12). */}
+          <div className="lg:col-span-8 min-w-0 space-y-12 lg:[&_p]:max-w-[80ch]">
             {/* Первый заголовок после H1 страницы — H2 «Безопасность маршрута
                 сегодня» (серверный блок; в герое между H1 и колонкой заголовков
                 нет). Стоит в левой колонке: липкая бронь справа не сдвигается. */}

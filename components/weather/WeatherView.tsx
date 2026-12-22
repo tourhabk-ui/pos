@@ -1074,7 +1074,7 @@ function PhotoCredits({ places }: { places: ReadonlyArray<{ slug: string; name: 
 function SourceNote({ w, places = [] }: { w: PlaceWeather; places?: ReadonlyArray<{ slug: string; name: string }> }) {
   const fetched = w.kind === 'ok' && !w.staleSince ? kamchatkaTime(w.fetchedAt) : null;
   return (
-    <section className="flex flex-col gap-2 text-sm text-[var(--text-secondary)]" aria-labelledby="weather-source">
+    <section className="flex flex-col gap-2 text-sm text-[var(--text-secondary)] lg:[&_p]:max-w-[90ch]" aria-labelledby="weather-source">
       <h2 id="weather-source" className="ds-h2 text-[var(--text-primary)]">Откуда прогноз</h2>
       <p>
         Open-Meteo по координатам места. Осадки — модель GFS: по замеру на метеостанции Петропавловска за 89 суток
