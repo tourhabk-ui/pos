@@ -18,6 +18,7 @@
  */
 
 import { chatAnswerButtons } from '@/lib/requests/chat-answer-buttons';
+import { oneLine } from '@/lib/security/one-line';
 import type { LeadProposalData } from '@/lib/services/operators/lead-processor.service';
 import { getPublicBaseUrl } from '@/lib/config';
 import { sendPdAlert, type PdAlertChannel, type PdAlertResult } from '@/lib/notifications/pd-alert';
@@ -43,8 +44,9 @@ export function ownerLeadAnswerButtons(
   return reach?.category === 'operator' && isChatTargetId(leadId) ? chatAnswerButtons(null, 'lead', leadId) : [];
 }
 
+/** Подставленное значение — одна строка: иначе имя «Иван⏎Телефон: …» вписало бы в уведомление свой номер. */
 function esc(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return oneLine(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 /**

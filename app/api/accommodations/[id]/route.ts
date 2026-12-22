@@ -5,6 +5,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import { oneLine } from '@/lib/security/one-line';
 import { z } from 'zod';
 import { query } from '@/lib/database';
 import { ApiResponse } from '@/types';
@@ -47,7 +48,7 @@ export async function GET(
 const paramsSchema = z.object({ id: z.string().uuid('Некорректный ID объекта') });
 
 const UpdateAccommodationSchema = z.object({
-  name: z.string().min(1).optional(),
+  name: z.string().overwrite(oneLine).min(1).optional(),
   description: z.string().optional(),
   shortDescription: z.string().max(500).optional(),
   amenities: z.array(z.string()).optional(),

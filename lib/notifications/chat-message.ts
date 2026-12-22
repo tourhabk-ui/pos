@@ -39,6 +39,7 @@ import { INBOX_CHAT_CATEGORIES, partnerChatPath } from '@/lib/crm/inbox-kinds';
 import { reachForPartner } from '@/lib/partners/reach';
 import { sendPdAlert } from '@/lib/notifications/pd-alert';
 import { getPublicBaseUrl } from '@/lib/config';
+import { oneLine } from '@/lib/security/one-line';
 import { convReplyButton, maskConvText } from '@/lib/chat/conversation-reply';
 
 interface Queryable {
@@ -50,7 +51,7 @@ function sqlstate(err: unknown): string {
 }
 
 function esc(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return oneLine(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 export async function notifyPartnerOfChatMessageQuietly(

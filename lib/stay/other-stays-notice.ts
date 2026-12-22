@@ -25,7 +25,7 @@ import { getPublicBaseUrl } from '@/lib/config';
 import {
   OTHER_STAYS_LIMIT_NOTE_RU, OTHER_STAYS_NOT_ANSWER_RU, OTHER_STAYS_ORDER_NOTE_RU, otherStayDatesWords, otherStayTypeWords,
 } from '@/lib/stay/other-stays-words';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeLine } from '@/lib/text/escape-html';
 
 const LOG = '[other-stays-notice]';
 
@@ -74,9 +74,9 @@ export function otherStaysLines(items: readonly OtherStay[], guests: number | nu
   return [
     ...items.map((s, i) => {
       const type = otherStayTypeWords(s.type);
-      return `${i + 1}. «${escapeHtml(clip(s.name))}»${type ? ` (${type.toLowerCase()})` : ''} — ${otherStayDatesWords(s, guests)}. Заявка: ${escapeHtml(s.url)}`;
+      return `${i + 1}. «${escapeLine(clip(s.name))}»${type ? ` (${type.toLowerCase()})` : ''} — ${otherStayDatesWords(s, guests)}. Заявка: ${escapeLine(s.url)}`;
     }),
-    `${OTHER_STAYS_LIMIT_NOTE_RU} ${escapeHtml(`${getPublicBaseUrl()}/accommodations`)}`,
+    `${OTHER_STAYS_LIMIT_NOTE_RU} ${escapeLine(`${getPublicBaseUrl()}/accommodations`)}`,
     OTHER_STAYS_NOT_ANSWER_RU,
     OTHER_STAYS_ORDER_NOTE_RU,
   ];
@@ -91,8 +91,8 @@ export function guestOtherStaysText(a: {
   refusedName: string; zoneName: string; checkIn: string; checkOut: string; guests: number | null; items: readonly OtherStay[];
 }): string {
   return [
-    `<b>Другое жильё на ваши даты — ${escapeHtml(a.zoneName)}</b>`,
-    `С ${ruDay(a.checkIn)} по ${ruDay(a.checkOut)}${a.guests ? `, гостей: ${a.guests}` : ''}. Это сообщение Ведара, а не хозяина «${escapeHtml(clip(a.refusedName))}».`,
+    `<b>Другое жильё на ваши даты — ${escapeLine(a.zoneName)}</b>`,
+    `С ${ruDay(a.checkIn)} по ${ruDay(a.checkOut)}${a.guests ? `, гостей: ${a.guests}` : ''}. Это сообщение Ведара, а не хозяина «${escapeLine(clip(a.refusedName))}».`,
     ...otherStaysLines(a.items, a.guests),
   ].join('\n');
 }

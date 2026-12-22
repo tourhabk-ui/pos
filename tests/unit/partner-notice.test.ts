@@ -107,7 +107,7 @@ describe('все партнёрские уведомления без ПД — �
       const fn = fnOf(name);
       expect(fn).toMatch(/return sendPartnerNotice\(/);
       expect(fn).not.toMatch(/api\.telegram\.org/);
-      expect(fn).toMatch(/escapeHtml\(/);
+      expect(fn).toMatch(/escapeLine\(/);
     });
   }
 

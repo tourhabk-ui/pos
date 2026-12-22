@@ -28,6 +28,7 @@
  *
  * Без базы и сети: адрес сайта — из настроек (`getPublicBaseUrl`).
  */
+import { oneLine } from '@/lib/security/one-line';
 import { consentWording, PD_CONSENT_POLICY_URL, type PdConsentRecord } from '@/lib/legal/pd-consent';
 import { getPublicBaseUrl } from '@/lib/config';
 import { signPayload } from '@/lib/chat-cabinet/signed-payload';
@@ -79,7 +80,7 @@ function esc(s: string): string {
 export function leadConsentPrompt(firstName: string | null | undefined): string {
   const name = (firstName ?? '').trim();
   return [
-    name ? `<b>Привет, ${esc(name)}! Я — Кузьмич.</b>` : '<b>Привет! Я — Кузьмич.</b>',
+    name ? `<b>Привет, ${esc(oneLine(name))}! Я — Кузьмич.</b>` : '<b>Привет! Я — Кузьмич.</b>',
     '',
     'Подберу тур по вашей заявке. Её увидят туроператоры — партнёры Ведара и ответят здесь, в Telegram.',
     // Всё, что запишется (ревью безопасности #4204): номер аккаунта — по нему бот отвечает в этом чате.

@@ -11,6 +11,7 @@
  */
 
 import { sendPdAlert } from '@/lib/notifications/pd-alert';
+import { oneLine } from '@/lib/security/one-line';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import { notifyTeam } from '@/lib/operators/team-notify';
 import { getPublicBaseUrl } from '@/lib/config';
@@ -36,8 +37,9 @@ async function tgSend(chatId: string, text: string): Promise<void> {
   }
 }
 
+/** Подставленное значение — одна строка: иначе имя «Иван⏎Телефон: …» вписало бы в уведомление свой номер. */
 function esc(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return oneLine(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 export interface BookingNotifyPayload {

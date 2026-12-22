@@ -9,7 +9,7 @@
  * поправить и прислать обратно, придёт «было → станет» и кнопка «Сохранить».
  * Файла (.docx) платформа не делает — это сказано в ответе.
  */
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeHtml, escapeLine } from '@/lib/text/escape-html';
 import { FIELD_LABEL, type EditField } from './parse';
 import type { ChatTour } from './store';
 import type { TourProgramStep } from '@/lib/tours/tour-write';
@@ -65,7 +65,7 @@ function valueText(field: EditField, v: unknown): string | null {
  */
 export function tourTextLines(t: ChatTour, name: string, siteOwnUrl: string): string[] {
   const lines = [
-    `<b>Текст тура «${escapeHtml(t.title)}»</b> — как записан на Ведаре.`,
+    `<b>Текст тура «${escapeLine(t.title)}»</b> — как записан на Ведаре.`,
     'Поправить поле: скопируйте его строку, измените текст и пришлите мне — покажу «было → станет», запишется кнопкой «Сохранить».',
   ];
   let left = TEXT_BUDGET;

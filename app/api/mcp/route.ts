@@ -36,6 +36,7 @@ import { wantsYuan, withYuan } from '@/lib/mcp/yuan-hint';
 import { loadCnyRate } from '@/lib/currency/cbr-rate';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
+import { ONE_LINE, oneLine } from '@/lib/security/one-line';
 import { validateToolArgs } from '@/lib/kuzmich/tool-schemas';
 import { PUBLIC_MCP_TOOLS, PUBLIC_MCP_TOOL_NAMES, WRITE_TOOL_NAMES, KEY_ARG_TOOL_NAMES, CREATE_LEAD_TOOL, BOOKING_REQUEST_TOOL, REQUEST_CHARTER_TOOL, STAY_REQUEST_TOOL, CAR_RENTAL_REQUEST_TOOL, TRIP_REQUEST_TOOL, MCP_SERVER_INFO, MCP_READ_PER_MINUTE } from '@/lib/mcp/public-tools';
 import { SERVER_INSTRUCTIONS } from '@/lib/mcp/server-instructions';
@@ -418,12 +419,12 @@ const consentField = z.boolean({
 /**
  * Имя — одной строкой: в уведомлении менеджеру оно стоит прямо над
  * настоящим телефоном, и «Иван\nТел: +7999…» подделывал бы строку номера
- * (проверка MCP 29.09). Управляющие символы не проходят.
+ * (проверка MCP 29.09). Правило одно на все двери — lib/security/one-line.
  */
 const personName = z.string().trim()
   .min(2, 'Имя короче 2 символов')
   .max(120, 'Имя длиннее 120 символов')
-  .regex(/^[^\p{Cc}]+$/u, 'Имя — одной строкой, без переводов строки и управляющих символов');
+  .regex(ONE_LINE, 'Имя — одной строкой, без переводов строки и управляющих символов');
 
 const createLeadArgsSchema = z.object({
   name: personName,
@@ -868,7 +869,7 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
 // перевозчика (createLead: скоринг, дедуп, уведомление, клиент в CRM
 // перевозчика); бронь и оплата отсюда не заводятся.
 const charterRequestArgsSchema = z.object({
-  destination: z.string().trim().min(2, 'Укажите, куда ехать').max(200, 'Направление длиннее 200 символов'),
+  destination: z.string().overwrite(oneLine).trim().min(2, 'Укажите, куда ехать').max(200, 'Направление длиннее 200 символов'),
   date_from: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'Дата выезда в формате YYYY-MM-DD'),
   date_to: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'Дата возвращения в формате YYYY-MM-DD').optional(),
   // Не названо — из плана (plan_id, аудит 07.11, M7); без плана — обязательно.

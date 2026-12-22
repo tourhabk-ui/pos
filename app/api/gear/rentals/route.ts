@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
+import { oneLine } from '@/lib/security/one-line';
 import { query, transaction } from '@/lib/database';
 import { ApiResponse } from '@/types';
 import { requireAuth } from '@/lib/auth/middleware';
@@ -24,7 +25,7 @@ const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const CreateGearRentalSchema = z.object({
   gearId: z.string().uuid('Некорректный ID снаряжения'),
   customer: z.object({
-    name: z.string().min(1, 'Имя обязательно').max(255),
+    name: z.string().overwrite(oneLine).min(1, 'Имя обязательно').max(255),
     email: z.string().email('Некорректный email'),
     phone: z.string().min(5, 'Номер телефона обязателен').max(50),
   }),

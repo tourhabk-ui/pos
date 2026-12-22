@@ -34,7 +34,7 @@
 import { pool } from '@/lib/db-pool';
 import { completeTask } from '@/lib/crm/tasks';
 import { TASK_PRESS_TEXT, parseTaskPress } from '@/lib/crm/chat-task-press';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeLine } from '@/lib/text/escape-html';
 
 interface Queryable {
   query: typeof pool.query;
@@ -95,11 +95,11 @@ export async function handleTaskPress(
   if (!row.bound) return TASK_PRESS_TEXT.notBound;
   if (row.partner_id === null || row.title === null) return TASK_PRESS_TEXT.notFound;
   const task = { partner_id: row.partner_id, user_id: row.user_id, title: row.title, done: row.done === true };
-  if (task.done) return TASK_PRESS_TEXT.already(escapeHtml(task.title));
+  if (task.done) return TASK_PRESS_TEXT.already(escapeLine(task.title));
 
   try {
     const r = await completeTask(task.partner_id, press.taskId, task.user_id, db, 'partner_user');
-    if (r.outcome === 'done') return TASK_PRESS_TEXT.done(escapeHtml(r.task.title));
+    if (r.outcome === 'done') return TASK_PRESS_TEXT.done(escapeLine(r.task.title));
   } catch (err) {
     console.error(`[chat-task-action] отметка задачи — отказ, SQLSTATE ${sqlstate(err)}`);
     return TASK_PRESS_TEXT.dbFailed;
@@ -110,7 +110,7 @@ export async function handleTaskPress(
   try {
     const { rows } = await db.query<{ title: string }>(DONE_TASK_SQL, [task.partner_id, press.taskId]);
     const done = rows[0];
-    return done ? TASK_PRESS_TEXT.already(escapeHtml(done.title)) : TASK_PRESS_TEXT.notFound;
+    return done ? TASK_PRESS_TEXT.already(escapeLine(done.title)) : TASK_PRESS_TEXT.notFound;
   } catch (err) {
     console.error(`[chat-task-action] проверка «уже отмечена» — отказ, SQLSTATE ${sqlstate(err)}`);
     return TASK_PRESS_TEXT.doneUnchecked;

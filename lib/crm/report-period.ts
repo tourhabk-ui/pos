@@ -7,6 +7,7 @@
  * Telegram (pd-guard). Период — по камчатскому времени (UTC+12, без
  * перехода), неделя — пн–вс.
  */
+import { oneLine } from '@/lib/security/one-line';
 import { pool } from '@/lib/db-pool';
 
 export type ReportPeriod = 'this_week' | 'last_week' | 'this_month' | 'last_month';
@@ -102,7 +103,7 @@ function countsLines(c: BookingCounts): string[] {
   const parts = STATUS_ORDER.filter((s) => c.byStatus[s]).map((s) => `${STATUS_RU[s]} ${c.byStatus[s]}`);
   for (const s of Object.keys(c.byStatus)) if (!STATUS_ORDER.includes(s)) parts.push(`${s} ${c.byStatus[s]}`);
   const lines = [`броней ${c.total}: ${parts.join(', ')}`, `оплачено: ${rub(c.paidRub)}`];
-  const top = c.perTour.slice(0, 5).map((t) => `«${esc(t.title)}» — ${t.n}`);
+  const top = c.perTour.slice(0, 5).map((t) => `«${esc(oneLine(t.title))}» — ${t.n}`);
   if (top.length) lines.push(`по турам: ${top.join('; ')}${c.perTour.length > 5 ? ` и ещё ${c.perTour.length - 5}` : ''}`);
   return lines;
 }

@@ -20,7 +20,7 @@
  * группы человек собирает на странице /register сайта.
  */
 
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeLine } from '@/lib/text/escape-html';
 import { kamchatkaDate } from '@/lib/analytics/kamchatka-day';
 import {
   MCHS_AFTER_RETURN, MCHS_CHANNELS, MCHS_DEADLINE_SHORT, MCHS_ONLINE_FORM_URL, MCHS_PHONES,
@@ -168,7 +168,7 @@ function peopleWord(n: number): string {
 export function mchsDepartureLines(d: MchsDeparture, nowMs: number): string[] {
   const req = mchsRequirementOf(d.routeTitle !== null, d.required);
   return [
-    `<b>${ruDayMonth(d.date)}</b> · ${escapeHtml(d.title)} — ${peopleWord(d.people)}`,
+    `<b>${ruDayMonth(d.date)}</b> · ${escapeLine(d.title)} — ${peopleWord(d.people)}`,
     `${MCHS_REQUIREMENT_TEXT[req]} ${mchsDeadlineOf(d.date, nowMs).text}`,
   ];
 }
@@ -201,15 +201,15 @@ export function mchsGroupText(g: MchsGroup, nowMs: number, opts: { allContacts?:
     'Регистрация туристской группы — Камчатский край',
     `Даты: ${ruDate(g.date)} — ${ruDate(g.endDate)}`,
     g.routeTitle !== null
-      ? `Маршрут: ${escapeHtml(g.routeTitle)} (тур «${escapeHtml(g.title)}»)`
-      : `Маршрут: к туру «${escapeHtml(g.title)}» в записи Ведара не привязан — опишите в форме`,
+      ? `Маршрут: ${escapeLine(g.routeTitle)} (тур «${escapeLine(g.title)}»)`
+      : `Маршрут: к туру «${escapeLine(g.title)}» в записи Ведара не привязан — опишите в форме`,
     `Группа: ${peopleWord(g.people)}, броней — ${g.bookings}`,
   ];
   if (g.contacts !== null) {
     lines.push('Контактные лица по броням:');
     g.contacts.slice(0, contactsMax).forEach((c, i) => {
-      const bits = [escapeHtml((c.name ?? '').trim() || 'имя не записано')];
-      if ((c.phone ?? '').trim()) bits.push(`тел. ${escapeHtml((c.phone ?? '').trim())}`);
+      const bits = [escapeLine((c.name ?? '').trim() || 'имя не записано')];
+      if ((c.phone ?? '').trim()) bits.push(`тел. ${escapeLine((c.phone ?? '').trim())}`);
       bits.push(peopleWord(c.participants));
       lines.push(`${i + 1}. ${bits.join(', ')}`);
     });
@@ -221,7 +221,7 @@ export function mchsGroupText(g: MchsGroup, nowMs: number, opts: { allContacts?:
   lines.push('');
   lines.push(`В записи Ведара этого нет, а ГУ МЧС по краю просит указать в маршрутном листе: ${MCHS_GROUP_NOT_IN_RECORD.join('; ')}.`);
   lines.push(`${MCHS_REQUIREMENT_TEXT[req]} ${mchsDeadlineOf(g.date, nowMs).text}`);
-  if ((g.mchsPhone ?? '').trim()) lines.push(`Телефон МЧС из записи маршрута: ${escapeHtml((g.mchsPhone ?? '').trim())}.`);
+  if ((g.mchsPhone ?? '').trim()) lines.push(`Телефон МЧС из записи маршрута: ${escapeLine((g.mchsPhone ?? '').trim())}.`);
   lines.push(`${MCHS_DEADLINE_SHORT}. ${MCHS_WHO_SUBMITS}`);
   return lines.join('\n');
 }

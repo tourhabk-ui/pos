@@ -17,7 +17,7 @@
  * ссылка на очередь, без контактов (`operatorPendingAdminText`).
  */
 import type { PoolClient } from 'pg';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeLine } from '@/lib/text/escape-html';
 
 type Exec = Pick<PoolClient, 'query'>;
 
@@ -54,7 +54,7 @@ export async function recordOperatorApplication(
  * телефона, почты и имени человека — контакты в карточке очереди.
  */
 export function operatorPendingAdminText(opts: { companyName: string | null; resubmitted: boolean; site: string }): string {
-  const name = opts.companyName?.trim() ? escapeHtml(opts.companyName.trim()) : 'без названия';
+  const name = opts.companyName?.trim() ? escapeLine(opts.companyName.trim()) : 'без названия';
   const head = opts.resubmitted
     ? '<b>Оператор снова подал заявку после отказа</b>'
     : '<b>Новая заявка оператора на проверку</b>';

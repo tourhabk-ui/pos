@@ -22,6 +22,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
+import { ONE_LINE } from '@/lib/security/one-line';
 import { createRateLimiter, getTrustedClientIp } from '@/lib/rate-limit';
 import { buildConsentRecord } from '@/lib/legal/pd-consent';
 import { normalizePhone } from '@/lib/mcp/normalize-phone';
@@ -44,7 +45,7 @@ const Schema = z.object({
     .min(1, 'Не меньше одного человека').max(100, 'Не больше 100 человек в одной заявке'),
   // Имя — одной строкой: в уведомлении оно стоит над телефоном.
   name:         z.string().trim().min(2, 'Имя: минимум 2 символа').max(120, 'Имя длиннее 120 символов')
-    .regex(/^[^\p{Cc}]+$/u, 'Имя — одной строкой'),
+    .regex(ONE_LINE, 'Имя — одной строкой'),
   phone:        z.string().trim().min(5, 'Укажите телефон — по нему ответит оператор').max(50),
   comment:      z.string().trim().max(1000, 'Комментарий длиннее 1000 символов').optional(),
   pd_consent:   z.literal(true, { message: 'Нужно согласие на обработку персональных данных' }),

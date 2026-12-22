@@ -17,6 +17,7 @@
  * Чистые функции; сборка плана — `buildWizardPlan` с внедряемыми
  * зависимостями (тест — без базы).
  */
+import { oneLine } from '@/lib/security/one-line';
 import { tourRuns } from '@/lib/planner/day-card-view';
 import type { DayPlan } from '@/lib/planner/engine';
 import type { DayPlaceCard } from '@/lib/planner/day-place-cards';
@@ -301,7 +302,7 @@ function vedarNotes(days: readonly DayPlan[]): string[] {
 /** Ссылка на место дня (карточка планера) — в конце строки дня. */
 function cardLink(card: DayPlaceCard | undefined): string {
   if (!card || !/^https:\/\//.test(card.href)) return '';
-  return ` · <a href="${esc(card.href)}">${esc(card.title)}</a>`;
+  return ` · <a href="${esc(card.href)}">${esc(oneLine(card.title))}</a>`;
 }
 
 export function dayLines(
@@ -327,7 +328,7 @@ export function dayLines(
     const date = run
       ? `${ddmm(addDays(arrivalIso, run.first - 1))}–${ddmm(addDays(arrivalIso, run.last - 1))}`
       : ddmm(addDays(arrivalIso, d.day - 1));
-    out.push(`${label}, ${date} — ${esc(d.title)}${seatsWord(d)}${cardLink(cards[d.day])}`);
+    out.push(`${label}, ${date} — ${esc(oneLine(d.title))}${seatsWord(d)}${cardLink(cards[d.day])}`);
   }
   return out;
 }

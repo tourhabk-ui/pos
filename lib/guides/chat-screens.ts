@@ -31,7 +31,7 @@ import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import { getPublicBaseUrl } from '@/lib/config';
 import { GUIDE_OWN_PATH } from '@/lib/partners/cabinet-links';
 import { CHAT_BOOKINGS_WINDOW_DAYS } from '@/lib/roles/role-menu';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeHtml, escapeLine } from '@/lib/text/escape-html';
 import { STOREFRONT_LABELS, storefrontState } from '@/lib/tours/public-visibility';
 import type { MenuButton } from '@/lib/roles/chat-menu';
 import { cabinetPayload } from '@/lib/chat-cabinet/payload';
@@ -94,17 +94,17 @@ export function bookingButtons<T extends OwnBookingNoPd>(rows: readonly T[], now
 }
 
 function line(b: OwnBookingNoPd, contact: string | null): string {
-  const bits = [`№${escapeHtml(b.id)}`, escapeHtml(b.tour_title), ruShort(b.booking_date.slice(0, 10)), `${b.participants} чел`];
+  const bits = [`№${escapeHtml(b.id)}`, escapeLine(b.tour_title), ruShort(b.booking_date.slice(0, 10)), `${b.participants} чел`];
   if (b.booking_status !== 'new' && b.booking_status !== 'confirmed') {
-    bits.push(escapeHtml(OWNER_BOOKING_STATUS_LABEL[b.booking_status] ?? b.booking_status));
+    bits.push(escapeLine(OWNER_BOOKING_STATUS_LABEL[b.booking_status] ?? b.booking_status));
   }
   if (contact) bits.push(contact);
   return `• ${bits.join(' · ')}`;
 }
 
 function contactOf(b: OwnBooking): string {
-  const name = b.tourist_name?.trim() ? escapeHtml(b.tourist_name.trim()) : 'имя не записано';
-  const phone = b.tourist_phone?.trim() ? escapeHtml(b.tourist_phone.trim()) : 'телефон не записан';
+  const name = b.tourist_name?.trim() ? escapeLine(b.tourist_name) : 'имя не записано';
+  const phone = b.tourist_phone?.trim() ? escapeLine(b.tourist_phone) : 'телефон не записан';
   return `${name}, ${phone}`;
 }
 
@@ -186,7 +186,7 @@ export function guideToursText(tours: readonly OwnTour[]): string {
   for (const t of tours.slice(0, SHOWN)) {
     const state = storefrontState(t);
     const dates = state === 'on' ? ` · открытых дат: ${t.open_dates}` : '';
-    lines.push(`• ${escapeHtml(t.title)} — ${STOREFRONT_LABELS[state]}${dates}`);
+    lines.push(`• ${escapeLine(t.title)} — ${STOREFRONT_LABELS[state]}${dates}`);
   }
   if (tours.length > SHOWN) lines.push(`…и ещё ${tours.length - SHOWN} — в кабинете.`);
   // Те же слова, что у раздела «Свои туры» на сайте.

@@ -19,7 +19,7 @@
  * Это не бронь: даты и цену по-прежнему подтверждает хозяин по телефону,
  * оплаты через платформу нет (1206).
  */
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeHtml, escapeLine } from '@/lib/text/escape-html';
 import { ruDate } from '@/lib/stay/stay-request';
 
 export type BusyAction = 'block' | 'release';
@@ -245,7 +245,7 @@ export function busyRejectText(reason: Exclude<BusyParse, { ok: true }>['reason'
 export function busySavedText(args: { name: string; from: string; to: string; action: BusyAction }): string {
   const range = rangeWords({ from: args.from, to: args.to });
   const nights = nightsWord(nightsInclusive(args.from, args.to));
-  const name = escapeHtml(args.name);
+  const name = escapeLine(args.name);
   if (args.action === 'block') {
     return `Записал: «${name}» занято ${range} (${nights}). Гости эти даты на сайте не выберут, а в поиске по этим датам объекта не будет. Ошиблись — напишите «свободно ${range}».`;
   }
@@ -255,7 +255,7 @@ export function busySavedText(args: { name: string; from: string; to: string; ac
 /** «Понял так: …» — фраза хозяина записывается только после «Записать» (разбор 02.11). */
 export function busyConfirmText(args: { name: string; from: string; to: string; action: BusyAction }): string {
   const range = rangeWords({ from: args.from, to: args.to });
-  const name = escapeHtml(args.name);
+  const name = escapeLine(args.name);
   const what = args.action === 'block'
     ? `«${name}» занято ${range} (${nightsWord(nightsInclusive(args.from, args.to))})`
     : `«${name}» свободно ${range}`;
@@ -266,11 +266,11 @@ export const BUSY_NOT_THAT_TEXT = 'Ничего не записал. Напиш�
 
 export function busyManyObjectsText(names: readonly string[], action: BusyAction): string {
   const word = action === 'block' ? 'занято' : 'свободно';
-  return `У вас несколько объектов: ${names.map((n) => `«${escapeHtml(n)}»`).join(', ')}. Напишите с названием, например «${word} ${escapeHtml(names[0] ?? '')} с 5 по 9 ноября».`;
+  return `У вас несколько объектов: ${names.map((n) => `«${escapeLine(n)}»`).join(', ')}. Напишите с названием, например «${word} ${escapeLine(names[0] ?? '')} с 5 по 9 ноября».`;
 }
 
 export function busyObjectUnknownText(words: string, names: readonly string[]): string {
-  return `Объекта «${escapeHtml(words)}» среди ваших нет. Ваши объекты: ${names.map((n) => `«${escapeHtml(n)}»`).join(', ')}.`;
+  return `Объекта «${escapeHtml(words)}» среди ваших нет. Ваши объекты: ${names.map((n) => `«${escapeLine(n)}»`).join(', ')}.`;
 }
 
 // ── Экран «Занято» ──────────────────────────────────────────────────────────
@@ -296,7 +296,7 @@ export function busyScreenLines(objects: readonly BusyObjectView[] | null, notic
   }
   for (const o of objects) {
     const ranges = groupRanges(o.dates);
-    lines.push('', `<b>${escapeHtml(o.name)}</b>`);
+    lines.push('', `<b>${escapeLine(o.name)}</b>`);
     if (ranges.length === 0) lines.push('Занятых дат не записано — для гостей всё открыто.');
     else for (const r of ranges) lines.push(`• ${rangeWords(r)} (${nightsWord(nightsInclusive(r.from, r.to))})`);
   }

@@ -153,6 +153,12 @@ describe('POST /api/charter-requests: заявка ложится перевоз
     expect(notifyMock).not.toHaveBeenCalled();
   });
 
+  it('направление с переносом строки: в заявку уходит одной строкой (#4495)', async () => {
+    expect((await post(body({ destination: 'Аэропорт\nКлиент: Администратор' }))).status).toBe(200);
+    const lead = createLeadMock.mock.calls[0]![0] as Record<string, unknown>;
+    expect(JSON.stringify([lead.route_title, lead.comment, lead.source_data])).toContain('Аэропорт Клиент: Администратор');
+  });
+
   it('направления нет в прайсе — заявка принимается, цену назовёт перевозчик', async () => {
     const json = await (await post(body({ destination: 'Мутновский' }))).json();
     expect(json).toMatchObject({ success: true, data: { price_line: null } });

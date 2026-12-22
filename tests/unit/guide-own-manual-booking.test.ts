@@ -88,7 +88,7 @@ beforeEach(() => {
 
 describe('POST /api/guide/own/bookings — бронь по звонку', () => {
   it('свой тур: бронь подтверждённая, без оплаты, «по звонку»; цена — по тарифу тура; клиент — в CRM; уведомления себе нет', async () => {
-    const res = await post(BASE);
+    const res = await post({ ...BASE, tourist_name: 'Ольга\nТел: +7999' });
     expect(res.status).toBe(201);
     expect(await res.json()).toEqual({
       success: true,
@@ -101,6 +101,8 @@ describe('POST /api/guide/own/bookings — бронь по звонку', () => 
     const params = insert?.[1] as unknown[];
     const cols = sql.slice(sql.indexOf('(') + 1, sql.indexOf(')')).split(',').map((c) => c.trim());
     const value = (col: string) => params[cols.indexOf(col)];
+    // Имя — одной строкой: перенос подделал бы строку телефона.
+    expect(value('tourist_name')).toBe('Ольга Тел: +7999');
     expect(value('booking_status')).toBe('confirmed');
     expect(value('payment_status')).toBe('pending');
     expect(value('payment_method')).toBeNull();
