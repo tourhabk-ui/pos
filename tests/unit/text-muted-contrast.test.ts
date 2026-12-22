@@ -65,6 +65,13 @@ describe('акцентные токены держат AA в обеих тема
         expect(contrast(token(b, name), page), `${name} на странице`).toBeGreaterThanOrEqual(4.5);
         expect(contrast(token(b, name), card), `${name} на карточке`).toBeGreaterThanOrEqual(4.5);
       }
+      // Подпись кода вулкана стоит на 15% своего же цвета поверх карточки
+      // (кабинет безопасности, ревью #4510): 4,16:1 у прежнего значения.
+      const high = token(b, 'level-high');
+      const mix = '#' + [1, 3, 5].map((i) => Math.round(
+        parseInt(high.slice(i, i + 2), 16) * 0.15 + parseInt(card.slice(i, i + 2), 16) * 0.85,
+      ).toString(16).padStart(2, '0')).join('');
+      expect(contrast(high, mix), 'level-high на своей плашке').toBeGreaterThanOrEqual(4.5);
     });
   }
 
