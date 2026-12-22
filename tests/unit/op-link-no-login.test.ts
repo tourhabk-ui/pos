@@ -156,6 +156,15 @@ describe('сторож исходников: вход не ходит за вл�
     expect(offenders, 'вход снова ищет кабинет по чату карточки (op_ пересылается)').toEqual([]);
   });
 
+  it('владельца карточки по чату не ищет никто: мини-приложение обошло прежний сторож, он смотрел только app/api/auth', () => {
+    // #4457: lib/miniapp звал функцию сам и открывал весь аккаунт партнёра.
+    const offenders = [...walk(join(root, 'app')), ...walk(join(root, 'lib'))]
+      .filter((f) => relative(root, f) !== 'lib/auth/messenger-link.ts')
+      .filter((f) => /vedar_messenger_owner\s*\(/.test(readFileSync(f, 'utf-8')))
+      .map((f) => relative(root, f));
+    expect(offenders).toEqual([]);
+  });
+
   it('linkMessengerLoginToPartner нигде в приложении не вызывается', () => {
     const files = [...walk(join(root, 'app')), ...walk(join(root, 'lib')), ...walk(join(root, 'components')), ...walk(join(root, 'contexts'))];
     const callers = files

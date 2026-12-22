@@ -27,6 +27,7 @@ import { readMiniappSession, sessionCookieFrom } from '@/lib/miniapp/session';
 import { verifyInitData } from '@/lib/miniapp/init-data';
 import { NO_STORE, json, refusal } from '@/lib/miniapp/respond';
 import { sendMaxPdfToUser } from '@/lib/max/send-file';
+import { writeAllowed } from '@/lib/miniapp/write-guard';
 
 export const dynamic = 'force-dynamic';
 
@@ -91,6 +92,8 @@ function escapeHtml(text: string): string {
 
 export async function POST(req: NextRequest) {
   if (!limiter.check(getTrustedClientIp(req.headers))) return json({ outcome: 'rate_limited' }, 429);
+  // Действие по cookie: чужая страница не отправит человеку его ваучер в чат.
+  if (!writeAllowed(req)) return json({ outcome: 'bad_request' }, 415);
   const auth = await voucherAuth(req.headers);
   const refused = refusal(auth);
   if (refused || auth.outcome !== 'ok') return refused!;

@@ -6,7 +6,8 @@
  * (cookie vedar_miniapp, 4 часа, P1a). Карточки партнёра ищутся тем же
  * правилом владения, что и роли в /api/miniapp/me: partners.user_id,
  * max_owner_user_id / telegram_owner_user_id / telegram_chat_id и активное
- * членство в команде оператора.
+ * членство в команде оператора. Чат, подключённый ссылкой op_, открывает одну
+ * свою карточку, а не весь аккаунт её владельца.
  *
  * Наружу — только своё: названия своих туров, объектов, машин, состояния
  * дней и числа заявок. Ни имён, ни телефонов туристов, ни размера группы.
@@ -67,20 +68,10 @@ export interface Who {
 export async function whoFromSession(headers: Headers, q: Query, env: NodeJS.ProcessEnv = process.env, nowSec?: number): Promise<Who | null> {
   const s = readMiniappSession(sessionCookieFrom(headers), { env, ...(nowSec !== undefined ? { nowSec } : {}) });
   if (!s) return null;
-  let userId = s.userId;
-  if (!userId) {
-    const { rows } = await q<{ id: string }>(MINIAPP_USER_SQL[s.platform], [s.messengerId]);
-    if (rows.length === 1) userId = rows[0]!.id;
-    if (!userId && rows.length === 0) {
-      try {
-        const owner = await q<{ id: string | null }>('SELECT vedar_messenger_owner($1, $2::bigint)::text AS id', [s.platform, s.messengerId]);
-        userId = owner.rows[0]?.id ?? null;
-      } catch (err) {
-        // Функции может не быть на старой схеме — карточки ищутся по id мессенджера.
-        sqlFail('владелец карточки не прочитался', err);
-      }
-    }
-  }
+  // Аккаунт — из базы, а не из сессии, и только по users.*: владельца карточки
+  // по чату не ищем (ссылку op_ пересылают) — см. шапку lib/miniapp/me.ts.
+  const { rows } = await q<{ id: string }>(MINIAPP_USER_SQL[s.platform], [s.messengerId]);
+  const userId = rows.length === 1 ? rows[0]!.id : null;
   return { platform: s.platform, messengerId: s.messengerId, userId };
 }
 

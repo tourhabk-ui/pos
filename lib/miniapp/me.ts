@@ -6,13 +6,18 @@
  *     читается первой, поэтому протухшая 5-минутная `initData` не мешает;
  *  2. иначе свежая подписанная `initData` (заголовки x-vedar-init-data /
  *     x-vedar-platform или тело POST) — по ней выдаётся новая сессия.
- * Аккаунт — как у /api/miniapp/my-trip (users.max_user_id / telegram_id), и,
- * если там пусто, владелец карточки партнёра по `vedar_messenger_owner`
- * (миграция 1386). Аккаунт не создаётся и не привязывается.
+ * Аккаунт — только как у /api/miniapp/my-trip: users.max_user_id /
+ * telegram_id, и читается на каждом запросе, а не берётся из сессии. Аккаунт не
+ * создаётся и не привязывается. Владельца карточки по чату
+ * (`vedar_messenger_owner`) здесь не ищем: id в partners пишет ссылка op_, её
+ * пересылают, и до 22.12 открывший чужую ссылку получал весь аккаунт партнёра —
+ * все его карточки, а не одну (ревью безопасности #4457, CHAT_MINIAPPS_PLAN
+ * §6.2 п. 5).
  *
- * Роли партнёра: категории карточек, где человек владелец
- * (`partners.user_id` или `max_owner_user_id` / `telegram_owner_user_id`),
- * плюс активное членство в команде оператора (`operator_members`).
+ * Роли партнёра: категории карточек своего аккаунта (`partners.user_id`,
+ * `operator_members.user_id`) и той карточки, к которой подключён этот чат
+ * (`max_owner_user_id` / `telegram_owner_user_id` / `telegram_chat_id`), — ровно
+ * её этот человек и так ведёт в чате бота.
  * Наружу — только роли и адрес стартового экрана роли. Ни id, ни имени,
  * ни телефона, ни названий карточек.
  */
@@ -113,17 +118,7 @@ async function accountOf(
   q: Query, platform: MiniappPlatform, messengerId: number,
 ): Promise<{ userId: string | null }> {
   const { rows } = await q<{ id: string }>(MINIAPP_USER_SQL[platform], [messengerId]);
-  if (rows.length === 1) return { userId: rows[0]!.id };
-  if (rows.length > 1) return { userId: null };
-  try {
-    const owner = await q<{ id: string | null }>('SELECT vedar_messenger_owner($1, $2::bigint)::text AS id', [platform, messengerId]);
-    return { userId: owner.rows[0]?.id ?? null };
-  } catch (err) {
-    // Функции может не быть на старой схеме — тогда владелец карточки ищется по max_owner_user_id в ролях.
-    const code = (err as { code?: unknown })?.code;
-    console.error('[miniapp/me] владелец карточки не прочитался:', typeof code === 'string' ? `SQLSTATE=${code.slice(0, 10)}` : 'нет SQLSTATE');
-    return { userId: null };
-  }
+  return { userId: rows.length === 1 ? rows[0]!.id : null };
 }
 
 async function partnerRoles(
@@ -188,8 +183,9 @@ export async function resolveMiniappMe(
 
   if (session && !foreign) {
     try {
-      // Аккаунт мог связаться уже после выдачи сессии — перечитываем, если его не было.
-      const userId = session.userId ?? (await accountOf(deps.query, session.platform, session.messengerId)).userId;
+      // Аккаунт — из базы, а не из сессии: за четыре часа его могли связать,
+      // отвязать или выключить, а cookie, выданная до 22.12, могла нести чужой.
+      const { userId } = await accountOf(deps.query, session.platform, session.messengerId);
       return { me: await describe(deps.query, { ...session, userId }, 'session', session.expiresAt) };
     } catch (err) {
       sqlFail('роли по сессии не прочитались', err);
