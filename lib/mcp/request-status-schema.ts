@@ -163,8 +163,8 @@ export const OTHER_STAYS_STATES = ['listed', 'none', 'failed'] as const;
 
 export const OTHER_STAYS_PROPERTY = {
   type: ['object', 'null'],
-  description: 'Other stays in the same zone for the same nights, after the owner said «occupied». '
-    + 'null — not applicable (no «occupied», check-in passed or zone not mapped: search with search_accommodations). '
+  description: 'Other stays in the same zone for the same nights, after the owner said «occupied» or gave no answer in time. '
+    + 'null — not applicable (neither happened, check-in passed or zone not mapped: search with search_accommodations). '
     + 'state: listed — see stays; none — checked, nothing found; failed — could not read (not «nothing found»). '
     + 'Not an answer from these owners: each confirms dates and price. See how.',
   properties: {
@@ -299,7 +299,7 @@ export const GET_REQUEST_STATUS_TOOL = {
       check_out: { type: ['string', 'null'], description: 'Check-out YYYY-MM-DD, for a stay' },
       participants: { type: ['integer', 'null'], description: 'People (guests for a stay), if recorded' },
       alt_date: { type: ['string', 'null'], description: 'Date the operator offered instead' },
-      deadline: { type: ['string', 'null'], description: 'Operator answer deadline (ISO 8601), for a seat query' },
+      deadline: { type: ['string', 'null'], description: 'Answer deadline (ISO 8601): operator, for a seat query; stay owner, for an unanswered stay request' },
       human: { type: 'string', description: 'State in words for the person' },
       next: { type: 'string', description: 'What to do next' },
       consent: { type: 'string', enum: ['human', 'agent', 'none'], description: 'How data consent was recorded: human — ticked on the request page or site form (opened by key, so who ticked is not verified); agent — passed by the agent; none — not recorded' },

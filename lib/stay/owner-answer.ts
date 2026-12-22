@@ -73,7 +73,7 @@ export type GuestTold = boolean | null;
 export type OthersTold = { state: 'sent' | 'page'; names: string[] } | null;
 
 export type StayAnswerTell =
-  | { kind: 'answered'; answer: StayOwnerAnswer; guestTold: GuestTold; others?: OthersTold }
+  | { kind: 'answered'; answer: StayOwnerAnswer; guestTold: GuestTold; others?: OthersTold; /** Гостю уже сообщено, что ответа в срок нет (#4479). */ late?: boolean }
   | { kind: 'already'; answer: StayOwnerAnswer }
   | { kind: 'not_yours' }
   | { kind: 'missing' }
@@ -129,8 +129,9 @@ export function ownerStayAnswerText(tell: StayAnswerTell): string {
         : tell.answer === 'busy'
           ? 'Больше ничего делать не нужно.'
           : 'Телефон гостя — в заявке выше.';
+      const late = tell.late && tell.answer !== 'busy' ? 'Срок ответа вышел раньше, и гость об этом знает: уточните, ждёт ли он ещё.' : '';
       const others = tell.answer === 'busy' ? othersToldLine(tell.others) : '';
-      return `<b>Ваш ответ:</b> ${escapeHtml(word)}. ${guestToldLine(tell.guestTold)} ${others} ${tail}`.replace(/\s+/g, ' ').trim();
+      return `<b>Ваш ответ:</b> ${escapeHtml(word)}. ${guestToldLine(tell.guestTold)} ${others} ${late} ${tail}`.replace(/\s+/g, ' ').trim();
     }
     case 'already':
       return `Ответ уже записан: ${escapeHtml(STAY_ANSWER_WORDS[tell.answer].toLowerCase())}. Второй раз ничего не меняю.`;

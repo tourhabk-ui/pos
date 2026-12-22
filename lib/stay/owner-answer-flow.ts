@@ -47,7 +47,8 @@ export const ANSWER_STAY_SQL = `
     FROM accommodations a
    WHERE s.id = $1::uuid AND a.id = s.accommodation_id AND a.partner_id = $2::uuid
      AND s.owner_answer IS NULL
-  RETURNING a.name AS accommodation_name, s.check_in_date::text AS check_in, s.check_out_date::text AS check_out, s.guests::int AS guests`;
+  RETURNING a.name AS accommodation_name, s.check_in_date::text AS check_in, s.check_out_date::text AS check_out, s.guests::int AS guests,
+            (s.no_answer_told = 'max') AS told_silent`;
 
 /** Почему не записалось: чужая, уже отвечена или нет такой. */
 export const WHY_NOT_ANSWERED_SQL = `
@@ -103,11 +104,13 @@ export async function answerStayRequest(opts: {
   const db = opts.db ?? pool;
   const notify = opts.notifyManager ?? tellManager;
   let facts: StayAnswerFacts | null = null;
+  let late = false;
   try {
-    const { rows } = await db.query<{ accommodation_name: string; check_in: string; check_out: string; guests: number }>(
+    const { rows } = await db.query<{ accommodation_name: string; check_in: string; check_out: string; guests: number; told_silent?: boolean | null }>(
       ANSWER_STAY_SQL, [opts.requestId, opts.partner.partnerId, opts.answer, opts.via],
     );
     if (rows[0]) {
+      late = rows[0].told_silent === true;
       facts = { accommodationName: rows[0].accommodation_name, checkIn: rows[0].check_in, checkOut: rows[0].check_out, guests: rows[0].guests };
     } else {
       const why = await db.query<{ mine: boolean; owner_answer: StayOwnerAnswer | null }>(WHY_NOT_ANSWERED_SQL, [opts.requestId, opts.partner.partnerId]);
@@ -143,7 +146,7 @@ export async function answerStayRequest(opts: {
     console.error('[stay-request-answer] менеджеру не доставлено:', err instanceof Error ? err.message : err);
   }
   // Поле `others` — только у «Занято»: у других ответов о другом жилье речи нет.
-  return { tell: { kind: 'answered', answer: opts.answer, guestTold, ...(opts.answer === 'busy' ? { others } : {}) }, facts };
+  return { tell: { kind: 'answered', answer: opts.answer, guestTold, ...(late ? { late } : {}), ...(opts.answer === 'busy' ? { others } : {}) }, facts };
 }
 
 /**

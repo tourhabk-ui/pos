@@ -12,7 +12,8 @@
  *   listed — жильё названо;
  *   none   — Ведар проверил и не нашёл;
  *   failed — не прочиталось или не уложилось в срок: это не «не нашёл»;
- *   null   — к этой заявке не относится: хозяин не отвечал «Занято», заезд
+ *   null   — к этой заявке не относится: хозяин не отвечал «Занято» и срок
+ *            его ответа не вышел (#4479), заезд
  *            прошёл, либо зона объекта не размечена и «рядом» искать негде.
  *
  * Имя и телефон гостя сюда не читаются: в чтение идут объект, ночи и число
@@ -79,12 +80,14 @@ const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
  * Называть ли другое жильё в виде заявки — и по каким фактам. Только после
- * ответа хозяина «Занято» и только пока заезд впереди.
+ * ответа хозяина «Занято» или срока без ответа (#4479) и только пока заезд впереди.
  */
 export function otherStaysAsk(
   row: StatusRow, core: Pick<RequestCore, 'kind' | 'state'>, today: string,
 ): OtherStaysArgs | null {
-  if (core.kind !== 'stay_request' || core.state !== 'declined' || row.stay_owner_answer !== 'busy') return null;
+  if (core.kind !== 'stay_request') return null;
+  const busy = core.state === 'declined' && row.stay_owner_answer === 'busy';
+  if (!busy && core.state !== 'no_answer') return null;
   const accommodationId = row.stay_accommodation_id ?? null;
   const checkIn = row.stay_check_in ?? null;
   const checkOut = row.stay_check_out ?? null;
