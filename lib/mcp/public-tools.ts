@@ -51,7 +51,7 @@ const IDEMPOTENCY_PROPERTY = {
   type: 'string',
   description: `Необязательно: случайная строка ${IDEMPOTENCY_MIN_CHARS}–${IDEMPOTENCY_MAX_CHARS} знаков, лучше UUID. Не пришёл ответ — повтори вызов с тем же ключом и данными: вернётся та же заявка, а не вторая. Другая заявка — новый ключ.`,
 } as const;
-const IDEMPOTENCY_ENGLISH = { lead: `Optional random ${IDEMPOTENCY_MIN_CHARS}–${IDEMPOTENCY_MAX_CHARS} characters, e.g. a UUID: a retry with the same key and data returns the same request, not a second one.` } as const;
+const IDEMPOTENCY_ENGLISH = { lead: `Optional random ${IDEMPOTENCY_MIN_CHARS}–${IDEMPOTENCY_MAX_CHARS} chars (UUID): retry with the same key and data returns the same request.` } as const;
 
 const WRITE_CONTRACT_PHRASE = ' Проверить интеграцию или показать заявку, не отправляя её, — test: true: те же проверки, ничего не записывается и никому не уходит;'
   + ' ключ статуса, страница заявки и подписка приходят и в structuredContent (поле requests).';

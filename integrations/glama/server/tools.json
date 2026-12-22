@@ -1627,7 +1627,7 @@
           },
           "idempotency_key": {
             "type": "string",
-            "description": "Optional random 16–128 characters, e.g. a UUID: a retry with the same key and data returns the same request, not a second one."
+            "description": "Optional random 16–128 chars (UUID): retry with the same key and data returns the same request."
           },
           "consent": {
             "type": "boolean",
@@ -1826,7 +1826,7 @@
           },
           "idempotency_key": {
             "type": "string",
-            "description": "Optional random 16–128 characters, e.g. a UUID: a retry with the same key and data returns the same request, not a second one."
+            "description": "Optional random 16–128 chars (UUID): retry with the same key and data returns the same request."
           },
           "consent": {
             "type": "boolean",
@@ -2183,7 +2183,7 @@
           },
           "idempotency_key": {
             "type": "string",
-            "description": "Optional random 16–128 characters, e.g. a UUID: a retry with the same key and data returns the same request, not a second one."
+            "description": "Optional random 16–128 chars (UUID): retry with the same key and data returns the same request."
           },
           "consent": {
             "type": "boolean",
@@ -2399,7 +2399,7 @@
           },
           "idempotency_key": {
             "type": "string",
-            "description": "Optional random 16–128 characters, e.g. a UUID: a retry with the same key and data returns the same request, not a second one."
+            "description": "Optional random 16–128 chars (UUID): retry with the same key and data returns the same request."
           },
           "consent": {
             "type": "boolean",
@@ -2616,7 +2616,7 @@
           },
           "idempotency_key": {
             "type": "string",
-            "description": "Optional random 16–128 characters, e.g. a UUID: a retry with the same key and data returns the same request, not a second one."
+            "description": "Optional random 16–128 chars (UUID): retry with the same key and data returns the same request."
           },
           "consent": {
             "type": "boolean",
@@ -2855,7 +2855,7 @@
           },
           "idempotency_key": {
             "type": "string",
-            "description": "Optional random 16–128 characters, e.g. a UUID: a retry with the same key and data returns the same request, not a second one."
+            "description": "Optional random 16–128 chars (UUID): retry with the same key and data returns the same request."
           },
           "consent": {
             "type": "boolean",
