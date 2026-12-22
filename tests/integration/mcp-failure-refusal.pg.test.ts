@@ -13,7 +13,8 @@
  *  - по дням сбои и отказы в сумме равны ошибкам — ни одна строка не выпала
  *    и не посчитана дважды;
  *  - перепись раскладывает внешние ошибки по клиенту, а проверки (смоук) в
- *    неё не попадают.
+ *    неё не попадают;
+ *  - язык запроса в SQL — тот же, что судит detectQueryLang (#4483).
  *
  * Вторая часть файла — заметки Кузьмича только с источником (#3514); там же,
  * на той же таблице, память канала разведки (аудит 23.11).
@@ -31,6 +32,7 @@ vi.mock('@/lib/auth/middleware', () => ({ requireAdmin: async () => ({ userId: '
 import { GET as panelGet } from '@/app/api/admin/analytics/mcp/route';
 import { GET as censusGet } from '@/app/api/cron/mcp-census/route';
 import { sweepPendingRequests } from '@/lib/mcp/pending-request';
+import { detectQueryLang, queryLangSql } from '@/lib/mcp/query-lang';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createTestDatabase, dropTestDatabase } from '../helpers/pg-schema';
@@ -132,6 +134,28 @@ withPg('сбой и отказ MCP на настоящем PostgreSQL', () => {
     expect(json.errors_by_client_external.every((r) => r.client === 'BrickBlueBot')).toBe(true);
     expect(json.errors_by_client_external.find((r) => r.error_code === 'invalid_args:empty')).toMatchObject({ tool: 'get_place_info', n: 1 });
     expect(json.marks.refused_since).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
+  });
+
+  it('язык запроса: SQL судит так же, как detectQueryLang; проверки и пустые аргументы долю не портят', async () => {
+    const texts = ['火山', '勘察加 Mutnovsky', 'Мутновский', 'Ё', 'ё', 'Толбачик tour', 'Mutnovsky', 'BEAR', '62', '2027-07-01 — 5', '〇', '한국'];
+    const { rows } = await pool.query<{ t: string; lang: string }>(`SELECT t, ${queryLangSql('t')} AS lang FROM UNNEST($1::text[]) AS t`, [texts]);
+    expect(rows).toEqual(texts.map((t) => ({ t, lang: detectQueryLang(t) })));
+
+    const census = async () => {
+      const res = await censusGet(new NextRequest('http://localhost/api/cron/mcp-census?days=30', { headers: { authorization: 'Bearer mcp-failure-refusal-secret' } }));
+      const json = await res.json() as { failed_measures: unknown[]; query_langs_external: Array<{ lang: string; calls: number; caller_days: number }> };
+      expect(json.failed_measures).toEqual([]);
+      return Object.fromEntries(json.query_langs_external.map((r) => [r.lang, r.calls]));
+    };
+    const before = await census();
+    expect(Object.keys(before)).toEqual(['no_text']);
+    // Две строки внешнего клиента по-китайски, по одной по-русски и по-английски;
+    // скрытое значение и смоук (h2) — не язык.
+    await pool.query(`INSERT INTO mcp_tool_calls (tool, ok, caller_hash, arg_key, arg_value) VALUES
+      ('get_place_info', TRUE, 'h1', 'name', '火山'), ('get_tours', TRUE, 'h1', 'query', '观熊'), ('get_tours', TRUE, 'h1', 'query', 'медведи'),
+      ('get_tours', TRUE, 'h1', 'query', 'bears'), ('get_tour_details', TRUE, 'h1', 'tour', '62'), ('get_tours', TRUE, 'h1', 'query', '[скрыто]'),
+      ('get_tours', TRUE, 'h2', 'query', '火山')`);
+    expect(await census()).toEqual({ no_text: before.no_text! + 1, zh: 2, ru: 1, en: 1, other: 1 });
   });
 });
 
