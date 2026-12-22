@@ -158,9 +158,17 @@ export function validateProposalPaths<P extends ProposalPaths>(p: P, repoFiles: 
   return { kind: 'ok', proposal: { ...p, files_to_change: [...new Set(files)] }, rewritten };
 }
 
-/** Список реальных файлов для промпта: lib/ и роуты API, с потолком длины. */
-export function realFileListForPrompt(repoFiles: string[], maxChars = 45000): string {
-  const relevant = repoFiles.filter((f) => /^lib\/.*\.tsx?$/.test(f) || /^app\/api\/.*route\.ts$/.test(f));
+/**
+ * Список реальных файлов lib/ для промпта, с потолком длины.
+ *
+ * Роутов API здесь нет: они идут в промпт отдельным списком
+ * (`apiRoutesFromFiles`). До 23.12 они стояли и тут, по алфавиту раньше lib/,
+ * и съедали потолок: модель видела 254 файла lib/ из 1975, прочие пути
+ * выдумывала, и сверка отбрасывала каждое предложение. Полноту на настоящем
+ * дереве держит tests/unit/scout-path-guard.test.ts.
+ */
+export function realFileListForPrompt(repoFiles: string[], maxChars = 80000): string {
+  const relevant = repoFiles.filter((f) => /^lib\/.*\.tsx?$/.test(f));
   const out: string[] = [];
   let len = 0;
   for (const f of relevant) {

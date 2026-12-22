@@ -22,6 +22,7 @@ import { agentMemory, type MemoryEntry } from '@/lib/agents/memory/agent-memory'
 import { knowledgeBase } from '@/lib/agents/memory/agent-knowledge';
 import { callAIWaterfallOrNull } from '@/lib/ai/providers';
 import { wrapUntrusted } from '@/lib/ai/untrusted';
+import { redactPII } from '@/lib/security/pii-redact';
 import { smokeTestKnowledgeWrites } from '@/lib/agents/smoke-test';
 import type { ChatMessage } from '@/lib/ai/prompts';
 
@@ -63,7 +64,11 @@ export interface ReflectorResult {
 
 // ── Чистые помощники (юнит-тестируемые) ──────────────────────────────────────
 
-/** Компактно сериализует эпизоды для синтеза (только содержательные поля). */
+/**
+ * Компактно сериализует эпизоды для синтеза (только содержательные поля).
+ * Телефоны и почта чистятся здесь, до обрезки: текст уходит в зарубежную
+ * модель отсюда и из memory-contradiction.
+ */
 export function formatEpisodesForSynthesis(entries: MemoryEntry[]): string {
   const lines: string[] = [];
   for (const e of entries) {
@@ -74,7 +79,17 @@ export function formatEpisodesForSynthesis(entries: MemoryEntry[]): string {
 
     // hot-signal записи
     if (Array.isArray(v.signals) && v.signals.length > 0) {
-      lines.push(`[${when}] ${title} — горячие сигналы: ${v.signals.map(String).join('; ')}`);
+      lines.push(redactPII(`[${when}] ${title} — горячие сигналы: ${v.signals.map(String).join('; ')}`));
+      continue;
+    }
+    // Записи разведки по расписанию и ручные сигналы (intelligence-monitor).
+    // До 23.12 этой формы здесь не было, и при молчащих группах Telegram
+    // рефлектор отвечал empty_corpus, хотя записи в памяти лежали.
+    // action_items не берём: это наши планы, а не сигналы (ревью #4508).
+    if (typeof v.summary === 'string' && v.summary.trim()) {
+      const domain = typeof v.domain === 'string' ? v.domain : title;
+      const urgency = typeof v.urgency === 'string' ? ` (${v.urgency})` : '';
+      lines.push(redactPII(`[${when}] ${domain}${urgency} — ${v.summary.trim()}`).slice(0, 400));
       continue;
     }
     // обычные intel записи
@@ -86,7 +101,7 @@ export function formatEpisodesForSynthesis(entries: MemoryEntry[]): string {
         const s = Array.isArray(val) ? val.map(String).join(', ') : String(val);
         if (s && s !== '[]' && s.trim()) parts.push(`${k}: ${s}`);
       }
-      if (parts.length) lines.push(`[${when}] ${title} — ${parts.join(' | ')}`.slice(0, 400));
+      if (parts.length) lines.push(redactPII(`[${when}] ${title} — ${parts.join(' | ')}`).slice(0, 400));
     }
   }
   return lines.join('\n');
