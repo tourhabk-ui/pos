@@ -104,7 +104,7 @@
   --success-border-strong: #9CC7BA;
   /* Янтарный палитры (#A66332 → #A05E2F): на прежней подложке #EDF3F7 держал 4,54:1, на #FFFFFF — 5,08:1. На «Глубоком фьорде» #DCE8F0 было 4,07:1; владелец 21.12: «Оставь янтарный #A05E2F как есть и осветли подложку до прохождения контраста» — подложка осветлена до #E9F4FB, где #A05E2F даёт 4,54:1 (WCAG AA). */
   --warning: #A05E2F;
-  --level-high: #C2410C;   /* «высокий» уровень, не --accent — см. тёмную тему */
+  --level-high: #A83609;   /* «высокий» уровень, не --accent — см. тёмную тему */
   --danger: #B91C1C;
   --on-danger: #FFFFFF;
   --purple: #7C3AED;       /* violet -- западная зона, акцент */
@@ -147,7 +147,7 @@
   --success-border: #BFDCD3;
   --success-border-strong: #9CC7BA;
   --warning: #A05E2F;
-  --level-high: #C2410C;   /* «высокий» уровень, не --accent — см. тёмную тему */
+  --level-high: #A83609;   /* «высокий» уровень, не --accent — см. тёмную тему */
   --danger: #B91C1C;
   --on-danger: #FFFFFF;
   --purple: #7C3AED;       /* violet -- западная зона, акцент */
