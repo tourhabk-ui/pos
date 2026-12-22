@@ -19,6 +19,12 @@
  *    любой глубине, всё в каталогах skills/ и манифесты расширений. Корневой
  *    SKILL.md и skills/vedar-kamchatka раздаются наружу скиллом Ведара, и
  *    правку по чужому логу CI исполнил бы чужой агент (ревью безопасности #4465);
+ *  - то, из чего раздаётся остальное для чужих агентов: текст скилла в
+ *    lib/agent/vedar-skill.ts, файлы llms*, каталог integrations/, адреса
+ *    сервера MCP в mcp.json и server.json (Bugbot, #4485);
+ *  - имя, которое на диске у человека может стать другим файлом: невидимый
+ *    символ, «\\», «:», «~1», точка или пробел в конце куска пути. Регистр и
+ *    ширина букв сводятся к одному виду до сверки, в том числе с зонами;
  *  - сам этот сторож;
  *  - символические ссылки и подмодули: путь у них один, а ведут они в другое
  *    место, и .gitmodules с `ignore = all` прятал подмодуль от `--name-only`.
@@ -35,8 +41,12 @@ const LINK_MODES = new Set(['120000', '160000']);
 /** Имена — те же, что у AGENT_INSTRUCTION_BASENAMES (lib/agents/execution/code-change-paths); сторож сверяет. */
 export const AGENT_RULES = new Set([
   'claude.md', 'claude.local.md', 'agents.md', 'agent.md', 'skill.md', 'gemini.md',
-  'gemini-extension.json', 'skills-lock.json',
+  'gemini-extension.json', 'skills-lock.json', 'mcp.json', 'server.json',
 ]);
+/** Что под обычными именами читают чужие агенты: каталог в корне, начало имени на любой глубине, путь целиком. */
+const PUBLISHED = { root: 'integrations', prefix: 'llms', files: new Set(['lib/agent/vedar-skill.ts']) };
+/** Git такое имя запишет, а диск человека может прочесть его как другой файл. */
+const ALIAS = /[\p{C}\p{Zl}\p{Zp}\\:]|~\d|[. ](?:\/|$)/u;
 const SELF = 'scripts/sweeper-path-gate.mjs';
 
 /**
@@ -62,14 +72,21 @@ export function parseRaw(raw) {
  * @returns {string | null}
  */
 export function refusalFor({ path, modes }) {
-  const zones = zonesOfFile(path);
-  if (zones.length > 0) return `зона §7 «${zones[0].title}»`;
-  if (path.startsWith('app/api/safety/sos') || path.startsWith('app/api/payments/')) return 'SOS и приём оплаты';
-  // NFKC и регистр: «ＳＫＩＬＬ.md» на диске у человека станет тем же файлом инструкций.
-  const names = path.normalize('NFKC').toLowerCase().split('/');
-  if (names.some((n) => n.startsWith('.') || n === 'skills') || AGENT_RULES.has(names[names.length - 1]) || path === SELF) {
+  // NFKC и регистр: «ＳＫＩＬＬ.md» и «Middleware.ts» на диске у человека станут теми же файлами.
+  const folded = path.normalize('NFKC').toLowerCase();
+  for (const p of [path, folded]) {
+    const zones = zonesOfFile(p);
+    if (zones.length > 0) return `зона §7 «${zones[0].title}»`;
+  }
+  if (folded.startsWith('app/api/safety/sos') || folded.startsWith('app/api/payments/')) return 'SOS и приём оплаты';
+  const names = folded.split('/');
+  if (names.some((n) => n.startsWith('.') || n === 'skills') || AGENT_RULES.has(names[names.length - 1]) || folded === SELF) {
     return 'автоматика репозитория';
   }
+  if (names[0] === PUBLISHED.root || names.some((n) => n.startsWith(PUBLISHED.prefix)) || PUBLISHED.files.has(folded)) {
+    return 'то, что читают чужие агенты';
+  }
+  if (ALIAS.test(folded)) return 'имя, которое на диске может стать другим файлом';
   if (modes.some((m) => LINK_MODES.has(m))) return 'символическая ссылка или подмодуль';
   return null;
 }

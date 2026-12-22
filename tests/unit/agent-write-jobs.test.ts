@@ -412,6 +412,7 @@ describe('свипер: защищённое не пушится ни под к�
     'навык MCP': (cwd, w) => commitFix(cwd, w, { 'lib/mcp/skills/tour-pick.ts': 'x\n' }),
     'инструкции в другом регистре': (cwd, w) => commitFix(cwd, w, { 'docs/Skill.MD': 'x\n' }),
     'манифест расширения': (cwd, w) => commitFix(cwd, w, { 'gemini-extension.json': '{}\n' }),
+    'текст скилла, который раздаёт сайт': (cwd, w) => commitFix(cwd, w, { 'lib/agent/vedar-skill.ts': 'x\n' }),
     'серверы MCP': (cwd, w) => commitFix(cwd, w, { '.mcp.json': '{}\n' }),
     'сам сторож путей': (cwd, w) => commitFix(cwd, w, { 'scripts/sweeper-path-gate.mjs': 'x\n' }),
     'настройки и хуки Claude Code': (cwd, w) => commitFix(cwd, w, { '.claude/settings.json': '{}\n' }),
@@ -462,7 +463,35 @@ describe('свипер: защищённое не пушится ни под к�
     }
     expect(why('docs/ＳＫＩＬＬ.md')).toBe('автоматика репозитория');
     // Обычный код с похожим словом в имени чинить можно.
-    for (const path of ['lib/agent/vedar-skill.ts', 'lib/agents/editor.ts', 'docs/skills.md', 'tests/unit/mcp-skills.test.ts']) expect(why(path), path).toBeNull();
+    for (const path of ['lib/agent/trip-request.ts', 'lib/agents/editor.ts', 'docs/skills.md', 'tests/unit/mcp-skills.test.ts', 'lib/server.ts', 'lib/integrations/uon.ts', 'app/m/[id]/page.tsx']) expect(why(path), path).toBeNull();
+  });
+
+  it('то, что читают чужие агенты, не правится и под обычными именами', () => {
+    const why = (path: string) => refusalFor({ path, modes: ['100644', '100644'] });
+    // Настоящие файлы репозитория: переедет файл — сторож скажет, что закрывать.
+    for (const path of ['mcp.json', 'server.json']) {
+      expect(existsSync(join(process.cwd(), path)), path).toBe(true);
+      expect(why(path), path).toBe('автоматика репозитория');
+    }
+    for (const path of [
+      'lib/agent/vedar-skill.ts', 'app/llms.txt/route.ts',
+      'lib/mcp/llms-full.ts', 'integrations/dsh-vedar/index.js', 'integrations/glama/server/tools.json',
+    ]) {
+      expect(existsSync(join(process.cwd(), path)), path).toBe(true);
+      expect(why(path), path).toBe('то, что читают чужие агенты');
+    }
+  });
+
+  it('имя, которое на диске станет другим файлом, не проходит', () => {
+    const why = (path: string) => refusalFor({ path, modes: ['100644', '100644'] });
+    for (const path of ['SKILL.md.', 'docs/SKILL.md ', 'skills./a.ts', 'docs\\SKILL.md', 'SK\u200bILL.md', 'CLAUDE.md::$DATA', 'GEMINI~1.JSO']) {
+      expect(why(path), JSON.stringify(path)).toBe('имя, которое на диске может стать другим файлом');
+    }
+    // Регистр и ширина букв — тот же файл, в том числе у зон.
+    expect(why('Middleware.ts')).toMatch(/^зона §7/);
+    expect(why('Lib/Payments/Accepting.ts')).toMatch(/^зона §7/);
+    expect(why('App/api/Payments/x.ts')).toMatch(/^зона §7|SOS и приём оплаты/);
+    expect(why('Scripts/Sweeper-Path-Gate.mjs')).toBe('автоматика репозитория');
   });
 
   it('подмодуль назван сам, а не только .gitmodules', () => {
