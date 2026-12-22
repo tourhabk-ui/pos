@@ -25,7 +25,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { pool } from '@/lib/db-pool';
 import { timingSafeCompare } from '@/lib/security/timing-safe';
 import { getCronSecret } from '@/lib/auth/cron';
-import { PROBE_PARAMS, probeCallSql } from '@/lib/mcp/probe-clients';
+import { PROBE_PARAMS, PROBE_CLIENT_NAMES, probeCallSql } from '@/lib/mcp/probe-clients';
+import { A2A_AGENT_KIND_RULE_ID } from '@/lib/a2a/agent-kind';
 import { WRITE_TOOL_NAMES, CHANGE_TOOL_NAMES } from '@/lib/mcp/public-tools';
 import { clientRegion, CHINA_REGION_LABEL } from '@/lib/mcp/china-clients';
 import { RU_REGION_LABEL } from '@/lib/mcp/ru-clients';
@@ -116,8 +117,9 @@ export async function GET(req: NextRequest) {
 
     // refused_since — по всему журналу, не по окну: до первой строки рода
     // `refused` (#2191, 02.10) отказ по входу писался сбоем.
-    measure('marks', async () => (await pool.query<{ self_since: string | null; code_since: string | null; refused_since: string | null; rows_total: string; rows_without_code: string }>(
+    measure('marks', async () => (await pool.query<{ self_since: string | null; code_since: string | null; refused_since: string | null; rows_total: string; rows_without_code: string; time_zone: string | null }>(
       `SELECT to_char(MIN(t.created_at) FILTER (WHERE t.is_self), 'YYYY-MM-DD') AS self_since,
+              current_setting('TimeZone') AS time_zone,
               to_char(MIN(t.created_at) FILTER (WHERE t.error_code IS NOT NULL), 'YYYY-MM-DD') AS code_since,
               (SELECT to_char(MIN(r.created_at), 'YYYY-MM-DD HH24:MI') FROM mcp_tool_calls r WHERE r.error_kind = 'refused') AS refused_since,
               COUNT(*) AS rows_total,
@@ -264,6 +266,13 @@ export async function GET(req: NextRequest) {
     ok: failed.length === 0,
     window_days: days,
     generated_at: new Date().toISOString(),
+    // Метки last_at / last_seen / at — to_char без зоны, то есть по зоне сеанса базы;
+    // называем её из самой базы, а не угадываем (null — замер marks не прочитался).
+    time_zone: marks.value?.time_zone ?? null,
+    // Правило «свой / проверка / внешний» — тот же список и образцы, что у рода A2A
+    // (lib/mcp/probe-clients): один отпечаток на обе переписи, сравнивать прогоны
+    // по родам можно только при одном id (22.12, прогоны 215 и 217).
+    kind_rule: { id: A2A_AGENT_KIND_RULE_ID, probe_names: PROBE_CLIENT_NAMES.length },
     // Три числа, не одно: external — спрос, self — метка владельца, probe — смоук, пробы, curl.
     origins: num(origins.value),
     by_tool_external: num(byTool.value),

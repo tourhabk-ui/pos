@@ -112,11 +112,16 @@ describe('1. счётчик краулеров видит китайский в�
     expect(await res.text()).toContain('<loc>https://vedarai.ru/zh</loc>');
   });
 
-  it('перепись: sitemap и /zh в счёте, люди на /zh названы несчитаемыми вслух', async () => {
+  it('перепись: sitemap и /zh в счёте, люди на /zh названы несчитаемыми вслух; зона суток — из базы', async () => {
+    (pool.query as unknown as { mockImplementation: (f: unknown) => void }).mockImplementation((async (sql: string) =>
+      /MIN\(day\)/.test(String(sql))
+        ? { rows: [{ first_day: '2026-10-12', last_day: '2026-12-22', total: 4, time_zone: 'Etc/UTC' }] }
+        : { rows: [] }) as never);
     const res = await entryCensusGET(new NextRequest('http://localhost/api/cron/agent-entry-census', {
       headers: { authorization: 'Bearer test-secret' },
     }));
-    const body = await res.json() as { counted_paths: string[]; not_counted: string[] };
+    const body = await res.json() as { counted_paths: string[]; not_counted: string[]; time_zone: string | null };
+    expect(body.time_zone).toBe('Etc/UTC');
     expect(body.counted_paths).toEqual(expect.arrayContaining(['/zh', '/zh/*', '/sitemap.xml']));
     expect(body.not_counted).not.toContain('/sitemap.xml');
     expect(NOT_COUNTED.join(' ')).toMatch(/люди на \/zh/);

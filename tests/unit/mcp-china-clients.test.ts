@@ -13,6 +13,8 @@
  * Отрисовка меток — tests/unit/admin-china-badge.test.tsx.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
+import { A2A_AGENT_KIND_RULE_ID } from '@/lib/a2a/agent-kind';
+import { PROBE_CLIENT_NAMES } from '@/lib/mcp/probe-clients';
 import { NextRequest } from 'next/server';
 import { uaFamily } from '@/lib/mcp/client-id';
 import { chinaClientFamily, clientRegion, CHINA_CLIENT_FAMILIES, CHINA_REGION_LABEL } from '@/lib/mcp/china-clients';
@@ -179,7 +181,7 @@ describe('перепись mcp-census считает клиентов КНР о�
           { client: 'Vedar-Research', origin: 'external', calls: '2', caller_days: '1', last_seen: '2026-12-20' },
         ];
       }
-      if (/AS self_since/.test(sql)) return [{ self_since: null, code_since: null, refused_since: null, rows_total: '406', rows_without_code: '0' }];
+      if (/AS self_since/.test(sql)) return [{ self_since: null, code_since: null, refused_since: null, rows_total: '406', rows_without_code: '0', time_zone: 'Etc/UTC' }];
       return [];
     });
     vi.stubEnv('CRON_SECRET', 'test-secret');
@@ -189,5 +191,8 @@ describe('перепись mcp-census считает клиентов КНР о�
     expect(body.named_like_ours).toEqual({ clients: 2, calls: 17, names: ['vedar-dataset-builder (external, 15)', 'Vedar-Research (external, 2)'] });
     // В clients они по-прежнему внешние: примета — не род.
     expect(body.clients.find((c: { client: string }) => c.client === 'vedar-dataset-builder').origin).toBe('external');
+    // Зона времени меток — из самой базы; правило рода — тот же отпечаток, что у переписи A2A.
+    expect(body.time_zone).toBe('Etc/UTC');
+    expect(body.kind_rule).toEqual({ id: A2A_AGENT_KIND_RULE_ID, probe_names: PROBE_CLIENT_NAMES.length });
   });
 });

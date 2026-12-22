@@ -16,6 +16,11 @@
 # GITHUB_SERVER_URL, GITHUB_SHA, GITHUB_EVENT_NAME, GH_TOKEN;
 # TRIGGER_FILE — путь к триггеру (по умолчанию .github/triggers/prod-check.json).
 #
+# Репозиторий публичный: комментарий виден всем, как и сводка прогона в
+# Actions, куда тот же текст ложился и раньше. В отчёт попадает только то,
+# что отдают роуты /api/cron/* — переписи без персональных данных by
+# construction (pd-guard). Адрес с данными туриста в триггер не ставить.
+#
 # Сторож: tests/unit/prod-check-records-result.test.ts (исполняет скрипт с
 # подставным gh).
 
