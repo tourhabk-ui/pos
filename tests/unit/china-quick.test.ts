@@ -286,7 +286,7 @@ describe('4. пробы моста — проверки, а не спрос КН
 describe('5. перепись A2A', () => {
   const row = (agent: string, ua_family: string, requests: number, is_self = false): A2aCensusAgentRow => ({
     agent, ua_family, is_self, requests, sends: requests, text_sends: requests, tool_sends: 0,
-    completed: requests, rejected: 0, failed: 0, protocol_errors: 0, card_reads: 0, caller_days: 1,
+    completed: requests, rejected: 0, failed: 0, protocol_errors: 0, client_blocked: 0, client_rate_limited: 0, card_reads: 0, caller_days: 1,
     first_seen: '2026-10-15 10:00', last_seen: '2026-10-15 11:00',
   });
   const ROWS = [
@@ -329,7 +329,7 @@ describe('5. перепись A2A', () => {
     expect(s.by_kind.probe).toEqual({ agents: 2, requests: 34 });
     expect(s.by_kind.external).toEqual({ agents: 3, requests: 139 });
     expect(s.external).toEqual({
-      agents: 3, requests: 139, card_reads: 3, protocol_errors: 2,
+      agents: 3, requests: 139, card_reads: 3, protocol_errors: 2, client_blocked: 0, client_rate_limited: 0,
       sends: 134, text_sends: 133, tool_sends: 1, completed: 124, rejected: 1, failed: 9,
     });
     // Род не подменён приметой: чьи это программы, перепись не знает.
@@ -338,6 +338,31 @@ describe('5. перепись A2A', () => {
     expect(s.external_without_named_like_ours).toMatchObject({ agents: 1, requests: 9, sends: 4, completed: 3, rejected: 1 });
     expect(s.by_agent.find((a) => a.agent === 'vedar-research')?.kind).toBe('external');
     expect(CAVEATS.join(' ')).toMatch(/чьи это программы, перепись не знает/);
+  });
+
+  // Перепись 22.12 (prod-check 215, #4488): закрытый агент дал 4723 наших отказа 403, и они читались как
+  // «ошибки протокола» внешнего агента, а он сам стоял первым среди внешних.
+  it('наши отказы клиенту (403/429) — не ошибки протокола и не спрос: отдельной строкой, внешние без них — отдельно', () => {
+    const s = summarizeA2aAgents([
+      { ...row('Oliver-World-Agent-Network', 'other', 4723), sends: 0, text_sends: 0, completed: 0, client_blocked: 4723 }, // весь — отказ 403
+      { ...row('Qwen-Agent', 'other', 12), sends: 9, text_sends: 9, completed: 9, protocol_errors: 1, client_rate_limited: 2 }, // живой, раз упёрся в предел
+      { ...row('A2A-Registry-TaskProbe', 'other', 7) },
+    ]);
+    // Сырые числа внешних — как в журнале: закрытый агент в них есть.
+    expect(s.by_kind.external).toEqual({ agents: 2, requests: 4735 });
+    expect(s.external).toMatchObject({ agents: 2, requests: 4735, protocol_errors: 1, client_blocked: 4723, client_rate_limited: 2, sends: 9 });
+    // Отказы — поимённо, с разбором «закрыт / предел».
+    expect(s.external_refused).toEqual({
+      agents: 2, requests: 4725, client_blocked: 4723, client_rate_limited: 2,
+      names: ['Oliver-World-Agent-Network (закрыт 4723, предел 0)', 'Qwen-Agent (закрыт 0, предел 2)'],
+    });
+    // Спрос без наших «нет»: закрытый агент выпал целиком, живой — без двух отказанных запросов;
+    // столбцы отказов здесь нули, а не остаток от строки агента.
+    expect(s.external_without_refused).toEqual({
+      agents: 1, requests: 10, card_reads: 0, protocol_errors: 1, client_blocked: 0, client_rate_limited: 0,
+      sends: 9, text_sends: 9, tool_sends: 0, completed: 9, rejected: 0, failed: 0,
+    });
+    expect(CAVEATS.join(' ')).toMatch(/client_blocked и client_rate_limited — наши отказы 403 и 429/);
   });
 
   it('инструменты — только внешних агентов; пишущий отмечен, «имя не записано» — отдельная строка', () => {
@@ -395,6 +420,7 @@ describe('5. перепись A2A', () => {
       ok: boolean; window_days: number; empty: boolean; china: { external: { requests: number } }; journal_since: string;
       external: { agents: number; sends: number }; named_like_ours: { agents: number; names: string[] };
       external_tools: { tools: Array<{ tool: string | null; write: boolean; sends: number }>; write_sends: number };
+      external_refused: Record<string, unknown>;
     };
     expect(body).toMatchObject({ ok: true, window_days: 7, empty: false, journal_since: '2026-10-12' });
     expect(body.china.external.requests).toBe(5);
@@ -406,8 +432,15 @@ describe('5. перепись A2A', () => {
     expect(query).toHaveBeenCalledTimes(3);
     for (const [sql, params] of query.mock.calls) {
       expect(String(sql).trimStart()).toMatch(/^SELECT/);
-      if (params) expect(params).toEqual([7]);
+      if (!params) continue;
+      // Строки агентов: окно и коды наших отказов (#4488) — из одного реестра со сводкой суток.
+      if (/GROUP BY agent, ua_family, is_self\s+ORDER BY/.test(String(sql))) {
+        expect(params).toEqual([7, ['ClientBlocked', 'ClientRateLimited'], 'ClientBlocked', 'ClientRateLimited']);
+      } else {
+        expect(params).toEqual([7]);
+      }
     }
+    expect(body.external_refused).toEqual({ agents: 0, requests: 0, client_blocked: 0, client_rate_limited: 0, names: [] });
   });
 
   it('пустое окно — с датой начала журнала, а не «никто не ходит»; пустой журнал — своими словами', async () => {
