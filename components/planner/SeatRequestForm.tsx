@@ -99,7 +99,11 @@ export function SeatRequestForm({
   // Вернулись со входа — поля формы на месте (lib/leads/lead-draft).
   useEffect(() => {
     const d = takeLeadDraft('seat');
-    if (!d) return;
+    // Черновик — этого тура: в планере окно одно на все туры страницы.
+    if (!d || d.tourId !== tour.id) return;
+    if (d.participants) setParticipants(d.participants);
+    const picked = CHANNELS.find((c) => c.value === d.channel);
+    if (picked) setChannel(picked.value);
     if (d.date) setDate(d.date);
     if (d.name) setName(d.name);
     if (d.phone) setPhone(d.phone);
@@ -157,7 +161,7 @@ export function SeatRequestForm({
       });
       // Без входа заявку не отправить (слово владельца 14.12): введённое — в
       // черновик вкладки, на экран входа и обратно сюда.
-      if (res.status === 401) { goToLeadLogin('seat', { date, name, phone }); return; }
+      if (res.status === 401) { goToLeadLogin('seat', { tourId: tour.id, date, participants, channel, name, phone }); return; }
       const body = await res.json().catch(() => null) as
         | { success: true; data: Created }
         | { success: false; error?: string; reason?: string }

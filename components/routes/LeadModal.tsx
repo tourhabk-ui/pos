@@ -17,9 +17,11 @@ interface LeadModalProps {
   routeId?: string;
   routeTitle?: string;
   sourceUrl?: string;
+  /** Вернулись со входа с черновиком: окно закрыто, страница его открывает. */
+  onRestore?: () => void;
 }
 
-export default function LeadModal({ open, onClose, routeId, routeTitle, sourceUrl }: LeadModalProps) {
+export default function LeadModal({ open, onClose, routeId, routeTitle, sourceUrl, onRestore }: LeadModalProps) {
   const [name, setName]         = useState('');
   const [phone, setPhone]       = useState('');
   const [comment, setComment]   = useState('');
@@ -28,9 +30,11 @@ export default function LeadModal({ open, onClose, routeId, routeTitle, sourceUr
   useEffect(() => {
     const d = takeLeadDraft('route-lead');
     if (!d) return;
+    onRestore?.();
     if (d.name) setName(d.name);
     if (d.phone) setPhone(d.phone);
     if (d.comment) setComment(d.comment);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const [loading, setLoading]   = useState(false);
   const [done, setDone]         = useState(false);

@@ -2,6 +2,7 @@
 
 import { isImeKeyEvent } from '@/lib/ui/ime';
 import { reportClientError } from '@/lib/client-errors/report';
+import { ChatLoginNote } from '@/components/kuzmich/ChatLoginNote';
 import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
 import ChatText from '@/components/kuzmich/ChatText';
 import { useState, useRef, useEffect, useCallback, useId } from 'react';
@@ -114,6 +115,7 @@ export function BookingFormCard({
   const cardId = useId();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [needLogin, setNeedLogin] = useState(false);
   /**
    * Ключ доступа к созданной брони. До 14.09 из ответа читался только `id`,
    * а ключ выбрасывался — при том что следом бот писал «проверьте детали на
@@ -140,6 +142,7 @@ export function BookingFormCard({
     e.preventDefault();
     setError('');
     if (!pdConsent) { setError('Отметьте согласие на обработку персональных данных'); return; }
+    setNeedLogin(false);
     setSubmitting(true);
     try {
       // 1. Создаём бронирование
@@ -156,6 +159,8 @@ export function BookingFormCard({
           pd_consent: pdConsent,
         }),
       });
+      // Уйти на вход со страницы нельзя: чат с этой карточкой не вернётся.
+      if (bookRes.status === 401) { setNeedLogin(true); return; }
       const bookJson = await bookRes.json() as { id?: number; error?: string; access_token?: string };
       if (!bookRes.ok) throw new Error(bookJson.error ?? 'Ошибка сервера');
       const bookingId = bookJson.id!;
@@ -276,6 +281,7 @@ export function BookingFormCard({
         <PdConsentCheckbox checked={pdConsent} onChange={setPdConsent} id={`kuzmich-pd-consent-${cardId}`} />
 
         {error && <p className="text-xs text-[var(--danger)]">{error}</p>}
+        {needLogin && <ChatLoginNote />}
 
         <button
           type="submit" disabled={submitting || !pdConsent}
