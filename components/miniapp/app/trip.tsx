@@ -218,6 +218,11 @@ export function VoucherScreen({ item, others = [], onPick }: { item: MiniappTrip
   const { launch } = useMiniApp();
   const [pdf, setPdf] = useState<PdfState>('idle');
   const busy = useRef(false);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => { alive.current = false; };
+  }, []);
 
   const open = async () => {
     if (!item || busy.current) return;
@@ -238,24 +243,18 @@ export function VoucherScreen({ item, others = [], onPick }: { item: MiniappTrip
       if (!res.ok) return setPdf('failed');
       // Файл — только в памяти страницы: ни адреса с токеном, ни копии в кэше.
       const url = URL.createObjectURL(await res.blob());
-      // Сначала пробуем открыть PDF в просмотрщике: скачивание blob: в WebView
-      // MAX на iOS/Android часто молча не срабатывает. Если окно не открылось —
-      // прежний путь через ссылку со скачиванием.
-      let opened = false;
-      try {
-        opened = window.open(url, '_blank', 'noopener') !== null;
-      } catch (err) {
-        logSwallowedFailure('miniapp/voucher', 'окно PDF не открылось', err);
+      // Экран успели переключить на другую бронь — прежний PDF не открываем.
+      if (!alive.current) {
+        URL.revokeObjectURL(url);
+        return;
       }
-      if (!opened) {
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = 'vedar-voucher.pdf';
-        a.rel = 'noopener';
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-      }
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'vedar-voucher.pdf';
+      a.rel = 'noopener';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
       setPdf('opened');
     } catch (err) {
@@ -290,7 +289,7 @@ export function VoucherScreen({ item, others = [], onPick }: { item: MiniappTrip
         <div className="card" data-voucher-others>
           <h2>Ваучеры других броней</h2>
           {others.map((o) => (
-            <button key={o.ref} type="button" className="btn" data-voucher-other onClick={() => { setPdf('idle'); onPick?.(o.ref); }}>
+            <button key={o.ref} type="button" className="btn" data-voucher-other disabled={pdf === 'loading'} onClick={() => { setPdf('idle'); onPick?.(o.ref); }}>
               <Ticket size={22} aria-hidden className="ic" />
               <span>{o.tour}<small>{o.date ? ruDay(o.date) : 'дата уточняется'}</small></span>
             </button>

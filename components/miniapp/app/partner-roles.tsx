@@ -213,7 +213,9 @@ function WaitingRequests({ role, items, own, busy, onClose }: {
   role: PartnerRole; items: WaitingItem[]; own: Set<string>; busy: boolean; onClose: (w: WaitingItem) => Promise<void>;
 }) {
   const [asking, setAsking] = useState<string | null>(null);
-  const list = items.filter((w) => own.has(w.resource));
+  // Жильё: список объектов ограничен активными и 30 штуками — заявки своих
+  // неактивных объектов не прячем (закрытие всё равно проверяет владение).
+  const list = role === 'stay' ? items : items.filter((w) => own.has(w.resource));
   if (list.length === 0) return null;
   const what = role === 'stay' ? 'объекта' : 'тура';
   return (

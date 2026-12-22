@@ -652,6 +652,14 @@ export async function writePartner(
       const tours = await toursWithOwner(q, ids, input.resource);
       const t = tours.find((x) => x.id === input.resource);
       if (!t) return { outcome: 'not_partner' };
+      // Дату, закрытую Ведаром, не переписываем: правка стёрла бы closed_by,
+      // и следующий тап по календарю открыл бы её (Bugbot, #4458 и #4460).
+      const pl = await q<{ platform: boolean }>(
+        "SELECT (ta.is_cancelled IS TRUE AND ta.closed_by = 'platform') AS platform" +
+        ' FROM tour_availability ta WHERE ta.operator_tour_id = $1::bigint AND ta.date = $2::date AND ta.deleted_at IS NULL',
+        [t.id, input.date],
+      );
+      if (pl.rows.some((x) => x.platform === true)) return { outcome: 'saved', state: 'closed' };
       const r = await closeTourDates({ query: <T,>(sql: string, p?: unknown[]) => q<T>(sql, p) } as never, {
         operatorId: t.owner, tourId: t.id, dates: [input.date], reason: 'Нет мест',
       });
