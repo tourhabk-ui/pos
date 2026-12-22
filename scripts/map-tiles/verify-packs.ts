@@ -241,20 +241,52 @@ export function packUrl(baseUrl: string, key: string): string {
   return new URL(key, base).toString();
 }
 
+async function checkFile(
+  baseUrl: string,
+  { key, kind }: ReturnType<typeof packKeysToVerify>[number],
+  fetchImpl: typeof fetch,
+): Promise<PackCheck> {
+  const url = packUrl(baseUrl, key);
+  if (kind === 'json') return checkJson(url, key, fetchImpl);
+  if (kind === 'binary') return checkBinary(url, key, fetchImpl);
+  return checkArchive(url, key, fetchImpl);
+}
+
 export async function verifyPacks(
   baseUrl: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<PackCheck[]> {
   const out: PackCheck[] = [];
-  for (const { key, kind } of packKeysToVerify()) {
-    const url = packUrl(baseUrl, key);
-    out.push(kind === 'json'
-      ? await checkJson(url, key, fetchImpl)
-      : kind === 'binary'
-        ? await checkBinary(url, key, fetchImpl)
-        : await checkArchive(url, key, fetchImpl));
-  }
+  for (const file of packKeysToVerify()) out.push(await checkFile(baseUrl, file, fetchImpl));
   return out;
+}
+
+/** Паузы перед повторными попытками. */
+export const RETRY_PAUSES_MS = [15_000, 60_000] as const;
+
+/**
+ * Проверка с повтором для файлов, до которых не дозвонились.
+ *
+ * Прогоны 14.12 и 21.12 были красными из-за обрыва связи на одном и трёх
+ * файлах (#4453); ни одного испорченного не было. Повторяется
+ * только «не смог проверить»: приговор файлу (оборван, не читается, не отдан)
+ * повтор не смягчает. Не ответил и после повторов — остаётся «не смог» (§4.0).
+ */
+export async function verifyPacksWithRetry(
+  baseUrl: string,
+  fetchImpl: typeof fetch = fetch,
+  pause: (ms: number) => Promise<void> = ms => new Promise(resolve => { setTimeout(resolve, ms); }),
+): Promise<PackCheck[]> {
+  const checks = await verifyPacks(baseUrl, fetchImpl);
+  const files = packKeysToVerify();
+  for (const ms of RETRY_PAUSES_MS) {
+    if (!checks.some(c => c.verdict === 'unreachable')) break;
+    await pause(ms);
+    for (const [i, file] of files.entries()) {
+      if (checks[i]?.verdict === 'unreachable') checks[i] = await checkFile(baseUrl, file, fetchImpl);
+    }
+  }
+  return checks;
 }
 
 const VERDICT_LABEL: Record<PackVerdict, string> = {
@@ -275,7 +307,7 @@ async function main(): Promise<number> {
     return 2;
   }
 
-  const checks = await verifyPacks(base);
+  const checks = await verifyPacksWithRetry(base);
   for (const c of checks) {
     const label = VERDICT_LABEL[c.verdict];
     console.log(`${c.verdict === 'ok' ? ' ' : '!'} ${c.key}: ${label} — ${c.detail}`);
