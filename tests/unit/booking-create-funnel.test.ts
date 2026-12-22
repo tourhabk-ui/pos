@@ -1,7 +1,7 @@
 /**
  * Дверь брони на сайте пишет воронку (#2882) — вызовом роута с подложенными
  * модулями. Отказы до общего модуля (форма не прошла проверку, дата в
- * прошлом, гость без e-mail) и сбой сервера — шаг `booking_rejected` с кодом
+ * прошлом) и сбой сервера — шаг `booking_rejected` с кодом
  * причины, id тура и заголовками посетителя; отказы по существу и саму заявку
  * пишет reserveBooking (здесь подложен), поэтому роут их не дублирует.
  * Заголовки запроса доходят до reserveBooking полем `visitor`.
@@ -25,7 +25,8 @@ vi.mock('@/lib/bookings/reserve', async (importOriginal) => {
   const real = await importOriginal<typeof import('@/lib/bookings/reserve')>();
   return { ...real, reserveBooking: (...a: unknown[]) => reserveMock(...(a as [])) };
 });
-vi.mock('@/lib/auth/jwt', () => ({ getUserFromRequest: vi.fn(async () => null), createToken: vi.fn() }));
+// Токен формы живой: что без него брони нет, судит booking-direct-call-auto-confirm.test.ts (#4477).
+vi.mock('@/lib/bookings/form-token', () => ({ claimBookingFormToken: vi.fn(async () => 'ok' as const) }));
 vi.mock('@/lib/rate-limit', () => ({
   createRateLimiter: () => ({ check: () => true }),
   getTrustedClientIp: () => '203.0.113.9',
@@ -68,15 +69,6 @@ describe('дверь брони пишет отказы до общего мод
     const res = await POST(post({ ...valid, booking_date: '2020-01-01' }));
     expect(res.status).toBe(422);
     expect(recordMock).toHaveBeenCalledWith(expect.objectContaining({ step: 'booking_rejected', reason: 'DATE_PAST', entityId: '79' }));
-  });
-
-  it('гость без e-mail — GUEST_EMAIL_REQUIRED, 400', async () => {
-    const { POST } = await import('@/app/api/hub/bookings/create/route');
-    const { tourist_email: _drop, ...noMail } = valid;
-    void _drop;
-    const res = await POST(post(noMail));
-    expect(res.status).toBe(400);
-    expect(recordMock).toHaveBeenCalledWith(expect.objectContaining({ step: 'booking_rejected', reason: 'GUEST_EMAIL_REQUIRED', entityId: '79' }));
   });
 
   it('сбой сервера в общем модуле — SERVER_ERROR, 500', async () => {

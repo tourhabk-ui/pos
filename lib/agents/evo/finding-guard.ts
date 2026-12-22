@@ -305,7 +305,7 @@ function sourceHasTryCatch(src: string): boolean {
   return /\btry\s*\{/.test(src) && /\bcatch\b/.test(src);
 }
 function sourceHasAuth(src: string): boolean {
-  return /verifyToken|extractToken|requireAuth|requireAdmin|requireRole|verifyJWT|getUserFrom|auth_token|verifySession/i.test(src);
+  return /verifyToken|extractToken|requireAuth|requireAdmin|requireRole|requireLeadSession|verifyJWT|getUserFrom|auth_token|verifySession/i.test(src);
 }
 function sourceHasLock(src: string): boolean {
   return /FOR\s+UPDATE|\bBEGIN\b|withTransaction|SERIALIZABLE|advisory_lock|pg_advisory/i.test(src);

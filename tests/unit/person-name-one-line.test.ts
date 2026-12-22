@@ -41,6 +41,11 @@ vi.mock('@/lib/bookings/reserve', async (orig) => {
     reserveBooking: vi.fn(async (a: unknown) => { seen.written.push(a); throw new Error('дальше записи тест не идёт'); }),
   };
 });
+// Бронь с формы Ведара: токен погашен (lib/bookings/form-token, #4477).
+vi.mock('@/lib/bookings/form-token', async (orig) => ({
+  ...(await orig<typeof import('@/lib/bookings/form-token')>()),
+  claimBookingFormToken: vi.fn(async () => 'ok' as const),
+}));
 vi.mock('@/lib/funnel/record', async (orig) => ({
   ...(await orig<typeof import('@/lib/funnel/record')>()),
   recordFunnelEvent: vi.fn(async () => undefined),

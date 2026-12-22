@@ -41,25 +41,23 @@ import { runMemoryReflector } from '@/lib/agents/memory-reflector';
 import { writeDailyBriefing } from '@/lib/agents/warmup';
 
 /**
- * Scout-Innovator выключен 30.11.2026 (аудит пользы агентов, вердикт
- * «выключить»). За 60 прогонов evo (25.10–29.11) предложения были только до
- * 31.10: семь issue, из них два сделаны, пять закрыты NOT_PLANNED. С 31.10 —
- * ноль: модель зовётся трижды в сутки, а сверка путей отсекает всё (ссылки на
- * несуществующие файлы). Код агента, ручной /api/cron/scout и кнопка в
- * админке остаются. Вернуть: true.
+ * Scout-Innovator снова в прогоне с 23.12.2026 (слово владельца «Включить
+ * отключеные»). С 30.11 стадия была выключена: с 31.10 она не дала ни одного
+ * предложения. Причина была у нас, а не в модели: список реальных файлов в
+ * промпте обрезался, и из lib/ она видела одну восьмую, а сверка путей
+ * отсекала остальное (правка — realFileListForPrompt в scout-path-guard).
  *
- * Брифинг дня (agent_knowledge 'daily-briefing') писал только он, а читают
- * scout-digest и editor (readAgentBriefing), поэтому в выключенном виде
- * стадия пишет брифинг, как раньше, но модель не зовёт.
+ * Выключить снова: false. Брифинг дня (его читают scout-digest и editor)
+ * стадия пишет и выключенной.
  */
-export const SCOUT_INNOVATOR_ENABLED = false;
+export const SCOUT_INNOVATOR_ENABLED: boolean = true;
 
-async function scoutInnovatorSwitchedOff() {
+export async function scoutInnovatorSwitchedOff() {
   await writeDailyBriefing();
   return {
     proposals_count: 0,
     issues_created: [],
-    phase1_diag: 'стадия выключена 30.11 (аудит пользы: с 31.10 ни одного предложения); брифинг дня пишется, модель не зовётся',
+    phase1_diag: 'стадия выключена флагом SCOUT_INNOVATOR_ENABLED; брифинг дня пишется, модель не зовётся',
   };
 }
 

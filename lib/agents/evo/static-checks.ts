@@ -30,7 +30,7 @@ import { isPublicApiPath } from '@/lib/auth/public-api-routes';
  * `lib/auth/*.ts`, а не по памяти модели.
  */
 const AUTH_MARKERS =
-  /require(?:Auth|Admin|Role|Operator|Agent|TransferOperator|StayOwner|AccommodationAccess)/.source +
+  /require(?:Auth|Admin|Role|Operator|Agent|TransferOperator|StayOwner|AccommodationAccess|LeadSession)/.source +
   '|' +
   /verifyAuth|verifyToken|extractToken|getUserFrom(?:Request|Token)|getTokenFromRequest/.source +
   '|' +

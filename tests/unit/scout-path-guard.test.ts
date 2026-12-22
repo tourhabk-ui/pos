@@ -3,7 +3,7 @@ import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'fs'
 import { tmpdir } from 'os';
 import { join } from 'path';
 import {
-  apiRoutesFromFiles, endpointExists, extractApiEndpoints, validateProposalPaths, loadRepoFiles, normalizePath,
+  apiRoutesFromFiles, endpointExists, extractApiEndpoints, validateProposalPaths, loadRepoFiles, normalizePath, realFileListForPrompt,
 } from '@/lib/agents/scout-path-guard';
 
 const FILES = [
@@ -85,6 +85,14 @@ describe('scout-path-guard', () => {
     const files = await loadRepoFiles();
     expect(files).toContain('lib/agents/scout-innovator.ts');
     expect(apiRoutesFromFiles(files ?? [])).toContain('/api/cron/scout');
+  });
+
+  // 23.12: роуты API съедали потолок, и модель видела 254 файла lib/ из 1975.
+  it('в промпт попадает каждый файл lib/ настоящего дерева', async () => {
+    const files = (await loadRepoFiles()) ?? [];
+    const lib = files.filter((f) => /^lib\/.*\.tsx?$/.test(f));
+    expect(lib.length).toBeGreaterThan(1000);
+    expect(realFileListForPrompt(files).split('\n')).toEqual(lib);
   });
 
   it('промпт и прогон используют сторож, дубли сверяются и с закрытыми', () => {

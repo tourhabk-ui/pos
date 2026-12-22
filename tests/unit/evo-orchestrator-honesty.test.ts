@@ -87,20 +87,28 @@ describe('runEvoOrchestrator: внутренние ошибки не стано�
   });
 });
 
-// 30.11.2026: Scout-Innovator выключен в стадии evo (аудит пользы: с 31.10
-// ни одного предложения). Брифинг дня, который читают scout-digest и
-// editor, продолжает писаться; модель разведчика не зовётся.
-describe('runEvoOrchestrator: Scout-Innovator выключен, брифинг дня остаётся', () => {
-  it('runScoutInnovator не зовётся, writeDailyBriefing зовётся, причина названа', async () => {
-    const { runEvoOrchestrator, SCOUT_INNOVATOR_ENABLED } = await import('@/lib/agents/orchestrator');
-    expect(SCOUT_INNOVATOR_ENABLED).toBe(false);
+// 23.12.2026: Scout-Innovator снова в прогоне (слово владельца «Включить
+// отключеные»). Выключенный вид остаётся рабочим: брифинг дня пишется.
+describe('runEvoOrchestrator: Scout-Innovator в прогоне', () => {
+  it('разведчик зовётся один раз, его итог доходит до результата', async () => {
+    mockRunScoutInnovator.mockClear();
+    mockRunScoutInnovator.mockResolvedValueOnce({ proposals_count: 2, issues_created: ['a', 'b'] });
+    const { runEvoOrchestrator } = await import('@/lib/agents/orchestrator');
     const result = await runEvoOrchestrator('full');
 
-    expect(mockRunScoutInnovator).not.toHaveBeenCalled();
+    expect(mockRunScoutInnovator).toHaveBeenCalledTimes(1);
+    expect(result.scoutInnovator).toMatchObject({ proposals_count: 2, issues_created: ['a', 'b'] });
+  });
+
+  it('выключенная стадия пишет брифинг дня и называет, что выключена', async () => {
+    mockRunScoutInnovator.mockClear();
+    mockWriteDailyBriefing.mockClear();
+    const { scoutInnovatorSwitchedOff } = await import('@/lib/agents/orchestrator');
+    const off = await scoutInnovatorSwitchedOff();
+
     expect(mockWriteDailyBriefing).toHaveBeenCalledTimes(1);
-    expect(result.scoutInnovator).toMatchObject({ proposals_count: 0, issues_created: [] });
-    expect((result.scoutInnovator as { phase1_diag: string }).phase1_diag).toMatch(/выключена 30\.11/);
-    expect(result.errors.some((e) => e.startsWith('ScoutInnovator'))).toBe(false);
+    expect(mockRunScoutInnovator).not.toHaveBeenCalled();
+    expect(off.phase1_diag).toMatch(/выключена/);
   });
 });
 

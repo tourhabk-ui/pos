@@ -7,9 +7,8 @@
  * для каждого авторизованного пользователя). Без ключа ссылка «Перейти к
  * оплате» в сообщении вела бы в тупик.
  *
- * Контракт: авторизованный турист → notifyTouristBookingCreated получает
- * accessToken; гость → функция не зовётся вовсе (не привязано к этому issue,
- * старое поведение, проверено попутно).
+ * Контракт: турист → notifyTouristBookingCreated получает accessToken. Гостей
+ * у двери нет с 14.12 (вход обязателен, tests/unit/lead-login-gate.test.ts).
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { NextRequest } from 'next/server';
@@ -40,10 +39,8 @@ vi.mock('@/lib/integrations/uon', () => ({
   createUonRequest: vi.fn().mockResolvedValue(null),
 }));
 
-const getUserFromRequestMock = vi.fn();
-vi.mock('@/lib/auth/jwt', () => ({
-  getUserFromRequest: (req: unknown) => getUserFromRequestMock(req),
-}));
+// Токен формы живой: что без него брони нет, судит booking-direct-call-auto-confirm.test.ts (#4477).
+vi.mock('@/lib/bookings/form-token', () => ({ claimBookingFormToken: vi.fn(async () => 'ok' as const) }));
 
 const notifyTouristBookingCreatedMock = vi.fn();
 vi.mock('@/lib/telegram/booking-notify', () => ({
@@ -119,23 +116,13 @@ beforeEach(() => {
 });
 
 describe('POST /api/hub/bookings/create — accessToken доезжает до Telegram-уведомления', () => {
-  it('авторизованный турист: notifyTouristBookingCreated получает accessToken из брони', async () => {
-    getUserFromRequestMock.mockResolvedValue({ userId: 'user-123', email: 'a@b.com', role: 'tourist' });
-
-    const res = await POST(postReq(VALID_BODY, { Authorization: 'Bearer faketoken' }));
+  it('notifyTouristBookingCreated получает аккаунт сессии и accessToken из брони', async () => {
+    const res = await POST(postReq(VALID_BODY));
     expect(res.status).toBe(200);
 
     expect(notifyTouristBookingCreatedMock).toHaveBeenCalledTimes(1);
     const [userId, booking] = notifyTouristBookingCreatedMock.mock.calls[0]!;
-    expect(userId).toBe('user-123');
+    expect(userId).toBe('u-test');
     expect((booking as { accessToken?: string }).accessToken).toBe('test-access-token-abc');
-  });
-
-  it('гость без токена: notifyTouristBookingCreated не зовётся вовсе', async () => {
-    getUserFromRequestMock.mockResolvedValue(null);
-
-    const res = await POST(postReq(VALID_BODY));
-    expect(res.status).toBe(200);
-    expect(notifyTouristBookingCreatedMock).not.toHaveBeenCalled();
   });
 });
