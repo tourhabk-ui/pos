@@ -52,28 +52,31 @@ const DATED_RE = new RegExp(
  */
 const INCLUSIVE_RE = new RegExp(
   `(?:^|[^а-яё])до\\s+(\\d{1,2})\\s+${MONTH}(?:\\s+(\\d{4}))?(?:\\s*(?:г\\.?|года))?\\s*\\(?включительно`,
+  'g',
 );
 
 /**
- * Конец названного дня по Камчатке (12:00 UTC того же числа) без проверок
- * срока. Год — из заголовка, если он назван («на 5 декабря 2025 г.»), иначе
- * год публикации с переходом через Новый год. До 20.11 год из заголовка не
- * читался: прошлогоднее «на 5 декабря 2025 г.», перепубликованное лентой МЧС
- * 19.11.2026, считалось предупреждением на 5 декабря 2026-го.
- * Оборота два: «на N месяца» и «до N месяца включительно» (#4499).
+ * Концы всех названных дней по Камчатке (12:00 UTC того же числа) без
+ * проверок срока. Год — из заголовка, если он назван («на 5 декабря 2025 г.»),
+ * иначе год публикации с переходом через Новый год. До 20.11 год из заголовка
+ * не читался: прошлогоднее «на 5 декабря 2025 г.», перепубликованное лентой
+ * МЧС 19.11.2026, считалось предупреждением на 5 декабря 2026-го.
+ * Оборота два: «на N месяца» (последний день диапазона) и каждое «до N месяца
+ * включительно» (#4499): «объявленная до 19 декабря включительно продлена до
+ * 23 декабря включительно» даёт оба дня, а срок выбирает вызывающий.
  */
-function namedDayEnd(title: string, publishedAt: Date): number | null {
-  if (Number.isNaN(publishedAt.getTime())) return null;
+function namedDayEnds(title: string, publishedAt: Date): number[] {
+  if (Number.isNaN(publishedAt.getTime())) return [];
   const lower = title.toLowerCase();
+  const ends: number[] = [];
   const m = lower.match(DATED_RE);
   const onDay = m ? dayEndUtc(Number(m[2] ?? m[1]), m[3], m[4], publishedAt) : null;
-  const incl = lower.match(INCLUSIVE_RE);
-  const inclusive = incl ? dayEndUtc(Number(incl[1]), incl[2], incl[3], publishedAt) : null;
-  // «Прогноз на 19 декабря: лавинная опасность до 21 декабря включительно» —
-  // срок кончается позже обоих названных дней, а не раньше.
-  if (onDay === null) return inclusive;
-  if (inclusive === null) return onDay;
-  return Math.max(onDay, inclusive);
+  if (onDay !== null) ends.push(onDay);
+  for (const incl of lower.matchAll(INCLUSIVE_RE)) {
+    const end = dayEndUtc(Number(incl[1]), incl[2], incl[3], publishedAt);
+    if (end !== null) ends.push(end);
+  }
+  return ends;
 }
 
 /** Конец дня «N месяца [год]» по Камчатке, 12:00 UTC; год — названный или год публикации с переходом через Новый год. */
@@ -94,8 +97,9 @@ function dayEndUtc(day: number, monthWord: string, yearWord: string | undefined,
  * предупреждение. Дня в заголовке нет — `false`: судить не о чем.
  */
 export function namedDayEnded(title: string, publishedAt: Date): boolean {
-  const end = namedDayEnd(title, publishedAt);
-  return end !== null && end <= publishedAt.getTime();
+  const ends = namedDayEnds(title, publishedAt);
+  // Хоть один названный день впереди — предупреждение действует.
+  return ends.length > 0 && Math.max(...ends) <= publishedAt.getTime();
 }
 
 /** Названная дата дальше недели — скорее не про срок предупреждения. */
@@ -106,11 +110,16 @@ export const DATED_WARNING_MAX_HOURS = 7 * 24;
  * того же числа. `null` — даты нет, она до публикации или дальше недели.
  */
 export function datedWarningEnd(title: string, publishedAt: Date): Date | null {
-  const end = namedDayEnd(title, publishedAt);
-  if (end === null) return null;
-  const hours = (end - publishedAt.getTime()) / 3_600_000;
-  if (hours <= 0 || hours > DATED_WARNING_MAX_HOURS) return null;
-  return new Date(end);
+  // Самый поздний из дней впереди и не дальше недели: «на 19 декабря … до
+  // 31 декабря включительно» даёт 19-е, а не «не знаю» — дальняя дата не
+  // отменяет ближнюю (ревью #4502).
+  let latest: number | null = null;
+  for (const end of namedDayEnds(title, publishedAt)) {
+    const hours = (end - publishedAt.getTime()) / 3_600_000;
+    if (hours <= 0 || hours > DATED_WARNING_MAX_HOURS) continue;
+    if (latest === null || end > latest) latest = end;
+  }
+  return latest === null ? null : new Date(latest);
 }
 
 /** То же в часах от публикации (для `expires_hours` классификатора). */
