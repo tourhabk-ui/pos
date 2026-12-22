@@ -276,8 +276,17 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   // Список «Топ-16 МЧС» над картой и ручка своей карты, чтобы подвинуть центр к выбранному месту.
   const [top16Open, setTop16Open] = useState(false);
   const mapHandleRef = useRef<VedarMapHandle | null>(null);
+  // Место из списка, выбранное до того, как своя карта отдала ручку (IdleMount): центр применится, когда ручка появится.
+  const pendingCenterRef = useRef<{ lat: number; lng: number } | null>(null);
+  // Запасная Leaflet-карта ручки не отдаёт: центр ей задаётся пропами.
+  const [leafletCenter, setLeafletCenter] = useState<[number, number] | null>(null);
   const handleMapControls = useCallback((h: VedarMapHandle | null) => {
     mapHandleRef.current = h;
+    const pending = pendingCenterRef.current;
+    if (h && pending) {
+      pendingCenterRef.current = null;
+      h.centerOn?.(pending.lat, pending.lng, PLACE_FOCUS_ZOOM);
+    }
   }, []);
   const [vedarPlaceHit, setVedarPlaceHit] = useState<VedarMapPlaceHit | null>(() => (focusPlace
     ? { id: focusPlace.id, name: focusPlace.title, kind: focusPlace.locationType, lat: focusPlace.lat, lng: focusPlace.lng }
@@ -866,9 +875,20 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
           onClose={() => setTop16Open(false)}
           onPick={(pt) => {
             setTop16Open(false);
-            setVedarPlaceHit({ id: pt.id, name: pt.title, kind: pt.locationType, lat: pt.lat, lng: pt.lng });
-            setSelectedPlaceId(pt.id);
-            mapHandleRef.current?.centerOn?.(pt.lat, pt.lng, PLACE_FOCUS_ZOOM);
+            // Место видно при любом фильтре: «на маршруте», тип или землетрясения могли бы его спрятать.
+            setActiveFilter('all');
+            if (vedarReady) {
+              // Лист своей карты; лист запасной карты (selectedPlaceId) не открываем — иначе два листа.
+              setSelectedPlaceId(null);
+              setVedarPlaceHit({ id: pt.id, name: pt.title, kind: pt.locationType, lat: pt.lat, lng: pt.lng });
+              const h = mapHandleRef.current;
+              if (h) h.centerOn?.(pt.lat, pt.lng, PLACE_FOCUS_ZOOM);
+              else pendingCenterRef.current = { lat: pt.lat, lng: pt.lng };
+            } else {
+              setVedarPlaceHit(null);
+              setSelectedPlaceId(pt.id);
+              setLeafletCenter([pt.lat, pt.lng]);
+            }
           }}
         />
       )}
@@ -926,8 +946,8 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
             </IdleMount>
           ) : (
             <LeafletMap
-              center={focusCenter ?? OVERVIEW_CENTER}
-              zoom={focusCenter ? PLACE_FOCUS_ZOOM_LEAFLET : OVERVIEW_ZOOM_LEAFLET}
+              center={leafletCenter ?? focusCenter ?? OVERVIEW_CENTER}
+              zoom={leafletCenter || focusCenter ? PLACE_FOCUS_ZOOM_LEAFLET : OVERVIEW_ZOOM_LEAFLET}
               markers={allMarkers}
               // Низ рамки — над таб-баром телефона (--bottom-nav-h, на
               // компьютере 0). Без вычета рамка уходила под бар на 33 px, и
