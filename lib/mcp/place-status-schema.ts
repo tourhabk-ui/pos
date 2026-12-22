@@ -9,6 +9,18 @@
  */
 import type { TourPlaceStatus } from '@/lib/safety/tour-place-status';
 import type { VerdictReasonCode, VerdictStatus } from '@/lib/routes/go-verdict';
+import { PLACE_STATUS_REASONS } from '@/lib/safety/place-day-status';
+
+/**
+ * Словарь причин цвета — тот же, что пишет пересчёт (миграция 1561) и читает
+ * `placeStatusFields`. До 22.12 (#4500) схема знала только `park_season`, а
+ * пересчёт с 19.12 (#4399) писал восемь кодов: каждое красное и жёлтое место,
+ * кроме жёлтого от межсезонья парка,
+ * отвечало клиенту со строгой проверкой structured content ошибкой схемы
+ * вместо статуса. Список здесь не переписывается: новый код в
+ * PLACE_STATUS_REASONS попадает в схему сам.
+ */
+const PLACE_STATUS_REASON_ENUM: ReadonlyArray<(typeof PLACE_STATUS_REASONS)[number] | null> = [...PLACE_STATUS_REASONS, null];
 
 /** Поля статуса — одни у get_guardian_context и у места тура в заявке. */
 export const PLACE_STATUS_PROPERTIES = {
@@ -27,8 +39,8 @@ export const PLACE_STATUS_PROPERTIES = {
   outside_sources: { type: 'boolean', description: 'Outside regional reports (Northern Kurils): never green; «no warnings» cannot be said' },
   reason: {
     type: ['string', 'null'],
-    enum: ['park_season', null],
-    description: 'park_season — yellow: park trails closed off-season, no independent hiking; the operator confirms park approval. null — not recorded',
+    enum: PLACE_STATUS_REASON_ENUM,
+    description: 'Why the colour, as recorded by the recount: place_alert — a warning for this place; regional_critical — a regional report of the top level; volcano_kvert — KVERT code of a linked volcano; regional_ban — a ban in a regional report; capacity — daily visitor limit; regional_mchs — a regional MChS warning; park_season — yellow: park trails closed off-season, no independent hiking, the operator confirms park approval; park_unknown — park status could not be read. null — green or not recorded',
   },
   status_updated_at: { type: ['string', 'null'], description: 'Computed at, ISO 8601 UTC; null — not recorded' },
 } as const;

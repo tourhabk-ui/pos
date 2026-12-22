@@ -1,7 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { datedWarningEnd, datedWarningHours, namedDayEnded } from '@/lib/safety/dated-warning';
+import { datedWarningEnd, datedWarningHours, DATED_WARNING_TYPES, namedDayEnded } from '@/lib/safety/dated-warning';
 import { classifyMchsItem } from '@/lib/services/safety/seismic-parser';
+import { capDatedWarnings } from '@/lib/services/safety/dated-warning-cap';
+import type { QueryFn } from '@/lib/services/safety/alert-prune';
 
 // Случай 03.10: «Экстренное предупреждение на 3 октября» висело паводком 120 ч.
 const PUB = new Date('2026-10-02T21:00:00Z'); // 3 октября 09:00 по Камчатке
@@ -102,5 +104,93 @@ describe('прошедший названный день — не действу
       'Экстренное предупреждение на 20 ноября 2026 г. (штормовой ветер)',
       'Ожидается штормовой ветер до 30 м/с.', NOV19.toUTCString(), 'https://41.mchs.gov.ru/y');
     expect(ev).not.toBeNull();
+  });
+});
+
+// 22.12 (#4499): «До 21 декабря включительно на территории края действует
+// лавинная опасность» (МЧС, 21.12) стояло 22 декабря верхним предупреждением
+// края со сроком в ленте до 24-го: лавинам полагалось 72 часа от публикации,
+// а оборот «до … включительно» никто не читал.
+describe('«до N месяца включительно» — последний день назвал автор (#4499)', () => {
+  const AVALANCHE = 'До 21 декабря включительно на территории края действует лавинная опасность';
+  const PUB_DEC21 = new Date('2026-12-20T22:30:00Z'); // 21 декабря 10:30 по Камчатке
+  const END_DEC21 = '2026-12-21T12:00:00.000Z';
+  const HOURS_TO_END = Math.ceil((Date.parse(END_DEC21) - PUB_DEC21.getTime()) / 3_600_000);
+
+  it('срок — конец названного дня по Камчатке; год из текста читается; голое «до» по-прежнему не срок', () => {
+    expect(datedWarningEnd(AVALANCHE, PUB_DEC21)?.toISOString()).toBe(END_DEC21);
+    expect(datedWarningEnd('Лавинная опасность сохраняется до 21 декабря 2026 г. включительно', PUB_DEC21)?.toISOString()).toBe(END_DEC21);
+    expect(datedWarningHours(AVALANCHE, PUB_DEC21)).toBe(HOURS_TO_END);
+    expect(datedWarningEnd('Лавинная опасность до 21 декабря 2026 года включительно', PUB_DEC21)?.toISOString()).toBe(END_DEC21);
+    expect(datedWarningEnd('Лавинная опасность до 21 декабря (включительно)', PUB_DEC21)?.toISOString()).toBe(END_DEC21);
+    // Два названных дня — срок по позднему, а не по первому попавшемуся.
+    expect(datedWarningEnd('Прогноз на 19 декабря: лавинная опасность до 21 декабря включительно', new Date('2026-12-18T22:00:00Z'))?.toISOString()).toBe(END_DEC21);
+    expect(datedWarningEnd('Лавинная опасность до 19 декабря включительно, предупреждение на 21 декабря', new Date('2026-12-18T22:00:00Z'))?.toISOString()).toBe(END_DEC21);
+    // Две даты «включительно»: срок по поздней, а прошедшая первая — не перепубликация (ревью #4502).
+    const prolonged = 'Лавинная опасность, объявленная до 19 декабря включительно, продлена до 23 декабря включительно';
+    const PUB_DEC20 = new Date('2026-12-19T22:00:00Z'); // 20 декабря по Камчатке
+    expect(datedWarningEnd(prolonged, PUB_DEC20)?.toISOString()).toBe('2026-12-23T12:00:00.000Z');
+    expect(namedDayEnded(prolonged, PUB_DEC20)).toBe(false);
+    // Срок задаёт поздняя дата; она дальше недели — «не знаю», а не отменённая ближняя (ревью #4502).
+    expect(datedWarningEnd('Предупреждение на 19 декабря: лавинная опасность до 31 декабря включительно', new Date('2026-12-18T22:00:00Z'))).toBeNull();
+    expect(datedWarningEnd('Лавинная опасность, объявленная до 19 декабря включительно, продлена до 31 декабря включительно', new Date('2026-12-18T22:00:00Z'))).toBeNull();
+    // Год у одной даты относится ко всем датам заголовка: прошлогоднее с продлением — тоже прошлогоднее.
+    const NOV19 = new Date('2026-11-19T22:00:00Z');
+    expect(namedDayEnded('Экстренное предупреждение на 5 декабря 2025 г.: явление сохранится до 7 декабря включительно', NOV19)).toBe(true);
+    expect(datedWarningEnd('Экстренное предупреждение на 5 декабря 2025 г.: явление сохранится до 7 декабря включительно', NOV19)).toBeNull();
+    expect(namedDayEnded('Экстренное предупреждение на 5 декабря: явление сохранится до 7 декабря включительно', NOV19)).toBe(false);
+    // Год-опора не отменяет переход через Новый год: 2 января после «30 декабря 2026 г.» — 2027-й.
+    const DEC30 = new Date('2026-12-29T22:00:00Z');
+    const newYear = 'Экстренное предупреждение на 30 декабря 2026 г.: метель сохранится до 2 января включительно';
+    expect(datedWarningEnd(newYear, DEC30)?.toISOString()).toBe('2027-01-02T12:00:00.000Z');
+    expect(namedDayEnded(newYear, DEC30)).toBe(false);
+    // Год назван у январской даты — декабрьская без года остаётся в уходящем году, а не через год.
+    const prolongedNY = 'Лавинная опасность, объявленная до 30 декабря включительно, продлена до 2 января 2027 г. включительно';
+    expect(datedWarningEnd(prolongedNY, DEC30)?.toISOString()).toBe('2027-01-02T12:00:00.000Z');
+    expect(namedDayEnded(prolongedNY, DEC30)).toBe(false);
+    // Дата без года задолго до опоры — прошлая, а не следующего года: срок — по опоре.
+    expect(datedWarningEnd('Предупреждение на 5 декабря 2026 г. (ветер): ограничения, введённые до 1 ноября включительно, сняты', new Date('2026-12-04T22:00:00Z'))?.toISOString())
+      .toBe('2026-12-05T12:00:00.000Z');
+    expect(datedWarningEnd('До 21 декабря на территории края действует лавинная опасность', PUB_DEC21)).toBeNull();
+    expect(datedWarningEnd('Ограничения до 5 октября', PUB)).toBeNull();
+  });
+
+  it('перепубликованное 22 декабря — уже не действующее предупреждение', () => {
+    expect(namedDayEnded(AVALANCHE, new Date('2026-12-21T22:00:00Z'))).toBe(true);
+    expect(namedDayEnded(AVALANCHE, PUB_DEC21)).toBe(false);
+  });
+
+  it('классификатор: лавинное с датой живёт до её конца, а не 72 часа; без даты — свои 72', () => {
+    const dated = classifyMchsItem('av-1', AVALANCHE,
+      'Противолавинный центр: повышенная опасность схода снежных лавин в горных районах Елизовского, Усть-Большерецкого, Мильковского и Усть-Камчатского округов.',
+      PUB_DEC21.toUTCString(), 'https://41.mchs.gov.ru/av');
+    expect(dated?.alert_type).toBe('avalanche');
+    expect(dated?.expires_hours).toBe(HOURS_TO_END);
+    const plain = classifyMchsItem('av-2', 'На территории края действует лавинная опасность',
+      'Противолавинный центр: повышенная опасность схода снежных лавин в горных районах.',
+      PUB_DEC21.toUTCString(), 'https://41.mchs.gov.ru/av2');
+    expect(plain?.alert_type).toBe('avalanche');
+    expect(plain?.expires_hours).toBe(72);
+  });
+
+  it('проход сроков срезает уже лежащую лавинную строку до названного дня и смотрит на тип avalanche', async () => {
+    const updates: Array<{ ids: string[]; ends: string[] }> = [];
+    let requestedTypes: string[] = [];
+    const q = (async (sql: string, params: unknown[]) => {
+      if (/SELECT id::text/.test(sql)) {
+        requestedTypes = params[0] as string[];
+        return { rows: [
+          { id: 'a', title: AVALANCHE, description: null, created_at: PUB_DEC21.toISOString(), expires_at: '2026-12-23T22:30:00.000Z' },
+          { id: 'b', title: 'На территории края действует лавинная опасность', description: null, created_at: PUB_DEC21.toISOString(), expires_at: '2026-12-23T22:30:00.000Z' },
+        ] };
+      }
+      updates.push({ ids: params[0] as string[], ends: params[1] as string[] });
+      return { rows: [] };
+    }) as unknown as QueryFn;
+    const res = await capDatedWarnings(q);
+    expect(requestedTypes).toContain('avalanche');
+    expect(DATED_WARNING_TYPES).toContain('avalanche');
+    expect(res).toEqual({ checked: 2, capped: 1 });
+    expect(updates).toEqual([{ ids: ['a'], ends: [END_DEC21] }]);
   });
 });
