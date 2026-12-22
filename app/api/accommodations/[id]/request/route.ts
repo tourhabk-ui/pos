@@ -24,6 +24,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireLeadSession } from '@/lib/leads/lead-session';
 import { isSelfVisit } from '@/lib/analytics/self-visit';
 import { z } from 'zod';
+import { oneLine } from '@/lib/security/one-line';
 import { createRateLimiter, getTrustedClientIp } from '@/lib/rate-limit';
 import { buildConsentRecord } from '@/lib/legal/pd-consent';
 import { kamchatkaToday } from '@/lib/seat-requests/core';
@@ -43,7 +44,7 @@ const Schema = z.object({
   check_in:   z.string().regex(DATE, 'Укажите дату заезда'),
   check_out:  z.string().regex(DATE, 'Укажите дату выезда'),
   guests:     z.coerce.number().int().min(1, 'Минимум 1 гость').max(50, 'Не больше 50 гостей'),
-  name:       z.string().trim().min(2, 'Имя: минимум 2 символа').max(120),
+  name:       z.string().overwrite(oneLine).min(2, 'Имя: минимум 2 символа').max(120),
   phone:      z.string().trim().min(10, 'Телефон слишком короткий').max(20, 'Телефон слишком длинный')
                 .regex(/^[+\d\s()-]+$/, 'Телефон: только цифры, пробелы, скобки и дефис'),
   comment:    z.string().trim().max(1000, 'Комментарий: не больше 1000 символов').optional(),

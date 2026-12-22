@@ -7,6 +7,7 @@
  */
 
 import { pool } from '@/lib/db-pool';
+import { oneLine } from '@/lib/security/one-line';
 import { computeQuickScore, classifyLead, LOW_QUALITY_SCORE } from '@/lib/leads/scoring';
 import { normalizeLeadChannel } from '@/lib/leads/channel';
 import { notifyAdminNewLead } from '@/lib/notifications/telegram-channel';
@@ -161,11 +162,9 @@ export async function createLead(params: CreateLeadParams): Promise<string | nul
  */
 export async function createLeadDetailed(params: CreateLeadParams): Promise<{ id: string; created: boolean } | null> {
   const {
-    name,
     phone = '',
     comment,
     route_id,
-    route_title,
     source_url,
     operator_id,
     telegram_chat_id,
@@ -176,6 +175,10 @@ export async function createLeadDetailed(params: CreateLeadParams): Promise<{ id
     visitor = null,
     contact_verify,
   } = params;
+  // Имя и название приходят и мимо форм — из профиля мессенджера, от
+  // инструментов: в карточке менеджеру они обязаны остаться одной строкой.
+  const name = oneLine(params.name);
+  const route_title = params.route_title && oneLine(params.route_title);
 
   // Вход и инструмент заявки через инструменты Ведара (08.11, владелец:
   // «откуда лиды — человек или ИИ и через какой инструмент»): их знает граница

@@ -8,6 +8,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { reserveBooking, ReserveError } from '@/lib/bookings/reserve';
 import { loadTourCard } from '@/lib/tours/tour-detail-query';
 import { z } from 'zod';
+import { oneLine } from '@/lib/security/one-line';
 import { createRateLimiter, getTrustedClientIp } from '@/lib/rate-limit';
 import { notifyOperatorOfNewBooking } from '@/lib/bookings/notify-operator';
 import { sendTouristMail } from '@/lib/notifications/tourist-mail';
@@ -41,7 +42,7 @@ const BookingSchema = z.object({
   tour_id:            z.coerce.number().int().positive({ message: 'Укажите тур' }).optional(),
   /** Адрес тура (slug из /catalog/tours/<slug>) — внешним агентам числовой id знать не обязательно. */
   tour_slug:          z.string().regex(/^[a-z0-9][a-z0-9-]{1,120}$/, 'Неверный адрес тура').optional(),
-  tourist_name:       z.string().min(2, 'Имя: минимум 2 символа').max(255),
+  tourist_name:       z.string().overwrite(oneLine).min(2, 'Имя: минимум 2 символа').max(255),
   tourist_email:      z.string().email('Неверный формат email').optional(),
   tourist_phone:      z.string().min(10, 'Телефон слишком короткий').max(20),
   participants_count: z.number().min(1, 'Минимум 1 участник').max(100),
