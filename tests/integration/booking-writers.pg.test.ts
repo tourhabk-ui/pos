@@ -1075,6 +1075,28 @@ withPg('общая вставка и гейт брони на настоящем
       expect(rows.map((r) => r.tool)).toEqual(['create_booking_request', 'create_booking_request']);
       expect(rows.map((r) => r.args.date).sort()).toEqual(['2097-06-01', '2097-07-01']);
     });
+
+    it('черновик прямого вызова уходит после «Отправить»: заявка оператору с согласием человека, а не бронь', async () => {
+      const { draftDirectCall } = await import('@/lib/bookings/direct-call-draft');
+      const { sendPendingRequest } = await import('@/lib/mcp/pending-confirm');
+      vi.stubEnv('MCP_HASH_SALT', 'соль-теста-броней');
+      const day = '2097-08-01';
+      await pool.query(`INSERT INTO tour_availability (operator_tour_id, date, available_slots) VALUES ($1, $2::date, 4)`, [tourId, day]);
+      // Группа и имя — на границе того, что пропускает черновик: заявка обязана их принять.
+      const draft = await draftDirectCall({ tourId: Number(tourId), date: day, participants: 4, name: 'Д'.repeat(120), phone: '89140001155', isSelf: false });
+      if (draft.kind !== 'draft') throw new Error(`черновика нет: ${draft.kind}`);
+      const token = draft.url.split('#')[1]!;
+      await pool.query(`UPDATE mcp_pending_requests SET opened_at = NOW() - INTERVAL '1 minute' WHERE args->>'phone' = '89140001155'`);
+      const sent = await sendPendingRequest(token, { ip: '203.0.113.77', consentIp: '203.0.113.77', userAgent: 'browser', proof: 'browser' });
+      expect(sent, JSON.stringify(sent)).toMatchObject({ kind: 'sent', created: true });
+      vi.unstubAllEnvs();
+      const leads = await pool.query<{ status: string; operator_id: string; pd_consent_source: string }>(
+        `SELECT status, operator_id::text, pd_consent_source FROM leads WHERE phone = '+79140001155'`,
+      );
+      expect(leads.rows).toEqual([{ status: 'new', operator_id: operatorId, pd_consent_source: 'request-page' }]);
+      const bookings = await pool.query(`SELECT 1 FROM operator_bookings WHERE operator_tour_id = $1 AND booking_date = $2::date`, [tourId, day]);
+      expect(bookings.rows).toHaveLength(0);
+    });
   });
 
   /**

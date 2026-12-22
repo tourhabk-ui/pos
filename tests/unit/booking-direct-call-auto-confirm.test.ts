@@ -189,6 +189,21 @@ describe('без живого токена брони нет, какой бы з
     expect(reserveMock).toHaveBeenCalledTimes(1);
   });
 
+  // Дверь брони это пропускает, а заявка MCP — нет: без проверки человек получил
+  // бы ссылку, а отказ — уже после «Отправить».
+  it.each([
+    ['tourist_phone', { tourist_phone: '000-000-000-0' }, /Проверьте телефон/],
+    ['tourist_phone', { tourist_phone: 'позвоните мне' }, /Проверьте телефон/],
+    ['booking_date', { booking_date: '2031-02-30' }, /Такой даты нет/],
+    ['participants_count', { participants_count: 31 }, /Не больше 30/],
+    ['tourist_name', { tourist_name: 'А'.repeat(121) }, /120/],
+  ])('%s заявка не примет — отказ сразу, ссылки нет', async (field, body, words) => {
+    const res = await book(body);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ created: false, field, error: expect.stringMatching(words) });
+    expect(draftRows().size).toBe(0);
+  });
+
   it('тур снят с витрины — 404, черновика нет', async () => {
     tourPublic = false;
     const res = await book();

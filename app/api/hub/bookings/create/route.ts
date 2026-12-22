@@ -159,6 +159,10 @@ export async function POST(req: NextRequest) {
       isSelf: isSelfVisit(req.headers.get('cookie')),
     });
     if (draft.kind === 'failed') return bookingUnavailable();
+    if (draft.kind === 'invalid') {
+      await rejected('INVALID_FORM', tourId);
+      return NextResponse.json({ created: false, error: draft.message, field: draft.field }, { status: 400 });
+    }
     if (draft.kind === 'not_found') {
       await rejected('NOT_FOUND', tourId);
       return NextResponse.json({ created: false, error: 'Тур не найден или снят с витрины.', code: 'NOT_FOUND' }, { status: 404 });
