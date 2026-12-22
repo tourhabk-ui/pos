@@ -19,14 +19,24 @@
  */
 import { keyIdentity } from '@/lib/ai/key-identity';
 import { classifyModels } from '@/lib/ai/model-resolver';
+import { qwenThinkingOff } from '@/lib/ai/qwen-thinking';
 
 const BASES = {
   intl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
   cn: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
 } as const;
 
-/** Что зовёт код сегодня: дефолт цикла инструментов и зрение. */
-const ALWAYS = ['qwen-plus', 'qwen3-vl-plus'];
+/** Что зовёт код сегодня: дефолт цикла инструментов и зрение, и замена (22.12). */
+const ALWAYS = ['qwen3.7-plus', 'qwen-plus', 'qwen3-vl-plus'];
+
+/**
+ * Замена 22.12: qwen-plus и qwen3-vl-plus Alibaba отключает 01.03.2027
+ * (lib/ai/qwen-retired). Кандидат — qwen3.7-plus, одна модель на цикл
+ * инструментов и зрение. Спрашиваем то, что делает живой путь: вызов
+ * инструмента, с рассуждением по умолчанию и с enable_thinking: false, —
+ * и смотрим задержку и пришёл ли tool_calls.
+ */
+const TOOLS_CANDIDATES = ['qwen3.7-plus', 'qwen-plus-latest'];
 
 /**
  * Зрение (01.10): qwen-vl-max в списке Alibaba на отключение 10.10.2026.
@@ -34,7 +44,7 @@ const ALWAYS = ['qwen-plus', 'qwen3-vl-plus'];
  * модель, принявшая текст, может не принять снимок. Картинка — красный
  * квадрат 64×64 (у DashScope есть нижний порог размера снимка), ответ сверяется со словом «красн»/«red».
  */
-const VISION_CANDIDATES = ['qwen-vl-max', 'qwen3-vl-plus', 'qwen3-vl-flash', 'qwen-vl-plus', 'qwen-vl-max-latest'];
+const VISION_CANDIDATES = ['qwen3.7-plus', 'qwen-vl-max', 'qwen3-vl-plus', 'qwen3-vl-flash', 'qwen-vl-plus', 'qwen-vl-max-latest'];
 const RED_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAb0lEQVR4nO3PAQkAAAyEwO9feoshgnABdLep8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3IPanc8OLDQitxAAAAAElFTkSuQmCC';
 /** Сколько сильнейших текстовых моделей каталога опрашивать. */
 const TOP_N = 25;
@@ -71,7 +81,11 @@ async function pingVision(base: string, key: string, model: string): Promise<str
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
       body: JSON.stringify({
         model,
-        max_tokens: 20,
+        // Как живой путь зрения (lib/ai/providers, visionChatBody и
+        // qwenThinkingOff): гибридная модель с рассуждением потратила бы 20
+        // токенов на мысли и не назвала цвет — проба записала бы «не видит».
+        max_tokens: 600,
+        ...qwenThinkingOff(model),
         messages: [{ role: 'user', content: [
           { type: 'image_url', image_url: { url: `data:image/png;base64,${RED_PNG}` } },
           { type: 'text', text: 'Какого цвета этот квадрат? Одно слово.' },
@@ -89,6 +103,46 @@ async function pingVision(base: string, key: string, model: string): Promise<str
     const said = typeof text === 'string' ? text.trim().slice(0, 40) : '';
     const sees = /красн|red/i.test(said);
     return `${sees ? 'ВИДИТ' : 'ОТВЕТИЛ, НО НЕ ТО'} (${ms} мс): «${said}»`;
+  } catch (err) {
+    return `сеть не дошла — ${err instanceof Error ? err.message : String(err)}`;
+  }
+}
+
+const SAFETY_TOOL = {
+  type: 'function',
+  function: {
+    name: 'get_safety_status',
+    description: 'Текущие предупреждения МЧС и статус вулканов Камчатки для места.',
+    parameters: { type: 'object', properties: { place: { type: 'string', description: 'Место' } }, required: ['place'] },
+  },
+};
+
+async function pingTools(base: string, key: string, model: string, thinking: 'default' | 'off'): Promise<string> {
+  const started = Date.now();
+  try {
+    const body: Record<string, unknown> = {
+      model,
+      max_tokens: 200,
+      tools: [SAFETY_TOOL],
+      messages: [{ role: 'user', content: 'Безопасно ли сегодня идти на Авачинский вулкан?' }],
+    };
+    if (thinking === 'off') body.enable_thinking = false;
+    const r = await fetch(`${base}/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(60_000),
+    });
+    const b = await r.text();
+    const ms = Date.now() - started;
+    if (!r.ok) {
+      const code = b.match(/"code"\s*:\s*"([^"]{1,60})"/)?.[1] ?? '';
+      return `HTTP ${r.status} ${code} — ${short(b)}`;
+    }
+    const msg = (JSON.parse(b) as { choices?: Array<{ message?: { tool_calls?: Array<{ function?: { name?: string } }>; reasoning_content?: unknown } }> }).choices?.[0]?.message;
+    const call = msg?.tool_calls?.[0]?.function?.name ?? null;
+    const reasoned = typeof msg?.reasoning_content === 'string' && msg.reasoning_content.length > 0;
+    return `${call ? `ЗОВЁТ ${call}` : 'ИНСТРУМЕНТ НЕ ЗВАН'} (${ms} мс), рассуждение: ${reasoned ? 'есть' : 'нет'}`;
   } catch (err) {
     return `сеть не дошла — ${err instanceof Error ? err.message : String(err)}`;
   }
@@ -121,6 +175,11 @@ async function main(): Promise<number> {
     console.log(`  ${region} зрение в каталоге (${vlInCatalog.length}): ${vlInCatalog.join(', ') || 'нет'}`);
     for (const model of [...new Set([...VISION_CANDIDATES, ...vlInCatalog.filter((m) => !/\d{4}-\d{2}-\d{2}|realtime|thinking|ocr|captioner/.test(m))])]) {
       console.log(`  ${region} зрение ${model}: ${await pingVision(base, raw, model)}`);
+    }
+    for (const model of TOOLS_CANDIDATES) {
+      for (const mode of ['default', 'off'] as const) {
+        console.log(`  ${region} инструмент ${model} (thinking ${mode}): ${await pingTools(base, raw, model, mode)}`);
+      }
     }
     const top = classifyModels(ids).filter((m) => m.eligible).slice(0, TOP_N).map((m) => m.id);
     const models = [...new Set([...ALWAYS, ...top])];

@@ -40,27 +40,32 @@ describe('что считается исчерпанной бесплатной 
 
 describe('кто замещает модель', () => {
   const CATALOG = [
-    'qwen-plus', 'qwen-plus-latest', 'qwen-plus-2025-07-28', 'qwen-plus-2025-09-11',
-    'qwen-plus-character', 'qwen-plus-character-ja', 'qwen-max', 'qwen3.8-max', 'qwen3.8-max-0902',
+    // 22.12: модель цикла — qwen3.7-plus; семейство qwen-plus целиком уходит
+    // 01.03.2027 (lib/ai/qwen-retired), поэтому образец — новая модель.
+    'qwen3.7-plus', 'qwen3.7-plus-latest', 'qwen3.5-plus', 'qwen3.5-plus-latest',
+    'qwen3.5-plus-2026-02-15', 'qwen3.5-plus-2026-04-20',
+    'qwen3.7-plus-character', 'qwen3.7-plus-character-ja', 'qwen3.7-max', 'qwen3.8-max', 'qwen3.8-max-0902',
     'qwen3x8-max-latest',
   ];
 
   it('алиас -latest первым, затем снимки от свежих к старым', () => {
-    const catalog = [...CATALOG, 'qwen-plus-2026-01-15', 'qwen-plus-2026-03-01'];
-    expect(freeQuotaSiblings('qwen-plus', catalog)).toEqual([
-      'qwen-plus-latest', 'qwen-plus-2026-03-01', 'qwen-plus-2026-01-15',
+    const catalog = [...CATALOG, 'qwen3.7-plus-2026-05-26', 'qwen3.7-plus-2026-08-01'];
+    expect(freeQuotaSiblings('qwen3.7-plus', catalog)).toEqual([
+      'qwen3.7-plus-latest', 'qwen3.7-plus-2026-08-01', 'qwen3.7-plus-2026-05-26',
     ]);
   });
 
-  it('снимки, которые Alibaba отключает 10.10.2026, заменой не становятся', () => {
-    // qwen-plus-2025-09-11 и -2025-07-28 — в уведомлении id=2009.
-    expect(freeQuotaSiblings('qwen-plus', CATALOG)).toEqual(['qwen-plus-latest']);
+  it('снимки, которые Alibaba отключает, заменой не становятся', () => {
+    // qwen3.5-plus-2026-02-15 и -2026-04-20 уходят 19.01.2027 (письмо Alibaba 21.12).
+    expect(freeQuotaSiblings('qwen3.5-plus', CATALOG)).toEqual(['qwen3.5-plus-latest']);
+    // А семейство qwen-plus уходит целиком: замены у него нет.
+    expect(freeQuotaSiblings('qwen-plus', ['qwen-plus', 'qwen-plus-latest', 'qwen-plus-2025-12-01'])).toEqual([]);
   });
 
   it('только та же модель: не ролевая, не другой тир', () => {
-    const s = freeQuotaSiblings('qwen-plus', CATALOG);
-    expect(s).not.toContain('qwen-plus-character');
-    expect(s).not.toContain('qwen-max');
+    const s = freeQuotaSiblings('qwen3.7-plus', CATALOG);
+    expect(s).not.toContain('qwen3.7-plus-character');
+    expect(s).not.toContain('qwen3.7-max');
   });
 
   it('короткий снимок вида -0902 — тоже снимок; точка в имени не шаблон', () => {
@@ -120,32 +125,32 @@ describe('живой путь обходит исчерпанную модель
     vi.unstubAllGlobals();
   });
 
-  it('цикл инструментов: qwen-plus без квоты → тот же вызов идёт на qwen-plus-latest', async () => {
-    const { fetchMock, asked } = gateway(['qwen-plus'], ['qwen-plus', 'qwen-plus-latest', 'qwen-max']);
+  it('цикл инструментов: qwen3.7-plus без квоты → тот же вызов идёт на qwen3.7-plus-2026-05-26', async () => {
+    const { fetchMock, asked } = gateway(['qwen3.7-plus'], ['qwen3.7-plus', 'qwen3.7-plus-2026-05-26', 'qwen3.8-max']);
     vi.stubGlobal('fetch', fetchMock);
     const { callQwenWithTools } = await import('@/lib/ai/providers');
     const qfq = await import('@/lib/ai/qwen-free-quota');
     qfq.resetFreeQuotaMarks();
 
     const first = await callQwenWithTools([{ role: 'user', content: 'где медведи?' }], []);
-    expect(first?.content).toBe('ответ qwen-plus-latest');
-    expect(asked).toEqual(['qwen-plus', 'qwen-plus-latest']);
+    expect(first?.content).toBe('ответ qwen3.7-plus-2026-05-26');
+    expect(asked).toEqual(['qwen3.7-plus', 'qwen3.7-plus-2026-05-26']);
 
     // Второе сообщение человека — сразу в живую модель, без стука в стену.
     const second = await callQwenWithTools([{ role: 'user', content: 'а погода?' }], []);
-    expect(second?.content).toBe('ответ qwen-plus-latest');
-    expect(asked).toEqual(['qwen-plus', 'qwen-plus-latest', 'qwen-plus-latest']);
+    expect(second?.content).toBe('ответ qwen3.7-plus-2026-05-26');
+    expect(asked).toEqual(['qwen3.7-plus', 'qwen3.7-plus-2026-05-26', 'qwen3.7-plus-2026-05-26']);
   });
 
   it('цикл инструментов: квота кончилась у всех замен — null, ступень уступает следующей', async () => {
-    const { fetchMock } = gateway(['qwen-plus', 'qwen-plus-latest'], ['qwen-plus', 'qwen-plus-latest']);
+    const { fetchMock } = gateway(['qwen3.7-plus', 'qwen3.7-plus-2026-05-26'], ['qwen3.7-plus', 'qwen3.7-plus-2026-05-26']);
     vi.stubGlobal('fetch', fetchMock);
     const { callQwenWithTools } = await import('@/lib/ai/providers');
     const qfq = await import('@/lib/ai/qwen-free-quota');
     qfq.resetFreeQuotaMarks();
 
     expect(await callQwenWithTools([{ role: 'user', content: 'ping' }], [])).toBeNull();
-    expect(qfq.exhaustedModels()).toEqual(['qwen-plus', 'qwen-plus-latest']);
+    expect(qfq.exhaustedModels()).toEqual(['qwen3.7-plus', 'qwen3.7-plus-2026-05-26']);
   });
 
   it('callQwen: сильнейшая без квоты → следующая по силе', async () => {

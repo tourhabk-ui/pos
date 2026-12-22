@@ -112,13 +112,13 @@ describe('запрос пробы', () => {
 describe('замер Qwen: модель ноги и её замена с отдельной квотой', () => {
   it('основная в отказе квоты, замена зовёт инструмент — обе строки, каждая своим именем', async () => {
     process.env.DASHSCOPE_API_KEY = 'test-dashscope';
-    process.env.QWEN_MODEL = 'qwen-plus';
+    process.env.QWEN_MODEL = 'qwen3.7-plus';
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       if (String(url).endsWith('/models')) {
-        return new Response(JSON.stringify({ data: [{ id: 'qwen-plus' }, { id: 'qwen-plus-latest' }, { id: 'qwen-max' }] }), { status: 200 });
+        return new Response(JSON.stringify({ data: [{ id: 'qwen3.7-plus' }, { id: 'qwen3.7-plus-2026-05-26' }, { id: 'qwen3.8-max' }] }), { status: 200 });
       }
       const body = JSON.parse(String(init?.body));
-      if (body.model === 'qwen-plus') {
+      if (body.model === 'qwen3.7-plus') {
         return new Response(JSON.stringify({ error: { message: 'The free quota has been exhausted.' } }), { status: 403 });
       }
       return new Response(JSON.stringify({
@@ -127,11 +127,14 @@ describe('замер Qwen: модель ноги и её замена с отд�
     });
     vi.stubGlobal('fetch', fetchMock);
     const rows = await probeQwenTools();
-    expect(rows.map((r) => [r.model, r.status])).toEqual([['qwen-plus', 'http_error'], ['qwen-plus-latest', 'success']]);
+    expect(rows.map((r) => [r.model, r.status])).toEqual([['qwen3.7-plus', 'http_error'], ['qwen3.7-plus-2026-05-26', 'success']]);
     expect(rows[0].error).toMatch(/free quota/);
     expect(rows[1].answer_preview).toBe('инструмент позван: get_safety_status');
     const chat = fetchMock.mock.calls.filter((c) => String(c[0]).endsWith('/chat/completions'));
-    expect(JSON.parse(String((chat[1] as unknown as [string, RequestInit])[1].body)).tools).toEqual([YANDEX_TOOLS_PROBE_TOOL]);
+    const sent = JSON.parse(String((chat[1] as unknown as [string, RequestInit])[1].body));
+    expect(sent.tools).toEqual([YANDEX_TOOLS_PROBE_TOOL]);
+    // 22.12: у гибридной qwen3.7-plus рассуждение выключено, как на живом пути.
+    expect(sent.enable_thinking).toBe(false);
   });
 
   it('без ключа — «нечем спросить», сеть не трогается', async () => {

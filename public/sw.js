@@ -167,8 +167,8 @@ const FIELD_URLS = [
   // Воркер MapLibre и его соседний модуль (аудит PWA 20.12): в Chromium
   // модуль-воркер из blob: при первой загрузке может не попасть под fetch SW,
   // и без прекэша карта офлайн падала с Worker failed to load.
-  '/vendor/maplibre-gl/6.20.0/maplibre-gl-worker.mjs',
-  '/vendor/maplibre-gl/6.20.0/maplibre-gl-shared.mjs',
+  '/vendor/maplibre-gl/6.22.0/maplibre-gl-worker.mjs',
+  '/vendor/maplibre-gl/6.22.0/maplibre-gl-shared.mjs',
   // Главная — стартовый экран приложения с 01.10 (решение владельца: ставят
   // из города, чтобы проверить «что сегодня»; пустой полевой экран без
   // маршрута выглядел сломанным). С повторами, как и полевой вход: промах
