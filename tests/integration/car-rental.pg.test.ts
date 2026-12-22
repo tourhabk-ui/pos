@@ -68,6 +68,7 @@ const EXPEDITION_DACHNYE = join(process.cwd(), 'migrations', '1412_laguna_expedi
 const DACHNYE_VEZDEKHOD = 'lagexp-dachnye-goryachie-istochniki-na-vezdekhode-sever-truck';
 const EXPEDITION_NEW = join(process.cwd(), 'migrations', '1413_laguna_expedition_new_tours.sql');
 /** Сверка четырёх туров с сайтом 02.12 (отчёт наблюдения, переслан владельцем 02.12). */
+const EXPEDITION_2212 = join(process.cwd(), 'migrations', '1566_laguna_expedition_site_check_2212.sql');
 const EXPEDITION_0212 = join(process.cwd(), 'migrations', '1535_laguna_expedition_site_check_0212.sql');
 /** Тур «евражки», вернувшийся на витрину после 1408 и снятый снова 10.12 (1546, #4234). */
 const EXPEDITION_EVRAZHKI = join(process.cwd(), 'migrations', '1546_laguna_expedition_evrazhki_unpublished.sql');
@@ -455,7 +456,7 @@ withPg('прокат автомобилей на настоящем PostgreSQL',
       expect(n!.n).toBe(40);
     });
 
-    it('1408: архивные туры не на витрине, но целы; цена «оленей» 9 000 с датой сверки; повтор и правка оператора', async () => {
+    it('1408: архивные туры не на витрине, но целы; цена «оленей» — последней сверки (1566); повтор и правка оператора', async () => {
       const { publicTourSql } = await import('@/lib/tours/public-visibility');
       const archived = await pool.query<{ slug: string; pub: boolean; active: boolean; deleted: boolean }>(
         `SELECT t.slug, (${publicTourSql('t')}) AS pub, t.is_active AS active, t.deleted_at IS NOT NULL AS deleted
@@ -470,8 +471,8 @@ withPg('прокат автомобилей на настоящем PostgreSQL',
            FROM operator_tours t WHERE t.slug = 'lagexp-pitomnik-ezdovykh-sobak-snezhnye-psy'`,
       )).rows[0]!;
       const d = await deer();
-      expect(Number(d.price)).toBe(9000);
-      expect(d.note.startsWith('Цена от 9 000 ₽ за человека по сайту оператора на 08.11.2026.')).toBe(true);
+      expect(Number(d.price)).toBe(11000);
+      expect(d.note.startsWith('Цена от 11 000 ₽ за человека по сайту оператора на 22.12.2026.')).toBe(true);
       expect(d.note).not.toContain('8 500');
       expect(d.pub).toBe(true);
 
@@ -693,6 +694,75 @@ withPg('прокат автомобилей на настоящем PostgreSQL',
       await pool.query(`UPDATE operator_tours SET description = 'Своё описание оператора: 120 неутомимых хаски.', price_note = $2 WHERE slug = $1`, [DEER, noteBefore]);
       expect((await run()).some((m) => m.includes('[1535] описание тура 40935 не заменено'))).toBe(true);
       expect(await tour(DEER)).toMatchObject({ descr: 'Своё описание оператора: 120 неутомимых хаски.', note: noteBefore });
+    });
+
+    it('1566: сверка 22.12 — пять цен с подписью, доплаты облётов, 10 км; повтор, правка оператора и правка на проверке не перетираются', async () => {
+      interface Row { id: string; op: string; price: string; note: string; descr: string; extra: string[] }
+      const tour = async (slug: string): Promise<Row> => (await pool.query<Row>(
+        `SELECT id::text AS id, operator_id::text AS op, base_price::text AS price, price_note AS note, description AS descr, not_included AS extra
+           FROM operator_tours WHERE slug = $1`, [slug],
+      )).rows[0]!;
+      const run = async (): Promise<string[]> => {
+        const notices: string[] = [];
+        const client = await pool.connect();
+        try {
+          client.on('notice', (n) => notices.push(String(n.message)));
+          await client.query(readFileSync(EXPEDITION_2212, 'utf8'));
+        } finally {
+          client.release();
+        }
+        return notices.filter((m) => m.startsWith('[1566]'));
+      };
+      const HORSE = 'lagexp-konnaya-progulka';
+      const SPIRIT = 'lagexp-dukh-kamchatki';
+      const DEER = 'lagexp-pitomnik-ezdovykh-sobak-snezhnye-psy';
+      const MUTNOVSKY = 'lagexp-obljot-vulkanov-vilyuchinskij-mutnovskij-i-gorelyj-vertoljotnaya-ekskursiya';
+      const BAY = 'lagexp-obljot-avachinskoj-bukhty-i-avachinskogo-vulkana-timonovskie-istochniki';
+      const PRICES: [string, number, string][] = [
+        [HORSE, 6500, '6 500'], [SPIRIT, 8000, '8 000'], [DEER, 11000, '11 000'], [MUTNOVSKY, 64000, '64 000'], [BAY, 69000, '69 000'],
+      ];
+      // Цену «оленей» выше по файлу меняла сцена 1408 — возвращаем состояние до сверки.
+      await pool.query(`UPDATE operator_tours SET base_price = 9000,
+          price_note = replace(price_note, 'Цена от 11 000 ₽ за человека по сайту оператора на 22.12.2026.', 'Цена от 9 000 ₽ за человека по сайту оператора на 08.11.2026.')
+        WHERE slug = $1`, [DEER]);
+      expect(await run()).toEqual([]);
+      for (const [slug, price, words] of PRICES) {
+        const t = await tour(slug);
+        expect(Number(t.price), slug).toBe(price);
+        expect(t.note.startsWith(`Цена от ${words} ₽ за человека по сайту оператора на 22.12.2026.`), slug).toBe(true);
+      }
+      expect((await tour(HORSE)).descr).toContain('Протяженность маршрута: 10 км');
+      const extra = (await tour(MUTNOVSKY)).extra.join('\n');
+      expect(extra).toContain('Ксудач - 5 000 руб.');
+      expect(extra).toContain('на Вилючинском перевале (цену называет оператор)');
+      for (const slug of [MUTNOVSKY, BAY]) {
+        const lines = (await tour(slug)).extra.join('\n');
+        expect(lines, slug).toContain('до 4-х человек - 3 500 руб.');
+        expect(lines, slug).not.toMatch(/9 000 руб|10 000 руб/);
+      }
+
+      const all = async () => JSON.stringify(await Promise.all(PRICES.map(([slug]) => tour(slug))));
+      const snapshot = await all();
+      expect(await run()).toEqual([]);
+      expect(await all()).toBe(snapshot);
+
+      // Оператор сменил цену сам — не трогается, и это названо.
+      await pool.query(`UPDATE operator_tours SET base_price = 7700 WHERE slug = $1`, [SPIRIT]);
+      expect(await run()).toEqual([expect.stringContaining('41179-dukh-kamchatki — 7700')]);
+      expect(Number((await tour(SPIRIT)).price)).toBe(7700);
+
+      // Прежняя цена, но правка оператора ждёт проверки — сверка её не обгоняет.
+      await pool.query(`UPDATE operator_tours SET base_price = 7000 WHERE slug = $1`, [SPIRIT]);
+      const spirit = await tour(SPIRIT);
+      const { rows: [edit] } = await pool.query<{ id: string }>(
+        `INSERT INTO operator_tour_edits (tour_id, partner_id, patch) VALUES ($1::bigint, $2::uuid, '{"base_price": 7500}'::jsonb) RETURNING id::text`,
+        [spirit.id, spirit.op],
+      );
+      await run();
+      expect(Number((await tour(SPIRIT)).price)).toBe(7000);
+      await pool.query(`UPDATE operator_tour_edits SET moderation_status = 'rejected' WHERE id = $1::uuid`, [edit!.id]);
+      await run();
+      expect(Number((await tour(SPIRIT)).price)).toBe(8000);
     });
 
     // Последним: портит телефон «Лагуны Прокат» в базе этого файла.
