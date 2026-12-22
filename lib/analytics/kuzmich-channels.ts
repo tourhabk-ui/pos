@@ -47,8 +47,8 @@ export interface TrendRow { day: string; telegram: number; max: number; web: num
 
 export const MESSENGER_CHANNELS_SQL = `
   SELECT CASE WHEN platform IN ('max', 'whatsapp') THEN platform ELSE 'telegram' END AS channel,
-         COUNT(DISTINCT chat_id) FILTER (WHERE role = 'user' AND created_at >= NOW() - INTERVAL '${CHANNEL_DAYS} days')::int AS chats,
-         COUNT(*) FILTER (WHERE role = 'user' AND created_at >= NOW() - INTERVAL '${CHANNEL_DAYS} days')::int AS msgs,
+         COUNT(DISTINCT chat_id) FILTER (WHERE role = 'user' AND created_at >= NOW() - INTERVAL '1 day' * ${CHANNEL_DAYS})::int AS chats,
+         COUNT(*) FILTER (WHERE role = 'user' AND created_at >= NOW() - INTERVAL '1 day' * ${CHANNEL_DAYS})::int AS msgs,
          to_json(MAX(created_at) FILTER (WHERE role = 'user'))#>>'{}' AS last
     FROM tg_conversations
    WHERE mode IS DISTINCT FROM 'admin'
@@ -56,8 +56,8 @@ export const MESSENGER_CHANNELS_SQL = `
 
 export const WEB_CHANNELS_SQL = `
   SELECT ${WEB_CHAT_SOURCE_SQL} AS channel,
-         COUNT(*) FILTER (WHERE updated_at >= NOW() - INTERVAL '${CHANNEL_DAYS} days')::int AS chats,
-         COALESCE(SUM(user_message_count) FILTER (WHERE updated_at >= NOW() - INTERVAL '${CHANNEL_DAYS} days'), 0)::int AS msgs,
+         COUNT(*) FILTER (WHERE updated_at >= NOW() - INTERVAL '1 day' * ${CHANNEL_DAYS})::int AS chats,
+         COALESCE(SUM(user_message_count) FILTER (WHERE updated_at >= NOW() - INTERVAL '1 day' * ${CHANNEL_DAYS}), 0)::int AS msgs,
          to_json(MAX(updated_at))#>>'{}' AS last
     FROM chat_sessions
    WHERE user_message_count > 0
@@ -65,8 +65,8 @@ export const WEB_CHANNELS_SQL = `
 
 export const A2A_CHANNEL_SQL = `
   SELECT agent, ua_family, is_self,
-         COUNT(DISTINCT COALESCE(context_key, 'row:' || id::text)) FILTER (WHERE created_at >= NOW() - INTERVAL '${CHANNEL_DAYS} days')::int AS chats,
-         COUNT(*) FILTER (WHERE created_at >= NOW() - INTERVAL '${CHANNEL_DAYS} days')::int AS msgs,
+         COUNT(DISTINCT COALESCE(context_key, 'row:' || id::text)) FILTER (WHERE created_at >= NOW() - INTERVAL '1 day' * ${CHANNEL_DAYS})::int AS chats,
+         COUNT(*) FILTER (WHERE created_at >= NOW() - INTERVAL '1 day' * ${CHANNEL_DAYS})::int AS msgs,
          to_json(MAX(created_at))#>>'{}' AS last
     FROM a2a_dialogs
    GROUP BY 1, 2, 3`;
@@ -77,11 +77,11 @@ export const CHANNEL_TREND_SQL = `
     SELECT (created_at AT TIME ZONE 'Asia/Kamchatka')::date AS day,
            CASE WHEN platform IN ('max', 'whatsapp') THEN platform ELSE 'telegram' END AS channel, 1 AS n
       FROM tg_conversations
-     WHERE role = 'user' AND mode IS DISTINCT FROM 'admin' AND created_at >= NOW() - INTERVAL '${TREND_DAYS} days'
+     WHERE role = 'user' AND mode IS DISTINCT FROM 'admin' AND created_at >= NOW() - INTERVAL '1 day' * ${TREND_DAYS}
     UNION ALL
     SELECT (updated_at AT TIME ZONE 'Asia/Kamchatka')::date, ${WEB_CHAT_SOURCE_SQL}, user_message_count
       FROM chat_sessions
-     WHERE updated_at >= NOW() - INTERVAL '${TREND_DAYS} days'
+     WHERE updated_at >= NOW() - INTERVAL '1 day' * ${TREND_DAYS}
   )
   SELECT to_char(day, 'DD.MM') AS day,
          COALESCE(SUM(n) FILTER (WHERE channel = 'telegram'), 0)::int AS telegram,
