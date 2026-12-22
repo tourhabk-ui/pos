@@ -64,9 +64,9 @@ const INCLUSIVE_RE = new RegExp(
  * Оборота два: «на N месяца» (последний день диапазона) и каждое «до N месяца
  * включительно» (#4499): «объявленная до 19 декабря включительно продлена до
  * 23 декабря включительно» даёт оба дня, а срок выбирает вызывающий.
- * Год, названный у одной даты, относится и к остальным датам заголовка без
- * года (ревью #4502): «на 5 декабря 2025 г. … до 7 декабря включительно» —
- * оба дня 2025-го, иначе старое выглядело бы действующим.
+ * Год, названный у одной даты, — опора для остальных дат заголовка без года
+ * (ревью #4502): «на 5 декабря 2025 г. … до 7 декабря включительно» — оба дня
+ * 2025-го, иначе старое выглядело бы действующим.
  */
 function namedDayEnds(title: string, publishedAt: Date): number[] {
   if (Number.isNaN(publishedAt.getTime())) return [];
@@ -77,10 +77,15 @@ function namedDayEnds(title: string, publishedAt: Date): number[] {
   for (const incl of lower.matchAll(INCLUSIVE_RE)) {
     found.push({ day: Number(incl[1]), month: incl[2]!, year: incl[3] });
   }
-  const namedYear = found.find((f) => f.year !== undefined)?.year;
+  // Дата с годом — опора для дат без года: их год считается от неё с тем же
+  // переходом через Новый год, что и от даты публикации («на 30 декабря
+  // 2026 г. … до 2 января включительно» — 2 января 2027-го, а не 2026-го).
+  const anchored = found.find((f) => f.year !== undefined);
+  const anchorEnd = anchored ? dayEndUtc(anchored.day, anchored.month, anchored.year, publishedAt) : null;
+  const anchor = anchorEnd === null ? publishedAt : new Date(anchorEnd);
   const ends: number[] = [];
   for (const f of found) {
-    const end = dayEndUtc(f.day, f.month, f.year ?? namedYear, publishedAt);
+    const end = dayEndUtc(f.day, f.month, f.year, f.year === undefined ? anchor : publishedAt);
     if (end !== null) ends.push(end);
   }
   return ends;
