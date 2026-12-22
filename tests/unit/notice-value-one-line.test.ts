@@ -37,7 +37,7 @@ import { notifyNewStayBooking } from '@/lib/notifications/stay-booking';
 import { notifyNewGearRental } from '@/lib/notifications/gear-rental';
 import { adminEscalationAlert } from '@/lib/leads/followup-notice';
 import { managerTookText } from '@/lib/requests/offer-asks-text';
-import { managerUndeliveredText } from '@/lib/requests/answer-notice-text';
+import { managerUndeliveredText, type OffersBlock } from '@/lib/requests/answer-notice-text';
 import { createBooking } from '@/lib/kuzmich/core';
 import { stayRequestTexts } from '@/lib/stay/stay-request';
 import { notifyPartnerOfChatMessageQuietly } from '@/lib/notifications/chat-message';
@@ -125,11 +125,16 @@ describe('своя строка телефона в уведомление не 
       'no_consent', {} as Parameters<typeof adminEscalationAlert>[2], 'https://vedarai.ru/x',
     ),
     'другая компания взяла': () => managerTookText(
-      { leadId: ID, partnerName: 'Компания', tourTitle: 'Горелый', price: null, date: '2027-07-01', people: 2, url: 'https://vedarai.ru/x', tried: [] },
+      { leadId: ID, partnerName: X('Компания'), tourTitle: X('Горелый'), price: X('10 000 ₽'), date: '2027-07-01', people: 2, url: 'https://vedarai.ru/x', tried: [] },
       { name: X('Иван'), phone: PHONE },
     ),
     'ответ не дошёл': () => managerUndeliveredText(
-      { leadId: ID, kind: 'tour', tourTitle: 'Горелый', date: '2027-07-01', people: 2, operatorName: 'Компания', answer: 'confirm', reason: null } as unknown as Parameters<typeof managerUndeliveredText>[0],
+      { leadId: ID, kind: 'tour', tourTitle: X('Горелый'), date: '2027-07-01', people: 2, operatorName: X('Компания'), answer: 'no_seats', reason: null } as unknown as Parameters<typeof managerUndeliveredText>[0],
+      { name: X('Иван'), phone: PHONE }, [], [],
+      { kind: 'offers', placeName: X('Горелый'), placeUrl: 'https://vedarai.ru/x', more: 0, offers: [{ partnerName: X('Другая'), title: X('Тур'), price: null, seats: 'calendar', url: 'https://vedarai.ru/y' }] } as unknown as OffersBlock,
+    ),
+    'ответ перевозчика не дошёл': () => managerUndeliveredText(
+      { leadId: ID, kind: 'charter', vehicleTitle: X('Горелый'), vehicleFrom: '2027-07-01', operatorName: X('Перевозчик'), answer: 'decline', reason: null, tourTitle: null, date: null, people: 2 } as unknown as Parameters<typeof managerUndeliveredText>[0],
       { name: X('Иван'), phone: PHONE }, [], [],
     ),
   };
@@ -193,6 +198,17 @@ it('название и причина — тоже одной строкой: �
   for (const [name, t] of Object.entries(texts)) {
     expect(t, name).toContain('Горелый');
     expect(screenLines(t).filter((l) => /^Тел/.test(l)), `${name}: ${t}`).toEqual([]);
+  }
+});
+
+it('сообщения о заявке: у каждого значения приведение к строке, а не только у имени и телефона', () => {
+  // Файлы, где каждое значение — одна строка. Сырой escapeHtml здесь — своя строка рядом с настоящим телефоном.
+  const flat = ['answer-notice-text', 'offer-asks-text', 'cancel-request', 'my-trip-date', 'my-trip-cancel'].map((f) => `lib/requests/${f}.ts`)
+    .concat(['stay-request', 'owner-answer', 'owner-silence-notice', 'other-stays-notice'].map((f) => `lib/stay/${f}.ts`));
+  for (const f of flat) {
+    const src = readFileSync(f, 'utf8');
+    expect(src, f).toContain('escapeLine(');
+    expect(src, f).not.toMatch(/\bescapeHtml\b/);
   }
 });
 

@@ -43,7 +43,7 @@
 import { pool } from '@/lib/db-pool';
 import { getPublicBaseUrl } from '@/lib/config';
 import { logText } from '@/lib/log/log-text';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeLine } from '@/lib/text/escape-html';
 import { recordSourceEventQuietly, statusChangeTitle } from '@/lib/crm/events';
 import { ANSWERED_SQL } from '@/lib/requests/my-trip-date';
 import { MY_TRIP_CLOSED_BOOKING } from '@/lib/requests/my-trip-ask';
@@ -243,7 +243,7 @@ interface CancelFacts { title: string; date: string | null; people: number | nul
 
 function factsLine(f: CancelFacts): string {
   return [
-    `Тур «${escapeHtml(f.title)}»`,
+    `Тур «${escapeLine(f.title)}»`,
     f.date && ISO_DAY.test(f.date) ? ruDate(f.date) : null,
     f.people && f.people > 0 ? `участников ${f.people}` : null,
   ].filter(Boolean).join(', ');
@@ -290,7 +290,7 @@ export function managerCancelText(
       : 'Оператору сообщить не удалось — передайте ему просьбу: заявка (и бронь, если она заведена) пока действует.';
   return [
     `<b>${what}</b>`,
-    `Заявка <code>${escapeHtml(leadId)}</code>: ${factsLine(f)}.`,
+    `Заявка <code>${escapeLine(leadId)}</code>: ${factsLine(f)}.`,
     ...(agent ? ['Передал ИИ-агент клиента, клиент подтвердил на странице Ведара.'] : []),
     tail,
   ].join('\n');

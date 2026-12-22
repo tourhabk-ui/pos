@@ -26,7 +26,7 @@
  */
 import { pool } from '@/lib/db-pool';
 import { logText } from '@/lib/log/log-text';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeLine } from '@/lib/text/escape-html';
 import { signPayload } from '@/lib/chat-cabinet/signed-payload';
 import { kamchatkaToday } from '@/lib/seat-requests/core';
 import { myTripCancelYesPayload, parseMyTripCancel } from '@/lib/requests/my-trip-ask';
@@ -87,7 +87,7 @@ const reply = (text: string, buttons: ChatReply['buttons'] = []): ChatReply => (
 function headOf(lead: CancelLeadRow): string {
   const date = lead.booking_date ?? lead.date;
   return [
-    `Тур «${escapeHtml(lead.tour_title ?? 'тур заявки')}»`,
+    `Тур «${escapeLine(lead.tour_title ?? 'тур заявки')}»`,
     date && ISO_DAY.test(date) ? ruDate(date) : null,
     lead.participants && lead.participants > 0 ? `участников ${lead.participants}` : null,
   ].filter(Boolean).join(', ');

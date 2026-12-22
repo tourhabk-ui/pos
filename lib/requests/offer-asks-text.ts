@@ -11,8 +11,7 @@
  * tests/unit/offer-asks.test.ts.
  */
 import { signPayload } from '@/lib/chat-cabinet/signed-payload';
-import { oneLine } from '@/lib/security/one-line';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeLine } from '@/lib/text/escape-html';
 
 export type OfferAskAnswer = 'take' | 'decline';
 
@@ -63,8 +62,8 @@ export interface OfferAskFacts {
 export function offerAskText(a: OfferAskFacts): string {
   return [
     '<b>Вопрос от Ведара — это не заявка</b>',
-    `Человеку отказала другая компания: тур к месту «${escapeHtml(a.placeName)}» на ${ruDay(a.date)}, ${a.people} чел.`,
-    `У вас к этому месту есть тур «${escapeHtml(a.tourTitle)}». Возьмёте на эту дату?`,
+    `Человеку отказала другая компания: тур к месту «${escapeLine(a.placeName)}» на ${ruDay(a.date)}, ${a.people} чел.`,
+    `У вас к этому месту есть тур «${escapeLine(a.tourTitle)}». Возьмёте на эту дату?`,
     'Имени и телефона в вопросе нет. Ответите «Беру» — человек увидит, что ваша компания готова его принять, и сам оставит вам заявку. '
       + 'Ответите «Не могу» — в его списке вашей компании не будет.',
     'Такой же вопрос получили другие компании с турами к этому месту — всем сразу, по общему правилу.',
@@ -101,7 +100,7 @@ export function offerAskReplyText(o: OfferAskOutcome): string {
   switch (o.state) {
     case 'took':
       if (o.told === 'max' || o.told === 'telegram') {
-        return `Записал: «Беру». Человеку сообщено в ${o.told === 'max' ? 'MAX' : 'Telegram'}: ваша компания готова принять его ${ruDay(o.date)} — тур «${escapeHtml(o.tourTitle)}». ${ASK_LATER}`;
+        return `Записал: «Беру». Человеку сообщено в ${o.told === 'max' ? 'MAX' : 'Telegram'}: ваша компания готова принять его ${ruDay(o.date)} — тур «${escapeLine(o.tourTitle)}». ${ASK_LATER}`;
       }
       if (o.told === 'manager') {
         return `Записал: «Беру». Сообщить человеку в чат не удалось или чата у него нет — ваш ответ передан менеджеру Ведара, чтобы он сообщил человеку; на странице заявки человека ответ тоже стоит. ${ASK_LATER}`;
@@ -140,11 +139,11 @@ export function offerTookText(a: {
   partnerName: string; tourTitle: string; price: string | null; date: string; people: number | null; url: string;
 }): string {
   // Число людей — до цены: строка кончается ценой, а не сокращением «чел.» с точкой.
-  const facts = `Тур «${escapeHtml(a.tourTitle)}»${a.people ? ` на ${a.people} чел.` : ''}, ${escapeHtml(a.price ?? 'цена не указана')}`;
+  const facts = `Тур «${escapeLine(a.tourTitle)}»${a.people ? ` на ${a.people} чел.` : ''}, ${escapeLine(a.price ?? 'цена не указана')}`;
   return [
-    `<b>Компания «${escapeHtml(a.partnerName)}» ответила Ведару: возьмёт вас ${ruDay(a.date)}</b>`,
+    `<b>Компания «${escapeLine(a.partnerName)}» ответила Ведару: возьмёт вас ${ruDay(a.date)}</b>`,
     `${facts}.`,
-    `Это ответ на вопрос Ведара, ещё не бронь. Заявку вы оставляете сами: ${escapeHtml(a.url)}`,
+    `Это ответ на вопрос Ведара, ещё не бронь. Заявку вы оставляете сами: ${escapeLine(a.url)}`,
     'Имя и телефон получит только эта компания.',
   ].join('\n');
 }
@@ -171,15 +170,15 @@ export function managerTookText(a: {
   tried: readonly string[];
 }, contact: { name: string | null; phone: string | null }): { text: string; stub: string } {
   const title = '<b>Другая компания ответила «Беру» — клиенту не сообщено, позвонить</b>';
-  const facts = `тур «${escapeHtml(a.tourTitle)}»${a.people ? ` на ${a.people} чел.` : ''}, ${escapeHtml(a.price ?? 'цена не указана')}`;
-  const what = `Заявка <code>${escapeHtml(a.leadId)}</code>: после отказа Ведар спросил другие компании. `
-    + `«${escapeHtml(a.partnerName)}» ответила: возьмёт ${ruDay(a.date)} — ${facts}.`;
+  const facts = `тур «${escapeLine(a.tourTitle)}»${a.people ? ` на ${a.people} чел.` : ''}, ${escapeLine(a.price ?? 'цена не указана')}`;
+  const what = `Заявка <code>${escapeLine(a.leadId)}</code>: после отказа Ведар спросил другие компании. `
+    + `«${escapeLine(a.partnerName)}» ответила: возьмёт ${ruDay(a.date)} — ${facts}.`;
   const text = [
     title,
     what,
-    `Это слово компании, ещё не бронь: заявку клиент оставляет ей сам — ${escapeHtml(a.url)}`,
-    `<b>Имя:</b> ${escapeHtml(oneLine(contact.name ?? 'не записано'))}`,
-    `<b>Телефон:</b> ${escapeHtml(oneLine(contact.phone ?? 'не записан'))}`,
+    `Это слово компании, ещё не бронь: заявку клиент оставляет ей сам — ${escapeLine(a.url)}`,
+    `<b>Имя:</b> ${escapeLine(contact.name ?? 'не записано')}`,
+    `<b>Телефон:</b> ${escapeLine(contact.phone ?? 'не записан')}`,
     `Почему письмо: ${triedChatsWords(a.tried)}.`,
     'На странице заявки клиента ответ компании стоит. ИИ-агенту клиента, если заявку создавал он, уведомление о «Беру» не уходит — он прочтёт ответ в статусе заявки.',
   ].join('\n');

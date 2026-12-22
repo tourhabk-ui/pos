@@ -20,8 +20,7 @@
  * Сторож: tests/unit/stay-request.test.ts.
  */
 
-import { escapeHtml } from '@/lib/text/escape-html';
-import { oneLine } from '@/lib/security/one-line';
+import { escapeLine } from '@/lib/text/escape-html';
 
 /** Сколько ночей можно спросить одной заявкой: больше — уже не заявка, а разговор. */
 export const MAX_REQUEST_NIGHTS = 60;
@@ -85,16 +84,16 @@ export function stayRequestTexts(m: StayRequestMessage): { text: string; ownerSt
       : `Цена за сутки на карточке: ${money(m.priceFrom)} ₽`)
     : null;
   const common = [
-    `<b>Заявка на жильё с Ведара: ${escapeHtml(m.accommodationName)}</b>`,
+    `<b>Заявка на жильё с Ведара: ${escapeLine(m.accommodationName)}</b>`,
     `Заезд: ${ruDate(m.checkIn)} · Выезд: ${ruDate(m.checkOut)} · ночей: ${m.nights}`,
     `Гостей: ${m.guests}`,
     price,
   ].filter(Boolean) as string[];
   const contacts = [
-    `Гость: ${escapeHtml(oneLine(m.guestName))}`,
-    `Телефон: ${escapeHtml(oneLine(m.guestPhone))}`,
-    m.comment ? `Комментарий: ${escapeHtml(oneLine(m.comment))}` : null,
-    ...(m.translation ?? []).map((l) => escapeHtml(oneLine(l))),
+    `Гость: ${escapeLine(m.guestName)}`,
+    `Телефон: ${escapeLine(m.guestPhone)}`,
+    m.comment ? `Комментарий: ${escapeLine(m.comment)}` : null,
+    ...(m.translation ?? []).map((l) => escapeLine(l)),
   ].filter(Boolean) as string[];
   // Под этим сообщением в MAX — три кнопки ответа (lib/stay/owner-answer,
   // 30.10) и «Ответить гостю» (1349). Слова — для хозяина, который с
