@@ -291,6 +291,11 @@ describe('свипер только готовит правку, отправл�
     expect(arg(issue, '--body')).toContain('git apply --index');
   });
 
+  it('обычный код проходит: русский, китайский, цена, кавычки, рамка в комментарии', () => {
+    const s = sweep({ pr: '42', agent: (cwd, w) => commitFix(cwd, w, { 'lib/x.ts': "// ── «Ёлки» — №5, 39\u00a0000\u202f₽, −5°, 堪察加, x² ≥ 3 → готово… O’Коннор ──\n\texport const x = `a`;\n" }) });
+    expect(said(s)[0], s.out).toContain('git apply --index');
+  });
+
   it('команды из комментария работают: патч ложится на упавший коммит целиком, с двоичным файлом и правами', () => {
     const s = sweep({
       pr: '42',
@@ -323,11 +328,19 @@ describe('свипер только готовит правку, отправл�
     // Обратных кавычек внутри нет — значит, из кода в разметку не выйти.
     expect(said(s)[0].split('\n')[0]).toBe('CI Sweeper подготовил правку: `правка  ## Готово <details>\' @team $(touch "$FAKE_DIR/pwn") \'id\' \\`');
     expect(existsSync(join(s.w.dir, 'pwn'))).toBe(false);
+    // Знак, меняющий порядок букв, и невидимые — вопросом: остальной текст они не трогают.
+    expect(said(sweep({ agent: fix, pr: '42', outcome: { action: 'diagnose', summary: 'а\u202Eб\u200Bв\u3164г' } }))).toEqual(['CI Sweeper не стал чинить: `а?б?в?г`']);
     for (const summary of ['', '  ', undefined]) expect(said(sweep({ agent: fix, pr: '42', outcome: { action: 'fix', summary } }))[0]).toContain('правку: агент не назвал\n');
   });
 
   it('патч с невидимыми знаками человеку не предлагается: глазами его не проверить', () => {
-    for (const bad of ['\u001b[2K\u001b[1A', '\r', '\u202E', '\u200B', '\u2028', Buffer.from([0xff, 0xfe])]) {
+    // Управляющие, порядок букв, нулевая ширина, негодный UTF-8; хангыль-заполнитель, выбор
+    // начертания, склейка, пустой Брайль, частное и ничейное — их списком запрещённого не собрать.
+    const unseen = [
+      '\u001b[2K\u001b[1A', '\r', '\u202E', '\u200B', '\u2028', Buffer.from([0xff, 0xfe]),
+      '\u3164', '\uFFA0', '\u115F', '\uFE0F', '\u034F', '\u2800', '\uE000', '\u{E0061}', '\uFFFC', '\u0378',
+    ];
+    for (const bad of unseen) {
       const s = sweep({
         pr: '42',
         agent: (cwd, w) => {
@@ -337,7 +350,7 @@ describe('свипер только готовит правку, отправл�
       });
       expect(s.code, s.out).toBe(0);
       expect(said(s), JSON.stringify(bad)).toHaveLength(1);
-      expect(said(s)[0]).toMatch(/невидимые или управляющие знаки \(\d+\)/);
+      expect(said(s)[0]).toMatch(/знаки, которых может быть не видно \(\d+\)/);
       expect(said(s)[0]).not.toContain('git apply');
     }
   });
