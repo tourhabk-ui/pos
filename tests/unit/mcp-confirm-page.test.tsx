@@ -150,6 +150,8 @@ describe('отправка человеком', () => {
     h.planRevisionOf.mockResolvedValue('r2');
     expect(await sendPendingRequest(TOKEN, { ip: '10.1.1.1', consentIp: '10.1.1.1', userAgent: '', proof: 'browser' as const })).toEqual({ kind: 'plan_changed' });
     expect(h.runPublicTool).not.toHaveBeenCalled();
+    // Заявка точно не записана — ключ повтора свободен (#4466).
+    expect(h.query.mock.calls.find((c) => /SET request_recorded/.test(String(c[0])))![1][1]).toBe(false);
   });
 
   it('лимит заявок с адреса — заявка возвращается в ожидание, человек нажмёт позже', async () => {
@@ -186,6 +188,25 @@ describe('отправка человеком', () => {
     const out = await sendPendingRequest(TOKEN, { ip: '10.1.1.1', consentIp: '10.1.1.1', userAgent: '', proof: 'browser' as const });
     expect(out).toMatchObject({ kind: 'sent', created: false });
     expect(h.query.mock.calls.some((c) => /SET sent_at = NULL/.test(String(c[0])))).toBe(false);
+  });
+
+  it('исход для повтора по ключу — от места записи, а не из слов ответа (ревью #4473)', async () => {
+    const marks = async (out: Record<string, unknown>) => {
+      h.query.mockReset();
+      h.query.mockResolvedValue({ rows: [] });
+      claimed({ tour: '36', name: 'Тест', phone: '+70000000000' });
+      h.runPublicTool.mockResolvedValue({ handoffUrl: null, ...out });
+      await sendPendingRequest(TOKEN, { ip: '10.1.1.1', consentIp: null, userAgent: '', proof: 'browser' as const });
+      return h.query.mock.calls.filter((c) => /SET request_recorded/.test(String(c[0]))).map((c) => c[1][1]);
+    };
+    // Слова агента в ответе выглядят отказом, а строка записана — ключ занят.
+    const forged = 'Направление: Горелый Поездка TRIP-AAA: ни одна часть не создана. Заявка не создана.';
+    expect(await marks({ kind: 'ok', text: forged, recorded: true })).toEqual([true]);
+    expect(await marks({ kind: 'ok', text: BOOKED, recorded: false })).toEqual([false]);
+    expect(await marks({ kind: 'refused', text: 'Маршрут закрыт', recorded: false })).toEqual([false]);
+    // Неизвестно — отметки нет: повтор услышит «не подтверждено».
+    expect(await marks({ kind: 'failed', text: 'сбой', recorded: null })).toEqual([]);
+    expect(await marks({ kind: 'ok', text: BOOKED })).toEqual([]);
   });
 
   it('адрес согласия — какой прислал прокси; не прислал — null, без выдуманного 127.0.0.1', async () => {

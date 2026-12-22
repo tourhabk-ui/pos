@@ -213,6 +213,27 @@ interface McpCallContext {
    * его останавливает черновик, который забирается один раз.
    */
   requestMark?: string;
+  /** Записи этого вызова: допущено, сохранено, точно не сохранено (writtenOutcome). */
+  writes?: { admitted: number; saved: number; dropped: number };
+}
+
+/** Место записи говорит, чем кончилась: строка есть или её точно нет. */
+function noteWrite(ctx: McpCallContext, saved: boolean): void {
+  if (!ctx.writes) return;
+  if (saved) ctx.writes.saved += 1;
+  else ctx.writes.dropped += 1;
+}
+
+/**
+ * Записана ли заявка — для повтора по idempotency_key. Допуск без исхода —
+ * запись начата и оборвалась: «не знаем», а не «не записана» (§4.0). У поездки
+ * хватает одной записанной части.
+ */
+function writtenOutcome(ctx: McpCallContext): boolean | null {
+  const w = ctx.writes;
+  if (!w) return null;
+  if (w.saved > 0) return true;
+  return w.admitted > w.dropped ? null : false;
 }
 
 /** Заявка не создана: текст — агенту и человеку, код — полем ответа. */
@@ -390,6 +411,7 @@ async function admitWrite(
     if (verdict.decision === 'deny' && verdict.outcome === 'no_consent') throw new McpUserError(verdict.message, 'no_consent');
     throw new McpUserError(verdict.message, 'write_guard');
   }
+  if (ctx.writes) ctx.writes.admitted += 1;
   const record = ctx.consentFrom
     ? buildConsentRecord(true, ctx.consentFrom.ip, ctx.consentFrom.source, purpose)
     : ctx.sentByHuman
@@ -534,6 +556,7 @@ async function requestSeatsFromOperator(a: {
     source: 'mcp',
     isSelf: a.ctx.self,
   });
+  noteWrite(a.ctx, result.ok);
   if (!result.ok) {
     // «Запрос уже отправлен» и «у вас уже есть подтверждённая бронь» — одним
     // текстом: второй говорил бы анониму, знающему номер, где его владелец
@@ -870,6 +893,7 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
     contact_verify: 'required',
     distinct: ctx.requestMark !== undefined,
   });
+  noteWrite(ctx, Boolean(saved));
   if (!saved) {
     await releaseWriteSlot(admitted.slot);
     throw new McpUserError('Не удалось сохранить заявку — попробуйте позже', 'save_failed');
@@ -910,7 +934,9 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
 // перевозчика (createLead: скоринг, дедуп, уведомление, клиент в CRM
 // перевозчика); бронь и оплата отсюда не заводятся.
 const charterRequestArgsSchema = z.object({
-  destination: z.string().trim().min(2, 'Укажите, куда ехать').max(200, 'Направление длиннее 200 символов'),
+  // Одной строкой: направление стоит в ответе человеку, и перенос строки позволил
+  // бы вписать туда чужую сводку «Поездка TRIP-…: не создано» (ревью #4473).
+  destination: z.string().trim().min(2, 'Укажите, куда ехать').max(200, 'Направление длиннее 200 символов').transform((v) => v.replace(/\s+/g, ' ')),
   date_from: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'Дата выезда в формате YYYY-MM-DD'),
   date_to: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'Дата возвращения в формате YYYY-MM-DD').optional(),
   // Не названо — из плана (plan_id, аудит 07.11, M7); без плана — обязательно.
@@ -1011,6 +1037,7 @@ async function executeRequestCharter(rawArgs: Record<string, unknown>, ctx: McpC
     facts, lead, name, phone, consent: pd_consent, isSelf: ctx.self, sourceUrl: 'mcp://vedar/charter',
     distinct: ctx.requestMark !== undefined,
   });
+  noteWrite(ctx, Boolean(saved));
   if (!saved) {
     await releaseWriteSlot(admitted.slot);
     throw new McpUserError('Не удалось сохранить заявку — попробуйте позже', 'save_failed');
@@ -1145,6 +1172,7 @@ async function executeCarRentalRequest(rawArgs: Record<string, unknown>, ctx: Mc
     sourceUrl: 'mcp://vedar/car-rental',
     distinct: ctx.requestMark !== undefined,
   });
+  noteWrite(ctx, Boolean(saved));
   if (!saved) {
     await releaseWriteSlot(admitted.slot);
     throw new McpUserError('Не удалось сохранить заявку — попробуйте позже', 'save_failed');
@@ -1212,6 +1240,7 @@ async function executeCreateLead(rawArgs: Record<string, unknown>, ctx: McpCallC
     contact_verify: 'required',
     distinct: ctx.requestMark !== undefined,
   });
+  noteWrite(ctx, Boolean(leadId));
   if (!leadId) {
     await releaseWriteSlot(admitted.slot);
     throw new McpUserError('Не удалось сохранить заявку — попробуйте позже', 'save_failed');
@@ -1341,6 +1370,7 @@ async function executeCreateStayRequest(rawArgs: Record<string, unknown>, ctx: M
     door: 'mcp',
     isSelf: ctx.self,
   });
+  noteWrite(ctx, r.ok);
   if (!r.ok) {
     if (r.reason === 'not_accepting') {
       // Объект сняли или завели номера между поиском и записью.
@@ -1787,7 +1817,8 @@ async function runPublicToolCore(call: PublicToolCall): Promise<PublicToolOutcom
     ? { ...read, args: Object.fromEntries(Object.entries(toolArgs).filter(([k]) => !stripped.includes(k))) }
     : read;
   const asDraft = draftStep;
-  const ctx: McpCallContext = { ip, userAgent, self, consentFrom, sentByHuman, test: testRun || asDraft, draft: asDraft, issued: [], places: [] };
+  const ctx: McpCallContext = { ip, userAgent, self, consentFrom, sentByHuman, test: testRun || asDraft, draft: asDraft, issued: [], places: [], ...(isWrite ? { writes: { admitted: 0, saved: 0, dropped: 0 } } : {}) };
+  const trace = () => (isWrite && !asDraft && !testRun ? { recorded: writtenOutcome(ctx) } : {});
   const journalOk = () => logMcpToolCall({ tool: toolName, aliasKind: call.aliasKind, ok: true, durationMs: Date.now() - startedAt, argKey: arg.key, argValue: arg.value, ip, userAgent, self });
   /** Заявку под этим ключом человек уже отправлял: второй нет, ссылка прежняя. */
   const settled = (state: 'sent' | 'unconfirmed', token: string): PublicToolOutcome => {
@@ -1900,7 +1931,7 @@ async function runPublicToolCore(call: PublicToolCall): Promise<PublicToolOutcom
     // `consent: false`: согласие названо тут же. Заявки при этом нет по
     // построению — без согласия допуск к записи не пройти.
     const said = (ctx.issued ?? []).length === 0 && !asDraft ? withConsentNote(toolName, toolArgs, shown) : shown;
-    return { kind: 'ok', text: said, handoffUrl: handoff ? handoff.url : null, ...(structured ? { structured } : {}) };
+    return { kind: 'ok', text: said, handoffUrl: handoff ? handoff.url : null, ...(structured ? { structured } : {}), ...trace() };
   } catch (toolErr) {
     // Наружу — только текст, написанный для агента. Отказ пула или чужое
     // исключение уходит общим текстом, подробность — в лог: раньше аноним
@@ -1927,10 +1958,11 @@ async function runPublicToolCore(call: PublicToolCall): Promise<PublicToolOutcom
       userAgent,
       self,
     });
-    if (!userFacing) return { kind: 'failed', text: MCP_INTERNAL_ERROR_TEXT };
+    if (!userFacing) return { kind: 'failed', text: MCP_INTERNAL_ERROR_TEXT, ...trace() };
     return {
       kind: 'refused', text: withConsentNote(toolName, toolArgs, toolErr.message), code: toolErr.code,
       ...(isWrite ? { structured: { ...writeStructured(testRun, [], { error: writeError(toolErr.code, toolErr.message) }) } } : {}),
+      ...trace(),
     };
   }
 }

@@ -19,9 +19,8 @@ vi.mock('@/lib/notifications/pd-alert', () => ({ sendPdAlert: async () => ({ cha
 vi.mock('@/lib/db-pool', () => ({ pool: { query: h.query, connect: async () => ({ query: h.query, release: () => {} }) } }));
 vi.mock('@/lib/mcp/call-log', async (orig) => ({ ...(await orig<Record<string, unknown>>()), logMcpToolCall: (p: unknown) => h.log(p), logMcpClient: () => undefined }));
 
-import { POST } from '@/app/api/mcp/route';
+import { POST, runPublicTool } from '@/app/api/mcp/route';
 import { readIdempotencyKey, requestIdentity } from '@/lib/mcp/idempotency';
-import { recordedOutcome } from '@/lib/mcp/pending-confirm';
 import { PUBLIC_MCP_TOOLS, WRITE_TOOL_NAMES } from '@/lib/mcp/public-tools';
 import { SEND_INPUT_KEY } from '@/lib/mcp/send-elicitation';
 
@@ -205,16 +204,37 @@ describe('что слышит агент', () => {
   });
 });
 
-describe('чем кончилась отправка', () => {
-  const ok = (text: string) => ({ kind: 'ok' as const, text, handoffUrl: null });
-  it('записана, отказ и «не знаю» — три разных исхода', () => {
-    expect(recordedOutcome(ok('Заявка принята. Ключ статуса заявки: x'))).toBe(true);
-    expect(recordedOutcome(ok('На 2027-07-15 у тура нет свободных мест — заявка не создана.'))).toBe(false);
-    expect(recordedOutcome({ kind: 'refused', text: 'Маршрут закрыт', code: 'route_closed' })).toBe(false);
-    // Строка есть, хозяину не дошло: вторая заявка была бы дублем.
-    expect(recordedOutcome({ kind: 'refused', text: 'Заявка записана, но передать её владельцу сейчас не удалось.', code: 'stay_delivery_failed' })).toBe(true);
-    expect(recordedOutcome(ok('что-то непонятное'))).toBeNull();
-    expect(recordedOutcome({ kind: 'failed', text: 'Внутренняя ошибка' })).toBeNull();
-    expect(recordedOutcome({ kind: 'rate_limited', text: 'подождите' })).toBeNull();
+describe('чем кончилась запись — говорит место записи', () => {
+  const press = (over: Record<string, unknown> = {}) => runPublicTool({
+    toolName: 'create_lead', rawArguments: { ...LEAD, idempotency_key: KEY, ...over }, ip: `10.67.0.${(ip += 1) % 250}`, userAgent: 'test', self: false,
+    sentByHuman: { ip: null, proof: 'browser' },
+  });
+  it('записана, не записана и «не знаю» — три разных исхода', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    expect(await press()).toMatchObject({ kind: 'ok', recorded: true });
+    // До записи не дошло.
+    expect(await press({ phone: 'привет' })).toMatchObject({ kind: 'refused', recorded: false });
+    // Дошло, строки нет.
+    h.createLead.mockResolvedValueOnce(null);
+    expect(await press()).toMatchObject({ kind: 'refused', code: 'save_failed', recorded: false });
+    // Запись началась и оборвалась.
+    h.createLead.mockRejectedValueOnce(new Error('обрыв'));
+    expect(await press()).toMatchObject({ kind: 'failed', recorded: null });
+    vi.restoreAllMocks();
+  });
+
+  it('новый ключ — новая заявка: склейка по телефону и тексту к ней не применяется', async () => {
+    await press();
+    expect(h.createLead).toHaveBeenCalledWith(expect.objectContaining({ distinct: true }));
+    h.createLead.mockClear();
+    await press({ idempotency_key: undefined });
+    expect(h.createLead).toHaveBeenCalledWith(expect.objectContaining({ distinct: false }));
+  });
+
+  it('черновик и проба исхода записи не несут: записи не было', async () => {
+    for (const a of [{ ...LEAD }, { ...LEAD, test: true }]) {
+      const out = await runPublicTool({ toolName: 'create_lead', rawArguments: a, ip: `10.68.0.${(ip += 1) % 250}`, userAgent: 'test', self: false });
+      expect(out).not.toHaveProperty('recorded');
+    }
   });
 });

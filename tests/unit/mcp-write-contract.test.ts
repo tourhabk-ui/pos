@@ -271,6 +271,37 @@ describe('вызов агента — черновик и ссылка чело�
   });
 });
 
+describe('место записи говорит, что заявка записана (#4466)', () => {
+  // Повтор по idempotency_key верит этому исходу, а не словам ответа. Новый
+  // путь записи без отметки оставил бы «не подтверждено» у записанной заявки.
+  let n = 0;
+  const pressed = async (tool: string) => {
+    const draft = await call(tool, ARGS[tool]!);
+    n += 1;
+    return sendAsHuman(draft.content[0]!.text, `10.8.249.${n}`);
+  };
+  it.each(Object.keys(ARGS))('%s: отправлена человеком — recorded: true', async (tool) => {
+    // Жильё пишет настоящий сервис: объект принимает заявки, ночи свободны, строка вставлена.
+    const base = query.getMockImplementation()!;
+    query.mockImplementation(async (sql: string, ...rest: unknown[]) => {
+      if (/AS price_from/.test(sql)) return { rows: [{ name: 'Кутха', price_from: null, price_to: null, max_chat_id: '7001', telegram_chat_id: null }] };
+      if (/INSERT INTO stay_requests/.test(sql)) return { rows: [{ id: '41' }] };
+      return base(sql, ...rest);
+    });
+    const out = await pressed(tool);
+    expect(out, 'text' in out ? out.text : '').toMatchObject({ kind: 'ok', recorded: true });
+  });
+
+  it('тур без расписания: запрос мест ушёл — записан; не ушёл — не записан', async () => {
+    avail.remaining = 0;
+    avail.keepsSchedule = false;
+    seatRequestMock.mockResolvedValueOnce({ ok: true, requestId: 'r1', statusToken: 'TOK', deadlineAt: new Date('2099-01-01T05:00:00Z'), operatorDelivery: 'max' });
+    expect(await pressed('create_booking_request')).toMatchObject({ kind: 'ok', recorded: true });
+    seatRequestMock.mockResolvedValueOnce({ ok: false, reason: 'no_operator_channel' });
+    expect(await pressed('create_booking_request')).toMatchObject({ recorded: false });
+  });
+});
+
 describe('настоящая заявка: ключ, страница и подписка — структурно', () => {
   it('create_booking_request: accepted 1, ключ и страница с ключом, подписки нет — null', async () => {
     // Черновик агента ничего не пишет, запись — нажатие человека на /confirm.

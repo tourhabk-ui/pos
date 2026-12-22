@@ -12,8 +12,6 @@
 import { claimPendingRequest, releasePendingRequest, recordPendingSent, markPendingRecorded, PENDING_MIN_OPEN_SECONDS, type ConsentProof } from '@/lib/mcp/pending-request';
 import { runPublicTool, planRevisionOf } from '@/app/api/mcp/route';
 import { chatToolReply, chatRequestUnconfirmed } from '@/lib/kuzmich/chat-request';
-import { requestOutcome } from '@/lib/agent/request-outcome';
-import type { PublicToolOutcome } from '@/lib/mcp/tool-outcome';
 import type { PdConsentPurpose } from '@/lib/legal/pd-consent';
 
 export type PendingSendOutcome =
@@ -38,19 +36,6 @@ export const PENDING_RATE_LIMITED_TEXT =
   'Слишком много заявок с этого адреса за час — эта заявка не отправлена, но ещё ждёт. Нажмите «Отправить» позже по той же ссылке.';
 export const PENDING_FAILED_TEXT =
   'Не удалось отправить заявку: база Ведара не ответила. Попробуйте через минуту — заявка ещё ждёт.';
-
-/**
- * Записана ли заявка — для повтора с тем же idempotency_key (#4466). null —
- * неизвестно: исполнитель упал или ответил без признака записи. «Записана, но
- * владельцу не передана» — записана: второй строки быть не должно.
- */
-export function recordedOutcome(out: PublicToolOutcome): boolean | null {
-  if (out.kind !== 'ok' && out.kind !== 'refused') return null;
-  if (/Заявка записана/.test(out.text)) return true;
-  if (out.kind === 'refused') return false;
-  const kind = requestOutcome(out.text).kind;
-  return kind === 'unknown' ? null : kind === 'created';
-}
 
 /**
  * `ip` — ключ лимита записи (всегда строка); `consentIp` — адрес, который
@@ -91,9 +76,9 @@ export async function sendPendingRequest(token: string, from: { ip: string; cons
     // отказ исполнителя (тура нет, мест нет) отправкой не считается.
     if (reply.created) await recordPendingSent(claim);
     // Повтор агента с тем же idempotency_key читает этот исход (#4466): записана
-    // — второй не будет, отказ — ключ свободен. Сбой исполнителя не отмечается:
-    // дошла ли запись, неизвестно. «Записана, но хозяину не передана» — записана.
-    const recorded = recordedOutcome(out);
+    // — второй не будет, до записи не дошло — ключ свободен. Говорят его сами
+    // места записи, а не текст ответа: в тексте есть слова агента (ревью #4473).
+    const recorded = out.kind === 'ok' || out.kind === 'refused' || out.kind === 'failed' ? out.recorded ?? null : null;
     if (recorded !== null) await markPendingRecorded(token, recorded);
     return { kind: 'sent', created: reply.created, text: reply.text };
   } catch (err) {
