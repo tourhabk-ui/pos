@@ -173,7 +173,7 @@ export async function runTripRequest(raw: Record<string, unknown>, deps: TripDep
     await run('tour', () => deps.bookTour({ ...common, tour, date: tourDate, ...(people !== undefined ? { participants: people } : {}), notify_url: raw.notify_url }));
   }
   if (wantStay) {
-    await run('stay', () => deps.requestStay({ ...common, accommodation: stay, check_in: checkIn, check_out: checkOut, ...(people !== undefined ? { guests: people } : {}) }));
+    await run('stay', () => deps.requestStay({ ...common, accommodation: stay, check_in: checkIn, check_out: checkOut, ...(people !== undefined ? { guests: people } : {}), notify_url: raw.notify_url }));
   }
   // Части без адресата (машина без перевозчика, жильё на подбор) — ОДНА
   // заявка менеджеру: две create_lead на один телефон за сутки не пропустит write-guard.

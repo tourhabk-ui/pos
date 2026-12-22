@@ -11,11 +11,18 @@ const maxBodies: Body[] = [];
 const maxCalls: Array<{ url: string; method: string; body?: unknown }> = [];
 let rejectKeyboard = false;
 let rejectAll = false;
+/** Ответ MAX на первый запрос задерживается, пока тест его не отпустит. */
+let holdFirst: Promise<boolean> | null = null;
 vi.mock('@/lib/max/max-fetch', () => ({
   maxFetch: async (url: unknown, init?: { body?: unknown; method?: string }) => {
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     maxCalls.push({ url: String(url), method: init?.method ?? 'GET', body });
     if (body && typeof body === 'object' && 'format' in (body as object)) maxBodies.push(body as Body);
+    if (holdFirst) {
+      const hold = holdFirst;
+      holdFirst = null;
+      if (!(await hold)) return new Response('{}', { status: 502 });
+    }
     if (rejectAll) return new Response(JSON.stringify({ code: 'internal', message: 'boom' }), { status: 500 });
     const hasKb = Array.isArray((body as Body | undefined)?.attachments)
       && (body as Body).attachments!.some((a) => a.type === 'inline_keyboard');
@@ -35,9 +42,9 @@ vi.mock('@/lib/kuzmich/core', () => ({ aiChat: (o: unknown) => aiChatMock(o as n
 import { maxChannelPost } from '@/lib/notifications/telegram-channel';
 import { maxChannelPostKeyboard, maxChannelButtonsEnabled } from '@/lib/max/channel-keyboard';
 import {
-  decideComment, isCourtesyOnly, isSpamComment, isTouristQuestion, parseMaxComment, tidyCommentReply,
+  COMMENT_EMERGENCY_REPLY, decideComment, isCourtesyOnly, isSpamComment, isTouristQuestion, parseMaxComment, tidyCommentReply,
 } from '@/lib/max/channel-comments';
-import { handleMaxCommentUpdate, resetCommentAnswerSlots } from '@/lib/max/channel-comment-handler';
+import { COMMENT_ANSWERS_PER_HOUR, EMERGENCY_REPEAT_MS, handleMaxCommentUpdate, resetCommentAnswerSlots } from '@/lib/max/channel-comment-handler';
 import { clearMaxMessageDedup } from '@/lib/max/update-dedup';
 import { MAX_BOT_UPDATE_TYPES } from '@/lib/max/update-types';
 
@@ -228,6 +235,62 @@ describe('обработка comment_created', () => {
     vi.stubEnv('MAX_CHANNEL_COMMENTS', 'off');
     expect(await handleMaxCommentUpdate(comment('Казино', undefined, 'c10'), true)).toBe('ignored');
     expect(maxCalls).toHaveLength(0);
+  });
+
+  const from = (user_id: number) => ({ user_id, name: 'Гость', is_bot: false });
+  const texts = () => posts().map((p) => (p.body as { text: string }).text);
+
+  it('беда не вопросом — тоже 112, без модели; спам и бот со словом «sos» — нет', async () => {
+    for (const [i, t] of ['Помогите, заблудились на Авачинском', 'sos', 'упал в трещину, помогите'].entries()) {
+      expect(await handleMaxCommentUpdate(comment(t, from(700 + i), `e${i}`), true), t).toBe('answered');
+    }
+    expect(texts()).toEqual(Array(3).fill(COMMENT_EMERGENCY_REPLY));
+    expect(aiChatMock).not.toHaveBeenCalled();
+    expect(await handleMaxCommentUpdate(comment('Казино онлайн, sos', from(710), 'e10'), true)).toBe('deleted');
+    expect(await handleMaxCommentUpdate(comment('sos', { user_id: 711, is_bot: true }, 'e11'), true)).toBe('ignored');
+    // Рассказ и просьба о туре бедой не считаются.
+    expect(await handleMaxCommentUpdate(comment('Чуть не умер от восторга', from(712), 'e12'), true)).toBe('ignored');
+    expect(posts()).toHaveLength(3);
+  });
+
+  it('один человек «sos» подряд — один ответ 112 за десять минут; другой человек свой получает', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      expect(await handleMaxCommentUpdate(comment('sos', from(720), 'f1'), true)).toBe('answered');
+      for (let i = 2; i < 8; i += 1) expect(await handleMaxCommentUpdate(comment(`sos ${i}`, from(720), `f${i}`), true)).toBe('limited');
+      expect(await handleMaxCommentUpdate(comment('sos', from(721), 'f20'), true)).toBe('answered');
+      vi.setSystemTime(Date.now() + EMERGENCY_REPEAT_MS);
+      expect(await handleMaxCommentUpdate(comment('sos опять', from(720), 'f21'), true)).toBe('answered');
+      expect(posts()).toHaveLength(3);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('ответ 112 не вышел — следующий комментарий того же человека его получает', async () => {
+    rejectAll = true;
+    expect(await handleMaxCommentUpdate(comment('sos', from(730), 'g1'), true)).toBe('answer_failed');
+    rejectAll = false;
+    expect(await handleMaxCommentUpdate(comment('sos', from(730), 'g2'), true)).toBe('answered');
+  });
+
+  it.each([
+    [false, ['answer_failed', 'answered', 'limited'], 2],
+    [true, ['answered', 'limited', 'limited'], 1],
+  ] as const)('три «sos» разом, первый ответ вышел: %s — ответ 112 один и он дошёл', async (sent, outcomes, tries) => {
+    let release: (v: boolean) => void = () => {};
+    holdFirst = new Promise((r) => { release = r; });
+    const all = [1, 2, 3].map((i) => handleMaxCommentUpdate(comment(`sos ${i}`, from(740), `k${i}`), true));
+    // Второй и третий не решают за первый: пока он в пути, их исхода нет.
+    expect(await Promise.race([all[1], new Promise((r) => { setTimeout(() => r('ждёт'), 30); })])).toBe('ждёт');
+    release(sent);
+    expect((await Promise.all(all)).sort()).toEqual([...outcomes]);
+    expect(posts()).toHaveLength(tries);
+  });
+
+  it('часовой предел вопросов исчерпан — беда всё равно получает 112', async () => {
+    for (let i = 0; i < COMMENT_ANSWERS_PER_HOUR; i += 1) await handleMaxCommentUpdate(comment('Как добраться до Авачи?', from(800 + i), `h${i}`), true);
+    expect(await handleMaxCommentUpdate(comment('Как добраться до Авачи?', from(850), 'h50'), true)).toBe('limited');
+    expect(await handleMaxCommentUpdate(comment('Помогите, заблудились', from(851), 'h51'), true)).toBe('answered');
+    expect(texts().at(-1)).toBe(COMMENT_EMERGENCY_REPLY);
   });
 
   it('comment_edited и comment_removed ничего не делают', async () => {

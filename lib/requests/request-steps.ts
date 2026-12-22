@@ -44,7 +44,10 @@ export function requestSteps(state: RequestState, purpose: ConsentPurpose): Requ
     mark: state === 'awaiting_operator' ? 'current' : 'done',
     tone: state === 'awaiting_operator' ? 'wait' : 'ok',
   };
-  const outcome = OUTCOME[state];
+  // Хозяин жилья мог позвонить, и ответ ещё может прийти (#4479): это не конец пути.
+  const outcome = state === 'no_answer' && purpose === 'stay'
+    ? { label: 'Ответа пока нет', tone: 'warn' as const, mark: 'current' as const }
+    : OUTCOME[state];
   const last: RequestStep = outcome
     ? { label: outcome.label, mark: outcome.mark, tone: outcome.tone }
     : { label: `Ответ ${ADDRESSEE_WORDS[purpose].gen}`, mark: 'todo', tone: 'wait' };

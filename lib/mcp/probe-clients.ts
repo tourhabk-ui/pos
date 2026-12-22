@@ -24,6 +24,16 @@ export const PROBE_CLIENT_NAMES: readonly string[] = [
   'claude-audit',         // наш аудит MCP 29.09 из сессии Claude Code
   'vedar-eval',           // scripts/kuzmich-fact-exam.ts — эталон для еженедельного экзамена
   'vedar-local-brain-probe', // scripts/local-brain-probe.ts — своя модель на своём железе ходит за фактами
+  // Боты каталогов и проверяльщики, которых образец ремесла по имени не узнаёт.
+  // Перепись 22.12 (prod-check 215, 7 суток) и слово владельца 22.12 «карт-бланш
+  // пока мусор в A2A»: вместе давали большую часть «спроса» в сводке суток.
+  'SealKeeperBot',        // A2A: 222 запроса, по кругу зовёт все инструменты, включая пишущие
+  'SealKeeper',           // MCP: то же имя в рукопожатии
+  'AgenstryBot',          // A2A: 28 одинаковых вопросов Кузьмичу, каталог агентов
+  'DuamiBot',             // A2A: один вопрос в сутки, монитор
+  'TreatyAgentsBot',      // A2A: только ошибки протокола
+  'AgentNativeBot',       // A2A: только ошибки протокола
+  'SERankingBacklinksBot', // SEO-сканер, читает визитку
 ];
 
 /**
@@ -34,10 +44,19 @@ export const PROBE_CLIENT_NAMES: readonly string[] = [
  * каждую неделю, и список за ними не поспеет. Образец — по словам ремесла
  * (probe, verifier, inspector, audit, census, review, smoke, prober), не по
  * бренду: Tendle с 13 вызовами остаётся внешним, tendle-review — проверка.
+ *
+ * Перепись 22.12 (prod-check 215) добавила слова каталогов и мониторов:
+ * crawler, indexer, harvest, liveness, monitor, observer, scanner, collector,
+ * hunter, verify/verified/verification. `check` — только словом в конце или
+ * перед разделителем (`LocalMarkProtocolCheck`, `evyAI MCP Check`,
+ * `fansachat-check`), чтобы не задеть `checkin` и `checkout`; `index` — так же
+ * (`mcp-index`, `agent-index`), чтобы не задеть `indexed-tours`.
  * Регистр не важен. Тот же образец уходит в SQL (`~*`), поэтому синтаксис —
  * общий для JS и PostgreSQL: без \\b и lookahead.
  */
-export const PROBE_NAME_PATTERN = '(probe|prober|verifier|inspector|audit|census|review|smoke|validator|checker)';
+export const PROBE_NAME_PATTERN =
+  '(probe|prober|verifier|verify|verified|verification|inspector|audit|census|review|smoke|validator|checker|check$|check[- _]'
+  + '|crawler|indexer|index$|harvest|liveness|monitor|observer|scanner|collector|hunter)';
 const PROBE_NAME_RE = new RegExp(PROBE_NAME_PATTERN, 'i');
 
 export const PROBE_UA_FAMILIES: readonly string[] = ['curl'];

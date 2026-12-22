@@ -1175,7 +1175,7 @@ export function buildOpenApiDocument(base: string): Json {
           operationId: 'requestUpdated',
           summary: 'Заявка изменилась / Request changed',
           description:
-            'Приходит на notify_url, переданный при создании заявки (create_lead, create_booking_request, request_charter, create_car_rental_request), '
+            'Приходит на notify_url, переданный при создании заявки (create_lead, create_booking_request, request_charter, create_car_rental_request, create_stay_request, create_trip_request), '
             + 'когда меняются состояние, дата, предложенная оператором дата, тур или число человек. Сверка идёт по расписанию примерно раз в 30 минут, срок не гарантирован. '
             + NOTIFY_HOW_TO_VERIFY + ' '
             + NOTIFY_RESPONSE_RULES + ' '

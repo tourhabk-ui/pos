@@ -71,7 +71,9 @@ PROVIDERS = {
         # Ключ DashScope привязан к контуру: китайский — dashscope.aliyuncs.com,
         # международный — dashscope-intl.aliyuncs.com (LLM_BASE_URL=...).
         "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
-        "model": "qwen-plus",
+        # qwen-plus Alibaba отключает 01.03.2027 (страница отключений Model
+        # Studio, 22.12) — пресет на qwen3.7-plus, её в списках нет.
+        "model": "qwen3.7-plus",
         "key_env": ("LLM_API_KEY", "DASHSCOPE_API_KEY"),
     },
     "moonshot": {
@@ -359,6 +361,21 @@ def to_openai_tools(tools):
 
 # ---------------------------------------------------------------- LLM
 
+# Гибридные Qwen3.x (plus и max) думают по умолчанию (страница Alibaba «Deep
+# thinking», 22.12): каждый ход цикла шёл бы с цепочкой мыслей, которую ждут
+# секундами и оплачивают как выход. Параметр — только им: модели, которая
+# думает всегда, enable_thinking: false может вернуть invalid_parameter_error.
+# То же правило, что qwenThinkingOff в lib/ai/providers.ts.
+_QWEN_HYBRID = re.compile(r"^qwen3\.\d+-(plus|max)(-latest|-\d{4}-\d{2}-\d{2}|-\d{4})?$", re.I)
+_QWEN_THINKING_ONLY = {"qwen3.7-max-2026-05-17"}
+
+
+def thinking_off(model):
+    if not model or not _QWEN_HYBRID.match(model) or model.lower() in _QWEN_THINKING_ONLY:
+        return {}
+    return {"enable_thinking": False}
+
+
 def llm_chat(cfg, messages, tools):
     if not cfg["key"]:
         raise RuntimeError("Не задан ключ: LLM_API_KEY (или DASHSCOPE_API_KEY и т.п.)")
@@ -375,6 +392,7 @@ def llm_chat(cfg, messages, tools):
     if tools:
         payload["tools"] = tools
         payload["tool_choice"] = "auto"
+    payload.update(thinking_off(cfg["model"]))
     res = _post(
         f"{cfg['base_url']}/chat/completions",
         payload,
