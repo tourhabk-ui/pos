@@ -44,7 +44,7 @@
  */
 
 import { pool } from '@/lib/db-pool';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeLine } from '@/lib/text/escape-html';
 import { changeOwnerBookingStatus, type OwnerStatusResult } from '@/lib/bookings/owner-status';
 import { platformAcceptsPayments } from '@/lib/payments/accepting';
 import { reachForPartner } from '@/lib/partners/reach';
@@ -74,7 +74,7 @@ const STATUS_WORD: Readonly<Record<string, string>> = {
   completed: 'завершена',
   no_show: 'турист не пришёл',
 };
-const statusWord = (s: string): string => escapeHtml(STATUS_WORD[s] ?? s);
+const statusWord = (s: string): string => escapeLine(STATUS_WORD[s] ?? s);
 
 const BOOKING_TEXT = {
   unread: 'Бронь не прочиталась: база не ответила. Ничего не изменено — попробуйте ещё раз.',
@@ -137,7 +137,7 @@ async function readBooking(id: string): Promise<BookingFacts | null | 'unavailab
 
 /** «№7001, «Тур», 12 ноября 2026, 2 чел» — без имени, телефона и почты туриста. */
 function bookingLine(id: string, title: string | null, day: string, people: number): string {
-  return `№${escapeHtml(id)}, «${escapeHtml(title ?? 'тур удалён')}», ${dayLong(day)}, ${people} чел`;
+  return `№${escapeLine(id)}, «${escapeLine(title ?? 'тур удалён')}», ${dayLong(day)}, ${people} чел`;
 }
 
 /** Карточка брони без ПД по нажатию «Бронь N». */
@@ -145,7 +145,7 @@ export async function bookingCardReply(bookingId: string): Promise<AdminActionRe
   const b = await readBooking(bookingId);
   if (b === 'unavailable') return reply(BOOKING_TEXT.unread);
   if (!b) return reply(BOOKING_TEXT.notFound);
-  const op = b.operatorName ? `оператор «${escapeHtml(b.operatorName)}»` : 'оператор не записан';
+  const op = b.operatorName ? `оператор «${escapeLine(b.operatorName)}»` : 'оператор не записан';
   const waits = b.status === 'new' ? `, ждёт ${b.ageH} ч` : '';
   const head = `Бронь ${bookingLine(b.id, b.title, b.day, b.people)}, ${op}. Сейчас: «${statusWord(b.status)}»${waits}.`;
   if (b.status !== 'new' || !b.operatorId) {
@@ -230,7 +230,7 @@ export async function askBookingConfirm(adminUserId: string, chatId: number, boo
     operator: b.operatorId, operatorName: b.operatorName, title: b.title, day: b.day, people: b.people,
   });
   if (!id) return reply(ADMIN_ACTION_TEXT.notSaved);
-  const who = b.operatorName ? ` «${escapeHtml(b.operatorName)}»` : '';
+  const who = b.operatorName ? ` «${escapeLine(b.operatorName)}»` : '';
   const pay = platformAcceptsPayments()
     ? 'в письме — ссылка на оплату через Ведар'
     : 'оплата — напрямую оператору, Ведар её сейчас не принимает';
@@ -285,14 +285,14 @@ const TOURIST_TEXT: Record<'sent' | 'retrying' | 'no_email' | 'none', string> = 
 };
 
 function outcomeText(o: StoredOutcome, params: BookingParams | null, notified: Notified | null, bookingId: string): string {
-  const line = params ? bookingLine(bookingId, params.title, params.day, params.people) : `№${escapeHtml(bookingId)}`;
+  const line = params ? bookingLine(bookingId, params.title, params.day, params.people) : `№${escapeLine(bookingId)}`;
   if (o.kind === 'booking_refused') {
     if (o.reason === 'not_found') return 'Брони нет или тур сменил оператора — ничего не изменено. Откройте бронь из списка «Брони» ещё раз.';
     if (o.reason === 'bad_transition') return `Бронь уже «${statusWord(o.from)}» — подтвердить её нельзя. Ничего не изменено.`;
     return 'Не удалось записать подтверждение: не знаю, подтвердилась ли бронь. Проверьте её в админке, раздел «Брони».';
   }
   if (!o.changed) return `Бронь ${line} уже подтверждена — ничего не изменено, туристу повторно ничего не отправлено.`;
-  const who = params?.operatorName ? ` за оператора «${escapeHtml(params.operatorName)}»` : ' за оператора';
+  const who = params?.operatorName ? ` за оператора «${escapeLine(params.operatorName)}»` : ' за оператора';
   const lines = [`Бронь подтверждена${who}: ${line}.`, TOURIST_TEXT[o.tourist]];
   if (notified) lines.push(NOTIFIED_TEXT[notified]);
   return lines.join('\n');

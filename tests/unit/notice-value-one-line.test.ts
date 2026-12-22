@@ -49,6 +49,8 @@ import { reviewScreen, reviewsScreen, scheduleScreen } from '@/lib/guides/chat-r
 import { rentalRequestsView } from '@/lib/rental/cabinet-read';
 import { mchsGroupText } from '@/lib/safety/mchs-chat';
 import { inboxItemLine } from '@/lib/roles/inbox-text';
+import { readPendingBookings, readWaitingLeads } from '@/lib/max/admin-read';
+import { pool } from '@/lib/db-pool';
 import { editDecisionText } from '@/lib/notifications/partner-edit-notify';
 import { guideAssignmentText } from '@/lib/notifications/guide-assignment-notify';
 import { digestText, type DigestFacts } from '@/lib/chat-cabinet/digest';
@@ -212,6 +214,13 @@ it('сообщения о заявке: у каждого значения пр�
   }
 });
 
+it('администратору в MAX: ждущие брони и заявки', async () => {
+  const row = { id: '1', booking_date: '2027-07-01', participants: 2, tourist_name: X('Иван'), tourist_phone: X(PHONE), name: X('Иван'), phone: X(PHONE), title: X('Горелый'), route_title: X('Горелый'), kind: null, operator: X('Компания'), addressee: X('Компания'), age_h: 5, total: 1 };
+  vi.mocked(pool.query).mockResolvedValue({ rows: [row] } as never);
+  for (const read of [readPendingBookings, readWaitingLeads]) honest([(await read()).text], read.name);
+  vi.mocked(pool.query).mockResolvedValue({ rows: [] } as never);
+});
+
 it('переписка в Telegram: название заявки — без имени и одной строкой', () => {
   const facts = { target: 'lead', title: X('Горелый'), dates: X('в июле'), people: 2, counterpartName: X('Компания'), role: 'operator' } as ChatFacts;
   for (const t of [ownerIncomingStub(facts, 'Есть места?', undefined, ['Иван']), ownerIncomingStub(facts), platformIncomingStub(facts)]) {
@@ -225,8 +234,11 @@ it('переписка в Telegram: название заявки — без и�
  * escapeLine. Экранов с ними три десятка, и новый не узнает о правиле сам.
  */
 it('имя и телефон клиента нигде не вставлены без приведения к строке', () => {
+  /** Функция по ссылке — тот же вызов: `[имя, телефон].map(escapeHtml)` (ревью #4495). */
+  const BY_REFERENCE = /\.map\((escapeHtml|escHtml|esc)\)/;
   const PERSON = /\b(escapeHtml|escHtml|esc)\((?![^)]*oneLine)[^;]*?(tourist_?name|tourist_?phone|guest_?name|guest_?phone|customer_?(name|phone)|lead_?(name|phone)|contact_?name|display_name|sender_?name|\b[a-z]\.phone\b)/i;
   const REASON: Record<string, string> = {
+    'app/api/cron/client-errors-census/route.ts': 'адреса страниц в сводке ошибок, не контакт',
     'lib/kuzmich/core.ts': 'человеку показаны его же имя и телефон',
     'lib/kuzmich/watch-flow.ts': 'контроль выхода — защищённая зона; показано тому, кто сам это ввёл',
     'lib/notifications/email-service.ts': 'письмо в HTML: перенос строки там — пробел',
@@ -243,7 +255,7 @@ it('имя и телефон клиента нигде не вставлены �
     const src = readFileSync(f, 'utf8');
     // Своё экранирование файла уже приводит к строке — вызовы в нём чисты.
     if (/function (esc|escHtml)\([^]{0,60}?return oneLine\(/.test(src) && !/\bescapeHtml\(/.test(src)) return false;
-    return src.split('\n').some((l) => PERSON.test(l));
+    return src.split('\n').some((l) => PERSON.test(l) || BY_REFERENCE.test(l));
   });
   expect(open.sort()).toEqual(Object.keys(REASON).sort());
 });

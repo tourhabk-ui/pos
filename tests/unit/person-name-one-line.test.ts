@@ -67,6 +67,8 @@ import { POST as charter } from '@/app/api/charter-requests/route';
 import { POST as rental } from '@/app/api/car-rental-requests/route';
 import { POST as question } from '@/app/api/leads/tour-date-question/route';
 import { oneLine, ONE_LINE } from '@/lib/security/one-line';
+import { ClientFieldsSchema } from '@/lib/agent-cabinet/client-fields';
+import { readdirSync, readFileSync } from 'node:fs';
 
 const FORGED = 'Иван\nТел: +7\u20289990000000\u202E';
 const CLEAN = 'Иван Тел: +7 9990000000';
@@ -127,6 +129,22 @@ describe('двери, которые имя с переносом не прин�
       expect(seen.written).toEqual([]);
     });
   }
+});
+
+it('карточка клиента у агента: из неё имя уходит в бронь', () => {
+  expect(ClientFieldsSchema.parse({ name: FORGED, phone: PHONE }).name).toBe(CLEAN);
+});
+
+/** Запрет: дверь, которая принимает имя клиента строкой как есть. Вызовом выше судятся главные, полноту держит код. */
+it('схемы дверей: имя клиента без приведения к строке не принимает ни одна', () => {
+  const REASON: Record<string, string> = {
+    'app/api/mesh/sos-relay/route.ts': 'тревога SOS — защищённая зона, правка по слову владельца',
+    'app/api/safety/sos/route.ts': 'тревога SOS — защищённая зона, правка по слову владельца',
+  };
+  const walk = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(`${dir}/${e.name}`) : e.name.endsWith('.ts') ? [`${dir}/${e.name}`] : []);
+  const NAME = /\b(tourist_name|client_name|customer_name|guest_name|full_name)\s*:\s*z\.string\(\)(?!.*(oneLine|ONE_LINE))/;
+  const open = [...walk('app/api'), ...walk('lib')].filter((f) => readFileSync(f, 'utf8').split('\n').some((l) => NAME.test(l)));
+  expect(open.sort()).toEqual(Object.keys(REASON).sort());
 });
 
 it('обычные имена не меняются и проходят', () => {
