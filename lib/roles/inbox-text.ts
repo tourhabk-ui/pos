@@ -13,7 +13,7 @@
  * нет» в обоих (план «гид в чате», шаг 9).
  */
 
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeLine } from '@/lib/text/escape-html';
 import { INBOX_KIND_LABELS, type InboxKind } from '@/lib/crm/inbox-kinds';
 import { redactPII } from '@/lib/security/pii-redact';
 import type { InboxItem } from '@/lib/crm/inbox';
@@ -46,8 +46,8 @@ export function waitingAge(min: number): string {
 /** Строка предмета без маркера: вид · тур · дата · люди · сколько ждёт. Без имени и телефона. */
 export function inboxItemLine(item: InboxItem): string {
   const bits = [INBOX_KIND_LABELS[item.kind]];
-  if (item.title) bits.push(escapeHtml(inboxItemField(item, item.title)));
-  if (item.date) bits.push(escapeHtml(inboxItemField(item, item.date)));
+  if (item.title) bits.push(escapeLine(inboxItemField(item, item.title)));
+  if (item.date) bits.push(escapeLine(inboxItemField(item, item.date)));
   if (item.people !== null) bits.push(`${item.people} чел`);
   bits.push(`ждёт ${age(item.waiting_minutes)}`);
   return bits.join(' · ');

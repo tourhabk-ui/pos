@@ -269,8 +269,12 @@ function redactPhones(segment: string, keepTail: boolean): string {
   return segment.replace(PHONE_CANDIDATE, (m) => redactCandidate(m, label));
 }
 
-/** Знаки, которых на экране нет или которые стоят поверх других, — по свойствам Unicode, а не нашим перечнем. */
-const UNSEEN = /[\p{Cf}\p{Default_Ignorable_Code_Point}\p{M}]+/gu;
+/**
+ * Знаки, которых на экране нет или которые стоят поверх других, — по свойствам
+ * Unicode, а не нашим перечнем. Поимённо — только пустые знаки, которые Unicode
+ * невидимыми не называет: пустая клетка Брайля и пустая нота.
+ */
+const UNSEEN = /[\p{Cf}\p{Default_Ignorable_Code_Point}\p{M}\p{Co}\p{Cn}\u2800\u{1D159}]+/gu;
 /**
  * Знаки-цифры, которые `normalize` цифрами не делает: ⓵, ⓿, ❶, ➀, ➊, эфиопские
  * и других древних писем. Ряд — [первый знак, его цифра, сколько подряд]; все

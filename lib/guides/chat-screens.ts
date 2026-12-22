@@ -186,7 +186,7 @@ export function guideToursText(tours: readonly OwnTour[]): string {
   for (const t of tours.slice(0, SHOWN)) {
     const state = storefrontState(t);
     const dates = state === 'on' ? ` · открытых дат: ${t.open_dates}` : '';
-    lines.push(`• ${escapeHtml(t.title)} — ${STOREFRONT_LABELS[state]}${dates}`);
+    lines.push(`• ${escapeLine(t.title)} — ${STOREFRONT_LABELS[state]}${dates}`);
   }
   if (tours.length > SHOWN) lines.push(`…и ещё ${tours.length - SHOWN} — в кабинете.`);
   // Те же слова, что у раздела «Свои туры» на сайте.

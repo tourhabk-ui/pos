@@ -18,7 +18,7 @@ import { getPublicBaseUrl } from '@/lib/config';
 import { sendPdAlert } from '@/lib/notifications/pd-alert';
 import type { PersonalLeadOutcome } from '@/lib/notifications/lead-notify';
 import { reachForPartner } from '@/lib/partners/reach';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeLine } from '@/lib/text/escape-html';
 
 export type EditSubject = 'charter' | 'car_rental' | 'tour' | 'pricing_rule';
 
@@ -76,17 +76,17 @@ const SUBJECT_WORD: Record<Exclude<EditSubject, 'tour' | 'pricing_rule'>, string
  * модератора: ни имён, ни телефонов туристов здесь быть не может.
  */
 function tourDecisionText(n: EditDecisionNotice): string {
-  const title = `«${escapeHtml(n.label)}»`;
-  const what = n.fieldsWords ? ` (${escapeHtml(n.fieldsWords)})` : '';
+  const title = `«${escapeLine(n.label)}»`;
+  const what = n.fieldsWords ? ` (${escapeLine(n.fieldsWords)})` : '';
   // Что из правки владелец не присылал: предложил автомат платформы.
-  const platform = n.platformFieldsWords ? escapeHtml(n.platformFieldsWords) : '';
+  const platform = n.platformFieldsWords ? escapeLine(n.platformFieldsWords) : '';
   const fromPlatform = platform && !n.platformOnly ? [`Из этого предложила платформа: ${platform}.`] : [];
   if (n.outcome === 'approved') {
     if (n.firstPublication && n.batchLabels && n.batchLabels.length > 1) {
       return [
         '<b>Туры одобрены</b>',
         `Проверка пройдена, опубликовано туров: ${n.batchLabels.length}.`,
-        ...n.batchLabels.map((l) => `«${escapeHtml(l)}»`),
+        ...n.batchLabels.map((l) => `«${escapeLine(l)}»`),
         ...(platform ? [`Из этого предложила платформа: ${platform}.`] : []),
       ].join('\n');
     }
@@ -105,7 +105,7 @@ function tourDecisionText(n: EditDecisionNotice): string {
     n.firstPublication ? '<b>Тур не опубликован</b>' : '<b>Правка тура отклонена</b>',
     n.firstPublication ? `${title}: на сайт не вышел.` : `${title}: на сайте прежняя версия${what}.`,
     ...fromPlatform,
-    n.reason ? `Причина: ${escapeHtml(n.reason)}` : 'Причина не записана.',
+    n.reason ? `Причина: ${escapeLine(n.reason)}` : 'Причина не записана.',
     'Исправить и отправить на проверку ещё раз можно в кабинете на сайте.',
   ].join('\n');
 }
@@ -116,9 +116,9 @@ function tourDecisionText(n: EditDecisionNotice): string {
  * ценой на сайте: «одобрено» без этого ничего не говорит владельцу.
  */
 function pricingRuleDecisionText(n: EditDecisionNotice): string {
-  const title = `«${escapeHtml(n.label)}»`;
-  const rule = n.ruleWords ? escapeHtml(n.ruleWords) : 'правило цены';
-  const reason = n.reason ? `Причина: ${escapeHtml(n.reason)}` : 'Причина не записана.';
+  const title = `«${escapeLine(n.label)}»`;
+  const rule = n.ruleWords ? escapeLine(n.ruleWords) : 'правило цены';
+  const reason = n.reason ? `Причина: ${escapeLine(n.reason)}` : 'Причина не записана.';
   if (n.ruleKind === 'removal') {
     return n.outcome === 'approved'
       ? ['<b>Правило цены снято</b>', `${title}: ${rule} — больше не действует.`].join('\n')
@@ -138,7 +138,7 @@ function pricingRuleDecisionText(n: EditDecisionNotice): string {
 export function editDecisionText(n: EditDecisionNotice): string {
   if (n.subject === 'tour') return tourDecisionText(n);
   if (n.subject === 'pricing_rule') return pricingRuleDecisionText(n);
-  const label = escapeHtml(n.label);
+  const label = escapeLine(n.label);
   if (n.outcome === 'approved') {
     return [
       `<b>Правка ${SUBJECT_WORD[n.subject]} одобрена</b>`,
@@ -148,7 +148,7 @@ export function editDecisionText(n: EditDecisionNotice): string {
   return [
     `<b>Правка ${SUBJECT_WORD[n.subject]} отклонена</b>`,
     `${label}: на сайте прежняя строка.`,
-    n.reason ? `Причина: ${escapeHtml(n.reason)}` : 'Причина не записана.',
+    n.reason ? `Причина: ${escapeLine(n.reason)}` : 'Причина не записана.',
     'Исправить и прислать ещё раз можно в кабинете на сайте или в этом чате.',
   ].join('\n');
 }

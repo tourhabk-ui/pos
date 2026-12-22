@@ -229,7 +229,7 @@ describe('redactChatPD — маска Telegram (разбор 03.11)', () => {
 });
 
 describe('невидимый знак внутри номера, почты и имени маску не обманывает (ревью #4495)', () => {
-  const HIDDEN = ['\u202E', '\u2066', '\u200B', '\u200D', '\u00AD', '\uFEFF', '\u2060', '\u034F', '\uFE0F', '\u{E0100}', '\u3164', '\u115F', '\uFFF9', '\u0007'];
+  const HIDDEN = ['\u202E', '\u2066', '\u200B', '\u200D', '\u00AD', '\uFEFF', '\u2060', '\u034F', '\uFE0F', '\u{E0100}', '\u3164', '\u115F', '\uFFF9', '\u2800', '\u{1D159}', '\uE000', '\u{E1000}', '\u0378', '\u0007'];
   const masks: Record<string, (t: string) => string> = {
     redactPII, redactTurnPD, redactChatPD: (t) => redactChatPD(t, ['Иван Петров']),
   };

@@ -24,7 +24,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireLeadSession } from '@/lib/leads/lead-session';
 import { z } from 'zod';
-import { ONE_LINE } from '@/lib/security/one-line';
+import { ONE_LINE, oneLine } from '@/lib/security/one-line';
 import { createRateLimiter, getTrustedClientIp } from '@/lib/rate-limit';
 import { buildConsentRecord } from '@/lib/legal/pd-consent';
 import { normalizePhone } from '@/lib/mcp/normalize-phone';
@@ -50,7 +50,7 @@ const limiter = createRateLimiter({ windowMs: 60_000, max: 5 });
 
 const Schema = z.object({
   carrier:     z.string().trim().min(1, 'Не указан перевозчик').max(100),
-  destination: z.string().trim().min(2, 'Укажите, куда ехать').max(200, 'Направление длиннее 200 символов'),
+  destination: z.string().overwrite(oneLine).trim().min(2, 'Укажите, куда ехать').max(200, 'Направление длиннее 200 символов'),
   date_from:   z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'Выберите дату выезда'),
   date_to:     z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'Дата возвращения в формате ГГГГ-ММ-ДД').optional(),
   passengers:  z.coerce.number({ error: 'Сколько человек — числом' }).int('Сколько человек — целым числом')

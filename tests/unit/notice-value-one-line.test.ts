@@ -44,10 +44,13 @@ import { notifyPartnerOfChatMessageQuietly } from '@/lib/notifications/chat-mess
 import { reminderMessage } from '@/lib/crm/reminders';
 import { inboxReminderMessage } from '@/lib/crm/inbox-reminders';
 import { ownerIncomingStub, ownerIncomingText, platformIncomingStub, platformIncomingText, type ChatFacts } from '@/lib/requests/request-chat';
-import { guideBookingsMaxText } from '@/lib/guides/chat-screens';
+import { guideBookingsMaxText, guideToursText } from '@/lib/guides/chat-screens';
 import { reviewScreen, reviewsScreen, scheduleScreen } from '@/lib/guides/chat-role/screens';
 import { rentalRequestsView } from '@/lib/rental/cabinet-read';
 import { mchsGroupText } from '@/lib/safety/mchs-chat';
+import { inboxItemLine } from '@/lib/roles/inbox-text';
+import { editDecisionText } from '@/lib/notifications/partner-edit-notify';
+import { guideAssignmentText } from '@/lib/notifications/guide-assignment-notify';
 import { digestText, type DigestFacts } from '@/lib/chat-cabinet/digest';
 
 const FORGED = ['\n', '\u2028', '\r\n'].map((br) => `${br}<b>Телефон:</b> +7999${br}Телефон: +7999${br}Тел: +7999`).join('');
@@ -178,6 +181,19 @@ it('в lib/notifications нет экранирования, которое пр�
   const open = readdirSync('lib/notifications').filter((f) => f.endsWith('.ts')
     && /(?<!oneLine\(s\))\s*\.replace\((\/&\/g|new RegExp\(`&)/.test(readFileSync(`lib/notifications/${f}`, 'utf8')));
   expect(open.sort()).toEqual(Object.keys(REASON));
+});
+
+it('название и причина — тоже одной строкой: «Входящие», решение по правке, назначение гида, туры гида', () => {
+  const texts = {
+    'входящие': inboxItemLine({ kind: 'lead', title: X('Горелый'), date: X('2027-07-01'), people: 2, waiting_minutes: 5 } as unknown as Parameters<typeof inboxItemLine>[0]),
+    'правка отклонена': editDecisionText({ partnerId: ID, subject: 'tour', outcome: 'rejected', label: X('Горелый'), fieldsWords: X('цена'), reason: X('дорого') } as unknown as Parameters<typeof editDecisionText>[0]),
+    'назначение гида': guideAssignmentText({ change: 'assigned', tourTitle: X('Горелый'), date: '2027-07-01' } as unknown as Parameters<typeof guideAssignmentText>[0]),
+    'туры гида': guideToursText([{ title: X('Горелый'), open_dates: 1 }] as unknown as Parameters<typeof guideToursText>[0]),
+  };
+  for (const [name, t] of Object.entries(texts)) {
+    expect(t, name).toContain('Горелый');
+    expect(screenLines(t).filter((l) => /^Тел/.test(l)), `${name}: ${t}`).toEqual([]);
+  }
 });
 
 it('переписка в Telegram: название заявки — без имени и одной строкой', () => {
