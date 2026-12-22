@@ -291,8 +291,8 @@ describe('свипер только готовит правку, отправл�
     expect(arg(issue, '--body')).toContain('git apply --index');
   });
 
-  it('обычный код проходит: русский, китайский, цена, кавычки, рамка в комментарии', () => {
-    const s = sweep({ pr: '42', agent: (cwd, w) => commitFix(cwd, w, { 'lib/x.ts': "// ── «Ёлки» — №5, 39\u00a0000\u202f₽, −5°, 堪察加, x² ≥ 3 → готово… O’Коннор ──\n\texport const x = `a`;\n" }) });
+  it('обычный код проходит: русский, китайский, цена, кавычки, рамка и значки', () => {
+    const s = sweep({ pr: '42', agent: (cwd, w) => commitFix(cwd, w, { 'lib/x.ts': "// ── «Ёлки» — №5, 39\u00a0000\u202f₽, −5°, 堪察加, x² ≥ 3 → готово… O’Коннор φ Δ ✓ ✅ ❌ ⏎ 📞 ──\n\texport const x = `a`;\n" }) });
     expect(said(s)[0], s.out).toContain('git apply --index');
   });
 
