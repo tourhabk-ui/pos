@@ -42,13 +42,15 @@ export function detectQueryLang(text: string): QueryLang {
 
 /**
  * То же правило языка — выражением SQL для журнала вызовов (перепись
- * mcp-census, #4483). `no_text` — аргумента нет или его значение скрыто
- * (lib/mcp/call-reason): это не «другой язык». `col` — имя колонки из кода, не
+ * mcp-census, #4483). `no_text` — аргумента нет, его значение скрыто
+ * (lib/mcp/call-reason) или это адрес записи латиницей («avacha-5»,
+ * «tour:62»): языка у них нет. `col` — имя колонки из кода, не
  * ввод. Совпадение с detectQueryLang держит настоящая база —
  * tests/integration/mcp-failure-refusal.pg.test.ts.
  */
 export function queryLangSql(col: string): string {
-  return `CASE WHEN ${col} IS NULL OR BTRIM(${col}) = '' OR ${col} LIKE '%[скрыто]%' THEN 'no_text'
+  return `CASE WHEN ${col} IS NULL OR BTRIM(${col}) = '' OR ${col} LIKE '%[скрыто]%'
+                 OR BTRIM(${col}) ~ '^[A-Za-z0-9]+([-_:][A-Za-z0-9]+)+$' THEN 'no_text'
                WHEN ${col} ~ '[\u3400-\u9fff]' THEN 'zh'
                WHEN ${col} ~ '[а-яёА-ЯЁ]' THEN 'ru'
                WHEN ${col} ~ '[a-zA-Z]' THEN 'en'
