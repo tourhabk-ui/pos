@@ -24,8 +24,8 @@ export const STAY_ANSWER_MIN_HOURS = 3;
 /** Момент, после которого заявка без ответа. `s` — алиас stay_requests. */
 export function stayAnswerDeadlineSql(s: string): string {
   return `GREATEST(
-    ${s}.created_at + INTERVAL '${STAY_ANSWER_MIN_HOURS} hours',
-    LEAST(${s}.created_at + INTERVAL '${STAY_ANSWER_HOURS} hours',
+    ${s}.created_at + INTERVAL '1 hour' * ${STAY_ANSWER_MIN_HOURS},
+    LEAST(${s}.created_at + INTERVAL '1 hour' * ${STAY_ANSWER_HOURS},
           ((${s}.check_in_date - 1) + TIME '12:00') AT TIME ZONE 'Asia/Kamchatka'))`;
 }
 
