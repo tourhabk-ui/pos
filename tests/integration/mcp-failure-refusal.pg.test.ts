@@ -392,6 +392,9 @@ withPg('перепись MCP #4292: воронка, пары соседей и �
 
   it('подставные вызовы и черновики: воронка, пары соседей, отказы и итог после уборки (пробы и свои исключены)', async () => {
     // Клиенты: e1, e2, e3 — внешние; p1 — проба (vedar-deploy-smoke); s1 — свой (is_self=TRUE).
+    // Вызовы — от шести утра вчерашнего дня, а не от «сейчас минус сутки»: с шагом до 31 минуты
+    // последние полчаса суток раскладывали их на два дня, и сцена краснела каждую полночь UTC (22.12).
+    const YESTERDAY = "(NOW()::date - 1 + time '06:00')";
     await pool.query(`
       INSERT INTO mcp_clients (caller_hash, day, client_name) VALUES
         ('e1', (NOW() - interval '1 day')::date, 'ClaudeDesktop'),
@@ -402,30 +405,30 @@ withPg('перепись MCP #4292: воронка, пары соседей и �
       INSERT INTO mcp_tool_calls (tool, ok, error_kind, error_code, caller_hash, is_self, arg_key, arg_value, created_at) VALUES
         -- e1: пара get_place_info + get_guardian_context с ОДНИМ аргументом (разный регистр),
         -- затем отказ create_booking_request (tour_ambiguous) и сразу create_lead подряд.
-        ('get_place_info',         TRUE,  NULL,      NULL,              'e1', FALSE, 'name',  'Авачинский', NOW() - interval '1 day' + interval '1 minute'),
-        ('get_guardian_context',   TRUE,  NULL,      NULL,              'e1', FALSE, 'place', 'авачинский', NOW() - interval '1 day' + interval '2 minutes'),
-        ('create_booking_request', FALSE, 'refused', 'tour_ambiguous',  'e1', FALSE, 'tour',  NULL,         NOW() - interval '1 day' + interval '3 minutes'),
-        ('create_lead',            TRUE,  NULL,      NULL,              'e1', FALSE, 'name',  NULL,         NOW() - interval '1 day' + interval '4 minutes'),
+        ('get_place_info',         TRUE,  NULL,      NULL,              'e1', FALSE, 'name',  'Авачинский', ${YESTERDAY} + interval '1 minute'),
+        ('get_guardian_context',   TRUE,  NULL,      NULL,              'e1', FALSE, 'place', 'авачинский', ${YESTERDAY} + interval '2 minutes'),
+        ('create_booking_request', FALSE, 'refused', 'tour_ambiguous',  'e1', FALSE, 'tour',  NULL,         ${YESTERDAY} + interval '3 minutes'),
+        ('create_lead',            TRUE,  NULL,      NULL,              'e1', FALSE, 'name',  NULL,         ${YESTERDAY} + interval '4 minutes'),
 
         -- e2: пара safety_status + get_volcano_status в пределах суток;
         -- также get_place_info + get_guardian_context с РАЗНЫМИ аргументами (не пара!);
         -- также отказ create_stay_request (stay_other_path).
-        ('safety_status',          TRUE,  NULL,      NULL,              'e2', FALSE, NULL,    NULL,         NOW() - interval '1 day' + interval '10 minutes'),
-        ('get_volcano_status',     TRUE,  NULL,      NULL,              'e2', FALSE, 'volcano', 'Шивелуч',  NOW() - interval '1 day' + interval '11 minutes'),
-        ('get_place_info',         TRUE,  NULL,      NULL,              'e2', FALSE, 'name',  'Горелый',    NOW() - interval '1 day' + interval '12 minutes'),
-        ('get_guardian_context',   TRUE,  NULL,      NULL,              'e2', FALSE, 'place', 'Мутновский', NOW() - interval '1 day' + interval '13 minutes'),
-        ('create_stay_request',    FALSE, 'refused', 'stay_other_path', 'e2', FALSE, 'accommodation', NULL, NOW() - interval '1 day' + interval '14 minutes'),
+        ('safety_status',          TRUE,  NULL,      NULL,              'e2', FALSE, NULL,    NULL,         ${YESTERDAY} + interval '10 minutes'),
+        ('get_volcano_status',     TRUE,  NULL,      NULL,              'e2', FALSE, 'volcano', 'Шивелуч',  ${YESTERDAY} + interval '11 minutes'),
+        ('get_place_info',         TRUE,  NULL,      NULL,              'e2', FALSE, 'name',  'Горелый',    ${YESTERDAY} + interval '12 minutes'),
+        ('get_guardian_context',   TRUE,  NULL,      NULL,              'e2', FALSE, 'place', 'Мутновский', ${YESTERDAY} + interval '13 minutes'),
+        ('create_stay_request',    FALSE, 'refused', 'stay_other_path', 'e2', FALSE, 'accommodation', NULL, ${YESTERDAY} + interval '14 minutes'),
 
         -- e3: только читающий вызов (не пишущий).
         ('get_weather',            TRUE,  NULL,      NULL,              'e3', FALSE, NULL,    NULL,         NOW() - interval '2 days'),
 
         -- p1 (проба) и s1 (свой): вызывают обе пары и два пишущих подряд — в счёт НЕ входят.
-        ('get_place_info',         TRUE,  NULL,      NULL,              'p1', FALSE, 'name',  'Авачинский', NOW() - interval '1 day' + interval '20 minutes'),
-        ('get_guardian_context',   TRUE,  NULL,      NULL,              'p1', FALSE, 'place', 'Авачинский', NOW() - interval '1 day' + interval '21 minutes'),
-        ('create_booking_request', FALSE, 'refused', 'tour_not_found',  'p1', FALSE, 'tour',  NULL,         NOW() - interval '1 day' + interval '22 minutes'),
-        ('create_lead',            TRUE,  NULL,      NULL,              'p1', FALSE, 'name',  NULL,         NOW() - interval '1 day' + interval '23 minutes'),
-        ('safety_status',          TRUE,  NULL,      NULL,              's1', TRUE,  NULL,    NULL,         NOW() - interval '1 day' + interval '30 minutes'),
-        ('get_volcano_status',     TRUE,  NULL,      NULL,              's1', TRUE,  NULL,    NULL,         NOW() - interval '1 day' + interval '31 minutes');
+        ('get_place_info',         TRUE,  NULL,      NULL,              'p1', FALSE, 'name',  'Авачинский', ${YESTERDAY} + interval '20 minutes'),
+        ('get_guardian_context',   TRUE,  NULL,      NULL,              'p1', FALSE, 'place', 'Авачинский', ${YESTERDAY} + interval '21 minutes'),
+        ('create_booking_request', FALSE, 'refused', 'tour_not_found',  'p1', FALSE, 'tour',  NULL,         ${YESTERDAY} + interval '22 minutes'),
+        ('create_lead',            TRUE,  NULL,      NULL,              'p1', FALSE, 'name',  NULL,         ${YESTERDAY} + interval '23 minutes'),
+        ('safety_status',          TRUE,  NULL,      NULL,              's1', TRUE,  NULL,    NULL,         ${YESTERDAY} + interval '30 minutes'),
+        ('get_volcano_status',     TRUE,  NULL,      NULL,              's1', TRUE,  NULL,    NULL,         ${YESTERDAY} + interval '31 minutes');
 
       -- Черновики:
       --  1) старый отправленный (> 1 дня назад) — будет убран SWEEP_PENDING_SQL и попадёт в mcp_pending_daily;
