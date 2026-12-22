@@ -27,6 +27,7 @@ import { pool } from '@/lib/db-pool';
 import { bridgeMonitorFindings } from '@/lib/agents/evo/intel-bridge';
 import { triageActionItems } from '@/lib/agents/intel/action-quality';
 import { extractPageLinks } from '@/lib/services/intelligence/page-links';
+import { pickFreshSignals, mergeSeenUrls, readSeenUrls, MODEL_SIGNAL_LIMIT } from '@/lib/services/intelligence/fresh-signals';
 import {
   judgeEmptyGather, classifyFeedBody, describeFeedBody,
   type GatherCensus, type FeedBodyKind,
@@ -115,7 +116,11 @@ export type IntelligenceOutcome =
   | 'no_signals'       // источники ответили, но пусто
   | 'model_mute'       // модель не ответила вовсе — провайдер
   | 'model_malformed'  // ответ есть, JSON в нём нет
-  | 'nothing_relevant';// модель посмотрела и честно сказала «не применимо»
+  | 'nothing_relevant' // модель посмотрела и честно сказала «не применимо»
+  // Все собранные сигналы модель уже видела в прошлых прогонах — звать её не
+  // за чем (22.12, lib/services/intelligence/fresh-signals.ts). Законная
+  // тишина, как и «не применимо», но говорит другое: смотреть было не на что.
+  | 'nothing_new';
 
 export type IntelligenceSkipReason = Exclude<IntelligenceOutcome, 'finding'> | 'no_domains_configured';
 
@@ -644,8 +649,10 @@ async function analyzeSignals(
     return { outcome: verdict.outcome, emptyReason: verdict.reason };
   }
 
+  // Сколько модели и каких — решает вызывающий (pickFreshSignals); срез здесь
+  // только потолок на случай прямого вызова.
   const snippets = signals
-    .slice(0, 12)
+    .slice(0, MODEL_SIGNAL_LIMIT)
     .map((s, i) => `[${i + 1}] ${s.title}\n    ${s.snippet}\n    src: ${s.source}`)
     .join('\n\n');
 
@@ -847,6 +854,9 @@ async function sendTelegramAlert(findings: IntelligenceFinding[]): Promise<void>
 
 // ── Main Service ─────────────────────────────────────────────────────────────
 
+/** Память «что модель уже видела» по домену: agent_memory, agent 'intelligence'. */
+const SEEN_MEMORY_TYPE = 'intel_seen';
+
 export async function runIntelligenceCycle(): Promise<IntelligenceReport> {
   const start = Date.now();
   const findings: IntelligenceFinding[] = [];
@@ -864,7 +874,7 @@ export async function runIntelligenceCycle(): Promise<IntelligenceReport> {
   // как цикл, честно не нашедший ничего применимого.
   const outcomes: Record<IntelligenceOutcome, number> = {
     finding: 0, gather_failed: 0, no_signals: 0,
-    model_mute: 0, model_malformed: 0, nothing_relevant: 0,
+    model_mute: 0, model_malformed: 0, nothing_relevant: 0, nothing_new: 0,
   };
 
   const gatherResults = await Promise.allSettled(
@@ -879,7 +889,35 @@ export async function runIntelligenceCycle(): Promise<IntelligenceReport> {
       }
 
       rawCount += signals.length;
-      return analyzeSignals(key, config, signals, census);
+      if (signals.length === 0) return analyzeSignals(key, config, signals, census);
+
+      // Модели — только то, чего она ещё не видела, поровну с источников
+      // (22.12). Прежде шли первые 12 из ~40: пять одних и тех же результатов
+      // поиска и начало первой ленты, остальные ленты до модели не доходили.
+      const seenEntry = await agentMemory.get('intelligence', SEEN_MEMORY_TYPE, key);
+      const seenBefore = readSeenUrls(seenEntry?.value);
+      const pick = pickFreshSignals(signals, new Set(seenBefore));
+      if (pick.picked.length === 0) {
+        return {
+          outcome: 'nothing_new' as const,
+          emptyReason: `все ${pick.repeated} сигналов модель уже видела в прошлых прогонах`,
+        };
+      }
+
+      const result = await analyzeSignals(key, config, pick.picked, census);
+      // «Видела» — только когда модель дала вердикт. Немота и битый ответ —
+      // не вердикт: эти сигналы покажутся снова в следующем прогоне.
+      if (result.outcome === 'finding' || result.outcome === 'nothing_relevant') {
+        await agentMemory.remember({
+          agent_id: 'intelligence',
+          memory_type: SEEN_MEMORY_TYPE,
+          key,
+          value: { urls: mergeSeenUrls(seenBefore, pick.picked) },
+          source: 'intelligence_cron',
+          expires_at: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+        });
+      }
+      return result;
     })
   );
 
@@ -937,7 +975,8 @@ export async function runIntelligenceCycle(): Promise<IntelligenceReport> {
     : outcomes.model_mute > 0 ? 'model_mute'
     : outcomes.model_malformed > 0 ? 'model_malformed'
     : outcomes.no_signals > 0 ? 'no_signals'
-    : 'nothing_relevant';
+    : outcomes.nothing_relevant > 0 ? 'nothing_relevant'
+    : 'nothing_new';
 
   // Store findings in agent_memory (evo agent)
   const dateKey = new Date().toISOString().slice(0, 13).replace('T', '_'); // e.g. 2026-03-31_12
