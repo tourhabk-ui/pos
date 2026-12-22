@@ -366,4 +366,23 @@ describe('verifyPacksWithRetry: обрыв связи не красит пров
     const r = await run(n => (n === 1 ? drop() : new Response('{"features":[1,2', { status: 200 })));
     expect(r.one.verdict).toBe('bad_json');
   });
+
+  it('связь оборвалась на чтении заголовка архива — проверка не падает, повтор читает его (ревью #4474)', async () => {
+    let broken = 0;
+    const seen = new Set<string>();
+    const impl = (async (input: string) => {
+      const url = String(input);
+      if (!url.endsWith('.pmtiles')) return new Response(url.endsWith('json') ? BODY : 'x'.repeat(2000), { status: 200 });
+      if (seen.has(url)) return new Response('PMTiles....', { status: 206 });
+      seen.add(url);
+      broken += 1;
+      return new Response(new ReadableStream({ start: c => c.error(new TypeError('terminated')) }), { status: 206 });
+    }) as unknown as typeof fetch;
+    const once = await verifyPacks('https://s3.example.ru/b', impl);
+    expect(broken).toBeGreaterThan(0);
+    expect(once.filter(c => c.verdict === 'unreachable')).toHaveLength(broken);
+    seen.clear();
+    const checks = await verifyPacksWithRetry('https://s3.example.ru/b', impl, async () => undefined);
+    expect(checks.every(c => c.verdict === 'ok')).toBe(true);
+  });
 });

@@ -192,7 +192,14 @@ async function checkArchive(url: string, key: string, fetchImpl: typeof fetch): 
     return { key, verdict: 'unreachable', detail: name.slice(0, 160), bytes: null };
   }
   if (res.status !== 206 && res.status !== 200) return httpVerdict(key, res.status);
-  const head = new Uint8Array(await res.arrayBuffer());
+  let head: Uint8Array;
+  try {
+    head = new Uint8Array(await res.arrayBuffer());
+  } catch (err) {
+    // Читались только первые 16 КБ: их обрыв говорит о связи, а не о файле.
+    const name = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+    return { key, verdict: 'unreachable', detail: `заголовок не дочитан: ${name.slice(0, 120)}`, bytes: null };
+  }
   const magic = new TextDecoder().decode(head.slice(0, 7));
   if (magic !== 'PMTiles') {
     // Не JSON, но беда того же рода: файл на месте и не является собой.
