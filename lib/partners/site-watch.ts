@@ -17,7 +17,7 @@
 import { createHash } from 'node:crypto';
 import { htmlToText } from '@/lib/html/text';
 import { decodeHtmlEntities } from '@/lib/html/entities';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeHtml, escapeLine } from '@/lib/text/escape-html';
 
 /**
  * Домены самого Ведара. Карточка партнёра с таким сайтом (тестовая компания
@@ -815,13 +815,13 @@ export function ownerMessages(reports: PageReport[]): string[] {
     const named = b.pages.slice(0, SHOW_PAGES).map((p) => escapeHtml(what(p))).join(', ');
     const more = b.pages.length > SHOW_PAGES ? ` и ещё ${b.pages.length - SHOW_PAGES}` : '';
     blocks.push([
-      `<b>${escapeHtml(b.first.partnerName)}</b>${b.first.managedByUs ? ' (сайт ведём мы)' : ''} — одна и та же правка на ${b.pages.length} страницах из ${b.watched} под наблюдением`,
+      `<b>${escapeLine(b.first.partnerName)}</b>${b.first.managedByUs ? ' (сайт ведём мы)' : ''} — одна и та же правка на ${b.pages.length} страницах из ${b.watched} под наблюдением`,
       ...diffLinesOf(b),
       `страницы: ${named}${more}`,
     ].join('\n'));
   }
   for (const r of loud) {
-    const head = `<b>${escapeHtml(r.page.partnerName)}</b>${r.page.managedByUs ? ' (сайт ведём мы)' : ''} — ${escapeHtml(what(r.page))}`;
+    const head = `<b>${escapeLine(r.page.partnerName)}</b>${r.page.managedByUs ? ' (сайт ведём мы)' : ''} — ${escapeHtml(what(r.page))}`;
     const url = escapeHtml(shortUrl(r.page.url));
     if (r.event === 'gone') {
       blocks.push(`${head}\nстраница пропала с сайта партнёра (${r.httpStatus ?? 404})\n${url}`);

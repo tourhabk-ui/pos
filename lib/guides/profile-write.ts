@@ -13,6 +13,7 @@
  */
 
 import type { PoolClient } from 'pg';
+import { oneLine } from '@/lib/security/one-line';
 import { z } from 'zod';
 
 export const GUIDE_SPECIALIZATIONS = [
@@ -26,8 +27,8 @@ export const GUIDE_LANGUAGE_LEN = 50;
 const EXPERIENCE_RANGE = `Опыт работы — от 0 до ${GUIDE_EXPERIENCE_MAX} лет`;
 
 export const UpdateGuideProfileSchema = z.object({
-  name: z.string().trim().min(1, 'Имя не может быть пустым').max(255).optional(),
-  partnerName: z.string().trim().min(1, 'Название не может быть пустым').max(255).optional(),
+  name: z.string().overwrite(oneLine).min(1, 'Имя не может быть пустым').max(255).optional(),
+  partnerName: z.string().overwrite(oneLine).min(1, 'Название не может быть пустым').max(255).optional(),
   description: z.string().max(GUIDE_DESCRIPTION_MAX, `Текст «О себе» — не длиннее ${GUIDE_DESCRIPTION_MAX} символов`).optional(),
   /** Телефон: пустая строка — явная очистка (ключ удаляется из contact). */
   phone: z.string().trim().max(30, 'Телефон — не длиннее 30 символов').optional(),

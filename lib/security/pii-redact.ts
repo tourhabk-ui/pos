@@ -403,7 +403,8 @@ function hiddenBy(mask: (t: string) => string, text: string): Hidden[] {
     if (at < kept[k].length) return all;
     at = text.lastIndexOf(kept[k], at - kept[k].length);
     if (at < ends[k - 1]) return all;
-    out.push({ from: ends[k - 1], to: at, label: labels[k - 1] });
+    // Метка стояла в тексте и до маски — это не находка.
+    if (text.slice(ends[k - 1], at) !== labels[k - 1]) out.push({ from: ends[k - 1], to: at, label: labels[k - 1] });
   }
   return out;
 }

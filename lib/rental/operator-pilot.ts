@@ -16,7 +16,7 @@
  * прокатчика, и живёт 10 минут. Префикс другой, запись — в другую таблицу.
  */
 
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeLine } from '@/lib/text/escape-html';
 
 /** Пилот, когда переменную не задали. Пустая строка его не включает. */
 const NAMED_PILOT_WHEN_UNSET = ['laguna-prokat'] as const;
@@ -42,7 +42,7 @@ export function isRentalPilotSlug(slug: string | null | undefined, raw?: string)
 
 /** Ответ в MAX после «Старт» по ссылке op_, когда партнёр в пилоте. Канал шлёт HTML. */
 export function rentalPilotBoundText(partnerName: string): string {
-  return `Готово: вы подключены как прокатчик «${escapeHtml(partnerName)}». `
+  return `Готово: вы подключены как прокатчик «${escapeLine(partnerName)}». `
     + 'Сюда будут приходить заявки на прокат с именем и телефоном заказчика. '
     + 'Под заявкой — «Беру» и «Не могу»: «Беру» отмечает эти дни занятыми.';
 }
@@ -52,7 +52,7 @@ export function rentalPilotBoundText(partnerName: string): string {
  * Привязку это не меняет — и текст не обещает того, чего кабинет ещё не делает.
  */
 export function rentalPilotGreeting(partnerName: string): string {
-  return `Вы подключены как прокатчик «${escapeHtml(partnerName)}». `
+  return `Вы подключены как прокатчик «${escapeLine(partnerName)}». `
     + 'Этот «Старт» без ссылки ничего не переключает: чат уже ваш, заявки на прокат приходят сюда. '
     + 'На заявке — «Беру» и «Не могу».';
 }
@@ -64,7 +64,7 @@ export function rentalPilotGreeting(partnerName: string): string {
  * Ответить на заявку здесь можно только из списка «Заявки».
  */
 export function rentalPilotTelegramGreeting(partnerName: string): string {
-  return `Вы подключены как прокатчик «${escapeHtml(partnerName)}». `
+  return `Вы подключены как прокатчик «${escapeLine(partnerName)}». `
     + 'Этот «Старт» без ссылки ничего не переключает. '
     + 'Заявка на прокат с именем и телефоном заказчика приходит в MAX. '
     + 'Сюда — только короткое уведомление без контактов и без кнопок, когда в MAX её доставить не удалось. '

@@ -54,6 +54,8 @@ import { pool } from '@/lib/db-pool';
 import { editDecisionText } from '@/lib/notifications/partner-edit-notify';
 import { guideAssignmentText } from '@/lib/notifications/guide-assignment-notify';
 import { digestText, type DigestFacts } from '@/lib/chat-cabinet/digest';
+import { clientCharterTakeText, managerAnswerText } from '@/lib/rental/request-answer';
+import { clientRideHeldText, managerRideText } from '@/lib/transfers/ride-outcome';
 
 const FORGED = ['\n', '\u2028', '\r\n'].map((br) => `${br}<b>Телефон:</b> +7999${br}Телефон: +7999${br}Тел: +7999`).join('');
 const X = (word: string) => `${word}${FORGED}`;
@@ -227,6 +229,38 @@ it('переписка в Telegram: название заявки — без и�
     expect(t).toContain('Горелый');
     expect(screenLines(t).filter((l) => /^Тел/.test(l)), t).toEqual([]);
   }
+});
+
+it('название компании — тоже одной строкой: ответ перевозчика заказчику и менеджеру, итог поездки', () => {
+  const facts = { partnerName: X('Вездеход'), leadId: ID, carTitle: X('Горелый'), from: X('2027-07-01'), to: X('2027-07-02'), marked: 1 };
+  const ride = { partnerName: X('Вездеход'), leadId: ID, destination: X('Горелый'), dateFrom: X('2027-07-01'), dateTo: X('2027-07-02'), forwardUrl: null };
+  const texts = [
+    clientCharterTakeText(X('Вездеход')), clientRideHeldText(X('Вездеход'), 'https://vedarai.ru/x'),
+    managerAnswerText({ ...facts, kind: 'charter', answer: 'take' }), managerAnswerText({ ...facts, answer: 'decline' }),
+    managerRideText({ ...ride, outcome: 'held' }), managerRideText({ ...ride, outcome: 'not_held' }),
+  ];
+  for (const t of texts) {
+    expect(t).toContain('Вездеход');
+    expect(screenLines(t).filter((l) => /^Тел/.test(l)), t).toEqual([]);
+  }
+  expect(clientCharterTakeText(' \u202E\n')).toContain('Перевозчик «Перевозчик»');
+});
+
+/** Запрет: название компании партнёр пишет себе сам, и строка в нём выглядела бы словами Ведара. */
+it('название компании нигде не вставлено без приведения к строке', () => {
+  const COMPANY = /\b(escapeHtml|escHtml|esc)\((?![^)]*oneLine)[^;]*?(partner_?name|operator_?name|company_?name|owner_?name|accommodation_?name)\b/i;
+  const REASON: Record<string, string> = {
+    'app/api/accommodations/[id]/book/route.ts': 'письмо в HTML: перенос строки там — пробел',
+    'app/api/max/kuzmich/route.ts': 'вход через MAX — защищённая зона; сообщение самому партнёру',
+    'lib/notifications/operator-booking.ts': 'esc этого файла приводит к строке',
+    'lib/notifications/stay-booking.ts': 'esc этого файла приводит к строке; escapeHtml — в письме',
+    'lib/operator/approval-email.ts': 'письмо в HTML',
+    'lib/operator/rejection-email.ts': 'письмо в HTML',
+    'lib/safety/mchs-letter-text.ts': 'письмо в HTML',
+  };
+  const walk = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(`${dir}/${e.name}`) : e.name.endsWith('.ts') ? [`${dir}/${e.name}`] : []);
+  const open = [...walk('lib'), ...walk('app')].filter((f) => readFileSync(f, 'utf8').split('\n').some((l) => COMPANY.test(l)));
+  expect(open.sort()).toEqual(Object.keys(REASON).sort());
 });
 
 /**

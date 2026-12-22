@@ -11,7 +11,7 @@ import { namedVolcanoes, volcanoNamePatterns } from '@/lib/ai/tour-place-relevan
 import { pool } from '@/lib/db-pool';
 import { calendarDay, coversDay, lastDay, overlapsWindow, parseIsoDate, seasonAccusative, windowForMonths, ymd, type DateWindow } from '@/lib/kuzmich/season-window';
 import { rentalHiddenOnSite } from '@/lib/rental/site-pause';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeHtml, escapeLine } from '@/lib/text/escape-html';
 import { priceForAgentOrSay, priceWithUnitWords } from '@/lib/tours/price-label';
 import { publicTourSql } from '@/lib/tours/public-visibility';
 import { nearestFreeDateSql } from '@/lib/tours/nearest-free-date';
@@ -614,7 +614,7 @@ export function catalogFacts(
   const htmlRows = show.map((tour) => {
     const aside = humanWindow(missedMonths(tour, months, window));
     // Компания — у каждого тура: туры к одному месту продают разные компании (29.10).
-    const company = tour.operator_name ? ` — ${escapeHtml(tour.operator_name)}` : '';
+    const company = tour.operator_name ? ` — ${escapeLine(tour.operator_name)}` : '';
     return `<a href="${tourUrl(tour)}">${escapeHtml(tour.title)}</a>${company} — ${escapeHtml(daysPhrase(tour))}, ${escapeHtml(seasonPhrase(tour))}, ${escapeHtml(endSentence(touristPrice(tour)))}${aside ? ` ${escapeHtml(aside)}` : ''}`;
   });
   // Правило порядка названо и в кнопке «Туры» (§0, ревью 29.10).

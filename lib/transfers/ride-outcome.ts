@@ -16,7 +16,8 @@
  */
 
 import { isLeadId, type ClientTold } from '@/lib/rental/request-answer';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeLine } from '@/lib/text/escape-html';
+import { oneLine } from '@/lib/security/one-line';
 import { CARRIER_REVIEW_INVITE_DAYS } from '@/lib/transfers/carrier-review-rules';
 
 export type RideOutcome = 'held' | 'not_held';
@@ -94,7 +95,7 @@ export function rideTellText(tell: RideTell): string {
       return 'На эту заявку не было ответа «Беру» — подтверждать поездку нечем. Ничего не записано.';
     case 'not_yet':
       return tell.lastDay
-        ? `Поездка ещё не закончилась (последний день — ${escapeHtml(tell.lastDay)}): ответить можно со следующего дня. Ничего не записано.`
+        ? `Поездка ещё не закончилась (последний день — ${escapeLine(tell.lastDay)}): ответить можно со следующего дня. Ничего не записано.`
         : 'В заявке нет даты поездки — подтверждать нечего. Ничего не записано.';
     case 'not_yours':
       return 'Эта заявка не ваша. Ничего не записано.';
@@ -135,7 +136,7 @@ export function rideTellStatus(tell: RideTell): number {
 
 /** Заказчику в переписку заявки: ссылка на отзыв. Без разметки — текст идёт и на страницу. */
 export function clientRideHeldText(partnerName: string, reviewUrl: string): string {
-  const who = partnerName.trim() || 'Перевозчик';
+  const who = oneLine(partnerName) || 'Перевозчик';
   return `Перевозчик «${who}» подтвердил, что поездка состоялась. Если хотите, оставьте отзыв о перевозчике — его увидят другие туристы. Ссылка действует ${CARRIER_REVIEW_INVITE_DAYS} дней и годится на один отзыв: ${reviewUrl}`;
 }
 
@@ -150,14 +151,14 @@ export function managerRideText(opts: {
   /** Ссылка, которую заказчику отправить не удалось: передать её — дело менеджера. */
   forwardUrl: string | null;
 }): string {
-  const who = escapeHtml(opts.partnerName);
+  const who = escapeLine(opts.partnerName);
   const lines = [
     opts.outcome === 'held'
-      ? `Перевозчик «${who}» подтвердил: поездка по заявке на машину <code>${escapeHtml(opts.leadId)}</code> состоялась.`
-      : `Перевозчик «${who}» сообщил: поездка по заявке на машину <code>${escapeHtml(opts.leadId)}</code> не состоялась. Заявка закрыта.`,
+      ? `Перевозчик «${who}» подтвердил: поездка по заявке на машину <code>${escapeLine(opts.leadId)}</code> состоялась.`
+      : `Перевозчик «${who}» сообщил: поездка по заявке на машину <code>${escapeLine(opts.leadId)}</code> не состоялась. Заявка закрыта.`,
   ];
-  if (opts.destination) lines.push(`Направление: ${escapeHtml(opts.destination)}`);
-  if (opts.dateFrom) lines.push(opts.dateTo ? `Даты: с ${escapeHtml(opts.dateFrom)} по ${escapeHtml(opts.dateTo)}` : `Дата выезда: ${escapeHtml(opts.dateFrom)}`);
-  if (opts.forwardUrl) lines.push(`Ссылку на отзыв заказчику отправить не удалось — передайте сами: ${escapeHtml(opts.forwardUrl)}`);
+  if (opts.destination) lines.push(`Направление: ${escapeLine(opts.destination)}`);
+  if (opts.dateFrom) lines.push(opts.dateTo ? `Даты: с ${escapeLine(opts.dateFrom)} по ${escapeLine(opts.dateTo)}` : `Дата выезда: ${escapeLine(opts.dateFrom)}`);
+  if (opts.forwardUrl) lines.push(`Ссылку на отзыв заказчику отправить не удалось — передайте сами: ${escapeLine(opts.forwardUrl)}`);
   return lines.join('\n');
 }

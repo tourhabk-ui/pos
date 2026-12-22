@@ -17,7 +17,7 @@ import { pool } from '@/lib/db-pool';
 import { containsPattern } from '@/lib/db/like';
 import { bodyKindWord, driverWord, priceOnScreen, type RentalBodyKind, type RentalDriver } from '@/lib/rental/rental-format';
 import { rentalHiddenOnSite, RENTAL_SITE_PAUSE } from '@/lib/rental/site-pause';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeHtml, escapeLine } from '@/lib/text/escape-html';
 import { formatRub } from '@/lib/transfers/charter-format';
 
 export const RENTAL_FLEET_TOOL_NAME = 'operator_rental_fleet';
@@ -116,7 +116,7 @@ export async function runOperatorRentalFleet(
   }
 
   const lines = [
-    `Машины проката «${escapeHtml(partnerName)}» из прайса. Цена — за сутки за машину. Итоговой суммы за несколько суток прайс не называет.`,
+    `Машины проката «${escapeLine(partnerName)}» из прайса. Цена — за сутки за машину. Итоговой суммы за несколько суток прайс не называет.`,
   ];
   if (pause) lines.push(pause);
   for (const r of rows) {

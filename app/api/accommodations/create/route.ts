@@ -5,13 +5,14 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/database';
+import { oneLine } from '@/lib/security/one-line';
 import { z } from 'zod';
 import { requireAdmin } from '@/lib/auth/middleware';
 
 // Валидация входных данных
 const accommodationSchema = z.object({
   partnerId: z.string().uuid('Неверный ID партнера'),
-  name: z.string().min(3, 'Название должно быть минимум 3 символа'),
+  name: z.string().overwrite(oneLine).min(3, 'Название должно быть минимум 3 символа'),
   description: z.string().min(10, 'Описание должно быть минимум 10 символов'),
   shortDescription: z.string().optional(),
   type: z.enum(['hotel', 'hostel', 'apartment', 'guesthouse', 'resort', 'camping', 'glamping', 'cottage'], {

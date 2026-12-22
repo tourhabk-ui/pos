@@ -32,7 +32,7 @@
 
 import { createHmac, timingSafeEqual } from 'crypto';
 import { pool } from '@/lib/db-pool';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeHtml, escapeLine } from '@/lib/text/escape-html';
 import { maxSendDm } from '@/lib/notifications/max-channel';
 import { telegramService } from '@/lib/notifications/telegram';
 import { reachForPartner } from '@/lib/partners/reach';
@@ -174,7 +174,7 @@ async function announceMemberBinding(
     console.error(`[member-channel] адрес кабинета ${row.partner_id} не прочитан — владелец о канале менеджера не уведомлён`);
   }
   if (!rebound || row.previous === null) return;
-  const notice = `Уведомления кабинета «${escapeHtml(row.partner_name)}» больше не приходят в этот чат — их перенесли в другой. Если это сделали не вы, скажите владельцу кабинета.`;
+  const notice = `Уведомления кабинета «${escapeLine(row.partner_name)}» больше не приходят в этот чат — их перенесли в другой. Если это сделали не вы, скажите владельцу кабинета.`;
   if (channel === 'telegram') {
     const res = await telegramService.sendMessage({ chatId: row.previous, text: notice });
     if (!res.success) console.error(`[member-channel] прежний Telegram-чат менеджера не уведомлён: ${res.error ?? 'нет ответа'}`);
@@ -204,7 +204,7 @@ export function memberBindReplyText(channel: MemberChannel, result: MemberBindRe
   const tail = channel === 'telegram'
     ? 'Сюда будут приходить номера броней и заявок и ссылки в кабинет. Имя и телефон туриста по закону о персональных данных приходят только в MAX — подключите и его.'
     : 'Сюда будут приходить новые брони, заявки, запросы мест и напоминания о задачах кабинета — с именами и телефонами клиентов.';
-  return `Готово: ${CHANNEL_LABEL[channel]} подключён к уведомлениям кабинета «${escapeHtml(result.partnerName)}». ${tail} ${MEMBER_CABINET_HINT}`;
+  return `Готово: ${CHANNEL_LABEL[channel]} подключён к уведомлениям кабинета «${escapeLine(result.partnerName)}». ${tail} ${MEMBER_CABINET_HINT}`;
 }
 
 /**

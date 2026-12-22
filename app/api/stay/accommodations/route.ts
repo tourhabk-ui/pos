@@ -7,6 +7,7 @@ import { logStayFailure } from '@/lib/stay/db-failure';
 import { ensurePartnerForRole } from '@/lib/auth/partner-profile';
 import { ACCOMMODATION_TYPES } from '@/lib/stay/accommodation-types';
 import { ZONE_IDS } from '@/lib/planner/constants';
+import { oneLine } from '@/lib/security/one-line';
 import { z } from 'zod';
 
 export const dynamic = 'force-dynamic';
@@ -14,7 +15,7 @@ export const dynamic = 'force-dynamic';
 // Форма — по образцу admin-create (app/api/accommodations/create), но без
 // partnerId (владелец создаёт только себе) и без images (фото — позже)
 const CreateAccommodationSchema = z.object({
-  name: z.string().min(3, 'Название должно быть минимум 3 символа').max(255),
+  name: z.string().overwrite(oneLine).min(3, 'Название должно быть минимум 3 символа').max(255),
   description: z.string().min(10, 'Описание должно быть минимум 10 символов').max(5000),
   shortDescription: z.string().max(500).optional(),
   type: z.enum(ACCOMMODATION_TYPES, { message: 'Выберите тип размещения' }),

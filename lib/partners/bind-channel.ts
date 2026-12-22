@@ -28,7 +28,7 @@
 import { pool } from '@/lib/db-pool';
 import { telegramService } from '@/lib/notifications/telegram';
 import { maxSendDm } from '@/lib/notifications/max-channel';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeHtml, escapeLine } from '@/lib/text/escape-html';
 import { partnerTokenFromStart, verifyPartnerLinkToken } from '@/lib/partners/channel-link';
 import { bindCodeRenewUrl } from '@/lib/partners/bind-code';
 import { rentalCabinetBar } from '@/lib/rental/cabinet-bar';
@@ -244,7 +244,7 @@ async function sharedChat(
 
 /** Строка об общем чате — одна для партнёра и администратора; пусто — чат только этой карточки. */
 function sharedChatNote(partnerName: string, cabinetOf: string | null, others: readonly string[]): string {
-  const me = escapeHtml(partnerName);
+  const me = escapeLine(partnerName);
   if (cabinetOf) {
     return `Учтите: этот чат уже подключён к «${escapeHtml(cabinetOf)}», и кабинет в нём — «${escapeHtml(cabinetOf)}»: `
       + `помощник, «Входящие» и кнопки здесь работают для неё. Заявки «${me}» тоже будут приходить сюда. `
@@ -276,7 +276,7 @@ async function announceBinding(
   const guide = category === 'guide';
   const adminChat = process.env.TELEGRAM_CHAT_ID;
   if (adminChat) {
-    const name = escapeHtml(partnerName);
+    const name = escapeLine(partnerName);
     const who = guide ? 'Гид' : 'Оператор';
     const head = rebound
       ? `${who} «${name}»: заявки в ${label} ПЕРЕНЕСЕНЫ в другой чат по ссылке привязки. Если перенос не согласован — выдайте ${guide ? 'гиду' : 'оператору'} новую ссылку.`
@@ -290,7 +290,7 @@ async function announceBinding(
   }
 
   if (!rebound || previous === null) return;
-  const notice = `Заявки ${guide ? 'гида' : 'оператора'} «${escapeHtml(partnerName)}» больше не приходят в этот чат — их перенесли в другой по ссылке привязки. Если это сделали не вы, сообщите администратору платформы.`;
+  const notice = `Заявки ${guide ? 'гида' : 'оператора'} «${escapeLine(partnerName)}» больше не приходят в этот чат — их перенесли в другой по ссылке привязки. Если это сделали не вы, сообщите администратору платформы.`;
   if (channel === 'telegram') {
     const res = await telegramService.sendMessage({ chatId: previous, text: notice });
     if (!res.success) console.error(`[bind-channel] прежний Telegram-чат не уведомлён: ${res.error ?? 'нет ответа'}`);
@@ -310,7 +310,7 @@ export function bindReplyText(channel: PartnerChannel, result: BindResult): stri
   const tail = channel === 'telegram'
     ? 'Сюда будут приходить номера заявок и ссылки в кабинет. Имя и телефон туриста по закону о персональных данных приходят только в MAX — подключите и его, если ещё нет.'
     : 'Сюда будут приходить заявки туристов с именем и телефоном.';
-  return `Готово: ${CHANNEL_LABEL[channel]} подключён к оператору «${escapeHtml(result.partnerName)}». ${tail}`;
+  return `Готово: ${CHANNEL_LABEL[channel]} подключён к оператору «${escapeLine(result.partnerName)}». ${tail}`;
 }
 
 /**

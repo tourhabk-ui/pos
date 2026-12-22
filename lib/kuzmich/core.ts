@@ -78,7 +78,7 @@ import {
   ambiguityNote, choiceListAnswer, resolveSellerInText, resolveTourChoice, samePlaceOffersLine, sellerGenitive, sellerPageUrl,
   type TourCandidate, type TourChoice,
 } from '@/lib/kuzmich/tour-availability-tool';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeHtml, escapeLine } from '@/lib/text/escape-html';
 import { getPublicBaseUrl } from '@/lib/config';
 import { operatorPagePath } from '@/lib/operators/page-link';
 import { parseChatBookingPrefill } from '@/lib/kuzmich/booking-prefill';
@@ -1721,7 +1721,7 @@ function bookingChoiceLine(c: TourCandidate): string {
   // Для человека — единица словами; пометка «для модели» из priceWithUnitWords
   // сюда не попадает (ревью 29.10).
   const price = priceWithUnitWords(c.base_price, c.price_unit);
-  return `<b>${c.id}</b> — ${escapeHtml(c.title)} — ${escapeHtml(c.operator_name ?? 'компания не записана')}${price ? ` — ${escapeHtml(price)}` : ''}`;
+  return `<b>${c.id}</b> — ${escapeLine(c.title)} — ${escapeLine(c.operator_name ?? 'компания не записана')}${price ? ` — ${escapeLine(price)}` : ''}`;
 }
 
 /**
@@ -1805,7 +1805,7 @@ function bookingListText(choice: Exclude<TourChoice, { kind: 'one' } | { kind: '
 /** Первая строка заявки: тур и его продавец. */
 function bookingTourLines(tour: TourRow): string[] {
   return [
-    `Заявка оператору: <b>${escapeHtml(tour.title)}</b>${tour.operator_name ? ` — <b>${escapeHtml(tour.operator_name)}</b>` : ''}`,
+    `Заявка оператору: <b>${escapeLine(tour.title)}</b>${tour.operator_name ? ` — <b>${escapeLine(tour.operator_name)}</b>` : ''}`,
     bookingPriceWords(tour) ? `Стоимость: <b>${escapeHtml(bookingPriceWords(tour)!)}</b>.` : 'Цену назовёт оператор.',
     '',
     'Как вас зовут?',
@@ -2612,7 +2612,7 @@ export function nextBookingStep(b: PendingBooking): PendingBooking['step'] {
  * записывалось другое. Теперь она называет получателя, если он известен.
  */
 export function bookingConsentLine(operatorName?: string | null): string {
-  const op = operatorName?.trim() ? ` «${escapeHtml(operatorName.trim())}»` : '';
+  const op = operatorName?.trim() ? ` «${escapeLine(operatorName.trim())}»` : '';
   return `Отвечая «Да», вы соглашаетесь на обработку персональных данных и их передачу туроператору${op} для связи по этой заявке: ${getPublicBaseUrl()}/legal/privacy`;
 }
 
@@ -2636,7 +2636,7 @@ async function tourChosen(
     await deleteBookingFlow(chatId, mode, pending);
     const url = bookingFormUrl(b.tour!, b.date, b.participants);
     await reply(chatId, [
-      `Заявка оператору: <b>${escapeHtml(b.tour!.title)}</b>${b.tour!.operator_name ? ` — <b>${escapeHtml(b.tour!.operator_name)}</b>` : ''}`,
+      `Заявка оператору: <b>${escapeLine(b.tour!.title)}</b>${b.tour!.operator_name ? ` — <b>${escapeLine(b.tour!.operator_name)}</b>` : ''}`,
       'Имя и телефон в Telegram не принимаю — оформите заявку в форме тура, дата и число людей уже подставлены:',
       `<a href="${url}">${url}</a>`,
       'Или напишите мне в MAX — оформлю заявку прямо в чате. Подтверждает её оператор, живой человек.',

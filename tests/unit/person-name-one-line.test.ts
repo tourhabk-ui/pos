@@ -68,6 +68,7 @@ import { POST as rental } from '@/app/api/car-rental-requests/route';
 import { POST as question } from '@/app/api/leads/tour-date-question/route';
 import { oneLine, ONE_LINE } from '@/lib/security/one-line';
 import { ClientFieldsSchema } from '@/lib/agent-cabinet/client-fields';
+import { UpdateGuideProfileSchema } from '@/lib/guides/profile-write';
 import { readdirSync, readFileSync } from 'node:fs';
 
 const FORGED = 'Иван\nТел: +7\u20289990000000\u202E';
@@ -145,6 +146,27 @@ it('схемы дверей: имя клиента без приведения �
   const walk = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(`${dir}/${e.name}`) : e.name.endsWith('.ts') ? [`${dir}/${e.name}`] : []);
   const NAME = /\b(tourist_name|client_name|customer_name|guest_name|full_name|leader_name|emergency_contact_name)\s*:\s*z\.string\(\)(?!.*(oneLine|ONE_LINE))/;
   const open = [...walk('app/api'), ...walk('lib')].filter((f) => readFileSync(f, 'utf8').split('\n').some((l) => NAME.test(l)));
+  expect(open.sort()).toEqual(Object.keys(REASON).sort());
+});
+
+it('название компании: профиль гида — вызовом, прочие двери — запретом', () => {
+  const guide = UpdateGuideProfileSchema.parse({ name: FORGED, partnerName: FORGED });
+  expect([guide.name, guide.partnerName]).toEqual([CLEAN, CLEAN]);
+  expect(UpdateGuideProfileSchema.safeParse({ partnerName: '\n\u202E' }).success).toBe(false);
+
+  const REASON: Record<string, string> = {
+    'app/api/admin/operators/[id]/account/route.ts': 'вход оператора — защищённая зона; пишет администратор',
+    'app/api/admin/operators/create/route.ts': 'вход оператора — защищённая зона; пишет администратор',
+    'app/api/admin/users/create-agent/route.ts': 'роли — защищённая зона; пишет администратор',
+    'app/api/auth/register/route.ts': 'регистрация — защищённая зона, правка по слову владельца',
+    'app/api/hub/operator/payouts/route.ts': 'получатель выплаты в реквизитах, не название компании',
+  };
+  const walk = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(`${dir}/${e.name}`) : e.name.endsWith('.ts') ? [`${dir}/${e.name}`] : []);
+  const open = [...walk('app/api'), ...walk('lib')].filter((f) => {
+    const src = readFileSync(f, 'utf8');
+    return /(UPDATE|INSERT INTO) (partners|accommodations)\b/.test(src)
+      && src.split('\n').some((l) => /\b(name|partnerName|company_name)\s*:\s*z\.string\((?!.*(oneLine|ONE_LINE))/.test(l));
+  });
   expect(open.sort()).toEqual(Object.keys(REASON).sort());
 });
 

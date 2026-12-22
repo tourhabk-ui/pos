@@ -43,7 +43,7 @@
 import type { PoolClient } from 'pg';
 import { pool } from '@/lib/db-pool';
 import { kamchatkaDate } from '@/lib/analytics/kamchatka-day';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeHtml, escapeLine } from '@/lib/text/escape-html';
 import { WRITTEN_RESULTS, openTourDatesTx } from '@/lib/tours/availability-open';
 import { type ChatTour, type DatesProposal, chatDatesIntent, parseDatesPhrase } from '@/lib/operators/chat-dates/parse';
 import { chatOpenInput, previewDates, readAutoConfirm } from '@/lib/operators/chat-dates/proposals';
@@ -286,7 +286,7 @@ function notifiedOf(v: unknown): Notified | null {
 /** Итог «Да» словами: исход по каждой дате и что с сообщением оператору. */
 export function datesOutcomeText(o: StoredOutcome, operatorName: string | null, notified: Notified | null): string {
   if (o.kind === 'refused') return o.reason === 'tour_inactive' ? ADMIN_DATES_TEXT.hidden([o.title]) : ADMIN_DATES_TEXT.tourGone;
-  const who = operatorName ? ` за оператора «${escapeHtml(operatorName)}»` : '';
+  const who = operatorName ? ` за оператора «${escapeLine(operatorName)}»` : '';
   const head = o.written > 0
     ? `Готово: даты открыты${who}, «${escapeHtml(o.tourTitle)}», ${seatsWord(o.seats)} на выезд.`
     : `Ничего не открыто: «${escapeHtml(o.tourTitle)}», ${seatsWord(o.seats)} на выезд.`;
