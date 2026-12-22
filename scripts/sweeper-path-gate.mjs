@@ -14,7 +14,8 @@
  * ревью подряд находили рядом с закрытым файлом открытого соседа или двойника
  * под другим именем (#4485). Двойник — `app/(g)/api/payments` вместо
  * app/api/payments, `lib/auth/jwt.tsx`, который сборка берёт раньше jwt.ts, —
- * всегда файл, которого до правки не было.
+ * всегда файл, которого до правки не было: что в самом репозитории двойников у
+ * закрытых файлов нет, держит сторож.
  *
  * Запрещено и внутри этих файлов:
  *  - зоны §7 по реестру scripts/protected-zones.mjs;
@@ -24,8 +25,8 @@
  *  - инструкции агентам под обычными именами: SKILL.md, AGENT.md, GEMINI.md,
  *    каталоги skills/, манифесты расширений, mcp.json, server.json;
  *  - то, откуда берут текст и ключи чужие агенты (PUBLISHED). Правку по чужому
- *    логу CI исполнил бы чужой агент. Каталогами: список из одного файла
- *    пропускал то, что в этот файл подставляется. Полноту сверяет сторож — с
+ *    логу CI исполнил бы чужой агент. По имени каталога: перечень путей
+ *    пропускал то, что в страницу подставляется. Полноту сверяет сторож — с
  *    реестром входов lib/analytics/agent-entry-paths, с импортами ключей
  *    партнёра и с константами *_AGENT. Предел назван: строку в ответ агенту
  *    добавляет и обычный модуль (lib/leads/contact-verify), он открыт;
@@ -52,9 +53,14 @@ export const AGENT_RULES = new Set([
   'claude.md', 'claude.local.md', 'agents.md', 'agent.md', 'skill.md', 'gemini.md',
   'gemini-extension.json', 'skills-lock.json', 'mcp.json', 'server.json',
 ]);
-/** Откуда под обычными именами читают чужие агенты: каталоги от корня, начало имени на любой глубине, модули с указаниями агенту. */
+/** Откуда под обычными именами читают чужие агенты: каталоги, начало имени на любой глубине, модули с указаниями агенту. */
 const PUBLISHED = {
-  dirs: ['integrations/', 'lib/agent/', 'lib/mcp/', 'lib/a2a/', 'lib/webmcp/', 'lib/kuzmich/', 'lib/crm/', 'app/api/mcp/', 'app/api/a2a/', 'app/api/hub/crm/', 'components/crm/', 'app/mcp/', 'app/oauth/', 'app/zh/'],
+  dirs: ['integrations/', 'lib/agent/', 'lib/kuzmich/'],
+  /**
+   * Каталог кода с таким именем закрыт, где бы он ни лежал. Перечень путей
+   * пропускал соседей: закрыт app/zh — открыты lib/zh и components/zh (#4485).
+   */
+  surface: /^(app|lib|components)\/(.+\/)?(mcp|webmcp|a2a|crm|zh|oauth|agent-market)\//,
   names: /^(llms|openapi|robots|sitemap)/,
   /** Страницы кабинетов, на которых стоит экран партнёрских ключей (components/crm/TasksScreen). */
   pages: /^app\/hub\/[^/]+\/tasks\//,
@@ -101,7 +107,7 @@ export function refusalFor({ path, modes }) {
   if (names.some((n) => n.startsWith('.') || n === 'skills') || AGENT_RULES.has(names[names.length - 1]) || folded === SELF) {
     return 'автоматика репозитория';
   }
-  if (PUBLISHED.dirs.some((d) => folded.startsWith(d)) || names.some((n) => PUBLISHED.names.test(n))
+  if (PUBLISHED.dirs.some((d) => folded.startsWith(d)) || PUBLISHED.surface.test(folded) || names.some((n) => PUBLISHED.names.test(n))
     || PUBLISHED.files.has(folded) || PUBLISHED.pages.test(folded)) {
     return 'то, что читают чужие агенты';
   }

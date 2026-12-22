@@ -518,6 +518,49 @@ describe('свипер: защищённое не пушится ни под к�
     }
   });
 
+  it('каталог с именем входа для агентов закрыт весь: страница, её тексты и компоненты', () => {
+    const why = (path: string) => refusalFor({ path, modes: ['100644', '100644'] });
+    const out = spawnSync('git', ['ls-files', 'app', 'lib', 'components'], { cwd: process.cwd(), encoding: 'utf8' });
+    const files = out.stdout.split('\n').filter(Boolean);
+    for (const name of ['mcp', 'webmcp', 'a2a', 'crm', 'zh', 'oauth', 'agent-market']) {
+      const inside = files.filter((f) => f.split('/').slice(1, -1).includes(name));
+      expect(inside.length, name).toBeGreaterThan(0);
+      for (const path of inside) expect(why(path), path).not.toBeNull();
+    }
+    for (const known of ['lib/zh/guides.ts', 'components/zh/ZhGuide.tsx', 'app/api/agent-market/routes/route.ts']) {
+      expect(files).toContain(known);
+      expect(why(known), known).toBe('то, что читают чужие агенты');
+    }
+    // Похожее слово в имени — не вход: кабинет турагента, тексты и тесты чинить можно.
+    for (const path of ['app/hub/agent/page.tsx', 'lib/crmish/a.ts', 'lib/mcp-notes.ts', 'docs/zh/a.md', 'tests/unit/crm/a.test.ts']) expect(why(path), path).toBeNull();
+  });
+
+  /**
+   * Файл упавшей правки, который был в main до неё, правится. Значит, двойника
+   * закрытого файла в репозитории быть не должно: Next отдал бы его по тому же
+   * адресу, а сборка взяла бы вместо настоящего (Bugbot, #4485).
+   */
+  it('в репозитории нет двойников закрытых файлов', () => {
+    const EXTS = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts'];
+    const why = (path: string) => refusalFor({ path, modes: ['100644', '100644'] });
+    /** Имена, под которыми этот файл прочтут Next и сборка. */
+    const readAs = (path: string): string[] => {
+      const place = path.replace(/^src\//, '').replace(/^pages\//, 'app/').split('/')
+        .filter((n) => !(n.startsWith('(') && n.endsWith(')')) && !n.startsWith('@')).join('/');
+      const stem = place.replace(/\.[cm]?[jt]sx?$/, '');
+      const stems = [stem, `${stem}/index`, `${stem}/route`, stem.replace(/\/index$/, '')];
+      return stems.flatMap((s) => EXTS.map((e) => s + e));
+    };
+    const twins = (files: string[]) => files.filter((f) => /\.[cm]?[jt]sx?$/.test(f) && why(f) === null && readAs(f).some((v) => why(v) !== null));
+    for (const twin of [
+      'app/(g)/api/payments/route.ts', 'app/((g))/api/payments/route.ts', 'app/api/(g)/safety/sos/route.ts', 'lib/auth/jwt.tsx', 'lib/auth/jwt/index.ts',
+      'middleware.js', 'src/middleware.ts', 'pages/api/payments/webhook.ts', 'lib/payments/accepting.js',
+    ]) expect(twins([twin]), twin).toEqual([twin]);
+    const files = spawnSync('git', ['ls-files'], { cwd: process.cwd(), encoding: 'utf8' }).stdout.split('\n').filter(Boolean);
+    expect(files.length).toBeGreaterThan(1000);
+    expect(twins(files)).toEqual([]);
+  });
+
   it('входы для агентов: файл каждого адреса из реестра закрыт', () => {
     for (const url of AGENT_ENTRY_PATHS) {
       const dir = `app${url.replace(/\/\*$/, '')}`;
