@@ -131,6 +131,17 @@ describe('самоназвание и род агента', () => {
     expect(a2aAgentKind('python-requests', 'python', false)).toBe('external');
     expect(a2aAgentKind('GPTBot', 'openai', false)).toBe('external');
     // Метка владельца сильнее любого имени.
+    // Перепись 22.12 (prod-check 215): боты каталогов, мониторы и проверяльщики — не спрос.
+    for (const n of ['SealKeeperBot', 'AgenstryBot', 'DuamiBot', 'TreatyAgentsBot', 'A2AP-Indexer',
+      'ZeroFox-AI-Agent-Monitor', 'AgentGalaxyObserver', 'allagents-harvest', 'allagents-liveness', 'allagents-verify',
+      'agent-tools.cloud-crawler', 'LocalMarkProtocolCheck', 'Vecrede-A2A-Check', 'Neuralese-GlassBox-Hunter',
+      'AgentValCon-collector', 'AgentConcierge-Verification']) {
+      expect(a2aAgentKind(n, 'неизвестен', false), n).toBe('probe');
+    }
+    // Похожие на слова ремесла, но не они, — остаются внешними.
+    for (const n of ['Roi', 'roinworld-travel-test', 'checkin-assistant', 'checkout-agent', 'indexed-tours', 'claude-code', 'mira-bot']) {
+      expect(a2aAgentKind(n, 'неизвестен', false), n).toBe('external');
+    }
     expect(a2aAgentKind('A2A-Registry-TaskProbe', 'неизвестен', true)).toBe('self');
   });
 

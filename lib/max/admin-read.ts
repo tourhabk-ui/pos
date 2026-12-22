@@ -297,6 +297,30 @@ function metricLine<T>(label: string, m: Metric<T>, show: (v: T) => string): str
   return m.ok ? `• ${label}: сегодня ${show(m.today)}, вчера ${show(m.yesterday)}` : `• ${label}: не загрузилось`;
 }
 
+/**
+ * Поверхность ответа Кузьмича → где спрашивали. Ответ ИИ-агенту по A2A и ответ
+ * человеку на сайте — разные вещи (перепись 22.12, prod-check 215: за 7 суток
+ * 86 ответов из 123 ушли по A2A ботам каталогов и проверяльщикам), а в сводке
+ * они стояли одним числом.
+ */
+const KUZMICH_SURFACE_GROUP: Record<string, string> = {
+  web: 'сайт', 'web-stream': 'сайт', widget: 'сайт',
+  a2a: 'агентам по A2A',
+  telegram: 'Telegram и MAX', max: 'Telegram и MAX',
+};
+const KUZMICH_GROUP_ORDER = ['сайт', 'агентам по A2A', 'Telegram и MAX', 'прочее'];
+
+/** «42 ответов (сайт 5, агентам по A2A 37)» — группы с нулём не печатаются. */
+export function kuzmichAnswersText(v: { answers: number; by_surface: Record<string, number> }): string {
+  const groups = new Map<string, number>();
+  for (const [surface, n] of Object.entries(v.by_surface)) {
+    const g = KUZMICH_SURFACE_GROUP[surface] ?? 'прочее';
+    groups.set(g, (groups.get(g) ?? 0) + n);
+  }
+  const parts = KUZMICH_GROUP_ORDER.filter((g) => (groups.get(g) ?? 0) > 0).map((g) => `${g} ${groups.get(g)}`);
+  return parts.length > 0 ? `${v.answers} ответов (${parts.join(', ')})` : `${v.answers} ответов`;
+}
+
 export async function readDaySummaryText(now: Date = new Date()): Promise<AdminReply> {
   try {
     const s = await readDaySummary(now);
@@ -306,7 +330,7 @@ export async function readDaySummaryText(now: Date = new Date()): Promise<AdminR
         metricLine('Люди', s.people, (v) => `${v.visitors} посетителей, ${v.views} просмотров`),
         metricLine('MCP', s.mcp, (v) => `${v.calls} вызовов от ${v.callers}`),
         metricLine('A2A', s.a2a, (v) => `${v.requests} запросов от ${v.callers}`),
-        metricLine('Кузьмич', s.kuzmich, (v) => `${v.answers} ответов`),
+        metricLine('Кузьмич', s.kuzmich, kuzmichAnswersText),
       ].join('\n'),
       pd: false,
     };
