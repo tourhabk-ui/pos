@@ -18,6 +18,7 @@
  *    пришло, а журнал — коду `invalid_args:<форма>`. Пустота и «не объект»
  *    в журнале больше не одна строка.
  */
+import { oneLine } from '@/lib/security/one-line';
 
 export type ArgumentsShape = 'object' | 'absent' | 'json_string' | 'string' | 'array' | 'other';
 
@@ -60,7 +61,7 @@ const MULTILINE_ARGS: ReadonlySet<string> = new Set(['comment', 'name']);
 export function oneLineArgs(args: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(Object.entries(args).map(([k, v]) => [
     k,
-    typeof v === 'string' && !MULTILINE_ARGS.has(k) ? v.replace(/[\s\p{Cc}\u2028\u2029]+/gu, ' ').trim() : v,
+    typeof v === 'string' && !MULTILINE_ARGS.has(k) ? oneLine(v).replace(/\s+/gu, ' ') : v,
   ]));
 }
 
