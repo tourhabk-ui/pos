@@ -90,7 +90,7 @@ interface WeatherData {
 const RISK_COLORS: Record<string, string> = {
   low:      'var(--success)',
   moderate: 'var(--warning)',
-  high:     'var(--accent)',
+  high:     'var(--level-high)',
   critical: 'var(--danger)',
 };
 

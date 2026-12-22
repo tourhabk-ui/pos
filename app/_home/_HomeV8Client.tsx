@@ -96,7 +96,7 @@ function tripDatesLabel(a: string | null, d: string | null): string | null {
 }
 
 const ACC_LABEL: Record<string, string> = { red: 'красный', orange: 'оранжевый', yellow: 'жёлтый' };
-const ACC_VAR: Record<string, string> = { red: 'var(--danger)', orange: 'var(--accent)', yellow: 'var(--warning)' };
+const ACC_VAR: Record<string, string> = { red: 'var(--danger)', orange: 'var(--level-high)', yellow: 'var(--warning)' };
 
 function fmtPrice(n: number | null): string | null {
   if (n == null || !Number.isFinite(n) || n <= 0) return null;
