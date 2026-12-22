@@ -226,7 +226,7 @@ function sweep(o: SweepOpts): Sweep {
   const w = world(BASE_FILES);
   if (branch !== 'main') {
     // У ветки PR есть свой коммит: его и откатывает случай «ветка откачена назад».
-    write(join(w.dir, 'seed'), { 'lib/feature.ts': 'export {};\n', 'lib/x.ts': 'export const x = 1; // автор\n', 'tests/unit/x.test.ts': 'автор\n', ...o.committed });
+    write(join(w.dir, 'seed'), { 'lib/feature.ts': 'export {};\n', 'lib/x.ts': 'export const x = 1; // автор\n', 'tests/unit/x.test.ts': 'автор\n', 'lib/мой файл.ts': 'автор\n', 'public.bin': 'автор\n', ...o.committed });
     w.git(join(w.dir, 'seed'), 'checkout', '-q', '-b', branch);
     w.git(join(w.dir, 'seed'), 'add', '-A');
     w.git(join(w.dir, 'seed'), 'commit', '-qm', 'правка автора');
@@ -306,7 +306,7 @@ const call = (s: Sweep, a: string, b: string) => s.gh.filter((g) => g[0] === a &
 const arg = (g: string[], name: string) => g[g.indexOf(name) + 1];
 
 describe('свипер: правка агента доезжает до ветки PR', () => {
-  const fix = (cwd: string, w: World) => commitFix(cwd, w, { 'tests/unit/x.test.ts': 'стало\n', 'tests/unit/новый файл.test.ts': 'export {};\n' });
+  const fix = (cwd: string, w: World) => commitFix(cwd, w, { 'tests/unit/x.test.ts': 'стало\n', 'lib/мой файл.ts': 'export {};\n' });
 
   for (const hand of ['success', 'failure'] as const) {
     it(`исход агента «${hand}» — один коммит бота с маркером поверх упавшего`, () => {
@@ -317,7 +317,7 @@ describe('свипер: правка агента доезжает до ветк
       expect(s.w.git(s.w.origin, 'rev-parse', `${tip}^`)).toBe(s.base);
       expect(s.w.git(s.w.origin, 'show', `${tip}:tests/unit/x.test.ts`)).toBe('стало');
       expect(s.w.git(s.w.origin, '-c', 'core.quotePath=false', 'diff', '--name-only', s.base, tip).split('\n').sort())
-        .toEqual(['tests/unit/x.test.ts', 'tests/unit/новый файл.test.ts']);
+        .toEqual(['lib/мой файл.ts', 'tests/unit/x.test.ts']);
       expect(s.w.git(s.w.origin, 'log', '-1', '--format=%s', tip)).toBe('fix(ci): тест принимает новый блок [ci-sweep]');
       expect(s.w.git(s.w.origin, 'log', '-1', '--format=%an', tip)).toBe('github-actions[bot]');
       expect(s.tip('main')).toBe(s.mainTip);
@@ -332,7 +332,7 @@ describe('свипер: правка агента доезжает до ветк
   it('двоичный файл и смена прав доезжают без потерь', () => {
     const s = sweep({
       agent: (cwd, w) => {
-        writeFileSync(join(cwd, 'tests/public.bin'), Buffer.from([0, 1, 2, 255, 0, 10, 13]));
+        writeFileSync(join(cwd, 'public.bin'), Buffer.from([0, 1, 2, 255, 0, 10, 13]));
         chmodSync(join(cwd, 'lib/x.ts'), 0o755);
         w.git(cwd, 'add', '-A');
         w.git(cwd, 'commit', '-qm', 'x [ci-sweep]');
@@ -341,7 +341,7 @@ describe('свипер: правка агента доезжает до ветк
     expect(s.code, s.out).toBe(0);
     const raw = s.w.git(s.w.origin, 'diff', '--raw', s.base, s.tip('feat/x'));
     expect(raw).toMatch(/100644 100755 .*lib\/x\.ts/);
-    expect(s.w.git(s.w.origin, 'cat-file', '-s', `${s.tip('feat/x')}:tests/public.bin`)).toBe('7');
+    expect(s.w.git(s.w.origin, 'cat-file', '-s', `${s.tip('feat/x')}:public.bin`)).toBe('7');
   });
 
   it('«[skip ci]» из слов агента в сообщение коммита не попадает — CI не выключить', () => {
@@ -446,6 +446,8 @@ describe('свипер: защищённое не пушится ни под к�
     'оплата через группу маршрутов': (cwd, w) => commitFix(cwd, w, { 'app/(g)/api/payments/route.ts': 'x\n' }),
     // Сборка пробует .tsx раньше .ts: новый файл встал бы на место проверки токена.
     'двойник зоны с другим расширением': (cwd, w) => commitFix(cwd, w, { 'lib/auth/jwt.tsx': 'x\n' }),
+    // Импорт './repo-code' взял бы .js раньше .ts, и сторожа судили бы подменённым помощником.
+    'двойник помощника тестов': (cwd, w) => commitFix(cwd, w, { 'tests/helpers/repo-code.js': 'x\n' }),
     'удалённый тест': (cwd, w) => {
       w.git(cwd, 'rm', '-q', 'tests/unit/x.test.ts');
       w.git(cwd, 'commit', '-qm', 'тест мешал [ci-sweep]');
@@ -549,12 +551,11 @@ describe('свипер: защищённое не пушится ни под к�
     expect(why('Scripts/Sweeper-Path-Gate.mjs')).toBe('автоматика репозитория');
   });
 
-  it('создать можно только тест, удалить — ничего', () => {
+  it('создать и удалить нельзя ничего, и тест тоже', () => {
     const why = (path: string, modes: string[]) => refusalFor({ path, modes });
-    for (const path of ['lib/new.ts', 'pages/api/payments.ts', 'next.config.mjs', 'app/(g)/api/mcp/x/route.ts', 'testsuite/x.ts']) {
-      expect(why(path, ['000000', '100644']), path).toBe('новый файл вне tests/');
+    for (const path of ['lib/new.ts', 'pages/api/payments.ts', 'next.config.mjs', 'app/(g)/api/mcp/x/route.ts', 'tests/helpers/repo-code.js', 'tests/unit/new.test.ts']) {
+      expect(why(path, ['000000', '100644']), path).toBe('новый файл');
     }
-    expect(why('tests/unit/new.test.ts', ['000000', '100644'])).toBeNull();
     for (const path of ['lib/x.ts', 'tests/unit/x.test.ts']) expect(why(path, ['100644', '000000']), path).toBe('удаление файла');
     expect(why('lib/x.ts', ['100644', '100755'])).toBeNull();
   });
@@ -646,12 +647,8 @@ describe('свипер: чинит только то, что меняет упа
 
   it('список от GitHub разобран: имя с пробелом и кириллицей — то же имя', () => {
     const scope = parseScope('"lib/новый файл.ts"\n"lib/a\\nb.ts"\n');
-    const why = (path: string, before = '100644') => outOfScope({ path, modes: [before, '100644'] }, scope);
-    expect(why('lib/новый файл.ts')).toBeNull();
-    expect(why('lib/a\nb.ts')).toBeNull();
-    expect(why('tests/unit/new.test.ts', '000000')).toBeNull();
-    for (const path of ['lib/a', 'tests/unit/x.test.ts']) expect(why(path), path).toBe('упавшая правка этот файл не меняла');
-    expect(why('lib/new.ts', '000000')).toBe('упавшая правка этот файл не меняла');
+    for (const path of ['lib/новый файл.ts', 'lib/a\nb.ts']) expect(outOfScope(path, scope), path).toBeNull();
+    for (const path of ['lib/a', 'tests/unit/x.test.ts']) expect(outOfScope(path, scope), path).toBe('упавшая правка этот файл не меняла');
     for (const bad of ['', '\n', 'lib/x.ts\n', '1\n', '""\n']) expect(() => parseScope(bad), JSON.stringify(bad)).toThrow();
   });
 });

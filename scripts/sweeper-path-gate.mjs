@@ -8,10 +8,9 @@
  * Скрипт берётся из main, а не из ветки, которую чинят.
  *
  * Разрешено только то, что упавшая правка и так меняет, — файлы PR, а на main
- * файлы упавшего коммита (`--scope`: имена строками JSON от GitHub), — и новый
- * файл в tests/. Эти файлы человек уже читает. Готовый тест, которого правка не
- * меняла, закрыт: переписать его — способ сделать CI зелёным, не починив
- * (ревью безопасности #4485). Прежде разрешалось всё, кроме перечня
+ * файлы упавшего коммита (`--scope`: имена строками JSON от GitHub). Эти файлы
+ * человек уже читает. Тесты — на общих правах: переписать чужой — способ сделать
+ * CI зелёным, не починив (ревью безопасности #4485). Прежде разрешалось всё, кроме перечня
  * ниже, и четыре ревью подряд находили рядом с закрытым файлом открытого
  * соседа: кнопку, которая копирует адрес MCP, next.config.js, сборщик карты
  * сайта (#4485). Нужна правка другого файла — чинильщик скажет о ней человеку.
@@ -47,10 +46,12 @@
  *  - имя, которое на диске у человека может стать другим файлом: невидимый
  *    символ, «\\», «:», «~1», точка или пробел в конце куска пути. Регистр и
  *    ширина букв сводятся к одному виду до сверки, в том числе с зонами;
- *  - новый файл вне tests/ и удаление любого файла. Чинильщик правит то, что
- *    есть. Один адрес сайта Next собирает из разных путей: `app/(g)/api/payments`
- *    отвечает на /api/payments, а в реестре зон такого пути нет (ревью
- *    безопасности #4485). Разбирать каждую такую запись — снова перечень, а
+ *  - новый файл и удаление любого файла. Чинильщик правит то, что есть. Один
+ *    адрес сайта Next собирает из разных путей: `app/(g)/api/payments` отвечает
+ *    на /api/payments, а в реестре зон такого пути нет (ревью безопасности
+ *    #4485). Импорт без расширения берёт .js раньше .ts, и новый файл встаёт на
+ *    место готового — и в сайте, и в tests/helpers, на котором стоят сторожа
+ *    (Bugbot, #4485). Разбирать каждую такую запись — снова перечень, а
  *    существующий файл уже стоит там, куда его поставил человек. Удалённый
  *    тест — способ сделать CI зелёным, не починив;
  *  - сам этот сторож;
@@ -126,7 +127,7 @@ export function refusalFor({ path, modes }) {
   if (ALIAS.test(folded)) return 'имя, которое на диске может стать другим файлом';
   if (modes.some((m) => LINK_MODES.has(m))) return 'символическая ссылка или подмодуль';
   if (modes[1] === ABSENT) return 'удаление файла';
-  if (modes[0] === ABSENT && names[0] !== 'tests') return 'новый файл вне tests/';
+  if (modes[0] === ABSENT) return 'новый файл';
   return null;
 }
 
@@ -144,13 +145,12 @@ export function parseScope(text) {
 
 /**
  * Почему файл — не дело чинильщика; null — его дело.
- * @param {{ path: string; modes: string[] }} change
+ * @param {string} path
  * @param {Set<string>} scope
  * @returns {string | null}
  */
-export function outOfScope({ path, modes }, scope) {
-  if (scope.has(path) || (path.startsWith('tests/') && modes[0] === ABSENT)) return null;
-  return 'упавшая правка этот файл не меняла';
+export function outOfScope(path, scope) {
+  return scope.has(path) ? null : 'упавшая правка этот файл не меняла';
 }
 
 /** Значение аргумента; нет его — проверка не отработала, а не «можно». */
@@ -164,7 +164,7 @@ function arg(name) {
 if (process.argv.includes('--raw')) {
   const scope = parseScope(readFileSync(arg('--scope'), 'utf8'));
   const refused = parseRaw(readFileSync(arg('--raw'), 'utf8'))
-    .flatMap((c) => { const why = refusalFor(c) ?? outOfScope(c, scope); return why ? [`${JSON.stringify(c.path)} — ${why}`] : []; });
+    .flatMap((c) => { const why = refusalFor(c) ?? outOfScope(c.path, scope); return why ? [`${JSON.stringify(c.path)} — ${why}`] : []; });
   const shown = refused.slice(0, 5);
   if (refused.length > shown.length) shown.push(`и ещё ${refused.length - shown.length}`);
   if (refused.length > 0) {
