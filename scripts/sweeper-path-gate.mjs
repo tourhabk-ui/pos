@@ -7,29 +7,26 @@
  * `git diff --cached --raw -z --no-renames --ignore-submodules=none HEAD`.
  * Скрипт берётся из main, а не из ветки, которую чинят.
  *
- * Разрешены только файлы, которые были до упавшей правки и которые она меняет:
- * в PR — его файлы, на main — файлы упавшего коммита (`--scope`: имя и статус
- * строками JSON от GitHub). Их человек уже читает. Нужен другой файл —
- * чинильщик скажет о нём человеку. Почему так, а не перечнем запретов: семь
- * ревью подряд находили рядом с закрытым файлом открытого соседа или двойника
- * под другим именем (#4485). Двойник — `app/(g)/api/payments` вместо
- * app/api/payments, `lib/auth/jwt.tsx`, который сборка берёт раньше jwt.ts, —
- * всегда файл, которого до правки не было: что в самом репозитории двойников у
- * закрытых файлов нет, держит сторож.
+ * Можно править только то, что разом:
+ *  1. экран, роут или тест — каталоги app/, components/, tests/ (OPEN);
+ *  2. был до упавшей правки и меняется ею: в PR — его файлы, на main — файлы
+ *     упавшего коммита (`--scope`: имя и статус строками JSON от GitHub). Их
+ *     человек уже читает.
+ * Нужен другой файл — чинильщик называет его и правку человеку.
  *
- * Запрещено и внутри этих файлов:
+ * Названо то, что можно, а не то, чего нельзя. Девять ревью подряд находили
+ * рядом с закрытым файлом открытого соседа или двойника под другим именем
+ * (#4485). Замер 22.12: в ответы чужим агентам через импорты попадают 678 из
+ * 1983 файлов lib/, и правка любого из них по чужому логу CI дошла бы до них.
+ * Двойник (`app/(g)/api/payments` вместо app/api/payments) — файл, которого до
+ * правки не было: что в репозитории их нет, держит сторож.
+ *
+ * Запрещено и внутри этих каталогов:
  *  - зоны §7 по реестру scripts/protected-zones.mjs;
- *  - всё, что начинается с точки, на любой глубине (.github, .claude, .husky,
- *    .mcp.json, .npmrc…), CLAUDE.md, AGENTS.md и сам этот сторож — автоматика
- *    репозитория: права, хуки, инструкции агентам;
- *  - инструкции агентам под обычными именами: SKILL.md, AGENT.md, GEMINI.md,
- *    каталоги skills/, манифесты расширений, mcp.json, server.json;
- *  - то, откуда берут текст и ключи чужие агенты (PUBLISHED). Правку по чужому
- *    логу CI исполнил бы чужой агент. По имени каталога: перечень путей
- *    пропускал то, что в страницу подставляется. Полноту сверяет сторож — с
- *    реестром входов lib/analytics/agent-entry-paths, с импортами ключей
- *    партнёра и с константами *_AGENT. Предел назван: строку в ответ агенту
- *    добавляет и обычный модуль (lib/leads/contact-verify), он открыт;
+ *  - всё, что начинается с точки, и инструкции агентам: CLAUDE.md, AGENTS.md,
+ *    SKILL.md, каталоги skills/, манифесты расширений, mcp.json;
+ *  - входы чужих агентов (PUBLISHED). Полноту сверяет сторож: по реестру
+ *    lib/analytics/agent-entry-paths и по импортам самих входов;
  *  - новый файл и удаление любого файла;
  *  - имя, которое на диске у человека может стать другим файлом: невидимый
  *    символ, «\\», «:», «~1», точка или пробел в конце куска пути. Регистр и
@@ -53,27 +50,22 @@ export const AGENT_RULES = new Set([
   'claude.md', 'claude.local.md', 'agents.md', 'agent.md', 'skill.md', 'gemini.md',
   'gemini-extension.json', 'skills-lock.json', 'mcp.json', 'server.json',
 ]);
-/** Откуда под обычными именами читают чужие агенты: каталоги, начало имени на любой глубине, модули с указаниями агенту. */
-const PUBLISHED = {
-  dirs: ['integrations/', 'lib/agent/', 'lib/kuzmich/'],
-  /**
-   * Каталог кода с таким именем закрыт, где бы он ни лежал. Перечень путей
-   * пропускал соседей: закрыт app/zh — открыты lib/zh и components/zh (#4485).
-   */
-  surface: /^(app|lib|components)\/(.+\/)?(mcp|webmcp|a2a|crm|zh|oauth|agent-market)\//,
-  names: /^(llms|openapi|robots|sitemap)/,
-  /** Страницы кабинетов, на которых стоит экран партнёрских ключей (components/crm/TasksScreen). */
-  pages: /^app\/hub\/[^/]+\/tasks\//,
-  files: new Set([
-    'lib/tours/seats-origin.ts', 'lib/tours/price-label.ts', 'lib/transfers/charter-request.ts',
-    'components/shared/webmcptools.tsx',
-  ]),
-};
+/** Где чинильщик работает: экраны и роуты, компоненты, тесты. Пути вне — человеку. */
+const OPEN = /^(app|components|tests)\//;
+/**
+ * Входы чужих агентов среди экранов и роутов: каталог с таким именем, где бы он
+ * ни лежал, файлы llms, openapi, robots и sitemap, страницы кабинетов с экраном
+ * партнёрских ключей (components/crm/TasksScreen) и инструменты WebMCP.
+ */
+const PUBLISHED = [
+  /^(app|components)\/(.+\/)?((mcp|webmcp|a2a|crm|zh|oauth|agent-market|kuzmich)\/|(llms|openapi|robots|sitemap))/,
+  /^app\/hub\/[^/]+\/tasks\//,
+  /^components\/shared\/webmcptools\./,
+];
 /** Зоны §7 в нижнем регистре: путь сверяется уже сведённым к одному виду. */
 const ZONES = PROTECTED_ZONES.map((z) => ({ ...z, paths: z.paths.map((p) => p.toLowerCase()) }));
 /** Git такое имя запишет, а диск человека может прочесть его как другой файл. */
 const ALIAS = /[\p{C}\p{Zl}\p{Zp}\\:]|~\d|[. ](?:\/|$)/u;
-const SELF = 'scripts/sweeper-path-gate.mjs';
 
 /**
  * @param {string} raw вывод `git diff --raw -z --no-renames`
@@ -104,13 +96,11 @@ export function refusalFor({ path, modes }) {
   if (zones.length > 0) return `зона §7 «${zones[0].title}»`;
   if (folded.startsWith('app/api/safety/sos') || folded.startsWith('app/api/payments/')) return 'SOS и приём оплаты';
   const names = folded.split('/');
-  if (names.some((n) => n.startsWith('.') || n === 'skills') || AGENT_RULES.has(names[names.length - 1]) || folded === SELF) {
+  if (names.some((n) => n.startsWith('.') || n === 'skills') || AGENT_RULES.has(names[names.length - 1])) {
     return 'автоматика репозитория';
   }
-  if (PUBLISHED.dirs.some((d) => folded.startsWith(d)) || PUBLISHED.surface.test(folded) || names.some((n) => PUBLISHED.names.test(n))
-    || PUBLISHED.files.has(folded) || PUBLISHED.pages.test(folded)) {
-    return 'то, что читают чужие агенты';
-  }
+  if (!OPEN.test(folded)) return 'чинильщик меняет только экраны, роуты и тесты';
+  if (PUBLISHED.some((re) => re.test(folded))) return 'то, что читают чужие агенты';
   if (ALIAS.test(folded)) return 'имя, которое на диске может стать другим файлом';
   if (modes.some((m) => LINK_MODES.has(m))) return 'символическая ссылка или подмодуль';
   if (modes[1] === ABSENT) return 'удаление файла';
