@@ -29,7 +29,7 @@ async function show(data: unknown) {
   vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => data })));
   const { default: Page } = await import('@/app/hub/admin/ai-usage/_KuzmichAnalyticsClient');
   const view = render(React.createElement(Page));
-  await screen.findByText('Каналы');
+  await screen.findByText('Канал');
   return (id: string) => within(view.container.querySelector(`[data-channel="${id}"]`) as HTMLElement);
 }
 
@@ -37,12 +37,12 @@ describe('экран каналов', () => {
   it('каналы раздельно, у сайта есть последнее сообщение, проверки — отдельным числом', async () => {
     const card = await show(DATA);
     expect(card('web').getByText('19')).toBeTruthy();
-    expect(card('web').getByText(/Последнее сообщение: 21 дек\. 2026/)).toBeTruthy();
-    expect(card('telegram').getByText(/Последнее сообщение: 22 окт\. 2026/)).toBeTruthy();
-    expect(card('max').getByText('Сообщений в базе нет')).toBeTruthy();
+    expect(card('web').getByText(/последнее 21 дек\. 2026/)).toBeTruthy();
+    expect(card('telegram').getByText(/последнее 22 окт\. 2026/)).toBeTruthy();
+    expect(card('max').getByText('сообщений в базе нет')).toBeTruthy();
     expect(card('a2a').getByText('9')).toBeTruthy();
     expect(screen.getByText(/чатов сайта — 135, диалогов A2A — 40/)).toBeTruthy();
-    expect(screen.getByText('26 сообщений')).toBeTruthy(); // люди: 24 + 2, без агентов
+    expect(card('people').getByText('26')).toBeTruthy(); // люди: 24 + 2, без агентов
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
@@ -54,6 +54,6 @@ describe('экран каналов', () => {
     expect(screen.getByRole('alert').textContent).toContain('Telegram и MAX');
     expect(card('telegram').getByText('Не прочиталось — это не ноль')).toBeTruthy();
     expect(card('telegram').queryByText('0')).toBeNull();
-    expect(screen.getByText('не прочиталось')).toBeTruthy();
+    expect(card('people').getByText('не прочиталось')).toBeTruthy();
   });
 });

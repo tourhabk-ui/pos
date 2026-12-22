@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useCallback } from 'react';
 import {
-  MessageSquare, Users, Brain, RefreshCw, TrendingUp, Sparkles, Globe, ChevronDown, ChevronRight, Send, User, Copy, Check, Bot, type LucideIcon,
+  MessageSquare, RefreshCw, TrendingUp, Sparkles, Globe, ChevronDown, ChevronRight, Send, User, Copy, Check, Bot, type LucideIcon,
 } from 'lucide-react';
 import { surfaceLine, type WebChatSource } from '@/lib/kuzmich/chat-source';
 import type { ChannelStats, KuzmichChannels, TrendRow } from '@/lib/analytics/kuzmich-channels';
@@ -120,35 +120,6 @@ interface ChatMessage {
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
 
-function StatCard({
-  icon: Icon, label, value, sub, color = 'accent',
-}: {
-  icon: React.ComponentType<{ className?: string }>;
-  label: string;
-  value: string | number;
-  sub?: string;
-  color?: 'accent' | 'ocean' | 'success' | 'warning';
-}) {
-  const colorMap = {
-    accent:  'text-[var(--accent)] bg-[var(--accent)]/10',
-    ocean:   'text-[var(--ocean)] bg-[var(--ocean)]/10',
-    success: 'text-[var(--success)] bg-[var(--success)]/10',
-    warning: 'text-[var(--warning)] bg-[var(--warning)]/10',
-  };
-  return (
-    <div className="ds-card p-5 flex items-start gap-4">
-      <div className={`p-2.5 rounded-lg shrink-0 ${colorMap[color]}`}>
-        <Icon className="w-5 h-5" />
-      </div>
-      <div>
-        <p className="text-xs text-[var(--text-muted)] mb-0.5">{label}</p>
-        <p className="text-2xl font-bold text-[var(--text-primary)]">{value}</p>
-        {sub && <p className="text-xs text-[var(--text-secondary)] mt-0.5">{sub}</p>}
-      </div>
-    </div>
-  );
-}
-
 function fmtDate(iso: string | null): string {
   if (!iso) return 'нет';
   return new Date(iso).toLocaleString('ru-RU', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -160,48 +131,41 @@ const CHANNEL_META = {
   telegram: { label: 'Telegram', color: 'var(--ocean)',   mark: Send },
   max:      { label: 'MAX',      color: 'var(--accent)',  mark: 'M' },
   web:      { label: 'Сайт',     color: 'var(--success)', mark: Globe },
-  widget:   { label: 'Виджеты на сайтах партнёров', color: 'var(--purple)', mark: MessageSquare },
+  widget:   { label: 'Виджеты партнёров', color: 'var(--purple)', mark: MessageSquare },
   a2a:      { label: 'ИИ-агенты (A2A)', color: 'var(--warning)', mark: Bot },
   whatsapp: { label: 'WhatsApp', color: 'var(--text-secondary)', mark: 'W' },
 } satisfies Record<string, { label: string; color: string; mark: string | LucideIcon }>;
 
-function ChannelCard({ id, stats }: { id: keyof typeof CHANNEL_META; stats: ChannelStats | null }) {
+/** Строка канала: имя с последним сообщением и два числа — все каналы на одном экране телефона. */
+function ChannelRow({ id, stats }: { id: keyof typeof CHANNEL_META; stats: ChannelStats | null }) {
   const meta = CHANNEL_META[id];
   const Mark = meta.mark;
-  const cells = stats && [
-    [stats.chats.toLocaleString('ru-RU'), 'чатов'],
-    [stats.msgs.toLocaleString('ru-RU'), 'сообщений'],
-    [stats.chats > 0 ? (stats.msgs / stats.chats).toFixed(1) : '—', 'в среднем на чат'],
-  ];
   return (
-    <div className="ds-card p-5 flex flex-col gap-3" data-channel={id}>
-      <div className="flex items-center gap-2">
-        <div
-          className="w-8 h-8 rounded-lg flex items-center justify-center text-sm font-semibold shrink-0 border"
-          style={{ borderColor: meta.color, color: meta.color }}
-        >
-          {typeof Mark === 'string' ? Mark : <Mark size={16} aria-hidden />}
-        </div>
-        <span className="font-semibold text-sm" style={{ color: 'var(--text-primary)' }}>{meta.label}</span>
-      </div>
-      {cells ? (
+    <tr className="border-t border-[var(--border)]" data-channel={id}>
+      <th scope="row" className="py-2 pr-2 text-left font-normal">
+        <span className="flex items-center gap-2">
+          <span className="w-4 shrink-0 flex justify-center text-sm font-semibold" style={{ color: meta.color }}>
+            {typeof Mark === 'string' ? Mark : <Mark size={16} aria-hidden />}
+          </span>
+          <span className="min-w-0">
+            <span className="block text-sm text-[var(--text-primary)]">{meta.label}</span>
+            {stats && (
+              <span className="block text-xs text-[var(--text-muted)]">
+                {stats.last ? `последнее ${fmtDate(stats.last)}` : 'сообщений в базе нет'}
+              </span>
+            )}
+          </span>
+        </span>
+      </th>
+      {stats ? (
         <>
-          <div className="grid grid-cols-3 gap-2 text-center">
-            {cells.map(([value, label]) => (
-              <div key={label}>
-                <p className="text-2xl font-semibold" style={{ color: 'var(--text-primary)' }}>{value}</p>
-                <p className="text-xs" style={{ color: 'var(--text-muted)' }}>{label}</p>
-              </div>
-            ))}
-          </div>
-          <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-            {stats.last ? `Последнее сообщение: ${fmtDate(stats.last)}` : 'Сообщений в базе нет'}
-          </p>
+          <td className="py-2 pl-2 text-right text-sm font-semibold tabular-nums text-[var(--text-primary)]">{stats.chats.toLocaleString('ru-RU')}</td>
+          <td className="py-2 pl-2 text-right text-sm font-semibold tabular-nums text-[var(--text-primary)]">{stats.msgs.toLocaleString('ru-RU')}</td>
         </>
       ) : (
-        <p className="text-sm" style={{ color: 'var(--danger)' }}>Не прочиталось — это не ноль</p>
+        <td colSpan={2} className="py-2 pl-2 text-right text-xs" style={{ color: 'var(--danger)' }}>Не прочиталось — это не ноль</td>
       )}
-    </div>
+    </tr>
   );
 }
 
@@ -554,27 +518,46 @@ export default function AIAnalyticsClient() {
               </div>
             )}
 
-            <section className="space-y-3">
-              <h2 className="ds-h2">Каналы</h2>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                <ChannelCard id="telegram" stats={c.telegram} />
-                <ChannelCard id="max"      stats={c.max} />
-                <ChannelCard id="web"      stats={c.web} />
-                <ChannelCard id="widget"   stats={c.widget} />
-                <ChannelCard id="a2a"      stats={c.a2a} />
-                {c.whatsapp?.last && <ChannelCard id="whatsapp" stats={c.whatsapp} />}
-              </div>
+            <section className="ds-card p-4 space-y-3">
+              <table className="w-full">
+                <caption className="sr-only">Каналы Кузьмича за 30 дней</caption>
+                <thead>
+                  <tr className="text-xs text-[var(--text-muted)]">
+                    <th scope="col" className="pb-2 text-left font-normal">Канал</th>
+                    <th scope="col" className="pb-2 pl-2 text-right font-normal">Чатов</th>
+                    <th scope="col" className="pb-2 pl-2 text-right font-normal">Сообщений</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <ChannelRow id="telegram" stats={c.telegram} />
+                  <ChannelRow id="max"      stats={c.max} />
+                  <ChannelRow id="web"      stats={c.web} />
+                  <ChannelRow id="widget"   stats={c.widget} />
+                  {c.whatsapp?.last && <ChannelRow id="whatsapp" stats={c.whatsapp} />}
+                  <tr className="border-t border-[var(--border)] text-sm font-semibold text-[var(--text-primary)]" data-channel="people">
+                    <th scope="row" className="py-2 pr-2 text-left font-semibold">Итого с людьми</th>
+                    {known ? (
+                      <>
+                        <td className="py-2 pl-2 text-right tabular-nums">{sum('chats')}</td>
+                        <td className="py-2 pl-2 text-right tabular-nums">{sum('msgs')}</td>
+                      </>
+                    ) : (
+                      <td colSpan={2} className="py-2 pl-2 text-right text-xs font-normal" style={{ color: 'var(--danger)' }}>не прочиталось</td>
+                    )}
+                  </tr>
+                  <ChannelRow id="a2a"      stats={c.a2a} />
+                </tbody>
+              </table>
+              <p className="text-xs text-[var(--text-secondary)]">
+                {data.memory
+                  ? `Кузьмич помнит людей: ${data.memory.totalWithMemory}, с заметками: ${data.memory.withNotes}, сессий на человека: ${data.memory.avgSessions.toFixed(1)}.`
+                  : 'Память Кузьмича не прочиталась.'}
+              </p>
               <p className="text-xs text-[var(--text-muted)]">
-                Считаются сообщения, на которые отвечает Кузьмич; нажатия кнопок меню в Telegram и MAX сюда не входят.
-                {probes && ` Наши автоматические проверки в числа не входят: ${probes}.`}
+                Нажатия кнопок меню в Telegram и MAX сюда не входят.
+                {probes && ` Наши проверки — отдельно: ${probes}.`}
               </p>
             </section>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <StatCard icon={MessageSquare} label="Чатов с людьми за 30 дней" value={known ? sum('chats') : 'не прочиталось'} sub={known ? `${sum('msgs')} сообщений` : undefined} color="accent" />
-              <StatCard icon={Users} label="Людей с памятью Кузьмича" value={data.memory ? data.memory.totalWithMemory : 'не прочиталось'} sub={data.memory ? `${data.memory.withNotes} с заметками` : undefined} color="ocean" />
-              <StatCard icon={Brain} label="Сессий на человека" value={data.memory ? data.memory.avgSessions.toFixed(1) : 'не прочиталось'} sub="среди людей с памятью" color="warning" />
-            </div>
 
             <div className="ds-card p-5">
               <h2 className="ds-h2 flex items-center gap-2 mb-4">
