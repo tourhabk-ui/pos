@@ -118,14 +118,14 @@ export { clip };
 
 function magColor(m: number): string {
   if (m >= 6) return 'var(--danger)';
-  if (m >= 4.5) return 'var(--accent)';
+  if (m >= 4.5) return 'var(--level-high)';
   if (m >= 3) return 'var(--warning)';
   return 'var(--ocean)';
 }
 export const SRC_LABEL: Record<string, string> = { kbgsras: 'КБГС РАН', usgs: 'USGS', none: '' };
 
 const LEVEL_COLOR: Record<string, string> = {
-  critical: 'var(--danger)', danger: 'var(--accent)', warning: 'var(--warning)',
+  critical: 'var(--danger)', danger: 'var(--level-high)', warning: 'var(--warning)',
 };
 const KIND_LABEL: Record<string, string> = {
   volcano: 'Вулкан', thermal: 'Термы', quake: 'Сейсмика',

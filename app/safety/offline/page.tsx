@@ -57,7 +57,7 @@ const SECTIONS: Section[] = [
   {
     id: 'volcano',
     icon: Wind,
-    color: 'var(--accent)',
+    color: 'var(--level-high)',
     title: 'Вулканическая опасность',
     urgent: 'Запах серы + тремор земли = уходи немедленно, не жди',
     steps: [
@@ -72,7 +72,7 @@ const SECTIONS: Section[] = [
   {
     id: 'earthquake',
     icon: Activity,
-    color: 'var(--accent)',
+    color: 'var(--level-high)',
     title: 'Сильное землетрясение',
     urgent: 'До самых сильных толчков обычно 15–20 секунд — успей выйти или укрыться',
     steps: [

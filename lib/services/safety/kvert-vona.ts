@@ -18,7 +18,7 @@ export type AccColor = 'green' | 'yellow' | 'orange' | 'red' | 'unassigned';
 export const ACC_META: Record<AccColor, { label: string; severity: number; token: string; short: string }> = {
   green:      { label: 'Спокоен',        severity: 0, token: 'var(--success)', short: 'Зелёный' },
   yellow:     { label: 'Повышенная активность', severity: 1, token: 'var(--warning)', short: 'Жёлтый' },
-  orange:     { label: 'Высокая активность',    severity: 2, token: 'var(--accent)',  short: 'Оранжевый' },
+  orange:     { label: 'Высокая активность',    severity: 2, token: 'var(--level-high)', short: 'Оранжевый' },
   red:        { label: 'Опасное извержение',    severity: 3, token: 'var(--danger)',  short: 'Красный' },
   unassigned: { label: 'Код не присвоен',       severity: -1, token: 'var(--text-muted)', short: 'Не присвоен' },
 };
