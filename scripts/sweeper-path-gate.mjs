@@ -26,8 +26,9 @@
  *    модулей: список из одного файла пропускал то, что в этот файл
  *    подставляется (Bugbot, #4485). Модули вне этих каталогов — поимённо, и
  *    сторож требует здесь каждый, где есть константа *_AGENT_NOTE. Предел
- *    назван: данные в ответ инструмента собирает почти весь lib, и закрыт не
- *    он, а текст, написанный как указание агенту;
+ *    назван: строку в ответ агенту добавляет и обычный модуль (подпись поля
+ *    формы брони, lib/leads/contact-verify). Такие файлы открыты: в них и
+ *    чинят CI, а правку чинильщика до main читает человек в PR;
  *  - имя, которое на диске у человека может стать другим файлом: невидимый
  *    символ, «\\», «:», «~1», точка или пробел в конце куска пути. Регистр и
  *    ширина букв сводятся к одному виду до сверки, в том числе с зонами;
@@ -53,7 +54,10 @@ export const AGENT_RULES = new Set([
 const PUBLISHED = {
   dirs: ['integrations/', 'lib/agent/', 'lib/mcp/', 'lib/a2a/', 'lib/webmcp/', 'app/api/mcp/', 'app/api/a2a/'],
   names: /^(llms|openapi)/,
-  files: new Set(['lib/tours/seats-origin.ts', 'lib/tours/price-label.ts']),
+  files: new Set([
+    'lib/tours/seats-origin.ts', 'lib/tours/price-label.ts',
+    'lib/kuzmich/agent-handshake.ts', 'components/shared/webmcptools.tsx',
+  ]),
 };
 /** Зоны §7 в нижнем регистре: путь сверяется уже сведённым к одному виду. */
 const ZONES = PROTECTED_ZONES.map((z) => ({ ...z, paths: z.paths.map((p) => p.toLowerCase()) }));
