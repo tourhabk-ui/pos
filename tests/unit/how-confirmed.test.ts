@@ -68,6 +68,18 @@ describe.each(TOOLS)('%s говорит, как подтвердится зая�
   });
 });
 
+describe('одна строка о пути заявки на ответ', () => {
+  // Живая проверка 22.12, тур ID46: рядом стояли «отправит ему заявку в
+  // мессенджер, ответ — до 2 часов» и «мессенджер он пока не подключил».
+  it('тур без расписания, оператор без мессенджера — мессенджер и срок не обещаны', async () => {
+    mockDb({ ...ROW, max_chat_id: null, has_calendar: false, dates_confirmed_on: null });
+    const text = await getTourAvailabilityForKuzmich({ tour: '46', date_from: '2027-07-10', days: '3' });
+    expect(text).toContain('Мессенджер он пока не подключил');
+    expect(text).not.toMatch(/заявку в мессенджер|до 2 часов/);
+    expect(text).toContain('Не обещай, что место закреплено');
+  });
+});
+
 describe('howConfirmedLine', () => {
   it('ни один исход не обещает мгновенного подтверждения и срока', () => {
     const all = [
