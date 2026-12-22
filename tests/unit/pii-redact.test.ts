@@ -263,8 +263,29 @@ describe('невидимый знак внутри номера, почты и �
       for (const mask of Object.values(masks)) expect(mask(`звоните ${phone}`), phone).toBe('звоните [телефон]');
       expect(hasPII(phone), phone).toBe(true);
     }
-    // Число не меняет значения: математические цифры стоят пятью рядами подряд.
-    expect(redactPII(`группа ５ человек, ٣ дня, ${String.fromCodePoint(0x1D7E2 + 7)} мест`)).toBe('группа 5 человек, 3 дня, 7 мест');
+    // Последние четыре цифры номера — те же, и метку узнаёт поиск клиента.
+    for (const phone of [digits(0xFF10), digits(0x0660), digits(0x1D7E2)]) expect(redactPII(phone, { keepPhoneTail: true })).toBe('[телефон …4567]');
+  });
+  it('невидимый знак между цифрами другого письма, верхние индексы и цифры в кружках — тот же номер', () => {
+    const by = (ten: string) => '79141234567'.replace(/\d/g, (d) => [...ten][Number(d)]);
+    for (const phone of [
+      '+7 914 １２\u200B３-45-67', '+7 914 ١٢\u200D٣ 45 67', '+7 914 ¹²³⁴⁵⁶⁷', '+7 914 ①②③④⑤⑥⑦', '+7 914 ❶❷❸❹❺❻❼',
+      by('⁰¹²³⁴⁵⁶⁷⁸⁹'), by('₀₁₂₃₄₅₆₇₈₉'), by('⓪①②③④⑤⑥⑦⑧⑨'), by('➉➀➁➂➃➄➅➆➇➈'), by('➓➊➋➌➍➎➏➐➑➒'), by('⓾⓵⓶⓷⓸⓹⓺⓻⓼⓽'),
+    ]) {
+      for (const mask of Object.values(masks)) expect(mask(`звоните ${phone}`), phone).toBe('звоните [телефон]');
+      expect(hasPII(phone), phone).toBe(true);
+      expect(redactPII(phone, { keepPhoneTail: true }), phone).toBe('[телефон …4567]');
+    }
+    for (const mask of Object.values(masks)) expect(mask('пишите ｉｖａｎ＠ｍａｉｌ．ｒｕ')).toBe('пишите [email]');
+  });
+  it('второе чтение не открывает номер, который закрыло первое', () => {
+    // «Голым» это слово в 16 цифр — уже не номер; закрытое остаётся закрытым.
+    for (const t of ['+79141234567⁸⁹⁰¹²', '+79141234567⁸⁹⁰¹² и ⁸⁹¹⁴⁷⁶⁵⁴³²¹']) expect(redactPII(t)).not.toMatch(/9141234567|89147654321/);
+    expect(redactPII('8 914 123-45-67 и ⁸⁹¹⁴⁷⁶⁵⁴³²¹', { keepPhoneTail: true })).toBe('[телефон …4567] и [телефон …4321]');
+    expect(redactPII('4152 41 23 18 и ⁴¹⁵² ⁴¹ ²³ ¹⁸')).toBe('[телефон] и [телефон]');
+  });
+  it('без ПД текст не меняется ни на знак', () => {
+    for (const t of ['группа ５ человек, ٣ дня', 'высота 2 741 м², 10⁹ лет', 'на\u200Bм ок', 'шаг ① и ②']) for (const mask of Object.values(masks)) expect(mask(t)).toBe(t);
   });
   it('знак, который часть письма, остаётся: эмодзи-семья и персидское слово', () => {
     for (const t of ['\u{1F468}\u200D\u{1F469}\u200D\u{1F467}', 'می\u200Cخواهم', '\u{1F3D4}\uFE0F', 'cafe\u0301', '20 м², ½ дня', 'Хотим на Горелый\nв июле']) expect(redactPII(t)).toBe(t);

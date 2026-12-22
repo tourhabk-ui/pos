@@ -269,37 +269,48 @@ function redactPhones(segment: string, keepTail: boolean): string {
   return segment.replace(PHONE_CANDIDATE, (m) => redactCandidate(m, label));
 }
 
-/** Рядом с такими знаками невидимый знак ничего не значит: латиница, цифры, кириллица, пробел. */
-const PLAIN = /[\x21-\x7E\sА-Яа-яЁё]/;
-/** Знаки, которые на экране не рисуются, — свойство Unicode, а не наш перечень. */
-const UNSEEN = /[\p{Cf}\p{Default_Ignorable_Code_Point}]+/gu;
+/** Знаки, которых на экране нет или которые стоят поверх других, — по свойствам Unicode, а не нашим перечнем. */
+const UNSEEN = /[\p{Cf}\p{Default_Ignorable_Code_Point}\p{M}]+/gu;
+/** Цифры в кружках, которые Unicode обычными не считает: ❶, ➀, ➊ и ⓵ — рядами по десять. */
+const CIRCLED = /[\u2776-\u2793\u24F5-\u24FE]/g;
 
-/** Цифра любого письма — та же цифра: «９», «٩», «𝟗» → «9». */
+/** Цифра письма, у которого свои цифры: «٩», «९» → «9». Они идут подряд, от нуля. */
 function asciiDigit(ch: string): string {
-  const same = ch.normalize('NFKC');
-  if (/^\d$/.test(same)) return same;
   const code = ch.codePointAt(0)!;
   let zero = code;
   while (code - zero < 9 && /\p{Nd}/u.test(String.fromCodePoint(zero - 1))) zero -= 1;
   return String(code - zero);
 }
 
-/**
- * Текст таким, каким его прочтёт человек: без невидимых знаков внутри слов и
- * чисел. «+7 914» и «123-45-67» с невидимым знаком между ними на экране один
- * номер, а маске — два куска. Уберёт знак тот, кто печатает текст после маски, —
- * и номер склеится у всех на виду (ревью безопасности #4495). Поэтому маска
- * снимает их сама и раньше поиска; то же со значками поверх цифр и с цифрами
- * другого письма. Управляющий символ на экране — пробел. Невидимый знак между
- * эмодзи или в персидском слове — часть письма и остаётся.
- */
-function asSeen(text: string): string {
+/** Текст, где каждая цифра, буква и тире — самые обычные, а невидимого нет. Управляющий символ на экране — пробел. */
+function bareOf(text: string): string {
   return text
+    // «…» стоит в самой метке «[телефон …4567]», её читает поиск клиента.
+    .replace(/[^…]+/g, (part) => part.normalize('NFKC'))
+    .replace(UNSEEN, '')
     .replace(/\p{Cc}/gu, (c) => (/\s/.test(c) ? c : ' '))
-    .replace(UNSEEN, (m, at: number, all: string) =>
-      (PLAIN.test(all.charAt(at - 1)) || PLAIN.test(all.charAt(at + m.length)) ? '' : m))
     .replace(/[^\P{Nd}0-9]/gu, asciiDigit)
-    .replace(/(\d)\p{M}+/gu, '$1');
+    .replace(CIRCLED, (c) => String((c.charCodeAt(0) - (c < '\u2776' ? 0x24F4 : 0x2775)) % 10));
+}
+
+/**
+ * Маска по тексту как есть и ещё раз по нему же «голому» (ревью безопасности
+ * #4495). «+7 914» и «123-45-67» с невидимым знаком между ними, номер
+ * арабскими цифрами, верхними индексами или цифрами в кружках человек и модель
+ * прочтут как номер, а маска — нет. Уберёт знак тот, кто печатает текст
+ * после маски, — и номер склеится у всех на виду.
+ *
+ * Нашлось что-то только во втором чтении — отдаётся оно. Не нашлось — текст
+ * человека остаётся до знака: эмодзи-семья, «м²», персидское слово.
+ *
+ * Предел назван: номер словами, иероглифами («一三») или через буквы и точки
+ * маска не узнаёт.
+ */
+function masked(text: string, mask: (t: string) => string): string {
+  const shown = mask(text);
+  const bare = bareOf(shown);
+  const again = mask(bare);
+  return again === bare ? shown : again;
 }
 
 export interface RedactOptions {
@@ -314,11 +325,12 @@ export interface RedactOptions {
 
 /** Заменяет email и телефоны на нейтральные плейсхолдеры. */
 export function redactPII(text: string | null | undefined, opts: RedactOptions = {}): string {
-  if (!text) return '';
-  let out = asSeen(text);
+  return text ? masked(text, (t) => maskPII(t, opts)) : '';
+}
 
+function maskPII(text: string, opts: RedactOptions = {}): string {
   // Email
-  out = out.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[email]');
+  let out = text.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[email]');
 
   // Телефоны: от 10 цифр (опц. + в начале) с пробелами, скобками, дефисами.
   // Числа с точкой внутри — нечётные куски split — остаются как есть.
@@ -402,9 +414,11 @@ function maskIntroducedNames(text: string): string {
  * человека, а модели они нужны.
  */
 export function redactTurnPD(text: string | null | undefined): string {
-  if (!text) return '';
-  let out = asSeen(text);
-  out = out.replace(/\b(?:https?:\/\/)?(?:www\.|m\.)?(?:vk\.com|vk\.ru|t\.me|telegram\.me|instagram\.com|ok\.ru|wa\.me|max\.ru)\/\S+/gi, '[ссылка]');
+  return text ? masked(text, maskTurnPD) : '';
+}
+
+function maskTurnPD(text: string): string {
+  let out = text.replace(/\b(?:https?:\/\/)?(?:www\.|m\.)?(?:vk\.com|vk\.ru|t\.me|telegram\.me|instagram\.com|ok\.ru|wa\.me|max\.ru)\/\S+/gi, '[ссылка]');
   // Почта — раньше ников: «a@b.ru» не должен стать «a[ник]».
   out = out.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[email]');
   out = out.replace(/(^|[^\w@])@[A-Za-z0-9_]{3,32}\b/g, '$1[ник]');
@@ -415,14 +429,12 @@ export function redactTurnPD(text: string | null | undefined): string {
   // (см. выше: «Это Горелый» — место).
   out = out.replace(new RegExp(`((?:^|[\\s,.!])(?:I'm|I’m|I\\s+am))(\\s+)(${NAME})(?=\\s*(?:[.,!;\\n)]|$))`, 'gu'), '$1$2[имя]');
   out = out.replace(new RegExp(`(с\\s+уважением,?\\s*)(${NAME})\\s*$`, 'iu'), '$1[имя]');
-  return redactPII(out);
+  return maskPII(out);
 }
 
 /** Есть ли в тексте детектируемые ПД (телефон/email). */
 export function hasPII(text: string | null | undefined): boolean {
-  if (!text) return false;
-  const seen = asSeen(text);
-  return redactPII(seen) !== seen;
+  return Boolean(text) && redactPII(text) !== text;
 }
 
 /**
@@ -451,10 +463,12 @@ export function cutBeforeRedact(text: string, max: number): { text: string; cut:
  * «Камчатка», и «Авачинский».
  */
 export function redactChatPD(text: string | null | undefined, names: ReadonlyArray<string | null | undefined> = []): string {
-  if (!text) return '';
-  let out = asSeen(text);
+  return text ? masked(text, (t) => maskChatPD(t, names)) : '';
+}
+
+function maskChatPD(text: string, names: ReadonlyArray<string | null | undefined>): string {
   // Ссылки: со схемой и голые домены соцсетей.
-  out = out.replace(/\bhttps?:\/\/\S+/gi, '[ссылка]');
+  let out = text.replace(/\bhttps?:\/\/\S+/gi, '[ссылка]');
   out = out.replace(/\b(?:www\.)?(?:vk\.com|vk\.ru|m\.vk\.com|t\.me|telegram\.me|instagram\.com|ok\.ru|wa\.me|max\.ru)\/\S+/gi, '[ссылка]');
   // Почта — раньше ников: «a@b.ru» не должен стать «a[ник]».
   out = out.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[email]');
@@ -476,5 +490,5 @@ export function redactChatPD(text: string | null | undefined, names: ReadonlyArr
       out = out.replace(new RegExp(`(^|[^\\p{L}])${esc}(?![\\p{L}])`, 'giu'), '$1[имя]');
     }
   }
-  return redactPII(out);
+  return maskPII(out);
 }
