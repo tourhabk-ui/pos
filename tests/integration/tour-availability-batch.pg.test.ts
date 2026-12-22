@@ -156,4 +156,36 @@ withPg('даты тура одним выражением (P3-14)', () => {
       [tourId],
     )).rejects.toMatchObject({ code: '23514' });
   });
+
+  it('как подтвердится заявка: канал и дата последнего слова оператора о датах (#4478)', async () => {
+    const { readHowConfirmed } = await import('@/lib/bookings/how-confirmed');
+    const t = await pool.query<{ id: string }>(
+      `INSERT INTO operator_tours (operator_id, title, slug, activity_type, base_price, price_unit,
+                                   min_participants, max_participants, duration_hours, difficulty, is_active, is_published)
+       VALUES ($1, 'Тур 4478', 'tour-4478', 'hiking', 5000, 'per_person', 1, 10, 8, 'easy', TRUE, TRUE)
+       RETURNING id::text`,
+      [operatorId],
+    );
+    const id = t.rows[0].id;
+    expect(await readHowConfirmed(id)).toEqual({ kind: 'operator', reach: 'none', hasCalendar: false, datesConfirmedOn: null });
+
+    await pool.query(
+      `INSERT INTO tour_availability (operator_tour_id, date, available_slots) VALUES ($1::bigint, CURRENT_DATE + 30, 5)`, [id]);
+    await pool.query(`UPDATE partners SET max_chat_id = 990001 WHERE id = $1`, [operatorId]);
+    // Черновик и отказ — не слово о датах: считается только исполненное открытие.
+    const proposal = (status: string, usedAt: string | null, result: string) => pool.query(
+      `INSERT INTO operator_chat_date_proposals (partner_id, chat_id, tour_id, dates, seats, status, outcome, expires_at, used_at)
+       VALUES ($1, 990001, $2::bigint, ARRAY[CURRENT_DATE + 30], 5, $3, $4::jsonb, NOW(), $5::timestamptz)`,
+      [operatorId, id, status, usedAt ? JSON.stringify({ perDate: [{ date: '2027-07-01', result }] }) : null, usedAt]);
+    await proposal('refused', '2026-12-20T00:00:00Z', 'opened');
+    await proposal('done', '2026-12-19T00:00:00Z', 'past');
+    expect(await readHowConfirmed(id)).toEqual({ kind: 'operator', reach: 'channel', hasCalendar: true, datesConfirmedOn: null });
+
+    // 13:00 UTC — на Камчатке уже следующий день.
+    await proposal('done', '2026-12-10T13:00:00Z', 'opened');
+    expect(await readHowConfirmed(id)).toMatchObject({ datesConfirmedOn: '11.12.2026' });
+
+    await pool.query(`UPDATE operator_tours SET is_published = FALSE WHERE id = $1::bigint`, [id]);
+    expect(await readHowConfirmed(id)).toEqual({ kind: 'unknown' });
+  });
 });
