@@ -9,8 +9,9 @@ import { mentionsInLine } from '@/lib/kuzmich/answer-tour-cards';
 import { checkAnswerPrices } from '@/lib/kuzmich/answer-quality';
 import { guardOfferClaims, OFFER_HONEST_LINE, OFFER_PRICE_LINE } from '@/lib/kuzmich/offer-claim-guard';
 
-const A: OfferTour = { id: '45', title: 'Дикие термальные источники', price: '9000 ₽' };
-const B: OfferTour = { id: '51', title: 'Малкинские источники на день', price: '12000 ₽' };
+const perPerson = (amount: number): OfferTour['price'] => ({ amount, unit: 'per_person', each: null });
+const A: OfferTour = { id: '45', title: 'Дикие термальные источники', price: perPerson(9000) };
+const B: OfferTour = { id: '51', title: 'Малкинские источники на день', price: perPerson(12000) };
 const prices = (text: string, tours = [A, B]) => checkAnswerPrices(text, null, tours);
 const guard = (text: string, tours = [A, B]) => guardOfferClaims(text, null, tours).text;
 
@@ -44,7 +45,7 @@ describe('цена — у своего тура', () => {
   });
 
   it('цены у тура в базе нет — и в ответе её нет', () => {
-    expect(guard('«Дикие термальные источники» — 9 000 ₽', [{ ...A, price: '' }])).not.toContain('9 000');
+    expect(guard('«Дикие термальные источники» — 9 000 ₽', [{ ...A, price: null }])).not.toContain('9 000');
   });
 });
 
@@ -117,8 +118,8 @@ describe('места и дорогу запасной ответ не подтв
 });
 
 describe('короткое название внутри длинного (ревью безопасности #4531)', () => {
-  const short: OfferTour = { id: '1', title: 'Вулканы Камчатки', price: '9000 ₽' };
-  const long: OfferTour = { id: '2', title: 'Большие Вулканы Камчатки', price: '50000 ₽' };
+  const short: OfferTour = { id: '1', title: 'Вулканы Камчатки', price: perPerson(9000) };
+  const long: OfferTour = { id: '2', title: 'Большие Вулканы Камчатки', price: perPerson(50000) };
   const both = [short, long];
 
   it('цена короткого не подтверждает длинный, своя — подтверждает', () => {
@@ -144,26 +145,26 @@ describe('короткое название внутри длинного (ре�
   });
 
   it('пункт с номером и словами своего названия спорит с коротким именем внутри — опоры нет ни у кого', () => {
-    const five: OfferTour = { id: '8', title: 'Большие Вулканы Камчатки летом на вездеходе', price: '60000 ₽' };
+    const five: OfferTour = { id: '8', title: 'Большие Вулканы Камчатки летом на вездеходе', price: perPerson(60000) };
     expect(prices('- Большие Вулканы Камчатки летом с вездеходом — 9 000 ₽, ID8', [short, five])).not.toContain('9 000');
   });
 
   it('пункт, узнанный по номеру, чужого названия внутри себя не забирает', () => {
     const line = '- Поездка в духе «Большие Вулканы Камчатки» на день, ID7';
-    const byId: OfferTour = { id: '7', title: 'Джип-тур на Горелый', price: '7000 ₽' };
+    const byId: OfferTour = { id: '7', title: 'Джип-тур на Горелый', price: perPerson(7000) };
     expect(mentionsInLine(line, [long, byId]).map((m) => m.tour.id)).toEqual(['2', '7']);
   });
 
   it('длинное названо сокращённо — короткое внутри него цену не забирает', () => {
-    const summer: OfferTour = { id: '3', title: 'Большие Вулканы Камчатки летом на вездеходе', shortTitle: 'большие вулканы камчатки', price: '60000 ₽' };
+    const summer: OfferTour = { id: '3', title: 'Большие Вулканы Камчатки летом на вездеходе', shortTitle: 'большие вулканы камчатки', price: perPerson(60000) };
     expect(prices('«Большие Вулканы Камчатки» — 9 000 ₽', [short, summer])).not.toContain('9 000');
   });
 });
 
 describe('два похожих названия', () => {
   const two: OfferTour[] = [
-    { id: '4', title: 'Большие Вулканы Камчатки летом на вездеходе (4 дня)', price: '40000 ₽' },
-    { id: '5', title: 'Большие Вулканы Камчатки летом на вездеходе (5 дней)', price: '50000 ₽' },
+    { id: '4', title: 'Большие Вулканы Камчатки летом на вездеходе (4 дня)', price: perPerson(40000) },
+    { id: '5', title: 'Большие Вулканы Камчатки летом на вездеходе (5 дней)', price: perPerson(50000) },
   ];
 
   it('сокращение подходит обоим — чья цена, непонятно, и она не подтверждается', () => {

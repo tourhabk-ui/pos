@@ -25,20 +25,21 @@
  * Чистый модуль. Сторож: tests/unit/offer-scope.test.ts.
  */
 import { mentionsInLine, type NamedTourRef, type TourMention } from '@/lib/kuzmich/answer-tour-cards';
+import type { TourPrice } from '@/lib/kuzmich/tour-price';
 
-/** Названный тур и его цена из базы: «9000 ₽». Цены нет — пусто. */
+/** Названный тур и его цена из каталога. Цены нет — null. */
 export interface OfferTour extends NamedTourRef {
-  price: string;
+  price: TourPrice | null;
 }
 
 export interface OfferScope {
-  /** Цена тура, о котором речь в этом месте; '' — непонятно, о каком. */
-  priceAt: (line: number, offset: number) => string;
+  /** Цена тура, о котором речь в этом месте; null — непонятно, о каком. */
+  priceAt: (line: number, offset: number) => TourPrice | null;
   /** Где в строке начинается речь о другом туре: здесь предложение режется на части. */
   cuts: (line: number) => readonly number[];
 }
 
-interface Segment { start: number; price: string }
+interface Segment { start: number; price: TourPrice | null }
 
 const LIST_ITEM = /^(\s*)(?:[-•–*]|\d+[.)])\s+/;
 /** Цена тура под его названием: «Цена: 9 000 ₽», «Цена за человека — …», «Стоит 9 000 ₽». */
@@ -54,28 +55,29 @@ export function sentencePieces(line: string): string[] {
 const LIST_SEPARATOR = /[,;]|\s(?:и|а|или|либо)(?=\s)/g;
 
 export function offerScope(answer: string, tours: readonly OfferTour[]): OfferScope {
-  const only = tours.length === 1 ? tours[0]!.price : '';
-  let current = only;
+  const single = tours.length === 1;
+  let current: TourPrice | null = single ? tours[0]!.price : null;
   let mentionIndent = -1;
 
   /** Цена частей предложения; `continues` — можно ли ему говорить о туре выше. */
   const sentence = (text: string, mentions: ReadonlyArray<TourMention<OfferTour>>, continues: boolean): Segment[] => {
     if (mentions.length === 0) {
-      current = continues && !/«[^»]+»/.test(text) ? (only || current) : '';
+      const own = continues && !/«[^»]+»/.test(text);
+      current = own ? (single ? tours[0]!.price : current) : null;
       return [{ start: 0, price: current }];
     }
     // Два тура на одном месте или внахлёст — непонятно, который из них назван.
-    const priceOf = (start: number): string => {
+    const priceOf = (start: number): TourPrice | null => {
       const here = mentions.filter((m) => mentions.some((x) => x.start === start && m.start < x.end && m.end > x.start));
-      return here.length === 1 ? here[0]!.tour.price : '';
+      return here.length === 1 ? here[0]!.tour.price : null;
     };
     const starts = [...new Set(mentions.map((m) => m.start))];
     if (starts.length === 1) {
       current = priceOf(starts[0]!);
       return [{ start: 0, price: current }];
     }
-    current = '';
-    const segments: Segment[] = [{ start: 0, price: '' }];
+    current = null;
+    const segments: Segment[] = [{ start: 0, price: null }];
     starts.forEach((start, i) => {
       segments.push({ start, price: priceOf(start) });
       const next = starts[i + 1];
@@ -83,13 +85,13 @@ export function offerScope(answer: string, tours: readonly OfferTour[]): OfferSc
       const nameEnd = Math.max(...mentions.filter((m) => m.start === start).map((m) => m.end));
       const between = nameEnd < next ? text.slice(nameEnd, next) : '';
       const separator = [...between.matchAll(LIST_SEPARATOR)].pop();
-      segments.push({ start: separator ? nameEnd + (separator.index ?? 0) : nameEnd, price: '' });
+      segments.push({ start: separator ? nameEnd + (separator.index ?? 0) : nameEnd, price: null });
     });
     return segments;
   };
 
   const lines: Segment[][] = answer.split('\n').map((line) => {
-    if (!line.trim()) return [{ start: 0, price: '' }];
+    if (!line.trim()) return [{ start: 0, price: null }];
     const mentions = mentionsInLine(line, tours);
     const item = LIST_ITEM.exec(line);
     const deeper = mentionIndent >= 0 && indentOf(line) > mentionIndent;
@@ -102,13 +104,13 @@ export function offerScope(answer: string, tours: readonly OfferTour[]): OfferSc
         .map((m) => ({ ...m, start: m.start - at, end: m.end - at }));
       if (own.length > 0) mentionIndent = indentOf(line);
       const body = piece.slice(i === 0 ? (item ? item[0].length : indentOf(line)) : 0);
-      const continues = PRICE_FIELD.test(body) || (i === 0 ? deeper || (only !== '' && !item) : only !== '');
+      const continues = PRICE_FIELD.test(body) || (i === 0 ? deeper || (single && !item) : single);
       return sentence(piece, own, continues).map((s) => ({ ...s, start: s.start + at }));
     });
   });
 
   return {
-    priceAt: (line, offset) => (lines[line] ?? []).reduce((last, s) => (s.start <= offset ? s.price : last), ''),
+    priceAt: (line, offset) => (lines[line] ?? []).reduce<TourPrice | null>((last, s) => (s.start <= offset ? s.price : last), null),
     cuts: (line) => (lines[line] ?? []).map((s) => s.start).filter((start) => start > 0),
   };
 }

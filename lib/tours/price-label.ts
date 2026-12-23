@@ -154,6 +154,19 @@ export function priceForAgentOrSay(
   return priceForAgent(basePrice, priceUnit) ?? absent;
 }
 
+/** Оценка цены «за группу» на человека при полной группе; считать не из чего — `null`. */
+export function fullGroupEach(
+  basePrice: string | number | null | undefined,
+  priceUnit: string | null | undefined,
+  maxParticipants: string | number | null | undefined,
+  groupSizeUnlimited?: boolean | null,
+): number | null {
+  if (priceUnit !== 'per_tour' || groupSizeUnlimited === true || maxParticipants == null) return null;
+  const n = Number(maxParticipants);
+  const price = Number(basePrice);
+  return Number.isInteger(n) && n > 1 && Number.isFinite(price) && price > 0 ? Math.round(price / n) : null;
+}
+
 /**
  * Цена «за группу» с размером группы (слово владельца 03.11: у «Камчатской
  * рыбалки» группа — это число мест тура, до 14). Размер — только из
@@ -171,10 +184,8 @@ export function groupPriceNote(
   if (priceUnit !== 'per_tour' || groupSizeUnlimited === true) return null;
   const n = Number(maxParticipants);
   if (maxParticipants == null || !Number.isInteger(n) || n < 1) return null;
-  const price = Number(basePrice);
-  const each = Number.isFinite(price) && price > 0 && n > 1
-    ? `; при полной группе ≈ ${Math.round(price / n).toLocaleString('ru-RU')} ₽/чел.`
-    : '';
+  const perHead = fullGroupEach(basePrice, priceUnit, maxParticipants, groupSizeUnlimited);
+  const each = perHead === null ? '' : `; при полной группе ≈ ${perHead.toLocaleString('ru-RU')} ₽/чел.`;
   return `за группу до ${n} чел.${each}`;
 }
 

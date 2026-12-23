@@ -232,8 +232,8 @@ describe('цикл не ответил — запасной вызов отве�
   const line = (id: number, title: string, price: string) =>
     `ID${id}: "${title}" — Место тип:thermal 4 ч ${price} за человека | Оп: Лагуна Экспедиция | Мест: 3`;
   const LINES = new Map([
-    ['51', { line: line(51, 'Дикие термальные источники на вездеходе Sever Truck', '12 000 ₽'), price: '12 000 ₽ за человека' }],
-    ['45', { line: line(45, 'Малкинские дикие горячие источники', '9 000 ₽'), price: '9 000 ₽ за человека' }],
+    ['51', { line: line(51, 'Дикие термальные источники на вездеходе Sever Truck', '12 000 ₽'), price: { amount: 12000, unit: 'per_person', each: null } }],
+    ['45', { line: line(45, 'Малкинские дикие горячие источники', '9 000 ₽'), price: { amount: 9000, unit: 'per_person', each: null } }],
   ]);
   const card = (id: number, title: string, price: string) => ({
     id, slug: `tour-${id}`, title, description: null, base_price: price, price_unit: 'per_person', multi_day_count: null,

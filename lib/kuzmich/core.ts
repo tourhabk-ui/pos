@@ -43,6 +43,7 @@ import { kamchatkaDateContext } from '@/lib/kuzmich/date-context';
 import { reachForTour } from '@/lib/partners/reach';
 import { howConfirmedFor } from '@/lib/bookings/how-confirmed';
 import { notifyTeamOfTour } from '@/lib/operators/team-notify';
+import { tourPrice, type TourPrice } from '@/lib/kuzmich/tour-price';
 import { groupPriceNote, groupSizeNote, priceForAgent, priceForAgentOrSay, priceWithUnitWords } from '@/lib/tours/price-label';
 import { groupClaimConflictLine, groupClaimConflicts } from '@/lib/tours/description-conflicts';
 import { cardDuration } from '@/lib/tours/card-facts';
@@ -325,12 +326,8 @@ interface TourContextRow {
 /** Тур каталога: строка, как её видят агент и модель, и указатель слов его полей. */
 export interface CatalogTourEntry extends TourMatchEntry {
   line: string;
-  /**
-   * Цена, как она стоит в строке, вместе с оценкой на человека у цены за
-   * группу. Ею сверяется цена в ответе (lib/ai/answer-tours): слова оператора
-   * из строки сюда не входят.
-   */
-  price: string;
+  /** Та же цена, что в строке, — сумма, единица и оценка на человека. Ею сверяется цена в ответе (lib/kuzmich/tour-price). */
+  price: TourPrice | null;
   /** Сезон тура (season_start/season_end) — для отбора по месяцу (21.11). */
   seasonStart?: string | null;
   seasonEnd?: string | null;
@@ -823,7 +820,7 @@ export async function loadTourCatalogEntries(): Promise<TourCatalog | null> {
       const line = `ID${r.id}: "${untrustedField(r.title, TITLE_MAX)}"${loc} ${cat} ${dur} ${price}${op}${seller}${slots}${nextDate}${brief}${details}`;
       // Указатель — из полей той же строки базы, не из напечатанной строки:
       // в ней имя компании и служебный текст (lib/search/tour-match).
-      entries.set(String(r.id), { line, price, ...tourMatchEntry(r), order: orderKey(r), seasonStart: r.season_start ?? null, seasonEnd: r.season_end ?? null });
+      entries.set(String(r.id), { line, price: tourPrice(r), ...tourMatchEntry(r), order: orderKey(r), seasonStart: r.season_start ?? null, seasonEnd: r.season_end ?? null });
       return line;
     });
 

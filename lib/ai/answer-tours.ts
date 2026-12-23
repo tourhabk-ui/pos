@@ -14,12 +14,13 @@ import { findToursByIds, type TourSuggestion } from '@/lib/ai/booking-intent';
 import { parseTourLines } from '@/lib/agents/eval/commercial-checks';
 import { linkNamedTours, stillNamed, toursNamedInAnswer, type NamedTourRef } from '@/lib/kuzmich/answer-tour-cards';
 import type { OfferTour } from '@/lib/kuzmich/offer-scope';
+import type { TourPrice } from '@/lib/kuzmich/tour-price';
 import { tourPath } from '@/lib/tours/tour-url';
 
 /** Каталог витрины этого хода: по нему узнаются названия туров, из него их цены. */
 export interface AnswerCatalog {
   text: string;
-  entries: ReadonlyMap<string, { price: string }>;
+  entries: ReadonlyMap<string, { price: TourPrice | null }>;
 }
 
 export interface AnswerTours {
@@ -42,7 +43,7 @@ export async function answerTours(answer: string, catalog: AnswerCatalog | null)
   const named = toursNamedInAnswer(answer, parseTourLines(catalog.text));
   if (named.length === 0) return NO_ANSWER_TOURS;
   const cards = (await findToursByIds(named.map((t) => t.id))).filter((t) => Number(t.base_price) > 0);
-  const offerTours = named.map((t) => ({ ...t, price: catalog.entries.get(t.id)?.price ?? '' }));
+  const offerTours = named.map((t) => ({ ...t, price: catalog.entries.get(t.id)?.price ?? null }));
   return { named, cards, offerTours };
 }
 

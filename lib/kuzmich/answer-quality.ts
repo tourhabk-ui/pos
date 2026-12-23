@@ -23,6 +23,7 @@ import { tourPath } from '@/lib/tours/tour-url';
 import { unrecordedCriteriaLines } from '@/lib/kuzmich/unrecorded-criteria';
 import { OFFER_ORDER_NOTE_SHORT_RU } from '@/lib/tours/offer-order';
 import { offerScope, type OfferScope, type OfferTour } from '@/lib/kuzmich/offer-scope';
+import { tourPriceBacks } from '@/lib/kuzmich/tour-price';
 import {
   MCHS_UNREAD_NOTE, notesForOffering, warningDigest, type ActiveWarning,
 } from '@/lib/safety/mchs-bulletin';
@@ -862,19 +863,20 @@ function orientationFromSource(line: string, source: string): boolean {
 export function dropUnsourcedPrices(answer: string, source: string, scope: OfferScope | null = null): { text: string; dropped: boolean } {
   let dropped = false;
   const kept = answer.split('\n').flatMap((line, i) => {
-    const sourceAt = (offset: number): string => (scope ? scope.priceAt(i, offset) : source);
     if (/ориентир|вилк|итого/i.test(line) && /\d{3,}|₽|руб/i.test(line)) {
-      if (orientationFromSource(line, sourceAt(0))) return [line];
+      if (orientationFromSource(line, source)) return [line];
       dropped = true;
       return [];
     }
     const range = /(\d[\d\s\u00a0\u202f]{0,14})\s*[–—-]\s*(\d[\d\s\u00a0\u202f]{0,14})\s*(?:₽|руб)/i.exec(line);
-    if (range && !sourceHasRange(sourceAt(range.index), digitsOf(range[1]), digitsOf(range[2]))) {
+    if (range && !sourceHasRange(source, digitsOf(range[1]), digitsOf(range[2]))) {
       dropped = true;
       return [];
     }
     for (const amount of line.matchAll(/(\d[\d\s\u00a0\u202f]{0,14})\s*(?:₽|руб)/gi)) {
-      if (!sourceHasAmount(sourceAt(amount.index), digitsOf(amount[1] ?? ''))) {
+      const digits = digitsOf(amount[1] ?? '');
+      if (!sourceHasAmount(source, digits)
+        && !tourPriceBacks(scope?.priceAt(i, amount.index) ?? null, digits, line, amount.index, amount.index + amount[0].length)) {
         dropped = true;
         return [];
       }

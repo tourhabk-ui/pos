@@ -10,6 +10,7 @@
 
 import type { ToolRun } from '@/lib/agents/eval/grounding';
 import { offerScope, sentencePieces, type OfferTour } from '@/lib/kuzmich/offer-scope';
+import { tourPriceBacks, type TourPrice } from '@/lib/kuzmich/tour-price';
 
 export const OFFER_HONEST_LINE = 'не подтверждаю, данных нет — уточнит оператор';
 
@@ -55,12 +56,18 @@ function amountsIn(text: string): string[] {
   return found;
 }
 
-function priceBacked(sentence: string, evidence: string, price: string): boolean {
+/** Сумма верна, если её принёс инструмент или это цена тура в своей единице (lib/kuzmich/tour-price). */
+function amountBacked(have: ReadonlySet<string>, price: TourPrice | null, sentence: string, m: { raw: string; start: number; end: number }): boolean {
+  const amount = normalizeAmount(m.raw);
+  return have.has(amount) || tourPriceBacks(price, amount, sentence, m.start, m.end);
+}
+
+function priceBacked(sentence: string, evidence: string, price: TourPrice | null): boolean {
   const claimed = amountsIn(sentence);
   if (claimed.length === 0) return !PRICE_VERB_RE.test(sentence) || amountsIn(evidence).length > 0;
-  if (!evidence && !price) return false;
-  const have = new Set([...amountsIn(evidence), ...amountsIn(price)]);
-  return claimed.every((n) => have.has(n));
+  const have = new Set(amountsIn(evidence));
+  return [...sentence.matchAll(new RegExp(PRICE_RE.source, PRICE_RE.flags))]
+    .every((m) => amountBacked(have, price, sentence, { raw: m[1]!, start: m.index, end: m.index + m[0].length }));
 }
 
 function availBacked(sentence: string, evidence: string): boolean {
@@ -99,7 +106,7 @@ function sentenceNeedsOffer(sentence: string): boolean {
   return PRICE_RE.test(sentence) || PRICE_VERB_RE.test(sentence) || AVAIL_RE.test(sentence) || ROUTE_STATUS_RE.test(sentence);
 }
 
-function sentenceBacked(sentence: string, evidence: string, price: string): boolean {
+function sentenceBacked(sentence: string, evidence: string, price: TourPrice | null): boolean {
   if (PRICE_RE.test(sentence) || PRICE_VERB_RE.test(sentence)) {
     if (!priceBacked(sentence, evidence, price)) return false;
   }
@@ -134,10 +141,13 @@ const PRICE_PHRASE_RE = new RegExp(
   'gi',
 );
 
-function replaceUnbackedPrices(sentence: string, evidence: string, price: string): string {
-  const have = new Set([...amountsIn(evidence), ...amountsIn(price)]);
+function replaceUnbackedPrices(sentence: string, evidence: string, price: TourPrice | null): string {
+  const have = new Set(amountsIn(evidence));
   return sentence.replace(PRICE_PHRASE_RE, (full: string, raw: string, offset: number) => {
-    if (have.has(normalizeAmount(raw))) return full;
+    // Фраза шире самой суммы: в ней и «от», и единица. Место суммы — внутри неё.
+    const sum = new RegExp(PRICE_RE.source, 'i').exec(full)!;
+    const start = offset + sum.index;
+    if (amountBacked(have, price, sentence, { raw, start, end: start + sum[0].length })) return full;
     // «Тур стоит 28 000 ₽» → «Тур — цену не подтверждаю…»: после слова — тире.
     const before = sentence.slice(0, offset);
     return /[\p{L}\d»"]\s*$/u.test(before) ? `— ${OFFER_PRICE_LINE}` : OFFER_PRICE_LINE;
@@ -149,7 +159,7 @@ function replaceUnbackedSeats(sentence: string): string {
 }
 
 /** `price` — цена тура, о котором предложение; её одной мест и дороги не подтвердить. */
-function redactSentence(sentence: string, evidence: string, price: string): { text: string; removed: boolean } {
+function redactSentence(sentence: string, evidence: string, price: TourPrice | null): { text: string; removed: boolean } {
   if (!sentenceNeedsOffer(sentence)) return { text: sentence, removed: false };
   PRICE_RE.lastIndex = 0;
   if (sentenceBacked(sentence, evidence, price)) return { text: sentence, removed: false };
@@ -212,7 +222,7 @@ export function guardOfferClaims(
       offset += piece.length;
       if (i % 2 === 1) return piece; // разделитель
       return splitAt(piece, scope ? scope.cuts(at).map((cut) => cut - start) : []).map((part) => {
-        const out = redactSentence(part.text, evidence, scope ? scope.priceAt(at, start + part.at) : '');
+        const out = redactSentence(part.text, evidence, scope ? scope.priceAt(at, start + part.at) : null);
         if (out.removed) removed.push(part.text);
         return out.text;
       }).join('');
