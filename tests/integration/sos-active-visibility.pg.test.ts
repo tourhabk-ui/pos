@@ -40,7 +40,7 @@ if (!PG_URL) {
 }
 
 const AGENCY = join(process.cwd(), 'lib/agents/agencies/rescue-agency.ts');
-const TEST_SCHEMA = 'sos_visibility_test';
+const TEST_DB = 'sos_visibility_test';
 
 /** Живой запрос активных из исходника — тот самый, что уйдёт в прод. */
 function liveActiveSql(): string {
@@ -72,18 +72,6 @@ const BROKEN_SQL = `
    LIMIT 20
 `;
 
-const SCHEMA = `
-  DROP TABLE IF EXISTS sos_events;
-  CREATE TABLE sos_events (
-    id SERIAL PRIMARY KEY,
-    user_id INT,
-    lat NUMERIC,
-    lng NUMERIC,
-    status TEXT NOT NULL,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-  );
-`;
-
 /**
  * Ровно сценарий из находки: один активный сигнал СТАРШЕ окна и двадцать
  * более новых закрытых. Двадцати достаточно, чтобы вытеснить активный из
@@ -91,7 +79,7 @@ const SCHEMA = `
  */
 const SEED = `
   INSERT INTO sos_events (status, lat, lng, created_at)
-  VALUES ('active', 53.02, 158.65, NOW() - INTERVAL '40 days');
+  VALUES ('sent', 53.02, 158.65, NOW() - INTERVAL '40 days');
 
   INSERT INTO sos_events (status, lat, lng, created_at)
   SELECT 'resolved', 53.0, 158.6, NOW() - (g || ' hours')::interval
@@ -102,23 +90,14 @@ withPg('активный SOS не должен теряться за свежи�
   let pool: Pool;
 
   beforeAll(async () => {
-    const bootstrap = new Pool({ connectionString: PG_URL });
-    await bootstrap.query(`CREATE SCHEMA IF NOT EXISTS ${TEST_SCHEMA}`);
-    await bootstrap.end();
-
-    // Схема — параметром соединения, а не `SET search_path`: пул меняет
-    // соединение после любой ошибки запроса, и сессионная настройка теряется.
-    pool = new Pool({
-      connectionString: PG_URL,
-      options: `-c search_path=${TEST_SCHEMA}`,
-    });
-    await pool.query(SCHEMA);
+    // Схема прода: по урезанной таблице, написанной руками, приговор был бы не о нём.
+    pool = new Pool({ connectionString: await createTestDatabase(PG_URL, TEST_DB) });
     await pool.query(SEED);
-  }, 60_000);
+  }, 300_000);
 
   afterAll(async () => {
-    await pool?.query(`DROP SCHEMA IF EXISTS ${TEST_SCHEMA} CASCADE`);
     await pool?.end();
+    await dropTestDatabase(PG_URL, TEST_DB);
   });
 
   it('прежняя форма теряет активный сигнал — дефект был, а не привиделся', async () => {
@@ -134,7 +113,7 @@ withPg('активный SOS не должен теряться за свежи�
       liveActiveSql(), [50],
     );
     expect(rows).toHaveLength(1);
-    expect(rows[0].status).toBe('active');
+    expect(rows[0].status).toBe('sent');
   });
 
   it('счёт активных берётся до ограничения', async () => {
@@ -147,36 +126,36 @@ withPg('активный SOS не должен теряться за свежи�
   it('усечение видно: при десяти активных и показе трёх счёт остаётся десять', async () => {
     await pool.query(`
       INSERT INTO sos_events (status, created_at)
-      SELECT 'active', NOW() - (g || ' minutes')::interval FROM generate_series(1, 9) AS g
+      SELECT 'sent', NOW() - (g || ' minutes')::interval FROM generate_series(1, 9) AS g
     `);
     const { rows } = await pool.query<{ active_total: number }>(liveActiveSql(), [3]);
     expect(rows).toHaveLength(3);
     expect(rows[0].active_total).toBe(10);
-    await pool.query(`DELETE FROM sos_events WHERE status = 'active' AND created_at > NOW() - INTERVAL '1 day'`);
+    await pool.query(`DELETE FROM sos_events WHERE status = 'sent' AND created_at > NOW() - INTERVAL '1 day'`);
   });
 
   it('когда активных нет — пусто, и это честное «нет»', async () => {
-    await pool.query(`UPDATE sos_events SET status = 'resolved' WHERE status = 'active'`);
+    await pool.query(`UPDATE sos_events SET status = 'resolved' WHERE status = 'sent'`);
     const { rows } = await pool.query(liveActiveSql(), [50]);
     expect(rows).toHaveLength(0);
   });
 });
 
 withPg('приём SOS на настоящем PostgreSQL', () => {
-  const TEST_DB = 'sos_intake_test';
+  const INTAKE_DB = 'sos_intake_test';
   const botToken = process.env.TELEGRAM_BOT_TOKEN;
   let pool: Pool;
 
   beforeAll(async () => {
     delete process.env.TELEGRAM_BOT_TOKEN; // тревога здесь не судится и никуда не уходит
-    pool = new Pool({ connectionString: await createTestDatabase(PG_URL, TEST_DB) });
+    pool = new Pool({ connectionString: await createTestDatabase(PG_URL, INTAKE_DB) });
     holder.pool = pool;
   }, 300_000);
 
   afterAll(async () => {
     if (botToken !== undefined) process.env.TELEGRAM_BOT_TOKEN = botToken;
     await pool?.end();
-    await dropTestDatabase(PG_URL, TEST_DB);
+    await dropTestDatabase(PG_URL, INTAKE_DB);
   });
 
   let ip = 0;
