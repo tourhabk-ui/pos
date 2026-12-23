@@ -2,6 +2,8 @@
 
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { addDays } from '@/lib/bookings/duration';
+import { daysInclusive, MAX_TRIP_DAYS, tripDatesLabel } from '@/lib/tours/trip-days';
 
 /**
  * Календарь свободных дат тура.
@@ -129,6 +131,13 @@ interface AvailabilityCalendarProps {
    * владелец показывает ручной ввод даты, как при «empty».
    */
   onLoadState?: (state: CalendarLoadState) => void;
+  /**
+   * Тур с ценой «за день»: второе нажатие назначает последний день. Срок —
+   * подряд идущие открытые дни; не передан — выбирается одна дата, как раньше.
+   */
+  onRangeSelect?: (date: string, days: number) => void;
+  /** Выбранный срок в днях от `value`; без `onRangeSelect` не читается. */
+  days?: number;
 }
 
 /** Ключ месяца для сравнения без возни с датами. */
@@ -150,7 +159,7 @@ function isoOf(year: number, monthIdx: number, day: number): string {
   return `${year}-${String(monthIdx + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
-export default function AvailabilityCalendar({ offers, onDateSelect, onEmpty, value, onDateClear, onLoadState }: AvailabilityCalendarProps) {
+export default function AvailabilityCalendar({ offers, onDateSelect, onEmpty, value, onDateClear, onLoadState, onRangeSelect, days = 1 }: AvailabilityCalendarProps) {
   const [slots, setSlots] = useState<Set<string>>(new Set());
   const [slotTours, setSlotTours] = useState<Map<string, number>>(new Map());
   /** Дни, на которые оператор сам подтвердил места (`confirmed: true` в ответе). */
@@ -262,9 +271,16 @@ export default function AvailabilityCalendar({ offers, onDateSelect, onEmpty, va
 
   const pick = useCallback((iso: string) => {
     if (!slots.has(iso)) return;
+    // Второе нажатие — последний день: только вперёд, только если срок ещё не
+    // выбран и все дни между открыты. Иначе выбор начинается с нажатого дня.
+    if (onRangeSelect && selectedDate && days === 1 && iso > selectedDate) {
+      const n = daysInclusive(selectedDate, iso);
+      const open = Array.from({ length: n }, (_, i) => addDays(selectedDate, i)).every((d) => slots.has(d));
+      if (n <= MAX_TRIP_DAYS && open) { onRangeSelect(selectedDate, n); return; }
+    }
     // Повторный тап снимает выбор — и сообщает об этом наверх, а не шлёт
     // снятую дату как выбранную.
-    if (selectedDate === iso) {
+    if (selectedDate === iso && days === 1) {
       if (!controlled) setOwnDate(null);
       onDateClear?.();
       return;
@@ -274,7 +290,7 @@ export default function AvailabilityCalendar({ offers, onDateSelect, onEmpty, va
       const tourId = slotTours.get(iso) ?? offers[0]?.tourId;
       if (tourId !== undefined) onDateSelect(iso, tourId);
     }
-  }, [slots, selectedDate, controlled, onDateClear, onDateSelect, slotTours, offers]);
+  }, [slots, selectedDate, controlled, onDateClear, onDateSelect, slotTours, offers, onRangeSelect, days]);
 
   if (load === 'loading') {
     return (
@@ -337,10 +353,17 @@ export default function AvailabilityCalendar({ offers, onDateSelect, onEmpty, va
       {selectedDate && (
         <p className="text-sm text-[var(--text-secondary)]" aria-live="polite">
           Выбрано:{' '}
-          <span className="font-semibold text-[var(--text-primary)]">{dayMonth(selectedDate)}</span>
+          <span className="font-semibold text-[var(--text-primary)]">{onRangeSelect && days > 1 ? tripDatesLabel(selectedDate, days) : dayMonth(selectedDate)}</span>
           {/* Дату обещает не платформа, а оператор — хвост держит сторож
               bystraya-tour-dates; из формы брони сняты ДРУГИЕ повторы. */}
           {' '}— оператор подтвердит дату в ответ на заявку.
+        </p>
+      )}
+      {onRangeSelect && (
+        <p className="text-sm text-[var(--text-secondary)]" data-range-hint>
+          {selectedDate && days === 1
+            ? 'Едете на несколько дней — нажмите последний день.'
+            : 'Нажмите первый день, затем последний.'}
         </p>
       )}
 
@@ -387,7 +410,8 @@ export default function AvailabilityCalendar({ offers, onDateSelect, onEmpty, va
           const iso = isoOf(year, mIdx, day);
           const isPast = new Date(year, mIdx, day) < today;
           const open = !isPast && slots.has(iso);
-          const selected = selectedDate === iso;
+          const selected = selectedDate === iso
+            || (!!onRangeSelect && !!selectedDate && days > 1 && iso > selectedDate && iso <= addDays(selectedDate, days - 1));
 
           if (!open) {
             return (

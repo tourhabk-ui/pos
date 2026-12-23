@@ -83,6 +83,7 @@ import FaqSection from '@/components/faq/FaqSection';
 import RegistryLine from '@/components/guides/RegistryLine';
 import type { GuidePerformer } from '@/lib/guides/registry-performer';
 import { NEUTRAL_PERFORMER_LINE } from '@/lib/guides/registry-235fz';
+import { canPickDays } from '@/lib/tours/trip-days';
 
 /* Шрифты платформы: Playfair — дисплей (голос края), JetBrains Mono — метки. */
 const FD = 'var(--font-playfair)';
@@ -455,6 +456,12 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
   const barRef = useRef<HTMLDivElement>(null);
   const barLift = useLiftAboveConsent(barRef, barShown);
   const pickedDate = sharedDate?.date ?? '';
+  // Цена стоит за день — срок выбирает турист (lib/tours/trip-days).
+  const pickDays = canPickDays({
+    price_unit: tour.price_unit,
+    multi_day_count: tour.multi_day_count == null ? null : Number(tour.multi_day_count),
+    duration_hours: tour.duration_hours == null ? null : Number(tour.duration_hours),
+  });
   const basePath = tourPath({ id: tour.id, slug: (tour as { slug?: string | null }).slug ?? null });
   const requestLabel = pickedDate ? `Оставить заявку на ${chipLabel(pickedDate).long.replace(/ \d{4}$/, '')}` : 'Оставить заявку';
 
@@ -718,7 +725,7 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
               {tourRequestNote(platformAcceptsPayments())}
             </p>
             {compactDates && (
-              <TourDatesCompact data={compactDates} basePath={basePath} tourId={Number(tour.id)} tourTitle={tour.title} variant="m" />
+              <TourDatesCompact data={compactDates} basePath={basePath} tourId={Number(tour.id)} tourTitle={tour.title} variant="m" pickDays={pickDays} />
             )}
           </div>
 
@@ -1254,7 +1261,7 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
                 {/* Ближайшие даты — сразу под ценой в правой колонке (десктоп);
                     на телефоне тот же блок стоит в карточке решения. */}
                 {compactDates && (
-                  <TourDatesCompact data={compactDates} basePath={basePath} tourId={Number(tour.id)} tourTitle={tour.title} variant="d" />
+                  <TourDatesCompact data={compactDates} basePath={basePath} tourId={Number(tour.id)} tourTitle={tour.title} variant="d" pickDays={pickDays} />
                 )}
 
                 {/* Действие — сразу под ценой, в первом экране десктопа. Без него

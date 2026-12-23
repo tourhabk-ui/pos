@@ -104,6 +104,7 @@ import { pool } from '@/lib/db-pool';
 import { linkContactQuietly } from '@/lib/crm/contacts';
 import { tourDurationDays, tourEndDate, type TourDurationSource } from '@/lib/bookings/duration';
 import type { PdConsentRecord } from '@/lib/legal/pd-consent';
+import { chosenDuration, MAX_TRIP_DAYS } from '@/lib/tours/trip-days';
 import { requestWindow, dateInWindow, outOfSeasonText, type WindowInput } from '@/lib/tours/request-window';
 import { kamchatkaToday } from '@/lib/seat-requests/core';
 import { SLOTS_ORIGIN_PLATFORM, VEDAR_SEATS_SHORT_TEXT } from '@/lib/tours/seats-origin';
@@ -118,6 +119,7 @@ export type ReserveErrorCode =
   | 'MAX_EXCEEDED'   // запрошено больше, чем вмещает тур или дата
   | 'NO_SLOTS'       // мест на дату не осталось
   | 'OUT_OF_SEASON'  // даты нет в календаре, и она вне записанного сезона тура
+  | 'DAYS_FIXED'     // назван срок, а длительность тура назначает оператор
   | 'PRICE_UNKNOWN'  // суммы нет: группа вне ступеней цены или у тура цены нет вовсе — её называет оператор
   | 'DUPLICATE';     // у этого аккаунта уже есть живая бронь на этот тур и эту дату (слово владельца 16.11)
 
@@ -169,6 +171,8 @@ export interface ReserveInput {
   participants: number;
   /** YYYY-MM-DD */
   date: string;
+  /** Срок в днях, выбранный туристом у тура с ценой «за день» (lib/tours/trip-days). */
+  days?: number | null;
   specialRequests?: string | null;
   /** Откуда пришла бронь: 'website', 'kuzmich_tg', 'kuzmich_max'. */
   createdVia: string;
@@ -670,7 +674,14 @@ async function reserveBookingInner(input: ReserveInput): Promise<Reserved> {
     // NULL, а `v_tour_daily_occupancy` понимает NULL как «ровно один день»
     // (`COALESCE(end_date, booking_date)`), и группа исчезала из дней 2..N.
     // Правило длительности — одно на обе двери, см. lib/bookings/duration.ts.
-    const durationDays = tourDurationDays(tour);
+    // У тура с ценой «за день» срок выбирает турист (lib/tours/trip-days).
+    const duration = chosenDuration({ ...tourDurationOf(tour), price_unit: tour.price_unit }, input.days);
+    if (!duration) {
+      throw new ReserveError('DAYS_FIXED', (input.days ?? 0) > MAX_TRIP_DAYS
+        ? `С формы можно запросить не больше ${MAX_TRIP_DAYS} дней. Более долгую поездку обсудите с оператором.`
+        : 'Срок этого тура назначает оператор — выберите только дату выезда.');
+    }
+    const durationDays = tourDurationDays(duration);
     const endDate = tourEndDate(input.date, durationDays);
 
     // Календарь и занятость по каждому дню диапазона — общим гейтом, тем же,
@@ -679,6 +690,10 @@ async function reserveBookingInner(input: ReserveInput): Promise<Reserved> {
     const days = await readTourDays(client, input.tourId, input.date, endDate);
 
     assertStartInSeason(days, tour, input.date);
+    // Срок выбрал турист — в сезон обязан попасть каждый его день, не только первый.
+    if (durationDays !== tourDurationDays(tourDurationOf(tour))) {
+      for (const day of days) assertStartInSeason([day], tour, day.date);
+    }
 
     assertDaysOpen(days, {
       participants: input.participants,
@@ -714,7 +729,7 @@ async function reserveBookingInner(input: ReserveInput): Promise<Reserved> {
         baseUnitPrice: Number(tour.base_price),
         priceUnit: tour.price_unit,
         participants: input.participants,
-        duration: tour,
+        duration,
         exec: client,
       });
     } catch (err) {
@@ -823,7 +838,7 @@ async function reserveBookingInner(input: ReserveInput): Promise<Reserved> {
       pd_consent_version: input.pdConsent?.version ?? null,
       referral_link_id: referralLinkId,
       agent_user_id: agentUserId,
-    }, tour);
+    }, duration);
 
     return {
       bookingId: inserted.id,

@@ -19,6 +19,7 @@
  */
 
 import { pool } from '@/lib/db-pool';
+import { tripDatesLabel } from '@/lib/tours/trip-days';
 
 const UON_BASE = 'https://api.u-on.ru';
 const TIMEOUT_MS = 10_000;
@@ -107,7 +108,9 @@ export function uonRequestBody(booking: UonBookingInput): URLSearchParams {
   const note = [
     booking.booking_id ? `Заявка с Ведара, бронь № ${booking.booking_id}` : 'Заявка с Ведара',
     `Тур: ${booking.tour_title}`,
-    `Дата: ${dateKnown ? ruDate(booking.booking_date) : booking.booking_date}`,
+    dateKnown && booking.days && booking.days > 1
+      ? `Даты: ${tripDatesLabel(booking.booking_date, booking.days)}`
+      : `Дата: ${dateKnown ? ruDate(booking.booking_date) : booking.booking_date}`,
     `Участников: ${booking.participants}`,
   ];
   if (booking.special_requests?.trim()) note.push(`Пожелания: ${booking.special_requests.trim()}`);
@@ -129,6 +132,7 @@ export function uonRequestBody(booking: UonBookingInput): URLSearchParams {
 export interface UonBookingInput {
   tour_title: string;
   booking_date: string;       // YYYY-MM-DD
+  days?: number;              // срок, если больше одного дня
   participants: number;
   total_price: number;
   tourist_name: string;

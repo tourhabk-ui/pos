@@ -13,6 +13,7 @@ import GuideAssign from './_GuideAssign';
 import DirectPayments from './_DirectPayments';
 import { isManagerSeat, useOperatorSeat } from '@/components/operator/use-operator-seat';
 import { alreadyInStatusText } from '@/lib/bookings/owner-status-words';
+import { bookingDates } from '@/lib/tours/trip-days';
 
 interface BookingDetail {
   id: string;
@@ -24,6 +25,7 @@ interface BookingDetail {
   tourist_email: string | null;
   tourist_phone: string | null;
   booking_date: string;
+  duration_days?: number | null;
   participants: number;
   base_total_price: string | null;
   final_price: string | null;
@@ -231,7 +233,7 @@ export default function BookingDetailClient({ bookingId }: Props) {
               <div>
                 <p className="ds-label">Дата тура</p>
                 <p className="text-[var(--text-primary)] font-medium">
-                  {formatDateOnly(booking.booking_date, {
+                  {bookingDates(booking) ?? formatDateOnly(booking.booking_date, {
                     weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
                   })}
                 </p>

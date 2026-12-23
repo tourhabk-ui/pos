@@ -5,6 +5,7 @@ import dynamic from 'next/dynamic';
 import { chipLabel, dateCardLabel, NEAR_WINDOW_DAYS, type CompactDates } from '@/lib/tours/compact-dates';
 import { useTourDate } from '@/components/tours/TourDateContext';
 import './tour-dates-compact.css';
+import { tripDatesLabel } from '@/lib/tours/trip-days';
 
 /**
  * «Ближайшие даты» под ценой (слово владельца 05.12, «Да, как в макете»).
@@ -31,7 +32,7 @@ export function scrollToDates(): void {
 }
 
 export default function TourDatesCompact({
-  data, basePath, tourId, tourTitle, variant,
+  data, basePath, tourId, tourTitle, variant, pickDays = false,
 }: {
   data: CompactDates;
   basePath: string;
@@ -39,11 +40,14 @@ export default function TourDatesCompact({
   tourTitle: string;
   /** m — карточка решения на телефоне (id="dates"), d — правая колонка десктопа (id="dates-d"). */
   variant: 'm' | 'd';
+  /** Срок выбирает турист: цена стоит за день (canPickDays, lib/tours/trip-days). */
+  pickDays?: boolean;
 }) {
   const shared = useTourDate();
   const [opened, setOpened] = useState(false);
   const detailsRef = useRef<HTMLDetailsElement>(null);
   const selected = shared?.date ?? '';
+  const days = pickDays ? shared?.days ?? 1 : 1;
   const suf = variant === 'm' ? '' : '-d';
   const first = data.dates[0];
 
@@ -88,8 +92,8 @@ export default function TourDatesCompact({
       {selected && dateCardLabel(selected) && (
         <div className="td__picked" data-testid="selected-date-card" data-date={selected}>
           <div className="td__picked-text">
-            <span className="td__picked-cap">Выбранная дата</span>
-            <time className="td__picked-date" dateTime={selected}>{dateCardLabel(selected)}</time>
+            <span className="td__picked-cap">{days > 1 ? 'Выбранные даты' : 'Выбранная дата'}</span>
+            <time className="td__picked-date" dateTime={selected}>{days > 1 ? tripDatesLabel(selected, days) : dateCardLabel(selected)}</time>
           </div>
           <button type="button" className="td__picked-edit" onClick={() => shared?.edit()}>Изменить</button>
         </div>
@@ -139,7 +143,9 @@ export default function TourDatesCompact({
               tourId={tourId}
               tourTitle={tourTitle}
               value={selected}
+              days={days}
               onPick={choose}
+              onRange={pickDays ? (date, n) => shared?.pick(date, n) : undefined}
               onClear={() => shared?.pick('')}
             />
           ) : (

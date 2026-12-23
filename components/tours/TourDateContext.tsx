@@ -16,19 +16,21 @@ import React, { createContext, useCallback, useContext, useMemo, useState } from
  */
 export interface TourDateValue {
   date: string;
+  /** Срок в днях от `date`; больше одного — только у туров с ценой «за день» (lib/tours/trip-days). */
+  days: number;
   nonce: number;
   editNonce: number;
-  pick: (date: string) => void;
-  report: (date: string) => void;
+  pick: (date: string, days?: number) => void;
+  report: (date: string, days?: number) => void;
   edit: () => void;
 }
 
 const Ctx = createContext<TourDateValue | null>(null);
 
 export function TourDateProvider({ children }: { children: React.ReactNode }) {
-  const [state, setState] = useState({ date: '', nonce: 0, editNonce: 0 });
-  const pick = useCallback((date: string) => setState((s) => ({ ...s, date, nonce: s.nonce + 1 })), []);
-  const report = useCallback((date: string) => setState((s) => (s.date === date ? s : { ...s, date })), []);
+  const [state, setState] = useState({ date: '', days: 1, nonce: 0, editNonce: 0 });
+  const pick = useCallback((date: string, days = 1) => setState((s) => ({ ...s, date, days, nonce: s.nonce + 1 })), []);
+  const report = useCallback((date: string, days = 1) => setState((s) => (s.date === date && s.days === days ? s : { ...s, date, days })), []);
   const edit = useCallback(() => setState((s) => ({ ...s, editNonce: s.editNonce + 1 })), []);
   const value = useMemo(() => ({ ...state, pick, report, edit }), [state, pick, report, edit]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

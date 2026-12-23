@@ -70,7 +70,7 @@ export async function GET(request: NextRequest) {
         tour_id: string; tour_title: string; tour_price: string;
         tour_difficulty: string | null; tour_activity_type: string | null;
         tourist_name: string; tourist_email: string; tourist_id: string;
-        booking_date: Date; participants: number; final_price: string;
+        booking_date: Date; duration_days: number | null; participants: number; final_price: string;
         cancelled_at: Date | null; special_requests: string | null;
         created_at: Date; updated_at: Date; waiver_signed: boolean;
       }>(
@@ -79,7 +79,7 @@ export async function GET(request: NextRequest) {
                 ot.difficulty AS tour_difficulty, ot.activity_type AS tour_activity_type,
                 ob.tourist_name, ob.tourist_email,
                 (ob.metadata->>'user_id') AS tourist_id,
-                ob.booking_date, ob.participants, ob.final_price::text,
+                ob.booking_date, ob.duration_days, ob.participants, ob.final_price::text,
                 ob.cancelled_at, ob.special_requests,
                 ob.created_at, ob.updated_at,
                 (bw.id IS NOT NULL) AS waiver_signed
@@ -109,6 +109,7 @@ export async function GET(request: NextRequest) {
           tour: { id: r.tour_id, title: r.tour_title, price: Number(r.tour_price) },
           tourist: { id: r.tourist_id ?? auth.userId, name: r.tourist_name ?? '', email: r.tourist_email ?? '' },
           date: new Date(r.booking_date),
+          durationDays: r.duration_days,
           participants: r.participants,
           totalAmount: Number(r.final_price),
           refundAmount: null,

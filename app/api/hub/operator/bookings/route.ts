@@ -119,7 +119,7 @@ export async function GET(request: NextRequest) {
         `SELECT
           b.id, b.operator_tour_id, t.title as tour_title,
           b.tourist_name, b.tourist_email, b.tourist_phone,
-          b.booking_date::text AS booking_date, b.participants,
+          b.booking_date::text AS booking_date, b.duration_days, b.participants,
           b.final_price, b.currency,
           b.payment_status, b.booking_status,
           b.weather_alert_triggered, b.created_at
