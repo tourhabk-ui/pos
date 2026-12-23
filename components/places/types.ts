@@ -1,5 +1,4 @@
 import type { CoordSource } from '@/lib/places/coord-source';
-import type { PlaceClip } from '@/lib/places/place-clips';
 import type { DescriptionSource } from '@/lib/text/description-source';
 import type { SafetyProfileSource } from '@/lib/safety/profile-source';
 export interface PlaceSafety {
@@ -234,8 +233,6 @@ export interface PlaceData {
    * Необязательное: офлайн-кэш карточки мог лечь до этого поля.
    */
   photoRights?: Record<string, PlacePhotoRights>;
-  /** Короткие клипы места (1570). Необязательное: офлайн-кэш карточки мог лечь до этого поля. */
-  clips?: PlaceClip[];
   bestSeason: string | null;
   seasonalNotes: Record<string, string> | null;
   accessInfo: string | null;

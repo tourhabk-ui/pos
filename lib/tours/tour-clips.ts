@@ -26,11 +26,8 @@ export interface TourClip {
 const CLIP_KEY = /^videos\/[a-z0-9/._-]+\.mp4$/;
 const POSTER_KEY = /^videos\/[a-z0-9/._-]+\.jpg$/;
 
-/**
- * Разобрать `video_clips` тура или места (lib/places/place-clips). `base` —
- * публичная база хранилища или null, `unnamed` — подпись клипа без своей.
- */
-export function parseTourClips(raw: unknown, base: string | null, unnamed = 'Видео тура'): TourClip[] {
+/** Разобрать `operator_tours.video_clips`. `base` — публичная база хранилища или null. */
+export function parseTourClips(raw: unknown, base: string | null): TourClip[] {
   if (!base || !Array.isArray(raw)) return [];
   const out: TourClip[] = [];
   for (const c of raw) {
@@ -38,7 +35,7 @@ export function parseTourClips(raw: unknown, base: string | null, unnamed = 'В�
     const { key, poster, label } = c as { key?: unknown; poster?: unknown; label?: unknown };
     if (typeof key !== 'string' || !CLIP_KEY.test(key) || key.includes('..')) continue;
     if (typeof poster !== 'string' || !POSTER_KEY.test(poster) || poster.includes('..')) continue;
-    const text = typeof label === 'string' && label.trim() ? label.trim() : unnamed;
+    const text = typeof label === 'string' && label.trim() ? label.trim() : 'Видео тура';
     out.push({ url: `${base}/${key}`, poster: `${base}/${poster}`, label: text });
     if (out.length >= MAX_TOUR_CLIPS) break;
   }

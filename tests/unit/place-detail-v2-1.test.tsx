@@ -441,3 +441,64 @@ describe('Место без описания: раздел открывают ф
     expect(container.querySelector('[data-place-withdrawn]')).toBeNull();
   });
 });
+
+describe('ролик места (слово владельца 23.12)', () => {
+  it('у мыса Маячного — плеер с кнопками и автором; сам не играет и не качается', async () => {
+    const { placeVideo } = await import('@/lib/media/place-videos');
+    const { container } = await card({ ...PLACE, name: 'Мыс Маячный' }, { video: placeVideo('mys-mayachnyj') }, 'mys-mayachnyj');
+    const v = container.querySelector('[data-place-block="video"] video') as HTMLVideoElement;
+    expect(v.controls).toBe(true);
+    expect(v.autoplay).toBe(false);
+    expect(v.getAttribute('preload')).toBe('none');
+    expect(v.getAttribute('poster')).toMatch(/poster\.jpg$/);
+    expect(container.querySelector('[data-place-video] figcaption')!.textContent).toMatch(/Видео: владелец платформы/);
+  });
+
+  it('у места без ролика блока нет; оба файла ролика есть в манифесте', async () => {
+    const { placeVideo } = await import('@/lib/media/place-videos');
+    const { isKnownVideoPath } = await import('@/lib/media/video-manifest');
+    expect(placeVideo('ozero-bolshoj-kar')).toBeNull();
+    const clip = placeVideo('mys-mayachnyj')!;
+    expect([clip.url, clip.poster].every(isKnownVideoPath)).toBe(true);
+    const { container } = await card({ ...PLACE, name: 'Озеро' }, {}, 'ozero-bolshoj-kar');
+    expect(container.querySelector('[data-place-block="video"]')).toBeNull();
+  });
+
+  it('у Халактырских скал — горизонтальный кадр во всю колонку; у вертикального ширина ограничена', async () => {
+    const { placeVideo } = await import('@/lib/media/place-videos');
+    const rocks = await card({ ...PLACE, name: 'Скалы Халактырские' }, { video: placeVideo('skaly-halaktyrskie') }, 'skaly-halaktyrskie');
+    const wide = rocks.container.querySelector('[data-place-video] video')!;
+    expect(wide.className).toMatch(/aspect-video/);
+    expect(wide.closest('[data-place-video]')!.parentElement!.className).not.toMatch(/max-w-/);
+    expect(rocks.container.querySelector('[data-place-video] figcaption')!.textContent)
+      .toBe('Вид с вершины скал: лес и домашние вулканы. Видео: владелец платформы');
+    cleanup();
+    const cape = await card({ ...PLACE, name: 'Мыс Маячный' }, { video: placeVideo('mys-mayachnyj') }, 'mys-mayachnyj');
+    const tall = cape.container.querySelector('[data-place-video] video')!;
+    expect(tall.className).toMatch(/aspect-\[9\/16\]/);
+    expect(tall.closest('[data-place-video]')!.parentElement!.className).toMatch(/max-w-\[320px\]/);
+  });
+
+  it('клип скал: адрес собирается из ключа хранилища; файлы — в маркере заливки; 6 секунд, H.264, без звука', async () => {
+    const { placeVideo } = await import('@/lib/media/place-videos');
+    const clip = placeVideo('skaly-halaktyrskie')!;
+    vi.stubEnv('S3_BUCKET', 'bucket');
+    vi.resetModules();
+    const { videoSrc } = await import('@/lib/media/video-url');
+    expect(videoSrc(clip.url)).toMatch(new RegExp(`^https://.+/bucket/${clip.url}$`));
+    expect(videoSrc(clip.poster)).toMatch(new RegExp(`^https://.+/bucket/${clip.poster}$`));
+    vi.unstubAllEnvs();
+    vi.resetModules();
+
+    const marker = JSON.parse(read('.github/triggers/media-to-s3.json')) as { items: Array<{ key: string; file: string }> };
+    for (const key of [clip.url, clip.poster]) {
+      expect(marker.items.some((i) => i.key === key && i.file === `media/s3/${key}`), key).toBe(true);
+    }
+    const bytes = readFileSync(join(process.cwd(), 'media/s3', clip.url));
+    const mvhd = bytes.indexOf('mvhd');
+    expect(bytes.readUInt32BE(mvhd + 20) / bytes.readUInt32BE(mvhd + 16)).toBe(6);
+    const text = bytes.toString('latin1');
+    expect(text).toContain('avc1');
+    expect(text).not.toMatch(/hdlr\0{8}soun/);
+  });
+});

@@ -32,7 +32,6 @@ import { loadPlaceTours, type PlaceTourOffer } from '@/lib/places/place-tours';
 import { offerOrderDay } from '@/lib/tours/offer-order';
 import { descriptionVoice } from '@/lib/places/description-voice';
 import { galleryShownSql } from '@/lib/places/gallery-shown';
-import { placeClips } from '@/lib/places/place-clips';
 import { loadPlaceTourPhotos } from '@/lib/places/tour-photos';
 import { loadFeedAuthorSlugs } from '@/lib/media/author-feed';
 import { attributionWithFeed, rightsWithFeed } from '@/lib/places/photo-feed-links';
@@ -157,10 +156,6 @@ export async function loadPlaceDetail(id: string, opts: { countView: boolean }):
          p.district,
          p.photo_url,
          p.images,
-         -- Клипы (1570) — украшение: через to_jsonb отсутствие колонки даёт NULL,
-         -- а не ошибку. Накат миграций может упасть, а сервер всё равно
-         -- стартует (start.js, A08) — карточки мест открываться обязаны.
-         to_jsonb(p)->'video_clips' AS video_clips,
          p.best_season,
          p.seasonal_notes,
          p.access_info,
@@ -489,7 +484,6 @@ export async function loadPlaceDetail(id: string, opts: { countView: boolean }):
         // «возьму фотки у вулканологов»), это прямое нарушение условий:
         // лицензия почти всегда требует видимого указания автора.
         photoAttribution: attributionWithFeed(photoAttributionOf(r), feedSlugs),
-        clips: placeClips(r.video_clips),
         photoCredits,
         photoRights: rightsWithFeed(photoCredits, { ...photoRightsOf(r), ...tourPhotoRightsOf(tourShots) }, feedSlugs),
         bestSeason: r.best_season as string | null,

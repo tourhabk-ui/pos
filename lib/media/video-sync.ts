@@ -71,7 +71,7 @@ export async function syncVideos(io: SyncIO, opts: { upload: boolean }): Promise
         fail('файл в репозитории не совпадает с манифестом');
         continue;
       }
-      const problems = mediaProblems(local, file.type);
+      const problems = mediaProblems(local, file.type, file.sound === true);
       if (problems.length > 0) {
         fail(`файл не годится: ${problems.join('; ')}`);
         continue;

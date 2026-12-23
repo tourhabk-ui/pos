@@ -28,6 +28,8 @@ export interface VideoFile {
   sha256: string;
   bytes: number;
   type: 'video/mp4' | 'image/jpeg';
+  /** Звук оставлен по слову владельца. Без отметки ролик со звуком не заливается (09.10). */
+  sound?: true;
 }
 
 export const VIDEO_FILES: Readonly<Record<string, VideoFile>> = {
@@ -55,6 +57,11 @@ export const VIDEO_FILES: Readonly<Record<string, VideoFile>> = {
     sha256: 'eabc7db0f2069eb38fc377f04d7367a6ff8d9080e7a51c906f97127c057bded1', bytes: 219117, type: 'video/mp4' },
   '/video/shatun/clip-beach-exit.poster.jpg': {
     sha256: 'c448b254cb794aa73bdf03c57250ebef17e3956bfde512d2d999118f65e49e97', bytes: 29525, type: 'image/jpeg' },
+  // Мыс Маячный, снял владелец; прибой и чайки оставлены по его слову 23.12.
+  '/video/places/mys-mayachnyj.mp4': {
+    sha256: '5e77daeb74d46609d2591d6bdfaf08e8c6fc198b39a7e4ce43965795c781b739', bytes: 3720751, type: 'video/mp4', sound: true },
+  '/video/places/mys-mayachnyj.poster.jpg': {
+    sha256: 'fce3278818e0a97bbe8b886961733b9987e041f9fed68d6ac4f64d9239388f67', bytes: 44567, type: 'image/jpeg' },
 };
 
 export function isKnownVideoPath(path: string): boolean {
