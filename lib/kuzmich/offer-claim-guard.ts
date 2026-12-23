@@ -14,7 +14,11 @@ import { seatClaims, unbackedSeats } from '@/lib/kuzmich/seat-claims';
 
 export const OFFER_HONEST_LINE = 'не подтверждаю, данных нет — уточнит оператор';
 
-/** Фразы, где мы уже честно отказываемся подтверждать — их не трогаем. */
+/**
+ * Честный отказ подтверждать. Снимает проверку только с того, о чём он сам:
+ * «цена — уточнит оператор» — с цены словами, но не с суммы, мест и дороги рядом
+ * (ревью безопасности 23.12: «есть места, дату уточнит оператор» проходило).
+ */
 const ALREADY_HONEST =
   /не подтверждаю|подтвердит оператор|подтверждает оператор|уточнит оператор|заявку подтверждает человек|цены? нет в данных|мест не подтвержда/i;
 
@@ -80,19 +84,29 @@ function routeStatusBacked(sentence: string, evidence: string): boolean {
   return window.some((w) => status.test(w));
 }
 
+/** После двоеточия и тире «уточнит оператор» — о том, что стояло до них: «дорога открыта или нет — уточнит оператор». */
+const PARTS_RE = /[,;(]|[:—–](?!\s*(?:уточнит|подтвердит|подтверждает)\s+оператор)/;
+const ROUTE_PARTS_RE = new RegExp(`${PARTS_RE.source}|\\s(?:и|а|но)\\s`);
+
+/** Утверждение стоит в той части предложения, где честного отказа нет: «дорога открыта, цену уточнит оператор». */
+const claimedIn = (sentence: string, claim: RegExp, parts: RegExp): boolean =>
+  claim.test(sentence)
+  && (!ALREADY_HONEST.test(sentence) || sentence.split(parts).some((part) => claim.test(part) && !ALREADY_HONEST.test(part)));
+
+/** Цена словами, без суммы: «цена ниже, чем у…». «Цена — уточнит оператор» — не утверждение. */
+const priceInWords = (sentence: string): boolean =>
+  amountsIn(sentence).length === 0 && claimedIn(sentence, PRICE_VERB_RE, PARTS_RE);
+
+const routeStatusClaimed = (sentence: string): boolean => claimedIn(sentence, ROUTE_STATUS_RE, ROUTE_PARTS_RE);
+
 function sentenceNeedsOffer(sentence: string): boolean {
-  if (ALREADY_HONEST.test(sentence)) return false;
-  PRICE_RE.lastIndex = 0;
-  return PRICE_RE.test(sentence) || PRICE_VERB_RE.test(sentence) || seatClaims(sentence).length > 0 || ROUTE_STATUS_RE.test(sentence);
+  return amountsIn(sentence).length > 0 || priceInWords(sentence) || seatClaims(sentence).length > 0 || routeStatusClaimed(sentence);
 }
 
 function sentenceBacked(sentence: string, evidence: string): boolean {
-  if (PRICE_RE.test(sentence) || PRICE_VERB_RE.test(sentence)) {
-    if (!priceBacked(sentence, evidence)) return false;
-  }
+  if ((amountsIn(sentence).length > 0 || priceInWords(sentence)) && !priceBacked(sentence, evidence)) return false;
   if (unbackedSeats(sentence, evidence).length > 0) return false;
-  if (ROUTE_STATUS_RE.test(sentence) && !routeStatusBacked(sentence, evidence)) return false;
-  return true;
+  return !routeStatusClaimed(sentence) || routeStatusBacked(sentence, evidence);
 }
 
 /** Журнал «своих данных хода»: витрина, собранная этим ходом без модели. */
@@ -164,29 +178,22 @@ function replaceUnbackedSeats(sentence: string, evidence: string): string {
 
 /** `tourSum` подтверждает только сумму: мест и дороги цена тура не доказывает. */
 function redactSentence(sentence: string, evidence: string, tourSum: TourSum | null): { text: string; removed: boolean } {
-  if (!sentenceNeedsOffer(sentence)) {
-    // «…, места уточнит оператор» — о местах; сумму рядом эти слова не подтверждают.
-    const text = tourSum && ALREADY_HONEST.test(sentence) ? replaceUnbackedPrices(sentence, evidence, tourSum) : sentence;
-    return { text, removed: text !== sentence };
-  }
-  PRICE_RE.lastIndex = 0;
+  if (!sentenceNeedsOffer(sentence)) return { text: sentence, removed: false };
   if (sentenceBacked(sentence, evidence)) return { text: sentence, removed: false };
 
   // Статус маршрута без опоры — предложение целиком: он и есть его суть, а
   // причина рядом («из-за снега») без статуса тоже утверждение. Строка
   // называет, что не подтверждено.
-  if (ROUTE_STATUS_RE.test(sentence) && !routeStatusBacked(sentence, evidence)) {
+  if (routeStatusClaimed(sentence) && !routeStatusBacked(sentence, evidence)) {
     return { text: OFFER_ROUTE_LINE, removed: true };
   }
 
   let out = sentence;
   if (amountsIn(out).length > 0) out = replaceUnbackedPrices(out, evidence, tourSum);
-  PRICE_RE.lastIndex = 0;
   out = replaceUnbackedSeats(out, evidence);
-  PRICE_RE.lastIndex = 0;
   // Цена словами без цифры («цена ниже, чем у…») без опоры — предложение
   // целиком, но со словом «цену»: понятно, что именно не подтверждено.
-  if (amountsIn(sentence).length === 0 && (PRICE_VERB_RE.test(out)) && !priceBacked(out, evidence)) {
+  if (priceInWords(sentence) && PRICE_VERB_RE.test(out) && !priceBacked(out, evidence)) {
     return { text: OFFER_PRICE_SENTENCE, removed: true };
   }
   // Повторы строки подряд («… цену не подтверждаю … цену не подтверждаю») — одна.

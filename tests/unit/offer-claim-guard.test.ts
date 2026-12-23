@@ -64,6 +64,19 @@ describe('guardOfferClaims', () => {
     expect(guardOfferClaims(text, runs).text).toBe(text);
   });
 
+  it('честный отказ рядом снимает проверку только с того, о чём он сам', () => {
+    expect(guardOfferClaims('Маршрут открыт, цену уточнит оператор.', []).text).toBe(`Статус маршрута ${OFFER_HONEST_LINE}.`);
+    expect(guardOfferClaims('От 9 000 ₽, точную дату уточнит оператор.', []).text).not.toContain('9 000');
+    expect(guardOfferClaims('Мест не подтверждаю, перевал закрыт.', []).text).not.toContain('закрыт');
+    for (const claim of ['Маршрут открыт, подтверждает оператор.', 'Маршрут открыт и цену уточнит оператор.', 'Маршрут открыт — цену уточнит оператор.']) {
+      expect(guardOfferClaims(claim, []).text).toBe(`Статус маршрута ${OFFER_HONEST_LINE}.`);
+    }
+    expect(guardOfferClaims('Цена ниже, чем у других, дату уточнит оператор.', []).text).toBe(`Цену ${OFFER_HONEST_LINE}.`);
+    for (const honest of ['Точную цену уточнит оператор.', 'Цена — уточнит оператор.', 'Цена и даты: уточнит оператор.', 'Дорога открыта или нет — уточнит оператор.']) {
+      expect(guardOfferClaims(honest, []).text).toBe(honest);
+    }
+  });
+
   it('честный отказ «подтверждает оператор» не трогается', () => {
     const text = 'Цену и наличие мест подтверждает оператор.';
     expect(guardOfferClaims(text, []).text).toBe(text);
