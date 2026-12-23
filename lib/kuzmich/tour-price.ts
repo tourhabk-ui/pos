@@ -74,6 +74,17 @@ const END = /^\s*(?:«?$|[,;.!?)»|]|(?:и|а|или|но|and|or|but)\s)/i;
 const ASIDE = /^\s*[—–:(]\s*([^,;.!?|]*)/;
 /** Сумма в рублях. Другая валюта — не цена из каталога, даже если число то же. */
 const RUBLES = /^(\d[\d\s]*)(?:[.,]0+)?\s*(?:₽|руб(?:л[а-яё]*)?(?![а-яё])\.?)/i;
+/** «15 тысяч», «12,5 тыс. ₽», «9 000» — сумма без знака рубля сразу за числом. */
+const THOUSANDS = /^(\d{1,3}(?:[.,]\d)?)\s*тыс(?:яч[а-яё]*|\.)?(?![а-яё])(?:\s*(?:₽|руб(?:л[а-яё]*)?(?![а-яё])\.?))?/i;
+const PLAIN = /^(?:\d{1,3}(?:\s\d{3})+|\d{3,})(?!\d)/;
+
+/** Сумма, с которой начинается текст: сколько это и сколько знаков она занимает. */
+export function sumAtStart(text: string): { amount: number; length: number } | null {
+  const thousands = THOUSANDS.exec(text);
+  if (thousands) return { amount: Math.round(Number(thousands[1]!.replace(',', '.')) * 1000), length: thousands[0].length };
+  const sum = RUBLES.exec(text) ?? PLAIN.exec(text);
+  return sum ? { amount: Number((sum[1] ?? sum[0]).replace(/\D/g, '')), length: sum[0].length } : null;
+}
 
 function unitAt(text: string): { said: Said; length: number } | null {
   for (const [said, re] of UNITS) {
@@ -133,11 +144,11 @@ function unitsAfter(text: string): Said[] | null {
  */
 export function tourPriceBacks(price: TourPrice | null, text: string, start: number, from: number, to: number): boolean {
   if (!price) return false;
-  const sum = RUBLES.exec(text.slice(start));
+  const sum = sumAtStart(text.slice(start));
   if (!sum) return false;
-  const amount = Number(sum[1]!.replace(/\D/g, ''));
+  const { amount } = sum;
   const before = unitsIn(text.slice(from, start));
-  const after = unitsAfter(text.slice(start + sum[0].length, to));
+  const after = unitsAfter(text.slice(start + sum.length, to));
   if (!before || !after) return false;
   const units = new Set([...before, ...after]);
   const only = (...want: Said[]): boolean => units.size === want.length && want.every((u) => units.has(u));

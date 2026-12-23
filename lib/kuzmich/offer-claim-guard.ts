@@ -11,6 +11,7 @@
 import type { ToolRun } from '@/lib/agents/eval/grounding';
 import { offerScope, sentencePieces, type OfferTour, type SumCheck } from '@/lib/kuzmich/offer-scope';
 import { seatClaims, seatHint, unbackedSeats } from '@/lib/kuzmich/seat-claims';
+import { sumAtStart } from '@/lib/kuzmich/tour-price';
 
 export const OFFER_HONEST_LINE = 'не подтверждаю, данных нет — уточнит оператор';
 
@@ -26,10 +27,18 @@ const PRICE_RE =
   /(\d(?:[\s\u00a0]?\d){0,8}(?:[.,]\d+)?)\s*(?:₽|руб(?:л[а-яё]*)?|yuan|cny|usd|eur|¥|\$|€)(?![а-яё])/gi;
 // «от 5 лет», «от 7 дней», «от 2 человек» — не цена (тест 21.11): без
 // инструмента такое предложение затиралось целиком.
-const NOT_MONEY_AFTER = '(?![\\d\\s\\u00a0]*(?:лет|год|дн|день|недел|час|ч(?![а-яё])|км|килом|м(?![а-яё])|метр|шаг|кг|литр|градус|г(?![а-яё])|чел|человек|мест|°|%|раз|ночей|ноч|сут))';
-/** Сумма без знака рубля: от трёх знаков, иначе это дата или счёт дней («цена 27 декабря», «стоимость 3 дня»). */
-const PLAIN_SUM = `(\\d{1,3}(?:[\\s\\u00a0]\\d{3})+|\\d{3,})(?!\\d)${NOT_MONEY_AFTER}`;
-const PLAIN_PRICE_RE = new RegExp(`(?<![а-яё])(?:цена|стоимость|стоит|стоят|от)\\s*[:—–-]?\\s*(?:от\\s+)?${PLAIN_SUM}`, 'gi');
+const NOT_MONEY_AFTER = '(?![\\d\\s\\u00a0]*(?:(?:до|[–—-])[\\d\\s\\u00a0]+)?(?:лет|год|дн|день|недел|час|ч(?![а-яё])|км|килом|м(?![а-яё])|метр|шаг|кг|литр|градус|г(?![а-яё])|чел|человек|турист|гост|участник|мест|°|%|раз|ночей|ноч|сут))';
+const CURRENCY = '(?:₽|руб(?:л[а-яё]*)?|yuan|cny|usd|eur|¥|\\$|€)(?![а-яё])';
+const IN_THOUSANDS = '\\d{1,3}(?:[.,]\\d)?\\s*тыс(?:яч[а-яё]*|\\.)?(?![а-яё])';
+/**
+ * Сумма, которой не узнаёт PRICE_RE: «цена 9000», «от 9 000», «15 тысяч рублей».
+ * Без знака рубля — от трёх знаков, иначе это дата или счёт дней («цена 27 декабря», «стоимость 3 дня»).
+ */
+const BARE_SUM = '(?:\\d{1,3}(?:[\\s\\u00a0]\\d{3})+|\\d{3,})(?!\\d)';
+const PLAIN_PRICE_RE = new RegExp(
+  `(?<![а-яё])(?:цена|стоимость|стоит|стоят|от)\\s*[:—–-]?\\s*(?:от\\s+)?`
+  + `(?:${IN_THOUSANDS}${NOT_MONEY_AFTER}(?:\\s*${CURRENCY})?|${BARE_SUM}${NOT_MONEY_AFTER}(?![\\d\\s\\u00a0]*${CURRENCY}))`
+  + `|(?<![\\d.,])(?:${IN_THOUSANDS}\\s*${CURRENCY}|(?:${IN_THOUSANDS}|(?<!\\d[\\s\\u00a0])${BARE_SUM})\\s*(?:за|с|на)\\s+(?:человека|группу|персону))`, 'gi');
 const PRICE_VERB_RE = new RegExp(`(?<![а-яё])(цена(?![а-яё])|(?:стоит|стоят)\\s+\\d${NOT_MONEY_AFTER}|от\\s+\\d${NOT_MONEY_AFTER})`, 'i');
 
 /** О цене сказано, какая она: «цена ниже, чем у…», «цена — выгодная». */
@@ -64,24 +73,29 @@ function amountsIn(text: string): string[] {
   return found;
 }
 
-/** «15 тысяч», «12,5 тыс.» → «15000», «12500». */
-const inFull = (text: string): string =>
-  text.replace(/(?<!\d)(\d{1,3})(?:[.,](\d))?\s*тыс(?:яч[а-яё]*|\.)?(?![а-яё])/gi, (_, n: string, tenth?: string) => `${n}${tenth ?? '0'}00`);
-/** Суммы, которых не узнаёт `amountsIn`: «цена 9000», «15 тысяч рублей». */
-const plainSumsIn = (text: string): string[] => {
-  const full = inFull(text);
-  return [...(full === text ? [] : amountsIn(full)), ...[...full.matchAll(PLAIN_PRICE_RE)].map((m) => normalizeAmount(m[1]!))];
-};
+/** Суммы без знака рубля: где в тексте число и сколько это. */
+const plainSumsIn = (text: string): Array<{ m: RegExpExecArray; at: number; amount: string }> =>
+  [...text.matchAll(PLAIN_PRICE_RE)].flatMap((m) => {
+    const at = m.index + m[0].search(/\d/);
+    const sum = sumAtStart(text.slice(at));
+    return sum ? [{ m, at, amount: String(sum.amount) }] : [];
+  });
+
+/** Нижняя граница «5 000–7 000 ₽»: знак рубля стоит только у верхней. */
+const RANGE_FROM_RE = new RegExp(`(?<![\\d.,])(\\d(?:[\\s\\u00a0]?\\d){0,8})\\s*[–—-]\\s*(?=\\d(?:[\\s\\u00a0]?\\d){0,8}\\s*${CURRENCY})`, 'gi');
+
+/** Суммы, которые назвали инструменты. */
+const sumsOf = (evidence: string): Set<string> => new Set([
+  ...amountsIn(evidence), ...plainSumsIn(evidence).map((s) => s.amount), ...[...evidence.matchAll(RANGE_FROM_RE)].map((m) => normalizeAmount(m[1]!)),
+]);
 
 /** Сумма, начинающаяся в этом месте предложения, — цена тура, о котором речь? (lib/kuzmich/offer-scope) */
 type TourSum = (start: number) => SumCheck;
 
 function priceBacked(sentence: string, evidence: string): boolean {
-  const claimed = amountsIn(sentence);
-  const have = new Set(amountsIn(evidence));
-  // «Цена 9000» без знака рубля: сверяется само число, а не то, что в выводе есть какая-то сумма.
-  const plain = claimed.length === 0 ? plainSumsIn(sentence) : [];
-  if (plain.length > 0) return plain.every((n) => have.has(n));
+  // «Цена 9000» без знака рубля сверяется сама, а не тем, что в выводе есть какая-то сумма.
+  const claimed = [...amountsIn(sentence), ...plainSumsIn(sentence).map((s) => s.amount)];
+  const have = sumsOf(evidence);
   // «Цена ниже, чем у других» — сравнение: для него в выводе нужны хотя бы две суммы.
   if (claimed.length === 0) return !PRICE_VERB_RE.test(sentence) || have.size > (PRICE_JUDGED_RE.test(sentence) ? 1 : 0);
   return claimed.every((n) => have.has(n));
@@ -153,16 +167,18 @@ const PRICE_PHRASE_RE = new RegExp(
   'gi',
 );
 
+/** Нижняя граница диапазона, верхнюю которого заменила строка о цене. */
+const LOWER_LEFT_RE = new RegExp(`(?:(?<![а-яё])(?:цена|стоимость|стоит)\\s*[:—–-]?\\s*)?(?:(?<![а-яё])от\\s+)?(?<![\\d.,])\\d[\\d\\s\\u00a0]{0,12}(?:до\\s*|[–—-]\\s*)(?:—\\s*)?${OFFER_PRICE_LINE}`, 'gi');
 const NOT_BACKED: SumCheck = { backed: false, own: null };
 /** Слова сразу за суммой до знака, союза или названия: единица неверной суммы уходит вместе с ней. */
 const AFTER_SUM = /^(?:(?!\s+(?:и|а|или|но|and|or|but)\s)[^,;.!?()|«—–])*/i;
 
 function replaceUnbackedPrices(sentence: string, evidence: string, tourSum: TourSum | null): string {
-  const have = new Set(amountsIn(evidence));
-  const sums = [...sentence.matchAll(PRICE_PHRASE_RE)].map((m) => {
-    const amount = normalizeAmount(m[1]!);
-    // Фраза шире самой суммы: в ней и «от», и единица. Место суммы — внутри неё.
-    const check = tourSum?.(m.index + m[0].indexOf(m[1]!)) ?? NOT_BACKED;
+  const have = sumsOf(evidence);
+  // Фраза шире самой суммы: в ней и «от», и единица. Место суммы — внутри неё.
+  const phrases = [...sentence.matchAll(PRICE_PHRASE_RE)].map((m) => ({ m, at: m.index + m[0].indexOf(m[1]!), amount: normalizeAmount(m[1]!) }));
+  const sums = [...phrases, ...plainSumsIn(sentence)].sort((a, b) => a.at - b.at).map(({ m, at: start, amount }) => {
+    const check = tourSum?.(start) ?? NOT_BACKED;
     return { m, own: check.own, backed: check.backed || have.has(amount), same: amount === String(check.own?.amount) };
   });
   // Речь об одном туре (другой — в своей части: scope.cuts), и цена его звучит один
@@ -211,12 +227,16 @@ function redactSentence(sentence: string, evidence: string, tourSum: TourSum | n
   out = replaceUnbackedSeats(out, evidence);
   // Цена словами без цифры («цена ниже, чем у…») без опоры — предложение
   // целиком, но со словом «цену»: понятно, что именно не подтверждено.
-  if (priceInWords(sentence) && !priceBacked(out, evidence)) {
+  const bare = plainSumsIn(sentence);
+  const known = bare.length > 0 ? sumsOf(evidence) : null;
+  const ofTour = known !== null && bare.every((s) => known.has(s.amount) || tourSum?.(s.at).backed);
+  if (priceInWords(sentence) && !ofTour && !priceBacked(out, evidence)) {
     return { text: OFFER_PRICE_SENTENCE, removed: true };
   }
   // Повторы строки подряд («… цену не подтверждаю … цену не подтверждаю») — одна.
-  const twice = new RegExp(`(${OFFER_PRICE_LINE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})(?:[\\s,;и–—-]+\\1)+`, 'g');
-  out = out.replace(twice, '$1');
+  const twice = new RegExp(`(${OFFER_PRICE_LINE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})(?:(?:[\\s,;и–—-]|до)+\\1)+`, 'g');
+  // «Цена от 15 000 до — цену не подтверждаю…»: от диапазона без верхней границы не остаётся ничего.
+  out = out.replace(LOWER_LEFT_RE, OFFER_PRICE_LINE).replace(twice, '$1');
   // Предложение начиналось с заглавной — и после замены тоже.
   if (/^\p{Lu}/u.test(sentence.trimStart()) && /^\p{Ll}/u.test(out.trimStart())) {
     const lead = out.length - out.trimStart().length;
