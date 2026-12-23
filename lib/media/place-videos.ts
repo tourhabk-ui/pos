@@ -13,6 +13,8 @@ export interface PlaceVideo {
   /** Что видно и слышно — для скринридера и подписи. */
   label: string;
   author: string;
+  /** Когда ролик встал на страницу (ГГГГ-ММ-ДД) — uploadDate в VideoObject. */
+  addedOn: string;
   /** Кадр горизонтальный (16:9). Нет отметки — вертикальный, как с телефона. */
   wide?: true;
 }
@@ -25,6 +27,7 @@ const PLACE_VIDEOS: Readonly<Record<string, PlaceVideo>> = {
     poster: '/video/places/mys-mayachnyj.poster.jpg',
     label: 'Обрыв и океан, слышны прибой и чайки',
     author: 'владелец платформы',
+    addedOn: '2026-12-23',
   },
   // Слово владельца 23.12: «халатырские скалы мое видео первые 6 секунд можно
   // оставить». Без звука; залит прогоном 33 media-to-s3.
@@ -33,7 +36,19 @@ const PLACE_VIDEOS: Readonly<Record<string, PlaceVideo>> = {
     poster: 'videos/places/clip-khalaktyrskie-skaly.poster.jpg',
     label: 'Вид с вершины скал: лес и домашние вулканы',
     author: 'владелец платформы',
+    addedOn: '2026-12-23',
     wide: true,
+  },
+  // Слово владельца 23.12: «Мое видео халатырского пляжа», «все равно ставим на
+  // место халатырского пляжа». Снят в августе — так и сказано в подписи, страница
+  // живёт и зимой. Без звука, 540×960, H.264, метаданные сняты; людей и машин в
+  // кадре нет. Залит прогоном 34 media-to-s3.
+  'halaktyrskij-plyazh': {
+    url: 'videos/places/clip-khalaktyrskij-plyazh.mp4',
+    poster: 'videos/places/clip-khalaktyrskij-plyazh.poster.jpg',
+    label: 'Конь бежит по чёрному песку к прибою, за океаном горы. Снято в августе',
+    author: 'владелец платформы',
+    addedOn: '2026-12-23',
   },
 };
 

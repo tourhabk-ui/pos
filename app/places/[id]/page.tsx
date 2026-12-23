@@ -32,6 +32,7 @@ import { loadPlaceTours, goesToPlace } from '@/lib/places/place-tours';
 import { loadPlaceTripsterBlock } from '@/lib/integrations/tripster-place-block';
 import { placeVideo } from '@/lib/media/place-videos';
 import { videoSrc } from '@/lib/media/video-url';
+import { placeVideoJsonLd } from '@/lib/seo/place-video-jsonld';
 import { loadPlaceSutochnoBlock } from '@/lib/lodging/place-nearby-data';
 import { operatorToursItemListJsonLd, tripsterItemListJsonLd } from '@/lib/integrations/tripster-place-jsonld';
 
@@ -409,6 +410,11 @@ export default async function PlaceDetailPage({ params }: Props) {
 
   const clip = placeVideo(canonicalId);
   const video = clip && { ...clip, url: videoSrc(clip.url), poster: videoSrc(clip.poster) };
+  // Ролик — в разметку только вместе с TouristAttraction: без записи места
+  // узлу VideoObject не к чему относиться.
+  const videoLd = video && jsonLd
+    ? placeVideoJsonLd(video, { name: jsonLd.name as string, url: `${BASE}/places/${canonicalId}` }, BASE)
+    : null;
 
   return (
     <>
@@ -419,6 +425,7 @@ export default async function PlaceDetailPage({ params }: Props) {
       {breadcrumbItems && <BreadcrumbJsonLd items={breadcrumbItems} />}
       {tripsterLd && <JsonLd data={tripsterLd} />}
       {operatorToursLd && <JsonLd data={operatorToursLd} />}
+      {videoLd && <JsonLd data={videoLd} />}
       {/* Карточка v2 (макет Эскиза, слово владельца 12.12): текст посадочной и
           перекрёстная ссылка — внутри <main> карточки. Нижней полосы SOS нет:
           «SOS · 112» несёт шапка (владелец 12.12: «сос дублируеться»). */}
