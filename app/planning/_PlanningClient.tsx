@@ -100,6 +100,7 @@ import { FieldDistance } from '@/components/field/FieldDistance';
 import { PlacesLayerButton } from '@/components/field/PlacesLayerButton';
 import { LEAFLET_ATTRIBUTION } from '@/components/shared/leaflet-types';
 import type { LeafletZoomHandle } from '@/components/shared/LeafletMap';
+import { mapDiagnosticWords } from '@/lib/map/offline-map-words';
 import { sheetSwipeDecision, SHEET_SWIPE_MIN_PX } from '@/lib/field/sheet-swipe';
 import { bearingDeg } from '@/lib/on-route/bearing';
 import { isUuid } from '@/lib/text/slugify';
@@ -4415,15 +4416,13 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
           {/* Тот же приём для своей карты: сообщение приходит из VedarMap
               через onDiagnostic и рисуется ЗДЕСЬ, в приборной колонке
               (z-10) — на самой карте (z-0) его накрывала бы эта же
-              карточка. См. комментарий у vedarDiag выше. Без связи это не
-              сбой, а ожидаемое: тон спокойный, слова человеческие. */}
+              карточка. См. комментарий у vedarDiag выше. Без связи
+              неполученный слой — не сбой: слова у mapDiagnosticWords. */}
           {fieldBaseMap.kind === 'vedar' && vedarDiag && (
             <p className="px-3 pb-1 text-[11px] leading-snug"
-              style={{ color: isOffline ? 'var(--glass-fg-muted, var(--text-secondary))' : 'var(--warning)' }}>
+              style={{ color: mapDiagnosticWords(vedarDiag, isOffline) !== vedarDiag ? 'var(--glass-fg-muted, var(--text-secondary))' : 'var(--warning)' }}>
               {/* Формулировку приносит VedarMap: она знает, поднялась ли карта. */}
-              {isOffline
-                ? <span title={vedarDiag}>Нет связи: видны только сохранённые части карты</span>
-                : <>{vedarDiag}</>}
+              <span title={vedarDiag}>{mapDiagnosticWords(vedarDiag, isOffline)}</span>
             </p>
           )}
 
@@ -5673,9 +5672,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
           {fieldBaseMap.kind === 'vedar' && vedarDiag && (
             <p role="status" data-theme="dark" className="fx-glass-dense absolute left-16 right-3 rounded-lg px-3 py-2 text-xs line-clamp-3"
               style={{ top: 64, color: 'var(--text-primary)' }}>
-              {isOffline
-                ? <span title={vedarDiag}>Нет связи: видны только сохранённые части карты</span>
-                : <>{vedarDiag}</>}
+              <span title={vedarDiag}>{mapDiagnosticWords(vedarDiag, isOffline)}</span>
             </p>
           )}
           <button onClick={() => setShowMap(false)}
