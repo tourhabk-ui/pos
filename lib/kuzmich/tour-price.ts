@@ -5,9 +5,11 @@
  * Одного числа мало: «56 000 ₽ за группу» в каталоге подтверждало «56 000 ₽ с
  * человека» в ответе, а совпавшая по числу цена трансфера — цену тура. Список
  * запрещённых слов обходится следующим словом, поэтому правило обратное:
- * сумма верна, только если всё вокруг неё известно. Слева — от названия тура,
- * запятой или скобки — слова цены, справа — единица и конец фразы. Незнакомое
- * слово рядом — «не подтверждаю».
+ * сумма верна, только если всё вокруг неё известно. Слева — слова цены,
+ * справа — единица и конец фразы. Незнакомое слово рядом — «не подтверждаю».
+ * Описание тура между его названием и ценой («…» на вездеходе, 9 000 ₽) — не
+ * помеха; во фразе без названия известным обязано быть каждое слово, иначе
+ * «Трансфер, 9 000 ₽ за человека» ушёл бы за цену тура строкой выше.
  *
  * Единица обязана стоять рядом с суммой, и та, что в каталоге: голую сумму
  * читают вместе со словами за запятой («9 000 ₽, за группу»), а их не
@@ -58,13 +60,13 @@ const UNITS: ReadonlyArray<[Said, RegExp]> = [
   ['person', new RegExp(`^${PERSON}`, 'i')],
 ];
 /** Слова цены и связки, которые сами ничего к сумме не добавляют. */
-const PRICE_WORD = /^(?:это|этот|тур[а]?|выезд|поездка|экскурсия|цен(?:[аы]|ой)|стоимость|стоит|стоят|по\s+цене|по|за|от|около|примерно|price|costs?|from|for|is)(?![а-яёa-z])/i;
-const FILLER = /^[\s—–:≈~•*-]+/;
-/** Где кончается то, что относится к сумме справа. */
-const END = /^\s*(?:$|[,;.!?)»|\n]|(?:и|а|или|но|and|or|but)\s)/i;
-const END_AFTER_UNIT = /^\s*(?:$|[,;:.!?()»|\n—–]|(?:и|а|или|но|and|or|but)\s)/i;
-/** Где начинается то, что относится к сумме слева. */
-const START = /[,;(»|\n]|[.!?]\s|\s(?:и|а|или|но|and|or|but)(?=\s)/gi;
+const PRICE_WORD = /^(?:это|этот|тур[а]?|цен(?:[аы]|ой)|стоимость|стоит|стоят|по\s+цене|по|за|от|около|примерно|price|costs?|from|for|is)(?![а-яёa-z])/i;
+const FILLER = /^[\s—–:≈~•*»(-]+/;
+/** Где кончается то, что относится к сумме справа. Тире и скобка — только у названного тура. */
+const END = /^\s*(?:$|[—–:]?\s*«?$|\(\s*\d|[,;.!?)»|]|(?:и|а|или|но|and|or|but)\s)/i;
+const END_NAMED = /^\s*[—–(:]/;
+/** Где начинается то, что относится к сумме слева, если тур уже назван. */
+const START = /[,;|]|[.!?]\s|\s(?:и|а|или|но|and|or|but)(?=\s)/gi;
 
 function unitAt(text: string): { said: Said; length: number } | null {
   for (const [said, re] of UNITS) {
@@ -75,9 +77,8 @@ function unitAt(text: string): { said: Said; length: number } | null {
 }
 
 /** Слова слева от суммы; среди них незнакомое — null. */
-function unitsBefore(text: string): Said[] | null {
-  const from = Math.max(0, ...[...text.matchAll(START)].map((m) => m.index + m[0].length));
-  let rest = text.slice(from);
+function unitsBefore(text: string, named: boolean): Said[] | null {
+  let rest = named ? text.split(START).pop()! : text;
   const said: Said[] = [];
   while (rest) {
     const unit = unitAt(rest);
@@ -90,7 +91,7 @@ function unitsBefore(text: string): Said[] | null {
 }
 
 /** Слова справа от суммы: единица и конец фразы; иначе — null. */
-function unitsAfter(text: string): Said[] | null {
+function unitsAfter(text: string, named: boolean): Said[] | null {
   const said: Said[] = [];
   let rest = text;
   for (let i = 0; i < 2; i++) {
@@ -100,24 +101,26 @@ function unitsAfter(text: string): Said[] | null {
     said.push(unit.said);
     rest = rest.slice(lead + unit.length);
   }
-  return (said.length > 0 ? END_AFTER_UNIT : END).test(rest) ? said : null;
+  return END.test(rest) || (named && said.length > 0 && END_NAMED.test(rest)) ? said : null;
 }
 
 /** Сумма в рублях. Другая валюта — не цена из каталога, даже если число то же. */
 const RUBLES = /^(\d[\d\s]*)(?:[.,]0+)?\s*(?:₽|руб(?:л[а-яё]*)?(?![а-яё])\.?)/i;
 
 /**
- * Верна ли сумма, которая начинается в `text` на месте `start`, как цена этого
- * тура. `from` — конец названия тура слева: раньше него слова к сумме не
- * относятся.
+ * Что вокруг суммы относится к ней: текст между `from` и `to`. `named` — тур
+ * назван слева от суммы в том же предложении, и `from` — конец его названия.
  */
-export function tourPriceBacks(price: TourPrice | null, text: string, start: number, from = 0): boolean {
+export interface SumPlace { start: number; from: number; to: number; named: boolean }
+
+/** Верна ли сумма, которая начинается в `text` на месте `start`, как цена этого тура. */
+export function tourPriceBacks(price: TourPrice | null, text: string, { start, from, to, named }: SumPlace): boolean {
   if (!price) return false;
   const sum = RUBLES.exec(text.slice(start));
   if (!sum) return false;
   const amount = Number(sum[1]!.replace(/\D/g, ''));
-  const before = unitsBefore(text.slice(Math.min(from, start), start));
-  const after = unitsAfter(text.slice(start + sum[0].length));
+  const before = unitsBefore(text.slice(from, start), named);
+  const after = unitsAfter(text.slice(start + sum[0].length, to), named);
   if (!before || !after) return false;
   const units = new Set([...before, ...after]);
   const only = (...want: Said[]): boolean => units.size === want.length && want.every((u) => units.has(u));

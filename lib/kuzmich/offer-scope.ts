@@ -43,7 +43,9 @@ export interface OfferScope {
 
 /** `prices` — цены всех туров, к которым относится сумма в этом месте; пусто — непонятно, к каким. */
 interface Segment { start: number; prices: ReadonlyArray<TourPrice | null> }
-interface ScopedLine { text: string; names: ReadonlyArray<{ start: number; end: number }>; segments: Segment[] }
+/** Кусок строки и начало его предложения — после знака пункта. */
+interface Placed extends Segment { from: number }
+interface ScopedLine { text: string; names: ReadonlyArray<{ start: number; end: number }>; segments: Placed[] }
 
 const LIST_ITEM = /^(\s*)(?:[-•–*]|\d+[.)])\s+/;
 /** Цена тура под его названием: «Цена: 9 000 ₽», «Цена за человека — …», «Стоит 9 000 ₽». */
@@ -111,9 +113,10 @@ export function offerScope(answer: string, tours: readonly OfferTour[]): OfferSc
       const own = mentions.filter((m) => m.start >= at && m.start < at + piece.length)
         .map((m) => ({ ...m, start: m.start - at, end: m.end - at }));
       if (own.length > 0) mentionIndent = indentOf(line);
-      const body = piece.slice(i === 0 ? (item ? item[0].length : indentOf(line)) : 0);
+      const lead = i === 0 ? (item ? item[0].length : indentOf(line)) : 0;
+      const body = piece.slice(lead);
       const continues = PRICE_FIELD.test(body) || (i === 0 ? deeper || (single && !item) : single);
-      return sentence(piece, own, continues).map((s) => ({ ...s, start: s.start + at }));
+      return sentence(piece, own, continues).map((s) => ({ ...s, start: s.start + at, from: at + lead }));
     });
     return { text: line, names: mentions, segments };
   });
@@ -122,9 +125,16 @@ export function offerScope(answer: string, tours: readonly OfferTour[]): OfferSc
     sumBacked: (line, start) => {
       const at = lines[line];
       if (!at) return false;
-      const prices = at.segments.reduce<Segment['prices']>((last, s) => (s.start <= start ? s.prices : last), []);
-      const from = Math.max(0, ...at.names.filter((n) => n.end <= start).map((n) => n.end));
-      return prices.length > 0 && prices.every((price) => tourPriceBacks(price, at.text, start, from));
+      const here = at.segments.filter((s) => s.start <= start).pop();
+      if (!here || here.prices.length === 0) return false;
+      const ends = at.names.filter((n) => n.start >= here.from && n.end <= start).map((n) => n.end);
+      const place = {
+        start,
+        from: Math.max(here.from, ...ends),
+        to: Math.min(at.text.length, ...at.names.filter((n) => n.start > start).map((n) => n.start)),
+        named: ends.length > 0,
+      };
+      return here.prices.every((price) => tourPriceBacks(price, at.text, place));
     },
     cuts: (line) => (lines[line]?.segments ?? []).map((s) => s.start).filter((start) => start > 0),
   };

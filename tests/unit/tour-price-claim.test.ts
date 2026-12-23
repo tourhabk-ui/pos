@@ -11,11 +11,11 @@ const group = tourPrice({ base_price: '56000.00', price_unit: 'per_tour', max_pa
 const day = tourPrice({ base_price: '15000', price_unit: 'per_day_per_person' });
 const unknown = tourPrice({ base_price: 20000, price_unit: null });
 
-/** Все суммы в рублях из фразы подтверждены ценой тура. */
-function ok(price: TourPrice | null, text: string): boolean {
+/** Все суммы из фразы подтверждены ценой тура; `named` — тур назван перед ней. */
+function ok(price: TourPrice | null, text: string, named = true): boolean {
   const sums = [...text.matchAll(/(\d[\d\s\u00a0\u202f]*)\s*(?:₽|руб|\$|€|yuan)/g)];
   expect(sums.length).toBeGreaterThan(0);
-  return sums.every((m) => tourPriceBacks(price, text, m.index));
+  return sums.every((m) => tourPriceBacks(price, text, { start: m.index, from: 0, to: text.length, named }));
 }
 
 describe('цена с человека', () => {
@@ -38,6 +38,22 @@ describe('цена с человека', () => {
     'трансфер — 9 000 ₽ с человека', 'скидка 9 000 ₽ с человека', '9 000 ₽ с человека за трансфер', '9 000 ₽ с человека скидки',
     'за человека 9 000 ₽ — трансфер', '9 000 $ с человека', '9 000 € с человека',
   ])('«%s» — нет', (text) => expect(ok(person, text)).toBe(false));
+});
+
+describe('фраза без названия тура: каждое слово — о цене', () => {
+  it.each(['Цена: 9 000 ₽ за человека', 'Это стоит 9 000 ₽ с человека.', 'на человека 9 000 ₽', '9 000 ₽ за человека, трансфер включён', '9 000 ₽ с человека (6 часов)'])(
+    '«%s» — верно', (text) => expect(ok(person, text, false)).toBe(true));
+
+  it.each([
+    'Трансфер до места, 9 000 ₽ за человека', 'Трансфер (9 000 ₽ за человека)', 'Трансфер | 9 000 ₽ за человека', 'Тур Купание у Ивана, 9 000 ₽ за человека',
+    '9 000 ₽ за человека — трансфер', '9 000 ₽ за человека (трансфер)', '9 000 ₽ за человека: трансфер', 'Вертолёт и 9 000 ₽ за человека',
+  ])('«%s» — нет', (text) => expect(ok(person, text, false)).toBe(false));
+
+  it('после названия тура описание — не помеха, а чужая услуга вплотную к сумме — помеха', () => {
+    expect(ok(person, ' — на вездеходе, 9 000 ₽ за человека — купание и обед')).toBe(true);
+    expect(ok(person, '» (9 000 ₽ за человека)')).toBe(true);
+    expect(ok(person, ' и трансфер (9 000 ₽ за человека)')).toBe(false);
+  });
 });
 
 describe('цена за группу', () => {
