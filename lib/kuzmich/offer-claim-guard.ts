@@ -30,11 +30,11 @@ const NOT_MONEY_AFTER = '(?![\\d\\s\\u00a0]*(?:лет|год|дн|день|не�
 const PRICE_VERB_RE = new RegExp(`(?<![а-яё])(цена(?![а-яё])|(?:стоит|стоят)\\s+\\d${NOT_MONEY_AFTER}|от\\s+\\d${NOT_MONEY_AFTER})`, 'i');
 
 /** О цене сказано, какая она: «цена ниже, чем у…», «цена — выгодная». */
-const PRICE_JUDGED_RE = /(?<![а-яё])цена(?![а-яё])[^,;(]*(?<![а-яё])(?:ниже|выше|меньше|больше|дешевле|дороже|лучш|выгодн|низк|высок|доступн|приемлем|хорош|минимальн|фиксир|не\s+меня|включ|та\s+же)|(?<![а-яё])(?:стоит|стоят|от)\s+\d/i;
+const PRICE_JUDGED_RE = /(?<![а-яё])цена(?![а-яё])[^,;(]*(?<![а-яё])(?:ниже|выше|меньше|больше|дешевле|дороже|лучш|выгодн|низк|высок|доступн|приемлем|хорош|минимальн|фиксир|не\s+меня|включ|та\s+же)|(?<![а-яё])(?:(?:стоит|стоят)\s+\d|от\s+(?:\d{3,}|\d{1,3}[\s\u00a0]\d{3}))/i;
 
 /** «Дорога открыта или нет» — вопрос, а не утверждение. */
 const ROUTE_STATUS_RE =
-  /(?<![а-яё])((?:маршрут|перевал|трасса|дорога)[а-яё]*\s+(?:открыт[а-яё]*|закрыт[а-яё]*))(?![а-яё]|\s+(?:[а-яё\d.]+\s+){0,3}(?:ли(?![а-яё])|или\s+(?:нет|открыт|закрыт)))/i;
+  /(?<![а-яё])((?:маршрут|перевал|трасса|дорога)[а-яё]*\s+(?:открыт[а-яё]*|закрыт[а-яё]*))(?![а-яё]|\s+(?:[а-яё\d.]+\s+){0,3}(?:ли(?![а-яё])|или\s+нет)|\s+или\s+(?:открыт|закрыт))/i;
 
 function splitSentences(paragraph: string): string[] {
   return paragraph.split(/(?<=[.!?])\s+/).filter((s) => s.trim() !== '');
@@ -120,8 +120,9 @@ export const OFFER_PRICE_LINE = `цену ${OFFER_HONEST_LINE}`;
 const OFFER_SEATS_LINE = `наличие мест ${OFFER_HONEST_LINE}`;
 /** К ответу, где о местах сказано словами, которых проверка не знает: фраза остаётся, а чего мы не знаем — названо. */
 export const OFFER_SEATS_NOTE = 'Есть ли свободные места, подтвердит оператор.';
-/** Ответ уже говорит, что подтверждает оператор. */
-const OPERATOR_CONFIRMS_RE = /(?:подтвер|уточн)[а-яё]*[^.!?\n]{0,40}оператор|оператор[а-яё]*[^.!?\n]{0,40}(?:подтвер|уточн)/i;
+/** Ответ уже говорит, что места подтверждает оператор. О цене или дате — не считается. */
+const seatsLeftToOperator = (sentence: string): boolean =>
+  /оператор/i.test(sentence) && /подтвер|уточн/i.test(sentence) && /(?<![а-яё])мест|наличи/i.test(sentence);
 const OFFER_ROUTE_LINE = `Статус маршрута ${OFFER_HONEST_LINE}.`;
 const OFFER_PRICE_SENTENCE = `Цену ${OFFER_HONEST_LINE}.`;
 
@@ -253,7 +254,8 @@ export function guardOfferClaims(
     }).join('');
   });
   const text = lines.join('\n');
-  const hinted = !OPERATOR_CONFIRMS_RE.test(text) && lines.some((line) => splitSentences(line).some((s) => seatHint(s, evidence)));
+  const sentences = lines.flatMap(splitSentences);
+  const hinted = !sentences.some(seatsLeftToOperator) && sentences.some((s) => seatHint(s, evidence));
   return { text: hinted ? `${text.trimEnd()}\n\n${OFFER_SEATS_NOTE}` : text, removed };
 }
 
