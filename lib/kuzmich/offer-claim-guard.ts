@@ -200,8 +200,12 @@ const LINKED_FACT_RE = new RegExp(
   `(?<=(?:(?<![а-яё])(?:мест[ао]?|свободн[а-яё]*|осталось|цена|стоимость|стоит|от)|\\b(?:seats?|spots?|left|available|price|costs?|from)|名额|座位|空位|价格)\\s*[:：—–-]?\\s*)${LINK}`
   + `|${LINK}(?=\\s*(?:свободн|мест|₽|руб|тыс|[$€¥]|(?:more\\s+)?(?:seats?|spots?|free|available|usd|eur|rub)\\b|个|元|卢布))`, 'gi');
 /** Ответ уже говорит, что места подтверждает оператор. О цене, дате или месте сбора — не считается. */
-const SEATS_NAMED_RE =
-  /(?:наличи[а-яё]*|свободн[а-яё]*|доступн[а-яё]*)\s+мест|(?<!(?<![а-яё])(?:до|от|у|к|с|из|около|возле|эт[а-яё]+|[а-яё]+(?:ые|ие|ых|их))\s)(?<![а-яё])мест[ао]?(?![а-яё])(?!,?\s+(?:(?:для\s+)?(?:сбор|встреч|посадк|высадк|старт|стоянк|выезд|отправлени|прибыти|начал|ночл|проживани|назначени|проведени|отдых)[а-яё]*|где|куда|откуда)(?![а-яё]))/i;
+const SEATS_NAMED_RE = new RegExp(
+  '(?:наличи|свободн|доступн|количеств|числ)[а-яё]*\\s+мест(?!о(?:й|м))'
+  + '|(?<!(?<![а-яё])(?:до|от|у|к|с|из|около|возле|эт[а-яё]+|[а-яё]+(?:ые|ие|ых|их))\\s)(?<![а-яё])места?(?![а-яё])'
+  + '(?!,?\\s+(?:(?:для\\s+)?(?:сбор|встреч|посадк|высадк|старт|стоянк|выезд|отправлени|прибыти|начал|ночл|проживани|назначени|проведени|отдых)[а-яё]*|(?:и|или)\\s+(?:врем|час|дат)[а-яё]*|на\\s+(?:карт|маршрут)[а-яё]*|где|куда|откуда)(?![а-яё]))'
+  // «Место» в единственном числе — место встречи, пока не сказано, для кого оно или в чём.
+  + '|(?<![а-яё])место\\s+(?:за\\s+вами|(?:на|для|в)\\s+(?:вас|\\d|одного|двоих|троих|тур|групп|экскурс|эт|машин|автобус|вертол))', 'i');
 const seatsLeftToOperator = (sentence: string): boolean =>
   /оператор/i.test(sentence) && /подтвер|уточн/i.test(sentence) && SEATS_NAMED_RE.test(sentence);
 const OFFER_ROUTE_LINE = `Статус маршрута ${OFFER_HONEST_LINE}.`;
@@ -263,7 +267,7 @@ function replaceUnbackedSeats(sentence: string, evidence: string): string {
 
 /** Колонка мест в шапке: «Мест», «Количество мест», «Свободно», «Seats», «名额». «Места» и «Places» — о карте, «Всего мест» и «Мест в автобусе» — вместимость. */
 const SEAT_WORDS_RE = /(?<![а-яё])мест(?![а-яё])|\bseats?\b|名额|空位|余位|座位|席位/i;
-const NOT_SEAT_COLUMN_RE = /\d|(?<![а-яё])(?:нет|всего|вместим|автобус|машин|транспорт|вертол|описани|названи|красив|интересн)|\b(?:no|total|capacity|bus|van|vehicle|seater)\b|总|车/i;
+const NOT_SEAT_COLUMN_RE = /\d|(?<![а-яё])(?:нет|всего|вместим|автобус|машин|транспорт|вертол|описани|названи|красив|интересн)|\b(?:no|total|capacity|bus|van|vehicle|seater)\b|总|车|^[^剩余空可]*座位数/i;
 const SEAT_COLUMN_RE = /^[\s*_]*(?:мест|(?:свободн[а-яё]*|остал[а-яё]*)\s+мест[ао]?|мест\s+(?:осталось|свободно)|свободно|осталось|(?:(?:free|available|open|remaining)\s+)?(?:seats?|slots?)(?:\s+(?:left|available|remaining))?|(?:spots?|places?|tickets?)\s+(?:left|available|remaining)|(?:剩余|空余|可用)?(?:名额|空位|余位|座位|席位))[\s*_]*$/i;
 const CELL_TO_OPERATOR: Readonly<Record<ClaimLang, string>> = { ru: 'уточнит оператор', en: 'operator will confirm', zh: '以运营商确认为准' };
 const CELL_CLAIMS: Readonly<Record<ClaimLang, readonly [(n: string) => string, string, string]>> = {
@@ -281,7 +285,7 @@ const seatColumn = (cells: readonly string[], ruled: boolean): number => {
 /** «4», «есть», «no» в колонке мест — обещанием: слово «мест» стоит в шапке, а не в строке. */
 function seatCellClaim(cell: string, lang: ClaimLang): string | null {
   const [left, open, none] = CELL_CLAIMS[lang];
-  const said = cell.replace(/[*_~≈]/g, '').trim();
+  const said = cell.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/<[^<>]*>/g, '').replace(/[*_~≈]/g, '').trim();
   const count = /^\d{1,4}(?![\d.,:/%])/.exec(said);
   if (count) return Number(count[0]) > 0 ? left(count[0]) : none;
   if (/^(?:есть|да|yes|available|有|✓|\+)$/i.test(said)) return open;

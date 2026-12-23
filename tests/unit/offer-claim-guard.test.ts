@@ -268,20 +268,24 @@ describe('guardOfferClaims: строка рядом с цифрой, без ло
 
   it('место сбора — не места в туре: оговорку оно не снимает', () => {
     const NONE = [{ name: 'get_tours', producedData: true, output: 'ID7: "Горячие источники" | Мест: нет свободных' }];
-    for (const other of ['Место сбора уточнит оператор.', 'Место встречи подтвердит оператор.', 'Место для посадки уточнит оператор.', 'Место, где вас встретят, уточнит оператор.'])
+    for (const other of ['Место сбора уточнит оператор.', 'Место встречи подтвердит оператор.', 'Место для посадки уточнит оператор.', 'Место, где вас встретят, уточнит оператор.', 'Место и время уточнит оператор.', 'Время и место подтвердит оператор.', 'Место на карте уточнит оператор.', 'Места на карте уточнит оператор.', 'Места и время сбора уточнит оператор.'])
       expect(guardOfferClaims(`На 27 декабря ещё можно записаться. ${other}`, NONE).text, other).toContain(OFFER_SEATS_NOTE);
-    for (const seats of ['Место на вас подтвердит оператор.', 'Места подтвердит оператор.', 'Наличие мест уточнит оператор.'])
+    for (const seats of ['Место на вас подтвердит оператор.', 'Место в группе подтвердит оператор.', 'Количество мест уточнит оператор.', 'Места подтвердит оператор.', 'Наличие мест уточнит оператор.'])
       expect(guardOfferClaims(`На 27 декабря ещё можно записаться. ${seats}`, NONE).text, seats).not.toContain(OFFER_SEATS_NOTE);
   });
 
   describe('колонка мест названа по-своему', () => {
     const FIVE_SEATS = [{ name: 'get_tours', producedData: true, output: 'ID7: "Горелый" | Мест: 5 | Ближайшая дата: 27 декабря' }];
     const table = (head: string, cell: string, first = 'Тур'): string => `| ${first} | ${head} |\n|---|---|\n| Горелый | ${cell} |`;
-    it.each(['Количество мест', 'Кол-во мест', 'Наличие мест', 'Есть места', 'Свободно', 'Осталось', 'Мест в группе', 'Наличие', 'Number of seats', 'Seats free', 'Availability', '名额数'])('%s', (head) => {
+    it.each(['Количество мест', 'Кол-во мест', 'Наличие мест', 'Есть места', 'Свободно', 'Осталось', 'Мест в группе', 'Наличие', 'Number of seats', 'Seats free', 'Availability', '名额数', '剩余座位数'])('%s', (head) => {
       expect(guardOfferClaims(table(head, '10'), FIVE_SEATS).text).not.toContain('10');
       expect(guardOfferClaims(table(head, '5'), FIVE_SEATS).text).toBe(table(head, '5'));
     });
-    it.each([['Всего мест', 'Тур'], ['Мест в автобусе', 'Тур'], ['Total seats', 'Тур'], ['Наличие', 'Снаряжение'], ['Интересных мест', 'Маршрут']])('не о свободных местах: %s', (head, first) => {
+    it.each(['[10](https://vedarai.ru/t/7)', '<a href="/t/7">10</a>'])('число в ячейке за ссылкой: %s', (cell) => {
+      expect(guardOfferClaims(table('Мест', cell), FIVE_SEATS).text).toBe(table('Мест', 'уточнит оператор'));
+      expect(guardOfferClaims(table('Мест', cell.replace('10', '5')), FIVE_SEATS).text).toContain(cell.replace('10', '5'));
+    });
+    it.each([['座位数', '团'], ['Всего мест', 'Тур'], ['Мест в автобусе', 'Тур'], ['Total seats', 'Тур'], ['Наличие', 'Снаряжение'], ['Интересных мест', 'Маршрут']])('не о свободных местах: %s', (head, first) => {
       expect(guardOfferClaims(table(head, '10', first), FIVE_SEATS).text).toContain('| 10 |');
     });
     it('вторая таблица без пустой строки не наследует чужую колонку', () => {
@@ -298,6 +302,15 @@ describe('guardOfferClaims: строка рядом с цифрой, без ло
       expect(guardOfferClaims(said, FIVE_SEATS).text, said).not.toMatch(/(?<!\/t\/)\b[48]\b/);
     expect(guardOfferClaims('Мест: [5](/t/7).', FIVE_SEATS).text).toBe('Мест: 5.');
     expect(guardOfferClaims('Горелый — вулкан к югу от города [1](/places/7).', FIVE_SEATS).text).toBe('Горелый — вулкан к югу от города [1](/places/7).');
+  });
+
+
+  it('«в наличии 4» без слова «места» — тоже число мест', () => {
+    const NONE = [{ name: 'get_tours', producedData: true, output: 'ID7: "Горячие источники" | Мест: нет свободных' }];
+    for (const said of ['Да, в наличии: 4.', 'В наличии 4.', 'В наличии — 4.', 'На 27 декабря в наличии 4.', 'На 27.12 в наличии: 4.'])
+      expect(guardOfferClaims(said, NONE).text, said).toContain('аличие мест не подтверждаю');
+    for (const gear of ['Палатки в наличии: 4.', 'Рюкзаков в наличии 4.', 'В наличии 4 палатки.', 'В наличии 4 снегохода.'])
+      expect(guardOfferClaims(gear, NONE).text, gear).toBe(gear);
   });
 
 });
