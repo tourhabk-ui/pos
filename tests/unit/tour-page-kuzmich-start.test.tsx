@@ -57,6 +57,6 @@ describe('карточка тура: мессенджеры Кузьмича о�
     expect(startOf('Telegram')).toBe(`tour_${id}`);
     expect(startOf('MAX')).toBe(`tour_${id}`);
     // Чат на сайте остаётся главной дорогой блока.
-    expect(screen.getByRole('link', { name: 'Спросить Кузьмича' }).getAttribute('href')).toContain('/kuzmich');
+    expect(screen.getByRole('link', { name: 'Чат: спросить Кузьмича' }).getAttribute('href')).toContain('/kuzmich');
   });
 });

@@ -348,8 +348,14 @@ describe('иконки Кузьмича подписаны', () => {
     const { container } = render(<KuzmichActions primaryHref="/kuzmich" labels />);
     const t = [...container.querySelectorAll('[data-kuzmich-label]')].map((e) => e.textContent);
     expect(t).toEqual(['Чат', 'Telegram', 'MAX']);
-    // aria-label прежние: сторожа ссылок не ломаются
-    expect(container.querySelector('[data-kuzmich-action="site"]')?.getAttribute('aria-label')).toBe('Спросить на сайте');
+    // Имя главной кнопки начинается с её видимой подписи (слово владельца 23.12)
+    expect(container.querySelector('[data-kuzmich-action="site"]')?.getAttribute('aria-label')).toBe('Чат: спросить на сайте');
+    // Видимая подпись входит в доступное имя (WCAG 2.5.3) и не подчёркивается глобальным a:hover.
+    for (const a of container.querySelectorAll('[data-kuzmich-action]')) {
+      expect(a.getAttribute('aria-label')).toContain(a.querySelector('[data-kuzmich-label]')?.textContent ?? 'нет подписи');
+      expect(a.className).toContain('hover:no-underline');
+      expect(a.className).toContain('focus-visible:no-underline');
+    }
     cleanup();
     const plain = render(<KuzmichActions primaryHref="/kuzmich" />);
     expect(plain.container.querySelectorAll('[data-kuzmich-label]')).toHaveLength(0);
