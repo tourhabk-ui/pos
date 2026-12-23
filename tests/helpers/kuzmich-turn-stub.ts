@@ -12,6 +12,8 @@
 export function kuzmichTurnStub(persona: string) {
   return {
     kuzmichTurnFacts: async () => ({ tourContext: '', mchsBlock: '', facts: '' }),
+    // Каталог не прочитан: туров, названных в ответе, роут не узнаёт.
+    loadTourCatalogEntries: async () => null,
     kuzmichSystemContent: (_turn: unknown, opts: { base?: string; lead?: string[]; tail?: string[] } = {}) => {
       const dynamic = [...(opts.lead ?? []), ...(opts.tail ?? [])].filter(Boolean).join('\n\n');
       return { system: [opts.base ?? persona, dynamic].filter(Boolean).join('\n\n'), dynamic, guardContext: dynamic };

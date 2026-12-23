@@ -41,7 +41,7 @@ import {
   synthesizeUserNotes,
   addViewedTour,
 } from '@/lib/ai/user-memory';
-import { detectTourIntent, findRelevantTours, findToursByIds, wantsTourCards, type TourSuggestion } from '@/lib/ai/booking-intent';
+import { detectTourIntent, findRelevantTours, wantsTourCards, type TourSuggestion } from '@/lib/ai/booking-intent';
 import { recordEngagementSignal } from '@/lib/kuzmich/engagement';
 import { buildRAGContext, buildGeoContext } from '@/lib/ai/rag-context';
 import { recordTouristDemand } from '@/lib/ai/tourist-demand-aggregator';
@@ -51,10 +51,9 @@ import { partnerContextFor } from '@/lib/crm/partner-context';
 import { pickChatBookingTour, tourNamedInPreviousAnswer } from '@/lib/ai/chat-booking-tour';
 import { chatBookingForm, chatTourCards } from '@/lib/ai/chat-tour-cards';
 import { aiChatAgentLoop, KUZMICH_SYSTEM, isAIErrorResponse, kuzmichTurnFacts, kuzmichSystemContent, loadTourCatalogEntries } from '@/lib/kuzmich/core';
-import { toursNamedInAnswer, linkNamedTours, type NamedTourRef } from '@/lib/kuzmich/answer-tour-cards';
+import { cleanAIResponse } from '@/lib/kuzmich/clean-answer';
+import { answerTours, keepNamed, withTourLinks, NO_ANSWER_TOURS, type AnswerTours } from '@/lib/ai/answer-tours';
 import { refersToShownTour, wantsChatBooking } from '@/lib/ai/chat-booking-trigger';
-import { parseTourLines } from '@/lib/agents/eval/commercial-checks';
-import { tourPath } from '@/lib/tours/tour-url';
 import { isYes, isNo } from '@/lib/kuzmich/yes-no';
 import { checkAnswerPrices } from '@/lib/kuzmich/answer-quality';
 import { resolveCommercialTurn } from '@/lib/kuzmich/commercial-turn';
@@ -399,7 +398,11 @@ async function handleChat(request: NextRequest, onStep?: (label: string) => void
       ? kuzmichSystemContent(turnFacts, { lead: [chatPlanContext(chatPlanId)], tail: [geoContext, memContext, agentInsights] })
       : null;
     const systemPrompt = [basePrompt, turnFacts?.modules ?? '', mchsBlock, turnFacts?.facts ?? '', geoContext, ragContext, memContext, agentInsights].filter(Boolean).join('\n\n');
-    const messagesForAI = buildMessageHistory(systemPrompt, history, 10);
+    // Запасной вызов туристу получает ТОТ ЖЕ промпт и данные, что цикл, —
+    // как в Telegram и MAX (разбор ответа 22.12, слово владельца 23.12). До
+    // этого он шёл со своей старой инструкцией, без каталога и цен: гость
+    // читал «цены примерные» и советы мимо данных.
+    const messagesForAI = buildMessageHistory(kuzmichParts?.system ?? systemPrompt, history, 10);
 
     // Замер ответа Кузьмича туристу (аудит 15.10, A19): от начала ответа до
     // готового текста — через агента брони, цикл или запасной вызов.
@@ -581,6 +584,8 @@ async function handleChat(request: NextRequest, onStep?: (label: string) => void
     const webProvenance: { provider?: string } = {};
     const webTiming = newLoopTiming();
     let loopAnswered = false;
+    // Ответила ли модель запасным вызовом: инструментов у него нет.
+    let backupAnswered = false;
     if (!answer && safeRole === 'tourist' && kuzmichParts) {
       try {
         answer = await aiChatAgentLoop(messageWithVision, kuzmichParts.system, history.slice(-10), [], webToolRuns, webProvenance, webTiming);
@@ -590,12 +595,29 @@ async function handleChat(request: NextRequest, onStep?: (label: string) => void
       }
     }
 
-    answer ??= await callAIWithModelDirect(messagesForAI, getModelForAgent('kuzmich'));
+    if (!answer?.trim()) {
+      answer = await callAIWithModelDirect(messagesForAI, getModelForAgent('kuzmich'));
+      backupAnswered = safeRole === 'tourist' && Boolean(kuzmichParts) && !isAIErrorResponse(answer);
+    }
+    // Звёздочки и решётки разметки чат показывает знаками — снимаем, как в мессенджерах.
+    if (loopAnswered || backupAnswered) answer = cleanAIResponse(answer);
     // Ответ модели до поправок сторожей и SOS-блока — его и оценивает грейдер,
     // как в Telegram и MAX: иначе он судил бы нашу вставку, а не модель.
     const modelAnswer = commercialHit ? '' : answer;
+    // Туры, названные в ответе модели, — одним правилом для цикла и запасного вызова.
+    let answerTourSet: AnswerTours = NO_ANSWER_TOURS;
+    if ((loopAnswered || backupAnswered) && !emergencyNow) {
+      try {
+        answerTourSet = await answerTours(answer, await loadTourCatalogEntries());
+      } catch (err) {
+        logSwallowedFailure('ai-chat', 'карточки названных туров', err);
+      }
+    }
+    // Чем обоснована цена: вывод инструментов, а у запасного вызова — цена того
+    // тура, о котором речь. О местах он не подтверждает ничего.
+    const offerTours = backupAnswered ? answerTourSet.offerTours : null;
     if (!commercialHit && answer) {
-      answer = checkAnswerPrices(answer, loopAnswered ? webToolRuns : null);
+      answer = checkAnswerPrices(answer, loopAnswered ? webToolRuns : null, offerTours);
     }
 
     // Tour suggestions — only for tourist role, и никогда при признаках ЧП.
@@ -603,7 +625,6 @@ async function handleChat(request: NextRequest, onStep?: (label: string) => void
     let tourSuggestions: TourSuggestion[] = [];
     // Карточки пришли поиском по словам реплики, а не из текста ответа.
     let suggestionsBySearch = false;
-    let namedInAnswer: NamedTourRef[] = [];
     if (commercialHit) {
       tourSuggestions = commercialTours.flatMap((tour) => {
         const price = Number(tour.base_price);
@@ -627,18 +648,13 @@ async function handleChat(request: NextRequest, onStep?: (label: string) => void
         };
         return [card];
       });
-    } else if (safeRole === 'tourist' && !emergencyNow && loopAnswered && answer) {
-      // Ответ цикла Кузьмича (план, список, совет): карточки — ровно туры,
-      // названные в тексте (тест планировщика 21.11). Поиск по слову вопроса
-      // сюда больше не подмешивается: под планом «Горелый и бухта Русская» он
-      // ставил «Вулканы 5 дней» и вертолёты.
-      try {
-        const catalog = await loadTourCatalogEntries();
-        namedInAnswer = catalog ? toursNamedInAnswer(answer, parseTourLines(catalog.text)) : [];
-        tourSuggestions = (await findToursByIds(namedInAnswer.map((t) => t.id))).filter((t) => Number(t.base_price) > 0);
-      } catch (err) {
-        logSwallowedFailure('ai-chat', 'карточки названных туров', err);
-      }
+    } else if (safeRole === 'tourist' && !emergencyNow && (loopAnswered || backupAnswered)) {
+      // Ответ модели (план, список, совет): карточки — ровно туры, названные в
+      // тексте (тест планировщика 21.11). Поиск по слову вопроса сюда не
+      // подмешивается: под планом «Горелый и бухта Русская» он ставил «Вулканы
+      // 5 дней» и вертолёты, а под ответом запасного вызова 22.12 — туры,
+      // которых в тексте не было.
+      tourSuggestions = answerTourSet.cards;
     } else if (safeRole === 'tourist' && !emergencyNow) {
       const intentResult = detectTourIntent(rawMessage);
       if (intentResult.detected && wantsTourCards(rawMessage)) {
@@ -715,19 +731,16 @@ async function handleChat(request: NextRequest, onStep?: (label: string) => void
       answer,
       question: rawMessage,
       toolRuns: commercialHit ? catalogToolRuns(answer) : (loopAnswered ? webToolRuns : null),
+      offerTours,
       context: kuzmichParts?.guardContext
         ?? [mchsBlock, geoContext, ragContext, memContext, agentInsights].filter(Boolean).join('\n\n'),
     });
     answer = finished.text;
     // Туры, названные в тексте, — ссылками на свои страницы (21.11). После
     // сторожей: они правят текст, а ссылка должна стоять на итоговом.
-    if (namedInAnswer.length > 0 && answer) {
-      const byId = new Map(tourSuggestions.map((t) => [String(t.id), t]));
-      answer = linkNamedTours(answer, namedInAnswer.flatMap((t) => {
-        const card = byId.get(t.id);
-        return card ? [{ ...t, href: tourPath(card) }] : [];
-      }));
-    }
+    // Сверка цен и сторож могли убрать строку с названием — карточки тура тогда тоже нет.
+    if (tourSuggestions === answerTourSet.cards) tourSuggestions = keepNamed(answer, answerTourSet).cards;
+    if (answer) answer = withTourLinks(answer, answerTourSet);
     // Заявка создана — ответом становится её итог: текст модели до заявки
     // («оставить заявку?», «занятость не прочитана») ему противоречит.
     if (chatRequestText) answer = chatRequestText;

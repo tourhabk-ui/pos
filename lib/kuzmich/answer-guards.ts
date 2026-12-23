@@ -38,6 +38,7 @@ import { appendMissingKinds } from '@/lib/kuzmich/missing-kind';
 import { recordSafetyReview } from '@/lib/kuzmich/safety-review-log';
 import { withSosBlock, type SosLang } from '@/lib/safety/sos-detector';
 import type { ToolRun } from '@/lib/agents/eval/grounding';
+import type { OfferTour } from '@/lib/kuzmich/offer-scope';
 import { fixWrongZhPlaceNames, type ZhNameFix } from '@/lib/zh/place-names';
 import { guardOfferClaims, OFFER_HONEST_LINE } from '@/lib/kuzmich/offer-claim-guard';
 import { fixBrandName, isNonTravelQuestion } from '@/lib/kuzmich/agent-off-topic';
@@ -63,6 +64,13 @@ export interface FinishInput {
   context: string;
   /** Язык блока 112 (виджет на английском и китайском). */
   lang?: SosLang;
+  /**
+   * Чем обоснована цена, когда журнала инструментов нет (`toolRuns: null` —
+   * ответил запасной вызов): туры ответа, каждый со своей ценой из базы. Места
+   * и дорогу такой ответ не подтверждает; на сверку безопасности и доставки
+   * поле не влияет — там по-прежнему «сверять не с чем».
+   */
+  offerTours?: readonly OfferTour[] | null;
   /**
    * Ставить ли блок 112. `false` — его уже отдали первыми токенами (стрим):
    * второй блок под ответом был бы повтором.
@@ -143,7 +151,7 @@ export function finishKuzmichAnswer(raw: FinishInput): FinishedAnswer {
   // Выдуманный «сбой базы» вместо штатной заявки (снимок CTO 31.10).
   const outage = guardOutageClaims(delivery.text);
   if (outage.removed.length > 0) console.error('[kuzmich-outage-claim-guard] выдуманный сбой вместо заявки', { surface: input.surface, removed: outage.removed });
-  const offer = guardOfferClaims(outage.text, input.toolRuns);
+  const offer = guardOfferClaims(outage.text, input.toolRuns, input.offerTours ?? null);
   if (offer.removed.length > 0) console.error('[kuzmich-offer-claim-guard] цена, места или статус маршрута без вывода инструмента', { surface: input.surface, removed: offer.removed });
   // Каталог сказал «такого вида нет», а ответ о нём молчит (#3955, п. 2) —
   // та же строка, что получает агент по MCP, из вывода get_tours этого хода.

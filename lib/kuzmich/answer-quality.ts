@@ -22,6 +22,7 @@ import { priceWithUnitWords } from '@/lib/tours/price-label';
 import { tourPath } from '@/lib/tours/tour-url';
 import { unrecordedCriteriaLines } from '@/lib/kuzmich/unrecorded-criteria';
 import { OFFER_ORDER_NOTE_SHORT_RU } from '@/lib/tours/offer-order';
+import { offerScope, type OfferScope, type OfferTour } from '@/lib/kuzmich/offer-scope';
 import {
   MCHS_UNREAD_NOTE, notesForOffering, warningDigest, type ActiveWarning,
 } from '@/lib/safety/mchs-bulletin';
@@ -858,9 +859,9 @@ function orientationFromSource(line: string, source: string): boolean {
  * источнике та же подпись с теми же ценами: «итого на группу» под подписью
  * «на человека» — уже не та цена.
  */
-export function dropUnsourcedPrices(answer: string, source: string): { text: string; dropped: boolean } {
+export function dropUnsourcedPrices(answer: string, source: string, scope: OfferScope | null = null): { text: string; dropped: boolean } {
   let dropped = false;
-  const kept = answer.split('\n').flatMap((line) => {
+  const kept = answer.split('\n').flatMap((line, i) => {
     if (/ориентир|вилк|итого/i.test(line) && /\d{3,}|₽|руб/i.test(line)) {
       if (orientationFromSource(line, source)) return [line];
       dropped = true;
@@ -872,7 +873,10 @@ export function dropUnsourcedPrices(answer: string, source: string): { text: str
       return [];
     }
     for (const amount of line.matchAll(/(\d[\d\s\u00a0\u202f]{0,14})\s*(?:₽|руб)/gi)) {
-      if (!sourceHasAmount(source, digitsOf(amount[1] ?? ''))) {
+      const digits = digitsOf(amount[1] ?? '');
+      // Строка с туром из каталога остаётся: неподтверждённую сумму в ней заменит
+      // guardOfferClaims — ценой из каталога или словами «уточнит оператор».
+      if (!sourceHasAmount(source, digits) && !scope?.sumAt(i, amount.index).backed && !scope?.namesTour(i)) {
         dropped = true;
         return [];
       }
@@ -935,9 +939,16 @@ export function planEstimateBlock(runs: ReadonlyArray<PricedToolRun>): string[] 
  * припиской сверки, если она есть, иначе в конец.
  *
  * runs — журнал хода цикла инструментов; null — ответил не цикл (сверять не с
- * чем, все цены вырезаются, как прежде).
+ * чем, все цены вырезаются, как прежде). `tours` — опора ответа без журнала:
+ * туры, названные в нём, с их ценами; сумма сверяется с ценой того
+ * тура, о котором речь (lib/kuzmich/offer-scope).
  */
-export function checkAnswerPrices(answer: string, runs: ReadonlyArray<PricedToolRun> | null): string {
+export function checkAnswerPrices(
+  answer: string,
+  runs: ReadonlyArray<PricedToolRun> | null,
+  tours: readonly OfferTour[] | null = null,
+): string {
+  if (runs === null && tours) return dropUnsourcedPrices(answer, '', offerScope(answer, tours)).text;
   const source = (runs ?? [])
     .filter((run) => run.producedData && run.output)
     .map((run) => run.output)
