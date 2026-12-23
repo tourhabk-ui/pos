@@ -40,6 +40,7 @@ export default async function Page() {
         )}
         afterLead={<PropuskAccessTable />}
         liveModifiedAt={status.dateModified}
+      liveData={status.liveData}
       />
     </>
   );

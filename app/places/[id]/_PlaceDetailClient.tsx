@@ -18,9 +18,11 @@ import { HazardPhraseList } from '@/components/shared/HazardBadgeStrip';
 import { hasVolcanoCamera, VOLCANO_CAMERAS_URL, VOLCANO_CAMERAS_SOURCE } from '@/lib/safety/volcano-cameras';
 import { isMchsTop16Slug, mchsTop16PlaceLine } from '@/lib/mchs-top16';
 import PlaceCoordSource from '@/components/places/PlaceCoordSource';
+import PlaceWithdrawnNote from '@/components/places/PlaceWithdrawnNote';
 import { distanceToCity } from '@/lib/places/distance-to-city';
 import { useCatalogReturnHref } from '@/hooks/use-catalog-return';
 import { composeAccessText } from '@/lib/places/access-text';
+import { placeFactLead } from '@/lib/places/fact-lead';
 import PlaceLinkedText from '@/components/places/PlaceLinkedText';
 import { PLACE_PHOTO_UPLOAD_ANCHOR } from '@/components/places/AddPhotoLink';
 import PhotoCredit, { creditFor, creditLine } from '@/components/places/PhotoCredit';
@@ -33,7 +35,7 @@ import { PLACE_SAFETY_ANCHOR } from '@/components/places/place-now-line';
 import { PLACE_ABOUT_ANCHOR, PLACE_NEXT_ANCHOR, PLACE_FAQ_ANCHOR } from '@/components/places/place-section-tabs';
 import PlaceSafetyContacts, { placeContacts } from '@/components/places/PlaceSafetyContacts';
 import PlaceClosureBlock from '@/components/places/PlaceClosureBlock';
-import { locationTypeLabel } from '@/lib/places/location-types';
+import { locationTypeLabel, locationTypeLabelLower } from '@/lib/places/location-types';
 import { routeSlugPath } from '@/lib/routes/url-slug';
 import { routeDifficultyLabel } from '@/lib/places/zone-labels';
 import { offerOrderDay } from '@/lib/tours/offer-order';
@@ -369,11 +371,10 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
 
   const hazards = place.safety.hazardTypes.slice(0, 3);
   const contacts = placeContacts(place.safety);
-  const hideWithdrawnBanner = Boolean(landingHeading);
 
   // У закрытого места текст подъезда не зовёт на маршрут «лёгким»: маршруты
   // остаются ссылками в блоке 4, а не советом в описании.
-  const accessText = composeAccessText({
+  const accessSentences = composeAccessText({
     name: place.name,
     lat: place.lat,
     lng: place.lng,
@@ -385,7 +386,20 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
     registrationRequired: place.safety.registrationRequired,
     eco: place.eco ? { zone: place.eco.zone, permitRequired: place.eco.permitRequired } : null,
     toursCount: place.tours.length,
-  }).join(' ');
+  });
+  // Описания нет — раздел открывают факты о месте, а не слова об убранном тексте.
+  // У места с посадочной вводный текст свой.
+  const hasText = Boolean(place.essence?.trim() || place.description?.trim());
+  const factLead = !hasText && !landingHeading ? placeFactLead({
+    name: place.name,
+    typeLabel: locationTypeLabelLower(place.locationType, 'место'),
+    altitudeM: place.safety.altitudeM,
+    coordGuessed: place.coordSource === 'geocoded' || place.coordSource === 'placeholder',
+    nearby: place.nearby,
+    access: accessSentences,
+  }) : null;
+  const accessText = (factLead?.access ?? accessSentences).join(' ');
+  const showWithdrawnNote = Boolean(place.descriptionWithdrawn) && !hasText && !landingHeading;
 
   // Блок 4: маршруты через место, в окрестностях, туры и соседние места.
   // Род связи (§4.1): «через место» — только размеченные точкой пути;
@@ -613,12 +627,13 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
             essence={place.essence}
             description={place.description}
             descriptionSource={place.descriptionSource}
-            descriptionWithdrawn={place.descriptionWithdrawn}
-            hideWithdrawnBanner={hideWithdrawnBanner}
             byModel={place.descriptionByModel}
             impression={place.descriptionImpression}
             placeId={place.id}
           />
+          {factLead?.lead && (
+            <p className="text-[15px] leading-relaxed text-[var(--text-primary)] break-words" data-place-fact-lead>{factLead.lead}</p>
+          )}
           {accessText && (
             <p className="text-[15px] leading-relaxed text-[var(--text-secondary)] break-words" data-place-access><PlaceLinkedText text={accessText} /></p>
           )}
@@ -657,6 +672,7 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
             Пройти сюда с компасом и GPS
           </a>
           <PlaceCoordSource source={place.coordSource} />
+          {showWithdrawnNote && <PlaceWithdrawnNote />}
           {placeFirst && <AvachHowAndWhen />}
         </Block>
 

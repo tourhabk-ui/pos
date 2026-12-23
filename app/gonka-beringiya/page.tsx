@@ -16,7 +16,7 @@ export default function Page() {
   return (
     <>
       <JsonLd data={beringiyaEventJsonLd()} />
-      <LandingPage slug={SLUG} afterLead={<BeringiyaStatus />} liveModifiedAt={BERINGIYA_2027_CHECKED} />
+      <LandingPage slug={SLUG} afterLead={<BeringiyaStatus />} liveModifiedAt={BERINGIYA_2027_CHECKED} factsCheckedAt={BERINGIYA_2027_CHECKED} />
     </>
   );
 }

@@ -18,6 +18,7 @@ import { CompactAfter, CompactBefore, CompactToc } from '@/components/landings/C
 import { liftSafety } from '@/lib/landings/compact';
 import { formatRecordDate, recordDateIso } from '@/lib/seo/record-modified';
 import { latestSnapshotIso } from '@/lib/seo/live-page-jsonld';
+import type { LandingLiveData } from '@/lib/landings/live-data-note';
 import { parseArticleMarkdown, faqFromBlocks, type Block } from '@/lib/articles/markdown';
 import { articleJsonLd } from '@/lib/articles/article-jsonld';
 import { isMonthLanding, monthLinks, MONTHS_HUB, relatedLandings, guideAnchor, type Landing } from '@/lib/landings/landings';
@@ -244,7 +245,7 @@ export function MonthsNav({ current }: { current?: string }) {
   );
 }
 
-export function LandingContent({ landing, tours, showH1 = true, beforeLead, afterLead, middle, withJsonLd = true, kuzmich = false, liveModifiedAt }: {
+export function LandingContent({ landing, tours, showH1 = true, beforeLead, afterLead, middle, withJsonLd = true, kuzmich = false, liveModifiedAt, factsCheckedAt, liveData }: {
   landing: Landing;
   tours: LandingBlockTour[] | null;
   /** H1 страницы — у своей страницы посадочной; у апгрейда H1 рисует страница. */
@@ -261,6 +262,10 @@ export function LandingContent({ landing, tours, showH1 = true, beforeLead, afte
   kuzmich?: boolean;
   /** Живая дата обновления (например, последний опрос KVERT) для dateModified и видимой строки свежести. */
   liveModifiedAt?: string | null;
+  /** День ручной сверки фактов, если он позже даты текста; видимая строка — только по нему. */
+  factsCheckedAt?: string | null;
+  /** Когда обновились живые данные страницы и какие; null — источник не ответил, подписи нет. */
+  liveData?: LandingLiveData | null;
 }) {
   const design = landingDesign(landing.slug);
   const reservedAnchors = relatedLandings(landing, 5).map(guideAnchor);
@@ -317,7 +322,10 @@ export function LandingContent({ landing, tours, showH1 = true, beforeLead, afte
         const effectiveLive = liveModifiedAt
           ? (latestSnapshotIso(recordDateIso(liveModifiedAt), recordDateIso(landing.dateModified ?? landing.date)) ?? landing.dateModified ?? landing.date)
           : null;
-        const shownDate = effectiveLive ?? landing.date;
+        // «Факты проверены» — только день ручной сверки. Свежая погода или сводка
+        // МЧС текст страницы не сверяют: у них своя подпись рядом (§0).
+        const shownDate = factsCheckedAt ?? landing.date;
+        const liveShown = liveData ? formatRecordDate(liveData.at) : null;
         return (
           <>
             {withJsonLd && <JsonLd data={landingJsonLd(effectiveLive ? { ...landing, dateModified: effectiveLive } : landing)} />}
@@ -328,6 +336,12 @@ export function LandingContent({ landing, tours, showH1 = true, beforeLead, afte
               <p className="text-xs text-[var(--text-muted)]" data-record-modified="">
                 Редакция Vedar · факты проверены{' '}
                 <time dateTime={recordDateIso(shownDate) ?? undefined}>{formatRecordDate(shownDate)}</time>
+                {liveData && liveShown && (
+                  <span data-live-updated="">
+                    {' '}· {liveData.label}{' '}
+                    <time dateTime={recordDateIso(liveData.at) ?? undefined}>{liveShown}</time>
+                  </span>
+                )}
               </p>
             )}
           </>

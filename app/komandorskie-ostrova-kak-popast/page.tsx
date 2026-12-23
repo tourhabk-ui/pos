@@ -22,7 +22,7 @@ export default function Page() {
     <>
       <JsonLd data={komandoryHowToJsonLd()} />
       <JsonLd data={komandoryDestinationJsonLd()} />
-      <LandingPage slug={SLUG} afterLead={<KomandoryContext />} liveModifiedAt={KOMANDORY_CHECKED} />
+      <LandingPage slug={SLUG} afterLead={<KomandoryContext />} liveModifiedAt={KOMANDORY_CHECKED} factsCheckedAt={KOMANDORY_CHECKED} />
     </>
   );
 }

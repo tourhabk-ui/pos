@@ -86,7 +86,7 @@ describe('связка с карточкой', () => {
     expect(card).toContain("import { composeAccessText } from '@/lib/places/access-text';");
     // Карточка v2 (макет Эскиза, 12.12): текст собирается в клиенте карточки и
     // рисуется в блоке «О месте и как добраться» — в первом HTML, без SSR-дыры.
-    expect(card).toMatch(/const accessText = composeAccessText\(\{[\s\S]*?\}\)\.join\(' '\)/);
+    expect(card).toMatch(/const accessSentences = composeAccessText\(\{[\s\S]*?\}\);/);
     expect(card).toMatch(/<Block title="О месте и как добраться"[\s\S]*?\{accessText\}/);
   });
 });

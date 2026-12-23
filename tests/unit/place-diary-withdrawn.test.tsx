@@ -15,7 +15,7 @@
  */
 import React from 'react';
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { render, screen, cleanup } from '@testing-library/react';
+import { render, cleanup } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -36,6 +36,7 @@ vi.mock('@/lib/ai/providers', () => ({
 vi.mock('@/lib/scraping/brightdata', () => ({ fetchViaBrightData: async () => null }));
 
 import PlaceDescription from '@/components/places/PlaceDescription';
+import PlaceWithdrawnNote from '@/components/places/PlaceWithdrawnNote';
 import { enrichDescriptions } from '@/app/api/admin/enrich-routes/route';
 import { recheckExistingReviews } from '@/lib/agents/kuzmich-place-enricher';
 import { descriptionVoice } from '@/lib/places/description-voice';
@@ -75,43 +76,17 @@ describe('миграция 1247', () => {
 
 describe('карточка места', () => {
   it('снятое описание — словами, не тишиной', () => {
-    render(<PlaceDescription name="Авачинский перевал" essence={null} description={null} descriptionWithdrawn placeId="p" />);
+    render(<PlaceWithdrawnNote />);
     expect(document.body.textContent).toMatch(/Описание этого места было написано не по источникам/);
-    expect(document.body.textContent).toMatch(/Факты ниже — из\s+данных платформы/);
+    expect(document.body.textContent).toMatch(/Факты в этом разделе — из\s+данных платформы/);
     // Обещания переписать нет (1310, «всю не правду»): переписывать сотни
     // снятых описаний некому, а работа, которой нет, — та же неправда.
     expect(document.body.textContent).not.toMatch(/переписываем/);
   });
 
-  it('переписали — строки о снятии нет, есть текст', () => {
-    render(<PlaceDescription name="Авачинский перевал" essence={null} description="Перевал между Авачинским и Корякским вулканами." descriptionWithdrawn placeId="p" />);
-    expect(document.body.textContent).not.toMatch(/написано не по источникам/);
-    expect(screen.getByText(/Перевал между Авачинским/)).toBeTruthy();
-  });
-
-  it('описания нет и не снимали — блока нет вовсе', () => {
+  it('описания нет — блока описания нет вовсе', () => {
     const { container } = render(<PlaceDescription name="X" essence={null} description={null} placeId="p" />);
     expect(container.textContent).toBe('');
-  });
-
-  it('при посадочной статье баннер «описание убрали» не показывается', () => {
-    const { container } = render(
-      <PlaceDescription name="Паратунка" essence={null} description={null} descriptionWithdrawn hideWithdrawnBanner placeId="p" />,
-    );
-    expect(container.textContent).toBe('');
-    expect(container.textContent).not.toMatch(/написано не по источникам/);
-  });
-
-  it('строка о снятии описания доезжает до карточки (блок «О месте и как добраться»)', () => {
-    const src = readFileSync(join(ROOT, 'app/places/[id]/_PlaceDetailClient.tsx'), 'utf-8');
-    expect(src).toMatch(/hideWithdrawnBanner = Boolean\(landingHeading\)/);
-    expect(src).toMatch(/hideWithdrawnBanner=\{hideWithdrawnBanner\}/);
-    expect(src).toMatch(/descriptionWithdrawn=\{place\.descriptionWithdrawn\}/);
-    const aboutAt = src.indexOf('title="О месте и как добраться"');
-    const descAt = src.indexOf('<PlaceDescription');
-    expect(aboutAt).toBeGreaterThan(0);
-    expect(descAt).toBeGreaterThan(aboutAt);
-    expect((src.match(/<PlaceDescription/g) ?? []).length).toBe(1);
   });
 
   it('загрузчик карточки отдаёт признак снятия, а сам текст — нет', () => {
