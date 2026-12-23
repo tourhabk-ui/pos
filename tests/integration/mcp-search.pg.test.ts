@@ -288,6 +288,11 @@ withPg('места по вопросу Кузьмича (lib/kuzmich/place-knowl
          ('kp-cabin', 'Аппарель Пробновская', NULL, 53.2, 158.7, 'other', TRUE, 'external', NULL, NOW()),
          ('kp-word', 'Пробная стоянка', 'Рядом вулкан.', 53.2, 158.9, 'other', TRUE, 'external', NULL, NOW())`,
     );
+    await pool.query(
+      `INSERT INTO kamchatka_routes (id, category, title, description, is_visible) VALUES
+         (gen_random_uuid(), 'trekking', 'Восхождение на вулкан Пробновский', 'Подъём к кратеру.', TRUE),
+         (gen_random_uuid(), 'trekking', 'Старая тропа на вулкан Пробновский', 'Скрытая запись.', FALSE)`,
+    );
   }, 300_000);
 
   afterAll(async () => {
@@ -316,6 +321,17 @@ withPg('места по вопросу Кузьмича (lib/kuzmich/place-knowl
     const { places } = await find('Хочу завтра на Пробновского вулкана склон, что взять?');
     // По алфавиту раньше стоит «Аппарель Пробновская»: выше вулкан ставит слово «вулкан».
     expect(namedProbn(places.map((p) => p.name))).toEqual(['Вулкан Пробновский', 'Аппарель Пробновская']);
+  });
+
+  it('все слова вопроса нашлись — место и маршрут с описанием, скрытого маршрута нет', async () => {
+    const { text, places } = await find('Расскажи про вулкан Пробновский');
+    expect(places.map((p) => p.name)).toEqual(['Вулкан Пробновский']);
+    expect(text).toContain('- маршрут «Восхождение на вулкан Пробновский» — Подъём к кратеру.');
+    expect(text).not.toContain('Старая тропа');
+  });
+
+  it('ничего не нашлось — пусто, а не отказ справочника', async () => {
+    expect(await find('такогоместанебывает')).toEqual({ text: '', places: [] });
   });
 
   it('вопрос не о местах и пустой каталог вида — пусто, а не чужие места', async () => {
