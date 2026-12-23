@@ -49,7 +49,7 @@ describe('kvert-acc: отказ ленты VONA', () => {
     const body = await res.json();
     expect(body.success).toBe(false);
     expect(body.error).toBe('KVERT: сводка записана (18), лента бюллетеней VONA не прочитана — лента VONA не ответила');
-    expect(recordCronRun).toHaveBeenCalledWith('kvert-acc', expect.any(Number), 'failed', { error: body.error });
+    expect(recordCronRun).toHaveBeenCalledWith('kvert-acc', expect.any(Number), 'failed', { error: body.error, metadata: { vona: body.vona } });
   });
 
   it('отдельные недочитанные выпуски — не отказ: названы в теле, прогон зелёный', async () => {
@@ -57,13 +57,13 @@ describe('kvert-acc: отказ ленты VONA', () => {
     const res = await GET(req);
     expect(res.status).toBe(200);
     expect((await res.json()).vona.failed).toEqual([168]);
-    expect(recordCronRun).toHaveBeenCalledWith('kvert-acc', expect.any(Number), 'success', { items: 18 });
+    expect(recordCronRun).toHaveBeenCalledWith('kvert-acc', expect.any(Number), 'success', { items: 18, metadata: { vona: { ...OK.vona, failed: [168] } } });
   });
 
   it('лента прочитана — успех считается сопоставленными, как раньше', async () => {
     syncKvertAcc.mockResolvedValueOnce(OK);
     const res = await GET(req);
     expect(res.status).toBe(200);
-    expect(recordCronRun).toHaveBeenCalledWith('kvert-acc', expect.any(Number), 'success', { items: 18 });
+    expect(recordCronRun).toHaveBeenCalledWith('kvert-acc', expect.any(Number), 'success', { items: 18, metadata: { vona: OK.vona } });
   });
 });
