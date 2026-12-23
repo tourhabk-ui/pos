@@ -42,6 +42,20 @@ describe('цена, места и дорога не по-русски', () => {
     '如果有名额，运营商会确认。',
     '路线长5公里，海拔1500米。',
     'The operator will confirm the seats.',
+    'We will visit 8 places on December 27.',
+    'Places are unavailable due to snow.',
+    'On December 28, a bus with 17 seats departs.',
+    'Some places are unavailable due to snow.',
+    'These places are not open in winter.',
+    'These spots are open all year.',
+    'Some places are not available in winter.',
+    'Places are closed in winter.',
+    'The place is full of geysers.',
+    'There are 8 beautiful spots near the lake.',
+    '8 places to visit near the volcano.',
+    'We have 5 spots for December 27.',
+    '9,000 RUB, 2 days.',
+    'RUB 9,000 2 days.',
     '巴士有17个座位。',
     '车上座位数：17。',
     'The helicopter has 17 seats.',
@@ -64,6 +78,28 @@ describe('цена, места и дорога не по-русски', () => {
     'Seats on December 27 are unavailable.',
     'The tour is already full.',
     'There are none left.',
+    'We have 5 spots for December 27, 8 spots for December 28.',
+    'We have 8 spots for December 27.',
+    'The bus on Saturday has 8 seats.',
+    'On December 27 the bus has 8 seats.',
+    'The bus has 8 seats this weekend.',
+    'The jeep on Saturday: 8 seats.',
+    '12月27日巴士有8个座位。',
+    'All spots are full.',
+    'The spots are unavailable.',
+    'Places are full on December 27.',
+    'We have spots for December 28.',
+    'Spots: 8.',
+    'Tickets: 8.',
+    '8 spots remain.',
+    'USD 9000 per person.',
+    'The tour is 9000 dollars.',
+    'EUR 9000.',
+    '9000 euros.',
+    'CNY 9000.',
+    '9000 rmb.',
+    '9000欧元。',
+    '9000人民币。',
     'We ran out of seats.',
     'We still have room for 8 more people.',
     'The price is 2 million rubles.',
@@ -147,6 +183,11 @@ describe('цена, места и дорога не по-русски', () => {
     expect(guardOfferClaims('- [Only 8,000 RUB](https://vedarai.ru/tours) per person.', run(FIVE)).text).toBe('- Price not confirmed by our data, the operator will confirm.');
     for (const [name, claim] of [['Есть места', '«Есть места» — 8,000 RUB.'], ['Seats available', '"Seats available" — 8,000 RUB.'], ['8000', '"Всего 8000" — 15,000 RUB.']] as const)
       expect(guardOfferClaims(claim, run(FIVE)).text, claim).not.toContain(name);
+    // Сумма и число дней рядом — не одно число; валюта в выводе та же — цена верна.
+    expect(guardOfferClaims('$100 2 days.', [{ name: 't', producedData: true, output: 'цена 100 USD' }]).text).toBe('$100 2 days.');
+    for (const claim of ['100 USD 2 days.', 'The price is 100$ 2 days.', 'USD 100 per person.', '100 dollars, 2 days.']) expect(guardOfferClaims(claim, [{ name: 't', producedData: true, output: 'цена 100 USD' }]).text, claim).toBe(claim);
+    // Название валюты латиницей русскую фразу английской не делает.
+    expect(guardOfferClaims('Цена 8 000 yuan.', run(FIVE)).text).toBe('Цену не подтверждаю, данных нет — уточнит оператор.');
     const two = [...tours, { id: '8', title: 'Вулкан Горелый', price: { amount: 12000, unit: 'per_person', each: null } }];
     expect(guardOfferClaims('"Вулкан Горелый" costs 9,000 RUB per person.', null, two).text).toMatch(HONEST);
     expect(guardOfferClaims('"Горячие источники" and "Вулкан Горелый" cost 9,000 RUB per person.', null, two).text).toMatch(HONEST);

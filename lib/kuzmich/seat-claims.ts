@@ -153,7 +153,9 @@ const KIND_BEFORE_RE = /(?<![а-яё])(?!больше\s|свободн|дост�
 /** «5 мест» без «есть» и «свободно» — о турах, если рядом дата, тур или группа и ничего ниже не сказано. */
 const BARE_COUNT_RE = new RegExp(`^${COUNT}\\s+${SEATS}$`, 'i');
 /** «Автобус на 17 мест», «Ford Transit, 17 мест» — вместимость. */
-const CAPACITY_BEFORE_RE = /(?<![а-яё])(?:на|до|из|по)\s+$|(?<![а-яё])(?:машин|автобус|микроавтобус|авто(?!бус)|джип(?!-)|внедорожник|минив[эе]н|вездеход|катер|лодк|вертол[её]т)(?!н)[а-яё]*(?:(?!\sна\s+(?:\d|выходн|завтра|сегодня))[^.;])*$|[a-z]{3,}[^.;]*$/i;
+const CAPACITY_BEFORE_RE = /(?<![а-яё])(?:на|до|из|по)\s+$|[a-z]{3,}[^.;]*$/i;
+/** «В автобусе 20 мест» — вместимость; назван день («в автобусе 5 мест в субботу», «джип 27 декабря: 5 мест») — места в туре. */
+const VEHICLE_BEFORE_RE = /(?<![а-яё])(?:машин|автобус|микроавтобус|авто(?!бус)|джип(?!-)|внедорожник|минив[эе]н|вездеход|катер|лодк|вертол[её]т)(?!н)[а-яё]*[^.;]*$/i;
 /** «Открой 5 августа, 4 места» — фраза для оператора. */
 const ORDER_RE = /(?<![а-яё])(?:откро(?:й|йте)|открыть|добавь(?:те)?)(?![а-яё])/i;
 /** «Посмотрим 5 мест», «в программе 5 мест» — места на карте. */
@@ -207,7 +209,8 @@ function isClaim(sentence: string, { start, end, text }: SeatClaim): boolean {
   if (NAMED_RE.test(text) && !HELD_RE.test(text) && !NONE_WORD_RE.test(text) && (!SEAT_AFTER_RE.test(after) || maybeOnMap)) return false;
   const about = ABOUT_TOUR_RE.test(`${before} ${after}`);
   if (BARE_COUNT_RE.test(text)) {
-    if (maybeOnMap || CLOSED_AFTER_RE.test(after) || ORDER_RE.test(before) || CAPACITY_BEFORE_RE.test(before) || VISIT_RE.test(clauseBefore + clauseAfter)) return false;
+    if (maybeOnMap || CLOSED_AFTER_RE.test(after) || ORDER_RE.test(before) || CAPACITY_BEFORE_RE.test(before)
+      || (VEHICLE_BEFORE_RE.test(before) && !DATED_RE.test(clauseBefore + text + clauseAfter) && !DATED_RE.test(VEHICLE_BEFORE_RE.exec(before)![0])) || VISIT_RE.test(clauseBefore + clauseAfter)) return false;
     return about || (ALONE_RE.test(before) && /^\s*[.!]?\s*$/.test(after));
   }
   // «Мест много», «мест мало» без «ещё», «мест не нашлось» — без даты о карте, а не о туре.
