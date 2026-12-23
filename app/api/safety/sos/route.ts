@@ -1,42 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { z } from 'zod';
 import { query } from '@/lib/database';
 import { verifyAuth } from '@/lib/auth';
 import { classifySosOrigin } from '@/lib/safety/sos-origin';
 import { escapeLine } from '@/lib/text/escape-html';
-import { oneLine } from '@/lib/security/one-line';
 import { decodeHtmlEntities } from '@/lib/html/entities';
+import { clip, lostContent, readSosSignal } from './intake';
 
 export const dynamic = 'force-dynamic';
 
 // Rate limit: 1 SOS per 10 minutes per IP (in-memory, не блокируем при сбое Redis)
 const rateLimitMap = new Map<string, number>();
 const RATE_LIMIT_MS = 10 * 60 * 1000;
-
-// .nullish(), а не .optional(): /sos шлёт {lat: null, lng: null, accuracy: null,
-// tourist_name: null, tourist_phone: null} при отказе GPS и пустых полях, а
-// офлайн-очередь и SW досылают ровно это тело. С .optional() сервер отвечал
-// 400 «expected string, received null», и сигнал не доходил ни в БД, ни в
-// Telegram — турист видел «Сохранено — отправим при появлении сети».
-//
-// Имя, телефон, тип и узел приводятся к одной строке, а не проверяются: сигнал
-// из-за переноса в имени не отвергается никогда. Сообщение в базе остаётся
-// таким, каким его написал человек.
-const SOSSchema = z.object({
-  latitude:       z.number().min(-90).max(90).nullish(),
-  longitude:      z.number().min(-180).max(180).nullish(),
-  lat:            z.number().min(-90).max(90).nullish(),
-  lng:            z.number().min(-180).max(180).nullish(),
-  accuracy:       z.number().nullish(),
-  message:        z.string().max(500).nullish(),
-  emergency_type: z.string().overwrite(oneLine).nullish(),
-  sessionId:      z.string().nullish(),
-  tourist_name:   z.string().overwrite(oneLine).max(120).nullish(),
-  tourist_phone:  z.string().overwrite(oneLine).max(30).nullish(),
-  // Поля mesh-ретрансляции — проставляются узлом-ретранслятором
-  source:         z.enum(['direct', 'mesh_relay']).nullish(),
-  relayed_by:     z.string().overwrite(oneLine).max(64).nullish(),
-});
 
 /**
  * Тот же текст без разметки — для повтора, если Telegram её не принял.
@@ -92,32 +66,32 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  // Негодное поле сигнал не отвергает — правило в ./intake (23.12). Тело может
+  // быть пустым; тело, которое не прочиталось как JSON, уходит дежурному началом
+  // текста: в оборванном сигнале могли остаться координаты.
   let rawBody: unknown;
-  try {
-    rawBody = await request.json();
-  } catch {
-    // Тело может быть пустым — это допустимо для SOS
-    rawBody = {};
+  const bodyText = await request.text().catch(() => '');
+  if (bodyText.trim() === '') rawBody = {};
+  else {
+    try {
+      rawBody = JSON.parse(bodyText);
+    } catch {
+      rawBody = bodyText;
+    }
   }
-
-  const validationResult = SOSSchema.safeParse(rawBody);
-  if (!validationResult.success) {
-    return NextResponse.json(
-      { success: false, error: validationResult.error.issues[0]?.message || 'Ошибка валидации' },
-      { status: 400 }
-    );
+  const { signal, point, lost } = readSosSignal(rawBody);
+  if (lost.length) {
+    // Только имена полей: что именно пришло, может быть телефоном человека.
+    console.error('[safety/sos] не разобрано в сигнале:', lost.map((l) => l.label).join(', '));
   }
 
   const {
-    latitude, longitude, lat, lng, accuracy,
-    message, emergency_type, sessionId,
+    accuracy, message, emergency_type, sessionId,
     tourist_name, tourist_phone,
     source, relayed_by,
-  } = validationResult.data;
+  } = signal;
 
-  // Принимаем оба соглашения: latitude/longitude и lat/lng
-  const finalLat = latitude ?? lat;
-  const finalLng = longitude ?? lng;
+  const { lat: finalLat, lng: finalLng } = point;
   const finalSource = source ?? 'direct';
 
   // Что известно об ИСТОЧНИКЕ сигнала. Приём это не меняет ни в одном
@@ -129,10 +103,11 @@ export async function POST(request: NextRequest) {
     referer: request.headers.get('referer'),
     userAgent,
     source: finalSource,
-    sessionId: sessionId ?? null,
+    sessionId,
     lat: finalLat, lng: finalLng,
     touristName: tourist_name, touristPhone: tourist_phone,
     emergencyType: emergency_type, message,
+    unreadContent: lostContent(lost),
   });
 
   // Логируем в БД (source/relayed_by — добавлены миграцией 678).
@@ -151,13 +126,16 @@ export async function POST(request: NextRequest) {
       `INSERT INTO sos_events
          (user_id, session_id, lat, lng, accuracy, ip_address, user_agent,
           message, emergency_type, tourist_name, tourist_phone, source, relayed_by,
-          origin_class)
-       VALUES ($1,$2,$3,$4,$5,$6::inet,$7,$8,$9,$10,$11,$12,$13,$14)
+          origin_class, notes)
+       VALUES ($1,$2,$3,$4,$5,$6::inet,$7,$8,$9,$10,$11,$12,$13,$14,$15)
        RETURNING id::text AS id`,
+      // В notes — только имена полей: удаление аккаунта эту колонку не стирает
+      // (lib/account/erase).
       [userId, sessionId, finalLat, finalLng, accuracy, ip, userAgent,
-       message ?? null, emergency_type ?? null,
-       tourist_name ?? null, tourist_phone ?? null,
-       finalSource, relayed_by ?? null, origin.klass]
+       message, emergency_type,
+       tourist_name, tourist_phone,
+       finalSource, relayed_by, origin.klass,
+       lost.length ? `Не разобрано в сигнале: ${lost.map((l) => l.label).join(', ')}` : null]
     );
     eventId = inserted.rows[0]?.id ?? null;
     if (eventId) setRateLimit(rateLimitKey);
@@ -177,10 +155,13 @@ export async function POST(request: NextRequest) {
   const chatId = process.env.TELEGRAM_ADMIN_CHAT_ID || process.env.TELEGRAM_CHAT_ID;
   let notified = false;
   if (botToken && chatId) {
-    const loc = finalLat && finalLng
+    // Одна уцелевшая половина точки места не даёт, но «нет координат» — неправда.
+    const loc = finalLat !== null && finalLng !== null
       ? `${finalLat.toFixed(5)}, ${finalLng.toFixed(5)}`
-      : 'нет координат';
-    const mapsLink = finalLat && finalLng
+      : finalLat !== null ? `только широта ${finalLat.toFixed(5)}`
+        : finalLng !== null ? `только долгота ${finalLng.toFixed(5)}`
+          : 'нет координат';
+    const mapsLink = finalLat !== null && finalLng !== null
       ? `https://www.google.com/maps?q=${finalLat},${finalLng}`
       : '';
     // Всё, что прислал человек или его сеть, — через escapeLine: сообщение
@@ -202,7 +183,8 @@ export async function POST(request: NextRequest) {
       mapsLink ? `🗺 <a href="${mapsLink}">Открыть на карте</a>` : '',
       `⚠️ Тип: ${h(emergency_type || 'не указан')}`,
       message       ? `💬 Сообщение: ${h(message)}`   : '',
-      `🌐 IP: ${h(ip)}`,
+      lost.length ? `Не разобрано в сигнале: ${h(lost.map((l) => `${l.label} — прислано «${l.raw}»`).join('; '))}` : '',
+      `🌐 IP: ${h(clip(ip, 64))}`,
       // Без этой строки тревога про слепую пробу эндпоинта выглядит ровно
       // как тревога про человека в беде, и человек приучается пролистывать
       // обе. Класс — не приговор: сигнал принят и остаётся висеть в любом

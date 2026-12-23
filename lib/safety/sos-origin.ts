@@ -92,6 +92,11 @@ export interface SosOriginEvidence {
   touristPhone: string | null | undefined;
   emergencyType: string | null | undefined;
   message: string | null | undefined;
+  /**
+   * О себе или о беде человек что-то прислал, но прочитать это не вышло (телефон
+   * не строкой, широта за пределами). «Ни единого поля» про такой сигнал неправда.
+   */
+  unreadContent?: boolean;
 }
 
 export interface SosOrigin {
@@ -143,6 +148,7 @@ export function classifySosOrigin(e: SosOriginEvidence): SosOrigin {
   if (hasText(e.emergencyType)) content.push('тип ситуации');
   if (hasText(e.message)) content.push('сообщение');
   if (hasText(e.sessionId)) content.push('идентификатор сессии');
+  if (e.unreadContent) content.push('данные, которые не разобрались');
   signals.push(...content);
 
   // «SOS не с Камчатки» — признак настоящий, но судить им можно ТОЛЬКО по
