@@ -171,7 +171,7 @@ const kvert = (name: string, place: string, acc: string, ashM: number | null = n
   observed_at: '2026-10-09T00:00:00Z', polled_at: '2026-10-15T00:00:00Z',
 });
 const INPUT: VolcanoInput = {
-  vona: { latest: 163, latestIssued: { number: 163, issuedAt: '2026-10-05T21:00:00Z', volcano: 'Шивелуч' }, failed: [], truncated: false, error: null },
+  vona: { latest: 163, latestIssued: { number: 163, issuedAt: '2026-10-05T21:00:00Z', volcano: 'Шивелуч' }, failed: [], truncated: false, error: null, readAt: '2026-10-15T00:00:00Z' },
   kvert: [kvert('SHEVELUCH', 'Шивелуч', 'orange', 12000), kvert('AVACHINSKY', 'Авачинский', 'green')],
   kfegsDate: '2026-10-15',
   kfegs: [],

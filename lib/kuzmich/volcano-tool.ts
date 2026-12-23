@@ -64,6 +64,8 @@ export interface VonaFeed {
   failed: number[];
   truncated: boolean;
   error: string | null;
+  /** Конец прогона, который читал ленту. */
+  readAt: string;
 }
 
 export interface VolcanoInput {
@@ -218,6 +220,19 @@ function vonaPhrase(vona: VonaFeed | null | undefined): { text: string; ok: bool
   };
 }
 
+/**
+ * Итог ленты относится к записанным строкам, только если их писал тот же
+ * прогон. Ручной синк и правка кода из админки, а также сорвавшийся прогон
+ * переписывают строки без записи об итоге: тогда он — не про них.
+ */
+function vonaOfRows(vona: VonaFeed | null | undefined, polledMs: number): VonaFeed | null {
+  if (!vona) return null;
+  const readMs = Date.parse(vona.readAt);
+  if (!Number.isFinite(readMs)) return null;
+  // Минута — на расхождение часов приложения и базы.
+  return Number.isFinite(polledMs) && polledMs > readMs + 60_000 ? null : vona;
+}
+
 /** Состояние источников — первой строкой, чтобы «повышенных нет» читалось в своём контексте. */
 function sourcesLine(input: VolcanoInput, nowMs: number): { text: string; complete: boolean } {
   const parts: string[] = [];
@@ -241,7 +256,7 @@ function sourcesLine(input: VolcanoInput, nowMs: number): { text: string; comple
     else if (isVolcanoObservationStale(latest, nowMs)) { parts.push(`KVERT: последнее наблюдение ${ruDate(latest)} — устарело${poll}`); complete = false; }
     else {
       // Опрос встал — о ленте говорить нечего: её итог того же возраста.
-      const vona = pollStale ? { text: '', ok: false } : vonaPhrase(input.vona);
+      const vona = pollStale ? { text: '', ok: false } : vonaPhrase(vonaOfRows(input.vona, polledMs));
       if (!vona.ok) complete = false;
       parts.push(
         `KVERT: ${input.kvert.length} вулканов, самое свежее наблюдение ${ruDate(latest)} (у каждого вулкана своя дата — в его строке)${poll}${vona.text}`,
@@ -391,8 +406,8 @@ const vonaRunSchema = z.object({
 /** Итог ленты VONA из журнала последнего прогона kvert-acc. null — не знаем. */
 export async function loadVonaFeed(): Promise<VonaFeed | null> {
   try {
-    const { rows } = await pool.query<{ vona: unknown }>(
-      `SELECT metadata->'vona' AS vona
+    const { rows } = await pool.query<{ vona: unknown; read_at: string }>(
+      `SELECT metadata->'vona' AS vona, ended_at::text AS read_at
          FROM agent_run_history
         WHERE agent_id = 'kvert-acc' AND jsonb_typeof(metadata->'vona') = 'object'
         ORDER BY ended_at DESC
@@ -405,7 +420,7 @@ export async function loadVonaFeed(): Promise<VonaFeed | null> {
       return null;
     }
     const v = p.data;
-    return { latest: v.latest, latestIssued: v.latestIssued ?? null, failed: v.failed, truncated: v.truncated ?? false, error: v.error ?? null };
+    return { latest: v.latest, latestIssued: v.latestIssued ?? null, failed: v.failed, truncated: v.truncated ?? false, error: v.error ?? null, readAt: rows[0].read_at };
   } catch (err) {
     console.error('[volcano-tool] итог ленты VONA не прочитан:', err instanceof Error ? err.message : err);
     return null;

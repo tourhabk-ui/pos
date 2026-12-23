@@ -105,7 +105,7 @@ describe('get_weather: исполнитель', () => {
 });
 
 const NOW = Date.parse('2026-09-25T06:00:00Z');
-const VONA: VonaFeed = { latest: 160, latestIssued: { number: 160, issuedAt: '2026-09-22T03:00:00Z', volcano: 'Шивелуч' }, failed: [], truncated: false, error: null };
+const VONA: VonaFeed = { latest: 160, latestIssued: { number: 160, issuedAt: '2026-09-22T03:00:00Z', volcano: 'Шивелуч' }, failed: [], truncated: false, error: null, readAt: '2026-09-25T05:17:10Z' };
 const FRESH: VolcanoInput = {
   vona: VONA,
   kvert: [
@@ -249,6 +249,8 @@ describe('get_volcano_status: момент нашего опроса KVERT (#231
       expect(say(b)).toContain('Не все источники проверены');
     }
     expect(say(bad[4])).toContain('не прочитаны № 159');
+    // Строки переписаны позже (ручной синк из админки) — итог не про них.
+    expect(say({ ...VONA, readAt: '2026-09-25T04:00:00Z' })).not.toContain('всё ещё в силе');
   });
 
   it('момент опроса — по самой свежей строке: вулкан, выпавший из выпуска, его не старит', () => {

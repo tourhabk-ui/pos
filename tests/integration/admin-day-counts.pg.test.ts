@@ -1026,7 +1026,7 @@ withPg('числа суток в админке', () => {
     expect(await loadVonaFeed()).toBeNull();
     const latestIssued = { number: 201, issuedAt: '2026-12-15T20:00:00.000Z', volcano: 'Шивелуч' };
     await run(60, { vona: { latest: 201, latestIssued, read: 1, newer: 0, applied: [], failed: [], truncated: false } });
-    expect(await loadVonaFeed()).toEqual({ latest: 201, latestIssued, failed: [], truncated: false, error: null });
+    expect(await loadVonaFeed()).toEqual({ latest: 201, latestIssued, failed: [], truncated: false, error: null, readAt: expect.any(String) });
     await run(1, { vona: { latest: null, read: 0, newer: 0, applied: [], failed: [], error: 'лента VONA не ответила' } });
     expect((await loadVonaFeed())?.error).toBe('лента VONA не ответила');
   });
