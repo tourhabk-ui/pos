@@ -8,9 +8,10 @@
  * как проверенную.
  *
  * Правило: опора места — тур, названный в этой же строке до него; в строках
- * ниже — последний названный, пока текст продолжает его («Цена: …»), а не
- * начинает следующий пункт. Непонятно, о каком туре речь, — опоры нет, и сторож
- * говорит «не подтверждаю».
+ * ниже — последний названный, только пока идут его поля («Цена: …», «Мест: …»)
+ * или подпункты с отступом. Обычная фраза ниже говорит о чём угодно и чужой
+ * опоры не берёт; исключение — ответ, где назван один тур. Непонятно, о каком
+ * туре речь, — опоры нет, и сторож говорит «не подтверждаю».
  *
  * Чистый модуль. Сторож: tests/unit/offer-scope.test.ts.
  */
@@ -31,8 +32,11 @@ export interface OfferScope {
 interface Segment { start: number; evidence: string }
 
 const LIST_ITEM = /^(\s*)(?:[-•–*]|\d+[.)])\s+/;
-/** Пункт под названием тура, который говорит о нём же. */
-const DETAIL = /^(?:цен|стоим|стоит|мест|налич|свободн|когда|дат|ближайш|длительн|продолжит|сезон|выезд|вход|включ|что\s+вход|оператор|компани)/i;
+/**
+ * Поле тура под его названием: подпись и сразу значение — «Цена: 9 000 ₽»,
+ * «Свободно 4», «Места — есть». «Места в гостинице…» — уже не поле.
+ */
+const DETAIL = /^(?:цена|стоимость|стоит|свободно|свободных\s+мест|мест[ао]?|наличие(?:\s+мест)?|дат[аы]|ближайш[а-яё]+\s+(?:дата|выезд)|выезд|сезон|длительность|продолжительность|компания|оператор|включено|что\s+входит)\s*(?:[:—–-]|(?:от\s+)?\d)/i;
 const indentOf = (line: string): number => /^\s*/.exec(line)![0].length;
 
 export function offerScope(answer: string, tours: readonly OfferTour[]): OfferScope {
@@ -55,9 +59,13 @@ export function offerScope(answer: string, tours: readonly OfferTour[]): OfferSc
 
     if (mentions.length === 0) {
       const item = LIST_ITEM.exec(line);
-      const goesOn = !/«[^»]+»/.test(line)
-        && (!item || (mentionIndent >= 0 && indentOf(line) > mentionIndent) || DETAIL.test(line.slice(item[0].length)));
+      const goesOn = !/«[^»]+»/.test(line) && (
+        (mentionIndent >= 0 && indentOf(line) > mentionIndent)
+        || DETAIL.test(line.slice(item ? item[0].length : indentOf(line)))
+        || (only !== '' && !item)
+      );
       if (!goesOn) current = '';
+      else if (only) current = only;
       return [{ start: 0, evidence: current }];
     }
 

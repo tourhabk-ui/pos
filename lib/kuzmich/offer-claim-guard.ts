@@ -63,12 +63,18 @@ function priceBacked(sentence: string, evidence: string): boolean {
   return claimed.every((n) => have.has(n));
 }
 
+/** Окно дат между «мест» и «нет»: «с 26.12 по 27.12», «на выходные». */
+const SEATS_WINDOW = String.raw`(?:\s+(?:с|на|в|по)\s(?:[^\n|,;:.—]|(?<=\d)\.(?=\d)){0,40}?)?`;
 /**
- * «Свободн…» в опоре, которое мест не обещает: «Мест: нет свободных»,
- * «свободных мест с … по … нет», «все даты свободны для заявки оператору».
- * До 23.12 любое из них подтверждало фразу «есть места».
+ * «Мест нет» — в ответе и в опоре: «Мест: нет свободных», «нет свободных мест»,
+ * «свободных мест с 1 по 7 января нет». Между «мест» и «нет» — только окно дат:
+ * «свободных мест на 5 января: 4, трансфера нет» — места есть (ревью #4531).
  */
-const NOT_FREE_RE = /нет\s+свободн[а-яё]*|свободн[а-яё]*\s+мест[^\n|]{0,80}?\s+нет(?![а-яё])|дат[а-яё]*(?:\s+сезона)?\s+свободн[а-яё]*\s+для\s+заявк[а-яё]*/g;
+const NO_SEATS = String.raw`нет\s+свободн[а-яё]*(?:\s+мест)?|нет\s+мест|мест:?\s+нет(?:\s+свободн[а-яё]*)?|мест${SEATS_WINDOW}\s+нет(?![а-яё])|мест:\s*0(?!\d)|мест[а-яё]*\s+законч[а-яё]*|группа\s+набрана`;
+/** «Все даты свободны для заявки оператору» — мест не обещает: их подтверждает он. */
+const FREE_TO_ASK = String.raw`дат[а-яё]*(?:\s+сезона)?\s+свободн[а-яё]*\s+для\s+заявк[а-яё]*`;
+const NO_SEATS_RE = new RegExp(NO_SEATS, 'i');
+const NOT_FREE_RE = new RegExp(`(?:свободн[а-яё]*\\s+)?(?:${NO_SEATS})|${FREE_TO_ASK}`, 'gi');
 
 function availBacked(sentence: string, evidence: string): boolean {
   const claim = sentence.match(AVAIL_RE);
@@ -76,8 +82,8 @@ function availBacked(sentence: string, evidence: string): boolean {
   if (!evidence) return false;
   const token = claim[1].toLowerCase();
   const ev = evidence.toLowerCase();
-  if (/нет|законч/.test(token)) return /мест\s*нет|мест:\s*нет|нет\s*мест|свободн[а-яё]*\s+мест нет|места\s+законч/.test(ev);
-  if (/набрана/.test(token)) return /набрана|мест нет|нет мест/.test(ev);
+  // «Нет свободных мест» находится по словам «свободных мест», но говорит обратное.
+  if (NO_SEATS_RE.test(sentence)) return NO_SEATS_RE.test(ev);
   if (/набор\s+открыт|есть\s+места|свободн/.test(token) || /остал/.test(token)) {
     return /есть\s+места|свободн|набор\s+открыт|мест[а-яё]*:?\s+[1-9]|(?<!\d)[1-9]\d*[^\n.]{0,12}мест/.test(ev.replace(NOT_FREE_RE, ' '));
   }
@@ -152,7 +158,10 @@ function replaceUnbackedPrices(sentence: string, evidence: string): string {
 }
 
 function replaceUnbackedSeats(sentence: string): string {
-  return sentence.replace(new RegExp(AVAIL_RE.source, 'gi'), OFFER_SEATS_LINE);
+  // Отрицание уходит вместе с местами: «нет свободных мест» не должно
+  // превратиться в «нет наличие мест не подтверждаю».
+  const said = new RegExp(`(?:(?<![а-яё])нет\\s+)?${AVAIL_RE.source}(?:${SEATS_WINDOW}\\s+нет(?![а-яё]))?`, 'gi');
+  return sentence.replace(said, OFFER_SEATS_LINE);
 }
 
 function redactSentence(sentence: string, evidence: string): { text: string; removed: boolean } {
