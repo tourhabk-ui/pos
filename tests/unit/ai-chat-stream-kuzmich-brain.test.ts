@@ -57,7 +57,7 @@ const aiChatAgentLoopMock = vi.fn();
 const catalogMock = vi.fn().mockResolvedValue(null);
 vi.mock('@/lib/kuzmich/core', async () => ({
   // Сборка данных хода — заглушкой: настоящую держит kuzmich-same-facts-all-surfaces.
-  ...(await import('../helpers/kuzmich-turn-stub')).kuzmichTurnStub('KUZMICH_PERSONA'),
+  ...(await import('../helpers/kuzmich-turn-stub')).kuzmichTurnStub('KUZMICH_PERSONA', [{ id: 'p1', name: 'Верхне-Паратунские источники', url: 'https://vedarai.ru/places/verhne-paratunskie' }]),
   aiChatAgentLoop: (...a: unknown[]) => aiChatAgentLoopMock(...a),
   loadTourCatalogEntries: () => catalogMock(),
   KUZMICH_SYSTEM: 'KUZMICH_PERSONA',
@@ -156,13 +156,15 @@ describe('POST /api/ai/chat-stream — мозг Кузьмича', () => {
     const line = 'ID45: "Малкинские дикие горячие источники" — Малки тип:thermal 6 ч 9 000 ₽ за человека | Оп: Лагуна Экспедиция';
     catalogMock.mockResolvedValue({ text: line, entries: new Map([['45', { line, price: { amount: 9000, unit: 'per_person', each: null } }]]) });
     findToursByIdsMock.mockResolvedValue([{ id: 45, slug: 'malki', title: 'Малкинские дикие горячие источники', base_price: '9000.00' }]);
-    const said = '**Есть** «Малкинские дикие горячие источники» — 9 000 ₽ за человека.';
+    const said = '**Есть** «Малкинские дикие горячие источники» — 9 000 ₽ за человека. Рядом Верхне-Паратунские источники.';
+    const place = '[Верхне-Паратунские источники](/places/verhne-paratunskie)';
     const linked = '«[Малкинские дикие горячие источники](/catalog/tours/malki)» — 9 000 ₽ за человека.';
 
     aiChatAgentLoopMock.mockResolvedValue(null);
     callAIWithModelDirectMock.mockResolvedValue(said);
     const backup = (await readSSE(await POST(postReq({ message: 'Горячие источники на выходные' })))).find((e) => e.type === 'end');
     expect(backup?.finalResponse).toContain(`Есть ${linked}`);
+    expect(backup?.finalResponse).toContain(place);
     const sent = callAIWithModelDirectMock.mock.calls[0]![0] as Array<{ content: string }>;
     expect(sent[0]!.content).toMatch(/^KUZMICH_PERSONA/);
     expect(sent[0]!.content).not.toContain('LEGACY_PROMPT');
@@ -173,6 +175,19 @@ describe('POST /api/ai/chat-stream — мозг Кузьмича', () => {
     });
     const loop = (await readSSE(await POST(postReq({ message: 'Горячие источники на выходные' })))).find((e) => e.type === 'end');
     expect(loop?.finalResponse).toContain(`Есть ${linked}`);
+    expect(loop?.finalResponse).toContain(place);
+
+    // В беде — блок 112 и слова ответа, без ссылок на места: ни циклом, ни запасным.
+    const distress = 'Помогите, мы заблудились, друг сломал ногу';
+    const stay = 'Оставайтесь на месте. Рядом Верхне-Паратунские источники.';
+    callAIWithModelDirectMock.mockResolvedValue(stay);
+    for (const answered of [stay, null]) {
+      aiChatAgentLoopMock.mockResolvedValue(answered);
+      const sos = (await readSSE(await POST(postReq({ message: distress })))).find((e) => e.type === 'end');
+      expect(sos?.finalResponse).toContain('112');
+      expect(sos?.finalResponse).toContain('Верхне-Паратунские источники');
+      expect(sos?.finalResponse).not.toContain('](/places/');
+    }
 
     // Инструмента цикл не звал: цена — того же тура из каталога, она остаётся.
     aiChatAgentLoopMock.mockResolvedValue(said);

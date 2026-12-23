@@ -22,7 +22,7 @@ import {
 import { PushSafetyOffer } from '@/components/PWA/PushSafetyOffer';
 import RescueChat from '@/components/safety/RescueChat';
 import { ACC_META, type AccColor, volcanoObservationAgeDays, isVolcanoObservationStale, formatObservationAge } from '@/lib/services/safety/kvert-vona';
-import { parseBulletinPeriod, periodEndMs } from '@/lib/safety/mchs-bulletin';
+import { parseBulletinPeriod, periodEndMs } from '@/lib/safety/bulletin-period';
 
 // ── Типы ──────────────────────────────────────────────────────────
 

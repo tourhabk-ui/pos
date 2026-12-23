@@ -9,9 +9,9 @@
  * память). Настоящую сборку на всех поверхностях держит
  * tests/unit/kuzmich-same-facts-all-surfaces.test.ts.
  */
-export function kuzmichTurnStub(persona: string) {
+export function kuzmichTurnStub(persona: string, places: ReadonlyArray<{ id: string; name: string; url: string }> = []) {
   return {
-    kuzmichTurnFacts: async () => ({ tourContext: '', mchsBlock: '', facts: '' }),
+    kuzmichTurnFacts: async () => ({ tourContext: '', mchsBlock: '', facts: '', places }),
     // Каталог не прочитан: туров, названных в ответе, роут не узнаёт.
     loadTourCatalogEntries: async () => null,
     kuzmichSystemContent: (_turn: unknown, opts: { base?: string; lead?: string[]; tail?: string[] } = {}) => {

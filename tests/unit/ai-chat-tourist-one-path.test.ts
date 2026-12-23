@@ -60,7 +60,7 @@ vi.mock('@/lib/kuzmich/safety-review-log', () => ({ recordSafetyReview: vi.fn() 
 const loop = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/kuzmich/core', async () => ({
   // Сборка данных хода — заглушкой: настоящую держит kuzmich-same-facts-all-surfaces.
-  ...(await import('../helpers/kuzmich-turn-stub')).kuzmichTurnStub('KUZMICH_PERSONA'),
+  ...(await import('../helpers/kuzmich-turn-stub')).kuzmichTurnStub('KUZMICH_PERSONA', [{ id: 'p1', name: 'Верхне-Паратунские источники', url: 'https://vedarai.ru/places/verhne-paratunskie' }]),
   aiChatAgentLoop: (...a: unknown[]) => loop(...a),
   loadTourCatalogEntries: (...a: unknown[]) => catalog(...a),
   KUZMICH_SYSTEM: 'KUZMICH_PERSONA',
@@ -292,6 +292,15 @@ describe('цикл не ответил — запасной вызов отве�
     expect((await data('Горячие источники на выходные')).answer).toContain('9 000 ₽');
     loop.mockResolvedValue('«Малкинские дикие горячие источники» — 12 000 ₽ за человека.');
     expect((await data('Горячие источники на выходные')).answer).not.toContain('12 000 ₽');
+  });
+
+  it('место из данных хода — ссылкой на свою страницу; в беде ссылок нет', async () => {
+    single.mockResolvedValue('Ближе всего Верхне-Паратунские источники и «Малкинские дикие горячие источники».');
+    const d = await data('Горячие источники на выходные');
+    expect(d.answer).toContain('Ближе всего [Верхне-Паратунские источники](/places/verhne-paratunskie)');
+    expect(d.answer).toContain('](/catalog/tours/tour-45)');
+    single.mockResolvedValue('Оставайтесь у Верхне-Паратунских источников.');
+    expect((await data('Помогите, мы заблудились, друг сломал ногу')).answer).not.toContain('](/places/');
   });
 
   it('цены двух названных туров перепутаны — у каждого своя цена, ссылки и карточки на месте (ревью #4531)', async () => {

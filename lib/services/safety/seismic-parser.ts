@@ -10,6 +10,7 @@
 
 import { detectParkClosure, detectParkReopening, detectParkRouteOpening, parkClosureHours, parkRouteOpeningTitle, PARK_CLOSURE_DEFAULT_HOURS } from '@/lib/safety/park-closure';
 import { withoutOpeningScheduleTerms } from '@/lib/safety/schedule-terms';
+import { LIMITED_VISIBILITY_RE, PAST_CLOSURE_RE, withoutPastClosure } from '@/lib/safety/past-closure';
 import { query } from '@/lib/database';
 import { textFromEscapedHtml } from '@/lib/services/safety/kvert-vona';
 import { zonesForEpicenter, distanceKm, PETROPAVLOVSK } from '@/lib/services/safety/seismic-zones';
@@ -244,14 +245,6 @@ const ROAD_DAMAGE_RE = /размы[вт][а-яё]*\s+(?:дорог|дорожн|
 const ROAD_REPAIRED_RE = /восстановлен[а-яё]*\s+(?:движени|проезд)|(?:движени|проезд)[а-яё]*\s+(?:полностью\s+)?восстановлен|устранен|ликвидирован[а-яё]*\s+(?:размыв|подмыв)/i;
 
 /**
- * Закрытие в прошлом — не закрытие сегодня: «открыли часть закрытого ранее
- * автозимника», «ранее перекрытая дорога» (лента 26.11, #3858). Такие обороты
- * вырезаются перед выбором уровня. Сама строка остаётся дорожной тревогой:
- * она говорит об ограничении, но не о закрытии.
- */
-const PAST_CLOSURE_RE = /(?:закрыт|перекрыт)[а-яё]*\s+ранее|ранее\s+(?:был[аои]?\s+)?(?:закрыт|перекрыт)[а-яё]*/gi;
-
-/**
  * «Сроки открытия и закрытия» в новости об открытии (10.12) вырезаются до
  * проверки: `withoutOpeningScheduleTerms`, lib/safety/schedule-terms.ts. Без
  * названного открытия текст судится вместе с парой, как раньше.
@@ -267,7 +260,7 @@ export function detectRoadRestriction(raw: string): { severity: 1 | 2 } | null {
   // закрытая дорога, а не пропускной режим, в который можно вписаться.
   // Закрытие «ранее» уровня не поднимает; закрытие сегодня в том же тексте
   // («остальная часть по-прежнему закрыта») — поднимает, как раньше.
-  const now = text.replace(PAST_CLOSURE_RE, ' ');
+  const now = withoutPastClosure(text);
   const severity: 1 | 2 = /закрыт|перекрыт|разреш[её]н[а-яё]*\s+только/i.test(now) ? 2 : 1;
   return { severity };
 }
@@ -305,7 +298,6 @@ export function detectRoadRestriction(raw: string): { severity: 1 | 2 } | null {
 const PAST_TENSE_CLOSURE_RE = /был[аио]?\s+(?:временно\s+)?(?:закрыт|ограничен|перекрыт)[а-яё]*/i;
 const PAST_TENSE_CLOSURE_ALL_RE = /был[аио]?\s+(?:временно\s+)?(?:закрыт|ограничен|перекрыт)[а-яё]*/gi;
 const PAST_CLOSURE_ONE_RE = new RegExp(PAST_CLOSURE_RE.source, 'i');
-const LIMITED_VISIBILITY_RE = /ограниченн[а-яё]*\s+видимост[а-яё]*/gi;
 const CLOSURE_STILL_HOLDS_RE = /по-прежнему|до\s+сих\s+пор|оста[её]тся|сохраня[её]тся|продолжа[её]т|пока\s+не|сегодня|сейчас|в\s+настоящее\s+время|на\s+данный\s+момент|неопредел[её]нн|запрещ|сообщ|будет\s+(?:открыт|возобновл|снят)|после\s+(?:расчистк|улучшени|стабилизаци|нормализаци)|(?:^|[^а-яё])до\s/i;
 const STILL_CLOSED_WORD_RE = /закрыт|перекрыт|ограничен|разреш[её]н[а-яё]*\s+только|пропуск/i;
 /** Текст о дороге: правило прошедшего закрытия — только для дорог. */
