@@ -105,17 +105,22 @@ function Skeleton() {
   return (
     <div className="animate-pulse">
       <div aria-hidden style={{ height: FLAT_HEADER_SPACER }} />
-      {/* С lg — те же две половины, что у загруженной карточки: без скачка. */}
-      <div className="mx-auto w-full lg:grid lg:max-w-[1920px] lg:grid-cols-2 lg:items-start lg:px-2 lg:pt-4 xl:px-4 2xl:px-6">
-      <div className="h-[150px] w-full bg-[var(--bg-hover)] lg:mx-4 lg:h-[300px] lg:w-auto lg:rounded-xl xl:h-[420px]" />
-      <div className="mx-auto w-full max-w-3xl px-4 pt-4 space-y-3 lg:max-w-none lg:pt-0">
-        <div className="h-4 bg-[var(--bg-hover)] rounded w-32" />
-        <div className="h-7 bg-[var(--bg-hover)] rounded-lg w-3/4" />
-        <div className="h-4 bg-[var(--bg-hover)] rounded w-1/2" />
-        <div className="flex gap-2 pt-2">
-          {[1,2,3].map(i => <div key={i} className="h-11 bg-[var(--bg-hover)] rounded-[10px] flex-1" />)}
+      {/* Порядок загруженной карточки: название, снимок, действия — слева; разделы с lg — справа. */}
+      <div className="mx-auto w-full max-w-3xl lg:grid lg:max-w-[1920px] lg:grid-cols-2 lg:items-start lg:px-2 xl:px-4 2xl:px-6">
+        <div className="min-w-0">
+          <div className="space-y-3 px-4 pb-[14px] pt-3">
+            <div className="h-4 bg-[var(--bg-hover)] rounded w-32" />
+            <div className="h-7 bg-[var(--bg-hover)] rounded-lg w-3/4" />
+            <div className="h-4 bg-[var(--bg-hover)] rounded w-1/2" />
+          </div>
+          <div className="h-[150px] bg-[var(--bg-hover)] lg:mx-4 lg:h-[300px] lg:rounded-xl xl:h-[420px]" />
+          <div className="flex gap-2 px-4 pt-4">
+            {[1,2,3].map(i => <div key={i} className="h-11 bg-[var(--bg-hover)] rounded-[10px] flex-1" />)}
+          </div>
         </div>
-      </div>
+        <div className="hidden space-y-3 px-4 pt-3 lg:block">
+          {[1,2,3].map(i => <div key={i} className="h-28 rounded-xl bg-[var(--bg-hover)]" />)}
+        </div>
       </div>
     </div>
   );
