@@ -309,7 +309,7 @@ export function PlaceOwnRoute({ lat, lng, name, autoStart = false, hideIdleTrigg
             onClick={() => setState({ ...state, selected: m })}
             className={`flex items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-sm font-semibold transition-colors ${
               active
-                ? 'bg-[var(--accent)] text-[var(--text-primary)]'
+                ? 'bg-[var(--accent)] text-[var(--on-accent)]'
                 : 'border border-[var(--border)] bg-[var(--bg-card)] text-[var(--text-primary)]'
             }`}>
             <Icon className="h-4 w-4" aria-hidden />
