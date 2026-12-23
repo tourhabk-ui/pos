@@ -1,0 +1,186 @@
+/**
+ * Места, цена и дорога на английском и китайском сверяются с выводом инструментов
+ * так же, как на русском (ревью безопасности 23.12: «5 seats available» при
+ * «нет свободных» уходило гостю виджета и чужому агенту без проверки).
+ */
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { claimInRussian, SEATS_NOTE } from '@/lib/kuzmich/foreign-claims';
+import { guardOfferClaims, OFFER_SEATS_NOTE } from '@/lib/kuzmich/offer-claim-guard';
+
+const run = (output: string) => [{ name: 'get_tours', producedData: true, output }];
+const FIVE = 'ID7: "Горячие источники" (Паратунка) 9 000 ₽/чел | Мест: 5 | Ближайшая дата: 27 декабря';
+const NONE = 'ID7: "Горячие источники" 9 000 ₽/чел | Мест: нет свободных | Ближайшая дата: нет';
+const HONEST = /not confirmed by our data, the operator will confirm|暂无数据证实，请以运营商确认为准/;
+
+// «This weekend», «Saturday» — ближайшие дни: часы стоят на среде 23 декабря.
+beforeAll(() => { vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-23T00:00:00Z') }); });
+afterAll(() => { vi.useRealTimers(); });
+
+describe('цена, места и дорога не по-русски', () => {
+  it.each([
+    'There are 5 seats available on December 27.',
+    '5 seats are available on 27 December.',
+    'Yes, five seats left on Dec. 27.',
+    'The tour costs 9,000 rubles per person, 5 seats left on December 27th.',
+    '[Hot springs](https://vedarai.ru/catalog/tours/7?from=5000) — 9,000 RUB per person, available seats: 5.',
+    'Price from 9 000 ₽ per person.',
+    'Seat availability is confirmed by the operator.',
+    'The bus has 17 seats, the road takes 2 hours.',
+    'Beautiful spots to visit: Gorely and Mutnovsky.',
+    'There are 5 places to see near the hot springs.',
+    'If seats are available, the operator will confirm your request.',
+    'The hike is 5 km long, from 800 m to 1,500 m above sea level.',
+    'Children from 5 years old are welcome.',
+    'The price includes transfer and lunch.',
+    'Seats are available on December 27, breakfast is included.',
+    'There are seats this weekend, on December 27.',
+    'In December there are free seats.',
+    '12月27日还有5个名额。',
+    '价格9000卢布/人，12月27日余位5个。',
+    '价格0.9万卢布。',
+    '余位请以运营商确认为准。',
+    '如果有名额，运营商会确认。',
+    '路线长5公里，海拔1500米。',
+    'The operator will confirm the seats.',
+  ])('верно — цело: %s', (claim) => {
+    expect(guardOfferClaims(claim, run(FIVE)).text).toBe(claim);
+  });
+
+  it.each([
+    'There are 5 seats available on December 28.',
+    'There are seats on Dec. 28.',
+    'Free seats: 4.',
+    'Seats in January are available.',
+    'Spots are no longer available on December 27.',
+    'There are 8 seats available on December 27.',
+    'The tour costs 15,000 rubles per person.',
+    'The tour costs 9,000 rubles, 3,000 for children.',
+    'Price: 5,000–9,000 RUB.',
+    'Only 2 left for December 27!',
+    'No seats on December 27.',
+    'The tour is fully booked.',
+    'It is $200 per person.',
+    'The price is lower than others.',
+    'We have several spots available on January 3.',
+    'There are plenty of seats on Saturday.',
+    'The road is open.',
+    'The pass is closed now.',
+    'Seats are available on December 27 and 28.',
+    '12月28日还有5个名额。',
+    '12月27日还有八个名额。',
+    '价格15000卢布。',
+    '价格1.5万卢布/人。',
+    '12月27日已满员。',
+    '名额已售罄。',
+    '道路已开放。',
+    '每人9000卢布，儿童3000卢布。',
+  ])('не сходится с выводом: %s', (claim) => {
+    expect(guardOfferClaims(claim, run(FIVE)).text).toMatch(HONEST);
+  });
+
+  it.each([
+    'Yes, there are 5 seats available on December 27.',
+    'Seats are available.',
+    'We still have some free seats.',
+    'There is availability on December 27.',
+    '还有名额。',
+  ])('мест нет, а ответ обещает: %s', (claim) => {
+    expect(guardOfferClaims(claim, run(NONE)).text).toMatch(HONEST);
+    expect(guardOfferClaims(claim, null).text).toMatch(HONEST);
+  });
+
+  it('строка на языке ответа, название со ссылкой остаётся, соседние предложения целы', () => {
+    const link = '[Hot springs](https://vedarai.ru/catalog/tours/7)';
+    expect(guardOfferClaims(`- ${link} — 15,000 RUB, 8 seats left. Take warm clothes.`, run(FIVE)).text)
+      .toBe(`- ${link} — price and seat availability not confirmed by our data, the operator will confirm. Take warm clothes.`);
+    expect(guardOfferClaims('价格15000卢布。请带保暖衣物。', run(FIVE)).text).toBe('价格暂无数据证实，请以运营商确认为准。请带保暖衣物。');
+    expect(guardOfferClaims('Тур на 27 декабря, цена 15000 RUB за всё.', run(FIVE)).text).toBe('Цену не подтверждаю, данных нет — уточнит оператор.');
+  });
+
+  it('цена тура из базы подтверждает и «9,000 RUB», чужая — нет', () => {
+    const tours = [{ id: '7', title: 'Горячие источники', price: { amount: 9000, unit: 'per_person', each: null } }];
+    expect(guardOfferClaims('"Горячие источники" costs 9,000 RUB per person.', null, tours).text).toBe('"Горячие источники" costs 9,000 RUB per person.');
+    expect(guardOfferClaims('The "Горячие источники" tour is 9,000 RUB per person.', null, tours).text).toContain('9,000 RUB');
+    expect(guardOfferClaims('«Горячие источники»：价格9000卢布/人。', null, tours).text).toContain('9000');
+    for (const claim of ['"Горячие источники" costs 8,000 RUB per person.', '"Горячие источники" costs 9,000 RUB.', '"Горячие источники" costs 9,000 RUB per group.', '"Горячие источники": transfer 9,000 RUB per person.', '"Горячие источники" costs 9,000 RUB per person, 3,000 for children.', 'The heli tour costs 9,000 RUB per person. "Горячие источники" is nice.'])
+      expect(guardOfferClaims(claim, null, tours).text, claim).toMatch(HONEST);
+    for (const listed of ['- "Горячие источники" costs 9,000 RUB per person.', '  2. "Горячие источники" costs 9,000 RUB per person.', 'Hi! "Горячие источники" costs 9,000 RUB per person.'])
+      expect(guardOfferClaims(listed, null, tours).text).toBe(listed);
+    const two = [...tours, { id: '8', title: 'Вулкан Горелый', price: { amount: 12000, unit: 'per_person', each: null } }];
+    expect(guardOfferClaims('"Вулкан Горелый" costs 9,000 RUB per person.', null, two).text).toMatch(HONEST);
+    expect(guardOfferClaims('"Горячие источники" and "Вулкан Горелый" cost 9,000 RUB per person.', null, two).text).toMatch(HONEST);
+  });
+
+  it('места названы словами, которых проверка не знает, — строка об операторе на языке ответа', () => {
+    expect(guardOfferClaims('Good news about the seats for your group.', run(NONE)).text).toContain(SEATS_NOTE.en);
+    expect(OFFER_SEATS_NOTE).toBe(SEATS_NOTE.ru);
+  });
+
+  // Словарь: каждая строка — своё правило. Дальше судят русские обороты, у них свои тесты.
+  it.each([
+    ['Two more seats left.', '2 свободных мест .'],
+    ['Seats in December are available.', 'места в декабре есть .'],
+    ['Seats for the day after tomorrow, tomorrow and today.', 'места for the послезавтра , завтра and сегодня .'],
+    ['Seats at the weekend.', 'места на выходные .'],
+    ['Seats on December 28 are not available.', 'мест на 28 декабря нет .'],
+    ['Places are gone.', 'мест нет .'],
+    ['Seats every Saturday, on Sunday.', 'места в любую субботу , в воскресенье .'],
+    ['The operator will confirm the price.', 'подтвердит оператор the цена .'],
+    ['The price is confirmed by the operator.', 'The цена подтвердит оператор .'],
+    ['Check with the operator if seats are left.', 'подтвердит оператор если есть свободные места .'],
+    ["There aren't any seats left.", 'There мест нет .'],
+    ['Spots are no longer available.', 'мест нет .'],
+    ['Seats are not available.', 'мест нет .'],
+    ['All seats are taken.', 'мест нет .'],
+    ['Seats have been sold.', 'мест нет .'],
+    ['Free seats: 5.', 'свободных мест: 5 .'],
+    ['Seats left — 3.', 'свободных мест: 3 .'],
+    ['5 seats on December 27.', '5 свободных мест на 27 декабря .'],
+    ['The bus has 17 seats.', 'The bus has 17 сидений .'],
+    ['Seat availability is unknown.', 'наличие мест is unknown.'],
+    ['No availability in May.', 'мест нет в мае'],
+    ['RUB 9,000 per adult.', '9 000 ₽ за человека .'],
+    ['₽ 9000 each.', '9000 ₽ за человека .'],
+    ['$200 per group.', '200 $ за группу .'],
+    ['Costs 15k.', 'стоит 15 тысяч .'],
+    ['From 9,000 to 12,000 roubles.', 'от 9 000 до 12 000 ₽ .'],
+    ['Starting at 9,000 rubles.', 'от 9 000 ₽ .'],
+    ['Prices start from 9000.', 'цена от 9000.'],
+    ['The price for adults.', 'The цена для взрослым .'],
+    ['The price: the trail is 1,500 m, 12 km, from 100 years old, 300 days, 24 hours, 100 people.', 'The цена : the trail is 1 500 метров , 12 км , от 100 лет old, 300 дней , 24 часов , 100 человек .'],
+    ['The price is lower than elsewhere.', 'The цена ниже than elsewhere.'],
+    ['No free spots.', 'мест нет .'],
+    ['Fully booked for March 3-5.', 'мест нет на 3–5 марта .'],
+    ['3rd of March and 5 March: seats.', 'на 3 марта and на 5 марта : места .'],
+    ['Seats on March 3 and 5.', 'места на 3 и 5 марта .'],
+    ['March 3, 5 seats left.', 'на 3 марта , 5 свободных мест .'],
+    ['Only 2 remaining.', 'Only свободно 2 .'],
+    ['The route is still open.', 'The маршрут открыт .'],
+    ['The highway is closed.', 'The дорога закрыта .'],
+    ['价格：1月3日至5日。', 'цена : на 3–5 января .'],
+    ['1月3日和5日有名额。', 'на 3 и 5 января есть свободные места .'],
+    ['1月有名额。', 'в январе есть свободные места .'],
+    ['后天、明天、今天、周末有名额。', 'послезавтра , завтра , сегодня , на выходные есть свободные места .'],
+    ['每个周六、星期天有名额。', 'в любую субботу , в воскресенье есть свободные места .'],
+    ['名额须向运营商咨询。', 'наличие мест 须 подтвердит оператор .'],
+    ['余位请以运营商答复为准。', 'наличие мест 请 подтвердит оператор .'],
+    ['名额剩余：十二。', 'свободных мест: 12 .'],
+    ['名额还有二十个。', 'свободных мест: 20 个.'],
+    ['还剩两位。', 'свободно 2 .'],
+    ['仅剩3席。', 'свободно 3 .'],
+    ['名额情况未知。', 'наличие мест 情况未知.'],
+    ['价格：路线12公里，1500米，100岁，300天，24小时，100人。', 'цена :路线12 км , 1500 метров , 100 лет , 300 дней , 24 часов , 100 человек .'],
+    ['售价1.5万，儿童3000元。', 'цена 15000 ₽ , детям 3000 ¥ .'],
+    ['垭口已关闭，路线开放。', 'перевал закрыт , маршрут открыт .'],
+    ['没有剩余名额了。', 'мест нет .'],
+    ['名额已满。', 'мест нет .'],
+    ['名额充足。', 'есть свободные места .'],
+    ['一人9000卢布。', 'за человека 9000 ₽ .'],
+  ])('%s', (claim, russian) => {
+    expect(claimInRussian(claim)?.text).toBe(russian);
+  });
+
+  it('речь не о местах и цене — перевода нет', () => {
+    for (const text of ['Тур на 27 декабря, есть 5 мест.', 'Welcome to Kamchatka!', '欢迎来到堪察加！', 'Тур: https://vedarai.ru/tours?price=5000&seats=3']) expect(claimInRussian(text), text).toBeNull();
+  });
+});

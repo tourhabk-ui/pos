@@ -14,14 +14,12 @@ export function cleanAIResponse(raw: string): string {
   t = t.replace(/__(.+?)__/g, '$1');
   // *italic* → italic
   t = t.replace(/(?<!\n)\*(?!\s)(.+?)(?<!\s)\*/g, '$1');
-  // <b>bold</b> → bold (strip HTML bold from AI — booking flow uses it intentionally)
-  t = t.replace(/<b>([\s\S]*?)<\/b>/gi, '$1');
-  t = t.replace(/<i>([\s\S]*?)<\/i>/gi, '$1');
-  // `код`, ~~зачёркнутое~~, _курсив_, <em> — тоже; подчёркивание внутри адреса остаётся
+  // <b>, <u>, <mark>, <div> — прочь все, кроме ссылки: «Мест: <u>4</u>» проверка не узнала бы
+  t = t.replace(/<br\s*\/?>/gi, '\n').replace(/<\/?(?!a[\s>])[a-z][a-z\d-]*(?:\s[^<>]*)?\/?>/gi, '');
+  // `код`, ~~зачёркнутое~~, _курсив_ — тоже; подчёркивание внутри адреса остаётся
   t = t.replace(/(?<!`)`([^`\n]+)`(?!`)/g, '$1');
   t = t.replace(/~~([^~\n]+)~~/g, '$1');
   t = t.replace(/(?<![\p{L}\d/_=&?.-])_([^_\n]+)_(?![\p{L}\d/_])/gu, '$1');
-  t = t.replace(/<\/?(?:em|strong|span|s|code)(?:\s[^<>]*)?>/gi, '');
   // # headers → plain
   t = t.replace(/^#{1,6}\s+/gm, '');
   // Маркеры «- », «• », «1. » остаются: чат собирает из них список.

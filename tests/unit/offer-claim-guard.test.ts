@@ -103,6 +103,14 @@ describe('guardOfferClaims', () => {
       expect(guardOfferClaims(claim, runs).text, claim).not.toMatch(/\d/);
       expect(guardOfferClaims(claim, runs).text, claim).toContain(OFFER_HONEST_LINE);
     }
+    for (const claim of [
+      'Тур стоит 15 000 ₽, для детей 3 000.', 'Взрослым 15 000 ₽, детям 3 000.', 'Тур стоит 15 000 ₽, 3 000 для детей.', 'Тур стоит 15 000 ₽, 3 000 — детям.', 'Тур стоит 15 000 ₽, трансфер — 3 000.', 'Тур — 3 000 за чел.', 'Тур — 3 000 за двоих.',
+      'Аренда 3 000 в сутки.', 'Тур стоит 15 000 ₽, доплата 3 тысячи и залог.',
+    ]) {
+      expect(guardOfferClaims(claim, runs).text, claim).not.toMatch(/(?<!1?\d )3 000|3 тысячи/);
+      expect(guardOfferClaims(claim, runs).text.toLowerCase(), claim).toContain(OFFER_HONEST_LINE);
+    }
+    for (const claim of ['Для детей 15 000.', '15 000 для детей.', 'Для детей 500 метров по тропе.', 'Трансфер 300 км.', 'Дети 2015 года рождения едут бесплатно.', 'Билет 1200-й.']) expect(guardOfferClaims(claim, runs).text, claim).toBe(claim);
     for (const claim of ['От 15 000 до 90 тысяч.', 'Цена 15 000–90 тыс.', 'От 15 000 до 90 тысяч рублей.', 'Цены: 15 000–90 000 ₽.']) expect(guardOfferClaims(claim, runs).text, claim).not.toContain('90');
     for (const claim of ['Лето 2027 — 15 000 ₽.', 'Группа 10 — 15 000 ₽.', 'Выезд 27.12 — 15 000 ₽.', 'Тур за 6–8 часов, 15 000 ₽.']) expect(guardOfferClaims(claim, runs).text, claim).toBe(claim);
     expect(guardOfferClaims('Стоимость 15 000 за человека, 60 000 за группу.', runs).text).not.toContain('60 000');

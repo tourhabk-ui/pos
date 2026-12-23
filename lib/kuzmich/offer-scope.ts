@@ -43,6 +43,8 @@ export interface SumCheck { backed: boolean; own: { amount: number; words: strin
 export interface OfferScope {
   /** Сумма, начинающаяся в этом месте строки, — цена тура, о котором здесь речь? */
   sumAt: (line: number, start: number) => SumCheck;
+  /** Туры, о которых речь в этом месте строки; `null` в списке — тур назван, но не узнан. */
+  toursAt: (line: number, start: number) => ReadonlyArray<OfferTour | null>;
   /** В строке назван тур из каталога. */
   namesTour: (line: number) => boolean;
   /** Где в строке начинается речь о другом туре: здесь предложение режется на части. */
@@ -64,7 +66,7 @@ const indentOf = (line: string): number => /^\s*/.exec(line)![0].length;
 
 /** Предложения строки и разделители между ними: чётные части — предложения. «12,5 тыс. с человека», «на 28 дек. есть места» — одно. */
 export function sentencePieces(line: string): string[] {
-  return line.split(/(?<=[.!?])(?!(?<=(?:тыс|янв|февр?|мар|апр|авг|сент?|окт|нояб?|дек)\.)[ \t]+[^А-ЯЁA-Z])([ \t]+)/);
+  return line.split(/(?:(?<=[.!?])(?!(?<=(?:тыс|янв|февр?|мар|апр|июн|июл|авг|сент?|окт|нояб?|дек|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)\.)[ \t]+[^А-ЯЁA-Z])(?=[ \t])|(?<=[。！？])(?=[^\s」”』]))([ \t]*)/);
 }
 
 /** Разделитель перечисления: «,», «;», «и», «а», «или». */
@@ -131,6 +133,7 @@ export function offerScope(answer: string, tours: readonly OfferTour[]): OfferSc
   });
 
   return {
+    toursAt: (line, start) => lines[line]?.segments.filter((s) => s.start <= start).pop()?.tours ?? [],
     sumAt: (line, start) => {
       const at = lines[line];
       const here = at?.segments.filter((s) => s.start <= start).pop();
