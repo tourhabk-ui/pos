@@ -160,11 +160,13 @@ const seatsLeftToOperator = (sentence: string): boolean =>
 const OFFER_ROUTE_LINE = `Статус маршрута ${OFFER_HONEST_LINE}.`;
 const OFFER_PRICE_SENTENCE = `Цену ${OFFER_HONEST_LINE}.`;
 
+/** Единица сразу за суммой. */
+const SUM_UNIT = '(?:\\s*(?:\\/\\s*)?(?:за|с|на)?\\s*(?:чел(?:овека|\\.)?|человек|группу|группа|день|сутки|ночь|тур|персону)(?![а-яё]))?(?:\\s*(?:в|за)\\s+(?:день|сутки))?';
+const SUM_UNIT_RE = new RegExp(`^${SUM_UNIT}`, 'i');
 /** Цена вместе со своими словами: «от», «около», «стоит», единица после. */
 const PRICE_PHRASE_RE = new RegExp(
   `(?:(?:стоит|стоят|стоимость|цена|по\\s+цене)[\\s:—–-]*)?(?:(?:от|около|примерно|~|≈)\\s*)?${PRICE_RE.source}`
-  + `(?:\\s*(?:\\/\\s*)?(?:за|с|на)?\\s*(?:чел(?:овека|\\.)?|человек|группу|группа|день|сутки|ночь|тур|персону)(?![а-яё]))?(?:\\s*(?:в|за)\\s+(?:день|сутки))?`,
-  'gi',
+  + SUM_UNIT, 'gi',
 );
 
 /** Нижняя граница диапазона, верхнюю которого заменила строка о цене. */
@@ -195,6 +197,7 @@ function replaceUnbackedPrices(sentence: string, evidence: string, tourSum: Tour
     const words = sum === place ? sum.own?.words : null;
     out += sentence.slice(at, m.index);
     at = m.index + m[0].length;
+    at += SUM_UNIT_RE.exec(sentence.slice(at))![0].length;
     if (words) {
       at += AFTER_SUM.exec(sentence.slice(at))![0].trimEnd().length;
       out = out.replace(/(^|\s)(?:за|по|в)\s+$/i, '$1');
@@ -253,7 +256,7 @@ function pricedByTool(tour: OfferTour, toolRuns: readonly ToolRun[] | null): boo
   const byId = new RegExp(`\\bID${tour.id}\\b`);
   return (toolRuns ?? []).some((run) => {
     const output = run.producedData ? run.output ?? '' : '';
-    return (output.includes(tour.title) || byId.test(output)) && amountsIn(output).length > 0;
+    return (output.includes(tour.title) || byId.test(output)) && sumsOf(output).size > 0;
   });
 }
 

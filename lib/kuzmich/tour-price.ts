@@ -102,9 +102,9 @@ function unitsIn(text: string): Said[] | null {
   let rest = text;
   let said: Said[] = [];
   while (rest) {
-    const sum = RUBLES.exec(rest);
+    const sum = sumAtStart(rest);
     if (sum) {
-      const tail = rest.slice(sum[0].length);
+      const tail = rest.slice(sum.length);
       const gap = FILLER.exec(tail)?.[0].length ?? 0;
       rest = tail.slice(gap + (unitAt(tail.slice(gap))?.length ?? 0));
       said = [];
