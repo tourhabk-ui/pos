@@ -44,6 +44,7 @@ import { carrierInstrument, includedUnknowns, minCharterPrice, vehicleTerms } fr
 import { rentalPagePath } from '@/lib/rental/rental-format';
 import { materialsConsentLine } from '@/lib/legal/partner-materials-consent';
 import type { CarrierPageData } from '@/lib/transfers/carrier-page';
+import { pageContainer } from '@/lib/layout/page-width';
 
 /** Якорь формы заявки: на него ведут кнопка героя, «Заказать» у строк прайса и ссылки снаружи. */
 export { CHARTER_REQUEST_ANCHOR };
@@ -108,12 +109,12 @@ export function CarrierPage({ data, orderTo }: { data: CarrierPageData; orderTo?
         </div>
       </CarrierHero>
 
-      <div className="max-w-6xl mx-auto px-4 sm:px-6">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-14 pt-6 pb-16">
-          <div className="lg:col-span-8 space-y-12">
+      <div className={pageContainer('card')}>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 pt-6 pb-16">
+          <div className="space-y-12 lg:col-span-8 lg:[&_p]:max-w-[80ch] 2xl:col-span-9 2xl:grid 2xl:grid-cols-2 2xl:items-start 2xl:gap-x-10 2xl:gap-y-12 2xl:space-y-0">
 
             {(c.photos.length > 1 || c.clips.length > 0 || c.video) && (
-              <section aria-label={`Фото и видео: ${c.name}`} className="space-y-4">
+              <section aria-label={`Фото и видео: ${c.name}`} className="space-y-4 2xl:col-span-2">
                 {c.photos.length > 1 && <CharterPhotos name={c.name} photos={c.photos.slice(1)} />}
                 {c.clips.length > 0 && (
                   <ul className="flex gap-2 overflow-x-auto pb-2 snap-x" aria-label={`Короткие видео: ${c.name}`}>
@@ -301,7 +302,7 @@ export function CarrierPage({ data, orderTo }: { data: CarrierPageData; orderTo?
             </section>
           </div>
 
-          <aside className="lg:col-span-4">
+          <aside className="lg:col-span-4 2xl:col-span-3">
             <div className="lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6rem)] lg:overflow-y-auto">
               {/* scroll-mt на lg равен отступу закреплённой колонки: «Заказать»
                   в прайсе не дёргает страницу, когда форма и так на экране. */}

@@ -22,6 +22,7 @@ import { parkKindLabel } from '@/lib/parks/park-kind';
 import { placeZoneLabel } from '@/lib/places/zone-labels';
 import { metaDescription } from '@/lib/seo/meta-description';
 import { defaultOgImages } from '@/lib/seo/og-image';
+import { pageContainer } from '@/lib/layout/page-width';
 
 export const dynamic = 'force-dynamic';
 
@@ -120,7 +121,7 @@ export default async function ParksIndexPage() {
         { name: TITLE, url: `${BASE}/park` },
       ]} />}
       <Header />
-      <main className="ds-page px-4 pt-20 pb-16">
+      <main className={`${pageContainer('showcase')} ds-page pt-20 pb-16`}>
         <section className="mb-10" aria-labelledby="park-hub-title">
           <h1 id="park-hub-title" className="ds-h1 mb-3" style={{ fontFamily: 'var(--font-playfair)' }}>
             {TITLE}
@@ -153,7 +154,7 @@ export default async function ParksIndexPage() {
         ) : parks.length === 0 ? (
           <p className="text-[var(--text-secondary)]">В справочнике пока нет ни одной территории.</p>
         ) : (
-          <ul className="grid grid-cols-1 gap-4 max-w-3xl">
+          <ul className="grid grid-cols-1 gap-4 lg:grid-cols-2 2xl:grid-cols-3">
             {parks.map((p, i) => {
               const zone = placeZoneLabel(p.zone);
               const lead = metaDescription(p.description, LEAD_MAX);

@@ -99,6 +99,23 @@ const MIGRATED = [
   'app/partner-consent/page.tsx',
   'app/offline/manage/page.tsx',
   'components/weather/WeatherView.tsx',
+  // Четвёртая партия (23.12): слово владельца «перелиновать сетку на всю ширину».
+  'app/about/page.tsx',
+  'app/blog/page.tsx',
+  'app/safety/incidents/page.tsx',
+  'components/safety/IncidentsBoard.tsx',
+  'app/letopis/page.tsx',
+  'app/park/page.tsx',
+  'app/park/[slug]/_ParkClient.tsx',
+  'components/trending/TrendingLists.tsx',
+  'app/collections/[slug]/_CollectionDetailClient.tsx',
+  'app/calendar/_CalendarClient.tsx',
+  'components/transfers/CarrierHero.tsx',
+  'components/transfers/CarrierPage.tsx',
+  'app/fish/[id]/page.tsx',
+  'app/accommodations/[id]/_AccommodationDetailClient.tsx',
+  'components/rental/CarRentalPage.tsx',
+  'app/tools/page.tsx',
 ];
 
 describe('запрет: переведённая страница не держит свою ширину', () => {
@@ -109,6 +126,6 @@ describe('запрет: переведённая страница не держ�
   });
 
   it('реестр не сокращается', () => {
-    expect(MIGRATED.length).toBeGreaterThanOrEqual(36);
+    expect(MIGRATED.length).toBeGreaterThanOrEqual(52);
   });
 });

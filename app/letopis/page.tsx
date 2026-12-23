@@ -4,6 +4,7 @@ import { ScrollText, ChevronRight } from 'lucide-react';
 import { Header } from '@/components/layout/Header';
 import { CHRONICLE_ARTICLES } from '@/lib/chronicle/articles';
 import { defaultOgImages } from '@/lib/seo/og-image';
+import { pageContainer } from '@/lib/layout/page-width';
 
 export const metadata: Metadata = {
   title: 'Летопись Камчатки — история края',
@@ -27,7 +28,7 @@ export default function ChronicleIndexPage() {
       <Header />
       {/* px-4: ds-page даёт только отступ сверху, без полей текст на телефоне
           лежал вплотную к краю экрана (снимок 14.10, 390 px). */}
-      <main className="ds-page px-4 pt-20 pb-16">
+      <main className={`${pageContainer('showcase')} ds-page pt-20 pb-16`}>
         <div className="mb-10">
           <p className="text-xs font-semibold text-[var(--accent)] uppercase tracking-widest mb-2">
             История края
@@ -40,7 +41,7 @@ export default function ChronicleIndexPage() {
           </p>
         </div>
 
-        <div className="grid grid-cols-1 gap-4 max-w-3xl">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 2xl:grid-cols-3">
           {CHRONICLE_ARTICLES.map((a) => (
             <Link
               key={a.slug}

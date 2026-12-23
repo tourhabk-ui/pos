@@ -12,6 +12,7 @@ import { Header } from '@/components/layout/Header';
 import TourPaymentModal from '@/components/booking/TourPaymentModal';
 import { OFFER_ORDER_NOTE_DAY_RU } from '@/lib/tours/offer-order';
 import { reportClientError } from '@/lib/client-errors/report';
+import { pageContainer } from '@/lib/layout/page-width';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -378,7 +379,7 @@ export default function CalendarClient() {
       <main className="min-h-screen pt-20" style={{ background: 'var(--bg-primary)' }}>
 
         {/* ── Hero ────────────────────────────────────────────────────────── */}
-        <section className="max-w-5xl mx-auto px-4 pt-10 pb-6">
+        <section className={`${pageContainer('showcase')} pt-10 pb-6`}>
           <h1 className="ds-h1 mb-2">
             Календарь свободных дат
           </h1>
@@ -387,7 +388,7 @@ export default function CalendarClient() {
           </p>
         </section>
 
-        <div className="max-w-5xl mx-auto px-4 pb-16">
+        <div className={`${pageContainer('showcase')} pb-16`}>
 
           {/* ── Фильтры + сводка ────────────────────────────────────────── */}
           <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
@@ -465,7 +466,7 @@ export default function CalendarClient() {
                 ) : loadingMonth ? (
                   <div className="grid grid-cols-7 gap-1.5">
                     {Array.from({ length: 35 }).map((_, i) => (
-                      <div key={i} className="aspect-square rounded-lg animate-pulse"
+                      <div key={i} className="aspect-square lg:aspect-[2/1] rounded-lg animate-pulse"
                         style={{ background: 'var(--bg-hover)' }} />
                     ))}
                   </div>
@@ -487,7 +488,7 @@ export default function CalendarClient() {
                           disabled={isPast}
                           title={count > 0 ? `${count} туров` : undefined}
                           className={[
-                            'relative aspect-square rounded-lg flex flex-col items-center justify-center transition-all text-sm font-semibold',
+                            'relative aspect-square lg:aspect-[2/1] rounded-lg flex flex-col items-center justify-center transition-all text-sm font-semibold',
                             !isPast && count > 0 ? 'cursor-pointer hover:scale-105 hover:shadow-md' : '',
                             isPast ? 'opacity-25 cursor-default' : '',
                             isSel  ? 'ring-2 ring-[var(--on-accent)] shadow-lg scale-105' : '',
@@ -541,7 +542,7 @@ export default function CalendarClient() {
             </div>
 
             {/* ── Правая панель ──────────────────────────────────────────── */}
-            <div ref={panelRef} className="md:w-80 md:shrink-0 space-y-3 scroll-mt-24">
+            <div ref={panelRef} className="md:w-80 md:shrink-0 xl:w-[420px] space-y-3 scroll-mt-24">
 
               {selectedDate ? (
                 <>

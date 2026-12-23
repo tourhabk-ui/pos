@@ -5,6 +5,7 @@ import { locationTypeLabel } from '@/lib/places/location-types';
 import type { TrendingPlace, TrendingRoute } from '@/lib/trending/load';
 import { plural } from '@/lib/home/data-freshness';
 import { difficultyLabel } from '@/lib/tours/labels';
+import { pageContainer } from '@/lib/layout/page-width';
 
 /** Сколько первых снимков грузится сразу: первый ряд сетки на компьютере. */
 const EAGER_PHOTOS = 3;
@@ -36,7 +37,7 @@ export function TrendingLists({ places, routes, failed }: {
 }) {
   return (
     <main className="ds-page min-h-screen pb-12">
-      <div className="max-w-6xl mx-auto px-4">
+      <div className={pageContainer('showcase')}>
         <header className="mb-10">
           <div className="flex items-center gap-2 text-[var(--accent)] font-semibold text-sm uppercase tracking-widest mb-2">
             <TrendingUp className="w-4 h-4" />
@@ -61,7 +62,7 @@ export function TrendingLists({ places, routes, failed }: {
               {places.length === 0 ? (
                 <p className="text-[var(--text-secondary)]">Списка мест пока нет.</p>
               ) : (
-                <ol className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+                <ol className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-6 gap-5">
                   {places.map((p, idx) => (
                     <li key={p.id}>
                       <Link href={`/places/${p.slug ?? p.id}`} className="ds-card group block h-full hover:shadow-md transition-all duration-200">
@@ -110,7 +111,7 @@ export function TrendingLists({ places, routes, failed }: {
               {routes.length === 0 ? (
                 <p className="text-[var(--text-secondary)]">Списка маршрутов пока нет.</p>
               ) : (
-                <ol className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <ol className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
                   {routes.map((r, idx) => (
                     <li key={r.id}>
                       <Link href={routeSlugPath(r.slug ?? r.id)} className="ds-card group block h-full p-4 hover:shadow-md transition-all duration-200">
