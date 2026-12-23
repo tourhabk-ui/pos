@@ -968,7 +968,7 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
         {view === 'grid' && (
           <>
             {loading ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4">
                 {Array.from({ length: LIMIT }).map((_, i) => (
                   <div key={i} className="ds-skeleton rounded-lg" style={{ aspectRatio: kind === 'place' ? '4/5' : '16/14' }} />
                 ))}
@@ -992,7 +992,7 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
                   <h2 id="place-route-fallback" className="text-sm font-semibold text-[var(--text-secondary)] mb-3">
                     {ROUTE_FALLBACK_HEADING}
                   </h2>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4" onClickCapture={rememberBeforeCard}>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4" onClickCapture={rememberBeforeCard}>
                     {routeFallback.map(route => (
                       <RouteCard key={route.id} route={route} />
                     ))}
@@ -1016,7 +1016,7 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
                     {ROUTE_PRICE_NOTE_RU}
                   </p>
                 )}
-                <div className={clean ? 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3' : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4'} onClickCapture={rememberBeforeCard}>
+                <div className={clean ? 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-3' : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4'} onClickCapture={rememberBeforeCard}>
                   {/* Первая строка сетки — в первом экране, её снимки и есть LCP:
                       без ленивой загрузки (21.11). Остальные — лениво. */}
                   {routes.map((route, i) => (

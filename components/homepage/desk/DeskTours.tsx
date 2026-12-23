@@ -65,7 +65,7 @@ function Featured({ p }: { p: Plate }) {
   // через Эскиза: название и цена целиком, раскладка строк ниже не меняется.
   // До md — фото сверху, высота по содержимому; с md — две колонки как раньше.
   return (
-    <article className="group relative grid grid-cols-1 overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--bg-card)] shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:shadow-xl md:min-h-[400px] md:grid-cols-2">
+    <article className="group relative grid grid-cols-1 overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--bg-card)] shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:shadow-xl md:min-h-[400px] md:grid-cols-2 lg:h-full">
       {/* Ссылка на тур — слоем под содержимым, имя оператора — своей ссылкой
           поверх (владелец 13.10): <a> в <a> недопустим. */}
       <Link
@@ -282,7 +282,9 @@ export function DeskTours({ plates, transfer = null, stay = null, total, rentalD
 
       {first ? (
         <>
-        <div className="grid grid-cols-1 items-start gap-10 lg:grid-cols-12 lg:gap-14">
+        {/* Крупная карточка — во всю высоту списка рядом: до 23.12 под ней
+            оставалась пустота в треть экрана (сетка на всю ширину). */}
+        <div className="grid grid-cols-1 items-start gap-10 lg:grid-cols-12 lg:items-stretch lg:gap-14">
           <div className="lg:col-span-7"><Featured p={first} /></div>
           <div className="flex flex-col lg:col-span-5">
             {rows.map((p) => (isStayPlate(p) ? <StayRow key={p.id} t={p} /> : isTransferPlate(p) ? <TransferRow key={p.id} t={p} /> : <Row key={p.id} p={p} />))}

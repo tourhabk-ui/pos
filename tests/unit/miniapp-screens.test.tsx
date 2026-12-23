@@ -32,7 +32,7 @@ import type { MiniappTripItem } from '@/lib/miniapp/trip-item';
 
 const SAFETY = { success: true, data: { hasAlert: true, topTitle: 'Пепловый выброс', source: 'МЧС России по Камчатскому краю (VK)', dataUpdatedAt: '2026-12-07T05:21:25.941Z',
   feedTitles: ['Пепловый выброс', 'Природный парк «Налычево» — маршруты закрыты'], feedWhen: [{ createdAt: '2026-12-07T01:17:21.000Z' }, { createdAt: '2026-12-03T04:12:48.000Z' }] } };
-const ROUTES = { success: true, data: [{ id: '55cb0779-4e54-4a2b-9f8d-d84828274a0f', title: 'Однодневный поход к Авачинскому вулкану', distanceKm: 5 }] };
+const ROUTES = { success: true, data: [{ id: '55cb0779-4e54-4a2b-9f8d-d84828274a0f', title: 'Однодневный поход к Авачинскому вулкану', distanceKm: 5, distanceNote: null, distanceWithApproachKm: null, difficulty: 'medium', place: { slug: 'vulkan-avachinskij', label: 'Авачинский вулкан' } }] };
 const ROUTE = { success: true, data: { id: '55cb0779-4e54-4a2b-9f8d-d84828274a0f', title: 'Однодневный поход к Авачинскому вулкану', distanceKm: 5 } };
 const verdictOf = (status: string, code: string) => ({ verdict: { status, code, reason: 'Причина из сводки', unknown: [], label: 'x' }, signals: { closures: [] } });
 

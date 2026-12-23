@@ -973,7 +973,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
 
       {/* ── ЗАГОЛОВОК: крошки и H1 (макет Эскиза v2, слово владельца 12.12) ── */}
       <div className="bg-[var(--bg-card)] border-b border-[var(--border)]" data-testid="route-top">
-        <div className="max-w-6xl mx-auto px-4 md:px-8 pb-3.5">
+        <div className="mx-auto w-full max-w-[1920px] px-4 sm:px-6 xl:px-8 2xl:px-10 pb-3.5">
           <nav aria-label="Хлебные крошки" className="flex flex-wrap items-center gap-x-1.5 text-[13px] text-[var(--text-secondary)]">
             {/* Ссылка «назад» — в тот список, откуда пришли (страница, фильтры). */}
             <Link href={backHref} className={CRUMB}>Маршруты</Link>
@@ -1002,7 +1002,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
           Нет своего кадра — контейнера нет вовсе (ни градиента-заглушки, ни
           серой полосы): макет v2, слово владельца 12.12. */}
       {heroImage && (
-        <div className="max-w-6xl mx-auto px-4 md:px-8 pt-3">
+        <div className="mx-auto w-full max-w-[1920px] px-4 sm:px-6 xl:px-8 2xl:px-10 pt-3">
           <div className="relative w-full overflow-hidden rounded-xl bg-[var(--bg-hover)]" data-testid="route-hero" style={{ height: 140 }}>
             {/* Герой — LCP: без ленивой загрузки (priority). alt — название места:
                 у кадра точки — сама точка, у кадра тура — точка, к которой он идёт. */}
@@ -1038,7 +1038,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
         const author = wpPhotos.authors[i];
         const credit = wpPhotos.credits?.[i] ?? null;
         return (
-          <div className="mx-auto w-full max-w-5xl px-4 md:px-8 pt-1.5 text-right text-[11px] text-[var(--text-muted)]" data-testid="route-photo-credit">
+          <div className="mx-auto w-full max-w-[1920px] px-4 sm:px-6 xl:px-8 2xl:px-10 pt-1.5 text-right text-[11px] text-[var(--text-muted)]" data-testid="route-photo-credit">
             {place ? `Фото места «${place}»` : 'Фото места на маршруте'}
             {credit ? <>: <PhotoCreditLink credit={credit} /></> : author ? `: ${author}` : ''}
           </div>
@@ -1050,7 +1050,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
       {!wpPhotos && tourShots.length > 0 && heroImage && (() => {
         const shot = tourShots[Math.max(0, photos.indexOf(heroImage))] ?? tourShots[0];
         return (
-          <div className="mx-auto w-full max-w-5xl px-4 md:px-8 pt-1.5 text-right text-[11px] text-[var(--text-muted)]" data-testid="route-photo-credit">
+          <div className="mx-auto w-full max-w-[1920px] px-4 sm:px-6 xl:px-8 2xl:px-10 pt-1.5 text-right text-[11px] text-[var(--text-muted)]" data-testid="route-photo-credit">
             {`Снимок с тура «${shot.tourTitle}»${shot.placeName ? ` к месту «${shot.placeName}»` : ''} · Фото: `}
             <PhotoCreditLink credit={shot.credit} />
           </div>
@@ -1058,7 +1058,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
       })()}
 
       {closure && (
-        <div className="max-w-6xl mx-auto px-4 md:px-8 pt-3">
+        <div className="mx-auto w-full max-w-[1920px] px-4 sm:px-6 xl:px-8 2xl:px-10 pt-3">
           <ClosureNotice closure={closure} />
         </div>
       )}
@@ -1068,7 +1068,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
           опровергнутый километрами записи, не показывается
           (lib/routes/difficulty-scale, contradictedEasy). Размера группы нет. */}
       {factCells.length > 0 && (
-        <div className="max-w-6xl mx-auto px-4 md:px-8 pt-3">
+        <div className="mx-auto w-full max-w-[1920px] px-4 sm:px-6 xl:px-8 2xl:px-10 pt-3">
           <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--border)] tabular-nums" data-testid="route-facts">
             {factCells.map((c) => (
               <div key={c.key} className={`bg-[var(--bg-card)] px-3.5 py-2.5 min-h-[56px]${c.wide ? ' col-span-2' : ''}`} data-fact={c.key}>
@@ -1088,7 +1088,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
       {/* Цена по турам — не внутри сетки фактов: у маршрута могут быть туры,
           но ни одного записанного факта, и строка пропадала (Bugbot к #4321). */}
       {allOffers.length > 0 && Number.isFinite(minPrice) && minPrice > 0 && (
-        <div className="max-w-6xl mx-auto px-4 md:px-8 pt-2">
+        <div className="mx-auto w-full max-w-[1920px] px-4 sm:px-6 xl:px-8 2xl:px-10 pt-2">
           <p className="text-sm text-[var(--text-secondary)]" data-testid="route-tours-price">
             Туры по маршруту: <span className="font-semibold text-[var(--text-primary)]">от {minPrice.toLocaleString('ru-RU')} ₽</span>
             {` · ${allOffers.length} ${allOffers.length === 1 ? 'тур' : allOffers.length < 5 ? 'тура' : 'туров'}`}
@@ -1101,7 +1101,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
           Маршрут ведёт к месту — карточка места на /places/{slug}. Обычный
           <a>, а не только клик по карте: ссылка есть в SSR-разметке. */}
       {primaryPlace && (
-        <div className="max-w-6xl mx-auto px-4 md:px-8 pt-3">
+        <div className="mx-auto w-full max-w-[1920px] px-4 sm:px-6 xl:px-8 2xl:px-10 pt-3">
           <a
             href={`/places/${primaryPlace.slug}`}
             data-testid="route-place-link"
@@ -1126,7 +1126,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
           паспортную длину мы на неё не переносим. Строка стоит у фактов, где
           человек сравнивает длину, а не внизу у ссылок. */}
       {(route.registryPassports?.length ?? 0) > 0 && (
-        <div className="max-w-6xl mx-auto px-4 md:px-8 pt-4">
+        <div className="mx-auto w-full max-w-[1920px] px-4 sm:px-6 xl:px-8 2xl:px-10 pt-4">
           <RegistryPassportNote refs={route.registryPassports ?? []} />
         </div>
       )}
@@ -1134,7 +1134,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
       {/* Только настоящее ограничение этого маршрута; «Идти» и «не знаем» —
           без блока (lib/routes/route-card-status, слово владельца 12.12). */}
       {cardVerdict && (
-        <div className="max-w-6xl mx-auto px-4 md:px-8 pt-3">
+        <div className="mx-auto w-full max-w-[1920px] px-4 sm:px-6 xl:px-8 2xl:px-10 pt-3">
           <RouteVerdict routeId={route.id} data={cardVerdict} cardWording />
         </div>
       )}
@@ -1144,7 +1144,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
           строки («В районе маршрута») убраны: владелец 12.12 — без глобальной
           ленты ограничений края на карточке. */}
       {placeAlerts.length > 0 && (
-        <div className="max-w-6xl mx-auto px-4 md:px-8 pt-3">
+        <div className="mx-auto w-full max-w-[1920px] px-4 sm:px-6 xl:px-8 2xl:px-10 pt-3">
           <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-card)] px-3.5 py-3 space-y-2" data-testid="route-place-alerts">
             {placeAlerts.map(alert => (
               <div key={alert.placeId} className="flex items-start gap-2.5">
@@ -1175,7 +1175,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
       {/* ── ОПАСНОСТИ ────────────────────────────────────────────────────────── */}
       {((route.hazards?.length ?? 0) > 0 || route.mchsRequired) && (
         <div className="border-b border-[var(--border)] bg-[var(--bg-card)]">
-          <div className="max-w-6xl mx-auto px-4 md:px-8 py-3">
+          <div className="mx-auto w-full max-w-[1920px] px-4 sm:px-6 xl:px-8 2xl:px-10 py-3">
             <HazardBadgeStrip hazards={route.hazards ?? []} mchsRequired={route.mchsRequired} />
           </div>
         </div>
@@ -1186,11 +1186,11 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
           адрес не распирает колонку шире экрана (Вачкажец, 13.12). Колонки
           сетки — minmax(0, …): без этого одна непереносимая строка растягивает
           дорожку до своей ширины. */}
-      <div className="max-w-6xl mx-auto px-4 md:px-8 pt-8 pb-24 min-w-0 [overflow-wrap:anywhere]">
+      <div className="mx-auto w-full max-w-[1920px] px-4 sm:px-6 xl:px-8 2xl:px-10 pt-8 pb-24 min-w-0 [overflow-wrap:anywhere]">
         <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_360px] gap-8 items-start">
 
           {/* ── Левая колонка ───────────────────────────────────────────────── */}
-          <div className="min-w-0 space-y-8">
+          <div className="min-w-0 space-y-8 lg:[&_p]:max-w-[80ch]">
 
             {/* Высотный профиль и покрытие — только реальные данные из трека;
                 где null — блок честно не показывается. График — с 03.10

@@ -99,7 +99,7 @@ const DANGER_LEVEL = {
   1: { label: 'Незначительная', color: 'var(--success)', bg: 'color-mix(in srgb, var(--success) 10%, transparent)', desc: 'Снежный покров устойчив. Лавины возможны только при больших дополнительных нагрузках.' },
   2: { label: 'Умеренная', color: '#8DB000', bg: 'color-mix(in srgb, #8DB000 10%, transparent)', desc: 'На крутых склонах снег умеренно устойчив. Самопроизвольный сход маловероятен.' },
   3: { label: 'Значительная', color: 'var(--warning)', bg: 'color-mix(in srgb, var(--warning) 10%, transparent)', desc: 'На крутых склонах снег неустойчив. Возможен самопроизвольный сход. Осторожность обязательна.' },
-  4: { label: 'Высокая', color: 'var(--accent)', bg: 'color-mix(in srgb, var(--accent) 12%, transparent)', desc: 'Снег неустойчив на большинстве крутых склонов. Множественные самопроизвольные лавины.' },
+  4: { label: 'Высокая', color: 'var(--level-high)', bg: 'color-mix(in srgb, var(--level-high) 12%, transparent)', desc: 'Снег неустойчив на большинстве крутых склонов. Множественные самопроизвольные лавины.' },
   5: { label: 'Очень высокая', color: 'var(--danger)', bg: 'color-mix(in srgb, var(--danger) 10%, transparent)', desc: 'Снег крайне неустойчив. Катастрофические лавины возможны на пологих склонах.' },
 } as const;
 

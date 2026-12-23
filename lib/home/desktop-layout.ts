@@ -13,7 +13,7 @@
 import { PAGE_MAX } from '@/lib/layout/page-width';
 
 /** Ширина витрины (lib/layout/page-width, род showcase); поля главной — свои, шире на телефоне. */
-export const HOME_CONTAINER = `mx-auto w-full ${PAGE_MAX.showcase} px-6 xl:px-8`;
+export const HOME_CONTAINER = `mx-auto w-full ${PAGE_MAX.showcase} px-6 xl:px-8 2xl:px-10`;
 
 /** Вертикальный отступ секции — один на все, а не py-10/py-20/py-32 вразнобой. */
 export const HOME_SECTION = 'py-12';

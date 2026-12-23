@@ -48,7 +48,7 @@ const DIFFICULTY_LABELS: Record<string, string> = {
 const DIFFICULTY_COLORS: Record<string, string> = {
   easy:   'var(--success)',
   medium: 'var(--warning)',
-  hard:   'var(--accent)',
+  hard:   'var(--level-high)',
   expert: 'var(--danger)',
 };
 

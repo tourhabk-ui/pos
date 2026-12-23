@@ -38,6 +38,30 @@ describe('набор вопросов: только с источником, н�
     expect(s.rejected[0].reason).toMatch(/источник/);
   });
 
+  it('форум и статья — только с адресом страницы; выгрузкам адрес не нужен', () => {
+    const s = parseQuestions([
+      q({ id: 'a', source: 'forum', source_url: 'https://forum.awd.ru/viewtopic.php?t=326519' }),
+      q({ id: 'b', source: 'forum' }),
+      q({ id: 'c', source: 'article', source_url: 'журнал' }),
+      q({ id: 'd', source: 'gsc' }),
+    ]);
+    expect(s.questions.map((x) => x.id)).toEqual(['a', 'd']);
+    expect(s.rejected.map((r) => r.index)).toEqual([1, 2]);
+    expect(s.rejected[0].reason).toMatch(/без адреса/);
+  });
+
+  it('боевой набор: принят целиком, 60–100 вопросов, все намерения и языки, без повторов текста и без нашего имени', () => {
+    const s = parseQuestions(JSON.parse(readFileSync('docs/agents/visibility/questions.json', 'utf-8')));
+    expect(s.rejected).toEqual([]);
+    expect(s.questions.length).toBeGreaterThanOrEqual(60);
+    expect(s.questions.length).toBeLessThanOrEqual(100);
+    expect(new Set(s.questions.map((x) => x.intent)).size).toBe(4);
+    expect(new Set(s.questions.map((x) => x.lang)).size).toBe(3);
+    expect(new Set(s.questions.map((x) => x.text.toLowerCase())).size).toBe(s.questions.length);
+    // Вопрос с нашим именем мерил бы подсказку, а не находимость.
+    for (const x of s.questions) expect(markAnswer(x.text, []), x.id).toMatchObject({ ours: false, brand_only: false });
+  });
+
   it('повтор id — отказ, а не перезапись', () => {
     const s = parseQuestions([q(), q({ text: 'другой' })]);
     expect(s.questions).toHaveLength(1);

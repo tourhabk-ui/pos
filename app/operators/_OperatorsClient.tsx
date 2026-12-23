@@ -170,8 +170,9 @@ export default function OperatorsPageClient({
 
       <div className={`${pageContainer('showcase')} py-6`}>
         {/* Search + filter */}
-        <div className="flex flex-col sm:flex-row gap-3 mb-8">
-          <div className="relative flex-1">
+        <div className="flex flex-col lg:flex-row gap-3 mb-8">
+          {/* Своя ширина: ряд видов туров сжимал поиск до одной лупы (23.12). */}
+          <div className="relative w-full lg:w-72 lg:shrink-0 lg:self-start">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--text-muted)]" />
             <input
               type="text"
@@ -182,7 +183,7 @@ export default function OperatorsPageClient({
             />
           </div>
           {activities && activities.length > 0 && (
-            <nav className="flex gap-2 flex-wrap" aria-label="Виды туров">
+            <nav className="flex min-w-0 gap-2 flex-wrap" aria-label="Виды туров">
               <Link
                 href={filterHref(search, '', 1)}
                 aria-current={activity === '' ? 'true' : undefined}
@@ -217,7 +218,7 @@ export default function OperatorsPageClient({
 
         {/* Grid */}
         {loading ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
             {Array.from({ length: 6 }).map((_, i) => (
               <div key={i} className="ds-card ds-skeleton h-64 rounded-xl" />
             ))}
@@ -229,7 +230,7 @@ export default function OperatorsPageClient({
             <p className="text-[var(--text-muted)] text-sm mt-1">Попробуйте изменить фильтры поиска</p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
             {operators.map(op => {
               const facts = tourFactsLine(op.tourFacts);
               return (
