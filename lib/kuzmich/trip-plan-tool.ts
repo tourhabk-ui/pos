@@ -950,7 +950,7 @@ function calendarOf(keeps: boolean | null | undefined): TourCalendar | undefined
  * (сводка МЧС одной строкой): в блоке второй раз не пишется (22.11).
  */
 function offeringPlaceSaid(text: string, said: string): boolean {
-  const m = /о вулкане ([^:]+):/.exec(text) ?? /вулкан (.+?) назван/.exec(text) ?? /проезд — ([^(.;—]+)/.exec(text);
+  const m = /о вулкане ([^:]+):/.exec(text) ?? /вулкан (.+?) назван/.exec(text) ?? /проезд(?: [^—.;(]{1,40})? — ([^(.;—]+)/.exec(text);
   const place = m?.[1]?.trim().toLowerCase().replace(/ё/g, 'е');
   return Boolean(place) && said.includes(place!);
 }

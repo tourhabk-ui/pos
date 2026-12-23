@@ -42,6 +42,7 @@ import {
 } from '@/lib/ai/user-memory';
 import { aiChatAgentLoop, KUZMICH_SYSTEM, kuzmichTurnFacts, kuzmichSystemContent, loadTourCatalogEntries } from '@/lib/kuzmich/core';
 import { cleanAIResponse } from '@/lib/kuzmich/clean-answer';
+import { linkNamedPlaces } from '@/lib/kuzmich/answer-place-links';
 import { answerTours, withTourLinks, NO_ANSWER_TOURS, type AnswerTours } from '@/lib/ai/answer-tours';
 import { checkAnswerPrices } from '@/lib/kuzmich/answer-quality';
 import { resolveCommercialTurn } from '@/lib/kuzmich/commercial-turn';
@@ -380,6 +381,9 @@ export async function POST(request: NextRequest) {
               return NO_ANSWER_TOURS;
             }
           };
+          // Места из данных хода — ссылками на свои страницы; в беде ссылок нет.
+          const withPlaceLinks = (text: string): string =>
+            (sosDetection.detected ? text : linkNamedPlaces(text, turnFacts?.places ?? []));
           let loopTours: AnswerTours | null = null;
           if (loopAnswered) {
             fullAnswer = cleanAIResponse(fullAnswer);
@@ -405,7 +409,7 @@ export async function POST(request: NextRequest) {
               context: turnContext,
               sos: false,
             });
-            fullAnswer = loopTours ? withTourLinks(finished.text, loopTours) : finished.text;
+            fullAnswer = loopTours ? withPlaceLinks(withTourLinks(finished.text, loopTours)) : finished.text;
             flushWords(fullAnswer);
           } else {
             // OpenRouter-стрим открываем ЛЕНИВО — только когда мозг не ответил,
@@ -456,7 +460,7 @@ export async function POST(request: NextRequest) {
                 context: turnContext,
                 sos: false,
               });
-              fullAnswer = withTourLinks(finished.text, tours);
+              fullAnswer = withPlaceLinks(withTourLinks(finished.text, tours));
               flushWords(fullAnswer);
             }
           }

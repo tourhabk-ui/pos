@@ -10,6 +10,7 @@
 
 import { detectParkClosure, detectParkReopening, detectParkRouteOpening, parkClosureHours, parkRouteOpeningTitle, PARK_CLOSURE_DEFAULT_HOURS } from '@/lib/safety/park-closure';
 import { withoutOpeningScheduleTerms } from '@/lib/safety/schedule-terms';
+import { LIMITED_VISIBILITY_RE, PAST_CLOSURE_RE, withoutPastClosure } from '@/lib/safety/past-closure';
 import { query } from '@/lib/database';
 import { textFromEscapedHtml } from '@/lib/services/safety/kvert-vona';
 import { zonesForEpicenter, distanceKm, PETROPAVLOVSK } from '@/lib/services/safety/seismic-zones';
@@ -28,6 +29,7 @@ import { KURIL_NORTH_ZONE } from '@/lib/safety/kuril-north';
 import { UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
 import { MAX_HYPOCENTER_DEPTH_KM } from '@/lib/services/safety/shaking';
 import { citeBulletin, parseBulletinPeriod, roadBannerTitle } from '@/lib/safety/mchs-bulletin';
+import { sentencesOf } from '@/lib/safety/alert-sentences';
 
 // ── Типы ─────────────────────────────────────────────────────────────────
 
@@ -244,14 +246,6 @@ const ROAD_DAMAGE_RE = /размы[вт][а-яё]*\s+(?:дорог|дорожн|
 const ROAD_REPAIRED_RE = /восстановлен[а-яё]*\s+(?:движени|проезд)|(?:движени|проезд)[а-яё]*\s+(?:полностью\s+)?восстановлен|устранен|ликвидирован[а-яё]*\s+(?:размыв|подмыв)/i;
 
 /**
- * Закрытие в прошлом — не закрытие сегодня: «открыли часть закрытого ранее
- * автозимника», «ранее перекрытая дорога» (лента 26.11, #3858). Такие обороты
- * вырезаются перед выбором уровня. Сама строка остаётся дорожной тревогой:
- * она говорит об ограничении, но не о закрытии.
- */
-const PAST_CLOSURE_RE = /(?:закрыт|перекрыт)[а-яё]*\s+ранее|ранее\s+(?:был[аои]?\s+)?(?:закрыт|перекрыт)[а-яё]*/gi;
-
-/**
  * «Сроки открытия и закрытия» в новости об открытии (10.12) вырезаются до
  * проверки: `withoutOpeningScheduleTerms`, lib/safety/schedule-terms.ts. Без
  * названного открытия текст судится вместе с парой, как раньше.
@@ -267,7 +261,7 @@ export function detectRoadRestriction(raw: string): { severity: 1 | 2 } | null {
   // закрытая дорога, а не пропускной режим, в который можно вписаться.
   // Закрытие «ранее» уровня не поднимает; закрытие сегодня в том же тексте
   // («остальная часть по-прежнему закрыта») — поднимает, как раньше.
-  const now = text.replace(PAST_CLOSURE_RE, ' ');
+  const now = withoutPastClosure(text);
   const severity: 1 | 2 = /закрыт|перекрыт|разреш[её]н[а-яё]*\s+только/i.test(now) ? 2 : 1;
   return { severity };
 }
@@ -305,7 +299,6 @@ export function detectRoadRestriction(raw: string): { severity: 1 | 2 } | null {
 const PAST_TENSE_CLOSURE_RE = /был[аио]?\s+(?:временно\s+)?(?:закрыт|ограничен|перекрыт)[а-яё]*/i;
 const PAST_TENSE_CLOSURE_ALL_RE = /был[аио]?\s+(?:временно\s+)?(?:закрыт|ограничен|перекрыт)[а-яё]*/gi;
 const PAST_CLOSURE_ONE_RE = new RegExp(PAST_CLOSURE_RE.source, 'i');
-const LIMITED_VISIBILITY_RE = /ограниченн[а-яё]*\s+видимост[а-яё]*/gi;
 const CLOSURE_STILL_HOLDS_RE = /по-прежнему|до\s+сих\s+пор|оста[её]тся|сохраня[её]тся|продолжа[её]т|пока\s+не|сегодня|сейчас|в\s+настоящее\s+время|на\s+данный\s+момент|неопредел[её]нн|запрещ|сообщ|будет\s+(?:открыт|возобновл|снят)|после\s+(?:расчистк|улучшени|стабилизаци|нормализаци)|(?:^|[^а-яё])до\s/i;
 const STILL_CLOSED_WORD_RE = /закрыт|перекрыт|ограничен|разреш[её]н[а-яё]*\s+только|пропуск/i;
 /** Текст о дороге: правило прошедшего закрытия — только для дорог. */
@@ -1999,52 +1992,6 @@ export function titleKeyFromText(text: string): string {
 
 /** Потолок заголовка алерта (`external_alerts.title`). */
 const ALERT_TITLE_MAX = 200;
-
-/**
- * Сокращения перед названием: точка после них фразу не кончает — «р. Палана»,
- * «п. Термальный», «оз. Курильское», «ул. Ленинская». Однобуквенные («с.»,
- * «о.», «м.», «т. е.») — все, кроме «г.» после числа (ниже).
- */
-const NAME_ABBREVIATIONS = new Set(['оз', 'пос', 'пгт', 'им', 'ул', 'ст', 'мкр', 'обл', 'руч', 'пер', 'просп', 'кв', 'вдхр']);
-
-/**
- * Кончает ли точка фразу. Не кончает:
- *  - после сокращения перед названием и после одной буквы («р. Палана»);
- *  - перед строчной буквой — это сокращение, которого нет в списке.
- * «г.» после числа — «год»: фраза кончается, если дальше заглавная
- * («до 25 ноября 2026 г. Ожидается…»), а «г. Петропавловск» — город.
- */
-function dotEndsSentence(text: string, dotIndex: number, after: number): boolean {
-  const before = text.slice(0, dotIndex);
-  const next = /^\s*(\S)/u.exec(text.slice(after))?.[1] ?? '';
-  if (/\p{Ll}/u.test(next)) return false;
-  const token = /(?:^|[^\p{L}])(\p{L}+)$/u.exec(before)?.[1]?.toLowerCase();
-  if (!token) return true;
-  if (token === 'г' && /\d\s*г$/iu.test(before)) return next === '' || /\p{Lu}/u.test(next);
-  return !(token.length === 1 || NAME_ABBREVIATIONS.has(token));
-}
-
-/**
- * Фразы текста по порядку. Граница — «.», «!» или «?» с пробелом или концом
- * строки после: «5.2» и «07:00.» внутри строки фразу не рвут, сокращение —
- * тоже (dotEndsSentence). Знак конца остаётся при фразе.
- */
-export function sentencesOf(text: string): string[] {
-  const out: string[] = [];
-  const re = /[.!?]+(?=\s|$)/gu;
-  let start = 0;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text)) !== null) {
-    const end = m.index + m[0].length;
-    if (m[0] === '.' && !dotEndsSentence(text, m.index, end)) continue;
-    const sentence = text.slice(start, end).trim();
-    if (sentence) out.push(sentence);
-    start = end;
-  }
-  const tail = text.slice(start).trim();
-  if (tail) out.push(tail);
-  return out;
-}
 
 function cleanPostText(text: string): string {
   // Ведущие не-буквы снимаем: в постах МЧС строка начинается с булавки или

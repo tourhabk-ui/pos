@@ -13,8 +13,9 @@
 import { describe, it, expect } from 'vitest';
 import {
   approachVolcanoEvents, classifyMchsItems, isMinturBulletin, isVolcanoApproachBan, mchs_zones,
-  minturSummaryItems, sentencesOf, summitRadiusKm, titleFromText,
+  minturSummaryItems, summitRadiusKm, titleFromText,
 } from '@/lib/services/safety/seismic-parser';
+import { sentencesOf } from '@/lib/safety/alert-sentences';
 
 const TITLE = 'Оперативная сводка доступности туристических объектов от 6 августа';
 const BULLETIN = `Перед поездкой по Камчатке обязательно проверьте актуальную обстановку.

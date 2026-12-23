@@ -53,6 +53,7 @@ import { chatBookingForm, chatTourCards } from '@/lib/ai/chat-tour-cards';
 import { aiChatAgentLoop, KUZMICH_SYSTEM, isAIErrorResponse, kuzmichTurnFacts, kuzmichSystemContent, loadTourCatalogEntries } from '@/lib/kuzmich/core';
 import { cleanAIResponse } from '@/lib/kuzmich/clean-answer';
 import { answerTours, keepNamed, withTourLinks, NO_ANSWER_TOURS, type AnswerTours } from '@/lib/ai/answer-tours';
+import { linkNamedPlaces } from '@/lib/kuzmich/answer-place-links';
 import { refersToShownTour, wantsChatBooking } from '@/lib/ai/chat-booking-trigger';
 import { isYes, isNo } from '@/lib/kuzmich/yes-no';
 import { checkAnswerPrices } from '@/lib/kuzmich/answer-quality';
@@ -741,6 +742,9 @@ async function handleChat(request: NextRequest, onStep?: (label: string) => void
     // Сверка цен и сторож могли убрать строку с названием — карточки тура тогда тоже нет.
     if (tourSuggestions === answerTourSet.cards) tourSuggestions = keepNamed(answer, answerTourSet).cards;
     if (answer) answer = withTourLinks(answer, answerTourSet);
+    // Места ответа — ссылками на свои страницы, после туров: название места
+    // внутри названия тура остаётся туром.
+    if ((loopAnswered || backupAnswered) && !emergencyNow) answer = linkNamedPlaces(answer, turnFacts?.places ?? []);
     // Заявка создана — ответом становится её итог: текст модели до заявки
     // («оставить заявку?», «занятость не прочитана») ему противоречит.
     if (chatRequestText) answer = chatRequestText;

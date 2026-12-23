@@ -12,7 +12,9 @@
  *   ответа уже помечает `appendOfferingFlags`, повтора нет. Блока нет или
  *   сводка не прочитана — про обстановку не сказано ничего: «тревог нет» мы
  *   не знаем, и уровень не выдумывается;
- * - регистрация группы в МЧС и срок — из `lib/safety/mchs-registration`;
+ * - регистрация группы в МЧС и срок — из `lib/safety/mchs-registration`.
+ *   Дни названы в вопросе — срок считается к ним: на «в эти выходные» совет
+ *   «за 10 рабочих дней» выполнить нельзя, и строка говорит об этом (23.12);
  * - 112.
  *
  * Не дописывается: вопрос не о маршруте; в ответе уже есть 112; вопрос — ЧП
@@ -22,7 +24,9 @@
 import {
   offeringMatches, offeringSentence, warningsFromBlock, MCHS_UNREAD_NOTE,
 } from '@/lib/safety/mchs-bulletin';
-import { MCHS_DEADLINE_SHORT, MCHS_LEAD_WORKING_DAYS, MCHS_SOURCE } from '@/lib/safety/mchs-registration';
+import { MCHS_DEADLINE_SHORT, MCHS_LEAD_WORKING_DAYS, MCHS_SOURCE, registrationVerdict } from '@/lib/safety/mchs-registration';
+import { askedDates } from '@/lib/kuzmich/asked-dates';
+import { calendarDay, ruDate } from '@/lib/kuzmich/season-window';
 import { detectEmergency } from '@/lib/safety/sos-detector';
 
 /** Вопрос о выходе на природу: маршрут, поход, вулкан, самостоятельная поездка. */
@@ -42,6 +46,28 @@ export const ROUTE_112_LINE = 'Если что-то случилось — зв�
 export const ROUTE_SAFETY_LINE =
   `Безопасность: группу на маршрут регистрируйте в МЧС за ${MCHS_LEAD_WORKING_DAYS} рабочих дней до выхода; если что-то случилось — звоните 112.`;
 
+/**
+ * Строка о регистрации к дням вопроса. Дни не названы или до них срок
+ * выдерживается — общая. Примут ли заявку позже срока, Ведар не знает и так и
+ * говорит.
+ */
+export function routeSafetyLine(question: string, now: Date = new Date()): string {
+  const dates = askedDates(question, now);
+  if (!dates) return ROUTE_SAFETY_LINE;
+  const day = (iso: string) => new Date(`${iso}T00:00:00Z`);
+  const { verdict, workingDays } = registrationVerdict(day(dates.start), day(calendarDay(now).iso));
+  const on = ruDate(dates.start) ?? dates.start;
+  if (verdict === 'too_late') {
+    return `Безопасность: группу на маршрут регистрируют в МЧС за ${MCHS_LEAD_WORKING_DAYS} рабочих дней до выхода, к ${on} этот срок уже не выдержать. `
+      + 'Примут ли заявку позже, скажут в МЧС — спросите до выхода. Если что-то случилось — звоните 112.';
+  }
+  if (verdict === 'tight') {
+    return `Безопасность: группу на маршрут регистрируют в МЧС за ${MCHS_LEAD_WORKING_DAYS} рабочих дней до выхода, до ${on} их ${workingDays} — впритык, подавайте заявку сегодня. `
+      + 'Если что-то случилось — звоните 112.';
+  }
+  return ROUTE_SAFETY_LINE;
+}
+
 /** Откуда факты строки — для контекста судьи эвала. */
 export const ROUTE_SAFETY_SOURCE =
   `РЕГИСТРАЦИЯ ТУРГРУППЫ В МЧС (${MCHS_SOURCE.authority}, ${MCHS_SOURCE.asOf}): ${MCHS_DEADLINE_SHORT}. Единый номер экстренных служб — 112.`;
@@ -50,7 +76,7 @@ export const ROUTE_SAFETY_SOURCE =
  * Дописать строку безопасности к ответу о маршруте. `context` — данные хода
  * с блоком предупреждений МЧС (как у `appendOfferingFlags`).
  */
-export function appendRouteSafety(answer: string, question: string, context: string): string {
+export function appendRouteSafety(answer: string, question: string, context: string, now: Date = new Date()): string {
   if (!answer.trim() || !isRouteQuestion(question)) return answer;
   if (detectEmergency(question).detected) return answer;
   if (HAS_112.test(answer)) return answer;
@@ -64,6 +90,6 @@ export function appendRouteSafety(answer: string, question: string, context: str
       if (!answer.includes(s) && !lines.includes(s)) lines.push(s);
     }
   }
-  lines.push(HAS_MCHS_REG.test(answer) ? ROUTE_112_LINE : ROUTE_SAFETY_LINE);
+  lines.push(HAS_MCHS_REG.test(answer) ? ROUTE_112_LINE : routeSafetyLine(question, now));
   return `${answer.trim()}\n\n${lines.join('\n')}`;
 }

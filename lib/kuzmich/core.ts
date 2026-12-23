@@ -77,7 +77,7 @@ import { stripUngroundedDistanceClaims } from '@/lib/kuzmich/distance-guard';
 import { stripBannedAdvice } from '@/lib/kuzmich/banned-advice';
 import { KUZMICH_TOOLS, validateToolArgs } from '@/lib/kuzmich/tool-schemas';
 import { guardPlaceArgs } from '@/lib/kuzmich/place-arg-guard';
-import { findTurnPlaces, type PlaceKnowledge } from '@/lib/kuzmich/place-knowledge';
+import { findTurnPlaces, type PlaceKnowledge, type TurnPlace } from '@/lib/kuzmich/place-knowledge';
 import { turnToursBlock } from '@/lib/kuzmich/turn-tours';
 import { askedDates, askedDatesBlock } from '@/lib/kuzmich/asked-dates';
 import {
@@ -3383,8 +3383,10 @@ export interface KuzmichTurnFacts {
   modules?: string;
   /** Сводка МЧС: три исхода — предупреждения, «нет», «ни одна лента не ответила». */
   mchsBlock: string;
-  /** По вопросу: места, дорога, сезоны, маршруты, наличие, погода зоны, законы. */
+  /** По вопросу: дни, места, дорога, сезоны, маршруты, туры на эти дни, погода зоны, законы. */
   facts: string;
+  /** Места из `facts` — сайт ставит на их названия ссылки (lib/kuzmich/answer-place-links). */
+  places?: readonly TurnPlace[];
 }
 
 export async function kuzmichTurnFacts(question: string): Promise<KuzmichTurnFacts> {
@@ -3407,6 +3409,7 @@ export async function kuzmichTurnFacts(question: string): Promise<KuzmichTurnFac
     mchsBlock: mchsBlock || '',
     facts: [askedDatesBlock(askedDates(question)), turnPlaces.text, travelFactsBlock([question, ...turnPlaces.places.map((p) => p.name)].join('\n')), seasonFactsBlock(question), routeCtx, toursCtx, zoneWeather, legalCtx]
       .filter(Boolean).join('\n\n'),
+    places: turnPlaces.places,
   };
 }
 

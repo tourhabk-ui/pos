@@ -198,7 +198,7 @@ export function safetyBlock(days: readonly ViewDay[], warnings: readonly PlanWar
   // второй раз в блоке не пишется (22.11); на самом дне она стоит.
   const planText = warnings.map((w) => w.message).join(' ').toLowerCase().replace(/ё/g, 'е');
   const saidInPlan = (text: string): boolean => {
-    const m = /о вулкане ([^:]+):/.exec(text) ?? /вулкан (.+?) назван/.exec(text) ?? /проезд — ([^(.;—]+)/.exec(text);
+    const m = /о вулкане ([^:]+):/.exec(text) ?? /вулкан (.+?) назван/.exec(text) ?? /проезд(?: [^—.;(]{1,40})? — ([^(.;—]+)/.exec(text);
     const place = m?.[1]?.trim().toLowerCase().replace(/ё/g, 'е');
     return Boolean(place) && planText.includes(place!);
   };
