@@ -8,7 +8,7 @@
  *  3. PropuskAccessTable — открытая SSR HTML-таблица «Что нужно для поездки
  *     за КПП „Устой-М“» с липкой 1-й колонкой + карточка-чек-лист бланков ustoym.ru.
  *
- * Палитра Nordic Fjord (#E9F4FB / #0F1F2C / #FFFFFF / #D0E4F1).
+ * Палитра токены сайта.
  */
 import Link from 'next/link';
 import { PROPUKS_USTOY_URL, type PropuskAlertTone, type PropuskStatus } from '@/lib/landings/propusk-status';
@@ -17,7 +17,7 @@ const STATUS_DOT: Record<PropuskAlertTone, string> = {
   calm: '#1E4D45',
   warning: '#A66332',
   danger: '#B03A2E',
-  unknown: '#5A5C60',
+  unknown: 'var(--text-secondary)',
 };
 
 export function PropuskLiveStatus({ status }: { status: PropuskStatus }) {
@@ -28,17 +28,17 @@ export function PropuskLiveStatus({ status }: { status: PropuskStatus }) {
     <section
       aria-label="Актуальный статус проезда и парка"
       data-propusk-live-status=""
-      className="rounded-xl border border-[#D0E4F1] bg-white p-3 space-y-1.5 text-[13px] leading-snug text-[#131416]"
+      className="rounded-xl border border-[var(--border)] bg-[var(--bg-card)] p-3 space-y-1.5 text-[13px] leading-snug text-[var(--text-primary)]"
     >
       <div className="flex items-start gap-2">
         <span
           aria-hidden="true"
           className="mt-1.5 h-2 w-2 shrink-0 rounded-full"
-          style={{ backgroundColor: '#3A617E' }}
+          style={{ backgroundColor: 'var(--accent)' }}
         />
         <p className="min-w-0">
           <span className="font-medium">{status.roadPermitLabel}</span>{' '}
-          <span className="text-[#5A5C60]">({status.roadPermitSource})</span>
+          <span className="text-[var(--text-secondary)]">({status.roadPermitSource})</span>
         </p>
       </div>
 
@@ -53,10 +53,10 @@ export function PropuskLiveStatus({ status }: { status: PropuskStatus }) {
             {status.parkSafety.label}
           </span>
           {status.parkSafety.detail && (
-            <span className="text-[#5A5C60]"> — {status.parkSafety.detail}</span>
+            <span className="text-[var(--text-secondary)]"> — {status.parkSafety.detail}</span>
           )}
           {' · '}
-          <Link href="/svodka" className="underline text-[#3A617E] font-medium">
+          <Link href="/svodka" className="underline text-[var(--accent)] font-medium">
             Сводка МЧС
           </Link>
         </p>
@@ -73,13 +73,13 @@ export function PropuskLiveStatus({ status }: { status: PropuskStatus }) {
           {status.weather.summary ? (
             <span>
               {status.weather.summary}
-              {status.weather.staleSince && <span className="text-[#5A5C60]"> (архивный прогноз)</span>}
+              {status.weather.staleSince && <span className="text-[var(--text-secondary)]"> (архивный прогноз)</span>}
             </span>
           ) : (
-            <span className="text-[#5A5C60]">прогноз обновляется</span>
+            <span className="text-[var(--text-secondary)]">прогноз обновляется</span>
           )}
           {' · '}
-          <Link href="/weather/mutnovsky" className="underline text-[#3A617E] font-medium">
+          <Link href="/weather/mutnovsky" className="underline text-[var(--accent)] font-medium">
             Прогноз
           </Link>
         </p>
@@ -95,17 +95,17 @@ export function PropuskFactChips() {
       data-propusk-fact-chips=""
       className="grid grid-cols-2 sm:grid-cols-4 gap-2"
     >
-      <div className="rounded-lg border border-[#D0E4F1] bg-white px-2.5 py-2 text-[12.5px] leading-snug text-[#131416]">
+      <div className="rounded-lg border border-[var(--border)] bg-[var(--bg-card)] px-2.5 py-2 text-[12.5px] leading-snug text-[var(--text-primary)]">
         С 15.07.2026 — проезд по пропускам
       </div>
-      <div className="rounded-lg border border-[#D0E4F1] bg-white px-2.5 py-2 text-[12.5px] leading-snug text-[#131416]">
+      <div className="rounded-lg border border-[var(--border)] bg-[var(--bg-card)] px-2.5 py-2 text-[12.5px] leading-snug text-[var(--text-primary)]">
         Окна 07–08 · 13–14 · 19–20 (по СМИ)
       </div>
-      <div className="rounded-lg border border-[#D0E4F1] bg-white px-2.5 py-2 text-[12.5px] leading-snug text-[#131416] min-w-0">
-        <span className="block text-[#5A5C60]">Почта:</span>
+      <div className="rounded-lg border border-[var(--border)] bg-[var(--bg-card)] px-2.5 py-2 text-[12.5px] leading-snug text-[var(--text-primary)] min-w-0">
+        <span className="block text-[var(--text-secondary)]">Почта:</span>
         <a
           href="mailto:Propusk@ustoy-m.ru"
-          className="block break-all text-[12px] font-medium underline text-[#3A617E]"
+          className="block break-all text-[12px] font-medium underline text-[var(--accent)]"
         >
           Propusk@ustoy-m.ru
         </a>
@@ -166,18 +166,18 @@ export function PropuskAccessTable() {
         >
           Что нужно для поездки за КПП «Устой-М»
         </h2>
-        <p className="text-xs text-[#5A5C60] sm:hidden" aria-hidden="true">
+        <p className="text-xs text-[var(--text-secondary)] sm:hidden" aria-hidden="true">
           Листайте таблицу влево →
         </p>
       </div>
 
-      <div className="overflow-x-auto rounded-xl border border-[#D0E4F1] bg-white">
-        <table className="w-full min-w-[560px] border-collapse text-left text-[13px] leading-snug text-[#131416]">
+      <div className="overflow-x-auto rounded-xl border border-[var(--border)] bg-[var(--bg-card)]">
+        <table className="w-full min-w-[560px] border-collapse text-left text-[13px] leading-snug text-[var(--text-primary)]">
           <thead>
-            <tr className="border-b border-[#D0E4F1] bg-[#E9F4FB] text-[#0F1F2C]">
+            <tr className="border-b border-[var(--border)] bg-[var(--bg-primary)] text-[var(--text-primary)]">
               <th
                 scope="col"
-                className="sticky left-0 z-20 min-w-[124px] border-r border-[#D0E4F1] bg-[#E9F4FB] px-3 py-2.5 font-semibold"
+                className="sticky left-0 z-20 min-w-[124px] border-r border-[var(--border)] bg-[var(--bg-primary)] px-3 py-2.5 font-semibold"
               >
                 Направление
               </th>
@@ -192,18 +192,18 @@ export function PropuskAccessTable() {
               </th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-[#D0E4F1]">
+          <tbody className="divide-y divide-[var(--border)]">
             {ACCESS_ROWS.map((row) => (
               <tr key={row.destination}>
                 <th
                   scope="row"
-                  className="sticky left-0 z-10 min-w-[124px] border-r border-[#D0E4F1] bg-white px-3 py-2.5 font-semibold text-[#131416] align-top"
+                  className="sticky left-0 z-10 min-w-[124px] border-r border-[var(--border)] bg-[var(--bg-card)] px-3 py-2.5 font-semibold text-[var(--text-primary)] align-top"
                 >
                   {row.destination}
                 </th>
                 <td className="px-3 py-2.5 align-top">{row.permit}</td>
                 <td className="px-3 py-2.5 align-top">{row.park}</td>
-                <td className="px-3 py-2.5 align-top text-[#5A5C60]">{row.source}</td>
+                <td className="px-3 py-2.5 align-top text-[var(--text-secondary)]">{row.source}</td>
               </tr>
             ))}
           </tbody>
@@ -212,9 +212,9 @@ export function PropuskAccessTable() {
 
       <div
         data-propusk-blanks-checklist=""
-        className="rounded-xl border border-[#D0E4F1] bg-white p-4 space-y-2.5 text-[13px] leading-snug text-[#131416]"
+        className="rounded-xl border border-[var(--border)] bg-[var(--bg-card)] p-4 space-y-2.5 text-[13px] leading-snug text-[var(--text-primary)]"
       >
-        <p className="font-semibold text-[#0F1F2C]">
+        <p className="font-semibold text-[var(--text-primary)]">
           Чек-лист бланков на ustoym.ru (по регламенту 2023 и бланкам 2026)
         </p>
         <ul className="list-disc pl-5 space-y-1.5">
@@ -233,19 +233,19 @@ export function PropuskAccessTable() {
             href={PROPUKS_USTOY_URL}
             target="_blank"
             rel="noopener noreferrer"
-            className="font-medium underline text-[#3A617E]"
+            className="font-medium underline text-[var(--accent)]"
           >
             Бланки на ustoym.ru/ustoy-m ↗
           </a>
           <a
             href="mailto:Propusk@ustoy-m.ru"
-            className="font-medium underline text-[#3A617E] break-all"
+            className="font-medium underline text-[var(--accent)] break-all"
           >
             Propusk@ustoy-m.ru
           </a>
           <a
             href="tel:+74152305307"
-            className="font-medium underline text-[#3A617E] whitespace-nowrap"
+            className="font-medium underline text-[var(--accent)] whitespace-nowrap"
           >
             +7 (4152) 305-307
           </a>

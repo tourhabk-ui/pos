@@ -98,7 +98,7 @@ describe('ряд иконок Кузьмича', () => {
     render(<KuzmichActions primaryHref="/kuzmich" tone="dark" />);
     const links = screen.getAllByRole('link');
     for (const l of links) {
-      expect(l.className).toContain('bg-[#003580]');
+      expect(l.className).toContain('bg-[#0F2B36]');
       expect(l.className).toContain('border-white/30');
       expect(l.className).not.toContain('backdrop-blur');
     }

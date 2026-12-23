@@ -6,7 +6,7 @@
  *  2. AvachinskyParamsGrid — сетка 7 проверенных параметров маршрута:
  *     2 колонки на 375–390 px, 3–4 на десктопе, короткие значения без ломки строк.
  *
- * Серверные компоненты (SSR HTML), палитра Nordic Fjord (#E9F4FB / #0F1F2C / #FFFFFF / #D0E4F1).
+ * Серверные компоненты (SSR HTML), палитра токены сайта.
  */
 import Link from 'next/link';
 import type { AvachinskyKvertColor, AvachinskyStatus } from '@/lib/landings/avachinsky-status';
@@ -16,14 +16,14 @@ const KVERT_DOT: Record<AvachinskyKvertColor, string> = {
   yellow: '#A66332',
   orange: '#C25E00',
   red: '#B03A2E',
-  unassigned: '#5A5C60',
+  unassigned: 'var(--text-secondary)',
 };
 
 const SAFETY_DOT = {
   calm: '#1E4D45',
   warning: '#A66332',
   danger: '#B03A2E',
-  unknown: '#5A5C60',
+  unknown: 'var(--text-secondary)',
 } as const;
 
 export function AvachinskyLiveStatus({ status }: { status: AvachinskyStatus }) {
@@ -33,14 +33,14 @@ export function AvachinskyLiveStatus({ status }: { status: AvachinskyStatus }) {
     ? 'rgba(176, 58, 46, 0.45)'
     : isWarning
       ? 'rgba(166, 99, 50, 0.4)'
-      : 'var(--border, #D0E4F1)';
+      : 'var(--border)';
 
   return (
     <section
       aria-label="Живой статус Авачинского вулкана"
       data-avachinsky-live-status=""
       data-safety-tone={status.safety.tone}
-      className="rounded-xl bg-[var(--bg-card,#FFFFFF)] px-4 py-3 text-[13.5px] leading-snug"
+      className="rounded-xl bg-[var(--bg-card)] px-4 py-3 text-[13.5px] leading-snug"
       style={{ border: `1px solid ${borderColor}` }}
     >
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
@@ -105,15 +105,15 @@ export function AvachinskyParamsGrid({ tourPriceLabel }: { tourPriceLabel: strin
         {items.map((it) => (
           <div
             key={it.label}
-            className="rounded-xl border border-[var(--border,#D0E4F1)] bg-[var(--bg-card,#FFFFFF)] px-3 py-2.5"
+            className="rounded-xl border border-[var(--border)] bg-[var(--bg-card)] px-3 py-2.5"
           >
-            <dt className="text-[11px] font-medium uppercase tracking-wide text-[var(--text-muted,#5A5C60)]">
+            <dt className="text-[11px] font-medium uppercase tracking-wide text-[var(--text-muted)]">
               {it.label}
             </dt>
-            <dd className="mt-0.5 text-[14px] font-semibold leading-tight text-[var(--text-primary,#131416)]">
+            <dd className="mt-0.5 text-[14px] font-semibold leading-tight text-[var(--text-primary)]">
               {it.value}
             </dd>
-            <p className="mt-0.5 text-[11.5px] leading-snug text-[var(--text-secondary,#5A5C60)]">
+            <p className="mt-0.5 text-[11.5px] leading-snug text-[var(--text-secondary)]">
               {it.note}
             </p>
           </div>

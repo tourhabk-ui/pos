@@ -1189,11 +1189,11 @@ const CSS = `
    хватало бюджета ширины (см. комментарий у .topbar). */
 .v7 .hero-top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;width:100%}
 .v7 .hero-brand{display:flex;align-items:center;gap:9px;color:rgba(255,255,255,.95);filter:drop-shadow(0 1px 10px rgba(0,0,0,.45))}
-/* Круглые кнопки героя: сплошная #003580 без стекла и blur, белая обводка 2px и лёгкая тень (05.12, после #4144 заливка терялась на тёмном фото). */
-/* Владелец 21.12: «убрать подложки у иконок на шапке» — круги #003580 с белой обводкой сняты, остаются чистые белые значки 40×40 с тенью для читаемости на фото. */
+/* Круглые кнопки героя: сплошная --header-bg без стекла и blur, белая обводка 2px и лёгкая тень (05.12, после #4144 заливка терялась на тёмном фото). */
+/* Владелец 21.12: «убрать подложки у иконок на шапке» — круги --header-bg с белой обводкой сняты, остаются чистые белые значки 40×40 с тенью для читаемости на фото. */
 .v7 .hero-share{width:40px;height:40px;flex:none;display:grid;place-items:center;border-radius:999px;background:transparent;border:none;box-shadow:none;color:#fff;cursor:pointer;filter:drop-shadow(0 1px 4px rgba(0,0,0,.65));transition:opacity .2s,background .2s}
 .v7 .hero-share:hover,.v7 .hero-share:active{opacity:.85;background:rgba(255,255,255,.12)}
-/* Чаты Кузьмича под «Поделиться» (владелец 23.10): тот же круг. После #4144 заливка сплошная #003580; 05.12 — белая обводка 2px и лёгкая тень, без стекла и blur.
+/* Чаты Кузьмича под «Поделиться» (владелец 23.10): тот же круг. После #4144 заливка сплошная --header-bg; 05.12 — белая обводка 2px и лёгкая тень, без стекла и blur.
    Столбик вне потока — высота героя прежняя. Видимый круг 40px, как у
    «Поделиться», а цель пальца — 44px за счёт невидимого поля. */
 .v7 .hero-acts{position:relative;flex:none}
@@ -1258,9 +1258,9 @@ const CSS = `
 .v7 .qt-radar{background:color-mix(in srgb,var(--success) 10%,var(--bg-card));border-color:color-mix(in srgb,var(--success) 32%,transparent)}
 .v7 .qt-radar .qt-ic{color:color-mix(in srgb,var(--success) 78%,var(--text-primary));background:color-mix(in srgb,var(--success) 16%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--success) 30%,transparent)}
 /* Владелец 21.12: «иконки можно чуть подсветить» — только светлая тема и только верхний ряд инструментов
-   («Своя поездка», «Радар», «Туры», «Трансфер», «Жильё», «Прокат»). Акцент #3A617E, у «Радара» хвойный #1E4D45;
+   («Своя поездка», «Радар», «Туры», «Трансфер», «Жильё», «Прокат»). Акцент — --accent, у «Радара» хвойный #1E4D45;
    значок на своём тинте ≥4,5:1 (5,5:1 и 7,8:1). Тёмная тема, нижний блок «Безопасность в поле» и МЧС не тронуты. */
-:root[data-theme="light"] .v7 nav.qt-top .qt-ic,:root:not([data-theme]) .v7 nav.qt-top .qt-ic{color:#3A617E;background:rgba(58,97,126,.12);box-shadow:inset 0 0 0 1px rgba(58,97,126,.22)}
+:root[data-theme="light"] .v7 nav.qt-top .qt-ic,:root:not([data-theme]) .v7 nav.qt-top .qt-ic{color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 22%,transparent)}
 :root[data-theme="light"] .v7 nav.qt-top .qt-radar .qt-ic,:root:not([data-theme]) .v7 nav.qt-top .qt-radar .qt-ic{color:#1E4D45;background:rgba(30,77,69,.12);box-shadow:inset 0 0 0 1px rgba(30,77,69,.22)}
 .v7 .qt-badge{position:absolute;top:-3px;right:-3px;width:11px;height:11px;border-radius:50%;box-sizing:border-box;outline:2px solid var(--bg-card)}
 .v7 .qt-tx{display:flex;flex-direction:column;gap:2px;min-width:0}

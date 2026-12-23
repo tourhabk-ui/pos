@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * /catalog без скелета (владелец 07.12, путь А): отклик на «Туры» даёт таб-бар
- * — вкладка подсвечивается сразу, сверху экрана полоса 2 px #006CE4 без
+ * — вкладка подсвечивается сразу, сверху экрана полоса 2 px #00A8CC без
  * текста (Эскиз 07.12). Для вкладок со скелетом полосы нет — вид как раньше.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -22,7 +22,7 @@ const bar = () => document.body.querySelector('[data-nav-progress]') as HTMLElem
 const color = (name: string) => (screen.getByRole('link', { name }) as HTMLElement).style.color;
 
 describe('таб-бар: переход на /catalog без скелета', () => {
-  it('нажали «Туры» — вкладка активна сразу и сверху полоса 2 px #006CE4', () => {
+  it('нажали «Туры» — вкладка активна сразу и сверху полоса 2 px #00A8CC', () => {
     render(<BottomNav activePath="/" />);
     expect(bar()).toBeNull();
     expect(color('Туры')).toBe('var(--text-secondary)');
@@ -36,11 +36,11 @@ describe('таб-бар: переход на /catalog без скелета', ()
     expect(b!.style.height).toBe('2px');
     expect([...b!.querySelectorAll('span')].map((n) => n.textContent).join('')).toBe('');
     // Цвет — в CSS по теме (Эскиз 07.12): белый на синей шапке светлой темы
-    // (#006CE4 на #003580 — 2,34:1), #006CE4 на тёмной.
+    // (акцент на шапке — 2,2:1), #00A8CC на тёмной.
     expect(NAV_PROGRESS_COLOR_LIGHT).toBe('#FFFFFF');
-    expect(NAV_PROGRESS_COLOR_DARK).toBe('#006CE4');
+    expect(NAV_PROGRESS_COLOR_DARK).toBe('#00A8CC');
     expect(b!.querySelector('style')?.textContent).toMatch(/\.nav-progress > span:first-child \{ background: #FFFFFF; \}/);
-    expect(b!.querySelector('style')?.textContent).toMatch(/\[data-theme="dark"\] \.nav-progress > span:first-child \{ background: #006CE4; \}/);
+    expect(b!.querySelector('style')?.textContent).toMatch(/\[data-theme="dark"\] \.nav-progress > span:first-child \{ background: #00A8CC; \}/);
     // В портале у body — не внутри бара с backdrop-filter.
     expect(b!.closest('nav')).toBeNull();
   });

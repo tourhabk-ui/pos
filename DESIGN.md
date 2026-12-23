@@ -20,35 +20,35 @@
 
 | Токен | Светлая (по умолчанию) | Тёмная | Роль |
 |---|---|---|---|
-| `--bg-primary` | `#F5F5F5` | `#0D1117` | фон страницы |
-| `--bg-secondary` | `#EBEBEB` | `#161B22` | фон секций |
+| `--bg-primary` | `#F7F6F3` | `#0D1117` | фон страницы |
+| `--bg-secondary` | `#EFEDE8` | `#161B22` | фон секций |
 | `--bg-card` | `#FFFFFF` | `#21262D` | карточки |
-| `--bg-hover` | `#EEF3FB` | `#30363D` | hover |
-| `--text-primary` | `#1A1A1A` | `#F0F6FC` | заголовки, текст |
-| `--text-secondary` | `#595959` | `#8B949E` | подписи |
-| `--text-muted` | `#6B6B6B` | `#838D9A` | плейсхолдеры |
-| `--accent` | `#006CE4` | `#E8734A` | ссылки, главная кнопка, активное |
-| `--accent-hover` | `#0057B8` | `#d4623c` | hover акцента |
+| `--bg-hover` | `#EFEDE8` | `#30363D` | hover |
+| `--text-primary` | `#16202A` | `#F0F6FC` | заголовки, текст |
+| `--text-secondary` | `#55606B` | `#8B949E` | подписи |
+| `--text-muted` | `#5F6973` | `#838D9A` | плейсхолдеры |
+| `--accent` | `#0B6478` | `#E8734A` | ссылки, главная кнопка, активное |
+| `--accent-hover` | `#084E5E` | `#d4623c` | hover акцента |
 | `--on-accent` | `#FFFFFF` | `#0D1117` | текст на акценте |
-| `--header-bg` | `#003580` | `#0D1117` | шапка сайта |
+| `--header-bg` | `#0F2B36` | `#0D1117` | шапка сайта |
 | `--on-header` | `#FFFFFF` | `#F0F6FC` | текст и иконки в шапке |
-| `--ocean` | `#003580` | `#00A8CC` | навигация, иконки |
+| `--ocean` | `#0F2B36` | `#00A8CC` | навигация, иконки |
 | `--badge` / `--on-badge` | `#FEBB02` / `#1A1A1A` | то же | бейджи, всегда с тёмным текстом |
-| `--success` | `#008234` | `#3FB950` | успех |
-| `--warning` | `#876316` | `#D29922` | осторожно, предупреждения |
+| `--success` | `#1E4D45` | `#3FB950` | успех |
+| `--warning` | `#A05E2F` | `#D29922` | осторожно, предупреждения |
 | `--danger` | `#B91C1C` | `#F85149` | см. правило красного в §4 |
 | `--on-danger` | `#FFFFFF` | `#0D1117` | текст на `--danger` |
-| `--border` / `--border-strong` | `rgba(0,0,0,0.07)` / `rgba(0,0,0,0.12)` | `rgba(255,255,255,0.08)` / `rgba(255,255,255,0.16)` | границы |
+| `--border` / `--border-strong` | `#E2DFD8` / `#BDB9B0` | `rgba(255,255,255,0.08)` / `rgba(255,255,255,0.16)` | границы |
 | `--radius-sm` … `--radius-xl` | `8px`, `12px`, `20px`, `28px` | то же | скругления |
 
-- **Booking-курс:** шапка `var(--header-bg)` = `#003580` в светлой теме, ссылки и главный акцент `var(--accent)` = `#006CE4`, карточки `var(--bg-card)` = белые.
+- **Палитра «Океан»** (слово владельца 23.12, вместо Booking-курса): шапка `var(--header-bg)` = `#0F2B36` в светлой теме, ссылки и главный акцент `var(--accent)` = `#0B6478`, карточки `var(--bg-card)` = белые.
 - Цвет берём **только через токен** (`var(--accent)`, `text-[var(--text-primary)]`). Сырые hex в компонентах не пишем.
 - `app/home-variables.css` содержит только производные (`--accent2`, `--kh-*`) от базовых токенов. Своих цветов тем там нет, и добавлять их туда нельзя.
 - `tailwind.config.ts` хранит устаревшие `premium-gold`, `premium-black`, `cyber-cyan` и палитру `kh.*`. Их не используем (так же требует pre-commit хук `.husky/pre-commit`).
 
-**Мини-приложение туриста `/m`** (`app/m/miniapp.css`, корень `.vm`). Значения те же, но под своими именами: `--vm-bg`, `--vm-card`, `--vm-tp`, `--vm-ts`, `--vm-tm`, `--vm-ac`, `--vm-onac`, `--vm-ok`, `--vm-wn`, `--vm-dg`, `--vm-sos`, `--vm-on-sos`, `--vm-sos-bg`, `--vm-bd`, `--vm-hdr` (`#003580` в обеих темах), `--vm-in`, `--vm-am`. Тему выбирает мессенджер (`.vm[data-vm-theme="dark"]`).
+**Мини-приложение туриста `/m`** (`app/m/miniapp.css`, корень `.vm`). Значения те же, но под своими именами: `--vm-bg`, `--vm-card`, `--vm-tp`, `--vm-ts`, `--vm-tm`, `--vm-ac`, `--vm-onac`, `--vm-ok`, `--vm-wn`, `--vm-dg`, `--vm-sos`, `--vm-on-sos`, `--vm-sos-bg`, `--vm-bd`, `--vm-hdr` (`#0F2B36` в обеих темах), `--vm-in`, `--vm-am`. Тему выбирает мессенджер (`.vm[data-vm-theme="dark"]`).
 
-**Табло `/flights`** (`components/flights/flights-board.css`): `--fb-navy` `#003580`, `--fb-blue` `#006CE4`, `--fb-amber-bg` `#FFF1CC`, `--fb-amber-ink` `#6B4200`, `--fb-amber-line` `#B26A00` (задержка), `--fb-cancel-bg` `#3B4048` (отмена).
+**Табло `/flights`** (`components/flights/flights-board.css`): `--fb-navy` `#0F2B36`, `--fb-blue` `#0B6478`, `--fb-amber-bg` `#FFF1CC`, `--fb-amber-ink` `#6B4200`, `--fb-amber-line` `#B26A00` (задержка), `--fb-cancel-bg` `#3B4048` (отмена).
 
 Готовые классы (`app/globals.css`): `ds-page`, `ds-card`, `ds-section`, `ds-input`, `ds-btn`, `ds-btn-primary`, `ds-btn-secondary`, `ds-btn-danger`, `ds-badge`, `ds-skeleton`, `ds-h1`, `ds-h2`, `ds-label`.
 

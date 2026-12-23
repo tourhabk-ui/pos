@@ -103,16 +103,16 @@ export function FishCalendarTable() {
       >
         Календарь рыбалки на Камчатке: кого, когда и где ловят
       </h2>
-      <p className="sm:hidden text-[11px] text-[#5A5C60] mb-1.5" data-testid="fish-table-hint">
+      <p className="sm:hidden text-[11px] text-[var(--text-secondary)] mb-1.5" data-testid="fish-table-hint">
         Листайте таблицу влево →
       </p>
-      <div className="overflow-x-auto max-w-full rounded-xl border border-[#D0E4F1] bg-white">
+      <div className="overflow-x-auto max-w-full rounded-xl border border-[var(--border)] bg-[var(--bg-card)]">
         <table className="w-full min-w-[640px] border-collapse text-left">
           <thead>
-            <tr className="bg-[#E9F4FB] text-[#0F1F2C]">
+            <tr className="bg-[var(--bg-primary)] text-[var(--text-primary)]">
               <th
                 scope="col"
-                className="sticky left-0 z-20 min-w-[118px] bg-[#E9F4FB] px-2.5 py-2 text-[12px] font-semibold leading-snug shadow-[2px_0_4px_-2px_rgba(15,31,44,0.12)]"
+                className="sticky left-0 z-20 min-w-[118px] bg-[var(--bg-primary)] px-2.5 py-2 text-[12px] font-semibold leading-snug shadow-[2px_0_4px_-2px_rgba(15,43,54,0.12)]"
               >
                 Вид / группа
               </th>
@@ -132,10 +132,10 @@ export function FishCalendarTable() {
           </thead>
           <tbody>
             {CALENDAR_ROWS.map((row) => (
-              <tr key={row.id} className="border-t border-[#D0E4F1]">
+              <tr key={row.id} className="border-t border-[var(--border)]">
                 <th
                   scope="row"
-                  className="sticky left-0 z-10 min-w-[118px] bg-white px-2.5 py-2 align-top text-[13px] font-semibold leading-snug text-[#0F1F2C] shadow-[2px_0_4px_-2px_rgba(15,31,44,0.12)]"
+                  className="sticky left-0 z-10 min-w-[118px] bg-[var(--bg-card)] px-2.5 py-2 align-top text-[13px] font-semibold leading-snug text-[var(--text-primary)] shadow-[2px_0_4px_-2px_rgba(15,43,54,0.12)]"
                 >
                   <div>
                     {row.links.map((l, idx) => (
@@ -143,7 +143,7 @@ export function FishCalendarTable() {
                         {idx > 0 ? ' и ' : ''}
                         <Link
                           href={l.href}
-                          className="text-[#3A617E] underline decoration-[#A3BCD0] underline-offset-2 hover:text-[#0F1F2C]"
+                          className="text-[var(--accent)] underline decoration-[var(--border-strong)] underline-offset-2 hover:text-[var(--text-primary)]"
                         >
                           {l.label}
                         </Link>
@@ -156,16 +156,16 @@ export function FishCalendarTable() {
                     </span>
                   )}
                 </th>
-                <td className="px-2.5 py-2 align-top text-[13px] leading-snug text-[#131416]">
+                <td className="px-2.5 py-2 align-top text-[13px] leading-snug text-[var(--text-primary)]">
                   {row.season}
                 </td>
-                <td className="px-2.5 py-2 align-top text-[13px] leading-snug text-[#131416]">
+                <td className="px-2.5 py-2 align-top text-[13px] leading-snug text-[var(--text-primary)]">
                   {row.where}
                 </td>
-                <td className="px-2.5 py-2 align-top text-[13px] leading-snug text-[#131416]">
+                <td className="px-2.5 py-2 align-top text-[13px] leading-snug text-[var(--text-primary)]">
                   {row.permit}
                 </td>
-                <td className="px-2.5 py-2 align-top text-[13px] leading-snug text-[#131416]">
+                <td className="px-2.5 py-2 align-top text-[13px] leading-snug text-[var(--text-primary)]">
                   {row.tackle}
                 </td>
               </tr>

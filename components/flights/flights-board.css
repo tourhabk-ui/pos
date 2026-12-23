@@ -27,22 +27,22 @@
 }
 
 .flights-board {
-  --fb-bg: #F5F5F5;
+  --fb-bg: #F7F6F3;
   --fb-card: #fff;
   --fb-ink: #1A1A1A;
   --fb-ink2: #4A4A4A;
   --fb-muted: #5F5F5F;
-  --fb-line: #E0E0E0;
+  --fb-line: #E2DFD8;
   --fb-line2: #8A8A8A;
-  --fb-navy: #003580;
-  --fb-blue: #006CE4;
-  --fb-blue-bg: #EAF3FF;
-  --fb-blue-ink: #004C9E;
+  --fb-navy: #0F2B36;
+  --fb-blue: #0B6478;
+  --fb-blue-bg: #E4F0F2;
+  --fb-blue-ink: #084E5E;
   --fb-amber-bg: #FFF1CC;
   --fb-amber-ink: #6B4200;
   --fb-amber-line: #B26A00;
   --fb-cancel-bg: #3B4048;
-  --fb-zebra: #FAFBFD;
+  --fb-zebra: #FBFAF8;
   background: var(--fb-bg);
   color: var(--fb-ink);
   font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", Arial, sans-serif;
@@ -364,7 +364,7 @@
   align-items: center;
   min-height: 0;
   padding: 2px 0;
-  color: #003580;
+  color: var(--fb-blue-ink);
   font-weight: 600;
   white-space: nowrap;
 }
@@ -378,7 +378,7 @@
   margin-top: -22px;
 }
 .flights-board .wx details summary:focus-visible {
-  outline: 2px solid #003580;
+  outline: 2px solid var(--fb-blue-ink);
   outline-offset: 2px;
 }
 .flights-board .wx details code {

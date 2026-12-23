@@ -45,7 +45,7 @@ describe('герой главной: «Статус мест» в непрозр
     const rootBlock = /:root\s*\{[^}]*\}/.exec(css)?.[0] ?? '';
     expect(rootBlock).not.toMatch(/--glass-fg-muted/);
     expect(css).toMatch(/\.fx-solid-on-photo\s*\{[^}]*--glass-fg-muted/);
-    expect(css).toMatch(/\.fx-solid-on-photo\s*\{[^}]*background:\s*#003580/);
+    expect(css).toMatch(/\.fx-solid-on-photo\s*\{[^}]*background:\s*#0F2B36/);
     expect(css).not.toMatch(/\.fx-solid-on-photo\s*\{[^}]*backdrop-filter/);
   });
 });

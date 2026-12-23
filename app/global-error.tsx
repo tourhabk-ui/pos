@@ -21,11 +21,11 @@ export default function GlobalError({
       <head>
         <style>{`
           :root {
-            --bg-primary: #E9F4FB;
-            --text-primary: #131416;
-            --text-secondary: #5A5C60;
-            --text-muted: #5A5C60;
-            --accent: #3A617E;
+            --bg-primary: #F7F6F3;
+            --text-primary: #16202A;
+            --text-secondary: #55606B;
+            --text-muted: #5F6973;
+            --accent: #0B6478;
             --danger: #B91C1C;
             --on-danger: #FFFFFF;
           }

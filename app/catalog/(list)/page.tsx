@@ -275,7 +275,7 @@ export default async function CatalogPage(props: { searchParams?: Promise<RawSea
           { '@type': 'ListItem', position: 2, name: 'Туры', item: `${SITE}/catalog` },
         ],
       }) }} />
-      {/* Плоская синяя шапка #003580 с «SOS · 112» (Эскиз 13.12, шаг 5; в стиле
+      {/* Плоская шапка --header-bg с «SOS · 112» (Эскиз 13.12, шаг 5; в стиле
           /places и карточки тура): вместо прежней шапки с шестью иконками. */}
       <Header flat />
       <MarketplaceClient

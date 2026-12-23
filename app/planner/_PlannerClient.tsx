@@ -3353,14 +3353,14 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
       {/* Офлайн-копия предыдущего плана — восстановление в 1 тап без сети */}
       {days.length === 0 && offlineSnapshot && (
         <div
-          className="rounded-xl border border-[#003580]/25 bg-[#EEF4FF] p-3 flex flex-wrap items-center justify-between gap-2"
+          className="rounded-xl border border-[var(--border-strong)] bg-[var(--accent-muted)] p-3 flex flex-wrap items-center justify-between gap-2"
           data-offline-restore-banner
         >
-          <div className="flex items-center gap-2 min-w-0 text-[#003580]">
+          <div className="flex items-center gap-2 min-w-0 text-[var(--accent)]">
             <WifiOff className="w-4 h-4 shrink-0" aria-hidden="true" />
             <div className="min-w-0">
               <p className="text-xs font-bold leading-snug">Сохранённая офлайн-копия</p>
-              <p className="text-[11px] text-[#003580]/80 truncate">
+              <p className="text-[11px] text-[var(--text-secondary)] truncate">
                 {offlineSnapshot.title} · {offlineSnapshot.days.length} {pluralDaysRu(offlineSnapshot.days.length)}
               </p>
             </div>
@@ -3368,7 +3368,7 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
           <button
             type="button"
             onClick={restoreOfflinePlan}
-            className="shrink-0 rounded-lg bg-[#003580] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#002863] transition-colors"
+            className="shrink-0 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-[var(--on-accent)] hover:bg-[var(--accent-hover)] transition-colors"
             data-offline-restore-btn
           >
             Открыть офлайн-копию
@@ -3380,7 +3380,7 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
           запроса над анкетой; анкета из 4 шагов остаётся запасным путём. */}
       <section aria-label="Расскажите Кузьмичу о поездке" className="rounded-xl border border-[var(--border)] bg-[var(--bg-card)] p-3 space-y-2" data-testid="planner-entry"
         style={{ fontFamily: 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif' }}>
-        <label htmlFor="planner-quick" className="text-base font-semibold text-[#003580] flex items-center gap-2">
+        <label htmlFor="planner-quick" className="text-base font-semibold text-[var(--accent)] flex items-center gap-2">
           <Sparkles className="w-4 h-4" aria-hidden="true" />
           Расскажите Кузьмичу о поездке
         </label>
@@ -3401,7 +3401,7 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
             onClick={() => void handleChatFill()}
             disabled={chatLoading || !chatInput.trim()}
             aria-label="Разобрать описание"
-            className="inline-flex items-center justify-center gap-2 min-h-[44px] rounded-lg px-4 text-sm font-semibold text-white bg-[#003580] disabled:opacity-50"
+            className="inline-flex items-center justify-center gap-2 min-h-[44px] rounded-lg px-4 text-sm font-semibold text-[var(--on-accent)] bg-[var(--accent)] disabled:opacity-50"
           >
             {chatLoading ? <Loader className="w-4 h-4 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : null}
             Собрать план
@@ -3412,7 +3412,7 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
           {PLANNER_PRESETS.map((p) => (
             <button key={p.id} type="button" disabled={chatLoading}
               onClick={() => { setChatInput(p.phrase); void handleChatFill(p.phrase); }}
-              className="min-h-[44px] rounded-full border border-[#003580] bg-[var(--bg-card)] px-3.5 text-sm font-medium text-[#003580] hover:bg-[var(--bg-hover)] disabled:opacity-60">
+              className="min-h-[44px] rounded-full border border-[var(--accent)] bg-[var(--bg-card)] px-3.5 text-sm font-medium text-[var(--accent)] hover:bg-[var(--bg-hover)] disabled:opacity-60">
               {p.label}
             </button>
           ))}
@@ -3807,7 +3807,7 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
               )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <button type="button" onClick={exportIcs}
-                  className="w-full flex items-center justify-center gap-2 py-2.5 rounded-lg border border-[#003580]/30 text-xs font-semibold text-[#003580] hover:bg-[#EEF4FF] transition-colors bg-white"
+                  className="w-full flex items-center justify-center gap-2 py-2.5 rounded-lg border border-[var(--border-strong)] text-xs font-semibold text-[var(--accent)] hover:bg-[var(--accent-muted)] transition-colors bg-white"
                   data-planner-export-ics>
                   <CalendarDays className="w-4 h-4" />
                   В календарь .ics
@@ -3820,7 +3820,7 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
               </div>
               {offlineSaved && (
                 <div
-                  className="flex items-center justify-center gap-1.5 rounded-lg border border-[#003580]/20 bg-[#EEF4FF] px-3 py-1.5 text-[11px] font-semibold text-[#003580]"
+                  className="flex items-center justify-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--accent-muted)] px-3 py-1.5 text-[11px] font-semibold text-[var(--accent)]"
                   data-planner-offline-badge
                 >
                   <WifiOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -3902,9 +3902,9 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
           )}
 
           {voteStatus === 'done' && voteUrl && (
-            <div className="rounded-lg p-4 space-y-2.5 bg-[var(--bg-card)] border border-[#003580]/30" data-planner-vote-card>
+            <div className="rounded-lg p-4 space-y-2.5 bg-[var(--bg-card)] border border-[var(--border-strong)]" data-planner-vote-card>
               <div className="flex items-center justify-between gap-2">
-                <p className="text-xs font-bold text-[#003580] flex items-center gap-1.5">
+                <p className="text-xs font-bold text-[var(--accent)] flex items-center gap-1.5">
                   <Users className="w-3.5 h-3.5" />
                   Голосование друзей
                 </p>
@@ -3917,7 +3917,7 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
               </p>
               <div className="flex flex-wrap gap-2">
                 <button type="button" onClick={handleVoteCopy}
-                  className="flex items-center gap-1.5 px-3 py-2 rounded-md text-xs font-semibold bg-[#003580] text-white hover:bg-[#002863]">
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-md text-xs font-semibold bg-[var(--accent)] text-[var(--on-accent)] hover:bg-[var(--accent-hover)]">
                   {voteCopied === true ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                   {voteCopied === true ? 'Скопировано' : 'Скопировать ссылку'}
                 </button>
@@ -3933,7 +3933,7 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
                 </a>
                 {tripId && (
                   <a href={`/hub/tourist/trips/${tripId}`}
-                    className="flex items-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium text-[#003580] hover:underline">
+                    className="flex items-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium text-[var(--accent)] hover:underline">
                     Итоги голосования →
                   </a>
                 )}
