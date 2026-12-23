@@ -74,12 +74,12 @@ curl -s https://vedarai.ru/api/mcp -H "$H" -H "$A" -d '{"jsonrpc":"2.0","id":3,"
 | Метрика | Значение |
 |---------|----------|
 | Страниц | 366 |
-| API routes | 989 |
+| API routes | 991 |
 | UI компонентов | 449 |
-| lib-модулей | 1998 |
+| lib-модулей | 1999 |
 | SQL миграций | 1016 (последняя `1569`) |
-| Юнит-тестов | 39362 в 3220 файлах |
-| GitHub Actions | 204 workflow |
+| Юнит-тестов | 39371 в 3222 файлах |
+| GitHub Actions | 205 workflow |
 <!-- STATS:END -->
 
 <!-- CATALOG:START -->
