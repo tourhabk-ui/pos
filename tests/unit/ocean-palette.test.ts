@@ -67,7 +67,7 @@ describe('палитра «Океан»', () => {
   });
 
   it('запрет: цвета прежних палитр в коде не возвращаются', () => {
-    const files = execFileSync('git', ['ls-files', 'app', 'components', 'lib', 'public'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+    const files = execFileSync('git', ['-c', 'color.ui=false', 'ls-files', 'app', 'components', 'lib', 'public'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
       .split('\n')
       .filter((f) => /\.(tsx?|css|js|json)$/.test(f));
     expect(files.length).toBeGreaterThan(500);
