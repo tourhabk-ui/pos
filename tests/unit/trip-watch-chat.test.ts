@@ -411,6 +411,18 @@ describe('handleWatchMessage', () => {
     expect(replies.at(-1)).toContain('Если до 30.09 22:00 я не напишу тебе');
   });
 
+  it('имя из профиля MAX — одной строкой; из одних невидимых знаков — «турист из чата»', async () => {
+    for (const [userName, stored] of [['Иван\nТел: +7999', 'Иван Тел: +7999'], ['\u2028\u202E', 'турист из чата']]) {
+      query.mockReset();
+      query
+        .mockResolvedValueOnce({ rows: [{ state: FULL }] })
+        .mockResolvedValueOnce({ rows: [{ state: FULL }] })
+        .mockResolvedValueOnce({ rows: [{ id: 'reg-1' }] });
+      await handleWatchMessage({ ...msg('да'), userName });
+      expect(sqlCalls('INSERT INTO route_registrations')[0]?.[1]?.[8]).toBe(stored);
+    }
+  });
+
   it('однодневка, поставленная накануне вечером, — однодневка, а не многодневка', async () => {
     const eve = new Date('2026-09-29T10:00:00Z'); // 29.09 22:00 по Камчатке
     const draft: WatchDraft = { ...FULL, startedAt: eve.getTime(), touchedAt: eve.getTime() };

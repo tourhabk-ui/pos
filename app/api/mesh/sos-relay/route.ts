@@ -25,6 +25,7 @@ import { z } from 'zod';
 import { createRateLimiter, getClientIp } from '@/lib/rate-limit';
 import { syntheticVictimIp } from '@/lib/mesh/victim-ip';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
+import { oneLine } from '@/lib/security/one-line';
 
 export const dynamic = 'force-dynamic';
 
@@ -37,8 +38,8 @@ const RelaySchema = z.object({
     lng:           z.number().min(-180).max(180).nullable().optional(),
     accuracy:      z.number().nullable().optional(),
     message:       z.string().max(500).nullable().optional(),
-    tourist_name:  z.string().max(120).nullable().optional(),
-    tourist_phone: z.string().max(30).nullable().optional(),
+    tourist_name:  z.string().overwrite(oneLine).max(120).nullable().optional(),
+    tourist_phone: z.string().overwrite(oneLine).max(30).nullable().optional(),
   }),
 });
 

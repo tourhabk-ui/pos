@@ -137,6 +137,8 @@
 - `tests/unit/checkin-escalation.test.ts` — лестница, камчатское время.
 - `tests/unit/checkin-watchdog-honest.test.ts` — честная доставка, контакт без
   Telegram → дежурный, МЧС-тревога не `skipped`.
+- `tests/unit/safety-alert-one-line.test.ts` — имя, телефон и название не
+  дописывают в тревогу своей строки: чужой номер в неё не подставить.
 - `tests/unit/checkin-watchdog-read-failure.test.ts` — база не отдала
   регистрации: один повтор, затем отказ в журнал прогонов и 503 с причиной, а
   не пустой 500 «не запускался» (правило 6; прогоны 17–21.10).
