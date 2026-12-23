@@ -14,6 +14,7 @@
  * Цвета — только глобальные токены (+ локальный --radar для зелёной развёртки).
  */
 
+import { isUnnamedRoadClosure, UNNAMED_ROAD_NOTE } from '@/lib/safety/unnamed-road-closure';
 import { requestPosition, geoFailureText, type GeoFailure } from '@/lib/geo/current-position';
 import {
   ACC_META, VOLCANO_STALE_DAYS, volcanoObservationAgeDays, formatObservationAge,
@@ -592,6 +593,7 @@ export function AlertsTicker({ alerts, lines, activeOnly }: { alerts: SafetyAler
       <i className={a.severity >= 2 ? 'sev-hi' : a.severity === 1 ? 'sev-mid' : 'sev-lo'} />
       <span className="atx">
         {a.title}
+        {isUnnamedRoadClosure(a.title) ? <span className="adesc">{UNNAMED_ROAD_NOTE}</span> : null}
         {a.description ? <span className="adesc">{clip(a.description)}</span> : null}
         {/* Основание — документ, по которому закрыли (10.10). Прочитанное со
             снимка помечено: номер на фото бумаги модель может прочесть неточно. */}

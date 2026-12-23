@@ -73,6 +73,11 @@
 .vm .btn.big { min-height: 72px; font-size: 19px; }
 .vm .btn[disabled] { opacity: .6; cursor: progress; }
 
+.vm .srch { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 14px; margin: 0 0 12px; background: var(--vm-card); border: 1px solid var(--vm-bd); border-radius: 8px; }
+.vm .srch:focus-within { border-color: var(--vm-ac); outline: 2px solid var(--vm-ac); outline-offset: -1px; }
+.vm .srch .ic { color: var(--vm-ts); flex: none; }
+.vm .srch input { flex: 1; min-width: 0; min-height: 50px; border: 0; outline: 0; background: transparent; color: var(--vm-tp); font: inherit; font-size: 16px; }
+.vm .srch input::placeholder { color: var(--vm-ts); opacity: 1; }
 .vm .rl { display: flex; align-items: center; gap: 14px; min-height: 56px; padding: 10px 0; border-top: 1px solid var(--vm-bd); }
 .vm .rl:first-child { border-top: 0; }
 .vm .rl > span { flex: 1; min-width: 0; }

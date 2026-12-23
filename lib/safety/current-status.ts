@@ -29,12 +29,13 @@ import { PLACE_STATUS_FRESH_MS } from '@/lib/safety/place-day-status';
 import { quakePlaceWindowHoursSql } from '@/lib/services/safety/shaking';
 import { onshoreWithoutTsunamiSql } from '@/lib/safety/quake-onshore';
 import { basisLine, basisOf, type AlertBasis } from '@/lib/safety/alert-basis';
-import { RESOLUTION_SQL_PATTERN } from '@/lib/safety/resolution-notice';
+import { isResolutionNotice, RESOLUTION_SQL_PATTERN } from '@/lib/safety/resolution-notice';
 import { alertDayLabel } from '@/lib/safety/alert-dates';
 import { decodeAlertText, decodeAlertTextOpt } from '@/lib/safety/alert-text';
 import { PARK_UNKNOWN_MAX_DAYS } from '@/lib/safety/park-closure-terms';
 import { FEED_ALERT_TYPES, isFeedAlertType } from '@/lib/services/safety/feed-types';
 import { filterAndDedupeFeedRows, isNonTravelDomesticIncident } from '@/lib/safety/feed-filter';
+import { isUnnamedRoadClosure, namedRoadsFirst, UNNAMED_ROAD_NOTE } from '@/lib/safety/unnamed-road-closure';
 
 export interface CurrentSafetyStatus {
   hasAlert: boolean;
@@ -202,12 +203,15 @@ export async function getCurrentSafetyStatus(): Promise<CurrentSafetyStatus | nu
       // depth_km и description (#3904): глубина очага — колонкой, а у постов,
       // разобранных из свободного текста, колонка пуста и глубину называет
       // сам текст записи.
-      query<{ title: string | null; alert_type: string | null; external_id: string | null; source_url: string | null; affected_zones: string[] | null; depth_km: string | number | null; description: string | null }>(`
-        SELECT title, alert_type, external_id, source_url, affected_zones, depth_km, description
+      //
+      // Не одна строка, а первые двадцать: если верхняя — закрытие без
+      // названия дороги, ниже выбирается закрытие той же важности с названием.
+      query<{ title: string | null; severity?: number | string | null; alert_type: string | null; external_id: string | null; source_url: string | null; affected_zones: string[] | null; depth_km: string | number | null; description: string | null }>(`
+        SELECT title, alert_type, external_id, source_url, affected_zones, depth_km, description, severity
         FROM external_alerts
         WHERE expires_at > ${UTC_WALL_NOW_SQL}
         ORDER BY (title ~* $1) ASC, severity DESC, created_at DESC
-        LIMIT 1
+        LIMIT 20
       `, [RESOLUTION_SQL_PATTERN]),
       // Время последнего запуска ingest-крона — маркер свежести данных
       query<{ last_update: string | null }>(`
@@ -226,12 +230,12 @@ export async function getCurrentSafetyStatus(): Promise<CurrentSafetyStatus | nu
     let feedZones: string[][] | null = null;
     try {
       const feed = await query<{
-        title: string; basis_title: string | null; basis_url: string | null; basis_origin: string | null;
+        title: string; severity: number | null; basis_title: string | null; basis_url: string | null; basis_origin: string | null;
         created_iso: string | null; expires_iso: string | null;
         external_id: string | null; source_url: string | null;
         zones: string[] | null;
       }>(`
-        SELECT title, basis_title, basis_url, basis_origin, external_id, source_url,
+        SELECT title, severity, basis_title, basis_url, basis_origin, external_id, source_url,
                ${utcWallIsoSql('COALESCE(last_published_at, created_at)')} AS created_iso, ${utcWallIsoSql('expires_at')} AS expires_iso,
                -- Районы темы — у всех её действующих записей: лента держит
                -- одну строку на заголовок, а «юг края» и «север края» одного
@@ -256,7 +260,7 @@ export async function getCurrentSafetyStatus(): Promise<CurrentSafetyStatus | nu
       `, [[...FEED_ALERT_TYPES]]);
       const decodedFeed = feed.rows.map((r) => ({ ...r, title: decodeAlertText(r.title) }));
       domesticDropped = decodedFeed.filter((r) => isNonTravelDomesticIncident(r.title)).length;
-      const cleanedFeed = filterAndDedupeFeedRows(decodedFeed);
+      const cleanedFeed = namedRoadsFirst(filterAndDedupeFeedRows(decodedFeed));
       feedCount = cleanedFeed.length;
       const topFeed = cleanedFeed.slice(0, AGENT_FEED_TITLES_LIMIT);
       feedTitles = topFeed.map((r) => r.title);
@@ -347,7 +351,11 @@ export async function getCurrentSafetyStatus(): Promise<CurrentSafetyStatus | nu
     }
 
     const agg = aggResult.rows[0];
-    const top = topResult.rows[0] ?? null;
+    const topRows = topResult.rows.filter((r) => !isResolutionNotice(r.title));
+    const first = topResult.rows[0] ?? null;
+    const top = first && isUnnamedRoadClosure(first.title)
+      ? namedRoadsFirst(topRows.map((row) => ({ title: decodeAlertText(row.title ?? ''), severity: Number(row.severity ?? 0), row })))[0]?.row ?? first
+      : first;
     const activeCount = parseInt(agg?.active_count ?? '0');
 
     return {
@@ -555,6 +563,7 @@ export function formatSafetyStatusForAgent(
       // летнее объявление без даты читалось как сегодняшнее.
       const when = feedWhenLine(status.feedWhen?.[i] ?? null, nowMs);
       if (when) lines.push(`  ${when}`);
+      if (isUnnamedRoadClosure(t)) lines.push(`  ${UNNAMED_ROAD_NOTE}: какой участок закрыт, неизвестно.`);
       // Основание — документом, а не пересказом: агент обязан различать
       // «внесено вручную» и «распознано со снимка» и так и передать человеку.
       const basis = basisLine(status.feedBasis?.[i] ?? null);

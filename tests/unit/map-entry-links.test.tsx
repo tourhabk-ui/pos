@@ -32,15 +32,35 @@ vi.mock('@/app/map/_MapPageClient', () => ({
   default: (props: Record<string, unknown>) => { captured.props = props; return <div data-testid="map-client" />; },
 }));
 vi.mock('@/components/map/MapPlacesIndex', () => ({ MapPlacesIndexSection: () => null }));
-const focusMock = vi.hoisted(() => ({ loadMapFocus: vi.fn() }));
+const focusMock = vi.hoisted(() => ({ loadMapFocus: vi.fn(), loadMapRouteFocus: vi.fn() }));
 vi.mock('@/lib/map/map-focus', () => focusMock);
 
 import MapPage from '@/app/map/page';
+import { decideMiniAppStart } from '@/lib/miniapp/start-param';
 import { MapFocusNotice, MAP_FOCUS_FAILED, MAP_FOCUS_NOT_FOUND } from '@/components/map/MapFocusNotice';
 import { MapThreatChip } from '@/components/map/MapThreatChip';
 import { PlaceMapSheet, SHEET_HAZARDS_FAILED, SHEET_HAZARDS_LOADING, SHEET_HAZARDS_NONE } from '@/components/map/PlaceMapSheet';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); focusMock.loadMapFocus.mockReset(); captured.props = null; });
+
+describe('карта из карточки маршрута (23.12)', () => {
+  const ID = '3d0e808c-2d35-4e13-964f-3c8c98961bb2';
+  it('payload маршрута — цель «маршрут»; без настоящего id — не цель', () => {
+    expect(mapTargetFromStartParam(MAP_START_PAYLOADS.route(ID))).toEqual({ kind: 'route', id: ID });
+    expect(compactMapOpensHome({ startapp: MAP_START_PAYLOADS.route(ID) })).toBe(false);
+    expect(mapTargetFromStartParam('map-route-goreliy')).toBeNull();
+  });
+  it('прежняя ссылка route-<id> по-прежнему открывает карточку маршрута в /m, а не карту', () => {
+    expect(decideMiniAppStart(`route-${ID}`)).toEqual({ kind: 'screen', payload: `route-${ID}`, href: `/m/route/${ID}` });
+    expect(decideMiniAppStart(MAP_START_PAYLOADS.route(ID)).kind).toBe('map');
+  });
+  it('маршрут назван словами; не найден — сказано про маршрут, а не про место', () => {
+    const { container, rerender } = render(<MapFocusNotice focus={{ state: 'route', route: { id: ID, title: 'Вулкан Горелый', lat: 52.5, lng: 158 } }} />);
+    expect(container.textContent).toContain('Маршрут «Вулкан Горелый»');
+    rerender(<MapFocusNotice focus={{ state: 'not_found', of: 'route' }} />);
+    expect(container.textContent).toContain('Маршрута по ссылке');
+  });
+});
 
 describe('цель ссылки на карту', () => {
   it('payload мини-приложения MAX: обзор, обстановка, место и вулкан', () => {

@@ -298,7 +298,8 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   const [vedarPlaceHit, setVedarPlaceHit] = useState<VedarMapPlaceHit | null>(() => (focusPlace
     ? { id: focusPlace.id, name: focusPlace.title, kind: focusPlace.locationType, lat: focusPlace.lat, lng: focusPlace.lng }
     : null));
-  const focusCenter: [number, number] | null = focusPlace ? [focusPlace.lat, focusPlace.lng] : null;
+  const focusPoint = focusPlace ?? (focus?.state === 'route' ? focus.route : null);
+  const focusCenter: [number, number] | null = focusPoint ? [focusPoint.lat, focusPoint.lng] : null;
   // Пакеты своей карты — те же, что на полевом экране (builtRegionPacks):
   // обзор всего края плюс районы и клетки, подкладываются по видимой
   // области. Своя карта включается по НАЛИЧИЮ обзорного пакета, Leaflet —
@@ -622,6 +623,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
         <LeafletMap
           center={focusCenter ?? MAP_CENTER}
           zoom={focusCenter ? PLACE_FOCUS_ZOOM_LEAFLET : MAP_ZOOM_ONLINE}
+          keepView={focusCenter !== null}
           markers={allMarkers}
           height="100dvh"
           onMarkerClick={handleMarkerClick}
@@ -987,6 +989,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
             <LeafletMap
               center={focusCenter ?? OVERVIEW_CENTER}
               zoom={focusCenter ? PLACE_FOCUS_ZOOM_LEAFLET : OVERVIEW_ZOOM_LEAFLET}
+              keepView={focusCenter !== null}
               markers={allMarkers}
               // Низ рамки — над таб-баром телефона (--bottom-nav-h, на
               // компьютере 0). Без вычета рамка уходила под бар на 33 px, и
