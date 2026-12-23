@@ -12,14 +12,14 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { NextRequest } from 'next/server';
 
-const m = vi.hoisted(() => ({ db: vi.fn() }));
+const m = vi.hoisted(() => ({ db: vi.fn(), user: null as string | null }));
 vi.mock('@/lib/database', () => ({ query: (...a: unknown[]) => m.db(...a) }));
-vi.mock('@/lib/auth', () => ({ verifyAuth: async () => ({ isAuthenticated: false, userId: null, role: null, email: null }) }));
+vi.mock('@/lib/auth', () => ({ verifyAuth: async () => ({ isAuthenticated: m.user !== null, userId: m.user, role: null, email: null }) }));
 
 import { POST as sos } from '@/app/api/safety/sos/route';
 import { POST as relay } from '@/app/api/mesh/sos-relay/route';
 import { decodeHtmlEntities } from '@/lib/html/entities';
-import { requestFor } from '@/lib/offline/pending-queue';
+import { flushPendingItems, requestFor, type PendingSOS } from '@/lib/offline/pending-queue';
 
 const envBefore = { ...process.env };
 let telegram: string[] = [];
@@ -27,7 +27,7 @@ let logs: string[] = [];
 let ip = 0;
 
 beforeEach(() => {
-  telegram = []; logs = [];
+  telegram = []; logs = []; m.user = null;
   m.db.mockReset().mockResolvedValue({ rows: [{ id: 'sos-1' }] });
   Object.assign(process.env, { TELEGRAM_BOT_TOKEN: 'test-token', TELEGRAM_CHAT_ID: '-100' });
   for (const k of ['TELEGRAM_ADMIN_CHAT_ID', 'TELEGRAM_API_BASE']) delete process.env[k];
@@ -173,14 +173,6 @@ describe('приём SOS: негодное поле не отвергает си
     for (const v of Object.values(row)) expect(String(v)).not.toContain('\0');
   });
 
-  it('повтор с того же адреса за 10 минут — 429 и без второй тревоги: предел не менялся', async () => {
-    const headers = { 'x-forwarded-for': '192.0.2.77' };
-    await send(GOOD, { headers });
-    const again = await sos(new NextRequest('https://vedarai.ru/api/safety/sos', { method: 'POST', headers, body: JSON.stringify(GOOD) }));
-    expect(again.status).toBe(429);
-    expect([telegram.length, rows().length]).toEqual([1, 1]);
-  });
-
   it('что пришло вместо телефона, видит только дежурный: ни лога, ни колонки, которую не стирает удаление аккаунта', async () => {
     const { text, row } = await send({ ...GOOD, lat: 'Анна +79990001122' });
     expect(text).toContain('Анна +79990001122');
@@ -213,6 +205,98 @@ describe('источник сигнала', () => {
     for (const body of ['<?xml version="1.0"?>', '{"source":"x"}', '{"sessionId":{}}', '{"accuracy":"x"}']) {
       expect((await send(body, { raw: true })).row.origin_class, body).toBe('unattributed');
     }
+  });
+});
+
+describe('повтор судится по человеку, а не по адресу', () => {
+  const PHONE = 'Mozilla/5.0 (Android 14; Pixel 8)';
+  let address = 0;
+  /** Сигналы один за другим с ОДНОГО адреса; ответ — коды и число тревог. */
+  async function fromOneAddress(bodies: unknown[], agents: string[] = []) {
+    m.db.mockClear(); telegram = []; address += 1;
+    const statuses: number[] = [];
+    for (const [i, body] of bodies.entries()) {
+      statuses.push((await sos(new NextRequest('https://vedarai.ru/api/safety/sos', {
+        method: 'POST', headers: { 'x-forwarded-for': `198.18.0.${address}`, 'user-agent': agents[i] ?? PHONE }, body: JSON.stringify(body),
+      }))).status);
+    }
+    expect(telegram).toHaveLength(rows().length);
+    return { statuses, recorded: rows().length };
+  }
+  const BOTH = { statuses: [200, 200], recorded: 2 };
+  const ONE = { statuses: [200, 429], recorded: 1 };
+  const EMPTY = { lat: null, lng: null, accuracy: null, tourist_name: null, tourist_phone: null };
+
+  it('второй человек с того же адреса принят: другое имя, телефон, место или другой аппарат', async () => {
+    expect(await fromOneAddress([GOOD, { ...GOOD, tourist_name: 'Анна' }])).toEqual(BOTH);
+    expect(await fromOneAddress([GOOD, { ...GOOD, tourist_phone: '+79620000000' }])).toEqual(BOTH);
+    expect(await fromOneAddress([{ ...EMPTY, lat: 53.25, lng: 158.83 }, { ...EMPTY, lat: 53.25, lng: 158.89 }])).toEqual(BOTH);
+    expect(await fromOneAddress([{ ...EMPTY, lat: 53.25, lng: 158.83 }, { ...EMPTY, lat: 53.29, lng: 158.83 }])).toEqual(BOTH);
+    expect(await fromOneAddress([EMPTY, EMPTY], [PHONE, 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2)'])).toEqual(BOTH);
+    expect(await fromOneAddress([{ tourist_phone: ['+7914'] }, { tourist_phone: true }])).toEqual(BOTH);
+  });
+
+  it('повтор того же человека — 429 и без второй тревоги: и точный, и с дрожанием GPS, и тем же номером иначе', async () => {
+    expect(await fromOneAddress([GOOD, GOOD])).toEqual(ONE);
+    expect(await fromOneAddress([EMPTY, EMPTY])).toEqual(ONE);
+    expect(await fromOneAddress([GOOD, { ...GOOD, lat: 53.2508, lng: 158.8307, accuracy: 40 }])).toEqual(ONE);
+    expect(await fromOneAddress([{ ...GOOD, tourist_name: 'Иван Петров' }, { ...GOOD, tourist_name: ' ИВАН   ПЕТРОВ ', tourist_phone: '+7 (914) 000-00-00' }])).toEqual(ONE);
+  });
+
+  it('у того же человека новость — нашлись координаты, написал, что случилось: дежурный её получает', async () => {
+    expect(await fromOneAddress([{ ...GOOD, lat: null, lng: null }, GOOD])).toEqual(BOTH);
+    expect(await fromOneAddress([GOOD, { ...GOOD, message: 'сломал ногу' }])).toEqual(BOTH);
+    expect(await fromOneAddress([GOOD, { ...GOOD, emergency_type: 'лавина' }])).toEqual(BOTH);
+  });
+
+  it('через 10 минут повтор снова принимается, раньше — нет', async () => {
+    const now = vi.spyOn(Date, 'now');
+    const start = 1_800_000_000_000;
+    now.mockReturnValue(start);
+    const headers = { 'x-forwarded-for': '198.18.1.1', 'user-agent': PHONE };
+    const press = async () => (await sos(new NextRequest('https://vedarai.ru/api/safety/sos', { method: 'POST', headers, body: JSON.stringify(GOOD) }))).status;
+    expect(await press()).toBe(200);
+    now.mockReturnValue(start + 10 * 60_000 - 1);
+    expect(await press()).toBe(429);
+    now.mockReturnValue(start + 10 * 60_000);
+    expect(await press()).toBe(200);
+  });
+
+  it('сигнал, который не записался, повтором не считается', async () => {
+    m.db.mockRejectedValueOnce(new Error('база недоступна'));
+    const headers = { 'x-forwarded-for': '198.18.1.2' };
+    const press = async () => (await sos(new NextRequest('https://vedarai.ru/api/safety/sos', { method: 'POST', headers, body: JSON.stringify(GOOD) }))).status;
+    expect([await press(), await press(), await press()]).toEqual([502, 200, 429]);
+  });
+
+  it('вошедшие считаются по аккаунту: один и тот же текст от двух аккаунтов — два сигнала', async () => {
+    m.user = 'user-a';
+    expect(await fromOneAddress([GOOD, GOOD])).toEqual(ONE);
+    m.user = 'user-b';
+    expect(await fromOneAddress([GOOD])).toEqual({ statuses: [200], recorded: 1 });
+    // Тот же аккаунт с другого адреса — всё тот же человек.
+    expect(await fromOneAddress([GOOD])).toEqual({ statuses: [429], recorded: 0 });
+  });
+
+  it('потолок — 30 разных сигналов с адреса: 31-й получает 503, и телефон его хранит, а не стирает', async () => {
+    const people = Array.from({ length: 32 }, (_, i) => ({ ...GOOD, tourist_name: `Человек ${i}` }));
+    const { statuses, recorded } = await fromOneAddress(people);
+    expect(recorded).toBe(30);
+    expect(statuses.slice(29)).toEqual([200, 503, 503]);
+
+    // Очередь телефона с настоящими ответами приёма: повтор снят, непринятый остался.
+    const headers = { 'x-forwarded-for': `198.18.0.${address}`, 'user-agent': PHONE };
+    const queue = [people[0], people[31]].map((p, i): PendingSOS => ({ ...p, id: String(i), queuedAt: 0 }));
+    const removed: string[] = [];
+    const outcome = await flushPendingItems(queue, async (item) => {
+      const { url, body } = requestFor(item);
+      const res = await sos(new NextRequest(`https://vedarai.ru${url}`, { method: 'POST', headers, body }));
+      return { ok: res.ok, status: res.status };
+    }, async (id) => { removed.push(id); });
+    expect(outcome).toEqual({ sent: 1, kept: 1 });
+    expect(removed).toEqual(['0']);
+    // Сосед по списку адресов от этого потолка не страдает.
+    expect((await fromOneAddress([GOOD])).statuses).toEqual([200]);
   });
 });
 
@@ -299,7 +383,8 @@ describe('ретрансляция через соседний телефон', 
         statuses.push(res.status);
       }
       expect(rows(), String(i)).toHaveLength(30);
-      expect(statuses.slice(30).every((s) => s === 429), String(i)).toBe(true);
+      // Не 429: его очередь попутчика прочла бы как «доставлено» и стёрла сигнал.
+      expect(new Set(statuses.slice(30)), String(i)).toEqual(new Set([503]));
     }
   });
 
