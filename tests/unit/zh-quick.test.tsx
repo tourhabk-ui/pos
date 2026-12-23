@@ -204,7 +204,7 @@ describe('/zh: витрина во всю ширину правила', () => {
   it('контейнер витрины, туры сеткой, вступление — в ширине чтения', async () => {
     const section = await renderTours();
     const shell = section.parentElement as HTMLElement;
-    expect(shell.className).toContain('max-w-[1280px]');
+    expect(shell.className).toContain('max-w-[1920px]');
     expect(shell.className).not.toContain('max-w-3xl');
     const list = section.querySelector('[data-zh-tour-layout]') as HTMLElement;
     expect(list.getAttribute('data-zh-tour-layout')).toBe('grid');

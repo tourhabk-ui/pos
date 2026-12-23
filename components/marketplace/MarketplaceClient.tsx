@@ -262,7 +262,7 @@ function HeroSection({ summary }: { summary: CatalogSummary | null }) {
         className="absolute inset-0 w-full h-full object-cover"
       />
       <div className="absolute inset-0 bg-gradient-to-r from-black/80 via-black/55 to-black/20" />
-      <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 sm:py-12 lg:py-14">
+      <div className="relative mx-auto w-full max-w-[1920px] px-4 sm:px-6 xl:px-8 2xl:px-10 py-3 sm:py-12 lg:py-14">
         {/* «Туры на Камчатку» — ровно запрос, с которым сюда приходят
             (аудит SEO 29.09, вечер); «Туры Камчатки» его не содержал. */}
         <h1
@@ -497,11 +497,14 @@ function TourCard({
 
 /* ─── Planner Banner ─── */
 
-function PlannerBanner() {
+function PlannerBanner({ wide }: { wide: boolean }) {
   return (
+    // Стоит четвёртым. В два и в четыре столбца — плитка в ряду с турами: полоса
+    // во всю ширину оставляла дыру рядом с третьей карточкой (23.12). Туров ровно
+    // два — полоса: плитка сама оставила бы пустую половину ряда.
     <Link
       href="/planner"
-      className="col-span-full group flex items-center gap-4 p-5 rounded-lg border transition-all duration-200 hover:shadow-md"
+      className={`col-span-full ${wide ? '' : 'sm:col-span-1 xl:col-span-full 2xl:col-span-1 '}group flex items-center gap-4 p-5 rounded-lg border transition-all duration-200 hover:shadow-md`}
       style={{
         borderColor: mix('--accent', 25),
         background: `linear-gradient(90deg, ${mix('--accent', 10)}, ${mix('--accent', 3)})`,
@@ -886,7 +889,7 @@ export default function MarketplaceClient({
       {/* ─── Hero ─── */}
       <HeroSection summary={summary} />
 
-      <div className="px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto">
+      <div className="mx-auto w-full max-w-[1920px] px-4 sm:px-6 xl:px-8 2xl:px-10">
         <div id="tours" className="scroll-mt-20 flex items-start gap-6">
           {/* Десктопная левая колонка фильтров (288 px, всегда открыта на lg+) */}
           <FacetSidebar
@@ -1020,7 +1023,7 @@ export default function MarketplaceClient({
 
             {/* Карточки туров */}
             {loading ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-5">
                 {Array.from({ length: 6 }).map((_, i) => (
                   <div key={i} className="rounded-2xl border border-[var(--border)] bg-[var(--bg-card)] overflow-hidden animate-pulse">
                     <div className="aspect-[16/10] bg-[var(--bg-hover)]" />
@@ -1075,9 +1078,9 @@ export default function MarketplaceClient({
                 )}
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-5">
                 {cards.map((tour, i) => (
-                  <FragmentWithBanner key={tour.id} showBanner={i === Math.min(2, cards.length - 1)}>
+                  <FragmentWithBanner key={tour.id} showBanner={i === Math.min(2, cards.length - 1)} wideBanner={cards.length === 2}>
                     <TourCard
                       tour={tour}
                       isLiked={likedMap.has(tour.id)}
@@ -1167,11 +1170,11 @@ export default function MarketplaceClient({
  * Баннер планировщика — после третьей карточки (или после последней, если
  * туров меньше), а не над выдачей: на первом экране должен быть тур (#7/#9).
  */
-function FragmentWithBanner({ showBanner, children }: { showBanner: boolean; children: React.ReactNode }) {
+function FragmentWithBanner({ showBanner, wideBanner, children }: { showBanner: boolean; wideBanner: boolean; children: React.ReactNode }) {
   return (
     <>
       {children}
-      {showBanner && <PlannerBanner />}
+      {showBanner && <PlannerBanner wide={wideBanner} />}
     </>
   );
 }

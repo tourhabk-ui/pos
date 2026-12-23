@@ -171,7 +171,7 @@ export default function GearClient() {
 
           {/* Загрузка */}
           {items === null && !failed && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4">
               {Array.from({ length: 6 }).map((_, i) => (
                 <div key={i} className="ds-skeleton h-56 rounded-lg" />
               ))}
@@ -199,7 +199,7 @@ export default function GearClient() {
 
           {/* Список */}
           {items !== null && items.length > 0 && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4">
               {visible.map(item => (
                 <div key={item.id} className="ds-card rounded-lg overflow-hidden flex flex-col">
                   <div className="relative h-36 bg-[var(--bg-hover)]">

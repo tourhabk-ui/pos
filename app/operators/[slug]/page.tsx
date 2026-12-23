@@ -191,15 +191,15 @@ function MainTourCard({ tour: t, credits }: { tour: OperatorPageTourRow; credits
   const when = tourWhen(t);
   const blurb = dropPeopleCount((t.short_description ?? '').trim()).text;
   return (
-    <Link href={tourPath(t)} className="group block bg-[var(--bg-hover)] rounded-lg overflow-hidden hover:ring-1 hover:ring-[var(--accent)] transition-all duration-200">
+    <Link href={tourPath(t)} className={`group block bg-[var(--bg-hover)] rounded-lg overflow-hidden hover:ring-1 hover:ring-[var(--accent)] transition-all duration-200${img ? ' lg:grid lg:grid-cols-2' : ''}`}>
       {img && (
-        <div className="relative h-48 sm:h-64">
+        <div className="relative h-48 sm:h-64 lg:row-span-2 lg:h-72">
           {/* alt пустой: название тура — текст этой же ссылки, диктор не читает его дважды. */}
           <Image src={img} alt="" fill className="object-cover" style={{ objectPosition: tourPhotoPosition(img) }} sizes="(max-width: 1024px) 100vw, 1100px" />
         </div>
       )}
       {credit && <p className="text-xs text-[var(--text-muted)] px-4 pt-2">{credit}</p>}
-      <div className="p-4 space-y-1.5">
+      <div className="p-4 space-y-1.5 lg:p-6">
         <p className="font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent)] text-balance">{t.title}</p>
         {when && <p className="text-xs text-[var(--text-muted)]">{when}</p>}
         {blurb && <p className="text-sm text-[var(--text-secondary)] line-clamp-3">{blurb}</p>}
@@ -374,7 +374,7 @@ export default async function OperatorProfilePage(
       )}
       <Header />
       <main className="pt-16">
-        <div className="max-w-6xl mx-auto px-4 py-8 space-y-6">
+        <div className="mx-auto w-full max-w-[1920px] px-4 sm:px-6 xl:px-8 2xl:px-10 py-8 space-y-6">
 
           {/* Breadcrumb */}
           <div className="flex items-center gap-2 text-sm text-[var(--text-muted)]">
@@ -520,8 +520,8 @@ export default async function OperatorProfilePage(
                 list.length > 0 && (
                   <div key={label} className="mt-6">
                     <h3 className="text-sm font-semibold text-[var(--text-secondary)] mb-2 text-balance">{label}</h3>
-                    <ul className="divide-y divide-[var(--border)]">
-                      {list.map((t) => <li key={t.id}><TourRow tour={t} /></li>)}
+                    <ul className="grid grid-cols-1 gap-x-8 lg:grid-cols-2 2xl:grid-cols-3 [&>li]:border-b [&>li]:border-[var(--border)]">
+                      {list.map((t) => <li key={t.id} className="min-w-0"><TourRow tour={t} /></li>)}
                     </ul>
                   </div>
                 )
@@ -533,7 +533,7 @@ export default async function OperatorProfilePage(
           {(aboutText || experienceYears !== null) && (
             <section className="ds-card p-5">
               <h2 className="ds-h2 mb-3">{who.aboutTitle}</h2>
-              {aboutText && <p className="text-[var(--text-secondary)] leading-relaxed whitespace-pre-line">{aboutText}</p>}
+              {aboutText && <p className="text-[var(--text-secondary)] leading-relaxed whitespace-pre-line max-w-[80ch]">{aboutText}</p>}
               {/* Стаж гид пишет в кабинете или в мессенджере (lib/guides/profile-write). */}
               {experienceYears !== null && (
                 <p className="text-sm text-[var(--text-secondary)] mt-2">
@@ -562,7 +562,7 @@ export default async function OperatorProfilePage(
             <section className="ds-card p-5">
               <h2 className="ds-h2 mb-1">Услуги</h2>
               <p className="text-xs text-[var(--text-muted)] mb-4">По сведениям {who.gen}. Ведар их не проверял.</p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4">
                 {services.map((s, i) => (
                   <div key={i} className="bg-[var(--bg-hover)] rounded-lg p-4 space-y-2">
                     <p className="font-semibold text-[var(--text-primary)]">{s.title}</p>

@@ -100,7 +100,7 @@ describe('/transfers: витрина во всю ширину правила', (
   it('контейнер витрины, перевозчики сеткой, «Как заказать» — в ширине чтения', () => {
     const { container } = render(<TransfersPage charter={CHARTER} />);
     const main = container.querySelector('main') as HTMLElement;
-    expect(main.className).toContain('max-w-[1280px]');
+    expect(main.className).toContain('max-w-[1920px]');
     expect(main.className).not.toContain('max-w-2xl');
     expect((container.querySelector('[data-carrier-grid]') as HTMLElement).className).toContain('lg:grid-cols-2');
     const how = container.querySelector('section[aria-labelledby="how-title"]') as HTMLElement;

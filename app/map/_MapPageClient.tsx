@@ -32,13 +32,14 @@ class MapErrorBoundary extends Component<{ children: ReactNode }, { failed: bool
   }
 }
 import {
-  Sun, Moon, User, X, MapPin, WifiOff, Navigation, Target, AlertTriangle, Phone, Loader2, CheckCircle, Route,
+  Menu, Sun, Moon, User, X, MapPin, WifiOff, Navigation, Target, AlertTriangle, Phone, Loader2, CheckCircle, Route,
   Sparkles, Flame, Droplet, Anchor, Waves, Mountain, Droplets, Zap, CloudRain, Binoculars, Gem,
   Palmtree, Umbrella, TreePine, Landmark, History, Home, Activity, Tent,
 } from 'lucide-react';
 import { useTheme } from '@/contexts/ThemeContext';
 import dynamic from 'next/dynamic';
 import { IdleMount } from '@/components/map/IdleMount';
+import { HEADER_NAV } from '@/components/layout/Header';
 import Logo from '@/components/shared/Logo';
 import BottomNav from '@/components/shared/BottomNav';
 import EmergencyAction, { EmergencyMiniAppLine } from '@/components/shared/EmergencyAction';
@@ -806,27 +807,51 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   return (
     <div className={compact ? 'min-h-screen' : 'min-h-screen pb-24 md:pb-0'}>
       {/* Header */}
-      <header className="relative z-[700] bg-[var(--bg-card)] border-b border-[var(--border)] sticky top-0">
-        <div className="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between">
-          <Link href="/" aria-label="Ведар — на главную" style={{ textDecoration: 'none', display: 'flex', alignItems: 'center' }}>
-            <Logo size={28} />
+      {/* Цвет и меню — как у общей шапки сайта (23.12: на компьютере с карты
+          было не уйти в другой раздел). Сама шапка своя: её SOS без сети
+          открывает номера прямо здесь (onOfflineFallback). */}
+      <header className="relative z-[700] bg-[var(--header-bg)] text-[var(--on-header)] sticky top-0">
+        <div className="mx-auto w-full max-w-[1920px] px-4 sm:px-6 xl:px-8 2xl:px-10 py-3 grid grid-cols-[1fr_auto_1fr] items-center gap-3">
+          <div className="flex min-w-0 items-center gap-3 justify-self-start">
+          <Link href="/" aria-label="Ведар — на главную" className="flex min-h-[44px] items-center text-[var(--on-header)] no-underline">
+            <Logo size={28} mono />
           </Link>
-          <h1 className="text-lg font-bold text-[var(--text-primary)] hidden sm:block"
+          <h1 className="hidden text-base font-semibold sm:block"
               style={{ fontFamily: 'var(--font-playfair)' }}>
             Карта Камчатки
           </h1>
-          <div className="flex items-center gap-3">
+          </div>
+          {compact ? <span aria-hidden /> : (
+            <nav aria-label="Разделы сайта" className="hidden items-center gap-0.5 xl:flex" style={{ gridColumn: 2 }}>
+              {HEADER_NAV.map((item) => (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  aria-current={item.href === '/map' ? 'page' : undefined}
+                  className={`inline-flex min-h-[44px] items-center rounded-full px-2.5 text-sm font-medium text-[var(--on-header)] no-underline transition-colors hover:bg-white/10 hover:no-underline ${item.href === '/map' ? 'underline decoration-2 underline-offset-8 hover:underline' : ''}`}
+                >
+                  {item.label}
+                </Link>
+              ))}
+            </nav>
+          )}
+          <div className="flex items-center gap-1 justify-self-end sm:gap-3" style={{ gridColumn: 3 }}>
             {/* Инлайн-панель экстренных номеров — офлайн-ветка единой кнопки:
                 без сети навигации не происходит вовсе, номера видны сразу. */}
             <EmergencyAction light onOfflineFallback={() => setShowSos(true)} />
             {/* Зона нажатия 44px (DS §10): иконка 20px без поля — промах пальцем (#1780). */}
-            <button onClick={toggleTheme} className="w-11 h-11 flex items-center justify-center rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors" aria-label="Переключить тему">
+            <button onClick={toggleTheme} className="w-11 h-11 flex items-center justify-center rounded-full text-[var(--on-header)] hover:bg-white/10 transition-colors" aria-label="Переключить тему">
               {isDark ? <Sun size={20} /> : <Moon size={20} />}
             </button>
             {/* Кабинет — не в мини-приложении: вход через мессенджер ещё не сделан
                 (docs/CHAT_MINIAPPS_PLAN.md §6.2). */}
-            {!compact && <Link href="/profile" className="w-11 h-11 flex items-center justify-center rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors" aria-label="Личный кабинет">
+            {!compact && <Link href="/profile" className="w-11 h-11 flex items-center justify-center rounded-full text-[var(--on-header)] hover:bg-white/10 transition-colors" aria-label="Личный кабинет">
               <User size={20} />
+            </Link>}
+            {/* «Ещё» — с планшета: таб-бар там скрыт, а ряд разделов встаёт
+                только с xl; на телефоне разделы держит таб-бар (ревью #4514). */}
+            {!compact && <Link href="/menu" className="hidden w-11 h-11 md:flex items-center justify-center rounded-full text-[var(--on-header)] hover:bg-white/10 transition-colors" aria-label="Ещё — все разделы">
+              <Menu size={20} />
             </Link>}
           </div>
         </div>
@@ -843,8 +868,8 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
           scrollbar-hide: полоса прокрутки сайта (8 px, globals.css) появлялась,
           когда чипы с загрузкой мест переставали помещаться, и сдвигала карту
           вниз — CLS 0,18 (Lighthouse, прогон 16, сдвиги из трассы). */}
-      <div className="relative z-[600] px-4 py-2 md:py-3 overflow-x-auto scrollbar-hide bg-[var(--bg-primary)]">
-        <div className="flex flex-nowrap md:flex-wrap gap-2 pb-1 md:pb-0">
+      <div className="relative z-[600] px-4 sm:px-6 xl:px-8 2xl:px-10 py-2 md:py-3 overflow-x-auto scrollbar-hide bg-[var(--bg-primary)]">
+        <div className="mx-auto w-full max-w-[1840px] flex flex-nowrap md:flex-wrap gap-2 pb-1 md:pb-0">
           {LOCATION_FILTERS.map(f => {
             const cnt = countFor(f.id);
             if (f.id !== 'all' && cnt === 0) return null;
@@ -908,7 +933,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
       )}
 
       {/* Карта */}
-      <div className="px-4 pb-4">
+      <div className="mx-auto w-full max-w-[1920px] px-4 pb-4 sm:px-6 xl:px-8 2xl:px-10">
         <div className="relative rounded-lg overflow-hidden border border-[var(--border)]">
           <MapErrorBoundary>
           {vedarReady ? (

@@ -53,7 +53,7 @@ describe('скелет перехода /safety — без слов (Эскиз 
 
   it('серый блок по размеру радара + две строки ленты; мерцание только motion-safe', () => {
     expect(html).toMatch(/border-radius:16px/);
-    expect(html).toMatch(/max-width:300px/);
+    expect(html).toMatch(/max-w-\[300px\] lg:max-w-\[440px\]/);
     expect(html).toMatch(/aspect-ratio:1 \/ 1/);
     expect((html.match(/height:14px/g) ?? []).length).toBe(2);
     // Нижняя полоса по замеру Эскиза: 181 px на телефоне, 108 px от md.

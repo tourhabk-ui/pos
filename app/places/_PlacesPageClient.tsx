@@ -502,7 +502,7 @@ export default function PlacesPageClient({
                       <h2 className="text-base font-semibold text-[var(--text-primary)] mb-3">
                         {ROUTE_FALLBACK_HEADING}
                       </h2>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-3.5">
                         {initialRouteFallback.map((r) => (
                           <RouteCard key={r.id} route={r} />
                         ))}
@@ -513,7 +513,7 @@ export default function PlacesPageClient({
               ) : (
                 <>
                   <div
-                    className="grid grid-cols-1 sm:grid-cols-2 gap-3.5"
+                    className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-3.5"
                     data-testid="places-grid"
                     onClick={() => rememberCatalogReturn(window.location.pathname + window.location.search, window.scrollY)}
                   >
