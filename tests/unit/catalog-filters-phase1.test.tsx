@@ -304,6 +304,12 @@ describe('DeskHelp / KuzmichActions: замена Telegram на Фильтры �
     expect(screen.getByRole('link', { name: 'Спросить на сайте' })).toBeTruthy();
   });
 
+  it('на главной кнопки подписаны: «Чат», «Фильтры», «MAX» (слово владельца 23.12)', () => {
+    const { container } = render(<DeskHelp />);
+    const words = [...container.querySelectorAll('[data-kuzmich-label]')].map((e) => e.textContent);
+    expect(words).toEqual(['Чат', 'Фильтры', 'MAX']);
+  });
+
   it('на остальных страницах KuzmichActions оставляет Telegram нетронутым', () => {
     render(<KuzmichActions primaryHref="/kuzmich" />);
     expect(screen.getByRole('link', { name: 'Telegram' })).toBeTruthy();
