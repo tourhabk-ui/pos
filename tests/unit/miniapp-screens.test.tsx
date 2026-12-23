@@ -110,10 +110,15 @@ describe('крупная 112 и красный цвет', () => {
     expect(r.container.querySelectorAll('[data-alert="rd"]').length).toBe(1);
     expect(r.container.textContent).toMatch(/Не выходите на этот маршрут/);
     expect(r.container.textContent).toMatch(/Регистрация в МЧС: проверьте заранее/);
+    // Предупреждение края — в карточке, янтарём и со словом, что оно по краю (23.12).
+    const region = (await screen.findByText(/маршруты закрыты/)).closest('[data-alert]')!;
+    expect(region.getAttribute('data-alert')).toBe('am');
+    expect(region.textContent).toMatch(/Сообщение по краю/);
     r.unmount();
     const p = render(<PlacesScreen />);
-    await screen.findByText(/маршруты закрыты/);
-    expect(p.container.querySelector('[data-alert="rd"]')).toBeNull();
+    await screen.findByText('Авачинский вулкан');
+    expect(p.container.querySelector('[data-alert]')).toBeNull();
+    expect(p.container.textContent).not.toMatch(/маршруты закрыты/);
   });
 
   it('звонок не открылся — через 1,5 с подсказка «наберите 112 вручную»', () => {

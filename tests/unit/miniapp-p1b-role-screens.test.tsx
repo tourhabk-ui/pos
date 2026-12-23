@@ -29,4 +29,5 @@ it.each((['guide', 'operator', 'stay', 'carrier'] as const).flatMap((r) => (['gu
   const { container } = render(<PartnerRoleScreen role={role} />);
   await waitFor(() => expect(container.querySelector(`[data-miniapp-guest=${outcome}]`)).not.toBeNull(), { timeout: 5000 });
   expect(container.querySelector('[data-miniapp-calendar]')).toBeNull();
+  if (role === 'guide') expect(container.textContent).toContain({ guest: 'Выезды видны после входа', not_partner: 'привязан кабинет гида', failed: 'Выезды не загрузились' }[outcome]);
 });

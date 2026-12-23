@@ -70,7 +70,9 @@ const pickSafety = (b: unknown): SafetyStatus | null => {
 /**
  * Одна янтарная строка про край: закрытие маршрутов из ленты (со словом
  * «закрыт»), иначе главное действующее предупреждение. Источник и время —
- * из ответа. Красного здесь нет: закрытие ещё не про выбранный маршрут.
+ * из ответа. Стоит в карточке маршрута под его вердиктом (слово владельца
+ * 23.12: «само предупреждение непосредственно в карточке»), а не над списком.
+ * Красного здесь нет: строка про край, а не про выбранный маршрут.
  */
 export function RegionLine() {
   const s = useJson('/api/public/safety-status', pickSafety);
@@ -88,7 +90,7 @@ export function RegionLine() {
     <Alert
       kind="am"
       title={title}
-      text={isUnnamedRoadClosure(title) ? `${UNNAMED_ROAD_NOTE}. Уточните в сводке перед выездом.` : undefined}
+      text={`${isUnnamedRoadClosure(title) ? `${UNNAMED_ROAD_NOTE}. ` : ''}Сообщение по краю: относится ли к этому маршруту, Ведар не проверял.`}
       source={<>{d.source ? `${d.source}` : 'Сводка Ведара'}{when ? ` · ${kamchatkaTime(when)} по Камчатке` : ''}{' '}<ExtLink className="lk" href="/safety">Сводка ↗</ExtLink></>}
     />
   );
@@ -122,12 +124,50 @@ export function top16Line(r: Top16Route): string {
   return [name, length ?? 'длина не записана', level ?? 'сложность не записана'].join(' · ');
 }
 
+interface FoundRoute { id: string; title: string; distance_km: string | number | null; difficulty_level: string | null }
+const pickFound = (b: unknown): FoundRoute[] | null => {
+  const body = b as { routes?: unknown; failed?: unknown } | null;
+  const d = body?.routes;
+  if (!Array.isArray(d) || body?.failed === true) return null;
+  return d.filter((r): r is FoundRoute => typeof r?.id === 'string' && typeof r?.title === 'string');
+};
+
+/** Вторая строка найденного маршрута; чего в базе нет, так и сказано. */
+export function foundLine(r: FoundRoute): string {
+  const n = r.distance_km === null ? NaN : Number(r.distance_km);
+  const level = r.difficulty_level ? DIFFICULTY_WORD[r.difficulty_level] : undefined;
+  return ['маршрут', Number.isFinite(n) && n > 0 ? kmWord(n) : 'длина не записана', level ?? 'сложность не записана'].join(' · ');
+}
+
+const SEARCH_MIN = 2;
+
+/** Найденное по названию маршрута или места на нём. key=q: новый запрос — новая загрузка. */
+function FoundRoutes({ q }: { q: string }) {
+  const found = useJson(`/api/routes/search?q=${encodeURIComponent(q)}`, pickFound);
+  if (found.kind === 'loading') return <Skeleton label="Ищу маршруты…" height={132} bars={2} />;
+  if (found.kind === 'failed') return <Alert kind="am" title="Поиск сейчас не ответил" text="Это не значит, что маршрута нет. Повторите через минуту." />;
+  if (found.data.length === 0) return <p className="sm" role="status">По запросу «{q}» маршрутов не нашёл. Попробуйте название места или вулкана.</p>;
+  return <Rows items={found.data.map((r) => ({ icon: Mountain, title: r.title, sub: foundLine(r), href: `/m/route/${r.id}` }))} />;
+}
+
 export function PlacesScreen() {
+  const [text, setText] = useState('');
+  const [q, setQ] = useState('');
+  useEffect(() => {
+    const t = setTimeout(() => setQ(text.trim().slice(0, 100)), 350);
+    return () => clearTimeout(t);
+  }, [text]);
+  const searching = q.length >= SEARCH_MIN;
   const routes = useJson('/api/routes?top16=1', pickTop16);
   return (
     <Screen title="Еду сам" back="/m">
       <h1 className="t">Куда идёте?</h1>
-      <RegionLine />
+      <form className="srch" role="search" onSubmit={(e) => { e.preventDefault(); setQ(text.trim().slice(0, 100)); }}>
+        <Search size={20} aria-hidden className="ic" />
+        <input type="search" enterKeyHint="search" autoComplete="off" maxLength={100} value={text}
+          onChange={(e) => setText(e.target.value)} placeholder="Вулкан, место или маршрут" aria-label="Поиск маршрута" />
+      </form>
+      {searching ? <FoundRoutes key={q} q={q} /> : <>
       {routes.kind === 'loading' && <Skeleton label="Загружаю маршруты…" height={252} bars={4} />}
       {routes.kind === 'failed' && <Alert kind="am" title="Маршруты сейчас не загрузились" text="Повторите через минуту или откройте каталог на сайте." source={<ExtLink className="lk" href="/routes">Маршруты на сайте ↗</ExtLink>} />}
       {routes.kind === 'ok' && routes.data.length > 0 && (
@@ -137,6 +177,7 @@ export function PlacesScreen() {
         </>
       )}
       {routes.kind === 'ok' && routes.data.length === 0 && <p className="sm">Маршрутов к популярным местам сейчас нет. Спросите Кузьмича в чате — подскажет по месту и сезону.</p>}
+      </>}
     </Screen>
   );
 }
@@ -276,6 +317,7 @@ export function RouteScreen({ id }: { id: string }) {
           </>
         );
       })()}
+      {valid && verdict.kind !== 'loading' && <RegionLine />}
       {valid && (
         <>
           <Btn href={mapHref} icon={MapIcon} title="Открыть на карте" sub="карта обстановки внутри приложения" />

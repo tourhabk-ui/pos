@@ -285,7 +285,14 @@ function Chips({ items, selected, allLabel, onPick }: { items: Resource[]; selec
   );
 }
 
-function GuideTodayCard({ g, known = true }: { g: GuideToday | null | undefined; known?: boolean }) {
+/** Почему выездов не видно: вход, привязка и сбой — разные ответы (§4.0). */
+const TRIPS_UNKNOWN = {
+  guest: 'Выезды видны после входа.',
+  not_partner: 'Выезды видны, когда к аккаунту привязан кабинет гида.',
+  failed: 'Выезды не загрузились.',
+};
+
+function GuideTodayCard({ g, unknown = null }: { g: GuideToday | null | undefined; unknown?: string | null }) {
   const hasTrip = !!g && g.tour !== '';
   return (
     <div className="card" data-miniapp-guide-today>
@@ -296,7 +303,7 @@ function GuideTodayCard({ g, known = true }: { g: GuideToday | null | undefined;
           <p className="sm">{g!.meetingPoint ? 'Сбор: ' + g!.meetingPoint : 'Время и место сбора назначает оператор'}</p>
         </>
       ) : (
-        <p className="sm">{!known ? 'Выезды видны после входа.' : g?.operatorName ? 'Сегодня назначенных выездов нет. Ваш оператор: ' + g.operatorName + '.' : 'Сегодня назначенных выездов нет.'}</p>
+        <p className="sm">{unknown ? unknown : g?.operatorName ? 'Сегодня назначенных выездов нет. Ваш оператор: ' + g.operatorName + '.' : 'Сегодня назначенных выездов нет.'}</p>
       )}
       <div className="vacts">
         <BotLink className="btn" data-guide-write><MessageCircle size={20} aria-hidden className="ic" /><span>Написать</span></BotLink>
@@ -394,7 +401,7 @@ export function PartnerRoleScreen({ role }: { role: PartnerRole }) {
         // «Открыт» и «выездов нет» читались бы как настоящие (§4.0).
         <>
           <GuestState role={role} outcome={view.outcome} />
-          {role === 'guide' && <GuideTodayCard g={null} known={false} />}
+          {role === 'guide' && <GuideTodayCard g={null} unknown={TRIPS_UNKNOWN[view.outcome as keyof typeof TRIPS_UNKNOWN] ?? TRIPS_UNKNOWN.failed} />}
         </>
       )}
       {view && ok && role === 'guide' && (

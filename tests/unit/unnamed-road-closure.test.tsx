@@ -81,3 +81,18 @@ describe('строка «Еду сам»', () => {
     expect(await show([AIRPORT])).not.toContain(UNNAMED_ROAD_NOTE);
   });
 });
+
+describe('главная: пять строк ленты', () => {
+  it('названное закрытие за пределом пяти встаёт раньше неназванного, строк по-прежнему пять', async () => {
+    const titles = [UNNAMED, VOLCANO, `${VOLCANO} 2`, `${VOLCANO} 3`, `${VOLCANO} 4`, AIRPORT];
+    querySpy.mockImplementation(async (sql: string, params?: unknown[]) => {
+      if (!sql.includes('DISTINCT ON (lower(title))')) return { rows: [] };
+      return { rows: titles.map((title) => ({ title, description: null, alert_type: 'road_closure', severity: 2, created_at: '2026-12-20T00:00:00Z', expires_at: null, external_id: null, source_url: null, basis_title: null, basis_url: null, basis_origin: null })).slice(0, Number(params?.[1])) };
+    });
+    const { getHomeV8Data } = await import('@/app/_home/data');
+    const { safety } = await getHomeV8Data();
+    expect(safety.alerts).toHaveLength(5);
+    expect(safety.alerts[0]!.title).toBe(AIRPORT);
+    expect(safety.alerts.map((a) => a.title)).not.toContain(UNNAMED);
+  });
+});

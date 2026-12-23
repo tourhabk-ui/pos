@@ -36,6 +36,7 @@ const focusMock = vi.hoisted(() => ({ loadMapFocus: vi.fn(), loadMapRouteFocus: 
 vi.mock('@/lib/map/map-focus', () => focusMock);
 
 import MapPage from '@/app/map/page';
+import { decideMiniAppStart } from '@/lib/miniapp/start-param';
 import { MapFocusNotice, MAP_FOCUS_FAILED, MAP_FOCUS_NOT_FOUND } from '@/components/map/MapFocusNotice';
 import { MapThreatChip } from '@/components/map/MapThreatChip';
 import { PlaceMapSheet, SHEET_HAZARDS_FAILED, SHEET_HAZARDS_LOADING, SHEET_HAZARDS_NONE } from '@/components/map/PlaceMapSheet';
@@ -47,7 +48,11 @@ describe('карта из карточки маршрута (23.12)', () => {
   it('payload маршрута — цель «маршрут»; без настоящего id — не цель', () => {
     expect(mapTargetFromStartParam(MAP_START_PAYLOADS.route(ID))).toEqual({ kind: 'route', id: ID });
     expect(compactMapOpensHome({ startapp: MAP_START_PAYLOADS.route(ID) })).toBe(false);
-    expect(mapTargetFromStartParam('route-goreliy')).toBeNull();
+    expect(mapTargetFromStartParam('map-route-goreliy')).toBeNull();
+  });
+  it('прежняя ссылка route-<id> по-прежнему открывает карточку маршрута в /m, а не карту', () => {
+    expect(decideMiniAppStart(`route-${ID}`)).toEqual({ kind: 'screen', payload: `route-${ID}`, href: `/m/route/${ID}` });
+    expect(decideMiniAppStart(MAP_START_PAYLOADS.route(ID)).kind).toBe('map');
   });
   it('маршрут назван словами; не найден — сказано про маршрут, а не про место', () => {
     const { container, rerender } = render(<MapFocusNotice focus={{ state: 'route', route: { id: ID, title: 'Вулкан Горелый', lat: 52.5, lng: 158 } }} />);

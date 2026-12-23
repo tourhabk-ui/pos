@@ -39,11 +39,11 @@ const finite = (v: unknown): number | null => {
   return Number.isFinite(n) ? n : null;
 };
 
-/** Маршрут по id — его записанная точка, а не похожее по имени место. */
+/** Маршрут по id (или ark_id: его отдаёт поиск маршрутов) — его записанная точка, а не похожее по имени место. */
 export const MAP_ROUTE_FOCUS_SQL = `
   SELECT r.id::text AS id, r.title, r.lat::float8 AS lat, r.lng::float8 AS lng
     FROM v_kamchatka_routes_api r
-   WHERE r.id::text = $1
+   WHERE (r.id::text = $1 OR r.ark_id::text = $1)
      AND r.is_visible = true
      AND r.lat IS NOT NULL
      AND r.lng IS NOT NULL

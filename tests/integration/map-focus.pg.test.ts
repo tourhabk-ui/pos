@@ -84,6 +84,10 @@ withPg('место по ссылке на карту', () => {
     );
     const open = rows.find((r) => r.is_visible)!.id;
     expect(await loadMapRouteFocus(open)).toEqual({ state: 'route', route: { id: open, title: 'Вулкан Горелый', lat: 52.5588, lng: 158.0369 } });
+    // Поиск маршрутов отдаёт ark_id, когда он есть, — ссылка на карту должна открыться и с ним.
+    const ark = '11111111-2222-4333-8444-555555555555';
+    await pool.query('UPDATE kamchatka_routes SET ark_id = $1 WHERE id::text = $2', [ark, open]);
+    expect((await loadMapRouteFocus(ark)).state).toBe('route');
     for (const id of [rows.find((r) => !r.is_visible)!.id, '00000000-0000-4000-8000-000000000000']) {
       expect(await loadMapRouteFocus(id)).toEqual({ state: 'not_found', of: 'route' });
     }

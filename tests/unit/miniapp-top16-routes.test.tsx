@@ -9,7 +9,7 @@
  */
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { NextRequest } from 'next/server';
 
 const db = vi.hoisted(() => ({ query: vi.fn() }));
@@ -127,5 +127,38 @@ describe('экран «Еду сам»', () => {
     cleanup();
     show({ data: [] });
     expect(await screen.findByText(/Маршрутов к популярным местам сейчас нет/)).toBeTruthy();
+  });
+
+  describe('поиск маршрута (23.12)', () => {
+    const search = async (answer: () => Response, text = 'горелый') => {
+      const f = vi.fn(async (url: string) => url.startsWith('/api/routes/search') ? answer()
+        : new Response(JSON.stringify({ data: [item('Вачкажец')] })));
+      vi.stubGlobal('fetch', f);
+      const r = render(<PlacesScreen />);
+      await screen.findByText('Вачкажец');
+      fireEvent.change(screen.getByRole('searchbox', { name: 'Поиск маршрута' }), { target: { value: text } });
+      return { f, ...r };
+    };
+    it('нашёл — строки ведут в карточку маршрута, популярные места скрыты; чего нет — сказано', async () => {
+      const { f, container } = await search(() => new Response(JSON.stringify({ routes: [{ id: ID, title: 'Вулкан Горелый', distance_km: '6.10', difficulty_level: null }] })));
+      await screen.findByText('Вулкан Горелый');
+      expect(f.mock.calls.map((c) => c[0])).toContain(`/api/routes/search?q=${encodeURIComponent('горелый')}`);
+      const rows = [...container.querySelectorAll('a.rl')];
+      expect(rows.map((a) => a.getAttribute('href'))).toEqual([`/m/route/${ID}`]);
+      expect(rows[0]!.textContent).toContain('6,1\u00A0км · сложность не записана');
+    });
+    it('пусто и сбой — разные слова', async () => {
+      await search(() => new Response(JSON.stringify({ routes: [] })));
+      expect(await screen.findByText(/маршрутов не нашёл/)).toBeTruthy();
+      cleanup();
+      await search(() => new Response(JSON.stringify({ routes: [], failed: true })));
+      expect(await screen.findByText('Поиск сейчас не ответил')).toBeTruthy();
+    });
+    it('одна буква — поиска нет, популярные места на месте', async () => {
+      const { f } = await search(() => new Response('{}'), 'г');
+      await new Promise((r) => setTimeout(r, 450));
+      expect(f.mock.calls.some((c) => c[0].startsWith('/api/routes/search'))).toBe(false);
+      expect(screen.getByText('Вачкажец')).toBeTruthy();
+    });
   });
 });

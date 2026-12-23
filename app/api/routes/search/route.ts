@@ -216,6 +216,7 @@ export async function GET(req: NextRequest) {
     if (semanticGraded.length > 0) {
       return NextResponse.json({ routes: semanticGraded.slice(0, 15), semantic: true });
     }
-    return NextResponse.json({ routes: [], semantic: false, ...offMark });
+    // `failed` — чтобы экран отличил «не нашёл» от «не смог искать» (§4.0).
+    return NextResponse.json({ routes: [], semantic: false, failed: true, ...offMark });
   }
 }
