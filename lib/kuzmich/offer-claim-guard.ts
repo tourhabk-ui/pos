@@ -26,7 +26,7 @@ const PRICE_VERB_RE = new RegExp(`(?<![а-яё])(цена(?![а-яё])|(?:сто
 
 /** Слова о местах. Что именно сказано — «есть» или «нет», — решает `seatClaims`. */
 const SEATS_WORDS = String.raw`(?<![а-яё])(?:`
-  + String.raw`(?<no>нет\s+(?:свободн[а-яё]*\s+)?мест(?![а-яё])|мест\s+(?:(?:уже|пока|больше|сейчас|сегодня|завтра)\s+|(?:на|с|в)\s+(?:эт|выходн|\d)[^\n|,;:—]{0,40}?\s)?нет(?![а-яё])|(?:свободные\s+)?места\s*(?:[:—–-]\s*(?:нет|0)(?![а-яё\d])|\s*законч[а-яё]*)|группа\s+набрана)`
+  + String.raw`(?<no>нет\s+(?:свободн[а-яё]*\s+)?мест(?![а-яё])|мест\s+не\s+(?:будет|останется|осталось|хватит)(?![а-яё])|мест\s+(?:(?:уже|пока|больше|сейчас|сегодня|завтра)\s+|(?:на|с|в)\s+(?:эт|выходн|\d)[^\n|,;:—]{0,40}?\s)?нет(?![а-яё])|(?:свободные\s+)?места\s*(?:[:—–-]\s*(?:нет|0)(?![а-яё\d])|\s*законч[а-яё]*)|группа\s+набрана)`
   + String.raw`|(?<yes>есть\s+(?:свободн[а-яё]*\s+)?места|(?:много|немного|несколько|достаточно|[1-9]\d{0,2})\s+свободн[а-яё]*\s+мест[а-яё]*|свободные\s+места|набор\s+открыт|остал(?:ось|ись)\s+\d+[^\n.]{0,20}мест[а-яё]*)`
   + String.raw`|(?<free>свободн[а-яё]*\s+мест[а-яё]*))`;
 const AVAIL_RE = new RegExp(SEATS_WORDS, 'i');
@@ -39,30 +39,45 @@ const AVAIL_RE = new RegExp(SEATS_WORDS, 'i');
 const SEATS_COUNT = String.raw`[1-9]\d{0,2}(?=[ \t\u00a0]*(?:$|[\n,;!?)(|»]|\.(?!\d)|[—–-]\s(?!\s*\d)|(?:свободн|мест|чел|на\s|из\s)))`;
 const COUNT_NEXT_RE = new RegExp(String.raw`^\s*[:—–-]?\s*${SEATS_COUNT}`, 'i');
 
-/** Отрицание после слов о местах; ноль — отдельное число, а не «10» и не «10 000». */
-const DENIAL_RE = /(?<![а-яё])(?:нет|не\s+осталось|законч[а-яё]*|ноль)(?![а-яё])|(?<![\d.,])(?<!\d\s)0(?!\d|[.,]\d)/i;
-
-interface SeatClaim { start: number; end: number; soldOut: boolean }
+/** «Мест нет» после слов о местах; ноль — отдельное число, а не «10» и не «10 000». */
+const DENIAL_RE = /(?<![а-яё])(?:нет|не\s+(?:будет|останется|осталось)|законч[а-яё]*|ноль)(?![а-яё])|(?<![\d.,])(?<!\d\s)0(?!\d|[.,]\d)/i;
+/** Любое отрицание: что именно оно отрицает, по словам не решить. */
+const ANY_NEGATION_RE = /(?<![а-яё])(?:не\s+[а-яё]+|ни\s+[а-яё]+|без\s+[а-яё]+|нет|раскуп[а-яё]*|разобра[а-яё]*)(?![а-яё])/i;
+/** После запятой — всё ещё о местах: «…, увы, закончились», «…, но их не хватит». */
+const LATER_DENIAL_RE = /законч|раскуп|разобра|(?<![а-яё])не\s+(?:остал|остан|буд|хват)|[,;:—–-]\s*нет(?![а-яё])/i;
 
 /**
- * Утверждения о местах в предложении. «Свободные места» и «много свободных
- * мест» — «есть». «Свободных мест…» само ничего не утверждает: «свободных мест
- * 4» — есть, «свободных мест сегодня, увы, нет» — нет. Поэтому его смысл
- * берётся из остатка предложения до следующих слов о местах: стоит число —
- * «есть», стоит отрицание — «нет» (ревью #4531).
+ * Что сказано о местах. Третий исход — «не понял»: неизвестный оборот не
+ * считается ни «есть», ни «нет» и потому не подтверждается ничем (§4.0). До
+ * этого неузнанное отрицание («мест не предвидится») сходило за «есть»
+ * (ревью безопасности #4531).
+ */
+type SeatsSaid = 'yes' | 'no' | 'unclear';
+interface SeatClaim { start: number; end: number; says: SeatsSaid }
+
+/**
+ * Утверждения о местах в предложении. «Есть места» и «набор открыт» ясны сами.
+ * Прочее решает остаток предложения до следующих слов о местах: число — «есть»,
+ * «нет» и «закончились» — «нет», другое отрицание — «не понял». У «свободные
+ * места» отрицание после запятой обычно о другом: «…, трансфера нет».
  */
 function seatClaims(sentence: string): SeatClaim[] {
   const found = [...sentence.matchAll(new RegExp(SEATS_WORDS, 'gi'))];
-  return found.map((m, i) => {
+  return found.map((m, i): SeatClaim => {
     const start = m.index ?? 0;
     const end = start + m[0].length;
-    if (m.groups?.free === undefined) return { start, end, soldOut: m.groups?.no !== undefined };
+    if (m.groups?.no !== undefined) return { start, end, says: 'no' };
+    if (/^(?:есть|набор|остал)/i.test(m[0])) return { start, end, says: 'yes' };
     const rest = sentence.slice(end, found[i + 1]?.index ?? sentence.length);
-    if (COUNT_NEXT_RE.test(rest)) return { start, end, soldOut: false };
-    const denial = DENIAL_RE.exec(rest);
-    return denial
-      ? { start, end: end + denial.index + denial[0].length, soldOut: true }
-      : { start, end, soldOut: false };
+    if (COUNT_NEXT_RE.test(rest)) return { start, end, says: 'yes' };
+    const about = m.groups?.yes !== undefined ? rest.split(/[,;]/)[0] : rest;
+    const denial = DENIAL_RE.exec(about);
+    const near = denial ?? ANY_NEGATION_RE.exec(about);
+    const later = near ? null : LATER_DENIAL_RE.exec(rest.slice(about.length));
+    const hit = near ?? later;
+    if (!hit) return { start, end, says: 'yes' };
+    const until = end + (later ? about.length : 0) + hit.index + hit[0].length;
+    return { start, end: until, says: denial ? 'no' : 'unclear' };
   });
 }
 
@@ -112,7 +127,7 @@ const HAS_SEATS_EVIDENCE = new RegExp(String.raw`(?<![а-яё])(?:есть\s+(?:
 const SOLD_OUT_EVIDENCE = new RegExp(String.raw`(?<![а-яё])(?:мест:\s*(?:нет|0)(?![\dа-яё])|нет\s+(?:свободн[а-яё]*\s+)?мест(?![а-яё])|мест\s+нет(?![а-яё])|свободн[а-яё]*\s+(?:мест|дат)(?!\s*[:—–-]?\s*${SEATS_COUNT})[^\n|,;:—]{0,60}?\s+нет(?![а-яё])|места\s+законч|группа\s+набрана)`, 'i');
 
 const seatsBacked = (claim: SeatClaim, evidence: string): boolean =>
-  (claim.soldOut ? SOLD_OUT_EVIDENCE : HAS_SEATS_EVIDENCE).test(evidence);
+  claim.says !== 'unclear' && (claim.says === 'no' ? SOLD_OUT_EVIDENCE : HAS_SEATS_EVIDENCE).test(evidence);
 
 /** Каждое утверждение о местах — со своей опорой: «26-го есть места, 27-го мест нет» — это два. */
 function availBacked(sentence: string, evidence: string): boolean {

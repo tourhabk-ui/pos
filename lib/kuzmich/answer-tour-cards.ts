@@ -36,7 +36,13 @@ export interface NamedTourRef {
  * 4 — сам номер «ID70», когда пункт уже назван именем другого тура.
  */
 type MentionKind = 1 | 2 | 3 | 4;
-interface Span { start: number; end: number; kind: MentionKind }
+interface Span {
+  start: number;
+  end: number;
+  kind: MentionKind;
+  /** Пункт узнан по номеру тура, а не по словам его названия. */
+  byId?: boolean;
+}
 export interface TourMention<T extends NamedTourRef = NamedTourRef> extends Span {
   tour: T;
   line: number;
@@ -117,7 +123,7 @@ function spansIn(line: string, tour: NamedTourRef): Span[][] {
   return [
     exact,
     quoted,
-    item ? [{ ...item, kind: 3 }] : [],
+    item ? [{ ...item, kind: 3, byId: id !== null }] : [],
     id ? [{ start: id.index, end: id.index + id[0].length, kind: 4 }] : [],
   ];
 }
@@ -126,20 +132,23 @@ function spansIn(line: string, tour: NamedTourRef): Span[][] {
  * Упоминания туров в строке, по порядку. Название, стоящее внутри более
  * длинного названия другого тура, упоминанием не считается: в «Большие Вулканы
  * Камчатки» тур «Вулканы Камчатки» не назван, а до ревью #4531 он забирал себе
- * цену длинного. Дословное название того же места сильнее пересказа. Тур, у
- * которого такое место отнято, ищется следующим способом: номер «ID1» в той же
- * строке — его.
+ * цену длинного. На одном и том же месте сильнее более точный способ. Пункт,
+ * узнанный по номеру, чужого названия внутри себя не забирает. У тура, который
+ * так потерял место, остаётся сам номер «ID1», если он в строке есть.
  */
 export function mentionsInLine<T extends NamedTourRef>(text: string, tours: readonly T[], line = 0): Array<TourMention<T>> {
   const ways = new Map(tours.map((tour) => [tour, spansIn(text, tour).filter((spans) => spans.length > 0)]));
   const inside = (a: Span, b: Span) => b.start <= a.start && a.end <= b.end && b.end - b.start > a.end - a.start;
   const same = (a: Span, b: Span) => a.start === b.start && a.end === b.end;
+  const loses = (m: Span, x: Span) => (inside(m, x) && x.kind <= 2)
+    || (same(m, x) && x.kind < m.kind)
+    || (m.kind === 3 && m.byId === true && x.kind <= 2 && m.start < x.end && m.end > x.start);
   for (;;) {
     const all = tours.flatMap((tour) => (ways.get(tour)?.[0] ?? []).map((span) => ({ ...span, tour, line })));
-    const kept = all.filter((m) => !all.some((x) => x.tour !== m.tour && (inside(m, x) || (same(m, x) && x.kind === 1 && m.kind !== 1))));
+    const kept = all.filter((m) => !all.some((x) => x.tour !== m.tour && loses(m, x)));
     const lost = tours.filter((tour) => (ways.get(tour)?.length ?? 0) > 0 && !kept.some((m) => m.tour === tour));
     if (lost.length === 0) return kept.sort((a, b) => a.start - b.start || a.end - b.end);
-    for (const tour of lost) ways.get(tour)?.shift();
+    for (const tour of lost) ways.set(tour, (ways.get(tour) ?? []).slice(1).filter((spans) => spans[0].kind === 4));
   }
 }
 
