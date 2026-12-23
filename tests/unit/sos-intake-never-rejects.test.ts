@@ -19,6 +19,7 @@ vi.mock('@/lib/auth', () => ({ verifyAuth: async () => ({ isAuthenticated: false
 import { POST as sos } from '@/app/api/safety/sos/route';
 import { POST as relay } from '@/app/api/mesh/sos-relay/route';
 import { decodeHtmlEntities } from '@/lib/html/entities';
+import { requestFor } from '@/lib/offline/pending-queue';
 
 const envBefore = { ...process.env };
 let telegram: string[] = [];
@@ -253,6 +254,52 @@ describe('ретрансляция через соседний телефон', 
       await pass({ sos_id: a, sos: { ...GOOD, tourist_name: 'Анна' } });
       await pass({ sos_id: b, sos: { ...GOOD, tourist_name: 'Пётр' } });
       expect(rows().map((r) => r.tourist_name), String(a)).toEqual(['Анна', 'Пётр']);
+    }
+  });
+
+  it('один попутчик отсканировал QR двух пострадавших — доходят оба', async () => {
+    const names = ['Анна', 'Пётр'];
+    const phone = 'qr:телефон-попутчика';
+    for (const tourist_name of names) {
+      // Тело — как у офлайн-очереди попутчика: устройства пострадавшего в QR нет.
+      const { url, body } = requestFor({
+        id: 'x', queuedAt: 0, lat: 53.25, lng: 158.83, accuracy: null, tourist_name, tourist_phone: null, message: null,
+        relay: { sos_id: id(), relayed_by: phone },
+      });
+      expect(url).toBe('/api/mesh/sos-relay');
+      expect((await pass(JSON.parse(body))).json).toEqual({ success: true, deduped: false });
+    }
+    expect(rows().map((r) => r.tourist_name)).toEqual(names);
+    expect(rows().map((r) => r.relayed_by)).toEqual([phone, phone]);
+  });
+
+  it('тот же QR от двух попутчиков — один сигнал', async () => {
+    const sos_id = id();
+    for (const phone of ['qr:первый', 'qr:второй']) await pass({ sos_id, relayed_by: phone, sos: GOOD });
+    expect(rows()).toHaveLength(1);
+  });
+
+  it('человек в меше нажал SOS дважды — предел по его устройству прежний', async () => {
+    const origin_device = id();
+    for (let i = 0; i < 2; i += 1) expect((await pass({ sos_id: id(), relayed_by: id(), origin_device, sos: GOOD })).status).toBe(200);
+    expect(rows()).toHaveLength(1);
+  });
+
+  it('потолок ложных тревог — по адресу отправителя, какие бы номера он ни менял', async () => {
+    const changing: Array<() => Record<string, unknown>> = [
+      () => ({ relayed_by: 'один' }), () => ({ relayed_by: id() }), () => ({ relayed_by: 'один', origin_device: id() }), () => ({ sos_id: 'x' }),
+    ];
+    for (const [i, extra] of changing.entries()) {
+      m.db.mockClear();
+      const statuses: number[] = [];
+      for (let k = 0; k < 40; k += 1) {
+        const res = await relay(new NextRequest('https://vedarai.ru/api/mesh/sos-relay', {
+          method: 'POST', headers: { 'x-forwarded-for': `192.0.2.${200 + i}` }, body: JSON.stringify({ sos_id: id(), sos: GOOD, ...extra() }),
+        }));
+        statuses.push(res.status);
+      }
+      expect(rows(), String(i)).toHaveLength(30);
+      expect(statuses.slice(30).every((s) => s === 429), String(i)).toBe(true);
     }
   });
 
