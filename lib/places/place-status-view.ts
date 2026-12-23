@@ -104,6 +104,7 @@ export function placeDayNotice(
         topRegional.length > 0 &&
         !kvert &&
         day.reason !== 'volcano_kvert' &&
+        day.reason !== 'volcano_kfegs' &&
         day.reason !== 'capacity' &&
         day.reason !== 'park_unknown'))
   ) {
@@ -151,12 +152,16 @@ export function placeDayNotice(
 
   let toSvodka = false;
   if (lines.length === 0 && input.ownAlerts.length === 0) {
-    if (kvert) {
+    if (day.reason === 'volcano_kfegs') {
+      // Первой: код KVERT здесь ниже или его нет, цвет дал не он (#4542).
+      lines.push('Повышена вулканическая активность по сводке КФ ЕГС РАН. Подробности — в сводке Ведара.');
+      toSvodka = true;
+    } else if (kvert) {
       // Блока вулкана на карточке v2 нет: подробности — в сводке.
       lines.push('Код вулкана KVERT — ' + kvert + '. Подробности — в сводке Ведара.');
       toSvodka = true;
     } else if (day.reason === 'volcano_kvert') {
-      lines.push('Повышена вулканическая активность по данным KVERT / КФ ЕГС. Подробности — в сводке Ведара.');
+      lines.push('Повышена вулканическая активность по данным KVERT. Подробности — в сводке Ведара.');
       toSvodka = true;
     } else if (day.reason === 'capacity') {
       lines.push(day.level === 'red' ? 'Достигнут дневной предел посещаемости места.' : 'Высокая дневная загрузка места.');

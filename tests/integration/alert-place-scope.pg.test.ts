@@ -2676,6 +2676,35 @@ withPg('кого накрывает предупреждение', () => {
       expect(events).toHaveLength(2);
     });
 
+    it('причина цвета называет шкалу, которая его дала: KVERT или КФ ЕГС (#4542)', async () => {
+      const ark = ROAD_PLACE.ark;
+      const set = async (kvert: string, kfegs: string) => {
+        await pool.query(`DELETE FROM volcano_status WHERE name_normalized = 'a2-volc'`);
+        await pool.query(`DELETE FROM volcano_bulletin_kfegs WHERE volcano_name = 'a2-volc'`);
+        await pool.query(
+          `INSERT INTO volcano_status (place_ark_id, volcano_name, name_normalized, aviation_color_code, observed_at)
+           VALUES ($1::uuid, 'a2-volc', 'a2-volc', $2, NOW())`, [ark, kvert]);
+        await pool.query(
+          `INSERT INTO volcano_bulletin_kfegs (observed_date, volcano_name, place_ark_id, color, color_raw)
+           VALUES ((NOW() AT TIME ZONE 'UTC')::date, 'a2-volc', $1::uuid, $2, $2)`, [ark, kfegs]);
+        await recomputeStatus();
+        const s = await statusOf(ark);
+        return [s.status, s.reason];
+      };
+      try {
+        expect(await set('green', 'yellow')).toEqual(['yellow', 'volcano_kfegs']);
+        expect(await set('yellow', 'green')).toEqual(['yellow', 'volcano_kvert']);
+        expect(await set('yellow', 'yellow')).toEqual(['yellow', 'volcano_kvert']);
+        expect(await set('yellow', 'orange')).toEqual(['red', 'volcano_kfegs']);
+        expect(await set('orange', 'yellow')).toEqual(['red', 'volcano_kvert']);
+        expect(await set('green', 'green')).toEqual(['green', null]);
+      } finally {
+        await pool.query(`DELETE FROM volcano_status WHERE name_normalized = 'a2-volc'`);
+        await pool.query(`DELETE FROM volcano_bulletin_kfegs WHERE volcano_name = 'a2-volc'`);
+        await recomputeStatus();
+      }
+    }, 60_000);
+
     it('сезонное закрытие истекло без открытия — «статус не известен»: место ЖЁЛТОЕ настоящим CASE крона, уровень 1 дороги — по-прежнему зелёный', async () => {
       const seasonal = (term: string) => `Маршруты природного парка «${term}» закрыты на период межсезонья`;
       // Истекло само 4 дня назад, сводка — 25 дней назад.
