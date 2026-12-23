@@ -325,6 +325,12 @@ interface TourContextRow {
 /** Тур каталога: строка, как её видят агент и модель, и указатель слов его полей. */
 export interface CatalogTourEntry extends TourMatchEntry {
   line: string;
+  /**
+   * Цена, как она стоит в строке, вместе с оценкой на человека у цены за
+   * группу. Ею сверяется цена в ответе (lib/ai/answer-tours): слова оператора
+   * из строки сюда не входят.
+   */
+  price: string;
   /** Сезон тура (season_start/season_end) — для отбора по месяцу (21.11). */
   seasonStart?: string | null;
   seasonEnd?: string | null;
@@ -817,7 +823,7 @@ export async function loadTourCatalogEntries(): Promise<TourCatalog | null> {
       const line = `ID${r.id}: "${untrustedField(r.title, TITLE_MAX)}"${loc} ${cat} ${dur} ${price}${op}${seller}${slots}${nextDate}${brief}${details}`;
       // Указатель — из полей той же строки базы, не из напечатанной строки:
       // в ней имя компании и служебный текст (lib/search/tour-match).
-      entries.set(String(r.id), { line, ...tourMatchEntry(r), order: orderKey(r), seasonStart: r.season_start ?? null, seasonEnd: r.season_end ?? null });
+      entries.set(String(r.id), { line, price, ...tourMatchEntry(r), order: orderKey(r), seasonStart: r.season_start ?? null, seasonEnd: r.season_end ?? null });
       return line;
     });
 

@@ -303,19 +303,21 @@ describe('запасной ответ: цена — только названн�
     operator_legal_name: null, operator_id: 'op-1', description: null, program_text: null, main_place_name: null, main_place_type: null,
   });
   async function say(answer: string): Promise<string> {
-    const rows = [tour(45, 'Малкинские дикие горячие источники', '9000.00'), tour(51, 'Дикие термальные источники на вездеходе', '12000.00')];
-    // Каталог — по нему узнаётся название; карточки по номерам — из них цена.
-    dbQuery.mockImplementation(async (sql: string, params?: unknown[]) => {
-      if (/program_text/.test(sql)) return { rows };
-      const ids = /FROM operator_tours ot/.test(sql) && Array.isArray(params?.[0]) ? (params[0] as unknown[]).map(String) : [];
-      return { rows: rows.filter((r) => ids.includes(String(r.id))) };
-    });
+    const rows = [tour(45, 'Малкинские дикие горячие источники', '9000.00'), tour(51, 'Дикие термальные источники на вездеходе', '12000.00'),
+      { ...tour(63, 'Рыбалка на реке Большой', '56000.00'), price_unit: 'per_tour', activity_type: 'fishing' }];
+    dbQuery.mockImplementation(async (sql: string) => (/program_text/.test(sql) ? { rows } : { rows: [] }));
     toolsWaterfall.mockResolvedValue(null);
     detailedWaterfall.mockResolvedValue({ text: answer, provider: 'test', tier: 1, failed: false });
     const reply = vi.fn();
     await aiChat({ chatId: 301, text: 'Горячие источники на выходные', mode: 'kuzmich', reply, platform: 'tg' });
     return field(reply.mock.calls.at(-1)?.[1] as string | undefined, 'telegram');
   }
+
+  it('цена за группу и её оценка на человека — обе из каталога, строка остаётся (ревью #4531)', async () => {
+    const said = 'Есть «Рыбалка на реке Большой» — 56 000 ₽ за группу до 8 чел., при полной группе ≈ 7 000 ₽/чел.';
+    expect(await say(said)).toContain('56 000 ₽ за группу до 8 чел., при полной группе ≈ 7 000 ₽');
+    expect(await say(said.replace('7 000', '6 000'))).not.toContain('6 000');
+  });
 
   it('дословная цена остаётся, цена соседнего тура — нет', async () => {
     expect(await say('Есть «Малкинские дикие горячие источники» — 9 000 ₽ за человека.')).toContain('9 000 ₽');

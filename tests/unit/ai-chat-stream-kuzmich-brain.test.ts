@@ -154,7 +154,7 @@ describe('POST /api/ai/chat-stream — мозг Кузьмича', () => {
   // Ответ гостю 22.12: запасной вызов отвечал по старой инструкции и без ссылок.
   it('запасной вызов: тот же промпт, что у цикла; названный тур — ссылкой и в ответе цикла, и в запасном', async () => {
     const line = 'ID45: "Малкинские дикие горячие источники" — Малки тип:thermal 6 ч 9 000 ₽ за человека | Оп: Лагуна Экспедиция';
-    catalogMock.mockResolvedValue({ text: line, entries: new Map([['45', { line }]]) });
+    catalogMock.mockResolvedValue({ text: line, entries: new Map([['45', { line, price: '9 000 ₽ за человека' }]]) });
     findToursByIdsMock.mockResolvedValue([{ id: 45, slug: 'malki', title: 'Малкинские дикие горячие источники', base_price: '9000.00' }]);
     const said = '**Есть** «Малкинские дикие горячие источники» — 9 000 ₽ за человека.';
     const linked = '«[Малкинские дикие горячие источники](/catalog/tours/malki)» — 9 000 ₽ за человека.';
