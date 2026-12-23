@@ -10,6 +10,7 @@
 
 import type { ToolRun } from '@/lib/agents/eval/grounding';
 import { offerScope, sentencePieces, type OfferTour, type SumCheck } from '@/lib/kuzmich/offer-scope';
+import { seatClaims, unbackedSeats } from '@/lib/kuzmich/seat-claims';
 
 export const OFFER_HONEST_LINE = 'не подтверждаю, данных нет — уточнит оператор';
 
@@ -23,9 +24,6 @@ const PRICE_RE =
 // инструмента такое предложение затиралось целиком.
 const NOT_MONEY_AFTER = '(?![\\d\\s\\u00a0]*(?:лет|год|дн|день|недел|час|ч(?![а-яё])|км|м(?![а-яё])|чел|человек|мест|°|%|раз|ночей|ноч|сут))';
 const PRICE_VERB_RE = new RegExp(`(?<![а-яё])(цена(?![а-яё])|(?:стоит|стоят)\\s+\\d${NOT_MONEY_AFTER}|от\\s+\\d${NOT_MONEY_AFTER})`, 'i');
-
-const AVAIL_RE =
-  /(?<![а-яё])(мест\s+нет|нет\s+мест|есть\s+места|свободн[а-яё]*\s+мест[а-яё]*|места\s+законч[а-яё]*|набор\s+открыт|группа\s+набрана|остал(?:ось|ись)\s+\d+[^\n.]{0,20}мест)/i;
 
 const ROUTE_STATUS_RE =
   /(?<![а-яё])((?:маршрут|перевал|трасса|дорога)[а-яё]*\s+(?:открыт[а-яё]*|закрыт[а-яё]*))/i;
@@ -66,20 +64,6 @@ function priceBacked(sentence: string, evidence: string): boolean {
   return claimed.every((n) => have.has(n));
 }
 
-function availBacked(sentence: string, evidence: string): boolean {
-  const claim = sentence.match(AVAIL_RE);
-  if (!claim) return true;
-  if (!evidence) return false;
-  const token = claim[1].toLowerCase();
-  const ev = evidence.toLowerCase();
-  if (/нет|законч/.test(token)) return /мест\s*нет|нет\s*мест|свободн[а-яё]*\s+мест нет|места\s+законч/.test(ev);
-  if (/набрана/.test(token)) return /набрана|мест нет|нет мест/.test(ev);
-  if (/набор\s+открыт|есть\s+места|свободн/.test(token) || /остал/.test(token)) {
-    return /есть\s+места|свободн|набор\s+открыт|мест[а-яё]*\s+\d+|\d+[^\n.]{0,12}мест/.test(ev);
-  }
-  return ev.includes(token);
-}
-
 function routeStatusBacked(sentence: string, evidence: string): boolean {
   const claim = sentence.match(ROUTE_STATUS_RE);
   if (!claim) return true;
@@ -99,14 +83,14 @@ function routeStatusBacked(sentence: string, evidence: string): boolean {
 function sentenceNeedsOffer(sentence: string): boolean {
   if (ALREADY_HONEST.test(sentence)) return false;
   PRICE_RE.lastIndex = 0;
-  return PRICE_RE.test(sentence) || PRICE_VERB_RE.test(sentence) || AVAIL_RE.test(sentence) || ROUTE_STATUS_RE.test(sentence);
+  return PRICE_RE.test(sentence) || PRICE_VERB_RE.test(sentence) || seatClaims(sentence).length > 0 || ROUTE_STATUS_RE.test(sentence);
 }
 
 function sentenceBacked(sentence: string, evidence: string): boolean {
   if (PRICE_RE.test(sentence) || PRICE_VERB_RE.test(sentence)) {
     if (!priceBacked(sentence, evidence)) return false;
   }
-  if (AVAIL_RE.test(sentence) && !availBacked(sentence, evidence)) return false;
+  if (unbackedSeats(sentence, evidence).length > 0) return false;
   if (ROUTE_STATUS_RE.test(sentence) && !routeStatusBacked(sentence, evidence)) return false;
   return true;
 }
@@ -173,8 +157,9 @@ function replaceUnbackedPrices(sentence: string, evidence: string, tourSum: Tour
   return out + sentence.slice(at);
 }
 
-function replaceUnbackedSeats(sentence: string): string {
-  return sentence.replace(new RegExp(AVAIL_RE.source, 'gi'), OFFER_SEATS_LINE);
+function replaceUnbackedSeats(sentence: string, evidence: string): string {
+  return unbackedSeats(sentence, evidence).reduceRight(
+    (out, c) => out.slice(0, c.start) + OFFER_SEATS_LINE + out.slice(c.end), sentence);
 }
 
 /** `tourSum` подтверждает только сумму: мест и дороги цена тура не доказывает. */
@@ -197,7 +182,7 @@ function redactSentence(sentence: string, evidence: string, tourSum: TourSum | n
   let out = sentence;
   if (amountsIn(out).length > 0) out = replaceUnbackedPrices(out, evidence, tourSum);
   PRICE_RE.lastIndex = 0;
-  if (AVAIL_RE.test(out) && !availBacked(out, evidence)) out = replaceUnbackedSeats(out);
+  out = replaceUnbackedSeats(out, evidence);
   PRICE_RE.lastIndex = 0;
   // Цена словами без цифры («цена ниже, чем у…») без опоры — предложение
   // целиком, но со словом «цену»: понятно, что именно не подтверждено.
