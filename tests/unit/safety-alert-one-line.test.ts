@@ -131,15 +131,21 @@ describe('SOS', () => {
     expect(telegram[0].text).toContain('Тип: не указан');
   });
 
-  it('ретрансляция через меш передаёт имя и телефон одной строкой', async () => {
-    const forward: string[] = [];
-    vi.stubGlobal('fetch', vi.fn(async (_u: string, init: RequestInit) => { forward.push(String(init.body)); return new Response('{"success":true}'); }));
-    const s = signal(forgedBy('\u2028'));
-    const res = await relay(post('/api/mesh/sos-relay', { sos_id: 'sos-abcdefgh', relayed_by: 'узел', sos: { tourist_name: s.tourist_name, tourist_phone: s.tourist_phone } }));
-    expect(res.status).toBe(200);
-    const sent = JSON.parse(forward[0]) as { tourist_name: string; tourist_phone: string };
-    expect(sent.tourist_name).toContain('+7999');
-    expect([lines(sent.tourist_name).length, lines(sent.tourist_phone).length]).toEqual([1, 1]);
+  it('через соседний телефон — то же: тревога из ретрансляции своих строк не получает', async () => {
+    const relayed = async (x: Fill) => {
+      telegram = [];
+      m.db.mockResolvedValue({ rows: [{ id: 'sos-3' }] });
+      vi.stubGlobal('fetch', vi.fn(async (u: string, init: RequestInit) => {
+        if (String(u).endsWith('/api/safety/sos')) return sos(new NextRequest(String(u), init as never));
+        telegram.push(JSON.parse(String(init.body)) as { text: string });
+        return new Response('{}');
+      }));
+      const { source: _s, relayed_by, ...fields } = signal(x);
+      const res = await relay(post('/api/mesh/sos-relay', { sos_id: crypto.randomUUID(), relayed_by, origin_device: crypto.randomUUID(), sos: fields }));
+      expect(res.status).toBe(200);
+      return telegram.map((t) => t.text);
+    };
+    for (const br of BREAKS) sameShape(await relayed(honest), await relayed(forgedBy(br)));
   });
 });
 

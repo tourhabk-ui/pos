@@ -177,11 +177,8 @@ describe('приёмник ничего не отклоняет', () => {
     expect(after).not.toMatch(/origin\.klass ===[^\n]*return/);
   });
 
-  it('класс уходит и в базу, и в текст тревоги', () => {
-    expect(ROUTE).toMatch(/origin_class/);
-    expect(ROUTE).toMatch(/origin\.klass\]/);
-    expect(ROUTE).toMatch(/\$\{origin\.words\}/);
-  });
+  // Что класс уходит и в базу, и в текст тревоги, судится вызовом роута —
+  // tests/unit/sos-intake-never-rejects.test.ts, «источник сигнала».
 });
 
 describe('«никто не пришёл» не называется «разрешено»', () => {
