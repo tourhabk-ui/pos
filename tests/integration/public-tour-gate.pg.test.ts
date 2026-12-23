@@ -243,6 +243,18 @@ withPg('витрина туров: снятый тур не в плане и н�
       expect(onDates(line(tomorrow, 'live2'))).not.toMatch(/свободно|\b5\b/);
       for (const s of ['deleted', 'inactive', 'unpublished'] as const) expect(line(tomorrow, s), `в блоке тур «${s}»`).toBe('');
 
+      // Каталог живёт в памяти до трёх минут: тур, снятый за это время, в нём
+      // ещё есть, и его id доходит до чтения дат. Шлюз стоит и там (23.12).
+      const { loadFreeDatesInWindow } = await import('@/lib/tours/nearest-free-date');
+      const { rows: [{ d: day }] } = await pool.query<{ d: string }>(
+        `SELECT ((NOW() AT TIME ZONE 'Asia/Kamchatka')::date + 1)::text AS d`,
+      );
+      const read = await loadFreeDatesInWindow(STATES.map((s) => id[s]), day, day);
+      expect(read.state).toBe('ok');
+      if (read.state !== 'ok') return;
+      const withDates = STATES.filter((s) => (read.byId.get(id[s]) ?? []).length > 0).sort();
+      expect(withDates).toEqual(['live', 'live2']);
+
       // Через два дня ни у одного из них выезда нет: в «идут» они не попадают.
       const after = await turnToursBlock('что делать послезавтра?', catalog?.entries ?? null);
       expect(onDates(line(after, 'live'))).toBe('');
