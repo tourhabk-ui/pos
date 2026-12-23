@@ -21,7 +21,7 @@
  * Дата сверяется: сведения о 27 декабря не подтверждают мест на 28-е. К какому
  * туру относится число, модуль не судит.
  */
-import { daysIn, daysMeet, daysOfClaim, daysSaid, eachDay, type DaySpan } from '@/lib/kuzmich/seat-dates';
+import { MONTH, daysIn, daysMeet, daysOfClaim, daysSaid, eachDay, type DaySpan } from '@/lib/kuzmich/seat-dates';
 
 export interface SeatClaim {
   start: number;
@@ -47,7 +47,6 @@ const wordNumber = (word: string): number => {
 /** «двадцать пять», «сто двадцать пять» — одно число. */
 const ONE_NUM = `(?:${NUM}\\+?|(?:(?:(?:${HUNDREDS.join('|')})\\s+)?(?:(?:${TENS.join('|')})(?:\\s+(?:${NUM_WORDS.slice(1, 10).join('|')}))?|${NUM_WORDS.join('|')})|${HUNDREDS.join('|')}|тысяч[аи]?)(?![а-яё]))`;
 const COUNT = `${ONE_NUM}(?:(?:\\s+(?:из|до)\\s+|\\s*[–-]\\s*)${ONE_NUM})?`;
-const MONTH = '(?:январ|феврал|март|апрел|ма(?:[йя](?![а-яё])|йск)|июн|июл|август|сентябр|октябр|ноябр|декабр)';
 /** «Места: 27 декабря», «27.12», «27-го», «27, 28 и 29» — это даты, а не число мест; «свободно 5, 9 000 ₽» — число и цена. */
 const NOT_DATE = `(?!\\s*${MONTH}|\\.\\d|\\s*,\\s*\\d{1,2}(?=-?го|\\s*(?:$|,|и(?![а-яё])|\\.(?!\\d)|[;)]|${MONTH}))|\\s*[–-]\\s*(?:\\d|о?го(?![а-яё])|о?е(?![а-яё]))|\\s+и\\s+\\d)`;
 /** «мест», «места», «место», «местами» — но не «к месту» и не «местного». */
@@ -86,6 +85,8 @@ const CLAIM_RE = new RegExp(
       `нет${SADLY}\\s+(?:ни\\s+одного\\s+|в\\s+(?:наличии|продаже)\\s+)?${SOME}(?:${FREE}\\s+${SEATS}|места?(?![а-яё]))`,
       NO_SEATS,
       `${SEATS_MID}\\s+не\\s+(?:осталось|будет|найдено|нашлось|нашли|нашел|наш[её]л|предвидится|видно|вижу)`,
+      `${NOT_ONE_PLACE}мест[ао]${ASIDE}(?:(?:больше|уже)\\s+)?не\\s+(?:осталось|останется|будет(?=\\s*(?:$|[^а-яё\\s]|(?:на|в)(?![а-яё]))))`,
+      `не\\s+(?:осталось|останется|будет|предвидится)\\s+(?:уже\\s+|больше\\s+)?(?:${FREE}\\s+)?мест(?![а-яё])`,
       `ни\\s+одного\\s+${FREE}\\s+места`,
       `последн(?:ие|их)\\s+${COUNT}\\s+${SEATS}`,
       `остал(?:ось|ись)${ASIDE}${FOR_TOUR}${SOME}${COUNT}\\s+(?:[а-яё]+\\s+){0,2}${SEATS}`,
@@ -342,6 +343,10 @@ function seatFacts(evidence: string): { on: (days: readonly DaySpan[]) => SeatFa
 const onEveryDay = (days: readonly DaySpan[], holds: (day: readonly DaySpan[]) => boolean): boolean =>
   (days.length === 0 ? holds([]) : days.every((day) => holds([day])));
 
+/** «На выходные мест нет» — ни в субботу, ни в воскресенье: в каждый день, о котором сведения есть. */
+const noneOnEither = (days: readonly DaySpan[], on: (days: readonly DaySpan[]) => SeatFacts): boolean =>
+  days.map((day) => on([day])).every((fact) => fact.none || !fact.open);
+
 /** Что сказано о местах и не подтверждено выводом инструментов этого хода. */
 export function unbackedSeats(sentence: string, evidence: string): SeatClaim[] {
   const claims = seatClaims(sentence);
@@ -355,7 +360,7 @@ export function unbackedSeats(sentence: string, evidence: string): SeatClaim[] {
     // «С 27 по 30 декабря мест нет» — ни в один из дней; «есть места» — хотя бы в один.
     return !onEveryDay(none ? days.flatMap(eachDay) : days, (day) => {
       const on = facts.on(day);
-      if (none) return on.none;
+      if (none) return on.none && noneOnEither(day[0]?.either ?? [], facts.on);
       if (counts.length === 0) return on.open;
       return counts.every((n) => on.known.has(n) || (undated && on.bare.has(n)));
     });

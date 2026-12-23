@@ -39,7 +39,7 @@ const IN_THOUSANDS = `(?:${UP_TO_999}${TO})?${UP_TO_999}\\s*тыс(?:яч[а-я�
  */
 const ONE_BARE = '(?:\\d{1,3}(?:[\\s\\u00a0]\\d{3})+|\\d{3,})(?!\\d)';
 /** «9 000», «от 9 000 до 15 000». */
-const BARE_SUM = `${ONE_BARE}(?:${TO}${ONE_BARE})?`;
+const BARE_SUM = `${ONE_BARE}(?:${TO}(?:${UP_TO_999}\\s*тыс(?:яч[а-яё]*|\\.)?(?![а-яё])|${ONE_BARE}))?`;
 const PLAIN_PRICE_RE = new RegExp(
   `(?<![а-яё])(?:цена|стоимость|стоит|стоят|от)\\s*[:—–-]?\\s*(?:от\\s+)?`
   + `(?:${IN_THOUSANDS}${NOT_MONEY_AFTER}(?:\\s*${CURRENCY})?|${BARE_SUM}${NOT_MONEY_AFTER}(?![\\d\\s\\u00a0]*${CURRENCY}))`
@@ -52,10 +52,6 @@ const PRICE_JUDGED_RE = /(?<![а-яё])цена(?![а-яё]),?[^,;(]*(?<![а-я�
 /** «Дорога открыта или нет» — вопрос, а не утверждение. */
 const ROUTE_STATUS_RE =
   /(?<![а-яё])((?:маршрут|перевал|трасса|дорога)[а-яё]*\s+(?:открыт[а-яё]*|закрыт[а-яё]*))(?![а-яё]|\s+(?:[а-яё\d.]+\s+){0,3}(?:ли(?![а-яё])|или\s+нет)|\s+или\s+(?:открыт|закрыт))/i;
-
-function splitSentences(paragraph: string): string[] {
-  return paragraph.split(/(?<=[.!?])\s+/).filter((s) => s.trim() !== '');
-}
 
 function normalizeAmount(raw: string): string {
   // «60000.00» в выводе и «60 000» в ответе — одна сумма (тест 21.11: копейки
@@ -84,9 +80,17 @@ interface SaidSum { start: number; end: number; at: number; amount: string }
 const FIRST_OF_RANGE_RE = new RegExp(`^(${UP_TO_999})(?=${TO}${UP_TO_999}\\s*тыс)`, 'i');
 const TO_RE = new RegExp(`^${TO}`, 'i');
 
-/** Суммы без знака рубля: «цена 9000», «от 10 до 15 тысяч» — две. */
+/** «5 000–9 000 ₽», «с 5 000 до 9 000 ₽»: знак рубля стоит только у верхней границы. «Лето 2027 — 9 000 ₽» — не диапазон. */
+const RUBLE_RANGE_RE = new RegExp(
+  `(?<![а-яё\\d.,])(?:(?:цена|стоимость|стоит|стоят)\\s*[:—–-]?\\s*)?(?:(?:от|с)\\s+)?(?!20[2-9]\\d\\s)(${ONE_BARE})${TO}\\d(?:[\\s\\u00a0]?\\d){0,8}(?:[.,]\\d+)?\\s*${CURRENCY}`, 'gi');
+const lowerSumsIn = (text: string): SaidSum[] =>
+  [...text.matchAll(RUBLE_RANGE_RE)].map((m) => ({
+    start: m.index, end: m.index + m[0].length, at: m.index + m[0].indexOf(m[1]!), amount: normalizeAmount(m[1]!),
+  }));
+
+/** Суммы, у которых нет своего знака рубля: «цена 9000», «от 10 до 15 тысяч» — две, «5 000–9 000 ₽» — нижняя. */
 const plainSumsIn = (text: string): SaidSum[] =>
-  [...text.matchAll(PLAIN_PRICE_RE)].flatMap((m) => {
+  [...lowerSumsIn(text), ...[...text.matchAll(PLAIN_PRICE_RE)].flatMap((m) => {
     const end = m.index + m[0].length;
     const first = m.index + m[0].search(/\d/);
     const low = FIRST_OF_RANGE_RE.exec(text.slice(first, end));
@@ -97,14 +101,11 @@ const plainSumsIn = (text: string): SaidSum[] =>
     const high = joint ? sumAtStart(text.slice(second, end)) : null;
     return [{ at: first, amount: sum.amount }, ...(high ? [{ at: second, amount: high.amount }] : [])]
       .map(({ at, amount }) => ({ start: m.index, end, at, amount: String(amount) }));
-  });
-
-/** Нижняя граница «5 000–7 000 ₽»: знак рубля стоит только у верхней. */
-const RANGE_FROM_RE = new RegExp(`(?<![\\d.,])(\\d(?:[\\s\\u00a0]?\\d){0,8})\\s*[–—-]\\s*(?=\\d(?:[\\s\\u00a0]?\\d){0,8}\\s*${CURRENCY})`, 'gi');
+  })];
 
 /** Суммы, которые назвали инструменты. */
 const sumsOf = (evidence: string): Set<string> => new Set([
-  ...amountsIn(evidence), ...plainSumsIn(evidence).map((s) => s.amount), ...[...evidence.matchAll(RANGE_FROM_RE)].map((m) => normalizeAmount(m[1]!)),
+  ...amountsIn(evidence), ...plainSumsIn(evidence).map((s) => s.amount),
 ]);
 
 /** Сумма, начинающаяся в этом месте предложения, — цена тура, о котором речь? (lib/kuzmich/offer-scope) */
@@ -317,7 +318,7 @@ export function guardOfferClaims(
     }).join('');
   });
   const text = lines.join('\n');
-  const sentences = lines.flatMap(splitSentences);
+  const sentences = lines.flatMap((line) => sentencePieces(line).filter((piece) => piece.trim() !== ''));
   const silent = !sentences.some((s) => seatClaims(s).length > 0);
   const hinted = !sentences.some(seatsLeftToOperator) && sentences.some((s) => seatHint(s, evidence, silent));
   return { text: hinted ? `${text.trimEnd()}\n\n${OFFER_SEATS_NOTE}` : text, removed };

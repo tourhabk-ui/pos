@@ -23,7 +23,14 @@ interface Found {
   spans: DaySpan[];
 }
 
-const MONTHS = ['январ', 'феврал', 'март', 'апрел', 'ма[йя](?![а-яё])', 'июн', 'июл', 'август', 'сентябр', 'октябр', 'ноябр', 'декабр'];
+const cut = (short: string, rest: string): string => `${short}(?:${rest}|\\.?(?![а-яё]))`;
+const MONTHS = [
+  cut('янв', 'ар'), cut('фев', 'рал|р\\.?(?![а-яё])'), cut('мар', 'т'), cut('апр', 'ел'), 'ма(?:[йяе](?![а-яё])|йск)', 'июн', 'июл', cut('авг', 'уст'),
+  cut('сен', 'тябр|т\\.?(?![а-яё])'), cut('окт', 'ябр'), cut('ноя', 'бр|б\\.?(?![а-яё])'), cut('дек', 'абр'),
+];
+/** Месяц словом: «декабря», «дек.». */
+export const MONTH = `(?:${MONTHS.join('|')})`;
+const monthOf = (word: string): number => MONTHS.findIndex((re) => new RegExp(`^${re}`, 'i').test(word)) + 1;
 const JOIN = '\\s*(?:,|и(?![а-яё])|по(?![а-яё])|до(?![а-яё])|[–—-])\\s*';
 const DAY_RE = new RegExp(
   '(?<!\\d)\\d{4}-(\\d{2})-(\\d{2})(?!\\d)'
@@ -33,6 +40,7 @@ const RANGE_RE = /^\s*(?:по|до|[–—-])\s*$/i;
 
 /** Дней в месяце. 29 февраля не считается: в списке дат его почти никогда нет. */
 const MONTH_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+const YEAR = MONTH_DAYS.flatMap((days, m) => Array.from({ length: days }, (_, d) => (m + 1) * 100 + d + 1));
 const dayNumber = (month: number, day: number): number | null =>
   (month >= 1 && month <= 12 && day >= 1 && day <= 31 ? month * 100 + day : null);
 
@@ -54,7 +62,7 @@ function findDays(text: string): Found[] {
   const found: Found[] = [];
   for (const m of text.matchAll(DAY_RE)) {
     const end = m.index + m[0].length;
-    const month = m[7] ? MONTHS.findIndex((re) => new RegExp(`^${re}`, 'i').test(m[7]!)) + 1 : Number(m[1] ?? m[4]);
+    const month = m[7] ? monthOf(m[7]) : Number(m[1] ?? m[4]);
     const spans = m[7] ? listed(m[5]!, Number(m[6]), month) : listed('', Number(m[2] ?? m[3]), month);
     if (spans.length === 0) continue;
     const prev = found[found.length - 1];
@@ -76,25 +84,45 @@ const oneOf = (days: readonly number[]): DaySpan[] => (days.length === 0 ? [] : 
 
 /** «на 28-е», «28-го» без месяца; «1-е место», «80-е годы» — не даты. */
 const ORDINAL_RE = /(?<![\d.,])(\d{1,2})-?(?:го|е)(?![а-яё])(?!\s*(?:мест|год|этаж|ряд|класс|дн[яе]))/gi;
-/** Даты ответа: числом с месяцем и числом без него. */
+const ORDINALS = [
+  'перв', 'втор', 'трет', 'четв[её]рт', 'пят', 'шест', 'седьм', 'восьм', 'девят', 'десят', 'одиннадцат', 'двенадцат', 'тринадцат', 'четырнадцат',
+  'пятнадцат', 'шестнадцат', 'семнадцат', 'восемнадцат', 'девятнадцат', 'двадцат', 'тридцат',
+];
+/** «двадцать восьмое декабря», «первого января». */
+const SPELLED_RE = new RegExp(`(?<![а-яё])(?:(двадцать|тридцать)\\s+)?(${ORDINALS.join('|')})(?:ье|ьего|ого|ое)\\s+(${MONTHS.join('|')})[а-яё]*`, 'gi');
+const spelledDay = (tens: string | undefined, word: string): number => {
+  const i = ORDINALS.findIndex((re) => new RegExp(`^${re}$`, 'i').test(word));
+  return i === 20 ? 30 : i + 1 + (!tens ? 0 : /^дв/i.test(tens) ? 20 : 30);
+};
+
+/** Даты ответа: числом с месяцем, словами и числом без месяца. */
 function findSaid(text: string): Found[] {
-  const dated = findDays(text);
+  const spelled = [...text.matchAll(SPELLED_RE)].map((m) => ({
+    start: m.index, end: m.index + m[0].length, spans: listed('', spelledDay(m[1], m[2]!), monthOf(m[3]!)),
+  }));
+  const dated = [...findDays(text), ...spelled];
   const bare = [...text.matchAll(ORDINAL_RE)].filter((m) => !dated.some((d) => m.index >= d.start && m.index < d.end)).map((m) => ({
     start: m.index, end: m.index + m[0].length, spans: oneOf(MONTH_DAYS.flatMap((_, month) => dayNumber(month + 1, Number(m[1])) ?? [])),
   }));
   return [...dated, ...bare.filter((b) => b.spans.length > 0)].sort((a, b) => a.start - b.start);
 }
 
-const WEEKDAYS = ['воскресень', 'понедельник', 'вторник', 'сред[аыуе](?![а-яё])', 'четверг', 'пятниц', 'суббот'];
-const WORD_RE = new RegExp(`(?<![а-яё])(следующ[а-яё]+\\s+)?(?:(послезавтра)|(завтра)|(выходн)|(${WEEKDAYS.join('|')}))[а-яё]*`, 'gi');
-/** «Завтра», «в субботу», «на выходные» — днями ближайшей недели, «в следующую субботу» — двух. */
+const WEEKDAYS = ['воскресень', 'понедельник', 'вторник', '(?<!(?:окружающ|природн)[а-яё]{2,3}\\s)сред[ауы](?![а-яё]|\\s+обитан)', 'четверг', 'пятниц', 'суббот'];
+/** «Завтрак» и «без выходных» — не дни. */
+const WORD_RE = new RegExp('(?<![а-яё])(?:(следующ[а-яё]+\\s+)|(кажд[а-яё]+\\s+|люб[а-яё]+\\s+|по\\s+(?=[а-яё]+(?:ам|ям|ым)(?![а-яё]))))?'
+  + `(?:(послезавтра)|(завтра)(?=шн|(?![а-яё]))|(?<!без\\s)(выходн)|(${WEEKDAYS.join('|')})|(?<=(?<![а-яё])(?:в|на|весь|и)\\s+)(${MONTHS.join('|')}))[а-яё]*`, 'gi');
+/** «Завтра», «в субботу», «на выходные» — днями ближайшей недели, «в следующую субботу» — двух, «по субботам» — года; «в январе» — любой день января. */
 function findWords(text: string): Found[] {
   const [y, m, d] = kamchatkaTodayIso().split('-').map(Number) as [number, number, number];
   const ahead = (days: number): Date => new Date(Date.UTC(y, m - 1, d + days));
   return [...text.matchAll(WORD_RE)].map((w) => {
-    const weekday = w[5] ? WEEKDAYS.findIndex((re) => new RegExp(`^${re}`, 'i').test(w[5]!)) : -1;
-    const fits = (day: Date, i: number): boolean => (w[2] ? i === 2 : w[3] ? i === 1 : w[4] ? day.getUTCDay() % 6 === 0 : day.getUTCDay() === weekday);
-    const days = Array.from({ length: w[1] ? 15 : 8 }, (_, i) => ahead(i)).filter(fits);
+    if (w[7]) {
+      const month = monthOf(w[7]) * 100;
+      return { start: w.index, end: w.index + w[0].length, spans: oneOf(YEAR.filter((day) => day > month && day < month + 100)) };
+    }
+    const weekday = w[6] ? WEEKDAYS.findIndex((re) => new RegExp(`^${re}`, 'i').test(w[6]!)) : -1;
+    const fits = (day: Date, i: number): boolean => (w[3] ? i === 2 : w[4] ? i === 1 : w[5] ? day.getUTCDay() % 6 === 0 : day.getUTCDay() === weekday);
+    const days = Array.from({ length: w[1] ? 15 : w[2] ? 365 : 8 }, (_, i) => ahead(i)).filter(fits);
     return { start: w.index, end: w.index + w[0].length, spans: oneOf(days.map((day) => (day.getUTCMonth() + 1) * 100 + day.getUTCDate())) };
   });
 }
@@ -110,7 +138,6 @@ const has = ({ from, to }: DaySpan, day: number): boolean => (from <= to ? day >
 export const daysMeet = (fact: DaySpan, said: DaySpan): boolean =>
   (said.either ?? [said]).some((day) => has(fact, day.from) || has(day, fact.from));
 
-const YEAR = MONTH_DAYS.flatMap((days, m) => Array.from({ length: days }, (_, d) => (m + 1) * 100 + d + 1));
 /** Каждый день отрезка — отдельно. */
 export const eachDay = (span: DaySpan): DaySpan[] =>
   (span.from === span.to ? [span] : YEAR.filter((day) => has(span, day)).map((day) => ({ from: day, to: day })));
@@ -135,12 +162,23 @@ const TOLD_RE = /(?<![а-яё])(?:мест[ао]?|есть|нет)\s+(?:на|в|
 /** День назван словом, которого не прочитать: дата дальше в предложении — о другом. */
 const WORD_DAY_RE = /(?<![а-яё])(?:сегодня|праздник|каникул)/i;
 
-/** Дни словами перед местом `end` («в субботу и воскресенье есть места»), а если их нет и `after` — за ним. */
-function wordsAround(sentence: string, end: number, after: boolean): DaySpan[] {
+/** «Завтра ветер, а места есть», «есть места и прогноз на субботу хороший» — день не о местах. */
+const OTHER_THOUGHT_RE = /;|,\s*(?:а|но|зато|однако)(?![а-яё])/i;
+const SAME_AFTER_RE = /^(?!.*(?<![а-яё])и(?![а-яё]))[^,;:—–]*$/i;
+const TRIP_AFTER_RE = /^\s*[,:—–]\s*(?:(?:ближайш[а-яё]+|выезд|заезд|дата|тур|отправлени[а-яё]+)\s*[:—–-]?\s*)+(?:на|во?|с)?\s*$/i;
+const BARE_AFTER_RE = /^\s*[,:—–]\s*(?:на|во?|с)?\s*$/i;
+
+/** Дни словами перед словами о местах («в субботу и воскресенье есть места»), а если их нет и `after` — за ними. */
+function wordsAround(sentence: string, start: number, end: number, after: boolean, none: boolean): DaySpan[] {
   const words = findWords(sentence);
-  const before = words.filter((w) => w.end <= end);
-  if (before.length === 0 && !after) return [];
-  const list = before.length > 0 ? before.reverse() : words;
+  const before = words.filter((w) => w.end <= end).reverse();
+  const list = before.length > 0 ? before : after ? words : [];
+  const near = list[0];
+  if (!near) return [];
+  const gap = sentence.slice(before.length > 0 ? near.end : end, before.length > 0 ? start : near.start);
+  const told = before.length > 0 ? !OTHER_THOUGHT_RE.test(gap)
+    : SAME_AFTER_RE.test(gap) || (!none && (TRIP_AFTER_RE.test(gap) || (BARE_AFTER_RE.test(gap) && ENDS_RE.test(sentence.slice(near.end)))));
+  if (!told) return [];
   const last = list.findIndex((w, i) => i === list.length - 1 || !(before.length > 0 ? sameList(sentence, list[i + 1]!, w) : sameList(sentence, w, list[i + 1]!)));
   return list.slice(0, last + 1).flatMap((w) => w.spans);
 }
@@ -167,7 +205,7 @@ export function daysOfClaim(sentence: string, start: number, end: number, none =
   const gap = next < 0 ? null : /^\s*(,?\s*(?:и|или|а\s+также)(?![а-яё]))?\s*(?:на|в|с)?\s*$/i.exec(sentence.slice(end, days[next]!.start));
   if (gap && !gap[1] && !inside) return following().days;
   if (known < 0) {
-    const words = wordsAround(sentence, end, next < 0);
+    const words = wordsAround(sentence, start, end, next < 0, none);
     if (words.length > 0) return words;
   }
   if (known < 0) return next < 0 || none || WORD_DAY_RE.test(sentence.slice(0, end)) ? [] : following().days;

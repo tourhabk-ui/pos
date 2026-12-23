@@ -99,6 +99,12 @@ describe('guardOfferClaims', () => {
       expect(guardOfferClaims(claim, runs).text, claim).toBe(`Цену ${OFFER_HONEST_LINE}.`);
     }
     for (const claim of ['Бюджет от 5 до 7 тысяч.', 'Цена от 5 000 до 7 000.', 'Цена 2–3 тысячи рублей.', 'Подъём от 2 до 3 тысяч метров.', 'Ходьбы от 500 до 900 метров.']) expect(guardOfferClaims(claim, range).text, claim).toBe(claim);
+    for (const claim of ['Цены: 5 000–15 000 ₽.', 'Цена от 5 000 до 15 000 ₽.', 'Туры с 5 000 до 15 000 рублей.', 'Тур 5 000 – 15 000 ₽ за человека.']) {
+      expect(guardOfferClaims(claim, runs).text, claim).not.toMatch(/\d/);
+      expect(guardOfferClaims(claim, runs).text, claim).toContain(OFFER_HONEST_LINE);
+    }
+    for (const claim of ['От 15 000 до 90 тысяч.', 'Цена 15 000–90 тыс.', 'От 15 000 до 90 тысяч рублей.', 'Цены: 15 000–90 000 ₽.']) expect(guardOfferClaims(claim, runs).text, claim).not.toContain('90');
+    for (const claim of ['Лето 2027 — 15 000 ₽.', 'Группа 10 — 15 000 ₽.', 'Выезд 27.12 — 15 000 ₽.', 'Тур за 6–8 часов, 15 000 ₽.']) expect(guardOfferClaims(claim, runs).text, claim).toBe(claim);
     expect(guardOfferClaims('Стоимость 15 000 за человека, 60 000 за группу.', runs).text).not.toContain('60 000');
     expect(guardOfferClaims('Выходит 40 тысяч за группу.', runs).text).toBe(`Цену ${OFFER_HONEST_LINE}.`);
     for (const claim of ['Цена 15000.', 'Стоимость — 15 000.', 'Тур стоит 15 000.', 'Цена от 15 000, дату уточнит оператор.', 'Цена 15 тысяч.', '15 тысяч рублей с человека.', 'Подъём от 1500 метров.', 'Группы от 100 до 150 человек.', 'Собираем группу от 100 туристов.', 'Звоните: 8 900 000 00 00.', 'Тур 15 000 за человека.', 'Высоты от 500 до 900 метров.', 'Высота от 3 тысяч метров.', 'Вулкану 10 тысяч лет.', 'Цена указана за человека.', 'От 5 лет.']) {
