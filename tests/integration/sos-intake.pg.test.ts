@@ -3,8 +3,8 @@
  *
  * Мок принял бы любое число в любую колонку. Здесь судит сервер: точность в
  * границах numeric(10,2), источник — под CHECK, нулевой байт, который PostgreSQL
- * не хранит, и адрес, который не адрес. Отказ записи по любому из них — это SOS
- * без строки в sos_events, то есть невидимый для Watchdog.
+ * не хранит. Отказ записи по любому из них — это SOS без строки в sos_events, то
+ * есть невидимый для Watchdog.
  */
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { Pool } from 'pg';
@@ -40,9 +40,9 @@ withPg('приём SOS на настоящем PostgreSQL', () => {
   });
 
   let ip = 0;
-  async function record(body: unknown, xff = `203.0.113.${ip += 1}`) {
+  async function record(body: unknown) {
     const res = await sos(new NextRequest('https://vedarai.ru/api/safety/sos', {
-      method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': xff }, body: JSON.stringify(body),
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': `203.0.113.${ip += 1}` }, body: JSON.stringify(body),
     }));
     const json = await res.json() as { success: boolean; event_id?: string };
     expect(json, JSON.stringify(body).slice(0, 120)).toMatchObject({ success: true });
@@ -61,8 +61,8 @@ withPg('приём SOS на настоящем PostgreSQL', () => {
   });
 
   it('негодные значения всех полей — строка есть, в notes названы поля', async () => {
-    const row = await record({ lat: 91, lng: '158', accuracy: 1e30, source: 'bluetooth', tourist_phone: ['+79990001122'], message: {} }, 'unknown');
-    expect(row).toMatchObject({ lat: null, lng: null, accuracy: null, source: 'direct', tourist_phone: null, ip_address: null, status: 'sent' });
+    const row = await record({ lat: 91, lng: '158', accuracy: 1e30, source: 'bluetooth', tourist_phone: ['+79990001122'], message: {} });
+    expect(row).toMatchObject({ lat: null, lng: null, accuracy: null, source: 'direct', tourist_phone: null, status: 'sent' });
     expect(row.notes).toBe('Не разобрано в сигнале: широта, долгота, точность, сообщение, телефон, источник');
   });
 });

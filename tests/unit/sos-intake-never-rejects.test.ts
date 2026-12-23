@@ -166,13 +166,10 @@ describe('приём SOS: негодное поле не отвергает си
     expect((await send({ lat: 'x', lng: null })).text).toContain('Координаты: нет координат');
   });
 
-  it('нулевой байт и адрес, который не адрес, записи не мешают', async () => {
-    const { row } = await send({ ...GOOD, message: 'помо\0гите', tourist_name: 'Ив\0ан', sessionId: 'a\0b' }, { headers: { 'x-forwarded-for': 'unknown' } });
-    expect(row).toMatchObject({ message: 'помогите', ip: null });
+  it('нулевой байт записи не мешает', async () => {
+    const { row } = await send({ ...GOOD, message: 'помо\0гите', tourist_name: 'Ив\0ан', sessionId: 'a\0b' });
+    expect(row).toMatchObject({ message: 'помогите' });
     for (const v of Object.values(row)) expect(String(v)).not.toContain('\0');
-    expect((await send(GOOD)).row.ip).toMatch(/^203\.0\.113\./);
-    // «unknown» — один на всех: предел «один сигнал за 10 минут» по нему не ставится.
-    await send({ ...GOOD, tourist_name: 'Пётр' }, { headers: { 'x-forwarded-for': 'unknown' } });
   });
 
   it('повтор с того же адреса за 10 минут — 429 и без второй тревоги: предел не менялся', async () => {

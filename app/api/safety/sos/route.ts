@@ -1,4 +1,3 @@
-import { isIP } from 'node:net';
 import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/database';
 import { verifyAuth } from '@/lib/auth';
@@ -58,12 +57,9 @@ export async function POST(request: NextRequest) {
   }));
 
   const userId = auth.isAuthenticated ? auth.userId : null;
-  // Адрес, который не адрес («unknown» от прокси), — не ключ: он один на всех, и
-  // первый сигнал закрыл бы приём остальным на десять минут (Bugbot, #4522).
-  const address = isIP(ip) ? ip : null;
-  const rateLimitKey = userId ?? address;
+  const rateLimitKey = userId ?? ip;
 
-  if (rateLimitKey && isRateLimited(rateLimitKey)) {
+  if (isRateLimited(rateLimitKey)) {
     return NextResponse.json(
       { success: false, error: 'SOS уже отправлен. Повторите через 10 минут.' },
       { status: 429 }
@@ -135,14 +131,14 @@ export async function POST(request: NextRequest) {
        RETURNING id::text AS id`,
       // В notes — только имена полей: удаление аккаунта эту колонку не стирает
       // (lib/account/erase).
-      [userId, sessionId, finalLat, finalLng, accuracy, address, userAgent,
+      [userId, sessionId, finalLat, finalLng, accuracy, ip, userAgent,
        message, emergency_type,
        tourist_name, tourist_phone,
        finalSource, relayed_by, origin.klass,
        lost.length ? `Не разобрано в сигнале: ${lost.map((l) => l.label).join(', ')}` : null]
     );
     eventId = inserted.rows[0]?.id ?? null;
-    if (eventId && rateLimitKey) setRateLimit(rateLimitKey);
+    if (eventId) setRateLimit(rateLimitKey);
   } catch (err) {
     // «Не смог записать» — третий исход, не «отказ». Rate-limit НЕ ставим:
     // раз сигнал не лёг в базу, ничто не должно мешать человеку повторить
