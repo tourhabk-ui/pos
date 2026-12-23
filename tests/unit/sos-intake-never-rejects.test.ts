@@ -144,7 +144,19 @@ describe('приём SOS: негодное поле не отвергает си
   it('точка берётся целой парой: половины из разных пар не складываются', async () => {
     const mixed = await send({ latitude: 53.1, longitude: 'x', lat: 52.5, lng: 158.2 });
     expect(mixed.row).toMatchObject({ lat: 52.5, lng: 158.2 });
-    expect((await send({ latitude: 53.1, longitude: 158.6, lat: 52.5, lng: 158.2 })).row).toMatchObject({ lat: 53.1, lng: 158.6 });
+    const both = await send({ latitude: 53.1, longitude: 158.6, lat: 52.5, lng: 158.2 });
+    expect(both.row).toMatchObject({ lat: 53.1, lng: 158.6, notes: null });
+    // Целой пары нет ни в одном — точки нет, а лишнюю половину дежурный видит.
+    const apart = await send({ latitude: 53.1, longitude: 'x', lat: null, lng: 158.2 });
+    expect(apart.row).toMatchObject({ lat: 53.1, lng: null });
+    expect(apart.text).toContain('Координаты: только широта 53.10000');
+    expect(apart.text).toContain('долгота — прислано «x»; долгота — прислано «158.2»');
+    expect(apart.text).not.toContain('google.com/maps');
+    expect((await send({ longitude: 158.2, lat: 53.1 })).text).toContain('широта — прислано «53.1»');
+    // Ноль — тоже координата.
+    const zero = await send({ lat: 0, lng: 158.2 });
+    expect(zero.text).toContain('Координаты: 0.00000, 158.20000');
+    expect(zero.text).toContain('google.com/maps?q=0,158.2');
     // Одной половины мало для точки, но она не теряется.
     const half = await send({ lat: 53.25, lng: 'x' });
     expect(half.row).toMatchObject({ lat: 53.25, lng: null });
@@ -159,6 +171,16 @@ describe('приём SOS: негодное поле не отвергает си
     expect(row).toMatchObject({ message: 'помогите', ip: null });
     for (const v of Object.values(row)) expect(String(v)).not.toContain('\0');
     expect((await send(GOOD)).row.ip).toMatch(/^203\.0\.113\./);
+    // «unknown» — один на всех: предел «один сигнал за 10 минут» по нему не ставится.
+    await send({ ...GOOD, tourist_name: 'Пётр' }, { headers: { 'x-forwarded-for': 'unknown' } });
+  });
+
+  it('повтор с того же адреса за 10 минут — 429 и без второй тревоги: предел не менялся', async () => {
+    const headers = { 'x-forwarded-for': '192.0.2.77' };
+    await send(GOOD, { headers });
+    const again = await sos(new NextRequest('https://vedarai.ru/api/safety/sos', { method: 'POST', headers, body: JSON.stringify(GOOD) }));
+    expect(again.status).toBe(429);
+    expect([telegram.length, rows().length]).toEqual([1, 1]);
   });
 
   it('что пришло вместо телефона, видит только дежурный: ни лога, ни колонки, которую не стирает удаление аккаунта', async () => {

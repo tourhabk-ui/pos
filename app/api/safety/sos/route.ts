@@ -58,9 +58,12 @@ export async function POST(request: NextRequest) {
   }));
 
   const userId = auth.isAuthenticated ? auth.userId : null;
-  const rateLimitKey = userId ?? ip;
+  // Адрес, который не адрес («unknown» от прокси), — не ключ: он один на всех, и
+  // первый сигнал закрыл бы приём остальным на десять минут (Bugbot, #4522).
+  const address = isIP(ip) ? ip : null;
+  const rateLimitKey = userId ?? address;
 
-  if (isRateLimited(rateLimitKey)) {
+  if (rateLimitKey && isRateLimited(rateLimitKey)) {
     return NextResponse.json(
       { success: false, error: 'SOS уже отправлен. Повторите через 10 минут.' },
       { status: 429 }
@@ -80,25 +83,19 @@ export async function POST(request: NextRequest) {
       rawBody = bodyText;
     }
   }
-  const { signal, lost } = readSosSignal(rawBody);
+  const { signal, point, lost } = readSosSignal(rawBody);
   if (lost.length) {
     // Только имена полей: что именно пришло, может быть телефоном человека.
     console.error('[safety/sos] не разобрано в сигнале:', lost.map((l) => l.label).join(', '));
   }
 
   const {
-    latitude, longitude, lat, lng, accuracy,
-    message, emergency_type, sessionId,
+    accuracy, message, emergency_type, sessionId,
     tourist_name, tourist_phone,
     source, relayed_by,
   } = signal;
 
-  // Принимаем оба соглашения: latitude/longitude и lat/lng
-  // Точка — целиком из одного соглашения, если там целы обе половины: широта из
-  // одного и долгота из другого могли бы указать место, где человека нет.
-  const [finalLat, finalLng] =
-    ([[latitude, longitude], [lat, lng]] as const).find(([a, b]) => a !== null && b !== null)
-    ?? [latitude ?? lat, longitude ?? lng];
+  const { lat: finalLat, lng: finalLng } = point;
   const finalSource = source ?? 'direct';
 
   // Что известно об ИСТОЧНИКЕ сигнала. Приём это не меняет ни в одном
@@ -136,16 +133,16 @@ export async function POST(request: NextRequest) {
           origin_class, notes)
        VALUES ($1,$2,$3,$4,$5,$6::inet,$7,$8,$9,$10,$11,$12,$13,$14,$15)
        RETURNING id::text AS id`,
-      // Адрес, который не адрес («unknown» от прокси), записи не мешает. В notes —
-      // только имена полей: удаление аккаунта эту колонку не стирает (lib/account/erase).
-      [userId, sessionId, finalLat, finalLng, accuracy, isIP(ip) ? ip : null, userAgent,
+      // В notes — только имена полей: удаление аккаунта эту колонку не стирает
+      // (lib/account/erase).
+      [userId, sessionId, finalLat, finalLng, accuracy, address, userAgent,
        message, emergency_type,
        tourist_name, tourist_phone,
        finalSource, relayed_by, origin.klass,
        lost.length ? `Не разобрано в сигнале: ${lost.map((l) => l.label).join(', ')}` : null]
     );
     eventId = inserted.rows[0]?.id ?? null;
-    if (eventId) setRateLimit(rateLimitKey);
+    if (eventId && rateLimitKey) setRateLimit(rateLimitKey);
   } catch (err) {
     // «Не смог записать» — третий исход, не «отказ». Rate-limit НЕ ставим:
     // раз сигнал не лёг в базу, ничто не должно мешать человеку повторить
@@ -163,12 +160,12 @@ export async function POST(request: NextRequest) {
   let notified = false;
   if (botToken && chatId) {
     // Одна уцелевшая половина точки места не даёт, но «нет координат» — неправда.
-    const loc = finalLat && finalLng
+    const loc = finalLat !== null && finalLng !== null
       ? `${finalLat.toFixed(5)}, ${finalLng.toFixed(5)}`
-      : finalLat ? `только широта ${finalLat.toFixed(5)}`
-        : finalLng ? `только долгота ${finalLng.toFixed(5)}`
+      : finalLat !== null ? `только широта ${finalLat.toFixed(5)}`
+        : finalLng !== null ? `только долгота ${finalLng.toFixed(5)}`
           : 'нет координат';
-    const mapsLink = finalLat && finalLng
+    const mapsLink = finalLat !== null && finalLng !== null
       ? `https://www.google.com/maps?q=${finalLat},${finalLng}`
       : '';
     // Всё, что прислал человек или его сеть, — через escapeLine: сообщение

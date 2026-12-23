@@ -78,8 +78,11 @@ const ABOUT_PERSON: ReadonlySet<Field | 'body'> = new Set([
 ]);
 export const lostContent = (missed: LostField[]): boolean => missed.some((l) => ABOUT_PERSON.has(l.field));
 
+/** Широта и долгота одного места; половины может не быть. */
+export interface SosPoint { lat: number | null; lng: number | null }
+
 /** Разобрать тело сигнала. Не бросает и не отказывает ни при каком теле. */
-export function readSosSignal(body: unknown): { signal: SosSignal; lost: LostField[] } {
+export function readSosSignal(body: unknown): { signal: SosSignal; point: SosPoint; lost: LostField[] } {
   const isObject = typeof body === 'object' && body !== null && !Array.isArray(body);
   const fields = (isObject ? body : {}) as Record<string, unknown>;
   const missed: LostField[] = isObject || body == null ? [] : [lost('body', body, 200)];
@@ -101,5 +104,22 @@ export function readSosSignal(body: unknown): { signal: SosSignal; lost: LostFie
     sessionId: read('sessionId'), tourist_name: read('tourist_name'), tourist_phone: read('tourist_phone'),
     source: read('source'), relayed_by: read('relayed_by'),
   };
-  return { signal, lost: missed };
+
+  // Приём знает два соглашения: latitude/longitude и lat/lng. Точка — только из
+  // одного: широта из одного и долгота из другого могли бы указать место, где
+  // человека нет. Лишняя половина точкой не становится, но дежурный её видит.
+  const pairs = [
+    { lat: signal.latitude, lng: signal.longitude, names: ['latitude', 'longitude'] as const },
+    { lat: signal.lat, lng: signal.lng, names: ['lat', 'lng'] as const },
+  ];
+  const whole = pairs.find((p) => p.lat !== null && p.lng !== null);
+  const point = whole ?? pairs.find((p) => p.lat !== null || p.lng !== null) ?? pairs[0];
+  if (!whole) {
+    for (const p of pairs) {
+      if (p === point) continue;
+      if (p.lat !== null) missed.push(lost(p.names[0], p.lat));
+      if (p.lng !== null) missed.push(lost(p.names[1], p.lng));
+    }
+  }
+  return { signal, point: { lat: point.lat, lng: point.lng }, lost: missed };
 }
