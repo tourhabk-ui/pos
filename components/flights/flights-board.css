@@ -617,7 +617,7 @@
   margin: 6px 0 12px;
   padding: 12px;
   background: var(--fb-blue-bg);
-  border: 1px solid #B9D6F7;
+  border: 1px solid #B5D3D9;
   border-radius: 8px;
   font-size: 14px;
   color: var(--fb-ink);
@@ -747,7 +747,7 @@
     font-weight: 700;
     color: var(--fb-ink2);
     padding: 10px 14px;
-    background: #F2F6FB;
+    background: #EFEDE8;
     border-top: 1px solid var(--fb-line);
     border-bottom: 1px solid var(--fb-line);
   }

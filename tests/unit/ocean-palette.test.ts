@@ -71,7 +71,7 @@ describe('палитра «Океан»', () => {
       .split('\n')
       .filter((f) => /\.(tsx?|css|js|json)$/.test(f));
     expect(files.length).toBeGreaterThan(500);
-    const old = /#(?:003580|006CE4|3A617E|0F1F2C|E9F4FB|D0E4F1)\b/i;
+    const old = /#(?:003580|00285F|002863|EEF4FF|006CE4|3A617E|0F1F2C|E9F4FB|D0E4F1)\b/i;
     // Кнопка SOS — защищённая зона: там цвет только в комментарии.
     const found = files.filter((f) => f !== 'components/shared/EmergencyAction.tsx' && old.test(read(f)));
     expect(found).toEqual([]);
