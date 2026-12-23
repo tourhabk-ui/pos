@@ -12,12 +12,23 @@
  *
  * Без второй половины — прогона СТАРОЙ формы — «зелено» не значило бы, что
  * дефект вообще был.
+ *
+ * Вторая часть файла — запись самого сигнала (23.12): мок принял бы любое число
+ * в любую колонку, а отказ записи — это SOS, невидимый для Watchdog.
  */
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Pool } from 'pg';
+import { NextRequest } from 'next/server';
 import { SOS_ACTIVE_SQL } from '../../lib/safety/sos-status';
+import { createTestDatabase, dropTestDatabase } from '../helpers/pg-schema';
+
+const holder = vi.hoisted(() => ({ pool: null as null | { query: (sql: string, params?: unknown[]) => Promise<unknown> } }));
+vi.mock('@/lib/database', () => ({ query: (sql: string, params?: unknown[]) => holder.pool!.query(sql, params) }));
+vi.mock('@/lib/auth', () => ({ verifyAuth: async () => ({ isAuthenticated: false, userId: null, role: null, email: null }) }));
+
+import { POST as sos } from '@/app/api/safety/sos/route';
 
 const PG_URL = process.env.KERNEL_PG_TEST_URL ?? '';
 const withPg = PG_URL ? describe : describe.skip;
@@ -148,5 +159,50 @@ withPg('активный SOS не должен теряться за свежи�
     await pool.query(`UPDATE sos_events SET status = 'resolved' WHERE status = 'active'`);
     const { rows } = await pool.query(liveActiveSql(), [50]);
     expect(rows).toHaveLength(0);
+  });
+});
+
+withPg('приём SOS на настоящем PostgreSQL', () => {
+  const TEST_DB = 'sos_intake_test';
+  const botToken = process.env.TELEGRAM_BOT_TOKEN;
+  let pool: Pool;
+
+  beforeAll(async () => {
+    delete process.env.TELEGRAM_BOT_TOKEN; // тревога здесь не судится и никуда не уходит
+    pool = new Pool({ connectionString: await createTestDatabase(PG_URL, TEST_DB) });
+    holder.pool = pool;
+  }, 300_000);
+
+  afterAll(async () => {
+    if (botToken !== undefined) process.env.TELEGRAM_BOT_TOKEN = botToken;
+    await pool?.end();
+    await dropTestDatabase(PG_URL, TEST_DB);
+  });
+
+  let ip = 0;
+  async function record(body: unknown) {
+    const res = await sos(new NextRequest('https://vedarai.ru/api/safety/sos', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': `203.0.113.${ip += 1}` }, body: JSON.stringify(body),
+    }));
+    const json = await res.json() as { success: boolean; event_id?: string };
+    expect(json, JSON.stringify(body).slice(0, 120)).toMatchObject({ success: true });
+    const { rows } = await pool.query('SELECT * FROM sos_events WHERE id = $1', [json.event_id]);
+    return rows[0] as Record<string, unknown>;
+  }
+
+  it('два номера, предельные значения и нулевой байт ложатся строкой', async () => {
+    const phone = '+7 (914) 000-00-00, +7 (962) 111-11-11';
+    const row = await record({
+      lat: -90, lng: 180, accuracy: 99_999_999, tourist_phone: phone, tourist_name: 'я'.repeat(6000),
+      message: `помо\0гите ${'😀'.repeat(6000)}`, emergency_type: '\0', sessionId: 'с\0'.repeat(600), relayed_by: 'у'.repeat(600),
+    });
+    expect(row).toMatchObject({ lat: '-90.0000000', lng: '180.0000000', accuracy: '99999999.00', tourist_phone: phone, source: 'direct', notes: null, status: 'sent' });
+    expect(String(row.message)).toMatch(/^помогите 😀/);
+  });
+
+  it('негодные значения всех полей — строка есть, в notes названы поля', async () => {
+    const row = await record({ lat: 91, lng: '158', accuracy: 1e30, source: 'bluetooth', tourist_phone: ['+79990001122'], message: {} });
+    expect(row).toMatchObject({ lat: null, lng: null, accuracy: null, source: 'direct', tourist_phone: null, status: 'sent' });
+    expect(row.notes).toBe('Не разобрано в сигнале: широта, долгота, точность, сообщение, телефон, источник');
   });
 });
