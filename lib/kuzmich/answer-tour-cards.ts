@@ -37,6 +37,17 @@ const stem = (w: string) => (/^\d+$/.test(w) ? w : w.slice(0, 5));
 const STOP = new Set(['на', 'и', 'в', 'с', 'к', 'по', 'до', 'от', 'за', 'из', 'для', 'дня', 'дней', 'дн']);
 const stems = (t: string) => normalizeText(t).split(' ').filter((w) => /^\d+$/.test(w) || (w.length >= 4 && !STOP.has(w))).map(stem);
 
+/**
+ * «Дикие термальные источники» — начало названия «Дикие термальные источники
+ * на вездеходе Sever Truck» (ответ гостю 22.12): модель сократила название в
+ * кавычках, и тур оставался без ссылки. От трёх слов: «Дачные источники» —
+ * ещё и имя места, по двум словам тур не узнаётся.
+ */
+const QUOTED = /«([^»\n]{3,200})»/g;
+function startsTitle(quote: string, title: string): boolean {
+  return stems(quote).length >= 3 && normalizeText(title).startsWith(`${normalizeText(quote)} `);
+}
+
 /** Тело пункта: без маркера списка и «День N.», до первого « — », «(» или «:». */
 function itemSpan(line: string): { start: number; end: number } | null {
   const lead = /^\s*(?:[-•–*]\s+)?(?:(?:День|Дни)\s+\d+(?:[–-]\d+)?\s*[.:—–-]\s*)?/u.exec(line);
@@ -65,8 +76,8 @@ function locate(lines: readonly string[], tour: NamedTourRef): Span | null {
   };
   // 2. В кавычках «…» — пересказ названия.
   for (let i = 0; i < lines.length; i++) {
-    for (const m of lines[i].matchAll(/«([^»]{3,200})»/g)) {
-      if (covers(m[1])) {
+    for (const m of lines[i].matchAll(QUOTED)) {
+      if (covers(m[1]) || startsTitle(m[1], tour.title)) {
         const start = (m.index ?? 0) + 1;
         return { line: i, start, end: start + m[1].length };
       }
@@ -91,6 +102,12 @@ export function toursNamedInAnswer(answer: string, universe: readonly TourLine[]
   const byName = namedTours(answer, universe.map((t) => ({ ...t, price: null })));
   const ids = new Set(byName.map((t) => t.id));
   for (const t of universe) if (!ids.has(t.id) && ID_RE(t.id).test(answer)) ids.add(t.id);
+  // Начало названия в кавычках — только если так начинается ровно один тур:
+  // «Вулканы Камчатки …» бывает на 4 и на 5 дней, и угадывать нельзя.
+  for (const m of answer.matchAll(QUOTED)) {
+    const starts = universe.filter((t) => startsTitle(m[1], t.title));
+    if (starts.length === 1) ids.add(starts[0].id);
+  }
   const lines = answer.split('\n');
   const found = universe
     .filter((t) => ids.has(t.id))

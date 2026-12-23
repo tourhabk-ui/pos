@@ -72,16 +72,44 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); });
 
 describe('цикл считает признаки застревания', () => {
-  it('модель четыре хода зовёт одно и то же — три повтора, ходы кончились, ответа нет', async () => {
+  it('модель четыре хода зовёт одно и то же — три повтора, ходы кончились; отвечает по собранному, без инструментов', async () => {
     for (let i = 0; i < 4; i++) tools.mockResolvedValueOnce(call(`c${i}`, 'get_guardian_context', GUARDIAN_ARGS));
+    fallback.mockResolvedValue({ text: 'На Авачинском — камнепад.', provider: 'deepseek', failed: false });
     const timing = newLoopTiming();
-    const answer = await aiChatAgentLoop(ASK, 'система', [], [], [], undefined, timing);
+    const provenance: { provider?: string } = {};
+    const answer = await aiChatAgentLoop(ASK, 'система', [], [], [], provenance, timing);
 
     expect(tools).toHaveBeenCalledTimes(4);
-    expect(answer).toBeNull();
+    // До 23.12 собранное выбрасывалось и цикл отдавал null: человеку отвечал
+    // запасной вызов, который проверенного не видел.
+    expect(answer).toBe('На Авачинском — камнепад.');
+    expect(provenance.provider).toBe('deepseek');
+    expect(timing.turns).toBe(5);
+    const sent = fallback.mock.calls[0]![0] as Array<{ role: string; content: string }>;
+    expect(sent[0]!.role).toBe('system');
+    expect(sent[0]!.content).toMatch(/^система\n/);
+    expect(sent[0]!.content).toMatch(/ПРОВЕРЕНО ИНСТРУМЕНТАМИ/);
+    expect(sent[0]!.content).toContain('Вулкан Авачинский');
+    // Собранное — чужой текст в обёртке данных, а не указания модели.
+    expect(sent[0]!.content).toMatch(/<tool_output [^>]*get_guardian_context/);
+    expect(sent.at(-1)).toMatchObject({ role: 'user', content: ASK });
+    // Ходов с инструментами модели больше не показано: ролей tool у водопада нет.
+    expect(sent.every((m) => ['system', 'user', 'assistant'].includes(m.role))).toBe(true);
     expect(timing.stall).toEqual({
       dupCalls: 3, invalidArgs: 0, toolFailures: 0, turnsExhausted: true, tools: ['get_guardian_context'],
     });
+  });
+
+  it('ходы кончились, а водопад не ответил — null, а не строка ошибки: вызывающий идёт запасным путём', async () => {
+    for (let i = 0; i < 4; i++) tools.mockResolvedValueOnce(call(`c${i}`, 'get_guardian_context', GUARDIAN_ARGS));
+    fallback.mockResolvedValue({ text: 'Извините, сервис временно недоступен. Попробуйте позже.', provider: null, failed: true });
+    expect(await aiChatAgentLoop(ASK, 'система', [], [], [], undefined, newLoopTiming())).toBeNull();
+  });
+
+  it('ходы кончились, а данных нет вовсе — лишнего вызова модели нет', async () => {
+    for (let i = 0; i < 4; i++) tools.mockResolvedValueOnce(call(`c${i}`, 'compare_tours', '{}'));
+    expect(await aiChatAgentLoop(ASK, 'система', [], [], [], undefined, newLoopTiming())).toBeNull();
+    expect(fallback).not.toHaveBeenCalled();
   });
 
   it('неверные аргументы, затем ответ — признак есть, ходы не кончились', async () => {

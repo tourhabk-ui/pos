@@ -11,7 +11,8 @@ import { cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import React from 'react';
 import ChatText from '@/components/kuzmich/ChatText';
-import { cleanAIResponse, KUZMICH_SYSTEM } from '@/lib/kuzmich/core';
+import { KUZMICH_SYSTEM } from '@/lib/kuzmich/core';
+import { cleanAIResponse } from '@/lib/kuzmich/clean-answer';
 
 afterEach(() => cleanup());
 

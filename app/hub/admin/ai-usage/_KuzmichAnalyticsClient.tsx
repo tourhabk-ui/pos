@@ -4,6 +4,7 @@ import { useEffect, useState, useCallback } from 'react';
 import {
   MessageSquare, RefreshCw, TrendingUp, Sparkles, Globe, ChevronDown, ChevronRight, Send, User, Copy, Check, Bot, type LucideIcon,
 } from 'lucide-react';
+import ChatText from '@/components/kuzmich/ChatText';
 import { surfaceLine, type WebChatSource } from '@/lib/kuzmich/chat-source';
 import type { ChannelStats, KuzmichChannels, TrendRow } from '@/lib/analytics/kuzmich-channels';
 import type { DaySummary } from '@/lib/analytics/day-summary-types';
@@ -310,7 +311,8 @@ function ChatRow({ chat, type }: { chat: AnyChat; type: ChatType }) {
                   ? 'bg-[var(--accent)]/10 text-[var(--text-primary)]'
                   : 'bg-[var(--bg-card)] text-[var(--text-primary)] border border-[var(--border)]'
               }`}>
-                {m.content}
+                {/* Ответ — тем же видом, что у человека: списки и ссылки, а не слипшийся текст. */}
+                {m.role === 'assistant' ? <ChatText text={m.content} /> : m.content}
                 <p className="text-[9px] mt-1 text-[var(--text-muted)]">
                   {new Date(m.created_at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}
                 </p>

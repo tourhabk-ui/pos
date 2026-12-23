@@ -1047,7 +1047,8 @@ export async function callOpenRouterModel(
     return null;
   }
 
-  const payload = messages.map(({ role, content }) => ({ role, content }));
+  // Маркер кэша — служебная строка промпта Кузьмича, модели он не нужен (как в водопаде).
+  const payload = withoutCacheBreak(messages).map(({ role, content }) => ({ role, content }));
 
   try {
     const body: Record<string, unknown> = {

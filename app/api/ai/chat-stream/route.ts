@@ -29,7 +29,7 @@ import { getOpenRouterKey } from '@/lib/ai/provider-config';
 import { createRateLimiter, getClientIp } from '@/lib/rate-limit';
 import { getUserFromRequest } from '@/lib/auth/jwt';
 import { getModelForAgent } from '@/lib/ai/agent-models';
-import { callAIWithModelDirect } from '@/lib/ai/providers';
+import { callAIWithModelDirect, withoutCacheBreak } from '@/lib/ai/providers';
 import { extractAndEncryptInterests } from '@/lib/ai/interest-extractor';
 import {
   loadUserMemory,
@@ -40,7 +40,9 @@ import {
   upsertUserMemory,
   synthesizeUserNotes,
 } from '@/lib/ai/user-memory';
-import { aiChatAgentLoop, KUZMICH_SYSTEM, kuzmichTurnFacts, kuzmichSystemContent } from '@/lib/kuzmich/core';
+import { aiChatAgentLoop, KUZMICH_SYSTEM, kuzmichTurnFacts, kuzmichSystemContent, loadTourCatalogEntries } from '@/lib/kuzmich/core';
+import { cleanAIResponse } from '@/lib/kuzmich/clean-answer';
+import { answerTours, withTourLinks, NO_ANSWER_TOURS, type AnswerTours } from '@/lib/ai/answer-tours';
 import { checkAnswerPrices } from '@/lib/kuzmich/answer-quality';
 import { resolveCommercialTurn } from '@/lib/kuzmich/commercial-turn';
 import { finishKuzmichAnswer } from '@/lib/kuzmich/answer-guards';
@@ -144,7 +146,7 @@ async function streamViaOpenRouter(messages: ChatMessage[]): Promise<Response | 
   const apiKey = getOpenRouterKey();
   if (!apiKey) return null;
 
-  const payload = messages.map((m) => ({ role: m.role, content: m.content }));
+  const payload = withoutCacheBreak(messages.map((m) => ({ role: m.role, content: m.content })));
 
   try {
     const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
@@ -263,7 +265,6 @@ export async function POST(request: NextRequest) {
     ]);
     const mchsBlock = turnFacts?.mchsBlock ?? '';
     const systemPrompt = [basePrompt, turnFacts?.modules ?? '', mchsBlock, turnFacts?.facts ?? '', geoContext, ragContext, memContext, agentInsights].filter(Boolean).join('\n\n');
-    const messagesForAI = buildMessageHistory(systemPrompt, historyForModel(history), 10);
     // Мозг Кузьмича для туристов — та же связка, что в /api/ai/chat:
     // KUZMICH_SYSTEM (обязательный get_guardian_context) + данные хода; место
     // человека, память и предупреждения агентов — своё у этой поверхности.
@@ -272,6 +273,8 @@ export async function POST(request: NextRequest) {
       turnFacts ? kuzmichSystemContent(turnFacts, { tail: [geoContext, memContext, agentInsights] }) : null
     ));
     const kuzmichSystem = kuzmichParts?.system ?? '';
+    // Запасной вызов — с тем же промптом и данными, что цикл (как /api/ai/chat).
+    const messagesForAI = buildMessageHistory(kuzmichParts?.system ?? systemPrompt, historyForModel(history), 10);
 
     // Серверная SOS-страховка (как в /api/ai/chat): признаки ЧП известны из
     // вопроса ДО генерации — блок 112/МЧС уходит первыми токенами стрима,
@@ -367,8 +370,19 @@ export async function POST(request: NextRequest) {
             }
           }
           if (loopAnswered) {
-            fullAnswer = checkAnswerPrices(fullAnswer, streamToolRuns);
+            fullAnswer = checkAnswerPrices(cleanAIResponse(fullAnswer), streamToolRuns);
           }
+          // Туры, названные в ответе модели, — ссылками на свои страницы, тем же
+          // правилом, что /api/ai/chat (lib/ai/answer-tours).
+          const toursOf = async (text: string): Promise<AnswerTours> => {
+            if (safeRole !== 'tourist' || sosDetection.detected) return NO_ANSWER_TOURS;
+            try {
+              return await answerTours(text, await loadTourCatalogEntries());
+            } catch (err) {
+              logSwallowedFailure('ai-chat-stream', 'туры, названные в ответе', err);
+              return NO_ANSWER_TOURS;
+            }
+          };
           // Ответ модели до сторожей — его оценивает грейдер, как на сайте.
           let modelAnswer = fullAnswer;
           // Данные хода, которыми обосновывается километраж.
@@ -387,7 +401,7 @@ export async function POST(request: NextRequest) {
               context: turnContext,
               sos: false,
             });
-            fullAnswer = finished.text;
+            fullAnswer = loopAnswered ? withTourLinks(finished.text, await toursOf(finished.text)) : finished.text;
             flushWords(fullAnswer);
           } else {
             // OpenRouter-стрим открываем ЛЕНИВО — только когда мозг не ответил,
@@ -427,15 +441,18 @@ export async function POST(request: NextRequest) {
             }
             modelAnswer = fullAnswer;
             if (fullAnswer) {
+              const tours = await toursOf(fullAnswer);
+              if (kuzmichParts) fullAnswer = checkAnswerPrices(cleanAIResponse(fullAnswer), tours.offerRuns);
               const finished = finishKuzmichAnswer({
                 surface: 'web-stream',
                 answer: fullAnswer,
                 question: message.trim(),
                 toolRuns: null,
+                offerRuns: tours.offerRuns,
                 context: turnContext,
                 sos: false,
               });
-              fullAnswer = finished.text;
+              fullAnswer = withTourLinks(finished.text, tours);
               flushWords(fullAnswer);
             }
           }

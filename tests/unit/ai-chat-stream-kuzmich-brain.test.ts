@@ -47,11 +47,19 @@ vi.mock('@/lib/ai/user-memory', () => ({
   synthesizeUserNotes: vi.fn(),
 }));
 
+const findToursByIdsMock = vi.fn().mockResolvedValue([]);
+vi.mock('@/lib/ai/booking-intent', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/ai/booking-intent')>()),
+  findToursByIds: (...a: unknown[]) => findToursByIdsMock(...a),
+}));
+
 const aiChatAgentLoopMock = vi.fn();
+const catalogMock = vi.fn().mockResolvedValue(null);
 vi.mock('@/lib/kuzmich/core', async () => ({
   // Сборка данных хода — заглушкой: настоящую держит kuzmich-same-facts-all-surfaces.
   ...(await import('../helpers/kuzmich-turn-stub')).kuzmichTurnStub('KUZMICH_PERSONA'),
   aiChatAgentLoop: (...a: unknown[]) => aiChatAgentLoopMock(...a),
+  loadTourCatalogEntries: () => catalogMock(),
   KUZMICH_SYSTEM: 'KUZMICH_PERSONA',
 }));
 
@@ -141,6 +149,31 @@ describe('POST /api/ai/chat-stream — мозг Кузьмича', () => {
     const end = events.find(e => e.type === 'end');
     expect(end?.finalResponse).toBe('LEGACY_ANSWER');
     expect(callAIWithModelDirectMock).toHaveBeenCalledTimes(1);
+  });
+
+  // Ответ гостю 22.12: запасной вызов отвечал по старой инструкции и без ссылок.
+  it('запасной вызов: тот же промпт, что у цикла; названный тур — ссылкой и в ответе цикла, и в запасном', async () => {
+    const line = 'ID45: "Малкинские дикие горячие источники" — Малки тип:thermal 6 ч 9 000 ₽ за человека | Оп: Лагуна Экспедиция';
+    catalogMock.mockResolvedValue({ text: line, entries: new Map([['45', { line }]]) });
+    findToursByIdsMock.mockResolvedValue([{ id: 45, slug: 'malki', title: 'Малкинские дикие горячие источники', base_price: '9000.00' }]);
+    const said = '**Есть** «Малкинские дикие горячие источники» — 9 000 ₽ за человека.';
+    const linked = '«[Малкинские дикие горячие источники](/catalog/tours/malki)» — 9 000 ₽ за человека.';
+
+    aiChatAgentLoopMock.mockResolvedValue(null);
+    callAIWithModelDirectMock.mockResolvedValue(said);
+    const backup = (await readSSE(await POST(postReq({ message: 'Горячие источники на выходные' })))).find((e) => e.type === 'end');
+    expect(backup?.finalResponse).toContain(`Есть ${linked}`);
+    const sent = callAIWithModelDirectMock.mock.calls[0]![0] as Array<{ content: string }>;
+    expect(sent[0]!.content).toMatch(/^KUZMICH_PERSONA/);
+    expect(sent[0]!.content).not.toContain('LEGACY_PROMPT');
+
+    aiChatAgentLoopMock.mockImplementation(async (_t: string, _s: string, _h: unknown[], _e: unknown[], runs: unknown[]) => {
+      runs.push({ name: 'get_tours', producedData: true, output: line });
+      return said;
+    });
+    const loop = (await readSSE(await POST(postReq({ message: 'Горячие источники на выходные' })))).find((e) => e.type === 'end');
+    expect(loop?.finalResponse).toContain(`Есть ${linked}`);
+    catalogMock.mockResolvedValue(null);
   });
 
   it('не-tourist роль (operator), подтверждённая входом → loop не вызывается, legacy как раньше', async () => {

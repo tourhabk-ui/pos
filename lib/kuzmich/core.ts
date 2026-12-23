@@ -27,6 +27,8 @@ import { finishKuzmichAnswer } from '@/lib/kuzmich/answer-guards';
 import { catalogToolRuns } from '@/lib/kuzmich/offer-claim-guard';
 import { monthsNamedIn } from '@/lib/tours/season-month';
 import { filterToursByMonth } from '@/lib/kuzmich/tour-season-filter';
+import { cleanAIResponse } from '@/lib/kuzmich/clean-answer';
+import { answerTours } from '@/lib/ai/answer-tours';
 import { appendRouteSafety, ROUTE_SAFETY_SOURCE } from '@/lib/kuzmich/route-safety';
 import { asksTripPlan, checkAnswerPrices } from '@/lib/kuzmich/answer-quality';
 import { asksTourComparison } from '@/lib/kuzmich/tour-ask';
@@ -159,7 +161,6 @@ export interface PendingBooking {
 
 // ── Системный промпт ──────────────────────────────────────────────────────────
 
-/** Strip emoji + markdown leftovers from AI response */
 // Список известных строк AI-ошибок — не сохранять в историю.
 // Используется и веб-роутом /api/ai/chat: фолбэк waterfall, попавший в
 // историю сессии, отравляет контекст всех следующих ответов.
@@ -169,30 +170,6 @@ const AI_ERROR_STRINGS = ['Что-то с сигналом'];
 
 export function isAIErrorResponse(text: string): boolean {
   return isWaterfallErrorResponse(text) || AI_ERROR_STRINGS.some(s => text.startsWith(s));
-}
-
-export function cleanAIResponse(raw: string): string {
-  let t = raw;
-  // Strip emoji codepoints
-  t = t.replace(/[\p{Emoji_Presentation}\p{Extended_Pictographic}]/gu, '');
-  // **bold** → bold (strip markdown bold)
-  t = t.replace(/\*\*(.+?)\*\*/g, '$1');
-  t = t.replace(/__(.+?)__/g, '$1');
-  // *italic* → italic
-  t = t.replace(/(?<!\n)\*(?!\s)(.+?)(?<!\s)\*/g, '$1');
-  // <b>bold</b> → bold (strip HTML bold from AI — booking flow uses it intentionally)
-  t = t.replace(/<b>([\s\S]*?)<\/b>/gi, '$1');
-  t = t.replace(/<i>([\s\S]*?)<\/i>/gi, '$1');
-  // # headers → plain
-  t = t.replace(/^#{1,6}\s+/gm, '');
-  // Маркеры «- », «• », «1. » остаются: чат собирает из них список.
-  // Срез этих маркеров оставлял «Однодневные: …» сплошным абзацем.
-  // ``` code blocks → plain
-  t = t.replace(/```[\s\S]*?```/g, '');
-  // Clean up multiple spaces/newlines left after stripping
-  t = t.replace(/[ \t]{2,}/g, ' ');
-  t = t.replace(/\n{3,}/g, '\n\n');
-  return t.trim();
 }
 
 export const KUZMICH_SYSTEM = `Ты Кузьмич — Хранитель Камчатки.
@@ -3364,6 +3341,28 @@ export async function aiChatAgentLoop(
     return executeTool(name, args, surface);
   };
 
+  // Диалог до инструментов: по нему отвечает последний ход без инструментов.
+  const asked0: ChatMessage[] = msgs.map((m) => ({ role: m.role as ChatMessage['role'], content: m.content ?? '' }));
+
+  const withAllTours = async (content: string | null): Promise<string | null> => {
+    // План собран инструментом в этом ходе — ответ и есть план, даже если
+    // слова «план» в вопросе нет («7 дней в августе, вулканы и море», 21.11).
+    const planBuilt = msgs.some((m) => m.role === 'assistant' && (m.tool_calls ?? []).some((c) => PLAN_TOOLS.includes(c.function?.name as never)));
+    if (!content || planBuilt || detectEmergency(userText).detected || asksTripPlan(userText) || asksTourComparison(userText)) return content;
+    try {
+      const done = await completeAnswerTours(content, userText, toursCalls, toolSurface);
+      // Дописанные туры — в журнал хода: судья эвала должен видеть их
+      // источник, иначе честные строки из БД он считает выдумкой.
+      if (done.source) toolRuns?.push({ name: 'get_tours', producedData: true, output: done.source });
+      // Вид, которого нет в каталоге, — строкой каталога, для сторожа ответа (#3955).
+      if (done.missing) toolRuns?.push({ name: 'get_tours', producedData: false, output: done.missing });
+      return done.text;
+    } catch (e) {
+      console.warn('[kuzmich-complete] дописка не удалась:', e);
+      return content;
+    }
+  };
+
   for (let turn = 0; turn < 4; turn++) {
     if (overCeiling()) return atCeiling();
     if (timing) timing.turns += 1;
@@ -3399,24 +3398,7 @@ export async function aiChatAgentLoop(
       // не приклеиваются, и лишних get_tours нет (разбор 03.11, п.6). Просьба
       // о плане — тоже: ответ и есть план (аудит планировщика 07.11, K1).
       // Сравнение названных туров — тоже: ответ и есть они (ai-debug run 23).
-      let final = result.content;
-      // План собран инструментом в этом ходе — ответ и есть план, даже если
-      // слова «план» в вопросе нет («7 дней в августе, вулканы и море», 21.11).
-      const planBuilt = msgs.some((m) => m.role === 'assistant' && (m.tool_calls ?? []).some((c) => PLAN_TOOLS.includes(c.function?.name as never)));
-      if (final && !planBuilt && !detectEmergency(userText).detected && !asksTripPlan(userText) && !asksTourComparison(userText)) {
-        try {
-          const done = await completeAnswerTours(final, userText, toursCalls, toolSurface);
-          final = done.text;
-          // Дописанные туры — в журнал хода: судья эвала должен видеть их
-          // источник, иначе честные строки из БД он считает выдумкой.
-          if (done.source) toolRuns?.push({ name: 'get_tours', producedData: true, output: done.source });
-          // Вид, которого нет в каталоге, — строкой каталога, для сторожа ответа (#3955).
-          if (done.missing) toolRuns?.push({ name: 'get_tours', producedData: false, output: done.missing });
-        } catch (e) {
-          console.warn('[kuzmich-complete] дописка не удалась:', e);
-        }
-      }
-      return finish(final, false); // final answer
+      return finish(await withAllTours(result.content), false); // final answer
     }
 
     msgs.push({ role: 'assistant', content: result.content, tool_calls: result.tool_calls });
@@ -3464,7 +3446,27 @@ export async function aiChatAgentLoop(
   // Без потолка — это застревание: все ходы ушли на инструменты, ответа нет
   // (lib/kuzmich/loop-stall). Потолок считается отдельно, ceiling_hit.
   if (timing) timing.stall.turnsExhausted = true;
-  return finish(null, false); // max turns exceeded
+  // Данные при этом собраны. До 23.12 они выбрасывались: вызывающий начинал
+  // запасной вызов с чистого листа, и человек получал ответ без проверенного.
+  // Теперь модель отвечает по собранному — ещё один ход, без инструментов.
+  if (collected.length === 0) return finish(null, false);
+  if (timing) timing.turns += 1;
+  const last = await callAIWaterfallDetailed([
+    { role: 'system', content: `${asked0[0].content}\n\n${collectedForAnswer(collected)}` },
+    ...asked0.slice(1),
+  ]);
+  if (timing) addTurnUsage(timing, null); // водопад расход хода не отдаёт — «не знаю», а не ноль
+  if (last.failed || !last.text.trim()) return finish(null, false);
+  if (provenance && last.provider) provenance.provider = last.provider;
+  return finish(await withAllTours(last.text), false);
+}
+
+/** Собранное инструментами — блоком данных для последнего хода без инструментов. */
+export function collectedForAnswer(collected: readonly CollectedOutput[]): string {
+  return [
+    'ПРОВЕРЕНО ИНСТРУМЕНТАМИ В ЭТОМ ХОДЕ. Инструментов больше нет: ответь человеку сейчас, по этим данным. Чего в них нет — скажи, что не проверил, и не обещай проверить.',
+    fitTextToTokenBudget(collected.map((o) => wrapToolOutput(o.name, o.content)).join('\n\n')),
+  ].join('\n\n');
 }
 
 // ── Данные хода: одни на все поверхности ─────────────────────────────────────
@@ -3814,12 +3816,19 @@ export async function aiChat(opts: {
   // Грейдер и синтез заметок получают ОРИГИНАЛЬНЫЙ ответ модели — без поправок
   // и блока 112, иначе boilerplate портит оценку и утекает в память бота.
   const claimRuns = usedAgentLoopAnswer ? toolRuns : null;
-  answer = checkAnswerPrices(answer, claimRuns);
+  // Цены запасного ответа сверяются со строками каталога тех туров, что он
+  // назвал (как на сайте, lib/ai/answer-tours): каталог лежит в его промпте.
+  const offerRuns = usedAgentLoopAnswer ? null : await loadTourCatalogEntries()
+    .then((catalog) => answerTours(answer, catalog))
+    .then((t) => t.offerRuns)
+    .catch((err: unknown) => { logSwallowedFailure('kuzmich', 'туры запасного ответа', err); return null; });
+  answer = checkAnswerPrices(answer, claimRuns ?? offerRuns);
   const finished = finishKuzmichAnswer({
     surface: platform === 'max' ? 'max' : 'telegram',
     answer,
     question: userContent,
     toolRuns: claimRuns,
+    offerRuns,
     context: guardContext,
   });
   const finalAnswer = finished.text;

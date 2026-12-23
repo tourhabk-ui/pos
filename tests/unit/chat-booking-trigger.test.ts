@@ -17,7 +17,8 @@ vi.mock('@/lib/errors/sanitize', () => ({ safeMsg: (e: unknown) => String(e) }))
 vi.mock('@/lib/database', () => ({ query: vi.fn().mockResolvedValue({ rows: [] }) }));
 vi.mock('@/lib/db-pool', () => ({ pool: { query: vi.fn().mockResolvedValue({ rows: [] }) } }));
 vi.mock('@/lib/rate-limit', () => ({ createRateLimiter: () => ({ check: () => true }), getClientIp: () => '10.0.0.1' }));
-vi.mock('@/lib/ai/providers', () => ({ callAIWithModelDirect: vi.fn().mockResolvedValue('LEGACY_ANSWER'), callVision: vi.fn() }));
+const legacyMock = vi.fn();
+vi.mock('@/lib/ai/providers', () => ({ callAIWithModelDirect: (...a: unknown[]) => legacyMock(...a), callVision: vi.fn() }));
 vi.mock('@/lib/ai/agent-models', () => ({ getModelForAgent: () => 'test-model' }));
 vi.mock('@/lib/auth/jwt', () => ({ getUserFromRequest: vi.fn().mockResolvedValue(null) }));
 vi.mock('@/lib/ai/interest-extractor', () => ({ extractAndEncryptInterests: () => null }));
@@ -47,6 +48,8 @@ const CATALOG = [
   'ID36: "Зимняя рыбалка: ноябрь — январь" тип:fishing 1 день от 12 000 ₽/чел. | Оп: Камчатская рыбалка',
   'ID70: "Восхождение на вулкан Горелый и лавовые пещеры" — Горелый тип:volcano 1 день от 15 000 ₽/чел. | Оп: Андрей Запорожец',
 ].join('\n');
+// Каталог отдаёт и общий текст, и строку каждого тура — той же формой, что настоящий.
+const CATALOG_ENTRIES = new Map(CATALOG.split('\n').map((line) => [/^ID(\d+)/.exec(line)?.[1] ?? '', { line }]));
 const catalogMock = vi.fn();
 const loopMock = vi.fn();
 vi.mock('@/lib/kuzmich/core', async () => ({
@@ -54,7 +57,7 @@ vi.mock('@/lib/kuzmich/core', async () => ({
   // Ответ этого хода тура не называет: форма должна прийти не из него.
   aiChatAgentLoop: (...a: unknown[]) => loopMock(...a),
   KUZMICH_SYSTEM: 'KUZMICH_PERSONA',
-  isAIErrorResponse: () => false,
+  isAIErrorResponse: (t: string) => t === 'AI_ERROR',
   loadTourCatalogEntries: (...a: unknown[]) => catalogMock(...a),
 }));
 vi.mock('@/lib/agents/managed/kuzmich-outcomes', async (importOriginal) => ({
@@ -177,7 +180,8 @@ const PREV_ONE = 'Есть «Зимняя рыбалка: ноябрь — ян�
 const PREV_TWO = `${PREV_ONE} И ещё «Восхождение на вулкан Горелый и лавовые пещеры».`;
 
 beforeEach(() => {
-  catalogMock.mockReset().mockResolvedValue({ text: CATALOG });
+  catalogMock.mockReset().mockResolvedValue({ text: CATALOG, entries: CATALOG_ENTRIES });
+  legacyMock.mockReset().mockResolvedValue('LEGACY_ANSWER');
   loopMock.mockReset().mockResolvedValue('Хорошо, оформляем.');
   findToursByIdsMock.mockReset().mockImplementation(async (ids: Array<string | number>) =>
     [FISHING, GORELY].filter((t) => ids.map(String).includes(String(t.id))));
@@ -261,12 +265,21 @@ describe('POST /api/ai/chat — форма заявки под ответом', 
     expect((await ask('хочу на эту рыбалку вдвоём', PREV_ONE)).bookingForm).toBeUndefined();
   });
 
-  it('цикл Кузьмича не ответил, поиск по словам нашёл чужие туры — «этот тур» всё равно показанный (Bugbot #4121)', async () => {
-    // Запасной путь: ответ дала запасная модель, карточки идут поиском по словам.
+  it('цикл не ответил, ответил запасной вызов — «этот тур» показанный, поиск по словам под ответ не идёт', async () => {
     loopMock.mockRejectedValue(new Error('цикл упал'));
     findRelevantToursMock.mockResolvedValue([GORELY, { ...GORELY, id: 99, title: 'Чужой тур' }]);
     const data = await ask('хочу на этот тур вдвоём', PREV_ONE);
     expect(loopMock).toHaveBeenCalled();
+    expect(data.answer).toContain('LEGACY_ANSWER');
+    expect(findRelevantToursMock).not.toHaveBeenCalled();
+    expect(data.bookingForm).toMatchObject({ tourId: 36, prefillGuests: 2 });
+  });
+
+  it('не ответила ни одна модель, поиск по словам нашёл чужие туры — «этот тур» всё равно показанный (Bugbot #4121)', async () => {
+    loopMock.mockRejectedValue(new Error('цикл упал'));
+    legacyMock.mockResolvedValue('AI_ERROR');
+    findRelevantToursMock.mockResolvedValue([GORELY, { ...GORELY, id: 99, title: 'Чужой тур' }]);
+    const data = await ask('хочу на этот тур вдвоём', PREV_ONE);
     expect(findRelevantToursMock).toHaveBeenCalled();
     expect(data.bookingForm).toMatchObject({ tourId: 36, prefillGuests: 2 });
     // Случайные туры поиска под ответ не поставлены.

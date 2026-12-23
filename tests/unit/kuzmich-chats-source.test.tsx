@@ -101,6 +101,22 @@ describe('«Переписки» Кузьмича — кто откуда', () =
     expect(fetchMock).toHaveBeenCalledWith('/api/admin/ai-analytics/chats?chat_id=ctx-1&platform=a2a');
   });
 
+  it('ответ показан так, как его видел человек: пункты списком, тур ссылкой (разбор ответа 22.12)', async () => {
+    const fetchMock = stub();
+    fetchMock.mockImplementation(async (url: string) => ({
+      ok: true, status: 200,
+      json: async () => (String(url).startsWith('/api/admin/analytics/day-summary') ? SUMMARY
+        : /chat_id=|session_id=|sessionId=/.test(String(url))
+          ? { success: true, messages: [{ role: 'assistant', content: 'Есть туры:\n- [Малкинские источники](/catalog/tours/malki)\n- Ещё один', created_at: '2026-12-22T06:39:00Z' }] }
+          : CHATS),
+    }));
+    await openChats();
+    fireEvent.click(screen.getByRole('button', { name: /TravelAgent\/2\.1/ }));
+    const link = await screen.findByRole('link', { name: 'Малкинские источники' });
+    expect(link.getAttribute('href')).toBe('/catalog/tours/malki');
+    expect(link.closest('ul')!.querySelectorAll('li')).toHaveLength(2);
+  });
+
   it('сводка не прочиталась — так и сказано, список на месте', async () => {
     stub({ success: false, error: 'нет доступа' });
     const { ChatsSection } = await import('@/app/hub/admin/ai-usage/_KuzmichAnalyticsClient');
