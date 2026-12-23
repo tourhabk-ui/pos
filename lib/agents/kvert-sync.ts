@@ -49,6 +49,8 @@ const DEFAULT_KVERT_URL = 'http://kvert.febras.net/van/index.php?type=3&lend=en'
  */
 const VONA_LIST_URL = 'http://kvert.febras.net/van/index.php?type=6&lend=en';
 const vonaUrl = (n: number) => `http://kvert.febras.net/van/?vn=${n}&lend=en`;
+/** Последний бюллетень ленты: какой он и за какое время. */
+export interface VonaLatest { number: number; issuedAt: string; volcano: string }
 /** Не больше стольких выпусков назад за прогон: страница бюллетеня весит ~2 МБ. */
 const VONA_MAX_BACK = 8;
 
@@ -70,12 +72,15 @@ async function fetchText(url: string): Promise<string | null> {
 export async function fetchVonaSince(
   since: Date | null,
   get: (url: string) => Promise<string | null> = fetchText,
-): Promise<{ latest: number | null; read: number; failed: number[]; truncated: boolean; items: (ParsedVona & { sourceUrl: string })[] }> {
+): Promise<{ latest: number; latestIssued: VonaLatest | null; read: number; failed: number[]; truncated: boolean; items: (ParsedVona & { sourceUrl: string })[] }> {
   const list = await get(VONA_LIST_URL);
   if (!list) throw new Error('лента VONA не ответила');
   const latest = latestVonaNumber(list);
   const items: (ParsedVona & { sourceUrl: string })[] = [];
-  if (latest == null) return { latest, read: 0, failed: [], truncated: false, items };
+  // Страница ответила, а номера на ней нет — сменилась вёрстка. До 24.12 это
+  // был `read: 0` при зелёном прогоне, неотличимый от «нового нет» (#4541).
+  if (latest == null) throw new Error('на странице ленты VONA нет номера последнего бюллетеня');
+  let latestIssued: VonaLatest | null = null;
 
   let read = 0;
   // Номера, которые не прочитались: один недоступный выпуск не отменяет
@@ -95,16 +100,20 @@ export async function fetchVonaSince(
     }
     if (!page) { failed.push(n); continue; }
     const v = parseVonaFeed(page)[0];
-    if (!v) continue;
+    // Не разобран или без даты — «новее» о нём не сказать: это непрочитанный
+    // выпуск, а не отсутствующий.
+    if (!v || !v.observedAt) { failed.push(n); continue; }
     read++;
-    if (since && v.observedAt && v.observedAt <= since) { reachedOlder = true; break; }
+    if (n === latest) latestIssued = { number: n, issuedAt: v.observedAt.toISOString(), volcano: v.nameRu ?? v.volcanoName };
+    if (since && v.observedAt <= since) { reachedOlder = true; break; }
     items.push({ ...v, sourceUrl: vonaUrl(n) });
   }
+  if (read === 0) throw new Error(`ни один бюллетень VONA не разобран (последний номер ${latest})`);
   // Потолок дошёл раньше, чем бюллетень старше сводки: дальше не смотрели,
   // и у вулкана, чей последний выпуск глубже, останется код сводки. Это
   // сказано в ответе, а не выдано за «больше бюллетеней не было».
   const truncated = !reachedOlder && latest - VONA_MAX_BACK > 0;
-  return { latest, read, failed, truncated, items };
+  return { latest, latestIssued, read, failed, truncated, items };
 }
 
 /**
@@ -227,7 +236,7 @@ export interface KvertSyncResult {
    * разобрано и у скольких вулканов они перебили код сводки. `error` —
    * лента не прочиталась; сводка при этом записывается как раньше.
    */
-  vona?: { latest: number | null; read: number; newer: number; applied: string[]; failed: number[]; truncated?: boolean; error?: string };
+  vona?: { latest: number | null; latestIssued?: VonaLatest | null; read: number; newer: number; applied: string[]; failed: number[]; truncated?: boolean; error?: string };
   /** Точек-вулканов в каталоге. Ноль — сопоставлять не с чем, и это отказ. */
   places_indexed?: number;
   /** Каким путём получены данные: 'direct' (прямой fetch) или 'brightdata' (Unlocker-фолбэк). */
@@ -453,7 +462,7 @@ export async function syncKvertAcc(): Promise<KvertSyncResult> {
       const { merged, applied } = mergeVonaOverSummary<ParsedVona>(parsed, vona.items);
       for (const v of vona.items) fromVonaUrl.set(v, v.sourceUrl);
       parsed = merged;
-      result.vona = { latest: vona.latest, read: vona.read, newer: vona.items.length, applied, failed: vona.failed, truncated: vona.truncated };
+      result.vona = { latest: vona.latest, latestIssued: vona.latestIssued, read: vona.read, newer: vona.items.length, applied, failed: vona.failed, truncated: vona.truncated };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       console.error('[kvert-sync] лента VONA:', msg);

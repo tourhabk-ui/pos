@@ -25,6 +25,8 @@
  *    из двух записей стопа с одним ключом, траты двух суток стопа на их
  *    границе, отметка «отправлено» в журнале прогонов.
  *
+ *  - итог ленты бюллетеней VONA в журнале прогона kvert-acc (#4541).
+ *
  * Своя база `admin_day_counts_test`. Запуск ТРЕБУЕТ базы:
  * KERNEL_PG_TEST_URL=postgresql://user:pass@host/db. Без неё файл честно
  * пропускается — «не прогнано», а не «прошло».
@@ -1010,5 +1012,22 @@ withPg('числа суток в админке', () => {
       expect(body.text).toMatch(/Петля: не прочитано — шаг 2 [^\n]*switched_off/);
       expect(await count()).toEqual(before);
     });
+  });
+
+  it('итог ленты VONA: пишет прогон kvert-acc, читает ответ о вулканах (#4541)', async () => {
+    const { logAgentRun } = await import('@/lib/agents/run-logger');
+    const { loadVonaFeed } = await import('@/lib/kuzmich/volcano-tool');
+    const run = (minAgo: number, metadata: Record<string, unknown> | undefined) => logAgentRun({
+      agent_id: 'kvert-acc', status: 'success', started_at: new Date(Date.now() - minAgo * 60_000), duration_ms: 1, metadata,
+    });
+    // Прогоны без итога ленты — «не знаем», а не «прочитано».
+    await run(90, undefined);
+    await run(80, { vona: null });
+    expect(await loadVonaFeed()).toBeNull();
+    const latestIssued = { number: 201, issuedAt: '2026-12-15T20:00:00.000Z', volcano: 'Шивелуч' };
+    await run(60, { vona: { latest: 201, latestIssued, read: 1, newer: 0, applied: [], failed: [], truncated: false } });
+    expect(await loadVonaFeed()).toEqual({ latest: 201, latestIssued, failed: [], truncated: false, error: null });
+    await run(1, { vona: { latest: null, read: 0, newer: 0, applied: [], failed: [], error: 'лента VONA не ответила' } });
+    expect((await loadVonaFeed())?.error).toBe('лента VONA не ответила');
   });
 });

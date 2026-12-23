@@ -17,7 +17,7 @@ vi.mock('@/lib/planner/intelligence', () => ({ fetchForecastDays: (...a: unknown
 
 import { pool } from '@/lib/db-pool';
 import { weatherTarget, parseDays, forecastLine, weatherForKuzmich } from '@/lib/kuzmich/weather-tool';
-import { composeVolcanoReport, type VolcanoInput } from '@/lib/kuzmich/volcano-tool';
+import { composeVolcanoReport, type VolcanoInput, type VonaFeed } from '@/lib/kuzmich/volcano-tool';
 import { TOOL_REGISTRY } from '@/lib/kuzmich/tool-schemas';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -105,7 +105,9 @@ describe('get_weather: исполнитель', () => {
 });
 
 const NOW = Date.parse('2026-09-25T06:00:00Z');
+const VONA: VonaFeed = { latest: 160, latestIssued: { number: 160, issuedAt: '2026-09-22T03:00:00Z', volcano: 'Шивелуч' }, failed: [], truncated: false, error: null };
 const FRESH: VolcanoInput = {
+  vona: VONA,
   kvert: [
     { ark: 'a1', place_name: 'Вулкан Ключевской', name: 'Klyuchevskoy', acc: 'orange', ash_height_m: 6000, observed_at: '2026-09-25T01:00:00Z' },
     { ark: 'a2', place_name: 'Вулкан Мутновский', name: 'Mutnovsky', acc: 'green', ash_height_m: null, observed_at: '2026-09-24T20:00:00Z' },
@@ -190,6 +192,7 @@ describe('get_volcano_status: две шкалы, победителя нет', (
 
   it('обе шкалы свежие и зелёные — только тогда «нет ни по одной»', () => {
     const calm: VolcanoInput = {
+      vona: VONA,
       kvert: [FRESH.kvert![1]],
       kfegsDate: '2026-09-24',
       kfegs: [{ ...FRESH.kfegs![0], color: 'green' }],
@@ -226,6 +229,26 @@ describe('get_volcano_status: момент нашего опроса KVERT (#231
       kfegs: [{ ...FRESH.kfegs![0], color: 'green' }],
     };
     expect(composeVolcanoReport(calm, undefined, NOW)).not.toContain('Повышенной активности нет ни по одной шкале');
+  });
+
+  it('лента VONA: «код в силе» — только когда бюллетени прочитаны (#4541)', () => {
+    const at = '2026-09-25T05:17:00Z';
+    const say = (vona: VonaFeed | null | undefined) => composeVolcanoReport({ ...polled(at), vona }, undefined, NOW);
+    expect(say(VONA)).toContain('последний бюллетень VONA на ленте KVERT — № 160 от 22.09.2026 (Шивелуч)');
+    expect(say(VONA)).toContain('код всё ещё в силе');
+    const bad: (VonaFeed | null | undefined)[] = [
+      undefined, null,
+      { ...VONA, latest: null, latestIssued: null, error: 'лента VONA не ответила' },
+      { ...VONA, latestIssued: null, failed: [160] },
+      { ...VONA, failed: [159] },
+      { ...VONA, truncated: true },
+    ];
+    for (const b of bad) {
+      expect(say(b)).not.toContain('всё ещё в силе');
+      expect(say(b)).toContain('код мог смениться');
+      expect(say(b)).toContain('Не все источники проверены');
+    }
+    expect(say(bad[4])).toContain('не прочитаны № 159');
   });
 
   it('момент опроса — по самой свежей строке: вулкан, выпавший из выпуска, его не старит', () => {

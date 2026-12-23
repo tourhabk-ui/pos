@@ -534,10 +534,10 @@ describe('getGuardianContext — свежесть и происхождение 
     });
   }
 
-  it('наблюдение KVERT старше 7 дней — не «спокоен», а «текущего кода нет»', async () => {
+  it('наблюдение KVERT старше порога — не «спокоен», а «текущего кода нет»', async () => {
     mockDb({ places: [{ ...row, volcano_observed_at: new Date(Date.now() - 10 * 86_400_000).toISOString() }] });
     const ctx = await getGuardianContext('Мутновский');
-    expect(ctx).toMatch(/старше 7 дней: текущим его не считать, текущего кода нет/);
+    expect(ctx).toMatch(/старше 9 дней: текущим его не считать, текущего кода нет/);
     expect(ctx).not.toMatch(/ЗЕЛЁНЫЙ — спокоен/);
   });
 

@@ -1,7 +1,7 @@
 {
   "note": "Маркер запуска kvert-probe.yml: правка этого файла в main снимает выпуск KVERT с раннера и печатает его структуру. Только чтение.",
-  "run": 6,
-  "why": "08.10: run 5 — лента VONA найдена: type=6 (заголовок «NOTICE TO AVIATION», поля DTG/CURRENT COLOUR CODE). Снимаем бюллетень целиком и формат ссылок на отдельные VONA (?vn=N) под фикстуру парсера.",
+  "run": 7,
+  "why": "24.12, #4541: последний бюллетень VONA у нас № 201 (16.12), а Шивелуч дал пепел 19–20.12. Есть ли на KVERT номера новее 201 и та же ли лента в русской версии.",
   "url": "http://kvert.febras.net/van/index.php?type=3&lend=en",
   "names": [
     "KRASHENINNIKOV",
@@ -10,8 +10,9 @@
   ],
   "urls": [
     "http://kvert.febras.net/van/index.php?type=6&lend=en",
-    "http://kvert.febras.net/van/?vn=162&lend=en",
-    "http://kvert.febras.net/van/?vn=161&lend=en"
+    "http://kvert.febras.net/van/index.php?type=6",
+    "http://kvert.febras.net/van/?vn=202&lend=en",
+    "http://kvert.febras.net/van/?vn=203&lend=en"
   ],
   "grep": [
     "Sheveluch"

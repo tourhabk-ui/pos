@@ -12,6 +12,7 @@ import {
   ACC_META,
   formatObservationAge,
   isVolcanoObservationStale,
+  VOLCANO_STALE_DAYS,
   volcanoObservationAgeDays,
   type AccColor,
 } from '@/lib/services/safety/kvert-vona';
@@ -735,7 +736,7 @@ export default function SafetyHubClient() {
                       </div>
                       {stale && (
                         <p className="text-xs mt-2" style={{ color: 'var(--warning)' }}>
-                          Наблюдение старше недели — сверьтесь на kvert.febras.net
+                          Наблюдение старше {VOLCANO_STALE_DAYS} дней — сверьтесь на kvert.febras.net
                         </p>
                       )}
                     </div>

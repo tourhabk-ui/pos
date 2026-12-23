@@ -185,6 +185,17 @@ describe('fetchVonaSince: назад от последнего, пока не с
     expect(r.truncated).toBe(true);
   });
 
+  it('последний бюллетень назван номером и датой', async () => {
+    const r = await fetchVonaSince(new Date('2026-10-02T23:53:00Z'), async (u) => pages[u] ?? null);
+    expect(r.latestIssued).toMatchObject({ number: 163, volcano: 'Чикурачки' });
+    expect(r.latestIssued?.issuedAt).toMatch(/^2026-10-0\d/);
+  });
+
+  it('номера на странице нет или бюллетень не разобран — отказ, а не «нового нет» (#4541)', async () => {
+    await expect(fetchVonaSince(null, async () => '<html>другая вёрстка</html>')).rejects.toThrow(/нет номера/);
+    await expect(fetchVonaSince(null, async () => page(['ПУСТО'], 163))).rejects.toThrow(/ни один бюллетень/);
+  });
+
   it('лента не ответила — отказ, а не «бюллетеней нет»', async () => {
     await expect(fetchVonaSince(null, async () => null)).rejects.toThrow(/лента VONA/);
   });

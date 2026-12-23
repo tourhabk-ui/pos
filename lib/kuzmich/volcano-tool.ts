@@ -20,6 +20,7 @@
  * Исходы (§4.0): источник не прочитан, сводка устарела и «повышенных нет»
  * — разные ответы. «Все спокойны» говорится только когда обе шкалы свежие.
  */
+import { z } from 'zod';
 import { pool } from '@/lib/db-pool';
 import { ACC_META, isVolcanoObservationStale, volcanoObservationDate, VOLCANO_STALE_DAYS, type AccColor } from '@/lib/services/safety/kvert-vona';
 import { kfegsIsFresh, kfegsPhrase, type KfegsReading, type ScaleColor } from '@/lib/services/safety/volcano-scales';
@@ -52,7 +53,22 @@ export interface KfegsRow {
   seismicity: string | null;
 }
 
+/**
+ * Чем кончилось последнее чтение ленты бюллетеней VONA (#4541). Сводка KVERT
+ * недельная, и «код всё ещё в силе» верно, только если бюллетени между
+ * сводками прочитаны: синк пишет строки вулканов и тогда, когда лента упала.
+ */
+export interface VonaFeed {
+  latest: number | null;
+  latestIssued: { number: number; issuedAt: string; volcano: string } | null;
+  failed: number[];
+  truncated: boolean;
+  error: string | null;
+}
+
 export interface VolcanoInput {
+  /** null или нет поля — чем кончилось чтение ленты, не знаем. */
+  vona?: VonaFeed | null;
   /** null — таблицу прочитать не смогли. */
   kvert: KvertRow[] | null;
   /** Дата последней сводки КФ ЕГС; null — сводок нет или не прочитали. */
@@ -184,6 +200,24 @@ function matches(m: MergedVolcano, query: string): boolean {
   });
 }
 
+/** Что известно о бюллетенях между сводками. `ok` — лента прочитана целиком. */
+function vonaPhrase(vona: VonaFeed | null | undefined): { text: string; ok: boolean } {
+  const unsure = 'код мог смениться после даты наблюдения';
+  if (!vona) return { text: `; читали ли мы бюллетени VONA между недельными сводками, не известно — ${unsure}`, ok: false };
+  if (vona.error || !vona.latestIssued) {
+    const n = vona.latest ? ` (последний — № ${vona.latest})` : '';
+    return { text: `; бюллетени VONA между недельными сводками прочитать не смогли${n} — ${unsure}`, ok: false };
+  }
+  const { number, issuedAt, volcano } = vona.latestIssued;
+  const last = `; последний бюллетень VONA на ленте KVERT — № ${number} от ${ruDate(issuedAt)} (${volcano})`;
+  if (vona.failed.length > 0) return { text: `${last}, не прочитаны № ${vona.failed.join(', ')} — ${unsure}`, ok: false };
+  if (vona.truncated) return { text: `${last}, более ранние после сводки прочитаны не все — ${unsure}`, ok: false };
+  return {
+    text: `${last}; KVERT выпускает код при изменении, старая дата при свежем опросе — код всё ещё в силе`,
+    ok: true,
+  };
+}
+
 /** Состояние источников — первой строкой, чтобы «повышенных нет» читалось в своём контексте. */
 function sourcesLine(input: VolcanoInput, nowMs: number): { text: string; complete: boolean } {
   const parts: string[] = [];
@@ -206,9 +240,11 @@ function sourcesLine(input: VolcanoInput, nowMs: number): { text: string; comple
     if (input.kvert.length === 0 || !latest) { parts.push(`KVERT: кодов нет${poll}`); complete = false; }
     else if (isVolcanoObservationStale(latest, nowMs)) { parts.push(`KVERT: последнее наблюдение ${ruDate(latest)} — устарело${poll}`); complete = false; }
     else {
+      // Опрос встал — о ленте говорить нечего: её итог того же возраста.
+      const vona = pollStale ? { text: '', ok: false } : vonaPhrase(input.vona);
+      if (!vona.ok) complete = false;
       parts.push(
-        `KVERT: ${input.kvert.length} вулканов, самое свежее наблюдение ${ruDate(latest)} (у каждого вулкана своя дата — в его строке; `
-        + `KVERT выпускает код при изменении, старая дата при свежем опросе — код всё ещё в силе)${poll}`,
+        `KVERT: ${input.kvert.length} вулканов, самое свежее наблюдение ${ruDate(latest)} (у каждого вулкана своя дата — в его строке)${poll}${vona.text}`,
       );
     }
   }
@@ -344,6 +380,38 @@ export function volcanoLinesForName(input: VolcanoInput, query: string, nowMs: n
   return [sourcesLine(input, nowMs).text, ...found.slice(0, 3).map((m) => volcanoLine(m, nowMs, fresh)), FOOTER];
 }
 
+const vonaRunSchema = z.object({
+  latest: z.number().nullable(),
+  latestIssued: z.object({ number: z.number(), issuedAt: z.string(), volcano: z.string() }).nullish(),
+  failed: z.array(z.number()),
+  truncated: z.boolean().optional(),
+  error: z.string().optional(),
+});
+
+/** Итог ленты VONA из журнала последнего прогона kvert-acc. null — не знаем. */
+export async function loadVonaFeed(): Promise<VonaFeed | null> {
+  try {
+    const { rows } = await pool.query<{ vona: unknown }>(
+      `SELECT metadata->'vona' AS vona
+         FROM agent_run_history
+        WHERE agent_id = 'kvert-acc' AND jsonb_typeof(metadata->'vona') = 'object'
+        ORDER BY ended_at DESC
+        LIMIT 1`,
+    );
+    if (rows.length === 0) return null;
+    const p = vonaRunSchema.safeParse(rows[0].vona);
+    if (!p.success) {
+      console.error('[volcano-tool] итог ленты VONA в журнале не разобран:', p.error.message);
+      return null;
+    }
+    const v = p.data;
+    return { latest: v.latest, latestIssued: v.latestIssued ?? null, failed: v.failed, truncated: v.truncated ?? false, error: v.error ?? null };
+  } catch (err) {
+    console.error('[volcano-tool] итог ленты VONA не прочитан:', err instanceof Error ? err.message : err);
+    return null;
+  }
+}
+
 /** Прочитать обе сводки. Каждый источник — своим try: отказ одного не гасит другой. */
 export async function loadVolcanoInput(): Promise<VolcanoInput> {
   let kvert: KvertRow[] | null = null;
@@ -382,7 +450,7 @@ export async function loadVolcanoInput(): Promise<VolcanoInput> {
     console.error('[volcano-tool] volcano_bulletin_kfegs не прочитан:', err instanceof Error ? err.message : err);
     kfegs = null;
   }
-  return { kvert, kfegsDate, kfegs };
+  return { kvert, kfegsDate, kfegs, vona: await loadVonaFeed() };
 }
 
 export async function volcanoStatusForKuzmich(args: { volcano?: string }): Promise<string> {

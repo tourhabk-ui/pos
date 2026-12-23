@@ -122,7 +122,7 @@ describe('чистые разборы строк', () => {
       place_name: 'Шивелуч', volcano_name: 'SHIVELUCH', aviation_color_code: 'green',
       observed_at: '2026-11-20T04:36:00.000Z', source_url: null, source_name: 'KVERT',
     }], NOW);
-    expect(old.items[0].note).toContain('старше недели');
+    expect(old.items[0].note).toContain('старше 9 дней');
   });
 
   it('погода: нет точки, нет зоны, источник молчит — три разных «нет данных»; есть — со временем замера', () => {

@@ -34,6 +34,11 @@ describe('порог протухания', () => {
     expect(isVolcanoObservationStale(daysAgo(VOLCANO_STALE_DAYS), NOW)).toBe(true);
     expect(isVolcanoObservationStale(daysAgo(30), NOW)).toBe(true);
   });
+  it('порог перекрывает недельный шаг сводки: код не гаснет, пока ждём следующую (#4541)', () => {
+    // Вышла следующая сводка, наш опрос её ещё не взял — и сутки сверху.
+    expect(isVolcanoObservationStale(daysAgo(7), NOW)).toBe(false);
+    expect(isVolcanoObservationStale(daysAgo(8), NOW)).toBe(false);
+  });
   it('нет даты → не устарело (нечего пугать)', () => {
     expect(isVolcanoObservationStale(null, NOW)).toBe(false);
   });

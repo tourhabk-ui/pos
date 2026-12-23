@@ -78,7 +78,7 @@ describe('в телеметрию идёт доведённая работа', (
   it('успех считается сопоставленными, а не разобранными', () => {
     // Иначе сторож холостых прогонов охраняет чтение чужой страницы, а не
     // нашу пользу от неё.
-    expect(CODE).toMatch(/recordCronRun\('kvert-acc', startedAt, 'success', \{ items: result\.matched \}\)/);
-    expect(CODE).not.toMatch(/'success', \{ items: result\.fetched \}/);
+    expect(CODE).toMatch(/recordCronRun\('kvert-acc', startedAt, 'success', \{ items: result\.matched\b/);
+    expect(CODE).not.toMatch(/'success', \{ items: result\.fetched\b/);
   });
 });

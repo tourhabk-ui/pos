@@ -85,7 +85,7 @@ export async function GET(request: NextRequest) {
     // красным не делают — они названы в теле поимённо.
     if (result.vona?.error) {
       const message = `KVERT: сводка записана (${result.matched}), лента бюллетеней VONA не прочитана — ${result.vona.error}`;
-      recordCronRun('kvert-acc', startedAt, 'failed', { error: message });
+      recordCronRun('kvert-acc', startedAt, 'failed', { error: message, metadata: { vona: result.vona } });
       return NextResponse.json({ success: false, error: message, ...result }, { status: 502 });
     }
 
@@ -95,7 +95,8 @@ export async function GET(request: NextRequest) {
     // Считается СОПОСТАВЛЕННОЕ, а не разобранное: сторож холостых прогонов
     // должен видеть доведённую до места работу, иначе он охраняет чтение
     // чужой страницы, а не нашу пользу от неё.
-    recordCronRun('kvert-acc', startedAt, 'success', { items: result.matched });
+    // Итог ленты VONA читает ответ о вулканах (loadVonaFeed, volcano-tool).
+    recordCronRun('kvert-acc', startedAt, 'success', { items: result.matched, metadata: { vona: result.vona ?? null } });
     return NextResponse.json({ success: true, ...result });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Ошибка синка KVERT';
