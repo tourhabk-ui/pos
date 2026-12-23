@@ -13,7 +13,8 @@ import { alertOrigin } from '@/lib/safety/alert-origin';
 import { alertTouchesPlanZones, placeZones, recordedPlanZones } from '@/lib/safety/place-zones';
 import { decodeAlertText, decodeAlertTextOpt } from '@/lib/safety/alert-text';
 import { withoutOpeningScheduleTerms } from '@/lib/safety/schedule-terms';
-import { LIMITED_VISIBILITY_RE, withoutNegatedClosure, withoutPastClosure } from '@/lib/safety/past-closure';
+import { sentencesOf } from '@/lib/safety/alert-sentences';
+import { LIMITED_VISIBILITY_RE, withoutPastClosure } from '@/lib/safety/past-closure';
 
 export { parseBulletinPeriod, periodEndMs, type BulletinPeriod } from '@/lib/safety/bulletin-period';
 
@@ -40,10 +41,10 @@ export function citeBulletin(description: string, sourceUrl: string | null, peri
 
 /**
  * Заголовок дорожного ограничения в форме, которую баннер читает как место.
- * Только если участок или округ названы в самом тексте и текст говорит, что с
- * проездом: пересказ читает этот заголовок первым, и слово в нём — тем же
- * правилом. Слова нет («дорога не закрыта», «размыв дороги») — null, и строка
- * называется первой фразой источника.
+ * Только если участок или округ названы в самом тексте и текст прямо говорит,
+ * что с проездом: пересказ читает этот заголовок первым, и слово в нём — тем
+ * же правилом. Слова нет или оно с оговоркой («дорога не закрыта», «размыв
+ * дороги») — null, и строка называется первой фразой источника.
  */
 export function roadBannerTitle(text: string): string | null {
   const place = roadBannerPlace(text);
@@ -91,6 +92,8 @@ export interface ActiveWarning {
    * строка «проезд — Усть-Большерецк» не говорила, что с ним).
    */
   statement?: string | null;
+  /** Дорога, о проезде по которой прямо не сказано: фраза источника (`roadQuote`). */
+  quote?: string | null;
   period: string | null;
   sourceUrl: string | null;
   /**
@@ -298,27 +301,67 @@ function roadPlace(title: string, description: string): string | null {
 }
 
 /**
- * Что с проездом — словом одного текста; не сказано — null. «Ранее закрытая» и
- * «сроки закрытия» — не сегодня, «не закрыта» — не закрытие, а «ограниченная
- * видимость» — о погоде. «Разрешён только дорожной технике, служебным…»
- * (сводка Минтура 12.11) — отдельное слово: «ограничен» мягче правды, туристу
- * проезда нет.
+ * Слова источника без хвоста, который дописал `citeBulletin`. С ним новость об
+ * открытии переставала быть чистой, и «сроки закрытия» читались закрытием.
+ */
+const withoutCite = (text: string): string => text.replace(/\s*(?:Период сводки: [\d:.\s–]+)?(?:Источник: \S*)?\s*$/u, '');
+
+const RESTRICTION = '(?:закрыт|перекрыт|ограничен|запре[тщ]|пропуск|режим)[а-яё]*';
+const UP_TO = (n: number): string => `(?:[а-яё]+\\s+){0,${n}}`;
+/**
+ * Слово об ограничении с оговоркой: «не закрыта», «закрыта не будет», «была
+ * закрыта», «ограничения сняты частично», «снят пропускной режим».
+ * Что это значит для проезда, правило не решает (ревью 23.12: на каждую новую
+ * форму оно отвечало то «закрыт», то молчанием) — говорит фраза источника.
+ * «Не только закрыта» — закрыта.
+ */
+const HEDGED_RE = new RegExp([
+  `(?:^|[^а-яё])(?:не\\s+(?!только\\s)|был[аио]?\\s)\\s*${UP_TO(2)}${RESTRICTION}`,
+  `${RESTRICTION}\\s+${UP_TO(3)}(?:не\\s|нет(?![а-яё])|сня|сним|отмен|частичн)`,
+  `(?:^|[^а-яё])(?:без\\s|нет\\s|(?:сня|сним|отмен|частичн)[а-яё]*\\s)\\s*${UP_TO(3)}${RESTRICTION}`,
+].join('|'), 'i');
+
+/** Без прошлых закрытий, сроков открытия и «ограниченной видимости» — это не о сегодняшнем проезде. */
+const roadNow = (raw: string): string =>
+  withoutPastClosure(withoutOpeningScheduleTerms(withoutCite(raw))).replace(LIMITED_VISIBILITY_RE, ' ');
+
+/**
+ * Что с проездом — словом одного текста; прямо не сказано — null. Судит каждая
+ * фраза отдельно: «Ограничения сняты. Дорога к морю закрыта» — закрыта.
+ * «Разрешён только дорожной технике, служебным…» (сводка Минтура 12.11) —
+ * отдельное слово: «ограничен» мягче правды, туристу проезда нет.
  */
 function roadStateOf(raw: string): string | null {
-  const text = withoutNegatedClosure(withoutPastClosure(withoutOpeningScheduleTerms(raw))).replace(LIMITED_VISIBILITY_RE, ' ');
+  const text = sentencesOf(roadNow(raw)).filter((s) => !HEDGED_RE.test(s)).join(' ');
   if (/закрыт|перекрыт/i.test(text)) return 'закрыт';
   if (/разреш[её]н[а-яё]*\s+только/i.test(text)) return 'только для спецтранспорта';
   if (/ограничен|по\s+пропускам|пропускн[а-яё]+\s+режим/i.test(text)) return 'ограничен';
   return null;
 }
 
+/** Слова о проезде, от строгого к мягкому. */
+const ROAD_STATES = ['закрыт', 'только для спецтранспорта', 'ограничен'];
+
 /**
- * Что с проездом — по строке ленты. Заголовок говорит первым; молчит —
- * описание: дорогу с закрытием в описании «ограниченной» называть нельзя, это
- * мягче правды. Не сказано нигде — null, и пересказ слова не добавляет.
+ * Что с проездом — по строке ленты: более строгое из заголовка и описания.
+ * Дорогу с закрытием в описании «ограниченной» называть нельзя, даже когда
+ * так говорит заголовок: это мягче правды.
  */
 function roadState(title: string, description: string): string | null {
-  return roadStateOf(title) ?? roadStateOf(description);
+  const said = [roadStateOf(title), roadStateOf(description)];
+  return ROAD_STATES.find((state) => said.includes(state)) ?? null;
+}
+
+const QUOTE_MAX = 300;
+
+/** Фраза источника о дороге — вместо слова, которого он прямо не сказал. Нет такой — null. */
+function roadQuote(title: string, description: string): string | null {
+  const said = [description, title].flatMap((t) => sentencesOf(withoutCite(t).replace(/\s+/g, ' ').trim()));
+  const about = said.find((s) => /закрыт|перекрыт|ограничен|разреш[её]н|пропуск|режим|запре[тщ]|размы|подмы|осложн/i.test(s))
+    ?? said.find((s) => /проезд|движени|дорог/i.test(s));
+  const words = about?.replace(/[\s.!?…]+$/u, '');
+  if (!words) return null;
+  return words.length <= QUOTE_MAX ? words : `${words.slice(0, words.lastIndexOf(' ', QUOTE_MAX - 1)).replace(/[\s,;:—–-]+$/u, '')}…`;
 }
 
 /**
@@ -372,7 +415,8 @@ export function warningsFromRows(rows: readonly AlertWarningRow[], nowMs: number
       const stems = roadStems(place);
       if (stems.length === 0) continue;
       const statement = roadState(title, description ?? '');
-      const w: ActiveWarning = { kind: 'road', place, stems, statement, period, sourceUrl, relevantUntil, ended, speaker, zones };
+      const quote = statement ? null : roadQuote(title, description ?? '');
+      const w: ActiveWarning = { kind: 'road', place, stems, statement, quote, period, sourceUrl, relevantUntil, ended, speaker, zones };
       seen.set(key, w);
       out.push(w);
     }
@@ -440,8 +484,9 @@ export function offeringSentence(warning: ActiveWarning): string {
       : `${who}: вулкан ${warning.place} назван в сводке${tail}.`;
   }
   // «проезд закрыт — Усть-Большерецк»: состояние раньше места, иначе человек
-  // читает название района и не знает, что с дорогой.
-  const what = `проезд${warning.statement ? ` ${warning.statement}` : ''} — ${warning.place}`;
+  // читает название района и не знает, что с дорогой. Прямого слова нет —
+  // фраза источника.
+  const what = roadWords(warning);
   if (warning.ended && warning.period) {
     const source = warning.sourceUrl ? ` (источник ${warning.sourceUrl})` : '';
     return `${who}: ${what} — по сводке на ${warning.period}; её срок истёк, обстановку на сегодня проверьте в свежей сводке${source}.`;
@@ -451,6 +496,11 @@ export function offeringSentence(warning: ActiveWarning): string {
     warning.sourceUrl ? `источник ${warning.sourceUrl}` : null,
   ].filter((x): x is string => Boolean(x)).join(', ');
   return `${who}: ${what}${cite ? ` (${cite})` : ''}.`;
+}
+
+function roadWords(w: ActiveWarning): string {
+  if (w.statement) return `проезд ${w.statement} — ${w.place}`;
+  return `проезд — ${w.place}${w.quote ? `: «${w.quote}»` : ''}`;
 }
 
 /**
@@ -516,9 +566,6 @@ export function notesForPlanDay(text: string, zones: readonly string[], warnings
 /** Слова вулкана в сводке-итоге: строка без заголовка — «назван в сводке». */
 const NAMED_ONLY = 'назван в сводке';
 
-/** Дорога в сводке-итоге, о проезде по которой строка слова не сказала. */
-const ROAD_NAMED_ONLY = 'о проезде без подробностей';
-
 /**
  * Сводка всех предупреждений одной строкой. Вулканы — словами их строк
  * ленты, вулканы с одинаковыми словами — вместе: «МЧС о вулканах — Шивелуч:
@@ -542,20 +589,20 @@ export function warningDigest(warnings: readonly ActiveWarning[]): string | null
     groups.set(key, [...(groups.get(key) ?? []), place]);
   }
   // Каждая дорога — со своим состоянием: закрытая «ограниченной» не
-  // называется, а чего сводка не сказала, того нет и здесь.
+  // называется, а о прямо не сказанном говорит фраза источника.
   const roads = new Map<string, string[]>();
+  const quoted: string[] = [];
   for (const w of warnings) {
     if (w.kind !== 'road') continue;
-    const state = w.statement ? `проезд ${w.statement}` : ROAD_NAMED_ONLY;
-    roads.set(state, [...(roads.get(state) ?? []), w.place]);
+    if (w.statement) roads.set(w.statement, [...(roads.get(w.statement) ?? []), w.place]);
+    else quoted.push(roadWords(w));
   }
   const parts: string[] = [];
   if (groups.size > 0) {
     parts.push(`о вулканах — ${[...groups].map(([words, places]) => `${places.join(', ')}: ${words}`).join('. ')}`);
   }
-  for (const [state, places] of roads) {
-    const words = parts.length > 0 ? state.charAt(0).toUpperCase() + state.slice(1) : state;
-    parts.push(`${words}: ${places.join('; ')}`);
+  for (const words of [...[...roads].map(([state, places]) => `проезд ${state}: ${places.join('; ')}`), ...quoted]) {
+    parts.push(parts.length > 0 ? words.charAt(0).toUpperCase() + words.slice(1) : words);
   }
   if (parts.length === 0) return null;
   const period = warnings.find((w) => w.period)?.period ?? null;
@@ -587,8 +634,8 @@ export const MCHS_UNREAD_NOTE =
 
 /**
  * Блок для промпта. Разбор обратный — warningsFromBlock. У вулкана третье
- * поле — слова его строки ленты (`statement`); без слов поля нет, как в
- * блоке до 20.11.
+ * поле — слова его строки ленты (`statement`), у дороги — слово о проезде или
+ * фраза источника (`quote`); без слов поля нет, как в блоке до 20.11.
  */
 export function formatWarningBlock(warnings: readonly ActiveWarning[]): string {
   if (warnings.length === 0) return '';
@@ -596,7 +643,8 @@ export function formatWarningBlock(warnings: readonly ActiveWarning[]): string {
     const kind = w.kind === 'volcano' ? 'вулкан' : 'дорога';
     const period = w.period ? `${w.period}${w.ended ? ENDED_MARK : ''}` : 'не указан в сводке';
     const source = w.sourceUrl ?? '-';
-    const words = w.statement ? ` ${w.kind === 'road' ? 'проезд ' : ''}${blockField(w.statement)} |` : '';
+    const said = w.kind === 'volcano' ? w.statement : w.statement ? `проезд ${w.statement}` : w.quote ? `сказано «${w.quote}»` : null;
+    const words = said ? ` ${blockField(said)} |` : '';
     return `${kind} | ${w.place} |${words} период ${period} | источник ${source} | сообщил ${blockField(speakerOf(w))}`;
   });
   return [
@@ -627,7 +675,8 @@ export function warningsFromBlock(text: string): ActiveWarning[] {
     const kind = m[1] === 'вулкан' ? 'volcano' as const : 'road' as const;
     const place = m[2].trim();
     const said3 = m[3]?.trim() || null;
-    const statement = kind === 'volcano' ? said3 : said3?.replace(/^проезд /, '') ?? null;
+    const quote = kind === 'road' ? /^сказано «(.+)»$/.exec(said3 ?? '')?.[1] ?? null : null;
+    const statement = kind === 'volcano' ? said3 : quote ? null : said3?.replace(/^проезд /, '') ?? null;
     const periodRaw = m[4].trim();
     const sourceRaw = m[5].trim();
     const ended = periodRaw.endsWith(ENDED_MARK);
@@ -640,7 +689,7 @@ export function warningsFromBlock(text: string): ActiveWarning[] {
     if (!place || stems.length === 0) continue;
     out.push(kind === 'volcano'
       ? { kind, place, stems, statement, period, sourceUrl, ended, speaker }
-      : { kind, place, stems, statement, period, sourceUrl, ended, speaker });
+      : { kind, place, stems, statement, quote, period, sourceUrl, ended, speaker });
   }
   return out;
 }
@@ -657,7 +706,7 @@ const ALL_CLEAR = /(?:^|[^а-яё])(?:безопасн(?:о|а|ы|ый|ая|ое
 function withoutWarningDigest(answer: string): string {
   return answer
     .split('\n')
-    .filter((line) => !/не приближаться к вулканам |проезд (?:закрыт|ограничен|только для спецтранспорта): |о проезде без подробностей: /i.test(line) && !line.includes(DIGEST_TAIL))
+    .filter((line) => !/не приближаться к вулканам |проезд (?:закрыт|ограничен|только для спецтранспорта): /i.test(line) && !line.includes(DIGEST_TAIL))
     .join('\n');
 }
 
@@ -670,6 +719,9 @@ function withoutWarningDigest(answer: string): string {
  */
 function alreadySaid(answer: string, warning: ActiveWarning): boolean {
   if (warning.ended) return false;
+  // Фразу источника ответ мог пересказать своим словом («ограничения сняты
+  // частично» — «проезд закрыт»): сказанной она считается, только как есть.
+  if (warning.quote) return flat(answer).includes(flat(warning.quote));
   const said = saidPattern(warning);
   return answer.split(/[.!?\n]+/).some((s) => said(s) && offeringMatches(s, warning));
 }

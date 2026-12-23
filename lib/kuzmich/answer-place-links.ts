@@ -53,8 +53,10 @@ function insideLongerName(line: string, start: number, end: number): boolean {
     if (/[\p{L}\d]-$/u.test(before)) return true;
     const word = /(\p{L}+)[\s«»„“”"*_]+$/u.exec(before);
     if (!word) return false;
-    if (!OPTIONAL.test(word[1].toLowerCase())) return QUALIFIER.test(word[1]);
     before = before.slice(0, word.index);
+    if (OPTIONAL.test(word[1].toLowerCase())) continue;
+    // «В среднем» — «примерно», а не имя.
+    return QUALIFIER.test(word[1]) && !(/^среднем$/i.test(word[1]) && /(?:^|[^\p{L}])в\s+$/iu.test(before));
   }
 }
 
