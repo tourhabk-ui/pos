@@ -137,28 +137,38 @@ const PRICE_PHRASE_RE = new RegExp(
   'gi',
 );
 
-const NOT_BACKED: SumCheck = { backed: false, words: null };
+const NOT_BACKED: SumCheck = { backed: false, own: null };
 /** Слова сразу за суммой до знака, союза или названия: единица неверной суммы уходит вместе с ней. */
 const AFTER_SUM = /^(?:(?!\s+(?:и|а|или|но|and|or|but)\s)[^,;.!?()|«—–])*/i;
 
 function replaceUnbackedPrices(sentence: string, evidence: string, tourSum: TourSum | null): string {
   const have = new Set(amountsIn(evidence));
+  const sums = [...sentence.matchAll(PRICE_PHRASE_RE)].map((m) => {
+    const amount = normalizeAmount(m[1]!);
+    // Фраза шире самой суммы: в ней и «от», и единица. Место суммы — внутри неё.
+    const check = tourSum?.(m.index + m[0].indexOf(m[1]!)) ?? NOT_BACKED;
+    return { m, own: check.own, backed: check.backed || have.has(amount), same: amount === String(check.own?.amount) };
+  });
+  // Речь об одном туре (другой — в своей части: scope.cuts), и цена его звучит один
+  // раз: верная сумма, иначе то же число с лишним словом рядом, иначе сумма сразу за
+  // названием, иначе единственная. Прочие суммы — о другом («дети — 7 000 ₽»), а из
+  // нескольких неверных какая была ценой тура, неизвестно: первой бывает и цена трансфера.
+  const place = sums.find((s) => s.backed) ?? sums.find((s) => s.same) ?? sums.find((s) => s.own?.atName)
+    ?? (sums.length === 1 ? sums[0] : undefined);
   let out = '';
   let at = 0;
-  for (const m of sentence.matchAll(PRICE_PHRASE_RE)) {
-    const raw = m[1]!;
-    if (m.index < at || have.has(normalizeAmount(raw))) continue;
-    // Фраза шире самой суммы: в ней и «от», и единица. Место суммы — внутри неё.
-    const check = tourSum?.(m.index + m[0].indexOf(raw)) ?? NOT_BACKED;
-    if (check.backed) continue;
+  for (const sum of sums) {
+    const { m } = sum;
+    if (sum.backed || m.index < at) continue;
+    const words = sum === place ? sum.own?.words : null;
     out += sentence.slice(at, m.index);
     at = m.index + m[0].length;
-    if (check.words) {
+    if (words) {
       at += AFTER_SUM.exec(sentence.slice(at))![0].trimEnd().length;
       out = out.replace(/(^|\s)(?:за|по|в)\s+$/i, '$1');
     }
     // «Тур стоит 28 000 ₽» → «Тур — цену не подтверждаю…»: после слова — тире.
-    out += (/[\p{L}\d»"]\s*$/u.test(out) ? '— ' : '') + (check.words ?? OFFER_PRICE_LINE);
+    out += (/[\p{L}\d»"]\s*$/u.test(out) ? '— ' : '') + (words ?? OFFER_PRICE_LINE);
   }
   return out + sentence.slice(at);
 }
@@ -205,6 +215,18 @@ function redactSentence(sentence: string, evidence: string, tourSum: TourSum | n
   return { text: out, removed: out !== sentence };
 }
 
+/**
+ * Цену этого тура назвал инструмент: у даты она бывает своя
+ * (`base_price_override`), и цена из каталога её не заменяет и не спорит с ней.
+ */
+function pricedByTool(tour: OfferTour, toolRuns: readonly ToolRun[] | null): boolean {
+  const byId = new RegExp(`\\bID${tour.id}\\b`);
+  return (toolRuns ?? []).some((run) => {
+    const output = run.producedData ? run.output ?? '' : '';
+    return (output.includes(tour.title) || byId.test(output)) && amountsIn(output).length > 0;
+  });
+}
+
 export interface OfferGuardResult {
   text: string;
   removed: string[];
@@ -221,10 +243,10 @@ export function guardOfferClaims(
   toolRuns: readonly ToolRun[] | null,
   tours: readonly OfferTour[] | null = null,
 ): OfferGuardResult {
-  // Журнала инструментов нет, а туры ответа известны — цена сверяется с ценой
-  // того тура, о котором речь. Места и дорогу в таком ответе не подтверждает
-  // ничто: `evidence` пуст.
-  const scope = toolRuns === null && tours ? offerScope(answer, tours) : null;
+  // Туры ответа известны — верна и цена из базы того тура, о котором речь,
+  // если инструмент о его цене не говорил. Места и дорогу она не подтверждает:
+  // их судит только вывод инструментов.
+  const scope = tours ? offerScope(answer, tours.map((t) => (pricedByTool(t, toolRuns) ? { ...t, price: null } : t))) : null;
   const evidence = evidenceFromTools(toolRuns);
   const removed: string[] = [];
   const lines = answer.split('\n').map((line, at) => {

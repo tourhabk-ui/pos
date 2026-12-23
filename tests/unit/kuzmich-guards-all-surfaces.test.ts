@@ -302,11 +302,11 @@ describe('запасной ответ: цена — только названн�
     any_day_open: false, short_description: null, has_schedule: false, has_details: false, operator_name: 'Лагуна Экспедиция',
     operator_legal_name: null, operator_id: 'op-1', description: null, program_text: null, main_place_name: null, main_place_type: null,
   });
-  async function say(answer: string): Promise<string> {
+  async function say(answer: string, by: 'backup' | 'loop' = 'backup'): Promise<string> {
     const rows = [tour(45, 'Малкинские дикие горячие источники', '9000.00'), tour(51, 'Дикие термальные источники на вездеходе', '12000.00'),
       { ...tour(63, 'Рыбалка на реке Большой', '56000.00'), price_unit: 'per_tour', activity_type: 'fishing' }];
     dbQuery.mockImplementation(async (sql: string) => (/program_text/.test(sql) ? { rows } : { rows: [] }));
-    toolsWaterfall.mockResolvedValue(null);
+    toolsWaterfall.mockResolvedValue(by === 'loop' ? { content: answer, tool_calls: [], provider: 'test' } : null);
     detailedWaterfall.mockResolvedValue({ text: answer, provider: 'test', tier: 1, failed: false });
     const reply = vi.fn();
     await aiChat({ chatId: 301, text: 'Горячие источники на выходные', mode: 'kuzmich', reply, platform: 'tg' });
@@ -325,5 +325,10 @@ describe('запасной ответ: цена — только названн�
   it('дословная цена остаётся, цена соседнего тура — нет', async () => {
     expect(await say('Есть «Малкинские дикие горячие источники» — 9 000 ₽ за человека.')).toContain('9 000 ₽');
     expect(await say('Есть «Малкинские дикие горячие источники» — 12 000 ₽ за человека.')).not.toContain('12 000 ₽');
+  });
+
+  it('ответил цикл, инструмента не звал — правило то же', async () => {
+    expect(await say('Есть «Малкинские дикие горячие источники» — 9 000 ₽ за человека.', 'loop')).toContain('9 000 ₽');
+    expect(await say('Есть «Малкинские дикие горячие источники» — 7 500 ₽ за человека.', 'loop')).not.toContain('7 500 ₽');
   });
 });

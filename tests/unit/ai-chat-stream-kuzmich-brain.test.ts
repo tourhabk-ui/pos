@@ -173,6 +173,11 @@ describe('POST /api/ai/chat-stream — мозг Кузьмича', () => {
     });
     const loop = (await readSSE(await POST(postReq({ message: 'Горячие источники на выходные' })))).find((e) => e.type === 'end');
     expect(loop?.finalResponse).toContain(`Есть ${linked}`);
+
+    // Инструмента цикл не звал: цена — того же тура из каталога, она остаётся.
+    aiChatAgentLoopMock.mockResolvedValue(said);
+    const noTool = (await readSSE(await POST(postReq({ message: 'Горячие источники на выходные' })))).find((e) => e.type === 'end');
+    expect(noTool?.finalResponse).toContain(`Есть ${linked}`);
     catalogMock.mockResolvedValue(null);
   });
 

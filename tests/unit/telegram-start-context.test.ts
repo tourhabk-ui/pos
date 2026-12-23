@@ -58,10 +58,7 @@ vi.mock('@/lib/ai/route-knowledge', async (importOriginal) => ({
   searchRoutes: vi.fn().mockResolvedValue(''),
 }));
 vi.mock('@/lib/services/ingest/legislation-importer', () => ({ searchLegislation: vi.fn().mockResolvedValue('') }));
-vi.mock('@/lib/telegram/operator-availability', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/lib/telegram/operator-availability')>()),
-  searchOperatorAvailability: vi.fn().mockResolvedValue(''),
-}));
+vi.mock('@/lib/kuzmich/turn-tours', () => ({ turnToursBlock: vi.fn().mockResolvedValue('') }));
 vi.mock('@/lib/agents/managed/kuzmich-outcomes', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/agents/managed/kuzmich-outcomes')>()),
   gradeKuzmichResponse: vi.fn().mockResolvedValue(undefined),

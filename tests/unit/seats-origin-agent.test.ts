@@ -8,10 +8,8 @@
  * compare-tours, заявка — mcp-big-group, сверка каналов — channel-parity;
  * настоящая база — сцена «число мест назвал Ведар» в public-tour-gate.pg.
  *
- * Блок «Свободные места» в промпте Кузьмича (lib/telegram/operator-availability)
- * пока называет число и на дате с меткой: файл в зоне §7 «Вход через
- * мессенджеры» (в нём же адрес вебхука Telegram), правка — отдельным PR по
- * слову владельца.
+ * Туры по вопросу в промпте Кузьмича (lib/kuzmich/turn-tours) говорят на дате с
+ * меткой словами с 23.12 — tests/unit/kuzmich-turn-tours.test.ts.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 

@@ -7,13 +7,15 @@
  * нашлось». Полтора месяца Кузьмич отвечал про безопасность по памяти модели.
  *
  * Такое доказывается только настоящим PostgreSQL: разрешение типов делает
- * сервер, и прецедент 42P08 в CLAUDE.md ровно об этом. Поэтому здесь берётся
- * SQL ИЗ ИСХОДНИКА (не копия: копия разошлась бы с оригиналом и охраняла бы
- * саму себя) и исполняется — вместе с миграцией 942, которая даёт колонке
- * содержание.
+ * сервер, и прецедент 42P08 в CLAUDE.md ровно об этом. Поэтому здесь
+ * исполняется миграция 942, которая даёт колонке содержание, и прежняя форма
+ * запроса, которая падает: без второй половины «зелено» не значило бы, что
+ * дефект был.
  *
- * Тест держит обе стороны: новая форма находит место, старая — падает. Без
- * второй половины «зелено» не значило бы, что дефект был.
+ * Живой поиск исполняет сцена «места по вопросу Кузьмича» в
+ * `mcp-search.pg.test.ts` — вызовом самой функции на полной схеме. До 23.12
+ * запрос вырезался сюда из текста `core.ts`; теперь он живёт в
+ * `lib/kuzmich/place-knowledge`.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -29,27 +31,7 @@ if (!PG_URL) {
   );
 }
 
-const CORE = join(process.cwd(), 'lib/kuzmich/core.ts');
 const MIGRATION = join(process.cwd(), 'migrations/942_agent_route_knowledge_search_text.sql');
-
-/**
- * Достаёт из core.ts тот самый запрос, что уйдёт в прод.
- *
- * Привязка структурная — от объявления `pool.query<PlaceRow>`, — а не по
- * первому попавшемуся SELECT: выше в файле лежит системный промпт, где те же
- * слова стоят прозой.
- */
-function liveSearchSql(): string {
-  const src = readFileSync(CORE, 'utf8');
-  const at = src.indexOf('await pool.query<PlaceRow>(');
-  if (at < 0) throw new Error('в core.ts не найден запрос поиска мест');
-  const open = src.indexOf('`', at);
-  const close = src.indexOf('`', open + 1);
-  if (open < 0 || close < 0) throw new Error('запрос поиска мест не в шаблонной строке');
-  const sql = src.slice(open + 1, close);
-  // Единственная подстановка в шаблоне — константа RRF.
-  return sql.replace(/\$\{RRF_K\}/g, '60');
-}
 
 /** Тело миграции без строки учёта: таблицы _migrations в тестовой базе нет. */
 function migrationSql(): string {
@@ -178,11 +160,6 @@ withPg('поиск мест Кузьмича на настоящем PostgreSQL'
       .toBe(false);
   });
 
-  it('ЖИВОЙ запрос из core.ts выполняется и находит место', async () => {
-    const { rows } = await pool.query<{ title: string }>(liveSearchSql(), ['мутновский']);
-    expect(rows.map((r) => r.title)).toContain('Вулкан Мутновский');
-  });
-
   it('прежняя форма запроса падает 42883 — дефект был, а не привиделся', async () => {
     await expect(
       pool.query(
@@ -191,10 +168,5 @@ withPg('поиск мест Кузьмича на настоящем PostgreSQL'
         ['мутновский'],
       ),
     ).rejects.toMatchObject({ code: '42883' });
-  });
-
-  it('запрос без совпадений возвращает пусто, а не падает', async () => {
-    const { rows } = await pool.query(liveSearchSql(), ['такогоместанебывает']);
-    expect(rows).toHaveLength(0);
   });
 });

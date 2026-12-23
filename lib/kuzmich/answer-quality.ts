@@ -938,22 +938,22 @@ export function planEstimateBlock(runs: ReadonlyArray<PricedToolRun>): string[] 
  * хода дословно — цены в ней из источника по построению. Ставит перед
  * припиской сверки, если она есть, иначе в конец.
  *
- * runs — журнал хода цикла инструментов; null — ответил не цикл (сверять не с
- * чем, все цены вырезаются, как прежде). `tours` — опора ответа без журнала:
- * туры, названные в нём, с их ценами; сумма сверяется с ценой того
- * тура, о котором речь (lib/kuzmich/offer-scope).
+ * runs — журнал хода цикла инструментов; null — ответил не цикл, вывода
+ * инструментов нет. `tours` — туры, названные в ответе, с их ценами из базы:
+ * сумма верна, если её принёс инструмент или это цена того тура, о котором
+ * речь (lib/kuzmich/offer-scope). Без второго цикл, ответивший по турам из
+ * данных хода и инструмента не звавший, терял верную цену.
  */
 export function checkAnswerPrices(
   answer: string,
   runs: ReadonlyArray<PricedToolRun> | null,
   tours: readonly OfferTour[] | null = null,
 ): string {
-  if (runs === null && tours) return dropUnsourcedPrices(answer, '', offerScope(answer, tours)).text;
   const source = (runs ?? [])
     .filter((run) => run.producedData && run.output)
     .map((run) => run.output)
     .join('\n');
-  const checked = dropUnsourcedPrices(answer, source).text;
+  const checked = dropUnsourcedPrices(answer, source, tours ? offerScope(answer, tours) : null).text;
   const estimate = planEstimateBlock(runs ?? []);
   // Смета уже стоит — строка цен туров на человека с ценой или слова, что их
   // нет. Та же фраза без суммы («цены туров — в планировщике») сметой не

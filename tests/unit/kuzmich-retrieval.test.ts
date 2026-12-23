@@ -18,6 +18,8 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 
 const CORE = readFileSync('lib/kuzmich/core.ts', 'utf8');
+/** Поиск мест ушёл из ядра в свой модуль 23.12; правила те же. */
+const PLACES = readFileSync('lib/kuzmich/place-knowledge.ts', 'utf8');
 const PROBE = readFileSync('app/api/cron/retrieval-probe/route.ts', 'utf8');
 const MIGRATION_RAW = readFileSync(
   'migrations/942_agent_route_knowledge_search_text.sql', 'utf8');
@@ -87,10 +89,20 @@ describe('индекс обязан совпасть с представлени
   });
 });
 
+describe('поиск мест берёт готовый индекс', () => {
+  it('выражение запроса совпадает с индексом мест символ в символ', () => {
+    const norm = (t: string) => t.replace(/\s+/g, ' ').replace(/\bp\./g, '').trim();
+    const index = MIGRATION.match(/idx_places_search_fts\s+ON places\s+USING GIN \((to_tsvector\('russian',[\s\S]*?\))\);/)?.[1] ?? '';
+    const query = PLACES.match(/const PLACE_TEXT = `([\s\S]*?)`;/)?.[1] ?? '';
+    expect(index).not.toBe('');
+    expect(norm(query)).toBe(norm(index));
+  });
+});
+
 describe('дефект 2: tsvector нельзя оборачивать в to_tsvector', () => {
   it('в живом пути Кузьмича обёртки нет', () => {
     expect(CORE).not.toMatch(/to_tsvector\(\s*'russian'\s*,\s*search_text\s*\)/);
-    expect(CORE).toMatch(/search_text @@ plainto_tsquery/);
+    expect(PLACES).not.toMatch(/to_tsvector\(\s*'russian'\s*,\s*(?:p\.)?search_text\s*\)/);
   });
 
   it('в пробе достижимости тоже нет — она падала той же ошибкой', () => {
@@ -105,6 +117,7 @@ describe('дефект 3: отказ не глушится и виден мод�
     // проглоченный молча, живёт незамеченным ровно столько, сколько прожил
     // поиск мест — полтора месяца.
     expect(CORE).not.toContain("} catch { return ''; }");
+    expect(PLACES).not.toMatch(/catch\s*(?:\(\w+\)\s*)?\{\s*(?:return[^;]*;)?\s*\}/);
   });
 
   it('каждый отказ живого контекста называет свой источник', () => {
@@ -118,24 +131,6 @@ describe('дефект 3: отказ не глушится и виден мод�
     expect(CORE).toMatch(/Не утверждай, что их нет/);
   });
 
-  it('отказ пишется в лог с кодом SQLSTATE', () => {
-    expect(CORE).toContain('[kuzmich] поиск мест не выполнен');
-    expect(CORE).toMatch(/code,/);
-  });
-
-  it('модели говорят «не смог», а не «ничего не нашлось»', () => {
-    // «Не нашлось» и «не смог посмотреть» — разные вещи, и во втором случае
-    // выдумывать координаты нельзя (§4.0).
-    expect(CORE).toContain('СПРАВОЧНИК МЕСТ НЕДОСТУПЕН');
-    expect(CORE).toMatch(/не смог проверить/);
-  });
-
-  it('пустой результат и отказ — разные ответы', () => {
-    // Ноль находок — пустая строка; отказ — предупреждение. Если их
-    // сравнять, «не нашлось» и «не смог посмотреть» снова станут одним.
-    expect(CORE).toContain("if (!results.length) return '';");
-    // lastIndexOf, а не indexOf: те же слова стоят в системном промпте выше.
-    const searchCatch = CORE.slice(CORE.lastIndexOf('МЕСТА ПО ЗАПРОСУ'));
-    expect(searchCatch.slice(0, 900)).toContain('СПРАВОЧНИК МЕСТ НЕДОСТУПЕН');
-  });
+  // Отказ поиска мест (лог с SQLSTATE, «не смог» вместо «не нашлось») и
+  // пустой результат судит вызов: tests/unit/kuzmich-place-knowledge.test.ts.
 });

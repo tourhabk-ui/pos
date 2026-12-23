@@ -47,6 +47,7 @@ import { tourPrice, type TourPrice } from '@/lib/kuzmich/tour-price';
 import { groupPriceNote, groupSizeNote, priceForAgent, priceForAgentOrSay, priceWithUnitWords } from '@/lib/tours/price-label';
 import { groupClaimConflictLine, groupClaimConflicts } from '@/lib/tours/description-conflicts';
 import { cardDuration } from '@/lib/tours/card-facts';
+import { tourDays } from '@/lib/tours/catalog-availability';
 import { calendarRangeOf, tourSeasonWords } from '@/lib/tours/season-words';
 import { tourCancellation, CANCELLATION_ASK_OPERATOR } from '@/lib/tours/cancellation-words';
 import { calendarDatesWhereSql } from '@/lib/tours/open-dates';
@@ -76,7 +77,9 @@ import { stripUngroundedDistanceClaims } from '@/lib/kuzmich/distance-guard';
 import { stripBannedAdvice } from '@/lib/kuzmich/banned-advice';
 import { KUZMICH_TOOLS, validateToolArgs } from '@/lib/kuzmich/tool-schemas';
 import { guardPlaceArgs } from '@/lib/kuzmich/place-arg-guard';
-import { searchOperatorAvailability } from '@/lib/telegram/operator-availability';
+import { findTurnPlaces, type PlaceKnowledge } from '@/lib/kuzmich/place-knowledge';
+import { turnToursBlock } from '@/lib/kuzmich/turn-tours';
+import { askedDates, askedDatesBlock } from '@/lib/kuzmich/asked-dates';
 import {
   ambiguityNote, choiceListAnswer, resolveSellerInText, resolveTourChoice, samePlaceOffersLine, sellerGenitive, sellerPageUrl,
   type TourCandidate, type TourChoice,
@@ -92,7 +95,6 @@ import { submitChatRequest } from '@/lib/kuzmich/chat-request-submit';
 import { type QuickReplies, tourPickButtons, parseTourPick, GUEST_BUTTONS, CONFIRM_BUTTONS, CANCEL_BUTTONS, PHONE_BUTTONS, isCorrection } from '@/lib/kuzmich/quick-replies';
 import { tourBookingFormPath, tourPath } from '@/lib/tours/tour-url';
 import { sendPdAlert } from '@/lib/notifications/pd-alert';
-import { containsPattern } from '@/lib/db/like';
 import { KUZMICH_KNOWLEDGE_SCOPE_SQL } from '@/lib/kuzmich/knowledge-scope';
 import { publicTourSql } from '@/lib/tours/public-visibility';
 import { tourPlaceStatus, tourPlaceStatusJoinSql, tourPlaceStatusLine, type TourPlaceRow } from '@/lib/safety/tour-place-status';
@@ -331,6 +333,12 @@ export interface CatalogTourEntry extends TourMatchEntry {
   /** Сезон тура (season_start/season_end) — для отбора по месяцу (21.11). */
   seasonStart?: string | null;
   seasonEnd?: string | null;
+  /** operator_tours.activity_type — для туров по вопросу хода (lib/kuzmich/turn-tours). */
+  activityType?: string | null;
+  /** Есть ли у тура будущие даты в календаре; false — дату подтверждает оператор. */
+  hasSchedule?: boolean;
+  /** Сколько дней занимает тур — тем же правилом, что бронь (`tourDays`). */
+  days?: number;
   /** Ключи порядка тура: правило 1в и компания для круга (get_tours). */
   order: OfferKeyInput & { partnerId: string | null };
 }
@@ -820,7 +828,9 @@ export async function loadTourCatalogEntries(): Promise<TourCatalog | null> {
       const line = `ID${r.id}: "${untrustedField(r.title, TITLE_MAX)}"${loc} ${cat} ${dur} ${price}${op}${seller}${slots}${nextDate}${brief}${details}`;
       // Указатель — из полей той же строки базы, не из напечатанной строки:
       // в ней имя компании и служебный текст (lib/search/tour-match).
-      entries.set(String(r.id), { line, price: tourPrice(r), ...tourMatchEntry(r), order: orderKey(r), seasonStart: r.season_start ?? null, seasonEnd: r.season_end ?? null });
+      entries.set(String(r.id), { line, price: tourPrice(r), ...tourMatchEntry(r), order: orderKey(r), seasonStart: r.season_start ?? null, seasonEnd: r.season_end ?? null,
+        activityType: r.activity_type ?? null, hasSchedule: r.has_schedule,
+        days: tourDays({ ...r, duration_type: r.duration_type ?? null, duration_hours: r.duration_hours ?? null }) });
       return line;
     });
 
@@ -923,131 +933,6 @@ export async function buildTourContext(): Promise<string> {
     '',
     enrichment,
   ].filter(Boolean).join('\n');
-}
-
-// ── Динамический поиск мест по запросу пользователя ─────────────────────────
-
-interface PlaceRow {
-  title: string;
-  description: string | null;
-  lat: string | null;
-  lng: string | null;
-  source_name: string | null;
-}
-
-export async function searchPlaceKnowledge(query: string): Promise<string> {
-  if (!query || query.length < 3) return '';
-  try {
-    const ftsQuery = query
-      .replace(/[^\wа-яёА-ЯЁ ]/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 100);
-
-    if (!ftsQuery) return '';
-
-    // FTS через GIN-индексы — без фильтра is_visible (1127/1258 записей is_visible=false, но имеют координаты)
-    // UNION: agent_route_knowledge (с координатами) + kamchatka_routes (описания с visitkamchatka.ru)
-    //
-    // Слияние через Reciprocal Rank Fusion (Roitman §16.3.3): ts_rank по разным
-    // tsvector'ам (search_text vs только title) НЕсравнимы напрямую — нельзя
-    // `ORDER BY rank` по объединению. Берём позицию внутри каждого источника
-    // (ROW_NUMBER) и сортируем по 1/(k+pos), k=60. Так топ-1 каждого источника
-    // получает наивысший приоритет, затем топ-2 и т.д.
-    const RRF_K = 60;
-    const { rows } = await pool.query<PlaceRow>(
-      `SELECT title, description, lat, lng, source_name
-       FROM (
-         (
-           SELECT title, description, lat::text AS lat, lng::text AS lng, source_name,
-                  ROW_NUMBER() OVER (
-                    ORDER BY ts_rank(search_text, plainto_tsquery('russian', $1)) DESC
-                  ) AS pos
-           FROM agent_route_knowledge
-           WHERE search_text @@ plainto_tsquery('russian', $1)
-             AND lat IS NOT NULL AND lat != 0
-           ORDER BY ts_rank(search_text, plainto_tsquery('russian', $1)) DESC
-           LIMIT 6
-         )
-         UNION ALL
-         (
-           SELECT title, description, NULL::text AS lat, NULL::text AS lng, source_name,
-                  ROW_NUMBER() OVER (
-                    ORDER BY ts_rank(to_tsvector('russian', title), plainto_tsquery('russian', $1)) DESC
-                  ) AS pos
-           FROM v_kamchatka_routes_api
-           WHERE to_tsvector('russian', title) @@ plainto_tsquery('russian', $1)
-             AND description IS NOT NULL
-           ORDER BY ts_rank(to_tsvector('russian', title), plainto_tsquery('russian', $1)) DESC
-           LIMIT 3
-         )
-       ) combined
-       ORDER BY 1.0 / (${RRF_K} + pos) DESC
-       LIMIT 8`,
-      [ftsQuery],
-    );
-
-    // Fallback ILIKE для коротких/транслитерированных запросов без FTS-хитов
-    let results = rows;
-    if (!results.length) {
-      const words = ftsQuery.split(/\s+/).filter(w => w.length > 3);
-      if (words.length) {
-        const conds = words.slice(0, 3).map((_, i) => `title ILIKE $${i + 1}`).join(' OR ');
-        const params = words.slice(0, 3).map(w => containsPattern(w));
-        const { rows: fb } = await pool.query<PlaceRow>(
-          `SELECT title, description, lat::text AS lat, lng::text AS lng, source_name
-           FROM agent_route_knowledge
-           WHERE (${conds}) AND lat IS NOT NULL AND lat != 0
-           ORDER BY updated_at DESC LIMIT 5`,
-          params,
-        );
-        results = fb;
-      }
-    }
-
-    if (!results.length) return '';
-
-    // Дедупликация по заголовку (UNION может давать дубли)
-    const titleSeen = new Set<string>();
-    const uniqueByTitle = results.filter(r => {
-      if (titleSeen.has(r.title)) return false;
-      titleSeen.add(r.title);
-      return true;
-    });
-
-    // Семантический дедуп: убираем записи с похожими описаниями (одно место из разных источников)
-    const semanticDeduped = deduplicateBySimilarity(
-      uniqueByTitle,
-      r => `${r.title} ${r.description ?? ''}`,
-      0.6,
-    );
-
-    const lines: string[] = [];
-    for (const r of semanticDeduped) {
-      const coords = r.lat && r.lng && parseFloat(r.lat) !== 0
-        ? ` | Координаты: ${parseFloat(r.lat).toFixed(6)}, ${parseFloat(r.lng).toFixed(6)}`
-        : '';
-      const desc = r.description ? ` — ${r.description.slice(0, 200)}` : '';
-      lines.push(`- ${r.title}${coords}${desc}`);
-      if (lines.length >= 6) break;
-    }
-
-    return `МЕСТА ПО ЗАПРОСУ (точные данные из базы):\n${lines.join('\n')}`;
-  } catch (err) {
-    // Пустой catch здесь стоил полутора месяцев немоты: запрос падал 42883 на
-    // КАЖДОМ вызове (to_tsvector от колонки типа tsvector), Кузьмич получал
-    // пустую строку и отвечал про безопасность по памяти модели. Отказ обязан
-    // называться отказом — и в логе, и В ПРОМПТЕ (§4.0).
-    const code = typeof err === 'object' && err !== null && 'code' in err
-      ? String((err as { code: unknown }).code) : 'нет кода';
-    console.error('[kuzmich] поиск мест не выполнен', {
-      code,
-      message: err instanceof Error ? err.message : String(err),
-    });
-    // Третий исход виден модели: «не нашлось» и «не смог посмотреть» — разные
-    // вещи, и во втором случае выдумывать координаты нельзя.
-    return 'СПРАВОЧНИК МЕСТ НЕДОСТУПЕН: свериться с базой не удалось. Не называй координаты, высоты и опасности по памяти — скажи, что не смог проверить, и предложи связаться с МЧС по 112.';
-  }
 }
 
 // ── Live Context: weather, news, MChS ────────────────────────────────────────
@@ -3507,20 +3392,20 @@ export async function kuzmichTurnFacts(question: string): Promise<KuzmichTurnFac
   // Сводка МЧС свой отказ говорит сама — «СВОДКА НЕДОСТУПНА» в тексте блока.
   const soft = (name: string, read: Promise<string>): Promise<string> =>
     read.catch((err: unknown) => { logSwallowedFailure('kuzmich', `данные хода: ${name}`, err); return ''; });
-  const [tourContext, placeCtx, routeCtx, availCtx, zoneWeather, legalCtx, mchsBlock] = await Promise.all([
+  const [tourContext, turnPlaces, routeCtx, toursCtx, zoneWeather, legalCtx, mchsBlock] = await Promise.all([
     soft('каталог', buildTourContext()),
-    soft('места', searchPlaceKnowledge(question)),
+    findTurnPlaces(question).catch((err: unknown): PlaceKnowledge => { logSwallowedFailure('kuzmich', 'данные хода: места', err); return { text: '', places: [] }; }),
     soft('маршруты', searchRoutes(question)),
-    soft('наличие', searchOperatorAvailability(question)),
+    soft('туры по вопросу', loadTourCatalogEntries().then((catalog) => turnToursBlock(question, catalog?.entries ?? null))),
     soft('погода зоны', getZoneWeatherForText(question)),
     soft('законы', searchLegislation(question)),
     mchsPromptBlock(),
   ]);
   return {
     tourContext: tourContext || '',
-    modules: kuzmichModulesFor(question, { placeFound: Boolean(placeCtx || routeCtx) }),
+    modules: kuzmichModulesFor(question, { placeFound: Boolean(turnPlaces.text || routeCtx) }),
     mchsBlock: mchsBlock || '',
-    facts: [placeCtx, travelFactsBlock(question), seasonFactsBlock(question), routeCtx, availCtx, zoneWeather, legalCtx]
+    facts: [askedDatesBlock(askedDates(question)), turnPlaces.text, travelFactsBlock([question, ...turnPlaces.places.map((p) => p.name)].join('\n')), seasonFactsBlock(question), routeCtx, toursCtx, zoneWeather, legalCtx]
       .filter(Boolean).join('\n\n'),
   };
 }
@@ -3819,12 +3704,12 @@ export async function aiChat(opts: {
   // Грейдер и синтез заметок получают ОРИГИНАЛЬНЫЙ ответ модели — без поправок
   // и блока 112, иначе boilerplate портит оценку и утекает в память бота.
   const claimRuns = usedAgentLoopAnswer ? toolRuns : null;
-  // Цена запасного ответа сверяется с ценой того тура, что он назвал (как на
-  // сайте, lib/ai/answer-tours): каталог лежит в его промпте.
-  const offerTours = usedAgentLoopAnswer ? null : await loadTourCatalogEntries()
+  // Цена сверяется с выводом инструментов и с ценой того тура, что назван (как
+  // на сайте, lib/ai/answer-tours): туры по вопросу лежат в данных хода.
+  const offerTours = await loadTourCatalogEntries()
     .then((catalog) => answerTours(answer, catalog))
     .then((t) => t.offerTours)
-    .catch((err: unknown) => { logSwallowedFailure('kuzmich', 'туры запасного ответа', err); return null; });
+    .catch((err: unknown) => { logSwallowedFailure('kuzmich', 'туры, названные в ответе', err); return null; });
   answer = checkAnswerPrices(answer, claimRuns, offerTours);
   const finished = finishKuzmichAnswer({
     surface: platform === 'max' ? 'max' : 'telegram',

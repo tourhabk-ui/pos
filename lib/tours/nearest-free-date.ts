@@ -199,6 +199,65 @@ export async function loadNearestFreeDates(tourIds: readonly (string | number)[]
   }
 }
 
+export type FreeDatesInWindow =
+  | { state: 'ok'; byId: Map<string, FreeDate[]> }
+  | { state: 'failed' };
+
+/** Дат одного тура в ответе `loadFreeDatesInWindow` — для строки, а не для календаря. */
+export const FREE_DATES_PER_TOUR = 5;
+
+/**
+ * Свободные даты уже отобранных туров внутри окна — тем же условием, что
+ * ближайшая свободная дата: «сегодня» по Камчатке, строка календаря жива,
+ * места по общей занятости. Шлюз витрины спрашивается и здесь: id приходят из
+ * каталога Кузьмича, а он живёт в памяти до трёх минут, и тур за это время
+ * могли снять (ревью безопасности 23.12). Тур без дат в окне и снятый —
+ * пустой список; отказ базы — `failed` и строка в логе (§4.0).
+ */
+export async function loadFreeDatesInWindow(
+  tourIds: readonly (string | number)[],
+  from: string,
+  to: string,
+): Promise<FreeDatesInWindow> {
+  const ids = [...new Set(tourIds.map((x) => String(x)).filter((x) => /^\d+$/.test(x)))];
+  const byId = new Map<string, FreeDate[]>(ids.map((id) => [id, []]));
+  if (ids.length === 0) return { state: 'ok', byId };
+  try {
+    const { rows } = await pool.query<{ id: string; date: string; free: number | string; vedar: boolean | null }>(
+      `SELECT ot.id::text AS id, d.date, d.free, d.vedar
+         FROM operator_tours ot
+         CROSS JOIN LATERAL (
+           SELECT ta_w.date::text AS date, ${freeSlotsSql('ta_w', 'ot', 'occ_w.taken')}::int AS free,
+                  (ta_w.slots_origin IS NOT DISTINCT FROM 'platform_capacity') AS vedar
+             FROM tour_availability ta_w
+             CROSS JOIN LATERAL (${occupiedOnDaySql({ booking: 'ob_w', day: 'ta_w.date', tourId: 'ta_w.operator_tour_id' })}) occ_w
+            WHERE ta_w.operator_tour_id = ot.id
+              AND ta_w.date >= GREATEST($2::date, (NOW() AT TIME ZONE 'Asia/Kamchatka')::date)
+              AND ta_w.date <= $3::date
+              AND COALESCE(ta_w.is_cancelled, false) = false
+              AND ta_w.deleted_at IS NULL
+              AND ${freeSlotsSql('ta_w', 'ot', 'occ_w.taken')} > 0
+            ORDER BY ta_w.date
+            LIMIT ${FREE_DATES_PER_TOUR}
+         ) d
+        WHERE ot.id = ANY($1::bigint[])
+          AND ${publicTourSql('ot')}
+        ORDER BY ot.id, d.date`,
+      [ids, from, to],
+    );
+    for (const r of rows) byId.get(String(r.id))?.push(freeDateOf(r));
+    return { state: 'ok', byId };
+  } catch (err) {
+    const code = (err as { code?: unknown })?.code;
+    console.error(
+      '[nearest-free-date] свободные даты в окне не прочитаны:',
+      typeof code === 'string' ? `SQLSTATE=${logText(code, 10)}` : 'SQLSTATE=нет',
+      logText(err instanceof Error ? err.message : err, 200),
+    );
+    return { state: 'failed' };
+  }
+}
+
 /**
  * Годы, на которые у туров витрины есть свободная дата, — по тому же
  * условию, что ближайшая свободная дата: от сегодняшнего дня по Камчатке

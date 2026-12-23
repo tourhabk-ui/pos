@@ -41,7 +41,7 @@ vi.mock('@/lib/ai/route-knowledge', async (importOriginal) => ({
   searchRoutes: vi.fn().mockResolvedValue(''),
 }));
 vi.mock('@/lib/services/ingest/legislation-importer', () => ({ searchLegislation: vi.fn().mockResolvedValue('') }));
-vi.mock('@/lib/telegram/operator-availability', () => ({ searchOperatorAvailability: vi.fn().mockResolvedValue('') }));
+vi.mock('@/lib/kuzmich/turn-tours', () => ({ turnToursBlock: vi.fn().mockResolvedValue('') }));
 // Контроль выхода — не предмет этого сторожа: сообщение до него не доходит.
 vi.mock('@/lib/kuzmich/watch-flow', () => ({
   handleWatchMessage: vi.fn().mockResolvedValue(false),

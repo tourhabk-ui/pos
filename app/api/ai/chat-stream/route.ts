@@ -369,9 +369,6 @@ export async function POST(request: NextRequest) {
               fullAnswer = '';
             }
           }
-          if (loopAnswered) {
-            fullAnswer = checkAnswerPrices(cleanAIResponse(fullAnswer), streamToolRuns);
-          }
           // Туры, названные в ответе модели, — ссылками на свои страницы, тем же
           // правилом, что /api/ai/chat (lib/ai/answer-tours).
           const toursOf = async (text: string): Promise<AnswerTours> => {
@@ -383,6 +380,12 @@ export async function POST(request: NextRequest) {
               return NO_ANSWER_TOURS;
             }
           };
+          let loopTours: AnswerTours | null = null;
+          if (loopAnswered) {
+            fullAnswer = cleanAIResponse(fullAnswer);
+            loopTours = await toursOf(fullAnswer);
+            fullAnswer = checkAnswerPrices(fullAnswer, streamToolRuns, loopTours.offerTours);
+          }
           // Ответ модели до сторожей — его оценивает грейдер, как на сайте.
           let modelAnswer = fullAnswer;
           // Данные хода, которыми обосновывается километраж.
@@ -398,10 +401,11 @@ export async function POST(request: NextRequest) {
               answer: fullAnswer,
               question: message.trim(),
               toolRuns: commercialHit ? catalogToolRuns(fullAnswer) : streamToolRuns,
+              offerTours: loopTours?.offerTours,
               context: turnContext,
               sos: false,
             });
-            fullAnswer = loopAnswered ? withTourLinks(finished.text, await toursOf(finished.text)) : finished.text;
+            fullAnswer = loopTours ? withTourLinks(finished.text, loopTours) : finished.text;
             flushWords(fullAnswer);
           } else {
             // OpenRouter-стрим открываем ЛЕНИВО — только когда мозг не ответил,

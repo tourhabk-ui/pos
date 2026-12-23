@@ -12,7 +12,7 @@
  * KERNEL_PG_TEST_URL=postgresql://user:pass@host/db. Без неё файл честно
  * пропускается — «не прогнано», а не «прошло».
  */
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { searchSql, searchParams } from '@/lib/mcp/connector-tools';
 import { placesSearchQuery, routesSearchQuery, parksSearchQuery } from '@/lib/search/geo-query';
 import { exactNameKey, placeNameOrAliasSearchSql, placeRankOrderSql } from '@/lib/places/name-match';
@@ -251,5 +251,91 @@ withPg('порядок мест у стража и get_place_info (placeRankOrde
   it('точный псевдоним — раньше вулкана, в чьём имени он стоит', async () => {
     expect((await rank('Пробная Падь Нижняя'))[0]).toBe(SPRING);
     expect((await rank('Падь Нижняя'))[0]).toBe(SPRING_VOLCANO);
+  });
+});
+
+// ── Места по вопросу Кузьмича (lib/kuzmich/place-knowledge, 23.12) ──────────
+//
+// Гость сайта 22.12 спросил «Горячие источники на выходные» и получил источники
+// за 180, 356 и 420 км: поиск требовал слово «выходные» в описании, не находил
+// и отдавал записи, которые правили последними. Запросы здесь ИСПОЛНЯЮТСЯ на
+// схеме прода; у всех проб имя с «Пробн», чужие места схемы ожиданий не решают.
+
+withPg('места по вопросу Кузьмича (lib/kuzmich/place-knowledge)', () => {
+  let pool: import('pg').Pool;
+  let find: typeof import('@/lib/kuzmich/place-knowledge').findTurnPlaces;
+  const saved = { url: process.env.DATABASE_URL, ssl: process.env.DATABASE_SSL };
+  const ours = (names: string[]) => names.filter((n) => n.startsWith('Пробн'));
+  const namedProbn = (names: string[]) => names.filter((n) => n.includes('Пробновск'));
+
+  beforeAll(async () => {
+    const { Pool } = await import('pg');
+    const dbUrl = await createTestDatabase(PG_URL, 'kuzmich_places_test');
+    pool = new Pool({ connectionString: dbUrl, max: 2 });
+    process.env.DATABASE_URL = dbUrl;
+    process.env.DATABASE_SSL = 'false';
+    vi.resetModules();
+    ({ findTurnPlaces: find } = await import('@/lib/kuzmich/place-knowledge'));
+    // Дальние правлены последними: прежний порядок поставил бы их первыми.
+    await pool.query(
+      `INSERT INTO places (id, name, description, lat, lng, location_type, is_visible, coord_source, slug, updated_at) VALUES
+         ('kp-near', 'Пробные ближние источники', NULL, 52.83, 158.13, 'hot_spring', TRUE, 'external', 'probnye-blizhnie', '2020-01-01'),
+         ('kp-mid', 'Пробные средние источники', 'Горячая вода у дороги.', 53.32, 157.53, 'hot_spring', TRUE, 'external', NULL, '2020-01-01'),
+         ('kp-far', 'Пробные дальние источники', 'Горячие источники на выходные мечты.', 56.7, 157.5, 'hot_spring', TRUE, 'external', NULL, NOW()),
+         ('kp-rough', 'Пробные грубые источники', NULL, 53.0, 158.6, 'hot_spring', TRUE, 'placeholder', NULL, NOW()),
+         ('kp-hidden', 'Пробные скрытые источники', 'Горячие источники.', 53.0, 158.6, 'hot_spring', FALSE, 'external', NULL, NOW()),
+         ('kp-volcano', 'Вулкан Пробновский', NULL, 53.2, 158.8, 'volcano', TRUE, 'external', NULL, NOW()),
+         ('kp-cabin', 'Аппарель Пробновская', NULL, 53.2, 158.7, 'other', TRUE, 'external', NULL, NOW()),
+         ('kp-word', 'Пробная стоянка', 'Рядом вулкан.', 53.2, 158.9, 'other', TRUE, 'external', NULL, NOW())`,
+    );
+    await pool.query(
+      `INSERT INTO kamchatka_routes (id, category, title, description, is_visible) VALUES
+         (gen_random_uuid(), 'trekking', 'Восхождение на вулкан Пробновский', 'Подъём к кратеру.', TRUE),
+         (gen_random_uuid(), 'trekking', 'Старая тропа на вулкан Пробновский', 'Скрытая запись.', FALSE)`,
+    );
+  }, 300_000);
+
+  afterAll(async () => {
+    const { pool: appPool } = await import('@/lib/db-pool');
+    await (appPool as unknown as { end?: () => Promise<void> }).end?.();
+    await pool?.end().catch(() => undefined);
+    process.env.DATABASE_URL = saved.url;
+    process.env.DATABASE_SSL = saved.ssl;
+    vi.resetModules();
+  });
+
+  it('вид мест на выходные — от ближних к дальним, скрытого нет, у заглушки нет расстояния', async () => {
+    const { text, places } = await find('Горячие источники на выходные');
+    expect(ours(places.map((p) => p.name))).toEqual([
+      'Пробные ближние источники', 'Пробные средние источники', 'Пробные дальние источники', 'Пробные грубые источники',
+    ]);
+    const line = (name: string) => text.split('\n').find((l) => l.startsWith(`- ${name}`)) ?? '';
+    expect(line('Пробные ближние источники')).toMatch(/от Петропавловска 40 км по прямой/);
+    expect(line('Пробные ближние источники')).toContain('/places/probnye-blizhnie');
+    expect(line('Пробные ближние источники')).toContain('статус не рассчитан');
+    expect(line('Пробные грубые источники')).not.toMatch(/\d+ км|координаты \d/);
+    expect(text).not.toContain('скрытые');
+  });
+
+  it('имя в косвенном падеже находит место, и слово вида поднимает его над случайным', async () => {
+    const { places } = await find('Хочу завтра на Пробновского вулкана склон, что взять?');
+    // По алфавиту раньше стоит «Аппарель Пробновская»: выше вулкан ставит слово «вулкан».
+    expect(namedProbn(places.map((p) => p.name))).toEqual(['Вулкан Пробновский', 'Аппарель Пробновская']);
+  });
+
+  it('все слова вопроса нашлись — место и маршрут с описанием, скрытого маршрута нет', async () => {
+    const { text, places } = await find('Расскажи про вулкан Пробновский');
+    expect(places.map((p) => p.name)).toEqual(['Вулкан Пробновский']);
+    expect(text).toContain('- маршрут «Восхождение на вулкан Пробновский» — Подъём к кратеру.');
+    expect(text).not.toContain('Старая тропа');
+  });
+
+  it('ничего не нашлось — пусто, а не отказ справочника', async () => {
+    expect(await find('такогоместанебывает')).toEqual({ text: '', places: [] });
+  });
+
+  it('вопрос не о местах и пустой каталог вида — пусто, а не чужие места', async () => {
+    expect((await find('Спасибо, до завтра!')).places).toEqual([]);
+    expect((await find('Есть ли тут пещеры?')).places.every((p) => !p.name.startsWith('Пробн'))).toBe(true);
   });
 });
