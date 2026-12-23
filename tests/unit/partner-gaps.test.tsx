@@ -37,6 +37,19 @@ describe('дыры каталога', () => {
     expect(gaps.some((g) => g.shelf === 'stay_zone' || g.shelf === 'service')).toBe(false);
   });
 
+  it('район без туров — дыра; в южной зоне жильё не ждём', () => {
+    const gaps = buildGaps({ tours: [tour('a', 'rafting', true, 'avachinsky')], stays: [], services: null, demand: [] });
+    expect(gaps.find((g) => g.shelf === 'tour_zone' && g.key === 'commander')?.reason).toBe('none');
+    expect(gaps.filter((g) => g.shelf === 'stay_zone').map((g) => g.key).sort()).toEqual(['avachinsky', 'eastern', 'northern', 'western']);
+  });
+
+  it('витрина пуста — сбой входа, а не «нет ни одного вида»', async () => {
+    db({ tours: [] });
+    const r = await loadCatalogGaps();
+    expect(r.failures).toEqual(['туры (на витрине нет ни одного)']);
+    expect(r.gaps.some((g) => g.shelf === 'tour_type' || g.shelf === 'tour_zone')).toBe(false);
+  });
+
   it('спрос не прочитался — «не прочитан», а не ноль; предложение остаётся', async () => {
     db({ tours: [tour('a', 'rafting')], demand: new Error('нет связи') });
     const r = await loadCatalogGaps();

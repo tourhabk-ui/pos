@@ -63,6 +63,17 @@ withPg('дыры каталога', () => {
     expect(type(r, 'fishing')?.reason).toBe('one_company');
   });
 
+  it('снаряжение, которого нет в наличии, предложением не считается', async () => {
+    await pool.query('DELETE FROM gear_items');
+    await pool.query(
+      `INSERT INTO gear_items (partner_id, name, category, price_per_day, quantity, available_quantity, is_active, moderation_status)
+       VALUES ($1::uuid, 'Палатка', 'camping', 500, 1, 0, TRUE, 'approved')`, [A]);
+    const gear = async () => (await load()).gaps.find((g) => g.key === 'gear')?.companies;
+    expect(await gear()).toBe(0);
+    await pool.query('UPDATE gear_items SET available_quantity = 1');
+    expect(await gear()).toBe(1);
+  });
+
   it('журнал пуст — «не измерен»; со спросом — число, и спрошенное стоит первым', async () => {
     expect(type(await load(), 'diving')?.demand).toEqual({ state: 'not_measured' });
     await pool.query(

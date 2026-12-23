@@ -22,8 +22,8 @@ import { publicPartnerSql } from '@/lib/partners/test-profile';
 import { HAS_ACTIVE_RENTAL_OFFERS_SQL } from '@/lib/rental/rental';
 import { ACTIVITY_LABELS, activityLabel, canonicalActivity } from '@/lib/tours/labels';
 import { activityTypesForQuery } from '@/lib/search/tour-query-match';
-import { placeZoneLabel } from '@/lib/search/places-facets';
-import { ZONE_NAMES } from '@/lib/planner/constants';
+import { PLACE_ZONE_OPTIONS, placeZoneLabel } from '@/lib/search/places-facets';
+import { ZONE_IDS, ZONE_NAMES } from '@/lib/planner/constants';
 
 export const GAP_DAYS = 30;
 
@@ -88,7 +88,7 @@ export const SERVICE_SUPPLY_SQL = `
              AND EXISTS (SELECT 1 FROM transfer_charter_prices c WHERE c.partner_id = p.id AND c.is_active)) AS transfers,
          (SELECT COUNT(*)::int FROM partners p
            WHERE ${publicPartnerSql('p')} AND p.slug IS NOT NULL AND ${HAS_ACTIVE_RENTAL_OFFERS_SQL('p')}) AS car_rental,
-         (SELECT COUNT(DISTINCT gi.partner_id)::int FROM gear_items gi WHERE ${publicGearSql('gi')}) AS gear`;
+         (SELECT COUNT(DISTINCT gi.partner_id)::int FROM gear_items gi WHERE ${publicGearSql('gi')} AND gi.available_quantity > 0) AS gear`;
 
 export const DEMAND_SQL = `
   SELECT tool, CASE WHEN tool = 'get_tours' AND arg_key = 'activity_type' THEN arg_value END AS want, COUNT(*)::int AS calls
@@ -175,14 +175,16 @@ export function buildGaps(input: {
     const kinds = Object.keys(ACTIVITY_LABELS).filter((k) => !NOT_A_TOUR_KIND.has(k));
     const present = tours.map(typeOf).filter((t): t is string => t !== null && t !== 'other');
     gaps.push(...tourGaps('tour_type', [...kinds, ...present], tours, typeOf, (k) => activityLabel(k), demandByType(demand)));
-    const zones = tours.map((r) => r.zone).filter((z): z is string => z !== null);
+    // Районы — те же, что в фильтре каталога: район без единого тура тоже дыра.
+    const zones = [...PLACE_ZONE_OPTIONS.map((o) => o.value), ...tours.map((r) => r.zone).filter((z): z is string => z !== null)];
     gaps.push(...tourGaps('tour_zone', zones, tours, (r) => r.zone, placeZoneLabel, () => NOT_MEASURED));
   }
   if (stays) {
-    for (const [key, label] of Object.entries(ZONE_NAMES)) {
+    // Зоны жилья, а не планера: в южной жильё не заводится (CHECK 1031).
+    for (const key of ZONE_IDS) {
       const s = stays.find((r) => r.zone === key);
       const reason = gapReason(s?.companies ?? 0, s?.offers ?? 0);
-      if (reason) gaps.push({ shelf: 'stay_zone', key, label, offers: s?.offers ?? 0, companies: s?.companies ?? 0, reason, demand: NOT_MEASURED });
+      if (reason) gaps.push({ shelf: 'stay_zone', key, label: ZONE_NAMES[key], offers: s?.offers ?? 0, companies: s?.companies ?? 0, reason, demand: NOT_MEASURED });
     }
   }
   if (services) {
@@ -215,12 +217,15 @@ export async function loadCatalogGaps(days: number = GAP_DAYS): Promise<CatalogG
     measure('трансферы и прокат', failures, async () => (await pool.query<{ transfers: number; car_rental: number; gear: number }>(SERVICE_SUPPLY_SQL)).rows[0]),
     measure('спрос', failures, async () => (await pool.query<DemandRow>(DEMAND_SQL, [days])).rows),
   ]);
+  // Ноль туров — отказ входа, а не «нет ни одного вида» (§4.0).
+  const noTours = tours !== null && tours.length === 0;
+  if (noTours) failures.push('туры (на витрине нет ни одного)');
   return {
     days,
     tours: tours?.length ?? null,
     toursWithoutZone: tours ? tours.filter((t) => t.zone === null).length : null,
     staysWithoutZone: stays ? stays.filter((s) => s.zone === null).reduce((n, s) => n + s.offers, 0) : null,
-    gaps: buildGaps({ tours, stays, services, demand }),
+    gaps: buildGaps({ tours: noTours ? null : tours, stays, services, demand }),
     failures,
   };
 }
