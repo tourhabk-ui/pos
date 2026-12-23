@@ -29,12 +29,17 @@ const PRICE_RE =
 // инструмента такое предложение затиралось целиком.
 const NOT_MONEY_AFTER = '(?![\\d\\s\\u00a0]*(?:(?:до|[–—-])[\\d\\s\\u00a0]+)?(?:лет|год|дн|день|недел|час|ч(?![а-яё])|км|килом|м(?![а-яё])|метр|шаг|кг|литр|градус|г(?![а-яё])|чел|человек|турист|гост|участник|мест|°|%|раз|ночей|ноч|сут))';
 const CURRENCY = '(?:₽|руб(?:л[а-яё]*)?|yuan|cny|usd|eur|¥|\\$|€)(?![а-яё])';
-const IN_THOUSANDS = '\\d{1,3}(?:[.,]\\d)?\\s*тыс(?:яч[а-яё]*|\\.)?(?![а-яё])';
+const TO = '\\s*(?:до(?![а-яё])|[–—-])\\s*';
+const UP_TO_999 = '\\d{1,3}(?:[.,]\\d)?';
+/** «15 тысяч», «от 10 до 15 тысяч». */
+const IN_THOUSANDS = `(?:${UP_TO_999}${TO})?${UP_TO_999}\\s*тыс(?:яч[а-яё]*|\\.)?(?![а-яё])`;
 /**
  * Сумма, которой не узнаёт PRICE_RE: «цена 9000», «от 9 000», «15 тысяч рублей».
  * Без знака рубля — от трёх знаков, иначе это дата или счёт дней («цена 27 декабря», «стоимость 3 дня»).
  */
-const BARE_SUM = '(?:\\d{1,3}(?:[\\s\\u00a0]\\d{3})+|\\d{3,})(?!\\d)';
+const ONE_BARE = '(?:\\d{1,3}(?:[\\s\\u00a0]\\d{3})+|\\d{3,})(?!\\d)';
+/** «9 000», «от 9 000 до 15 000». */
+const BARE_SUM = `${ONE_BARE}(?:${TO}${ONE_BARE})?`;
 const PLAIN_PRICE_RE = new RegExp(
   `(?<![а-яё])(?:цена|стоимость|стоит|стоят|от)\\s*[:—–-]?\\s*(?:от\\s+)?`
   + `(?:${IN_THOUSANDS}${NOT_MONEY_AFTER}(?:\\s*${CURRENCY})?|${BARE_SUM}${NOT_MONEY_AFTER}(?![\\d\\s\\u00a0]*${CURRENCY}))`
@@ -73,12 +78,25 @@ function amountsIn(text: string): string[] {
   return found;
 }
 
-/** Суммы без знака рубля: где в тексте число и сколько это. */
-const plainSumsIn = (text: string): Array<{ m: RegExpExecArray; at: number; amount: string }> =>
+/** Сумма и место фразы, которую она займёт: у диапазона фраза на обе границы одна. */
+interface SaidSum { start: number; end: number; at: number; amount: string }
+
+const FIRST_OF_RANGE_RE = new RegExp(`^(${UP_TO_999})(?=${TO}${UP_TO_999}\\s*тыс)`, 'i');
+const TO_RE = new RegExp(`^${TO}`, 'i');
+
+/** Суммы без знака рубля: «цена 9000», «от 10 до 15 тысяч» — две. */
+const plainSumsIn = (text: string): SaidSum[] =>
   [...text.matchAll(PLAIN_PRICE_RE)].flatMap((m) => {
-    const at = m.index + m[0].search(/\d/);
-    const sum = sumAtStart(text.slice(at));
-    return sum ? [{ m, at, amount: String(sum.amount) }] : [];
+    const end = m.index + m[0].length;
+    const first = m.index + m[0].search(/\d/);
+    const low = FIRST_OF_RANGE_RE.exec(text.slice(first, end));
+    const sum = low ? { amount: Math.round(Number(low[1]!.replace(',', '.')) * 1000), length: low[0].length } : sumAtStart(text.slice(first, end));
+    if (!sum) return [];
+    const joint = TO_RE.exec(text.slice(first + sum.length, end));
+    const second = first + sum.length + (joint?.[0].length ?? 0);
+    const high = joint ? sumAtStart(text.slice(second, end)) : null;
+    return [{ at: first, amount: sum.amount }, ...(high ? [{ at: second, amount: high.amount }] : [])]
+      .map(({ at, amount }) => ({ start: m.index, end, at, amount: String(amount) }));
   });
 
 /** Нижняя граница «5 000–7 000 ₽»: знак рубля стоит только у верхней. */
@@ -151,7 +169,7 @@ const OFFER_SEATS_LINE = `наличие мест ${OFFER_HONEST_LINE}`;
 /** К ответу, где о местах сказано словами, которых проверка не знает: фраза остаётся, а чего мы не знаем — названо. */
 export const OFFER_SEATS_NOTE = 'Есть ли свободные места, подтвердит оператор.';
 /** «Мест:» на одной строке, число на следующей — одно утверждение. */
-const SEATS_LABEL_RE = /((?<![а-яё])(?:мест|свободн[а-яё]*\s+мест[ао]?)\s*:)[ \t]*\n\s*(?=\d{1,3}(?!\d|\)|\.[ \t]*\S))/gi;
+const SEATS_LABEL_RE = /((?<![а-яё])(?:мест|свободн[а-яё]*\s+мест[ао]?)\s*:)[ \t]*\n\s*(?=\d{1,5}(?!\d|\)|\.[ \t]*\S))/gi;
 /** Ответ уже говорит, что места подтверждает оператор. О цене или дате — не считается. */
 const SEATS_NAMED_RE =
   /(?:наличи[а-яё]*|свободн[а-яё]*|доступн[а-яё]*)\s+мест|(?<!(?<![а-яё])(?:до|от|у|к|с|из|около|возле|эт[а-яё]+|[а-яё]+(?:ые|ие|ых|их))\s)(?<![а-яё])мест[ао]?(?![а-яё])/i;
@@ -162,7 +180,7 @@ const OFFER_PRICE_SENTENCE = `Цену ${OFFER_HONEST_LINE}.`;
 
 /** Единица сразу за суммой. */
 const SUM_UNIT = '(?:\\s*(?:\\/\\s*)?(?:за|с|на)?\\s*(?:чел(?:овека|\\.)?|человек|группу|группа|день|сутки|ночь|тур|персону)(?![а-яё]))?(?:\\s*(?:в|за)\\s+(?:день|сутки))?';
-const SUM_UNIT_RE = new RegExp(`^${SUM_UNIT}`, 'i');
+const SUM_UNIT_RE = new RegExp(`^(?=\\s*(?:\\/|(?:за|с|на)\\s))${SUM_UNIT}`, 'i');
 /** Цена вместе со своими словами: «от», «около», «стоит», единица после. */
 const PRICE_PHRASE_RE = new RegExp(
   `(?:(?:стоит|стоят|стоимость|цена|по\\s+цене)[\\s:—–-]*)?(?:(?:от|около|примерно|~|≈)\\s*)?${PRICE_RE.source}`
@@ -178,10 +196,12 @@ const AFTER_SUM = /^(?:(?!\s+(?:и|а|или|но|and|or|but)\s)[^,;.!?()|«—�
 function replaceUnbackedPrices(sentence: string, evidence: string, tourSum: TourSum | null): string {
   const have = sumsOf(evidence);
   // Фраза шире самой суммы: в ней и «от», и единица. Место суммы — внутри неё.
-  const phrases = [...sentence.matchAll(PRICE_PHRASE_RE)].map((m) => ({ m, at: m.index + m[0].indexOf(m[1]!), amount: normalizeAmount(m[1]!) }));
-  const sums = [...phrases, ...plainSumsIn(sentence)].sort((a, b) => a.at - b.at).map(({ m, at: start, amount }) => {
-    const check = tourSum?.(start) ?? NOT_BACKED;
-    return { m, own: check.own, backed: check.backed || have.has(amount), same: amount === String(check.own?.amount) };
+  const phrases = [...sentence.matchAll(PRICE_PHRASE_RE)].map((m): SaidSum => ({
+    start: m.index, end: m.index + m[0].length, at: m.index + m[0].indexOf(m[1]!), amount: normalizeAmount(m[1]!),
+  }));
+  const sums = [...phrases, ...plainSumsIn(sentence)].sort((a, b) => a.at - b.at).map(({ start, end, at: place, amount }) => {
+    const check = tourSum?.(place) ?? NOT_BACKED;
+    return { start, end, own: check.own, backed: check.backed || have.has(amount), same: amount === String(check.own?.amount) };
   });
   // Речь об одном туре (другой — в своей части: scope.cuts), и цена его звучит один
   // раз: верная сумма, иначе то же число с лишним словом рядом, иначе сумма сразу за
@@ -192,12 +212,11 @@ function replaceUnbackedPrices(sentence: string, evidence: string, tourSum: Tour
   let out = '';
   let at = 0;
   for (const sum of sums) {
-    const { m } = sum;
-    if (sum.backed || m.index < at) continue;
+    if (sum.backed || sum.start < at) continue;
     const words = sum === place ? sum.own?.words : null;
-    out += sentence.slice(at, m.index);
-    at = m.index + m[0].length;
-    at += SUM_UNIT_RE.exec(sentence.slice(at))![0].length;
+    out += sentence.slice(at, sum.start);
+    at = sum.end;
+    at += SUM_UNIT_RE.exec(sentence.slice(at))?.[0].length ?? 0;
     if (words) {
       at += AFTER_SUM.exec(sentence.slice(at))![0].trimEnd().length;
       out = out.replace(/(^|\s)(?:за|по|в)\s+$/i, '$1');

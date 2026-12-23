@@ -90,10 +90,15 @@ describe('guardOfferClaims', () => {
     expect(guardOfferClaims('Тур стоит 15 000 ₽, а для детей цена 3000.', runs).text).toBe('Тур стоит 15 000 ₽, а для детей — цену не подтверждаю, данных нет — уточнит оператор.');
     expect(guardOfferClaims('Тур стоит 15 000 ₽, для группы — 40 тысяч рублей.', runs).text).not.toContain('40');
     expect(guardOfferClaims('Детям цена 3000, взрослым 15 500 ₽.', runs).text).not.toMatch(/3000|15 500/);
+    expect(guardOfferClaims('Детям 3 000 ₽, цена 9000 тур по морю.', runs).text).toContain('тур по морю');
     const range: ToolRun[] = [{ name: 'make_trip_plan', producedData: true, output: 'Бюджет от 5 000 до 7 000 ₽, жильё 2 000–3 000 ₽' }];
     for (const claim of ['Бюджет от 5 000 до 7 000 ₽.', 'Жильё 2 000–3 000 ₽.', 'Жильё от 2 000 до 3 000 ₽.', 'Бюджет от 5 до 7 тысяч рублей.']) expect(guardOfferClaims(claim, range).text).toBe(claim);
     expect(guardOfferClaims('Бюджет от 4 000 до 7 000 ₽.', range).text).not.toContain('4 000');
     for (const claim of ['Цена от 5 000 до 9 000 ₽.', 'Цена от 4 000 до 9 000 ₽.', 'Цена 5 000–9 000 ₽.', 'От 4 000 до 9 000 ₽.']) expect(guardOfferClaims(claim, range).text).toBe(`Цену ${OFFER_HONEST_LINE}.`);
+    for (const claim of ['Цена от 15 000 до 90 000.', 'Цена 15 000–90 000.', 'Цена от 15 000 до 90 000 рублей.', 'Цена от 1 до 15 тысяч рублей.', 'Стоит 1–15 тысяч.', 'От 15 до 90 тысяч за человека.']) {
+      expect(guardOfferClaims(claim, runs).text, claim).toBe(`Цену ${OFFER_HONEST_LINE}.`);
+    }
+    for (const claim of ['Бюджет от 5 до 7 тысяч.', 'Цена от 5 000 до 7 000.', 'Цена 2–3 тысячи рублей.', 'Подъём от 2 до 3 тысяч метров.', 'Ходьбы от 500 до 900 метров.']) expect(guardOfferClaims(claim, range).text, claim).toBe(claim);
     expect(guardOfferClaims('Стоимость 15 000 за человека, 60 000 за группу.', runs).text).not.toContain('60 000');
     expect(guardOfferClaims('Выходит 40 тысяч за группу.', runs).text).toBe(`Цену ${OFFER_HONEST_LINE}.`);
     for (const claim of ['Цена 15000.', 'Стоимость — 15 000.', 'Тур стоит 15 000.', 'Цена от 15 000, дату уточнит оператор.', 'Цена 15 тысяч.', '15 тысяч рублей с человека.', 'Подъём от 1500 метров.', 'Группы от 100 до 150 человек.', 'Собираем группу от 100 туристов.', 'Звоните: 8 900 000 00 00.', 'Тур 15 000 за человека.', 'Высоты от 500 до 900 метров.', 'Высота от 3 тысяч метров.', 'Вулкану 10 тысяч лет.', 'Цена указана за человека.', 'От 5 лет.']) {

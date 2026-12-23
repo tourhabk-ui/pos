@@ -103,7 +103,8 @@ function unitsIn(text: string): Said[] | null {
   let said: Said[] = [];
   while (rest) {
     const sum = sumAtStart(rest);
-    if (sum) {
+    // «Группа 100 человек», «2026» — число, а не другая сумма.
+    if (sum && (!PLAIN.test(rest) || RUBLES.test(rest) || /^\s*(?:\/|(?:за|с|на)\s)/i.test(rest.slice(sum.length)))) {
       const tail = rest.slice(sum.length);
       const gap = FILLER.exec(tail)?.[0].length ?? 0;
       rest = tail.slice(gap + (unitAt(tail.slice(gap))?.length ?? 0));

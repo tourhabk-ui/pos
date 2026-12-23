@@ -21,7 +21,7 @@
  * Дата сверяется: сведения о 27 декабря не подтверждают мест на 28-е. К какому
  * туру относится число, модуль не судит.
  */
-import { daysIn, daysMeet, daysOfClaim, eachDay, type DaySpan } from '@/lib/kuzmich/seat-dates';
+import { daysIn, daysMeet, daysOfClaim, daysSaid, eachDay, type DaySpan } from '@/lib/kuzmich/seat-dates';
 
 export interface SeatClaim {
   start: number;
@@ -248,7 +248,7 @@ const DESCRIBED_RE = /^(?:\s+[а-яё]+){0,3}\s+[а-яё]{2,}(?:ые|ие)(?![а
 
 const NOT_WORD = '(?<![а-яё])(?:нет|не(?!\\s+(?:подтвержд|гарантир|обеща|утвержда|закреп)))(?![а-яё])';
 /** «На 27 декабря ни одного места», «запись закрыта». */
-const NO_ONE = '(?<![а-яё])ни\\s+одного\\s+(?:свободного\\s+)?места(?=\\s*(?:$|[.,;!?)]))';
+const NO_ONE = '(?<![а-яё])ни\\s+одного\\s+(?:свободного\\s+)?места(?=\\s*(?:$|[.;!?)]|,(?!\\s*(?:где|куда|откуда|(?:[а-яё]{1,3}\\s+)?котор))))';
 const SHUT = '(?<![а-яё])(?:запись|набор|бронирование)\\s+(?:уже\\s+)?закрыт[аоы]?(?![а-яё])';
 const DENIED_RE = new RegExp(`(?<![а-яё])мест(?![а-яё])[^.,;:!?]{0,40}${NOT_WORD}|${NOT_WORD}[^.,;:!?]{0,40}(?<![а-яё])мест(?![а-яё])|${NO_ONE}|${SHUT}`, 'i');
 /** «Мест … нет» оборотом, которого список не знает. С ним могут спорить и сведения о свободных местах (`open`). */
@@ -272,7 +272,7 @@ export function seatHint(sentence: string, evidence: string, silent = false): bo
   if (seatClaims(sentence).length > 0) return false;
   const facts = seatFacts(evidence);
   if (deniesSeats(sentence, facts.on([]).open)) return true;
-  if (onEveryDay(daysIn(sentence), (days) => facts.on(days).open)) return false;
+  if (onEveryDay(daysSaid(sentence), (days) => facts.on(days).open)) return false;
   if (TABLE_HEAD_RE.test(sentence)) return true;
   const asked = silent && facts.on([]).none;
   if (!asked && !ABOUT_TOUR_RE.test(sentence)) return false;
@@ -321,7 +321,7 @@ const factDays = (text: string): DaySpan[] => (/\|\s*мест:/.test(text)
 /** Что о местах сказали инструменты — о данных днях или о любых. Строка без даты говорит о любом дне. */
 function seatFacts(evidence: string): { on: (days: readonly DaySpan[]) => SeatFacts } {
   const parts = evidence.toLowerCase().replace(NOT_FACT_RE, '…').replace(OTHER_DAY_RE, '').split(FACT_END_RE).map((text) => {
-    const found = (re: RegExp): number[] => [...text.matchAll(re)].map((m) => Number(m[1]));
+    const found = (re: RegExp): number[] => [...text.matchAll(re)].map((m) => Number(m[1]!.replace(/\s/g, '')));
     const known = COUNT_RES.flatMap(found);
     return {
       days: factDays(text), known, bare: found(BARE_IN_OUTPUT_RE), open: OPEN_RE.test(text) || known.some((n) => n > 0), none: NONE_RE.test(text),
