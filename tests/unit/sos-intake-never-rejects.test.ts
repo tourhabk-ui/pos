@@ -285,6 +285,24 @@ describe('ретрансляция через соседний телефон', 
     expect(rows()).toHaveLength(1);
   });
 
+  it('потолок ложных тревог — по адресу отправителя, какие бы номера он ни менял', async () => {
+    const changing: Array<() => Record<string, unknown>> = [
+      () => ({ relayed_by: 'один' }), () => ({ relayed_by: id() }), () => ({ relayed_by: 'один', origin_device: id() }), () => ({ sos_id: 'x' }),
+    ];
+    for (const [i, extra] of changing.entries()) {
+      m.db.mockClear();
+      const statuses: number[] = [];
+      for (let k = 0; k < 40; k += 1) {
+        const res = await relay(new NextRequest('https://vedarai.ru/api/mesh/sos-relay', {
+          method: 'POST', headers: { 'x-forwarded-for': `192.0.2.${200 + i}` }, body: JSON.stringify({ sos_id: id(), sos: GOOD, ...extra() }),
+        }));
+        statuses.push(res.status);
+      }
+      expect(rows(), String(i)).toHaveLength(30);
+      expect(statuses.slice(30).every((s) => s === 429), String(i)).toBe(true);
+    }
+  });
+
   it('копия того же сигнала по-прежнему одна — и с длинным номером', async () => {
     for (const same of [id(), `${id()}${id()}${id()}`]) {
       m.db.mockClear();

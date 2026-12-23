@@ -110,7 +110,9 @@ export async function POST(request: NextRequest) {
   // 3. Форвард в канонический SOS-роут от имени ПОСТРАДАВШЕГО (синтетический
   //    IP из его device id): rate-limit канона остаётся per-жертва.
   //    Устройство не названо — ключ от самого сигнала, а не от ретранслятора:
-  //    он один на всех, кого он передаёт.
+  //    он один на всех, кого он передаёт. От ложных тревог relayed_by в ключе не
+  //    защищал: его, как и origin_device, пишет отправитель. Потолок держит
+  //    relayLimiter выше — 30 разных сигналов за 10 минут с одного адреса.
   const victimKey = syntheticVictimIp(origin_device || sosKey || randomUUID());
   const forwardBody = JSON.stringify({
     lat:           sos.lat ?? undefined,
