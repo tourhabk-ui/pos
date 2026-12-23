@@ -22,7 +22,7 @@ import {
   appendOfferingFlags, formatWarningBlock, isOfferingNote, offeringSentence, roadBannerTitle, UNKNOWN_SPEAKER,
   warningDigest, warningSpeaker, warningsFromBlock, warningsFromRows, type AlertWarningRow,
 } from '@/lib/safety/mchs-bulletin';
-import { classifyMessage } from '@/lib/services/safety/seismic-parser';
+import { classifyMchsItems, classifyMessage } from '@/lib/services/safety/seismic-parser';
 
 const KBGS_ROW: AlertWarningRow = {
   alert_type: 'volcanic_eruption', title: 'Извержение вулкана Шивелуч — высота 5.7 км', volcano_name: 'Шивелуч',
@@ -98,6 +98,26 @@ describe('строка под ответом и на дне плана', () => {
     // Заголовок строке без заголовка пишет то же правило: пересказ читает его первым.
     expect(roadBannerTitle('В Елизовском округе дорога не закрыта, проезд ограничен.')).toBe('Елизовск: проезд ограничен');
     expect(roadBannerTitle('В Мильковском округе дорога закрыта.')).toBe('Мильковск: проезд закрыт');
+    // Слова о проезде в тексте нет — заголовок его не сочиняет.
+    for (const said of [
+      'В Мильковском округе дорога пока не закрыта.', 'В Мильковском округе дорога закрыта не будет.',
+      'В Мильковском округе движение без ограничений.', 'В Мильковском округе ограничения движения сняты.',
+      'В Мильковском округе размыв дороги, образовался овраг.',
+    ]) {
+      expect(roadBannerTitle(said)).toBeNull();
+      expect(road('Дорожная обстановка', said)).toMatch(/^МЧС: проезд — Мильковск/);
+    }
+    // В ленте такая строка называется словами источника, а не «проезд ограничен».
+    const titles = (text: string) => classifyMchsItems('vk.com/mchs_kamchatka/9', '', text, '2026-12-23T00:00:00Z', 'https://vk.com/mchs_kamchatka/9', 'vk_mchs').map((e) => e.title);
+    expect(titles('В Елизовском округе дорога не закрыта, движение не ограничено.')).toEqual(['В Елизовском округе дорога не закрыта, движение не ограничено']);
+    expect(titles('В Елизовском округе дорога ранее была закрыта, сейчас движение открыто.')).toEqual(['В Елизовском округе дорога ранее была закрыта, сейчас движение открыто']);
+    expect(titles('В Усть-Большерецком округе закрыт проезд для всех видов транспорта.')).toEqual(['Усть-Большерецк: проезд закрыт']);
+    // Обещание снять ограничение — ещё ограничение.
+    for (const promised of ['ограничения движения планируют снять завтра', 'ограничения проезда будут сняты']) {
+      expect(roadBannerTitle(`В Елизовском округе ${promised}.`)).toBe('Елизовск: проезд ограничен');
+    }
+    expect(roadBannerTitle('В Елизовском округе ограничения снять не успели.')).toBe('Елизовск: проезд ограничен');
+    expect(roadBannerTitle('В Елизовском округе действует пропускной режим.')).toBe('Елизовск: проезд ограничен');
     // «Сроки закрытия» в новости об открытии — не закрытие.
     expect(road('Елизовский округ', 'Парк открыл маршрут на перевал. Сроки открытия и закрытия маршрута зависят от погоды.')).toMatch(/^МЧС: проезд — Елизовск/);
     for (const s of [silent, road('Елизовский округ: проезд ограничен', '')]) expect(isOfferingNote(s)).toBe(true);

@@ -38,14 +38,24 @@ function sameWord(a: string, b: string): boolean {
   return short.length >= 4 && long.startsWith(short) && long.length - short.length <= 1;
 }
 
+/** Уточнение, которым различают тёзок, — в любом падеже: «Большие», «на Верхнем». */
+const QUALIFIER =
+  /^(?:больш|мал|верхн|нижн|средн|нов|стар|дальн|ближн|северн|южн|западн|восточн|перв|втор)(?:ый|ий|ой|ая|яя|ое|ее|ые|ие|ых|их|ым|им|ом|ем|ую|юю|ою|ею|ого|его|ому|ему|ыми|ими)$/iu;
+
 /**
- * Имя продолжает более длинное: «Верхне-Паратунские», «Большие Банные». Это
- * другое место, и ссылка на короткое увела бы не туда.
+ * Имя продолжает более длинное: «Верхне-Паратунские», «Большие Банные»,
+ * «Большие термальные „Банные“». Это другое место, и ссылка на короткое увела
+ * бы не туда. Кавычки, разметка и общее слово уточнения не прячут.
  */
 function insideLongerName(line: string, start: number, end: number): boolean {
-  if (/[\p{L}\d]-$/u.test(line.slice(0, start)) || /^-[\p{L}\d]/u.test(line.slice(end))) return true;
-  const before = /(\p{L}+)\s+$/u.exec(line.slice(0, start))?.[1] ?? '';
-  return /^(?:больш|мал|верхн|нижн|средн|нов|стар|дальн|ближн|северн|южн|западн|восточн|перв|втор)[а-яё]*(?:ый|ий|ой|ая|яя|ое|ее|ые|ие|ых|их|ым|им|ую|юю|ого|его|ому|ему)$/iu.test(before);
+  if (/^-[\p{L}\d]/u.test(line.slice(end))) return true;
+  for (let before = line.slice(0, start); ;) {
+    if (/[\p{L}\d]-$/u.test(before)) return true;
+    const word = /(\p{L}+)[\s«»„“”"*_]+$/u.exec(before);
+    if (!word) return false;
+    if (!OPTIONAL.test(word[1].toLowerCase())) return QUALIFIER.test(word[1]);
+    before = before.slice(0, word.index);
+  }
 }
 
 /**

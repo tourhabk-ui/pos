@@ -40,28 +40,30 @@ export function citeBulletin(description: string, sourceUrl: string | null, peri
 
 /**
  * Заголовок дорожного ограничения в форме, которую баннер читает как место.
- * Только если участок или округ названы в самом тексте.
+ * Только если участок или округ названы в самом тексте и текст говорит, что с
+ * проездом: пересказ читает этот заголовок первым, и слово в нём — тем же
+ * правилом. Слова нет («дорога не закрыта», «размыв дороги») — null, и строка
+ * называется первой фразой источника.
  */
 export function roadBannerTitle(text: string): string | null {
+  const place = roadBannerPlace(text);
+  const state = roadStateOf(text);
+  return place && state ? `${place}: проезд ${state}` : null;
+}
+
+/** Участок или округ, названный в тексте о дороге. */
+function roadBannerPlace(text: string): string | null {
   const raw = text.trim();
-  if (!raw) return null;
-  // Слово о проезде — тем же правилом, что в пересказе: пересказ читает этот
-  // заголовок первым. Слова нет — «ограничен»: строка попала в ленту
-  // дорожным ограничением (`detectRoadRestriction`).
-  const verb = `проезд ${roadStateOf(raw) ?? 'ограничен'}`;
-  if (/левашов/i.test(raw) && /октябрьск/i.test(raw)) {
-    return `Мыс Левашова (п. Октябрьский): ${verb}`;
-  }
+  if (/левашов/i.test(raw) && /октябрьск/i.test(raw)) return 'Мыс Левашова (п. Октябрьский)';
   // «Дорога Усть-Большерецк – Октябрьский (участок 115–128 км)». Место — округ,
   // посёлок и участок в скобке: голое «Октябрьский» в стебли не идёт (месяц,
   // другие посёлки), см. roadStems.
   if (/большерецк[а-яё]*\s*[–—-]\s*октябрьск/i.test(raw)) {
     const km = /(\d{1,4})\s*[–—-]\s*(\d{1,4})\s*км/.exec(raw);
-    return `Усть-Большерецк (дорога на п. Октябрьский${km ? `, ${km[1]}–${km[2]} км` : ''}): ${verb}`;
+    return `Усть-Большерецк (дорога на п. Октябрьский${km ? `, ${km[1]}–${km[2]} км` : ''})`;
   }
   const district = raw.match(/Усть-Большерецк[а-яё]*|Елизовск[а-яё]*|Мильковск[а-яё]*|Соболевск[а-яё]*|Быстринск[а-яё]*|Усть-Камчатск[а-яё]*/);
-  if (!district) return null;
-  return `${districtLabel(district[0])}: ${verb}`;
+  return district ? districtLabel(district[0]) : null;
 }
 
 const DISTRICT_STEMS = ['усть-большерецк', 'елизовск', 'мильковск', 'соболевск', 'быстринск', 'усть-камчатск'];
@@ -292,10 +294,7 @@ function statementFrom(text: string, place: string): string | null {
 }
 
 function roadPlace(title: string, description: string): string | null {
-  const banner = roadBannerTitle(title) ?? roadBannerTitle(description);
-  if (!banner) return null;
-  const head = banner.split(':')[0]?.trim() ?? '';
-  return head.length >= 4 ? head : null;
+  return roadBannerPlace(title) ?? roadBannerPlace(description);
 }
 
 /**
@@ -309,7 +308,7 @@ function roadStateOf(raw: string): string | null {
   const text = withoutNegatedClosure(withoutPastClosure(withoutOpeningScheduleTerms(raw))).replace(LIMITED_VISIBILITY_RE, ' ');
   if (/закрыт|перекрыт/i.test(text)) return 'закрыт';
   if (/разреш[её]н[а-яё]*\s+только/i.test(text)) return 'только для спецтранспорта';
-  if (/ограничен|по\s+пропускам/i.test(text)) return 'ограничен';
+  if (/ограничен|по\s+пропускам|пропускн[а-яё]+\s+режим/i.test(text)) return 'ограничен';
   return null;
 }
 

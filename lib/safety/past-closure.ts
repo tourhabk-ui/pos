@@ -22,8 +22,15 @@ export const LIMITED_VISIBILITY_RE = /ограниченн[а-яё]*\s+види�
 export const NEGATED_CLOSURE_RE =
   /(^|[^а-яё])не\s+(?:(?:полностью|совсем|пока|ещ[её]|был[аио]?|будет|будут)\s+){0,2}(?:закрыт|перекрыт|ограничен)[а-яё]*/gi;
 
+/**
+ * То же другими словами: «закрыта не будет», «без ограничений», «ограничения
+ * сняты». Обещание («ограничения будут сняты», «планируют снять») — не снятие.
+ */
+export const NOT_RESTRICTED_RE =
+  /(?:закрыт|перекрыт|ограничен)[а-яё]*\s+не\s+(?:был|буд)[а-яё]*|без\s+ограничени[а-яё]*|ограничени[а-яё]*\s+(?:(?:движения|проезда)\s+)?(?:нет|снят[аоы]?|отмен[её]н[аоы]?)(?![а-яё])/gi;
+
 export function withoutNegatedClosure(text: string): string {
-  return text.replace(NEGATED_CLOSURE_RE, '$1 ');
+  return text.replace(NEGATED_CLOSURE_RE, '$1 ').replace(NOT_RESTRICTED_RE, ' ');
 }
 
 export function withoutPastClosure(text: string): string {
