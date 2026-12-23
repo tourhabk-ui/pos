@@ -23,7 +23,6 @@ import { tourPath } from '@/lib/tours/tour-url';
 import { unrecordedCriteriaLines } from '@/lib/kuzmich/unrecorded-criteria';
 import { OFFER_ORDER_NOTE_SHORT_RU } from '@/lib/tours/offer-order';
 import { offerScope, type OfferScope, type OfferTour } from '@/lib/kuzmich/offer-scope';
-import { tourPriceBacks } from '@/lib/kuzmich/tour-price';
 import {
   MCHS_UNREAD_NOTE, notesForOffering, warningDigest, type ActiveWarning,
 } from '@/lib/safety/mchs-bulletin';
@@ -875,8 +874,7 @@ export function dropUnsourcedPrices(answer: string, source: string, scope: Offer
     }
     for (const amount of line.matchAll(/(\d[\d\s\u00a0\u202f]{0,14})\s*(?:₽|руб)/gi)) {
       const digits = digitsOf(amount[1] ?? '');
-      if (!sourceHasAmount(source, digits)
-        && !tourPriceBacks(scope?.priceAt(i, amount.index) ?? null, digits, line, amount.index, amount.index + amount[0].length)) {
+      if (!sourceHasAmount(source, digits) && !scope?.sumBacked(i, amount.index)) {
         dropped = true;
         return [];
       }

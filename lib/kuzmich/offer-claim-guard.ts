@@ -10,7 +10,6 @@
 
 import type { ToolRun } from '@/lib/agents/eval/grounding';
 import { offerScope, sentencePieces, type OfferTour } from '@/lib/kuzmich/offer-scope';
-import { tourPriceBacks, type TourPrice } from '@/lib/kuzmich/tour-price';
 
 export const OFFER_HONEST_LINE = 'не подтверждаю, данных нет — уточнит оператор';
 
@@ -56,18 +55,15 @@ function amountsIn(text: string): string[] {
   return found;
 }
 
-/** Сумма верна, если её принёс инструмент или это цена тура в своей единице (lib/kuzmich/tour-price). */
-function amountBacked(have: ReadonlySet<string>, price: TourPrice | null, sentence: string, m: { raw: string; start: number; end: number }): boolean {
-  const amount = normalizeAmount(m.raw);
-  return have.has(amount) || tourPriceBacks(price, amount, sentence, m.start, m.end);
-}
+/** Сумма, начинающаяся в этом месте предложения, — цена тура, о котором речь (lib/kuzmich/offer-scope). */
+type TourSum = (start: number) => boolean;
 
-function priceBacked(sentence: string, evidence: string, price: TourPrice | null): boolean {
-  const claimed = amountsIn(sentence);
+/** Каждая сумма принесена инструментом или верна как цена своего тура. */
+function priceBacked(sentence: string, evidence: string, tourSum: TourSum): boolean {
+  const claimed = [...sentence.matchAll(new RegExp(PRICE_RE.source, PRICE_RE.flags))];
   if (claimed.length === 0) return !PRICE_VERB_RE.test(sentence) || amountsIn(evidence).length > 0;
   const have = new Set(amountsIn(evidence));
-  return [...sentence.matchAll(new RegExp(PRICE_RE.source, PRICE_RE.flags))]
-    .every((m) => amountBacked(have, price, sentence, { raw: m[1]!, start: m.index, end: m.index + m[0].length }));
+  return claimed.every((m) => have.has(normalizeAmount(m[1]!)) || tourSum(m.index));
 }
 
 function availBacked(sentence: string, evidence: string): boolean {
@@ -106,9 +102,9 @@ function sentenceNeedsOffer(sentence: string): boolean {
   return PRICE_RE.test(sentence) || PRICE_VERB_RE.test(sentence) || AVAIL_RE.test(sentence) || ROUTE_STATUS_RE.test(sentence);
 }
 
-function sentenceBacked(sentence: string, evidence: string, price: TourPrice | null): boolean {
+function sentenceBacked(sentence: string, evidence: string, tourSum: TourSum): boolean {
   if (PRICE_RE.test(sentence) || PRICE_VERB_RE.test(sentence)) {
-    if (!priceBacked(sentence, evidence, price)) return false;
+    if (!priceBacked(sentence, evidence, tourSum)) return false;
   }
   if (AVAIL_RE.test(sentence) && !availBacked(sentence, evidence)) return false;
   if (ROUTE_STATUS_RE.test(sentence) && !routeStatusBacked(sentence, evidence)) return false;
@@ -141,13 +137,11 @@ const PRICE_PHRASE_RE = new RegExp(
   'gi',
 );
 
-function replaceUnbackedPrices(sentence: string, evidence: string, price: TourPrice | null): string {
+function replaceUnbackedPrices(sentence: string, evidence: string, tourSum: TourSum): string {
   const have = new Set(amountsIn(evidence));
   return sentence.replace(PRICE_PHRASE_RE, (full: string, raw: string, offset: number) => {
     // Фраза шире самой суммы: в ней и «от», и единица. Место суммы — внутри неё.
-    const sum = new RegExp(PRICE_RE.source, 'i').exec(full)!;
-    const start = offset + sum.index;
-    if (amountBacked(have, price, sentence, { raw, start, end: start + sum[0].length })) return full;
+    if (have.has(normalizeAmount(raw)) || tourSum(offset + full.indexOf(raw))) return full;
     // «Тур стоит 28 000 ₽» → «Тур — цену не подтверждаю…»: после слова — тире.
     const before = sentence.slice(0, offset);
     return /[\p{L}\d»"]\s*$/u.test(before) ? `— ${OFFER_PRICE_LINE}` : OFFER_PRICE_LINE;
@@ -158,11 +152,11 @@ function replaceUnbackedSeats(sentence: string): string {
   return sentence.replace(new RegExp(AVAIL_RE.source, 'gi'), OFFER_SEATS_LINE);
 }
 
-/** `price` — цена тура, о котором предложение; её одной мест и дороги не подтвердить. */
-function redactSentence(sentence: string, evidence: string, price: TourPrice | null): { text: string; removed: boolean } {
+/** `tourSum` подтверждает только сумму: мест и дороги цена тура не доказывает. */
+function redactSentence(sentence: string, evidence: string, tourSum: TourSum): { text: string; removed: boolean } {
   if (!sentenceNeedsOffer(sentence)) return { text: sentence, removed: false };
   PRICE_RE.lastIndex = 0;
-  if (sentenceBacked(sentence, evidence, price)) return { text: sentence, removed: false };
+  if (sentenceBacked(sentence, evidence, tourSum)) return { text: sentence, removed: false };
 
   // Статус маршрута без опоры — предложение целиком: он и есть его суть, а
   // причина рядом («из-за снега») без статуса тоже утверждение. Строка
@@ -172,13 +166,13 @@ function redactSentence(sentence: string, evidence: string, price: TourPrice | n
   }
 
   let out = sentence;
-  if (amountsIn(out).length > 0) out = replaceUnbackedPrices(out, evidence, price);
+  if (amountsIn(out).length > 0) out = replaceUnbackedPrices(out, evidence, tourSum);
   PRICE_RE.lastIndex = 0;
   if (AVAIL_RE.test(out) && !availBacked(out, evidence)) out = replaceUnbackedSeats(out);
   PRICE_RE.lastIndex = 0;
   // Цена словами без цифры («цена ниже, чем у…») без опоры — предложение
   // целиком, но со словом «цену»: понятно, что именно не подтверждено.
-  if (amountsIn(sentence).length === 0 && (PRICE_VERB_RE.test(out)) && !priceBacked(out, evidence, price)) {
+  if (amountsIn(sentence).length === 0 && (PRICE_VERB_RE.test(out)) && !priceBacked(out, evidence, tourSum)) {
     return { text: OFFER_PRICE_SENTENCE, removed: true };
   }
   // Повторы строки подряд («… цену не подтверждаю … цену не подтверждаю») — одна.
@@ -222,7 +216,7 @@ export function guardOfferClaims(
       offset += piece.length;
       if (i % 2 === 1) return piece; // разделитель
       return splitAt(piece, scope ? scope.cuts(at).map((cut) => cut - start) : []).map((part) => {
-        const out = redactSentence(part.text, evidence, scope ? scope.priceAt(at, start + part.at) : null);
+        const out = redactSentence(part.text, evidence, (sum) => scope?.sumBacked(at, start + part.at + sum) ?? false);
         if (out.removed) removed.push(part.text);
         return out.text;
       }).join('');

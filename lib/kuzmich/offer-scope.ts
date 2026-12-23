@@ -25,7 +25,7 @@
  * Чистый модуль. Сторож: tests/unit/offer-scope.test.ts.
  */
 import { mentionsInLine, type NamedTourRef, type TourMention } from '@/lib/kuzmich/answer-tour-cards';
-import type { TourPrice } from '@/lib/kuzmich/tour-price';
+import { tourPriceBacks, type TourPrice } from '@/lib/kuzmich/tour-price';
 
 /** Названный тур и его цена из каталога. Цены нет — null. */
 export interface OfferTour extends NamedTourRef {
@@ -33,13 +33,14 @@ export interface OfferTour extends NamedTourRef {
 }
 
 export interface OfferScope {
-  /** Цена тура, о котором речь в этом месте; null — непонятно, о каком. */
-  priceAt: (line: number, offset: number) => TourPrice | null;
+  /** Сумма, начинающаяся в этом месте строки, — цена тура, о котором здесь речь. */
+  sumBacked: (line: number, start: number) => boolean;
   /** Где в строке начинается речь о другом туре: здесь предложение режется на части. */
   cuts: (line: number) => readonly number[];
 }
 
 interface Segment { start: number; price: TourPrice | null }
+interface ScopedLine { text: string; names: ReadonlyArray<{ start: number; end: number }>; segments: Segment[] }
 
 const LIST_ITEM = /^(\s*)(?:[-•–*]|\d+[.)])\s+/;
 /** Цена тура под его названием: «Цена: 9 000 ₽», «Цена за человека — …», «Стоит 9 000 ₽». */
@@ -90,13 +91,13 @@ export function offerScope(answer: string, tours: readonly OfferTour[]): OfferSc
     return segments;
   };
 
-  const lines: Segment[][] = answer.split('\n').map((line) => {
-    if (!line.trim()) return [{ start: 0, price: null }];
+  const lines: ScopedLine[] = answer.split('\n').map((line) => {
+    if (!line.trim()) return { text: line, names: [], segments: [] };
     const mentions = mentionsInLine(line, tours);
     const item = LIST_ITEM.exec(line);
     const deeper = mentionIndent >= 0 && indentOf(line) > mentionIndent;
     let offset = 0;
-    return sentencePieces(line).flatMap((piece, i) => {
+    const segments = sentencePieces(line).flatMap((piece, i) => {
       const at = offset;
       offset += piece.length;
       if (i % 2 === 1) return [];
@@ -107,10 +108,18 @@ export function offerScope(answer: string, tours: readonly OfferTour[]): OfferSc
       const continues = PRICE_FIELD.test(body) || (i === 0 ? deeper || (single && !item) : single);
       return sentence(piece, own, continues).map((s) => ({ ...s, start: s.start + at }));
     });
+    return { text: line, names: mentions, segments };
   });
 
   return {
-    priceAt: (line, offset) => (lines[line] ?? []).reduce<TourPrice | null>((last, s) => (s.start <= offset ? s.price : last), null),
-    cuts: (line) => (lines[line] ?? []).map((s) => s.start).filter((start) => start > 0),
+    sumBacked: (line, start) => {
+      const at = lines[line];
+      if (!at) return false;
+      const price = at.segments.reduce<TourPrice | null>((last, s) => (s.start <= start ? s.price : last), null);
+      const from = Math.max(0, ...at.names.filter((n) => n.end <= start).map((n) => n.end));
+      const to = Math.min(at.text.length, ...at.names.filter((n) => n.start > start).map((n) => n.start));
+      return tourPriceBacks(price, at.text, start, from, to);
+    },
+    cuts: (line) => (lines[line]?.segments ?? []).map((s) => s.start).filter((start) => start > 0),
   };
 }
