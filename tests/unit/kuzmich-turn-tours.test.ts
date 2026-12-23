@@ -11,6 +11,8 @@ vi.mock('@/lib/tours/nearest-free-date', async (orig) => ({
   ...(await orig<typeof import('@/lib/tours/nearest-free-date')>()),
   loadFreeDatesInWindow: (...a: unknown[]) => free(...a),
 }));
+const storefront = vi.fn();
+vi.mock('@/lib/tours/on-storefront', () => ({ toursOnStorefront: (...a: unknown[]) => storefront(...a) }));
 vi.mock('@/lib/db-pool', () => ({ pool: { query: vi.fn() } }));
 
 import { turnToursBlock, TURN_TOURS_CAP, type TurnTourEntry } from '@/lib/kuzmich/turn-tours';
@@ -40,7 +42,51 @@ const SPRINGS = entry('1', { title: 'Малкинские источники н�
 const SPRINGS2 = entry('2', { title: 'Купание в кратере', type: 'thermal' });
 const FISHING = entry('3', { title: 'Зимняя рыбалка', type: 'fishing' });
 
-beforeEach(() => { free.mockReset(); dates({}); });
+beforeEach(() => {
+  free.mockReset();
+  dates({});
+  storefront.mockReset();
+  storefront.mockImplementation(async (ids: string[]) => new Set(ids));
+});
+
+describe('тур, снятый с витрины, пока каталог лежал в памяти (ревью безопасности 23.12)', () => {
+  const ASK = entry('7', { title: 'Источники по заявке', type: 'thermal', schedule: false });
+  const without = (...gone: string[]) =>
+    storefront.mockImplementation(async (ids: string[]) => new Set(ids.filter((x) => !gone.includes(x))));
+
+  it('вопрос без дат: снятого нет ни строкой, ни в счёте', async () => {
+    without('2');
+    const block = await turnToursBlock('горячие источники', catalog(SPRINGS, SPRINGS2, FISHING), NOW);
+    expect(storefront.mock.calls[0][0]).toEqual(['1', '2']);
+    expect(block).toContain('ID1:');
+    expect(block).not.toMatch(/ID2|ещё/);
+  });
+
+  it('вопрос с датами: снятый тур без календаря не идёт «по заявке», даты его не читаются', async () => {
+    without('7');
+    dates({ 1: [{ date: '2026-12-26', free: 4 }] });
+    const block = await turnToursBlock('горячие источники на выходные', catalog(SPRINGS, ASK), NOW);
+    expect(block).toContain('ID1:');
+    expect(block).not.toContain('ID7');
+    expect((free.mock.calls[0] as [string[]])[0]).toEqual(['1']);
+  });
+
+  it('выездов на эти дни нет: снятый не назван и среди «не идут»', async () => {
+    without('2');
+    const block = await turnToursBlock('горячие источники на выходные', catalog(SPRINGS, SPRINGS2), NOW);
+    expect(block).toContain('на эти дни не предлагай');
+    expect(block).not.toContain('ID2');
+  });
+
+  it('сняты все — блока нет; витрина не прочиталась — так и сказано, туры не названы', async () => {
+    without('1', '2');
+    expect(await turnToursBlock('горячие источники', catalog(SPRINGS, SPRINGS2), NOW)).toBe('');
+    storefront.mockResolvedValue(null);
+    const block = await turnToursBlock('горячие источники', catalog(SPRINGS, SPRINGS2), NOW);
+    expect(block).toContain('проверить, какие из них сейчас на витрине, не удалось');
+    expect(block).not.toMatch(/ID1|ID2/);
+  });
+});
 
 describe('тема и дни вопроса', () => {
   it('на выходные — туры темы с местами на эти дни; чужой темы и чужих дней нет', async () => {

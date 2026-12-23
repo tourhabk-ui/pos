@@ -254,6 +254,18 @@ withPg('витрина туров: снятый тур не в плане и н�
       if (read.state !== 'ok') return;
       const withDates = STATES.filter((s) => (read.byId.get(id[s]) ?? []).length > 0).sort();
       expect(withDates).toEqual(['live', 'live2']);
+      const { toursOnStorefront } = await import('@/lib/tours/on-storefront');
+      expect([...(await toursOnStorefront(STATES.map((s) => id[s]))) ?? []].sort()).toEqual([id.live, id.live2].sort());
+
+      // Тот же случай целиком: тур снят, а каталог в памяти его ещё держит.
+      await pool.query('UPDATE operator_tours SET is_published = FALSE WHERE id = $1', [id.live]);
+      try {
+        const stale = await turnToursBlock('что делать завтра?', catalog?.entries ?? null);
+        expect(line(stale, 'live2')).not.toBe('');
+        expect(line(stale, 'live')).toBe('');
+      } finally {
+        await pool.query('UPDATE operator_tours SET is_published = TRUE WHERE id = $1', [id.live]);
+      }
 
       // Через два дня ни у одного из них выезда нет: в «идут» они не попадают.
       const after = await turnToursBlock('что делать послезавтра?', catalog?.entries ?? null);

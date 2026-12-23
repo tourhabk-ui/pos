@@ -31,6 +31,7 @@ import { questionWindow } from '@/lib/telegram/tourist-tours';
 import { detectEmergency } from '@/lib/safety/sos-detector';
 import { matchTour, type TourMatchEntry } from '@/lib/search/tour-match';
 import { loadFreeDatesInWindow, type FreeDate } from '@/lib/tours/nearest-free-date';
+import { toursOnStorefront } from '@/lib/tours/on-storefront';
 import { orderOffersByCompanyTurns, OFFER_ORDER_NOTE_AGENT_TURNS, type OfferKeyInput } from '@/lib/tours/offer-order';
 import { seatsForAgent, VEDAR_SEATS_AGENT_NOTE } from '@/lib/tours/seats-origin';
 
@@ -178,14 +179,22 @@ export async function turnToursBlock(
   const window = turnWindow(question, now);
   if (!topic && (!window || !asksForPlans(question))) return '';
 
+  const about = topic ? ` — ${topic.words}` : '';
+  const hits = [...entries].filter(([, e]) => !topic || topic.hits(e));
+  if (hits.length === 0) return '';
+  // Записи каталога живут в памяти до трёх минут: снятый за это время тур
+  // уходит здесь, до любой из строк ниже — и из списка, и из счёта.
+  const live = await toursOnStorefront(hits.map(([id]) => id));
+  if (live === null) {
+    return `ТУРЫ ПО ВОПРОСУ${about}: проверить, какие из них сейчас на витрине, не удалось. Не говори ни «места есть», ни «мест нет» — скажи, что тур и даты подтвердит оператор.`;
+  }
   // Отбор упорядочен кругом компаний заново: в каталоге круг шёл по всем
   // турам, и после отбора у одной компании их могло остаться три подряд.
   const matched = bestFirst(orderOffersByCompanyTurns(
-    [...entries].filter(([, e]) => !topic || topic.hits(e)),
+    hits.filter(([id]) => live.has(id)),
     ([, e]) => e.order,
     { now },
   ), topic, ([, e]) => e);
-  const about = topic ? ` — ${topic.words}` : '';
   const orderNote = topic?.hitsAll ? `Сначала туры, где есть всё названное; дальше: ${OFFER_ORDER_NOTE_AGENT_TURNS}` : OFFER_ORDER_NOTE_AGENT_TURNS;
   if (matched.length === 0) return '';
 
