@@ -3,7 +3,8 @@
  * хранилище. Чистая функция над байтами; зовёт её заливка
  * (lib/media/video-sync.ts) до записи.
  *
- * Правила — решения владельца 09.10: ролик без звука; в присланном с
+ * Правила — решения владельца 09.10: ролик без звука (кроме файла, у которого
+ * в манифесте записано `sound` — слово владельца 23.12); в присланном с
  * телефона бывают дата и место съёмки, и наружу они не уходят. Пока файлы
  * лежали в репозитории, правила держал тест по самим файлам
  * (transfer-charter). Файлы уехали в хранилище — проверка переехала к
@@ -45,7 +46,7 @@ function topBoxes(buf: Buffer): Box[] | null {
   return boxes;
 }
 
-function mp4Problems(buf: Buffer): string[] {
+function mp4Problems(buf: Buffer, sound: boolean): string[] {
   const boxes = topBoxes(buf);
   if (!boxes || boxes[0]?.type !== 'ftyp') return ['не MP4 или файл обрезан'];
   const moov = boxes.findIndex((b) => b.type === 'moov');
@@ -62,7 +63,7 @@ function mp4Problems(buf: Buffer): string[] {
     .join('');
   // hdlr: версия и флаги (4 байта), pre_defined (4 байта), затем тип дорожки.
   if (!/hdlr\0{8}vide/.test(meta)) problems.push('нет видеодорожки');
-  if (/hdlr\0{8}soun/.test(meta)) problems.push('есть звуковая дорожка');
+  if (!sound && /hdlr\0{8}soun/.test(meta)) problems.push('есть звуковая дорожка');
   const trace = CAPTURE_TRACES.exec(meta);
   if (trace) problems.push(`следы съёмки в метаданных: «${trace[0]}»`);
   if (buf.length > MAX_VIDEO_BYTES) problems.push(`ролик ${buf.length} байт, потолок ${MAX_VIDEO_BYTES}`);
@@ -93,6 +94,6 @@ function jpegProblems(buf: Buffer): string[] {
   return problems;
 }
 
-export function mediaProblems(bytes: Buffer, type: VideoFile['type']): string[] {
-  return type === 'video/mp4' ? mp4Problems(bytes) : jpegProblems(bytes);
+export function mediaProblems(bytes: Buffer, type: VideoFile['type'], sound = false): string[] {
+  return type === 'video/mp4' ? mp4Problems(bytes, sound) : jpegProblems(bytes);
 }

@@ -36,6 +36,8 @@ import { PLACE_ABOUT_ANCHOR, PLACE_NEXT_ANCHOR, PLACE_FAQ_ANCHOR } from '@/compo
 import PlaceSafetyContacts, { placeContacts } from '@/components/places/PlaceSafetyContacts';
 import PlaceClosureBlock from '@/components/places/PlaceClosureBlock';
 import { locationTypeLabel, locationTypeLabelLower } from '@/lib/places/location-types';
+import type { PlaceVideo } from '@/lib/media/place-videos';
+import { PlaceVideoClip } from '@/components/places/PlaceVideoClip';
 import { routeSlugPath } from '@/lib/routes/url-slug';
 import { routeDifficultyLabel } from '@/lib/places/zone-labels';
 import { offerOrderDay } from '@/lib/tours/offer-order';
@@ -242,7 +244,7 @@ export function placeFirstFacts(place: Pick<PlaceData, 'id' | 'safety' | 'volcan
  * заголовок посадочной, тот же, что Article.headline; шаблонные «Вопросы и
  * ответы» тогда не рисуются: FAQPage один — из текста посадочной (Сыщик 21.11).
  */
-export default function PlaceDetailClient({ id, slug = null, initialPlace = null, landingHeading = null, closure = null, leadAnswer = null, mapNote = null, mapRef = null, tripster = null, sutochnoLodging = null, children = null }: { children?: React.ReactNode; id: string; slug?: string | null; initialPlace?: PlaceData | null; landingHeading?: string | null; closure?: RouteClosure | null; leadAnswer?: PlaceSearchMeta['leadAnswer'] | null; mapNote?: PlaceSearchMeta['mapNote'] | null; mapRef?: string | null; tripster?: PlaceTripsterBlockData | null; sutochnoLodging?: PlaceLodgingBlockData | null }) {
+export default function PlaceDetailClient({ id, slug = null, initialPlace = null, landingHeading = null, closure = null, leadAnswer = null, mapNote = null, mapRef = null, tripster = null, sutochnoLodging = null, video = null, children = null }: { children?: React.ReactNode; id: string; slug?: string | null; initialPlace?: PlaceData | null; landingHeading?: string | null; closure?: RouteClosure | null; leadAnswer?: PlaceSearchMeta['leadAnswer'] | null; mapNote?: PlaceSearchMeta['mapNote'] | null; mapRef?: string | null; tripster?: PlaceTripsterBlockData | null; sutochnoLodging?: PlaceLodgingBlockData | null; video?: PlaceVideo | null }) {
   // Ссылка «назад» — в тот список, откуда пришли (страница, фильтры), не в голый раздел.
   // Только список мест: «← Все места» ведёт на /places, а не в каталог маршрутов (v2.1).
   const savedCatalogHref = useCatalogReturnHref('/places');
@@ -675,6 +677,15 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
           {showWithdrawnNote && <PlaceWithdrawnNote />}
           {placeFirst && <AvachHowAndWhen />}
         </Block>
+
+        {video && (
+          <Block title="Видео с места" id="video" testId="video">
+            {/* Кадр вертикальный: во всю колонку на компьютере он занял бы экран целиком. */}
+            <div className="mx-auto w-full max-w-[320px]">
+              <PlaceVideoClip video={video} name={place.name} />
+            </div>
+          </Block>
+        )}
 
         {placeFirst && showTours && (
           <div className="mx-4 mt-3 rounded-xl border border-[var(--border)] bg-[var(--bg-card)] px-4 py-4">

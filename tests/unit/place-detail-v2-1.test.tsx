@@ -441,3 +441,26 @@ describe('Место без описания: раздел открывают ф
     expect(container.querySelector('[data-place-withdrawn]')).toBeNull();
   });
 });
+
+describe('ролик места (слово владельца 23.12)', () => {
+  it('у мыса Маячного — плеер с кнопками и автором; сам не играет и не качается', async () => {
+    const { placeVideo } = await import('@/lib/media/place-videos');
+    const { container } = await card({ ...PLACE, name: 'Мыс Маячный' }, { video: placeVideo('mys-mayachnyj') }, 'mys-mayachnyj');
+    const v = container.querySelector('[data-place-block="video"] video') as HTMLVideoElement;
+    expect(v.controls).toBe(true);
+    expect(v.autoplay).toBe(false);
+    expect(v.getAttribute('preload')).toBe('none');
+    expect(v.getAttribute('poster')).toMatch(/poster\.jpg$/);
+    expect(container.querySelector('[data-place-video] figcaption')!.textContent).toMatch(/Видео: владелец платформы/);
+  });
+
+  it('у места без ролика блока нет; оба файла ролика есть в манифесте', async () => {
+    const { placeVideo } = await import('@/lib/media/place-videos');
+    const { isKnownVideoPath } = await import('@/lib/media/video-manifest');
+    expect(placeVideo('ozero-bolshoj-kar')).toBeNull();
+    const clip = placeVideo('mys-mayachnyj')!;
+    expect([clip.url, clip.poster].every(isKnownVideoPath)).toBe(true);
+    const { container } = await card({ ...PLACE, name: 'Озеро' }, {}, 'ozero-bolshoj-kar');
+    expect(container.querySelector('[data-place-block="video"]')).toBeNull();
+  });
+});
