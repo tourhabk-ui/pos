@@ -159,9 +159,9 @@ const LEGEND: Record<PartnerRole, Array<[DayState, string]>> = {
 const MARK: Partial<Record<DayState, string>> = { closed: '×', busy: 'занято', booked: 'бронь', trip: '•' };
 
 /** Единый календарь в 1 тап: тап по дню переключает доступность. */
-export function TapCalendar({ role, month, days, today, busy, onMonth, onTap, readOnly = false }: {
+export function TapCalendar({ role, month, days, today, busy, onMonth, onTap }: {
   role: PartnerRole; month: string; days: Day[]; today: string; busy: boolean;
-  onMonth: (m: string) => void; onTap: (d: Day) => void; readOnly?: boolean;
+  onMonth: (m: string) => void; onTap: (d: Day) => void;
 }) {
   const byDate = useMemo(() => new Map(days.map((d) => [d.date, d])), [days]);
   const cells = useMemo(() => monthGrid(month), [month]);
@@ -178,7 +178,7 @@ export function TapCalendar({ role, month, days, today, busy, onMonth, onTap, re
           if (!d) return <span key={'e' + i} />;
           const day = byDate.get(d) ?? { date: d, state: 'open' as DayState };
           const past = d < today;
-          const locked = readOnly || past || day.state === 'booked';
+          const locked = past || day.state === 'booked';
           const label = LEGEND[role].find(([s]) => s === day.state)?.[1] ?? '';
           return (
             <button
@@ -285,7 +285,7 @@ function Chips({ items, selected, allLabel, onPick }: { items: Resource[]; selec
   );
 }
 
-function GuideTodayCard({ g }: { g: GuideToday | null | undefined }) {
+function GuideTodayCard({ g, known = true }: { g: GuideToday | null | undefined; known?: boolean }) {
   const hasTrip = !!g && g.tour !== '';
   return (
     <div className="card" data-miniapp-guide-today>
@@ -296,7 +296,7 @@ function GuideTodayCard({ g }: { g: GuideToday | null | undefined }) {
           <p className="sm">{g!.meetingPoint ? 'Сбор: ' + g!.meetingPoint : 'Время и место сбора назначает оператор'}</p>
         </>
       ) : (
-        <p className="sm">{g?.operatorName ? 'Сегодня назначенных выездов нет. Ваш оператор: ' + g.operatorName + '.' : 'Сегодня назначенных выездов нет.'}</p>
+        <p className="sm">{!known ? 'Выезды видны после входа.' : g?.operatorName ? 'Сегодня назначенных выездов нет. Ваш оператор: ' + g.operatorName + '.' : 'Сегодня назначенных выездов нет.'}</p>
       )}
       <div className="vacts">
         <BotLink className="btn" data-guide-write><MessageCircle size={20} aria-hidden className="ic" /><span>Написать</span></BotLink>
@@ -390,10 +390,11 @@ export function PartnerRoleScreen({ role }: { role: PartnerRole }) {
     <Screen title={TITLES[role]} back={back}>
       {!view && <Skeleton label="Загружаю кабинет…" height={160} bars={3} />}
       {view && !ok && (
+        // Без входа своих дат и выездов мы не знаем: пустой календарь с подписью
+        // «Открыт» и «выездов нет» читались бы как настоящие (§4.0).
         <>
           <GuestState role={role} outcome={view.outcome} />
-          {role === 'guide' && <GuideTodayCard g={null} />}
-          <TapCalendar role={role} month={view.month} days={[]} today={view.today} busy={false} readOnly onMonth={setMonth} onTap={() => undefined} />
+          {role === 'guide' && <GuideTodayCard g={null} known={false} />}
         </>
       )}
       {view && ok && role === 'guide' && (

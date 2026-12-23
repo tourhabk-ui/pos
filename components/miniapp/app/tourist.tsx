@@ -20,6 +20,7 @@ import { MiniAppCall112 } from '@/components/shared/EmergencyAction';
 import type { Top16Route } from '@/lib/routes/top16-routes';
 import { Alert, Btn, ExtBtn, Rows, Screen, Skeleton, kamchatkaTime } from './ui';
 import { ExtLink } from './links';
+import { isUnnamedRoadClosure, UNNAMED_ROAD_NOTE } from '@/lib/safety/unnamed-road-closure';
 
 export const MCHS_FORM = 'https://forms.mchs.gov.ru/registration_tourist_groups/form';
 
@@ -87,6 +88,7 @@ export function RegionLine() {
     <Alert
       kind="am"
       title={title}
+      text={isUnnamedRoadClosure(title) ? `${UNNAMED_ROAD_NOTE}. Уточните в сводке перед выездом.` : undefined}
       source={<>{d.source ? `${d.source}` : 'Сводка Ведара'}{when ? ` · ${kamchatkaTime(when)} по Камчатке` : ''}{' '}<ExtLink className="lk" href="/safety">Сводка ↗</ExtLink></>}
     />
   );
@@ -221,9 +223,9 @@ export function RouteScreen({ id }: { id: string }) {
     });
   }, [valid, id, route, verdict, checkedAt]);
 
-  const mapPayload = slug && /^[A-Za-z0-9_-]{1,120}$/.test(slug)
-    ? MAP_START_PAYLOADS.place(slug)
-    : MAP_START_PAYLOADS.overview;
+  // По id, а не по слагу: у многих маршрутов он вида «вулкан горелый|52.5|158.0»,
+  // в payload не проходит, и карта открывалась обзором всего края (23.12).
+  const mapPayload = MAP_START_PAYLOADS.route(id);
   const mapHref = `/map/compact?startapp=${mapPayload}`;
 
   const shareRoute = async () => {
@@ -237,7 +239,7 @@ export function RouteScreen({ id }: { id: string }) {
           return ` — ${a.title}. ${verdictText(v.reason, a.kind === 'rd', v.unknown)}`;
         })()
       : '';
-    const link = `https://vedarai.ru/routes/${slug || id}`;
+    const link = `https://vedarai.ru/routes/${slug && /^[A-Za-z0-9_-]{1,120}$/.test(slug) ? slug : id}`;
     const outcome = await shareMaxContent({ text: `${title}${kmPart}${statusPart}`, link });
     if (outcome === 'max' || outcome === 'web') setShareState('shared');
     else if (outcome === 'copied') setShareState('copied');

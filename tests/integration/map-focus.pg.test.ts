@@ -75,6 +75,20 @@ withPg('место по ссылке на карту', () => {
     for (const ref of ['hidden', 'merged', 'net-takogo']) expect(await loadMapFocus(ref)).toEqual({ state: 'not_found' });
   });
 
+  it('маршрут по id — его точка; скрытый и неизвестный — «не найдено»', async () => {
+    const { loadMapRouteFocus } = await import('@/lib/map/map-focus');
+    const { rows } = await pool.query<{ id: string; is_visible: boolean }>(
+      `INSERT INTO kamchatka_routes (category, title, lat, lng, is_visible)
+       VALUES ('volcano', 'Вулкан Горелый', 52.5588, 158.0369, true), ('volcano', 'Скрытый', 52, 158, false)
+       RETURNING id::text, is_visible`,
+    );
+    const open = rows.find((r) => r.is_visible)!.id;
+    expect(await loadMapRouteFocus(open)).toEqual({ state: 'route', route: { id: open, title: 'Вулкан Горелый', lat: 52.5588, lng: 158.0369 } });
+    for (const id of [rows.find((r) => !r.is_visible)!.id, '00000000-0000-4000-8000-000000000000']) {
+      expect(await loadMapRouteFocus(id)).toEqual({ state: 'not_found', of: 'route' });
+    }
+  });
+
   it('место без координаты — «не найдено»: точку на глаз не ставим', async () => {
     // Колонки координат у прода NOT NULL по CLAUDE.md, у тестовой схемы — нет:
     // правило в запросе, а не в надежде на ограничение.

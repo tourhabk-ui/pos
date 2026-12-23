@@ -300,7 +300,7 @@ describe('P2 блок 3: shareMaxContent, /map/compact и офлайн-сним�
     });
 
     const mapLink = screen.getByRole('link', { name: /Открыть на карте/i });
-    expect(mapLink.getAttribute('href')).toBe('/map/compact?startapp=place-avacha');
+    expect(mapLink.getAttribute('href')).toBe(`/map/compact?startapp=route-${ROUTE_ID}`);
     expect(screen.getByRole('button', { name: /Поделиться маршрутом и статусом/i })).toBeTruthy();
 
     await waitFor(() => {

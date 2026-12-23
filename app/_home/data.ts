@@ -42,6 +42,7 @@ import { publicTourSql } from '@/lib/tours/public-visibility';
 import { tourHeroImageSql } from '@/lib/tours/hero-image';
 import { HOME_ALERTS_LIMIT } from '@/lib/home/radar-summary';
 import { basisOf, type AlertBasis } from '@/lib/safety/alert-basis';
+import { namedRoadsFirst } from '@/lib/safety/unnamed-road-closure';
 import { alertOrigin } from '@/lib/safety/alert-origin';
 import { decodeAlertText, decodeAlertTextOpt } from '@/lib/safety/alert-text';
 import { queryCatalog } from '@/lib/routes/catalog-query';
@@ -315,7 +316,7 @@ async function fetchSafety(alertsLimit: number = HOME_ALERTS_LIMIT): Promise<Saf
       ),
     ]);
 
-    const alerts = alertsRes.rows.map((r) => ({
+    const alerts = namedRoadsFirst(alertsRes.rows.map((r) => ({
       title: decodeAlertText(r.title),
       description: decodeAlertTextOpt(r.description),
       type: r.alert_type,
@@ -324,7 +325,7 @@ async function fetchSafety(alertsLimit: number = HOME_ALERTS_LIMIT): Promise<Saf
       until: r.expires_at,
       manual: alertOrigin(r.external_id, r.source_url)?.key === 'manual',
       basis: basisOf(r),
-    }));
+    })));
     const volcanoes = volcRes.rows
       .map((r) => ({ name: r.name, acc: r.acc }))
       .sort((a, b) => (ACC_RANK[b.acc] ?? 0) - (ACC_RANK[a.acc] ?? 0));

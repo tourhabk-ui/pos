@@ -17,7 +17,7 @@ import { compactMapOpensHome } from '@/lib/map/map-target';
  *
  * Обычный запуск мини-приложения (нет `WebAppStartParam`, он пустой или
  * не из списка карты) уходит на главную `/`. Карта открывается только по
- * payload `map`, `map-safety`, `place-<ref>`, `volcano-<ref>` — ссылки из
+ * payload `map`, `map-safety`, `place-<ref>`, `volcano-<ref>`, `route-<id>` — ссылки из
  * постов и от Кузьмича. Адрес в кабинете MAX не меняем.
  *
  * В поиск не идёт: это вход приложения, его страница для людей и обходчиков —

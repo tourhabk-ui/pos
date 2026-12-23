@@ -313,3 +313,15 @@ describe('отступ верхних углов следует за пропо�
     expect(right()).toBe('');
   });
 });
+
+// 23.12: карта, открытая у названной точки, тут же подгонялась под все 183
+// маркера, и «Открыть на карте» показывало весь край.
+describe('карта открыта у названной точки (keepView)', () => {
+  it.each([[true, 0], [false, 1]] as const)('keepView=%s — подгонок под все маркеры %i', async (keepView, fits) => {
+    h.state.size = { x: 390, y: 600 };
+    await mounted(<LeafletMap markers={MARKERS} center={[52.56, 158.04]} zoom={11} keepView={keepView} />);
+    await waitFor(() => expect(h.state.onMap.length).toBeGreaterThan(0));
+    resize();
+    expect(h.state.fits).toHaveLength(fits);
+  });
+});
