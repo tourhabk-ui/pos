@@ -6,6 +6,7 @@ import {
   Loader2, AlertCircle, Globe, Mail, Phone,
   Clock, Send, RefreshCw, ExternalLink,
 } from 'lucide-react';
+import PartnerGaps from './_PartnerGaps';
 import { Sensitive } from '@/components/admin/shared/Sensitive';
 
 interface OutreachRow {
@@ -86,13 +87,16 @@ export default function OutreachClient() {
 
   return (
     <Protected roles={['admin']}>
-      <div className="max-w-6xl mx-auto p-6 space-y-5">
+      <div className="max-w-6xl mx-auto p-6 space-y-8">
+        <h1 className="ds-h1 flex items-center gap-2">
+          <Send className="w-5 h-5 text-[var(--ocean)]" />
+          Поиск операторов
+        </h1>
+        <PartnerGaps />
+        <section className="space-y-5">
         <div className="flex items-center justify-between">
           <div>
-            <h1 className="ds-h1 flex items-center gap-2">
-              <Send className="w-5 h-5 text-[var(--ocean)]" />
-              Архив поиска операторов
-            </h1>
+            <h2 className="ds-h2">Архив старого автомата</h2>
             <p className="text-[var(--text-secondary)] text-sm mt-1">
               Записи старого автомата, который снят. Только чтение, всего {total}. Новые компании — в «Заявках партнёров».
             </p>
@@ -217,6 +221,7 @@ export default function OutreachClient() {
             </div>
           ))}
         </div>
+        </section>
       </div>
     </Protected>
   );

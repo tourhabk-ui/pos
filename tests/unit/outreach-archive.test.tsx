@@ -9,6 +9,7 @@ import { cleanup, render, screen } from '@testing-library/react';
 
 vi.mock('@/components/auth/Protected', () => ({ Protected: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
 vi.mock('@/components/admin/shared/Sensitive', () => ({ Sensitive: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
+vi.mock('@/app/hub/admin/outreach/_PartnerGaps', () => ({ default: () => null }));
 vi.mock('@/lib/db-pool', () => ({ pool: { query: vi.fn(async () => ({ rows: [], rowCount: 0 })) } }));
 
 import OutreachClient from '@/app/hub/admin/outreach/_OutreachClient';

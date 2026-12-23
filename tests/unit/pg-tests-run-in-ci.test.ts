@@ -807,7 +807,11 @@ describe('pg-тесты доходят до CI', () => {
     // уникальный хэш и счёт попыток на сервере, мок ответил бы на любую форму.
     // Своя база `mcp_idempotency_test`, двенадцать сцен; локальный прогон файла
     // на PostgreSQL 16 — 7 с: размен честен.
-    const SEQUENTIAL_BUDGET = 85;
+    // Восемьдесят шестой (23.12, #4476) — `partner-gaps`: дыры каталога.
+    // Шлюз витрины, свободная дата и сезон решают, жив ли вид тура, — это SQL,
+    // мок ответил бы на любую форму. Своя база `partner_gaps_test`, две сцены;
+    // локальный прогон файла на PostgreSQL 16 — 3 с: размен честен.
+    const SEQUENTIAL_BUDGET = 86;
     const count = readdirSync(INTEGRATION).filter((f) => f.endsWith('.pg.test.ts')).length;
     expect(
       count,

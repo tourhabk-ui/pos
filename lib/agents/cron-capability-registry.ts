@@ -306,6 +306,7 @@ export const CRON_CAPABILITIES: Record<string, readonly Capability[]> = {
   'osm-traces': ['db_read', 'db_write', 'net_out', 'telegram'],
   'partner-candidates-census': ['db_read', 'pd_direct'],
   'partner-cleanup': ['db_read', 'db_write'],
+  'partner-gaps': ['db_read'],
   'partner-junk-census': ['db_read', 'db_write', 'net_out'],
   'place-slug-census': ['db_read'],
   'partner-site-audit': ['db_read', 'net_out'],
