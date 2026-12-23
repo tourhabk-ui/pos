@@ -3,7 +3,7 @@
  * из текста плана, и в тексте они — ссылки на свои страницы.
  */
 import { describe, it, expect } from 'vitest';
-import { toursNamedInAnswer, linkNamedTours, NAMED_TOUR_CARDS_MAX } from '@/lib/kuzmich/answer-tour-cards';
+import { toursNamedInAnswer, linkNamedTours, NAMED_TOUR_CARDS_MAX, stillNamed } from '@/lib/kuzmich/answer-tour-cards';
 import { parseTourLines } from '@/lib/agents/eval/commercial-checks';
 
 // Срез витрины в формате get_tours (ID…: "название" …).
@@ -92,6 +92,25 @@ describe('карточки — туры из текста', () => {
       'ID2: "Большие Вулканы Камчатки, океан и купание в горячих источниках долины" тип:volcano 5 дней 60 000 ₽ | Оп: Б',
     ].join('\n'));
     expect(toursNamedInAnswer('Советую «Большие Вулканы Камчатки».', u).map((t) => t.id)).toEqual(['1']);
+  });
+
+  it('название — целыми словами: «Авиарыбалка» не тур «Рыбалка»', () => {
+    expect(stillNamed('Авиарыбалка в июле.', [{ id: '1', title: 'Рыбалка' }])).toEqual([]);
+    expect(stillNamed('Есть «Рыбалка» в июле.', [{ id: '1', title: 'Рыбалка' }])).toHaveLength(1);
+  });
+
+  it('короткое название внутри длинного — не упоминание; названо отдельно — своя ссылка (ревью #4531)', () => {
+    const u = parseTourLines([
+      'ID1: "Вулканы Камчатки" тип:volcano 1 день 9 000 ₽ | Оп: А',
+      'ID2: "Большие Вулканы Камчатки" тип:volcano 5 дней 50 000 ₽ | Оп: Б',
+    ].join('\n'));
+    expect(toursNamedInAnswer('Советую «Большие Вулканы Камчатки».', u).map((t) => t.id)).toEqual(['2']);
+    const answer = 'Есть «Большие Вулканы Камчатки» и «Вулканы Камчатки».';
+    const named = toursNamedInAnswer(answer, u);
+    expect(named.map((t) => t.id)).toEqual(['2', '1']);
+    expect(linkNamedTours(answer, named.map((t) => ({ ...t, href: `/catalog/tours/${t.id}` })))).toBe(
+      'Есть «[Большие Вулканы Камчатки](/catalog/tours/2)» и «[Вулканы Камчатки](/catalog/tours/1)».',
+    );
   });
 
   it('тур узнан по номеру — ссылка не встаёт на название, которое подходит двум турам (ревью #4531)', () => {

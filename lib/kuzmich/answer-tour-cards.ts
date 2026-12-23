@@ -30,7 +30,16 @@ export interface NamedTourRef {
   shortTitle?: string;
 }
 
-interface Span { line: number; start: number; end: number; exact: boolean }
+/**
+ * Как тур узнан в строке: 1 — название дословно, 2 — в кавычках (пересказ или
+ * единственное начало названия), 3 — пункт с номером тура или пересказом.
+ */
+type MentionKind = 1 | 2 | 3;
+interface Span { start: number; end: number; kind: MentionKind }
+export interface TourMention<T extends NamedTourRef = NamedTourRef> extends Span {
+  tour: T;
+  line: number;
+}
 
 /** Строчные и ё→е — длина строки не меняется, позиции совпадают с исходной. */
 const fold = (s: string) => s.toLowerCase().replace(/ё/g, 'е');
@@ -75,48 +84,74 @@ function itemSpan(line: string): { start: number; end: number } | null {
   return end - s >= 3 ? { start: s, end } : null;
 }
 
-function locate(lines: readonly string[], tour: NamedTourRef): Span | null {
+const LETTER = /[\p{L}\d]/u;
+
+/** Все места строки, где тур назван самым точным из способов. */
+function spansIn(line: string, tour: NamedTourRef): Span[] {
+  // 1. Название как есть (без регистра, ё = е) и целыми словами.
   const title = fold(tour.title.trim());
-  // 1. Название как есть (без регистра, ё = е).
-  for (let i = 0; i < lines.length; i++) {
-    const at = fold(lines[i]).indexOf(title);
-    if (title.length >= 4 && at >= 0) return { line: i, start: at, end: at + title.length, exact: true };
+  const text = fold(line);
+  const exact: Span[] = [];
+  if (title.length >= 4) {
+    for (let at = text.indexOf(title); at >= 0; at = text.indexOf(title, at + 1)) {
+      const end = at + title.length;
+      const whole = !(LETTER.test(title[0]) && LETTER.test(text[at - 1] ?? ''))
+        && !(LETTER.test(title[title.length - 1]) && LETTER.test(text[end] ?? ''));
+      if (whole) exact.push({ start: at, end, kind: 1 });
+    }
   }
+  if (exact.length > 0) return exact;
+
   const want = stems(tour.title);
-  const covers = (text: string) => {
+  const covers = (part: string) => {
     if (want.length === 0) return false;
-    const have = new Set(normalizeText(text).split(' ').filter(Boolean).map(stem));
+    const have = new Set(normalizeText(part).split(' ').filter(Boolean).map(stem));
     return want.filter((s) => have.has(s)).length / want.length > 0.8;
   };
-  // 2. В кавычках «…» — пересказ названия.
-  for (let i = 0; i < lines.length; i++) {
-    for (const m of lines[i].matchAll(QUOTED)) {
-      if (covers(m[1]) || (tour.shortTitle && normalizeText(m[1]) === tour.shortTitle)) {
-        const start = (m.index ?? 0) + 1;
-        return { line: i, start, end: start + m[1].length, exact: false };
-      }
-    }
-  }
+  // 2. В кавычках «…» — пересказ названия или его единственное начало.
+  const quoted = [...line.matchAll(QUOTED)]
+    .filter((m) => covers(m[1]) || (tour.shortTitle && normalizeText(m[1]) === tour.shortTitle))
+    .map((m): Span => ({ start: (m.index ?? 0) + 1, end: (m.index ?? 0) + 1 + m[1].length, kind: 2 }));
+  if (quoted.length > 0) return quoted;
   // 3. Строка с номером тура или с пересказом названия — тело пункта.
-  for (let i = 0; i < lines.length; i++) {
-    if (ID_RE(tour.id).test(lines[i]) || covers(lines[i])) {
-      const span = itemSpan(lines[i]);
-      if (span) return { line: i, ...span, exact: false };
-    }
+  if (ID_RE(tour.id).test(line) || covers(line)) {
+    const span = itemSpan(line);
+    if (span) return [{ ...span, kind: 3 }];
   }
-  return null;
+  return [];
 }
 
-/** Где тур назван в этой строке; не назван — null. `exact` — название дословно. */
-export function mentionInLine(line: string, tour: NamedTourRef): { start: number; end: number; exact: boolean } | null {
-  const at = locate([line], tour);
-  return at ? { start: at.start, end: at.end, exact: at.exact } : null;
+/**
+ * Упоминания туров в строке, по порядку. Название, стоящее внутри более
+ * длинного названия другого тура, упоминанием не считается: в «Большие Вулканы
+ * Камчатки» тур «Вулканы Камчатки» не назван, а до ревью #4531 он забирал себе
+ * цену длинного. Дословное название того же места сильнее пересказа.
+ */
+export function mentionsInLine<T extends NamedTourRef>(text: string, tours: readonly T[], line = 0): Array<TourMention<T>> {
+  const all = tours.flatMap((tour) => spansIn(text, tour).map((span) => ({ ...span, tour, line })));
+  const inside = (a: Span, b: Span) => b.start <= a.start && a.end <= b.end && b.end - b.start > a.end - a.start;
+  const same = (a: Span, b: Span) => a.start === b.start && a.end === b.end;
+  return all
+    .filter((m) => !all.some((x) => x.tour !== m.tour && (inside(m, x) || (same(m, x) && x.kind === 1 && m.kind !== 1))))
+    .sort((a, b) => a.start - b.start || a.end - b.end);
+}
+
+/** Главное упоминание каждого тура: самый точный способ, затем первое по тексту. */
+function placeOf<T extends NamedTourRef>(lines: readonly string[], tours: readonly T[]): Map<T, TourMention<T>> {
+  const best = new Map<T, TourMention<T>>();
+  lines.forEach((text, i) => {
+    for (const m of mentionsInLine(text, tours, i)) {
+      const had = best.get(m.tour);
+      if (!had || m.kind < had.kind) best.set(m.tour, m);
+    }
+  });
+  return best;
 }
 
 /** Туры, которые в тексте всё ещё названы: сторож мог убрать строку целиком. */
 export function stillNamed<T extends NamedTourRef>(answer: string, tours: readonly T[]): T[] {
-  const lines = answer.split('\n');
-  return tours.filter((t) => locate(lines, t) !== null);
+  const at = placeOf(answer.split('\n'), tours);
+  return tours.filter((t) => at.has(t));
 }
 
 /**
@@ -133,17 +168,14 @@ export function toursNamedInAnswer(answer: string, universe: readonly TourLine[]
     const tour = tourByTitleStart(m[1], universe);
     if (tour) { ids.add(tour.id); shortTitles.set(tour.id, normalizeText(m[1])); }
   }
-  const lines = answer.split('\n');
-  const found = universe
-    .filter((t) => ids.has(t.id))
-    .map((t): { ref: NamedTourRef; at: Span | null } => {
-      const shortTitle = shortTitles.get(t.id);
-      const ref = { id: t.id, title: t.title, ...(shortTitle ? { shortTitle } : {}) };
-      return { ref, at: locate(lines, ref) };
-    })
-    .filter((x) => x.at !== null) as Array<{ ref: NamedTourRef; at: Span }>;
-  found.sort((a, b) => a.at.line - b.at.line || a.at.start - b.at.start);
-  return found.slice(0, NAMED_TOUR_CARDS_MAX).map((x) => x.ref);
+  const refs = universe.filter((t) => ids.has(t.id)).map((t): NamedTourRef => {
+    const shortTitle = shortTitles.get(t.id);
+    return { id: t.id, title: t.title, ...(shortTitle ? { shortTitle } : {}) };
+  });
+  return [...placeOf(answer.split('\n'), refs).values()]
+    .sort((a, b) => a.line - b.line || a.start - b.start)
+    .slice(0, NAMED_TOUR_CARDS_MAX)
+    .map((m) => m.tour);
 }
 
 /** Уже ссылка или адрес — внутрь не вкладываем. */
@@ -161,14 +193,14 @@ function insideLink(line: string, start: number, end: number): boolean {
  */
 export function linkNamedTours(answer: string, tours: ReadonlyArray<NamedTourRef & { href: string }>): string {
   const lines = answer.split('\n');
-  for (const t of tours) {
-    if (!t.href.startsWith('/')) continue;
-    const at = locate(lines, t);
-    if (!at) continue;
+  // С конца строки: вставленная ссылка не сдвигает места, которые левее.
+  const places = [...placeOf(lines, tours).values()].sort((a, b) => b.start - a.start);
+  for (const at of places) {
+    if (!at.tour.href.startsWith('/')) continue;
     const line = lines[at.line];
     if (insideLink(line, at.start, at.end)) continue;
     const text = line.slice(at.start, at.end).replace(/[[\]]/g, '');
-    lines[at.line] = `${line.slice(0, at.start)}[${text}](${t.href})${line.slice(at.end)}`;
+    lines[at.line] = `${line.slice(0, at.start)}[${text}](${at.tour.href})${line.slice(at.end)}`;
   }
   return lines.join('\n');
 }

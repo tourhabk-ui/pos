@@ -15,7 +15,7 @@
  *
  * Чистый модуль. Сторож: tests/unit/offer-scope.test.ts.
  */
-import { mentionInLine, type NamedTourRef } from '@/lib/kuzmich/answer-tour-cards';
+import { mentionsInLine, type NamedTourRef } from '@/lib/kuzmich/answer-tour-cards';
 
 /** Названный тур и его строка каталога. */
 export interface OfferTour extends NamedTourRef {
@@ -34,9 +34,16 @@ interface Segment { start: number; evidence: string }
 const LIST_ITEM = /^(\s*)(?:[-•–*]|\d+[.)])\s+/;
 /**
  * Поле тура под его названием: подпись и сразу значение — «Цена: 9 000 ₽»,
- * «Свободно 4», «Места — есть». «Места в гостинице…» — уже не поле.
+ * «Цена за человека — …», «Мест нет», «Свободно 4». «Места в гостинице…» — уже
+ * не поле.
  */
-const DETAIL = /^(?:цена|стоимость|стоит|свободно|свободных\s+мест|мест[ао]?|наличие(?:\s+мест)?|дат[аы]|ближайш[а-яё]+\s+(?:дата|выезд)|выезд|сезон|длительность|продолжительность|компания|оператор|включено|что\s+входит)\s*(?:[:—–-]|(?:от\s+)?\d)/i;
+const DETAIL = new RegExp(String.raw`^(?:${[
+  String.raw`(?:цен[аы]|стоимость|стоит)(?:\s+(?:тура|(?:за|с|на)\s+[а-яё]+))?\s*(?:[:—–-]|(?:от\s+)?\d)`,
+  String.raw`(?:свободных\s+)?мест[ао]?\s*(?:[:—–-]|\d|(?:есть|нет)(?![а-яё]))`,
+  String.raw`(?:есть|нет)\s+(?:свободн[а-яё]+\s+)?мест`,
+  String.raw`свободно\s*:?\s*\d`,
+  String.raw`(?:наличие(?:\s+мест)?|дат[аы]|ближайш[а-яё]+\s+(?:дата|выезд)|выезд|сезон|длительность|продолжительность|компания|оператор|включено|что\s+входит)\s*[:—–-]`,
+].join('|')})`, 'i');
 const indentOf = (line: string): number => /^\s*/.exec(line)![0].length;
 
 export function offerScope(answer: string, tours: readonly OfferTour[]): OfferScope {
@@ -47,15 +54,7 @@ export function offerScope(answer: string, tours: readonly OfferTour[]): OfferSc
 
   const segments: Segment[][] = lines.map((line) => {
     if (!line.trim()) return [{ start: 0, evidence: '' }];
-    const found = tours.flatMap((tour) => {
-      const at = mentionInLine(line, tour);
-      return at ? [{ ...at, evidence: tour.evidence }] : [];
-    });
-    // Название дословно важнее пересказа, накрывшего то же место: «… (4 дня)»
-    // и «… (5 дней)» отличаются одним словом.
-    const mentions = found
-      .filter((m) => m.exact || !found.some((x) => x.exact && x.start < m.end && x.end > m.start))
-      .sort((a, b) => a.start - b.start);
+    const mentions = mentionsInLine(line, tours);
 
     if (mentions.length === 0) {
       const item = LIST_ITEM.exec(line);
@@ -71,10 +70,10 @@ export function offerScope(answer: string, tours: readonly OfferTour[]): OfferSc
 
     mentionIndent = indentOf(line);
     const starts = [...new Set(mentions.map((m) => m.start))];
-    // Два тура на одном месте — непонятно, который из них назван.
+    // Два тура на одном месте или внахлёст — непонятно, который из них назван.
     const evidenceOf = (start: number): string => {
-      const here = mentions.filter((m) => m.start === start);
-      return here.length === 1 ? here[0]!.evidence : '';
+      const here = mentions.filter((m) => mentions.some((x) => x.start === start && m.start < x.end && m.end > x.start));
+      return here.length === 1 ? here[0]!.tour.evidence : '';
     };
     current = starts.length === 1 ? evidenceOf(starts[0]!) : '';
     // В строке один тур — вся строка о нём: «за 9 000 ₽ — «Тур»».
