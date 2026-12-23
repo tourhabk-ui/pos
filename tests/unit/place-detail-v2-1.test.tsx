@@ -386,3 +386,58 @@ describe('6. SEO/GEO: FAQ, FAQPage, <main>', () => {
     expect([...container.querySelectorAll('h1, h2')].every((h) => main.contains(h))).toBe(true);
   });
 });
+
+describe('Место без описания: раздел открывают факты, а не слова об убранном тексте (23.12)', () => {
+  const bare = (over: Partial<PlaceData> = {}) => ({
+    ...PLACE, name: 'Большой Кар', locationType: 'lake', essence: null, description: null, descriptionWithdrawn: true, ...over,
+  }) as PlaceData;
+  const about = (c: HTMLElement) => c.querySelector('[data-place-block="about"]')!;
+
+  it('первый абзац — что это, где, высота и соседи; «описание убрали» — после фактов', async () => {
+    const { container } = await card(bare(), {}, 'bolshoj-kar');
+    const lead = container.querySelector('[data-place-fact-lead]')!;
+    expect(lead.textContent).toMatch(/^Большой Кар — озеро на Камчатке, в \d+ км по прямой к [а-я-]+ от Петропавловска-Камчатского/);
+    expect(lead.textContent).toMatch(/Высота — 2\s323 м\./);
+    expect(lead.textContent).toMatch(/Рядом: Фумарола — 3 км\.$/);
+    expect(about(container).querySelector('p')).toBe(lead);
+    const note = container.querySelector('[data-place-withdrawn]')!;
+    expect(lead.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Второй раз «где» не говорится.
+    expect(container.querySelector('[data-place-access]')!.textContent).not.toMatch(/по прямой/);
+    expect(container.querySelector('[data-place-access]')!.textContent).toMatch(/Подъезд по Мутновской трассе/);
+  });
+
+  it('угаданная координата — ни расстояния, ни соседей в первом абзаце', async () => {
+    const { container } = await card(bare({ coordSource: 'geocoded' }), {}, 'bolshoj-kar');
+    const lead = container.querySelector('[data-place-fact-lead]')!.textContent!;
+    expect(lead).toMatch(/^Большой Кар — озеро на Камчатке\./);
+    expect(lead).not.toMatch(/по прямой|Рядом/);
+    expect(container.querySelector('[data-place-access]')!.textContent).toMatch(/по прямой/);
+  });
+
+  it('тип уже в имени — не повторяется; высоты и соседей нет — нет и слов о них', async () => {
+    const { container } = await card(bare({
+      name: 'Озеро Большой Кар', nearby: [], safety: { ...PLACE.safety, altitudeM: null },
+    }), {}, 'bolshoj-kar');
+    const lead = container.querySelector('[data-place-fact-lead]')!.textContent!;
+    expect(lead).toMatch(/^Озеро Большой Кар — в \d+ км/);
+    expect(lead).not.toMatch(/озеро на Камчатке|Высота|Рядом/);
+  });
+
+  it('тип стоит в конце имени — тоже не повторяется', async () => {
+    const { container } = await card(bare({ name: 'Большое озеро' }), {}, 'bolshoe-ozero');
+    expect(container.querySelector('[data-place-fact-lead]')!.textContent).toMatch(/^Большое озеро — в \d+ км/);
+  });
+
+  it('описание есть — ни первого абзаца из фактов, ни строки о снятии', async () => {
+    const { container } = await card(PLACE);
+    expect(container.querySelector('[data-place-fact-lead]')).toBeNull();
+    expect(container.querySelector('[data-place-withdrawn]')).toBeNull();
+  });
+
+  it('у места с посадочной вводный текст свой — ни того, ни другого', async () => {
+    const { container } = await card(bare(), { landingHeading: 'Паратунка' }, 'paratunka');
+    expect(container.querySelector('[data-place-fact-lead]')).toBeNull();
+    expect(container.querySelector('[data-place-withdrawn]')).toBeNull();
+  });
+});

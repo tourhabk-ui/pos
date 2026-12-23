@@ -27,6 +27,7 @@ export default async function Page() {
       beforeLead={<KlyuchevskayaStatusBlock status={status} />}
       middle={<KlyuchevskayaToursBlock tours={tours} />}
       liveModifiedAt={status.dateModified}
+      liveData={status.liveData}
     />
   );
 }

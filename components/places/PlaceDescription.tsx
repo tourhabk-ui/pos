@@ -9,10 +9,6 @@ interface Props {
   description: string | null;
   /** Подпись источника текста (#1830); null — подписывать нечего. */
   descriptionSource?: DescriptionSource | null;
-  /** Описание снято как путевая заметка и ждёт переписи (миграция 1247). */
-  descriptionWithdrawn?: boolean;
-  /** На той же странице есть посадочная статья — баннер «описание убрали» не нужен. */
-  hideWithdrawnBanner?: boolean;
   /** Описание написала модель (журнал происхождения, lib/places/description-by-model). */
   byModel?: boolean;
   /** Описание написано голосом впечатления, и источника у него нет (lib/places/description-voice). */
@@ -20,7 +16,7 @@ interface Props {
   placeId: string;
 }
 
-export default function PlaceDescription({ essence, description, descriptionSource, descriptionWithdrawn, hideWithdrawnBanner, byModel, impression, placeId }: Props) {
+export default function PlaceDescription({ essence, description, descriptionSource, byModel, impression, placeId }: Props) {
   const [expanded, setExpanded] = useState(false);
 
   const paragraphs = description?.split('\n').filter(p => p.trim()) ?? [];
@@ -31,8 +27,7 @@ export default function PlaceDescription({ essence, description, descriptionSour
   const rest = essence ? paragraphs : paragraphs.slice(1);
   const isLong = rest.length > 0;
 
-  const withdrawn = Boolean(descriptionWithdrawn) && paragraphs.length === 0 && !hideWithdrawnBanner;
-  if (!essence && paragraphs.length === 0 && !withdrawn) return null;
+  if (!essence && paragraphs.length === 0) return null;
 
   return (
     <section className="space-y-3">
@@ -52,25 +47,6 @@ export default function PlaceDescription({ essence, description, descriptionSour
           предложения — читалось ровно как то, чем и было: текст, тающий в
           муть. `line-clamp` режет честно и по границе строки; что текст
           продолжается, говорит кнопка под ним, а не спецэффект. */}
-      {/* Описание снято как путевая заметка от первого лица (14.10, слово
-          владельца «2 да»): «вчера поднялся», «идёшь неделю» читались как
-          наблюдение о сегодняшнем месте, а наблюдения не было. Молчание
-          читалось бы как «рассказать нечего» — поэтому сказано словами.
-          Снимается не только дневник (14.10, 1257): у «Вида на долину Голубых
-          озёр» сняты выдуманные «термально-минеральные озёра», и «путевая
-          заметка» назвала бы чужую причину — поэтому формулировка общая.
-          «И переписываем по справочникам» снято 22.10 (1310, «всю не правду»):
-          без автора и источника сняты сотни описаний разом, а переписывать
-          их некому — модель тексты мест не пишет, справку по источнику кладёт
-          миграция, место за местом. Обещание работы, которой нет, — та же
-          неправда, что и снятый текст. */}
-      {withdrawn && (
-        <p className="text-sm leading-relaxed text-[var(--text-muted)]" style={{ maxWidth: '68ch' }}>
-          Описание этого места было написано не по источникам — мы его убрали. Факты ниже — из
-          данных платформы.
-        </p>
-      )}
-
       {isLong && expanded && (
         <div className="space-y-3">
           {rest.map((p, i) => (

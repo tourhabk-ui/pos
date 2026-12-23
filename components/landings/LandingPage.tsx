@@ -7,6 +7,7 @@ import type { ReactNode } from 'react';
 import { Header } from '@/components/layout/Header';
 import { JsonLd } from '@/components/seo/JsonLd';
 import { LandingContent } from '@/components/landings/LandingContent';
+import type { LandingLiveData } from '@/lib/landings/live-data-note';
 import { LandingHero } from '@/components/landings/LandingMedia';
 import { landingDesign, landingOgImagePath } from '@/lib/landings/design';
 import { pageContainer } from '@/lib/layout/page-width';
@@ -113,7 +114,7 @@ export function tourTripJsonLd(t: LandingBlockTour, url: string): Record<string,
   };
 }
 
-export async function LandingPage({ slug, beforeLead, afterLead, middle, footer, liveModifiedAt }: {
+export async function LandingPage({ slug, beforeLead, afterLead, middle, footer, liveModifiedAt, factsCheckedAt, liveData }: {
   slug: string;
   /** Свой блок сразу под строкой свежести, до «Коротко.». */
   beforeLead?: ReactNode;
@@ -123,8 +124,12 @@ export async function LandingPage({ slug, beforeLead, afterLead, middle, footer,
   middle?: ReactNode;
   /** Блок под текстом (у хаба месяцев — навигация по месяцам). */
   footer?: ReactNode;
-  /** Живая дата обновления (для dateModified и строки свежести). */
+  /** Время свежего снимка живых данных — для dateModified в разметке. */
   liveModifiedAt?: string | null;
+  /** День ручной сверки фактов, если он позже даты текста. */
+  factsCheckedAt?: string | null;
+  /** Подпись живых данных рядом с датой сверки. */
+  liveData?: LandingLiveData | null;
 }) {
   const base = landingBySlug(slug);
   // Живые числа текста (метки {{…}}, lib/landings/live-text) — из базы на запросе.
@@ -139,7 +144,7 @@ export async function LandingPage({ slug, beforeLead, afterLead, middle, footer,
       <main className="ds-page">
         <LandingHero h1={landing.h1} photo={landingDesign(landing.slug).hero} short={landingDesign(landing.slug).shortPlainHero === true} parent={landingDesign(landing.slug).breadcrumbParent} />
         <div className={`${pageContainer('reading')} py-6 space-y-6`}>
-          <LandingContent landing={landing} tours={tours} beforeLead={beforeLead} afterLead={afterLead} middle={middle} showH1={false} kuzmich liveModifiedAt={liveModifiedAt} />
+          <LandingContent landing={landing} tours={tours} beforeLead={beforeLead} afterLead={afterLead} middle={middle} showH1={false} kuzmich liveModifiedAt={liveModifiedAt} factsCheckedAt={factsCheckedAt} liveData={liveData} />
           {footer}
         </div>
       </main>

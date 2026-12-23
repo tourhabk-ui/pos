@@ -16,6 +16,7 @@ import {
 import { ACC_META, volcanoObservationDate, type AccColor } from '@/lib/services/safety/kvert-vona';
 import { scaleColorWord } from '@/lib/services/safety/volcano-scales';
 import { latestSnapshotIso } from '@/lib/seo/live-page-jsonld';
+import { liveDataNote, type LandingLiveData } from '@/lib/landings/live-data-note';
 import { recordDateIso } from '@/lib/seo/record-modified';
 import { priceWithUnitWords } from '@/lib/tours/price-label';
 import type { LandingBlockTour } from '@/lib/landings/tours';
@@ -41,6 +42,8 @@ export interface KlyuchevskayaStatus {
   polledAtIso: string | null;
   polledAtLabel: string | null;
   dateModified: string;
+  /** Живые источники, которые ответили, и их время; null — ни один. */
+  liveData: LandingLiveData | null;
   neighbors: KlyuchevskayaNeighbor[];
 }
 
@@ -148,6 +151,7 @@ export function buildKlyuchevskayaStatus(input: VolcanoInput | null, nowMs: numb
     polledAtIso,
     polledAtLabel,
     dateModified,
+    liveData: liveDataNote([{ name: 'код KVERT', at: polledAtIso }]),
     neighbors,
   };
 }
