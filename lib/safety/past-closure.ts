@@ -5,12 +5,26 @@
  *
  * Правило одно на уровень тревоги (`detectRoadRestriction`,
  * lib/services/safety/seismic-parser) и на слово о проезде в пересказе сводки
- * (`roadState`, lib/safety/mchs-bulletin). Чистый модуль.
+ * (`roadStateOf`, lib/safety/mchs-bulletin). Чистый модуль.
  */
 export const PAST_CLOSURE_RE = /(?:закрыт|перекрыт)[а-яё]*\s+ранее|ранее\s+(?:был[аои]?\s+)?(?:закрыт|перекрыт)[а-яё]*/gi;
 
 /** «Ограниченная видимость» — о погоде, а не о проезде. */
 export const LIMITED_VISIBILITY_RE = /ограниченн[а-яё]*\s+видимост[а-яё]*/gi;
+
+/**
+ * «Не закрыт», «пока не перекрыт», «движение не ограничено» — не закрытие и не
+ * ограничение (ревью 23.12: «дорога не закрыта, проезд ограничен»
+ * пересказывалась как «проезд закрыт»). «Не полностью закрыт» — тоже сюда: ни
+ * «закрыт», ни «открыт» о такой дороге сказать нельзя. «Не только закрыт»
+ * остаётся закрытием: слов между «не» и глаголом — закрытый список.
+ */
+export const NEGATED_CLOSURE_RE =
+  /(^|[^а-яё])не\s+(?:(?:полностью|совсем|пока|ещ[её]|был[аио]?|будет|будут)\s+){0,2}(?:закрыт|перекрыт|ограничен)[а-яё]*/gi;
+
+export function withoutNegatedClosure(text: string): string {
+  return text.replace(NEGATED_CLOSURE_RE, '$1 ');
+}
 
 export function withoutPastClosure(text: string): string {
   return text.replace(PAST_CLOSURE_RE, ' ');

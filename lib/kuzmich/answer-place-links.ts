@@ -38,6 +38,29 @@ function sameWord(a: string, b: string): boolean {
   return short.length >= 4 && long.startsWith(short) && long.length - short.length <= 1;
 }
 
+/**
+ * Имя продолжает более длинное: «Верхне-Паратунские», «Большие Банные». Это
+ * другое место, и ссылка на короткое увела бы не туда.
+ */
+function insideLongerName(line: string, start: number, end: number): boolean {
+  if (/[\p{L}\d]-$/u.test(line.slice(0, start)) || /^-[\p{L}\d]/u.test(line.slice(end))) return true;
+  const before = /(\p{L}+)\s+$/u.exec(line.slice(0, start))?.[1] ?? '';
+  return /^(?:больш|мал|верхн|нижн|средн|нов|стар|дальн|ближн|северн|южн|западн|восточн|перв|втор)[а-яё]*(?:ый|ий|ой|ая|яя|ое|ее|ые|ие|ых|их|ым|им|ую|юю|ого|его|ому|ему)$/iu.test(before);
+}
+
+/**
+ * Имя из одного слова бывает и обычным словом: «снежный наст». Нужна
+ * заглавная, а в начале предложения заглавная ничего не значит — там имя
+ * узнаётся по кавычке перед ним или по тире, двоеточию, скобке после него:
+ * «Снежный — водопад», но не «Снежный покров держится».
+ */
+function namesOnePlaceWord(line: string, start: number, end: number): boolean {
+  if (!/^\p{Lu}/u.test(line.slice(start))) return false;
+  const before = line.slice(0, start);
+  if (before.endsWith('«') || !/(?:^|[.!?…])[^\p{L}]*$/u.test(before)) return true;
+  return /^\**\s*(?:[—–:(]|-\s|$)/u.test(line.slice(end));
+}
+
 /** Где место названо в строке: его слова подряд, в любом порядке. */
 function placeSpan(line: string, tokens: readonly Token[], name: string): { start: number; end: number } | null {
   const own = tokensOf(name.replace(/\([^)]*\)/g, ' ')).map((t) => t.text);
@@ -54,9 +77,11 @@ function placeSpan(line: string, tokens: readonly Token[], name: string): { star
       if (j === i || !OPTIONAL.test(tokens[j].text)) break;
     }
     if (left.length > 0) continue;
-    // Имя из одного слова бывает и обычным словом («Снежный»): нужна заглавная.
-    if (needed.length === 1 && !/^\p{Lu}/u.test(line.slice(tokens[i].start))) continue;
-    return { start: tokens[i].start, end: tokens[last].end };
+    const { start } = tokens[i];
+    const { end } = tokens[last];
+    if (insideLongerName(line, start, end)) continue;
+    if (needed.length === 1 && !namesOnePlaceWord(line, start, end)) continue;
+    return { start, end };
   }
   return null;
 }

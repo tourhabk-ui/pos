@@ -19,7 +19,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  appendOfferingFlags, formatWarningBlock, isOfferingNote, offeringSentence, UNKNOWN_SPEAKER,
+  appendOfferingFlags, formatWarningBlock, isOfferingNote, offeringSentence, roadBannerTitle, UNKNOWN_SPEAKER,
   warningDigest, warningSpeaker, warningsFromBlock, warningsFromRows, type AlertWarningRow,
 } from '@/lib/safety/mchs-bulletin';
 import { classifyMessage } from '@/lib/services/safety/seismic-parser';
@@ -91,6 +91,13 @@ describe('строка под ответом и на дне плана', () => {
     expect(silent).toMatch(/^МЧС: проезд — Мильковск/);
     // Прошлое закрытие и погода о сегодняшнем проезде ничего не говорят.
     expect(road('Мильковский округ', 'Открыта ранее закрытая дорога, снег с ограниченной видимостью.')).toMatch(/^МЧС: проезд — Мильковск/);
+    // «Не закрыта» — не закрытие, «не ограничено» — не ограничение (ревью 23.12).
+    expect(road('Елизовский округ', 'Дорога не закрыта, проезд ограничен.')).toMatch(/^МЧС: проезд ограничен — Елизовск/);
+    expect(road('Мильковский округ', 'Дорога пока не закрыта, движение не ограничено.')).toMatch(/^МЧС: проезд — Мильковск/);
+    expect(road('Мильковский округ', 'Дорога не только закрыта, но и занесена.')).toMatch(/^МЧС: проезд закрыт — Мильковск/);
+    // Заголовок строке без заголовка пишет то же правило: пересказ читает его первым.
+    expect(roadBannerTitle('В Елизовском округе дорога не закрыта, проезд ограничен.')).toBe('Елизовск: проезд ограничен');
+    expect(roadBannerTitle('В Мильковском округе дорога закрыта.')).toBe('Мильковск: проезд закрыт');
     // «Сроки закрытия» в новости об открытии — не закрытие.
     expect(road('Елизовский округ', 'Парк открыл маршрут на перевал. Сроки открытия и закрытия маршрута зависят от погоды.')).toMatch(/^МЧС: проезд — Елизовск/);
     for (const s of [silent, road('Елизовский округ: проезд ограничен', '')]) expect(isOfferingNote(s)).toBe(true);
@@ -107,6 +114,10 @@ describe('строка под ответом и на дне плана', () => {
     const two = warningsFromRows([MCHS_ROAD, { ...MCHS_ROAD, external_id: 'mchs/2026-11-20/z', title: 'Елизовский округ: проезд ограничен', description: '' }]);
     const digest = warningDigest(two) ?? '';
     expect(digest).toMatch(/проезд закрыт: Мильковск[^.]*\. Проезд ограничен: Елизовск/i);
+    // Чего строка не сказала, того нет и в сводке-итоге.
+    const silent = warningsFromRows([{ ...MCHS_ROAD, title: 'Елизовский округ', description: 'Метель, видимость 200 метров.' }]);
+    expect(warningDigest(silent)).toMatch(/^МЧС: о проезде без подробностей: Елизовск/);
+    expect(warningDigest(silent)).not.toMatch(/ограничен|закрыт/);
   });
 
   it('правка плана узнаёт строку с любым «кто сообщил» и прежнюю «МЧС …»', () => {

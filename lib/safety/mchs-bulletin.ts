@@ -13,7 +13,7 @@ import { alertOrigin } from '@/lib/safety/alert-origin';
 import { alertTouchesPlanZones, placeZones, recordedPlanZones } from '@/lib/safety/place-zones';
 import { decodeAlertText, decodeAlertTextOpt } from '@/lib/safety/alert-text';
 import { withoutOpeningScheduleTerms } from '@/lib/safety/schedule-terms';
-import { LIMITED_VISIBILITY_RE, withoutPastClosure } from '@/lib/safety/past-closure';
+import { LIMITED_VISIBILITY_RE, withoutNegatedClosure, withoutPastClosure } from '@/lib/safety/past-closure';
 
 export { parseBulletinPeriod, periodEndMs, type BulletinPeriod } from '@/lib/safety/bulletin-period';
 
@@ -45,11 +45,10 @@ export function citeBulletin(description: string, sourceUrl: string | null, peri
 export function roadBannerTitle(text: string): string | null {
   const raw = text.trim();
   if (!raw) return null;
-  // «Разрешён только дорожной технике, служебным…» (сводка Минтура 12.11) —
-  // «ограничен» здесь мягче правды: туристу проезда нет.
-  const verb = /закрыт|перекрыт/i.test(raw)
-    ? 'проезд закрыт'
-    : /разреш[её]н[а-яё]*\s+только/i.test(raw) ? 'проезд только для спецтранспорта' : 'проезд ограничен';
+  // Слово о проезде — тем же правилом, что в пересказе: пересказ читает этот
+  // заголовок первым. Слова нет — «ограничен»: строка попала в ленту
+  // дорожным ограничением (`detectRoadRestriction`).
+  const verb = `проезд ${roadStateOf(raw) ?? 'ограничен'}`;
   if (/левашов/i.test(raw) && /октябрьск/i.test(raw)) {
     return `Мыс Левашова (п. Октябрьский): ${verb}`;
   }
@@ -300,20 +299,27 @@ function roadPlace(title: string, description: string): string | null {
 }
 
 /**
- * Что с проездом — словом строки ленты. Заголовок говорит первым; молчит —
+ * Что с проездом — словом одного текста; не сказано — null. «Ранее закрытая» и
+ * «сроки закрытия» — не сегодня, «не закрыта» — не закрытие, а «ограниченная
+ * видимость» — о погоде. «Разрешён только дорожной технике, служебным…»
+ * (сводка Минтура 12.11) — отдельное слово: «ограничен» мягче правды, туристу
+ * проезда нет.
+ */
+function roadStateOf(raw: string): string | null {
+  const text = withoutNegatedClosure(withoutPastClosure(withoutOpeningScheduleTerms(raw))).replace(LIMITED_VISIBILITY_RE, ' ');
+  if (/закрыт|перекрыт/i.test(text)) return 'закрыт';
+  if (/разреш[её]н[а-яё]*\s+только/i.test(text)) return 'только для спецтранспорта';
+  if (/ограничен|по\s+пропускам/i.test(text)) return 'ограничен';
+  return null;
+}
+
+/**
+ * Что с проездом — по строке ленты. Заголовок говорит первым; молчит —
  * описание: дорогу с закрытием в описании «ограниченной» называть нельзя, это
- * мягче правды. «Ранее закрытая» и «сроки закрытия» — не сегодня, а
- * «ограниченная видимость» — о погоде: теми же правилами, что уровень тревоги.
- * Не сказано нигде — null, и пересказ слова не добавляет.
+ * мягче правды. Не сказано нигде — null, и пересказ слова не добавляет.
  */
 function roadState(title: string, description: string): string | null {
-  for (const raw of [title, description]) {
-    const text = withoutPastClosure(withoutOpeningScheduleTerms(raw)).replace(LIMITED_VISIBILITY_RE, ' ');
-    if (/закрыт|перекрыт/i.test(text)) return 'закрыт';
-    if (/разреш[её]н[а-яё]*\s+только/i.test(text)) return 'только для спецтранспорта';
-    if (/ограничен|по\s+пропускам/i.test(text)) return 'ограничен';
-  }
-  return null;
+  return roadStateOf(title) ?? roadStateOf(description);
 }
 
 /**
@@ -511,6 +517,9 @@ export function notesForPlanDay(text: string, zones: readonly string[], warnings
 /** Слова вулкана в сводке-итоге: строка без заголовка — «назван в сводке». */
 const NAMED_ONLY = 'назван в сводке';
 
+/** Дорога в сводке-итоге, о проезде по которой строка слова не сказала. */
+const ROAD_NAMED_ONLY = 'о проезде без подробностей';
+
 /**
  * Сводка всех предупреждений одной строкой. Вулканы — словами их строк
  * ленты, вулканы с одинаковыми словами — вместе: «МЧС о вулканах — Шивелуч:
@@ -533,18 +542,22 @@ export function warningDigest(warnings: readonly ActiveWarning[]): string | null
     const key = words.join('; ');
     groups.set(key, [...(groups.get(key) ?? []), place]);
   }
-  // Закрытая дорога «ограниченной» не называется: каждая — со своим состоянием.
+  // Каждая дорога — со своим состоянием: закрытая «ограниченной» не
+  // называется, а чего сводка не сказала, того нет и здесь.
   const roads = new Map<string, string[]>();
   for (const w of warnings) {
     if (w.kind !== 'road') continue;
-    const state = w.statement || 'ограничен';
+    const state = w.statement ? `проезд ${w.statement}` : ROAD_NAMED_ONLY;
     roads.set(state, [...(roads.get(state) ?? []), w.place]);
   }
   const parts: string[] = [];
   if (groups.size > 0) {
     parts.push(`о вулканах — ${[...groups].map(([words, places]) => `${places.join(', ')}: ${words}`).join('. ')}`);
   }
-  for (const [state, places] of roads) parts.push(`${parts.length > 0 ? 'Проезд' : 'проезд'} ${state}: ${places.join('; ')}`);
+  for (const [state, places] of roads) {
+    const words = parts.length > 0 ? state.charAt(0).toUpperCase() + state.slice(1) : state;
+    parts.push(`${words}: ${places.join('; ')}`);
+  }
   if (parts.length === 0) return null;
   const period = warnings.find((w) => w.period)?.period ?? null;
   const allSources = [...new Set(warnings.map((w) => w.sourceUrl).filter((s): s is string => Boolean(s)))];
@@ -645,7 +658,7 @@ const ALL_CLEAR = /(?:^|[^а-яё])(?:безопасн(?:о|а|ы|ый|ая|ое
 function withoutWarningDigest(answer: string): string {
   return answer
     .split('\n')
-    .filter((line) => !/не приближаться к вулканам |проезд (?:закрыт|ограничен|только для спецтранспорта): /i.test(line) && !line.includes(DIGEST_TAIL))
+    .filter((line) => !/не приближаться к вулканам |проезд (?:закрыт|ограничен|только для спецтранспорта): |о проезде без подробностей: /i.test(line) && !line.includes(DIGEST_TAIL))
     .join('\n');
 }
 
