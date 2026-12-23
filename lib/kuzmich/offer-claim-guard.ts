@@ -10,7 +10,7 @@
 
 import type { ToolRun } from '@/lib/agents/eval/grounding';
 import { offerScope, sentencePieces, type OfferTour, type SumCheck } from '@/lib/kuzmich/offer-scope';
-import { seatClaims, unbackedSeats } from '@/lib/kuzmich/seat-claims';
+import { seatClaims, seatHint, unbackedSeats } from '@/lib/kuzmich/seat-claims';
 
 export const OFFER_HONEST_LINE = 'не подтверждаю, данных нет — уточнит оператор';
 
@@ -30,11 +30,11 @@ const NOT_MONEY_AFTER = '(?![\\d\\s\\u00a0]*(?:лет|год|дн|день|не�
 const PRICE_VERB_RE = new RegExp(`(?<![а-яё])(цена(?![а-яё])|(?:стоит|стоят)\\s+\\d${NOT_MONEY_AFTER}|от\\s+\\d${NOT_MONEY_AFTER})`, 'i');
 
 /** О цене сказано, какая она: «цена ниже, чем у…», «цена — выгодная». */
-const PRICE_JUDGED_RE = /(?<![а-яё])цена(?![а-яё])[^,;(]*(?<![а-яё])(?:ниже|выше|меньше|больше|дешевле|дороже|лучш|выгодн|низк|высок|доступн|приемлем|хорош|минимальн|фиксир|не\s+меня|включ|та\s+же)/i;
+const PRICE_JUDGED_RE = /(?<![а-яё])цена(?![а-яё])[^,;(]*(?<![а-яё])(?:ниже|выше|меньше|больше|дешевле|дороже|лучш|выгодн|низк|высок|доступн|приемлем|хорош|минимальн|фиксир|не\s+меня|включ|та\s+же)|(?<![а-яё])(?:стоит|стоят|от)\s+\d/i;
 
 /** «Дорога открыта или нет» — вопрос, а не утверждение. */
 const ROUTE_STATUS_RE =
-  /(?<![а-яё])((?:маршрут|перевал|трасса|дорога)[а-яё]*\s+(?:открыт[а-яё]*|закрыт[а-яё]*))(?![а-яё]|\s+(?:ли(?![а-яё])|или\s+(?:нет|открыт|закрыт)))/i;
+  /(?<![а-яё])((?:маршрут|перевал|трасса|дорога)[а-яё]*\s+(?:открыт[а-яё]*|закрыт[а-яё]*))(?![а-яё]|\s+(?:[а-яё\d.]+\s+){0,3}(?:ли(?![а-яё])|или\s+(?:нет|открыт|закрыт)))/i;
 
 function splitSentences(paragraph: string): string[] {
   return paragraph.split(/(?<=[.!?])\s+/).filter((s) => s.trim() !== '');
@@ -118,6 +118,10 @@ export function catalogToolRuns(output: string): ToolRun[] {
  */
 export const OFFER_PRICE_LINE = `цену ${OFFER_HONEST_LINE}`;
 const OFFER_SEATS_LINE = `наличие мест ${OFFER_HONEST_LINE}`;
+/** К ответу, где о местах сказано словами, которых проверка не знает: фраза остаётся, а чего мы не знаем — названо. */
+export const OFFER_SEATS_NOTE = 'Есть ли свободные места, подтвердит оператор.';
+/** Ответ уже говорит, что подтверждает оператор. */
+const OPERATOR_CONFIRMS_RE = /(?:подтвер|уточн)[а-яё]*[^.!?\n]{0,40}оператор|оператор[а-яё]*[^.!?\n]{0,40}(?:подтвер|уточн)/i;
 const OFFER_ROUTE_LINE = `Статус маршрута ${OFFER_HONEST_LINE}.`;
 const OFFER_PRICE_SENTENCE = `Цену ${OFFER_HONEST_LINE}.`;
 
@@ -248,7 +252,9 @@ export function guardOfferClaims(
       }).join('');
     }).join('');
   });
-  return { text: lines.join('\n'), removed };
+  const text = lines.join('\n');
+  const hinted = !OPERATOR_CONFIRMS_RE.test(text) && lines.some((line) => splitSentences(line).some((s) => seatHint(s, evidence)));
+  return { text: hinted ? `${text.trimEnd()}\n\n${OFFER_SEATS_NOTE}` : text, removed };
 }
 
 /** Кусок строки, порезанный в местах, где начинается речь о другом туре. */

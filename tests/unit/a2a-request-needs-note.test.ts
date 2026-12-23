@@ -23,6 +23,7 @@ vi.mock('@/lib/ai/rag-context', () => ({ buildRAGContext: vi.fn().mockResolvedVa
 vi.mock('@/lib/kuzmich/safety-review-log', () => ({ recordSafetyReview: vi.fn() }));
 
 import { answerAgentMessage, A2A_AGENT_NOTE } from '@/lib/a2a/chat';
+import { OFFER_HONEST_LINE } from '@/lib/kuzmich/offer-claim-guard';
 import { asksHowToRequest, namesAllThree, noteLanguage, requestNeedsNote, REQUEST_NEEDS_NOTE } from '@/lib/a2a/request-needs-note';
 
 beforeEach(() => {
@@ -113,6 +114,13 @@ describe('ответ агенту в A2A', () => {
     waterfall.mockResolvedValue({ content: 'Для заявки спросите у человека имя, телефон и согласие на обработку данных, затем вызовите create_booking_request.', provider: 'test' });
     const out = await answerAgentMessage('Как забронировать тур?', []);
     expect(out.text).not.toContain(REQUEST_NEEDS_NOTE.ru);
+  });
+
+  it('число мест жирным — тоже обещание: звёздочки снимаются до проверки (23.12)', async () => {
+    waterfall.mockResolvedValue({ content: 'Горячие источники, 27 декабря. **Мест:** 4', provider: 'test' });
+    const out = await answerAgentMessage('Есть места на 27 декабря?', []);
+    expect(out.text).toContain(OFFER_HONEST_LINE);
+    expect(out.text).not.toMatch(/\*|Мест: 4/);
   });
 
   it('вопрос не о заявке — ответ без приписки', async () => {
