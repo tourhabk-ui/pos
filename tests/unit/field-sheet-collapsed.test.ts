@@ -121,7 +121,9 @@ describe('форма листа (02.09 08:18)', () => {
     // Та же плашка — и у запасного Leaflet (макет 24.09): одна ручка на экран.
     expect(SRC).toMatch(/<VedarZoomButtons handle=\{mapCtl \?\? leafletZoomCtl\} keepVisible \/>/);
     expect(SRC).toMatch(/onZoomHandle=\{showMap \? undefined : setLeafletZoomCtl\}/);
-    expect(SRC).toMatch(/showZoomButtons=\{showMap\}/);
+    // В режиме «Карта» плашку тоже ставит экран — под полосой вкладок (24.12).
+    expect(SRC).toMatch(/showZoomButtons=\{false\}/);
+    expect(SRC).toMatch(/<VedarZoomButtons handle=\{mapCtl\} keepVisible \/>/);
     expect(SRC).toMatch(/onControls=\{setMapCtl\}/);
     expect(MAP).toMatch(/\{ready && showZoomButtons && \(/);
     // На середине высоты кнопки уходили под лист — угадывать высоту листа нельзя.
