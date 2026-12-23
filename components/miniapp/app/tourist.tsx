@@ -6,7 +6,7 @@
  * роли — roles.tsx, нет связи — offline.tsx.
  *
  * Данные — только живые публичные ответы сайта (/api/public/safety-status,
- * /api/routes, /api/routes/<id>/verdict); значений-«примеров» нет. Не
+ * /api/routes?top16=1, /api/routes/<id>/verdict); значений-«примеров» нет. Не
  * загрузилось — так и сказано, а не «спокойно». Погоды здесь нет: погоду
  * владелец делает сам (05.12, «по погоде стоп»).
  */
@@ -17,6 +17,7 @@ import { shareMaxContent } from '@/lib/miniapp/bridge';
 import { MAP_START_PAYLOADS } from '@/lib/map/map-target';
 import { savePublicRouteSnapshot } from '@/lib/miniapp/route-snapshot';
 import { MiniAppCall112 } from '@/components/shared/EmergencyAction';
+import type { Top16Route } from '@/lib/routes/top16-routes';
 import { Alert, Btn, ExtBtn, Rows, Screen, Skeleton, kamchatkaTime } from './ui';
 import { ExtLink } from './links';
 
@@ -93,17 +94,34 @@ export function RegionLine() {
 
 /* ─── 02 Куда идёте ────────────────────────────────────────────────────── */
 interface RouteBrief { id: string; slug?: string | null; title: string; distanceKm: number | null; lat?: number | null; lng?: number | null }
-const pickRoutes = (b: unknown): RouteBrief[] | null => {
+const pickTop16 = (b: unknown): Top16Route[] | null => {
   const d = (b as { data?: unknown } | null)?.data;
   if (!Array.isArray(d)) return null;
-  return d.filter((r): r is RouteBrief => typeof r?.id === 'string' && typeof r?.title === 'string')
-    .map((r) => ({ id: r.id, title: r.title, distanceKm: typeof r.distanceKm === 'number' ? r.distanceKm : null }));
+  return d.filter((r): r is Top16Route => typeof r?.id === 'string' && typeof r?.title === 'string' && typeof r?.place?.label === 'string');
 };
 
-const km = (n: number | null) => (n === null ? 'маршрут' : `маршрут · ${String(n).replace('.', ',')} км`);
+const DIFFICULTY_WORD: Record<string, string> = { easy: 'лёгкая', medium: 'средняя', hard: 'сложная', extreme: 'экстремальная' };
+const plain = (s: string) => s.toLowerCase().replace(/ё/g, 'е');
+/** Число и «км» не разрываются по строкам. */
+const kmWord = (n: number) => `${String(n).replace('.', ',')}\u00A0км`;
+const km = (n: number | null) => (n === null ? 'маршрут' : `маршрут · ${kmWord(n)}`);
+
+/**
+ * Вторая строка места: какой маршрут, сколько и насколько трудно — «маршрут ·
+ * 12,2 км · средняя». Маршрут зовётся иначе, чем место, — он назван. Чего в
+ * базе нет, так и сказано: владелец смотрит этот список по сложности, и
+ * молчание читалось бы как «лёгкая» (§4.0).
+ */
+export function top16Line(r: Top16Route): string {
+  const name = plain(r.title).includes(plain(r.place.label)) ? 'маршрут' : `маршрут «${r.title}»`;
+  const length = r.distanceKm != null ? [kmWord(r.distanceKm), r.distanceNote].filter(Boolean).join(' ')
+    : r.distanceWithApproachKm != null ? `${kmWord(r.distanceWithApproachKm)} с дорогой` : null;
+  const level = r.difficulty ? DIFFICULTY_WORD[r.difficulty] : undefined;
+  return [name, length ?? 'длина не записана', level ?? 'сложность не записана'].join(' · ');
+}
 
 export function PlacesScreen() {
-  const routes = useJson('/api/routes?kind=route&sort=recommended&limit=12&brief=1', pickRoutes);
+  const routes = useJson('/api/routes?top16=1', pickTop16);
   return (
     <Screen title="Еду сам" back="/m">
       <h1 className="t">Куда идёте?</h1>
@@ -111,9 +129,12 @@ export function PlacesScreen() {
       {routes.kind === 'loading' && <Skeleton label="Загружаю маршруты…" height={252} bars={4} />}
       {routes.kind === 'failed' && <Alert kind="am" title="Маршруты сейчас не загрузились" text="Повторите через минуту или откройте каталог на сайте." source={<ExtLink className="lk" href="/routes">Маршруты на сайте ↗</ExtLink>} />}
       {routes.kind === 'ok' && routes.data.length > 0 && (
-        <Rows items={routes.data.map((r) => ({ icon: Mountain, title: r.title, sub: km(r.distanceKm), href: `/m/route/${r.id}` }))} />
+        <>
+          <p className="sm">Популярные места 2026 года по сводке МЧС — те, к которым есть маршрут.</p>
+          <Rows items={routes.data.map((r) => ({ icon: Mountain, title: r.place.label, sub: top16Line(r), href: `/m/route/${r.id}` }))} />
+        </>
       )}
-      {routes.kind === 'ok' && routes.data.length === 0 && <p className="sm">По этому запросу маршрутов не нашлось. Сбросьте фильтр или спросите Кузьмича в чате — подскажет по месту и сезону.</p>}
+      {routes.kind === 'ok' && routes.data.length === 0 && <p className="sm">Маршрутов к популярным местам сейчас нет. Спросите Кузьмича в чате — подскажет по месту и сезону.</p>}
     </Screen>
   );
 }
