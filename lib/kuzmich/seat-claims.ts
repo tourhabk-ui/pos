@@ -60,7 +60,7 @@ const ASIDE = '(?:\\s*,(?!\\s*(?:где|куда|откуда|(?:[а-яё]{1,3}\
 const GAP = '(?:[^\\n.,;:|—]|\\.(?=\\d)){0,60}';
 /** «Мест, к сожалению, нет». */
 const SADLY = '(?:\\s*,\\s*(?:к\\s+(?:сожалению|несчастью)|увы|правда|жаль|похоже|видимо|кажется|конечно)\\s*,)?';
-const NO_SEATS = `(?:свободн[а-яё]*\\s+${SEATS}${GAP}|мест(?![а-яё])(?:\\s+(?:на|с|больше|уже|пока|сейчас|в(?=\\s+(?:тур|групп|эт|наличии)))(?![а-яё])${GAP})?)${SADLY}:?\\s+нет(?![а-яё])`;
+const NO_SEATS = `(?:свободн[а-яё]*\\s+${SEATS}${GAP}|мест(?![а-яё])(?:\\s+(?:на|с|больше|уже|пока|сейчас|в(?=\\s+(?:тур|групп|эт|наличии|продаже|доступе|календаре)))(?![а-яё])${GAP})?)${SADLY}:?\\s+нет(?![а-яё])`;
 /** «Мест 5», «мест — 5 на 27.12»; но «из десяти мест 5 закрыты» — счёт мест на карте. */
 const COUNT_ENDS = '(?=\\s*(?:$|[^а-яё\\s\\d]|(?:на|в)(?![а-яё])))';
 /** «мест осталось 4», «свободных мест есть ещё 4 из 12». */
@@ -75,9 +75,9 @@ const NOT_ONE_PLACE = '(?<!(?<![а-яё])(?:у|для|от|до|около|во�
 const CLAIM_RE = new RegExp(
   '(?<![а-яё\\d]|\\d[.,])(?:'
     + [
-      `нет${SADLY}\\s+(?:ни\\s+одного\\s+)?${SOME}(?:${FREE}\\s+${SEATS}|места?(?![а-яё]))`,
+      `нет${SADLY}\\s+(?:ни\\s+одного\\s+|в\\s+(?:наличии|продаже)\\s+)?${SOME}(?:${FREE}\\s+${SEATS}|места?(?![а-яё]))`,
       NO_SEATS,
-      `(?:${FREE}\\s+)?мест${SADLY}\\s+(?:(?:уже|больше|почти)\\s+)?не\\s+(?:осталось|будет)`,
+      `(?:${FREE}\\s+)?мест${SADLY}\\s+(?:(?:уже|больше|почти)\\s+)?не\\s+(?:осталось|будет|найдено|нашлось|нашли|нашел|наш[её]л|предвидится|видно|вижу)`,
       `ни\\s+одного\\s+${FREE}\\s+места`,
       `последн(?:ие|их)\\s+${COUNT}\\s+${SEATS}`,
       `остал(?:ось|ись)${ASIDE}${FOR_TOUR}${SOME}${COUNT}\\s+(?:[а-яё]+\\s+){0,2}${SEATS}`,
@@ -135,7 +135,7 @@ const PLACE_SURE_RE = new RegExp(
 const PLACE_LIKELY_RE = new RegExp(
   `^\\s*(?:(?:с|со|без|по)\\s+(?:[а-яё]+(?:ым|им|ой|ей|ими|ыми|ому|ему)\\s+)?(?:вид|панорам|медвед|рыб|вод[оеу]|лес|связ|дорог|троп|людей|скал|пляж|берег|побереж|пути|рек[еи])|(?:у|за|под|над|возле|около|вдоль)\\s+(?=[а-яё])(?!${SELLER}|${IN_TOUR})`
   + `|(?:в|на)\\s+(?!${IN_TOUR})(?:[а-яё-]*(?:[^иы\\s]е|и|ах|ях)|лесу|берегу|краю)(?![а-яё]))`, 'i');
-/** «Вот 3 места: Горелый, Мутновский» — дальше их названия. */
+/** «Вот 3 места: Горелый, Мутновский» — дальше их названия. «На 27 декабря есть места: Горелый» — туры, где они есть. */
 const LIST_AFTER_RE = /^\s*:\s*(?:$|[«"А-ЯЁ])/;
 /** «Рядом есть места», «такие места есть», «интересных мест там нет», «красивее мест нет». */
 const PLACE_BEFORE_RE = /(?<![а-яё])(?:рядом|поблизости|недалеко|неподал[её]ку|вокруг|по\s+пути|в\s+округе)(?![а-яё])|(?<![а-яё])(?!больше\s)[а-яё]{2,}(?:ые|ие|ых|их|ее|ей|ше)\s+$/i;
@@ -188,16 +188,17 @@ function isClaim(sentence: string, { start, end, text }: SeatClaim): boolean {
   if (RECORDS_BEFORE_RE.test(before) && numbersIn(text).length === 0) return false;
   if (BARE_FREE_RE.test(text) && ADVICE_RE.test(`${clauseBefore} ${ADVICE_NEXT_RE.exec(after)![0]}`)) return false;
   if (SURE_RE.test(text)) return true;
-  const onMap = PLACE_SURE_RE.test(after) || LIST_AFTER_RE.test(after);
-  const maybeOnMap = onMap || PLACE_LIKELY_RE.test(after);
+  const listed = LIST_AFTER_RE.test(after);
+  const onMap = PLACE_SURE_RE.test(after) || (listed && PLACE_BEFORE_RE.test(clauseBefore));
+  const maybeOnMap = onMap || listed || PLACE_LIKELY_RE.test(after);
   if (NAMED_RE.test(text) && !HELD_RE.test(text) && !NONE_WORD_RE.test(text) && (!SEAT_AFTER_RE.test(after) || maybeOnMap)) return false;
   const about = ABOUT_TOUR_RE.test(`${before} ${after}`);
   if (BARE_COUNT_RE.test(text)) {
     if (maybeOnMap || CLOSED_AFTER_RE.test(after) || ORDER_RE.test(before) || CAPACITY_BEFORE_RE.test(before) || VISIT_RE.test(clauseBefore + clauseAfter)) return false;
     return about || (ALONE_RE.test(before) && /^\s*[.!]?\s*$/.test(after));
   }
-  // «Мест много», «мест мало» без даты и без «ещё» — о Камчатке, а не о туре.
-  if (/(?<!(?:ещ[её]|пока)\s)(?:много|мало)$/i.test(text) && !about) return false;
+  // «Мест много», «мест мало» без «ещё», «мест не нашлось» — без даты о карте, а не о туре.
+  if (/(?<!(?:ещ[её]|пока)\s)(?:много|мало)$|не\s+(?:найд|наш|вижу|видно)[а-яё]*$/i.test(text) && !about) return false;
   if (about) return !onMap;
   if (BARE_FREE_RE.test(text)) return ALONE_RE.test(clauseBefore + clauseAfter);
   return !maybeOnMap && !PLACE_BEFORE_RE.test(clauseBefore);
@@ -233,6 +234,14 @@ const HINT_RE = new RegExp(
 /** «Места там дикие» — какие они, а не есть ли они. */
 const DESCRIBED_RE = /^(?:\s+[а-яё]+){0,3}\s+[а-яё]{2,}(?:ые|ие)(?![а-яё])/i;
 
+const NOT_WORD = '(?<![а-яё])(?:нет|не(?!\\s+(?:подтвержд|гарантир|обеща|утвержда|закреп)))(?![а-яё])';
+const DENIED_RE = new RegExp(`(?<![а-яё])мест(?![а-яё])[^.,;:!?]{0,40}${NOT_WORD}|${NOT_WORD}[^.,;:!?]{0,40}(?<![а-яё])мест(?![а-яё])`, 'i');
+/** «Мест … нет» оборотом, которого список не знает: спорить с ним могут и сведения о свободных местах. */
+const deniesSeats = (sentence: string): boolean => {
+  const said = DENIED_RE.exec(sentence);
+  if (!said || !DATED_RE.test(sentence) || CONDITION_RE.test(sentence) || NEGATED_RE.test(sentence.slice(0, said.index))) return false;
+  return !RECORDS_BEFORE_RE.test(sentence.slice(0, sentence.toLowerCase().indexOf('мест', said.index)));
+};
 /** Шапка таблицы: «| Тур | Мест |» — числа под ней стоят отдельно от слова. «Место» и «Места» в шапке — о карте. */
 const TABLE_HEAD_RE = /\|\s*(?:свободн[а-яё]*\s+мест[ао]?|мест)\s*(?:\||$)/i;
 
@@ -243,6 +252,7 @@ const TABLE_HEAD_RE = /\|\s*(?:свободн[а-яё]*\s+мест[ао]?|мес
  */
 export function seatHint(sentence: string, evidence: string, silent = false): boolean {
   if (seatClaims(sentence).length > 0) return false;
+  if (deniesSeats(sentence)) return true;
   const facts = seatFacts(evidence);
   if (onEveryDay(daysIn(sentence), (days) => facts.on(days).open)) return false;
   if (TABLE_HEAD_RE.test(sentence)) return true;

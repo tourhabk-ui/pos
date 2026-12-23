@@ -75,16 +75,19 @@ const YEAR = MONTH_DAYS.flatMap((days, m) => Array.from({ length: days }, (_, d)
 export const eachDay = (span: DaySpan): DaySpan[] =>
   (span.from === span.to ? [span] : YEAR.filter((day) => has(span, day)).map((day) => ({ from: day, to: day })));
 
-const PREPOSITION_RE = /(?<![а-яё])(на|в|с|до|от|по|к)\s*$/i;
-/** «на 27 декабря и на 28 декабря», «на 27.12, на 28.12» — речь об обоих днях; «до 20 декабря, на 27 декабря» — о разном. */
+/** Предлог перед датой и то, что стоит до него: начало фразы, знак или слова о местах. */
+const LIST_START_RE = /(?:^|[(:;,—–]|мест[ао]?|есть|свободно|(?<![а-яё])и)\s*(?:(?<![а-яё])(на|в|с)\s+)?$/i;
+/** «на 27 декабря и на 28 декабря», «на 27.12, на 28.12» — речь об обоих днях; «до 20 декабря, на 27 декабря», «заезд 27 декабря, 28 декабря…» — о разном. */
 function sameList(text: string, a: Found, b: Found): boolean {
   const gap = /^\s*(,?\s*(?:и|или|а\s+также)(?![а-яё])|,)?\s*(на|в|с)?\s*$/i.exec(text.slice(a.end, b.start));
   if (!gap?.[1]) return false;
-  return gap[1] !== ',' || (PREPOSITION_RE.exec(text.slice(0, a.start))?.[1] ?? '').toLowerCase() === (gap[2] ?? '').toLowerCase();
+  if (gap[1] !== ',') return true;
+  const lead = LIST_START_RE.exec(text.slice(0, a.start));
+  return lead !== null && (!gap[2] || (lead[1] ?? '').toLowerCase() === gap[2].toLowerCase());
 }
 
-/** После даты фраза кончилась: «…и на 28 декабря тоже». Иначе дата — уже о другом: «…, на 7 января мест нет». */
-const ENDS_RE = /^\s*(?:тоже|также)?\s*(?:$|[.,;!?)])/i;
+/** После даты фраза кончилась или говорит о том же: «…и на 28 декабря тоже». Иначе дата — уже о другом: «…, на 7 января мест нет». */
+const ENDS_RE = /^\s*(?:$|[.,;!?()]|(?:тоже|также|ещ[её]|пока|есть|будут|остались)(?![а-яё]))/i;
 
 /** «Есть места на 27 декабря, на 7 января мест нет»: первая дата уже занята своими словами о местах. */
 const TOLD_RE = /(?<![а-яё])(?:мест[ао]?|есть|нет)\s+(?:на|в|с)?\s*$/i;
@@ -102,19 +105,21 @@ export function daysOfClaim(sentence: string, start: number, end: number, none =
   const spans = (first: number, last: number): DaySpan[] => days.slice(first, last + 1).flatMap((d) => d.spans);
   const next = days.findIndex((d) => d.start >= end);
   /** Дата после слов о местах и перечисленные за ней. */
-  const following = (): DaySpan[] => {
+  const following = (): { days: DaySpan[]; ended: boolean } => {
     let last = next;
     while (last < days.length - 1 && sameList(sentence, days[last]!, days[last + 1]!)) last++;
-    while (last > next && !ENDS_RE.test(sentence.slice(days[last]!.end))) last--;
-    return spans(next, last);
+    const ended = (): boolean => ENDS_RE.test(sentence.slice(days[last]!.end));
+    while (last > next && !ended()) last--;
+    return { days: spans(next, last), ended: ended() };
   };
   const known = days.filter((d) => d.end <= end).length - 1;
   const inside = known >= 0 && days[known]!.start >= start;
   const gap = next < 0 ? null : /^\s*(,?\s*(?:и|или|а\s+также)(?![а-яё]))?\s*(?:на|в|с)?\s*$/i.exec(sentence.slice(end, days[next]!.start));
-  if (gap && !gap[1] && !inside) return following();
-  if (known < 0) return next < 0 || none || WORD_DAY_RE.test(sentence.slice(0, end)) ? [] : following();
+  if (gap && !gap[1] && !inside) return following().days;
+  if (known < 0) return next < 0 || none || WORD_DAY_RE.test(sentence.slice(0, end)) ? [] : following().days;
   let first = known;
   while (first > 0 && sameList(sentence, days[first - 1]!, days[first]!) && !TOLD_RE.test(sentence.slice(0, days[first - 1]!.start))) first--;
   // «На 27 декабря есть места и на 28 декабря» — тоже о местах; «…и 28 декабря выезд» — нет.
-  return [...spans(first, known), ...(gap?.[1] && ENDS_RE.test(sentence.slice(days[next]!.end)) ? following() : [])];
+  const more = gap?.[1] ? following() : null;
+  return [...spans(first, known), ...(more?.ended ? more.days : [])];
 }

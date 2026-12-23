@@ -17,6 +17,11 @@ export function cleanAIResponse(raw: string): string {
   // <b>bold</b> → bold (strip HTML bold from AI — booking flow uses it intentionally)
   t = t.replace(/<b>([\s\S]*?)<\/b>/gi, '$1');
   t = t.replace(/<i>([\s\S]*?)<\/i>/gi, '$1');
+  // `код`, ~~зачёркнутое~~, _курсив_, <em> — тоже; подчёркивание внутри адреса остаётся
+  t = t.replace(/(?<!`)`([^`\n]+)`(?!`)/g, '$1');
+  t = t.replace(/~~([^~\n]+)~~/g, '$1');
+  t = t.replace(/(?<![\p{L}\d/_=&?.-])_([^_\n]+)_(?![\p{L}\d/_])/gu, '$1');
+  t = t.replace(/<\/?(?:em|strong|span|s|code)(?:\s[^<>]*)?>/gi, '');
   // # headers → plain
   t = t.replace(/^#{1,6}\s+/gm, '');
   // Маркеры «- », «• », «1. » остаются: чат собирает из них список.
