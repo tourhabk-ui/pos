@@ -5,7 +5,7 @@
  * и не менялись. Класс .fx-glass в globals.css остаётся для карты, поля,
  * планировщика и подготовки.
  *
- * Контраст подложки #003580: белый 11.53:1, приглушённый
+ * Контраст подложки #0F2B36: белый 14,8:1, приглушённый
  * rgba(255,255,255,0.82) — 8.22:1 (порог AA 4.5:1).
  */
 import { describe, it, expect } from 'vitest';
@@ -32,7 +32,7 @@ describe('главная и карточка тура без размытия', 
   it('подложка .fx-solid-on-photo непрозрачная, без blur, с контрастом AA', () => {
     const css = read('app/globals.css');
     const block = /\.fx-solid-on-photo\s*\{[^}]+\}/.exec(css)?.[0] ?? '';
-    expect(block).toMatch(/background:\s*#003580/);
+    expect(block).toMatch(/background:\s*#0F2B36/);
     expect(block).toMatch(/--glass-fg:\s*#ffffff/);
     expect(block).not.toMatch(/backdrop-filter/);
   });

@@ -136,7 +136,7 @@ export function DayRegenerate({
         type="button"
         disabled={busy}
         onClick={() => void handleRegenerate()}
-        className="inline-flex items-center gap-1.5 rounded-lg border border-[#003580]/30 bg-white px-2.5 py-1.5 text-[11.5px] font-semibold text-[#003580] hover:bg-[#EEF4FF] transition-colors disabled:opacity-50"
+        className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-card)] px-2.5 py-1.5 text-[11.5px] font-semibold text-[var(--accent)] hover:bg-[var(--accent-muted)] transition-colors disabled:opacity-50"
         data-day-regenerate-btn={day.day}
       >
         {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}

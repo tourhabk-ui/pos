@@ -109,7 +109,7 @@ export async function POST(request: NextRequest) {
               <p><strong>Email оператора:</strong> ${booking.operator_email}</p>
             </div>
 
-            <h3 style="color: #1976d2;">Что нужно взять с собой:</h3>
+            <h3 style="color: #0B6478;">Что нужно взять с собой:</h3>
             <ul>
               <li>Паспорт или водительское удостоверение</li>
               <li>Удобную одежду и обувь</li>
@@ -118,7 +118,7 @@ export async function POST(request: NextRequest) {
               <li>Фотоаппарат (опционально)</li>
             </ul>
 
-            <h3 style="color: #1976d2;">Важная информация:</h3>
+            <h3 style="color: #0B6478;">Важная информация:</h3>
             <ul>
               <li>Будьте готовы за 15 минут до времени сбора</li>
               <li>В случае опоздания свяжитесь с оператором</li>

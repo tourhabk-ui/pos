@@ -103,7 +103,7 @@ export function FishIndexIntro({ reviewedDate = kamchatkaDate(new Date()) }: { r
         </p>
       </details>
       {reviewed && (
-        <p className="text-xs text-[#5A5C60] mt-3" data-record-modified="">
+        <p className="text-xs text-[var(--text-secondary)] mt-3" data-record-modified="">
           {FISH_AUTHOR} · факты проверены{' '}
           <time dateTime={recordDateIso(reviewedDate) ?? undefined}>{reviewed}</time>
         </p>

@@ -53,7 +53,7 @@ import type { PlaceLodgingBlockData } from '@/lib/lodging/place-nearby';
  * КАРТОЧКА МЕСТА v2 — ПЯТЬ ЧИСТЫХ БЛОКОВ (макет Эскиза 04-place-stalo,
  * слово владельца 12.12.2026: «да»).
  *
- *  1. Первый экран: плоская шапка #003580 с «SOS · 112», снимок ~150 px с
+ *  1. Первый экран: плоская шапка --header-bg с «SOS · 112», снимок ~150 px с
  *     одной подписью автора, крошки, H1, строка фактов, красный блок закрытия
  *     (только у закрытого места), три кнопки по 44 px и 3–4 заполненных факта.
  *  2. «О месте и как добраться» — один текст, без опасностей.
@@ -564,7 +564,7 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
                     <span className={kvert ? 'min-w-0 whitespace-nowrap' : 'min-w-0 break-words'}>{f.label}</span>
                   </dt>
                   <dd className="inline-flex min-w-0 items-center justify-center gap-0.5 whitespace-nowrap text-[13px] font-semibold leading-[18px] text-[var(--text-primary)]">
-                    {Icon && <Icon className="h-4 w-4 shrink-0 text-[#006CE4]" aria-hidden strokeWidth={2} />}
+                    {Icon && <Icon className="h-4 w-4 shrink-0 text-[var(--accent)]" aria-hidden strokeWidth={2} />}
                     <span className="whitespace-nowrap">{f.value}</span>
                   </dd>
                 </>

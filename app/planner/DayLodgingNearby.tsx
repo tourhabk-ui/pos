@@ -216,7 +216,7 @@ function LodgingCard({ o, wide = false }: { o: LodgingOptionView; wide?: boolean
           цена от {rub(o.nightPrice)} за ночь, <span className="text-[var(--text-secondary)]">по данным Суточно на {o.priceDate}</span>
         </p>
         <a href={o.href} target="_blank" rel="sponsored nofollow noopener noreferrer"
-          className="mt-auto inline-flex items-center justify-center gap-1 min-h-[40px] rounded-md px-2.5 text-[13px] font-semibold whitespace-nowrap text-white bg-[#003580] hover:bg-[#002a66] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#003580]">
+          className="mt-auto inline-flex items-center justify-center gap-1 min-h-[40px] rounded-md px-2.5 text-[13px] font-semibold whitespace-nowrap text-[var(--on-accent)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]">
           Смотреть на Суточно.ру
           <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
         </a>
@@ -235,7 +235,7 @@ export function DayLodgingNearby({ day }: { day: number }) {
   return (
     <section className="mx-3 mb-2.5 mt-0.5 rounded-lg border border-[var(--border)] bg-[var(--bg-card)] overflow-hidden"
       aria-label="Где переночевать рядом" data-testid="lodging-nearby">
-      <div className="flex items-center justify-between gap-2 px-3 py-2 bg-[#003580] text-white">
+      <div className="flex items-center justify-between gap-2 px-3 py-2 bg-[var(--accent)] text-[var(--on-accent)]">
         <h4 className="text-[13px] font-semibold">Где переночевать · 1 вариант</h4>
         <span className="text-[11px] font-medium px-1.5 py-0.5 rounded border border-white/60">Реклама</span>
       </div>

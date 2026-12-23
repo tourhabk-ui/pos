@@ -5,7 +5,7 @@
  *
  * Правило интерфейса Ведара: никаких эффектов стекла (backdrop-blur) и 3D на
  * предупреждениях и закрытиях — только сплошные контрастные плашки (≥4.5:1)
- * в палитре #003580 / предупреждения.
+ * в цветах --accent / предупреждения.
  */
 import { useState } from 'react';
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, Loader2, RefreshCw, ShieldAlert } from 'lucide-react';
@@ -33,10 +33,10 @@ export function PlanRealismStrip({
   if (report.counts.total === 0) {
     return (
       <div
-        className="rounded-lg border border-[#003580]/25 bg-[#EEF4FF] px-3 py-2 flex items-center gap-2 text-[#003580]"
+        className="rounded-lg border border-[var(--border-strong)] bg-[var(--accent-muted)] px-3 py-2 flex items-center gap-2 text-[var(--text-primary)]"
         data-plan-realism="ok"
       >
-        <CheckCircle2 className="w-4 h-4 shrink-0 text-[#003580]" aria-hidden="true" />
+        <CheckCircle2 className="w-4 h-4 shrink-0 text-[var(--accent)]" aria-hidden="true" />
         <span className="text-xs font-semibold">План проверен · замечаний нет</span>
       </div>
     );
@@ -91,7 +91,7 @@ export function PlanRealismStrip({
                           ? 'bg-[#991B1B] text-white'
                           : issue.severity === 'warning'
                           ? 'bg-[#92400E] text-white'
-                          : 'bg-[#003580] text-white'
+                          : 'bg-[var(--accent)] text-[var(--on-accent)]'
                       }`}
                     >
                       {issue.severity === 'critical' ? 'Критично' : issue.severity === 'warning' ? 'Внимание' : 'Инфо'}
@@ -106,7 +106,7 @@ export function PlanRealismStrip({
                     type="button"
                     disabled={swappingDay === issue.day}
                     onClick={() => onSwapDay(issue.day!)}
-                    className="shrink-0 inline-flex items-center gap-1 rounded-md bg-[#003580] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#002863] transition-colors disabled:opacity-50"
+                    className="shrink-0 inline-flex items-center gap-1 rounded-md bg-[var(--accent)] px-2.5 py-1 text-[11px] font-semibold text-[var(--on-accent)] hover:bg-[var(--accent-hover)] transition-colors disabled:opacity-50"
                     data-realism-swap={issue.day}
                   >
                     {swappingDay === issue.day
@@ -139,7 +139,7 @@ export function DayRealismBadges({ issues }: { issues: readonly RealismIssue[] }
               ? 'bg-[#991B1B] text-white'
               : issue.severity === 'warning'
               ? 'bg-[#FEF3C7] text-[#92400E] border border-[#D97706]'
-              : 'bg-[#EEF4FF] text-[#003580] border border-[#003580]/30'
+              : 'bg-[var(--accent-muted)] text-[var(--text-primary)] border border-[var(--border-strong)]'
           }`}
         >
           {issue.severity === 'critical'

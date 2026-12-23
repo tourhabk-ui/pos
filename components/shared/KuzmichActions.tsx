@@ -83,7 +83,7 @@ export function KuzmichActions({
   const stack = labels ? ' flex-col py-1.5' : '';
   const glassClass =
     tone === 'dark'
-      ? `${height} inline-flex flex-1 items-center justify-center rounded-[16px] border border-white/30 bg-[#003580] px-3 shadow-[0_8px_20px_rgba(0,0,0,0.18)] transition-colors hover:bg-[#00285f]`
+      ? `${height} inline-flex flex-1 items-center justify-center rounded-[16px] border border-white/30 bg-[#0F2B36] px-3 shadow-[0_8px_20px_rgba(0,0,0,0.18)] transition-colors hover:bg-[#17404F]`
       : `${height} inline-flex flex-1 items-center justify-center rounded-[16px] border border-[var(--border-strong)] bg-[var(--bg-card)] px-3 shadow-[0_8px_20px_rgba(0,0,0,0.07)] transition-colors hover:bg-[var(--bg-hover)]`;
   return (
     <div className="flex items-stretch gap-2.5" role="group" aria-label="Спросить Кузьмича">
