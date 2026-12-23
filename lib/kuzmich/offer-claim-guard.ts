@@ -193,9 +193,15 @@ const OFFER_SEATS_LINE = `наличие мест ${OFFER_HONEST_LINE}`;
 export const OFFER_SEATS_NOTE = SEATS_NOTE.ru;
 /** «Мест:» на одной строке, число на следующей — одно утверждение. */
 const SEATS_LABEL_RE = /((?<![а-яё])(?:мест|свободн[а-яё]*\s+мест[ао]?)\s*:)[ \t]*\n\s*(?=\d{1,5}(?!\d|\)|\.[ \t]*\S))/gi;
-/** Ответ уже говорит, что места подтверждает оператор. О цене или дате — не считается. */
+/** «Мест: [4](адрес)», «[9 000](адрес) ₽» — число за ссылкой читатель видит, увидит и проверка. «[1](адрес)» в конце фразы — сноска. */
+const LINKED = '(\\d[\\d\\s\\u00a0]{0,8}(?:\\s*(?:из|of|/)\\s*\\d{1,4})?|есть|нет|yes|no|available)';
+const LINK = `(?:\\[\\s*${LINKED}\\s*\\]\\([^)\\n]*\\)|<a\\s[^<>]*>\\s*${LINKED}\\s*</a>)`;
+const LINKED_FACT_RE = new RegExp(
+  `(?<=(?:(?<![а-яё])(?:мест[ао]?|свободн[а-яё]*|осталось|цена|стоимость|стоит|от)|\\b(?:seats?|spots?|left|available|price|costs?|from)|名额|座位|空位|价格)\\s*[:：—–-]?\\s*)${LINK}`
+  + `|${LINK}(?=\\s*(?:свободн|мест|₽|руб|тыс|[$€¥]|(?:more\\s+)?(?:seats?|spots?|free|available|usd|eur|rub)\\b|个|元|卢布))`, 'gi');
+/** Ответ уже говорит, что места подтверждает оператор. О цене, дате или месте сбора — не считается. */
 const SEATS_NAMED_RE =
-  /(?:наличи[а-яё]*|свободн[а-яё]*|доступн[а-яё]*)\s+мест|(?<!(?<![а-яё])(?:до|от|у|к|с|из|около|возле|эт[а-яё]+|[а-яё]+(?:ые|ие|ых|их))\s)(?<![а-яё])мест[ао]?(?![а-яё])/i;
+  /(?:наличи[а-яё]*|свободн[а-яё]*|доступн[а-яё]*)\s+мест|(?<!(?<![а-яё])(?:до|от|у|к|с|из|около|возле|эт[а-яё]+|[а-яё]+(?:ые|ие|ых|их))\s)(?<![а-яё])мест[ао]?(?![а-яё])(?!,?\s+(?:(?:для\s+)?(?:сбор|встреч|посадк|высадк|старт|стоянк|выезд|отправлени|прибыти|начал|ночл|проживани|назначени|проведени|отдых)[а-яё]*|где|куда|откуда)(?![а-яё]))/i;
 const seatsLeftToOperator = (sentence: string): boolean =>
   /оператор/i.test(sentence) && /подтвер|уточн/i.test(sentence) && SEATS_NAMED_RE.test(sentence);
 const OFFER_ROUTE_LINE = `Статус маршрута ${OFFER_HONEST_LINE}.`;
@@ -255,13 +261,22 @@ function replaceUnbackedSeats(sentence: string, evidence: string): string {
     (out, c) => out.slice(0, c.start) + OFFER_SEATS_LINE + out.slice(c.end), sentence);
 }
 
-/** Колонка мест в шапке: «Мест», «Свободных мест», «Seats», «名额». «Места» и «Places» — о карте. */
-const SEAT_COLUMN_RE = /^[\s*_]*(?:мест|(?:свободн[а-яё]*|остал[а-яё]*)\s+мест[ао]?|мест\s+(?:осталось|свободно)|(?:(?:free|available|open|remaining)\s+)?(?:seats?|slots?)(?:\s+(?:left|available|remaining))?|(?:spots?|places?|tickets?)\s+(?:left|available|remaining)|(?:剩余|空余|可用)?(?:名额|空位|余位|座位|席位))[\s*_]*$/i;
+/** Колонка мест в шапке: «Мест», «Количество мест», «Свободно», «Seats», «名额». «Места» и «Places» — о карте, «Всего мест» и «Мест в автобусе» — вместимость. */
+const SEAT_WORDS_RE = /(?<![а-яё])мест(?![а-яё])|\bseats?\b|名额|空位|余位|座位|席位/i;
+const NOT_SEAT_COLUMN_RE = /\d|(?<![а-яё])(?:нет|всего|вместим|автобус|машин|транспорт|вертол|описани|названи|красив|интересн)|\b(?:no|total|capacity|bus|van|vehicle|seater)\b|总|车/i;
+const SEAT_COLUMN_RE = /^[\s*_]*(?:мест|(?:свободн[а-яё]*|остал[а-яё]*)\s+мест[ао]?|мест\s+(?:осталось|свободно)|свободно|осталось|(?:(?:free|available|open|remaining)\s+)?(?:seats?|slots?)(?:\s+(?:left|available|remaining))?|(?:spots?|places?|tickets?)\s+(?:left|available|remaining)|(?:剩余|空余|可用)?(?:名额|空位|余位|座位|席位))[\s*_]*$/i;
 const CELL_TO_OPERATOR: Readonly<Record<ClaimLang, string>> = { ru: 'уточнит оператор', en: 'operator will confirm', zh: '以运营商确认为准' };
 const CELL_CLAIMS: Readonly<Record<ClaimLang, readonly [(n: string) => string, string, string]>> = {
   ru: [(n) => `свободно ${n}`, 'есть свободные места', 'мест нет'],
   en: [(n) => `${n} seats left`, 'there are seats available', 'no seats left'],
   zh: [(n) => `剩${n}个名额`, '有名额', '没有名额'],
+};
+const TABLE_LINE_RE = /^[\s|:—–-]*-[\s|:—–-]*$/;
+/** Номер колонки мест. «Есть места» — шапка, только если под ней черта: иначе это уже ответ. «Наличие» — о местах рядом с колонкой туров, а не палаток. */
+const seatColumn = (cells: readonly string[], ruled: boolean): number => {
+  const ofTours = cells.some((c) => /^[\s*_]*(?:тур|экскурси|выезд|дат[аы]|tours?|dates?)/i.test(c));
+  return cells.findIndex((c) => SEAT_COLUMN_RE.test(c) || (SEAT_WORDS_RE.test(c) && !NOT_SEAT_COLUMN_RE.test(c))
+    || (ruled && /^[\s*_]*есть\s+мест[ао][\s*_?]*$/i.test(c)) || (ofTours && /^[\s*_]*(?:наличие|доступно(?:сть)?|availability|available)[\s*_]*$/i.test(c)));
 };
 /** «4», «есть», «no» в колонке мест — обещанием: слово «мест» стоит в шапке, а не в строке. */
 function seatCellClaim(cell: string, lang: ClaimLang): string | null {
@@ -278,11 +293,14 @@ function tableSeats(answer: string, evidence: string): { text: string; removed: 
   const removed: string[] = [];
   const settled = new Set<number>();
   let head: { row: number; at: number; lang: ClaimLang } | null = null;
-  const lines = answer.split('\n').map((line, row) => {
+  const lines = answer.split('\n').map((line, row, all) => {
     const cells = line.split('|');
     if (cells.length < 2) { head = null; return line; }
-    if (!head) {
-      const at = cells.findIndex((c) => SEAT_COLUMN_RE.test(c));
+    // Черта под строкой — новая шапка: вторая таблица без пустой строки чужую колонку не наследует.
+    const ruled = all[row + 1]?.includes('|') === true && TABLE_LINE_RE.test(all[row + 1]!);
+    if (!head || ruled) {
+      head = null;
+      const at = seatColumn(cells, ruled);
       const name = cells[at] ?? '';
       if (at >= 0) head = { row, at, lang: /[а-яё]/i.test(name) ? 'ru' : /[a-z]/i.test(name) ? 'en' : 'zh' };
       if (at >= 0) settled.add(row);
@@ -384,7 +402,7 @@ export function guardOfferClaims(
   tours: readonly OfferTour[] | null = null,
 ): OfferGuardResult {
   const evidence = evidenceFromTools(toolRuns);
-  const table = tableSeats(raw.replace(SEATS_LABEL_RE, '$1 '), evidence);
+  const table = tableSeats(raw.replace(LINKED_FACT_RE, (_, ...said: Array<string | undefined>) => said.slice(0, 4).find((s) => s !== undefined)!).replace(SEATS_LABEL_RE, '$1 '), evidence);
   const answer = table.text;
   // Туры ответа известны — верна и цена из базы того тура, о котором речь,
   // если инструмент о его цене не говорил. Места и дорогу она не подтверждает:

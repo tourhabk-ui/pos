@@ -96,7 +96,7 @@ const CLAIM_RE = new RegExp(
       `${FREE}\\s+${SEATS}(?:${ASIDE}${FOR_TOUR}${SOME}${HAVE}(?:${THEN_COUNT})?|(?:\\s*[:—–-]\\s*|${ASIDE})${COUNT}${NOT_DATE})?`,
       `(?<!(?<![а-яё])не\\s(?:все\\s)?)(?:все\\s+)?${NOT_ONE_PLACE}мест[ао]${ASIDE}${WITH}${FOR_TOUR}${SOME}(?:${HAVE}(?:${THEN_COUNT})?|${GONE})`,
       `(?<!(?:ых|их)\\s)мест${ASIDE}${FOR_TOUR}${SOME}(?:${HAVE}${THEN_COUNT}|(?<!не\\s)(?:достаточно|хвата[её]т|хватит|полно|навалом|предостаточно|хоть\\s+отбавляй|с\\s+запасом|много|(?:осталось\\s+)?(?:мало|немного))(?![а-яё]))`,
-      `(?<!(?:ых|их)\\s)мест(?:\\s*:\\s*${COUNT}${NOT_DATE}|(?:\\s*[—–-]\\s*|\\s+)${SOME}${COUNT}${NOT_DATE}${COUNT_ENDS})`,
+      `(?<!(?:ых|их)\\s)мест(?:\\s*:\\s*[«"“'~≈(+]*${COUNT}${NOT_DATE}|(?:\\s*[—–-]\\s*|\\s+)${SOME}${COUNT}${NOT_DATE}${COUNT_ENDS})`,
       `(?:свободн(?:о|ых)|доступно)(?:\\s*[:—–-]\\s*|\\s+)${SOME}${NUM}${NOT_DATE}(?:\\s+${SEATS})?(?!\\s*(?!(?:на|в|из)(?![а-яё]))[а-яё%]|[.,]\\d)`,
       `остал(?:ось|ись)${THEN_COUNT}${COUNT_ENDS}`,
       `(?:занято|забронировано)\\s+${COUNT}(?:\\s+${SEATS})?(?:\\s+из\\s+${NUM})?(?!\\s*(?:час|мин|дн))`,
@@ -265,7 +265,7 @@ const deniesSeats = (sentence: string, open: boolean): boolean => {
   return !RECORDS_BEFORE_RE.test(before) && !KIND_BEFORE_RE.test(before) && !PLACE_SURE_RE.test(after) && !PLACE_LIKELY_RE.test(after);
 };
 /** Шапка таблицы: «| Тур | Мест |» — числа под ней стоят отдельно от слова. «Место» и «Места» в шапке — о карте. */
-const TABLE_HEAD_RE = /\|\s*(?:свободн[а-яё]*\s+мест[ао]?|мест)\s*(?:\||$)/i;
+const TABLE_HEAD_RE = /\|\s*(?:свободн[а-яё]*\s+мест[ао]?|(?:(?:количество|кол-во|число|наличие|остаток|осталось|свободно)\s+)?мест)\s*(?:\||$)/i;
 
 /**
  * В предложении о туре сказано что-то о местах, а сведений о них в выводе нет.

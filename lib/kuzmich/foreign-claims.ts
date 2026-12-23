@@ -36,7 +36,8 @@ const DAY = '(?:на\\s(?:\\d|выходные)|(?:после)?завтра|се
 const DAY_NEXT = `(?=\\s*${DAY})`;
 /** «The bus has 17 seats», «巴士有17个座位» — вместимость; «The jeep tour on December 27: 5 seats» — места в туре. */
 const VEHICLE_RE = /(?:\b(?:bus|minibus|van|minivan|car|vehicle|boat|helicopter|jeep|suv|cabin|seater|truck|capacity)\b(?!\s+(?:tour|trip|ride|excursion))|(?:巴士|大巴|中巴|车|直升机|船|艇|载客|容量)(?!游|团|之旅))[^.;,。，；]*$/i;
-const DAY_RE = new RegExp(`\\s${DAY}|(?<![\\d.,])\\d{1,2}\\.\\d{2}(?!\\d)`);
+/** «27.12» — дата, а «10.30» и «12.50» — время и размер: день не больше 31, месяц не больше 12, рядом нет «at» и единицы. */
+const DAY_RE = new RegExp(`\\s${DAY}|(?<![\\d.,]|\\b(?:at|by|till|until|from)\\s+)(?:0?[1-9]|[12]\\d|3[01])\\.(?:0[1-9]|1[0-2])(?!\\d|\\s*(?:kg|h|hours?|am|pm|км|метров|公里|米|出发)(?![a-zа-яё]))`, 'i');
 /** «We visit 5 places on December 27» — места на карте. */
 const NOT_VISITED = '(?<!\\b(?:visit|see|explore|show|cover|photo|stop)[a-z]*\\b[^.;,]{0,30})';
 const NONE = ' мест нет ';
@@ -65,7 +66,7 @@ const ENGLISH: readonly Rule[] = [
   [new RegExp(`\\b(?:(every|any|each)\\s+|on\\s+|for\\s+|this\\s+)?(${DAYS_EN.join('|')})s?\\b`, 'gi'),
     (_, every, d) => ` ${every ? 'в любую' : 'в'} ${DAYS_ON[DAYS_EN.indexOf(d!.toLowerCase())]} `],
   // «Leave open spaces during a thunderstorm», «places left to see», «slot canyon» — о местности
-  [new RegExp(`(?<!\\b(?:have|has|got|are|is|no|\\d+)\\s+(?:[a-z]+\\s+)?)\\bopen\\s+(?:spaces?|places?)\\b(?!\\s*(?:${DAY}|(?:for|on|left|available)\\b))`, 'gi'), ' простор '],
+  [new RegExp(`(?<!\\b(?:have|has|got|are|is|no|\\d+)\\s+(?:[a-z]+\\s+)?${MANY})\\bopen\\s+(?:spaces?|places?)\\b(?!\\s*(?:${DAY}|(?:for|on|left|available|remain(?:s|ing)?)\\b))`, 'gi'), ' простор '],
   [/\b(?:places?|spots?)\s+left\s+(?:to\s+(?:see|visit|explore)|(?:on|in)\s+(?:our|the|your|this)\s+(?:list|route|map|trip|plan|itinerary))\b|\bslot\s+canyons?\b/gi, ' точка '],
   // «Some places are unavailable due to snow», «these spots are open all year» — точки на карте, пока не назван день
   [new RegExp(`(?<!\\b(?:all|the|more|no|\\d+)\\s+)\\b(?:places?|spots?)\\s+(?:are|is)\\s+(?:(?:not|still|also|currently|now)\\s+)*(?:open|closed|unavailable|full)\\b(?!\\s*${DAY})`, 'gi'), ' точка '],

@@ -265,4 +265,39 @@ describe('guardOfferClaims: строка рядом с цифрой, без ло
     expect(guardOfferClaims('На 28 декабря запись открыта. Наличие мест подтвердит оператор.', NONE).text).not.toContain(OFFER_SEATS_NOTE);
   });
 
+
+  it('место сбора — не места в туре: оговорку оно не снимает', () => {
+    const NONE = [{ name: 'get_tours', producedData: true, output: 'ID7: "Горячие источники" | Мест: нет свободных' }];
+    for (const other of ['Место сбора уточнит оператор.', 'Место встречи подтвердит оператор.', 'Место для посадки уточнит оператор.', 'Место, где вас встретят, уточнит оператор.'])
+      expect(guardOfferClaims(`На 27 декабря ещё можно записаться. ${other}`, NONE).text, other).toContain(OFFER_SEATS_NOTE);
+    for (const seats of ['Место на вас подтвердит оператор.', 'Места подтвердит оператор.', 'Наличие мест уточнит оператор.'])
+      expect(guardOfferClaims(`На 27 декабря ещё можно записаться. ${seats}`, NONE).text, seats).not.toContain(OFFER_SEATS_NOTE);
+  });
+
+  describe('колонка мест названа по-своему', () => {
+    const FIVE_SEATS = [{ name: 'get_tours', producedData: true, output: 'ID7: "Горелый" | Мест: 5 | Ближайшая дата: 27 декабря' }];
+    const table = (head: string, cell: string, first = 'Тур'): string => `| ${first} | ${head} |\n|---|---|\n| Горелый | ${cell} |`;
+    it.each(['Количество мест', 'Кол-во мест', 'Наличие мест', 'Есть места', 'Свободно', 'Осталось', 'Мест в группе', 'Наличие', 'Number of seats', 'Seats free', 'Availability', '名额数'])('%s', (head) => {
+      expect(guardOfferClaims(table(head, '10'), FIVE_SEATS).text).not.toContain('10');
+      expect(guardOfferClaims(table(head, '5'), FIVE_SEATS).text).toBe(table(head, '5'));
+    });
+    it.each([['Всего мест', 'Тур'], ['Мест в автобусе', 'Тур'], ['Total seats', 'Тур'], ['Наличие', 'Снаряжение'], ['Интересных мест', 'Маршрут']])('не о свободных местах: %s', (head, first) => {
+      expect(guardOfferClaims(table(head, '10', first), FIVE_SEATS).text).toContain('| 10 |');
+    });
+    it('вторая таблица без пустой строки не наследует чужую колонку', () => {
+      const two = `${table('Мест', '5')}\n| Мест | Тур |\n|---|---|\n| 10 | Горелый |`;
+      expect(guardOfferClaims(two, FIVE_SEATS).text).toBe(two.replace('| 10 |', '| уточнит оператор |'));
+      const other = `${table('Мест', '5')}\n| Маршрут | Километров |\n|---|---|\n| Горелый | 10 |`;
+      expect(guardOfferClaims(other, FIVE_SEATS).text).toBe(other);
+    });
+  });
+
+  it('число за ссылкой сверяется так же, как голое', () => {
+    const FIVE_SEATS = [{ name: 'get_tours', producedData: true, output: 'ID7: "Горелый" | Мест: 5 | Ближайшая дата: 27 декабря | 9 000 ₽' }];
+    for (const said of ['Мест: [4](https://vedarai.ru/t/7).', 'Мест: <a href="/t/7">4</a>.', 'На 27 декабря [4](/t/7) свободных места.', 'Мест: ~4.', 'Мест: «4».', 'Seats: [4](/t/7).', '[4](/t/7) seats left.', 'Цена: [8 000](/t/7) ₽.'])
+      expect(guardOfferClaims(said, FIVE_SEATS).text, said).not.toMatch(/(?<!\/t\/)\b[48]\b/);
+    expect(guardOfferClaims('Мест: [5](/t/7).', FIVE_SEATS).text).toBe('Мест: 5.');
+    expect(guardOfferClaims('Горелый — вулкан к югу от города [1](/places/7).', FIVE_SEATS).text).toBe('Горелый — вулкан к югу от города [1](/places/7).');
+  });
+
 });

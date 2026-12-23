@@ -55,6 +55,11 @@ describe('цена, места и дорога не по-русски', () => {
     '8 places to visit near the volcano.',
     'We have 5 spots for December 27.',
     '5 seats left on 27.12.',
+    'The bus has 17 seats and leaves at 10.30.',
+    'The bus has 17 seats and leaves at 10.10.',
+    'The bus with 17 seats departs 10.30 sharp.',
+    'The bus has 17 seats and a 12.50 m body.',
+    'The bus with 17 seats covers 12.10 km.',
     '5 seats left on 12/27.',
     '5 seats left on 2026-12-27.',
     'The support line works 24/7, the bus has 17 seats.',
@@ -387,6 +392,14 @@ describe('цена, места и дорога не по-русски', () => {
   ])('ничего не обещает и остаётся: %s', (phrase) => {
     for (const output of ['Мест: нет свободных', FIVE, 'Прогноз: ветер 25 м/с'])
       expect(guardOfferClaims(phrase, [{ name: 't', producedData: true, output }]).text, output).toBe(phrase);
+  });
+
+
+  it.each([
+    'We still have plenty of open spaces.', 'We have a few open spaces.', 'A few open spaces remain for December 27.', 'Plenty of open spaces for December 27.',
+  ])('свободных нет, а обещано словом о количестве: %s', (promise) => {
+    const none = [{ name: 'get_tours', producedData: true, output: 'ID7: "Горячие источники" | Мест: нет свободных' }];
+    expect(guardOfferClaims(promise, none).text).toBe('Seat availability not confirmed by our data, the operator will confirm.');
   });
 
 });
