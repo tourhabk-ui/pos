@@ -9,11 +9,11 @@
  * запятой или скобки — слова цены, справа — единица и конец фразы. Незнакомое
  * слово рядом — «не подтверждаю».
  *
- * Единица:
- *  - цена с человека — названа так же или не названа вовсе;
- *  - цена за группу и цена за день — названа словами: без них сумму читают как
- *    цену с человека за весь тур;
- *  - единица в базе не записана — верна только сумма без единицы;
+ * Единица обязана стоять рядом с суммой, и та, что в каталоге: голую сумму
+ * читают вместе со словами за запятой («9 000 ₽, за группу»), а их не
+ * разобрать все. Каталог даёт цену с единицей, и Кузьмич повторяет её дословно:
+ *  - «за человека», «за группу», «за день» — как записано;
+ *  - единица в базе не записана — рядом стоят слова об этом;
  *  - оценка на человека — только вместе со словами о полной группе.
  *
  * Чистый модуль. Сторож: tests/unit/tour-price-claim.test.ts.
@@ -61,7 +61,7 @@ const UNITS: ReadonlyArray<[Said, RegExp]> = [
 const PRICE_WORD = /^(?:это|этот|тур[а]?|выезд|поездка|экскурсия|цен(?:[аы]|ой)|стоимость|стоит|стоят|по\s+цене|по|за|от|около|примерно|price|costs?|from|for|is)(?![а-яёa-z])/i;
 const FILLER = /^[\s—–:≈~•*-]+/;
 /** Где кончается то, что относится к сумме справа. */
-const END = /^\s*(?:$|[—–:]\s*«?$|[,;.!?)»|\n]|(?:и|а|или|но|and|or|but)\s)/i;
+const END = /^\s*(?:$|[,;.!?)»|\n]|(?:и|а|или|но|and|or|but)\s)/i;
 const END_AFTER_UNIT = /^\s*(?:$|[,;:.!?()»|\n—–]|(?:и|а|или|но|and|or|but)\s)/i;
 /** Где начинается то, что относится к сумме слева. */
 const START = /[,;(»|\n]|[.!?]\s|\s(?:и|а|или|но|and|or|but)(?=\s)/gi;
@@ -108,26 +108,26 @@ const RUBLES = /^(\d[\d\s]*)(?:[.,]0+)?\s*(?:₽|руб(?:л[а-яё]*)?(?![а-�
 
 /**
  * Верна ли сумма, которая начинается в `text` на месте `start`, как цена этого
- * тура. `from` и `to` — конец названия тура слева и начало названия справа:
- * слова за ними к сумме не относятся.
+ * тура. `from` — конец названия тура слева: раньше него слова к сумме не
+ * относятся.
  */
-export function tourPriceBacks(price: TourPrice | null, text: string, start: number, from = 0, to = text.length): boolean {
+export function tourPriceBacks(price: TourPrice | null, text: string, start: number, from = 0): boolean {
   if (!price) return false;
   const sum = RUBLES.exec(text.slice(start));
   if (!sum) return false;
   const amount = Number(sum[1]!.replace(/\D/g, ''));
   const before = unitsBefore(text.slice(Math.min(from, start), start));
-  const after = unitsAfter(text.slice(start + sum[0].length, to));
+  const after = unitsAfter(text.slice(start + sum[0].length));
   if (!before || !after) return false;
   const units = new Set([...before, ...after]);
   const only = (...want: Said[]): boolean => units.size === want.length && want.every((u) => units.has(u));
 
-  if (amount === price.each && units.has('full')) return only('full') || only('full', 'person');
+  if (amount === price.each && units.has('full')) return only('full', 'person');
   if (amount !== price.amount) return false;
   switch (price.unit) {
-    case 'per_person': return only() || only('person');
+    case 'per_person': return only('person');
     case 'per_tour': return only('group');
     case 'per_day_per_person': return only('day') || only('day', 'person');
-    default: return only() || only('not_recorded');
+    default: return only('not_recorded');
   }
 }

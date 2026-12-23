@@ -58,12 +58,12 @@ function amountsIn(text: string): string[] {
 /** Сумма, начинающаяся в этом месте предложения, — цена тура, о котором речь (lib/kuzmich/offer-scope). */
 type TourSum = (start: number) => boolean;
 
-/** Каждая сумма принесена инструментом или верна как цена своего тура. */
-function priceBacked(sentence: string, evidence: string, tourSum: TourSum): boolean {
-  const claimed = [...sentence.matchAll(new RegExp(PRICE_RE.source, PRICE_RE.flags))];
+function priceBacked(sentence: string, evidence: string): boolean {
+  const claimed = amountsIn(sentence);
   if (claimed.length === 0) return !PRICE_VERB_RE.test(sentence) || amountsIn(evidence).length > 0;
+  if (!evidence) return false;
   const have = new Set(amountsIn(evidence));
-  return claimed.every((m) => have.has(normalizeAmount(m[1]!)) || tourSum(m.index));
+  return claimed.every((n) => have.has(n));
 }
 
 function availBacked(sentence: string, evidence: string): boolean {
@@ -102,9 +102,9 @@ function sentenceNeedsOffer(sentence: string): boolean {
   return PRICE_RE.test(sentence) || PRICE_VERB_RE.test(sentence) || AVAIL_RE.test(sentence) || ROUTE_STATUS_RE.test(sentence);
 }
 
-function sentenceBacked(sentence: string, evidence: string, tourSum: TourSum): boolean {
+function sentenceBacked(sentence: string, evidence: string): boolean {
   if (PRICE_RE.test(sentence) || PRICE_VERB_RE.test(sentence)) {
-    if (!priceBacked(sentence, evidence, tourSum)) return false;
+    if (!priceBacked(sentence, evidence)) return false;
   }
   if (AVAIL_RE.test(sentence) && !availBacked(sentence, evidence)) return false;
   if (ROUTE_STATUS_RE.test(sentence) && !routeStatusBacked(sentence, evidence)) return false;
@@ -156,7 +156,7 @@ function replaceUnbackedSeats(sentence: string): string {
 function redactSentence(sentence: string, evidence: string, tourSum: TourSum): { text: string; removed: boolean } {
   if (!sentenceNeedsOffer(sentence)) return { text: sentence, removed: false };
   PRICE_RE.lastIndex = 0;
-  if (sentenceBacked(sentence, evidence, tourSum)) return { text: sentence, removed: false };
+  if (sentenceBacked(sentence, evidence)) return { text: sentence, removed: false };
 
   // Статус маршрута без опоры — предложение целиком: он и есть его суть, а
   // причина рядом («из-за снега») без статуса тоже утверждение. Строка
@@ -172,7 +172,7 @@ function redactSentence(sentence: string, evidence: string, tourSum: TourSum): {
   PRICE_RE.lastIndex = 0;
   // Цена словами без цифры («цена ниже, чем у…») без опоры — предложение
   // целиком, но со словом «цену»: понятно, что именно не подтверждено.
-  if (amountsIn(sentence).length === 0 && (PRICE_VERB_RE.test(out)) && !priceBacked(out, evidence, tourSum)) {
+  if (amountsIn(sentence).length === 0 && (PRICE_VERB_RE.test(out)) && !priceBacked(out, evidence)) {
     return { text: OFFER_PRICE_SENTENCE, removed: true };
   }
   // Повторы строки подряд («… цену не подтверждаю … цену не подтверждаю») — одна.
