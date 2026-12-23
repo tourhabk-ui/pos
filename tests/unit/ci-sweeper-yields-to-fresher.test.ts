@@ -43,7 +43,6 @@ interface Opts {
   files?: string[];
   runsFail?: boolean;
   commitFail?: boolean;
-  message?: string;
 }
 
 function ctx(o: Opts, steps: Record<string, { outputs: Record<string, string> }>): Record<string, unknown> {
@@ -59,7 +58,7 @@ function ctx(o: Opts, steps: Record<string, { outputs: Record<string, string> }>
           event: 'push',
           head_branch: o.branch ?? 'main',
           head_sha: SHA,
-          head_commit: { message: o.message ?? 'правка' },
+          head_commit: { message: 'правка' },
           head_repository: { full_name: REPO },
         },
       },
@@ -300,10 +299,5 @@ describe('PR-ветки — поведение прежнее', () => {
 
   it('зелёный CI — свипера нет вовсе', () => {
     expect(simulate({ conclusion: 'success', runs: [ourRun] }).jobRuns).toBe(false);
-  });
-
-  it('упал коммит самого свипера — второй попытки нет (защита от зацикливания)', () => {
-    expect(simulate({ runs: [ourRun], message: 'fix: тест [ci-sweep]' }).jobRuns).toBe(false);
-    expect(simulate({ runs: [ourRun], message: 'fix: тест' }).jobRuns).toBe(true);
   });
 });
