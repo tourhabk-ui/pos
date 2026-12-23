@@ -3820,7 +3820,7 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
               </div>
               {offlineSaved && (
                 <div
-                  className="flex items-center justify-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--accent-muted)] px-3 py-1.5 text-[11px] font-semibold text-[var(--accent)]"
+                  className="flex items-center justify-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--accent-muted)] px-3 py-1.5 text-[11px] font-semibold text-[var(--text-primary)]"
                   data-planner-offline-badge
                 >
                   <WifiOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />

@@ -76,4 +76,18 @@ describe('палитра «Океан»', () => {
     const found = files.filter((f) => f !== 'components/shared/EmergencyAction.tsx' && old.test(read(f)));
     expect(found).toEqual([]);
   });
+
+  it('плашка на --accent-muted не несёт текст акцентом: в тёмной теме это 4,42:1', () => {
+    const files = [
+      'app/planner/PlanRealismStrip.tsx',
+      'app/planner/DayRegenerate.tsx',
+      'app/planner/_PlannerClient.tsx',
+      'components/trips/TripActions.tsx',
+    ];
+    const bad = files.flatMap((f) =>
+      read(f).split('\n')
+        .filter((l) => /(?<![:\w-])bg-\[var\(--accent-muted\)\]/.test(l) && /(?<![:\w-])text-\[var\(--accent\)\]/.test(l))
+        .map((l) => `${f}: ${l.trim().slice(0, 120)}`));
+    expect(bad).toEqual([]);
+  });
 });

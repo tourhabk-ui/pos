@@ -1,6 +1,6 @@
 /* Табло /flights, вариант v2 (Эскиз, 04.12). Размытие уже в webp — CSS blur и backdrop-filter не использовать. */
 .flights-page {
-  background: #F5F5F5;
+  background: #F7F6F3;
   color: #1A1A1A;
   min-height: 100vh;
   padding-top: calc(env(safe-area-inset-top, 0px) + 64px);

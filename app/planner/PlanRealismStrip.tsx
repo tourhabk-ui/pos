@@ -33,7 +33,7 @@ export function PlanRealismStrip({
   if (report.counts.total === 0) {
     return (
       <div
-        className="rounded-lg border border-[var(--border-strong)] bg-[var(--accent-muted)] px-3 py-2 flex items-center gap-2 text-[var(--accent)]"
+        className="rounded-lg border border-[var(--border-strong)] bg-[var(--accent-muted)] px-3 py-2 flex items-center gap-2 text-[var(--text-primary)]"
         data-plan-realism="ok"
       >
         <CheckCircle2 className="w-4 h-4 shrink-0 text-[var(--accent)]" aria-hidden="true" />
@@ -139,7 +139,7 @@ export function DayRealismBadges({ issues }: { issues: readonly RealismIssue[] }
               ? 'bg-[#991B1B] text-white'
               : issue.severity === 'warning'
               ? 'bg-[#FEF3C7] text-[#92400E] border border-[#D97706]'
-              : 'bg-[var(--accent-muted)] text-[var(--accent)] border border-[var(--border-strong)]'
+              : 'bg-[var(--accent-muted)] text-[var(--text-primary)] border border-[var(--border-strong)]'
           }`}
         >
           {issue.severity === 'critical'
