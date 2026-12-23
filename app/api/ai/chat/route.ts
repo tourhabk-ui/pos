@@ -52,7 +52,7 @@ import { pickChatBookingTour, tourNamedInPreviousAnswer } from '@/lib/ai/chat-bo
 import { chatBookingForm, chatTourCards } from '@/lib/ai/chat-tour-cards';
 import { aiChatAgentLoop, KUZMICH_SYSTEM, isAIErrorResponse, kuzmichTurnFacts, kuzmichSystemContent, loadTourCatalogEntries } from '@/lib/kuzmich/core';
 import { cleanAIResponse } from '@/lib/kuzmich/clean-answer';
-import { answerTours, withTourLinks, NO_ANSWER_TOURS, type AnswerTours } from '@/lib/ai/answer-tours';
+import { answerTours, keepNamed, withTourLinks, NO_ANSWER_TOURS, type AnswerTours } from '@/lib/ai/answer-tours';
 import { refersToShownTour, wantsChatBooking } from '@/lib/ai/chat-booking-trigger';
 import { isYes, isNo } from '@/lib/kuzmich/yes-no';
 import { checkAnswerPrices } from '@/lib/kuzmich/answer-quality';
@@ -614,10 +614,10 @@ async function handleChat(request: NextRequest, onStep?: (label: string) => void
       }
     }
     // Чем обоснованы цены и места: вывод инструментов, а у запасного вызова —
-    // строки каталога тех туров, что он назвал.
-    const offerRuns = loopAnswered ? webToolRuns : (backupAnswered ? answerTourSet.offerRuns : null);
+    // строка каталога того тура, о котором речь.
+    const offerTours = backupAnswered ? answerTourSet.offerTours : null;
     if (!commercialHit && answer) {
-      answer = checkAnswerPrices(answer, offerRuns);
+      answer = checkAnswerPrices(answer, loopAnswered ? webToolRuns : null, offerTours);
     }
 
     // Tour suggestions — only for tourist role, и никогда при признаках ЧП.
@@ -731,13 +731,15 @@ async function handleChat(request: NextRequest, onStep?: (label: string) => void
       answer,
       question: rawMessage,
       toolRuns: commercialHit ? catalogToolRuns(answer) : (loopAnswered ? webToolRuns : null),
-      offerRuns,
+      offerTours,
       context: kuzmichParts?.guardContext
         ?? [mchsBlock, geoContext, ragContext, memContext, agentInsights].filter(Boolean).join('\n\n'),
     });
     answer = finished.text;
     // Туры, названные в тексте, — ссылками на свои страницы (21.11). После
     // сторожей: они правят текст, а ссылка должна стоять на итоговом.
+    // Сверка цен и сторож могли убрать строку с названием — карточки тура тогда тоже нет.
+    if (tourSuggestions === answerTourSet.cards) tourSuggestions = keepNamed(answer, answerTourSet).cards;
     if (answer) answer = withTourLinks(answer, answerTourSet);
     // Заявка создана — ответом становится её итог: текст модели до заявки
     // («оставить заявку?», «занятость не прочитана») ему противоречит.

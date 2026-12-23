@@ -286,6 +286,16 @@ describe('цикл не ответил — запасной вызов отве�
     expect(wrong).not.toContain('12 000 ₽');
   });
 
+  it('цены двух названных туров перепутаны — ни одна не остаётся, и карточек без текста нет (ревью #4531)', async () => {
+    single.mockResolvedValue('- «Дикие термальные источники» — 9 000 ₽\n- «Малкинские дикие горячие источники» — 9 000 ₽');
+    const d = await data('Горячие источники на выходные');
+    expect(d.answer.match(/9 000 ₽/g)).toHaveLength(1);
+    expect(d.answer).toContain('Малкинские');
+    // Строка с чужой ценой убрана целиком — и карточка этого тура тоже.
+    expect(d.answer).not.toContain('Дикие термальные');
+    expect(d.tours?.map((t) => t.id)).toEqual([45]);
+  });
+
   it('каталог не прочитан — ответ уходит без ссылок и карточек, а не ошибкой', async () => {
     catalog.mockRejectedValue(new Error('база не ответила'));
     single.mockResolvedValue('Расскажу про «Малкинские дикие горячие источники».');

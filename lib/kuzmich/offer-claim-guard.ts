@@ -9,6 +9,7 @@
  */
 
 import type { ToolRun } from '@/lib/agents/eval/grounding';
+import { offerScope, type OfferTour } from '@/lib/kuzmich/offer-scope';
 
 export const OFFER_HONEST_LINE = 'не подтверждаю, данных нет — уточнит оператор';
 
@@ -62,16 +63,23 @@ function priceBacked(sentence: string, evidence: string): boolean {
   return claimed.every((n) => have.has(n));
 }
 
+/**
+ * «Свободн…» в опоре, которое мест не обещает: «Мест: нет свободных»,
+ * «свободных мест с … по … нет», «все даты свободны для заявки оператору».
+ * До 23.12 любое из них подтверждало фразу «есть места».
+ */
+const NOT_FREE_RE = /нет\s+свободн[а-яё]*|свободн[а-яё]*\s+мест[^\n|]{0,80}?\s+нет(?![а-яё])|дат[а-яё]*(?:\s+сезона)?\s+свободн[а-яё]*\s+для\s+заявк[а-яё]*/g;
+
 function availBacked(sentence: string, evidence: string): boolean {
   const claim = sentence.match(AVAIL_RE);
   if (!claim) return true;
   if (!evidence) return false;
   const token = claim[1].toLowerCase();
   const ev = evidence.toLowerCase();
-  if (/нет|законч/.test(token)) return /мест\s*нет|нет\s*мест|свободн[а-яё]*\s+мест нет|места\s+законч/.test(ev);
+  if (/нет|законч/.test(token)) return /мест\s*нет|мест:\s*нет|нет\s*мест|свободн[а-яё]*\s+мест нет|места\s+законч/.test(ev);
   if (/набрана/.test(token)) return /набрана|мест нет|нет мест/.test(ev);
   if (/набор\s+открыт|есть\s+места|свободн/.test(token) || /остал/.test(token)) {
-    return /есть\s+места|свободн|набор\s+открыт|мест[а-яё]*\s+\d+|\d+[^\n.]{0,12}мест/.test(ev);
+    return /есть\s+места|свободн|набор\s+открыт|мест[а-яё]*:?\s+[1-9]|(?<!\d)[1-9]\d*[^\n.]{0,12}мест/.test(ev.replace(NOT_FREE_RE, ' '));
   }
   return ev.includes(token);
 }
@@ -196,17 +204,35 @@ function sentencePieces(line: string): string[] {
  * сохраняются: до 21.11 предложения абзаца склеивались пробелом, и список
  * «- пункт.\n- пункт» становился одной строкой «- пункт. - пункт».
  */
-export function guardOfferClaims(answer: string, toolRuns: readonly ToolRun[] | null): OfferGuardResult {
+export function guardOfferClaims(
+  answer: string,
+  toolRuns: readonly ToolRun[] | null,
+  tours: readonly OfferTour[] | null = null,
+): OfferGuardResult {
+  // Журнал инструментов есть — опора он. Нет, но туры ответа известны, — у
+  // каждого места своя опора: строка каталога тура, о котором там речь.
+  const scope = toolRuns === null && tours ? offerScope(answer, tours) : null;
   const evidence = evidenceFromTools(toolRuns);
   const removed: string[] = [];
-  const lines = answer.split('\n').map((line) => {
+  const lines = answer.split('\n').map((line, at) => {
     if (!line.trim()) return line;
+    let offset = 0;
     return sentencePieces(line).map((piece, i) => {
+      const start = offset;
+      offset += piece.length;
       if (i % 2 === 1) return piece; // разделитель
-      const out = redactSentence(piece, evidence);
-      if (out.removed) removed.push(piece);
-      return out.text;
+      return splitAt(piece, scope ? scope.cuts(at).map((cut) => cut - start) : []).map((part) => {
+        const out = redactSentence(part.text, scope ? scope.evidenceAt(at, start + part.at) : evidence);
+        if (out.removed) removed.push(part.text);
+        return out.text;
+      }).join('');
     }).join('');
   });
   return { text: lines.join('\n'), removed };
+}
+
+/** Кусок строки, порезанный в местах, где начинается речь о другом туре. */
+function splitAt(piece: string, cuts: readonly number[]): Array<{ text: string; at: number }> {
+  const starts = [0, ...cuts.filter((c) => c > 0 && c < piece.length)];
+  return starts.map((at, i) => ({ text: piece.slice(at, starts[i + 1]), at }));
 }

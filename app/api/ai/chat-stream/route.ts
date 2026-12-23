@@ -442,13 +442,13 @@ export async function POST(request: NextRequest) {
             modelAnswer = fullAnswer;
             if (fullAnswer) {
               const tours = await toursOf(fullAnswer);
-              if (kuzmichParts) fullAnswer = checkAnswerPrices(cleanAIResponse(fullAnswer), tours.offerRuns);
+              if (kuzmichParts) fullAnswer = checkAnswerPrices(cleanAIResponse(fullAnswer), null, tours.offerTours);
               const finished = finishKuzmichAnswer({
                 surface: 'web-stream',
                 answer: fullAnswer,
                 question: message.trim(),
                 toolRuns: null,
-                offerRuns: tours.offerRuns,
+                offerTours: tours.offerTours,
                 context: turnContext,
                 sos: false,
               });

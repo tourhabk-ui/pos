@@ -3818,17 +3818,17 @@ export async function aiChat(opts: {
   const claimRuns = usedAgentLoopAnswer ? toolRuns : null;
   // Цены запасного ответа сверяются со строками каталога тех туров, что он
   // назвал (как на сайте, lib/ai/answer-tours): каталог лежит в его промпте.
-  const offerRuns = usedAgentLoopAnswer ? null : await loadTourCatalogEntries()
+  const offerTours = usedAgentLoopAnswer ? null : await loadTourCatalogEntries()
     .then((catalog) => answerTours(answer, catalog))
-    .then((t) => t.offerRuns)
+    .then((t) => t.offerTours)
     .catch((err: unknown) => { logSwallowedFailure('kuzmich', 'туры запасного ответа', err); return null; });
-  answer = checkAnswerPrices(answer, claimRuns ?? offerRuns);
+  answer = checkAnswerPrices(answer, claimRuns, offerTours);
   const finished = finishKuzmichAnswer({
     surface: platform === 'max' ? 'max' : 'telegram',
     answer,
     question: userContent,
     toolRuns: claimRuns,
-    offerRuns,
+    offerTours,
     context: guardContext,
   });
   const finalAnswer = finished.text;

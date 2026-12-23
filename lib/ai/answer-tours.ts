@@ -11,10 +11,9 @@
  * Стало: правило одно на любой ответ модели — на сайте и в стриме.
  */
 import { findToursByIds, type TourSuggestion } from '@/lib/ai/booking-intent';
-import type { ToolRun } from '@/lib/agents/eval/grounding';
 import { parseTourLines } from '@/lib/agents/eval/commercial-checks';
-import { linkNamedTours, toursNamedInAnswer, type NamedTourRef } from '@/lib/kuzmich/answer-tour-cards';
-import { catalogToolRuns } from '@/lib/kuzmich/offer-claim-guard';
+import { linkNamedTours, stillNamed, toursNamedInAnswer, type NamedTourRef } from '@/lib/kuzmich/answer-tour-cards';
+import type { OfferTour } from '@/lib/kuzmich/offer-scope';
 import { tourPath } from '@/lib/tours/tour-url';
 
 /** Каталог витрины этого хода: общий текст и строка каждого тура. */
@@ -27,13 +26,14 @@ export interface AnswerTours {
   named: NamedTourRef[];
   cards: TourSuggestion[];
   /**
-   * Строки каталога ТОЛЬКО названных туров. Ими обоснованы цена и места в
-   * ответе без инструментов: цена чужого тура названному не подойдёт.
+   * Названный тур и его строка каталога. Ею обоснованы цена и места ЭТОГО тура
+   * в ответе без инструментов (lib/kuzmich/offer-scope): строка соседнего
+   * названного тура его цену не подтверждает.
    */
-  offerRuns: ToolRun[];
+  offerTours: OfferTour[];
 }
 
-export const NO_ANSWER_TOURS: AnswerTours = { named: [], cards: [], offerRuns: [] };
+export const NO_ANSWER_TOURS: AnswerTours = { named: [], cards: [], offerTours: [] };
 
 /** Туры, названные в ответе. Каталог не прочитан (null) — туров нет, а не «любые». */
 export async function answerTours(answer: string, catalog: AnswerCatalog | null): Promise<AnswerTours> {
@@ -41,8 +41,19 @@ export async function answerTours(answer: string, catalog: AnswerCatalog | null)
   const named = toursNamedInAnswer(answer, parseTourLines(catalog.text));
   if (named.length === 0) return NO_ANSWER_TOURS;
   const cards = (await findToursByIds(named.map((t) => t.id))).filter((t) => Number(t.base_price) > 0);
-  const offerRuns = catalogToolRuns(named.map((t) => catalog.entries.get(t.id)?.line ?? '').filter(Boolean).join('\n'));
-  return { named, cards, offerRuns };
+  const offerTours = named.map((t) => ({ ...t, evidence: catalog.entries.get(t.id)?.line ?? '' }));
+  return { named, cards, offerTours };
+}
+
+/**
+ * Только туры, которые в тексте остались. Сверка цен убирает строку целиком, и
+ * карточка тура, названного лишь в ней, стояла бы под ответом сама по себе.
+ */
+export function keepNamed(answer: string, tours: AnswerTours): AnswerTours {
+  const named = stillNamed(answer, tours.named);
+  if (named.length === tours.named.length) return tours;
+  const ids = new Set(named.map((t) => t.id));
+  return { named, cards: tours.cards.filter((c) => ids.has(String(c.id))), offerTours: tours.offerTours.filter((t) => ids.has(t.id)) };
 }
 
 /** Названные туры — ссылками на свои страницы. Зовётся после сторожей: они правят текст. */

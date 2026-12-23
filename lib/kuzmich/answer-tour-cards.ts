@@ -23,9 +23,14 @@ export const NAMED_TOUR_CARDS_MAX = 8;
 export interface NamedTourRef {
   id: string;
   title: string;
+  /**
+   * Начало названия в кавычках, по которому тур узнан, — слова без регистра и
+   * знаков. Ставится, только когда так начинается ровно один тур каталога.
+   */
+  shortTitle?: string;
 }
 
-interface Span { line: number; start: number; end: number }
+interface Span { line: number; start: number; end: number; exact: boolean }
 
 /** Строчные и ё→е — длина строки не меняется, позиции совпадают с исходной. */
 const fold = (s: string) => s.toLowerCase().replace(/ё/g, 'е');
@@ -42,10 +47,19 @@ const stems = (t: string) => normalizeText(t).split(' ').filter((w) => /^\d+$/.t
  * на вездеходе Sever Truck» (ответ гостю 22.12): модель сократила название в
  * кавычках, и тур оставался без ссылки. От трёх слов: «Дачные источники» —
  * ещё и имя места, по двум словам тур не узнаётся.
+ *
+ * Только если тур один: «Вулканы Камчатки …» бывает на 4 и на 5 дней. Название
+ * целиком — не начало другого: «Вулканы Камчатки» рядом с «Вулканы Камчатки и
+ * океан» — это первый тур, а не второй (ревью #4531).
  */
 const QUOTED = /«([^»\n]{3,200})»/g;
-function startsTitle(quote: string, title: string): boolean {
-  return stems(quote).length >= 3 && normalizeText(title).startsWith(`${normalizeText(quote)} `);
+function tourByTitleStart(quote: string, universe: readonly TourLine[]): TourLine | null {
+  if (stems(quote).length < 3) return null;
+  const start = normalizeText(quote);
+  const titles = universe.map((t) => ({ t, title: normalizeText(t.title) }));
+  if (titles.some((x) => x.title === start)) return null;
+  const hits = titles.filter((x) => x.title.startsWith(`${start} `));
+  return hits.length === 1 ? hits[0].t : null;
 }
 
 /** Тело пункта: без маркера списка и «День N.», до первого « — », «(» или «:». */
@@ -66,7 +80,7 @@ function locate(lines: readonly string[], tour: NamedTourRef): Span | null {
   // 1. Название как есть (без регистра, ё = е).
   for (let i = 0; i < lines.length; i++) {
     const at = fold(lines[i]).indexOf(title);
-    if (title.length >= 4 && at >= 0) return { line: i, start: at, end: at + title.length };
+    if (title.length >= 4 && at >= 0) return { line: i, start: at, end: at + title.length, exact: true };
   }
   const want = stems(tour.title);
   const covers = (text: string) => {
@@ -77,9 +91,9 @@ function locate(lines: readonly string[], tour: NamedTourRef): Span | null {
   // 2. В кавычках «…» — пересказ названия.
   for (let i = 0; i < lines.length; i++) {
     for (const m of lines[i].matchAll(QUOTED)) {
-      if (covers(m[1]) || startsTitle(m[1], tour.title)) {
+      if (covers(m[1]) || (tour.shortTitle && normalizeText(m[1]) === tour.shortTitle)) {
         const start = (m.index ?? 0) + 1;
-        return { line: i, start, end: start + m[1].length };
+        return { line: i, start, end: start + m[1].length, exact: false };
       }
     }
   }
@@ -87,10 +101,22 @@ function locate(lines: readonly string[], tour: NamedTourRef): Span | null {
   for (let i = 0; i < lines.length; i++) {
     if (ID_RE(tour.id).test(lines[i]) || covers(lines[i])) {
       const span = itemSpan(lines[i]);
-      if (span) return { line: i, ...span };
+      if (span) return { line: i, ...span, exact: false };
     }
   }
   return null;
+}
+
+/** Где тур назван в этой строке; не назван — null. `exact` — название дословно. */
+export function mentionInLine(line: string, tour: NamedTourRef): { start: number; end: number; exact: boolean } | null {
+  const at = locate([line], tour);
+  return at ? { start: at.start, end: at.end, exact: at.exact } : null;
+}
+
+/** Туры, которые в тексте всё ещё названы: сторож мог убрать строку целиком. */
+export function stillNamed<T extends NamedTourRef>(answer: string, tours: readonly T[]): T[] {
+  const lines = answer.split('\n');
+  return tours.filter((t) => locate(lines, t) !== null);
 }
 
 /**
@@ -102,16 +128,19 @@ export function toursNamedInAnswer(answer: string, universe: readonly TourLine[]
   const byName = namedTours(answer, universe.map((t) => ({ ...t, price: null })));
   const ids = new Set(byName.map((t) => t.id));
   for (const t of universe) if (!ids.has(t.id) && ID_RE(t.id).test(answer)) ids.add(t.id);
-  // Начало названия в кавычках — только если так начинается ровно один тур:
-  // «Вулканы Камчатки …» бывает на 4 и на 5 дней, и угадывать нельзя.
+  const shortTitles = new Map<string, string>();
   for (const m of answer.matchAll(QUOTED)) {
-    const starts = universe.filter((t) => startsTitle(m[1], t.title));
-    if (starts.length === 1) ids.add(starts[0].id);
+    const tour = tourByTitleStart(m[1], universe);
+    if (tour) { ids.add(tour.id); shortTitles.set(tour.id, normalizeText(m[1])); }
   }
   const lines = answer.split('\n');
   const found = universe
     .filter((t) => ids.has(t.id))
-    .map((t) => ({ ref: { id: t.id, title: t.title }, at: locate(lines, t) }))
+    .map((t): { ref: NamedTourRef; at: Span | null } => {
+      const shortTitle = shortTitles.get(t.id);
+      const ref = { id: t.id, title: t.title, ...(shortTitle ? { shortTitle } : {}) };
+      return { ref, at: locate(lines, ref) };
+    })
     .filter((x) => x.at !== null) as Array<{ ref: NamedTourRef; at: Span }>;
   found.sort((a, b) => a.at.line - b.at.line || a.at.start - b.at.start);
   return found.slice(0, NAMED_TOUR_CARDS_MAX).map((x) => x.ref);
