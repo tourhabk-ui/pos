@@ -209,10 +209,6 @@ export const ALLOWED_FINDINGS: readonly AllowedFinding[] = [
   { file: 'lib/notifications/booking-notifications.ts', sink: 'telegramService.sendMessage', expr: 'firstName', reason: OWN_CHAT },
   { file: 'lib/notifications/booking-notifications.ts', sink: 'telegramService.sendMessage', expr: 'lines ← firstName', reason: OWN_CHAT },
   {
-    file: 'lib/agents/execution/handlers/operator-outreach-executor.ts', sink: 'fetch api.telegram.org', expr: 'tgText ← op.email',
-    reason: 'почта компании-оператора с её открытого сайта, не человека',
-  },
-  {
     file: 'scripts/scrape-operators-visitkamchatka.js', sink: 'console.log', expr: 'phoneMark ← op.phone',
     reason: 'телефон компании с открытого сайта — в терминал того, кто запустил скрипт; ни один workflow скрипт не зовёт',
   },
