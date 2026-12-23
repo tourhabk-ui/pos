@@ -90,4 +90,18 @@ describe('палитра «Океан»', () => {
         .map((l) => `${f}: ${l.trim().slice(0, 120)}`));
     expect(bad).toEqual([]);
   });
+
+  it('тёмная карточка — цвета шапки, подписи и ссылка на ней читаются', () => {
+    const rule = (sel: string, prop: string) =>
+      new RegExp(`\\${sel} \\{[^}]*?\\b${prop}: (#[0-9A-Fa-f]{6})`).exec(css)?.[1] ?? '';
+    const panel = rule('.fx-dark-panel', 'background');
+    expect(panel).toBe(light['--header-bg']);
+    for (const sel of ['.fx-dark-muted', '.fx-dark-dim', '.fx-dark-ocean']) {
+      expect(contrast(rule(sel, 'color'), panel), sel).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it('главная не вкладывает ds-page: под гидом оставался пустой экран', () => {
+    expect(read('app/page.tsx')).not.toMatch(/className=[^>]*\bds-page\b/);
+  });
 });

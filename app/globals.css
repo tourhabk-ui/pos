@@ -766,9 +766,11 @@ button.fx-solid-on-photo:hover {
 @media (min-width: 1280px) { .site-header-grid { --header-gutter: 32px; } }
 @media (min-width: 1536px) { .site-header-grid { --header-gutter: max(40px, calc((100% - 1920px) / 2 + 40px)); } }
 
-.fx-dark-panel { background: #0b1014; color: #F0F6FC; }
-.fx-dark-muted { color: #8B949E; }
-.fx-dark-dim { color: #6B7280; }
+/* Тёмная карточка — тот же морской, что шапка («Океан», 23.12): почти чёрная
+   рядом с ней читалась чужой. Подписи светлее прежних: на #0F2B36 7,3:1. */
+.fx-dark-panel { background: #0F2B36; color: #F0F6FC; }
+.fx-dark-muted { color: #A9B8C0; }
+.fx-dark-dim { color: #8B949E; }
 .fx-dark-ocean { color: #00A8CC; }
 .fx-dark-danger { color: #F85149; }
 

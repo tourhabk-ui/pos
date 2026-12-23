@@ -147,7 +147,7 @@ export default async function Page() {
       <main className="flex-1 pb-16 md:pb-0">
         <DeskHero brief={brief} />
 
-        <div className={`${HOME_CONTAINER} flex flex-col gap-24 pb-24 pt-20`}>
+        <div className={`${HOME_CONTAINER} flex flex-col gap-16 pb-16 pt-16`}>
           <SectionErrorBoundary>
             <DeskTours plates={plates} transfer={transfer} stay={stay} total={catalogSummary?.total ?? null} />
           </SectionErrorBoundary>
@@ -178,7 +178,9 @@ export default async function Page() {
       {/* Сыщик 23.11: гид вне <main>, короткий список. На телефоне подвал
           главной скрыт (hidden md:block, issue #43), поэтому блок здесь
           виден на всех ширинах; в подвале главной его не дублируем. */}
-      <div className="ds-page px-4 pb-10">
+      {/* Не ds-page: она задаёт высоту в экран и отступ под шапку, и под коротким
+          списком ссылок оставалась пустота на весь монитор (снимок владельца 23.12). */}
+      <div className={`${HOME_CONTAINER} pb-12`}>
         <KamchatkaGuide variant="full" />
       </div>
       {/* Футер — только desktop (CLAUDE.md §2); на мобильном — своя нижняя навигация v8 */}
