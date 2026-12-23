@@ -302,9 +302,9 @@ export default async function CatalogPage(props: { searchParams?: Promise<RawSea
         />
       </section>
       )}
-      <section aria-labelledby="catalog-faq" className="mx-auto w-full max-w-[1280px] px-6 xl:px-8 pb-6">
+      <section aria-labelledby="catalog-faq" className="mx-auto w-full max-w-[1920px] px-4 sm:px-6 xl:px-8 2xl:px-10 pb-6">
         <h2 id="catalog-faq" className="ds-h2 mb-3">Частые вопросы о турах на Камчатку</h2>
-        <dl className="space-y-3">
+        <dl className="max-w-3xl space-y-3">
           {faq.map((f) => (
             <div key={f.question}>
               <dt className="font-medium text-[var(--text-primary)]">{f.question}</dt>
@@ -313,7 +313,7 @@ export default async function CatalogPage(props: { searchParams?: Promise<RawSea
           ))}
         </dl>
       </section>
-      <div className="mx-auto w-full max-w-[1280px] px-6 xl:px-8 pb-10">
+      <div className="mx-auto w-full max-w-[1920px] px-4 sm:px-6 xl:px-8 2xl:px-10 pb-10">
         <KuzmichContacts labels />
       </div>
       <CatalogFooter />

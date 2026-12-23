@@ -21,10 +21,14 @@ import { compactOutputSchema, OUTPUT_FIELD_NOTES_KEPT } from '@/lib/mcp/compact-
  * 10.12: после сжатия схем ответа — 62,6 тыс. символов; в тот же день схемы
  * четырёх заявок не на тур перестали называть статус места тура и группу
  * сверх мест, которых они не отдают, — 57,6 тыс.; запас ~2,5%.
+ *
+ * 22.12, #4466: 58,5 → 60,5 тыс. У шести заявок появились idempotency_key
+ * (повтор вызова не заводит вторую заявку), состояние черновика и причина
+ * отказа кодом. Склейка шести инструментов в один (#4293) уберёт пять копий.
  */
-const TOOLS_LIST_BUDGET_CHARS = 59_000;
-/** 10.12: самый тяжёлый — create_trip_request, 5,6 тыс. */
-const TOOL_BUDGET_CHARS = 6_000;
+const TOOLS_LIST_BUDGET_CHARS = 60_500;
+/** 10.12: самый тяжёлый — create_trip_request, 5,6 тыс.; 22.12 с ключом повтора и причиной отказа (#4466) — 6 тыс. */
+const TOOL_BUDGET_CHARS = 6_100;
 
 /** Все описания в схеме: путь поля (последнее имя в properties) и текст. */
 function notesOf(node: unknown, field: string | null = null, out: Array<{ field: string | null; text: unknown }> = []) {

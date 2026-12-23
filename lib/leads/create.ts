@@ -104,6 +104,12 @@ export interface CreateLeadParams {
    * Не задано — как до 1551. lib/leads/contact-verify.
    */
   contact_verify?: LeadContactVerify;
+  /**
+   * Заявка — новая, даже если такая же с этого телефона за сутки уже есть:
+   * агент назвал новый idempotency_key (#4466). Повтор по одному ключу сюда не
+   * доходит — его останавливает черновик (lib/mcp/pending-request).
+   */
+  distinct?: boolean;
 }
 
 /**
@@ -174,6 +180,7 @@ export async function createLeadDetailed(params: CreateLeadParams): Promise<{ id
     skip_ai_processing = false,
     visitor = null,
     contact_verify,
+    distinct = false,
   } = params;
   // Имя и название приходят и мимо форм — из профиля мессенджера, от
   // инструментов: в карточке менеджеру они обязаны остаться одной строкой.
@@ -224,7 +231,7 @@ export async function createLeadDetailed(params: CreateLeadParams): Promise<{ id
   // машину, и различает их только комментарий — без него заявка на второй тур
   // вернула бы первую. Заявка из планировщика бывает без комментария: с
   // планом она тоже ловится, без плана — как прежде, нет.
-  const dup = phone && fingerprint
+  const dup = distinct ? null : phone && fingerprint
     ? { sql: `SELECT id FROM leads
                WHERE phone = $1 AND COALESCE(comment, '') = $2
                  AND source_data->>'plan_fingerprint' = $3

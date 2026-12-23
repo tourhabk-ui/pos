@@ -201,7 +201,7 @@ describe('шапка 50 px — только /weather', () => {
   it('Header принимает compact, правило — только ≤767 px, SOS не трогается', () => {
     const header = read('components/layout/Header.tsx');
     expect(header).toMatch(/compact\?: boolean/);
-    expect(header).toMatch(/className=\{compact \? 'wx-header-compact' : undefined\}/);
+    expect(header).toMatch(/compact \? ' wx-header-compact' : ''/);
     const css = read('app/globals.css');
     const block = /@media \(max-width: 767px\) \{\s*\.wx-header-compact \{[^}]*\}\s*\}/.exec(css)?.[0] ?? '';
     expect(block).toContain('3px');

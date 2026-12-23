@@ -71,7 +71,7 @@ export function SafetyIntro() {
   return (
     <header className="space-y-2 mb-3 md:space-y-3 md:mb-4">
       <h1 className="font-playfair text-xl leading-tight md:text-4xl font-bold text-[var(--text-primary)]">{SAFETY_PAGE_H1}</h1>
-      <p data-lead-answer className="text-[var(--text-secondary)] text-sm leading-snug md:text-base md:leading-relaxed">
+      <p data-lead-answer className="max-w-[90ch] text-[var(--text-secondary)] text-sm leading-snug md:text-base md:leading-relaxed">
         {linkedText(SAFETY_LEAD)}
       </p>
     </header>
@@ -92,8 +92,11 @@ export function SafetyByline() {
 
 export default function SafetyAbout() {
   return (
-    <div className="space-y-8" data-safety-about>
+    <div data-safety-about>
       <SafetyByline />
+      {/* Газетные колонки, а не сетка: разделы разной высоты, и в сетке под
+          короткими оставались дыры (23.12). На телефоне — одна колонка. */}
+      <div className="gap-x-10 lg:columns-2 2xl:columns-3 [&>*]:mb-8 [&>*]:break-inside-avoid lg:[&>*]:mb-12">
       {SAFETY_SECTIONS.map((section) => (
         <section key={section.id} id={section.id} className="space-y-3">
           <h2 className="ds-h2" style={{ fontFamily: 'var(--font-playfair)' }}>
@@ -151,6 +154,7 @@ export default function SafetyAbout() {
           ))}
         </ol>
       </section>
+      </div>
     </div>
   );
 }

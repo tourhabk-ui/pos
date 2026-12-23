@@ -1,6 +1,6 @@
 # Схема базы данных Ведара
 
-> Снято 2026-12-22 с настоящего PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5): baseline прода (`lib/database/baseline/schema-baseline.sql`, снимок 2026-08-15) + миграции новее него, накатанные штатным раннером. Последняя миграция в снимке: `1568_booking_form_tokens.sql`.
+> Снято 2026-12-22 с настоящего PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5): baseline прода (`lib/database/baseline/schema-baseline.sql`, снимок 2026-08-15) + миграции новее него, накатанные штатным раннером. Последняя миграция в снимке: `1569_pending_request_idempotency.sql`.
 > Файл порождён `scripts/gen-db-schema.ts` (`npm run db:schema-doc`); править руками бессмысленно — следующий прогон перепишет.
 > Что здесь НЕ учтено: дрейф прода после baseline, не отражённый миграциями. Судья дрейфа — `GET /api/cron/schema-drift` на проде (`lib/db/schema-drift.ts`). Значений данных в файле нет — только имена и типы.
 
@@ -8,7 +8,7 @@
 |---|---:|
 | Таблиц | 352 |
 | Представлений (VIEW) | 13 |
-| Колонок | 4502 |
+| Колонок | 4504 |
 | Внешних ключей | 413 |
 | Таблиц без единого FK в обе стороны | 100 |
 
@@ -1190,9 +1190,9 @@ B2B-агенты, продающие туры за комиссию. Не пут
 
 `day date!` `tool text!` `via text!=` `is_self boolean!=` `created integer!=` `opened integer!=` `sent integer!=` `expired integer!=`
 
-**mcp_pending_requests** · 13 кол. · PK id · индексов 4
+**mcp_pending_requests** · 15 кол. · PK id · индексов 4
 
-`id bigint!=` `token_hash text!` `tool text!` `args jsonb!` `draft_text text!` `consent_purposes text[]!=` `plan_revision text` `via text!=` `created_at timestamptz!=` `expires_at timestamptz!` `sent_at timestamptz` `opened_at timestamptz` `is_self boolean!=`
+`id bigint!=` `token_hash text!` `tool text!` `args jsonb!` `draft_text text!` `consent_purposes text[]!=` `plan_revision text` `via text!=` `created_at timestamptz!=` `expires_at timestamptz!` `sent_at timestamptz` `opened_at timestamptz` `is_self boolean!=` `args_fingerprint text` `request_recorded boolean`
 
 **mcp_tool_calls** · 12 кол. · PK id · индексов 3
 

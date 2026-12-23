@@ -5,10 +5,11 @@
  * Сводка «Вулканы Камчатки» закрыла маршруты природных парков на межсезонье;
  * план поездки об этом говорил (lib/planner/park-status), а заявка на тур в
  * Налычево на ноябрьскую дату принималась молча. Сторож исполняет роут MCP
- * целиком: тревога парка на дату — строка в ответе обоих путей (заявка
- * оператору и запрос мест), тревог нет — строки нет, чтение упало — так и
- * сказано, и заявка всё равно создаётся (её подтверждает оператор). Строка —
- * факт и где его проверить, без обещаний за оператора.
+ * целиком: действующее закрытие на дату — заявки и запроса мест нет, причина
+ * кодом `route_closed` (#4466, 22.12; до этого дня заявка уходила со строкой о
+ * закрытии). Всё, что не «закрыто», заявку не останавливает: межсезонье у тура
+ * (слово владельца 19.11), «статус не известен», отказ чтения — и сказано
+ * строкой. Строка — факт и где его проверить, без обещаний за оператора.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
@@ -112,29 +113,52 @@ beforeEach(() => {
 });
 
 describe('create_booking_request: закрытие парка тура на дату заявки', () => {
-  it('тур с местами: заявка принята, и закрытие парка названо со сводкой и датой', async () => {
+  it('парк закрыт на дату: заявки нет, причина — кодом, сводкой и датой', async () => {
     slotsMock.mockResolvedValue([{ date: DATE, remaining: 5 }]);
     parkAlertsMock.mockResolvedValue([CLOSURE]);
-    const r = await send(args);
-    expect(r.isError).toBe(false);
-    expect(createLeadMock).toHaveBeenCalledTimes(1);
-    expect(r.text).toContain('Заявка оператору принята');
-    expect(r.text).toMatch(new RegExp(`По парку этого тура на ${DATE}: закрытие парка по сводке от \\d{2}\\.\\d{2}: «Закрытие маршрутов`));
-    expect(r.text).toContain('Перед выходом уточните у дирекции парка.');
+    const res = await POST(call(args));
+    const { result } = await res.json();
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toMatchObject({ accepted: 0, requests: [], error: { code: 'route_closed' } });
+    const said = String(result.content[0].text);
+    expect(said).toContain(`закрыт на ${DATE} — заявка не создана`);
+    expect(said).toMatch(/Закрытие парка по сводке от \d{2}\.\d{2}: «Закрытие маршрутов/);
+    expect(said).toContain('Перед выходом уточните у дирекции парка.');
+    expect(createLeadMock).not.toHaveBeenCalled();
     // Тревоги спрошены по этому туру, не по месту и не по телефону.
     expect(parkAlertsMock.mock.calls[0]![1]).toEqual({ routeIds: [], tourIds: ['7'] });
     // Обещаний за оператора нет: это никто не проверяет.
-    expect(r.text).not.toMatch(/оператор (предупредит|сообщит о закрытии)/);
+    expect(said).not.toMatch(/оператор (предупредит|сообщит о закрытии)/);
   });
 
-  it('тур без расписания: запрос мест ушёл, закрытие парка в ответе до ссылки', async () => {
+  it('тур без расписания: парк закрыт — запрос мест оператору не уходит', async () => {
+    slotsMock.mockResolvedValue([]);
+    keepsScheduleMock.mockResolvedValue(false);
+    parkAlertsMock.mockResolvedValue([CLOSURE]);
+    const r = await send(args);
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain(`закрыт на ${DATE}`);
+    expect(createSeatMock).not.toHaveBeenCalled();
+  });
+
+  it('закрыли, пока человек читал черновик, — отправка заявку не создаёт', async () => {
+    slotsMock.mockResolvedValue([{ date: DATE, remaining: 5 }]);
+    const draft = await text(await POST(call(args)));
+    expect(isDraft(draft.text)).toBe(true);
+    parkAlertsMock.mockResolvedValue([CLOSURE]);
+    const out = await sendAsHuman(draft.text, '10.0.3.1');
+    expect(out).toMatchObject({ kind: 'refused', code: 'route_closed' });
+    expect(createLeadMock).not.toHaveBeenCalled();
+  });
+
+  it('межсезонье у тура без расписания: запрос мест ушёл, строка о парке — до ссылки', async () => {
     slotsMock.mockResolvedValue([]);
     keepsScheduleMock.mockResolvedValue(false);
     createSeatMock.mockResolvedValue({ ok: true, requestId: 'r1', statusToken: 'TOK', deadlineAt: new Date(Date.now() + 7_200_000), operatorDelivery: 'max' });
-    parkAlertsMock.mockResolvedValue([CLOSURE]);
+    parkAlertsMock.mockResolvedValue([{ ...CLOSURE, title: 'Закрытие маршрутов «Вулканы Камчатки» сообщают о закрытии туристических маршрутов на всех территориях природных парков на период межсезонья' }]);
     const r = await send(args);
     expect(createSeatMock).toHaveBeenCalledTimes(1);
-    expect(r.text).toContain(`По парку этого тура на ${DATE}: закрытие парка по сводке`);
+    expect(r.text).toContain(`По парку этого тура на ${DATE}: по сводке от`);
     expect(r.text.indexOf('По парку этого тура')).toBeGreaterThan(r.text.indexOf('не значит, что мест нет'));
   });
 

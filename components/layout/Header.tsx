@@ -191,7 +191,7 @@ export function Header({ overPhoto = false, compact = false, flat = false }: Hea
 
   return (
     <header
-      className={compact ? 'wx-header-compact' : undefined}
+      className={`site-header-grid${compact ? ' wx-header-compact' : ''}`}
       data-header-compact={compact ? '' : undefined}
       data-header-flat={flat ? '' : undefined}
       style={{
@@ -234,8 +234,8 @@ export function Header({ overPhoto = false, compact = false, flat = false }: Hea
         alignItems: 'center',
         gap: '8px',
         padding: flat
-          ? 'calc(env(safe-area-inset-top, 0px) + 4px) 12px 4px'
-          : 'calc(env(safe-area-inset-top, 0px) + 10px) 12px 10px',
+          ? 'calc(env(safe-area-inset-top, 0px) + 4px) var(--header-gutter) 4px'
+          : 'calc(env(safe-area-inset-top, 0px) + 10px) var(--header-gutter) 10px',
         fontFamily: FO,
         transition: 'background 0.3s, box-shadow 0.3s',
         // Градиент — только вместе с белыми иконками поверх фото; без фото

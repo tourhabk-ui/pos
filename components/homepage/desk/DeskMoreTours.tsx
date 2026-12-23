@@ -36,7 +36,7 @@ export function DeskMoreTours({ plates, total, byActivity }: {
           <ArrowRight size={18} className="transition-transform duration-200 group-hover:translate-x-1" aria-hidden />
         </Link>
       </div>
-      <ul className="grid grid-cols-1 border-t border-[var(--border)] lg:grid-cols-2 lg:gap-x-14">
+      <ul className="grid grid-cols-1 border-t border-[var(--border)] lg:grid-cols-2 lg:gap-x-14 2xl:grid-cols-4 2xl:gap-x-10">
         {more.map((p) => {
           const meta = moreTourMeta(p);
           return (

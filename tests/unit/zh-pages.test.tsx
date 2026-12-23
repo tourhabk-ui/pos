@@ -498,10 +498,10 @@ describe('русские карточки: у тура ответная ссыл
 // карточка, а не колонка 768 px посреди монитора. Факты и ссылка на русскую
 // карточку — колонкой справа на компьютере и первыми в документе.
 describe('конспект — ширина карточки, факты первыми', () => {
-  it('тур: контейнер карточки (max-w-6xl), колонка фактов до текста', () => {
+  it('тур: контейнер карточки (max-w-[1920px]), колонка фактов до текста', () => {
     const { container } = render(<ZhTourSummary tour={TOUR} translations={FRESH()} />);
     const article = container.querySelector('[data-zh-tour-summary]') as HTMLElement;
-    expect(article.className).toContain('max-w-6xl');
+    expect(article.className).toContain('max-w-[1920px]');
     expect(article.className).not.toContain('max-w-3xl');
     const aside = container.querySelector('[data-zh-aside]') as HTMLElement;
     expect(aside.querySelector('[data-zh-mt-note]')).not.toBeNull();
@@ -517,7 +517,7 @@ describe('конспект — ширина карточки, факты пер�
   it('место: тот же контейнер и та же колонка фактов', () => {
     const { container } = render(<ZhPlaceSummary place={PLACE} zhName={null} translations={new Map()} rule={ZH_PLACES_RULE} />);
     const article = container.querySelector('[data-zh-place-summary]') as HTMLElement;
-    expect(article.className).toContain('max-w-6xl');
+    expect(article.className).toContain('max-w-[1920px]');
     const aside = container.querySelector('[data-zh-aside]') as HTMLElement;
     expect(aside.querySelector('[data-zh-facts]')).not.toBeNull();
   });
