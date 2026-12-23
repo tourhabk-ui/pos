@@ -35,6 +35,7 @@ import { PLACE_SAFETY_ANCHOR } from '@/components/places/place-now-line';
 import { PLACE_ABOUT_ANCHOR, PLACE_NEXT_ANCHOR, PLACE_FAQ_ANCHOR } from '@/components/places/place-section-tabs';
 import PlaceSafetyContacts, { placeContacts } from '@/components/places/PlaceSafetyContacts';
 import PlaceClosureBlock from '@/components/places/PlaceClosureBlock';
+import PlaceClips from '@/components/places/PlaceClips';
 import { locationTypeLabel, locationTypeLabelLower } from '@/lib/places/location-types';
 import { routeSlugPath } from '@/lib/routes/url-slug';
 import { routeDifficultyLabel } from '@/lib/places/zone-labels';
@@ -608,6 +609,8 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
               Данные из кэша — нет подключения к сети
             </p>
           )}
+
+          <PlaceClips clips={place.clips} />
         </div>
 
         {/* С lg (23.12, сетка на всю ширину): первый экран — левая половина, разделы —
