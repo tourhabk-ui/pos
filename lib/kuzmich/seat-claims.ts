@@ -21,7 +21,7 @@
  * Дата сверяется: сведения о 27 декабря не подтверждают мест на 28-е. К какому
  * туру относится число, модуль не судит.
  */
-import { daysIn, daysMeet, daysOfClaim, type DaySpan } from '@/lib/kuzmich/seat-dates';
+import { daysIn, daysMeet, daysOfClaim, eachDay, type DaySpan } from '@/lib/kuzmich/seat-dates';
 
 export interface SeatClaim {
   start: number;
@@ -41,8 +41,8 @@ const wordNumber = (word: string): number => (TENS.includes(word) ? 30 + 10 * TE
 const ONE_NUM = `(?:${NUM}\\+?|(?:(?:двадцать|${TENS.join('|')})\\s+(?:${NUM_WORDS.slice(1, 10).join('|')})|${[...NUM_WORDS, ...TENS].join('|')})(?![а-яё]))`;
 const COUNT = `${ONE_NUM}(?:(?:\\s+из\\s+|\\s*[–-]\\s*)${ONE_NUM})?`;
 const MONTH = '(?:январ|феврал|март|апрел|ма(?:[йя](?![а-яё])|йск)|июн|июл|август|сентябр|октябр|ноябр|декабр)';
-/** «Места: 27 декабря», «27.12», «27-го», «27, 28 и 29» — это даты, а не число мест. */
-const NOT_DATE = `(?!\\s*${MONTH}|\\.\\d|\\s*,\\s*\\d{1,2}(?!\\d|\\.\\d)|\\s*[–-]\\s*(?:\\d|о?го(?![а-яё])|о?е(?![а-яё]))|\\s+и\\s+\\d)`;
+/** «Места: 27 декабря», «27.12», «27-го», «27, 28 и 29» — это даты, а не число мест; «свободно 5, 9 000 ₽» — число и цена. */
+const NOT_DATE = `(?!\\s*${MONTH}|\\.\\d|\\s*,\\s*\\d{1,2}(?=-?го|\\s*(?:$|,|и(?![а-яё])|\\.(?!\\d)|[;)]|${MONTH}))|\\s*[–-]\\s*(?:\\d|о?го(?![а-яё])|о?е(?![а-яё]))|\\s+и\\s+\\d)`;
 /** «мест», «места», «место», «местами» — но не «к месту» и не «местного». */
 const SEATS = 'мест(?:а|о|ом|ами?|ах|еч[ек][а-яё]*)?(?![а-яё])';
 const FREE = '(?:свободн|доступн(?!ост)|последн|вакантн)[а-яё]*';
@@ -233,8 +233,8 @@ const HINT_RE = new RegExp(
 /** «Места там дикие» — какие они, а не есть ли они. */
 const DESCRIBED_RE = /^(?:\s+[а-яё]+){0,3}\s+[а-яё]{2,}(?:ые|ие)(?![а-яё])/i;
 
-/** Шапка таблицы: «| Тур | Мест |» — числа под ней стоят отдельно от слова. */
-const TABLE_HEAD_RE = /\|\s*(?:свободн[а-яё]*\s+)?мест[ао]?\s*(?:\||$)/i;
+/** Шапка таблицы: «| Тур | Мест |» — числа под ней стоят отдельно от слова. «Место» и «Места» в шапке — о карте. */
+const TABLE_HEAD_RE = /\|\s*(?:свободн[а-яё]*\s+мест[ао]?|мест)\s*(?:\||$)/i;
 
 /**
  * В предложении о туре сказано что-то о местах, а сведений о них в выводе нет.
@@ -271,7 +271,7 @@ const COUNT_RES = [
 const BARE_IN_OUTPUT_RE = new RegExp(`(?<!\\d|\\d\\.)(${NUM})\\s+${SEATS}`, 'gi');
 /** «Дата со свободными местами — …», «на эту дату есть места», «ближайшая свободная дата — 27.12». */
 const OPEN_RE = /свободными\s+местами\s+—|дату\s+есть\s+места|(?:—|что|календаре)\s+места\s+есть|ближайш[а-яё]*\s+свободн[а-яё]*(?:\s+дат[а-яё]*)?[^\n.;]{0,30}?\d|набор\s+открыт|(?<!нет\s+даты,\s+где\s+)мест\s+хватит/;
-const NONE_RE = new RegExp(`(?<!числа\\s)(?<![а-яё])${NO_SEATS}|нет\\s+(?:свободн[а-яё]*\\s+)?мест(?![а-яё])|мест\\s+не\\s+осталось|места\\s+${GONE}|группа\\s+набрана|свободн[а-яё]*\\s+дат(?![а-яё])[^\\n;]{0,40}\\s+нет(?![а-яё])`);
+const NONE_RE = new RegExp(`(?<!числа\\s)(?<![а-яё])${NO_SEATS}|нет\\s+(?:свободн[а-яё]*\\s+)?мест(?![а-яё])|мест\\s+не\\s+осталось|места\\s+${GONE}|группа\\s+набрана|свободн[а-яё]*\\s+дат(?![а-яё])[^\\n;]{0,40}\\s+нет(?![а-яё])|нет\\s+(?:тура,[^\\n.;]{0,60}\\s)?свободн[а-яё]*\\s+выезд`);
 
 /** «(проверено 23.12 в 10:00)», «это не 26.12» — дни, о местах которых ничего не сказано. */
 const OTHER_DAY_RE = /\(проверено[^)\n]*\)|это\s+не\s+\d{1,2}\.\d{2}/g;
@@ -284,13 +284,19 @@ interface SeatFacts {
   bare: Set<number>;
 }
 
+/** «27.12 — свободно 5, 28.12 — мест нет», «в этот день мест нет, ближайшая свободная — 05.07» — два дня в одной строке; «| НА ЭТИ ДАТЫ: …» — свои дни. */
+const FACT_END_RE = /\n|;|,\s*(?=ближайш)|\|\s*(?=на\s+эти\s+даты:)|(?<=свободно\s+\d{1,3}|(?<![а-яё])нет)\s*,\s*(?=\d{1,2}\.\d{2})/;
+/** Строка каталога: о днях говорит только «Ближайшая дата: …», остальные даты — из описания тура. */
+const factDays = (text: string): DaySpan[] => (/\|\s*мест:/.test(text)
+  ? daysIn(/ближайшая\s+дата:([^|—]*)/.exec(text)?.[1] ?? '') : daysIn(text));
+
 /** Что о местах сказали инструменты — о данных днях или о любых. Строка без даты говорит о любом дне. */
 function seatFacts(evidence: string): { on: (days: readonly DaySpan[]) => SeatFacts } {
-  const parts = evidence.toLowerCase().replace(NOT_FACT_RE, '…').replace(OTHER_DAY_RE, '').split(/\n|;/).map((text) => {
+  const parts = evidence.toLowerCase().replace(NOT_FACT_RE, '…').replace(OTHER_DAY_RE, '').split(FACT_END_RE).map((text) => {
     const found = (re: RegExp): number[] => [...text.matchAll(re)].map((m) => Number(m[1]));
     const known = COUNT_RES.flatMap(found);
     return {
-      days: daysIn(text), known, bare: found(BARE_IN_OUTPUT_RE), open: OPEN_RE.test(text) || known.some((n) => n > 0), none: NONE_RE.test(text),
+      days: factDays(text), known, bare: found(BARE_IN_OUTPUT_RE), open: OPEN_RE.test(text) || known.some((n) => n > 0), none: NONE_RE.test(text),
     };
   });
   return {
@@ -317,7 +323,9 @@ export function unbackedSeats(sentence: string, evidence: string): SeatClaim[] {
     const counts = numbersIn(text);
     const none = (NONE_WORD_RE.test(text) && !SOME_LEFT_RE.test(text)) || (counts.length === 0 && TAKEN_AFTER_RE.test(sentence.slice(end)));
     const undated = BARE_COUNT_RE.test(text) && !DATED_RE.test(sentence);
-    return !onEveryDay(daysOfClaim(sentence, start, end), (day) => {
+    const days = daysOfClaim(sentence, start, end, none);
+    // «С 27 по 30 декабря мест нет» — ни в один из дней; «есть места» — хотя бы в один.
+    return !onEveryDay(none ? days.flatMap(eachDay) : days, (day) => {
       const on = facts.on(day);
       if (none) return on.none;
       if (counts.length === 0) return on.open;
