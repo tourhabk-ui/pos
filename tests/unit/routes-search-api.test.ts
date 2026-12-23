@@ -62,4 +62,15 @@ describe('/api/routes/search — фоллбэк', () => {
     const body = await res.json() as { routes: unknown[] };
     expect(body.routes).toEqual([]);
   });
+
+  it('brief: сложность в любой записи и длина без влитого подъезда; линия в ответ не уходит', async () => {
+    const row = { id: 'a', title: 'М', distance_km: '242.5', difficulty_level: 'moderate', brief_difficulty: 'moderate', elevation_gain_m: null, zone: null,
+      waypoint_names: null, waypoint_ids: null, waypoint_lats: null, waypoint_lngs: null, has_line: true, geometry_source: null, distance_note: null,
+      route_lat: 51.8, route_lng: 157.5, line_coords: [[158.6, 53.0], [158.0, 52.5], [157.5, 51.8]] };
+    queryMock.mockResolvedValue({ rows: [row, { ...row, id: 'b', distance_km: '6', line_coords: null }], rowCount: 2 } as never);
+    const { routes } = await (await GET(req('М'))).json() as { routes: Array<Record<string, unknown>> };
+    expect(routes[0]!.brief).toMatchObject({ distanceKm: null, distanceWithApproachKm: 242.5 });
+    expect(routes[1]!.brief).toMatchObject({ distanceKm: 6, difficulty: 'medium' });
+    expect(routes[0]).not.toHaveProperty('line_coords');
+  });
 });

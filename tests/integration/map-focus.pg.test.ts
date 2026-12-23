@@ -4,9 +4,12 @@
  * скрытое, слитое и без координаты — «не найдено», точку «на глаз» карта не
  * ставит; id для листа места — в пространстве `/api/places/[id]` (ark_id).
  */
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import type { Pool } from 'pg';
 import { createTestDatabase } from '../helpers/pg-schema';
+
+// Настоящую модель тест не зовёт: проверяется только запрос к базе.
+vi.mock('@/lib/ai/embeddings', () => ({ semanticSearch: async () => [] }));
 
 const PG_URL = process.env.KERNEL_PG_TEST_URL ?? '';
 const withPg = PG_URL ? describe : describe.skip;
@@ -91,6 +94,17 @@ withPg('место по ссылке на карту', () => {
     for (const id of [rows.find((r) => !r.is_visible)!.id, '00000000-0000-4000-8000-000000000000']) {
       expect(await loadMapRouteFocus(id)).toEqual({ state: 'not_found', of: 'route' });
     }
+  });
+
+  it('поиск маршрутов исполняется и отдаёт длину и сложность общими правилами', async () => {
+    await pool.query(`INSERT INTO kamchatka_routes (category, title, lat, lng, is_visible, distance_km, difficulty)
+       VALUES ('volcano', 'Поисковый маршрут', 52.5, 158, true, 6.1, 'medium')`);
+    const { GET } = await import('@/app/api/routes/search/route');
+    const { NextRequest } = await import('next/server');
+    const res = await GET(new NextRequest(`http://x/api/routes/search?q=${encodeURIComponent('поисковый')}`));
+    const body = await res.json() as { failed?: boolean; routes: Array<{ title: string; brief: unknown }> };
+    expect(body.failed).toBeUndefined();
+    expect(body.routes[0]).toMatchObject({ title: 'Поисковый маршрут', brief: { distanceKm: 6.1, difficulty: 'medium' } });
   });
 
   it('место без координаты — «не найдено»: точку на глаз не ставим', async () => {

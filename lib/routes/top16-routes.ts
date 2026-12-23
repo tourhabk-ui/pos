@@ -65,22 +65,31 @@ const positive = (v: unknown): number | null => {
   return Number.isFinite(n) && n > 0 ? n : null;
 };
 
+export type RouteBriefFacts = Pick<Top16Route, 'distanceKm' | 'distanceNote' | 'distanceWithApproachKm' | 'difficulty'>;
+
+/** Длина и сложность строки списка — одно правило на популярные места и поиск. */
+export function routeBriefFacts(raw: PlaceRouteRow & PlaceRouteLineFields): RouteBriefFacts {
+  const r = toPlaceRouteRow(raw);
+  const km = positive(r.distance_km);
+  const approach = positive(r.distance_with_approach_km);
+  return {
+    distanceKm: km,
+    distanceNote: r.distance_note?.trim() || null,
+    distanceWithApproachKm: approach,
+    difficulty: shownDifficultyCode(r.difficulty, km ?? approach, positive(r.elevation_gain_m)),
+  };
+}
+
 export async function loadTop16Routes(): Promise<Top16Route[]> {
   const { rows } = await query<Row>(TOP16_ROUTES_SQL, [[...MCHS_TOP16_SLUGS]]);
   const byPlace = new Map(rows.map((raw) => [raw.place_slug, raw]));
   return MCHS_TOP16_PLACES.flatMap((place) => {
     const raw = byPlace.get(place.slug);
     if (!raw) return [];
-    const r = toPlaceRouteRow(raw);
-    const km = positive(r.distance_km);
-    const approach = positive(r.distance_with_approach_km);
     return [{
-      id: r.id,
-      title: r.title,
-      distanceKm: km,
-      distanceNote: r.distance_note?.trim() || null,
-      distanceWithApproachKm: approach,
-      difficulty: shownDifficultyCode(r.difficulty, km ?? approach, positive(r.elevation_gain_m)),
+      id: raw.id,
+      title: raw.title,
+      ...routeBriefFacts(raw),
       place: { slug: place.slug, label: place.label },
     }];
   });

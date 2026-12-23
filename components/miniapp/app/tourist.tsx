@@ -110,6 +110,14 @@ const plain = (s: string) => s.toLowerCase().replace(/ё/g, 'е');
 const kmWord = (n: number) => `${String(n).replace('.', ',')}\u00A0км`;
 const km = (n: number | null) => (n === null ? 'маршрут' : `маршрут · ${kmWord(n)}`);
 
+/** Длина и сложность словами; чего в базе нет, так и сказано. */
+function factWords(r: BriefFacts): string[] {
+  const length = r.distanceKm != null ? [kmWord(r.distanceKm), r.distanceNote].filter(Boolean).join(' ')
+    : r.distanceWithApproachKm != null ? `${kmWord(r.distanceWithApproachKm)} с дорогой` : null;
+  const level = r.difficulty ? DIFFICULTY_WORD[r.difficulty] : undefined;
+  return [length ?? 'длина не записана', level ?? 'сложность не записана'];
+}
+
 /**
  * Вторая строка места: какой маршрут, сколько и насколько трудно — «маршрут ·
  * 12,2 км · средняя». Маршрут зовётся иначе, чем место, — он назван. Чего в
@@ -118,25 +126,21 @@ const km = (n: number | null) => (n === null ? 'маршрут' : `маршру�
  */
 export function top16Line(r: Top16Route): string {
   const name = plain(r.title).includes(plain(r.place.label)) ? 'маршрут' : `маршрут «${r.title}»`;
-  const length = r.distanceKm != null ? [kmWord(r.distanceKm), r.distanceNote].filter(Boolean).join(' ')
-    : r.distanceWithApproachKm != null ? `${kmWord(r.distanceWithApproachKm)} с дорогой` : null;
-  const level = r.difficulty ? DIFFICULTY_WORD[r.difficulty] : undefined;
-  return [name, length ?? 'длина не записана', level ?? 'сложность не записана'].join(' · ');
+  return [name, ...factWords(r)].join(' · ');
 }
 
-interface FoundRoute { id: string; title: string; distance_km: string | number | null; difficulty_level: string | null }
+type BriefFacts = Pick<Top16Route, 'distanceKm' | 'distanceNote' | 'distanceWithApproachKm' | 'difficulty'>;
+interface FoundRoute { id: string; title: string; brief: BriefFacts }
 const pickFound = (b: unknown): FoundRoute[] | null => {
   const body = b as { routes?: unknown; failed?: unknown } | null;
   const d = body?.routes;
   if (!Array.isArray(d) || body?.failed === true) return null;
-  return d.filter((r): r is FoundRoute => typeof r?.id === 'string' && typeof r?.title === 'string');
+  return d.filter((r): r is FoundRoute => typeof r?.id === 'string' && typeof r?.title === 'string' && !!r?.brief);
 };
 
-/** Вторая строка найденного маршрута; чего в базе нет, так и сказано. */
+/** Вторая строка найденного маршрута — те же слова, что у популярных мест. */
 export function foundLine(r: FoundRoute): string {
-  const n = r.distance_km === null ? NaN : Number(r.distance_km);
-  const level = r.difficulty_level ? DIFFICULTY_WORD[r.difficulty_level] : undefined;
-  return ['маршрут', Number.isFinite(n) && n > 0 ? kmWord(n) : 'длина не записана', level ?? 'сложность не записана'].join(' · ');
+  return ['маршрут', ...factWords(r.brief)].join(' · ');
 }
 
 const SEARCH_MIN = 2;

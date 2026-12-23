@@ -140,7 +140,7 @@ describe('экран «Еду сам»', () => {
       return { f, ...r };
     };
     it('нашёл — строки ведут в карточку маршрута, популярные места скрыты; чего нет — сказано', async () => {
-      const { f, container } = await search(() => new Response(JSON.stringify({ routes: [{ id: ID, title: 'Вулкан Горелый', distance_km: '6.10', difficulty_level: null }] })));
+      const { f, container } = await search(() => new Response(JSON.stringify({ routes: [{ id: ID, title: 'Вулкан Горелый', brief: { distanceKm: 6.1, distanceNote: null, distanceWithApproachKm: null, difficulty: null } }] })));
       await screen.findByText('Вулкан Горелый');
       expect(f.mock.calls.map((c) => c[0])).toContain(`/api/routes/search?q=${encodeURIComponent('горелый')}`);
       const rows = [...container.querySelectorAll('a.rl')];
