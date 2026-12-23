@@ -27,24 +27,29 @@
  * Чистый модуль. Сторож: tests/unit/offer-scope.test.ts.
  */
 import { mentionsInLine, type NamedTourRef, type TourMention } from '@/lib/kuzmich/answer-tour-cards';
-import { tourPriceBacks, type TourPrice } from '@/lib/kuzmich/tour-price';
+import { tourPriceBacks, tourPriceWords, type TourPrice } from '@/lib/kuzmich/tour-price';
 
 /** Названный тур и его цена из каталога. Цены нет — null. */
 export interface OfferTour extends NamedTourRef {
   price: TourPrice | null;
 }
 
+/** Подтверждена ли сумма; нет — чем её заменить, если в предложении назван один тур и цена его известна. */
+export interface SumCheck { backed: boolean; words: string | null }
+
 export interface OfferScope {
-  /** Сумма, начинающаяся в этом месте строки, — цена тура, о котором здесь речь. */
-  sumBacked: (line: number, start: number) => boolean;
+  /** Сумма, начинающаяся в этом месте строки, — цена тура, о котором здесь речь? */
+  sumAt: (line: number, start: number) => SumCheck;
+  /** В строке назван тур из каталога. */
+  namesTour: (line: number) => boolean;
   /** Где в строке начинается речь о другом туре: здесь предложение режется на части. */
   cuts: (line: number) => readonly number[];
 }
 
-/** `prices` — цены всех туров, к которым относится сумма в этом месте; пусто — непонятно, к каким. */
-interface Segment { start: number; prices: ReadonlyArray<TourPrice | null> }
-/** Кусок строки и начало его предложения — после знака пункта. */
-interface Placed extends Segment { from: number }
+/** `tours` — все туры, к которым относится сумма в этом месте; пусто или null — непонятно, к каким. */
+interface Segment { start: number; tours: ReadonlyArray<OfferTour | null> }
+/** Кусок строки: начало его предложения и назван ли в предложении тур. */
+interface Placed extends Segment { from: number; named: boolean }
 interface ScopedLine { text: string; names: ReadonlyArray<{ start: number; end: number }>; segments: Placed[] }
 
 const LIST_ITEM = /^(\s*)(?:[-•–*]|\d+[.)])\s+/;
@@ -62,40 +67,40 @@ const LIST_SEPARATOR = /[,;]|\s(?:и|а|или|либо)(?=\s)/g;
 
 export function offerScope(answer: string, tours: readonly OfferTour[]): OfferScope {
   const single = tours.length === 1;
-  const singlePrice = single ? [tours[0]!.price] : [];
-  let current: ReadonlyArray<TourPrice | null> = singlePrice;
+  const only = single ? tours : [];
+  let current: ReadonlyArray<OfferTour | null> = only;
   let mentionIndent = -1;
 
-  /** Цена частей предложения; `continues` — можно ли ему говорить о туре выше. */
+  /** Туры частей предложения; `continues` — можно ли ему говорить о туре выше. */
   const sentence = (text: string, mentions: ReadonlyArray<TourMention<OfferTour>>, continues: boolean): Segment[] => {
     if (mentions.length === 0) {
       const own = continues && !/«[^»]+»/.test(text);
-      current = own ? (single ? singlePrice : current) : [];
-      return [{ start: 0, prices: current }];
+      current = own ? (single ? only : current) : [];
+      return [{ start: 0, tours: current }];
     }
     // Два тура на одном месте или внахлёст — непонятно, который из них назван.
-    const priceOf = (start: number): TourPrice | null => {
+    const tourAt = (start: number): OfferTour | null => {
       const here = mentions.filter((m) => mentions.some((x) => x.start === start && m.start < x.end && m.end > x.start));
-      return here.length === 1 ? here[0]!.tour.price : null;
+      return here.length === 1 ? here[0]!.tour : null;
     };
     const starts = [...new Set(mentions.map((m) => m.start))];
     if (starts.length === 1) {
-      current = [priceOf(starts[0]!)];
-      return [{ start: 0, prices: current }];
+      current = [tourAt(starts[0]!)];
+      return [{ start: 0, tours: current }];
     }
     current = [];
-    const segments: Segment[] = [{ start: 0, prices: [] }];
-    let shared: Array<TourPrice | null> = [];
+    const segments: Segment[] = [{ start: 0, tours: [] }];
+    let shared: Array<OfferTour | null> = [];
     starts.forEach((start, i) => {
-      shared = [...shared, priceOf(start)];
-      segments.push({ start, prices: shared });
+      shared = [...shared, tourAt(start)];
+      segments.push({ start, tours: shared });
       const next = starts[i + 1];
       if (next === undefined) return;
       const nameEnd = Math.max(...mentions.filter((m) => m.start === start).map((m) => m.end));
       const between = nameEnd < next ? text.slice(nameEnd, next) : '';
       if (/₽|руб/i.test(between)) shared = [];
       const separator = [...between.matchAll(LIST_SEPARATOR)].pop();
-      segments.push({ start: separator ? nameEnd + (separator.index ?? 0) : nameEnd, prices: [] });
+      segments.push({ start: separator ? nameEnd + (separator.index ?? 0) : nameEnd, tours: [] });
     });
     return segments;
   };
@@ -113,29 +118,28 @@ export function offerScope(answer: string, tours: readonly OfferTour[]): OfferSc
       const own = mentions.filter((m) => m.start >= at && m.start < at + piece.length)
         .map((m) => ({ ...m, start: m.start - at, end: m.end - at }));
       if (own.length > 0) mentionIndent = indentOf(line);
-      const lead = i === 0 ? (item ? item[0].length : indentOf(line)) : 0;
-      const body = piece.slice(lead);
+      const body = piece.slice(i === 0 ? (item ? item[0].length : indentOf(line)) : 0);
       const continues = PRICE_FIELD.test(body) || (i === 0 ? deeper || (single && !item) : single);
-      return sentence(piece, own, continues).map((s) => ({ ...s, start: s.start + at, from: at + lead }));
+      return sentence(piece, own, continues).map((s) => ({ ...s, start: s.start + at, from: at, named: own.length > 0 }));
     });
     return { text: line, names: mentions, segments };
   });
 
   return {
-    sumBacked: (line, start) => {
+    sumAt: (line, start) => {
       const at = lines[line];
-      if (!at) return false;
-      const here = at.segments.filter((s) => s.start <= start).pop();
-      if (!here || here.prices.length === 0) return false;
+      const here = at?.segments.filter((s) => s.start <= start).pop();
+      if (!at || !here || here.tours.length === 0) return { backed: false, words: null };
       const ends = at.names.filter((n) => n.start >= here.from && n.end <= start).map((n) => n.end);
-      const place = {
-        start,
-        from: Math.max(here.from, ...ends),
-        to: Math.min(at.text.length, ...at.names.filter((n) => n.start > start).map((n) => n.start)),
-        named: ends.length > 0,
+      const from = Math.max(here.from, ...ends);
+      const to = Math.min(at.text.length, ...at.names.filter((n) => n.start > start).map((n) => n.start));
+      const only = here.tours.length === 1 && here.named ? here.tours[0]?.price : null;
+      return {
+        backed: here.tours.every((tour) => tour !== null && tourPriceBacks(tour.price, at.text, start, from, to)),
+        words: only ? tourPriceWords(only) : null,
       };
-      return here.prices.every((price) => tourPriceBacks(price, at.text, place));
     },
+    namesTour: (line) => (lines[line]?.names.length ?? 0) > 0,
     cuts: (line) => (lines[line]?.segments ?? []).map((s) => s.start).filter((start) => start > 0),
   };
 }

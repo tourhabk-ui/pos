@@ -312,7 +312,7 @@ function ChatRow({ chat, type }: { chat: AnyChat; type: ChatType }) {
                   : 'bg-[var(--bg-card)] text-[var(--text-primary)] border border-[var(--border)]'
               }`}>
                 {/* Ответ — тем же видом, что у человека: списки и ссылки, а не слипшийся текст. */}
-                {m.role === 'assistant' ? <ChatText text={m.content} /> : m.content}
+                {m.role === 'assistant' ? <ChatText text={m.content} ownLinksOnly /> : m.content}
                 <p className="text-[9px] mt-1 text-[var(--text-muted)]">
                   {new Date(m.created_at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}
                 </p>

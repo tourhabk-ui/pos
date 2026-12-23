@@ -6,20 +6,24 @@
 import { describe, it, expect } from 'vitest';
 import type { OfferTour } from '@/lib/kuzmich/offer-scope';
 import { mentionsInLine } from '@/lib/kuzmich/answer-tour-cards';
-import { checkAnswerPrices } from '@/lib/kuzmich/answer-quality';
+import { checkAnswerPrices, PRICE_CUT_NOTE } from '@/lib/kuzmich/answer-quality';
 import { guardOfferClaims, OFFER_HONEST_LINE, OFFER_PRICE_LINE } from '@/lib/kuzmich/offer-claim-guard';
 
 const perPerson = (amount: number): OfferTour['price'] => ({ amount, unit: 'per_person', each: null });
 const A: OfferTour = { id: '45', title: 'Дикие термальные источники', price: perPerson(9000) };
 const B: OfferTour = { id: '51', title: 'Малкинские источники на день', price: perPerson(12000) };
-const prices = (text: string, tours = [A, B]) => checkAnswerPrices(text, null, tours);
-const guard = (text: string, tours = [A, B]) => guardOfferClaims(text, null, tours).text;
+const guard = (text: string, tours = [A, B]) => guardOfferClaims(text, null, tours).text.replace(/[\u00a0\u202f]/g, ' ');
+/** Чем заменяется сумма, не прошедшая за цену названного тура. */
+const own = (sum: string) => `цена тура: ${sum} ₽ за человека`;
+/** Обе проверки подряд — как на каждой поверхности. */
+const prices = (text: string, tours = [A, B]) => guard(checkAnswerPrices(text, null, tours), tours);
 
 describe('цена — у своего тура', () => {
   it('перепутанные цены двух названных туров не остаются', () => {
     const swapped = '- «Дикие термальные источники» — 12 000 ₽ за человека\n- «Малкинские источники на день» — 9 000 ₽ за человека';
-    expect(prices(swapped)).not.toMatch(/12 000|9 000/);
-    expect(guard(swapped)).not.toMatch(/12 000|9 000/);
+    const right = `- «Дикие термальные источники» — ${own('9 000')}\n- «Малкинские источники на день» — ${own('12 000')}`;
+    expect(prices(swapped)).toBe(right);
+    expect(guard(swapped)).toBe(right);
   });
 
   it('верные цены остаются — в списке, в одной строке и строкой ниже', () => {
@@ -33,10 +37,9 @@ describe('цена — у своего тура', () => {
     }
   });
 
-  it('два тура в одной строке, цены перепутаны — честная строка на месте каждой', () => {
+  it('два тура в одной строке, цены перепутаны — на месте каждой цена своего тура', () => {
     const out = guard('«Дикие термальные источники» — 12 000 ₽ за человека, «Малкинские источники на день» — 9 000 ₽ за человека.');
-    expect(out.match(new RegExp(OFFER_PRICE_LINE, 'g'))).toHaveLength(2);
-    expect(out).toContain('«Малкинские источники на день»');
+    expect(out).toBe(`«Дикие термальные источники» — ${own('9 000')}, «Малкинские источники на день» — ${own('12 000')}.`);
   });
 
   it('цена до названия: один тур в строке — его цена, два — непонятно, чья', () => {
@@ -54,9 +57,27 @@ describe('цена — у своего тура', () => {
     expect(guard(said('9 000'), same)).toBe(said('9 000'));
   });
 
-  it('сумма без единицы — не подтверждается: её читают с тем, что сказано дальше', () => {
-    expect(prices('«Дикие термальные источники» — 9 000 ₽, за группу')).not.toContain('9 000');
-    expect(guard('«Дикие термальные источники» за группу, 9 000 ₽')).not.toContain('9 000');
+  it('чужая услуга, чужая единица и лишние слова у суммы — вместо неё цена тура, и чья она, сказано (ревью #4531)', () => {
+    const name = '«Дикие термальные источники»';
+    for (const [said, shown] of [
+      [' — трансфер, 9 000 ₽ за человека.', ` — трансфер, ${own('9 000')}.`],
+      [' и трансфер (9 000 ₽ за человека)', ` и трансфер (${own('9 000')})`],
+      [' — 9 000 ₽ за человека — страховка', ` — ${own('9 000')} — страховка`],
+      [' — 9 000 ₽ за шестерых', ` — ${own('9 000')}`],
+      [' — 9 000 ₽ за трансфер, места уточнит оператор', ` — ${own('9 000')}, места уточнит оператор`],
+      [' — 9 000 $ и обед', ` — ${own('9 000')} и обед`],
+      [' — 7 000 ₽ за человека', ` — ${own('9 000')}`],
+      [' на вездеходе с обедом, 9 000 ₽/чел', ` на вездеходе с обедом, ${own('9 000')}`],
+      [' — 9 000 ₽ за человека, трансфер, 9 000 ₽ за человека.', ` — 9 000 ₽ за человека, трансфер, ${own('9 000')}.`],
+    ]) {
+      expect(prices(name + said, [A]), said).toBe(name + shown);
+      expect(guard(name + said, [A]), said).toBe(name + shown);
+    }
+  });
+
+  it('строка с туром остаётся и без его цены в базе, а строка без тура уходит целиком', () => {
+    expect(prices('- «Дикие термальные источники» — 7 000 ₽ за человека', [{ ...A, price: null }])).toBe(`- «Дикие термальные источники» — ${OFFER_PRICE_LINE}`);
+    expect(prices('Такси — 7 000 ₽ за человека')).toBe(PRICE_CUT_NOTE);
   });
 
   it('цены у тура в базе нет — и в ответе её нет', () => {
@@ -67,8 +88,7 @@ describe('цена — у своего тура', () => {
 describe('цена перед названием второго тура — не первого', () => {
   it('отдельным предложением: оно целиком о своём туре', () => {
     const wrong = '«Дикие термальные источники» — 9 000 ₽ за человека. За 9 000 ₽ за человека — «Малкинские источники на день».';
-    expect(guard(wrong).match(/9 000/g)).toHaveLength(1);
-    expect(prices(wrong)).not.toContain('9 000');
+    expect(prices(wrong)).toBe(`«Дикие термальные источники» — 9 000 ₽ за человека. ${own('12 000').replace('ц', 'Ц')} — «Малкинские источники на день».`);
     const right = '«Дикие термальные источники» — 9 000 ₽ за человека. За 12 000 ₽ за человека — «Малкинские источники на день».';
     expect(guard(right)).toBe(right);
   });
@@ -117,6 +137,9 @@ describe('следующий пункт — уже не о прошлом тур
       expect(prices(`${tour}\n${line}`, [A]), line).not.toContain(line);
       expect(prices(`${tour}\n${line}`, [A]), line).toContain(tour);
       expect(guard(`${tour} ${line}`, [A]).match(/9 000/g), line).toHaveLength(1);
+      // Трансфер в самом туре есть — отдельной цены у него всё равно нет.
+      const withTransfer = { ...A, about: `${A.about}, трансфер до места, купание у Ивана` };
+      expect(guard(`${tour} ${line}`, [withTransfer]).match(/9 000/g), line).toHaveLength(1);
     }
   });
 
@@ -153,9 +176,8 @@ describe('короткое название внутри длинного (ре�
   const both = [short, long];
 
   it('цена короткого не подтверждает длинный, своя — подтверждает', () => {
-    const wrong = prices('- «Большие Вулканы Камчатки» — 9 000 ₽ за человека\n- «Вулканы Камчатки» — 9 000 ₽ за человека', both);
-    expect(wrong).not.toContain('Большие');
-    expect(wrong).toContain('- «Вулканы Камчатки» — 9 000 ₽');
+    expect(prices('- «Большие Вулканы Камчатки» — 9 000 ₽ за человека\n- «Вулканы Камчатки» — 9 000 ₽ за человека', both))
+      .toBe(`- «Большие Вулканы Камчатки» — ${own('50 000')}\n- «Вулканы Камчатки» — 9 000 ₽ за человека`);
     const right = '- «Большие Вулканы Камчатки» — 50 000 ₽ за человека\n- «Вулканы Камчатки» — 9 000 ₽ за человека';
     expect(prices(right, both)).toBe(right);
     const line = '«Большие Вулканы Камчатки» — 50 000 ₽ за человека, «Вулканы Камчатки» — 9 000 ₽ за человека.';
@@ -171,7 +193,7 @@ describe('короткое название внутри длинного (ре�
   it('короткий назван в другой строке — в строке длинного он места не забирает', () => {
     const text = '- Большие Вулканы Камчатки на пять дней — 9 000 ₽ за человека\n- Вулканы Камчатки — 9 000 ₽ за человека';
     expect(mentionsInLine(text.split('\n')[0], both).map((m) => m.tour.id)).toEqual(['2']);
-    expect(prices(text, both)).not.toContain('Большие');
+    expect(prices(text, both)).toBe(`- Большие Вулканы Камчатки на пять дней — ${own('50 000')}\n- Вулканы Камчатки — 9 000 ₽ за человека`);
   });
 
   it('пункт с номером и словами своего названия спорит с коротким именем внутри — опоры нет ни у кого', () => {

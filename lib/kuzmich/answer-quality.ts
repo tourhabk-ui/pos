@@ -874,7 +874,9 @@ export function dropUnsourcedPrices(answer: string, source: string, scope: Offer
     }
     for (const amount of line.matchAll(/(\d[\d\s\u00a0\u202f]{0,14})\s*(?:₽|руб)/gi)) {
       const digits = digitsOf(amount[1] ?? '');
-      if (!sourceHasAmount(source, digits) && !scope?.sumBacked(i, amount.index)) {
+      // Строка с туром из каталога остаётся: неподтверждённую сумму в ней заменит
+      // guardOfferClaims — ценой из каталога или словами «уточнит оператор».
+      if (!sourceHasAmount(source, digits) && !scope?.sumAt(i, amount.index).backed && !scope?.namesTour(i)) {
         dropped = true;
         return [];
       }
