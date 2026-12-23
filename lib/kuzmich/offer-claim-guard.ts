@@ -120,9 +120,11 @@ export const OFFER_PRICE_LINE = `цену ${OFFER_HONEST_LINE}`;
 const OFFER_SEATS_LINE = `наличие мест ${OFFER_HONEST_LINE}`;
 /** К ответу, где о местах сказано словами, которых проверка не знает: фраза остаётся, а чего мы не знаем — названо. */
 export const OFFER_SEATS_NOTE = 'Есть ли свободные места, подтвердит оператор.';
+/** «Мест:» на одной строке, число на следующей — одно утверждение. */
+const SEATS_LABEL_RE = /((?<![а-яё])мест[ао]?\s*:)[ \t]*\n\s*(?=\d{1,3}[ \t]*(?:\n|$))/gi;
 /** Ответ уже говорит, что места подтверждает оператор. О цене или дате — не считается. */
 const seatsLeftToOperator = (sentence: string): boolean =>
-  /оператор/i.test(sentence) && /подтвер|уточн/i.test(sentence) && /(?<![а-яё])мест|наличи/i.test(sentence);
+  /оператор/i.test(sentence) && /подтвер|уточн/i.test(sentence) && /(?<![а-яё])мест(?!н)/i.test(sentence);
 const OFFER_ROUTE_LINE = `Статус маршрута ${OFFER_HONEST_LINE}.`;
 const OFFER_PRICE_SENTENCE = `Цену ${OFFER_HONEST_LINE}.`;
 
@@ -229,10 +231,11 @@ export interface OfferGuardResult {
  * «- пункт.\n- пункт» становился одной строкой «- пункт. - пункт».
  */
 export function guardOfferClaims(
-  answer: string,
+  raw: string,
   toolRuns: readonly ToolRun[] | null,
   tours: readonly OfferTour[] | null = null,
 ): OfferGuardResult {
+  const answer = raw.replace(SEATS_LABEL_RE, '$1 ');
   // Туры ответа известны — верна и цена из базы того тура, о котором речь,
   // если инструмент о его цене не говорил. Места и дорогу она не подтверждает:
   // их судит только вывод инструментов.
@@ -255,7 +258,8 @@ export function guardOfferClaims(
   });
   const text = lines.join('\n');
   const sentences = lines.flatMap(splitSentences);
-  const hinted = !sentences.some(seatsLeftToOperator) && sentences.some((s) => seatHint(s, evidence));
+  const silent = !sentences.some((s) => seatClaims(s).length > 0);
+  const hinted = !sentences.some(seatsLeftToOperator) && sentences.some((s) => seatHint(s, evidence, silent));
   return { text: hinted ? `${text.trimEnd()}\n\n${OFFER_SEATS_NOTE}` : text, removed };
 }
 

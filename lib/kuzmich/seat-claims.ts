@@ -18,8 +18,10 @@
  * туром, которых он не узнал, — «намёк» (seatHint): фраза остаётся, а к ответу
  * добавляется, что места подтвердит оператор.
  *
- * К какому туру относится число, модуль не судит.
+ * Дата сверяется: сведения о 27 декабря не подтверждают мест на 28-е. К какому
+ * туру относится число, модуль не судит.
  */
+import { daysIn, daysMeet, daysOfClaim, type DaySpan } from '@/lib/kuzmich/seat-dates';
 
 export interface SeatClaim {
   start: number;
@@ -47,7 +49,9 @@ const FREE = '(?:свободн|доступн(?!ост)|последн|вака
 const SOME = '(?:(?:до(?=\\s+\\d)|всего|только|лишь|ещ[её]|пока|уже|больше|сейчас|несколько|пар[аыу]|парочк[аиу]|считанные|много|достаточно|более|менее|свыше|около|примерно|минимум|максимум|точно|совсем|буквально|мало|немного|также|тоже|хорошие|удобные|отличные|(?:для|у)\\s+(?:вас|нас|них|тебя|всех))\\s+){0,3}';
 const HAVE = '(?:есть|име[ею]тся|найд[её]тся|найдутся|будут|появ(?:ились|ятся)|остан(?:ется|утся)|остал(?:ось|ись|ась)|оста[её]тся|остаются|свободн[оыа]|доступн[оыа]|в\\s+наличии)(?![а-яё])';
 /** «места на 27.12 есть», «осталось на эту дату 4 места», «доступно для брони 3 места»; «места на Камчатке есть» — о карте. */
-const FOR_TOUR = `(?:(?:на|в|для)\\s+(?:\\d|эт[а-яё]+\\s+(?:дат|д[ен]|тур|групп|выезд|рейс)|тур(?!ист)|групп|выходн|завтра|сегодня|брон)(?:[^\\n.,;:|—]|\\.(?=\\d)){0,30}?\\s+)?`;
+const FOR_TOUR = `(?:(?:на|в|для)\\s+(?:\\d|эт[а-яё]+\\s+(?:дат|д[ен]|тур|групп|выезд|рейс)|тур(?!ист)|групп|выходн|завтра|сегодня|брон|наличии|продаже|вертол|джип|снегоход|катер|лодк|автобус|экскурс|сплав|рыбалк|восхожд)(?:[^\\n.,;:|—]|\\.(?=\\d)){0,30}?\\s+)?`;
+/** «Места с палаткой есть», «места без ночёвки есть». */
+const WITH = '(?:(?:с|без)\\s+(?:палатк|питани|трансфер|проживани|ночл|ноч[её]в|гид)[а-яё]*\\s+)?';
 /** «Свободных мест на 27 декабря — 4», «мест на 27.12: 4». */
 const ON_DATE = '\\s+(?:на|в)\\s+(?:\\d|эт|выходн|завтра|сегодня)(?:[^\\n.,;:|—]|\\.(?=\\d)){0,30}?(?:\\s*:\\s*|\\s+[—–-]\\s+)';
 /** «места, конечно, есть», «есть, если честно, места»; «места, где видно касаток, есть» — о карте. */
@@ -81,7 +85,7 @@ const CLAIM_RE = new RegExp(
       `(?:${FREE}\\s+${SEATS}|(?<!(?:ых|их)\\s)мест)${ON_DATE}${COUNT}${NOT_DATE}${COUNT_ENDS}`,
       `${COUNT}\\s+(?:${FREE}\\s+${SEATS}|мест[ао]?(?![а-яё]))(?:${ASIDE}${FOR_TOUR}${SOME}${HAVE}|\\s*,\\s*${COUNT}\\s+из\\s+них\\s+${SOME}свободн[а-яё]*)?`,
       `${FREE}\\s+${SEATS}(?:${ASIDE}${FOR_TOUR}${SOME}${HAVE}(?:${THEN_COUNT})?|(?:\\s*[:—–-]\\s*|${ASIDE})${COUNT}${NOT_DATE})?`,
-      `(?<!(?<![а-яё])не\\s(?:все\\s)?)(?:все\\s+)?${NOT_ONE_PLACE}мест[ао]${ASIDE}${FOR_TOUR}${SOME}(?:${HAVE}(?:${THEN_COUNT})?|${GONE})`,
+      `(?<!(?<![а-яё])не\\s(?:все\\s)?)(?:все\\s+)?${NOT_ONE_PLACE}мест[ао]${ASIDE}${WITH}${FOR_TOUR}${SOME}(?:${HAVE}(?:${THEN_COUNT})?|${GONE})`,
       `(?<!(?:ых|их)\\s)мест${ASIDE}${FOR_TOUR}${SOME}(?:${HAVE}${THEN_COUNT}|(?<!не\\s)(?:достаточно|хвата[её]т|хватит|полно|навалом|предостаточно|хоть\\s+отбавляй|с\\s+запасом|много|(?:осталось\\s+)?(?:мало|немного))(?![а-яё]))`,
       `(?<!(?:ых|их)\\s)мест(?:\\s*:\\s*${COUNT}${NOT_DATE}|(?:\\s*[—–-]\\s*|\\s+)${SOME}${COUNT}${NOT_DATE}${COUNT_ENDS})`,
       `(?:свободн(?:о|ых)|доступно)(?:\\s*[:—–-]\\s*|\\s+)${SOME}${NUM}${NOT_DATE}(?:\\s+${SEATS})?(?!\\s*(?!(?:на|в|из)(?![а-яё]))[а-яё%]|[.,]\\d)`,
@@ -111,7 +115,7 @@ const DATED_RE = new RegExp(DATED, 'i');
 /** Рядом дата, тур или группа. */
 const ABOUT_TOUR_RE = new RegExp(`(?<![а-яё])(?:тур(?!ист)|дат[аеуы]|групп|выезд|заезд|брон[ьие]|двоих|троих|четверых)|${DATED}`, 'i');
 /** Кроме слов о местах, ничего не сказано: «Да, 5 мест», «Всего 5 мест». */
-const ALONE_RE = /^(?:[^а-яёa-z\d]|(?:да|но|и|а|там|тут|здесь|сейчас|пока|ещ[её]|уже|увы|всего|только|лишь|более|больше|менее|около|примерно|минимум|максимум|к|сожалению|на|данный|момент|у|них|него|не[её]|нас|оператора|компании)(?![а-яё]))*$/i;
+const ALONE_RE = /^(?:[^а-яёa-z\d]|(?:да|но|и|а|там|тут|здесь|сейчас|пока|ещ[её]|уже|увы|всего|только|лишь|более|больше|менее|около|примерно|минимум|максимум|к|сожалению|на|данный|момент|в|продаже|у|них|него|не[её]|нас|оператора|компании)(?![а-яё]))*$/i;
 /** «Есть место сбора», «места есть разные»: дальше сказано, какое это место, — оно на карте. */
 const NAMED_RE = /место|^места\s|^последн/i;
 /** «Место держим», «место забронировать можно». */
@@ -146,7 +150,8 @@ const VISIT_RE = /посмотр|посет|объе[дх]|увид|успе|п�
 /** «5 мест закрыты из-за циклона», «5 мест, два из них закрыты» — о местах на карте, и это предупреждение. */
 const CLOSED_AFTER_RE = /^[^,;:—)]*(?<![а-яё])(?:закрыт|недоступ|опасн|запрещ|под\s+угроз)|^[^.;]*(?<![а-яё])из\s+них\s+(?:[а-яё]+\s+)?(?:закрыт|недоступ|опасн|запрещ)/i;
 
-const CONDITION_RE = /(?<![а-яё])(?:если|когда|ли)(?![а-яё])/i;
+/** «Если честно» и «чуть ли не» — не условие и не вопрос. */
+const CONDITION_RE = /(?<![а-яё])(?:если(?!\s+(?:честно|что)(?![а-яё-]))|когда|(?<!(?:чуть|едва)\s)ли)(?![а-яё])/i;
 /** «Это не значит, что мест нет», «это не «мест нет»» — слова инструментов, а не отказ. */
 const NEGATED_RE = /(?<![а-яё])(?:не\s+(?:значит|означает|факт|уверен[а-яё]*|утвержда[а-яё]+|обеща[а-яё]+|гарантиру[а-яё]+),?\s+что\s(?:(?!\s(?:но|а|зато|однако)\s)[^.;:,—–])*|н[еи]\s+«[^«»]*)$/i;
 /** «Данных о свободных местах нет», «описаний мест пока нет» — нет сведений, а не мест. */
@@ -228,13 +233,25 @@ const HINT_RE = new RegExp(
 /** «Места там дикие» — какие они, а не есть ли они. */
 const DESCRIBED_RE = /^(?:\s+[а-яё]+){0,3}\s+[а-яё]{2,}(?:ые|ие)(?![а-яё])/i;
 
-/** В предложении о туре сказано что-то о местах, а сведений о них в выводе нет. */
-export function seatHint(sentence: string, evidence: string): boolean {
-  if (!ABOUT_TOUR_RE.test(sentence) || seatClaims(sentence).length > 0 || seatFacts(evidence).open) return false;
+/** Шапка таблицы: «| Тур | Мест |» — числа под ней стоят отдельно от слова. */
+const TABLE_HEAD_RE = /\|\s*(?:свободн[а-яё]*\s+)?мест[ао]?\s*(?:\||$)/i;
+
+/**
+ * В предложении о туре сказано что-то о местах, а сведений о них в выводе нет.
+ * `silent` — ответ нигде прямо не говорит, есть ли места. Если инструмент при
+ * этом сказал, что мест нет, о туре и слово о местах без даты.
+ */
+export function seatHint(sentence: string, evidence: string, silent = false): boolean {
+  if (seatClaims(sentence).length > 0) return false;
+  const facts = seatFacts(evidence);
+  if (onEveryDay(daysIn(sentence), (days) => facts.on(days).open)) return false;
+  if (TABLE_HEAD_RE.test(sentence)) return true;
+  const asked = silent && facts.on([]).none;
+  if (!asked && !ABOUT_TOUR_RE.test(sentence)) return false;
   return [...sentence.matchAll(HINT_RE)].some((m) => {
     const after = sentence.slice(m.index + m[0].length);
     // Само слово «места» — о туре, только если рядом дата: «туры через несколько мест» — о карте.
-    if (/^мест[ао]?$/i.test(m[0]) && (!DATED_RE.test(sentence) || DESCRIBED_RE.test(after) || VISIT_RE.test(sentence))) return false;
+    if (/^мест[ао]?$/i.test(m[0]) && ((!asked && !DATED_RE.test(sentence)) || DESCRIBED_RE.test(after) || VISIT_RE.test(sentence))) return false;
     return isClaim(sentence, { start: m.index, end: m.index + m[0].length, text: m[0] })
       && !ADVICE_RE.test(/[^,;:—(]*$/.exec(sentence.slice(0, m.index))![0] + ADVICE_NEXT_RE.exec(after)![0]) && !CLOSED_AFTER_RE.test(after);
   });
@@ -254,26 +271,57 @@ const COUNT_RES = [
 const BARE_IN_OUTPUT_RE = new RegExp(`(?<!\\d|\\d\\.)(${NUM})\\s+${SEATS}`, 'gi');
 /** «Дата со свободными местами — …», «на эту дату есть места», «ближайшая свободная дата — 27.12». */
 const OPEN_RE = /свободными\s+местами\s+—|дату\s+есть\s+места|(?:—|что|календаре)\s+места\s+есть|ближайш[а-яё]*\s+свободн[а-яё]*(?:\s+дат[а-яё]*)?[^\n.;]{0,30}?\d|набор\s+открыт|(?<!нет\s+даты,\s+где\s+)мест\s+хватит/;
-const NONE_RE = new RegExp(`(?<!числа\\s)(?<![а-яё])${NO_SEATS}|нет\\s+(?:свободн[а-яё]*\\s+)?мест(?![а-яё])|мест\\s+не\\s+осталось|места\\s+${GONE}|группа\\s+набрана`);
+const NONE_RE = new RegExp(`(?<!числа\\s)(?<![а-яё])${NO_SEATS}|нет\\s+(?:свободн[а-яё]*\\s+)?мест(?![а-яё])|мест\\s+не\\s+осталось|места\\s+${GONE}|группа\\s+набрана|свободн[а-яё]*\\s+дат(?![а-яё])[^\\n;]{0,40}\\s+нет(?![а-яё])`);
 
-/** Что о местах сказали инструменты: числа и «места есть». */
-function seatFacts(evidence: string): { facts: string; known: Set<number>; open: boolean; found: (re: RegExp) => number[] } {
-  const facts = evidence.toLowerCase().replace(NOT_FACT_RE, '…');
-  const found = (re: RegExp): number[] => [...facts.matchAll(re)].map((m) => Number(m[1]));
-  const known = new Set(COUNT_RES.flatMap(found));
-  return { facts, known, open: OPEN_RE.test(facts) || [...known].some((n) => n > 0), found };
+/** «(проверено 23.12 в 10:00)», «это не 26.12» — дни, о местах которых ничего не сказано. */
+const OTHER_DAY_RE = /\(проверено[^)\n]*\)|это\s+не\s+\d{1,2}\.\d{2}/g;
+
+interface SeatFacts {
+  open: boolean;
+  none: boolean;
+  known: Set<number>;
+  /** «5 мест» у машины в прокате. */
+  bare: Set<number>;
 }
+
+/** Что о местах сказали инструменты — о данных днях или о любых. Строка без даты говорит о любом дне. */
+function seatFacts(evidence: string): { on: (days: readonly DaySpan[]) => SeatFacts } {
+  const parts = evidence.toLowerCase().replace(NOT_FACT_RE, '…').replace(OTHER_DAY_RE, '').split(/\n|;/).map((text) => {
+    const found = (re: RegExp): number[] => [...text.matchAll(re)].map((m) => Number(m[1]));
+    const known = COUNT_RES.flatMap(found);
+    return {
+      days: daysIn(text), known, bare: found(BARE_IN_OUTPUT_RE), open: OPEN_RE.test(text) || known.some((n) => n > 0), none: NONE_RE.test(text),
+    };
+  });
+  return {
+    on: (days) => {
+      const about = parts.filter((p) => days.length === 0 || p.days.length === 0 || p.days.some((d) => days.some((day) => daysMeet(d, day))));
+      return {
+        open: about.some((p) => p.open), none: about.some((p) => p.none),
+        known: new Set(about.flatMap((p) => p.known)), bare: new Set(about.flatMap((p) => p.bare)),
+      };
+    },
+  };
+}
+
+/** Верно для каждого названного дня; дня не названо — для любого. */
+const onEveryDay = (days: readonly DaySpan[], holds: (day: readonly DaySpan[]) => boolean): boolean =>
+  (days.length === 0 ? holds([]) : days.every((day) => holds([day])));
 
 /** Что сказано о местах и не подтверждено выводом инструментов этого хода. */
 export function unbackedSeats(sentence: string, evidence: string): SeatClaim[] {
   const claims = seatClaims(sentence);
   if (claims.length === 0) return [];
-  const { facts, known, open, found } = seatFacts(evidence);
-  return claims.filter(({ text, end }) => {
+  const facts = seatFacts(evidence);
+  return claims.filter(({ text, start, end }) => {
     const counts = numbersIn(text);
-    if ((NONE_WORD_RE.test(text) && !SOME_LEFT_RE.test(text)) || (counts.length === 0 && TAKEN_AFTER_RE.test(sentence.slice(end)))) return !NONE_RE.test(facts);
-    if (counts.length === 0) return !open;
-    const undated = BARE_COUNT_RE.test(text) && !DATED_RE.test(sentence) ? found(BARE_IN_OUTPUT_RE) : [];
-    return !counts.every((n) => known.has(n) || undated.includes(n));
+    const none = (NONE_WORD_RE.test(text) && !SOME_LEFT_RE.test(text)) || (counts.length === 0 && TAKEN_AFTER_RE.test(sentence.slice(end)));
+    const undated = BARE_COUNT_RE.test(text) && !DATED_RE.test(sentence);
+    return !onEveryDay(daysOfClaim(sentence, start, end), (day) => {
+      const on = facts.on(day);
+      if (none) return on.none;
+      if (counts.length === 0) return on.open;
+      return counts.every((n) => on.known.has(n) || (undated && on.bare.has(n)));
+    });
   });
 }
