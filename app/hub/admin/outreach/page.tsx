@@ -2,7 +2,7 @@ import { Metadata } from 'next';
 import OutreachClient from './_OutreachClient';
 
 export const metadata: Metadata = {
-  title: 'Архив поиска операторов | Admin',
+  title: 'Поиск операторов | Admin',
   robots: 'noindex, nofollow',
 };
 

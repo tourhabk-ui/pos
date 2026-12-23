@@ -32,7 +32,7 @@ const SIDEBAR_ITEMS = [
   // Позиции проката — тем же правилом (26.09, миграция 1030): до этого дня
   // каталог снаряжения не смотрел ни на проверку, ни на партнёра.
   { href: '/hub/admin/gear', label: 'Прокат: проверка', icon: Package, section: 'Продажи' },
-  { href: '/hub/admin/outreach', label: 'Аутрич', icon: Send, section: 'Продажи' },
+  { href: '/hub/admin/outreach', label: 'Поиск операторов', icon: Send, section: 'Продажи' },
   { href: '/hub/admin/promo-codes', label: 'Промокоды', icon: Tag, section: 'Продажи' },
   { href: '/hub/admin/pricing', label: 'Динамические цены', icon: TrendingUp, section: 'Продажи' },
   { href: '/hub/admin/finance', label: 'Финансы', icon: DollarSign, section: 'Продажи' },
