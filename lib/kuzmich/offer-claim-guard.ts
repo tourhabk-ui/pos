@@ -29,8 +29,12 @@ const PRICE_RE =
 const NOT_MONEY_AFTER = '(?![\\d\\s\\u00a0]*(?:лет|год|дн|день|недел|час|ч(?![а-яё])|км|м(?![а-яё])|чел|человек|мест|°|%|раз|ночей|ноч|сут))';
 const PRICE_VERB_RE = new RegExp(`(?<![а-яё])(цена(?![а-яё])|(?:стоит|стоят)\\s+\\d${NOT_MONEY_AFTER}|от\\s+\\d${NOT_MONEY_AFTER})`, 'i');
 
+/** О цене сказано, какая она: «цена ниже, чем у…», «цена — выгодная». */
+const PRICE_JUDGED_RE = /(?<![а-яё])цена(?![а-яё])[^,;(]*(?<![а-яё])(?:ниже|выше|меньше|больше|дешевле|дороже|лучш|выгодн|низк|высок|доступн|приемлем|хорош|минимальн|фиксир|не\s+меня|включ|та\s+же)/i;
+
+/** «Дорога открыта или нет» — вопрос, а не утверждение. */
 const ROUTE_STATUS_RE =
-  /(?<![а-яё])((?:маршрут|перевал|трасса|дорога)[а-яё]*\s+(?:открыт[а-яё]*|закрыт[а-яё]*))/i;
+  /(?<![а-яё])((?:маршрут|перевал|трасса|дорога)[а-яё]*\s+(?:открыт[а-яё]*|закрыт[а-яё]*))(?![а-яё]|\s+(?:ли(?![а-яё])|или\s+(?:нет|открыт|закрыт)))/i;
 
 function splitSentences(paragraph: string): string[] {
   return paragraph.split(/(?<=[.!?])\s+/).filter((s) => s.trim() !== '');
@@ -84,29 +88,18 @@ function routeStatusBacked(sentence: string, evidence: string): boolean {
   return window.some((w) => status.test(w));
 }
 
-/** После двоеточия и тире «уточнит оператор» — о том, что стояло до них: «дорога открыта или нет — уточнит оператор». */
-const PARTS_RE = /[,;(]|[:—–](?!\s*(?:уточнит|подтвердит|подтверждает)\s+оператор)/;
-const ROUTE_PARTS_RE = new RegExp(`${PARTS_RE.source}|\\s(?:и|а|но)\\s`);
-
-/** Утверждение стоит в той части предложения, где честного отказа нет: «дорога открыта, цену уточнит оператор». */
-const claimedIn = (sentence: string, claim: RegExp, parts: RegExp): boolean =>
-  claim.test(sentence)
-  && (!ALREADY_HONEST.test(sentence) || sentence.split(parts).some((part) => claim.test(part) && !ALREADY_HONEST.test(part)));
-
-/** Цена словами, без суммы: «цена ниже, чем у…». «Цена — уточнит оператор» — не утверждение. */
+/** Цена словами, без суммы. При честном отказе рядом «цена и даты — уточнит оператор» — о чём он, а «цена ниже» — утверждение. */
 const priceInWords = (sentence: string): boolean =>
-  amountsIn(sentence).length === 0 && claimedIn(sentence, PRICE_VERB_RE, PARTS_RE);
-
-const routeStatusClaimed = (sentence: string): boolean => claimedIn(sentence, ROUTE_STATUS_RE, ROUTE_PARTS_RE);
+  amountsIn(sentence).length === 0 && PRICE_VERB_RE.test(sentence) && (!ALREADY_HONEST.test(sentence) || PRICE_JUDGED_RE.test(sentence));
 
 function sentenceNeedsOffer(sentence: string): boolean {
-  return amountsIn(sentence).length > 0 || priceInWords(sentence) || seatClaims(sentence).length > 0 || routeStatusClaimed(sentence);
+  return amountsIn(sentence).length > 0 || priceInWords(sentence) || seatClaims(sentence).length > 0 || ROUTE_STATUS_RE.test(sentence);
 }
 
 function sentenceBacked(sentence: string, evidence: string): boolean {
   if ((amountsIn(sentence).length > 0 || priceInWords(sentence)) && !priceBacked(sentence, evidence)) return false;
   if (unbackedSeats(sentence, evidence).length > 0) return false;
-  return !routeStatusClaimed(sentence) || routeStatusBacked(sentence, evidence);
+  return !ROUTE_STATUS_RE.test(sentence) || routeStatusBacked(sentence, evidence);
 }
 
 /** Журнал «своих данных хода»: витрина, собранная этим ходом без модели. */
@@ -184,7 +177,7 @@ function redactSentence(sentence: string, evidence: string, tourSum: TourSum | n
   // Статус маршрута без опоры — предложение целиком: он и есть его суть, а
   // причина рядом («из-за снега») без статуса тоже утверждение. Строка
   // называет, что не подтверждено.
-  if (routeStatusClaimed(sentence) && !routeStatusBacked(sentence, evidence)) {
+  if (ROUTE_STATUS_RE.test(sentence) && !routeStatusBacked(sentence, evidence)) {
     return { text: OFFER_ROUTE_LINE, removed: true };
   }
 
