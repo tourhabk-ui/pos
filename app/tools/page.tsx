@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { Backpack, ShieldCheck } from 'lucide-react';
 import { ToolCard } from '@/components/tools/ToolCard';
+import { pageContainer } from '@/lib/layout/page-width';
 
 export const metadata: Metadata = {
   title: 'Инструменты путешественника',
@@ -29,7 +30,7 @@ const TOOLS = [
 export default function ToolsPage() {
   return (
     <section className="py-20 bg-[var(--bg-primary)]">
-      <div className="container mx-auto px-6 max-w-4xl">
+      <div className={pageContainer('showcase')}>
         <div className="mb-12">
           <span className="text-[var(--accent)] font-bold tracking-[0.4em] uppercase text-[10px] mb-4 inline-block">
             Мини-инструменты

@@ -115,6 +115,7 @@ const MIGRATED = [
   'app/fish/[id]/page.tsx',
   'app/accommodations/[id]/_AccommodationDetailClient.tsx',
   'components/rental/CarRentalPage.tsx',
+  'app/tools/page.tsx',
 ];
 
 describe('запрет: переведённая страница не держит свою ширину', () => {
@@ -125,6 +126,6 @@ describe('запрет: переведённая страница не держ�
   });
 
   it('реестр не сокращается', () => {
-    expect(MIGRATED.length).toBeGreaterThanOrEqual(51);
+    expect(MIGRATED.length).toBeGreaterThanOrEqual(52);
   });
 });
