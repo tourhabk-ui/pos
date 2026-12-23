@@ -502,3 +502,42 @@ describe('ролик места (слово владельца 23.12)', () => {
     expect(text).not.toMatch(/hdlr\0{8}soun/);
   });
 });
+
+describe('ролик Халактырского пляжа (слово владельца 23.12)', () => {
+  it('вертикальный плеер; подпись говорит, что снято в августе; файлы — в маркере; 10 секунд, H.264, без звука', async () => {
+    const { placeVideo } = await import('@/lib/media/place-videos');
+    const clip = placeVideo('halaktyrskij-plyazh')!;
+    const beach = await card({ ...PLACE, name: 'Халактырский пляж' }, { video: clip }, 'halaktyrskij-plyazh');
+    const v = beach.container.querySelector('[data-place-block="video"] video') as HTMLVideoElement;
+    expect(v.className).toMatch(/aspect-\[9\/16\]/);
+    expect(v.autoplay).toBe(false);
+    expect(v.getAttribute('preload')).toBe('none');
+    expect(beach.container.querySelector('[data-place-video] figcaption')!.textContent)
+      .toBe('Конь бежит по чёрному песку к прибою, за океаном горы. Снято в августе. Видео: владелец платформы');
+
+    const marker = JSON.parse(read('.github/triggers/media-to-s3.json')) as { items: Array<{ key: string; file: string }> };
+    for (const key of [clip.url, clip.poster]) {
+      expect(marker.items.some((i) => i.key === key && i.file === `media/s3/${key}`), key).toBe(true);
+    }
+    const bytes = readFileSync(join(process.cwd(), 'media/s3', clip.url));
+    const mvhd = bytes.indexOf('mvhd');
+    expect(Math.round(bytes.readUInt32BE(mvhd + 20) / bytes.readUInt32BE(mvhd + 16))).toBe(10);
+    const text = bytes.toString('latin1');
+    expect(text).toContain('avc1');
+    expect(text).not.toMatch(/hdlr\0{8}soun/);
+  });
+
+  it('VideoObject: абсолютные адреса, дата постановки, ссылка на место; относительный путь дополняется адресом сайта', async () => {
+    const { placeVideo } = await import('@/lib/media/place-videos');
+    const { placeVideoJsonLd } = await import('@/lib/seo/place-video-jsonld');
+    const clip = placeVideo('halaktyrskij-plyazh')!;
+    const place = { name: 'Халактырский пляж', url: 'https://vedarai.ru/places/halaktyrskij-plyazh' };
+    const ld = placeVideoJsonLd({ ...clip, url: 'https://s3.example/b/' + clip.url, poster: clip.poster }, place, 'https://vedarai.ru');
+    expect(ld['@type']).toBe('VideoObject');
+    expect(ld.contentUrl).toBe('https://s3.example/b/' + clip.url);
+    expect(ld.thumbnailUrl).toEqual(['https://vedarai.ru/' + clip.poster]);
+    expect(ld.uploadDate).toBe('2026-12-23');
+    expect(ld.about).toEqual({ '@id': place.url });
+    expect(ld).not.toHaveProperty('duration');
+  });
+});
