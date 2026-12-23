@@ -81,7 +81,12 @@ export function KuzmichActions({
 }) {
   const height = compact ? 'min-h-[48px]' : 'min-h-[52px]';
   const labelClass = 'mt-0.5 text-xs font-medium leading-none ' + (tone === 'dark' ? 'text-white' : 'text-[var(--text-secondary)]');
-  const stack = labels ? ' flex-col py-1.5' : '';
+  // Глобальные a:hover и a:focus-visible подчёркивают текст: подпись кнопки
+  // выглядела бы ссылкой.
+  const stack = labels ? ' flex-col py-1.5 no-underline hover:no-underline focus-visible:no-underline' : '';
+  // Видимое слово входит в доступное имя и стоит первым: голосовое управление
+  // находит кнопку по тому, что на ней написано (WCAG 2.5.3).
+  const primaryName = labels ? `Чат: ${primaryLabel.charAt(0).toLowerCase()}${primaryLabel.slice(1)}` : primaryLabel;
   const glassClass =
     tone === 'dark'
       ? `${height} inline-flex flex-1 items-center justify-center rounded-[16px] border border-white/30 bg-[#17404F] px-3 shadow-[0_8px_20px_rgba(0,0,0,0.18)] transition-colors hover:bg-[#1F5163]`
@@ -90,8 +95,8 @@ export function KuzmichActions({
     <div className="flex items-stretch gap-2.5" role="group" aria-label="Спросить Кузьмича">
       <Link
         href={primaryHref}
-        aria-label={primaryLabel}
-        title={primaryLabel}
+        aria-label={primaryName}
+        title={primaryName}
         data-kuzmich-action="site"
         className={glassClass + stack}
       >
