@@ -680,8 +680,8 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
 
         {video && (
           <Block title="Видео с места" id="video" testId="video">
-            {/* Кадр вертикальный: во всю колонку на компьютере он занял бы экран целиком. */}
-            <div className="mx-auto w-full max-w-[320px]">
+            {/* Вертикальный кадр во всю колонку на компьютере занял бы экран целиком; горизонтальный — нет. */}
+            <div className={video.wide ? 'w-full' : 'mx-auto w-full max-w-[320px]'}>
               <PlaceVideoClip video={video} name={place.name} />
             </div>
           </Block>
