@@ -16,19 +16,18 @@ import { linkNamedTours, stillNamed, toursNamedInAnswer, type NamedTourRef } fro
 import type { OfferTour } from '@/lib/kuzmich/offer-scope';
 import { tourPath } from '@/lib/tours/tour-url';
 
-/** Каталог витрины этого хода: общий текст и строка каждого тура. */
+/** Каталог витрины этого хода: по нему узнаются названия туров. */
 export interface AnswerCatalog {
   text: string;
-  entries: ReadonlyMap<string, { line: string }>;
 }
 
 export interface AnswerTours {
   named: NamedTourRef[];
   cards: TourSuggestion[];
   /**
-   * Названный тур и его строка каталога. Ею обоснованы цена и места ЭТОГО тура
-   * в ответе без инструментов (lib/kuzmich/offer-scope): строка соседнего
-   * названного тура его цену не подтверждает.
+   * Названный тур и его цена из базы. Ею обоснована цена ЭТОГО тура в ответе
+   * без инструментов (lib/kuzmich/offer-scope): цена соседнего названного тура
+   * его не подтверждает, а о местах такой ответ не подтверждает ничего.
    */
   offerTours: OfferTour[];
 }
@@ -41,7 +40,8 @@ export async function answerTours(answer: string, catalog: AnswerCatalog | null)
   const named = toursNamedInAnswer(answer, parseTourLines(catalog.text));
   if (named.length === 0) return NO_ANSWER_TOURS;
   const cards = (await findToursByIds(named.map((t) => t.id))).filter((t) => Number(t.base_price) > 0);
-  const offerTours = named.map((t) => ({ ...t, evidence: catalog.entries.get(t.id)?.line ?? '' }));
+  const priceById = new Map(cards.map((c) => [String(c.id), `${Number(c.base_price)} ₽`]));
+  const offerTours = named.map((t) => ({ ...t, price: priceById.get(t.id) ?? '' }));
   return { named, cards, offerTours };
 }
 

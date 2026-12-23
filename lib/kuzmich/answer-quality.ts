@@ -862,7 +862,7 @@ function orientationFromSource(line: string, source: string): boolean {
 export function dropUnsourcedPrices(answer: string, source: string, scope: OfferScope | null = null): { text: string; dropped: boolean } {
   let dropped = false;
   const kept = answer.split('\n').flatMap((line, i) => {
-    const sourceAt = (offset: number): string => (scope ? scope.evidenceAt(i, offset) : source);
+    const sourceAt = (offset: number): string => (scope ? scope.priceAt(i, offset) : source);
     if (/ориентир|вилк|итого/i.test(line) && /\d{3,}|₽|руб/i.test(line)) {
       if (orientationFromSource(line, sourceAt(0))) return [line];
       dropped = true;
@@ -938,7 +938,7 @@ export function planEstimateBlock(runs: ReadonlyArray<PricedToolRun>): string[] 
  *
  * runs — журнал хода цикла инструментов; null — ответил не цикл (сверять не с
  * чем, все цены вырезаются, как прежде). `tours` — опора ответа без журнала:
- * туры, названные в нём, со строками каталога; цена сверяется со строкой того
+ * туры, названные в нём, с их ценами; сумма сверяется с ценой того
  * тура, о котором речь (lib/kuzmich/offer-scope).
  */
 export function checkAnswerPrices(

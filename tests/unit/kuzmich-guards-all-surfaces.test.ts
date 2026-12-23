@@ -303,9 +303,13 @@ describe('запасной ответ: цена — только названн�
     operator_legal_name: null, operator_id: 'op-1', description: null, program_text: null, main_place_name: null, main_place_type: null,
   });
   async function say(answer: string): Promise<string> {
-    dbQuery.mockImplementation(async (sql: string) => (/program_text/.test(sql)
-      ? { rows: [tour(45, 'Малкинские дикие горячие источники', '9000.00'), tour(51, 'Дикие термальные источники на вездеходе', '12000.00')] }
-      : { rows: [] }));
+    const rows = [tour(45, 'Малкинские дикие горячие источники', '9000.00'), tour(51, 'Дикие термальные источники на вездеходе', '12000.00')];
+    // Каталог — по нему узнаётся название; карточки по номерам — из них цена.
+    dbQuery.mockImplementation(async (sql: string, params?: unknown[]) => {
+      if (/program_text/.test(sql)) return { rows };
+      const ids = /FROM operator_tours ot/.test(sql) && Array.isArray(params?.[0]) ? (params[0] as unknown[]).map(String) : [];
+      return { rows: rows.filter((r) => ids.includes(String(r.id))) };
+    });
     toolsWaterfall.mockResolvedValue(null);
     detailedWaterfall.mockResolvedValue({ text: answer, provider: 'test', tier: 1, failed: false });
     const reply = vi.fn();

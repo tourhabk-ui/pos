@@ -3816,8 +3816,8 @@ export async function aiChat(opts: {
   // Грейдер и синтез заметок получают ОРИГИНАЛЬНЫЙ ответ модели — без поправок
   // и блока 112, иначе boilerplate портит оценку и утекает в память бота.
   const claimRuns = usedAgentLoopAnswer ? toolRuns : null;
-  // Цены запасного ответа сверяются со строками каталога тех туров, что он
-  // назвал (как на сайте, lib/ai/answer-tours): каталог лежит в его промпте.
+  // Цена запасного ответа сверяется с ценой того тура, что он назвал (как на
+  // сайте, lib/ai/answer-tours): каталог лежит в его промпте.
   const offerTours = usedAgentLoopAnswer ? null : await loadTourCatalogEntries()
     .then((catalog) => answerTours(answer, catalog))
     .then((t) => t.offerTours)

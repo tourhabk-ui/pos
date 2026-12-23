@@ -24,62 +24,8 @@ const PRICE_RE =
 const NOT_MONEY_AFTER = '(?![\\d\\s\\u00a0]*(?:лет|год|дн|день|недел|час|ч(?![а-яё])|км|м(?![а-яё])|чел|человек|мест|°|%|раз|ночей|ноч|сут))';
 const PRICE_VERB_RE = new RegExp(`(?<![а-яё])(цена(?![а-яё])|(?:стоит|стоят)\\s+\\d${NOT_MONEY_AFTER}|от\\s+\\d${NOT_MONEY_AFTER})`, 'i');
 
-/** Слова о местах. Что именно сказано — «есть» или «нет», — решает `seatClaims`. */
-const SEATS_WORDS = String.raw`(?<![а-яё])(?:`
-  + String.raw`(?<no>нет\s+(?:свободн[а-яё]*\s+)?мест(?![а-яё])|мест\s+не\s+(?:будет|останется|осталось|хватит)(?![а-яё])|мест\s+(?:(?:уже|пока|больше|сейчас|сегодня|завтра)\s+|(?:на|с|в)\s+(?:эт|выходн|\d)[^\n|,;:—]{0,40}?\s)?нет(?![а-яё])|(?:свободные\s+)?места\s*(?:[:—–-]\s*(?:нет|0)(?![а-яё\d])|\s*законч[а-яё]*)|группа\s+набрана)`
-  + String.raw`|(?<yes>есть\s+(?:свободн[а-яё]*\s+)?места|(?:много|немного|несколько|достаточно|[1-9]\d{0,2})\s+свободн[а-яё]*\s+мест[а-яё]*|свободные\s+места|набор\s+открыт|остал(?:ось|ись)\s+\d+[^\n.]{0,20}мест[а-яё]*)`
-  + String.raw`|(?<free>свободн[а-яё]*\s+мест[а-яё]*))`;
-const AVAIL_RE = new RegExp(SEATS_WORDS, 'i');
-
-/**
- * Число мест, а не дата. Узнаётся по тому, что стоит ПОСЛЕ него: конец, знак
- * препинания, «мест», «чел.», «на …», «из …». Всё прочее — «26 декабря»,
- * «26-го», «26/12», «26 дек» — числом мест не считается (ревью #4531).
- */
-const SEATS_COUNT = String.raw`[1-9]\d{0,2}(?=[ \t\u00a0]*(?:$|[\n,;!?)(|»]|\.(?!\d)|[—–-]\s(?!\s*\d)|(?:свободн|мест|чел|на\s|из\s)))`;
-const COUNT_NEXT_RE = new RegExp(String.raw`^\s*[:—–-]?\s*${SEATS_COUNT}`, 'i');
-
-/** «Мест нет» после слов о местах; ноль — отдельное число, а не «10» и не «10 000». */
-const DENIAL_RE = /(?<![а-яё])(?:нет|не\s+(?:будет|останется|осталось)|законч[а-яё]*|ноль)(?![а-яё])|(?<![\d.,])(?<!\d\s)0(?!\d|[.,]\d)/i;
-/** Любое отрицание: что именно оно отрицает, по словам не решить. */
-const ANY_NEGATION_RE = /(?<![а-яё])(?:не\s+[а-яё]+|ни\s+[а-яё]+|без\s+[а-яё]+|нет|раскуп[а-яё]*|разобра[а-яё]*)(?![а-яё])/i;
-/** После запятой — всё ещё о местах: «…, увы, закончились», «…, но их не хватит». */
-const LATER_DENIAL_RE = /законч|раскуп|разобра|(?<![а-яё])не\s+(?:остал|остан|буд|хват)|[,;:—–-]\s*нет(?![а-яё])/i;
-
-/**
- * Что сказано о местах. Третий исход — «не понял»: неизвестный оборот не
- * считается ни «есть», ни «нет» и потому не подтверждается ничем (§4.0). До
- * этого неузнанное отрицание («мест не предвидится») сходило за «есть»
- * (ревью безопасности #4531).
- */
-type SeatsSaid = 'yes' | 'no' | 'unclear';
-interface SeatClaim { start: number; end: number; says: SeatsSaid }
-
-/**
- * Утверждения о местах в предложении. «Есть места» и «набор открыт» ясны сами.
- * Прочее решает остаток предложения до следующих слов о местах: число — «есть»,
- * «нет» и «закончились» — «нет», другое отрицание — «не понял». У «свободные
- * места» отрицание после запятой обычно о другом: «…, трансфера нет».
- */
-function seatClaims(sentence: string): SeatClaim[] {
-  const found = [...sentence.matchAll(new RegExp(SEATS_WORDS, 'gi'))];
-  return found.map((m, i): SeatClaim => {
-    const start = m.index ?? 0;
-    const end = start + m[0].length;
-    if (m.groups?.no !== undefined) return { start, end, says: 'no' };
-    if (/^(?:есть|набор|остал)/i.test(m[0])) return { start, end, says: 'yes' };
-    const rest = sentence.slice(end, found[i + 1]?.index ?? sentence.length);
-    if (COUNT_NEXT_RE.test(rest)) return { start, end, says: 'yes' };
-    const about = m.groups?.yes !== undefined ? rest.split(/[,;]/)[0] : rest;
-    const denial = DENIAL_RE.exec(about);
-    const near = denial ?? ANY_NEGATION_RE.exec(about);
-    const later = near ? null : LATER_DENIAL_RE.exec(rest.slice(about.length));
-    const hit = near ?? later;
-    if (!hit) return { start, end, says: 'yes' };
-    const until = end + (later ? about.length : 0) + hit.index + hit[0].length;
-    return { start, end: until, says: denial ? 'no' : 'unclear' };
-  });
-}
+const AVAIL_RE =
+  /(?<![а-яё])(мест\s+нет|нет\s+мест|есть\s+места|свободн[а-яё]*\s+мест[а-яё]*|места\s+законч[а-яё]*|набор\s+открыт|группа\s+набрана|остал(?:ось|ись)\s+\d+[^\n.]{0,20}мест)/i;
 
 const ROUTE_STATUS_RE =
   /(?<![а-яё])((?:маршрут|перевал|трасса|дорога)[а-яё]*\s+(?:открыт[а-яё]*|закрыт[а-яё]*))/i;
@@ -109,29 +55,26 @@ function amountsIn(text: string): string[] {
   return found;
 }
 
-function priceBacked(sentence: string, evidence: string): boolean {
+function priceBacked(sentence: string, evidence: string, price: string): boolean {
   const claimed = amountsIn(sentence);
   if (claimed.length === 0) return !PRICE_VERB_RE.test(sentence) || amountsIn(evidence).length > 0;
-  if (!evidence) return false;
-  const have = new Set(amountsIn(evidence));
+  if (!evidence && !price) return false;
+  const have = new Set([...amountsIn(evidence), ...amountsIn(price)]);
   return claimed.every((n) => have.has(n));
 }
 
-/**
- * Чем подтверждается «места есть»: число мест или прямое «есть». Одно слово
- * «свободн» — не опора: «нет свободных», «все даты свободны для заявки»,
- * «свободных дат нет» стоят в данных как раз там, где мест никто не обещал.
- */
-const HAS_SEATS_EVIDENCE = new RegExp(String.raw`(?<![а-яё])(?:есть\s+(?:свободн[а-яё]*\s+)?мест|мест[а-яё]*\s+(?:ещ[её]\s+)?есть(?![а-яё])|мест\s+хватит|свободно:?\s+${SEATS_COUNT}|мест[а-яё]*:?\s+${SEATS_COUNT}|мест\s+на\s+[^\n|;:]{1,40}:\s*${SEATS_COUNT}|свободная\s+дата|набор\s+открыт)|(?<![\d.,-])(?<!до\s)[1-9]\d*\s+(?:свободн[а-яё]*\s+)?мест`, 'i');
-/** Чем подтверждается «мест нет»: сказано именно о местах, а не «нет» где-то рядом. */
-const SOLD_OUT_EVIDENCE = new RegExp(String.raw`(?<![а-яё])(?:мест:\s*(?:нет|0)(?![\dа-яё])|нет\s+(?:свободн[а-яё]*\s+)?мест(?![а-яё])|мест\s+нет(?![а-яё])|свободн[а-яё]*\s+(?:мест|дат)(?!\s*[:—–-]?\s*${SEATS_COUNT})[^\n|,;:—]{0,60}?\s+нет(?![а-яё])|места\s+законч|группа\s+набрана)`, 'i');
-
-const seatsBacked = (claim: SeatClaim, evidence: string): boolean =>
-  claim.says !== 'unclear' && (claim.says === 'no' ? SOLD_OUT_EVIDENCE : HAS_SEATS_EVIDENCE).test(evidence);
-
-/** Каждое утверждение о местах — со своей опорой: «26-го есть места, 27-го мест нет» — это два. */
 function availBacked(sentence: string, evidence: string): boolean {
-  return seatClaims(sentence).every((claim) => seatsBacked(claim, evidence));
+  const claim = sentence.match(AVAIL_RE);
+  if (!claim) return true;
+  if (!evidence) return false;
+  const token = claim[1].toLowerCase();
+  const ev = evidence.toLowerCase();
+  if (/нет|законч/.test(token)) return /мест\s*нет|нет\s*мест|свободн[а-яё]*\s+мест нет|места\s+законч/.test(ev);
+  if (/набрана/.test(token)) return /набрана|мест нет|нет мест/.test(ev);
+  if (/набор\s+открыт|есть\s+места|свободн/.test(token) || /остал/.test(token)) {
+    return /есть\s+места|свободн|набор\s+открыт|мест[а-яё]*\s+\d+|\d+[^\n.]{0,12}мест/.test(ev);
+  }
+  return ev.includes(token);
 }
 
 function routeStatusBacked(sentence: string, evidence: string): boolean {
@@ -156,9 +99,9 @@ function sentenceNeedsOffer(sentence: string): boolean {
   return PRICE_RE.test(sentence) || PRICE_VERB_RE.test(sentence) || AVAIL_RE.test(sentence) || ROUTE_STATUS_RE.test(sentence);
 }
 
-function sentenceBacked(sentence: string, evidence: string): boolean {
+function sentenceBacked(sentence: string, evidence: string, price: string): boolean {
   if (PRICE_RE.test(sentence) || PRICE_VERB_RE.test(sentence)) {
-    if (!priceBacked(sentence, evidence)) return false;
+    if (!priceBacked(sentence, evidence, price)) return false;
   }
   if (AVAIL_RE.test(sentence) && !availBacked(sentence, evidence)) return false;
   if (ROUTE_STATUS_RE.test(sentence) && !routeStatusBacked(sentence, evidence)) return false;
@@ -191,8 +134,8 @@ const PRICE_PHRASE_RE = new RegExp(
   'gi',
 );
 
-function replaceUnbackedPrices(sentence: string, evidence: string): string {
-  const have = new Set(amountsIn(evidence));
+function replaceUnbackedPrices(sentence: string, evidence: string, price: string): string {
+  const have = new Set([...amountsIn(evidence), ...amountsIn(price)]);
   return sentence.replace(PRICE_PHRASE_RE, (full: string, raw: string, offset: number) => {
     if (have.has(normalizeAmount(raw))) return full;
     // «Тур стоит 28 000 ₽» → «Тур — цену не подтверждаю…»: после слова — тире.
@@ -201,18 +144,15 @@ function replaceUnbackedPrices(sentence: string, evidence: string): string {
   });
 }
 
-function replaceUnbackedSeats(sentence: string, evidence: string): string {
-  let out = sentence;
-  for (const claim of seatClaims(sentence).reverse()) {
-    if (!seatsBacked(claim, evidence)) out = out.slice(0, claim.start) + OFFER_SEATS_LINE + out.slice(claim.end);
-  }
-  return out;
+function replaceUnbackedSeats(sentence: string): string {
+  return sentence.replace(new RegExp(AVAIL_RE.source, 'gi'), OFFER_SEATS_LINE);
 }
 
-function redactSentence(sentence: string, evidence: string): { text: string; removed: boolean } {
+/** `price` — цена тура, о котором предложение; её одной мест и дороги не подтвердить. */
+function redactSentence(sentence: string, evidence: string, price: string): { text: string; removed: boolean } {
   if (!sentenceNeedsOffer(sentence)) return { text: sentence, removed: false };
   PRICE_RE.lastIndex = 0;
-  if (sentenceBacked(sentence, evidence)) return { text: sentence, removed: false };
+  if (sentenceBacked(sentence, evidence, price)) return { text: sentence, removed: false };
 
   // Статус маршрута без опоры — предложение целиком: он и есть его суть, а
   // причина рядом («из-за снега») без статуса тоже утверждение. Строка
@@ -222,13 +162,13 @@ function redactSentence(sentence: string, evidence: string): { text: string; rem
   }
 
   let out = sentence;
-  if (amountsIn(out).length > 0) out = replaceUnbackedPrices(out, evidence);
+  if (amountsIn(out).length > 0) out = replaceUnbackedPrices(out, evidence, price);
   PRICE_RE.lastIndex = 0;
-  if (AVAIL_RE.test(out) && !availBacked(out, evidence)) out = replaceUnbackedSeats(out, evidence);
+  if (AVAIL_RE.test(out) && !availBacked(out, evidence)) out = replaceUnbackedSeats(out);
   PRICE_RE.lastIndex = 0;
   // Цена словами без цифры («цена ниже, чем у…») без опоры — предложение
   // целиком, но со словом «цену»: понятно, что именно не подтверждено.
-  if (amountsIn(sentence).length === 0 && (PRICE_VERB_RE.test(out)) && !priceBacked(out, evidence)) {
+  if (amountsIn(sentence).length === 0 && (PRICE_VERB_RE.test(out)) && !priceBacked(out, evidence, price)) {
     return { text: OFFER_PRICE_SENTENCE, removed: true };
   }
   // Повторы строки подряд («… цену не подтверждаю … цену не подтверждаю») — одна.
@@ -258,8 +198,9 @@ export function guardOfferClaims(
   toolRuns: readonly ToolRun[] | null,
   tours: readonly OfferTour[] | null = null,
 ): OfferGuardResult {
-  // Журнал инструментов есть — опора он. Нет, но туры ответа известны, — у
-  // каждого места своя опора: строка каталога тура, о котором там речь.
+  // Журнала инструментов нет, а туры ответа известны — цена сверяется с ценой
+  // того тура, о котором речь. Места и дорогу в таком ответе не подтверждает
+  // ничто: `evidence` пуст.
   const scope = toolRuns === null && tours ? offerScope(answer, tours) : null;
   const evidence = evidenceFromTools(toolRuns);
   const removed: string[] = [];
@@ -271,7 +212,7 @@ export function guardOfferClaims(
       offset += piece.length;
       if (i % 2 === 1) return piece; // разделитель
       return splitAt(piece, scope ? scope.cuts(at).map((cut) => cut - start) : []).map((part) => {
-        const out = redactSentence(part.text, scope ? scope.evidenceAt(at, start + part.at) : evidence);
+        const out = redactSentence(part.text, evidence, scope ? scope.priceAt(at, start + part.at) : '');
         if (out.removed) removed.push(part.text);
         return out.text;
       }).join('');

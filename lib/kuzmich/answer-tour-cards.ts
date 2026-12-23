@@ -40,7 +40,7 @@ interface Span {
   start: number;
   end: number;
   kind: MentionKind;
-  /** Пункт узнан по номеру тура, а не по словам его названия. */
+  /** Пункт узнан ТОЛЬКО по номеру тура: слов его названия в строке нет. */
   byId?: boolean;
 }
 export interface TourMention<T extends NamedTourRef = NamedTourRef> extends Span {
@@ -123,7 +123,7 @@ function spansIn(line: string, tour: NamedTourRef): Span[][] {
   return [
     exact,
     quoted,
-    item ? [{ ...item, kind: 3, byId: id !== null }] : [],
+    item ? [{ ...item, kind: 3, byId: id !== null && !covers(line) }] : [],
     id ? [{ start: id.index, end: id.index + id[0].length, kind: 4 }] : [],
   ];
 }

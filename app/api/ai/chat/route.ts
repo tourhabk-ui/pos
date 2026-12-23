@@ -613,8 +613,8 @@ async function handleChat(request: NextRequest, onStep?: (label: string) => void
         logSwallowedFailure('ai-chat', 'карточки названных туров', err);
       }
     }
-    // Чем обоснованы цены и места: вывод инструментов, а у запасного вызова —
-    // строка каталога того тура, о котором речь.
+    // Чем обоснована цена: вывод инструментов, а у запасного вызова — цена того
+    // тура, о котором речь. О местах он не подтверждает ничего.
     const offerTours = backupAnswered ? answerTourSet.offerTours : null;
     if (!commercialHit && answer) {
       answer = checkAnswerPrices(answer, loopAnswered ? webToolRuns : null, offerTours);
