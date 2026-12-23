@@ -299,7 +299,7 @@ export default function VolcanoClient() {
           </section>
 
           {/* ── Состав эволюции (29.08) ── */}
-          <section className="fx-dark-panel rounded-2xl p-5">
+          <section data-theme="dark" className="fx-dark-panel rounded-2xl p-5">
             <div className="flex items-baseline justify-between flex-wrap gap-x-4 gap-y-1 mb-1">
               <h2 className="ds-h2 fx-dark-ink">Состав эволюции</h2>
               <span className="text-xs fx-dark-muted">
