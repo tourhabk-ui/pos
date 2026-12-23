@@ -48,7 +48,7 @@ export function citeBulletin(description: string, sourceUrl: string | null, peri
  */
 export function roadBannerTitle(text: string): string | null {
   const place = roadBannerPlace(text);
-  const state = roadStateOf(text);
+  const state = roadState(text);
   return place && state ? `${place}: проезд ${state}` : null;
 }
 
@@ -92,7 +92,7 @@ export interface ActiveWarning {
    * строка «проезд — Усть-Большерецк» не говорила, что с ним).
    */
   statement?: string | null;
-  /** Дорога, о проезде по которой прямо не сказано: фраза источника (`roadQuote`). */
+  /** Дорога, о проезде по которой прямо не сказано: фразы источника (`roadQuote`). */
   quote?: string | null;
   period: string | null;
   sourceUrl: string | null;
@@ -312,7 +312,8 @@ const UP_TO = (n: number): string => `(?:[а-яё]+\\s+){0,${n}}`;
  * Слово об ограничении с оговоркой: «не закрыта», «закрыта не будет», «была
  * закрыта», «ограничения сняты частично», «снят пропускной режим».
  * Что это значит для проезда, правило не решает (ревью 23.12: на каждую новую
- * форму оно отвечало то «закрыт», то молчанием) — говорит фраза источника.
+ * форму оно отвечало то «закрыт», то молчанием) — говорят фразы источника.
+ * Узнать оговорку лишний раз не страшно: фраза приводится целиком.
  * «Не только закрыта» — закрыта.
  */
 const HEDGED_RE = new RegExp([
@@ -321,47 +322,56 @@ const HEDGED_RE = new RegExp([
   `(?:^|[^а-яё])(?:без\\s|нет\\s|(?:сня|сним|отмен|частичн)[а-яё]*\\s)\\s*${UP_TO(3)}${RESTRICTION}`,
 ].join('|'), 'i');
 
-/** Без прошлых закрытий, сроков открытия и «ограниченной видимости» — это не о сегодняшнем проезде. */
+/**
+ * Без прошлых закрытий, сроков открытия и «ограниченной видимости» — это не о
+ * сегодняшнем проезде. «До снятия штормового предупреждения» — срок прямого
+ * закрытия, а не оговорка о нём.
+ */
 const roadNow = (raw: string): string =>
-  withoutPastClosure(withoutOpeningScheduleTerms(withoutCite(raw))).replace(LIMITED_VISIBILITY_RE, ' ');
+  withoutPastClosure(withoutOpeningScheduleTerms(withoutCite(raw)))
+    .replace(LIMITED_VISIBILITY_RE, ' ')
+    .replace(/(^|[^а-яё])до\s+(?:снятия|отмены)(?![а-яё])/gi, '$1');
+
+const CLOSED_RE = /закрыт|перекрыт/i;
 
 /**
- * Что с проездом — словом одного текста; прямо не сказано — null. Судит каждая
- * фраза отдельно: «Ограничения сняты. Дорога к морю закрыта» — закрыта.
- * «Разрешён только дорожной технике, служебным…» (сводка Минтура 12.11) —
- * отдельное слово: «ограничен» мягче правды, туристу проезда нет.
+ * Что с проездом — словом источника; прямо не сказано — null. «Закрыт», стоящее
+ * в своей фразе без оговорки, говорится всегда: мягче заголовка и соседних фраз
+ * дорогу называть нельзя. Прочее слово — только когда оговорок нет вовсе: в
+ * отложенной фразе бывает закрытие («закрыт не только для автобусов»), и мягкое
+ * слово рядом его спрятало бы. «Разрешён только дорожной технике, служебным…»
+ * (сводка Минтура 12.11) — отдельное слово: туристу проезда нет.
  */
-function roadStateOf(raw: string): string | null {
-  const text = sentencesOf(roadNow(raw)).filter((s) => !HEDGED_RE.test(s)).join(' ');
-  if (/закрыт|перекрыт/i.test(text)) return 'закрыт';
-  if (/разреш[её]н[а-яё]*\s+только/i.test(text)) return 'только для спецтранспорта';
-  if (/ограничен|по\s+пропускам|пропускн[а-яё]+\s+режим/i.test(text)) return 'ограничен';
-  return null;
-}
-
-/** Слова о проезде, от строгого к мягкому. */
-const ROAD_STATES = ['закрыт', 'только для спецтранспорта', 'ограничен'];
-
-/**
- * Что с проездом — по строке ленты: более строгое из заголовка и описания.
- * Дорогу с закрытием в описании «ограниченной» называть нельзя, даже когда
- * так говорит заголовок: это мягче правды.
- */
-function roadState(title: string, description: string): string | null {
-  const said = [roadStateOf(title), roadStateOf(description)];
-  return ROAD_STATES.find((state) => said.includes(state)) ?? null;
+function roadState(...texts: string[]): string | null {
+  const said = texts.flatMap((t) => sentencesOf(roadNow(t)));
+  const plain = said.filter((s) => !HEDGED_RE.test(s));
+  const has = (re: RegExp): boolean => plain.some((s) => re.test(s));
+  if (has(CLOSED_RE)) return 'закрыт';
+  if (plain.length < said.length) return null;
+  if (has(/разреш[её]н[а-яё]*\s+только/i)) return 'только для спецтранспорта';
+  return has(/ограничен|по\s+пропускам|пропускн[а-яё]+\s+режим/i) ? 'ограничен' : null;
 }
 
 const QUOTE_MAX = 300;
+const ROAD_NEWS_RE = /закрыт|перекрыт|ограничен|разреш[её]н|пропуск|режим|запре[тщ]|размы|подмы|осложн/i;
 
-/** Фраза источника о дороге — вместо слова, которого он прямо не сказал. Нет такой — null. */
+/**
+ * Фразы источника о проезде — вместо слова, которого он прямо не сказал: все, а
+ * не первая, иначе ограничение соседней фразы пропало бы. Не вместились —
+ * закрытие впереди. Нет таких фраз — null.
+ */
 function roadQuote(title: string, description: string): string | null {
-  const said = [description, title].flatMap((t) => sentencesOf(withoutCite(t).replace(/\s+/g, ' ').trim()));
-  const about = said.find((s) => /закрыт|перекрыт|ограничен|разреш[её]н|пропуск|режим|запре[тщ]|размы|подмы|осложн/i.test(s))
-    ?? said.find((s) => /проезд|движени|дорог/i.test(s));
-  const words = about?.replace(/[\s.!?…]+$/u, '');
-  if (!words) return null;
-  return words.length <= QUOTE_MAX ? words : `${words.slice(0, words.lastIndexOf(' ', QUOTE_MAX - 1)).replace(/[\s,;:—–-]+$/u, '')}…`;
+  const said = [description, title]
+    .flatMap((t) => sentencesOf(withoutCite(t).replace(/\s+/g, ' ').trim()))
+    .map((s) => s.replace(/[\s.!?…]+$/u, ''))
+    // Заголовок часто повторяет начало описания, порой обрезанным.
+    .filter((s, i, all) => s && !all.slice(0, i).some((t) => flat(t).includes(flat(s))));
+  const news = said.filter((s) => ROAD_NEWS_RE.test(withoutPastClosure(s).replace(LIMITED_VISIBILITY_RE, ' ')));
+  const about = news.length > 0 ? news : said.filter((s) => /проезд|движени|дорог/i.test(s)).slice(0, 1);
+  const words = about.join('. ');
+  if (words.length <= QUOTE_MAX) return words || null;
+  const strictFirst = [...about.filter((s) => CLOSED_RE.test(s)), ...about.filter((s) => !CLOSED_RE.test(s))].join('. ');
+  return `${strictFirst.slice(0, strictFirst.lastIndexOf(' ', QUOTE_MAX - 1)).replace(/[\s.,;:—–-]+$/u, '')}…`;
 }
 
 /**
