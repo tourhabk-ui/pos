@@ -44,7 +44,7 @@
  *
  * Чистая функция: ни сети, ни ФС.
  */
-import { PROTECTED_ZONES, matchesZonePath } from '../../../scripts/protected-zones.mjs';
+import { PROTECTED_ZONES, isListedPath } from '../../../scripts/protected-zones.mjs';
 
 /** Прежняя сверка исполнителя: подстрока в пути. Остаётся вторым слоем. */
 export const LEGACY_SUBSTRINGS: readonly string[] = [
@@ -440,11 +440,11 @@ function refusalFor(folded: string): string | null {
   }
   for (const zone of PROTECTED_ZONES) {
     for (const p of zone.paths) {
-      if (matchesZonePath(folded, p.toLowerCase())) return `зона §7 «${zone.title}» (${zone.id})`;
+      if (isListedPath(folded, p.toLowerCase())) return `зона §7 «${zone.title}» (${zone.id})`;
     }
   }
   for (const p of AGENT_FORBIDDEN_PATHS) {
-    if (matchesZonePath(folded, p.toLowerCase())) return `закрыто для агента: ${p}`;
+    if (isListedPath(folded, p.toLowerCase())) return `закрыто для агента: ${p}`;
   }
   return null;
 }

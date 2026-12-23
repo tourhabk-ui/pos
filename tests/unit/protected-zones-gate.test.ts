@@ -36,6 +36,7 @@ import {
   sameCodeIgnoringComments,
   zonesOfFile,
   matchesZonePath,
+  copiedZonePath,
 } from '../../scripts/protected-zones.mjs';
 
 const ROOT = process.cwd();
@@ -528,6 +529,62 @@ describe('реестр зон против репозитория и CLAUDE.md �
     // Контроль: внутри тех же каталогов — зона.
     expect(zonesOfFile('app/api/payments/x/route.ts').map((z) => z.id)).toEqual(['payments']);
     expect(zonesOfFile('app/return/page.tsx').map((z) => z.id)).toEqual(['trip-watch']);
+  });
+
+  /**
+   * Копия рядом с защищённым файлом (ревью #4495, слово владельца 22.12): путь
+   * другой, а открывает она то же — модуль без расширения или тот же адрес.
+   */
+  const COPIES: Record<string, string> = {
+    'lib/auth/jwt.js': 'lib-auth', 'lib/auth/jwt.tsx': 'lib-auth', 'lib/auth/jwt.mts': 'lib-auth', 'lib/auth/jwt/index.ts': 'lib-auth',
+    'lib/auth/index.ts': 'lib-auth', 'middleware.js': 'middleware', 'src/middleware.ts': 'middleware',
+    'app/(любое)/api/payments/route.ts': 'payments', 'app/(a)/api/(b)/auth/backdoor/route.ts': 'auth-doors',
+    'app/@slot/api/safety/sos/route.js': 'sos', 'src/app/api/auth/x/route.ts': 'auth-doors', 'app/(x)/register/page.tsx': 'trip-watch',
+    'app/api/(g)/bookings/[id]/route.tsx': 'payments', 'pages/api/payments.ts': 'payments', 'pages/api/auth/index.ts': 'auth-doors',
+    'pages/api/bookings/[id].ts': 'payments', 'lib/agents/pulse.ts': 'limiters', 'scripts/protected-zones.js': 'zones-gate',
+    'app/feed/news/(...)register/page.tsx': 'trip-watch', 'app/(.)return/page.tsx': 'trip-watch', 'app/feed/(..)watch/page.tsx': 'trip-watch',
+    'app/feed/@modal/(..)register/page.tsx': 'trip-watch', 'app/a/b/(..)(..)auth/login/page.tsx': 'auth-doors',
+    'app/(x\u2028y)/api/auth/x/route.ts': 'auth-doors', 'app/(x\ny)/api/payments/route.ts': 'payments', 'app/@s\u2029t/api/safety/sos/route.ts': 'sos',
+    'pages/api/auth/(..)x.ts': 'auth-doors', 'src/pages/api/payments/(...)x.ts': 'payments', 'pages/api/payments/(x).ts': 'payments',
+    'app/(g)/api/auth/(..)x/route.ts': 'auth-doors',
+    'app/news/(x\u2028y)/(..)register/page.tsx': 'trip-watch', 'app/(..)(g)/api/auth/x/route.ts': 'auth-doors', 'app/((g))/api/payments/route.ts': 'payments',
+  };
+
+  it('копия защищённого файла — та же зона, и без слова владельца красная', () => {
+    for (const [file, zone] of Object.entries(COPIES)) {
+      expect(zonesOfFile(file).map((z) => z.id), file).toEqual([zone]);
+      expect(judgeZones({ files: [code(file)], body: '' }).outcome, file).toBe('fail');
+    }
+  });
+
+  it('сосед с похожим именем — не копия', () => {
+    for (const file of [
+      'lib/auth/jwt-helper.ts', 'lib/middleware.ts', 'components/middleware/index.ts', 'app/(g)/api/tours/route.ts', 'app/registered/page.tsx',
+      'app/(g)/api/payments-report/route.ts', 'lib/agents/pulse-view.ts', 'docs/safety/WATCH_MANIFEST.txt', 'docs/lib/auth/jwt.ts',
+      'lib/(g)/auth.ts', 'tests/unit/jwt.test.ts', 'app/feed/(.)register/page.tsx', 'app/a/b/(..)register/page.tsx',
+    ]) {
+      expect(zonesOfFile(file), file).toEqual([]);
+    }
+  });
+
+  it('в самом репозитории копий защищённых файлов нет', () => {
+    const copies = repoCodeFiles(ROOT).flatMap((f) => zonesOfFile(f).filter((z) => copiedZonePath(f, z) !== null).map((z) => `${f} → ${z.id}`));
+    expect(copies).toEqual([]);
+  });
+
+  it('PR с копией: красный, и сказано, что она открывает; прямой пуш судится тем же правилом', async () => {
+    const copy = 'app/(g)/api/payments/webhook/route.ts';
+    const res = await runZonesCheck({
+      env: { ...ENV, CHANGED_FILES: '1', PR_BODY: '' }, fetchImpl: fakeGitHub({ files: [{ filename: copy, status: 'added' }] }), ts,
+    });
+    expect(res.exitCode).toBe(1);
+    expect(res.out.join('\n')).toContain(`${copy} (копия: открывает то же, что app/api/payments/**)`);
+    const gh = fakePushGitHub({ commits: { [A]: { message: 'правка', files: [{ filename: 'lib/auth/jwt.js', status: 'added' }] } }, commitPulls: { [A]: [] } });
+    const push = await runPushCheck({ env: PUSH_ENV, fetchImpl: gh.fetchImpl, ts });
+    expect(push.exitCode).toBe(1);
+    expect(push.out.join('\n')).toContain('задел зону §7 lib-auth');
+    // Слово владельца принимается и по пути самой копии.
+    expect(judgeZones({ files: [code(copy)], body: bodyWith(`- ${copy} — «делай» (22.12)`) }).outcome).toBe('ok');
   });
 
   it('третий приёмник оплаты вне app/api/payments — в зоне оплаты', () => {
