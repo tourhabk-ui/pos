@@ -1752,7 +1752,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
                     <button
                       onClick={handleStartNavigation}
                       className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl text-sm font-semibold transition-colors"
-                      style={{ background: 'var(--accent)', color: 'var(--text-primary)' }}
+                      style={{ background: 'var(--accent)', color: 'var(--on-accent)' }}
                     >
                       <Navigation className="w-4 h-4" /> Начать навигацию
                     </button>

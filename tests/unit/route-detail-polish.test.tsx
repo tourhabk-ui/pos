@@ -401,3 +401,12 @@ describe('Эскиз 7: подписи высот не под линией', () 
     expect(html).not.toMatch(/class="absolute left-1\.5/);
   });
 });
+
+describe('кнопка «Начать навигацию»: подпись читается на заливке', () => {
+  it('цвет подписи — токен для текста на акценте, а не цвет текста страницы', () => {
+    render(<RouteDetailClient id="r1" initialRoute={route({ track: [[53.1, 158.2], [53.2, 158.3]] })} initialRelated={[]} />);
+    const style = screen.getByRole('button', { name: /Начать навигацию/ }).getAttribute('style');
+    expect(style).toMatch(/background: var\(--accent\)/);
+    expect(style).toMatch(/color: var\(--on-accent\)/);
+  });
+});
