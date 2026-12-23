@@ -54,6 +54,13 @@ export interface PdTableEntry {
   kept: PdTableKept;
   /** Для `gap`: почему срока и стирания нет и где это названо. */
   why?: string;
+  /**
+   * Код в таблицу больше не пишет, а строки с ПД в ней остались. Без отметки
+   * запись устаревает вместе с писателем, и таблица выпала бы из учёта при
+   * живых данных. Отметка снимается, если писатель вернулся; запись — вместе
+   * с удалением строк или таблицы.
+   */
+  archive?: true;
 }
 
 /**
@@ -115,6 +122,10 @@ export const PD_TABLES: readonly PdTableEntry[] = [
     why: 'заказ приходит с внешнего канала без аккаунта Ведара; ни срока, ни стирания нет — разобрать вместе с каналами продаж',
   },
   {
+    table: 'outreach_queue', kept: 'gap', archive: true, holds: 'архив поиска операторов: контактное лицо, почта и телефон компании (у ИП — человека)',
+    why: 'писатель снят 23.12 (#4476), строки остались и видны администратору; срока нет — уходят вместе с удалением таблицы отдельной миграцией',
+  },
+  {
     table: 'partner_prospects', kept: 'gap', holds: 'заявка на подключение с /partner: имя контактного лица и его телефон или мессенджер (details.applications)',
     why: 'у заявителя ещё нет аккаунта, удаление аккаунта строку не найдёт; срока у заметок отдела продаж нет — убирает администратор после разговора',
   },
@@ -144,7 +155,7 @@ export interface DbCensus {
   unparsed: DbFinding[];
   /** Таблицы с ПД без записи в `PD_TABLES` — с первой находкой. */
   unregistered: Array<{ table: string; first: DbFinding; count: number }>;
-  /** Записи, в чью таблицу ПД больше не пишет никто. */
+  /** Записи, в чью таблицу ПД больше не пишет никто, и архивы, в которые писатель вернулся. */
   stale: PdTableEntry[];
   /** Записи, чей род разошёлся с механизмами. */
   wrongKept: Array<{ table: string; declared: PdTableKept; actual: PdTableKept }>;
@@ -174,7 +185,7 @@ export function dbCensus(
     publicContent,
     unparsed,
     unregistered: [...byTable].filter(([t]) => !known.has(t)).map(([table, v]) => ({ table, ...v })),
-    stale: registry.filter((e) => !byTable.has(e.table)),
+    stale: registry.filter((e) => byTable.has(e.table) === (e.archive === true)),
     wrongKept: registry
       .map((e) => ({ table: e.table, declared: e.kept, actual: keptOf(e.table, mechanisms) }))
       .filter((x) => x.declared !== x.actual),

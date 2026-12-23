@@ -61,7 +61,7 @@ describe('перепись репозитория: запись ПД в базу
 
   it('реестр не устарел и род хранения совпадает с механизмами', () => {
     const c = dbCensus(census.dbFindings, mechanisms);
-    expect(c.stale.map((e) => e.table), 'в таблицу больше никто не пишет ПД — запись удалить').toEqual([]);
+    expect(c.stale.map((e) => e.table), 'в таблицу больше никто не пишет ПД — запись удалить, а если строки остались — отметить archive (писатель вернулся — отметку снять)').toEqual([]);
     expect(c.wrongKept, 'род хранения разошёлся с реестрами сроков и шагами удаления аккаунта — обновите kept (пробел закрыт или механизм снят)').toEqual([]);
   });
 
@@ -203,6 +203,12 @@ describe('сверка с реестром', () => {
     const c = dbCensus([finding('new_table')], none, [{ table: 'old_table', kept: 'gap', holds: 'телефон клиента', why: 'x'.repeat(30) }]);
     expect(c.unregistered.map((u) => u.table)).toEqual(['new_table']);
     expect(c.stale.map((e) => e.table)).toEqual(['old_table']);
+  });
+
+  it('архив без писателя остаётся в учёте; писатель вернулся — отметку снять', () => {
+    const reg = [{ table: 't', kept: 'gap' as const, archive: true as const, holds: 'телефон клиента', why: 'x'.repeat(30) }];
+    expect(dbCensus([], none, reg).stale).toEqual([]);
+    expect(dbCensus([finding('t')], none, reg).stale.map((e) => e.table)).toEqual(['t']);
   });
 
   it('пробел, у которого появилась уборка, требует обновить род', () => {
