@@ -148,7 +148,10 @@ describe('приём SOS: негодное поле не отвергает си
     // Одной половины мало для точки, но она не теряется.
     const half = await send({ lat: 53.25, lng: 'x' });
     expect(half.row).toMatchObject({ lat: 53.25, lng: null });
-    expect(half.text).toContain('Координаты: нет координат');
+    expect(half.text).toContain('Координаты: только широта 53.25000');
+    expect(half.text).not.toContain('google.com/maps');
+    expect((await send({ lat: 'x', lng: 158.83 })).text).toContain('Координаты: только долгота 158.83000');
+    expect((await send({ lat: 'x', lng: null })).text).toContain('Координаты: нет координат');
   });
 
   it('нулевой байт и адрес, который не адрес, записи не мешают', async () => {

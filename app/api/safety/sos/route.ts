@@ -162,9 +162,12 @@ export async function POST(request: NextRequest) {
   const chatId = process.env.TELEGRAM_ADMIN_CHAT_ID || process.env.TELEGRAM_CHAT_ID;
   let notified = false;
   if (botToken && chatId) {
+    // Одна уцелевшая половина точки места не даёт, но «нет координат» — неправда.
     const loc = finalLat && finalLng
       ? `${finalLat.toFixed(5)}, ${finalLng.toFixed(5)}`
-      : 'нет координат';
+      : finalLat ? `только широта ${finalLat.toFixed(5)}`
+        : finalLng ? `только долгота ${finalLng.toFixed(5)}`
+          : 'нет координат';
     const mapsLink = finalLat && finalLng
       ? `https://www.google.com/maps?q=${finalLat},${finalLng}`
       : '';
