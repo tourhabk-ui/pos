@@ -32,9 +32,10 @@ export interface NamedTourRef {
 
 /**
  * Как тур узнан в строке: 1 — название дословно, 2 — в кавычках (пересказ или
- * единственное начало названия), 3 — пункт с номером тура или пересказом.
+ * единственное начало названия), 3 — пункт с номером тура или пересказом,
+ * 4 — сам номер «ID70», когда пункт уже назван именем другого тура.
  */
-type MentionKind = 1 | 2 | 3;
+type MentionKind = 1 | 2 | 3 | 4;
 interface Span { start: number; end: number; kind: MentionKind }
 export interface TourMention<T extends NamedTourRef = NamedTourRef> extends Span {
   tour: T;
@@ -86,8 +87,8 @@ function itemSpan(line: string): { start: number; end: number } | null {
 
 const LETTER = /[\p{L}\d]/u;
 
-/** Все места строки, где тур назван самым точным из способов. */
-function spansIn(line: string, tour: NamedTourRef): Span[] {
+/** Все места строки, где тур назван, — по способам, от самого точного. */
+function spansIn(line: string, tour: NamedTourRef): Span[][] {
   // 1. Название как есть (без регистра, ё = е) и целыми словами.
   const title = fold(tour.title.trim());
   const text = fold(line);
@@ -100,8 +101,6 @@ function spansIn(line: string, tour: NamedTourRef): Span[] {
       if (whole) exact.push({ start: at, end, kind: 1 });
     }
   }
-  if (exact.length > 0) return exact;
-
   const want = stems(tour.title);
   const covers = (part: string) => {
     if (want.length === 0) return false;
@@ -112,28 +111,36 @@ function spansIn(line: string, tour: NamedTourRef): Span[] {
   const quoted = [...line.matchAll(QUOTED)]
     .filter((m) => covers(m[1]) || (tour.shortTitle && normalizeText(m[1]) === tour.shortTitle))
     .map((m): Span => ({ start: (m.index ?? 0) + 1, end: (m.index ?? 0) + 1 + m[1].length, kind: 2 }));
-  if (quoted.length > 0) return quoted;
   // 3. Строка с номером тура или с пересказом названия — тело пункта.
-  if (ID_RE(tour.id).test(line) || covers(line)) {
-    const span = itemSpan(line);
-    if (span) return [{ ...span, kind: 3 }];
-  }
-  return [];
+  const id = ID_RE(tour.id).exec(line);
+  const item = id || covers(line) ? itemSpan(line) : null;
+  return [
+    exact,
+    quoted,
+    item ? [{ ...item, kind: 3 }] : [],
+    id ? [{ start: id.index, end: id.index + id[0].length, kind: 4 }] : [],
+  ];
 }
 
 /**
  * Упоминания туров в строке, по порядку. Название, стоящее внутри более
  * длинного названия другого тура, упоминанием не считается: в «Большие Вулканы
  * Камчатки» тур «Вулканы Камчатки» не назван, а до ревью #4531 он забирал себе
- * цену длинного. Дословное название того же места сильнее пересказа.
+ * цену длинного. Дословное название того же места сильнее пересказа. Тур, у
+ * которого такое место отнято, ищется следующим способом: номер «ID1» в той же
+ * строке — его.
  */
 export function mentionsInLine<T extends NamedTourRef>(text: string, tours: readonly T[], line = 0): Array<TourMention<T>> {
-  const all = tours.flatMap((tour) => spansIn(text, tour).map((span) => ({ ...span, tour, line })));
+  const ways = new Map(tours.map((tour) => [tour, spansIn(text, tour).filter((spans) => spans.length > 0)]));
   const inside = (a: Span, b: Span) => b.start <= a.start && a.end <= b.end && b.end - b.start > a.end - a.start;
   const same = (a: Span, b: Span) => a.start === b.start && a.end === b.end;
-  return all
-    .filter((m) => !all.some((x) => x.tour !== m.tour && (inside(m, x) || (same(m, x) && x.kind === 1 && m.kind !== 1))))
-    .sort((a, b) => a.start - b.start || a.end - b.end);
+  for (;;) {
+    const all = tours.flatMap((tour) => (ways.get(tour)?.[0] ?? []).map((span) => ({ ...span, tour, line })));
+    const kept = all.filter((m) => !all.some((x) => x.tour !== m.tour && (inside(m, x) || (same(m, x) && x.kind === 1 && m.kind !== 1))));
+    const lost = tours.filter((tour) => (ways.get(tour)?.length ?? 0) > 0 && !kept.some((m) => m.tour === tour));
+    if (lost.length === 0) return kept.sort((a, b) => a.start - b.start || a.end - b.end);
+    for (const tour of lost) ways.get(tour)?.shift();
+  }
 }
 
 /** Главное упоминание каждого тура: самый точный способ, затем первое по тексту. */

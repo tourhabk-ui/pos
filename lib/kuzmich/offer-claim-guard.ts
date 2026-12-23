@@ -9,7 +9,7 @@
  */
 
 import type { ToolRun } from '@/lib/agents/eval/grounding';
-import { offerScope, type OfferTour } from '@/lib/kuzmich/offer-scope';
+import { offerScope, sentencePieces, type OfferTour } from '@/lib/kuzmich/offer-scope';
 
 export const OFFER_HONEST_LINE = 'не подтверждаю, данных нет — уточнит оператор';
 
@@ -26,22 +26,30 @@ const PRICE_VERB_RE = new RegExp(`(?<![а-яё])(цена(?![а-яё])|(?:сто
 
 /** Слова о местах. Что именно сказано — «есть» или «нет», — решает `seatClaims`. */
 const SEATS_WORDS = String.raw`(?<![а-яё])(?:`
-  + String.raw`(?<yes>есть\s+(?:свободн[а-яё]*\s+)?места|набор\s+открыт|остал(?:ось|ись)\s+\d+[^\n.]{0,20}мест[а-яё]*)`
-  + String.raw`|(?<no>нет\s+(?:свободн[а-яё]*\s+)?мест(?![а-яё])|мест\s+(?:(?:уже|пока|больше|сейчас|сегодня|завтра)\s+|(?:на|с|в)\s+(?:эт|выходн|\d)[^\n|,;:—]{0,40}?\s)?нет(?![а-яё])|места\s+законч[а-яё]*|группа\s+набрана)`
+  + String.raw`(?<no>нет\s+(?:свободн[а-яё]*\s+)?мест(?![а-яё])|мест\s+(?:(?:уже|пока|больше|сейчас|сегодня|завтра)\s+|(?:на|с|в)\s+(?:эт|выходн|\d)[^\n|,;:—]{0,40}?\s)?нет(?![а-яё])|(?:свободные\s+)?места\s*(?:[:—–-]\s*(?:нет|0)(?![а-яё\d])|\s*законч[а-яё]*)|группа\s+набрана)`
+  + String.raw`|(?<yes>есть\s+(?:свободн[а-яё]*\s+)?места|(?:много|немного|несколько|достаточно|[1-9]\d{0,2})\s+свободн[а-яё]*\s+мест[а-яё]*|свободные\s+места|набор\s+открыт|остал(?:ось|ись)\s+\d+[^\n.]{0,20}мест[а-яё]*)`
   + String.raw`|(?<free>свободн[а-яё]*\s+мест[а-яё]*))`;
 const AVAIL_RE = new RegExp(SEATS_WORDS, 'i');
 
-/** Число мест, а не дата: «мест 4», но не «мест 26 декабря», «26-го» и «26.12». */
-const SEATS_COUNT = String.raw`[1-9]\d{0,2}(?!\d|\.\d|-?го|\s+(?:январ|феврал|март|апрел|ма[йя]|июн|июл|август|сентябр|октябр|ноябр|декабр))`;
+/**
+ * Число мест, а не дата. Узнаётся по тому, что стоит ПОСЛЕ него: конец, знак
+ * препинания, «мест», «чел.», «на …», «из …». Всё прочее — «26 декабря»,
+ * «26-го», «26/12», «26 дек» — числом мест не считается (ревью #4531).
+ */
+const SEATS_COUNT = String.raw`[1-9]\d{0,2}(?=[ \t\u00a0]*(?:$|[\n,;!?)(|»]|\.(?!\d)|[—–-]\s(?!\s*\d)|(?:свободн|мест|чел|на\s|из\s)))`;
 const COUNT_NEXT_RE = new RegExp(String.raw`^\s*[:—–-]?\s*${SEATS_COUNT}`, 'i');
+
+/** Отрицание после слов о местах; ноль — отдельное число, а не «10» и не «10 000». */
+const DENIAL_RE = /(?<![а-яё])(?:нет|не\s+осталось|законч[а-яё]*|ноль)(?![а-яё])|(?<![\d.,])(?<!\d\s)0(?!\d|[.,]\d)/i;
 
 interface SeatClaim { start: number; end: number; soldOut: boolean }
 
 /**
- * Утверждения о местах в предложении. «Свободных мест…» само ничего не
- * утверждает: «свободных мест 4» — есть, «свободных мест сегодня, увы, нет» —
- * нет. Поэтому смысл берётся из остатка предложения до следующих слов о
- * местах: стоит число — «есть», стоит отрицание — «нет» (ревью #4531).
+ * Утверждения о местах в предложении. «Свободные места» и «много свободных
+ * мест» — «есть». «Свободных мест…» само ничего не утверждает: «свободных мест
+ * 4» — есть, «свободных мест сегодня, увы, нет» — нет. Поэтому его смысл
+ * берётся из остатка предложения до следующих слов о местах: стоит число —
+ * «есть», стоит отрицание — «нет» (ревью #4531).
  */
 function seatClaims(sentence: string): SeatClaim[] {
   const found = [...sentence.matchAll(new RegExp(SEATS_WORDS, 'gi'))];
@@ -51,7 +59,7 @@ function seatClaims(sentence: string): SeatClaim[] {
     if (m.groups?.free === undefined) return { start, end, soldOut: m.groups?.no !== undefined };
     const rest = sentence.slice(end, found[i + 1]?.index ?? sentence.length);
     if (COUNT_NEXT_RE.test(rest)) return { start, end, soldOut: false };
-    const denial = /(?<![а-яё])(?:нет|не\s+осталось|законч[а-яё]*|ноль|0)(?![а-яё\d])/i.exec(rest);
+    const denial = DENIAL_RE.exec(rest);
     return denial
       ? { start, end: end + denial.index + denial[0].length, soldOut: true }
       : { start, end, soldOut: false };
@@ -222,11 +230,6 @@ function redactSentence(sentence: string, evidence: string): { text: string; rem
 export interface OfferGuardResult {
   text: string;
   removed: string[];
-}
-
-/** Предложения строки и разделители между ними — чтобы собрать строку как была. */
-function sentencePieces(line: string): string[] {
-  return line.split(/(?<=[.!?])([ \t]+)/);
 }
 
 /**
