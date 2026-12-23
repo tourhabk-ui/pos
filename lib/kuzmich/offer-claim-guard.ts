@@ -26,11 +26,14 @@ const PRICE_RE =
   /(\d(?:[\s\u00a0]?\d){0,8}(?:[.,]\d+)?)\s*(?:₽|руб(?:л[а-яё]*)?|yuan|cny|usd|eur|¥|\$|€)(?![а-яё])/gi;
 // «от 5 лет», «от 7 дней», «от 2 человек» — не цена (тест 21.11): без
 // инструмента такое предложение затиралось целиком.
-const NOT_MONEY_AFTER = '(?![\\d\\s\\u00a0]*(?:лет|год|дн|день|недел|час|ч(?![а-яё])|км|м(?![а-яё])|чел|человек|мест|°|%|раз|ночей|ноч|сут))';
-const PRICE_VERB_RE = new RegExp(`(?<![а-яё])(цена(?![а-яё])|стоимость\\s*[:—–-]?\\s*\\d|(?:стоит|стоят)\\s+\\d${NOT_MONEY_AFTER}|от\\s+\\d${NOT_MONEY_AFTER})`, 'i');
+const NOT_MONEY_AFTER = '(?![\\d\\s\\u00a0]*(?:лет|год|дн|день|недел|час|ч(?![а-яё])|км|килом|м(?![а-яё])|метр|шаг|кг|литр|градус|г(?![а-яё])|чел|человек|мест|°|%|раз|ночей|ноч|сут))';
+/** Сумма без знака рубля: от трёх знаков, иначе это дата или счёт дней («цена 27 декабря», «стоимость 3 дня»). */
+const PLAIN_SUM = `(\\d{1,3}(?:[\\s\\u00a0]\\d{3})+|\\d{3,})(?!\\d)${NOT_MONEY_AFTER}`;
+const PLAIN_PRICE_RE = new RegExp(`(?<![а-яё])(?:цена|стоимость|стоит|стоят|от)\\s*[:—–-]?\\s*(?:от\\s+)?${PLAIN_SUM}`, 'gi');
+const PRICE_VERB_RE = new RegExp(`(?<![а-яё])(цена(?![а-яё])|(?:стоит|стоят)\\s+\\d${NOT_MONEY_AFTER}|от\\s+\\d${NOT_MONEY_AFTER})`, 'i');
 
 /** О цене сказано, какая она: «цена ниже, чем у…», «цена — выгодная». */
-const PRICE_JUDGED_RE = /(?<![а-яё])цена(?![а-яё]),?[^,;(]*(?<![а-яё])(?:ниже|выше|меньше|больше|дешевле|дороже|лучш|выгодн|низк|высок|доступн|приемлем|хорош|минимальн|фиксир|не\s+меня|включ|та\s+же)|(?<![а-яё])(?:низк|выгодн|доступн|дешев|деш[её]в|недорог|дорог|хорош|отличн|лучш|приемлем|высок|минимальн|фиксирован|небольш)[а-яё]*\s+(?:[а-яё]+\s+)?цена(?![а-яё])|(?<![а-яё])(?:(?:стоит|стоят|цена|стоимость)\s*[:—–-]?\s*\d|от\s+(?:\d{3,}|\d{1,3}[\s\u00a0]\d{3}))/i;
+const PRICE_JUDGED_RE = /(?<![а-яё])цена(?![а-яё]),?[^,;(]*(?<![а-яё])(?:ниже|выше|меньше|больше|дешевле|дороже|лучш|выгодн|низк|высок|доступн|приемлем|хорош|минимальн|фиксир|не\s+меня|включ|та\s+же)|(?<![а-яё])(?:низк|выгодн|доступн|дешев|деш[её]в|недорог|дорог|хорош|отличн|лучш|приемлем|высок|минимальн|фиксирован|небольш)[а-яё]*\s+(?:[а-яё]+\s+)?цена(?![а-яё])|(?<![а-яё])(?:стоит|стоят)\s+\d/i;
 
 /** «Дорога открыта или нет» — вопрос, а не утверждение. */
 const ROUTE_STATUS_RE =
@@ -61,14 +64,26 @@ function amountsIn(text: string): string[] {
   return found;
 }
 
+/** «15 тысяч», «12,5 тыс.» → «15000», «12500». */
+const inFull = (text: string): string =>
+  text.replace(/(?<!\d)(\d{1,3})(?:[.,](\d))?\s*тыс(?:яч[а-яё]*|\.)?(?![а-яё])/gi, (_, n: string, tenth?: string) => `${n}${tenth ?? '0'}00`);
+/** Суммы, которых не узнаёт `amountsIn`: «цена 9000», «15 тысяч рублей». */
+const plainSumsIn = (text: string): string[] => {
+  const full = inFull(text);
+  return [...(full === text ? [] : amountsIn(full)), ...[...full.matchAll(PLAIN_PRICE_RE)].map((m) => normalizeAmount(m[1]!))];
+};
+
 /** Сумма, начинающаяся в этом месте предложения, — цена тура, о котором речь? (lib/kuzmich/offer-scope) */
 type TourSum = (start: number) => SumCheck;
 
 function priceBacked(sentence: string, evidence: string): boolean {
   const claimed = amountsIn(sentence);
-  if (claimed.length === 0) return !PRICE_VERB_RE.test(sentence) || amountsIn(evidence).length > 0;
-  if (!evidence) return false;
   const have = new Set(amountsIn(evidence));
+  // «Цена 9000» без знака рубля: сверяется само число, а не то, что в выводе есть какая-то сумма.
+  const plain = claimed.length === 0 ? plainSumsIn(sentence) : [];
+  if (plain.length > 0) return plain.every((n) => have.has(n));
+  // «Цена ниже, чем у других» — сравнение: для него в выводе нужны хотя бы две суммы.
+  if (claimed.length === 0) return !PRICE_VERB_RE.test(sentence) || have.size > (PRICE_JUDGED_RE.test(sentence) ? 1 : 0);
   return claimed.every((n) => have.has(n));
 }
 
@@ -90,7 +105,8 @@ function routeStatusBacked(sentence: string, evidence: string): boolean {
 
 /** Цена словами, без суммы. При честном отказе рядом «цена и даты — уточнит оператор» — о чём он, а «цена ниже» — утверждение. */
 const priceInWords = (sentence: string): boolean =>
-  amountsIn(sentence).length === 0 && PRICE_VERB_RE.test(sentence) && (!ALREADY_HONEST.test(sentence) || PRICE_JUDGED_RE.test(sentence));
+  amountsIn(sentence).length === 0
+  && (plainSumsIn(sentence).length > 0 || (PRICE_VERB_RE.test(sentence) && (!ALREADY_HONEST.test(sentence) || PRICE_JUDGED_RE.test(sentence))));
 
 function sentenceNeedsOffer(sentence: string): boolean {
   return amountsIn(sentence).length > 0 || priceInWords(sentence) || seatClaims(sentence).length > 0 || ROUTE_STATUS_RE.test(sentence);
@@ -121,7 +137,7 @@ const OFFER_SEATS_LINE = `наличие мест ${OFFER_HONEST_LINE}`;
 /** К ответу, где о местах сказано словами, которых проверка не знает: фраза остаётся, а чего мы не знаем — названо. */
 export const OFFER_SEATS_NOTE = 'Есть ли свободные места, подтвердит оператор.';
 /** «Мест:» на одной строке, число на следующей — одно утверждение. */
-const SEATS_LABEL_RE = /((?<![а-яё])мест[ао]?\s*:)[ \t]*\n\s*(?=\d{1,3}[ \t]*(?:\n|$))/gi;
+const SEATS_LABEL_RE = /((?<![а-яё])(?:мест|свободн[а-яё]*\s+мест[ао]?)\s*:)[ \t]*\n\s*(?=\d{1,3}(?!\d|\)|\.[ \t]*\S))/gi;
 /** Ответ уже говорит, что места подтверждает оператор. О цене или дате — не считается. */
 const SEATS_NAMED_RE =
   /(?:наличи[а-яё]*|свободн[а-яё]*|доступн[а-яё]*)\s+мест|(?<!(?<![а-яё])(?:до|от|у|к|с|из|около|возле|эт[а-яё]+|[а-яё]+(?:ые|ие|ых|их))\s)(?<![а-яё])мест[ао]?(?![а-яё])/i;
@@ -195,7 +211,7 @@ function redactSentence(sentence: string, evidence: string, tourSum: TourSum | n
   out = replaceUnbackedSeats(out, evidence);
   // Цена словами без цифры («цена ниже, чем у…») без опоры — предложение
   // целиком, но со словом «цену»: понятно, что именно не подтверждено.
-  if (priceInWords(sentence) && PRICE_VERB_RE.test(out) && !priceBacked(out, evidence)) {
+  if (priceInWords(sentence) && !priceBacked(out, evidence)) {
     return { text: OFFER_PRICE_SENTENCE, removed: true };
   }
   // Повторы строки подряд («… цену не подтверждаю … цену не подтверждаю») — одна.

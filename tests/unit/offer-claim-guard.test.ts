@@ -82,6 +82,24 @@ describe('guardOfferClaims', () => {
     }
   });
 
+  it('сумма без знака рубля сверяется с выводом сама', () => {
+    const runs: ToolRun[] = [{ name: 'get_tours', producedData: true, output: 'ID7: «Горячие источники» 15 000 ₽/чел' }];
+    for (const claim of ['Цена 9000, уточнит оператор.', 'Стоимость — 9 000.', 'Тур стоит 9000.', 'От 9 000 с человека.', 'Цена от 9000.', 'Цена 9 тысяч.', 'Тур стоит 12,5 тыс. с человека.', '9 тысяч рублей с человека.', 'Около 9 тыс. ₽, уточнит оператор.']) {
+      expect(guardOfferClaims(claim, runs).text).toBe(`Цену ${OFFER_HONEST_LINE}.`);
+    }
+    for (const claim of ['Цена 15000.', 'Стоимость — 15 000.', 'Тур стоит 15 000.', 'Цена от 15 000, дату уточнит оператор.', 'Цена 15 тысяч.', '15 тысяч рублей с человека.', 'Подъём от 1500 метров.', 'Высота от 3 тысяч метров.', 'Вулкану 10 тысяч лет.', 'Цена указана за человека.', 'От 5 лет.']) {
+      expect(guardOfferClaims(claim, runs).text).toBe(claim);
+    }
+    const two: ToolRun[] = [...runs, { name: 'get_tours', producedData: true, output: 'ID8: «Горелый» 9 000 ₽/чел' }];
+    expect(guardOfferClaims('Цена у Горелого ниже.', two).text).toBe('Цена у Горелого ниже.');
+    const tenths: ToolRun[] = [{ name: 'get_tours', producedData: true, output: 'ID9: «Авача» 12 500 ₽/чел' }];
+    expect(guardOfferClaims('Тур стоит 12,5 тыс. с человека.', tenths).text).toBe('Тур стоит 12,5 тыс. с человека.');
+    expect(guardOfferClaims('Цена ниже, чем у других.', runs).text).toBe(`Цену ${OFFER_HONEST_LINE}.`);
+    for (const claim of ['Цена 27 декабря, уточнит оператор.', 'Стоимость 3 дня уточнит оператор.', 'Стоимость 3 дней зависит от группы.', 'Стоимость 2 человек уточнит оператор.']) {
+      expect(guardOfferClaims(claim, []).text).toBe(claim);
+    }
+  });
+
   it('честный отказ «подтверждает оператор» не трогается', () => {
     const text = 'Цену и наличие мест подтверждает оператор.';
     expect(guardOfferClaims(text, []).text).toBe(text);
