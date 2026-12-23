@@ -34,8 +34,8 @@ export interface OfferTour extends NamedTourRef {
   price: TourPrice | null;
 }
 
-/** Подтверждена ли сумма; нет — чем её заменить, если в предложении назван один тур и цена его известна. */
-export interface SumCheck { backed: boolean; words: string | null }
+/** Подтверждена ли сумма; `own` — единственный названный здесь тур с известной ценой: ею сумму и заменяют. */
+export interface SumCheck { backed: boolean; own: { amount: number; words: string } | null }
 
 export interface OfferScope {
   /** Сумма, начинающаяся в этом месте строки, — цена тура, о котором здесь речь? */
@@ -129,14 +129,14 @@ export function offerScope(answer: string, tours: readonly OfferTour[]): OfferSc
     sumAt: (line, start) => {
       const at = lines[line];
       const here = at?.segments.filter((s) => s.start <= start).pop();
-      if (!at || !here || here.tours.length === 0) return { backed: false, words: null };
+      if (!at || !here || here.tours.length === 0) return { backed: false, own: null };
       const ends = at.names.filter((n) => n.start >= here.from && n.end <= start).map((n) => n.end);
       const from = Math.max(here.from, ...ends);
       const to = Math.min(at.text.length, ...at.names.filter((n) => n.start > start).map((n) => n.start));
-      const only = here.tours.length === 1 && here.named ? here.tours[0]?.price : null;
+      const only = here.tours.length === 1 && here.named ? here.tours[0] : null;
       return {
         backed: here.tours.every((tour) => tour !== null && tourPriceBacks(tour.price, at.text, start, from, to)),
-        words: only ? tourPriceWords(only) : null,
+        own: only?.price ? { amount: only.price.amount, words: tourPriceWords(only.price) } : null,
       };
     },
     namesTour: (line) => (lines[line]?.names.length ?? 0) > 0,

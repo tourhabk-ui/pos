@@ -57,7 +57,6 @@ const KNOWN_READERS = new Set<string>([
   'lib/agents/eval/editor-regression.ts',
   'lib/ai/embeddings.ts',
   'lib/ai/rag-context.ts',
-  'lib/kuzmich/core.ts',
   'lib/notifications/post-validation.ts',
   'lib/notifications/telegram-channel.ts',
   'lib/planner/data.ts',
