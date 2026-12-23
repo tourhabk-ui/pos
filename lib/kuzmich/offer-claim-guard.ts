@@ -28,7 +28,7 @@ const PRICE_RE =
   /(\d(?:[\s\u00a0]?\d){0,8}(?:[.,]\d+)?)\s*(?:₽|руб(?:л[а-яё]*)?|(?<=\d{3}[\s\u00a0]?)р|евро|долл(?:ар[а-яё]*|\.)?|у\.\s?е\.?|юан[а-яё]*|тенге|[ий]ен[а-яё]?|yuan|cny|rmb|usd|dollars?|eur|euros?|£|₩|₸|¥|\$|€)(?![а-яё])/gi;
 // «от 5 лет», «от 7 дней», «от 2 человек» — не цена (тест 21.11): без
 // инструмента такое предложение затиралось целиком.
-const NOT_MONEY_AFTER = '(?![\\d\\s\\u00a0]*(?:(?:до|[–—-])[\\d\\s\\u00a0]+)?(?:лет|год|дн|день|недел|час|ч(?![а-яё])|км|килом|м(?![а-яё])|метр|шаг|кг|литр|градус|г(?![а-яё])|чел|человек|турист|гост|участник|мест|°|%|раз|ночей|ноч|сут))';
+const NOT_MONEY_AFTER = '(?![\\d\\s\\u00a0]*(?:(?:до|[–—-])[\\d\\s\\u00a0]+)?(?:лет|год|дн|день|недел|час|мин|сек|ч(?![а-яё])|км|килом|м(?![а-яё])|метр|шаг|кг|литр|градус|г(?![а-яё])|чел|человек|турист|гост|участник|мест|°|%|раз|ночей|ноч|сут))';
 const CURRENCY = '(?:₽|руб(?:л[а-яё]*)?|(?<=\\d{3}[\\s\\u00a0]?)р|евро|долл(?:ар[а-яё]*|\\.)?|у\\.\\s?е\\.?|юан[а-яё]*|тенге|[ий]ен[а-яё]?|yuan|cny|rmb|usd|dollars?|eur|euros?|£|₩|₸|¥|\\$|€)(?![а-яё])';
 const TO = '\\s*(?:до(?![а-яё])|[–—-])\\s*';
 const UP_TO_999 = '\\d{1,3}(?:[.,]\\d)?';
@@ -273,19 +273,19 @@ function seatCellClaim(cell: string, lang: ClaimLang): string | null {
   return /^(?:нет|no|none|sold\s+out|无|没有|已满|-)$/i.test(said) ? none : null;
 }
 
-/** Числа мест в строках таблицы. `settled` — шапки, под которыми подтвердилась каждая ячейка: о местах под ними сказано всё. */
-function tableSeats(answer: string, evidence: string): { text: string; removed: string[]; settled: Set<string> } {
+/** Числа мест в строках таблицы. `settled` — номера строк-шапок, под которыми подтвердилась каждая ячейка: о местах под ними сказано всё. */
+function tableSeats(answer: string, evidence: string): { text: string; removed: string[]; settled: Set<number> } {
   const removed: string[] = [];
-  const settled = new Set<string>();
-  let head: { line: string; at: number; lang: ClaimLang } | null = null;
-  const lines = answer.split('\n').map((line) => {
+  const settled = new Set<number>();
+  let head: { row: number; at: number; lang: ClaimLang } | null = null;
+  const lines = answer.split('\n').map((line, row) => {
     const cells = line.split('|');
     if (cells.length < 2) { head = null; return line; }
     if (!head) {
       const at = cells.findIndex((c) => SEAT_COLUMN_RE.test(c));
       const name = cells[at] ?? '';
-      if (at >= 0) head = { line, at, lang: /[а-яё]/i.test(name) ? 'ru' : /[a-z]/i.test(name) ? 'en' : 'zh' };
-      if (at >= 0) settled.add(line);
+      if (at >= 0) head = { row, at, lang: /[а-яё]/i.test(name) ? 'ru' : /[a-z]/i.test(name) ? 'en' : 'zh' };
+      if (at >= 0) settled.add(row);
       return line;
     }
     if (/^[\s|:—–-]+$/.test(line)) return line;
@@ -294,7 +294,7 @@ function tableSeats(answer: string, evidence: string): { text: string; removed: 
     // День стоит в соседней ячейке: «| 27 декабря | 4 |», «| Dec 27 | 4 |».
     const said = `${cells.filter((_, i) => i !== head!.at).join(' ')} — ${claim}`;
     if (claim && unbackedSeats(claimInRussian(said)?.text ?? said, evidence).length === 0) return line;
-    settled.delete(head.line);
+    settled.delete(head.row);
     if (!claim) return line;
     removed.push(line);
     cells[head.at] = ` ${CELL_TO_OPERATOR[head.lang]} `;
@@ -406,13 +406,15 @@ export function guardOfferClaims(
     }).join('');
   });
   const text = lines.join('\n');
-  const sentences = lines.flatMap((line) => sentencePieces(line).filter((piece) => piece.trim() !== ''));
+  const sentences = lines.flatMap((line, at) => (table.settled.has(at) ? [] : sentencePieces(line).filter((piece) => piece.trim() !== '')));
   const foreign = sentences.map(claimInRussian);
-  const said = sentences.map((s, i) => (table.settled.has(s) ? '' : foreign[i]?.text ?? s));
+  const said = sentences.map((s, i) => foreign[i]?.text ?? s);
   const silent = !said.some((s) => seatClaims(s).length > 0);
   // Не по-русски оборотов известно меньше: слово о местах без понятого утверждения — уже повод для строки.
-  const hint = said.some(seatsLeftToOperator) ? -1
-    : said.findIndex((s, i) => seatHint(s, evidence, silent) || (foreign[i] && /(?<![а-яё])мест/i.test(s) && seatClaims(s).length === 0));
+  // Судим слова модели: наша строка «наличие мест не подтверждаю» об одном дне за «запись открыта» на другой не отвечает.
+  const named = answer.split('\n').flatMap(sentencePieces).some((s) => seatsLeftToOperator(claimInRussian(s)?.text ?? s));
+  const hint = named ? -1
+    : said.findIndex((s, i) => !seatsLeftToOperator(s) && (seatHint(s, evidence, silent) || (foreign[i] && /(?<![а-яё])мест/i.test(s) && seatClaims(s).length === 0)));
   return { text: hint >= 0 ? `${text.trimEnd()}\n\n${SEATS_NOTE[foreign[hint]?.lang ?? 'ru']}` : text, removed };
 }
 

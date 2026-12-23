@@ -122,7 +122,7 @@ describe('guardOfferClaims', () => {
     // Прочитанная сумма рядом за непрочитанную не отвечает: «обед стоит 90» сверить не с чем.
     for (const claim of ['Тур стоит 15 000 ₽, обед стоит 90.', 'Обед стоит 90, тур стоит 15 000 ₽.', 'Тур стоит 15 000 ₽ и обед стоит 90.', 'Тур стоит 15 000 ₽ (обед стоит 90).'])
       expect(guardOfferClaims(claim, runs).text, claim).toBe('Цену не подтверждаю, данных нет — уточнит оператор.');
-    for (const claim of ['Тур стоит 15 000 ₽, евро не принимают.', 'Тур стоит 15 000 ₽ и длится 3 дня.', 'Тур стоит 15 000 ₽, цена указана в рублях.']) expect(guardOfferClaims(claim, runs).text, claim).toBe(claim);
+    for (const claim of ['Тур стоит 15 000 ₽, евро не принимают.', 'Тур стоит 15 000 ₽ и длится 3 дня.', 'Тур стоит 15 000 ₽, дорога стоит 30 минут.', 'Тур стоит 15 000 ₽, цена указана в рублях.']) expect(guardOfferClaims(claim, runs).text, claim).toBe(claim);
     for (const claim of ['Цена 15 000 долл.', 'Цена 15 000 долларов.', 'Депозит 15 000 у.е.', 'Цена 15 000 тенге.', 'Цена 15 000 иен.', 'Цена 15 000 £.']) expect(guardOfferClaims(claim, runs).text, claim).toContain(OFFER_HONEST_LINE);
     expect(guardOfferClaims('Цена 100 долл.', [{ name: 't', producedData: true, output: 'цена 100 USD' }]).text).toBe('Цена 100 долл.');
     // Валюта — часть суммы: рубли из вывода доллары не подтверждают.
@@ -247,8 +247,22 @@ describe('guardOfferClaims: строка рядом с цифрой, без ло
     expect(guard([...HEAD, '| Горячие источники | **4** |'], 'Мест: 5').text).toContain('| Горячие источники | уточнит оператор |');
     // Под шапкой не число — что там, проверка не знает: строка об операторе остаётся.
     expect(guard([...HEAD, '| Горячие источники | мало |'], 'Расписания в системе нет').text).toContain(OFFER_SEATS_NOTE);
+    // Две таблицы с одной шапкой отвечают каждая за себя.
+    for (const rows of [['мало', 'нет'], ['нет', 'мало']]) expect(guard([...HEAD, `| А | ${rows[0]} |`, '', ...HEAD, `| Б | ${rows[1]} |`], 'Мест: нет свободных').text).toContain(OFFER_SEATS_NOTE);
     // После таблицы шапка больше не действует.
     same([...HEAD, '| Горелый | 5 |', '', '| Тур | Дней |', '|---|---|', '| Горелый | 4 |'], 'Мест: 5');
+  });
+
+
+  it('своя честная строка об одном дне не снимает оговорку с другого', () => {
+    const NONE = [{ name: 'get_tours', producedData: true, output: 'ID7: "Горячие источники" | Мест: нет свободных' }];
+    const guarded = guardOfferClaims('На 27 декабря есть места. На 28 декабря запись открыта.', NONE).text;
+    expect(guarded).toContain('наличие мест не подтверждаю');
+    expect(guarded).toContain(OFFER_SEATS_NOTE);
+    // Одна честная строка второй такой же не требует; слова модели об операторе — тоже.
+    expect(guardOfferClaims('На 27 декабря есть места.', NONE).text).not.toContain(OFFER_SEATS_NOTE);
+    expect(guardOfferClaims('5 seats left on December 27.', NONE).text).toBe('Seat availability not confirmed by our data, the operator will confirm.');
+    expect(guardOfferClaims('На 28 декабря запись открыта. Наличие мест подтвердит оператор.', NONE).text).not.toContain(OFFER_SEATS_NOTE);
   });
 
 });
