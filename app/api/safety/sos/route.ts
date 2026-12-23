@@ -69,8 +69,11 @@ export async function POST(request: NextRequest) {
   // Повтор судится по человеку, а не по адресу, — правило в ./repeat. 429 телефон
   // читает как «уже принят» и сигнал стирает, поэтому он только для повтора;
   // потолок на адрес отвечает 503, и сигнал остаётся в очереди телефона.
+  const finalSource = source ?? 'direct';
   const sender = userId ?? ip;
-  const person = { name: tourist_name, phone: tourist_phone, message, emergencyType: emergency_type, point, userAgent, lost };
+  const person = {
+    name: tourist_name, phone: tourist_phone, message, emergencyType: emergency_type, point, userAgent, source: finalSource, lost,
+  };
   const verdict = judgeRepeat(sender, person);
   if (verdict === 'repeat') {
     return NextResponse.json(
@@ -87,7 +90,6 @@ export async function POST(request: NextRequest) {
   }
 
   const { lat: finalLat, lng: finalLng } = point;
-  const finalSource = source ?? 'direct';
 
   // Что известно об ИСТОЧНИКЕ сигнала. Приём это не меняет ни в одном
   // случае: сигнал принимается, пишется и уходит в канал одинаково. Меняется

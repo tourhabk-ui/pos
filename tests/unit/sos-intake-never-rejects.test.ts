@@ -236,6 +236,13 @@ describe('повтор судится по человеку, а не по адр
     expect(await fromOneAddress([{ tourist_phone: ['+7914'] }, { tourist_phone: true }])).toEqual(BOTH);
   });
 
+  it('передал SOS соседа, потом нажал сам — доходят оба, и в обратном порядке', async () => {
+    const forNeighbour = { ...EMPTY, source: 'mesh_relay', relayed_by: 'мой-телефон' };
+    expect(await fromOneAddress([forNeighbour, EMPTY])).toEqual(BOTH);
+    expect(await fromOneAddress([EMPTY, forNeighbour])).toEqual(BOTH);
+    expect(await fromOneAddress([forNeighbour, forNeighbour])).toEqual(ONE);
+  });
+
   it('повтор того же человека — 429 и без второй тревоги: и точный, и с дрожанием GPS, и тем же номером иначе', async () => {
     expect(await fromOneAddress([GOOD, GOOD])).toEqual(ONE);
     expect(await fromOneAddress([EMPTY, EMPTY])).toEqual(ONE);
@@ -276,6 +283,19 @@ describe('повтор судится по человеку, а не по адр
     expect(await fromOneAddress([GOOD])).toEqual({ statuses: [200], recorded: 1 });
     // Тот же аккаунт с другого адреса — всё тот же человек.
     expect(await fromOneAddress([GOOD])).toEqual({ statuses: [429], recorded: 0 });
+  });
+
+  it('что бы отправитель ни менял в теле и заголовках, больше 30 тревог с адреса не пройдёт', async () => {
+    const n = (i: number) => `№${i}`;
+    const tricks: Array<(i: number) => unknown> = [
+      (i) => ({ ...GOOD, message: n(i) }), (i) => ({ ...GOOD, emergency_type: n(i) }), (i) => ({ ...GOOD, lat: -80 + i }),
+      (i) => ({ ...GOOD, accuracy: n(i) }), (i) => ({ ...GOOD, sessionId: n(i) }), (i) => ({ ...GOOD, tourist_phone: String(i) }),
+    ];
+    for (const [k, trick] of tricks.entries()) {
+      expect((await fromOneAddress(Array.from({ length: 40 }, (_, i) => trick(i)))).recorded, String(k)).toBeLessThanOrEqual(30);
+    }
+    const agents = Array.from({ length: 40 }, (_, i) => `bot ${i}`);
+    expect((await fromOneAddress(agents.map(() => GOOD), agents)).recorded).toBe(30);
   });
 
   it('потолок — 30 разных сигналов с адреса: 31-й получает 503, и телефон его хранит, а не стирает', async () => {
