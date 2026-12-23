@@ -111,6 +111,17 @@ describe('guardOfferClaims', () => {
       expect(guardOfferClaims(claim, runs).text.toLowerCase(), claim).toContain(OFFER_HONEST_LINE);
     }
     for (const claim of ['Для детей 15 000.', '15 000 для детей.', 'Для детей 500 метров по тропе.', 'Трансфер 300 км.', 'Дети 2015 года рождения едут бесплатно.', 'Билет 1200-й.']) expect(guardOfferClaims(claim, runs).text, claim).toBe(claim);
+    // Сумму, которую не прочесть, подтвердить нечем, даже если другая сумма в выводе есть.
+    for (const claim of ['Цена 2 млн ₽.', 'Цена 2 миллиона рублей.', 'Тур — 2 млн ₽.', 'Тур стоит 15 000 ₽, вертолёт — 2 млн ₽.', 'Цена — пять тысяч.', 'Стоит девять тысяч рублей.', 'Тур — девять тысяч рублей.', 'Тур стоит 90.', 'Цена — пятьсот рублей.', 'Цена двести евро.', 'Цена 20к.', 'Тур — 20 т.р.', 'Тур — 20 т. р.', 'Тур 20 тыр.'])
+      expect(guardOfferClaims(claim, runs).text, claim).toBe('Цену не подтверждаю, данных нет — уточнит оператор.');
+    const otherSums = [{ name: 't', producedData: true, output: 'взрослым 15 000 ₽, детям 12 000 ₽' }];
+    for (const claim of ['Тур стоит 90.', 'Цена — пять рублей.', 'Цена — пятьдесят евро.', 'Цена 2 млн.']) expect(guardOfferClaims(claim, otherSums).text, claim).toContain(OFFER_HONEST_LINE);
+    for (const claim of ['Подъём 3 тысячи метров, цена указана за человека.', 'Цена в евро не указана.', 'Цена указана в рублях.', 'Извержение длилось тысячи лет.', 'Тур стоит 15 тысяч рублей.']) expect(guardOfferClaims(claim, runs).text, claim).toBe(claim);
+    expect(guardOfferClaims('Тур — 20 000 р. с человека.', runs).text).toContain(OFFER_HONEST_LINE);
+    expect(guardOfferClaims('Тур — 15 000 р. с человека, рейс 2 р. в день.', runs).text).toBe('Тур — 15 000 р. с человека, рейс 2 р. в день.');
+    // Валюта — часть суммы: рубли из вывода доллары не подтверждают.
+    for (const claim of ['Тур стоит 15 000 $ за человека.', 'Цена 15 000 €.', 'Цена 15 000 юаней, 15 000 ¥.', 'Цена 15 000 USD.', 'Цена 15 000 CNY.', 'Цена 15 000 EUR.', 'Цена 15 000 yuan.']) expect(guardOfferClaims(claim, runs).text, claim).toContain(OFFER_HONEST_LINE);
+    expect(guardOfferClaims('Тур стоит 200 $.', [{ name: 't', producedData: true, output: 'цена 200 USD' }]).text).toBe('Тур стоит 200 $.');
     for (const claim of ['От 15 000 до 90 тысяч.', 'Цена 15 000–90 тыс.', 'От 15 000 до 90 тысяч рублей.', 'Цены: 15 000–90 000 ₽.']) expect(guardOfferClaims(claim, runs).text, claim).not.toContain('90');
     for (const claim of ['Лето 2027 — 15 000 ₽.', 'Группа 10 — 15 000 ₽.', 'Выезд 27.12 — 15 000 ₽.', 'Тур за 6–8 часов, 15 000 ₽.']) expect(guardOfferClaims(claim, runs).text, claim).toBe(claim);
     expect(guardOfferClaims('Стоимость 15 000 за человека, 60 000 за группу.', runs).text).not.toContain('60 000');

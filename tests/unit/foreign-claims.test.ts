@@ -42,6 +42,13 @@ describe('цена, места и дорога не по-русски', () => {
     '如果有名额，运营商会确认。',
     '路线长5公里，海拔1500米。',
     'The operator will confirm the seats.',
+    '巴士有17个座位。',
+    '车上座位数：17。',
+    'The helicopter has 17 seats.',
+    'See <a href="/catalog?seats=4&price=9000">the tour</a>.',
+    'Open /catalog?seats=4&price=5000 to see it.',
+    '12月27日有5个座位。',
+    '名额：5。',
   ])('верно — цело: %s', (claim) => {
     expect(guardOfferClaims(claim, run(FIVE)).text).toBe(claim);
   });
@@ -49,6 +56,33 @@ describe('цена, места и дорога не по-русски', () => {
   it.each([
     'There are 5 seats available on December 28.',
     'There are seats on Dec. 28.',
+    '价格9000卢布，8 seats left。',
+    '价格9000卢布，sold out。',
+    '12月27日名额没有了。',
+    '名额没了。',
+    'Seats are unavailable on December 27.',
+    'Seats on December 27 are unavailable.',
+    'The tour is already full.',
+    'There are none left.',
+    'We ran out of seats.',
+    'We still have room for 8 more people.',
+    'The price is 2 million rubles.',
+    'It costs nine thousand rubles.',
+    '9,000 dollars per person.',
+    '9,000 euros per person.',
+    '价格0.9万元。',
+    '价格9000元。',
+    '价格9000美元。',
+    'The price is $9,000.',
+    '9,000 EUR per person.',
+    'The helicopter tour has 8 seats on December 27.',
+    'The jeep is ready, 8 seats on December 27.',
+    'The boat has 8 seats on December 27.',
+    'The helicopter tour has 8 seats.',
+    'The boat leaves on December 27 and has 8 seats.',
+    '直升机游还有8个座位。',
+    '12月27日有8个座位。',
+    '车上还剩8个座位。',
     'Free seats: 4.',
     'Seats in January are available.',
     'Spots are no longer available on December 27.',
@@ -106,6 +140,13 @@ describe('цена, места и дорога не по-русски', () => {
       expect(guardOfferClaims(claim, null, tours).text, claim).toMatch(HONEST);
     for (const listed of ['- "Горячие источники" costs 9,000 RUB per person.', '  2. "Горячие источники" costs 9,000 RUB per person.', 'Hi! "Горячие источники" costs 9,000 RUB per person.'])
       expect(guardOfferClaims(listed, null, tours).text).toBe(listed);
+    expect(guardOfferClaims('"Горячие источники" costs $9,000 per person.', null, tours).text).toMatch(HONEST);
+    expect(guardOfferClaims('- <a href="/catalog/tours/7">Hot springs</a> — 15,000 RUB.', run(FIVE)).text).toBe('- <a href="/catalog/tours/7">Hot springs</a> — price not confirmed by our data, the operator will confirm.');
+    // Обещание в кавычках или в тексте ссылки — не название: его не оставляем.
+    expect(guardOfferClaims('"8 seats left" — book now.', run(FIVE)).text).toBe('Seat availability not confirmed by our data, the operator will confirm.');
+    expect(guardOfferClaims('- [Only 8,000 RUB](https://vedarai.ru/tours) per person.', run(FIVE)).text).toBe('- Price not confirmed by our data, the operator will confirm.');
+    for (const [name, claim] of [['Есть места', '«Есть места» — 8,000 RUB.'], ['Seats available', '"Seats available" — 8,000 RUB.'], ['8000', '"Всего 8000" — 15,000 RUB.']] as const)
+      expect(guardOfferClaims(claim, run(FIVE)).text, claim).not.toContain(name);
     const two = [...tours, { id: '8', title: 'Вулкан Горелый', price: { amount: 12000, unit: 'per_person', each: null } }];
     expect(guardOfferClaims('"Вулкан Горелый" costs 9,000 RUB per person.', null, two).text).toMatch(HONEST);
     expect(guardOfferClaims('"Горячие источники" and "Вулкан Горелый" cost 9,000 RUB per person.', null, two).text).toMatch(HONEST);
@@ -113,7 +154,10 @@ describe('цена, места и дорога не по-русски', () => {
 
   it('места названы словами, которых проверка не знает, — строка об операторе на языке ответа', () => {
     expect(guardOfferClaims('Good news about the seats for your group.', run(NONE)).text).toContain(SEATS_NOTE.en);
+    expect(guardOfferClaims('Good news about the seats for your group.', run(FIVE)).text).toContain(SEATS_NOTE.en);
+    expect(guardOfferClaims('名额很紧张。', run(FIVE)).text).toContain(SEATS_NOTE.zh);
     expect(OFFER_SEATS_NOTE).toBe(SEATS_NOTE.ru);
+    expect(guardOfferClaims('See <a href="/prices">our page</a>.', null).text).toBe('See <a href="/prices">our page</a>.');
   });
 
   // Словарь: каждая строка — своё правило. Дальше судят русские обороты, у них свои тесты.
@@ -176,6 +220,14 @@ describe('цена, места и дорога не по-русски', () => {
     ['名额已满。', 'мест нет .'],
     ['名额充足。', 'есть свободные места .'],
     ['一人9000卢布。', 'за человека 9000 ₽ .'],
+    ['价格9000美元。', 'цена 9000 $ .'],
+    ['售价1.5万元。', 'цена 15000 ¥ .'],
+    ['巴士有17个座位。', '巴士有 17 сидений .'],
+    ['座位数：17，船。', '17 свободных мест , 船.'],
+    ['有五个座位。', '有 5 свободных мест .'],
+    ['座位还剩5个。', 'свободных мест: 5 个.'],
+    ['5个空余座位。', '5 свободных мест .'],
+    ['5个余位。', '5 свободных мест .'],
   ])('%s', (claim, russian) => {
     expect(claimInRussian(claim)?.text).toBe(russian);
   });

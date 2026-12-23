@@ -31,8 +31,8 @@ const OPEN = '(?:free|available|open|vacant|remaining|left|unsold|spare)';
 const BE = '(?:(?:is|are|’s|\'s|\'re|’re)\\s+)?(?:(?:still|currently|now|also|only|just)\\s+)*';
 const MANY = '(?:(?:some|(?:a\\s+)?few|a\\s+couple\\s+of|several|plenty\\s+of|enough|many|(?:a\\s+)?lots?\\s+of|more|just|only|still|the|all)\\s+)*';
 const COUNT = '(\\d{1,4})(?:\\s*(?:-|–|to|of|out\\s+of)\\s*\\d{1,4})?';
-/** «The bus has 17 seats» — вместимость. */
-const VEHICLE_RE = /\b(?:bus|minibus|van|minivan|car|vehicle|boat|helicopter|jeep|suv|cabin|seater|truck|capacity)\b[^.;,]*$/i;
+/** «The bus has 17 seats», «巴士有17个座位» — вместимость; «The jeep tour on December 27: 5 seats» — места в туре. */
+const VEHICLE_RE = /(?:\b(?:bus|minibus|van|minivan|car|vehicle|boat|helicopter|jeep|suv|cabin|seater|truck|capacity)\b(?!\s+(?:tour|trip|ride|excursion))|(?:巴士|大巴|中巴|车|直升机|船|艇|载客|容量)(?!游|团|之旅))(?:(?!\sна\s\d|завтра|сегодня|выходные|любую)[^.;,。，；])*$/i;
 const NONE = ' мест нет ';
 const SOME = ' есть свободные места ';
 
@@ -59,12 +59,15 @@ const ENGLISH: readonly Rule[] = [
   [new RegExp(`\\bno\\s+(?:${OPEN})\\s+${SPOT}\\b|\\bno\\s+availability\\b|\\b(?:sold\\s+out|fully\\s+booked|booked\\s+(?:up|out|solid))\\b`, 'gi'), NONE],
   [new RegExp(`\\b(?:are|is|do|does)(?:\\s+not|n['’]t)\\s+(?:have\\s+)?any\\s+(?:more\\s+)?(?:${OPEN}\\s+)?(?:${SEAT}|${SPOT})\\b(?:\\s+${BE}${OPEN}\\b)?`, 'gi'), NONE],
   [new RegExp(`\\b(?:${SEAT}|${SPOT})\\s+(?:are|is)(?:\\s+(?:not|no\\s+longer)|n['’]t)\\s+(?:any\\s+more\\s+)?${OPEN}\\b`, 'gi'), NONE],
-  [new RegExp(`\\b(?:all\\s+)?(?:${SEAT}|${SPOT})\\s+(?:are\\s+|have\\s+been\\s+)?(?:all\\s+)?(?:taken|gone|booked|sold)\\b`, 'gi'), NONE],
+  [new RegExp(`\\b(?:all\\s+)?(?:${SEAT}|${SPOT})\\s+(?:are\\s+|is\\s+|have\\s+been\\s+)?(?:all\\s+|already\\s+|currently\\s+)*(?:taken|gone|booked|sold|unavailable|full)\\b`, 'gi'), NONE],
+  [new RegExp(`\\b(?:ran|run|running|are|is|’re|'re)\\s+out\\s+of\\s+(?:${SEAT}|${SPOT})\\b|\\bnone\\s+(?:are\\s+)?(?:left|available|remaining)\\b|\\b(?:tour|trip|group|date|departure|excursion)\\s+is\\s+(?:already\\s+|now\\s+)?(?:full|booked)\\b`, 'gi'), NONE],
   // Сколько мест
   [new RegExp(`\\b(?:${OPEN}\\s+(?:${SEAT}|${SPOT})|${SEAT}(?:\\s+${OPEN})?|${SPOT}\\s+${OPEN})\\s*(?:[:=—–-]|\\bis\\b|\\bare\\b)\\s*${COUNT}(?!\\d|\\.\\d)`, 'gi'), ' свободных мест: $1 '],
   [new RegExp(`\\b${COUNT}\\s+(?:more\\s+)?(?:${OPEN}\\s+(?:${SEAT}|${SPOT})|(?:${SEAT}|${SPOT})\\s+${BE}${OPEN})\\b`, 'gi'), ' $1 свободных мест '],
   [new RegExp(`\\b${COUNT}\\s+${SEAT}\\b`, 'gi'), '$1 seats '],
   [new RegExp(`\\b${COUNT}\\s+(?:more\\s+)?(?:left|remaining|available)\\b`, 'gi'), ' свободно $1 '],
+  // «There's room for 5 more people»
+  [/\b(?:room|space)\s+for\s+(\d{1,4})(?:\s+(?:more|people|persons?|guests?))*\b/gi, ' $1 свободных мест '],
   // Места есть
   [new RegExp(`\\b(?:there\\s+(?:is|are)\\s+|(?:has|have|got|with)\\s+)?${MANY}(?:${OPEN}\\s+(?:${SEAT}|${SPOT})|(?:${SEAT}|${SPOT})\\s+${BE}${OPEN})\\b`, 'gi'), SOME],
   [new RegExp(`\\b(?:there\\s+(?:is|are)|(?:has|have|got))\\s+${MANY}(?:${SEAT}|availability)\\b`, 'gi'), SOME],
@@ -72,7 +75,7 @@ const ENGLISH: readonly Rule[] = [
   // Деньги
   [/\b(?:rub|rur)\s*(?=\d)|(?<![\w])₽\s*(?=\d)/gi, ' рублей '],
   [/ рублей (\d[\d\s]*\d|\d)/g, ' $1 ₽ '], [/([$€¥])\s*(\d[\d\s]*\d|\d)/g, ' $2 $1 '],
-  [/(\d)\s*(?:roubles?|rubles?|rub|rur)\b/gi, '$1 ₽ '], [/(\d)\s*k\b/gi, '$1 тысяч '],
+  [/(\d)\s*(?:roubles?|rubles?|rub|rur)\b/gi, '$1 ₽ '], [/(\d)\s*k\b/gi, '$1 тысяч '], [/\b(?:million|mln)\b/gi, ' млн '], [/\bthousand\b/gi, ' тысяч '], [/\b(?:roubles?|rubles?|rub)\b/gi, ' рублей '], [/(\d)\s*(?:usd|dollars?)\b/gi, '$1 $$ '], [/(\d)\s*(?:eur|euros?)\b/gi, '$1 € '],
   [/\b(?:starting|starts?)\s+(?:at|from)\s+(?=\d)|\bfrom\s+(?=\d)/gi, ' от '], [/(\d(?:\s*(?:₽|тысяч))?)\s+to\s+(?=\d)/gi, '$1 до '],
   [/\b(?:prices?|costs?|fees?|rates?)\s+(?:is|are|will\s+be)?\s*(?:lower|cheaper)\b|\bcheaper\b/gi, ' цена ниже '],
   [/\b(?:prices?|fees?|(?:the|total)\s+cost)\b(?:\s+(?:is|are|will\s+be)\b)?/gi, ' цена '], [/\b(?:costs?|priced\s+at)\b/gi, ' стоит '],
@@ -86,6 +89,8 @@ const ENGLISH: readonly Rule[] = [
 ];
 
 const SEAT_ZH = '(?:名额|空位|余位|座位|位子|席位|空席)';
+/** Эти слова — только о свободных местах; 座位 — и о креслах автобуса. */
+const FREE_ZH = '(?:名额|空位|余位|空席)';
 const NUM_ZH = `(\\d{1,4}|[${DIGITS_ZH}两]{1,3})`;
 /** «十二» — 12, «两» — 2. */
 const numberZh = (word: string): string => {
@@ -103,13 +108,15 @@ const CHINESE: readonly Rule[] = [
   [/后天/g, ' послезавтра '], [/明天/g, ' завтра '], [/今天/g, ' сегодня '], [/周末/g, ' на выходные '],
   [/(每个?)?(?:周|星期|礼拜)([一二三四五六日天])/g, (_, every, d) => ` ${every ? 'в любую' : 'в'} ${DAYS_ON[DAYS_ZH.indexOf(d === '天' ? '日' : d!)]} `],
   [/(?:由|需|须|请|向|以|与)?(?:当地)?运营商[^，。,；;]{0,4}(?:确认|核实|答复|咨询)(?:为准)?/g, ' подтвердит оператор '], [/如果|若|是否/g, ' если '],
-  [new RegExp(`(?:没有|暂无|已无|无|没)(?:任何|剩余|可用|空余|更多|多余|的)*${SEAT_ZH}(?:了)?|${SEAT_ZH}(?:都)?(?:已经?|全部)*(?:被)?(?:满|售罄|售完|用完|订满|约满|订完|抢光)(?:了)?|满员|已满|售罄|订满|约满`, 'g'), NONE],
-  [new RegExp(`${SEAT_ZH}(?:数量?)?\\s*(?:还剩|剩余|仅剩|只剩|还有|剩|有|为)?\\s*[:：]?\\s*${NUM_ZH}`, 'g'), (_, n) => ` свободных мест: ${numberZh(n!)} `],
-  [new RegExp(`${NUM_ZH}\\s*(?:个|位)?\\s*(?:空余|剩余|可用|可预订|空)?的?\\s*${SEAT_ZH}`, 'g'), (_, n) => ` ${numberZh(n!)} свободных мест `],
+  [new RegExp(`(?:没有|暂无|已无|无|没)(?:任何|剩余|可用|空余|更多|多余|的)*${SEAT_ZH}(?:了)?|${SEAT_ZH}(?:都)?(?:已经?|全部)*(?:被)?(?:没有了?|没了|不足|不够|满|售罄|售完|用完|订满|约满|订完|抢光)(?:了)?|满员|已满|售罄|订满|约满`, 'g'), NONE],
+  [new RegExp(`${SEAT_ZH}(?:数量?)?\\s*(?:还剩|剩余|仅剩|只剩|还有|剩)\\s*[:：]?\\s*${NUM_ZH}|${FREE_ZH}(?:数量?)?\\s*(?:有|为)?\\s*[:：]?\\s*${NUM_ZH}`, 'g'), (_, a, b) => ` свободных мест: ${numberZh(a ?? b!)} `],
+  [new RegExp(`(?:还剩|还有|仅剩|只剩|剩余|尚有|剩)\\s*${NUM_ZH}\\s*(?:个|位)?\\s*的?\\s*${SEAT_ZH}|${NUM_ZH}\\s*(?:个|位)?\\s*(?:(?:空余|剩余|可用|可预订|空)的?\\s*${SEAT_ZH}|${FREE_ZH})`, 'g'), (_, a, b) => ` ${numberZh(a ?? b!)} свободных мест `],
+  [new RegExp(`${NUM_ZH}\\s*(?:个|位)?\\s*${SEAT_ZH}`, 'g'), (_, n) => ` ${numberZh(n!)} seats `],
+  [new RegExp(`${SEAT_ZH}(?:数量?)?\\s*(?:有|为)?\\s*[:：]?\\s*${NUM_ZH}`, 'g'), (_, n) => ` ${numberZh(n!)} seats `],
   [new RegExp(`(?:还剩|仅剩|只剩|剩余|剩下|剩)\\s*${NUM_ZH}\\s*(?:个|位|席)`, 'g'), (_, n) => ` свободно ${numberZh(n!)} `],
   [new RegExp(`(?:还有|尚有|仍有|有)(?:一些|几个|少量|充足|足够|空余|剩余|可用|的)*${SEAT_ZH}|${SEAT_ZH}(?:很|还)?(?:充足|足够|充裕|可预订|很多)`, 'g'), SOME],
   [new RegExp(SEAT_ZH, 'g'), ' наличие мест '],
-  [/(\d+(?:\.\d+)?)\s*万\s*(?:卢布|₽)?/g, (_, n) => ` ${Math.round(Number(n) * 10000)} ₽ `], [/(\d)\s*(?:卢布|盧布)/g, '$1 ₽ '], [/(\d)\s*(?:元|人民币)/g, '$1 ¥ '],
+  [/(\d+(?:\.\d+)?)\s*万\s*(元|人民币|美元)?\s*(?:卢布|₽)?/g, (_, n, money) => ` ${Math.round(Number(n) * 10000)} ${!money ? '₽' : money === '美元' ? '$' : '¥'} `], [/(\d)\s*美元/g, '$1 $$ '], [/(\d)\s*(?:卢布|盧布)/g, '$1 ₽ '], [/(\d)\s*(?:元|人民币)/g, '$1 ¥ '],
   [/(?:价格|费用|售价|票价|团费|价钱)(?:是|为)?/g, ' цена '], [/每人|\/\s*人|一人/g, ' за человека '], [/儿童|孩子|小孩/g, ' детям '], [/成人|大人/g, ' взрослым '],
   [/(\d)\s*(?:公里|千米)/g, '$1 км '], [/(\d)\s*米/g, '$1 метров '], [/(\d)\s*岁/g, '$1 лет '], [/(\d)\s*天/g, '$1 дней '], [/(\d)\s*(?:个)?小时/g, '$1 часов '], [/(\d)\s*(?:人|位)/g, '$1 человек '],
   [/(道路|公路|垭口|山口|路线)[^，。,；;]{0,4}?(开放|通行|通车|关闭|封闭)/g,
@@ -120,25 +127,27 @@ const CHINESE: readonly Rule[] = [
 /** Есть ли в предложении слова о местах, цене или дороге на этом языке. */
 const SPEAKS: ReadonlyArray<readonly [ClaimLang, RegExp, readonly Rule[]]> = [
   ['zh', new RegExp(`${SEAT_ZH}|满员|已满|售罄|订满|约满|剩|卢布|\\d\\s*(?:元|万)|价格|费用|售价|票价|团费|价钱|(?:路|口|路线)[^，。]{0,4}(?:开放|通行|通车|关闭|封闭)`), CHINESE],
-  ['en', new RegExp(`\\b(?:${SEAT}|${SPOT}\\s+(?:${BE}|(?:are|is)(?:\\s+not|n['’]t|\\s+no\\s+longer)\\s+)${OPEN}|${OPEN}\\s+${SPOT}|${SPOT}\\s+(?:are\\s+)?(?:all\\s+)?(?:taken|gone|sold)|sold\\s+out|(?:fully\\s+)?booked|availability|\\d+\\s+(?:more\\s+)?(?:left|remaining|available)|prices?|priced|costs?|fees?|rates?|cheaper|r(?:o)?ubles?|rub|rur|per\\s+(?:person|adult|group))\\b|\\d\\s*(?:rub|roubles?|rubles?)\\b|(?<!\\d\\s?)[₽$€¥]\\s*\\d|\\b(?:road|highway|pass|trail|route)\\s+(?:is|are)\\s`, 'i'), ENGLISH],
+  ['en', new RegExp(`\\b(?:${SEAT}|${SPOT}\\s+(?:${BE}|(?:are|is)(?:\\s+not|n['’]t|\\s+no\\s+longer)\\s+)${OPEN}|${OPEN}\\s+${SPOT}|${SPOT}\\s+(?:are\\s+)?(?:all\\s+)?(?:taken|gone|sold|unavailable)|none\\s+(?:are\\s+)?(?:left|available|remaining)|(?:tour|trip|group|date|departure|excursion)\\s+is\\s+(?:already\\s+|now\\s+)?full|out\\s+of\\s+${SPOT}|sold\\s+out|(?:fully\\s+)?booked|availability|\\d+\\s+(?:more\\s+)?(?:left|remaining|available)|prices?|priced|costs?|fees?|rates?|cheaper|r(?:o)?ubles?|rub|rur|per\\s+(?:person|adult|group))\\b|\\d\\s*(?:rub|roubles?|rubles?)\\b|\\b(?:room|space)\\s+for\\s+\\d|(?<!\\d\\s?)[₽$€¥]\\s*\\d|\\b(?:road|highway|pass|trail|route)\\s+(?:is|are)\\s`, 'i'), ENGLISH],
 ];
 
 /** Адрес ссылки — не речь: «?from=5000» цены не называет. */
-const ADDRESS_RE = /\]\([^)\s]*\)|https?:\/\/[^\s)\]]+/g;
+const ADDRESS_RE = /\]\([^)\s]*\)|<\/?a(?:\s[^<>]*)?>|https?:\/\/[^\s)\]]+|(?<![\w/])\/[\w/.-]*\?[^\s)\]"'<>]+/g;
 
 /** Предложение, в котором слова о местах, цене и дороге стали русскими; их нет — `null`. */
 export function claimInRussian(sentence: string): RussianClaim | null {
   const said = sentence.replace(ADDRESS_RE, ' ');
-  const found = SPEAKS.find(([, speaks]) => speaks.test(said));
-  if (!found) return null;
-  const [lang, , rules] = found;
+  // «价格9000卢布, 5 seats left» — два языка в одном предложении: нужны оба словаря.
+  const found = SPEAKS.filter(([, speaks]) => speaks.test(said));
+  if (found.length === 0) return null;
+  const lang = found[0]![0];
   let text = said;
-  for (const [re, to] of rules) text = typeof to === 'string' ? text.replace(re, to) : text.replace(re, to);
+  for (const [re, to] of found.flatMap(([, , rules]) => rules)) text = typeof to === 'string' ? text.replace(re, to) : text.replace(re, to);
   // «The bus has 17 seats» — вместимость, «5 seats on 27 December» — места в туре.
-  text = text.replace(/(\d{1,4}) seats /g, (_, n: string, at: number, all: string) => (VEHICLE_RE.test(all.slice(Math.max(0, at - 80), at)) ? ` ${n} сидений ` : ` ${n} свободных мест `))
+  text = text.replace(/(\d{1,4}) seats (?!\s*(?:на\s\d|завтра|сегодня|в\s(?:любую\s)?[а-яё]+[уеик]\s))/g, (_, n: string, at: number, all: string) => (VEHICLE_RE.test(all.slice(Math.max(0, at - 80), at)) ? ` ${n} сидений ` : ` ${n} свободных мест `))
+    .replace(/(\d{1,4}) seats /g, ' $1 свободных мест ')
     .replace(/\b(?:seats?|slots?)\b/gi, ' места ')
     // «Seats in December are available»: между словами — дата.
-    .replace(/места ([^.;!?]{1,40}?)\s(?:are|is)\s+(?:not|no\s+longer)\s+(?:available|free|left|open)\b/gi, 'мест $1 нет ')
+    .replace(/места ([^.;!?]{1,40}?)\s(?:are|is)\s+(?:(?:not|no\s+longer)\s+(?:available|free|left|open)|unavailable|full)\b/gi, 'мест $1 нет ')
     .replace(/(места [^.;!?]{1,40}?)\s(?:are|is)\s+(?:still\s+|also\s+)?(?:available|free|left|open)\b/gi, '$1 есть ');
   const letters = (re: RegExp): number => said.replace(/["«“][^"»”]*["»”]|\[[^\]]*\]/g, ' ').match(re)?.length ?? 0;
   const mostlyRussian = letters(/[а-яё]/gi) > letters(/[a-z\u4e00-\u9fff]/gi);
@@ -161,14 +170,16 @@ export const SEATS_NOTE: Readonly<Record<ClaimLang, string>> = {
   ru: 'Есть ли свободные места, подтвердит оператор.', en: 'The operator will confirm whether seats are available.', zh: '是否有余位，请以运营商确认为准。',
 };
 /** Начало предложения, которое остаётся: знак списка и название тура со ссылкой. */
-const LEAD_RE = /^\s*(?:[-•*]\s+|\d{1,2}[.)]\s+)?(?:\[[^\]\n]*\]\([^)\s]*\)|"[^"\n]*"|«[^»\n]*»|“[^”\n]*”)?/;
+const LEAD_RE = /^(\s*(?:[-•*]\s+|\d{1,2}[.)]\s+)?)(\[[^\]\n]*\]\([^)\s]*\)|<a\s[^<>]*>[^<\n]*<\/a>|"[^"\n]*"|«[^»\n]*»|“[^”\n]*”)?/;
 
 /** Неподтверждённое предложение: название остаётся, а о цене и местах сказано честно. */
-export function honestForeignLine(sentence: string, lang: ClaimLang, bad: Unbacked): string {
-  const lead = LEAD_RE.exec(sentence)![0].trimEnd();
+export function honestForeignLine(sentence: string, lang: ClaimLang, bad: Unbacked, harmless: (name: string) => boolean): string {
+  // «"5 seats left" — book now»: в кавычках стоит само обещание — его не оставляем.
+  const [whole, mark = '', name = ''] = LEAD_RE.exec(sentence)!;
+  const lead = (name === '' || harmless(name.replace(ADDRESS_RE, ' ')) ? whole : mark).trimEnd();
   const names = (['price', 'seats', 'road'] as const).filter((k) => bad[k]).map((k) => NAMES[lang][k]).join(JOINT[lang]);
   const line = lang === 'ru' ? `${names} не подтверждаю, данных нет — уточнит оператор.`
     : lang === 'en' ? `${names} not confirmed by our data, the operator will confirm.` : `${names}暂无数据证实，请以运营商确认为准。`;
-  const named = /[\])"»”]$/.test(lead);
+  const named = /[\])"»”>]$/.test(lead);
   return named ? `${lead} — ${line}` : `${lead}${lead ? ' ' : ''}${line.charAt(0).toUpperCase()}${line.slice(1)}`;
 }
