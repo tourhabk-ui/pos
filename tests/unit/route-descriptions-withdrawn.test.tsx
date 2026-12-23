@@ -45,7 +45,7 @@ beforeEach(() => { poolQuery.mockReset(); dbQuery.mockReset(); });
 const ROOT = process.cwd();
 const SQL = readFileSync(join(ROOT, 'migrations/1261_route_title_only_descriptions_withdrawn.sql'), 'utf-8');
 const BODY = SQL.split('\n').filter((l) => !l.trim().startsWith('--')).join('\n');
-const NOTICE = /Описание этого маршрута было написано не по источникам — мы его убрали и переписываем по\s+справочникам/;
+const NOTICE = /Описание этого маршрута было написано не по источникам — мы его убрали\./;
 
 describe('миграция 1261', () => {
   it('текст переезжает в архив с причиной, а не стирается; ничего не удаляется', () => {
@@ -70,7 +70,9 @@ describe('карточка маршрута', () => {
   it('снятое описание — словами, не тишиной', () => {
     const { container } = render(<RouteDescriptionNotice withdrawn hasDescription={false} />);
     expect(container.textContent).toMatch(NOTICE);
-    expect(container.textContent).toMatch(/Факты ниже — из данных платформы/);
+    expect(container.textContent).toMatch(/Факты на этой странице —\s+из данных платформы/);
+    // Переписывать полторы сотни описаний некому — и не обещаем.
+    expect(container.textContent).not.toMatch(/перепис/);
   });
 
   it('переписанное по источникам — без объяснения; не снятое — тоже', () => {

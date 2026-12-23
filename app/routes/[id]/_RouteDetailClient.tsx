@@ -66,6 +66,7 @@ import { HazardBadgeStrip } from '@/components/shared/HazardBadgeStrip';
 import SafetyWarnings from '@/components/safety/SafetyWarnings';
 import RouteVerdict, { useRouteVerdict } from '@/components/routes/RouteVerdict';
 import RouteDescriptionNotice from '@/components/routes/RouteDescriptionNotice';
+import { routeFactLead } from '@/lib/routes/fact-lead';
 import { verdictInlineNote, verdictLook } from '@/lib/routes/verdict-presentation';
 import { routeCardVerdict, routePlaceAlerts, kmWords } from '@/lib/routes/route-card-status';
 import { routeFactCells } from '@/lib/routes/route-facts-grid';
@@ -750,6 +751,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
         cardMapMarkers: [] as MapMarker[],
         approachCaption: null as string | null,
         hiddenCaption: null as string | null,
+        lineMismatch: false,
       };
     }
     // Трек для карты: серверный GPS-трек, при его отсутствии — линия по
@@ -812,6 +814,8 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
      * сама, как только сойдётся с местом.
      */
     const lineHidden = ownership?.verdict === 'unclear';
+    // Линия проходит мимо места: её высоты словами маршруту не приписываем.
+    const lineMismatch = ownership?.verdict === 'foreign' || (lineHidden && ownership?.nearestKm != null);
     const hiddenCaption = lineHidden && ownership?.nearestKm !== null && ownership !== null
       ? `Линия записана, но проходит в ${kmWords(ownership.nearestKm!)} от самого места — ` +
         'мы не показываем её, пока не проверим на земле. Ориентируйтесь по точкам маршрута.'
@@ -842,7 +846,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
         category: w.locationType ?? 'other',
       })),
     ];
-    return { navWaypoints, trackCoords, mapCenter, cardMapMarkers, track, approachCaption, hiddenCaption };
+    return { navWaypoints, trackCoords, mapCenter, cardMapMarkers, track, approachCaption, hiddenCaption, lineMismatch };
   }, [route, pathWaypoints]);
 
   // Пока грузится полная карточка — то, что сервер уже знает (Н1 аудита SEO).
@@ -960,6 +964,17 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
     : null;
   const placeAlerts = routePlaceAlerts(route.operationalAlerts ?? []);
   const descParagraphs = route.description?.split('\n').filter(p => p.trim()) ?? [];
+  const factLead = descParagraphs.length === 0 ? routeFactLead({
+    title: route.title,
+    cells: factCells,
+    // При длине из паспорта (distanceNote) подъезд в число не входит.
+    lengthWithApproach: mapData.approachCaption != null && !route.distanceNote?.trim(),
+    relief: reliefPoints && !mapData.lineMismatch
+      ? { minM: route.relief?.minM ?? null, maxM: route.relief?.maxM ?? null, byModel: Boolean(route.relief?.elevationSource) }
+      : null,
+    parkName: route.parkName,
+    waypoints: pathWaypoints,
+  }) : null;
 
   return (
     <>
@@ -1192,6 +1207,11 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
           {/* ── Левая колонка ───────────────────────────────────────────────── */}
           <div className="min-w-0 space-y-8 lg:[&_p]:max-w-[80ch]">
 
+            {/* Описания нет — колонку открывают факты маршрута (lib/routes/fact-lead). */}
+            {factLead && (
+              <p className="text-[15px] leading-relaxed text-[var(--text-primary)]" data-route-fact-lead>{factLead}</p>
+            )}
+
             {/* Высотный профиль и покрытие — только реальные данные из трека;
                 где null — блок честно не показывается. График — с 03.10
                 (ReliefChart), только для профиля с реальными высотами. */}
@@ -1243,12 +1263,6 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
                 )}
               </section>
             )}
-
-            {/* Описание снято до переписи по источникам (1261) — сказано словами. */}
-            <RouteDescriptionNotice
-              withdrawn={route.descriptionWithdrawn === true}
-              hasDescription={descParagraphs.length > 0}
-            />
 
             {/* Описание: выжимка сразу, остаток из паспорта — под <details>;
                 голый длинный адрес — короткой подписью (13.12, Эскиз). */}
@@ -1386,6 +1400,13 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
                 </ul>
               </section>
             )}
+
+            {/* Описание снято до переписи по источникам (1261) — сказано словами,
+                после фактов маршрута. */}
+            <RouteDescriptionNotice
+              withdrawn={route.descriptionWithdrawn === true}
+              hasDescription={descParagraphs.length > 0}
+            />
 
             {/* Предупреждение */}
             {(route.dangerLevel === 'high' || route.dangerLevel === 'extreme') && (
