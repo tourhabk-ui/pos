@@ -590,7 +590,7 @@ describe('«статус парка не известен»: слова, сро�
     expect(fn).toMatch(/COALESCE\(bool_or\(park_unknown\), false\) AS park_unknown/);
     const yellow = fn.indexOf("WHEN agg.park_unknown THEN 'yellow:park_unknown'");
     expect(yellow).toBeGreaterThan(0);
-    for (const red of ["WHEN agg.place_severity >= 2 THEN 'red:place_alert'", "WHEN agg.zonal_severity >= 3 THEN 'red:regional_critical'", "WHEN volc.level >= 2 THEN 'red:volcano_kvert'", "WHEN agg.mountain_ban_severity >= 2 THEN 'red:regional_ban'"]) {
+    for (const red of ["WHEN agg.place_severity >= 2 THEN 'red:place_alert'", "WHEN agg.zonal_severity >= 3 THEN 'red:regional_critical'", "WHEN volc.kvert_level >= 2 THEN 'red:volcano_kvert'", "WHEN volc.level >= 2 THEN 'red:volcano_kfegs'", "WHEN agg.mountain_ban_severity >= 2 THEN 'red:regional_ban'"]) {
       expect(fn.indexOf(red), red).toBeGreaterThan(0);
       expect(fn.indexOf(red), red).toBeLessThan(yellow);
     }

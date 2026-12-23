@@ -64,6 +64,7 @@ export const PLACE_STATUS_REASONS = [
   'place_alert',
   'regional_critical',
   'volcano_kvert',
+  'volcano_kfegs',
   'regional_ban',
   'capacity',
   'regional_mchs',
@@ -123,9 +124,9 @@ export function placeDayStatus(rt: PlaceDayInput, now: number = Date.now()): Pla
   }
   const rawReason = isPlaceStatusReason(rt.reason) ? rt.reason : null;
   const reason =
-    rt.status === 'red' && rawReason && (rawReason === 'place_alert' || rawReason === 'regional_critical' || rawReason === 'volcano_kvert' || rawReason === 'regional_ban' || rawReason === 'capacity')
+    rt.status === 'red' && rawReason && (rawReason === 'place_alert' || rawReason === 'regional_critical' || rawReason === 'volcano_kvert' || rawReason === 'volcano_kfegs' || rawReason === 'regional_ban' || rawReason === 'capacity')
       ? rawReason
-      : rt.status === 'yellow' && rawReason && (rawReason === 'capacity' || rawReason === 'volcano_kvert' || rawReason === 'regional_mchs' || rawReason === 'park_season' || rawReason === 'park_unknown')
+      : rt.status === 'yellow' && rawReason && (rawReason === 'capacity' || rawReason === 'volcano_kvert' || rawReason === 'volcano_kfegs' || rawReason === 'regional_mchs' || rawReason === 'park_season' || rawReason === 'park_unknown')
         ? rawReason
         : null;
   if (rt.status === 'yellow' && reason === 'park_season') {
@@ -164,7 +165,7 @@ export interface PlaceStatusFields {
   outside_sources: boolean;
   /**
    * Почему цвет такой, если пересчёт это записал (1461, 1561): `park_season`,
-   * `regional_mchs`, `regional_ban`, `place_alert`, `volcano_kvert`, `regional_critical`,
+   * `regional_mchs`, `regional_ban`, `place_alert`, `volcano_kvert`, `volcano_kfegs` (1570), `regional_critical`,
    * `capacity`, `park_unknown`. null — для green или если причина не записана.
    */
   reason: PlaceStatusReason | null;

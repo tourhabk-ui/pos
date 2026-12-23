@@ -256,7 +256,7 @@ describe('MCP get_guardian_context: structuredContent по своей схеме
 describe('get_guardian_context: причина цвета — весь словарь пересчёта (#4500)', () => {
   /** Цвет, при котором правило карточки сохраняет этот код (placeDayStatus). */
   const COLOUR_OF: Record<PlaceStatusReason, 'red' | 'yellow'> = {
-    place_alert: 'red', regional_critical: 'red', regional_ban: 'red', volcano_kvert: 'red',
+    place_alert: 'red', regional_critical: 'red', regional_ban: 'red', volcano_kvert: 'red', volcano_kfegs: 'yellow',
     capacity: 'yellow', regional_mchs: 'yellow', park_season: 'yellow', park_unknown: 'yellow',
   };
   const validTourPlace = ajv.compile(TOUR_PLACE_ENTRY_SCHEMA);
