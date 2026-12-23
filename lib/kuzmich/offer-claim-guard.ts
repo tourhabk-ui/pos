@@ -150,9 +150,11 @@ function replaceUnbackedPrices(sentence: string, evidence: string, tourSum: Tour
     return { m, own: check.own, backed: check.backed || have.has(amount), same: amount === String(check.own?.amount) };
   });
   // Речь об одном туре (другой — в своей части: scope.cuts), и цена его звучит один
-  // раз: верная сумма, иначе то же число с лишним словом рядом, иначе первая сумма.
-  // Прочие суммы — о другом («дети — 7 000 ₽»).
-  const place = sums.find((s) => s.backed) ?? sums.find((s) => s.same) ?? sums[0];
+  // раз: верная сумма, иначе то же число с лишним словом рядом, иначе сумма сразу за
+  // названием, иначе единственная. Прочие суммы — о другом («дети — 7 000 ₽»), а из
+  // нескольких неверных какая была ценой тура, неизвестно: первой бывает и цена трансфера.
+  const place = sums.find((s) => s.backed) ?? sums.find((s) => s.same) ?? sums.find((s) => s.own?.atName)
+    ?? (sums.length === 1 ? sums[0] : undefined);
   let out = '';
   let at = 0;
   for (const sum of sums) {
@@ -213,6 +215,18 @@ function redactSentence(sentence: string, evidence: string, tourSum: TourSum | n
   return { text: out, removed: out !== sentence };
 }
 
+/**
+ * Цену этого тура назвал инструмент: у даты она бывает своя
+ * (`base_price_override`), и цена из каталога её не заменяет и не спорит с ней.
+ */
+function pricedByTool(tour: OfferTour, toolRuns: readonly ToolRun[] | null): boolean {
+  const byId = new RegExp(`\\bID${tour.id}\\b`);
+  return (toolRuns ?? []).some((run) => {
+    const output = run.producedData ? run.output ?? '' : '';
+    return (output.includes(tour.title) || byId.test(output)) && amountsIn(output).length > 0;
+  });
+}
+
 export interface OfferGuardResult {
   text: string;
   removed: string[];
@@ -230,9 +244,9 @@ export function guardOfferClaims(
   tours: readonly OfferTour[] | null = null,
 ): OfferGuardResult {
   // Туры ответа известны — верна и цена из базы того тура, о котором речь,
-  // даже если инструмента ход не звал. Места и дорогу она не подтверждает:
+  // если инструмент о его цене не говорил. Места и дорогу она не подтверждает:
   // их судит только вывод инструментов.
-  const scope = tours ? offerScope(answer, tours) : null;
+  const scope = tours ? offerScope(answer, tours.map((t) => (pricedByTool(t, toolRuns) ? { ...t, price: null } : t))) : null;
   const evidence = evidenceFromTools(toolRuns);
   const removed: string[] = [];
   const lines = answer.split('\n').map((line, at) => {

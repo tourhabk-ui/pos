@@ -43,6 +43,9 @@ function span(start: string, end: string): AskedDates {
   return { start, end, words: `${dayWithWeekday(start)}${joint}${dayWithWeekday(end)}` };
 }
 
+/** Дальше назад начавшийся отрезок не ищем: длиннее двух месяцев разбор диапазона не принимает. */
+const RUNNING_BACK_DAYS = 61;
+
 const WEEKEND = /(?<![а-я])выходн(?:ые|ых|ым|ыми)(?![а-я])/;
 /** Выходные, про которые не ясно, какие они. */
 const OTHER_WEEKEND = /(?<![а-я])(?:следующ|прошл|прошедш|новогодн|праздничн|майск|июньск|каждые|каждых|любые|любых|будущ)[а-я]*\s+(?:[а-я]+\s+)?выходн/;
@@ -53,6 +56,12 @@ export function askedDates(question: string, now: Date = new Date()): AskedDates
 
   // Числа с месяцем — тем же разбором, что форма заявки: он знает диапазоны,
   // «1.5 часа» и прошедшие даты. Назван день — он важнее слова «выходные».
+  // Заявке нужна дата впереди, и сегодняшнее число он переносит на год; а
+  // вопрос «23 декабря», заданный 23-го, — про сегодня, как и «с 20 по 26
+  // декабря»: из начавшегося отрезка остаются дни с сегодняшнего.
+  const running = parseChatBookingPrefill(question, new Date(at(today) - RUNNING_BACK_DAYS * DAY_MS));
+  const runsTo = running.dateEnd ?? running.date;
+  if (running.date && runsTo && running.date <= today && today <= runsTo) return span(today, runsTo);
   const named = parseChatBookingPrefill(question, new Date(at(today)));
   if (named.date) return span(named.date, named.dateEnd && named.dateEnd >= named.date ? named.dateEnd : named.date);
   if (named.pastDate) return null;

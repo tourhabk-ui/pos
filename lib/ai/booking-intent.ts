@@ -162,18 +162,32 @@ const ACTIVITY_MAP: Record<string, string> = {
   снегоход:'snowmobile',
 };
 
-/** Первое слово словаря видов, встретившееся в тексте: по нему и тип, и поиск в названии. */
-function activityKeyword(lower: string): string | null {
-  for (const kw of Object.keys(ACTIVITY_MAP)) {
-    if (lower.includes(kw)) return kw;
-  }
-  return null;
+/**
+ * Слова, которые говорят, как идти или где, а не к чему: «поход на вулкан» — о
+ * вулкане, «рыбалка на реке» — о рыбалке. Решают, только когда другого нет.
+ */
+const GENERAL_ACTIVITY_WORDS: ReadonlySet<string> = new Set(['трекк', 'trekking', 'поход', 'trek', 'река', 'river']);
+
+/** Слова словаря видов в тексте, в порядке словаря: по ним и тип, и поиск в названии. */
+function activityKeywords(lower: string): string[] {
+  const words = Object.keys(ACTIVITY_MAP).filter((kw) => lower.includes(kw));
+  const exact = words.filter((kw) => !GENERAL_ACTIVITY_WORDS.has(kw));
+  return exact.length > 0 ? exact : words;
 }
 
 /** Вид занятия в вопросе. Нет слова из словаря — оба поля пустые, каталог не сужается. */
 export function askedActivity(text: string): { type: string | null; word: string | null } {
-  const word = activityKeyword(text.toLowerCase());
-  return { type: word ? ACTIVITY_MAP[word]! : null, word };
+  return askedActivities(text)[0] ?? { type: null, word: null };
+}
+
+/** Все виды занятий в вопросе, по одному слову на вид: «на снегоходах к источникам» — два. */
+export function askedActivities(text: string): Array<{ type: string; word: string }> {
+  const byType = new Map<string, string>();
+  for (const word of activityKeywords(text.toLowerCase())) {
+    const type = ACTIVITY_MAP[word]!;
+    if (!byType.has(type)) byType.set(type, word);
+  }
+  return [...byType].map(([type, word]) => ({ type, word }));
 }
 
 // ── Detect booking/tour intent ────────────────────────────────────
@@ -187,8 +201,7 @@ export function detectTourIntent(text: string): {
   const detected = INTENT_KEYWORDS.some((kw) => keywordHit(lower, kw)) || isSightseeingQuestion(text);
   if (!detected) return { detected: false, activityType: null, rawWords: '' };
 
-  const kw = activityKeyword(lower);
-  return { detected: true, activityType: kw ? ACTIVITY_MAP[kw]! : null, rawWords: text.slice(0, 200) };
+  return { detected: true, activityType: askedActivity(text).type, rawWords: text.slice(0, 200) };
 }
 
 /**
@@ -261,7 +274,7 @@ async function findRelevantToursUncached(
     if (activityType) {
       params.push(activityType);
       typeCond = `ot.activity_type = $${params.length}`;
-      const word = activityKeyword(rawText.toLowerCase());
+      const { word } = askedActivity(rawText);
       if (word && ACTIVITY_MAP[word] === activityType) {
         params.push(`%${word.replace(/ё/g, 'е')}%`);
         typeCond = `(${typeCond} OR translate(ot.title, 'Ёё', 'Ее') ILIKE $${params.length})`;

@@ -116,6 +116,30 @@ describe('тема и дни вопроса', () => {
     expect(free).not.toHaveBeenCalled();
   });
 
+  it('«поход на вулкан» — о вулканах, «рыбалка на реке» — о рыбалке; один «поход» — о походах (Bugbot #4536)', async () => {
+    const volcano = entry('7', { title: 'Восхождение на Авачинский', type: 'volcano' });
+    const trek = entry('8', { title: 'Тропа вдоль берега', type: 'trekking' });
+    const raft = entry('9', { title: 'Спуск на лодках', type: 'rafting' });
+    const about = async (q: string) => [...(await turnToursBlock(q, catalog(volcano, trek, raft, FISHING), NOW)).matchAll(/^ID(\d+)/gm)].map((m) => m[1]);
+    expect(await about('хочу в поход на вулкан')).toEqual(['7']);
+    expect(await about('рыбалка на реке')).toEqual(['3']);
+    expect(await about('хочу в поход')).toEqual(['8']);
+  });
+
+  it('названо два занятия — туры каждого, и первыми те, где есть оба', async () => {
+    const both = entry('12', { title: 'На снегоходах к источникам', type: 'snowmobile' });
+    const snow = entry('13', { title: 'Снегоходы к океану', type: 'snowmobile' });
+    dates({ 1: [{ date: '2026-12-26', free: 4 }], 12: [{ date: '2026-12-27', free: 4 }], 13: [{ date: '2026-12-26', free: 4 }] });
+    for (const q of ['снегоход и горячие источники на выходные', 'снегоход и горячие источники']) {
+      const block = await turnToursBlock(q, catalog(SPRINGS, snow, both, FISHING), NOW);
+      const ids = [...block.matchAll(/^ID(\d+)/gm)].map((m) => m[1]!);
+      expect(ids[0], q).toBe('12');
+      expect([...ids].sort(), q).toEqual(['1', '12', '13']);
+      expect(block, q).toContain('Сначала туры, где есть всё названное');
+    }
+    expect(await turnToursBlock('источники на выходные', catalog(SPRINGS, both), NOW)).not.toContain('всё названное');
+  });
+
   it('названный вулкан — туры к нему любого вида, а не все «вулканы»', async () => {
     const gorely = entry('7', { title: 'Джип-тур на Горелый', type: 'jeep' });
     const other = entry('8', { title: 'Восхождение на Ключевскую сопку', type: 'volcano' });

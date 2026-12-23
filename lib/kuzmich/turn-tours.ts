@@ -23,7 +23,7 @@
  * Каталог передаёт вызывающий (lib/kuzmich/core). Сторожа:
  * tests/unit/kuzmich-turn-tours.test.ts, tests/integration/public-tour-gate.pg.test.ts.
  */
-import { askedActivity, isCarRentalAsk, isSafetyOrSituationAsk, wantsTourCards } from '@/lib/ai/booking-intent';
+import { askedActivities, isCarRentalAsk, isSafetyOrSituationAsk, wantsTourCards } from '@/lib/ai/booking-intent';
 import { namedVolcanoes } from '@/lib/ai/tour-place-relevance';
 import { askedDates } from '@/lib/kuzmich/asked-dates';
 import { ruDate, type DateWindow } from '@/lib/kuzmich/season-window';
@@ -55,6 +55,8 @@ interface Topic {
   /** Как тема названа в заголовке блока. */
   words: string;
   hits: (entry: TurnTourEntry) => boolean;
+  /** Названо несколько видов занятий: в туре есть каждый. Назван один — null. */
+  hitsAll: ((entry: TurnTourEntry) => boolean) | null;
 }
 
 /** Тема вопроса: вулкан по имени важнее вида занятия; темы нет — null. */
@@ -64,11 +66,24 @@ function topicOf(question: string): Topic | null {
     return {
       words: volcanoes.join(', '),
       hits: (e) => volcanoes.some((name) => matchTour(e, name) === 'near'),
+      hitsAll: null,
     };
   }
-  const { type, word } = askedActivity(question);
-  if (!type || !word) return null;
-  return { words: `«${word}…»`, hits: (e) => e.activityType === type || matchTour(e, word) === 'near' };
+  const asked = askedActivities(question);
+  if (asked.length === 0) return null;
+  const has = (e: TurnTourEntry) => ({ type, word }: { type: string; word: string }) => e.activityType === type || matchTour(e, word) === 'near';
+  return {
+    words: asked.map(({ word }) => `«${word}…»`).join(', '),
+    hits: (e) => asked.some(has(e)),
+    hitsAll: asked.length > 1 ? (e) => asked.every(has(e)) : null,
+  };
+}
+
+/** Туры, где есть всё названное, — первыми (совпадение с вопросом); внутри обеих частей порядок прежний. */
+function bestFirst<T>(list: readonly T[], topic: Topic | null, entryOf: (item: T) => TurnTourEntry): T[] {
+  const all = topic?.hitsAll;
+  if (!all) return [...list];
+  return [...list.filter((x) => all(entryOf(x))), ...list.filter((x) => !all(entryOf(x)))];
 }
 
 /**
@@ -165,18 +180,19 @@ export async function turnToursBlock(
 
   // Отбор упорядочен кругом компаний заново: в каталоге круг шёл по всем
   // турам, и после отбора у одной компании их могло остаться три подряд.
-  const matched = orderOffersByCompanyTurns(
+  const matched = bestFirst(orderOffersByCompanyTurns(
     [...entries].filter(([, e]) => !topic || topic.hits(e)),
     ([, e]) => e.order,
     { now },
-  );
+  ), topic, ([, e]) => e);
   const about = topic ? ` — ${topic.words}` : '';
+  const orderNote = topic?.hitsAll ? `Сначала туры, где есть всё названное; дальше: ${OFFER_ORDER_NOTE_AGENT_TURNS}` : OFFER_ORDER_NOTE_AGENT_TURNS;
   if (matched.length === 0) return '';
 
   if (!window) {
     const shown = matched.slice(0, TURN_TOURS_CAP);
     return [
-      `ТУРЫ ПО ВОПРОСУ${about} (строки каталога). ${OFFER_ORDER_NOTE_AGENT_TURNS}`,
+      `ТУРЫ ПО ВОПРОСУ${about} (строки каталога). ${orderNote}`,
       ...shown.map(([, e]) => e.line),
       moreLine(matched.length - shown.length),
     ].filter(Boolean).join('\n');
@@ -190,7 +206,7 @@ export async function turnToursBlock(
     const dates = fitting(entry, window, read.byId.get(id) ?? []);
     return { id, entry, dates, on: onDates(entry, window, dates) };
   });
-  const going = orderOffersByCompanyTurns(
+  const going = bestFirst(orderOffersByCompanyTurns(
     judged.filter((x) => x.on.state === 'free' || x.on.state === 'ask'),
     (x) => ({
       id: x.id,
@@ -199,7 +215,7 @@ export async function turnToursBlock(
       partnerId: x.entry.order.partnerId,
     }),
     { now },
-  );
+  ), topic, (x) => x.entry);
   const tooLong = judged.filter((x) => x.on.state === 'too_long').length;
   const notGoing = judged.length - going.length - tooLong;
 
@@ -217,7 +233,7 @@ export async function turnToursBlock(
   const shown = going.slice(0, TURN_TOURS_CAP);
   const vedar = shown.some((x) => x.dates.slice(0, DATES_CAP).some((d) => d.vedar));
   return [
-    `ТУРЫ ПО ВОПРОСУ${about}, даты: ${window.label}. ${OFFER_ORDER_NOTE_AGENT_TURNS}`,
+    `ТУРЫ ПО ВОПРОСУ${about}, даты: ${window.label}. ${orderNote}`,
     ...shown.map((x) => `${x.entry.line} | НА ЭТИ ДАТЫ: ${onDatesWords(x.on)}`),
     moreLine(going.length - shown.length),
     tooLong > 0 ? `Туров длиннее этих дней: ${tooLong}.` : '',
