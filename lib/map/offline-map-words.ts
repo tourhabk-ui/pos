@@ -11,7 +11,8 @@
 export const OFFLINE_PARTIAL_MAP_WORDS = 'Нет связи: видны только сохранённые части карты';
 
 const LAYER_MISSED = /^Слой карты не пришёл/;
-const NO_NETWORK = /Failed to fetch|Load failed|NetworkError|ERR_INTERNET_DISCONNECTED/i;
+// Последнее — слова старого Safari: «The Internet connection appears to be offline».
+const NO_NETWORK = /Failed to fetch|Load failed|NetworkError|ERR_INTERNET_DISCONNECTED|appears to be offline/i;
 
 export function mapDiagnosticWords(diag: string, isOffline: boolean): string {
   return isOffline && LAYER_MISSED.test(diag) && NO_NETWORK.test(diag) ? OFFLINE_PARTIAL_MAP_WORDS : diag;

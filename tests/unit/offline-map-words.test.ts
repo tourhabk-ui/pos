@@ -11,6 +11,9 @@ describe('слова карты без связи', () => {
   it('слой соседнего района не пришёл — человеческие слова', () => {
     expect(mapDiagnosticWords(layer, true)).toBe(OFFLINE_PARTIAL_MAP_WORDS);
   });
+  it('старый Safari называет отсутствие связи по-своему — слова те же', () => {
+    expect(mapDiagnosticWords('Слой карты не пришёл — a.geojson: The Internet connection appears to be offline.', true)).toBe(OFFLINE_PARTIAL_MAP_WORDS);
+  });
   it('та же строка при связи — как есть', () => {
     expect(mapDiagnosticWords(layer, false)).toBe(layer);
   });

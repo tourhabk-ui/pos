@@ -15,7 +15,7 @@
  */
 import React from 'react';
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { render, screen, cleanup, waitFor, fireEvent } from '@testing-library/react';
+import { render, screen, cleanup, waitFor, fireEvent, within } from '@testing-library/react';
 import { savedMapKey } from '@/lib/offline/saved-map';
 
 vi.mock('next/image', () => ({ default: (p: { alt: string }) => <span role="img" aria-label={p.alt} /> }));
@@ -60,9 +60,9 @@ const saveRecord = () => localStorage.setItem(savedMapKey(ROUTE), JSON.stringify
   at: Date.now(), tiles: 13, mb: 62, zooms: [4, 13], droppedZooms: [], coverage: 'packs',
   bufferKm: null, persisted: true, sampleUrls: [],
 }));
-async function open() {
+async function open(mapPackBaseUrl: string | null = null) {
   const { PlanningClient } = await import('@/app/planning/_PlanningClient');
-  render(<PlanningClient />);
+  render(<PlanningClient mapPackBaseUrl={mapPackBaseUrl} />);
   await waitFor(() => expect(screen.getAllByText('Скалы Три Брата').length).toBeGreaterThan(0), { timeout: 10_000 });
 }
 
@@ -92,6 +92,14 @@ describe('кнопки действий', () => {
     fireEvent.click(exit);
     await waitFor(() => expect(screen.queryByRole('button', { name: /К приборам/ })).toBeNull());
     expect(window.location.pathname).toBe('/planning');
+  });
+
+  it('своя карта: масштаб в режиме «Карта» — в том же слое под полосой вкладок', { timeout: 30_000 }, async () => {
+    await open('/map-packs');
+    fireEvent.click(screen.getByRole('button', { name: 'КАРТА' }));
+    const layer = (await screen.findByRole('button', { name: /К приборам/ })).closest<HTMLElement>('[data-field-map-mode]')!;
+    expect(within(layer).getByRole('button', { name: 'Приблизить' })).toBeTruthy();
+    expect(within(layer).getByRole('button', { name: 'Отдалить' })).toBeTruthy();
   });
 
   it('«Карта», «Условия» и «Группа» стоят в листе раньше главной цифры', { timeout: 30_000 }, async () => {
