@@ -9,7 +9,10 @@
 import { latestSnapshotIso } from '@/lib/seo/live-page-jsonld';
 import { formatRecordDate } from '@/lib/seo/record-modified';
 
-/** Что обновилось и когда: «свежие данные (погода, сводка МЧС) —» и время снимка. */
+/**
+ * Чьи данные и на какой день: «погода, сводка МЧС — на 23 декабря 2026». Слова
+ * «свежие» нет: источник мог молчать, и показан последний снимок (ревью #4527).
+ */
 export interface LandingLiveData { label: string; at: string }
 
 export function liveDataNote(sources: ReadonlyArray<{ name: string; at: string | null }>): LandingLiveData | null {
@@ -18,5 +21,5 @@ export function liveDataNote(sources: ReadonlyArray<{ name: string; at: string |
   if (!at) return null;
   const day = formatRecordDate(at);
   const names = read.filter((s) => s.iso !== null && formatRecordDate(s.iso) === day).map((s) => s.name);
-  return { label: `свежие данные (${names.join(', ')}) —`, at };
+  return { label: `${names.join(', ')} — на`, at };
 }

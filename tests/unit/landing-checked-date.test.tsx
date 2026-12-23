@@ -17,6 +17,7 @@ import { buildKlyuchevskayaStatus } from '@/lib/landings/klyuchevskaya-status';
 import { BERINGIYA_2027_CHECKED } from '@/components/landings/BeringiyaStatus';
 import { KOMANDORY_CHECKED } from '@/components/landings/KomandoryContext';
 import { formatRecordDate } from '@/lib/seo/record-modified';
+import type { VolcanoInput } from '@/lib/kuzmich/volcano-tool';
 import type { CurrentSafetyStatus } from '@/lib/safety/current-status';
 
 const seen = vi.hoisted(() => ({ props: null as Record<string, unknown> | null }));
@@ -29,7 +30,10 @@ afterEach(cleanup);
 
 const LIVE = '2026-12-23T05:00:00.000Z';
 const safety = { dataUpdatedAt: LIVE, feedTitles: [], feedCount: 0, hasAlert: false, maxSeverity: 0, topTitle: null } as unknown as CurrentSafetyStatus;
-const kvert = { kvert: [{ name_ru: 'Авачинский', acc: 'green', polled_at: LIVE, observed_at: null }], kfegs: [] } as never;
+const volcano = (name: string): VolcanoInput => ({
+  kvert: [{ ark: null, place_name: null, name, acc: 'green', ash_height_m: null, observed_at: null, polled_at: LIVE }], kfegsDate: null, kfegs: [],
+});
+const kvert = volcano('Ключевской');
 
 function line(slug: string, p: Partial<React.ComponentProps<typeof LandingContent>>) {
   const { container } = render(<LandingContent landing={landingBySlug(slug)} tours={null} {...p} />);
@@ -40,19 +44,25 @@ describe('дата сверки и дата живых данных — разн
   it('пропуск «Устой-М»: сверено 19 декабря, свежая сводка МЧС — отдельно; в разметке — время снимка', () => {
     const s = buildPropuskStatus({ weather: null, safety, closure: null });
     const { el, container } = line('propusk-ustoj-m-vilyuchinskij-pereval', { liveModifiedAt: s.dateModified, liveData: s.liveData });
-    expect(el.textContent).toBe('Редакция Vedar · факты проверены 19 декабря 2026 · свежие данные (сводка МЧС) — 23 декабря 2026');
+    expect(el.textContent).toBe('Редакция Vedar · факты проверены 19 декабря 2026 · сводка МЧС — на 23 декабря 2026');
     expect(container.innerHTML).toContain(`"dateModified":"${LIVE}"`);
   });
 
   it('Авачинский и Ключевская: дата сверки не едет за опросом', () => {
     const a = buildAvachinskyStatus({ volcano: null, weather: null, safety, closure: null });
     expect(line('voshozhdenie-na-avachinskij-vulkan', { liveModifiedAt: a.dateModified, liveData: a.liveData }).el.textContent)
-      .toMatch(/факты проверены 19 декабря 2026 · свежие данные \(сводка МЧС\) — 23 декабря 2026$/);
+      .toMatch(/факты проверены 19 декабря 2026 · сводка МЧС — на 23 декабря 2026$/);
     cleanup();
     const k = buildKlyuchevskayaStatus(kvert, Date.parse(LIVE));
     const landing = landingBySlug('klyuchevskaya-sopka-izverzhenie');
     expect(line('klyuchevskaya-sopka-izverzhenie', { liveModifiedAt: k.dateModified, liveData: k.liveData }).el.textContent)
-      .toBe(`Редакция Vedar · факты проверены ${formatRecordDate(landing.date)} · свежие данные (коды KVERT) — 23 декабря 2026`);
+      .toBe(`Редакция Vedar · факты проверены ${formatRecordDate(landing.date)} · код KVERT — на 23 декабря 2026`);
+  });
+
+  it('ответил опрос другого вулкана — дата кода этого вулкана не говорится', () => {
+    const other = volcano('Карымский');
+    expect(buildKlyuchevskayaStatus(other, Date.parse(LIVE)).liveData).toBeNull();
+    expect(buildAvachinskyStatus({ volcano: other, weather: null, safety: null, closure: null }).liveData).toBeNull();
   });
 
   it('ни один источник не ответил — подписи о свежих данных нет', () => {
@@ -64,8 +74,8 @@ describe('дата сверки и дата живых данных — разн
 
   it('названы только источники самого позднего дня', () => {
     expect(liveDataNote([{ name: 'погода', at: LIVE }, { name: 'сводка МЧС', at: '2026-12-20T05:00:00Z' }]))
-      .toEqual({ label: 'свежие данные (погода) —', at: LIVE });
-    expect(liveDataNote([{ name: 'погода', at: LIVE }, { name: 'сводка МЧС', at: LIVE }])!.label).toBe('свежие данные (погода, сводка МЧС) —');
+      .toEqual({ label: 'погода — на', at: LIVE });
+    expect(liveDataNote([{ name: 'погода', at: LIVE }, { name: 'сводка МЧС', at: LIVE }])!.label).toBe('погода, сводка МЧС — на');
   });
 
   it('Берингия и Командоры: сверенный вручную день виден, как и был', async () => {

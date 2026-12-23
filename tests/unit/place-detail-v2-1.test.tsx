@@ -424,6 +424,11 @@ describe('Место без описания: раздел открывают ф
     expect(lead).not.toMatch(/озеро на Камчатке|Высота|Рядом/);
   });
 
+  it('тип стоит в конце имени — тоже не повторяется', async () => {
+    const { container } = await card(bare({ name: 'Большое озеро' }), {}, 'bolshoe-ozero');
+    expect(container.querySelector('[data-place-fact-lead]')!.textContent).toMatch(/^Большое озеро — в \d+ км/);
+  });
+
   it('описание есть — ни первого абзаца из фактов, ни строки о снятии', async () => {
     const { container } = await card(PLACE);
     expect(container.querySelector('[data-place-fact-lead]')).toBeNull();

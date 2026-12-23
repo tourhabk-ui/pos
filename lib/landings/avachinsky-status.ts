@@ -171,7 +171,7 @@ export function buildAvachinskyStatus(opts: {
     safety,
     dateModified,
     liveData: liveDataNote([
-      { name: 'коды KVERT', at: anyKvertPoll },
+      { name: 'код KVERT', at: row?.polled_at ?? null },
       { name: 'погода', at: weather.fetchedAt },
       { name: 'сводка МЧС', at: opts.safety?.dataUpdatedAt ?? null },
     ]),

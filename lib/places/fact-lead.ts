@@ -15,7 +15,6 @@
  * первый абзац цитируют без соседних строк (то же правило, что у place-faq).
  */
 import { nearbyDistance } from '@/lib/seo/place-meta';
-import { placeNameStartsWithTypeLabel } from '@/lib/places/location-types';
 
 const NEARBY_IN_LEAD = 3;
 
@@ -31,9 +30,15 @@ export interface PlaceFactLeadInput {
   access: readonly string[];
 }
 
+/** Тип уже назван в имени отдельным словом: «Озеро Икар», «Мутновский вулкан». */
+function nameSaysType(name: string, label: string): boolean {
+  const words = (s: string) => ` ${s.toLocaleLowerCase('ru-RU').split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(' ')} `;
+  return words(name).includes(words(label));
+}
+
 export function placeFactLead(p: PlaceFactLeadInput): { lead: string; access: string[] } {
   // «Озеро Икар — озеро на Камчатке» ничего не добавляет: тип уже в имени.
-  const what = placeNameStartsWithTypeLabel(p.name, p.typeLabel) ? '' : `${p.typeLabel} на Камчатке`;
+  const what = nameSaysType(p.name, p.typeLabel) ? '' : `${p.typeLabel} на Камчатке`;
   const head = `${p.name} — `;
   const where = p.access[0]?.startsWith(head) ? p.access[0].slice(head.length) : null;
   const joined = !p.coordGuessed && where !== null;

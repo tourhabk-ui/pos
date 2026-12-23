@@ -151,7 +151,7 @@ export function buildKlyuchevskayaStatus(input: VolcanoInput | null, nowMs: numb
     polledAtIso,
     polledAtLabel,
     dateModified,
-    liveData: liveDataNote([{ name: 'коды KVERT', at: anyKvertPollIso }]),
+    liveData: liveDataNote([{ name: 'код KVERT', at: polledAtIso }]),
     neighbors,
   };
 }
