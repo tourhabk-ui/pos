@@ -359,10 +359,24 @@ const PART_OF_ROUTES_RE = /(?:^|[^а-яё])часть\s+(?:[а-яё]+\s+){0,2}(?
 /** Глагол открытия при «части маршрутов»: настоящее или прошедшее, без будущего. */
 const PART_OPEN_VERB_RE = /(?:^|[^а-яё])(?:открыт[аоы]?|открыл[аио]?|открыл(?:ся|ась|ось|ись)|доступн[аоы])(?![а-яё])/;
 
-/** Имя в кавычках — парк справочника или сама сеть парков, а не маршрут. */
+/**
+ * Имя в кавычках — парк справочника или сама сеть парков, а не маршрут.
+ * Парк — это одно слово («Налычево», «Южно-Камчатский»), с «природный парк»
+ * перед ним или без. Имя из нескольких слов с корнем парка — маршрут или
+ * место: «Налычевские источники», «Озеро Налычево» (ревью безопасности
+ * #4570: корень «налычев» внутри имени маршрута читался названием парка, и
+ * «Открыты маршруты «Налычевские источники»» открывало парк целиком).
+ */
 function quotedIsPark(name: string): boolean {
   const lower = name.trim().toLowerCase();
-  return /^вулканы\s+камчатки$/.test(lower) || parksNamedIn(`«${lower}»`).length > 0;
+  if (/^вулканы\s+камчатки$/.test(lower)) return true;
+  const own = lower.replace(/(?<![а-яё])(?:природн|национальн|парк|кластер)[а-яё]*/g, ' ').trim();
+  return /^[а-яё]+(?:-[а-яё]+)?$/.test(own) && parksNamedIn(`«${own}»`).length > 0;
+}
+
+/** Текст без имён в кавычках, которые не парк: корень парка в имени маршрута парком не считается. */
+function withoutQuotedRouteNames(text: string): string {
+  return text.replace(QUOTED_NAME_G, (whole, a?: string, b?: string, c?: string) => (quotedIsPark(a ?? b ?? c ?? '') ? whole : ' '));
 }
 
 /** В предложении есть имя в кавычках, которое не парк: названы маршруты. */
@@ -394,7 +408,7 @@ export function detectParkPartialOpening(text: string, publishedAt?: Date): Park
     const sentence = chunk.trim();
     if (!sentence || /\?$/.test(sentence)) continue;
     if (!PART_OF_ROUTES_RE.test(sentence) || !PART_OPEN_VERB_RE.test(sentence)) continue;
-    const parks = parksNamedIn(sentence);
+    const parks = parksNamedIn(withoutQuotedRouteNames(sentence));
     if (parks.length === 0) continue;
     if (NOT_OPENING_RE.test(sentence.replace(QUOTED_G, ' '))) continue;
     // «Только» при нескольких парках — отказ, как у открытия парка: «часть
