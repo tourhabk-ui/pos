@@ -1207,6 +1207,14 @@ const CSS = `
 .v7 .hero-sp{flex:1;min-height:28px}
 /* Телефон (владелец 20.10): плитки сразу под строкой KVERT, без пустого фото снизу. */
 @media (max-width:767px){.v7 .hero-photo{min-height:38vh;min-height:38dvh}.v7 .hero-in{padding-bottom:34px}.v7 .hero-sp{min-height:14px}.v7 .hero-fade{height:64px}}
+/* Столбик кнопок вне потока (кончается на 232px от верха героя): высота держит
+   нижнюю кнопку выше растворения фото и при коротком названии поездки, а текст
+   любой строки героя не заходит под столбик — на любой ширине. */
+.v7 .hero-in{min-height:344px}
+@media (max-width:767px){.v7 .hero-in{min-height:290px}}
+.v7 .hero-in > *:not(.hero-top):not(.hero-sp){max-width:calc(100% - 52px)}
+.v7 .hero-in > .sub{max-width:34ch;max-width:min(34ch,calc(100% - 52px))}
+.v7 .hero-in > h1{overflow-wrap:break-word}
 /* Display-типографика — главный визуальный удар макета. clamp: на 320px не
    рвёт слова, на 480px не превращается в плакат. */
 .v7 .hero-photo h1{font:600 clamp(38px,11.6vw,48px)/1.06 var(--font-playfair),Georgia,serif;letter-spacing:-.02em;text-shadow:0 2px 28px rgba(0,0,0,.45)}
@@ -1218,8 +1226,6 @@ const CSS = `
 .v7 .hero-photo h1.h1-home{font-size:clamp(34px,10.4vw,44px);line-height:1.04}
 .v7 .hero-kick{margin-bottom:10px;font:600 12px/1.4 var(--fm);letter-spacing:.18em;text-transform:uppercase;color:rgba(255,255,255,.85)}
 .v7 .hero-photo .sub{margin-top:12px;font:500 14px/1.55 var(--font-outfit),system-ui,sans-serif;color:rgba(255,255,255,.92);max-width:34ch}
-/* Текст героя не заходит под столбик кнопок. */
-@media (max-width:767px){.v7 .hero-photo .sub,.v7 .hero-photo h1.h1-trip{max-width:min(34ch,calc(100% - 52px))}}
 .v7 .hero-photo .kvert{margin-top:14px;display:inline-flex;align-items:center;gap:8px;font:400 9.5px/1 var(--fm);letter-spacing:.08em;color:rgba(255,255,255,.85)}
 .v7 .hero-photo .kvert i{width:7px;height:7px;border-radius:50%;transition:background-color .6s ease}
 /* Первый блок встаёт на растворяющийся низ фото — место, где раньше лежала
