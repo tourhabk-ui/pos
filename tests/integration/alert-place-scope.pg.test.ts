@@ -1676,6 +1676,20 @@ withPg('кого накрывает предупреждение', () => {
       expect(await coveredBy(manual)).toContain(ON_PARK_ROUTE.id);
     });
 
+    it('закрытие двух парков одной строкой: сводка об открытии в другом парке место этого парка не открывает', async () => {
+      const both = await parkRow('park_closure', 'visitkamchatka/2026-12-24/t4566c');
+      await pool.query(`UPDATE external_alerts SET affected_parks = ARRAY['nalychevo', 'yuzhno-kamchatsky'] WHERE id::text = $1`, [both]);
+      // «Открыта часть маршрутов» того же поста — только про Южно-Камчатский.
+      const other = await partialOf(both);
+      await pool.query(`UPDATE external_alerts SET affected_parks = ARRAY['yuzhno-kamchatsky'] WHERE id::text = $1`, [other]);
+      expect(await coveredBy(both)).toContain(ON_PARK_ROUTE.id);
+      // Та же сводка назвала и «Налычево» — место открытого маршрута снято.
+      await pool.query(`UPDATE external_alerts SET affected_parks = ARRAY['yuzhno-kamchatsky', 'nalychevo'] WHERE id::text = $1`, [other]);
+      const covered = await coveredBy(both);
+      expect(covered).not.toContain(ON_PARK_ROUTE.id);
+      expect(covered).toContain(PARK_NAMED.id);
+    });
+
     it('наш маршрут, сверенный с открытым маршрутом парка, «не знаю» не получает; с закрытым — получает', async () => {
       const title = 'Статус парка «Налычево» не известен (тест 4566, маршрут)';
       await parkRow('park_status_unknown', unknownId(), 480, title);

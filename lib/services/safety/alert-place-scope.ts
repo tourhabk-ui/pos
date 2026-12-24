@@ -513,10 +513,12 @@ const PARK_ROUTE_OPENED_SQL = `
  *  - статус варианта — «открыт», прочитан не раньше PARK_STATUS_FRESH_HOURS
  *    назад. Чтение сломалось — статус стареет, и место снова накрыто;
  *  - строка парка — «статус парка не известен» либо закрытие из ленты,
- *    вместе с которым та же или более поздняя сводка говорит об открытии в
- *    этом парке («Открыта часть маршрутов … «Налычево»» и «Закрыты … «Налычево»»
- *    одним постом 24.12). Сводка сама сказала, что часть маршрутов открыта;
- *    какая — говорит страница парка. Отклонённую администратором сводку об
+ *    вместе с которым та же сводка говорит об открытии в ПАРКЕ ЭТОГО
+ *    МАРШРУТА («Открыта часть маршрутов … «Налычево»» и «Закрыты …
+ *    «Налычево»» одним постом 24.12). Сводка сама сказала, что часть
+ *    маршрутов открыта; какая — говорит страница парка. Закрытие двух парков
+ *    одной строкой при открытии в одном из них второй парк не открывает
+ *    (ревью безопасности #4570). Отклонённую администратором сводку об
  *    открытии правило не читает;
  *  - закрытие из ленты без такой сводки (циклон, медведи, пожар) страница
  *    парка не снимает: у статуса на странице нет времени, и что он новее
@@ -524,26 +526,26 @@ const PARK_ROUTE_OPENED_SQL = `
  * Остальные места парка открытый маршрут не трогает.
  */
 const PARK_PAGE_OPEN_SQL = `
-    (
-      ea.alert_type = '${PARK_STATUS_UNKNOWN_TYPE}'
-      OR (
-        COALESCE(ea.external_id ~ '${FEED_ID_PATTERN}', FALSE)
-        AND EXISTS (
-          SELECT 1
-            FROM external_alerts po
-           WHERE po.alert_type = 'park_reopening'
-             AND po.ended_by IS NULL
-             AND po.affected_parks && ea.affected_parks
-             AND COALESCE(po.last_published_at, po.created_at) >= COALESCE(ea.last_published_at, ea.created_at)
-        )
-      )
-    )
-    AND EXISTS (
+    EXISTS (
       SELECT 1
         FROM park_approved_routes par
        WHERE par.park_slug = ANY(ea.affected_parks)
          AND par.status = 'open'
          AND par.status_read_at > NOW() - make_interval(hours => ${PARK_STATUS_FRESH_HOURS})
+         AND (
+           ea.alert_type = '${PARK_STATUS_UNKNOWN_TYPE}'
+           OR (
+             COALESCE(ea.external_id ~ '${FEED_ID_PATTERN}', FALSE)
+             AND EXISTS (
+               SELECT 1
+                 FROM external_alerts po
+                WHERE po.alert_type = 'park_reopening'
+                  AND po.ended_by IS NULL
+                  AND par.park_slug = ANY(po.affected_parks)
+                  AND COALESCE(po.last_published_at, po.created_at) >= COALESCE(ea.last_published_at, ea.created_at)
+             )
+           )
+         )
          AND (
            ark.id = ANY(par.place_ark_ids)
            OR EXISTS (
