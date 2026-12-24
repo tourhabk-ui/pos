@@ -156,7 +156,8 @@ const CHINESE: readonly Rule[] = [
   [/后天/g, ' послезавтра '], [/明天/g, ' завтра '], [/今天/g, ' сегодня '], [/周末/g, ' на выходные '],
   [/(每个?)?(?:周|星期|礼拜)([一二三四五六日天])/g, (_, every, d) => ` ${every ? 'в любую' : 'в'} ${DAYS_ON[DAYS_ZH.indexOf(d === '天' ? '日' : d!)]} `],
   // После дней недели: «星期六五千元» — суббота и 5000. «价格百分百», «价格一样» — не сумма
-  [new RegExp(`${SUM_ZH}(?=\\s*(?:卢布|元|美元|欧元|人民币))|(?<=(?:价格|费用|售价|票价|团费|价钱)(?:[是为约：:]|大约|\\s)*)${SUM_ZH}(?=\\s*(?:$|[^\\u4e00-\\u9fff\\s]|块|起|左右|每|一人|的|到|至|以[上下]))`, 'g'), (sum) => numberZh(sum)],
+  [new RegExp(`${SUM_ZH}(?=\\s*多?\\s*(?:卢布|元|美元|欧元|人民币))|(?<=(?:价格|费用|售价|票价|团费|价钱)(?:[是为约：:]|大约|\\s)*)${SUM_ZH}(?=\\s*(?:$|[^\\u4e00-\\u9fff\\s]|块|起|多|左右|每|一人|的|到|至|以[上下]))`, 'g'), (sum) => numberZh(sum)],
+  [/(\d)\s*多(?=\s*(?:卢布|元|美元|欧元|人民币|$|[^\u4e00-\u9fff\s]))/g, '$1 '],
   [/(?:由|需|须|请|向|以|与)?(?:当地)?运营商[^，。,；;]{0,4}(?:确认|核实|答复|咨询)(?:为准)?/g, ' подтвердит оператор '], [/如果|若|是否/g, ' если '],
   [new RegExp(`(?:没有|暂无|已无|无|没)(?:任何|剩余|可用|空余|更多|多余|的)*${SEAT_ZH}(?:了)?|${SEAT_ZH}(?:都)?(?:已经?|全部)*(?:被)?(?:没有了?|没了|不足|不够|满|售罄|售完|用完|订满|约满|订完|抢光)(?:了)?|满员|已满|售罄|订满|约满`, 'g'), NONE],
   [new RegExp(`${SEAT_ZH}(?:数量?)?\\s*(?:还剩|剩余|仅剩|只剩|还有|剩)\\s*[:：]?\\s*${NUM_ZH}|${FREE_ZH}(?:数量?)?\\s*(?:有|为)?\\s*[:：]?\\s*${NUM_ZH}`, 'g'), (_, a, b) => ` свободных мест: ${numberZh(a ?? b!)} `],
@@ -176,7 +177,7 @@ const CHINESE: readonly Rule[] = [
 
 /** Есть ли в предложении слова о местах, цене или дороге на этом языке. */
 const SPEAKS: ReadonlyArray<readonly [ClaimLang, RegExp, readonly Rule[]]> = [
-  ['zh', new RegExp(`${SEAT_ZH}|满员|已满|售罄|订满|约满|剩|卢布|\\d\\s*(?:元|万)|[一二两三四五六七八九十百千万]\\s*元|价格|费用|售价|票价|团费|价钱|美元|欧元|人民币|(?:路|口|路线)[^，。]{0,4}(?:开放|通行|通车|关闭|封闭)`), CHINESE],
+  ['zh', new RegExp(`${SEAT_ZH}|满员|已满|售罄|订满|约满|剩|卢布|\\d\\s*(?:元|万)|[一二两三四五六七八九十百千万]\\s*多?元|价格|费用|售价|票价|团费|价钱|美元|欧元|人民币|(?:路|口|路线)[^，。]{0,4}(?:开放|通行|通车|关闭|封闭)`), CHINESE],
   ['en', new RegExp(`\\b(?:${SEAT}|${SPOT}\\s+(?:${BE}|(?:are|is)(?:\\s+not|n['’]t|\\s+no\\s+longer)\\s+)${OPEN}|${OPEN}\\s+${SPOT}|${SPOT}\\s+(?:are\\s+)?(?:all\\s+)?(?:taken|gone|sold|unavailable)|none\\s+(?:are\\s+)?(?:left|available|remaining)|(?:tour|trip|group|date|departure|excursion)\\s+is\\s+(?:already\\s+|now\\s+)?full|${SPOT}|sold\\s+out|(?:fully\\s+)?booked|availability|\\d+\\s+(?:more\\s+)?(?:left|remaining|available)|usd|eur|cny|rmb|dollars?|euros?|yuan|prices?|priced|costs?|fees?|rates?|cheaper|r(?:o)?ubles?|rub|rur|per\\s+(?:person|adult|group))\\b|\\d\\s*(?:rub|roubles?|rubles?)\\b|\\b(?:room|space)\\s+for\\s+\\d|(?<!\\d\\s?)[₽$€¥]\\s*\\d|\\b(?:road|highway|pass|trail|route)\\s+(?:is|are)\\s`, 'i'), ENGLISH],
 ];
 
