@@ -804,6 +804,21 @@ withPg('прокат автомобилей на настоящем PostgreSQL',
       expect(await run()).toEqual([]);
       expect(await all()).toBe(snapshot);
 
+      // Цену сменил оператор или её правка ждёт проверки — подпись с прежним числом не датируется 24.12 (ревью #4563).
+      const OLD_NOTE = 'Цена от 75 000 ₽ за человека по сайту оператора на 26.10.2026.';
+      await pool.query(`UPDATE operator_tours SET base_price = 80000, price_note = $2 WHERE slug = $1`, [PEARL, OLD_NOTE]);
+      expect(await run()).toEqual([expect.stringContaining('подпись к цене https://laguna-expedition.ru/tours/50713')]);
+      expect((await tour(PEARL)).note).toBe(OLD_NOTE);
+      await pool.query(`UPDATE operator_tours SET base_price = 75000 WHERE slug = $1`, [PEARL]);
+      const { rows: [priceEdit] } = await pool.query<{ id: string }>(
+        `INSERT INTO operator_tour_edits (tour_id, partner_id, patch) VALUES ($1::bigint, $2::uuid, '{"base_price": 80000}'::jsonb) RETURNING id::text`, [pearl.id, pearl.op],
+      );
+      await run();
+      expect((await tour(PEARL)).note).toBe(OLD_NOTE);
+      await pool.query(`UPDATE operator_tour_edits SET moderation_status = 'rejected' WHERE id = $1::uuid`, [priceEdit!.id]);
+      expect(await run()).toEqual([]);
+      expect(await all()).toBe(snapshot);
+
       // Оператор убрал доплату сам — не возвращается, и это названо.
       await pool.query(`UPDATE operator_tours SET not_included = array_remove(not_included, $2) WHERE slug = $1`, [WEEK, NEW]);
       expect(await run()).toEqual([expect.stringContaining('доплата за банкет у https://laguna-expedition.ru/tours/42544')]);

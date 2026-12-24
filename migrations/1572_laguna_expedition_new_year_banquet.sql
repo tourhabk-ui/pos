@@ -27,19 +27,19 @@
 
 BEGIN;
 
-CREATE TEMP TABLE laguna_2412 (source_url text, old_note text, new_note text) ON COMMIT DROP;
+CREATE TEMP TABLE laguna_2412 (source_url text, price numeric, old_note text, new_note text) ON COMMIT DROP;
 
 INSERT INTO laguna_2412 VALUES
-  ('https://laguna-expedition.ru/tours/42544-novyj-god-na-kamchatke',
+  ('https://laguna-expedition.ru/tours/42544-novyj-god-na-kamchatke', 135000,
    'Цена от 135 000 ₽ за человека по сайту оператора на 26.10.2026. Если даты тура выпадают на 31.12.2026, новогодний банкет в ресторане спа-отеля «Лагуна» обязателен к добавлению — 5 000 ₽ с человека.',
    'Цена от 135 000 ₽ за человека по сайту оператора на 24.12.2026.'),
-  ('https://laguna-expedition.ru/tours/50711-novogodnie-vulkany-kamchatki-laguna-4',
+  ('https://laguna-expedition.ru/tours/50711-novogodnie-vulkany-kamchatki-laguna-4', 100000,
    'Цена от 100 000 ₽ за человека по сайту оператора на 26.10.2026. Если даты тура выпадают на 31.12.2026, новогодний банкет в ресторане спа-отеля «Лагуна» обязателен к добавлению — 5 000 ₽ с человека.',
    'Цена от 100 000 ₽ за человека по сайту оператора на 24.12.2026.'),
-  ('https://laguna-expedition.ru/tours/51446-vulkany-kamchatki-4-dnya-novogodnie-prazdniki',
+  ('https://laguna-expedition.ru/tours/51446-vulkany-kamchatki-4-dnya-novogodnie-prazdniki', 85000,
    'Цена от 85 000 ₽ за человека по сайту оператора на 08.11.2026. Тур состоится при наборе группы от 2 человек. Если даты тура выпадают на 31.12.2026, новогодний банкет в ресторане спа-отеля «Лагуна» обязателен — 5 000 ₽ с человека.',
    'Цена от 85 000 ₽ за человека по сайту оператора на 24.12.2026. Тур состоится при наборе группы от 2 человек.'),
-  ('https://laguna-expedition.ru/tours/50713-novogodnie-vulkany-kamchatki-sanatorij-zhemchuzhina-kamchatki',
+  ('https://laguna-expedition.ru/tours/50713-novogodnie-vulkany-kamchatki-sanatorij-zhemchuzhina-kamchatki', 75000,
    'Цена от 75 000 ₽ за человека по сайту оператора на 26.10.2026.',
    'Цена от 75 000 ₽ за человека по сайту оператора на 24.12.2026.');
 
@@ -53,10 +53,13 @@ UPDATE operator_tours t
  WHERE p.id::text = t.operator_id::text
    AND p.slug = 'laguna-expedition'
    AND t.source_url = n.source_url
+   -- Подпись называет цену: сменили цену — прежнее число датой 24.12 не подписываем.
+   AND t.base_price = n.price
    AND position(n.old_note IN t.price_note) > 0
    AND NOT EXISTS (
      SELECT 1 FROM operator_tour_edits e
-      WHERE e.tour_id::text = t.id::text AND e.moderation_status = 'pending' AND e.patch ? 'price_note'
+      WHERE e.tour_id::text = t.id::text AND e.moderation_status = 'pending'
+        AND (e.patch ? 'base_price' OR e.patch ? 'price_note')
    );
 
 UPDATE operator_tours t
@@ -101,7 +104,7 @@ BEGIN
       CONTINUE;
     END IF;
     IF position(r.new_note IN COALESCE(r.price_note, '')) = 0 THEN
-      RAISE WARNING '[1572] подпись к цене % не обновлена: прежней фразы нет или правка ждёт проверки', r.source_url;
+      RAISE WARNING '[1572] подпись к цене % не обновлена: прежней фразы нет, цена другая или правка ждёт проверки', r.source_url;
     END IF;
     IF NOT ('за доплату: новогодний банкет в пространстве Чердак - 19 000 руб.' = ANY(COALESCE(r.not_included, '{}'))) THEN
       RAISE WARNING '[1572] доплата за банкет у % не обновлена: прежней строки нет или правка ждёт проверки', r.source_url;
