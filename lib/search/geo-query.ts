@@ -87,7 +87,7 @@ export function routesSearchQuery(q: string, limit: number): SearchQuery {
 export interface RoutePickMatch {
   /** Условие совпадения для выражения с именем (название маршрута или точки). */
   matches: (nameExpr: string) => string;
-  /** $1 — вся строка шаблоном «содержит», дальше — слова запроса. */
+  /** $1 — вся строка шаблоном «содержит», дальше — слова запроса регулярками. */
   params: string[];
 }
 
@@ -104,14 +104,14 @@ export interface RoutePickMatch {
 export function routePickMatch(q: string): RoutePickMatch {
   const params = [containsPattern(q.trim())];
   const groups = requiredTermGroups(q).map((variants) => variants.map((t) => {
-    params.push(containsPattern(t));
+    params.push(t);
     return `$${params.length}`;
   }));
   const matches = (nameExpr: string): string => {
     if (groups.length === 0) return `${nameExpr} ILIKE $1`;
     const name = `translate(lower(${nameExpr}), 'ё', 'е')`;
     const everyWord = groups
-      .map((g) => `(${g.map((p) => `${name} LIKE ${p}`).join(' OR ')})`)
+      .map((g) => `(${g.map((p) => `${name} ~ ${p}`).join(' OR ')})`)
       .join(' AND ');
     return `(${nameExpr} ILIKE $1 OR (${everyWord}))`;
   };

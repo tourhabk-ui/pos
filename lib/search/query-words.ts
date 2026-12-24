@@ -157,17 +157,38 @@ const ROUTE_NOISE: ReadonlySet<string> = new Set([
   'route', 'routes', 'trail', 'trails', 'track',
 ]);
 
+/** Окончания, после снятия которых у короткого слова остаётся корень из трёх букв. */
+const SHORT_WORD = /^([а-я]{3})(?:ами|ями|ый|ий|ой|ей|ая|яя|ое|ее|ые|ие|ом|ем|ам|ям|ах|ях|ов|ья|[аяуюыиеоьй])?$/;
+
 /**
- * Основа для поиска, где совпасть обязано каждое слово. У прилагательного в
- * косвенном падеже окончание — три буквы: `stemRu` оставлял «вилючинско» от
- * «Вилючинского», и «Вилючинский» не находился.
+ * Основа для поиска, где совпасть обязано каждое слово. Отличия от `stemRu`:
+ * короткое слово («гора», «горе», «рекой») сводится к корню из трёх букв, а у
+ * трёхбуквенных окончаний («Вилючинского», «озёрами») снимаются все три.
  */
 function requiredStem(word: string): string {
-  return word.length >= 6 && /(?:ого|его|ому|ему|ыми|ими)$/.test(word) ? word.slice(0, -3) : stemRu(word);
+  const short = SHORT_WORD.exec(word);
+  if (short) return short[1];
+  return word.length >= 6 && /(?:ого|его|ому|ему|ыми|ими|ами|ями)$/.test(word) ? word.slice(0, -3) : stemRu(word);
+}
+
+/** Граница слова в имени: регулярка PostgreSQL, имя — в нижнем регистре и с «е» вместо «ё». */
+const EDGE = '[^а-яa-z0-9]';
+
+/**
+ * Основа → регулярка PostgreSQL. Совпадает только с НАЧАЛА слова; основа
+ * короче четырёх букв — ещё и целым словом с падежным окончанием, иначе «рек»
+ * нашёл бы «Рекомендуемый». Короткие основы рода `prefix` (SHORT_STEMS) —
+ * «рыб», «зим» — остаются началом слова. В основе только буквы и цифры
+ * (`requiredTermGroups`), спецсимволов регулярки в ней быть не может.
+ */
+function stemPattern(stem: string): string {
+  const start = `(^|${EDGE})${stem}`;
+  if (stem.length > 3 || SHORT_STEMS[stem] === 'prefix' || !CYRILLIC.test(stem)) return start;
+  return `${start}([аеиоуыэюяйь][а-я]{0,2})?($|${EDGE})`;
 }
 
 /**
- * Слова запроса ГРУППАМИ: внутри группы — варианты одного слова (английское
+ * Слова запроса ГРУППАМИ регулярок PostgreSQL: внутри группы — варианты одного слова (английское
  * даёт несколько русских основ), между группами — разные слова. Нужны там,
  * где совпасть обязано КАЖДОЕ слово: `searchTerms` варианты перевода и разные
  * слова не различает. Служебные слова и «маршрут» отбрасываются; значимых не
@@ -182,7 +203,8 @@ export function requiredTermGroups(query: string): string[][] {
     let group: readonly string[] = [w];
     if (CYRILLIC.test(w)) group = [requiredStem(w)];
     else if (LATIN.test(w)) group = translateEn(w) ?? [w];
-    if (!groups.some((g) => g.join() === group.join())) groups.push([...group]);
+    const patterns = group.map(stemPattern);
+    if (!groups.some((g) => g.join() === patterns.join())) groups.push(patterns);
   }
   return groups.length > MAX_TERMS ? [] : groups;
 }

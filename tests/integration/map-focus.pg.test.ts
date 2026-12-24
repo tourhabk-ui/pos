@@ -141,6 +141,9 @@ withPg('место по ссылке на карту', () => {
       await addRoute('Прогулка к воде', [['pick-wild', 'waypoint']]);
       await addRoute('Обход двух мест', [['pick-a', 'waypoint'], ['pick-b', 'waypoint']]);
       await addRoute('Подъём в ёлках');
+      await addRoute('Гора Замок');
+      await addRoute('Река Быстрая');
+      await addRoute('Рекомендуемый Быстринский переход');
       await addRoute('А вокруг Вачкажца, массив горный');
     });
 
@@ -156,6 +159,11 @@ withPg('место по ссылке на карту', () => {
 
     it('«озерки Дикие» — только маршрут через это место: ни соседний, ни из слов двух точек', async () => {
       expect(await pick('озерки Дикие')).toEqual(['Прогулка к воде']);
+    });
+
+    it('короткие слова — в любом падеже, но не внутри чужого слова (ревью #4559)', async () => {
+      for (const q of ['к горе Замок', 'горой Замок', 'Замок гора']) expect(await pick(q), q).toEqual(['Гора Замок']);
+      for (const q of ['Быстрая река', 'по реке Быстрой', 'bystraya river']) expect(await pick(q), q).toEqual(['Река Быстрая']);
     });
 
     it('«ё» и «е» — одна буква', async () => {
