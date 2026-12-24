@@ -11,6 +11,10 @@
 -- Номеров сигналов у нас нет, поэтому строки узнаются по условиям, и все они
 -- обязательны: три минуты вокруг отправки, вошедший администратор, имя,
 -- телефон и сообщение пусты. Сигнал другого человека под них не попадает.
+-- Администраторов несколько, а сигнал другого мог быть настоящим (ревью #4545):
+-- если в эти минуты под условия подходят сигналы больше чем от одного человека,
+-- не закрывается ни один. Сигналы владельца в этом окне точно есть, поэтому
+-- единственный человек в нём — он. Считаются строки любого статуса.
 -- Снятый по суткам молчания (sos-events-bridge) — тоже наш: исход у него
 -- записан неверно, если миграция дошла до базы позже суток.
 --
@@ -29,4 +33,9 @@ UPDATE sos_events
    AND COALESCE(tourist_phone, '') = ''
    AND COALESCE(message, '') = ''
    AND user_id::text IN (SELECT u.id::text FROM users u WHERE u.role = 'admin')
+   AND (SELECT COUNT(DISTINCT s.user_id)
+          FROM sos_events s
+          JOIN users u ON u.id::text = s.user_id::text AND u.role = 'admin'
+         WHERE s.created_at >= TIMESTAMPTZ '2026-12-24 00:30:00+00'
+           AND s.created_at <  TIMESTAMPTZ '2026-12-24 00:33:00+00') = 1
    AND (status = 'sent' OR (status = 'resolved' AND outcome = 'unknown_no_response'));
