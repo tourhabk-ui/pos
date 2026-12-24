@@ -1188,7 +1188,7 @@ const CSS = `
 /* Лого — вулканы штрихом + вордмарк. Живёт на фото: в шапке ему не
    хватало бюджета ширины (см. комментарий у .topbar). */
 .v7 .hero-top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;width:100%}
-.v7 .hero-brand{display:flex;align-items:center;gap:9px;color:rgba(255,255,255,.95);filter:drop-shadow(0 1px 10px rgba(0,0,0,.45))}
+.v7 .hero-brand{display:flex;align-items:center;gap:9px;color:rgba(255,255,255,.95);filter:drop-shadow(0 1px 2px rgba(0,0,0,.5)) drop-shadow(0 1px 10px rgba(0,0,0,.45))}
 /* Круглые кнопки героя: сплошная --header-bg без стекла и blur, белая обводка 2px и лёгкая тень (05.12, после #4144 заливка терялась на тёмном фото). */
 /* Владелец 21.12: «убрать подложки у иконок на шапке» — круги --header-bg с белой обводкой сняты, остаются чистые белые значки 40×40 с тенью для читаемости на фото. */
 .v7 .hero-share{width:40px;height:40px;flex:none;display:grid;place-items:center;border-radius:999px;background:transparent;border:none;box-shadow:none;color:#fff;cursor:pointer;filter:drop-shadow(0 1px 4px rgba(0,0,0,.65));transition:opacity .2s,background .2s}
@@ -1206,7 +1206,10 @@ const CSS = `
 .v7 .hb-word{font:700 24px/1 var(--font-playfair),Georgia,serif;color:rgba(255,255,255,.95)}
 .v7 .hero-sp{flex:1;min-height:28px}
 /* Телефон (владелец 20.10): плитки сразу под строкой KVERT, без пустого фото снизу. */
-@media (max-width:767px){.v7 .hero-photo{min-height:38vh;min-height:38dvh}.v7 .hero-in{padding-bottom:34px}.v7 .hero-sp{min-height:14px}.v7 .hero-fade{height:64px}}
+@media (max-width:767px){.v7 .hero-photo{min-height:38vh;min-height:38dvh}.v7 .hero-in{padding-bottom:34px}.v7 .hero-sp{min-height:14px}.v7 .hero-fade{height:36px}}
+/* Телефон: вуаль слева, под буквы (владелец 24.12: «чтоб не сливались») — заголовок
+   лежит на снегу и облаках. Справа фото прежнее; шире 768px текст ниже, на тёмном. */
+@media (max-width:767px){.v7 .hero-shade{background:linear-gradient(90deg,rgba(10,14,12,.38) 0%,rgba(10,14,12,.26) 55%,rgba(10,14,12,0) 100%),linear-gradient(180deg,rgba(10,14,12,.44) 0%,rgba(10,14,12,.14) 30%,rgba(10,14,12,.46) 68%,rgba(10,14,12,.30) 100%)}}
 /* Столбик кнопок вне потока (кончается на 232px от верха героя): высота держит
    нижнюю кнопку выше растворения фото и при коротком названии поездки, а текст
    любой строки героя не заходит под столбик — на любой ширине. */
@@ -1218,7 +1221,7 @@ const CSS = `
 .v7 .hero-in > h1{overflow-wrap:break-word}
 /* Display-типографика — главный визуальный удар макета. clamp: на 320px не
    рвёт слова, на 480px не превращается в плакат. */
-.v7 .hero-photo h1{font:600 clamp(38px,11.6vw,48px)/1.06 var(--font-playfair),Georgia,serif;letter-spacing:-.02em;text-shadow:0 2px 28px rgba(0,0,0,.45)}
+.v7 .hero-photo h1{font:600 clamp(38px,11.6vw,48px)/1.06 var(--font-playfair),Georgia,serif;letter-spacing:-.02em;text-shadow:0 1px 2px rgba(0,0,0,.55),0 2px 18px rgba(0,0,0,.55)}
 .v7 .hero-photo h1.h1-trip{font-size:clamp(30px,9vw,40px);line-height:1.12}
 /* «Камчатка / по сезону / и по силам» (владелец 26.09) — три строки по
    смыслу, а не как ляжет: иначе рвалось «по сезону и по / силам». Кегль чуть
@@ -1226,9 +1229,9 @@ const CSS = `
    и цена первого тура осталась в первом экране над таб-баром (П4б, 24.09). */
 .v7 .hero-photo h1.h1-home{font-size:clamp(34px,10.4vw,44px);line-height:1.04}
 .v7 .hero-kick{margin-bottom:10px;font:600 12px/1.4 var(--fm);letter-spacing:.18em;text-transform:uppercase;color:rgba(255,255,255,.85)}
-.v7 .hero-photo .sub{margin-top:12px;font:500 14px/1.55 var(--font-outfit),system-ui,sans-serif;color:rgba(255,255,255,.92);max-width:34ch}
-.v7 .hero-photo .kvert{margin-top:14px;display:inline-flex;align-items:center;gap:8px;font:400 9.5px/1 var(--fm);letter-spacing:.08em;color:rgba(255,255,255,.85)}
-.v7 .hero-photo .kvert i{width:7px;height:7px;border-radius:50%;transition:background-color .6s ease}
+.v7 .hero-photo .sub{margin-top:12px;font:500 14px/1.55 var(--font-outfit),system-ui,sans-serif;color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.6),0 0 12px rgba(0,0,0,.45);max-width:34ch}
+.v7 .hero-photo .kvert{margin-top:14px;display:inline-flex;align-items:center;gap:8px;font:500 12px/1.2 var(--fm);letter-spacing:.04em;color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.7),0 0 10px rgba(0,0,0,.5)}
+.v7 .hero-photo .kvert i{flex:none;width:7px;height:7px;border-radius:50%;transition:background-color .6s ease}
 /* Первый блок встаёт на растворяющийся низ фото — место, где раньше лежала
    строка поиска (снята 25.09). */
 .v7 nav.qt-top{position:relative;z-index:2;margin:-16px 0 0}
