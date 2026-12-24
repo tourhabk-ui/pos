@@ -11,6 +11,7 @@ const run = (output: string) => [{ name: 'get_tours', producedData: true, output
 const FIVE = 'ID7: "Горячие источники" (Паратунка) 9 000 ₽/чел | Мест: 5 | Ближайшая дата: 27 декабря';
 const NONE = 'ID7: "Горячие источники" 9 000 ₽/чел | Мест: нет свободных | Ближайшая дата: нет';
 const HONEST = /not confirmed by our data, the operator will confirm|暂无数据证实，请以运营商确认为准/;
+const SEATS_NOTE_EN = 'Seat availability not confirmed by our data, the operator will confirm.';
 
 // «This weekend», «Saturday» — ближайшие дни: часы стоят на среде 23 декабря.
 beforeAll(() => { vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-23T00:00:00Z') }); });
@@ -477,5 +478,34 @@ describe('цена, места и дорога не по-русски', () => {
       expect(guardOfferClaims(day, none).text, day).not.toBe(day);
     for (const both of ['Open spaces for 27.12 and the road is closed.', 'Open spaces on Saturday while the road is closed.'])
       expect(guardOfferClaims(both, none).text, both).toMatch(/^Seat availability/);
+  });
+
+  // Ревью безопасности 24.12 — три находки в правилах другого языка.
+  it('сумма с 万 рядом с «每年» — цена, если после числа названо, за что платят', () => {
+    for (const price of ['每年1.5万的团。', '每年1.5万含午餐。', '门票每年1.5万。', '年均1.5万起。', '每年1.5万每人。'])
+      expect(guardOfferClaims(price, run(NONE)).text, price).not.toBe(price);
+    const fifteen = run('ID7: "Горячие источники" 15 000 ₽/чел | Мест: нет свободных');
+    for (const backed of ['每年1.5万的团。', '门票每年1.5万。']) expect(guardOfferClaims(backed, fifteen).text, backed).toBe(backed);
+    for (const count of ['每年游客超过20万。', '勘察加人口约30万左右。', '每年有20万的游客。', '（每年游客约20万）', '旅行团每年接待约20万。'])
+      expect(guardOfferClaims(count, run(NONE)).text, count).toBe(count);
+  });
+
+  it('чужая валюта по-китайски рублёвой ценой не подтверждается', () => {
+    const fifteen = run('ID7: "Горячие источники" 15 000 ₽/чел | Мест: нет свободных');
+    for (const foreign of ['价格1.5万美金。', '价格1.5万块。', '价格15000美金。', '价格15000块。', '价格1.5万英镑。', '价格1.5万日元。', '价格1.5万港币。', '美金1.5万的团。', '15000美刀。', '价格15000块钱。'])
+      expect(guardOfferClaims(foreign, fifteen).text, foreign).not.toBe(foreign);
+    for (const rubles of ['价格1.5万卢布。', '价格1.5万。', '价格15000卢布。', '路上有5块石头，价格15000卢布。', '31日元旦出发，价格15000卢布。'])
+      expect(guardOfferClaims(rubles, fifteen).text, rubles).toBe(rubles);
+    expect(claimInRussian('价格1.5万美金。')!.text).toContain('15000 $');
+    expect(claimInRussian('价格1.5万块。')!.text).toContain('15000 ¥');
+    expect(claimInRussian('价格1.5万英镑。')!.text).toContain('15000 £');
+  });
+
+  it('каждый день недели — дата: число мест у транспорта в этот день сверяется', () => {
+    for (const day of ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'])
+      expect(guardOfferClaims(`The jeep on ${day}: 8 seats.`, run(NONE)).text, day).toBe(SEATS_NOTE_EN);
+    for (const day of ['一', '二', '三', '四', '五', '六', '日'])
+      expect(guardOfferClaims(`巴士星期${day}有5个座位。`, run(NONE)).text, day).not.toBe(`巴士星期${day}有5个座位。`);
+    for (const capacity of ['The jeep has 8 seats.', '巴士有17个座位。']) expect(guardOfferClaims(capacity, run(NONE)).text, capacity).toBe(capacity);
   });
 });
