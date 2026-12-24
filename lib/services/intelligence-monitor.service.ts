@@ -176,6 +176,7 @@ async function searchHackerNews(query: string): Promise<RawSignal[]> {
         ? stripTags(h._highlightResult.story_text.value, ' ').substring(0, 400)
         : `${h.points} pts · ${h.num_comments} comments · by ${h.author}`,
       source: 'hackernews',
+      feed: `hackernews:${query}`, // запросов два — и очереди две
     }));
   } catch {
     return [];

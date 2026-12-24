@@ -208,6 +208,25 @@ describe('цикл разведки', () => {
     expect(modelCalls[0]).not.toContain('a.example 7');
   });
 
+  it('два запроса к Hacker News: второй не ждёт, пока кончится первый', async () => {
+    const { runIntelligenceCycle } = await import('@/lib/services/intelligence-monitor.service');
+    const { pool } = await import('@/lib/db-pool');
+    vi.mocked(pool.query).mockImplementationOnce(async () => ({
+      rows: [{ url: '', source_type: 'search_tavily', domain: 'travel_ai', label: 'T', search_query: 'q', ai_filter: 'f', page_prefix: null }],
+    }));
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const name = url.includes('planning') ? 'second' : 'first';
+      const hits = Array.from({ length: 10 }, (_, i) => ({
+        title: `${name} ${i}.`, url: `https://${name}.example/${i}`, points: 1, num_comments: 0, author: 'a', objectID: `${name}${i}`,
+      }));
+      return new Response(JSON.stringify({ hits }), { status: 200 });
+    }));
+    await runIntelligenceCycle();
+    expect(modelCalls[0]).toContain('first 5.');
+    expect(modelCalls[0]).toContain('second 5.');
+    expect(modelCalls[0]).not.toContain('first 6.');
+  });
+
   it('ответ без summary — не вердикт: сигналы покажутся снова', async () => {
     const { runIntelligenceCycle } = await import('@/lib/services/intelligence-monitor.service');
     modelReply = '{"error":"overloaded"}';
