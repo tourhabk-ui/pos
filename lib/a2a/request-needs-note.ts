@@ -57,18 +57,32 @@ const CLAUSE_END = /[,.;:!?\n，。！？；：—–]|\s-\s/;
 // После запятой та же мысль продолжается союзом условия или выбора: «не нужно бронировать, если иду один?».
 const SAME_THOUGHT = /^\s*(?:если|или|когда|пока|or|if|when|unless|还是|如果)(?![a-zа-яё])/i;
 
+// Короткий хвост-уточнение относится к сказанному, а не начинает новую тему: «не нужно бронировать, верно?»,
+// «not booking, right?», «不预订，可以吗» (ревью безопасности PR #4571). Длиннее двух слов или с вопросительного слова
+// («какая высота?», «what weather?») — уже новый вопрос.
+const TAG_MAX_WORDS = 2;
+const TAG_MAX_HAN = 3;
+const NEW_QUESTION = /^(?:как|что|чего|где|куда|когда|скольк|почему|зачем|кто|what|how|where|when|which|who|why)/i;
+
+function isShortTag(clause: string): boolean {
+  const text = clause.trim();
+  if (NEW_QUESTION.test(text)) return false;
+  return /[\u4e00-\u9fff]/.test(text) ? text.length <= TAG_MAX_HAN : text.split(/\s+/).length <= TAG_MAX_WORDS;
+}
+
 /** Часть фразы с отказом кончается вопросом: знак вопроса или «吗» до конца этой мысли. */
 function endsAsQuestion(rest: string): boolean {
   let tail = rest;
+  let first = true;
   for (;;) {
     const end = CLAUSE_END.exec(tail);
     const clause = end ? tail.slice(0, end.index) : tail;
-    if (/[吗嗎]\s*$/.test(clause)) return true;
-    if (!end) return false;
-    if (/[?？]/.test(end[0])) return true;
-    const next = tail.slice(end.index + end[0].length);
-    if (!/[,，]/.test(end[0]) || !SAME_THOUGHT.test(next)) return false;
-    tail = next;
+    const asked = /[吗嗎]\s*$/.test(clause) || (end !== null && /[?？]/.test(end[0]));
+    if (asked) return first || SAME_THOUGHT.test(tail) || isShortTag(clause);
+    if (!end || !/[,，—–-]/.test(end[0])) return false;
+    if (!first && !SAME_THOUGHT.test(tail)) return false;
+    tail = tail.slice(end.index + end[0].length);
+    first = false;
   }
 }
 
