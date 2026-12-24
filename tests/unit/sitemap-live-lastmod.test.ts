@@ -165,14 +165,14 @@ describe('исходник sitemap-entries.ts и чистые помощники
     expect(toDateOrNull('2026-12-05 16:00:00.123+03')?.toISOString()).toBe('2026-12-05T13:00:00.123Z');
   });
 
-  it('liveLastmods: все 9 «живых» адресов названы', () => {
+  it('liveLastmods: все 10 «живых» адресов названы', () => {
     const m = liveLastmods(
-      { alertsIntake: null, volcanoPoll: null, placeStatus: null, board: null, blogDigest: null },
+      { alertsIntake: null, volcanoPoll: null, placeStatus: null, board: null, sportEvents: null, blogDigest: null },
       { tours: null, stays: null },
       BASE,
     );
     expect([...m.keys()].sort()).toEqual([
-      BASE, `${BASE}/blog`, `${BASE}/flights`, `${BASE}/razreshenie-na-poseshchenie`, `${BASE}/safety`,
+      BASE, `${BASE}/blog`, `${BASE}/events`, `${BASE}/flights`, `${BASE}/razreshenie-na-poseshchenie`, `${BASE}/safety`,
       `${BASE}/safety/incidents`, `${BASE}/skolko-stoit-poezdka-na-kamchatku`, `${BASE}/svodka`,
       `${BASE}/trending`,
     ].sort());
