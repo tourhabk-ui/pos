@@ -360,7 +360,7 @@ describe('страница /flights: вёрстка v2, условия Сыщи�
     const metar = { kind: 'ok' as const, metar: parseMetar('UHPP 290130Z 32006G11MPS 4000 -SHSN BKN012 M03/M05 Q1011 NOSIG', NOW)!, stale: false };
     const { container } = render(<FlightBoardView board={OK_BOARD()} metar={metar} />);
     expect([...container.querySelectorAll('h2')].map((h) => h.textContent)).toEqual([
-      'Задержки и отмены', 'Погода в аэропорту', 'Вылет', 'Прилёт', 'Про аэропорт и табло',
+      'Задержки и отмены', 'Погода в аэропорту', 'Вылет', 'Прилёт', 'Билеты на самолёт', 'Про аэропорт и табло',
     ]);
     const wx = container.querySelector('.wx');
     expect(wx).toBeTruthy();

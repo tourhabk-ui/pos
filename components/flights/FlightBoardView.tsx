@@ -29,6 +29,7 @@ import { FlightBoardSearch } from '@/components/flights/FlightBoardSearch';
 import { FlightBoardStale } from '@/components/flights/FlightBoardStale';
 import { FlightGate } from '@/components/flights/FlightGate';
 import { FlightPinButton, FlightPinHint, FlightPinSync } from '@/components/flights/FlightPin';
+import { FlightTickets } from '@/components/flights/FlightTickets';
 import { gateEligible } from '@/lib/flights/pkc-gate';
 import { flightPinId } from '@/lib/flights/flight-pin';
 import Link from 'next/link';
@@ -420,6 +421,8 @@ export function FlightBoardView({ board, metar, now: nowProp }: { board: PkcBoar
             />
           </section>
         </div>
+
+        <FlightTickets />
 
         <p className="next-step">
           <Link href="/transfers">Трансфер из аэропорта →</Link>

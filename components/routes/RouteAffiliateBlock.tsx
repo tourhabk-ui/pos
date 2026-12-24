@@ -1,7 +1,8 @@
 'use client';
 
 import { ExternalLink, Plane, Hotel, Shield, Car, Map, Home, Compass, Navigation } from 'lucide-react';
-import { trackLeadEvent, LEAD_EVENTS } from '@/lib/analytics/lead-tracking';
+import { AVIASALES_DISCLOSURE, aviasalesLink } from '@/lib/flights/aviasales';
+import { trackAffiliateClick } from '@/components/shared/affiliate-click';
 
 const MARKER = '402896';
 const TP_SUBID = `c263579cf498437d8ef255a43-${MARKER}`;
@@ -24,10 +25,9 @@ const SERVICES: Service[] = [
     key: 'aviasales',
     icon: Plane,
     label: 'Авиабилеты на Камчатку',
-    desc: 'Aviasales — лучшие цены на рейсы до PKC',
-    // Короткая ссылка Travelpayouts (проект Vedarai 617983): редирект несёт маркер 402896 и erid.
-    url: 'https://aviasales.tpk.lu/Joo5slIY?erid=2VtzqvEKeT8',
-    disclosure: 'Реклама. Go Travel Un Limited. ИНН 9909520797. erid: 2VtzqvEKeT8',
+    desc: 'Авиасейлс — поиск рейсов до Петропавловска',
+    url: aviasalesLink('to_kamchatka', 'route_card'),
+    disclosure: AVIASALES_DISCLOSURE,
     color: 'var(--ocean)',
   },
   {
@@ -94,24 +94,12 @@ interface Props {
 }
 
 function trackClick(service: Service, routeId?: string) {
-  // Yandex Metrika + GA
-  trackLeadEvent({
-    ...LEAD_EVENTS.CLICK_AFFILIATE_LINK,
-    event_label: service.label,
-    route_id: routeId,
+  trackAffiliateClick({
+    partner: service.key,
+    label: service.label,
+    source: routeId ? `route_${routeId}` : 'route_detail',
+    routeId,
   });
-
-  // DB tracking (fire-and-forget)
-  fetch('/api/analytics/affiliate-clicks', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      partner: service.key,
-      source: routeId ? `route_${routeId}` : 'route_detail',
-      subId: routeId,
-      referrer: typeof window !== 'undefined' ? window.location.href : null,
-    }),
-  }).catch(() => {/* fire-and-forget */});
 }
 
 export default function RouteAffiliateBlock({ activityType, routeId }: Props) {
