@@ -336,6 +336,9 @@ describe('цена, места и дорога не по-русски', () => {
     'In an emergency call 112 at once.',
     'Leave open spaces during a thunderstorm.',
     'Avoid the open spaces during a thunderstorm.',
+    'Open spaces from the ridge to the sea.',
+    'There are 5 spots to visit.',
+    'We have 5 spots on our list.',
     'Avoid all open spaces during a storm.',
     'The open spaces of the tundra are quiet.',
     'Open spaces remain closed because of the wind.',
@@ -402,10 +405,27 @@ describe('цена, места и дорога не по-русски', () => {
 
 
   it.each([
+    'Open spaces until 27.12.', 'Open spaces from December 27.', 'Open spaces through 27.12.', 'There are 5 spots.', 'We have 5 tickets.', 'There are only 5 openings.',
     'We still have plenty of open spaces.', 'We have a few open spaces.', 'A few open spaces remain for December 27.', 'Plenty of open spaces for December 27.',
   ])('свободных нет, а обещано словом о количестве: %s', (promise) => {
     const none = [{ name: 'get_tours', producedData: true, output: 'ID7: "Горячие источники" | Мест: нет свободных' }];
     expect(guardOfferClaims(promise, none).text).toBe('Seat availability not confirmed by our data, the operator will confirm.');
   });
 
+  it('сумма китайскими числительными сверяется как цифрами', () => {
+    const nine = [{ name: 'get_tours', producedData: true, output: 'ID7: "Горелый" | 9 000 ₽' }];
+    for (const right of ['价格九千卢布。', '价格是九千。', '九千卢布。', '价格9000卢布。']) expect(guardOfferClaims(right, nine).text, right).toBe(right);
+    for (const wrong of ['价格两万卢布。', '价格一万二千卢布。', '八千卢布。', '价格是八千五百。', '九千元。']) expect(guardOfferClaims(wrong, nine).text, wrong).not.toBe(wrong);
+    expect(guardOfferClaims('价格十二万卢布。', [{ ...nine[0]!, output: 'ID7: "Горелый" | 120 000 ₽' }]).text).toBe('价格十二万卢布。');
+    expect(guardOfferClaims('价格一万二千五百卢布。', [{ ...nine[0]!, output: 'ID7: "Горелый" | 12 500 ₽' }]).text).toBe('价格一万二千五百卢布。');
+  });
+
+  it('часы отправления — не день: вместимость машины остаётся', () => {
+    const none = [{ name: 'get_tours', producedData: true, output: 'ID7: "Горячие источники" | Мест: нет свободных' }];
+    for (const bus of ['The bus leaves by 10.10 and has 17 seats.', 'The bus has 17 seats and runs from 10.10 till 18.05.', 'Departs from 9.05, the van has 8 seats.', 'The bus has 17 seats and runs from 10.30 till 18.45.', 'The bus with 17 seats starts at 9 am.', 'The van has 8 seats and starts from 10:30.'])
+      expect(guardOfferClaims(bus, none).text, bus).toBe(bus);
+    for (const sum of ['The tour starts from 9000 ₽.', 'The tour price is from 10.50 $.', 'The tour price is from 9000.']) expect(guardOfferClaims(sum, none).text, sum).not.toBe(sum);
+    for (const day of ['The bus with 5 seats runs until 27.12.', 'The van from 10.01: 5 seats.', 'The van from 10.01 has 5 seats.'])
+      expect(guardOfferClaims(day, none).text, day).not.toBe(day);
+  });
 });
