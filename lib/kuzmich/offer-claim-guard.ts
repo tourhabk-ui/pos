@@ -31,22 +31,38 @@ const ALREADY_HONEST =
 const SAYS_WEIGHT = '(?<![a-zа-яё])(?:вес(?:[аеу]|ом|ит|ят|ил[аио]?)?(?![а-яё])|улов|груз|багаж|тяж[её]л|weigh|luggage|baggage)';
 /** Слово о цене началом слова. «Центр», «не стоит брать», «feet» — не о цене. */
 const COST_WORD = 'цен(?!т)|стоимост|(?<!не\\s)стоит|(?<!не\\s)стоят';
-const FEE_WORD = 'fees?(?![a-z])|fare|rate|pay';
-const SAYS_PRICE = `(?<![a-zа-яё])(?:${COST_WORD}|плат|оплат|за\\s+(?:человека|группу|взрослого|реб[её]нка)|с\\s+человека|${FEE_WORD})`;
+/** «Плата», «платить», «платят», «оплата», «доплата», «заплатят», «оплачивается». «Плато», «платформа», «платина» — не об оплате. */
+const PAY_WORD = '(?:до|о|предо|за|у|вы|пере)пла[тч]|плат(?:[аыуея]|ой|и(?!н)|ёж|н)';
+/** Английское слово об оплате — целиком: «rated», «payload», «farewell» — не о цене (замечание бота 24.12). */
+const FEE_WORD = '(?:fees?|fares?|rates?|(?:pre)?pa(?:y(?:s|ing|ments?|able)?|id))(?![a-z])';
+const SAYS_PRICE = `(?<![a-zа-яё])(?:${COST_WORD}|${PAY_WORD}|за\\s+(?:человека|группу|взрослого|реб[её]нка)|с\\s+человека|${FEE_WORD})`;
+// «от 5 лет», «от 7 дней», «от 2 человек» — не цена (тест 21.11): без
+// инструмента такое предложение затиралось целиком. Фунты читает правило валюты: они либо деньги, либо вес.
+const NOT_MONEY_AFTER = '(?![\\d\\s\\u00a0]*(?:(?:до|[–—-])[\\d\\s\\u00a0]+)?(?:лет|год|дн|день|недел|час|мин|сек|ч(?![а-яё])|км|килом|м(?![а-яё])|метр|шаг|кг|литр|градус|г(?![а-яё])|чел|человек|турист|гост|участник|мест|°|%|раз|ночей|ноч|сут'
+  + '|фунт|pounds?(?![a-z])))';
+const RUBLE_NAME = '₽|руб(?:л[а-яё]*)?|(?<=\\d{3}[\\s\\u00a0]?)р';
+const FOREIGN_NAME = 'евро|долл(?:ар[а-яё]*|\\.)?|бакс[а-яё]*|у\\.\\s?е\\.?|юан[а-яё]*|тенге|[ий]ен[а-яё]?|тугрик[а-яё]*|франк[а-яё]*|рупи[а-яё]|динар[а-яё]*'
+  + '|лари|шекел[а-яё]*|манат[а-яё]*|риал[а-яё]*|форинт[а-яё]*|грив(?:н[а-яё]*|ен)|дирхам[а-яё]*|злот[а-яё]*|донг[а-яё]*|лир[аы]?|крон[аы]?|бат(?:а|ов)?|песо|yuan|cny|rmb|usd|dollars?|eur|euros?|(?:gbp|jpy|krw|kzt|bucks?|yen|quid)(?![a-z])';
+const MONEY_NAME = `${RUBLE_NAME}|${FOREIGN_NAME}|£|₩|₸|¥|\\$|€`;
+const IN_SENTENCE = '[^.!?\\n]*';
+/** Фраза — до запятой: «цена тура 9 000 ₽, багаж до 40 фунтов» — о цене говорит другая фраза. */
+const IN_PHRASE = '[^.!?\\n,;]*';
+/** Другая сумма в предложении: число с валютой или число от трёх знаков — не год, не счёт людей и дней, не сами фунты. */
+const OTHER_SUM = `(?:\\d\\s*(?:тыс[а-яё.]*\\s*)?(?:${MONEY_NAME})|(?<![\\d.,])(?!20[2-9]\\d(?!\\d))\\d(?:[\\s\\u00a0]?\\d){2,8}(?!\\d)${NOT_MONEY_AFTER})`;
 /**
- * Фунт — и деньги, и вес. Весом он считается, только когда в предложении прямо назван вес, улов, груз или багаж и нет
- * слова о цене: «рюкзак весит 40 фунтов», «улов до 30 фунтов». Иначе это валюта: пропущенная цена хуже лишней оговорки
- * (замечание бота 24.12). Слова «рыба», «рюкзак», «fishing» весом фунт не делают: «fishing tour — 9000 pounds» — цена.
+ * Фунт — и деньги, и вес. Весом он считается, когда перед ним в предложении прямо назван вес, улов, груз или багаж, в его
+ * фразе нет слова о цене, а цена, о которой говорят в другой фразе, названа своей суммой: «рюкзак весит 40 фунтов», «цена
+ * тура 9 000 ₽, багаж до 40 фунтов» (замечание бота 24.12: верная цена рядом с весом багажа затиралась). Иначе это валюта:
+ * «багаж: цена 90 фунтов», «доплата за багаж 90 фунтов», «luggage: 90 pounds, fees included» — пропущенная цена хуже лишней
+ * оговорки. Слова «рыба», «рюкзак», «fishing» весом фунт не делают: «fishing tour — 9000 pounds» — цена.
  */
 const POUND_WORD = '(?:фунт[а-яё]*|pounds?(?![a-z]))';
+const WEIGHED = `(?<=${SAYS_WEIGHT}${IN_SENTENCE})(?<!${SAYS_PRICE}${IN_PHRASE})(?!${IN_PHRASE}${SAYS_PRICE})`
+  + `(?:(?<!${SAYS_PRICE}${IN_SENTENCE})(?!${IN_SENTENCE}${SAYS_PRICE})|(?<=${OTHER_SUM}${IN_SENTENCE})|(?=${IN_SENTENCE}${OTHER_SUM}))`;
 // Слово сверяется первым: условия о весе и цене читают всё предложение, и считать их на каждой позиции текста дорого.
-const POUNDS = `(?=${POUND_WORD})(?:(?<!${SAYS_WEIGHT}[^.!?\\n]*)|(?<=${SAYS_PRICE}[^.!?\\n]*)|(?=[^.!?\\n]*${SAYS_PRICE}))${POUND_WORD}`;
-const CURRENCY = '(?:₽|руб(?:л[а-яё]*)?|(?<=\\d{3}[\\s\\u00a0]?)р|евро|долл(?:ар[а-яё]*|\\.)?|бакс[а-яё]*|у\\.\\s?е\\.?|юан[а-яё]*|тенге|[ий]ен[а-яё]?|тугрик[а-яё]*|франк[а-яё]*|рупи[а-яё]|динар[а-яё]*'
-  + `|лари|шекел[а-яё]*|манат[а-яё]*|риал[а-яё]*|форинт[а-яё]*|грив(?:н[а-яё]*|ен)|дирхам[а-яё]*|злот[а-яё]*|донг[а-яё]*|лир[аы]?|крон[аы]?|бат(?:а|ов)?|песо|yuan|cny|rmb|usd|dollars?|eur|euros?|(?:gbp|jpy|krw|kzt|bucks?|yen|quid)(?![a-z])|${POUNDS}|£|₩|₸|¥|\\$|€)(?![а-яё])`;
+const POUNDS = `(?=${POUND_WORD})(?!${WEIGHED})${POUND_WORD}`;
+const CURRENCY = `(?:${MONEY_NAME}|${POUNDS})(?![а-яё])`;
 const PRICE_RE = new RegExp(`(\\d(?:[\\s\\u00a0]?\\d){0,8}(?:[.,]\\d+)?)\\s*${CURRENCY}`, 'gi');
-// «от 5 лет», «от 7 дней», «от 2 человек» — не цена (тест 21.11): без
-// инструмента такое предложение затиралось целиком.
-const NOT_MONEY_AFTER = '(?![\\d\\s\\u00a0]*(?:(?:до|[–—-])[\\d\\s\\u00a0]+)?(?:лет|год|дн|день|недел|час|мин|сек|ч(?![а-яё])|км|килом|м(?![а-яё])|метр|шаг|кг|литр|градус|г(?![а-яё])|чел|человек|турист|гост|участник|мест|°|%|раз|ночей|ноч|сут))';
 const TO = '\\s*(?:до(?![а-яё])|[–—-])\\s*';
 const UP_TO_999 = '\\d{1,3}(?:[.,]\\d)?';
 /** «15 тысяч», «от 10 до 15 тысяч». */
@@ -72,8 +88,14 @@ const PRICE_VERB_RE = new RegExp(`(?<![а-яё])(цена(?![а-яё])|(?:сто
 
 /** «2 млн ₽», «девять тысяч рублей», «15к», «15k», «15 т.р.»: сумма названа, а числа проверка не прочла. */
 const MONEY_WORDS_RE = new RegExp(`(?<![а-яё])(?:млн|миллион[а-яё]*|млрд|миллиард[а-яё]*|(?<!\\d\\s*)(?:тысяч[аиу]?|сто|двести|триста|четыреста|[а-яё]+сот|сотен))\\.?\\s*${CURRENCY}|\\d(?:[кk](?![a-z])|\\s*(?:т\\.?\\s?р|тыр))(?![а-яё])`, 'i');
-/** «Цена — пять тысяч», «стоит 90»; «цена в евро не указана» — не сумма. */
-const PRICED_RE = new RegExp(`(?<![а-яё])(?:цен[аыу]|стоимость|стоит|стоят)(?![а-яё]).*(?:(?<![а-яё])(?:тысяч[а-яё]*|млн|миллион[а-яё]*|млрд|миллиард[а-яё]*)${NOT_MONEY_AFTER}|(?<!(?<![а-яё])в\\s)(?<![а-яё])(?:рублей|евро|доллар|юан))|(?<![а-яё])(?:стоит|стоят)\\s+\\d${NOT_MONEY_AFTER}`, 'i');
+/**
+ * «Цена — пять тысяч», «стоит 90»; «цена в евро не указана» — не сумма. «Цена 80.», «цена — 80 baht», «цена 80加拿大元» — сумма короче
+ * трёх знаков сразу за словом о цене: прочесть её нечем, и предложение не подтверждается (ревью безопасности 24.12).
+ * «Цена 27 декабря», «стоимость 3 дней», «цена 2 билетов» — дата и счёт: за числом стоит русское слово. «Цена 27.12»,
+ * «цена 5–7 дней», «цена 24/7», «цена 50%» — дата, диапазон и доля.
+ */
+const PRICED_RE = new RegExp(`(?<![а-яё])(?:цен[аыу]|стоимость|стоит|стоят)(?![а-яё]).*(?:(?<![а-яё])(?:тысяч[а-яё]*|млн|миллион[а-яё]*|млрд|миллиард[а-яё]*)${NOT_MONEY_AFTER}|(?<!(?<![а-яё])в\\s)(?<![а-яё])(?:рублей|евро|доллар|юан))|(?<![а-яё])(?:стоит|стоят)\\s+\\d${NOT_MONEY_AFTER}`
+  + '|(?<![а-яё])(?:цен[аыуе]|стоимость)\\s*[:—–-]?\\s*\\d{1,2}(?!\\s?[.,/:—–-]\\s?\\d)(?=\\s*(?:$|[^\\sа-яё%\\d]))', 'i');
 /** О цене сказано, какая она: «цена ниже, чем у…», «цена — выгодная». */
 const PRICE_JUDGED_RE = /(?<![а-яё])цена(?![а-яё]),?[^,;(]*(?<![а-яё])(?:ниже|выше|меньше|больше|дешевле|дороже|лучш|выгодн|низк|высок|доступн|приемлем|хорош|минимальн|фиксир|не\s+меня|включ|та\s+же)|(?<![а-яё])(?:низк|выгодн|доступн|дешев|деш[её]в|недорог|дорог|хорош|отличн|лучш|приемлем|высок|минимальн|фиксирован|небольш)[а-яё]*\s+(?:[а-яё]+\s+)?цена(?![а-яё])|(?<![а-яё])(?:стоит|стоят)\s+\d/i;
 
@@ -149,24 +171,29 @@ const LOOSE_SUM_RE = new RegExp(
   `(?<![\\wа-яё№#+.,/:]|\\d[\\s\\u00a0])(?!20[2-9]\\d(?!\\d))(?!112(?!\\d))(?:${UP_TO_999}\\s*тыс(?:яч[а-яё]*|\\.)?(?![а-яё])|${ONE_BARE})(?!-[а-яё])${NOT_MONEY_AFTER}`, 'gi');
 /** Номер после «ID» и «№» — не сумма: «цена тура ID 1234: 9 000 ₽». Слова «номер» и «код» число со сверки не снимают: «цена номера 8000» — цена. */
 const ID_BEFORE_RE = /(?:(?<![a-zа-яё])id|№)\s*[:#]?\s*$/i;
-const PAID = `(?:${COST_WORD}|(?:до|о|предо)?плат[аыуеи]|взнос|обойд[её]тся|${FEE_WORD}|charge)`;
+const PAID = `(?:${COST_WORD}|${PAY_WORD}|взнос|обойд[её]тся|${FEE_WORD}|charge)`;
 /** Слово между мерой и числом: «высота вулкана составляет почти 2741», «the height of the volcano is 2741», «海拔达2741» (замечание бота 24.12). */
 const MEASURE_WORD = `(?:[\\s:—–-]*(?:(?!${PAID})[a-zа-яё]+|(?![价费钱])[\\u4e00-\\u9fff]))`;
 /** Перед числом названо, что им мерят: «высота вулкана — 2741», «на вершину 2741», «the summit is at 2741», «海拔2741». */
 const MEASURED_BEFORE_RE = new RegExp('(?<![a-zа-яё])(?:высот[а-яё]*|отметк[а-яё]*|вершин[а-яё]*|длин[а-яё]*|протяж[её]нност[а-яё]*|расстояни[а-яё]*|глубин[а-яё]*|перепад[а-яё]*'
   + `|altitude|elevation|height|summit|海拔|高度)${MEASURE_WORD}{0,4}[\\s:—–-]*$`, 'i');
 const PAID_WORD_RE = new RegExp(`(?<![a-zа-яё])${PAID}|[价费钱]`, 'gi');
+/** Слово об оплате и слово о мере — в одной фразе: между ними нет запятой. */
+const ONE_PHRASE_RE = /^[^,;]*$/;
 /**
- * Число после слова о мере — не сумма, только когда цена в предложении уже названа суммой: «цена 9 000 ₽, высота вулкана —
- * 2741». Пока суммы за словом о цене нет, число и есть цена, чем бы его ни ввели: «цена за восхождение на вершину 8000»
- * (ревью безопасности 24.12: слова «вершина», «номер», «код» снимали со сверки саму цену).
+ * Число после слова о мере — не сумма, только когда сошлись два условия. Первое: это число назвал вывод инструментов этого
+ * хода («Высота: 2741 м»). Решают данные, а не слова ответа: «цена тура 9 000 ₽, за подъём на вершину платят 8000», «…а подъём
+ * на вершину 8000» — вторая цена, каким бы словом её ни ввели, и в выводе такого числа нет (ревью безопасности 24.12).
+ * Второе: цена в предложении названа другой суммой: «цена 9 000 ₽, высота вулкана — 2741», «высота вулкана 2741, цена 9000».
+ * Суммой считается то, что проверка сама читает суммой и сверяет: год, номер и число людей цену не называют («цена тура на
+ * 2026 год за подъём на вершину 8000» — замечание бота 24.12). Слово об оплате в одной фразе с мерой ждёт сумму между ними:
+ * «цена 9000, взнос за подъём на вершину 8000» — вторая цена. Пока такой суммы нет, число и есть цена: «цена за восхождение
+ * на вершину 8000», «на вершину 8000 — такова цена».
+ * `line` — строка ответа, `measure` — где в ней слово о мере, `sums` — где в ней суммы.
  */
-const measuredNotPaid = (before: string): boolean => {
-  const measure = MEASURED_BEFORE_RE.exec(before);
-  if (!measure) return false;
-  const head = before.slice(0, measure.index);
-  const paid = [...head.matchAll(PAID_WORD_RE)].pop();
-  return !paid || /\d{3}|\d\s*тыс/i.test(head.slice(paid.index));
+const namedBySum = (line: string, measure: number, sums: readonly number[]): boolean => {
+  const paid = [...line.slice(0, measure).matchAll(PAID_WORD_RE)].filter((word) => ONE_PHRASE_RE.test(line.slice(word.index, measure))).pop();
+  return paid ? sums.some((at) => at > paid.index && at < measure) : sums.length > 0;
 };
 /**
  * Число в предложении со словом о цене, которого не прочли ни PRICE_RE, ни PLAIN_PRICE_RE: «цена ~8000», «цена тура 8000»,
@@ -175,24 +202,45 @@ const measuredNotPaid = (before: string): boolean => {
  * какая-то сумма. Читается в пределах строки и ячейки таблицы и только в словах ответа: суммы вывода инструментов
  * по-прежнему читает строгое правило.
  */
-function looseSumsIn(text: string, read: readonly SaidSum[]): SaidSum[] {
-  const taken = [...read.map((s) => [s.start, s.end] as const), ...[...text.matchAll(new RegExp(PRICE_RE.source, PRICE_RE.flags))].map((m) => [m.index, m.index + m[0].length] as const)];
+/** Числа от трёх знаков, которые назвал вывод инструментов. Номер после «ID» и «№» — не в счёт. */
+const numbersGiven = (evidence: string): Set<number> => new Set(
+  [...evidence.replace(/(?:id|№)\s*[:#]?\s*\d+/gi, ' ').matchAll(/(?<![\wа-яё.,])(?:\d{1,3}(?:[\s\u00a0]\d{3})+|\d{3,})(?![.,]?\d)/gi)]
+    .map((m) => Number(m[0].replace(/\D/g, ''))));
+function looseSumsIn(text: string, read: readonly SaidSum[], evidence: string): SaidSum[] {
+  const priced = [...text.matchAll(new RegExp(PRICE_RE.source, PRICE_RE.flags))];
+  const taken = [...read.map((s) => [s.start, s.end] as const), ...priced.map((m) => [m.index, m.index + m[0].length] as const)];
+  const sure = [...read.map((s) => s.at), ...priced.map((m) => m.index)];
   const found = new Map<number, SaidSum>();
-  const take = (at: number, from: number): void => {
-    if (taken.some(([start, end]) => at >= start && at < end) || ID_BEFORE_RE.test(text.slice(from, at)) || measuredNotPaid(text.slice(from, at))) return;
+  const free = (at: number, from: number): boolean => !taken.some(([start, end]) => at >= start && at < end) && !ID_BEFORE_RE.test(text.slice(from, at));
+  const put = (at: number): void => {
     const sum = sumAtStart(text.slice(at));
     if (sum) found.set(at, { start: at, end: at + sum.length, at, amount: String(sum.amount) });
+  };
+  let given: Set<number> | null = null;
+  const fromTools = (at: number): boolean => {
+    const sum = evidence === '' ? null : sumAtStart(text.slice(at));
+    if (!sum) return false;
+    given ??= numbersGiven(evidence);
+    return given.has(sum.amount);
   };
   for (const word of text.matchAll(PRICE_WORD_RE)) {
     const after = word.index + word[0].length;
     if (!word[1]) {
-      for (const m of text.slice(after).matchAll(LOOSE_SUM_RE)) { if (m.index === 0) take(after, after); break; }
+      for (const m of text.slice(after).matchAll(LOOSE_SUM_RE)) { if (m.index === 0 && free(after, after)) put(after); break; }
       continue;
     }
     const from = Math.max(text.lastIndexOf('\n', word.index), text.lastIndexOf('|', word.index)) + 1;
     const rest = /[|\n]/.exec(text.slice(after));
     const to = rest ? after + rest.index : text.length;
-    for (const m of text.slice(from, to).matchAll(LOOSE_SUM_RE)) take(from + m.index, from);
+    const line = text.slice(from, to);
+    const sums = [...line.matchAll(LOOSE_SUM_RE)].map((m) => m.index).filter((at) => free(from + at, from));
+    const measures = new Map(sums.map((at) => [at, MEASURED_BEFORE_RE.exec(line.slice(0, at))?.index ?? -1]));
+    // Цену называет сумма со знаком валюты, сумма по строгому правилу или число, перед которым нет слова о мере.
+    const named = [...sure.filter((at) => at >= from && at < to).map((at) => at - from), ...sums.filter((at) => measures.get(at)! < 0)];
+    for (const at of sums) {
+      const measure = measures.get(at)!;
+      if (measure < 0 || !fromTools(from + at) || !namedBySum(line, measure, named)) put(from + at);
+    }
   }
   return [...found.values()];
 }
@@ -218,10 +266,34 @@ const namedUnknown = (text: string, at: number): boolean => {
   return next !== null && !RUBLES_NEXT_RE.test(next[1]!);
 };
 
-/** Суммы без знака рубля в словах ответа: по строгому правилу и те, что стоят после слова о цене. */
-const saidSumsIn = (text: string): SaidSum[] => {
+/**
+ * Валюта названа перед суммой: «цена AMD 15000», «цена £15000», «цена в долларах — 15000», «the price in dollars is 15000».
+ * Такая сумма не рубли и рублёвой ценой из вывода не подтверждается (ревью безопасности 24.12: слово читалось только после
+ * суммы). Три заглавные латинские буквы перед числом — код валюты, пока это не рубль и не слово из известных: незнакомое
+ * сокращение даёт лишнюю оговорку, а не пропущенную цену.
+ */
+const SAFE_CODE = 'RUB|VIP|SUP|GPS|ATV|SPA|SOS|MAX|PRO|ECO|SUV|PDF';
+/** Между названием валюты и суммой: пробел, двоеточие, тире, «~». */
+const GAP = '[\\s:—–~≈-]';
+const CODE_BEFORE_RE = new RegExp(`(?<![A-Za-z])(?!${SAFE_CODE})[A-Z]{3}${GAP}*$`);
+const SIGN_BEFORE_RE = /\p{Sc}\s*$/u;
+/** «Цена AMD15000» — код вплотную к числу: суммой такое число не читается, и сверить его не с чем. */
+const GLUED_CODE_RE = new RegExp(`(?<![A-Za-z])(?!${SAFE_CODE})[A-Z]{3}\\d{2}`);
+/** «В иенах», «в рупиях», «в лирах», «в кронах», «в батах»: формы, которых нет среди названий валюты после суммы. */
+const FOREIGN_IN = '[ий]енах|рупиях|лирах|кронах|батах';
+const NAME_BEFORE_RE = new RegExp(`(?<![a-zа-яё])(?:${FOREIGN_NAME}|${POUND_WORD}|${FOREIGN_IN})(?:${GAP}+[a-zа-яё]+){0,3}${GAP}*$`, 'i');
+const foreignBefore = (text: string, at: number): boolean => {
+  const before = text.slice(0, at);
+  return CODE_BEFORE_RE.test(before) || SIGN_BEFORE_RE.test(before) || NAME_BEFORE_RE.test(before);
+};
+
+/**
+ * Суммы без знака рубля в словах ответа: по строгому правилу и те, что стоят после слова о цене.
+ * `evidence` — вывод инструментов хода: без него число после слова о мере — всегда сумма.
+ */
+const saidSumsIn = (text: string, evidence = ''): SaidSum[] => {
   const plain = plainSumsIn(text);
-  return [...plain, ...looseSumsIn(text, plain)].map((sum) => (namedUnknown(text, sum.at) ? { ...sum, amount: `${sum.amount}other` } : sum));
+  return [...plain, ...looseSumsIn(text, plain, evidence)].map((sum) => (namedUnknown(text, sum.at) || foreignBefore(text, sum.at) ? { ...sum, amount: `${sum.amount}other` } : sum));
 };
 
 /** Суммы, которые назвали инструменты. */
@@ -234,7 +306,7 @@ type TourSum = (start: number) => SumCheck;
 
 function priceBacked(sentence: string, evidence: string): boolean {
   // «Цена 9000» без знака рубля сверяется сама, а не тем, что в выводе есть какая-то сумма.
-  const claimed = [...amountsIn(sentence), ...saidSumsIn(sentence).map((s) => s.amount)];
+  const claimed = [...amountsIn(sentence), ...saidSumsIn(sentence, evidence).map((s) => s.amount)];
   const have = sumsOf(evidence);
   // «Цена ниже, чем у других» — сравнение: для него в выводе нужны хотя бы две суммы.
   if (claimed.length === 0) return !PRICE_VERB_RE.test(sentence) || have.size > (PRICE_JUDGED_RE.test(sentence) ? 1 : 0);
@@ -259,7 +331,8 @@ function routeStatusBacked(sentence: string, evidence: string): boolean {
 
 /** Названа сумма, которую сверить не с чем: прочесть её не вышло. «Тур стоит 15 000 ₽, обед стоит 90» — каждая часть отвечает за свою. */
 const sumUnread = (sentence: string): boolean => {
-  const unread = (text: string): boolean => PRICED_RE.test(text) && amountsIn(text).length === 0 && saidSumsIn(text).length === 0;
+  const priced = (text: string): boolean => PRICED_RE.test(text) || (GLUED_CODE_RE.test(text) && text.search(PRICE_WORD_RE) >= 0);
+  const unread = (text: string): boolean => priced(text) && amountsIn(text).length === 0 && saidSumsIn(text).length === 0;
   return MONEY_WORDS_RE.test(sentence) || unread(sentence) || (PRICED_RE.test(sentence) && sentence.split(/,(?!\d)|[;()]|\s(?:и|а|но)\s/).some(unread));
 };
 
@@ -268,8 +341,8 @@ const priceInWords = (sentence: string): boolean =>
   amountsIn(sentence).length === 0
   && (saidSumsIn(sentence).length > 0 || (PRICE_VERB_RE.test(sentence) && (!ALREADY_HONEST.test(sentence) || PRICE_JUDGED_RE.test(sentence))));
 
-function sentenceNeedsOffer(sentence: string): boolean {
-  return amountsIn(sentence).length > 0 || sumUnread(sentence) || priceInWords(sentence) || seatClaims(sentence).length > 0 || ROUTE_STATUS_RE.test(sentence);
+function sentenceNeedsOffer(sentence: string, evidence = ''): boolean {
+  return amountsIn(sentence).length > 0 || sumUnread(sentence) || priceInWords(sentence) || seatClaims(sentence, evidence).length > 0 || ROUTE_STATUS_RE.test(sentence);
 }
 
 function sentenceBacked(sentence: string, evidence: string): boolean {
@@ -338,7 +411,7 @@ function replaceUnbackedPrices(sentence: string, evidence: string, tourSum: Tour
   const phrases = [...sentence.matchAll(PRICE_PHRASE_RE)].map((m): SaidSum => ({
     start: m.index, end: m.index + m[0].length, at: m.index + m[0].indexOf(m[1]!), amount: moneyOf(m[1]!, m[0]),
   }));
-  const sums = [...phrases, ...saidSumsIn(sentence)].sort((a, b) => a.at - b.at).map(({ start, end, at: place, amount }) => {
+  const sums = [...phrases, ...saidSumsIn(sentence, evidence)].sort((a, b) => a.at - b.at).map(({ start, end, at: place, amount }) => {
     const check = tourSum?.(place) ?? NOT_BACKED;
     return { start, end, own: check.own, backed: check.backed || have.has(amount), same: amount === String(check.own?.amount) };
   });
@@ -448,7 +521,7 @@ function redactForeign(sentence: string, said: RussianClaim, evidence: string, t
 function redactSentence(sentence: string, evidence: string, tourSum: TourSum | null, tours: ReadonlyArray<OfferTour | null>): { text: string; removed: boolean } {
   const foreign = claimInRussian(sentence);
   if (foreign) return redactForeign(sentence, foreign, evidence, tours);
-  if (!sentenceNeedsOffer(sentence)) return { text: sentence, removed: false };
+  if (!sentenceNeedsOffer(sentence, evidence)) return { text: sentence, removed: false };
   if (sentenceBacked(sentence, evidence)) return { text: sentence, removed: false };
 
   // Статус маршрута без опоры — предложение целиком: он и есть его суть, а

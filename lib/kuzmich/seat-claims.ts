@@ -104,7 +104,7 @@ const PART = '(?:половина|треть|четверть|часть|бол�
 /** «У этого места есть…», «это место есть…» — о месте на карте. */
 const NOT_ONE_PLACE = '(?<!(?<![а-яё])(?:у|для|от|до|около|возле|с|из|это|[а-яё]+[ео](?:го|е))\\s+)';
 
-const CLAIM_RE = new RegExp(
+const claimRe = (inStock: string): RegExp => new RegExp(
   '(?<![а-яё\\d]|\\d[.,])(?:'
     + [
       `нет${SADLY}\\s+(?:ни\\s+одного\\s+|в\\s+(?:наличии|продаже)\\s+)?${SOME}(?:${FREE}\\s+${SEATS}|места?(?![а-яё]))`,
@@ -122,7 +122,7 @@ const CLAIM_RE = new RegExp(
       `(?<!(?<![а-яё])не\\s(?:все\\s)?)(?:все\\s+)?${NOT_ONE_PLACE}мест[ао]${ASIDE}${WITH}${FOR_TOUR}${SOME}(?:${HAVE}(?:${THEN_COUNT})?|${GONE})`,
       `(?<!(?:ых|их)\\s)мест${ASIDE}${FOR_TOUR}${SOME}(?:${HAVE}${THEN_COUNT}|(?<!не\\s)(?:достаточно|хвата[её]т|хватит|полно|навалом|предостаточно|хоть\\s+отбавляй|с\\s+запасом|много|(?:осталось\\s+)?(?:мало|немного))(?![а-яё]))`,
       `(?<!(?:ых|их)\\s)мест(?:\\s*:\\s*[«"“'~≈(+]*${COUNT}${NOT_DATE}|(?:\\s*[—–-]\\s*|\\s+)${SOME}${COUNT}${NOT_DATE}${COUNT_ENDS})`,
-      `(?:свободн(?:о|ых)|доступно|${IN_STOCK})(?:\\s*[:—–-]\\s*|\\s+)${SOME}${ONE_NUM}${NOT_DATE}(?:\\s+${SEATS})?(?!\\s*(?!(?:на|в|из)(?![а-яё]))[а-яё%₽$€¥]|[.,]\\d|[\\s\\u00a0]\\d{3}(?!\\d))`,
+      `(?:свободн(?:о|ых)|доступно|${inStock})(?:\\s*[:—–-]\\s*|\\s+)${SOME}${ONE_NUM}${NOT_DATE}(?:\\s+${SEATS})?(?!\\s*(?!(?:на|в|из)(?![а-яё]))[а-яё%₽$€¥]|[.,]\\d|[\\s\\u00a0]\\d{3}(?!\\d))`,
       `остал(?:ось|ись)${THEN_COUNT}${COUNT_ENDS}`,
       `остал(?:ось|ись)\\s+${SOME}${COUNT}\\s+свободн[а-яё]*(?![а-яё])(?:\\s+из\\s+${NUM}(?:\\s+${SEATS})?(?![а-яё]))?(?!\\s+(?:${NOT_SEATS}|[а-яё]+\\s+${NOT_A_TOUR}))`,
       `(?:занято|забронировано)\\s+${COUNT}(?:\\s+${SEATS})?(?:\\s+из\\s+${NUM})?(?!\\s*(?:час|мин|дн))`,
@@ -136,6 +136,12 @@ const CLAIM_RE = new RegExp(
     + ')',
   'gi',
 );
+const CLAIM_RE = claimRe(IN_STOCK);
+/**
+ * Предложение называет тур из вывода инструмента: «в наличии N» — о его местах, какое бы слово о складе ни стояло рядом.
+ * «Домик на берегу: в наличии 7» при четырёх местах в выводе — неверное число мест, а не домики на складе (замечание бота 24.12).
+ */
+const CLAIM_OF_TOUR_RE = claimRe('в\\s+наличии');
 
 /** Здесь слово «места» само говорит о турах. */
 const SURE_RE = /свободн|остал|оста[её]тся|остаются|кончил|разобран|раскуплен|набор|набрана|^мест:/i;
@@ -250,8 +256,9 @@ function isClaim(sentence: string, { start, end, text }: SeatClaim): boolean {
 const LEFT_ONLY_RE = /^остал(?!.*(?:мест|свободн))/i;
 
 /** Где в предложении сказано о местах в туре: обещание, число или «мест нет». */
-export function seatClaims(sentence: string): SeatClaim[] {
-  const claims = [...sentence.matchAll(CLAIM_RE)]
+export function seatClaims(sentence: string, evidence = ''): SeatClaim[] {
+  // Название тура ищется в выводе, только когда в предложении есть «в наличии N»: дешёвая проверка — первой.
+  const claims = [...sentence.matchAll(STOCK_COUNT_RE.test(sentence) && namesTourFrom(sentence, evidence) ? CLAIM_OF_TOUR_RE : CLAIM_RE)]
     .map((m) => ({ start: m.index, end: m.index + m[0].length, text: m[0] }))
     .filter((claim) => isClaim(sentence, claim));
   // «Есть места, осталось 4» — о местах; «до места осталось 4» — нет.
@@ -295,8 +302,8 @@ const TABLE_HEAD_RE = /\|\s*(?:свободн[а-яё]*\s+мест[ао]?|(?:(?:
 
 /**
  * «Домик на берегу: в наличии 4» — название тура из вывода инструмента стоит без кавычек и без слова «тур», а слово
- * «домик» в нём читается складом. Название берётся из вывода, а не из слов ответа: такая фраза — о туре, и к ответу
- * идёт строка о местах (ревью безопасности 24.12). «Палатки в наличии: 4» названия тура не несёт и остаётся как есть.
+ * «домик» в нём читается складом. Название берётся из вывода, а не из слов ответа: такая фраза — о местах тура, и число
+ * в ней сверяется (ревью безопасности и замечание бота 24.12). «Палатки в наличии: 4» названия тура не несёт и остаётся как есть.
  */
 const STOCK_COUNT_RE = /(?<![а-яё])в\s+наличии\s*[:—–-]?\s*\d/i;
 const namesTourFrom = (sentence: string, evidence: string): boolean => {
@@ -315,7 +322,6 @@ export function seatHint(sentence: string, evidence: string, silent = false): bo
   if (deniesSeats(sentence, facts.on([]).open)) return true;
   if (onEveryDay(daysSaid(sentence), (days) => facts.on(days).open)) return false;
   if (TABLE_HEAD_RE.test(sentence)) return true;
-  if (STOCK_COUNT_RE.test(sentence) && namesTourFrom(sentence, evidence)) return true;
   const asked = silent && facts.on([]).none;
   if (!asked && !ABOUT_TOUR_RE.test(sentence)) return false;
   return [...sentence.matchAll(HINT_RE)].some((m) => {
@@ -390,7 +396,7 @@ const noneOnEither = (days: readonly DaySpan[], on: (days: readonly DaySpan[]) =
 
 /** Что сказано о местах и не подтверждено выводом инструментов этого хода. */
 export function unbackedSeats(sentence: string, evidence: string): SeatClaim[] {
-  const claims = seatClaims(sentence);
+  const claims = seatClaims(sentence, evidence);
   if (claims.length === 0) return [];
   const facts = seatFacts(evidence);
   return claims.filter(({ text, start, end }) => {
