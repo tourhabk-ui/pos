@@ -41,6 +41,8 @@ const COST_VERB = 'сто(?:[ия]т|ить|ил[аои]?)';
  * («обходится в 80 сомов» — о цене, «обходится в 2 местах» — о пути).
  */
 const COMES_TO = 'обо(?:йд(?:[её]тся|утся)|ш[её]лся|шл[аои]сь)';
+/** «Тур выйдет в 15000», «вышло 15000» — цена только при крупной сумме: «группа выйдет в 8» — о времени (ревью безопасности 24.12). */
+const COMES_OUT = 'вы(?:йд(?:ет|ут)|ш[её]л|шл[аои])';
 const GOES_FOR = 'обход(?:ится|ятся|ил(?:ся|[аои]сь))';
 const UP_TO_IN = '\\s+(?:[а-яё]+(?:-[а-яё]+)?\\s+){0,2}в';
 const COMES_TO_IN = `(?:${COMES_TO})${UP_TO_IN}`;
@@ -198,6 +200,7 @@ const COSTS = `(?:(?:${COST_VERB})\\s+(?:(?:в\\s+${IN_WORDS})?${ABOUT_SUM}(?=\\
   + `|(?<!не\\s)(?:${COST_VERB})${AT_ONCE}(?:${PER}[\\s:—–,)-]*)?(?:в\\s+${IN_WORDS})?${ABOUT_SUM}(?=\\d)`
   + `|${COMES_TO_IN}(?:\\s+|${AT_ONCE})(?:${IN_WORDS})?${ABOUT_SUM}(?=\\d)`
   + `|(?:${COMES_TO})(?:${AT_ONCE}${ABOUT_SUM}(?=\\d)|(?:[\\s,:—–()-]+${TO_WHOM})*[\\s,:—–()-]+${ABOUT_SUM}(?=${BIG_SUM}))`
+  + `|(?:${COMES_OUT})(?:[\\s,:—–()-]+${TO_WHOM})*[\\s,:—–()-]+(?:в\\s+)?${ABOUT_SUM}(?=${BIG_SUM})`
   + `|(?:${COMES_TO})(?!\\s+без(?![а-яё]))${FAR_GAP}в(?:\\s+|${AT_ONCE})${ABOUT_SUM}(?=${BIG_SUM}${NOT_PLACES})`
   + `|(?:${GOES_FOR})(?:\\s*[:—–-]\\s*|${FAR_GAP}в(?:\\s+|${AT_ONCE}))${ABOUT_SUM}(?=${BIG_SUM}${NOT_PLACES})`
   + `|${GOES_FOR_IN}(?:\\s+|${AT_ONCE})(?:${IN_WORDS})?${ABOUT_SUM}(?=${ONE_BARE}${NOT_MONEY_AFTER}${NOT_PLACES}|${SHORT_NUMBER}\\s*(?!${RUBLES_NEXT}(?![a-zа-яё]))(?![а-яё]*[ая]х(?![а-яё]))[a-zа-яё]+))`;
