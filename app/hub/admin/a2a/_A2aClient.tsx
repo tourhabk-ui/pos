@@ -17,6 +17,7 @@
 
 import { useEffect, useState } from 'react';
 import { AlertTriangle, Bot, MessagesSquare, RefreshCw } from 'lucide-react';
+import JournalExport, { type ExportFile } from '@/components/admin/JournalExport';
 import DialogJournal, { KIND_LABEL, kindClass, type AgentKind, type DialogsData } from './_DialogJournal';
 import { RejectReasons, RequestOutcome, type ReasonRow } from './_RejectReasons';
 
@@ -55,6 +56,13 @@ interface Payload {
 }
 
 const WINDOWS = [1, 7, 30, 90] as const;
+const EXPORT_FILES: ExportFile[] = [
+  { url: '/api/admin/analytics/a2a/export?kind=requests&', name: 'a2a-requests', label: 'Запросы, CSV' },
+  { url: '/api/admin/analytics/a2a/export?kind=dialogs&', name: 'a2a-dialogs', label: 'Разговоры, CSV' },
+];
+const EXPORT_NOTE =
+  'Запросы — кто приходил, что вызвал и чем кончилось. Разговоры — вопросы агентов и ответы Кузьмича за последние 90 суток. ' +
+  'Телефоны и почты в разговорах вычищены, но имя в тексте могло остаться: пересылайте файл осторожно.';
 /** «сутки» для окна в 1 день, иначе «N дн.» — подпись и в переключателе, и в заголовках. */
 const winLabel = (d: number) => (d === 1 ? 'сутки' : `${d} дн.`);
 
@@ -168,6 +176,10 @@ export default function A2aClient() {
             </button>
           </div>
         </div>
+      </div>
+
+      <div className="ds-section">
+        <JournalExport files={EXPORT_FILES} note={EXPORT_NOTE} />
       </div>
 
       {loading && (
