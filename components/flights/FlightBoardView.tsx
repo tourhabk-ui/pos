@@ -348,6 +348,8 @@ export function FlightBoardView({ board, metar, now: nowProp }: { board: PkcBoar
           </section>
         )}
 
+        <FlightTickets />
+
         <div className="board">
           <FlightPinHint />
           <FlightPinSync />
@@ -421,8 +423,6 @@ export function FlightBoardView({ board, metar, now: nowProp }: { board: PkcBoar
             />
           </section>
         </div>
-
-        <FlightTickets />
 
         <p className="next-step">
           <Link href="/transfers">Трансфер из аэропорта →</Link>

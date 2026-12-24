@@ -26,7 +26,7 @@ const SERVICES: Service[] = [
     icon: Plane,
     label: 'Авиабилеты на Камчатку',
     desc: 'Авиасейлс — поиск рейсов до Петропавловска',
-    url: aviasalesLink('to_kamchatka', 'route_card'),
+    url: aviasalesLink('route_card'),
     disclosure: AVIASALES_DISCLOSURE,
     color: 'var(--ocean)',
   },

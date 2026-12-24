@@ -15,14 +15,7 @@ const ERID = '2VtzqvEKeT8';
 /** Маркировка рекламы (38-ФЗ): показывается рядом с каждой ссылкой. */
 export const AVIASALES_DISCLOSURE = `Реклама. Go Travel Un Limited. ИНН 9909520797. erid: ${ERID}`;
 
-export type AviasalesDirection = 'to_kamchatka' | 'from_kamchatka';
-
 /** Москва — самый частый город вылета; другой человек меняет в форме сам. */
-const PARAMS: Record<AviasalesDirection, string> = {
-  to_kamchatka: 'MOWPKC1',
-  from_kamchatka: 'PKCMOW1',
-};
-
-export function aviasalesLink(direction: AviasalesDirection, place: string): string {
-  return `https://www.aviasales.ru/?params=${PARAMS[direction]}&marker=${MARKER}.${place}&erid=${ERID}`;
+export function aviasalesLink(place: string): string {
+  return `https://www.aviasales.ru/?params=MOWPKC1&marker=${MARKER}.${place}&erid=${ERID}`;
 }
