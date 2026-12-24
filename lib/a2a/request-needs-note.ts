@@ -25,20 +25,50 @@ const ASKS_EN = /\b(book|booking|bookings|reserve|reservation|sign\s+(me|us|them
 const ASKS_ZH = /预订|预定|订票|下单|报名|预约/;
 
 /**
- * «Я ничего не бронирую», «I am not booking anything», «不预订» — о заявке сказано с отрицанием. Выгрузка диалогов A2A
+ * «Я ничего не бронирую», «I am not booking anything», «不预订» — о заявке сказано с отказом. Выгрузка диалогов A2A
  * 24.12: приписка о заявке ушла агенту, который прямо написал, что ничего не бронирует, а спрашивал о погоде.
- * Отрицание — отказ от заявки («не буду», «не хочу», «без брони»), а не помеха: «не могу забронировать, как это сделать?»
- * и «нельзя ли забронировать?» остаются вопросами о заявке.
+ *
+ * Отказом считается только прямой отказ: «не бронирую», «не буду / не хочу бронировать», «not booking», «don't want to
+ * book». Всё остальное остаётся вопросом о заявке, и приписка идёт, как раньше (ревью PR #4571):
+ * - помеха и прошедшее: «не могу забронировать», «не забронировалось», «could not book», «didn't book»;
+ * - вопрос с отрицанием: «разве не нужно бронировать?», «isn't booking required?», «要不要预订？» — часть фразы до «?»;
+ * - двойное отрицание: «can't not book», «不能不预订» (русское «нельзя не забронировать» под отказ не подходит и так);
+ * - «без брони», «without booking», «no booking» — так говорят и о том, что бронь обязательна.
  */
 const ASK_WORD_RU = '(?:заброниров|бронир|брон[ьи]|(?:остав|оформ|пода|отправ|созда)[а-яё]*\\s+заявк|заявк|запис)';
-const DENIES_RU = new RegExp(`(?<![а-яё])(?:(?:ничего\\s+)?не\\s+(?:(?:буду|будем|хочу|хотим|собираюсь|собираемся|планирую|планируем|надо|нужно|нужна|нужны)\\s+)?|без\\s+)${ASK_WORD_RU}`, 'gi');
+const DENIES_RU = new RegExp(
+  '(?<![а-яё])не\\s+(?:'
+  + `(?:буду|будем|хочу|хотим|собираюсь|собираемся|планирую|планируем|надо|нужно|нужна|нужны)\\s+(?:ничего\\s+)?${ASK_WORD_RU}`
+  + '|бронирую|бронируем|(?:оставляю|оставляем|оформляю|оформляем|подаю|пода[её]м|отправляю|отправляем|созда[юё]|созда[её]м)\\s+заявк'
+  + ')',
+  'gi',
+);
 const ASK_WORD_EN = '(?:book(?:ing|ings)?|reserv\\w*|sign(?:ing)?\\s+(?:me|us|them)\\s+up|(?:plac|mak|submit|creat|send)\\w*\\s+(?:a|an|the|any)\\s+(?:booking|reservation|request|order))';
-const DENIES_EN = new RegExp(`(?:\\b(?:not|no|never|without)|n't)\\s+(?:(?:want(?:ing)?|going|planning|plan|need(?:ing)?|intend(?:ing)?|looking|trying)\\s+(?:to\\s+)?|(?:a|any|to)\\s+)*${ASK_WORD_EN}\\b`, 'gi');
-const DENIES_ZH = /(?:不|没有?|无需|不用|不要|不想|不打算)(?:预订|预定|订票|下单|报名|预约)/g;
+const DENIES_EN = new RegExp(
+  "(?:(?<!\\b(?:can|could|did|cannot|can't|couldn't)\\s+)\\bnot|(?<!\\b(?:ca|could|did))n't|\\bnever)\\s+"
+  + `(?:(?:want(?:ing)?|going|planning|plan|need(?:ing)?|intend(?:ing)?|looking|trying)\\s+(?:to\\s+)?|(?:a|any|to|be|been|being)\\s+)*${ASK_WORD_EN}\\b`,
+  'gi',
+);
+// «要不要预订» — вопрос-выбор, «不能不预订», «不得不预订» — двойное отрицание: перед отрицанием стоит слог того же оборота.
+const DENIES_ZH = /(?<![要能得])(?:不|没有?|无需|不用|不要|不想|不打算)(?:预订|预定|订票|下单|报名|预约)/g;
 
-/** Слова о заявке с вырезанными отрицаниями: что осталось — настоящий вопрос. */
+const CLAUSE_END = /[,.;:!?\n，。！？；：]/;
+
+/** Отказ вырезается, если часть фразы с ним не кончается вопросом. */
+function stripDenied(text: string, denies: RegExp): string {
+  return text.replace(denies, (found: string, offset: number) => {
+    const rest = text.slice(offset + found.length);
+    const end = CLAUSE_END.exec(rest);
+    const clause = end ? rest.slice(0, end.index) : rest;
+    const asked = (end !== null && /[?？]/.test(end[0])) || /[吗嗎]\s*$/.test(clause);
+    return asked ? found : ' ';
+  });
+}
+
+/** Слова о заявке с вырезанными отказами: что осталось — настоящий вопрос. */
 function withoutDenied(question: string): string {
-  return question.replace(DENIES_RU, ' ').replace(DENIES_EN, ' ').replace(DENIES_ZH, ' ');
+  const plain = question.replace(/[\u2018\u2019\u02BC]/g, "'");
+  return stripDenied(stripDenied(stripDenied(plain, DENIES_RU), DENIES_EN), DENIES_ZH);
 }
 
 /** Агент спрашивает, как забронировать или оставить заявку. */

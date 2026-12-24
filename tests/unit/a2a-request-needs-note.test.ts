@@ -69,13 +69,10 @@ describe('правило: когда приписка нужна', () => {
   it.each([
     'I am not booking anything, just tell me the weather on Avacha.',
     "I'm not booking anything now. What is the forecast?",
-    'No booking needed, what is the volcano status?',
     "We don't want to book, only the forecast please.",
     "I don't need a reservation, what is the weather?",
     'We are never going to book, just curious about the route.',
-    'Without booking: what is the weather?',
     'Я ничего не бронирую, скажи погоду.',
-    'Без брони: какая погода?',
     'Я не буду бронировать, какая высота?',
     'Мы не хотим бронировать, только прогноз.',
     'Не собираюсь оставлять заявку, какая погода?',
@@ -84,6 +81,14 @@ describe('правило: когда приписка нужна', () => {
     '我不预订，只想知道天气。',
     '不用报名，天气怎么样？',
     '没有预约，天气如何？',
+    // Замечания ревью PR #4571: вспомогательный глагол, «ничего» после «не буду», типографский апостроф.
+    'I am not going to be booking anything, just the weather.',
+    'Не буду ничего бронировать, скажи погоду.',
+    'Не хочу ничего бронировать, только прогноз.',
+    'I\u2019m not booking anything, just the weather.',
+    'We don\u2019t want to book, only the forecast please.',
+    "We won't book, tell me about the route.",
+    'Мы не оформляем заявку, расскажи про маршрут.',
   ])('о заявке сказано с отказом — это не вопрос о заявке: %s', (q) => {
     expect(asksHowToRequest(q)).toBe(false);
   });
@@ -100,6 +105,39 @@ describe('правило: когда приписка нужна', () => {
     'I could not book online, how do I place a request?',
     'Можно забронировать без предоплаты?',
     '不知道怎么预订',
+    // Замечания ревью PR #4571. Помеха и прошедшее время — не отказ.
+    'I could not book online, how do I proceed?',
+    "I couldn't book, what should I do?",
+    "I can't book this tour, what do you need?",
+    "I didn't book yet, what do I need?",
+    'I did not book yet, what do I need?',
+    'Не забронировалось, как это сделать?',
+    'Тур не бронируется, что делать?',
+    'Я не забронировал, что нужно?',
+    // «Без брони» говорят и о том, что бронь обязательна.
+    'Нельзя без брони — что для неё нужно?',
+    "You can't go without booking, what is needed?",
+    'There is no booking yet, what do you need from me?',
+    'No booking needed, what is the volcano status?',
+    'Без брони: какая погода?',
+    // Вопрос с отрицанием — вопрос.
+    "Isn't booking required?",
+    'Разве не нужно бронировать?',
+    'Why am I not booking through you?',
+    'Мы не бронируем заранее?',
+    // «не» внутри слова — не отрицание.
+    'Мне нужно забронировать тур на 5 июля, только погоду скажи.',
+    '要不要预订？',
+    '要不要预订',
+    '预订不预订',
+    '不预订可以吗',
+    // Двойное отрицание — бронь нужна.
+    "I can't not book, what do you need?",
+    'I cannot not book, what do you need?',
+    'Нельзя не забронировать, что нужно?',
+    'Не могу не бронировать, что нужно?',
+    '不能不预订，需要什么',
+    '不得不预订，需要什么',
   ])('помеха или второй вопрос — заявка всё ещё спрошена: %s', (q) => {
     expect(asksHowToRequest(q)).toBe(true);
   });
