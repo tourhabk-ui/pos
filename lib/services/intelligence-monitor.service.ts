@@ -42,6 +42,8 @@ interface RawSignal {
   url:     string;
   snippet: string;
   source:  string;
+  /** Адрес ленты или страницы: у одного хоста их бывает несколько. */
+  feed?:   string;
 }
 
 /** Hacker News Algolia search result */
@@ -553,7 +555,7 @@ async function gatherDomain(config: DomainSource): Promise<DomainHarvest> {
       // тишина, и путать её с этим случаем нельзя.
       if (notAFeed) return { ok: false, error: empty as string };
 
-      return { ok: true, items: feed.items.map(item => ({ ...item, source: host })), empty };
+      return { ok: true, items: feed.items.map(item => ({ ...item, source: host, feed: url })), empty };
     }).catch((err): FeedResult => {
       const message = err instanceof Error ? err.message : String(err);
       void updateSourceStatus(url, message);
@@ -596,7 +598,7 @@ async function gatherDomain(config: DomainSource): Promise<DomainHarvest> {
         ? `${host}: страница ответила (${page.bytes} б, якорей ${page.anchors}), но записей по пути ${page.prefix} не найдено`
         : null;
       void updateSourceStatus(url, empty);
-      return { ok: true as const, items: page.items.map(item => ({ ...item, source: host })), empty };
+      return { ok: true as const, items: page.items.map(item => ({ ...item, source: host, feed: url })), empty };
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       void updateSourceStatus(url, message);
@@ -728,10 +730,17 @@ ${config.ai_filter}
       return { outcome: 'model_malformed' };
     }
     const parsed = JSON.parse(m[0]) as {
-      summary: string;
+      summary?: unknown;
       urgency: string;
       action_items: string[];
     };
+
+    // Объект без summary (например, тело ошибки провайдера) — не вердикт.
+    // Засчитать его «не применимо» — значит больше не показать эти сигналы.
+    if (parsed.summary !== null && typeof parsed.summary !== 'string') {
+      console.error(`[intelligence] ${domainKey}: в ответе модели нет summary`);
+      return { outcome: 'model_malformed' };
+    }
 
     // Честный ответ модели «не применимо», а не сбой: промпт прямо этого и
     // просит. Отдельный исход, чтобы тревога не путала его с немотой.
@@ -857,6 +866,17 @@ async function sendTelegramAlert(findings: IntelligenceFinding[]): Promise<void>
 /** Память «что модель уже видела» по домену: agent_memory, agent 'intelligence'. */
 const SEEN_MEMORY_TYPE = 'intel_seen';
 
+async function rememberSeen(domain: string, urls: string[]): Promise<void> {
+  await agentMemory.remember({
+    agent_id: 'intelligence',
+    memory_type: SEEN_MEMORY_TYPE,
+    key: domain,
+    value: { urls },
+    source: 'intelligence_cron',
+    expires_at: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+  });
+}
+
 export async function runIntelligenceCycle(): Promise<IntelligenceReport> {
   const start = Date.now();
   const findings: IntelligenceFinding[] = [];
@@ -877,6 +897,10 @@ export async function runIntelligenceCycle(): Promise<IntelligenceReport> {
     model_mute: 0, model_malformed: 0, nothing_relevant: 0, nothing_new: 0,
   };
 
+  // Адреса, по которым есть находка. Записываются в самом конце цикла: оборвись
+  // он раньше, находка пропала бы, а её сигналы больше не показались бы.
+  const seenAfterFindings = new Map<string, string[]>();
+
   const gatherResults = await Promise.allSettled(
     domainEntries.map(async ([key, config]) => {
       const { signals, census } = await gatherDomain(config);
@@ -894,8 +918,8 @@ export async function runIntelligenceCycle(): Promise<IntelligenceReport> {
       // Модели — только то, чего она ещё не видела, поровну с источников
       // (22.12). Прежде шли первые 12 из ~40: пять одних и тех же результатов
       // поиска и начало первой ленты, остальные ленты до модели не доходили.
-      const seenEntry = await agentMemory.get('intelligence', SEEN_MEMORY_TYPE, key);
-      const seenBefore = readSeenUrls(seenEntry?.value);
+      const seenRead = await agentMemory.read('intelligence', SEEN_MEMORY_TYPE, key);
+      const seenBefore = seenRead.ok ? readSeenUrls(seenRead.entry?.value) : [];
       const pick = pickFreshSignals(signals, new Set(seenBefore));
       if (pick.picked.length === 0) {
         return {
@@ -907,15 +931,12 @@ export async function runIntelligenceCycle(): Promise<IntelligenceReport> {
       const result = await analyzeSignals(key, config, pick.picked, census);
       // «Видела» — только когда модель дала вердикт. Немота и битый ответ —
       // не вердикт: эти сигналы покажутся снова в следующем прогоне.
-      if (result.outcome === 'finding' || result.outcome === 'nothing_relevant') {
-        await agentMemory.remember({
-          agent_id: 'intelligence',
-          memory_type: SEEN_MEMORY_TYPE,
-          key,
-          value: { urls: mergeSeenUrls(seenBefore, pick.picked) },
-          source: 'intelligence_cron',
-          expires_at: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
-        });
+      // Память не прочиталась — не пишем: запись затёрла бы всю историю этими
+      // двенадцатью адресами. Повторный показ дешевле.
+      if (seenRead.ok) {
+        const urls = mergeSeenUrls(seenBefore, pick.picked);
+        if (result.outcome === 'nothing_relevant') await rememberSeen(key, urls);
+        else if (result.outcome === 'finding') seenAfterFindings.set(key, urls);
       }
       return result;
     })
@@ -982,7 +1003,7 @@ export async function runIntelligenceCycle(): Promise<IntelligenceReport> {
   const dateKey = new Date().toISOString().slice(0, 13).replace('T', '_'); // e.g. 2026-03-31_12
 
   for (const f of findings) {
-    await agentMemory.remember({
+    const stored = await agentMemory.remember({
       agent_id: 'evo',
       memory_type: 'intelligence',
       key: `intel_${f.domain}_${dateKey}`,
@@ -997,6 +1018,8 @@ export async function runIntelligenceCycle(): Promise<IntelligenceReport> {
       source: 'intelligence_cron',
       expires_at: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000), // 30 days
     });
+    // Находка не сохранилась — её сигналы модель увидит снова.
+    if (!stored) seenAfterFindings.delete(f.domain);
 
     // Write-through to permanent knowledge brain
     const intelSlug = `intel/${f.domain}/${new Date().toISOString().slice(0, 7)}`;
@@ -1026,6 +1049,8 @@ export async function runIntelligenceCycle(): Promise<IntelligenceReport> {
       domain: f.domain, urgency: f.urgency, summary: f.summary, action_items: f.action_items,
     })));
   } catch { /* мост некритичен для цикла */ }
+
+  for (const [domain, urls] of seenAfterFindings) await rememberSeen(domain, urls);
 
   // Посты в каналы сняты 29.11.2026 (аудит пользы агентов): новости
   // тревел-индустрии в туристическом канале Ведара — не контент для туриста,

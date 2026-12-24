@@ -45,6 +45,14 @@ describe('отбор сигналов для модели', () => {
     expect(pick.picked.find((s) => s.source === 'feed3')?.title).toBe('feed3 0');
   });
 
+  it('две ленты одного сайта — два источника, а не одна очередь', () => {
+    const feed = (name: string) => Array.from({ length: 8 }, (_, i) => ({
+      ...sig('habr', i, `https://habr.example/${name}/${i}`), title: `${name} ${i}`, feed: `https://habr.example/rss/${name}`,
+    }));
+    const pick = pickFreshSignals([...feed('ai'), ...feed('ml')], new Set(), 4);
+    expect(pick.picked.map((s) => s.title)).toEqual(['ai 0', 'ml 0', 'ai 1', 'ml 1']);
+  });
+
   it('метки рекламы, хвост # и слэш не делают запись новой', () => {
     const seen = new Set([normalizeSignalUrl('https://Site.example/a/')]);
     const pick = pickFreshSignals([sig('x', 1, 'https://site.example/a?utm_source=tg#top')], seen);
@@ -67,7 +75,12 @@ describe('отбор сигналов для модели', () => {
 // ── Цикл целиком ─────────────────────────────────────────────────────────
 
 const memory = new Map<string, unknown>();
+const SEEN_KEY = 'intelligence/intel_seen/ai_tech';
 const modelCalls: string[] = [];
+/** Порядок записей в память и отправки моста — чтобы видеть, что было раньше. */
+const order: string[] = [];
+let readFails = false;
+let findingStoreFails = false;
 let modelReply: string | null = '{"summary":"null","urgency":"informational","action_items":[]}';
 
 vi.mock('@/lib/db-pool', () => ({
@@ -89,12 +102,16 @@ vi.mock('@/lib/db-pool', () => ({
 
 vi.mock('@/lib/agents/memory/agent-memory', () => ({
   agentMemory: {
-    get: vi.fn(async (agent: string, type: string, key: string) => {
+    read: vi.fn(async (agent: string, type: string, key: string) => {
+      if (readFails) return { ok: false };
       const v = memory.get(`${agent}/${type}/${key}`);
-      return v === undefined ? null : { value: v };
+      return { ok: true, entry: v === undefined ? null : { value: v } };
     }),
     remember: vi.fn(async (p: { agent_id: string; memory_type: string; key: string; value: unknown }) => {
+      if (findingStoreFails && p.memory_type === 'intelligence') return false;
+      order.push(p.memory_type);
       memory.set(`${p.agent_id}/${p.memory_type}/${p.key}`, p.value);
+      return true;
     }),
   },
 }));
@@ -102,7 +119,7 @@ vi.mock('@/lib/agents/memory/agent-memory', () => ({
 vi.mock('@/lib/agents/memory/agent-knowledge', () => ({
   knowledgeBase: { upsert: vi.fn(async () => undefined), appendTimeline: vi.fn(async () => undefined) },
 }));
-vi.mock('@/lib/agents/evo/intel-bridge', () => ({ bridgeMonitorFindings: vi.fn(async () => 0) }));
+vi.mock('@/lib/agents/evo/intel-bridge', () => ({ bridgeMonitorFindings: vi.fn(async () => { order.push('bridge'); return 0; }) }));
 vi.mock('@/lib/ai/providers', () => ({
   callAIWithModelDirect: vi.fn(async (messages: Array<{ content: string }>) => {
     modelCalls.push(messages[1]?.content ?? '');
@@ -121,6 +138,9 @@ let feedItems: Record<string, number[]> = {};
 beforeEach(() => {
   memory.clear();
   modelCalls.length = 0;
+  order.length = 0;
+  readFails = false;
+  findingStoreFails = false;
   modelReply = '{"summary":"null","urgency":"informational","action_items":[]}';
   feedItems = { 'feed1.example': [1, 2, 3, 4, 5, 6, 7, 8], 'feed2.example': [1, 2, 3, 4, 5, 6, 7, 8] };
   delete process.env.TAVILY_API_KEY;
@@ -170,6 +190,54 @@ describe('цикл разведки', () => {
 
     modelReply = '{"summary":"null","urgency":"informational","action_items":[]}';
     await runIntelligenceCycle();
+    expect(modelCalls[1]).toContain('feed1.example 1');
+  });
+
+  it('две ленты одного сайта: модель видит вторую наравне с первой', async () => {
+    const { runIntelligenceCycle } = await import('@/lib/services/intelligence-monitor.service');
+    const { pool } = await import('@/lib/db-pool');
+    const row = (url: string) => ({ url, source_type: 'rss', domain: 'ai_tech', label: 'ai', search_query: null, ai_filter: null, page_prefix: null });
+    vi.mocked(pool.query).mockImplementationOnce(async () => (
+      { rows: [row('https://habr.example/a'), row('https://habr.example/b')] }
+    ));
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(
+      rss(url.endsWith('/a') ? 'a.example' : 'b.example', [1, 2, 3, 4, 5, 6, 7, 8]), { status: 200 },
+    )));
+    await runIntelligenceCycle();
+    expect(modelCalls[0]).toContain('b.example 6');
+    expect(modelCalls[0]).not.toContain('a.example 7');
+  });
+
+  it('ответ без summary — не вердикт: сигналы покажутся снова', async () => {
+    const { runIntelligenceCycle } = await import('@/lib/services/intelligence-monitor.service');
+    modelReply = '{"error":"overloaded"}';
+    const bad = await runIntelligenceCycle();
+    expect(bad.outcomes.model_malformed).toBe(1);
+    expect(memory.has(SEEN_KEY)).toBe(false);
+  });
+
+  it('память не прочиталась — прежняя история не затирается', async () => {
+    const { runIntelligenceCycle } = await import('@/lib/services/intelligence-monitor.service');
+    const before = { urls: ['https://old.example/1'] };
+    memory.set(SEEN_KEY, before);
+    readFails = true;
+    await runIntelligenceCycle();
+    expect(modelCalls).toHaveLength(1);
+    expect(memory.get(SEEN_KEY)).toBe(before);
+  });
+
+  it('сигналы находки помечаются виденными последними, а не сохранилась — не помечаются', async () => {
+    const { runIntelligenceCycle } = await import('@/lib/services/intelligence-monitor.service');
+    modelReply = '{"summary":"Новая функция","urgency":"informational","action_items":[]}';
+    findingStoreFails = true;
+    await runIntelligenceCycle();
+    expect(memory.has(SEEN_KEY)).toBe(false);
+
+    findingStoreFails = false;
+    order.length = 0;
+    const ok = await runIntelligenceCycle();
+    expect(ok.outcomes.finding).toBe(1);
+    expect(order).toEqual(['intelligence', 'bridge', 'intel_seen']);
     expect(modelCalls[1]).toContain('feed1.example 1');
   });
 });

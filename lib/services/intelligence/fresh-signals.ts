@@ -30,6 +30,11 @@ export interface SignalLike {
   url: string;
   snippet: string;
   source: string;
+  /**
+   * Адрес ленты. `source` — только хост, а у одного хоста лент бывает
+   * несколько (Habr: ИИ и машинное обучение). Нет адреса — делим по `source`.
+   */
+  feed?: string;
 }
 
 /** Сколько сигналов домена уходит модели за прогон — как было до правки. */
@@ -91,9 +96,10 @@ export function pickFreshSignals<T extends SignalLike>(
     taken.add(key);
     if (seen.has(key)) { repeated++; continue; }
     fresh++;
-    const list = bySource.get(s.source);
+    const origin = s.feed ?? s.source;
+    const list = bySource.get(origin);
     if (list) list.push(s);
-    else bySource.set(s.source, [s]);
+    else bySource.set(origin, [s]);
   }
 
   const queues = [...bySource.values()];
