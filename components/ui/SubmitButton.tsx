@@ -7,7 +7,9 @@
  *
  * Три подписи лежат в одной клетке сетки и меняются прозрачностью и сдвигом:
  * ширина кнопки не прыгает, а читалка экрана видит только текущую подпись
- * (остальные aria-hidden). Движение — переходы Tailwind; при «уменьшить
+ * (остальные aria-hidden). Остальные ещё и `invisible`: ИИ-агент в браузере
+ * читает видимый текст страницы, прозрачность его не прячет, и «Заявка записана»
+ * читалась бы у ещё не отправленной заявки. Движение — переходы Tailwind; при «уменьшить
  * движение» подписи меняются без перехода. Галочка — это `done`, который
  * форма ставит ТОЛЬКО после ответа сервера «записано»: обещать её раньше
  * значило бы сказать «отправлено» про заявку, которая могла не записаться.
@@ -25,10 +27,10 @@ interface Props extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children'
   doneLabel?: ReactNode;
 }
 
-const LAYER = 'col-start-1 row-start-1 inline-flex items-center justify-center gap-2 transition-[opacity,transform] duration-200 motion-reduce:transition-none';
+const LAYER = 'col-start-1 row-start-1 inline-flex items-center justify-center gap-2 transition-[opacity,transform,visibility] duration-200 motion-reduce:transition-none';
 
 function layer(visible: boolean): string {
-  return `${LAYER} ${visible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-1 pointer-events-none'}`;
+  return `${LAYER} ${visible ? 'opacity-100 translate-y-0' : 'invisible opacity-0 translate-y-1 pointer-events-none'}`;
 }
 
 export function SubmitButton({

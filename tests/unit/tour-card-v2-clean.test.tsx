@@ -64,6 +64,15 @@ describe('фото: во всю ширину, текста поверх нет',
     expect(hero.style.height).toMatch(/clamp\(212px/);
   });
 
+  it('у каждого фото ленты есть имя для читалки экрана и ИИ-агента', () => {
+    const photos = [PHOTO, 'https://example.test/media/b.webp', 'https://example.test/media/c.webp'];
+    render(<TourDetailClient tour={{ ...TOUR, photos }} reviews={[]} />);
+    expect(screen.getAllByRole('button', { name: /^Открыть фото \d/ }).map((b) => b.getAttribute('aria-label')))
+      .toEqual(['Открыть фото 2 из 3', 'Открыть фото 3 из 3']);
+    const unnamed = screen.getAllByRole('button').filter((b) => !b.getAttribute('aria-label') && !b.textContent?.trim());
+    expect(unnamed).toEqual([]);
+  });
+
   it('нет фото — нет и пустого контейнера', () => {
     render(<TourDetailClient tour={{ ...TOUR, tour_image: null, photos: [] }} reviews={[]} />);
     expect(screen.queryByTestId('tour-hero')).toBeNull();

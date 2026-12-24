@@ -49,6 +49,16 @@ describe('кнопка заявки: отправить → отправляем
     expect(done).toHaveAttribute('data-phase', 'done');
   });
 
+  it('в видимом тексте кнопки — только текущая подпись: чужие скрыты и от агента, читающего текст страницы', () => {
+    for (const [phase, text] of [['idle', 'Оставить заявку'], ['sending', 'Отправляем…'], ['done', 'Заявка записана']] as const) {
+      const { container } = render(<SubmitButton phase={phase} idleLabel="Оставить заявку" doneLabel="Заявка записана" />);
+      const layers = [...container.querySelectorAll('button > span')];
+      const seen = layers.filter((l) => !l.classList.contains('invisible'));
+      expect(seen.map((l) => l.textContent), phase).toEqual([text]);
+      cleanup();
+    }
+  });
+
   it('у каждой подписи есть «уменьшить движение»', () => {
     const { container } = render(<SubmitButton phase="idle" idleLabel="Отправить" />);
     const layers = container.querySelectorAll('button > span');
