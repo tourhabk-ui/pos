@@ -339,6 +339,16 @@ describe('цена, места и дорога не по-русски', () => {
     'Open spaces from the ridge to the sea.',
     'There are 5 spots to visit.',
     'We have 5 spots on our list.',
+    'The route visits just 5 spots.',
+    'The trip covers only 3 openings in the lava.',
+    'Avoid open spaces until 27.12.',
+    'Avoid all open spaces after December 27.',
+    'Stay out of the open spaces this week.',
+    'Storm wind in open spaces from December 27.',
+    'There are 5 spots: Gorely, Mutnovsky and three more.',
+    'Open spaces until 27.12 remain closed.',
+    'Open spaces from December 27 are closed.',
+    'Open spaces until tomorrow are dangerous.',
     'Avoid all open spaces during a storm.',
     'The open spaces of the tundra are quiet.',
     'Open spaces remain closed because of the wind.',
@@ -405,7 +415,7 @@ describe('цена, места и дорога не по-русски', () => {
 
 
   it.each([
-    'Open spaces until 27.12.', 'Open spaces from December 27.', 'Open spaces through 27.12.', 'There are 5 spots.', 'We have 5 tickets.', 'There are only 5 openings.',
+    'Open spaces until 27.12.', 'Open spaces from December 27.', 'Open spaces through 27.12.', 'There are 5 spots.', 'We have 5 tickets.', 'There are only 5 openings.', 'Only 5 spots.', 'We still have 5 spots.', 'There are 5 spots — book now.', 'There are 5 spots: hurry up!', 'Open spaces after 27.12.', 'Open spaces since 10.01.', 'Open spaces until December.', 'Open spaces next week.',
     'We still have plenty of open spaces.', 'We have a few open spaces.', 'A few open spaces remain for December 27.', 'Plenty of open spaces for December 27.',
   ])('свободных нет, а обещано словом о количестве: %s', (promise) => {
     const none = [{ name: 'get_tours', producedData: true, output: 'ID7: "Горячие источники" | Мест: нет свободных' }];
@@ -415,17 +425,18 @@ describe('цена, места и дорога не по-русски', () => {
   it('сумма китайскими числительными сверяется как цифрами', () => {
     const nine = [{ name: 'get_tours', producedData: true, output: 'ID7: "Горелый" | 9 000 ₽' }];
     for (const right of ['价格九千卢布。', '价格是九千。', '九千卢布。', '价格9000卢布。']) expect(guardOfferClaims(right, nine).text, right).toBe(right);
-    for (const wrong of ['价格两万卢布。', '价格一万二千卢布。', '八千卢布。', '价格是八千五百。', '九千元。']) expect(guardOfferClaims(wrong, nine).text, wrong).not.toBe(wrong);
+    for (const wrong of ['价格两万卢布。', '价格一万二千卢布。', '八千卢布。', '价格是八千五百。', '九千元。', '价格五元。', '价格十元。', '五卢布。', '价格百元。']) expect(guardOfferClaims(wrong, nine).text, wrong).not.toBe(wrong);
     expect(guardOfferClaims('价格十二万卢布。', [{ ...nine[0]!, output: 'ID7: "Горелый" | 120 000 ₽' }]).text).toBe('价格十二万卢布。');
     expect(guardOfferClaims('价格一万二千五百卢布。', [{ ...nine[0]!, output: 'ID7: "Горелый" | 12 500 ₽' }]).text).toBe('价格一万二千五百卢布。');
   });
 
   it('часы отправления — не день: вместимость машины остаётся', () => {
     const none = [{ name: 'get_tours', producedData: true, output: 'ID7: "Горячие источники" | Мест: нет свободных' }];
-    for (const bus of ['The bus leaves by 10.10 and has 17 seats.', 'The bus has 17 seats and runs from 10.10 till 18.05.', 'Departs from 9.05, the van has 8 seats.', 'The bus has 17 seats and runs from 10.30 till 18.45.', 'The bus with 17 seats starts at 9 am.', 'The van has 8 seats and starts from 10:30.'])
+    for (const bus of ['The bus leaves by 10.10 and has 17 seats.', 'The bus with 17 seats returns by 18.05.', 'Departs from 9.05, the van has 8 seats.', 'The bus has 17 seats and runs from 10.30 till 18.45.', 'The bus with 17 seats starts at 9 am.', 'The van has 8 seats and starts from 10:30.'])
       expect(guardOfferClaims(bus, none).text, bus).toBe(bus);
     for (const sum of ['The tour starts from 9000 ₽.', 'The tour price is from 10.50 $.', 'The tour price is from 9000.']) expect(guardOfferClaims(sum, none).text, sum).not.toBe(sum);
-    for (const day of ['The bus with 5 seats runs until 27.12.', 'The van from 10.01: 5 seats.', 'The van from 10.01 has 5 seats.'])
+    for (const day of ['The bus with 5 seats runs until 27.12.', 'The van from 10.01: 5 seats.', 'The van from 10.01 has 5 seats.', 'The bus leaves at 9.00 and has 5 seats from 10.01.', 'The bus runs daily with 5 seats from 10.01.', 'The minibus operates from 10.05 to 20.05 and has 5 seats.', 'The bus runs until 10.05 and has 5 seats.', 'The tour starts in May, the minibus until 10.05 has 5 seats.'])
       expect(guardOfferClaims(day, none).text, day).not.toBe(day);
+    expect(guardOfferClaims('Open spaces for 27.12 and the road is closed.', none).text).toMatch(/^Seat availability/);
   });
 });
