@@ -27,7 +27,8 @@ export function cleanAIResponse(raw: string): string {
   // ``` code blocks → plain
   t = t.replace(/```[\s\S]*?```/g, '');
   // Clean up multiple spaces/newlines left after stripping
-  t = t.replace(/[ \t]{2,}/g, ' ');
+  // Неразрывные и китайские пробелы — тоже: проверки ответа на длинном их ряду считают секундами
+  t = t.replace(/[^\S\n]{2,}/g, ' ');
   t = t.replace(/\n{3,}/g, '\n\n');
   return t.trim();
 }
