@@ -556,7 +556,7 @@ describe('цена, места и дорога не по-русски', () => {
     const fifteen = run('ID7: "Горячие источники" 15 000 ₽/чел | Мест: нет свободных');
     for (const foreign of ['价格1.5万越南盾。', '价格15000坚戈。', '价格1.5万里拉。', '价格15000克朗。', '价格是每人15000克朗。'])
       expect(guardOfferClaims(foreign, fifteen).text, foreign).not.toBe(foreign);
-    for (const rubles of ['价格15000。', '价格15000起。', '价格1.5万很划算。', '价格15000的团。', '价格15000，海拔2741处有观景台。'])
+    for (const rubles of ['价格15000。', '价格15000起。', '价格1.5万很划算。', '价格15000的团。', '价格15000，海拔2741处有观景台。', '价格15000，高度2741处有观景台。'])
       expect(guardOfferClaims(rubles, fifteen).text, rubles).toBe(rubles);
   });
 
@@ -579,5 +579,50 @@ describe('цена, места и дорога не по-русски', () => {
     for (const wrong of ['The tour costs roughly 8000.', 'The price is approx 8000.', 'The price is circa 8000.', '九千美金。', '九千英镑。', '九千日元。'])
       expect(guardOfferClaims(wrong, nine).text, wrong).not.toBe(wrong);
     for (const right of ['The tour costs roughly 9000.', 'The price is approx 9000.']) expect(guardOfferClaims(right, nine).text, right).toBe(right);
+  });
+
+  // Ревью безопасности 24.12, третий круг, и замечания бота к правкам второго.
+  it('валюта названа перед суммой, кодом или знаком — не рубли', () => {
+    const fifteen = run('ID7: "Горячие источники" 15 000 ₽/чел | Мест: нет свободных');
+    for (const foreign of ['英镑1.5万。', '泰铢1.5万。', '日元1.5万。', '港币1.5万。', '澳元1.5万。', '瑞士法郎1.5万。', '1.5万$。', '1.5万£。', '1.5万USD。', 'USD1.5万。', '价格1.5万USD。', '价格1.5万usd。',
+      '英镑15000。', 'USD 15000的团。', 'USD 15000很划算。', '只要USD15000哦。', '只要$15000哦。', '15000 THB很划算。', '价格15000 GBP。', '价格15000 THB。', '15000刀。', '15000大洋。', '15000坚戈的价格。', '价格15000塔卡。', '15000塔卡的价格。',
+      '价格是每人15000基普。'])
+      expect(guardOfferClaims(foreign, fifteen).text, foreign).not.toBe(foreign);
+    for (const name of ['新西兰元', '瑞郎', '法郎', '卢比', '比索', '披索', '坚戈', '越南盾', '印尼盾', '克朗', '里拉', '第纳尔', '迪拉姆', '兹罗提', '福林', '列伊', '格里夫纳', '索姆', '苏姆', '图格里克', '雷亚尔',
+      '兰特', '谢克尔', '林吉特', '令吉']) {
+      const foreign = `15000${name}。`;
+      expect(guardOfferClaims(foreign, fifteen).text, foreign).not.toBe(foreign);
+    }
+    for (const rubles of ['1.5万卢布。', '卢布1.5万。', '1.5万₽。', 'RUB 1.5万。', '团费15000优惠。', ...['成人', '两人同行', '团费含午餐', '全包', '儿童半价', '需要预付', '另付小费', '加上门票', '才能成行',
+      '便宜', '太贵', '算便宜', '值得', '共两天', '总共', '合计', '这个价', '我觉得划算', '请提前订', '能刷卡', '可以', '就行'].map((next) => `价格15000${next}。`)])
+      expect(guardOfferClaims(rubles, fifteen).text, rubles).toBe(rubles);
+    // Валюта, названная кодом, — та же валюта, что в выводе
+    for (const [said, tool] of [['USD 120的团。', '120 $'], ['EUR 120的团。', '120 €'], ['CNY 120的团。', '120 ¥'], ['RMB 120的团。', '120 ¥']] as const)
+      expect(guardOfferClaims(said, run(`ID7: "Горелый" | ${tool}`)).text, said).toBe(said);
+  });
+
+  it('числительное с разрядом читается так же, как число цифрами', () => {
+    const twenty = run('ID7: "Горелый" 20 000 ₽/чел | Мест: нет свободных');
+    for (const wrong of ['一万五的团。', '九千的团。', '9000的团。', '一万五每人。', '九千每人。', '9000每人。', '一万五起。', '9000起。', '9000含午餐。', '九千一位。', '九千越南盾。', '九千坚戈。',
+      '一万五很划算。', '二十多万的团。', '9000每团。', '9000/团。', '9000不含机票。', '9000全包。', '9000包餐。', '9000以内的团。',
+      '每年1.5万到两万的团。', '每年1.5万一个人。', '每年1.5万每个人。', '每年1.5万至两万的套餐。'])
+      expect(guardOfferClaims(wrong, twenty).text, wrong).not.toBe(wrong);
+    for (const right of ['两万的团。', '两万每人。', '20000的团。', '两万一位。', '2万起。', '20000每团。']) expect(guardOfferClaims(right, twenty).text, right).toBe(right);
+    for (const other of ['2026的行程已经公布。', '2019的行程很受欢迎。', '2741的高度不算高。', '飞机9000起飞。', '二十万游客来过这里。', '这条路长三千公里。', '千万别信。', '万一下雨就改期。',
+      '我有一万个理由推荐这里。', '海拔1200起步的徒步。', '高度2741的项目不多。', '落差1200的线路很少。', '全长1200的路线。', '距离1200的行程不算远。'])
+      expect(guardOfferClaims(other, twenty).text, other).toBe(other);
+    expect(claimInRussian('价格九千一位。')?.text).toContain('9000');
+  });
+
+  it('«cost is about N» — «cost» читается ценой', () => {
+    const nine = run('ID7: "Gorely" 9 000 ₽/чел | Мест: нет свободных');
+    for (const wrong of ['The tour cost is about 8000.', 'The tour cost is approximately 8000.', 'The cost comes to 8000.']) expect(guardOfferClaims(wrong, nine).text, wrong).not.toBe(wrong);
+    expect(guardOfferClaims('The tour cost is about 9000.', nine).text).toBe('The tour cost is about 9000.');
+  });
+
+  it('традиционный знак читается за любым знаком правил', () => {
+    expect(claimInRussian('還有幾個名額。')?.text).toBe(claimInRussian('还有几个名额。')?.text);
+    expect(claimInRussian('價格為一萬五盧布，來訪遊客達20萬。')?.text).toBe(claimInRussian('价格为一万五卢布，来访游客达20万。')?.text);
+    for (const count of ['每年遊客約20萬。', '人口約30萬。', '每年來訪遊客達20萬。']) expect(guardOfferClaims(count, run(NONE)).text, count).toBe(count);
   });
 });
