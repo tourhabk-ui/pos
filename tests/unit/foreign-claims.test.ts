@@ -436,10 +436,16 @@ describe('цена, места и дорога не по-русски', () => {
     const nine = [{ name: 'get_tours', producedData: true, output: 'ID7: "Горелый" | 9 000 ₽' }];
     for (const right of ['价格九千卢布。', '价格是九千。', '九千卢布。', '价格9000卢布。']) expect(guardOfferClaims(right, nine).text, right).toBe(right);
     for (const wrong of ['价格两万卢布。', '价格一万二千卢布。', '八千卢布。', '价格是八千五百。', '九千元。', '价格五元。', '价格十元。', '五卢布。', '价格百元。']) expect(guardOfferClaims(wrong, nine).text, wrong).not.toBe(wrong);
-    for (const phrase of ['价格百分百透明。', '价格千真万确。', '价格万无一失。', '价格一样。']) expect(guardOfferClaims(phrase, nine).text, phrase).toBe(phrase);
-    for (const wrong of ['星期六 五元。', '星期六五千元。', '价格八千起。', '价格九千五百每人。', '价格五千的团。', '价格大约八千左右。', '价格大约8000。', '价格八千左右。', '价格约8000。', '价格八千多。', '价格八千多卢布。', '八千多元。', '价格8000多卢布。', '价格二十多万卢布。', '价格20多万卢布。', '价格是二十多万。', 'The price is about 8000.', 'The tour costs around 8 000.']) expect(guardOfferClaims(wrong, nine).text, wrong).not.toBe(wrong);
+    for (const phrase of ['价格百分百透明。', '价格千真万确。', '价格万无一失。', '价格一样。', '勘察加每年接待20万人。', '每年有20多万人来访。', '价格9000卢布，每年20多万人来访。', '这条路长1万多公里。']) expect(guardOfferClaims(phrase, nine).text, phrase).toBe(phrase);
+    for (const wrong of ['星期六 五元。', '星期六五千元。', '价格八千起。', '价格九千五百每人。', '价格五千的团。', '价格大约八千左右。', '价格大约8000。', '价格八千左右。', '价格约8000。', '价格八千多。', '价格八千多卢布。', '八千多元。', '价格8000多卢布。', '价格二十多万卢布。', '价格20多万卢布。', '价格是二十多万。', '价格八千多块。', '价格八千多起。', '价格八千多左右。', '1.5万欧元。', '1.5万卢布。', '价格1.5万每人。', 'The price is about 8000.', 'The tour costs around 8 000.']) expect(guardOfferClaims(wrong, nine).text, wrong).not.toBe(wrong);
     for (const big of ['价格二十多万卢布。', '价格20多万卢布。', '价格是二十多万。']) expect(guardOfferClaims(big, [{ ...nine[0]!, output: 'ID7: "Горелый" | 200 000 ₽ | 20 ₽' }]).text, big).toBe(big);
     expect(guardOfferClaims('价格二十多万卢布。', [{ ...nine[0]!, output: 'ID7: "Горелый" | 20 ₽' }]).text).not.toBe('价格二十多万卢布。');
+    for (const [said, sum] of [['九千五', '9 500'], ['一万五', '15 000'], ['一千零五', '1 005'], ['一百二', '120'], ['一百一十五', '115'], ['一万二千五', '12 500'], ['两万零五百', '20 500']]) {
+      expect(guardOfferClaims(`价格${said}。`, [{ ...nine[0]!, output: `ID7: "Горелый" | ${sum} ₽` }]).text, said).toBe(`价格${said}。`);
+      expect(guardOfferClaims(`价格${said}。`, nine).text, said).not.toBe(`价格${said}。`);
+    }
+    expect(guardOfferClaims('1.5万欧元。', [{ ...nine[0]!, output: 'ID7: "Горелый" | 15 000 €' }]).text).toBe('1.5万欧元。');
+    expect(guardOfferClaims('1.5万欧元。', [{ ...nine[0]!, output: 'ID7: "Горелый" | 15 000 ₽' }]).text).not.toBe('1.5万欧元。');
     expect(guardOfferClaims('星期六九千卢布。', nine).text).toBe('星期六九千卢布。');
     expect(guardOfferClaims('价格十二万卢布。', [{ ...nine[0]!, output: 'ID7: "Горелый" | 120 000 ₽' }]).text).toBe('价格十二万卢布。');
     expect(guardOfferClaims('价格一万二千五百卢布。', [{ ...nine[0]!, output: 'ID7: "Горелый" | 12 500 ₽' }]).text).toBe('价格一万二千五百卢布。');
