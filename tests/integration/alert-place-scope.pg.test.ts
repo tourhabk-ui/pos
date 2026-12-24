@@ -1690,6 +1690,20 @@ withPg('кого накрывает предупреждение', () => {
       expect(covered).toContain(PARK_NAMED.id);
     });
 
+    it('открытый маршрут другого парка той же строки место-тёзку этого парка не освобождает (Bugbot #4570)', async () => {
+      const both = await parkRow('park_status_unknown', unknownId(), 480, 'Статус парков не известен (тест 4566, два парка)');
+      await pool.query(`UPDATE external_alerts SET affected_parks = ARRAY['nalychevo', 'yuzhno-kamchatsky'] WHERE id::text = $1`, [both]);
+      await pool.query(`UPDATE park_approved_routes SET place_ark_ids = ARRAY[$2::uuid] WHERE id = $1::bigint`, [approvedId, ON_PARK_ROUTE.ark]);
+      try {
+        expect(await coveredBy(both)).not.toContain(ON_PARK_ROUTE.id);
+        // Тот же открытый маршрут — но Южно-Камчатского парка: место лежит в «Налычево».
+        await pool.query(`UPDATE park_approved_routes SET park_slug = 'yuzhno-kamchatsky' WHERE id = $1::bigint`, [approvedId]);
+        expect(await coveredBy(both)).toContain(ON_PARK_ROUTE.id);
+      } finally {
+        await pool.query(`UPDATE park_approved_routes SET park_slug = 'nalychevo' WHERE id = $1::bigint`, [approvedId]);
+      }
+    });
+
     it('наш маршрут, сверенный с открытым маршрутом парка, «не знаю» не получает; с закрытым — получает', async () => {
       const title = 'Статус парка «Налычево» не известен (тест 4566, маршрут)';
       await parkRow('park_status_unknown', unknownId(), 480, title);

@@ -523,7 +523,9 @@ const PARK_ROUTE_OPENED_SQL = `
  *  - закрытие из ленты без такой сводки (циклон, медведи, пожар) страница
  *    парка не снимает: у статуса на странице нет времени, и что он новее
  *    закрытия, сказать нечем. Ручную запись администратора — тоже.
- * Остальные места парка открытый маршрут не трогает.
+ * Остальные места парка открытый маршрут не трогает. Место должно лежать в
+ * парке самого маршрута: тёзку из другого парка той же строки открытый
+ * маршрут не освобождает (Bugbot #4570).
  */
 const PARK_PAGE_OPEN_SQL = `
     EXISTS (
@@ -531,6 +533,14 @@ const PARK_PAGE_OPEN_SQL = `
         FROM park_approved_routes par
        WHERE par.park_slug = ANY(ea.affected_parks)
          AND par.status = 'open'
+         AND EXISTS (
+           SELECT 1
+             FROM parks pk
+            WHERE pk.slug = par.park_slug
+              AND (
+                ${PARK_SCOPE_SQL}
+              )
+         )
          AND par.status_read_at > NOW() - make_interval(hours => ${PARK_STATUS_FRESH_HOURS})
          AND (
            ea.alert_type = '${PARK_STATUS_UNKNOWN_TYPE}'
