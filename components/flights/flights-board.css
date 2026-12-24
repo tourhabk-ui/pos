@@ -223,6 +223,7 @@
   background: var(--fb-bg);
 }
 .flights-board .wx { order: 2; }
+.flights-board .tickets { order: 2; }
 .flights-board .search { order: 3; }
 .flights-board .panel { order: 4; }
 .flights-board .board-tabs a {
@@ -604,9 +605,11 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
   min-height: 44px;
-  padding: 0 0 0 12px;
+  padding: 6px 0 6px 12px;
   font-size: 15px;
+  line-height: 1.25;
   font-weight: 600;
   color: var(--fb-blue-ink);
   text-decoration: none;
@@ -614,6 +617,7 @@
 .flights-board .tickets-row a svg { flex: none; }
 .flights-board .tickets-row a:hover span { text-decoration: underline; text-underline-offset: 3px; }
 .flights-board .tickets-row button {
+  flex: none;
   min-height: 44px;
   padding: 0 12px;
   border: 0;
@@ -624,7 +628,6 @@
 }
 .flights-board .tickets-row a:focus-visible,
 .flights-board .tickets-row button:focus-visible { outline: 2px solid var(--fb-navy); outline-offset: -2px; border-radius: 8px; }
-.flights-board .tickets-row a span { white-space: nowrap; }
 @media (max-width: 379px) { .flights-board .tickets-row a svg:last-child { display: none; } }
 .flights-board .tickets .ad { margin: 0; padding: 0 12px 10px; font-size: 12px; line-height: 1.4; color: var(--fb-muted); }
 .flights-board .next-step {

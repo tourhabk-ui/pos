@@ -348,8 +348,6 @@ export function FlightBoardView({ board, metar, now: nowProp }: { board: PkcBoar
           </section>
         )}
 
-        <FlightTickets />
-
         <div className="board">
           <FlightPinHint />
           <FlightPinSync />
@@ -394,6 +392,8 @@ export function FlightBoardView({ board, metar, now: nowProp }: { board: PkcBoar
           </section>
 
           {metar && <AirportWeather read={metar} />}
+
+          <FlightTickets />
 
           <FlightBoardSearch />
 

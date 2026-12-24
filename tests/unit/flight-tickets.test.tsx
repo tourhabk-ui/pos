@@ -4,7 +4,7 @@
  *
  * Судит рендер: ссылка открывает поиск с городами (а не с пустой датой, на
  * которой Авиасейлс отвечает «поиск не запустился»), несёт маркер и erid,
- * рядом стоит маркировка; строка — над вкладками, но ниже отказа табло.
+ * рядом стоит маркировка; строка — под вкладками рейсов и ниже отказа табло.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import React from 'react';
@@ -29,12 +29,13 @@ function checkLink(a: HTMLElement) {
 }
 
 describe('билеты на табло', () => {
-  it('ссылка и пометка «Реклама» — над вкладками рейсов, реквизиты — по нажатию', () => {
+  it('ссылка и пометка «Реклама» — под вкладками, над поиском, реквизиты — по нажатию', () => {
     render(<FlightBoardView board={board({ kind: 'ok', flights: [] } as unknown as PkcBoard['departures'])} />);
     const link = screen.getByRole('link', { name: 'Купить билеты на Авиасейлс' });
     checkLink(link);
     const tabs = screen.getByRole('navigation', { name: 'Списки табло' });
-    expect(link.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(tabs.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(link.compareDocumentPosition(screen.getByRole('searchbox')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     const ad = screen.getByText('Реклама. Go Travel Un Limited. ИНН 9909520797. erid: 2VtzqvEKeT8');
     const mark = screen.getByRole('button', { name: 'Реклама' });
