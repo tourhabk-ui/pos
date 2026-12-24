@@ -118,6 +118,43 @@ const plainSumsIn = (text: string): SaidSum[] =>
       .map(({ at, amount }) => ({ start: m.index, end, at, amount: String(amount) }));
   })];
 
+/**
+ * Слово о цене и то, что сказано за ним до знака: в этих словах число — сумма, каким бы словом её ни ввели.
+ * «Стоит» бывает и советом («не стоит идти выше 2000»): за глаголом сумма — только сразу или после слов о приблизительности.
+ */
+const PRICE_WORD_RE = new RegExp(
+  '(?<![а-яё])(?:(цен[аыуе]|стоимост[ьи])(?![а-яё])|(?:стоит|стоят)\\s+(?:(?:где-то|примерно|приблизительно|ориентировочно|около|порядка|всего|только|лишь|максимум|минимум'
+  + '|не\\s+(?:более|больше|менее|меньше|дороже|дешевле)|до|от|~|≈|roughly|approx(?:imately|\\.)?|circa|about|around|just|only)\\s*){0,3}(?=\\d))', 'gi');
+const PRICE_CLAUSE_RE = /^[^,;()!?|\n]{0,80}/;
+/** Число, похожее на сумму: от трёх знаков, не год, не номер и не счёт дней, людей и метров. */
+const LOOSE_SUM_RE = new RegExp(
+  `(?<![\\wа-яё№#.,/:]|\\d[\\s\\u00a0])(?!20[2-9]\\d(?!\\d))(?:${UP_TO_999}\\s*тыс(?:яч[а-яё]*|\\.)?(?![а-яё])|${ONE_BARE})(?!-[а-яё])${NOT_MONEY_AFTER}`, 'gi');
+/**
+ * Число после слова о цене, которого не прочли ни PRICE_RE, ни PLAIN_PRICE_RE: «цена ~8000», «цена тура 8000»,
+ * «стоимость приблизительно 8000», «costs roughly 8000» (ревью безопасности 24.12). Без него предложение со словом
+ * «цена» считалось подтверждённым, если в выводе была хоть какая-то сумма. Читается только в словах ответа:
+ * суммы вывода инструментов по-прежнему читает строгое правило.
+ */
+function looseSumsIn(text: string, read: readonly SaidSum[]): SaidSum[] {
+  const taken = [...read.map((s) => [s.start, s.end] as const), ...[...text.matchAll(new RegExp(PRICE_RE.source, PRICE_RE.flags))].map((m) => [m.index, m.index + m[0].length] as const)];
+  const found = new Map<number, SaidSum>();
+  for (const word of text.matchAll(PRICE_WORD_RE)) {
+    const from = word.index + word[0].length;
+    for (const m of PRICE_CLAUSE_RE.exec(text.slice(from))![0].matchAll(LOOSE_SUM_RE)) {
+      if (!word[1] && m.index > 0) break;
+      const at = from + m.index;
+      const sum = taken.some(([start, end]) => at >= start && at < end) ? null : sumAtStart(text.slice(at));
+      if (sum) found.set(at, { start: at, end: at + sum.length, at, amount: String(sum.amount) });
+    }
+  }
+  return [...found.values()];
+}
+/** Суммы без знака рубля в словах ответа: по строгому правилу и те, что стоят после слова о цене. */
+const saidSumsIn = (text: string): SaidSum[] => {
+  const plain = plainSumsIn(text);
+  return [...plain, ...looseSumsIn(text, plain)];
+};
+
 /** Суммы, которые назвали инструменты. */
 const sumsOf = (evidence: string): Set<string> => new Set([
   ...amountsIn(evidence), ...plainSumsIn(evidence).map((s) => s.amount),
@@ -128,7 +165,7 @@ type TourSum = (start: number) => SumCheck;
 
 function priceBacked(sentence: string, evidence: string): boolean {
   // «Цена 9000» без знака рубля сверяется сама, а не тем, что в выводе есть какая-то сумма.
-  const claimed = [...amountsIn(sentence), ...plainSumsIn(sentence).map((s) => s.amount)];
+  const claimed = [...amountsIn(sentence), ...saidSumsIn(sentence).map((s) => s.amount)];
   const have = sumsOf(evidence);
   // «Цена ниже, чем у других» — сравнение: для него в выводе нужны хотя бы две суммы.
   if (claimed.length === 0) return !PRICE_VERB_RE.test(sentence) || have.size > (PRICE_JUDGED_RE.test(sentence) ? 1 : 0);
@@ -153,14 +190,14 @@ function routeStatusBacked(sentence: string, evidence: string): boolean {
 
 /** Названа сумма, которую сверить не с чем: прочесть её не вышло. «Тур стоит 15 000 ₽, обед стоит 90» — каждая часть отвечает за свою. */
 const sumUnread = (sentence: string): boolean => {
-  const unread = (text: string): boolean => PRICED_RE.test(text) && amountsIn(text).length === 0 && plainSumsIn(text).length === 0;
+  const unread = (text: string): boolean => PRICED_RE.test(text) && amountsIn(text).length === 0 && saidSumsIn(text).length === 0;
   return MONEY_WORDS_RE.test(sentence) || unread(sentence) || (PRICED_RE.test(sentence) && sentence.split(/,(?!\d)|[;()]|\s(?:и|а|но)\s/).some(unread));
 };
 
 /** Цена словами, без суммы. При честном отказе рядом «цена и даты — уточнит оператор» — о чём он, а «цена ниже» — утверждение. */
 const priceInWords = (sentence: string): boolean =>
   amountsIn(sentence).length === 0
-  && (plainSumsIn(sentence).length > 0 || (PRICE_VERB_RE.test(sentence) && (!ALREADY_HONEST.test(sentence) || PRICE_JUDGED_RE.test(sentence))));
+  && (saidSumsIn(sentence).length > 0 || (PRICE_VERB_RE.test(sentence) && (!ALREADY_HONEST.test(sentence) || PRICE_JUDGED_RE.test(sentence))));
 
 function sentenceNeedsOffer(sentence: string): boolean {
   return amountsIn(sentence).length > 0 || sumUnread(sentence) || priceInWords(sentence) || seatClaims(sentence).length > 0 || ROUTE_STATUS_RE.test(sentence);
@@ -232,7 +269,7 @@ function replaceUnbackedPrices(sentence: string, evidence: string, tourSum: Tour
   const phrases = [...sentence.matchAll(PRICE_PHRASE_RE)].map((m): SaidSum => ({
     start: m.index, end: m.index + m[0].length, at: m.index + m[0].indexOf(m[1]!), amount: moneyOf(m[1]!, m[0]),
   }));
-  const sums = [...phrases, ...plainSumsIn(sentence)].sort((a, b) => a.at - b.at).map(({ start, end, at: place, amount }) => {
+  const sums = [...phrases, ...saidSumsIn(sentence)].sort((a, b) => a.at - b.at).map(({ start, end, at: place, amount }) => {
     const check = tourSum?.(place) ?? NOT_BACKED;
     return { start, end, own: check.own, backed: check.backed || have.has(amount), same: amount === String(check.own?.amount) };
   });

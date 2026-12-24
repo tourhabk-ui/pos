@@ -525,4 +525,34 @@ describe('цена, места и дорога не по-русски', () => {
       expect(guardOfferClaims(`巴士星期${day}有5个座位。`, run(NONE)).text, day).not.toBe(`巴士星期${day}有5个座位。`);
     for (const capacity of ['The jeep has 8 seats.', '巴士有17个座位。']) expect(guardOfferClaims(capacity, run(NONE)).text, capacity).toBe(capacity);
   });
+
+  // Ревью безопасности 24.12, второй круг.
+  it('незнакомая валюта за суммой — не рубли', () => {
+    const fifteen = run('ID7: "Горячие источники" 15 000 ₽/чел | Мест: нет свободных');
+    for (const foreign of ['价格1.5万越南盾。', '价格15000坚戈。', '价格1.5万里拉。', '价格15000克朗。', '价格是每人15000克朗。'])
+      expect(guardOfferClaims(foreign, fifteen).text, foreign).not.toBe(foreign);
+    for (const rubles of ['价格15000。', '价格15000起。', '价格1.5万很划算。', '价格15000的团。', '价格15000，海拔2741处有观景台。'])
+      expect(guardOfferClaims(rubles, fifteen).text, rubles).toBe(rubles);
+  });
+
+  it('традиционное письмо читается так же, как упрощённое', () => {
+    const nine = run('ID7: "Горелый" 9 000 ₽/чел | Мест: нет свободных');
+    for (const wrong of ['一萬盧布。', '價格一萬盧布。', '兩萬盧布。', '1.5萬盧布。', '價格1.5萬。', '價格九千塊錢。', '還剩5個名額。', '還有名額。', '名額已滿，價格一萬。'])
+      expect(guardOfferClaims(wrong, nine).text, wrong).not.toBe(wrong);
+    for (const right of ['九千盧布。', '價格九千盧布。', '價格0.9萬。', '名額已滿。']) expect(guardOfferClaims(right, nine).text, right).toBe(right);
+  });
+
+  it('нижняя граница диапазона и «не больше» рядом с «每年» сверяются', () => {
+    const twenty = run('ID7: "Горелый" 20 000 ₽/чел | Мест: нет свободных');
+    for (const wrong of ['每年1.5万到2万的团。', '每年1.5万至2万的套餐。', '每年1.5万以内的团。', '每年1.5万以上的团。', '每年1.5万左右的团。'])
+      expect(guardOfferClaims(wrong, twenty).text, wrong).not.toBe(wrong);
+    for (const right of ['每年2万以内的团。', '每年游客10万到20万。', '每年10万到20万只海鸟。']) expect(guardOfferClaims(right, twenty).text, right).toBe(right);
+  });
+
+  it('цена с «roughly», «approx», «circa» и сумма словами с чужой валютой сверяются', () => {
+    const nine = run('ID7: "Gorely" 9 000 ₽/чел | Мест: нет свободных');
+    for (const wrong of ['The tour costs roughly 8000.', 'The price is approx 8000.', 'The price is circa 8000.', '九千美金。', '九千英镑。', '九千日元。'])
+      expect(guardOfferClaims(wrong, nine).text, wrong).not.toBe(wrong);
+    for (const right of ['The tour costs roughly 9000.', 'The price is approx 9000.']) expect(guardOfferClaims(right, nine).text, right).toBe(right);
+  });
 });

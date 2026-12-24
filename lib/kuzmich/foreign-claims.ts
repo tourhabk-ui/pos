@@ -35,6 +35,12 @@ const CURRENCY_ZH = '块?(?:[卢盧]布|[美欧日韩港澳加新台](?:元(?!�
 const MONEY_ZH = `(?:${CURRENCY_ZH}|块钱?|元(?!旦))`;
 /** «5块石头», «2万块砖» — счёт кусков: после числа «块» — деньги, только когда на нём сумма кончается. */
 const MONEY_AFTER_ZH = MONEY_ZH.replace('块钱?', `块(?:钱|${SUM_ENDS_ZH})`);
+/**
+ * За суммой — не валюта: конец суммы, счётные слова, меры и связки. Иное слово сразу за суммой — название валюты,
+ * которой проверка не знает («15000坚戈», «1.5万越南盾»): такая сумма не рубли (ревью безопасности 24.12).
+ */
+const NOT_CURRENCY_ZH = '[块起每的到至整含包余左上以一人位名只头条尾年天次步米家户间种座辆个张份吨岁棵公千小月日号很是也都还而和或且但比不已仅并及与就可即在给从对]';
+const UNKNOWN_MONEY_RE = new RegExp(`^\\s*(?!${NOT_CURRENCY_ZH})[\\u4e00-\\u9fff]`);
 /** Знак валюты по её названию; рубль — без названия и со словом «卢布». Незнакомая валюта — не рубль. */
 const signZh = (money: string | undefined): string =>
   !money || /[卢盧]布|₽/.test(money) ? '₽' : /美|\$/.test(money) ? '$' : /欧|€/.test(money) ? '€' : /^(?:元|块钱?|¥)$|人民币/.test(money) ? '¥' : '£';
@@ -176,8 +182,9 @@ const MONEY_SIGN_RE = /价|(?<!免)费|钱|预算|人均|每[人位]|币|[卢盧
  * После числа названо, за что платят: «每年1.5万的团», «每年1.5万含午餐», «年均1.5万起» — цена, хотя рядом «每年»
  * (ревью безопасности 24.12). «每年20万的游客», «每年20万的增长» — счёт. Слова, которыми продолжают и счёт
  * («就», «可以», «每年», «/年»), ценой число не делают: правдивое «人口约30万每年略有增长» уходило бы оговоркой.
+ * «每年1.5万到2万的团», «每年1.5万以内的团» — между числом и тем, за что платят, верхняя граница или «не больше».
  */
-const PRICE_TAIL_RE = /^\s*(?:的(?![\u4e00-\u9fff]{0,4}?(?:游客|旅客|客人|访客|居民|朋友|人(?![均民数工])|客流|流量|规模|数量|增[长幅加]|接待量|访问量|水平))|不?[含包]|[起整]|每[人位]|\/\s*[人位]|一[人位]|优惠|打折)/;
+const PRICE_TAIL_RE = /^\s*(?:[到至–-]\s*\d+(?:\.\d+)?\s*万?\s*)?(?:左右|上下|以[上下内]|封顶)?\s*(?:的(?![\u4e00-\u9fff]{0,4}?(?:游客|旅客|客人|访客|居民|朋友|人(?![均民数工])|客流|流量|规模|数量|增[长幅加]|接待量|访问量|水平))|不?[含包]|[起整]|每[人位]|\/\s*[人位]|一[人位]|优惠|打折)/;
 /** «门票每年1.5万», «套餐年均1.5万» — названо, за что платят в год. «门票每年销量20万» — счёт проданного. */
 const PRICED_PER_YEAR_RE = /(?:票|套餐|团费?|行程|线路|路线|项目)价?(?:[是为约]|大约|大概)?\s*(?:每年|年均|一年)(?:[是为约]|大约|大概|只[要需]|需要?)?\s*$/;
 const PRICE_IS_RE = /(?:价格?|(?<!免)费用?|钱|预算|人均)(?:[是为约从：:]|大约|\s)*$/;
@@ -187,11 +194,11 @@ const sumInWan = (...m: string[]): string => {
   const said = m[m.length - 1]!; const at = Number(m[m.length - 2]);
   const money = after ?? before;
   const head = /[^，。,；;！？!?]*$/.exec(said.slice(Math.max(0, at - 40), at))![0];
+  const tail = /^[^，。,；;！？!?]*/.exec(said.slice(at + whole!.length, at + whole!.length + 40))![0];
   if (!money && !PRICE_IS_RE.test(head)) {
-    const tail = /^[^，。,；;！？!?]*/.exec(said.slice(at + whole!.length, at + whole!.length + 40))![0];
     if (COUNTED_RE.test(tail) || (COUNTING_RE.test(head) && !MONEY_SIGN_RE.test(head + tail) && !PRICE_TAIL_RE.test(tail) && !PRICED_PER_YEAR_RE.test(head))) return whole!;
   }
-  return ` ${Math.round(Number(n) * 10_000)} ${signZh(money)} `;
+  return ` ${Math.round(Number(n) * 10_000)} ${!money && UNKNOWN_MONEY_RE.test(tail) ? '£' : signZh(money)} `;
 };
 
 const CHINESE: readonly Rule[] = [
@@ -217,6 +224,9 @@ const CHINESE: readonly Rule[] = [
   [new RegExp(SEAT_ZH, 'g'), ' наличие мест '],
   [new RegExp(`(?:(?<![\\d万]\\s*)([卢盧]布|美元|欧元|人民币|美金|[₽$€¥])\\s*)?(?<!\\d)(\\d+(?:\\.\\d+)?)\\s*万(?:\\s*(₽|${MONEY_AFTER_ZH}))?`, 'g'), sumInWan],
   [new RegExp(`(\\d)\\s*(${MONEY_AFTER_ZH})`, 'g'), (_, d, money) => `${d} ${signZh(money)} `],
+  // «价格15000坚戈», «价格是每人15000克朗» — за суммой незнакомое название, а речь о деньгах: не рубли
+  [new RegExp(`(?<![\\d.])(\\d{3,}|\\d{1,3}(?:[ ,]\\d{3})+)(?=\\s*(?!${NOT_CURRENCY_ZH})[\\u4e00-\\u9fff])`, 'g'),
+    (...m) => { const at = Number(m[m.length - 2]); return MONEY_SIGN_RE.test(/[^，。,；;！？!?]*$/.exec(m[m.length - 1]!.slice(Math.max(0, at - 40), at))![0]) ? `${m[0]} £ ` : m[0]!; }],
   [/(?:价格|费用|售价|票价|团费|价钱)(?:是|为)?/g, ' цена '], [/(?:大约|大概|约)(?=\s*\d)/g, ' около '], [/每人|\/\s*人|一人/g, ' за человека '], [/儿童|孩子|小孩/g, ' детям '], [/成人|大人/g, ' взрослым '],
   [/(\d)\s*(?:公里|千米)/g, '$1 км '], [/(\d)\s*米/g, '$1 метров '], [/(\d)\s*岁/g, '$1 лет '], [/(\d)\s*天/g, '$1 дней '], [/(\d)\s*(?:个)?小时/g, '$1 часов '], [/(\d)\s*(?:人|位)/g, '$1 человек '],
   [/(道路|公路|垭口|山口|路线)[^，。,；;]{0,4}?(开放|通行|通车|关闭|封闭)/g,
@@ -230,12 +240,18 @@ const SPEAKS: ReadonlyArray<readonly [ClaimLang, RegExp, readonly Rule[]]> = [
   ['en', new RegExp(`\\b(?:${SEAT}|${SPOT}\\s+(?:${BE}|(?:are|is)(?:\\s+not|n['’]t|\\s+no\\s+longer)\\s+)${OPEN}|${OPEN}\\s+${SPOT}|${SPOT}\\s+(?:are\\s+)?(?:all\\s+)?(?:taken|gone|sold|unavailable)|none\\s+(?:are\\s+)?(?:left|available|remaining)|(?:tour|trip|group|date|departure|excursion)\\s+is\\s+(?:already\\s+|now\\s+)?full|${SPOT}|sold\\s+out|(?:fully\\s+)?booked|availability|\\d+\\s+(?:more\\s+)?(?:left|remaining|available)|usd|eur|cny|rmb|dollars?|euros?|yuan|prices?|priced|costs?|fees?|rates?|cheaper|r(?:o)?ubles?|rub|rur|per\\s+(?:person|adult|group))\\b|\\d\\s*(?:rub|roubles?|rubles?)\\b|\\b(?:room|space)\\s+for\\s+\\d|(?<!\\d\\s?)[₽$€¥]\\s*\\d|\\b(?:road|highway|pass|trail|route)\\s+(?:is|are)\\s`, 'i'), ENGLISH],
 ];
 
+/** Традиционное письмо — те же слова: «一萬盧布», «價格», «名額» (ревью безопасности 24.12). Знак на знак, длина та же. */
+const TRADITIONAL = '萬万兩两億亿塊块錢钱幣币盧卢價价費费團团鎊镑歐欧韓韩臺台銖铢圓元額额餘余滿满員员訂订約约無无沒没暫暂還还僅仅個个數数夠够預预號号週周禮礼後后關关閉闭開开車车埡垭線线運运營营確确認认實实詢询諮咨為为準准當当'
+  + '隻只頭头條条輛辆間间種种張张戶户歲岁遊游訪访兒儿時时積积優优門门項项銷销賣卖買买鳥鸟魚鱼島岛帳帐處处內内這这該该隊队與与從从對对給给請请須须';
+const SIMPLE_OF: ReadonlyMap<string, string> = new Map(Array.from({ length: [...TRADITIONAL].length / 2 }, (_, i) => [[...TRADITIONAL][i * 2]!, [...TRADITIONAL][i * 2 + 1]!]));
+const TRADITIONAL_RE = new RegExp(`[${[...SIMPLE_OF.keys()].join('')}]`, 'g');
+
 /** Адрес ссылки — не речь: «?from=5000» цены не называет. */
 const ADDRESS_RE = /\]\([^)\s]*\)|<\/?a(?:\s[^<>]*)?>|https?:\/\/[^\s)\]]+|(?<![\w/])\/[\w/.-]*\?[^\s)\]"'<>]+/g;
 
 /** Предложение, в котором слова о местах, цене и дороге стали русскими; их нет — `null`. */
 export function claimInRussian(sentence: string): RussianClaim | null {
-  const said = sentence.replace(ADDRESS_RE, ' ');
+  const said = sentence.replace(ADDRESS_RE, ' ').replace(TRADITIONAL_RE, (sign) => SIMPLE_OF.get(sign)!);
   // «价格9000卢布, 5 seats left» — два языка в одном предложении: нужны оба словаря.
   const found = SPEAKS.filter(([, speaks]) => speaks.test(said));
   if (found.length === 0) return null;
