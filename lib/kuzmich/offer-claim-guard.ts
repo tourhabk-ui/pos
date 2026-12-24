@@ -9,36 +9,70 @@
  */
 
 import type { ToolRun } from '@/lib/agents/eval/grounding';
+import { claimInRussian, honestForeignLine, priceWords, SEATS_NOTE, type ClaimLang, type RussianClaim } from '@/lib/kuzmich/foreign-claims';
 import { offerScope, sentencePieces, type OfferTour, type SumCheck } from '@/lib/kuzmich/offer-scope';
+import { seatClaims, seatHint, unbackedSeats } from '@/lib/kuzmich/seat-claims';
+import { sumAtStart, tourPriceBacks } from '@/lib/kuzmich/tour-price';
 
 export const OFFER_HONEST_LINE = 'не подтверждаю, данных нет — уточнит оператор';
 
-/** Фразы, где мы уже честно отказываемся подтверждать — их не трогаем. */
+/**
+ * Честный отказ подтверждать. Снимает проверку только с того, о чём он сам:
+ * «цена — уточнит оператор» — с цены словами, но не с суммы, мест и дороги рядом
+ * (ревью безопасности 23.12: «есть места, дату уточнит оператор» проходило).
+ */
 const ALREADY_HONEST =
   /не подтверждаю|подтвердит оператор|подтверждает оператор|уточнит оператор|заявку подтверждает человек|цены? нет в данных|мест не подтвержда/i;
 
 const PRICE_RE =
-  /(\d(?:[\s\u00a0]?\d){0,8}(?:[.,]\d+)?)\s*(?:₽|руб(?:л[а-яё]*)?|yuan|cny|usd|eur|¥|\$|€)(?![а-яё])/gi;
+  /(\d(?:[\s\u00a0]?\d){0,8}(?:[.,]\d+)?)\s*(?:₽|руб(?:л[а-яё]*)?|(?<=\d{3}[\s\u00a0]?)р|евро|долл(?:ар[а-яё]*|\.)?|у\.\s?е\.?|юан[а-яё]*|тенге|[ий]ен[а-яё]?|yuan|cny|rmb|usd|dollars?|eur|euros?|£|₩|₸|¥|\$|€)(?![а-яё])/gi;
 // «от 5 лет», «от 7 дней», «от 2 человек» — не цена (тест 21.11): без
 // инструмента такое предложение затиралось целиком.
-const NOT_MONEY_AFTER = '(?![\\d\\s\\u00a0]*(?:лет|год|дн|день|недел|час|ч(?![а-яё])|км|м(?![а-яё])|чел|человек|мест|°|%|раз|ночей|ноч|сут))';
+const NOT_MONEY_AFTER = '(?![\\d\\s\\u00a0]*(?:(?:до|[–—-])[\\d\\s\\u00a0]+)?(?:лет|год|дн|день|недел|час|мин|сек|ч(?![а-яё])|км|килом|м(?![а-яё])|метр|шаг|кг|литр|градус|г(?![а-яё])|чел|человек|турист|гост|участник|мест|°|%|раз|ночей|ноч|сут))';
+const CURRENCY = '(?:₽|руб(?:л[а-яё]*)?|(?<=\\d{3}[\\s\\u00a0]?)р|евро|долл(?:ар[а-яё]*|\\.)?|у\\.\\s?е\\.?|юан[а-яё]*|тенге|[ий]ен[а-яё]?|yuan|cny|rmb|usd|dollars?|eur|euros?|£|₩|₸|¥|\\$|€)(?![а-яё])';
+const TO = '\\s*(?:до(?![а-яё])|[–—-])\\s*';
+const UP_TO_999 = '\\d{1,3}(?:[.,]\\d)?';
+/** «15 тысяч», «от 10 до 15 тысяч». */
+const IN_THOUSANDS = `(?:${UP_TO_999}${TO})?${UP_TO_999}\\s*тыс(?:яч[а-яё]*|\\.)?(?![а-яё])`;
+/**
+ * Сумма, которой не узнаёт PRICE_RE: «цена 9000», «от 9 000», «15 тысяч рублей».
+ * Без знака рубля — от трёх знаков, иначе это дата или счёт дней («цена 27 декабря», «стоимость 3 дня»).
+ */
+const ONE_BARE = '(?:\\d{1,3}(?:[\\s\\u00a0]\\d{3})+|\\d{3,})(?!\\d)';
+/** «9 000», «от 9 000 до 15 000». */
+const BARE_SUM = `${ONE_BARE}(?:${TO}(?:${UP_TO_999}\\s*тыс(?:яч[а-яё]*|\\.)?(?![а-яё])|${ONE_BARE}))?`;
+/** «Для детей 3 000», «трансфер — 2 500»: о деньгах говорит слово, если после числа ничего не названо. */
+const PAYS = '(?:дет(?:и|ям|ей|ский)|реб[её]н(?:ок|ка|ку)|взросл(?:ый|ые|ым|ых|ому)|школьник(?:и|ам|ов)|пенсионер(?:ы|ам|ов)|трансфер|доплата|предоплата|депозит|билет|аренда)';
+const PER = '(?:(?:за|с|на)\\s+(?:чел(?:овека|\\.|(?![а-яё]))|группу|персону|взрослого|реб[её]нка|двоих|троих|тур|день|сутки|ночь|машину)|в\\s+(?:день|сутки))(?![а-яё])';
+const SUM_ALONE = '(?!-[а-яё])(?=\\s*(?:$|[^\\s\\dа-яё]|(?:за|с|на|и|а|или|но)(?![а-яё])))';
+const PLAIN_PRICE_RE = new RegExp(
+  `(?<![а-яё])(?:цена|стоимость|стоит|стоят|от)\\s*[:—–-]?\\s*(?:от\\s+)?`
+  + `(?:${IN_THOUSANDS}${NOT_MONEY_AFTER}(?:\\s*${CURRENCY})?|${BARE_SUM}${NOT_MONEY_AFTER}(?![\\d\\s\\u00a0]*${CURRENCY}))`
+  + `|(?<![\\d.,])(?:${IN_THOUSANDS}\\s*${CURRENCY}|(?:${IN_THOUSANDS}|(?<!\\d[\\s\\u00a0])${BARE_SUM})\\s*${PER})`
+  + `|(?<![\\d.,])(?:${IN_THOUSANDS}|(?<!\\d[\\s\\u00a0])${BARE_SUM})\\s*(?:[—–-]\\s*)?(?:(?:для|за|с)\\s+(?:дет|реб[её]н|взросл|школьник|пенсионер)|(?:детям|взрослым|школьникам|пенсионерам)(?![а-яё]))`
+  + `|(?<=(?<![а-яё])${PAYS}\\s*[:—–-]?\\s*)(?:${IN_THOUSANDS}|${BARE_SUM}(?![\\d\\s\\u00a0]*${CURRENCY}))${SUM_ALONE}`, 'gi');
 const PRICE_VERB_RE = new RegExp(`(?<![а-яё])(цена(?![а-яё])|(?:стоит|стоят)\\s+\\d${NOT_MONEY_AFTER}|от\\s+\\d${NOT_MONEY_AFTER})`, 'i');
 
-const AVAIL_RE =
-  /(?<![а-яё])(мест\s+нет|нет\s+мест|есть\s+места|свободн[а-яё]*\s+мест[а-яё]*|места\s+законч[а-яё]*|набор\s+открыт|группа\s+набрана|остал(?:ось|ись)\s+\d+[^\n.]{0,20}мест)/i;
+/** «2 млн ₽», «девять тысяч рублей», «15к», «15 т.р.»: сумма названа, а числа проверка не прочла. */
+const MONEY_WORDS_RE = new RegExp(`(?<![а-яё])(?:млн|миллион[а-яё]*|млрд|миллиард[а-яё]*|(?<!\\d\\s*)(?:тысяч[аиу]?|сто|двести|триста|четыреста|[а-яё]+сот|сотен))\\.?\\s*${CURRENCY}|\\d(?:к|\\s*(?:т\\.?\\s?р|тыр))(?![а-яё])`, 'i');
+/** «Цена — пять тысяч», «стоит 90»; «цена в евро не указана» — не сумма. */
+const PRICED_RE = new RegExp(`(?<![а-яё])(?:цен[аыу]|стоимость|стоит|стоят)(?![а-яё]).*(?:(?<![а-яё])(?:тысяч[а-яё]*|млн|миллион[а-яё]*|млрд|миллиард[а-яё]*)${NOT_MONEY_AFTER}|(?<!(?<![а-яё])в\\s)(?<![а-яё])(?:рублей|евро|доллар|юан))|(?<![а-яё])(?:стоит|стоят)\\s+\\d${NOT_MONEY_AFTER}`, 'i');
+/** О цене сказано, какая она: «цена ниже, чем у…», «цена — выгодная». */
+const PRICE_JUDGED_RE = /(?<![а-яё])цена(?![а-яё]),?[^,;(]*(?<![а-яё])(?:ниже|выше|меньше|больше|дешевле|дороже|лучш|выгодн|низк|высок|доступн|приемлем|хорош|минимальн|фиксир|не\s+меня|включ|та\s+же)|(?<![а-яё])(?:низк|выгодн|доступн|дешев|деш[её]в|недорог|дорог|хорош|отличн|лучш|приемлем|высок|минимальн|фиксирован|небольш)[а-яё]*\s+(?:[а-яё]+\s+)?цена(?![а-яё])|(?<![а-яё])(?:стоит|стоят)\s+\d/i;
 
+/** «Дорога открыта или нет» — вопрос, а не утверждение. */
 const ROUTE_STATUS_RE =
-  /(?<![а-яё])((?:маршрут|перевал|трасса|дорога)[а-яё]*\s+(?:открыт[а-яё]*|закрыт[а-яё]*))/i;
-
-function splitSentences(paragraph: string): string[] {
-  return paragraph.split(/(?<=[.!?])\s+/).filter((s) => s.trim() !== '');
-}
+  /(?<![а-яё])((?:маршрут|перевал|трасса|дорога)[а-яё]*\s+(?:открыт[а-яё]*|закрыт[а-яё]*))(?![а-яё]|\s+(?:[а-яё\d.]+\s+){0,3}(?:ли(?![а-яё])|или\s+нет)|\s+или\s+(?:открыт|закрыт))/i;
 
 function normalizeAmount(raw: string): string {
   // «60000.00» в выводе и «60 000» в ответе — одна сумма (тест 21.11: копейки
   // из базы давали ложное «не подтверждаю» при цене из инструмента).
   return raw.replace(/[\s\u00a0]/g, '').replace(',', '.').replace(/\.0+$/, '');
 }
+
+/** Сумма с валютой: «9 000 $» ценой «9 000 ₽» не подтверждается. Рубли — без пометки, как и сумма без знака. */
+const CURRENCIES: ReadonlyArray<readonly [string, RegExp]> = [['usd', /\$|usd|dollar|долл|у\.\s?е/i], ['eur', /€|eur|евро/i], ['cny', /¥|yuan|cny|rmb|юан/i], ['other', /£|₩|₸|тенге|[ий]ен/i]];
+const moneyOf = (raw: string, phrase: string): string => normalizeAmount(raw) + (CURRENCIES.find(([, re]) => re.test(phrase))?.[0] ?? '');
 
 function evidenceFromTools(toolRuns: readonly ToolRun[] | null): string {
   return (toolRuns ?? [])
@@ -51,33 +85,54 @@ function amountsIn(text: string): string[] {
   const found: string[] = [];
   const re = new RegExp(PRICE_RE.source, PRICE_RE.flags);
   let m: RegExpExecArray | null;
-  while ((m = re.exec(text))) found.push(normalizeAmount(m[1]));
+  while ((m = re.exec(text))) found.push(moneyOf(m[1]!, m[0]));
   return found;
 }
+
+/** Сумма и место фразы, которую она займёт: у диапазона фраза на обе границы одна. */
+interface SaidSum { start: number; end: number; at: number; amount: string }
+
+const FIRST_OF_RANGE_RE = new RegExp(`^(${UP_TO_999})(?=${TO}${UP_TO_999}\\s*тыс)`, 'i');
+const TO_RE = new RegExp(`^${TO}`, 'i');
+
+/** «5 000–9 000 ₽», «с 5 000 до 9 000 ₽»: знак рубля стоит только у верхней границы. «Лето 2027 — 9 000 ₽» — не диапазон. */
+const RUBLE_RANGE_RE = new RegExp(
+  `(?<![а-яё\\d.,])(?:(?:цена|стоимость|стоит|стоят)\\s*[:—–-]?\\s*)?(?:(?:от|с)\\s+)?(?!20[2-9]\\d\\s)(${ONE_BARE})${TO}\\d(?:[\\s\\u00a0]?\\d){0,8}(?:[.,]\\d+)?\\s*${CURRENCY}`, 'gi');
+const lowerSumsIn = (text: string): SaidSum[] =>
+  [...text.matchAll(RUBLE_RANGE_RE)].map((m) => ({
+    start: m.index, end: m.index + m[0].length, at: m.index + m[0].indexOf(m[1]!), amount: moneyOf(m[1]!, m[0]),
+  }));
+
+/** Суммы, у которых нет своего знака рубля: «цена 9000», «от 10 до 15 тысяч» — две, «5 000–9 000 ₽» — нижняя. */
+const plainSumsIn = (text: string): SaidSum[] =>
+  [...lowerSumsIn(text), ...[...text.matchAll(PLAIN_PRICE_RE)].flatMap((m) => {
+    const end = m.index + m[0].length;
+    const first = m.index + m[0].search(/\d/);
+    const low = FIRST_OF_RANGE_RE.exec(text.slice(first, end));
+    const sum = low ? { amount: Math.round(Number(low[1]!.replace(',', '.')) * 1000), length: low[0].length } : sumAtStart(text.slice(first, end));
+    if (!sum) return [];
+    const joint = TO_RE.exec(text.slice(first + sum.length, end));
+    const second = first + sum.length + (joint?.[0].length ?? 0);
+    const high = joint ? sumAtStart(text.slice(second, end)) : null;
+    return [{ at: first, amount: sum.amount }, ...(high ? [{ at: second, amount: high.amount }] : [])]
+      .map(({ at, amount }) => ({ start: m.index, end, at, amount: String(amount) }));
+  })];
+
+/** Суммы, которые назвали инструменты. */
+const sumsOf = (evidence: string): Set<string> => new Set([
+  ...amountsIn(evidence), ...plainSumsIn(evidence).map((s) => s.amount),
+]);
 
 /** Сумма, начинающаяся в этом месте предложения, — цена тура, о котором речь? (lib/kuzmich/offer-scope) */
 type TourSum = (start: number) => SumCheck;
 
 function priceBacked(sentence: string, evidence: string): boolean {
-  const claimed = amountsIn(sentence);
-  if (claimed.length === 0) return !PRICE_VERB_RE.test(sentence) || amountsIn(evidence).length > 0;
-  if (!evidence) return false;
-  const have = new Set(amountsIn(evidence));
+  // «Цена 9000» без знака рубля сверяется сама, а не тем, что в выводе есть какая-то сумма.
+  const claimed = [...amountsIn(sentence), ...plainSumsIn(sentence).map((s) => s.amount)];
+  const have = sumsOf(evidence);
+  // «Цена ниже, чем у других» — сравнение: для него в выводе нужны хотя бы две суммы.
+  if (claimed.length === 0) return !PRICE_VERB_RE.test(sentence) || have.size > (PRICE_JUDGED_RE.test(sentence) ? 1 : 0);
   return claimed.every((n) => have.has(n));
-}
-
-function availBacked(sentence: string, evidence: string): boolean {
-  const claim = sentence.match(AVAIL_RE);
-  if (!claim) return true;
-  if (!evidence) return false;
-  const token = claim[1].toLowerCase();
-  const ev = evidence.toLowerCase();
-  if (/нет|законч/.test(token)) return /мест\s*нет|нет\s*мест|свободн[а-яё]*\s+мест нет|места\s+законч/.test(ev);
-  if (/набрана/.test(token)) return /набрана|мест нет|нет мест/.test(ev);
-  if (/набор\s+открыт|есть\s+места|свободн/.test(token) || /остал/.test(token)) {
-    return /есть\s+места|свободн|набор\s+открыт|мест[а-яё]*\s+\d+|\d+[^\n.]{0,12}мест/.test(ev);
-  }
-  return ev.includes(token);
 }
 
 function routeStatusBacked(sentence: string, evidence: string): boolean {
@@ -96,19 +151,26 @@ function routeStatusBacked(sentence: string, evidence: string): boolean {
   return window.some((w) => status.test(w));
 }
 
+/** Названа сумма, которую сверить не с чем: прочесть её не вышло. «Тур стоит 15 000 ₽, обед стоит 90» — каждая часть отвечает за свою. */
+const sumUnread = (sentence: string): boolean => {
+  const unread = (text: string): boolean => PRICED_RE.test(text) && amountsIn(text).length === 0 && plainSumsIn(text).length === 0;
+  return MONEY_WORDS_RE.test(sentence) || unread(sentence) || (PRICED_RE.test(sentence) && sentence.split(/,(?!\d)|[;()]|\s(?:и|а|но)\s/).some(unread));
+};
+
+/** Цена словами, без суммы. При честном отказе рядом «цена и даты — уточнит оператор» — о чём он, а «цена ниже» — утверждение. */
+const priceInWords = (sentence: string): boolean =>
+  amountsIn(sentence).length === 0
+  && (plainSumsIn(sentence).length > 0 || (PRICE_VERB_RE.test(sentence) && (!ALREADY_HONEST.test(sentence) || PRICE_JUDGED_RE.test(sentence))));
+
 function sentenceNeedsOffer(sentence: string): boolean {
-  if (ALREADY_HONEST.test(sentence)) return false;
-  PRICE_RE.lastIndex = 0;
-  return PRICE_RE.test(sentence) || PRICE_VERB_RE.test(sentence) || AVAIL_RE.test(sentence) || ROUTE_STATUS_RE.test(sentence);
+  return amountsIn(sentence).length > 0 || sumUnread(sentence) || priceInWords(sentence) || seatClaims(sentence).length > 0 || ROUTE_STATUS_RE.test(sentence);
 }
 
 function sentenceBacked(sentence: string, evidence: string): boolean {
-  if (PRICE_RE.test(sentence) || PRICE_VERB_RE.test(sentence)) {
-    if (!priceBacked(sentence, evidence)) return false;
-  }
-  if (AVAIL_RE.test(sentence) && !availBacked(sentence, evidence)) return false;
-  if (ROUTE_STATUS_RE.test(sentence) && !routeStatusBacked(sentence, evidence)) return false;
-  return true;
+  if (sumUnread(sentence)) return false;
+  if ((amountsIn(sentence).length > 0 || priceInWords(sentence)) && !priceBacked(sentence, evidence)) return false;
+  if (unbackedSeats(sentence, evidence).length > 0) return false;
+  return !ROUTE_STATUS_RE.test(sentence) || routeStatusBacked(sentence, evidence);
 }
 
 /** Журнал «своих данных хода»: витрина, собранная этим ходом без модели. */
@@ -127,27 +189,52 @@ export function catalogToolRuns(output: string): ToolRun[] {
  */
 export const OFFER_PRICE_LINE = `цену ${OFFER_HONEST_LINE}`;
 const OFFER_SEATS_LINE = `наличие мест ${OFFER_HONEST_LINE}`;
+/** К ответу, где о местах сказано словами, которых проверка не знает: фраза остаётся, а чего мы не знаем — названо. */
+export const OFFER_SEATS_NOTE = SEATS_NOTE.ru;
+/** «Мест:» на одной строке, число на следующей — одно утверждение. */
+const SEATS_LABEL_RE = /((?<![а-яё])(?:мест|свободн[а-яё]*\s+мест[ао]?)\s*:)[ \t]*\n\s*(?=\d{1,5}(?!\d|\)|\.[ \t]*\S))/gi;
+/** «Мест: [4](адрес)», «[9 000](адрес) ₽» — число за ссылкой читатель видит, увидит и проверка. «[1](адрес)» в конце фразы — сноска. */
+const LINKED = '(\\d[\\d\\s\\u00a0]{0,8}(?:\\s*(?:из|of|/)\\s*\\d{1,4})?|есть|нет|yes|no|available)';
+const LINK = `(?:\\[\\s*${LINKED}\\s*\\]\\([^)\\n]*\\)|<a\\s[^<>]*>\\s*${LINKED}\\s*</a>)`;
+const LINKED_FACT_RE = new RegExp(
+  `(?<=(?:(?<![а-яё])(?:мест[ао]?|свободн[а-яё]*|осталось|цена|стоимость|стоит|от)|\\b(?:seats?|spots?|left|available|price|costs?|from)|名额|座位|空位|价格)\\s*[:：—–-]?\\s*)${LINK}`
+  + `|${LINK}(?=\\s*(?:свободн|мест|₽|руб|тыс|[$€¥]|(?:more\\s+)?(?:seats?|spots?|free|available|usd|eur|rub)\\b|个|元|卢布))`, 'gi');
+/** Ответ уже говорит, что места подтверждает оператор. О цене, дате или месте сбора — не считается. */
+const SEATS_NAMED_RE = new RegExp(
+  '(?:наличи|свободн|доступн|количеств|числ)[а-яё]*\\s+мест(?!о(?:й|м))'
+  + '|(?<!(?<![а-яё])(?:до|от|у|к|с|из|около|возле|эт[а-яё]+|[а-яё]+(?:ые|ие|ых|их))\\s)(?<![а-яё])места?(?![а-яё])'
+  + '(?!,?\\s+(?:(?:для\\s+)?(?:сбор|встреч|посадк|высадк|старт|стоянк|выезд|отправлени|прибыти|начал|ночл|проживани|назначени|проведени|отдых)[а-яё]*|(?:и|или)\\s+(?:врем|час|дат)[а-яё]*|на\\s+(?:карт|маршрут)[а-яё]*|где|куда|откуда)(?![а-яё]))'
+  // «Место» в единственном числе — место встречи, пока не сказано, для кого оно или в чём.
+  + '|(?<![а-яё])место\\s+(?:за\\s+вами|(?:на|для|в)\\s+(?:вас|\\d|одного|двоих|троих|тур|групп|экскурс|эт|машин|автобус|вертол))', 'i');
+const seatsLeftToOperator = (sentence: string): boolean =>
+  /оператор/i.test(sentence) && /подтвер|уточн/i.test(sentence) && SEATS_NAMED_RE.test(sentence);
 const OFFER_ROUTE_LINE = `Статус маршрута ${OFFER_HONEST_LINE}.`;
 const OFFER_PRICE_SENTENCE = `Цену ${OFFER_HONEST_LINE}.`;
 
+/** Единица сразу за суммой. */
+const SUM_UNIT = '(?:\\s*(?:\\/\\s*)?(?:за|с|на)?\\s*(?:чел(?:овека|\\.)?|человек|группу|группа|день|сутки|ночь|тур|персону)(?![а-яё]))?(?:\\s*(?:в|за)\\s+(?:день|сутки))?';
+const SUM_UNIT_RE = new RegExp(`^(?=\\s*(?:\\/|(?:за|с|на)\\s))${SUM_UNIT}`, 'i');
 /** Цена вместе со своими словами: «от», «около», «стоит», единица после. */
 const PRICE_PHRASE_RE = new RegExp(
   `(?:(?:стоит|стоят|стоимость|цена|по\\s+цене)[\\s:—–-]*)?(?:(?:от|около|примерно|~|≈)\\s*)?${PRICE_RE.source}`
-  + `(?:\\s*(?:\\/\\s*)?(?:за|с|на)?\\s*(?:чел(?:овека|\\.)?|человек|группу|группа|день|сутки|ночь|тур|персону)(?![а-яё]))?(?:\\s*(?:в|за)\\s+(?:день|сутки))?`,
-  'gi',
+  + SUM_UNIT, 'gi',
 );
 
+/** Нижняя граница диапазона, верхнюю которого заменила строка о цене. */
+const LOWER_LEFT_RE = new RegExp(`(?:(?<![а-яё])(?:цена|стоимость|стоит)\\s*[:—–-]?\\s*)?(?:(?<![а-яё])от\\s+)?(?<![\\d.,])\\d[\\d\\s\\u00a0]{0,12}(?:до\\s*|[–—-]\\s*)(?:—\\s*)?${OFFER_PRICE_LINE}`, 'gi');
 const NOT_BACKED: SumCheck = { backed: false, own: null };
 /** Слова сразу за суммой до знака, союза или названия: единица неверной суммы уходит вместе с ней. */
 const AFTER_SUM = /^(?:(?!\s+(?:и|а|или|но|and|or|but)\s)[^,;.!?()|«—–])*/i;
 
 function replaceUnbackedPrices(sentence: string, evidence: string, tourSum: TourSum | null): string {
-  const have = new Set(amountsIn(evidence));
-  const sums = [...sentence.matchAll(PRICE_PHRASE_RE)].map((m) => {
-    const amount = normalizeAmount(m[1]!);
-    // Фраза шире самой суммы: в ней и «от», и единица. Место суммы — внутри неё.
-    const check = tourSum?.(m.index + m[0].indexOf(m[1]!)) ?? NOT_BACKED;
-    return { m, own: check.own, backed: check.backed || have.has(amount), same: amount === String(check.own?.amount) };
+  const have = sumsOf(evidence);
+  // Фраза шире самой суммы: в ней и «от», и единица. Место суммы — внутри неё.
+  const phrases = [...sentence.matchAll(PRICE_PHRASE_RE)].map((m): SaidSum => ({
+    start: m.index, end: m.index + m[0].length, at: m.index + m[0].indexOf(m[1]!), amount: moneyOf(m[1]!, m[0]),
+  }));
+  const sums = [...phrases, ...plainSumsIn(sentence)].sort((a, b) => a.at - b.at).map(({ start, end, at: place, amount }) => {
+    const check = tourSum?.(place) ?? NOT_BACKED;
+    return { start, end, own: check.own, backed: check.backed || have.has(amount), same: amount === String(check.own?.amount) };
   });
   // Речь об одном туре (другой — в своей части: scope.cuts), и цена его звучит один
   // раз: верная сумма, иначе то же число с лишним словом рядом, иначе сумма сразу за
@@ -158,11 +245,11 @@ function replaceUnbackedPrices(sentence: string, evidence: string, tourSum: Tour
   let out = '';
   let at = 0;
   for (const sum of sums) {
-    const { m } = sum;
-    if (sum.backed || m.index < at) continue;
+    if (sum.backed || sum.start < at) continue;
     const words = sum === place ? sum.own?.words : null;
-    out += sentence.slice(at, m.index);
-    at = m.index + m[0].length;
+    out += sentence.slice(at, sum.start);
+    at = sum.end;
+    at += SUM_UNIT_RE.exec(sentence.slice(at))?.[0].length ?? 0;
     if (words) {
       at += AFTER_SUM.exec(sentence.slice(at))![0].trimEnd().length;
       out = out.replace(/(^|\s)(?:за|по|в)\s+$/i, '$1');
@@ -173,18 +260,89 @@ function replaceUnbackedPrices(sentence: string, evidence: string, tourSum: Tour
   return out + sentence.slice(at);
 }
 
-function replaceUnbackedSeats(sentence: string): string {
-  return sentence.replace(new RegExp(AVAIL_RE.source, 'gi'), OFFER_SEATS_LINE);
+function replaceUnbackedSeats(sentence: string, evidence: string): string {
+  return unbackedSeats(sentence, evidence).reduceRight(
+    (out, c) => out.slice(0, c.start) + OFFER_SEATS_LINE + out.slice(c.end), sentence);
+}
+
+/** Колонка мест в шапке: «Мест», «Количество мест», «Свободно», «Seats», «名额». «Места» и «Places» — о карте, «Всего мест» и «Мест в автобусе» — вместимость. */
+const SEAT_WORDS_RE = /(?<![а-яё])мест(?![а-яё])|\bseats?\b|名额|空位|余位|座位|席位/i;
+const NOT_SEAT_COLUMN_RE = /\d|(?<![а-яё])(?:нет|всего|вместим|автобус|машин|транспорт|вертол|описани|названи|красив|интересн)|\b(?:no|total|capacity|bus|van|vehicle|seater)\b|总|车|^[^剩余空可]*座位数/i;
+const SEAT_COLUMN_RE = /^[\s*_]*(?:мест|(?:свободн[а-яё]*|остал[а-яё]*)\s+мест[ао]?|мест\s+(?:осталось|свободно)|свободно|осталось|(?:(?:free|available|open|remaining)\s+)?(?:seats?|slots?)(?:\s+(?:left|available|remaining))?|(?:spots?|places?|tickets?)\s+(?:left|available|remaining)|(?:剩余|空余|可用)?(?:名额|空位|余位|座位|席位))[\s*_]*$/i;
+const CELL_TO_OPERATOR: Readonly<Record<ClaimLang, string>> = { ru: 'уточнит оператор', en: 'operator will confirm', zh: '以运营商确认为准' };
+const CELL_CLAIMS: Readonly<Record<ClaimLang, readonly [(n: string) => string, string, string]>> = {
+  ru: [(n) => `свободно ${n}`, 'есть свободные места', 'мест нет'],
+  en: [(n) => `${n} seats left`, 'there are seats available', 'no seats left'],
+  zh: [(n) => `剩${n}个名额`, '有名额', '没有名额'],
+};
+const TABLE_LINE_RE = /^[\s|:—–-]*-[\s|:—–-]*$/;
+/** Номер колонки мест. «Есть места» — шапка, только если под ней черта: иначе это уже ответ. «Наличие» — о местах рядом с колонкой туров, а не палаток. */
+const seatColumn = (cells: readonly string[], ruled: boolean): number => {
+  const ofTours = cells.some((c) => /^[\s*_]*(?:тур|экскурси|выезд|дат[аы]|tours?|dates?)/i.test(c));
+  return cells.findIndex((c) => SEAT_COLUMN_RE.test(c) || (SEAT_WORDS_RE.test(c) && !NOT_SEAT_COLUMN_RE.test(c))
+    || (ruled && /^[\s*_]*есть\s+мест[ао][\s*_?]*$/i.test(c)) || (ofTours && /^[\s*_]*(?:наличие|доступно(?:сть)?|availability|available)[\s*_]*$/i.test(c)));
+};
+/** «4», «есть», «no» в колонке мест — обещанием: слово «мест» стоит в шапке, а не в строке. */
+function seatCellClaim(cell: string, lang: ClaimLang): string | null {
+  const [left, open, none] = CELL_CLAIMS[lang];
+  const said = cell.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/<[^<>]*>/g, '').replace(/[*_~≈]/g, '').trim();
+  const count = /^\d{1,4}(?![\d.,:/%])/.exec(said);
+  if (count) return Number(count[0]) > 0 ? left(count[0]) : none;
+  if (/^(?:есть|да|yes|available|有|✓|\+)$/i.test(said)) return open;
+  return /^(?:нет|no|none|sold\s+out|无|没有|已满|-)$/i.test(said) ? none : null;
+}
+
+/** Числа мест в строках таблицы. `settled` — номера строк-шапок, под которыми подтвердилась каждая ячейка: о местах под ними сказано всё. */
+function tableSeats(answer: string, evidence: string): { text: string; removed: string[]; settled: Set<number> } {
+  const removed: string[] = [];
+  const settled = new Set<number>();
+  let head: { row: number; at: number; lang: ClaimLang } | null = null;
+  const lines = answer.split('\n').map((line, row, all) => {
+    const cells = line.split('|');
+    if (cells.length < 2) { head = null; return line; }
+    // Черта под строкой — новая шапка: вторая таблица без пустой строки чужую колонку не наследует.
+    const ruled = all[row + 1]?.includes('|') === true && TABLE_LINE_RE.test(all[row + 1]!);
+    if (!head || ruled) {
+      head = null;
+      const at = seatColumn(cells, ruled);
+      const name = cells[at] ?? '';
+      if (at >= 0) head = { row, at, lang: /[а-яё]/i.test(name) ? 'ru' : /[a-z]/i.test(name) ? 'en' : 'zh' };
+      if (at >= 0) settled.add(row);
+      return line;
+    }
+    if (/^[\s|:—–-]+$/.test(line)) return line;
+    const cell = cells[head.at] ?? '';
+    const claim = seatCellClaim(cell, head.lang);
+    // День стоит в соседней ячейке: «| 27 декабря | 4 |», «| Dec 27 | 4 |».
+    const said = `${cells.filter((_, i) => i !== head!.at).join(' ')} — ${claim}`;
+    if (claim && unbackedSeats(claimInRussian(said)?.text ?? said, evidence).length === 0) return line;
+    settled.delete(head.row);
+    if (!claim) return line;
+    removed.push(line);
+    cells[head.at] = ` ${CELL_TO_OPERATOR[head.lang]} `;
+    return cells.join('|');
+  });
+  return { text: lines.join('\n'), removed, settled };
+}
+
+/** Предложение на английском или китайском судится по своим русским словам, а неподтверждённое меняется целиком. */
+function redactForeign(sentence: string, said: RussianClaim, evidence: string, tours: ReadonlyArray<OfferTour | null>): { text: string; removed: boolean } {
+  // Цена тура, известная из базы, подтверждает и «9,000 RUB».
+  const tour = tours.length === 1 ? tours[0] : null;
+  const words = tour ? priceWords(said.text, tour.title) : '';
+  const ofTour = [...words.matchAll(/(?<![\d.,])(?:\d{1,3}(?:\s\d{3})+|\d{3,})(?!\d)/g)].filter((m) => tourPriceBacks(tour?.price ?? null, words, m.index, 0, words.length));
+  const known = [evidence, ...ofTour.map((m) => `${m[0]} ₽`)].join('\n');
+  const price = sumUnread(said.text) || ((amountsIn(said.text).length > 0 || priceInWords(said.text)) && !priceBacked(said.text, known));
+  const seats = unbackedSeats(said.text, evidence).length > 0;
+  const road = ROUTE_STATUS_RE.test(said.text) && !routeStatusBacked(said.text, evidence);
+  return price || seats || road ? { text: honestForeignLine(sentence, said.lang, { price, seats, road }, (lead) => !/\d/.test(lead) && !claimInRussian(lead) && !sentenceNeedsOffer(lead)), removed: true } : { text: sentence, removed: false };
 }
 
 /** `tourSum` подтверждает только сумму: мест и дороги цена тура не доказывает. */
-function redactSentence(sentence: string, evidence: string, tourSum: TourSum | null): { text: string; removed: boolean } {
-  if (!sentenceNeedsOffer(sentence)) {
-    // «…, места уточнит оператор» — о местах; сумму рядом эти слова не подтверждают.
-    const text = tourSum && ALREADY_HONEST.test(sentence) ? replaceUnbackedPrices(sentence, evidence, tourSum) : sentence;
-    return { text, removed: text !== sentence };
-  }
-  PRICE_RE.lastIndex = 0;
+function redactSentence(sentence: string, evidence: string, tourSum: TourSum | null, tours: ReadonlyArray<OfferTour | null>): { text: string; removed: boolean } {
+  const foreign = claimInRussian(sentence);
+  if (foreign) return redactForeign(sentence, foreign, evidence, tours);
+  if (!sentenceNeedsOffer(sentence)) return { text: sentence, removed: false };
   if (sentenceBacked(sentence, evidence)) return { text: sentence, removed: false };
 
   // Статус маршрута без опоры — предложение целиком: он и есть его суть, а
@@ -194,19 +352,23 @@ function redactSentence(sentence: string, evidence: string, tourSum: TourSum | n
     return { text: OFFER_ROUTE_LINE, removed: true };
   }
 
+  if (sumUnread(sentence)) return { text: OFFER_PRICE_SENTENCE, removed: true };
+
   let out = sentence;
   if (amountsIn(out).length > 0) out = replaceUnbackedPrices(out, evidence, tourSum);
-  PRICE_RE.lastIndex = 0;
-  if (AVAIL_RE.test(out) && !availBacked(out, evidence)) out = replaceUnbackedSeats(out);
-  PRICE_RE.lastIndex = 0;
+  out = replaceUnbackedSeats(out, evidence);
   // Цена словами без цифры («цена ниже, чем у…») без опоры — предложение
   // целиком, но со словом «цену»: понятно, что именно не подтверждено.
-  if (amountsIn(sentence).length === 0 && (PRICE_VERB_RE.test(out)) && !priceBacked(out, evidence)) {
+  const bare = plainSumsIn(sentence);
+  const known = bare.length > 0 ? sumsOf(evidence) : null;
+  const ofTour = known !== null && bare.every((s) => known.has(s.amount) || tourSum?.(s.at).backed);
+  if (priceInWords(sentence) && !ofTour && !priceBacked(out, evidence)) {
     return { text: OFFER_PRICE_SENTENCE, removed: true };
   }
   // Повторы строки подряд («… цену не подтверждаю … цену не подтверждаю») — одна.
-  const twice = new RegExp(`(${OFFER_PRICE_LINE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})(?:[\\s,;и–—-]+\\1)+`, 'g');
-  out = out.replace(twice, '$1');
+  const twice = new RegExp(`(${OFFER_PRICE_LINE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})(?:(?:[\\s,;и–—-]|до)+\\1)+`, 'g');
+  // «Цена от 15 000 до — цену не подтверждаю…»: от диапазона без верхней границы не остаётся ничего.
+  out = out.replace(LOWER_LEFT_RE, OFFER_PRICE_LINE).replace(twice, '$1');
   // Предложение начиналось с заглавной — и после замены тоже.
   if (/^\p{Lu}/u.test(sentence.trimStart()) && /^\p{Ll}/u.test(out.trimStart())) {
     const lead = out.length - out.trimStart().length;
@@ -223,7 +385,7 @@ function pricedByTool(tour: OfferTour, toolRuns: readonly ToolRun[] | null): boo
   const byId = new RegExp(`\\bID${tour.id}\\b`);
   return (toolRuns ?? []).some((run) => {
     const output = run.producedData ? run.output ?? '' : '';
-    return (output.includes(tour.title) || byId.test(output)) && amountsIn(output).length > 0;
+    return (output.includes(tour.title) || byId.test(output)) && sumsOf(output).size > 0;
   });
 }
 
@@ -239,16 +401,18 @@ export interface OfferGuardResult {
  * «- пункт.\n- пункт» становился одной строкой «- пункт. - пункт».
  */
 export function guardOfferClaims(
-  answer: string,
+  raw: string,
   toolRuns: readonly ToolRun[] | null,
   tours: readonly OfferTour[] | null = null,
 ): OfferGuardResult {
+  const evidence = evidenceFromTools(toolRuns);
+  const table = tableSeats(raw.replace(LINKED_FACT_RE, (_, ...said: Array<string | undefined>) => said.slice(0, 4).find((s) => s !== undefined)!).replace(SEATS_LABEL_RE, '$1 '), evidence);
+  const answer = table.text;
   // Туры ответа известны — верна и цена из базы того тура, о котором речь,
   // если инструмент о его цене не говорил. Места и дорогу она не подтверждает:
   // их судит только вывод инструментов.
   const scope = tours ? offerScope(answer, tours.map((t) => (pricedByTool(t, toolRuns) ? { ...t, price: null } : t))) : null;
-  const evidence = evidenceFromTools(toolRuns);
-  const removed: string[] = [];
+  const removed = [...table.removed];
   const lines = answer.split('\n').map((line, at) => {
     if (!line.trim()) return line;
     let offset = 0;
@@ -257,13 +421,23 @@ export function guardOfferClaims(
       offset += piece.length;
       if (i % 2 === 1) return piece; // разделитель
       return splitAt(piece, scope ? scope.cuts(at).map((cut) => cut - start) : []).map((part) => {
-        const out = redactSentence(part.text, evidence, scope && ((sum) => scope.sumAt(at, start + part.at + sum)));
+        const out = redactSentence(part.text, evidence, scope && ((sum) => scope.sumAt(at, start + part.at + sum)), scope?.toursAt(at, start + part.at) ?? []);
         if (out.removed) removed.push(part.text);
         return out.text;
       }).join('');
     }).join('');
   });
-  return { text: lines.join('\n'), removed };
+  const text = lines.join('\n');
+  const sentences = lines.flatMap((line, at) => (table.settled.has(at) ? [] : sentencePieces(line).filter((piece) => piece.trim() !== '')));
+  const foreign = sentences.map(claimInRussian);
+  const said = sentences.map((s, i) => foreign[i]?.text ?? s);
+  const silent = !said.some((s) => seatClaims(s).length > 0);
+  // Не по-русски оборотов известно меньше: слово о местах без понятого утверждения — уже повод для строки.
+  // Судим слова модели: наша строка «наличие мест не подтверждаю» об одном дне за «запись открыта» на другой не отвечает.
+  const named = answer.split('\n').flatMap(sentencePieces).some((s) => seatsLeftToOperator(claimInRussian(s)?.text ?? s));
+  const hint = named ? -1
+    : said.findIndex((s, i) => !seatsLeftToOperator(s) && (seatHint(s, evidence, silent) || (foreign[i] && /(?<![а-яё])мест/i.test(s) && seatClaims(s).length === 0)));
+  return { text: hint >= 0 ? `${text.trimEnd()}\n\n${SEATS_NOTE[foreign[hint]?.lang ?? 'ru']}` : text, removed };
 }
 
 /** Кусок строки, порезанный в местах, где начинается речь о другом туре. */
