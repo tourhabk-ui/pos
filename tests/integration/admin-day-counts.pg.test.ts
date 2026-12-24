@@ -158,6 +158,67 @@ withPg('числа суток в админке', () => {
     });
   });
 
+  it('выгрузка A2A по датам: границы дней камчатские, оба дня включительно', async () => {
+    const { vi } = await import('vitest');
+    vi.doMock('@/lib/auth/middleware', () => ({ requireAdmin: async () => ({ userId: 'admin' }) }));
+    const { NextRequest } = await import('next/server');
+    const { GET } = await import('@/app/api/admin/analytics/a2a/export/route');
+    try {
+      for (const [at, agent] of [
+        ['2026-09-09T11:59:59Z', 'DayBefore'], ['2026-09-09T12:00:00Z', 'FirstMoment'],
+        ['2026-09-11T11:59:59Z', 'LastMoment'], ['2026-09-11T12:00:00Z', 'DayAfter'],
+      ]) {
+        await pool.query(
+          `INSERT INTO a2a_requests (created_at, binding, op, version, ok, state, reject_code, agent, ua_family, caller_hash, context_key)
+           VALUES ($1, 'rest', 'SendMessage', '1.0', TRUE, 'rejected', 'no_consent', $2, 'other', 'hash-secret', 'abcdefgh12345678')`, [at, agent]);
+        await pool.query(
+          `INSERT INTO a2a_dialogs (created_at, agent, ua_family, caller_hash, question, answer, state, client_ip, user_agent)
+           VALUES ($1, $2, 'other', 'hash-secret', 'Вопрос; с точкой', 'Ответ', 'completed', '203.0.113.9', 'Raw/9.9 (secret)')`, [at, agent]);
+      }
+      for (const kind of ['requests', 'dialogs']) {
+        const res = await GET(new NextRequest(`https://vedarai.ru/api/admin/analytics/a2a/export?kind=${kind}&from=2026-09-10&to=2026-09-11`));
+        expect(res.status).toBe(200);
+        const text = await res.text();
+        expect(res.headers.get('x-rows')).toBe('2');
+        expect(text.indexOf('FirstMoment')).toBeLessThan(text.indexOf('LastMoment'));
+        expect(text).toContain('2026-09-10 00:00:00');
+        expect(text).toContain('2026-09-11 23:59:59');
+        expect(text).not.toMatch(/DayBefore|DayAfter|hash-secret|203\.0\.113\.9|Raw\/9\.9|12345678/);
+      }
+    } finally {
+      await pool.query(`DELETE FROM a2a_requests WHERE caller_hash = 'hash-secret'`);
+      await pool.query(`DELETE FROM a2a_dialogs WHERE caller_hash = 'hash-secret'`);
+      vi.doUnmock('@/lib/auth/middleware');
+    }
+  });
+
+  it('выгрузка MCP по датам: род вызова тот же, что у чисел страницы, хэша в файле нет', async () => {
+    const { vi } = await import('vitest');
+    vi.doMock('@/lib/auth/middleware', () => ({ requireAdmin: async () => ({ userId: 'admin' }) }));
+    const { NextRequest } = await import('next/server');
+    const { GET } = await import('@/app/api/admin/analytics/mcp/export/route');
+    try {
+      const res = await GET(new NextRequest('https://vedarai.ru/api/admin/analytics/mcp/export?from=2026-10-22&to=2026-10-22'));
+      expect(res.status).toBe(200);
+      const text = await res.text();
+      const lines = text.split('\n').slice(1).map((l) => l.split(';'));
+      expect(lines.map((c) => [c[0].slice(0, 13), c[1], c[3], c[4], c[7], c[8]])).toEqual([
+        ['2026-10-22 01', 'claude-ai', 'внешний', 'get_place_info', 'Мутновский', 'выполнено'],
+        ['2026-10-22 02', 'claude-ai', 'внешний', 'get_place_info', 'Мутновский', 'выполнено'],
+        ['2026-10-22 02', 'node', 'внешний', 'get_tours', 'рыбалка', 'выполнено'],
+        ['2026-10-22 02', 'node', 'внешний', 'get_tours', '', 'сбой'],
+        ['2026-10-22 03', 'claude-ai', 'внешний', 'get_weather', 'Эссо', 'выполнено'],
+        ['2026-10-22 03', 'vedar-deploy-smoke', 'проверка', 'safety_status', '', 'выполнено'],
+        ['2026-10-22 04', 'claude-ai', 'внешний', 'create_lead', '', 'отказ'],
+        ['2026-10-22 04', 'claude-ai', 'свой', 'get_tours', '', 'выполнено'],
+        ['2026-10-22 05', 'не известно', 'внешний', 'get_volcano_status', 'Ключевская', 'выполнено'],
+      ]);
+      expect(text).not.toMatch(/hClaude|hCursor|hOwner|hAnon/);
+    } finally {
+      vi.doUnmock('@/lib/auth/middleware');
+    }
+  });
+
   it('A2A: правило SQL совпадает с a2aAgentKind на тех же агентах', async () => {
     const { A2A_EXTERNAL_PARAMS, a2aExternalSql } = await import('@/lib/a2a/agent-kind');
     const samples: Array<[string, string, boolean]> = [

@@ -34,6 +34,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { Plug, RefreshCw, AlertTriangle, ChevronDown } from 'lucide-react';
+import JournalExport, { type ExportFile } from '@/components/admin/JournalExport';
 import McpDayBreakdown, { type BreakdownRequest } from './_McpDayBreakdown';
 
 interface ToolRow {
@@ -52,6 +53,11 @@ interface ToolRow {
   max_ms: number | null;
   caller_days_30d: number;
 }
+
+const EXPORT_FILES: ExportFile[] = [{ url: '/api/admin/analytics/mcp/export?', name: 'mcp', label: 'Вызовы, CSV' }];
+const EXPORT_NOTE =
+  'В файле каждый вызов: программа, инструмент, главный аргумент, исход и длительность. Свои вызовы и проверки тоже входят и ' +
+  'названы в столбце «Кто это». У вызовов старше 90 суток программа и значение аргумента уже стёрты.';
 
 /** Род вызова: откуда он на самом деле (решение владельца 02.10). */
 const ORIGIN_LABELS: Record<string, string> = { self: 'свой', probe: 'проверка', external: 'внешний' };
@@ -210,6 +216,8 @@ export default function AdminMcpPage() {
         внешний. Таблицы ниже — только внешние вызовы: свои (метка владельца в адресе
         коннектора) и проверки (смоук деплоя, пробы, curl) вынесены отдельными числами.
       </p>
+
+      <JournalExport files={EXPORT_FILES} note={EXPORT_NOTE} />
 
       {loading && (
         <div className="ds-skeleton h-24 rounded-lg" />
