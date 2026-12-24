@@ -176,11 +176,13 @@ const IN_WORDS = '(?:[а-яё]+(?:[ыи]х|[ое][йм])\\s+)*[a-zа-яё]+\\s+'
  * - «обходится в 9000», «обходится в 80 сомов»: сумма от трёх знаков или короткое число со словом не на «-ах», «-ях».
  * Знак сразу за глаголом или его предлогом сумму не прячет: «стоит — 80», «стоит: 80 сомов», «стоит, 80», «стоит (80 сомов)»,
  * «стоит (на двоих) 9000», «обойдётся в: 9000», «обойдётся — 80» (девятое ревью безопасности и замечание бота 24.12).
- * «Не стоит: 2 лавины за неделю» — совет. После «обойдётся» сумма от трёх знаков читается и через слова со знаками:
- * «обойдётся вам, с учётом скидки, в 9000», «обойдётся недорого — 9000»; «обошлось без травм, спустились к 1800» — не о цене.
- * После «обходится» так читается только сумма за предлогом «в»: «обходится вам, как и раньше, в 9000» («прижим обходится
- * слева, дальше до озера 1500» — о пути), и не перед словом на «-ах», «-ях»: «обходится в 300 случаях». Слово о мере такой
- * отрезок обрывает. После «стоит» слова со знаками не читаются: «маяк стоит на мысе, построен в 1934» — о месте.
+ * «Не стоит: 2 лавины за неделю» — совет. После «обойдётся» и «обходится» через другие слова со знаками читается только сумма
+ * от трёх знаков за предлогом «в»: «обойдётся вам, с учётом скидки, в 9000», «обходится вам, как и раньше, в 9000», и не перед
+ * словом на «-ах», «-ях»: «обходится в 300 случаях». Слово о мере такой отрезок обрывает. Без предлога сумма после «обойдётся»
+ * стоит сразу за глаголом или за словами о том, кому и насколько дорого: «обойдётся 9000», «обойдётся вам 9000», «обойдётся
+ * недорого — 9000», «обойдётся вам, со скидкой, ~9000». «Всё обошлось, спустились к 1800», «мы обошлись своими силами, прошли
+ * 1200», «прижим обходится слева, дальше до озера 1500» — не о цене (замечание бота 24.12: число после любых слов за
+ * «обошлось» читалось ценой). После «стоит» слова со знаками не читаются: «маяк стоит на мысе, построен в 1934» — о месте.
  * Короткое число без слова за ним после других слов суммой не считается: «палатка стоит на площадке 5». «Стоит взять
  * 2 термоса», «не стоит идти выше 2000» — совет; «лагерь стоит на высоте 800», «отель стоит в 10 минутах от моря» — о месте.
  */
@@ -188,12 +190,15 @@ const AT_ONCE = '\\s*[:—–,(-]\\s*';
 const FAR_GAP = `(?:[\\s,:—–()-]+(?!${MEASURE_NAME})[a-zа-яё]+)*[\\s,:—–()-]+`;
 /** «Обходится в 300 случаях», «в 2 местах» — слово на «-ах», «-ях» после числа: не цена. */
 const NOT_PLACES = '(?!\\s*[а-яё]*[ая]х(?![а-яё]))';
-const BIG_SUM = `(?!20[2-9]\\d(?!\\d))(?!112(?!\\d))${ONE_BARE}${NOT_MONEY_AFTER}`;
+const BIG_SUM = `(?!20[2-9]\\d(?!\\d))${ONE_BARE}${NOT_MONEY_AFTER}`;
+/** Слова между «обойдётся» и суммой без предлога «в»: кому и насколько дорого. */
+const TO_WHOM = '(?:вам|нам|тебе|мне|(?:не|по)?(?:дорого|д[её]шево|дороже|дешевле)|со\\s+скидкой)';
 const COSTS = `(?:(?:${COST_VERB})\\s+(?:(?:в\\s+${IN_WORDS})?${ABOUT_SUM}(?=\\d)`
   + `|${COST_GAP}${ABOUT_SUM}(?=(?!20[2-9]\\d(?!\\d))(?!112(?!\\d))${ONE_BARE}${NOT_MONEY_AFTER}|${SHORT_NUMBER}\\s*(?!${RUBLES_NEXT}(?![a-zа-яё]))[a-zа-яё]+))`
   + `|(?<!не\\s)(?:${COST_VERB})${AT_ONCE}(?:${PER}[\\s:—–,)-]*)?(?:в\\s+${IN_WORDS})?${ABOUT_SUM}(?=\\d)`
   + `|${COMES_TO_IN}(?:\\s+|${AT_ONCE})(?:${IN_WORDS})?${ABOUT_SUM}(?=\\d)`
-  + `|(?:${COMES_TO})(?:${AT_ONCE}${ABOUT_SUM}(?=\\d)|(?!\\s+без(?![а-яё]))${FAR_GAP}${ABOUT_SUM}(?=${BIG_SUM}))`
+  + `|(?:${COMES_TO})(?:${AT_ONCE}${ABOUT_SUM}(?=\\d)|(?:[\\s,:—–()-]+${TO_WHOM})*[\\s,:—–()-]+${ABOUT_SUM}(?=${BIG_SUM}))`
+  + `|(?:${COMES_TO})(?!\\s+без(?![а-яё]))${FAR_GAP}в(?:\\s+|${AT_ONCE})${ABOUT_SUM}(?=${BIG_SUM}${NOT_PLACES})`
   + `|(?:${GOES_FOR})(?:\\s*[:—–-]\\s*|${FAR_GAP}в(?:\\s+|${AT_ONCE}))${ABOUT_SUM}(?=${BIG_SUM}${NOT_PLACES})`
   + `|${GOES_FOR_IN}(?:\\s+|${AT_ONCE})(?:${IN_WORDS})?${ABOUT_SUM}(?=${ONE_BARE}${NOT_MONEY_AFTER}${NOT_PLACES}|${SHORT_NUMBER}\\s*(?!${RUBLES_NEXT}(?![a-zа-яё]))(?![а-яё]*[ая]х(?![а-яё]))[a-zа-яё]+))`;
 /**
@@ -413,23 +418,31 @@ const NAME_BEFORE_RE = new RegExp(`(?<![a-zа-яё])(?:${FOREIGN_NAME}|${POUND_W
  * раз, решает: «цена в сомах в пределах 15000».
  */
 const PRICE_FIRST_RE = new RegExp(`(?<![а-яё])(?:${PRICE_NOUN}|${COST_VERB}|${COMES_TO_IN}|${GOES_FOR_IN})(?![а-яё])`, 'i');
-const IN_NAME_RE = /(?<![a-zа-яё])(?:в\s+((?:[а-яё]+(?:[ыи]х|[ое][йм])\s+)*)([a-zа-яё]+)|in\s+([a-z]+))/gi;
+const IN_NAME_RE = /(?<![a-zа-яё])(?:в\s+[«“„"'(]*((?:[а-яё]+(?:[ыи]х|[ое][йм])\s+)*)([a-zа-яё]+)|in\s+[“"'(]*([a-z]+))/gi;
 /** «В евро», «в тенге», «в валюте» — известные названия, которые не кончаются на «-ах». */
 const KNOWN_IN_RE = new RegExp(`^(?:${FOREIGN_NAME}|${FOREIGN_IN})$`, 'i');
-const NOT_MONEY_IN_RE = /^(?:пределах|рамках|ценах|условиях|случаях|группах|турах|днях)$/i;
+const NOT_MONEY_IN_RE = /^(?:пределах|рамках|ценах|условиях|случаях|группах|турах|днях|направлениях)$/i;
+/** Поодаль от суммы оборот «в …» чаще говорит о месте и времени: с этими словами он не о деньгах. */
+const NOT_MONEY_FAR_RE = /^(?:горах|палатках|домах|домиках|номерах|источниках|машинах|местах|часах|минутах|километрах|окрестностях|числах)$/i;
 const NOT_MONEY_IN_EN_RE = /^(?:total|cash|advance|full|the|a|an|our|this|that|high|low|peak|summer|winter|spring|autumn)$/;
+const NOT_MONEY_FAR_EN_RE = /^(?:season|person|addition|tents|groups)$/;
 /** «В рублях» и «в российских рублях» — рубли; с любым другим определением («в белорусских», «в новых российских») — нет. */
 const OUR_RUBLES_RE = /^(?:(?:российских|русских)\s+)?$/i;
+/** «В RUR» — рубли: «RUB», «rub» и «rubles» читает правило суммы. */
+const OUR_CODE_RE = /^rur$/i;
 /** «В российской валюте» — рубли и вдали от суммы: «цена в российской валюте за весь тур на двоих человек — 15000». */
 const OUR_MONEY_RE = /^(?:российской|русской)\s+$/i;
+/** В этих словах есть оборот «в …» или «in …», который называет чужую валюту. `far` — слова стоят поодаль от суммы. */
+const namesMoney = (words: string, far = false): boolean => [...words.matchAll(IN_NAME_RE)].some(([, kinds, name, english]) => {
+  if (OUR_CODE_RE.test(english ?? name!)) return false;
+  if (english !== undefined) return english === english.toLowerCase() && !NOT_MONEY_IN_EN_RE.test(english) && !(far && NOT_MONEY_FAR_EN_RE.test(english));
+  if (/^рублях$/i.test(name!)) return !OUR_RUBLES_RE.test(kinds!);
+  if (/^валюте$/i.test(name!) && OUR_MONEY_RE.test(kinds!)) return false;
+  return KNOWN_IN_RE.test(name!) || (/(?:[ая]х|[a-z])$/i.test(name!) && !NOT_MONEY_IN_RE.test(name!) && !(far && NOT_MONEY_FAR_RE.test(name!)));
+});
 const namedIn = (before: string): boolean => {
   const first = PRICE_FIRST_RE.exec(before);
-  return first !== null && [...before.slice(first.index).matchAll(IN_NAME_RE)].some(([, kinds, name, english]) => {
-    if (english !== undefined) return english === english.toLowerCase() && !NOT_MONEY_IN_EN_RE.test(english);
-    if (/^рублях$/i.test(name!)) return !OUR_RUBLES_RE.test(kinds!);
-    if (/^валюте$/i.test(name!) && OUR_MONEY_RE.test(kinds!)) return false;
-    return KNOWN_IN_RE.test(name!) || (/(?:[ая]х|[a-z])$/i.test(name!) && !NOT_MONEY_IN_RE.test(name!));
-  });
+  return first !== null && namesMoney(before.slice(first.index));
 };
 const foreignBefore = (text: string, at: number): boolean => {
   const before = text.slice(0, at);
@@ -444,27 +457,48 @@ const LATIN_MONEY = 'lari|drams?|tenge|soms|baht|rupees?|rupiah|liras?|francs?|p
  * подтверждались рублёвой ценой из вывода). Сумма без названного рубля — рубли, только пока от первого слова о цене до конца
  * предложения нет чужой валюты:
  * - известное название, в том числе латиницей: «цена 15000 на двоих, оплата в евро», «цена lari 15000», «price in Dram 15000»;
- * - знак валюты, кроме рубля, сразу за суммой: «15000 ₺»;
- * - оборот «в …» сразу за суммой или за словами о единице: «15000 в сомах», «15000 (в сомах)», «15000 за человека в драмах»,
- *   «15000 за весь тур в драмах» — судится тем же правилом, что оборот перед суммой;
- * - три заглавные латинские буквы вне известных слов: «цена HUF, 15000»;
- * - три латинские буквы в любом регистре, когда слово стоит одно — рядом нет другого латинского слова: «цена gel, 15000»,
- *   «цена amd за весь тур на двоих человек 15000», «цена 15000 за человека, kgs»; или когда оно стоит сразу за русским словом,
- *   а до суммы от него не больше трёх латинских слов: «цена gel per night 15000», «тур gel per night 15000 — такова цена»
- *   (такой код стоит вплотную к сумме, и слово о цене ему не нужно). В английском предложении слова идут подряд:
- *   «the price in low season is 15000» — не о валюте.
+ * - знак валюты, кроме рубля, от слова о цене до конца предложения: «15000 ₺», «15000 (₺)», «15000, оплата ₺»;
+ * - оборот «в …» или «in …» после суммы — тем же правилом, что оборот перед ней (десятое ревью безопасности 24.12:
+ *   «цена 15000, оплата в сомах» проходила). Сразу за суммой или за словами о единице — строго: «15000 в сомах»,
+ *   «15000 за человека в драмах». Поодаль — кроме слов о месте и времени: «15000, ночёвка в палатках» — не о валюте.
+ *   «В рублях», «в российской валюте» и «в RUR» — рубли;
+ * - код из списка валют: заглавными — где угодно, в другом регистре — когда слово стоит одно, без латинского слова рядом:
+ *   «цена 15000, оплата в USD», «цена 15000, расчёт в usd»;
+ * - незнакомый код между словом о цене и суммой — три заглавные латинские буквы вне известных слов («цена HUF, 15000») или
+ *   три буквы в любом регистре, когда слово стоит одно: «цена gel, 15000», «цена amd за весь тур на двоих человек 15000»;
+ * - незнакомый код сразу за суммой или за словами о единице: «цена 15000, HUF», «цена 15000 за человека, gel»;
+ * - три буквы сразу за русским словом, когда до суммы от них не больше трёх латинских слов, в том числе через скобки
+ *   и кавычки: «цена gel per night 15000», «цена (gel per night) 15000»,
+ *   «тур gel per night 15000 — такова цена» (такой код стоит вплотную к сумме, и слово о цене ему не нужно). В английском
+ *   предложении слова идут подряд: «the price in low season is 15000» — не о валюте.
+ * Незнакомое сокращение поодаль после суммы — не валюта: «цена тура 15000, едем на UAZ», «цена тура 15000, вылет из PKC»
+ * (замечание бота 24.12: любое слово в три буквы до конца предложения отменяло подтверждённую цену).
  * Часть адреса («vedarai.ru/t/ABC», «@abc») и составного слова («sim-карта», «off-road») кодом не считается.
  * Сказанное до первого слова о цене сумму не переименует: «оплата в долларах не принимается, цена 15000». Сумма, за которой
  * назван рубль («15 тысяч рублей»), остаётся рублёвой. Фунты судит правило о весе.
  */
-const FOREIGN_WORD_RE = new RegExp(`(?<![a-zа-яё])(?:${FOREIGN_NAME}|${FOREIGN_IN}|${LATIN_MONEY})(?![a-zа-яё])`, 'i');
+const FOREIGN_WORD_RE = new RegExp(`(?<![a-zа-яё])(?:${FOREIGN_NAME}|${LATIN_MONEY})(?![a-zа-яё])`, 'i');
 const IN_ADDRESS = '[/._@-]';
-const CODE_ANYWHERE_RE = new RegExp(`(?<![A-Za-zА-Яа-яЁё\\d]|${IN_ADDRESS})(?!${SAFE_CODE})[A-Z]{3}(?![A-Za-zА-Яа-яЁё\\d]|${IN_ADDRESS}[A-Za-zА-Яа-яЁё\\d])`);
-const CODE_ALONE_RE = new RegExp(`(?<![a-zа-яё\\d]|${IN_ADDRESS})(?<![a-z][^a-zа-яё]*)(?!${SAFE_CODE}|${SAFE_WORD})[a-z]{3}(?![a-zа-яё\\d]|${IN_ADDRESS}[a-zа-яё\\d])(?![^a-zа-яё]*[a-z])`, 'i');
-const CODE_LED_RE = new RegExp(`(?<=[а-яё][\\s:—–,(-]*)(?!${SAFE_CODE}|${SAFE_WORD})[a-z]{3}(?:[\\s:—–,(-]+[a-z]+){1,3}[\\s:—–,(-]*$`, 'i');
-const SIGN_AFTER_RE = /^\s*\p{Sc}/u;
+/** Код заглавными буквами отдельным словом. */
+const upperCode = (code: string): RegExp => new RegExp(`(?<![A-Za-zА-Яа-яЁё\\d]|${IN_ADDRESS})${code}(?![A-Za-zА-Яа-яЁё\\d]|${IN_ADDRESS}[A-Za-zА-Яа-яЁё\\d])`);
+/** Код в любом регистре, когда слово стоит одно: рядом нет другого латинского слова. */
+const aloneCode = (code: string): RegExp => new RegExp(`(?<![a-zа-яё\\d]|${IN_ADDRESS})(?<![a-z][^a-zа-яё]*)${code}(?![a-zа-яё\\d]|${IN_ADDRESS}[a-zа-яё\\d])(?![^a-zа-яё]*[a-z])`, 'i');
+const KNOWN_CODE = `(?!RUR)${ISO_MONEY}`;
+const KNOWN_UPPER_RE = upperCode(KNOWN_CODE);
+const KNOWN_ALONE_RE = aloneCode(KNOWN_CODE);
+const CODE_UPPER_RE = upperCode(`(?!${SAFE_CODE})[A-Z]{3}`);
+const UNKNOWN_CODE = `(?!${SAFE_CODE}|${SAFE_WORD})[a-z]{3}`;
+const CODE_ALONE_RE = aloneCode(UNKNOWN_CODE);
+/** Знаки между латинскими словами: пробел, двоеточие, тире, запятая, скобки и кавычки. */
+const LED_GAP = '[\\s:—–,()«»“”„"\'-]';
+const CODE_LED_RE = new RegExp(`(?<=[а-яё]${LED_GAP}*)${UNKNOWN_CODE}(?:${LED_GAP}+[a-z]+){1,3}${LED_GAP}*$`, 'i');
+/** Знак валюты, кроме рубля. */
+const SIGN_RE = /(?!₽)\p{Sc}/u;
 const PER_WHOLE = '(?:за|с|на)\\s+(?:весь|всю|каждого|одного)(?:\\s+[а-яё]+)?';
-const IN_AFTER_RE = new RegExp(`^[\\s,(:—–-]*(?:(?:${PER}|${PER_WHOLE})[\\s,(:—–-]*)?(в\\s+(?:[а-яё]+(?:[ыи]х|[ое][йм])\\s+)*[a-zа-яё]+|in\\s+[a-z]+)`, 'i');
+/** Сразу за суммой или за словами о единице. */
+const RIGHT_AFTER = `^[\\s,(:—–-]*(?:(?:${PER}|${PER_WHOLE})[\\s,(:—–-]*)?`;
+const IN_AFTER_RE = new RegExp(`${RIGHT_AFTER}(в\\s+(?:[а-яё]+(?:[ыи]х|[ое][йм])\\s+)*[а-яё]+|in\\s+[a-z]+)`, 'i');
+const CODE_AFTER_RE = new RegExp(`${RIGHT_AFTER}${UNKNOWN_CODE}(?![a-zа-яё\\d]|${IN_ADDRESS}[a-zа-яё\\d])(?![^a-zа-яё]*[a-z])`, 'i');
 const foreignNamed = (text: string, at: number): boolean => {
   const sum = sumAtStart(text.slice(at));
   if (sum === null) return false;
@@ -473,10 +507,13 @@ const foreignNamed = (text: string, at: number): boolean => {
   if (/₽|руб/i.test(text.slice(at, at + sum.length))) return false;
   const from = PRICE_FIRST_RE.exec(text)?.index ?? Math.max(0, text.search(PRICE_WORD_RE));
   const said = text.slice(from);
+  const before = text.slice(from, at);
   const phrase = IN_AFTER_RE.exec(after);
-  return FOREIGN_WORD_RE.test(said) || CODE_ANYWHERE_RE.test(said) || CODE_ALONE_RE.test(said) || CODE_LED_RE.test(text.slice(0, at)) || SIGN_AFTER_RE.test(after)
-    // Оборот после суммы судит то же правило, что оборот перед ней: ему нужно слово о цене впереди.
-    || (phrase !== null && namedIn(`цена ${phrase[1]}`));
+  return FOREIGN_WORD_RE.test(said) || KNOWN_UPPER_RE.test(said) || KNOWN_ALONE_RE.test(said) || SIGN_RE.test(said)
+    || CODE_UPPER_RE.test(before) || CODE_ALONE_RE.test(before) || CODE_LED_RE.test(text.slice(0, at))
+    || CODE_AFTER_RE.test(after)
+    // Оборот «в …» после суммы судит то же правило, что оборот перед ней: вплотную к сумме — строго, поодаль — кроме слов о месте и времени.
+    || (phrase !== null && namesMoney(phrase[1]!)) || namesMoney(after, true);
 };
 
 /**
