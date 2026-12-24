@@ -361,6 +361,8 @@ export const TOOL_ANNOTATIONS: Record<string, Omit<McpToolAnnotations, 'title'>>
   // (NOAA) — наружу идёт, поэтому openWorldHint. Ничего не пишет; повтор
   // ничего не добавляет (снимок держится до 3 минут).
   get_flight_board:      { ...READ, openWorldHint: true },
+  // События (24.12): читает sport41.ru, снимок держится до часа.
+  get_events:            { ...READ, openWorldHint: true },
   search_accommodations: READ,
   search_transfers:      READ,
   search_car_rental:     READ,
@@ -479,6 +481,11 @@ export const TOOL_ENGLISH: Record<string, { title: string; lead: string; rules?:
     title: 'Airport flight board',
     lead: 'Use when the user asks whether a flight at Yelizovo airport (Petropavlovsk-Kamchatsky, PKC, Kamchatka) is delayed or cancelled: a snapshot of the airport board from pkc.aero.',
     rules: 'No flight number: only delayed and cancelled flights (scope "all": also the current departures and arrivals, capped); with a number (SU 1731, HZ-5685): that flight. Per flight the board gives scheduled time, status, expected time and delay length; all times are Kamchatka time (UTC+12). The reply states when the snapshot was taken; a snapshot is held up to 3 minutes. The board gives no reason for a delay: never invent one. A flight missing from the board is not proof of cancellation (departed flights are hidden). An empty or unreadable board (pkc.aero may not update) is reported as no data with the snapshot time, never as no delays; do not invent flights. The reply also carries the latest airport METAR (NOAA), not for flight planning. The airline has the final word on times.',
+  },
+  get_events: {
+    title: 'Sports events',
+    lead: 'Use when the user asks what is on or what to do in town on given days in Kamchatka: sports events by day (competitions, public skating, skiing, sports venue tours) from the open data of sport41.ru.',
+    rules: 'Time (UTC+12), venue, free or paid, source link. Sports only: never say there are no concerts or exhibitions, this data does not cover them. The reply states when the list was read and its last day; an unreadable source is a failure, not "no events". Vedar does not register for events.',
   },
   search_accommodations: {
     title: 'Stays',
@@ -640,6 +647,12 @@ export const PARAM_ENGLISH: Record<string, Record<string, { lead: string; exampl
   get_flight_board: {
     flight: { lead: 'Flight number as the person said it, any spelling (SU 1731, su1731, HZ-5685); empty — all delayed and cancelled flights.', example: 'SU 1731' },
     scope: { lead: 'Used only without a flight number: "disrupted" (default) — only delayed and cancelled flights; "all" — also the current departures and arrivals from the board (nearest flights, the list is capped).', example: 'all' },
+  },
+  get_events: {
+    date_from: { lead: 'First day, YYYY-MM-DD, Kamchatka date. Without date_to: that single day. Empty: from today.', example: '2026-12-26' },
+    date_to: { lead: 'Last day inclusive, YYYY-MM-DD.', example: '2026-12-27' },
+    query: { lead: 'Sport, activity or venue in the user\'s words, Russian works best; empty: all events.', example: 'лыжи' },
+    free: { lead: '"true": only events with free entry.', example: 'true' },
   },
   search_accommodations: {
     zone: { lead: 'Area: town, valley or resort, as the person said it.', example: 'Паратунка' },

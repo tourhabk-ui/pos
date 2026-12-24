@@ -2916,6 +2916,11 @@ async function executeTool(name: string, args: Record<string, string>, opts: Too
       const { flightBoardForKuzmich } = await import('@/lib/kuzmich/flight-tool');
       return await flightBoardForKuzmich({ flight: args.flight, scope: args.scope });
     }
+    if (name === 'get_events') {
+      // Спортивные события (24.12) — те же данные, что страница /events.
+      const { eventsForKuzmich } = await import('@/lib/kuzmich/events-tool');
+      return await eventsForKuzmich({ date_from: args.date_from, date_to: args.date_to, query: args.query, free: args.free });
+    }
     if (name === 'get_volcano_status') {
       const { volcanoStatusForKuzmich } = await import('@/lib/kuzmich/volcano-tool');
       return await volcanoStatusForKuzmich({ volcano: args.volcano });
