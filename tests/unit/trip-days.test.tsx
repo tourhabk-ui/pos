@@ -108,6 +108,17 @@ describe('форма заявки', () => {
     const body = JSON.parse(String(fetchMock.mock.calls.find(([u]) => String(u).includes('/bookings/create'))![1].body));
     expect(body).toMatchObject({ booking_date: first, days: 4, participants_count: 2 });
   });
+  it('календарь внутри формы: второй день назначает срок, новый первый день срок сбрасывает', async () => {
+    render(<BookingFormClient tourId={7} basePrice={22000} priceUnit="per_day_per_person" maxParticipants={8} />);
+    fireEvent.click(await screen.findByRole('button', named(0)));
+    fireEvent.click(day(3));
+    const days = screen.getByLabelText(/Сколько дней/) as HTMLSelectElement;
+    expect(days.value).toBe('4');
+    expect(screen.getByTestId('booking-date-value')).toHaveValue(first);
+    fireEvent.click(day(1));
+    expect(days.value).toBe('1');
+    expect(screen.getByTestId('booking-date-value')).toHaveValue(addDays(first, 1));
+  });
   it('у тура «за человека» выбора дней нет', async () => {
     render(<BookingFormClient tourId={7} basePrice={5000} priceUnit="per_person" initialDate={first} maxParticipants={8} />);
     await screen.findByRole('group', { name: 'Доступные даты' });

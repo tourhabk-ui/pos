@@ -1254,6 +1254,22 @@ withPg('общая вставка и гейт брони на настоящем
       await reserveBooking({ ...guest, tourId: tid, participants: 1, date: '2099-02-13', days: 2 });
     });
 
+    it('список броней туриста называет срок поездки (ревью #4554)', async () => {
+      const { reserveBooking } = await import('@/lib/bookings/reserve');
+      const { GET } = await import('@/app/api/bookings/route');
+      const tid = await addTour('per_day_per_person');
+      const u = await pool.query<{ id: string }>(
+        `INSERT INTO users (email, name, password_hash, role) VALUES ('days-list@test.local', 'Гость', 'x', 'tourist') RETURNING id::text AS id`);
+      const userId = u.rows[0]!.id;
+      const long = await reserveBooking({ ...guest, userId, tourId: tid, participants: 1, date: '2099-02-20', days: 4 });
+      const res = await GET(new Request('http://l/api/bookings?limit=50', {
+        headers: { 'x-test-user': userId, 'x-test-role': 'tourist' },
+      }) as unknown as import('next/server').NextRequest);
+      expect(res.status).toBe(200);
+      const list = (await res.json()).data.bookings as Array<{ id: string; durationDays?: number }>;
+      expect(list.map((b) => [b.id, b.durationDays])).toEqual([[String(long.bookingId), 4]]);
+    });
+
     it('последний день за сезоном и срок у обычного тура — отказ, брони нет', async () => {
       const { reserveBooking } = await import('@/lib/bookings/reserve');
       const day = await addTour('per_day_per_person');

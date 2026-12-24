@@ -661,6 +661,8 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
           tourTitle={tourTitle}
           value={formData.booking_date}
           onChange={setDate}
+          days={tripDays}
+          onRange={pickDays ? setDate : undefined}
           inputId="booking-date"
           invalid={invalid('booking_date')}
           seasonWindow={seasonWindow}

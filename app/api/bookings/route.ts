@@ -128,6 +128,19 @@ export async function GET(request: NextRequest) {
         .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
       combinedTotal = combined.length;
       combined = combined.slice(offset, offset + limit);
+
+      // Первая выборка срока не знает: многодневная поездка без него стояла бы
+      // в кабинете одной датой. Дочитывается только для броней этой страницы.
+      const unknown = combined.filter((b) => b.durationDays === undefined).map((b) => b.id);
+      if (unknown.length) {
+        const { rows } = await query<{ id: string; duration_days: number }>(
+          `SELECT id::text AS id, duration_days FROM operator_bookings
+            WHERE id::text = ANY($1::text[]) AND duration_days > 1`,
+          [unknown],
+        );
+        const daysOf = new Map(rows.map((r) => [r.id, r.duration_days]));
+        combined = combined.map((b) => (daysOf.has(b.id) ? { ...b, durationDays: daysOf.get(b.id) } : b));
+      }
     }
 
     return NextResponse.json({
