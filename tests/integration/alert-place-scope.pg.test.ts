@@ -47,6 +47,7 @@ import { holdParkClosures } from '@/lib/services/safety/park-closure-hold';
 import { OFFLINE_BUNDLE_WAYPOINTS_SQL, offlineBundleWaypoints } from '@/lib/offline/bundle-sql';
 import { applyParkReopenings, markParkStatusUnknown, rejectParkReopening } from '@/lib/services/safety/park-reopening';
 import { bindParkRouteOpenings, rejectParkRouteOpening } from '@/lib/services/safety/park-route-opening';
+import { bindApprovedRoutePlaces } from '@/lib/parks/approved-route-places';
 import { parkRouteOpeningTitle } from '@/lib/safety/park-closure';
 import { PARK_STATUS_UNKNOWN_SQL } from '@/lib/services/safety/alert-place-scope';
 import { UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
@@ -1562,6 +1563,134 @@ withPg('кого накрывает предупреждение', () => {
       // Второй раз и чужую строку — не отклоняет.
       expect(await rejectParkRouteOpening(q, openingId, record)).toBe(false);
       expect(await rejectParkRouteOpening(q, old, record)).toBe(false);
+    });
+  });
+
+  // Страница парка (#4566, слово владельца 25.12 «значит должен читать»):
+  // 24.12 парк открыл зимний маршрут «Озеро Галямаки», страница маршрутов это
+  // сказала, а место и маршрут стояли жёлтыми «статус парка не известен».
+  describe('открытый по странице парка маршрут снимает «не знаю» с названного места и со своего маршрута (#4566)', () => {
+    const q = async <T,>(sql: string, params: unknown[]) => (await pool.query(sql, params)) as unknown as { rows: T[] };
+    const made: string[] = [];
+    const TITLE = 'К Таловским источникам (тест 4566)';
+    let approvedId = '';
+
+    beforeAll(async () => {
+      const { rows } = await pool.query<{ id: string }>(
+        `INSERT INTO park_approved_routes (park_slug, title, season, source_url, read_on, status, status_read_at)
+         VALUES ('nalychevo', $1, 'winter', 'https://example.test/routes', CURRENT_DATE, 'open', NOW())
+         RETURNING id::text AS id`, [TITLE],
+      );
+      approvedId = rows[0].id;
+    });
+    afterAll(async () => {
+      await pool.query(`DELETE FROM external_alerts WHERE id::text = ANY($1::text[])`, [made]);
+      await pool.query(`DELETE FROM park_approved_routes WHERE id = $1::bigint`, [approvedId]);
+    });
+
+    /** Строка парка «Налычево» `agoHours` часов назад: закрытие, «не знаю» или сводка об открытии. */
+    async function parkRow(type: string, externalId: string, agoHours = 480, title = 'Закрыты природные парки: «Налычево» (тест 4566)'): Promise<string> {
+      const { rows } = await pool.query<{ id: string }>(
+        `INSERT INTO external_alerts (alert_type, severity, title, description, affected_zones, affected_parks,
+                                      created_at, expires_at, source_url, external_id)
+         VALUES ($1, 2, $4, '', '{}', ARRAY['nalychevo'],
+                 (NOW() AT TIME ZONE 'UTC') - ($2::float8 * INTERVAL '1 hour'),
+                 (NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day', 'https://example.test', $3)
+         RETURNING id::text AS id`,
+        [type, agoHours, externalId, title],
+      );
+      made.push(rows[0].id);
+      return rows[0].id;
+    }
+    /** Сводка «открыта часть маршрутов» того же поста, что строка `sameAs`: время публикации одно. */
+    async function partialOf(sameAs: string): Promise<string> {
+      const id = await parkRow('park_reopening', `visitkamchatka/2026-12-24/o${Math.random().toString(36).slice(2)}`, 480,
+        'Открыта часть маршрутов в природных парках: «Налычево»');
+      await pool.query(
+        `UPDATE external_alerts o SET created_at = c.created_at, last_published_at = c.last_published_at, expires_at = c.created_at
+           FROM external_alerts c WHERE o.id::text = $1 AND c.id::text = $2`, [id, sameAs],
+      );
+      return id;
+    }
+    const setStatus = (status: string | null, ageHours: number) => pool.query(
+      `UPDATE park_approved_routes SET status = $2, status_read_at = NOW() - ($3::float8 * INTERVAL '1 hour') WHERE id = $1::bigint`,
+      [approvedId, status, ageHours],
+    );
+    const unknownId = () => `park-unknown/test4566-${Math.random().toString(36).slice(2)}`;
+
+    it('пока связь с местами не записана, «не знаю» накрывает место; проход находит место по имени маршрута', async () => {
+      const unknown = await parkRow('park_status_unknown', unknownId());
+      expect(await coveredBy(unknown)).toContain(ON_PARK_ROUTE.id);
+
+      const res = await bindApprovedRoutePlaces(q);
+      expect(res.bound).toContain(`nalychevo · ${TITLE} → ${ON_PARK_ROUTE.id}`);
+      const { rows } = await pool.query<{ arks: string[] }>(
+        `SELECT place_ark_ids::text[] AS arks FROM park_approved_routes WHERE id = $1::bigint`, [approvedId],
+      );
+      expect(rows[0].arks).toEqual([ON_PARK_ROUTE.ark]);
+      // Повтор ничего не меняет.
+      expect((await bindApprovedRoutePlaces(q)).changed).toBe(0);
+
+      const covered = await coveredBy(unknown);
+      expect(covered).not.toContain(ON_PARK_ROUTE.id);
+      expect(covered).toContain(PARK_NAMED.id);
+    });
+
+    it('статус «закрыт», устаревший или не прочитанный — место снова накрыто', async () => {
+      const unknown = await parkRow('park_status_unknown', unknownId());
+      await setStatus('closed', 0);
+      expect(await coveredBy(unknown)).toContain(ON_PARK_ROUTE.id);
+      await setStatus('open', 73);
+      expect(await coveredBy(unknown)).toContain(ON_PARK_ROUTE.id);
+      await pool.query(`UPDATE park_approved_routes SET status = NULL, status_read_at = NULL WHERE id = $1::bigint`, [approvedId]);
+      expect(await coveredBy(unknown)).toContain(ON_PARK_ROUTE.id);
+      await setStatus('open', 71);
+      expect(await coveredBy(unknown)).not.toContain(ON_PARK_ROUTE.id);
+      await setStatus('open', 0);
+    });
+
+    it('закрытие из ленты страница парка сама не снимает; снимает, когда тот же пост говорит «открыта часть маршрутов»', async () => {
+      const closure = await parkRow('park_closure', 'visitkamchatka/2026-12-24/t4566a');
+      expect(await coveredBy(closure)).toContain(ON_PARK_ROUTE.id);
+
+      const partial = await partialOf(closure);
+      const covered = await coveredBy(closure);
+      expect(covered).not.toContain(ON_PARK_ROUTE.id);
+      expect(covered).toContain(PARK_NAMED.id);
+
+      // Сводку об открытии отклонил администратор — правило её больше не читает.
+      await pool.query(`UPDATE external_alerts SET ended_by = 'admin' WHERE id::text = $1`, [partial]);
+      expect(await coveredBy(closure)).toContain(ON_PARK_ROUTE.id);
+    });
+
+    it('закрытие новее сводки об открытии (циклон после неё) и ручная запись администратора остаются на месте', async () => {
+      const closure = await parkRow('park_closure', 'kamtoday/t4566b');
+      await partialOf(closure);
+      expect(await coveredBy(closure)).not.toContain(ON_PARK_ROUTE.id);
+      // То же закрытие повторено более поздней сводкой: открытие теперь старше.
+      await pool.query(`UPDATE external_alerts SET last_published_at = (NOW() AT TIME ZONE 'UTC') WHERE id::text = $1`, [closure]);
+      expect(await coveredBy(closure)).toContain(ON_PARK_ROUTE.id);
+
+      const manual = await parkRow('park_closure', 'manual-4566');
+      await partialOf(manual);
+      expect(await coveredBy(manual)).toContain(ON_PARK_ROUTE.id);
+    });
+
+    it('наш маршрут, сверенный с открытым маршрутом парка, «не знаю» не получает; с закрытым — получает', async () => {
+      const title = 'Статус парка «Налычево» не известен (тест 4566, маршрут)';
+      await parkRow('park_status_unknown', unknownId(), 480, title);
+      const signalsQ: QueryFn = (sql, params) => pool.query(sql, params) as never;
+      const titles = async () => (await collectRouteSignals(PARK_ROUTE_ID, { query: signalsQ, month: 12 })).alerts!.map((a) => a.title);
+      expect(await titles()).toContain(title);
+
+      await pool.query(
+        `INSERT INTO park_approved_route_links (approved_route_id, route_id, checked_note)
+         VALUES ($1::bigint, $2::uuid, 'тест 4566: тот же маршрут')`, [approvedId, PARK_ROUTE_ID],
+      );
+      expect(await titles()).not.toContain(title);
+      await setStatus('closed', 0);
+      expect(await titles()).toContain(title);
+      await setStatus('open', 0);
     });
   });
 

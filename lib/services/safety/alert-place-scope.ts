@@ -28,6 +28,7 @@ import { CORRIDOR_VOLCANO_KM } from '@/lib/safety/corridor';
 import { quakePlaceWindowHoursSql, shakingIntensitySql, SEISMIC_PLACE_MIN_INTENSITY } from '@/lib/services/safety/shaking';
 import { onshoreWithoutTsunamiSql } from '@/lib/safety/quake-onshore';
 import { UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
+import { PARK_STATUS_FRESH_HOURS } from '@/lib/parks/park-route-status';
 import { FEED_ID_PATTERN } from '@/lib/safety/alert-origin';
 import { TOURIST_BAN_SQL } from '@/lib/services/safety/tourist-ban';
 import { KRAI_SOUTH_MAX_LAT, KRAI_SOUTH_ZONE } from '@/lib/safety/krai-south';
@@ -498,6 +499,64 @@ const PARK_ROUTE_OPENED_SQL = `
     )
 `;
 
+/**
+ * Место открытого маршрута по странице парка (#4566, слово владельца 25.12
+ * «значит должен читать»). Страницу парка «Туристические маршруты» Ведар
+ * читает раз в сутки: у варианта маршрута записан статус «открыт / закрыт»
+ * (park_approved_routes, 1469). 24.12 парк открыл зимний маршрут «Озеро
+ * Галямаки», страница это сказала, а место и маршрут стояли жёлтыми «статус
+ * парка не известен».
+ *
+ * Строка парка не накрывает место, названное открытым утверждённым маршрутом
+ * (`place_ark_ids`, lib/parks/approved-route-places.ts), и наш маршрут,
+ * сверенный с ним (park_approved_route_links). Условия:
+ *  - статус варианта — «открыт», прочитан не раньше PARK_STATUS_FRESH_HOURS
+ *    назад. Чтение сломалось — статус стареет, и место снова накрыто;
+ *  - строка парка — «статус парка не известен» либо закрытие из ленты,
+ *    вместе с которым та же или более поздняя сводка говорит об открытии в
+ *    этом парке («Открыта часть маршрутов … «Налычево»» и «Закрыты … «Налычево»»
+ *    одним постом 24.12). Сводка сама сказала, что часть маршрутов открыта;
+ *    какая — говорит страница парка. Отклонённую администратором сводку об
+ *    открытии правило не читает;
+ *  - закрытие из ленты без такой сводки (циклон, медведи, пожар) страница
+ *    парка не снимает: у статуса на странице нет времени, и что он новее
+ *    закрытия, сказать нечем. Ручную запись администратора — тоже.
+ * Остальные места парка открытый маршрут не трогает.
+ */
+const PARK_PAGE_OPEN_SQL = `
+    (
+      ea.alert_type = '${PARK_STATUS_UNKNOWN_TYPE}'
+      OR (
+        COALESCE(ea.external_id ~ '${FEED_ID_PATTERN}', FALSE)
+        AND EXISTS (
+          SELECT 1
+            FROM external_alerts po
+           WHERE po.alert_type = 'park_reopening'
+             AND po.ended_by IS NULL
+             AND po.affected_parks && ea.affected_parks
+             AND COALESCE(po.last_published_at, po.created_at) >= COALESCE(ea.last_published_at, ea.created_at)
+        )
+      )
+    )
+    AND EXISTS (
+      SELECT 1
+        FROM park_approved_routes par
+       WHERE par.park_slug = ANY(ea.affected_parks)
+         AND par.status = 'open'
+         AND par.status_read_at > NOW() - make_interval(hours => ${PARK_STATUS_FRESH_HOURS})
+         AND (
+           ark.id = ANY(par.place_ark_ids)
+           OR EXISTS (
+             SELECT 1
+               FROM park_approved_route_links parl
+               JOIN kamchatka_routes parr ON parr.id = parl.route_id
+              WHERE parl.approved_route_id = par.id
+                AND COALESCE(parr.ark_id, parr.id) = ark.id
+           )
+         )
+    )
+`;
+
 export const PARK_SCOPED_SQL = `
   ea.alert_type IN ('park_closure', '${PARK_STATUS_UNKNOWN_TYPE}')
   AND ea.affected_parks IS NOT NULL
@@ -510,6 +569,7 @@ export const PARK_SCOPED_SQL = `
        )
   )
   AND NOT (${PARK_ROUTE_OPENED_SQL})
+  AND NOT (${PARK_PAGE_OPEN_SQL})
 `;
 
 /**
