@@ -101,7 +101,7 @@ export function EnSafetyLive({ live }: { live: Live }) {
             {live.alertsMore > 0 && (
               <p data-en-alerts-more="">
                 {live.alertsMore} more {live.alertsMore === 1 ? 'alert is' : 'alerts are'} in force and not shown here.{' '}
-                <Link className={RADAR} href="/safety/incidents" hrefLang="ru">See the full list (in Russian)</Link>.
+                <Link className={RADAR} href="/safety" hrefLang="ru">See the alert feed (in Russian)</Link>.
               </p>
             )}
           </>

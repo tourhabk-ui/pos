@@ -83,6 +83,8 @@ describe('живой блок', () => {
     status.mockResolvedValue({ feedTitles: ['Дорога закрыта'], feedCount: 4 });
     const { container } = render(<EnSafetyLive live={await loadEnSafetyLive(NOW)} />);
     expect(container).toHaveTextContent('3 more alerts are in force and not shown here');
+    // Лента этих предупреждений — на /safety; на /safety/incidents стоят места, а не лента.
+    expect(within(container).getByRole('link', { name: /alert feed/ })).toHaveAttribute('href', '/safety');
     cleanup();
     status.mockResolvedValue({ feedTitles: ['Дорога закрыта'], feedCount: 1 });
     expect(render(<EnSafetyLive live={await loadEnSafetyLive(NOW)} />).container).not.toHaveTextContent('in force');
