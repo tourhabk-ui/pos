@@ -53,6 +53,8 @@ describe('список в ответе Кузьмича', () => {
     expect(cleanAIResponse(`Тур: ${link}`)).toBe(`Тур: ${link}`);
     expect(cleanAIResponse('Мест: <u>4</u>, <mark>5</mark> <span class="x">дней</span> <h3>Тур</h3><hr/>')).toBe('Мест: 4, 5 дней Тур');
     expect(cleanAIResponse('Мест:<br>4<br/>дня')).toBe('Мест:\n4\nдня');
+    // Ряд неразрывных и китайских пробелов — одним, одиночный в числе остаётся
+    expect(cleanAIResponse('Цена\u00a0\u00a0 \u3000\u202f9\u00a0000 ₽')).toBe('Цена 9\u00a0000 ₽');
     expect(cleanAIResponse(`Высота <2000 м, <a href="${link}">тур</a>, <${link}>`)).toBe(`Высота <2000 м, <a href="${link}">тур</a>, <${link}>`);
     expect(cleanAIResponse(`[Тур](${link}) и [ещё](/routes/a_b_c)`)).toBe(`[Тур](${link}) и [ещё](/routes/a_b_c)`);
   });

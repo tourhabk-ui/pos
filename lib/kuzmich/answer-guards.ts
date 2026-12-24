@@ -137,7 +137,8 @@ export function finishKuzmichAnswer(raw: FinishInput): FinishedAnswer {
   const zhNames = fixWrongZhPlaceNames(raw.answer);
   logZhNames(raw.surface, zhNames);
   // Название платформы: «Vedara» → «Vedar» (06.12, «Vedara portal» в ответе агенту).
-  const input: FinishInput = { ...raw, answer: fixBrandName(zhNames.text) };
+  // Длинный ряд пробелов — одним: не всякий ответ прошёл cleanAIResponse, а проверки на таком ряду считают секундами.
+  const input: FinishInput = { ...raw, answer: fixBrandName(zhNames.text.replace(/[^\S\n]{9,}/g, ' ')) };
   // Вопрос не про поездку (ИТ, инъекции, ключи, крипто, викторины): сводки МЧС,
   // вулканов и закрытий под отказом не нужны (06.12, устаревшая сводка 19–20.11
   // под отказом искать ключи). Любое слово поездки, беды или безопасности в
