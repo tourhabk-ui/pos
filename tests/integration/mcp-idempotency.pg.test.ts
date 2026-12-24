@@ -280,6 +280,9 @@ withPg('повтор заявки агента по ключу', () => {
     const again = await call({ ...base(), idempotency_key: KEY_A });
     expect(again.sc.confirmation).toMatchObject({ url: r.sc.confirmation!.url, state: 'unconfirmed' });
     expect(again.text).toMatch(/пока не подтверждено/);
+    // Исход может не подтвердиться вовсе, а ключ занят сутки: агенту сказано, что делать дальше.
+    expect(again.text).toMatch(/ключ занят около суток после нажатия\. Новая заявка — с новым idempotency_key; прежняя могла дойти до адресата/);
+    expect(again.text).toMatch(/held for about a day after the press: use a new idempotency_key/);
     expect(await count('mcp_pending_requests')).toBe(1);
   });
 
