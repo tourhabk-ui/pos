@@ -72,7 +72,7 @@ export function tidyTitle(raw: string): string {
   let s = quotes(raw.replace(/\s+/g, ' ').trim());
   if (s === s.toUpperCase()) s = s.toLowerCase();
   if (/[^.]\.$/.test(s)) s = s.slice(0, -1);
-  return s.charAt(0).toUpperCase() + s.slice(1);
+  return s.replace(/^[^\p{L}\d]*\p{L}/u, (head) => head.toUpperCase());
 }
 
 const textOrNull = (v: string | null | undefined): string | null => (v && v.trim() ? tidyTitle(v) : null);

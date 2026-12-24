@@ -51,7 +51,9 @@ function EventRow({ e }: { e: SportEvent }) {
 }
 
 export function SportEventsView({ read, now, freeOnly }: { read: SportEventsRead; now: Date; freeOnly: boolean }) {
-  if (read.kind === 'failed') {
+  const all = read.kind === 'ok' ? upcomingByDay(read.events, now) : [];
+  // Прежний снимок весь в прошлом, а источник молчит: о предстоящем мы не знаем (ревью #4558).
+  if (read.kind === 'failed' || (read.stale && all.length === 0)) {
     return (
       <section className="ds-card p-5 flex flex-col gap-2" role="status">
         <p className="font-semibold">Список событий сейчас не загрузился</p>
@@ -64,7 +66,6 @@ export function SportEventsView({ read, now, freeOnly }: { read: SportEventsRead
     );
   }
 
-  const all = upcomingByDay(read.events, now);
   const days = freeOnly
     ? upcomingByDay(read.events.filter((e) => e.fee === 'free'), now)
     : all;

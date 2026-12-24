@@ -37,6 +37,8 @@ describe('разбор', () => {
   it('набор названия приводится к виду сайта, слова те же', () => {
     expect(tidyTitle('КАТАНИЕ НА СОБАЧЬИХ УПРЯЖКАХ')).toBe('Катание на собачьих упряжках');
     expect(tidyTitle('Обзорная, ознакомительная экскурсия.')).toBe('Обзорная, ознакомительная экскурсия');
+    expect(tidyTitle('"ЛЫЖНЯ РОССИИ"')).toBe('«Лыжня россии»');
+    expect(tidyTitle('5-й забег')).toBe('5-й забег');
     expect(tidyTitle('Акция "Вставай на лыжи"')).toBe('Акция «Вставай на лыжи»');
   });
 
@@ -105,6 +107,14 @@ describe('страница', () => {
     unmount();
     render(<SportEventsView now={new Date('2027-02-10T00:00:00Z')} freeOnly={false} read={read(row())} />);
     expect(screen.getByRole('status')).toHaveTextContent('Предстоящих событий sport41.ru сейчас не называет');
+  });
+
+  it('источник молчит, а прежний список весь прошёл — «не загрузился», а не «событий нет»', () => {
+    const r = read(row());
+    if (r.kind !== 'ok') throw new Error(r.reason);
+    render(<SportEventsView now={new Date('2027-02-10T00:00:00Z')} freeOnly={false} read={{ ...r, stale: true }} />);
+    expect(screen.getByRole('status')).toHaveTextContent('Это не значит, что событий нет');
+    expect(screen.getByRole('status')).not.toHaveTextContent('сейчас не называет');
   });
 
   it('разметка — только предстоящее; событий нет — узла нет', () => {
