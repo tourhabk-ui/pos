@@ -17,16 +17,12 @@ import { pool } from '@/lib/db-pool';
 import { PriceTierMissError } from '@/lib/tours/price-tiers';
 import { honestTourPrice } from '@/lib/tours/honest-price';
 import { tourOpenByLinkSql } from '@/lib/tours/public-visibility';
-import { tourDurationOf } from '@/lib/bookings/reserve';
-import { chosenDuration, MAX_TRIP_DAYS } from '@/lib/tours/trip-days';
 
 export const dynamic = 'force-dynamic';
 
 const QuerySchema = z.object({
   date:   z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Формат даты: YYYY-MM-DD'),
   guests: z.coerce.number().min(1).max(50).default(1),
-  /** Срок в днях — у туров с ценой «за день» (lib/tours/trip-days). */
-  days:   z.coerce.number().int().min(1).max(MAX_TRIP_DAYS).optional(),
 });
 
 export async function GET(
@@ -39,7 +35,6 @@ export async function GET(
   const parsed = QuerySchema.safeParse({
     date:   sp.get('date'),
     guests: sp.get('guests'),
-    days:   sp.get('days') ?? undefined,
   });
 
   if (!parsed.success) {
@@ -49,7 +44,7 @@ export async function GET(
     );
   }
 
-  const { date, guests, days } = parsed.data;
+  const { date, guests } = parsed.data;
 
   // Единица цены и длительность нужны, чтобы вернуть ИТОГ, а не только цену
   // за человека: до 27.09 этот эндпоинт отдавал цену единицы, а тур «за
@@ -74,13 +69,6 @@ export async function GET(
   }
 
   const tour = rows[0];
-  const duration = chosenDuration({ ...tourDurationOf(tour), price_unit: tour.price_unit }, days);
-  if (!duration) {
-    return NextResponse.json(
-      { success: false, code: 'days_fixed', error: 'Срок этого тура назначает оператор' },
-      { status: 422 },
-    );
-  }
   let price;
   try {
     price = await honestTourPrice({
@@ -89,7 +77,7 @@ export async function GET(
       baseUnitPrice: parseFloat(tour.base_price),
       priceUnit: tour.price_unit,
       participants: guests,
-      duration,
+      duration: tour,
     });
   } catch (err) {
     // Размер группы вне ступеней цены: суммы нет. Это не 500 и не базовая цена.

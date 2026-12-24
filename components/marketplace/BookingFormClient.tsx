@@ -31,7 +31,6 @@ import type { LeadVerifyLinks } from '@/lib/leads/contact-verify';
 import { goToLeadLogin, hasLeadDraft, takeLeadDraft } from '@/lib/leads/lead-draft';
 import { LeadLoginHint } from '@/components/leads/LeadLoginHint';
 import { bookingFormToken } from '@/lib/bookings/form-token-client';
-import { canPickDays, daysWord, MAX_TRIP_DAYS, tripDatesLabel } from '@/lib/tours/trip-days';
 
 interface BookingFormProps {
   tourId: number;
@@ -230,8 +229,6 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
     tourist_phone: '',
     participants_count: initialGuests && initialGuests > 0 ? String(Math.min(initialGuests, formCeiling)) : '1',
     booking_date: acceptableRequestDate(initialDate, { season: seasonWindow }) ? initialDate! : '',
-    /** Срок в днях — выбирают у туров с ценой «за день» (lib/tours/trip-days). */
-    days: '1',
     special_requests: '',
   });
   /**
@@ -264,12 +261,7 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
 
   const participants = parseInt(formData.participants_count) || 1;
   const unit = normalizePriceUnit(priceUnit);
-  // Срок выбирает турист, когда цена стоит за день, а длины тура оператор не назвал.
-  const ownDuration = duration ?? { multi_day_count: null, duration_hours: null };
-  const pickDays = canPickDays({ ...ownDuration, price_unit: priceUnit });
-  const tripDays = pickDays ? Math.max(1, parseInt(formData.days, 10) || 1) : 1;
-  const effectiveDuration = tripDays > 1 ? { multi_day_count: tripDays, duration_hours: null } : duration;
-  const days = unit === 'per_day_per_person' && effectiveDuration ? tourDurationDays(effectiveDuration) : 1;
+  const days = unit === 'per_day_per_person' && duration ? tourDurationDays(duration) : 1;
 
   /**
    * Цена на ВЫБРАННУЮ дату — с правилами оператора (27.09).
@@ -303,7 +295,7 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
     (async () => {
       try {
         const res = await fetch(
-          `/api/tours/${tourId}/price?date=${encodeURIComponent(chosenDate)}&guests=${participants}${tripDays > 1 ? `&days=${tripDays}` : ''}`,
+          `/api/tours/${tourId}/price?date=${encodeURIComponent(chosenDate)}&guests=${participants}`,
           { signal: ctrl.signal },
         );
         const data = await res.json() as {
@@ -325,11 +317,11 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
       }
     })();
     return () => ctrl.abort();
-  }, [tourId, chosenDate, participants, tripDays]);
+  }, [tourId, chosenDate, participants]);
 
   // Та же функция, что считает сумму заявки на сервере (reserve.ts): сумма
   // на экране и в заявке совпадают, и тур «за группу» не множится на людей.
-  const basePriceTotal = bookingTotal({ basePrice, priceUnit, participants, duration: effectiveDuration });
+  const basePriceTotal = bookingTotal({ basePrice, priceUnit, participants, duration });
   const totalPrice = priced.status === 'checked' ? priced.total : basePriceTotal;
   const struckTotal = priced.status === 'checked' && priced.baseTotal > priced.total ? priced.baseTotal : null;
 
@@ -345,8 +337,8 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
     setFormData(prev => ({ ...prev, ...values }));
     setError(null);
   });
-  const setDate = (date: string, tripLength?: number) => {
-    setFormData(prev => ({ ...prev, booking_date: date, ...(tripLength ? { days: String(tripLength) } : {}) }));
+  const setDate = (date: string) => {
+    setFormData(prev => ({ ...prev, booking_date: date }));
     setError(null);
     // «Вопрос отправлен» — про прежнюю дату: с новой датой его на экране нет.
     setAsked(null);
@@ -357,17 +349,16 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
   const shared = useTourDate();
   const sharedNonce = shared?.nonce ?? 0;
   const sharedDate = shared?.date ?? '';
-  const sharedDays = shared?.days ?? 1;
   const reportShared = shared?.report;
   const seenNonce = useRef(sharedNonce);
   useEffect(() => {
     if (sharedNonce === seenNonce.current) return;
     seenNonce.current = sharedNonce;
     setPlainBooking(true);
-    setDate(sharedDate, sharedDays);
+    setDate(sharedDate);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sharedNonce]);
-  useEffect(() => { reportShared?.(formData.booking_date, tripDays); }, [reportShared, formData.booking_date, tripDays]);
+  useEffect(() => { reportShared?.(formData.booking_date); }, [reportShared, formData.booking_date]);
   // Дата — в адрес страницы тура (`?date=`), чтобы обновление не теряло выбор.
   // Только на странице тура (есть общее состояние дат): корзина и кабинет
   // агента адрес не трогают. В адрес идёт одна дата, число людей — никогда.
@@ -452,7 +443,6 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
           // как «неверный формат».
           tourist_email: formData.tourist_email.trim() || undefined,
           participants_count: participants,
-          days: tripDays,
           // СОСТОЯНИЕ галочки, а не литерал `true`. Девять соседних форм шлют
           // литерал, и это работает лишь пока кнопка выключена: снимут
           // `disabled` — согласие уедет без галочки, а сервер не отличит,
@@ -541,8 +531,7 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
           participants,
           name: formData.tourist_name,
           phone,
-          comment: [tripDays > 1 && `Даты: ${tripDatesLabel(formData.booking_date, tripDays)}.`, formData.special_requests.trim()]
-            .filter(Boolean).join(' ') || undefined,
+          comment: formData.special_requests.trim() || undefined,
           // Состояние той же галочки, что у брони: адресат тот же — оператор тура.
           pd_consent: pdConsent,
         }),
@@ -652,7 +641,7 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
         <input type="hidden" id="booking-date-value" name="booking_date_value" value={formData.booking_date} data-testid="booking-date-value" />
         {formData.booking_date && (
           <p className="mb-1 flex flex-wrap items-center gap-x-2 text-sm text-gray-700" data-booking-date={formData.booking_date}>
-            <span>{tripDays > 1 ? 'Выбраны даты' : 'Выбрана дата'}: <time dateTime={formData.booking_date} className="font-semibold text-[var(--text-primary)]">{tripDays > 1 ? tripDatesLabel(formData.booking_date, tripDays) : dateCardLabel(formData.booking_date) || formData.booking_date}</time></span>
+            <span>Выбрана дата: <time dateTime={formData.booking_date} className="font-semibold text-[var(--text-primary)]">{dateCardLabel(formData.booking_date) || formData.booking_date}</time></span>
             {shared && <button type="button" data-edit-date onClick={() => shared.edit()} className="min-h-[44px] px-1 text-sm font-semibold text-[var(--ocean)] hover:underline">Изменить</button>}
           </p>
         )}
@@ -661,8 +650,6 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
           tourTitle={tourTitle}
           value={formData.booking_date}
           onChange={setDate}
-          days={tripDays}
-          onRange={pickDays ? setDate : undefined}
           inputId="booking-date"
           invalid={invalid('booking_date')}
           seasonWindow={seasonWindow}
@@ -681,25 +668,6 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
           </p>
         )}
       </div>
-
-      {pickDays && (
-        <div>
-          <label htmlFor="booking-days" className="ds-label flex items-center gap-1.5 mb-1.5">
-            <Calendar className="w-3.5 h-3.5" />
-            Сколько дней *
-          </label>
-          <select
-            id="booking-days"
-            name="days"
-            {...toolParam('Сколько дней длится поездка, считая первый и последний')}
-            value={String(tripDays)}
-            onChange={handleChange}
-            className="ds-input w-full"
-          >
-            {Array.from({ length: MAX_TRIP_DAYS }, (_, i) => i + 1).map(n => <option key={n} value={n}>{daysWord(n)}</option>)}
-          </select>
-        </div>
-      )}
 
       {/* Участники */}
       <div>

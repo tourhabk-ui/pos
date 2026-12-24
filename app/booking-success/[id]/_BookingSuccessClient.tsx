@@ -11,7 +11,6 @@ import {
   FileText, Ticket, QrCode, XCircle, Info,
 } from 'lucide-react';
 import SbpQrPayment from '@/components/marketplace/SbpQrPayment';
-import { bookingDates } from '@/lib/tours/trip-days';
 import {
   awaitsOperator, canOfferPayment, hasOperatorContacts, notBookingNotice, successHeadline,
 } from '@/lib/bookings/success-view';
@@ -20,8 +19,6 @@ interface BookingData {
   id: number;
   tour_title: string;
   booking_date: string;
-  /** Дней в поездке; один или неизвестно — показываем одну дату. */
-  duration_days?: number | null;
   participants_count: number;
   tourist_name: string;
   status: string;
@@ -373,8 +370,8 @@ export default function BookingSuccessClient() {
                 <div className="flex items-start gap-2">
                   <Calendar className="w-4 h-4 text-[var(--accent)] mt-0.5 shrink-0" />
                   <div>
-                    <p className="text-[11px] text-[var(--text-muted)]">{bookingDates(booking) ? 'Даты' : 'Дата'}</p>
-                    <p className={`text-sm font-medium text-[var(--text-primary)] ${bookingDates(booking) ? '' : 'whitespace-nowrap'}`}>{bookingDates(booking) ?? fmtDate(booking.booking_date)}</p>
+                    <p className="text-[11px] text-[var(--text-muted)]">Дата</p>
+                    <p className="text-sm font-medium text-[var(--text-primary)] whitespace-nowrap">{fmtDate(booking.booking_date)}</p>
                   </div>
                 </div>
                 <div className="flex items-start gap-2">

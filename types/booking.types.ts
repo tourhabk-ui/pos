@@ -85,8 +85,6 @@ export interface BookingWithDetails {
     email: string;
   };
   date: Date;
-  /** Дней в поездке; нет или один — показываем одну дату. */
-  durationDays?: number | null;
   participants: number;
   totalAmount: number;
   refundAmount: number | null;

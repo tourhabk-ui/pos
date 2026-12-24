@@ -57,7 +57,6 @@ export async function GET(
     id: number;
     tour_title: string;
     booking_date: string;
-    duration_days: number | null;
     participants: number;
     tourist_name: string;
     booking_status: string;
@@ -78,7 +77,7 @@ export async function GET(
     `SELECT
        b.id,
        t.title            AS tour_title,
-       b.booking_date, b.duration_days,
+       b.booking_date,
        b.participants,
        b.tourist_name,
        b.booking_status,
@@ -129,7 +128,6 @@ export async function GET(
       id: row.id,
       tour_title: row.tour_title,
       booking_date: row.booking_date,
-      duration_days: row.duration_days,
       participants_count: row.participants,
       tourist_name: row.tourist_name,
       status: row.booking_status,

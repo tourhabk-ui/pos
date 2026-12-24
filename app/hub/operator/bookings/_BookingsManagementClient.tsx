@@ -7,7 +7,6 @@ import { useRouter } from 'next/navigation';
 import { AutoConfirmToggle } from '@/components/operator/AutoConfirmToggle';
 import { formatDateOnly } from '@/lib/dates/date-only';
 import { CLAIM_FIRST_TEXT } from '@/lib/leads/unclaimed-contact';
-import { bookingDates } from '@/lib/tours/trip-days';
 import {
   Plus, X, Check, AlertTriangle, Phone, Mail,
   RefreshCw, ChevronLeft, ChevronRight, Users, ExternalLink,
@@ -23,7 +22,6 @@ interface Booking {
   tourist_email: string | null;
   tourist_phone: string | null;
   booking_date: string;
-  duration_days?: number | null;
   participants: number;
   final_price: string | null;
   currency: string;
@@ -312,7 +310,7 @@ export default function BookingsManagementClient() {
                 </h2>
                 <p className="text-sm text-[var(--text-secondary)] mt-1">
                   {confirmAction.booking.tourist_name ?? 'Турист'} · {confirmAction.booking.tour_title} ·{' '}
-                  {bookingDates(confirmAction.booking) ?? formatDateOnly(confirmAction.booking.booking_date)}
+                  {formatDateOnly(confirmAction.booking.booking_date)}
                 </p>
                 <p className="text-sm text-[var(--text-secondary)] mt-2">
                   {confirmAction.status === 'cancelled'
@@ -528,7 +526,7 @@ export default function BookingsManagementClient() {
                 {/* Date + Tour */}
                 <div>
                   <p className="text-xs font-semibold text-[var(--text-primary)]">
-                    {bookingDates(b) ?? formatDateOnly(b.booking_date, { day: 'numeric', month: 'short', year: 'numeric' })}
+                    {formatDateOnly(b.booking_date, { day: 'numeric', month: 'short', year: 'numeric' })}
                   </p>
                   <p className="text-xs text-[var(--text-muted)] truncate max-w-[160px]">{b.tour_title}</p>
                   {b.weather_alert_triggered && (
@@ -641,7 +639,7 @@ export default function BookingsManagementClient() {
             </div>
 
             <div className="grid grid-cols-2 gap-3 text-sm">
-              <div><span className="text-[var(--text-muted)] text-xs block">Дата тура</span>{bookingDates(detail) ?? formatDateOnly(detail.booking_date, { weekday: 'long', day: 'numeric', month: 'long' })}</div>
+              <div><span className="text-[var(--text-muted)] text-xs block">Дата тура</span>{formatDateOnly(detail.booking_date, { weekday: 'long', day: 'numeric', month: 'long' })}</div>
               <div><span className="text-[var(--text-muted)] text-xs block">Участников</span>{detail.participants} чел.</div>
               <div><span className="text-[var(--text-muted)] text-xs block">Турист</span>{detail.tourist_name || '—'}</div>
               <div><span className="text-[var(--text-muted)] text-xs block">Телефон</span>{detail.tourist_phone || '—'}</div>

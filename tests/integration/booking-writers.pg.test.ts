@@ -1222,67 +1222,6 @@ withPg('общая вставка и гейт брони на настоящем
     });
   });
 
-  describe('срок выбирает турист у тура с ценой «за день» (владелец 24.12)', () => {
-    async function addTour(unit: string): Promise<number> {
-      const t = await pool.query<{ id: string }>(
-        `INSERT INTO operator_tours (operator_id, title, base_price, price_unit, max_participants, season_start, season_end,
-                                     is_active, is_published, activity_type, difficulty)
-         VALUES ($1, 'Рыбалка на базе', 22000, $2, 4, '2099-01-15', '2099-03-20', TRUE, TRUE, 'fishing', 'easy')
-         RETURNING id::text AS id`,
-        [operatorId, unit],
-      );
-      return Number(t.rows[0]!.id);
-    }
-    const guest = {
-      touristName: 'Тест', touristPhone: '+70000000000', touristEmail: null, specialRequests: null,
-      createdVia: 'website', userId: null, pdConsent: null, referralCode: null,
-    };
-
-    it('четыре дня: сумма за все, заняты все', async () => {
-      const { reserveBooking } = await import('@/lib/bookings/reserve');
-      const tid = await addTour('per_day_per_person');
-      const done = await reserveBooking({ ...guest, tourId: tid, participants: 3, date: '2099-02-10', days: 4 });
-      expect(done.totalPrice).toBe(22000 * 3 * 4);
-      const row = async () => (await pool.query(
-        `SELECT booking_date::text AS start, end_date::text AS "end", duration_days AS days, final_price::int AS total
-           FROM operator_bookings WHERE id = $1`, [done.bookingId])).rows[0];
-      expect(await row()).toEqual({ start: '2099-02-10', end: '2099-02-13', days: 4, total: 264000 });
-
-      // Последний день занят тремя из четырёх: двоим отказ, одному — можно.
-      await expect(reserveBooking({ ...guest, tourId: tid, participants: 2, date: '2099-02-13' }))
-        .rejects.toMatchObject({ code: 'NO_SLOTS' });
-      await reserveBooking({ ...guest, tourId: tid, participants: 1, date: '2099-02-13', days: 2 });
-    });
-
-    it('список броней туриста называет срок поездки (ревью #4554)', async () => {
-      const { reserveBooking } = await import('@/lib/bookings/reserve');
-      const { GET } = await import('@/app/api/bookings/route');
-      const tid = await addTour('per_day_per_person');
-      const u = await pool.query<{ id: string }>(
-        `INSERT INTO users (email, name, password_hash, role) VALUES ('days-list@test.local', 'Гость', 'x', 'tourist') RETURNING id::text AS id`);
-      const userId = u.rows[0]!.id;
-      const long = await reserveBooking({ ...guest, userId, tourId: tid, participants: 1, date: '2099-02-20', days: 4 });
-      const res = await GET(new Request('http://l/api/bookings?limit=50', {
-        headers: { 'x-test-user': userId, 'x-test-role': 'tourist' },
-      }) as unknown as import('next/server').NextRequest);
-      expect(res.status).toBe(200);
-      const list = (await res.json()).data.bookings as Array<{ id: string; durationDays?: number }>;
-      expect(list.map((b) => [b.id, b.durationDays])).toEqual([[String(long.bookingId), 4]]);
-    });
-
-    it('последний день за сезоном и срок у обычного тура — отказ, брони нет', async () => {
-      const { reserveBooking } = await import('@/lib/bookings/reserve');
-      const day = await addTour('per_day_per_person');
-      const person = await addTour('per_person');
-      await expect(reserveBooking({ ...guest, tourId: day, participants: 1, date: '2099-03-19', days: 4 }))
-        .rejects.toMatchObject({ code: 'OUT_OF_SEASON' });
-      await expect(reserveBooking({ ...guest, tourId: person, participants: 1, date: '2099-02-10', days: 4 }))
-        .rejects.toMatchObject({ code: 'DAYS_FIXED' });
-      const left = await pool.query(`SELECT 1 FROM operator_bookings WHERE operator_tour_id = ANY($1::bigint[])`, [[day, person]]);
-      expect(left.rows).toEqual([]);
-    });
-  });
-
   /**
    * #3955: у тура нет цены — бронь не заводится с суммой 0 ₽. Раньше
    * `Number(null)` давал 0: в заявку и письмо туристу уходило «Сумма: 0 ₽».

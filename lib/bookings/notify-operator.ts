@@ -18,15 +18,12 @@ import { pool } from '@/lib/db-pool';
 import { reachForPartner } from '@/lib/partners/reach';
 import { notifyNewBooking, type OperatorDeliveryOutcome } from '@/lib/notifications/operator-booking';
 import { createUonRequest } from '@/lib/integrations/uon';
-import { tripDatesLabel } from '@/lib/tours/trip-days';
 
 export interface NewBookingForOperator {
   bookingId: number | string;
   operatorId: string;
   tourTitle: string;
   date: string;
-  /** Срок в днях, если турист выбрал больше одного. */
-  days?: number;
   participants: number;
   totalPrice: number;
   touristName: string;
@@ -67,7 +64,6 @@ export async function notifyOperatorOfNewBooking(b: NewBookingForOperator): Prom
         const uonId = await createUonRequest(op.uon_api_key, {
           tour_title:       b.tourTitle,
           booking_date:     b.date,
-          days:             b.days,
           participants:     b.participants,
           total_price:      b.totalPrice,
           tourist_name:     b.touristName,
@@ -94,7 +90,7 @@ export async function notifyOperatorOfNewBooking(b: NewBookingForOperator): Prom
       tourist_name:              b.touristName,
       tourist_phone:             b.touristPhone,
       tourist_email:             b.touristEmail ?? undefined,
-      booking_date:              b.days && b.days > 1 ? tripDatesLabel(b.date, b.days) : b.date,
+      booking_date:              b.date,
       participants:              b.participants,
       final_price:               b.totalPrice,
       operator_name:             op?.name ?? 'Оператор',

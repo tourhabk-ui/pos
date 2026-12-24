@@ -24,7 +24,6 @@ import { escapeLine } from '@/lib/text/escape-html';
 import { platformAcceptsPayments } from '@/lib/payments/accepting';
 import { recordFunnelEvent, visitorFromHeaders } from '@/lib/funnel/record';
 import type { BookingRejectReason } from '@/lib/funnel/steps';
-import { MAX_TRIP_DAYS, tripDatesLabel } from '@/lib/tours/trip-days';
 
 export const dynamic = 'force-dynamic';
 
@@ -49,8 +48,6 @@ const BookingSchema = z.object({
   tourist_phone:      z.string().min(10, 'Телефон слишком короткий').max(20),
   participants_count: z.number().min(1, 'Минимум 1 участник').max(100),
   booking_date:       z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Формат даты: YYYY-MM-DD'),
-  /** Срок в днях — у туров с ценой «за день» (lib/tours/trip-days). */
-  days:               z.coerce.number().int().min(1, 'Минимум 1 день').max(MAX_TRIP_DAYS, `Не больше ${MAX_TRIP_DAYS} дней`).optional(),
   special_requests:   z.string().max(2000).optional(),
   /**
    * Согласие на обработку ПД. У эндпоинта пять клиентов: форма тура, корзина,
@@ -149,9 +146,6 @@ export async function POST(req: NextRequest) {
   // Бронь линкуется к аккаунту сессии: по нему её находят «Мои поездки» и
   // рекомендации.
   const userId = String(session.user.userId);
-  const tripDays = data.days ?? 1;
-  /** Даты словами — для писем и сообщений, когда поездка дольше дня. */
-  const tripDates = tripDays > 1 ? tripDatesLabel(data.booking_date, tripDays) : null;
 
   // Что бронь прислала форма Ведара, решает сервер: токен выдан этому аккаунту
   // на этот тур и гасится здесь (#4477, lib/bookings/form-token). Нет токена —
@@ -162,9 +156,7 @@ export async function POST(req: NextRequest) {
   if (form === 'refused') {
     const draft = await draftDirectCall({
       tourId, date: data.booking_date, participants: data.participants_count,
-      name: data.tourist_name, phone: data.tourist_phone,
-      // У заявки-черновика поля срока нет — даты едут словами в пожеланиях.
-      comment: [tripDates && `Даты: ${tripDates}.`, data.special_requests].filter(Boolean).join(' ') || undefined,
+      name: data.tourist_name, phone: data.tourist_phone, comment: data.special_requests,
       isSelf: isSelfVisit(req.headers.get('cookie')),
     });
     if (draft.kind === 'failed') return bookingUnavailable();
@@ -203,7 +195,6 @@ export async function POST(req: NextRequest) {
       touristEmail:    data.tourist_email ?? null,
       participants:    data.participants_count,
       date:            data.booking_date,
-      days:            data.days ?? null,
       specialRequests: data.special_requests ?? '',
       createdVia:      'website',
       visitor,
@@ -220,11 +211,7 @@ export async function POST(req: NextRequest) {
     // 'confirmed', и оплата открывается на странице брони. Иначе — 'new',
     // как раньше (lib/bookings/auto-confirm). Токен формы погашен выше: вызов
     // без него досюда не доходит.
-    // Срок выбрал турист — подтверждает человек: автоподтверждение сверяет с
-    // расписанием день выезда, а не всю выбранную поездку.
-    const bookingStatus = tripDays > 1
-      ? 'new'
-      : await autoConfirmIfAllowed(result.bookingId, tourId, data.booking_date, { fromVedarForm: true });
+    const bookingStatus = await autoConfirmIfAllowed(result.bookingId, tourId, data.booking_date, { fromVedarForm: true });
     const autoConfirmed = bookingStatus === 'confirmed';
 
     // Турист узнаёт, что заявка дошла. Раньше уведомление шло только
@@ -251,7 +238,6 @@ export async function POST(req: NextRequest) {
       operatorId:      result.operatorId,
       tourTitle:       result.tourTitle,
       date:            data.booking_date,
-      days:            tripDays,
       participants:    data.participants_count,
       totalPrice:      result.totalPrice,
       touristName:     data.tourist_name,
@@ -281,7 +267,7 @@ export async function POST(req: NextRequest) {
           <h2>${autoConfirmed ? 'Заявка подтверждена оператором' : 'Заявка принята'}</h2>
           <p><strong>Номер заявки:</strong> ${result.bookingId}</p>
           <p><strong>Тур:</strong> ${escapeLine(String(result.tourTitle))}</p>
-          <p><strong>${tripDates ? 'Даты' : 'Дата'}:</strong> ${tripDates ?? data.booking_date}</p>
+          <p><strong>Дата:</strong> ${data.booking_date}</p>
           <p><strong>Участники:</strong> ${data.participants_count}</p>
           <p><strong>Сумма:</strong> ${result.totalPrice.toLocaleString('ru-RU')} ₽</p>
           ${autoConfirmed && !platformAcceptsPayments()

@@ -5,7 +5,6 @@ import Link from 'next/link';
 import { LoadingSpinner } from '@/components/admin/shared';
 import { Calendar, Users, ChevronDown, ChevronUp, Star, CalendarPlus, Ticket, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { useApiFetch } from '@/hooks/use-api-fetch';
-import { bookingDates } from '@/lib/tours/trip-days';
 import type { BookingWithDetails, BookingStatus } from '@/types/booking.types';
 
 type BookingsApiPayload = {
@@ -218,7 +217,7 @@ export default function BookingHistoryPageClient() {
                       <div className="flex items-center gap-4 text-sm text-[var(--text-secondary)]">
                         <span className="flex items-center gap-1">
                           <Calendar className="w-4 h-4" />
-                          {bookingDates({ booking_date: String(booking.date), duration_days: booking.durationDays }) ?? new Date(booking.date).toLocaleDateString('ru-RU')}
+                          {new Date(booking.date).toLocaleDateString('ru-RU')}
                         </span>
                         <span className="flex items-center gap-1">
                           <Users className="w-4 h-4" />

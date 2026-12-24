@@ -33,10 +33,6 @@ interface TourDateFieldProps {
   tourTitle?: string;
   value: string;
   onChange: (date: string) => void;
-  /** Срок в днях от `value` — у туров с ценой «за день» (lib/tours/trip-days). */
-  days?: number;
-  /** Есть — в календаре выбирают первый и последний день; новый первый день — срок 1. */
-  onRange?: (date: string, days: number) => void;
   /** name для ручного input (совместимость с формами) */
   inputName?: string;
   /** id ручного input — чтобы подпись поля владельца была с ним связана. */
@@ -78,7 +74,7 @@ function scrollToDatesLink(e: React.MouseEvent<HTMLAnchorElement>) {
 
 const MODE_BTN = 'inline-flex items-center min-h-[44px] text-sm text-[var(--ocean)] hover:underline';
 
-export default function TourDateField({ tourId, tourTitle, value, onChange, days, onRange, inputName = 'booking_date', inputId, invalid, seasonWindow = null, onCalendarState, calendar = true }: TourDateFieldProps) {
+export default function TourDateField({ tourId, tourTitle, value, onChange, inputName = 'booking_date', inputId, invalid, seasonWindow = null, onCalendarState, calendar = true }: TourDateFieldProps) {
   /**
    * calendar — календарь может показать даты; empty — их нет; failed — не
    * смогли загрузить (#3990); manual — так решил турист. При empty и failed
@@ -170,9 +166,7 @@ export default function TourDateField({ tourId, tourTitle, value, onChange, days
         offers={calendarOffers}
         onEmpty={handleEmpty}
         value={value}
-        days={days}
-        onRangeSelect={onRange}
-        onDateSelect={(date) => (onRange ? onRange(date, 1) : onChange(date))}
+        onDateSelect={(date) => onChange(date)}
         onDateClear={() => onChange('')}
         onLoadState={handleLoadState}
       />
