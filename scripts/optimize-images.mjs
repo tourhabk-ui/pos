@@ -74,12 +74,12 @@ const QUALITY = { 320: 70, 640: 72, 768: 73, 1280: 74 };
  * 24.12: герой главной — настоящие снимки (слово владельца «заменим фото на
  * главной, там рисованная картинка»). `vulkan-osenyu` — копия
  * marketplace/hero-marketplace.jpg в 1024 px: у исходника вариант 1280 весит
- * 254 КБ, и телефон с DPR 3 брал бы его. У `volcanoes` вариант 1280 лёгкий
- * (56 КБ), ему добавляется только 768.
+ * 254 КБ, и телефон с DPR 3 брал бы его. У `sunset-clouds` вариант 1280 лёгкий
+ * (27 КБ), ему добавляется только 768.
  */
 const NATIVE_WIDTH_FOR = new Set([
   '/images/hero/hero-light.jpeg', '/images/hero/hero-dark.jpeg',
-  '/images/hero/vulkan-osenyu.jpg', '/images/activities/volcanoes.jpg',
+  '/images/hero/vulkan-osenyu.jpg', '/images/gallery/sunset-clouds.jpg',
 ]);
 const HERO_MID_WIDTH = 768;
 /**

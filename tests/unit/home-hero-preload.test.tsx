@@ -89,7 +89,7 @@ describe('фото героя главной', () => {
 
   it('тёмная тема — своё фото, тоже WebP родной ширины', () => {
     const img = hero(DARK);
-    expect(img.getAttribute('src')).toBe('/images/activities/volcanoes.1280.webp');
+    expect(img.getAttribute('src')).toBe('/images/gallery/sunset-clouds.1280.webp');
     expect(img.getAttribute('srcset')).not.toMatch(/\.jpe?g/);
   });
 

@@ -25,11 +25,11 @@ import { photoSrc, photoSrcSet } from '@/lib/images/variant';
  */
 /**
  * Снимки героя по теме (слово владельца 24.12: рисованную картинку — на
- * настоящее фото). `position` держит вулкан в кадре при обрезке под телефон.
+ * настоящее фото). `position` держит вулканы в кадре при обрезке под телефон.
  */
 export const HERO_PHOTOS = {
   light: { src: '/images/hero/vulkan-osenyu.jpg', position: '50% 35%' },
-  dark: { src: '/images/activities/volcanoes.jpg', position: '60% 40%' },
+  dark: { src: '/images/gallery/sunset-clouds.jpg', position: '50% 80%' },
 } as const;
 
 export function HeroBackdrop({ src, position }: { src: string; position?: string }) {
