@@ -65,6 +65,45 @@ describe('правило: когда приписка нужна', () => {
     expect(asksHowToRequest(q)).toBe(false);
   });
 
+  // Выгрузка диалогов A2A 24.12: приписка ушла агенту, который написал «I am not booking anything».
+  it.each([
+    'I am not booking anything, just tell me the weather on Avacha.',
+    "I'm not booking anything now. What is the forecast?",
+    'No booking needed, what is the volcano status?',
+    "We don't want to book, only the forecast please.",
+    "I don't need a reservation, what is the weather?",
+    'We are never going to book, just curious about the route.',
+    'Without booking: what is the weather?',
+    'Я ничего не бронирую, скажи погоду.',
+    'Без брони: какая погода?',
+    'Я не буду бронировать, какая высота?',
+    'Мы не хотим бронировать, только прогноз.',
+    'Не собираюсь оставлять заявку, какая погода?',
+    'Не нужно оформлять заявку, только погода.',
+    'Не планируем бронировать, расскажи про маршрут.',
+    '我不预订，只想知道天气。',
+    '不用报名，天气怎么样？',
+    '没有预约，天气如何？',
+  ])('о заявке сказано с отказом — это не вопрос о заявке: %s', (q) => {
+    expect(asksHowToRequest(q)).toBe(false);
+  });
+
+  it.each([
+    'Not booking yet. How do I book later?',
+    'Я пока не бронирую. А как потом забронировать?',
+    'Нельзя ли забронировать тур?',
+    'Не подскажете, как забронировать?',
+    'Не могу забронировать, как это сделать?',
+    'Не знаю, как оставить заявку',
+    "Why can't I book this tour?",
+    'Is it not possible to book for July?',
+    'I could not book online, how do I place a request?',
+    'Можно забронировать без предоплаты?',
+    '不知道怎么预订',
+  ])('помеха или второй вопрос — заявка всё ещё спрошена: %s', (q) => {
+    expect(asksHowToRequest(q)).toBe(true);
+  });
+
   it('язык приписки — по письменности вопроса', () => {
     expect([noteLanguage('Как забронировать?'), noteLanguage('How to book?'), noteLanguage('怎么预订？'), noteLanguage('预订 Avacha tour')])
       .toEqual(['ru', 'en', 'zh', 'zh']);
@@ -126,6 +165,13 @@ describe('ответ агенту в A2A', () => {
   it('вопрос не о заявке — ответ без приписки', async () => {
     waterfall.mockResolvedValue({ content: 'На Горелом ясно, ветер слабый.', provider: 'test' });
     const out = await answerAgentMessage('Какая погода на Горелом?', []);
+    expect(out.ok).toBe(true);
+    for (const text of Object.values(REQUEST_NEEDS_NOTE)) expect(out.text).not.toContain(text);
+  });
+
+  it('агент написал, что ничего не бронирует, — служебной приписки в ответе нет (выгрузка 24.12)', async () => {
+    waterfall.mockResolvedValue({ content: 'Clear on Avacha, light wind.', provider: 'test' });
+    const out = await answerAgentMessage('I am not booking anything, just tell me the weather on Avacha.', []);
     expect(out.ok).toBe(true);
     for (const text of Object.values(REQUEST_NEEDS_NOTE)) expect(out.text).not.toContain(text);
   });

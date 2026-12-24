@@ -24,9 +24,27 @@ const ASKS_RU = /заброниров|бронир|брон[ьи]|(остав|о
 const ASKS_EN = /\b(book|booking|bookings|reserve|reservation|sign\s+(me|us|them)\s+up|(place|make|submit|create|send)\s+(a|an|the)\s+(booking|reservation|request|order))\b/i;
 const ASKS_ZH = /预订|预定|订票|下单|报名|预约/;
 
+/**
+ * «Я ничего не бронирую», «I am not booking anything», «不预订» — о заявке сказано с отрицанием. Выгрузка диалогов A2A
+ * 24.12: приписка о заявке ушла агенту, который прямо написал, что ничего не бронирует, а спрашивал о погоде.
+ * Отрицание — отказ от заявки («не буду», «не хочу», «без брони»), а не помеха: «не могу забронировать, как это сделать?»
+ * и «нельзя ли забронировать?» остаются вопросами о заявке.
+ */
+const ASK_WORD_RU = '(?:заброниров|бронир|брон[ьи]|(?:остав|оформ|пода|отправ|созда)[а-яё]*\\s+заявк|заявк|запис)';
+const DENIES_RU = new RegExp(`(?<![а-яё])(?:(?:ничего\\s+)?не\\s+(?:(?:буду|будем|хочу|хотим|собираюсь|собираемся|планирую|планируем|надо|нужно|нужна|нужны)\\s+)?|без\\s+)${ASK_WORD_RU}`, 'gi');
+const ASK_WORD_EN = '(?:book(?:ing|ings)?|reserv\\w*|sign(?:ing)?\\s+(?:me|us|them)\\s+up|(?:plac|mak|submit|creat|send)\\w*\\s+(?:a|an|the|any)\\s+(?:booking|reservation|request|order))';
+const DENIES_EN = new RegExp(`(?:\\b(?:not|no|never|without)|n't)\\s+(?:(?:want(?:ing)?|going|planning|plan|need(?:ing)?|intend(?:ing)?|looking|trying)\\s+(?:to\\s+)?|(?:a|any|to)\\s+)*${ASK_WORD_EN}\\b`, 'gi');
+const DENIES_ZH = /(?:不|没有?|无需|不用|不要|不想|不打算)(?:预订|预定|订票|下单|报名|预约)/g;
+
+/** Слова о заявке с вырезанными отрицаниями: что осталось — настоящий вопрос. */
+function withoutDenied(question: string): string {
+  return question.replace(DENIES_RU, ' ').replace(DENIES_EN, ' ').replace(DENIES_ZH, ' ');
+}
+
 /** Агент спрашивает, как забронировать или оставить заявку. */
 export function asksHowToRequest(question: string): boolean {
-  return ASKS_RU.test(question) || ASKS_EN.test(question) || ASKS_ZH.test(question);
+  const asked = withoutDenied(question);
+  return ASKS_RU.test(asked) || ASKS_EN.test(asked) || ASKS_ZH.test(asked);
 }
 
 const HAS_CONSENT = /consent|согласи|同意/i;
