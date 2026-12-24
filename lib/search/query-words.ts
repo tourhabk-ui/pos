@@ -157,8 +157,13 @@ const ROUTE_NOISE: ReadonlySet<string> = new Set([
   'route', 'routes', 'trail', 'trails', 'track',
 ]);
 
-/** Окончания, после снятия которых у короткого слова остаётся корень из трёх букв. */
-const SHORT_WORD = /^([а-я]{3})(?:ами|ями|ый|ий|ой|ей|ая|яя|ое|ее|ые|ие|ом|ем|ам|ям|ах|ях|ов|ья|[аяуюыиеоьй])?$/;
+/**
+ * Падежные окончания коротких слов — один список на запрос и на имя: «гора»
+ * сводится к «гор» и находит «Горы», но не «Город».
+ */
+const ENDINGS = 'ами|ями|ый|ий|ой|ей|ая|яя|ое|ее|ые|ие|ом|ем|ам|ям|ах|ях|ов|ья|[аяуюыиеоьй]';
+/** Короткое слово: корень из трёх букв и, может быть, окончание. */
+const SHORT_WORD = new RegExp(`^([а-я]{3})(?:${ENDINGS})?$`);
 
 /**
  * Основа для поиска, где совпасть обязано каждое слово. Отличия от `stemRu`:
@@ -184,26 +189,30 @@ const EDGE = '[^а-яa-z0-9]';
 function stemPattern(stem: string): string {
   const start = `(^|${EDGE})${stem}`;
   if (stem.length > 3 || SHORT_STEMS[stem] === 'prefix' || !CYRILLIC.test(stem)) return start;
-  return `${start}([аеиоуыэюяйь][а-я]{0,2})?($|${EDGE})`;
+  return `${start}(${ENDINGS})?($|${EDGE})`;
 }
 
 /**
- * Слова запроса ГРУППАМИ регулярок PostgreSQL: внутри группы — варианты одного слова (английское
- * даёт несколько русских основ), между группами — разные слова. Нужны там,
+ * Слова запроса ГРУППАМИ регулярок PostgreSQL: внутри группы — варианты одного
+ * слова (английское даёт несколько русских основ), между группами — разные
+ * слова. Нужны там,
  * где совпасть обязано КАЖДОЕ слово: `searchTerms` варианты перевода и разные
  * слова не различает. Служебные слова и «маршрут» отбрасываются; значимых не
  * осталось — пусто, ищется только вся строка. Слов больше MAX_TERMS — тоже
  * пусто: отброшенный хвост выдал бы неполное совпадение за полное.
+ * Последнее слово ищется и началом слова как набрано: поля ищут по мере
+ * набора, и «массив Вач» обязан находить «массив Вачкажец».
  */
 export function requiredTermGroups(query: string): string[][] {
   const raw = query.toLowerCase().replace(/ё/g, 'е').split(/[^a-zа-я0-9]+/).filter((w) => w.length >= 2);
   const groups: string[][] = [];
-  for (const w of raw) {
+  for (const [i, w] of raw.entries()) {
     if (QUERY_STOP_WORDS.has(w) || ROUTE_NOISE.has(w)) continue;
     let group: readonly string[] = [w];
     if (CYRILLIC.test(w)) group = [requiredStem(w)];
     else if (LATIN.test(w)) group = translateEn(w) ?? [w];
     const patterns = group.map(stemPattern);
+    if (i === raw.length - 1 && CYRILLIC.test(w)) patterns.push(`(^|${EDGE})${w}`);
     if (!groups.some((g) => g.join() === patterns.join())) groups.push(patterns);
   }
   return groups.length > MAX_TERMS ? [] : groups;
