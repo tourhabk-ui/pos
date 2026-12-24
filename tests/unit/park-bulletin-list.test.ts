@@ -172,6 +172,12 @@ describe('корень парка в имени маршрута — не наз
     expect(detectParkReopening('Маршруты «Природного парка Налычево» открыты.', at)?.parks).toEqual(['nalychevo']);
     expect(detectParkReopening('Маршруты парка «Южно-Камчатский» открыты.', at)?.parks).toEqual(['yuzhno-kamchatsky']);
   });
+
+  it('имя территории со словом её рода в кавычках — тоже парк, а не маршрут (Bugbot #4569)', () => {
+    expect(detectParkReopening('Маршруты «Кроноцкого заповедника» открыты.', at)?.parks).toEqual(['kronotsky']);
+    expect(detectParkReopening('Маршруты национального парка «Командорские острова» открыты.', at)?.parks).toEqual(['komandorskiy']);
+    expect(detectParkPartialOpening('Открыта часть маршрутов: «памятник природы Вачкажец»', at)?.parks).toEqual(['vachkazhets']);
+  });
 });
 
 describe('какая строка открытия — «часть маршрутов»', () => {
