@@ -59,9 +59,9 @@ const stemsOf = (query: string): string[] =>
 
 function eventLine(e: SportEvent): string {
   const time = e.end && e.end > e.start ? `${e.start}–${e.end}` : `с ${e.start}`;
-  const venue = [e.venue, e.venueNote?.replace(/\s+/g, ' ').slice(0, 200)].filter(Boolean).join(', ') || 'место источник не назвал';
+  const venue = [e.venue, e.venueNote].flatMap((v) => (v ? [v.replace(/\s+/g, ' ').slice(0, 200)] : [])).join(', ') || 'место источник не назвал';
   return [
-    `• ${time} — ${e.title} (${e.sport})`,
+    `• ${time} — ${e.title} (${e.sport.slice(0, 100)})`,
     venue,
     e.fee ? FEE_WORDS[e.fee] : 'условия участия источник не назвал',
     ...(e.forSvoFamilies ? ['метка источника: детям из семей СВО'] : []),
@@ -103,7 +103,8 @@ export function eventsText(read: SportEventsRead, args: EventsArgs, now: Date): 
   const head = `Спортивные события Камчатки по открытым данным sport41.ru (${EVENTS_PAGE_URL}). Время камчатское, сегодня ${today}. ${
     read.stale ? `Источник сейчас не отвечает, список прочитан ${stamp} и мог устареть.` : `Прочитано ${stamp}.`}`;
   const period = to === null ? `с ${dayWords(from)}` : from === to ? `на ${dayWords(from)}` : `с ${dayWords(from)} по ${dayWords(to)}`;
-  const beyond = read.until && (to ?? from) > read.until
+  // Без последнего дня период открыт и всегда уходит за край списка источника.
+  const beyond = read.until && (to === null || to > read.until)
     ? [`Список источника — по ${dayWords(read.until)}: о более поздних днях данных пока нет.`] : [];
   const tail = [...beyond, SCOPE_NOTE];
 
@@ -114,20 +115,21 @@ export function eventsText(read: SportEventsRead, args: EventsArgs, now: Date): 
     if (until && from > until) {
       return [head, `Расписания ${period} у источника ещё нет: список — по ${dayWords(until)}. Есть ли события в эти дни, пока неизвестно.`, SCOPE_NOTE].join('\n');
     }
-    const known = until && to && to > until ? `с ${dayWords(from)} по ${dayWords(until)}` : period;
+    const known = until && (to === null || to > until) ? `с ${dayWords(from)} по ${dayWords(until)}` : period;
     return [head, `В этом списке ${known} событий нет.`, ...tail].join('\n');
   }
 
   const affordable = isFreeOnly(args.free) ? inPeriod.filter((e) => e.fee === 'free') : inPeriod;
   // Частично платные бесплатными не называются — как на /events; о них сказано отдельно.
-  const mixed = isFreeOnly(args.free) ? inPeriod.filter((e) => e.fee === 'mixed').length : 0;
+  const query = args.query?.trim();
+  const wanted = (e: SportEvent): boolean => !query || matchesQuery(e, stemsOf(query));
+  const mixed = isFreeOnly(args.free) ? inPeriod.filter((e) => e.fee === 'mixed' && wanted(e)).length : 0;
   const mixedNote = mixed > 0 ? [`Ещё событий, где участие частью платное: ${mixed} — их покажет вызов без free.`] : [];
   if (affordable.length === 0) {
-    return [head, `Бесплатных событий в этом списке ${period} нет; всего событий на эти дни — ${inPeriod.length}, их покажет вызов без free.`, ...mixedNote, ...tail].join('\n');
+    return [head, `Бесплатных событий в этом списке ${period} нет; всего событий на эти дни — ${inPeriod.length}, их покажет вызов без free и query.`, ...mixedNote, ...tail].join('\n');
   }
 
-  const query = args.query?.trim();
-  const hits = query ? affordable.filter((e) => matchesQuery(e, stemsOf(query))) : affordable;
+  const hits = affordable.filter(wanted);
   const chosen = hits.length > 0 ? hits : affordable;
   const shown = chosen.slice(0, EVENTS_SHOWN);
   return [

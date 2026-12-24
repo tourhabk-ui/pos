@@ -56,6 +56,7 @@ describe('что отвечает get_events', () => {
     const mixed = ask({ free: 'true' }, [...ALL, row({ id: 13, title: 'Фестиваль спорта', fee: 'mixed' })]);
     expect(mixed).not.toContain('Фестиваль спорта');
     expect(mixed).toContain('частью платное: 1');
+    expect(ask({ free: 'true', query: 'лыжи' }, [...ALL, row({ id: 13, title: 'Фестиваль спорта', fee: 'mixed' })])).not.toContain('частью платное');
     expect(ask({ free: 'true', date_from: '2026-12-26' })).toMatch(/Бесплатных событий .* нет; всего событий на эти дни — 1/);
   });
 
@@ -69,6 +70,10 @@ describe('что отвечает get_events', () => {
     const partly = ask({ date_from: '2027-01-30', date_to: '2027-02-05' });
     expect(partly).toMatch(/по [^.]*31 января 2027[^.]*\. событий нет/);
     expect(partly).toContain('о более поздних днях данных пока нет');
+    // Без дат: в списке пусто — «нет» только до последнего дня списка.
+    const open = ask({}, [ALL[0]]);
+    expect(open).toMatch(/по [^.]*31 января 2027[^.]*\. событий нет/);
+    expect(open).toContain('о более поздних днях данных пока нет');
     const empty = ask({ date_from: '2026-12-28' });
     expect(empty).toContain('событий нет');
     expect(empty).not.toContain('о более поздних днях');
