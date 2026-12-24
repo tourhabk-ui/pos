@@ -217,6 +217,9 @@ export function requiredTermGroups(query: string): string[][] {
     if (CYRILLIC.test(w)) group = [requiredStem(w)];
     else if (LATIN.test(w)) group = translateEn(w) ?? [w];
     const patterns = group.map(stemPattern);
+    // «Вадим», «Конев» лишь похожи на корень с окончанием: у короткого слова
+    // корнем считается и оно само, целиком.
+    if (SHORT_WORD.test(w)) patterns.push(`(^|${EDGE})${w}(${ENDINGS})?($|${EDGE})`);
     if (i === raw.length - 1 && CYRILLIC.test(w)) patterns.push(`(^|${EDGE})${w}`);
     if (!groups.some((g) => g.join() === patterns.join())) groups.push(patterns);
   }
