@@ -68,6 +68,10 @@ const CLOSURE_RE = new RegExp(
     // с `закрыт[ыао]?\b` не совпадало никогда — строка уходила дорожной веткой.
     '(?:посещени[ея]|маршрут[а-яё]*|доступ)[\\s\\S]{0,60}?(?:приостановлен|временно\\s+закрыт|закрыт[ыао]?(?![а-яё])|запрещ[её]н)',
     'временно\\s+закрыл[аи]?\\s+(?:туристическ[а-яё]*\\s+)?маршрут',
+    // «Закрыты природные парки: «Вилючинский»» — список сводки турпортала
+    // (19.12 и 24.12, #4566): закрыт парк, слова «маршрут» в строке нет.
+    // «Парковка» и «парковый» сюда не попадают: граница слова явная.
+    '(?:^|[^а-яё])закрыт[ыао]?\\s+(?:природн[а-яё]*\\s+)?парк(?:и|а|ов)?(?![а-яё])',
   ].join('|'),
 );
 
@@ -350,6 +354,61 @@ export interface ParkReopening {
   parks: string[];
 }
 
+/** «Часть маршрутов», «часть троп» — открыто не всё. */
+const PART_OF_ROUTES_RE = /(?:^|[^а-яё])часть\s+(?:[а-яё]+\s+){0,2}(?:маршрутов|троп)(?![а-яё])/;
+/** Глагол открытия при «части маршрутов»: настоящее или прошедшее, без будущего. */
+const PART_OPEN_VERB_RE = /(?:^|[^а-яё])(?:открыт[аоы]?|открыл[аио]?|открыл(?:ся|ась|ось|ись)|доступн[аоы])(?![а-яё])/;
+
+/** Имя в кавычках — парк справочника или сама сеть парков, а не маршрут. */
+function quotedIsPark(name: string): boolean {
+  const lower = name.trim().toLowerCase();
+  return /^вулканы\s+камчатки$/.test(lower) || parksNamedIn(`«${lower}»`).length > 0;
+}
+
+/** В предложении есть имя в кавычках, которое не парк: названы маршруты. */
+function namesRoutesInQuotes(sentence: string): boolean {
+  return [...sentence.matchAll(QUOTED_NAME_G)].some((m) => !quotedIsPark(m[1] ?? m[2] ?? m[3] ?? ''));
+}
+const QUOTED_NAME_G = /«([^«»]{1,200})»|„([^„“”]{1,200})[“”]|"([^"]{1,200})"/g;
+
+/**
+ * Открыта ЧАСТЬ маршрутов парка (сводка турпортала 24.12, #4566): «Открыта
+ * часть маршрутов в природных парках: «Быстринский»». Это не открытие парка:
+ * какие маршруты открыты, строка не говорит, и место парка от неё не
+ * зеленеет. Но и прежнее закрытие она отменяет: парк больше не закрыт
+ * целиком. Вывод «не знаю» (markParkStatusUnknown) называет такому парку
+ * «открыта часть маршрутов, какие — не названо».
+ *
+ * Строгость та же, что у открытия парка: судится предложение, парк назван в
+ * нём же, закрытие в тексте — отказ целиком (смешанное решается в пользу
+ * закрытия), слова из NOT_OPENING_RE снимают предложение.
+ */
+export function detectParkPartialOpening(text: string, publishedAt?: Date): ParkReopening | null {
+  const lower = text.toLowerCase();
+  if (!PART_OF_ROUTES_RE.test(lower)) return null;
+  if (CLOSURE_RE.test(lower) || ANY_CLOSURE_WORD_RE.test(lower.replace(OPEN_CLOSE_PAIR_G, ' '))) return null;
+  const opened: string[] = [];
+  // Двоеточие и точка с запятой списка — не граница: «…в природных парках:
+  // «Налычево»; «Быстринский»» — одно предложение.
+  for (const chunk of lower.split(/(?<=[!?\n])|(?<=\.)(?!\d)/)) {
+    const sentence = chunk.trim();
+    if (!sentence || /\?$/.test(sentence)) continue;
+    if (!PART_OF_ROUTES_RE.test(sentence) || !PART_OPEN_VERB_RE.test(sentence)) continue;
+    const parks = parksNamedIn(sentence);
+    if (parks.length === 0) continue;
+    if (NOT_OPENING_RE.test(sentence.replace(QUOTED_G, ' '))) continue;
+    if (monthWithoutDay(sentence)) continue;
+    if (openingNotNow(sentence, publishedAt)) continue;
+    for (const slug of parks) if (!opened.includes(slug)) opened.push(slug);
+  }
+  return opened.length > 0 ? { parks: opened } : null;
+}
+
+/** Строка открытия из ленты говорит о части маршрутов, а не о парке целиком. */
+export function isPartialOpeningText(text: string): boolean {
+  return PART_OF_ROUTES_RE.test(text.toLowerCase());
+}
+
 /**
  * Открытие парка в тексте или null. `publishedAt` нужен оборотам «с 1 декабря
  * открыты»: без него такое открытие не засчитывается.
@@ -376,6 +435,11 @@ export function detectParkReopening(text: string, publishedAt?: Date): ParkReope
     if (!OPEN_NOW_RE.test(sentence)) continue;
     if (NOT_OPENING_RE.test(sentence)) continue;
     if (parks.length > 1 && ONLY_RE.test(sentence)) continue;
+    // Открыта часть маршрутов или названы сами маршруты в кавычках («в парке
+    // доступны маршруты «Озеро Галямаки», «Вулкашики»», объявление 24.12,
+    // #4566) — открыто не всё, и парк целиком от этого не открыт.
+    if (PART_OF_ROUTES_RE.test(sentence)) continue;
+    if (namesRoutesInQuotes(sentence)) continue;
     if (monthWithoutDay(sentence)) continue;
     if (openingNotNow(sentence, publishedAt)) continue;
     for (const slug of parks) if (!opened.includes(slug)) opened.push(slug);

@@ -2598,6 +2598,11 @@ withPg('кого накрывает предупреждение', () => {
       { slug: 'a2-u-manual', name: 'Природный парк «Ручной»', term: 'Ручной' },
       { slug: 'a2-u-twice', name: 'Природный парк «Двойной»', term: 'Двойной' },
       { slug: 'a2-u-rejected', name: 'Природный парк «Отклонённый»', term: 'Отклонённый' },
+      { slug: 'a2-p-part', name: 'Природный парк «Частичный»', term: 'Частичный' },
+      { slug: 'a2-p-mixed', name: 'Природный парк «Смешанный»', term: 'Смешанный' },
+      { slug: 'a2-p-full', name: 'Природный парк «Полный»', term: 'Полный' },
+      { slug: 'a2-p-older', name: 'Природный парк «Ранний»', term: 'Ранний' },
+      { slug: 'a2-p-held', name: 'Природный парк «Удержанный»', term: 'Удержанный' },
     ];
     const SEASON_PLACE = { id: 'Природный парк Сезонный (тест)', ark: 'c0000000-0000-4000-8000-0000000000a1', lat: 53.30, lng: 158.80 };
     const ROAD_PLACE = { id: 'Дорожная развилка (тест)', ark: 'c0000000-0000-4000-8000-0000000000a2', lat: 53.70, lng: 158.40 };
@@ -2884,6 +2889,65 @@ withPg('кого накрывает предупреждение', () => {
       expect((await markParkStatusUnknown(q, ledger)).unknown).not.toContain('a2-u-rejected');
       expect((await rejectParkReopening(q, late, ledger)).rejected).toBe(true);
       expect((await markParkStatusUnknown(q, ledger)).unknown).toContain('a2-u-rejected');
+    }, 30_000);
+
+    it('«открыта часть маршрутов» (#4566): прежнее закрытие снято, место не зелёное — «не знаю» называет часть маршрутов', async () => {
+      const part = (term: string) => `Открыта часть маршрутов в природных парках: «${term}»`;
+      const closed = (term: string) => `Закрыты природные парки: «${term}»`;
+      // Сводка 19.12 закрыла парк, сводка 24.12 назвала открытой часть маршрутов.
+      const oldClosure = await alertRow({ type: 'park_closure', externalId: feedId('pt1'), parks: ['a2-p-part'], title: closed('Частичный'), ageHours: HOURS(5), leftHours: HOURS(2) });
+      const partial = await alertRow({ type: 'park_reopening', externalId: 'visitkamchatka/2026-12-24/oa2pt1', parks: ['a2-p-part'], title: part('Частичный'), ageHours: 3 });
+      // Парк в обоих списках одной сводки: закрытие того же часа сильнее.
+      const sameDay = await alertRow({ type: 'park_closure', externalId: feedId('pt2'), parks: ['a2-p-mixed'], title: closed('Смешанный'), ageHours: 3, leftHours: HOURS(7) });
+      const mixedPart = await alertRow({ type: 'park_reopening', externalId: 'visitkamchatka/2026-12-24/oa2pt2', parks: ['a2-p-mixed'], title: part('Смешанный'), ageHours: 3 });
+      // Обе строки — из одного поста: время публикации у них одно и то же.
+      await pool.query(
+        `UPDATE external_alerts o SET created_at = c.created_at, last_published_at = c.last_published_at
+           FROM external_alerts c WHERE o.id::text = $1 AND c.id::text = $2`, [mixedPart, sameDay],
+      );
+      // После «части маршрутов» пришло открытие парка целиком: парк известен.
+      await alertRow({ type: 'park_reopening', externalId: 'visitkamchatka/2026-12-20/oa2pt3', parks: ['a2-p-full'], title: part('Полный'), ageHours: HOURS(4) });
+      await alertRow({ type: 'park_reopening', externalId: 'visitkamchatka/2026-12-24/oa2pt4', parks: ['a2-p-full'], title: 'Маршруты парка «Полный» открыты', ageHours: 3 });
+      // «Часть маршрутов» старше сезонного закрытия: основание — закрытие.
+      await alertRow({ type: 'park_reopening', externalId: 'visitkamchatka/2026-11-20/oa2pt5', parks: ['a2-p-older'], title: part('Ранний'), ageHours: HOURS(30) });
+      await alertRow({ type: 'park_closure', externalId: feedId('pt6'), parks: ['a2-p-older'], title: 'Маршруты природного парка «Ранний» закрыты на период межсезонья', ageHours: HOURS(25), leftHours: -HOURS(4) });
+
+      const passed = await applyParkReopenings(q, ledger);
+      expect(passed.changed_ids).toContain(oldClosure);
+      expect(passed.changed_ids).not.toContain(sameDay);
+      expect(await state(oldClosure)).toMatchObject({ live: false, ended_by: 'reopening' });
+      expect(await state(sameDay)).toMatchObject({ parks: ['a2-p-mixed'], live: true, ended_by: null });
+
+      const res = await markParkStatusUnknown(q, ledger);
+      expect(res.unknown).toContain('a2-p-part');
+      expect(res.unknown).toContain('a2-p-older');
+      expect(res.unknown).not.toContain('a2-p-mixed');
+      expect(res.unknown).not.toContain('a2-p-full');
+
+      const row = async (slug: string) => (await pool.query<{ alert_type: string; severity: number; title: string; description: string; parks: string[]; live: boolean; same_base: boolean | null }>(
+        `SELECT u.alert_type, u.severity::int AS severity, u.title, u.description, u.affected_parks AS parks,
+                u.expires_at > (NOW() AT TIME ZONE 'UTC') AS live,
+                (SELECT u.created_at = b.created_at FROM external_alerts b WHERE b.id::text = $2) AS same_base
+           FROM external_alerts u WHERE u.external_id = $1`, [`park-unknown/${slug}`, partial],
+      )).rows[0];
+      const u = (await row('a2-p-part'))!;
+      expect(u).toMatchObject({ alert_type: 'park_status_unknown', severity: 1, parks: ['a2-p-part'], live: true, same_base: true });
+      expect(u.title).toMatch(/^Парк «Частичный»: открыта часть маршрутов, какие — сводка от \d{2}\.\d{2} не называет$/);
+      expect(u.title).not.toMatch(/закрыт/i);
+      expect(u.description).toMatch(/Открыт ли маршрут к этому месту, Ведар не знает\. Перед выходом уточните у дирекции парка\./);
+      expect((await row('a2-p-older'))!.title).toMatch(/^Статус парка «Ранний» не известен: последняя сезонная сводка от/);
+      expect(await row('a2-p-mixed')).toBeUndefined();
+      expect(await row('a2-p-full')).toBeUndefined();
+
+      // Основание то же, а строку снял администратор — снова не выводится.
+      await pool.query(`UPDATE external_alerts SET expires_at = (NOW() AT TIME ZONE 'UTC'), ended_by = 'admin' WHERE external_id = 'park-unknown/a2-p-part'`);
+      const held = await markParkStatusUnknown(q, ledger);
+      expect(held.held_by_admin).toContain('a2-p-part');
+      expect(held.unknown).not.toContain('a2-p-part');
+
+      // Сводку «часть маршрутов» отклонили: закрытие 19.12 возвращается.
+      expect((await rejectParkReopening(q, partial, ledger)).restored_ids).toContain(oldClosure);
+      expect(await state(oldClosure)).toMatchObject({ parks: ['a2-p-part'], live: true, ended_by: null });
     }, 30_000);
 
     it('более поздняя сводка о закрытии между чтением и записью прохода — парк не снимается (сверка основания)', async () => {

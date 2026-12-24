@@ -8,7 +8,7 @@
  *   affected_zones: ['avachinsky','northern','eastern','western']
  */
 
-import { detectParkClosure, detectParkReopening, detectParkRouteOpening, parkClosureHours, parkRouteOpeningTitle, PARK_CLOSURE_DEFAULT_HOURS } from '@/lib/safety/park-closure';
+import { detectParkClosure, detectParkReopening, detectParkPartialOpening, detectParkRouteOpening, parkClosureHours, parkRouteOpeningTitle, PARK_CLOSURE_DEFAULT_HOURS } from '@/lib/safety/park-closure';
 import { withoutOpeningScheduleTerms } from '@/lib/safety/schedule-terms';
 import { LIMITED_VISIBILITY_RE, PAST_CLOSURE_RE, withoutPastClosure } from '@/lib/safety/past-closure';
 import { query } from '@/lib/database';
@@ -2115,13 +2115,33 @@ function gluingKeeps(top: SeismicEvent | null, line: SeismicEvent | null, glued:
  * восклицательным знаком «Все маршруты „Налычево“ закрыты…»). Пустая строка и заголовок раздела
  * продолжение обрывают.
  */
+/**
+ * Заголовок списка парков (сводки турпортала 19.12 и 24.12, #4566):
+ * «Закрыты природные парки:», «Открыта часть маршрутов в природных парках:».
+ * Сами парки стоят ниже, каждый своей строкой и одним названием в кавычках.
+ * Поодиночке такая строка — ни закрытие, ни открытие: в ней нет глагола, и
+ * она короче пункта. Обе сводки дали вулканы и дороги и ни одного парка, а
+ * места парков стояли «статус не известен: последняя сводка от 20.11».
+ *
+ * Заголовок раздела «Природные парки:» сюда не входит: под ним строка несёт
+ * своё сказуемое («„Налычево“ — маршруты закрыты»), и ей возвращается только
+ * слово «парк».
+ */
+function isParkListHeader(line: string): boolean {
+  return /^[^.!?]{3,80}:$/.test(line)
+    && /природн[а-яё]*\s+парк/i.test(line)
+    && !/^природн[а-яё]*\s+парк/i.test(line);
+}
+
 export function minturSummaryItems(text: string): string[] {
   const lines = text.split('\n').map((raw) => ({
     marker: /^[^\p{L}\p{N}«„"\s]+/u.exec(raw.trimStart())?.[0] ?? '',
     // Кавычку перед названием оставляем: «„Налычево“ и …» без неё читается обрывком.
     line: raw.replace(/^[^\p{L}\p{N}«„"]+/u, '').trim(),
   }));
-  const isHeader = (line: string) => /^[^.!?]{3,40}:$/.test(line);
+  // Заголовок списка парков длиннее обычного заголовка раздела: «Открыта
+  // часть маршрутов в природных парках:» — 43 знака (сводка 24.12, #4566).
+  const isHeader = (line: string) => /^[^.!?]{3,40}:$/.test(line) || isParkListHeader(line);
   const plain = (i: number) => i < lines.length && lines[i].line !== '' && lines[i].marker === '' && !isHeader(lines[i].line);
   const continued = new Set<number>();
   for (let i = 1; i < lines.length; i++) {
@@ -2137,6 +2157,8 @@ export function minturSummaryItems(text: string): string[] {
 
   const out: string[] = [];
   let parks = false;
+  // Заголовок списка парков, чьи пункты — одни названия (#4566).
+  let parkList: string | null = null;
   // Пункт, к которому идёт продолжение: только что записанный.
   let openItem = false;
   lines.forEach(({ line }, i) => {
@@ -2146,8 +2168,20 @@ export function minturSummaryItems(text: string): string[] {
     }
     if (isHeader(line)) {
       parks = /^природн[а-яё]*\s+парк/i.test(line);
+      parkList = isParkListHeader(line) ? line : null;
       openItem = false;
       return;
+    }
+    if (parkList !== null) {
+      // Пункт списка — строка, начатая названием в кавычках. Ей возвращаются
+      // слова её заголовка: «Закрыты природные парки: «Вилючинский»». Первая
+      // строка без названия список кончает.
+      if (/^[«„"]/u.test(line)) {
+        out.push(`${parkList} ${line.replace(/[;,.]\s*$/, '')}`);
+        openItem = true;
+        return;
+      }
+      parkList = null;
     }
     if (continued.has(i) && openItem) {
       out[out.length - 1] = `${out[out.length - 1]} ${line}`;
@@ -3132,9 +3166,14 @@ export function classifyMchsItem(
   // даты (ingestMaxItems подставляет «сейчас»): открытие оттуда погасило бы
   // более позднее закрытие датой нашего чтения (ревью 06.11). Пропущенное
   // открытие держит место красным, ложное — делает зелёным.
+  // «Открыта часть маршрутов» (сводка 24.12, #4566) — та же улика открытия:
+  // более раннее закрытие парка она снимает, а место от неё не зеленеет —
+  // вывод «не знаю» (markParkStatusUnknown) узнаёт её по словам «часть
+  // маршрутов» и говорит «открыта часть, какие — не названо».
   const parkReopening = parkClosure || !isWeeklyBulletinSource(sourcePrefix)
     ? null
-    : detectParkReopening(`${title}\n${description}`, new Date(pubDate));
+    : detectParkReopening(`${title}\n${description}`, new Date(pubDate))
+      ?? detectParkPartialOpening(`${title}\n${description}`, new Date(pubDate));
   // Открытие одного маршрута парка (слово владельца 10.12 «1», #4266) — из тех
   // же источников и только когда в тексте нет ни закрытия, ни открытия парка
   // целиком: смешанное решается в пользу закрытия, а открытие парка шире.
