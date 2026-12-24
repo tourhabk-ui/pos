@@ -26,7 +26,7 @@
  * накрывает места.
  */
 
-import { routeNamesOfOpeningTitle } from '@/lib/safety/park-closure';
+import { routeNamesOfOpeningTitle, type UnrecognisedRouteOpening } from '@/lib/safety/park-closure';
 import { placesOpenedByRoutes } from '@/lib/safety/park-route-places';
 import { appendSafetyEvent, type AppendSafetyEventInput } from '@/lib/safety/ledger';
 import type { QueryFn } from '@/lib/services/safety/alert-prune';
@@ -134,4 +134,32 @@ export async function rejectParkRouteOpening(query: QueryFn, id: string, record:
     details: { ark_ids: row.locations ?? [] },
   });
   return true;
+}
+
+/** Строка `park_route_openings` ответа прогона: привязка и отсеянные приёмом открытия. */
+export interface ParkRouteOpeningsReport extends Partial<ParkRouteOpeningBindResult> {
+  /** Привязка не прошла — её причина (safely); поля привязки тогда пусты. */
+  error?: string;
+  /** Открытия, которые приём отсеял (#4566): по ним расширяют словарь. Пусто — отсеянных нет. */
+  unrecognised: UnrecognisedRouteOpening[];
+}
+
+/**
+ * Ответ прогона по открытиям маршрутов (#4566). До этого отсеянное словарём
+ * открытие не оставляло следа нигде: `openings: 0` читалось как «объявлений
+ * не было», а означало «объявление было, словарь его не знает». Строки
+ * каналов (road-channel, visitkamchatka-channel) складываются сюда без
+ * повторов по id поста; привязка — как была, а при её отказе — причина.
+ */
+export function parkRouteOpeningsReport(
+  bind: ParkRouteOpeningBindResult | { error: string } | undefined,
+  sources: ReadonlyArray<{ unrecognisedOpenings?: readonly UnrecognisedRouteOpening[] } | undefined>,
+): ParkRouteOpeningsReport {
+  const unrecognised: UnrecognisedRouteOpening[] = [];
+  for (const source of sources) {
+    for (const u of source?.unrecognisedOpenings ?? []) {
+      if (!unrecognised.some((x) => x.source_id === u.source_id)) unrecognised.push(u);
+    }
+  }
+  return { ...(bind ?? {}), unrecognised };
 }

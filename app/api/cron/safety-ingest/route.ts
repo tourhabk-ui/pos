@@ -16,7 +16,8 @@ import { holdParkClosures, type ParkHoldResult } from '@/lib/services/safety/par
 import { parkClosureKinds } from '@/lib/services/safety/park-season';
 import { ALERT_LINE_WITH_QUAKE_DEPTH_SQL } from '@/lib/safety/quake-depth';
 import { applyParkReopenings, markParkStatusUnknown, type ParkReopeningResult, type ParkStatusUnknownResult } from '@/lib/services/safety/park-reopening';
-import { bindParkRouteOpenings, type ParkRouteOpeningBindResult } from '@/lib/services/safety/park-route-opening';
+import { bindParkRouteOpenings, parkRouteOpeningsReport, type ParkRouteOpeningBindResult } from '@/lib/services/safety/park-route-opening';
+import type { UnrecognisedRouteOpening } from '@/lib/safety/park-closure';
 import { sameParksParam, sameParksSql } from '@/lib/services/safety/push-same-kind';
 import { ingestFirmsWildfires } from '@/lib/services/safety/wildfire-firms';
 import { ingestMeteoalert } from '@/lib/services/safety/meteoalert';
@@ -782,6 +783,8 @@ interface ParseResultSummary {
   rawItems?: number;
   /** FIRMS: термоточки, признанные постоянным источником тепла и не ставшие тревогой. */
   suppressed?: unknown[];
+  /** Каналы дорог и турпортала: открытия маршрутов парков, отсеянные приёмом (#4566). */
+  unrecognisedOpenings?: UnrecognisedRouteOpening[];
 }
 
 function buildResponse(
@@ -1012,7 +1015,10 @@ function buildResponse(
     // errors выше и здесь причиной, а не нулём (§4.0).
     park_reopenings: parkReopenings ?? null,
     park_status_unknown: parkUnknown ?? null,
-    park_route_openings: parkRouteOpenings ?? null,
+    // Открытия маршрутов: привязка плюс отсеянные приёмом (#4566) — иначе
+    // «объявления не было» и «объявление было, словарь его не знает»
+    // выглядят одинаково.
+    park_route_openings: parkRouteOpeningsReport(parkRouteOpenings, [ingestResult.road, ingestResult.visitkamchatka]),
     // Вулканическая привязка теми же тремя исходами: привязано / имя
     // неоднозначно / такого вулкана нет в каталоге. Непривязанное извержение
     // не красит места — цифра здесь единственный способ это заметить.
