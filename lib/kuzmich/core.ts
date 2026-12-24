@@ -52,7 +52,7 @@ import { calendarRangeOf, tourSeasonWords } from '@/lib/tours/season-words';
 import { tourCancellation, CANCELLATION_ASK_OPERATOR } from '@/lib/tours/cancellation-words';
 import { calendarDatesWhereSql } from '@/lib/tours/open-dates';
 import { callAIWaterfallDetailed, callToolsWaterfall, CACHE_BREAK_MARKER, isWaterfallErrorResponse } from '@/lib/ai/providers';
-import { closeTruncatedAnswer } from './truncated-answer';
+import { closeTruncatedAnswerWith } from './truncated-answer';
 import { getZoneWeatherForText } from '@/lib/services/safety/zone-weather';
 import type { ChatMessage } from '@/lib/ai/prompts';
 import type { ToolCall } from '@/lib/ai/providers';
@@ -3294,8 +3294,11 @@ export async function aiChatAgentLoop(
       // Сравнение названных туров — тоже: ответ и есть они (ai-debug run 23).
       // Ответ, оборванный пределом длины, срезается до законченной фразы и
       // называется оборванным (lib/kuzmich/truncated-answer, 24.12).
-      const answer = result.truncated && result.content ? closeTruncatedAnswer(result.content) : result.content;
-      return finish(await withAllTours(answer), false); // final answer
+      // Строка об обрыве стоит после блоков туров, а не перед ними.
+      const answer = result.truncated && result.content
+        ? await closeTruncatedAnswerWith(result.content, withAllTours)
+        : await withAllTours(result.content);
+      return finish(answer, false); // final answer
     }
 
     msgs.push({ role: 'assistant', content: result.content, tool_calls: result.tool_calls });

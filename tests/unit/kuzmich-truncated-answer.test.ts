@@ -21,7 +21,7 @@ vi.mock('@/lib/ai/rag-context', () => ({ buildRAGContext: vi.fn().mockResolvedVa
 vi.mock('@/lib/kuzmich/safety-review-log', () => ({ recordSafetyReview: vi.fn() }));
 vi.mock('@/lib/agents/run-logger', () => ({ logAgentRun: vi.fn() }));
 
-import { closeTruncatedAnswer, TRUNCATED_NOTE } from '@/lib/kuzmich/truncated-answer';
+import { closeTruncatedAnswer, closeTruncatedAnswerWith, TRUNCATED_NOTE } from '@/lib/kuzmich/truncated-answer';
 import { answerAgentMessage } from '@/lib/a2a/chat';
 import { callDeepSeekWithTools } from '@/lib/ai/providers';
 
@@ -71,6 +71,67 @@ describe('правило: обрывок срезается до законче�
     expect(closeTruncatedAnswer('The tour runs in summer. The price is conf')).toBe(`The tour runs in summer.\n\n${TRUNCATED_NOTE.en}`);
     expect(closeTruncatedAnswer('夏季可以登山。价格需要向')).toBe(`夏季可以登山。\n\n${TRUNCATED_NOTE.zh}`);
     expect(closeTruncatedAnswer('Is it open? Yes! The road is cl')).toBe(`Is it open? Yes!\n\n${TRUNCATED_NOTE.en}`);
+  });
+});
+
+describe('точка, которая фразу не кончает (ревью PR #4572)', () => {
+  it('номер пункта списка в начале строки', () => {
+    expect(closeTruncatedAnswer('Туры на вулканы:\n1. Горелый, один день.\n2. Мутнов')).toBe(`Туры на вулканы:\n1. Горелый, один день.\n\n${TRUNCATED_NOTE.ru}`);
+    expect(closeTruncatedAnswer('1. Горел')).toBe(TRUNCATED_NOTE.ru);
+    expect(closeTruncatedAnswer('Список:\n- 2. Мутнов')).toBe(`Список:\n\n${TRUNCATED_NOTE.ru}`);
+  });
+
+  it('число в конце фразы — конец', () => {
+    expect(closeTruncatedAnswer('Высота вулкана 2741. Подъём занимает')).toBe(`Высота вулкана 2741.\n\n${TRUNCATED_NOTE.ru}`);
+  });
+
+  it('одна буква и сокращение: «г.», «т. е.», инициал, «тыс.»', () => {
+    expect(closeTruncatedAnswer('Подъём долгий. Тур идёт из г. Петропавл')).toBe(`Подъём долгий.\n\n${TRUNCATED_NOTE.ru}`);
+    expect(closeTruncatedAnswer('Подъём долгий. Нужна обувь, т. е. трекин')).toBe(`Подъём долгий.\n\n${TRUNCATED_NOTE.ru}`);
+    expect(closeTruncatedAnswer('Подъём долгий. Гид — И. Петр')).toBe(`Подъём долгий.\n\n${TRUNCATED_NOTE.ru}`);
+    expect(closeTruncatedAnswer('Подъём долгий. Цена 15 тыс. руб')).toBe(`Подъём долгий.\n\n${TRUNCATED_NOTE.ru}`);
+    expect(closeTruncatedAnswer('It is long. Go to Mt. Avach')).toBe(`It is long.\n\n${TRUNCATED_NOTE.en}`);
+  });
+
+  it('слово, которое только кончается на сокращение, — обычное слово', () => {
+    expect(closeTruncatedAnswer('Выходим сейчас. Потом сп')).toBe(`Выходим сейчас.\n\n${TRUNCATED_NOTE.ru}`);
+    expect(closeTruncatedAnswer('Гид подойдёт к ним. Потом сп')).toBe(`Гид подойдёт к ним.\n\n${TRUNCATED_NOTE.ru}`);
+  });
+
+  it('вопрос и восклицание после одной буквы — конец фразы', () => {
+    expect(closeTruncatedAnswer('Маршрут А или Б? Оба идут от')).toBe(`Маршрут А или Б?\n\n${TRUNCATED_NOTE.ru}`);
+  });
+});
+
+describe('язык строки — по письменности, которой больше (ревью PR #4572)', () => {
+  it('русское название тура в английском ответе язык не меняет', () => {
+    expect(closeTruncatedAnswer('The tour «Вулкан Горелый» runs in summer and takes one full day. The price is conf')).toBe(`The tour «Вулкан Горелый» runs in summer and takes one full day.\n\n${TRUNCATED_NOTE.en}`);
+  });
+
+  it('один иероглиф в русском ответе язык не меняет', () => {
+    expect(closeTruncatedAnswer('Гид говорит по-китайски (中文). Цена уточ')).toBe(`Гид говорит по-китайски (中文).\n\n${TRUNCATED_NOTE.ru}`);
+  });
+
+  it('китайский ответ с латинским названием — китайская строка', () => {
+    expect(closeTruncatedAnswer('夏季可以登Gorely火山。价格需要向')).toBe(`夏季可以登Gorely火山。\n\n${TRUNCATED_NOTE.zh}`);
+  });
+});
+
+describe('строка об обрыве стоит после дописанных блоков (ревью PR #4572)', () => {
+  const addTours = async (kept: string | null) => (kept ? `${kept}\n\nТуры: Горелый, Мутновский\n` : null);
+
+  it('блоки туров идут к законченной части, строка — последней', async () => {
+    const seen: Array<string | null> = [];
+    const out = await closeTruncatedAnswerWith('На Горелый идут летом. Стоимость уточняется у', async (kept) => { seen.push(kept); return addTours(kept); });
+    expect(seen).toEqual(['На Горелый идут летом.']);
+    expect(out).toBe(`На Горелый идут летом.\n\nТуры: Горелый, Мутновский\n\n${TRUNCATED_NOTE.ru}`);
+  });
+
+  it('законченного нет — дописке нечего дополнять, остаётся строка', async () => {
+    const seen: Array<string | null> = [];
+    const out = await closeTruncatedAnswerWith('Стоимость уточняется у', async (kept) => { seen.push(kept); return addTours(kept); });
+    expect(seen).toEqual([null]);
+    expect(out).toBe(TRUNCATED_NOTE.ru);
   });
 });
 
