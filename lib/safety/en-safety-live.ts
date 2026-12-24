@@ -9,19 +9,23 @@
  * Не прочиталось — `null`, а не «спокойно» (§4.0).
  */
 import { getCurrentSafetyStatus } from '@/lib/safety/current-status';
-import { elevatedVolcanoes, loadVolcanoInput, type MergedVolcano } from '@/lib/kuzmich/volcano-tool';
-import { cleanVolcanoName, normalizeVolcanoName } from '@/lib/services/safety/kvert-vona';
+import { elevatedVolcanoes, KVERT_POLL_STALE_MS, loadVolcanoInput, type MergedVolcano, type VolcanoInput } from '@/lib/kuzmich/volcano-tool';
+import { cleanVolcanoName, isVolcanoObservationStale, normalizeVolcanoName } from '@/lib/services/safety/kvert-vona';
+import { kfegsIsFresh } from '@/lib/services/safety/volcano-scales';
 import { APPROACH_TITLE_RE } from '@/lib/services/safety/seismic-parser';
 import { lastIngestAt } from '@/lib/safety/ingest-run';
 import { latestSnapshotIso } from '@/lib/seo/live-page-jsonld';
 
 export type EnScaleColor = 'yellow' | 'orange' | 'red' | 'green';
 
+/** Чем кончилось чтение шкалы: `stale` — прочитана, но старая; `unread` — не прочиталась. */
+export type EnScaleState = 'ok' | 'stale' | 'unread';
+
 export interface EnVolcano {
   name: string;
-  /** Код KVERT; null — кода нет. */
+  /** Код KVERT; null — кода нет либо шкала не прочитана (`kvertState`). */
   kvert: EnScaleColor | null;
-  /** Цвет сводки КФ ЕГС; null — вулкана в свежей сводке нет. */
+  /** Цвет КФ ЕГС; null — вулкана в свежей сводке нет либо свежей сводки нет (`surveyState`). */
   survey: EnScaleColor | null;
   ashKm: number | null;
 }
@@ -29,7 +33,9 @@ export interface EnVolcano {
 export interface EnSafetyLive {
   /** `en` — запрет подходить к известному вулкану; null — заголовок только по-русски. Весь список null — не прочитался. */
   alerts: { ru: string; en: string | null }[] | null;
-  volcanoes: { items: EnVolcano[]; complete: boolean } | null;
+  /** Сколько действующих предупреждений в список не вошло: чтение отдаёт первые восемь. */
+  alertsMore: number;
+  volcanoes: { items: EnVolcano[]; complete: boolean; kvertState: EnScaleState; surveyState: EnScaleState } | null;
   snapshotAt: string | null;
 }
 
@@ -37,12 +43,23 @@ const COLORS: readonly string[] = ['green', 'yellow', 'orange', 'red'];
 const color = (v: string | null | undefined): EnScaleColor | null => (v && COLORS.includes(v) ? (v as EnScaleColor) : null);
 const capWords = (s: string) => s.replace(/(^|[\s-])([a-z])/g, (_, p: string, c: string) => `${p === '-' ? ' ' : p}${c.toUpperCase()}`);
 
+/** Имена из заголовков МЧС, которых нет в словаре KVERT: он знает только тех, кого называет KVERT. */
+const MORE_NAMES: Record<string, string> = {
+  крашенинникова: 'Krasheninnikov', козельский: 'Kozelsky', вилючинский: 'Vilyuchinsky', камень: 'Kamen', узон: 'Uzon',
+};
+
+function knownName(raw: string): string | null {
+  const name = raw.replace(/^Вулкан\s+/u, '').trim();
+  const known = normalizeVolcanoName(name);
+  return known ? capWords(known.slug) : MORE_NAMES[name.toLowerCase()] ?? null;
+}
+
 /** Латинское имя вулкана: словарь KVERT, иначе латиница источника, иначе имя как есть. */
 export function enVolcanoName(m: Pick<MergedVolcano, 'name' | 'aliases'>): string {
   const names = [...m.aliases, m.name];
   for (const n of names) {
-    const known = normalizeVolcanoName(n);
-    if (known) return capWords(known.slug);
+    const known = knownName(n);
+    if (known) return known;
   }
   const latin = names.find((n) => /^[\x20-\x7e]+$/.test(n));
   return latin ? capWords(cleanVolcanoName(latin)) : m.name;
@@ -52,10 +69,23 @@ export function enVolcanoName(m: Pick<MergedVolcano, 'name' | 'aliases'>): strin
 export function enApproachBan(title: string): string | null {
   const t = title.trim();
   if (!APPROACH_TITLE_RE.test(t)) return null;
-  const known = normalizeVolcanoName(t.slice(0, t.indexOf(':')).replace(/^Вулкан\s+/u, ''));
+  const known = knownName(t.slice(0, t.indexOf(':')));
   if (!known) return null;
   const km = /не ближе (\d+(?:,\d+)?) км/u.exec(t)?.[1].replace(',', '.');
-  return `${capWords(known.slug)} volcano: ${km ? `stay at least ${km} km from the summit` : 'do not approach'}`;
+  return `${known} volcano: ${km ? `stay at least ${km} km from the summit` : 'do not approach'}`;
+}
+
+/** Свежесть шкал — те же пороги, что у строки источников сводки (`elevatedVolcanoes`). */
+function scaleStates(input: VolcanoInput, nowMs: number): { kvertState: EnScaleState; surveyState: EnScaleState } {
+  const newest = (xs: (string | null | undefined)[]) =>
+    xs.filter((x): x is string => !!x).sort((a, b) => Date.parse(a) - Date.parse(b)).pop() ?? null;
+  const observed = newest((input.kvert ?? []).map((k) => k.observed_at));
+  const polled = newest((input.kvert ?? []).map((k) => k.polled_at));
+  const kvertState = !observed ? 'unread'
+    : isVolcanoObservationStale(observed, nowMs) || (polled !== null && nowMs - Date.parse(polled) > KVERT_POLL_STALE_MS) ? 'stale'
+    : 'ok';
+  const surveyState = !input.kfegs || !input.kfegsDate ? 'unread' : kfegsIsFresh(input.kfegsDate, nowMs) ? 'ok' : 'stale';
+  return { kvertState, surveyState };
 }
 
 const told = (what: string) => (err: unknown) => {
@@ -70,10 +100,13 @@ export async function loadEnSafetyLive(now: Date = new Date()): Promise<EnSafety
     lastIngestAt().catch(told('время приёма не прочитано')),
   ]);
   // Обе шкалы не прочитаны — сказать о вулканах нечего.
+  const titles = status?.feedTitles ?? null;
   const v = input && (input.kvert || input.kfegs) ? elevatedVolcanoes(input, now.getTime()) : null;
   return {
-    alerts: status?.feedTitles?.map((ru) => ({ ru, en: enApproachBan(ru) })) ?? null,
-    volcanoes: v && {
+    alerts: titles?.map((ru) => ({ ru, en: enApproachBan(ru) })) ?? null,
+    alertsMore: titles ? Math.max(0, (status?.feedCount ?? 0) - titles.length) : 0,
+    volcanoes: v && input && {
+      ...scaleStates(input, now.getTime()),
       complete: v.complete,
       items: v.items.map((m) => ({
         name: enVolcanoName(m),

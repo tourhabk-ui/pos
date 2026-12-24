@@ -1,6 +1,6 @@
 /** Живой блок /en/safety: предупреждения и вулканы. Серверный. Данные — lib/safety/en-safety-live. */
 import Link from 'next/link';
-import type { EnSafetyLive as Live, EnScaleColor, EnVolcano } from '@/lib/safety/en-safety-live';
+import type { EnSafetyLive as Live, EnScaleColor, EnScaleState, EnVolcano } from '@/lib/safety/en-safety-live';
 
 const DOT: Record<EnScaleColor, string> = {
   green: 'var(--success)', yellow: 'var(--warning)', orange: 'var(--level-high)', red: 'var(--danger)',
@@ -23,7 +23,7 @@ function Scale({ value, none }: { value: EnScaleColor | null; none: string }) {
   );
 }
 
-function VolcanoTable({ items }: { items: EnVolcano[] }) {
+function VolcanoTable({ items, kvertState, surveyState }: { items: EnVolcano[]; kvertState: EnScaleState; surveyState: EnScaleState }) {
   return (
     <table className="w-full text-left text-sm">
       <thead className="text-[var(--text-secondary)]">
@@ -38,15 +38,27 @@ function VolcanoTable({ items }: { items: EnVolcano[] }) {
           <tr key={v.name}>
             <th scope="row" className="py-2.5 pr-3 font-semibold">{v.name}</th>
             <td className="py-2.5 pr-3">
-              <Scale value={v.kvert} none="no code" />
+              <Scale value={v.kvert} none={kvertState === 'ok' ? 'no code' : 'unknown'} />
               {v.ashKm ? <span className="text-[var(--text-secondary)]">, ash up to {v.ashKm} km</span> : null}
             </td>
-            <td className="py-2.5"><Scale value={v.survey} none="not listed" /></td>
+            <td className="py-2.5"><Scale value={v.survey} none={surveyState === 'ok' ? 'not listed' : 'unknown'} /></td>
           </tr>
         ))}
       </tbody>
     </table>
   );
+}
+
+/** Чего о вулканах не знаем — словами, а не пустыми клетками таблицы. */
+function volcanoNote({ kvertState, surveyState }: { kvertState: EnScaleState; surveyState: EnScaleState }): string {
+  return [
+    kvertState === 'stale' && 'KVERT codes here are out of date and may not be current.',
+    kvertState === 'unread' && 'We could not load the KVERT codes.',
+    surveyState === 'stale' && 'The latest Geophysical Survey report is out of date, so its colours are not shown.',
+    surveyState === 'unread' && 'We could not load the Geophysical Survey report.',
+    kvertState === 'ok' && surveyState === 'ok' && 'We could not check the latest KVERT bulletins, so a code may have changed.',
+    'This list may be incomplete.',
+  ].filter(Boolean).join(' ');
 }
 
 export function EnSafetyLive({ live }: { live: Live }) {
@@ -86,6 +98,12 @@ export function EnSafetyLive({ live }: { live: Live }) {
                 </ul>
               </>
             )}
+            {live.alertsMore > 0 && (
+              <p data-en-alerts-more="">
+                {live.alertsMore} more {live.alertsMore === 1 ? 'alert is' : 'alerts are'} in force and not shown here.{' '}
+                <Link className={RADAR} href="/safety/incidents" hrefLang="ru">See the full list (in Russian)</Link>.
+              </p>
+            )}
           </>
         )}
       </div>
@@ -97,10 +115,10 @@ export function EnSafetyLive({ live }: { live: Live }) {
         ) : (
           <>
             {live.volcanoes.items.length > 0
-              ? <VolcanoTable items={live.volcanoes.items} />
+              ? <VolcanoTable {...live.volcanoes} />
               : <p>{live.volcanoes.complete ? 'No volcano is above normal on either scale.' : 'No raised codes in the data we have.'}</p>}
             {!live.volcanoes.complete && (
-              <p className="text-sm text-[var(--text-secondary)]">Not every volcano source could be checked, so this list may be incomplete.</p>
+              <p className="border-l-2 border-[var(--warning)] pl-3 text-sm" data-en-volcano-note="">{volcanoNote(live.volcanoes)}</p>
             )}
           </>
         )}

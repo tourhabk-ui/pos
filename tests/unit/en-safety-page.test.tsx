@@ -62,7 +62,7 @@ describe('живой блок', () => {
     input.mockResolvedValue({ kvert: [kvert({ acc: 'green', ash_height_m: null })], kfegsDate: null, kfegs: null });
     const { container } = render(<EnSafetyLive live={await loadEnSafetyLive(NOW)} />);
     expect(container).toHaveTextContent('No raised codes in the data we have');
-    expect(container).toHaveTextContent('this list may be incomplete');
+    expect(container).toHaveTextContent('We could not load the Geophysical Survey report. This list may be incomplete.');
   });
 
   it('запрет подходить к вулкану — по-английски, прочие и незнакомый вулкан — как опубликовано', async () => {
@@ -77,6 +77,36 @@ describe('живой блок', () => {
     expect(alerts).toHaveTextContent('1 more, shown in Russian');
     expect(alerts.querySelector('[lang="ru"]')).toHaveTextContent('Дорога закрыта');
     expect(alerts.querySelector('[lang="ru"]')).not.toHaveTextContent('Мутновский');
+  });
+
+  it('предупреждений больше, чем в списке, — сказано, сколько не показано', async () => {
+    status.mockResolvedValue({ feedTitles: ['Дорога закрыта'], feedCount: 4 });
+    const { container } = render(<EnSafetyLive live={await loadEnSafetyLive(NOW)} />);
+    expect(container).toHaveTextContent('3 more alerts are in force and not shown here');
+    cleanup();
+    status.mockResolvedValue({ feedTitles: ['Дорога закрыта'], feedCount: 1 });
+    expect(render(<EnSafetyLive live={await loadEnSafetyLive(NOW)} />).container).not.toHaveTextContent('in force');
+  });
+
+  it('непрочитанная или устаревшая шкала — «unknown» и предупреждение, а не «кода нет»', async () => {
+    input.mockResolvedValue({ kvert: [kvert({ polled_at: '2026-12-22T00:00:00Z' })], kfegsDate: '2026-11-01', kfegs: [] });
+    const old = render(<EnSafetyLive live={await loadEnSafetyLive(NOW)} />).container;
+    expect(old).toHaveTextContent('KVERT codes here are out of date');
+    expect(old).toHaveTextContent('Geophysical Survey report is out of date');
+    expect(old.querySelector('table')).toHaveTextContent('unknown');
+    expect(old.querySelector('table')).not.toHaveTextContent('not listed');
+    cleanup();
+    input.mockResolvedValue({ kvert: null, kfegsDate: '2026-12-23', kfegs: [{ ark: null, place_name: null, name: 'Горелый', name_en: 'GORELY', color: 'yellow', raw: '', seismicity: null }] });
+    const half = render(<EnSafetyLive live={await loadEnSafetyLive(NOW)} />).container;
+    expect(half).toHaveTextContent('We could not load the KVERT codes');
+    expect(half.querySelector('table')).not.toHaveTextContent('no code');
+  });
+
+  it('каждый вулкан из заголовков запрета назван латиницей', () => {
+    for (const n of ['Шивелуч', 'Ключевской', 'Безымянный', 'Камень', 'Толбачик', 'Авачинский', 'Корякский', 'Козельский', 'Мутновский',
+      'Горелый', 'Вилючинский', 'Карымский', 'Малый семячик', 'Кроноцкий', 'Узон', 'Жупановский', 'Крашенинникова', 'Ичинский', 'Алаид', 'Эбеко']) {
+      expect(enApproachBan(`Вулкан ${n}: не приближаться`), n).toMatch(/^[A-Z][A-Za-z ]+ volcano: do not approach$/);
+    }
   });
 
   it('имена вулканов', () => {
