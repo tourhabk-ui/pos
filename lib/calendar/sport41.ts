@@ -155,16 +155,26 @@ async function readFeed(now: Date, fetchImpl: typeof fetch): Promise<SportEvents
   return { kind: 'failed', reason };
 }
 
+/**
+ * Прежний снимок весь в прошлом, а источник молчит: о предстоящем мы не знаем,
+ * и это отказ. Решается здесь, чтобы шапка, список и разметка говорили одно (ревью #4558).
+ */
+function honest(read: SportEventsRead, now: Date): SportEventsRead {
+  return read.kind === 'ok' && read.stale && read.events.every((e) => isOver(e, now))
+    ? { kind: 'failed', reason: 'sport41.ru не отвечает, а прежний список уже прошёл' }
+    : read;
+}
+
 /** Список событий: удачный снимок помнится час; отказ — минуту, и вместо него отдаётся прежний снимок. */
 export async function loadSportEvents(now: Date = new Date(), fetchImpl: typeof fetch = fetch): Promise<SportEventsRead> {
-  if (current && current.expiresAt > now.getTime()) return current.read;
+  if (current && current.expiresAt > now.getTime()) return honest(current.read, now);
   inFlight ??= readFeed(now, fetchImpl).then((read) => {
     if (read.kind === 'ok') lastGood = read;
     const shown: SportEventsRead = read.kind === 'failed' && lastGood ? { ...lastGood, stale: true } : read;
     current = { read: shown, expiresAt: now.getTime() + (read.kind === 'ok' ? OK_TTL_MS : FAIL_TTL_MS) };
     return shown;
   }).finally(() => { inFlight = null; });
-  return inFlight;
+  return honest(await inFlight, now);
 }
 
 /** Время последнего удачного снимка из памяти процесса, без запроса к источнику (для sitemap). */

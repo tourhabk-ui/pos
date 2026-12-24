@@ -75,6 +75,14 @@ describe('чтение источника', () => {
     expect(later).toMatchObject({ kind: 'ok', stale: true, fetchedAt: AT });
   });
 
+  it('источник молчит, а прежний список весь прошёл — отказ, а не «событий нет»', async () => {
+    await loadSportEvents(NOW, answer(feed(row())));
+    const feb = new Date('2027-02-10T00:00:00Z');
+    expect((await loadSportEvents(feb, answer({}, 502))).kind).toBe('failed');
+    // и из памяти, без нового запроса, — тот же ответ
+    expect((await loadSportEvents(new Date(feb.getTime() + 1000), answer(feed(row())))).kind).toBe('failed');
+  });
+
   it('обрыв — вторая попытка; обе неудачны — отказ', async () => {
     const flaky = vi.fn().mockRejectedValueOnce(new Error('reset')).mockResolvedValueOnce(new Response(JSON.stringify(feed(row()))));
     expect((await loadSportEvents(NOW, flaky as unknown as typeof fetch)).kind).toBe('ok');
@@ -107,14 +115,6 @@ describe('страница', () => {
     unmount();
     render(<SportEventsView now={new Date('2027-02-10T00:00:00Z')} freeOnly={false} read={read(row())} />);
     expect(screen.getByRole('status')).toHaveTextContent('Предстоящих событий sport41.ru сейчас не называет');
-  });
-
-  it('источник молчит, а прежний список весь прошёл — «не загрузился», а не «событий нет»', () => {
-    const r = read(row());
-    if (r.kind !== 'ok') throw new Error(r.reason);
-    render(<SportEventsView now={new Date('2027-02-10T00:00:00Z')} freeOnly={false} read={{ ...r, stale: true }} />);
-    expect(screen.getByRole('status')).toHaveTextContent('Это не значит, что событий нет');
-    expect(screen.getByRole('status')).not.toHaveTextContent('сейчас не называет');
   });
 
   it('разметка — только предстоящее; событий нет — узла нет', () => {
