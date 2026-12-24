@@ -57,7 +57,7 @@ import { usePlateDrift } from '@/hooks/use-plate-drift';
 import { withTransferPlate, isTransferPlate } from '@/lib/home/transfer-plate';
 import { withStayPlate, isStayPlate } from '@/lib/home/stay-plate';
 import { sessionState } from '@/lib/auth/session-state';
-import { HeroBackdrop } from '@/components/homepage/HeroBackdrop';
+import { HeroBackdrop, HERO_PHOTOS } from '@/components/homepage/HeroBackdrop';
 import { PlaceSwipeDeck } from '@/components/places/PlaceSwipeDeck';
 import { LiveFreshnessDot } from '@/components/ui/LiveFreshnessDot';
 import { useNow } from '@/hooks/use-now';
@@ -290,7 +290,7 @@ export default function HomeV8Client({ data, weather }: { data: HomeV8Data; weat
     }
   };
 
-  const heroImg = theme === 'dark' ? '/images/hero/hero-dark.jpeg' : '/images/hero/hero-light.jpeg';
+  const heroPhoto = theme === 'dark' ? HERO_PHOTOS.dark : HERO_PHOTOS.light;
 
   // Ряд направлений. Стоит внутри «Туров сезона», между первым туром и лентой
   // (владелец 26.09); пустая витрина его не прячет — тогда он на прежнем
@@ -369,7 +369,7 @@ export default function HomeV8Client({ data, weather }: { data: HomeV8Data; weat
           фото на 3,8 с; прогон 9, 14.10 — LCP 4,5 с). Теперь — картинка из
           нарезанных WebP с предзагрузкой того же srcset (HeroBackdrop). */}
       <header className="hero-photo">
-        <HeroBackdrop src={heroImg} />
+        <HeroBackdrop src={heroPhoto.src} position={heroPhoto.position} />
         <div className="hero-shade" aria-hidden />
         <div className="hero-fade" aria-hidden />
         <div className="hero-in">
@@ -1197,7 +1197,8 @@ const CSS = `
    Столбик вне потока — высота героя прежняя. Видимый круг 40px, как у
    «Поделиться», а цель пальца — 44px за счёт невидимого поля. */
 .v7 .hero-acts{position:relative;flex:none}
-.v7 .hero-chats{position:absolute;top:48px;right:0;z-index:1;display:flex;flex-direction:column;gap:8px}
+/* Шаг 44px — вплотную цели пальца: с табло аэропорта (24.12) кнопок четыре, и при шаге 48 нижняя уходила в растворение фото. */
+.v7 .hero-chats{position:absolute;top:44px;right:0;z-index:1;display:flex;flex-direction:column;gap:4px}
 .v7 .hero-chat{position:relative;width:40px;height:40px;display:grid;place-items:center;border-radius:999px;background:transparent;border:none;box-shadow:none;color:#fff;filter:drop-shadow(0 1px 4px rgba(0,0,0,.65));transition:opacity .2s,background .2s}
 .v7 .hero-chat::before{content:'';position:absolute;inset:-2px;border-radius:999px}
 .v7 .hero-chat:focus-visible{outline:2px solid rgba(255,255,255,.9);outline-offset:2px}
@@ -1206,6 +1207,15 @@ const CSS = `
 .v7 .hero-sp{flex:1;min-height:28px}
 /* Телефон (владелец 20.10): плитки сразу под строкой KVERT, без пустого фото снизу. */
 @media (max-width:767px){.v7 .hero-photo{min-height:38vh;min-height:38dvh}.v7 .hero-in{padding-bottom:34px}.v7 .hero-sp{min-height:14px}.v7 .hero-fade{height:64px}}
+/* Столбик кнопок вне потока (кончается на 232px от верха героя): высота держит
+   нижнюю кнопку выше растворения фото и при коротком названии поездки, а текст
+   любой строки героя не заходит под столбик — на любой ширине. */
+.v7 .hero-in{min-height:344px}
+@media (max-width:767px){.v7 .hero-in{min-height:290px}}
+/* Отступ, а не max-width: ограничения строк (34ch, на широком 16ch и 52ch) остаются в силе. */
+.v7 .hero-in > *{margin-right:52px}
+.v7 .hero-in > .hero-top{margin-right:0}
+.v7 .hero-in > h1{overflow-wrap:break-word}
 /* Display-типографика — главный визуальный удар макета. clamp: на 320px не
    рвёт слова, на 480px не превращается в плакат. */
 .v7 .hero-photo h1{font:600 clamp(38px,11.6vw,48px)/1.06 var(--font-playfair),Georgia,serif;letter-spacing:-.02em;text-shadow:0 2px 28px rgba(0,0,0,.45)}
