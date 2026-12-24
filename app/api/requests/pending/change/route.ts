@@ -54,7 +54,7 @@ export async function POST(req: NextRequest) {
   if (out.kind === 'failed') {
     // До записи — черновик снова ждёт, повтор безопасен. После — дошла ли
     // запись, неизвестно: в ожидание не возвращаем, говорим «не могу подтвердить».
-    if (out.beforeWrite && await releasePendingRequest(parsed.data.token, claim.args)) {
+    if (out.beforeWrite && await releasePendingRequest(parsed.data.token, claim)) {
       return NextResponse.json({ success: false, error: CHANGE_RETRY_TEXT }, { status: 503 });
     }
     return NextResponse.json({ success: true, data: { changed: false, text: CHANGE_UNKNOWN_TEXT } });
