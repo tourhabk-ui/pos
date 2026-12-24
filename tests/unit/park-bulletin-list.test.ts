@@ -177,6 +177,9 @@ describe('корень парка в имени маршрута — не наз
     expect(detectParkReopening('Маршруты «Кроноцкого заповедника» открыты.', at)?.parks).toEqual(['kronotsky']);
     expect(detectParkReopening('Маршруты национального парка «Командорские острова» открыты.', at)?.parks).toEqual(['komandorskiy']);
     expect(detectParkPartialOpening('Открыта часть маршрутов: «памятник природы Вачкажец»', at)?.parks).toEqual(['vachkazhets']);
+    // Имя из двух слов — единственное упоминание территории в строке.
+    expect(detectParkPartialOpening('Открыта часть маршрутов: «Командорские острова»', at)?.parks).toEqual(['komandorskiy']);
+    expect(detectParkReopening('Маршруты «Командорских островов» открыты.', at)?.parks).toEqual(['komandorskiy']);
   });
 });
 
