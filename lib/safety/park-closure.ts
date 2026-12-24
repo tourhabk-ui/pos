@@ -416,6 +416,25 @@ export function detectParkPartialOpening(text: string, publishedAt?: Date): Park
  * (правило сменилось после записи), судится по самим словам «часть
  * маршрутов»: ошибка в эту сторону держит место жёлтым, а не зелёным.
  */
+/**
+ * Текст строки открытия, который судил разбор. У пункта сводки заголовка нет:
+ * заголовок строки — начало её же текста, укороченное до длины заголовка
+ * (titleFromText). Обрезка может унести слова «часть маршрутов», и одно
+ * начало предложения читалось бы открытием парка целиком (Bugbot #4569).
+ * Заголовок, взятый из описания, поэтому не судится — только описание.
+ * Настоящий заголовок поста (его слов в описании нет) судится вместе с
+ * описанием, отдельным предложением, как при разборе.
+ */
+export function openingJudgedText(title: string | null, description: string | null): string {
+  const t = (title ?? '').trim();
+  const d = (description ?? '').trim();
+  if (!d) return t;
+  if (!t) return d;
+  const words = (x: string) => x.toLowerCase().replace(/ё/g, 'е').replace(/[^а-яa-z0-9]+/g, ' ').trim();
+  const head = words(t.replace(/(?:…|\.{3})$/u, ''));
+  return head.length > 0 && words(d).includes(head) ? d : `${t}\n${d}`;
+}
+
 export function isPartialOpeningFor(text: string, publishedAt: Date | undefined, parkSlug: string): boolean {
   if (detectParkReopening(text, publishedAt)?.parks.includes(parkSlug)) return false;
   return PART_OF_ROUTES_RE.test(text.toLowerCase());
