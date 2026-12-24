@@ -61,7 +61,9 @@ const semanticSideRow = {
   waypoint_lngs: null,
 };
 
+// Проверяется путь с моделью: по умолчанию она выключена (24.12).
 beforeEach(() => {
+  vi.stubEnv('SEMANTIC_SEARCH', 'on');
   queryMock.mockReset();
   semanticMock.mockReset();
   setCacheMock.mockReset();

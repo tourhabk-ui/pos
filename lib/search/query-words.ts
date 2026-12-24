@@ -150,3 +150,39 @@ export function searchTerms(query: string): string[] {
   if (out.length === 0) return [query.trim().replace(/\s+/g, ' ')];
   return out.slice(0, MAX_TERMS);
 }
+
+/** Слова, которые в поиске маршрута называют сам род записи, а не место. */
+const ROUTE_NOISE: ReadonlySet<string> = new Set([
+  'маршрут', 'маршрута', 'маршруты', 'маршруту', 'маршрутов', 'трек', 'трека', 'треки',
+  'route', 'routes', 'trail', 'trails', 'track',
+]);
+
+/**
+ * Основа для поиска, где совпасть обязано каждое слово. У прилагательного в
+ * косвенном падеже окончание — три буквы: `stemRu` оставлял «вилючинско» от
+ * «Вилючинского», и «Вилючинский» не находился.
+ */
+function requiredStem(word: string): string {
+  return word.length >= 6 && /(?:ого|его|ому|ему|ыми|ими)$/.test(word) ? word.slice(0, -3) : stemRu(word);
+}
+
+/**
+ * Слова запроса ГРУППАМИ: внутри группы — варианты одного слова (английское
+ * даёт несколько русских основ), между группами — разные слова. Нужны там,
+ * где совпасть обязано КАЖДОЕ слово: `searchTerms` варианты перевода и разные
+ * слова не различает. Служебные слова и «маршрут» отбрасываются; значимых не
+ * осталось — пусто, ищется только вся строка. Слов больше MAX_TERMS — тоже
+ * пусто: отброшенный хвост выдал бы неполное совпадение за полное.
+ */
+export function requiredTermGroups(query: string): string[][] {
+  const raw = query.toLowerCase().replace(/ё/g, 'е').split(/[^a-zа-я0-9]+/).filter((w) => w.length >= 2);
+  const groups: string[][] = [];
+  for (const w of raw) {
+    if (QUERY_STOP_WORDS.has(w) || ROUTE_NOISE.has(w)) continue;
+    let group: readonly string[] = [w];
+    if (CYRILLIC.test(w)) group = [requiredStem(w)];
+    else if (LATIN.test(w)) group = translateEn(w) ?? [w];
+    if (!groups.some((g) => g.join() === group.join())) groups.push([...group]);
+  }
+  return groups.length > MAX_TERMS ? [] : groups;
+}

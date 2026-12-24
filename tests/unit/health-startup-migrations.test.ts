@@ -169,7 +169,7 @@ describe('настоящий GET /api/cron/health', () => {
   // модель поиска по смыслу лежат в теле, которое cron-health.yml печатает
   // каждый час, — ряд rss_mb для решения о модели в апреле.
   it('тело несёт память процесса и состояние модели поиска по смыслу, с причиной отказа', async () => {
-    delete process.env.SEMANTIC_SEARCH;
+    process.env.SEMANTIC_SEARCH = 'on';
     const { markModelLoadFailed } = await import('@/lib/ai/semantic-search-state');
     markModelLoadFailed(new Error('Could not load sharp'), 900);
     try {

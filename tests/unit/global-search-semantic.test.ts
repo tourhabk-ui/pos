@@ -41,7 +41,9 @@ function mockSql(handlers: Record<string, unknown[]>) {
   });
 }
 
+// Проверяется путь с моделью: по умолчанию она выключена (24.12).
 beforeEach(() => {
+  vi.stubEnv('SEMANTIC_SEARCH', 'on');
   vi.clearAllMocks();
 });
 
