@@ -150,3 +150,78 @@ export function searchTerms(query: string): string[] {
   if (out.length === 0) return [query.trim().replace(/\s+/g, ' ')];
   return out.slice(0, MAX_TERMS);
 }
+
+/** Слова, которые в поиске маршрута называют сам род записи, а не место. */
+const ROUTE_NOISE: ReadonlySet<string> = new Set([
+  'маршрут', 'маршрута', 'маршруты', 'маршруту', 'маршрутов', 'трек', 'трека', 'треки',
+  'route', 'routes', 'trail', 'trails', 'track',
+]);
+
+/**
+ * Падежные окончания коротких слов — один список на запрос и на имя: «гора»
+ * сводится к «гор» и находит «Горы», но не «Город».
+ */
+const ENDINGS = [
+  // существительные, в том числе с мягким знаком: «ручье», «ручьями»
+  'ами|ями|ьями|ьях|ьям|ьем|ьев|ья|ье|ью|ьи|ой|ей|ою|ею|ом|ем|ам|ям|ах|ях|ов|ев|[аяуюыиеоьй]',
+  // прилагательные: «дикий», «дикого», «дикими»
+  'ыми|ими|ого|его|ому|ему|ый|ий|ая|яя|ое|ее|ые|ие|ую|юю|ым|им|ых|их',
+].join('|');
+/** Короткое слово: корень из трёх букв и, может быть, окончание. */
+const SHORT_WORD = new RegExp(`^([а-я]{3})(?:${ENDINGS})?$`);
+
+/**
+ * Основа для поиска, где совпасть обязано каждое слово. Отличия от `stemRu`:
+ * короткое слово («гора», «горе», «рекой») сводится к корню из трёх букв, а у
+ * трёхбуквенных окончаний («Вилючинского», «озёрами») снимаются все три.
+ */
+function requiredStem(word: string): string {
+  const short = SHORT_WORD.exec(word);
+  if (short) return short[1];
+  return word.length >= 6 && /(?:ого|его|ому|ему|ыми|ими|ами|ями)$/.test(word) ? word.slice(0, -3) : stemRu(word);
+}
+
+/** Граница слова в имени: регулярка PostgreSQL, имя — в нижнем регистре и с «е» вместо «ё». */
+const EDGE = '[^а-яa-z0-9]';
+
+/**
+ * Основа → регулярка PostgreSQL. Совпадает только с НАЧАЛА слова; основа
+ * короче четырёх букв — ещё и целым словом с падежным окончанием, иначе «рек»
+ * нашёл бы «Рекомендуемый». Короткие основы рода `prefix` (SHORT_STEMS) —
+ * «рыб», «зим» — остаются началом слова. В основе только буквы и цифры
+ * (`requiredTermGroups`), спецсимволов регулярки в ней быть не может.
+ */
+function stemPattern(stem: string): string {
+  const start = `(^|${EDGE})${stem}`;
+  if (stem.length > 3 || SHORT_STEMS[stem] === 'prefix' || !CYRILLIC.test(stem)) return start;
+  return `${start}(${ENDINGS})?($|${EDGE})`;
+}
+
+/**
+ * Слова запроса ГРУППАМИ регулярок PostgreSQL: внутри группы — варианты одного
+ * слова (английское даёт несколько русских основ), между группами — разные
+ * слова. Нужны там,
+ * где совпасть обязано КАЖДОЕ слово: `searchTerms` варианты перевода и разные
+ * слова не различает. Служебные слова и «маршрут» отбрасываются; значимых не
+ * осталось — пусто, ищется только вся строка. Слов больше MAX_TERMS — тоже
+ * пусто: отброшенный хвост выдал бы неполное совпадение за полное.
+ * Последнее слово ищется и началом слова как набрано: поля ищут по мере
+ * набора, и «массив Вач» обязан находить «массив Вачкажец».
+ */
+export function requiredTermGroups(query: string): string[][] {
+  const raw = query.toLowerCase().replace(/ё/g, 'е').split(/[^a-zа-я0-9]+/).filter((w) => w.length >= 2);
+  const groups: string[][] = [];
+  for (const [i, w] of raw.entries()) {
+    if (QUERY_STOP_WORDS.has(w) || ROUTE_NOISE.has(w)) continue;
+    let group: readonly string[] = [w];
+    if (CYRILLIC.test(w)) group = [requiredStem(w)];
+    else if (LATIN.test(w)) group = translateEn(w) ?? [w];
+    const patterns = group.map(stemPattern);
+    // «Вадим», «Конев» лишь похожи на корень с окончанием: у короткого слова
+    // корнем считается и оно само, целиком.
+    if (SHORT_WORD.test(w)) patterns.push(`(^|${EDGE})${w}(${ENDINGS})?($|${EDGE})`);
+    if (i === raw.length - 1 && CYRILLIC.test(w)) patterns.push(`(^|${EDGE})${w}`);
+    if (!groups.some((g) => g.join() === patterns.join())) groups.push(patterns);
+  }
+  return groups.length > MAX_TERMS ? [] : groups;
+}

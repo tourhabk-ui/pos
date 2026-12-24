@@ -26,7 +26,9 @@ const req = (q: string) => ({ url: `http://x/api/search?q=${encodeURIComponent(q
 const PLACE = { id: 'p1', title: 'Авачинский вулкан', location_type: 'volcano' };
 const ROUTE = { id: 'r1', title: 'Авачинский перевал', category: 'vulkani' };
 
+// Проверяется путь с моделью: по умолчанию она выключена (24.12).
 beforeEach(() => {
+  vi.stubEnv('SEMANTIC_SEARCH', 'on');
   vi.clearAllMocks();
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
   semanticMock.mockRejectedValue(new Error('Error loading shared library ld-linux-x86-64.so.2: /app/node_modules/onnxruntime-node/bin/x.node'));
