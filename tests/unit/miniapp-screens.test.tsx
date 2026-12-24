@@ -32,7 +32,7 @@ import type { MiniappTripItem } from '@/lib/miniapp/trip-item';
 
 const SAFETY = { success: true, data: { hasAlert: true, topTitle: 'Пепловый выброс', source: 'МЧС России по Камчатскому краю (VK)', dataUpdatedAt: '2026-12-07T05:21:25.941Z',
   feedTitles: ['Пепловый выброс', 'Природный парк «Налычево» — маршруты закрыты'], feedWhen: [{ createdAt: '2026-12-07T01:17:21.000Z' }, { createdAt: '2026-12-03T04:12:48.000Z' }] } };
-const ROUTES = { success: true, data: [{ id: '55cb0779-4e54-4a2b-9f8d-d84828274a0f', title: 'Однодневный поход к Авачинскому вулкану', distanceKm: 5 }] };
+const ROUTES = { success: true, data: [{ id: '55cb0779-4e54-4a2b-9f8d-d84828274a0f', title: 'Однодневный поход к Авачинскому вулкану', distanceKm: 5, distanceNote: null, distanceWithApproachKm: null, difficulty: 'medium', place: { slug: 'vulkan-avachinskij', label: 'Авачинский вулкан' } }] };
 const ROUTE = { success: true, data: { id: '55cb0779-4e54-4a2b-9f8d-d84828274a0f', title: 'Однодневный поход к Авачинскому вулкану', distanceKm: 5 } };
 const verdictOf = (status: string, code: string) => ({ verdict: { status, code, reason: 'Причина из сводки', unknown: [], label: 'x' }, signals: { closures: [] } });
 
@@ -110,10 +110,15 @@ describe('крупная 112 и красный цвет', () => {
     expect(r.container.querySelectorAll('[data-alert="rd"]').length).toBe(1);
     expect(r.container.textContent).toMatch(/Не выходите на этот маршрут/);
     expect(r.container.textContent).toMatch(/Регистрация в МЧС: проверьте заранее/);
+    // Предупреждение края — в карточке, янтарём и со словом, что оно по краю (23.12).
+    const region = (await screen.findByText(/маршруты закрыты/)).closest('[data-alert]')!;
+    expect(region.getAttribute('data-alert')).toBe('am');
+    expect(region.textContent).toMatch(/Сообщение по краю/);
     r.unmount();
     const p = render(<PlacesScreen />);
-    await screen.findByText(/маршруты закрыты/);
-    expect(p.container.querySelector('[data-alert="rd"]')).toBeNull();
+    await screen.findByText('Авачинский вулкан');
+    expect(p.container.querySelector('[data-alert]')).toBeNull();
+    expect(p.container.textContent).not.toMatch(/маршруты закрыты/);
   });
 
   it('звонок не открылся — через 1,5 с подсказка «наберите 112 вручную»', () => {

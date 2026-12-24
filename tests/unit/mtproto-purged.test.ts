@@ -28,10 +28,10 @@
  *   - `lib/telegram/group-monitor.ts`: его PUSH-путь жив и кормится Bot API
  *     из вебхука (`/api/telegram/webhook`, `/api/telegram/kuzmich`). Убран
  *     только `analyzeChannelBatch` — метод существовал ради pull'а;
- *   - `searchOperatorAvailability`: ветка `tour_availability` отвечала
- *     Кузьмичу все эти месяцы и осталась единственной. Ветка чтения кеша
- *     `tg_avail_*` убрана вместе с писателем — читатель без производителя
- *     это «объявленный исход без источника» (CLAUDE.md §4);
+ *   - свободные места для Кузьмича: ветка `tour_availability` отвечала все эти
+ *     месяцы, ветка чтения кеша `tg_avail_*` убрана вместе с писателем —
+ *     читатель без производителя это «объявленный исход без источника»
+ *     (CLAUDE.md §4). С 23.12 блок живёт в `lib/kuzmich/turn-tours`;
  *   - `publicWebhookBase` / `checkAndRestoreWebhook`: Bot API, к MTProto
  *     отношения не имеют, живут в том же файле исторически;
  *   - `partners.telegram_group_url`: ссылка на группу оператора — факт о
@@ -105,16 +105,13 @@ describe('стадия эволюции снята целиком, а не на�
 });
 
 describe('живое рядом не задето', () => {
-  it('Кузьмич по-прежнему спрашивает свободные места', () => {
-    expect(read('lib/kuzmich/core.ts')).toContain('searchOperatorAvailability');
-    const avail = read('lib/telegram/operator-availability.ts');
-    expect(avail).toContain('export async function searchOperatorAvailability');
-    // Источник ровно один и назван: подтверждённая операторами занятость.
-    expect(avail).toContain('FROM tour_availability ta');
-    // Кеша, которого никто не писал, здесь больше нет. Проверяется ЗАПРОС, а
-    // не слово: имя ключа `tg_avail_*` осталось в шапке файла как история,
-    // и запрещать его значило бы запрещать объяснение.
-    expect(avail).not.toContain("memory_type = 'availability'");
+  it('кеша сигналов из групп нет ни у вебхука, ни у блока туров Кузьмича', () => {
+    // Свободные места Кузьмич читает из календаря витрины (lib/kuzmich/turn-tours,
+    // 23.12); что блок отвечает, судит tests/integration/public-tour-gate.pg.test.ts.
+    // Проверяется ЗАПРОС, а не слово: в шапках кеш остался как история.
+    for (const file of ['lib/telegram/operator-availability.ts', 'lib/kuzmich/turn-tours.ts']) {
+      expect(read(file)).not.toContain("memory_type = 'availability'");
+    }
   });
 
   it('watchdog вебхука на месте: он про Bot API, не про MTProto', () => {

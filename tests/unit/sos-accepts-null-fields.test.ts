@@ -104,10 +104,12 @@ describe('POST /api/safety/sos принимает null в необязатель
     expect(res.status).toBe(200);
   });
 
-  it('null не ослабляет проверку типов и границ: строка вместо числа и широта вне диапазона — 400', async () => {
-    const bad1 = await sos('203.0.113.24', { lat: 'abc', tourist_name: null });
-    expect(bad1.status).toBe(400);
-    const bad2 = await sos('203.0.113.25', { lat: 123, lng: null });
-    expect(bad2.status).toBe(400);
+  it('null — «не указано», а не «не разобрано»: дежурному о нём не говорят', async () => {
+    await sos('203.0.113.24', { lat: null, tourist_phone: null });
+    expect(tgTexts.join('\n')).not.toContain('Не разобрано');
+    // Негодное значение — другое дело: сигнал принят, поле названо
+    // (tests/unit/sos-intake-never-rejects.test.ts). До 23.12 здесь было 400.
+    expect((await sos('203.0.113.25', { lat: 'abc', tourist_phone: null })).status).toBe(200);
+    expect(tgTexts.at(-1)).toContain('Не разобрано в сигнале: широта');
   });
 });

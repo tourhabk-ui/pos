@@ -6,7 +6,7 @@
  * роли — roles.tsx, нет связи — offline.tsx.
  *
  * Данные — только живые публичные ответы сайта (/api/public/safety-status,
- * /api/routes, /api/routes/<id>/verdict); значений-«примеров» нет. Не
+ * /api/routes?top16=1, /api/routes/<id>/verdict); значений-«примеров» нет. Не
  * загрузилось — так и сказано, а не «спокойно». Погоды здесь нет: погоду
  * владелец делает сам (05.12, «по погоде стоп»).
  */
@@ -17,8 +17,10 @@ import { shareMaxContent } from '@/lib/miniapp/bridge';
 import { MAP_START_PAYLOADS } from '@/lib/map/map-target';
 import { savePublicRouteSnapshot } from '@/lib/miniapp/route-snapshot';
 import { MiniAppCall112 } from '@/components/shared/EmergencyAction';
+import type { Top16Route } from '@/lib/routes/top16-routes';
 import { Alert, Btn, ExtBtn, Rows, Screen, Skeleton, kamchatkaTime } from './ui';
 import { ExtLink } from './links';
+import { isUnnamedRoadClosure, UNNAMED_ROAD_NOTE } from '@/lib/safety/unnamed-road-closure';
 
 export const MCHS_FORM = 'https://forms.mchs.gov.ru/registration_tourist_groups/form';
 
@@ -68,7 +70,9 @@ const pickSafety = (b: unknown): SafetyStatus | null => {
 /**
  * Одна янтарная строка про край: закрытие маршрутов из ленты (со словом
  * «закрыт»), иначе главное действующее предупреждение. Источник и время —
- * из ответа. Красного здесь нет: закрытие ещё не про выбранный маршрут.
+ * из ответа. Стоит в карточке маршрута под его вердиктом (слово владельца
+ * 23.12: «само предупреждение непосредственно в карточке»), а не над списком.
+ * Красного здесь нет: строка про край, а не про выбранный маршрут.
  */
 export function RegionLine() {
   const s = useJson('/api/public/safety-status', pickSafety);
@@ -86,6 +90,7 @@ export function RegionLine() {
     <Alert
       kind="am"
       title={title}
+      text={`${isUnnamedRoadClosure(title) ? `${UNNAMED_ROAD_NOTE}. ` : ''}Сообщение по краю: относится ли к этому маршруту, Ведар не проверял.`}
       source={<>{d.source ? `${d.source}` : 'Сводка Ведара'}{when ? ` · ${kamchatkaTime(when)} по Камчатке` : ''}{' '}<ExtLink className="lk" href="/safety">Сводка ↗</ExtLink></>}
     />
   );
@@ -93,27 +98,90 @@ export function RegionLine() {
 
 /* ─── 02 Куда идёте ────────────────────────────────────────────────────── */
 interface RouteBrief { id: string; slug?: string | null; title: string; distanceKm: number | null; lat?: number | null; lng?: number | null }
-const pickRoutes = (b: unknown): RouteBrief[] | null => {
+const pickTop16 = (b: unknown): Top16Route[] | null => {
   const d = (b as { data?: unknown } | null)?.data;
   if (!Array.isArray(d)) return null;
-  return d.filter((r): r is RouteBrief => typeof r?.id === 'string' && typeof r?.title === 'string')
-    .map((r) => ({ id: r.id, title: r.title, distanceKm: typeof r.distanceKm === 'number' ? r.distanceKm : null }));
+  return d.filter((r): r is Top16Route => typeof r?.id === 'string' && typeof r?.title === 'string' && typeof r?.place?.label === 'string');
 };
 
-const km = (n: number | null) => (n === null ? 'маршрут' : `маршрут · ${String(n).replace('.', ',')} км`);
+const DIFFICULTY_WORD: Record<string, string> = { easy: 'лёгкая', medium: 'средняя', hard: 'сложная', extreme: 'экстремальная' };
+const plain = (s: string) => s.toLowerCase().replace(/ё/g, 'е');
+/** Число и «км» не разрываются по строкам. */
+const kmWord = (n: number) => `${String(n).replace('.', ',')}\u00A0км`;
+const km = (n: number | null) => (n === null ? 'маршрут' : `маршрут · ${kmWord(n)}`);
+
+/** Длина и сложность словами; чего в базе нет, так и сказано. */
+function factWords(r: BriefFacts): string[] {
+  const length = r.distanceKm != null ? [kmWord(r.distanceKm), r.distanceNote].filter(Boolean).join(' ')
+    : r.distanceWithApproachKm != null ? `${kmWord(r.distanceWithApproachKm)} с дорогой` : null;
+  const level = r.difficulty ? DIFFICULTY_WORD[r.difficulty] : undefined;
+  return [length ?? 'длина не записана', level ?? 'сложность не записана'];
+}
+
+/**
+ * Вторая строка места: какой маршрут, сколько и насколько трудно — «маршрут ·
+ * 12,2 км · средняя». Маршрут зовётся иначе, чем место, — он назван. Чего в
+ * базе нет, так и сказано: владелец смотрит этот список по сложности, и
+ * молчание читалось бы как «лёгкая» (§4.0).
+ */
+export function top16Line(r: Top16Route): string {
+  const name = plain(r.title).includes(plain(r.place.label)) ? 'маршрут' : `маршрут «${r.title}»`;
+  return [name, ...factWords(r)].join(' · ');
+}
+
+type BriefFacts = Pick<Top16Route, 'distanceKm' | 'distanceNote' | 'distanceWithApproachKm' | 'difficulty'>;
+interface FoundRoute { id: string; title: string; brief: BriefFacts }
+const pickFound = (b: unknown): FoundRoute[] | null => {
+  const body = b as { routes?: unknown; failed?: unknown } | null;
+  const d = body?.routes;
+  if (!Array.isArray(d) || body?.failed === true) return null;
+  return d.filter((r): r is FoundRoute => typeof r?.id === 'string' && typeof r?.title === 'string' && !!r?.brief);
+};
+
+/** Вторая строка найденного маршрута — те же слова, что у популярных мест. */
+export function foundLine(r: FoundRoute): string {
+  return ['маршрут', ...factWords(r.brief)].join(' · ');
+}
+
+const SEARCH_MIN = 2;
+
+/** Найденное по названию маршрута или места на нём. key=q: новый запрос — новая загрузка. */
+function FoundRoutes({ q }: { q: string }) {
+  const found = useJson(`/api/routes/search?q=${encodeURIComponent(q)}`, pickFound);
+  if (found.kind === 'loading') return <Skeleton label="Ищу маршруты…" height={132} bars={2} />;
+  if (found.kind === 'failed') return <Alert kind="am" title="Поиск сейчас не ответил" text="Это не значит, что маршрута нет. Повторите через минуту." />;
+  if (found.data.length === 0) return <p className="sm" role="status">По запросу «{q}» маршрутов не нашёл. Попробуйте название места или вулкана.</p>;
+  return <Rows items={found.data.map((r) => ({ icon: Mountain, title: r.title, sub: foundLine(r), href: `/m/route/${r.id}` }))} />;
+}
 
 export function PlacesScreen() {
-  const routes = useJson('/api/routes?kind=route&sort=recommended&limit=12&brief=1', pickRoutes);
+  const [text, setText] = useState('');
+  const [q, setQ] = useState('');
+  useEffect(() => {
+    const t = setTimeout(() => setQ(text.trim().slice(0, 100)), 350);
+    return () => clearTimeout(t);
+  }, [text]);
+  const searching = q.length >= SEARCH_MIN;
+  const routes = useJson('/api/routes?top16=1', pickTop16);
   return (
     <Screen title="Еду сам" back="/m">
       <h1 className="t">Куда идёте?</h1>
-      <RegionLine />
+      <form className="srch" role="search" onSubmit={(e) => { e.preventDefault(); setQ(text.trim().slice(0, 100)); }}>
+        <Search size={20} aria-hidden className="ic" />
+        <input type="search" enterKeyHint="search" autoComplete="off" maxLength={100} value={text}
+          onChange={(e) => setText(e.target.value)} placeholder="Вулкан, место или маршрут" aria-label="Поиск маршрута" />
+      </form>
+      {searching ? <FoundRoutes key={q} q={q} /> : <>
       {routes.kind === 'loading' && <Skeleton label="Загружаю маршруты…" height={252} bars={4} />}
       {routes.kind === 'failed' && <Alert kind="am" title="Маршруты сейчас не загрузились" text="Повторите через минуту или откройте каталог на сайте." source={<ExtLink className="lk" href="/routes">Маршруты на сайте ↗</ExtLink>} />}
       {routes.kind === 'ok' && routes.data.length > 0 && (
-        <Rows items={routes.data.map((r) => ({ icon: Mountain, title: r.title, sub: km(r.distanceKm), href: `/m/route/${r.id}` }))} />
+        <>
+          <p className="sm">Популярные места 2026 года по сводке МЧС — те, к которым есть маршрут.</p>
+          <Rows items={routes.data.map((r) => ({ icon: Mountain, title: r.place.label, sub: top16Line(r), href: `/m/route/${r.id}` }))} />
+        </>
       )}
-      {routes.kind === 'ok' && routes.data.length === 0 && <p className="sm">По этому запросу маршрутов не нашлось. Сбросьте фильтр или спросите Кузьмича в чате — подскажет по месту и сезону.</p>}
+      {routes.kind === 'ok' && routes.data.length === 0 && <p className="sm">Маршрутов к популярным местам сейчас нет. Спросите Кузьмича в чате — подскажет по месту и сезону.</p>}
+      </>}
     </Screen>
   );
 }
@@ -200,9 +268,9 @@ export function RouteScreen({ id }: { id: string }) {
     });
   }, [valid, id, route, verdict, checkedAt]);
 
-  const mapPayload = slug && /^[A-Za-z0-9_-]{1,120}$/.test(slug)
-    ? MAP_START_PAYLOADS.place(slug)
-    : MAP_START_PAYLOADS.overview;
+  // По id, а не по слагу: у многих маршрутов он вида «вулкан горелый|52.5|158.0»,
+  // в payload не проходит, и карта открывалась обзором всего края (23.12).
+  const mapPayload = MAP_START_PAYLOADS.route(id);
   const mapHref = `/map/compact?startapp=${mapPayload}`;
 
   const shareRoute = async () => {
@@ -216,7 +284,7 @@ export function RouteScreen({ id }: { id: string }) {
           return ` — ${a.title}. ${verdictText(v.reason, a.kind === 'rd', v.unknown)}`;
         })()
       : '';
-    const link = `https://vedarai.ru/routes/${slug || id}`;
+    const link = `https://vedarai.ru/routes/${slug && /^[A-Za-z0-9_-]{1,120}$/.test(slug) ? slug : id}`;
     const outcome = await shareMaxContent({ text: `${title}${kmPart}${statusPart}`, link });
     if (outcome === 'max' || outcome === 'web') setShareState('shared');
     else if (outcome === 'copied') setShareState('copied');
@@ -253,6 +321,7 @@ export function RouteScreen({ id }: { id: string }) {
           </>
         );
       })()}
+      {valid && verdict.kind !== 'loading' && <RegionLine />}
       {valid && (
         <>
           <Btn href={mapHref} icon={MapIcon} title="Открыть на карте" sub="карта обстановки внутри приложения" />

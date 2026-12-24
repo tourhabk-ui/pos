@@ -13,6 +13,7 @@ import {
   SAFETY_PAGE_TITLE,
   safetyArticleJsonLd,
 } from '@/lib/seo/safety-page';
+import { pageContainer } from '@/lib/layout/page-width';
 import SafetyAbout, { SafetyIntro, SafetyLiveIntro } from './SafetyAbout';
 import { MaxPromoCard } from '@/components/shared/MaxPromoCard';
 import SafetyClient from './_SafetyClient';
@@ -91,7 +92,7 @@ export default function SafetyPage() {
       </Suspense>
       {/* H1 и прямой ответ — в серверном HTML сразу, затем живая обстановка
           (радар), затем статья и FAQ. Бот без JS читает лид в первых абзацах. */}
-      <main className="ds-page px-4" style={{ maxWidth: 680, margin: '0 auto', paddingBottom: 96 }}>
+      <main className={`ds-page ${pageContainer('showcase')}`} style={{ paddingBottom: 96 }}>
         <SectionSwipeBar items={SAFETY_SECTION_ITEMS} label="Разделы безопасности" className="-mx-4" />
         <SafetyIntro />
         <SafetyLiveIntro />
@@ -100,7 +101,7 @@ export default function SafetyPage() {
         </Suspense>
         <SafetyAbout />
         {/* Карточка MAX — в самом низу /safety, после статьи; радар, алерты МЧС/KVERT и SOS · 112 в шапке не тронуты. */}
-        <MaxPromoCard section="safety" className="mt-8" />
+        <MaxPromoCard section="safety" className="mt-8 lg:max-w-3xl" />
       </main>
     </>
   );

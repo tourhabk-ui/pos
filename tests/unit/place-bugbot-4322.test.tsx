@@ -91,6 +91,17 @@ describe('Bugbot High: административное закрытие вид�
 });
 
 describe('Bugbot High: свежий красный/жёлтый день места показывается', () => {
+  it('цвет дала сводка КФ ЕГС — плашка называет её, а не KVERT (#4542)', () => {
+    const kfegs = placeDayNotice({ level: 'red', reason: 'volcano_kfegs' }, { ownAlerts: [], volcanoColor: 'yellow' })!;
+    expect(kfegs.lines.join(' ')).toContain('по сводке КФ ЕГС РАН');
+    expect(kfegs.lines.join(' ')).not.toContain('KVERT');
+    // Краевая тревога рядом причину не подменяет.
+    const yellow = placeDayNotice({ level: 'yellow', reason: 'volcano_kfegs' }, { ownAlerts: [], activeAlerts: ['Штормовое предупреждение'] })!;
+    expect(yellow.lines.join(' ')).toContain('по сводке КФ ЕГС РАН');
+    const kvert = placeDayNotice({ level: 'yellow', reason: 'volcano_kvert' }, { ownAlerts: [] })!;
+    expect(kvert.lines.join(' ')).toContain('по данным KVERT.');
+  });
+
   it('placeDayNotice: только красный и жёлтый дают плашку', () => {
     expect(placeDayNotice({ level: 'green' }, { ownAlerts: [] })).toBeNull();
     expect(placeDayNotice({ level: 'unknown' }, { ownAlerts: [] })).toBeNull();

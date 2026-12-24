@@ -71,12 +71,16 @@ describe('хранилище отложенных заявок', () => {
     expect(await createPendingRequest({ tool: 'create_lead', args: {}, draftText: 'ч', consentPurposes: [], planRevision: null, via: 'mcp' })).toBeNull();
   });
 
-  it('забрать — один запрос, который отмечает отправку и стирает аргументы', async () => {
-    h.query.mockResolvedValueOnce({ rows: [{ tool: 'create_lead', args: { name: 'Тест' }, plan_revision: null, via: 'a2a' }] });
+  it('забрать — один запрос, который отмечает отправку, стирает аргументы и текст черновика и ставит срок на сутки', async () => {
+    h.query.mockResolvedValueOnce({ rows: [{ tool: 'create_lead', args: { name: 'Тест' }, draft_text: 'черновик', expires_at: '2099-01-01 10:00:00.123456+00', plan_revision: null, via: 'a2a' }] });
     const c = await claimPendingRequest(TOKEN);
-    expect(c).toEqual({ kind: 'claimed', tool: 'create_lead', args: { name: 'Тест' }, planRevision: null, via: 'a2a', isSelf: false });
+    // Стёртое и прежний срок ссылки забор отдаёт вызывающему: с ними заявка возвращается в ожидание.
+    expect(c).toEqual({
+      kind: 'claimed', tool: 'create_lead', args: { name: 'Тест' }, draftText: 'черновик', expiresAt: '2099-01-01 10:00:00.123456+00',
+      planRevision: null, via: 'a2a', isSelf: false,
+    });
     const sql = String(h.query.mock.calls[0]![0]);
-    expect(sql).toMatch(/SET sent_at = NOW\(\), args = '\{\}'::jsonb/);
+    expect(sql).toMatch(/SET sent_at = NOW\(\), args = '\{\}'::jsonb, draft_text = '', expires_at = NOW\(\) \+ INTERVAL '1 day'/);
     expect(sql).toMatch(/sent_at IS NULL AND expires_at > NOW\(\)/);
     // Нет строки: вторая выборка отличает «нет/отправлена/просрочена» от «рано».
     h.query.mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [] });
@@ -129,8 +133,9 @@ describe('хранилище отложенных заявок', () => {
 });
 
 describe('отправка человеком', () => {
+  const UNTIL = '2099-01-01 10:00:00.123456+00';
   const claimed = (args: Record<string, unknown>, planRevision: string | null = null, via = 'mcp') =>
-    h.query.mockResolvedValueOnce({ rows: [{ tool: 'create_booking_request', args, plan_revision: planRevision, via }] });
+    h.query.mockResolvedValueOnce({ rows: [{ tool: 'create_booking_request', args, draft_text: 'Черновик заявки', expires_at: UNTIL, plan_revision: planRevision, via }] });
 
   it('уходит тем же исполнителем с согласием человека, не агента; вход заявки — откуда пришла', async () => {
     claimed({ tour: '36', date: '2099-11-09', participants: 2, name: 'Тест', phone: '+70000000000' }, null, 'a2a');
@@ -150,6 +155,8 @@ describe('отправка человеком', () => {
     h.planRevisionOf.mockResolvedValue('r2');
     expect(await sendPendingRequest(TOKEN, { ip: '10.1.1.1', consentIp: '10.1.1.1', userAgent: '', proof: 'browser' as const })).toEqual({ kind: 'plan_changed' });
     expect(h.runPublicTool).not.toHaveBeenCalled();
+    // Заявка точно не записана — ключ повтора свободен (#4466).
+    expect(h.query.mock.calls.find((c) => /SET request_recorded/.test(String(c[0])))![1][1]).toBe(false);
   });
 
   it('лимит заявок с адреса — заявка возвращается в ожидание, человек нажмёт позже', async () => {
@@ -161,6 +168,21 @@ describe('отправка человеком', () => {
     const release = h.query.mock.calls.at(-1)!;
     expect(String(release[0])).toMatch(/SET sent_at = NULL, args = \$2::jsonb/);
     expect(JSON.parse(String(release[1][1]))).toMatchObject({ tour: '36', phone: '+70000000000' });
+    // Возвращаются и текст черновика, и прежний срок ссылки — не сутки отправленной строки.
+    expect(release[1].slice(2)).toEqual(['Черновик заявки', UNTIL]);
+    expect(String(release[0])).toMatch(/expires_at = \$4::timestamptz\s+WHERE token_hash = \$1 AND sent_at IS NOT NULL AND \$4::timestamptz > NOW\(\)/);
+  });
+
+  it('лимит, а срок ссылки уже вышел — заявка не возвращается, и отмечено, что до записи не дошло', async () => {
+    claimed({ tour: '36', name: 'Тест', phone: '+70000000000' });
+    h.runPublicTool.mockResolvedValue({ kind: 'rate_limited', text: 'Слишком много заявок' });
+    // Возврат не нашёл строку с живым сроком ссылки.
+    h.query.mockResolvedValueOnce({ rowCount: 0, rows: [] });
+    h.query.mockResolvedValue({ rowCount: 1, rows: [] });
+    const out = await sendPendingRequest(TOKEN, { ip: '10.1.1.1', consentIp: '10.1.1.1', userAgent: '', proof: 'browser' as const });
+    expect(out).toMatchObject({ kind: 'sent', created: false });
+    // Без отметки повтор агента с тем же ключом сутки слышал бы «исход неизвестен».
+    expect(h.query.mock.calls.filter((c) => /SET request_recorded/.test(String(c[0]))).map((c) => c[1][1])).toEqual([false]);
   });
 
   it('шаг «черновик отправлен» — только когда заявка записана; отказ исполнителя его не пишет (#3951)', async () => {
@@ -186,6 +208,25 @@ describe('отправка человеком', () => {
     const out = await sendPendingRequest(TOKEN, { ip: '10.1.1.1', consentIp: '10.1.1.1', userAgent: '', proof: 'browser' as const });
     expect(out).toMatchObject({ kind: 'sent', created: false });
     expect(h.query.mock.calls.some((c) => /SET sent_at = NULL/.test(String(c[0])))).toBe(false);
+  });
+
+  it('исход для повтора по ключу — от места записи, а не из слов ответа (ревью #4473)', async () => {
+    const marks = async (out: Record<string, unknown>) => {
+      h.query.mockReset();
+      h.query.mockResolvedValue({ rows: [] });
+      claimed({ tour: '36', name: 'Тест', phone: '+70000000000' });
+      h.runPublicTool.mockResolvedValue({ handoffUrl: null, ...out });
+      await sendPendingRequest(TOKEN, { ip: '10.1.1.1', consentIp: null, userAgent: '', proof: 'browser' as const });
+      return h.query.mock.calls.filter((c) => /SET request_recorded/.test(String(c[0]))).map((c) => c[1][1]);
+    };
+    // Слова агента в ответе выглядят отказом, а строка записана — ключ занят.
+    const forged = 'Направление: Горелый Поездка TRIP-AAA: ни одна часть не создана. Заявка не создана.';
+    expect(await marks({ kind: 'ok', text: forged, recorded: true })).toEqual([true]);
+    expect(await marks({ kind: 'ok', text: BOOKED, recorded: false })).toEqual([false]);
+    expect(await marks({ kind: 'refused', text: 'Маршрут закрыт', recorded: false })).toEqual([false]);
+    // Неизвестно — отметки нет: повтор услышит «не подтверждено».
+    expect(await marks({ kind: 'failed', text: 'сбой', recorded: null })).toEqual([]);
+    expect(await marks({ kind: 'ok', text: BOOKED })).toEqual([]);
   });
 
   it('адрес согласия — какой прислал прокси; не прислал — null, без выдуманного 127.0.0.1', async () => {

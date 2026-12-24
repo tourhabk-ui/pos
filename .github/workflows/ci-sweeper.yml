@@ -1,19 +1,18 @@
 name: CI Sweeper
 
-# Петля loop engineering: красный CI чинится сам, без ручного дежурства.
+# Красный CI → агент читает лог упавшего рана и ГОТОВИТ правку, отправляет её
+# человек (слово владельца 22.12 «1» на «будет только готовить правку, а
+# отправлять её будет человек»). Патч лежит артефактом прогона, а о нём сказано:
+# в PR — комментарием, о main — задачей. В код репозитория свипер не пишет: ни
+# у одной его работы нет contents: write.
 #
-# - Упал CI на PR-ветке → агент читает лог упавшего рана, чинит и коммитит
-#   в ту же ветку с маркером [ci-sweep]. PR остаётся draft — мержит человек.
-# - Упал CI на main (кандидат в сломанный автодеплой Timeweb) → в main НИКТО
-#   не пушит: hotfix-ветка claude/ci-hotfix-<run_id> + draft-PR с заголовком
-#   «ГОРЯЧО» — GitHub-нотификация владельцу и есть алерт. Агент на main не
-#   зовётся, если решать есть кому: следом идёт прогон более свежего пуша
-#   или упавший коммит меняет только маркеры (шаг «Решит ли более свежий
-#   прогон» ниже).
+# До 22.12 он пушил сам. Лог CI может нести чужой текст, а через него агенту
+# можно подсказать правку; девять ревью безопасности подряд находили, какой ещё
+# файл ему забыли закрыть (#4485). Закрывать нечего, когда пушит человек.
 #
-# Защита от зацикливания: одна попытка на красный ран. Если упавший коммит
-# уже содержит [ci-sweep] — свипер не запускается (иначе фикс, ломающий CI,
-# порождал бы бесконечную рекурсию workflow_run).
+# Агент на main не зовётся, если решать есть кому: следом идёт прогон более
+# свежего пуша или упавший коммит меняет только маркеры (шаг «Решит ли более
+# свежий прогон» ниже). Зациклиться свиперу не на чем: своих коммитов у него нет.
 
 on:
   workflow_run:
@@ -33,8 +32,8 @@ on:
 # Та же логика, что у руки: «новая просьба важнее начатой работы по старой».
 #
 # Цена решения названа: отменённый свип не оставляет починки. Это безопасно
-# по построению — свипер коммитит и пушит одним шагом в конце, а не по
-# кусочкам, поэтому отмена на середине не оставляет полуфабриката в ветке.
+# по построению — в репозиторий свипер не пишет вовсе, поэтому отмена на
+# середине не оставляет полуфабриката в ветке.
 # Если последний свип не справится, красный CI никуда не денется и поднимет
 # следующий.
 concurrency:
@@ -67,11 +66,10 @@ jobs:
     # репозитория, а не из форка.
     if: |
       github.event.workflow_run.head_repository.full_name == github.repository &&
-      github.event.workflow_run.conclusion == 'failure' &&
-      !contains(github.event.workflow_run.head_commit.message, '[ci-sweep]')
+      github.event.workflow_run.conclusion == 'failure'
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # Только чтение: push, PR, комментарий и перезапуск — в работе deliver ниже.
+    # Только чтение: комментарий, задача и перезапуск — в работе deliver ниже.
     permissions:
       contents: read
       actions: read # список прогонов CI и лог упавшего рана
@@ -340,19 +338,19 @@ jobs:
             ПЕРВЫМ ДЕЛОМ прочитай лог падения: .agent-out/failed.log
             (последние 4000 строк `gh run view --log-failed`). Доступа к
             GitHub у тебя нет — ни gh, ни git push работать не будут, и это
-            нарочно: запись делает отдельная работа по твоему выводу.
+            нарочно: твою правку прочтёт и отправит человек.
 
             Затем прочитай файлы вокруг места падения (CLAUDE.md уже в контексте —
             целиком не перечитывай) — не угадывай
             паттерны. Почини корень падения минимальным диффом.
 
             ПРОВЕРКИ — ЦЕЛЕВЫЕ, НЕ ВЕСЬ НАБОР:
-            Перед пушем прогони npx tsc --noEmit и ТОЛЬКО те тест-файлы, которые
+            Перед коммитом прогони npx tsc --noEmit и ТОЛЬКО те тест-файлы, которые
             падали в логе: npx vitest run tests/unit/<файл>.
             Полный `npx vitest run` здесь ЗАПРЕЩЁН: это десятки тысяч тестов,
             весь их вывод оседает в твоём контексте и оплачивается как
-            запись кэша — а ровно то же самое CI прогонит на твоём пуше, второй
-            раз и без расхода на модель. Ты чинишь известное падение по логу, а
+            запись кэша — а ровно то же самое CI прогонит, когда правку отправит
+            человек, и без расхода на модель. Ты чинишь известное падение по логу, а
             не ищешь неизвестное.
 
             У тебя не больше 50 ходов — это потолок прогона. Не успеваешь
@@ -362,11 +360,10 @@ jobs:
             Ровно один исход, записанный в .agent-out/sweep.json:
             {"action": "fix" | "rerun" | "diagnose", "summary": "<одна строка>"}
               fix      — починил: закоммить ЛОКАЛЬНО в текущую ветку (без
-                         push, без новых веток), сообщение коммита ОБЯЗАНО
-                         содержать маркер [ci-sweep]. Работа после тебя
-                         запушит правку одним коммитом (в ветку PR, а для
-                         main — в новую ветку claude/ci-hotfix-<ран> с
-                         draft-PR) и оставит комментарий с твоим summary.
+                         push, без новых веток). Правка ляжет патчем к этому
+                         прогону, а человек увидит твой summary, прочтёт
+                         патч и отправит его сам. В summary — что сломалось
+                         и чем починил.
               rerun    — падение флаки (сеть, таймаут раннера), код не
                          виноват: ничего не коммить, ран перезапустят за тебя.
               diagnose — чинить нельзя по границам ниже: ничего не коммить,
@@ -378,7 +375,6 @@ jobs:
             scripts/protected-zones.mjs: вход, оплата, SOS, middleware.ts и
             другие), CLAUDE.md, AGENTS.md или что-то с точки в имени (.github/,
             .claude/, .husky/, .mcp.json…) — НЕ чини, исход diagnose.
-            Такую правку работа после тебя всё равно не запушит.
 
             ЗАПРЕЩЕНО В КОДЕ (правила репозитория):
             ${{ steps.ctx.outputs.RULES }}
@@ -472,7 +468,9 @@ jobs:
             if ! git merge-base --is-ancestor "$BASE" HEAD || [ -n "$(git rev-list --merges "$BASE..HEAD")" ]; then
               echo "::error::правка агента не продолжает упавший коммит ${BASE:0:7} — не отправляю"; exit 1
             fi
-            git diff --binary --full-index --no-renames --ignore-submodules=none --no-ext-diff --no-textconv --no-color "$BASE" HEAD > "$dst/fix.patch"
+            # Имена — как есть: git сам писал бы русское имя кодами, а коды в имени
+            # файла работа записи считает поводом не предлагать патч.
+            git -c core.quotePath=false diff --binary --full-index --no-renames --ignore-submodules=none --no-ext-diff --no-textconv --no-color "$BASE" HEAD > "$dst/fix.patch"
           fi
           echo "ready=true" >> "$GITHUB_OUTPUT"
 
@@ -486,15 +484,11 @@ jobs:
           retention-days: 7
           overwrite: true
 
-  # ── Запись — отдельной работой (22.12, слово владельца «го») ────────────
+  # ── Сказать человеку — отдельной работой (22.12, слово владельца «го») ───
   # Чистый раннер: рабочей копии, .git, хуков и процессов агента здесь нет. От
   # него — исход и патч, и это данные, а не команды: исход из белого списка,
-  # summary — строкой, патч ложится в индекс (без рабочей копии) на коммит,
-  # записанный до агента, и пути проверяются до коммита по реестру зон §7 из
-  # main (scripts/sweeper-path-gate.mjs) — без переименований, с нулевым
-  # разделителем и с подмодулями, иначе `git mv`, имя с кириллицей или
-  # .gitmodules прятали бы путь.
-  # Коммит с маркером [ci-sweep] делает эта работа. Сторож:
+  # summary — одной строкой, патч не применяется, а только называется.
+  # Права писать в код (contents) здесь нет. Сторож:
   # tests/unit/agent-write-jobs.test.ts.
   deliver:
     needs: sweep
@@ -502,48 +496,43 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: write
       pull-requests: write
       issues: write
       actions: write # gh run rerun при флаки
     steps:
-      # Коммит самого workflow — голова main, а не ветка, которую чинят.
-      - name: Сторож путей из main
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 1
-          sparse-checkout: |
-            scripts/protected-zones.mjs
-            scripts/sweeper-path-gate.mjs
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
-
       - name: Вывод агента — из его работы
         uses: actions/download-artifact@v8
         with:
           name: sweep-output
           path: ${{ runner.temp }}/sweep
 
-      - name: Исход свипа — push, PR, комментарий, перезапуск
+      - name: Исход свипа — комментарий, задача, перезапуск
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          REPO: ${{ github.repository }}
           RUN_ID: ${{ github.event.workflow_run.id }}
           BRANCH: ${{ github.event.workflow_run.head_branch }}
           ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
           BASE: ${{ needs.sweep.outputs.base }}
+          SWEEP_RUN: ${{ github.run_id }}
           SWEEP_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
           in="$RUNNER_TEMP/sweep"
           # Ровно один объект: несколько подряд дали бы многострочный summary, а с
-          # ним — свои строки в сообщении коммита и в комментарии.
+          # ним — свои строки в комментарии.
           if ! jq -ces 'if length == 1 and (.[0] | type) == "object" then .[0] | {action: (.action // "" | tostring | .[0:20]), summary: (.summary // "" | tostring | gsub("[[:cntrl:]]"; " ") | .[0:300])} else error("ждали один объект") end' "$in/sweep.json" > "$RUNNER_TEMP/outcome.json"; then
             echo "::error::исход агента не разобран — ничего не делаю"; exit 1
           fi
           action=$(jq -r .action "$RUNNER_TEMP/outcome.json")
-          summary=$(jq -r .summary "$RUNNER_TEMP/outcome.json")
+          # Правку проверяют глаза человека, поэтому дальше идёт только то, что глаз
+          # видит. Список — что можно, а не что нельзя: невидимых знаков в Unicode
+          # больше, чем вспомнишь (Bugbot на #4485 нашёл следующие за день).
+          UNSEEN='[^\n\t\x20-\x7E\x{A0}\x{202F}\p{Latin}\p{Cyrillic}\p{Greek}\p{Han}\p{N}\p{P}\p{Sc}\p{Sm}\x{B0}\x{A9}\x{AE}\x{2116}\x{2122}\x{2190}-\x{23FF}\x{2500}-\x{27BF}\x{1F300}-\x{1FAFF}]'
+          # Слова агента — в сообщении рядом с нашими командами. Показываем их как
+          # код: разметка, HTML и упоминания внутри не действуют, а выйти из него
+          # нечем — обратные кавычки заменены.
+          summary=$(jq -r --arg unseen "$UNSEEN" '.summary | gsub($unseen; "?") | gsub("`"; "\u0027") | if test("[^ ]") then "`" + . + "`" else "агент не назвал" end' "$RUNNER_TEMP/outcome.json")
           asked=yes
           pr=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty') || { pr=""; asked=no; }
           # Сказать человеку: в PR, а о main — задачей. Открытого PR уже нет —
@@ -563,88 +552,33 @@ jobs:
             diagnose)
               tell "CI на main красный — нужен человек" "CI Sweeper не стал чинить: $summary" ;;
             fix)
-              if [ ! -s "$in/fix.patch" ]; then echo "::warning::fix без правок — пушить нечего"; exit 0; fi
+              if [ ! -s "$in/fix.patch" ]; then echo "::warning::fix без правок — показывать нечего"; exit 0; fi
               if ! [[ "$BASE" =~ ^[0-9a-f]{40}$ ]]; then echo "::error::коммит, на котором чинил агент, не записан"; exit 1; fi
-              auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
-              export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" GIT_CONFIG_VALUE_0="$auth"
-              git init -q "$RUNNER_TEMP/repo"
-              cd "$RUNNER_TEMP/repo"
-              git remote add origin "https://github.com/$REPO.git"
-
-              # Ветка изменилась, пока агент чинил, — не пушим: наш коммит лёг бы
-              # поверх чужой работы и отменил её прогон CI. Решит прогон новой
-              # головы — то же правило, что у main в шаге «Решит ли более свежий
-              # прогон». Правка не пропадает: патч лежит в артефакте. Не смогли
-              # прочитать ветку — шаг падает, а не считает её ушедшей (§4.0).
-              tip() { git ls-remote origin "refs/heads/$BRANCH" | cut -f1; }
-              late() {
-                echo "::warning::ветка изменилась после ${BASE:0:7} — правка не запушена, патч в артефакте sweep-output"
-                tell "" "CI Sweeper починил упавший коммит ${BASE:0:7}, но ветка за это время изменилась, и правка не запушена. Что починил: $summary. Патч — артефакт sweep-output: $SWEEP_URL"
+              # Имя с управляющим знаком git пишет кодами в кавычках: для глаз это
+              # буквы и цифры, а git apply сделает из них сам знак (ревью #4485).
+              # Строка кода так начаться не может — кроме «-- "…» и «++ "…»: тогда
+              # человек посмотрит сам.
+              CODED='\A(?:diff --git .*|(?:---|\+\+\+|(?:rename|copy) (?:from|to|old|new)) )"'
+              hidden=$(jq -Rs --arg unseen "$UNSEEN" --arg coded "$CODED" '[scan($unseen)] + [split("\n")[] | select(test($coded))] | length' "$in/fix.patch") || { echo "::error::патч не прочитан — не предлагаю"; exit 1; }
+              if [ "$hidden" != 0 ]; then
+                echo "::warning::в патче знаки, которых может быть не видно, или имя файла кодами: $hidden — не предлагаю"
+                tell "CI на main красный — нужен человек" "CI Sweeper подготовил правку, но в ней есть знаки, которых может быть не видно, или имя файла записано кодами ($hidden): глазами такую не проверить, и применять её не предлагаю. Что чинил: $summary. Прогон: $SWEEP_URL"
                 exit 0
-              }
-              if [ "$BRANCH" = main ]; then
-                target="claude/ci-hotfix-$RUN_ID"
-                # Пути ниже сверяются с BASE: он обязан быть коммитом main.
-                rel=$(gh api "repos/$REPO/compare/$BASE...main" --jq .status) || { echo "::error::не смог спросить GitHub, из main ли коммит ${BASE:0:7}, — правку не пушу"; exit 1; }
-                case "$rel" in
-                  ahead|identical) ;;
-                  *) echo "::error::коммит ${BASE:0:7} — не из main, правку не пушу"; exit 1 ;;
-                esac
-              else
-                target="$BRANCH"
-                head=$(tip)
-                if [ -z "$head" ]; then echo "Ветки $BRANCH больше нет — пушить некуда"; exit 0; fi
-                if [ "$head" != "$BASE" ]; then late; fi
               fi
+              tell "CI на main красный — правка готова, отправить должен человек" "$(cat <<EOF
+          CI Sweeper подготовил правку: $summary
 
-              git fetch -q --depth 1 origin "$BASE"
-              git update-ref --no-deref HEAD "$BASE"
-              git read-tree HEAD
-              # Слова git о патче — через %q: имя файла в них может начинать строку
-              # командой раннера.
-              if ! git apply --cached --whitespace=nowarn "$in/fix.patch" 2> "$RUNNER_TEMP/apply.err"; then
-                echo "::error::патч агента не лёг: $(printf '%q' "$(head -c 500 "$RUNNER_TEMP/apply.err")")"; exit 1
-              fi
-              git diff --cached --raw -z --no-renames --ignore-submodules=none HEAD > "$RUNNER_TEMP/changes"
-              if [ ! -s "$RUNNER_TEMP/changes" ]; then echo "::warning::fix без правок — пушить нечего"; exit 0; fi
-              rc=0
-              refused=$(node "$GITHUB_WORKSPACE/scripts/sweeper-path-gate.mjs" --raw "$RUNNER_TEMP/changes") || rc=$?
-              if [ "$rc" = 3 ]; then
-                echo "::warning::правка трогает защищённое — не пушу: $refused"
-                tell "CI на main красный — правка трогает защищённое" "CI Sweeper починил, но правка трогает то, что робот без человека не меняет, и не запушена: $refused. Что починил: $summary. Патч — артефакт sweep-output: $SWEEP_URL"
-                exit 0
-              elif [ "$rc" != 0 ]; then
-                echo "::error::сторож путей не отработал — не пушу"; exit 1
-              fi
+          Она не отправлена и не проверена CI — отправляет человек. Патч сделан от коммита ${BASE:0:7} и лежит артефактом sweep-output 7 дней: $SWEEP_URL
 
-              # Скобки в summary заменены: «[skip ci]» в сообщении выключил бы CI.
-              subject=$(jq -r '.summary | gsub("\\["; "(") | gsub("\\]"; ")") | .[0:160]' "$RUNNER_TEMP/outcome.json")
-              git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-                commit -q -m "fix(ci): $subject [ci-sweep]"
-              # --force-with-lease здесь строже обычного пуша, а не мягче: наш
-              # коммит — потомок BASE, и ветка обязана всё ещё стоять ровно на
-              # BASE. Обычный пуш создал бы заново ветку, удалённую секунду назад.
-              lease=()
-              [ "$BRANCH" = main ] || lease=("--force-with-lease=refs/heads/$target:$BASE")
-              if ! git push -q "${lease[@]}" origin "HEAD:refs/heads/$target"; then
-                if [ "$BRANCH" != main ]; then
-                  head=$(tip)
-                  if [ "$head" != "$BASE" ]; then late; fi
-                else
-                  tell "ГОРЯЧО: CI на main красный — правка готова, push не прошёл" "CI Sweeper: $summary. Ветку $target запушить не вышло (возможно, она уже есть). Патч — артефакт sweep-output: $SWEEP_URL"
-                fi
-                echo "::error::push в $target не прошёл"; exit 1
-              fi
+          \`\`\`
+          gh run download $SWEEP_RUN -R $GH_REPO -n sweep-output -D /tmp/sweep-$SWEEP_RUN
+          less /tmp/sweep-$SWEEP_RUN/fix.patch
+          git apply --index /tmp/sweep-$SWEEP_RUN/fix.patch
+          \`\`\`
 
-              if [ "$BRANCH" = main ]; then
-                # Открывать PR из Actions может быть запрещено настройкой
-                # репозитория (так было 14.12: ветка ушла, PR нет, и о правке
-                # никто не узнал). Тогда о ней скажет задача.
-                gh pr create --draft --base main --head "$target" --title "ГОРЯЧО: CI на main красный — hotfix" --body "CI Sweeper: $summary" \
-                  || tell "ГОРЯЧО: CI на main красный — правка готова, PR не открылся" "CI Sweeper: $summary. Правка — в ветке $target; PR из Actions открыть не вышло, причина в логе: $SWEEP_URL"
-              else
-                [ -z "$pr" ] || gh pr comment "$pr" --body "CI Sweeper запушил правку: $summary. Она ещё не проверена: на коммит бота проверки сами могут не пойти — их запускает подтверждение в PR или новый пуш."
-              fi ;;
+          Прочтите патч до применения: агент чинил по логу CI, а в логе бывает чужой текст.
+          EOF
+          )" ;;
             *)
               echo "::warning::неизвестный исход «$(printf '%q' "$action")» — ничего не делаю" ;;
           esac

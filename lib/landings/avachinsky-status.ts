@@ -15,6 +15,7 @@ import { weatherPlaceBySlug } from '@/lib/weather/places';
 import { getCurrentSafetyStatus, type CurrentSafetyStatus } from '@/lib/safety/current-status';
 import { placeClosure, routeClosure, type RouteClosure } from '@/lib/routes/closures';
 import { latestSnapshotIso } from '@/lib/seo/live-page-jsonld';
+import { liveDataNote, type LandingLiveData } from '@/lib/landings/live-data-note';
 import { recordDateIso } from '@/lib/seo/record-modified';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 
@@ -46,6 +47,8 @@ export interface AvachinskyStatus {
   weather: AvachinskyWeatherSummary;
   safety: AvachinskySafetySummary;
   dateModified: string;
+  /** Живые источники, которые ответили, и их время; null — ни один. */
+  liveData: LandingLiveData | null;
 }
 
 const AVACHINSKY_RE = /авачинск|avachinsk/i;
@@ -167,6 +170,11 @@ export function buildAvachinskyStatus(opts: {
     weather,
     safety,
     dateModified,
+    liveData: liveDataNote([
+      { name: 'код KVERT', at: row?.polled_at ?? null },
+      { name: 'погода', at: weather.fetchedAt },
+      { name: 'сводка МЧС', at: opts.safety?.dataUpdatedAt ?? null },
+    ]),
   };
 }
 

@@ -2,14 +2,14 @@
  * lib/mcp/pending-confirm.ts — человек нажал «Отправить» на /confirm
  * (#3399, п. 4; слово владельца 15.11 «Делай»).
  *
- * Заявка забирается из отложенных один раз (аргументы стираются в том же
- * запросе), сверяется ревизия плана (правка плана после черновика — отправки
- * нет: человек видел другое), и заявка уходит тем же исполнителем, что у MCP,
- * с согласием, данным человеком на странице (`sentByHuman`). Ответ человеку —
- * тем же правилом, что в чате Кузьмича (chatToolReply): «создана» — только
- * по признаку успеха исполнителя.
+ * Заявка забирается из отложенных один раз (аргументы и текст черновика
+ * стираются в том же запросе), сверяется ревизия плана (правка плана после
+ * черновика — отправки нет: человек видел другое), и заявка уходит тем же
+ * исполнителем, что у MCP, с согласием, данным человеком на странице
+ * (`sentByHuman`). Ответ человеку — тем же правилом, что в чате Кузьмича
+ * (chatToolReply): «создана» — только по признаку успеха исполнителя.
  */
-import { claimPendingRequest, releasePendingRequest, recordPendingSent, PENDING_MIN_OPEN_SECONDS, type ConsentProof } from '@/lib/mcp/pending-request';
+import { claimPendingRequest, releasePendingRequest, recordPendingSent, markPendingRecorded, PENDING_MIN_OPEN_SECONDS, type ConsentProof } from '@/lib/mcp/pending-request';
 import { runPublicTool, planRevisionOf } from '@/app/api/mcp/route';
 import { chatToolReply, chatRequestUnconfirmed } from '@/lib/kuzmich/chat-request';
 import type { PdConsentPurpose } from '@/lib/legal/pd-consent';
@@ -49,6 +49,7 @@ export async function sendPendingRequest(token: string, from: { ip: string; cons
   if (claim.kind === 'failed') return { kind: 'failed' };
   const planId = typeof claim.args.plan_id === 'string' ? claim.args.plan_id.trim() : '';
   if (planId && claim.planRevision !== null && (await planRevisionOf(planId)) !== claim.planRevision) {
+    await markPendingRecorded(token, false);
     return { kind: 'plan_changed' };
   }
   try {
@@ -67,13 +68,23 @@ export async function sendPendingRequest(token: string, from: { ip: string; cons
     // возвращается в ожидание. Сбой исполнителя ('failed') — нет: дошла ли
     // запись, неизвестно, и повтор мог бы её задвоить (ревью #3418).
     if (out.kind === 'rate_limited') {
-      const back = await releasePendingRequest(token, claim.args);
+      const back = await releasePendingRequest(token, claim);
       if (back) return { kind: 'retry', text: PENDING_RATE_LIMITED_TEXT };
+      // Не вернулась: срок ссылки вышел, пока заявка была забрана, или база не
+      // ответила. Лимит остановил вызов до записи — так и отмечаем: строка
+      // теперь живёт сутки, и без отметки повтор агента все эти сутки слышал
+      // бы «исход неизвестен» о заявке, которой нет.
+      await markPendingRecorded(token, false);
     }
     const reply = chatToolReply(out);
     // Шаг воронки «черновик отправлен» (#3951) — только когда заявка записана:
     // отказ исполнителя (тура нет, мест нет) отправкой не считается.
     if (reply.created) await recordPendingSent(claim);
+    // Повтор агента с тем же idempotency_key читает этот исход (#4466): записана
+    // — второй не будет, до записи не дошло — ключ свободен. Говорят его сами
+    // места записи, а не текст ответа: в тексте есть слова агента (ревью #4473).
+    const recorded = out.kind === 'ok' || out.kind === 'refused' || out.kind === 'failed' ? out.recorded ?? null : null;
+    if (recorded !== null) await markPendingRecorded(token, recorded);
     return { kind: 'sent', created: reply.created, text: reply.text };
   } catch (err) {
     // Исключение после того, как заявка забрана: дошла ли запись, неизвестно —

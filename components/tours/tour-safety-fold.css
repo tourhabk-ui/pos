@@ -112,7 +112,7 @@
 }
 .safety-fold__sum::-webkit-details-marker { display: none; }
 .safety-fold__sum::marker { content: ""; }
-.safety-fold__sum:focus-visible { outline: 2px solid #006CE4; outline-offset: 2px; border-radius: 8px; }
+.safety-fold__sum:focus-visible { outline: 2px solid #0B6478; outline-offset: 2px; border-radius: 8px; }
 .safety-fold__toggle {
   display: inline-flex;
   align-items: center;
@@ -122,7 +122,7 @@
   padding: 0 8px;
   font-size: 14px;
   font-weight: 600;
-  color: #006CE4;
+  color: #0B6478;
   text-decoration: underline;
   white-space: nowrap;
 }
@@ -131,4 +131,4 @@
 
 .safety-fold__full { padding: 4px 0 12px; border-top: 1px solid #E7E7E7; }
 .safety-fold__full > ul { margin-top: 10px; }
-.safety-fold__full a { color: #006CE4; }
+.safety-fold__full a { color: #0B6478; }

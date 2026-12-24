@@ -66,8 +66,6 @@ const OWN_SCHEMA: Record<string, string> = {
     'долг: external_alerts из текста миграций и рукописные location_real_time_status/_migrations',
   'schema-registry-census.pg.test.ts':
     'так задумано: перепись реестра судится на синтетических таблицах (живая, пустая, с заглавными в имени)',
-  'sos-active-visibility.pg.test.ts':
-    'долг: рукописная sos_events в своей схеме',
   'timestamp-iso.pg.test.ts':
     'так задумано: таблиц прода не трогает, временная таблица-проба пояса сессии',
   'transfers.pg.test.ts':

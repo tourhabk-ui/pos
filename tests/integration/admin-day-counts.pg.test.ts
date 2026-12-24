@@ -25,6 +25,8 @@
  *    из двух записей стопа с одним ключом, траты двух суток стопа на их
  *    границе, отметка «отправлено» в журнале прогонов.
  *
+ *  - итог ленты бюллетеней VONA в журнале прогона kvert-acc (#4541).
+ *
  * Своя база `admin_day_counts_test`. Запуск ТРЕБУЕТ базы:
  * KERNEL_PG_TEST_URL=postgresql://user:pass@host/db. Без неё файл честно
  * пропускается — «не прогнано», а не «прошло».
@@ -154,6 +156,67 @@ withPg('числа суток в админке', () => {
       today: { answers: 4, by_surface: { web: 1, 'web-stream': 1, telegram: 1, other: 1 } },
       yesterday: { answers: 1, by_surface: { widget: 1 } },
     });
+  });
+
+  it('выгрузка A2A по датам: границы дней камчатские, оба дня включительно', async () => {
+    const { vi } = await import('vitest');
+    vi.doMock('@/lib/auth/middleware', () => ({ requireAdmin: async () => ({ userId: 'admin' }) }));
+    const { NextRequest } = await import('next/server');
+    const { GET } = await import('@/app/api/admin/analytics/a2a/export/route');
+    try {
+      for (const [at, agent] of [
+        ['2026-09-09T11:59:59Z', 'DayBefore'], ['2026-09-09T12:00:00Z', 'FirstMoment'],
+        ['2026-09-11T11:59:59Z', 'LastMoment'], ['2026-09-11T12:00:00Z', 'DayAfter'],
+      ]) {
+        await pool.query(
+          `INSERT INTO a2a_requests (created_at, binding, op, version, ok, state, reject_code, agent, ua_family, caller_hash, context_key)
+           VALUES ($1, 'rest', 'SendMessage', '1.0', TRUE, 'rejected', 'no_consent', $2, 'other', 'hash-secret', 'abcdefgh12345678')`, [at, agent]);
+        await pool.query(
+          `INSERT INTO a2a_dialogs (created_at, agent, ua_family, caller_hash, question, answer, state, client_ip, user_agent)
+           VALUES ($1, $2, 'other', 'hash-secret', 'Вопрос; с точкой', 'Ответ', 'completed', '203.0.113.9', 'Raw/9.9 (secret)')`, [at, agent]);
+      }
+      for (const kind of ['requests', 'dialogs']) {
+        const res = await GET(new NextRequest(`https://vedarai.ru/api/admin/analytics/a2a/export?kind=${kind}&from=2026-09-10&to=2026-09-11`));
+        expect(res.status).toBe(200);
+        const text = await res.text();
+        expect(res.headers.get('x-rows')).toBe('2');
+        expect(text.indexOf('FirstMoment')).toBeLessThan(text.indexOf('LastMoment'));
+        expect(text).toContain('2026-09-10 00:00:00');
+        expect(text).toContain('2026-09-11 23:59:59');
+        expect(text).not.toMatch(/DayBefore|DayAfter|hash-secret|203\.0\.113\.9|Raw\/9\.9|12345678/);
+      }
+    } finally {
+      await pool.query(`DELETE FROM a2a_requests WHERE caller_hash = 'hash-secret'`);
+      await pool.query(`DELETE FROM a2a_dialogs WHERE caller_hash = 'hash-secret'`);
+      vi.doUnmock('@/lib/auth/middleware');
+    }
+  });
+
+  it('выгрузка MCP по датам: род вызова тот же, что у чисел страницы, хэша в файле нет', async () => {
+    const { vi } = await import('vitest');
+    vi.doMock('@/lib/auth/middleware', () => ({ requireAdmin: async () => ({ userId: 'admin' }) }));
+    const { NextRequest } = await import('next/server');
+    const { GET } = await import('@/app/api/admin/analytics/mcp/export/route');
+    try {
+      const res = await GET(new NextRequest('https://vedarai.ru/api/admin/analytics/mcp/export?from=2026-10-22&to=2026-10-22'));
+      expect(res.status).toBe(200);
+      const text = await res.text();
+      const lines = text.split('\n').slice(1).map((l) => l.split(';'));
+      expect(lines.map((c) => [c[0].slice(0, 13), c[1], c[3], c[4], c[7], c[8]])).toEqual([
+        ['2026-10-22 01', 'claude-ai', 'внешний', 'get_place_info', 'Мутновский', 'выполнено'],
+        ['2026-10-22 02', 'claude-ai', 'внешний', 'get_place_info', 'Мутновский', 'выполнено'],
+        ['2026-10-22 02', 'node', 'внешний', 'get_tours', 'рыбалка', 'выполнено'],
+        ['2026-10-22 02', 'node', 'внешний', 'get_tours', '', 'сбой'],
+        ['2026-10-22 03', 'claude-ai', 'внешний', 'get_weather', 'Эссо', 'выполнено'],
+        ['2026-10-22 03', 'vedar-deploy-smoke', 'проверка', 'safety_status', '', 'выполнено'],
+        ['2026-10-22 04', 'claude-ai', 'внешний', 'create_lead', '', 'отказ'],
+        ['2026-10-22 04', 'claude-ai', 'свой', 'get_tours', '', 'выполнено'],
+        ['2026-10-22 05', 'не известно', 'внешний', 'get_volcano_status', 'Ключевская', 'выполнено'],
+      ]);
+      expect(text).not.toMatch(/hClaude|hCursor|hOwner|hAnon/);
+    } finally {
+      vi.doUnmock('@/lib/auth/middleware');
+    }
   });
 
   it('A2A: правило SQL совпадает с a2aAgentKind на тех же агентах', async () => {
@@ -1010,5 +1073,22 @@ withPg('числа суток в админке', () => {
       expect(body.text).toMatch(/Петля: не прочитано — шаг 2 [^\n]*switched_off/);
       expect(await count()).toEqual(before);
     });
+  });
+
+  it('итог ленты VONA: пишет прогон kvert-acc, читает ответ о вулканах (#4541)', async () => {
+    const { logAgentRun } = await import('@/lib/agents/run-logger');
+    const { loadVonaFeed } = await import('@/lib/kuzmich/volcano-tool');
+    const run = (minAgo: number, metadata: Record<string, unknown> | undefined) => logAgentRun({
+      agent_id: 'kvert-acc', status: 'success', started_at: new Date(Date.now() - minAgo * 60_000), duration_ms: 1, metadata,
+    });
+    // Прогоны без итога ленты — «не знаем», а не «прочитано».
+    await run(90, undefined);
+    await run(80, { vona: null });
+    expect(await loadVonaFeed()).toBeNull();
+    const latestIssued = { number: 201, issuedAt: '2026-12-15T20:00:00.000Z', volcano: 'Шивелуч' };
+    await run(60, { vona: { latest: 201, latestIssued, read: 1, newer: 0, applied: [], failed: [], truncated: false } });
+    expect(await loadVonaFeed()).toEqual({ latest: 201, latestIssued, failed: [], truncated: false, error: null, readAt: expect.any(String) });
+    await run(1, { vona: { latest: null, read: 0, newer: 0, applied: [], failed: [], error: 'лента VONA не ответила' } });
+    expect((await loadVonaFeed())?.error).toBe('лента VONA не ответила');
   });
 });

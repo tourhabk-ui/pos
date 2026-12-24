@@ -10,12 +10,16 @@ import type { Svodka } from '@/lib/svodka/svodka';
  *
  * Нет кода — пустой кружок и «нет», а не зелёный: «не знаем» и «спокоен»
  * разные состояния (§4.0).
+ *
+ * Панель тёмная при любой теме страницы, поэтому и токены в ней тёмные
+ * (`data-theme="dark"`): янтарный и оранжевый светлой темы подобраны под белую
+ * карточку и на чёрном сливались — «жёлтый» код выглядел оранжевым.
  */
 
 const DOT: Record<string, { color: string; word: string }> = {
   green: { color: 'var(--success)', word: 'зелёный' },
   yellow: { color: 'var(--warning)', word: 'жёлтый' },
-  orange: { color: 'var(--accent)', word: 'оранж.' },
+  orange: { color: 'var(--level-high)', word: 'оранж.' },
   red: { color: 'var(--danger)', word: 'красный' },
 };
 
@@ -42,7 +46,7 @@ const LINE = { borderColor: 'rgba(255,255,255,0.08)' };
 
 export function DeskVolcanoBoard({ volcanoes }: { volcanoes: Svodka['volcanoes'] }) {
   return (
-    <div className="fx-dark-panel flex flex-col rounded-2xl p-7">
+    <div data-theme="dark" className="fx-dark-panel flex flex-col rounded-2xl p-7">
       <div className="mb-4 flex items-baseline justify-between gap-3">
         <h2 className="font-playfair text-[28px] font-bold">Табло вулканов</h2>
         <span className="fx-dark-muted text-xs">KVERT · КФ ЕГС</span>

@@ -23,8 +23,9 @@
  */
 
 import { PERIOD_LABEL, REPORT_PERIODS, periodReportText, type PeriodReport, type ReportPeriod } from '@/lib/crm/report-period';
+import { oneLine } from '@/lib/security/one-line';
 import { holdButtons } from '@/lib/operators/seat-hold-buttons';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeLine } from '@/lib/text/escape-html';
 import { ROLE_HUB } from '@/lib/auth/role-routes';
 import { INBOX_KIND_LABELS, inboxActionFor, type InboxKind } from '@/lib/crm/inbox-kinds';
 import type { Inbox, InboxItem } from '@/lib/crm/inbox';
@@ -201,7 +202,7 @@ export function inboxScreen(inbox: Inbox, page: number, opts: { notice?: string 
   } else if (inbox.chat.state === 'failed') {
     lines.push('Непрочитанные сообщения чата не посчитались.');
   }
-  for (const note of inbox.not_here) lines.push(escapeHtml(note));
+  for (const note of inbox.not_here) lines.push(escapeLine(note));
   if (shown.length > 0) lines.push('Номер ниже открывает карточку с кнопками ответа. Имени и телефона в этом списке нет.');
   const items: CabinetButton[][] = shown.map((item, i) => {
     const date = isoShort(item.date);
@@ -236,9 +237,9 @@ export function itemCardScreen(args: {
 }): CabinetScreen {
   const { item, partner, channel } = args;
   const lines: Array<string | null> = [`<b>${INBOX_KIND_LABELS[item.kind]}</b>`, noticeLine(args.notice)];
-  if (item.title) lines.push(`«${escapeHtml(inboxItemField(item, item.title))}»`);
+  if (item.title) lines.push(`«${escapeLine(inboxItemField(item, item.title))}»`);
   const facts: string[] = [];
-  if (item.date) facts.push(escapeHtml(inboxItemField(item, item.date)));
+  if (item.date) facts.push(escapeLine(inboxItemField(item, item.date)));
   if (item.people !== null) facts.push(`${item.people} чел`);
   if (facts.length) lines.push(facts.join(' · '));
   lines.push(`Ждёт ответа: ${waitingAge(item.waiting_minutes)}.`);
@@ -247,7 +248,7 @@ export function itemCardScreen(args: {
   // Число мест на дате назвал Ведар (метка 1543): одно объяснение под строкой.
   if (liveSeatsVedar(args.seats ?? null)) lines.push(VEDAR_SEATS_OPERATOR_CHAT_NOTE);
   const showName = channel === 'max' && item.contact_id !== null;
-  if (showName) lines.push(`Клиент: ${escapeHtml(contactLabel(item.contact_name))}`);
+  if (showName) lines.push(`Клиент: ${escapeLine(contactLabel(item.contact_name))}`);
   // Telegram имён и телефонов не получает (решение 23.08): сказано, где они,
   // а не молчание, которое читалось бы как «клиента нет» (#2862 этап D).
   if (channel !== 'max' && item.contact_id !== null) lines.push('Имя и телефон клиента — в MAX или в кабинете на сайте.');
@@ -284,7 +285,7 @@ export function itemCardScreen(args: {
     rows.push(rideOutcomeButtons(item.id)!);
     lines.push('«Поездка состоялась» — заказчик получит ссылку на отзыв о вас, под отзывом будет сказано, что поездку подтвердили вы. «Не состоялась» — заявка закрывается. Записывается один раз.');
   } else {
-    lines.push(`Где ответить: ${escapeHtml(action.hint)}.`);
+    lines.push(`Где ответить: ${escapeLine(action.hint)}.`);
   }
   // «Занять места» (PR4): только владелец-оператор, только запрос мест.
   if (item.kind === 'seat_request' && partner.role === 'operator' && partner.seat === 'owner' && /^[0-9a-f-]{36}$/i.test(item.id)) {
@@ -374,10 +375,10 @@ function checkedWhen(iso: string): string {
 
 /** Строка обстановки выезда для «Сегодня»: факты Ведара, без решения за оператора. */
 export function departureSituationLine(d: TodayDeparture, failed: boolean): string {
-  const who = `— обстановка «${escapeHtml(d.title)}»: `;
+  const who = `— обстановка «${escapeLine(d.title)}»: `;
   if (failed) return `${who}не прочиталась, это не «спокойно».`;
   if (!d.situation) return `${who}не проверялась.`;
-  return `${who}${escapeHtml(d.situation.line)}${checkedWhen(d.situation.checkedAt)}`;
+  return `${who}${escapeLine(d.situation.line)}${checkedWhen(d.situation.checkedAt)}`;
 }
 
 export function todayScreen(args: {
@@ -403,7 +404,7 @@ export function todayScreen(args: {
       const deps = args.departures.filter((d) => d.date === day);
       lines.push(deps.length === 0
         ? `${label} (${ruShort(day)}): подтверждённых выездов нет.`
-        : `${label} (${ruShort(day)}): ${deps.map((d) => `«${escapeHtml(d.title)}» — ${d.people} чел`).join('; ')}.`);
+        : `${label} (${ruShort(day)}): ${deps.map((d) => `«${escapeLine(d.title)}» — ${d.people} чел`).join('; ')}.`);
       // Строка обстановки на каждый выезд — всегда, и «спокойно», и «не смог
       // проверить» (#2969). Решение о выезде — за оператором.
       for (const d of deps) lines.push(departureSituationLine(d, args.situationsFailed === true));
@@ -501,8 +502,8 @@ export function tasksScreen(args: {
   shown.forEach((t, i) => {
     const n = p * TASKS_PAGE_SIZE + i + 1;
     const overdue = Date.parse(t.due_at) < nowMs ? ', просрочена' : '';
-    const who = t.contact ? ` · ${escapeHtml(contactLabel(t.contact.display_name))}` : '';
-    lines.push(`${n}. ${escapeHtml(t.title)} — ${dueWords(t.due_at, nowMs)}${overdue}${who}`);
+    const who = t.contact ? ` · ${escapeLine(contactLabel(t.contact.display_name))}` : '';
+    lines.push(`${n}. ${escapeLine(t.title)} — ${dueWords(t.due_at, nowMs)}${overdue}${who}`);
     const row: CabinetButton[] = [{ text: `${n} · Готово`, payload: cabinetPayload.taskDone(t.id), intent: 'positive' }];
     if (canMoveToTomorrow(t, nowMs)) row.push({ text: `${n} · На завтра`, payload: cabinetPayload.taskTomorrow(t.id) });
     rows.push(row);
@@ -560,19 +561,19 @@ export function clientCardScreen(args: {
   notice?: string | null;
 }): CabinetScreen {
   const c = args.card;
-  const lines: Array<string | null> = [`<b>${escapeHtml(c.display_name?.trim() || 'Клиент без имени')}</b>`, noticeLine(args.notice)];
-  if (c.phone) lines.push(`Телефон: ${escapeHtml(c.phone)}`);
-  if (c.email) lines.push(`Почта: ${escapeHtml(c.email)}`);
-  if (c.tags.length) lines.push(`Метки: ${c.tags.map((t) => escapeHtml(t)).join(', ')}`);
+  const lines: Array<string | null> = [`<b>${escapeLine(oneLine(c.display_name ?? '') || 'Клиент без имени')}</b>`, noticeLine(args.notice)];
+  if (c.phone) lines.push(`Телефон: ${escapeLine(c.phone)}`);
+  if (c.email) lines.push(`Почта: ${escapeLine(c.email)}`);
+  if (c.tags.length) lines.push(`Метки: ${c.tags.map((t) => escapeLine(t)).join(', ')}`);
   lines.push(`Последнее касание: ${ruShort(kamchatkaDate(new Date(c.last_activity_at)))}.`);
   const sources = c.sources.slice(0, CARD_SOURCES);
   if (sources.length) {
     lines.push('', '<b>Обращения</b>');
     for (const s of sources) {
-      const bits = [s.title ? `«${escapeHtml(s.title)}»` : 'без названия'];
+      const bits = [s.title ? `«${escapeLine(s.title)}»` : 'без названия'];
       const from = isoShort(s.date_from);
       if (from) bits.push(from);
-      if (s.status) bits.push(escapeHtml(STATUS_WORDS[s.status] ?? s.status));
+      if (s.status) bits.push(escapeLine(STATUS_WORDS[s.status] ?? s.status));
       lines.push(`• ${bits.join(' · ')}`);
     }
     if (c.sources.length > sources.length) lines.push(`…и ещё ${c.sources.length - sources.length}`);
@@ -580,7 +581,7 @@ export function clientCardScreen(args: {
   const events = c.events.slice(0, CARD_EVENTS);
   if (events.length) {
     lines.push('', '<b>Лента</b>');
-    for (const e of events) lines.push(`• ${ruShort(kamchatkaDate(new Date(e.occurred_at)))} ${escapeHtml(e.title)}`);
+    for (const e of events) lines.push(`• ${ruShort(kamchatkaDate(new Date(e.occurred_at)))} ${escapeLine(e.title)}`);
   }
   lines.push('', args.openTasks > 0 ? `Открытых задач по клиенту: ${args.openTasks}.` : 'Открытых задач по клиенту нет.');
   lines.push(CONTACT_ACTIONS_LINE);
@@ -614,7 +615,7 @@ export function searchResultsScreen(args: {
   items: readonly ContactListItem[];
   total: number;
 }): CabinetScreen {
-  const q = escapeHtml(args.query);
+  const q = escapeLine(args.query);
   const lines: Array<string | null> = [`<b>Клиенты: «${q}»</b>`];
   if (args.total === 0) {
     lines.push('Никого не нашёл. Попробуйте часть имени или 4 последние цифры телефона.');
@@ -657,7 +658,7 @@ export function contactResultScreen(args: {
   channel: CabinetChannel;
   offerRemind: boolean;
 }): CabinetScreen {
-  const who = args.channel === 'max' && args.name !== null ? ` Клиент: ${escapeHtml(contactLabel(args.name))}.` : '';
+  const who = args.channel === 'max' && args.name !== null ? ` Клиент: ${escapeLine(contactLabel(args.name))}.` : '';
   const rows: CabinetButton[][] = [];
   if (args.offerRemind) {
     rows.push([
@@ -842,9 +843,9 @@ export function fleetScreen(args: {
   } else {
     args.vehicles.forEach((v, i) => {
       const seats = v.seats === null ? 'число мест не записано' : `${v.seats} мест`;
-      const notes = v.notes ? `, ${escapeHtml(v.notes)}` : '';
+      const notes = v.notes ? `, ${escapeLine(v.notes)}` : '';
       const state = v.is_active ? '' : ' — снята с линии';
-      lines.push(`${i + 1}. ${escapeHtml(v.title)} (${vehicleKindWord(v.kind)}, ${seats}${notes})${state}`);
+      lines.push(`${i + 1}. ${escapeLine(v.title)} (${vehicleKindWord(v.kind)}, ${seats}${notes})${state}`);
     });
     const toggles = args.vehicles.slice(0, 6).map((v, i) => ({
       text: clip(`${i + 1}. ${v.is_active ? 'Снять с линии' : 'Вернуть на линию'}`),
@@ -868,21 +869,21 @@ export function fleetScreen(args: {
         ? ` — черновик на модерации${d.priceRub !== null ? `: ${formatRub(d.priceRub)}` : ''}${d.isActive === false ? ', скрыть' : d.isActive === true ? ', показать' : ''}`
         : '';
       const hidden = p.isActive ? '' : ' (скрыта с сайта)';
-      lines.push(`• ${escapeHtml(priceRowLabel(p))}: ${formatRub(p.priceRub)}${hidden}${draft}`);
+      lines.push(`• ${escapeLine(priceRowLabel(p))}: ${formatRub(p.priceRub)}${hidden}${draft}`);
     }
     const newDrafts = (args.drafts ?? []).filter((d) => d.status === 'pending' && !d.priceId);
     for (const d of newDrafts) {
       const label = priceRowLabel({
         lineKind: d.lineKind ?? 'destination', fromText: d.fromText, toText: d.toText, vehicleKind: d.vehicleKind ?? 'other',
       });
-      lines.push(`• Новая строка на модерации: ${escapeHtml(label)}${d.priceRub !== null ? ` — ${formatRub(d.priceRub)}` : ''}`);
+      lines.push(`• Новая строка на модерации: ${escapeLine(label)}${d.priceRub !== null ? ` — ${formatRub(d.priceRub)}` : ''}`);
     }
     if (args.drafts === null) lines.push(FLEET_TEXT.draftsFailed);
   }
   const rejected = (args.drafts ?? []).filter((d) => d.status === 'rejected').slice(0, 3);
   if (rejected.length > 0) {
     lines.push('', 'Отклонённые правки:');
-    for (const d of rejected) lines.push(`— ${escapeHtml(d.reason ?? 'причина не записана')}`);
+    for (const d of rejected) lines.push(`— ${escapeLine(d.reason ?? 'причина не записана')}`);
   }
   // Без угловых скобок: текст уходит в MAX как HTML.
   lines.push('', 'Изменить цену — фразой: слово «цена», направление как в прайсе и рубли, например «цена Авачинский 65000». '

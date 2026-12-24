@@ -39,7 +39,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getCronSecret } from '@/lib/auth/cron';
 import { timingSafeCompare } from '@/lib/security/timing-safe';
 import { pool } from '@/lib/db-pool';
-import { searchPlaceKnowledge } from '@/lib/kuzmich/core';
+import { searchPlaceKnowledge } from '@/lib/kuzmich/place-knowledge';
 import { searchRoutes } from '@/lib/ai/route-knowledge';
 import { searchLegislation } from '@/lib/services/ingest/legislation-importer';
 import questionsFixture from '@/lib/agents/eval/kuzmich-eval-questions.json';

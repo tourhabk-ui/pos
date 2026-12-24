@@ -46,7 +46,7 @@ import {
 } from '@/lib/services/safety/source-health';
 import { UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
 import { tgSend } from '@/lib/notifications/tg-send';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeHtml, escapeLine } from '@/lib/text/escape-html';
 
 /**
  * Статус источника по его результату: канал жив, если прислал хоть один
@@ -507,16 +507,21 @@ async function updateRealTimeStatus(): Promise<{ updated: number; error?: string
         -- шкала не голосует: KVERT старше VOLCANO_STALE_DAYS и сводка КФ ЕГС
         -- старше kfegsIsFresh — это «не знаем», а не «спокойно» и не
         -- «опасно» (§4.0); о давности говорят сами строки шкал.
-        SELECT
-          va.lrs_id,
-          MAX(GREATEST(
+        --
+        -- Шкалы считаются порознь (#4542): причина цвета обязана назвать ту,
+        -- что его дала. Горелый был жёлтым по КФ ЕГС с причиной
+        -- volcano_kvert при зелёном KVERT.
+        SELECT s.lrs_id, MAX(s.kvert) AS kvert_level, MAX(GREATEST(s.kvert, s.kfegs)) AS level
+        FROM (
+          SELECT
+            va.lrs_id,
             COALESCE((
               SELECT MAX(CASE vs.aviation_color_code
                            WHEN 'red' THEN 2 WHEN 'orange' THEN 2 WHEN 'yellow' THEN 1 ELSE 0 END)
                 FROM volcano_status vs
                WHERE vs.place_ark_id = va.ark
                  AND vs.observed_at > NOW() - INTERVAL '1 day' * $1::int
-            ), 0),
+            ), 0) AS kvert,
             COALESCE((
               SELECT CASE b.color
                        WHEN 'red' THEN 2 WHEN 'orange' THEN 2 WHEN 'yellow' THEN 1 ELSE 0 END
@@ -525,10 +530,10 @@ async function updateRealTimeStatus(): Promise<{ updated: number; error?: string
                  AND (b.observed_date::timestamp AT TIME ZONE 'UTC') >= NOW() - INTERVAL '1 day' * $2::int
                ORDER BY b.observed_date DESC
                LIMIT 1
-            ), 0)
-          )) AS level
-        FROM volc_arks va
-        GROUP BY va.lrs_id
+            ), 0) AS kfegs
+          FROM volc_arks va
+        ) s
+        GROUP BY s.lrs_id
       ),
       decided AS (
         -- Цвет и причина — ОДНИМ CASE: ветка межсезонья отдаёт
@@ -542,7 +547,8 @@ async function updateRealTimeStatus(): Promise<{ updated: number; error?: string
           CASE
             WHEN agg.place_severity >= 2 THEN 'red:place_alert'
             WHEN agg.zonal_severity >= 3 THEN 'red:regional_critical'
-            WHEN volc.level >= 2 THEN 'red:volcano_kvert'
+            WHEN volc.kvert_level >= 2 THEN 'red:volcano_kvert'
+            WHEN volc.level >= 2 THEN 'red:volcano_kfegs'
             WHEN agg.mountain_ban_severity >= 2 THEN 'red:regional_ban'
             WHEN lrs.tourists_today >= COALESCE(
               (SELECT capacity_per_day FROM location_safety_profile WHERE agent_route_id = lrs.agent_route_id),
@@ -552,7 +558,8 @@ async function updateRealTimeStatus(): Promise<{ updated: number; error?: string
               (SELECT ROUND(capacity_per_day * 0.7) FROM location_safety_profile WHERE agent_route_id = lrs.agent_route_id),
               35
             ) THEN 'yellow:capacity'
-            WHEN volc.level >= 1 THEN 'yellow:volcano_kvert'
+            WHEN volc.kvert_level >= 1 THEN 'yellow:volcano_kvert'
+            WHEN volc.level >= 1 THEN 'yellow:volcano_kfegs'
             WHEN agg.zonal_severity >= 2 THEN 'yellow:regional_mchs'
             -- Тропы парка закрыты на межсезонье (#3487, 19.11) — жёлтый с
             -- причиной: карточка скажет «тропы закрыты», а не «опасно». После
@@ -737,7 +744,7 @@ async function dispatchPushAlerts(): Promise<{ dispatched: number; suppressed: n
         // случае, и следующий прогон повторит и пуш, и тревогу.
         await tgSend(
           'safety-ingest',
-          `КРИТИЧНО: Push-алерт не доставлен\n${escapeHtml(alert.title)}\nПодписок: ${result.total}, доставлено: 0, ошибок: ${result.failed}\nТуристы без предупреждения. Проверь VAPID и push_subscriptions.`,
+          `КРИТИЧНО: Push-алерт не доставлен\n${escapeLine(alert.title)}\nПодписок: ${result.total}, доставлено: 0, ошибок: ${result.failed}\nТуристы без предупреждения. Проверь VAPID и push_subscriptions.`,
         );
         continue;
       }

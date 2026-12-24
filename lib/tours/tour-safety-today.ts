@@ -38,7 +38,7 @@ import { alertOrigin, UNKNOWN_ORIGIN_TEXT } from '@/lib/safety/alert-origin';
 import { alertLineIsTitle } from '@/lib/safety/alert-line';
 import { decodeAlertText } from '@/lib/safety/alert-text';
 import { recomputeIsStale } from '@/lib/safety/place-day-status';
-import { ACC_META, isVolcanoObservationStale, type AccColor } from '@/lib/services/safety/kvert-vona';
+import { ACC_META, isVolcanoObservationStale, VOLCANO_STALE_DAYS, type AccColor } from '@/lib/services/safety/kvert-vona';
 import { getZoneWeather, nearestZoneKey, ZONES } from '@/lib/services/safety/zone-weather';
 import { lastIngestAt } from '@/lib/safety/ingest-run';
 import { logText } from '@/lib/log/log-text';
@@ -477,7 +477,7 @@ export function buildVolcanoRow(rows: VolcanoRow[], now: number = Date.now()): S
       at: r.observed_at,
       atLabel: 'наблюдение',
       note: stale
-        ? 'Наблюдение старше недели: код мог измениться, сверьте на сайте KVERT.'
+        ? `Наблюдение старше ${VOLCANO_STALE_DAYS} дней: код мог измениться, сверьте на сайте KVERT.`
         : r.observed_at ? undefined : 'Время наблюдения не записано.',
     };
   });

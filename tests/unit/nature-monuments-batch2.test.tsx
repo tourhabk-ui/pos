@@ -24,7 +24,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import PlaceEco from '@/components/places/PlaceEco';
-import PlaceDescription from '@/components/places/PlaceDescription';
+import PlaceWithdrawnNote from '@/components/places/PlaceWithdrawnNote';
 import { descriptionVoice } from '@/lib/places/description-voice';
 import type { PlaceEco as EcoData } from '@/components/places/types';
 import { migrationBody, migrationStatements, setValues } from '../helpers/migration-sql';
@@ -102,7 +102,7 @@ describe('Голубые озёра: вода около нуля, а не «ш�
   it('видовая точка: выдумка снята целиком — и карточка говорит об этом, не называя чужую причину', () => {
     const v = TEXT(VIEW);
     expect('description' in v && v.description === null).toBe(true);
-    render(<PlaceDescription name="Вид на долину Голубых озёр" essence={null} description={null} descriptionWithdrawn placeId={VIEW} />);
+    render(<PlaceWithdrawnNote />);
     expect(document.body.textContent).toMatch(/Описание этого места было написано не по источникам/);
     expect(document.body.textContent).not.toMatch(/путевая заметка|термально-минеральн/);
   });

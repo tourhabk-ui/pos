@@ -28,9 +28,9 @@ import { HOME_CONTAINER } from '@/lib/home/desktop-layout';
 afterEach(cleanup);
 
 describe('правило ширины', () => {
-  it('три рода: витрина 1280, карточка 1152, чтение 768; поля одни', () => {
-    expect(pageContainer('showcase')).toContain('max-w-[1280px]');
-    expect(pageContainer('card')).toContain('max-w-6xl');
+  it('три рода: витрина и карточка — вся ширина окна (потолок 1920), чтение 768; поля одни', () => {
+    expect(pageContainer('showcase')).toContain('max-w-[1920px]');
+    expect(pageContainer('card')).toContain('max-w-[1920px]');
     expect(pageContainer('reading')).toContain('max-w-3xl');
     for (const w of ['showcase', 'card', 'reading'] as const) {
       expect(pageContainer(w)).toMatch(/\bmx-auto\b/);
@@ -53,8 +53,8 @@ describe('/fish: у витрины есть ширина и поля', () => {
   it('сетка видов — внутри контейнера витрины, а не от края до края', async () => {
     const { container } = render(await FishIndexPage());
     const row = container.querySelector('a.fish-sp-row[href^="/fish/"]') as HTMLElement;
-    const shell = row.closest('[class*="max-w-[1280px]"]') as HTMLElement;
-    expect(shell.className).toContain('max-w-[1280px]');
+    const shell = row.closest('[class*="max-w-[1920px]"]') as HTMLElement;
+    expect(shell.className).toContain('max-w-[1920px]');
     expect(shell.className).toContain('px-4');
   });
 });
@@ -99,6 +99,23 @@ const MIGRATED = [
   'app/partner-consent/page.tsx',
   'app/offline/manage/page.tsx',
   'components/weather/WeatherView.tsx',
+  // Четвёртая партия (23.12): слово владельца «перелиновать сетку на всю ширину».
+  'app/about/page.tsx',
+  'app/blog/page.tsx',
+  'app/safety/incidents/page.tsx',
+  'components/safety/IncidentsBoard.tsx',
+  'app/letopis/page.tsx',
+  'app/park/page.tsx',
+  'app/park/[slug]/_ParkClient.tsx',
+  'components/trending/TrendingLists.tsx',
+  'app/collections/[slug]/_CollectionDetailClient.tsx',
+  'app/calendar/_CalendarClient.tsx',
+  'components/transfers/CarrierHero.tsx',
+  'components/transfers/CarrierPage.tsx',
+  'app/fish/[id]/page.tsx',
+  'app/accommodations/[id]/_AccommodationDetailClient.tsx',
+  'components/rental/CarRentalPage.tsx',
+  'app/tools/page.tsx',
 ];
 
 describe('запрет: переведённая страница не держит свою ширину', () => {
@@ -109,6 +126,6 @@ describe('запрет: переведённая страница не держ�
   });
 
   it('реестр не сокращается', () => {
-    expect(MIGRATED.length).toBeGreaterThanOrEqual(36);
+    expect(MIGRATED.length).toBeGreaterThanOrEqual(52);
   });
 });

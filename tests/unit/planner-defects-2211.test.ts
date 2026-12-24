@@ -60,6 +60,23 @@ describe('текст плана: один раздел «Безопасност�
   });
 });
 
+describe('дорога, о которой говорит фраза источника (23.12)', () => {
+  const NOTE = 'МЧС: проезд — Мильковск: «ограничения сняты частично» (источник https://vk.com/mchs/1).';
+  const SAID = 'МЧС: проезд — Мильковск: «ограничения сняты частично». Безопасными эти места назвать нельзя.';
+  const roadDays = [day({ day: 1, title: 'Переезд на север', dayWarnings: [NOTE] })];
+
+  it('названа в сводке плана — в разделе безопасности второй раз не пишется', () => {
+    const block = (plan: string[]) => {
+      const text = formatTripPlanForChat(roadDays, plan, null, { refusal: '', plannedFor: '24 декабря' });
+      return text.slice(text.indexOf(`${SAFETY_BLOCK_TITLE}:`));
+    };
+    expect(block([SAID]).match(/сняты частично/g)).toHaveLength(1);
+    expect(block(['Территория медведей.']).match(/сняты частично/g)).toHaveLength(1);
+    const items = safetyBlock(roadDays, [{ type: 'mchs', severity: 'important', message: SAID }]);
+    expect(items.map((it) => it.text)).toEqual([SAID]);
+  });
+});
+
 describe('одежда и погода', () => {
   it('одинаковые дни у всех вещей — дни один раз', () => {
     const one = clothingAdvice([day({ day: 1, weatherKit: WARM }), day({ day: 2, weatherKit: WARM })]);

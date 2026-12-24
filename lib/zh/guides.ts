@@ -21,7 +21,7 @@ import {
   MUTNOVSKY_HEIGHT_M,
 } from '@/lib/facts/kamchatka';
 import { MCHS_LEAD_WORKING_DAYS, MCHS_SOURCE } from '@/lib/safety/mchs-registration';
-import { ZH_CONTENT_LANGUAGE, ZH_SAFETY_PATH, ZH_WINTER_PATH } from '@/lib/zh/pages';
+import { safetyHreflang, ZH_CONTENT_LANGUAGE, ZH_SAFETY_PATH, ZH_WINTER_PATH } from '@/lib/zh/pages';
 import { recordDateIso } from '@/lib/seo/record-modified';
 import { faqFromBlocks, parseArticleMarkdown } from '@/lib/articles/markdown';
 
@@ -389,6 +389,8 @@ export function formatZhGuideDate(iso: string): string {
 }
 
 export function zhGuideHreflang(guide: ZhGuide, site: string): Record<string, string> {
+  // У безопасности три языка — одна сборка на все три страницы.
+  if (guide.path === ZH_SAFETY_PATH) return safetyHreflang(site);
   const root = site.replace(/\/+$/, '');
   // x-default — русская каноническая (как у /zh и каталога). Нет точной пары —
   // русская главная, а не самоссылка на китайскую страницу.

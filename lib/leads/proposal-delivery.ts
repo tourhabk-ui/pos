@@ -13,6 +13,7 @@
  * проверить право сам ДО вызова.
  */
 
+import { oneLine } from '@/lib/security/one-line';
 import { pool } from '@/lib/db-pool';
 import { leadProcessor } from '@/lib/services/operators/lead-processor.service';
 import { getPublicBaseUrl } from '@/lib/config';
@@ -145,15 +146,15 @@ export async function sendProposalToClient(
 
   if ((channel === 'telegram' || channel === 'both') && lead.tg_chat_id) {
     const tourLine = proposal.primary_tour
-      ? `\n<b>Тур:</b> ${esc(proposal.primary_tour.title)} — ${proposal.primary_tour.price.toLocaleString('ru-RU')} р/чел`
+      ? `\n<b>Тур:</b> ${esc(oneLine(proposal.primary_tour.title))} — ${proposal.primary_tour.price.toLocaleString('ru-RU')} р/чел`
       : '';
     const priceLine = proposal.price_from
       ? `\n<b>Бюджет:</b> от ${proposal.price_from.toLocaleString('ru-RU')} р`
       : '';
-    const highlights = proposal.highlights.slice(0, 3).map((h) => `- ${esc(h)}`).join('\n');
+    const highlights = proposal.highlights.slice(0, 3).map((h) => `- ${esc(oneLine(h))}`).join('\n');
 
     const text = [
-      `<b>Предложение для ${esc(lead.name)}</b>`,
+      `<b>Предложение для ${esc(oneLine(lead.name))}</b>`,
       '',
       `<b>${esc(proposal.headline)}</b>`,
       '',
@@ -205,14 +206,14 @@ export async function sendProposalToClient(
     ].filter(Boolean);
 
     const html = [
-      `<p>Здравствуйте, ${esc(lead.name)}!</p>`,
+      `<p>Здравствуйте, ${esc(oneLine(lead.name))}!</p>`,
       `<p><b>${esc(proposal.headline)}</b></p>`,
       `<p>${esc(proposal.summary)}</p>`,
       proposal.highlights.length > 0
-        ? `<ul>${proposal.highlights.slice(0, 3).map((h) => `<li>${esc(h)}</li>`).join('')}</ul>`
+        ? `<ul>${proposal.highlights.slice(0, 3).map((h) => `<li>${esc(oneLine(h))}</li>`).join('')}</ul>`
         : '',
       proposal.primary_tour
-        ? `<p><b>Тур:</b> ${esc(proposal.primary_tour.title)} — ${proposal.primary_tour.price.toLocaleString('ru-RU')} р/чел</p>`
+        ? `<p><b>Тур:</b> ${esc(oneLine(proposal.primary_tour.title))} — ${proposal.primary_tour.price.toLocaleString('ru-RU')} р/чел</p>`
         : '',
       proposal.price_from ? `<p><b>Бюджет:</b> от ${proposal.price_from.toLocaleString('ru-RU')} р</p>` : '',
       `<p><a href="${pdfUrl}">Скачать полное предложение PDF</a></p>`,

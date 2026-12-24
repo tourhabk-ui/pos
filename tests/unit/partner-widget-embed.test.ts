@@ -110,7 +110,7 @@ describe('widgetStyle — конфиг партнёра в скрипт толь
   });
   it('мусор в конфиге заменяется умолчаниями, а не уходит в чужой сайт', () => {
     const s = widgetStyle({ accentColor: 'red;background:url(x)', position: 'top', bottom: 'abc', buttonText: '   ' });
-    expect(s).toEqual({ accent: '#3A617E', position: 'right', bottom: 24, buttonText: 'Заявка на тур' });
+    expect(s).toEqual({ accent: '#0B6478', position: 'right', bottom: 24, buttonText: 'Заявка на тур' });
   });
   it('отступ ограничен 0–400 и принимает строку-число', () => {
     expect(widgetStyle({ bottom: 9999 }).bottom).toBe(400);
@@ -213,7 +213,7 @@ describe('embed.js — чат на сайте партнёра', () => {
   it('произвольная строка в data-color в CSS не попадает', () => {
     run({ 'data-partner-id': 'x', 'data-color': 'red}body{display:none' });
     expect(css()).not.toMatch(/display:none/);
-    expect(css()).toMatch(/background:#3A617E/);
+    expect(css()).toMatch(/background:#0B6478/);
   });
 
   it('на телефоне окно чата привязано к краям экрана, а не к кнопке', () => {

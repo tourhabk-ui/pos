@@ -1,7 +1,7 @@
 /**
  * Контекстная плашка погоды и JSON-LD (HowTo + TouristDestination) для
  * /komandorskie-ostrova-kak-popast (аудит Сыщика и UX-спека Эскиза 20.12.2026).
- * Палитра Nordic Fjord: спокойный акцент #3A617E, красный — только МЧС и закрытия.
+ * Цвета — токены: спокойный --accent, красный — только МЧС и закрытия.
  * Никаких выдуманных статусов рейсов и тарифов.
  */
 import Link from 'next/link';
@@ -15,18 +15,18 @@ export function KomandoryContext() {
     <section
       aria-label="Погода и транспортная зависимость Командорских островов"
       data-komandory-context=""
-      className="rounded-lg bg-[#FFFFFF] px-4 py-3 space-y-1.5"
-      style={{ border: '1px solid #D0E4F1', borderLeft: '3px solid #3A617E' }}
+      className="rounded-lg bg-[var(--bg-card)] px-4 py-3 space-y-1.5"
+      style={{ border: '1px solid var(--border)', borderLeft: '3px solid var(--accent)' }}
     >
-      <p className="text-sm font-semibold text-[#131416]">
+      <p className="text-sm font-semibold text-[var(--text-primary)]">
         Транспорт на Никольское напрямую зависит от погоды
       </p>
-      <p className="text-sm text-[#131416]">
+      <p className="text-sm text-[var(--text-primary)]">
         Самолёты КАП и теплоход «Василий Завойко» часто сдвигают из-за туманов, ветра и штормов — закладывайте запасные дни до обратного вылета с Камчатки.
       </p>
-      <p className="text-xs text-[#5A5C60] flex flex-wrap items-center gap-x-3 gap-y-1">
-        <Link className="underline font-medium text-[#3A617E]" href="/svodka">Сводка МЧС и обстановка</Link>
-        <Link className="underline font-medium text-[#3A617E]" href="/weather">Погода на Камчатке</Link>
+      <p className="text-xs text-[var(--text-secondary)] flex flex-wrap items-center gap-x-3 gap-y-1">
+        <Link className="underline font-medium text-[var(--accent)]" href="/svodka">Сводка МЧС и обстановка</Link>
+        <Link className="underline font-medium text-[var(--accent)]" href="/weather">Погода на Камчатке</Link>
         <span>Проверено 20 декабря 2026</span>
       </p>
     </section>

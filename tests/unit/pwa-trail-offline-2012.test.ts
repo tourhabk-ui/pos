@@ -43,9 +43,9 @@ describe('PWA-навигатор /planning?mode=trail (20.12)', () => {
     expect(CLIENT.slice(selAt, selEnd)).toContain('crumbsRouteRef.current = r.id;');
   });
 
-  it('манифест обновлён под Nordic Fjord и содержит ярлыки на Навигатор и SOS', () => {
-    expect(MANIFEST.background_color).toBe('#E9F4FB');
-    expect(MANIFEST.theme_color).toBe('#0F1F2C');
+  it('манифест обновлён под «Океан» и содержит ярлыки на Навигатор и SOS', () => {
+    expect(MANIFEST.background_color).toBe('#F7F6F3');
+    expect(MANIFEST.theme_color).toBe('#0F2B36');
     const urls = MANIFEST.shortcuts.map((s) => s.url);
     expect(urls).toContain('/planning?mode=trail');
     expect(urls).toContain('/sos');

@@ -21,6 +21,7 @@ import '../fish-topic.css';
 import { DEFAULT_OG_IMAGE, defaultOgImages } from '@/lib/seo/og-image';
 import { fishMetaDescription, fishSearchMeta } from '@/lib/seo/fish-description';
 import { jsonLdHtml } from '@/lib/seo/json-ld-html';
+import { pageContainer } from '@/lib/layout/page-width';
 
 // Рендер на запросе. Прежде generateStaticParams + revalidate = 3600: двенадцать
 // карточек собирались на сборке Docker без базы, и блок туров на рыбалку
@@ -145,10 +146,10 @@ export default async function FishDetailPage({ params }: Props) {
 
         {/* Hero banner */}
         <div
-          className={`w-full ${isCompactHero ? 'py-8 sm:py-12' : 'py-14'} px-4`}
+          className={`w-full ${isCompactHero ? 'py-8 sm:py-12' : 'py-14'}`}
           style={{ background: `linear-gradient(135deg, ${species.color}12 0%, ${species.color}06 100%)` }}
         >
-          <div className="max-w-4xl mx-auto">
+          <div className={pageContainer('card')}>
             <Link
               href="/fish"
               className="inline-flex items-center gap-1.5 text-sm text-[var(--text-secondary)] hover:text-[var(--accent)] mb-4 sm:mb-6 transition-colors"
@@ -300,7 +301,7 @@ export default async function FishDetailPage({ params }: Props) {
           </div>
         </div>
 
-        <div className="max-w-4xl mx-auto px-4 mt-8 sm:mt-10 space-y-8 sm:space-y-10">
+        <div className={`${pageContainer('card')} mt-8 sm:mt-10 space-y-8 sm:space-y-10 lg:columns-2 lg:gap-10 lg:[&>*]:break-inside-avoid`}>
 
           {/* Какая форель водится на Камчатке — по проверенным источникам */}
           {species.speciesBreakdown && (

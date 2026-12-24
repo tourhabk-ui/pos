@@ -22,6 +22,8 @@ interface LeafletMapProps {
   markers?: MapMarker[];
   center?: [number, number];
   zoom?: number;
+  /** Карту открыли у названной точки: вид из center/zoom, подгонки под все маркеры нет. */
+  keepView?: boolean;
   height?: string;
   className?: string;
   attribution?: boolean;
@@ -203,6 +205,7 @@ function buildPopupHtml(marker: MapMarker): string {
  * Содержимое не менялось — только место.
  */
 export default function LeafletMap({
+  keepView = false,
   markers = [],
   center = [53.0444, 158.6483],
   zoom = 8,
@@ -304,6 +307,8 @@ export default function LeafletMap({
   const LRef = useRef<typeof import('leaflet') | null>(null);
   const drawnRef = useRef<Array<{ remove: () => void }>>([]);
   const fitDoneRef = useRef(false);
+  const keepViewRef = useRef(keepView);
+  useEffect(() => { keepViewRef.current = keepView; });
   /** Точки для подгонки, отложенной до размера контейнера (см. lib/map/fit-when-sized). */
   const pendingFitRef = useRef<[number, number][] | null>(null);
   // Обработчики — через ref: инлайновая стрелка у вызывающего меняет identity
@@ -689,7 +694,7 @@ export default function LeafletMap({
       // Восстановленный вид означает, что подгонять его под маркеры уже
       // нельзя: fitBounds отменил бы восстановление. Отмечаем подгонку
       // сделанной, чтобы эффект маркеров её не повторил.
-      fitDoneRef.current = Boolean(restoredView);
+      fitDoneRef.current = Boolean(restoredView) || keepViewRef.current;
       pendingFitRef.current = null;
       if (!cancelled) setMapEpoch((n) => n + 1);
 

@@ -173,14 +173,14 @@ export function PlanRefineChips({ days, tier, people, youngestChild, dateOf, onA
       <div className="flex flex-wrap gap-2">
         {REFINE_CHIPS.map((c) => (
           <button key={c.id} type="button" onClick={() => void run(c.id)} disabled={busy !== null}
-            className="inline-flex items-center gap-1.5 min-h-[44px] rounded-full border border-[#003580] bg-[var(--bg-card)] px-3.5 text-sm font-medium text-[#003580] disabled:opacity-60 hover:bg-[var(--bg-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#003580]">
+            className="inline-flex items-center gap-1.5 min-h-[44px] rounded-full border border-[var(--accent)] bg-[var(--bg-card)] px-3.5 text-sm font-medium text-[var(--accent)] disabled:opacity-60 hover:bg-[var(--bg-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]">
             {busy === c.id && <Loader2 className="w-3.5 h-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" />}
             {c.label}
           </button>
         ))}
         {canUndo && (
           <button type="button" onClick={undo}
-            className="inline-flex items-center gap-1.5 min-h-[44px] rounded-full border border-dashed border-[#003580] px-3.5 text-sm font-medium text-[#003580]">
+            className="inline-flex items-center gap-1.5 min-h-[44px] rounded-full border border-dashed border-[var(--accent)] px-3.5 text-sm font-medium text-[var(--accent)]">
             <Undo2 className="w-3.5 h-3.5" aria-hidden="true" />Отменить правку
           </button>
         )}

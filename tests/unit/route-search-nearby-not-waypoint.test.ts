@@ -34,7 +34,9 @@ const semanticMock = vi.mocked(semanticSearch);
 
 const req = (q: string) => new NextRequest(`http://x/api/routes/search?q=${encodeURIComponent(q)}`);
 
+// Проверяется путь с моделью: по умолчанию она выключена (24.12).
 beforeEach(() => {
+  vi.stubEnv('SEMANTIC_SEARCH', 'on');
   queryMock.mockReset();
   semanticMock.mockReset();
 });
@@ -56,7 +58,7 @@ describe('/api/routes/search — nearby не считается путевой �
     queryMock.mockResolvedValue({ rows: [], rowCount: 0 } as never);
     await GET(req('Дикие озерки'));
     const sql = String(queryMock.mock.calls[0][0]);
-    expect(sql).toMatch(/rw2\.route_id = r\.id AND p2\.is_visible = TRUE AND p2\.name ILIKE \$1\s*\n\s*AND COALESCE\(rw2\.link_kind, 'unknown'\) <> 'nearby'/);
+    expect(sql).toMatch(/rw2\.route_id = r\.id AND p2\.is_visible = TRUE AND [^\n]*p2\.name ILIKE \$1[^\n]*\n\s*AND COALESCE\(rw2\.link_kind, 'unknown'\) <> 'nearby'/);
   });
 
   it('ILIKE-фоллбэк: замер компактности bbox (rw3) тоже отсекает nearby', async () => {

@@ -116,7 +116,7 @@ export function AiAssistant() {
           <button
             type="submit"
             disabled={loading || !question.trim()}
-            className="p-2 rounded-lg bg-[var(--accent)] text-[var(--text-primary)] hover:opacity-90 disabled:opacity-40 transition-opacity"
+            className="p-2 rounded-lg bg-[var(--accent)] text-[var(--on-accent)] hover:opacity-90 disabled:opacity-40 transition-opacity"
           >
             {loading ? (
               <Loader2 className="w-4 h-4 animate-spin" />

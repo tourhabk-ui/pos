@@ -248,8 +248,6 @@ const TELEGRAM_PD_CENSUS: ReadonlyArray<{ file: string; why: string }> = [
     why: 'приём оплаты — §7 CLAUDE.md, только по слову владельца' },
   { file: 'app/api/safety/sos/route.ts',
     why: 'SOS — §7 CLAUDE.md, только через staging' },
-  { file: 'lib/agents/execution/handlers/operator-outreach-executor.ts',
-    why: 'почта оператора, который сам подал заявку, в отчёте о рассылке' },
   { file: 'lib/leads/proposal-delivery.ts',
     why: 'имя туриста в предложении, адресованном самому туристу' },
   { file: 'lib/notifications/telegram.ts',

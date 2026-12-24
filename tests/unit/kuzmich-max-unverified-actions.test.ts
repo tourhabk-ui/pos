@@ -46,7 +46,7 @@ vi.mock('@/lib/ai/route-knowledge', async (importOriginal) => ({
   searchRoutes: vi.fn().mockResolvedValue(''),
 }));
 vi.mock('@/lib/services/ingest/legislation-importer', () => ({ searchLegislation: vi.fn().mockResolvedValue('') }));
-vi.mock('@/lib/telegram/operator-availability', () => ({ searchOperatorAvailability: vi.fn().mockResolvedValue('') }));
+vi.mock('@/lib/kuzmich/turn-tours', () => ({ turnToursBlock: vi.fn().mockResolvedValue('') }));
 // Контроль выхода судится своим сторожем (trip-watch-chat); здесь — только
 // то, что /reset зовёт удаление черновика лишь по заверенному апдейту.
 vi.mock('@/lib/kuzmich/watch-flow', () => ({

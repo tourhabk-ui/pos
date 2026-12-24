@@ -4,8 +4,9 @@ import { useEffect, useState, useCallback } from 'react';
 import { Protected } from '@/components/auth/Protected';
 import {
   Loader2, AlertCircle, Globe, Mail, Phone,
-  CheckCircle, XCircle, Clock, Send, RefreshCw, ExternalLink,
+  Clock, Send, RefreshCw, ExternalLink,
 } from 'lucide-react';
+import PartnerGaps from './_PartnerGaps';
 import { Sensitive } from '@/components/admin/shared/Sensitive';
 
 interface OutreachRow {
@@ -23,6 +24,7 @@ interface OutreachRow {
   contacted_at: string | null;
   created_at: string;
   updated_at: string;
+  auto_contacted: boolean;
 }
 
 const STATUS_TABS = [
@@ -50,14 +52,6 @@ const STATUS_LABELS: Record<string, string> = {
   declined:   'Отказал',
 };
 
-const NEXT_STATUSES: Record<string, string[]> = {
-  found:      ['contacted', 'declined'],
-  contacted:  ['replied', 'declined'],
-  replied:    ['registered', 'declined'],
-  registered: [],
-  declined:   [],
-};
-
 function fmt(d: string) {
   return new Date(d).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: '2-digit' });
 }
@@ -69,7 +63,7 @@ export default function OutreachClient() {
   const [loading, setLoading]   = useState(true);
   const [error, setError]       = useState<string | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
-  const [updating, setUpdating] = useState<string | null>(null);
+  const [autoContacted, setAutoContacted] = useState(0);
 
   const load = useCallback((status: string) => {
     setLoading(true);
@@ -80,6 +74,7 @@ export default function OutreachClient() {
         if (json.success) {
           setRows(json.data.rows);
           setTotal(json.data.total);
+          setAutoContacted(json.data.auto_contacted);
         } else {
           setError(json.error || 'Ошибка загрузки');
         }
@@ -90,37 +85,26 @@ export default function OutreachClient() {
 
   useEffect(() => { load(tab); }, [tab, load]);
 
-  async function updateStatus(id: string, status: string) {
-    setUpdating(id);
-    try {
-      const r = await fetch('/api/admin/outreach', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id, status }),
-      });
-      const json = await r.json();
-      if (json.success) {
-        setRows(prev => prev.map(row =>
-          row.id === id ? { ...row, status } : row
-        ));
-      }
-    } finally {
-      setUpdating(null);
-    }
-  }
-
   return (
     <Protected roles={['admin']}>
-      <div className="max-w-6xl mx-auto p-6 space-y-5">
+      <div className="max-w-6xl mx-auto p-6 space-y-8">
+        <h1 className="ds-h1 flex items-center gap-2">
+          <Send className="w-5 h-5 text-[var(--ocean)]" />
+          Поиск операторов
+        </h1>
+        <PartnerGaps />
+        <section className="space-y-5">
         <div className="flex items-center justify-between">
           <div>
-            <h1 className="ds-h1 flex items-center gap-2">
-              <Send className="w-5 h-5 text-[var(--ocean)]" />
-              Аутрич-очередь
-            </h1>
+            <h2 className="ds-h2">Архив старого автомата</h2>
             <p className="text-[var(--text-secondary)] text-sm mt-1">
-              Операторы, найденные контуром ресерча и аутрича, - {total} записей
+              Записи старого автомата, который снят. Только чтение, всего {total}. Новые компании — в «Заявках партнёров».
             </p>
+            {autoContacted > 0 && (
+              <p className="text-[var(--text-secondary)] text-sm mt-1">
+                Компаниям из {autoContacted} записей никто не писал: автомат сообщил о них только администратору.
+              </p>
+            )}
           </div>
           <button
             onClick={() => load(tab)}
@@ -182,7 +166,7 @@ export default function OutreachClient() {
                       </span>
                     )}
                     <span className={`text-xs px-2 py-0.5 rounded ${STATUS_COLORS[row.status] ?? ''}`}>
-                      {STATUS_LABELS[row.status] ?? row.status}
+                      {row.auto_contacted ? 'Сообщено администратору' : STATUS_LABELS[row.status] ?? row.status}
                     </span>
                   </div>
 
@@ -214,25 +198,6 @@ export default function OutreachClient() {
 
                 {/* Actions */}
                 <div className="flex gap-1.5 shrink-0">
-                  {NEXT_STATUSES[row.status]?.map(next => (
-                    <button
-                      key={next}
-                      onClick={() => updateStatus(row.id, next)}
-                      disabled={updating === row.id}
-                      className={`text-xs px-2.5 py-1 rounded flex items-center gap-1 transition-colors ${
-                        next === 'declined'
-                          ? 'bg-[var(--danger)]/10 text-[var(--danger)] hover:bg-[var(--danger)]/20'
-                          : 'bg-[var(--success)]/10 text-[var(--success)] hover:bg-[var(--success)]/20'
-                      }`}
-                    >
-                      {updating === row.id
-                        ? <Loader2 className="w-3 h-3 animate-spin" />
-                        : next === 'declined'
-                          ? <XCircle className="w-3 h-3" />
-                          : <CheckCircle className="w-3 h-3" />}
-                      {STATUS_LABELS[next]}
-                    </button>
-                  ))}
                   {row.outreach_text && (
                     <button
                       onClick={() => setExpanded(expanded === row.id ? null : row.id)}
@@ -256,6 +221,7 @@ export default function OutreachClient() {
             </div>
           ))}
         </div>
+        </section>
       </div>
     </Protected>
   );

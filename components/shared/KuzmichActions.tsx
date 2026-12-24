@@ -55,7 +55,8 @@ export const KUZMICH_MAX_URL = kuzmichMaxHref();
  * labels — видимые подписи под знаками «Чат», «Telegram», «MAX» (слово владельца
  * 13.12 через Эскиза, шаг 5: на каталоге и карточке тура три безымянные иконки
  * путали людей — «не терялись и не уходили»). Это поздняя воля владельца,
- * она заменяет «подписи убрать совсем» (20.10) на этих двух страницах; на
+ * она заменяет «подписи убрать совсем» (20.10) на этих двух страницах, а с
+ * 23.12 и на десктопной главной (DeskHelp: «Чат», «Фильтры», «MAX»); на
  * остальных (labels не передан) ряд прежний — только знаки с aria-label.
  */
 export function KuzmichActions({
@@ -73,24 +74,29 @@ export function KuzmichActions({
   compact?: boolean;
   /** Тур или компания, со страницы которых человек идёт в мессенджер. */
   startContext?: StartContext | null;
-  /** Видимые подписи под знаками: «Чат», «Telegram», «MAX». */
+  /** Видимые подписи под знаками: «Чат», «Telegram» или «Фильтры», «MAX». */
   labels?: boolean;
   /** На главной (решение владельца 21.12): заменить кнопку Telegram на «Фильтры» (/catalog?open_filters=1). */
   filtersInsteadOfTelegram?: boolean;
 }) {
   const height = compact ? 'min-h-[48px]' : 'min-h-[52px]';
   const labelClass = 'mt-0.5 text-xs font-medium leading-none ' + (tone === 'dark' ? 'text-white' : 'text-[var(--text-secondary)]');
-  const stack = labels ? ' flex-col py-1.5' : '';
+  // Глобальные a:hover и a:focus-visible подчёркивают текст: подпись кнопки
+  // выглядела бы ссылкой.
+  const stack = labels ? ' flex-col py-1.5 no-underline hover:no-underline focus-visible:no-underline' : '';
+  // Видимое слово входит в доступное имя и стоит первым: голосовое управление
+  // находит кнопку по тому, что на ней написано (WCAG 2.5.3).
+  const primaryName = labels ? `Чат: ${primaryLabel.charAt(0).toLowerCase()}${primaryLabel.slice(1)}` : primaryLabel;
   const glassClass =
     tone === 'dark'
-      ? `${height} inline-flex flex-1 items-center justify-center rounded-[16px] border border-white/30 bg-[#003580] px-3 shadow-[0_8px_20px_rgba(0,0,0,0.18)] transition-colors hover:bg-[#00285f]`
+      ? `${height} inline-flex flex-1 items-center justify-center rounded-[16px] border border-white/30 bg-[#17404F] px-3 shadow-[0_8px_20px_rgba(0,0,0,0.18)] transition-colors hover:bg-[#1F5163]`
       : `${height} inline-flex flex-1 items-center justify-center rounded-[16px] border border-[var(--border-strong)] bg-[var(--bg-card)] px-3 shadow-[0_8px_20px_rgba(0,0,0,0.07)] transition-colors hover:bg-[var(--bg-hover)]`;
   return (
     <div className="flex items-stretch gap-2.5" role="group" aria-label="Спросить Кузьмича">
       <Link
         href={primaryHref}
-        aria-label={primaryLabel}
-        title={primaryLabel}
+        aria-label={primaryName}
+        title={primaryName}
         data-kuzmich-action="site"
         className={glassClass + stack}
       >

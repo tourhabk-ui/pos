@@ -1,94 +1,64 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { pool } from '@/lib/db-pool';
 import { requireAdmin } from '@/lib/auth/middleware';
-import { z } from 'zod';
+import { AUTO_CONTACTED_TEXT } from '@/lib/partners/outreach-queue';
 
 export const dynamic = 'force-dynamic';
 
-const ALLOWED_STATUSES = ['found','contacted','replied','registered','declined'] as const;
+const STATUSES = ['found', 'contacted', 'replied', 'registered', 'declined'] as const;
 
 /**
- * GET /api/admin/outreach - список очереди аутрич
- * PATCH /api/admin/outreach - обновить статус записи
+ * GET /api/admin/outreach — архив старой очереди «Аутрич», только чтение.
+ *
+ * Очередь наполнял автомат, снятый 23.12 (#4476). Записи не правятся и не
+ * удаляются: это след того, что было. Менять статус здесь нельзя — новые
+ * компании ведутся в partner_prospects. `auto_contacted` — сколько записей
+ * автомат пометил «contacted», хотя компании никто не писал: сообщение ушло
+ * только администратору.
  */
 export async function GET(request: NextRequest) {
   const userOrResponse = await requireAdmin(request);
   if (userOrResponse instanceof NextResponse) return userOrResponse;
 
   const { searchParams } = new URL(request.url);
-  const status = searchParams.get('status') || 'all';
-  const limit = Math.min(parseInt(searchParams.get('limit') || '50'), 200);
-  const offset = parseInt(searchParams.get('offset') || '0');
+  const asked = searchParams.get('status');
+  const status = STATUSES.find((s) => s === asked) ?? null;
+  const limit = Math.min(Math.max(parseInt(searchParams.get('limit') || '50', 10) || 50, 1), 200);
+  const offset = Math.max(parseInt(searchParams.get('offset') || '0', 10) || 0, 0);
 
-  const client = await pool.connect();
   try {
-    const filterStatus = status !== 'all' && ALLOWED_STATUSES.includes(status as typeof ALLOWED_STATUSES[number]);
-
-    const [rowsResult, countResult] = await Promise.all([
-      client.query(
+    const [rows, counts] = await Promise.all([
+      pool.query(
         `SELECT id, company_name, contact_name, email, phone, website,
                 source, source_url, status, outreach_text, notes,
-                contacted_at, created_at, updated_at
-         FROM outreach_queue
-         ${filterStatus ? 'WHERE status = $3' : ''}
-         ORDER BY created_at DESC
-         LIMIT $1 OFFSET $2`,
-        filterStatus ? [limit, offset, status] : [limit, offset]
+                contacted_at, created_at, updated_at,
+                (status = 'contacted' AND outreach_text = $4::text) AS auto_contacted
+           FROM outreach_queue
+          WHERE ($3::text IS NULL OR status = $3::text)
+          ORDER BY created_at DESC
+          LIMIT $1 OFFSET $2`,
+        [limit, offset, status, AUTO_CONTACTED_TEXT],
       ),
-      client.query(
-        `SELECT COUNT(*)::int AS total FROM outreach_queue ${filterStatus ? 'WHERE status = $1' : ''}`,
-        filterStatus ? [status] : []
+      pool.query<{ total: number; auto_contacted: number }>(
+        `SELECT COUNT(*) FILTER (WHERE $1::text IS NULL OR status = $1::text)::int AS total,
+                COUNT(*) FILTER (WHERE status = 'contacted' AND outreach_text = $2::text)::int AS auto_contacted
+           FROM outreach_queue`,
+        [status, AUTO_CONTACTED_TEXT],
       ),
     ]);
-
     return NextResponse.json({
       success: true,
       data: {
-        rows: rowsResult.rows,
-        total: countResult.rows[0].total,
+        rows: rows.rows,
+        total: counts.rows[0].total,
+        auto_contacted: counts.rows[0].auto_contacted,
         offset,
         limit,
       },
     });
-  } finally {
-    client.release();
-  }
-}
-
-const PatchSchema = z.object({
-  id: z.string().uuid(),
-  status: z.enum(ALLOWED_STATUSES),
-  notes: z.string().optional(),
-});
-
-export async function PATCH(request: NextRequest) {
-  const userOrResponse = await requireAdmin(request);
-  if (userOrResponse instanceof NextResponse) return userOrResponse;
-
-  const body = await request.json().catch(() => null);
-  const parsed = PatchSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json({ success: false, error: 'Некорректные данные' }, { status: 400 });
-  }
-
-  const { id, status, notes } = parsed.data;
-  const client = await pool.connect();
-  try {
-    const result = await client.query(
-      `UPDATE outreach_queue
-       SET status = $2,
-           notes = COALESCE($3, notes),
-           contacted_at = CASE WHEN $2 = 'contacted' AND contacted_at IS NULL THEN NOW() ELSE contacted_at END,
-           updated_at = NOW()
-       WHERE id = $1
-       RETURNING id, status`,
-      [id, status, notes ?? null]
-    );
-    if (result.rowCount === 0) {
-      return NextResponse.json({ success: false, error: 'Запись не найдена' }, { status: 404 });
-    }
-    return NextResponse.json({ success: true, data: result.rows[0] });
-  } finally {
-    client.release();
+  } catch (err) {
+    const e = err as { message?: string; code?: string };
+    console.error('[admin/outreach] архив не прочитан:', e?.message ?? 'неизвестная ошибка', `SQLSTATE=${e?.code ?? 'нет'}`);
+    return NextResponse.json({ success: false, error: 'Архив не загрузился' }, { status: 500 });
   }
 }

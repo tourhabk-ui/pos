@@ -97,9 +97,9 @@ export function RentalCompanyPage({ data, orderCar }: { data: RentalPageData; or
         </div>
       </RentalHero>
 
-      <div className="max-w-6xl mx-auto px-4 sm:px-6">
+      <div className="mx-auto w-full max-w-[1920px] px-4 sm:px-6 xl:px-8 2xl:px-10">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-14 pt-6 pb-16">
-          <div className="lg:col-span-8 space-y-12">
+          <div className="lg:col-span-8 space-y-12 lg:[&_p]:max-w-[80ch]">
 
             {c.photos.length > 1 && (
               <section aria-label={`Фото: ${c.name}`}>

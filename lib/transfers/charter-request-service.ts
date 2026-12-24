@@ -91,6 +91,8 @@ export interface SaveCharterLeadInput {
   consent: PdConsentRecord | null;
   isSelf: boolean;
   sourceUrl: string;
+  /** Новый idempotency_key агента — новая заявка, прежняя к ней не подставляется (#4466). */
+  distinct?: boolean;
 }
 
 /**
@@ -113,7 +115,7 @@ export async function saveCharterLead(i: SaveCharterLeadInput): Promise<string |
  * перевозчика не будит: заявка до него уже дошла первым вызовом.
  */
 export async function saveCharterLeadDetailed(i: SaveCharterLeadInput): Promise<{ id: string; created: boolean } | null> {
-  const existing = await findRecentLeadByCommentPrefix(i.phone, charterDedupPrefix(i.facts.carrier.name, i.facts.dateFrom));
+  const existing = i.distinct ? null : await findRecentLeadByCommentPrefix(i.phone, charterDedupPrefix(i.facts.carrier.name, i.facts.dateFrom));
   if (existing) return { id: existing, created: false };
   const saved = await createLeadDetailed({
     name: i.name,
@@ -128,6 +130,7 @@ export async function saveCharterLeadDetailed(i: SaveCharterLeadInput): Promise<
     pd_consent: i.consent,
     is_self: i.isSelf,
     skip_ai_processing: true,
+    distinct: i.distinct,
   });
   if (saved?.created && !i.isSelf) deliverToCarrier(saved.id, i);
   return saved;

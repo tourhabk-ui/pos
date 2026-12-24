@@ -4,6 +4,8 @@ import { query } from '@/lib/database';
 import { semanticSearch } from '@/lib/ai/embeddings';
 import { noteSemanticSearchOff, semanticSearchEnabled } from '@/lib/ai/semantic-search-state';
 import { getRouteSearchCache, setRouteSearchCache } from '@/lib/ai/route-knowledge';
+import { routePickMatch } from '@/lib/search/geo-query';
+import { routeBriefFacts, type RouteBriefFacts } from '@/lib/routes/top16-routes';
 import { lineGradeForList, type PassportGrade } from '@/lib/routes/passport';
 
 export const dynamic = 'force-dynamic';
@@ -33,13 +35,26 @@ interface RouteRow {
   has_line: boolean;
   geometry_source: string | null;
   similarity?: number;
+  /** Входы `brief`; в ответ не уходят — линия маршрута тяжёлая. */
+  distance_note?: string | null;
+  brief_difficulty?: string | null;
+  route_lat?: string | number | null;
+  route_lng?: string | number | null;
+  line_coords?: unknown;
 }
+type PublicRouteRow = Omit<RouteRow, 'distance_note' | 'brief_difficulty' | 'route_lat' | 'route_lng' | 'line_coords'>;
 
 /** Род данных для бейджа в списке выбора — до фиксации маршрута. */
-function withLineGrade(rows: RouteRow[]): Array<RouteRow & { line_grade: PassportGrade }> {
-  return rows.map(r => ({
+function withLineGrade(rows: RouteRow[]): Array<PublicRouteRow & { line_grade: PassportGrade; brief: RouteBriefFacts }> {
+  return rows.map(({ distance_note, brief_difficulty, route_lat, route_lng, line_coords, ...r }) => ({
     ...r,
     line_grade: lineGradeForList(r.has_line, r.geometry_source, (r.waypoint_names?.length ?? 0) > 0),
+    // Длина без влитого подъезда и сложность, которой не противоречат цифры, —
+    // те же правила, что у популярных мест мини-приложения (ревью #4521).
+    brief: routeBriefFacts({
+      id: r.id, slug: null, title: r.title, distance_km: r.distance_km, distance_note,
+      difficulty: brief_difficulty, elevation_gain_m: r.elevation_gain_m, route_lat, route_lng, line_coords,
+    }),
   }));
 }
 
@@ -62,6 +77,10 @@ const ENRICH_SQL = `
     r.zone,
     (r.geometry IS NOT NULL) AS has_line,
     r.geometry->>'source' AS geometry_source,
+    r.distance_note,
+    COALESCE(NULLIF(btrim(r.difficulty), ''), NULLIF(btrim(r.metadata->>'difficulty'), '')) AS brief_difficulty,
+    r.lat AS route_lat, r.lng AS route_lng,
+    r.geometry->'coordinates' AS line_coords,
     -- link_kind = 'nearby' — «это рядом, загляните», НЕ точка пути (§4.1,
     -- lib/routes/link-kind.ts). Без этого фильтра поиск по месту находил
     -- чужой маршрут, к которому это место лежит просто близко, и открывал
@@ -107,7 +126,7 @@ export async function GET(req: NextRequest) {
   // точному совпадению (владелец 12.09: «на маршруте при кнопке сменить
   // маршрут не смог найти Вачкажец»). ILIKE теперь считается ВСЕГДА,
   // семантика лишь дополняет его тем, чего нет среди точных совпадений.
-  let semanticGraded: Array<RouteRow & { line_grade: PassportGrade; similarity?: number }> = [];
+  let semanticGraded: ReturnType<typeof withLineGrade> = [];
   // Флаг SEMANTIC_SEARCH выключен (аудит 15.10, A21) — модель не трогаем,
   // ответ идёт по одному ILIKE и говорит это полем semantic_search.
   const semanticOn = semanticSearchEnabled();
@@ -138,7 +157,10 @@ export async function GET(req: NextRequest) {
 
   // ILIKE: по названию маршрута ИЛИ по названию места на нём —
   // навигаторный выбор ищет именно место («Авачинский» → все маршруты через него)
-  const like = `%${rawQ}%`;
+  // Имя подходит, когда в нём вся строка либо каждое слово запроса (24.12):
+  // до этого искалась только строка целиком, и «Вачкажец массив» или «маршрут
+  // на Вачкажец» не находили «Горный массив Вачкажец».
+  const pick = routePickMatch(rawQ);
   try {
     const result = await query<RouteRow>(
       `SELECT
@@ -150,6 +172,10 @@ export async function GET(req: NextRequest) {
          r.zone,
          (r.geometry IS NOT NULL) AS has_line,
          r.geometry->>'source' AS geometry_source,
+         r.distance_note,
+         COALESCE(NULLIF(btrim(r.difficulty), ''), NULLIF(btrim(r.metadata->>'difficulty'), '')) AS brief_difficulty,
+         r.lat AS route_lat, r.lng AS route_lng,
+         r.geometry->'coordinates' AS line_coords,
          -- link_kind = 'nearby' исключается тем же способом и по той же
          -- причине, что в ENRICH_SQL выше — см. её комментарий.
          ARRAY_AGG(p.name ORDER BY rw.position) FILTER (WHERE p.name IS NOT NULL AND p.is_visible = TRUE AND COALESCE(rw.link_kind, 'unknown') <> 'nearby') AS waypoint_names,
@@ -163,13 +189,13 @@ export async function GET(req: NextRequest) {
          -- Не слита: см. комментарий у ENRICH_SQL (887).
          AND r.merged_into_id IS NULL
          AND (
-           r.title ILIKE $1
+           ${pick.matches('r.title')}
            OR EXISTS (
              -- Поиск ПО МЕСТУ находит маршрут, только если место — точка
              -- ЕГО пути, а не просто соседствует с ним (см. комментарий выше).
              SELECT 1 FROM route_waypoints rw2
              JOIN places p2 ON p2.id = rw2.place_id
-             WHERE rw2.route_id = r.id AND p2.is_visible = TRUE AND p2.name ILIKE $1
+             WHERE rw2.route_id = r.id AND p2.is_visible = TRUE AND ${pick.matches('p2.name')}
                AND COALESCE(rw2.link_kind, 'unknown') <> 'nearby'
            )
          )
@@ -187,9 +213,14 @@ export async function GET(req: NextRequest) {
            TRUE
          )
        GROUP BY r.id, r.title, r.distance_km, r.difficulty, r.elevation_gain_m, r.zone
-       ORDER BY r.title
+       -- Вся строка в названии — выше, затем все слова в названии, затем
+       -- маршруты, найденные по месту на пути.
+       ORDER BY CASE WHEN r.title ILIKE $1 THEN 0
+                     WHEN ${pick.matches('r.title')} THEN 1
+                     ELSE 2 END,
+                r.title
        LIMIT 15`,
-      [like],
+      pick.params,
     );
     // Точное совпадение — первым, семантика лишь добавляет то, чего среди
     // точных совпадений нет (дедуп по id, ILIKE не переопределяется).
@@ -216,6 +247,7 @@ export async function GET(req: NextRequest) {
     if (semanticGraded.length > 0) {
       return NextResponse.json({ routes: semanticGraded.slice(0, 15), semantic: true });
     }
-    return NextResponse.json({ routes: [], semantic: false, ...offMark });
+    // `failed` — чтобы экран отличил «не нашёл» от «не смог искать» (§4.0).
+    return NextResponse.json({ routes: [], semantic: false, failed: true, ...offMark });
   }
 }

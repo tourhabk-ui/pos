@@ -217,7 +217,7 @@ describe('get_volcano_status → поля', () => {
 
   it('шапка общего ответа: сколько повышенных и сколько вулканов ведёт KVERT', () => {
     expect(parseVolcanoAggregates(composeVolcanoReport(INPUT, undefined, NOW))).toEqual({ elevated_any_scale: 3, kvert_watched: 3 });
-    const calm: VolcanoInput = { kvert: [INPUT.kvert![1]], kfegsDate: '2026-09-24', kfegs: [{ ...INPUT.kfegs![0], color: 'green' }] };
+    const calm: VolcanoInput = { vona: { latest: 160, latestIssued: { number: 160, issuedAt: '2026-09-22T03:00:00Z', volcano: 'Шивелуч' }, failed: [], truncated: false, error: null, readAt: '2026-09-25T06:00:00Z' }, kvert: [INPUT.kvert![1]], kfegsDate: '2026-09-24', kfegs: [{ ...INPUT.kfegs![0], color: 'green' }] };
     expect(parseVolcanoAggregates(composeVolcanoReport(calm, undefined, NOW)).elevated_any_scale).toBe(0);
     // Неполные источники: «повышенных нет» не сказано — null, не 0.
     const partial = composeVolcanoReport({ ...calm, kvert: null }, undefined, NOW);

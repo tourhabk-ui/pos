@@ -25,6 +25,7 @@
  */
 import { pool } from '@/lib/db-pool';
 import { escapeHtml } from '@/lib/text/escape-html';
+import { oneLine } from '@/lib/security/one-line';
 import { logText } from '@/lib/log/log-text';
 import { kamchatkaDate, shiftDate, isRealDate, ruShort, DAY_MS } from '@/lib/analytics/kamchatka-day';
 import { kamchatkaWallTime, formatKamchatkaTime, BUFFERS, type TripKind } from '@/lib/safety/checkin-escalation';
@@ -889,7 +890,7 @@ async function confirmDraft(m: WatchMessage, now: Date): Promise<boolean> {
       region: 'Камчатский край',
       groupSize: d.groupSize ?? 1,
       groupMembers: null,
-      leaderName: m.userName?.trim() || 'турист из чата',
+      leaderName: oneLine(m.userName ?? '') || 'турист из чата',
       leaderPhone: d.leaderPhone ?? '',
       leaderEmail: null,
       contactName: d.contactName ?? '',

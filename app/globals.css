@@ -47,6 +47,11 @@
   --success-border: #234D34;
   --success-border-strong: #2E6B46;
   --warning: #D29922;
+  /* Уровень «высокий»: оранжевый код вулкана, «опасно» на радаре, лавинная
+     опасность 4. Свой токен, а не --accent: акцент — цвет кнопок и меняется с
+     палитрой. 23.12 после смены палитры «оранжевый код» на светлой теме стал
+     синим. Стоит между --warning и --danger и остаётся оранжевым всегда. */
+  --level-high: #F0883E;
   --danger: #F85149;       /* ash-red -- SOS, опасность */
   /* Текст на заливке --danger (аудит 09.11, п. 9в): белый на светлом красном
      тёмной темы — 3.35:1, ниже AA; тёмный — 5.65:1. В светлой теме белый на
@@ -68,28 +73,29 @@
 }
 
 :root[data-theme="light"] {
-  /* Light = Nordic Fjord + Obsidian Pine (одобрено владельцем 19.12.2026) */
-  --bg-primary: #E9F4FB;
-  --bg-secondary: #E0EFF8;
+  /* Светлая тема = «Океан» (слово владельца 23.12.2026: «1 океан»): тёплый светлый фон,
+     белые карточки, глубокий сине-зелёный акцент, тёмная морская шапка. До этого —
+     Nordic Fjord (19.12) с остатками синего Booking. */
+  --bg-primary: #F7F6F3;
+  --bg-secondary: #EFEDE8;
   --bg-card: #FFFFFF;
-  --bg-hover: #E0EFF8;
+  --bg-hover: #EFEDE8;
 
-  --text-primary: #131416;
-  --text-secondary: #5A5C60;
-  /* 5,99:1 на фоне страницы, 6,70:1 на карточке (WCAG AA). */
-  --text-muted: #5A5C60;
+  --text-primary: #16202A;
+  --text-secondary: #55606B;
+  --text-muted: #5F6973;
 
-  --accent: #3A617E;
-  --accent-hover: #2E4F67;
-  --accent-muted: rgba(58,97,126,0.1);
+  --accent: #0B6478;
+  --accent-hover: #084E5E;
+  --accent-muted: rgba(11,100,120,0.1);
   --on-accent: #FFFFFF;
   /* Главная CTA-кнопка поверх тёмного hero-фото: держит высокий контраст и заметность. */
-  --hero-cta-bg: #006CE4;
-  --header-bg: #0F1F2C;
+  --hero-cta-bg: #0B6478;
+  --header-bg: #0F2B36;
   --on-header: #FFFFFF;
   --badge: #FEBB02;
   --on-badge: #1A1A1A;
-  --ocean: #0F1F2C;
+  --ocean: #0F2B36;
   /* До 24.09 светлого --telegram не было: кнопка Telegram в «Хочу тур»
      становилась прозрачной с белым текстом на белой карточке (аудит П1, #102). */
   --telegram: #2AABEE;     /* Telegram brand color */
@@ -97,14 +103,15 @@
   --success-soft: #E7F2EF;
   --success-border: #BFDCD3;
   --success-border-strong: #9CC7BA;
-  /* Янтарный палитры (#A66332 → #A05E2F): на прежней подложке #EDF3F7 держал 4,54:1, на #FFFFFF — 5,08:1. На «Глубоком фьорде» #DCE8F0 было 4,07:1; владелец 21.12: «Оставь янтарный #A05E2F как есть и осветли подложку до прохождения контраста» — подложка осветлена до #E9F4FB, где #A05E2F даёт 4,54:1 (WCAG AA). */
+  /* Янтарный — прежний (слово владельца 21.12: «Оставь янтарный #A05E2F как есть»); контраст на фоне и карточке держит tests/unit/ocean-palette.test.ts. */
   --warning: #A05E2F;
+  --level-high: #A83609;   /* «высокий» уровень, не --accent — см. тёмную тему */
   --danger: #B91C1C;
   --on-danger: #FFFFFF;
   --purple: #7C3AED;       /* violet -- западная зона, акцент */
 
-  --border: #D0E4F1;
-  --border-strong: #A3BCD0;
+  --border: #E2DFD8;
+  --border-strong: #BDB9B0;
   --shadow-sm: 0 1px 3px rgba(0,0,0,0.08);
   --shadow-md: 0 4px 16px rgba(0,0,0,0.1);
   --shadow-lg: 0 8px 32px rgba(0,0,0,0.12);
@@ -118,34 +125,35 @@
 
 /* Fallback: light theme */
 :root:not([data-theme]) {
-  --bg-primary: #E9F4FB;
-  --bg-secondary: #E0EFF8;
+  --bg-primary: #F7F6F3;
+  --bg-secondary: #EFEDE8;
   --bg-card: #FFFFFF;
-  --bg-hover: #E0EFF8;
-  --text-primary: #131416;
-  --text-secondary: #5A5C60;
-  --text-muted: #5A5C60;
-  --accent: #3A617E;
-  --accent-hover: #2E4F67;
-  --accent-muted: rgba(58,97,126,0.1);
+  --bg-hover: #EFEDE8;
+  --text-primary: #16202A;
+  --text-secondary: #55606B;
+  --text-muted: #5F6973;
+  --accent: #0B6478;
+  --accent-hover: #084E5E;
+  --accent-muted: rgba(11,100,120,0.1);
   --on-accent: #FFFFFF;
-  --hero-cta-bg: #006CE4;
-  --header-bg: #0F1F2C;
+  --hero-cta-bg: #0B6478;
+  --header-bg: #0F2B36;
   --on-header: #FFFFFF;
   --badge: #FEBB02;
   --on-badge: #1A1A1A;
-  --ocean: #0F1F2C;
+  --ocean: #0F2B36;
   --telegram: #2AABEE;
   --success: #1E4D45;
   --success-soft: #E7F2EF;
   --success-border: #BFDCD3;
   --success-border-strong: #9CC7BA;
   --warning: #A05E2F;
+  --level-high: #A83609;   /* «высокий» уровень, не --accent — см. тёмную тему */
   --danger: #B91C1C;
   --on-danger: #FFFFFF;
   --purple: #7C3AED;       /* violet -- западная зона, акцент */
-  --border: #D0E4F1;
-  --border-strong: #A3BCD0;
+  --border: #E2DFD8;
+  --border-strong: #BDB9B0;
   --shadow-sm: 0 1px 3px rgba(0,0,0,0.08);
   --shadow-md: 0 4px 16px rgba(0,0,0,0.1);
   --shadow-lg: 0 8px 32px rgba(0,0,0,0.12);
@@ -700,7 +708,7 @@ body {
   --glass-fg: rgba(255, 255, 255, 0.94);
   --glass-fg-muted: rgba(255, 255, 255, 0.72);
   --success: #4ADE80;
-  background: rgba(15, 31, 44, 0.86);
+  background: rgba(15, 43, 54, 0.86);
   -webkit-backdrop-filter: blur(16px);
   backdrop-filter: blur(16px);
   border: 1px solid rgba(255, 255, 255, 0.15);
@@ -725,8 +733,8 @@ body {
 
 /* Непрозрачная подложка поверх фото на главной и карточке тура
    (слово владельца 04.12.2026 19:49 PST через Эскиза: «Убрать размытие
-   на главной и турах»). Без backdrop-filter. Фон #003580 — цвет шапки
-   светлой темы; текст белый, контраст 11.53:1, приглушённый 8.22:1.
+   на главной и турах»). Без backdrop-filter. Фон — цвет шапки
+   светлой темы «Океан» в обеих темах; текст белый, контраст 14,7:1.
    --glass-fg / --glass-fg-muted заданы здесь же, чтобы строка свежести
    и плитки сводки сохранили цвет. Класс .fx-glass на других страницах
    (карта, поле, планировщик, подготовка) не меняется. SOS не использует
@@ -736,12 +744,12 @@ body {
   --glass-fg-muted: rgba(255, 255, 255, 0.82);
   --success: #6EE7B7;
   --warning: #FCD34D;
-  background: #003580;
+  background: #0F2B36;
   border: 1px solid rgba(255, 255, 255, 0.15);
 }
 a.fx-solid-on-photo:hover,
 button.fx-solid-on-photo:hover {
-  background: #00285f;
+  background: #17404F;
 }
 
 /* ── Тёмная техническая подложка (не следует теме страницы) ──────────────────
@@ -750,9 +758,20 @@ button.fx-solid-on-photo:hover {
    glass поверх него держится на этих фиксированных цветах, а не на
    var(--text-*)/var(--ocean) (те следуют теме и на светлом фоне страницы
    читались бы неверно поверх принудительно тёмной подложки). */
-.fx-dark-panel { background: #0b1014; color: #F0F6FC; }
-.fx-dark-muted { color: #8B949E; }
-.fx-dark-dim { color: #6B7280; }
+/* Поля шапки = поля страницы (lib/layout/page-width, PAGE_GUTTER): логотип стоит
+   над левым краем содержимого, меню — над правым. До 640px прежние 12px: там
+   каждый пиксель нужен SOS. Потолок сетки 1920 — тот же, что у страницы. */
+.site-header-grid { --header-gutter: 12px; }
+@media (min-width: 640px) { .site-header-grid { --header-gutter: 24px; } }
+@media (min-width: 1280px) { .site-header-grid { --header-gutter: 32px; } }
+@media (min-width: 1536px) { .site-header-grid { --header-gutter: max(40px, calc((100% - 1920px) / 2 + 40px)); } }
+
+/* Тёмная карточка — тот же морской, что шапка («Океан», 23.12): почти чёрная
+   рядом с ней читалась чужой. Подписи светлее прежних: на #0F2B36 7,3:1. */
+.fx-dark-panel { background: #0F2B36; color: #F0F6FC; }
+.fx-dark-ink { color: #F0F6FC; }
+.fx-dark-muted { color: #A9B8C0; }
+.fx-dark-dim { color: #8B949E; }
 .fx-dark-ocean { color: #00A8CC; }
 .fx-dark-danger { color: #F85149; }
 
@@ -947,11 +966,11 @@ button.fx-solid-on-photo:hover {
    правил сцены (`.wx-scene[data-wx-scene=…]`). */
 @media (max-width: 767px) {
   :root .wx-scene.wx6 {
-    --w6-bg: #F5F5F5; --w6-card: #FFFFFF; --w6-bd: #CFD4DC; --w6-fg: #1A1A1A; --w6-mu: #595959;
-    --w6-link: #006CE4; --w6-ic: #38506B; --w6-sun: #B35C00;
-    --w6-line: #006CE4; --w6-area: rgba(0, 108, 228, 0.12); --w6-grid: #E3E6EB; --w6-trk: #DDE3EC; --w6-bar: #006CE4;
+    --w6-bg: #F7F6F3; --w6-card: #FFFFFF; --w6-bd: #CFD4DC; --w6-fg: #1A1A1A; --w6-mu: #595959;
+    --w6-link: #0B6478; --w6-ic: #38506B; --w6-sun: #B35C00;
+    --w6-line: #0B6478; --w6-area: rgba(11, 100, 120, 0.12); --w6-grid: #E3E6EB; --w6-trk: #DDE3EC; --w6-bar: #0B6478;
     --w6-scene: #FFFFFF; --w6-glass: #FFFFFF; --w6-glass-bd: #CFD4DC;
-    --w6-chbg: #FFFFFF; --w6-chbd: #006CE4; --w6-sel: #006CE4; --w6-seltx: #FFFFFF;
+    --w6-chbg: #FFFFFF; --w6-chbd: #0B6478; --w6-sel: #0B6478; --w6-seltx: #FFFFFF;
     --w6-warn: #8A5300; --w6-warn-ic: #C47A00; --w6-warn-stripe: #C47A00;
     --w6-warn-orange: #9A3F00; --w6-warn-orange-ic: #C2570C;
     --w6-warn-red: #B91C1C; --w6-warn-red-ic: #B91C1C;

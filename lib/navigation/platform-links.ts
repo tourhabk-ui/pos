@@ -22,7 +22,7 @@
 import { PLANNER_MENU, PLANNING_MENU, PLANS_MENU, PARTNERS_MENU, PREPARE_MENU } from '@/lib/navigation/tool-names';
 import type { LucideIcon } from 'lucide-react';
 import {
-  Shield, Radio, Siren, WifiOff, Phone, ClipboardCheck, Leaf, Ticket, CalendarDays, Flame, Layers, ListChecks, Route, BedDouble, Plane, Fish, Award, Bus, MapPin, Waypoints, Map, Newspaper, BookOpen, Info, CircleHelp, LifeBuoy, Briefcase, Handshake, UserPlus, Bot, MessageSquare, Smartphone, ShieldAlert, FileText, ScrollText, Receipt, Backpack, CloudSun, Heart, Languages, Car, PlaneTakeoff, Trees,
+  Shield, Radio, Siren, WifiOff, Phone, ClipboardCheck, Leaf, Ticket, CalendarDays, Flame, Layers, ListChecks, Route, BedDouble, Plane, Fish, Award, Bus, MapPin, Waypoints, Map, Newspaper, BookOpen, Info, CircleHelp, LifeBuoy, Briefcase, Handshake, UserPlus, Bot, MessageSquare, Smartphone, ShieldAlert, FileText, ScrollText, Receipt, Backpack, CloudSun, Heart, Languages, Car, PlaneTakeoff, Trees, Trophy,
 } from 'lucide-react';
 
 export interface PlatformLink {
@@ -75,12 +75,15 @@ export const PLATFORM_SECTIONS: PlatformSection[] = [
       { label: 'Трансфер из аэропорта Елизово', href: '/transfer-aeroport-elizovo', icon: Bus },
       { label: 'Kamchatka tours (English)', href: '/en/kamchatka-tours', icon: Languages },
       { label: 'Bear watching (English)', href: '/en/bear-watching', icon: Languages },
+      { label: 'Kamchatka safety (English)', href: '/en/safety', icon: Languages },
       { label: 'Календарь туров',         href: '/calendar',       icon: CalendarDays },
       { label: 'Популярное',              href: '/trending',       icon: Flame },
       { label: 'Подборки маршрутов',      href: '/collections',    icon: Layers },
       { label: PLANS_MENU,                href: '/plans',          icon: ListChecks },
       // Посчитаны из базы (разбор видимости в ответах ИИ, 19.11).
       { label: 'Сколько стоит поездка',   href: '/skolko-stoit-poezdka-na-kamchatku', icon: Ticket },
+      // Афиша по открытым данным sport41.ru (владелец 24.12).
+      { label: 'Спортивные события',      href: '/events',         icon: Trophy },
       { label: 'Когда ехать на Камчатку', href: '/kogda-ehat-na-kamchatku', icon: CalendarDays },
       // Справка о разрешениях на охраняемые территории (#3566 п.5).
       { label: 'Нужно ли разрешение',     href: '/razreshenie-na-poseshchenie', icon: Ticket },

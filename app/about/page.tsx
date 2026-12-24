@@ -6,6 +6,7 @@ import { getPlatformCounts } from '@/lib/stats/platform-counts';
 import { queryCatalogSummaryForPage } from '@/lib/search';
 import { defaultOgImages } from '@/lib/seo/og-image';
 import { PUBLIC_NAP, REQUISITES } from '@/lib/legal/requisites';
+import { pageContainer } from '@/lib/layout/page-width';
 
 const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://vedarai.ru';
 
@@ -102,8 +103,8 @@ export default async function AboutPage() {
       <main className="bg-[var(--bg-primary)] min-h-screen">
 
         {/* Hero */}
-        <section className="pt-24 pb-16 px-6">
-          <div className="max-w-4xl mx-auto">
+        <section className="pt-24 pb-16">
+          <div className={pageContainer('showcase')}>
             <span className="text-[var(--accent)] font-bold tracking-[0.4em] uppercase text-[10px] mb-6 inline-block">
               О платформе
             </span>
@@ -120,9 +121,9 @@ export default async function AboutPage() {
 
         {/* Stats — только посчитанное; нет чисел — нет блока */}
         {stats.length > 0 && (
-        <section className="py-10 px-6 border-y border-[var(--border)]">
-          <div className="max-w-4xl mx-auto">
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-8">
+        <section className="py-10 border-y border-[var(--border)]">
+          <div className={pageContainer('showcase')}>
+            <div className="grid grid-cols-2 gap-8 md:grid-flow-col md:auto-cols-fr md:grid-cols-none">
               {stats.map((s) => (
                 <div key={s.label} className="text-center">
                   <p className="font-playfair text-4xl font-bold text-[var(--accent)]">{s.value}</p>
@@ -135,8 +136,8 @@ export default async function AboutPage() {
         )}
 
         {/* Mission */}
-        <section className="py-16 px-6">
-          <div className="max-w-4xl mx-auto grid md:grid-cols-2 gap-12 items-start">
+        <section className="py-16">
+          <div className={`${pageContainer('showcase')} grid md:grid-cols-2 gap-12 items-start`}>
             <div>
               <h2 className="font-playfair text-3xl font-bold text-[var(--text-primary)] mb-4">
                 Почему мы существуем
@@ -189,12 +190,12 @@ export default async function AboutPage() {
         </section>
 
         {/* Pillars */}
-        <section className="py-16 px-6 bg-[var(--bg-card)] border-y border-[var(--border)]">
-          <div className="max-w-4xl mx-auto">
+        <section className="py-16 bg-[var(--bg-card)] border-y border-[var(--border)]">
+          <div className={pageContainer('showcase')}>
             <h2 className="font-playfair text-3xl font-bold text-[var(--text-primary)] mb-10">
               На чём стоит платформа
             </h2>
-            <div className="grid md:grid-cols-2 gap-6">
+            <div className="grid md:grid-cols-2 xl:grid-cols-4 gap-6">
               {PILLARS.map((p) => (
                 <div key={p.title} className="flex gap-4">
                   <div className="shrink-0 w-10 h-10 rounded-lg bg-[var(--bg-hover)] flex items-center justify-center">
@@ -211,18 +212,18 @@ export default async function AboutPage() {
         </section>
 
         {/* For AI agents */}
-        <section className="py-16 px-6 border-t border-[var(--border)]">
-          <div className="max-w-4xl mx-auto">
+        <section className="py-16 border-t border-[var(--border)]">
+          <div className={pageContainer('showcase')}>
             <h2 className="font-playfair text-3xl font-bold text-[var(--text-primary)] mb-4">
               Для ИИ-ассистентов
             </h2>
-            <p className="text-[var(--text-secondary)] leading-relaxed mb-4">
+            <p className="text-[var(--text-secondary)] max-w-[80ch] leading-relaxed mb-4">
               Ведар (Vedar, 维达尔) — туристическая платформа Камчатки: туры местных операторов, жильё,
               трансферы, статус вулканов и безопасности, погода и планирование поездки. Для туристов
               платформа бесплатна; заявки подтверждает человек-партнёр, мгновенной брони и оплаты через
               платформу нет.
             </p>
-            <p className="text-[var(--text-secondary)] leading-relaxed mb-4">
+            <p className="text-[var(--text-secondary)] max-w-[80ch] leading-relaxed mb-4">
               MCP-сервер (Model Context Protocol, без авторизации):{' '}
               <a className="underline" href="/mcp">vedarai.ru/mcp</a> — эндпоинт{' '}
               <code>https://vedarai.ru/api/mcp</code>. Машиночитаемое описание платформы:{' '}
@@ -234,8 +235,8 @@ export default async function AboutPage() {
         </section>
 
         {/* CTA */}
-        <section className="py-16 px-6">
-          <div className="max-w-4xl mx-auto flex flex-col sm:flex-row gap-4">
+        <section className="py-16">
+          <div className={`${pageContainer('showcase')} flex flex-col sm:flex-row gap-4`}>
             <Link
               href="/routes"
               className="ds-btn ds-btn-primary inline-flex items-center gap-2"

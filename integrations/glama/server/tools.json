@@ -170,7 +170,15 @@
                     "null"
                   ],
                   "enum": [
+                    "place_alert",
+                    "regional_critical",
+                    "volcano_kvert",
+                    "volcano_kfegs",
+                    "regional_ban",
+                    "capacity",
+                    "regional_mchs",
                     "park_season",
+                    "park_unknown",
                     null
                   ]
                 },
@@ -432,6 +440,56 @@
       "title": "Airport flight board",
       "annotations": {
         "title": "Airport flight board",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "get_events",
+      "description": "Use when the user asks what is on or what to do in town on given days in Kamchatka: sports events by day (competitions, public skating, skiing, sports venue tours) from the open data of sport41.ru. Time (UTC+12), venue, free or paid, source link. Sports only: never say there are no concerts or exhibitions, this data does not cover them. The reply states when the list was read and its last day; an unreadable source is a failure, not \"no events\". Vedar does not register for events.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "date_from": {
+            "type": "string",
+            "description": "First day, YYYY-MM-DD, Kamchatka date. Without date_to: that single day. Empty: from today.",
+            "examples": [
+              "2026-12-26"
+            ]
+          },
+          "date_to": {
+            "type": "string",
+            "description": "Last day inclusive, YYYY-MM-DD.",
+            "examples": [
+              "2026-12-27"
+            ]
+          },
+          "query": {
+            "type": "string",
+            "description": "Sport, activity or venue in the user's words, Russian works best; empty: all events.",
+            "examples": [
+              "лыжи"
+            ]
+          },
+          "free": {
+            "type": "string",
+            "enum": [
+              "true",
+              "false"
+            ],
+            "description": "\"true\": only events with free entry.",
+            "examples": [
+              "true"
+            ]
+          }
+        },
+        "required": []
+      },
+      "title": "Sports events",
+      "annotations": {
+        "title": "Sports events",
         "readOnlyHint": true,
         "destructiveHint": false,
         "idempotentHint": true,
@@ -1618,6 +1676,10 @@
               false
             ]
           },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Optional random 16–128 chars (UUID): retry with the same key and data returns the same request."
+          },
           "consent": {
             "type": "boolean",
             "description": "Explicit consent to process name and phone and pass them to Vedar's partner tour operators (the request has no named operator and may reach several); ask the person and pass true, otherwise the request is not created.",
@@ -1713,11 +1775,34 @@
               },
               "expires_in_min": {
                 "type": "integer"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "waiting",
+                  "sent",
+                  "unconfirmed"
+                ]
               }
             },
             "required": [
               "url",
               "expires_in_min"
+            ]
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
             ]
           }
         },
@@ -1789,6 +1874,10 @@
             "examples": [
               false
             ]
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Optional random 16–128 chars (UUID): retry with the same key and data returns the same request."
           },
           "consent": {
             "type": "boolean",
@@ -1945,7 +2034,15 @@
                         "null"
                       ],
                       "enum": [
+                        "place_alert",
+                        "regional_critical",
+                        "volcano_kvert",
+                        "volcano_kfegs",
+                        "regional_ban",
+                        "capacity",
+                        "regional_mchs",
                         "park_season",
+                        "park_unknown",
                         null
                       ]
                     },
@@ -2029,11 +2126,34 @@
               },
               "expires_in_min": {
                 "type": "integer"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "waiting",
+                  "sent",
+                  "unconfirmed"
+                ]
               }
             },
             "required": [
               "url",
               "expires_in_min"
+            ]
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
             ]
           }
         },
@@ -2112,6 +2232,10 @@
             "examples": [
               false
             ]
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Optional random 16–128 chars (UUID): retry with the same key and data returns the same request."
           },
           "consent": {
             "type": "boolean",
@@ -2208,11 +2332,34 @@
               },
               "expires_in_min": {
                 "type": "integer"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "waiting",
+                  "sent",
+                  "unconfirmed"
+                ]
               }
             },
             "required": [
               "url",
               "expires_in_min"
+            ]
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
             ]
           }
         },
@@ -2301,6 +2448,10 @@
             "examples": [
               false
             ]
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Optional random 16–128 chars (UUID): retry with the same key and data returns the same request."
           },
           "consent": {
             "type": "boolean",
@@ -2398,11 +2549,34 @@
               },
               "expires_in_min": {
                 "type": "integer"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "waiting",
+                  "sent",
+                  "unconfirmed"
+                ]
               }
             },
             "required": [
               "url",
               "expires_in_min"
+            ]
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
             ]
           }
         },
@@ -2491,6 +2665,10 @@
             "examples": [
               false
             ]
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Optional random 16–128 chars (UUID): retry with the same key and data returns the same request."
           },
           "consent": {
             "type": "boolean",
@@ -2587,11 +2765,34 @@
               },
               "expires_in_min": {
                 "type": "integer"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "waiting",
+                  "sent",
+                  "unconfirmed"
+                ]
               }
             },
             "required": [
               "url",
               "expires_in_min"
+            ]
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
             ]
           }
         },
@@ -2703,6 +2904,10 @@
             "examples": [
               false
             ]
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Optional random 16–128 chars (UUID): retry with the same key and data returns the same request."
           },
           "consent": {
             "type": "boolean",
@@ -2857,7 +3062,15 @@
                         "null"
                       ],
                       "enum": [
+                        "place_alert",
+                        "regional_critical",
+                        "volcano_kvert",
+                        "volcano_kfegs",
+                        "regional_ban",
+                        "capacity",
+                        "regional_mchs",
                         "park_season",
+                        "park_unknown",
                         null
                       ]
                     },
@@ -2941,11 +3154,34 @@
               },
               "expires_in_min": {
                 "type": "integer"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "waiting",
+                  "sent",
+                  "unconfirmed"
+                ]
               }
             },
             "required": [
               "url",
               "expires_in_min"
+            ]
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
             ]
           }
         },

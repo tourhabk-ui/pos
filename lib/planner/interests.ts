@@ -3,6 +3,7 @@
  * Поддерживает: сезонность, расширенный словарь активностей
  */
 
+import { oneLine } from '@/lib/security/one-line';
 import { futureTripDates } from '@/lib/planner/future-trip-dates';
 import { kamchatkaToday } from '@/lib/seat-requests/core';
 
@@ -280,7 +281,7 @@ export function formatRoutesForTelegram(routes: RouteResult[]): string {
     const duration = route.durationDays ? ` — ${route.durationDays}д` : '';
     const url = `https://vedarai.ru/routes/${route.id}`;
 
-    lines.push(`${idx + 1}️⃣ <b>${escapeHtml(route.title)}</b>${duration}`);
+    lines.push(`${idx + 1}️⃣ <b>${escapeHtml(oneLine(route.title))}</b>${duration}`);
     if (route.description) {
       lines.push(`   ${escapeHtml(route.description.slice(0, 60))}...`);
     }

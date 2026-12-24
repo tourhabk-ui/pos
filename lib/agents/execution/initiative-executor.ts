@@ -22,7 +22,6 @@ import type { ChatMessage } from '@/lib/ai/prompts';
 import { DESCRIBE_OUTCOME_WORDS, proposeRewrittenDescription } from '@/lib/tours/describe-door';
 import { executeCodeChange, executeNewPageCreate } from './handlers/code-change-executor';
 import { executeABScaleWinner } from './handlers/ab-scale-executor';
-import { executeOperatorOutreach } from './handlers/operator-outreach-executor';
 
 export interface ExecutionTask {
   approval_id: string;
@@ -65,7 +64,9 @@ const EXECUTORS: Record<string, (task: ExecutionTask) => Promise<ExecutionResult
   booking_rule_change: executeCancellationPolicyUpdate,
   code_change:         executeCodeChange,
   ab_scale_winner:     executeABScaleWinner,
-  operator_outreach:   executeOperatorOutreach,
+  // operator_outreach снят 23.12 (#4476): искал операторов в общих новостных
+  // лентах, к Камчатке не привязан, и ставил «contacted», когда писал только
+  // администратору. Задач ему никто не ставил, политика ядра тип запрещает.
   new_page_create:     executeNewPageCreate,
   bulk_notify:         executeBulkNotify,
   schedule_suggest:    executeScheduleSuggest,

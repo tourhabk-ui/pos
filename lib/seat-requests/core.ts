@@ -7,7 +7,7 @@
  */
 
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'crypto';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeLine } from '@/lib/text/escape-html';
 import { platformAcceptsPayments } from '@/lib/payments/accepting';
 
 /** Срок ответа оператора — решение владельца 29.09 («2 часа»). */
@@ -176,7 +176,7 @@ export function touristOutcomeText(
   },
   links: { statusUrl: string | null; bookingUrl: string | null },
 ): string {
-  const title = escapeHtml(r.tour_title);
+  const title = escapeLine(r.tour_title);
   const what = `«${title}», ${r.tour_date}, ${r.participants} чел.`;
   const more = links.statusUrl ? `: ${links.statusUrl}` : '.';
   switch (r.status) {
@@ -264,7 +264,7 @@ function alreadyAnsweredText(status: SeatRequestStatus | undefined): string {
  */
 export function operatorReplyText(result: OperatorReplyInput, opts: { html?: boolean } = {}): string {
   if (result.ok) {
-    const title = opts.html === false ? result.tourTitle : escapeHtml(result.tourTitle);
+    const title = opts.html === false ? result.tourTitle : escapeLine(result.tourTitle);
     const what = `«${title}», ${result.date}`;
     switch (result.status) {
       case 'confirmed': {

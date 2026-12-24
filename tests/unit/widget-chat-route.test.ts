@@ -57,6 +57,7 @@ vi.mock('@/lib/safety/current-status', async (importOriginal) => ({
 import { POST } from '@/app/api/widget/chat/route';
 import { DELIVERY_HONEST_LINE } from '@/lib/kuzmich/delivery-claim-guard';
 import { CONTRADICTED_ALL_CLEAR_NOTE, UNCHECKED_ALL_CLEAR_NOTE } from '@/lib/kuzmich/safety-claim-guard';
+import { OFFER_HONEST_LINE } from '@/lib/kuzmich/offer-claim-guard';
 import { WIDGET_TEXTS } from '@/lib/embed/widget-i18n';
 import { widgetChatGuard, WIDGET_PER_IP_DAILY, ANON_DOORS_BUDGET_SHARE } from '@/lib/ai/anon-chat-guard';
 import { buildSosBlock, detectEmergency } from '@/lib/safety/sos-detector';
@@ -390,6 +391,14 @@ describe('слова о безопасности и доставке сверя�
     const res = await call({ partnerId: 'mestechko', sessionId: 's6', message: 'Можно идти на Авачинский?' });
     const body = await res.json() as { data: { answer: string } };
     expect(body.data.answer).toContain(UNCHECKED_ALL_CLEAR_NOTE);
+  });
+
+  it('число мест жирным — тоже обещание: звёздочки снимаются до проверки', async () => {
+    waterfall.mockResolvedValue('На 27 декабря. **Мест:** 4');
+    const res = await call({ partnerId: 'mestechko', sessionId: 's6', message: 'Есть места на 27 декабря?' });
+    const { answer } = (await res.json() as { data: { answer: string } }).data;
+    expect(answer).toContain(OFFER_HONEST_LINE);
+    expect(answer).not.toMatch(/\*|4/);
   });
 
   it('«передал заявку оператору» без отправки — честная поправка', async () => {

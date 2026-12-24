@@ -662,6 +662,7 @@ const TOURIST_SELECTIONS: Record<string, string> = {
   'app/api/p/[code]/route.ts': 'подборка оператора, открытая клиентом по ссылке',
   // Кузьмич, ИИ и агенты
   'lib/kuzmich/core.ts': 'общий мозг Кузьмича',
+  'lib/tours/on-storefront.ts': 'какие туры каталога на витрине сейчас — для блока «Туры по вопросу» Кузьмича',
   'lib/kuzmich/tour-availability-tool.ts': 'инструмент дат Кузьмича',
   'lib/agents/sdk/tourist-tools.ts': 'инструменты туриста: поиск, подробности, даты, сравнение',
   'lib/kuzmich/tour-compare-tool.ts': 'сравнение 2–4 туров для Кузьмича, MCP и A2A (compare_tours)',

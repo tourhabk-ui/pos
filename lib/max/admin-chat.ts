@@ -11,7 +11,7 @@
  */
 
 import { sendPdAlert } from '@/lib/notifications/pd-alert';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeLine } from '@/lib/text/escape-html';
 import { withSosBlock } from '@/lib/safety/sos-detector';
 import { ADMIN_HELP_TEXT, adminCommandOf, adminReplyFor } from '@/lib/max/admin-read';
 import { adminMenu } from '@/lib/roles/role-menu';
@@ -30,7 +30,7 @@ export const ADMIN_CHAT_TEXT = {
 } as const;
 
 export function adminGreeting(name: string | null): string {
-  return `Вы подключены как администратор Ведара${name ? `, ${escapeHtml(name)}` : ''}. `
+  return `Вы подключены как администратор Ведара${name ? `, ${escapeLine(name)}` : ''}. `
     + 'Права проверяются на каждом сообщении.\n\n' + ADMIN_HELP_TEXT;
 }
 

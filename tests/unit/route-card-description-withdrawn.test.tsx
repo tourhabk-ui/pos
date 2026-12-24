@@ -67,3 +67,69 @@ describe('карточка маршрута: снятое описание', () 
     expect(screen.queryByText(NOTICE)).toBeNull();
   });
 });
+
+describe('маршрут без описания: первым — факты, а не слова об убранном тексте (23.12)', () => {
+  const wp = (placeName: string, linkKind: 'waypoint' | 'nearby' | 'unknown') => ({
+    position: 0, isStart: false, isEnd: false, notes: null, placeId: placeName, placeName,
+    locationType: null, lat: null, lng: null, altitudeM: null, hazardTypes: [], linkKind,
+  });
+  const RELIEF = {
+    reliable: true, elevationSource: 'dem', minM: 170, maxM: 1541,
+    points: [{ dM: 0, zM: 170 }, { dM: 31900, zM: 1541 }],
+  };
+  const bare = (over: Partial<RouteDetail> = {}) => route({
+    title: 'Чистинские (Аагские) нарзаны', descriptionWithdrawn: true, distanceKm: 31.9, elevationGainM: 1163,
+    relief: RELIEF, waypoints: [wp('Экструзия Верблюд', 'waypoint'), wp('Неразмеченная', 'unknown'), wp('Музей', 'nearby')],
+    ...over,
+  });
+  const show = (r: RouteDetail) => render(<RouteDetailClient id="r1" initialRoute={r} initialRelated={[]} />).container;
+  const lead = (c: HTMLElement) => c.querySelector('[data-route-fact-lead]')?.textContent?.replace(/\s/g, ' ') ?? null;
+
+  it('длина, набор, высоты и точки пути; строка об убранном — после фактов', () => {
+    const c = show(bare());
+    expect(lead(c)).toBe('Чистинские (Аагские) нарзаны — маршрут на Камчатке: длина 31,9 км, набор высоты 1 163 м. '
+      + 'Высота по линии маршрута — от 170 до 1 541 м над уровнем моря (по модели рельефа). Точки на пути: Экструзия Верблюд.');
+    const el = c.querySelector('[data-route-fact-lead]')!;
+    const after = (sel: Element) => Boolean(el.compareDocumentPosition(sel) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const note = c.querySelector('[data-route-withdrawn]')!;
+    const points = [...c.querySelectorAll('h2')].find((h) => h.textContent === 'Точки маршрута')!;
+    expect(after(points)).toBe(true);
+    expect(Boolean(points.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+  });
+
+  it('время, сложность и территория — когда записаны; точка из имени не повторяется', () => {
+    const text = lead(show(bare({
+      title: 'Вулкан Асача', durationHours: 6, difficulty: 'hard', parkName: 'Природный парк «Налычево»',
+      relief: null, waypoints: [wp('Асача', 'waypoint')],
+    })))!;
+    expect(text).toMatch(/время в пути 6 ч/);
+    expect(text).toMatch(/^Вулкан Асача — маршрут на Камчатке: сложный, длина/);
+    expect(text).toMatch(/Территория: Природный парк «Налычево»\.$/);
+    expect(text).not.toMatch(/Точки на пути|Высота по линии/);
+  });
+
+  it('фактов нет — абзаца нет, строка об убранном остаётся', () => {
+    const c = show(bare({ distanceKm: null, elevationGainM: null, relief: null, waypoints: [] }));
+    expect(lead(c)).toBeNull();
+    expect(c.querySelector('[data-route-withdrawn]')).not.toBeNull();
+  });
+
+  it('описание есть — ни абзаца из фактов, ни строки', () => {
+    const c = show(bare({ description: 'Подъём от перевала по паспорту.', descriptionWithdrawn: false }));
+    expect(lead(c)).toBeNull();
+    expect(c.querySelector('[data-route-withdrawn]')).toBeNull();
+  });
+
+  it('в длину вошёл подъезд — сказано; длина из паспорта — не говорим; чужая линия — без её высот', () => {
+    // Место — у конца линии, начало линии в десятках километров от него.
+    const track: [number, number][] = Array.from({ length: 41 }, (_, i) => [53 + i * 0.01, 158]);
+    const near = { track, geometrySource: 'external', lat: 53.4, lng: 158 };
+    expect(lead(show(bare(near)))).toMatch(/Длина посчитана по всей записанной линии, вместе с дорогой до места\./);
+    cleanup();
+    expect(lead(show(bare({ ...near, distanceNote: 'в одну сторону' })))).not.toMatch(/дорогой до места/);
+    cleanup();
+    const c = show(bare({ ...near, lat: 53.4, lng: 158.06 }));
+    expect(c.textContent).toMatch(/Линия записана, но проходит/);
+    expect(lead(c)).not.toMatch(/Высота по линии/);
+  });
+});

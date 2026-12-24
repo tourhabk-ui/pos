@@ -45,6 +45,7 @@ import { buildRAGContext } from '@/lib/ai/rag-context';
 import { getCurrentSafetyStatus, formatSafetyStatusForAgent } from '@/lib/safety/current-status';
 import { mchsPromptBlock } from '@/lib/safety/active-warnings';
 import { finishKuzmichAnswer } from '@/lib/kuzmich/answer-guards';
+import { cleanAIResponse } from '@/lib/kuzmich/clean-answer';
 import { catalogToolRuns } from '@/lib/kuzmich/offer-claim-guard';
 import { withUntrustedRun, wrapUntrusted } from '@/lib/ai/untrusted';
 import { isDailyLlmBudgetStopped, isDailyBudgetStopped, KUZMICH_DAILY_REST_TEXT } from '@/lib/ai/daily-spend-gate';
@@ -288,7 +289,7 @@ export async function POST(request: NextRequest) {
     } else {
       const finished = finishKuzmichAnswer({
         surface: 'widget',
-        answer: modelAnswer,
+        answer: cleanAIResponse(modelAnswer),
         question: message,
         toolRuns,
         context: widgetContext,

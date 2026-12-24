@@ -35,7 +35,8 @@ const PAGE = { origin: 'https://vedarai.ru', 'sec-fetch-site': 'same-origin' };
 const post = (body: unknown, from: Record<string, string> = PAGE) => new NextRequest('http://localhost/api/requests/pending/change', {
   method: 'POST', headers: { 'content-type': 'application/json', 'x-real-ip': '10.3.3.3', ...from }, body: JSON.stringify(body),
 });
-const CLAIMED = { rows: [{ tool: PENDING_CHANGE_TOOL, args: { key_hash: 'a'.repeat(64), action: 'cancel' }, plan_revision: null, via: 'a2a' }] };
+const UNTIL = '2099-01-01 10:00:00.123456+00';
+const CLAIMED = { rows: [{ tool: PENDING_CHANGE_TOOL, args: { key_hash: 'a'.repeat(64), action: 'cancel' }, draft_text: 'Отменить заявку.', expires_at: UNTIL, plan_revision: null, via: 'a2a' }] };
 
 beforeEach(() => {
   h.query.mockReset();
@@ -102,6 +103,9 @@ describe('роуты', () => {
     const retry = await changeRoute(post({ token: TOKEN }));
     expect(retry.status).toBe(503);
     expect(String((h.query.mock.calls[1] as [string])[0])).toMatch(/UPDATE mcp_pending_requests SET sent_at = NULL/);
+    // Черновик снова ждёт таким же: действие, текст и прежний срок ссылки, а не сутки отправленной строки.
+    const back = (h.query.mock.calls[1] as [string, unknown[]])[1];
+    expect([JSON.parse(String(back[1])), back[2], back[3]]).toEqual([{ key_hash: 'a'.repeat(64), action: 'cancel' }, 'Отменить заявку.', UNTIL]);
     h.query.mockReset().mockResolvedValueOnce(CLAIMED);
     h.apply.mockResolvedValueOnce({ kind: 'failed', beforeWrite: false });
     const unknown = await changeRoute(post({ token: TOKEN }));

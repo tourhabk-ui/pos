@@ -36,11 +36,11 @@ vi.mock('@/lib/notifications/email-service', () => ({
 vi.mock('@/lib/integrations/uon', () => ({
   createUonRequest: vi.fn().mockResolvedValue(null),
 }));
-vi.mock('@/lib/auth/jwt', () => ({
-  getUserFromRequest: vi.fn().mockResolvedValue(null),
-}));
+// Токен формы живой: что без него брони нет, судит booking-direct-call-auto-confirm.test.ts (#4477).
+vi.mock('@/lib/bookings/form-token', () => ({ claimBookingFormToken: vi.fn(async () => 'ok' as const) }));
 
 import { POST } from '@/app/api/hub/bookings/create/route';
+import { OWN_LIVE_BOOKING_SQL } from '@/lib/bookings/reserve';
 // Заявка — только после входа (слово владельца 14.12): в этих проверках турист вошёл по почте.
 vi.mock('@/lib/leads/lead-session', async (orig) => ({
   ...(await orig<typeof import('@/lib/leads/lead-session')>()),
@@ -90,6 +90,8 @@ function mockQueries(opts: { calendar: CalendarRow[]; alreadyBooked?: string }) 
     // Ступени цены по размеру группы (миграция 1173): у тестового тура их нет.
     if (sql.includes('FROM tour_price_tiers')) return Promise.resolve({ rows: [] });
     if (sql.includes('v_tour_daily_occupancy')) return Promise.resolve({ rows: [] });
+    // Повторная бронь того же аккаунта (16.11): живой брони этого человека нет.
+    if (sql === OWN_LIVE_BOOKING_SQL) return Promise.resolve({ rows: [] });
     throw new Error('unexpected SQL: ' + sql);
   });
 }

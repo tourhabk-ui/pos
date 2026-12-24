@@ -16,8 +16,14 @@ import { wilsonInterval, type WilsonInterval } from '@/lib/agents/learning/exper
 export const PANEL_INTENTS = ['planning', 'safety', 'tours_dates', 'prices'] as const;
 export type PanelIntent = (typeof PANEL_INTENTS)[number];
 
-/** Откуда вопрос. Вопрос без источника в набор не входит — его выдумал бы я. */
-export const PANEL_SOURCES = ['wordstat', 'webmaster', 'gsc'] as const;
+/**
+ * Откуда вопрос. Вопрос без источника в набор не входит — его выдумал бы я.
+ * forum — тема форума или сайта вопросов, article — заголовок статьи или
+ * страницы для туристов (поправка 22.12, docs/agents/AI_VISIBILITY.md).
+ */
+export const PANEL_SOURCES = ['wordstat', 'webmaster', 'gsc', 'forum', 'article'] as const;
+/** Открытые страницы: источник проверяется по адресу, без адреса он — слово на веру. */
+const SOURCES_WITH_URL: readonly string[] = ['forum', 'article'];
 export type PanelSource = (typeof PANEL_SOURCES)[number];
 
 export const PANEL_LANGS = ['ru', 'en', 'zh'] as const;
@@ -55,6 +61,9 @@ export function parseQuestions(raw: unknown): QuestionSet {
     if (seen.has(id)) return rejected.push({ index, reason: `повтор id ${id}` });
     if (!text) return rejected.push({ index, reason: 'нет текста вопроса' });
     if (!isOneOf(PANEL_SOURCES, q.source)) return rejected.push({ index, reason: `источник не из ${PANEL_SOURCES.join('/')}` });
+    if (SOURCES_WITH_URL.includes(q.source) && !(typeof q.source_url === 'string' && /^https:\/\/\S+$/.test(q.source_url))) {
+      return rejected.push({ index, reason: `источник ${q.source} без адреса страницы (source_url)` });
+    }
     if (!isOneOf(PANEL_INTENTS, q.intent)) return rejected.push({ index, reason: `намерение не из ${PANEL_INTENTS.join('/')}` });
     if (!isOneOf(PANEL_LANGS, q.lang)) return rejected.push({ index, reason: `язык не из ${PANEL_LANGS.join('/')}` });
     seen.add(id);

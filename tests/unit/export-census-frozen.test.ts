@@ -79,9 +79,15 @@ const SCRIPT = join(process.cwd(), 'scripts', 'export-census.ts');
  * 22.11 (−1, до 7): dayPlaceCardsOnServer зовёт мастер «Спланировать
  *   поездку» ботов (lib/chat/trip-wizard-run).
  *
+ * 23.12 (+1, до 8): searchOperatorAvailability (lib/telegram/operator-availability.ts)
+ *   — прежний блок «Свободные места» Кузьмича; его место занял
+ *   lib/kuzmich/turn-tours. Файл — зона §7 (вебхук Telegram): причину записать
+ *   рядом с функцией нельзя, поэтому она здесь. Уйдёт отдельной правкой по
+ *   слову владельца.
+ *
  * Потолок — не цель: уменьшать можно и нужно.
  */
-const ORPHAN_CEILING = 7;
+const ORPHAN_CEILING = 8;
 
 describe('перепись экспортов: число сирот заморожено', () => {
   it(`сирот не больше ${ORPHAN_CEILING}`, () => {

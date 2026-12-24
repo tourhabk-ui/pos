@@ -14,9 +14,9 @@
  * рендером — seats-origin-storefront-render.test.tsx; SQL на настоящей базе —
  * сцена «число мест назвал Ведар» в tests/integration/public-tour-gate.pg.test.ts.
  *
- * Не сделано и названо: блок «Свободные места» в промпте Кузьмича
- * (lib/telegram/operator-availability) — файл в зоне §7, правка отдельным PR
- * по слову владельца; сторона оператора и OCTO — следующие части пункта 0.8.
+ * Туры по вопросу в промпте Кузьмича — tests/unit/kuzmich-turn-tours.test.ts
+ * (23.12). Не сделано и названо: сторона оператора и OCTO — следующие части
+ * пункта 0.8.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { NextRequest } from 'next/server';

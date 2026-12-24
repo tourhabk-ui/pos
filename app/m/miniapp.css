@@ -9,10 +9,10 @@
  * Шрифт системный.
  */
 .vm {
-  --vm-bg: #E9F4FB; --vm-card: #FFFFFF; --vm-tp: #131416; --vm-ts: #5A5C60; --vm-tm: #5A5C60;
-  --vm-ac: #3A617E; --vm-onac: #FFFFFF; --vm-ok: #1E4D45; --vm-wn: #A05E2F;
+  --vm-bg: #F7F6F3; --vm-card: #FFFFFF; --vm-tp: #16202A; --vm-ts: #55606B; --vm-tm: #5F6973;
+  --vm-ac: #0B6478; --vm-onac: #FFFFFF; --vm-ok: #1E4D45; --vm-wn: #A05E2F;
   --vm-dg: #B91C1C; --vm-sos: #B91C1C; --vm-on-sos: #FFFFFF; --vm-sos-bg: #FFFFFF;
-  --vm-bd: #D0E4F1; --vm-hdr: #0F1F2C; --vm-in: #E0EFF8; --vm-am: #FBF4E4;
+  --vm-bd: #E2DFD8; --vm-hdr: #0F2B36; --vm-in: #EFEDE8; --vm-am: #FBF4E4;
   --vm-sat: max(env(safe-area-inset-top, 0px), calc(var(--tg-safe-area-inset-top, 0px) + var(--tg-content-safe-area-inset-top, 0px)));
   --vm-sab: max(env(safe-area-inset-bottom, 0px), var(--tg-safe-area-inset-bottom, 0px));
   min-height: 100dvh;
@@ -73,6 +73,11 @@
 .vm .btn.big { min-height: 72px; font-size: 19px; }
 .vm .btn[disabled] { opacity: .6; cursor: progress; }
 
+.vm .srch { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 14px; margin: 0 0 12px; background: var(--vm-card); border: 1px solid var(--vm-bd); border-radius: 8px; }
+.vm .srch:focus-within { border-color: var(--vm-ac); outline: 2px solid var(--vm-ac); outline-offset: -1px; }
+.vm .srch .ic { color: var(--vm-ts); flex: none; }
+.vm .srch input { flex: 1; min-width: 0; min-height: 50px; border: 0; outline: 0; background: transparent; color: var(--vm-tp); font: inherit; font-size: 16px; }
+.vm .srch input::placeholder { color: var(--vm-ts); opacity: 1; }
 .vm .rl { display: flex; align-items: center; gap: 14px; min-height: 56px; padding: 10px 0; border-top: 1px solid var(--vm-bd); }
 .vm .rl:first-child { border-top: 0; }
 .vm .rl > span { flex: 1; min-width: 0; }

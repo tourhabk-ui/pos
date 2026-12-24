@@ -54,10 +54,7 @@ vi.mock('@/lib/ai/route-knowledge', async (importOriginal) => ({
   searchRoutes: vi.fn().mockResolvedValue(''),
 }));
 vi.mock('@/lib/services/ingest/legislation-importer', () => ({ searchLegislation: vi.fn().mockResolvedValue('') }));
-vi.mock('@/lib/telegram/operator-availability', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/lib/telegram/operator-availability')>()),
-  searchOperatorAvailability: vi.fn().mockResolvedValue(''),
-}));
+vi.mock('@/lib/kuzmich/turn-tours', () => ({ turnToursBlock: vi.fn().mockResolvedValue('') }));
 vi.mock('@/lib/agents/managed/kuzmich-outcomes', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/agents/managed/kuzmich-outcomes')>()),
   gradeKuzmichResponse: vi.fn().mockResolvedValue(undefined),
@@ -793,10 +790,11 @@ describe('доставка ответа', () => {
 
   it('Bot API не принял HTML — второй раз простым текстом', async () => {
     m.tgSend.mockResolvedValueOnce({ success: false, error: "can't parse entities" });
-    m.tools.mockResolvedValue({ content: 'Ответ <u>с подчёркиванием</u>', provider: 'deepseek' });
+    // Прочие теги снимает cleanAIResponse, до отправки доходит только ссылка.
+    m.tools.mockResolvedValue({ content: 'Ответ <u>с</u> <a href="https://vedarai.ru/places">ссылкой</a>', provider: 'deepseek' });
     await post('Расскажи про Халактырский пляж');
 
-    expect(sent()).toEqual(['Ответ <u>с подчёркиванием</u>', 'Ответ с подчёркиванием']);
+    expect(sent()).toEqual(['Ответ с <a href="https://vedarai.ru/places?utm_source=kuzmich-telegram">ссылкой</a>', 'Ответ с ссылкой']);
   });
 });
 

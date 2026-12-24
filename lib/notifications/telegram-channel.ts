@@ -7,6 +7,7 @@
  */
 
 import { maxFetch } from '@/lib/max/max-fetch';
+import { oneLine } from '@/lib/security/one-line';
 import { sendWithChannelKeyboard, type MaxInlineKeyboardAttachment } from '@/lib/max/channel-keyboard';
 import { cleanChannelText, type ChannelTextMode } from '@/lib/notifications/llm-preamble';
 import { publicTourSql } from '@/lib/tours/public-visibility';
@@ -49,7 +50,13 @@ import { blockTelegramChannelPost } from '@/lib/notifications/telegram-channels-
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
+/** Подставленное значение — одна строка: иначе имя «Иван⏎Телефон: …» вписало бы в уведомление свой номер. */
 function esc(s: string): string {
+  return oneLine(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+/** Свой текст из нескольких абзацев (пост, сводка): переносы — его часть. */
+function escText(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
@@ -1537,7 +1544,7 @@ ${signalCtx}
   // Запасной текст собирается из самой находки — без модели, поэтому годен
   // всегда. Нужен и при исключении, и при заглушке отказа (см. ниже).
   // Без action_items: внутренние рекомендации платформе не для публичного канала.
-  const fromFinding = (): string => `<b>AI Intelligence</b>\n\n${esc(finding.summary)}`;
+  const fromFinding = (): string => `<b>AI Intelligence</b>\n\n${escText(finding.summary)}`;
 
   let postText: string;
   if (opts.skipLLM) {
@@ -1701,7 +1708,7 @@ ${signalCtx}
     postText = await callAIQuality([{ role: 'user', content: postPrompt }], { maxTokens: 1200 });
   } catch {
     // Fallback: сырой summary без action_items (внутренние рекомендации).
-    postText = `<b>Новости туризма</b>\n\n${esc(finding.summary)}\n\n<a href="https://vedarai.ru/routes">Наши маршруты →</a>`;
+    postText = `<b>Новости туризма</b>\n\n${escText(finding.summary)}\n\n<a href="https://vedarai.ru/routes">Наши маршруты →</a>`;
   }
 
   // Фактчек перед публикацией — тот же гейт, что у AI-канала (инцидент 31.07).

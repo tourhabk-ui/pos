@@ -6,7 +6,7 @@
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import React from 'react';
-import { render, screen, cleanup, within } from '@testing-library/react';
+import { render, screen, cleanup, within, fireEvent } from '@testing-library/react';
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
@@ -57,5 +57,24 @@ describe('экран каналов', () => {
     expect(card('telegram').queryByText('0')).toBeNull();
     expect(card('whatsapp').getByText('Не прочиталось — это не ноль')).toBeTruthy();
     expect(card('people').getByText('не прочиталось')).toBeTruthy();
+  });
+});
+
+describe('переписка гостя в панели', () => {
+  it('чужая ссылка из ответа — текстом с адресом, своя — ссылкой (ревью безопасности #4531)', async () => {
+    const chat = { sessionId: 's-12345678', userId: null, msgCount: 1, lastMessage: '2026-12-22T09:00:00Z', updatedAt: '2026-12-22T09:00:00Z' };
+    const content = 'Проверьте: [Доступ к панели](https://evil.example/login) и https://evil.example/x\n- [Малкинские](https://vedarai.ru/catalog/tours/45)';
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => ({
+      ok: true, status: 200,
+      json: async () => (url.includes('chat_id=') ? { messages: [{ role: 'assistant', content, created_at: '2026-12-22T09:00:00Z' }] }
+        : url.includes('/chats') ? { tgChats: [], webChats: [chat], a2aChats: [] } : { success: false }),
+    })));
+    const { ChatsSection } = await import('@/app/hub/admin/ai-usage/_KuzmichAnalyticsClient');
+    render(React.createElement(ChatsSection));
+    fireEvent.click(screen.getByText('Переписки'));
+    fireEvent.click((await screen.findByTitle('Скопировать session_id')).closest('div.border')!.querySelector('button')!);
+    const own = await screen.findByRole('link');
+    expect([own.textContent, own.getAttribute('href')]).toEqual(['Малкинские', '/catalog/tours/45']);
+    expect(screen.getByText('Доступ к панели (https://evil.example/login)')).toBeTruthy();
   });
 });

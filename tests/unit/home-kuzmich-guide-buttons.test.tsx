@@ -98,7 +98,7 @@ describe('ряд иконок Кузьмича', () => {
     render(<KuzmichActions primaryHref="/kuzmich" tone="dark" />);
     const links = screen.getAllByRole('link');
     for (const l of links) {
-      expect(l.className).toContain('bg-[#003580]');
+      expect(l.className).toContain('bg-[#17404F]');
       expect(l.className).toContain('border-white/30');
       expect(l.className).not.toContain('backdrop-blur');
     }
@@ -110,11 +110,12 @@ describe('ряд иконок Кузьмича', () => {
 // Слово владельца 23.10: «кнопки чатов хочу сделать ниже кнопки поделиться,
 // размер как у иконки поделиться, сверху вниз, нижняя будет наш сайт».
 describe('чаты Кузьмича в герое главной', () => {
-  it('сверху вниз: Фильтры и подбор, MAX, чат на сайте — последним (решение владельца 21.12)', () => {
+  it('сверху вниз: Фильтры и подбор, MAX, чат на сайте (21.12), табло аэропорта под ними (24.12)', () => {
     render(<HeroKuzmichChats />);
     const links = screen.getAllByRole('link');
-    expect(links.map((l) => l.getAttribute('aria-label'))).toEqual(['Фильтры и подбор', 'MAX', 'Спросить на сайте']);
-    expect(screen.getByRole('group', { name: 'Спросить Кузьмича' })).toBeTruthy();
+    expect(links.map((l) => l.getAttribute('aria-label'))).toEqual(['Фильтры и подбор', 'MAX', 'Спросить на сайте', 'Табло аэропорта']);
+    expect(screen.getByRole('link', { name: 'Табло аэропорта' }).getAttribute('href')).toBe('/flights');
+    expect(screen.getByRole('group', { name: 'Быстрые переходы' })).toBeTruthy();
   });
 
   it('верхняя кнопка ведёт на /catalog?open_filters=1; MAX — в новой вкладке, сайт — нет', () => {
@@ -181,7 +182,7 @@ describe('мобильная главная: Кузьмич в герое и в 
     expect(headings).not.toContain('Проводник Кузьмич');
     expect(container.querySelector('img[src*="kuzmich/portrait"]')).toBeNull();
 
-    const hero = screen.getByRole('group', { name: 'Спросить Кузьмича' });
+    const hero = screen.getByRole('group', { name: 'Быстрые переходы' });
     expect(within(hero).getByRole('link', { name: 'Спросить на сайте' }).getAttribute('href')).toBe('/kuzmich');
 
     const tabbar = screen.getByRole('navigation', { name: 'Основная навигация' });

@@ -255,7 +255,7 @@ describe('навигация: переход виден сразу', () => {
     expect(hasLoading('/catalog')).toBe(false);
     expect(NAV).toMatch(/NAV_TARGETS_WITHOUT_SKELETON = \['\/catalog'\]/);
     expect(NAV).toMatch(/height: '2px'/);
-    expect(NAV).toMatch(/NAV_PROGRESS_COLOR_DARK = '#006CE4'/);
+    expect(NAV).toMatch(/NAV_PROGRESS_COLOR_DARK = '#00A8CC'/);
     expect(NAV).toMatch(/NAV_PROGRESS_COLOR_LIGHT = '#FFFFFF'/);
     expect(NAV).toMatch(/data-nav-progress/);
     // Без текста и без blur у полосы.

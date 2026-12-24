@@ -39,6 +39,7 @@ export function llmsLiveDataRu(base: string): string {
 - [Сводка дня](${base}/svodka) — предупреждения, вулканы выше фона (KVERT и КФ ЕГС), погода Open-Meteo по четырём точкам. У каждой строки указан источник; время сборки — «Собрано … по Камчатке». Прогноз Open-Meteo помнится 3 часа.
 - [Погода](${base}/weather) и страницы мест (${base}/weather/{место}) — прогноз Open-Meteo на 7 дней (обновляется раз в три часа; на странице «Прогноз получен … по Камчатке»), предупреждения Росгидромета (на странице «Проверено …») и прогноз Камчатского УГМС (опрос раз в час).
 - [Табло аэропорта Елизово](${base}/flights) — вылеты и прилёты с официального сайта аэропорта pkc.aero; снимок табло держится до 3 минут, время снимка — «снято … (время камчатское)». Рядом сводка METAR аэродрома UHPP (память 5 минут). Причину задержки табло не называет.
+- [Спортивные события](${base}/events) — соревнования, катания и экскурсии по дням из открытых данных sport41.ru; список читается не чаще раза в час, время чтения — на странице. Концертов и выставок в нём нет. Агенту — инструмент get_events.
 - [Главная](${base}) — блок обстановки «Статус мест: обновлено …» берёт тот же пересчёт статуса мест, что и страница инцидентов.
 - Карточка тура (${base}/catalog/tours/{тур}) — блок «Безопасность маршрута сегодня»: закрытия, предупреждения, коды вулканов и погода для места тура, у каждой строки источник и время сводки; читается на каждый показ.
 
@@ -57,6 +58,7 @@ These pages are rendered on every request, not served as a stored copy. The peri
 - ${base}/svodka — daily digest for guides: warnings, volcanoes above background (KVERT and the Kamchatka branch of the Geophysical Survey, KF EGS), Open-Meteo weather for four points. Every line names its source; assembly time is shown ("Собрано … по Камчатке"). The Open-Meteo forecast is kept for 3 hours.
 - ${base}/weather and ${base}/weather/{place} — Open-Meteo 7-day forecast (refreshed every three hours; the page prints "Прогноз получен …"), Roshydromet warnings (the page prints "Проверено …") and the Kamchatka regional forecast (UGMS, polled hourly).
 - ${base}/flights — departures and arrivals of Yelizovo airport (PKC) read from the airport's official site pkc.aero; a board snapshot is kept for up to 3 minutes and its time is printed ("снято … (время камчатское)"). A METAR for UHPP (5-minute memory) sits next to it. The board does not state the reason for a delay.
+- ${base}/events — sports events by day from the open data of sport41.ru, read at most once an hour; the read time is on the page. No concerts or exhibitions. For agents: the get_events tool.
 - ${base} (home) — the situation block "Статус мест: обновлено …" uses the same place-status recompute as the incidents page.
 - Tour page (${base}/catalog/tours/{tour}) — block "Безопасность маршрута сегодня": closures, warnings, volcano codes and weather for the tour's place, each line with a source and the digest time; read on every view.
 

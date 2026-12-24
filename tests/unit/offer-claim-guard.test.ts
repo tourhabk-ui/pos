@@ -2,7 +2,7 @@
  * Цена, места и статус маршрута — только из вывода инструмента этого хода.
  */
 import { describe, it, expect } from 'vitest';
-import { guardOfferClaims, OFFER_HONEST_LINE, OFFER_PRICE_LINE, catalogToolRuns } from '@/lib/kuzmich/offer-claim-guard';
+import { guardOfferClaims, OFFER_HONEST_LINE, OFFER_SEATS_NOTE, OFFER_PRICE_LINE, catalogToolRuns } from '@/lib/kuzmich/offer-claim-guard';
 import { finishKuzmichAnswer } from '@/lib/kuzmich/answer-guards';
 import type { ToolRun } from '@/lib/agents/eval/grounding';
 
@@ -62,6 +62,87 @@ describe('guardOfferClaims', () => {
     const runs: ToolRun[] = [{ name: 'get_place_info', producedData: true, output: 'перевал закрыт, снег, техника не проходит' }];
     const text = 'Сегодня перевал закрыт.';
     expect(guardOfferClaims(text, runs).text).toBe(text);
+  });
+
+  it('честный отказ рядом снимает проверку только с того, о чём он сам', () => {
+    expect(guardOfferClaims('Маршрут открыт, цену уточнит оператор.', []).text).toBe(`Статус маршрута ${OFFER_HONEST_LINE}.`);
+    expect(guardOfferClaims('От 9 000 ₽, точную дату уточнит оператор.', []).text).not.toContain('9 000');
+    expect(guardOfferClaims('Мест не подтверждаю, перевал закрыт.', []).text).not.toContain('закрыт');
+    for (const claim of ['Маршрут открыт, подтверждает оператор.', 'Дорога открыта весь день или закрыта ночью.', 'Маршрут открыт и цену уточнит оператор.', 'Маршрут открыт — цену уточнит оператор.', 'Маршрут закрыт — уточнит оператор.', 'Дорога открыта: подтверждает оператор.']) {
+      expect(guardOfferClaims(claim, []).text).toBe(`Статус маршрута ${OFFER_HONEST_LINE}.`);
+    }
+    for (const claim of ['Цена ниже, чем у других, дату уточнит оператор.', 'Цена ниже — уточнит оператор.', 'Цена, ниже, чем у других, уточнит оператор.', 'Цена — выгодная, дату уточнит оператор.', 'Низкая цена, дату уточнит оператор.', 'Выгодная цена — уточнит оператор.', 'У нас самая доступная цена, дату уточнит оператор.']) {
+      expect(guardOfferClaims(claim, []).text).toBe(`Цену ${OFFER_HONEST_LINE}.`);
+    }
+    for (const claim of ['Тур стоит 9000, дату уточнит оператор.', 'Цена от 9000 — уточнит оператор.', 'Цена 9000, уточнит оператор.', 'Цена: 9 000, точнее уточнит оператор.', 'Стоимость 9000, уточнит оператор.', 'Стоимость — 9 000.', 'От 9 000, точнее уточнит оператор.']) {
+      expect(guardOfferClaims(claim, []).text).toBe(`Цену ${OFFER_HONEST_LINE}.`);
+    }
+    for (const honest of ['Точную цену уточнит оператор.', 'Обед входит в стоимость, дату уточнит оператор.', 'Стоимость уточнит оператор.', 'Цена — уточнит оператор.', 'Цена и даты: уточнит оператор.', 'Цена — уточнит оператор, лучше спросить заранее.', 'Дорога открыта или нет — уточнит оператор.', 'Дорога открыта или нет, скажут в МЧС.', 'Маршрут открыт или нет, уточнит оператор.', 'Дорога открыта сейчас или нет, уточнит оператор.', 'Группа от 4, цену уточнит оператор.', 'Дорога открыта или закрыта, уточнит оператор.']) {
+      expect(guardOfferClaims(honest, []).text).toBe(honest);
+    }
+  });
+
+  it('сумма без знака рубля сверяется с выводом сама', () => {
+    const runs: ToolRun[] = [{ name: 'get_tours', producedData: true, output: 'ID7: «Горячие источники» 15 000 ₽/чел' }];
+    for (const claim of ['Цена 9000, уточнит оператор.', 'Стоимость — 9 000.', 'Тур стоит 9000.', 'От 9 000 с человека.', 'Цена от 9000.', 'Цена 9 тысяч.', 'Тур стоит 12,5 тыс. с человека.', '9 тысяч рублей с человека.', 'Около 9 тыс. ₽, уточнит оператор.']) {
+      expect(guardOfferClaims(claim, runs).text).toBe(`Цену ${OFFER_HONEST_LINE}.`);
+    }
+    expect(guardOfferClaims('Тур стоит 15 000 ₽, а для детей цена 3000.', runs).text).toBe('Тур стоит 15 000 ₽, а для детей — цену не подтверждаю, данных нет — уточнит оператор.');
+    expect(guardOfferClaims('Тур стоит 15 000 ₽, для группы — 40 тысяч рублей.', runs).text).not.toContain('40');
+    expect(guardOfferClaims('Детям цена 3000, взрослым 15 500 ₽.', runs).text).not.toMatch(/3000|15 500/);
+    expect(guardOfferClaims('Детям 3 000 ₽, цена 9000 тур по морю.', runs).text).toContain('тур по морю');
+    const range: ToolRun[] = [{ name: 'make_trip_plan', producedData: true, output: 'Бюджет от 5 000 до 7 000 ₽, жильё 2 000–3 000 ₽' }];
+    for (const claim of ['Бюджет от 5 000 до 7 000 ₽.', 'Жильё 2 000–3 000 ₽.', 'Жильё от 2 000 до 3 000 ₽.', 'Бюджет от 5 до 7 тысяч рублей.']) expect(guardOfferClaims(claim, range).text).toBe(claim);
+    expect(guardOfferClaims('Бюджет от 4 000 до 7 000 ₽.', range).text).not.toContain('4 000');
+    for (const claim of ['Цена от 5 000 до 9 000 ₽.', 'Цена от 4 000 до 9 000 ₽.', 'Цена 5 000–9 000 ₽.', 'От 4 000 до 9 000 ₽.']) expect(guardOfferClaims(claim, range).text).toBe(`Цену ${OFFER_HONEST_LINE}.`);
+    for (const claim of ['Цена от 15 000 до 90 000.', 'Цена 15 000–90 000.', 'Цена от 15 000 до 90 000 рублей.', 'Цена от 1 до 15 тысяч рублей.', 'Стоит 1–15 тысяч.', 'От 15 до 90 тысяч за человека.']) {
+      expect(guardOfferClaims(claim, runs).text, claim).toBe(`Цену ${OFFER_HONEST_LINE}.`);
+    }
+    for (const claim of ['Бюджет от 5 до 7 тысяч.', 'Цена от 5 000 до 7 000.', 'Цена 2–3 тысячи рублей.', 'Подъём от 2 до 3 тысяч метров.', 'Ходьбы от 500 до 900 метров.']) expect(guardOfferClaims(claim, range).text, claim).toBe(claim);
+    for (const claim of ['Цены: 5 000–15 000 ₽.', 'Цена от 5 000 до 15 000 ₽.', 'Туры с 5 000 до 15 000 рублей.', 'Тур 5 000 – 15 000 ₽ за человека.']) {
+      expect(guardOfferClaims(claim, runs).text, claim).not.toMatch(/\d/);
+      expect(guardOfferClaims(claim, runs).text, claim).toContain(OFFER_HONEST_LINE);
+    }
+    for (const claim of [
+      'Тур стоит 15 000 ₽, для детей 3 000.', 'Взрослым 15 000 ₽, детям 3 000.', 'Тур стоит 15 000 ₽, 3 000 для детей.', 'Тур стоит 15 000 ₽, 3 000 — детям.', 'Тур стоит 15 000 ₽, трансфер — 3 000.', 'Тур — 3 000 за чел.', 'Тур — 3 000 за двоих.',
+      'Аренда 3 000 в сутки.', 'Тур стоит 15 000 ₽, доплата 3 тысячи и залог.',
+    ]) {
+      expect(guardOfferClaims(claim, runs).text, claim).not.toMatch(/(?<!1?\d )3 000|3 тысячи/);
+      expect(guardOfferClaims(claim, runs).text.toLowerCase(), claim).toContain(OFFER_HONEST_LINE);
+    }
+    for (const claim of ['Для детей 15 000.', '15 000 для детей.', 'Для детей 500 метров по тропе.', 'Трансфер 300 км.', 'Дети 2015 года рождения едут бесплатно.', 'Билет 1200-й.']) expect(guardOfferClaims(claim, runs).text, claim).toBe(claim);
+    // Сумму, которую не прочесть, подтвердить нечем, даже если другая сумма в выводе есть.
+    for (const claim of ['Цена 2 млн ₽.', 'Цена 2 миллиона рублей.', 'Тур — 2 млн ₽.', 'Тур стоит 15 000 ₽, вертолёт — 2 млн ₽.', 'Цена — пять тысяч.', 'Стоит девять тысяч рублей.', 'Тур — девять тысяч рублей.', 'Тур стоит 90.', 'Цена — пятьсот рублей.', 'Цена двести евро.', 'Цена 20к.', 'Тур — 20 т.р.', 'Тур — 20 т. р.', 'Тур 20 тыр.'])
+      expect(guardOfferClaims(claim, runs).text, claim).toBe('Цену не подтверждаю, данных нет — уточнит оператор.');
+    const otherSums = [{ name: 't', producedData: true, output: 'взрослым 15 000 ₽, детям 12 000 ₽' }];
+    for (const claim of ['Тур стоит 90.', 'Цена — пять рублей.', 'Цена — пятьдесят евро.', 'Цена 2 млн.']) expect(guardOfferClaims(claim, otherSums).text, claim).toContain(OFFER_HONEST_LINE);
+    for (const claim of ['Подъём 3 тысячи метров, цена указана за человека.', 'Цена в евро не указана.', 'Цена указана в рублях.', 'Извержение длилось тысячи лет.', 'Тур стоит 15 тысяч рублей.']) expect(guardOfferClaims(claim, runs).text, claim).toBe(claim);
+    expect(guardOfferClaims('Тур — 20 000 р. с человека.', runs).text).toContain(OFFER_HONEST_LINE);
+    expect(guardOfferClaims('Тур — 15 000 р. с человека, рейс 2 р. в день.', runs).text).toBe('Тур — 15 000 р. с человека, рейс 2 р. в день.');
+    // Прочитанная сумма рядом за непрочитанную не отвечает: «обед стоит 90» сверить не с чем.
+    for (const claim of ['Тур стоит 15 000 ₽, обед стоит 90.', 'Обед стоит 90, тур стоит 15 000 ₽.', 'Тур стоит 15 000 ₽ и обед стоит 90.', 'Тур стоит 15 000 ₽ (обед стоит 90).'])
+      expect(guardOfferClaims(claim, runs).text, claim).toBe('Цену не подтверждаю, данных нет — уточнит оператор.');
+    for (const claim of ['Тур стоит 15 000 ₽, евро не принимают.', 'Тур стоит 15 000 ₽ и длится 3 дня.', 'Тур стоит 15 000 ₽, дорога стоит 30 минут.', 'Тур стоит 15 000 ₽, цена указана в рублях.']) expect(guardOfferClaims(claim, runs).text, claim).toBe(claim);
+    for (const claim of ['Цена 15 000 долл.', 'Цена 15 000 долларов.', 'Депозит 15 000 у.е.', 'Цена 15 000 тенге.', 'Цена 15 000 иен.', 'Цена 15 000 £.']) expect(guardOfferClaims(claim, runs).text, claim).toContain(OFFER_HONEST_LINE);
+    expect(guardOfferClaims('Цена 100 долл.', [{ name: 't', producedData: true, output: 'цена 100 USD' }]).text).toBe('Цена 100 долл.');
+    // Валюта — часть суммы: рубли из вывода доллары не подтверждают.
+    for (const claim of ['Тур стоит 15 000 $ за человека.', 'Цена 15 000 €.', 'Цена 15 000 юаней, 15 000 ¥.', 'Цена 15 000 USD.', 'Цена 15 000 CNY.', 'Цена 15 000 EUR.', 'Цена 15 000 yuan.']) expect(guardOfferClaims(claim, runs).text, claim).toContain(OFFER_HONEST_LINE);
+    expect(guardOfferClaims('Тур стоит 200 $.', [{ name: 't', producedData: true, output: 'цена 200 USD' }]).text).toBe('Тур стоит 200 $.');
+    for (const claim of ['От 15 000 до 90 тысяч.', 'Цена 15 000–90 тыс.', 'От 15 000 до 90 тысяч рублей.', 'Цены: 15 000–90 000 ₽.']) expect(guardOfferClaims(claim, runs).text, claim).not.toContain('90');
+    for (const claim of ['Лето 2027 — 15 000 ₽.', 'Группа 10 — 15 000 ₽.', 'Выезд 27.12 — 15 000 ₽.', 'Тур за 6–8 часов, 15 000 ₽.']) expect(guardOfferClaims(claim, runs).text, claim).toBe(claim);
+    expect(guardOfferClaims('Стоимость 15 000 за человека, 60 000 за группу.', runs).text).not.toContain('60 000');
+    expect(guardOfferClaims('Выходит 40 тысяч за группу.', runs).text).toBe(`Цену ${OFFER_HONEST_LINE}.`);
+    for (const claim of ['Цена 15000.', 'Стоимость — 15 000.', 'Тур стоит 15 000.', 'Цена от 15 000, дату уточнит оператор.', 'Цена 15 тысяч.', '15 тысяч рублей с человека.', 'Подъём от 1500 метров.', 'Группы от 100 до 150 человек.', 'Собираем группу от 100 туристов.', 'Звоните: 8 900 000 00 00.', 'Тур 15 000 за человека.', 'Высоты от 500 до 900 метров.', 'Высота от 3 тысяч метров.', 'Вулкану 10 тысяч лет.', 'Цена указана за человека.', 'От 5 лет.']) {
+      expect(guardOfferClaims(claim, runs).text).toBe(claim);
+    }
+    const two: ToolRun[] = [...runs, { name: 'get_tours', producedData: true, output: 'ID8: «Горелый» 9 000 ₽/чел' }];
+    expect(guardOfferClaims('Цена у Горелого ниже.', two).text).toBe('Цена у Горелого ниже.');
+    const tenths: ToolRun[] = [{ name: 'get_tours', producedData: true, output: 'ID9: «Авача» 12 500 ₽/чел' }];
+    expect(guardOfferClaims('Тур стоит 12,5 тыс. с человека.', tenths).text).toBe('Тур стоит 12,5 тыс. с человека.');
+    expect(guardOfferClaims('Цена ниже, чем у других.', runs).text).toBe(`Цену ${OFFER_HONEST_LINE}.`);
+    for (const claim of ['Цена 27 декабря, уточнит оператор.', 'Стоимость 3 дня уточнит оператор.', 'Стоимость 3 дней зависит от группы.', 'Стоимость 2 человек уточнит оператор.']) {
+      expect(guardOfferClaims(claim, []).text).toBe(claim);
+    }
   });
 
   it('честный отказ «подтверждает оператор» не трогается', () => {
@@ -142,4 +223,94 @@ describe('guardOfferClaims: строка рядом с цифрой, без ло
     for (const para of out.split(/\n+/)) expect(para.trim()).not.toBe(OFFER_HONEST_LINE);
     expect(out).not.toMatch(/28 000|мест нет\.|Маршрут закрыт/);
   });
+
+  it('число мест в строке таблицы сверяется, хотя слово «мест» стоит в шапке', () => {
+    const DAYS = '27.12: свободно 4\n28.12: мест нет';
+    const guard = (rows: string[], output: string) => guardOfferClaims(rows.join('\n'), [{ name: 'get_tours', producedData: true, output }]);
+    const same = (rows: string[], output: string) => expect(guard(rows, output)).toEqual({ text: rows.join('\n'), removed: [] });
+    const HEAD = ['| Тур | Мест |', '|---|---|'];
+    same([...HEAD, '| Горячие источники | 5 |'], 'Мест: 5');
+    same([...HEAD, '| Горячие источники | нет |'], 'Мест: нет свободных');
+    same(['| Дата | Свободных мест |', '|:--|--:|', '| 27 декабря | **4** |', '| 28 декабря | 0 |'], DAYS);
+    same(['| Date | Seats left |', '|---|---|', '| Dec 27 | 4 |', '| Dec 28 | no |'], DAYS);
+    same(['| 日期 | 名额 |', '|---|---|', '| 12月27日 | 4 |', '| 12月28日 | 无 |'], DAYS);
+    // О карте: «Место» в шапке — не места в туре.
+    same(['| Место | Высота |', '|---|---|', '| Горелый | 1829 |'], 'Мест: 5');
+    // Неверная ячейка меняется одна, строка и таблица остаются.
+    const wrong = guard([...HEAD, '| Горячие источники | 4 |', '| Горелый | 5 |'], 'Мест: 5');
+    expect(wrong.text).toBe('| Тур | Мест |\n|---|---|\n| Горячие источники | уточнит оператор |\n| Горелый | 5 |');
+    expect(wrong.removed).toEqual(['| Горячие источники | 4 |']);
+    expect(guard([...HEAD, '| Горячие источники | есть |'], 'Мест: нет свободных').text).toContain('| Горячие источники | уточнит оператор |');
+    expect(guard([...HEAD, '| Горячие источники | нет |'], 'Мест: 5').text).toContain('| Горячие источники | уточнит оператор |');
+    expect(guard(['| Date | Seats |', '|---|---|', '| Dec 28 | 4 |'], DAYS).text).toContain('| Dec 28 | operator will confirm |');
+    expect(guard(['| 日期 | 名额 |', '|---|---|', '| 12月28日 | 4 |'], DAYS).text).toContain('| 12月28日 | 以运营商确认为准 |');
+    expect(guard([...HEAD, '| Горячие источники | **4** |'], 'Мест: 5').text).toContain('| Горячие источники | уточнит оператор |');
+    // Под шапкой не число — что там, проверка не знает: строка об операторе остаётся.
+    expect(guard([...HEAD, '| Горячие источники | мало |'], 'Расписания в системе нет').text).toContain(OFFER_SEATS_NOTE);
+    // Две таблицы с одной шапкой отвечают каждая за себя.
+    for (const rows of [['мало', 'нет'], ['нет', 'мало']]) expect(guard([...HEAD, `| А | ${rows[0]} |`, '', ...HEAD, `| Б | ${rows[1]} |`], 'Мест: нет свободных').text).toContain(OFFER_SEATS_NOTE);
+    // После таблицы шапка больше не действует.
+    same([...HEAD, '| Горелый | 5 |', '', '| Тур | Дней |', '|---|---|', '| Горелый | 4 |'], 'Мест: 5');
+  });
+
+
+  it('своя честная строка об одном дне не снимает оговорку с другого', () => {
+    const NONE = [{ name: 'get_tours', producedData: true, output: 'ID7: "Горячие источники" | Мест: нет свободных' }];
+    const guarded = guardOfferClaims('На 27 декабря есть места. На 28 декабря запись открыта.', NONE).text;
+    expect(guarded).toContain('наличие мест не подтверждаю');
+    expect(guarded).toContain(OFFER_SEATS_NOTE);
+    // Одна честная строка второй такой же не требует; слова модели об операторе — тоже.
+    expect(guardOfferClaims('На 27 декабря есть места.', NONE).text).not.toContain(OFFER_SEATS_NOTE);
+    expect(guardOfferClaims('5 seats left on December 27.', NONE).text).toBe('Seat availability not confirmed by our data, the operator will confirm.');
+    expect(guardOfferClaims('На 28 декабря запись открыта. Наличие мест подтвердит оператор.', NONE).text).not.toContain(OFFER_SEATS_NOTE);
+  });
+
+
+  it('место сбора — не места в туре: оговорку оно не снимает', () => {
+    const NONE = [{ name: 'get_tours', producedData: true, output: 'ID7: "Горячие источники" | Мест: нет свободных' }];
+    for (const other of ['Место сбора уточнит оператор.', 'Место встречи подтвердит оператор.', 'Место для посадки уточнит оператор.', 'Место, где вас встретят, уточнит оператор.', 'Место и время уточнит оператор.', 'Время и место подтвердит оператор.', 'Место на карте уточнит оператор.', 'Места на карте уточнит оператор.', 'Места и время сбора уточнит оператор.'])
+      expect(guardOfferClaims(`На 27 декабря ещё можно записаться. ${other}`, NONE).text, other).toContain(OFFER_SEATS_NOTE);
+    for (const seats of ['Место на вас подтвердит оператор.', 'Место в группе подтвердит оператор.', 'Количество мест уточнит оператор.', 'Места подтвердит оператор.', 'Наличие мест уточнит оператор.'])
+      expect(guardOfferClaims(`На 27 декабря ещё можно записаться. ${seats}`, NONE).text, seats).not.toContain(OFFER_SEATS_NOTE);
+  });
+
+  describe('колонка мест названа по-своему', () => {
+    const FIVE_SEATS = [{ name: 'get_tours', producedData: true, output: 'ID7: "Горелый" | Мест: 5 | Ближайшая дата: 27 декабря' }];
+    const table = (head: string, cell: string, first = 'Тур'): string => `| ${first} | ${head} |\n|---|---|\n| Горелый | ${cell} |`;
+    it.each(['Количество мест', 'Кол-во мест', 'Наличие мест', 'Есть места', 'Свободно', 'Осталось', 'Мест в группе', 'Наличие', 'Number of seats', 'Seats free', 'Availability', '名额数', '剩余座位数'])('%s', (head) => {
+      expect(guardOfferClaims(table(head, '10'), FIVE_SEATS).text).not.toContain('10');
+      expect(guardOfferClaims(table(head, '5'), FIVE_SEATS).text).toBe(table(head, '5'));
+    });
+    it.each(['[10](https://vedarai.ru/t/7)', '<a href="/t/7">10</a>'])('число в ячейке за ссылкой: %s', (cell) => {
+      expect(guardOfferClaims(table('Мест', cell), FIVE_SEATS).text).toBe(table('Мест', 'уточнит оператор'));
+      expect(guardOfferClaims(table('Мест', cell.replace('10', '5')), FIVE_SEATS).text).toContain(cell.replace('10', '5'));
+    });
+    it.each([['座位数', '团'], ['Всего мест', 'Тур'], ['Мест в автобусе', 'Тур'], ['Total seats', 'Тур'], ['Наличие', 'Снаряжение'], ['Интересных мест', 'Маршрут']])('не о свободных местах: %s', (head, first) => {
+      expect(guardOfferClaims(table(head, '10', first), FIVE_SEATS).text).toContain('| 10 |');
+    });
+    it('вторая таблица без пустой строки не наследует чужую колонку', () => {
+      const two = `${table('Мест', '5')}\n| Мест | Тур |\n|---|---|\n| 10 | Горелый |`;
+      expect(guardOfferClaims(two, FIVE_SEATS).text).toBe(two.replace('| 10 |', '| уточнит оператор |'));
+      const other = `${table('Мест', '5')}\n| Маршрут | Километров |\n|---|---|\n| Горелый | 10 |`;
+      expect(guardOfferClaims(other, FIVE_SEATS).text).toBe(other);
+    });
+  });
+
+  it('число за ссылкой сверяется так же, как голое', () => {
+    const FIVE_SEATS = [{ name: 'get_tours', producedData: true, output: 'ID7: "Горелый" | Мест: 5 | Ближайшая дата: 27 декабря | 9 000 ₽' }];
+    for (const said of ['Мест: [4](https://vedarai.ru/t/7).', 'Мест: <a href="/t/7">4</a>.', 'На 27 декабря [4](/t/7) свободных места.', 'Мест: ~4.', 'Мест: «4».', 'Seats: [4](/t/7).', '[4](/t/7) seats left.', 'Цена: [8 000](/t/7) ₽.'])
+      expect(guardOfferClaims(said, FIVE_SEATS).text, said).not.toMatch(/(?<!\/t\/)\b[48]\b/);
+    expect(guardOfferClaims('Мест: [5](/t/7).', FIVE_SEATS).text).toBe('Мест: 5.');
+    expect(guardOfferClaims('Горелый — вулкан к югу от города [1](/places/7).', FIVE_SEATS).text).toBe('Горелый — вулкан к югу от города [1](/places/7).');
+  });
+
+
+  it('«в наличии 4» без слова «места» — тоже число мест', () => {
+    const NONE = [{ name: 'get_tours', producedData: true, output: 'ID7: "Горячие источники" | Мест: нет свободных' }];
+    for (const said of ['Да, в наличии: 4.', 'В наличии 4.', 'В наличии — 4.', 'На 27 декабря в наличии 4.', 'На 27.12 в наличии: 4.'])
+      expect(guardOfferClaims(said, NONE).text, said).toContain('аличие мест не подтверждаю');
+    for (const gear of ['Палатки в наличии: 4.', 'Рюкзаков в наличии 4.', 'В наличии 4 палатки.', 'В наличии 4 снегохода.'])
+      expect(guardOfferClaims(gear, NONE).text, gear).toBe(gear);
+  });
+
 });

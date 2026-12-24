@@ -121,7 +121,7 @@ export default async function ArticlesIndexPage() {
                 <h2 className="ds-h2 mb-4" style={{ fontFamily: 'var(--font-playfair)' }}>
                   {group.topic}
                 </h2>
-                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                   {group.items.map((a) => {
                     const lead = teaser(a);
                     return (

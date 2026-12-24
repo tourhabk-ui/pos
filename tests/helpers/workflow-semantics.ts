@@ -76,8 +76,8 @@ type Token =
   | { t: 'fn'; v: string };
 
 /**
- * Функции, которые сторож умеет вычислять. `contains` нужен условию свипера
- * CI (`!contains(head_commit.message, '[ci-sweep]')`); функции статуса —
+ * Функции, которые сторож умеет вычислять. `contains` нужен условию руки
+ * (`contains(github.event.comment.body, …)` в `claude.yml`); функции статуса —
  * шагу учёта расхода руки (`always() && steps.hand.outcome != 'skipped'`,
  * аудит 15.10, AC-1); `fromJSON` и `format` — условию и группе руки
  * (`claude.yml`, аудит 23.11). Прочие бросают — так же, как раньше бросали все.

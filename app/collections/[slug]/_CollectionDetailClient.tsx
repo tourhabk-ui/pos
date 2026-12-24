@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { MapPin, Route, Eye, ArrowLeft, Share2, Copy } from 'lucide-react';
 import { useState } from 'react';
 import { locationTypeLabel } from '@/lib/places/location-types';
+import { pageContainer } from '@/lib/layout/page-width';
 
 interface Place {
   id: string;
@@ -126,7 +127,7 @@ export function CollectionDetailClient({ collection, others = [] }: {
         </div>
       )}
 
-      <div className="max-w-5xl mx-auto px-4 pt-8">
+      <div className={`${pageContainer('showcase')} pt-8`}>
         <Link
           href="/collections"
           className="inline-flex items-center gap-1 text-[var(--text-muted)] hover:text-[var(--accent)] text-sm mb-6 transition-colors"
@@ -144,7 +145,7 @@ export function CollectionDetailClient({ collection, others = [] }: {
             <div>
               <h1 className="ds-h1 mb-2">{collectionHeading(collection.title, { places: collection.places.length, routes: collection.routes.length })}</h1>
               {collection.description && (
-                <p className="text-[var(--text-secondary)] text-lg">{collection.description}</p>
+                <p className="text-[var(--text-secondary)] text-lg max-w-3xl">{collection.description}</p>
               )}
               <div className="flex items-center gap-4 mt-3 text-sm text-[var(--text-muted)]">
                 <span className="flex items-center gap-1"><Eye className="w-4 h-4" /> {collection.view_count.toLocaleString('ru')}</span>
@@ -168,7 +169,7 @@ export function CollectionDetailClient({ collection, others = [] }: {
               <MapPin className="w-5 h-5 text-[var(--accent)]" />
               Места <span className="text-[var(--text-muted)] font-normal text-base">({collection.places.length})</span>
             </h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4">
               {collection.places.map(p => <PlaceCard key={p.id} place={p} />)}
             </div>
           </section>
@@ -180,7 +181,7 @@ export function CollectionDetailClient({ collection, others = [] }: {
               <Route className="w-5 h-5 text-[var(--accent)]" />
               Маршруты <span className="text-[var(--text-muted)] font-normal text-base">({collection.routes.length})</span>
             </h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
               {collection.routes.map(r => <RouteCard key={r.id} route={r} />)}
             </div>
           </section>

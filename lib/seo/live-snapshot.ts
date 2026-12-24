@@ -22,13 +22,15 @@
  *    называется «спросили»;
  *  - статус мест — `MAX(location_real_time_status.updated_at)`; это «обновлено»
  *    на главной и время пересчёта на /safety/incidents;
- *  - табло Елизово — снимок из памяти процесса (`peekPkcBoardFetchedAt`).
+ *  - табло Елизово — снимок из памяти процесса (`peekPkcBoardFetchedAt`);
+ *  - спортивные события — такой же снимок sport41.ru (`peekSportEventsFetchedAt`).
  */
 
 import { pool } from '@/lib/db-pool';
 import { lastIngestAt } from '@/lib/safety/ingest-run';
 import { isoUtcSql } from '@/lib/db/timestamp-iso';
 import { peekPkcBoardFetchedAt } from '@/lib/flights/pkc-board';
+import { peekSportEventsFetchedAt } from '@/lib/calendar/sport41';
 import { BLOG_DIGEST_SCOPE_SQL } from '@/lib/blog/digest-scope';
 import { PERMIT_GUIDE_DATE } from '@/lib/seo/permit-guide';
 
@@ -41,12 +43,14 @@ export interface LiveSnapshotTimes {
   placeStatus: Date | null;
   /** Последний снимок табло аэропорта. */
   board: Date | null;
+  /** Последний снимок событий sport41.ru. */
+  sportEvents: Date | null;
   /** Самый свежий материал блога. */
   blogDigest: Date | null;
 }
 
 const EMPTY: LiveSnapshotTimes = {
-  alertsIntake: null, volcanoPoll: null, placeStatus: null, board: null, blogDigest: null,
+  alertsIntake: null, volcanoPoll: null, placeStatus: null, board: null, sportEvents: null, blogDigest: null,
 };
 
 /** Дата из строки или Date; мусор и пусто — null. */
@@ -98,7 +102,7 @@ export async function loadLiveSnapshotTimes(): Promise<LiveSnapshotTimes> {
       return toDateOrNull(rows?.[0]?.at);
     }),
   ]);
-  return { ...EMPTY, alertsIntake, volcanoPoll, placeStatus, blogDigest, board: toDateOrNull(peekPkcBoardFetchedAt()) };
+  return { ...EMPTY, alertsIntake, volcanoPoll, placeStatus, blogDigest, board: toDateOrNull(peekPkcBoardFetchedAt()), sportEvents: toDateOrNull(peekSportEventsFetchedAt()) };
 }
 
 /** Что известно о датах записей, из которых страницы считаются (из секций sitemap). */
@@ -116,9 +120,11 @@ export function liveLastmods(t: LiveSnapshotTimes, c: ContentDates, base: string
     // Главная: статус мест («Статус мест: обновлено …») и витрина туров.
     [base, latestOf(t.placeStatus, c.tours)],
     [`${base}/safety`, safety],
+    [`${base}/en/safety`, safety],
     [`${base}/safety/incidents`, t.placeStatus],
     [`${base}/svodka`, safety],
     [`${base}/flights`, t.board],
+    [`${base}/events`, t.sportEvents],
     // Дайджесты блога — дата самого свежего материала.
     [`${base}/blog`, t.blogDigest],
     // Популярное считается по счётчику просмотров: даты правки у списка нет.

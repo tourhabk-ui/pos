@@ -87,7 +87,6 @@ const OWN_SENDERS: readonly string[] = [
   'lib/agents/evo/rescue-agent.ts',
   'lib/agents/execution/handlers/ab-scale-executor.ts',
   'lib/agents/execution/handlers/code-change-executor.ts',
-  'lib/agents/execution/handlers/operator-outreach-executor.ts',
   'lib/agents/execution/initiative-executor.ts',
   'lib/agents/safeguards/approval-required.ts',
   'lib/agents/scout-ai-features.ts',

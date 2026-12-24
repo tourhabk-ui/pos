@@ -361,7 +361,7 @@ export default function RegisterRoutePage() {
 
           <button
             onClick={() => router.push('/map')}
-            className="w-full py-3 rounded-lg bg-[var(--accent)] text-[var(--text-primary)] font-semibold text-sm hover:opacity-90"
+            className="w-full py-3 rounded-lg bg-[var(--accent)] text-[var(--on-accent)] font-semibold text-sm hover:opacity-90"
           >
             Вернуться к карте
           </button>
@@ -553,7 +553,7 @@ export default function RegisterRoutePage() {
             <button
               onClick={() => setStep(2)}
               disabled={!canNext1}
-              className="w-full py-3 rounded-lg bg-[var(--accent)] text-[var(--text-primary)] font-semibold text-sm
+              className="w-full py-3 rounded-lg bg-[var(--accent)] text-[var(--on-accent)] font-semibold text-sm
                 disabled:opacity-30 disabled:cursor-not-allowed hover:opacity-90 transition-opacity"
             >
               Далее
@@ -649,7 +649,7 @@ export default function RegisterRoutePage() {
               </button>
               <button
                 onClick={() => setStep(3)}
-                className="flex-[2] py-3 rounded-lg bg-[var(--accent)] text-[var(--text-primary)] font-semibold text-sm
+                className="flex-[2] py-3 rounded-lg bg-[var(--accent)] text-[var(--on-accent)] font-semibold text-sm
                   hover:opacity-90 transition-opacity"
               >
                 Далее
@@ -774,7 +774,7 @@ export default function RegisterRoutePage() {
               <button
                 onClick={() => setStep(4)}
                 disabled={!canNext3}
-                className="flex-[2] py-3 rounded-lg bg-[var(--accent)] text-[var(--text-primary)] font-semibold text-sm
+                className="flex-[2] py-3 rounded-lg bg-[var(--accent)] text-[var(--on-accent)] font-semibold text-sm
                   disabled:opacity-30 disabled:cursor-not-allowed hover:opacity-90 transition-opacity"
               >
                 Далее
@@ -849,7 +849,7 @@ export default function RegisterRoutePage() {
               <button
                 onClick={handleSubmit}
                 disabled={!canSubmit || submitting}
-                className="flex-[2] py-3 rounded-lg bg-[var(--accent)] text-[var(--text-primary)] font-semibold text-sm
+                className="flex-[2] py-3 rounded-lg bg-[var(--accent)] text-[var(--on-accent)] font-semibold text-sm
                   disabled:opacity-30 disabled:cursor-not-allowed hover:opacity-90 transition-opacity
                   flex items-center justify-center gap-2"
               >

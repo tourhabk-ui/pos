@@ -467,7 +467,7 @@ export function MchsRegistrationPanel() {
             <button
               type="button"
               onClick={() => setShowForm(true)}
-              className="min-h-[44px] min-w-[44px] px-4 py-2 rounded-xl bg-[var(--accent)] text-[var(--text-primary)] font-medium inline-flex items-center gap-2 hover:bg-[var(--accent)]/80 transition-colors"
+              className="min-h-[44px] min-w-[44px] px-4 py-2 rounded-xl bg-[var(--accent)] text-[var(--on-accent)] font-medium inline-flex items-center gap-2 hover:bg-[var(--accent)]/80 transition-colors"
             >
               <Plus className="w-4 h-4" />
               Новая регистрация
@@ -678,7 +678,7 @@ export function MchsRegistrationPanel() {
               <button
                 type="submit"
                 disabled={submitting}
-                className="min-h-[44px] min-w-[44px] px-4 py-2 rounded-xl bg-[var(--accent)] text-[var(--text-primary)] font-medium inline-flex items-center gap-2 disabled:opacity-60 hover:bg-[var(--accent)]/80 transition-colors"
+                className="min-h-[44px] min-w-[44px] px-4 py-2 rounded-xl bg-[var(--accent)] text-[var(--on-accent)] font-medium inline-flex items-center gap-2 disabled:opacity-60 hover:bg-[var(--accent)]/80 transition-colors"
               >
                 {/* Не «Отправить в МЧС» (аудит 10.11): кнопка только сохраняет
                     запись в кабинете, в МЧС отсюда не уходит ничего — заявку

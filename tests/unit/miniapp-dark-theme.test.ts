@@ -23,9 +23,9 @@ describe('22.12: тёмная тема мини-приложения /m', () => 
     expect(dark).toMatch(/--vm-sos-bg:\s*#FFFFFF/i);
   });
 
-  it('светлая тема /m не тронута', () => {
-    expect(light).toMatch(/--vm-bg:\s*#E9F4FB/i);
-    expect(light).toMatch(/--vm-ac:\s*#3A617E/i);
+  it('светлая тема /m — палитра «Океан» (23.12)', () => {
+    expect(light).toMatch(/--vm-bg:\s*#F7F6F3/i);
+    expect(light).toMatch(/--vm-ac:\s*#0B6478/i);
     expect(light).toMatch(/--vm-sos:\s*#B91C1C/i);
   });
 });

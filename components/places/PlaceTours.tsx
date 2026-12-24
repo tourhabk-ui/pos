@@ -223,7 +223,7 @@ function TourList({ title, note, tours, day, withOrderNote }: {
           {minPill && (
             <span
               data-min-price-pill
-              className="inline-flex items-center rounded-full bg-[#1d4ed8]/[0.08] px-[9px] py-[3px] text-xs font-bold whitespace-nowrap text-[var(--ocean)] tabular-nums"
+              className="inline-flex items-center rounded-full bg-[var(--accent-muted)] px-[9px] py-[3px] text-xs font-bold whitespace-nowrap text-[var(--ocean)] tabular-nums"
             >
               {minPill}
             </span>
@@ -317,7 +317,7 @@ function CompactTourCard({ t, day }: { t: Row; day: string }) {
         <div className="inline-flex min-w-0 flex-1 items-center gap-1.5">
           <span
             aria-hidden
-            className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#1d4ed8]/10 text-[10.5px] font-bold text-[var(--ocean)]"
+            className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--accent-muted)] text-[10.5px] font-bold text-[var(--ocean)]"
           >
             {initial}
           </span>

@@ -78,6 +78,32 @@ describe('appendRouteSafety', () => {
   });
 });
 
+describe('срок регистрации — к дням вопроса (23.12)', () => {
+  // Среда, 23 декабря 2026 по Камчатке; дальше — новогодние выходные.
+  const NOW = new Date('2026-12-23T00:00:00Z');
+  const line = (q: string) => appendRouteSafety('Маршрут длинный.', q, '', NOW).split('\n\n')[1];
+
+  it('«на выходные» — срок уже не выдержать, и это сказано вместо невыполнимого совета', () => {
+    const said = line('Маршрут на Авачинский вулкан на выходные');
+    expect(said).toContain('к 26 декабря 2026 этот срок уже не выдержать');
+    expect(said).toContain('скажут в МЧС');
+    expect(said).toContain('112');
+    expect(said).not.toBe(ROUTE_SAFETY_LINE);
+  });
+
+  it('впритык — подавать сегодня, с числом рабочих дней', () => {
+    // Рабочие дни до 18 января — конец декабря и неделя после праздников.
+    const said = line('Маршрут на Авачинский вулкан 18 января');
+    expect(said).toMatch(/до 18 января 2027 их 1[0-2] — впритык, подавайте заявку сегодня/);
+    expect(said).toContain('112');
+  });
+
+  it('дни не названы или до них далеко — общая строка', () => {
+    expect(line('Расскажи про маршрут на Авачинский вулкан')).toBe(ROUTE_SAFETY_LINE);
+    expect(line('Маршрут на Авачинский вулкан 12 июля')).toBe(ROUTE_SAFETY_LINE);
+  });
+});
+
 describe('finishKuzmichAnswer', () => {
   it('ответ о маршруте на сайте получает строку безопасности', () => {
     const fin = finishKuzmichAnswer({ surface: 'web', answer: 'Подъём занимает день.', question: 'Расскажи про маршрут на Авачинский вулкан', toolRuns: [], context: '' });

@@ -86,6 +86,8 @@ export async function collectSitemapEntriesWithStatus(): Promise<{ entries: Meta
     { url: `${BASE}/routes`,               changeFrequency: 'daily',   priority: 0.9 },
     { url: `${BASE}/map`,                  lastModified: STABLE,      changeFrequency: 'daily',   priority: 0.85 },
     { url: `${BASE}/safety`,               changeFrequency: 'daily',   priority: 0.9 },
+    // Английская пара /safety (24.12): живая обстановка и правила.
+    { url: `${BASE}/en/safety`,            changeFrequency: 'daily',   priority: 0.8 },
     { url: `${BASE}/safety/incidents`,     changeFrequency: 'daily',   priority: 0.8 },
     { url: `${BASE}/safety/offline`,       lastModified: STABLE,      changeFrequency: 'monthly', priority: 0.7 },
     // Safety-кластер — уникальный контент ниши (аудит 01.08): регистрация
@@ -112,6 +114,8 @@ export async function collectSitemapEntriesWithStatus(): Promise<{ entries: Meta
     })),
     // Табло аэропорта Елизово (29.10): задержки и отмены, меняется за минуты.
     { url: `${BASE}/flights`,              changeFrequency: 'hourly',  priority: 0.6 },
+    // Спортивные события по открытым данным sport41.ru (24.12): список меняется в течение дня.
+    { url: `${BASE}/events`,               changeFrequency: 'daily',   priority: 0.6 },
     { url: `${BASE}/eco`,                  lastModified: new Date('2026-08-01'), changeFrequency: 'monthly', priority: 0.7 },
     // /planner с 14.11 открывается только после входа (слово владельца «6-3»):
     // поисковику там экран входа, и в карте сайта страницы нет. Готовые планы

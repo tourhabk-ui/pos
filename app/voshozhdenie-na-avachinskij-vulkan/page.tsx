@@ -38,6 +38,7 @@ export default async function Page() {
       beforeLead={<AvachinskyLiveStatus status={status} />}
       afterLead={<AvachinskyParamsGrid tourPriceLabel={summitPrice} />}
       liveModifiedAt={status.dateModified}
+      liveData={status.liveData}
     />
   );
 }

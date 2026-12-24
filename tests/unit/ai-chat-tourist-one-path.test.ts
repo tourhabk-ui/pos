@@ -23,7 +23,8 @@ vi.mock('@/lib/rate-limit', () => ({
   createRateLimiter: () => ({ check: () => true }),
   getClientIp: () => '10.0.0.1',
 }));
-vi.mock('@/lib/ai/providers', () => ({ callAIWithModelDirect: vi.fn().mockResolvedValue('ОДИНОЧНЫЙ ОТВЕТ'), callVision: vi.fn() }));
+const single = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/ai/providers', () => ({ callAIWithModelDirect: (...a: unknown[]) => single(...a), callVision: vi.fn() }));
 vi.mock('@/lib/ai/agent-models', () => ({ getModelForAgent: () => 'test-model' }));
 const user = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/auth/jwt', () => ({ getUserFromRequest: (...a: unknown[]) => user(...a) }));
@@ -39,10 +40,12 @@ vi.mock('@/lib/ai/user-memory', () => ({
   synthesizeUserNotes: vi.fn(),
   addViewedTour: vi.fn(),
 }));
+const { relevant, byIds, catalog } = vi.hoisted(() => ({ relevant: vi.fn(), byIds: vi.fn(), catalog: vi.fn() }));
 vi.mock('@/lib/ai/booking-intent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/ai/booking-intent')>()),
   detectTourIntent: () => ({ detected: true, activityType: 'volcano', rawWords: ['тур'] }),
-  findRelevantTours: vi.fn().mockResolvedValue([]),
+  findRelevantTours: (...a: unknown[]) => relevant(...a),
+  findToursByIds: (...a: unknown[]) => byIds(...a),
 }));
 vi.mock('@/lib/kuzmich/engagement', () => ({ recordEngagementSignal: vi.fn() }));
 vi.mock('@/lib/ai/rag-context', () => ({
@@ -57,10 +60,11 @@ vi.mock('@/lib/kuzmich/safety-review-log', () => ({ recordSafetyReview: vi.fn() 
 const loop = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/kuzmich/core', async () => ({
   // Сборка данных хода — заглушкой: настоящую держит kuzmich-same-facts-all-surfaces.
-  ...(await import('../helpers/kuzmich-turn-stub')).kuzmichTurnStub('KUZMICH_PERSONA'),
+  ...(await import('../helpers/kuzmich-turn-stub')).kuzmichTurnStub('KUZMICH_PERSONA', [{ id: 'p1', name: 'Верхне-Паратунские источники', url: 'https://vedarai.ru/places/verhne-paratunskie' }]),
   aiChatAgentLoop: (...a: unknown[]) => loop(...a),
+  loadTourCatalogEntries: (...a: unknown[]) => catalog(...a),
   KUZMICH_SYSTEM: 'KUZMICH_PERSONA',
-  isAIErrorResponse: () => false,
+  isAIErrorResponse: (t: string) => t.startsWith('Извините, сервис временно недоступен'),
 }));
 vi.mock('@/lib/agents/managed/kuzmich-outcomes', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/agents/managed/kuzmich-outcomes')>()),
@@ -90,6 +94,10 @@ beforeEach(() => {
   vi.clearAllMocks();
   user.mockResolvedValue(null);
   commercial.mockResolvedValue(null);
+  single.mockResolvedValue('ОДИНОЧНЫЙ ОТВЕТ');
+  relevant.mockResolvedValue([]);
+  byIds.mockResolvedValue([]);
+  catalog.mockResolvedValue(null);
   loop.mockImplementation(async (
     _text: string, _sys: string, _hist: unknown[], _extra: unknown[],
     runs: Array<{ name: string; producedData: boolean; output?: string }>,
@@ -211,5 +219,105 @@ describe('источники под ответом (#3412, п. 1)', () => {
     }) as unknown as NextRequest);
     const json = await res.json() as { data: { sources?: unknown } };
     expect(json.data.sources).toBeUndefined();
+  });
+});
+
+/**
+ * Ответ гостю 22.12 («Горячие источники на выходные»): цикл не ответил, и на
+ * сайте отвечал запасной вызов со своей старой инструкцией — без каталога, цен
+ * и ссылок, со звёздочками разметки, а под ответом стояли туры другого
+ * поиска. Слово владельца 23.12: «исправь ответы Кузьмича целиком».
+ */
+describe('цикл не ответил — запасной вызов отвечает как Кузьмич', () => {
+  const line = (id: number, title: string, price: string) =>
+    `ID${id}: "${title}" — Место тип:thermal 4 ч ${price} за человека | Оп: Лагуна Экспедиция | Мест: 3`;
+  const LINES = new Map([
+    ['51', { line: line(51, 'Дикие термальные источники на вездеходе Sever Truck', '12 000 ₽'), price: { amount: 12000, unit: 'per_person', each: null } }],
+    ['45', { line: line(45, 'Малкинские дикие горячие источники', '9 000 ₽'), price: { amount: 9000, unit: 'per_person', each: null } }],
+  ]);
+  const card = (id: number, title: string, price: string) => ({
+    id, slug: `tour-${id}`, title, description: null, base_price: price, price_unit: 'per_person', multi_day_count: null,
+    duration_hours: 4, activity_type: 'thermal', location_type: null, location: null, tour_image: null,
+    operator_name: 'Лагуна Экспедиция', operator_slug: 'laguna-expedition', operator_public: true,
+  });
+  interface Data { answer: string; tours?: Array<{ id: number }>; sources?: unknown[] }
+  async function data(message: string): Promise<Data> {
+    const res = await POST(new Request('http://localhost/api/ai/chat', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message }),
+    }) as unknown as NextRequest);
+    expect(res.status).toBe(200);
+    return ((await res.json()) as { data: Data }).data;
+  }
+
+  beforeEach(() => {
+    loop.mockResolvedValue(null);
+    catalog.mockResolvedValue({ text: [...LINES.values()].map((l) => l.line).join('\n'), entries: LINES });
+    byIds.mockImplementation(async (ids: string[]) => [card(51, 'Дикие термальные источники на вездеходе Sever Truck', '12000.00'),
+      card(45, 'Малкинские дикие горячие источники', '9000.00')].filter((t) => ids.includes(String(t.id))));
+  });
+
+  it('промпт — тот же, что у цикла, а не старая инструкция', async () => {
+    await data('Горячие источники на выходные');
+    const sent = single.mock.calls[0]![0] as Array<{ role: string; content: string }>;
+    expect(sent[0]).toMatchObject({ role: 'system' });
+    expect(sent[0]!.content).toMatch(/^KUZMICH_PERSONA/);
+    expect(sent[0]!.content).not.toMatch(/цена примерная|SkillOpt/);
+  });
+
+  it('названные туры — ссылками и карточками; чужих карточек поиска нет; звёздочек нет', async () => {
+    relevant.mockResolvedValue([card(75, 'Камчатка: термальный маршрут', '85000.00')]);
+    single.mockResolvedValue('Есть **два тура**: «Дикие термальные источники» и «Малкинские дикие горячие источники».');
+    const d = await data('Горячие источники на выходные');
+    expect(d.answer).toContain('«[Дикие термальные источники](/catalog/tours/tour-51)»');
+    expect(d.answer).toContain('«[Малкинские дикие горячие источники](/catalog/tours/tour-45)»');
+    expect(d.answer).not.toContain('**');
+    expect(d.tours?.map((t) => t.id)).toEqual([51, 45]);
+    // Инструментов у запасного вызова нет — «проверено» под ответом не стоит.
+    expect(d.sources).toBeUndefined();
+  });
+
+  it('цена названного тура из каталога остаётся, чужая и выдуманная — нет', async () => {
+    single.mockResolvedValue('«Малкинские дикие горячие источники» — 9 000 ₽ за человека.');
+    expect((await data('Горячие источники на выходные')).answer).toContain('9 000 ₽');
+    single.mockResolvedValue('«Малкинские дикие горячие источники» — 12 000 ₽ за человека.');
+    const wrong = (await data('Горячие источники на выходные')).answer;
+    // 12 000 ₽ в каталоге есть, но у другого тура: названному она не подходит.
+    expect(wrong).toMatch(/цена тура: 9\s000 ₽ за человека/);
+    expect(wrong).toContain('Малкинские дикие горячие источники');
+    expect(wrong).not.toContain('12 000 ₽');
+  });
+
+  it('ответ цикла без вызова инструмента: цена названного тура остаётся, чужая — нет', async () => {
+    loop.mockResolvedValue('«Малкинские дикие горячие источники» — 9 000 ₽ за человека.');
+    expect((await data('Горячие источники на выходные')).answer).toContain('9 000 ₽');
+    loop.mockResolvedValue('«Малкинские дикие горячие источники» — 12 000 ₽ за человека.');
+    expect((await data('Горячие источники на выходные')).answer).not.toContain('12 000 ₽');
+  });
+
+  it('место из данных хода — ссылкой на свою страницу; в беде ссылок нет', async () => {
+    single.mockResolvedValue('Ближе всего Верхне-Паратунские источники и «Малкинские дикие горячие источники».');
+    const d = await data('Горячие источники на выходные');
+    expect(d.answer).toContain('Ближе всего [Верхне-Паратунские источники](/places/verhne-paratunskie)');
+    expect(d.answer).toContain('](/catalog/tours/tour-45)');
+    single.mockResolvedValue('Оставайтесь у Верхне-Паратунских источников.');
+    expect((await data('Помогите, мы заблудились, друг сломал ногу')).answer).not.toContain('](/places/');
+  });
+
+  it('цены двух названных туров перепутаны — у каждого своя цена, ссылки и карточки на месте (ревью #4531)', async () => {
+    single.mockResolvedValue('- «Дикие термальные источники» — 9 000 ₽ за человека\n- «Малкинские дикие горячие источники» — 9 000 ₽ за человека');
+    const d = await data('Горячие источники на выходные');
+    expect(d.answer.match(/9 000 ₽/g)).toHaveLength(1);
+    const [first, second] = d.answer.split('\n');
+    expect(first).toMatch(/Дикие термальные.*цена тура: 12\s000 ₽ за человека/);
+    expect(second).toMatch(/Малкинские.*9 000 ₽ за человека/);
+    expect(d.tours?.map((t) => t.id).sort()).toEqual([45, 51]);
+  });
+
+  it('каталог не прочитан — ответ уходит без ссылок и карточек, а не ошибкой', async () => {
+    catalog.mockRejectedValue(new Error('база не ответила'));
+    single.mockResolvedValue('Расскажу про «Малкинские дикие горячие источники».');
+    const d = await data('Горячие источники на выходные');
+    expect(d.answer).toContain('Малкинские дикие горячие источники');
+    expect(d.tours).toBeUndefined();
   });
 });

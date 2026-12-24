@@ -12,6 +12,7 @@
  * Каждая выборка в своём try/catch: сбой одного блока не роняет страницу.
  */
 
+import { featuredAbout } from '@/lib/home/featured-about';
 import { isoUtcSql, utcWallIsoSql, UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
 import { query } from '@/lib/database';
 import { FEED_ALERT_TYPES } from '@/lib/services/safety/feed-types';
@@ -40,8 +41,9 @@ import { acceptsAnyDate } from '@/lib/tours/request-window';
 import { kamchatkaDate } from '@/lib/analytics/kamchatka-day';
 import { publicTourSql } from '@/lib/tours/public-visibility';
 import { tourHeroImageSql } from '@/lib/tours/hero-image';
-import { HOME_ALERTS_LIMIT } from '@/lib/home/radar-summary';
+import { HOME_ALERTS_LIMIT, SAFETY_PAGE_ALERTS_LIMIT } from '@/lib/home/radar-summary';
 import { basisOf, type AlertBasis } from '@/lib/safety/alert-basis';
+import { namedRoadsFirst } from '@/lib/safety/unnamed-road-closure';
 import { alertOrigin } from '@/lib/safety/alert-origin';
 import { decodeAlertText, decodeAlertTextOpt } from '@/lib/safety/alert-text';
 import { queryCatalog } from '@/lib/routes/catalog-query';
@@ -105,6 +107,11 @@ export interface Plate {
   kind: string;
   title: string;
   description: string;
+  /**
+   * Начало полного описания словами оператора (lib/home/featured-about) —
+   * только у первого тура витрины: её крупная карточка на десктопе.
+   */
+  about?: string | null;
   imageUrl: string | null;
   priceFrom: number | null;
   category: string;
@@ -300,7 +307,9 @@ async function fetchSafety(alertsLimit: number = HOME_ALERTS_LIMIT): Promise<Saf
            ) t
           ORDER BY severity DESC, created_at DESC
           LIMIT $2`,
-        [[...FEED_ALERT_TYPES], alertsLimit],
+        // Берём с запасом: названное закрытие той же важности может стоять
+        // за пределом, и сначала порядок, потом срез (ревью #4521).
+        [[...FEED_ALERT_TYPES], Math.max(alertsLimit, SAFETY_PAGE_ALERTS_LIMIT)],
       ),
       query<{ name: string; acc: string }>(
         `SELECT p.name, vs.aviation_color_code AS acc
@@ -315,7 +324,7 @@ async function fetchSafety(alertsLimit: number = HOME_ALERTS_LIMIT): Promise<Saf
       ),
     ]);
 
-    const alerts = alertsRes.rows.map((r) => ({
+    const alerts = namedRoadsFirst(alertsRes.rows.map((r) => ({
       title: decodeAlertText(r.title),
       description: decodeAlertTextOpt(r.description),
       type: r.alert_type,
@@ -324,7 +333,7 @@ async function fetchSafety(alertsLimit: number = HOME_ALERTS_LIMIT): Promise<Saf
       until: r.expires_at,
       manual: alertOrigin(r.external_id, r.source_url)?.key === 'manual',
       basis: basisOf(r),
-    }));
+    }))).slice(0, alertsLimit);
     const volcanoes = volcRes.rows
       .map((r) => ({ name: r.name, acc: r.acc }))
       .sort((a, b) => (ACC_RANK[b.acc] ?? 0) - (ACC_RANK[a.acc] ?? 0));
@@ -403,6 +412,7 @@ export async function fetchPlates(): Promise<Plate[]> {
   try {
     const { rows } = await query<{
       id: string; slug: string | null; title: string; description: string | null;
+      short_description: string | null; full_description: string | null;
       image_url: string | null; base_price: string | null; activity_type: string | null;
       price_unit: string | null; operator_name: string | null;
       operator_slug: string | null; operator_public: boolean | null;
@@ -413,6 +423,7 @@ export async function fetchPlates(): Promise<Plate[]> {
     }>(`
       SELECT ot.id::text, ot.slug, ot.title,
              COALESCE(NULLIF(ot.short_description, ''), LEFT(ot.description, 140)) AS description,
+             ot.short_description, ot.description AS full_description,
              ${tourHeroImageSql('ot')}                                             AS image_url,
              ot.base_price::text,
              ot.activity_type,
@@ -476,7 +487,13 @@ export async function fetchPlates(): Promise<Plate[]> {
       };
     });
     // Порядок и потолок витрины — чистая функция (lib/home/plate-facts), со сторожем.
-    return orderPlates(plates);
+    const ordered = orderPlates(plates);
+    const first = ordered[0];
+    if (!first) return ordered;
+    // Рассказ — одному туру: остальным витрина его не показывает, а в телефон
+    // уехали бы лишние тексты.
+    const row = rows.find((r) => r.id === first.id);
+    return [{ ...first, about: featuredAbout(row?.full_description, row?.short_description) }, ...ordered.slice(1)];
   } catch (err) {
     // Пустой массив — блок не рисуется, но отказ обязан быть виден в логе:
     // «туров нет» и «запрос упал» снаружи иначе неотличимы (§4.0).

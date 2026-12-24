@@ -18,7 +18,7 @@ export type AccColor = 'green' | 'yellow' | 'orange' | 'red' | 'unassigned';
 export const ACC_META: Record<AccColor, { label: string; severity: number; token: string; short: string }> = {
   green:      { label: 'Спокоен',        severity: 0, token: 'var(--success)', short: 'Зелёный' },
   yellow:     { label: 'Повышенная активность', severity: 1, token: 'var(--warning)', short: 'Жёлтый' },
-  orange:     { label: 'Высокая активность',    severity: 2, token: 'var(--accent)',  short: 'Оранжевый' },
+  orange:     { label: 'Высокая активность',    severity: 2, token: 'var(--level-high)', short: 'Оранжевый' },
   red:        { label: 'Опасное извержение',    severity: 3, token: 'var(--danger)',  short: 'Красный' },
   unassigned: { label: 'Код не присвоен',       severity: -1, token: 'var(--text-muted)', short: 'Не присвоен' },
 };
@@ -31,11 +31,12 @@ export const ACC_META: Record<AccColor, { label: string; severity: number; token
  * устаревший ЗЕЛЁНЫЙ опаснее всего (под-предупреждение). Поэтому проверка
  * цвето-независима: старое наблюдение любого цвета = «сверь на KVERT».
  *
- * Порог 7 дней: KVERT выпускает сводки по действующим вулканам часто, неделя
- * без обновления — повод перепроверить, но не паниковать (мягкий nudge, не
- * ложная тревога о самом вулкане).
+ * Порог 9 дней (#4541, 24.12): сводка KVERT выходит раз в 7 дней, и порог,
+ * равный её шагу, снимал код каждую неделю — от часа выхода сводки до нашего
+ * опроса оранжевый Шивелуч переставал красить место. Два дня сверх недели —
+ * запас на позднюю сводку и на сутки пропущенных опросов (раз в 6 часов).
  */
-export const VOLCANO_STALE_DAYS = 7;
+export const VOLCANO_STALE_DAYS = 9;
 
 /** Возраст наблюдения в днях (округл. вниз). null — даты нет/не распарсилась. */
 export function volcanoObservationAgeDays(observedAt: string | null | undefined, now: number = Date.now()): number | null {

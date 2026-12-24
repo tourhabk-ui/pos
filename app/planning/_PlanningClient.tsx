@@ -100,6 +100,7 @@ import { FieldDistance } from '@/components/field/FieldDistance';
 import { PlacesLayerButton } from '@/components/field/PlacesLayerButton';
 import { LEAFLET_ATTRIBUTION } from '@/components/shared/leaflet-types';
 import type { LeafletZoomHandle } from '@/components/shared/LeafletMap';
+import { mapDiagnosticWords } from '@/lib/map/offline-map-words';
 import { sheetSwipeDecision, SHEET_SWIPE_MIN_PX } from '@/lib/field/sheet-swipe';
 import { bearingDeg } from '@/lib/on-route/bearing';
 import { isUuid } from '@/lib/text/slugify';
@@ -1020,7 +1021,8 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
    * «а карта-то есть?» задают всерьёз.
    */
   useEffect(() => {
-    const urls = mapPlan?.urls;
+    // Без связи плана сервера нет — спрашиваем по пробе из самой записи.
+    const urls = mapPlan?.urls ?? savedMap?.sampleUrls;
     if (!savedMap || !urls || urls.length === 0) {
       setMapCoverage(null);
       return;
@@ -1215,6 +1217,12 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
         }
       }
     } catch { /* битый кэш — игнорируем */ }
+
+    // Запись о сохранённой карте лежит в телефоне и сети не ждёт. Прежде её
+    // читал только loadMapPlan, а он зовётся после удачного ответа сервера:
+    // без связи экран говорил «Карта не сохранена — офлайн не откроется» при
+    // всех файлах на месте (замер 24.12, «Скалы Три Брата»).
+    try { setSavedMap(parseSavedMap(localStorage.getItem(savedMapKey(routeId)))); } catch (err) { logSwallowedFailure('trail', 'read saved map', err); }
 
     // 2. Обновляем из сети (если есть) и кэшируем
     setIsLoadingRoute(true);
@@ -1781,6 +1789,24 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
    */
   const [actionsOpen, setActionsOpen] = useState(false);
 
+  /**
+   * Происхождение линии на карте: снятый трек или ломаная между точками.
+   * Род линии спрашивается у ЗАПИСИ (`geometry->>'source'` через trackLine),
+   * плотность точек — только когда источник не записан. Перепись 11.08
+   * (проба 55): у 295 линий из 301 источник есть, а плотностная эвристика
+   * на «Вулкане Жупановском» выдавала синтетику за снятый трек — сплошная
+   * зелёная означает «здесь идут», и по ней идут.
+   */
+  const lineFidelity: TrackFidelity = useMemo(() => {
+    const wpLine = waypoints.map(w => [w.lat, w.lng] as [number, number]);
+    const fallback = wpLine.length >= 2 && !isScatteredCollection(wpLine) ? wpLine : null;
+    const line = track && track.length >= 2 ? track : fallback;
+    // Ломаная, собранная нами из путевых точек, — заведомо набросок:
+    // считать её плотность незачем, происхождение известно точно.
+    if (!track || track.length < 2) return line ? 'sketch' : 'unknown';
+    return trackLine(track, geometrySource)?.fidelity ?? 'unknown';
+  }, [track, waypoints, geometrySource]);
+
   /** Одна строка — самое важное действие сейчас. Всё хорошо — строки нет. */
   const status = useMemo((): { tone: 'warn' | 'info'; text: string; detail?: string; cta?: 'compass' } | null => {
     if (gpsError) return { tone: 'warn', text: 'Геолокация запрещена — включите её в настройках браузера' };
@@ -1838,12 +1864,17 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
       // верить.
       return {
         tone: 'warn',
-        text: 'Точка не проверена — сверяйтесь с картой',
+        // Линия и точка — разные вещи. Ниже карточка доверия пишет «линия
+        // проверена», и общее «не проверена» читалось как спор экрана с собой
+        // (владелец 24.12: «пишет снятый трек, но точка не проверена?»).
+        text: lineFidelity === 'surveyed'
+          ? 'Линия проверена, а точка цели — нет'
+          : 'Точка не проверена — сверяйтесь с картой',
         detail: `Координата точки: ${coordSourceLabel(targetCoordSource)} — не полагайтесь только на азимут и время`,
       };
     }
     return null;
-  }, [gpsError, fix, gpsMessage, coarseFixAccuracy, isOffline, compassState, waypoints, currentWpIdx]);
+  }, [gpsError, fix, gpsMessage, coarseFixAccuracy, isOffline, compassState, waypoints, currentWpIdx, lineFidelity]);
 
   const hours = Math.floor(elapsed / 3600);
   const mins = Math.floor((elapsed % 3600) / 60);
@@ -1898,24 +1929,6 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
   // у маршрута одна точка, ломаная из одной вершины — это ничто. Трек при
   // этом был, им же рисуется схема «вид сверху» этажом ниже. Карта навигации
   // без пути хуже отсутствия карты: человек решает, что маршрут не загрузился.
-  /**
-   * Происхождение линии на карте: снятый трек или ломаная между точками.
-   * Род линии спрашивается у ЗАПИСИ (`geometry->>'source'` через trackLine),
-   * плотность точек — только когда источник не записан. Перепись 11.08
-   * (проба 55): у 295 линий из 301 источник есть, а плотностная эвристика
-   * на «Вулкане Жупановском» выдавала синтетику за снятый трек — сплошная
-   * зелёная означает «здесь идут», и по ней идут.
-   */
-  const lineFidelity: TrackFidelity = useMemo(() => {
-    const wpLine = waypoints.map(w => [w.lat, w.lng] as [number, number]);
-    const fallback = wpLine.length >= 2 && !isScatteredCollection(wpLine) ? wpLine : null;
-    const line = track && track.length >= 2 ? track : fallback;
-    // Ломаная, собранная нами из путевых точек, — заведомо набросок:
-    // считать её плотность незачем, происхождение известно точно.
-    if (!track || track.length < 2) return line ? 'sketch' : 'unknown';
-    return trackLine(track, geometrySource)?.fidelity ?? 'unknown';
-  }, [track, waypoints, geometrySource]);
-
   /**
    * Путь от МЕСТА ЧЕЛОВЕКА вдоль тропы, а не по прямой через залив.
    *
@@ -4269,13 +4282,14 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
             showUserLocation
             lines={vedarLines}
             onDiagnostic={setVedarDiag}
-            diagnosticOutside={!showMap}
+            diagnosticOutside
             placesVisible={showAllPlaces}
             packs={regionPacks}
             baseRegion={fieldBaseMap.region}
-            // В режиме «Карта» приборный столбец скрыт — тогда кнопки
-            // масштаба рисует сама карта; иначе они в приборном ряду.
-            showZoomButtons={showMap}
+            // Кнопки масштаба всегда рисует экран: в приборном ряду или, в
+            // режиме «Карта», под полосой вкладок. Свои карта ставит у верха
+            // экрана, и «+» лежал под этой полосой (замер 24.12).
+            showZoomButtons={false}
             // Атрибуция — строкой внизу листа (VEDAR_ATTRIBUTION): угол
             // top-right здесь закрыт вкладками и плашкой статуса, контрол
             // торчал из-под них обрезанной белой полосой (скрин 24.09).
@@ -4402,14 +4416,13 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
           {/* Тот же приём для своей карты: сообщение приходит из VedarMap
               через onDiagnostic и рисуется ЗДЕСЬ, в приборной колонке
               (z-10) — на самой карте (z-0) его накрывала бы эта же
-              карточка. См. комментарий у vedarDiag выше. */}
+              карточка. См. комментарий у vedarDiag выше. Без связи
+              неполученный слой — не сбой: слова у mapDiagnosticWords. */}
           {fieldBaseMap.kind === 'vedar' && vedarDiag && (
             <p className="px-3 pb-1 text-[11px] leading-snug"
-              style={{ color: 'var(--warning)' }}>
-              {/* Формулировку целиком приносит VedarMap: «не отрисовалась»
-                  и «не пришёл один слой» — разные беды, и решает это та
-                  сторона, которая знает, поднялась ли карта. */}
-              {vedarDiag}
+              style={{ color: mapDiagnosticWords(vedarDiag, isOffline) !== vedarDiag ? 'var(--glass-fg-muted, var(--text-secondary))' : 'var(--warning)' }}>
+              {/* Формулировку приносит VedarMap: она знает, поднялась ли карта. */}
+              <span title={vedarDiag}>{mapDiagnosticWords(vedarDiag, isOffline)}</span>
             </p>
           )}
 
@@ -4541,8 +4554,12 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
           середине высоты ушли под нижний лист). */}
       {!showMap && (hasRoute || isLoadingRoute || mapCtl || leafletZoomCtl) && (
         <div ref={instrumentRowRef} className="relative z-20 flex justify-between items-start px-3 pt-2">
-          <div className="flex flex-col gap-2">
+          {/* Развёрнутый лист поднимается до середины экрана: столбец из трёх
+              кнопок заходил на него, и «Места» ловила касания поверх «Карты»
+              (скрин владельца 24.12). Тогда кнопки стоят в два столбца. */}
+          <div className={sheetOpen ? 'flex items-start gap-2' : 'flex flex-col gap-2'}>
             <VedarZoomButtons handle={mapCtl ?? leafletZoomCtl} keepVisible />
+            <div className="flex flex-col gap-2">
             {(coords || waypoints[0]) && (
               <button
                 type="button"
@@ -4569,6 +4586,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
                 и состояние у них общее (showAllPlaces), так что разойтись
                 поведением им нечем. */}
             {canTogglePlaces && <PlacesLayerButton on={showAllPlaces} onToggle={toggleAllPlaces} compact />}
+            </div>
           </div>
           {(hasRoute || isLoadingRoute) && (
           <div className="flex flex-col items-center gap-2 ml-auto">
@@ -4578,7 +4596,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
                 ширины и закрывали карту — «не юзабельно». 104 — как у
                 мокапа: азимут и стрелка читаются, карта под ним видна. */}
             <FieldCompass heading={effHeading} state={effCompassState}
-              targetBearing={calculatedPreview ? calcBearing : targetBearing} headingSource={headingSource} size={100}
+              targetBearing={calculatedPreview ? calcBearing : targetBearing} headingSource={headingSource} size={100} badgeBeside={sheetOpen}
               mapOrientation={mapOrientation} onToggleOrientation={toggleMapOrientation} />
             {/* Лекарство — на самом приборе: кнопка в строке статуса от
                 мёртвого компаса жила в другом углу экрана, и их не связывали. */}
@@ -4672,6 +4690,52 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
         // жёлтая оговорка обрезалась прямо над кнопками).
         style={sheetOpen ? { maskImage: 'linear-gradient(to bottom, #000 calc(100% - 14px), transparent)', WebkitMaskImage: 'linear-gradient(to bottom, #000 calc(100% - 14px), transparent)' } : undefined}>
       <div className="px-4 pb-4 flex flex-col items-center gap-6 max-w-sm mx-auto w-full">
+
+      {/* Ряд действий — .fx-glass-dense поверх карты (редизайн 29.08),
+          кроме SOS: критичное действие остаётся непрозрачным по контракту §2
+          CLAUDE.md («стекло — для контекста, непрозрачность — для действия»)
+          и по своей же охране внутри EmergencyAction («критичное действие
+          стеклом не делаем»). Три остальные — контекстные переходы, им
+          стекло положено; fx-glass-dense уже несёт фолбэк на
+          prefers-reduced-transparency и @supports (globals.css).
+          Первым в листе, одним рядом (24.12): сетка стояла в конце
+          листа, и до «Карты», «Условий» и SOS надо было пролистать около
+          тысячи точек. Цвет у подписей один: цветной здесь только SOS.
+          Только в развёрнутом листе (макет 24.09): в свёрнутом плитки
+          обрезались краем листа наполовину. */}
+      {sheetOpen && (
+      <div className="grid grid-cols-4 gap-2 w-full">
+        <button onClick={() => {
+            setMapCenter(coords ? [coords.lat, coords.lng] : (waypoints[0] ? [waypoints[0].lat, waypoints[0].lng] : undefined));
+            setShowMap(true);
+          }}
+          className="fx-glass-dense flex flex-col items-center justify-center gap-1 rounded-xl font-semibold text-xs"
+          style={{ color: 'var(--text-primary)', minHeight: 60 }}>
+          <MapIcon className="w-5 h-5" /> КАРТА
+        </button>
+        {/* Условия — внутренний снимок из пакета, не внешняя ссылка:
+            OpenWeatherMap в поле без сети — мёртвая кнопка, а решение
+            «идти или нет» принимается по нашему safety-слою (план FCN:
+            в active mode нет внешних переходов). */}
+        <button onClick={openConditions}
+          className="fx-glass-dense flex flex-col items-center justify-center gap-1 rounded-xl font-semibold text-xs"
+          style={{ color: 'var(--text-primary)', minHeight: 60 }}>
+          <CloudSun className="w-5 h-5" /> УСЛОВИЯ
+        </button>
+        {/* «Группа» вместо AI-чата: в активном режиме нет длинного разговора,
+            есть план и контакт вне маршрута (макеты FCN, решение владельца).
+            Кузьмич остаётся в шапке и на других экранах. */}
+        <button onClick={() => setShowGroup(true)}
+          className="fx-glass-dense flex flex-col items-center justify-center gap-1 rounded-xl font-semibold text-xs"
+          style={{ color: 'var(--text-primary)', minHeight: 60 }}>
+          <Users className="w-5 h-5" /> ГРУППА
+        </button>
+        {/* SOS — общий компонент, не своя кнопка: здесь жил сырой tel:112
+            без офлайн-ветки. Копии SOS уже расходились поведением (#887),
+            и полевой экран — последнее место, где это допустимо. */}
+        <EmergencyAction variant="field" />
+      </div>
+      )}
 
         {/* Отказ загрузки выбранного маршрута — словами и с повтором, а не
             тишиной поверх старой цели (владелец 08.09: «Сменить маршрут» →
@@ -5406,48 +5470,6 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
           запасного навигатора под рукой у человека больше нет. Отказ обязан
           называться словами и отдавать координаты — см. PlaceOwnRoute. */}
 
-      {/* Bottom action grid — .fx-glass-dense поверх карты (редизайн 29.08),
-          кроме SOS: критичное действие остаётся непрозрачным по контракту §2
-          CLAUDE.md («стекло — для контекста, непрозрачность — для действия»)
-          и по своей же охране внутри EmergencyAction («критичное действие
-          стеклом не делаем»). Три остальные — контекстные переходы, им
-          стекло положено; fx-glass-dense уже несёт фолбэк на
-          prefers-reduced-transparency и @supports (globals.css).
-          Только в развёрнутом листе (макет 24.09): в свёрнутом плитки
-          обрезались краем листа наполовину. */}
-      {sheetOpen && (
-      <div className="grid grid-cols-2 gap-2 p-4">
-        <button onClick={() => {
-            setMapCenter(coords ? [coords.lat, coords.lng] : (waypoints[0] ? [waypoints[0].lat, waypoints[0].lng] : undefined));
-            setShowMap(true);
-          }}
-          className="fx-glass-dense flex items-center justify-center gap-2 rounded-2xl font-bold text-sm"
-          style={{ color: 'var(--success)', minHeight: 60 }}>
-          <MapIcon className="w-5 h-5" /> КАРТА
-        </button>
-        {/* Условия — внутренний снимок из пакета, не внешняя ссылка:
-            OpenWeatherMap в поле без сети — мёртвая кнопка, а решение
-            «идти или нет» принимается по нашему safety-слою (план FCN:
-            в active mode нет внешних переходов). */}
-        <button onClick={openConditions}
-          className="fx-glass-dense flex items-center justify-center gap-2 rounded-2xl font-bold text-sm"
-          style={{ color: 'var(--ocean)', minHeight: 60 }}>
-          <CloudSun className="w-5 h-5" /> УСЛОВИЯ
-        </button>
-        {/* «Группа» вместо AI-чата: в активном режиме нет длинного разговора,
-            есть план и контакт вне маршрута (макеты FCN, решение владельца).
-            Кузьмич остаётся в шапке и на других экранах. */}
-        <button onClick={() => setShowGroup(true)}
-          className="fx-glass-dense flex items-center justify-center gap-2 rounded-2xl font-bold text-sm"
-          style={{ color: 'var(--accent)', minHeight: 60 }}>
-          <Users className="w-5 h-5" /> ГРУППА
-        </button>
-        {/* SOS — общий компонент, не своя кнопка: здесь жил сырой tel:112
-            без офлайн-ветки. Копии SOS уже расходились поведением (#887),
-            и полевой экран — последнее место, где это допустимо. */}
-        <EmergencyAction variant="field" />
-      </div>
-      )}
       </div>
       {/* Конец тела листа. */}
 
@@ -5635,17 +5657,37 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
         </div>
       )}
       {showMap && (
-        <div className="fixed inset-0 z-20 pointer-events-none">
+        // Верх — под полосой вкладок: она непрозрачна и выше слоем. До 24.12
+        // выход из карты лежал под ней, и нажатие в крестик попадало в логотип:
+        // человека уносило на главную (владелец: «кнопки не работают»).
+        <div data-field-map-mode className="fixed inset-x-0 bottom-0 z-20 pointer-events-none"
+          style={{ top: topInset }}>
+          {fieldBaseMap.kind === 'vedar' && (
+            <div className="pointer-events-auto absolute top-3 left-3">
+              <VedarZoomButtons handle={mapCtl} keepVisible />
+            </div>
+          )}
+          {/* Слова карты о себе — ниже кнопок, а не слоем под ними; целиком —
+              в приборном столбце. */}
+          {fieldBaseMap.kind === 'vedar' && vedarDiag && (
+            <p role="status" data-theme="dark" className="fx-glass-dense absolute left-16 right-3 rounded-lg px-3 py-2 text-xs line-clamp-3"
+              style={{ top: 64, color: 'var(--text-primary)' }}>
+              <span title={vedarDiag}>{mapDiagnosticWords(vedarDiag, isOffline)}</span>
+            </p>
+          )}
           <button onClick={() => setShowMap(false)}
-            className="pointer-events-auto absolute top-4 left-4 w-11 h-11 rounded-full flex items-center justify-center"
-            style={{ background: 'rgba(13,17,23,0.85)', color: '#fff', border: '1px solid #30363d' }}
-            aria-label="Закрыть карту">
-            <X className="w-5 h-5" />
+            data-theme="dark"
+            // Правее плашки масштаба: крестик в углу лежал поверх «+».
+            className="fx-glass-dense pointer-events-auto absolute left-16 h-11 px-3 rounded-lg inline-flex items-center gap-2 text-sm font-semibold"
+            // У запасной подложки вверху строка источника — её не закрываем.
+            style={{ color: 'var(--text-primary)', top: fieldBaseMap.kind === 'vedar' ? 12 : 28 }}
+            aria-label="К приборам — закрыть карту">
+            <X className="w-5 h-5" /> К приборам
           </button>
           {/* Тот же тумблер слоя мест, что в приборном ряду (см. выше):
               одновременно смонтирован ровно один из двух, состояние общее. */}
           {canTogglePlaces && (
-            <div className="pointer-events-auto absolute top-4 right-4">
+            <div className="pointer-events-auto absolute top-3 right-3">
               <PlacesLayerButton on={showAllPlaces} onToggle={toggleAllPlaces} overMap />
             </div>
           )}
@@ -5658,8 +5700,9 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
           {/* Карта — рабочая поверхность (мокап владельца): та же панель
               полевых действий, что на приборном экране, — не копия, тот же
               fieldActions. Наблюдение с карты открывает ту же шторку. */}
-          <div className="pointer-events-auto absolute inset-x-0 bottom-0 px-4"
-            style={{ paddingBottom: 'calc(16px + env(safe-area-inset-bottom))' }}>
+          {/* Подложка обязательна: подписи кнопок поверх карты не читались. */}
+          <div data-theme="dark" className="fx-glass-dense rounded-t-2xl pointer-events-auto absolute inset-x-0 bottom-0 px-4 pt-3"
+            style={{ paddingBottom: 'calc(8px + env(safe-area-inset-bottom))' }}>
             <FieldActionBar actions={fieldActions} error={fieldBarError ?? saveMapError} />
             {/* Атрибуция и в режиме «Карта»: лист с её строкой здесь скрыт. */}
             {fieldBaseMap.kind === 'vedar' && (
@@ -6304,11 +6347,17 @@ export function PlanningClient({ mapPackBaseUrl = null, intro = null }: Planning
   useLayoutEffect(() => {
     const el = tabBarRef.current;
     if (!el) return;
-    const measure = () => setTabBarH(el.getBoundingClientRect().height);
+    // Низ полосы, а не её высота: без связи над ней встаёт строка «Офлайн» и
+    // сдвигает её вниз — кнопки карты иначе снова заходили бы под полосу.
+    const measure = () => {
+      const r = el.getBoundingClientRect();
+      setTabBarH(Math.max(r.height, r.bottom));
+    };
     measure();
     if (typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(measure);
     ro.observe(el);
+    ro.observe(document.body);
     return () => ro.disconnect();
   }, [tab]);
 

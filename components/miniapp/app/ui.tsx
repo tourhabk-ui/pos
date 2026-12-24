@@ -106,9 +106,9 @@ export function Rows({ items }: { items: RowItem[] }) {
   return (
     <div className="card list">
       {items.map((it) => it.ext ? (
-        <ExtLink key={it.href} className="rl" href={it.href}><Body icon={it.icon} title={<b>{it.title}</b>} sub={it.sub} tail="ext" /></ExtLink>
+        <ExtLink key={`${it.href}|${it.title}`} className="rl" href={it.href}><Body icon={it.icon} title={<b>{it.title}</b>} sub={it.sub} tail="ext" /></ExtLink>
       ) : (
-        <Link key={it.href} className="rl" href={it.href}><Body icon={it.icon} title={<b>{it.title}</b>} sub={it.sub} tail="chev" /></Link>
+        <Link key={`${it.href}|${it.title}`} className="rl" href={it.href}><Body icon={it.icon} title={<b>{it.title}</b>} sub={it.sub} tail="chev" /></Link>
       ))}
     </div>
   );

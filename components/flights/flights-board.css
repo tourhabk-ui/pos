@@ -1,6 +1,6 @@
 /* Табло /flights, вариант v2 (Эскиз, 04.12). Размытие уже в webp — CSS blur и backdrop-filter не использовать. */
 .flights-page {
-  background: #F5F5F5;
+  background: #F7F6F3;
   color: #1A1A1A;
   min-height: 100vh;
   padding-top: calc(env(safe-area-inset-top, 0px) + 64px);
@@ -27,22 +27,22 @@
 }
 
 .flights-board {
-  --fb-bg: #F5F5F5;
+  --fb-bg: #F7F6F3;
   --fb-card: #fff;
   --fb-ink: #1A1A1A;
   --fb-ink2: #4A4A4A;
   --fb-muted: #5F5F5F;
-  --fb-line: #E0E0E0;
+  --fb-line: #E2DFD8;
   --fb-line2: #8A8A8A;
-  --fb-navy: #003580;
-  --fb-blue: #006CE4;
-  --fb-blue-bg: #EAF3FF;
-  --fb-blue-ink: #004C9E;
+  --fb-navy: #0F2B36;
+  --fb-blue: #0B6478;
+  --fb-blue-bg: #E4F0F2;
+  --fb-blue-ink: #084E5E;
   --fb-amber-bg: #FFF1CC;
   --fb-amber-ink: #6B4200;
   --fb-amber-line: #B26A00;
   --fb-cancel-bg: #3B4048;
-  --fb-zebra: #FAFBFD;
+  --fb-zebra: #FBFAF8;
   background: var(--fb-bg);
   color: var(--fb-ink);
   font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", Arial, sans-serif;
@@ -223,6 +223,7 @@
   background: var(--fb-bg);
 }
 .flights-board .wx { order: 2; }
+.flights-board .tickets { order: 2; }
 .flights-board .search { order: 3; }
 .flights-board .panel { order: 4; }
 .flights-board .board-tabs a {
@@ -364,7 +365,7 @@
   align-items: center;
   min-height: 0;
   padding: 2px 0;
-  color: #003580;
+  color: var(--fb-blue-ink);
   font-weight: 600;
   white-space: nowrap;
 }
@@ -378,7 +379,7 @@
   margin-top: -22px;
 }
 .flights-board .wx details summary:focus-visible {
-  outline: 2px solid #003580;
+  outline: 2px solid var(--fb-blue-ink);
   outline-offset: 2px;
 }
 .flights-board .wx details code {
@@ -593,6 +594,42 @@
 .flights-board .bd.none { background: transparent; color: var(--fb-muted); font-weight: 600; padding-left: 0; padding-right: 0; }
 .flights-board .sub { display: block; margin-top: 2px; font-size: 12px; color: var(--fb-muted); font-weight: 600; }
 .flights-board .sub.amber { color: var(--fb-amber-ink); }
+.flights-board .tickets {
+  margin: 0 0 8px;
+  background: var(--fb-card);
+  border: 1px solid var(--fb-line);
+  border-radius: 8px;
+}
+.flights-board .tickets-row { display: flex; align-items: center; justify-content: space-between; }
+.flights-board .tickets-row a {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px 0 6px 12px;
+  font-size: 15px;
+  line-height: 1.25;
+  font-weight: 600;
+  color: var(--fb-blue-ink);
+  text-decoration: none;
+}
+.flights-board .tickets-row a svg { flex: none; }
+.flights-board .tickets-row a:hover span { text-decoration: underline; text-underline-offset: 3px; }
+.flights-board .tickets-row button {
+  flex: none;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  background: none;
+  font-size: 12px;
+  color: var(--fb-muted);
+  cursor: pointer;
+}
+.flights-board .tickets-row a:focus-visible,
+.flights-board .tickets-row button:focus-visible { outline: 2px solid var(--fb-navy); outline-offset: -2px; border-radius: 8px; }
+@media (max-width: 379px) { .flights-board .tickets-row a svg:last-child { display: none; } }
+.flights-board .tickets .ad { margin: 0; padding: 0 12px 10px; font-size: 12px; line-height: 1.4; color: var(--fb-muted); }
 .flights-board .next-step {
   margin: 12px 0 4px;
 }
@@ -617,7 +654,7 @@
   margin: 6px 0 12px;
   padding: 12px;
   background: var(--fb-blue-bg);
-  border: 1px solid #B9D6F7;
+  border: 1px solid #B5D3D9;
   border-radius: 8px;
   font-size: 14px;
   color: var(--fb-ink);
@@ -747,7 +784,7 @@
     font-weight: 700;
     color: var(--fb-ink2);
     padding: 10px 14px;
-    background: #F2F6FB;
+    background: #EFEDE8;
     border-top: 1px solid var(--fb-line);
     border-bottom: 1px solid var(--fb-line);
   }
@@ -792,6 +829,7 @@
     padding: 14px 18px;
   }
   .flights-board .info p { max-width: 70ch; }
+  .flights-board .tickets { max-width: 460px; margin-bottom: 12px; }
   .flights-board .tel { flex: none; }
   .flights-board .about { padding: 20px 24px; }
 }

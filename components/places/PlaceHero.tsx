@@ -161,7 +161,7 @@ export default function PlaceHero({ placeId, name, heading, locationType, lat, l
       {/* Снимок. До lg — отдельный блок фиксированной высоты, название под ним
           (новая мобильная карточка); от lg — как раньше, на всю высоту героя. */}
       <div className={compact
-        ? 'relative h-[150px] w-full overflow-hidden bg-[var(--bg-hover)] sm:h-[220px] lg:h-[300px]'
+        ? 'relative h-[150px] w-full overflow-hidden bg-[var(--bg-hover)] sm:h-[220px] lg:h-[300px] xl:h-[420px]'
         : 'relative h-[320px] w-full overflow-hidden bg-[var(--bg-hover)] lg:absolute lg:inset-0 lg:h-auto'}>
 
       {/* Photo / Gallery */}

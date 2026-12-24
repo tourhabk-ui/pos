@@ -205,62 +205,74 @@ withPg('витрина туров: снятый тур не в плане и н�
     expect(two).not.toContain('W2PT тур unpublished');
   });
 
-  it('блок «свободные места» в промпте Кузьмича — только туры с витрины (26.11)', async () => {
-    // Проверка безопасности ИИ-части 26.11: блок идёт в промпт каждого хода
-    // (сайт, Telegram, MAX, A2A) и брал туры без шлюза витрины.
-    //
-    // Блок берёт первые 10 строк по дате. В базе CI у живых туров из миграций
-    // есть места на сегодня, и они вытеснили тестовые (CI 26.11, kernel-pg на
-    // f3050345). Сцена кладёт десять таких «чужих» туров сама — чтобы не
-    // зависеть от того, что лежит в базе, — и на своё время гасит все чужие
-    // места в окне; после сцены они возвращаются. База у файла своя.
+  it('туры по вопросу и дате в промпте Кузьмича — только витрина, места на названный день, чужое число — словами (ИИ-часть 26.11; 23.12)', async () => {
+    // Блок стоит в данных каждого хода Кузьмича: сайт, Telegram, MAX, A2A.
+    // Прежний вопроса не читал и называл число мест на датах Ведара.
+    // На время сцены чужие места гасятся: блок печатает шесть туров, и решать,
+    // кто в нём, должен шлюз, а не число туров в базе.
     const added: string[] = [];
-    const fillers: string[] = [];
-    let silenced: string[] = [];
+    const silenced = (await pool.query<{ id: string }>(
+      `UPDATE tour_availability SET is_cancelled = TRUE
+        WHERE date >= CURRENT_DATE AND COALESCE(is_cancelled, FALSE) = FALSE
+        RETURNING id::text`,
+    )).rows.map((r) => r.id);
+    const open = async (tour: string, inDays: number, origin: string | null) => {
+      const { rows } = await pool.query<{ id: string }>(
+        `INSERT INTO tour_availability (operator_tour_id, date, available_slots, is_cancelled, slots_origin)
+         VALUES ($1, (NOW() AT TIME ZONE 'Asia/Kamchatka')::date + $2::int, 5, FALSE, $3) RETURNING id::text`,
+        [tour, inDays, origin],
+      );
+      added.push(rows[0].id);
+    };
     try {
-      for (let k = 0; k < 10; k++) {
-        const { rows } = await pool.query<{ id: string }>(
-          `INSERT INTO operator_tours (operator_id, title, slug, activity_type, base_price, price_unit,
-                                       min_participants, max_participants, duration_hours, difficulty,
-                                       is_active, is_published)
-           VALUES ($1, $2, $3, 'w2pt_filler', 1000, 'per_person', 1, 10, 8, 'easy', TRUE, TRUE)
-           RETURNING id::text`,
-          [OPERATOR.id, `W2PT чужой ${k}`, `w2pt-filler-${k}`],
-        );
-        fillers.push(rows[0].id);
-        await pool.query(
-          `INSERT INTO tour_availability (operator_tour_id, date, available_slots, is_cancelled)
-           VALUES ($1, CURRENT_DATE, 5, FALSE)`,
-          [rows[0].id],
-        );
+      for (const s of STATES) await open(id[s], 1, s === 'live2' ? 'platform_capacity' : null);
+      await open(id.live, 9, null);
+      const { loadTourCatalogEntries } = await import('@/lib/kuzmich/core');
+      const { turnToursBlock } = await import('@/lib/kuzmich/turn-tours');
+      const { VEDAR_SEATS_TAG } = await import('@/lib/tours/seats-origin');
+      const catalog = await loadTourCatalogEntries();
+      // Чем блок судит о туре — из тех же полей базы, что строка каталога.
+      expect(catalog?.entries.get(id.live)).toMatchObject({ activityType: activity('live'), days: 1 });
+      const line = (block: string, s: State) => block.split('\n').find((l) => l.includes(`"W2PT тур ${s}"`)) ?? '';
+      const onDates = (l: string) => l.split('НА ЭТИ ДАТЫ:')[1] ?? '';
+
+      const tomorrow = await turnToursBlock('что делать завтра?', catalog?.entries ?? null);
+      expect(onDates(line(tomorrow, 'live'))).toContain('свободно 5');
+      expect(onDates(line(tomorrow, 'live')).match(/свободно/g)).toHaveLength(1);
+      expect(onDates(line(tomorrow, 'live2'))).toContain(VEDAR_SEATS_TAG);
+      expect(onDates(line(tomorrow, 'live2'))).not.toMatch(/свободно|\b5\b/);
+      for (const s of ['deleted', 'inactive', 'unpublished'] as const) expect(line(tomorrow, s), `в блоке тур «${s}»`).toBe('');
+
+      // Каталог живёт в памяти до трёх минут: тур, снятый за это время, в нём
+      // ещё есть, и его id доходит до чтения дат. Шлюз стоит и там (23.12).
+      const { loadFreeDatesInWindow } = await import('@/lib/tours/nearest-free-date');
+      const { rows: [{ d: day }] } = await pool.query<{ d: string }>(
+        `SELECT ((NOW() AT TIME ZONE 'Asia/Kamchatka')::date + 1)::text AS d`,
+      );
+      const read = await loadFreeDatesInWindow(STATES.map((s) => id[s]), day, day);
+      expect(read.state).toBe('ok');
+      if (read.state !== 'ok') return;
+      const withDates = STATES.filter((s) => (read.byId.get(id[s]) ?? []).length > 0).sort();
+      expect(withDates).toEqual(['live', 'live2']);
+      const { toursOnStorefront } = await import('@/lib/tours/on-storefront');
+      expect([...(await toursOnStorefront(STATES.map((s) => id[s]))) ?? []].sort()).toEqual([id.live, id.live2].sort());
+
+      // Тот же случай целиком: тур снят, а каталог в памяти его ещё держит.
+      await pool.query('UPDATE operator_tours SET is_published = FALSE WHERE id = $1', [id.live]);
+      try {
+        const stale = await turnToursBlock('что делать завтра?', catalog?.entries ?? null);
+        expect(line(stale, 'live2')).not.toBe('');
+        expect(line(stale, 'live')).toBe('');
+      } finally {
+        await pool.query('UPDATE operator_tours SET is_published = TRUE WHERE id = $1', [id.live]);
       }
-      silenced = (await pool.query<{ id: string }>(
-        `UPDATE tour_availability SET is_cancelled = TRUE
-          WHERE date >= CURRENT_DATE AND is_cancelled = FALSE
-          RETURNING id::text`,
-      )).rows.map((r) => r.id);
-      expect(silenced.length, 'чужие места сцены не погашены').toBeGreaterThanOrEqual(10);
-      for (const s of STATES) {
-        const { rows } = await pool.query<{ id: string }>(
-          `INSERT INTO tour_availability (operator_tour_id, date, available_slots, is_cancelled)
-           VALUES ($1, CURRENT_DATE, 5, FALSE) RETURNING id::text`,
-          [id[s]],
-        );
-        added.push(rows[0].id);
-      }
-      const { searchOperatorAvailability } = await import('@/lib/telegram/operator-availability');
-      const block = await searchOperatorAvailability('свободные места');
-      expect(block).toContain('W2PT тур live —');
-      expect(block).toContain('W2PT тур live2 —');
-      expect(block).not.toContain('W2PT чужой');
-      for (const s of ['deleted', 'inactive', 'unpublished'] as const) {
-        expect(block, `в блоке тур «${s}»`).not.toContain(`W2PT тур ${s} —`);
-      }
+
+      // Через два дня ни у одного из них выезда нет: в «идут» они не попадают.
+      const after = await turnToursBlock('что делать послезавтра?', catalog?.entries ?? null);
+      expect(onDates(line(after, 'live'))).toBe('');
     } finally {
       await pool.query(`DELETE FROM tour_availability WHERE id::text = ANY($1::text[])`, [added]);
       await pool.query(`UPDATE tour_availability SET is_cancelled = FALSE WHERE id::text = ANY($1::text[])`, [silenced]);
-      await pool.query(`DELETE FROM tour_availability WHERE operator_tour_id::text = ANY($1::text[])`, [fillers]);
-      await pool.query(`DELETE FROM operator_tours WHERE id::text = ANY($1::text[])`, [fillers]);
     }
   });
 

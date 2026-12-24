@@ -11,7 +11,8 @@ import { cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import React from 'react';
 import ChatText from '@/components/kuzmich/ChatText';
-import { cleanAIResponse, KUZMICH_SYSTEM } from '@/lib/kuzmich/core';
+import { KUZMICH_SYSTEM } from '@/lib/kuzmich/core';
+import { cleanAIResponse } from '@/lib/kuzmich/clean-answer';
 
 afterEach(() => cleanup());
 
@@ -44,6 +45,16 @@ describe('список в ответе Кузьмича', () => {
     expect(cleanAIResponse('- Однодневные: сплав\n1. Вертолётные: озеро\n**жирное**')).toBe(
       '- Однодневные: сплав\n1. Вертолётные: озеро\nжирное',
     );
+  });
+
+  it('знаки разметки внутри фразы уходят, адреса целы', () => {
+    expect(cleanAIResponse('На 27 декабря `мест` нет, _увы_. Тур стоит ~~9 000~~ <em>8 000</em> ₽.')).toBe('На 27 декабря мест нет, увы. Тур стоит 9 000 8 000 ₽.');
+    const link = 'https://vedarai.ru/catalog/tours/gorelyy_vulkan_1?utm_source=kuzmich&utm_medium=chat';
+    expect(cleanAIResponse(`Тур: ${link}`)).toBe(`Тур: ${link}`);
+    expect(cleanAIResponse('Мест: <u>4</u>, <mark>5</mark> <span class="x">дней</span> <h3>Тур</h3><hr/>')).toBe('Мест: 4, 5 дней Тур');
+    expect(cleanAIResponse('Мест:<br>4<br/>дня')).toBe('Мест:\n4\nдня');
+    expect(cleanAIResponse(`Высота <2000 м, <a href="${link}">тур</a>, <${link}>`)).toBe(`Высота <2000 м, <a href="${link}">тур</a>, <${link}>`);
+    expect(cleanAIResponse(`[Тур](${link}) и [ещё](/routes/a_b_c)`)).toBe(`[Тур](${link}) и [ещё](/routes/a_b_c)`);
   });
 });
 

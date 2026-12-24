@@ -15,6 +15,7 @@ import { accessFailure, operatorAccess } from '@/lib/operators/team-access';
 import { pool } from '@/lib/db-pool';
 import { publicTourSql } from '@/lib/tours/public-visibility';
 import { z } from 'zod';
+import { oneLine } from '@/lib/security/one-line';
 
 export const dynamic = 'force-dynamic';
 
@@ -29,7 +30,7 @@ function generateCode(): string {
 
 const CreateSchema = z.object({
   title:           z.string().max(200).optional(),
-  client_name:     z.string().max(100).optional(),
+  client_name:     z.string().overwrite(oneLine).max(100).optional(),
   client_phone:    z.string().max(30).optional(),
   client_telegram: z.string().max(100).optional(),
   tour_ids:        z.array(z.number().positive()).min(1).max(20),

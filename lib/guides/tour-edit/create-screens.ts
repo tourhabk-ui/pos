@@ -4,7 +4,7 @@
  * человек, экранируется: HTML разбирает мессенджер.
  */
 
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeHtml, escapeLine } from '@/lib/text/escape-html';
 import { cabinetNavRow, type CabinetButton, type CabinetScreen } from '@/lib/chat-cabinet/screens';
 import { cabinetPayload } from '@/lib/chat-cabinet/payload';
 import type { OwnTourDraftInput } from '@/lib/guides/own-tour-create';
@@ -50,7 +50,7 @@ export function createPreviewScreen(args: {
   const lines: Array<string | null> = [
     args.notice ?? null,
     '<b>Новый тур — черновик</b>',
-    `Название: <b>${escapeHtml(v.title)}</b>`,
+    `Название: <b>${escapeLine(v.title)}</b>`,
     `Цена: ${priceWords(v.base_price, v.price_unit ?? 'per_person')}. Группа: ${groupWords(v.max_participants)}.`,
     `Описание: ${escapeHtml(clip(v.description, EXCERPT))}`,
   ];
@@ -83,7 +83,7 @@ export function createIncompleteScreen(args: {
   if (args.missing.length > 0) lines.push(`Не хватает: ${args.missing.map((f) => CREATE_FIELD_LABEL[f]).join(', ')}.`);
   for (const p of args.problems) lines.push(`• ${escapeHtml(p)}`);
   const got: string[] = [];
-  if (args.specs.title) got.push(`название «${escapeHtml(clip(args.specs.title, 80))}»`);
+  if (args.specs.title) got.push(`название «${escapeLine(clip(args.specs.title, 80))}»`);
   if (args.specs.base_price !== undefined) got.push(`цена ${priceWords(args.specs.base_price, args.specs.price_unit ?? 'per_person')}`);
   if (args.specs.max_participants !== undefined) got.push(`группа ${groupWords(args.specs.max_participants)}`);
   if (args.specs.description) got.push(`описание (${args.specs.description.length} знаков)`);
@@ -94,12 +94,12 @@ export function createIncompleteScreen(args: {
 
 /** Тур создан черновиком — дальше гейт тура: опубликовать или чего не хватает. */
 export function createdScreen(args: { tourId: string; title: string; blockers: readonly string[] | null }): CabinetScreen {
-  const lines = [`Создан черновик тура «${escapeHtml(args.title)}». Туристы его пока не видят.`];
+  const lines = [`Создан черновик тура «${escapeLine(args.title)}». Туристы его пока не видят.`];
   const rows: CabinetButton[][] = [];
   if (args.blockers === null) {
     lines.push('Чего не хватает до сайта — не проверилось: база не ответила. Откройте тур — кнопка «На проверку» проверит сама.');
   } else if (args.blockers.length > 0) {
-    lines.push('До сайта не хватает:', ...args.blockers.map((b) => `• ${escapeHtml(publishBlockerLabel(b))}`));
+    lines.push('До сайта не хватает:', ...args.blockers.map((b) => `• ${escapeLine(publishBlockerLabel(b))}`));
   } else {
     lines.push('До сайта всего хватает. Можно дописать программу, что включено и что взять — фразой «<тур>: программа: …», — или сразу отправить на проверку: на сайт тур выйдет после одобрения администратором.');
     rows.push([{ text: 'На проверку', payload: cabinetPayload.tourPublish(args.tourId), intent: 'positive' }]);

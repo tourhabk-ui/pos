@@ -9,6 +9,7 @@ import { sendEmail } from '@/lib/email';
 import { maxSendDm } from '@/lib/notifications/max-channel';
 import { alertDuty, dutyStub, announceClosure } from '@/lib/safety/trip-watch';
 import { escapeHtml } from '@/lib/text/escape-html';
+import { oneLine } from '@/lib/security/one-line';
 import { telegramService } from '@/lib/notifications/telegram';
 import { query } from '@/lib/database';
 import { timingSafeCompare } from '@/lib/security/timing-safe';
@@ -119,7 +120,7 @@ async function notifyContact(reg: RegRow, step: EscalationStep, msg: string): Pr
   // route-escalation: это была единственная полезная часть второго сторожа.
   const email = reg.emergency_contact_email?.trim();
   if (email) {
-    const e = await sendEmail({ to: email, subject: `Ведар: турист ${reg.leader_name} не вернулся к сроку`, text: msg });
+    const e = await sendEmail({ to: email, subject: `Ведар: турист ${oneLine(reg.leader_name)} не вернулся к сроку`, text: msg });
     if (e.success) {
       delivered = true;
       await recordNotification(reg.id, step, 'email', email);
@@ -134,7 +135,7 @@ async function notifyContact(reg: RegRow, step: EscalationStep, msg: string): Pr
   const reason = reasons.join('; ');
   const adminText =
     `ПОЗВОНИТЕ КОНТАКТУ — ${reason}\n` +
-    `${reg.emergency_contact_name}: ${reg.emergency_contact_phone}\n` +
+    `${oneLine(reg.emergency_contact_name)}: ${oneLine(reg.emergency_contact_phone)}\n` +
     sourceNote(reg) + `\n${msg}`;
   // Дежурному — данные только в MAX, в Telegram — заглушка без них
   // (политика конфиденциальности, разд. 5; lib/safety/trip-watch.ts alertDuty).

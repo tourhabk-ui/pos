@@ -14,6 +14,7 @@
  * Цвета — только глобальные токены (+ локальный --radar для зелёной развёртки).
  */
 
+import { isUnnamedRoadClosure, UNNAMED_ROAD_NOTE } from '@/lib/safety/unnamed-road-closure';
 import { requestPosition, geoFailureText, type GeoFailure } from '@/lib/geo/current-position';
 import {
   ACC_META, VOLCANO_STALE_DAYS, volcanoObservationAgeDays, formatObservationAge,
@@ -118,14 +119,14 @@ export { clip };
 
 function magColor(m: number): string {
   if (m >= 6) return 'var(--danger)';
-  if (m >= 4.5) return 'var(--accent)';
+  if (m >= 4.5) return 'var(--level-high)';
   if (m >= 3) return 'var(--warning)';
   return 'var(--ocean)';
 }
 export const SRC_LABEL: Record<string, string> = { kbgsras: 'КБГС РАН', usgs: 'USGS', none: '' };
 
 const LEVEL_COLOR: Record<string, string> = {
-  critical: 'var(--danger)', danger: 'var(--accent)', warning: 'var(--warning)',
+  critical: 'var(--danger)', danger: 'var(--level-high)', warning: 'var(--warning)',
 };
 const KIND_LABEL: Record<string, string> = {
   volcano: 'Вулкан', thermal: 'Термы', quake: 'Сейсмика',
@@ -592,6 +593,7 @@ export function AlertsTicker({ alerts, lines, activeOnly }: { alerts: SafetyAler
       <i className={a.severity >= 2 ? 'sev-hi' : a.severity === 1 ? 'sev-mid' : 'sev-lo'} />
       <span className="atx">
         {a.title}
+        {isUnnamedRoadClosure(a.title) ? <span className="adesc">{UNNAMED_ROAD_NOTE}</span> : null}
         {a.description ? <span className="adesc">{clip(a.description)}</span> : null}
         {/* Основание — документ, по которому закрыли (10.10). Прочитанное со
             снимка помечено: номер на фото бумаги модель может прочесть неточно. */}
@@ -820,6 +822,7 @@ export const LIVE_STATUS_CSS = `
 .kh-live .radar{position:relative;border:1px solid var(--border);border-radius:16px;padding:16px;background:radial-gradient(120% 100% at 50% 0%,color-mix(in srgb,var(--radar) 8%,transparent),transparent 70%)}
 .kh-live .radar .scope{position:relative;width:100%;max-width:300px;margin:0 auto}
 .kh-live .radar .ract{position:absolute;top:8px;right:8px;z-index:2}
+@media (min-width:1024px){.kh-live .radar .scope{max-width:440px}}
 .kh-live .radar .scope svg{width:100%;height:auto;display:block;overflow:visible}
 .kh-live .radar .rn{font:600 8px var(--font-outfit),system-ui,sans-serif;fill:var(--radar);opacity:.8}
 .kh-live .radar .rk{font:500 5.5px var(--fm),ui-monospace,monospace;fill:var(--radar);opacity:.45}

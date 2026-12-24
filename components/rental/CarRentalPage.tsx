@@ -25,12 +25,13 @@ import KuzmichContacts from '@/components/shared/KuzmichContacts';
 import { RentalCompanyCard } from '@/components/rental/RentalCompanyCard';
 import { RENTAL_ORDER_NOTE } from '@/lib/operators/order-note';
 import type { RentalState } from '@/lib/rental/rental-format';
+import { pageContainer } from '@/lib/layout/page-width';
 
 export function CarRentalPage({ rental }: { rental: RentalState }) {
   return (
     <div className="ds-page" style={{ paddingBottom: 96 }}>
       <Header />
-      <main className="mx-auto max-w-2xl px-5 pt-6">
+      <main className={`${pageContainer('showcase')} pt-6`}>
         {/* SOS — в общей шапке (Header, §2), своей копии рядом с заголовком нет. */}
         {/* Шапка — по образцу /transfers: заголовок 28px на телефоне, одна
             строка сути, подробности — только с sm. */}
@@ -59,7 +60,7 @@ export function CarRentalPage({ rental }: { rental: RentalState }) {
             <>
               {/* Правило порядка — словами (§0): по алфавиту, одно для всех. */}
               <p className="text-xs text-[var(--text-muted)] mb-3">{RENTAL_ORDER_NOTE}</p>
-              <div className="flex flex-col gap-4">
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:items-start 2xl:grid-cols-3">
                 {rental.companies.map((c, i) => <RentalCompanyCard key={c.partnerId} company={c} priority={i === 0} />)}
               </div>
             </>
@@ -73,7 +74,7 @@ export function CarRentalPage({ rental }: { rental: RentalState }) {
 
         <section aria-labelledby="how-title" className="mb-10">
           <h2 id="how-title" className="ds-h2 mb-3">Как заказать</h2>
-          <ol className="space-y-2 text-sm text-[var(--text-secondary)] list-decimal pl-5">
+          <ol className="max-w-3xl space-y-2 text-sm text-[var(--text-secondary)] list-decimal pl-5">
             <li>Цена в прайсе — за сутки за машину без водителя, как её записал прокатчик; «от» значит, что точную назовёт он сам.</li>
             <li>Нажмите «Заказать» у машины — откроется заявка на странице прокатчика, машина уже выбрана; укажите даты, имя и телефон.</li>
             <li>Менеджер Ведара подтвердит машину с прокатчиком. Расчёт — напрямую с ним: через платформу машина не оплачивается.</li>

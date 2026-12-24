@@ -39,6 +39,33 @@ const finite = (v: unknown): number | null => {
   return Number.isFinite(n) ? n : null;
 };
 
+/** Маршрут по id (или ark_id: его отдаёт поиск маршрутов) — его записанная точка, а не похожее по имени место. */
+export const MAP_ROUTE_FOCUS_SQL = `
+  SELECT r.id::text AS id, r.title, r.lat::float8 AS lat, r.lng::float8 AS lng
+    FROM v_kamchatka_routes_api r
+   WHERE (r.id::text = $1 OR r.ark_id::text = $1)
+     AND r.is_visible = true
+     AND r.lat IS NOT NULL
+     AND r.lng IS NOT NULL
+   LIMIT 1`;
+
+export async function loadMapRouteFocus(id: string): Promise<MapFocus> {
+  try {
+    const { rows } = await query(MAP_ROUTE_FOCUS_SQL, [id]);
+    const r = rows[0] as Record<string, unknown> | undefined;
+    const lat = finite(r?.lat);
+    const lng = finite(r?.lng);
+    if (!r || typeof r.id !== 'string' || typeof r.title !== 'string' || lat === null || lng === null) {
+      return { state: 'not_found', of: 'route' };
+    }
+    return { state: 'route', route: { id: r.id, title: r.title, lat, lng } };
+  } catch (err) {
+    const code = err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code) : 'unknown';
+    console.error('[map-focus] маршрут по ссылке не загрузился, SQLSTATE', code);
+    return { state: 'failed', of: 'route' };
+  }
+}
+
 export async function loadMapFocus(ref: string): Promise<MapFocus> {
   try {
     const { rows } = await query(MAP_FOCUS_SQL, [ref]);

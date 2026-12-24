@@ -63,7 +63,7 @@ export const PLACE_DESCRIPTION_MIN = 70;
 /** Сколько ближайших мест называть в описании — не больше, чем помещается. */
 const NEARBY_IN_DESCRIPTION = 3;
 
-function nearbyDistance(km: number): string {
+export function nearbyDistance(km: number): string {
   return km < 1 ? 'меньше километра' : `${Math.round(km)} км`;
 }
 

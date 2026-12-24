@@ -299,9 +299,9 @@ export default function VolcanoClient() {
           </section>
 
           {/* ── Состав эволюции (29.08) ── */}
-          <section className="fx-dark-panel rounded-2xl p-5">
+          <section data-theme="dark" className="fx-dark-panel rounded-2xl p-5">
             <div className="flex items-baseline justify-between flex-wrap gap-x-4 gap-y-1 mb-1">
-              <h2 className="ds-h2 fx-dark-panel">Состав эволюции</h2>
+              <h2 className="ds-h2 fx-dark-ink">Состав эволюции</h2>
               <span className="text-xs fx-dark-muted">
                 {data.summary.last_evo_run
                   ? `по последнему прогону · ${fmtTime(data.summary.last_evo_run.created_at)}`
@@ -328,7 +328,7 @@ export default function VolcanoClient() {
                         <XCircle className="w-3.5 h-3.5 fx-dark-danger" />
                       )}
                     </div>
-                    <div className="text-sm font-medium fx-dark-panel">{stage.label}</div>
+                    <div className="text-sm font-medium fx-dark-ink">{stage.label}</div>
                     <div className="text-xs leading-snug fx-dark-muted">{stage.description}</div>
                     <div className="text-[11px] mt-auto pt-1 fx-dark-dim">
                       {status === undefined

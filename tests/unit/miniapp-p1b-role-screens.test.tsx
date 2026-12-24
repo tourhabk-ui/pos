@@ -12,6 +12,8 @@ it('guide guest renders both buttons', async () => {
   expect(container.textContent).toContain('Написать');
   expect(container.textContent).toContain('Позвонить');
   expect(container.querySelector('[data-miniapp-guest]')).not.toBeNull();
+  expect(container.textContent).toContain('Выезды видны после входа');
+  expect(container.textContent).not.toContain('выездов нет');
 });
 
 it('operator ok renders calendar', async () => {
@@ -19,4 +21,13 @@ it('operator ok renders calendar', async () => {
   const { container } = render(<PartnerRoleScreen role="operator" />);
   await waitFor(() => expect(container.querySelector('[data-miniapp-calendar=operator]')).not.toBeNull(), { timeout: 5000 });
   expect(container.querySelector('[data-date="2026-12-25"]')?.getAttribute('data-state')).toBe('closed');
+});
+
+// 23.12: пустой календарь с подписью «Открыт» до входа читался как настоящие даты.
+it.each((['guide', 'operator', 'stay', 'carrier'] as const).flatMap((r) => (['guest', 'not_partner', 'failed'] as const).map((o) => [r, o] as const)))('%s, %s — календаря нет', async (role, outcome) => {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ outcome, role, today: '2026-12-22', month: '2026-12' }), { status: 200 })));
+  const { container } = render(<PartnerRoleScreen role={role} />);
+  await waitFor(() => expect(container.querySelector(`[data-miniapp-guest=${outcome}]`)).not.toBeNull(), { timeout: 5000 });
+  expect(container.querySelector('[data-miniapp-calendar]')).toBeNull();
+  if (role === 'guide') expect(container.textContent).toContain({ guest: 'Выезды видны после входа', not_partner: 'привязан кабинет гида', failed: 'Выезды не загрузились' }[outcome]);
 });

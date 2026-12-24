@@ -98,6 +98,7 @@
  * Сторож — на настоящем PostgreSQL: tests/integration/tour-dates-open.pg.test.ts.
  */
 
+import { oneLine } from '@/lib/security/one-line';
 import type { PoolClient } from 'pg';
 import { pool } from '@/lib/db-pool';
 import { occupiedOnDaySql } from '@/lib/bookings/occupancy';
@@ -565,7 +566,7 @@ export async function openTourDates(input: OpenDatesInput): Promise<OpenDatesRes
 export function tourHiddenText(title: string): string {
   // Включение тура даты само не открывает: обещать «тогда откроются» значило
   // бы сказать то, чего система не сделает (ревью 22.10).
-  return `Тур «${title}» скрыт — туристы его не видят, и даты ему не открыты. ` +
+  return `Тур «${oneLine(title)}» скрыт — туристы его не видят, и даты ему не открыты. ` +
     'Включите его («Показать» в списке туров или «Активен» в карточке тура) и откройте даты ещё раз — ' +
     'сами при включении они не откроются.';
 }

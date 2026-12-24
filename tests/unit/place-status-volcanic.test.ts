@@ -67,7 +67,7 @@ describe('место у вулкана получает его уровень', 
   it('статус спрашивает шкалы и своего вулкана, и привязанного', () => {
     expect(FN).toMatch(/volc_arks AS \(/);
     expect(FN).toMatch(/JOIN place_volcano_links l ON l\.place_id = p\.id::text/);
-    expect(FN).toMatch(/FROM volc_arks va\s+GROUP BY va\.lrs_id/);
+    expect(FN).toMatch(/FROM volc_arks va\s+\) s\s+GROUP BY s\.lrs_id/);
   });
 
   it('радиуса в правиле нет — числа с источником у вулканологов не нашлось', () => {

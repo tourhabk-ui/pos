@@ -28,6 +28,9 @@ export const ZH_WINTER_PATH = '/zh/kamchatka-zimoj';
 /** Безопасность и регистрация в МЧС. Русская пара — /safety. */
 export const ZH_SAFETY_PATH = '/zh/safety';
 
+/** Английская пара /safety (владелец 24.12) — здесь, рядом с остальными парами безопасности. */
+export const EN_SAFETY_PATH = '/en/safety';
+
 /** Язык раздела — тот же, что в hreflang и `lang` у <main>; next.config.js ставит его заголовком. */
 export const ZH_CONTENT_LANGUAGE = 'zh-CN';
 
@@ -50,10 +53,10 @@ export function catalogHreflang(site: string): { ru: string; 'zh-CN': string; 'x
   return { ru: `${root}/catalog`, 'zh-CN': `${root}${ZH_CATALOG_PATH}`, 'x-default': `${root}/catalog` };
 }
 
-/** hreflang безопасности: русская живая страница и китайский разбор. */
-export function safetyHreflang(site: string): { ru: string; 'zh-CN': string; 'x-default': string } {
+/** hreflang безопасности: русская живая страница, английская и китайская. */
+export function safetyHreflang(site: string): { ru: string; en: string; 'zh-CN': string; 'x-default': string } {
   const root = site.replace(/\/+$/, '');
-  return { ru: `${root}/safety`, 'zh-CN': `${root}${ZH_SAFETY_PATH}`, 'x-default': `${root}/safety` };
+  return { ru: `${root}/safety`, en: `${root}${EN_SAFETY_PATH}`, 'zh-CN': `${root}${ZH_SAFETY_PATH}`, 'x-default': `${root}/safety` };
 }
 
 

@@ -2,6 +2,7 @@ import { safeMsg } from '@/lib/errors/sanitize';
 import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/database';
 import { requireAdmin } from '@/lib/auth/middleware';
+import { oneLine } from '@/lib/security/one-line';
 import { z } from 'zod';
 import { adminContactView, websiteWrite } from '@/lib/partners/admin-contact';
 import { isTestProfileNotPublicViolation, TEST_PROFILE_NOT_PUBLIC_TEXT } from '@/lib/partners/test-profile';
@@ -98,7 +99,7 @@ const ALLOWED_CATEGORIES = new Set([
 ]);
 
 const UpdatePartnerSchema = z.object({
-  name: z.string().min(1, 'Название обязательно'),
+  name: z.string().overwrite(oneLine).min(1, 'Название обязательно'),
   category: z.string().optional().default(''),
   description: z.string().optional().default(''),
   shortDescription: z.string().optional().default(''),

@@ -56,6 +56,12 @@ function Availability({ p, glass = false }: { p: Plate; glass?: boolean }) {
   return <>{text}</>;
 }
 
+/** Рассказ начинается теми же словами, что короткая строка. */
+function startsSame(about: string | null | undefined, description: string): boolean {
+  const norm = (s: string) => s.replace(/\s+/g, ' ').trim().slice(0, 40);
+  return !!about && norm(about) === norm(description);
+}
+
 function Featured({ p }: { p: Plate }) {
   const f = plateFacts(p);
   const activity = p.category && p.category !== 'tour' ? activityLabel(p.category) : null;
@@ -65,7 +71,7 @@ function Featured({ p }: { p: Plate }) {
   // через Эскиза: название и цена целиком, раскладка строк ниже не меняется.
   // До md — фото сверху, высота по содержимому; с md — две колонки как раньше.
   return (
-    <article className="group relative grid grid-cols-1 overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--bg-card)] shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:shadow-xl md:min-h-[400px] md:grid-cols-2">
+    <article className="group relative grid grid-cols-1 overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--bg-card)] shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:shadow-xl md:min-h-[400px] md:grid-cols-2 lg:h-full">
       {/* Ссылка на тур — слоем под содержимым, имя оператора — своей ссылкой
           поверх (владелец 13.10): <a> в <a> недопустим. */}
       <Link
@@ -102,7 +108,13 @@ function Featured({ p }: { p: Plate }) {
         <h3 className="font-playfair text-[22px] font-bold leading-[1.15] text-[var(--text-primary)] break-words transition-colors duration-200 group-hover:text-[var(--accent)] md:text-[26px]">
           {p.title}
         </h3>
-        {p.description && <p className="text-sm leading-relaxed text-[var(--text-secondary)] line-clamp-3">{p.description}</p>}
+        {/* Короткой строки у тура нет — description и есть начало рассказа:
+            с md второй раз его не показываем. */}
+        {p.description && <p className={`${startsSame(p.about, p.description) ? 'md:hidden ' : ''}text-sm leading-relaxed text-[var(--text-secondary)] line-clamp-3`}>{p.description}</p>}
+        {/* Рассказ оператора занимает высоту, которую карточке задаёт список
+            рядом (владелец 24.12). В одну колонку, до md, места под него нет;
+            предел строк — чтобы на узком экране карточка не вырастала. */}
+        {p.about && <p className="hidden whitespace-pre-line text-sm leading-relaxed text-[var(--text-primary)] md:line-clamp-[9] lg:line-clamp-[14] xl:line-clamp-[17]">{p.about}</p>}
         {p.cancellationPolicy && (
           <p className="flex items-start gap-2 rounded-lg bg-[var(--bg-primary)] px-3 py-2.5 text-[13px] leading-snug text-[var(--text-primary)]">
             <RotateCcw size={15} className="mt-0.5 flex-shrink-0 text-[var(--ocean)]" aria-hidden />
@@ -282,7 +294,9 @@ export function DeskTours({ plates, transfer = null, stay = null, total, rentalD
 
       {first ? (
         <>
-        <div className="grid grid-cols-1 items-start gap-10 lg:grid-cols-12 lg:gap-14">
+        {/* Крупная карточка — во всю высоту списка рядом: до 23.12 под ней
+            оставалась пустота в треть экрана (сетка на всю ширину). */}
+        <div className="grid grid-cols-1 items-start gap-10 lg:grid-cols-12 lg:items-stretch lg:gap-14">
           <div className="lg:col-span-7"><Featured p={first} /></div>
           <div className="flex flex-col lg:col-span-5">
             {rows.map((p) => (isStayPlate(p) ? <StayRow key={p.id} t={p} /> : isTransferPlate(p) ? <TransferRow key={p.id} t={p} /> : <Row key={p.id} p={p} />))}

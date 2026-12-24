@@ -54,7 +54,7 @@ interface HeaderProps {
   compact?: boolean;
   /**
    * Чистая шапка карточки тура (макет Эскиза v2, слово владельца 12.12): плоская
-   * полоса `--header-bg` (#003580) 52 px, слово «Ведар» рядом со знаком и
+   * полоса `--header-bg` 52 px, слово «Ведар» рядом со знаком и
    * светлая «SOS · 112» (белая, красная обводка, 44 px) на том же месте, что и
    * везде. На телефоне остаются поиск, SOS и «Ещё»: тема, гео и вход живут в
    * «Ещё» (/menu) и на ≥768 px возвращаются в шапку. Без пропа шапка прежняя.
@@ -191,7 +191,7 @@ export function Header({ overPhoto = false, compact = false, flat = false }: Hea
 
   return (
     <header
-      className={compact ? 'wx-header-compact' : undefined}
+      className={`site-header-grid${compact ? ' wx-header-compact' : ''}`}
       data-header-compact={compact ? '' : undefined}
       data-header-flat={flat ? '' : undefined}
       style={{
@@ -234,8 +234,8 @@ export function Header({ overPhoto = false, compact = false, flat = false }: Hea
         alignItems: 'center',
         gap: '8px',
         padding: flat
-          ? 'calc(env(safe-area-inset-top, 0px) + 4px) 12px 4px'
-          : 'calc(env(safe-area-inset-top, 0px) + 10px) 12px 10px',
+          ? 'calc(env(safe-area-inset-top, 0px) + 4px) var(--header-gutter) 4px'
+          : 'calc(env(safe-area-inset-top, 0px) + 10px) var(--header-gutter) 10px',
         fontFamily: FO,
         transition: 'background 0.3s, box-shadow 0.3s',
         // Градиент — только вместе с белыми иконками поверх фото; без фото
@@ -438,7 +438,7 @@ export function Header({ overPhoto = false, compact = false, flat = false }: Hea
         {/* Сплошная красная: на синей шапке контурная SOS не читается (22.10). */}
         {/*
           Единая светлая «SOS · 112» во всех шапках, как в чистой шапке тура
-          #003580 (белая, красная обводка, 44 px): и в плоской, и в обычной,
+          --header-bg (белая, красная обводка, 44 px): и в плоской, и в обычной,
           и поверх фото. Белая непрозрачная заливка читается и на синей шапке,
           и на фото — §2 (непрозрачная SOS) соблюдён. Меняется только вид:
           ссылка /sos и офлайн-ветка EmergencyAction прежние.

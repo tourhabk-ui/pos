@@ -3,7 +3,7 @@
  * из текста плана, и в тексте они — ссылки на свои страницы.
  */
 import { describe, it, expect } from 'vitest';
-import { toursNamedInAnswer, linkNamedTours, NAMED_TOUR_CARDS_MAX } from '@/lib/kuzmich/answer-tour-cards';
+import { toursNamedInAnswer, linkNamedTours, NAMED_TOUR_CARDS_MAX, stillNamed } from '@/lib/kuzmich/answer-tour-cards';
 import { parseTourLines } from '@/lib/agents/eval/commercial-checks';
 
 // Срез витрины в формате get_tours (ID…: "название" …).
@@ -64,6 +64,64 @@ describe('карточки — туры из текста', () => {
       'Всего у неё 16 туров, остальные — про другие места (Мыс Маячный, Халактырский пляж, Долина гейзеров, Горелый, Озеро Толмачёва и т.д.), страница продавца: https://vedarai.ru/operators/mestechko',
     ].join('\n');
     expect(toursNamedInAnswer(answer, u).map((t) => t.id)).toEqual(['51']);
+  });
+
+  // Ответ гостю 22.12: тур назван началом своего названия, и ссылки не было.
+  it('начало названия в кавычках узнаётся, если так начинается один тур; двух и коротких имён — нет', () => {
+    const u = parseTourLines([
+      'ID51: "Дикие термальные источники на вездеходе Sever Truck" — Карымшинские источники тип:jeep_safari 4 ч 12 000 ₽ | Оп: Лагуна Экспедиция',
+      'ID45: "Малкинские дикие горячие источники" — Малки тип:thermal 6 ч 9 000 ₽ | Оп: Лагуна Экспедиция',
+      'ID25: "Дачные источники (Малая Долина гейзеров)" — Дачные тип:jeep_safari 8,5 ч 14 000 ₽ | Оп: Местечко Камчатка',
+      'ID119: "Большие Вулканы Камчатки летом (5 дней)" тип:volcano 5 дней 60 000 ₽ | Оп: Лагуна Экспедиция',
+      'ID120: "Большие Вулканы Камчатки летом (4 дня)" тип:volcano 4 дня 50 000 ₽ | Оп: Лагуна Экспедиция',
+    ].join('\n'));
+    const answer = 'От «Лагуна Экспедиция»: «Дикие термальные источники» и «Малкинские дикие горячие источники».';
+    const named = toursNamedInAnswer(answer, u);
+    expect(named.map((t) => t.id)).toEqual(['51', '45']);
+    expect(linkNamedTours(answer, named.map((t) => ({ ...t, href: `/catalog/tours/${t.id}` })))).toBe(
+      'От «Лагуна Экспедиция»: «[Дикие термальные источники](/catalog/tours/51)» и «[Малкинские дикие горячие источники](/catalog/tours/45)».',
+    );
+    // «Дачные источники» — ещё и место; «Большие Вулканы Камчатки летом» — два тура.
+    expect(toursNamedInAnswer('Съездите на «Дачные источники».', u)).toEqual([]);
+    expect(toursNamedInAnswer('Есть «Большие Вулканы Камчатки летом».', u)).toEqual([]);
+  });
+
+  it('название целиком — этот тур, а не более длинный, что начинается так же (ревью #4531)', () => {
+    const u = parseTourLines([
+      'ID1: "Большие Вулканы Камчатки" тип:volcano 3 дня 40 000 ₽ | Оп: А',
+      'ID2: "Большие Вулканы Камчатки, океан и купание в горячих источниках долины" тип:volcano 5 дней 60 000 ₽ | Оп: Б',
+    ].join('\n'));
+    expect(toursNamedInAnswer('Советую «Большие Вулканы Камчатки».', u).map((t) => t.id)).toEqual(['1']);
+  });
+
+  it('название — целыми словами: «Авиарыбалка» не тур «Рыбалка»', () => {
+    expect(stillNamed('Авиарыбалка в июле.', [{ id: '1', title: 'Рыбалка' }])).toEqual([]);
+    expect(stillNamed('Есть «Рыбалка» в июле.', [{ id: '1', title: 'Рыбалка' }])).toHaveLength(1);
+  });
+
+  it('короткое название внутри длинного — не упоминание; названо отдельно — своя ссылка (ревью #4531)', () => {
+    const u = parseTourLines([
+      'ID1: "Вулканы Камчатки" тип:volcano 1 день 9 000 ₽ | Оп: А',
+      'ID2: "Большие Вулканы Камчатки" тип:volcano 5 дней 50 000 ₽ | Оп: Б',
+    ].join('\n'));
+    expect(toursNamedInAnswer('Советую «Большие Вулканы Камчатки».', u).map((t) => t.id)).toEqual(['2']);
+    const answer = 'Есть «Большие Вулканы Камчатки» и «Вулканы Камчатки».';
+    const named = toursNamedInAnswer(answer, u);
+    expect(named.map((t) => t.id)).toEqual(['2', '1']);
+    expect(linkNamedTours(answer, named.map((t) => ({ ...t, href: `/catalog/tours/${t.id}` })))).toBe(
+      'Есть «[Большие Вулканы Камчатки](/catalog/tours/2)» и «[Вулканы Камчатки](/catalog/tours/1)».',
+    );
+  });
+
+  it('тур узнан по номеру — ссылка не встаёт на название, которое подходит двум турам (ревью #4531)', () => {
+    const u = parseTourLines([
+      'ID1: "Большие Вулканы Камчатки и океанская рыбалка на катере" тип:volcano 5 дней 60 000 ₽ | Оп: А',
+      'ID2: "Большие Вулканы Камчатки и купание в горячих источниках" тип:volcano 4 дня 50 000 ₽ | Оп: Б',
+    ].join('\n'));
+    const answer = 'Есть «Большие Вулканы Камчатки».\nПодойдёт программа на четыре дня (ID2).';
+    const linked = linkNamedTours(answer, toursNamedInAnswer(answer, u).map((t) => ({ ...t, href: `/catalog/tours/${t.id}` })));
+    expect(linked.split('\n')[0]).toBe('Есть «Большие Вулканы Камчатки».');
+    expect(linked.split('\n')[1]).toContain('/catalog/tours/2');
   });
 
   it('ответ без туров — без карточек', () => {

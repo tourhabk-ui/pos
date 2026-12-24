@@ -9,7 +9,7 @@ import { liveActivityLinks, moreTourMeta, moreTourPlates } from '@/lib/home/more
  * вулканов, до Кузьмича (`DeskHelp`). Разбор Эскиза 07.12, вариант A + C:
  * обстановка и табло не сдвигаются, блок ниже них.
  *
- * Текстовые строки без миниатюр: название — ссылка `--accent` (#006CE4),
+ * Текстовые строки без миниатюр: название — ссылка `--accent`,
  * вторая строка «оператор · вид», без цен и размера группы. 1440 — две
  * колонки по две строки, 360/390 — одна колонка, название целиком. Справа —
  * «Все туры (N)» тем же счётчиком, что у «Можно поехать». Ниже — ряд ссылок
@@ -36,7 +36,7 @@ export function DeskMoreTours({ plates, total, byActivity }: {
           <ArrowRight size={18} className="transition-transform duration-200 group-hover:translate-x-1" aria-hidden />
         </Link>
       </div>
-      <ul className="grid grid-cols-1 border-t border-[var(--border)] lg:grid-cols-2 lg:gap-x-14">
+      <ul className="grid grid-cols-1 border-t border-[var(--border)] lg:grid-cols-2 lg:gap-x-14 2xl:grid-cols-4 2xl:gap-x-10">
         {more.map((p) => {
           const meta = moreTourMeta(p);
           return (

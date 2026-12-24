@@ -36,7 +36,7 @@ interface NavItem {
 // в шапке. Профиль и СОС пятыми быть НЕ могут: ЛК только в шапке (§2), СОС
 // только в шапке (#887).
 const ITEMS: NavItem[] = [
-  // Дом — Корякский, домашний вулкан Петропавловска (владелец 04.10).
+  // Дом — камчатский вулкан с дымком (владелец 04.10, форма — 24.12).
   { icon: HomeVolcanoesIcon, label: 'Дом',         href: '/',                    activeOn: ['/'] },
   { icon: Map,        label: 'Карта',       href: '/map',                 activeOn: ['/map'] },
   { icon: Compass,    label: 'Кузьмич',     href: '/kuzmich',             activeOn: ['/kuzmich', '/ai-assistant'] },
@@ -79,11 +79,11 @@ export function activeNavIndex(activePath: string): number {
 }
 
 /**
- * Цвет полосы: #006CE4 на тёмной шапке (#0D1117) читается, а на синей шапке
- * светлой темы (#003580) даёт 2,34:1 — там полоса белая (Эскиз 07.12).
+ * Цвет полосы: #00A8CC на тёмной шапке (#0D1117) читается, а на синей шапке
+ * светлой темы акцент даёт 2,2:1 — там полоса белая (Эскиз 07.12).
  * Светлая тема — `data-theme="light"` и тема по умолчанию (без атрибута).
  */
-export const NAV_PROGRESS_COLOR_DARK = '#006CE4';
+export const NAV_PROGRESS_COLOR_DARK = '#00A8CC';
 export const NAV_PROGRESS_COLOR_LIGHT = '#FFFFFF';
 
 export const NAV_PROGRESS_CSS = `

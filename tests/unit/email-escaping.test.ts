@@ -125,12 +125,4 @@ describe('прочие находки судьи', () => {
     const SRC = readFileSync(join(process.cwd(), 'lib/analytics/lead-tracking.ts'), 'utf8');
     expect(SRC).toMatch(/NODE_ENV !== 'production'/);
   });
-
-  it('разбор ленты операторов идёт водопадом, а не единственной моделью', () => {
-    // Прямой вызов без фолбэка ронял разбор источника целиком.
-    const SRC = readFileSync(join(process.cwd(), 'lib/agents/execution/handlers/operator-outreach-executor.ts'), 'utf8');
-    expect(SRC).not.toMatch(/callAIWithModelDirect/);
-    expect(SRC).toMatch(/callAIFast\(messages\)/);
-    expect(SRC).toMatch(/isWaterfallErrorResponse/);
-  });
 });

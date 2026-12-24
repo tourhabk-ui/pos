@@ -30,6 +30,9 @@ import { ownPlacePhoto } from '@/lib/images/own-image-url';
 import { zhPlaceAlternatePath } from '@/lib/zh/content';
 import { loadPlaceTours, goesToPlace } from '@/lib/places/place-tours';
 import { loadPlaceTripsterBlock } from '@/lib/integrations/tripster-place-block';
+import { placeVideo } from '@/lib/media/place-videos';
+import { videoSrc } from '@/lib/media/video-url';
+import { placeVideoJsonLd } from '@/lib/seo/place-video-jsonld';
 import { loadPlaceSutochnoBlock } from '@/lib/lodging/place-nearby-data';
 import { operatorToursItemListJsonLd, tripsterItemListJsonLd } from '@/lib/integrations/tripster-place-jsonld';
 
@@ -405,6 +408,14 @@ export default async function PlaceDetailPage({ params }: Props) {
   const tripsterLd = tripsterItemListJsonLd(tripster);
   const operatorToursLd = initialPlace?.toursState === 'failed' ? null : operatorToursItemListJsonLd(initialPlace?.tours, initialPlace?.toursDay ?? undefined);
 
+  const clip = placeVideo(canonicalId);
+  const video = clip && { ...clip, url: videoSrc(clip.url), poster: videoSrc(clip.poster) };
+  // Ролик — в разметку только вместе с TouristAttraction: без записи места
+  // узлу VideoObject не к чему относиться.
+  const videoLd = video && jsonLd
+    ? placeVideoJsonLd(video, { name: jsonLd.name as string, url: `${BASE}/places/${canonicalId}` }, BASE)
+    : null;
+
   return (
     <>
       {jsonLd && (
@@ -414,10 +425,11 @@ export default async function PlaceDetailPage({ params }: Props) {
       {breadcrumbItems && <BreadcrumbJsonLd items={breadcrumbItems} />}
       {tripsterLd && <JsonLd data={tripsterLd} />}
       {operatorToursLd && <JsonLd data={operatorToursLd} />}
+      {videoLd && <JsonLd data={videoLd} />}
       {/* Карточка v2 (макет Эскиза, слово владельца 12.12): текст посадочной и
           перекрёстная ссылка — внутри <main> карточки. Нижней полосы SOS нет:
           «SOS · 112» несёт шапка (владелец 12.12: «сос дублируеться»). */}
-      <PlaceDetailClient id={arkId} slug={canonicalId} initialPlace={initialPlace} landingHeading={landing?.h1 ?? null} closure={placeClosure(canonicalId)} leadAnswer={leadAnswer} mapNote={mapNote} mapRef={canonicalId} tripster={tripster} sutochnoLodging={sutochnoLodging}>
+      <PlaceDetailClient id={arkId} slug={canonicalId} initialPlace={initialPlace} landingHeading={landing?.h1 ?? null} closure={placeClosure(canonicalId)} leadAnswer={leadAnswer} mapNote={mapNote} mapRef={canonicalId} tripster={tripster} sutochnoLodging={sutochnoLodging} video={video}>
         {landing && (
           <div className={`${pageContainer('reading')} pb-10`}>
             <LandingContent landing={landing} tours={landingTours} showH1={false} />

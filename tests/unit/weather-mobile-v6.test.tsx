@@ -511,7 +511,7 @@ describe('v6: стекло, шрифты, тема, фото шапки', () => 
 
   it('темы: светлая по умолчанию (:root без data-theme), тёмная — по data-theme="dark"; prefers-color-scheme не читается', () => {
     const css = v6Rules();
-    expect(css).toMatch(/:root \.wx-scene\.wx6 \{\s*--w6-bg: #F5F5F5;/);
+    expect(css).toMatch(/:root \.wx-scene\.wx6 \{\s*--w6-bg: #F7F6F3;/);
     expect(css).toMatch(/:root\[data-theme="dark"\] \.wx-scene\.wx6 \{\s*--w6-bg: #253351;/);
     expect(css).not.toContain('prefers-color-scheme');
     expect(read('lib/theme.ts')).toContain("DEFAULT_THEME: Theme = 'light'");

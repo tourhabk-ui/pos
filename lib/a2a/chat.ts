@@ -22,6 +22,7 @@ import { agentOffTopic, offTopicReply } from '@/lib/kuzmich/agent-off-topic';
 import { agentHandshake, handshakeReply } from '@/lib/kuzmich/agent-handshake';
 import { aiChatAgentLoop, KUZMICH_SYSTEM, isAIErrorResponse, kuzmichTurnFacts, kuzmichSystemContent } from '@/lib/kuzmich/core';
 import { finishKuzmichAnswer } from '@/lib/kuzmich/answer-guards';
+import { cleanAIResponse } from '@/lib/kuzmich/clean-answer';
 import { withUntrustedRun } from '@/lib/ai/untrusted';
 import { assertDailyLlmBudget, isDailyBudgetStopped, KUZMICH_DAILY_REST_TEXT } from '@/lib/ai/daily-spend-gate';
 import { MAX_MESSAGE_CHARS, trimHistory } from '@/lib/ai/anon-chat-guard';
@@ -169,7 +170,7 @@ export async function answerAgentMessage(
 
   const finished = finishKuzmichAnswer({
     surface: 'a2a',
-    answer,
+    answer: cleanAIResponse(answer),
     question: text,
     toolRuns,
     context: guardContext,

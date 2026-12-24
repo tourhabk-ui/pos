@@ -24,6 +24,7 @@
 
 import { kamchatkaDayStart } from '@/lib/analytics/kamchatka-day';
 import { VERIFIED_REGIONAL } from '@/lib/safety/emergency-numbers';
+import { oneLine } from '@/lib/security/one-line';
 
 export type TripKind = 'day' | 'multi';
 
@@ -246,11 +247,25 @@ export function formatKamchatkaTime(date: Date): string {
   return `${dd}.${mm} ${hh}:${mi} (камч.)`;
 }
 
+/**
+ * Имена, название и телефоны — одной строкой (lib/security/one-line): перенос в
+ * названии маршрута дописал бы в тревогу свою строку «Экстренный контакт: …», и
+ * позвонили бы не туда. Приводится здесь, а не только в форме: записи, сделанные
+ * до этого правила, лежат в базе как есть.
+ */
 export function buildEscalationMessage(
-  input: EscalationMessageInput,
+  raw: EscalationMessageInput,
   step: EscalationStep,
   hoursOverdue: number,
 ): string {
+  const input: EscalationMessageInput = {
+    ...raw,
+    routeName: oneLine(raw.routeName),
+    leaderName: oneLine(raw.leaderName),
+    leaderPhone: oneLine(raw.leaderPhone),
+    emergencyContactName: oneLine(raw.emergencyContactName),
+    emergencyContactPhone: oneLine(raw.emergencyContactPhone),
+  };
   const hours = hoursOverdue.toFixed(1);
   const groupLine = input.groupSize ? `Людей в группе: ${input.groupSize}.\n` : '';
   const confirmLine =
@@ -329,11 +344,12 @@ export function buildTouristWakeMessage(input: {
   contactByDuty: boolean;
 }): string {
   const h = Math.max(1, Math.round(input.hoursUntilContact));
+  const contactName = oneLine(input.contactName);
   const next = input.contactByDuty
-    ? `дежурный Ведара позвонит ${input.contactName}`
-    : `я сообщу ${input.contactName}`;
+    ? `дежурный Ведара позвонит ${contactName}`
+    : `я сообщу ${contactName}`;
   return [
-    `Вы не отметились: контроль «${input.routeName}» ждал вас к ${formatKamchatkaTime(input.controlTime)}.`,
+    `Вы не отметились: контроль «${oneLine(input.routeName)}» ждал вас к ${formatKamchatkaTime(input.controlTime)}.`,
     '',
     'Вернулись — напишите «вернулся».',
     // Новый срок — лучший ответ: с ним лестница начинается заново с вопроса

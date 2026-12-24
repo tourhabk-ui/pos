@@ -41,7 +41,7 @@ export const metadata: Metadata = {
 
 const LEVEL_COLOR: Record<VolcanoLine['level'], string> = {
   red: 'var(--danger)',
-  orange: 'var(--accent)',
+  orange: 'var(--level-high)',
   yellow: 'var(--warning)',
 };
 

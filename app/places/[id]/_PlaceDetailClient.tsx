@@ -18,9 +18,11 @@ import { HazardPhraseList } from '@/components/shared/HazardBadgeStrip';
 import { hasVolcanoCamera, VOLCANO_CAMERAS_URL, VOLCANO_CAMERAS_SOURCE } from '@/lib/safety/volcano-cameras';
 import { isMchsTop16Slug, mchsTop16PlaceLine } from '@/lib/mchs-top16';
 import PlaceCoordSource from '@/components/places/PlaceCoordSource';
+import PlaceWithdrawnNote from '@/components/places/PlaceWithdrawnNote';
 import { distanceToCity } from '@/lib/places/distance-to-city';
 import { useCatalogReturnHref } from '@/hooks/use-catalog-return';
 import { composeAccessText } from '@/lib/places/access-text';
+import { placeFactLead } from '@/lib/places/fact-lead';
 import PlaceLinkedText from '@/components/places/PlaceLinkedText';
 import { PLACE_PHOTO_UPLOAD_ANCHOR } from '@/components/places/AddPhotoLink';
 import PhotoCredit, { creditFor, creditLine } from '@/components/places/PhotoCredit';
@@ -33,7 +35,9 @@ import { PLACE_SAFETY_ANCHOR } from '@/components/places/place-now-line';
 import { PLACE_ABOUT_ANCHOR, PLACE_NEXT_ANCHOR, PLACE_FAQ_ANCHOR } from '@/components/places/place-section-tabs';
 import PlaceSafetyContacts, { placeContacts } from '@/components/places/PlaceSafetyContacts';
 import PlaceClosureBlock from '@/components/places/PlaceClosureBlock';
-import { locationTypeLabel } from '@/lib/places/location-types';
+import { locationTypeLabel, locationTypeLabelLower } from '@/lib/places/location-types';
+import type { PlaceVideo } from '@/lib/media/place-videos';
+import { PlaceVideoClip } from '@/components/places/PlaceVideoClip';
 import { routeSlugPath } from '@/lib/routes/url-slug';
 import { routeDifficultyLabel } from '@/lib/places/zone-labels';
 import { offerOrderDay } from '@/lib/tours/offer-order';
@@ -53,7 +57,7 @@ import type { PlaceLodgingBlockData } from '@/lib/lodging/place-nearby';
  * КАРТОЧКА МЕСТА v2 — ПЯТЬ ЧИСТЫХ БЛОКОВ (макет Эскиза 04-place-stalo,
  * слово владельца 12.12.2026: «да»).
  *
- *  1. Первый экран: плоская шапка #003580 с «SOS · 112», снимок ~150 px с
+ *  1. Первый экран: плоская шапка --header-bg с «SOS · 112», снимок ~150 px с
  *     одной подписью автора, крошки, H1, строка фактов, красный блок закрытия
  *     (только у закрытого места), три кнопки по 44 px и 3–4 заполненных факта.
  *  2. «О месте и как добраться» — один текст, без опасностей.
@@ -105,13 +109,21 @@ function Skeleton() {
   return (
     <div className="animate-pulse">
       <div aria-hidden style={{ height: FLAT_HEADER_SPACER }} />
-      <div className="w-full bg-[var(--bg-hover)] h-[150px]" />
-      <div className="mx-auto w-full max-w-3xl px-4 pt-4 space-y-3">
-        <div className="h-4 bg-[var(--bg-hover)] rounded w-32" />
-        <div className="h-7 bg-[var(--bg-hover)] rounded-lg w-3/4" />
-        <div className="h-4 bg-[var(--bg-hover)] rounded w-1/2" />
-        <div className="flex gap-2 pt-2">
-          {[1,2,3].map(i => <div key={i} className="h-11 bg-[var(--bg-hover)] rounded-[10px] flex-1" />)}
+      {/* Порядок загруженной карточки: название, снимок, действия — слева; разделы с lg — справа. */}
+      <div className="mx-auto w-full max-w-3xl lg:grid lg:max-w-[1920px] lg:grid-cols-2 lg:items-start lg:px-2 xl:px-4 2xl:px-6">
+        <div className="min-w-0">
+          <div className="space-y-3 px-4 pb-[14px] pt-3">
+            <div className="h-4 bg-[var(--bg-hover)] rounded w-32" />
+            <div className="h-7 bg-[var(--bg-hover)] rounded-lg w-3/4" />
+            <div className="h-4 bg-[var(--bg-hover)] rounded w-1/2" />
+          </div>
+          <div className="h-[150px] bg-[var(--bg-hover)] lg:mx-4 lg:h-[300px] lg:rounded-xl xl:h-[420px]" />
+          <div className="flex gap-2 px-4 pt-4">
+            {[1,2,3].map(i => <div key={i} className="h-11 bg-[var(--bg-hover)] rounded-[10px] flex-1" />)}
+          </div>
+        </div>
+        <div className="hidden space-y-3 px-4 pt-3 lg:block">
+          {[1,2,3].map(i => <div key={i} className="h-28 rounded-xl bg-[var(--bg-hover)]" />)}
         </div>
       </div>
     </div>
@@ -232,7 +244,7 @@ export function placeFirstFacts(place: Pick<PlaceData, 'id' | 'safety' | 'volcan
  * заголовок посадочной, тот же, что Article.headline; шаблонные «Вопросы и
  * ответы» тогда не рисуются: FAQPage один — из текста посадочной (Сыщик 21.11).
  */
-export default function PlaceDetailClient({ id, slug = null, initialPlace = null, landingHeading = null, closure = null, leadAnswer = null, mapNote = null, mapRef = null, tripster = null, sutochnoLodging = null, children = null }: { children?: React.ReactNode; id: string; slug?: string | null; initialPlace?: PlaceData | null; landingHeading?: string | null; closure?: RouteClosure | null; leadAnswer?: PlaceSearchMeta['leadAnswer'] | null; mapNote?: PlaceSearchMeta['mapNote'] | null; mapRef?: string | null; tripster?: PlaceTripsterBlockData | null; sutochnoLodging?: PlaceLodgingBlockData | null }) {
+export default function PlaceDetailClient({ id, slug = null, initialPlace = null, landingHeading = null, closure = null, leadAnswer = null, mapNote = null, mapRef = null, tripster = null, sutochnoLodging = null, video = null, children = null }: { children?: React.ReactNode; id: string; slug?: string | null; initialPlace?: PlaceData | null; landingHeading?: string | null; closure?: RouteClosure | null; leadAnswer?: PlaceSearchMeta['leadAnswer'] | null; mapNote?: PlaceSearchMeta['mapNote'] | null; mapRef?: string | null; tripster?: PlaceTripsterBlockData | null; sutochnoLodging?: PlaceLodgingBlockData | null; video?: PlaceVideo | null }) {
   // Ссылка «назад» — в тот список, откуда пришли (страница, фильтры), не в голый раздел.
   // Только список мест: «← Все места» ведёт на /places, а не в каталог маршрутов (v2.1).
   const savedCatalogHref = useCatalogReturnHref('/places');
@@ -361,11 +373,10 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
 
   const hazards = place.safety.hazardTypes.slice(0, 3);
   const contacts = placeContacts(place.safety);
-  const hideWithdrawnBanner = Boolean(landingHeading);
 
   // У закрытого места текст подъезда не зовёт на маршрут «лёгким»: маршруты
   // остаются ссылками в блоке 4, а не советом в описании.
-  const accessText = composeAccessText({
+  const accessSentences = composeAccessText({
     name: place.name,
     lat: place.lat,
     lng: place.lng,
@@ -377,7 +388,20 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
     registrationRequired: place.safety.registrationRequired,
     eco: place.eco ? { zone: place.eco.zone, permitRequired: place.eco.permitRequired } : null,
     toursCount: place.tours.length,
-  }).join(' ');
+  });
+  // Описания нет — раздел открывают факты о месте, а не слова об убранном тексте.
+  // У места с посадочной вводный текст свой.
+  const hasText = Boolean(place.essence?.trim() || place.description?.trim());
+  const factLead = !hasText && !landingHeading ? placeFactLead({
+    name: place.name,
+    typeLabel: locationTypeLabelLower(place.locationType, 'место'),
+    altitudeM: place.safety.altitudeM,
+    coordGuessed: place.coordSource === 'geocoded' || place.coordSource === 'placeholder',
+    nearby: place.nearby,
+    access: accessSentences,
+  }) : null;
+  const accessText = (factLead?.access ?? accessSentences).join(' ');
+  const showWithdrawnNote = Boolean(place.descriptionWithdrawn) && !hasText && !landingHeading;
 
   // Блок 4: маршруты через место, в окрестностях, туры и соседние места.
   // Род связи (§4.1): «через место» — только размеченные точкой пути;
@@ -428,13 +452,13 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
       <div aria-hidden style={{ height: FLAT_HEADER_SPACER }} />
       <OfflineGPSBanner />
 
-      <main id={PLACE_MAIN_ID} tabIndex={-1} data-place-v2 className="mx-auto w-full max-w-3xl scroll-mt-[calc(env(safe-area-inset-top,0px)+60px)] pb-24 outline-none md:pb-12">
+      <main id={PLACE_MAIN_ID} tabIndex={-1} data-place-v2 className="mx-auto w-full max-w-3xl lg:grid lg:max-w-[1920px] lg:grid-cols-2 lg:items-start lg:px-2 xl:px-4 2xl:px-6 scroll-mt-[calc(env(safe-area-inset-top,0px)+60px)] pb-24 outline-none md:pb-12">
 
         {/* ═══ 1. ПЕРВЫЙ ЭКРАН ═══ */}
-        <div data-place-block="first-screen">
+        <div data-place-block="first-screen" className="min-w-0">
           {/* Порядок первого экрана (слово владельца 19.12: «шапка / название места /
               Фото / а потом все остальное»): крошки, H1 и расстояние — над снимком. */}
-          <div className="border-b border-[var(--border)] bg-[var(--bg-card)] px-4 pb-[14px] pt-3">
+          <div className="border-b border-[var(--border)] bg-[var(--bg-card)] px-4 pb-[14px] pt-3 lg:border-b-0 lg:bg-transparent">
             {/* Хлебные крошки — настоящими ссылками (Сыщик); BreadcrumbList — в page.tsx. */}
             <nav aria-label="Хлебные крошки" className="mb-1.5 text-[13px] text-[var(--text-secondary)]" data-place-breadcrumbs>
               <Link href="/" className="hover:underline">Главная</Link>
@@ -455,6 +479,7 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
             )}
           </div>
 
+          <div className="lg:mx-4 lg:overflow-hidden lg:rounded-xl">
           <PlaceHero
             compact
             photoAltEmptyFor={placeFirst ? (src: string) => (place.photoCredits?.[src] ?? '').trim().toLowerCase() === 'владелец платформы' : undefined}
@@ -474,6 +499,7 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
             captionFor={(src) => { const c = creditFor(src, place.photoCredits, place.photoRights, place.photoAttribution, isHeroPhoto); return placeFirst && ((place.photoCredits?.[src] ?? c?.author ?? '').trim().toLowerCase() === 'владелец платформы') ? null : creditLine(c); }}
             toursBadge={toursBadge}
           />
+          </div>
 
           {/* Красный блок — только у закрытого места; статус без запрета — спокойной плашкой. */}
           {/* Административное закрытие (is_open = false) — всегда, даже рядом с записью «статус места». */}
@@ -554,7 +580,7 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
                     <span className={kvert ? 'min-w-0 whitespace-nowrap' : 'min-w-0 break-words'}>{f.label}</span>
                   </dt>
                   <dd className="inline-flex min-w-0 items-center justify-center gap-0.5 whitespace-nowrap text-[13px] font-semibold leading-[18px] text-[var(--text-primary)]">
-                    {Icon && <Icon className="h-4 w-4 shrink-0 text-[#006CE4]" aria-hidden strokeWidth={2} />}
+                    {Icon && <Icon className="h-4 w-4 shrink-0 text-[var(--accent)]" aria-hidden strokeWidth={2} />}
                     <span className="whitespace-nowrap">{f.value}</span>
                   </dd>
                 </>
@@ -586,6 +612,10 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
           )}
         </div>
 
+        {/* С lg (23.12, сетка на всю ширину): первый экран — левая половина, разделы —
+            правая; с 2xl разделы встают в два столбца. Порядок в HTML прежний. */}
+        <div className="min-w-0 2xl:grid 2xl:grid-cols-2 2xl:items-start">
+        <div className="min-w-0">
         {/* ═══ 2. О МЕСТЕ И КАК ДОБРАТЬСЯ ═══ */}
         <Block title="О месте и как добраться" id={PLACE_ABOUT_ANCHOR} testId="about">
           {/* Цель кнопки «Навигатор»: свой расчёт пути (владелец 07.09, 13.09).
@@ -599,12 +629,13 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
             essence={place.essence}
             description={place.description}
             descriptionSource={place.descriptionSource}
-            descriptionWithdrawn={place.descriptionWithdrawn}
-            hideWithdrawnBanner={hideWithdrawnBanner}
             byModel={place.descriptionByModel}
             impression={place.descriptionImpression}
             placeId={place.id}
           />
+          {factLead?.lead && (
+            <p className="text-[15px] leading-relaxed text-[var(--text-primary)] break-words" data-place-fact-lead>{factLead.lead}</p>
+          )}
           {accessText && (
             <p className="text-[15px] leading-relaxed text-[var(--text-secondary)] break-words" data-place-access><PlaceLinkedText text={accessText} /></p>
           )}
@@ -643,8 +674,18 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
             Пройти сюда с компасом и GPS
           </a>
           <PlaceCoordSource source={place.coordSource} />
+          {showWithdrawnNote && <PlaceWithdrawnNote />}
           {placeFirst && <AvachHowAndWhen />}
         </Block>
+
+        {video && (
+          <Block title="Видео с места" id="video" testId="video">
+            {/* Вертикальный кадр во всю колонку на компьютере занял бы экран целиком; горизонтальный — нет. */}
+            <div className={video.wide ? 'w-full' : 'mx-auto w-full max-w-[320px]'}>
+              <PlaceVideoClip video={video} name={place.name} />
+            </div>
+          </Block>
+        )}
 
         {placeFirst && showTours && (
           <div className="mx-4 mt-3 rounded-xl border border-[var(--border)] bg-[var(--bg-card)] px-4 py-4">
@@ -753,6 +794,8 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
         )}
 
         {placeFirst && <AvachQuieter />}
+        </div>
+        <div className="min-w-0">
 
         {/* Экскурсии на Tripster — отдельная карточка после «Маршруты и места рядом»,
             перед «Вопросы и ответы» (макет Эскиза, слово владельца 18.12 «Да, одобряю
@@ -834,6 +877,8 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
         {/* Карточка MAX — последним блоком карточки места (одобрено владельцем 21.12). */}
         <div className="mx-4 mt-6">
           <MaxPromoCard section="place" />
+        </div>
+        </div>
         </div>
       </main>
     </>

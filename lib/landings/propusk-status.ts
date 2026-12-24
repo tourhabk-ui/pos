@@ -12,6 +12,7 @@ import { weatherPlaceBySlug } from '@/lib/weather/places';
 import { getCurrentSafetyStatus, type CurrentSafetyStatus } from '@/lib/safety/current-status';
 import { placeClosure, routeClosure, type RouteClosure } from '@/lib/routes/closures';
 import { latestSnapshotIso } from '@/lib/seo/live-page-jsonld';
+import { liveDataNote, type LandingLiveData } from '@/lib/landings/live-data-note';
 import { recordDateIso } from '@/lib/seo/record-modified';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 
@@ -39,6 +40,8 @@ export interface PropuskStatus {
   parkSafety: PropuskParkSafetySummary;
   weather: PropuskWeatherSummary;
   dateModified: string;
+  /** Живые источники, которые ответили, и их время; null — ни один. */
+  liveData: LandingLiveData | null;
 }
 
 function formatTemp(n: number): string {
@@ -139,6 +142,10 @@ export function buildPropuskStatus(opts: {
     parkSafety,
     weather,
     dateModified,
+    liveData: liveDataNote([
+      { name: 'погода', at: weather.fetchedAt },
+      { name: 'сводка МЧС', at: opts.safety?.dataUpdatedAt ?? null },
+    ]),
   };
 }
 

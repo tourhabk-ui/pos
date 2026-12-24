@@ -16,7 +16,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { NextRequest } from 'next/server';
 
 const {
-  dbQuery, toolsWaterfall, textWaterfall, directCall, grade, recordAnswer, recordReview, getUser,
+  dbQuery, toolsWaterfall, textWaterfall, directCall, grade, recordAnswer, recordReview, getUser, detailedWaterfall,
 } = vi.hoisted(() => ({
   dbQuery: vi.fn(),
   toolsWaterfall: vi.fn(),
@@ -26,6 +26,7 @@ const {
   recordAnswer: vi.fn(),
   recordReview: vi.fn(),
   getUser: vi.fn(),
+  detailedWaterfall: vi.fn(),
 }));
 
 vi.mock('@/lib/database', () => ({ query: dbQuery }));
@@ -34,6 +35,7 @@ vi.mock('@/lib/ai/providers', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/ai/providers')>()),
   callToolsWaterfall: toolsWaterfall,
   callAIWaterfallOrNull: textWaterfall,
+  callAIWaterfallDetailed: detailedWaterfall,
   callAIWithModelDirect: directCall,
 }));
 vi.mock('@/lib/ai/provider-config', async (importOriginal) => ({
@@ -285,5 +287,48 @@ describe('ссылка на Ведар из ответа Кузьмича: ме�
       expect(text, name).toContain('https://vedarai.ru/places/avacha-pass');
       expect(text, name).not.toContain('utm_source');
     }
+  });
+});
+
+/**
+ * Запасной ответ (цикл не ответил) в мессенджере: каталог лежит в его промпте,
+ * а журнала инструментов нет. До 23.12 цена вырезалась всегда, даже дословная.
+ */
+describe('запасной ответ: цена — только названного тура и только из каталога', () => {
+  const tour = (id: number, title: string, price: string) => ({
+    id, title, base_price: price, price_unit: 'per_person', multi_day_count: null, activity_type: 'thermal',
+    max_participants: 8, min_participants: null, group_size_unlimited: null, location_name: 'Малки', duration_type: 'day',
+    duration_hours: '6', season_start: null, season_end: null, available_slots: 0, vedar_seats: false, next_available_date: null,
+    any_day_open: false, short_description: null, has_schedule: false, has_details: false, operator_name: 'Лагуна Экспедиция',
+    operator_legal_name: null, operator_id: 'op-1', description: null, program_text: null, main_place_name: null, main_place_type: null,
+  });
+  async function say(answer: string, by: 'backup' | 'loop' = 'backup'): Promise<string> {
+    const rows = [tour(45, 'Малкинские дикие горячие источники', '9000.00'), tour(51, 'Дикие термальные источники на вездеходе', '12000.00'),
+      { ...tour(63, 'Рыбалка на реке Большой', '56000.00'), price_unit: 'per_tour', activity_type: 'fishing' }];
+    dbQuery.mockImplementation(async (sql: string) => (/program_text/.test(sql) ? { rows } : { rows: [] }));
+    toolsWaterfall.mockResolvedValue(by === 'loop' ? { content: answer, tool_calls: [], provider: 'test' } : null);
+    detailedWaterfall.mockResolvedValue({ text: answer, provider: 'test', tier: 1, failed: false });
+    const reply = vi.fn();
+    await aiChat({ chatId: 301, text: 'Горячие источники на выходные', mode: 'kuzmich', reply, platform: 'tg' });
+    return field(reply.mock.calls.at(-1)?.[1] as string | undefined, 'telegram');
+  }
+
+  it('цена за группу и её оценка на человека — обе из каталога, строка остаётся (ревью #4531)', async () => {
+    const said = 'Есть «Рыбалка на реке Большой» — 56 000 ₽ за группу до 8 чел., при полной группе ≈ 7 000 ₽/чел.';
+    expect(await say(said)).toContain('56 000 ₽ за группу до 8 чел., при полной группе ≈ 7 000 ₽');
+    expect(await say(said.replace('7 000', '6 000'))).not.toContain('≈ 6 000');
+    // Оценка при полной группе — не цена с человека, цена за группу — тоже.
+    expect(await say('Есть «Рыбалка на реке Большой» — 7 000 ₽ с человека.')).not.toContain('7 000');
+    expect(await say('Есть «Рыбалка на реке Большой» — 56 000 ₽ за человека.')).not.toContain('56 000');
+  });
+
+  it('дословная цена остаётся, цена соседнего тура — нет', async () => {
+    expect(await say('Есть «Малкинские дикие горячие источники» — 9 000 ₽ за человека.')).toContain('9 000 ₽');
+    expect(await say('Есть «Малкинские дикие горячие источники» — 12 000 ₽ за человека.')).not.toContain('12 000 ₽');
+  });
+
+  it('ответил цикл, инструмента не звал — правило то же', async () => {
+    expect(await say('Есть «Малкинские дикие горячие источники» — 9 000 ₽ за человека.', 'loop')).toContain('9 000 ₽');
+    expect(await say('Есть «Малкинские дикие горячие источники» — 7 500 ₽ за человека.', 'loop')).not.toContain('7 500 ₽');
   });
 });

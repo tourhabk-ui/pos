@@ -69,7 +69,7 @@ describe('страница тура: блок «Спросить Кузьмич�
     render(<TourKuzmichAsk tourId={88} title="Дикие термальные источники" />);
     expect(startOf('Telegram')).toBe('tour_88');
     expect(startOf('MAX')).toBe('tour_88');
-    expect(screen.getByRole('link', { name: 'Спросить Кузьмича' }).getAttribute('href'))
+    expect(screen.getByRole('link', { name: 'Чат: спросить Кузьмича' }).getAttribute('href'))
       .toBe(kuzmichAskHref(tourAskQuestion('Дикие термальные источники')));
     // Новой видимой кнопки нет: те же три.
     expect(screen.getAllByRole('link')).toHaveLength(3);

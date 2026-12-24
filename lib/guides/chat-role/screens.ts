@@ -12,7 +12,7 @@
  * разбирает мессенджер.
  */
 
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeHtml, escapeLine } from '@/lib/text/escape-html';
 import { cabinetNavRows, type CabinetButton, type CabinetChannel, type CabinetScreen } from '@/lib/chat-cabinet/screens';
 import { cabinetPayload, SCHEDULE_MAX_PAGE } from '@/lib/chat-cabinet/payload';
 import { ruShort } from '@/lib/analytics/kamchatka-day';
@@ -76,8 +76,8 @@ export function reviewsScreen(args: { reviews: readonly ChatReview[]; total: num
   lines.push(`Всего: ${total}. На этой странице без ответа: ${unanswered}.`);
   reviews.forEach((r, i) => {
     const n = page * REVIEWS_PAGE_SIZE + i + 1;
-    const who = args.channel === 'max' ? ` · ${escapeHtml(r.author)}` : '';
-    const text = r.comment ? ` — «${escapeHtml(clip(r.comment.replace(/\s+/g, ' '), LIST_COMMENT_MAX))}»` : '';
+    const who = args.channel === 'max' ? ` · ${escapeLine(r.author)}` : '';
+    const text = r.comment ? ` — «${escapeLine(clip(r.comment.replace(/\s+/g, ' '), LIST_COMMENT_MAX))}»` : '';
     lines.push(`${n}. ${ruShort(r.createdAt)} · ${stars(r.rating)}${who}${r.reply ? ' · есть ответ' : ' · без ответа'}${text}`);
   });
   lines.push('Номер открывает отзыв: ответить, изменить или удалить свой ответ.');
@@ -95,7 +95,7 @@ export function reviewsScreen(args: { reviews: readonly ChatReview[]; total: num
 export function reviewScreen(args: { review: ChatReview; channel: CabinetChannel; notice?: string | null; fromInbox?: boolean }): CabinetScreen {
   const { review: r, channel } = args;
   const lines: Array<string | null> = [notice(args.notice), `<b>Отзыв · ${stars(r.rating)}</b>`, `Оставлен ${ruShort(r.createdAt)}.`];
-  if (channel === 'max') lines.push(`Автор: ${escapeHtml(r.author)} (так подписан на странице гида).`);
+  if (channel === 'max') lines.push(`Автор: ${escapeLine(r.author)} (так подписан на странице гида).`);
   if (!r.isPublic) lines.push('Отзыв скрыт с публичной страницы.');
   if (r.comment && (channel === 'max' || r.isPublic)) lines.push(`«${escapeHtml(clip(r.comment, COMMENT_MAX))}»`);
   else if (r.comment) lines.push('Текст скрытого отзыва — в MAX или в кабинете на сайте.');
@@ -157,7 +157,7 @@ const PROFILE_STATUS_WORDS: Readonly<Record<string, string>> = {
 export function profileValueWords(field: ProfileField, v: ProfileValue | null, max = 300): string {
   if (v === null) return '<i>не записано</i>';
   if (field === 'experience_years') return `${v} ${yearsWord(Number(v))}`;
-  if (Array.isArray(v)) return escapeHtml(v.join(', '));
+  if (Array.isArray(v)) return escapeLine(v.join(', '));
   return escapeHtml(clip(String(v), max));
 }
 
@@ -186,8 +186,8 @@ export function profileScreen(args: {
   notice?: string | null;
 }): CabinetScreen {
   const { profile: p, team } = args;
-  const lines: Array<string | null> = [notice(args.notice), '<b>Профиль</b>', `Вывеска: ${escapeHtml(p.name)}`];
-  lines.push(`Проверка профиля: ${PROFILE_STATUS_WORDS[p.profileStatus ?? 'none'] ?? escapeHtml(p.profileStatus ?? '')}.`);
+  const lines: Array<string | null> = [notice(args.notice), '<b>Профиль</b>', `Вывеска: ${escapeLine(p.name)}`];
+  lines.push(`Проверка профиля: ${PROFILE_STATUS_WORDS[p.profileStatus ?? 'none'] ?? escapeLine(p.profileStatus ?? '')}.`);
   for (const f of ['description', 'experience_years', 'languages'] as const) {
     lines.push(`${PROFILE_LABEL[f]}: ${profileValueWords(f, p.fields[f])}`);
   }
@@ -199,11 +199,11 @@ export function profileScreen(args: {
     lines.push('Команда и приглашения не прочитались — это не «приглашений нет». Откройте раздел ещё раз.');
   } else {
     lines.push(team.operator
-      ? `Вы в команде оператора «${escapeHtml(team.operator.name ?? 'без названия')}»: он назначает вас на свои брони.`
+      ? `Вы в команде оператора «${escapeLine(team.operator.name ?? 'без названия')}»: он назначает вас на свои брони.`
       : 'Вы не в команде оператора.');
     if (team.invites.length === 0) lines.push('Приглашений, ждущих ответа, нет.');
     for (const inv of team.invites.slice(0, 4)) {
-      lines.push(`Приглашение от «${escapeHtml(inv.operatorName ?? 'оператор')}».`);
+      lines.push(`Приглашение от «${escapeLine(inv.operatorName ?? 'оператор')}».`);
       rows.push([
         { text: buttonText(`Принять: ${inv.operatorName ?? 'оператор'}`), payload: cabinetPayload.inviteAccept(inv.id), intent: 'positive' },
         { text: 'Отклонить', payload: cabinetPayload.inviteDecline(inv.id), intent: 'negative' },
@@ -238,7 +238,7 @@ export function profilePreviewScreen(args: {
 
 export function leaveAskScreen(operatorName: string | null): CabinetScreen {
   return screen([
-    `Выйти из команды оператора «${escapeHtml(operatorName ?? 'без названия')}»?`,
+    `Выйти из команды оператора «${escapeLine(operatorName ?? 'без названия')}»?`,
     'Он больше не сможет назначать вас на брони; на будущие брони, куда вы уже назначены, вас снимут. Вернуться — только по новому приглашению.',
   ], [[
     { text: 'Да, выйти', payload: cabinetPayload.teamLeaveYes(), intent: 'negative' },
@@ -247,7 +247,7 @@ export function leaveAskScreen(operatorName: string | null): CabinetScreen {
 }
 
 export function inviteCardScreen(args: { inviteId: string; operatorName: string | null; waiting: boolean }): CabinetScreen {
-  const name = escapeHtml(args.operatorName ?? 'оператор');
+  const name = escapeLine(args.operatorName ?? 'оператор');
   if (!args.waiting) {
     return screen([`<b>Приглашение в команду</b>`, `«${name}» — на приглашение уже ответили.`], [[{ text: '‹ Входящие', payload: cabinetPayload.inbox() }]]);
   }
@@ -281,7 +281,7 @@ function weekday(date: string): string {
 }
 
 function bookingWords(status: string): string {
-  return escapeHtml(OWNER_BOOKING_STATUS_LABEL[status] ?? status);
+  return escapeLine(OWNER_BOOKING_STATUS_LABEL[status] ?? status);
 }
 
 export function scheduleScreen(args: {
@@ -304,18 +304,18 @@ export function scheduleScreen(args: {
   };
   for (const e of schedule.schedule) {
     const time = e.endTime ? `${e.startTime}–${e.endTime}` : e.startTime;
-    const what = escapeHtml(e.title ?? e.tourTitle ?? 'запись календаря');
-    const where = e.locationName ? `, ${escapeHtml(e.locationName)}` : '';
-    const st = SCHEDULE_STATUS_WORDS[e.status ?? ''] ?? (e.status ? escapeHtml(e.status) : '');
+    const what = escapeLine(e.title ?? e.tourTitle ?? 'запись календаря');
+    const where = e.locationName ? `, ${escapeLine(e.locationName)}` : '';
+    const st = SCHEDULE_STATUS_WORDS[e.status ?? ''] ?? (e.status ? escapeLine(e.status) : '');
     add(e.date, `  ${time} ${what}${where}${st ? ` (${st})` : ''}`);
   }
   let pd = false;
   if (args.groups) {
     for (const g of args.groups.groups) {
-      const head = `  Группа: ${escapeHtml(g.tourTitle)} — ${g.totalParticipants} чел.${g.operatorName ? `, оператор «${escapeHtml(g.operatorName)}»` : ''}`;
-      const meet = g.meetingPoint ? `\n    сбор: ${escapeHtml(g.meetingPoint)}` : '';
+      const head = `  Группа: ${escapeLine(g.tourTitle)} — ${g.totalParticipants} чел.${g.operatorName ? `, оператор «${escapeLine(g.operatorName)}»` : ''}`;
+      const meet = g.meetingPoint ? `\n    сбор: ${escapeLine(g.meetingPoint)}` : '';
       const people = g.bookings.map((b) => {
-        const who = [b.touristName, b.touristPhone].filter((x): x is string => typeof x === 'string' && x.length > 0).map(escapeHtml).join(', ');
+        const who = [b.touristName, b.touristPhone].filter((x): x is string => typeof x === 'string' && x.length > 0).map(escapeLine).join(', ');
         if (who) pd = true;
         return `\n    · ${who || 'турист'} — ${b.participants} чел., ${bookingWords(b.status)}`;
       }).join('');
@@ -330,7 +330,7 @@ export function scheduleScreen(args: {
       cur.n += 1;
       byTour.set(key, cur);
     }
-    for (const g of byTour.values()) add(g.date, `  Группа: ${escapeHtml(g.title)} — ${g.people} чел., броней ${g.n}`);
+    for (const g of byTour.values()) add(g.date, `  Группа: ${escapeLine(g.title)} — ${g.people} чел., броней ${g.n}`);
   }
   // Брони своих туров (#3213): гид здесь продавец. Без ПД — имя и телефон
   // туриста в «Свои туры» на сайте; строка встаёт на первый день брони в окне.
@@ -338,10 +338,10 @@ export function scheduleScreen(args: {
     const first = daysInWindow(o, from, to)[0];
     if (!first) continue;
     const span = o.endDate && o.endDate.slice(0, 10) !== o.date.slice(0, 10) ? `, ${ruShort(o.date)}–${ruShort(o.endDate)}` : '';
-    add(first, `  Свой тур: ${escapeHtml(o.tourTitle)} — ${o.participants} чел., ${bookingWords(o.status)}${span}`);
+    add(first, `  Свой тур: ${escapeLine(o.tourTitle)} — ${o.participants} чел., ${bookingWords(o.status)}${span}`);
   }
   for (const c of schedule.conflicts) {
-    add(c.date, `  Пересечение: оператор назначил вас на «${c.assigned.map(escapeHtml).join('», «')}», а у вас бронь своего тура «${c.own.map(escapeHtml).join('», «')}». Оператор брони ваших туров не видит — решите, кто поведёт группу.`);
+    add(c.date, `  Пересечение: оператор назначил вас на «${c.assigned.map(escapeLine).join('», «')}», а у вас бронь своего тура «${c.own.map(escapeLine).join('», «')}». Оператор брони ваших туров не видит — решите, кто поведёт группу.`);
   }
   if (days.size === 0) {
     lines.push('На эти дни записей календаря, назначений на брони и броней ваших туров нет.');
@@ -375,7 +375,7 @@ export function earningsScreen(e: GuideEarnings, siteBase: string): CabinetScree
     lines.push(`Выплачено: ${rub(s.paid)}. Ждёт выплаты: ${rub(s.pendingPayment)}.`);
     lines.push(s.toursWithEarnings === null ? 'Туров с начислениями: нет данных.' : `Туров с начислениями: ${s.toursWithEarnings} (по записям календаря).`);
     for (const it of e.items.slice(0, 5)) {
-      const tour = it.tourName ? ` · ${escapeHtml(it.tourName)}` : '';
+      const tour = it.tourName ? ` · ${escapeLine(it.tourName)}` : '';
       lines.push(`• ${ruShort(it.date)} · ${formatRub(it.amount)} · ${EARNING_STATUS_WORDS[it.status] ?? it.status}${tour}`);
     }
     if (e.items.length > 5) lines.push(`…и ещё ${e.items.length - 5} — в кабинете на сайте.`);

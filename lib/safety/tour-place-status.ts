@@ -80,7 +80,8 @@ export function tourPlaceStatus(row: Partial<TourPlaceRow>, now: number = Date.n
 const SCOPE = 'Статус — на сегодня, а не на дату тура, и не гарантия безопасности; '
   + 'предупреждения и опасности места — get_guardian_context с его названием.';
 
-function statePhrase(s: TourPlaceStatus): string {
+/** Состояние места на сегодня словами — одно у тура и у места в ответе Кузьмича. */
+export function placeStatePhrase(s: PlaceStatusFields): string {
   if (s.closed) {
     return `сегодня отмечено ЗАКРЫТЫМ${s.color ? ` (статус для выхода ${PLACE_COLOR_WORD[s.color]})` : ''}.`;
   }
@@ -106,13 +107,13 @@ export function tourPlaceStatusLine(s: TourPlaceStatus | null): string {
     return 'Главное место у тура не записано — статуса места в этом ответе нет; '
       + 'обстановку по месту из программы даёт get_guardian_context.';
   }
-  return `Главное место тура — «${s.place}»: ${statePhrase(s)} ${SCOPE}`;
+  return `Главное место тура — «${s.place}»: ${placeStatePhrase(s)} ${SCOPE}`;
 }
 
 /** Строка для заявки: только когда сказать человеку есть что — закрыто, красный, жёлтый. */
 export function tourPlaceRequestNote(s: TourPlaceStatus | null): string {
   if (!s || !(s.closed || s.color === 'red' || s.color === 'yellow')) return '';
-  return ` Главное место тура «${s.place}» ${statePhrase(s)} Скажите об этом человеку: заявку это не останавливает, `
+  return ` Главное место тура «${s.place}» ${placeStatePhrase(s)} Скажите об этом человеку: заявку это не останавливает, `
     + `состоится ли выезд на выбранную дату, подтвердит оператор. ${SCOPE}`;
 }
 

@@ -8,7 +8,7 @@
  * Канал MAX шлёт HTML: название и текст в ответе экранируются.
  */
 
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeHtml, escapeLine } from '@/lib/text/escape-html';
 import { formatRub } from '@/lib/transfers/charter-format';
 
 /** Как в car_rental_offers.price_rub_per_day: INTEGER > 0. */
@@ -104,7 +104,7 @@ export function offerEditRejectText(reason: OfferEditParse & { ok: false }): str
 }
 
 export function offerEditMissingText(title: string): string {
-  return `В прайсе нет машины с названием «${escapeHtml(title)}». Напишите название как в списке машин. Черновик не записан, на сайте ничего не изменилось.`;
+  return `В прайсе нет машины с названием «${escapeLine(title)}». Напишите название как в списке машин. Черновик не записан, на сайте ничего не изменилось.`;
 }
 
 /**
@@ -113,12 +113,12 @@ export function offerEditMissingText(title: string): string {
  */
 export function offerEditSpacedPriceText(title: string, spacedPrice: string): string {
   return `Не понял цену: «${escapeHtml(spacedPrice)}» — это одно число или часть названия? `
-    + `Если цена машины «${escapeHtml(title)}», напишите её одним числом без пробела. `
+    + `Если цена машины «${escapeLine(title)}», напишите её одним числом без пробела. `
     + 'Черновик не записан, на сайте ничего не изменилось.';
 }
 
 export function offerEditAmbiguousText(title: string, count: number): string {
-  return `Названию «${escapeHtml(title)}» подходят ${count} машины. Не выбираю сам. Напишите название целиком, как в списке. Черновик не записан.`;
+  return `Названию «${escapeLine(title)}» подходят ${count} машины. Не выбираю сам. Напишите название целиком, как в списке. Черновик не записан.`;
 }
 
 export function offerEditDbErrorText(): string {
@@ -134,7 +134,7 @@ export function offerEditSavedText(row: {
   draftPrice: number | null;
   draftConditions: string | null;
 }): string {
-  const title = escapeHtml(row.title);
+  const title = escapeLine(row.title);
   const lines = [`Черновик записан: «${title}». На сайте пока прежняя строка — правка появится после одобрения.`];
   if (row.kind === 'price' && row.draftPrice !== null) {
     lines.push(`Новая цена за сутки: ${formatRub(row.draftPrice)}. Сейчас в прайсе: ${formatRub(row.livePrice)}.`);

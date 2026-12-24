@@ -22,7 +22,7 @@ import {
 import { PushSafetyOffer } from '@/components/PWA/PushSafetyOffer';
 import RescueChat from '@/components/safety/RescueChat';
 import { ACC_META, type AccColor, volcanoObservationAgeDays, isVolcanoObservationStale, formatObservationAge } from '@/lib/services/safety/kvert-vona';
-import { parseBulletinPeriod, periodEndMs } from '@/lib/safety/mchs-bulletin';
+import { parseBulletinPeriod, periodEndMs } from '@/lib/safety/bulletin-period';
 
 // ── Типы ──────────────────────────────────────────────────────────
 
@@ -90,7 +90,7 @@ interface WeatherData {
 const RISK_COLORS: Record<string, string> = {
   low:      'var(--success)',
   moderate: 'var(--warning)',
-  high:     'var(--accent)',
+  high:     'var(--level-high)',
   critical: 'var(--danger)',
 };
 
@@ -693,7 +693,7 @@ export default function SafetyClient({ live, pushConfigured }: {
     // блока (Сыщик, 22.11). Здесь остаётся живая обстановка. paddingBottom
     // страницы — под фиксированный таб-бар: без него последняя карточка
     // пряталась за панелью. Таб-бар — ЕДИНЫЙ BottomNav платформы, его рисует page.tsx.
-    <>
+    <div className={live ? 'grid grid-cols-1 lg:grid-cols-2 lg:items-start lg:gap-10' : undefined}>
       {/* Живая обстановка сразу под лидом: на телефоне радар должен быть
           на первом экране (Сыщик, 22.11, слово владельца после #3720).
           Якорь /safety#radar стоит на серверном H2 над этим блоком.
@@ -771,6 +771,8 @@ export default function SafetyClient({ live, pushConfigured }: {
         </section>
       )}
 
+      {/* Вторая колонка на компьютере: рядом с радаром, а не под ним (23.12). */}
+      <div className="min-w-0">
       {!live && (
         <PushSafetyOffer className="mb-6" pushConfigured={pushConfigured} />
       )}
@@ -1073,7 +1075,8 @@ export default function SafetyClient({ live, pushConfigured }: {
 
       {/* AI Спасатель — общий с /sos (components/safety/RescueChat, 04.10). */}
       <RescueChat style={{ marginBottom: 32 }} />
+      </div>
 
-    </>
+    </div>
   );
 }
