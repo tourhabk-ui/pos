@@ -98,6 +98,9 @@ describe('правило: когда приписка нужна', () => {
     'Я не бронирую, просто так, верно?',
     '我不预订，今天天气怎么样？',
     'We are not booking, what weather?',
+    "I'm not booking, when does the tour start?",
+    'Не бронирую, когда лучше ехать?',
+    'Мы не бронируем, пока идёт дождь там?',
     'Не бронирую, сколько идти?',
     "I'm not booking \u2014 what's the weather?",
     'Я не бронирую \u2013 какая погода?',
@@ -146,6 +149,8 @@ describe('правило: когда приписка нужна', () => {
     "We don't want to book, unless it is required?",
     'We are not booking, if we come early?',
     'We are not booking, or should we?',
+    'Не нужно бронировать \u2014 если иду один?',
+    "We don't want to book - unless it is required?",
     'She has not a booking, what is needed?',
     '我们不预订，如果早到可以吗',
     // Ревью безопасности PR #4571: короткий хвост-уточнение относится к сказанному.
