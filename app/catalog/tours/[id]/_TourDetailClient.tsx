@@ -752,7 +752,7 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
             {stripPhotos.length > 0 && (
               <div className="grid grid-cols-4 sm:grid-cols-6 gap-2">
                 {stripPhotos.slice(0, 6).map((src, i) => (
-                  <button key={i} onClick={() => setLightbox(i + 1)} className="relative aspect-square rounded-lg overflow-hidden bg-[var(--bg-hover)] group">
+                  <button key={i} type="button" aria-label={`Открыть фото ${i + 2} из ${allPhotos.length}`} onClick={() => setLightbox(i + 1)} className="relative aspect-square rounded-lg overflow-hidden bg-[var(--bg-hover)] group">
                     {/* Та же причина, что у героя: центровка режет головы на
                         портретных кадрах, а в филмстрипе плитка ещё уже. */}
                     {/* Плитка 80–100 px: 640-вариант шёл сюда в 7 раз больше нужного
