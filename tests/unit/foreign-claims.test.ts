@@ -628,6 +628,11 @@ describe('цена, места и дорога не по-русски', () => {
       expect(guardOfferClaims(foreign, fifteen).text, foreign).not.toBe(foreign);
     for (const rubles of ['价格15000便宜。', '价格15000，很便宜。', '价格15000比较便宜。', '价格15000几乎最低。', '价格15000个人自理。', '价格15000个元旦礼包。'])
       expect(guardOfferClaims(rubles, fifteen).text, rubles).toBe(rubles);
+    // Замечание бота 24.12: точка «・» и знак долготы «ー» названия валюты не начинают; буква каны — начинает.
+    for (const rubles of ['价格15000・含午餐。', '价格15000ー含午餐。', '价格：15000・每人。', '价格15000゠含午餐。', '价格15000ゟ含午餐。'])
+      expect(guardOfferClaims(rubles, fifteen).text, rubles).toBe(rubles);
+    for (const foreign of ['价格15000ドン。', '价格15000リラ。', '价格15000ぁ。', '价格15000ゖ。', '价格15000ァ。', '价格15000ヺ。'])
+      expect(guardOfferClaims(foreign, fifteen).text, foreign).not.toBe(foreign);
   });
 
   it('сумма короче трёх знаков с названием валюты — такая же сумма', () => {

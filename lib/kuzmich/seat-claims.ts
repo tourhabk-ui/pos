@@ -142,6 +142,8 @@ const CLAIM_RE = claimRe(IN_STOCK);
  * «Домик на берегу: в наличии 7» при четырёх местах в выводе — неверное число мест, а не домики на складе (замечание бота 24.12).
  */
 const CLAIM_OF_TOUR_RE = claimRe('в\\s+наличии');
+/** Тур назван, а числа нет: «Домик на берегу: в наличии», «…в наличии несколько» — обещание мест (ревью безопасности 24.12). */
+const CLAIM_BY_NAME_RE = new RegExp(`${CLAIM_OF_TOUR_RE.source}|в\\s+наличии`, 'gi');
 
 /** Здесь слово «места» само говорит о турах. */
 const SURE_RE = /свободн|остал|оста[её]тся|остаются|кончил|разобран|раскуплен|набор|набрана|^мест:/i;
@@ -257,9 +259,10 @@ const LEFT_ONLY_RE = /^остал(?!.*(?:мест|свободн))/i;
 
 /** Где в предложении сказано о местах в туре: обещание, число или «мест нет». */
 export function seatClaims(sentence: string, evidence = ''): SeatClaim[] {
-  // Название тура и вещь со склада ищутся в выводе, только когда в предложении есть «в наличии N»: дешёвая проверка — первой.
-  const ofTour = STOCK_COUNT_RE.test(sentence) && (namesTourFrom(sentence, evidence) || !stockKnownFrom(sentence, evidence));
-  const claims = [...sentence.matchAll(ofTour ? CLAIM_OF_TOUR_RE : CLAIM_RE)]
+  // Название тура и вещь со склада ищутся в выводе, только когда в предложении есть «в наличии»: дешёвая проверка — первой.
+  const byName = IN_STOCK_RE.test(sentence) && namesTourFrom(sentence, evidence);
+  const ofTour = STOCK_COUNT_RE.test(sentence) && !stockKnownFrom(sentence, evidence);
+  const claims = [...sentence.matchAll(byName ? CLAIM_BY_NAME_RE : ofTour ? CLAIM_OF_TOUR_RE : CLAIM_RE)]
     .map((m) => ({ start: m.index, end: m.index + m[0].length, text: m[0] }))
     .filter((claim) => isClaim(sentence, claim));
   // «Есть места, осталось 4» — о местах; «до места осталось 4» — нет.
@@ -305,8 +308,10 @@ const TABLE_HEAD_RE = /\|\s*(?:свободн[а-яё]*\s+мест[ао]?|(?:(?:
  * «Домик на берегу: в наличии 4» — название тура из вывода инструмента стоит без кавычек и без слова «тур», а слово
  * «домик» в нём читается складом. Название берётся из вывода, а не из слов ответа: такая фраза — о местах тура, и число
  * в ней сверяется (ревью безопасности и замечание бота 24.12). «Палатки в наличии: 4» названия тура не несёт и остаётся как есть.
+ * Число — цифрами и словом: «в наличии семь», «в наличии всего два» (ревью безопасности 24.12: слово проходило).
  */
-const STOCK_COUNT_RE = /(?<![а-яё])в\s+наличии\s*[:,—–-]?\s*\d/i;
+const IN_STOCK_RE = /в\s+наличии/i;
+const STOCK_COUNT_RE = new RegExp(`(?<![а-яё])в\\s+наличии\\s*[:,—–-]?\\s*${SOME}${ONE_NUM}`, 'i');
 const namesTourFrom = (sentence: string, evidence: string): boolean => {
   const said = sentence.toLowerCase();
   return [...evidence.matchAll(/"([^"\n]{4,80})"|«([^»\n]{4,80})»/g)].some((m) => said.includes((m[1] ?? m[2])!.trim().toLowerCase()));
