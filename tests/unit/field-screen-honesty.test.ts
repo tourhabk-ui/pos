@@ -75,7 +75,9 @@ describe('управление картой не уезжает под поло�
     const src = strip(CLIENT);
     expect(src).toMatch(/topInset=\{topInset\}/);
     expect(src).toMatch(/tabBarRef/);
-    expect(src).toMatch(/setTabBarH\(el\.getBoundingClientRect\(\)\.height\)/);
+    // Низ полосы, а не только высота: строка «Офлайн» сдвигает её вниз (24.12).
+    // Само число судит рендер — tests/unit/trail-offline-buttons.test.tsx.
+    expect(src).toMatch(/setTabBarH\(Math\.max\(r\.height, r\.bottom\)\)/);
     expect(src).not.toMatch(/topInset=\{\d+\}/);
   });
 });
