@@ -1197,7 +1197,8 @@ const CSS = `
    Столбик вне потока — высота героя прежняя. Видимый круг 40px, как у
    «Поделиться», а цель пальца — 44px за счёт невидимого поля. */
 .v7 .hero-acts{position:relative;flex:none}
-.v7 .hero-chats{position:absolute;top:48px;right:0;z-index:1;display:flex;flex-direction:column;gap:8px}
+/* Шаг 44px — вплотную цели пальца: с табло аэропорта (24.12) кнопок четыре, и при шаге 48 нижняя уходила в растворение фото. */
+.v7 .hero-chats{position:absolute;top:44px;right:0;z-index:1;display:flex;flex-direction:column;gap:4px}
 .v7 .hero-chat{position:relative;width:40px;height:40px;display:grid;place-items:center;border-radius:999px;background:transparent;border:none;box-shadow:none;color:#fff;filter:drop-shadow(0 1px 4px rgba(0,0,0,.65));transition:opacity .2s,background .2s}
 .v7 .hero-chat::before{content:'';position:absolute;inset:-2px;border-radius:999px}
 .v7 .hero-chat:focus-visible{outline:2px solid rgba(255,255,255,.9);outline-offset:2px}
@@ -1217,6 +1218,8 @@ const CSS = `
 .v7 .hero-photo h1.h1-home{font-size:clamp(34px,10.4vw,44px);line-height:1.04}
 .v7 .hero-kick{margin-bottom:10px;font:600 12px/1.4 var(--fm);letter-spacing:.18em;text-transform:uppercase;color:rgba(255,255,255,.85)}
 .v7 .hero-photo .sub{margin-top:12px;font:500 14px/1.55 var(--font-outfit),system-ui,sans-serif;color:rgba(255,255,255,.92);max-width:34ch}
+/* Текст героя не заходит под столбик кнопок. */
+@media (max-width:767px){.v7 .hero-photo .sub,.v7 .hero-photo h1.h1-trip{max-width:min(34ch,calc(100% - 52px))}}
 .v7 .hero-photo .kvert{margin-top:14px;display:inline-flex;align-items:center;gap:8px;font:400 9.5px/1 var(--fm);letter-spacing:.08em;color:rgba(255,255,255,.85)}
 .v7 .hero-photo .kvert i{width:7px;height:7px;border-radius:50%;transition:background-color .6s ease}
 /* Первый блок встаёт на растворяющийся низ фото — место, где раньше лежала
