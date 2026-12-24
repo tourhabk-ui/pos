@@ -42,6 +42,7 @@ const SOURCE_WORDS: Record<string, string> = {
   make_trip_plan: 'План поездки',
   edit_trip_plan: 'План поездки',
   get_flight_board: 'Табло аэропорта',
+  get_events: 'Спортивные события, sport41.ru',
 };
 
 /** Инструменты, у которых источник назван; прочие под ответом не показываются. */

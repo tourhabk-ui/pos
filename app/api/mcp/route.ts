@@ -1399,9 +1399,10 @@ async function executeCreateStayRequest(rawArgs: Record<string, unknown>, ctx: M
 // -32602, а не результат с isError: так велит спецификация tools).
 /**
  * Инструменты, чей ответ несёт длинный текст, написанный оператором или
- * владельцем жилья: внешнему агенту он отдаётся обрамлённым как данные.
+ * владельцем жилья, либо текст чужого сайта (get_events — названия событий
+ * с sport41.ru): внешнему агенту он отдаётся обрамлённым как данные.
  */
-const MCP_UNTRUSTED_TEXT_TOOLS: ReadonlySet<string> = new Set(['get_tour_details', 'search_accommodations']);
+const MCP_UNTRUSTED_TEXT_TOOLS: ReadonlySet<string> = new Set(['get_tour_details', 'search_accommodations', 'get_events']);
 
 async function executeTool(
   name: string,

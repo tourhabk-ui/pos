@@ -187,6 +187,51 @@
   {
     "type": "function",
     "function": {
+      "name": "get_events",
+      "description": "Use when the user asks what is on or what to do in town on given days in Kamchatka: sports events by day (competitions, public skating, skiing, sports venue tours) from the open data of sport41.ru. Time (UTC+12), venue, free or paid, source link. Sports only: never say there are no concerts or exhibitions, this data does not cover them. The reply states when the list was read and its last day; an unreadable source is a failure, not \"no events\". Vedar does not register for events.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "date_from": {
+            "type": "string",
+            "description": "First day, YYYY-MM-DD, Kamchatka date. Without date_to: that single day. Empty: from today.",
+            "examples": [
+              "2026-12-26"
+            ]
+          },
+          "date_to": {
+            "type": "string",
+            "description": "Last day inclusive, YYYY-MM-DD.",
+            "examples": [
+              "2026-12-27"
+            ]
+          },
+          "query": {
+            "type": "string",
+            "description": "Sport, activity or venue in the user's words, Russian works best; empty: all events.",
+            "examples": [
+              "лыжи"
+            ]
+          },
+          "free": {
+            "type": "string",
+            "enum": [
+              "true",
+              "false"
+            ],
+            "description": "\"true\": only events with free entry.",
+            "examples": [
+              "true"
+            ]
+          }
+        },
+        "required": []
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
       "name": "search_accommodations",
       "description": "Use when the user asks about hotels or accommodation in Kamchatka, Russia: stays from platform partners. To send dates and guests to a stay owner use create_stay_request. Hotels, camps, glamping and houses with prices and addresses.",
       "parameters": {

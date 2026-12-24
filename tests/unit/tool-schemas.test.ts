@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { KUZMICH_TOOLS, validateToolArgs } from '@/lib/kuzmich/tool-schemas';
 
 describe('KUZMICH_TOOLS (generated from the registry)', () => {
-  it('exposes exactly the 17 known tools with their JSON-schema definitions intact', () => {
+  it('exposes exactly the 18 known tools with their JSON-schema definitions intact', () => {
     const names = KUZMICH_TOOLS.map(t => t.function.name).sort();
     expect(names).toEqual([
       // compare_tours — 2–4 тура рядом фактами из базы, без оценок (слово
@@ -10,6 +10,8 @@ describe('KUZMICH_TOOLS (generated from the registry)', () => {
       'compare_tours',
       // edit_trip_plan — правка плана по ID черновика (#2224, решение владельца 08.10).
       'edit_trip_plan',
+      // get_events — спортивные события по данным страницы /events (24.12).
+      'get_events',
       // get_flight_board — табло аэропорта Елизово по pkc.aero (29.10, #2788):
       // задержки и отмены словами табло, причину не придумывает.
       'get_flight_board',
