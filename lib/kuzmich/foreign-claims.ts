@@ -52,7 +52,8 @@ const NAMED_MONEY_ZH = `(?![名位人只头条年天次个张份吨岁米公千�
  */
 const NOT_MONEY_ZH = '[个枚]?(?:单元|[金银铜硬古]币|纪念币|游戏币)';
 /** Коды и знаки валют: «USD1.5万», «1.5万$», «15000 GBP» — валюта названа не словом (ревью безопасности 24.12). */
-const ISO_MONEY = '(?:USD|EUR|CNY|RMB|RUB|RUR|GBP|JPY|KRW|HKD|TWD|THB|AUD|CAD|CHF|SGD|NZD|KZT|VND|INR|TRY|AED|MNT|BYN|UAH|UZS|KGS|PLN|CZK|SEK|NOK|DKK|ILS|MYR|IDR|PHP|BRL|MXN|ZAR)(?![A-Za-z])';
+/** Коды валют ISO 4217, которые проверка знает по имени. */
+export const ISO_MONEY = '(?:USD|EUR|CNY|RMB|RUB|RUR|GBP|JPY|KRW|HKD|TWD|THB|AUD|CAD|CHF|SGD|NZD|KZT|VND|INR|TRY|AED|MNT|BYN|UAH|UZS|KGS|PLN|CZK|SEK|NOK|DKK|ILS|MYR|IDR|PHP|BRL|MXN|ZAR)(?![A-Za-z])';
 const MONEY_MARK = '[₽$€¥£₩₸]';
 const MONEY_ZH = `(?:${CURRENCY_ZH}|块钱?|元(?!旦))`;
 /** «5块石头», «2万块砖» — счёт кусков: после числа «块» — деньги, только когда на нём сумма кончается. */
