@@ -88,6 +88,14 @@ describe('правило: когда приписка нужна', () => {
     'I\u2019m not booking anything, just the weather.',
     'We don\u2019t want to book, only the forecast please.',
     "We won't book, tell me about the route.",
+    // После запятой — новый вопрос, а не продолжение отказа.
+    "I'm not booking, what's the weather?",
+    'Я не бронирую, и когда лучше ехать?',
+    'We are not booking, iffy weather today?',
+    'Я не бронирую. Когда лучше ехать?',
+    "I'm not booking \u2014 what's the weather?",
+    'Я не бронирую \u2013 какая погода?',
+    "We are not booking - what is the forecast?",
     'Мы не оформляем заявку, расскажи про маршрут.',
   ])('о заявке сказано с отказом — это не вопрос о заявке: %s', (q) => {
     expect(asksHowToRequest(q)).toBe(false);
@@ -125,6 +133,19 @@ describe('правило: когда приписка нужна', () => {
     'Разве не нужно бронировать?',
     'Why am I not booking through you?',
     'Мы не бронируем заранее?',
+    // Вопрос продолжается после запятой союзом условия или выбора.
+    'Не нужно бронировать, если иду один?',
+    'Мы не бронируем, или надо заранее?',
+    "We don't want to book, unless it is required?",
+    'We are not booking, if we come early?',
+    'We are not booking, or should we?',
+    'She has not a booking, what is needed?',
+    '我们不预订，如果早到可以吗',
+    // Перфект — «ещё не сделано», а не отказ.
+    "I haven't a reservation yet, what do I need?",
+    'We have not a booking yet, what do you need?',
+    "She hasn't a booking, what is needed?",
+    'They had not a reservation, what do you need?',
     // «не» внутри слова — не отрицание.
     'Мне нужно забронировать тур на 5 июля, только погоду скажи.',
     '要不要预订？',

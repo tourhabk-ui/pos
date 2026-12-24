@@ -30,8 +30,8 @@ const ASKS_ZH = /预订|预定|订票|下单|报名|预约/;
  *
  * Отказом считается только прямой отказ: «не бронирую», «не буду / не хочу бронировать», «not booking», «don't want to
  * book». Всё остальное остаётся вопросом о заявке, и приписка идёт, как раньше (ревью PR #4571):
- * - помеха и прошедшее: «не могу забронировать», «не забронировалось», «could not book», «didn't book»;
- * - вопрос с отрицанием: «разве не нужно бронировать?», «isn't booking required?», «要不要预订？» — часть фразы до «?»;
+ * - помеха и прошедшее: «не могу забронировать», «не забронировалось», «could not book», «didn't book», «haven't a booking»;
+ * - вопрос с отрицанием: «разве не нужно бронировать?», «isn't booking required?», «要不要预订？» — часть фразы до «?», через запятую — только с «если», «или», «if», «or»;
  * - двойное отрицание: «can't not book», «不能不预订» (русское «нельзя не забронировать» под отказ не подходит и так);
  * - «без брони», «without booking», «no booking» — так говорят и о том, что бронь обязательна.
  */
@@ -45,24 +45,36 @@ const DENIES_RU = new RegExp(
 );
 const ASK_WORD_EN = '(?:book(?:ing|ings)?|reserv\\w*|sign(?:ing)?\\s+(?:me|us|them)\\s+up|(?:plac|mak|submit|creat|send)\\w*\\s+(?:a|an|the|any)\\s+(?:booking|reservation|request|order))';
 const DENIES_EN = new RegExp(
-  "(?:(?<!\\b(?:can|could|did|cannot|can't|couldn't)\\s+)\\bnot|(?<!\\b(?:ca|could|did))n't|\\bnever)\\s+"
+  "(?:(?<!\\b(?:can|could|did|have|has|had|cannot|can't|couldn't)\\s+)\\bnot|(?<!\\b(?:ca|could|did|have|has|had))n't|\\bnever)\\s+"
   + `(?:(?:want(?:ing)?|going|planning|plan|need(?:ing)?|intend(?:ing)?|looking|trying)\\s+(?:to\\s+)?|(?:a|any|to|be|been|being)\\s+)*${ASK_WORD_EN}\\b`,
   'gi',
 );
 // «要不要预订» — вопрос-выбор, «不能不预订», «不得不预订» — двойное отрицание: перед отрицанием стоит слог того же оборота.
 const DENIES_ZH = /(?<![要能得])(?:不|没有?|无需|不用|不要|不想|不打算)(?:预订|预定|订票|下单|报名|预约)/g;
 
-const CLAUSE_END = /[,.;:!?\n，。！？；：]/;
+// Тире и дефис в пробелах делят фразу так же, как запятая: «не бронирую — какая погода?».
+const CLAUSE_END = /[,.;:!?\n，。！？；：—–]|\s-\s/;
+// После запятой та же мысль продолжается союзом условия или выбора: «не нужно бронировать, если иду один?».
+const SAME_THOUGHT = /^\s*(?:если|или|когда|пока|or|if|when|unless|还是|如果)(?![a-zа-яё])/i;
+
+/** Часть фразы с отказом кончается вопросом: знак вопроса или «吗» до конца этой мысли. */
+function endsAsQuestion(rest: string): boolean {
+  let tail = rest;
+  for (;;) {
+    const end = CLAUSE_END.exec(tail);
+    const clause = end ? tail.slice(0, end.index) : tail;
+    if (/[吗嗎]\s*$/.test(clause)) return true;
+    if (!end) return false;
+    if (/[?？]/.test(end[0])) return true;
+    const next = tail.slice(end.index + end[0].length);
+    if (!/[,，]/.test(end[0]) || !SAME_THOUGHT.test(next)) return false;
+    tail = next;
+  }
+}
 
 /** Отказ вырезается, если часть фразы с ним не кончается вопросом. */
 function stripDenied(text: string, denies: RegExp): string {
-  return text.replace(denies, (found: string, offset: number) => {
-    const rest = text.slice(offset + found.length);
-    const end = CLAUSE_END.exec(rest);
-    const clause = end ? rest.slice(0, end.index) : rest;
-    const asked = (end !== null && /[?？]/.test(end[0])) || /[吗嗎]\s*$/.test(clause);
-    return asked ? found : ' ';
-  });
+  return text.replace(denies, (found: string, offset: number) => (endsAsQuestion(text.slice(offset + found.length)) ? found : ' '));
 }
 
 /** Слова о заявке с вырезанными отказами: что осталось — настоящий вопрос. */
