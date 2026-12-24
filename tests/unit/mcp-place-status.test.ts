@@ -272,12 +272,34 @@ describe('get_guardian_context: причина цвета — весь слов�
     expect(validTourPlace(entry), JSON.stringify(validTourPlace.errors)).toBe(true);
   });
 
-  it('код вне словаря схема не принимает; словарь в схеме — тот же, что у правила карточки', () => {
-    const place = { id: 'p', name: 'x', location_type: null, match: 'high', level: 'red', color: 'red', closed: false, stale: false, outside_sources: false, reason: 'whatever', status_updated_at: null, alerts: [] };
-    expect(validGuardian({ found: true, places: [place], routes: [] })).toBe(false);
+  /**
+   * Закрытого списка у поля нет (24.12): клиент хранит схему с подключения, и
+   * каждый новый код пересчёта (#4500, затем volcano_kfegs в #4547) ронял ему
+   * ответ о красном или жёлтом месте. Судим схему так, как её судит клиент:
+   * ответ с кодом, которого в схеме дня подключения не было, проходит.
+   */
+  it('код, появившийся после подключения клиента, схему не роняет; null — принят', () => {
+    const place = { id: 'p', name: 'x', location_type: null, match: 'high', level: 'red', color: 'red', closed: false, stale: false, outside_sources: false, reason: 'code_added_after_connect', status_updated_at: null, alerts: [] };
+    expect(validGuardian({ found: true, places: [place], routes: [] }), JSON.stringify(validGuardian.errors)).toBe(true);
     expect(validGuardian({ found: true, places: [{ ...place, reason: null }], routes: [] })).toBe(true);
-    const declared = (GUARDIAN_OUTPUT_SCHEMA.properties.places.items.properties.reason as { enum: ReadonlyArray<string | null> }).enum;
-    expect([...declared].sort()).toEqual([...PLACE_STATUS_REASONS, null].sort());
+    // Не строка и не null — по-прежнему ошибка: открыт словарь, а не тип.
+    expect(validGuardian({ found: true, places: [{ ...place, reason: 7 }], routes: [] })).toBe(false);
+    const entry = [{ tool: 'create_booking_request', tour_id: 27, read: 'ok', place: { place_id: 'place-1', place: 'x', ...placeStatusFields({ isOpen: true, status: 'red', updatedAt: fresh(), reason: 'place_alert' }, NOW), reason: 'code_added_after_connect' } }];
+    expect(validTourPlace(entry), JSON.stringify(validTourPlace.errors)).toBe(true);
+  });
+
+  it('описание поля называет каждый код словаря и говорит, как читать незнакомый', () => {
+    const description = (GUARDIAN_OUTPUT_SCHEMA.properties.places.items.properties.reason as { description: string }).description;
+    for (const code of PLACE_STATUS_REASONS) expect(description).toContain(`${code} — `);
+    expect(description).toContain('unfamiliar code');
+  });
+
+  it('сервер код вне словаря не отдаёт: в ответе null, а не чужое слово', async () => {
+    guardianPlace = { ...PLACE_BASE, recommender_status: 'red', status_reason: 'not_in_dictionary' };
+    const r = await call('get_guardian_context', { place: 'Вулкан Авачинский' });
+    expect(r.isError).toBeUndefined();
+    const reason = (r.structuredContent as { places: Array<{ reason: string | null }> }).places[0].reason;
+    expect(reason === null || (PLACE_STATUS_REASONS as readonly string[]).includes(reason)).toBe(true);
   });
 });
 
