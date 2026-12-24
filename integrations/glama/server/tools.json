@@ -168,18 +168,6 @@
                   "type": [
                     "string",
                     "null"
-                  ],
-                  "enum": [
-                    "place_alert",
-                    "regional_critical",
-                    "volcano_kvert",
-                    "volcano_kfegs",
-                    "regional_ban",
-                    "capacity",
-                    "regional_mchs",
-                    "park_season",
-                    "park_unknown",
-                    null
                   ]
                 },
                 "status_updated_at": {
@@ -1982,18 +1970,6 @@
                       "type": [
                         "string",
                         "null"
-                      ],
-                      "enum": [
-                        "place_alert",
-                        "regional_critical",
-                        "volcano_kvert",
-                        "volcano_kfegs",
-                        "regional_ban",
-                        "capacity",
-                        "regional_mchs",
-                        "park_season",
-                        "park_unknown",
-                        null
                       ]
                     },
                     "status_updated_at": {
@@ -3010,18 +2986,6 @@
                       "type": [
                         "string",
                         "null"
-                      ],
-                      "enum": [
-                        "place_alert",
-                        "regional_critical",
-                        "volcano_kvert",
-                        "volcano_kfegs",
-                        "regional_ban",
-                        "capacity",
-                        "regional_mchs",
-                        "park_season",
-                        "park_unknown",
-                        null
                       ]
                     },
                     "status_updated_at": {
