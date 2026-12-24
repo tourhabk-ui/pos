@@ -52,7 +52,7 @@
  * «основание не сдвинулось» — текстом колонки.
  */
 
-import { isIndefiniteClosure, isPartialOpeningFor } from '@/lib/safety/park-closure';
+import { isIndefiniteClosure, isPartialOpeningFor, openingJudgedText } from '@/lib/safety/park-closure';
 import { PARK_UNKNOWN_MAX_DAYS } from '@/lib/safety/park-closure-terms';
 import { PARK_UNKNOWN_ID_PREFIX } from '@/lib/safety/alert-origin';
 import { appendSafetyEvent, type AppendSafetyEventInput } from '@/lib/safety/ledger';
@@ -471,9 +471,9 @@ export async function markParkStatusUnknown(query: QueryFn, record: Record_ = ap
   const heldByAdmin: string[] = [];
   // Открытие части маршрутов (#4566) — не открытие парка: по нему «не знаю»
   // не гасится, а меняет слова.
-  // Заголовок и описание — отдельными предложениями, как их судил разбор.
+  // Судится тот текст, что судил разбор: заголовок, взятый из описания, — нет.
   const isPartial = (o: { title: string | null; description: string | null; opened_iso: string }, slug: string) =>
-    isPartialOpeningFor(`${o.title ?? ''}\n${o.description ?? ''}`, new Date(o.opened_iso), slug);
+    isPartialOpeningFor(openingJudgedText(o.title, o.description), new Date(o.opened_iso), slug);
   for (const park of parks) {
     // Живое закрытие любого рода: место и так красное.
     if (liveAny.some((c) => c.parks.includes(park.slug))) continue;

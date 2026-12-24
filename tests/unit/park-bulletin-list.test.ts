@@ -8,9 +8,9 @@
  * 1033 (25.12), с маркерами и знаками как в канале.
  */
 import { describe, it, expect } from 'vitest';
-import { classifyMchsItems, minturSummaryItems } from '@/lib/services/safety/seismic-parser';
+import { classifyMchsItems, minturSummaryItems, titleFromText } from '@/lib/services/safety/seismic-parser';
 import {
-  detectParkClosure, detectParkPartialOpening, detectParkReopening, isBareParkClosure, isPartialOpeningFor,
+  detectParkClosure, detectParkPartialOpening, detectParkReopening, isBareParkClosure, isPartialOpeningFor, openingJudgedText,
 } from '@/lib/safety/park-closure';
 import { parkPartialWords } from '@/lib/services/safety/park-reopening';
 import { alertGuidance } from '@/lib/safety/alert-guidance';
@@ -69,7 +69,7 @@ describe('сводка 24.12: парки списком под заголовк�
     for (const e of partial) {
       expect(e.severity).toBe(0);
       expect(e.expires_hours).toBe(0);
-      expect(isPartialOpeningFor(`${e.title}\n${e.description}`, e.published_at, e.affected_parks![0])).toBe(true);
+      expect(isPartialOpeningFor(openingJudgedText(e.title, e.description), e.published_at, e.affected_parks![0])).toBe(true);
     }
   });
 
@@ -164,6 +164,36 @@ describe('какая строка открытия — «часть маршру
     const mixed = 'Маршруты природного парка «Быстринский» открыты.\nОткрыта часть маршрутов парка «Налычево».';
     expect(isPartialOpeningFor(mixed, at, 'nalychevo')).toBe(true);
     expect(isPartialOpeningFor(mixed, at, 'bystrinskiy')).toBe(false);
+  });
+});
+
+describe('заголовок, обрезанный из описания, строку открытия не судит', () => {
+  const at = new Date('2026-12-24T05:10:00Z');
+  // Длиннее заголовка строки (200 знаков): «часть маршрутов» стоит за обрезкой.
+  const FULL = 'Маршруты природного парка «Быстринский» открыты для жителей и гостей Камчатского края, любителей лыжных прогулок, снегоходных путешествий и активного отдыха, семей с детьми и всех, кто давно ждал настоящей камчатской зимы и снега, но пока открыта часть маршрутов.';
+
+  it('начало предложения читается открытием целиком, всё предложение — нет', () => {
+    const title = titleFromText(FULL);
+    expect(title.endsWith('…')).toBe(true);
+    expect(title).not.toMatch(/часть маршрутов/);
+    expect(detectParkReopening(title, at)?.parks).toEqual(['bystrinskiy']);
+    expect(detectParkReopening(FULL, at)).toBeNull();
+    expect(detectParkPartialOpening(FULL, at)?.parks).toEqual(['bystrinskiy']);
+  });
+
+  it('судится описание: строка остаётся «частью маршрутов»', () => {
+    const title = titleFromText(FULL);
+    expect(openingJudgedText(title, FULL)).toBe(FULL);
+    expect(isPartialOpeningFor(openingJudgedText(title, FULL), at, 'bystrinskiy')).toBe(true);
+    // Прежнее поведение — заголовок отдельным предложением — называло бы её открытием целиком.
+    expect(isPartialOpeningFor(`${title}\n${FULL}`, at, 'bystrinskiy')).toBe(false);
+  });
+
+  it('настоящий заголовок поста судится вместе с описанием; пустое описание — один заголовок', () => {
+    expect(openingJudgedText('Открытие зимних маршрутов', 'Маршруты природного парка «Быстринский» открыты.'))
+      .toBe('Открытие зимних маршрутов\nМаршруты природного парка «Быстринский» открыты.');
+    expect(openingJudgedText('Открыта часть маршрутов парка «Налычево»', '')).toBe('Открыта часть маршрутов парка «Налычево»');
+    expect(openingJudgedText(null, 'Открыта часть маршрутов парка «Налычево»')).toBe('Открыта часть маршрутов парка «Налычево»');
   });
 });
 
