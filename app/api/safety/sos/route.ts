@@ -5,12 +5,9 @@ import { classifySosOrigin } from '@/lib/safety/sos-origin';
 import { escapeLine } from '@/lib/text/escape-html';
 import { decodeHtmlEntities } from '@/lib/html/entities';
 import { clip, lostContent, readSosSignal } from './intake';
+import { judgeRepeat, rememberAccepted } from './repeat';
 
 export const dynamic = 'force-dynamic';
-
-// Rate limit: 1 SOS per 10 minutes per IP (in-memory, не блокируем при сбое Redis)
-const rateLimitMap = new Map<string, number>();
-const RATE_LIMIT_MS = 10 * 60 * 1000;
 
 /**
  * Тот же текст без разметки — для повтора, если Telegram её не принял.
@@ -22,20 +19,6 @@ function htmlToPlain(html: string): string {
       .replace(/<a href="([^"]*)">([^<]*)<\/a>/g, '$2: $1')
       .replace(/<\/?(?:b|i)>/g, ''),
   );
-}
-
-function isRateLimited(key: string): boolean {
-  const last = rateLimitMap.get(key);
-  if (!last) return false;
-  return Date.now() - last < RATE_LIMIT_MS;
-}
-
-function setRateLimit(key: string): void {
-  rateLimitMap.set(key, Date.now());
-  // Очищаем устаревшие записи (> 1 часа)
-  for (const [k, ts] of rateLimitMap.entries()) {
-    if (Date.now() - ts > 60 * 60 * 1000) rateLimitMap.delete(k);
-  }
 }
 
 /**
@@ -57,14 +40,6 @@ export async function POST(request: NextRequest) {
   }));
 
   const userId = auth.isAuthenticated ? auth.userId : null;
-  const rateLimitKey = userId ?? ip;
-
-  if (isRateLimited(rateLimitKey)) {
-    return NextResponse.json(
-      { success: false, error: 'SOS уже отправлен. Повторите через 10 минут.' },
-      { status: 429 }
-    );
-  }
 
   // Негодное поле сигнал не отвергает — правило в ./intake (23.12). Тело может
   // быть пустым; тело, которое не прочиталось как JSON, уходит дежурному началом
@@ -91,8 +66,30 @@ export async function POST(request: NextRequest) {
     source, relayed_by,
   } = signal;
 
-  const { lat: finalLat, lng: finalLng } = point;
+  // Повтор судится по человеку, а не по адресу, — правило в ./repeat. 429 телефон
+  // читает как «уже принят» и сигнал стирает, поэтому он только для повтора;
+  // потолок на адрес отвечает 503, и сигнал остаётся в очереди телефона.
   const finalSource = source ?? 'direct';
+  const sender = userId ?? ip;
+  const person = {
+    name: tourist_name, phone: tourist_phone, message, emergencyType: emergency_type, point, userAgent, source: finalSource, lost,
+  };
+  const verdict = judgeRepeat(sender, person);
+  if (verdict === 'repeat') {
+    return NextResponse.json(
+      { success: false, error: 'SOS уже отправлен. Повторите через 10 минут.' },
+      { status: 429 }
+    );
+  }
+  if (verdict === 'flood') {
+    console.error('[safety/sos] потолок сигналов с одного отправителя — ответ 503');
+    return NextResponse.json(
+      { success: false, error: 'Слишком много сигналов с этого адреса, ваш не принят. Звоните 112 (МЧС).' },
+      { status: 503 }
+    );
+  }
+
+  const { lat: finalLat, lng: finalLng } = point;
 
   // Что известно об ИСТОЧНИКЕ сигнала. Приём это не меняет ни в одном
   // случае: сигнал принимается, пишется и уходит в канал одинаково. Меняется
@@ -138,7 +135,7 @@ export async function POST(request: NextRequest) {
        lost.length ? `Не разобрано в сигнале: ${lost.map((l) => l.label).join(', ')}` : null]
     );
     eventId = inserted.rows[0]?.id ?? null;
-    if (eventId) setRateLimit(rateLimitKey);
+    if (eventId) rememberAccepted(sender, person);
   } catch (err) {
     // «Не смог записать» — третий исход, не «отказ». Rate-limit НЕ ставим:
     // раз сигнал не лёг в базу, ничто не должно мешать человеку повторить
