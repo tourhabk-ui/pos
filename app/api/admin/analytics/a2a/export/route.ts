@@ -7,7 +7,8 @@
  *    и почты вычищены при записи (redactPII), хранится 90 суток.
  * Диалог — коротким ключом в 8 знаков, как на странице.
  */
-import { NextRequest } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
+import { requireAdmin } from '@/lib/auth/middleware';
 import { exportJournal, type JournalSource } from '@/lib/admin/journal-export';
 import { a2aAgentKind } from '@/lib/a2a/agent-kind';
 import { rejectReasonLabel } from '@/lib/a2a/reject-reason';
@@ -63,6 +64,8 @@ const DIALOGS: JournalSource<Row> = {
 };
 
 export async function GET(request: NextRequest) {
+  const auth = await requireAdmin(request);
+  if (auth instanceof NextResponse) return auth;
   return exportJournal(request, (q) => {
     const kind = q.get('kind');
     return kind === 'requests' ? REQUESTS : kind === 'dialogs' ? DIALOGS : null;

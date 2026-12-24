@@ -8,7 +8,8 @@
  * телефоном и почтой; у заявок — одно имя аргумента. Старше 90 суток уборка
  * стирает связь с программой и значение: такие строки идут как «не известно».
  */
-import { NextRequest } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
+import { requireAdmin } from '@/lib/auth/middleware';
 import { exportJournal, type JournalSource } from '@/lib/admin/journal-export';
 import { REFUSAL_KINDS } from '@/lib/mcp/call-log';
 import { PROBE_PARAMS, probeCallSql } from '@/lib/mcp/probe-clients';
@@ -45,5 +46,7 @@ const CALLS: JournalSource<Row> = {
 };
 
 export async function GET(request: NextRequest) {
+  const auth = await requireAdmin(request);
+  if (auth instanceof NextResponse) return auth;
   return exportJournal(request, () => CALLS);
 }

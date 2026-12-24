@@ -14,7 +14,6 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { requireAdmin } from '@/lib/auth/middleware';
 import { pool } from '@/lib/db-pool';
 import { calendarDay } from '@/lib/api/public-query';
 import { toCSV } from '@/lib/operator/csv';
@@ -39,14 +38,15 @@ export interface JournalSource<Row extends Record<string, unknown>> {
 
 const bad = (error: string) => NextResponse.json({ error }, { status: 400 });
 
-/** `pick` выбирает источник по адресу; null — такого журнала нет. */
+/**
+ * `pick` выбирает источник по адресу; null — такого журнала нет. Доступ здесь
+ * не проверяется: `requireAdmin` стоит первой строкой в самом роуте
+ * (tests/unit/api-guard-before-action.test.ts).
+ */
 export async function exportJournal<Row extends Record<string, unknown>>(
   request: NextRequest,
   pick: (query: URLSearchParams) => JournalSource<Row> | null,
 ): Promise<NextResponse> {
-  const auth = await requireAdmin(request);
-  if (auth instanceof NextResponse) return auth;
-
   const query = request.nextUrl.searchParams;
   const source = pick(query);
   if (!source) return bad('Укажите, какой журнал выгрузить');
