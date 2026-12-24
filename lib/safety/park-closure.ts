@@ -39,7 +39,8 @@ function named(stem: string, opts: { bare?: boolean } = {}): RegExp {
   const parts = [
     `${stem}[а-яё]*\\s+(?:природн[а-яё]*\\s+)?(?:парк|заповедник)`,
     `(?:парк|заповедник)[а-яё]*\\s+${Q}?${stem}`,
-    `${Q}${stem}[а-яё]*${QE}`,
+    // «Командорские острова» — имя территории из двух слов (Bugbot #4569).
+    `${Q}${stem}[а-яё]*(?:\\s+остров[а-яё]*)?${QE}`,
   ];
   if (opts.bare) parts.push(stem);
   return new RegExp(parts.join('|'));
