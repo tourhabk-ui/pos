@@ -24,7 +24,7 @@ const DAYS_ZH = '一二三四五六日';
 const NUMBERS_EN = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty'];
 const DIGITS_ZH = '零一二三四五六七八九十';
 /** «两万», «九千五百», «五» — сумма китайскими числительными. */
-const SUM_ZH = '(?<![\\d零一二两三四五六七八九十百千万]\\s*)[零一二两三四五六七八九十百千万]+';
+const SUM_ZH = '(?<!\\d\\s*)(?<![零一二两三四五六七八九十百千万])[零一二两三四五六七八九十百千万]+';
 
 /** «Seats» — о местах в туре; «spots» и «places» — только со словом «свободны»: «beautiful places» — о карте. */
 const SEAT = '(?:seats?|slots?|vacanc(?:y|ies))';
@@ -40,14 +40,16 @@ const DAY = '(?:на\\s(?:\\d|выходные)|(?:после)?завтра|се
 const DAY_NEXT = `(?=\\s*${DAY})`;
 /** «The bus has 17 seats», «巴士有17个座位» — вместимость; «The jeep tour on December 27: 5 seats» — места в туре. */
 const VEHICLE_RE = /(?:\b(?:bus|minibus|van|minivan|car|vehicle|boat|helicopter|jeep|suv|cabin|seater|truck|capacity)\b(?!\s+(?:tour|trip|ride|excursion))|(?:巴士|大巴|中巴|车|直升机|船|艇|载客|容量)(?!游|团|之旅))(?:[^.;,。，；]|\.(?=\d))*$/i;
-/** «Leaves by 10.10» — час, а не 10 октября. «Runs from 10.05 to 20.05» — и часы, и сезон: спорное считается датой. */
-const HOUR_AFTER = '(?<!\\b(?:leav|depart|arriv|return|pick)[a-z]*\\s+(?:up\\s+)?(?:from|by|till|until)\\s+)';
+/** «Leaves the hotel by 10.10», «departs from 9.05 to 10.10» — часы, а не 10 октября. «Runs from 10.05 to 20.05» — и часы, и сезон: спорное считается датой. */
+const HOUR_AFTER = '(?<!\\b(?:leav|depart|arriv|return|pick)[a-z]*\\s+(?:up\\s+)?(?:from|by|till|until|(?:from\\s+)?(?:the|our|your)\\s+[a-z]+\\s+by)\\s+(?:\\d{1,2}\\.\\d{2}\\s*(?:to|до|till|until|–|-)\\s*)?)';
 /** «27.12» — дата, а «10.30» и «12.50» — время и размер: день не больше 31, месяц не больше 12, рядом нет «at» и единицы. */
 const DAY_RE = new RegExp(`\\s${DAY}|(?<![\\d.,]|\\bat\\s+)(?:2[4-9]|3[01]|${HOUR_AFTER}(?:0?[1-9]|1\\d|2[0-3]))\\.(?:0[1-9]|1[0-2])(?!\\d|\\s*(?:kg|h|hours?|am|pm|км|метров|公里|米|出发)(?![a-zа-яё]))`, 'i');
 /** «We visit 5 places on December 27» — места на карте. */
 const NOT_VISITED = '(?<!\\b(?:visit|see|explore|show|cover|photo|stop)[a-z]*\\b[^.;,]{0,30})';
-/** «Until 27.12», «after December 27», «next week» — срок, а не местность. */
-const WHEN = `(?:(?:until|till|from|through|throughout|before|by|after|since|starting|during|in|this|next|all)\\s+)+(?:\\d|${DAY}|(?:${MONTHS_EN.join('|')}|week|month|season|winter|spring|summer|autumn|fall|year|holidays?|christmas)\\b)`;
+/** «Until 27.12», «after the 27th», «next week» — срок, а не местность. */
+const PERIOD = `(?:\\s+(?:(?:until|till|from|through|throughout|before|by|after|since|starting|during|in|this|next|all|on|for|the|and|to|of|end|middle|beginning)\\s+)*(?:\\d[\\d.–-]*(?:st|nd|rd|th)?|[а-яё]+|${MONTHS_EN.join('|')}|week|month|season|winter|spring|summer|autumn|fall|year|holidays?|christmas)(?![a-zа-яё\\d]))+`;
+/** Фраза кончилась или началась другая: после срока о самой местности ничего не сказано. */
+const PHRASE_ENDS = '(?=\\s*(?:$|[,;:!?)—–-]|\\.(?!\\d)|(?:and|but|so|if|only|still|now|book|reserve|hurry)\\b))';
 const NONE = ' мест нет ';
 const SOME = ' есть свободные места ';
 
@@ -75,9 +77,10 @@ const ENGLISH: readonly Rule[] = [
     (_, every, d) => ` ${every ? 'в любую' : 'в'} ${DAYS_ON[DAYS_EN.indexOf(d!.toLowerCase())]} `],
   // «Avoid open spaces until 27.12», «storm wind in open spaces» — предупреждение, какой бы срок ни стоял рядом
   [/\b(avoid|leave|cross(?:ing)?|beware\s+of|(?:away|stay|keep)\s+(?:from|out\s+of|off)|in|into|across|over)\s+((?:(?:the|all|any|these|those|such)\s+)*)open\s+(?:spaces?|places?)\b/gi, '$1 $2 простор '],
-  // «Leave open spaces during a thunderstorm», «places left to see», «slot canyon» — о местности
-  [new RegExp(`(?<!\\b(?:have|has|got|are|is|no|\\d+)\\s+(?:[a-z]+\\s+)?)(?<!\\b${A_FEW}\\s+)\\bopen\\s+(?:spaces?|places?)\\b(?!\\s*(?:${DAY}|${WHEN}|(?:for|on|left|available|remain(?:s|ing)?)\\b))`, 'gi'), ' простор '],
-  [/\bopen\s+(?:spaces?|places?)(?=(?:\s+(?:until|till|from|through|before|by|on|for|the|\d[\d.–-]*|[а-яё]+))*\s+(?:remains?|are|is|stay)\s+(?:closed|shut|off|dangerous|restricted|unsafe)\b)/gi, ' простор '],
+  // «Leave open spaces during a thunderstorm», «open spaces in winter are covered in snow» — о местности; «open spaces until 27.12» и точка — обещание мест
+  [new RegExp(`(?<!\\b(?:have|has|got|are|is|no|\\d+)\\s+(?:[a-z]+\\s+)?)(?<!\\b${A_FEW}\\s+)\\bopen\\s+(?:spaces?|places?)\\b(?!\\s*${DAY}|\\s+(?:for|on|left|available|remain(?:s|ing)?)\\b|\\s*[:=]\\s*\\d|${PERIOD}${PHRASE_ENDS})`, 'gi'), ' простор '],
+  // «Open spaces on the plateau remain dangerous» — предупреждение при любых словах между
+  [new RegExp(`\\bopen\\s+(?:spaces?|places?)(?=(?:\\s+(?!(?:and|but|while|when|if|because|so)\\b)[^\\s,;:!?]+){0,8}?\\s+(?:remains?|are|is|stay)\\s+(?:closed|shut|off|dangerous|restricted|unsafe)\\b)`, 'gi'), ' простор '],
   [/\b(?:places?|spots?)\s+left\s+(?:to\s+(?:see|visit|explore)|(?:on|in)\s+(?:our|the|your|this)\s+(?:list|route|map|trip|plan|itinerary))\b|\bslot\s+canyons?\b/gi, ' точка '],
   // «Some places are unavailable due to snow», «these spots are open all year» — точки на карте, пока не назван день
   [new RegExp(`(?<!\\b(?:all|the|more|no|\\d+)\\s+)\\b(?:places?|spots?)\\s+(?:are|is)\\s+(?:(?:not|still|also|currently|now)\\s+)*(?:open|closed|unavailable|full)\\b(?!\\s*${DAY})`, 'gi'), ' точка '],
@@ -100,7 +103,7 @@ const ENGLISH: readonly Rule[] = [
   // «5 spots for December 27», «Spots: 5»
   [new RegExp(`${NOT_VISITED}\\b${COUNT}\\s+(?:more\\s+)?${SPOT}\\b${DAY_NEXT}(?![^.;,:]*\\b(?:are|is)\\s+(?!${OPEN}))`, 'gi'), ' $1 свободных мест '],
   // «There are 5 spots.», «We have 5 tickets» — и больше ничего: «5 spots to visit», «the route visits just 5 spots» — о карте
-  [new RegExp(`(?:\\b(?:there\\s+are|we\\s+(?:still\\s+)?have|have\\s+got)|^\\s*(?:only|just|still))\\s+(?:(?:only|just|still|about)\\s+)*${COUNT}\\s+(?:more\\s+)?(?:spots?|tickets?|openings?|spaces)(?=\\s*(?:[.!?,;)"'»”]|$|[:—–-]\\s*(?:book|reserve|hurry|order|call|sign|grab)))`, 'gi'), ' $1 свободных мест '],
+  [new RegExp(`(?:\\b(?:there\\s+are|we\\s+(?:still\\s+)?have|have\\s+got)|(?:^|\\b(?:hurry(?:\\s+up)?|yes|sorry|book\\s+now)\\s*[,!:—–-])\\s*(?:only|just|still))\\s+(?:(?:only|just|still|about)\\s+)*${COUNT}\\s+(?:more\\s+)?(?:spots?|tickets?|openings?|spaces)(?=\\s*(?:[.!?,;)"'»”]|$|[:—–-]\\s*(?:book|reserve|hurry|order|call|sign|grab)))`, 'gi'), ' $1 свободных мест '],
   [new RegExp(`\\b${SPOT}\\s*[:=]\\s*${COUNT}(?!\\d|\\.\\d)`, 'gi'), ' свободных мест: $1 '],
   [new RegExp(`\\b${COUNT}\\s+(?:more\\s+)?(?:left|remaining|available)\\b`, 'gi'), ' свободно $1 '],
   // «There's room for 5 more people»
@@ -115,6 +118,7 @@ const ENGLISH: readonly Rule[] = [
   [/(?<!\d\s?)([$€¥])\s*(\d{1,3}(?:\s\d{3})+(?!\d)|\d+)/g, ' $2 $1 '],
   [/(\d)\s*(?:roubles?|rubles?|rub|rur)\b/gi, '$1 ₽ '], [/(\d)\s*k\b/gi, '$1 тысяч '], [/\b(?:million|mln)\b/gi, ' млн '], [/\bthousand\b/gi, ' тысяч '], [/\b(?:roubles?|rubles?|rub)\b/gi, ' рублей '],
   [/\b(?:(?:starting|starts?)\s+(?:at|from)|from)\s+(?=\d)(?!\d{1,2}(?:[.:]\d{2}(?!\d)|\s*(?:[ap]\.?m\b|o['’]clock)))/gi, ' от '], [/(\d(?:\s*(?:₽|тысяч))?)\s+to\s+(?=\d)/gi, '$1 до '],
+  [/\b(?:about|around|approximately)\s+(?=\d)/gi, ' около '],
   [/\b(?:prices?|costs?|fees?|rates?)\s+(?:is|are|will\s+be)?\s*(?:lower|cheaper)\b|\bcheaper\b(?!\s+way)/gi, ' цена ниже '],
   [/\b(?:prices?|fees?(?=[^.;]{0,30}\d)|(?:the|total)\s+cost)\b(?:\s+(?:is|are|will\s+be)\b)?/gi, ' цена '], [/\b(?:costs?|priced\s+at)\b/gi, ' стоит '],
   [/(?:\/|\bper\s+|\ba\s+|\beach\s+)(?:person|pax|adult|guest)\b|\b(?:each|pp|p\.p\.)(?=\W|$)/gi, ' за человека '], [/(?:\/|\bper\s+)group\b/gi, ' за группу '],
@@ -144,7 +148,6 @@ const numberZh = (word: string): string => {
 };
 
 const CHINESE: readonly Rule[] = [
-  [new RegExp(`${SUM_ZH}(?=\\s*(?:卢布|元|美元|欧元|人民币))|(?<=(?:价格|费用|售价|票价|团费|价钱)(?:[是为约：:]|大约|\\s)*)${SUM_ZH}`, 'g'), (sum) => numberZh(sum)],
   ...NUMERIC_DATES,
   [/(\d),(?=\d{3}(?!\d))/g, '$1 '],
   [/(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]?\s*(-|–|—|至|到|和|、)\s*(\d{1,2})\s*[日号]/g, (_, m, a, joint, b) => ` на ${a}${/[和、]/.test(joint!) ? ' и ' : '–'}${b} ${MONTHS_OF[Number(m) - 1] ?? ''} `],
@@ -152,6 +155,8 @@ const CHINESE: readonly Rule[] = [
   [/(\d{1,2})\s*月(?:份)?/g, (_, m) => ` в ${MONTHS_IN[Number(m) - 1] ?? ''} `],
   [/后天/g, ' послезавтра '], [/明天/g, ' завтра '], [/今天/g, ' сегодня '], [/周末/g, ' на выходные '],
   [/(每个?)?(?:周|星期|礼拜)([一二三四五六日天])/g, (_, every, d) => ` ${every ? 'в любую' : 'в'} ${DAYS_ON[DAYS_ZH.indexOf(d === '天' ? '日' : d!)]} `],
+  // После дней недели: «星期六五千元» — суббота и 5000. «价格百分百», «价格一样» — не сумма
+  [new RegExp(`${SUM_ZH}(?=\\s*(?:卢布|元|美元|欧元|人民币))|(?<=(?:价格|费用|售价|票价|团费|价钱)(?:[是为约：:]|大约|\\s)*)${SUM_ZH}(?=\\s*(?:$|[^\\u4e00-\\u9fff\\s]|块|起|左右|每|一人|的|到|至|以[上下]))`, 'g'), (sum) => numberZh(sum)],
   [/(?:由|需|须|请|向|以|与)?(?:当地)?运营商[^，。,；;]{0,4}(?:确认|核实|答复|咨询)(?:为准)?/g, ' подтвердит оператор '], [/如果|若|是否/g, ' если '],
   [new RegExp(`(?:没有|暂无|已无|无|没)(?:任何|剩余|可用|空余|更多|多余|的)*${SEAT_ZH}(?:了)?|${SEAT_ZH}(?:都)?(?:已经?|全部)*(?:被)?(?:没有了?|没了|不足|不够|满|售罄|售完|用完|订满|约满|订完|抢光)(?:了)?|满员|已满|售罄|订满|约满`, 'g'), NONE],
   [new RegExp(`${SEAT_ZH}(?:数量?)?\\s*(?:还剩|剩余|仅剩|只剩|还有|剩)\\s*[:：]?\\s*${NUM_ZH}|${FREE_ZH}(?:数量?)?\\s*(?:有|为)?\\s*[:：]?\\s*${NUM_ZH}`, 'g'), (_, a, b) => ` свободных мест: ${numberZh(a ?? b!)} `],
@@ -162,7 +167,7 @@ const CHINESE: readonly Rule[] = [
   [new RegExp(`(?:还有|尚有|仍有|有)(?:一些|几个|少量|充足|足够|空余|剩余|可用|的)*${SEAT_ZH}|${SEAT_ZH}(?:很|还)?(?:充足|足够|充裕|可预订|很多)`, 'g'), SOME],
   [new RegExp(SEAT_ZH, 'g'), ' наличие мест '],
   [/(\d+(?:\.\d+)?)\s*万\s*(元|人民币|美元)?\s*(?:卢布|₽)?/g, (_, n, money) => ` ${Math.round(Number(n) * 10000)} ${!money ? '₽' : money === '美元' ? '$' : '¥'} `], [/(\d)\s*美元/g, '$1 $$ '], [/(\d)\s*欧元/g, '$1 € '], [/(\d)\s*(?:卢布|盧布)/g, '$1 ₽ '], [/(\d)\s*(?:元|人民币)/g, '$1 ¥ '],
-  [/(?:价格|费用|售价|票价|团费|价钱)(?:是|为)?/g, ' цена '], [/每人|\/\s*人|一人/g, ' за человека '], [/儿童|孩子|小孩/g, ' детям '], [/成人|大人/g, ' взрослым '],
+  [/(?:价格|费用|售价|票价|团费|价钱)(?:是|为)?/g, ' цена '], [/(?:大约|大概|约)(?=\s*\d)/g, ' около '], [/每人|\/\s*人|一人/g, ' за человека '], [/儿童|孩子|小孩/g, ' детям '], [/成人|大人/g, ' взрослым '],
   [/(\d)\s*(?:公里|千米)/g, '$1 км '], [/(\d)\s*米/g, '$1 метров '], [/(\d)\s*岁/g, '$1 лет '], [/(\d)\s*天/g, '$1 дней '], [/(\d)\s*(?:个)?小时/g, '$1 часов '], [/(\d)\s*(?:人|位)/g, '$1 человек '],
   [/(道路|公路|垭口|山口|路线)[^，。,；;]{0,4}?(开放|通行|通车|关闭|封闭)/g,
     (_, what, state) => ` ${/口/.test(what!) ? 'перевал' : what === '路线' ? 'маршрут' : 'дорога'} ${/关|封/.test(state!) ? 'закрыт' : 'открыт'}${/路$/.test(what!) ? 'а' : ''} `],
