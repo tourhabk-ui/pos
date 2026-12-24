@@ -397,6 +397,10 @@ export function detectParkPartialOpening(text: string, publishedAt?: Date): Park
     const parks = parksNamedIn(sentence);
     if (parks.length === 0) continue;
     if (NOT_OPENING_RE.test(sentence.replace(QUOTED_G, ' '))) continue;
+    // «Только» при нескольких парках — отказ, как у открытия парка: «часть
+    // маршрутов открыта только в «Налычево», в «Быстринском» …» назвала бы
+    // частично открытыми оба (Bugbot #4569).
+    if (parks.length > 1 && ONLY_RE.test(sentence)) continue;
     if (monthWithoutDay(sentence)) continue;
     if (openingNotNow(sentence, publishedAt)) continue;
     for (const slug of parks) if (!opened.includes(slug)) opened.push(slug);
@@ -404,8 +408,16 @@ export function detectParkPartialOpening(text: string, publishedAt?: Date): Park
   return opened.length > 0 ? { parks: opened } : null;
 }
 
-/** Строка открытия из ленты говорит о части маршрутов, а не о парке целиком. */
-export function isPartialOpeningText(text: string): boolean {
+/**
+ * Строка открытия из ленты говорит этому парку «часть маршрутов», а не
+ * «открыт целиком». Судят те же распознаватели, что писали строку: открытие
+ * парка целиком, в чьём тексте «часть маршрутов» стоит в другом предложении,
+ * частичным не становится (Bugbot #4569). Текст, который не узнал ни один
+ * (правило сменилось после записи), судится по самим словам «часть
+ * маршрутов»: ошибка в эту сторону держит место жёлтым, а не зелёным.
+ */
+export function isPartialOpeningFor(text: string, publishedAt: Date | undefined, parkSlug: string): boolean {
+  if (detectParkReopening(text, publishedAt)?.parks.includes(parkSlug)) return false;
   return PART_OF_ROUTES_RE.test(text.toLowerCase());
 }
 

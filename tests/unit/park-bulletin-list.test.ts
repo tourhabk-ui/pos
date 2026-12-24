@@ -10,7 +10,7 @@
 import { describe, it, expect } from 'vitest';
 import { classifyMchsItems, minturSummaryItems } from '@/lib/services/safety/seismic-parser';
 import {
-  detectParkClosure, detectParkPartialOpening, detectParkReopening, isBareParkClosure, isPartialOpeningText,
+  detectParkClosure, detectParkPartialOpening, detectParkReopening, isBareParkClosure, isPartialOpeningFor,
 } from '@/lib/safety/park-closure';
 import { parkPartialWords } from '@/lib/services/safety/park-reopening';
 import { alertGuidance } from '@/lib/safety/alert-guidance';
@@ -69,7 +69,7 @@ describe('сводка 24.12: парки списком под заголовк�
     for (const e of partial) {
       expect(e.severity).toBe(0);
       expect(e.expires_hours).toBe(0);
-      expect(isPartialOpeningText(`${e.title} ${e.description}`)).toBe(true);
+      expect(isPartialOpeningFor(`${e.title}\n${e.description}`, e.published_at, e.affected_parks![0])).toBe(true);
     }
   });
 
@@ -135,6 +135,7 @@ describe('открыта часть маршрутов — не открытие
     'Открыта часть маршрутов парка «Налычево»?',
     'Часть маршрутов парка «Налычево» откроется позже.',
     'Часть маршрутов природного парка «Налычево» открыта с 30 декабря.',
+    'Часть маршрутов открыта только в парке «Налычево», а в парке «Быстринский» ждут снега.',
   ])('отказ: %s', (text) => {
     expect(detectParkPartialOpening(text, at)).toBeNull();
   });
@@ -146,6 +147,23 @@ describe('открыта часть маршрутов — не открытие
     // Прежнее открытие парка целиком читается, как раньше.
     expect(detectParkReopening('Маршруты природного парка «Быстринский» открыты.', at)?.parks).toEqual(['bystrinskiy']);
     expect(detectParkReopening('Открыты зимние маршруты природного парка «Налычево».', at)?.parks).toEqual(['nalychevo']);
+  });
+});
+
+describe('какая строка открытия — «часть маршрутов»', () => {
+  const at = new Date('2026-12-24T05:10:00Z');
+
+  it('открытие парка целиком с «частью маршрутов» в другом предложении — не частичное', () => {
+    const text = 'Маршруты природного парка «Быстринский» открыты.\nЧасть маршрутов соседних территорий откроется позже.';
+    expect(detectParkReopening(text, at)?.parks).toEqual(['bystrinskiy']);
+    expect(isPartialOpeningFor(text, at, 'bystrinskiy')).toBe(false);
+  });
+
+  it('строка сводки о части маршрутов — частичная; для парка, которого открытие целиком не назвало, — тоже', () => {
+    expect(isPartialOpeningFor('Открыта часть маршрутов в природных парках: «Быстринский»', at, 'bystrinskiy')).toBe(true);
+    const mixed = 'Маршруты природного парка «Быстринский» открыты.\nОткрыта часть маршрутов парка «Налычево».';
+    expect(isPartialOpeningFor(mixed, at, 'nalychevo')).toBe(true);
+    expect(isPartialOpeningFor(mixed, at, 'bystrinskiy')).toBe(false);
   });
 });
 

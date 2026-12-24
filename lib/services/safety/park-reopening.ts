@@ -52,7 +52,7 @@
  * «основание не сдвинулось» — текстом колонки.
  */
 
-import { isIndefiniteClosure, isPartialOpeningText } from '@/lib/safety/park-closure';
+import { isIndefiniteClosure, isPartialOpeningFor } from '@/lib/safety/park-closure';
 import { PARK_UNKNOWN_MAX_DAYS } from '@/lib/safety/park-closure-terms';
 import { PARK_UNKNOWN_ID_PREFIX } from '@/lib/safety/alert-origin';
 import { appendSafetyEvent, type AppendSafetyEventInput } from '@/lib/safety/ledger';
@@ -471,8 +471,9 @@ export async function markParkStatusUnknown(query: QueryFn, record: Record_ = ap
   const heldByAdmin: string[] = [];
   // Открытие части маршрутов (#4566) — не открытие парка: по нему «не знаю»
   // не гасится, а меняет слова.
-  const isPartial = (o: { title: string | null; description: string | null }) =>
-    isPartialOpeningText(`${o.title ?? ''} ${o.description ?? ''}`);
+  // Заголовок и описание — отдельными предложениями, как их судил разбор.
+  const isPartial = (o: { title: string | null; description: string | null; opened_iso: string }, slug: string) =>
+    isPartialOpeningFor(`${o.title ?? ''}\n${o.description ?? ''}`, new Date(o.opened_iso), slug);
   for (const park of parks) {
     // Живое закрытие любого рода: место и так красное.
     if (liveAny.some((c) => c.parks.includes(park.slug))) continue;
@@ -489,7 +490,7 @@ export async function markParkStatusUnknown(query: QueryFn, record: Record_ = ap
     // какие»; парк целиком — известно, строки нет. Сводка о части маршрутов
     // старше сезонного закрытия основанием не служит: закрытие новее.
     const newest = ofPark[0];
-    if (newest && isPartial(newest) && (!last || Date.parse(newest.opened_iso) > Date.parse(last.base_iso))) {
+    if (newest && isPartial(newest, park.slug) && (!last || Date.parse(newest.opened_iso) > Date.parse(last.base_iso))) {
       if (prior && prior.ended_by === 'admin' && prior.created_text === newest.opened_text) {
         heldByAdmin.push(park.slug);
         continue;
