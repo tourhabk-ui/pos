@@ -53,6 +53,9 @@ describe('что отвечает get_events', () => {
   it('только бесплатные; платное за бесплатное не выдаётся', () => {
     expect(ask({ free: 'true' })).toContain('Лыжные гонки');
     expect(ask({ free: 'true' })).not.toContain('Массовые катания');
+    const mixed = ask({ free: 'true' }, [...ALL, row({ id: 13, title: 'Фестиваль спорта', fee: 'mixed' })]);
+    expect(mixed).not.toContain('Фестиваль спорта');
+    expect(mixed).toContain('частью платное: 1');
     expect(ask({ free: 'true', date_from: '2026-12-26' })).toMatch(/Бесплатных событий .* нет; всего событий на эти дни — 1/);
   });
 
@@ -60,7 +63,12 @@ describe('что отвечает get_events', () => {
     const failed = eventsText({ kind: 'failed', reason: 'sport41.ru ответил HTTP 503' }, {}, NOW);
     expect(failed).toContain('Это не значит, что событий нет');
     expect(failed).not.toContain('В этом списке');
-    expect(ask({ date_from: '2027-03-01' })).toContain('о более поздних днях данных пока нет');
+    const later = ask({ date_from: '2027-03-01' });
+    expect(later).toContain('пока неизвестно');
+    expect(later).not.toContain('событий нет');
+    const partly = ask({ date_from: '2027-01-30', date_to: '2027-02-05' });
+    expect(partly).toMatch(/по [^.]*31 января 2027[^.]*\. событий нет/);
+    expect(partly).toContain('о более поздних днях данных пока нет');
     const empty = ask({ date_from: '2026-12-28' });
     expect(empty).toContain('событий нет');
     expect(empty).not.toContain('о более поздних днях');

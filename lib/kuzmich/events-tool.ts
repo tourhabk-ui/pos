@@ -108,11 +108,22 @@ export function eventsText(read: SportEventsRead, args: EventsArgs, now: Date): 
   const tail = [...beyond, SCOPE_NOTE];
 
   const inPeriod = read.events.filter((e) => !isOver(e, now) && e.date >= from && (to === null || e.date <= to));
-  if (inPeriod.length === 0) return [head, `В этом списке ${period} событий нет.`, ...tail].join('\n');
+  if (inPeriod.length === 0) {
+    // Дни позже списка источника — «не знаем», а не «событий нет» (ревью #4562).
+    const until = read.until;
+    if (until && from > until) {
+      return [head, `Расписания ${period} у источника ещё нет: список — по ${dayWords(until)}. Есть ли события в эти дни, пока неизвестно.`, SCOPE_NOTE].join('\n');
+    }
+    const known = until && to && to > until ? `с ${dayWords(from)} по ${dayWords(until)}` : period;
+    return [head, `В этом списке ${known} событий нет.`, ...tail].join('\n');
+  }
 
-  const affordable = isFreeOnly(args.free) ? inPeriod.filter((e) => e.fee === 'free' || e.fee === 'mixed') : inPeriod;
+  const affordable = isFreeOnly(args.free) ? inPeriod.filter((e) => e.fee === 'free') : inPeriod;
+  // Частично платные бесплатными не называются — как на /events; о них сказано отдельно.
+  const mixed = isFreeOnly(args.free) ? inPeriod.filter((e) => e.fee === 'mixed').length : 0;
+  const mixedNote = mixed > 0 ? [`Ещё событий, где участие частью платное: ${mixed} — их покажет вызов без free.`] : [];
   if (affordable.length === 0) {
-    return [head, `Бесплатных событий в этом списке ${period} нет; всего событий на эти дни — ${inPeriod.length}, их покажет вызов без free.`, ...tail].join('\n');
+    return [head, `Бесплатных событий в этом списке ${period} нет; всего событий на эти дни — ${inPeriod.length}, их покажет вызов без free.`, ...mixedNote, ...tail].join('\n');
   }
 
   const query = args.query?.trim();
@@ -124,6 +135,7 @@ export function eventsText(read: SportEventsRead, args: EventsArgs, now: Date): 
     ...(query && hits.length === 0 ? [`По словам «${query}» в списке ${period} ничего нет. Другие события на эти дни:`] : [`События ${period}:`]),
     ...byDays(shown),
     ...(chosen.length > shown.length ? [`Показано ${shown.length} из ${chosen.length}; все — ${EVENTS_PAGE_URL}`] : []),
+    ...mixedNote,
     ORGANIZER_NOTE,
     ...tail,
   ].join('\n');
