@@ -120,6 +120,7 @@ export function liveLastmods(t: LiveSnapshotTimes, c: ContentDates, base: string
     // Главная: статус мест («Статус мест: обновлено …») и витрина туров.
     [base, latestOf(t.placeStatus, c.tours)],
     [`${base}/safety`, safety],
+    [`${base}/en/safety`, safety],
     [`${base}/safety/incidents`, t.placeStatus],
     [`${base}/svodka`, safety],
     [`${base}/flights`, t.board],

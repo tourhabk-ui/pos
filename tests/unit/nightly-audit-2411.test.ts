@@ -47,10 +47,11 @@ describe('угаданные адреса июня и сентября → /plan
 });
 
 describe('уже закрыто к 24.11 — не откатывать', () => {
-  it('/safety и /zh/safety взаимно указывают ru, zh-CN и x-default', () => {
+  it('/safety и /zh/safety взаимно указывают ru, en, zh-CN и x-default', () => {
     const site = 'https://vedarai.ru';
     expect(safetyHreflang(site)).toEqual({
       ru: `${site}/safety`,
+      en: `${site}/en/safety`,
       'zh-CN': `${site}/zh/safety`,
       'x-default': `${site}/safety`,
     });

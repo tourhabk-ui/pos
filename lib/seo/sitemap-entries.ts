@@ -86,6 +86,8 @@ export async function collectSitemapEntriesWithStatus(): Promise<{ entries: Meta
     { url: `${BASE}/routes`,               changeFrequency: 'daily',   priority: 0.9 },
     { url: `${BASE}/map`,                  lastModified: STABLE,      changeFrequency: 'daily',   priority: 0.85 },
     { url: `${BASE}/safety`,               changeFrequency: 'daily',   priority: 0.9 },
+    // Английская пара /safety (24.12): живая обстановка и правила.
+    { url: `${BASE}/en/safety`,            changeFrequency: 'daily',   priority: 0.8 },
     { url: `${BASE}/safety/incidents`,     changeFrequency: 'daily',   priority: 0.8 },
     { url: `${BASE}/safety/offline`,       lastModified: STABLE,      changeFrequency: 'monthly', priority: 0.7 },
     // Safety-кластер — уникальный контент ниши (аудит 01.08): регистрация

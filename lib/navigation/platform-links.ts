@@ -75,6 +75,7 @@ export const PLATFORM_SECTIONS: PlatformSection[] = [
       { label: 'Трансфер из аэропорта Елизово', href: '/transfer-aeroport-elizovo', icon: Bus },
       { label: 'Kamchatka tours (English)', href: '/en/kamchatka-tours', icon: Languages },
       { label: 'Bear watching (English)', href: '/en/bear-watching', icon: Languages },
+      { label: 'Kamchatka safety (English)', href: '/en/safety', icon: Languages },
       { label: 'Календарь туров',         href: '/calendar',       icon: CalendarDays },
       { label: 'Популярное',              href: '/trending',       icon: Flame },
       { label: 'Подборки маршрутов',      href: '/collections',    icon: Layers },
