@@ -52,7 +52,7 @@
  * «основание не сдвинулось» — текстом колонки.
  */
 
-import { isIndefiniteClosure } from '@/lib/safety/park-closure';
+import { isIndefiniteClosure, isPartialOpeningFor, openingJudgedText } from '@/lib/safety/park-closure';
 import { PARK_UNKNOWN_MAX_DAYS } from '@/lib/safety/park-closure-terms';
 import { PARK_UNKNOWN_ID_PREFIX } from '@/lib/safety/alert-origin';
 import { appendSafetyEvent, type AppendSafetyEventInput } from '@/lib/safety/ledger';
@@ -392,6 +392,22 @@ export function parkUnknownWords(displayName: string, basis: { base_iso: string;
   };
 }
 
+/**
+ * Слова строки «не знаю», когда последняя сводка назвала парку «открыта часть
+ * маршрутов» (24.12, #4566). Парк больше не закрыт целиком, но какие маршруты
+ * открыты, сводка не говорит: место остаётся жёлтым, пока маршрут к нему не
+ * назван открытым (park-route-opening.ts). Корня «закрыт» в заголовке нет.
+ */
+export function parkPartialWords(displayName: string, openedIso: string): { title: string; description: string } {
+  const day = kamchatkaDayMonth(openedIso);
+  return {
+    title: `Парк «${parkShortName(displayName)}»: открыта часть маршрутов, какие — сводка от ${day} не называет`,
+    description:
+      `Сводка от ${day} сообщает, что в парке открыта часть маршрутов, и не называет их. ` +
+      'Открыт ли маршрут к этому месту, Ведар не знает. Перед выходом уточните у дирекции парка.',
+  };
+}
+
 export async function markParkStatusUnknown(query: QueryFn, record: Record_ = appendSafetyEvent): Promise<ParkStatusUnknownResult> {
   const parks = (await query<{ slug: string; display_name: string }>(
     `SELECT slug, display_name FROM parks ORDER BY slug`, [],
@@ -416,8 +432,13 @@ export async function markParkStatusUnknown(query: QueryFn, record: Record_ = ap
       WHERE alert_type = 'park_closure' AND affected_parks IS NOT NULL AND expires_at > ${UTC_WALL_NOW_SQL}`,
     [],
   )).rows;
-  const openings = (await query<{ parks: string[]; opened_iso: string }>(
-    `SELECT affected_parks AS parks, ${utcWallIsoSql('COALESCE(last_published_at, created_at)')} AS opened_iso
+  const openings = (await query<{
+    id: string; parks: string[]; opened_iso: string; opened_text: string;
+    title: string | null; description: string | null; source_url: string | null;
+  }>(
+    `SELECT id::text AS id, affected_parks AS parks, title, description, source_url,
+            ${utcWallIsoSql('COALESCE(last_published_at, created_at)')} AS opened_iso,
+            COALESCE(last_published_at, created_at)::text AS opened_text
        FROM external_alerts
       WHERE alert_type = 'park_reopening'
         AND affected_parks IS NOT NULL
@@ -444,20 +465,55 @@ export async function markParkStatusUnknown(query: QueryFn, record: Record_ = ap
   const wanted: Array<{
     alert_type: 'park_status_unknown'; severity: 1; slug: string; external_id: string;
     title: string; description: string; base: string; source_url: string | null; basis_id: string;
+    /** Основание — сводка «открыта часть маршрутов», а не истёкшее сезонное закрытие. */
+    partial?: true;
   }> = [];
   const heldByAdmin: string[] = [];
+  // Открытие части маршрутов (#4566) — не открытие парка: по нему «не знаю»
+  // не гасится, а меняет слова.
+  // Судится тот текст, что судил разбор: заголовок, взятый из описания, — нет.
+  const isPartial = (o: { title: string | null; description: string | null; opened_iso: string }, slug: string) =>
+    isPartialOpeningFor(openingJudgedText(o.title, o.description), new Date(o.opened_iso), slug);
   for (const park of parks) {
+    // Живое закрытие любого рода: место и так красное.
+    if (liveAny.some((c) => c.parks.includes(park.slug))) continue;
+    const externalId = `${PARK_UNKNOWN_ID_PREFIX}${park.slug}`;
+    const prior = existingById.get(externalId);
     const own = feed
       .filter((c) => seasonal.has(c.id) && c.parks.includes(park.slug))
       .sort((a, b) => Date.parse(b.base_iso) - Date.parse(a.base_iso));
     const last = own[0];
+    const ofPark = openings
+      .filter((o) => o.parks.includes(park.slug))
+      .sort((a, b) => Date.parse(b.opened_iso) - Date.parse(a.opened_iso));
+    // Последнее слово лент об открытии парка: часть маршрутов — «не знаю,
+    // какие»; парк целиком — известно, строки нет. Сводка о части маршрутов
+    // старше сезонного закрытия основанием не служит: закрытие новее.
+    const newest = ofPark[0];
+    if (newest && isPartial(newest, park.slug) && (!last || Date.parse(newest.opened_iso) > Date.parse(last.base_iso))) {
+      if (prior && prior.ended_by === 'admin' && prior.created_text === newest.opened_text) {
+        heldByAdmin.push(park.slug);
+        continue;
+      }
+      const words = parkPartialWords(park.display_name, newest.opened_iso);
+      wanted.push({
+        alert_type: 'park_status_unknown',
+        severity: 1,
+        slug: park.slug,
+        external_id: externalId,
+        title: words.title,
+        description: words.description,
+        base: newest.opened_text,
+        source_url: newest.source_url,
+        basis_id: newest.id,
+        partial: true,
+      });
+      continue;
+    }
     if (!last) continue;
     if (last.live || last.ended_by !== null) continue;
-    if (liveAny.some((c) => c.parks.includes(park.slug))) continue;
     const base = Date.parse(last.base_iso);
-    if (openings.some((o) => o.parks.includes(park.slug) && Date.parse(o.opened_iso) > base)) continue;
-    const externalId = `${PARK_UNKNOWN_ID_PREFIX}${park.slug}`;
-    const prior = existingById.get(externalId);
+    if (ofPark.some((o) => Date.parse(o.opened_iso) > base)) continue;
     if (prior && prior.ended_by === 'admin' && prior.created_text === last.base_text) {
       heldByAdmin.push(park.slug);
       continue;
@@ -517,7 +573,9 @@ export async function markParkStatusUnknown(query: QueryFn, record: Record_ = ap
         eventType: 'risk_classified',
         actorType: 'system',
         actorId: 'safety-ingest.markParkStatusUnknown',
-        decisionReason: 'статус парка не известен: сезонное закрытие истекло, сводку об открытии мы не нашли',
+        decisionReason: w.partial
+          ? 'статус парка не известен: сводка назвала открытой часть маршрутов и не назвала их'
+          : 'статус парка не известен: сезонное закрытие истекло, сводку об открытии мы не нашли',
         details: { park: w.slug, basis_id: w.basis_id, basis_published_at: w.base, source_url: w.source_url },
       });
     }
