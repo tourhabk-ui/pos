@@ -23,11 +23,21 @@ import { photoSrc, photoSrcSet } from '@/lib/images/variant';
  * Картинка декоративная: смысл героя — в заголовке поверх неё, поэтому alt
  * пустой. Ленивой загрузки нет и быть не может — это первый экран.
  */
-export function HeroBackdrop({ src }: { src: string }) {
+/**
+ * Снимки героя по теме (слово владельца 24.12: рисованную картинку — на
+ * настоящее фото). `position` держит вулкан в кадре при обрезке под телефон.
+ */
+export const HERO_PHOTOS = {
+  light: { src: '/images/hero/vulkan-osenyu.jpg', position: '50% 35%' },
+  dark: { src: '/images/activities/volcanoes.jpg', position: '60% 40%' },
+} as const;
+
+export function HeroBackdrop({ src, position }: { src: string; position?: string }) {
   const href = photoSrc(src, 1280);
   const srcSet = photoSrcSet(src);
   return (
     // eslint-disable-next-line @next/next/no-img-element
-    <img className="hero-img" src={href} srcSet={srcSet} sizes="100vw" alt="" fetchPriority="high" />
+    <img className="hero-img" src={href} srcSet={srcSet} sizes="100vw" alt="" fetchPriority="high"
+      style={position ? { objectPosition: position } : undefined} />
   );
 }

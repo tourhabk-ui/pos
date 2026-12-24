@@ -70,9 +70,24 @@ const QUALITY = { 320: 70, 640: 72, 768: 73, 1280: 74 };
  *
  * 23.11: между 640 и 1024 добавлена ширина 768 — как раз под 721 px
  * (412 × 1,75). Без неё телефон брал 1024 (84 КБ) вместо ~46 КБ.
+ *
+ * 24.12: герой главной — настоящие снимки (слово владельца «заменим фото на
+ * главной, там рисованная картинка»). `vulkan-osenyu` — копия
+ * marketplace/hero-marketplace.jpg в 1024 px: у исходника вариант 1280 весит
+ * 254 КБ, и телефон с DPR 3 брал бы его. У `volcanoes` вариант 1280 лёгкий
+ * (56 КБ), ему добавляется только 768.
  */
-const NATIVE_WIDTH_FOR = new Set(['/images/hero/hero-light.jpeg', '/images/hero/hero-dark.jpeg']);
+const NATIVE_WIDTH_FOR = new Set([
+  '/images/hero/hero-light.jpeg', '/images/hero/hero-dark.jpeg',
+  '/images/hero/vulkan-osenyu.jpg', '/images/activities/volcanoes.jpg',
+]);
 const HERO_MID_WIDTH = 768;
+/**
+ * Качество под отдельный снимок: на `vulkan-osenyu` много мелкой фактуры
+ * (камни, трава), при 74 он в полтора раза тяжелее прежнего героя. Поверх него
+ * лежит затемнение, потери не видны.
+ */
+const QUALITY_FOR = { '/images/hero/vulkan-osenyu.jpg': 52 };
 
 /** Наши же сгенерированные варианты — не входы. */
 const VARIANT_RE = /\.(320|640|1280)\.webp$/;
@@ -108,6 +123,7 @@ for await (const file of sources()) {
 
   const meta = await sharp(file).metadata();
   const entry = { src: webPath(file), widths: [] };
+  const quality = (w) => QUALITY_FOR[entry.src] ?? QUALITY[w];
 
   for (const w of WIDTHS) {
     // Уже вариант — не растягиваем исходник до 1280, если он 800px.
@@ -118,13 +134,13 @@ for await (const file of sources()) {
     await sharp(file)
       .rotate() // уважить EXIF-ориентацию телефонов операторов
       .resize({ width: w, withoutEnlargement: true })
-      .webp({ quality: QUALITY[w] })
+      .webp({ quality: quality(w) })
       .toFile(out);
     made++;
   }
 
   const native = meta.width ?? 0;
-  if (NATIVE_WIDTH_FOR.has(entry.src) && native > 640 && !entry.widths.includes(1280)) {
+  if (NATIVE_WIDTH_FOR.has(entry.src) && native > 640) {
     if (native > HERO_MID_WIDTH && !entry.widths.includes(HERO_MID_WIDTH)) {
       const mid = file.replace(SOURCE_RE, `.${HERO_MID_WIDTH}.webp`);
       entry.widths.push(HERO_MID_WIDTH);
@@ -133,18 +149,21 @@ for await (const file of sources()) {
         await sharp(file)
           .rotate()
           .resize({ width: HERO_MID_WIDTH, withoutEnlargement: true })
-          .webp({ quality: QUALITY[HERO_MID_WIDTH] })
+          .webp({ quality: quality(HERO_MID_WIDTH) })
           .toFile(mid);
         made++;
       }
     }
-    const out = file.replace(SOURCE_RE, `.${native}.webp`);
-    entry.widths.push(native);
-    if (existsSync(out) && statSync(out).mtimeMs >= st.mtimeMs) kept++;
-    else {
-      await sharp(file).rotate().webp({ quality: QUALITY[1280] }).toFile(out);
-      made++;
+    if (!entry.widths.includes(1280)) {
+      const out = file.replace(SOURCE_RE, `.${native}.webp`);
+      entry.widths.push(native);
+      if (existsSync(out) && statSync(out).mtimeMs >= st.mtimeMs) kept++;
+      else {
+        await sharp(file).rotate().webp({ quality: quality(1280) }).toFile(out);
+        made++;
+      }
     }
+    entry.widths.sort((a, b) => a - b);
   }
 
   if (entry.widths.length > 0) manifest.push(entry);

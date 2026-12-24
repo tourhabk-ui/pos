@@ -57,7 +57,7 @@ import { usePlateDrift } from '@/hooks/use-plate-drift';
 import { withTransferPlate, isTransferPlate } from '@/lib/home/transfer-plate';
 import { withStayPlate, isStayPlate } from '@/lib/home/stay-plate';
 import { sessionState } from '@/lib/auth/session-state';
-import { HeroBackdrop } from '@/components/homepage/HeroBackdrop';
+import { HeroBackdrop, HERO_PHOTOS } from '@/components/homepage/HeroBackdrop';
 import { PlaceSwipeDeck } from '@/components/places/PlaceSwipeDeck';
 import { LiveFreshnessDot } from '@/components/ui/LiveFreshnessDot';
 import { useNow } from '@/hooks/use-now';
@@ -290,7 +290,7 @@ export default function HomeV8Client({ data, weather }: { data: HomeV8Data; weat
     }
   };
 
-  const heroImg = theme === 'dark' ? '/images/hero/hero-dark.jpeg' : '/images/hero/hero-light.jpeg';
+  const heroPhoto = theme === 'dark' ? HERO_PHOTOS.dark : HERO_PHOTOS.light;
 
   // Ряд направлений. Стоит внутри «Туров сезона», между первым туром и лентой
   // (владелец 26.09); пустая витрина его не прячет — тогда он на прежнем
@@ -369,7 +369,7 @@ export default function HomeV8Client({ data, weather }: { data: HomeV8Data; weat
           фото на 3,8 с; прогон 9, 14.10 — LCP 4,5 с). Теперь — картинка из
           нарезанных WebP с предзагрузкой того же srcset (HeroBackdrop). */}
       <header className="hero-photo">
-        <HeroBackdrop src={heroImg} />
+        <HeroBackdrop src={heroPhoto.src} position={heroPhoto.position} />
         <div className="hero-shade" aria-hidden />
         <div className="hero-fade" aria-hidden />
         <div className="hero-in">
@@ -1212,8 +1212,9 @@ const CSS = `
    любой строки героя не заходит под столбик — на любой ширине. */
 .v7 .hero-in{min-height:344px}
 @media (max-width:767px){.v7 .hero-in{min-height:290px}}
-.v7 .hero-in > *:not(.hero-top):not(.hero-sp){max-width:calc(100% - 52px)}
-.v7 .hero-in > .sub{max-width:34ch;max-width:min(34ch,calc(100% - 52px))}
+/* Отступ, а не max-width: ограничения строк (34ch, на широком 16ch и 52ch) остаются в силе. */
+.v7 .hero-in > *{margin-right:52px}
+.v7 .hero-in > .hero-top{margin-right:0}
 .v7 .hero-in > h1{overflow-wrap:break-word}
 /* Display-типографика — главный визуальный удар макета. clamp: на 320px не
    рвёт слова, на 480px не превращается в плакат. */

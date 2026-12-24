@@ -15,15 +15,15 @@
 import React from 'react';
 import { describe, it, expect, afterEach } from 'vitest';
 import { render, cleanup } from '@testing-library/react';
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { HeroBackdrop } from '@/components/homepage/HeroBackdrop';
+import { HeroBackdrop, HERO_PHOTOS } from '@/components/homepage/HeroBackdrop';
 import { renderToString } from 'react-dom/server';
 
 afterEach(cleanup);
 
-const LIGHT = '/images/hero/hero-light.jpeg';
-const DARK = '/images/hero/hero-dark.jpeg';
+const LIGHT = HERO_PHOTOS.light.src;
+const DARK = HERO_PHOTOS.dark.src;
 
 function hero(src: string) {
   const { container } = render(<HeroBackdrop src={src} />);
@@ -33,14 +33,23 @@ function hero(src: string) {
 }
 
 describe('фото героя главной', () => {
-  it('WebP по ширине экрана, не JPEG целиком: есть 640 и родные 1024', () => {
+  it('вес: самый тяжёлый вариант каждой темы не больше 120 КБ — это первый экран телефона', () => {
+    for (const { src } of Object.values(HERO_PHOTOS)) {
+      const urls = (hero(src).getAttribute('srcset') ?? '').split(', ').map((x) => x.split(' ')[0]!);
+      expect(urls.length).toBeGreaterThan(2);
+      for (const u of urls) expect(statSync(join(process.cwd(), 'public', u)).size, u).toBeLessThan(120 * 1024);
+      cleanup();
+    }
+  });
+
+  it('WebP по ширине экрана, не JPEG целиком: есть 640, 768 и родные 1024', () => {
     const img = hero(LIGHT);
-    expect(img.getAttribute('src')).toBe('/images/hero/hero-light.1024.webp');
+    expect(img.getAttribute('src')).toBe('/images/hero/vulkan-osenyu.1024.webp');
     const srcset = img.getAttribute('srcset') ?? '';
-    expect(srcset).toContain('/images/hero/hero-light.640.webp 640w');
-    expect(srcset).toContain('/images/hero/hero-light.768.webp 768w');
-    expect(srcset).toContain('/images/hero/hero-light.1024.webp 1024w');
-    expect(srcset).not.toContain('.jpeg');
+    expect(srcset).toContain('/images/hero/vulkan-osenyu.640.webp 640w');
+    expect(srcset).toContain('/images/hero/vulkan-osenyu.768.webp 768w');
+    expect(srcset).toContain('/images/hero/vulkan-osenyu.1024.webp 1024w');
+    expect(srcset).not.toMatch(/\.jpe?g/);
     expect(img.getAttribute('sizes')).toBe('100vw');
   });
 
@@ -50,6 +59,16 @@ describe('фото героя главной', () => {
     expect(img.getAttribute('loading')).toBeNull();
     expect(img.getAttribute('decoding')).toBeNull();
     expect(img.getAttribute('alt')).toBe('');
+  });
+
+  it('снимки настоящие, а не рисованные hero-light/hero-dark; у тем они разные', () => {
+    expect(HERO_PHOTOS.light.src).not.toBe(HERO_PHOTOS.dark.src);
+    for (const { src, position } of Object.values(HERO_PHOTOS)) {
+      expect(src).not.toMatch(/hero-(light|dark)\./);
+      cleanup();
+      const { container } = render(<HeroBackdrop src={src} position={position} />);
+      expect(container.querySelector('img')?.style.objectPosition).toBe(position);
+    }
   });
 
   it('ручного <link rel="preload"> в компоненте нет — его давал дубль на проде', () => {
@@ -63,15 +82,15 @@ describe('фото героя главной', () => {
     const html = renderToString(<HeroBackdrop src={LIGHT} />);
     const links = html.match(/<link[^>]*rel="preload"[^>]*>/g) ?? [];
     expect(links).toHaveLength(1);
-    expect(links[0]).toContain('/images/hero/hero-light.768.webp 768w');
-    expect(links[0]).toContain('/images/hero/hero-light.1024.webp 1024w');
+    expect(links[0]).toContain('/images/hero/vulkan-osenyu.768.webp 768w');
+    expect(links[0]).toContain('/images/hero/vulkan-osenyu.1024.webp 1024w');
     expect(links[0]).toContain('fetchPriority="high"');
   });
 
   it('тёмная тема — своё фото, тоже WebP родной ширины', () => {
     const img = hero(DARK);
-    expect(img.getAttribute('src')).toBe('/images/hero/hero-dark.1024.webp');
-    expect(img.getAttribute('srcset')).not.toContain('.jpeg');
+    expect(img.getAttribute('src')).toBe('/images/activities/volcanoes.1280.webp');
+    expect(img.getAttribute('srcset')).not.toMatch(/\.jpe?g/);
   });
 
   it('главная не ставит героя фоном из CSS — та же поздняя загрузка JPEG', () => {
