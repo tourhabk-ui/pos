@@ -96,10 +96,10 @@ export function PropuskFactChips() {
       className="grid grid-cols-2 sm:grid-cols-4 gap-2"
     >
       <div className="rounded-lg border border-[var(--border)] bg-[var(--bg-card)] px-2.5 py-2 text-[12.5px] leading-snug text-[var(--text-primary)]">
-        С 15.07.2026 — проезд по пропускам
+        Проезд строго по пропускам
       </div>
       <div className="rounded-lg border border-[var(--border)] bg-[var(--bg-card)] px-2.5 py-2 text-[12.5px] leading-snug text-[var(--text-primary)]">
-        Окна 07–08 · 13–14 · 19–20 (по СМИ)
+        КПП 07–08 · 13–14 · 19–20 (Минтуризм, 20.11)
       </div>
       <div className="rounded-lg border border-[var(--border)] bg-[var(--bg-card)] px-2.5 py-2 text-[12.5px] leading-snug text-[var(--text-primary)] min-w-0">
         <span className="block text-[var(--text-secondary)]">Почта:</span>
@@ -129,7 +129,7 @@ const ACCESS_ROWS = [
     destination: 'Вилючинский перевал',
     permit: 'Нужен (проезд через стройку от п. Термальный)',
     park: 'На сам перевал отдельно не требуется',
-    source: 'Кам 24 (05.07.2026), ustoym.ru (19.12.2026)',
+    source: 'Минтуризм края (20.11.2026), ustoym.ru (19.12.2026)',
   },
   {
     destination: 'Вилючинский водопад, оз. Зелёное, сопка Бархатная',

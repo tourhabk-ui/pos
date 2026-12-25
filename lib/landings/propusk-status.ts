@@ -137,8 +137,8 @@ export function buildPropuskStatus(opts: {
     ) ?? PROPUKS_FALLBACK_DATE;
 
   return {
-    roadPermitLabel: 'Проезд от п. Термальный к перевалу — по пропускам «Устой-М» с 15.07.2026',
-    roadPermitSource: 'Кам 24 · ustoym.ru, проверено 19.12.2026',
+    roadPermitLabel: 'Проезд от п. Термальный к перевалу — строго по пропускам «Устой-М»',
+    roadPermitSource: 'сводка Минтуризма края от 20.11.2026',
     parkSafety,
     weather,
     dateModified,
