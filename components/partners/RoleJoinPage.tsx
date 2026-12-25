@@ -18,7 +18,7 @@ export function RoleJoinPage({ page }: { page: JoinPageContent }) {
           <h1 className="ds-h1 text-4xl md:text-5xl mb-5 max-w-3xl">{page.title}</h1>
           <p className="text-lg text-[var(--text-secondary)] max-w-2xl mb-8">{page.lead}</p>
           <div className="flex flex-col sm:flex-row gap-4 items-start">
-            <Link href={joinRegisterHref(page.role)} className="ds-btn-primary flex items-center gap-2">
+            <Link href={joinRegisterHref(page.role)} className="ds-btn ds-btn-primary flex items-center gap-2">
               Зарегистрироваться
               <ArrowRight className="w-4 h-4" />
             </Link>
