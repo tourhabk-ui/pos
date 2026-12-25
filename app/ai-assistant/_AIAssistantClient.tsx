@@ -69,6 +69,9 @@ interface ChatMessage {
   askedOffline?: AskedOffline;
 }
 
+/** Панель ввода `sticky` и на компьютере стоит выше низа окна — считаем по её настоящему месту, с зазором 10 px над полосой согласия. */
+const LIFT_INPUT_ABOVE_CONSENT = { anchor: 'element', gap: 10 } as const;
+
 // Фолбэк-ответы AI-конвейера: чат не смог — даём человеку прямой путь в каталог.
 // Ошибка может прятаться за SOS-префиксом (ЧП + мёртвый конвейер) — поэтому
 // проверяем и начало строки, и начало абзаца после блока.
@@ -256,7 +259,7 @@ function AIAssistantContent({ initialQuery }: { initialQuery: string | null }) {
   const [routeSaveState, setRouteSaveState] = useState<'idle' | 'saving' | 'saved' | 'auth' | 'error'>('idle');
   const endRef = useRef<HTMLDivElement>(null);
   const inputBarRef = useRef<HTMLDivElement>(null);
-  const inputLift = useLiftAboveConsent(inputBarRef);
+  const inputLift = useLiftAboveConsent(inputBarRef, true, LIFT_INPUT_ABOVE_CONSENT);
   const recognitionRef = useRef<{ stop(): void } | null>(null);
   // Вопросы без сети (шаг 3): ждут во вкладке и уходят по признаку связи.
   const waitingApi = useKuzmichWaiting('ai-assistant', sessionId, !loading && !limitReached,
@@ -427,7 +430,7 @@ function AIAssistantContent({ initialQuery }: { initialQuery: string | null }) {
           inputLift = 0 и отступа нет. */}
       <div
         className="max-w-2xl mx-auto px-4 py-6 flex flex-col h-[calc(100vh-8rem)]"
-        style={inputLift > 0 ? { paddingBottom: inputLift } : undefined}
+        style={inputLift > 0 ? { paddingBottom: `calc(1.5rem + ${inputLift}px)` } : undefined}
       >
         {/* Empty state */}
         {messages.length === 0 && (
