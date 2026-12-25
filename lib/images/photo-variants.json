@@ -2717,6 +2717,30 @@
     ]
   },
   {
+    "src": "/api/images/s3/photos/places/kekur-chyortov-palets-owner-closeup.jpg",
+    "widths": [
+      320,
+      640,
+      1280
+    ]
+  },
+  {
+    "src": "/api/images/s3/photos/places/kekur-chyortov-palets-owner-hero.jpg",
+    "widths": [
+      320,
+      640,
+      1280
+    ]
+  },
+  {
+    "src": "/api/images/s3/photos/places/kekur-chyortov-palets-owner-shore.jpg",
+    "widths": [
+      320,
+      640,
+      1280
+    ]
+  },
+  {
     "src": "/api/images/s3/photos/shatun/shatun-01.jpg",
     "widths": [
       320,
