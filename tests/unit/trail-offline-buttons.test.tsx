@@ -111,3 +111,23 @@ describe('кнопки действий', () => {
     }
   });
 });
+
+/**
+ * SOS в полосе вкладок (25.12): на узком телефоне вкладки не сжимались и
+ * выталкивали кнопку за правый край. Ширину jsdom не считает, поэтому здесь
+ * держится правило сжатия: место уступают вкладки, а SOS — никогда.
+ */
+describe('SOS в полосе вкладок не выталкивается за край', () => {
+  it('вкладки сжимаются и обрезают подпись, SOS — нет', { timeout: 30_000 }, async () => {
+    await open();
+    const bar = screen.getByRole('tablist', { name: /Режимы/ });
+    const sos = within(bar).getByRole('link', { name: /SOS/ });
+    expect(sos.getAttribute('href')).toBe('/sos');
+    expect(sos.style.flexShrink).toBe('0');
+    expect(sos.parentElement?.className).toMatch(/\bshrink-0\b/);
+    for (const t of within(bar).getAllByRole('tab')) {
+      expect(t.className).toMatch(/\bmin-w-0\b/);
+      expect(within(t).getByText(/Планирование|На маршруте/).className).toMatch(/\btruncate\b/);
+    }
+  });
+});

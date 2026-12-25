@@ -1610,11 +1610,16 @@ body.photo-lightbox-open [data-consent-banner] {
 .footer-group-summary { list-style: none; cursor: pointer; }
 .footer-group-summary::-webkit-details-marker { display: none; }
 .footer-group-summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.footer-shortcuts { display: flex; gap: 8px; margin-top: 16px; }
+.footer-shortcuts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 16px; }
 .footer-shortcut {
   display: flex; flex: 1 1 0; align-items: center; justify-content: center; text-align: center;
-  min-height: 44px; padding: 6px 8px; border: 1px solid var(--ocean); border-radius: 12px;
+  min-height: 44px; padding: 6px 4px; border: 1px solid var(--ocean); border-radius: 12px;
   color: var(--ocean); font-size: 13px; font-weight: 600; line-height: 1.2;
+}
+/* 320 px: три кнопки в ряд распирали подвал, и страница ездила вбок на 29 px (25.12). */
+@media (max-width: 359px) {
+  .footer-shortcuts { gap: 4px; }
+  .footer-shortcut { padding: 6px 2px; font-size: 12px; }
 }
 @media (max-width: 767px) {
   .footer-grid { row-gap: 0; }
