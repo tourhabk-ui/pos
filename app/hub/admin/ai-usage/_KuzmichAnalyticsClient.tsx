@@ -129,12 +129,12 @@ function fmtDate(iso: string | null): string {
 // ─── Channel card ─────────────────────────────────────────────────────────────
 
 const CHANNEL_META = {
-  telegram: { label: 'Telegram', color: 'var(--ocean)',   mark: Send },
-  max:      { label: 'MAX',      color: 'var(--accent)',  mark: 'M' },
-  web:      { label: 'Сайт',     color: 'var(--success)', mark: Globe },
-  widget:   { label: 'Виджеты партнёров', color: 'var(--purple)', mark: MessageSquare },
-  a2a:      { label: 'ИИ-агенты (A2A)', color: 'var(--warning)', mark: Bot },
-  whatsapp: { label: 'WhatsApp', color: 'var(--text-secondary)', mark: 'W' },
+  telegram: { label: 'Telegram', color: '#2596E8', mark: Send },
+  max:      { label: 'MAX',      color: '#E07A2F', mark: 'M' },
+  web:      { label: 'Сайт',     color: '#16A34A', mark: Globe },
+  widget:   { label: 'Виджеты партнёров', color: '#8B5CF6', mark: MessageSquare },
+  a2a:      { label: 'ИИ-агенты (A2A)', color: '#64748B', mark: Bot },
+  whatsapp: { label: 'WhatsApp', color: '#0D9488', mark: 'W' },
 } satisfies Record<string, { label: string; color: string; mark: string | LucideIcon }>;
 
 /** Каналы людей на графике по дням. */
@@ -587,9 +587,13 @@ export default function AIAnalyticsClient() {
                   {data.trend.map((d) => (
                     <div key={d.day} className="flex-1 min-w-0 flex flex-col items-center gap-1"
                       title={`${d.day}: ${trendKeys.map((k) => `${CHANNEL_META[k].label} ${d[k]}`).join(', ')}`}>
-                      <div className="w-full flex flex-col justify-end rounded-t overflow-hidden" style={{ height: 64 }}>
-                        {trendKeys.map((k) => (
-                          <div key={k} style={{ height: `${(d[k] / peak) * 100}%`, background: CHANNEL_META[k].color }} />
+                      {/* Сумма за день над столбиком — видна с телефона без hover; «0» держит высоту колонки ровной. */}
+                      <span className="text-[10px] text-[var(--text-muted)] tabular-nums leading-none" data-day-total={d.day}>
+                        {trendKeys.reduce((n, k) => n + d[k], 0)}
+                      </span>
+                      <div className="w-full flex flex-col justify-end gap-[1px] rounded-t overflow-hidden" style={{ height: 96 }}>
+                        {trendKeys.filter((k) => d[k] > 0).map((k) => (
+                          <div key={k} data-seg={k} style={{ height: `${(d[k] / peak) * 100}%`, background: CHANNEL_META[k].color }} />
                         ))}
                       </div>
                       <span className="text-xs text-[var(--text-muted)] leading-none">{d.day.slice(0, 2)}</span>
