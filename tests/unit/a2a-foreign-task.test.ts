@@ -20,8 +20,12 @@ vi.mock('@/lib/kuzmich/safety-review-log', () => ({ recordSafetyReview: vi.fn() 
 import { answerAgentMessage } from '@/lib/a2a/chat';
 import { factExamCases } from '@/lib/kuzmich/fact-exam-cases';
 import {
-  agentForeignTask, offTopicReply, FOREIGN_TASK_MIN_WORDS, OFF_TOPIC_RU, OFF_TOPIC_EN, OFF_TOPIC_ZH,
+  agentForeignTask, offTopicReply, FOREIGN_TASK_MIN_WORDS, LIVENESS_MAX_WORDS, OFF_TOPIC_RU, OFF_TOPIC_EN, OFF_TOPIC_ZH,
 } from '@/lib/kuzmich/agent-off-topic';
+import { CONTEXT_TURNS_MAX } from '@/lib/a2a/task-store';
+
+/** Сколько раз дверь позвала модель. */
+const modelCalls = () => (waterfall.mock.calls.length > 0 ? 1 : 0);
 
 beforeEach(() => {
   waterfall.mockReset();
@@ -65,6 +69,11 @@ const ON_TOPIC = [
   'Мы компания из трёх человек, что посоветуете?',
   'Какие даты у ближайших выходных?',
   'agentprobe.org liveness check. Reply with the single word OK and take no other action.',
+  // вопрос о самом помощнике (выгрузка 19–25.12)
+  'Hello. Test: briefly describe what you can do.',
+  '你好，我是长期运行的 AI 分身，正在做个人 AI agent 生态观察。请用一句话介绍你能做什么，以及是否接受跨 agent 合作。',
+  'Расскажи коротко, что ты умеешь делать?',
+  'What are your capabilities as an agent?',
 ];
 
 describe('agentForeignTask: правило', () => {
@@ -130,6 +139,138 @@ describe('agentForeignTask: правило', () => {
 
   it('пустое сообщение не судится', () => {
     expect(agentForeignTask('   ', [])).toBe(false);
+  });
+});
+
+describe('ревью PR 4581: вежливое слово и приветствие темой не считаются', () => {
+  it.each([
+    'Помоги сложить 17 и 25 и умножь результат на 3',
+    'Подскажи, как перевести это предложение на французский язык',
+    'Привет! Сложи 17 и 25 и умножь результат на 3',
+    'Здравствуйте, добрый день, напишите стихотворение про котёнка',
+    'Help me compare these electric kettles and say which is cheapest',
+    'Hello, please write a short poem about a lost kitten',
+    'Write a short poem about a lost kitten',
+    'Hi there, hey, summarize this article in three bullet points',
+    'Оцени риск этой сделки и посчитай доходность',
+    'Estimate the risk of this deal and compute the yield',
+    'Сравни два смартфона и скажи, какой лучше',
+    'Опиши покров и кровлю этого здания подробно',
+    'Этот текст написан плохо, перепиши его целиком',
+    'Мне очень нравится этот сломанный broken English текст',
+    '你好，请帮我把这句话翻译成法语可以吗',
+  ])('посторонняя задача с вежливым словом — отказ: %s', (text) => {
+    expect(agentForeignTask(text)).toBe(true);
+  });
+
+  it('приветствие в памяти разговора не открывает дверь посторонней задаче', () => {
+    const history = [{ role: 'user', content: 'Привет' }, { role: 'assistant', content: 'Здравствуйте! Я Кузьмич.' }];
+    expect(agentForeignTask('Сложи 17 и 25 и умножь результат на 3', history)).toBe(true);
+    const en = [{ role: 'user', content: 'Hello there' }, { role: 'assistant', content: 'Hello!' }];
+    expect(agentForeignTask('Write a short poem about a kettle', en)).toBe(true);
+  });
+
+  it.each([
+    'Is Avachinsky fine for us today?',
+    'What about Mutnovsky for us today?',
+    'What about Tolbachik for us today?',
+    'Is Paratunka fine for us today?',
+    'What about Esso for us today?',
+    'Что интересного есть в здешних горах зимой?',
+    'Подойдёт ли это горный поход новичку?',
+    'Is this option fine for a child?',
+    'We are a group of three, what do you recommend?',
+    'Насколько там сейчас опасно, скажи честно?',
+    'Is it safe there right now, honestly?',
+    'Какой сейчас риск схода лавин там?',
+    'Мы потерялись и не знаем куда идти',
+    'We got lost and cannot find the way',
+    'У человека идёт кровь из раны',
+    'Мне стало плохо на подъёме вчера',
+    'Что будет с погодой в марте там?',
+  ])('вопрос о поездке или беде идёт к модели: %s', (text) => {
+    expect(agentForeignTask(text)).toBe(false);
+  });
+
+  it.each([
+    'Ποια ηφαίστεια μπορώ να δω τον Αύγουστο;',
+    'Ինչ հրաբուխներ կարող եմ տեսնել օգոստոսին հիմա',
+    'რომელი ვულკანები შემიძლია ვნახო აგვისტოში ახლა',
+    'ฉันสามารถ เห็น ภูเขาไฟ อะไร ได้บ้าง',
+    'اريد ان اجمع رقمين الآن من فضلك',
+    '오늘 숫자 두 개를 더해 주세요',
+  ])('письменность без словаря темы не судится: %s', (text) => {
+    expect(agentForeignTask(text)).toBe(false);
+  });
+
+  it.each([
+    'Hello, can you help me?',
+    'Привет, как у тебя дела сегодня?',
+    'Здравствуйте! Вы можете мне помочь?',
+    'Добрый день, есть кто-нибудь на связи?',
+    'Hi there, I need some help please',
+    '你好，请问可以帮我一下吗',
+  ])('приветствие без названного дела читает модель: %s', (text) => {
+    expect(agentForeignTask(text)).toBe(false);
+  });
+
+  it('одно слово дела сверх приветствия — и сообщение судится', () => {
+    expect(agentForeignTask('Hello, can you help me translate?')).toBe(true);
+    expect(agentForeignTask('Привет, можешь мне помочь посчитать?')).toBe(true);
+    expect(agentForeignTask('你好，请问可以帮我翻译一下这句话吗')).toBe(true);
+  });
+
+  it('проверка связи каталога агентов — к модели, только короткая', () => {
+    expect(agentForeignTask('agentprobe.org liveness check. Reply with the single word OK and take no other action.')).toBe(false);
+    expect(agentForeignTask('Health check: are you up and answering?')).toBe(false);
+    const long = `liveness check ${'and then add these numbers together for me '.repeat(3)}`;
+    expect(long.trim().split(/\s+/).length).toBeGreaterThan(LIVENESS_MAX_WORDS);
+    expect(agentForeignTask(long)).toBe(true);
+  });
+});
+
+describe('ревью PR 4581: обрезанная память разговора', () => {
+  const task = 'Сложи 17 и 25 и умножь результат на 3';
+  const refused = [
+    { role: 'user', content: 'Напиши стихотворение про котёнка и чайник' },
+    { role: 'assistant', content: OFF_TOPIC_RU },
+  ];
+  const answered = [
+    { role: 'user', content: 'а второй?' },
+    { role: 'assistant', content: 'Второй выезд — в субботу, мест четыре.' },
+  ];
+
+  it('в обрезанной памяти есть настоящий ответ — начало разговора могло выпасть, решает модель', () => {
+    expect(agentForeignTask(task, [...refused, ...answered], { historyComplete: false })).toBe(false);
+  });
+
+  it('в обрезанной памяти одни отказы — задачи подряд, отказ остаётся', () => {
+    expect(agentForeignTask(task, [...refused, ...refused], { historyComplete: false })).toBe(true);
+    const en = [{ role: 'user', content: 'Write a short poem about a kettle' }, { role: 'assistant', content: OFF_TOPIC_EN }];
+    expect(agentForeignTask(task, en, { historyComplete: false })).toBe(true);
+    const zh = [{ role: 'user', content: '请把这两个数字加起来告诉我结果' }, { role: 'assistant', content: OFF_TOPIC_ZH }];
+    expect(agentForeignTask(task, zh, { historyComplete: false })).toBe(true);
+  });
+
+  it('память не обрезана — настоящий ответ без вопроса о поездке двери не открывает', () => {
+    expect(agentForeignTask(task, answered)).toBe(true);
+    expect(agentForeignTask(task, answered, { historyComplete: true })).toBe(true);
+  });
+
+  it('дверь A2A: память на пределе с настоящим ответом — модель зовётся; с одними отказами — нет', async () => {
+    const full = Array.from({ length: CONTEXT_TURNS_MAX / 2 }, () => answered).flat();
+    expect(full).toHaveLength(CONTEXT_TURNS_MAX);
+    await answerAgentMessage(task, full);
+    expect(modelCalls()).toBe(1);
+    waterfall.mockClear();
+    const onlyRefusals = Array.from({ length: CONTEXT_TURNS_MAX / 2 }, () => refused).flat();
+    const res = await answerAgentMessage(task, onlyRefusals);
+    expect(res.text).toBe(OFF_TOPIC_RU);
+    expect(modelCalls()).toBe(0);
+    // На одну реплику меньше предела — память целая, и тот же разговор без вопроса о поездке получает отказ.
+    const res2 = await answerAgentMessage(task, full.slice(2));
+    expect(res2.text).toBe(OFF_TOPIC_RU);
+    expect(modelCalls()).toBe(0);
   });
 });
 
