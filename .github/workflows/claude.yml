@@ -227,9 +227,11 @@ jobs:
           done
           echo "::error::Переходник xAI не поднялся"; cat "$RUNNER_TEMP/xai-shim.log"; exit 1
 
+      # Отказ шага прогон не красит сам: цвет решает «Исход руки» в конце работы.
       - name: Run Claude
         id: hand
         if: steps.cap.outputs.allowed == 'true'
+        continue-on-error: true
         uses: anthropics/claude-code-action@115e0b2c49222c831de6748ccdf365bb8d3ea9a3 # v1 от 06.11.2026, ставит Claude Code 2.1.319
         env:
           ANTHROPIC_BASE_URL: ${{ vars.AGENTS_PROVIDER == 'openrouter' && 'https://openrouter.ai/api' || vars.AGENTS_PROVIDER == 'xai' && 'http://127.0.0.1:8787' || 'https://api.anthropic.com' }}
@@ -402,6 +404,35 @@ jobs:
           if-no-files-found: warn
           retention-days: 1
           overwrite: true
+
+      # ── Исход руки (слово владельца 25.12 «да, засчитывай прогон руки») ───
+      # Экшен считает отказом и законченную работу, если ходов вышло больше
+      # --max-turns: прогон 25.12 по #4625 кончился сам за 153 хода, открыл PR —
+      # и стоял красным, а «Пульс» читал его неудачей. Зелёный здесь только у
+      # него: агент закончил сам (success, completed, без ошибки) и отказ — из-за
+      # ходов. Оборванный пределом, упавший, без файла или с нечитаемым файлом —
+      # красный, как прежде. Предел ходов этот шаг не меняет.
+      #
+      # Файл лежит на раннере агента, и агент мог бы его переписать: доказывает
+      # он только цвет прогона. Ни прав, ни влития от этого цвета не зависит.
+      - name: Исход руки
+        if: always() && steps.hand.outcome == 'failure'
+        env:
+          HAND_EXECUTION_FILE: ${{ steps.hand.outputs.execution_file }}
+          HAND_MAX_TURNS: '120'
+        run: |
+          src="${HAND_EXECUTION_FILE:-$RUNNER_TEMP/claude-execution-output.json}"
+          if [ ! -f "$src" ]; then echo "::error::Рука упала, файла выполнения нет"; exit 1; fi
+          if ! turns=$(jq -er --argjson max "$HAND_MAX_TURNS" '
+            if type == "array" then ([.[] | objects | select(.type == "result")] | last) else null end
+            | if type == "object" and .subtype == "success" and .is_error == false and .terminal_reason == "completed"
+                and (.num_turns | type) == "number" and .num_turns > $max
+              then .num_turns else null end
+          ' "$src" 2>/dev/null); then
+            echo "::error::Рука работу не закончила — причина в шаге «Run Claude»"
+            exit 1
+          fi
+          echo "::notice::Рука закончила сама за $turns ходов при пороге $HAND_MAX_TURNS — прогон засчитан"
 
   # ── Расход руки — в книги llm_usage_log (аудит 15.10, AC-1) ─────────────
   #
