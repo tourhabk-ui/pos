@@ -817,7 +817,7 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
           >
             {showMultiNote && !placeFirst && (
               <p className="text-xs text-[var(--text-muted)]" data-place-multi-note>
-                Туры, которые проходят через несколько мест (облёты, многодневные), здесь не показаны: у них нет одного главного места.
+                Туры, которые проходят через несколько мест (облёты, многодневные), показаны не все: у них нет одного главного места.
               </p>
             )}
             {place.nearby.length > 0 && (
