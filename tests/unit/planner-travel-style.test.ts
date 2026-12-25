@@ -423,7 +423,7 @@ describe('здоровье не уходит в модель', () => {
       const profile: TripProfile = { ...BASE, mobilityLevel };
       const rec = await recommendTrip(profile, { itinerary: 'plain' });
       const back = JSON.parse(JSON.stringify(rec)) as typeof rec;
-      expect(back.warnings.some((w) => /безбарьерн|подвижност/i.test(w.message))).toBe(true);
+      expect(back.warnings.some((w) => /коляск|подвижност/i.test(w.message))).toBe(true);
       aiPrompts.length = 0;
       await aiItineraryText(profile, back.zones, back.days, back.warnings);
       expect(aiPrompts.length).toBe(1);
@@ -433,7 +433,28 @@ describe('здоровье не уходит в модель', () => {
 
   it('а человеку предупреждение о подвижности показывается', async () => {
     const rec = await recommendTrip({ ...BASE, mobilityLevel: 'limited' });
-    expect(rec.warnings.some((w) => w.message.includes('Ограниченная подвижность'))).toBe(true);
+    expect(rec.warnings.some((w) => w.message.includes('не подобран под ограниченную подвижность'))).toBe(true);
+  });
+
+  it('план не обещает подбора и доступности, которых нет (25.12)', async () => {
+    for (const mobilityLevel of ['wheelchair', 'limited'] as const) {
+      const rec = await recommendTrip({ ...BASE, mobilityLevel });
+      const said = JSON.stringify(rec.warnings) + JSON.stringify(rec.days);
+      expect(said).not.toMatch(/адаптированы|облегчённые маршруты|исключены многочасов|пандус|Доступные варианты/);
+      expect(said).toMatch(mobilityLevel === 'wheelchair' ? /для коляски у нас не записана/ : /не подобран под ограниченную подвижность/);
+    }
+  });
+
+  it('прежние слова из сохранённого плана в модель не уходят', async () => {
+    const rec = await recommendTrip(BASE, { itinerary: 'plain' });
+    const old = [
+      'Камчатка имеет крайне ограниченную безбарьерную инфраструктуру. Доступные варианты: термальные источники Паратунки, обзорные вертолётные экскурсии.',
+      'Ограниченная подвижность: маршруты адаптированы, исключены многочасовые переходы и крутые подъёмы.',
+    ].map((message) => ({ type: 'safety' as const, severity: 'critical' as const, message }));
+    aiPrompts.length = 0;
+    await aiItineraryText(BASE, rec.zones, rec.days, old);
+    expect(aiPrompts.length).toBe(1);
+    expect(aiPrompts.join('\n')).not.toMatch(/безбарьерн|подвижност/i);
   });
 });
 

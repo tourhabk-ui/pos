@@ -159,7 +159,7 @@ export function mergeGroupWishes(members: readonly MemberWishes[]): GroupProfile
     else conflicts.push(`${cap(ACTIVITY_NAMES[interest] ?? interest)} (${v}): не вошло — в плане не больше ${MAX_GROUP_INTERESTS} занятий, взяты набравшие больше голосов.`);
   }
 
-  if (flags.limited > 0) conflicts.push('У кого-то в группе ограничена подвижность — план учитывает это для всех.');
+  if (flags.limited > 0) conflicts.push('У кого-то в группе ограничена подвижность — план под это не подобран, уточните нагрузку у оператора.');
 
   return {
     members: members.length,

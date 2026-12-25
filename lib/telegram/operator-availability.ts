@@ -1,23 +1,18 @@
 /**
  * lib/telegram/operator-availability.ts
  *
- * Свободные места у операторов для Кузьмича + watchdog Telegram-вебхука.
+ * Вебхук Bot API: адрес, установка и сторож доставки
+ * (`publicWebhookBase`, `setCanonicalWebhook`, `checkAndRestoreWebhook`).
  *
- * ЧТЕНИЕ TG-ГРУПП ОТСЮДА УБРАНО (решение владельца 19.09). Файл читал группы
- * операторов через MTProto от имени ЛИЧНОГО аккаунта владельца, а ключи
- * TG_API_ID / TG_API_HASH / TG_USER_SESSION не были заданы ни разу с заведения
- * модуля (17.05): `fetchGroupAvailability` не выполнялся никогда, и кеш
- * сигналов в `agent_memory` (`tg_avail_*`) не получил ни одной строки.
+ * Имя файла историческое. ЧТЕНИЕ TG-ГРУПП ОТСЮДА УБРАНО (решение владельца
+ * 19.09): файл читал группы операторов через MTProto от имени ЛИЧНОГО аккаунта
+ * владельца, а ключи не были заданы ни разу с заведения модуля (17.05), и кеш
+ * сигналов в `agent_memory` не получил ни одной строки.
  *
- * Вместе с транспортом ушёл и ЧИТАТЕЛЬ этого кеша внутри
- * `searchOperatorAvailability`: у него не осталось производителя, а читатель
- * без производителя — «объявленный исход без источника» (CLAUDE.md §4). Ветка
- * с `tour_availability`, которая и отвечала Кузьмичу все эти месяцы, осталась
- * единственной и теперь названа своим именем.
- *
- * Живое здесь:
- *   `searchOperatorAvailability` — свободные места из `tour_availability`;
- *   `publicWebhookBase` / `checkAndRestoreWebhook` — вебхук Bot API.
+ * СВОБОДНЫЕ МЕСТА ДЛЯ КУЗЬМИЧА ТОЖЕ УШЛИ (слово владельца 23.12 «исправь
+ * ответы Кузьмича целиком»): блок вопроса не читал и называл число мест на
+ * датах, которые открыл Ведар. Теперь туры по вопросу и датам собирает
+ * `lib/kuzmich/turn-tours`; к вебхуку он отношения не имеет.
  *
  * Сторож: tests/unit/mtproto-purged.test.ts.
  */
@@ -25,7 +20,6 @@
 import { pool } from '@/lib/db-pool';
 import { isTechnicalHost } from '@/lib/config';
 import { escapeHtml } from '@/lib/text/escape-html';
-import { publicTourSql } from '@/lib/tours/public-visibility';
 
 // ── Уведомление владельцу ────────────────────────────────────────────────────
 
@@ -61,56 +55,6 @@ async function notifyOwner(text: string): Promise<boolean> {
     return false;
   }
 }
-// ── Свободные места для Кузьмича ─────────────────────────────────────────────
-
-/**
- * Свободные места по запросу Кузьмича — из `tour_availability`, то есть из
- * того, что оператор подтвердил на платформе.
- *
- * Пустая строка — честное «нечего показать»: Кузьмич не вставляет блок вовсе,
- * а не пишет «мест нет» (это разные утверждения).
- *
- * Туры — только с витрины (`publicTourSql`, §0). Блок идёт в промпт каждого
- * хода Кузьмича — сайт, Telegram, MAX, A2A, — и до 26.11 он брал туры без
- * шлюза: черновики, удалённые, тестовые и туры компаний на паузе могли
- * попасть в ответ человеку или чужому агенту (проверка безопасности ИИ-части
- * 26.11, слово владельца «чини Карт бланш»).
- */
-export async function searchOperatorAvailability(query: string): Promise<string> {
-  if (!query || query.length < 3) return '';
-
-  try {
-    const { rows } = await pool.query<{
-      title: string;
-      date: string;
-      available_slots: number;
-      company_name: string;
-    }>(
-      `SELECT ot.title, ta.date::text, ta.available_slots, p.company_name
-         FROM tour_availability ta
-         JOIN operator_tours ot ON ot.id = ta.operator_tour_id
-         JOIN partners p ON p.id = ot.operator_id
-        WHERE ta.date >= CURRENT_DATE
-          AND ta.available_slots > 0
-          AND ta.is_cancelled = false
-          AND ${publicTourSql('ot')}
-        ORDER BY ta.date ASC
-        LIMIT 10`,
-    );
-
-    if (rows.length === 0) return '';
-
-    const lines = rows.map(r =>
-      `${r.title} — ${r.date} — ${r.available_slots} мест (${r.company_name})`
-    );
-    return `=== Свободные места (из базы) ===\n${lines.join('\n')}`;
-  } catch (e) {
-    // Отказ не глушится (§4.0): «запрос упал» не должно читаться как «мест нет».
-    console.error('[operator-availability] свободные места не прочитаны:', e instanceof Error ? e.message : e);
-    return '';
-  }
-}
-
 
 // ── Watchdog: проверка и восстановление Telegram-вебхука ─────────────────────
 
