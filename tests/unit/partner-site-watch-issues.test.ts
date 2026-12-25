@@ -15,8 +15,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { load } from 'js-yaml';
 // @ts-expect-error — скрипт на чистом JS, без объявлений типов
-import { planIssueActions, markerKey, main, channelsVerdict, LABEL } from '../../scripts/partner-site-watch-issues.mjs';
+import { planIssueActions, markerKey, main, LABEL } from '../../scripts/partner-site-watch-issues.mjs';
 import { PARTNER_SITE_LABEL, partnerIssueMarker } from '@/lib/partners/site-watch';
+import { channelIssues } from '@/lib/partners/channel-watch';
 
 const issue = (key: string) => ({ key, partner: key, title: `Сайт партнёра «${key}»`, body: `${partnerIssueMarker(key)}\nтекст` });
 
@@ -56,23 +57,7 @@ describe('отказ — не «нечего заводить»', () => {
     expect(main([write('{не json')], env)).toBe(1);
     expect(main([write({ issues: [] })], {})).toBe(1);
     expect(main([], env)).toBe(1);
-    expect(main([write({ issues: [], channels: { read: 2, error: null } })], env)).toBe(0);
-    err.mockRestore();
-    log.mockRestore();
-  });
-
-  // #4580: каналы партнёров читаются тем же прогоном. Их отказ — не «постов нет».
-  it('каналы партнёров: поля нет или в нём отказ — код 1, хотя задач по сайтам нет', () => {
-    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-    const env = { GITHUB_REPOSITORY: 'tourhabk-ui/pos' };
-    expect(main([write({ issues: [] })], env)).toBe(1);
-    expect(main([write({ issues: [], channels: { read: 0, error: 'SQLSTATE 42P01' } })], env)).toBe(1);
-    expect(err.mock.calls.flat().join(' ')).toContain('Это не «постов нет»');
-    expect(main([write({ issues: [], channels: { read: 0, error: null } })], env)).toBe(0);
-    expect(channelsVerdict({ channels: { read: 3, error: null } })).toEqual({ ok: true, message: 'Каналы партнёров: прочитано 3.' });
-    expect(channelsVerdict({}).ok).toBe(false);
-    expect(channelsVerdict(null).ok).toBe(false);
+    expect(main([write({ issues: [] })], env)).toBe(0);
     err.mockRestore();
     log.mockRestore();
   });
@@ -112,5 +97,45 @@ describe('workflow зовёт скрипт на ответе наблюдени�
     const checkout = steps.find((s) => (s.uses ?? '').startsWith('actions/checkout@'));
     expect(checkout).toBeTruthy();
     expect(steps.indexOf(checkout!)).toBeLessThan(steps.indexOf(issues!));
+  });
+});
+
+// #4580: Telegram-каналы партнёров читает свой запрос того же прогона. Задача
+// на партнёра остаётся одна — тем, что шаг каналов идёт после шага сайтов и
+// находит заведённую им задачу по той же метке.
+describe('каналы партнёров: свой шаг, та же задача', () => {
+  const wf = load(readFileSync('.github/workflows/cron-operator-site-audit.yml', 'utf8')) as {
+    jobs: { audit: { steps: Array<{ id?: string; name?: string; if?: string; run?: string }> } };
+  };
+  const steps = wf.jobs.audit.steps;
+  const channels = steps.find((s) => s.id === 'channels');
+  const byFile = (file: string) => steps.find((s) => (s.run ?? '').includes(`scripts/partner-site-watch-issues.mjs ${file}`));
+
+  it('шаг каналов зовёт свой роут со своими 300 секундами; лог — только сводка', () => {
+    expect(channels?.run).toContain('https://vedarai.ru/api/cron/partner-channel-watch');
+    expect(channels?.run).toContain('--max-time 300');
+    expect(channels?.run).toContain('-o /tmp/channels.json');
+    expect(channels?.run).not.toMatch(/cat \/tmp\/channels\.json/);
+    expect(channels?.run).toMatch(/jq -c '\{read, events, deferred/);
+    // Отказ сверки сайтов чтение каналов не отменяет.
+    expect(channels?.if).toBe('always()');
+  });
+
+  it('задачи по каналам — после задач по сайтам и только при прочитанных каналах', () => {
+    const site = byFile('/tmp/watch.json');
+    const chan = byFile('/tmp/channels.json');
+    expect(chan?.if).toContain("steps.channels.outcome == 'success'");
+    expect(steps.indexOf(chan!)).toBeGreaterThan(steps.indexOf(channels!));
+    expect(steps.indexOf(chan!)).toBeGreaterThan(steps.indexOf(site!));
+  });
+
+  it('задача по каналу дописывается в открытую задачу партнёра по сайту, а не заводится второй', () => {
+    const [fromChannel] = channelIssues([{
+      partnerId: 'p-1', partnerName: 'Местечко', channel: 'mestechko', event: 'posts', started: false, resumed: false, failure: null,
+      posts: [{ url: 'https://t.me/mestechko/1', text: 'цена 60 000 ₽', datetime: '2026-12-25T00:00:00Z', event: 'new', signals: { price: true, date: false, tours: [] } }],
+    }], '2026-12-25');
+    const open = [{ number: 77, body: `${partnerIssueMarker('p-1')}\nСайт партнёра «Местечко»` }];
+    expect(planIssueActions([fromChannel], open)).toEqual([{ kind: 'comment', number: 77, key: 'p-1', body: fromChannel.body }]);
+    expect(planIssueActions([fromChannel], [])[0]).toMatchObject({ kind: 'create', key: 'p-1' });
   });
 });

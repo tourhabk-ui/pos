@@ -53,17 +53,6 @@ export function planIssueActions(issues, openIssues) {
     : { kind: 'create', key: i.key, title: i.title, body: i.body }));
 }
 
-/**
- * Исход чтения Telegram-каналов партнёров в ответе наблюдения (#4580).
- * Поля нет или в нём отказ — каналы не читались: это не «постов нет».
- */
-export function channelsVerdict(data) {
-  const c = data?.channels;
-  if (!c || typeof c !== 'object') return { ok: false, message: 'В ответе наблюдения нет поля channels — каналы партнёров не читались (прод старее правки?).' };
-  if (c.error) return { ok: false, message: `Каналы партнёров не прочитаны: ${String(c.error).slice(0, 200)}. Это не «постов нет».` };
-  return { ok: true, message: `Каналы партнёров: прочитано ${Number(c.read) || 0}.` };
-}
-
 function gh(args, input) {
   const dir = mkdtempSync(join(tmpdir(), 'psw-'));
   const file = join(dir, 'in.json');
@@ -107,15 +96,9 @@ export function main(argv = process.argv.slice(2), env = process.env) {
     console.error('В ответе наблюдения нет поля issues — задачи не заведены (прод старее правки?).');
     return 1;
   }
-  const channels = channelsVerdict(data);
-  const done = () => {
-    if (channels.ok) { console.log(channels.message); return 0; }
-    console.error(channels.message);
-    return 1;
-  };
   if (data.issues.length === 0) {
     console.log('Изменений у партнёров нет — задач нет.');
-    return done();
+    return 0;
   }
   ensureLabel(repo);
   const actions = planIssueActions(data.issues, listOpen(repo));
@@ -128,7 +111,7 @@ export function main(argv = process.argv.slice(2), env = process.env) {
       console.log(`Заведена задача #${created.number} (${a.key}).`);
     }
   }
-  return done();
+  return 0;
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {

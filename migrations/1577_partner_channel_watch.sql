@@ -13,7 +13,7 @@
 -- ── Что здесь ─────────────────────────────────────────────────────────────
 --
 -- partner_channel_reads — одна строка на чтение ленты канала (раз в сутки,
--- тот же GET /api/cron/partner-site-watch). Исход — ok или failed: «не смог
+-- GET /api/cron/partner-channel-watch). Исход — ok или failed: «не смог
 -- прочитать» пишется строкой и после второго подряд отказа доходит до
 -- владельца (§4.0), а не выглядит как «новых постов нет».
 --
@@ -56,6 +56,9 @@ CREATE TABLE IF NOT EXISTS partner_channel_posts (
   -- Что нашлось в посте: {"price":true,"date":false,"tours":["…"]}.
   signals       JSONB       NOT NULL DEFAULT '{}'::jsonb,
   event         TEXT        NOT NULL,
+  -- Когда о посте сообщено владельцу. NULL у поста про туры — сообщение не
+  -- дошло (прогон оборвался, Telegram отказал): следующий прогон скажет снова.
+  announced_at  TIMESTAMPTZ,
   first_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (channel, post_id)

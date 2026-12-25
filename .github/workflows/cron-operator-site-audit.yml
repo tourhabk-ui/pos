@@ -69,8 +69,7 @@ jobs:
             -H "Authorization: Bearer $CRON_SECRET")
           # Лог публичный: только сводка, без адресов и текстов (ревью безопасности на #4174).
           echo "HTTP: $HTTP"
-          # Каналы партнёров (#4580) — числом и исходом; их отказ красит шаг задач ниже.
-          jq -c '{pages, events, note, notified: (.notified.ok // null), issues: ((.issues // []) | length), channels: (.channels | if . then {read, events, skipped: ((.skipped // []) | length), error} else null end), error, sqlstate}' /tmp/watch.json 2>/dev/null || echo "ответ не JSON"
+          jq -c '{pages, events, note, notified: (.notified.ok // null), issues: ((.issues // []) | length), error, sqlstate}' /tmp/watch.json 2>/dev/null || echo "ответ не JSON"
           [ "$HTTP" = "200" ] || { echo "FAIL $HTTP"; exit 1; }
 
       # Задачи в GitHub по партнёрам (слово владельца 05.12: «го» на «наблюдение
@@ -85,3 +84,34 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/partner-site-watch-issues.mjs /tmp/watch.json
+
+      # Telegram-каналы партнёров (слово владельца 25.12: «дать задание кто у нас
+      # отслеживает партнеров», #4580). Свой запрос со своими 300 секундами:
+      # в запрос сверки сайтов чтение каналов не помещается. Шаг того же
+      # суточного прогона, а не своё расписание (§8, 20.09).
+      - name: Новые посты в каналах партнёров
+        id: channels
+        if: always()
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then
+            echo "CRON_SECRET не задан — каналы не прочитаны. Это не «постов нет»."
+            exit 1
+          fi
+          HTTP=$(curl -s -o /tmp/channels.json -w "%{http_code}" --max-time 300 \
+            "https://vedarai.ru/api/cron/partner-channel-watch" \
+            -H "Authorization: Bearer $CRON_SECRET")
+          # Лог публичный: только сводка, без имён каналов и текста постов.
+          echo "HTTP: $HTTP"
+          jq -c '{read, events, deferred, note, skipped: ((.skipped // []) | length), notified: (.notified.ok // null), issues: ((.issues // []) | length), error, sqlstate}' /tmp/channels.json 2>/dev/null || echo "ответ не JSON"
+          [ "$HTTP" = "200" ] || { echo "FAIL $HTTP"; exit 1; }
+
+      # Тот же скрипт и та же метка, что у сайтов: задача на партнёра одна.
+      # Шаг идёт после задач по сайтам — заведённую ими задачу он находит и
+      # дописывает комментарием, а не заводит вторую.
+      - name: Задачи по постам в каналах партнёров
+        if: always() && steps.channels.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/partner-site-watch-issues.mjs /tmp/channels.json

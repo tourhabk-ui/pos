@@ -415,12 +415,21 @@ export const CRON_REGISTRY: CronEntry[] = [
     // Слово владельца 22.10: «нам нужно проверять сайты партнеров на
     // изменение». Вторым шагом того же суточного workflow: своё расписание
     // добавило бы очереди GitHub ещё одно (§8, 20.09). Правила —
-    // lib/partners/site-watch.ts. С 25.12 тем же прогоном читаются публичные
-    // Telegram-каналы партнёров (#4580, lib/partners/channel-watch.ts).
+    // lib/partners/site-watch.ts.
     key: 'partner-site-watch', label: 'Partner Site Watch',
-    description: 'Сайты и Telegram-каналы партнёров: страницы наших туров против прошлого раза и новые посты про туры; изменения — владельцу.',
+    description: 'Сайты партнёров: главная и страницы-источники наших туров против прошлого раза; изменения — владельцу.',
     workflow: 'cron-operator-site-audit.yml', endpoint: 'partner-site-watch', cron: '30 3 * * *', schedule: 'ежедневно · 03:30 UTC',
     everyMin: DAY, tier: 'quality', agentId: 'partner-site-watch', triggerable: false,
+  },
+  {
+    // Слово владельца 25.12: «дать задание кто у нас отслеживает партнеров»
+    // (#4580). Третьим шагом того же суточного workflow, своим запросом: в
+    // 300 секунд сверки сайтов чтение каналов не помещается. Правила —
+    // lib/partners/channel-watch.ts.
+    key: 'partner-channel-watch', label: 'Partner Channel Watch',
+    description: 'Telegram-каналы партнёров: новые и исправленные посты с ценой, датой или названием тура — владельцу и в задачу.',
+    workflow: 'cron-operator-site-audit.yml', endpoint: 'partner-channel-watch', cron: '30 3 * * *', schedule: 'ежедневно · 03:30 UTC',
+    everyMin: DAY, tier: 'quality', agentId: 'partner-channel-watch', triggerable: false,
   },
   {
     // Сверено с кодом 24.07: cron-kuzmich-eval.yml дёргает /api/cron/kuzmich-eval,
@@ -766,6 +775,9 @@ export const CRON_IDLE_MEANING: Record<string, IdleMeaning> = {
   // Партнёры с сайтом и живыми турами есть: ноль прочитанных страниц значит,
   // что очередь не набралась (запрос, колонка сайта) — обрыв, не тишина.
   'partner-site-watch': 'broken',
+  // Каналов в карточках партнёров может не быть вовсе или быть одни закрытые:
+  // ноль прочитанных не отличить от обрыва — «не знаю», а не поломка.
+  'partner-channel-watch': 'unknown',
   'kuzmich-eval': 'unknown',
   'kuzmich-bad-outcomes': 'unknown',
   'kuzmich-redteam': 'unknown',

@@ -12,10 +12,10 @@
 import { describe, it, expect } from 'vitest';
 import {
   BASELINE_FRESH_HOURS, CHANNEL_FOOTER, channelBaselineMessage, channelEvent, channelIssues, channelOwnerMessages,
-  channelRef, hasSignal, judgePost, mergePartnerIssues, postSignals, postTextHash,
+  channelRef, hasSignal, judgePost, postSignals, postTextHash,
   type ChannelReport, type LoudPost,
 } from '@/lib/partners/channel-watch';
-import { partnerIssueMarker, partnerIssues } from '@/lib/partners/site-watch';
+import { partnerIssueMarker } from '@/lib/partners/site-watch';
 
 const TOURS = [
   'Облёт Корякского и Авачинского с Налычевскими источниками',
@@ -101,6 +101,12 @@ describe('судьба поста', () => {
     expect(judgePost({ text: AD, datetime: '2026-12-25T01:00:00+00:00', knownHash: postTextHash(AD), baseline: false, now, signals })).toBeNull();
     expect(judgePost({ text: AD, datetime: '2026-12-25T01:00:00+00:00', knownHash: postTextHash(AD.replace('60 000', '55 000')), baseline: false, now, signals })).toBe('edited');
   });
+  it('пост про туры, о котором владельцу не сказано, сообщается снова (ревью #4582)', () => {
+    const same = { text: AD, datetime: '2026-12-25T01:00:00+00:00', knownHash: postTextHash(AD), baseline: false, now, signals };
+    expect(judgePost({ ...same, pending: 'new' })).toBe('new');
+    expect(judgePost({ ...same, pending: 'edited' })).toBe('edited');
+    expect(judgePost({ ...same, pending: null })).toBeNull();
+  });
 });
 
 describe('три исхода чтения канала', () => {
@@ -173,11 +179,17 @@ describe('сообщение владельцу', () => {
     }
   });
   it('начало наблюдения: каналы списком, закрытый канал назван «не читаю»', () => {
-    const m = channelBaselineMessage([report({ event: 'baseline', started: true, posts: [] })], [{ partnerName: 'Сплав Тест', reason: 'private' }]);
+    const closed = [{ partnerId: 'p-9', partnerName: 'Сплав Тест', reason: 'private' as const }];
+    const m = channelBaselineMessage([report({ event: 'baseline', started: true, posts: [] })], closed);
     expect(m).toContain('Каналы партнёров: наблюдение начато');
     expect(m).toContain('Местечко Камчатка — t.me/mestechko_kamchatka');
     expect(m).toContain('Сплав Тест — канал записан ссылкой-приглашением');
-    expect(channelBaselineMessage([], [{ partnerName: 'Сплав Тест', reason: 'private' }])).toBeNull();
+    // Закрытый канал записали в карточку уже после начала наблюдения — сказано и без новых каналов.
+    const late = channelBaselineMessage([], closed);
+    expect(late).toContain('есть каналы, которые не читаются');
+    expect(late).toContain('Сплав Тест — канал записан ссылкой-приглашением');
+    expect(late).not.toContain('наблюдение начато');
+    expect(channelBaselineMessage([], [])).toBeNull();
   });
 });
 
@@ -200,21 +212,5 @@ describe('задача в GitHub', () => {
     const [i] = channelIssues([report({ event: 'failing', posts: [], failure: 'сеть' })], '2026-12-25');
     expect(i.body).toContain('Канал не читается второй день');
     expect(i.body).toContain('это не «постов нет»');
-  });
-  it('изменился и сайт, и канал — задача на партнёра одна, метка одна, оба текста в ней', () => {
-    const site = partnerIssues([{
-      page: { url: 'https://mestechkokam.ru/tours/a', partnerId: 'p-1', partnerName: 'Местечко Камчатка', tours: [TOURS[0]] },
-      event: 'changed', diff: { removed: ['55 000 ₽'], added: ['60 000 ₽'] }, httpStatus: 200,
-    }], '2026-12-25');
-    expect(site).toHaveLength(1);
-    const other = channelIssues([report({ partnerId: 'p-2', partnerName: 'Другой' })], '2026-12-25');
-    const merged = mergePartnerIssues(site, [...channelIssues([report()], '2026-12-25'), ...other]);
-    expect(merged.map((m) => m.key)).toEqual(['p-1', 'p-2']);
-    expect(merged[0].body.split(partnerIssueMarker('p-1'))).toHaveLength(2);
-    expect(merged[0].body).toContain('Сайт партнёра');
-    expect(merged[0].body).toContain('Telegram-канал партнёра');
-    expect(merged[0].title).toContain('сайт и канал');
-    // Исходные записи не тронуты.
-    expect(site[0].body).not.toContain('Telegram-канал');
   });
 });

@@ -105,17 +105,22 @@ export interface PostJudgeInput {
   datetime: string;
   /** Хэш этого поста с прошлого чтения; null — пост видим впервые. */
   knownHash: string | null;
+  /**
+   * Пост уже признан постом про туры, но сообщение владельцу о нём не дошло
+   * (прогон оборвался или Telegram отказал): о нём сообщается снова.
+   */
+  pending?: 'new' | 'edited' | null;
   /** Канал читается впервые. */
   baseline: boolean;
   now: Date;
   signals: PostSignals;
 }
 
-/** Что делать с постом; null — пост уже видели и он не менялся. */
+/** Что делать с постом; null — пост уже видели, он не менялся и о нём сказано. */
 export function judgePost(p: PostJudgeInput): PostEvent | null {
   const hash = postTextHash(p.text);
   if (p.knownHash !== null) {
-    if (p.knownHash === hash) return null;
+    if (p.knownHash === hash) return p.pending ?? null;
     return hasSignal(p.signals) ? 'edited' : 'quiet';
   }
   if (p.baseline) {
@@ -241,22 +246,25 @@ export function channelOwnerMessages(reports: readonly ChannelReport[]): string[
   return out;
 }
 
-export interface SkippedChannel { partnerName: string; reason: 'private' | 'unreadable' }
+export interface SkippedChannel { partnerId: string; partnerName: string; reason: 'private' | 'unreadable' }
 
-/** Каналы, взятые под наблюдение этим прогоном, и те, что читать нельзя. Нечего сказать — null. */
+/**
+ * Каналы, взятые под наблюдение этим прогоном, и записи, которые читать
+ * нельзя. `skipped` — только те, о которых владельцу ещё не говорили: запись
+ * в карточке может появиться и после начала наблюдения. Нечего сказать — null.
+ */
 export function channelBaselineMessage(started: readonly ChannelReport[], skipped: readonly SkippedChannel[]): string | null {
-  if (started.length === 0) return null;
+  if (started.length === 0 && skipped.length === 0) return null;
   const lines = started.map((r) => `${escapeLine(r.partnerName)} — t.me/${escapeLine(r.channel)}`);
   const closed = skipped.map((s) => `${escapeLine(s.partnerName)} — ${s.reason === 'private'
     ? 'канал записан ссылкой-приглашением, публичной ленты у него нет'
     : 'адрес канала в карточке не разбирается'}`);
   return [
-    '<b>Каналы партнёров: наблюдение начато</b>',
-    '',
-    ...lines,
+    started.length > 0 ? '<b>Каналы партнёров: наблюдение начато</b>' : '<b>Каналы партнёров: есть каналы, которые не читаются</b>',
+    ...(lines.length > 0 ? ['', ...lines] : []),
     ...(closed.length > 0 ? ['', 'Не читаю:', ...closed] : []),
     '',
-    'Раз в сутки читаю публичную ленту этих каналов и пишу сюда о новых постах, где есть цена, дата или название тура партнёра.',
+    'Раз в сутки читаю публичную ленту каналов из карточек партнёров и пишу сюда о новых постах, где есть цена, дата или название тура партнёра.',
   ].join('\n');
 }
 
@@ -296,23 +304,6 @@ export function channelIssues(reports: readonly ChannelReport[], today: string):
         : ['- [ ] Открыть канал по ссылке: закрыт, переименован или у него выключена публичная лента — поправить адрес в карточке партнёра.']),
     );
     out.push({ key: r.partnerId, partner, title: `Канал партнёра «${partner}»: сверить карточки туров`, body: parts.join('\n') });
-  }
-  return out;
-}
-
-/**
- * Одна задача на партнёра в сутки: изменился и сайт, и канал — тексты
- * складываются в одну. Скрипт задач заводит по задаче на запись, и две
- * записи одного партнёра дали бы две задачи.
- */
-export function mergePartnerIssues(site: readonly PartnerIssue[], channel: readonly PartnerIssue[]): PartnerIssue[] {
-  const out = site.map((i) => ({ ...i }));
-  for (const c of channel) {
-    const same = out.find((i) => i.key === c.key);
-    if (!same) { out.push({ ...c }); continue; }
-    const marker = partnerIssueMarker(c.key);
-    same.body = `${same.body}\n\n---\n\n${c.body.replace(`${marker}\n`, '')}`;
-    same.title = `Партнёр «${same.partner}»: сайт и канал — сверить карточки туров`;
   }
   return out;
 }

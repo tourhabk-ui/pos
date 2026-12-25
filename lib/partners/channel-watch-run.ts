@@ -8,6 +8,9 @@
  * витрине (шлюз `publicTourSql`), либо проверенный владельцем, либо тот, чей
  * сайт ведём мы. Сайта у партнёра может не быть — канал читается всё равно.
  *
+ * Свой роут (`/api/cron/partner-channel-watch`), а не хвост сверки сайтов:
+ * у той свои 300 секунд, и каналы в них не помещаются (ревью #4582).
+ *
  * Как читаем: публичная лента `t.me/s/<канал>` через `fetchTelegramPreview`
  * — напрямую, а при блокировочном отказе через реле (с прода t.me закрыт).
  * Личные чаты и закрытые каналы не читаются: ссылка-приглашение в карточке
@@ -31,6 +34,12 @@ import {
 
 /** Сколько каналов за прогон. Очередь идёт от дольше всех не читанных. */
 export const CHANNELS_PER_RUN = 30;
+/**
+ * Сколько времени прогон читает каналы, мс. Чтение одного канала — до минуты
+ * (прямой запрос и реле по 30 с), а у роута 300 с: кто не успел, читается в
+ * следующий прогон первым и назван в ответе числом `deferred`.
+ */
+export const RUN_BUDGET_MS = 200_000;
 /** Пауза между каналами, мс: все они на одном хосте. */
 const PAUSE_MS = 1_000;
 
@@ -76,7 +85,7 @@ export async function watchedChannels(limit = CHANNELS_PER_RUN): Promise<{ chann
   for (const r of rows) {
     const ref = channelRef(r.raw);
     if (ref === null) continue;
-    if ('skip' in ref) { skipped.push({ partnerName: r.partner_name, reason: ref.skip }); continue; }
+    if ('skip' in ref) { skipped.push({ partnerId: r.partner_id, partnerName: r.partner_name, reason: ref.skip }); continue; }
     const channel = ref.name.toLowerCase();
     // Один канал у двух карточек читается один раз — за первой по имени.
     if (seen.has(channel)) continue;
@@ -97,102 +106,182 @@ export interface ChannelWatchResult {
   events: Record<string, number>;
   reports: Array<{ channel: string; partner: string; event: ChannelEvent; via: string | null; posts: number; failure: string | null }>;
   skipped: SkippedChannel[];
+  /** Каналы, до которых прогон не дошёл по времени: они первые в следующем. */
+  deferred: number;
   /** Исход сообщений владельцу: первый отказ, если был; null — сообщать было нечего. */
   notified: TgSendOutcome | null;
   issues: PartnerIssue[];
 }
 
-/**
- * Прогон. `sleep` и `now` подменяются в сторожах; сеть — подменой
- * `fetchTelegramPreview`.
- */
-export async function runChannelWatch(
-  opts: { sleep?: (ms: number) => Promise<void>; now?: Date } = {},
-): Promise<ChannelWatchResult> {
-  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
-  const now = opts.now ?? new Date();
-  const { channels, skipped } = await watchedChannels();
-  const reports: ChannelReport[] = [];
-  const out: ChannelWatchResult['reports'] = [];
+/** Запись в журнале о карточке, канал которой читать нельзя: по ней владельцу говорится один раз. */
+function cardKey(partnerId: string): string {
+  return `card:${partnerId}`;
+}
 
-  for (const [i, ch] of channels.entries()) {
-    if (i > 0) await sleep(PAUSE_MS);
-    const history = await pool.query<{ outcome: string }>(
-      `SELECT outcome FROM partner_channel_reads WHERE channel = $1 ORDER BY checked_at DESC, id DESC LIMIT 2`,
-      [ch.channel],
+interface ChannelRead { report: ChannelReport; via: string | null; loudIds: string[] }
+
+/** Одно чтение канала: лента, посты, журнал. Отказ базы летит наружу — его ловит прогон. */
+async function readChannel(ch: WatchedChannel, now: Date): Promise<ChannelRead> {
+  const history = await pool.query<{ outcome: string }>(
+    `SELECT outcome FROM partner_channel_reads WHERE channel = $1 ORDER BY checked_at DESC, id DESC LIMIT 2`,
+    [ch.channel],
+  );
+  const everOk = (await pool.query(
+    `SELECT 1 FROM partner_channel_reads WHERE channel = $1 AND outcome = 'ok' LIMIT 1`, [ch.channel],
+  )).rows.length > 0;
+  const prev = history.rows[0] ? { ok: history.rows[0].outcome === 'ok' } : null;
+  const prev2 = history.rows[1] ? { ok: history.rows[1].outcome === 'ok' } : null;
+
+  const fetched = await fetchTelegramPreview(ch.channel);
+  // Имя в разметке стоит в том регистре, в каком канал назван у Telegram.
+  const cased = fetched.html
+    ? [...fetched.html.matchAll(/data-post="([A-Za-z0-9_]+)\/\d+"/g)].map((m) => m[1]).find((n) => n.toLowerCase() === ch.channel)
+    : undefined;
+  const posts = fetched.html && cased ? parseChannelPosts(fetched.html, cased) : [];
+  const ok = posts.length > 0;
+  const failure = ok ? null : (fetched.html === null ? (fetched.reason ?? 'причина не названа') : NO_POSTS_FAILURE);
+  if (!ok) console.error(`[partner-channel-watch] канал ${ch.channel} не прочитан: ${failure}`);
+
+  const loud: LoudPost[] = [];
+  const loudIds: string[] = [];
+  if (ok) {
+    const ids = posts.map((p) => p.id.toLowerCase());
+    const known = await pool.query<{ post_id: string; text_hash: string; event: string; announced: boolean }>(
+      `SELECT post_id, text_hash, event, announced_at IS NOT NULL AS announced
+         FROM partner_channel_posts WHERE channel = $1 AND post_id = ANY($2::text[])`,
+      [ch.channel, ids],
     );
-    const everOk = (await pool.query(
-      `SELECT 1 FROM partner_channel_reads WHERE channel = $1 AND outcome = 'ok' LIMIT 1`, [ch.channel],
-    )).rows.length > 0;
-    const prev = history.rows[0] ? { ok: history.rows[0].outcome === 'ok' } : null;
-    const prev2 = history.rows[1] ? { ok: history.rows[1].outcome === 'ok' } : null;
-
-    const fetched = await fetchTelegramPreview(ch.channel);
-    // Имя в разметке стоит в том регистре, в каком канал назван у Telegram.
-    const cased = fetched.html
-      ? [...fetched.html.matchAll(/data-post="([A-Za-z0-9_]+)\/\d+"/g)].map((m) => m[1]).find((n) => n.toLowerCase() === ch.channel)
-      : undefined;
-    const posts = fetched.html && cased ? parseChannelPosts(fetched.html, cased) : [];
-    const ok = posts.length > 0;
-    const failure = ok ? null : (fetched.html === null ? (fetched.reason ?? 'причина не названа') : NO_POSTS_FAILURE);
-    if (!ok) console.error(`[partner-channel-watch] канал ${ch.channel} не прочитан: ${failure}`);
-
-    const loud: LoudPost[] = [];
-    if (ok) {
-      const ids = posts.map((p) => p.id.toLowerCase());
-      const known = await pool.query<{ post_id: string; text_hash: string }>(
-        `SELECT post_id, text_hash FROM partner_channel_posts WHERE channel = $1 AND post_id = ANY($2::text[])`,
-        [ch.channel, ids],
+    const knownBy = new Map(known.rows.map((r) => [r.post_id, r]));
+    for (const p of posts) {
+      const postId = p.id.toLowerCase();
+      const text = p.text.slice(0, POST_TEXT_CAP);
+      const signals = postSignals(text, ch.tours);
+      const was = knownBy.get(postId);
+      // Пост про туры, о котором владельцу ещё не сказано, — сказать снова.
+      const pending = was && !was.announced && (was.event === 'new' || was.event === 'edited') ? was.event : null;
+      const event = judgePost({
+        text, datetime: p.datetime, knownHash: was?.text_hash ?? null, pending, baseline: !everOk, now, signals,
+      });
+      if (event === null) continue;
+      const at = Date.parse(p.datetime);
+      await pool.query(
+        `INSERT INTO partner_channel_posts
+           (partner_id, channel, post_id, post_url, posted_at, text_hash, text, signals, event)
+         VALUES ($1::uuid, $2, $3, $4, $5::timestamptz, $6, $7, $8::jsonb, $9)
+         ON CONFLICT (channel, post_id) DO UPDATE
+           SET text_hash = EXCLUDED.text_hash, text = EXCLUDED.text, signals = EXCLUDED.signals,
+               event = EXCLUDED.event, announced_at = NULL, updated_at = NOW()`,
+        [ch.partnerId, ch.channel, postId, p.url, Number.isFinite(at) ? new Date(at).toISOString() : null,
+          postTextHash(text), text, JSON.stringify(signals), event],
       );
-      const knownHash = new Map(known.rows.map((r) => [r.post_id, r.text_hash]));
-      for (const p of posts) {
-        const postId = p.id.toLowerCase();
-        const text = p.text.slice(0, POST_TEXT_CAP);
-        const signals = postSignals(text, ch.tours);
-        const event = judgePost({
-          text, datetime: p.datetime, knownHash: knownHash.get(postId) ?? null, baseline: !everOk, now, signals,
-        });
-        if (event === null) continue;
-        const at = Date.parse(p.datetime);
-        await pool.query(
-          `INSERT INTO partner_channel_posts
-             (partner_id, channel, post_id, post_url, posted_at, text_hash, text, signals, event)
-           VALUES ($1::uuid, $2, $3, $4, $5::timestamptz, $6, $7, $8::jsonb, $9)
-           ON CONFLICT (channel, post_id) DO UPDATE
-             SET text_hash = EXCLUDED.text_hash, text = EXCLUDED.text, signals = EXCLUDED.signals,
-                 event = EXCLUDED.event, updated_at = NOW()`,
-          [ch.partnerId, ch.channel, postId, p.url, Number.isFinite(at) ? new Date(at).toISOString() : null,
-            postTextHash(text), text, JSON.stringify(signals), event],
-        );
-        if (event === 'new' || event === 'edited') loud.push({ url: p.url, text, datetime: p.datetime, event, signals });
+      if (event === 'new' || event === 'edited') {
+        loud.push({ url: p.url, text, datetime: p.datetime, event, signals });
+        loudIds.push(postId);
       }
     }
+  }
 
-    const event = channelEvent({ ok, loud: loud.length, firstOk: !everOk }, prev, prev2);
-    await pool.query(
-      `INSERT INTO partner_channel_reads (partner_id, channel, outcome, via, failure, posts_seen, posts_loud, event)
-       VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8)`,
-      [ch.partnerId, ch.channel, ok ? 'ok' : 'failed', ok ? fetched.via : null, failure, ok ? posts.length : null, ok ? loud.length : null, event],
-    );
-    reports.push({
+  const event = channelEvent({ ok, loud: loud.length, firstOk: !everOk }, prev, prev2);
+  await pool.query(
+    `INSERT INTO partner_channel_reads (partner_id, channel, outcome, via, failure, posts_seen, posts_loud, event)
+     VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8)`,
+    [ch.partnerId, ch.channel, ok ? 'ok' : 'failed', ok ? fetched.via : null, failure, ok ? posts.length : null, ok ? loud.length : null, event],
+  );
+  return {
+    report: {
       partnerId: ch.partnerId, partnerName: ch.partnerName, channel: ch.channel, event,
       started: ok && !everOk,
       // О двух отказах подряд владельцу сообщали — скажем и что канал вернулся.
       resumed: ok && prev !== null && !prev.ok && prev2 !== null && !prev2.ok,
       posts: loud, failure,
-    });
-    out.push({ channel: ch.channel, partner: ch.partnerName, event, via: ok ? fetched.via : null, posts: loud.length, failure });
+    },
+    via: ok ? fetched.via : null,
+    loudIds,
+  };
+}
+
+/**
+ * Прогон. `sleep`, `now` и `clock` подменяются в сторожах; сеть — подменой
+ * `fetchTelegramPreview`.
+ *
+ * Пост про туры считается сказанным, только когда сообщение владельцу ушло:
+ * до этого у него нет отметки `announced_at`, и следующий прогон скажет о нём
+ * снова. Отказ на одном канале остальные не отменяет.
+ */
+export async function runChannelWatch(
+  opts: { sleep?: (ms: number) => Promise<void>; now?: Date; clock?: () => number; budgetMs?: number } = {},
+): Promise<ChannelWatchResult> {
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const now = opts.now ?? new Date();
+  const clock = opts.clock ?? Date.now;
+  const startedAt = clock();
+  const budget = opts.budgetMs ?? RUN_BUDGET_MS;
+  const { channels, skipped } = await watchedChannels();
+  const reports: ChannelReport[] = [];
+  const out: ChannelWatchResult['reports'] = [];
+  const loudByChannel = new Map<string, string[]>();
+  let deferred = 0;
+
+  for (const [i, ch] of channels.entries()) {
+    if (clock() - startedAt > budget) { deferred = channels.length - i; break; }
+    if (i > 0) await sleep(PAUSE_MS);
+    try {
+      const read = await readChannel(ch, now);
+      reports.push(read.report);
+      if (read.loudIds.length > 0) loudByChannel.set(ch.channel, read.loudIds);
+      out.push({ channel: ch.channel, partner: ch.partnerName, event: read.report.event, via: read.via, posts: read.report.posts.length, failure: read.report.failure });
+    } catch (err) {
+      // База отказала на этом канале: остальные читаются, а этот назван «не прочитан».
+      const code = (err as { code?: string }).code;
+      const failure = `журнал не записан: ${code ? `SQLSTATE ${code}` : (err instanceof Error ? err.message.slice(0, 120) : 'отказ')}`;
+      console.error(`[partner-channel-watch] канал ${ch.channel}: ${failure}`);
+      out.push({ channel: ch.channel, partner: ch.partnerName, event: 'failed', via: null, posts: 0, failure });
+    }
   }
+  if (deferred > 0) console.error(`[partner-channel-watch] не хватило времени: каналов отложено ${deferred}`);
 
   const events: Record<string, number> = {};
   for (const r of out) events[r.event] = (events[r.event] ?? 0) + 1;
 
-  const messages = [channelBaselineMessage(reports.filter((r) => r.started), skipped), ...channelOwnerMessages(reports)]
-    .filter((m): m is string => m !== null);
+  // Карточки с каналом, который читать нельзя: владельцу — один раз на карточку.
+  const told = skipped.length > 0
+    ? new Set((await pool.query<{ channel: string }>(
+      `SELECT DISTINCT channel FROM partner_channel_reads WHERE channel = ANY($1::text[])`,
+      [skipped.map((s) => cardKey(s.partnerId))],
+    )).rows.map((r) => r.channel))
+    : new Set<string>();
+  const newSkipped = skipped.filter((s) => !told.has(cardKey(s.partnerId)));
+
+  const baseline = channelBaselineMessage(reports.filter((r) => r.started), newSkipped);
+  const postMessages = channelOwnerMessages(reports);
   let notified: TgSendOutcome | null = null;
-  for (const m of messages) {
+  const send = async (m: string): Promise<boolean> => {
     const sent = await notifyOwnerPartnerSites(m);
     if (notified === null || notified.ok) notified = sent;
+    return sent.ok;
+  };
+  if (baseline !== null && await send(baseline)) {
+    for (const s of newSkipped) {
+      await pool.query(
+        `INSERT INTO partner_channel_reads (partner_id, channel, outcome, failure, event)
+         VALUES ($1::uuid, $2, 'failed', $3, 'skipped')`,
+        [s.partnerId, cardKey(s.partnerId), s.reason === 'private' ? 'ссылка-приглашение: публичной ленты нет' : 'адрес канала не разбирается'],
+      );
+    }
   }
-  return { read: channels.length, events, reports: out, skipped, notified, issues: channelIssues(reports, kamchatkaToday()) };
+  let postsSent = postMessages.length > 0;
+  for (const m of postMessages) postsSent = (await send(m)) && postsSent;
+  // Сказано — отмечаем; не дошло — отметки нет, и следующий прогон скажет снова.
+  if (postsSent) {
+    for (const [channel, ids] of loudByChannel) {
+      await pool.query(
+        `UPDATE partner_channel_posts SET announced_at = NOW() WHERE channel = $1 AND post_id = ANY($2::text[])`,
+        [channel, ids],
+      );
+    }
+  }
+  return {
+    read: out.length, events, reports: out, skipped, deferred, notified,
+    issues: channelIssues(reports, kamchatkaToday()),
+  };
 }
