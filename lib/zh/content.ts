@@ -12,8 +12,9 @@
  *   места — видимые и не слитые, через которые проходит маршрут хотя бы
  *           одного живого тура (связь — точка пути любого рода, кроме
  *           «рядом», как isPathPoint в lib/routes/link-kind), или названные
- *           главным местом живого тура (operator_tours.main_place_id, 1286) —
- *           те же две связи, что у «Туры сюда» на карточке места. Правило
+ *           главным местом живого тура (operator_tours.main_place_id, 1286), или
+ *           записанные в его программе (operator_tour_places, 1578) —
+ *           те же три связи, что у «Туры сюда» на карточке места. Правило
  *           названо на странице места (ZH_PLACES_RULE).
  *
  * Тур индексируется всегда, пока он живой: китайская страница — факты из
@@ -68,10 +69,11 @@ export function zhPlaceRuleSql(alias = 'p'): string {
   // строкой, чтобы условие собиралось без импорта модуля псевдонимов (его
   // подменяют сторожа карточки места, а hreflang карточки зовёт этот модуль).
   //
-  // Связей две, как у «Туры сюда» (аудит 15.10, TOUR-PLACE): у туров,
+  // Связей три, как у «Туры сюда» (аудит 15.10, TOUR-PLACE; 1578): у туров,
   // заведённых миграциями, route_id пуст, и одна цепочка через маршрут давала
   // на проде ноль мест при 37 живых турах. Вторая — главное место тура
-  // (main_place_id, 1286). EXISTS, а не JOIN: место не множится по турам.
+  // (main_place_id, 1286), третья — место из программы тура (1578).
+  // EXISTS, а не JOIN: место не множится по турам.
   return `(${alias}.is_visible = TRUE AND ${alias}.merged_into_id IS NULL AND (EXISTS (
     SELECT 1 FROM route_waypoints rw_zh
       JOIN kamchatka_routes kr_zh ON kr_zh.id = rw_zh.route_id AND kr_zh.merged_into_id IS NULL
@@ -85,6 +87,12 @@ export function zhPlaceRuleSql(alias = 'p'): string {
       JOIN partners pa_zm ON pa_zm.id = ot_zm.operator_id
      WHERE ot_zm.main_place_id = ${alias}.id
        AND ${publicTourSql('ot_zm')}
+  ) OR EXISTS (
+    SELECT 1 FROM operator_tour_places otp_z
+      JOIN operator_tours ot_zp ON ot_zp.id = otp_z.tour_id
+      JOIN partners pa_zp ON pa_zp.id = ot_zp.operator_id
+     WHERE otp_z.place_id = ${alias}.id
+       AND ${publicTourSql('ot_zp')}
   )))`;
 }
 

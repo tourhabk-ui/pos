@@ -334,6 +334,25 @@ withPg('китайский контур на схеме прода (CN-quick)', 
     expect(places).not.toContain(ZH.placeHidden);
   });
 
+  it('место из программы живого тура (operator_tour_places, 1578) — тоже по правилу; снятого тура — нет', async () => {
+    const { loadZhPlaceSources } = await import('@/lib/zh/content');
+    const link = (slug: string, place: string) => pool.query(
+      `INSERT INTO operator_tour_places (tour_id, place_id, reason) SELECT id, $2, 'сцена' FROM operator_tours WHERE slug = $1`,
+      [slug, place],
+    );
+    await link('test-zh-tour-2', ZH.placeNearby);
+    await link('test-zh-inactive', ZH.placeDead);
+    await link('test-zh-tour-2', ZH.placeHidden);
+    try {
+      const places = (await loadZhPlaceSources()).map((p) => p.id);
+      expect(places).toContain(ZH.placeNearby);
+      expect(places).not.toContain(ZH.placeDead);
+      expect(places).not.toContain(ZH.placeHidden);
+    } finally {
+      await pool.query(`DELETE FROM operator_tour_places WHERE reason = 'сцена'`);
+    }
+  });
+
   it('крон: перевод пишется; страница, sitemap и hreflang видят его свежим, а после правки исходника — устаревшим', async () => {
     const { GET } = await import('@/app/api/cron/zh-translate/route');
     const call = (qs: string) => GET(new NextRequest(`http://localhost/api/cron/zh-translate${qs}`, { headers: { authorization: 'Bearer test-secret' } }));
