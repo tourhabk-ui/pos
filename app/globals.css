@@ -1479,8 +1479,13 @@ button.fx-solid-on-photo:hover {
   .landing-aside-layout:has([data-landing-toc]) .landing-body {
     display: contents;
   }
-  .landing-aside-layout:has([data-landing-toc]) > .landing-article > *,
-  .landing-aside-layout:has([data-landing-toc]) .landing-body > *,
+  /* Всё, кроме оглавления, — в текстовую колонку: и дети обёрток, ставших
+     display: contents (свой блок afterLead рядом с оглавлением, вложенные
+     .landing-body компактной вёрстки). Только дети таких обёрток: внутренние
+     сетки (карточки туров) не трогаем. */
+  .landing-aside-layout:has([data-landing-toc]) > .landing-article > *:not([data-landing-toc]),
+  .landing-aside-layout:has([data-landing-toc]) .landing-article .landing-body > *:not([data-landing-toc]),
+  .landing-aside-layout:has([data-landing-toc]) .landing-body > div:has([data-landing-toc]) > *:not([data-landing-toc]),
   .landing-aside-layout:has([data-landing-toc]) > :not(.landing-article) {
     grid-column: 1;
     min-width: 0;
@@ -1510,6 +1515,29 @@ button.fx-solid-on-photo:hover {
   .landing-aside-layout:has([data-landing-toc]) .landing-article > .landing-body > [data-landing-toc]:first-child + *,
   .landing-aside-layout:has([data-landing-toc]) .landing-article > .landing-body > div:first-child:has(> [data-landing-toc]) + * {
     margin-top: 1.5rem;
+  }
+  /* Свой блок afterLead стоит в обёртке перед оглавлением (!lead && afterLead). */
+  .landing-aside-layout:has([data-landing-toc]) .landing-article > .landing-body > div:first-child:has(> [data-landing-toc]) > :first-child:not([data-landing-toc]) {
+    margin-top: 1.5rem;
+  }
+  /* Вложенные .landing-body компактной вёрстки тоже без коробки: вернуть
+     отступ space-y-4 (1rem) перед их первым блоком. */
+  .landing-aside-layout:has([data-landing-toc]) .landing-body .landing-body > :first-child {
+    margin-top: 1rem;
+  }
+  /* Длинные пункты оглавления в колонке ~260 px переносятся, а не вылезают. */
+  .landing-aside-layout .landing-body [data-landing-toc] .landing-toc-link {
+    display: flex;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    padding-top: 4px;
+    padding-bottom: 4px;
+  }
+  .landing-aside-layout .landing-article[data-compact] .landing-toc--chips li { max-width: 100%; }
+  .landing-aside-layout .landing-article[data-compact] .landing-toc--chips .landing-toc-link {
+    white-space: normal;
+    border-radius: 1rem;
   }
   /* Лента чипов компактной вёрстки в боковой колонке — столбиком. */
   .landing-aside-layout:has([data-landing-toc]) > :not(.landing-article) { margin-left: 0; margin-right: 0; }
