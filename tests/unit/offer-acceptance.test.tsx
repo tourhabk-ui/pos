@@ -26,7 +26,7 @@ vi.mock('@/contexts/AuthContext', () => ({
   useAuth: () => ({ signIn: vi.fn(), completeMfaSignIn: vi.fn() }),
   MfaRequiredError: class extends Error {},
 }));
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }));
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), usePathname: () => '/legal/offer' }));
 vi.mock('@/app/auth/login/_TelegramLoginButton', () => ({ default: () => null }));
 vi.mock('@/app/auth/login/_MaxLoginButton', () => ({ default: () => null }));
 vi.mock('@/lib/crm/partner-context', () => ({ requirePartner: h.partner }));
@@ -52,6 +52,8 @@ const read = (p: string) => readFileSync(join(ROOT, p), 'utf8');
 const fetchMock = vi.fn();
 beforeEach(() => {
   fetchMock.mockReset();
+  // Шапка (Header через PageShell) на монтировании спрашивает /api/auth/state и ждёт промис.
+  fetchMock.mockResolvedValue({ ok: true, json: () => Promise.resolve({ data: { authenticated: false } }) });
   h.partner.mockReset();
   h.record.mockReset();
   vi.stubGlobal('fetch', fetchMock);

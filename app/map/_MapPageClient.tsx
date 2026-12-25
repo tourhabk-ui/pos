@@ -815,7 +815,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
       <header className="relative z-[700] bg-[var(--header-bg)] text-[var(--on-header)] sticky top-0">
         <div className="mx-auto w-full max-w-[1920px] px-4 sm:px-6 xl:px-8 2xl:px-10 py-3 grid grid-cols-[1fr_auto_1fr] items-center gap-3">
           <div className="flex min-w-0 items-center gap-3 justify-self-start">
-          <Link href="/" aria-label="Ведар Камчатка — на главную" className="flex min-h-[44px] items-center text-[var(--on-header)] no-underline">
+          <Link href="/" aria-label="Ведар — на главную" className="flex min-h-[44px] items-center text-[var(--on-header)] no-underline">
             <Logo size={28} mono className="shrink-0" />
             <span
               className="ml-2 flex min-w-0 flex-col overflow-hidden leading-none md:flex-row md:items-baseline md:gap-1"
