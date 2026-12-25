@@ -135,6 +135,27 @@ describe('Топ-3 SEO + GEO + UX: /propusk-ustoj-m-vilyuchinskij-pereval (19.12
     expect(screen.getByText(/Расписка 2026/)).toBeTruthy();
   });
 
+  it('зимой страница не начинается с июля: режим и окна — со сводкой 20.11, закрытие парка первым', () => {
+    // 26.12 пост в канале пересказал страницу и звал на перевал «с 15 июля» (слово владельца).
+    const l = landingBySlug(SLUG);
+    const { container } = render(
+      <>
+        <PropuskLiveStatus status={buildPropuskStatus({ weather: null, safety: null, closure: null })} />
+        <PropuskFactChips />
+        <PropuskAccessTable />
+      </>,
+    );
+    const body = l.before.split('## Источники')[0]!;
+    for (const text of [container.textContent ?? '', body]) {
+      expect(text).not.toMatch(/июл|15\.07|05\.07/i);
+      expect(text).toContain('20.11');
+    }
+    const lead = body.split('\n')[0]!;
+    expect(lead).toContain('закрыты');
+    expect(lead.indexOf('закрыты')).toBeLessThan(lead.indexOf('Устой-М'));
+    expect(body).toContain('лавинная опасность');
+  });
+
   it('LandingTours ставит наземный тур первым и подписывает вертолётные облёты', () => {
     const l = landingBySlug(SLUG);
     const tours = selectPropuskVilyuchinskijTours([
