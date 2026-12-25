@@ -11,7 +11,9 @@
  *    ответила, не убрала таблицу или ответила сухим прогоном (шаг
  *    исполняется настоящим bash с подложенным curl).
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+
+vi.mock('@/components/layout/Header', () => ({ Header: () => null }));
 import { render } from '@testing-library/react';
 import { readFileSync, mkdtempSync, writeFileSync, chmodSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
