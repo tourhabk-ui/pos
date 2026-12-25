@@ -331,9 +331,19 @@ jobs:
 
             ПРАВИЛА GIT (СТРОГО):
             - НИКОГДА не делай git push origin main — это сломает прод
-            - Всегда создавай ветку: git checkout -b claude/issue-${{ github.event.issue.number }}
-            - После первой правки и каждой законченной части: git push origin claude/issue-${{ github.event.issue.number }}
-            - Открой PR в main один раз, после первой правки, через gh pr create с описанием что сделано
+            - Сначала проверь, не осталась ли работа прошлого прогона:
+              git ls-remote --heads origin claude/issue-${{ github.event.issue.number }}
+              и gh pr list --state all --head claude/issue-${{ github.event.issue.number }}
+              · ветки нет — создай её: git checkout -b claude/issue-${{ github.event.issue.number }}
+              · ветка есть, PR открыт или его нет — продолжай с неё:
+                git fetch origin claude/issue-${{ github.event.issue.number }} &&
+                git checkout -B claude/issue-${{ github.event.issue.number }} FETCH_HEAD;
+                открытый PR дополняй, второй не заводи
+              · PR этой ветки влит или закрыт — новая ветка от main с другим
+                именем: claude/issue-${{ github.event.issue.number }}-2 (занято — следующий
+                номер), и пушь в неё
+            - После первой правки и каждой законченной части: git push origin claude/issue-${{ github.event.issue.number }} (или своя новая ветка)
+            - Если открытого PR ещё нет, открой его в main после первой правки через gh pr create с описанием что сделано
             - В body PR укажи «Closes #${{ github.event.issue.number }}» — GitHub закроет issue при мерже
             - PR создаётся как draft: gh pr create --draft
 
