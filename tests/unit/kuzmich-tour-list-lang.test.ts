@@ -283,6 +283,8 @@ describe('язык блока: осторожность с короткими и
     // Русский вопрос, в котором латиницы больше: два русских слова — и он русский.
     expect(completeTourList(short, 'Туры Tolbachik через WhatsApp?', CALLS)).toContain('Ещё по запросу на платформе:');
     expect(completeTourList(short, 'Tolbachik через WhatsApp?', CALLS)).toContain('More on the platform for this request:');
+    // Английский вопрос с двумя русскими названиями с заглавной — не русский.
+    expect(completeTourList(short, 'Any tours by Вулканы Камчатки in July?', CALLS)).toContain('More on the platform for this request:');
     // Граница — двадцать латинских букв вне имён каталога: девятнадцати мало.
     // Имён компаний без кавычек столько, что с ними ответ читается русским.
     const twenty = 'Here is one tour for you a: «Вулкан Плоский Толбачик» — Край Вулканов, Андрей Запорожец.';

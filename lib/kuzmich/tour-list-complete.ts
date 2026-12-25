@@ -145,6 +145,16 @@ const OTHER_LANG_MIN_HAN = 6;
 const RU_QUESTION_MIN_WORDS = 2;
 
 /**
+ * Вопрос русский: в нём два русских слова и больше, и хотя бы одно — со
+ * строчной буквы. Два названия с заглавной («Вулканы Камчатки», «Толбачик»)
+ * в английском вопросе русским его не делают.
+ */
+function russianQuestion(question: string): boolean {
+  const words = question.match(/[А-ЯЁа-яё]+/g) ?? [];
+  return words.length >= RU_QUESTION_MIN_WORDS && words.some((w) => /^[а-яё]/.test(w));
+}
+
+/**
  * Язык блока. В коротком английском ответе русских букв в названиях туров и
  * компаний больше, чем английских в остальном тексте, поэтому имена каталога
  * не считаются. Ответ, который с именами читается русским, признаётся другим
@@ -159,7 +169,7 @@ function blockLanguage(answer: string, question: string, tours: readonly TourLin
   const stripped = answerLanguage(bare);
   // Вопрос русский, когда в нём два русских слова и больше: одно место, названное кириллицей в английском вопросе,
   // русским его не делает, а русский вопрос с «Tolbachik» и «WhatsApp» остаётся русским.
-  if ((question.match(/[а-яё]+/gi)?.length ?? 0) < RU_QUESTION_MIN_WORDS) return stripped;
+  if (!russianQuestion(question)) return stripped;
   const prose = bare.replace(/https?:\/\/\S+/g, ' ').replace(/«[^»\n]*»|“[^”\n]*”|"[^"\n]*"/g, ' ');
   const count = (re: RegExp) => prose.match(re)?.length ?? 0;
   if (stripped === 'en') return count(/[a-z]/gi) >= OTHER_LANG_MIN_LATIN ? 'en' : 'ru';
