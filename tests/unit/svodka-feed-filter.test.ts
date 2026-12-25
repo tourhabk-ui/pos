@@ -170,10 +170,13 @@ describe('снимок /svodka 21.12.2026 целиком', () => {
     };
     const text = svodkaText(svodka);
     expect(text).not.toContain('скорой помощи');
-    expect(text).toContain(ROAD_BLIZZARD);
+    // #4591: дорожное закрытие без названия дороги в текст пересылки /svodka не попадает.
+    // В общей ленте (filterAndDedupeFeedRows выше) строка остаётся.
+    expect(text).not.toContain(ROAD_BLIZZARD);
     expect(text).toContain(WINTER_ROAD);
     expect(text).toContain(WIND_ORANGE);
-    expect(text).toContain(AVALANCHE);
+    // #4591: голый ярлык «Лавинная опасность» в текст пересылки /svodka не попадает.
+    expect(text).not.toContain('— Лавинная опасность');
     expect(text).toContain(SHIVELUCH_DISTRICTS);
     expect(text.split('пепловый выброс из вулкана Шивелуч').length - 1).toBe(1);
   });

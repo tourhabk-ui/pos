@@ -6,6 +6,7 @@ import { Header } from '@/components/layout/Header';
 import BottomNav from '@/components/shared/BottomNav';
 import { SvodkaCopy } from '@/components/svodka/SvodkaCopy';
 import { loadSvodka, svodkaText, volcanoPhrase, weatherPhrase, type VolcanoLine } from '@/lib/svodka/svodka';
+import { svodkaPlanLines } from '@/lib/svodka/plan-lines';
 import { defaultOgImages } from '@/lib/seo/og-image';
 import { JsonLd } from '@/components/seo/JsonLd';
 import { liveWebPageJsonLd } from '@/lib/seo/live-page-jsonld';
@@ -55,7 +56,10 @@ function kamchatkaTime(iso: string | null): string | null {
 export default async function SvodkaPage() {
   const s = await loadSvodka();
   const text = svodkaText(s);
-  const alerts = s.safety?.feedTitles ?? null;
+  // Один очищенный список с текстом пересылки (#4591): просроченные по
+  // названной дате, голые ярлыки и дорожные строки без названия дороги.
+  const plan = s.safety ? svodkaPlanLines(s.safety, new Date(s.generatedAt)) : null;
+  const alerts = plan ? plan.titles : null;
   const assembled = kamchatkaTime(s.generatedAt);
   // Время снимка данных (приём обстановки, опрос KVERT), а НЕ s.generatedAt —
   // это время сборки страницы, то есть время запроса. Видимого тут нет.
@@ -94,7 +98,7 @@ export default async function SvodkaPage() {
             ) : (
               <ul className="flex flex-col gap-2">
                 {alerts.map((t, i) => {
-                  const basis = s.safety?.feedBasis?.[i] ?? null;
+                  const basis = plan?.basis?.[i] ?? null;
                   return (
                     <li key={t} className="border-l-2 border-[var(--warning)] pl-3">
                       {t}
