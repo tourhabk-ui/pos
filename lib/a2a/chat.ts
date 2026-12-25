@@ -18,7 +18,7 @@
  * Сбой модели — честный отказ («не смог»), не пустой ответ (§4.0).
  */
 
-import { agentOffTopic, offTopicReply } from '@/lib/kuzmich/agent-off-topic';
+import { agentOffTopic, agentForeignTask, foreignTaskReply, offTopicReply } from '@/lib/kuzmich/agent-off-topic';
 import { agentHandshake, handshakeReply } from '@/lib/kuzmich/agent-handshake';
 import { aiChatAgentLoop, KUZMICH_SYSTEM, isAIErrorResponse, kuzmichTurnFacts, kuzmichSystemContent, loadTourCatalogEntries } from '@/lib/kuzmich/core';
 import { answerTours } from '@/lib/ai/answer-tours';
@@ -35,7 +35,7 @@ import { gradeKuzmichResponse, fingerprintPrompt } from '@/lib/agents/managed/ku
 import { KUZMICH_TOOLS } from '@/lib/kuzmich/tool-schemas';
 import { logText } from '@/lib/log/log-text';
 import type { ToolRun } from '@/lib/agents/eval/grounding';
-import type { ChatTurn } from './task-store';
+import { CONTEXT_TURNS_MAX, type ChatTurn } from './task-store';
 import { requestNeedsNote } from './request-needs-note';
 import { conversationCloseReason, type CloseReason } from './courtesy-close';
 
@@ -126,6 +126,15 @@ export async function answerAgentMessage(
   if (agentHandshake(text)) return { ok: true, text: handshakeReply(text) };
   // Размер — до модели и до стопа: длинный вопрос не тратит ни денег, ни места.
   if (text.length > MAX_MESSAGE_CHARS) return { ok: false, text: A2A_TOO_LONG_TEXT, rejected: true, reason: 'too_long' };
+  // Посторонняя задача (сложить числа, сравнить чайники, собрать JSON по
+  // фруктам) — тот же отказ кодом. Стоит после вежливости, знакомства и
+  // проверки размера: у них свои ответы. Правило судит и прошлые сообщения
+  // собеседника, чтобы не оборвать разговор о поездке на реплике без слов
+  // темы (слово владельца 25.12, пункт 5 отчёта по выгрузкам).
+  // Память хранит последние CONTEXT_TURNS_MAX реплик: полная память могла потерять начало разговора.
+  if (agentForeignTask(text, history, { historyComplete: history.length < CONTEXT_TURNS_MAX })) {
+    return { ok: true, text: foreignTaskReply(text) };
+  }
   try {
     await assertDailyLlmBudget();
   } catch (err) {
