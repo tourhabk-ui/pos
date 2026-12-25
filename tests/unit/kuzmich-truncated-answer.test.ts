@@ -131,31 +131,17 @@ describe('второй круг ревью PR #4572', () => {
     expect(closeTruncatedAnswer('It is long. Call Tel. numb')).toBe(`It is long.\n\n${TRUNCATED_NOTE.en}`);
   });
 
-  it('язык строки — по вопросу и ответу вместе; названия в кавычках не считаются', () => {
-    const answer = 'See «Восхождение на вулкан Горелый с посещением кальдеры и озера». It runs in su';
-    expect(closeTruncatedAnswer(answer)).toBe(`See «Восхождение на вулкан Горелый с посещением кальдеры и озера».\n\n${TRUNCATED_NOTE.en}`);
+  it('язык строки — по ответу; названия в кавычках не считаются', () => {
+    expect(closeTruncatedAnswer('See «Восхождение на вулкан Горелый с посещением кальдеры и озера». It runs in su')).toBe(`See «Восхождение на вулкан Горелый с посещением кальдеры и озера».\n\n${TRUNCATED_NOTE.en}`);
     expect(closeTruncatedAnswer('See "Восхождение на вулкан Горелый с посещением кальдеры". It runs in su')).toContain(TRUNCATED_NOTE.en);
     expect(closeTruncatedAnswer('See “Восхождение на вулкан Горелый с посещением кальдеры”. It runs in su')).toContain(TRUNCATED_NOTE.en);
-    // Название без кавычек в коротком ответе перевешивает вопрос — и вопрос возвращает язык.
-    const bare = 'Tours: Восхождение на вулкан Горелый. It is op';
-    expect(closeTruncatedAnswer(bare)).toContain(TRUNCATED_NOTE.ru);
-    expect(closeTruncatedAnswer(bare, 'Which tours go to the Gorely volcano this summer, please?')).toContain(TRUNCATED_NOTE.en);
-  });
-
-  it('вопрос один язык не решает: «ok» и русское описание снимка перед английской подписью', () => {
-    expect(closeTruncatedAnswer('На Горелый идут летом, подъём занимает около четырёх часов. Стоимость уточ', 'ok')).toContain(TRUNCATED_NOTE.ru);
-    expect(closeTruncatedAnswer('На Горелый идут летом, подъём занимает около четырёх часов. Стоимость уточ', 'Тур Gorely Volcano Day Trip with Lunch and Transfer')).toContain(TRUNCATED_NOTE.ru);
-    const photo = '[Фото: вулкан] What is this?';
-    expect(closeTruncatedAnswer('This looks like the Gorely volcano seen from the south side of the caldera. The route sta', photo)).toContain(TRUNCATED_NOTE.en);
+    expect(closeTruncatedAnswer('Тур «Gorely Volcano Day Trip with Lunch and Transfer» идёт летом. Цена уточ')).toContain(TRUNCATED_NOTE.ru);
+    // Кавычка без пары ничего не вырезает.
+    expect(closeTruncatedAnswer('The tour «Горелый runs in summer and takes one full day. The price is conf')).toContain(TRUNCATED_NOTE.en);
   });
 
   it('адрес ссылки язык не меняет', () => {
     expect(closeTruncatedAnswer('Тур: https://vedarai.ru/catalog/tours/gorely-volcano-day-trip-with-lunch-and-transfer. Цена уточ')).toContain(TRUNCATED_NOTE.ru);
-  });
-
-  it('дописка получает язык вопроса', async () => {
-    const out = await closeTruncatedAnswerWith('See «Восхождение на вулкан Горелый с посещением кальдеры». It runs in su', async (kept) => kept, 'Which tours go to Gorely?');
-    expect(out).toContain(TRUNCATED_NOTE.en);
   });
 });
 
@@ -228,9 +214,9 @@ describe('ответ агенту в A2A', () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('сеть в тесте закрыта')));
   });
 
-  it('английский вопрос, в оборванном ответе длинное русское название — строка по-английски', async () => {
-    waterfall.mockResolvedValue({ content: 'See «Восхождение на вулкан Горелый с посещением кальдеры и озера». It runs in su', provider: 'test', truncated: true });
-    const out = await answerAgentMessage('What is the weather on Gorely volcano today?', []);
+  it('русский вопрос с фото, оборванный ответ по-английски — строка по-английски', async () => {
+    waterfall.mockResolvedValue({ content: 'This looks like the Gorely volcano seen from the south side. The route sta', provider: 'test', truncated: true });
+    const out = await answerAgentMessage('[Фото: вулкан, снятый с южной стороны, на склоне снег] What is this?', []);
     expect(out.text).toContain(TRUNCATED_NOTE.en);
     expect(out.text).not.toContain(TRUNCATED_NOTE.ru);
   });

@@ -33,12 +33,12 @@ type Lang = keyof typeof TRUNCATED_NOTE;
 const HAN_WEIGHT = 3;
 
 /**
- * Язык строки — по письменности, которой больше в вопросе и ответе вместе. Названия в кавычках и адреса ссылок не
- * считаются: длинное русское название тура в английском ответе языка разговора не меняет (ревью PR #4572).
- * Один вопрос судить нельзя: к нему бывает приклеено русское описание снимка, а «ok» в русском разговоре — не английский.
+ * Язык строки — по письменности, которой в ответе больше. Названия в кавычках и адреса ссылок не считаются:
+ * длинное русское название тура в английском ответе языка не меняет (ревью PR #4572). Вопрос человека не судится:
+ * к нему бывает приклеено русское описание снимка, а «ok» в русском разговоре — не английский.
  */
-function noteLanguage(answer: string, question = ''): Lang {
-  const text = `${question} ${answer}`.replace(/https?:\/\/\S+/g, ' ').replace(/«[^»\n]*»|“[^”\n]*”|"[^"\n]*"/g, ' ');
+function noteLanguage(answer: string): Lang {
+  const text = answer.replace(/https?:\/\/\S+/g, ' ').replace(/«[^»\n]*»|“[^”\n]*”|"[^"\n]*"/g, ' ');
   const count = (re: RegExp) => text.match(re)?.length ?? 0;
   const han = count(/[\u4e00-\u9fff]/g) * HAN_WEIGHT;
   const cyr = count(/[а-яё]/gi);
@@ -70,16 +70,16 @@ function lastCompleteEnd(text: string): number {
 }
 
 /** Оборванный ответ по частям: законченный текст (может быть пустым) и строка об обрыве. */
-export function cutTruncatedAnswer(text: string, question?: string): { kept: string; note: string } {
+export function cutTruncatedAnswer(text: string): { kept: string; note: string } {
   let kept = text.slice(0, Math.max(0, lastCompleteEnd(text))).trimEnd();
   // Незакрытое выделение осталось бы звёздочками в тексте.
   if ((kept.match(/\*\*/g)?.length ?? 0) % 2 === 1) kept = kept.replace(/\*\*(?![\s\S]*\*\*)/, '');
-  return { kept, note: TRUNCATED_NOTE[noteLanguage(text, question)] };
+  return { kept, note: TRUNCATED_NOTE[noteLanguage(text)] };
 }
 
 /** Оборванный ответ: законченная часть и строка о том, что он оборван. */
-export function closeTruncatedAnswer(text: string, question?: string): string {
-  const { kept, note } = cutTruncatedAnswer(text, question);
+export function closeTruncatedAnswer(text: string): string {
+  const { kept, note } = cutTruncatedAnswer(text);
   return kept ? `${kept}\n\n${note}` : note;
 }
 
@@ -90,9 +90,8 @@ export function closeTruncatedAnswer(text: string, question?: string): string {
 export async function closeTruncatedAnswerWith(
   text: string,
   complete: (kept: string | null) => Promise<string | null>,
-  question?: string,
 ): Promise<string> {
-  const { kept, note } = cutTruncatedAnswer(text, question);
+  const { kept, note } = cutTruncatedAnswer(text);
   const done = await complete(kept || null);
   return done ? `${done.trimEnd()}\n\n${note}` : note;
 }

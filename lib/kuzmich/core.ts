@@ -3296,7 +3296,7 @@ export async function aiChatAgentLoop(
       // называется оборванным (lib/kuzmich/truncated-answer, 24.12).
       // Строка об обрыве стоит после блоков туров, а не перед ними.
       const answer = result.truncated && result.content
-        ? await closeTruncatedAnswerWith(result.content, withAllTours, userText)
+        ? await closeTruncatedAnswerWith(result.content, withAllTours)
         : await withAllTours(result.content);
       return finish(answer, false); // final answer
     }
