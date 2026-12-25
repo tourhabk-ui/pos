@@ -1814,7 +1814,7 @@ async function runPublicToolCore(call: PublicToolCall): Promise<PublicToolOutcom
   const asDraft = draftStep;
   const ctx: McpCallContext = { ip, userAgent, self, consentFrom, sentByHuman, test: testRun || asDraft, draft: asDraft, issued: [], places: [], ...(isWrite ? { writes: { admitted: 0, saved: 0, dropped: 0 } } : {}) };
   const trace = () => (isWrite && !asDraft && !testRun ? { recorded: writtenOutcome(ctx) } : {});
-  const journalOk = () => logMcpToolCall({ tool: toolName, aliasKind: call.aliasKind, ok: true, sourceNote: ctx.sourceNote, durationMs: Date.now() - startedAt, argKey: arg.key, argValue: arg.value, ip, userAgent, self });
+  const journalOk = () => logMcpToolCall({ tool: toolName, aliasKind: call.aliasKind, ok: true, durationMs: Date.now() - startedAt, sourceNote: ctx.sourceNote, argKey: arg.key, argValue: arg.value, ip, userAgent, self });
   /** Заявку под этим ключом человек уже отправлял: второй нет, ссылка прежняя. */
   const settled = (state: 'sent' | 'unconfirmed', token: string): PublicToolOutcome => {
     journalOk();
