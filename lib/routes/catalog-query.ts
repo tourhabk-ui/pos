@@ -26,7 +26,6 @@ import { shownPhotoSql } from '@/lib/images/origin';
 import { cardImage } from '@/lib/routes/card-image';
 import { placeOnLiveRouteSql } from '@/lib/places/on-route';
 import { loadPlaceTourCounts, placeHasToursSql } from '@/lib/places/place-tours';
-import { loadRouteTourCounts } from '@/lib/routes/route-tour-counts';
 import { allPlacesOrderSql, isAllPlacesFeed } from '@/lib/routes/places-all-order';
 import { loadRouteCardTourPhotos, routeTourLinksSql, tourPhotoAllowedSql } from '@/lib/routes/tour-photos';
 import { loadPlaceCardTourPhotos } from '@/lib/places/tour-photos';
@@ -717,7 +716,6 @@ export async function queryCatalog(filters: CatalogFilters, internal: CatalogInt
          tp.price_from                  AS tour_price_from,
          tp.tours                       AS priced_tours,
          tp.all_tours                   AS route_tour_count,
-         tp.any_price_from              AS route_min_tour_price,
          COALESCE(ark.payload->'season', to_jsonb(krl.season)) AS season,
          ${routeDifficultySql('ark')} AS difficulty,
          ark.payload->'duration_days'   AS duration_days,
@@ -834,11 +832,8 @@ export async function queryCatalog(filters: CatalogFilters, internal: CatalogInt
       tourCount:    ((r.kind as string | null) ?? 'place') === 'route'
         ? (r.route_tour_count != null ? Number(r.route_tour_count) : 0)
         : null,
-      minTourPrice: ((r.kind as string | null) ?? 'place') === 'route'
-        ? (r.route_min_tour_price != null && Number.isFinite(Number(r.route_min_tour_price)) && Number(r.route_min_tour_price) > 0
-            ? Number(r.route_min_tour_price)
-            : null)
-        : null,
+      // Плашка «от N ₽» единицы не называет — цена только за человека (25.12).
+      minTourPrice: routeTourPriceOf(r.tour_price_from, r.priced_tours)?.priceFrom ?? null,
       season:      (r.season as string | null) ?? null,
       // «Лёгкий» при 37–45 км из импорта паспортов — не показываем (12.12).
       difficulty:   shownDifficultyCode(r.difficulty, positiveOrNull(r.route_distance_km), positiveOrNull(r.route_elevation_gain_m)),
@@ -913,25 +908,6 @@ export async function queryCatalog(filters: CatalogFilters, internal: CatalogInt
       it.placeTours = counts.state === 'ok' ? (counts.counts.get(it.id) ?? 0) : null;
       it.tourCount = it.placeTours;
       it.minTourPrice = counts.state === 'ok' ? (counts.minPrices.get(it.id) ?? null) : null;
-    }
-  }
-
-  // Плашка «от <цена> ₽» на карточке маршрута (фаза 2B, #4592): туры по
-  // записанным связям operator_tours.route_id и главному месту тура на пути
-  // (lib/routes/route-tour-counts). Число из v_route_marketplace не
-  // уменьшается: берётся большее из двух.
-  const routeIds = items.filter((it) => it.kind === 'route').map((it) => it.id);
-  if (routeIds.length > 0) {
-    const linked = await loadRouteTourCounts(routeIds);
-    if (linked.state === 'ok') {
-      for (const it of items) {
-        if (it.kind !== 'route') continue;
-        const n = linked.counts.get(it.id) ?? 0;
-        if (n <= 0) continue;
-        if ((it.tourCount ?? 0) < n) it.tourCount = n;
-        const price = linked.minPrices.get(it.id) ?? null;
-        if (price != null && (it.minTourPrice == null || price < it.minTourPrice)) it.minTourPrice = price;
-      }
     }
   }
 

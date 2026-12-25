@@ -588,6 +588,32 @@ withPg('поиск маршрута по виду места пути', () => {
       expect((await placeTours())['ТТ место a']).toBe(onPage);
     });
 
+    // 25.12: плашка маршрута знала тур по записанной связи, а «Есть туры» и
+    // фильтр по цене — нет; цена за машину стояла без единицы.
+    it('маршрут с туром по записанной связи: плашка, «Есть туры» и фильтр по цене — один набор', async () => {
+      const read = async (params: Record<string, string>) =>
+        (await queryCatalog(schema.parse({ kind: 'route', limit: '2000', ...params }))).items.filter((i) => i.title.startsWith('ТТ '));
+      const all = await read({});
+      const way = all.find((i) => i.title === 'ТТ путь через место');
+      expect(way).toMatchObject({ tourCount: 2, minTourPrice: 5000, tourPrice: { priceFrom: 5000, tours: 2 } });
+      const withTours = all.filter((i) => (i.tourCount ?? 0) > 0).map((i) => i.title).sort();
+      expect((await read({ has_tours: '1' })).map((i) => i.title).sort()).toEqual(withTours);
+      expect((await read({ price_max: '5000' })).map((i) => i.title)).toContain('ТТ путь через место');
+      expect((await read({ price_min: '5001' })).map((i) => i.title)).not.toContain('ТТ путь через место');
+    });
+
+    it('цена за машину в плашку «от» не идёт — ни у маршрута, ни у места', async () => {
+      await pool.query(`UPDATE operator_tours SET price_unit = 'per_tour' WHERE id = ANY($1::bigint[])`, [created.tours]);
+      try {
+        const route = (await queryCatalog(schema.parse({ kind: 'route', limit: '2000' }))).items.find((i) => i.title === 'ТТ путь через место');
+        const place = (await queryCatalog(schema.parse({ kind: 'place', limit: '2000' }))).items.find((i) => i.title === 'ТТ место a');
+        expect(route).toMatchObject({ tourCount: 2, minTourPrice: null });
+        expect(place).toMatchObject({ tourCount: 2, minTourPrice: null });
+      } finally {
+        await pool.query(`UPDATE operator_tours SET price_unit = 'per_person' WHERE id = ANY($1::bigint[])`, [created.tours]);
+      }
+    });
+
     it('число не прочиталось — каталог отвечает, у мест null, причина и SQLSTATE в логе', async () => {
       const { pool: appPool } = await import('@/lib/db-pool');
       const real = appPool.query.bind(appPool);

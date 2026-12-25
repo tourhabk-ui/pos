@@ -236,12 +236,13 @@ export function goesToPlace(o: Pick<PlaceTourOffer, 'linkKind'>): boolean {
  * (`goesToPlace`: главное место или точка пути). Туры по маршрутам с
  * неразмеченной связью в число не входят — на странице они идут отдельным
  * блоком с оговоркой. `$1` — номера мест в каталоге (`places.ark_id`).
- * Места без таких туров в ответ не попадают.
+ * Места без таких туров в ответ не попадают. Цена — только за человека (25.12):
+ * плашка «от N ₽» единицы не называет, и цена за машину читалась бы как за человека.
  */
 export const PLACE_TOUR_COUNTS_SQL = `
   SELECT pt.ark_id::text AS ark_id,
          COUNT(DISTINCT ot.id)::int AS tours,
-         MIN(ot.base_price) FILTER (WHERE ot.base_price > 0) AS min_price
+         MIN(ot.base_price) FILTER (WHERE ot.base_price > 0 AND ot.price_unit = 'per_person') AS min_price
     FROM places pt
     CROSS JOIN LATERAL ${placeTourLinksSql('pt.id')} link
     JOIN operator_tours ot ON ot.id = link.tour_id

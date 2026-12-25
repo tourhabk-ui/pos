@@ -8,8 +8,9 @@
  *
  * Правило одно на каталог, страницу категории и карточку маршрута:
  *
- *  - туры маршрута — те, что карточка показывает в блоке «Туры по маршруту»
- *    (`v_route_marketplace`: живые, опубликованные, компания на витрине);
+ *  - туры маршрута — из `v_route_marketplace` (живые, опубликованные, компания
+ *    на витрине) и с 25.12 по записанным связям (`routeToursSql`). Блок «Туры
+ *    по маршруту» на странице маршрута читает пока только вьюху;
  *  - тур ищется по ОБОИМ номерам маршрута. Номер карточки — номер вьюхи
  *    `COALESCE(ark_id, id)`, а тур привязан `agent_route_id` к номеру вьюхи
  *    своего времени. До 18.11 карточка искала туры только по `kamchatka_routes.id`
@@ -31,6 +32,9 @@
  * Сторож: tests/unit/route-tour-price.test.tsx.
  */
 import { routeMarketplaceSql } from '@/lib/routes/marketplace-view';
+import { routeTourLinksSql } from '@/lib/routes/tour-photos';
+import { publicTourSql } from '@/lib/tours/public-visibility';
+import { operatorShownInTourBlocksSql } from '@/lib/operators/site-pause';
 
 /** Единица цены, по которой у маршрута считается «от»: за человека. */
 export const ROUTE_PRICE_UNIT = 'per_person';
@@ -55,13 +59,35 @@ export function routeToursKeySql(v: string, arkId: string): string {
                              WHERE krk.ark_id = ${arkId} AND krk.merged_into_id IS NULL))`;
 }
 
-/** Туры маршрута с ценой за человека: условие для подзапроса по `v_route_marketplace v`. */
-function pricedToursWhere(arkAlias: string): string {
-  return `${arkAlias}.kind = 'route'
-         AND ${routeToursKeySql('v', `${arkAlias}.id`)}
-         AND v.price_unit = '${ROUTE_PRICE_UNIT}'
-         AND v.tour_price_base > 0`;
+/**
+ * Туры маршрута каталога (`arkAlias` — псевдоним `agent_route_knowledge`) —
+ * один набор на плашку, фильтры и сортировки (25.12). Связей две:
+ *  - вьюха `v_route_marketplace` (тур привязан `agent_route_id`);
+ *  - записанные связи `routeTourLinksSql`: `operator_tours.route_id` и главное
+ *    место тура на пути маршрута, через тот же шлюз витрины.
+ * С #4592 до 25.12 вторую связь знала только плашка: «от N ₽» на карточке
+ * стояло, а «Есть туры» и фильтр по цене этот маршрут не находили.
+ * UNION, а не UNION ALL: тур по обеим связям — один тур.
+ */
+function routeToursSql(arkAlias: string): string {
+  return `(
+         SELECT v.tour_id::text AS tour_id, v.tour_price_base AS price, v.price_unit
+           FROM ${routeMarketplaceSql('v')}
+          WHERE ${routeToursKeySql('v', `${arkAlias}.id`)}
+         UNION
+         SELECT ot.id::text, ot.base_price, ot.price_unit
+           FROM kamchatka_routes krt
+          CROSS JOIN LATERAL ${routeTourLinksSql('krt.id')} l
+           JOIN operator_tours ot ON ot.id = l.tour_id
+           JOIN partners pt ON pt.id = ot.operator_id
+          WHERE (krt.id = ${arkAlias}.id OR krt.ark_id = ${arkAlias}.id)
+            AND krt.merged_into_id IS NULL
+            AND ${publicTourSql('ot')}
+            AND ${operatorShownInTourBlocksSql('pt')}
+       )`;
 }
+
+const PRICED = `rt.price_unit = '${ROUTE_PRICE_UNIT}' AND rt.price > 0`;
 
 /**
  * Самая низкая цена тура за человека по маршруту — скалярным выражением
@@ -69,33 +95,26 @@ function pricedToursWhere(arkAlias: string): string {
  * У места и у маршрута без такого тура — NULL.
  */
 export function routeTourPriceFromSql(arkAlias: string): string {
-  return `(SELECT MIN(v.tour_price_base) FROM ${routeMarketplaceSql('v')}
-            WHERE ${pricedToursWhere(arkAlias)})`;
+  return `(SELECT MIN(rt.price) FROM ${routeToursSql(arkAlias)} rt
+            WHERE ${arkAlias}.kind = 'route' AND ${PRICED})`;
+}
+
+/** Есть ли у маршрута хотя бы один тур витрины (без Tripster). */
+export function routeHasToursSql(arkAlias: string): string {
+  return `(${arkAlias}.kind = 'route' AND EXISTS (SELECT 1 FROM ${routeToursSql(arkAlias)} rt))`;
 }
 
 /**
- * То же соединением: `price_from` и `tours` (сколько туров с ценой за человека)
- * под псевдонимом `alias`. Для SELECT и ORDER BY.
+ * То же соединением под псевдонимом `alias`: `price_from` и `tours` — цена и
+ * число туров с ценой за человека, `all_tours` — все туры маршрута.
  */
-/** Есть ли у маршрута хотя бы один активный тур витрины (v_route_marketplace, строго без Tripster). */
-export function routeHasToursSql(arkAlias: string): string {
-  return `EXISTS (
-      SELECT 1
-        FROM ${routeMarketplaceSql('vrt')}
-       WHERE ${arkAlias}.kind = 'route'
-         AND ${routeToursKeySql('vrt', `${arkAlias}.id`)}
-    )`;
-}
-
 export function routeTourPriceLateralSql(arkAlias: string, alias: string): string {
   return `LEFT JOIN LATERAL (
-         SELECT MIN(v.tour_price_base) FILTER (WHERE v.price_unit = '${ROUTE_PRICE_UNIT}' AND v.tour_price_base > 0) AS price_from,
-                COUNT(*) FILTER (WHERE v.price_unit = '${ROUTE_PRICE_UNIT}' AND v.tour_price_base > 0)::int AS tours,
-                COUNT(DISTINCT v.tour_id)::int AS all_tours,
-                MIN(v.tour_price_base) FILTER (WHERE v.tour_price_base > 0) AS any_price_from
-           FROM ${routeMarketplaceSql('v')}
+         SELECT MIN(rt.price) FILTER (WHERE ${PRICED}) AS price_from,
+                COUNT(*) FILTER (WHERE ${PRICED})::int AS tours,
+                COUNT(DISTINCT rt.tour_id)::int AS all_tours
+           FROM ${routeToursSql(arkAlias)} rt
           WHERE ${arkAlias}.kind = 'route'
-            AND ${routeToursKeySql('v', `${arkAlias}.id`)}
        ) ${alias} ON TRUE`;
 }
 

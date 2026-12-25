@@ -162,7 +162,7 @@ describe('карточки каталога: белая пилюля повер�
 describe('SQL и queryCatalog: operator_tours (без Tripster), has_tours=1, withToursCount', () => {
   it('PLACE_TOUR_COUNTS_SQL считает tours и MIN(ot.base_price) по operator_tours без Tripster', () => {
     expect(PLACE_TOUR_COUNTS_SQL).toContain('COUNT(DISTINCT ot.id)::int AS tours');
-    expect(PLACE_TOUR_COUNTS_SQL).toContain('MIN(ot.base_price) FILTER (WHERE ot.base_price > 0) AS min_price');
+    expect(PLACE_TOUR_COUNTS_SQL).toContain('MIN(ot.base_price) FILTER (WHERE ot.base_price > 0 AND ot.price_unit = \'per_person\') AS min_price');
     expect(PLACE_TOUR_COUNTS_SQL.toLowerCase()).not.toContain('tripster');
   });
 
@@ -172,8 +172,7 @@ describe('SQL и queryCatalog: operator_tours (без Tripster), has_tours=1, wi
     expect(hasSql.toLowerCase()).not.toContain('tripster');
 
     const latSql = routeTourPriceLateralSql('ark', 'tp');
-    expect(latSql).toContain('COUNT(DISTINCT v.tour_id)::int AS all_tours');
-    expect(latSql).toContain('MIN(v.tour_price_base) FILTER (WHERE v.tour_price_base > 0) AS any_price_from');
+    expect(latSql).toContain('COUNT(DISTINCT rt.tour_id)::int AS all_tours');
     expect(latSql.toLowerCase()).not.toContain('tripster');
   });
 

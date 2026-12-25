@@ -23,7 +23,7 @@
  */
 
 import { getCurrentSafetyStatus, type CurrentSafetyStatus } from '@/lib/safety/current-status';
-import { svodkaPlanLines } from '@/lib/svodka/plan-lines';
+import { emptyPlanNote, svodkaPlanLines } from '@/lib/svodka/plan-lines';
 import { elevatedVolcanoes, loadVolcanoInput, type MergedVolcano } from '@/lib/kuzmich/volcano-tool';
 import { DEFAULT_WEATHER_PLACE, resolvePlaceCoords } from '@/lib/kuzmich/weather-tool';
 import { fetchForecastDays, type ForecastDay } from '@/lib/planner/intelligence';
@@ -210,13 +210,14 @@ export function svodkaText(s: Svodka, siteUrl = 'https://vedarai.ru'): string {
     out.push('— обстановку получить не удалось, проверьте МЧС напрямую');
   } else if (s.safety.feedTitles === null) {
     out.push('— список предупреждений получить не удалось');
-  } else if (s.safety.feedTitles.length === 0) {
-    out.push('— предупреждений, меняющих планы, нет');
   } else {
     // Тот же очищенный список, что в блоке «Что меняет планы» (#4591).
     const plan = svodkaPlanLines(s.safety, new Date(s.generatedAt));
     const planTitles = plan.titles ?? [];
-    if (planTitles.length === 0) out.push('— предупреждений, меняющих планы, нет');
+    if (planTitles.length === 0) {
+      const note = emptyPlanNote(plan, s.safety);
+      out.push(`— ${note.charAt(0).toLowerCase()}${note.slice(1).replace(/\.$/, '')}`);
+    }
     planTitles.slice(0, ALERTS_LIMIT).forEach((t, i) => {
       out.push(`— ${t}`);
       const basis = plan.basis?.[i];
