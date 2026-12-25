@@ -279,7 +279,7 @@ export default async function BlogPage() {
               <div className="flex items-center gap-2 mb-6">
                 <Rss className="w-4 h-4 text-[var(--accent)]" />
                 <p className="text-[10px] font-semibold uppercase tracking-widest text-[var(--text-muted)]">
-                  Разведдайджест — автоматический синтез
+                  Статьи и разборы
                 </p>
               </div>
               <div className="space-y-4">
