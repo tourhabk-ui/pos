@@ -140,4 +140,30 @@ describe('пост с пожеланием сверху и предупрежд�
       expect(isWellWishPost(t), t).toBe(false);
     }
   });
+
+  it('предупреждение в одной фразе с пожеланием остаётся, даже без слова из списка', () => {
+    let events = 0;
+    for (const tail of [
+      'на реках поднялся уровень воды', 'въезд разрешён только по пропускам', 'в горах сошёл сель',
+      'приостановлено посещение природных парков «Налычево» и «Южно-Камчатский»',
+      'на Вилючинском перевале пропускной режим', 'в лесах действует особый режим', 'ожидает сильный дождь',
+    ]) {
+      const bare = classify('', `Сегодня ${tail}.`);
+      const t = `Желаем вам безопасных выходных, ${tail}.`;
+      const ev = classify('', t);
+      expect(ev?.alert_type, t).toBe(bare?.alert_type);
+      if (ev) {
+        events++;
+        expect(isWellWishPost(t), t).toBe(false);
+        expect(rejectedGenre(t, t), t).toBeNull();
+        expect(classify('', `${t}\nУточняйте информацию в МЧС`)?.title, t).toContain(tail);
+      }
+    }
+    expect(events, 'примеры обязаны давать события, иначе сверять нечего').toBeGreaterThanOrEqual(4);
+  });
+
+  it('«в связи с наступающими праздниками» и «небезопасные выходные» — не пожелания', () => {
+    expect(isWellWishPost('В связи с наступающими праздниками изменён график приёма')).toBe(false);
+    expect(isWellWishPost('Впереди небезопасные выходные на реках')).toBe(false);
+  });
 });

@@ -2819,7 +2819,7 @@ export function isAnniversaryPost(text: string): boolean {
  * идёт к югу Камчатки» пропал бы молча. Список слов судит одну фразу, а
  * предупреждение в соседней разбирает обычная классификация.
  */
-const WELL_WISH_RE = /(?:^|[^\p{L}])жела(?:ют|ем|ю)\s+(?:тебе|вам|всем|каждому)|#?\s*безопасн[а-яё]*\s*выходн|(?:^|[^\p{L}])(?:хорош|добр|приятн|удачн|спокойн)[а-яё]*\s+выходн|(?:^|[^\p{L}])с\s+наступающ[а-яё]*\s+(?:праздник|новым\s+годом|выходн)/iu;
+const WELL_WISH_RE = /(?:^|[^\p{L}])жела(?:ют|ем|ю)\s+(?:тебе|вам|всем|каждому)|#?\s*(?<!не)безопасн[а-яё]*\s*выходн|(?:^|[^\p{L}])(?:хорош|добр|приятн|удачн|спокойн)[а-яё]*\s+выходн|(?<!связи\s)(?<![\p{L}])с\s+наступающ[а-яё]*\s+(?:праздник|новым\s+годом|выходн)/iu;
 
 /**
  * Слово, с которым фраза — уже не чистое пожелание. «Опасн» без границы съело
@@ -2832,7 +2832,11 @@ function isWishSentence(sentence: string): boolean {
   const lower = sentence.toLowerCase().replace(/ё/g, 'е');
   return WELL_WISH_RE.test(lower)
     && !RETRO_FORWARD_RE.test(lower) && !WISH_HAZARD_RE.test(lower)
-    && !addressesTouristsWithBan(lower) && !declaresHazardGrade(lower) && !warningSystemTest(lower);
+    && !addressesTouristsWithBan(lower) && !declaresHazardGrade(lower) && !warningSystemTest(lower)
+    // Список слов неполон по построению («поднялся уровень воды», «сошёл сель»),
+    // поэтому последнее слово за самим классификатором: видит событие — фраза не
+    // пожелание. Фраза идёт и заголовком: иначе он снова звал бы titleFromText.
+    && classifyMchsItem('', sentence, sentence, new Date().toUTCString(), '') === null;
 }
 
 /** Фразы поста: перевод строки — тоже граница, точки в конце строки может не быть. */
@@ -3179,10 +3183,6 @@ export function classifyMchsItem(
   if (isDailyBulletin(text) || isRescueOperationReport(text) || isServiceStatistics(text) || isAnniversaryPost(text) || isServiceDuties(text)) {
     return null;
   }
-  // Пожелание к выходным (#4625) — не тревога. Объявление о проверке сирен
-  // этим жанром не судится: у него своя ветка выше, и учебную сирену туристу
-  // надо знать заранее.
-  if (!warningTest && isWellWishPost(text)) return null;
   // Встреча службы с детьми, экскурсия, награда, итоги (#3487): рассказ о
   // поисковых собаках несёт слова угрозы, но угрозой не является. Объявление
   // о проверке сирен этим жанром не судится — у него своя ветка выше.
