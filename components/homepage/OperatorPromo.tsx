@@ -22,7 +22,7 @@ export function OperatorPromo({ headingLevel = 'h2' }: { headingLevel?: 'h1' | '
             {'Обработка заявок за 2 клика вместо 30 минут'}
           </Heading>
           <p className="text-lg text-[var(--text-secondary)] max-w-2xl mx-auto">
-            Кузьмич принимает обращение 24/7, система квалифицирует лид, подбирает туры, готовит PDF-предложение и черновик ответа. Менеджер подтверждает и закрывает сделку.
+            Кузьмич принимает обращение 24/7, система уточняет запрос, подбирает туры, готовит PDF-предложение и черновик ответа. Менеджер проверяет и подтверждает.
           </p>
         </div>
 
@@ -50,7 +50,7 @@ export function OperatorPromo({ headingLevel = 'h2' }: { headingLevel?: 'h1' | '
               <h3 className="font-semibold text-[var(--text-primary)]">Подбор и черновик</h3>
             </div>
             <p className="text-sm text-[var(--text-secondary)]">
-              Подбирает 1-3 релевантных тура и готовит черновик ответа менеджеру с учётом контекста лида
+              Подбирает 1-3 релевантных тура и готовит черновик ответа менеджеру с учётом запроса туриста
             </p>
           </div>
 
@@ -76,9 +76,9 @@ export function OperatorPromo({ headingLevel = 'h2' }: { headingLevel?: 'h1' | '
             </h3>
             <ul className="space-y-4">
               {[
-                'Каждый лид получает первый осмысленный ответ без ожидания менеджера',
+                'Каждое обращение получает первый осмысленный ответ без ожидания менеджера',
                 'Система автоматически подбирает туры с доступными слотами',
-                'Менеджер видит уже квалифицированный лид, а не сырой входящий текст',
+                'Менеджер видит уже разобранное обращение, а не сырой входящий текст',
                 'Предложение и уведомление приходят в Telegram без ручной сборки PDF',
               ].map((item, i) => (
                 <li key={i} className="flex items-start gap-3">
@@ -109,14 +109,14 @@ export function OperatorPromo({ headingLevel = 'h2' }: { headingLevel?: 'h1' | '
         <div className="text-center">
           <div className="mb-8 inline-block">
             <h3 className="text-2xl font-bold text-[var(--text-primary)]">
-              Попробуйте Кузьмича и operator tools сейчас
+              Попробуйте Кузьмича и кабинет туроператора сейчас
             </h3>
           </div>
 
           <div className="flex flex-col sm:flex-row gap-4 items-center justify-center">
             <Link
               href="/operators/join"
-              className="ds-btn-primary flex items-center gap-2"
+              className="ds-btn ds-btn-primary flex items-center gap-2"
             >
               Зарегистрироваться как оператор
               <ArrowRight className="w-4 h-4" />
@@ -130,7 +130,7 @@ export function OperatorPromo({ headingLevel = 'h2' }: { headingLevel?: 'h1' | '
           </div>
 
           <p className="text-xs text-[var(--text-muted)] mt-6">
-            Без кредитной карты. Только email. Подключится за 5 минут.
+            Только email. Подключиться за 5 минут.
           </p>
         </div>
       </div>
