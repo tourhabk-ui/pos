@@ -227,7 +227,7 @@ jobs:
           done
           echo "::error::Переходник xAI не поднялся"; cat "$RUNNER_TEMP/xai-shim.log"; exit 1
 
-      # Отказ шага прогон не красит сам: цвет решает «Исход руки» в конце работы.
+      # Отказ шага прогон не красит сам: цвет решает работа hand-verdict.
       - name: Run Claude
         id: hand
         if: steps.cap.outputs.allowed == 'true'
@@ -405,34 +405,55 @@ jobs:
           retention-days: 1
           overwrite: true
 
-      # ── Исход руки (слово владельца 25.12 «да, засчитывай прогон руки») ───
-      # Экшен считает отказом и законченную работу, если ходов вышло больше
-      # --max-turns: прогон 25.12 по #4625 кончился сам за 153 хода, открыл PR —
-      # и стоял красным, а «Пульс» читал его неудачей. Зелёный здесь только у
-      # него: агент закончил сам (success, completed, без ошибки) и отказ — из-за
-      # ходов. Оборванный пределом, упавший, без файла или с нечитаемым файлом —
-      # красный, как прежде. Предел ходов этот шаг не меняет.
-      #
-      # Файл лежит на раннере агента, и агент мог бы его переписать: доказывает
-      # он только цвет прогона. Ни прав, ни влития от этого цвета не зависит.
+  # ── Исход руки (слово владельца 25.12 «да, засчитывай прогон руки») ───────
+  #
+  # Экшен считает отказом и законченную работу, если ходов вышло больше
+  # --max-turns: прогон 25.12 по #4625 кончился сам за 153 хода, открыл PR — и
+  # стоял красным, а «Пульс» читал его неудачей. Засчитывается только такой
+  # отказ. Оборванный пределом, упавший или непрочитанный — красный, как прежде.
+  # Предел ходов эта работа не меняет.
+  #
+  # Причина берётся из аннотаций, которые GitHub записал со слов экшена, а не из
+  # файла выполнения: файл лежит на раннере, где у агента Bash, и агент мог бы
+  # сам написать себе «закончил» (ревью безопасности #4631). Поэтому и работа
+  # отдельная, на чистом раннере. Сообщение сверяется целиком: строка из вывода
+  # агента внутри JSON с ним не совпадёт.
+  hand-verdict:
+    needs: claude
+    if: always() && needs.claude.outputs.hand_outcome == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read # работа руки в этом прогоне
+      checks: read # её аннотации
+    steps:
       - name: Исход руки
-        if: always() && steps.hand.outcome == 'failure'
         env:
-          HAND_EXECUTION_FILE: ${{ steps.hand.outputs.execution_file }}
-          HAND_MAX_TURNS: '120'
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+          PAUSE: '10'
         run: |
-          src="${HAND_EXECUTION_FILE:-$RUNNER_TEMP/claude-execution-output.json}"
-          if [ ! -f "$src" ]; then echo "::error::Рука упала, файла выполнения нет"; exit 1; fi
-          if ! turns=$(jq -er --argjson max "$HAND_MAX_TURNS" '
-            if type == "array" then ([.[] | objects | select(.type == "result")] | last) else null end
-            | if type == "object" and .subtype == "success" and .is_error == false and .terminal_reason == "completed"
-                and (.num_turns | type) == "number" and .num_turns > $max
-              then .num_turns else null end
-          ' "$src" 2>/dev/null); then
-            echo "::error::Рука работу не закончила — причина в шаге «Run Claude»"
-            exit 1
+          for try in 1 2 3; do
+            notes=""
+            if job=$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" --jq '[.jobs[] | select(.name == "claude")][0].id // empty') && [ -n "$job" ] \
+              && notes=$(gh api "repos/$REPO/check-runs/$job/annotations?per_page=100" --jq '.[] | select(.annotation_level == "failure") | .message | gsub("[\r\n]+"; " ")') && [ -n "$notes" ]; then
+              break
+            fi
+            notes=""
+            sleep "$PAUSE"
+          done
+          if [ -z "$notes" ]; then echo "::error::Рука упала, а причину GitHub не отдал — не засчитано"; exit 1; fi
+          over='Claude reported a successful result after [0-9]+ turns, exceeding the configured maximum of [0-9]+'
+          other=$(grep -vxE "($over|Action failed with error: $over|Process completed with exit code 1\.)" <<< "$notes" || true)
+          if [ -z "$other" ] && done_line=$(grep -xE -m1 "$over" <<< "$notes"); then
+            read -r turns max <<< "$(grep -oE '[0-9]+' <<< "$done_line" | tr '\n' ' ')"
+            echo "::notice::Рука закончила сама за $turns ходов при пороге $max — прогон засчитан"
+            exit 0
           fi
-          echo "::notice::Рука закончила сама за $turns ходов при пороге $HAND_MAX_TURNS — прогон засчитан"
+          echo "::error::Рука работу не закончила — причина в шаге «Run Claude»"
+          exit 1
 
   # ── Расход руки — в книги llm_usage_log (аудит 15.10, AC-1) ─────────────
   #

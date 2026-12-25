@@ -2,74 +2,92 @@
 /**
  * Цвет прогона руки (слово владельца 25.12 «да, засчитывай прогон руки»).
  * Закончила сама, но ходов вышло больше предела, — прогон засчитан; всё
- * остальное красное, как прежде. Шаг claude.yml исполняется настоящим bash.
+ * остальное красное, как прежде. Работа hand-verdict исполняется настоящим bash
+ * с подложенным gh; сообщения — дословно из аннотаций живых прогонов.
  */
 import { describe, it, expect } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { load } from 'js-yaml';
 import { HAND_STEP } from '@/lib/agents/pulse/pulse-github';
 
-type Step = { name?: string; id?: string; if?: string; run?: string; env?: Record<string, string>; with?: Record<string, unknown>; 'continue-on-error'?: boolean };
-const doc = load(readFileSync('.github/workflows/claude.yml', 'utf-8')) as { jobs: Record<string, { steps: Step[]; 'continue-on-error'?: unknown }> };
-const job = doc.jobs.claude!;
-const hand = job.steps.find((s) => s.name === HAND_STEP)!;
-const verdict = job.steps.find((s) => s.name === 'Исход руки')!;
+type Step = { name?: string; id?: string; run?: string; uses?: string; env?: Record<string, string>; 'continue-on-error'?: boolean };
+type Job = { needs?: string; if?: string; steps: Step[]; permissions?: Record<string, string>; outputs?: Record<string, string>; 'continue-on-error'?: unknown };
+const doc = load(readFileSync('.github/workflows/claude.yml', 'utf-8')) as { jobs: Record<string, Job> };
+const claude = doc.jobs.claude!;
+const verdict = doc.jobs['hand-verdict']!;
+const step = verdict.steps[0]!;
 
-const done = { type: 'result', subtype: 'success', is_error: false, terminal_reason: 'completed', num_turns: 153 };
+const EXIT = 'Process completed with exit code 1.';
+const OVER = 'Claude reported a successful result after 153 turns, exceeding the configured maximum of 120';
+const pair = (s: string) => [EXIT, `Action failed with error: ${s}`, s];
 
-function run(content: string | null): { status: number | null; out: string } {
+/** messages: null — GitHub не ответил. Подложенный gh исполняет настоящий --jq. */
+function run(messages: string[] | null, jobs: unknown[] = [{ id: 7, name: 'claude' }, { id: 8, name: 'hand-verdict' }]) {
   const dir = mkdtempSync(join(tmpdir(), 'hand-outcome-'));
-  const file = join(dir, 'out.json');
-  if (content !== null) writeFileSync(file, content);
-  const r = spawnSync('bash', ['--noprofile', '--norc', '-e', '-c', verdict.run!], {
-    env: { PATH: process.env.PATH ?? '', RUNNER_TEMP: dir, HAND_EXECUTION_FILE: file, HAND_MAX_TURNS: verdict.env!.HAND_MAX_TURNS! },
+  writeFileSync(join(dir, 'jobs.json'), JSON.stringify({ jobs }));
+  writeFileSync(join(dir, 'notes.json'), JSON.stringify((messages ?? []).map((message) => ({ annotation_level: 'failure', message }))));
+  writeFileSync(join(dir, 'gh'), `#!/usr/bin/env bash
+${messages === null ? 'echo "HTTP 500" >&2; exit 1' : ''}
+case "$2" in
+  repos/o/r/actions/runs/5/attempts/2/jobs*) f=jobs.json ;;
+  repos/o/r/check-runs/7/annotations*) f=notes.json ;;
+  *) echo "не тот адрес: $2" >&2; exit 1 ;;
+esac
+jq -r "$4" "${dir}/$f"
+`);
+  chmodSync(join(dir, 'gh'), 0o755);
+  const r = spawnSync('bash', ['--noprofile', '--norc', '-e', '-c', step.run!], {
+    env: { PATH: `${dir}:${process.env.PATH ?? ''}`, GH_TOKEN: 'x', REPO: 'o/r', RUN_ID: '5', ATTEMPT: '2', PAUSE: '0' },
     encoding: 'utf-8',
   });
   return { status: r.status, out: r.stdout + r.stderr };
 }
-const withResult = (over: Record<string, unknown>) => run(JSON.stringify([{ type: 'system' }, { ...done, ...over }]));
 
 describe('исход руки', () => {
-  it('закончила сама за 153 хода — прогон засчитан, число ходов названо', () => {
-    const r = withResult({});
+  it('закончила сама за 153 хода — прогон засчитан, числа названы', () => {
+    const r = run(pair(OVER));
     expect(r.status, r.out).toBe(0);
-    expect(r.out).toContain('153');
+    expect(r.out).toContain('за 153 ходов при пороге 120');
   });
 
   it.each([
-    ['оборвана пределом ходов', { subtype: 'error_max_turns', terminal_reason: 'max_turns' }],
-    ['кончились кредиты', { is_error: true }],
-    ['остановлена не сама', { terminal_reason: 'aborted' }],
-    ['отказ не из-за ходов', { num_turns: 40 }],
-    ['ровно предел — не превышение', { num_turns: 120 }],
-    ['ходы не записаны', { num_turns: null }],
-  ])('%s — красный', (_name, over) => {
-    expect(withResult(over).status).toBe(1);
+    ['оборвана пределом', pair('Execution failed: Reached maximum number of turns (60)')],
+    ['кончились кредиты', pair('Claude result reported subtype success with is_error:true (run did not complete successfully)')],
+    ['рядом другая причина', [...pair(OVER), 'Execution failed: Reached maximum number of turns (60)']],
+    ['слова экшена внутри вывода агента', [EXIT, `"text": "${OVER}",`]],
+    ['слова экшена с хвостом', [EXIT, `${OVER}",`]],
+    ['только код выхода', [EXIT]],
+    ['аннотаций нет', []],
+  ])('%s — красный', (_name, messages) => {
+    expect(run(messages).status).toBe(1);
   });
 
-  it('файла нет, не JSON, пусто или без итога — красный', () => {
-    for (const c of [null, 'не json', '', '[]', '{}', '[{"type":"assistant"}]']) expect(run(c).status, String(c)).toBe(1);
-  });
-
-  it('судит последний итог, а не первый', () => {
-    expect(run(JSON.stringify([done, { ...done, is_error: true }])).status).toBe(1);
+  it('GitHub не ответил или работы руки нет — красный и сказано почему', () => {
+    for (const r of [run(null), run(pair(OVER), [{ id: 8, name: 'hand-verdict' }])]) {
+      expect(r.status).toBe(1);
+      expect(r.out).toContain('причину GitHub не отдал');
+    }
   });
 });
 
 describe('проводка в claude.yml', () => {
-  it('отказ руки не теряется: за ней всегда стоит шаг исхода, и он вправе красить', () => {
+  it('отказ руки не теряется: его судит отдельная работа, и она вправе красить', () => {
+    const hand = claude.steps.find((s) => s.name === HAND_STEP)!;
     expect(hand['continue-on-error']).toBe(true);
-    expect(hand.id).toBe('hand');
-    expect(verdict.if).toBe("always() && steps.hand.outcome == 'failure'");
+    expect(claude.outputs?.hand_outcome).toBe(`\${{ steps.${hand.id}.outcome }}`);
+    expect(claude['continue-on-error']).toBeUndefined();
+    expect(verdict.needs).toBe('claude');
+    expect(verdict.if).toBe("always() && needs.claude.outputs.hand_outcome == 'failure'");
     expect(verdict['continue-on-error']).toBeUndefined();
-    expect(job['continue-on-error']).toBeUndefined();
-    expect(job.steps.indexOf(verdict)).toBe(job.steps.length - 1);
+    expect(step['continue-on-error']).toBeUndefined();
   });
 
-  it('порог шага — тот же, что у руки', () => {
-    expect(String(hand.with?.claude_args)).toContain(`--max-turns ${verdict.env!.HAND_MAX_TURNS}`);
+  it('судья ничего не берёт у агента и ничего не пишет', () => {
+    expect(verdict.permissions).toEqual({ actions: 'read', checks: 'read' });
+    expect(verdict.steps.every((s) => s.uses === undefined)).toBe(true);
+    expect(JSON.stringify(verdict)).not.toMatch(/execution_file|execution-output/);
   });
 });
