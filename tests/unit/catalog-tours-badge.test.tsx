@@ -33,7 +33,7 @@ import RoutePathCard from '@/components/routes/RoutePathCard';
 import type { RouteItem } from '@/components/routes/RouteCard';
 import { formatPhotoPricePill, formatWideToursBadge, formatCompactToursBadge } from '@/lib/places/place-tours-line';
 import { PLACE_TOUR_COUNTS_SQL } from '@/lib/places/place-tours';
-import { routeHasToursSql, routeTourPriceLateralSql } from '@/lib/routes/route-tour-price';
+import { routeHasToursSql, routeTourPriceLateralSql } from '@/lib/routes/route-tour-price-sql';
 import { CatalogQuerySchema, queryCatalog } from '@/lib/routes/catalog-query';
 
 afterEach(() => {

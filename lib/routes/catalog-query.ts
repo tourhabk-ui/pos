@@ -35,13 +35,8 @@ import { stripFillerLead } from '@/lib/text/filler-lead';
 import { arkUrlSlugSql } from '@/lib/routes/url-slug';
 import { PLACE_TYPE_PARAM } from '@/lib/routes/place-type-param';
 import { publicSourceUrl } from '@/lib/text/source-attribution';
-import {
-  routeHasToursSql,
-  routeTourPriceFromSql,
-  routeTourPriceLateralSql,
-  routeTourPriceOf,
-  type RouteTourPrice,
-} from '@/lib/routes/route-tour-price';
+import { routeHasToursSql, routeTourPriceFromSql, routeTourPriceLateralSql } from '@/lib/routes/route-tour-price-sql';
+import { routeTourPriceOf, type RouteTourPrice } from '@/lib/routes/route-tour-price';
 import { shownDifficultyCode, DIFFICULTY_FILTER_SPELLINGS, DIFFICULTY_SCALE } from '@/lib/routes/difficulty-scale';
 
 /**

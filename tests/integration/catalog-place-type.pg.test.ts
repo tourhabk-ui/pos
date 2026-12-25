@@ -392,7 +392,7 @@ withPg('поиск маршрута по виду места пути', () => {
     });
 
     it('страница категории — то же соединение по таблице без псевдонима', async () => {
-      const { routeTourPriceLateralSql } = await import('@/lib/routes/route-tour-price');
+      const { routeTourPriceLateralSql } = await import('@/lib/routes/route-tour-price-sql');
       const r = await pool.query<{ title: string; price_from: string | null; tours: number | null }>(
         `SELECT title, tp.price_from, tp.tours FROM agent_route_knowledge
          ${routeTourPriceLateralSql('agent_route_knowledge', 'tp')}
