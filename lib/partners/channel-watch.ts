@@ -15,7 +15,7 @@
  * ленту прочитать не смог. Третий не равен второму.
  */
 import { createHash } from 'node:crypto';
-import { escapeHtml, escapeLine } from '@/lib/text/escape-html';
+import { escapeLine } from '@/lib/text/escape-html';
 import { issueText, partnerIssueMarker, type PartnerIssue } from '@/lib/partners/site-watch';
 
 /** Сколько знаков текста поста хранится и сравнивается. Пост Telegram — до 4096. */
@@ -173,6 +173,8 @@ export interface ChannelReport {
 
 const MESSAGE_CAP = 3600;
 const SHOW_TEXT = 700;
+/** Потолок одного блока: с заголовком и подписью он помещается в сообщение. */
+const BLOCK_CAP = 3200;
 
 function clip(text: string, cap: number): string {
   return text.length > cap ? `${text.slice(0, cap - 1)}…` : text;
@@ -205,26 +207,30 @@ export function channelOwnerMessages(reports: readonly ChannelReport[]): string[
       posts++;
       const found = signalWords(p.signals);
       const tours = p.signals.tours.map((t) => `«${escapeLine(t)}»`).join(', ');
-      blocks.push([
+      // Текст поста — цитатой: строка из поста не выглядит строкой наблюдения.
+      // Каждая строка экранируется отдельно; не влезает в сообщение — текст короче.
+      const build = (cap: number): string => [
         `${name} — ${p.event === 'edited' ? 'пост исправлен' : 'новый пост'}${day(p.datetime) ? ` · ${day(p.datetime)}` : ''}`,
-        escapeHtml(p.url),
+        escapeLine(p.url),
         ...(found ? [`в посте: ${found}`] : []),
         ...(tours ? [`похоже на наши туры: ${tours}`] : []),
-        escapeHtml(clip(p.text, SHOW_TEXT)),
-      ].join('\n'));
+        `<blockquote>${clip(p.text, cap).split('\n').map(escapeLine).join('\n')}</blockquote>`,
+      ].join('\n');
+      let cap = SHOW_TEXT;
+      let block = build(cap);
+      while (block.length > BLOCK_CAP && cap > 40) { cap = Math.floor(cap / 2); block = build(cap); }
+      blocks.push(block);
     }
     if (r.event === 'failing') {
-      blocks.push(`${name} — канал не читается второй день\nt.me/s/${escapeHtml(r.channel)}\n${escapeLine(r.failure ?? 'причина не названа')}`);
+      blocks.push(`${name} — канал не читается второй день\nt.me/s/${escapeLine(r.channel)}\n${escapeLine(r.failure ?? 'причина не названа')}`);
     }
-    if (r.resumed) blocks.push(`${name} — канал снова читается\nt.me/s/${escapeHtml(r.channel)}`);
+    if (r.resumed) blocks.push(`${name} — канал снова читается\nt.me/s/${escapeLine(r.channel)}`);
   }
   if (blocks.length === 0) return [];
   const title = posts > 0 ? `<b>Каналы партнёров: постов про туры — ${posts}</b>` : '<b>Каналы партнёров</b>';
   const out: string[] = [];
   let current = title;
-  for (const b of blocks) {
-    // Блок уже экранирован: обрезка не должна оставить половину «&amp;» — Telegram отклонит сообщение.
-    const block = clip(b, MESSAGE_CAP - title.length - CHANNEL_FOOTER.length - 8).replace(/&[a-z#0-9]*…$/i, '…');
+  for (const block of blocks) {
     if (current.length + block.length + CHANNEL_FOOTER.length + 6 > MESSAGE_CAP && current !== title) {
       out.push(current);
       current = `${title} (продолжение)`;
@@ -240,7 +246,7 @@ export interface SkippedChannel { partnerName: string; reason: 'private' | 'unre
 /** Каналы, взятые под наблюдение этим прогоном, и те, что читать нельзя. Нечего сказать — null. */
 export function channelBaselineMessage(started: readonly ChannelReport[], skipped: readonly SkippedChannel[]): string | null {
   if (started.length === 0) return null;
-  const lines = started.map((r) => `${escapeLine(r.partnerName)} — t.me/${escapeHtml(r.channel)}`);
+  const lines = started.map((r) => `${escapeLine(r.partnerName)} — t.me/${escapeLine(r.channel)}`);
   const closed = skipped.map((s) => `${escapeLine(s.partnerName)} — ${s.reason === 'private'
     ? 'канал записан ссылкой-приглашением, публичной ленты у него нет'
     : 'адрес канала в карточке не разбирается'}`);

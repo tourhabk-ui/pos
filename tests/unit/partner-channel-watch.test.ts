@@ -139,6 +139,7 @@ describe('сообщение владельцу', () => {
     expect(m).toContain('в посте: цена, дата');
     expect(m).toContain(`похоже на наши туры: «${TOURS[0]}», «${TOURS[1]}»`);
     expect(m).toContain('60 000 ₽ с человека');
+    expect(m).toContain('<blockquote>Набираем группы');
     expect(m.endsWith(CHANNEL_FOOTER)).toBe(true);
     expect(CHANNEL_FOOTER).toContain('туры не правит');
   });
