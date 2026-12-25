@@ -331,18 +331,17 @@ jobs:
 
             ПРАВИЛА GIT (СТРОГО):
             - НИКОГДА не делай git push origin main — это сломает прод
-            - Сначала проверь, не осталась ли работа прошлого прогона:
-              git ls-remote --heads origin claude/issue-${{ github.event.issue.number }}
-              и gh pr list --state all --head claude/issue-${{ github.event.issue.number }}
-              · ветки нет — создай её: git checkout -b claude/issue-${{ github.event.issue.number }}
-              · ветка есть, PR открыт или его нет — продолжай с неё:
-                git fetch origin claude/issue-${{ github.event.issue.number }} &&
-                git checkout -B claude/issue-${{ github.event.issue.number }} FETCH_HEAD;
+            - Сначала найди ветки этой задачи от прошлых прогонов:
+              git ls-remote --heads origin 'claude/issue-${{ github.event.issue.number }}' 'claude/issue-${{ github.event.issue.number }}-*'
+              · веток нет — создай: git checkout -b claude/issue-${{ github.event.issue.number }}
+              · есть — возьми последнюю (без номера в конце — первая, дальше
+                -2, -3) и посмотри её PR: gh pr list --state all --head <ветка>
+              · PR открыт или его нет — продолжай с неё:
+                git fetch origin <ветка> && git checkout -B <ветка> FETCH_HEAD;
                 открытый PR дополняй, второй не заводи
-              · PR этой ветки влит или закрыт — новая ветка от main с другим
-                именем: claude/issue-${{ github.event.issue.number }}-2 (занято — следующий
-                номер), и пушь в неё
-            - После первой правки и каждой законченной части: git push origin claude/issue-${{ github.event.issue.number }} (или своя новая ветка)
+              · PR влит или закрыт — новая ветка от main со следующим номером:
+                claude/issue-${{ github.event.issue.number }}-2, затем -3
+            - После первой правки и каждой законченной части: git push origin <ветка этой задачи>
             - Если открытого PR ещё нет, открой его в main после первой правки через gh pr create с описанием что сделано
             - В body PR укажи «Closes #${{ github.event.issue.number }}» — GitHub закроет issue при мерже
             - PR создаётся как draft: gh pr create --draft
