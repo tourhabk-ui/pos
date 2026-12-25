@@ -47,9 +47,9 @@ const COMES_TO = 'обо(?:йд(?:[её]тся|утся)|ш[её]лся|шл[а�
  * «к обеду вышли на 1800» — о высоте. «Выходит 15000», «выходило в 15 тысяч» — то же в настоящем времени
  * (ревью безопасности 24.12 и два ревью 25.12).
  */
-const COMES_OUT = 'вы(?:йд(?:ет|ут)|ш[её]л|шл[аои]|ход(?:ит|ят|ил[аои]?))';
+const COMES_OUT = 'вы(?:йд(?:ет|ут)|йти|ш[её]л|шл[аои]|ход(?:ит|ят|ил[аои]?|ить))';
 /** «Тур выйдет на 9000» — о цене; «группа вышла на 1800», «к обеду вышли на 1800», «тропа выходит на 1800» — о высоте. */
-const COMES_OUT_ONE = '(?<!(?<![а-яё])(?:групп[а-яё]*|отряд|мы|он|она|тропа|дорога|маршрут)\\s)вы(?:йдет|ш[её]л|шл[ао])';
+const COMES_OUT_ONE = '(?<!(?<![а-яё])(?:групп[а-яё]*|отряд|мы|он|она|тропа|дорога|маршрут)\\s)вы(?:йд(?:ет|ут)|ш[её]л|шл[ао])';
 /** Числительное словом: «пятнадцать», «сто двадцать пять», «полторы», «двух». */
 const NUMBER_WORD = '(?:од(?:ин|н[а-яё]+)|дв[ауе][а-яё]*|тр(?:и|[её]х|ем[а-яё]*)|четыр[а-яё]+|пят[а-яё]+|шест[а-яё]+|сем[а-яё]+|вос[еь]м[а-яё]+|девят[а-яё]+|десят[а-яё]+|[а-яё]+дцат[а-яё]+|сорок[а]?|ст[оа]|[а-яё]+сот|[а-яё]+ст[иа]|полтор[а-яё]+)';
 const GOES_FOR = 'обход(?:ится|ятся|ил(?:ся|[аои]сь))';
@@ -204,16 +204,18 @@ const NOT_PLACES = '(?!\\s*[а-яё]*[ая]х(?![а-яё]))';
 const BIG_SUM = `(?!20[2-9]\\d(?!\\d))${ONE_BARE}${NOT_MONEY_AFTER}`;
 /** Слова между «обойдётся» и суммой без предлога «в»: кому и насколько дорого. */
 const TO_WHOM = '(?:вам|нам|тебе|мне|(?:не|по)?(?:дорого|д[её]шево|дороже|дешевле)|со\\s+скидкой)';
+/** Слова между «выйдет» и суммой: кому, насколько дорого, «почти», «ровно», «в общей сложности». */
+const OUT_HOW = `(?:${TO_WHOM}|почти|ровно|аж|целых|чуть\\s+(?:больше|меньше|дороже|дешевле)|как\\s+(?:минимум|максимум)|в\\s+среднем|в\\s+общей\\s+сложности|в\\s+итоге|итого|суммарно|на\\s+сумму|от\\s+силы|всего-то)`;
 /** «Выйдет в пятнадцать тысяч», «вышло вам двадцать пять тысяч» — сумма словами сразу за глаголом; «вышли в путь, набрали тысячу метров» — нет. */
-const COMES_OUT_IN_WORDS_RE = new RegExp(`(?<![а-яё])(?:${COMES_OUT})(?:[\\s,:—–()-]+${TO_WHOM})*[\\s,:—–()-]+${ABOUT_SUM}(?:(?:в\\s+(?:районе\\s+)?|за\\s+|по\\s+)${ABOUT_SUM}(?:${NUMBER_WORD}\\s+){0,4}|(?:на\\s+${ABOUT_SUM})?(?:${NUMBER_WORD}\\s+){1,4})тыс(?:яч[а-яё]*(?![а-яё])|\\.?(?![а-яё]))${NOT_MONEY_AFTER}`, 'i');
+const COMES_OUT_IN_WORDS_RE = new RegExp(`(?<![а-яё])(?:${COMES_OUT})(?:[\\s,:—–()-]+${OUT_HOW})*[\\s,:—–()-]+${ABOUT_SUM}(?:(?:в\\s+(?:районе\\s+)?|за\\s+|по\\s+)${ABOUT_SUM}(?:${NUMBER_WORD}\\s+){0,4}|(?:на\\s+${ABOUT_SUM})?(?:${NUMBER_WORD}\\s+){1,4})тыс(?:яч[а-яё]*(?![а-яё])|\\.?(?![а-яё]))${NOT_MONEY_AFTER}`, 'i');
 const COSTS = `(?:(?:${COST_VERB})\\s+(?:(?:в\\s+${IN_WORDS})?${ABOUT_SUM}(?=\\d)`
   + `|${COST_GAP}${ABOUT_SUM}(?=(?!20[2-9]\\d(?!\\d))(?!112(?!\\d))${ONE_BARE}${NOT_MONEY_AFTER}|${SHORT_NUMBER}\\s*(?!${RUBLES_NEXT}(?![a-zа-яё]))[a-zа-яё]+))`
   + `|(?<!не\\s)(?:${COST_VERB})${AT_ONCE}(?:${PER}[\\s:—–,)-]*)?(?:в\\s+${IN_WORDS})?${ABOUT_SUM}(?=\\d)`
   + `|${COMES_TO_IN}(?:\\s+|${AT_ONCE})(?:${IN_WORDS})?${ABOUT_SUM}(?=\\d)`
   + `|(?:${COMES_TO})(?:${AT_ONCE}${ABOUT_SUM}(?=\\d)|(?:[\\s,:—–()-]+${TO_WHOM})*[\\s,:—–()-]+${ABOUT_SUM}(?=${BIG_SUM}))`
-  + `|(?:${COMES_OUT})(?:[\\s,:—–()-]+${TO_WHOM})*[\\s,:—–()-]+${ABOUT_SUM}(?:(?:(?:в\\s+(?:районе\\s+)?|за\\s+|по\\s+)${ABOUT_SUM})?(?=${BIG_SUM}|${IN_THOUSANDS}${NOT_MONEY_AFTER})`
+  + `|(?:${COMES_OUT})(?:[\\s,:—–()-]+${OUT_HOW})*[\\s,:—–()-]+${ABOUT_SUM}(?:(?:(?:в\\s+(?:районе\\s+)?|за\\s+|по\\s+)${ABOUT_SUM})?(?=${BIG_SUM}|${IN_THOUSANDS}${NOT_MONEY_AFTER})`
   + `|на\\s+${ABOUT_SUM}(?=\\d{2,3}[\\s\\u00a0]?\\d{3}(?!\\d)${NOT_MONEY_AFTER}|${IN_THOUSANDS}${NOT_MONEY_AFTER}))`
-  + `|${COMES_OUT_ONE}(?:[\\s,:—–()-]+${TO_WHOM})*[\\s,:—–()-]+${ABOUT_SUM}на\\s+${ABOUT_SUM}(?=\\d[\\s\\u00a0]?\\d{3}(?!\\d)${NOT_MONEY_AFTER})`
+  + `|${COMES_OUT_ONE}(?:[\\s,:—–()-]+${OUT_HOW})*[\\s,:—–()-]+${ABOUT_SUM}на\\s+${ABOUT_SUM}(?=\\d[\\s\\u00a0]?\\d{3}(?!\\d)${NOT_MONEY_AFTER})`
   + `|(?:${COMES_TO})(?!\\s+без(?![а-яё]))${FAR_GAP}в(?:\\s+|${AT_ONCE})${ABOUT_SUM}(?=${BIG_SUM}${NOT_PLACES})`
   + `|(?:${GOES_FOR})(?:\\s*[:—–-]\\s*|${FAR_GAP}в(?:\\s+|${AT_ONCE}))${ABOUT_SUM}(?=${BIG_SUM}${NOT_PLACES})`
   + `|${GOES_FOR_IN}(?:\\s+|${AT_ONCE})(?:${IN_WORDS})?${ABOUT_SUM}(?=${ONE_BARE}${NOT_MONEY_AFTER}${NOT_PLACES}|${SHORT_NUMBER}\\s*(?!${RUBLES_NEXT}(?![a-zа-яё]))(?![а-яё]*[ая]х(?![а-яё]))[a-zа-яё]+))`;
@@ -593,8 +595,10 @@ const PART_RE = new RegExp(`,(?!\\d)|[;()|]|\\s(?:и|а|но)\\s|${DASH}`, 'g');
  * правило знало четыре формы слова, а «стоит около 80» не читало ни одно). «80 сомов — цена тура» — одна часть.
  */
 const sumUnread = (sentence: string): boolean => {
+  // Сумма словами после «выйдет» с данными не сверяется вовсе — и рядом с подтверждённой суммой цифрами тоже.
+  if (COMES_OUT_IN_WORDS_RE.test(sentence)) return true;
   if (MONEY_WORDS_RE.test(sentence) || SHORT_PRICE_RE.test(sentence)) return true;
-  const priced = (text: string): boolean => (PRICED_RE.test(text) || COMES_OUT_IN_WORDS_RE.test(text)) || (GLUED_CODE_RE.test(text) && text.search(PRICE_WORD_RE) >= 0);
+  const priced = (text: string): boolean => PRICED_RE.test(text) || (GLUED_CODE_RE.test(text) && text.search(PRICE_WORD_RE) >= 0);
   const sumless = (text: string): boolean => amountsIn(text).length === 0 && saidSumsIn(text).length === 0;
   // «Цена, как всегда, пять тысяч» — слово о цене и сумма словами в разных частях: судится предложение целиком.
   if (priced(sentence) && sumless(sentence)) return true;
