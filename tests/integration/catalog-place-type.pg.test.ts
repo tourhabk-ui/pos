@@ -602,6 +602,18 @@ withPg('поиск маршрута по виду места пути', () => {
       expect((await read({ price_min: '5001' })).map((i) => i.title)).not.toContain('ТТ путь через место');
     });
 
+    it('единица цены не записана — «за человека», как во вьюхе: и у маршрута, и у места', async () => {
+      await pool.query(`UPDATE operator_tours SET price_unit = NULL WHERE id = ANY($1::bigint[])`, [created.tours]);
+      try {
+        const route = (await queryCatalog(schema.parse({ kind: 'route', limit: '2000' }))).items.find((i) => i.title === 'ТТ путь через место');
+        const place = (await queryCatalog(schema.parse({ kind: 'place', limit: '2000' }))).items.find((i) => i.title === 'ТТ место a');
+        expect(route).toMatchObject({ tourCount: 2, minTourPrice: 5000, tourPrice: { priceFrom: 5000, tours: 2 } });
+        expect(place).toMatchObject({ tourCount: 2, minTourPrice: 5000 });
+      } finally {
+        await pool.query(`UPDATE operator_tours SET price_unit = 'per_person' WHERE id = ANY($1::bigint[])`, [created.tours]);
+      }
+    });
+
     it('цена за машину в плашку «от» не идёт — ни у маршрута, ни у места', async () => {
       await pool.query(`UPDATE operator_tours SET price_unit = 'per_tour' WHERE id = ANY($1::bigint[])`, [created.tours]);
       try {

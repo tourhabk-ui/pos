@@ -242,7 +242,7 @@ export function goesToPlace(o: Pick<PlaceTourOffer, 'linkKind'>): boolean {
 export const PLACE_TOUR_COUNTS_SQL = `
   SELECT pt.ark_id::text AS ark_id,
          COUNT(DISTINCT ot.id)::int AS tours,
-         MIN(ot.base_price) FILTER (WHERE ot.base_price > 0 AND ot.price_unit = 'per_person') AS min_price
+         MIN(ot.base_price) FILTER (WHERE ot.base_price > 0 AND COALESCE(ot.price_unit, 'per_person') = 'per_person') AS min_price
     FROM places pt
     CROSS JOIN LATERAL ${placeTourLinksSql('pt.id')} link
     JOIN operator_tours ot ON ot.id = link.tour_id

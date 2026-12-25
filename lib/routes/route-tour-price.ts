@@ -67,6 +67,8 @@ export function routeToursKeySql(v: string, arkId: string): string {
  *    место тура на пути маршрута, через тот же шлюз витрины.
  * С #4592 до 25.12 вторую связь знала только плашка: «от N ₽» на карточке
  * стояло, а «Есть туры» и фильтр по цене этот маршрут не находили.
+ * Единица не записана — «за человека», как во вьюхе и в расчёте брони
+ * (lib/tours/booking-total): иначе один тур шёл бы двумя разными строками.
  * UNION, а не UNION ALL: тур по обеим связям — один тур.
  */
 function routeToursSql(arkAlias: string): string {
@@ -75,7 +77,7 @@ function routeToursSql(arkAlias: string): string {
            FROM ${routeMarketplaceSql('v')}
           WHERE ${routeToursKeySql('v', `${arkAlias}.id`)}
          UNION
-         SELECT ot.id::text, ot.base_price, ot.price_unit
+         SELECT ot.id::text, ot.base_price, COALESCE(ot.price_unit, 'per_person')
            FROM kamchatka_routes krt
           CROSS JOIN LATERAL ${routeTourLinksSql('krt.id')} l
            JOIN operator_tours ot ON ot.id = l.tour_id
