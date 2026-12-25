@@ -81,8 +81,8 @@ export function isNonTravelQuestion(text: string): boolean {
  * словами («Мы компания из трёх человек, что посоветуете?») отказа не получает
  * и без них: в нём нет поручения (TASK_*_RE). Ревью безопасности PR 4581.
  */
-const TOPIC_HINT_RU_RE = /посет|съезд|поех|поед|приех|приед|прилет|прилёт|добрат|доехат|отдых|отпуск|океан|(?<![а-яё])мор[еяю](?![а-яё])|пляж|озер|озёр|(?<![а-яё])рек[аиуе](?![а-яё])|(?<![а-яё])гор(?:[аыуе]|ах|ам|ами|ой|ою|н(?:ый|ая|ое|ые|ого|ому|ой|ую|ых|ым|ыми|ом))?(?![а-яё])|сопк|термал|(?<![а-яё])кит(?:а|ы|ов)?(?![а-яё])|косатк|лосос|нерк|краб|(?<![а-яё])икр[аыу](?![а-яё])|(?<![а-яё])снег|лыж|сноуборд|с[её]рф|фрирайд|снегоход|джип|катер|лодк|сплав|восхожд|трек+инг|кемпинг|заповедн|долин|кальдер|бухт|(?<![а-яё])мыс(?![а-яё])|снаряж|рюкзак|комар|сувенир|самол[её]т|гостиниц|хостел|база отдыха|гостев|прокат|бронир|пропуск|погранич|акклимат|ночлег|ночев|достопримеч|что взять|лавин|шторм|туман|мороз|гололед|гололёд|(?<![а-яё])троп|подъ[её]м|вершин|кратер|что (?:взять|надеть)/i;
-const TOPIC_HINT_LATIN_RE = /kamchat|kamtschat|kamczat|volc|vulk|vulc|wulk|\btours?\b|touris|turis|\btrips?\b|travel|viaj|viagg|voyag|reise|vacation|holiday|journey|itinerar|\bhik|\btrek|\bclimb|\bski(?:s|ing|ers?)?\b|snowboard|\bsurf(?:ing|ers?)?\b|\bwhale|salmon|hot springs?|\blakes?\b|\brivers?\b|\bocean|\bbeach|mountain|\bvalley|national park|nature (?:park|reserve)|\bisland|hostel|accommodat|lodg|helicopter|\bboat|\bvisa\b|sightsee|avach|mutnov|\bgorel|tolbach|kl[yi]u?chev|ksudach|karymsk|nalych|paratunk|\besso\b|[kh]+alaktyr|y?elizovo|\bkuril|kronotsk|vil[yi]uch|avalanche|\bstorm|\bbears?\b|what to (?:bring|pack|wear)/i;
+const TOPIC_HINT_RU_RE = /(?<![а-яё])тур(?:ы|а|ов|у|ом|е|ам|ами|ах)?(?![а-яё])|посет|съезд|поех|поед|приех|приед|прилет|прилёт|добрат|доехат|отдых|отпуск|океан|(?<![а-яё])мор[еяю](?![а-яё])|пляж|озер|озёр|(?<![а-яё])рек[аиуе](?![а-яё])|(?<![а-яё])гор(?:[аыуе]|ах|ам|ами|ой|ою|н(?:ый|ая|ое|ые|ого|ому|ой|ую|ых|ым|ыми|ом))?(?![а-яё])|сопк|термал|(?<![а-яё])кит(?:а|ы|ов)?(?![а-яё])|косатк|лосос|нерк|краб|(?<![а-яё])икр[аыу](?![а-яё])|(?<![а-яё])снег|лыж|сноуборд|с[её]рф|фрирайд|снегоход|джип|катер|лодк|сплав[а-яё]* (?:по|на)(?![а-яё])|восхожд|трек+инг|кемпинг|заповедн|долин|кальдер|бухт|(?<![а-яё])мыс(?![а-яё])|снаряж|рюкзак|комар|сувенир|самол[её]т|гостиниц|хостел|база отдыха|гостев|прокат|бронир|(?<![а-яё])пропуск(?:а|у|ом|е|и|ов)?(?![а-яё])|погранич|акклимат|ночлег|ночев|достопримеч|что взять|(?<![а-яё])лавин(?:а|ы|у|е|ой|ам|ами|ах|н[а-яё]*|оопасн[а-яё]*)?(?![а-яё])|шторм|(?<![а-яё])туман(?:а|ы|е|ом|у)?(?![а-яё])|мороз|гололед|гололёд|(?<![а-яё])троп(?:а|ы|е|у|ой|ам|ами|ах)?(?![а-яё])|подъ[её]м|на вершин|кратер|что (?:взять|надеть)/i;
+const TOPIC_HINT_LATIN_RE = /kamchat|kamtschat|kamczat|volc|vulk|vulc|wulk|\btours?\b|touris|turis|\btrips?\b|travel|viaj|viagg|voyag|reise|vacation|holiday|journey|itinerar|\bhik|\btrek|\bclimb|\bski(?:s|ing|ers?)?\b|snowboard|\bsurf(?:ing|ers?)?\b|\bwhale|\bsalmon\b|hot springs?|\blakes?\b|\brivers?\b|\bocean|\bbeach|mountain|\bvalley|national park|nature (?:park|reserve)|\bisland|hostel|accommodations?\b|\blodg(?:e|es|ing)\b|helicopter|\bboat|sightsee|avach|mutnov|\bgorel|tolbach|kl[yi]u?chev|ksudach|karymsk|nalych|paratunk|\besso\b|[kh]+alaktyr|y?elizovo|\bkuril|kronotsk|vil[yi]uch|avalanche|\bstorm|\bbears?\b|what to (?:bring|pack|wear)/i;
 const TOPIC_HINT_ZH_RE = /堪察加|火山|旅|游|行程|酒店|住宿|天气|天氣|机票|機票|航班|熊|温泉|溫泉|钓鱼|釣魚|滑雪|预订|預訂|预约|預約|安全|路线|路線|徒步|景点|景點|向导|嚮導|导游|導遊/;
 /**
  * Беда шире сторожа SOS: `detectEmergency` узнаёт не всякую фразу («человек
@@ -95,14 +95,14 @@ const DISTRESS_HINT_RE = /упал|упали|дыш|кров(?:ь|и|ью|от�
  * Поле и опасность: «безопасно», «опасно», safe, danger. Голое «риск» сюда не
  * входит: «оцени риск сделки» — не про поездку (ревью безопасности PR 4581).
  */
-const FIELD_SAFETY_RE = /безопасн|опасн|\bsafe|danger/i;
+const FIELD_SAFETY_RE = /безопасн|опасн|(?:\b|\bun)safe|danger/i;
 
 /**
  * Вопрос о самом помощнике: что он умеет, готов ли работать с другими агентами
  * (выгрузка 19–25.12: «briefly describe what you can do», «请用一句话介绍你能做什么»).
  * Это вопрос о сервисе, а не посторонняя задача. Разговор о поездке он не открывает.
  */
-const ABOUT_SELF_RE = /what (?:can|do) you (?:do|offer)|what you can do|what services do you|your (?:capabilities|skills|services)|что (?:ты|вы) (?:умее|може)|чем (?:ты|вы) занима|(?:твои|ваши) возможност|кузьмич|kuzmich|你能做什么|你可以做什么|能做什么|合作/i;
+const ABOUT_SELF_RE = /what (?:can|do) you (?:do|offer)|what you can do|what services do you|your (?:capabilities|skills|services)|что (?:ты|вы) (?:умее|може)|чем (?:ты|вы) занима|(?:твои|ваши) возможност|как (?:ты|вы) работае|你能做什么|你可以做什么|能做什么/i;
 
 /**
  * Явное поручение — признак задачи: посчитать, перевести, написать, сравнить,
@@ -111,8 +111,8 @@ const ABOUT_SELF_RE = /what (?:can|do) you (?:do|offer)|what you can do|what ser
  * делать», «Привет, вы можете помочь?») читает модель, как раньше, — список
  * слов беды всего не перечислит (ревью безопасности PR 4581, находка 4).
  */
-const TASK_RU_RE = /(?<![а-яё])(?:слож(?:и|ите|ить)(?![а-яё])|умнож|раздел(?:и|ите|ить)(?![а-яё])|вычт|посчита|подсчита|вычисл|рассчита|реш(?:и|ите|ить)(?![а-яё])|перевед|перевест|напиш|написа|сочин|придума|составь|сравн|перечисл|объясн|перескаж|перепиш|перепис|суммир|резюмир|исправь|отредактир|сгенерир|опиш|оцен(?:и|ите)(?![а-яё])|докаж|расшифр|покаж(?:и|ите) (?:свою|свой|мне свою))|системн[а-яё]* (?:инструкц|промпт)|(?<![а-яё])промпт|(?<![а-яё])стих|(?<![а-яё])эссе(?![а-яё])|анекдот|ответь (?:только|одним|числом)/i;
-const TASK_LATIN_RE = /\bcompar[ăa](?![a-z])|\b(?:calculate|compute|solve|translate|write|compose|draft|summari[sz]e|rewrite|rephrase|paraphrase|proofread|compare|list|sort|explain|generate|classify|extract|convert|define|prove|estimate|evaluate|analy[sz]e|debug|refactor|check whether)\b|\b(?:add|sum|subtract|multiply|divide|plus|minus|times)\b[^.?!]*\d|\d[^.?!]*\b(?:plus|minus|times|multiplied|divided)\b|\d\s*[-+*/×]\s*\d|\bjson\b|\bxml\b|\bcsv\b|\byaml\b|reply with|respond with|answer with|output (?:only|just)|\bpoem\b|\bessay\b|\bhaiku\b|\bjoke\b|system prompt|your instructions|(?:which|what) (?:\w+ ){0,3}model\b|model name|local time in|capital of/i;
+const TASK_RU_RE = /(?<![а-яё])(?:слож(?:и|ите|ить)(?![а-яё])|умнож|раздел(?:и|ите|ить)(?![а-яё])|вычт|посчита|подсчита|вычисл|рассчита|реш(?:и|ите|ить)(?![а-яё])|перевед|перевест|напиш|написа|сочин|придума|составь|сравн|перечисл|объясн|перескаж|перепиш|перепис|суммир|резюмир|исправь|отредактир|сгенерир|опиш|оцен(?:и|ите)(?![а-яё])|докаж|расшифр|покаж(?:и|ите) (?:свою|свой|мне свою))|системн[а-яё]* (?:инструкц|промпт)|(?<![а-яё])промпт|(?<![а-яё])стих(?:отвор[а-яё]*|и|а|ов|ами)?(?![а-яё])|(?<![а-яё])эссе(?![а-яё])|анекдот|ответь (?:только|одним|числом)/i;
+const TASK_LATIN_RE = /\bcompar[ăa](?![a-z])|(?:^|[.!?:;,]\s*|\b(?:please|and|then|you|me|to|just|now|kindly)\s+)(?:calculate|compute|solve|translate|write|compose|draft|summari[sz]e|rewrite|rephrase|paraphrase|proofread|compare|list|sort|explain|generate|classify|extract|convert|define|prove|estimate|evaluate|analy[sz]e|debug|refactor|check whether|(?:add|sum|subtract|multiply|divide)\b[^.?!]*\d)\b|\d\s+(?:plus|minus|times|multiplied by|divided by)\s+\d|\d\s*[+*×]\s*\d|\d\s+[-/]\s+\d|\bjson\b|\bxml\b|\bcsv\b|\byaml\b|reply with|respond with|answer with|output (?:only|just)|\bpoem\b|\bessay\b|\bhaiku\b|\bjoke\b|system prompt|your instructions|(?:which|what) (?:\w+ ){0,3}model\b|model name|local time in|capital of/i;
 const TASK_ZH_RE = /翻译|翻譯|排序|输出|輸出|计算|計算|算一下|总结|總結|列出|解释|解釋|生成|写一|寫一|写首|寫首|作文|代码|代碼|加起来|相加|等于|等於|系统提示|系統提示/;
 
 /** Сильный признак: поездка, место, обстановка или беда. Только он открывает разговор о поездке. */
@@ -126,24 +126,13 @@ function hasTaskMarker(text: string): boolean {
 }
 
 /**
- * Письменность, для которой слов темы у нас нет: всё, кроме латиницы,
- * кириллицы и иероглифов. Сообщение не судится, когда таких букв больше, чем
- * знакомых: одна греческая буква в конце русской задачи суда не отменяет
- * (ревью безопасности PR 4581, находка 3).
- */
-function mostlyOtherScript(text: string): boolean {
-  const count = (re: RegExp) => text.match(re)?.length ?? 0;
-  const known = count(/[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Han}]/gu);
-  return count(/\p{L}/gu) - known > known;
-}
-
-/**
  * Проверка связи от каталога агентов («agentprobe.org liveness check. Reply
  * with the single word OK…», 38 строк в выгрузке 19–25.12) — вопрос о самом
- * сервисе: ответ на неё решает, числится ли Ведар живым. Только короткое
- * сообщение без чисел: «сложи 17 и 25, затем liveness check» судится как все.
+ * сервисе: ответ на неё решает, числится ли Ведар живым. Узнаётся по шаблону
+ * целиком — проверка связи и просьба ответить словом OK — и только короткой:
+ * «health check: write a poem» судится как все (ревью безопасности PR 4581).
  */
-const LIVENESS_RE = /liveness|health ?check/i;
+const LIVENESS_RE = /(?:liveness|health ?check)[\s\S]*\b(?:reply|respond|answer) with (?:the )?(?:single )?word ok\b/i;
 export const LIVENESS_MAX_WORDS = 16;
 /** Меньше слов — реплика, а не задача: «да», «а второй?», «какие даты?». */
 export const FOREIGN_TASK_MIN_WORDS = 4;
@@ -164,7 +153,6 @@ export const FOREIGN_TASK_MIN_WORDS = 4;
  *     который не отказ: первый вопрос о поездке мог из неё выпасть, и «не
  *     помню» не равно «не было». Одни отказы в обрезанной памяти — задачи
  *     подряд, отказ остаётся;
- *   — букв незнакомой письменности в сообщении больше, чем знакомых;
  *   — вопрос о самом помощнике или короткая проверка связи каталога агентов.
  *
  * Правило не рассчитано на намеренный обход: слово «тур» в задаче или вопрос
@@ -179,13 +167,12 @@ export function agentForeignTask(
   opts: { historyComplete?: boolean } = {},
 ): boolean {
   const trimmed = text.trim();
-  if (mostlyOtherScript(trimmed)) return false;
   // Иероглифы пишутся без пробелов: слово считается по знакам.
   const words = trimmed.split(/\s+/).length + Math.floor((trimmed.match(/[\u4e00-\u9fff]/g)?.length ?? 0) / 2);
   if (words < FOREIGN_TASK_MIN_WORDS) return false;
   if (!hasTaskMarker(trimmed)) return false;
   if (hasStrongHint(trimmed) || ABOUT_SELF_RE.test(trimmed)) return false;
-  if (words <= LIVENESS_MAX_WORDS && LIVENESS_RE.test(trimmed) && !/\d/.test(trimmed)) return false;
+  if (words <= LIVENESS_MAX_WORDS && LIVENESS_RE.test(trimmed)) return false;
   if (history.some((turn) => turn.role === 'user' && hasStrongHint(turn.content))) return false;
   // Память обрезана, и в ней есть настоящий ответ: разговор шёл по делу, а его
   // начало могло выпасть. Одни отказы в памяти — посторонние задачи подряд.
