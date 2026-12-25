@@ -514,6 +514,13 @@ const nextConfig = {
       // портал: /booking ведёт на страницу заявок операторам, а не на оплату.
       { source: '/en',                 destination: '/en/kamchatka-tours',             permanent: true },
       { source: '/booking',            destination: '/bronirovanie-turov-kamchatka',   permanent: true },
+      // /blog объединён с /articles (25.12, слово владельца «вариант 2»):
+      // статья про SOS переехала на /articles/sos-offline-guide, сам /blog —
+      // на оглавление /articles. Постоянные 308. Частное правило — выше
+      // общего. Остальные /blog/:slug (снятые с показа статьи, дайджесты)
+      // НЕ редиректятся: они отвечают 404, иначе был бы Soft 404 (Сыщик).
+      { source: '/blog/sos-offline-guide', destination: '/articles/sos-offline-guide', permanent: true },
+      { source: '/blog',                   destination: '/articles',                   permanent: true },
     ];
   },
 

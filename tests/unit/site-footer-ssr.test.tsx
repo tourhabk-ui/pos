@@ -20,7 +20,7 @@ const ROOT = process.cwd();
 describe('где подвал', () => {
   it('контентные страницы — да; приложения, кабинеты и страницы со своим подвалом — нет', () => {
     for (const p of ['/prepare', '/routes', '/park', '/fish', '/places/paratunskaya-zona-otdyha',
-      '/kak-dobratsya-na-kamchatku', '/letopis/bystrinskij-park', '/weather', '/hub/fishing', '/park/', '/blog/some-post', '/operators/x', '/tools']) {
+      '/kak-dobratsya-na-kamchatku', '/letopis/bystrinskij-park', '/weather', '/hub/fishing', '/park/', '/articles/sos-offline-guide', '/operators/x', '/tools']) {
       expect(showSiteFooter(p), p).toBe(true);
     }
     for (const p of ['/map', '/auth/login', '/hub', '/hub/admin', '/kuzmich', '/ai-assistant', '/sos', '/', '/catalog', '/en/places', '/p/abc', '/trip/t1', '/catalog/tours/x', '/widget/fishingkam', '/partner-site/fishingkam']) {

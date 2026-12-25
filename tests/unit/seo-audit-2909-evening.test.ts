@@ -10,7 +10,7 @@
  * связки (§10.09).
  */
 import { describe, it, expect, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 
@@ -290,23 +290,25 @@ describe('публичный блог читает из общей памяти 
     expect(scope).not.toMatch(/outcome/);
   });
 
-  it('страница поста и список блога оба ограничены этим правилом', () => {
-    const page = code('app/blog/[slug]/page.tsx');
-    expect(page).toMatch(/FROM agent_knowledge\s+WHERE slug = \$1\s+AND \$\{BLOG_DIGEST_SCOPE_SQL\}/);
-    expect(page).not.toMatch(/WHERE slug = \$1\s+LIMIT/);
-    expect(code('app/blog/page.tsx')).toMatch(/FROM agent_knowledge\s+WHERE \$\{BLOG_DIGEST_SCOPE_SQL\}/);
-  });
-
-  it('отказ базы не глушится ни в списке, ни на странице', () => {
-    expect(code('app/blog/[slug]/page.tsx')).toMatch(/catch \(err\)[\s\S]{0,300}console\.error\('\[blog\/\[slug\]\]/);
-    expect(code('app/blog/page.tsx')).toMatch(/catch \(err\)[\s\S]{0,300}console\.error\('\[blog\] дайджесты/);
+  // 25.12 /blog объединён с /articles (слово владельца «вариант 2»):
+  // публичных страниц блога больше нет, поэтому agent_knowledge наружу не
+  // отдаёт ни одна страница сайта. Утечка outcome_kuz_<chatId>_<n> (152-ФЗ)
+  // закрыта тем, что читать эту таблицу публично стало некому.
+  it('публичных страниц блога больше нет, и agent_knowledge не читает ни одна страница app/ вне api и кабинетов', () => {
+    expect(existsSync(join(ROOT, 'app/blog'))).toBe(false);
+    const pages = readdirSync(join(ROOT, 'app'), { recursive: true, encoding: 'utf8' })
+      .map((f) => `app/${f.split('\\').join('/')}`)
+      .filter((f) => /\.(tsx?|jsx?)$/.test(f) && !f.startsWith('app/api/') && !f.startsWith('app/hub/admin/'));
+    expect(pages.length).toBeGreaterThan(50);
+    const readers = pages.filter((f) => /agent_knowledge/.test(code(f)));
+    expect(readers).toEqual([]);
   });
 });
 
 describe('блог не обещает того, чего SOS не делает', () => {
   it('сигнал уходит дежурному Ведара, а в МЧС — звонок 112', () => {
-    const blog = read('app/blog/page.tsx');
-    const sos = blog.slice(blog.indexOf("slug: 'sos-offline-guide'"), blog.indexOf("slug: 'operators-2026'"));
+    // 25.12 статья перенесена из app/blog/page.tsx в lib/articles/static-articles.ts.
+    const sos = read('lib/articles/static-articles.ts');
     expect(sos.length).toBeGreaterThan(500);
     expect(sos).not.toMatch(/отправятся в МЧС/);
     expect(sos).not.toMatch(/передаёт маршрут экстренным службам/);

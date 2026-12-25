@@ -22,6 +22,7 @@
  */
 
 import { pool } from '@/lib/db-pool';
+import { STATIC_SECTION_ARTICLES, getStaticArticle } from '@/lib/articles/static-articles';
 
 export interface Article {
   id: string;
@@ -86,7 +87,17 @@ export async function listArticles(): Promise<Article[]> {
       WHERE is_visible = TRUE
       ORDER BY topic NULLS LAST, title`,
   );
-  return rows.map(toArticle);
+  return withStaticArticles(rows.map(toArticle));
+}
+
+/**
+ * Статические статьи из кода (lib/articles/static-articles, перенос
+ * sos-offline-guide из /blog 25.12) — в конец списка, если база не вернула
+ * статью с тем же slug.
+ */
+function withStaticArticles(articles: Article[]): Article[] {
+  const seen = new Set(articles.map((a) => a.slug));
+  return [...articles, ...STATIC_SECTION_ARTICLES.filter((a) => !seen.has(a.slug))];
 }
 
 export interface ArticleLink {
@@ -108,7 +119,13 @@ export async function listArticleLinks(): Promise<ArticleLink[]> {
       WHERE is_visible = TRUE
       ORDER BY topic NULLS LAST, title`,
   );
-  return rows;
+  const seen = new Set(rows.map((r) => r.slug));
+  return [
+    ...rows,
+    ...STATIC_SECTION_ARTICLES.filter((a) => !seen.has(a.slug)).map((a) => ({
+      slug: a.slug, title: a.title, topic: a.topic, source_url: a.sourceUrl,
+    })),
+  ];
 }
 
 /** Статья по адресу. null — статьи нет (страница отдаст 404). */
@@ -120,7 +137,9 @@ export async function getArticle(slug: string): Promise<Article | null> {
       LIMIT 1`,
     [slug],
   );
-  return rows[0] ? toArticle(rows[0]) : null;
+  if (rows[0]) return toArticle(rows[0]);
+  // Статическая статья из кода — только если в базе такой нет.
+  return getStaticArticle(slug);
 }
 
 /**

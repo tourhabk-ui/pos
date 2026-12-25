@@ -6,7 +6,7 @@
  * факт; очерк добирает остаток, а не ведёт.
  */
 import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'fs';
+import { readFileSync, existsSync } from 'fs';
 import { join } from 'path';
 import {
   placeTitle, placeTitleTopics, placeTitleName, placeDescription, placeEssenceDefinesName,
@@ -206,13 +206,13 @@ describe('связка со страницами', () => {
     }
   });
 
-  it('хабы блога и статей называют разные намерения и ссылаются друг на друга', () => {
-    const blog = read('app/blog/page.tsx');
+  // 25.12 /blog объединён с /articles (слово владельца «вариант 2»): хаб
+  // один, ссылки на /blog (она вела бы через 308 обратно) быть не должно.
+  it('хаб статей называет своё намерение и не ссылается на объединённый с ним /blog', () => {
     const articles = read('app/articles/page.tsx');
-    expect(blog).toMatch(/title: 'Новости сезона на Камчатке/);
     expect(articles).toMatch(/title: 'Справочник о Камчатке/);
-    expect(blog).toContain('href="/articles"');
-    expect(articles).toContain('href="/blog"');
+    expect(articles).not.toContain('href="/blog"');
+    expect(existsSync(join(process.cwd(), 'app/blog/page.tsx'))).toBe(false);
   });
 
   it('/safety: заголовок — вопрос, прямой ответ в серверном HTML, не в клиенте', () => {
