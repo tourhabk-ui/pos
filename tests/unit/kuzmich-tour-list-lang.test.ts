@@ -277,6 +277,9 @@ describe('язык блока: осторожность с короткими и
     const short = 'Tour: «Вулкан Плоский Толбачик» — Край Вулканов.';
     expect(completeTourList(short, 'туры на Толбачик', CALLS)).toContain('Ещё по запросу на платформе:');
     expect(completeTourList(short, 'Tolbachik tours?', CALLS)).toContain('More on the platform for this request:');
+    // Место названо кириллицей, вопрос английский — русским он от этого не стал.
+    expect(completeTourList(short, 'Any tours to Толбачик in July?', CALLS)).toContain('More on the platform for this request:');
+    expect(completeTourList(short, 'Туры на Tolbachik в июле?', CALLS)).toContain('Ещё по запросу на платформе:');
     // Граница — двадцать латинских букв вне имён каталога: девятнадцати мало.
     // Имён компаний без кавычек столько, что с ними ответ читается русским.
     const twenty = 'Here is one tour for you a: «Вулкан Плоский Толбачик» — Край Вулканов, Андрей Запорожец.';
@@ -304,6 +307,27 @@ describe('язык блока: осторожность с короткими и
     expect(budgetOf('托尔巴奇克，预算 70 000 ₽ 以内')).toBe(70000);
     expect(budgetOf('不超过 60 000 ₽ 的线路')).toBe(60000);
     expect(budgetOf('Tours for two in July')).toBeNull();
+    expect(budgetOf('Tours cheaper than 80 000')).toBe(80000);
+    expect(budgetOf('Under 45 000 rub per person')).toBe(45000);
+    expect(budgetOf('60 000 卢布以内的线路')).toBe(60000);
+    expect(budgetOf('预算 70 000')).toBe(70000);
+    expect(budgetOf('Tours under 50 000 руб')).toBe(50000);
+    expect(budgetOf('Fishing within 20 000 ₽')).toBe(20000);
+  });
+
+  it('слово предела без валюты — не бюджет: год, высота', () => {
+    expect(budgetOf('Volcanoes under 3000 m in summer')).toBeNull();
+    // Названная валюта без слова предела — цена, о которой спрашивают, а не бюджет.
+    expect(budgetOf('Is the Tolbachik tour really 70 000 ₽?')).toBeNull();
+    expect(budgetOf('Tours within 2026, up to 10 days')).toBeNull();
+    expect(budgetOf('Routes below 2000 metres')).toBeNull();
+    expect(budgetOf('2026 年以内的线路')).toBeNull();
+    expect(budgetOf('低于 3000 米的火山')).toBeNull();
+    expect(budgetOf('No more than 1500 metres of ascent')).toBeNull();
+    // Слово rub внутри другого слова валютой не считается.
+    expect(budgetOf('Rubber boots for rivers under 1200 m')).toBeNull();
+    // По-русски — как до 25.12.
+    expect(budgetOf('Толбачик до 70 000')).toBe(70000);
   });
 
   it('название компании в другом регистре всё равно не считается', () => {

@@ -155,7 +155,8 @@ function blockLanguage(answer: string, question: string, tours: readonly TourLin
   if (raw !== 'ru') return raw;
   const bare = withoutCatalogNames(answer, tours);
   const stripped = answerLanguage(bare);
-  if (!/[а-яё]/i.test(question)) return stripped;
+  // Язык вопроса — по преобладающей письменности: место, названное кириллицей в английском вопросе, русским его не делает.
+  if (answerLanguage(question) !== 'ru') return stripped;
   const prose = bare.replace(/https?:\/\/\S+/g, ' ').replace(/«[^»\n]*»|“[^”\n]*”|"[^"\n]*"/g, ' ');
   const count = (re: RegExp) => prose.match(re)?.length ?? 0;
   if (stripped === 'en') return count(/[a-z]/gi) >= OTHER_LANG_MIN_LATIN ? 'en' : 'ru';
@@ -235,9 +236,22 @@ function withoutDenial(body: string): { before: string; kept: string; after: str
  * на Толбачик дешевле 70 000» бюджета не давал, и тур за 60 000 не попадал в
  * поправку к «дешевле 70 000 нет».
  */
+/** Русские слова бюджета — как до 25.12. */
+const BUDGET_RU_RE = /(?:^|[^а-яё])до |бюджет|не дороже|дешевле|не больше|не более|не выше|в пределах|уложиться/i;
+/** По-английски и по-китайски бюджет называют прямо: budget, cheaper than, 预算. */
+const BUDGET_NAMED_RE = /\bbudget|cheaper than|预算|預算/i;
+/**
+ * Слова предела — under, up to, within, 以内 — стоят и у года, и у высоты
+ * («volcanoes under 3000 m», «2026 年以内»). Бюджетом они становятся только
+ * рядом с названной валютой.
+ */
+const LIMIT_WORD_RE = /\bunder\b|\bup to\b|\bwithin\b|\bbelow\b|less than|not? more than|以内|以內|不超过|不超過|低于|低於/i;
+const CURRENCY_RE = /₽|\brub(?:les?|\.)?(?![a-z])|\brur\b|руб|卢布|盧布/i;
+
 export function budgetOf(question: string): number | null {
-  // Слова бюджета по-английски и по-китайски — с 25.12: без них «дороже бюджета» в ответе на таком языке не появлялось вовсе.
-  if (!/(?:^|[^а-яё])до |бюджет|не дороже|дешевле|не больше|не более|не выше|в пределах|уложиться|\bunder\b|\bup to\b|\bbudget|\bwithin\b|\bbelow\b|less than|cheaper than|no(?:t)? more than|预算|預算|以内|以內|不超过|不超過|低于|低於/i.test(question)) return null;
+  const named = BUDGET_RU_RE.test(question) || BUDGET_NAMED_RE.test(question)
+    || (LIMIT_WORD_RE.test(question) && CURRENCY_RE.test(question));
+  if (!named) return null;
   const nums = questionNumbers(question).filter((n) => n >= 1000);
   return nums.length > 0 ? Math.max(...nums) : null;
 }
