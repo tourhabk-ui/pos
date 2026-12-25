@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { Header } from '@/components/layout/Header';
 import { ChevronRight, ChevronDown, Info, MessageSquare } from 'lucide-react';
 import { SUPPORT, type HelpArticle, type HelpBlock } from '@/lib/help/content';
 
@@ -83,7 +84,8 @@ export function SupportCard() {
 
 export default function HelpArticleView({ article }: { article: HelpArticle }) {
   return (
-    <div className="min-h-screen bg-[var(--bg-primary)]">
+    <div className="min-h-screen bg-[var(--bg-primary)] pt-16">
+      <Header />
       <div className="bg-[var(--bg-card)] border-b border-[var(--border)]">
         <div className="max-w-3xl mx-auto px-4 py-10">
           <Link href="/help" className="inline-flex items-center gap-1 text-sm text-[var(--text-secondary)] hover:text-[var(--accent)] mb-5 transition-colors">

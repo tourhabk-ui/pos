@@ -9,6 +9,7 @@ import { jsonLdHtml } from '@/lib/seo/json-ld-html';
 import { registryAdvertSql, registryView, registryJsonLd, type GuideRegistryView } from '@/lib/guides/registry-235fz';
 import { readGuideRegistry } from '@/lib/guides/registry-read';
 import RegistryLine from '@/components/guides/RegistryLine';
+import { Header } from '@/components/layout/Header';
 
 // Рендер на каждый запрос: без этого Next собирал страницу на сборке Docker,
 // где базы нет, и до следующей сборки отдавал «Не удалось загрузить реестр гидов»
@@ -133,9 +134,10 @@ export default async function GuidesPage() {
 
   return (
     <>
+      <Header />
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml(jsonLd) }} />
 
-      <div className="ds-page py-10">
+      <div className="ds-page pt-24 pb-10">
       <div className={pageContainer('showcase')}>
         {/* Hero */}
         <div className="mb-10">
