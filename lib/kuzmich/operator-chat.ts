@@ -49,6 +49,7 @@ import { handlePriceChangePhrase } from '@/lib/kuzmich/price-change-phrase';
 import { GUIDE_OWN_PATH } from '@/lib/partners/cabinet-links';
 import { getPublicBaseUrl } from '@/lib/config';
 import { CONNECT_MAX_BUTTON, CONNECT_TELEGRAM_BUTTON } from '@/lib/partners/channel-howto';
+import { closeTruncatedAnswer } from './truncated-answer';
 
 type ToolMsg = Parameters<typeof callToolsWaterfall>[0][number];
 
@@ -442,7 +443,7 @@ async function partnerToolLoop(
   for (let turn = 0; turn < MAX_TOOL_TURNS; turn++) {
     const result = await callToolsWaterfall(msgs, tools);
     if (!result) return null;
-    if (!result.tool_calls?.length) return result.content;
+    if (!result.tool_calls?.length) return result.truncated && result.content ? closeTruncatedAnswer(result.content) : result.content;
 
     msgs.push({ role: 'assistant', content: result.content, tool_calls: result.tool_calls });
     const outcomes = await runTurnTools(result.tool_calls, seen, async (name, args) => {

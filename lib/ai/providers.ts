@@ -1140,6 +1140,17 @@ export interface ToolsCallResult {
    * отдал; undefined — результат пришёл не из ноги (подложенный в тестах).
    */
   usage?: ParsedUsage | null;
+  /**
+   * Модель упёрлась в предел длины (`finish_reason: "length"`): текст оборван
+   * на полуслове. Поля нет — провайдер обрыва не назвал. Читает
+   * lib/kuzmich/truncated-answer: обрывок не выдаётся за готовый ответ.
+   */
+  truncated?: true;
+}
+
+/** Нога хода с инструментами: ответ оборван пределом длины. */
+function cutByLength(data: { choices?: Array<{ finish_reason?: string | null }> } | null | undefined): { truncated?: true } {
+  return data?.choices?.[0]?.finish_reason === 'length' ? { truncated: true } : {};
 }
 
 type ToolMsg =
@@ -1200,6 +1211,7 @@ export async function callOpenRouterWithTools(
       content: msg.content ?? null,
       tool_calls: msg.tool_calls?.length ? msg.tool_calls : null,
       usage,
+      ...cutByLength(data),
     };
   } catch (e) {
     recordAiLegFailure('openrouter:tools', errorFailureReason(e));
@@ -1246,6 +1258,7 @@ export async function callDeepSeekWithTools(
 
     const data = await res.json() as {
       choices?: Array<{
+        finish_reason?: string | null;
         message?: { content?: string | null; tool_calls?: ToolCall[] };
       }>;
       usage?: unknown;
@@ -1260,6 +1273,7 @@ export async function callDeepSeekWithTools(
       content: msg.content ?? null,
       tool_calls: msg.tool_calls?.length ? msg.tool_calls : null,
       usage,
+      ...cutByLength(data),
     };
   } catch (e) {
     recordAiLegFailure('deepseek:tools', errorFailureReason(e));
@@ -1356,6 +1370,7 @@ export async function callTimewebGatewayWithTools(
 
     const data = await res.json() as {
       choices?: Array<{
+        finish_reason?: string | null;
         message?: { content?: string | null; tool_calls?: ToolCall[] };
       }>;
       usage?: unknown;
@@ -1370,6 +1385,7 @@ export async function callTimewebGatewayWithTools(
       content: msg.content ?? null,
       tool_calls: msg.tool_calls?.length ? msg.tool_calls : null,
       usage,
+      ...cutByLength(data),
     };
   } catch (e) {
     recordAiLegFailure('timeweb-gateway:tools', errorFailureReason(e));
@@ -1497,6 +1513,7 @@ export async function callQwenWithTools(
 
       const data = await res.json() as {
         choices?: Array<{
+          finish_reason?: string | null;
           message?: { content?: string | null; tool_calls?: ToolCall[] };
         }>;
         usage?: unknown;
@@ -1509,6 +1526,7 @@ export async function callQwenWithTools(
         content: msg.content ?? null,
         tool_calls: msg.tool_calls?.length ? msg.tool_calls : null,
         usage,
+        ...cutByLength(data),
       };
     } catch (e) {
       recordAiLegFailure('qwen:tools', errorFailureReason(e));
@@ -1882,6 +1900,7 @@ export async function callXaiWithTools(
 
       const data = await res.json() as {
         choices?: Array<{
+          finish_reason?: string | null;
           message?: { content?: string | null; tool_calls?: ToolCall[] };
         }>;
         usage?: unknown;
@@ -1895,6 +1914,7 @@ export async function callXaiWithTools(
         content: msg.content ?? null,
         tool_calls: msg.tool_calls?.length ? msg.tool_calls : null,
         usage,
+        ...cutByLength(data),
       };
     } catch (e) {
       recordAiLegFailure('xai:tools', `${purpose}/${model}: ${errorFailureReason(e)}`);
