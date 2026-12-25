@@ -141,6 +141,8 @@ function withoutCatalogNames(answer: string, tours: readonly TourLine[]): string
 /** Сколько букв другого языка должно остаться без имён каталога, чтобы поверить им при русском вопросе. */
 const OTHER_LANG_MIN_LATIN = 20;
 const OTHER_LANG_MIN_HAN = 6;
+/** Столько русских слов в вопросе — и вопрос русский. */
+const RU_QUESTION_MIN_WORDS = 2;
 
 /**
  * Язык блока. В коротком английском ответе русских букв в названиях туров и
@@ -155,8 +157,9 @@ function blockLanguage(answer: string, question: string, tours: readonly TourLin
   if (raw !== 'ru') return raw;
   const bare = withoutCatalogNames(answer, tours);
   const stripped = answerLanguage(bare);
-  // Язык вопроса — по преобладающей письменности: место, названное кириллицей в английском вопросе, русским его не делает.
-  if (answerLanguage(question) !== 'ru') return stripped;
+  // Вопрос русский, когда в нём два русских слова и больше: одно место, названное кириллицей в английском вопросе,
+  // русским его не делает, а русский вопрос с «Tolbachik» и «WhatsApp» остаётся русским.
+  if ((question.match(/[а-яё]+/gi)?.length ?? 0) < RU_QUESTION_MIN_WORDS) return stripped;
   const prose = bare.replace(/https?:\/\/\S+/g, ' ').replace(/«[^»\n]*»|“[^”\n]*”|"[^"\n]*"/g, ' ');
   const count = (re: RegExp) => prose.match(re)?.length ?? 0;
   if (stripped === 'en') return count(/[a-z]/gi) >= OTHER_LANG_MIN_LATIN ? 'en' : 'ru';
