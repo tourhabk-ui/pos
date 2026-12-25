@@ -100,9 +100,7 @@ export async function loadEnSafetyLive(now: Date = new Date()): Promise<EnSafety
     lastIngestAt().catch(told('время приёма не прочитано')),
   ]);
   // Обе шкалы не прочитаны — сказать о вулканах нечего.
-  const feed = status?.feedTitles ?? null;
-  // Запрет подходить не должен теряться за пределом списка: он идёт сверх первых восьми.
-  const titles = feed && [...new Set([...feed, ...(status?.approachBans ?? [])])];
+  const titles = status?.feedTitles ?? null;
   const v = input && (input.kvert || input.kfegs) ? elevatedVolcanoes(input, now.getTime()) : null;
   return {
     alerts: titles?.map((ru) => ({ ru, en: enApproachBan(ru) })) ?? null,

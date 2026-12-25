@@ -7,6 +7,7 @@ import {
   isNonTravelDomesticIncident,
   nearDuplicateRelation,
   filterAndDedupeFeedRows,
+  feedHead,
 } from '@/lib/safety/feed-filter';
 import { svodkaText, type Svodka } from '@/lib/svodka/svodka';
 
@@ -205,3 +206,60 @@ describe('щит реальных предупреждений (ревью #4432
   });
 });
 
+describe('список 25.12.2026: лавины и запреты у вулканов', () => {
+  const KRAI = 'На Камчатке объявлена лавинная опасность';
+  const ATTENTION = 'Внимание: лавинная опасность';
+  const RESERVES = 'Кроме того, лавинная опасность объявлена на территориях Кроноцкого заповедника и Ключевской группы вулканов';
+  const DATED = 'Экстренное предупреждение на 27- 29 декабря 2026 г. (лавинная опасность)';
+  const BANS = ['Шивелуч', 'Мутновский', 'Безымянный', 'Крашенинникова', 'Ключевской'].map((v) => `Вулкан ${v}: не приближаться`);
+  const RADIUS = 'Вулкан Шивелуч: не ближе 10 км к вершине';
+
+  it('одно объявление в двух обёртках — одна строка со сроком той записи, что действует дольше', () => {
+    const short = '2026-12-28T05:44:12.735Z';
+    const long = '2026-12-29T12:14:44.000Z';
+    for (const rows of [
+      [{ title: KRAI, zones: [], expires_iso: short }, { title: ATTENTION, zones: [], expires_iso: long }],
+      [{ title: ATTENTION, zones: [], expires_iso: long }, { title: KRAI, zones: [], expires_iso: short }],
+    ]) {
+      expect(filterAndDedupeFeedRows(rows)).toEqual([{ title: KRAI, zones: [], expires_iso: long }]);
+    }
+  });
+
+  it('склеенная строка не слабее ни одной из двух: важность, дата и описание', () => {
+    const [row] = filterAndDedupeFeedRows([
+      { title: ATTENTION, severity: 3, created_at: '2026-12-25T05:00:00.000Z', description: 'Сход лавин на перевалах' },
+      { title: KRAI, severity: 1, created_at: '2026-12-24T05:00:00.000Z', description: null },
+    ]);
+    expect(row).toEqual({ title: KRAI, severity: 3, created_at: '2026-12-25T05:00:00.000Z', description: 'Сход лавин на перевалах' });
+  });
+
+  it('строка с местом или датами остаётся, и другой район у того же объявления — тоже', () => {
+    const rows = [{ title: KRAI }, { title: ATTENTION }, { title: RESERVES }, { title: DATED }];
+    expect(filterAndDedupeFeedRows(rows).map((r) => r.title)).toEqual([KRAI, RESERVES, DATED]);
+    expect(filterAndDedupeFeedRows([{ title: KRAI, zones: [] }, { title: ATTENTION, zones: ['avachinsky'] }])).toHaveLength(2);
+    expect(filterAndDedupeFeedRows([{ title: 'Отменена лавинная опасность' }, { title: ATTENTION }])).toHaveLength(2);
+    expect(filterAndDedupeFeedRows([{ title: 'Внимание' }, { title: 'На Камчатке' }])).toHaveLength(2);
+  });
+
+  it('все запреты у вулканов — в списке, предел считает остальные строки, порядок ленты прежний', () => {
+    const other = Array.from({ length: 12 }, (_, i) => `Закрыт парк ${i + 1}`);
+    const rows = [other[0], BANS[0], ...other.slice(1), ...BANS.slice(1), RADIUS].map((title) => ({ title: title! }));
+    const head = feedHead(rows, 8).map((r) => r.title);
+    expect(head).toEqual([other[0], BANS[0], ...other.slice(1, 8), ...BANS.slice(1), RADIUS]);
+  });
+
+  it('текст пересылки гидам называет каждый запрет, «и ещё» считает только непоказанное', () => {
+    const titles = [KRAI, ...Array.from({ length: 7 }, (_, i) => `Закрыт парк ${i + 1}`), ...BANS, RADIUS];
+    const text = svodkaText({
+      dateLabel: '25 декабря', generatedAt: '2026-12-25T10:50:00.000Z',
+      safety: {
+        hasAlert: true, maxSeverity: 2, activeCount: 33, topTitle: KRAI, topType: 'avalanche', dataUpdatedAt: null,
+        source: 'МЧС России по Камчатскому краю (MAX)', feedCount: 26, feedTitles: titles,
+      },
+      volcanoes: { sources: 'KVERT', complete: true, more: 0, items: [] },
+      weather: [],
+    });
+    for (const b of [...BANS, RADIUS]) expect(text).toContain(`— ${b}`);
+    expect(text).toContain('— и ещё 12');
+  });
+});
