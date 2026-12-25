@@ -123,10 +123,16 @@ function factWords(r: BriefFacts): string[] {
 }
 
 const wordsOf = (s: string) => s.split(/[^\p{L}\p{N}]+/u).filter(Boolean).map(stemRu);
-/** В названии маршрута есть все слова места: «Восхождение на Авачинский вулкан» — к «Вулкану Авачинскому». */
+/** Слова, которые к названию места ничего не добавляют: «Восхождение на Авачинский вулкан». */
+const WAY_WORDS = new Set(wordsOf('восхождение подъём поход маршрут тропа путь на к ко в во до по'));
+/**
+ * Маршрут назван самим местом: в названии все слова места и кроме них только
+ * WAY_WORDS. «Вулкан Горелый — Вулкан Мутновский» — другой маршрут, его называем.
+ */
 function namesPlace(title: string, label: string): boolean {
-  const inTitle = new Set(wordsOf(title));
-  return wordsOf(label).every((w) => inTitle.has(w));
+  const inTitle = wordsOf(title);
+  const inLabel = wordsOf(label);
+  return inLabel.every((w) => inTitle.includes(w)) && inTitle.every((w) => inLabel.includes(w) || WAY_WORDS.has(w));
 }
 
 /**
