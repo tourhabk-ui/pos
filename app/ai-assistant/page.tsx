@@ -10,5 +10,12 @@ export const metadata: Metadata = {
 };
 
 export default function AIAssistantPage() {
-  return <AIAssistantClient />;
+  // Один <h1> на страницу, вне Suspense внутри клиента: иначе запасной рендер
+  // и готовый кусок потока дают роботу два «Кузьмич AI».
+  return (
+    <>
+      <h1 className="sr-only">Кузьмич AI</h1>
+      <AIAssistantClient />
+    </>
+  );
 }

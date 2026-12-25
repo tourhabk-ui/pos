@@ -132,7 +132,7 @@ export default function JoinClient({ routesLine }: { routesLine?: string | null 
         <div className="space-y-8">
           <div>
             <h1 className="text-4xl font-bold leading-tight" style={{ fontFamily: 'var(--font-playfair)', color: 'var(--text-primary)' }}>
-              Разместите туры<br />
+              Разместите туры <br />
               <span style={{ color: 'var(--accent)' }}>на Камчатке</span>
             </h1>
             <p className="mt-4 text-base leading-relaxed" style={{ color: 'var(--text-secondary)' }}>

@@ -414,7 +414,11 @@ function AIAssistantContent({ initialQuery }: { initialQuery: string | null }) {
   return (
     <div className="ds-page min-h-screen pb-24 md:pb-0">
       <Header />
-      <h1 className="sr-only">Кузьмич AI</h1>
+      {/* Единственный <h1> страницы стоит в page.tsx, вне Suspense: запасной
+          рендер границы useSearchParams попадает в HTML вместе с готовым
+          куском, и этот заголовок робот видел дважды. Здесь — тот же текст
+          для вида, но не заголовок. */}
+      <span className="sr-only">Кузьмич AI</span>
 
       {/* Полоса согласия на компьютере стоит фиксированно снизу и на коротком
           стартовом экране накрывала поле ввода: sticky bottom её не поднимает,

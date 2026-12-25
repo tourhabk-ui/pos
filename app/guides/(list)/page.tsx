@@ -107,6 +107,12 @@ export default async function GuidesPage() {
   const guides = loaded ?? [];
   // Средняя — только по гидам с оценками; гид без отзывов в неё нулём не идёт.
   const rated = guides.filter((g): g is Guide & { rating: number } => g.rating !== null);
+  const certified = guides.filter(g => g.certifications.length > 0).length;
+  const averageRating = rated.length > 0 ? rated.reduce((s, g) => s + g.rating, 0) / rated.length : null;
+  const trustStats = [
+    { icon: Award, label: 'С аттестатами', value: !failed && certified > 0 ? `${certified} гидов` : null },
+    { icon: Star, label: 'Средний рейтинг', value: averageRating !== null && averageRating > 0 ? averageRating.toFixed(1) : null },
+  ].filter((s): s is { icon: typeof Award; label: string; value: string } => s.value !== null);
 
   const jsonLd = {
     '@context': 'https://schema.org',
@@ -149,11 +155,11 @@ export default async function GuidesPage() {
           </p>
 
           {/* Trust stats */}
+          {/* Нулевой или пустой показатель не показываем: «С аттестатами 0 гидов»
+              и «Средний рейтинг —» висели прямо над карточкой реального гида. */}
+          {trustStats.length > 0 && (
           <div className="flex flex-wrap gap-6 mt-8">
-            {[
-              { icon: Award, label: 'С аттестатами', value: failed ? '—' : `${guides.filter(g => g.certifications.length > 0).length} гидов` },
-              { icon: Star, label: 'Средний рейтинг', value: rated.length > 0 ? (rated.reduce((s, g) => s + g.rating, 0) / rated.length).toFixed(1) : '—' },
-            ].map(({ icon: Icon, label, value }) => (
+            {trustStats.map(({ icon: Icon, label, value }) => (
               <div key={label} className="flex items-center gap-3 bg-[var(--bg-card)] border border-[var(--border)] rounded-lg px-5 py-3">
                 <Icon size={18} className="text-[var(--accent)]" />
                 <div>
@@ -163,6 +169,7 @@ export default async function GuidesPage() {
               </div>
             ))}
           </div>
+          )}
         </div>
 
         {/* Guides grid */}
