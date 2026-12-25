@@ -33,14 +33,12 @@ type Lang = keyof typeof TRUNCATED_NOTE;
 const HAN_WEIGHT = 3;
 
 /**
- * Язык строки — по письменности, которой в тексте больше; адреса ссылок не считаются. Судится вопрос человека,
- * когда он известен: длинное русское название тура в английском ответе языка разговора не меняет
- * (ревью PR #4572). Вопроса нет или в нём нет букв — судится сам ответ.
+ * Язык строки — по письменности, которой больше в вопросе и ответе вместе. Названия в кавычках и адреса ссылок не
+ * считаются: длинное русское название тура в английском ответе языка разговора не меняет (ревью PR #4572).
+ * Один вопрос судить нельзя: к нему бывает приклеено русское описание снимка, а «ok» в русском разговоре — не английский.
  */
-function noteLanguage(answer: string, question?: string): Lang {
-  const plain = (text: string) => text.replace(/https?:\/\/\S+/g, ' ');
-  const asked = plain(question ?? '');
-  const text = /[\p{L}]/u.test(asked) ? asked : plain(answer);
+function noteLanguage(answer: string, question = ''): Lang {
+  const text = `${question} ${answer}`.replace(/https?:\/\/\S+/g, ' ').replace(/«[^»\n]*»|“[^”\n]*”|"[^"\n]*"/g, ' ');
   const count = (re: RegExp) => text.match(re)?.length ?? 0;
   const han = count(/[\u4e00-\u9fff]/g) * HAN_WEIGHT;
   const cyr = count(/[а-яё]/gi);

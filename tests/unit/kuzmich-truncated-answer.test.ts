@@ -131,13 +131,22 @@ describe('второй круг ревью PR #4572', () => {
     expect(closeTruncatedAnswer('It is long. Call Tel. numb')).toBe(`It is long.\n\n${TRUNCATED_NOTE.en}`);
   });
 
-  it('язык строки — по вопросу человека, когда он известен', () => {
+  it('язык строки — по вопросу и ответу вместе; названия в кавычках не считаются', () => {
     const answer = 'See «Восхождение на вулкан Горелый с посещением кальдеры и озера». It runs in su';
-    expect(closeTruncatedAnswer(answer)).toContain(TRUNCATED_NOTE.ru);
-    expect(closeTruncatedAnswer(answer, 'Which tours go to Gorely?')).toBe(`See «Восхождение на вулкан Горелый с посещением кальдеры и озера».\n\n${TRUNCATED_NOTE.en}`);
-    expect(closeTruncatedAnswer('Tours: Gorely Volcano Day Trip, Mutnovsky Ice Caves. Цена уточ', 'Какие туры на вулканы?')).toContain(TRUNCATED_NOTE.ru);
-    // В вопросе нет букв — судится ответ.
-    expect(closeTruncatedAnswer('The tour runs in summer. The price is conf', '???')).toContain(TRUNCATED_NOTE.en);
+    expect(closeTruncatedAnswer(answer)).toBe(`See «Восхождение на вулкан Горелый с посещением кальдеры и озера».\n\n${TRUNCATED_NOTE.en}`);
+    expect(closeTruncatedAnswer('See "Восхождение на вулкан Горелый с посещением кальдеры". It runs in su')).toContain(TRUNCATED_NOTE.en);
+    expect(closeTruncatedAnswer('See “Восхождение на вулкан Горелый с посещением кальдеры”. It runs in su')).toContain(TRUNCATED_NOTE.en);
+    // Название без кавычек в коротком ответе перевешивает вопрос — и вопрос возвращает язык.
+    const bare = 'Tours: Восхождение на вулкан Горелый. It is op';
+    expect(closeTruncatedAnswer(bare)).toContain(TRUNCATED_NOTE.ru);
+    expect(closeTruncatedAnswer(bare, 'Which tours go to the Gorely volcano this summer, please?')).toContain(TRUNCATED_NOTE.en);
+  });
+
+  it('вопрос один язык не решает: «ok» и русское описание снимка перед английской подписью', () => {
+    expect(closeTruncatedAnswer('На Горелый идут летом, подъём занимает около четырёх часов. Стоимость уточ', 'ok')).toContain(TRUNCATED_NOTE.ru);
+    expect(closeTruncatedAnswer('На Горелый идут летом, подъём занимает около четырёх часов. Стоимость уточ', 'Тур Gorely Volcano Day Trip with Lunch and Transfer')).toContain(TRUNCATED_NOTE.ru);
+    const photo = '[Фото: вулкан] What is this?';
+    expect(closeTruncatedAnswer('This looks like the Gorely volcano seen from the south side of the caldera. The route sta', photo)).toContain(TRUNCATED_NOTE.en);
   });
 
   it('адрес ссылки язык не меняет', () => {
