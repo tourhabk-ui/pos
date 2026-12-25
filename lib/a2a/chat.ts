@@ -18,7 +18,7 @@
  * Сбой модели — честный отказ («не смог»), не пустой ответ (§4.0).
  */
 
-import { agentOffTopic, agentForeignTask, offTopicReply } from '@/lib/kuzmich/agent-off-topic';
+import { agentOffTopic, agentForeignTask, foreignTaskReply, offTopicReply } from '@/lib/kuzmich/agent-off-topic';
 import { agentHandshake, handshakeReply } from '@/lib/kuzmich/agent-handshake';
 import { aiChatAgentLoop, KUZMICH_SYSTEM, isAIErrorResponse, kuzmichTurnFacts, kuzmichSystemContent, loadTourCatalogEntries } from '@/lib/kuzmich/core';
 import { answerTours } from '@/lib/ai/answer-tours';
@@ -133,7 +133,7 @@ export async function answerAgentMessage(
   // темы (слово владельца 25.12, пункт 5 отчёта по выгрузкам).
   // Память хранит последние CONTEXT_TURNS_MAX реплик: полная память могла потерять начало разговора.
   if (agentForeignTask(text, history, { historyComplete: history.length < CONTEXT_TURNS_MAX })) {
-    return { ok: true, text: offTopicReply(text) };
+    return { ok: true, text: foreignTaskReply(text) };
   }
   try {
     await assertDailyLlmBudget();
