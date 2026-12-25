@@ -18,7 +18,7 @@ export function renderLandingInline(nodes: Inline[], keyBase: string): ReactNode
       case 'ref':
         return (
           <sup key={key} className="inline-block">
-            <a href={`#source-${n.n}`} className="text-[var(--ocean)] no-underline inline-flex items-center justify-center min-w-6 min-h-6 px-1 mx-0.5 text-[13px] leading-none">[{n.n}]</a>
+            <a href={`#source-${n.n}`} className="relative text-[var(--ocean)] no-underline inline-flex items-center justify-center min-h-6 text-[13px] leading-none after:absolute after:-inset-2 after:content-['']">[{n.n}]</a>
           </sup>
         );
       case 'link':

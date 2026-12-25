@@ -111,7 +111,7 @@ describe('разметка и дата', () => {
     const l = landingBySlug('kamchatka-v-mae');
     render(<LandingContent landing={l} tours={[]} />);
     const line = document.querySelector('[data-record-modified]');
-    expect(line?.textContent).toMatch(/^Редакция Vedar · факты проверены /);
+    expect(line?.textContent).toMatch(/^Редакция Ведар · факты проверены /);
     expect(line?.querySelector('time')?.getAttribute('dateTime')).toMatch(new RegExp('^' + l.date));
     expect(line?.querySelector('time')?.textContent).toBeTruthy();
   });

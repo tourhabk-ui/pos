@@ -1443,6 +1443,78 @@ button.fx-solid-on-photo:hover {
 .landing-h1 { font-family: var(--font-playfair), Georgia, serif; font-size: clamp(1.75rem, 6vw, 2.25rem); line-height: 1.15; font-weight: 700; color: #fff; margin: 0; text-wrap: balance; }
 .landing-hero-cap { font-size: 12px; line-height: 1.45; color: rgba(255,255,255,.8); margin: 8px 0 0; }
 .landing-hero-cap a { color: rgba(255,255,255,.92); }
+
+/* Шаблон посадочных (владелец 25.12, все 4 пункта): на широком экране обложка
+   не растягивается на всё окно — ширина контейнера 1160 px, скругление.
+   На телефоне и планшете — от края до края, как было. */
+@media (min-width: 1024px) {
+  .landing-hero {
+    max-width: 1160px;
+    margin-left: auto;
+    margin-right: auto;
+    border-radius: 1rem;
+  }
+  /* Заголовок и крошки — по левому краю текстовой колонки (поля контейнера). */
+  .landing-hero-inner { max-width: 1160px; padding-left: 24px; padding-right: 24px; }
+}
+@media (min-width: 1280px) {
+  .landing-hero-inner { padding-left: 32px; padding-right: 32px; }
+}
+/* Без оглавления статья и подвал остаются колонкой чтения 768 px по центру, как было. */
+.landing-aside-layout > .landing-article,
+.landing-aside-layout > :not(.landing-article) { margin-left: auto; margin-right: auto; }
+.landing-aside-layout > :not(.landing-article) { max-width: 48rem; }
+
+/* Боковое липкое оглавление на lg (только LandingPage, .landing-aside-layout).
+   Один <nav> в DOM: обёртки article и .landing-body становятся display: contents,
+   и оглавление само встаёт элементом сетки во вторую колонку на все строки. */
+@media (min-width: 1024px) {
+  .landing-aside-layout:has([data-landing-toc]) {
+    display: grid;
+    grid-template-columns: minmax(0, 48rem) minmax(0, 260px);
+    justify-content: start;
+    column-gap: 32px;
+  }
+  .landing-aside-layout:has([data-landing-toc]) > .landing-article,
+  .landing-aside-layout:has([data-landing-toc]) .landing-body {
+    display: contents;
+  }
+  .landing-aside-layout:has([data-landing-toc]) > .landing-article > *,
+  .landing-aside-layout:has([data-landing-toc]) .landing-body > *,
+  .landing-aside-layout:has([data-landing-toc]) > :not(.landing-article) {
+    grid-column: 1;
+    min-width: 0;
+  }
+  /* Обёртка оглавления из LandingBody (и свой блок afterLead рядом с ним). */
+  .landing-aside-layout:has([data-landing-toc]) .landing-body > div:has([data-landing-toc]) {
+    display: contents;
+  }
+  .landing-aside-layout .landing-body [data-landing-toc] {
+    grid-column: 2;
+    /* 1 / -1 кончается на явном крае сетки (первой строке), и высокое
+       оглавление растягивало бы первую строку; span уходит за последнюю строку. */
+    grid-row: 1 / span 400;
+    position: sticky;
+    top: 5rem;
+    align-self: start;
+    margin: 0;
+    max-height: calc(100vh - 6rem);
+    overflow-y: auto;
+  }
+  /* Отступ space-y-6 между article и .landing-body пропадал вместе с их
+     коробкой (display: contents): вернуть его первому блоку каждой .landing-body. */
+  .landing-aside-layout:has([data-landing-toc]) .landing-article > .landing-body > :first-child:not([data-landing-toc]),
+  .landing-aside-layout:has([data-landing-toc]) .landing-article > .landing-body > :first-child:not(:has(> [data-landing-toc])) {
+    margin-top: 1.5rem;
+  }
+  .landing-aside-layout:has([data-landing-toc]) .landing-article > .landing-body > [data-landing-toc]:first-child + *,
+  .landing-aside-layout:has([data-landing-toc]) .landing-article > .landing-body > div:first-child:has(> [data-landing-toc]) + * {
+    margin-top: 1.5rem;
+  }
+  /* Лента чипов компактной вёрстки в боковой колонке — столбиком. */
+  .landing-aside-layout:has([data-landing-toc]) > :not(.landing-article) { margin-left: 0; margin-right: 0; }
+  .landing-aside-layout .landing-article[data-compact] .landing-toc--chips ol { flex-direction: column; align-items: flex-start; }
+}
 .landing-article { max-width: 48rem; }
 .landing-article .landing-p, .landing-article .landing-list { max-width: 65ch; }
 .landing-h2 { padding-top: 1rem; scroll-margin-top: 72px; text-wrap: balance; }

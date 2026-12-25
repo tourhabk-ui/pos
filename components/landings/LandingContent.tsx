@@ -2,7 +2,7 @@
  * Тело посадочной страницы Сыщика (lib/landings): текст до блока туров, блок
  * туров из базы (или свой блок страницы — «План по дням» у /plans), текст
  * после, перелинковка месяцев и разметка Article + FAQPage. Дата правки — дата ревизии текста из исходника (`date`); видимая строка
- * «Редакция Vedar · факты проверены …» и dateModified совпадают.
+ * «Редакция Ведар · факты проверены …» и dateModified совпадают.
  *
  * Оформление (ТЗ Сыщика 21.11, lib/landings/design): «Коротко» в рамке,
  * оглавление с якорями, цветные блоки, фото в тексте, карточки туров с
@@ -334,7 +334,7 @@ export function LandingContent({ landing, tours, showH1 = true, beforeLead, afte
             )}
             {formatRecordDate(shownDate) && (
               <p className="text-xs text-[var(--text-muted)]" data-record-modified="">
-                Редакция Vedar · факты проверены{' '}
+                Редакция Ведар · факты проверены{' '}
                 <time dateTime={recordDateIso(shownDate) ?? undefined}>{formatRecordDate(shownDate)}</time>
                 {liveData && liveShown && (
                   <span data-live-updated="">

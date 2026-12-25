@@ -10,7 +10,6 @@ import { LandingContent } from '@/components/landings/LandingContent';
 import type { LandingLiveData } from '@/lib/landings/live-data-note';
 import { LandingHero } from '@/components/landings/LandingMedia';
 import { landingDesign, landingOgImagePath } from '@/lib/landings/design';
-import { pageContainer } from '@/lib/layout/page-width';
 import { landingBySlug, landingByPath, monthLinks, type Landing } from '@/lib/landings/landings';
 import { loadToursFor, loadPublicTours, type LandingBlockTour } from '@/lib/landings/tours';
 import { tourPath } from '@/lib/tours/tour-url';
@@ -143,7 +142,10 @@ export async function LandingPage({ slug, beforeLead, afterLead, middle, footer,
       <Header />
       <main className="ds-page">
         <LandingHero h1={landing.h1} photo={landingDesign(landing.slug).hero} short={landingDesign(landing.slug).shortPlainHero === true} parent={landingDesign(landing.slug).breadcrumbParent} />
-        <div className={`${pageContainer('reading')} py-6 space-y-6`}>
+        {/* Шаблон посадочных (владелец 25.12): на lg контейнер 1160 px — текст 768 px
+            слева и липкое оглавление ~260 px справа (.landing-aside-layout в globals.css).
+            Прямые вызовы LandingContent (каталог, места, планы, рыбалка) сюда не попадают. */}
+        <div className="landing-aside-layout mx-auto w-full max-w-[1160px] px-4 sm:px-6 xl:px-8 py-6 space-y-6">
           <LandingContent landing={landing} tours={tours} beforeLead={beforeLead} afterLead={afterLead} middle={middle} showH1={false} kuzmich liveModifiedAt={liveModifiedAt} factsCheckedAt={factsCheckedAt} liveData={liveData} />
           {footer}
         </div>
