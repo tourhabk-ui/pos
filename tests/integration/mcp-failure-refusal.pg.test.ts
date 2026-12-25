@@ -421,6 +421,10 @@ withPg('перепись MCP #4292: воронка, пары соседей и �
         -- e3: только читающий вызов (не пишущий).
         ('get_weather',            TRUE,  NULL,      NULL,              'e3', FALSE, NULL,    NULL,         NOW() - interval '2 days'),
 
+        -- e4: зовёт заявку без единого аргумента (так делают проверяльщики каталогов):
+        -- пишущий, но не «с данными».
+        ('create_stay_request',    FALSE, 'refused', 'invalid_args:empty', 'e4', FALSE, NULL, NULL,         NOW() - interval '2 days'),
+
         -- p1 (проба) и s1 (свой): вызывают обе пары и два пишущих подряд — в счёт НЕ входят.
         ('get_place_info',         TRUE,  NULL,      NULL,              'p1', FALSE, 'name',  'Авачинский', date_trunc('day', NOW()) - interval '12 hours' + interval '20 minutes'),
         ('get_guardian_context',   TRUE,  NULL,      NULL,              'p1', FALSE, 'place', 'Авачинский', date_trunc('day', NOW()) - interval '12 hours' + interval '21 minutes'),
@@ -469,15 +473,17 @@ withPg('перепись MCP #4292: воронка, пары соседей и �
     expect(json.funnel).toMatchObject({
       empty: false,
       status: 'ok',
-      caller_days: 3,       // e1, e2, e3 (p1 и s1 исключены)
-      write_caller_days: 2, // e1, e2
+      caller_days: 4,       // e1, e2, e3, e4 (p1 и s1 исключены)
+      write_caller_days: 3, // e1, e2, e4
+      write_with_args_caller_days: 2, // e1, e2: у e4 вызов без аргументов
       drafts_created: 3,    // 2 убранных внешних + 1 живой (is_self исключён)
       drafts_opened: 3,
       drafts_sent: 1,
       drafts_expired: 1,
     });
-    expect(json.funnel.summary).toContain('клиенты 3');
-    expect(json.funnel.summary).toContain('пишущие 2');
+    expect(json.funnel.summary).toContain('клиенты 4');
+    expect(json.funnel.summary).toContain('пишущие 3');
+    expect(json.funnel.summary).toContain('с данными 2');
     expect(json.funnel.summary).toContain('отправлено 1');
 
     expect(json.pending_by_tool).toEqual([

@@ -635,7 +635,48 @@ describe('отказ говорит, чего не хватает и кого с
     expect(en).toMatch(/^Missing: (name|phone|comment|consent)(, (name|phone|comment|consent)){3}\.$/m);
     expect(en).toContain('Next step: ask the person for their name, phone number and explicit consent to personal-data processing, then call again with consent: true.');
     expect(ru).toContain('Что делать: спросите у человека имя, номер телефона и явное согласие на обработку персональных данных, затем повторите вызов с consent: true.');
-    expect(String(await journalCode())).toMatch(/^invalid_args:/);
+    // Вызов без единого аргумента — в журнале «пусто», а не «нет имени» (25.12).
+    expect(await journalCode()).toBe('invalid_args:empty');
+    nothingSent();
+  });
+
+  it('вызов заявки без единого аргумента — в журнале «пусто» у каждой заявки, а не имя первого поля', async () => {
+    // Выгрузка 19–25.12: проверяльщик каталогов звал каждую заявку пустой, а журнал
+    // писал invalid_args:name, :tour, :accommodation — будто агент забыл одно поле.
+    for (const tool of ['create_lead', 'create_booking_request', 'create_stay_request', 'request_charter', 'create_car_rental_request']) {
+      query.mockClear();
+      const r = await call(tool, {});
+      expect(r.isError, tool).toBe(true);
+      expect(await journalCode(), tool).toBe('invalid_args:empty');
+    }
+    nothingSent();
+  });
+
+  it('заявка с данными, но без одного поля — в журнале по-прежнему имя поля', async () => {
+    const { tour: _t, ...rest } = ARGS.create_booking_request;
+    const r = await call('create_booking_request', rest);
+    expect(r.isError).toBe(true);
+    expect(await journalCode()).toBe('invalid_args:tour');
+    nothingSent();
+  });
+
+  it('поездка без единой части — отказ и агенту, и в журнале: «выполнено» там не пишется', async () => {
+    // Та же выгрузка: пустой create_trip_request записан «выполнено» дважды, заявки не было.
+    const cases: Array<[Record<string, unknown>, string]> = [
+      [{}, 'В поездке нет ни одной части — заявка не создана'],
+      [{ ...PERSON }, 'В поездке нет ни одной части — заявка не создана'],
+      [{ ...PERSON, tour: '27' }, 'Не хватает дат: tour_date — заявка не создана'],
+    ];
+    for (const [args, words] of cases) {
+      query.mockClear();
+      const r = await call('create_trip_request', args);
+      expect(r.text).toContain(words);
+      const row = query.mock.calls.filter(([sql]) => /INSERT INTO mcp_tool_calls/.test(String(sql))).at(-1)?.[1] as unknown[];
+      expect(row[0]).toBe('create_trip_request');
+      expect(row[1]).toBe(false);
+      expect(row[2]).toBe('refused');
+      expect(row[7]).toBe('trip_incomplete');
+    }
     nothingSent();
   });
 

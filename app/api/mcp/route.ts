@@ -211,6 +211,12 @@ interface McpCallContext {
   /** Почему заявки нет — кодом для агента (structuredContent.error, #4466). */
   notCreated?: WriteError;
   /**
+   * Поездка не собрана по входу — не названа ни одна часть или её дата: в
+   * журнал это идёт отказом. До 25.12 такой вызов записывался «выполнено»,
+   * хотя заявки не было и быть не могло.
+   */
+  journalRefusal?: string;
+  /**
    * Метка idempotency_key у отправки человеком (#4466): заявки с разными
    * ключами — разные, даже с одними данными, поэтому склейка по телефону и
    * тексту к ним не применяется. Повтор по одному ключу до записи не доходит:
@@ -317,9 +323,13 @@ function refuseInput(
   // оно же под другим именем (tour_id вместо tour).
   const missing = issues.some((x) => x.code === 'invalid_type' && rawArgs[String(x.path[0] ?? '')] === undefined);
   const unknown = missing ? unknownFields(rawArgs, Object.keys(schema.shape)) : [];
+  // Вызов без единого аргумента — код «пусто», как у читающих инструментов
+  // (lib/mcp/tool-arguments). Выгрузка 19–25.12: сканеры каталогов зовут каждую
+  // заявку пустой, а журнал писал «invalid_args:name», будто агент забыл имя.
+  const blank = Object.keys(rawArgs).length === 0;
   throw new McpUserError(
     problems.length > 0 ? inputRefusalText(problems, unknown) : 'Некорректные данные заявки',
-    `invalid_args:${String(problems[0]?.field ?? '').slice(0, 20)}`,
+    blank ? 'invalid_args:empty' : `invalid_args:${String(problems[0]?.field ?? '').slice(0, 20)}`,
   );
 }
 
@@ -1441,7 +1451,9 @@ async function executeTool(
       readPlan: planFromDraft,
     });
     // Ни одной части: чего не хватило, сказано текстом и кодом. Отказ части — свой код у части.
-    return r.tripId === null ? notCreated(ctx, 'trip_incomplete', r.text) : r.text;
+    if (r.tripId !== null) return r.text;
+    ctx.journalRefusal = 'trip_incomplete';
+    return notCreated(ctx, 'trip_incomplete', r.text);
   }
   // Пара коннекторов ChatGPT (search/fetch, ступень 2): не из реестра
   // Кузьмича, свои схемы и свой исполнитель (lib/mcp/connector-tools).
@@ -1885,8 +1897,9 @@ async function runPublicToolCore(call: PublicToolCall): Promise<PublicToolOutcom
       if (keyed) linkMinutes = keyed.minutesLeft;
       shown = `${text}\n\n${keyed?.repeated ? `${IDEMPOTENT_REPEAT_NOTE} ` : ''}${askHumanToSend(confirmUrl, linkMinutes)}`;
     }
-    if (ctx.wrongToolCode) {
-      logMcpToolCall({ tool: toolName, aliasKind: call.aliasKind, ok: false, errorKind: 'refused', errorCode: ctx.wrongToolCode, durationMs: Date.now() - startedAt, argKey: arg.key, argValue: arg.value, ip, userAgent, self });
+    const refusedCode = ctx.wrongToolCode ?? ctx.journalRefusal;
+    if (refusedCode) {
+      logMcpToolCall({ tool: toolName, aliasKind: call.aliasKind, ok: false, errorKind: 'refused', errorCode: refusedCode, durationMs: Date.now() - startedAt, argKey: arg.key, argValue: arg.value, ip, userAgent, self });
     } else {
       journalOk();
     }

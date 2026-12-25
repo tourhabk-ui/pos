@@ -47,6 +47,9 @@ describe('код причины: что годится в журнал', () => {
     expect(rejectReasonLabel('no_consent')).toBe('нет согласия человека на обработку данных');
     expect(rejectReasonLabel('invalid_args:tour')).toBe('не то в поле tour');
     expect(rejectReasonLabel('invalid_args')).toBe('не те поля запроса');
+    // Пустой вызов — своими словами, а не «не то в поле empty».
+    expect(rejectReasonLabel('invalid_args:empty')).toBe('вызов без аргументов');
+    expect(rejectReasonLabel('trip_incomplete')).toBe('поездка не собрана: не названа ни одна часть или её дата');
     expect(rejectReasonLabel('tour_lookup_failed')).toBe('данные не прочитались — сбой у нас');
     expect(rejectReasonLabel('date_closed_by_platform')).toBe('date_closed_by_platform');
     expect([rejectReasonLabel(null), rejectReasonLabel(undefined), rejectReasonLabel('')]).toEqual(['причина не записана', 'причина не записана', 'причина не записана']);
