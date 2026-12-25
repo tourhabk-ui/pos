@@ -160,6 +160,23 @@ curl -s https://vedarai.ru/api/mcp -H "$H" -H "$A" \
   -d '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_tours","arguments":{"activity_type":"volcanoes"}}}'
 ```
 
+### Agent Plugins v1: установка плагина одной командой
+
+В корне репозитория лежит манифест [`plugin.json`](./plugin.json) по спецификации [Agent Plugins 1.0.0](https://agent-plugins.org/schemas/1.0.0/plugin.schema.json). Рядом — [`mcp.json`](./mcp.json) того же формата: удалённый сервер `https://vedarai.ru/api/mcp`, транспорт `streamable-http`, без API-ключа. Навык — `skills/vedar-kamchatka/SKILL.md`. Манифесты для отдельных клиентов остаются на месте: `.claude-plugin/plugin.json`, `.cursor-plugin/plugin.json`, `gemini-extension.json`.
+
+Клиенты, которые ставят плагин из репозитория GitHub одной командой:
+
+```bash
+# Hermes Agent
+hermes plugins install tourhabk-ui/pos --enable
+# Antigravity CLI
+agy plugin install https://github.com/tourhabk-ui/pos
+```
+
+OpenClaw при установке из git сначала смотрит на манифесты отдельных клиентов (`.cursor-plugin/`, `.claude-plugin/`) и только потом на корневой `plugin.json`, поэтому этот репозиторий он читает как пакет Cursor или Claude, а не как Agent Plugins. Команды взяты из документации клиентов и живьём не проверялись.
+
+Плагин даёт агенту данные по Камчатке: предупреждения МЧС, статус вулканов, маршруты и их безопасность, погоду, туры местных операторов. Инструменты заявок не принимают оплату и не создают мгновенную бронь: заявку подтверждает сам турист на странице Ведара.
+
 ### Documentation
 
 - Developer documentation: [vedarai.ru/mcp](https://vedarai.ru/mcp) (canonical).
