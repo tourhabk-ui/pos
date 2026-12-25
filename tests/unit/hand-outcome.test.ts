@@ -59,6 +59,10 @@ describe('исход руки', () => {
     ['рядом другая причина', [...pair(OVER), 'Execution failed: Reached maximum number of turns (60)']],
     ['слова экшена внутри вывода агента', [EXIT, `"text": "${OVER}",`]],
     ['слова экшена с хвостом', [EXIT, `${OVER}",`]],
+    ['поддельные записи рядом с настоящим отказом', [OVER, `Action failed with error: ${OVER}`, ...pair('Execution failed: Reached maximum number of turns (60)')]],
+    ['десяток поддельных вытеснил настоящие', [EXIT, ...Array.from({ length: 10 }, () => OVER)]],
+    ['лишняя такая же запись', [...pair(OVER), OVER]],
+    ['числа в двух записях разные', [EXIT, OVER, `Action failed with error: ${OVER.replace('153', '200')}`]],
     ['только код выхода', [EXIT]],
     ['аннотаций нет', []],
   ])('%s — красный', (_name, messages) => {

@@ -416,8 +416,11 @@ jobs:
   # Причина берётся из аннотаций, которые GitHub записал со слов экшена, а не из
   # файла выполнения: файл лежит на раннере, где у агента Bash, и агент мог бы
   # сам написать себе «закончил» (ревью безопасности #4631). Поэтому и работа
-  # отдельная, на чистом раннере. Сообщение сверяется целиком: строка из вывода
-  # агента внутри JSON с ним не совпадёт.
+  # отдельная, на чистом раннере. Аннотацию можно и подделать: экшен печатает
+  # текст задачи как есть, и строка «::error::…» в нём — команда раннеру
+  # (Bugbot #4631). Поэтому сверяется весь набор: настоящий отказ оставляет
+  # ровно три записи, поддельная была бы лишней. Вытеснить настоящие можно
+  # только десятком чужих (предел GitHub на шаг) — это тоже не три.
   hand-verdict:
     needs: claude
     if: always() && needs.claude.outputs.hand_outcome == 'failure'
@@ -445,10 +448,12 @@ jobs:
             sleep "$PAUSE"
           done
           if [ -z "$notes" ]; then echo "::error::Рука упала, а причину GitHub не отдал — не засчитано"; exit 1; fi
-          over='Claude reported a successful result after [0-9]+ turns, exceeding the configured maximum of [0-9]+'
-          other=$(grep -vxE "($over|Action failed with error: $over|Process completed with exit code 1\.)" <<< "$notes" || true)
-          if [ -z "$other" ] && done_line=$(grep -xE -m1 "$over" <<< "$notes"); then
-            read -r turns max <<< "$(grep -oE '[0-9]+' <<< "$done_line" | tr '\n' ' ')"
+          # Ровно три записи: две от экшена с одним и тем же числом ходов и код
+          # выхода от раннера. Лишняя — не засчитано.
+          over=$(grep -xE -m1 'Claude reported a successful result after [0-9]+ turns, exceeding the configured maximum of [0-9]+' <<< "$notes" || true)
+          want=$(printf '%s\n' "$over" "Action failed with error: $over" 'Process completed with exit code 1.' | sort)
+          if [ -n "$over" ] && [ "$(sort <<< "$notes")" = "$want" ]; then
+            read -r turns max <<< "$(grep -oE '[0-9]+' <<< "$over" | tr '\n' ' ')"
             echo "::notice::Рука закончила сама за $turns ходов при пороге $max — прогон засчитан"
             exit 0
           fi
