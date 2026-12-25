@@ -166,4 +166,20 @@ describe('пост с пожеланием сверху и предупрежд�
     expect(isWellWishPost('В связи с наступающими праздниками изменён график приёма')).toBe(false);
     expect(isWellWishPost('Впереди небезопасные выходные на реках')).toBe(false);
   });
+
+  it('приветствие и «дорогие» перед пожеланием его не прячут', () => {
+    for (const head of ['Доброе утро!', 'Дорогие друзья!', 'Доброе утро, Камчатка!\n']) {
+      const wish = `${head} Желаем вам, дорогие камчатцы, безопасных выходных`;
+      expect(isWellWishPost(wish), wish).toBe(true);
+      expect(classify('', `${wish}\nВ горах края лавинная опасность до 29 декабря`)?.title, wish)
+        .toBe('В горах края лавинная опасность до 29 декабря');
+    }
+  });
+
+  it('короткая тревога после обращения приветствием не считается', () => {
+    const t = `Друзья, сошла лавина! ${WISH}`;
+    expect(isWellWishPost(t)).toBe(false);
+    expect(titleFromText(t).toLowerCase()).toContain('лавина');
+    expect(isWellWishPost('Желаем безопасных выходных на дорогах')).toBe(false);
+  });
 });

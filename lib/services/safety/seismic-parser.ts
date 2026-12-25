@@ -1910,7 +1910,7 @@ export function titleFromText(text: string): string {
   const body = withoutLeadingWishes(text);
   const raw = cleanPostText(body);
   const noGreeting = stripGreeting(raw).trim();
-  const clean = noGreeting.length >= 10 ? noGreeting : raw;
+  const clean = noGreeting.length >= 10 && !isWellWishPost(noGreeting) ? noGreeting : raw;
   const sentence = (sentencesOf(clean)[0] ?? clean).replace(/[.!?]+$/u, '').trim();
   const first = headingLine(body) ?? (sentence.length >= 10 ? sentence : clean);
   if (first.length <= ALERT_TITLE_MAX) return first;
@@ -2825,7 +2825,7 @@ const WELL_WISH_RE = /(?:^|[^\p{L}])жела(?:ют|ем|ю)\s+(?:тебе|ва�
  * Слово, с которым фраза — уже не чистое пожелание. «Опасн» без границы съело
  * бы «безопасных» — отсюда `(?<!без)`, «дорог» — «дорогие».
  */
-const WISH_HAZARD_RE = /лавин|ураган|смерч|шторм|циклон|павод|половод|подтоп|ливн|метел|голол[её]д|снегопад|пожар|вулкан|цунами|тайфун|пепел|пепл|переправ|наводнен|мороз|гроз[аыуе]|туман|землетряс|оползн|обвал|камнепад|медвед|сгонно|нагонн|предупрежд|сильный\s+ветер|не\s+выход|не\s+выезж|тонк[а-яё]*\s+л[её]д|(?<!без)опасн|(?:^|[^\p{L}])(?:проезд|движени[еяю]|автодорог|дорог[аеиу]|трасс[аыеу]|маршрут|закрыт|ограничен|перекрыт)/iu;
+const WISH_HAZARD_RE = /лавин|ураган|смерч|шторм|циклон|павод|половод|подтоп|ливн|метел|голол[её]д|снегопад|пожар|вулкан|цунами|тайфун|пепел|пепл|переправ|наводнен|мороз|гроз[аыуе]|туман|землетряс|оползн|обвал|камнепад|медвед|сгонно|нагонн|предупрежд|сильный\s+ветер|не\s+выход|не\s+выезж|тонк[а-яё]*\s+л[её]д|(?<!без)опасн|(?:^|[^\p{L}])(?:проезд|движени[еяю]|автодорог|дорог(?:[аеиу]|ой|ам|ами|ах)?(?![а-яё])|трасс[аыеу]|маршрут|закрыт|ограничен|перекрыт)/iu;
 
 /** Одна фраза — пожелание, без предупреждения внутри неё. */
 function isWishSentence(sentence: string): boolean {
@@ -2844,20 +2844,35 @@ function phrasesOf(text: string): string[] {
   return text.split(/\r?\n/).flatMap((l) => sentencesOf(l.trim())).filter((s) => /\p{L}/u.test(s));
 }
 
-/** Весь текст — пожелание: ни одной другой фразы в нём нет. */
-export function isWellWishPost(text: string): boolean {
-  const phrases = phrasesOf(text);
-  return phrases.length > 0 && phrases.every(isWishSentence);
+/** Приветствие без сообщения рядом с пожеланием: «Доброе утро!», «Дорогие друзья!». */
+function isBareGreeting(sentence: string): boolean {
+  return greetingOnlyLine(cleanPostText(sentence).replace(/^дорогие\s+/iu, ''))
+    && !WISH_HAZARD_RE.test(sentence.toLowerCase().replace(/ё/g, 'е'))
+    && classifyMchsItem('', sentence, sentence, new Date().toUTCString(), '') === null;
 }
 
-/** Текст без ведущих пожеланий; кроме них ничего нет — текст как был. */
+/** Весь текст — пожелание: кроме него и приветствия ни одной фразы в нём нет. */
+export function isWellWishPost(text: string): boolean {
+  const phrases = phrasesOf(text);
+  return phrases.some(isWishSentence) && phrases.every((s) => isWishSentence(s) || isBareGreeting(s));
+}
+
+/**
+ * Текст без ведущих пожеланий и приветствий при них. Пожелания в начале нет
+ * или кроме него ничего нет — текст как был.
+ */
 function withoutLeadingWishes(text: string): string {
   const lines = text.split(/\r?\n/);
+  let wished = false;
   for (let i = 0; i < lines.length; i++) {
     const phrases = sentencesOf(lines[i].trim()).filter((s) => /\p{L}/u.test(s));
-    const kept = phrases.findIndex((s) => !isWishSentence(s));
-    if (kept === -1) continue;
-    if (i === 0 && kept === 0) return text;
+    let kept = 0;
+    for (; kept < phrases.length; kept++) {
+      if (isWishSentence(phrases[kept])) wished = true;
+      else if (!isBareGreeting(phrases[kept])) break;
+    }
+    if (kept === phrases.length) continue;
+    if (!wished) return text;
     return [kept === 0 ? lines[i] : phrases.slice(kept).join(' '), ...lines.slice(i + 1)].join('\n');
   }
   return text;
