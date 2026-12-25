@@ -91,6 +91,12 @@ export const GATE_BROKEN_STREAK = 3;
  */
 export const NO_SUCCESS_CODE = 'no_success_in_history';
 
+/**
+ * Код «последние успешные прогоны руки пустые» (`pulse-github.ts`): агент в них
+ * не начинал (сработал суточный предел), а был ли успех раньше — не проверено.
+ */
+export const HAND_RUNS_EMPTY_CODE = 'hand_runs_empty';
+
 const TITLES: Readonly<Record<LoopStepKey, string>> = Object.freeze({
   sees: 'Видит',
   files: 'Заводит дело',
@@ -135,6 +141,9 @@ function takesStep(i: LoopInput): Judged {
   const d = i.hand_days;
   const f = i.hand_failed;
   if ('code' in d) {
+    if (d.code === HAND_RUNS_EMPTY_CODE) {
+      return { state: 'unknown', words: 'в последних успешных запусках руки агент не начинал работу; был ли успех раньше — не проверено' };
+    }
     return d.code === NO_SUCCESS_CODE
       ? { state: 'broken', words: 'успешных запусков руки нет в истории' }
       : { state: 'unknown', words: `запуски руки не прочитаны (${d.code})` };

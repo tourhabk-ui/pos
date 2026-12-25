@@ -15,6 +15,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { load } from 'js-yaml';
 
 const ghFetch = vi.fn();
 vi.mock('@/lib/agents/evo/github-fetch', () => ({
@@ -22,6 +23,9 @@ vi.mock('@/lib/agents/evo/github-fetch', () => ({
 }));
 
 import {
+  HAND_RUNS_CHECKED,
+  HAND_STEP,
+  HAND_WORKFLOW,
   PULSE_GITHUB_CACHE_MS,
   daysSinceSuccess,
   failuresNotPush,
@@ -42,7 +46,7 @@ const codeOf = (fn: () => unknown): string | null => {
   try { fn(); return null; } catch (e) { return (e as { code?: string }).code ?? 'бросило без кода'; }
 };
 
-const ok = (runs: Array<{ event: string; updated_at: string }>, total = runs.length) => ({ total_count: total, workflow_runs: runs });
+const ok = (runs: Array<{ id?: number; event: string; updated_at: string }>, total = runs.length) => ({ total_count: total, workflow_runs: runs });
 
 beforeEach(() => {
   ghFetch.mockReset();
@@ -134,33 +138,41 @@ describe('ждёт владельца', () => {
   });
 });
 
+const jobsWith = (conclusion: string) => ({ total_count: 2, jobs: [
+  { name: 'claude', steps: [{ name: 'Суточный предел запусков руки', conclusion: 'success' }, { name: HAND_STEP, conclusion }] },
+  { name: 'usage-books', steps: [] },
+] });
+const worked = jobsWith('success');
+const capped = jobsWith('skipped');
+
 /** Ответы GitHub по адресу; в них есть логины и заголовки — наружу они не должны уйти. */
-function github(over: Partial<Record<'runsOk' | 'runsFailed' | 'pulls' | 'issues' | 'gate', () => Promise<Response>>> = {}) {
+function github(over: Partial<Record<'runsOk' | 'runsFailed' | 'pulls' | 'issues' | 'gate' | 'jobs', (url: string) => Promise<Response>>> = {}) {
   ghFetch.mockImplementation(async (url: string) => {
+    if (url.includes('/jobs?')) return over.jobs ? over.jobs(url) : json(worked);
     if (url.includes('/runs?status=completed')) {
-      return over.gate ? over.gate() : json({ total_count: 2500, workflow_runs: [{ conclusion: 'success' }, { conclusion: 'startup_failure' }] });
+      return over.gate ? over.gate(url) : json({ total_count: 2500, workflow_runs: [{ conclusion: 'success' }, { conclusion: 'startup_failure' }] });
     }
     if (url.includes('/runs?status=success')) {
-      return over.runsOk ? over.runsOk() : json(ok([{ event: 'issues', updated_at: ago(2) }], 9));
+      return over.runsOk ? over.runsOk(url) : json(ok([{ id: 1, event: 'issues', updated_at: ago(2) }], 9));
     }
     if (url.includes('/runs?status=failure')) {
-      return over.runsFailed ? over.runsFailed() : json({ total_count: 1, workflow_runs: [{ event: 'issues', actor: { login: 'login-v-otvete' } }] });
+      return over.runsFailed ? over.runsFailed(url) : json({ total_count: 1, workflow_runs: [{ event: 'issues', actor: { login: 'login-v-otvete' } }] });
     }
     if (url.includes('/pulls?')) {
-      return over.pulls ? over.pulls() : json([{ user: { type: 'User', login: 'login-v-otvete' }, draft: false, created_at: ago(4), title: 'Заголовок из GitHub' }]);
+      return over.pulls ? over.pulls(url) : json([{ user: { type: 'User', login: 'login-v-otvete' }, draft: false, created_at: ago(4), title: 'Заголовок из GitHub' }]);
     }
     if (url.includes('/issues?')) {
-      return over.issues ? over.issues() : json([{ labels: [{ name: 'needs-owner' }], created_at: ago(9), title: 'Заголовок из GitHub', body: 'текст задачи' }]);
+      return over.issues ? over.issues(url) : json([{ labels: [{ name: 'needs-owner' }], created_at: ago(9), title: 'Заголовок из GitHub', body: 'текст задачи' }]);
     }
     return json({ message: 'Not Found' }, 404);
   });
 }
 
 describe('чтение из GitHub', () => {
-  it('семь запросов к репозиторию, с заголовком API и тайм-аутом; наружу — только числа', async () => {
+  it('восемь запросов к репозиторию, с заголовком API и тайм-аутом; наружу — только числа', async () => {
     github();
     const r = await fetchPulseGitHub(NOW);
-    expect(ghFetch).toHaveBeenCalledTimes(7);
+    expect(ghFetch).toHaveBeenCalledTimes(8);
     for (const [url, init] of ghFetch.mock.calls as Array<[string, RequestInit]>) {
       expect(url.startsWith('https://api.github.com/repos/tourhabk-ui/pos/')).toBe(true);
       expect(new Headers(init.headers).get('Accept')).toBe('application/vnd.github+json');
@@ -205,7 +217,7 @@ describe('чтение из GitHub', () => {
         return json(page === 1 ? page1 : page === 2 ? page2 : []);
       }
       if (url.includes('/pulls?')) return json([]);
-      if (url.includes('/runs?status=success')) return json(ok([{ event: 'issues', updated_at: ago(2) }], 9));
+      if (url.includes('/runs?status=success')) return json(ok([{ id: 1, event: 'issues', updated_at: ago(2) }], 9));
       return json({ total_count: 0, workflow_runs: [] });
     });
     const r = await fetchPulseGitHub(NOW);
@@ -220,7 +232,7 @@ describe('чтение из GitHub', () => {
     ghFetch.mockImplementation(async (url: string) => {
       if (url.includes('/issues?')) return json(full);
       if (url.includes('/pulls?')) return json([]);
-      if (url.includes('/runs?status=success')) return json(ok([{ event: 'issues', updated_at: ago(2) }], 9));
+      if (url.includes('/runs?status=success')) return json(ok([{ id: 1, event: 'issues', updated_at: ago(2) }], 9));
       return json({ total_count: 0, workflow_runs: [] });
     });
     const r = await fetchPulseGitHub(NOW);
@@ -246,12 +258,12 @@ describe('чтение из GitHub', () => {
     expect(PULSE_GITHUB_CACHE_MS).toBe(30 * 60_000);
     github({ pulls: async () => json({}, 403) });
     await readPulseGitHub(NOW);
-    expect(ghFetch).toHaveBeenCalledTimes(7);
+    expect(ghFetch).toHaveBeenCalledTimes(8);
     const again = await readPulseGitHub(NOW + 29 * 60_000);
     expect(again.owner_github).toEqual({ code: 'github_http_403' });
-    expect(ghFetch).toHaveBeenCalledTimes(7);
+    expect(ghFetch).toHaveBeenCalledTimes(8);
     await readPulseGitHub(NOW + 30 * 60_000);
-    expect(ghFetch).toHaveBeenCalledTimes(14);
+    expect(ghFetch).toHaveBeenCalledTimes(16);
   });
 
   it('модуль не берёт пишущий токен (запрет)', () => {
@@ -307,5 +319,62 @@ describe('числа петли самоулучшения', () => {
     expect(r.loop.triage_days).toEqual({ code: 'no_success_in_history' });
     expect(r.loop.hand_failed).toEqual({ n: 1 });
     expect(r.loop.gate).toEqual({ streak: 0, read: 2 });
+  });
+});
+
+describe('успех руки — только запуск, где агент работал (25.12)', () => {
+  /** Успешные прогоны руки с номерами; у ночного разбора — свой успех вчера. */
+  const history = (runs: Array<{ id: number; event: string; updated_at: string }>, total = runs.length) => async (url: string) =>
+    json(url.includes(`/${HAND_WORKFLOW}/`) ? ok(runs, total) : ok([{ id: 900, event: 'schedule', updated_at: ago(1) }]));
+  const jobsCalls = () => ghFetch.mock.calls.map((c) => String(c[0])).filter((u) => u.includes('/jobs?'));
+
+  it('прогоны, остановленные суточным пределом, не в счёт: дни считаются от настоящего', async () => {
+    github({
+      runsOk: history([
+        { id: 11, event: 'issues', updated_at: ago(2) },
+        { id: 12, event: 'issue_comment', updated_at: ago(3) },
+        { id: 13, event: 'issues', updated_at: ago(39) },
+      ], 89),
+      jobs: async (url) => json(url.includes('/runs/13/') ? worked : capped),
+    });
+    const r = await fetchPulseGitHub(NOW);
+    expect(r.loop.hand_days).toEqual({ n: 39 });
+    expect(r.hands).toMatchObject({ value: { primary: 39 } });
+    // Ночной разбор по шагам не проверяется — у него предела запусков нет.
+    expect(r.loop.triage_days).toEqual({ n: 1 });
+    expect(jobsCalls()).toHaveLength(3);
+  });
+
+  it('все проверенные пустые, история длиннее — «не прочитано» со словами, дальше не спрашиваем', async () => {
+    github({
+      runsOk: history(Array.from({ length: 20 }, (_, i) => ({ id: i + 1, event: 'issues', updated_at: ago(i) })), 89),
+      jobs: async () => json(capped),
+    });
+    const r = await fetchPulseGitHub(NOW);
+    expect(r.loop.hand_days).toEqual({ code: 'hand_runs_empty' });
+    expect(jobsCalls()).toHaveLength(HAND_RUNS_CHECKED);
+    expect(failureWords('hand_runs_empty')).not.toMatch(/^не прочитан \(/);
+  });
+
+  it('вся история — пустые прогоны: успешных запусков нет, шаг разорван', async () => {
+    github({ runsOk: history([{ id: 1, event: 'issues', updated_at: ago(0) }]), jobs: async () => json(capped) });
+    expect((await fetchPulseGitHub(NOW)).loop.hand_days).toEqual({ code: 'no_success_in_history' });
+  });
+
+  it('шаги не прочитались — код отказа, а не «успех 2 дня назад»; остальное цело', async () => {
+    github({ jobs: async () => json({ message: 'rate limit' }, 403) });
+    const r = await fetchPulseGitHub(NOW);
+    expect(r.loop.hand_days).toEqual({ code: 'github_http_403' });
+    expect(r.loop.triage_days).toEqual({ n: 2 });
+    expect(r.loop.hand_failed).toEqual({ n: 1 });
+  });
+
+  it('шаг с этим именем есть в claude.yml, и запускает он агента', () => {
+    const doc = load(readFileSync(join(process.cwd(), '.github/workflows', HAND_WORKFLOW), 'utf-8')) as {
+      jobs: Record<string, { steps?: Array<{ name?: string; uses?: string }> }>;
+    };
+    const steps = Object.values(doc.jobs).flatMap((j) => j.steps ?? []).filter((s) => s.name === HAND_STEP);
+    expect(steps).toHaveLength(1);
+    expect(steps[0].uses).toMatch(/^anthropics\/claude-code-action@/);
   });
 });

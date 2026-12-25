@@ -52,6 +52,13 @@ const agentWorkflows = readdirSync(WF_DIR)
   .filter((w) => w.src.includes('anthropics/claude-code-action'))
   .map((w) => ({ ...w, steps: agentSteps(w.src) }));
 
+/**
+ * Предел потолка: сотня ходов, а у руки — 120 (слово владельца 25.12 «1 да»:
+ * на 60 шесть прогонов подряд оборвались, не открыв PR).
+ */
+const TURNS_LIMIT: Readonly<Record<string, number>> = { 'claude.yml': 120 };
+const turnsLimit = (name: string) => TURNS_LIMIT[name] ?? 100;
+
 /** Все значения `--max-turns` в аргументах запуска шага. */
 const turnsArgs = (step: AgentStep) =>
   [...(step.with?.claude_args ?? '').matchAll(/--max-turns\s+(\S+)/g)].map((m) => m[1]);
@@ -82,7 +89,7 @@ describe('агентские прогоны: цена названа, а не д
         expect(turns, 'нет --max-turns или он задан не один раз').toHaveLength(1);
         // Потолок — граница на случай закружившегося агента, а не бюджет,
         // который надо освоить. Сотня ходов — это уже не граница.
-        expect(Number(turns[0]), 'потолок не число или выше сотни ходов').toBeLessThanOrEqual(100);
+        expect(Number(turns[0]), 'потолок не число или выше разрешённого').toBeLessThanOrEqual(turnsLimit(name));
       }
     });
 
