@@ -29,7 +29,7 @@ export interface McpConnectOption {
   id:
     | 'cursor' | 'vscode' | 'trae_cn' | 'trae' | 'chatbox'
     | 'claude_ai' | 'chatgpt' | 'gemini_app' | 'mistral'
-    | 'claude_code' | 'gemini_cli' | 'qwen_code' | 'codebuddy' | 'devin_desktop'
+    | 'claude_code' | 'gemini_cli' | 'qwen_code' | 'codebuddy' | 'devin_desktop' | 'openclaw' | 'hermes'
     | 'cline' | 'kilo' | 'zed' | 'goose' | 'cherry_studio' | 'deepseek_harness'
     | 'qwen_chat' | 'kimi' | 'grok' | 'coze' | 'zhipu_glm' | 'gemini_settings' | 'json';
   /** Клиент, как его называет человек. */
@@ -230,6 +230,25 @@ export const MCP_CONNECT_OPTIONS: readonly McpConnectOption[] = [
     label: 'Команда для Devin Desktop (бывший Windsurf)',
     value: `devin mcp add -s user ${MCP_SERVER_KEY} ${MCP_ENDPOINT}`,
     note: 'Живьём не проверено. Устаревший агент Cascade, если включён, ждёт в mcp_config.json поле serverUrl.',
+  },
+  {
+    // OpenClaw: docs/cli/mcp/registry.md репозитория openclaw/openclaw, 25.12.
+    id: 'openclaw',
+    client: 'OpenClaw',
+    kind: 'command',
+    label: 'Команда для OpenClaw',
+    value: `openclaw mcp add ${MCP_SERVER_KEY} --url ${MCP_ENDPOINT} --transport streamable-http`,
+    note: 'По документации OpenClaw, живьём не проверен. Если Gateway запущен, добавьте в конец --no-probe: без него команда при работающем Gateway не выполнится.',
+  },
+  {
+    // Hermes Agent: разбор аргументов hermes_cli/subcommands/mcp.py и
+    // cmd_mcp_add репозитория NousResearch/hermes-agent, 25.12.
+    id: 'hermes',
+    client: 'Hermes Agent',
+    kind: 'command',
+    label: 'Команда для Hermes Agent',
+    value: `hermes mcp add ${MCP_SERVER_KEY} --url ${MCP_ENDPOINT}`,
+    note: 'По исходникам Hermes, живьём не проверен. Команда подключается к серверу и предлагает выбрать инструменты.',
   },
   {
     // Cline: без type запись уходит в legacy SSE (docs.cline.bot, 16.10).

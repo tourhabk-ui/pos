@@ -21,6 +21,23 @@ B2C/B2B платформа: туристы ищут маршруты и брон
 
 В каталогах: официальный реестр MCP — `ru.vedarai/mcp` (манифест публикации — `server.json`), Glama — `glama.json`, запись сервера [![tourhabk-ui/pos MCP server](https://glama.ai/mcp/servers/tourhabk-ui/pos/badges/score.svg)](https://glama.ai/mcp/servers/tourhabk-ui/pos). Smithery 31.10.2026 закрыл публикации (карточка `tourhabk/vedar` — 404), поэтому в живом списке его нет. Идентификаторы — в `lib/mcp/catalogs.ts`; их же отдают манифест, `/llms.txt` и `/mcp`. Карточка сервера по расширению MCP Server Card — [/api/mcp/server-card](https://vedarai.ru/api/mcp/server-card), каталог домена AI Catalog — [/.well-known/ai-catalog.json](https://vedarai.ru/.well-known/ai-catalog.json) (`lib/mcp/server-card.ts`). Тот же агент по A2A: визитки [/.well-known/agent-card.json](https://vedarai.ru/.well-known/agent-card.json) (1.0) и [/.well-known/agent.json](https://vedarai.ru/.well-known/agent.json) (0.3), вход `/api/a2a`. Запись в реестре [a2a-registry.org](https://www.a2a-registry.org/agent/ru.vedarai.___vedar_kamchatka) — `ru.vedarai.___vedar_kamchatka`, страница прочитана открытой 14.11 («DNS Verified»). В другой реестр, A2A Registry (a2aregistry.org), 12.10 подана заявка `538d68a1-16a1-4e55-af5a-8d672b6f1ac7`, статус при подаче — «на проверке»; что запись там опубликована, Ведар не утверждает (`lib/a2a/catalogs.ts`). Для агентов без MCP и A2A (GPT Actions, Copilot Studio, OpenAPI-наборы) — описание OpenAPI 3.1 [/openapi.json](https://vedarai.ru/openapi.json) и каталог API по RFC 9727 [/.well-known/api-catalog](https://vedarai.ru/.well-known/api-catalog) (`lib/api/openapi.ts`).
 
+### Подключить одной командой
+
+Ключ не нужен. Команды для остальных клиентов — на [vedarai.ru/mcp](https://vedarai.ru/mcp).
+
+```bash
+claude mcp add --transport http vedar https://vedarai.ru/api/mcp                       # Claude Code
+gemini mcp add --transport http -s user vedar https://vedarai.ru/api/mcp               # Gemini CLI
+openclaw mcp add vedar --url https://vedarai.ru/api/mcp --transport streamable-http    # OpenClaw
+hermes mcp add vedar --url https://vedarai.ru/api/mcp                                  # Hermes Agent
+```
+
+Команды OpenClaw и Hermes взяты из их документации и исходников, живьём не проверены. При работающем Gateway OpenClaw требует `--no-probe` в конце команды.
+
+Для клиентов, которые читают формат [Agent Plugins 1.0.0](https://github.com/agentplugins/agent-plugins-spec), в корне лежат `plugin.json` и `mcp.json`.
+
+Заявка через MCP — не бронь: агент получает ссылку, турист сам проверяет и отправляет заявку на странице Ведара, подтверждает её человек. Мгновенной брони и оплаты через MCP нет.
+
 ### Пример живой сессии MCP
 
 Три вызова к `https://vedarai.ru/api/mcp` без ключа (JSON-RPC 2.0 поверх HTTP POST):

@@ -37,14 +37,14 @@ describe('варианты подключения — все на один ад�
     expect(MCP_ENDPOINT).toBe(`${CANONICAL_BASE_URL}/api/mcp`);
   });
 
-  it('двадцать шесть вариантов: пять ссылок, пять команд, шесть чатов шагами, JSON и YAML конфигов', () => {
+  it('варианты поимённо: пять ссылок, семь команд, шесть чатов шагами, JSON и YAML конфигов', () => {
     expect(MCP_CONNECT_OPTIONS.map((o) => o.id).sort()).toEqual([
       'chatbox', 'chatgpt', 'cherry_studio', 'claude_ai', 'claude_code', 'cline', 'codebuddy', 'coze', 'cursor',
-      'deepseek_harness', 'devin_desktop', 'gemini_app', 'gemini_cli', 'gemini_settings', 'goose', 'grok', 'json', 'kilo', 'kimi', 'mistral',
+      'deepseek_harness', 'devin_desktop', 'gemini_app', 'gemini_cli', 'gemini_settings', 'goose', 'grok', 'hermes', 'json', 'kilo', 'kimi', 'mistral', 'openclaw',
       'qwen_chat', 'qwen_code', 'trae', 'trae_cn', 'vscode', 'zed', 'zhipu_glm',
     ]);
     expect(MCP_CONNECT_OPTIONS.filter((o) => o.kind === 'command').map((o) => o.id).sort())
-      .toEqual(['claude_code', 'codebuddy', 'devin_desktop', 'gemini_cli', 'qwen_code']);
+      .toEqual(['claude_code', 'codebuddy', 'devin_desktop', 'gemini_cli', 'hermes', 'openclaw', 'qwen_code']);
     expect(MCP_CONNECT_OPTIONS.filter((o) => o.kind === 'link').map((o) => o.id).sort()).toEqual(['chatbox', 'cursor', 'trae', 'trae_cn', 'vscode']);
     expect(MCP_CONNECT_OPTIONS.filter((o) => o.kind === 'steps').map((o) => o.id).sort()).toEqual(['chatgpt', 'claude_ai', 'coze', 'gemini_app', 'grok', 'kimi', 'mistral']);
     expect(new Set(MCP_CONNECT_OPTIONS.map((o) => o.id)).size).toBe(MCP_CONNECT_OPTIONS.length);
@@ -76,15 +76,17 @@ describe('варианты подключения — все на один ад�
     expect(g.value).not.toMatch(/^\s*url:/m);
   });
 
-  it('команды Gemini CLI, CodeBuddy и Devin — HTTP-транспорт и scope пользователя', () => {
+  it('команды Gemini CLI, CodeBuddy, Devin, OpenClaw и Hermes — по документации клиента', () => {
     const v = (id: string) => MCP_CONNECT_OPTIONS.find((o) => o.id === id)!.value;
     expect(v('gemini_cli')).toBe(`gemini mcp add --transport http -s user ${MCP_SERVER_KEY} ${MCP_ENDPOINT}`);
     expect(v('codebuddy')).toBe(`codebuddy mcp add --scope user --transport http ${MCP_SERVER_KEY} ${MCP_ENDPOINT}`);
     expect(v('devin_desktop')).toBe(`devin mcp add -s user ${MCP_SERVER_KEY} ${MCP_ENDPOINT}`);
+    expect(v('openclaw')).toBe(`openclaw mcp add ${MCP_SERVER_KEY} --url ${MCP_ENDPOINT} --transport streamable-http`);
+    expect(v('hermes')).toBe(`hermes mcp add ${MCP_SERVER_KEY} --url ${MCP_ENDPOINT}`);
   });
 
-  it('непроверенное названо: Devin, Trae и ChatGPT несут оговорку', () => {
-    for (const id of ['devin_desktop', 'trae', 'trae_cn', 'chatgpt', 'gemini_app']) {
+  it('непроверенное названо: Devin, Trae, ChatGPT, OpenClaw и Hermes несут оговорку', () => {
+    for (const id of ['devin_desktop', 'trae', 'trae_cn', 'chatgpt', 'gemini_app', 'openclaw', 'hermes']) {
       const o = MCP_CONNECT_OPTIONS.find((x) => x.id === id)!;
       expect(o.note, id).toMatch(/не проверен|не полностью|не говорит/);
     }
