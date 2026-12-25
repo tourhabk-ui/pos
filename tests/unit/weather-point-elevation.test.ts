@@ -87,7 +87,7 @@ describe('город — центром города', () => {
 
   it('точное имя места — первым, а не самое короткое со словом', () => {
     const src = readFileSync('lib/kuzmich/weather-tool.ts', 'utf8');
-    expect(src).toMatch(/ORDER BY \(lower\(name\) = lower\(\$2\)\) DESC, length\(name\) ASC/);
+    expect(src).toContain("ORDER BY (lower(${yoFoldedSql('name')}) = lower($2)) DESC, length(name) ASC");
   });
 });
 

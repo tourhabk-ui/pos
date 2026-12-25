@@ -31,8 +31,8 @@ describe('поиск места — по названию ИЛИ псевдон�
   it('одни слова и плейсхолдеры на обе ветки', () => {
     const m = placeNameOrAliasSearchSql('p', 'Ключевской вулкан', 1);
     expect(m.params).toEqual(['%ключевской%', '%вулкан%']);
-    expect(m.clause).toContain('p.name ILIKE $1 AND p.name ILIKE $2');
-    expect(m.clause).toContain('EXISTS (SELECT 1 FROM place_aliases pa WHERE pa.place_id = p.id::text AND (pa.alias ILIKE $1 AND pa.alias ILIKE $2))');
+    expect(m.clause).toContain("translate(p.name, 'Ёё', 'Ее') ILIKE $1 AND translate(p.name, 'Ёё', 'Ее') ILIKE $2");
+    expect(m.clause).toContain('EXISTS (SELECT 1 FROM place_aliases pa WHERE pa.place_id = p.id::text AND (translate(pa.alias, \'Ёё\', \'Ее\') ILIKE $1 AND translate(pa.alias, \'Ёё\', \'Ее\') ILIKE $2))');
   });
 
   it('страж, ссылка стража и get_place_info ищут через псевдонимы', () => {
