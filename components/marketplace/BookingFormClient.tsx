@@ -3,7 +3,7 @@
 import { parseRequestPrefill } from '@/lib/booking/request-prefill';
 import { GUEST_EMAIL_REQUIRED_MESSAGE } from '@/lib/bookings/guest-contact';
 import { useEffect, useRef, useState } from 'react';
-import { normalizePriceUnit } from '@/lib/tours/booking-total';
+import { bookingTotal, normalizePriceUnit } from '@/lib/tours/booking-total';
 import { useRouter } from 'next/navigation';
 import { chipLabel, dateCardLabel } from '@/lib/tours/compact-dates';
 import { appendDatesToSpecialRequests, computeMultiDateTotal, formatDatesSummary, pluralRu } from '@/lib/tours/multi-dates';
@@ -324,7 +324,9 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
   // Та же функция, что считает сумму заявки на сервере (reserve.ts): сумма
   // на экране и в заявке совпадают, и тур «за группу» не множится на людей.
   // При мультивыборе «за чел./день» (слово владельца 25.12) суммирует выбранные дни.
-  const { total: totalPrice, struckTotal, effectiveDays: days } = computeMultiDateTotal({
+  const basePriceTotal = bookingTotal({ basePrice, priceUnit, participants, duration });
+  const singleStruckTotal = priced.status === 'checked' && priced.baseTotal > priced.total ? priced.baseTotal : null;
+  const multiCalc = computeMultiDateTotal({
     basePrice,
     priceUnit,
     participants,
@@ -332,6 +334,13 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
     selectedDatesCount: activeDates.length,
     priced,
   });
+  const days = multiCalc.effectiveDays;
+  const totalPrice = activeDates.length >= 2 && unit === 'per_day_per_person'
+    ? multiCalc.total
+    : (priced.status === 'checked' ? priced.total : basePriceTotal);
+  const struckTotal = activeDates.length >= 2 && unit === 'per_day_per_person'
+    ? multiCalc.struckTotal
+    : singleStruckTotal;
 
   // Человек начал править — прежний отказ больше не про то, что на экране.
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
