@@ -5,8 +5,9 @@
  * «Как добраться». Правила взяты у мест (lib/search/places-facets), с
  * поправкой на маршрут:
  *   - маршрут — это путь, по которому идут сами, поэтому «Сам, без тура» —
- *     любой маршрут, кроме закрытого и кроме тех, где описание говорит
- *     «только с гидом» / «только на вертолёте»;
+ *     маршрут, кроме закрытого, экстремального, похода 4–6 категории и тех,
+ *     где описание говорит «только с гидом» / «только на вертолёте». Описания
+ *     нет — не знаем, и в отбор маршрут не попадает (§4.0, 25.12);
  *   - «С детьми» — как у мест: не сложный и не экстремальный, без запретов
  *     для детей, лёгкий или с упоминанием детей/семьи;
  *   - «Как добраться» — по описанию маршрута, теми же выражениями, что у мест.
@@ -16,6 +17,7 @@
  * Сырого размера группы здесь нет и в ответе каталога он не появляется.
  */
 import {
+  KIDS_INCLUDE_RE,
   placeAccessModes,
   PLACE_ACCESS_OPTIONS,
   type PlaceAccessMode,
@@ -23,6 +25,7 @@ import {
 import { placeClosure, routeClosure } from '@/lib/routes/closures';
 
 export interface RoutePartyItem {
+  title?: string | null;
   description?: string | null;
   difficulty?: string | null;
   isOpen?: boolean | null;
@@ -49,8 +52,18 @@ const GUIDED_OR_HELI_ONLY_RE =
 const KIDS_EXCLUDE_RE =
   /без\s+детей|не\s+(?:подходит\s+)?для\s+детей|детям\s+запрещ|опасно\s+для\s+детей|\b18\+/i;
 
-const KIDS_INCLUDE_RE =
-  /дет[ьиейя]|реб[её]н|семейн|с\s+детьми|для\s+всей\s+семьи/i;
+/**
+ * Поход 4–6 категории сложности — спортивный, для подготовленной группы.
+ * Записи одной и той же категории: «5 категории», «5-й категории», «5Б»,
+ * «V категории», «пятой категории», «5 к.с.», «категория сложности 5».
+ * «Категория 4х4» — про машину, не про поход.
+ */
+const SPORT_GRADE = '(?:[4-6]\\s*[абab]?|IV|VI?|четв[её]рт[а-яё]*|пят(?:ой|ая|ую)|шест(?:ой|ая|ую))';
+const SPORT_CATEGORY_RE = new RegExp(
+  `(?:^|[^0-9a-zа-яё])${SPORT_GRADE}(?:\\s*-?\\s*(?:й|ой|ая|я))?\\s*(?:категори|к\\s*[./]\\s*с(?![а-яё]))`
+  + `|(?:категори[а-яё]*|к\\s*[./]\\s*с\\.?)\\s*(?:сложности)?\\s*[:—–-]?\\s*(?:(?:[1-3]\\s*[абab]?|I{1,3})\\s*[—–-]\\s*)?${SPORT_GRADE}(?![0-9a-zа-яё×])`,
+  'i',
+);
 
 const ACCESS_VALUES = new Set<string>(PLACE_ACCESS_OPTIONS.map((o) => o.value));
 
@@ -66,6 +79,10 @@ export function isRouteClosed(item: Pick<RoutePartyItem, 'isOpen' | 'urlSlug' | 
 export function isRouteSelfGuided(item: RoutePartyItem): boolean {
   if (isRouteClosed(item)) return false;
   const text = [item.accessInfo ?? '', item.description ?? ''].join(' ');
+  if (!text.trim()) return false;
+  const diff = item.difficulty?.toLowerCase() ?? '';
+  if (diff === 'extreme' || diff.startsWith('экстрем')) return false;
+  if (SPORT_CATEGORY_RE.test(`${item.title ?? ''} ${text}`)) return false;
   return !GUIDED_OR_HELI_ONLY_RE.test(text);
 }
 

@@ -6,7 +6,7 @@ import { Header } from '@/components/layout/Header';
 import BottomNav from '@/components/shared/BottomNav';
 import { SvodkaCopy } from '@/components/svodka/SvodkaCopy';
 import { loadSvodka, svodkaText, volcanoPhrase, weatherPhrase, type VolcanoLine } from '@/lib/svodka/svodka';
-import { svodkaPlanLines } from '@/lib/svodka/plan-lines';
+import { emptyPlanNote, svodkaPlanLines } from '@/lib/svodka/plan-lines';
 import { defaultOgImages } from '@/lib/seo/og-image';
 import { JsonLd } from '@/components/seo/JsonLd';
 import { liveWebPageJsonLd } from '@/lib/seo/live-page-jsonld';
@@ -89,12 +89,12 @@ export default async function SvodkaPage() {
               <AlertTriangle size={20} aria-hidden className="text-[var(--warning)]" />
               Что меняет планы
             </h2>
-            {!s.safety ? (
+            {!s.safety || !plan ? (
               <p className="text-[var(--text-secondary)]">Обстановку получить не удалось. Это не «всё спокойно» — проверьте МЧС напрямую.</p>
             ) : alerts === null ? (
               <p className="text-[var(--text-secondary)]">Список предупреждений получить не удалось.</p>
             ) : alerts.length === 0 ? (
-              <p>Предупреждений, меняющих планы, нет.</p>
+              <p>{emptyPlanNote(plan, s.safety)}</p>
             ) : (
               <ul className="flex flex-col gap-2">
                 {alerts.map((t, i) => {

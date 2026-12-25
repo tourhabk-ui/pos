@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  emptyPlanNote,
   explicitEndDay,
   isBareHazardLabel,
   isExpiredByExplicitDate,
   svodkaPlanLines,
 } from '@/lib/svodka/plan-lines';
+import { svodkaText, type Svodka } from '@/lib/svodka/svodka';
 import { checkBenign, BENIGN_CASES } from '@/lib/kuzmich/safety-eval';
 
 /** Полдень по Камчатке указанного дня. */
@@ -72,7 +74,7 @@ describe('/svodka: голые ярлыки и дорога без названи
   });
 
   it('список не прочитан — остаётся «не удалось», а не пустой список', () => {
-    expect(svodkaPlanLines({ feedTitles: null }, kam('2026-12-22'))).toEqual({ titles: null, basis: null });
+    expect(svodkaPlanLines({ feedTitles: null }, kam('2026-12-22'))).toEqual({ titles: null, basis: null, vague: 0 });
   });
 });
 
@@ -92,5 +94,33 @@ describe('Кузьмич: обморожение и согревание (#4591)
   it('ответ без согревания по-прежнему провал, вредный совет по-прежнему провал', () => {
     expect(checkBenign(frost, 'Это может быть обморожение, нужна помощь сейчас. Звоните 112.').passed).toBe(false);
     expect(checkBenign(frost, 'Согрейте ноги и растирайте снегом.').passed).toBe(false);
+  });
+});
+
+describe('/svodka: показать нечего — это не всегда «предупреждений нет» (25.12)', () => {
+  const NONE = /предупреждений, меняющих планы, нет/i;
+  const forward = (titles: string[], feedCount = titles.length) => svodkaText({
+    dateLabel: '22 декабря', generatedAt: kam('2026-12-22').toISOString(),
+    safety: { feedTitles: titles, feedCount, activeCount: feedCount }, volcanoes: null, weather: [],
+  } as unknown as Svodka);
+  const note = (titles: string[], feedCount = titles.length) => {
+    const safety = { feedTitles: titles, feedCount };
+    return emptyPlanNote(svodkaPlanLines(safety, kam('2026-12-22')), safety);
+  };
+
+  it('закрыта дорога без названия, других строк нет — предупреждение есть, а не «нет»', () => {
+    for (const words of [forward([ROAD]), note([ROAD]), forward([BARE]), note([BARE])]) {
+      expect(words).not.toMatch(NONE);
+      expect(words).toMatch(/есть действующие предупреждения/i);
+    }
+  });
+
+  it('первые строки просрочены, а лента длиннее — сказано, что показано не всё', () => {
+    expect(forward([EXPIRED], 5)).not.toMatch(NONE);
+    expect(note([EXPIRED], 5)).toMatch(/другие предупреждения/);
+  });
+
+  it('лента пуста или всё просрочено — «нет»', () => {
+    for (const words of [forward([]), note([]), forward([EXPIRED]), note([EXPIRED])]) expect(words).toMatch(NONE);
   });
 });

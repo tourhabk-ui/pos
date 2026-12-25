@@ -117,19 +117,39 @@ export interface PlanFeed {
 export interface PlanLines {
   titles: string[] | null;
   basis: (AlertBasis | null)[] | null;
+  /** Убрано действующих строк без места или без названия дороги (просроченные не в счёт). */
+  vague: number;
 }
 
 /** Один очищенный список для блока «Что меняет планы» и текста пересылки. */
 export function svodkaPlanLines(safety: PlanFeed, now: Date): PlanLines {
-  if (safety.feedTitles === null) return { titles: null, basis: null };
+  if (safety.feedTitles === null) return { titles: null, basis: null, vague: 0 };
   const titles: string[] = [];
   const basis: (AlertBasis | null)[] = [];
+  let vague = 0;
   safety.feedTitles.forEach((title, i) => {
     if (isExpiredByExplicitDate(title, now)) return;
-    if (isBareHazardLabel(title)) return;
-    if (isUnnamedRoadClosure(title)) return;
+    if (isBareHazardLabel(title) || isUnnamedRoadClosure(title)) {
+      vague += 1;
+      return;
+    }
     titles.push(title);
     basis.push(safety.feedBasis?.[i] ?? null);
   });
-  return { titles, basis };
+  return { titles, basis, vague };
+}
+
+/**
+ * Что сказать, когда после очистки показать нечего (25.12). «Предупреждений
+ * нет» — только если их нет: убранная строка без названия дороги остаётся
+ * действующим закрытием, а лента длиннее первых строк, которые сюда приходят.
+ */
+export function emptyPlanNote(plan: PlanLines, safety: PlanFeed & { feedCount?: number | null }): string {
+  if (plan.vague > 0) {
+    return 'Есть действующие предупреждения, но место или дорога в них не названы. Уточните в МЧС до выезда.';
+  }
+  if ((safety.feedCount ?? 0) > (safety.feedTitles?.length ?? 0)) {
+    return 'В ленте есть и другие предупреждения, здесь они не показаны. Смотрите раздел «Безопасность».';
+  }
+  return 'Предупреждений, меняющих планы, нет.';
 }
