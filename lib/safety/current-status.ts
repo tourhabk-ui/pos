@@ -33,9 +33,9 @@ import { isResolutionNotice, RESOLUTION_SQL_PATTERN } from '@/lib/safety/resolut
 import { alertDayLabel } from '@/lib/safety/alert-dates';
 import { decodeAlertText, decodeAlertTextOpt } from '@/lib/safety/alert-text';
 import { PARK_UNKNOWN_MAX_DAYS } from '@/lib/safety/park-closure-terms';
-import { APPROACH_TITLE_RE } from '@/lib/safety/approach-title';
 import { FEED_ALERT_TYPES, isFeedAlertType } from '@/lib/services/safety/feed-types';
-import { filterAndDedupeFeedRows, isNonTravelDomesticIncident } from '@/lib/safety/feed-filter';
+import { FEED_TOPIC_ZONES_SQL } from '@/lib/safety/feed-zones-sql';
+import { feedHead, filterAndDedupeFeedRows, isNonTravelDomesticIncident } from '@/lib/safety/feed-filter';
 import { isUnnamedRoadClosure, namedRoadsFirst, UNNAMED_ROAD_NOTE } from '@/lib/safety/unnamed-road-closure';
 
 export interface CurrentSafetyStatus {
@@ -60,15 +60,12 @@ export interface CurrentSafetyStatus {
    * как расхождение двух каналов (сверка 29.09).
    */
   feedCount: number | null;
-  /** Заголовки этих предупреждений в порядке ленты сайта; `null` — не смогли прочитать. */
-  feedTitles: string[] | null;
   /**
-   * Запреты подходить к вулканам из ВСЕЙ ленты, а не из первых
-   * `AGENT_FEED_TITLES_LIMIT`: в день с двумя десятками предупреждений запрет
-   * уходил за предел списка (25.12). `null` — лента не прочитана. Optional:
-   * старые места, собирающие статус руками, его не знают.
+   * Заголовки этих предупреждений в порядке ленты сайта: первые
+   * `AGENT_FEED_TITLES_LIMIT` и сверх них все запреты подходить к вулканам
+   * (`feedHead`, 25.12); `null` — не смогли прочитать.
    */
-  approachBans?: string[] | null;
+  feedTitles: string[] | null;
   /**
    * Основание каждого пункта ленты (приказ, распоряжение) — тем же порядком,
    * что feedTitles; null у пункта — основания не нашли (10.10). Optional:
@@ -166,7 +163,7 @@ function outsideFeedWord(type: string | null): string {
   return OUTSIDE_FEED_WORDS[type] ?? type;
 }
 
-/** Сколько заголовков лент MCP называет: столько же, сколько видно на сайте, с запасом. */
+/** Сколько заголовков лент MCP называет, не считая запретов подходить к вулканам: те названы все. */
 export const AGENT_FEED_TITLES_LIMIT = 8;
 
 /** Перечень лент одной строкой — для ответа без верхней тревоги. */
@@ -233,7 +230,6 @@ export async function getCurrentSafetyStatus(): Promise<CurrentSafetyStatus | nu
     let feedCount: number | null = null;
     let domesticDropped = 0;
     let feedTitles: string[] | null = null;
-    let approachBans: string[] | null = null;
     let feedBasis: (AlertBasis | null)[] | null = null;
     let feedWhen: (FeedWhen | null)[] | null = null;
     let feedZones: string[][] | null = null;
@@ -246,17 +242,7 @@ export async function getCurrentSafetyStatus(): Promise<CurrentSafetyStatus | nu
       }>(`
         SELECT title, severity, basis_title, basis_url, basis_origin, external_id, source_url,
                ${utcWallIsoSql('COALESCE(last_published_at, created_at)')} AS created_iso, ${utcWallIsoSql('expires_at')} AS expires_iso,
-               -- Районы темы — у всех её действующих записей: лента держит
-               -- одну строку на заголовок, а «юг края» и «север края» одного
-               -- штормового могут прийти двумя записями.
-               ARRAY(
-                 SELECT DISTINCT z
-                   FROM external_alerts e2, unnest(COALESCE(e2.affected_zones, ARRAY[]::text[])) z
-                  WHERE lower(e2.title) = lower(t.title)
-                    AND e2.expires_at > ${UTC_WALL_NOW_SQL}
-                    AND e2.alert_type = ANY($1::text[])
-                  ORDER BY z
-               ) AS zones FROM (
+               ${FEED_TOPIC_ZONES_SQL} AS zones FROM (
           SELECT DISTINCT ON (lower(title)) title, severity::int AS severity, created_at, last_published_at, expires_at,
                  external_id, source_url,
                  basis_title, basis_url, basis_origin
@@ -271,9 +257,8 @@ export async function getCurrentSafetyStatus(): Promise<CurrentSafetyStatus | nu
       domesticDropped = decodedFeed.filter((r) => isNonTravelDomesticIncident(r.title)).length;
       const cleanedFeed = namedRoadsFirst(filterAndDedupeFeedRows(decodedFeed));
       feedCount = cleanedFeed.length;
-      const topFeed = cleanedFeed.slice(0, AGENT_FEED_TITLES_LIMIT);
+      const topFeed = feedHead(cleanedFeed, AGENT_FEED_TITLES_LIMIT);
       feedTitles = topFeed.map((r) => r.title);
-      approachBans = cleanedFeed.map((r) => r.title).filter((t) => APPROACH_TITLE_RE.test(t.trim()));
       feedBasis = topFeed.map((r) => basisOf(r));
       // Время в external_alerts — стенное UTC у всех писателей (миграция
       // external_alerts_utc_wall перевела ручные записи, писавшие NOW() в
@@ -388,7 +373,6 @@ export async function getCurrentSafetyStatus(): Promise<CurrentSafetyStatus | nu
         : SAFETY_FEEDS_TEXT,
       feedCount,
       feedTitles,
-      approachBans,
       feedBasis,
       feedWhen,
       feedZones,

@@ -378,7 +378,7 @@ describe('основание на экране и у агента', () => {
 
   it('агент и сводка: основание каждого пункта рядом с заголовком, тем же порядком', () => {
     const cs = read('lib/safety/current-status.ts');
-    expect(cs).toMatch(/const topFeed = cleanedFeed\.slice\(0, AGENT_FEED_TITLES_LIMIT\)/);
+    expect(cs).toMatch(/const topFeed = feedHead\(cleanedFeed, AGENT_FEED_TITLES_LIMIT\)/);
     expect(cs).toMatch(/feedTitles = topFeed\.map\(\(r\) => r\.title\)/);
     expect(cs).toMatch(/feedBasis = topFeed\.map\(\(r\) => basisOf\(r\)\)/);
     expect(cs).toMatch(/basisLine\(status\.feedBasis\?\.\[i\] \?\? null\)/);

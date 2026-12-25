@@ -37,7 +37,6 @@ import { latestSnapshotIso } from '@/lib/seo/live-page-jsonld';
 export const SVODKA_WEATHER_PLACES = ['Авачинский', 'Мутновский', 'Эссо'] as const;
 const WEATHER_DAYS = 2;
 const VOLCANO_LIMIT = 8;
-const ALERTS_LIMIT = 8;
 
 export interface VolcanoLine {
   name: string;
@@ -218,14 +217,14 @@ export function svodkaText(s: Svodka, siteUrl = 'https://vedarai.ru'): string {
       const note = emptyPlanNote(plan, s.safety);
       out.push(`— ${note.charAt(0).toLowerCase()}${note.slice(1).replace(/\.$/, '')}`);
     }
-    planTitles.slice(0, ALERTS_LIMIT).forEach((t, i) => {
+    planTitles.forEach((t, i) => {
       out.push(`— ${t}`);
       const basis = plan.basis?.[i];
       // Основание — документом и со степенью доверия (10.10, lib/safety/alert-basis).
       if (basis) out.push(`  основание: ${basis.title}${basis.recognized ? ' (распознано со снимка)' : ''}${basis.url ? ` ${basis.url}` : ''}`);
     });
     // «И ещё» считается от исходной ленты: убранные строки не выдаются за скрытые ниже.
-    const rest = planTitles.length === 0 ? 0 : (s.safety.feedCount ?? 0) - Math.min(s.safety.feedTitles.length, ALERTS_LIMIT);
+    const rest = planTitles.length === 0 ? 0 : (s.safety.feedCount ?? 0) - s.safety.feedTitles.length;
     if (rest > 0) out.push(`— и ещё ${rest}`);
   }
 
