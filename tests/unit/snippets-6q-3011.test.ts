@@ -31,19 +31,19 @@ describe('посадочные lib/landings: прямой ответ в нача
     expect(l.description.length).toBeLessThanOrEqual(160);
     expect(l.description).not.toMatch(NO_PRICE_YEAR);
   });
-  it('«Долина гейзеров»: «на Камчатке» в title, факты заповедника в description; H1 прежний', () => {
+  it('«Долина гейзеров»: «Камчатки» и «сколько стоит» в title (#4589), факты заповедника в description; H1 прежний', () => {
     const l = landingBySlug('dolina-gejzerov-kak-popast');
     expect(l.path).toBe('/dolina-gejzerov-ekskursiya');
-    expect(l.title).toBe('Долина гейзеров на Камчатке: как попасть и сезон');
+    expect(l.title).toBe('Долина гейзеров Камчатки: как попасть и сколько стоит');
     expect(l.description).toMatch(/Кроноцком заповеднике, около 60 гейзеров/);
     expect(l.description).toMatch(/только вертолётом/);
     expect(l.h1).toBe('Долина гейзеров: как попасть, когда ехать и как проходит экскурсия');
     checkSnippet(l.title, l.description);
   });
-  it('«Медведи Камчатки»: где и когда первым, title прежний', () => {
+  it('«Медведи Камчатки»: безопасность первой (#4589), место и сезон рядом', () => {
     const l = landingBySlug('medvedi-kamchatki');
-    expect(l.title).toBe('Медведи Камчатки: где и когда смотреть, безопасность');
-    expect(l.description).toMatch(/^Где смотреть медведей на Камчатке: Курильское озеро с июля по сентябрь/);
+    expect(l.title).toBe('Медведи Камчатки: безопасность, где и когда смотреть');
+    expect(l.description).toMatch(/^Медведи Камчатки и безопасность: дистанция не меньше 20 м.*Курильское озеро с июля по сентябрь/);
     checkSnippet(l.title, l.description);
   });
 });

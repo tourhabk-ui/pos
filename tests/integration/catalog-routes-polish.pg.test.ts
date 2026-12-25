@@ -8,6 +8,8 @@
  * здесь исполняется сам queryCatalog на схеме прода (tests/helpers/pg-schema.ts).
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Pool } from 'pg';
 import { createTestDatabase } from '../helpers/pg-schema';
 
@@ -68,6 +70,27 @@ withPg('каталог маршрутов: порядок, сортировки,
     const { items, meta } = await queryCatalog(schema.parse({ kind: 'route', limit: '2000', ...params }));
     return { titles: items.map((i) => i.title), total: meta.total };
   }
+
+  it('статья «Долина гейзеров» (1579): история и правила, без среза цен; сезон — словами посадочной; повтор ничего не меняет', async () => {
+    // Статьи заведены на проде загрузчиком: миграции их только правят. Строка своя, текст кладёт 1471.
+    const migration = (f: string) => pool.query(readFileSync(join(process.cwd(), 'migrations', f), 'utf-8'));
+    await pool.query(`INSERT INTO articles (slug, title, body, topic) VALUES ('dolina-gejzerov', 'Долина Гейзеров', 'прежний текст', 'Вулканы и гейзеры')`);
+    await migration('1471_articles_rewritten_texts.sql');
+    await migration('1579_geyser_article_role.sql');
+    const read = async () => (await pool.query<{ title: string; meta_title: string; meta_description: string; body: string; updated_at: Date }>(
+      `SELECT title, meta_title, meta_description, body, updated_at FROM articles WHERE slug = 'dolina-gejzerov'`,
+    )).rows[0];
+    const a = await read();
+    expect(a.title).toBe('Долина гейзеров: история, гейзеры и правила заповедника');
+    expect(a.meta_description.length).toBeLessThanOrEqual(160);
+    expect(`${a.title} ${a.meta_title} ${a.meta_description}`).not.toMatch(/сколько стоит|как попасть|₽/);
+    expect(a.body).not.toMatch(/₽/);
+    expect(a.body.match(/основной сезон — с начала июля/g)).toHaveLength(2);
+    expect(a.body).toContain('https://vedarai.ru/dolina-gejzerov-ekskursiya)');
+    expect(a.body).toContain('## Как менялась долина после открытия в 1941 году');
+    await migration('1579_geyser_article_role.sql');
+    expect(await read()).toEqual(a);
+  });
 
   it('exclude_articles: статья без длины и сложности — вне выдачи; двойник с цифрами — остаётся; счёт тот же', async () => {
     const all = await list({});

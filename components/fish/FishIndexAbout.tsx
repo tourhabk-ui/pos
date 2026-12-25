@@ -93,9 +93,11 @@ export function FishIndexIntro({ reviewedDate = kamchatkaDate(new Date()) }: { r
       >
         {FISH_PAGE_H1}
       </h1>
-      <p className="text-[var(--text-primary)] max-w-2xl leading-relaxed" data-lead-answer>
-        {linkedText(FISH_LEAD)}
-      </p>
+      <div className="landing-lead max-w-2xl" aria-label="Краткий ответ" data-landing-lead="">
+        <p className="text-[var(--text-primary)] leading-relaxed" data-lead-answer>
+          <strong>Коротко.</strong> {linkedText(FISH_LEAD)}
+        </p>
+      </div>
       <details className="fish-mini mt-2 max-w-2xl">
         <summary>Чавыча — королевский лосось (king salmon)</summary>
         <p className="text-[var(--text-primary)] leading-relaxed mt-1" data-king-salmon-answer>
