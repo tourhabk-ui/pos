@@ -504,6 +504,34 @@ function onlyCleanWords(plain: string): boolean {
     && sentences.filter((sentence) => !hasPair(sentence)).every(restSentenceClean);
 }
 
+/**
+ * Слова текста, которых словарь чистой новости не знает (#4566). Открытие
+ * маршрута, отсеянное словарём, до сих пор отбрасывалось молча: объявление
+ * 24.12 об открытии зимних маршрутов Быстринского парка («Галямаки»,
+ * «Дыгерен-Оленгенде») не записалось, а ответ прогона показывал нули. Здесь —
+ * слова для ответа прогона: по ним словарь расширяют по настоящему тексту, а
+ * не по догадке. Знаки вне словаря и скрытые знаки форматирования — отдельными
+ * пометками в квадратных скобках. Пусто — словарь слова знает, и отказ в
+ * другом (пара, зачёркнутое, оборот). Судит только слова: статусы мест не
+ * меняет.
+ */
+export function unknownOpeningWords(text: string): string[] {
+  const out: string[] = [];
+  if (HIDDEN_MARKS_RE.test(text)) out.push('[скрытые знаки форматирования]');
+  const plain = text.replace(FORMAT_CHARS_RE, '');
+  const unlinked = plain.replace(LINKS_RE, ' ');
+  if (!CLEAN_MARKS_RE.test(unlinked)) out.push('[знаки вне словаря: цифры, вопрос или иные символы]');
+  const lowered = unlinked.toLowerCase().replace(/ё/g, 'е').replace(ELLIPSIS_RE, '…');
+  for (const sentence of lowered.split(SENTENCE_END_RE)) {
+    const pair = sentence.search(OPEN_CLOSE_TERMS_RE) >= 0;
+    if (!pair && SNOW_SENTENCE_RE.test(sentence)) continue;
+    const words = pair ? wordsBesides(sentence, PAIR_PHRASES) : wordsBesides(sentence, CLEAN_PHRASES);
+    const known = pair ? PAIR_SENTENCE_WORD_RE : CLEAN_WORD_RE;
+    for (const word of words) if (!known.test(word) && !out.includes(word)) out.push(word);
+  }
+  return out;
+}
+
 /** Сколько `keepingScheduleTerms` открыто сейчас: пока больше нуля, пара не вырезается. */
 let keepDepth = 0;
 

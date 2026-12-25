@@ -20,7 +20,7 @@
  */
 
 import { PARK_CLOSURE_DEFAULT_HOURS, PARK_CLOSURE_MAX_HOURS, PARK_CLOSURE_HOLD_HOURS } from '@/lib/safety/park-closure-terms';
-import { isCleanOpeningNews, withoutOpeningScheduleTerms } from '@/lib/safety/schedule-terms';
+import { isCleanOpeningNews, withoutOpeningScheduleTerms, unknownOpeningWords } from '@/lib/safety/schedule-terms';
 
 /**
  * Слаг парка из справочника `parks` → как парк называют в новостях.
@@ -644,6 +644,47 @@ export function routeOpeningIn(text: string, publishedAt?: Date): ParkRouteOpeni
     for (const p of named) if (!parks.includes(p)) parks.push(p);
   }
   return routes.length > 0 ? { routes, parks } : null;
+}
+
+export interface ParkRouteOpeningGap extends ParkRouteOpening {
+  /** Слова, которых словарь не знает (unknownOpeningWords); пусто — отказ не в словах. */
+  unknown_words: string[];
+}
+
+/**
+ * Открытие маршрута, которое второй рубеж берёт, а словарь — нет (#4566).
+ * Объявление 24.12 об открытии зимних маршрутов Быстринского парка («К озеру
+ * Галямаки», «На вулкан Дыгерен-Оленгенде») отсеялось молча: ни строки в
+ * ленте, ни слова в ответе прогона, и места остались жёлтыми «статус парка
+ * не известен». Пропуск остаётся пропуском — места не зеленеют, словарь
+ * расширяет человек по настоящему тексту, — но ответ прогона называет его:
+ * имена маршрутов из кавычек и незнакомые слова (§4.0: отказ не глушится).
+ * Чистый текст (словарь знает) и текст без открытия — null.
+ */
+export function parkRouteOpeningGap(text: string, publishedAt?: Date): ParkRouteOpeningGap | null {
+  const lower = text.toLowerCase();
+  if (isCleanOpeningNews(lower)) return null;
+  const opening = routeOpeningIn(text, publishedAt);
+  if (!opening) return null;
+  return { ...opening, unknown_words: unknownOpeningWords(lower) };
+}
+
+/**
+ * Открытие маршрута, отсеянное приёмом, — строка ответа прогона
+ * (`park_route_openings.unrecognised`). Собирают разборы каналов
+ * (road-channel, visitkamchatka-channel), складывает park-route-opening.ts.
+ */
+export interface UnrecognisedRouteOpening {
+  /** id поста, как у строк ленты: t.me/<канал>/<номер>. */
+  source_id: string;
+  source_url: string;
+  published_at: string;
+  /** Имена маршрутов из кавычек — что открыли. */
+  routes: string[];
+  /** Слова вне словаря; при `struck_or_glued` — пусто. */
+  unknown_words: string[];
+  /** Почему отсеяно: словарь не знает слов — или пост с зачёркнутым либо склеенной цитатой, который открытием не бывает. */
+  reason: 'dictionary' | 'struck_or_glued';
 }
 
 /** Заголовок строки открытия: имена маршрутов в кавычках — по ним проход находит места. */

@@ -11,7 +11,9 @@
  * (tests/integration/alert-place-scope.pg.test.ts).
  */
 import { describe, it, expect } from 'vitest';
-import { detectParkRouteOpening, parkRouteOpeningTitle, routeNamesOfOpeningTitle, routeOpeningIn } from '@/lib/safety/park-closure';
+import { detectParkRouteOpening, parkRouteOpeningGap, parkRouteOpeningTitle, routeNamesOfOpeningTitle, routeOpeningIn } from '@/lib/safety/park-closure';
+import { unknownOpeningWords } from '@/lib/safety/schedule-terms';
+import { parkRouteOpeningsReport } from '@/lib/services/safety/park-route-opening';
 import { placeNamedInRoute, placesOpenedByRoutes, sameWord } from '@/lib/safety/park-route-places';
 import { classifyMchsItems } from '@/lib/services/safety/seismic-parser';
 import * as channel from '@/lib/services/safety/road-channel';
@@ -252,5 +254,68 @@ describe('дорожный канал: пост об открытии маршр
     expect(channel.classifyRoadChannelOpening(p(19191, CHANNEL_POST, { gluedBlock: true }))).toBeNull();
     expect(channel.classifyRoadChannelOpening(p(19192, 'Маршрут на Авачинский перевал открыт. Сроки открытия и закрытия маршрута могут быть скорректированы'))).toBeNull();
     expect(channel.classifyRoadChannelOpening(p(19193, CHANNEL_POST, { datetime: 'не дата' }))).toBeNull();
+  });
+});
+
+// #4566: объявление 24.12 об открытии зимних маршрутов Быстринского парка
+// отсеялось словарём молча — ответ прогона показывал `openings: 0`, и
+// «объявления не было» не отличалось от «объявление было, словарь его не
+// знает». Пропуск остаётся пропуском (места не зеленеют), но называется.
+describe('открытие маршрута, отсеянное словарём, называется в ответе прогона (#4566)', () => {
+  const DEC24 = new Date('2026-12-24T02:00:00Z');
+  const BYSTRINSKY = 'Природный парк «Быстринский» открыл зимний маршрут «К озеру Галямаки».';
+
+  it('словарь не знает слов — открытия нет, а пропуск есть: маршрут из кавычек, парк и незнакомые слова', () => {
+    expect(detectParkRouteOpening(BYSTRINSKY, DEC24)).toBeNull();
+    const gap = parkRouteOpeningGap(BYSTRINSKY, DEC24);
+    expect(gap).not.toBeNull();
+    expect(gap?.routes).toEqual(['К озеру Галямаки']);
+    expect(gap?.parks).toEqual(['bystrinskiy']);
+    expect(gap?.unknown_words).toEqual(expect.arrayContaining(['быстринский', 'озеру', 'галямаки']));
+    // Слова словаря незнакомыми не называются.
+    expect(gap?.unknown_words).not.toEqual(expect.arrayContaining(['открыл', 'маршрут', 'зимний']));
+  });
+
+  it('чистая новость 10.12 — открытие, пропуска нет; текст без открытия или с закрытием — ни того ни другого', () => {
+    expect(detectParkRouteOpening(CHANNEL_POST, DEC10)).not.toBeNull();
+    expect(parkRouteOpeningGap(CHANNEL_POST, DEC10)).toBeNull();
+    expect(parkRouteOpeningGap('Природный парк «Быстринский» напоминает о регистрации в МЧС.', DEC24)).toBeNull();
+    expect(parkRouteOpeningGap(`${BYSTRINSKY} Остальные маршруты парка закрыты до установления снежного покрова.`, DEC24)).toBeNull();
+  });
+
+  it('незнакомые слова: цифры и вопрос — пометкой, подпись своего канала — не слово', () => {
+    const words = unknownOpeningWords('Маршрут «К озеру Галямаки» открыт с 10 утра. @pravonarul');
+    expect(words).toContain('[знаки вне словаря: цифры, вопрос или иные символы]');
+    expect(words).toContain('галямаки');
+    expect(words.some((w) => /pravonarul/.test(w))).toBe(false);
+    expect(unknownOpeningWords(CHANNEL_POST)).toEqual([]);
+  });
+
+  const at = '2026-12-24T02:00:00+00:00';
+  const p = (id: number, text: string, extra: Partial<channel.ChannelPost> = {}): channel.ChannelPost =>
+    ({ id: `t.me/pravonarul/${id}`, url: `https://t.me/pravonarul/${id}`, text: `${text}\n\n@pravonarul`, datetime: at, photos: [], ...extra });
+
+  it('дорожный канал: пост со словами вне словаря — строка пропуска с id поста и причиной; зачёркнутый — своей причиной', () => {
+    expect(channel.classifyRoadChannelOpening(p(19300, BYSTRINSKY))).toBeNull();
+    expect(channel.routeOpeningGapOf(p(19300, BYSTRINSKY))).toMatchObject({
+      source_id: 't.me/pravonarul/19300', source_url: 'https://t.me/pravonarul/19300', published_at: '2026-12-24T02:00:00.000Z',
+      routes: ['К озеру Галямаки'], reason: 'dictionary',
+    });
+    expect(channel.routeOpeningGapOf(p(19300, BYSTRINSKY))?.unknown_words).toContain('галямаки');
+    expect(channel.routeOpeningGapOf(p(19301, CHANNEL_POST, { struck: true })))
+      .toMatchObject({ source_id: 't.me/pravonarul/19301', routes: [ROUTE], unknown_words: [], reason: 'struck_or_glued' });
+    // Чистая новость — открытие, не пропуск; пост без маршрута и пост без даты — ничего.
+    expect(channel.routeOpeningGapOf(p(19302, CHANNEL_POST))).toBeNull();
+    expect(channel.routeOpeningGapOf(p(19303, 'Движение по трассе Елизово — Паратунка открыто.'))).toBeNull();
+    expect(channel.routeOpeningGapOf(p(19304, BYSTRINSKY, { datetime: 'не дата' }))).toBeNull();
+  });
+
+  it('ответ прогона: привязка как была, отсеянные — списком без повторов по id поста', () => {
+    const gap = channel.routeOpeningGapOf(p(19300, BYSTRINSKY));
+    const bind = { openings: 0, bound: 0, unmatched: [], bound_ids: [], bound_places: [] };
+    expect(parkRouteOpeningsReport(bind, [{ unrecognisedOpenings: gap ? [gap] : [] }, { unrecognisedOpenings: gap ? [gap] : [] }, undefined]))
+      .toEqual({ ...bind, unrecognised: [gap] });
+    expect(parkRouteOpeningsReport({ error: 'нет базы' }, [])).toEqual({ error: 'нет базы', unrecognised: [] });
+    expect(parkRouteOpeningsReport(undefined, [{}])).toEqual({ unrecognised: [] });
   });
 });

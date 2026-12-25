@@ -29,7 +29,7 @@
  */
 import { detectRoadRestriction, mchs_zones, saveEvent, type ParseResult, type SeismicEvent } from '@/lib/services/safety/seismic-parser';
 import { keepingScheduleTerms, withoutOpeningScheduleTerms } from '@/lib/safety/schedule-terms';
-import { detectParkRouteOpening, parkRouteOpeningTitle } from '@/lib/safety/park-closure';
+import { detectParkRouteOpening, parkRouteOpeningGap, parkRouteOpeningTitle, routeOpeningIn, type UnrecognisedRouteOpening } from '@/lib/safety/park-closure';
 import { decodeHtmlEntities } from '@/lib/html/entities';
 import { stripTags } from '@/lib/html/text';
 import { clipAtWord } from '@/lib/text/clip-at-word';
@@ -272,20 +272,48 @@ export function classifyRoadChannelOpening(post: ChannelPost): SeismicEvent | nu
   };
 }
 
+/**
+ * Пост об открытии маршрута, который приём отсеял (#4566): открытие есть по
+ * второму рубежу (routeOpeningIn), а строки не будет — словарь не знает слов
+ * или пост с зачёркнутым либо склеенной цитатой. Строка ответа прогона, не
+ * ленты: места от неё не зеленеют. `text` — что судить вместо текста поста
+ * (сводка турпортала передаёт заголовок с телом).
+ */
+export function routeOpeningGapOf(post: ChannelPost, text: string = post.text): UnrecognisedRouteOpening | null {
+  if (text.length < 20) return null;
+  const publishedAt = new Date(post.datetime);
+  if (Number.isNaN(publishedAt.getTime())) return null;
+  const clean = text.replace(/\n*@pravonarul\s*$/i, '').trim();
+  const base = { source_id: post.id, source_url: post.url, published_at: publishedAt.toISOString() };
+  if (keepsScheduleTerms(post)) {
+    const opening = routeOpeningIn(clean, publishedAt);
+    return opening ? { ...base, routes: opening.routes, unknown_words: [], reason: 'struck_or_glued' } : null;
+  }
+  const gap = parkRouteOpeningGap(clean, publishedAt);
+  return gap ? { ...base, routes: gap.routes, unknown_words: gap.unknown_words, reason: 'dictionary' } : null;
+}
+
 export interface RoadChannelResult extends ParseResult {
   /** Посты-ограничения со снимком: кандидаты на поиск основания (что уже проверено — решает road-basis). */
   photoCandidates: Array<{ external_id: string; photo_url: string }>;
+  /** Открытия маршрутов, отсеянные приёмом (#4566), — в ответ прогона. */
+  unrecognisedOpenings: UnrecognisedRouteOpening[];
 }
 
 /** Разбор страницы канала и запись ограничений в ленту. */
 export async function ingestRoadChannelHtml(html: string, channel: string = ROAD_CHANNEL): Promise<RoadChannelResult> {
   const posts = parseChannelPosts(html, channel);
-  const result: RoadChannelResult = { events: [], inserted: 0, skipped: 0, errors: [], rawItems: posts.length, photoCandidates: [] };
+  const result: RoadChannelResult = { events: [], inserted: 0, skipped: 0, errors: [], rawItems: posts.length, photoCandidates: [], unrecognisedOpenings: [] };
   for (const post of posts) {
     // Ограничение проезда — своей веткой; пост, который ею не взят, ещё может
     // быть открытием маршрута парка (#4266).
     const event = classifyRoadChannelPost(post) ?? classifyRoadChannelOpening(post);
-    if (!event) continue;
+    if (!event) {
+      // Открытие, которое приём не взял, называется в ответе прогона (#4566).
+      const gap = routeOpeningGapOf(post);
+      if (gap) result.unrecognisedOpenings.push(gap);
+      continue;
+    }
     result.events.push(event);
     try {
       const status = await saveEvent(event);

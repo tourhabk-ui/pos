@@ -28,7 +28,8 @@
  * FRESH_SUMMARY_HOURS по дате поста — её ставит Telegram, не мы.
  */
 
-import { keepsScheduleTerms, parseChannelPosts, type ChannelPost } from '@/lib/services/safety/road-channel';
+import { keepsScheduleTerms, parseChannelPosts, routeOpeningGapOf, type ChannelPost } from '@/lib/services/safety/road-channel';
+import type { UnrecognisedRouteOpening } from '@/lib/safety/park-closure';
 import { keepingScheduleTerms } from '@/lib/safety/schedule-terms';
 import {
   classifyMchsItems, isMinturBulletin, saveEvent, VISITKAMCHATKA_PREFIX, type ParseResult, type SeismicEvent,
@@ -104,7 +105,12 @@ export interface VisitkamchatkaChannelResult extends ParseResult {
   postsParsed: number;
   /** Сводки Минтура на странице: дата и ссылка, свежие и старые. */
   summaries: Array<{ url: string; datetime: string; fresh: boolean }>;
+  /** Открытия маршрутов парков, отсеянные приёмом (#4566), — в ответ прогона. */
+  unrecognisedOpenings: UnrecognisedRouteOpening[];
 }
+
+/** События о парке: если пост дал хоть одно, открытие маршрута из него не пропуск, а решение (закрытие сильнее). */
+const PARK_EVENT_TYPES: ReadonlySet<string> = new Set(['park_closure', 'park_reopening', 'park_route_opening']);
 
 /**
  * Приём страницы канала, принесённой раннером. Три исхода (§4.0):
@@ -118,7 +124,7 @@ export async function ingestVisitkamchatkaChannelHtml(
 ): Promise<VisitkamchatkaChannelResult> {
   const posts = parseChannelPosts(html, VISITKAMCHATKA_CHANNEL);
   const result: VisitkamchatkaChannelResult = {
-    events: [], inserted: 0, skipped: 0, errors: [], rawItems: 0, postsParsed: posts.length, summaries: [],
+    events: [], inserted: 0, skipped: 0, errors: [], rawItems: 0, postsParsed: posts.length, summaries: [], unrecognisedOpenings: [],
   };
   if (posts.length === 0) {
     result.errors.push(`${VISITKAMCHATKA_CHANNEL_URL}: страница не разобралась ни на один пост (разметка data-post / ответ раннера)`);
@@ -131,7 +137,14 @@ export async function ingestVisitkamchatkaChannelHtml(
       result.summaries.push({ url: s.url, datetime: s.datetime, fresh });
       if (fresh) result.rawItems = (result.rawItems ?? 0) + 1;
     }
-    for (const event of classifyChannelPost(post)) {
+    const events = classifyChannelPost(post);
+    // Открытие маршрута, которое приём не взял (словарь, зачёркнутое), —
+    // в ответ прогона словами, а не нулём (#4566).
+    if (s.body.trim() && !events.some((e) => PARK_EVENT_TYPES.has(e.alert_type))) {
+      const gap = routeOpeningGapOf(post, `${s.title}\n${s.body}`.trim());
+      if (gap) result.unrecognisedOpenings.push(gap);
+    }
+    for (const event of events) {
       result.events.push(event);
       try {
         const status = await saveEvent(event);
