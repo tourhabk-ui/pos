@@ -227,9 +227,11 @@ jobs:
           done
           echo "::error::Переходник xAI не поднялся"; cat "$RUNNER_TEMP/xai-shim.log"; exit 1
 
+      # Отказ шага прогон не красит сам: цвет решает работа hand-verdict.
       - name: Run Claude
         id: hand
         if: steps.cap.outputs.allowed == 'true'
+        continue-on-error: true
         uses: anthropics/claude-code-action@115e0b2c49222c831de6748ccdf365bb8d3ea9a3 # v1 от 06.11.2026, ставит Claude Code 2.1.319
         env:
           ANTHROPIC_BASE_URL: ${{ vars.AGENTS_PROVIDER == 'openrouter' && 'https://openrouter.ai/api' || vars.AGENTS_PROVIDER == 'xai' && 'http://127.0.0.1:8787' || 'https://api.anthropic.com' }}
@@ -402,6 +404,61 @@ jobs:
           if-no-files-found: warn
           retention-days: 1
           overwrite: true
+
+  # ── Исход руки (слово владельца 25.12 «да, засчитывай прогон руки») ───────
+  #
+  # Экшен считает отказом и законченную работу, если ходов вышло больше
+  # --max-turns: прогон 25.12 по #4625 кончился сам за 153 хода, открыл PR — и
+  # стоял красным, а «Пульс» читал его неудачей. Засчитывается только такой
+  # отказ. Оборванный пределом, упавший или непрочитанный — красный, как прежде.
+  # Предел ходов эта работа не меняет.
+  #
+  # Причина берётся из аннотаций, которые GitHub записал со слов экшена, а не из
+  # файла выполнения: файл лежит на раннере, где у агента Bash, и агент мог бы
+  # сам написать себе «закончил» (ревью безопасности #4631). Поэтому и работа
+  # отдельная, на чистом раннере. Аннотацию можно и подделать: экшен печатает
+  # текст задачи как есть, и строка «::error::…» в нём — команда раннеру
+  # (Bugbot #4631). Поэтому сверяется весь набор: настоящий отказ оставляет
+  # ровно три записи, поддельная была бы лишней. Вытеснить настоящие можно
+  # только десятком чужих (предел GitHub на шаг) — это тоже не три.
+  hand-verdict:
+    needs: claude
+    if: always() && needs.claude.outputs.hand_outcome == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read # работа руки в этом прогоне
+      checks: read # её аннотации
+    steps:
+      - name: Исход руки
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+          PAUSE: '10'
+        run: |
+          for try in 1 2 3; do
+            notes=""
+            if job=$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" --jq '[.jobs[] | select(.name == "claude")][0].id // empty') && [ -n "$job" ] \
+              && notes=$(gh api "repos/$REPO/check-runs/$job/annotations?per_page=100" --jq '.[] | select(.annotation_level == "failure") | .message | gsub("[\r\n]+"; " ")') && [ -n "$notes" ]; then
+              break
+            fi
+            notes=""
+            sleep "$PAUSE"
+          done
+          if [ -z "$notes" ]; then echo "::error::Рука упала, а причину GitHub не отдал — не засчитано"; exit 1; fi
+          # Ровно три записи: две от экшена с одним и тем же числом ходов и код
+          # выхода от раннера. Лишняя — не засчитано.
+          over=$(grep -xE -m1 'Claude reported a successful result after [0-9]+ turns, exceeding the configured maximum of [0-9]+' <<< "$notes" || true)
+          want=$(printf '%s\n' "$over" "Action failed with error: $over" 'Process completed with exit code 1.' | sort)
+          if [ -n "$over" ] && [ "$(sort <<< "$notes")" = "$want" ]; then
+            read -r turns max <<< "$(grep -oE '[0-9]+' <<< "$over" | tr '\n' ' ')"
+            echo "::notice::Рука закончила сама за $turns ходов при пороге $max — прогон засчитан"
+            exit 0
+          fi
+          echo "::error::Рука работу не закончила — причина в шаге «Run Claude»"
+          exit 1
 
   # ── Расход руки — в книги llm_usage_log (аудит 15.10, AC-1) ─────────────
   #
