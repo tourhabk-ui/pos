@@ -13,7 +13,7 @@ export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
   title: 'Жильё на Камчатке — отели, хостелы, глэмпинг',
-  description: 'Проверенные отели, хостелы, кемпинги и глэмпинг на Камчатке. Бронирование с подтверждением, реальные цены.',
+  description: 'Отели, хостелы, кемпинги и глэмпинг на Камчатке. Бронирование с подтверждением, реальные цены.',
   openGraph: {
     images: defaultOgImages(),
     title: 'Жильё на Камчатке',

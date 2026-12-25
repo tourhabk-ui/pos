@@ -18,12 +18,12 @@ export const dynamic = 'force-dynamic';
 
 const BASE_METADATA: Metadata = {
   alternates: { canonical: '/guides' },
-  title: 'Сертифицированные гиды Камчатки',
-  description: 'Гиды Камчатки, проверенные платформой Ведар: аттестаты, специализации, отзывы туристов. Выбирайте проверенного гида для безопасного путешествия.',
+  title: 'Гиды Камчатки',
+  description: 'Гиды Камчатки: аттестаты, специализации, отзывы туристов.',
   openGraph: {
     images: defaultOgImages(),
-    title: 'Сертифицированные гиды Камчатки',
-    description: 'Гиды Камчатки, проверенные платформой: аттестаты и отзывы туристов.',
+    title: 'Гиды Камчатки',
+    description: 'Гиды Камчатки: аттестаты и отзывы туристов.',
     url: 'https://vedarai.ru/guides',
     siteName: 'Ведар',
     locale: 'ru_RU',
@@ -104,14 +104,13 @@ export default async function GuidesPage() {
   const loaded = await getGuidesOnce();
   const failed = loaded === null;
   const guides = loaded ?? [];
-  const verifiedCount = guides.filter(g => g.is_verified).length;
   // Средняя — только по гидам с оценками; гид без отзывов в неё нулём не идёт.
   const rated = guides.filter((g): g is Guide & { rating: number } => g.rating !== null);
 
   const jsonLd = {
     '@context': 'https://schema.org',
     '@type': 'ItemList',
-    name: 'Сертифицированные гиды Камчатки',
+    name: 'Гиды Камчатки',
     description: 'Реестр аттестованных туристических гидов Камчатского края',
     numberOfItems: guides.length,
     itemListElement: guides.slice(0, 10).map((g, i) => ({
@@ -142,15 +141,14 @@ export default async function GuidesPage() {
           <p className="text-xs font-semibold tracking-widest text-[var(--accent)] uppercase mb-3">
             Реестр гидов
           </p>
-          <h1 className="ds-h1 mb-4">Сертифицированные гиды Камчатки</h1>
+          <h1 className="ds-h1 mb-4">Гиды Камчатки</h1>
           <p className="text-[var(--text-secondary)] text-lg max-w-2xl">
-            Только гиды с подтверждёнными лицензиями и аттестатами. Каждый проверен командой Ведара.
+            Аттестаты, специализации и отзывы туристов.
           </p>
 
           {/* Trust stats */}
           <div className="flex flex-wrap gap-6 mt-8">
             {[
-              { icon: Shield, label: 'Верифицировано', value: failed ? '—' : `${verifiedCount} гидов` },
               { icon: Award, label: 'С аттестатами', value: failed ? '—' : `${guides.filter(g => g.certifications.length > 0).length} гидов` },
               { icon: Star, label: 'Средний рейтинг', value: rated.length > 0 ? (rated.reduce((s, g) => s + g.rating, 0) / rated.length).toFixed(1) : '—' },
             ].map(({ icon: Icon, label, value }) => (
@@ -172,7 +170,7 @@ export default async function GuidesPage() {
           </div>
         ) : guides.length === 0 ? (
           <div className="ds-card text-center py-16">
-            <p className="text-[var(--text-muted)]">Проверенных платформой гидов пока нет — профили на проверке.</p>
+            <p className="text-[var(--text-muted)]">Гидов в реестре пока нет.</p>
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-5">
@@ -183,9 +181,6 @@ export default async function GuidesPage() {
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 mb-1">
                       <h2 className="font-semibold text-[var(--text-primary)] truncate">{guide.name}</h2>
-                      {guide.is_verified && (
-                        <Shield size={14} className="text-[var(--success)] flex-shrink-0" />
-                      )}
                     </div>
                     {guide.company_name && (
                       <p className="text-xs text-[var(--text-muted)] truncate">{guide.company_name}</p>

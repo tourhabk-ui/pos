@@ -162,12 +162,6 @@ export const AccommodationCard: React.FC<AccommodationCardProps> = ({
             <span className="px-3 py-1 bg-black/70 rounded-full text-xs text-[var(--text-secondary)] font-medium">
               {typeLabels[type] || type}
             </span>
-            {/* Честная пометка статуса проверки (поверх фото — альфа-подложка) */}
-            {isVerified === true && (
-              <span className="px-3 py-1 bg-black/70 rounded-full text-xs text-[var(--success)] font-medium">
-                Проверено
-              </span>
-            )}
             {isVerified === false && (
               <span className="px-3 py-1 bg-black/70 rounded-full text-xs text-[var(--warning)] font-medium">
                 Новый объект

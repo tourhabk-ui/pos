@@ -75,7 +75,7 @@ afterEach(() => {
 });
 
 describe('AccommodationDetailClient', () => {
-  it('рендерит номера с ценами и бейдж «Проверено»', async () => {
+  it('рендерит номера с ценами и не показывает бейдж «Проверено»', async () => {
     mockFetch(200, { success: true, data: BASE_DATA });
     render(<AccommodationDetailClient accommodationId={ACC_ID} />);
 
@@ -86,7 +86,7 @@ describe('AccommodationDetailClient', () => {
     // «Люкс» дважды: имя номера + лейбл типа suite
     expect(screen.getAllByText('Люкс').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/12\s000/)).toBeInTheDocument(); // ru-RU: узкий неразрывный пробел
-    expect(screen.getByText(/Проверено платформой/)).toBeInTheDocument();
+    expect(screen.queryByText(/Проверено платформой/)).not.toBeInTheDocument();
   });
 
   it('неверифицированный объект — бейдж «Новый объект»', async () => {
