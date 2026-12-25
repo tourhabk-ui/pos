@@ -1908,8 +1908,14 @@ export function titleFromText(text: string): string {
   const raw = cleanPostText(text);
   const noGreeting = stripGreeting(raw).trim();
   const clean = noGreeting.length >= 10 ? noGreeting : raw;
-  const sentence = (sentencesOf(clean)[0] ?? clean).replace(/[.!?]+$/u, '').trim();
-  const first = headingLine(text) ?? (sentence.length >= 10 ? sentence : clean);
+  // Пожелание в первой фразе не становится заголовком тревоги (#4625):
+  // «желают тебе #БезопасныхВыходных. Ожидается шторм» — заголовок про шторм.
+  const withoutWish = textWithoutLeadingWellWish(clean);
+  const sentence = (sentencesOf(withoutWish)[0] ?? withoutWish).replace(/[.!?]+$/u, '').trim();
+  const heading = headingLine(text);
+  const first = heading && !isWellWishSentence(heading)
+    ? heading
+    : (sentence.length >= 10 ? sentence : withoutWish);
   if (first.length <= ALERT_TITLE_MAX) return first;
   // Место под многоточие; последнее слово, не влезшее целиком, и висящая
   // пунктуация перед ним уходят.
@@ -2802,6 +2808,66 @@ export function isAnniversaryPost(text: string): boolean {
 }
 
 /**
+ * Пожелание к выходным — не тревога (25.12, #4625).
+ *
+ * Пост «Личный состав … желают тебе #БезопасныхВыходных» стоял
+ * предупреждением на каждом месте справочника, включая зелёные. В строке
+ * нет ни опасности, ни места, ни срока. «По Камчатскому краю» здесь — имя
+ * управления, и общекраевое правило зоны читало его как охват всего края.
+ *
+ * Годовщина этот текст пропускает: в нём нет «поздравля», «с праздником»,
+ * «юбилей». Приветствие в начале строки тоже: пост не открывается «доброе
+ * утро». Ключ — жанр пожелания: «желают тебе», «#БезопасныхВыходных»,
+ * «хороших выходных».
+ *
+ * Взгляд вперёд, запрет туристам, разряд явления или слово самой опасности
+ * отменяют вердикт, как у годовщины. «Желаем безопасных выходных. Ожидается
+ * шторм» — предупреждение, и заголовком берётся фраза про шторм, не пожелание.
+ * «Безопасных» само по себе опасностью не считается: в слове сидит «опасн».
+ */
+const WELL_WISH_RE = /(?:^|[^\p{L}])жела(?:ют|ем|ю)\s+(?:тебе|вам|всем|каждому)|#?\s*безопасн[а-яё]*\s*выходн|(?:^|[^\p{L}])(?:хорош|добр|приятн|удачн|спокойн)[а-яё]*\s+выходн|(?:^|[^\p{L}])с\s+наступающ[а-яё]*\s+(?:праздник|новым\s+годом|выходн)/iu;
+
+/**
+ * Слово явления, из-за которого пожелание нельзя выбросить целиком.
+ * «Опасн» без границы съело бы «безопасных» — отсюда `(?<!без)`.
+ * «Дорог» без границы съело бы «дорогие».
+ */
+const WISH_HAZARD_RE = /лавин|ураган|смерч|шторм|циклон|павод|половод|подтоп|ливн|метел|голол[её]д|снегопад|пожар|вулкан|цунами|землетряс|оползн|обвал|камнепад|медвед|сгонно|нагонн|предупрежд|сильный\s+ветер|не\s+выход|не\s+выезж|тонк[а-яё]*\s+л[её]д|(?<!без)опасн|(?:^|[^\p{L}])(?:проезд|движени[еяю]|автодорог|дорог[аеиу]|трасс[аыеу]|маршрут|закрыт|ограничен|перекрыт)/iu;
+
+/** Одна фраза — пожелание, а не предупреждение внутри той же фразы. */
+export function isWellWishSentence(sentence: string): boolean {
+  const lower = sentence.toLowerCase().replace(/ё/g, 'е');
+  if (!WELL_WISH_RE.test(lower)) return false;
+  if (RETRO_FORWARD_RE.test(lower) || WISH_HAZARD_RE.test(lower)) return false;
+  if (addressesTouristsWithBan(lower) || declaresHazardGrade(lower)) return false;
+  if (warningSystemTest(lower)) return false;
+  return true;
+}
+
+export function isWellWishPost(text: string): boolean {
+  const lower = text.toLowerCase().replace(/ё/g, 'е');
+  if (!WELL_WISH_RE.test(lower)) return false;
+  if (RETRO_FORWARD_RE.test(lower) || WISH_HAZARD_RE.test(lower)) return false;
+  if (addressesTouristsWithBan(lower) || declaresHazardGrade(lower)) return false;
+  if (warningSystemTest(lower)) return false;
+  return true;
+}
+
+/**
+ * Ведущие фразы-пожелания не становятся заголовком тревоги. Если после них
+ * ничего не осталось, текст возвращается как был: пост целиком отсеет
+ * isWellWishPost, а не обрубок заголовка.
+ */
+function textWithoutLeadingWellWish(text: string): string {
+  const parts = sentencesOf(text);
+  let i = 0;
+  while (i < parts.length && i < 3 && isWellWishSentence(parts[i])) i++;
+  if (i === 0 || i >= parts.length) return text;
+  const rest = parts.slice(i).join(' ').trim();
+  return rest.length >= 10 ? rest : text;
+}
+
+/**
  * Рассказ о прошлом событии — не тревога (04.10).
  *
  * 04.10 в 02:53 UTC МЧС опубликовало очерк ко Дню гражданской обороны:
@@ -3121,6 +3187,10 @@ export function classifyMchsItem(
   if (isDailyBulletin(text) || isRescueOperationReport(text) || isServiceStatistics(text) || isAnniversaryPost(text) || isServiceDuties(text)) {
     return null;
   }
+  // Пожелание к выходным (#4625) — не тревога. Объявление о проверке сирен
+  // этим жанром не судится: у него своя ветка выше, и учебную сирену туристу
+  // надо знать заранее.
+  if (!warningTest && isWellWishPost(text)) return null;
   // Встреча службы с детьми, экскурсия, награда, итоги (#3487): рассказ о
   // поисковых собаках несёт слова угрозы, но угрозой не является. Объявление
   // о проверке сирен этим жанром не судится — у него своя ветка выше.
