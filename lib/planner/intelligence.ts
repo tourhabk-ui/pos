@@ -699,18 +699,13 @@ export function assessHealthCompatibility(
     alternatives.push('hot_spring', 'helicopter');
   }
 
-  // Mobility level
+  // Подвижность. Занятий под неё движок не подбирает, а доступность мест и
+  // туров в данных не записана — так и говорим (25.12, §4.0). Прежде день
+  // обещал «выбраны облегчённые маршруты» и «есть пандусы» без источника.
   if (mobilityLevel === 'wheelchair') {
-    if (activityType !== 'hot_spring' && activityType !== 'helicopter') {
-      warnings.push(`${activity}: безбарьерная инфраструктура на Камчатке крайне ограничена. Доступные варианты: термальные источники Паратунки (есть пандусы), обзорные вертолётные экскурсии.`);
-      compatible = false;
-      alternatives.push('hot_spring', 'helicopter');
-    }
-  } else if (mobilityLevel === 'limited') {
-    if (HARD_ACTIVITIES.has(activityType)) {
-      warnings.push(`${activity}: ограниченная подвижность — выбраны облегчённые маршруты, исключены многочасовые переходы и крутые подъёмы.`);
-      alternatives.push('hot_spring', 'bears');
-    }
+    warnings.push(`${activity}: доступность для коляски у нас не записана, спросите оператора.`);
+  } else if (mobilityLevel === 'limited' && HARD_ACTIVITIES.has(activityType)) {
+    warnings.push(`${activity}: под ограниченную подвижность не подобрано, возможны долгие переходы и подъёмы. Уточните нагрузку у оператора.`);
   }
 
   return { compatible, warnings, alternatives };
