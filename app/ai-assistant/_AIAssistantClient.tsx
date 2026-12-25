@@ -284,8 +284,14 @@ function AIAssistantContent({ initialQuery }: { initialQuery: string | null }) {
   // История восстанавливается из localStorage — без прокрутки вниз на маунте
   // человек попадал в НАЧАЛО старой переписки, а свежий автоотправленный
   // запрос уезжал за экран («чат открылся сверху, запрос не попал»).
+  // На чистом стартовом чате прокрутка вниз уводила заголовок под шапку
+  // (390 px, после Пакета 1). Вниз на маунте — только если восстановлена
+  // переписка (хотя бы вопрос и ответ) или пришёл запрос ?q=.
+  const scrollDownOnMount = messages.length > 1 || Boolean(initialQuery);
   useEffect(() => {
+    if (!scrollDownOnMount) return;
     endRef.current?.scrollIntoView({ behavior: 'auto' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -408,9 +414,21 @@ function AIAssistantContent({ initialQuery }: { initialQuery: string | null }) {
   return (
     <div className="ds-page min-h-screen pb-24 md:pb-0">
       <Header />
-      <h1 className="sr-only">Кузьмич AI</h1>
+      {/* Единственный <h1> страницы стоит в page.tsx, вне Suspense: запасной
+          рендер границы useSearchParams попадает в HTML вместе с готовым
+          куском, и этот заголовок робот видел дважды. Здесь — тот же текст
+          для вида, но не заголовок. */}
+      <span className="sr-only">Кузьмич AI</span>
 
-      <div className="max-w-2xl mx-auto px-4 py-6 flex flex-col h-[calc(100vh-8rem)]">
+      {/* Полоса согласия на компьютере стоит фиксированно снизу и на коротком
+          стартовом экране накрывала поле ввода: sticky bottom её не поднимает,
+          пока страница не прокручена. Нижний отступ на высоту перекрытия
+          поднимает поле, голосовой ввод и «Отправить» над полосой; без полосы
+          inputLift = 0 и отступа нет. */}
+      <div
+        className="max-w-2xl mx-auto px-4 py-6 flex flex-col h-[calc(100vh-8rem)]"
+        style={inputLift > 0 ? { paddingBottom: inputLift } : undefined}
+      >
         {/* Empty state */}
         {messages.length === 0 && (
           <div className="text-center py-12 text-[var(--text-muted)]">

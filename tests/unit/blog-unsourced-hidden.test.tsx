@@ -33,6 +33,7 @@ import ArticlesIndexPage from '@/app/articles/page';
 import ArticlePage, { generateMetadata } from '@/app/articles/[slug]/page';
 import { STATIC_SECTION_ARTICLES, SOS_OFFLINE_GUIDE } from '@/lib/articles/static-articles';
 import { isArticleIndexable } from '@/lib/articles/noindex';
+import { parseArticleMarkdown } from '@/lib/articles/markdown';
 
 afterEach(cleanup);
 
@@ -87,6 +88,24 @@ describe('блог объединён со статьями: статьи без
     // Markdown отрисован, а не показан звёздочками.
     expect(text).not.toMatch(/\*\*/);
     expect(screen.getByRole('link', { name: /Все статьи/ }).getAttribute('href')).toBe('/articles');
+  });
+
+  it('списки статьи про SOS — один нумерованный из 4 пунктов и один маркированный из 4, без техжаргона', async () => {
+    const { container } = render(await ArticlePage(params('sos-offline-guide')));
+    const ols = container.querySelectorAll('ol');
+    expect(ols).toHaveLength(1);
+    expect(ols[0]!.querySelectorAll(':scope > li')).toHaveLength(4);
+    const uls = container.querySelectorAll('ul');
+    const steps = [...uls].filter((ul) => /Нажмите SOS в приложении/.test(ul.textContent ?? ''));
+    expect(steps).toHaveLength(1);
+    expect(steps[0]!.querySelectorAll(':scope > li')).toHaveLength(4);
+    const text = document.body.textContent ?? '';
+    expect(text).not.toMatch(/IndexedDB|Background Sync/);
+    expect(text).toMatch(/локальную память браузера на телефоне/);
+    expect(text).toMatch(/автоматически отправятся в фоне дежурному Ведара/);
+    const blocks = parseArticleMarkdown(SOS_OFFLINE_GUIDE.body);
+    expect(blocks.filter((b) => b.t === 'ol').map((b) => (b as { items: unknown[] }).items.length)).toEqual([4]);
+    expect(blocks.filter((b) => b.t === 'ul').map((b) => (b as { items: unknown[] }).items.length)).toEqual([4]);
   });
 
   it('у статьи про SOS свой canonical, разметка Article и открытый индекс', async () => {
