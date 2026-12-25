@@ -699,6 +699,17 @@ describe('отказ говорит, чего не хватает и кого с
         expect(await journalCode(), `${tool} ${code}`).toBe(code);
       }
     }
+    // Поездка целиком — тот же отказ: не «нет ни одной части», а «прочитать нельзя».
+    for (const [raw, code, start] of cases) {
+      query.mockClear();
+      const r = await callRaw('create_trip_request', raw);
+      expect(r.isError, `trip ${code}`).toBe(true);
+      expect(r.text.startsWith(`${start} — их нельзя прочитать: arguments должен быть объектом JSON.`), r.text).toBe(true);
+      expect(r.text).not.toContain('нет ни одной части');
+      expect(r.text).toContain('Request not created: arguments must be a JSON object');
+      expect(r.errorCode, `trip ${code}`).toBe(code);
+      expect(await journalCode(), `trip ${code}`).toBe(code);
+    }
     // Строка с JSON-объектом — обычные аргументы: читается и судится по полям.
     query.mockClear();
     const ok = await callRaw('create_lead', JSON.stringify({ name: 'Иван' }));

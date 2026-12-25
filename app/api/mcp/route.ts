@@ -69,8 +69,8 @@ import { oneLineArgs, readToolArguments, argsRefusal, unreadableArgsNote, type A
 import { resolveToolAliasDetailed, unknownToolResponse, type ToolAliasKind } from '@/lib/mcp/unknown-tool';
 import { normalizePhone, implausiblePhone } from '@/lib/mcp/normalize-phone';
 import {
-  CONSENT_ALSO_NOTE, argsRefusalEn, consentProblem, inputRefusalText, phoneProblem, problemsFromIssues, unknownFields,
-  type InputProblem, type PhoneCase, type SchemaIssue,
+  CONSENT_ALSO_NOTE, REQUEST_NOT_CREATED, argsRefusalEn, consentProblem, inputRefusalText, phoneProblem, problemsFromIssues,
+  unknownFields, type InputProblem, type PhoneCase, type SchemaIssue,
 } from '@/lib/mcp/input-refusal';
 import { issueTestKey, testRunText, writeStructured, type IssuedWrite, type WriteError } from '@/lib/mcp/test-run';
 import type { TourPlaceEntry } from '@/lib/mcp/place-status-schema';
@@ -1451,6 +1451,17 @@ async function executeTool(
     return executeCarRentalRequest(rawArgs, ctx);
   }
   if (name === TRIP_REQUEST_TOOL.name) {
+    // Аргументы не объектом читаются как пустой объект, и поездка ответила бы
+    // «нет ни одной части», будто агент ничего не назвал. Он назвал — прочитать
+    // нельзя: тот же отказ и тот же код, что у заявок (ревью #4620).
+    const unreadable = unreadableArgsNote(read.shape);
+    if (unreadable) {
+      throw new McpUserError(
+        `${unreadable} ${REQUEST_NOT_CREATED.ru}: части поездки передаются полями этого объекта.\n\n`
+        + `${REQUEST_NOT_CREATED.en}: arguments must be a JSON object with the trip parts as its fields.`,
+        `invalid_args:${read.shape}`,
+      );
+    }
     // Поездка целиком (break-map 01.11): те же исполнители, общий номер.
     const r = await runTripRequest(rawArgs, {
       bookTour: (a) => executeCreateBookingRequest(a, ctx),
