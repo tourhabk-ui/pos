@@ -57,7 +57,7 @@ if (!PG_URL) {
  */
 const SEED = `
 INSERT INTO mcp_clients (caller_hash, day, client_name)
-  SELECT 'h1', (NOW() - (d || ' days')::interval)::date, 'BrickBlueBot' FROM generate_series(0, 12) d;
+  SELECT 'h1', (NOW() - (d || ' days')::interval)::date, 'trip-planner' FROM generate_series(0, 12) d;
 INSERT INTO mcp_clients (caller_hash, day, client_name)
   SELECT 'h2', (NOW() - (d || ' days')::interval)::date, 'vedar-deploy-smoke' FROM generate_series(0, 12) d;
 INSERT INTO mcp_tool_calls (tool, ok, error_kind, caller_hash, created_at, error_code, arg_key) VALUES
@@ -131,7 +131,7 @@ withPg('сбой и отказ MCP на настоящем PostgreSQL', () => {
     expect(json.failed_measures).toEqual([]);
     expect(json.ok).toBe(true);
     expect(json.errors_by_client_external.length).toBeGreaterThan(0);
-    expect(json.errors_by_client_external.every((r) => r.client === 'BrickBlueBot')).toBe(true);
+    expect(json.errors_by_client_external.every((r) => r.client === 'trip-planner')).toBe(true);
     expect(json.errors_by_client_external.find((r) => r.error_code === 'invalid_args:empty')).toMatchObject({ tool: 'get_place_info', n: 1 });
     expect(json.marks.refused_since).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
   });
@@ -395,7 +395,7 @@ withPg('перепись MCP #4292: воронка, пары соседей и �
     await pool.query(`
       INSERT INTO mcp_clients (caller_hash, day, client_name) VALUES
         ('e1', (NOW() - interval '1 day')::date, 'ClaudeDesktop'),
-        ('e2', (NOW() - interval '1 day')::date, 'BrickBlueBot'),
+        ('e2', (NOW() - interval '1 day')::date, 'trip-planner'),
         ('e3', (NOW() - interval '2 days')::date, 'Cursor'),
         ('p1', (NOW() - interval '1 day')::date, 'vedar-deploy-smoke');
 
