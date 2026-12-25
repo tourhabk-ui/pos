@@ -677,6 +677,19 @@ const LOWER_LEFT_RE = new RegExp(`(?:(?<![а-яё])(?:цена|стоимост�
 const NOT_BACKED: SumCheck = { backed: false, own: null };
 /** Слова сразу за суммой до знака, союза или названия: единица неверной суммы уходит вместе с ней. */
 const AFTER_SUM = /^(?:(?!\s+(?:и|а|или|но|and|or|but)\s)[^,;.!?()|«—–])*/i;
+/**
+ * Слова за неподтверждённой суммой до знака препинания: «Тариф 15 000 ₽ неверный» — «неверный». Строка о цене — законченная
+ * фраза, и слова после неё читались её продолжением: «…уточнит оператор неверный» (выгрузка диалогов A2A 24.12). Теперь
+ * они стоят перед строкой: «Тариф неверный — цену не подтверждаю…». Хвост с союза («и длится 8 часов») остаётся на месте.
+ */
+const TAIL_AFTER_SUM = /^(?!\s*(?:и|а|или|но|and|or|but)\s)[^,;:.!?()|«—–\n]*/i;
+/** Слово о цене, с которого началась фраза суммы: «Цена 15 000 ₽ указана неверно», «Его цена 15 000 ₽ завышена» — без него хвост остался бы без подлежащего. */
+const PRICE_NOUN_AHEAD = /^(?:стоимость|цена)(?![а-яё])/i;
+/**
+ * Перед суммой предлог, граница диапазона или строка о цене, уже поставленная в этой части: «обойдётся в», «от 15 000 до»,
+ * «…уточнит оператор» — слова после суммы сюда не переносятся.
+ */
+const OPEN_BEFORE_SUM = new RegExp(`(?:(?:^|[\\s(])(?:в|во|за|по|от|до|на|к|с|около|примерно)|[~≈]|\\d\\s*[–—-]|${OFFER_PRICE_LINE})\\s*$`, 'i');
 
 function replaceUnbackedPrices(sentence: string, evidence: string, tourSum: TourSum | null): string {
   const have = sumsOf(evidence);
@@ -705,6 +718,16 @@ function replaceUnbackedPrices(sentence: string, evidence: string, tourSum: Tour
     if (words) {
       at += AFTER_SUM.exec(sentence.slice(at))![0].trimEnd().length;
       out = out.replace(/(^|\s)(?:за|по|в)\s+$/i, '$1');
+    }
+    if (!words) {
+      const next = sums.find((other) => other.start >= at);
+      const tail = (TAIL_AFTER_SUM.exec(sentence.slice(at, next?.start))?.[0] ?? '').trimEnd();
+      // Хвост кончается перед следующей суммой: её судит свой круг. Хвост без букв («2027») остаётся на месте.
+      if (/\p{L}/u.test(tail) && !OPEN_BEFORE_SUM.test(out)) {
+        const noun = PRICE_NOUN_AHEAD.exec(sentence.slice(sum.start, sum.end))?.[0] ?? '';
+        out = `${out}${noun}${noun || !/\s$/.test(out) && out ? ' ' : ''}${tail.trimStart()} `;
+        at += tail.length;
+      }
     }
     // «Тур стоит 28 000 ₽» → «Тур — цену не подтверждаю…»: после слова — тире.
     out += (/[\p{L}\d»"]\s*$/u.test(out) ? '— ' : '') + (words ?? OFFER_PRICE_LINE);

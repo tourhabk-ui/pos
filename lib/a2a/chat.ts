@@ -20,7 +20,8 @@
 
 import { agentOffTopic, offTopicReply } from '@/lib/kuzmich/agent-off-topic';
 import { agentHandshake, handshakeReply } from '@/lib/kuzmich/agent-handshake';
-import { aiChatAgentLoop, KUZMICH_SYSTEM, isAIErrorResponse, kuzmichTurnFacts, kuzmichSystemContent } from '@/lib/kuzmich/core';
+import { aiChatAgentLoop, KUZMICH_SYSTEM, isAIErrorResponse, kuzmichTurnFacts, kuzmichSystemContent, loadTourCatalogEntries } from '@/lib/kuzmich/core';
+import { answerTours } from '@/lib/ai/answer-tours';
 import { finishKuzmichAnswer } from '@/lib/kuzmich/answer-guards';
 import { cleanAIResponse } from '@/lib/kuzmich/clean-answer';
 import { withUntrustedRun } from '@/lib/ai/untrusted';
@@ -168,11 +169,24 @@ export async function answerAgentMessage(
     return { ok: false, text: A2A_CHAT_FAILED_TEXT };
   }
 
+  const cleaned = cleanAIResponse(answer);
+  // Цена сверяется с выводом инструментов и с ценой из каталога того тура, что назван в ответе, — как в Telegram, MAX и
+  // на сайте. До 25.12 агент этих цен не получал: верная цена тура, названная по данным хода без вызова инструмента,
+  // менялась на «цену не подтверждаю» (выгрузка диалогов A2A 24.12). Каталог не прочитался — сверка идёт по одним
+  // инструментам, как раньше: «не смог проверить» цену не подтверждает.
+  const offerTours = await loadTourCatalogEntries()
+    .then((catalog) => answerTours(cleaned, catalog))
+    .then((t) => t.offerTours)
+    .catch((err: unknown) => {
+      console.error('[a2a] туры, названные в ответе, не прочитались:', logText(err instanceof Error ? err.message : err, 300));
+      return null;
+    });
   const finished = finishKuzmichAnswer({
     surface: 'a2a',
-    answer: cleanAIResponse(answer),
+    answer: cleaned,
     question: text,
     toolRuns,
+    offerTours,
     context: guardContext,
   });
 
