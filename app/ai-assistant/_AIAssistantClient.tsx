@@ -21,6 +21,7 @@ import { randomUuid } from '@/lib/security/random-uuid';
 import { browserOffline, isOfflineFailure, offlineKuzmichReply } from '@/lib/kuzmich/offline-answer';
 import { askedOfflineCaption, waitingReply, waitingStrip, type AskedOffline } from '@/lib/kuzmich/offline-queue';
 import { useKuzmichWaiting } from '@/hooks/use-kuzmich-waiting';
+import { useLiftAboveConsent } from '@/hooks/useLiftAboveConsent';
 import ChatText from '@/components/kuzmich/ChatText';
 import { readSavedRouteFacts } from '@/lib/offline/route-facts';
 
@@ -254,6 +255,8 @@ function AIAssistantContent({ initialQuery }: { initialQuery: string | null }) {
   const [remainingFree, setRemainingFree] = useState<number | null>(null);
   const [routeSaveState, setRouteSaveState] = useState<'idle' | 'saving' | 'saved' | 'auth' | 'error'>('idle');
   const endRef = useRef<HTMLDivElement>(null);
+  const inputBarRef = useRef<HTMLDivElement>(null);
+  const inputLift = useLiftAboveConsent(inputBarRef);
   const recognitionRef = useRef<{ stop(): void } | null>(null);
   // Вопросы без сети (шаг 3): ждут во вкладке и уходят по признаку связи.
   const waitingApi = useKuzmichWaiting('ai-assistant', sessionId, !loading && !limitReached,
@@ -574,7 +577,11 @@ function AIAssistantContent({ initialQuery }: { initialQuery: string | null }) {
         )}
 
         {/* Input bar */}
-        <div className="sticky bottom-0 bg-[var(--bg-primary)] border-t border-[var(--border)] -mx-4 px-4 py-3">
+        <div
+          ref={inputBarRef}
+          className="sticky bottom-0 bg-[var(--bg-primary)] border-t border-[var(--border)] -mx-4 px-4 py-3"
+          style={{ bottom: inputLift }}
+        >
           {isOffline && (
             <div className="flex items-center gap-2 mb-2 px-3 py-2 rounded-lg text-xs font-medium"
               style={{ background: 'color-mix(in srgb, var(--warning) 10%, var(--bg-card))', color: 'var(--warning)', border: '1px solid color-mix(in srgb, var(--warning) 25%, transparent)' }}>
@@ -596,6 +603,7 @@ function AIAssistantContent({ initialQuery }: { initialQuery: string | null }) {
               value={input}
               onChange={e => setInput(e.target.value)}
               placeholder="Спросите Кузьмича..."
+              aria-label="Сообщение Кузьмичу"
               disabled={loading || limitReached}
               className="flex-1 min-h-[44px] px-4 bg-[var(--bg-card)] border border-[var(--border)] rounded-lg text-sm text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/30"
             />
@@ -616,6 +624,7 @@ function AIAssistantContent({ initialQuery }: { initialQuery: string | null }) {
             {/* Send button */}
             <button
               type="submit"
+              aria-label="Отправить"
               disabled={loading || !input.trim() || limitReached}
               className="min-h-[44px] min-w-[44px] px-3 bg-[var(--accent)] text-white rounded-lg disabled:opacity-50 flex items-center justify-center hover:opacity-90 transition-opacity"
             >

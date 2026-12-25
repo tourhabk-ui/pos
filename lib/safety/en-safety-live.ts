@@ -12,7 +12,7 @@ import { getCurrentSafetyStatus } from '@/lib/safety/current-status';
 import { elevatedVolcanoes, KVERT_POLL_STALE_MS, loadVolcanoInput, type MergedVolcano, type VolcanoInput } from '@/lib/kuzmich/volcano-tool';
 import { cleanVolcanoName, isVolcanoObservationStale, normalizeVolcanoName } from '@/lib/services/safety/kvert-vona';
 import { kfegsIsFresh } from '@/lib/services/safety/volcano-scales';
-import { APPROACH_TITLE_RE } from '@/lib/services/safety/seismic-parser';
+import { APPROACH_TITLE_RE } from '@/lib/safety/approach-title';
 import { lastIngestAt } from '@/lib/safety/ingest-run';
 import { latestSnapshotIso } from '@/lib/seo/live-page-jsonld';
 
@@ -33,7 +33,7 @@ export interface EnVolcano {
 export interface EnSafetyLive {
   /** `en` — запрет подходить к известному вулкану; null — заголовок только по-русски. Весь список null — не прочитался. */
   alerts: { ru: string; en: string | null }[] | null;
-  /** Сколько действующих предупреждений в список не вошло: чтение отдаёт первые восемь. */
+  /** Сколько действующих предупреждений в список не вошло: чтение отдаёт первые восемь и все запреты подходить к вулканам. */
   alertsMore: number;
   volcanoes: { items: EnVolcano[]; complete: boolean; kvertState: EnScaleState; surveyState: EnScaleState } | null;
   snapshotAt: string | null;

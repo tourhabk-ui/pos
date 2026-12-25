@@ -413,7 +413,7 @@ export const PULSE_SOURCES: readonly PulseSourceSpec[] = Object.freeze([
   {
     key: 'hands',
     label: 'Рука и ночной разбор: дней без успешного запуска',
-    window: 'сейчас; отказы — за 7 дней; запуски по push не в счёт',
+    window: 'сейчас; отказы — за 7 дней; запуски по push и запуски, где рука не начинала, не в счёт',
     source_table: 'GitHub Actions: claude.yml, issue-triage.yml',
     writer_agent: null,
     kind: 'github',
@@ -831,6 +831,7 @@ export function failureWords(code: string): string {
   if (code === 'github_bad_json') return 'ответ GitHub не разобрался';
   if (code === 'page_full') return 'не уместилось в одну страницу ответа — число было бы ниже правды';
   if (code === 'no_success_in_history') return 'успешных запусков в истории GitHub нет';
+  if (code === 'hand_runs_empty') return 'в последних успешных запусках руки агент не начинал работу; был ли успех раньше — не проверено';
   if (code === 'switched_off') return 'выключено (VEDAR_PULSE_GITHUB=off)';
   const http = /^github_http_(\d{3})$/.exec(code);
   if (http) return `GitHub отказал (${http[1]})`;

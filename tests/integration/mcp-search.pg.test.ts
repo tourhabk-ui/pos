@@ -93,6 +93,43 @@ withPg('search коннектора на настоящем PostgreSQL', () => {
     expect(row).toBeDefined();
     expect(Number(row!.hits)).toBe(3);
   });
+
+  // 25.12: слова запроса приводят «ё» к «е» (searchTerms), а колонки не
+  // приводились — запись с «ё» в названии не находилась по своему же имени.
+  it('«ё» и «е» — одна буква: место и тур с «ё» в названии находятся в любом написании', async () => {
+    await pool.query(
+      `INSERT INTO places (id, name, lat, lng, location_type, is_visible) VALUES
+         ('search-yo', 'Пробный Мёртвый Бор', 55.8, 160.3, 'forest', TRUE),
+         ('search-ye', 'Пробная Озерная Падь', 53.1, 158.4, 'lake', TRUE)
+       ON CONFLICT (id) DO NOTHING`,
+    );
+    const op = await pool.query<{ id: string }>(`SELECT id FROM partners WHERE slug = 'search-op'`);
+    await pool.query(
+      `INSERT INTO operator_tours (operator_id, title, description, base_price, max_participants, is_active, is_published, activity_type, difficulty, duration_hours)
+       VALUES ($1, 'Проба: Берёзовая роща и вёдра', 'Тур с «ё» в названии.', 9000, 10, TRUE, TRUE, 'jeep', 'easy', 8)`,
+      [op.rows[0].id],
+    );
+    const titles = async (kind: 'place' | 'tour', q: string): Promise<string[]> => {
+      const params = searchParams(q);
+      const res = await pool.query<{ title: string }>(searchSql(params.length - 1)[kind], params);
+      return res.rows.map((r) => r.title);
+    };
+    // Одно слово с «ё»: запись проходит по ЛЮБОМУ слову запроса, и соседнее
+    // слово без «ё» нашло бы её и при сломанном сравнении.
+    for (const q of ['Мёртвый', 'мертвый']) {
+      expect(await titles('place', q), q).toContain('Пробный Мёртвый Бор');
+    }
+    for (const q of ['Озёрная', 'озерная']) {
+      expect(await titles('place', q), q).toContain('Пробная Озерная Падь');
+    }
+    for (const q of ['Берёзовая', 'березовая']) {
+      expect(await titles('tour', q), q).toContain('Проба: Берёзовая роща и вёдра');
+    }
+    // Все три слова считаются совпавшими — ранг не теряет слово с «ё».
+    const params = searchParams('Пробный Мертвый Бор');
+    const ranked = await pool.query<{ title: string; hits: number | string }>(searchSql(params.length - 1).place, params);
+    expect(Number(ranked.rows.find((r) => r.title === 'Пробный Мёртвый Бор')?.hits)).toBe(3);
+  });
 });
 
 // ── Поиск в шапке сайта (/api/search) тем же правилом слов (05.11) ──────────
@@ -242,6 +279,20 @@ withPg('порядок мест у стража и get_place_info (placeRankOrde
 
   it('точность без регистра, «ё» и лишних пробелов', async () => {
     expect((await rank('  пробная   заводь '))[0]).toBe(WATER);
+  });
+
+  it('«ё» и «е» в самом отборе: запись через «е» находится вопросом через «ё» и наоборот (25.12)', async () => {
+    await pool.query(
+      `INSERT INTO places (id, name, lat, lng, location_type, is_visible) VALUES
+         ('rank-ye', 'Пробный Мертвый Бор', 55.8, 160.3, 'forest', TRUE),
+         ('rank-yo', 'Пробная Озёрная Падь', 53.1, 158.4, 'lake', TRUE)
+       ON CONFLICT (id) DO NOTHING`,
+    );
+    await pool.query(`INSERT INTO place_aliases (place_id, alias) VALUES ('rank-water', 'Пробный Тёплый Плёс')`);
+    expect(await rank('Пробный Мёртвый Бор')).toEqual(['Пробный Мертвый Бор']);
+    expect(await rank('Пробная Озерная Падь')).toEqual(['Пробная Озёрная Падь']);
+    expect(await rank('Пробный Теплый Плес')).toEqual([WATER]);
+    expect(await rank('Пробный Мёртвый Овраг')).toEqual([]);
   });
 
   it('неточное совпадение — вулкан по-прежнему первым (#2888)', async () => {

@@ -8,8 +8,9 @@
  *
  * Правило одно на каталог, страницу категории и карточку маршрута:
  *
- *  - туры маршрута — те, что карточка показывает в блоке «Туры по маршруту»
- *    (`v_route_marketplace`: живые, опубликованные, компания на витрине);
+ *  - туры маршрута — из `v_route_marketplace` (живые, опубликованные, компания
+ *    на витрине) и с 25.12 по записанным связям (`routeToursSql`). Блок «Туры
+ *    по маршруту» на странице маршрута читает пока только вьюху;
  *  - тур ищется по ОБОИМ номерам маршрута. Номер карточки — номер вьюхи
  *    `COALESCE(ark_id, id)`, а тур привязан `agent_route_id` к номеру вьюхи
  *    своего времени. До 18.11 карточка искала туры только по `kamchatka_routes.id`
@@ -28,9 +29,11 @@
  * дешевле (§4.0). Сортировка по цене ставит такие маршруты в конец, фильтр по
  * цене их не пропускает.
  *
+ * Здесь — слова и числа: файл подключают клиентские компоненты, и запросов к
+ * базе в нём нет. SQL того же правила — lib/routes/route-tour-price-sql.
+ *
  * Сторож: tests/unit/route-tour-price.test.tsx.
  */
-import { routeMarketplaceSql } from '@/lib/routes/marketplace-view';
 
 /** Единица цены, по которой у маршрута считается «от»: за человека. */
 export const ROUTE_PRICE_UNIT = 'per_person';
@@ -42,61 +45,6 @@ export const ROUTE_PRICE_UNIT = 'per_person';
 export function offerShownPrice(o: { priceBase: number | null | undefined }): number | null {
   const p = o.priceBase;
   return typeof p === 'number' && Number.isFinite(p) && p > 0 ? p : null;
-}
-
-/**
- * Строки вьюхи `v_route_marketplace` (псевдоним `v`), относящиеся к маршруту
- * с номером карточки `arkId` (номер вьюхи `agent_route_knowledge`): по самому
- * номеру и по `kamchatka_routes.id` живой строки, чей `ark_id` равен ему.
- */
-export function routeToursKeySql(v: string, arkId: string): string {
-  return `(${v}.route_id = ${arkId}
-       OR ${v}.route_id IN (SELECT krk.id FROM kamchatka_routes krk
-                             WHERE krk.ark_id = ${arkId} AND krk.merged_into_id IS NULL))`;
-}
-
-/** Туры маршрута с ценой за человека: условие для подзапроса по `v_route_marketplace v`. */
-function pricedToursWhere(arkAlias: string): string {
-  return `${arkAlias}.kind = 'route'
-         AND ${routeToursKeySql('v', `${arkAlias}.id`)}
-         AND v.price_unit = '${ROUTE_PRICE_UNIT}'
-         AND v.tour_price_base > 0`;
-}
-
-/**
- * Самая низкая цена тура за человека по маршруту — скалярным выражением
- * (для WHERE: фильтр по цене стоит и в запросе счёта, где соединений нет).
- * У места и у маршрута без такого тура — NULL.
- */
-export function routeTourPriceFromSql(arkAlias: string): string {
-  return `(SELECT MIN(v.tour_price_base) FROM ${routeMarketplaceSql('v')}
-            WHERE ${pricedToursWhere(arkAlias)})`;
-}
-
-/**
- * То же соединением: `price_from` и `tours` (сколько туров с ценой за человека)
- * под псевдонимом `alias`. Для SELECT и ORDER BY.
- */
-/** Есть ли у маршрута хотя бы один активный тур витрины (v_route_marketplace, строго без Tripster). */
-export function routeHasToursSql(arkAlias: string): string {
-  return `EXISTS (
-      SELECT 1
-        FROM ${routeMarketplaceSql('vrt')}
-       WHERE ${arkAlias}.kind = 'route'
-         AND ${routeToursKeySql('vrt', `${arkAlias}.id`)}
-    )`;
-}
-
-export function routeTourPriceLateralSql(arkAlias: string, alias: string): string {
-  return `LEFT JOIN LATERAL (
-         SELECT MIN(v.tour_price_base) FILTER (WHERE v.price_unit = '${ROUTE_PRICE_UNIT}' AND v.tour_price_base > 0) AS price_from,
-                COUNT(*) FILTER (WHERE v.price_unit = '${ROUTE_PRICE_UNIT}' AND v.tour_price_base > 0)::int AS tours,
-                COUNT(DISTINCT v.tour_id)::int AS all_tours,
-                MIN(v.tour_price_base) FILTER (WHERE v.tour_price_base > 0) AS any_price_from
-           FROM ${routeMarketplaceSql('v')}
-          WHERE ${arkAlias}.kind = 'route'
-            AND ${routeToursKeySql('v', `${arkAlias}.id`)}
-       ) ${alias} ON TRUE`;
 }
 
 /** Цена маршрута в данных каталога: самая низкая цена тура за человека и число таких туров. */

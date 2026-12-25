@@ -17,6 +17,8 @@
  * какие строки вообще попадают в кандидаты из SQL.
  */
 
+import { foldYo, yoFoldedSql } from '@/lib/db/like';
+
 /** Короче — «на», «у», предлоги — не различают ничего. */
 const MIN_WORD_LEN = 3;
 
@@ -42,9 +44,11 @@ export function nameContainsAllWordsSql(
   words: string[],
   paramOffset: number,
 ): { clause: string; params: string[] } {
+  // «ё» как «е» с обеих сторон (lib/db/like, 25.12): «Мёртвый лес» не находил
+  // запись «Мертвый лес», а «Озерная» не нашла бы запись «Озёрная».
   return {
-    clause: words.map((_, i) => `${column} ILIKE $${paramOffset + i}`).join(' AND '),
-    params: words.map((w) => `%${w}%`),
+    clause: words.map((_, i) => `${yoFoldedSql(column)} ILIKE $${paramOffset + i}`).join(' AND '),
+    params: words.map((w) => `%${foldYo(w)}%`),
   };
 }
 
@@ -54,8 +58,8 @@ export function nameContainsAllWordsSql(
  * для слов без `%`/`_` (а `significantWords` их и не производит).
  */
 export function nameMatchesWords(candidate: string, words: string[]): boolean {
-  const c = candidate.toLowerCase();
-  return words.every((w) => c.includes(w));
+  const c = foldYo(candidate.toLowerCase());
+  return words.every((w) => c.includes(foldYo(w.toLowerCase())));
 }
 
 /**
@@ -71,7 +75,7 @@ export function placeNameSearchSql(
 ): { clause: string; params: string[] } {
   const words = significantWords(rawQuery);
   if (words.length === 0) {
-    return { clause: `${column} ILIKE $${paramOffset}`, params: [`%${rawQuery}%`] };
+    return { clause: `${yoFoldedSql(column)} ILIKE $${paramOffset}`, params: [`%${foldYo(rawQuery)}%`] };
   }
   return nameContainsAllWordsSql(column, words, paramOffset);
 }

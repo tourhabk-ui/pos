@@ -50,7 +50,7 @@ describe('searchAccommodationsForKuzmich', () => {
     poolQueryMock.mockResolvedValue({ rows: [] });
     await searchAccommodationsForKuzmich({ zone: 'Паратунка', type: 'hotel', price_max: '8000' });
     const [sql, params] = poolQueryMock.mock.calls[0];
-    expect(sql).toContain('location_zone ILIKE $1');
+    expect(sql).toContain("translate(location_zone, 'Ёё', 'Ее') ILIKE $1");
     expect(sql).toContain('type ILIKE $2');
     expect(sql).toContain('price_per_night_from <= $3');
     expect(params).toEqual(['%Паратунка%', '%hotel%', 8000]);

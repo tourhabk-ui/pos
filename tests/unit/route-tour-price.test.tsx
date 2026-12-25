@@ -196,7 +196,7 @@ describe('запрос каталога', () => {
       // Представление читается через обёртку, где тестовый профиль отсечён
       // (lib/routes/marketplace-view, ревью #3780).
       expect(sql.split(`FROM ${routeMarketplaceSql('v')}`).length - 1).toBeGreaterThanOrEqual(2);
-      expect(sql).toContain(`v.price_unit = 'per_person'`);
+      expect(sql).toContain(`rt.price_unit = 'per_person'`);
     }
     const [, countParams] = queryMock.mock.calls[1] as [string, unknown[]];
     expect(countParams).toEqual(['route', 5000, 25000]);

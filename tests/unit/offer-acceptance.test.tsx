@@ -27,6 +27,7 @@ vi.mock('@/contexts/AuthContext', () => ({
   MfaRequiredError: class extends Error {},
 }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), usePathname: () => '/legal/offer' }));
+vi.mock('@/components/layout/Header', () => ({ Header: () => null }));
 vi.mock('@/app/auth/login/_TelegramLoginButton', () => ({ default: () => null }));
 vi.mock('@/app/auth/login/_MaxLoginButton', () => ({ default: () => null }));
 vi.mock('@/lib/crm/partner-context', () => ({ requirePartner: h.partner }));

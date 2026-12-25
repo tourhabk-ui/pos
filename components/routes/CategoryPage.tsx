@@ -5,7 +5,8 @@ import { ZONE_PAGES, MIN_ITEMS_FOR_PAGE, catalogZoneSql } from '@/lib/routes/zon
 import { Header } from '@/components/layout/Header';
 import RouteCard, { RouteItem } from './RouteCard';
 import { arkUrlSlugSql, catalogHref } from '@/lib/routes/url-slug';
-import { routeTourPriceLateralSql, routeTourPriceOf } from '@/lib/routes/route-tour-price';
+import { routeTourPriceLateralSql } from '@/lib/routes/route-tour-price-sql';
+import { routeTourPriceOf } from '@/lib/routes/route-tour-price';
 import { stripFillerLead } from '@/lib/text/filler-lead';
 import { clipAtWord } from '@/lib/text/clip-at-word';
 import Link from 'next/link';

@@ -275,7 +275,63 @@ withPg('safety_status на настоящем PostgreSQL: даты, остато
     expect(status!.topDepthKm).toBeNull();
   });
 
+  it('главная и статус называют одни и те же первые строки; повтор объявления — одна строка (25.12)', async () => {
+    const KRAI = 'На Камчатке объявлена лавинная опасность';
+    const ATTENTION = 'Внимание: лавинная опасность';
+    // Главная читает ещё коды вулканов: таблиц этой сцене достаточно пустых.
+    await pool.query(`CREATE TABLE IF NOT EXISTS places (ark_id TEXT, name TEXT, is_visible BOOLEAN);
+      CREATE TABLE IF NOT EXISTS volcano_status (place_ark_id TEXT, aviation_color_code TEXT)`);
+    await pool.query(
+      `INSERT INTO external_alerts (alert_type, severity, title, external_id, created_at, expires_at)
+       VALUES ('avalanche', 3, $1, 'mchs/pg-aval-1', $3::timestamp, $4::timestamp),
+              ('avalanche', 3, $2, 'mchs/pg-aval-2', $3::timestamp, $5::timestamp)`,
+      [KRAI, ATTENTION, utcWall(at(-HOUR)), utcWall(at(20 * HOUR)), utcWall(at(40 * HOUR))],
+    );
+    try {
+      const { getSafetyLiveData } = await import('@/app/_home/data');
+      const { SAFETY_PAGE_ALERTS_LIMIT } = await import('@/lib/home/radar-summary');
+      const [st, home, full] = await Promise.all([
+        cs.getCurrentSafetyStatus(), getSafetyLiveData(), getSafetyLiveData({ alertsLimit: SAFETY_PAGE_ALERTS_LIMIT }),
+      ]);
+      expect(home.safety.degraded).toBeUndefined();
+      const homeTitles = home.safety.alerts.map((x) => x.title);
+      expect(homeTitles.length).toBeGreaterThan(3);
+      expect(st!.feedTitles!.slice(0, homeTitles.length)).toEqual(homeTitles);
+      expect(homeTitles.filter((t) => /лавинн/.test(t))).toEqual([KRAI]);
+      // Срок строки — той записи, что действует дольше.
+      expect(Date.parse(home.safety.alerts[0].until!)).toBeGreaterThan(Date.now() + 30 * HOUR);
+      // Полный список /safety не сокращается.
+      expect(full.safety.alerts.filter((x) => /лавинн/.test(x.title))).toHaveLength(2);
+    } finally {
+      await pool.query(`DELETE FROM external_alerts WHERE external_id LIKE 'mchs/pg-aval-%'`);
+    }
+  });
+
   // Последним: сцена меняет записи, а проверки выше читают статус из beforeAll.
+  it('запрет подходить к вулкану виден и за пределом списка заголовков (25.12)', async () => {
+    const ban = 'Вулкан Мутновский: не приближаться';
+    await pool.query(
+      `INSERT INTO external_alerts (alert_type, severity, title, external_id, created_at, expires_at, affected_zones)
+       SELECT 'weather', 3, 'Сильное предупреждение ' || chr(1040 + n), 'mchs/pg-crowd-' || n, $1::timestamp, $2::timestamp, NULL::text[]
+         FROM generate_series(1, 9) AS n
+       UNION ALL SELECT 'volcanic_eruption', 1, $3, 'mchs/pg-crowd-ban', $1::timestamp, $2::timestamp, ARRAY['avachinsky']`,
+      [utcWall(at(-2 * HOUR)), utcWall(at(20 * HOUR)), ban],
+    );
+    try {
+      const crowded = await cs.getCurrentSafetyStatus();
+      const titles = crowded!.feedTitles!;
+      expect(titles).toHaveLength(cs.AGENT_FEED_TITLES_LIMIT + 1);
+      expect(titles.at(-1)).toBe(ban);
+      // Районы, срок и основание — тем же порядком, что заголовки.
+      expect(crowded!.feedZones![titles.indexOf(ban)]).toEqual(['avachinsky']);
+      expect(crowded!.feedWhen).toHaveLength(titles.length);
+      expect(crowded!.feedBasis).toHaveLength(titles.length);
+      expect(cs.formatSafetyStatusForAgent(crowded)).toContain(`- ${ban}`);
+    } finally {
+      await pool.query(`DELETE FROM external_alerts WHERE external_id LIKE 'mchs/pg-crowd-%'`);
+    }
+  });
+
   it('#3904: землетрясение стоит в предупреждении места — названо своей строкой с глубиной, в «вне ленты туриста» его нет', async () => {
     const QUAKE = ROWS[6];
     expect(QUAKE.alert_type).toBe('earthquake');

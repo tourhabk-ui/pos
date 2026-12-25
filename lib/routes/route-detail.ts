@@ -53,7 +53,7 @@ import { vedarFormSeats, vedarSeatsWords } from '@/lib/tours/seats-origin';
 import { loadVedarOpenDates } from '@/lib/tours/tour-slots';
 import { anyDayOpenSql } from '@/lib/tours/schedule-kind';
 import { orderOffersBy, offerOrderDay } from '@/lib/tours/offer-order';
-import { routeToursKeySql } from '@/lib/routes/route-tour-price';
+import { routeToursKeySql } from '@/lib/routes/route-tour-price-sql';
 import { publicSourceUrl } from '@/lib/text/source-attribution';
 import { routeMarketplaceSql } from '@/lib/routes/marketplace-view';
 

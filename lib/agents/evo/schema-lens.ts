@@ -111,6 +111,10 @@ const NOT_A_COLUMN = new Set([
   'not', 'exists', 'true', 'false', 'null', 'case', 'when', 'then', 'else',
   'select', 'date', 'lower', 'upper', 'coalesce', 'count', 'sum', 'max', 'min',
   'current_date', 'current_timestamp', 'now', 'any', 'all', 'conflict', 'do',
+  // Зарезервированные слова SQL: именем колонки без кавычек они быть не могут.
+  // Вырезанная интерполяция сводит их вплотную — `WHERE ${A} AND ${B} ILIKE $1`
+  // читалось как колонка «and» (25.12).
+  'and', 'or', 'where', 'on',
 ]);
 
 /**

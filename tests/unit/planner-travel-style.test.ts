@@ -160,6 +160,7 @@ vi.mock('@/lib/db-pool', () => ({
 }));
 
 import { recommendTrip, aiItineraryText, type DayPlan, type TripProfile } from '@/lib/planner/engine';
+import { WARNING_PHRASE } from '@/lib/planner/itinerary-input';
 import {
   activitySelfBlocker, routeSelfBlocker, fitRestDays, SELF_SAFETY_UNKNOWN,
 } from '@/lib/planner/travel-style';
@@ -443,6 +444,17 @@ describe('здоровье не уходит в модель', () => {
       expect(said).not.toMatch(/адаптированы|облегчённые маршруты|исключены многочасов|пандус|Доступные варианты/);
       expect(said).toMatch(mobilityLevel === 'wheelchair' ? /для коляски у нас не записана/ : /не подобран под ограниченную подвижность/);
     }
+  });
+
+  it('модель не просят обещать программу, подобранную под детей (25.12)', async () => {
+    const withKids: TripProfile = { ...BASE, children: [5] };
+    const rec = await recommendTrip(withKids, { itinerary: 'plain' });
+    aiPrompts.length = 0;
+    await aiItineraryText(withKids, rec.zones, rec.days, rec.warnings);
+    expect(aiPrompts.length).toBe(1);
+    expect(aiPrompts[0]).toContain('не пиши, что программа подобрана или адаптирована под детей');
+    expect(aiPrompts[0]).not.toMatch(/упомяни,? что программа адаптирована/);
+    expect(WARNING_PHRASE.children).toBe('в группе дети — часть занятий не вошла в план по возрасту');
   });
 
   it('прежние слова из сохранённого плана в модель не уходят', async () => {

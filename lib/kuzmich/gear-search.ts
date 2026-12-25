@@ -9,7 +9,7 @@
 
 import { pool } from '@/lib/db-pool';
 import { publicGearSql } from '@/lib/gear/moderation';
-import { containsPattern } from '@/lib/db/like';
+import { containsPattern, foldYo, yoFoldedSql } from '@/lib/db/like';
 import { getPublicBaseUrl } from '@/lib/config';
 
 export interface GearSearchArgs {
@@ -67,9 +67,10 @@ export async function searchGearForKuzmich(args: GearSearchArgs): Promise<string
   // Кузьмичом, и `%` в них расширял шаблон до «совпадает со всем» — поиск
   // отвечал бы чем попало, выглядя при этом исправным.
   if (args.query) {
-    params.push(containsPattern(args.query));
+    // «ё» как «е» с обеих сторон (25.12): «трекинговые палки» и «плёнка» ищутся в любом написании.
+    params.push(containsPattern(foldYo(args.query)));
     const p = `$${params.length}`;
-    conds.push(`(name ILIKE ${p} OR brand ILIKE ${p} OR category ILIKE ${p})`);
+    conds.push(`(${yoFoldedSql('name')} ILIKE ${p} OR ${yoFoldedSql('brand')} ILIKE ${p} OR ${yoFoldedSql('category')} ILIKE ${p})`);
   }
   if (args.category) { params.push(containsPattern(args.category)); conds.push(`category ILIKE $${params.length}`); }
   const priceMax = Number(args.price_max);

@@ -1,7 +1,7 @@
 {
   "name": "vedar",
   "description": "Kamchatka travel MCP: live tours and availability, place safety, weather, stays, transfers; human-confirmed requests, not bookings",
-  "version": "2.10.2",
+  "version": "2.10.3",
   "author": {
     "name": "Vedar",
     "email": "info@vedarai.ru"
@@ -12,5 +12,5 @@
   "keywords": ["mcp", "kamchatka", "travel", "a2a"],
   "logo": "public/icons/icon-512.png",
   "skills": ["skills/vedar-kamchatka"],
-  "mcpServers": "mcp.json"
+  "mcpServers": ".cursor-plugin/mcp.json"
 }

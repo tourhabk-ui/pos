@@ -23,6 +23,7 @@
  */
 
 import { getCurrentSafetyStatus, type CurrentSafetyStatus } from '@/lib/safety/current-status';
+import { emptyPlanNote, svodkaPlanLines } from '@/lib/svodka/plan-lines';
 import { elevatedVolcanoes, loadVolcanoInput, type MergedVolcano } from '@/lib/kuzmich/volcano-tool';
 import { DEFAULT_WEATHER_PLACE, resolvePlaceCoords } from '@/lib/kuzmich/weather-tool';
 import { fetchForecastDays, type ForecastDay } from '@/lib/planner/intelligence';
@@ -36,7 +37,6 @@ import { latestSnapshotIso } from '@/lib/seo/live-page-jsonld';
 export const SVODKA_WEATHER_PLACES = ['Авачинский', 'Мутновский', 'Эссо'] as const;
 const WEATHER_DAYS = 2;
 const VOLCANO_LIMIT = 8;
-const ALERTS_LIMIT = 8;
 
 export interface VolcanoLine {
   name: string;
@@ -209,16 +209,22 @@ export function svodkaText(s: Svodka, siteUrl = 'https://vedarai.ru'): string {
     out.push('— обстановку получить не удалось, проверьте МЧС напрямую');
   } else if (s.safety.feedTitles === null) {
     out.push('— список предупреждений получить не удалось');
-  } else if (s.safety.feedTitles.length === 0) {
-    out.push('— предупреждений, меняющих планы, нет');
   } else {
-    s.safety.feedTitles.slice(0, ALERTS_LIMIT).forEach((t, i) => {
+    // Тот же очищенный список, что в блоке «Что меняет планы» (#4591).
+    const plan = svodkaPlanLines(s.safety, new Date(s.generatedAt));
+    const planTitles = plan.titles ?? [];
+    if (planTitles.length === 0) {
+      const note = emptyPlanNote(plan, s.safety);
+      out.push(`— ${note.charAt(0).toLowerCase()}${note.slice(1).replace(/\.$/, '')}`);
+    }
+    planTitles.forEach((t, i) => {
       out.push(`— ${t}`);
-      const basis = s.safety?.feedBasis?.[i];
+      const basis = plan.basis?.[i];
       // Основание — документом и со степенью доверия (10.10, lib/safety/alert-basis).
       if (basis) out.push(`  основание: ${basis.title}${basis.recognized ? ' (распознано со снимка)' : ''}${basis.url ? ` ${basis.url}` : ''}`);
     });
-    const rest = (s.safety.feedCount ?? 0) - Math.min(s.safety.feedTitles.length, ALERTS_LIMIT);
+    // «И ещё» считается от исходной ленты: убранные строки не выдаются за скрытые ниже.
+    const rest = planTitles.length === 0 ? 0 : (s.safety.feedCount ?? 0) - s.safety.feedTitles.length;
     if (rest > 0) out.push(`— и ещё ${rest}`);
   }
 

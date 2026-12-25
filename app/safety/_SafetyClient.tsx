@@ -220,23 +220,30 @@ type BannerAlert = {
   at?: string | null;
 };
 
-/** Дата баннера: период из текста сводки, иначе день публикации по Камчатке. */
-function alertWhen(alert: BannerAlert): string | null {
+/** Полная дата одного предупреждения: период сводки, иначе день и время записи по Камчатке. */
+function alertWhenFull(alert: BannerAlert): string | null {
   const period = parseBulletinPeriod(alert.description ?? '');
   if (period) return period.label;
   if (!alert.at) return null;
   const d = new Date(alert.at);
   if (Number.isNaN(d.getTime())) return null;
-  return new Intl.DateTimeFormat('ru-RU', {
-    timeZone: 'Asia/Kamchatka', day: '2-digit', month: '2-digit',
+  const stamp = new Intl.DateTimeFormat('ru-RU', {
+    timeZone: 'Asia/Kamchatka',
+    day: '2-digit', month: '2-digit', year: 'numeric',
+    hour: '2-digit', minute: '2-digit',
   }).format(d);
+  return stamp + ' по Камчатке';
 }
 
-function bannerWhen(alerts: BannerAlert[]): string | null {
-  const labels = [...new Set(alerts.map(alertWhen).filter((x): x is string => Boolean(x)))];
-  if (labels.length === 0) return null;
-  if (labels.length <= 2) return labels.join(', ');
-  return `${labels.slice(0, 2).join(', ')} и ещё ${labels.length - 2}`;
+/**
+ * Одно главное предупреждение для баннера: самое свежее среди худшего уровня.
+ * Если у него нет географического места (приветствие поста), берём следующее
+ * свежее с местом — приветствие в баннер не попадает.
+ */
+function mainBannerAlert(alerts: BannerAlert[]): BannerAlert | null {
+  if (alerts.length === 0) return null;
+  const ordered = newestFirst(alerts);
+  return ordered.find((a) => alertPlace(a)) ?? ordered[0] ?? null;
 }
 
 /**
@@ -304,15 +311,14 @@ export function zoneBanner(
   const atWorst = alertLevel && alertLevel !== 'low'
     ? newestFirst(alerts.filter((a) => severityToLevel(a.severity ?? 0) === alertLevel))
     : [];
-  const placeScope = atWorst.length > 0
-    ? compactPlaces(atWorst.map((a) => alertPlace(a)).filter((x): x is string => Boolean(x)))
-      ?? 'по предупреждениям ниже'
+  const mainAlert = mainBannerAlert(atWorst);
+  const placeScope = mainAlert
+    ? (alertPlace(mainAlert) ?? 'по предупреждениям ниже')
     : null;
-  const when = atWorst.length > 0 ? bannerWhen(atWorst) : null;
+  const when = mainAlert ? alertWhenFull(mainAlert) : null;
   const alertScope = placeScope
-    ? (when ? `${placeScope} · ${when}` : placeScope)
+    ? (when ? placeScope + ' · ' + when : placeScope)
     : null;
-
   // Про зоны не знаем ничего — но про тревоги знаем: молчать нельзя.
   if (!known || levels.length === 0) {
     if (alertLevel && alertLevel !== 'low') return { state: 'alarm', level: alertLevel, scope: alertScope };
@@ -688,6 +694,25 @@ export default function SafetyClient({ live, pushConfigured }: {
       ? 'Обстановка нормальная'
       : `Опасность: ${RISK_LABELS[banner.level ?? 'low']}${banner.scope ? ` — ${banner.scope}` : ''}`;
 
+  const pageAlerts = live?.safety.alerts ?? [];
+  const alertTotal = pageAlerts.length;
+  const worstShown = pageAlerts.reduce((max, a) => Math.max(max, a.severity ?? 0), 0);
+  const mainWarning = banner.state === 'alarm'
+    ? mainBannerAlert(pageAlerts.filter((a) => (a.severity ?? 0) === worstShown && severityToLevel(a.severity ?? 0) !== 'low'))
+    : null;
+  const mainWarningTitle = (() => {
+    const title = mainWarning?.title?.trim();
+    if (!title) return null;
+    const head = title.split(':')[0]?.trim().toLowerCase() ?? '';
+    if (NON_PLACE_HEADS.has(head) || /^(доброе утро|добрый день|добрый вечер)/i.test(title)) {
+      const desc = mainWarning?.description?.trim();
+      if (!desc) return null;
+      const sentence = desc.split(/[.!?]\s/)[0];
+      return sentence || null;
+    }
+    return title;
+  })();
+
   return (
     // H1, шапка и прямой ответ — в серверном HTML страницы, выше этого
     // блока (Сыщик, 22.11). Здесь остаётся живая обстановка. paddingBottom
@@ -721,7 +746,11 @@ export default function SafetyClient({ live, pushConfigured }: {
           {(live.safety.alerts.length > 0 || live.seismic.events.length > 0
             || live.volcanoes.items.length > 0 || live.volcanoes.degraded) && (
             <div className="safety">
-              {live.safety.alerts.length > 0 && <AlertsTicker alerts={live.safety.alerts} activeOnly />}
+              {live.safety.alerts.length > 0 && (
+                <div id="safety-alerts">
+                  <AlertsTicker alerts={live.safety.alerts} activeOnly />
+                </div>
+              )}
               {/* Пульс вулканов — выше сейсмики: вулкан, а не толчок, главная
                   опасность полуострова, и он же был невидим до 02.09. */}
               <VolcanoPulse items={live.volcanoes.items} degraded={live.volcanoes.degraded} />
@@ -790,7 +819,17 @@ export default function SafetyClient({ live, pushConfigured }: {
           gap: 10,
         }}>
           <span style={{ width: 10, height: 10, borderRadius: '50%', background: bannerColor, flexShrink: 0 }} />
-          <span style={{ fontWeight: 600, color: 'var(--text-primary)', fontSize: 14 }}>{bannerLabel}</span>
+          <span style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
+            <span style={{ fontWeight: 600, color: 'var(--text-primary)', fontSize: 14 }}>{bannerLabel}</span>
+            {mainWarningTitle && (
+              <span style={{ fontSize: 13, color: 'var(--text-primary)', lineHeight: 1.35 }}>{mainWarningTitle}</span>
+            )}
+            {banner.state === 'alarm' && alertTotal > 1 && (
+              <a href={live ? '#safety-alerts' : '/svodka#svodka-alerts'} style={{ fontSize: 13, fontWeight: 600, color: 'var(--ocean)', textDecoration: 'none' }}>
+                Все предупреждения ({alertTotal}) →
+              </a>
+            )}
+          </span>
         </div>
       )}
 
@@ -834,7 +873,9 @@ export default function SafetyClient({ live, pushConfigured }: {
             return (
               <div key={z.zone} className="ds-card" style={{ padding: '12px 14px' }}>
                 <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginBottom: 4 }}>{z.zone_name}</div>
-                <div style={{ fontSize: 18, fontWeight: 700, color, marginBottom: 2 }}>{z.risk_score}</div>
+                <div style={{ fontSize: 16, fontWeight: 700, color, marginBottom: 2 }}>
+                  Риск: {z.risk_score} <span style={{ fontSize: 12, fontWeight: 600 }}>из 100</span>
+                </div>
                 <div style={{ fontSize: 11, color }}>{RISK_LABELS[z.risk_level] ?? z.risk_level}</div>
                 {action && <div style={{ fontSize: 10, color: 'var(--warning)', marginTop: 4 }}>{action}</div>}
               </div>

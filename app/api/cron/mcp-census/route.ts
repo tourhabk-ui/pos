@@ -126,12 +126,16 @@ export async function GET(req: NextRequest) {
          FROM mcp_tool_calls t WHERE t.created_at >= NOW() - ($1 || ' days')::interval`, [String(days)])).rows[0]),
 
     // Воронка по суточным клиентам (без проб и своих, #4292).
-    measure('funnel_callers', async () => (await pool.query<{ caller_days: string; write_caller_days: string; external_calls: string }>(
+    // «С данными» — пишущий вызов хотя бы с одним аргументом: у заявок журнал
+    // пишет имя главного аргумента (значение — никогда), а у пустого вызова
+    // arg_key пуст. Пустой вызов заявки — не попытка её оставить (25.12).
+    measure('funnel_callers', async () => (await pool.query<{ caller_days: string; write_caller_days: string; write_with_args_caller_days: string; external_calls: string }>(
       `SELECT COUNT(DISTINCT t.caller_hash) AS caller_days,
               COUNT(DISTINCT t.caller_hash) FILTER (WHERE t.tool = ANY($5::text[])) AS write_caller_days,
+              COUNT(DISTINCT t.caller_hash) FILTER (WHERE t.tool = ANY($5::text[]) AND t.arg_key IS NOT NULL) AS write_with_args_caller_days,
               COUNT(*) AS external_calls
          FROM mcp_tool_calls t
-        WHERE ${W} AND t.is_self = FALSE AND NOT ${PROBE}`, [...p, writeTools])).rows[0] ?? { caller_days: '0', write_caller_days: '0', external_calls: '0' }),
+        WHERE ${W} AND t.is_self = FALSE AND NOT ${PROBE}`, [...p, writeTools])).rows[0] ?? { caller_days: '0', write_caller_days: '0', write_with_args_caller_days: '0', external_calls: '0' }),
 
     // Итог черновиков за окно (#4292): живые строки mcp_pending_requests плюс
     // уже убранные из суточной таблицы mcp_pending_daily (без двойного счёта).
@@ -316,6 +320,7 @@ export async function GET(req: NextRequest) {
     funnel: funnelCallers.value && pendingTotals.value ? buildFunnelSummary({
       caller_days: Number(funnelCallers.value.caller_days),
       write_caller_days: Number(funnelCallers.value.write_caller_days),
+      write_with_args_caller_days: Number(funnelCallers.value.write_with_args_caller_days),
       drafts_created: pendingTotals.value.reduce((s, r) => s + Number(r.created), 0),
       drafts_opened: pendingTotals.value.reduce((s, r) => s + Number(r.opened), 0),
       drafts_sent: pendingTotals.value.reduce((s, r) => s + Number(r.sent), 0),

@@ -21,6 +21,23 @@ B2C/B2B платформа: туристы ищут маршруты и брон
 
 В каталогах: официальный реестр MCP — `ru.vedarai/mcp` (манифест публикации — `server.json`), Glama — `glama.json`, запись сервера [![tourhabk-ui/pos MCP server](https://glama.ai/mcp/servers/tourhabk-ui/pos/badges/score.svg)](https://glama.ai/mcp/servers/tourhabk-ui/pos). Smithery 31.10.2026 закрыл публикации (карточка `tourhabk/vedar` — 404), поэтому в живом списке его нет. Идентификаторы — в `lib/mcp/catalogs.ts`; их же отдают манифест, `/llms.txt` и `/mcp`. Карточка сервера по расширению MCP Server Card — [/api/mcp/server-card](https://vedarai.ru/api/mcp/server-card), каталог домена AI Catalog — [/.well-known/ai-catalog.json](https://vedarai.ru/.well-known/ai-catalog.json) (`lib/mcp/server-card.ts`). Тот же агент по A2A: визитки [/.well-known/agent-card.json](https://vedarai.ru/.well-known/agent-card.json) (1.0) и [/.well-known/agent.json](https://vedarai.ru/.well-known/agent.json) (0.3), вход `/api/a2a`. Запись в реестре [a2a-registry.org](https://www.a2a-registry.org/agent/ru.vedarai.___vedar_kamchatka) — `ru.vedarai.___vedar_kamchatka`, страница прочитана открытой 14.11 («DNS Verified»). В другой реестр, A2A Registry (a2aregistry.org), 12.10 подана заявка `538d68a1-16a1-4e55-af5a-8d672b6f1ac7`, статус при подаче — «на проверке»; что запись там опубликована, Ведар не утверждает (`lib/a2a/catalogs.ts`). Для агентов без MCP и A2A (GPT Actions, Copilot Studio, OpenAPI-наборы) — описание OpenAPI 3.1 [/openapi.json](https://vedarai.ru/openapi.json) и каталог API по RFC 9727 [/.well-known/api-catalog](https://vedarai.ru/.well-known/api-catalog) (`lib/api/openapi.ts`).
 
+### Подключить одной командой
+
+Ключ не нужен. Команды для остальных клиентов — на [vedarai.ru/mcp](https://vedarai.ru/mcp).
+
+```bash
+claude mcp add --transport http vedar https://vedarai.ru/api/mcp                       # Claude Code
+gemini mcp add --transport http -s user vedar https://vedarai.ru/api/mcp               # Gemini CLI
+openclaw mcp add vedar --url https://vedarai.ru/api/mcp --transport streamable-http    # OpenClaw
+hermes mcp add vedar --url https://vedarai.ru/api/mcp                                  # Hermes Agent
+```
+
+Команды OpenClaw и Hermes взяты из их документации и исходников, живьём не проверены. При работающем Gateway OpenClaw требует `--no-probe` в конце команды.
+
+Для клиентов, которые читают формат [Agent Plugins 1.0.0](https://github.com/agentplugins/agent-plugins-spec), в корне лежат `plugin.json` и `mcp.json`.
+
+Заявка через MCP — не бронь: агент получает ссылку, турист сам проверяет и отправляет заявку на странице Ведара, подтверждает её человек. Мгновенной брони и оплаты через MCP нет.
+
 ### Пример живой сессии MCP
 
 Три вызова к `https://vedarai.ru/api/mcp` без ключа (JSON-RPC 2.0 поверх HTTP POST):
@@ -51,6 +68,124 @@ curl -s https://vedarai.ru/api/mcp -H "$H" -H "$A" -d '{"jsonrpc":"2.0","id":3,"
 
 ---
 
+## MCP Server (English)
+
+Vedar (Ведар, [vedarai.ru](https://vedarai.ru)) runs a public **Model Context Protocol** server, `vedar-mcp`, listed in the official MCP Registry as `ru.vedarai/mcp`. It gives AI assistants live, structured data about travel in Kamchatka, Russia, and lets an assistant prepare a request to a local partner that the traveller sends themselves.
+
+### Connection, authentication and limits
+
+| | |
+|---|---|
+| Endpoint | `https://vedarai.ru/api/mcp` (HTTP POST, JSON-RPC 2.0) |
+| Transport | Streamable HTTP (`server.json`: `streamable-http`). Send `Content-Type: application/json` and `Accept: application/json, text/event-stream`. |
+| Protocol versions | `initialize` (legacy handshake): `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`. The server answers with the requested version if it supports it, otherwise with `2025-11-25`. Requests without a handshake may use `2026-07-28` in request metadata. An unsupported `MCP-Protocol-Version` header is rejected with HTTP 400. |
+| Authentication | **No authentication required.** No API key, no OAuth; the manifest declares `"authentication": "none"`. |
+| Request size | A request body is limited to 64 KB (larger bodies get HTTP 413). |
+
+There are no API keys, so there are no per-key quotas. Limits are counted per client IP (the address set by the proxy):
+
+- **Read calls:** 30 per minute per IP. This covers the read-only tools, `make_trip_plan`, `edit_trip_plan` and `change_request`.
+- **Request drafts:** a call of one of the request tools by an external agent stores a draft and returns a link; it does not send the request. Drafts are limited to 30 per hour per IP, and the same call also counts toward the read limit.
+- **Writes:** a dry run (`test: true`) of a request tool, and the moment a person sends a drafted request, are limited to 5 per hour per IP. When a request is stored, a database guard also allows 5 per client per 60 minutes and 20 per client per day. Per phone number and request tool: one accepted request per day when the request has no subject; for a request tied to a subject (for example a tour and a date), repeating the same subject does not create a second request, and different subjects are limited to 6 per day.
+- **Date moves:** `change_request` can move a tour request to another date at most 3 times a day for that request.
+- Going over a limit returns a normal tool result with `isError: true` and a short message, not HTTP 429.
+
+### Who it is for and agent use cases
+
+The server is for travellers planning a trip to Kamchatka and for the AI assistants and agents they use. Those agents need live, structured local data that a static page or a general web search does not give reliably: active MChS (EMERCOM) and other safety alerts, KVERT volcano activity, the flight board of Yelizovo airport (Petropavlovsk-Kamchatsky, PKC), weather, and catalogues of local operator tours, stays, whole-vehicle transfers, self-drive car rental and gear rental. The server describes its safety data as MChS warnings, volcano status, winter roads, mountain passes and road closures, plus tours of local operators.
+
+Example agent scenarios:
+
+1. **"Is it safe to go to Avachinsky volcano this week?"** The agent calls `safety_status` for the region, `get_guardian_context` for the place or route, and `get_volcano_status`, then passes on the server's verdict and its reasons without softening them.
+2. **"Is my flight to Petropavlovsk delayed?"** `get_flight_board` returns a snapshot of the pkc.aero board with the time it was taken. The board does not state the reason for a delay.
+3. **"Plan 7 days in Kamchatka in July for two adults."** `make_trip_plan` builds a day-by-day plan; `get_tours`, `get_tour_availability` and `compare_tours` check tours and free seats; `search_accommodations`, `search_transfers` and `search_car_rental` add stays and transport; `edit_trip_plan` changes the plan by its ID.
+4. **"Request this tour for 12 July."** The agent checks seats with `get_tour_availability`, calls `create_booking_request`, and gives the traveller the Vedar link from the reply. Later it can read the state with `get_request_status`.
+
+**Requests are not bookings.** The request tools (`create_lead`, `create_booking_request`, `create_stay_request`, `request_charter`, `create_car_rental_request`, `create_trip_request`) do not take payment and do not create an instant booking. An agent's call prepares a draft and returns a link; the request is recorded and passed to the partner only after the user opens that link and presses Send on the Vedar page. A partner then confirms it with the traveller. `change_request` works the same way: the call changes nothing until the person confirms on the Vedar page. Vedar does not accept payments right now: tours are paid to the operator directly; vehicle charters, self-drive car rental and accommodation are not paid through the platform. `test: true` runs the same checks as a real request but stores and sends nothing.
+
+Names and descriptions in replies are mostly in Russian. Tool arguments work best in Russian or English.
+
+### Tools reference
+
+Parameter types are as declared in `tools/list`: `string` or `boolean`. The live list with full descriptions is always `tools/list`.
+
+**Read-only**
+
+| Tool | Purpose | Parameters |
+|---|---|---|
+| `get_tours` | Catalogue of local operator tours with prices and dates, 7 tours per page. | `activity_type` (string, optional): activity filter, free text. `page` (string, optional): catalogue page, from 1. |
+| `get_tour_details` | One tour in depth: programme, inclusions, what to bring, safety notes. | `name` (string, required): tour title, numeric ID, keyword, or a company or guide name. |
+| `get_tour_availability` | Live free seats by date and the nearest open dates. | `tour` (string, required): title, keyword or ID. `date_from` (string, optional): YYYY-MM-DD, default today. `days` (string, optional): window 1–31, default 14. `people` (string, optional): 1–30. |
+| `compare_tours` | Side-by-side facts for 2–4 tours, without ranking them. | `tours` (string, required): IDs separated by commas, or titles separated by semicolons. `criteria` (string, optional): comma-separated. `people` (string, optional): 1–30. |
+| `get_place_info` | Recorded facts about a place: type, coordinates, altitude, hazards, tours, place page URL. | `name` (string, required). |
+| `get_guardian_context` | Safety context for a place or route: status, hazards, active alerts; for a catalogue route, the go / caution / not-today call and park permit terms. | `place` (string, required). |
+| `safety_status` | Regional safety status: active alerts with source and dates, elevated volcanoes. | none |
+| `get_volcano_status` | Volcano activity: KVERT aviation colour code and KB GS RAS seismicity. | `volcano` (string, optional): empty means all volcanoes elevated on either scale. |
+| `get_weather` | Daily forecast (Open-Meteo) by place name or coordinates; no arguments means Petropavlovsk-Kamchatsky. | `place` (string, optional). `lat`, `lng` (string, optional): decimal degrees, used together; they take precedence over `place`. `days` (string, optional): 1–7, default 3. |
+| `get_flight_board` | Snapshot of the Yelizovo (PKC) airport board from pkc.aero. | `flight` (string, optional): flight number; empty means delayed and cancelled flights. `scope` (string, optional): `disrupted` (default) or `all`, used only without a flight number. |
+| `get_events` | Sports events by day from the open data of sport41.ru. | `date_from`, `date_to` (string, optional): YYYY-MM-DD. `query` (string, optional). `free` (string, optional): `true` or `false`. |
+| `search_accommodations` | Stays from platform partners with prices and addresses. | `zone` (string, optional). `type` (string, optional). `price_max` (string, optional): RUB per night. |
+| `search_transfers` | Whole-vehicle charters, price per vehicle. | `place` (string, optional): empty means the whole price list. |
+| `search_car_rental` | Self-drive car rental price list, deposit and terms. | `query` (string, optional). `type` (string, optional): `car`, `suv`, `minibus`, `offroad_truck`, `vahtovka`. `date_from`, `date_to` (string, optional): YYYY-MM-DD. |
+| `search_gear` | Gear rental from platform partners; an empty result is possible. | `query` (string, optional). `category` (string, optional). `price_max` (string, optional): RUB per day. |
+| `search` | Keyword search for the ChatGPT connector: tours, places, stays, routes; up to 10 results with IDs. | `query` (string, required): 2–200 characters. |
+| `fetch` | Full text of one record by an ID from `search`. | `id` (string, required): `tour:<id>`, `place:<slug>`, `stay:<uuid>` or `route:<slug>`. |
+
+**Trip plan**
+
+| Tool | Purpose | Parameters |
+|---|---|---|
+| `make_trip_plan` | Day-by-day trip plan with live availability and season warnings; returns a plan ID. Writes an anonymous draft plan. | All optional, `string`: `days` (3–21), `interests`, `when`, `travel_style` (`self`, `operator`, `mixed`), `rest_days` (0–14), `adults` (1–30), `children` (age of each child in years, not a count), `budget_tier` (`economy`, `comfort`, `premium`). |
+| `edit_trip_plan` | Edit a plan by its ID: add, remove, move or replace a day, change lodging or group, shift dates, apply a flight delay. Plans live 7 days. | `plan_id` (string, required). `action` (string, required): `add_day`, `remove_day`, `move_day`, `replace_day`, `set_lodging`, `set_party`, `shift_dates`, `flight_delay`. Optional, `string`: `day`, `to_day`, `interest`, `lodging`, `delay_days` (1–7), `keep_return`, `adults`, `children`, `start_date`, `shift_days`. |
+
+**Requests and request management**
+
+Every request tool also accepts these optional parameters: `plan_id` (string, a plan ID from `make_trip_plan`), `notify_url` (string, an HTTPS receiver for signed Standard Webhooks notifications), `test` (boolean, dry run), `idempotency_key` (string, random 16–128 characters, so a retry returns the same request). `name`, `phone` and `consent` must come from the person.
+
+| Tool | Purpose | Parameters |
+|---|---|---|
+| `create_lead` | Tour-selection request when no tour or date is chosen yet; a Vedar manager calls back. | `name`, `phone`, `comment` (string, required). `consent` (boolean, required). `interest` (string, optional). |
+| `create_booking_request` | Request for a specific tour on a date; seats are checked first. | `tour`, `date` (YYYY-MM-DD), `name`, `phone` (string, required). `consent` (boolean, required). `participants` (string, optional): 1–30, default 1. `comment` (string, optional). |
+| `create_stay_request` | Request to a stay owner for dates and guests. | `accommodation`, `name`, `phone` (string, required). `consent` (boolean, required). `check_in`, `check_out` (string, optional): YYYY-MM-DD, at most 60 nights. `guests` (string, optional): 1–50. `comment` (string, optional). |
+| `request_charter` | Whole-vehicle charter request (vakhtovka, minibus) to a carrier. | `destination`, `date_from` (YYYY-MM-DD), `name`, `phone` (string, required). `consent` (boolean, required). `date_to` (string, optional). `passengers` (string, optional): 1–60. `carrier` (string, optional; required when there is more than one carrier). `comment` (string, optional). |
+| `create_car_rental_request` | Self-drive car rental request. | `car` (string, required, as in the price list), `name`, `phone` (string, required). `consent` (boolean, required). `company`, `date_from`, `date_to`, `pickup`, `comment` (string, optional). |
+| `create_trip_request` | Whole trip in one request: tour, stay and charter vehicle under one trip ID. Pass at least one part. | `name`, `phone` (string, required). `consent` (boolean, required). Optional, `string`: `participants`, `tour`, `tour_date`, `stay`, `check_in`, `check_out`, `transfer_destination`, `transfer_date`, `transfer_date_to`, `carrier`, `comment`. |
+| `get_request_status` | State of a request by its status key; no client name or phone. A key lives 90 days. | `key` (string, required): 20–120 characters. |
+| `change_request` | Cancel a tour request or move it to another date, by its status key, only when the person asks. Returns a link the person confirms. | `key` (string, required). `action` (string, required): `cancel` or `change_date`. `date` (string, optional): YYYY-MM-DD, required for `change_date`. `test` (boolean, optional). |
+
+The server also declares the Skills over MCP extension (`io.modelcontextprotocol/skills`): `skills/list` returns `kamchatka-tour-pick` and `kamchatka-route-safety-check`.
+
+### Example requests
+
+```bash
+H='Content-Type: application/json'; A='Accept: application/json, text/event-stream'
+
+# initialize
+curl -s https://vedarai.ru/api/mcp -H "$H" -H "$A" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"curl","version":"1"}}}'
+
+# tools/list
+curl -s https://vedarai.ru/api/mcp -H "$H" -H "$A" \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+
+# tools/call: volcano status (read-only)
+curl -s https://vedarai.ru/api/mcp -H "$H" -H "$A" \
+  -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_volcano_status","arguments":{}}}'
+
+# tools/call: tour catalogue filtered by activity (read-only)
+curl -s https://vedarai.ru/api/mcp -H "$H" -H "$A" \
+  -d '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_tours","arguments":{"activity_type":"volcanoes"}}}'
+```
+
+### Documentation
+
+- Developer documentation: [vedarai.ru/mcp](https://vedarai.ru/mcp) (canonical).
+- MCP Server Card: [/.well-known/mcp/server-card.json](https://vedarai.ru/.well-known/mcp/server-card.json) (also [/api/mcp/server-card](https://vedarai.ru/api/mcp/server-card)).
+- Registry manifest: [`server.json`](./server.json) in this repository; discovery manifest [/.well-known/mcp.json](https://vedarai.ru/.well-known/mcp.json).
+- Machine-readable overview: [/llms.txt](https://vedarai.ru/llms.txt).
+
+---
+
 ## Стек
 
 | Слой | Технология |
@@ -76,9 +211,9 @@ curl -s https://vedarai.ru/api/mcp -H "$H" -H "$A" -d '{"jsonrpc":"2.0","id":3,"
 | Страниц | 368 |
 | API routes | 994 |
 | UI компонентов | 454 |
-| lib-модулей | 2019 |
-| SQL миграций | 1026 (последняя `1579`) |
-| Юнит-тестов | 39791 в 3242 файлах |
+| lib-модулей | 2026 |
+| SQL миграций | 1027 (последняя `1580`) |
+| Юнит-тестов | 39861 в 3244 файлах |
 | GitHub Actions | 205 workflow |
 <!-- STATS:END -->
 

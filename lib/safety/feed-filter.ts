@@ -23,8 +23,13 @@
  *    пунктуации: точное совпадение, обрезанный префикс или общая строка как
  *    упорядоченная подпоследовательность слов уточнённой строки с округами)
  *    схлопываются в одну, оставляя более конкретную формулировку.
+ *  - Одно и то же объявление в разных обёртках («Внимание: лавинная
+ *    опасность» и «На Камчатке объявлена лавинная опасность», 25.12) — одна
+ *    строка, если и районы у них записаны одинаково. Строка с местом или
+ *    датами — уже другое сообщение и остаётся.
  */
 
+import { APPROACH_TITLE_RE } from '@/lib/safety/approach-title';
 import { normalizeAlertText } from '@/lib/safety/ticker-compact';
 
 /**
@@ -133,8 +138,46 @@ export function nearDuplicateRelation(
   return null;
 }
 
+/** Слова обёртки: о самой опасности, её месте и сроке они ничего не говорят. */
+const WRAPPER_WORDS = new Set([
+  'внимание', 'на', 'в', 'камчатке', 'камчатском', 'крае', 'объявлена', 'объявлено', 'объявлен', 'действует',
+]);
+
+/** Два заголовка — одно объявление: без слов обёртки они совпадают дословно. */
+export function isSameAnnouncement(titleA: string, titleB: string): boolean {
+  const topic = (s: string) => tokenize(normalizeAlertText(s)).filter((w) => !WRAPPER_WORDS.has(w)).join(' ');
+  const a = topic(titleA);
+  return a !== '' && a === topic(titleB);
+}
+
+function sameZones(a: FeedRowLike, b: FeedRowLike): boolean {
+  const key = (r: FeedRowLike) => [...new Set(r.zones ?? [])].sort().join('|');
+  return key(a) === key(b);
+}
+
+/**
+ * Две записи одного объявления — одна строка, и она не слабее ни одной из них:
+ * важность — большая, дата и срок — поздние, описание — своё, а нет — второй.
+ */
+function strongerOf<T extends FeedRowLike>(row: T, other: T): T {
+  const out = { ...row };
+  for (const k of ['created_iso', 'created_at', 'expires_iso', 'expires_at'] as const) {
+    const [a, b] = [row[k], other[k]];
+    if (b && (!a || Date.parse(b) > Date.parse(a))) out[k] = b;
+  }
+  if (other.severity != null && other.severity > (row.severity ?? -1)) out.severity = other.severity;
+  if (!row.description?.trim() && other.description) out.description = other.description;
+  return out;
+}
+
 export interface FeedRowLike {
   title: string;
+  severity?: number | null;
+  description?: string | null;
+  created_iso?: string | null;
+  created_at?: string | null;
+  expires_iso?: string | null;
+  expires_at?: string | null;
   zones?: string[] | null;
   basis_title?: string | null;
   basis_url?: string | null;
@@ -174,8 +217,11 @@ export function filterAndDedupeFeedRows<T extends FeedRowLike>(rows: readonly T[
     let merged = false;
     for (let i = 0; i < out.length; i++) {
       const rel = nearDuplicateRelation(out[i].title, row.title);
-      if (!rel) continue;
-      if (rel === 'b_refines') {
+      if (!rel) {
+        if (!sameZones(out[i], row) || !isSameAnnouncement(out[i].title, row.title)) continue;
+        const [keep, drop] = row.title.length > out[i].title.length ? [row, out[i]] : [out[i], row];
+        out[i] = strongerOf(mergeRowMeta(keep, drop), drop);
+      } else if (rel === 'b_refines') {
         out[i] = mergeRowMeta(row, out[i]);
       } else {
         out[i] = mergeRowMeta(out[i], row);
@@ -186,4 +232,15 @@ export function filterAndDedupeFeedRows<T extends FeedRowLike>(rows: readonly T[
     if (!merged) out.push(row);
   }
   return out;
+}
+
+/**
+ * Начало ленты для сводки, карты, Кузьмича и ИИ-агентов: первые `limit` строк
+ * и сверх них все запреты подходить к вулканам. Запрет не занимает места в
+ * пределе и не теряется за ним: 25.12 из шести запретов назывались два,
+ * остальные стояли в «и ещё 19».
+ */
+export function feedHead<T extends { title: string }>(rows: readonly T[], limit: number): T[] {
+  let taken = 0;
+  return rows.filter((r) => APPROACH_TITLE_RE.test(r.title.trim()) || taken++ < limit);
 }

@@ -598,6 +598,41 @@ withPg('сайты партнёров: изменения против прош�
     );
     expect(Object.fromEntries(rows.map((r) => [r.id, r.m]))).toEqual({ [FISHINGKAM]: true, [ONE_PAGE]: false, [KRAI]: false });
   });
+  it('1580 вносит канал «Местечка»: пустое и «@имя» становятся ссылкой, прочие контакты и чужой канал целы, повтор ничего не меняет', async () => {
+    const url = 'https://t.me/mestechko_kamchatka';
+    const { extractContacts } = await import('@/lib/operators/profile-parse');
+    const sql = readFileSync('migrations/1580_mestechko_telegram_channel.sql', 'utf8');
+    await pool.query(
+      `INSERT INTO partners (id, name, category, contact, contacts, slug, is_public, status)
+       VALUES ('d5d5d5d5-d5d5-4d5d-8d5d-d5d5d5d5d5d5', 'Местечко Тест', 'operator', '{}'::jsonb, '{}'::jsonb, 'mestechko', TRUE, 'active')`,
+    );
+    const run = async (contacts: unknown) => {
+      await pool.query(`UPDATE partners SET contact = '{"phone":"x"}'::jsonb, contacts = $1::jsonb WHERE slug = 'mestechko'`, [contacts === null ? null : JSON.stringify(contacts)]);
+      await pool.query(sql);
+      const row = async () => (await pool.query(`SELECT contact, contacts, updated_at::text AS at FROM partners WHERE slug = 'mestechko'`)).rows[0];
+      const first = await row();
+      await pool.query(sql);
+      expect(await row()).toEqual(first);
+      return first;
+    };
+    try {
+      for (const empty of [null, [], {}]) expect((await run(empty)).contacts).toEqual({ telegram_channel: url });
+      expect((await run({ phone: '1', telegram_channel: '' })).contacts).toEqual({ phone: '1', telegram_channel: url });
+      const fixed = await run({ website: 'https://a.ru', telegram_channel: '@Mestechko_Kamchatka' });
+      expect(fixed.contacts).toEqual({ website: 'https://a.ru', telegram_channel: url });
+      // Страница оператора показывает его ссылкой.
+      expect(extractContacts(fixed.contacts)).toContainEqual({ label: 'Telegram-канал', href: url });
+      // Другой канал, вписанный оператором, не перетирается.
+      expect((await run({ telegram_channel: 'https://t.me/drugoy_kanal' })).contacts).toEqual({ telegram_channel: 'https://t.me/drugoy_kanal' });
+      // Контакты списком: список цел, канал — там, где его читает наблюдение.
+      const list = await run([{ phone: '1' }]);
+      expect(list.contacts).toEqual([{ phone: '1' }]);
+      expect(list.contact).toEqual({ phone: 'x', telegram_channel: url });
+    } finally {
+      await pool.query(`DELETE FROM partners WHERE id = 'd5d5d5d5-d5d5-4d5d-8d5d-d5d5d5d5d5d5'`);
+    }
+  });
+
   it('сайт партнёра на его домене (loadPartnerSite): профиль и только живые туры, скрытый партнёр — нет', async () => {
     const { loadPartnerSite } = await import('@/lib/partner-sites/load');
     const site = await loadPartnerSite(KRAI);

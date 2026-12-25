@@ -283,8 +283,10 @@ describe('публичный блог читает из общей памяти 
   // анонимно (152-ФЗ). Проверено на PostgreSQL: без условия строка находится.
   it('правило одно и не пропускает оценки ответов', () => {
     const scope = code('lib/blog/digest-scope.ts');
-    expect(scope).toMatch(/type IN \('digest', 'decision'\)/);
-    expect(scope).toMatch(/slug LIKE 'digest\/%' OR slug LIKE 'proposals\/%'/);
+    expect(scope).toMatch(/type = 'digest'/);
+    expect(scope).toMatch(/slug LIKE 'digest\/%'/);
+    expect(scope).not.toMatch(/proposals\/%/);
+    expect(scope).not.toMatch(/'decision'/);
     expect(scope).not.toMatch(/outcome/);
   });
 

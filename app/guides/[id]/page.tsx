@@ -5,7 +5,7 @@ import { pool } from '@/lib/db-pool';
 import { publicGuideWhere } from '@/lib/guides/visibility';
 import { publicTourSql } from '@/lib/tours/public-visibility';
 import { operatorPagePath } from '@/lib/operators/page-link';
-import { Shield, Award, Star, ArrowLeft, Languages, Mountain, BadgeCheck, Phone, Clock, Compass } from 'lucide-react';
+import { Award, Star, ArrowLeft, Languages, Mountain, BadgeCheck, Phone, Clock, Compass } from 'lucide-react';
 import { defaultOgImages } from '@/lib/seo/og-image';
 import { metaDescription } from '@/lib/seo/meta-description';
 import { jsonLdHtml } from '@/lib/seo/json-ld-html';
@@ -134,7 +134,7 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
   const title = `${guide.name} — сертифицированный гид Камчатки`;
   // metaDescription: по предложению или слову, а не slice посреди слова; пустое — запас (`??` пропускал '').
   const description = metaDescription(guide.description)
-    || `${guide.name}: подтверждённые аттестаты, специализации, рейтинг. Проверенный гид для безопасного путешествия по Камчатке.`;
+    || `${guide.name}: подтверждённые аттестаты, специализации, рейтинг. Гид для путешествия по Камчатке.`;
   return {
     title,
     description,
@@ -191,11 +191,6 @@ export default async function GuideProfilePage({ params }: { params: Promise<{ i
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <h1 className="font-playfair text-2xl sm:text-3xl font-bold text-[var(--text-primary)]">{guide.name}</h1>
-              {guide.is_verified && (
-                <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--success)] bg-[var(--success)]/10 px-2 py-0.5 rounded-full">
-                  <Shield size={12} /> Проверен Ведаром
-                </span>
-              )}
             </div>
             {guide.company_name && <p className="text-sm text-[var(--text-muted)] mt-1">{guide.company_name}</p>}
             <div className="flex items-center gap-4 mt-2 text-sm">
