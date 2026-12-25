@@ -26,6 +26,7 @@ import { shownPhotoSql } from '@/lib/images/origin';
 import { cardImage } from '@/lib/routes/card-image';
 import { placeOnLiveRouteSql } from '@/lib/places/on-route';
 import { loadPlaceTourCounts, placeHasToursSql } from '@/lib/places/place-tours';
+import { loadRouteTourCounts } from '@/lib/routes/route-tour-counts';
 import { allPlacesOrderSql, isAllPlacesFeed } from '@/lib/routes/places-all-order';
 import { loadRouteCardTourPhotos, routeTourLinksSql, tourPhotoAllowedSql } from '@/lib/routes/tour-photos';
 import { loadPlaceCardTourPhotos } from '@/lib/places/tour-photos';
@@ -912,6 +913,25 @@ export async function queryCatalog(filters: CatalogFilters, internal: CatalogInt
       it.placeTours = counts.state === 'ok' ? (counts.counts.get(it.id) ?? 0) : null;
       it.tourCount = it.placeTours;
       it.minTourPrice = counts.state === 'ok' ? (counts.minPrices.get(it.id) ?? null) : null;
+    }
+  }
+
+  // Плашка «от <цена> ₽» на карточке маршрута (фаза 2B, #4592): туры по
+  // записанным связям operator_tours.route_id и главному месту тура на пути
+  // (lib/routes/route-tour-counts). Число из v_route_marketplace не
+  // уменьшается: берётся большее из двух.
+  const routeIds = items.filter((it) => it.kind === 'route').map((it) => it.id);
+  if (routeIds.length > 0) {
+    const linked = await loadRouteTourCounts(routeIds);
+    if (linked.state === 'ok') {
+      for (const it of items) {
+        if (it.kind !== 'route') continue;
+        const n = linked.counts.get(it.id) ?? 0;
+        if (n <= 0) continue;
+        if ((it.tourCount ?? 0) < n) it.tourCount = n;
+        const price = linked.minPrices.get(it.id) ?? null;
+        if (price != null && (it.minTourPrice == null || price < it.minTourPrice)) it.minTourPrice = price;
+      }
     }
   }
 
