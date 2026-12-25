@@ -3,18 +3,21 @@
 import React, { useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { chipLabel, dateCardLabel, NEAR_WINDOW_DAYS, type CompactDates } from '@/lib/tours/compact-dates';
+import { formatDatesSummary, isPerDayPriceUnit, MAX_SELECTED_DATES, pluralRu } from '@/lib/tours/multi-dates';
 import { useTourDate } from '@/components/tours/TourDateContext';
 import './tour-dates-compact.css';
 
 /**
- * «Ближайшие даты» под ценой (слово владельца 05.12, «Да, как в макете»).
+ * «Ближайшие даты» под ценой (слово владельца 05.12, «Да, как в макете»;
+ * мультивыбор дат — слово владельца 25.12).
  *
  * Серверный HTML целиком: заголовок-абзац (дерево H2 не меняется), до пяти
  * чипов-ссылок `?date=…#booking` с rel=nofollow (без JS работают как ссылки на
  * динамический двойник с предзаполненной формой), нативный <details> «Весь
  * календарь». Сетка грузится через next/dynamic и запрашивает /slots только
- * после первого открытия. С JS клик по чипу или дню календаря кладёт дату в
- * общее состояние и больше ничего не делает: страница не прокручивается. Чисел мест здесь нет.
+ * после первого открытия. С JS клик по чипу или дню календаря добавляет или
+ * снимает дату в общем состоянии (мультивыбор) и больше ничего не делает:
+ * страница не прокручивается. Чисел мест здесь нет.
  * Даты, число мест на которых назвал Ведар (метка 1543), называются словами
  * сервера (`data.vedar`, lib/tours/seats-origin) — о туре и о выбранной дате.
  */
@@ -22,6 +25,10 @@ const TourDatesFull = dynamic(() => import('@/components/tours/TourDatesFull'), 
   ssr: false,
   loading: () => <p className="td__legend" aria-busy="true">Загружаем даты…</p>,
 });
+
+function formatRub(n: number): string {
+  return `${Math.round(n).toLocaleString('ru-RU')} ₽`;
+}
 
 /** Видимый экземпляр якоря: на десктопе колонка справа, на телефоне карточка решения. */
 export function scrollToDates(): void {
@@ -31,7 +38,7 @@ export function scrollToDates(): void {
 }
 
 export default function TourDatesCompact({
-  data, basePath, tourId, tourTitle, variant,
+  data, basePath, tourId, tourTitle, variant, priceUnit, basePrice,
 }: {
   data: CompactDates;
   basePath: string;
@@ -39,21 +46,28 @@ export default function TourDatesCompact({
   tourTitle: string;
   /** m — карточка решения на телефоне (id="dates"), d — правая колонка десктопа (id="dates-d"). */
   variant: 'm' | 'd';
+  /** Единица цены тура: per_day_per_person суммирует выбранные дни, остальные — альтернативы оператору. */
+  priceUnit?: string | null;
+  /** Базовая цена тура (₽) — для ориентировочной подсказки при мультивыборе per_day_per_person. */
+  basePrice?: number | null;
 }) {
   const shared = useTourDate();
   const [opened, setOpened] = useState(false);
   const detailsRef = useRef<HTMLDetailsElement>(null);
-  const selected = shared?.date ?? '';
+  const selectedDates = shared?.dates ?? [];
+  const selected = selectedDates[0] ?? '';
+  const selectedSet = new Set(selectedDates);
+  const perDay = isPerDayPriceUnit(priceUnit);
   const suf = variant === 'm' ? '' : '-d';
   const first = data.dates[0];
 
   // Выбор даты страницу не двигает (аудит бронирования 05.12): раньше клик
   // прокручивал к форме, которая на телефоне стоит за отзывами и вопросами, и
-  // выбранный день пропадал с экрана. Календарь остаётся открытым, выбранный
-  // день подсвечен в нём; куда идти дальше, говорит нижняя панель
+  // выбранный день пропадал с экрана. Календарь остаётся открытым, выбранные
+  // дни подсвечены в нём; куда идти дальше, говорит нижняя панель
   // «Оставить заявку на …».
-  const choose = (date: string) => {
-    shared?.pick(date);
+  const toggleDate = (date: string) => {
+    shared?.toggle(date);
   };
 
   // «Изменить» — у карточки выбранной даты и у строки даты в форме: открывает
@@ -78,6 +92,29 @@ export default function TourDatesCompact({
     }
   }, [editNonce, variant]);
 
+  const multiCount = selectedDates.length;
+  const summaryLabel = multiCount === 1
+    ? dateCardLabel(selected)
+    : multiCount > 1
+    ? formatDatesSummary(selectedDates, undefined, perDay)
+    : '';
+
+  const multiHint = multiCount > 1
+    ? perDay
+      ? (basePrice && basePrice > 0
+          ? `Выбрано ${multiCount} ${pluralRu(multiCount, 'день', 'дня', 'дней')} — ориентировочно ${formatRub(basePrice * multiCount)} за чел. (итог пересчитан в заявке).`
+          : `Выбрано ${multiCount} ${pluralRu(multiCount, 'день', 'дня', 'дней')} — стоимость суммируется по дням.`)
+      : `Выбрано ${multiCount} ${pluralRu(multiCount, 'дата', 'даты', 'дат')} — оператор подтвердит одну подходящую в ответ на заявку.`
+    : null;
+
+  const calendarSelectionHint = multiCount > 1
+    ? perDay
+      ? ' — стоимость суммируется за выбранные дни.'
+      : ' — оператор подтвердит одну подходящую в ответ на заявку.'
+    : null;
+
+  const hasVedarSelected = data.vedar ? selectedDates.some((d) => data.vedar!.dates.includes(d)) : false;
+
   return (
     <div
       className={`td ${variant === 'm' ? 'td-wrap-m lg:hidden' : 'td-wrap-d hidden lg:block'}`}
@@ -85,16 +122,44 @@ export default function TourDatesCompact({
       data-testid="tour-dates"
       data-dates-mode={data.mode}
     >
-      {selected && dateCardLabel(selected) && (
-        <div className="td__picked" data-testid="selected-date-card" data-date={selected}>
+      {summaryLabel && (
+        <div
+          className="td__picked"
+          data-testid="selected-date-card"
+          data-date={selected}
+          data-dates={selectedDates.join(',')}
+        >
           <div className="td__picked-text">
-            <span className="td__picked-cap">Выбранная дата</span>
-            <time className="td__picked-date" dateTime={selected}>{dateCardLabel(selected)}</time>
+            <span className="td__picked-cap">{multiCount > 1 ? 'Выбранные даты' : 'Выбранная дата'}</span>
+            {multiCount === 1 ? (
+              <time className="td__picked-date" dateTime={selected}>{summaryLabel}</time>
+            ) : (
+              <span className="td__picked-date">{summaryLabel}</span>
+            )}
           </div>
-          <button type="button" className="td__picked-edit" onClick={() => shared?.edit()}>Изменить</button>
+          <div className="td__picked-actions">
+            {multiCount > 1 && (
+              <button
+                type="button"
+                className="td__picked-clear"
+                onClick={() => shared?.clear()}
+              >
+                Сбросить
+              </button>
+            )}
+            <button type="button" className="td__picked-edit" onClick={() => shared?.edit()}>Изменить</button>
+          </div>
         </div>
       )}
-      {selected && data.vedar?.dates.includes(selected) && (
+      {multiHint && (
+        <p className="td__note" data-testid="multi-date-hint">{multiHint}</p>
+      )}
+      {multiCount >= MAX_SELECTED_DATES && (
+        <p className="td__note" data-testid="multi-date-limit">
+          Можно выбрать до {MAX_SELECTED_DATES} дат за одну заявку.
+        </p>
+      )}
+      {hasVedarSelected && data.vedar && (
         <p className="td__note" data-vedar-seats-date>{data.vedar.dateNote}</p>
       )}
       <p className="td__title" id={`td-title${suf}`}>Ближайшие даты</p>
@@ -108,6 +173,7 @@ export default function TourDatesCompact({
         <ul className="td__chips" aria-labelledby={`td-title${suf}`}>
           {data.dates.map((iso) => {
             const l = chipLabel(iso);
+            const isPicked = selectedSet.has(iso);
             return (
               <li key={iso}>
                 <a
@@ -116,8 +182,8 @@ export default function TourDatesCompact({
                   rel="nofollow"
                   data-date={iso}
                   aria-label={l.aria}
-                  aria-current={selected === iso ? 'true' : undefined}
-                  onClick={shared ? (e) => { e.preventDefault(); choose(iso); } : undefined}
+                  aria-current={isPicked ? 'true' : undefined}
+                  onClick={shared ? (e) => { e.preventDefault(); toggleDate(iso); } : undefined}
                 >
                   <span className="td__chip-wd">{l.wd}</span>
                   <span className="td__chip-d">{l.short}</span>
@@ -138,9 +204,11 @@ export default function TourDatesCompact({
             <TourDatesFull
               tourId={tourId}
               tourTitle={tourTitle}
-              value={selected}
-              onPick={choose}
-              onClear={() => shared?.pick('')}
+              values={selectedDates}
+              onToggle={toggleDate}
+              onClear={() => shared?.clear()}
+              perDay={perDay}
+              selectionHint={calendarSelectionHint}
             />
           ) : (
             <p className="td__legend">Календарь откроется после загрузки страницы. Дату можно указать и в заявке ниже.</p>
