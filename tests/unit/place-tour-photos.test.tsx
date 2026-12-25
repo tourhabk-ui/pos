@@ -53,6 +53,17 @@ describe('связь тура с местом — только записанн�
     }
   });
 
+  it('место из программы тура (operator_tour_places) — тоже связь, и у страницы, и у плитки (25.12)', () => {
+    // Плитка называет туры этой связью (place-tours, #4588); снимок берётся по той же связи.
+    expect(links).toContain('FROM operator_tour_places otp');
+    expect(links).toContain('otp.place_id::text = ($1)::text');
+    expect(PLACE_TOUR_PHOTOS_SQL).toContain('FROM operator_tour_places otp');
+    expect(PLACE_CARD_TOUR_PHOTOS_SQL).toContain('FROM operator_tour_places otp');
+    // Программа тура — записанная связь, даже если главное место тура другое.
+    const program = links.slice(links.indexOf('operator_tour_places'));
+    expect(program).not.toContain('main_place_id');
+  });
+
   it('согласия и лицензии не требуется; автор — gallery_credits или имя партнёра; по алфавиту, без рейтингов', () => {
     for (const sql of [PLACE_TOUR_PHOTOS_SQL, PLACE_CARD_TOUR_PHOTOS_SQL]) {
       expect(sql).not.toContain('partner_material_consents');
