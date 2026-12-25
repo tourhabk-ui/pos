@@ -98,6 +98,20 @@ async function call(name: string, args: Record<string, unknown>) {
   return { isError: result.isError === true, text: result.content[0]?.text ?? '' };
 }
 
+/** Вызов с аргументами как есть (не обязательно объект) и код структурного отказа. */
+async function callRaw(name: string, rawArgs: unknown) {
+  ip += 1;
+  const res = await POST(new NextRequest('http://localhost/api/mcp', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-real-ip': `10.9.${Math.floor(ip / 250)}.${ip % 250}` },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: rawArgs } }),
+  }));
+  const result = (await res.json()).result as {
+    isError?: boolean; content: Array<{ text: string }>; structuredContent?: { error?: { code?: string } };
+  };
+  return { isError: result.isError === true, text: result.content[0]?.text ?? '', errorCode: result.structuredContent?.error?.code };
+}
+
 /**
  * Заявку внешнего агента отправляет человек на /confirm (lib/mcp/pending-request,
  * pending-confirm): вызов агента дошёл до записи — черновик без ошибки и со
@@ -649,6 +663,47 @@ describe('отказ говорит, чего не хватает и кого с
       expect(r.isError, tool).toBe(true);
       expect(await journalCode(), tool).toBe('invalid_args:empty');
     }
+    nothingSent();
+  });
+
+  it('пустой вызов: код «пусто» один — в журнале и в структурном отказе агенту', async () => {
+    // Код причины один на журнал и на ответ (lib/mcp/tool-outcome): агент,
+    // позвавший заявку без аргументов, видит `invalid_args:empty`, а не имя
+    // первого поля схемы. Текст отказа прежний — все поля поимённо.
+    const r = await callRaw('create_booking_request', {});
+    expect(r.isError).toBe(true);
+    expect(r.errorCode).toBe('invalid_args:empty');
+    expect(await journalCode()).toBe('invalid_args:empty');
+    expect(r.text).toMatch(/^Missing: /m);
+    nothingSent();
+  });
+
+  it('аргументы не объектом — не «пусто»: агенту сказано, что прочитать нельзя, в журнале — форма', async () => {
+    // Массив, число и строка не с JSON читаются как пустой объект. Без этой
+    // ветки журнал звал их «вызов без аргументов», а агент слышал «укажите
+    // name» и повторял тот же нечитаемый вызов (ревью #4620).
+    const cases: Array<[unknown, string, string]> = [
+      [['Иван', '+79001234567'], 'invalid_args:array', 'Аргументы пришли массивом'],
+      ['имя Иван, телефон есть', 'invalid_args:string', 'Аргументы пришли строкой, и в ней не JSON-объект'],
+      [42, 'invalid_args:other', 'Аргументы пришли числом или логическим значением'],
+    ];
+    for (const tool of ['create_lead', 'create_booking_request', 'create_stay_request', 'request_charter', 'create_car_rental_request']) {
+      for (const [raw, code, start] of cases) {
+        query.mockClear();
+        const r = await callRaw(tool, raw);
+        expect(r.isError, `${tool} ${code}`).toBe(true);
+        expect(r.text.startsWith(`${start} — их нельзя прочитать: arguments должен быть объектом JSON.`), r.text).toBe(true);
+        // Поля по-прежнему названы: что передать, агент узнаёт из того же ответа.
+        expect(r.text).toMatch(/^Missing: /m);
+        expect(r.errorCode, `${tool} ${code}`).toBe(code);
+        expect(await journalCode(), `${tool} ${code}`).toBe(code);
+      }
+    }
+    // Строка с JSON-объектом — обычные аргументы: читается и судится по полям.
+    query.mockClear();
+    const ok = await callRaw('create_lead', JSON.stringify({ name: 'Иван' }));
+    expect(ok.text.startsWith('Аргументы пришли')).toBe(false);
+    expect(await journalCode()).toBe('invalid_args:phone');
     nothingSent();
   });
 

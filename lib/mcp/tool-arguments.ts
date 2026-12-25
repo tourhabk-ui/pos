@@ -72,18 +72,25 @@ const SHAPE_RU: Partial<Record<ArgumentsShape, string>> = {
 };
 
 /**
+ * Аргументы пришли не объектом (массив, число, строка не с JSON-объектом) —
+ * фраза об этом; иначе null. Одна на читающие инструменты и на заявки: без
+ * неё агент услышит «укажите name» и повторит тот же нечитаемый вызов.
+ */
+export function unreadableArgsNote(shape: ArgumentsShape): string | null {
+  const what = SHAPE_RU[shape];
+  return what ? `Аргументы пришли ${what} — их нельзя прочитать: arguments должен быть объектом JSON.` : null;
+}
+
+/**
  * Отказ схемы — текст агенту и код журнала. Текст схемы (какое поле нужно)
  * остаётся целиком; спереди — что пришло, если пришло не то, что можно
  * прочитать: иначе агент, передавший name, услышит «укажите name» и
  * повторит тот же вызов.
  */
 export function argsRefusal(read: ReadArguments, schemaError: string): { message: string; code: string } {
-  const what = SHAPE_RU[read.shape];
-  if (what) {
-    return {
-      message: `Аргументы пришли ${what} — их нельзя прочитать: arguments должен быть объектом JSON. ${schemaError}`,
-      code: `invalid_args:${read.shape}`,
-    };
+  const unreadable = unreadableArgsNote(read.shape);
+  if (unreadable) {
+    return { message: `${unreadable} ${schemaError}`, code: `invalid_args:${read.shape}` };
   }
   if (Object.keys(read.args).length === 0) {
     return { message: `Аргументы не пришли: объект arguments пуст. ${schemaError}`, code: 'invalid_args:empty' };

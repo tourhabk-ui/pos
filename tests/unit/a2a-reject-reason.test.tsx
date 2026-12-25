@@ -49,6 +49,10 @@ describe('код причины: что годится в журнал', () => {
     expect(rejectReasonLabel('invalid_args')).toBe('не те поля запроса');
     // Пустой вызов — своими словами, а не «не то в поле empty».
     expect(rejectReasonLabel('invalid_args:empty')).toBe('вызов без аргументов');
+    // Аргументы не объектом — тоже своими словами, а не «не то в поле array».
+    expect(rejectReasonLabel('invalid_args:array')).toBe('аргументы пришли массивом, а не объектом');
+    expect(rejectReasonLabel('invalid_args:string')).toBe('аргументы пришли строкой, а не объектом');
+    expect(rejectReasonLabel('invalid_args:other')).toBe('аргументы пришли числом или логическим значением');
     expect(rejectReasonLabel('trip_incomplete')).toBe('поездка не собрана: не названа ни одна часть или её дата');
     expect(rejectReasonLabel('tour_lookup_failed')).toBe('данные не прочитались — сбой у нас');
     expect(rejectReasonLabel('date_closed_by_platform')).toBe('date_closed_by_platform');

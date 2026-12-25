@@ -65,7 +65,7 @@ import { primaryArg, classifyExecutionError } from '@/lib/mcp/call-reason';
 import { normalizeToolHeadcount } from '@/lib/agent/headcount';
 import { runTripRequest, type TripManagerPart } from '@/lib/agent/trip-request';
 import { TRIP_MANAGER_LEAD_KIND } from '@/lib/leads/followup-scope';
-import { oneLineArgs, readToolArguments, argsRefusal, type ReadArguments } from '@/lib/mcp/tool-arguments';
+import { oneLineArgs, readToolArguments, argsRefusal, unreadableArgsNote, type ArgumentsShape, type ReadArguments } from '@/lib/mcp/tool-arguments';
 import { resolveToolAliasDetailed, unknownToolResponse, type ToolAliasKind } from '@/lib/mcp/unknown-tool';
 import { normalizePhone, implausiblePhone } from '@/lib/mcp/normalize-phone';
 import {
@@ -217,6 +217,12 @@ interface McpCallContext {
    */
   journalRefusal?: string;
   /**
+   * В каком виде пришли аргументы (lib/mcp/tool-arguments). Массив, число и
+   * строка не с JSON читаются как пустой объект — отказ заявки обязан
+   * отличить это от вызова без аргументов и в тексте, и в журнале.
+   */
+  argsShape?: ArgumentsShape;
+  /**
    * Метка idempotency_key у отправки человеком (#4466): заявки с разными
    * ключами — разные, даже с одними данными, поэтому склейка по телефону и
    * тексту к ним не применяется. Повтор по одному ключу до записи не доходит:
@@ -311,6 +317,7 @@ function refuseInput(
   schema: { shape: Record<string, unknown> },
   rawArgs: Record<string, unknown>,
   issues: ReadonlyArray<SchemaIssue>,
+  shape?: ArgumentsShape,
 ): never {
   const problems = problemsFromIssues(issues, rawArgs);
   const has = (field: string) => problems.some((x) => x.field === field);
@@ -327,8 +334,13 @@ function refuseInput(
   // (lib/mcp/tool-arguments). Выгрузка 19–25.12: сканеры каталогов зовут каждую
   // заявку пустой, а журнал писал «invalid_args:name», будто агент забыл имя.
   const blank = Object.keys(rawArgs).length === 0;
+  const text = problems.length > 0 ? inputRefusalText(problems, unknown) : 'Некорректные данные заявки';
+  // Аргументы пришли не объектом — это не «пусто»: агент что-то передал, и
+  // ему надо сказать, что прочитать это нельзя (ревью #4620).
+  const unreadable = shape ? unreadableArgsNote(shape) : null;
+  if (unreadable) throw new McpUserError(`${unreadable} ${text}`, `invalid_args:${shape}`);
   throw new McpUserError(
-    problems.length > 0 ? inputRefusalText(problems, unknown) : 'Некорректные данные заявки',
+    text,
     blank ? 'invalid_args:empty' : `invalid_args:${String(problems[0]?.field ?? '').slice(0, 20)}`,
   );
 }
@@ -655,7 +667,7 @@ function notifyPartnerPersonallyAboutMcpLead(params: {
 
 async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx: McpCallContext): Promise<string> {
   const parsed = bookingRequestArgsSchema.safeParse(rawArgs);
-  if (!parsed.success) refuseInput(bookingRequestArgsSchema, rawArgs, parsed.error.issues);
+  if (!parsed.success) refuseInput(bookingRequestArgsSchema, rawArgs, parsed.error.issues, ctx.argsShape);
   const { tour: tourQuery, date, participants, name, comment } = parsed.data;
 
   // Аудит 08.08, замечание 2: телефон нормализуется, мусор не проходит —
@@ -959,7 +971,7 @@ const charterRequestArgsSchema = z.object({
 
 async function executeRequestCharter(rawArgs: Record<string, unknown>, ctx: McpCallContext): Promise<string> {
   const parsed = charterRequestArgsSchema.safeParse(rawArgs);
-  if (!parsed.success) refuseInput(charterRequestArgsSchema, rawArgs, parsed.error.issues);
+  if (!parsed.success) refuseInput(charterRequestArgsSchema, rawArgs, parsed.error.issues, ctx.argsShape);
   const { destination, date_from: dateFrom, name } = parsed.data;
   const dateTo = parsed.data.date_to ?? null;
   // План (аудит 07.11, M7): число людей, которого агент не назвал, — из плана.
@@ -1103,7 +1115,7 @@ function pickRentalOffer(offers: RentalOffer[], want: string): RentalOffer | Ren
 
 async function executeCarRentalRequest(rawArgs: Record<string, unknown>, ctx: McpCallContext): Promise<string> {
   const parsed = carRentalRequestArgsSchema.safeParse(rawArgs);
-  if (!parsed.success) refuseInput(carRentalRequestArgsSchema, rawArgs, parsed.error.issues);
+  if (!parsed.success) refuseInput(carRentalRequestArgsSchema, rawArgs, parsed.error.issues, ctx.argsShape);
   const { name } = parsed.data;
   // План (аудит 07.11, M7): даты, которых агент не назвал, — первый и
   // последний день плана. Черновик хранит аргументы без дат, и отправка с
@@ -1201,7 +1213,7 @@ async function executeCarRentalRequest(rawArgs: Record<string, unknown>, ctx: Mc
 
 async function executeCreateLead(rawArgs: Record<string, unknown>, ctx: McpCallContext, tripPart?: TripManagerPart): Promise<string> {
   const parsed = createLeadArgsSchema.safeParse(rawArgs);
-  if (!parsed.success) refuseInput(createLeadArgsSchema, rawArgs, parsed.error.issues);
+  if (!parsed.success) refuseInput(createLeadArgsSchema, rawArgs, parsed.error.issues, ctx.argsShape);
   const { name, comment, interest } = parsed.data;
   const phone = phoneOrRefuse(parsed.data.phone, parsed.data.consent);
   const leadComment = interest ? `[Интерес: ${interest}] ${comment}` : comment;
@@ -1303,7 +1315,7 @@ const stayRequestArgsSchema = z.object({
 
 async function executeCreateStayRequest(rawArgs: Record<string, unknown>, ctx: McpCallContext): Promise<string> {
   const parsed = stayRequestArgsSchema.safeParse(rawArgs);
-  if (!parsed.success) refuseInput(stayRequestArgsSchema, rawArgs, parsed.error.issues);
+  if (!parsed.success) refuseInput(stayRequestArgsSchema, rawArgs, parsed.error.issues, ctx.argsShape);
   const { accommodation, name, comment } = parsed.data;
   const phone = phoneOrRefuse(parsed.data.phone, parsed.data.consent);
   const planAttach = await planFromDraft(parsed.data.plan_id);
@@ -1824,7 +1836,7 @@ async function runPublicToolCore(call: PublicToolCall): Promise<PublicToolOutcom
     ? { ...read, args: Object.fromEntries(Object.entries(toolArgs).filter(([k]) => !stripped.includes(k))) }
     : read;
   const asDraft = draftStep;
-  const ctx: McpCallContext = { ip, userAgent, self, consentFrom, sentByHuman, test: testRun || asDraft, draft: asDraft, issued: [], places: [], ...(isWrite ? { writes: { admitted: 0, saved: 0, dropped: 0 } } : {}) };
+  const ctx: McpCallContext = { ip, userAgent, self, consentFrom, sentByHuman, test: testRun || asDraft, draft: asDraft, issued: [], places: [], argsShape: read.shape, ...(isWrite ? { writes: { admitted: 0, saved: 0, dropped: 0 } } : {}) };
   const trace = () => (isWrite && !asDraft && !testRun ? { recorded: writtenOutcome(ctx) } : {});
   const journalOk = () => logMcpToolCall({ tool: toolName, aliasKind: call.aliasKind, ok: true, durationMs: Date.now() - startedAt, sourceNote: ctx.sourceNote, argKey: arg.key, argValue: arg.value, ip, userAgent, self });
   /** Заявку под этим ключом человек уже отправлял: второй нет, ссылка прежняя. */
