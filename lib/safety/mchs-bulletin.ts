@@ -573,6 +573,12 @@ export function notesForPlanDay(text: string, zones: readonly string[], warnings
   return notes;
 }
 
+/** Срок строки словами; у строки без периода срока нет. */
+function termWords(w: ActiveWarning): string | null {
+  if (!w.period) return null;
+  return w.ended ? `сводка на ${w.period}, её срок истёк` : `сводка на ${w.period}`;
+}
+
 /** Слова вулкана в сводке-итоге: строка без заголовка — «назван в сводке». */
 const NAMED_ONLY = 'назван в сводке';
 
@@ -582,13 +588,27 @@ const NAMED_ONLY = 'назван в сводке';
  * произошёл пепловый выброс; не ближе 10 км к вершине. Мутновский,
  * Безымянный: не приближаться.» Источники — все разные, до трёх: строки
  * одного вулкана бывают из сводки МЧС и из сводки Минтура.
+ *
+ * Срок один на всех — он стоит в конце, рядом с источниками. Сроки разные —
+ * каждый стоит у своих слов: до 25.12 в конце печатался срок первой попавшейся
+ * строки, и ограничение проезда со сводкой за 13–14 декабря читалось 25-го
+ * действующим — рядом были свежие строки о вулканах, и «срок истёк» пропадало.
  */
-export function warningDigest(warnings: readonly ActiveWarning[]): string | null {
+export function warningDigest(all: readonly ActiveWarning[]): string | null {
+  // То же о том же месте есть в действующей строке — истёкшая ничего не добавляет.
+  const warnings = all.filter((w) => !w.ended
+    || !all.some((x) => !x.ended && x.kind === w.kind && x.place === w.place && x.statement === w.statement && x.quote === w.quote));
   if (warnings.length === 0) return null;
+  const terms = new Set(warnings.map((w) => termWords(w) ?? ''));
+  const commonTerm = terms.size === 1 ? [...terms][0] : null;
+  const ownTerm = (w: ActiveWarning): string => {
+    const term = commonTerm === null ? termWords(w) : null;
+    return term ? ` (${term})` : '';
+  };
   const said = new Map<string, string[]>();
   for (const w of warnings) {
     if (w.kind !== 'volcano') continue;
-    const words = w.statement || NAMED_ONLY;
+    const words = `${w.statement || NAMED_ONLY}${ownTerm(w)}`;
     const list = said.get(w.place) ?? [];
     if (!list.includes(words)) list.push(words);
     said.set(w.place, list);
@@ -600,29 +620,30 @@ export function warningDigest(warnings: readonly ActiveWarning[]): string | null
   }
   // Каждая дорога — со своим состоянием: закрытая «ограниченной» не
   // называется, а о прямо не сказанном говорит фраза источника.
-  const roads = new Map<string, string[]>();
+  const roads = new Map<string, { state: string; term: string; places: string[] }>();
   const quoted: string[] = [];
   for (const w of warnings) {
     if (w.kind !== 'road') continue;
-    if (w.statement) roads.set(w.statement, [...(roads.get(w.statement) ?? []), w.place]);
-    else quoted.push(roadWords(w));
+    const term = ownTerm(w);
+    if (!w.statement) { quoted.push(`${roadWords(w)}${term}`); continue; }
+    const key = `${w.statement}|${term}`;
+    const road = roads.get(key) ?? { state: w.statement, term, places: [] };
+    road.places.push(w.place);
+    roads.set(key, road);
   }
   const parts: string[] = [];
   if (groups.size > 0) {
     parts.push(`о вулканах — ${[...groups].map(([words, places]) => `${places.join(', ')}: ${words}`).join('. ')}`);
   }
-  for (const words of [...[...roads].map(([state, places]) => `проезд ${state}: ${places.join('; ')}`), ...quoted]) {
+  for (const words of [...[...roads.values()].map((r) => `проезд ${r.state}: ${r.places.join('; ')}${r.term}`), ...quoted]) {
     parts.push(parts.length > 0 ? words.charAt(0).toUpperCase() + words.slice(1) : words);
   }
   if (parts.length === 0) return null;
-  const period = warnings.find((w) => w.period)?.period ?? null;
   const allSources = [...new Set(warnings.map((w) => w.sourceUrl).filter((s): s is string => Boolean(s)))];
   const sources = allSources.slice(0, 3);
-  const allEnded = warnings.every((w) => w.ended);
-  const when = period ? (allEnded ? `сводка на ${period}, её срок истёк` : `сводка на ${period}`) : null;
   const more = allSources.length > sources.length ? ' и другие' : '';
   const source = sources.length === 0 ? null : `${sources.length > 1 ? 'источники' : 'источник'} ${sources.join(', ')}${more}`;
-  const cite = [when, source].filter((x): x is string => Boolean(x)).join(', ');
+  const cite = [commonTerm || null, source].filter((x): x is string => Boolean(x)).join(', ');
   // Кто сообщил: один — его имя («МЧС о вулканах — …»); несколько — все в
   // скобках («Сводки (МЧС, Турпортал края) о вулканах — …»), чтобы слова
   // турпортала не шли под подписью МЧС.

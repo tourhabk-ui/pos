@@ -18,6 +18,7 @@ import {
 } from '@/lib/agents/eval/commercial-checks';
 import { priceWithUnitWords } from '@/lib/tours/price-label';
 import { answerLanguage, type AnswerLang } from '@/lib/kuzmich/answer-language';
+import { CATALOG_AS_SUBSTITUTE } from '@/lib/kuzmich/tour-filter';
 
 /** Больше — это не список места, а каталог: дописывать не нужно. */
 export const COMPLETE_LIST_MAX = 15;
@@ -278,8 +279,13 @@ const STOP = new Set([
   'предлагают', 'операторы', 'оператор', 'рублей', 'тысяч', 'тысячи', 'человека',
   'сравни', 'перечисли', 'захватывают', 'туда', 'стоит', 'сколько', 'бюджет',
   'дешевле', 'дороже', 'пределах', 'варианты', 'предложишь', 'можно', 'выбрать',
+  'сегодня', 'завтра', 'послезавтра', 'сейчас', 'время', 'времени', 'точное', 'точно', 'нужно', 'верный', 'верно',
+  'безопасно', 'опасно', 'подскажи', 'расскажи', 'ближайшие', 'ближайший', 'выходные',
   'камчатка', 'камчатки', 'камчатке', 'камчатку', 'туров', 'турах', 'тур', 'туры', 'есть', 'возит', 'почем', 'двоих', 'троих',
 ]);
+
+/** Месяц из вопроса отбирает туры по сезону в самом get_tours; искать его словом в названиях незачем. «Октябрьский» — место, а не месяц. */
+const MONTH_WORD_RE = /^(?:(?:январ|феврал|апрел|июн|июл|сентябр|октябр|ноябр|декабр)(?:ь|я|е|ю|ем)|(?:март|август)(?:а|е|у|ом)?)$/;
 
 function lev(a: string, b: string): number {
   const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
@@ -290,6 +296,81 @@ function lev(a: string, b: string): number {
   return d[a.length][b.length];
 }
 
+const vocabOf = (catalogText: string): string[] => [...new Set(wordsOf(catalogText).filter((w) => w.length >= 5))];
+
+/** Слово вопроса → запрос к get_tours; искать нечего — null. */
+function queryOfWord(w: string, vocab: readonly string[]): string | null {
+  if (w.length < 5 || STOP.has(w) || MONTH_WORD_RE.test(w)) return null;
+  if (vocab.includes(w)) return w;
+  let best: [string, number] | null = null;
+  for (const v of vocab) {
+    if (v.slice(0, 2) !== w.slice(0, 2)) continue;
+    const dist = lev(w, v);
+    if (dist <= 2 && (!best || dist < best[1])) best = [v, dist];
+  }
+  if (best) return best[0];
+  // Падеж длиннее двух правок («курильском» → основа каталога) — само слово.
+  return vocab.some((v) => v.slice(0, 5) === w.slice(0, 5)) ? w : null;
+}
+
+/** Слова, через которые название не рвётся: предлоги и сам «тур». */
+const JOIN_WORD_RE = /^(?:на|в|во|к|ко|по|до|от|из|с|со|у|под|над|тур|туры|тура|туров|туру|туром)$/;
+
+/**
+ * Слова вопроса, стоящие подряд: «вертолёт на Долину гейзеров» — одно
+ * название из трёх слов, «Горелый и Толбачик» — два. Рвут его союз, знак
+ * препинания и любое слово, которого нет в каталоге. Только группы от двух слов.
+ */
+export function questionPhrases(question: string, catalogText: string): string[][] {
+  const vocab = vocabOf(catalogText);
+  const out: string[][] = [];
+  let group: string[] = [];
+  const close = () => { if (group.length > 1) out.push(group); group = []; };
+  for (const token of norm(question).match(/[a-zа-я]+|[^a-zа-я\s«»"-]+/g) ?? []) {
+    if (JOIN_WORD_RE.test(token)) continue;
+    const q = queryOfWord(token, vocab);
+    if (!q) { close(); continue; }
+    if (!group.some((g) => g.slice(0, 5) === q.slice(0, 5))) group.push(q);
+  }
+  close();
+  return out;
+}
+
+/** Одно слово в разных падежах: «озере» и «озеро», «долине» и «долина». */
+function sameWord(a: string, b: string): boolean {
+  const need = Math.max(4, Math.min(5, Math.min(a.length, b.length) - 1));
+  return Math.abs(a.length - b.length) <= 3 && a.slice(0, need) === b.slice(0, need);
+}
+
+/** Туры, где слово нашлось хоть где-то, без каталога «для замены». */
+function matchedIds(output: string): Set<string> {
+  if (/^Туров «[^»]*» у операторов платформы сейчас нет/.test(output.trim())) return new Set();
+  const cut = output.indexOf(CATALOG_AS_SUBSTITUTE);
+  return new Set(parseTourLines(cut >= 0 ? output.slice(0, cut) : output).map((t) => t.id));
+}
+
+/**
+ * К названию из нескольких слов подходит тур со всеми этими словами, а не с
+ * любым одним. 25.12 на «Курильское озеро» дописались Горелый и Вачкажец —
+ * по слову «озеро», на «вертолёт на Долину гейзеров» — конная прогулка.
+ * Тура со всеми словами нет — отбора нет: слова могли называть разное.
+ * Вызов со словом не из названия («рыбалка» к другому вопросу) не судится.
+ */
+function phraseFilter(question: string, calls: readonly ToursCall[], catalogText: string): (query: string, t: TourLine) => boolean {
+  const byQuery = new Map(calls.map((c) => [norm(c.query.trim()), c.output]));
+  const rules = questionPhrases(question, catalogText).flatMap((group) => {
+    const found = group.flatMap((q) => { const out = byQuery.get(q); return out === undefined ? [] : [matchedIds(out)]; });
+    if (found.length < 2) return [];
+    const all = new Set([...found[0]!].filter((id) => found.every((ids) => ids.has(id))));
+    return all.size > 0 ? [{ group, all }] : [];
+  });
+  return (query, t) => {
+    const words = wordsOf(query).filter((w) => w.length >= 4 && !STOP.has(w));
+    const rule = rules.find((r) => words.length > 0 && words.every((w) => r.group.some((g) => sameWord(w, g))));
+    return !rule || rule.all.has(t.id);
+  };
+}
+
 /**
  * Запросы к get_tours из слов вопроса (эвал 02.11: модель звала
  * get_tour_details или весь каталог, дописке не было фильтрованного вызова).
@@ -297,23 +378,11 @@ function lev(a: string, b: string): number {
  * каталога на расстоянии правки ≤ 2 с тем же началом — только слова из БД.
  */
 export function questionQueries(question: string, catalogText: string, max = 4): string[] {
-  const vocab = [...new Set(wordsOf(catalogText).filter((w) => w.length >= 5))];
+  const vocab = vocabOf(catalogText);
   const out: string[] = [];
   const stems = new Set<string>();
   for (const w of wordsOf(question)) {
-    if (w.length < 5 || STOP.has(w)) continue;
-    let q: string | null = vocab.includes(w) ? w : null;
-    if (!q) {
-      let best: [string, number] | null = null;
-      for (const v of vocab) {
-        if (v.slice(0, 2) !== w.slice(0, 2)) continue;
-        const dist = lev(w, v);
-        if (dist <= 2 && (!best || dist < best[1])) best = [v, dist];
-      }
-      if (best) q = best[0];
-      // Падеж длиннее двух правок («курильском» → основа каталога) — само слово.
-      else if (vocab.some((v) => v.slice(0, 5) === w.slice(0, 5))) q = w;
-    }
+    const q = queryOfWord(w, vocab);
     if (!q) continue;
     const st = q.slice(0, 5);
     if (stems.has(st)) continue;
@@ -356,12 +425,13 @@ export function completeTourList(answer: string, question: string, calls: readon
   // «Ещё по запросу» к нему — список, о котором не спрашивали.
   if (asksTourComparison(question)) return answer;
   const byId = new Map<string, TourLine>();
+  const inPhrase = phraseFilter(question, calls, catalogText);
   for (const c of calls) {
     if (!c.query.trim()) continue;
     const r = referenceTours(c.output);
     // Порог — на каждый запрос: «вулкан» даёт полкаталога, «Горелый» — список места.
     if (r.length > COMPLETE_LIST_MAX) continue;
-    for (const t of r) if (!byId.has(t.id)) byId.set(t.id, t);
+    for (const t of r) if (!byId.has(t.id) && inPhrase(c.query, t)) byId.set(t.id, t);
   }
   const ref = [...byId.values()];
   // Вселенная для «кто проводит»: строки всех вызовов с ценой, каталог — только
@@ -384,7 +454,7 @@ export function completeTourList(answer: string, question: string, calls: readon
     if (!c.query.trim() || !askedQuery(c.query, asked)) continue;
     const r = referenceTours(c.output);
     if (r.length > COMPLETE_LIST_MAX) continue;
-    for (const t of r) if (!answerRef.has(t.id)) answerRef.set(t.id, t);
+    for (const t of r) if (!answerRef.has(t.id) && inPhrase(c.query, t)) answerRef.set(t.id, t);
   }
   const denied = !opts.seller && deniesTours(answer)
     ? [...answerRef.values()].filter((t) => !namedIds.has(t.id) && fits(t))
