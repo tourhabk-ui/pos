@@ -223,7 +223,8 @@ export function channelOwnerMessages(reports: readonly ChannelReport[]): string[
   const out: string[] = [];
   let current = title;
   for (const b of blocks) {
-    const block = clip(b, MESSAGE_CAP - title.length - CHANNEL_FOOTER.length - 8);
+    // Блок уже экранирован: обрезка не должна оставить половину «&amp;» — Telegram отклонит сообщение.
+    const block = clip(b, MESSAGE_CAP - title.length - CHANNEL_FOOTER.length - 8).replace(/&[a-z#0-9]*…$/i, '…');
     if (current.length + block.length + CHANNEL_FOOTER.length + 6 > MESSAGE_CAP && current !== title) {
       out.push(current);
       current = `${title} (продолжение)`;

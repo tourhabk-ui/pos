@@ -164,6 +164,13 @@ describe('сообщение владельцу', () => {
     for (const m of messages) expect(m.length).toBeLessThanOrEqual(4096);
     for (const p of posts) expect(messages.some((m) => m.includes(p.url))).toBe(true);
   });
+  it('пост из одних «&»: обрезка не оставляет половину мнемоника (ревью безопасности #4582)', () => {
+    const messages = channelOwnerMessages([report({ posts: [post({ text: `60 000 ₽ ${'&'.repeat(699)}` })] })]);
+    for (const m of messages) {
+      expect(m.length).toBeLessThanOrEqual(4096);
+      expect(m.replace(/&(?:amp|lt|gt|quot|#39);/g, '')).not.toContain('&');
+    }
+  });
   it('начало наблюдения: каналы списком, закрытый канал назван «не читаю»', () => {
     const m = channelBaselineMessage([report({ event: 'baseline', started: true, posts: [] })], [{ partnerName: 'Сплав Тест', reason: 'private' }]);
     expect(m).toContain('Каналы партнёров: наблюдение начато');
