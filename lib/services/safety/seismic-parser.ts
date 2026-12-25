@@ -1905,11 +1905,14 @@ export function titleFingerprint(title: string): string {
  * («Внимание!») заголовком не служит, как и прежде: тогда берётся весь текст.
  */
 export function titleFromText(text: string): string {
-  const raw = cleanPostText(text);
+  // Пожелание перед предупреждением заголовком не становится (#4625): строкой
+  // «желают тебе #БезопасныхВыходных» пост о лавинах стоял на каждом месте.
+  const body = withoutLeadingWishes(text);
+  const raw = cleanPostText(body);
   const noGreeting = stripGreeting(raw).trim();
-  const clean = noGreeting.length >= 10 ? noGreeting : raw;
+  const clean = noGreeting.length >= 10 && !isWellWishPost(noGreeting) ? noGreeting : raw;
   const sentence = (sentencesOf(clean)[0] ?? clean).replace(/[.!?]+$/u, '').trim();
-  const first = headingLine(text) ?? (sentence.length >= 10 ? sentence : clean);
+  const first = headingLine(body) ?? (sentence.length >= 10 ? sentence : clean);
   if (first.length <= ALERT_TITLE_MAX) return first;
   // Место под многоточие; последнее слово, не влезшее целиком, и висящая
   // пунктуация перед ним уходят.
@@ -2799,6 +2802,80 @@ export function isAnniversaryPost(text: string): boolean {
   if (!celebration) return false;
   const forward = /экстренное предупреждение|штормовое предупреждение|ожидается|прогнозирует|не рекомендуется|запрещ|воздержитесь|эвакуируйтесь/.test(lower);
   return !forward;
+}
+
+/**
+ * Пожелание к выходным — не тревога (25.12, #4625).
+ *
+ * «Личный состав … желают тебе #БезопасныхВыходных» стояло предупреждением
+ * на каждом месте справочника. Само по себе пожелание тревогой не было и
+ * раньше: событием пост делали слова об опасности НИЖЕ, а заголовком шла его
+ * первая строка. Поэтому правил два:
+ *  - ведущие пожелания в заголовок не идут (`withoutLeadingWishes`);
+ *  - записью-пожеланием считается только текст ЦЕЛИКОМ из пожеланий.
+ *
+ * Второе узкое намеренно. Первая редакция отбрасывала весь пост, если в нём
+ * есть пожелание и нет слова из списка опасностей: «Хороших выходных! Тайфун
+ * идёт к югу Камчатки» пропал бы молча. Список слов судит одну фразу, а
+ * предупреждение в соседней разбирает обычная классификация.
+ */
+const WELL_WISH_RE = /(?:^|[^\p{L}])жела(?:ют|ем|ю)\s+(?:тебе|вам|всем|каждому)|#?\s*(?<!не)безопасн[а-яё]*\s*выходн|(?:^|[^\p{L}])(?:хорош|добр|приятн|удачн|спокойн)[а-яё]*\s+выходн|(?<!связи\s)(?<![\p{L}])с\s+наступающ[а-яё]*\s+(?:праздник|новым\s+годом|выходн)/iu;
+
+/**
+ * Слово, с которым фраза — уже не чистое пожелание. «Опасн» без границы съело
+ * бы «безопасных» — отсюда `(?<!без)`, «дорог» — «дорогие».
+ */
+const WISH_HAZARD_RE = /лавин|ураган|смерч|шторм|циклон|павод|половод|подтоп|ливн|метел|голол[её]д|снегопад|пожар|вулкан|цунами|тайфун|пепел|пепл|переправ|наводнен|мороз|гроз[аыуе]|туман|землетряс|оползн|обвал|камнепад|медвед|сгонно|нагонн|предупрежд|сильный\s+ветер|не\s+выход|не\s+выезж|тонк[а-яё]*\s+л[её]д|(?<!без)опасн|(?:^|[^\p{L}])(?:проезд|движени[еяю]|автодорог|дорог(?:[аеиу]|ам|ами|ах)?(?![а-яё])|трасс[аыеу]|маршрут|закрыт|ограничен|перекрыт)/iu;
+
+/** Одна фраза — пожелание, без предупреждения внутри неё. */
+function isWishSentence(sentence: string): boolean {
+  const lower = sentence.toLowerCase().replace(/ё/g, 'е');
+  return WELL_WISH_RE.test(lower)
+    && !RETRO_FORWARD_RE.test(lower) && !WISH_HAZARD_RE.test(lower)
+    && !addressesTouristsWithBan(lower) && !declaresHazardGrade(lower) && !warningSystemTest(lower)
+    // Список слов неполон по построению («поднялся уровень воды», «сошёл сель»),
+    // поэтому последнее слово за самим классификатором: видит событие — фраза не
+    // пожелание. Фраза идёт и заголовком: иначе он снова звал бы titleFromText.
+    && classifyMchsItem('', sentence, sentence, new Date().toUTCString(), '') === null;
+}
+
+/** Фразы поста: перевод строки — тоже граница, точки в конце строки может не быть. */
+function phrasesOf(text: string): string[] {
+  return text.split(/\r?\n/).flatMap((l) => sentencesOf(l.trim())).filter((s) => /\p{L}/u.test(s));
+}
+
+/** Приветствие без сообщения рядом с пожеланием: «Доброе утро!», «Дорогие друзья!». */
+function isBareGreeting(sentence: string): boolean {
+  return greetingOnlyLine(cleanPostText(sentence).replace(/^дорогие\s+/iu, ''))
+    && !WISH_HAZARD_RE.test(sentence.toLowerCase().replace(/ё/g, 'е'))
+    && classifyMchsItem('', sentence, sentence, new Date().toUTCString(), '') === null;
+}
+
+/** Весь текст — пожелание: кроме него и приветствия ни одной фразы в нём нет. */
+export function isWellWishPost(text: string): boolean {
+  const phrases = phrasesOf(text);
+  return phrases.some(isWishSentence) && phrases.every((s) => isWishSentence(s) || isBareGreeting(s));
+}
+
+/**
+ * Текст без ведущих пожеланий и приветствий при них. Пожелания в начале нет
+ * или кроме него ничего нет — текст как был.
+ */
+function withoutLeadingWishes(text: string): string {
+  const lines = text.split(/\r?\n/);
+  let wished = false;
+  for (let i = 0; i < lines.length; i++) {
+    const phrases = sentencesOf(lines[i].trim()).filter((s) => /\p{L}/u.test(s));
+    let kept = 0;
+    for (; kept < phrases.length; kept++) {
+      if (isWishSentence(phrases[kept])) wished = true;
+      else if (!isBareGreeting(phrases[kept])) break;
+    }
+    if (kept === phrases.length) continue;
+    if (!wished) return text;
+    return [kept === 0 ? lines[i] : phrases.slice(kept).join(' '), ...lines.slice(i + 1)].join('\n');
+  }
+  return text;
 }
 
 /**

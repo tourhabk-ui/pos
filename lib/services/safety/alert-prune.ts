@@ -35,20 +35,22 @@
  * глаголов пополняется в одном месте, и хранилище догоняет само.
  */
 
-import { isDailyBulletin, isRescueOperationReport, isServiceStatistics, isServiceDuties, isRetrospectivePost, isPublicOutreachPost } from '@/lib/services/safety/seismic-parser';
+import { isDailyBulletin, isRescueOperationReport, isServiceStatistics, isServiceDuties, isRetrospectivePost, isPublicOutreachPost, isWellWishPost, titleFromText } from '@/lib/services/safety/seismic-parser';
 import { isPastForecast, isWarningEnded } from '@/lib/safety/resolution-notice';
 import { UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
 import { alertLineIsTitleSql } from '@/lib/safety/alert-line';
 
 export type RejectedGenre =
   | 'daily_bulletin' | 'rescue_report' | 'service_statistics'
-  | 'service_duties' | 'public_outreach' | 'retrospective' | 'warning_ended' | 'past_forecast';
+  | 'service_duties' | 'public_outreach' | 'well_wish'
+  | 'retrospective' | 'warning_ended' | 'past_forecast';
 
 /** Пустой счёт по всем жанрам — один, чтобы новый жанр не забыть в отчёте. */
 export function emptyGenreCounts(): Record<RejectedGenre, number> {
   return {
     daily_bulletin: 0, rescue_report: 0, service_statistics: 0,
-    service_duties: 0, public_outreach: 0, retrospective: 0, warning_ended: 0, past_forecast: 0,
+    service_duties: 0, public_outreach: 0, well_wish: 0,
+    retrospective: 0, warning_ended: 0, past_forecast: 0,
   };
 }
 
@@ -117,6 +119,10 @@ export function rejectedGenre(
   publishedAt: Date | null = null,
 ): RejectedGenre | null {
   const head = title.trim();
+  // 25.12 (#4625): пожелание снимается, только когда кроме него в записи
+  // ничего нет. Предупреждение под заголовком-пожеланием не удаляется, а
+  // получает свой заголовок (wishTitleReplacement).
+  if (isWellWishPost(`${head}\n${description}`)) return 'well_wish';
   if (head !== '') {
     const byTitle = genreOf(head);
     if (byTitle) return byTitle;
@@ -135,12 +141,27 @@ export function rejectedGenre(
   return null;
 }
 
+/**
+ * Новый заголовок записи, у которой он — пожелание, а в тексте есть и другое
+ * (#4625). `null` — менять нечего.
+ *
+ * Правится, а не удаляется: пост мог уже уйти из последних записей канала, и
+ * предупреждение не вернулось бы; вернувшись, оно ушло бы людям вторым пушем.
+ */
+export function wishTitleReplacement(title: string, description: string): string | null {
+  if (!isWellWishPost(title) || isWellWishPost(`${title}\n${description}`)) return null;
+  const next = titleFromText(description).slice(0, 200).trim();
+  return next === '' || next === title.trim() || isWellWishPost(next) ? null : next;
+}
+
 export type QueryFn = <T>(sql: string, params: unknown[]) => Promise<{ rows: T[] }>;
 
 export interface PruneResult {
   /** Сколько живых записей просмотрено. */
   checked: number;
   removed: number;
+  /** Сколько записей получили заголовок предупреждения вместо пожелания (#4625). */
+  retitled: number;
   /** Сколько точек потеряло протухший алерт из своего массива. */
   places_cleaned: number;
   by_genre: Record<RejectedGenre, number>;
@@ -166,6 +187,7 @@ export async function pruneRejectedGenres(query: QueryFn): Promise<PruneResult> 
   const by_genre = emptyGenreCounts();
   const doomedIds: string[] = [];
   const doomedTitles: string[] = [];
+  const renamed: Array<{ id: string; title: string }> = [];
 
   for (const row of res.rows) {
     const title = row.title ?? '';
@@ -173,14 +195,31 @@ export async function pruneRejectedGenres(query: QueryFn): Promise<PruneResult> 
     if (`${title} ${description}`.trim() === '') continue;
     const published = row.created_at == null ? null : new Date(row.created_at);
     const genre = rejectedGenre(title, description, published && !Number.isNaN(published.getTime()) ? published : null);
-    if (!genre) continue;
+    if (!genre) {
+      const next = wishTitleReplacement(title, description);
+      if (next) {
+        renamed.push({ id: row.id, title: next });
+        // Прежняя строка уходит с мест; новую ставит пересчёт статуса того же прогона.
+        doomedTitles.push(title);
+      }
+      continue;
+    }
     by_genre[genre] += 1;
     doomedIds.push(row.id);
     if (row.title != null && row.title !== '') doomedTitles.push(row.title);
   }
 
-  if (doomedIds.length === 0) {
-    return { checked: res.rows.length, removed: 0, places_cleaned: 0, by_genre };
+  if (doomedIds.length === 0 && renamed.length === 0) {
+    return { checked: res.rows.length, removed: 0, retitled: 0, places_cleaned: 0, by_genre };
+  }
+
+  if (renamed.length > 0) {
+    await query(
+      `UPDATE external_alerts AS e SET title = n.title
+         FROM unnest($1::text[], $2::text[]) AS n(id, title)
+        WHERE e.id::text = n.id`,
+      [renamed.map((r) => r.id), renamed.map((r) => r.title)],
+    );
   }
 
   // Сравнение ТЕКСТОМ, а не приведением к типу ключа — и это не мелочь стиля.
@@ -196,7 +235,9 @@ export async function pruneRejectedGenres(query: QueryFn): Promise<PruneResult> 
   // пришли из SELECT выше строками; строками и сравниваем. Индекс по `id` при
   // этом не используется, но выборка выше и так читает весь живой набор
   // алертов — платить нечем.
-  await query(`DELETE FROM external_alerts WHERE id::text = ANY($1::text[])`, [doomedIds]);
+  if (doomedIds.length > 0) {
+    await query(`DELETE FROM external_alerts WHERE id::text = ANY($1::text[])`, [doomedIds]);
+  }
 
   // Тот же текст уже разложен по точкам массивом — снять его надо и там,
   // иначе запись исчезнет из источника и останется на карточках (миграция
@@ -220,5 +261,5 @@ export async function pruneRejectedGenres(query: QueryFn): Promise<PruneResult> 
     places_cleaned = upd.rows.length;
   }
 
-  return { checked: res.rows.length, removed: doomedIds.length, places_cleaned, by_genre };
+  return { checked: res.rows.length, removed: doomedIds.length, retitled: renamed.length, places_cleaned, by_genre };
 }

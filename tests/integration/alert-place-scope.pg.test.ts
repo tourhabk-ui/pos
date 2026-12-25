@@ -63,6 +63,7 @@ import {
 } from '@/lib/safety/quake-depth';
 import { PARK_SEASON_ANSWER, PARK_SEASON_NOTE } from '@/lib/safety/place-day-status';
 import { createTestDatabase } from '../helpers/pg-schema';
+import { pruneRejectedGenres } from '@/lib/services/safety/alert-prune';
 import { applyPlanParkStatus, loadPlanParkAlerts, PARK_STATUS_UNREAD_NOTE } from '@/lib/planner/park-status';
 import { getGuardianContextDetailed, routesNamedBy, routesSimilarTo } from '@/lib/kuzmich/guardian-context';
 import { loadParkLookup, routePermitCaseFor, PERMIT_NOT_MCHS_RU } from '@/lib/parks/route-permit';
@@ -989,6 +990,38 @@ withPg('кого накрывает предупреждение', () => {
     const covered = await coveredBy(id);
     expect(covered).toContain(FAR_NORTH.id);
     expect(covered.length).toBe(5);
+  });
+
+  it('пожелание в заголовке: пустое снимается, предупреждение под ним получает свой заголовок (#4625)', async () => {
+    const wish = 'Личный состав Главного управления МЧС России по Камчатскому краю желают тебе #БезопасныхВыходных';
+    const ins = async (extId: string, description: string): Promise<string> => (await pool.query<{ id: string }>(
+      `INSERT INTO external_alerts (alert_type, severity, title, description, affected_zones, created_at, expires_at, external_id, push_sent_at)
+       VALUES ('avalanche', 2, $1, $2, '{}', NOW() - INTERVAL '1 hour', NOW() + INTERVAL '1 day', $3, NOW()) RETURNING id::text`,
+      [wish, description, extId],
+    )).rows[0].id;
+    const empty = await ins('wish-empty-test', wish);
+    const real = await ins('wish-real-test', `${wish}\n\nВ горах края лавинная опасность до 29 декабря`);
+    await pool.query(`UPDATE location_real_time_status SET active_alerts = ARRAY[$2]::text[] WHERE agent_route_id = $1`, [CITY.ark, wish]);
+    try {
+      const r = await pruneRejectedGenres(async <T,>(sql: string, params: unknown[]) => {
+        const res = await pool.query(sql, params);
+        return { rows: res.rows as T[] };
+      });
+      expect(r.retitled).toBe(1);
+      expect(r.by_genre.well_wish).toBe(1);
+      const left = await pool.query<{ id: string; title: string; pushed: boolean }>(
+        `SELECT id::text, title, push_sent_at IS NOT NULL AS pushed FROM external_alerts WHERE id::text = ANY($1::text[])`, [[empty, real]],
+      );
+      // Та же запись, а не новая: второго пуша по ней не будет.
+      expect(left.rows).toEqual([{ id: real, title: 'В горах края лавинная опасность до 29 декабря', pushed: true }]);
+      const city = await pool.query<{ active_alerts: string[] }>(
+        `SELECT active_alerts FROM location_real_time_status WHERE agent_route_id = $1`, [CITY.ark],
+      );
+      expect(city.rows[0].active_alerts).toEqual([]);
+    } finally {
+      await pool.query(`DELETE FROM external_alerts WHERE id::text = ANY($1::text[])`, [[empty, real]]);
+      await pool.query(`UPDATE location_real_time_status SET active_alerts = '{}' WHERE agent_route_id = $1`, [CITY.ark]);
+    }
   });
 
   it('событие без зон не красит никого — правило 17.09 не сломано', async () => {
