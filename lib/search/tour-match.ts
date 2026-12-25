@@ -212,6 +212,18 @@ export function parseTourQuery(want: string): TourQuery {
   return { needles, english, translated, generic, short };
 }
 
+/** Слова, которыми называют весь край, а не место в нём. */
+const REGION_WORD_RE = /^(?:камчатк(?:а|и|е|у|ой|ою)|камчатск(?:ий|ого|ому|им|ом)|кра(?:й|я|ю|е|ем)|полуостров(?:а|у|е|ом)?|регион(?:а|у|е|ом)?|kamchatka|krai|region|peninsula)$/;
+
+/**
+ * Назван весь край, а не место: «Камчатка», «Камчатский край», «Kamchatka».
+ * «Петропавловск-Камчатский» и «Камчатский камень» — места: в них есть своё слово.
+ */
+export function isWholeRegion(place: string): boolean {
+  const words = normalizeMatchText(place).split(/[^a-zа-я]+/).filter((w) => w.length > 2);
+  return words.length > 0 && words.every((w) => REGION_WORD_RE.test(w));
+}
+
 /** Искался ли текст туров по этому запросу: есть иглы и нет незнакомой латиницы. */
 export function tourTextSearchable(q: TourQuery): boolean {
   return q.needles.length > 0 && q.english.length === 0;

@@ -103,11 +103,12 @@ import { alertContextLine } from '@/lib/kuzmich/alert-lines';
 import { mchsPromptBlock } from '@/lib/safety/active-warnings';
 import { keepsScheduleSql } from '@/lib/tours/schedule';
 import { programSteps } from '@/lib/tours/describe';
-import { tourMatchEntry, matchTour, matchTourPlace, parseTourQuery, type TourMatchEntry } from '@/lib/search/tour-match';
+import { isWholeRegion, tourMatchEntry, matchTour, matchTourPlace, parseTourQuery, type TourMatchEntry } from '@/lib/search/tour-match';
 import { groupSentenceIfUnlimited } from '@/lib/tours/group-size';
 import { pickupForCard } from '@/lib/tours/pickup';
 import { TOOL_EXECUTION_FAILED } from '@/lib/kuzmich/tool-failure';
 import { McpUserError } from '@/lib/mcp/jsonrpc';
+import type { SourceNote } from '@/lib/mcp/source-note';
 import { logText } from '@/lib/log/log-text';
 import { redactPII, redactUserTurns, redactTurnPD } from '@/lib/security/pii-redact';
 import { wrapUntrusted, untrustedField, currentUntrustedMark, untrustedMarkInstructions, withUntrustedRun } from '@/lib/ai/untrusted';
@@ -2749,8 +2750,12 @@ const GUARDIAN_EMPTY_MCP = 'Данные о месте не найдены в с
  * компании не участвует: до 29.10 строка «Оп: Край Вулканов» приводила туры
  * этой компании под шапку «ТУРЫ С ЭТИМ МЕСТОМ» на любое место со словом
  * «вулкан», а совпадения одного слова из нескольких хватало.
+ *
+ * «Камчатка» — не место, а весь край: это слово есть почти в каждом туре, и
+ * под прайсом машин стояли случайные три — рыбалка в том числе (25.12).
  */
 async function toursMentioningPlace(place: string | undefined): Promise<string> {
+  if (isWholeRegion(place ?? '')) return '';
   const query = parseTourQuery(place ?? '');
   if (query.needles.length === 0) return '';
   const catalog = await loadTourCatalogEntries();
@@ -2813,6 +2818,12 @@ export interface ToolSurface {
    * меняется; чат приёмника не передаёт.
    */
   onStructured?: (data: Record<string, unknown>) => void;
+  /**
+   * Инструмент ответил, а его источник — нет (сайт аэропорта молчит): код для
+   * журнала вызовов MCP (`SOURCE_NOTES`, lib/mcp/source-note). Без него журнал
+   * писал «выполнено» и у ответа «табло не прочиталось» (25.12).
+   */
+  onSourceNote?: (code: SourceNote) => void;
 }
 
 /** Ответ инструмента веб-поиска внешнему агенту и MCP: поиска нет, отвечаем из базы. */
@@ -2915,7 +2926,7 @@ async function executeTool(name: string, args: Record<string, string>, opts: Too
     if (name === 'get_flight_board') {
       // Табло Елизово (29.10, #2788) — lib/kuzmich/flight-tool.
       const { flightBoardForKuzmich } = await import('@/lib/kuzmich/flight-tool');
-      return await flightBoardForKuzmich({ flight: args.flight, scope: args.scope });
+      return await flightBoardForKuzmich({ flight: args.flight, scope: args.scope }, { onSourceNote: opts.onSourceNote });
     }
     if (name === 'get_events') {
       // Спортивные события (24.12) — те же данные, что страница /events.

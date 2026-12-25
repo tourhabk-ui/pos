@@ -89,6 +89,12 @@ describe('роут выгрузки MCP', () => {
     const lines = (await res.text()).split('\n').slice(1);
     expect(lines.map((l) => { const c = l.split(';'); return [c[3], c[8]]; }))
       .toEqual([['внешний', 'выполнено'], ['свой', 'выполнено'], ['проверка', 'отказ'], ['внешний', 'сбой']]);
+    // Аэропорт не ответил — вызов выполнен, но не «просто выполнено» (25.12).
+    state.rows = ['airport_unread', 'airport_held', 'toString'].map((error_code) => ({ ...base, error_code }));
+    const noted = (await (await mcp()).text()).split('\n').slice(1).map((l) => l.split(';')[8]);
+    expect(noted[0]).toMatch(/аэропорта не ответил/);
+    expect(noted[1]).toMatch(/по прошлому снимку/);
+    expect(noted[2]).toBe('выполнено');
     expect(res.headers.get('content-disposition')).toContain('vedar-mcp-2026-12-01_2026-12-24.csv');
   });
 });

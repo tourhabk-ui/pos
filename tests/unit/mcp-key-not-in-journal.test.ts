@@ -112,6 +112,18 @@ describe('инструменты с ключом заявки: в журнале
   });
 });
 
+describe('источник инструмента не ответил — вызов выполнен, но с кодом (25.12)', () => {
+  it('код источника в журнале; обычный вызов — без кода', async () => {
+    executeKuzmichTool.mockImplementationOnce(async (_n: string, _a: unknown, opts: { onSourceNote?: (c: string) => void }) => {
+      opts.onSourceNote?.('airport_unread');
+      return 'Табло вылета не прочиталось.';
+    });
+    expect((await call('get_flight_board', {})).isError).toBe(false);
+    await call('get_flight_board', {});
+    expect(journalRows().map((r) => [r.tool, r.errorCode])).toEqual([['get_flight_board', 'airport_unread'], ['get_flight_board', null]]);
+  });
+});
+
 describe('читающий инструмент: значение с ключом — «[скрыто]», обычное — как есть', () => {
   it('ключ в значении чужого аргумента скрыт, название места записано', async () => {
     await call('get_weather', { location: `Петропавловск ${KEY}` });

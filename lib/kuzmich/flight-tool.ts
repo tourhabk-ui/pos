@@ -8,10 +8,11 @@
  */
 import {
   loadPkcBoard, kamchatkaClock, lateWords, isDisrupted, dedupeCodeshareFlights,
-  PKC_BOARD_URL, PKC_INFO_PHONE,
+  heldWords, PKC_BOARD_URL, PKC_INFO_PHONE,
   type BoardFlight, type BoardRead, type PkcBoard,
 } from '@/lib/flights/pkc-board';
 import { loadAirportMetar, metarLines, type MetarRead } from '@/lib/flights/metar';
+import type { SourceNote } from '@/lib/mcp/source-note';
 
 /** Кириллица, похожая на латиницу видом: «РТК-107» набрано вместо «PTK-107». */
 const LOOKS_LATIN: Record<string, string> = { А: 'A', В: 'B', Е: 'E', К: 'K', М: 'M', Н: 'H', О: 'O', Р: 'P', С: 'C', Т: 'T', Х: 'X', У: 'Y' };
@@ -98,7 +99,8 @@ function currentFlightLines(label: string, read: BoardRead, fetchedAt: string): 
 
 export function flightBoardText(board: PkcBoard, args: { flight?: string; scope?: string }, metar?: MetarRead): string {
   const fetched = kamchatkaClock(board.fetchedAt);
-  const head = `Табло аэропорта Елизово (${PKC_BOARD_URL}), снято в ${fetched.time} по Камчатке. Время — камчатское.`;
+  const held = heldWords(board);
+  const head = `Табло аэропорта Елизово (${PKC_BOARD_URL}), снято в ${fetched.time} по Камчатке. Время — камчатское.${held ? `\n${held}` : ''}`;
   const failures = [failedLine('вылета', board.departures), failedLine('прилёта', board.arrivals)].filter(Boolean) as string[];
   const all = [board.departures, board.arrivals].flatMap((r) => (r.kind === 'ok' ? r.flights : []));
   const weather = metar ? [metarLine(metar)] : [];
@@ -162,7 +164,29 @@ export function flightBoardText(board: PkcBoard, args: { flight?: string; scope?
   return [head, ...lines, ...failures, 'Причину задержки табло не называет.', ...weather].join('\n');
 }
 
-export async function flightBoardForKuzmich(args: { flight?: string; scope?: string }): Promise<string> {
-  const [board, metar] = await Promise.all([loadPkcBoard(), loadAirportMetar()]);
+/** Погода — приложение к табло: её медленный источник ответ о рейсах не держит. */
+const METAR_PATIENCE_MS = 2_500;
+
+async function metarInTime(): Promise<MetarRead> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<MetarRead>((resolve) => {
+    timer = setTimeout(() => resolve({ kind: 'failed', reason: 'сервис сводок отвечает медленно' }), METAR_PATIENCE_MS);
+  });
+  return Promise.race([loadAirportMetar(), late]).finally(() => clearTimeout(timer));
+}
+
+/** Что сказать журналу об источнике: не прочитано хоть одно направление, прошлый снимок или ничего. */
+export function boardSourceNote(board: PkcBoard): SourceNote | null {
+  if (board.departures.kind === 'failed' || board.arrivals.kind === 'failed') return 'airport_unread';
+  return board.held ? 'airport_held' : null;
+}
+
+export async function flightBoardForKuzmich(
+  args: { flight?: string; scope?: string },
+  opts: { onSourceNote?: (code: SourceNote) => void } = {},
+): Promise<string> {
+  const [board, metar] = await Promise.all([loadPkcBoard(), metarInTime()]);
+  const note = boardSourceNote(board);
+  if (note) opts.onSourceNote?.(note);
   return flightBoardText(board, args, metar);
 }

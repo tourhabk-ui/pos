@@ -1455,6 +1455,8 @@ withPg('витрина туров: снятый тур не в плане и н�
       expect(transferTours[1]).toBe(tourIds[4]);
       expect(transferTours).not.toContain(farId);
       expect(transferTours.slice(1).every((x) => all.includes(x))).toBe(true);
+      // «Камчатка» — весь край: туров под прайсом машин нет (25.12).
+      expect(await executeKuzmichTool('search_transfers', { place: 'Камчатка' })).not.toMatch(/^ID\d+:|ТУРЫ С ЭТИМ МЕСТОМ/m);
       // Каждое слово места, а не любое: «Пробный перевал» — не «Пробный».
       const twoWords = await executeKuzmichTool('search_transfers', { place: `${PLACE} перевал` });
       expect([...twoWords.matchAll(/^ID(\d+):/gm)].map((m) => m[1]).filter((x) => x === linkedId || all.includes(x))).toEqual([]);
