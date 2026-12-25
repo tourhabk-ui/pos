@@ -117,6 +117,39 @@ describe('язык строки — по письменности, которо�
   });
 });
 
+describe('второй круг ревью PR #4572', () => {
+  it('«no.», порядковое «1st.», «час.», «им.» кончают обычную фразу', () => {
+    expect(closeTruncatedAnswer('Is the road open? The answer is no. You should wa')).toBe(`Is the road open? The answer is no.\n\n${TRUNCATED_NOTE.en}`);
+    expect(closeTruncatedAnswer('The season starts on July 1st. The price is conf')).toBe(`The season starts on July 1st.\n\n${TRUNCATED_NOTE.en}`);
+    expect(closeTruncatedAnswer('Подъём занимает час. Спуск обы')).toBe(`Подъём занимает час.\n\n${TRUNCATED_NOTE.ru}`);
+    expect(closeTruncatedAnswer('Гид помогает им. Потом сп')).toBe(`Гид помогает им.\n\n${TRUNCATED_NOTE.ru}`);
+  });
+
+  it('«тел.», «напр.», «Tel.» фразу не кончают', () => {
+    expect(closeTruncatedAnswer('Подъём долгий. Звоните по тел. опера')).toBe(`Подъём долгий.\n\n${TRUNCATED_NOTE.ru}`);
+    expect(closeTruncatedAnswer('Подъём долгий. Возьмите тёплое, напр. курт')).toBe(`Подъём долгий.\n\n${TRUNCATED_NOTE.ru}`);
+    expect(closeTruncatedAnswer('It is long. Call Tel. numb')).toBe(`It is long.\n\n${TRUNCATED_NOTE.en}`);
+  });
+
+  it('язык строки — по вопросу человека, когда он известен', () => {
+    const answer = 'See «Восхождение на вулкан Горелый с посещением кальдеры и озера». It runs in su';
+    expect(closeTruncatedAnswer(answer)).toContain(TRUNCATED_NOTE.ru);
+    expect(closeTruncatedAnswer(answer, 'Which tours go to Gorely?')).toBe(`See «Восхождение на вулкан Горелый с посещением кальдеры и озера».\n\n${TRUNCATED_NOTE.en}`);
+    expect(closeTruncatedAnswer('Tours: Gorely Volcano Day Trip, Mutnovsky Ice Caves. Цена уточ', 'Какие туры на вулканы?')).toContain(TRUNCATED_NOTE.ru);
+    // В вопросе нет букв — судится ответ.
+    expect(closeTruncatedAnswer('The tour runs in summer. The price is conf', '???')).toContain(TRUNCATED_NOTE.en);
+  });
+
+  it('адрес ссылки язык не меняет', () => {
+    expect(closeTruncatedAnswer('Тур: https://vedarai.ru/catalog/tours/gorely-volcano-day-trip-with-lunch-and-transfer. Цена уточ')).toContain(TRUNCATED_NOTE.ru);
+  });
+
+  it('дописка получает язык вопроса', async () => {
+    const out = await closeTruncatedAnswerWith('See «Восхождение на вулкан Горелый с посещением кальдеры». It runs in su', async (kept) => kept, 'Which tours go to Gorely?');
+    expect(out).toContain(TRUNCATED_NOTE.en);
+  });
+});
+
 describe('строка об обрыве стоит после дописанных блоков (ревью PR #4572)', () => {
   const addTours = async (kept: string | null) => (kept ? `${kept}\n\nТуры: Горелый, Мутновский\n` : null);
 
@@ -184,6 +217,13 @@ describe('ответ агенту в A2A', () => {
   beforeEach(() => {
     waterfall.mockReset();
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('сеть в тесте закрыта')));
+  });
+
+  it('английский вопрос, в оборванном ответе длинное русское название — строка по-английски', async () => {
+    waterfall.mockResolvedValue({ content: 'See «Восхождение на вулкан Горелый с посещением кальдеры и озера». It runs in su', provider: 'test', truncated: true });
+    const out = await answerAgentMessage('What is the weather on Gorely volcano today?', []);
+    expect(out.text).toContain(TRUNCATED_NOTE.en);
+    expect(out.text).not.toContain(TRUNCATED_NOTE.ru);
   });
 
   it('оборванный ответ уходит без обрывка и со строкой об обрыве', async () => {

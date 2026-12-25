@@ -33,10 +33,14 @@ type Lang = keyof typeof TRUNCATED_NOTE;
 const HAN_WEIGHT = 3;
 
 /**
- * Язык строки — по письменности, которой в ответе больше. Одно русское название тура
- * в английском ответе и один иероглиф в русском язык не меняют (ревью PR #4572).
+ * Язык строки — по письменности, которой в тексте больше; адреса ссылок не считаются. Судится вопрос человека,
+ * когда он известен: длинное русское название тура в английском ответе языка разговора не меняет
+ * (ревью PR #4572). Вопроса нет или в нём нет букв — судится сам ответ.
  */
-function noteLanguage(text: string): Lang {
+function noteLanguage(answer: string, question?: string): Lang {
+  const plain = (text: string) => text.replace(/https?:\/\/\S+/g, ' ');
+  const asked = plain(question ?? '');
+  const text = /[\p{L}]/u.test(asked) ? asked : plain(answer);
   const count = (re: RegExp) => text.match(re)?.length ?? 0;
   const han = count(/[\u4e00-\u9fff]/g) * HAN_WEIGHT;
   const cyr = count(/[а-яё]/gi);
@@ -51,9 +55,10 @@ function noteLanguage(text: string): Lang {
 const SENTENCE_END = /[.!?…]["»”)\]*]*(?=\s|$)|[。！？][”」）]*/g;
 
 // Точка, которая фразу не кончает (ревью PR #4572): номер пункта списка в начале строки («2.»),
-// одна буква («г.», «т. е.», «м.», инициал) и частые сокращения. Сомнение решается в сторону
+// одна буква («г.», «т. е.», «м.», инициал) и частые сокращения. Слова, которыми кончают обычную фразу
+// («no.», «час.», «им.», «1st.»), в список не входят. Сомнение решается в сторону
 // «не конец»: срез уйдёт к предыдущей фразе, а обрывок после «г.» человеку не покажется.
-const NOT_AN_END = /(?:^|\n)[ \t]*(?:[-*•][ \t]*)?\d+$|(?<![\p{L}\d])\p{L}$|(?<!\p{L})(?:тыс|руб|млн|млрд|ул|им|см|стр|чел|мин|час|ок|пос|оз|влк|св|др|пр|проф|Mr|Mrs|Ms|Dr|St|Mt|vs|approx|No|etc)$/iu;
+const NOT_AN_END = /(?:^|\n)[ \t]*(?:[-*•][ \t]*)?\d+$|(?<![\p{L}\d])\p{L}$|(?<![\p{L}\d])(?:тыс|руб|млн|млрд|ул|см|стр|чел|мин|ок|пос|оз|влк|св|др|пр|проф|тел|напр|Mr|Mrs|Ms|Dr|St|Mt|vs|approx|Tel|etc)$/iu;
 
 /** Где кончается последняя законченная фраза или строка; 0 — законченного нет. */
 function lastCompleteEnd(text: string): number {
@@ -67,16 +72,16 @@ function lastCompleteEnd(text: string): number {
 }
 
 /** Оборванный ответ по частям: законченный текст (может быть пустым) и строка об обрыве. */
-export function cutTruncatedAnswer(text: string): { kept: string; note: string } {
+export function cutTruncatedAnswer(text: string, question?: string): { kept: string; note: string } {
   let kept = text.slice(0, Math.max(0, lastCompleteEnd(text))).trimEnd();
   // Незакрытое выделение осталось бы звёздочками в тексте.
   if ((kept.match(/\*\*/g)?.length ?? 0) % 2 === 1) kept = kept.replace(/\*\*(?![\s\S]*\*\*)/, '');
-  return { kept, note: TRUNCATED_NOTE[noteLanguage(text)] };
+  return { kept, note: TRUNCATED_NOTE[noteLanguage(text, question)] };
 }
 
 /** Оборванный ответ: законченная часть и строка о том, что он оборван. */
-export function closeTruncatedAnswer(text: string): string {
-  const { kept, note } = cutTruncatedAnswer(text);
+export function closeTruncatedAnswer(text: string, question?: string): string {
+  const { kept, note } = cutTruncatedAnswer(text, question);
   return kept ? `${kept}\n\n${note}` : note;
 }
 
@@ -87,8 +92,9 @@ export function closeTruncatedAnswer(text: string): string {
 export async function closeTruncatedAnswerWith(
   text: string,
   complete: (kept: string | null) => Promise<string | null>,
+  question?: string,
 ): Promise<string> {
-  const { kept, note } = cutTruncatedAnswer(text);
+  const { kept, note } = cutTruncatedAnswer(text, question);
   const done = await complete(kept || null);
   return done ? `${done.trimEnd()}\n\n${note}` : note;
 }
