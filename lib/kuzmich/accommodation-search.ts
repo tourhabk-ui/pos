@@ -11,7 +11,7 @@ import { pool } from '@/lib/db-pool';
 import { publicAccommodationSql } from '@/lib/stay/moderation';
 import { getPublicBaseUrl } from '@/lib/config';
 import { recordAgentStaySearch } from '@/lib/stay/demand-record';
-import { containsPattern } from '@/lib/db/like';
+import { containsPattern, foldYo, yoFoldedSql } from '@/lib/db/like';
 
 export interface AccommodationSearchArgs {
   zone?: string;
@@ -40,12 +40,20 @@ interface AccommodationRow {
 
 const appBase = getPublicBaseUrl;
 
+/**
+ * Район, название или адрес содержат слово; «ё» как «е» с обеих сторон
+ * (lib/db/like, 25.12): «Озерновский» находит «Озёрновский» и наоборот.
+ */
+function zoneMatchSql(n: number): string {
+  return `(${yoFoldedSql('location_zone')} ILIKE $${n} OR ${yoFoldedSql('name')} ILIKE $${n} OR ${yoFoldedSql('address')} ILIKE $${n})`;
+}
+
 export async function searchAccommodationsForKuzmich(args: AccommodationSearchArgs): Promise<string> {
   // Витрина — только одобренные администратором (миграция 1027).
   const conds: string[] = [publicAccommodationSql('')];
   const params: unknown[] = [];
 
-  if (args.zone) { params.push(containsPattern(args.zone)); conds.push(`(location_zone ILIKE $${params.length} OR name ILIKE $${params.length} OR address ILIKE $${params.length})`); }
+  if (args.zone) { params.push(containsPattern(foldYo(args.zone))); conds.push(zoneMatchSql(params.length)); }
   if (args.type) { params.push(containsPattern(args.type)); conds.push(`type ILIKE $${params.length}`); }
   const priceMax = Number(args.price_max);
   if (args.price_max && Number.isFinite(priceMax) && priceMax > 0) {
@@ -175,8 +183,8 @@ export async function loadStayFacts(zone: string | readonly string[] | null): Pr
   if (zones.length > 0) {
     const parts: string[] = [];
     for (const item of zones) {
-      params.push(containsPattern(item));
-      parts.push(`(location_zone ILIKE $${params.length} OR name ILIKE $${params.length} OR address ILIKE $${params.length})`);
+      params.push(containsPattern(foldYo(item)));
+      parts.push(zoneMatchSql(params.length));
     }
     conds.push(`(${parts.join(' OR ')})`);
   }

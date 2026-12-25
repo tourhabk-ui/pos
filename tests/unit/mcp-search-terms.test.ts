@@ -70,8 +70,11 @@ describe('служебные слова, пустота и потолок', () =
 describe('SQL по словам', () => {
   it('каждое слово — свой параметр, запись проходит по любому, hits считает совпавшие', () => {
     const { where, hits } = termSql(['p.name', "COALESCE(p.description, '')"], 2);
-    expect(where).toBe("(p.name ILIKE $2 OR COALESCE(p.description, '') ILIKE $2) OR (p.name ILIKE $3 OR COALESCE(p.description, '') ILIKE $3)");
-    expect(hits).toBe("((p.name ILIKE $2 OR COALESCE(p.description, '') ILIKE $2))::int + ((p.name ILIKE $3 OR COALESCE(p.description, '') ILIKE $3))::int");
+    // Колонки — с «ё», приведённой к «е» (25.12): слова запроса уже приведены.
+    const n = "translate(p.name, 'Ёё', 'Ее')";
+    const d = "translate(COALESCE(p.description, ''), 'Ёё', 'Ее')";
+    expect(where).toBe(`(${n} ILIKE $2 OR ${d} ILIKE $2) OR (${n} ILIKE $3 OR ${d} ILIKE $3)`);
+    expect(hits).toBe(`((${n} ILIKE $2 OR ${d} ILIKE $2))::int + ((${n} ILIKE $3 OR ${d} ILIKE $3))::int`);
     expect(() => termSql(['x'], 0)).toThrow();
   });
 

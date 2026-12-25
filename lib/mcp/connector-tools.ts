@@ -57,7 +57,7 @@ import { publicAccommodationSql } from '@/lib/stay/moderation';
 import { NOT_MERGED } from '@/lib/places/aliases';
 import { tourPath } from '@/lib/tours/tour-url';
 import { getPublicBaseUrl } from '@/lib/config';
-import { containsPattern } from '@/lib/db/like';
+import { containsPattern, yoFoldedSql } from '@/lib/db/like';
 import { PRICE_UNIT_LABELS } from '@/lib/tours/labels';
 import { searchTerms } from '@/lib/mcp/search-terms';
 import { logText } from '@/lib/log/log-text';
@@ -169,7 +169,9 @@ export function termSql(cols: readonly string[], terms: number): { where: string
   if (terms < 1) throw new Error('termSql: нужно хотя бы одно слово');
   const perTerm = Array.from({ length: terms }, (_, i) => {
     const p = `$${i + 2}`;
-    return `(${cols.map((c) => `${c} ILIKE ${p}`).join(' OR ')})`;
+    // «ё» как «е» (lib/db/like, 25.12): слова запроса уже приведены
+    // (searchTerms), колонки — нет, и запись «Мёртвый лес» не находилась вовсе.
+    return `(${cols.map((c) => `${yoFoldedSql(c)} ILIKE ${p}`).join(' OR ')})`;
   });
   return {
     where: perTerm.join(' OR '),

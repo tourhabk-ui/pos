@@ -35,3 +35,20 @@ export function escapeLike(value: string): string {
 export function containsPattern(value: string): string {
   return `%${escapeLike(value)}%`;
 }
+
+/**
+ * «ё» и «е» в поиске — одна буква (25.12). ILIKE их не равняет: место записано
+ * «Мертвый лес», человек пишет «Мёртвый лес» — и get_place_info отвечал
+ * «места нет в справочнике». Равнять надо ОБЕ стороны: колонку — этим
+ * выражением, значение параметра — `foldYo`. Одна сторона без другой даёт
+ * ту же ошибку в обратную сторону.
+ */
+export function yoFoldedSql(expr: string): string {
+  return `translate(${expr}, 'Ёё', 'Ее')`;
+}
+
+/** Значение параметра для сравнения с `yoFoldedSql`: «ё» → «е», регистр сохранён. */
+export function foldYo(value: string): string {
+  return value.replace(/ё/g, 'е').replace(/Ё/g, 'Е');
+}
+

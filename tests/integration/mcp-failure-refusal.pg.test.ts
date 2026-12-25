@@ -39,6 +39,9 @@ import { createTestDatabase, dropTestDatabase } from '../helpers/pg-schema';
 import { KUZMICH_KNOWLEDGE_SCOPE_SQL } from '@/lib/kuzmich/knowledge-scope';
 import { placeInfoForKuzmich } from '@/lib/kuzmich/place-info-tool';
 import { getGuardianContextDetailed } from '@/lib/kuzmich/guardian-context';
+import { resolvePlaceCoords } from '@/lib/kuzmich/weather-tool';
+import { loadStayFacts, searchAccommodationsForKuzmich } from '@/lib/kuzmich/accommodation-search';
+import { searchGearForKuzmich } from '@/lib/kuzmich/gear-search';
 import { recentPublishedDigests } from '@/lib/agents/scout-digest';
 
 const PG_URL = process.env.KERNEL_PG_TEST_URL ?? '';
@@ -320,6 +323,103 @@ withPg('заметки Кузьмича — только с источником
     expect(malki.text).toContain('topkam.ru');
     expect(malki.text).not.toContain('3000');
     expect(malki.text).not.toContain('120 км');
+  });
+
+  // 25.12: get_place_info на «Мёртвый лес» отвечал «места нет в справочнике» —
+  // запись названа через «е», а ILIKE «ё» и «е» не равняет. Здесь инструменты
+  // ИСПОЛНЯЮТСЯ на настоящей базе в обе стороны: «ё» в записи и «ё» в вопросе.
+  it('«ё» и «е» — одна буква: место, псевдоним, тревога о месте и погода находятся в любом написании', async () => {
+    await pool.query(
+      `INSERT INTO places (id, name, lat, lng, location_type, is_visible) VALUES
+         ('yo-e-in-base', 'Пробный Мертвый Бор', 55.83, 160.33, 'forest', TRUE),
+         ('yo-yo-in-base', 'Пробная Озёрная Падь', 53.10, 158.40, 'lake', TRUE),
+         ('yo-alias', 'Пробный Кордон Дальний', 53.20, 158.50, 'other', TRUE)
+       ON CONFLICT (id) DO NOTHING`,
+    );
+    await pool.query(`INSERT INTO place_aliases (place_id, alias) VALUES ('yo-alias', 'Пробный Тёплый Ключ')`);
+    await pool.query(
+      `INSERT INTO external_alerts (alert_type, severity, title, description, affected_zones, created_at, expires_at, source_url, external_id)
+       VALUES ('weather', 2, $1, $2, ARRAY[]::text[], (NOW() AT TIME ZONE 'UTC'), (NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day', 'https://example.test/yo', 'yo-alert-1')`,
+      ['Пробная Озерная Падь: подход закрыт', 'Сводка пишет название через «е».'],
+    );
+    await pool.query(
+      `INSERT INTO external_alerts (alert_type, severity, title, description, affected_zones, created_at, expires_at, source_url, external_id)
+       VALUES ('weather', 2, $1, $2, ARRAY[]::text[], (NOW() AT TIME ZONE 'UTC'), (NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day', 'https://example.test/yo2', 'yo-alert-2')`,
+      ['Пробный Мёртвый Бор: тропа размыта', 'Сводка пишет название через «ё».'],
+    );
+    await pool.query(
+      `INSERT INTO agent_knowledge (slug, type, title, compiled_truth, agent_id, metadata) VALUES
+         ('yo-note-yo', 'place', 'Пробная Озёрная Падь — подъезд', 'Проба заметки: подъезд грунтовый.', 'kuzmich', '{"source_url":"https://example.test/yo-note"}'),
+         ('yo-note-ye', 'place', 'Пробный Мертвый Бор — стоянка', 'Проба заметки: стоянка у кордона.', 'kuzmich', '{"source_url":"https://example.test/yo-note2"}')`,
+    );
+
+    // Запись через «е», вопрос через «ё» — случай 25.12.
+    expect(await placeInfoForKuzmich('Пробный Мёртвый Бор')).toContain('Пробный Мертвый Бор');
+    // Запись через «ё», вопрос через «е».
+    expect(await placeInfoForKuzmich('Пробная Озерная Падь')).toContain('Пробная Озёрная Падь');
+    // Псевдоним через «ё», вопрос через «е».
+    expect(await placeInfoForKuzmich('Пробный Теплый Ключ')).toContain('Пробный Кордон Дальний');
+    // Чужое слово по-прежнему не находит ничего.
+    expect(await placeInfoForKuzmich('Пробный Мёртвый Овраг')).toBeNull();
+
+    // Страж: место находится, и тревога, записанная через «е», не теряется.
+    const guard = await getGuardianContextDetailed('Пробная Озёрная Падь');
+    expect(guard.text).toContain('Пробная Озёрная Падь');
+    expect(guard.text).toContain('подход закрыт');
+    const guardE = await getGuardianContextDetailed('Пробный Мёртвый Бор');
+    expect(guardE.text).toContain('Пробный Мертвый Бор');
+    // Совпадение сильное, а не «похожее название»: сила совпадения судится в
+    // коде (gradeNameMatch), и буква там приводится так же, как в запросе.
+    expect(guard.found).toBe(true);
+    expect(guardE.found).toBe(true);
+    // Тревога через «ё», вопрос через «е» — и наоборот заметка: обе стороны сравнения.
+    const guardAsk = await getGuardianContextDetailed('Пробный Мертвый Бор');
+    expect(guardAsk.text).toContain('тропа размыта');
+    expect(guardE.text).toContain('стоянка у кордона');
+    expect((await getGuardianContextDetailed('Пробная Озерная Падь')).text).toContain('подъезд грунтовый');
+
+    // Заметка Кузьмича о месте — тоже в обе стороны.
+    expect(await placeInfoForKuzmich('Пробная Озерная Падь')).toContain('Заметка Кузьмича «Пробная Озёрная Падь — подъезд»');
+    expect(await placeInfoForKuzmich('Пробный Мёртвый Бор')).toContain('Заметка Кузьмича «Пробный Мертвый Бор — стоянка»');
+
+    // Погода по названию места: координаты найдены в обоих написаниях.
+    expect((await resolvePlaceCoords('Пробный Мёртвый Бор'))?.name).toBe('Пробный Мертвый Бор');
+    expect((await resolvePlaceCoords('Пробная Озерная Падь'))?.name).toBe('Пробная Озёрная Падь');
+  });
+
+  it('«ё» и «е» — одна буква у жилья и проката: район, название и позиция находятся в любом написании', async () => {
+    const partner = await pool.query<{ id: string }>(
+      `INSERT INTO partners (name, category, contact, is_verified, is_public, slug)
+       VALUES ('Партнёр пробы букв', 'operator', '{"phone":"+70000000000"}', TRUE, TRUE, 'yo-probe-partner') RETURNING id`,
+    );
+    await pool.query(
+      `INSERT INTO accommodations (partner_id, name, type, coordinates, moderation_status, location_zone) VALUES
+         ($1, 'Пробный дом Берёзка', 'hotel', '{"lat":53,"lng":158}', 'approved', 'Пробный Озёрновский'),
+         ($1, 'Пробный дом Ежовый', 'hotel', '{"lat":53,"lng":158}', 'approved', 'Пробный Зеленый Мыс')`,
+      [partner.rows[0].id],
+    );
+    await pool.query(
+      `INSERT INTO gear_items (partner_id, name, category, price_per_day, moderation_status) VALUES
+         ($1, 'Пробная плёнка под палатку', 'tents', 500, 'approved'),
+         ($1, 'Пробный шатер зимний', 'tents', 900, 'approved')`,
+      [partner.rows[0].id],
+    );
+
+    // Жильё: запись через «ё», вопрос через «е» — по району и по названию.
+    expect(await searchAccommodationsForKuzmich({ zone: 'Пробный Озерновский' })).toContain('Пробный дом Берёзка');
+    expect(await searchAccommodationsForKuzmich({ zone: 'дом Березка' })).toContain('Пробный дом Берёзка');
+    // Запись через «е», вопрос через «ё».
+    expect(await searchAccommodationsForKuzmich({ zone: 'Пробный Зелёный Мыс' })).toContain('Пробный дом Ежовый');
+    const facts = await loadStayFacts('Пробный Озерновский');
+    expect(facts.ok && facts.items.map((i) => i.name)).toContain('Пробный дом Берёзка');
+    const factsYo = await loadStayFacts('Пробный Зелёный Мыс');
+    expect(factsYo.ok && factsYo.items.map((i) => i.name)).toContain('Пробный дом Ежовый');
+    // Чужой район не находит ничего из проб.
+    expect(await searchAccommodationsForKuzmich({ zone: 'Пробный Озёрный Овраг' })).not.toContain('Пробный дом');
+
+    // Прокат: в обе стороны.
+    expect(await searchGearForKuzmich({ query: 'пленка под палатку' })).toContain('Пробная плёнка под палатку');
+    expect(await searchGearForKuzmich({ query: 'шатёр зимний' })).toContain('Пробный шатер зимний');
   });
 
   // Аудит 23.11: выпуск, который Telegram не принял, записывался в ту же
