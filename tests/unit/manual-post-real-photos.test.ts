@@ -12,8 +12,8 @@
  * пост уходит альбомом sendMediaGroup, а генерация обложки НЕ зовётся вовсе.
  */
 import { describe, it, expect } from 'vitest';
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync, statSync } from 'node:fs';
+import { join, sep } from 'node:path';
 import { photoKeyOf } from '@/lib/images/photo-key';
 import { ManualChannelPostSchema, manualPostTextHash } from '@/lib/notifications/manual-channel-post';
 
@@ -127,13 +127,21 @@ describe('триггер-файл текущего поста', () => {
   );
   const S3_ROUTE = '/api/images/s3/';
 
+  /** Обычный файл снимка внутри папки: каталог и выход через «..» — не снимок. */
+  function isImageFile(dir: string, rel: string): boolean {
+    const base = join(ROOT, dir);
+    const full = join(base, rel);
+    if (!full.startsWith(base + sep) || !/\.(jpe?g|png|webp)$/i.test(full)) return false;
+    return statSync(full, { throwIfNoEntry: false })?.isFile() ?? false;
+  }
+
   function photoExists(p: string): boolean {
-    if (!p.startsWith(S3_ROUTE)) return existsSync(join(ROOT, 'public', p));
+    if (!p.startsWith(S3_ROUTE)) return isImageFile('public', p);
     const key = p.slice(S3_ROUTE.length);
     // Ключ судит та же функция, что и раздача: иной адрес сайт ответит 404.
     if (photoKeyOf(key.split('/')) !== key) return false;
     const file = `media/s3/${key}`;
-    return existsSync(join(ROOT, file)) && uploaded.has(`${file}|${key}`);
+    return isImageFile('media/s3', key) && uploaded.has(`${file}|${key}`);
   }
 
   it('фото существуют в репозитории — битых ссылок в канал не уйдёт', () => {
@@ -146,6 +154,13 @@ describe('триггер-файл текущего поста', () => {
   it('снимка нет в хранилище или в папке сайта — проверка его не пропускает', () => {
     expect(photoExists('/api/images/s3/photos/vilyuchinsky/net-takogo.jpg')).toBe(false);
     expect(photoExists('/images/net-takogo.jpg')).toBe(false);
+  });
+
+  it('каталог, не снимок и выход из папки сайта — не снимок поста', () => {
+    expect(photoExists('/images')).toBe(false);
+    expect(photoExists('/emergency.html')).toBe(false);
+    expect(photoExists('/../media/s3/photos/vilyuchinsky/vladelec-oblachnyj-poyas.jpg')).toBe(false);
+    expect(photoExists('/images/hero/vulkan-osenyu.jpg')).toBe(true);
   });
 
   it('файл есть в маркере, но раздача его не отдаёт — не снимок поста', () => {
