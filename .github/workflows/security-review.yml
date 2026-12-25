@@ -123,6 +123,8 @@ jobs:
       # Считаются итоги, которые сам workflow написал в PR; ревью, которое не
       # состоялось, предел не расходует. Счёт не прочитан — ревью идёт:
       # «не смог проверить» не равно «предел исчерпан» (§4.0).
+      # Второе — только по метке: закрыть и открыть PR может сам автор, и так
+      # он потратил бы его на старый код до последней правки (ревью #4642).
       - name: Сколько ревью уже было
         id: cap
         if: ${{ env.DEEPSEEK_KEY != '' }}
@@ -130,6 +132,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
           MAX_REVIEWS: '2'
+          LABELED: ${{ github.event.action == 'labeled' }}
         run: |
           mark() { gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/comments?per_page=100" --jq '.[] | select(.user.login == "github-actions[bot]") | .body | if startswith("### Ревью безопасности (") then "done" elif startswith("### Ревью безопасности: предел") then "told" else empty end'; }
           if ! MARKS=$(mark); then
@@ -139,8 +142,10 @@ jobs:
           DONE=$(grep -cx done <<< "$MARKS" || true)
           echo "done=$DONE" >> "$GITHUB_OUTPUT"
           if [ "$DONE" -ge "$MAX_REVIEWS" ]; then
-            echo "over=true" >> "$GITHUB_OUTPUT"
+            echo "over=limit" >> "$GITHUB_OUTPUT"
             grep -qx told <<< "$MARKS" || echo "tell=true" >> "$GITHUB_OUTPUT"
+          elif [ "$DONE" -ge 1 ] && [ "$LABELED" != "true" ]; then
+            echo "over=label_only" >> "$GITHUB_OUTPUT"
           fi
           echo "Состоявшихся ревью на этом PR: $DONE из $MAX_REVIEWS."
 
@@ -174,7 +179,12 @@ jobs:
           # новый каталог не проходит мимо ревью молча.
           SENSITIVE: '^(app/api/|app/.*route\.(ts|js)$|(.*/)?middleware\.ts$|lib/(a2a|account|admin|agent|agent-cabinet|agents|ai|alice|analytics|api|auth|booking|bookings|channels|chat|chat-cabinet|client-errors|crm|eco|embed|gigachat|guides|integrations|kuzmich|leads|legal|loyalty|manager-queue|max|mcp|mesh|meta|miniapp|notifications|octo|offline|operator|operators|partners|payments|pdf|referral|rental|requests|reviews|roles|safety|sales|seat-requests|security|services|stay|storage|support|telegram|tourist|transfers|trips)/|lib/(auth|compute-fund|email|encryption|rate-limit)\.ts$|\.github/workflows/)'
         run: |
-          if [ "${OVER:-}" = "true" ]; then
+          if [ "${OVER:-}" = "label_only" ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Ревью безопасности не запускалось: первое уже было, второе — только по метке security-review."
+            exit 0
+          fi
+          if [ "${OVER:-}" = "limit" ]; then
             echo "run=false" >> "$GITHUB_OUTPUT"
             echo "::warning::Ревью безопасности не запускалось: на PR уже было два, это предел. Последние правки модель не читала — это не «находок нет»."
             exit 0

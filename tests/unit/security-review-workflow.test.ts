@@ -873,10 +873,13 @@ describe('платное ревью — только где ошибка сто�
   it('по метке — ревью идёт на любых путях, пока предел не исчерпан', () => {
     expect(runScope(['tests/unit/x.test.ts'], true).run).toBe('true');
     for (const labeled of [true, false]) {
-      const r = runScope(['app/api/x/route.ts'], labeled, 'true');
+      const r = runScope(['app/api/x/route.ts'], labeled, 'limit');
       expect(r.run).toBe('false');
       expect(r.out).toContain('это не «находок нет»');
     }
+    const reopened = runScope(['app/api/x/route.ts'], false, 'label_only');
+    expect(reopened.run).toBe('false');
+    expect(reopened.out).toContain('только по метке');
   });
 
   it('список файлов не прочитан — ревью идёт, а не «можно не проверять»', () => {
@@ -894,13 +897,13 @@ describe('не больше двух ревью на PR (слово владел
   const REVIEW = '### Ревью безопасности (deepseek-flash)\n\nНаходок нет.';
 
   /** null — GitHub не ответил; иначе подложенный gh исполняет настоящий --jq. */
-  function count(comments: unknown[] | null) {
+  function count(comments: unknown[] | null, action = 'labeled') {
     rmSync(join(dir, 'github-output'), { force: true });
     writeFileSync(join(dir, 'comments.json'), JSON.stringify(comments ?? []));
     stub('gh', comments === null
       ? 'echo "HTTP 500" >&2; exit 1'
       : '[ "$3" = "repos/tourhabk-ui/pos/issues/42/comments?per_page=100" ] || exit 9; jq -r "$5" "$FAKE_DIR/comments.json"');
-    const r = runStep(cap, { ...ctxHere(), ...gh });
+    const r = runStep(cap, { ...ctxHere(), github: { ...gh.github, event: { ...gh.github.event, action } } });
     expect(r.code, r.out).toBe(0);
     return { ...outputs(), log: r.out } as Record<string, string>;
   }
@@ -908,10 +911,18 @@ describe('не больше двух ревью на PR (слово владел
   it('ни одного и одно — можно; два — предел, и о нём сказать один раз', () => {
     expect(count([])).toMatchObject({ done: '0' });
     expect(count([bot(REVIEW)]).over).toBeUndefined();
-    expect(count([bot(REVIEW), bot(REVIEW)])).toMatchObject({ done: '2', over: 'true', tell: 'true' });
+    expect(count([bot(REVIEW), bot(REVIEW)])).toMatchObject({ done: '2', over: 'limit', tell: 'true' });
     const told = count([bot(REVIEW), bot(REVIEW), bot('### Ревью безопасности: предел — два на PR')]);
-    expect(told.over).toBe('true');
+    expect(told.over).toBe('limit');
     expect(told.tell).toBeUndefined();
+  });
+
+  it('повторное открытие PR второе ревью не тратит: оно — только по метке (ревью #4642)', () => {
+    expect(count([], 'opened').over).toBeUndefined();
+    const r = count([bot(REVIEW)], 'reopened');
+    expect(r.over).toBe('label_only');
+    expect(r.tell).toBeUndefined();
+    expect(count([bot(REVIEW)], 'labeled').over).toBeUndefined();
   });
 
   it('не состоявшееся ревью и чужой комментарий предел не расходуют', () => {
@@ -935,8 +946,8 @@ describe('не больше двух ревью на PR (слово владел
     expect(names.indexOf(cap.name)).toBeLessThan(names.indexOf('Нужно ли ревью'));
     expect(stepByName(job, 'Нужно ли ревью').env?.OVER).toBe('${{ steps.cap.outputs.over }}');
     const at = (o: Record<string, string>) => evalIf(tell.if, { env: { DEEPSEEK_KEY: KEY }, steps: { cap: { outputs: o } } });
-    expect(at({ over: 'true', tell: 'true' })).toBe(true);
-    expect(at({ over: 'true' })).toBe(false);
+    expect(at({ over: 'limit', tell: 'true' })).toBe(true);
+    expect(at({ over: 'limit' })).toBe(false);
     stub('gh', 'printf "%s\\n" "$@" > "$FAKE_DIR/gh.args"');
     expect(runStep(tell, { ...ctxHere(), ...gh }).code).toBe(0);
     const body = readFileSync(join(dir, 'gh.args'), 'utf-8');
