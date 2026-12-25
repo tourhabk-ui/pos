@@ -313,6 +313,11 @@ describe('блог не обещает того, чего SOS не делает'
     expect(sos).not.toMatch(/отправятся в МЧС/);
     expect(sos).not.toMatch(/передаёт маршрут экстренным службам/);
     expect(sos).toMatch(/В МЧС сигнал сам не передаётся — туда звоните 112/);
+    // После выката #4618: пункты 1–4 без пустых строк — один <ol>, а не
+    // четыре «1.»; шаги при ЧС — markdown-список «- », а не тире «— ».
+    expect(sos).toMatch(/GPS\.\n2\. /);
+    expect(sos).not.toMatch(/\n— /);
+    expect(sos).not.toMatch(/IndexedDB|Background Sync/);
     // Так и в коде: роут пишет дежурному в Telegram и сам велит звонить 112.
     const route = read('app/api/safety/sos/route.ts');
     expect(route).toMatch(/sendMessage/);

@@ -74,15 +74,15 @@ import type { VedarMapHandle } from '@/components/shared/VedarMap';
 
 const LeafletMap = dynamic(() => import('@/components/shared/LeafletMap'), {
   ssr: false,
-  loading: () => <div style={{ height: 'calc(100vh - 180px)' }} className="bg-[var(--bg-hover)] animate-pulse rounded-lg" />,
+  loading: () => <div style={{ height: 'calc(100vh - 180px - var(--bottom-nav-h, 0px))' }} className="bg-[var(--bg-hover)] animate-pulse rounded-lg" />,
 });
 const VedarMap = dynamic(() => import('@/components/shared/VedarMap'), {
   ssr: false,
-  loading: () => <div style={{ height: 'calc(100vh - 180px)' }} className="bg-[var(--bg-hover)] animate-pulse rounded-lg" />,
+  loading: () => <div style={{ height: 'calc(100vh - 180px - var(--bottom-nav-h, 0px))' }} className="bg-[var(--bg-hover)] animate-pulse rounded-lg" />,
 });
 // Та же подложка, что у загрузки кода карты: пока карта ждёт простоя
 // браузера (IdleMount), экран выглядит так же, как во время загрузки.
-const MAP_PLACEHOLDER = <div style={{ height: 'calc(100vh - 180px)' }} className="bg-[var(--bg-hover)] animate-pulse rounded-lg" />;
+const MAP_PLACEHOLDER = <div style={{ height: 'calc(100vh - 180px - var(--bottom-nav-h, 0px))' }} className="bg-[var(--bg-hover)] animate-pulse rounded-lg" />;
 const PlaceMapSheet = dynamic(() => import('@/components/map/PlaceMapSheet').then(m => ({ default: m.PlaceMapSheet })), { ssr: false });
 const MapThreatChip = dynamic(() => import('@/components/map/MapThreatChip').then(m => ({ default: m.MapThreatChip })), { ssr: false });
 const MapWeatherChip = dynamic(() => import('@/components/map/MapWeatherChip').then(m => ({ default: m.MapWeatherChip })), { ssr: false });
@@ -965,7 +965,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
               } : null}
               center={focusCenter ?? OVERVIEW_CENTER}
               zoom={focusCenter ? PLACE_FOCUS_ZOOM : OVERVIEW_ZOOM}
-              height={compact ? COMPACT_MAP_HEIGHT : 'calc(100vh - 180px)'}
+              height={compact ? COMPACT_MAP_HEIGHT : 'calc(100vh - 180px - var(--bottom-nav-h, 0px))'}
               showUserLocation={showMyLocation}
               packs={regionPacks}
               baseRegion={OVERVIEW_ID}
