@@ -32,6 +32,18 @@ const net = vi.hoisted(() => ({
   pages: new Map<string, { status: number; body?: string }>(),
   calls: [] as Array<{ url: string; ua: string | undefined; limit: number | undefined }>,
   sent: [] as string[],
+  // Ленты Telegram-каналов по имени канала; нет записи — t.me ответил 404.
+  tg: new Map<string, { html: string | null; reason?: string }>(),
+  tgCalls: [] as string[],
+}));
+
+vi.mock('@/lib/services/safety/telegram-source', () => ({
+  fetchTelegramPreview: async (channel: string) => {
+    net.tgCalls.push(channel);
+    const p = net.tg.get(channel);
+    if (!p || p.html === null) return { html: null, via: null, reason: p?.reason ?? 't.me ответил 404', directStatus: 404 };
+    return { html: p.html, via: 'relay', reason: null, directStatus: 403 };
+  },
 }));
 
 vi.mock('@/lib/agents/scout-fetch', () => ({
@@ -88,7 +100,7 @@ withPg('сайты партнёров: изменения против прош�
     pool = new Pool({ connectionString: dbUrl, max: 2 });
     process.env.DATABASE_URL = dbUrl;
     process.env.DATABASE_SSL = 'false';
-    await pool.query('TRUNCATE partners, operator_tours, partner_page_snapshots CASCADE');
+    await pool.query('TRUNCATE partners, operator_tours, partner_page_snapshots, partner_channel_reads, partner_channel_posts CASCADE');
 
     const partner = async (id: string, name: string, cols: { website?: string | null; contacts?: unknown; verified?: boolean }) => {
       await pool.query(
@@ -610,5 +622,281 @@ withPg('сайты партнёров: изменения против прош�
       [fk!.partnerId],
     );
     expect((await loadPartnerSite(fk!.partnerId))?.profile.name).toBe('Камчатская рыбалка');
+  });
+
+  // ── Telegram-каналы партнёров (слово владельца 25.12, #4580) ────────────────
+  // 25.12 партнёр объявил в канале новую цену облёта, а наблюдение читало только
+  // сайты. Сцены ниже — то, что решает база: чей канал читается, какой пост
+  // новый, что остаётся в журнале и что туры наблюдение не трогает.
+  const CH_PARTNER = 'c1c1c1c1-c1c1-4c1c-8c1c-c1c1c1c1c1c1';
+  const CH_PRIVATE = 'c2c2c2c2-c2c2-4c2c-8c2c-c2c2c2c2c2c2';
+  const CH_DIRECTORY = 'c3c3c3c3-c3c3-4c3c-8c3c-c3c3c3c3c3c3';
+  const tgPost = (id: number, datetime: string, text: string) =>
+    `<div class="tgme_widget_message_wrap"><div class="tgme_widget_message" data-post="Oblet_Test/${id}">`
+    + `<div class="tgme_widget_message_text js-message_text" dir="auto">${text}</div>`
+    + `<time datetime="${datetime}" class="time">x</time></div></div>`;
+  const AD = 'Набираем группы на январь. Облёт Вилючинского и Мутновского — 60 000 ₽ с человека, вылет 3 января.';
+  const feed = (...posts: string[]) => `<html><body>${posts.join('')}</body></html>`;
+  const day1 = new Date('2026-12-25T10:00:00Z');
+
+  it('каналы: под наблюдением канал партнёра с туром на витрине; приглашение названо «не читаю», справочник — мимо', async () => {
+    await pool.query('TRUNCATE partner_channel_reads, partner_channel_posts');
+    const card = async (id: string, name: string, channel: string) => pool.query(
+      `INSERT INTO partners (id, name, category, contact, contacts, slug, is_public, is_verified, status)
+       VALUES ($1, $2, 'operator', '{}'::jsonb, $3::jsonb, $4, TRUE, FALSE, 'active')`,
+      [id, name, JSON.stringify({ telegram_channel: channel }), `ch-${id.slice(0, 4)}`],
+    );
+    const liveTour = async (op: string, title: string, slug: string) => pool.query(
+      `INSERT INTO operator_tours (operator_id, title, slug, activity_type, base_price, max_participants, is_active, is_published)
+       VALUES ($1, $2, $3, 'helicopter', 55000, 10, TRUE, TRUE)`,
+      [op, title, slug],
+    );
+    // В карточке имя канала строчными, у Telegram — с заглавными: канал тот же.
+    await card(CH_PARTNER, 'Облёт Тест', 'https://t.me/oblet_test');
+    await liveTour(CH_PARTNER, 'Облёт вулканов Вилючинский и Мутновский', 'ch-tour-1');
+    await card(CH_PRIVATE, 'Сплав Тест', 'https://t.me/+GCy5EVOotCE1NDMy');
+    await liveTour(CH_PRIVATE, 'Сплав по Быстрой', 'ch-tour-2');
+    // Канал записан, туров на витрине нет, не проверен — как справочник операторов.
+    await card(CH_DIRECTORY, 'Справочник Канал Тест', 'https://t.me/directory_test');
+
+    const { watchedChannels } = await import('@/lib/partners/channel-watch-run');
+    const { channels, skipped } = await watchedChannels();
+    expect(channels).toEqual([{
+      partnerId: CH_PARTNER, partnerName: 'Облёт Тест', channel: 'oblet_test', tours: ['Облёт вулканов Вилючинский и Мутновский'],
+    }]);
+    expect(skipped).toEqual([{ partnerId: CH_PRIVATE, partnerName: 'Сплав Тест', reason: 'private' }]);
+  });
+
+  it('каналы, день 1 — первое чтение: свежий пост с ценой — владельцу и в задачу; давний — точка отсчёта; тур не тронут', async () => {
+    net.sent.length = 0;
+    net.tgCalls.length = 0;
+    net.tg.set('oblet_test', { html: feed(
+      tgPost(101, '2026-12-01T03:00:00+00:00', 'Осенний облёт — 50 000 ₽, вылет 5 декабря.'),
+      tgPost(102, '2026-12-24T22:00:00+00:00', AD),
+      tgPost(103, '2026-12-25T01:00:00+00:00', 'Доброе утро! Красивый рассвет над океаном.'),
+    ) });
+    const { runChannelWatch } = await import('@/lib/partners/channel-watch-run');
+    const r = await runChannelWatch({ sleep: noSleep, now: day1 });
+    expect(net.tgCalls).toEqual(['oblet_test']);
+    expect(r.read).toBe(1);
+    expect(r.events).toEqual({ posts: 1 });
+    expect(r.reports).toEqual([{ channel: 'oblet_test', partner: 'Облёт Тест', event: 'posts', via: 'relay', posts: 1, failure: null }]);
+    expect(r.skipped).toEqual([{ partnerId: CH_PRIVATE, partnerName: 'Сплав Тест', reason: 'private' }]);
+    expect(r.deferred).toBe(0);
+    expect(r.notified).toEqual({ ok: true });
+
+    // Два сообщения: кого взяли под наблюдение и сам пост — с текстом.
+    expect(net.sent).toHaveLength(2);
+    expect(net.sent[0]).toContain('Каналы партнёров: наблюдение начато');
+    expect(net.sent[0]).toContain('Облёт Тест — t.me/oblet_test');
+    expect(net.sent[0]).toContain('Сплав Тест — канал записан ссылкой-приглашением');
+    expect(net.sent[1]).toContain('https://t.me/Oblet_Test/102');
+    expect(net.sent[1]).toContain('60 000 ₽ с человека');
+    expect(net.sent[1]).toContain('похоже на наши туры: «Облёт вулканов Вилючинский и Мутновский»');
+    expect(net.sent[1]).not.toContain('50 000');
+
+    // Задача — без текста поста.
+    expect(r.issues).toHaveLength(1);
+    expect(r.issues[0].key).toBe(CH_PARTNER);
+    expect(r.issues[0].body).toContain('https://t.me/Oblet_Test/102');
+    expect(r.issues[0].body).not.toContain('60 000');
+
+    const posts = await pool.query(`SELECT post_id, event, signals, posted_at::text FROM partner_channel_posts ORDER BY post_id`);
+    expect(posts.rows.map((p) => [p.post_id, p.event])).toEqual([
+      ['t.me/oblet_test/101', 'old'], ['t.me/oblet_test/102', 'new'], ['t.me/oblet_test/103', 'quiet'],
+    ]);
+    expect(posts.rows[1].signals).toEqual({ price: true, date: true, tours: ['Облёт вулканов Вилючинский и Мутновский'] });
+    const reads = await pool.query(`SELECT outcome, via, event, posts_seen, posts_loud FROM partner_channel_reads WHERE channel = 'oblet_test'`);
+    expect(reads.rows).toEqual([{ outcome: 'ok', via: 'relay', event: 'posts', posts_seen: 3, posts_loud: 1 }]);
+    // О закрытом канале сказано — записано, чтобы не повторять каждый день.
+    const card = await pool.query(`SELECT event FROM partner_channel_reads WHERE channel = $1`, [`card:${CH_PRIVATE}`]);
+    expect(card.rows).toEqual([{ event: 'skipped' }]);
+    // Сообщение ушло — пост отмечен сказанным.
+    expect((await pool.query(`SELECT announced_at IS NOT NULL AS told FROM partner_channel_posts WHERE post_id = 't.me/oblet_test/102'`)).rows[0].told).toBe(true);
+
+    // Наблюдение туры не правит: цена на витрине прежняя.
+    const tour = await pool.query(`SELECT base_price::text FROM operator_tours WHERE slug = 'ch-tour-1'`);
+    expect(Number(tour.rows[0].base_price)).toBe(55000);
+  });
+
+  it('каналы, день 2 — та же лента: постов про туры нет, владельцу и в задачи ничего', async () => {
+    net.sent.length = 0;
+    const { runChannelWatch } = await import('@/lib/partners/channel-watch-run');
+    const r = await runChannelWatch({ sleep: noSleep, now: new Date('2026-12-26T10:00:00Z') });
+    expect(r.events).toEqual({ none: 1 });
+    expect(r.notified).toBeNull();
+    expect(r.issues).toEqual([]);
+    expect(net.sent).toEqual([]);
+    expect((await pool.query(`SELECT COUNT(*)::int AS n FROM partner_channel_posts`)).rows[0].n).toBe(3);
+  });
+
+  it('каналы, день 3 — пост исправлен (цена другая) и вышел новый без цены: сообщается исправленный', async () => {
+    net.sent.length = 0;
+    net.tg.set('oblet_test', { html: feed(
+      tgPost(102, '2026-12-24T22:00:00+00:00', AD.replace('60 000', '65 000')),
+      tgPost(103, '2026-12-25T01:00:00+00:00', 'Доброе утро! Красивый рассвет над океаном.'),
+      tgPost(104, '2026-12-27T01:00:00+00:00', 'Спасибо всем, кто летал с нами!'),
+    ) });
+    const { runChannelWatch } = await import('@/lib/partners/channel-watch-run');
+    const r = await runChannelWatch({ sleep: noSleep, now: new Date('2026-12-27T10:00:00Z') });
+    expect(r.events).toEqual({ posts: 1 });
+    expect(net.sent).toHaveLength(1);
+    expect(net.sent[0]).toContain('пост исправлен');
+    expect(net.sent[0]).toContain('65 000 ₽');
+    const row = await pool.query(`SELECT event, text FROM partner_channel_posts WHERE post_id = 't.me/oblet_test/102'`);
+    expect(row.rows[0].event).toBe('edited');
+    expect(row.rows[0].text).toContain('65 000');
+    expect((await pool.query(`SELECT event FROM partner_channel_posts WHERE post_id = 't.me/oblet_test/104'`)).rows[0].event).toBe('quiet');
+  });
+
+  it('каналы — лента не прочитана: первый день молча, второй — владельцу и в задачу, третий — молча; вернулась — сказано', async () => {
+    const { runChannelWatch, NO_POSTS_FAILURE } = await import('@/lib/partners/channel-watch-run');
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const run = (d: string) => runChannelWatch({ sleep: noSleep, now: new Date(`2026-12-${d}T10:00:00Z`) });
+
+    // Страница открылась, а постов в ней нет — это «не смог», а не «постов нет».
+    net.sent.length = 0;
+    net.tg.set('oblet_test', { html: '<html><body>Channel preview is unavailable</body></html>' });
+    const a = await run('28');
+    expect(a.events).toEqual({ failed: 1 });
+    expect(a.reports[0].failure).toBe(NO_POSTS_FAILURE);
+    expect(a.issues).toEqual([]);
+    expect(net.sent).toEqual([]);
+
+    net.tg.set('oblet_test', { html: null, reason: 'прямой запрос не прошёл (ETIMEDOUT), реле не настроено' });
+    const b = await run('29');
+    expect(b.events).toEqual({ failing: 1 });
+    expect(net.sent).toHaveLength(1);
+    expect(net.sent[0]).toContain('канал не читается второй день');
+    expect(net.sent[0]).toContain('реле не настроено');
+    expect(b.issues).toHaveLength(1);
+    expect(b.issues[0].body).toContain('это не «постов нет»');
+
+    net.sent.length = 0;
+    const c = await run('30');
+    expect(c.events).toEqual({ failed: 1 });
+    expect(net.sent).toEqual([]);
+    expect(err.mock.calls.flat().join(' ')).toContain('канал oblet_test не прочитан');
+
+    // Лента вернулась с новым постом про тур: и «снова читается», и сам пост.
+    net.tg.set('oblet_test', { html: feed(tgPost(105, '2026-12-30T22:00:00+00:00', 'Остались места на облёт Вилючинского и Мутновского 7 января.')) });
+    const d = await run('31');
+    expect(d.events).toEqual({ posts: 1 });
+    expect(net.sent.join('\n')).toContain('канал снова читается');
+    expect(net.sent.join('\n')).toContain('https://t.me/Oblet_Test/105');
+    // Наблюдение начато один раз: повторного «взят под наблюдение» нет.
+    expect(net.sent.join('\n')).not.toContain('наблюдение начато');
+    const reads = await pool.query(`SELECT outcome, event FROM partner_channel_reads WHERE channel = 'oblet_test' ORDER BY id`);
+    expect(reads.rows.map((x) => `${x.outcome}:${x.event}`)).toEqual([
+      'ok:posts', 'ok:none', 'ok:posts', 'failed:failed', 'failed:failing', 'failed:failed', 'ok:posts',
+    ]);
+    err.mockRestore();
+  });
+
+  it('каналы — сообщение владельцу не ушло: пост не отмечен сказанным и назавтра сообщается снова (ревью #4582)', async () => {
+    const admin = await import('@/lib/telegram/admin-notify');
+    const { runChannelWatch } = await import('@/lib/partners/channel-watch-run');
+    net.tg.set('oblet_test', { html: feed(
+      tgPost(105, '2026-12-30T22:00:00+00:00', 'Остались места на облёт Вилючинского и Мутновского 7 января.'),
+      tgPost(107, '2027-01-01T22:00:00+00:00', 'Новая цена облёта Вилючинского и Мутновского — 70 000 ₽.'),
+    ) });
+    const fail = vi.spyOn(admin, 'notifyOwnerPartnerSites').mockResolvedValue({ ok: false, reason: 'Telegram 502' } as never);
+    const a = await runChannelWatch({ sleep: noSleep, now: new Date('2027-01-02T10:00:00Z') });
+    fail.mockRestore();
+    expect(a.events).toEqual({ posts: 1 });
+    expect(a.notified).toMatchObject({ ok: false });
+    expect((await pool.query(`SELECT announced_at IS NULL AS pending FROM partner_channel_posts WHERE post_id = 't.me/oblet_test/107'`)).rows[0].pending).toBe(true);
+
+    // Назавтра лента та же, Telegram работает: пост сообщается, и только после этого отмечен.
+    net.sent.length = 0;
+    const b = await runChannelWatch({ sleep: noSleep, now: new Date('2027-01-03T10:00:00Z') });
+    expect(b.events).toEqual({ posts: 1 });
+    expect(net.sent.join('\n')).toContain('https://t.me/Oblet_Test/107');
+    expect(b.issues).toHaveLength(1);
+    net.sent.length = 0;
+    const c = await runChannelWatch({ sleep: noSleep, now: new Date('2027-01-04T10:00:00Z') });
+    expect(c.events).toEqual({ none: 1 });
+    expect(net.sent).toEqual([]);
+  });
+
+  it('каналы — закрытый канал записали в карточку позже: владельцу сказано один раз; времени не хватило — канал отложен и назван', async () => {
+    const { runChannelWatch } = await import('@/lib/partners/channel-watch-run');
+    await pool.query(
+      `INSERT INTO partners (id, name, category, contact, contacts, slug, is_public, is_verified, status)
+       VALUES ($1, 'Поздний Тест', 'operator', '{}'::jsonb, $2::jsonb, 'ch-late', TRUE, TRUE, 'active')`,
+      ['c4c4c4c4-c4c4-4c4c-8c4c-c4c4c4c4c4c4', JSON.stringify({ telegram_channel: 'https://t.me/joinchat/AAAA' })],
+    );
+    net.sent.length = 0;
+    const a = await runChannelWatch({ sleep: noSleep, now: new Date('2027-01-05T10:00:00Z') });
+    expect(a.skipped.map((s) => s.partnerName).sort()).toEqual(['Поздний Тест', 'Сплав Тест']);
+    expect(net.sent).toHaveLength(1);
+    expect(net.sent[0]).toContain('Поздний Тест — канал записан ссылкой-приглашением');
+    // О «Сплав Тест» сказано в первый день — второй раз не говорится.
+    expect(net.sent[0]).not.toContain('Сплав Тест');
+    net.sent.length = 0;
+    await runChannelWatch({ sleep: noSleep, now: new Date('2027-01-06T10:00:00Z') });
+    expect(net.sent).toEqual([]);
+
+    // Время вышло до первого канала: он не читался, и это названо числом, а не «постов нет».
+    net.tgCalls.length = 0;
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    let t = 0;
+    const late = await runChannelWatch({ sleep: noSleep, now: new Date('2027-01-07T10:00:00Z'), clock: () => (t += 1_000_000) });
+    expect(late.read).toBe(0);
+    expect(late.deferred).toBe(1);
+    expect(net.tgCalls).toEqual([]);
+    expect(err.mock.calls.flat().join(' ')).toContain('каналов отложено 1');
+    err.mockRestore();
+  });
+
+  it('каналы — крон-роут: без секрета 401; с секретом — исход и задача; журнал не пишется — канал назван непрочитанным; таблицы нет — 500', async () => {
+    process.env.CRON_SECRET = 'test-secret';
+    const { GET } = await import('@/app/api/cron/partner-channel-watch/route');
+    const { NextRequest } = await import('next/server');
+    expect((await GET(new NextRequest('http://localhost/x'))).status).toBe(401);
+    const call = async () => GET(new NextRequest('http://localhost/x', { headers: { authorization: 'Bearer test-secret' } }));
+    net.tg.set('oblet_test', { html: feed(
+      tgPost(107, '2027-01-01T22:00:00+00:00', 'Новая цена облёта Вилючинского и Мутновского — 70 000 ₽.'),
+      tgPost(108, new Date().toISOString(), 'Ещё один облёт Вилючинского и Мутновского — 75 000 ₽.'),
+    ) });
+    const ok = await (await call()).json();
+    expect(ok).toMatchObject({ success: true, read: 1, events: { posts: 1 }, deferred: 0 });
+    expect(ok.issues.filter((i: { key: string }) => i.key === CH_PARTNER)).toHaveLength(1);
+    // В ответе о закрытых каналах — партнёр и причина, без id карточки.
+    expect(ok.skipped).toContainEqual({ partner: 'Сплав Тест', reason: 'private' });
+
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    // Журнал постов не пишется: канал назван непрочитанным, прогон не падает.
+    await pool.query('ALTER TABLE partner_channel_posts RENAME TO partner_channel_posts_off');
+    try {
+      const bad = await (await call()).json();
+      expect(bad).toMatchObject({ success: true, read: 1, events: { failed: 1 } });
+      expect(bad.reports[0].failure).toBe('журнал не записан: SQLSTATE 42P01');
+      expect(bad.issues).toEqual([]);
+      // Тот же отказ второй раз подряд — уже владельцу и в задачу, а не только в ответ.
+      net.sent.length = 0;
+      const again = await (await call()).json();
+      expect(again).toMatchObject({ success: true, events: { failing: 1 } });
+      // Отказ наш, а не канала: так и сказано, и править адрес канала задача не просит.
+      expect(net.sent.join('\n')).toContain('отказ на нашей стороне');
+      expect(net.sent.join('\n')).toContain('журнал не записан');
+      expect(again.issues).toHaveLength(1);
+      expect(again.issues[0].body).toContain('Адрес канала в карточке партнёра менять не нужно');
+      expect(again.issues[0].body).not.toContain('поправить адрес');
+      const rows = await pool.query(`SELECT event FROM partner_channel_reads WHERE channel = 'oblet_test' ORDER BY id DESC LIMIT 2`);
+      expect(rows.rows.map((x) => x.event)).toEqual(['failing', 'failed']);
+    } finally {
+      await pool.query('ALTER TABLE partner_channel_posts_off RENAME TO partner_channel_posts');
+    }
+    // Нет журнала чтений — очередь каналов не собрать: отказ целиком, а не «каналов нет».
+    await pool.query('ALTER TABLE partner_channel_reads RENAME TO partner_channel_reads_off');
+    try {
+      const res = await call();
+      expect(res.status).toBe(500);
+      expect(await res.json()).toMatchObject({ sqlstate: '42P01' });
+    } finally {
+      await pool.query('ALTER TABLE partner_channel_reads_off RENAME TO partner_channel_reads');
+      err.mockRestore();
+    }
   });
 });
