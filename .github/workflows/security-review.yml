@@ -52,8 +52,8 @@ name: Security Review — AI-ревью диффа (deepseek-flash)
 # ЦЕЛИКОМ — то есть один и тот же дифф оплачивался по двадцать с лишним раз.
 #
 # Теперь ревью идёт там, где его читают: при открытии PR и по метке
-# `security-review` — её можно повесить перед мержем, когда дифф дособран, и
-# получить свежее ревью одним кликом. Вывода из черновика
+# `security-review` — её вешают один раз перед мержем, когда дифф дособран:
+# третьего ревью на PR не будет (26.12, шаг «Сколько ревью уже было»). Вывода из черновика
 # (`ready_for_review`) в списке нет с 07.11: одно ревью при открытии, второе —
 # по метке, то есть по решению человека.
 #
@@ -76,9 +76,13 @@ permissions:
   contents: read
   pull-requests: write
 
+# Начатое ревью доходит до конца (26.12): раньше переставленная метка обрывала
+# его, модель была уже оплачена, а предел ревью такой прогон не видел. Второе
+# ждёт очереди. Чужая метка («triaged») — в своей группе: иначе она вытеснила
+# бы ожидающее ревью из очереди.
 concurrency:
-  group: security-review-${{ github.ref }}
-  cancel-in-progress: true
+  group: security-review-${{ github.ref }}-${{ github.event.action == 'labeled' && github.event.label.name != 'security-review' && github.run_id || 'review' }}
+  cancel-in-progress: false
 
 # Сторож: tests/unit/security-review-workflow.test.ts.
 jobs:
@@ -112,6 +116,34 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
 
+      # Не больше двух состоявшихся ревью на PR (слово владельца 26.12: «не
+      # больше двух проверок на PR, делай»): при открытии и по метке перед
+      # влитием. С 22.12 метку переставляли после каждой правки — до 48 ревью
+      # на одной ветке за сутки, каждое читает весь дифф заново.
+      # Считаются итоги, которые сам workflow написал в PR; ревью, которое не
+      # состоялось, предел не расходует. Счёт не прочитан — ревью идёт:
+      # «не смог проверить» не равно «предел исчерпан» (§4.0).
+      - name: Сколько ревью уже было
+        id: cap
+        if: ${{ env.DEEPSEEK_KEY != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          MAX_REVIEWS: '2'
+        run: |
+          mark() { gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/comments?per_page=100" --jq '.[] | select(.user.login == "github-actions[bot]") | .body | if startswith("### Ревью безопасности (") then "done" elif startswith("### Ревью безопасности: предел") then "told" else empty end'; }
+          if ! MARKS=$(mark); then
+            echo "::warning::Сколько ревью уже было, не прочитано — ревью идёт."
+            exit 0
+          fi
+          DONE=$(grep -cx done <<< "$MARKS" || true)
+          echo "done=$DONE" >> "$GITHUB_OUTPUT"
+          if [ "$DONE" -ge "$MAX_REVIEWS" ]; then
+            echo "over=true" >> "$GITHUB_OUTPUT"
+            grep -qx told <<< "$MARKS" || echo "tell=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "Состоявшихся ревью на этом PR: $DONE из $MAX_REVIEWS."
+
       # Платное ревью — только там, где ошибка стоит денег, входа или
       # персональных данных (владелец 07.11: «быстро» — баланс таял на ревью
       # каждого PR). PR, где меняются только интерфейс, тесты, документы или
@@ -125,6 +157,7 @@ jobs:
         if: ${{ env.DEEPSEEK_KEY != '' }}
         env:
           LABELED: ${{ github.event.action == 'labeled' }}
+          OVER: ${{ steps.cap.outputs.over }}
           # Обработчики запросов где угодно под app/ (не только app/api:
           # .well-known с OAuth, video с путём от человека), вход и роли,
           # оплата, MCP, данные людей (лиды, брони, CRM, админка,
@@ -141,6 +174,11 @@ jobs:
           # новый каталог не проходит мимо ревью молча.
           SENSITIVE: '^(app/api/|app/.*route\.(ts|js)$|(.*/)?middleware\.ts$|lib/(a2a|account|admin|agent|agent-cabinet|agents|ai|alice|analytics|api|auth|booking|bookings|channels|chat|chat-cabinet|client-errors|crm|eco|embed|gigachat|guides|integrations|kuzmich|leads|legal|loyalty|manager-queue|max|mcp|mesh|meta|miniapp|notifications|octo|offline|operator|operators|partners|payments|pdf|referral|rental|requests|reviews|roles|safety|sales|seat-requests|security|services|stay|storage|support|telegram|tourist|transfers|trips)/|lib/(auth|compute-fund|email|encryption|rate-limit)\.ts$|\.github/workflows/)'
         run: |
+          if [ "${OVER:-}" = "true" ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Ревью безопасности не запускалось: на PR уже было два, это предел. Последние правки модель не читала — это не «находок нет»."
+            exit 0
+          fi
           if [ "$LABELED" = "true" ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
             echo "Ревью по метке security-review."
@@ -161,6 +199,18 @@ jobs:
             echo "run=false" >> "$GITHUB_OUTPUT"
             echo "::notice::Ревью безопасности не запускалось: PR не трогает обработчики запросов, вход, оплату, MCP, данные людей и workflow. Нужно — повесьте метку security-review."
           fi
+
+      # Один раз на PR: тот, кто повесил метку, ждёт ответа, и зелёный прогон
+      # без слов прочёл бы как «находок нет».
+      - name: Предел ревью — комментарием в PR
+        if: ${{ env.DEEPSEEK_KEY != '' && steps.cap.outputs.tell == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body "### Ревью безопасности: предел — два на PR
+
+          Два ревью уже было, третье не запускается, и метка этого не изменит. Правки после второго ревью модель не читала — это не «находок нет»: сверьте их с находками сами. CodeQL идёт на каждый пуш, как прежде."
 
       # Баланс DeepSeek — до установки и до модели (26.11). В тот день счёт
       # кончился, и ревью краснело на каждом PR через минуту строкой
@@ -558,14 +608,22 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           MODEL: ${{ steps.review.outputs.model }}
           OUT: ${{ runner.temp }}/review-out
+          BEFORE: ${{ steps.cap.outputs.done }}
         run: |
           set -euo pipefail
+          case "${BEFORE:-}" in
+            0) LEFT="Это ревью 1 из 2. Второе — меткой \`security-review\`, один раз, когда все правки собраны." ;;
+            1) LEFT="Это ревью 2 из 2: больше на этом PR их не будет." ;;
+            *) LEFT="На PR — не больше двух ревью." ;;
+          esac
           {
             echo "### Ревью безопасности ($MODEL)"
             echo
             cat "$OUT/report.md"
             echo
             echo "---"
+            echo "_${LEFT}_"
+            echo
             echo "_Совещательное ревью диффа: CodeQL идёт на каждом PR; правила ревьюера — \`.github/security-review-rules.md\` из базы PR._"
           } > "$OUT/comment.md"
           gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$OUT/comment.md"
