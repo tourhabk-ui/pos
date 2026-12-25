@@ -82,17 +82,19 @@ const item = (label: string, over: Partial<Top16Route> = {}): Top16Route => ({
 
 describe('строка места', () => {
   it('километраж и сложность рядом', () => {
-    expect(top16Line(item('Вулкан Горелый'))).toBe('маршрут · 12,2\u00A0км · средняя');
-    expect(top16Line(item('Вулкан Горелый', { distanceKm: 4, distanceNote: 'в одну сторону', difficulty: 'easy' }))).toBe('маршрут · 4\u00A0км в одну сторону · лёгкая');
+    expect(top16Line(item('Вулкан Горелый'))).toBe('12,2\u00A0км · средняя');
+    expect(top16Line(item('Вулкан Горелый', { distanceKm: 4, distanceNote: 'в одну сторону', difficulty: 'easy' }))).toBe('4\u00A0км в одну сторону · лёгкая');
     expect(top16Line(item('Вулкан Толбачик', { difficulty: 'extreme' }))).toMatch(/экстремальная$/);
   });
   it('маршрут зовётся не как место — он назван; ё и е не различаются', () => {
-    expect(top16Line(item('Дачные горячие источники', { title: 'Кальдера Мутновского' }))).toMatch(/^маршрут «Кальдера Мутновского» · /);
-    expect(top16Line(item('Голубые озёра', { title: 'Голубые озера: подъём' }))).toMatch(/^маршрут · /);
+    expect(top16Line(item('Дачные горячие источники', { title: 'Кальдера Мутновского' }))).toBe('«Кальдера Мутновского» · 12,2\u00A0км · средняя');
+    expect(top16Line(item('Вулкан Авачинский', { title: 'Восхождение на Авачинский вулкан', distanceKm: 14 }))).toBe('14\u00A0км · средняя');
+    expect(top16Line(item('Голубые озёра', { title: 'Голубые озера: подъём' }))).toMatch(/^12,2/);
   });
-  it('чего нет в базе — сказано, а не пропущено; длина с дорогой — не длина тропы', () => {
-    expect(top16Line(item('Вачкажец', { distanceKm: null, difficulty: null }))).toBe('маршрут · длина не записана · сложность не записана');
-    expect(top16Line(item('Вачкажец', { distanceKm: null, distanceWithApproachKm: 242.5 }))).toBe('маршрут · 242,5\u00A0км с дорогой · средняя');
+  it('сложности в базе нет — её не называем; длины нет — сказано; длина с дорогой — не длина тропы', () => {
+    expect(top16Line(item('Вачкажец', { distanceKm: null, difficulty: null }))).toBe('длина не записана');
+    expect(top16Line(item('Каньон Опасный', { distanceKm: 13.5, difficulty: null }))).toBe('13,5\u00A0км');
+    expect(top16Line(item('Вачкажец', { distanceKm: null, distanceWithApproachKm: 242.5 }))).toBe('242,5\u00A0км с дорогой · средняя');
   });
 });
 
@@ -112,7 +114,7 @@ describe('экран «Еду сам»', () => {
     expect(f.mock.calls.map((c) => c[0])).toContain('/api/routes?top16=1');
     const rows = [...container.querySelectorAll('a.rl')];
     expect(rows.map((a) => a.textContent)).toEqual([
-      expect.stringContaining('маршрут · 12,2\u00A0км · средняя'), expect.stringContaining('маршрут · 12,2\u00A0км · сложная'),
+      expect.stringContaining('12,2\u00A0км · средняя'), expect.stringContaining('12,2\u00A0км · сложная'),
     ]);
     // Один маршрут на два места — обе строки на экране, и ключи у них разные.
     expect(JSON.stringify(err.mock.calls)).not.toMatch(/same key/);
@@ -139,13 +141,13 @@ describe('экран «Еду сам»', () => {
       fireEvent.change(screen.getByRole('searchbox', { name: 'Поиск маршрута' }), { target: { value: text } });
       return { f, ...r };
     };
-    it('нашёл — строки ведут в карточку маршрута, популярные места скрыты; чего нет — сказано', async () => {
+    it('нашёл — строки ведут в карточку маршрута, популярные места скрыты; сложности нет — не названа', async () => {
       const { f, container } = await search(() => new Response(JSON.stringify({ routes: [{ id: ID, title: 'Вулкан Горелый', brief: { distanceKm: 6.1, distanceNote: null, distanceWithApproachKm: null, difficulty: null } }] })));
       await screen.findByText('Вулкан Горелый');
       expect(f.mock.calls.map((c) => c[0])).toContain(`/api/routes/search?q=${encodeURIComponent('горелый')}`);
       const rows = [...container.querySelectorAll('a.rl')];
       expect(rows.map((a) => a.getAttribute('href'))).toEqual([`/m/route/${ID}`]);
-      expect(rows[0]!.textContent).toContain('6,1\u00A0км · сложность не записана');
+      expect(rows[0]!.textContent).toMatch(/6,1\u00A0км$/);
     });
     it('пусто и сбой — разные слова', async () => {
       await search(() => new Response(JSON.stringify({ routes: [] })));

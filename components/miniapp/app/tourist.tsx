@@ -17,6 +17,7 @@ import { shareMaxContent } from '@/lib/miniapp/bridge';
 import { MAP_START_PAYLOADS } from '@/lib/map/map-target';
 import { savePublicRouteSnapshot } from '@/lib/miniapp/route-snapshot';
 import { MiniAppCall112 } from '@/components/shared/EmergencyAction';
+import { stemRu } from '@/lib/search/query-words';
 import type { Top16Route } from '@/lib/routes/top16-routes';
 import { Alert, Btn, ExtBtn, Rows, Screen, Skeleton, kamchatkaTime } from './ui';
 import { ExtLink } from './links';
@@ -105,28 +106,36 @@ const pickTop16 = (b: unknown): Top16Route[] | null => {
 };
 
 const DIFFICULTY_WORD: Record<string, string> = { easy: 'лёгкая', medium: 'средняя', hard: 'сложная', extreme: 'экстремальная' };
-const plain = (s: string) => s.toLowerCase().replace(/ё/g, 'е');
 /** Число и «км» не разрываются по строкам. */
 const kmWord = (n: number) => `${String(n).replace('.', ',')}\u00A0км`;
 const km = (n: number | null) => (n === null ? 'маршрут' : `маршрут · ${kmWord(n)}`);
 
-/** Длина и сложность словами; чего в базе нет, так и сказано. */
+/**
+ * Длина и сложность словами: «14 км · средняя». Сложности в базе нет — её и не
+ * называем (#4587): «13,5 км» без слова о трудности ничего не обещает, а
+ * «сложность не записана» в списке читалось как сбой. Нет длины — сказано.
+ */
 function factWords(r: BriefFacts): string[] {
   const length = r.distanceKm != null ? [kmWord(r.distanceKm), r.distanceNote].filter(Boolean).join(' ')
-    : r.distanceWithApproachKm != null ? `${kmWord(r.distanceWithApproachKm)} с дорогой` : null;
+    : r.distanceWithApproachKm != null ? `${kmWord(r.distanceWithApproachKm)} с дорогой` : 'длина не записана';
   const level = r.difficulty ? DIFFICULTY_WORD[r.difficulty] : undefined;
-  return [length ?? 'длина не записана', level ?? 'сложность не записана'];
+  return level ? [length, level] : [length];
+}
+
+const wordsOf = (s: string) => s.split(/[^\p{L}\p{N}]+/u).filter(Boolean).map(stemRu);
+/** В названии маршрута есть все слова места: «Восхождение на Авачинский вулкан» — к «Вулкану Авачинскому». */
+function namesPlace(title: string, label: string): boolean {
+  const inTitle = new Set(wordsOf(title));
+  return wordsOf(label).every((w) => inTitle.has(w));
 }
 
 /**
- * Вторая строка места: какой маршрут, сколько и насколько трудно — «маршрут ·
- * 12,2 км · средняя». Маршрут зовётся иначе, чем место, — он назван. Чего в
- * базе нет, так и сказано: владелец смотрит этот список по сложности, и
- * молчание читалось бы как «лёгкая» (§4.0).
+ * Вторая строка места — «12,2 км в обе стороны · средняя» (#4587: слово
+ * «маршрут» и повтор названия места убраны). Маршрут о другом названии назван:
+ * нажатие откроет его, а не место.
  */
 export function top16Line(r: Top16Route): string {
-  const name = plain(r.title).includes(plain(r.place.label)) ? 'маршрут' : `маршрут «${r.title}»`;
-  return [name, ...factWords(r)].join(' · ');
+  return [...(namesPlace(r.title, r.place.label) ? [] : [`«${r.title}»`]), ...factWords(r)].join(' · ');
 }
 
 type BriefFacts = Pick<Top16Route, 'distanceKm' | 'distanceNote' | 'distanceWithApproachKm' | 'difficulty'>;
@@ -140,7 +149,7 @@ const pickFound = (b: unknown): FoundRoute[] | null => {
 
 /** Вторая строка найденного маршрута — те же слова, что у популярных мест. */
 export function foundLine(r: FoundRoute): string {
-  return ['маршрут', ...factWords(r.brief)].join(' · ');
+  return factWords(r.brief).join(' · ');
 }
 
 const SEARCH_MIN = 2;
