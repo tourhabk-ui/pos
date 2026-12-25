@@ -3,12 +3,11 @@
 import { useState, useRef, useEffect, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import {
-  Bot, Send, Loader2, User, Sun, Moon, MapPin, ChevronRight,
+  Bot, Send, Loader2, User, MapPin, ChevronRight,
   Mic, MicOff, Star, Clock, Ruler, AlertTriangle,
   Car, Bookmark, RefreshCw,
 } from 'lucide-react';
-import Logo from '@/components/shared/Logo';
-import { useTheme } from '@/contexts/ThemeContext';
+import { Header } from '@/components/layout/Header';
 import BottomNav from '@/components/shared/BottomNav';
 import EmergencyAction from '@/components/shared/EmergencyAction';
 import Link from 'next/link';
@@ -259,7 +258,6 @@ function AIAssistantContent({ initialQuery }: { initialQuery: string | null }) {
   const inputBarRef = useRef<HTMLDivElement>(null);
   const inputLift = useLiftAboveConsent(inputBarRef);
   const recognitionRef = useRef<{ stop(): void } | null>(null);
-  const { isDark, toggleTheme } = useTheme();
   // Вопросы без сети (шаг 3): ждут во вкладке и уходят по признаку связи.
   const waitingApi = useKuzmichWaiting('ai-assistant', sessionId, !loading && !limitReached,
     (text, asked) => { void sendMessage(text, asked); });
@@ -408,25 +406,9 @@ function AIAssistantContent({ initialQuery }: { initialQuery: string | null }) {
   const lastAssistantIdx = messages.map((m, i) => m.role === 'assistant' ? i : -1).filter(i => i >= 0).pop();
 
   return (
-    <div className="min-h-screen pb-24 md:pb-0">
-      {/* Header */}
-      <header style={{ background: 'var(--bg-card)', borderBottom: '1px solid var(--border)', position: 'sticky', top: 0, zIndex: 50 }}>
-        <div className="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between">
-          <Link href="/" style={{ textDecoration: 'none', display: 'flex', alignItems: 'center' }}>
-            <Logo size={28} />
-          </Link>
-          <h1 className="text-base font-bold text-[var(--text-primary)] hidden sm:block">Кузьмич AI</h1>
-          <div className="flex items-center gap-3">
-            <EmergencyAction />
-            <button onClick={toggleTheme} className="text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors" aria-label="Переключить тему">
-              {isDark ? <Sun size={20} /> : <Moon size={20} />}
-            </button>
-            <Link href="/profile" className="text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors" aria-label="Личный кабинет">
-              <User size={20} />
-            </Link>
-          </div>
-        </div>
-      </header>
+    <div className="ds-page min-h-screen pb-24 md:pb-0">
+      <Header />
+      <h1 className="sr-only">Кузьмич AI</h1>
 
       <div className="max-w-2xl mx-auto px-4 py-6 flex flex-col h-[calc(100vh-8rem)]">
         {/* Empty state */}

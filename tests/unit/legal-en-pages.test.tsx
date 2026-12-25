@@ -17,6 +17,8 @@ import { join } from 'node:path';
 
 vi.mock('@/lib/db-pool', () => ({ pool: { query: () => Promise.resolve({ rows: [] }) } }));
 
+vi.mock('@/components/layout/Header', () => ({ Header: () => null }));
+
 import PrivacyRu, { metadata as privacyRuMeta } from '@/app/legal/privacy/page';
 import TermsRu, { metadata as termsRuMeta } from '@/app/legal/terms/page';
 import PrivacyEn, { metadata as privacyEnMeta } from '@/app/en/legal/privacy/page';
