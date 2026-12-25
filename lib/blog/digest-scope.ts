@@ -10,6 +10,9 @@
  * при сверке SEO-аудита 29.09, вечер.
  *
  * Сторож: tests/unit/seo-audit-2909-evening.test.ts.
+ *
+ * Внутренние логи Scout-Innovator (slug proposals/<дата>, type decision)
+ * остаются в agent_knowledge, но на публичный /blog не попадают.
  */
-export const BLOG_DIGEST_SCOPE_SQL = `type IN ('digest', 'decision')
-        AND (slug LIKE 'digest/%' OR slug LIKE 'proposals/%')`;
+export const BLOG_DIGEST_SCOPE_SQL = `type = 'digest'
+        AND slug LIKE 'digest/%'`;

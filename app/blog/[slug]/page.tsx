@@ -157,7 +157,7 @@ export default async function BlogPostPage({ params }: Props) {
 
           <div className="flex items-center gap-3 mb-6">
             <span className="text-[10px] font-semibold uppercase tracking-widest text-[var(--text-muted)] bg-[var(--bg-hover)] px-2 py-0.5 rounded">
-              Разведдайджест
+              Статьи и разборы
             </span>
             <time className="text-xs text-[var(--text-muted)]">
               {formatDate(digest.created_at)}
