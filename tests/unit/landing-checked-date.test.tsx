@@ -41,11 +41,12 @@ function line(slug: string, p: Partial<React.ComponentProps<typeof LandingConten
 }
 
 describe('дата сверки и дата живых данных — разные', () => {
-  it('пропуск «Устой-М»: сверено 19 декабря, свежая сводка МЧС — отдельно; в разметке — время снимка', () => {
+  it('пропуск «Устой-М»: сверено 26 декабря, свежая сводка МЧС — отдельно; в разметке — время снимка', () => {
     const s = buildPropuskStatus({ weather: null, safety, closure: null });
     const { el, container } = line('propusk-ustoj-m-vilyuchinskij-pereval', { liveModifiedAt: s.dateModified, liveData: s.liveData });
-    expect(el.textContent).toBe('Редакция Vedar · факты проверены 19 декабря 2026 · сводка МЧС — на 23 декабря 2026');
-    expect(container.innerHTML).toContain(`"dateModified":"${LIVE}"`);
+    expect(el.textContent).toBe('Редакция Vedar · факты проверены 26 декабря 2026 · сводка МЧС — на 23 декабря 2026');
+    // Сверка 26.12.2026 позже снимка МЧС 23.12 — в разметке дата сверки.
+    expect(container.innerHTML).toContain(`"dateModified":"2026-12-26T00:00:00.000Z"`);
   });
 
   it('Авачинский и Ключевская: дата сверки не едет за опросом', () => {
@@ -69,7 +70,7 @@ describe('дата сверки и дата живых данных — разн
     const s = buildPropuskStatus({ weather: null, safety: null, closure: null });
     expect(s.liveData).toBeNull();
     expect(line('propusk-ustoj-m-vilyuchinskij-pereval', { liveModifiedAt: s.dateModified, liveData: s.liveData }).el.textContent)
-      .toBe('Редакция Vedar · факты проверены 19 декабря 2026');
+      .toBe('Редакция Vedar · факты проверены 26 декабря 2026');
   });
 
   it('названы только источники самого позднего дня', () => {

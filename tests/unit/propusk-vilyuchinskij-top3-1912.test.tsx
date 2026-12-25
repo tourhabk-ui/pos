@@ -44,7 +44,7 @@ describe('Топ-3 SEO + GEO + UX: /propusk-ustoj-m-vilyuchinskij-pereval (19.12
     expect(l.description).toBe(
       'Пропуск «Устой-М» от Термального к Вилючинскому перевалу: бланки (расписка 2026, регламент, обязательство), почта Propusk@ustoy-m.ru, окна проезда, разрешение парка.',
     );
-    expect(l.date).toBe('2026-12-19');
+    expect(l.date).toBe('2026-12-26');
     const d = landingDesign(SLUG);
     expect(d.itemListOffers).toBe(true);
     expect(d.hideMissingTourCover).toBe(true);
@@ -92,7 +92,7 @@ describe('Топ-3 SEO + GEO + UX: /propusk-ustoj-m-vilyuchinskij-pereval (19.12
     });
   });
 
-  it('FAQPage JSON-LD содержит 7 вопросов, включая зимний режим и 2 рабочих дня', () => {
+  it('FAQPage JSON-LD содержит 7 вопросов, включая зимний режим и срок подачи документов', () => {
     const l = landingBySlug(SLUG);
     const graph = (landingJsonLd(l) as { '@graph': Array<Record<string, unknown>> })['@graph'];
     const faq = graph.find((n) => n['@type'] === 'FAQPage') as { mainEntity: Array<{ name: string; acceptedAnswer: { text: string } }> };
@@ -100,12 +100,13 @@ describe('Топ-3 SEO + GEO + UX: /propusk-ustoj-m-vilyuchinskij-pereval (19.12
     const winterQ = faq.mainEntity.find((q) => /зимой/i.test(q.name));
     const daysQ = faq.mainEntity.find((q) => /сколько дней/i.test(q.name));
     expect(winterQ?.acceptedAnswer.text).toContain('+7 (4152) 305-307');
-    expect(daysQ?.acceptedAnswer.text).toMatch(/два рабочих дня/i);
+    expect(daysQ?.acceptedAnswer.text).toMatch(/подавайте заранее/i);
+    expect(daysQ?.acceptedAnswer.text).toContain('+7 (4152) 305-307');
   });
 
   it('PropuskLiveStatus, PropuskFactChips и PropuskAccessTable рендерятся корректно', () => {
     const status = buildPropuskStatus({ weather: null, safety: null, closure: null });
-    expect(status.dateModified).toContain('2026-12-19');
+    expect(status.dateModified).toContain('2026-12-26');
     expect(status.parkSafety.tone).not.toBe('danger');
 
     const { container } = render(

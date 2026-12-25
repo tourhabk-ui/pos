@@ -224,7 +224,6 @@ export const LANDING_DESIGN: Readonly<Record<string, LandingDesign>> = {
     breadcrumbParent: { name: 'Вилючинский перевал', path: '/places/vilyuchinskij-pereval' },
     callouts: [
       { starts: 'Порядок может измениться: перед поездкой проверьте', kind: 'tip' },
-      { starts: 'По новости сети природных парков «Вулканы Камчатки» от 02.11.2026', kind: 'warning', kicker: 'Маршрут закрыт' },
     ],
   },
   'putevka-na-rybalku-gosuslugi41': { hero: null, og: og('putevka-na-rybalku-gosuslugi41', 'Река среди сопок, вдали вулканы', RAFT) },
