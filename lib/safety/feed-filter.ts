@@ -155,18 +155,27 @@ function sameZones(a: FeedRowLike, b: FeedRowLike): boolean {
   return key(a) === key(b);
 }
 
-/** Из двух записей одного объявления — срок той, что действует дольше. */
-function withLaterExpiry<T extends FeedRowLike>(row: T, other: T): T {
-  const later = (a?: string | null, b?: string | null) => (a && b && Date.parse(b) > Date.parse(a) ? b : a);
-  return {
-    ...row,
-    ...(row.expires_iso !== undefined ? { expires_iso: later(row.expires_iso, other.expires_iso) } : {}),
-    ...(row.expires_at !== undefined ? { expires_at: later(row.expires_at, other.expires_at) } : {}),
-  };
+/**
+ * Две записи одного объявления — одна строка, и она не слабее ни одной из них:
+ * важность — большая, дата и срок — поздние, описание — своё, а нет — второй.
+ */
+function strongerOf<T extends FeedRowLike>(row: T, other: T): T {
+  const out = { ...row };
+  for (const k of ['created_iso', 'created_at', 'expires_iso', 'expires_at'] as const) {
+    const [a, b] = [row[k], other[k]];
+    if (b && (!a || Date.parse(b) > Date.parse(a))) out[k] = b;
+  }
+  if (other.severity != null && other.severity > (row.severity ?? -1)) out.severity = other.severity;
+  if (!row.description?.trim() && other.description) out.description = other.description;
+  return out;
 }
 
 export interface FeedRowLike {
   title: string;
+  severity?: number | null;
+  description?: string | null;
+  created_iso?: string | null;
+  created_at?: string | null;
   expires_iso?: string | null;
   expires_at?: string | null;
   zones?: string[] | null;
@@ -211,7 +220,7 @@ export function filterAndDedupeFeedRows<T extends FeedRowLike>(rows: readonly T[
       if (!rel) {
         if (!sameZones(out[i], row) || !isSameAnnouncement(out[i].title, row.title)) continue;
         const [keep, drop] = row.title.length > out[i].title.length ? [row, out[i]] : [out[i], row];
-        out[i] = withLaterExpiry(mergeRowMeta(keep, drop), drop);
+        out[i] = strongerOf(mergeRowMeta(keep, drop), drop);
       } else if (rel === 'b_refines') {
         out[i] = mergeRowMeta(row, out[i]);
       } else {

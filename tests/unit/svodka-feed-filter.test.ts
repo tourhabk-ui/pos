@@ -225,6 +225,14 @@ describe('список 25.12.2026: лавины и запреты у вулка�
     }
   });
 
+  it('склеенная строка не слабее ни одной из двух: важность, дата и описание', () => {
+    const [row] = filterAndDedupeFeedRows([
+      { title: ATTENTION, severity: 3, created_at: '2026-12-25T05:00:00.000Z', description: 'Сход лавин на перевалах' },
+      { title: KRAI, severity: 1, created_at: '2026-12-24T05:00:00.000Z', description: null },
+    ]);
+    expect(row).toEqual({ title: KRAI, severity: 3, created_at: '2026-12-25T05:00:00.000Z', description: 'Сход лавин на перевалах' });
+  });
+
   it('строка с местом или датами остаётся, и другой район у того же объявления — тоже', () => {
     const rows = [{ title: KRAI }, { title: ATTENTION }, { title: RESERVES }, { title: DATED }];
     expect(filterAndDedupeFeedRows(rows).map((r) => r.title)).toEqual([KRAI, RESERVES, DATED]);
