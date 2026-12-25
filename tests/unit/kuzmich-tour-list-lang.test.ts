@@ -4,8 +4,12 @@
  * и китайский ответ блок «Ещё по запросу» приходил русским. Названия туров и
  * компаний не переводятся — это имена из каталога; суммы те же.
  */
-import { describe, it, expect } from 'vitest';
-import { completeTourList, unitCaveat } from '@/lib/kuzmich/tour-list-complete';
+import { describe, it, expect, vi } from 'vitest';
+
+vi.mock('@/lib/kuzmich/safety-review-log', () => ({ recordSafetyReview: vi.fn() }));
+
+import { budgetHeadingLines, budgetOf, completeTourList, unitCaveat } from '@/lib/kuzmich/tour-list-complete';
+import { correctShownAnswer, finishKuzmichAnswer } from '@/lib/kuzmich/answer-guards';
 import { answerLanguage } from '@/lib/kuzmich/answer-language';
 import { guardOfferClaims } from '@/lib/kuzmich/offer-claim-guard';
 
@@ -34,7 +38,7 @@ describe('блок «Ещё по запросу» на языке ответа',
     expect(r).toContain('More on the platform for this request:');
     expect(r).toContain('- «Толбачик: по следам извержений, 4 дня» — Андрей Запорожец, 85 000 ₽ per person');
     expect(r).toContain('- «Вулкан Толбачик (джип-тур, 4 дня)» — Местечко Камчатка, 115 000 ₽ per person');
-    expect(r.endsWith('Prices are a guide from the catalogue; the operator confirms seats and dates.')).toBe(true);
+    expect(r.endsWith('Prices are a guide from the catalogue; the operator will confirm seats and dates.')).toBe(true);
     expect(withoutNames(r)).not.toMatch(RUSSIAN);
   });
 
@@ -70,9 +74,9 @@ describe('«Кто проводит» и бюджет на языке ответ
     expect(completeTourList(zh, '托尔巴奇克', CALLS)).toContain('承办方：\n- «Вулкан Плоский Толбачик» — Край Вулканов');
   });
 
-  it('тур дороже бюджета помечен на языке ответа; бюджет назван в русском вопросе', () => {
+  it('тур дороже бюджета помечен на языке ответа; бюджет назван в английском вопросе', () => {
     const a = 'Two options: «Вулкан Плоский Толбачик» (Край Вулканов) at 60 000 ₽ and «Вулкан Толбачик (джип-тур, 4 дня)» (Местечко Камчатка) at 115 000 ₽.';
-    const r = completeTourList(a, 'Толбачик до 70 000 ₽', CALLS);
+    const r = completeTourList(a, 'Tolbachik tours under 70 000 ₽', CALLS);
     expect(r).toContain('Above the 70 000 ₽ budget:\n- «Вулкан Толбачик (джип-тур, 4 дня)» — Местечко Камчатка, 115 000 ₽ per person');
     expect(r).not.toContain('Дороже бюджета');
   });
@@ -80,7 +84,7 @@ describe('«Кто проводит» и бюджет на языке ответ
   it('оговорка о цене не за человека — на трёх языках, суммы одни', () => {
     const group = { id: '1', title: 'Рыбалка', operator: 'Оп', price: 40000, unit: 'per_tour' as const, groupMax: 4 };
     expect(unitCaveat(group as never, 20000)).toBe('цена за группу до 4 чел., при полной группе ≈ 10 000 ₽/чел.');
-    expect(unitCaveat(group as never, 20000, 'en')).toBe('price per group of up to 4, about 10 000 ₽ per person with a full group');
+    expect(unitCaveat(group as never, 20000, 'en')).toBe('price per group of up to 4 people, about 10 000 ₽ per person with a full group');
     expect(unitCaveat(group as never, 20000, 'zh')).toBe('每团价格，最多 4 人，满团时约 10 000 ₽/人');
     const noSize = { ...group, groupMax: null };
     expect(unitCaveat(noSize as never, 20000, 'en')).toBe('price per group, check with the operator');
@@ -100,7 +104,7 @@ describe('цена не за человека и единица без запи�
   const Q = 'Рыбалка до 20 000 рублей — что есть?';
 
   it('английский ответ', () => {
-    const r = completeTourList('There is «Зимняя рыбалка: январь — март» by Камчатская рыбалка.', Q, [{ query: 'fishing', output: FISH }]);
+    const r = completeTourList('There is «Зимняя рыбалка: январь — март» by Камчатская рыбалка.', 'Fishing within a budget of 20 000 ₽ — what is there?', [{ query: 'fishing', output: FISH }]);
     expect(r).toContain('Price is not per person — it cannot be compared directly with the 20 000 ₽ budget:');
     expect(r).toContain('«Семейный тур выходного дня» — Камчатская рыбалка, 45 000 ₽ per group — price per group, check with the operator');
     expect(r).toContain('25 000 ₽ per person per day — price per person per day, above the budget for a single day already');
@@ -117,7 +121,7 @@ describe('цена не за человека и единица без запи�
 
   it('тур дороже бюджета — китайский заголовок', () => {
     const a = '有两条线路可选：«Вулкан Плоский Толбачик»（Край Вулканов），60 000 ₽；«Вулкан Толбачик (джип-тур, 4 дня)»（Местечко Камчатка），115 000 ₽。';
-    expect(completeTourList(a, 'Толбачик до 70 000 ₽', CALLS)).toContain('超出预算 70 000 ₽：\n- «Вулкан Толбачик (джип-тур, 4 дня)» — Местечко Камчатка, 115 000 ₽ 每人');
+    expect(completeTourList(a, '托尔巴奇克，预算 70 000 ₽ 以内', CALLS)).toContain('超出预算 70 000 ₽：\n- «Вулкан Толбачик (джип-тур, 4 дня)» — Местечко Камчатка, 115 000 ₽ 每人');
   });
 
   it('единица цены не записана — так и сказано на языке ответа', () => {
@@ -160,5 +164,171 @@ describe('блок на другом языке проходит сверку ц
     const guarded = guardOfferClaims(r, [{ name: 'get_tours', producedData: true, output: OUT }]);
     expect(guarded.text).toContain('85 000 ₽ per person');
     expect(guarded.text).toContain('115 000 ₽ per person');
+  });
+});
+
+describe('блок доходит до человека целым: сторожа ответа его не правят (ревью PR 4583)', () => {
+  const FISH_GROUP = [
+    'ID37: "Зимняя рыбалка: январь — март" — Рыболовная база  тип:fishing  от 18 000 ₽/чел. в день | Оп: Камчатская рыбалка | Мест: 10',
+    'ID4: "Осенняя рыбалка (октябрь-ноябрь)" — Рыболовная база  тип:fishing  от 25 000 ₽/чел. в день | Оп: Камчатская рыбалка | Мест: 10',
+    'ID7: "Семейный тур выходного дня" — Рыболовная база  тип:fishing 2 дн. от 45 000 ₽/группа (за группу до 14 чел.; при полной группе ≈ 3 214 ₽/чел.) | Оп: Камчатская рыбалка',
+  ].join('\n');
+  const finish = (answer: string, question: string, output: string) => finishKuzmichAnswer({
+    surface: 'a2a', answer, question, context: '', sos: false, toolRuns: [{ name: 'get_tours', producedData: true, output }],
+  } as never).text;
+
+  const MORE = {
+    ru: 'На Толбачик есть «Вулкан Плоский Толбачик» — Край Вулканов, 60 000 ₽ за человека.',
+    en: 'There is a tour to Tolbachik: «Вулкан Плоский Толбачик» by Край Вулканов, 60 000 ₽ per person.',
+    zh: '托尔巴奇克火山有一条线路：«Вулкан Плоский Толбачик»，由 Край Вулканов 承办，每人 60 000 ₽。',
+  };
+  const OVER = {
+    ru: '«Вулкан Плоский Толбачик» (Край Вулканов) — 60 000 ₽ и «Вулкан Толбачик (джип-тур, 4 дня)» (Местечко Камчатка) — 115 000 ₽.',
+    en: 'Two options: «Вулкан Плоский Толбачик» (Край Вулканов) at 60 000 ₽ and «Вулкан Толбачик (джип-тур, 4 дня)» (Местечко Камчатка) at 115 000 ₽.',
+    zh: '有两条线路可选：«Вулкан Плоский Толбачик»（Край Вулканов），60 000 ₽；«Вулкан Толбачик (джип-тур, 4 дня)»（Местечко Камчатка），115 000 ₽。',
+  };
+  const GROUP = {
+    ru: 'Есть «Зимняя рыбалка: январь — март» — Камчатская рыбалка.',
+    en: 'There is «Зимняя рыбалка: январь — март» by Камчатская рыбалка.',
+    zh: '有一条线路：«Зимняя рыбалка: январь — март»，由 Камчатская рыбалка 承办，欢迎咨询。',
+  };
+
+  it.each(['ru', 'en', 'zh'] as const)('«Ещё по запросу» — %s: ни строки о местах сверх блока, ни правки цен', (lang) => {
+    const block = completeTourList(MORE[lang], 'What tours go to Tolbachik?', CALLS);
+    expect(block).not.toBe(MORE[lang]);
+    expect(finish(block, 'What tours go to Tolbachik?', OUT)).toBe(block);
+  });
+
+  const BUDGET_Q = { ru: 'Толбачик до 70 000 ₽', en: 'Tolbachik tours under 70 000 ₽', zh: '托尔巴奇克，预算 70 000 ₽ 以内' };
+  const FISH_Q = { ru: 'Рыбалка до 20 000 рублей — что есть?', en: 'Fishing within a budget of 20 000 ₽ — what is there?', zh: '钓鱼，预算 20 000 ₽ 以内，有什么？' };
+
+  it.each(['ru', 'en', 'zh'] as const)('«Дороже бюджета» — %s: заголовок с суммой из вопроса остаётся', (lang) => {
+    const q = BUDGET_Q[lang];
+    const block = completeTourList(OVER[lang], q, CALLS);
+    expect(block).toContain('70 000 ₽');
+    expect(finish(block, q, OUT)).toBe(block);
+  });
+
+  it.each(['ru', 'en', 'zh'] as const)('«Цена не за человека» — %s: заголовок и оговорка с пересчётом остаются', (lang) => {
+    const q = FISH_Q[lang];
+    const block = completeTourList(GROUP[lang], q, [{ query: 'fishing', output: FISH_GROUP }]);
+    expect(block).toContain('20 000 ₽');
+    expect(block).toContain('3 214 ₽');
+    expect(finish(block, q, FISH_GROUP)).toBe(block);
+  });
+
+  it('уже показанный ответ: заголовок с бюджетом поправки о цене не вызывает', () => {
+    const q = BUDGET_Q.en;
+    const block = completeTourList(OVER.en, q, CALLS);
+    const shown = correctShownAnswer({ surface: 'a2a', answer: block, question: q, context: '', toolRuns: [{ name: 'get_tours', producedData: true, output: OUT }] } as never);
+    expect(JSON.stringify(shown)).not.toContain('не подтверждаю');
+  });
+
+  it('щит — только на строку, равную заголовку: та же сумма в предложении модели судится как раньше', () => {
+    const q = 'Толбачик до 70 000 ₽';
+    const lied = 'Тур «Вулкан Толбачик (джип-тур, 4 дня)» стоит 70 000 ₽ за человека.';
+    const out = finish(lied, q, OUT);
+    expect(out).not.toContain('70 000 ₽');
+    // Заголовок с другой суммой — не наш: бюджет вопроса 70 000.
+    const other = `${OVER.en}\n\nAbove the 90 000 ₽ budget:\n- «Вулкан Толбачик (джип-тур, 4 дня)» — Местечко Камчатка, 115 000 ₽ per person`;
+    expect(finish(other, q, OUT)).not.toContain('90 000 ₽');
+  });
+
+  it('метку щита подсунуть нельзя: знак из ответа модели убирается, текст не теряется', () => {
+    const q = BUDGET_Q.en;
+    const block = completeTourList(OVER.en, q, CALLS);
+    expect(block).toContain('Above the 70 000 ₽ budget:');
+    const out = finish(`\uE000a\uE000 ${block}`, q, OUT);
+    expect(out).not.toContain('\uE000');
+    // Заголовок стоит один раз и на своём месте: подсунутая метка в него не превратилась.
+    expect(out.split('Above the 70 000 ₽ budget:')).toHaveLength(2);
+    expect(out.startsWith('a Two options:')).toBe(true);
+  });
+
+  it('заголовков шесть на бюджет и ни одного без бюджета', () => {
+    expect(budgetHeadingLines('Толбачик до 70 000 ₽')).toEqual([
+      'В бюджет 70 000 ₽ на платформе есть:',
+      'Дороже бюджета 70 000 ₽:', 'Цена не за человека — с бюджетом 70 000 ₽ напрямую не сравнить:',
+      'Above the 70 000 ₽ budget:', 'Price is not per person — it cannot be compared directly with the 70 000 ₽ budget:',
+      '超出预算 70 000 ₽：', '价格不是按人计算，无法与 70 000 ₽ 的预算直接比较：',
+    ]);
+    expect(budgetHeadingLines('какие туры на Толбачик?')).toEqual([]);
+  });
+
+  it('ложное «туров нет» с бюджетом: русский заголовок поправки сторож не правит', () => {
+    const q = 'Есть тур на Толбачик дешевле 70 000?';
+    const block = completeTourList('Туров на Толбачик дешевле 70 000 ₽ на платформе нет.', q, CALLS, OUT);
+    expect(block).toContain('В бюджет 70 000 ₽ на платформе есть:');
+    expect(finish(block, q, OUT)).toContain('В бюджет 70 000 ₽ на платформе есть:');
+  });
+});
+
+describe('язык блока: осторожность с короткими и смешанными ответами (ревью PR 4583)', () => {
+  it('короткий русский ответ с латинскими сокращениями остаётся русским', () => {
+    const a = 'Тур: «Вулкан Плоский Толбачик» — Край Вулканов. GPS OK, WhatsApp.';
+    const r = completeTourList(a, 'туры на Толбачик', CALLS);
+    expect(r).toContain('Ещё по запросу на платформе:');
+    expect(r).not.toContain('More on the platform');
+  });
+
+  it('русский вопрос и длинный английский ответ — блок английский; короткий — русский', () => {
+    const long = 'There is one tour to Tolbachik on the platform right now: «Вулкан Плоский Толбачик» by Край Вулканов.';
+    expect(completeTourList(long, 'туры на Толбачик', CALLS)).toContain('More on the platform for this request:');
+    const short = 'Tour: «Вулкан Плоский Толбачик» — Край Вулканов.';
+    expect(completeTourList(short, 'туры на Толбачик', CALLS)).toContain('Ещё по запросу на платформе:');
+    expect(completeTourList(short, 'Tolbachik tours?', CALLS)).toContain('More on the platform for this request:');
+    // Граница — двадцать латинских букв вне имён каталога: девятнадцати мало.
+    // Имён компаний без кавычек столько, что с ними ответ читается русским.
+    const twenty = 'Here is one tour for you a: «Вулкан Плоский Толбачик» — Край Вулканов, Андрей Запорожец.';
+    expect(twenty.match(/[a-z]/gi)).toHaveLength(20);
+    expect(completeTourList(twenty, 'туры на Толбачик', CALLS)).toContain('More on the platform for this request:');
+    const nineteen = 'Here is one tour for you: «Вулкан Плоский Толбачик» — Край Вулканов, Андрей Запорожец.';
+    expect(nineteen.match(/[a-z]/gi)).toHaveLength(19);
+    expect(completeTourList(nineteen, 'туры на Толбачик', CALLS)).toContain('Ещё по запросу на платформе:');
+  });
+
+  it('русский вопрос и китайский ответ: шести иероглифов довольно, пяти — нет', () => {
+    // Имён компаний без кавычек столько, что с ними ответ читается русским; без них остаются иероглифы.
+    const six = '线路如下，请看：«Вулкан Плоский Толбачик» — Край Вулканов, Андрей Запорожец。';
+    expect(completeTourList(six, 'туры на Толбачик', CALLS)).toContain('平台上符合该请求的其他线路：');
+    const five = '线路如下，请：«Вулкан Плоский Толбачик» — Край Вулканов, Андрей Запорожец。';
+    const r = completeTourList(five, 'туры на Толбачик', CALLS);
+    expect(r).toContain('Ещё по запросу на платформе:');
+    expect(r).not.toContain('平台上符合该请求的其他线路：');
+  });
+
+  it('бюджет узнаётся в английском и китайском вопросе', () => {
+    expect(budgetOf('Tolbachik tours under 70 000 ₽')).toBe(70000);
+    expect(budgetOf('Tours up to 50 000 rubles')).toBe(50000);
+    expect(budgetOf('My budget is 90 000 ₽')).toBe(90000);
+    expect(budgetOf('托尔巴奇克，预算 70 000 ₽ 以内')).toBe(70000);
+    expect(budgetOf('不超过 60 000 ₽ 的线路')).toBe(60000);
+    expect(budgetOf('Tours for two in July')).toBeNull();
+  });
+
+  it('название компании в другом регистре всё равно не считается', () => {
+    const a = 'In July: «Вулкан Толбачик (джип-тур, 4 дня)», also КРАЙ ВУЛКАНОВ and андрей запорожец run tours.';
+    expect(completeTourList(a, 'Bears in July?', [], OUT)).toContain('Operated by:');
+  });
+
+  it('короткое название каталога не вырезает буквы из середины слова', () => {
+    // «Тур» — название в каталоге; из слов «турист», «туры» оно буквы не убирает, и русский ответ остаётся русским.
+    const out = [OUT, 'ID92: "Тур" — x тип:trekking 1 дн. от 9 000 ₽/чел. | Оп: Оп92'].join('\n');
+    const a = 'Туристы, туристам, туристов: «Вулкан Плоский Толбачик» — Край Вулканов. Ok go now please ok.';
+    // Вопрос не по-русски: решает только счёт букв без имён каталога. С вырезанием «тур» из середины слов латиницы стало бы больше.
+    expect(completeTourList(a, 'Tolbachik?', [{ query: 'толбачик', output: out }])).toContain('Ещё по запросу на платформе:');
+  });
+
+  it('название со скобками убирается целиком, даже без кавычек', () => {
+    const a = 'Try Вулкан Толбачик (джип-тур, 4 дня) or «Вулкан Плоский Толбачик» — Край Вулканов.';
+    expect(completeTourList(a, 'Tolbachik?', CALLS)).toContain('More on the platform for this request:');
+  });
+
+  it('ложное «туров нет» узнаётся по-русски — и весь блок русский', () => {
+    const a = 'Туров на Толбачик на платформе нет. Sorry, please check later, nothing is available right now for this request.';
+    const r = completeTourList(a, 'Есть тур на Толбачик?', CALLS, OUT);
+    expect(r).toContain('По запросу на платформе туры есть:');
+    expect(r).toContain('Цены — ориентир из каталога, места и даты подтверждает оператор.');
+    expect(r).not.toContain('Prices are a guide');
   });
 });

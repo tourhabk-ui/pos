@@ -57,10 +57,11 @@ const TEXT = {
     who: 'Operated by:',
     over: (b: string) => `Above the ${b} ₽ budget:`,
     notPerPerson: (b: string) => `Price is not per person — it cannot be compared directly with the ${b} ₽ budget:`,
-    closing: 'Prices are a guide from the catalogue; the operator confirms seats and dates.',
+    closing: 'Prices are a guide from the catalogue; the operator will confirm seats and dates.',
     units: { per_person: 'per person', per_tour: 'per group', per_day_per_person: 'per person per day' } as Record<string, string>,
     unitUnknown: 'what the price covers is not recorded',
-    groupUpTo: (n: number, each: string) => `price per group of up to ${n}${each}`,
+    // «people» после числа обязательно: голое «up to 14» сверка цен читает как предел цены и вырезает строку.
+    groupUpTo: (n: number, each: string) => `price per group of up to ${n} people${each}`,
     eachOfFull: (sum: string) => `, about ${sum} ₽ per person with a full group`,
     group: 'price per group, check with the operator',
     perDayOver: 'price per person per day, above the budget for a single day already',
@@ -116,7 +117,13 @@ export function unitCaveat(t: TourLine, budget: number, lang: AnswerLang = 'ru')
   return text.unknown;
 }
 
-/** Ответ без названий туров и компаний каталога — для определения языка. */
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Ответ без названий туров и компаний каталога — для определения языка. Имя
+ * убирается целым словом и без учёта регистра: короткое название не вырезает
+ * буквы из середины чужого слова.
+ */
 function withoutCatalogNames(answer: string, tours: readonly TourLine[]): string {
   let text = answer;
   const names = new Set<string>();
@@ -125,8 +132,50 @@ function withoutCatalogNames(answer: string, tours: readonly TourLine[]): string
     if (t.operator) names.add(t.operator);
   }
   // Длинные имена первыми: короткое имя не должно разрезать длинное.
-  for (const name of [...names].sort((x, y) => y.length - x.length)) text = text.split(name).join(' ');
+  for (const name of [...names].sort((x, y) => y.length - x.length)) {
+    text = text.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(name)}(?![\\p{L}\\p{N}])`, 'giu'), ' ');
+  }
   return text;
+}
+
+/** Сколько букв другого языка должно остаться без имён каталога, чтобы поверить им при русском вопросе. */
+const OTHER_LANG_MIN_LATIN = 20;
+const OTHER_LANG_MIN_HAN = 6;
+
+/**
+ * Язык блока. В коротком английском ответе русских букв в названиях туров и
+ * компаний больше, чем английских в остальном тексте, поэтому имена каталога
+ * не считаются. Ответ, который с именами читается русским, признаётся другим
+ * языком, когда и вопрос задан не по-русски; при русском вопросе — только если
+ * без имён в ответе осталось довольно букв этого языка: иначе короткий русский
+ * ответ с «GPS» и «WhatsApp» получил бы английский блок.
+ */
+function blockLanguage(answer: string, question: string, tours: readonly TourLine[]): AnswerLang {
+  const raw = answerLanguage(answer);
+  if (raw !== 'ru') return raw;
+  const bare = withoutCatalogNames(answer, tours);
+  const stripped = answerLanguage(bare);
+  if (!/[а-яё]/i.test(question)) return stripped;
+  const prose = bare.replace(/https?:\/\/\S+/g, ' ').replace(/«[^»\n]*»|“[^”\n]*”|"[^"\n]*"/g, ' ');
+  const count = (re: RegExp) => prose.match(re)?.length ?? 0;
+  if (stripped === 'en') return count(/[a-z]/gi) >= OTHER_LANG_MIN_LATIN ? 'en' : 'ru';
+  if (stripped === 'zh') return count(/[\u4e00-\u9fff]/g) >= OTHER_LANG_MIN_HAN ? 'zh' : 'ru';
+  return 'ru';
+}
+
+/**
+ * Заголовки блока с бюджетом из вопроса — на всех языках. Сумму в них назвал
+ * сам человек, в выводе инструментов её нет, и сверка цен без этого списка
+ * вырезала её из заголовка (ревью PR 4583: «Above the budget — цену не
+ * подтверждаю…»). Сторож ответа сверяет строку с этим списком целиком.
+ */
+export function budgetHeadingLines(question: string): string[] {
+  const budget = budgetOf(question);
+  if (budget === null) return [];
+  const b = fmt(budget);
+  const lines = [`В бюджет ${b} ₽ на платформе есть:`];
+  for (const lang of ['ru', 'en', 'zh'] as const) lines.push(TEXT[lang].over(b), TEXT[lang].notPerPerson(b));
+  return lines;
 }
 
 function line(t: TourLine, lang: AnswerLang, bare = false): string {
@@ -187,7 +236,8 @@ function withoutDenial(body: string): { before: string; kept: string; after: str
  * поправку к «дешевле 70 000 нет».
  */
 export function budgetOf(question: string): number | null {
-  if (!/(?:^|[^а-яё])до |бюджет|не дороже|дешевле|не больше|не более|не выше|в пределах|уложиться/i.test(question)) return null;
+  // Слова бюджета по-английски и по-китайски — с 25.12: без них «дороже бюджета» в ответе на таком языке не появлялось вовсе.
+  if (!/(?:^|[^а-яё])до |бюджет|не дороже|дешевле|не больше|не более|не выше|в пределах|уложиться|\bunder\b|\bup to\b|\bbudget|\bwithin\b|\bbelow\b|less than|cheaper than|no(?:t)? more than|预算|預算|以内|以內|不超过|不超過|低于|低於/i.test(question)) return null;
   const nums = questionNumbers(question).filter((n) => n >= 1000);
   return nums.length > 0 ? Math.max(...nums) : null;
 }
@@ -335,10 +385,9 @@ export function completeTourList(answer: string, question: string, calls: readon
     ? []
     : namedAll.filter((t) => t.operator && !mentionsOperator(answer, t.operator) && !seen.has(t.id) && seen.add(t.id));
   const over = budget === null ? [] : namedAll.filter((t) => t.unit === 'per_person' && t.price !== null && t.price > budget);
-  // Язык блоков — язык самого ответа модели, до дописок. Названия туров и
-  // компаний из каталога язык не решают: в коротком английском ответе русских
-  // букв в именах компаний больше, чем английских в остальном тексте.
-  const lang = answerLanguage(withoutCatalogNames(answer, [...uni.values(), ...parseTourLines(catalogText)]));
+  // Язык блоков — язык самого ответа модели, до дописок. Ложное «туров нет»
+  // узнаётся только по-русски: раз оно найдено, ответ русский, и блок тоже.
+  const lang = denied.length > 0 ? 'ru' : blockLanguage(answer, question, [...uni.values(), ...parseTourLines(catalogText)]);
   const text = TEXT[lang];
   const parts: string[] = [];
   // Ложное «туров нет» (#3494, 01.12): до этого правило дописывало «Поправка:
@@ -352,7 +401,7 @@ export function completeTourList(answer: string, question: string, calls: readon
     // у ответа на другом языке этой ветки нет.
     const head = budget === null
       ? 'По запросу на платформе туры есть:'
-      : `В бюджет ${fmt(budget)} ₽ на платформе есть:`;
+      : budgetHeadingLines(question)[0];
     const block = `${head}\n${denied.map((t) => line(t, lang)).join('\n')}`;
     const cut = withoutDenial(body);
     body = cut
