@@ -135,7 +135,9 @@ describe('самоназвание и род агента', () => {
     for (const n of ['SealKeeperBot', 'AgenstryBot', 'DuamiBot', 'TreatyAgentsBot', 'A2AP-Indexer',
       'ZeroFox-AI-Agent-Monitor', 'AgentGalaxyObserver', 'allagents-harvest', 'allagents-liveness', 'allagents-verify',
       'agent-tools.cloud-crawler', 'LocalMarkProtocolCheck', 'Vecrede-A2A-Check', 'Neuralese-GlassBox-Hunter',
-      'AgentValCon-collector', 'AgentConcierge-Verification']) {
+      'AgentValCon-collector', 'AgentConcierge-Verification',
+      // Выгрузка 25.12: проверка связи и проверка протокола числились внешними.
+      'BrickBlueBot', 'StoaBot', 'StoaProbe']) {
       expect(a2aAgentKind(n, 'неизвестен', false), n).toBe('probe');
     }
     // Похожие на слова ремесла, но не они, — остаются внешними.
