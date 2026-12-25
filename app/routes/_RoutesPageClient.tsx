@@ -26,6 +26,10 @@ import { Header } from '@/components/layout/Header';
 import { MarkerType } from '@/components/shared/leaflet-types';
 import { geolocationOnce } from '@/lib/geo/current-position';
 import { ROUTE_PRICE_NOTE_RU } from '@/lib/routes/route-tour-price';
+import { PlacesTravelerPartyCard } from '@/components/search/facets';
+import { createEmptyFacetState, evaluateFacets, type FacetEvaluation, type FacetState } from '@/lib/search/facets';
+import { PLACE_ACCESS_OPTIONS, type PlaceAccessMode } from '@/lib/search/places-facets';
+import type { RoutePartyCounts, RoutePartyFilter } from '@/lib/search/routes-party';
 import { ROUTES_VOLCANO_LEAD, ROUTES_VOLCANO_LINKS, ROUTES_VOLCANO_MORE, ROUTES_VOLCANO_SOURCES } from '@/lib/seo/routes-volcano-lead';
 
 const LeafletMap = dynamic(() => import('@/components/shared/LeafletMap'), { ssr: false });
@@ -152,7 +156,7 @@ const LIMIT = 24;
 interface RoutesResponse {
   success: boolean;
   data: RouteItem[];
-  meta: { total: number; page: number; pages: number; withToursCount?: number };
+  meta: { total: number; page: number; pages: number; withToursCount?: number; party?: RoutePartyCounts };
 }
 
 interface MapRoute {
@@ -183,7 +187,7 @@ const KIND_TABS: { value: KindValue; label: string; desc: string; heading: strin
 interface RoutesPageClientProps {
   /** Первый рендер приходит с сервера (SEO): данные, снятые RSC-страницей. */
   initialItems: RouteItem[];
-  initialMeta: { total: number; pages: number; withToursCount?: number };
+  initialMeta: { total: number; pages: number; withToursCount?: number; party?: RoutePartyCounts };
   initialError: boolean;
   /** Ключ фильтров серверного рендера — чтобы не дублировать fetch на маунте. */
   initialKey: string;
@@ -210,9 +214,38 @@ interface RoutesPageClientProps {
   initialPage?: number;
   /** Вкладка «Места», мест по запросу нет: маршруты по тому же запросу с сервера. */
   initialRouteFallback?: RouteItem[];
+  /** «Кто и как едет» из адреса, как его прочитал сервер (#4592). */
+  initialParty?: RoutePartyFilter;
 }
 
-export default function RoutesPageClient({ initialItems, initialMeta, initialError, initialKey, lockedKind, toursSlot, initialParks = null, initialCategories = null, initialPage, initialRouteFallback = [] }: RoutesPageClientProps) {
+/**
+ * «Кто и как едет» на /routes (#4592) рисуется той же карточкой, что на
+ * /places. Карточка читает FacetState и FacetEvaluation, поэтому выбор и
+ * серверные счётчики перекладываются в эту форму.
+ */
+function partyToFacetState(party: RoutePartyFilter): FacetState {
+  const state = createEmptyFacetState();
+  state.booleans.self_guided = party.selfGuided;
+  state.booleans.kids = party.kids;
+  state.multi.access = [...party.access];
+  return state;
+}
+
+function partyEvaluation(counts: RoutePartyCounts): FacetEvaluation<unknown> {
+  return {
+    filtered: [],
+    optionCounts: {},
+    resolvedOptions: {
+      access: PLACE_ACCESS_OPTIONS.map((o) => ({ value: o.value, label: o.label, count: counts.access[o.value] ?? 0 })),
+    },
+    booleanCounts: { self_guided: counts.selfGuided, kids: counts.kids },
+    excludeCounts: {},
+    activeCount: 0,
+    chips: [],
+  };
+}
+
+export default function RoutesPageClient({ initialItems, initialMeta, initialError, initialKey, lockedKind, toursSlot, initialParks = null, initialCategories = null, initialPage, initialRouteFallback = [], initialParty }: RoutesPageClientProps) {
   const router       = useRouter();
   const searchParams = useSearchParams();
 
@@ -254,6 +287,15 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
   });
   // Фильтр «Рядом»: радиус от якоря. Якорь — позиция туриста (геолокация по
   // явному выбору радиуса), при отказе — честно Петропавловск.
+  // «Кто и как едет» (#4592): сервер уже отобрал по этим параметрам.
+  const [party, setParty] = useState<RoutePartyFilter>(() => initialParty ?? {
+    selfGuided: ['1', 'true'].includes(searchParams.get('self_guided') ?? ''),
+    kids: ['1', 'true'].includes(searchParams.get('kids') ?? ''),
+    access: (searchParams.get('access') ?? '').split(',').filter((v): v is PlaceAccessMode => PLACE_ACCESS_OPTIONS.some(o => o.value === v)),
+  });
+  const partyActiveCount = kind === 'route'
+    ? (party.selfGuided ? 1 : 0) + (party.kids ? 1 : 0) + (party.access.length > 0 ? 1 : 0)
+    : 0;
   const [nearRadius,   setNearRadius]   = useState(() => {
     const v = searchParams.get('radius') ?? '';
     return NEAR_OPTIONS.some(o => o.value === v) ? v : '';
@@ -275,6 +317,7 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
     total: initialMeta.total,
     pages: initialMeta.pages,
     withToursCount: initialMeta.withToursCount ?? 0,
+    party: initialMeta.party,
   });
   const [loading,   setLoading]   = useState(false);
   const [dbError,   setDbError]   = useState(initialError);
@@ -293,7 +336,7 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
   // For routes: difficulty + price filters; for places: only difficulty
   const activeFiltersCount = kind === 'place'
     ? [difficulty, nearRadius].filter(Boolean).length
-    : [difficulty, priceRange, nearRadius].filter(Boolean).length;
+    : [difficulty, priceRange, nearRadius].filter(Boolean).length + partyActiveCount;
 
   const getPriceParams = useCallback(() => {
     const range = PRICE_RANGES.find(r => r.value === priceRange);
@@ -325,6 +368,7 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
     diff: string, k: KindValue, price_min?: number, price_max?: number,
     near?: { lat: number; lng: number; radiusKm: number },
     onlyWithTours?: boolean,
+    partyFilter?: RoutePartyFilter,
   ) => {
     setLoading(true);
     const params = new URLSearchParams({ page: String(pg), limit: String(LIMIT), sort: srt, kind: k });
@@ -344,6 +388,11 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
       params.set('near_lng', String(near.lng));
       params.set('radius_km', String(near.radiusKm));
     }
+    if (k === 'route' && partyFilter) {
+      if (partyFilter.selfGuided) params.set('self_guided', '1');
+      if (partyFilter.kids) params.set('kids', '1');
+      if (partyFilter.access.length > 0) params.set('access', partyFilter.access.join(','));
+    }
     try {
       const res  = await fetch(`/api/routes?${params}`);
       const json: RoutesResponse = await res.json();
@@ -352,6 +401,7 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
           total: json.meta.total,
           pages: json.meta.pages,
           withToursCount: json.meta.withToursCount ?? 0,
+          party: json.meta.party,
         });
         setDbError(false);
         // Страницы с таким номером больше нет (фильтр сузил выдачу, пока
@@ -404,6 +454,11 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
       params.set('near_lng', String(nearAnchor.lng));
       params.set('radius_km', nearRadius);
     }
+    if (kind === 'route') {
+      if (party.selfGuided) params.set('self_guided', '1');
+      if (party.kids) params.set('kids', '1');
+      if (party.access.length > 0) params.set('access', party.access.join(','));
+    }
     try {
       const res  = await fetch(`/api/routes?${params}`);
       const json: RoutesResponse = await res.json();
@@ -416,7 +471,7 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
       }
     } catch { /* silent */ }
     setMapLoading(false);
-  }, [activityType, locationType, query, difficulty, hasTours, kind, nearRadius, nearAnchor]);
+  }, [activityType, locationType, query, difficulty, hasTours, kind, nearRadius, nearAnchor, party]);
 
   // ── Trigger grid fetch ───────────────────────────────────────
   useEffect(() => {
@@ -434,6 +489,9 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
         priceRange,
         radius: nearRadius,
         hasTours,
+        selfGuided: kind === 'route' ? party.selfGuided : false,
+        kids: kind === 'route' ? party.kids : false,
+        access: kind === 'route' ? party.access.join(',') : '',
       });
       const matched = initialKeyRef.current === currentKey;
       initialKeyRef.current = null;
@@ -445,9 +503,9 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
       : undefined;
     clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(() => {
-      fetchRoutes(query, activityType, locationType, page, sort, difficulty, kind, price_min, price_max, near, hasTours);
+      fetchRoutes(query, activityType, locationType, page, sort, difficulty, kind, price_min, price_max, near, hasTours, party);
     }, query ? 300 : 0);
-  }, [query, activityType, locationType, page, sort, difficulty, priceRange, kind, nearRadius, nearAnchor, hasTours, fetchRoutes, getPriceParams]);
+  }, [query, activityType, locationType, page, sort, difficulty, priceRange, kind, nearRadius, nearAnchor, hasTours, fetchRoutes, getPriceParams, party]);
 
   useEffect(() => {
     if (view === 'map') fetchMapRoutes();
@@ -471,10 +529,13 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
     if (kind === 'route' && priceRange) p.set('price', priceRange);
     if (nearRadius)        p.set('radius', nearRadius);
     if (hasTours)          p.set('has_tours', '1');
+    if (kind === 'route' && party.selfGuided) p.set('self_guided', '1');
+    if (kind === 'route' && party.kids) p.set('kids', '1');
+    if (kind === 'route' && party.access.length > 0) p.set('access', party.access.join(','));
     if (sort !== 'recommended') p.set('sort', sort);
     if (pg > 1)            p.set('page', String(pg));
     return `${basePath}${p.size ? '?' + p : ''}`;
-  }, [lockedKind, kind, query, activityType, locationType, difficulty, priceRange, nearRadius, hasTours, sort, basePath]);
+  }, [lockedKind, kind, query, activityType, locationType, difficulty, priceRange, nearRadius, hasTours, sort, basePath, party]);
 
   useEffect(() => {
     router.replace(listUrl(page), { scroll: false });
@@ -505,7 +566,7 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
     rememberCatalogReturn(listUrl(page), window.scrollY);
   }, [listUrl, page]);
 
-  const resetFilters = () => { setDifficulty(''); setPriceRange(''); setNearRadius(''); setHasTours(false); setPage(1); };
+  const resetFilters = () => { setDifficulty(''); setPriceRange(''); setNearRadius(''); setHasTours(false); setParty({ selfGuided: false, kids: false, access: [] }); setPage(1); };
 
   const retryFetch = () => {
     const { price_min, price_max } = getPriceParams();
@@ -777,6 +838,22 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
         {/* ── Filter panel ──────────────────────────────────── */}
         {!clean && showFilters && (
           <div className="bg-[var(--bg-card)] border border-[var(--border)] rounded-lg p-4 mb-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {kind === 'route' && meta.party && (
+              <div className="sm:col-span-2" data-testid="routes-traveler-party">
+                <PlacesTravelerPartyCard
+                  state={partyToFacetState(party)}
+                  evaluation={partyEvaluation(meta.party)}
+                  onChange={(next) => {
+                    setParty({
+                      selfGuided: Boolean(next.booleans.self_guided),
+                      kids: Boolean(next.booleans.kids),
+                      access: (next.multi.access ?? []).filter((v): v is PlaceAccessMode => PLACE_ACCESS_OPTIONS.some(o => o.value === v)),
+                    });
+                    setPage(1);
+                  }}
+                />
+              </div>
+            )}
             {/* Цена — только для маршрутов */}
             {kind === 'route' && (
               <div>
