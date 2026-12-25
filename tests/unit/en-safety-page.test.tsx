@@ -90,6 +90,23 @@ describe('живой блок', () => {
     expect(render(<EnSafetyLive live={await loadEnSafetyLive(NOW)} />).container).not.toHaveTextContent('in force');
   });
 
+  it('запрет подходить за пределом списка всё равно показан и не посчитан среди непоказанных', async () => {
+    status.mockResolvedValue({
+      feedTitles: ['Дорога закрыта', 'Вулкан Шивелуч: не приближаться'],
+      approachBans: ['Вулкан Шивелуч: не приближаться', 'Вулкан Мутновский: не приближаться'],
+      feedCount: 5,
+    });
+    const { container } = render(<EnSafetyLive live={await loadEnSafetyLive(NOW)} />);
+    expect(screen.getAllByText('Sheveluch volcano: do not approach')).toHaveLength(1);
+    expect(screen.getByText('Mutnovsky volcano: do not approach')).toBeInTheDocument();
+    expect(container).toHaveTextContent('2 more alerts are in force and not shown here');
+  });
+
+  it('лента не прочиталась — одни запреты за неё не выдаются', async () => {
+    status.mockResolvedValue({ feedTitles: null, approachBans: null, feedCount: null });
+    expect((await loadEnSafetyLive(NOW)).alerts).toBeNull();
+  });
+
   it('непрочитанная или устаревшая шкала — «unknown» и предупреждение, а не «кода нет»', async () => {
     input.mockResolvedValue({ kvert: [kvert({ polled_at: '2026-12-22T00:00:00Z' })], kfegsDate: '2026-11-01', kfegs: [] });
     const old = render(<EnSafetyLive live={await loadEnSafetyLive(NOW)} />).container;

@@ -33,6 +33,7 @@ import { isResolutionNotice, RESOLUTION_SQL_PATTERN } from '@/lib/safety/resolut
 import { alertDayLabel } from '@/lib/safety/alert-dates';
 import { decodeAlertText, decodeAlertTextOpt } from '@/lib/safety/alert-text';
 import { PARK_UNKNOWN_MAX_DAYS } from '@/lib/safety/park-closure-terms';
+import { APPROACH_TITLE_RE } from '@/lib/safety/approach-title';
 import { FEED_ALERT_TYPES, isFeedAlertType } from '@/lib/services/safety/feed-types';
 import { filterAndDedupeFeedRows, isNonTravelDomesticIncident } from '@/lib/safety/feed-filter';
 import { isUnnamedRoadClosure, namedRoadsFirst, UNNAMED_ROAD_NOTE } from '@/lib/safety/unnamed-road-closure';
@@ -61,6 +62,13 @@ export interface CurrentSafetyStatus {
   feedCount: number | null;
   /** Заголовки этих предупреждений в порядке ленты сайта; `null` — не смогли прочитать. */
   feedTitles: string[] | null;
+  /**
+   * Запреты подходить к вулканам из ВСЕЙ ленты, а не из первых
+   * `AGENT_FEED_TITLES_LIMIT`: в день с двумя десятками предупреждений запрет
+   * уходил за предел списка (25.12). `null` — лента не прочитана. Optional:
+   * старые места, собирающие статус руками, его не знают.
+   */
+  approachBans?: string[] | null;
   /**
    * Основание каждого пункта ленты (приказ, распоряжение) — тем же порядком,
    * что feedTitles; null у пункта — основания не нашли (10.10). Optional:
@@ -225,6 +233,7 @@ export async function getCurrentSafetyStatus(): Promise<CurrentSafetyStatus | nu
     let feedCount: number | null = null;
     let domesticDropped = 0;
     let feedTitles: string[] | null = null;
+    let approachBans: string[] | null = null;
     let feedBasis: (AlertBasis | null)[] | null = null;
     let feedWhen: (FeedWhen | null)[] | null = null;
     let feedZones: string[][] | null = null;
@@ -264,6 +273,7 @@ export async function getCurrentSafetyStatus(): Promise<CurrentSafetyStatus | nu
       feedCount = cleanedFeed.length;
       const topFeed = cleanedFeed.slice(0, AGENT_FEED_TITLES_LIMIT);
       feedTitles = topFeed.map((r) => r.title);
+      approachBans = cleanedFeed.map((r) => r.title).filter((t) => APPROACH_TITLE_RE.test(t.trim()));
       feedBasis = topFeed.map((r) => basisOf(r));
       // Время в external_alerts — стенное UTC у всех писателей (миграция
       // external_alerts_utc_wall перевела ручные записи, писавшие NOW() в
@@ -378,6 +388,7 @@ export async function getCurrentSafetyStatus(): Promise<CurrentSafetyStatus | nu
         : SAFETY_FEEDS_TEXT,
       feedCount,
       feedTitles,
+      approachBans,
       feedBasis,
       feedWhen,
       feedZones,

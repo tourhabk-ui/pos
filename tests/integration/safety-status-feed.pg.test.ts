@@ -276,6 +276,25 @@ withPg('safety_status на настоящем PostgreSQL: даты, остато
   });
 
   // Последним: сцена меняет записи, а проверки выше читают статус из beforeAll.
+  it('запрет подходить к вулкану виден и за пределом списка заголовков (25.12)', async () => {
+    const ban = 'Вулкан Мутновский: не приближаться';
+    await pool.query(
+      `INSERT INTO external_alerts (alert_type, severity, title, external_id, created_at, expires_at)
+       SELECT 'weather', 3, 'Сильное предупреждение ' || chr(1040 + n), 'mchs/pg-crowd-' || n, $1::timestamp, $2::timestamp
+         FROM generate_series(1, 9) AS n
+       UNION ALL SELECT 'volcanic_eruption', 1, $3, 'mchs/pg-crowd-ban', $1::timestamp, $2::timestamp`,
+      [utcWall(at(-2 * HOUR)), utcWall(at(20 * HOUR)), ban],
+    );
+    try {
+      const crowded = await cs.getCurrentSafetyStatus();
+      expect(crowded!.feedTitles).toHaveLength(cs.AGENT_FEED_TITLES_LIMIT);
+      expect(crowded!.feedTitles).not.toContain(ban);
+      expect(crowded!.approachBans).toEqual([ban]);
+    } finally {
+      await pool.query(`DELETE FROM external_alerts WHERE external_id LIKE 'mchs/pg-crowd-%'`);
+    }
+  });
+
   it('#3904: землетрясение стоит в предупреждении места — названо своей строкой с глубиной, в «вне ленты туриста» его нет', async () => {
     const QUAKE = ROWS[6];
     expect(QUAKE.alert_type).toBe('earthquake');
