@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import { FISH_SECTIONS } from '@/lib/seo/fish-page';
 import { linkedText } from '@/components/fish/linked-text';
 
@@ -33,8 +34,11 @@ export function FishPutevka() {
             </li>
           ))}
         </ul>
+        <Link href="/putevka-na-rybalku-gosuslugi41" className="ds-btn ds-btn-secondary mt-3" data-fish-putevka-link="">
+          Как оформить и закрыть путёвку через Госуслуги41
+        </Link>
         <details className="fish-mini mt-2">
-          <summary>Как оформить путёвку и полные правила</summary>
+          <summary>Полные правила и суточная норма</summary>
           <div className="pt-2 space-y-3">
             {section.paragraphs.map((p) => (
               <p key={p.slice(0, 48)} className="text-[var(--text-secondary)] leading-relaxed max-w-2xl">

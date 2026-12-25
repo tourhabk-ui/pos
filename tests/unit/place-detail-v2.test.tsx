@@ -113,6 +113,17 @@ describe('пять чистых блоков', () => {
     expect(main.querySelector('[data-dyn="PlaceHero"]')?.getAttribute('data-compact')).toBe('1');
   });
 
+  it('Топ-16 МЧС: у строки статистики — ссылка на источник с датой; у места вне списка её нет (#4589)', async () => {
+    const { container } = await card(PLACE);
+    const line = container.querySelector('[data-mchs-top16]')!;
+    const a = [...line.querySelectorAll('a')].find((x) => /Источник/.test(x.textContent ?? ''))!;
+    expect(a.getAttribute('href')).toBe('https://kamchatka-news.ru/incident/2026/12/21/91569.html');
+    expect(a.textContent).toBe('Источник: kamchatka-news.ru, 21.12.2026');
+    cleanup();
+    const other = await card(PLACE, { slug: 'drugoe-mesto' });
+    expect(other.container.querySelector('[data-mchs-top16]')).toBeNull();
+  });
+
   it('хлебные крошки — настоящие <a href>', async () => {
     const { container } = await card(PLACE);
     const hrefs = [...container.querySelectorAll('nav[data-place-breadcrumbs] a')].map((a) => a.getAttribute('href'));

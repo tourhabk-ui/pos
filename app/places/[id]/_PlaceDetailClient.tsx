@@ -16,7 +16,7 @@ import { placeRouteBrief, placeToursBadge } from '@/components/places/place-rout
 // направления D); слова и уровни общие с маршрутом.
 import { HazardPhraseList } from '@/components/shared/HazardBadgeStrip';
 import { hasVolcanoCamera, VOLCANO_CAMERAS_URL, VOLCANO_CAMERAS_SOURCE } from '@/lib/safety/volcano-cameras';
-import { isMchsTop16Slug, mchsTop16PlaceLine } from '@/lib/mchs-top16';
+import { isMchsTop16Slug, mchsTop16PlaceLine, MCHS_TOP16_SOURCE_DATE, MCHS_TOP16_SOURCE_HOST, MCHS_TOP16_SOURCE_URL } from '@/lib/mchs-top16';
 import PlaceCoordSource from '@/components/places/PlaceCoordSource';
 import PlaceWithdrawnNote from '@/components/places/PlaceWithdrawnNote';
 import { distanceToCity } from '@/lib/places/distance-to-city';
@@ -748,6 +748,10 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
           {isMchsTop16Slug(slug) && (
             <p className="text-sm text-[var(--text-secondary)]" data-mchs-top16>
               {mchsTop16PlaceLine()}{' '}
+              <a href={MCHS_TOP16_SOURCE_URL} target="_blank" rel="noopener noreferrer" className="font-medium text-[var(--ocean)] hover:underline">
+                Источник: {MCHS_TOP16_SOURCE_HOST}, {MCHS_TOP16_SOURCE_DATE}
+              </a>
+              {'. '}
               <a href="/safety#mchs" className="font-medium text-[var(--ocean)] hover:underline">
                 Как зарегистрировать группу в МЧС
               </a>

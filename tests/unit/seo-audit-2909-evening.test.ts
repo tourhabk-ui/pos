@@ -167,8 +167,8 @@ describe('главная, каталог и рыбалка называют сп
     expect(await catalogTitle()).toMatch(/^Туры на Камчатку /);
   });
 
-  it('/hub/fishing: H1 совпадает с запросом, у ссылки есть картинка', () => {
-    expect(code('app/hub/fishing/_FishingPageClient.tsx')).toMatch(/<h1[^>]*>\s*Рыбалка на Камчатке\s*<\/h1>/);
+  it('/hub/fishing: H1 — про туры («Рыбалка на Камчатке» — H1 /fish, #4589), у ссылки есть картинка', () => {
+    expect(code('app/hub/fishing/_FishingPageClient.tsx')).toMatch(/<h1[^>]*>\s*Рыболовные туры на Камчатке\s*<\/h1>/);
     const page = code('app/hub/fishing/page.tsx');
     expect(page).toMatch(/openGraph:[\s\S]*?images: \[\{ url: '\/images\/activities\/fishing\.jpg'/);
     expect(read('public/images/activities/fishing.jpg').length).toBeGreaterThan(10_000);
