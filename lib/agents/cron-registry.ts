@@ -415,9 +415,10 @@ export const CRON_REGISTRY: CronEntry[] = [
     // Слово владельца 22.10: «нам нужно проверять сайты партнеров на
     // изменение». Вторым шагом того же суточного workflow: своё расписание
     // добавило бы очереди GitHub ещё одно (§8, 20.09). Правила —
-    // lib/partners/site-watch.ts.
+    // lib/partners/site-watch.ts. С 25.12 тем же прогоном читаются публичные
+    // Telegram-каналы партнёров (#4580, lib/partners/channel-watch.ts).
     key: 'partner-site-watch', label: 'Partner Site Watch',
-    description: 'Сайты партнёров: главная и страницы-источники наших туров против прошлого раза; изменения — владельцу.',
+    description: 'Сайты и Telegram-каналы партнёров: страницы наших туров против прошлого раза и новые посты про туры; изменения — владельцу.',
     workflow: 'cron-operator-site-audit.yml', endpoint: 'partner-site-watch', cron: '30 3 * * *', schedule: 'ежедневно · 03:30 UTC',
     everyMin: DAY, tier: 'quality', agentId: 'partner-site-watch', triggerable: false,
   },

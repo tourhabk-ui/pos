@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { load } from 'js-yaml';
 // @ts-expect-error — скрипт на чистом JS, без объявлений типов
-import { planIssueActions, markerKey, main, LABEL } from '../../scripts/partner-site-watch-issues.mjs';
+import { planIssueActions, markerKey, main, channelsVerdict, LABEL } from '../../scripts/partner-site-watch-issues.mjs';
 import { PARTNER_SITE_LABEL, partnerIssueMarker } from '@/lib/partners/site-watch';
 
 const issue = (key: string) => ({ key, partner: key, title: `Сайт партнёра «${key}»`, body: `${partnerIssueMarker(key)}\nтекст` });
@@ -56,7 +56,23 @@ describe('отказ — не «нечего заводить»', () => {
     expect(main([write('{не json')], env)).toBe(1);
     expect(main([write({ issues: [] })], {})).toBe(1);
     expect(main([], env)).toBe(1);
-    expect(main([write({ issues: [] })], env)).toBe(0);
+    expect(main([write({ issues: [], channels: { read: 2, error: null } })], env)).toBe(0);
+    err.mockRestore();
+    log.mockRestore();
+  });
+
+  // #4580: каналы партнёров читаются тем же прогоном. Их отказ — не «постов нет».
+  it('каналы партнёров: поля нет или в нём отказ — код 1, хотя задач по сайтам нет', () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const env = { GITHUB_REPOSITORY: 'tourhabk-ui/pos' };
+    expect(main([write({ issues: [] })], env)).toBe(1);
+    expect(main([write({ issues: [], channels: { read: 0, error: 'SQLSTATE 42P01' } })], env)).toBe(1);
+    expect(err.mock.calls.flat().join(' ')).toContain('Это не «постов нет»');
+    expect(main([write({ issues: [], channels: { read: 0, error: null } })], env)).toBe(0);
+    expect(channelsVerdict({ channels: { read: 3, error: null } })).toEqual({ ok: true, message: 'Каналы партнёров: прочитано 3.' });
+    expect(channelsVerdict({}).ok).toBe(false);
+    expect(channelsVerdict(null).ok).toBe(false);
     err.mockRestore();
     log.mockRestore();
   });

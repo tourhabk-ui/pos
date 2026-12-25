@@ -69,7 +69,8 @@ jobs:
             -H "Authorization: Bearer $CRON_SECRET")
           # Лог публичный: только сводка, без адресов и текстов (ревью безопасности на #4174).
           echo "HTTP: $HTTP"
-          jq -c '{pages, events, note, notified: (.notified.ok // null), issues: ((.issues // []) | length), error, sqlstate}' /tmp/watch.json 2>/dev/null || echo "ответ не JSON"
+          # Каналы партнёров (#4580) — числом и исходом; их отказ красит шаг задач ниже.
+          jq -c '{pages, events, note, notified: (.notified.ok // null), issues: ((.issues // []) | length), channels: (.channels | if . then {read, events, skipped: ((.skipped // []) | length), error} else null end), error, sqlstate}' /tmp/watch.json 2>/dev/null || echo "ответ не JSON"
           [ "$HTTP" = "200" ] || { echo "FAIL $HTTP"; exit 1; }
 
       # Задачи в GitHub по партнёрам (слово владельца 05.12: «го» на «наблюдение

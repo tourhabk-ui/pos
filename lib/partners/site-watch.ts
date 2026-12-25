@@ -927,7 +927,7 @@ export interface PartnerIssue {
 }
 
 /** Наш текст (имя компании, название тура, адрес) — в публичную задачу: без упоминаний и разметки. */
-function issueText(text: string): string {
+export function issueText(text: string): string {
   return cut(text)
     .replace(/@/g, '＠')
     .replace(/[`*_[\]<>|]/g, ' ')

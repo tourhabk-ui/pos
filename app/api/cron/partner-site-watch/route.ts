@@ -10,6 +10,13 @@
  * прошлым разом, и владелец получает в Telegram, что изменилось и какие наши
  * туры задеты. Правила — lib/partners/site-watch.ts, прогон — site-watch-run.ts.
  *
+ * Тем же прогоном читаются публичные Telegram-каналы партнёров (слово
+ * владельца 25.12, #4580): новый пост с ценой, датой или названием тура —
+ * владельцу и в задачу партнёра. Правила — lib/partners/channel-watch.ts,
+ * прогон — channel-watch-run.ts. Отказ чтения каналов сверку сайтов не
+ * отменяет: он назван в ответе полем `channels.error`, и шаг задач в
+ * workflow на нём краснеет.
+ *
  * Три исхода, а не два (§4.0): «изменилось», «без перемен» и «не смог
  * прочитать» — последний не выдаётся за «без перемен», он пишется снимком и
  * после второго подряд отказа доходит до владельца.
@@ -20,6 +27,8 @@ import { getCronSecret } from '@/lib/auth/cron';
 import { timingSafeCompare } from '@/lib/security/timing-safe';
 import { logAgentRun } from '@/lib/agents/run-logger';
 import { runSiteWatch } from '@/lib/partners/site-watch-run';
+import { runChannelWatch, type ChannelWatchResult } from '@/lib/partners/channel-watch-run';
+import { mergePartnerIssues } from '@/lib/partners/channel-watch';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
@@ -34,11 +43,24 @@ export async function GET(request: NextRequest) {
   try {
     const result = await runSiteWatch();
     const failed = result.reports.filter((r) => r.outcome === 'failed').length;
+    // Каналы — своим исходом: их отказ не выдаётся ни за «постов нет», ни за отказ сайтов.
+    let channels: ChannelWatchResult | null = null;
+    let channelsError: string | null = null;
+    try {
+      channels = await runChannelWatch();
+    } catch (err) {
+      const code = (err as { code?: string }).code;
+      channelsError = code ? `SQLSTATE ${code}` : (err instanceof Error ? err.message.slice(0, 200) : 'отказ');
+      console.error('[partner-site-watch] каналы партнёров не прочитаны:', channelsError);
+    }
     void logAgentRun({
       agent_id: 'partner-site-watch', status: 'success', started_at,
       duration_ms: Date.now() - started_at.getTime(),
       items_processed: result.pages,
-      metadata: { events: result.events, failed, notified: result.notified?.ok ?? null },
+      metadata: {
+        events: result.events, failed, notified: result.notified?.ok ?? null,
+        channels: channels ? { read: channels.read, events: channels.events } : { error: channelsError },
+      },
     });
     return NextResponse.json({
       success: true,
@@ -50,7 +72,15 @@ export async function GET(request: NextRequest) {
       notified: result.notified,
       reports: result.reports,
       // Задачи по партнёрам: их заводит в GitHub workflow наблюдения (слово владельца 05.12).
-      issues: result.issues,
+      // Одна задача на партнёра: изменился и сайт, и канал — тексты сложены.
+      issues: mergePartnerIssues(result.issues, channels?.issues ?? []),
+      // Каналы партнёров: error не null — ленты не читались вовсе, это не «постов нет».
+      channels: channels
+        ? {
+          read: channels.read, events: channels.events, reports: channels.reports,
+          skipped: channels.skipped, notified: channels.notified, error: null,
+        }
+        : { read: 0, events: {}, reports: [], skipped: [], notified: null, error: channelsError },
     });
   } catch (err) {
     const code = (err as { code?: string }).code;
