@@ -263,7 +263,7 @@ export async function runChannelWatch(
       if (event === 'failing') {
         reports.push({
           partnerId: ch.partnerId, partnerName: ch.partnerName, channel: ch.channel, event,
-          started: false, resumed: false, posts: [], failure,
+          started: false, resumed: false, posts: [], failure, ours: true,
         });
       }
       out.push({ channel: ch.channel, partner: ch.partnerName, event, via: null, posts: 0, failure });

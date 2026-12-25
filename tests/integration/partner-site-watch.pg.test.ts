@@ -877,9 +877,12 @@ withPg('сайты партнёров: изменения против прош�
       net.sent.length = 0;
       const again = await (await call()).json();
       expect(again).toMatchObject({ success: true, events: { failing: 1 } });
-      expect(net.sent.join('\n')).toContain('канал не читается второй день');
+      // Отказ наш, а не канала: так и сказано, и править адрес канала задача не просит.
+      expect(net.sent.join('\n')).toContain('отказ на нашей стороне');
       expect(net.sent.join('\n')).toContain('журнал не записан');
       expect(again.issues).toHaveLength(1);
+      expect(again.issues[0].body).toContain('Адрес канала в карточке партнёра менять не нужно');
+      expect(again.issues[0].body).not.toContain('поправить адрес');
       const rows = await pool.query(`SELECT event FROM partner_channel_reads WHERE channel = 'oblet_test' ORDER BY id DESC LIMIT 2`);
       expect(rows.rows.map((x) => x.event)).toEqual(['failing', 'failed']);
     } finally {

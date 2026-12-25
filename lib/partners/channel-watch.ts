@@ -174,6 +174,11 @@ export interface ChannelReport {
   resumed: boolean;
   posts: LoudPost[];
   failure: string | null;
+  /**
+   * Отказ не у канала, а у нас: журнал наблюдения не записался. Канал при
+   * этом мог быть прочитан — править его адрес в карточке не нужно.
+   */
+  ours?: boolean;
 }
 
 const MESSAGE_CAP = 3600;
@@ -227,7 +232,8 @@ export function channelOwnerMessages(reports: readonly ChannelReport[]): string[
       blocks.push(block);
     }
     if (r.event === 'failing') {
-      blocks.push(`${name} — канал не читается второй день\nt.me/s/${escapeLine(r.channel)}\n${escapeLine(r.failure ?? 'причина не названа')}`);
+      const what = r.ours ? 'наблюдение за каналом не работает второй день: отказ на нашей стороне' : 'канал не читается второй день';
+      blocks.push(`${name} — ${what}\nt.me/s/${escapeLine(r.channel)}\n${escapeLine(r.failure ?? 'причина не названа')}`);
     }
     if (r.resumed) blocks.push(`${name} — канал снова читается\nt.me/s/${escapeLine(r.channel)}`);
   }
@@ -292,7 +298,9 @@ export function channelIssues(reports: readonly ChannelReport[], today: string):
       }), '');
     }
     if (r.event === 'failing') {
-      parts.push(`**Канал не читается второй день:** t.me/s/${r.channel}. Новых постов наблюдение не видит — это не «постов нет».`, '');
+      parts.push(r.ours
+        ? `**Наблюдение за каналом не работает второй день:** t.me/s/${r.channel}. Отказ на нашей стороне — журнал наблюдения не записывается. Новых постов наблюдение не видит — это не «постов нет».`
+        : `**Канал не читается второй день:** t.me/s/${r.channel}. Новых постов наблюдение не видит — это не «постов нет».`, '');
     }
     parts.push(
       'Текст постов в задачу не идёт: репозиторий публичный, а в постах бывают имена и телефоны. Он — в сводке владельцу в Telegram и в журнале наблюдения на сервере; пост открывается по ссылке.',
@@ -301,7 +309,9 @@ export function channelIssues(reports: readonly ChannelReport[], today: string):
       ...(r.posts.length > 0
         ? [`- [ ] Сверить карточки туров партнёра с постом — цена, даты, состав${tours.length > 0 ? `: ${tours.map((t) => `«${issueText(t)}»`).join(', ')}` : ''}.`,
           '- [ ] Наблюдение туры не правит: правку делает оператор из кабинета или мы по слову владельца (§0).']
-        : ['- [ ] Открыть канал по ссылке: закрыт, переименован или у него выключена публичная лента — поправить адрес в карточке партнёра.']),
+        : r.ours
+          ? ['- [ ] Починить запись журнала наблюдения (причина — в логе прогона и в сводке владельцу). Адрес канала в карточке партнёра менять не нужно.']
+          : ['- [ ] Открыть канал по ссылке: закрыт, переименован или у него выключена публичная лента — поправить адрес в карточке партнёра.']),
     );
     out.push({ key: r.partnerId, partner, title: `Канал партнёра «${partner}»: сверить карточки туров`, body: parts.join('\n') });
   }
