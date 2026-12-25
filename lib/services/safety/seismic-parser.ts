@@ -30,6 +30,7 @@ import { UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
 import { MAX_HYPOCENTER_DEPTH_KM } from '@/lib/services/safety/shaking';
 import { citeBulletin, parseBulletinPeriod, roadBannerTitle } from '@/lib/safety/mchs-bulletin';
 import { sentencesOf } from '@/lib/safety/alert-sentences';
+import { APPROACH_TITLE_RE } from '@/lib/safety/approach-title';
 
 // ── Типы ─────────────────────────────────────────────────────────────────
 
@@ -851,11 +852,7 @@ export function isVolcanoApproachBan(event: Pick<SeismicEvent, 'alert_type' | 'v
     && APPROACH_TITLE_RE.test(event.title.trim());
 }
 
-/**
- * Заголовок запрета подходить: «Вулкан X: не приближаться» и граница у
- * вершины «Вулкан X: не ближе 10 км к вершине» (20.11, summitRadiusTitle).
- */
-export const APPROACH_TITLE_RE = /: (?:не приближаться|не ближе \d+(?:,\d+)? км к вершине)$/u;
+export { APPROACH_TITLE_RE };
 
 export async function saveEvent(event: SeismicEvent): Promise<'inserted' | 'skipped'> {
   const payloadHash = hashPayload({

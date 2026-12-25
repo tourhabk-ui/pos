@@ -524,14 +524,8 @@ export default async function RouteOrCategoryPage({ params }: Props) {
     // Цена — не здесь: AggregateOffer из туров карточки собирается ниже,
     // когда туры прочитаны (lib/seo/route-offers, 17.11). Прежде здесь стояла
     // цена из записи маршрута: числа нет на странице, источник не записан.
-    // Difficulty level
-    ...(route.difficulty ? {
-      accessibilityFeature: route.difficulty === 'easy'
-        ? ['lowPhysicalRequirements']
-        : route.difficulty === 'hard' || route.difficulty === 'extreme'
-          ? ['highPhysicalRequirements']
-          : ['moderatePhysicalRequirements'],
-    } : {}),
+    // accessibilityFeature не объявляется (25.12, §0): его выводили из
+    // сложности, а сложность не говорит о доступности для людей с ОВЗ.
     // Best months for visiting (availability window)
     ...(route.bestMonths && route.bestMonths.length > 0 ? {
       seasonalEvent: route.bestMonths.map((m) => {

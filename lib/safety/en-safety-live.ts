@@ -12,7 +12,7 @@ import { getCurrentSafetyStatus } from '@/lib/safety/current-status';
 import { elevatedVolcanoes, KVERT_POLL_STALE_MS, loadVolcanoInput, type MergedVolcano, type VolcanoInput } from '@/lib/kuzmich/volcano-tool';
 import { cleanVolcanoName, isVolcanoObservationStale, normalizeVolcanoName } from '@/lib/services/safety/kvert-vona';
 import { kfegsIsFresh } from '@/lib/services/safety/volcano-scales';
-import { APPROACH_TITLE_RE } from '@/lib/services/safety/seismic-parser';
+import { APPROACH_TITLE_RE } from '@/lib/safety/approach-title';
 import { lastIngestAt } from '@/lib/safety/ingest-run';
 import { latestSnapshotIso } from '@/lib/seo/live-page-jsonld';
 
@@ -33,7 +33,7 @@ export interface EnVolcano {
 export interface EnSafetyLive {
   /** `en` — запрет подходить к известному вулкану; null — заголовок только по-русски. Весь список null — не прочитался. */
   alerts: { ru: string; en: string | null }[] | null;
-  /** Сколько действующих предупреждений в список не вошло: чтение отдаёт первые восемь. */
+  /** Сколько действующих предупреждений в список не вошло: чтение отдаёт первые восемь и все запреты подходить к вулканам. */
   alertsMore: number;
   volcanoes: { items: EnVolcano[]; complete: boolean; kvertState: EnScaleState; surveyState: EnScaleState } | null;
   snapshotAt: string | null;
@@ -100,7 +100,9 @@ export async function loadEnSafetyLive(now: Date = new Date()): Promise<EnSafety
     lastIngestAt().catch(told('время приёма не прочитано')),
   ]);
   // Обе шкалы не прочитаны — сказать о вулканах нечего.
-  const titles = status?.feedTitles ?? null;
+  const feed = status?.feedTitles ?? null;
+  // Запрет подходить не должен теряться за пределом списка: он идёт сверх первых восьми.
+  const titles = feed && [...new Set([...feed, ...(status?.approachBans ?? [])])];
   const v = input && (input.kvert || input.kfegs) ? elevatedVolcanoes(input, now.getTime()) : null;
   return {
     alerts: titles?.map((ru) => ({ ru, en: enApproachBan(ru) })) ?? null,

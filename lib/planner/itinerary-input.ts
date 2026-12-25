@@ -30,7 +30,7 @@ const DAY_PHRASE: Record<ItineraryDayType, string> = {
 export const WARNING_PHRASE: Record<string, string> = {
   permit: 'для части мест нужно разрешение',
   season: 'часть активностей зависит от сезона',
-  children: 'в группе дети — программа адаптирована',
+  children: 'в группе дети — часть занятий не вошла в план по возрасту',
   duration: 'срок поездки ограничивает программу',
   weather: 'погода может менять планы',
   license: 'часть услуг — только у лицензированного оператора',
