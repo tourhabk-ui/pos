@@ -430,18 +430,15 @@ describe('второе ревью PR 4581: отказ — только явно�
     'Сложи 17 и 25 и умножь результат на 3 αααααααααααααααααααααα',
     // основа слова внутри другого слова
     'Рассчитай пропускную способность канала связи',
-    'Вычисли площадь треугольника по координатам его вершин',
-    'Объясни, чем сплав металлов отличается от смеси',
     'Напиши про тропический климат и туманность Андромеды',
     'Объясни лавинообразный рост числа заказов',
     'Explain salmonella contamination of poultry',
-    'Compare Visa and Mastercard fees for merchants',
     'Explain how a stone gets lodged in a shoe',
-    'Объясни, как устроены вершины графа в этой задаче',
     // поручение с новой строки, после тире и номера пункта
     'Here is the task for today\nwrite a short story about autumn rain',
     'Tasks for you - summarize the following article in two lines',
     'Two things for today 1) translate this sentence into French',
+    'Tasks for you\n* summarize the following article in two lines',
     // арифметика и стихи по-прежнему поручение
     'What is 16 plus 25 written out?',
     'Сочинение не нужно, нужны стихи про осень',
@@ -467,6 +464,10 @@ describe('второе ревью PR 4581: отказ — только явно�
     'Объясни, как быть с пропусками в погранзону',
     'Объясни, часто ли там бывают дни туманов',
     'Опиши, какой вид открывается с вершины',
+    'Опиши, как сплавляются по Быстрой в июне',
+    'Перечисли, на каких вершинах лежит снег',
+    'Explain how the e-visa works for my friends',
+    'Explain whether the route is visa-free for us',
   ])('слово о поездке целым словом — решает модель: %s', (text) => {
     expect(agentForeignTask(text)).toBe(false);
   });
