@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { Map, Package, Compass, ArrowRight } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { SupportCard } from '@/components/help/HelpArticleView';
+import { Header } from '@/components/layout/Header';
 import { HELP_ARTICLES, type HelpArticle } from '@/lib/help/content';
 
 export const metadata: Metadata = {
@@ -20,7 +21,8 @@ const ICONS: Record<HelpArticle['slug'], LucideIcon> = {
 
 export default function HelpPage() {
   return (
-    <div className="min-h-screen bg-[var(--bg-primary)]">
+    <div className="min-h-screen bg-[var(--bg-primary)] pt-16">
+      <Header />
       <div className="bg-[var(--bg-card)] border-b border-[var(--border)]">
         <div className={`${pageContainer('reading')} py-12 text-center`}>
           <h1 className="text-4xl font-bold text-[var(--text-primary)] mb-3" style={{ fontFamily: 'var(--font-playfair)' }}>

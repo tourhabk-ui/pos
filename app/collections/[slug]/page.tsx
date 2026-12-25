@@ -1,6 +1,7 @@
 import { notFound } from 'next/navigation';
 import type { Metadata } from 'next';
 import { CollectionDetailClient } from './_CollectionDetailClient';
+import { Header } from '@/components/layout/Header';
 import { defaultOgImages } from '@/lib/seo/og-image';
 import { brandedTitle, fitTitle } from '@/lib/seo/title-fit';
 import { metaDescription } from '@/lib/seo/meta-description';
@@ -77,5 +78,10 @@ export default async function CollectionDetailPage({ params }: Props) {
   const { slug } = await params;
   const col = await fetchCollection(slug);
   if (!col) notFound();
-  return <CollectionDetailClient collection={col} others={await otherCollections(slug)} />;
+  return (
+    <>
+      <Header />
+      <CollectionDetailClient collection={col} others={await otherCollections(slug)} />
+    </>
+  );
 }

@@ -3,7 +3,8 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { Mountain, Check, ArrowRight, Eye, EyeOff } from 'lucide-react';
+import { Header } from '@/components/layout/Header';
+import { Check, ArrowRight, Eye, EyeOff } from 'lucide-react';
 import { validatePassword, PASSWORD_RULE_HINT } from '@/lib/auth/password-rule';
 import { JOIN_PAGES } from '@/lib/partners/join-pages';
 import { OfferAcceptCheckbox } from '@/components/legal/OfferAcceptCheckbox';
@@ -104,7 +105,8 @@ export default function JoinClient({ routesLine }: { routesLine?: string | null 
 
   if (done) {
     return (
-      <div className="min-h-screen bg-[var(--bg-primary)] flex items-center justify-center p-4">
+      <div className="min-h-screen bg-[var(--bg-primary)] flex items-center justify-center p-4 pt-16">
+        <Header />
         <div className="text-center space-y-4">
           <div className="w-16 h-16 rounded-full flex items-center justify-center mx-auto"
             style={{ background: 'var(--success)' }}>
@@ -122,16 +124,13 @@ export default function JoinClient({ routesLine }: { routesLine?: string | null 
   }
 
   return (
-    <div className="min-h-screen bg-[var(--bg-primary)]">
+    <div className="min-h-screen bg-[var(--bg-primary)] pt-16">
+      <Header />
       <div className="max-w-5xl mx-auto px-4 py-12 grid lg:grid-cols-2 gap-12 items-start">
 
         {/* Left — value prop */}
         <div className="space-y-8">
           <div>
-            <Link href="/" className="inline-flex items-center gap-2 mb-8">
-              <Mountain className="w-6 h-6" style={{ color: 'var(--accent)' }} />
-              <span className="font-bold text-lg" style={{ color: 'var(--text-primary)' }}>Ведар</span>
-            </Link>
             <h1 className="text-4xl font-bold leading-tight" style={{ fontFamily: 'var(--font-playfair)', color: 'var(--text-primary)' }}>
               Разместите туры<br />
               <span style={{ color: 'var(--accent)' }}>на Камчатке</span>
@@ -184,8 +183,11 @@ export default function JoinClient({ routesLine }: { routesLine?: string | null 
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <label className={LBL}>Название компании / ваше имя</label>
+              <label htmlFor="join-name" className={LBL}>Название компании / ваше имя</label>
               <input
+                id="join-name"
+                name="name"
+                autoComplete="organization"
                 type="text"
                 value={form.name}
                 onChange={e => set('name', e.target.value)}
@@ -197,8 +199,11 @@ export default function JoinClient({ routesLine }: { routesLine?: string | null 
             </div>
 
             <div>
-              <label className={LBL}>Email</label>
+              <label htmlFor="join-email" className={LBL}>Email</label>
               <input
+                id="join-email"
+                name="email"
+                autoComplete="email"
                 type="email"
                 value={form.email}
                 onChange={e => set('email', e.target.value)}
@@ -209,9 +214,12 @@ export default function JoinClient({ routesLine }: { routesLine?: string | null 
             </div>
 
             <div>
-              <label className={LBL}>Пароль</label>
+              <label htmlFor="join-password" className={LBL}>Пароль</label>
               <div className="relative">
                 <input
+                  id="join-password"
+                  name="password"
+                  autoComplete="new-password"
                   type={showPwd ? 'text' : 'password'}
                   value={form.password}
                   onChange={e => set('password', e.target.value)}
@@ -223,6 +231,8 @@ export default function JoinClient({ routesLine }: { routesLine?: string | null 
                 <button
                   type="button"
                   onClick={() => setShowPwd(p => !p)}
+                  aria-label={showPwd ? 'Скрыть пароль' : 'Показать пароль'}
+                  aria-pressed={showPwd}
                   className="absolute right-3 top-1/2 -translate-y-1/2"
                   style={{ color: 'var(--text-muted)' }}
                 >
@@ -232,8 +242,11 @@ export default function JoinClient({ routesLine }: { routesLine?: string | null 
             </div>
 
             <div>
-              <label className={LBL}>Телефон <span style={{ color: 'var(--text-muted)' }}>(необязательно)</span></label>
+              <label htmlFor="join-phone" className={LBL}>Телефон <span style={{ color: 'var(--text-muted)' }}>(необязательно)</span></label>
               <input
+                id="join-phone"
+                name="phone"
+                autoComplete="tel"
                 type="tel"
                 value={form.phone}
                 onChange={e => set('phone', e.target.value)}
@@ -243,8 +256,11 @@ export default function JoinClient({ routesLine }: { routesLine?: string | null 
             </div>
 
             <div>
-              <label className={LBL}>Telegram <span style={{ color: 'var(--text-muted)' }}>(необязательно)</span></label>
+              <label htmlFor="join-telegram" className={LBL}>Telegram <span style={{ color: 'var(--text-muted)' }}>(необязательно)</span></label>
               <input
+                id="join-telegram"
+                name="telegram"
+                autoComplete="username"
                 type="text"
                 value={form.telegram}
                 onChange={e => set('telegram', e.target.value)}
