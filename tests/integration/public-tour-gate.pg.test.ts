@@ -2094,6 +2094,83 @@ withPg('витрина туров: снятый тур не в плане и н�
       expect(keep.state === 'ok' && keep.offers.map((o) => o.slug)).toEqual(['tp-dup-tour']);
     });
 
+    // ── 25.12, #4588: место из программы тура (миграция 1578) ───────────────
+    describe('место из программы тура (operator_tour_places, 1578)', () => {
+      const TOP16 = { tolbachik: 'vulkan-tolbachik', camel: 'ekstruziya-verblyud', bay: 'avachinskaya-buhta', forest: 'mertvyj-les' };
+      const sql1578 = readFileSync(join(process.cwd(), 'migrations', '1578_operator_tour_places.sql'), 'utf8');
+      const setCamel = (published: boolean) => pool.query(
+        `UPDATE operator_tours SET is_published = $1
+          WHERE slug IN ('zaporozhets-avachinskiy-pereval-verblyud', 'zaporozhets-verblyud-plyazh')`, [published]);
+      const slugsAt = async (placeId: string) => {
+        const { loadPlaceTours, goesToPlace } = await import('@/lib/places/place-tours');
+        const r = await loadPlaceTours(placeId);
+        if (r.state === 'failed') throw new Error('туры места не прочитаны');
+        return r.state === 'ok' ? r.offers.filter(goesToPlace).map((o) => o.slug).sort() : [];
+      };
+
+      beforeAll(async () => {
+        for (const slug of Object.values(TOP16)) {
+          await pool.query(
+            `INSERT INTO places (id, ark_id, name, slug, lat, lng, is_visible, location_type)
+             VALUES ($1::text, gen_random_uuid(), $1::text, $1::text, 55.1, 160.1, TRUE, 'volcano')`,
+            [slug],
+          );
+        }
+        // Миграция 1338 заводит туры к Верблюду черновиками; на проде они на витрине (сверено 25.12).
+        await setCamel(true);
+      });
+      afterAll(async () => { await setCamel(false); });
+
+      it('туры встают на четыре карточки; главное место тура не меняется; повтор ничего не добавляет', async () => {
+        const main = async () => (await pool.query(
+          `SELECT slug, main_place_id, main_place_source, route_id FROM operator_tours ORDER BY id`,
+        )).rows;
+        const before = await main();
+        await pool.query(sql1578);
+        await pool.query(sql1578);
+        expect(await main()).toEqual(before);
+        expect((await pool.query(`SELECT COUNT(*)::int AS n FROM operator_tour_places`)).rows[0].n).toBe(16);
+        const tolbachik = [
+          'mestechko-tolbachik-standard', 'mestechko-vertolet-tolbachik', 'volcanoesland-ploskiy-tolbachik',
+          'volcanoesland-treking-vokrug-ploskogo-tolbachika', 'zaporozhets-tolbachik-4-dnya',
+        ];
+        expect(await slugsAt(TOP16.tolbachik)).toEqual(tolbachik);
+        expect(await slugsAt(TOP16.forest)).toEqual([...tolbachik, 'volcanoesland-treking-podnozhie-klyuchevskoy'].sort());
+        expect(await slugsAt(TOP16.camel)).toEqual([
+          'mestechko-avachinskiy-pereval', 'zaporozhets-avachinskiy-pereval-verblyud', 'zaporozhets-verblyud-plyazh',
+        ]);
+        expect(await slugsAt(TOP16.bay)).toEqual([
+          'lagexp-obljot-avachinskoj-bukhty-i-avachinskogo-vulkana-timonovskie-istochniki',
+          'volcanoesland-kurilskoe-ozero-dolina-geyzerov-gorelyy-avacha',
+        ]);
+      });
+
+      it('снятый тур на карточку места по программе не попадает', async () => {
+        await pool.query(`UPDATE operator_tours SET is_published = FALSE WHERE slug = 'zaporozhets-verblyud-plyazh'`);
+        try {
+          expect(await slugsAt(TOP16.camel)).not.toContain('zaporozhets-verblyud-plyazh');
+        } finally {
+          await pool.query(`UPDATE operator_tours SET is_published = TRUE WHERE slug = 'zaporozhets-verblyud-plyazh'`);
+        }
+      });
+
+      it('слияние мест: программа тура едет к оставшемуся месту, общий тур не двоится', async () => {
+        const { carryTourMainPlace } = await import('@/lib/places/merge-carry');
+        const client = await pool.connect();
+        try {
+          await client.query('BEGIN');
+          await carryTourMainPlace(client, TOP16.tolbachik, TOP16.forest);
+          const left = await client.query<{ place_id: string; n: number }>(
+            `SELECT place_id, COUNT(*)::int AS n FROM operator_tour_places
+              WHERE place_id = ANY($1::text[]) GROUP BY place_id`, [[TOP16.tolbachik, TOP16.forest]]);
+          expect(left.rows).toEqual([{ place_id: TOP16.tolbachik, n: 6 }]);
+        } finally {
+          await client.query('ROLLBACK');
+          client.release();
+        }
+      });
+    });
+
     // ── 29.10, «1в 2б 3 да»: выбор тура по названию и «ещё N» на карточке ───
     it('резолвер на схеме прода: туры двух компаний — неоднозначно, место у кандидатов, ссылка на туры места', async () => {
       const B = 'b1100000-0000-4000-8000-0000000000b2';

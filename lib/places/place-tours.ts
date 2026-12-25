@@ -21,13 +21,17 @@
  *     пишется в лог с SQLSTATE и НЕ роняет карточку места: «туры не
  *     загрузились» — одна строка на карточке, а не 500 вместо места.
  *
- * Связи «тур → место» две, обе явные (аудит 15.10, TOUR-PLACE):
+ * Связи «тур → место» три, все явные (аудит 15.10, TOUR-PLACE; 25.12, #4588):
  *   - маршрут тура проходит через место (route_waypoints → kamchatka_routes →
  *     operator_tours.route_id), род связи не «рядом»;
  *   - место названо главным местом тура (operator_tours.main_place_id,
  *     миграции 1286 и 1344, выбор оператора или администратора).
+ *   - место есть в программе тура (operator_tour_places, 1578) — добавочная
+ *     связь: главное место у тура одно, а бывает он в нескольких. Выдаётся
+ *     родом `waypoint`: тур идёт через место, как и по точке пути маршрута.
  * Туры через несколько мест (облёты, многодневные по районам) главного места
- * не имеют и сюда не попадают — это называется на карточке словами.
+ * не имеют и попадают сюда, только если место записано в их программе, — что
+ * список неполон, карточка говорит словами.
  *
  * Только сервер. Сторожа: tests/unit/place-tours-offers.test.tsx (рендер),
  * tests/integration/public-tour-gate.pg.test.ts (отбор на PostgreSQL).
@@ -116,6 +120,11 @@ export function placeTourLinksSql(placeId: string): string {
       SELECT ot_m.id, 'main_place'
         FROM operator_tours ot_m
        WHERE ot_m.main_place_id = ${placeId}
+      UNION ALL
+      -- Место в программе тура (1578): тур через него идёт, главное место другое.
+      SELECT otp.tour_id, 'waypoint'
+        FROM operator_tour_places otp
+       WHERE otp.place_id = ${placeId}
     )`;
 }
 
@@ -213,7 +222,7 @@ export async function loadPlaceTours(placePk: string, opts?: { now?: Date }): Pr
 
 // ── Тур на «туры к месту» (агент и карточка тура) ───────────────────────
 
-/** Связь «тур идёт к этому месту»: главное место или точка пути маршрута. */
+/** Связь «тур идёт к этому месту»: главное место, точка пути маршрута или место из программы тура. */
 export function goesToPlace(o: Pick<PlaceTourOffer, 'linkKind'>): boolean {
   return o.linkKind === 'main_place' || o.linkKind === 'waypoint';
 }
@@ -336,7 +345,7 @@ export function offerLinesForAgent(placeName: string, r: PlaceToursResult, base:
       : `К месту «${placeName}» туров со связью «к этому месту» нет. По маршрутам, связанным с местом (проходит ли тур через само место — не размечено). ${OFFER_ORDER_NOTE_AGENT}`);
     out.push(...listOf(unmarked));
   }
-  out.push('Туры, которые проходят через несколько мест (облёты, многодневные), здесь не перечислены.');
+  out.push('Туры, которые проходят через несколько мест (облёты, многодневные), здесь перечислены не все.');
   return out;
 }
 
