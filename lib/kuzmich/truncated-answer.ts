@@ -20,32 +20,13 @@
  * Чистый модуль. Сторож: tests/unit/kuzmich-truncated-answer.test.ts.
  */
 
+import { answerLanguage } from '@/lib/kuzmich/answer-language';
+
 export const TRUNCATED_NOTE = {
   ru: 'Ответ получился длиннее, чем помещается: часть текста не вошла. Спросите о нужной части отдельно — отвечу подробнее.',
   en: 'The answer was longer than fits, so part of the text is missing. Ask about the part you need and I will answer in more detail.',
   zh: '回答超出长度限制，部分内容未能显示。请单独询问您需要的部分，我会详细回答。',
 } as const;
-
-type Lang = keyof typeof TRUNCATED_NOTE;
-
-// Иероглиф — слово или его половина, буква — пятая часть слова: без веса один абзац
-// по-китайски проиграл бы одному русскому названию тура.
-const HAN_WEIGHT = 3;
-
-/**
- * Язык строки — по письменности, которой в ответе больше. Названия в кавычках и адреса ссылок не считаются:
- * длинное русское название тура в английском ответе языка не меняет (ревью PR #4572). Вопрос человека не судится:
- * к нему бывает приклеено русское описание снимка, а «ok» в русском разговоре — не английский.
- */
-function noteLanguage(answer: string): Lang {
-  const text = answer.replace(/https?:\/\/\S+/g, ' ').replace(/«[^»\n]*»|“[^”\n]*”|"[^"\n]*"/g, ' ');
-  const count = (re: RegExp) => text.match(re)?.length ?? 0;
-  const han = count(/[\u4e00-\u9fff]/g) * HAN_WEIGHT;
-  const cyr = count(/[а-яё]/gi);
-  const lat = count(/[a-z]/gi);
-  if (han > cyr && han > lat) return 'zh';
-  return lat > cyr ? 'en' : 'ru';
-}
 
 // Конец фразы: знак, за ним пробел, перевод строки или конец; закрывающие кавычка, скобка и звёздочки — часть фразы.
 // Точка внутри числа («15.000») и сокращения без пробела («т.е.») концом не считаются: после них нет пробела.
@@ -74,7 +55,7 @@ export function cutTruncatedAnswer(text: string): { kept: string; note: string }
   let kept = text.slice(0, Math.max(0, lastCompleteEnd(text))).trimEnd();
   // Незакрытое выделение осталось бы звёздочками в тексте.
   if ((kept.match(/\*\*/g)?.length ?? 0) % 2 === 1) kept = kept.replace(/\*\*(?![\s\S]*\*\*)/, '');
-  return { kept, note: TRUNCATED_NOTE[noteLanguage(text)] };
+  return { kept, note: TRUNCATED_NOTE[answerLanguage(text)] };
 }
 
 /** Оборванный ответ: законченная часть и строка о том, что он оборван. */

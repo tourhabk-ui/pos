@@ -17,6 +17,7 @@ import {
   UNIT_CAVEAT_RE, type TourLine,
 } from '@/lib/agents/eval/commercial-checks';
 import { priceWithUnitWords } from '@/lib/tours/price-label';
+import { answerLanguage, type AnswerLang } from '@/lib/kuzmich/answer-language';
 import { CATALOG_AS_SUBSTITUTE } from '@/lib/kuzmich/tour-filter';
 
 /** Больше — это не список места, а каталог: дописывать не нужно. */
@@ -32,37 +33,168 @@ const OVER_BUDGET_RE = /дороже|выше бюджет|выше вашего
 const fmt = (n: number) => n.toLocaleString('ru-RU').replace(/\u00a0/g, ' ');
 
 /**
+ * Слова блоков на языке ответа (слово владельца 25.12 «оба», пункт 4 отчёта по
+ * выгрузкам 19–25.12): на английский и китайский ответ блок шёл русским.
+ * Названия туров и компаний не переводятся — это имена из каталога.
+ */
+const TEXT = {
+  ru: {
+    more: 'Ещё по запросу на платформе:',
+    who: 'Кто проводит:',
+    over: (b: string) => `Дороже бюджета ${b} ₽:`,
+    notPerPerson: (b: string) => `Цена не за человека — с бюджетом ${b} ₽ напрямую не сравнить:`,
+    closing: 'Цены — ориентир из каталога, места и даты подтверждает оператор.',
+    units: null,
+    unitUnknown: '',
+    groupUpTo: (n: number, each: string) => `цена за группу до ${n} чел.${each}`,
+    eachOfFull: (sum: string) => `, при полной группе ≈ ${sum} ₽/чел.`,
+    group: 'цена за группу, уточните у оператора',
+    perDayOver: 'цена с человека за день, дороже бюджета уже за один день',
+    perDay: 'цена с человека за день, итог зависит от числа дней — уточните у оператора',
+    unknown: 'за что цена, не указано — уточните у оператора',
+  },
+  en: {
+    more: 'More on the platform for this request:',
+    who: 'Operated by:',
+    over: (b: string) => `Above the ${b} ₽ budget:`,
+    notPerPerson: (b: string) => `Price is not per person — it cannot be compared directly with the ${b} ₽ budget:`,
+    closing: 'Prices are a guide from the catalogue; the operator will confirm seats and dates.',
+    units: { per_person: 'per person', per_tour: 'per group', per_day_per_person: 'per person per day' } as Record<string, string>,
+    unitUnknown: 'what the price covers is not recorded',
+    // «people» после числа обязательно: голое «up to 14» сверка цен читает как предел цены и вырезает строку.
+    groupUpTo: (n: number, each: string) => `price per group of up to ${n} people${each}`,
+    eachOfFull: (sum: string) => `, about ${sum} ₽ per person with a full group`,
+    group: 'price per group, check with the operator',
+    perDayOver: 'price per person per day, above the budget for a single day already',
+    perDay: 'price per person per day, the total depends on the number of days — check with the operator',
+    unknown: 'what the price covers is not stated — check with the operator',
+  },
+  zh: {
+    more: '平台上符合该请求的其他线路：',
+    who: '承办方：',
+    over: (b: string) => `超出预算 ${b} ₽：`,
+    notPerPerson: (b: string) => `价格不是按人计算，无法与 ${b} ₽ 的预算直接比较：`,
+    closing: '价格为目录参考价，名额和日期由运营商确认。',
+    units: { per_person: '每人', per_tour: '每团', per_day_per_person: '每人每天' } as Record<string, string>,
+    unitUnknown: '计价单位未记录',
+    groupUpTo: (n: number, each: string) => `每团价格，最多 ${n} 人${each}`,
+    eachOfFull: (sum: string) => `，满团时约 ${sum} ₽/人`,
+    group: '每团价格，请向运营商确认',
+    perDayOver: '每人每天的价格，一天就已超出预算',
+    perDay: '每人每天的价格，总价取决于天数——请向运营商确认',
+    unknown: '计价单位未注明——请向运营商确认',
+  },
+} as const;
+
+/**
  * Цена тура одной строкой проекта (#3487): «60 000 ₽ за человека», «165 000 ₽
  * за группу». До 01.12 дописка печатала прежнее «от 60 000 ₽/чел.» — с «от»,
- * которого у оператора нет (#3494).
+ * которого у оператора нет (#3494). На другом языке сумма та же, слова единицы
+ * — из словаря языка; единица не записана — так и сказано.
  */
-function priceWords(t: TourLine): string {
+function priceWords(t: TourLine, lang: AnswerLang): string {
   if (t.price === null) return '';
   const unit = t.unit === 'unknown' || t.unit === null ? null : t.unit;
+  const units = TEXT[lang].units;
+  if (units) return `, ${fmt(t.price)} ₽ ${unit && units[unit] ? units[unit] : `— ${TEXT[lang].unitUnknown}`}`;
   const said = priceWithUnitWords(t.price, unit);
   return said ? `, ${said.replace(/\u00a0/g, ' ')}` : '';
 }
 
 /** Что значит цена не за человека. Размер группы — только из строки каталога
  *  (мест в туре, слово владельца 03.11); нет его — без пересчёта. */
-export function unitCaveat(t: TourLine, budget: number): string {
+export function unitCaveat(t: TourLine, budget: number, lang: AnswerLang = 'ru'): string {
+  const text = TEXT[lang];
   if (t.unit === 'per_tour') {
     if (t.groupMax && t.groupMax > 0 && t.price !== null) {
-      const each = t.groupMax > 1 ? `, при полной группе ≈ ${fmt(Math.round(t.price / t.groupMax))} ₽/чел.` : '';
-      return `цена за группу до ${t.groupMax} чел.${each}`;
+      const each = t.groupMax > 1 ? text.eachOfFull(fmt(Math.round(t.price / t.groupMax))) : '';
+      return text.groupUpTo(t.groupMax, each);
     }
-    return 'цена за группу, уточните у оператора';
+    return text.group;
   }
   if (t.unit === 'per_day_per_person') {
-    return t.price !== null && t.price > budget
-      ? 'цена с человека за день, дороже бюджета уже за один день'
-      : 'цена с человека за день, итог зависит от числа дней — уточните у оператора';
+    return t.price !== null && t.price > budget ? text.perDayOver : text.perDay;
   }
-  return 'за что цена, не указано — уточните у оператора';
+  return text.unknown;
 }
 
-function line(t: TourLine, bare = false): string {
-  const price = bare && t.price !== null ? `, ${fmt(t.price)} ₽` : priceWords(t);
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Ответ без названий туров и компаний каталога — для определения языка. Имя
+ * убирается целым словом и без учёта регистра: короткое название не вырезает
+ * буквы из середины чужого слова.
+ */
+function withoutCatalogNames(answer: string, tours: readonly TourLine[]): string {
+  let text = answer;
+  const names = new Set<string>();
+  for (const t of tours) {
+    if (t.title) names.add(t.title);
+    if (t.operator) names.add(t.operator);
+  }
+  // Длинные имена первыми: короткое имя не должно разрезать длинное.
+  for (const name of [...names].sort((x, y) => y.length - x.length)) {
+    text = text.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(name)}(?![\\p{L}\\p{N}])`, 'giu'), ' ');
+  }
+  return text;
+}
+
+/** Сколько букв другого языка должно остаться без имён каталога, чтобы поверить им при русском вопросе. */
+const OTHER_LANG_MIN_LATIN = 20;
+const OTHER_LANG_MIN_HAN = 6;
+/** Столько русских слов в вопросе — и вопрос русский. */
+const RU_QUESTION_MIN_WORDS = 2;
+
+/**
+ * Вопрос русский: в нём два русских слова и больше, и хотя бы одно — со
+ * строчной буквы. Два названия с заглавной («Вулканы Камчатки», «Толбачик»)
+ * в английском вопросе русским его не делают.
+ */
+function russianQuestion(question: string): boolean {
+  const words = question.match(/[А-ЯЁа-яё]+/g) ?? [];
+  return words.length >= RU_QUESTION_MIN_WORDS && words.some((w) => /^[а-яё]/.test(w));
+}
+
+/**
+ * Язык блока. В коротком английском ответе русских букв в названиях туров и
+ * компаний больше, чем английских в остальном тексте, поэтому имена каталога
+ * не считаются. Ответ, который с именами читается русским, признаётся другим
+ * языком, когда и вопрос задан не по-русски; при русском вопросе — только если
+ * без имён в ответе осталось довольно букв этого языка: иначе короткий русский
+ * ответ с «GPS» и «WhatsApp» получил бы английский блок.
+ */
+function blockLanguage(answer: string, question: string, tours: readonly TourLine[]): AnswerLang {
+  const raw = answerLanguage(answer);
+  if (raw !== 'ru') return raw;
+  const bare = withoutCatalogNames(answer, tours);
+  const stripped = answerLanguage(bare);
+  // Вопрос русский, когда в нём два русских слова и больше: одно место, названное кириллицей в английском вопросе,
+  // русским его не делает, а русский вопрос с «Tolbachik» и «WhatsApp» остаётся русским.
+  if (!russianQuestion(question)) return stripped;
+  const prose = bare.replace(/https?:\/\/\S+/g, ' ').replace(/«[^»\n]*»|“[^”\n]*”|"[^"\n]*"/g, ' ');
+  const count = (re: RegExp) => prose.match(re)?.length ?? 0;
+  if (stripped === 'en') return count(/[a-z]/gi) >= OTHER_LANG_MIN_LATIN ? 'en' : 'ru';
+  if (stripped === 'zh') return count(/[\u4e00-\u9fff]/g) >= OTHER_LANG_MIN_HAN ? 'zh' : 'ru';
+  return 'ru';
+}
+
+/**
+ * Заголовки блока с бюджетом из вопроса — на всех языках. Сумму в них назвал
+ * сам человек, в выводе инструментов её нет, и сверка цен без этого списка
+ * вырезала её из заголовка (ревью PR 4583: «Above the budget — цену не
+ * подтверждаю…»). Сторож ответа сверяет строку с этим списком целиком.
+ */
+export function budgetHeadingLines(question: string): string[] {
+  const budget = budgetOf(question);
+  if (budget === null) return [];
+  const b = fmt(budget);
+  const lines = [`В бюджет ${b} ₽ на платформе есть:`];
+  for (const lang of ['ru', 'en', 'zh'] as const) lines.push(TEXT[lang].over(b), TEXT[lang].notPerPerson(b));
+  return lines;
+}
+
+function line(t: TourLine, lang: AnswerLang, bare = false): string {
+  const price = bare && t.price !== null ? `, ${fmt(t.price)} ₽` : priceWords(t, lang);
   return `- «${t.title}»${t.operator ? ` — ${t.operator}` : ''}${price}`;
 }
 
@@ -118,8 +250,22 @@ function withoutDenial(body: string): { before: string; kept: string; after: str
  * на Толбачик дешевле 70 000» бюджета не давал, и тур за 60 000 не попадал в
  * поправку к «дешевле 70 000 нет».
  */
+/** Русские слова бюджета — как до 25.12. */
+const BUDGET_RU_RE = /(?:^|[^а-яё])до |бюджет|не дороже|дешевле|не больше|не более|не выше|в пределах|уложиться/i;
+/** По-английски и по-китайски бюджет называют прямо: budget, cheaper than, 预算. */
+const BUDGET_NAMED_RE = /\bbudget|cheaper than|预算|預算/i;
+/**
+ * Слова предела — under, up to, within, 以内 — стоят и у года, и у высоты
+ * («volcanoes under 3000 m», «2026 年以内»). Бюджетом они становятся только
+ * рядом с названной валютой.
+ */
+const LIMIT_WORD_RE = /\bunder\b|\bup to\b|\bwithin\b|\bbelow\b|less than|not? more than|以内|以內|不超过|不超過|低于|低於/i;
+const CURRENCY_RE = /₽|\brub(?:les?|\.)?(?![a-z])|\brur\b|руб|卢布|盧布/i;
+
 export function budgetOf(question: string): number | null {
-  if (!/(?:^|[^а-яё])до |бюджет|не дороже|дешевле|не больше|не более|не выше|в пределах|уложиться/i.test(question)) return null;
+  const named = BUDGET_RU_RE.test(question) || BUDGET_NAMED_RE.test(question)
+    || (LIMIT_WORD_RE.test(question) && CURRENCY_RE.test(question));
+  if (!named) return null;
   const nums = questionNumbers(question).filter((n) => n >= 1000);
   return nums.length > 0 ? Math.max(...nums) : null;
 }
@@ -336,6 +482,10 @@ export function completeTourList(answer: string, question: string, calls: readon
     ? []
     : namedAll.filter((t) => t.operator && !mentionsOperator(answer, t.operator) && !seen.has(t.id) && seen.add(t.id));
   const over = budget === null ? [] : namedAll.filter((t) => t.unit === 'per_person' && t.price !== null && t.price > budget);
+  // Язык блоков — язык самого ответа модели, до дописок. Ложное «туров нет»
+  // узнаётся только по-русски: раз оно найдено, ответ русский, и блок тоже.
+  const lang = denied.length > 0 ? 'ru' : blockLanguage(answer, question, [...uni.values(), ...parseTourLines(catalogText)]);
+  const text = TEXT[lang];
   const parts: string[] = [];
   // Ложное «туров нет» (#3494, 01.12): до этого правило дописывало «Поправка:
   // по запросу на платформе туры есть» в конец, и ответ спорил сам с собой —
@@ -344,19 +494,21 @@ export function completeTourList(answer: string, question: string, calls: readon
   // и верный список встаёт на его место: что идёт до него, остаётся первым.
   let body = answer;
   if (denied.length > 0 && !partial) {
+    // Только по-русски: ложное «туров нет» узнаётся в русском ответе (deniesTours),
+    // у ответа на другом языке этой ветки нет.
     const head = budget === null
       ? 'По запросу на платформе туры есть:'
-      : `В бюджет ${fmt(budget)} ₽ на платформе есть:`;
-    const block = `${head}\n${denied.map((t) => line(t)).join('\n')}`;
+      : budgetHeadingLines(question)[0];
+    const block = `${head}\n${denied.map((t) => line(t, lang)).join('\n')}`;
     const cut = withoutDenial(body);
     body = cut
       ? [cut.before.trimEnd(), cut.kept, block, cut.after.trimStart()].filter((x) => x !== '').join('\n\n').trimEnd()
       : `${block}\n\n${body}`;
   }
-  if (missing.length > 0) parts.push(`Ещё по запросу на платформе:\n${missing.map((t) => line(t)).join('\n')}`);
-  if (noCompany.length > 0) parts.push(`Кто проводит:\n${noCompany.map((t) => `- «${t.title}» — ${t.operator}`).join('\n')}`);
+  if (missing.length > 0) parts.push(`${text.more}\n${missing.map((t) => line(t, lang)).join('\n')}`);
+  if (noCompany.length > 0) parts.push(`${text.who}\n${noCompany.map((t) => `- «${t.title}» — ${t.operator}`).join('\n')}`);
   if (over.length > 0 && !OVER_BUDGET_RE.test(answer)) {
-    parts.push(`Дороже бюджета ${fmt(budget as number)} ₽:\n${over.map((t) => line(t)).join('\n')}`);
+    parts.push(`${text.over(fmt(budget as number))}\n${over.map((t) => line(t, lang)).join('\n')}`);
   }
   // Цена не за человека (02.11, эвал budget-fish-20k): у рыбалки «₽/группа»
   // и «₽/чел. в день». Размер группы — из строки get_tours («за группу до N чел.»,
@@ -366,12 +518,12 @@ export function completeTourList(answer: string, question: string, calls: readon
     const nonComparable = [...ref, ...namedAll].filter((t) =>
       t.price !== null && t.unit !== 'per_person' && !ids.has(t.id) && ids.add(t.id));
     if (nonComparable.length > 0) {
-      parts.push(`Цена не за человека — с бюджетом ${fmt(budget)} ₽ напрямую не сравнить:\n${nonComparable.map((t) => `${line(t, t.unit === null || t.unit === 'unknown')} — ${unitCaveat(t, budget)}`).join('\n')}`);
+      parts.push(`${text.notPerPerson(fmt(budget))}\n${nonComparable.map((t) => `${line(t, lang, t.unit === null || t.unit === 'unknown')} — ${unitCaveat(t, budget, lang)}`).join('\n')}`);
     }
   }
   if (parts.length === 0 && body === answer) return answer;
   const tail = parts.length > 0 ? `\n\n${parts.join('\n\n')}` : '';
-  return `${body.trimEnd()}${tail}\nЦены — ориентир из каталога, места и даты подтверждает оператор.`;
+  return `${body.trimEnd()}${tail}\n${text.closing}`;
 }
 
 /**

@@ -41,6 +41,7 @@ import type { ToolRun } from '@/lib/agents/eval/grounding';
 import type { OfferTour } from '@/lib/kuzmich/offer-scope';
 import { fixWrongZhPlaceNames, type ZhNameFix } from '@/lib/zh/place-names';
 import { guardOfferClaims, OFFER_HONEST_LINE } from '@/lib/kuzmich/offer-claim-guard';
+import { budgetHeadingLines } from '@/lib/kuzmich/tour-list-complete';
 import { fixBrandName, isNonTravelQuestion } from '@/lib/kuzmich/agent-off-topic';
 
 /** Где прозвучал ответ. Имя идёт в лог и в журнал проверок безопасности. */
@@ -130,6 +131,26 @@ export function shownZhNameCorrection(fixed: ZhNameFix['fixed']): string {
   return fixed.map((f) => `更正：上文的“${f.wrong}”应为“${f.right}”。`).join('\n');
 }
 
+/**
+ * Строки ответа, слово в слово равные заголовку блока туров с бюджетом из
+ * вопроса (`budgetHeadingLines`), на время сверки цен заменяются меткой без
+ * цифр и возвращаются после неё. Равенство — всей строки: фраза модели с той
+ * же суммой внутри предложения судится как раньше.
+ */
+function shieldBudgetHeadings(answer: string, question: string): { text: string; restore: (text: string) => string } {
+  const headings = new Set(budgetHeadingLines(question));
+  if (headings.size === 0) return { text: answer, restore: (text) => text };
+  const kept: string[] = [];
+  const mark = (at: number) => `\uE000${String.fromCharCode(0x61 + at)}\uE000`;
+  // Метка из области частного пользования в ответе модели — не наша: убираем, чтобы её нельзя было подсунуть.
+  const text = answer.replace(/\uE000/g, '').split('\n').map((line) => {
+    if (!headings.has(line.trim()) || kept.length >= 26) return line;
+    kept.push(line);
+    return mark(kept.length - 1);
+  }).join('\n');
+  return { text, restore: (out) => kept.reduce((acc, line, at) => acc.split(mark(at)).join(line), out) };
+}
+
 /** Ответ ещё не показан: правим целиком, в порядке названия мест → расстояния → безопасность → доставка → ненайденный вид → SOS. */
 export function finishKuzmichAnswer(raw: FinishInput): FinishedAnswer {
   // Ошибочное китайское название места (库页湖 вместо 库里尔湖) — первым: это
@@ -152,7 +173,10 @@ export function finishKuzmichAnswer(raw: FinishInput): FinishedAnswer {
   // Выдуманный «сбой базы» вместо штатной заявки (снимок CTO 31.10).
   const outage = guardOutageClaims(delivery.text);
   if (outage.removed.length > 0) console.error('[kuzmich-outage-claim-guard] выдуманный сбой вместо заявки', { surface: input.surface, removed: outage.removed });
-  const offer = guardOfferClaims(outage.text, input.toolRuns, input.offerTours ?? null);
+  // Заголовок блока туров с бюджетом из вопроса сверка цен не судит: сумму в нём назвал сам человек.
+  const shielded = shieldBudgetHeadings(outage.text, input.question);
+  const guarded = guardOfferClaims(shielded.text, input.toolRuns, input.offerTours ?? null);
+  const offer = { text: shielded.restore(guarded.text), removed: guarded.removed };
   if (offer.removed.length > 0) console.error('[kuzmich-offer-claim-guard] цена, места или статус маршрута без вывода инструмента', { surface: input.surface, removed: offer.removed });
   // Каталог сказал «такого вида нет», а ответ о нём молчит (#3955, п. 2) —
   // та же строка, что получает агент по MCP, из вывода get_tours этого хода.
@@ -232,7 +256,8 @@ export function correctShownAnswer(input: Omit<FinishInput, 'sos'>): ShownCorrec
     notes.push(safety.text.slice(banned.text.length).trim());
   }
   if (delivery.verdict === 'unbacked') notes.push(DELIVERY_HONEST_LINE);
-  const offer = guardOfferClaims(input.answer, input.toolRuns);
+  // Заголовок блока туров с бюджетом из вопроса — не утверждение о цене (как в finishKuzmichAnswer).
+  const offer = guardOfferClaims(shieldBudgetHeadings(input.answer, input.question).text, input.toolRuns);
   if (offer.removed.length > 0) notes.push(OFFER_HONEST_LINE);
   // Строка о ненайденном виде — русская, как и в finishKuzmichAnswer: в ответ
   // на другом языке её не дописываем (Bugbot, PR 4275).
