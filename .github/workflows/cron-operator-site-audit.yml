@@ -25,7 +25,9 @@ permissions:
 jobs:
   audit:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Три запроса по 300 с (проверка сайтов, сверка сайтов, каналы) и шаги задач:
+    # в прежние 15 минут они не помещаются, и последним обрывался бы шаг задач по каналам.
+    timeout-minutes: 25
     steps:
       # Скрипт задач берётся из репозитория.
       - uses: actions/checkout@v7

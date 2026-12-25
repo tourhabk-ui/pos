@@ -105,7 +105,7 @@ describe('workflow зовёт скрипт на ответе наблюдени�
 // находит заведённую им задачу по той же метке.
 describe('каналы партнёров: свой шаг, та же задача', () => {
   const wf = load(readFileSync('.github/workflows/cron-operator-site-audit.yml', 'utf8')) as {
-    jobs: { audit: { steps: Array<{ id?: string; name?: string; if?: string; run?: string }> } };
+    jobs: { audit: { 'timeout-minutes'?: number; steps: Array<{ id?: string; name?: string; if?: string; run?: string }> } };
   };
   const steps = wf.jobs.audit.steps;
   const channels = steps.find((s) => s.id === 'channels');
@@ -119,6 +119,14 @@ describe('каналы партнёров: свой шаг, та же задач
     expect(channels?.run).toMatch(/jq -c '\{read, events, deferred/);
     // Отказ сверки сайтов чтение каналов не отменяет.
     expect(channels?.if).toBe('always()');
+  });
+
+  it('времени задания хватает на все запросы прогона и шаги задач после них (Bugbot #4582)', () => {
+    const waits = steps.flatMap((s) => [...(s.run ?? '').matchAll(/--max-time (\d+)/g)].map((m) => Number(m[1])));
+    expect(waits.length).toBeGreaterThanOrEqual(3);
+    const total = waits.reduce((a, b) => a + b, 0);
+    // Запас — на checkout и два шага задач в GitHub.
+    expect((wf.jobs.audit['timeout-minutes'] ?? 0) * 60).toBeGreaterThanOrEqual(total + 300);
   });
 
   it('задачи по каналам — после задач по сайтам и только при прочитанных каналах', () => {

@@ -200,6 +200,23 @@ async function readChannel(ch: WatchedChannel, now: Date): Promise<ChannelRead> 
   };
 }
 
+/** Отказ чтения канала — строкой журнала; исход считается по двум прошлым чтениям. */
+async function recordFailedRead(ch: WatchedChannel, failure: string): Promise<ChannelEvent> {
+  const history = await pool.query<{ outcome: string }>(
+    `SELECT outcome FROM partner_channel_reads WHERE channel = $1 ORDER BY checked_at DESC, id DESC LIMIT 2`,
+    [ch.channel],
+  );
+  const prev = history.rows[0] ? { ok: history.rows[0].outcome === 'ok' } : null;
+  const prev2 = history.rows[1] ? { ok: history.rows[1].outcome === 'ok' } : null;
+  const event = channelEvent({ ok: false, loud: 0, firstOk: false }, prev, prev2);
+  await pool.query(
+    `INSERT INTO partner_channel_reads (partner_id, channel, outcome, failure, event)
+     VALUES ($1::uuid, $2, 'failed', $3, $4)`,
+    [ch.partnerId, ch.channel, failure, event],
+  );
+  return event;
+}
+
 /**
  * Прогон. `sleep`, `now` и `clock` подменяются в сторожах; сеть — подменой
  * `fetchTelegramPreview`.
@@ -231,11 +248,25 @@ export async function runChannelWatch(
       if (read.loudIds.length > 0) loudByChannel.set(ch.channel, read.loudIds);
       out.push({ channel: ch.channel, partner: ch.partnerName, event: read.report.event, via: read.via, posts: read.report.posts.length, failure: read.report.failure });
     } catch (err) {
-      // База отказала на этом канале: остальные читаются, а этот назван «не прочитан».
+      // Отказ на этом канале: остальные читаются, а этот назван «не прочитан».
       const code = (err as { code?: string }).code;
       const failure = `журнал не записан: ${code ? `SQLSTATE ${code}` : (err instanceof Error ? err.message.slice(0, 120) : 'отказ')}`;
       console.error(`[partner-channel-watch] канал ${ch.channel}: ${failure}`);
-      out.push({ channel: ch.channel, partner: ch.partnerName, event: 'failed', via: null, posts: 0, failure });
+      // Отказ пишется в журнал чтений тем же счётом, что непрочитанная лента:
+      // второй подряд доходит до владельца и в задачу, а не тонет в ответе.
+      let event: ChannelEvent = 'failed';
+      try {
+        event = await recordFailedRead(ch, failure);
+      } catch (inner) {
+        console.error(`[partner-channel-watch] канал ${ch.channel}: и отказ не записан:`, (inner as { code?: string }).code ?? inner);
+      }
+      if (event === 'failing') {
+        reports.push({
+          partnerId: ch.partnerId, partnerName: ch.partnerName, channel: ch.channel, event,
+          started: false, resumed: false, posts: [], failure,
+        });
+      }
+      out.push({ channel: ch.channel, partner: ch.partnerName, event, via: null, posts: 0, failure });
     }
   }
   if (deferred > 0) console.error(`[partner-channel-watch] не хватило времени: каналов отложено ${deferred}`);

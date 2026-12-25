@@ -872,6 +872,16 @@ withPg('сайты партнёров: изменения против прош�
       const bad = await (await call()).json();
       expect(bad).toMatchObject({ success: true, read: 1, events: { failed: 1 } });
       expect(bad.reports[0].failure).toBe('журнал не записан: SQLSTATE 42P01');
+      expect(bad.issues).toEqual([]);
+      // Тот же отказ второй раз подряд — уже владельцу и в задачу, а не только в ответ.
+      net.sent.length = 0;
+      const again = await (await call()).json();
+      expect(again).toMatchObject({ success: true, events: { failing: 1 } });
+      expect(net.sent.join('\n')).toContain('канал не читается второй день');
+      expect(net.sent.join('\n')).toContain('журнал не записан');
+      expect(again.issues).toHaveLength(1);
+      const rows = await pool.query(`SELECT event FROM partner_channel_reads WHERE channel = 'oblet_test' ORDER BY id DESC LIMIT 2`);
+      expect(rows.rows.map((x) => x.event)).toEqual(['failing', 'failed']);
     } finally {
       await pool.query('ALTER TABLE partner_channel_posts_off RENAME TO partner_channel_posts');
     }
