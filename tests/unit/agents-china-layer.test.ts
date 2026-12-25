@@ -39,7 +39,7 @@ import { classifyAnswer, summarize, KNOWLEDGE_QUESTION } from '@/app/api/cron/mo
 import { readDays, NOT_COUNTED, CHINESE_FAMILIES, GET as censusGET } from '@/app/api/cron/agent-entry-census/route';
 import { readEntries } from '@/app/api/admin/analytics/a2a/route';
 import { agentLabel } from '@/lib/a2a/journal';
-import robots from '@/app/robots';
+import robots from '@/lib/seo/robots-txt';
 import { NextRequest } from 'next/server';
 import { loadWorkflow, stepByName } from '../helpers/workflow-semantics';
 
@@ -141,7 +141,7 @@ describe('китайский текст — один на все поверхн�
 });
 
 describe('китайские краулеры: robots и метаданные в <head>', () => {
-  const robots = read('app/robots.ts');
+  const robots = read('lib/seo/robots-txt.ts');
 
   it('пять явных групп с общим DISALLOW; Bytespider был раньше', () => {
     for (const ua of ['Baiduspider', 'PetalBot', 'YisouSpider', 'Sogou web spider', '360Spider', 'Bytespider']) {
@@ -331,7 +331,7 @@ describe('перепись входов для агентов', () => {
 
   it('каждый вход зовёт счётчик своим путём', () => {
     const sources: Record<string, [string, string]> = {
-      '/robots.txt': ['app/robots.ts', "recordAgentEntryHit('/robots.txt'"],
+      '/robots.txt': ['lib/seo/robots-txt.ts', "recordAgentEntryHit('/robots.txt'"],
       '/llms.txt': ['app/llms.txt/route.ts', "recordAgentEntryHit('/llms.txt'"],
       // 17.10: поведение китайского файла — вызовом в llms-zh-txt.test.ts
       // (путь и семейство в параметрах SQL); здесь — что вход назван.
@@ -363,7 +363,7 @@ describe('перепись входов для агентов', () => {
       expect(read(file), `${path} (${file})`).toContain(call);
     }
     // robots.txt — через headers(): файл становится динамическим, и это сказано.
-    const robots = read('app/robots.ts');
+    const robots = read('lib/seo/robots-txt.ts');
     expect(robots).toMatch(/from 'next\/headers'/);
     expect(robots).toMatch(/export default async function robots\(\): Promise<MetadataRoute\.Robots>/);
   });

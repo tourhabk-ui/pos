@@ -23,7 +23,7 @@ const read = (p: string) => readFileSync(join(ROOT, p), 'utf-8');
 
 const MANIFEST = read('app/.well-known/mcp.json/route.ts');
 const SERVER = read('app/api/mcp/route.ts');
-const ROBOTS = read('app/robots.ts');
+const ROBOTS = read('lib/seo/robots-txt.ts');
 
 describe('манифест не расходится с сервером', () => {
   it('оба берут список из одного модуля', () => {
