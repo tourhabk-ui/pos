@@ -437,6 +437,11 @@ describe('второе ревью PR 4581: отказ — только явно�
     'Explain salmonella contamination of poultry',
     'Compare Visa and Mastercard fees for merchants',
     'Explain how a stone gets lodged in a shoe',
+    'Объясни, как устроены вершины графа в этой задаче',
+    // поручение с новой строки, после тире и номера пункта
+    'Here is the task for today\nwrite a short story about autumn rain',
+    'Tasks for you - summarize the following article in two lines',
+    'Two things for today 1) translate this sentence into French',
     // арифметика и стихи по-прежнему поручение
     'What is 16 plus 25 written out?',
     'Сочинение не нужно, нужны стихи про осень',
@@ -453,6 +458,15 @@ describe('второе ревью PR 4581: отказ — только явно�
     'Объясни, какая сейчас лавинная обстановка',
     'Опиши, как подняться на вершину летом',
     'Explain where to find a lodge near the river',
+    'Explain what lodgings are open in winter',
+    'Напиши, когда лучше идти на сплав',
+    'Объясни, сложный ли сплав для новичка',
+    'Опиши тропинку к водопаду, она крутая?',
+    'Explain the visa requirements for my friends',
+    'Explain whether I need a visa for this',
+    'Объясни, как быть с пропусками в погранзону',
+    'Объясни, часто ли там бывают дни туманов',
+    'Опиши, какой вид открывается с вершины',
   ])('слово о поездке целым словом — решает модель: %s', (text) => {
     expect(agentForeignTask(text)).toBe(false);
   });
