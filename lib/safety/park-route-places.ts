@@ -80,7 +80,55 @@ export function placeNamedInRoute(placeName: string, routeName: string): boolean
   return place.every((w) => route.some((r) => sameWord(w, r)));
 }
 
-/** Места, названные в именах маршрутов, — их `ark_id`, без повторов. */
+/**
+ * Одна территория — несколько записей мест (#4566).
+ *
+ * Миграция 1248 по странице парка «Получение разрешения» записала зоной
+ * свободного посещения территории Авачинского перевала три места: «Авачинский
+ * перевал», «Экструзия Верблюд» и «Видовка на горе Верблюд» (Верблюд
+ * «расположен на перевале между вулканами Авачинский и Корякский»). Парк 24.12
+ * открыл зимние маршруты «На Авачинский перевал и экструзию Верблюд», и
+ * перевал с экструзией перестали быть закрытыми закрытием «Налычево», а
+ * видовка на той же горе осталась красной «Закрыты природные парки:
+ * «Налычево»»: слова «видовка» в имени маршрута нет.
+ *
+ * Открытый маршрут, назвавший одно место территории, открывает и остальные
+ * её записи. Список закрытый: вулканы над перевалом (Авачинский, Корякский,
+ * Козельский) и кордон у перевала в него не входят — их страница парка
+ * территорией перевала не называет.
+ */
+export const SAME_TERRITORY_PLACES: ReadonlyArray<readonly string[]> = [
+  ['Авачинский перевал', 'Экструзия Верблюд', 'Видовка на горе Верблюд'],
+];
+
+/** Одно ли имя у двух записей: те же слова, в любом порядке и падеже. */
+function sameName(a: string, b: string): boolean {
+  const wa = nameWords(a);
+  const wb = nameWords(b);
+  if (wa.length === 0 || wa.length !== wb.length) return false;
+  return wa.every((w) => wb.some((x) => sameWord(w, x))) && wb.every((x) => wa.some((w) => sameWord(w, x)));
+}
+
+/**
+ * Места той же территории, что и уже открытые (#4566): их `ark_id`, без
+ * повторов и без уже открытых.
+ */
+export function sameTerritoryPlaces(
+  opened: readonly string[],
+  places: ReadonlyArray<{ ark_id: string; name: string }>,
+): string[] {
+  const out: string[] = [];
+  for (const group of SAME_TERRITORY_PLACES) {
+    const members = places.filter((p) => group.some((g) => sameName(p.name, g)));
+    if (!members.some((p) => opened.includes(p.ark_id))) continue;
+    for (const p of members) {
+      if (!opened.includes(p.ark_id) && !out.includes(p.ark_id)) out.push(p.ark_id);
+    }
+  }
+  return out;
+}
+
+/** Места, названные в именах маршрутов, вместе с местами той же территории, — их `ark_id`, без повторов. */
 export function placesOpenedByRoutes(
   routes: readonly string[],
   places: ReadonlyArray<{ ark_id: string; name: string }>,
@@ -90,5 +138,5 @@ export function placesOpenedByRoutes(
     if (out.includes(p.ark_id)) continue;
     if (routes.some((r) => placeNamedInRoute(p.name, r))) out.push(p.ark_id);
   }
-  return out;
+  return [...out, ...sameTerritoryPlaces(out, places)];
 }

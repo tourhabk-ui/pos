@@ -16,6 +16,7 @@ const PLACES = [
   { ark_id: 'a0000000-0000-4000-8000-000000000005', name: 'Вулкан Авачинский' },
   { ark_id: 'a0000000-0000-4000-8000-000000000006', name: 'Экструзия Верблюд' },
   { ark_id: 'a0000000-0000-4000-8000-000000000007', name: 'Озеро' },
+  { ark_id: 'a0000000-0000-4000-8000-000000000008', name: 'Видовка на горе Верблюд' },
 ];
 
 type Route = { id: string; park_slug: string; title: string; season: string; linked_titles: string[]; bound: string[] };
@@ -65,7 +66,14 @@ describe('связь утверждённого маршрута парка с �
   it('маршрут на перевал называет перевал и Верблюд, но не вулкан Авачинский и не место из одного общего слова', async () => {
     const { query, writes } = db([route('4', 'nalychevo', 'На Авачинский перевал и экструзию Верблюд: зимний на колёсной технике')]);
     await bindApprovedRoutePlaces(query);
-    expect(writes).toEqual([{ id: '4', arks: [PLACES[3].ark_id, PLACES[5].ark_id] }]);
+    // Видовка на той же горе Верблюд — та же территория перевала (#4566).
+    expect(writes).toEqual([{ id: '4', arks: [PLACES[3].ark_id, PLACES[5].ark_id, PLACES[7].ark_id] }]);
+  });
+
+  it('связь, записанная до правила территории без видовки, переписывается вместе с видовкой (#4566)', async () => {
+    const stale = db([route('4', 'nalychevo', 'На Авачинский перевал и экструзию Верблюд', [], [PLACES[3].ark_id, PLACES[5].ark_id])]);
+    expect(await bindApprovedRoutePlaces(stale.query)).toMatchObject({ changed: 1 });
+    expect(stale.writes).toEqual([{ id: '4', arks: [PLACES[3].ark_id, PLACES[5].ark_id, PLACES[7].ark_id] }]);
   });
 
   it('записанная связь не переписывается; исчезнувшее место из неё убирается', async () => {
