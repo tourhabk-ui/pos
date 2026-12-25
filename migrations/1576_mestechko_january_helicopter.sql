@@ -64,9 +64,14 @@ UPDATE operator_tours t
       WHERE e.tour_id::text = t.id::text AND e.moderation_status = 'pending' AND e.patch ? 'included'
    );
 
--- Точка сбора: трансфер теперь в составе.
+-- Точка сбора: трансфер теперь в составе. Текст лежит в двух полях —
+-- pickup_details (его показывают карточка тура и ответы агентам) и прежнем
+-- meeting_point; правятся оба (Bugbot #4578).
 UPDATE operator_tours t
-   SET meeting_point = replace(t.meeting_point,
+   SET pickup_details = replace(t.pickup_details,
+         'Трансфер в аэропорт оператор уточняет при подтверждении заявки.',
+         'Трансфер входит в стоимость; откуда забирают, оператор уточняет при подтверждении заявки.'),
+       meeting_point = replace(t.meeting_point,
          'Трансфер в аэропорт оператор уточняет при подтверждении заявки.',
          'Трансфер входит в стоимость; откуда забирают, оператор уточняет при подтверждении заявки.'),
        updated_at = NOW()
@@ -74,10 +79,12 @@ UPDATE operator_tours t
  WHERE p.id::text = t.operator_id::text
    AND p.slug = 'mestechko'
    AND t.slug IN ('mestechko-oblet-koryakskiy-avachinskiy', 'mestechko-oblet-vilyuchinskiy-mutnovskiy-gorelyy')
-   AND position('Трансфер в аэропорт оператор уточняет при подтверждении заявки.' IN t.meeting_point) > 0
+   AND (position('Трансфер в аэропорт оператор уточняет при подтверждении заявки.' IN COALESCE(t.pickup_details, '')) > 0
+        OR position('Трансфер в аэропорт оператор уточняет при подтверждении заявки.' IN COALESCE(t.meeting_point, '')) > 0)
    AND NOT EXISTS (
      SELECT 1 FROM operator_tour_edits e
-      WHERE e.tour_id::text = t.id::text AND e.moderation_status = 'pending' AND e.patch ? 'meeting_point'
+      WHERE e.tour_id::text = t.id::text AND e.moderation_status = 'pending'
+        AND (e.patch ? 'meeting_point' OR e.patch ? 'pickup_details')
    );
 
 -- Посадка на Вилючинском перевале: была записана только летней.
