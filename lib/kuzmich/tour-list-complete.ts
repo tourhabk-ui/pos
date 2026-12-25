@@ -138,8 +138,8 @@ const STOP = new Set([
   'камчатка', 'камчатки', 'камчатке', 'камчатку', 'туров', 'турах', 'тур', 'туры', 'есть', 'возит', 'почем', 'двоих', 'троих',
 ]);
 
-/** Месяц из вопроса отбирает туры по сезону в самом get_tours; искать его словом в названиях незачем. */
-const MONTH_WORD_RE = /^(?:январ|феврал|март|апрел|июн|июл|август|сентябр|октябр|ноябр|декабр)/;
+/** Месяц из вопроса отбирает туры по сезону в самом get_tours; искать его словом в названиях незачем. «Октябрьский» — место, а не месяц. */
+const MONTH_WORD_RE = /^(?:(?:январ|феврал|апрел|июн|июл|сентябр|октябр|ноябр|декабр)(?:ь|я|е|ю|ем)|(?:март|август)(?:а|е|у|ом)?)$/;
 
 function lev(a: string, b: string): number {
   const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
@@ -190,6 +190,12 @@ export function questionPhrases(question: string, catalogText: string): string[]
   return out;
 }
 
+/** Одно слово в разных падежах: «озере» и «озеро», «долине» и «долина». */
+function sameWord(a: string, b: string): boolean {
+  const need = Math.max(4, Math.min(5, Math.min(a.length, b.length) - 1));
+  return Math.abs(a.length - b.length) <= 3 && a.slice(0, need) === b.slice(0, need);
+}
+
 /** Туры, где слово нашлось хоть где-то, без каталога «для замены». */
 function matchedIds(output: string): Set<string> {
   if (/^Туров «[^»]*» у операторов платформы сейчас нет/.test(output.trim())) return new Set();
@@ -206,16 +212,15 @@ function matchedIds(output: string): Set<string> {
  */
 function phraseFilter(question: string, calls: readonly ToursCall[], catalogText: string): (query: string, t: TourLine) => boolean {
   const byQuery = new Map(calls.map((c) => [norm(c.query.trim()), c.output]));
-  const stem = (w: string) => w.slice(0, 5);
   const rules = questionPhrases(question, catalogText).flatMap((group) => {
     const found = group.flatMap((q) => { const out = byQuery.get(q); return out === undefined ? [] : [matchedIds(out)]; });
     if (found.length < 2) return [];
     const all = new Set([...found[0]!].filter((id) => found.every((ids) => ids.has(id))));
-    return all.size > 0 ? [{ stems: new Set(group.map(stem)), all }] : [];
+    return all.size > 0 ? [{ group, all }] : [];
   });
   return (query, t) => {
-    const words = wordsOf(query).filter((w) => w.length >= 4 && !STOP.has(w)).map(stem);
-    const rule = rules.find((r) => words.length > 0 && words.every((w) => r.stems.has(w)));
+    const words = wordsOf(query).filter((w) => w.length >= 4 && !STOP.has(w));
+    const rule = rules.find((r) => words.length > 0 && words.every((w) => r.group.some((g) => sameWord(w, g))));
     return !rule || rule.all.has(t.id);
   };
 }
