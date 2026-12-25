@@ -63,9 +63,12 @@ describe('страница статьи', () => {
 });
 
 describe('оглавление /articles', () => {
-  it('все статьи — копии: noindex, follow', async () => {
+  // 25.12 в раздел перенесена своя статья sos-offline-guide (из /blog, слово
+  // владельца «вариант 2»): она в коде, а не в базе, и в индексе — поэтому
+  // оглавление открыто, даже если все статьи базы — копии.
+  it('все статьи базы — копии, но своя sos-offline-guide в разделе: оглавление индексируется', async () => {
     query.mockResolvedValue({ rows: [{ slug: COPY, title: 'x', topic: null, source_url: KL(COPY) }] });
-    expect((await hubMeta()).robots).toEqual(NOINDEX_FOLLOW);
+    expect((await hubMeta()).robots).toBeUndefined();
   });
   it('есть своя статья — индексируется', async () => {
     query.mockResolvedValue({ rows: [{ slug: COPY, title: 'x', topic: null, source_url: KL(COPY) }, { slug: OWN, title: 'y', topic: null, source_url: null }] });
@@ -95,10 +98,13 @@ describe('sitemap', () => {
     expect(u).toContain('https://vedarai.ru/articles');
   });
 
-  it('все статьи закрыты — оглавления в карте нет', async () => {
+  it('все статьи базы закрыты — копии в карту не идут, своя sos-offline-guide и оглавление идут', async () => {
     scene([COPY, 'flora']);
     const u = await urls();
-    expect(u.some((x) => x.startsWith('https://vedarai.ru/articles'))).toBe(false);
+    expect(u).not.toContain(`https://vedarai.ru/articles/${COPY}`);
+    expect(u).not.toContain('https://vedarai.ru/articles/flora');
+    expect(u).toContain('https://vedarai.ru/articles/sos-offline-guide');
+    expect(u).toContain('https://vedarai.ru/articles');
   });
 
   it('статьи не прочитались — оглавление остаётся (не выдаём отказ за «пусто»)', async () => {

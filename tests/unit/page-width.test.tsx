@@ -88,7 +88,6 @@ const MIGRATED = [
   'app/eco/page.tsx',
   'app/prepare/page.tsx',
   'app/safety/communication/page.tsx',
-  'app/blog/[slug]/page.tsx',
   'app/articles/[slug]/page.tsx',
   'app/letopis/[slug]/page.tsx',
   'app/menu/page.tsx',
@@ -101,7 +100,6 @@ const MIGRATED = [
   'components/weather/WeatherView.tsx',
   // Четвёртая партия (23.12): слово владельца «перелиновать сетку на всю ширину».
   'app/about/page.tsx',
-  'app/blog/page.tsx',
   'app/safety/incidents/page.tsx',
   'components/safety/IncidentsBoard.tsx',
   'app/letopis/page.tsx',
@@ -126,6 +124,8 @@ describe('запрет: переведённая страница не держ�
   });
 
   it('реестр не сокращается', () => {
-    expect(MIGRATED.length).toBeGreaterThanOrEqual(52);
+    // 52 → 50: 25.12 удалены app/blog/page.tsx и app/blog/[slug]/page.tsx
+    // (/blog объединён с /articles, слово владельца «вариант 2»).
+    expect(MIGRATED.length).toBeGreaterThanOrEqual(50);
   });
 });
