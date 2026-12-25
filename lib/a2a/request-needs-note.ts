@@ -24,9 +24,62 @@ const ASKS_RU = /заброниров|бронир|брон[ьи]|(остав|о
 const ASKS_EN = /\b(book|booking|bookings|reserve|reservation|sign\s+(me|us|them)\s+up|(place|make|submit|create|send)\s+(a|an|the)\s+(booking|reservation|request|order))\b/i;
 const ASKS_ZH = /预订|预定|订票|下单|报名|预约/;
 
+/**
+ * «Я ничего не бронирую», «I am not booking anything», «不预订» — о заявке сказано с отказом. Выгрузка диалогов A2A
+ * 24.12: приписка о заявке ушла агенту, который прямо написал, что ничего не бронирует, а спрашивал о погоде.
+ *
+ * Отказом считается только прямой отказ: «не бронирую», «не буду / не хочу бронировать», «not booking», «don't want to
+ * book». Всё остальное остаётся вопросом о заявке, и приписка идёт, как раньше (ревью PR #4571):
+ * - помеха и прошедшее: «не могу забронировать», «не забронировалось», «could not book», «didn't book», «haven't a booking»;
+ * - вопрос после отказа, в том же предложении или в следующем: «разве не нужно бронировать?», «мы не бронируем, надо ли заранее?», «не бронирую. Какая погода?»;
+ * - двойное отрицание: «can't not book», «不能不预订» (русское «нельзя не забронировать» под отказ не подходит и так);
+ * - «без брони», «without booking», «no booking» — так говорят и о том, что бронь обязательна.
+ */
+const ASK_WORD_RU = '(?:заброниров|бронир|брон[ьи]|(?:остав|оформ|пода|отправ|созда)[а-яё]*\\s+заявк|заявк|запис)';
+const DENIES_RU = new RegExp(
+  '(?<![а-яё])не\\s+(?:'
+  + `(?:буду|будем|хочу|хотим|собираюсь|собираемся|планирую|планируем|надо|нужно|нужна|нужны)\\s+(?:ничего\\s+)?${ASK_WORD_RU}`
+  + '|бронирую|бронируем|(?:оставляю|оставляем|оформляю|оформляем|подаю|пода[её]м|отправляю|отправляем|созда[юё]|созда[её]м)\\s+заявк'
+  + ')',
+  'gi',
+);
+const ASK_WORD_EN = '(?:book(?:ing|ings)?|reserv\\w*|sign(?:ing)?\\s+(?:me|us|them)\\s+up|(?:plac|mak|submit|creat|send)\\w*\\s+(?:a|an|the|any)\\s+(?:booking|reservation|request|order))';
+const DENIES_EN = new RegExp(
+  "(?:(?<!\\b(?:can|could|did|have|has|had|cannot|can't|couldn't)\\s+)\\bnot|(?<!\\b(?:ca|could|did|have|has|had))n't|\\bnever)\\s+"
+  + `(?:(?:want(?:ing)?|going|planning|plan|need(?:ing)?|intend(?:ing)?|looking|trying)\\s+(?:to\\s+)?|(?:a|any|to|be|been|being)\\s+)*${ASK_WORD_EN}\\b`,
+  'gi',
+);
+// «要不要预订» — вопрос-выбор, «不能不预订», «不得不预订» — двойное отрицание: перед отрицанием стоит слог того же оборота.
+const DENIES_ZH = /(?<![要能得])(?:不|没有?|无需|不用|不要|不想|不打算)(?:预订|预定|订票|下单|报名|预约)/g;
+
+// Тире и дефис в пробелах делят фразу так же, как запятая: «не бронирую — какая погода?».
+/**
+ * После отказа в сообщении есть вопрос: знак вопроса или «吗».
+ *
+ * Правило намеренно простое (три ревью безопасности PR #4571). О чём вопрос после отказа — о брони («Мы не бронируем,
+ * надо ли заранее?») или о другом («Не бронирую, какая погода?») — по словам не решить, а границу предложения не
+ * найти надёжно: точка стоит и в дате («24.12»), и в сокращении («т.е.»). Каждое уточнение теряло приписку на новой
+ * форме. Сомнение решается в сторону приписки: отказ снимает её, только когда после него вопроса нет вовсе.
+ */
+function askedAfter(rest: string): boolean {
+  return /[?？吗嗎]/.test(rest);
+}
+
+/** Отказ вырезается, если после него в сообщении нет вопроса. */
+function stripDenied(text: string, denies: RegExp): string {
+  return text.replace(denies, (found: string, offset: number) => (askedAfter(text.slice(offset + found.length)) ? found : ' '));
+}
+
+/** Слова о заявке с вырезанными отказами: что осталось — настоящий вопрос. */
+function withoutDenied(question: string): string {
+  const plain = question.replace(/[\u2018\u2019\u02BC]/g, "'");
+  return stripDenied(stripDenied(stripDenied(plain, DENIES_RU), DENIES_EN), DENIES_ZH);
+}
+
 /** Агент спрашивает, как забронировать или оставить заявку. */
 export function asksHowToRequest(question: string): boolean {
-  return ASKS_RU.test(question) || ASKS_EN.test(question) || ASKS_ZH.test(question);
+  const asked = withoutDenied(question);
+  return ASKS_RU.test(asked) || ASKS_EN.test(asked) || ASKS_ZH.test(asked);
 }
 
 const HAS_CONSENT = /consent|согласи|同意/i;
