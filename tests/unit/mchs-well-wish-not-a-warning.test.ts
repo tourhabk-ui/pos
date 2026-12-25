@@ -15,7 +15,7 @@ import { describe, it, expect } from 'vitest';
 import {
   classifyMchsItem, classifyMchsItems, isWellWishPost, titleFromText, mchs_zones,
 } from '@/lib/services/safety/seismic-parser';
-import { rejectedGenre, pruneRejectedGenres, type QueryFn } from '@/lib/services/safety/alert-prune';
+import { rejectedGenre, pruneRejectedGenres, wishTitleReplacement, type QueryFn } from '@/lib/services/safety/alert-prune';
 
 const PUB = 'Thu, 25 Dec 2026 07:00:00 +1200';
 const WISH = 'Личный состав Главного управления МЧС России по Камчатскому краю и его подразделений желают тебе #БезопасныхВыходных';
@@ -102,5 +102,42 @@ describe('настоящее предупреждение пожеланием �
     const t = 'Безопасный выход на маршрут закрыт до улучшения погоды.';
     expect(isWellWishPost(t)).toBe(false);
     expect(classify('', t)).not.toBeNull();
+  });
+});
+
+describe('пост с пожеланием сверху и предупреждением ниже', () => {
+  // Само пожелание событием не было: им пост делали слова ниже, а заголовком
+  // шла первая строка — без точки в конце.
+  const POST = `${WISH}\n\nВ горах края лавинная опасность до 29 декабря`;
+
+  it('заголовок — предупреждение, а не пожелание', () => {
+    const ev = classify('', POST);
+    expect(ev?.alert_type).toBe('avalanche');
+    expect(ev?.title).toBe('В горах края лавинная опасность до 29 декабря');
+  });
+
+  it('лежащая запись получает свой заголовок и не удаляется', async () => {
+    expect(rejectedGenre(WISH, POST)).toBeNull();
+    const calls: Array<{ sql: string; params: unknown[] }> = [];
+    const q: QueryFn = async <T,>(sql: string, params: unknown[]) => {
+      calls.push({ sql, params });
+      return { rows: (/^\s*SELECT/i.test(sql) ? [{ id: '7', title: WISH, description: POST, created_at: PUB }] : []) as T[] };
+    };
+    const r = await pruneRejectedGenres(q);
+    expect(r).toMatchObject({ removed: 0, retitled: 1 });
+    expect(calls.some((c) => /DELETE FROM external_alerts/i.test(c.sql))).toBe(false);
+    expect(calls.find((c) => /UPDATE external_alerts/i.test(c.sql))?.params)
+      .toEqual([['7'], ['В горах края лавинная опасность до 29 декабря']]);
+    expect(calls.find((c) => /UPDATE location_real_time_status/i.test(c.sql))?.params).toEqual([[WISH]]);
+  });
+
+  it('обычный заголовок не трогается', () => {
+    expect(wishTitleReplacement('Лавинная опасность', `Лавинная опасность. ${WISH}`)).toBeNull();
+  });
+
+  it('опасность, которой нет в списке слов, под пожеланием не пропадает', () => {
+    for (const t of ['Хороших выходных! Тайфун идёт к югу Камчатки', 'Гололедица в Елизове. Хороших выходных', `${WISH}\nНеизвестное явление в Елизове`]) {
+      expect(isWellWishPost(t), t).toBe(false);
+    }
   });
 });
