@@ -21,8 +21,9 @@ name: Перепись Яндекс Вебмастера — с раннера
 # текстом. Токен — только секретом.
 #
 # Только чтение: API Вебмастера здесь не зовётся ни одним пишущим методом.
-# Прод не нужен — ходим в api.webmaster.yandex.net напрямую, ожидания
-# своей сборки нет. Журнал публичный: в него идёт сводка без значений токена
+# Ходим в api.webmaster.yandex.net напрямую, ожидания своей сборки нет.
+# Срез запросов затем кладётся в журнал замеров (/hub/admin/seo-geo).
+# Журнал публичный: в него идёт сводка без значений токена
 # и без чужих сайтов аккаунта (lib/seo/webmaster-census-report).
 
 on:
@@ -53,6 +54,8 @@ jobs:
 
       - name: Перепись
         env:
+          # Только для записи среза в журнал замеров на vedarai.ru.
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
           WM_SECRET__YANDEX_WEBMASTER_TOKEN: ${{ secrets.YANDEX_WEBMASTER_TOKEN }}
           WM_SECRET__YANDEX_WEBMASTER_OAUTH_TOKEN: ${{ secrets.YANDEX_WEBMASTER_OAUTH_TOKEN }}
           WM_SECRET__YANDEX_WEBMASTER_OAUTH: ${{ secrets.YANDEX_WEBMASTER_OAUTH }}

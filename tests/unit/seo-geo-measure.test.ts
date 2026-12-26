@@ -1,0 +1,168 @@
+/**
+ * Рабочее место Сыщика: формат замера, счёт ответов ИИ и правила автозадач
+ * (docs/agents/SEO_GEO_WORKSPACE.md §4.2–4.3). Вызовом функций, без базы.
+ */
+import { describe, expect, it } from 'vitest';
+import { aiItems, aiMissTasks, lowCtrTasks, priorityPages, searchItems, summarizeAi } from '@/lib/seo-geo/measure';
+import { ourPage, parseMeasurement, TaskPatch, type AiMeasurement, type SearchMeasurement } from '@/lib/seo-geo/schema';
+import { postMeasurement, webmasterMeasurement } from '@/lib/seo-geo/webmaster-slice';
+import type { CensusResult } from '@/lib/seo/webmaster-census';
+
+const PROTOCOL = { measured_on: '2026-12-25', capture_path: 'тест', source_routine: 'тест' };
+const SHA = 'a'.repeat(64);
+
+function ai(answers: unknown[], repeats = 2): AiMeasurement {
+  const r = parseMeasurement({ ...PROTOCOL, kind: 'ai', status: 'measured', engine: 'alisa', lang: 'ru', question_set_sha256: SHA, repeats, answers });
+  if (!r.ok) throw new Error(r.error);
+  return r.data as AiMeasurement;
+}
+function search(extra: Record<string, unknown>): SearchMeasurement {
+  const r = parseMeasurement({ ...PROTOCOL, kind: 'search', status: 'measured', engine: 'google', window_days: 28, ...extra });
+  if (!r.ok) throw new Error(r.error);
+  return r.data as SearchMeasurement;
+}
+const errorOf = (raw: unknown) => { const r = parseMeasurement(raw); return r.ok ? null : r.error; };
+
+const ANSWERS = [
+  { question_id: 'q1', question: 'Где заказать тур на Камчатке?', run: 1, text: 'Есть Ведар.', sources: ['https://vedarai.ru/catalog'] },
+  { question_id: 'q1', question: 'Где заказать тур на Камчатке?', run: 2, text: 'Смотрите vedarai.ru' },
+  { question_id: 'q2', question: 'Опасны ли вулканы?', run: 1, text: 'Ведар пишет, что да.', target_url: 'https://vedarai.ru/safety/?utm_source=x' },
+  { question_id: 'q2', question: 'Опасны ли вулканы?', run: 2, text: 'Да, звоните +7 914 123-45-67', sources: ['https://notvedarai.ru/'] },
+  { question_id: 'q3', question: 'Сколько стоит рыбалка?', run: 1, outcome: 'could_not_ask' },
+];
+
+describe('формат замера', () => {
+  it('«не измерено» требует причину и не принимает чисел', () => {
+    const base = { ...PROTOCOL, kind: 'search', status: 'not_measured', engine: 'yandex' };
+    expect(errorOf(base)).toContain('status_reason');
+    expect(errorOf({ ...base, status_reason: 'сайт не загружен', impressions: 0 })).toContain('impressions');
+    expect(errorOf({ ...base, status_reason: 'сайт не загружен' })).toBeNull();
+  });
+
+  it('замер без единого числа, повтор ответа, лишний прогон и пустой ответ — отказ с причиной', () => {
+    expect(errorOf({ ...PROTOCOL, kind: 'search', status: 'measured', engine: 'google', window_days: 28 })).toContain('not_measured');
+    expect(() => ai([ANSWERS[0], ANSWERS[0]])).toThrow('Ответ повторён');
+    expect(() => ai([ANSWERS[1]], 1)).toThrow('больше объявленного');
+    expect(() => ai([{ ...ANSWERS[0], text: ' ' }])).toThrow('could_not_ask');
+    expect(() => ai([{ ...ANSWERS[0], target_url: 'https://example.com/' }])).toThrow('не страница vedarai.ru');
+  });
+
+  it('день из будущего и несуществующая дата — отказ', () => {
+    expect(errorOf({ ...PROTOCOL, kind: 'search', status: 'not_measured', engine: 'yandex', status_reason: 'нет', measured_on: '2999-01-01' })).toContain('не наступил');
+    expect(errorOf({ ...PROTOCOL, kind: 'search', status: 'not_measured', engine: 'yandex', status_reason: 'нет', measured_on: '2026-02-30' })).toContain('Такой даты нет');
+  });
+
+  it('закрывающий замер — только вместе с «готово»', () => {
+    expect(TaskPatch.safeParse({ closed_by_measurement_id: 3 }).success).toBe(false);
+    expect(TaskPatch.safeParse({ status: 'done', closed_by_measurement_id: 3 }).success).toBe(true);
+    expect(TaskPatch.safeParse({}).success).toBe(false);
+  });
+
+  it('адрес страницы приводится к одному виду, чужой — null', () => {
+    expect(ourPage('http://www.vedarai.ru/fish/?a=1#x')).toBe('https://vedarai.ru/fish');
+    expect(ourPage('/')).toBe('https://vedarai.ru/');
+    expect(ourPage('https://vedarai.ru.evil.com/')).toBeNull();
+    expect(ourPage('javascript:alert(1)')).toBeNull();
+  });
+});
+
+describe('ответы ИИ', () => {
+  it('домен в тексте или источнике — цитата; имя без домена — нет; «не спросили» в счёт не идёт', () => {
+    expect(summarizeAi(ai(ANSWERS))).toMatchObject({
+      answers_total: 4, cited_domain: 2, cited_link: 1, brand_name_only: 1,
+      questions_total: 2, questions_any: 1, questions_all: 1,
+    });
+  });
+
+  it('пропущенный прогон не засчитан как «во всех прогонах»', () => {
+    expect(summarizeAi(ai([ANSWERS[0]]))).toMatchObject({ questions_any: 1, questions_all: 0 });
+  });
+
+  it('ни одного ответа — замер не состоялся', () => {
+    expect(summarizeAi(ai([ANSWERS[4]]))).toBeNull();
+  });
+
+  it('задача — на вопрос, где Ведар не назван ни разу; неспрошенный промахом не считается', () => {
+    const drafts = aiMissTasks(ai(ANSWERS));
+    expect(drafts).toEqual([{
+      reason: 'ai_miss', target_url: 'https://vedarai.ru/safety', target_query: null,
+      details: { engine: 'alisa', questions: ['Опасны ли вулканы?'], brand_name: true },
+    }]);
+    expect(priorityPages(drafts, ai(ANSWERS))).toEqual(['https://vedarai.ru/safety']);
+  });
+
+  it('телефон из ответа в базу не идёт', () => {
+    expect(JSON.stringify(aiItems(ai(ANSWERS)))).not.toContain('123-45-67');
+  });
+});
+
+describe('поиск: недобор кликов', () => {
+  const m = search({
+    pages: [
+      { url: 'https://vedarai.ru/a', impressions: 400, clicks: 40, position: 6 },
+      { url: 'https://vedarai.ru/fish?x=1', impressions: 300, clicks: 1, position: 6.9 },
+      { url: 'https://vedarai.ru/top', impressions: 500, clicks: 5, position: 2 },
+      { url: 'https://vedarai.ru/top2', impressions: 500, clicks: 100, position: 2 },
+      { url: 'https://vedarai.ru/vote/secret-token', impressions: 1, clicks: 0, position: 30 },
+    ],
+  });
+
+  it('задача — только на позициях 4–15 и только где кликов меньше, чем у самого сайта', () => {
+    const [t, ...rest] = lowCtrTasks(m);
+    expect(rest).toEqual([]);
+    expect(t).toMatchObject({ reason: 'low_ctr', target_url: 'https://vedarai.ru/fish', target_query: null, details: { impressions: 300, clicks: 1 } });
+    expect(Number(t.details.missed_clicks)).toBeGreaterThan(1);
+  });
+
+  it('показов мало — ожидаемый CTR не считается, задач нет', () => {
+    expect(lowCtrTasks(search({ pages: [{ url: '/fish', impressions: 60, clicks: 0, position: 7 }] }))).toEqual([]);
+  });
+
+  it('ключ доступа из пути страницы в базу не идёт', () => {
+    expect(JSON.stringify(searchItems(m))).not.toContain('secret-token');
+  });
+});
+
+describe('срез Яндекс Вебмастера', () => {
+  const census = (over: Partial<CensusResult>): CensusResult => ({
+    token: { found_as: 'secrets.X', tried: [], yandex_names: [] },
+    hosts: { ok: true, data: { total: 1, site: { url: 'https://vedarai.ru/', verified: true } } },
+    ...over,
+  });
+  const top = [{ query: 'туры камчатка', shows: 30, clicks: 2, show_pos: 8.5, click_pos: 7 }];
+  const slice = (r: CensusResult) => webmasterMeasurement(r, { today: '2026-12-25', days: 90 });
+
+  it('отказ Яндекса — «не измерено» с причиной, а не нули', () => {
+    const m = slice(census({ queries: { ok: false, error: 'HTTP 404 (HOST_NOT_LOADED) на /x' } }));
+    expect(m).toMatchObject({ status: 'not_measured', engine: 'yandex' });
+    expect(m).toHaveProperty('status_reason', expect.stringContaining('HOST_NOT_LOADED'));
+  });
+
+  it('нет токена и только http-версия сайта — тоже «не измерено»', () => {
+    expect(slice({ token: { found_as: null, tried: [], yandex_names: [] } }).status).toBe('not_measured');
+    const http = census({
+      hosts: { ok: true, data: { total: 1, site: { url: 'http://vedarai.ru/', verified: true } } },
+      queries: { ok: true, data: { date_from: null, date_to: null, total: 0, top: [] } },
+    });
+    expect(slice(http)).toMatchObject({ status: 'not_measured' });
+  });
+
+  it('итог — только по полному списку запросов', () => {
+    const q = (total: number) => census({ queries: { ok: true, data: { date_from: null, date_to: null, total, top } } });
+    expect(slice(q(1))).toMatchObject({ status: 'measured', impressions: 30, clicks: 2, window_days: 90 });
+    expect(slice(q(900))).toMatchObject({ status: 'measured', impressions: null, clicks: null });
+  });
+
+  it('срез уходит на сайт с секретом в заголовке; отказ сайта назван', async () => {
+    const seen: Array<{ url: string; init: RequestInit }> = [];
+    const reply = (status: number, body: unknown) => (async (url: string, init: RequestInit) => {
+      seen.push({ url, init });
+      return new Response(JSON.stringify(body), { status });
+    }) as unknown as typeof fetch;
+    const m = slice(census({ queries: { ok: false, error: 'HTTP 500' } }));
+    expect(await postMeasurement(m, 's3', reply(201, { data: { id: 4, outcome: 'created', status: 'not_measured' } }))).toMatchObject({ ok: true });
+    expect(seen[0].url).toBe('https://vedarai.ru/api/admin/seo-geo/measurements');
+    expect(new Headers(seen[0].init.headers).get('authorization')).toBe('Bearer s3');
+    expect(await postMeasurement(m, 's3', reply(409, { error: 'занято' }))).toEqual({ ok: false, error: 'HTTP 409: занято' });
+  });
+});
