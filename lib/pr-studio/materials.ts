@@ -12,6 +12,9 @@ import { slugify } from '@/lib/text/slugify';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import { lintPrMaterial, PR_FORBIDDEN_TOUR_IDS, type PrLintResult } from './linter';
 import { PR_PLATFORMS } from './platforms';
+import { materialText } from './material-text';
+
+export { materialText };
 
 export const MATERIAL_STATUSES = ['idea', 'draft', 'pending_approval', 'approved', 'published', 'archived'] as const;
 export type MaterialStatus = (typeof MATERIAL_STATUSES)[number];
@@ -54,11 +57,6 @@ interface Row {
 
 const COLS = `id::text AS id, slug, title, lead, body_text, target_platform, status, is_partner_material,
   linked_tour_ids::text[] AS linked_tour_ids, linked_place_ids, approved_by, approved_at, updated_at`;
-
-/** Текст, который увидит читатель: заголовок, заход и тело — линтер судит всё. */
-export function materialText(m: { title: string; lead?: string | null; body_text: string }): string {
-  return [m.title, m.lead ?? '', m.body_text].filter((s) => s.trim().length > 0).join('\n\n');
-}
 
 export interface LintContext { forbiddenTourSlugs: string[] }
 

@@ -1,0 +1,122 @@
+'use client';
+
+/**
+ * Очередь одобрения. «Одобрить» у материала с блокирующим нарушением не
+ * нажимается, но остаётся в порядке обхода клавиатурой: причина названа рядом
+ * и связана с кнопкой. Сервер проверяет то же самое сам.
+ */
+import { useCallback, useEffect, useState } from 'react';
+import { findUrls } from '@/lib/pr-studio/linter';
+import type { MaterialList, PrMaterial } from '@/lib/pr-studio/materials';
+import { platformLabel } from '@/lib/pr-studio/platforms';
+import { api } from './_api';
+import { LintBadge } from './_LintPanel';
+import { BTN, BTN_PRIMARY, CARD } from './_ui';
+
+interface Props {
+  onPending: (n: number) => void;
+  onEdit: (m: PrMaterial) => void;
+  say: (text: string) => void;
+}
+
+function preview(m: PrMaterial): string {
+  const text = (m.lead || m.bodyText).replace(/\s+/g, ' ').trim();
+  return text.length > 240 ? `${text.slice(0, 240).trimEnd()}…` : text;
+}
+
+function Card({ m, busy, onApprove, onArchive, onEdit }: {
+  m: PrMaterial; busy: boolean; onApprove: () => void; onArchive: () => void; onEdit: () => void;
+}) {
+  const blocked = m.lint.blocking.length > 0;
+  const hintId = `pr-material-${m.id}-why`;
+  const titleId = `pr-material-${m.id}-title`;
+  const links = [...new Set(findUrls(`${m.lead}\n${m.bodyText}`).map((u) => u.url))].slice(0, 4);
+  return (
+    <article aria-labelledby={titleId} className={`${CARD} flex flex-col gap-4 p-5`}>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="ds-badge border border-[var(--border)] bg-[var(--bg-hover)] text-[var(--text-primary)]">{platformLabel(m.platform)}</span>
+        <LintBadge lint={m.lint} />
+        {m.isPartnerMaterial && <span className="ds-badge border border-[var(--border)] text-[var(--text-secondary)]">для партнёров</span>}
+      </div>
+      <h2 id={titleId} className="ds-h2">{m.title}</h2>
+      {preview(m) && <p className="text-sm text-[var(--text-secondary)]">{preview(m)}</p>}
+      {links.length > 0 && (
+        <ul className="space-y-1 text-sm">
+          {links.map((u) => (
+            <li key={u}><a href={u} target="_blank" rel="noopener noreferrer" className="break-all text-[var(--accent)] underline">{u}</a></li>
+          ))}
+        </ul>
+      )}
+      <div className="mt-auto flex flex-wrap gap-2">
+        <button
+          type="button"
+          className={BTN_PRIMARY}
+          aria-disabled={blocked || busy}
+          aria-describedby={blocked ? hintId : undefined}
+          onClick={() => { if (!blocked && !busy) onApprove(); }}
+        >
+          Одобрить
+        </button>
+        <button type="button" className={BTN} onClick={onEdit}>Поправить</button>
+        <button type="button" className={BTN} aria-disabled={busy} onClick={() => { if (!busy) onArchive(); }}>В архив</button>
+      </div>
+      {blocked && (
+        <p id={hintId} className="text-sm text-[var(--danger)]">
+          Одобрить нельзя, блокирующих нарушений — {m.lint.blocking.length}: {m.lint.blocking[0].message}
+          {m.lint.blocking.length > 1 ? ' и другие. Откройте «Поправить», чтобы увидеть все.' : '.'}
+        </p>
+      )}
+    </article>
+  );
+}
+
+export default function Queue({ onPending, onEdit, say }: Props) {
+  const [list, setList] = useState<PrMaterial[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<number | null>(null);
+
+  const load = useCallback(async () => {
+    const res = await api<MaterialList>('materials?view=queue');
+    if (!res.ok) { setError(res.error); return; }
+    setError(null);
+    setList(res.data.materials);
+    onPending(res.data.pending);
+  }, [onPending]);
+  useEffect(() => { void load(); }, [load]);
+
+  const act = async (m: PrMaterial, action: 'approve' | 'archive') => {
+    setBusy(m.id);
+    const res = await api<PrMaterial>(`materials/${m.id}`, { action }, 'PATCH');
+    setBusy(null);
+    if (res.ok) say(action === 'approve' ? `Одобрено: «${m.title}».` : `В архиве: «${m.title}».`);
+    else say(`Не выполнено: ${res.error}.`);
+    await load();
+  };
+
+  if (error) {
+    return (
+      <div role="alert" className={`${CARD} p-5`}>
+        <p className="text-sm">Очередь не загрузилась: {error}. Это сбой чтения, а не пустая очередь.</p>
+        <button type="button" className={`${BTN} mt-3`} onClick={() => void load()}>Повторить</button>
+      </div>
+    );
+  }
+  if (!list) return <div className="ds-skeleton h-48 rounded-xl" aria-label="Загрузка очереди" />;
+  if (list.length === 0) {
+    return <p className={`${CARD} p-5 text-sm text-[var(--text-secondary)]`}>Материалов на одобрение нет. Новый начинается во вкладке «Новый черновик».</p>;
+  }
+  return (
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      {list.map((m) => (
+        <Card
+          key={m.id}
+          m={m}
+          busy={busy === m.id}
+          onApprove={() => void act(m, 'approve')}
+          onArchive={() => void act(m, 'archive')}
+          onEdit={() => onEdit(m)}
+        />
+      ))}
+    </div>
+  );
+}

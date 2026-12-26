@@ -76,3 +76,12 @@ export function disclaimerFor(platform: PrPlatform): string {
   if (platform === 'articles') return FULL_DISCLAIMER;
   return PR_PLATFORM_RULES[platform].lang === 'en' ? SHORT_DISCLAIMER_EN : SHORT_DISCLAIMER;
 }
+
+export function isPrPlatform(v: unknown): v is PrPlatform {
+  return typeof v === 'string' && (PR_PLATFORMS as readonly string[]).includes(v);
+}
+
+/** Имя площадки для человека; код вне таблицы (импорт реестра) показывается как есть. */
+export function platformLabel(code: string): string {
+  return isPrPlatform(code) ? PR_PLATFORM_RULES[code].label : code;
+}
