@@ -42,7 +42,7 @@
 | `--shadow-sm` / `--shadow-md` / `--shadow-lg` | мягкие тени (dark/light авто) |
 
 ### Шрифты
-- Заголовки: `var(--font-playfair)` (Playfair Display, serif) — крупно, `text-4xl`/`text-5xl`
+- Заголовки: сейчас в коде H1 на Playfair (`var(--font-playfair)`, Playfair Display, serif) — крупно, `text-4xl`/`text-5xl`. Решение владельца 11.12 — Inter и в H1, и в тексте; переход на Inter — отдельным PR (`DESIGN.md` §3).
 - Текст: `var(--font-outfit)` (Outfit, sans). Никаких импортов Google Fonts в компонентах.
 - Правила шкалы и набора для новых экранов — `.claude/rules/typography.md`. Вид сайта этим файлом не меняется.
 
@@ -61,8 +61,8 @@
 | `ds-btn-secondary` | прозрачная, border-strong | вторичное действие |
 | `ds-btn-danger` | danger-фон, текст `--on-danger` (тёмный в тёмной теме, белый в светлой) | SOS, удаление |
 | `ds-badge` | пилюля-статус (radius 9999px, 0.75rem) | бейджи статусов |
-| `ds-h1` | Playfair 2.25rem/700, balance | главный заголовок |
-| `ds-h2` | Playfair 1.5rem/600 | подзаголовок |
+| `ds-h1` | сейчас Playfair 2.25rem/700, balance (переход на Inter — отдельным PR) | главный заголовок |
+| `ds-h2` | сейчас Playfair 1.5rem/600 (переход на Inter — отдельным PR) | подзаголовок |
 | `ds-label` | uppercase, 0.75rem, muted | подписи к полям |
 | `ds-skeleton` | пульсирующий плейсхолдер загрузки | скелетоны |
 

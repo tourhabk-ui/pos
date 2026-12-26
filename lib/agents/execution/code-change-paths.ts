@@ -259,7 +259,7 @@ export const ALLOWED_COMPONENT_DIRS: readonly string[] = Object.freeze([
 
 /** Подсказка модели: что разрешено. */
 export const AGENT_PROMPT_ALLOWED_HINT =
-  `ТОЛЬКО публичная презентация: app/page.tsx и app/not-found.tsx; в подкаталогах app/ (не app/api) файлы ${APP_PAGE_BASENAMES.map((b) => `${b}.tsx`).join(', ')}, ` +
+  `ТОЛЬКО публичная презентация: app/not-found.tsx (app/page.tsx — главная, зона §7 homepage, закрыта); в подкаталогах app/ (не app/api) файлы ${APP_PAGE_BASENAMES.map((b) => `${b}.tsx`).join(', ')}, ` +
   'app/**/_<Имя>Client.tsx и *.css в подкаталогах app/ (app/globals.css закрыт); корневые layout.tsx, error.tsx, global-error.tsx — закрыты; ' +
   `components/<каталог>/**/*.tsx и *.css (каталоги: ${ALLOWED_COMPONENT_DIRS.join(', ')}); content/**/*.md|mdx|txt; public/images/**/*.png|jpg|webp|avif|gif; ` +
   'lib/landings/texts-batch<N>.ts. В коде НЕЛЬЗЯ импортировать lib/payments, lib/db-pool, lib/database, lib/auth*, lib/security, app/api, ' +

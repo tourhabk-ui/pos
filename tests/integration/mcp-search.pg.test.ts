@@ -382,7 +382,7 @@ withPg('места по вопросу Кузьмича (lib/kuzmich/place-knowl
   });
 
   it('ничего не нашлось — пусто, а не отказ справочника', async () => {
-    expect(await find('такогоместанебывает')).toEqual({ text: '', places: [] });
+    expect(await find('такогоместанебывает')).toEqual({ text: '', places: [], allPlacesGreen: false });
   });
 
   it('вопрос не о местах и пустой каталог вида — пусто, а не чужие места', async () => {
