@@ -35,7 +35,10 @@ import { decryptBound } from '@/lib/encryption';
 
 const ENC = 'a'.repeat(64);
 const KEY = { key: 'K'.repeat(32), keyId: '11111111-1111-1111-1111-111111111111' };
-const URL_WITH_SECRETS = 'https://hooks.agent-example.ru/vedar/in?sig=abc123&user=7';
+// Секрет — не из букв шестнадцатеричной записи: «abc123» случайно выпал в самом
+// шифртексте, и проверка «открытым текстом не лежит» покраснела на верном коде.
+const URL_SECRET = 'sekret-iz-adresa';
+const URL_WITH_SECRETS = `https://hooks.agent-example.ru/vedar/in?sig=${URL_SECRET}&user=7`;
 
 const ROW: StatusRow = {
   key_id: KEY.keyId, tool_name: 'create_booking_request', lead_id: 'L', seat_request_id: null,
@@ -82,7 +85,7 @@ describe('подписка при создании заявки', () => {
     const [keyId, ref, urlEnc, host, secretEnc] = params as [string, string, string, string, string];
     expect([keyId, ref, host]).toEqual([KEY.keyId, o.ref, 'hooks.agent-example.ru']);
     // Ни адреса, ни ключа подписи открытым текстом в параметрах записи.
-    expect(JSON.stringify(params)).not.toContain('abc123');
+    expect(JSON.stringify(params)).not.toContain(URL_SECRET);
     expect(JSON.stringify(params)).not.toContain(o.signingKey);
     expect(decryptBound(urlEnc, o.ref)).toBe(URL_WITH_SECRETS);
     expect(decryptBound(secretEnc, o.ref)).toBe(o.signingKey);
@@ -123,14 +126,14 @@ describe('подписка при создании заявки', () => {
     query.mockRejectedValue(Object.assign(new Error('insert failed for https://hooks.agent-example.ru/vedar/in?sig=abc123'), { code: '23505' }));
     expect(await subscribeNotify(KEY, URL_WITH_SECRETS)).toEqual({ ok: false, reason: 'db_error' });
     expect(logged()).toContain('SQLSTATE=23505');
-    expect(logged()).not.toMatch(/vedar\/in|sig=|abc123/);
+    expect(logged()).not.toMatch(/vedar\/in|sig=|abc123|sekret-iz-adresa/);
   });
 
   it('успешная подписка пишет в лог ref и хост — без пути и query', async () => {
     query.mockImplementation(async (sql: string) => (sql.includes('INSERT INTO agent_request_notify') ? { rows: [{ id: 'N1' }] } : { rows: [ROW], rowCount: 1 }));
     await subscribeNotify(KEY, URL_WITH_SECRETS);
     expect(logged()).toContain('host=hooks.agent-example.ru');
-    expect(logged()).not.toMatch(/vedar\/in|sig=|abc123/);
+    expect(logged()).not.toMatch(/vedar\/in|sig=|abc123|sekret-iz-adresa/);
   });
 
   it('без строки ключа подписки нет', async () => {
