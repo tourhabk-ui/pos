@@ -1428,8 +1428,13 @@ button.fx-solid-on-photo:hover {
   overflow: hidden;
 }
 .landing-hero > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 40%; }
+/* Шапка без фото: тот же тёмный градиент шапки, что у --short, под белые H1 и
+   крошки. До 26.12 тёмный фон стоял только у --short (UX-ревью #4357 перенесло
+   его туда вместе с высотой), и обычная plain-шапка оставалась на светлом
+   --bg-hover (#EFEDE8) — белый текст на нём давал 1,17:1. */
 .landing-hero--plain {
   height: clamp(200px, 30vh, 260px);
+  background: linear-gradient(135deg, var(--header-bg), color-mix(in srgb, var(--ocean) 70%, var(--header-bg)));
 }
 /* UX-ревью #4357: низкая шапка без фото на новых страницах 14.12 — «Коротко» на первом экране телефона. */
 .landing-hero--plain.landing-hero--short {
