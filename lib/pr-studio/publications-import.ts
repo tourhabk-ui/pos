@@ -339,16 +339,15 @@ function insideParens(text: string, index: number): boolean {
 
 function utmOf(target: string | null): { source: string | null; medium: string | null; campaign: string | null } {
   if (!target) return { source: null, medium: null, campaign: null };
-  try {
-    const u = new URL(target);
-    return {
-      source: u.searchParams.get('utm_source'),
-      medium: u.searchParams.get('utm_medium'),
-      campaign: u.searchParams.get('utm_campaign'),
-    };
-  } catch {
-    return { source: null, medium: null, campaign: null };
-  }
+  // Без try/catch: неразбираемый адрес — это «меток нет», и это видно по
+  // URL.canParse, а не спрятано в catch, который возвращает ту же пустую форму.
+  if (!URL.canParse(target)) return { source: null, medium: null, campaign: null };
+  const params = new URL(target).searchParams;
+  return {
+    source: params.get('utm_source'),
+    medium: params.get('utm_medium'),
+    campaign: params.get('utm_campaign'),
+  };
 }
 
 export function parsePublicationsList(markdown: string): PublicationsParseResult {

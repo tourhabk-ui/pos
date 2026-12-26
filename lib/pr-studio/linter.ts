@@ -224,7 +224,7 @@ export const PR_LINTER_RULES: readonly PrLinterRule[] = [
   {
     id: 'verified-operator-badge',
     severity: 'blocking',
-    description: '«Проверенный оператор» / «Проверенный» / «Проверено» как бейдж',
+    description: 'Бейдж «Проверенный» / «Проверено» у оператора',
     check: (c) => collect('verified-operator-badge', 'blocking',
       'Бейдж «Проверенный» / «Проверено» у оператора запрещён',
       c.text, rx(`${WB_L}(?:проверенн(?:ый|ая|ые|ого|ым|ых)|проверено)(?:\\s+(?:оператор\\p{L}*|гид\\p{L}*|партнёр\\p{L}*|партнер\\p{L}*|ведаром))?${WB_R}`)),
