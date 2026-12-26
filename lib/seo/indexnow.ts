@@ -67,6 +67,13 @@ export async function pingIndexNow(urls: string[], opts: IndexNowOptions = {}): 
 
   if (list.length === 0) return { ok: true, submitted: 0 };
 
+  // Адреса сообщает только сайт (26.12). Автотест правил временные туры в своей
+  // базе, а пинг уходил настоящий: Яндекс получил 19 адресов vedarai.ru, которых
+  // на сайте не было, — `/catalog/tours/ge-…`, все с ответом 404.
+  if (process.env.NODE_ENV !== 'production') {
+    return { ok: false, submitted: 0, error: 'не прод: адреса поисковикам не отправлены' };
+  }
+
   const host = new URL(SITE_URL).host;
   // Что именно пинговали — в журнал рядом с исходом (см. LOGGED_URLS_MAX).
   const trail = {
