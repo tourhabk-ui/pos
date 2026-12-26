@@ -49,7 +49,7 @@ describe('мета /fish', () => {
     expect(FISH_PAGE_DESCRIPTION.length).toBeLessThanOrEqual(160);
     const blob = [FISH_PAGE_TITLE, FISH_PAGE_DESCRIPTION, fishVisibleText()].join('\n');
     expect(blob).not.toMatch(/₽|руб/);
-    expect(blob).toMatch(/Рыбалка на Камчатке/);
+    expect(blob).toMatch(/Рыба Камчатки/);
   });
 
   it('страница берёт title, description и Article из модуля', () => {
@@ -65,26 +65,25 @@ describe('мета /fish', () => {
 });
 
 describe('текст /fish', () => {
-  it('первый абзац сразу отвечает, что рыбалка возможна, и называет виды', () => {
-    expect(FISH_PAGE_H1).toBe('Рыбалка на Камчатке');
-    expect(FISH_LEAD).toMatch(/^Рыбалка на Камчатке возможна/);
+  it('первый абзац сразу называет виды рыбы Камчатки', () => {
+    expect(FISH_PAGE_H1).toBe('Рыба Камчатки: названия, виды и рыбалка');
+    expect(FISH_LEAD).toMatch(/^На Камчатке водятся тихоокеанские лососи/);
     expect(FISH_LEAD).toMatch(/лосос/);
     expect(FISH_LEAD).toMatch(/путёвк/);
     expect(FISH_LEAD).toMatch(/палтус/);
     expect(FISH_LEAD).toMatch(/навагу/);
-    expect(FISH_LEAD).toMatch(/Быстрой/);
-    expect(FISH_LEAD).toMatch(/Жупановой/);
-    expect(FISH_LEAD).toMatch(/Опале/);
-    expect(FISH_LEAD).toMatch(/Авачинском заливе/);
+    for (const v of ['чавыча', 'нерка', 'кижуч', 'горбуша', 'кета', 'сима', 'микижа', 'хариус', 'кунджа', 'голец', 'треску']) {
+      expect(FISH_LEAD).toContain(v);
+    }
   });
 
   it('прямой ответ умещается в первые 40 слов, H2 разделов — вопросы, текст в серверном HTML', () => {
     const first = words(`${FISH_PAGE_H1} ${FISH_LEAD}`).slice(0, 40).join(' ');
-    expect(first).toMatch(/Рыбалка на Камчатке возможна/);
+    expect(first).toMatch(/На Камчатке водятся тихоокеанские лососи/);
     expect(first).toMatch(/лосос/);
     expect(first).toMatch(/путёвк/);
-    expect(first).toMatch(/Быстрой/);
-    expect(first).toMatch(/Авачинском/);
+    expect(first).toMatch(/чавыча/);
+    expect(first).toMatch(/названия, виды/);
     expect(words(FISH_LEAD).length).toBeLessThanOrEqual(40);
     for (const s of FISH_SECTIONS) {
       if (s.id === 'koryushka-podledka') {
@@ -134,7 +133,7 @@ describe('рендер без JS: H1, FAQ и ссылки в серверном 
   it('H1, лид и разделы видны в HTML', () => {
     expect(html.match(/<h1[\s>]/g)?.length).toBe(1);
     expect(html).toContain(FISH_PAGE_H1);
-    expect(html).toContain('Рыбалка на Камчатке возможна');
+    expect(html).toContain('На Камчатке водятся тихоокеанские лососи');
     expect(html).toContain(FISH_AUTHOR);
     expect(html).toContain('data-record-modified');
     expect(html).toMatch(/dateTime="\d{4}-\d{2}-\d{2}T00:00:00\.000Z"/);

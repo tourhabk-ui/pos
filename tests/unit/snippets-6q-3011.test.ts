@@ -64,7 +64,7 @@ describe('/fish: запрос первым, «царь лососей» в ко�
   it('description начинается с «Рыбалка на Камчатке», H1 прежний', () => {
     expect(FISH_PAGE_DESCRIPTION).toMatch(/^Какая рыба водится на Камчатке/);
     expect(FISH_PAGE_DESCRIPTION).toMatch(/15 видов/);
-    expect(FISH_PAGE_H1).toBe('Рыбалка на Камчатке');
+    expect(FISH_PAGE_H1).toBe('Рыба Камчатки: названия, виды и рыбалка');
   });
 });
 

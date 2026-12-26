@@ -61,7 +61,7 @@ describe('2. Перелинковка на /komandorskie-ostrova-kak-popast', ()
 
 describe('3. Сниппет /fish (title и description)', () => {
   it('отдаёт точные title и description из брифа Сыщика (21.12)', () => {
-    expect(FISH_PAGE_TITLE).toBe('Рыба Камчатки и рыбалка 2026–2027: 15 видов, сезоны, путёвки');
+    expect(FISH_PAGE_TITLE).toBe('Рыба Камчатки: названия и виды, рыбалка 2026–2027');
     const expectedDesc =
       'Какая рыба водится на Камчатке (чавыча, нерка, кижуч, горбуша, кета, микижа, голец) и когда клюёт: 15 видов, календарь по месяцам, путёвки, реки и туры.';
     expect(FISH_PAGE_DESCRIPTION).toBe(expectedDesc);
