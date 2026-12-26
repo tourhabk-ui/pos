@@ -355,6 +355,43 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   // встаёт над ними (LeafletMap bottomInset), а не под ними.
   const [offlineBottomRef, offlineBottomInset] = useInsetAbove();
   const [counterRef, counterInset] = useInsetAbove();
+
+  // Куки-плашка на sm+ стоит fixed снизу (на 1440×900 её карточка занимает
+  // примерно y 766–828, см. #4638) и накрывала бы нижние контролы, пилюлю и
+  // атрибуцию full-bleed карты. Меряем фактический верх карточки согласия и
+  // поднимаем нижний ряд над ней; без плашки подъём 0. На телефоне плашка
+  // стоит в потоке страницы ниже указателя мест — пересечения нет.
+  const mapAreaRef = useRef<HTMLDivElement>(null);
+  const [consentLift, setConsentLift] = useState(0);
+  useEffect(() => {
+    if (compact) return;
+    let raf = 0;
+    const measure = () => {
+      raf = 0;
+      const area = mapAreaRef.current;
+      const banner = document.querySelector<HTMLElement>('[data-consent-banner]');
+      const card = (banner?.firstElementChild as HTMLElement | null) ?? banner;
+      if (!area || !card) { setConsentLift(0); return; }
+      const a = area.getBoundingClientRect();
+      const c = card.getBoundingClientRect();
+      if (c.height === 0 || a.height === 0) { setConsentLift(0); return; }
+      const overlapsX = c.right > a.left && c.left < a.right;
+      const overlapsY = c.top < a.bottom && c.bottom > a.top;
+      setConsentLift(overlapsX && overlapsY ? Math.max(0, Math.round(a.bottom - c.top) + 8) : 0);
+    };
+    const schedule = () => { if (!raf) raf = requestAnimationFrame(measure); };
+    schedule();
+    window.addEventListener('scroll', schedule, { passive: true });
+    window.addEventListener('resize', schedule);
+    const mo = typeof MutationObserver === 'undefined' ? null : new MutationObserver(schedule);
+    mo?.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      window.removeEventListener('scroll', schedule);
+      window.removeEventListener('resize', schedule);
+      mo?.disconnect();
+    };
+  }, [compact, isOffline]);
   // Код своей карты качается сразу, как и до 14.10; откладывается только её
   // запуск (IdleMount ниже), поэтому на медленной сети карта не приходит
   // позже. Отказ здесь не последний: смонтированная карта попросит код ещё
@@ -1129,7 +1166,15 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
             />
 
             {/* Область карты */}
-            <div className="relative flex-1 min-w-0 h-full overflow-hidden">
+            <div
+              ref={mapAreaRef}
+              data-consent-lift={consentLift}
+              className="relative flex-1 min-w-0 h-full overflow-hidden"
+            >
+              {/* Запасная Leaflet-карта держит свою атрибуцию в нижнем углу — тоже над куки-плашкой */}
+              {consentLift > 0 && !vedarReady && (
+                <style>{`[data-consent-lift] .leaflet-bottom{bottom:${consentLift}px}`}</style>
+              )}
               <MapErrorBoundary>
                 {vedarReady ? (
                   <IdleMount
@@ -1213,7 +1258,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                     data-testid="mobile-filters-toggle"
                     aria-expanded={mobileFiltersOpen}
                     onClick={() => setMobileFiltersOpen((v) => !v)}
-                    className="inline-flex items-center gap-1.5 shrink-0 min-h-[38px] px-3 rounded-lg bg-[var(--accent)] text-[var(--on-accent)] text-xs font-semibold tabular-nums"
+                    className="inline-flex items-center gap-1.5 shrink-0 min-h-[44px] px-3 rounded-lg bg-[var(--accent)] text-[var(--on-accent)] text-xs font-semibold tabular-nums"
                   >
                     <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>{activeFilterCount > 0 ? `Фильтры (${activeFilterCount})` : 'Фильтры'}</span>
@@ -1302,6 +1347,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
               <div
                 data-testid="map-thumb-controls"
                 className="absolute right-3 z-[520] flex flex-col items-end gap-2 bottom-[calc(env(safe-area-inset-bottom,0px)+32px)] lg:bottom-20"
+                style={consentLift > 0 ? { bottom: consentLift + 26 } : undefined}
               >
                 {layersOpen && (
                   <div
@@ -1372,6 +1418,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
               <div
                 ref={vedarReady ? undefined : counterRef}
                 className="lg:hidden absolute left-1/2 -translate-x-1/2 z-[520] bottom-[calc(env(safe-area-inset-bottom,0px)+32px)]"
+                style={consentLift > 0 ? { bottom: consentLift + 26 } : undefined}
               >
                 <button
                   type="button"
@@ -1399,6 +1446,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                 <p
                   data-testid="map-attribution"
                   className="absolute right-3 z-[510] bottom-[calc(env(safe-area-inset-bottom,0px)+6px)] lg:bottom-4 max-w-[calc(100%-24px)] truncate rounded px-2 py-0.5 text-[11px] leading-tight border border-[var(--border)] bg-[var(--bg-card)] text-[var(--text-muted)]"
+                  style={consentLift > 0 ? { bottom: consentLift } : undefined}
                 >
                   {VEDAR_ATTRIBUTION}
                 </p>

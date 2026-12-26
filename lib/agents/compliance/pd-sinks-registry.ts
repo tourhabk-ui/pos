@@ -161,6 +161,7 @@ export const DEVICE_STORAGE: readonly DeviceStorageEntry[] = [
   { file: 'components/hub/PartnerOfferBanner.tsx', personal: 'none', holds: 'отметка «позже» у просьбы принять оферту: до закрытия вкладки, с редакцией оферты в имени ключа' },
   { file: 'components/kuzmich/KuzmichWidget.tsx', personal: 'none', holds: 'случайный номер разговора' },
   { file: 'components/map/MapThreatChip.tsx', personal: 'none', holds: 'кэш тревог на карте' },
+  { file: 'components/map/MapSafetyStrip.tsx', personal: 'none', holds: 'кэш тревог на карте (полоса безопасности /map v2, те же ключи, что у MapThreatChip)' },
   { file: 'components/places/PlaceSwipeDeck.tsx', personal: 'none', holds: 'подсказка показана' },
   { file: 'components/shared/AssistantButton.tsx', personal: 'none', holds: 'случайный номер разговора' },
   { file: 'components/shared/PageViewTracker.tsx', personal: 'none', holds: 'случайный номер визита' },

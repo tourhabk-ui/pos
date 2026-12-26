@@ -163,7 +163,7 @@ export function MapDesktopPanel({
                 <button
                   type="button"
                   onClick={() => onSelectPreset('on_route')}
-                  className={`min-h-[40px] px-2 py-1.5 rounded-lg text-xs font-semibold transition-colors truncate tabular-nums border ${
+                  className={`min-h-[40px] px-1 py-1.5 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap tabular-nums border ${
                     !top16Active && activeFilter === ON_ROUTE_FILTER
                       ? 'bg-[var(--accent)] text-[var(--on-accent)] border-[var(--accent)]'
                       : 'bg-[var(--bg-card)] text-[var(--text-primary)] border-[var(--border)] hover:bg-[var(--bg-hover)]'
@@ -174,7 +174,7 @@ export function MapDesktopPanel({
                 <button
                   type="button"
                   onClick={() => onSelectPreset('all')}
-                  className={`min-h-[40px] px-2 py-1.5 rounded-lg text-xs font-semibold transition-colors truncate tabular-nums border ${
+                  className={`min-h-[40px] px-1 py-1.5 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap tabular-nums border ${
                     !top16Active && activeFilter === 'all'
                       ? 'bg-[var(--accent)] text-[var(--on-accent)] border-[var(--accent)]'
                       : 'bg-[var(--bg-card)] text-[var(--text-primary)] border-[var(--border)] hover:bg-[var(--bg-hover)]'
@@ -187,7 +187,7 @@ export function MapDesktopPanel({
                   data-testid="map-mchs-top16-toggle"
                   aria-expanded={top16Active}
                   onClick={() => onSelectPreset('top16')}
-                  className={`min-h-[40px] px-2 py-1.5 rounded-lg text-xs font-semibold transition-colors truncate border ${
+                  className={`min-h-[40px] px-1 py-1.5 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap border ${
                     top16Active
                       ? 'bg-[var(--accent)] text-[var(--on-accent)] border-[var(--accent)]'
                       : 'bg-[var(--bg-card)] text-[var(--text-primary)] border-[var(--border)] hover:bg-[var(--bg-hover)]'

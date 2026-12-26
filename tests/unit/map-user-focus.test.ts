@@ -49,10 +49,12 @@ describe('плашка тревог не накрывает масштаб', () 
   it('встаёт правее колонки масштаба (left 12 + 44) и левее кнопки «моё место»', () => {
     // Плашка поверх карты; строка над картой (`bar`, /map/compact) ничего не накрывает —
     // её место держит рендер в map-compact-threat-bar.test.tsx.
-    const at = PAGE.indexOf('<MapThreatChip defaultOpen');
-    const wrap = PAGE.slice(PAGE.lastIndexOf('<div', at), at);
-    expect(wrap).toMatch(/left-16 right-16/);
-    expect(wrap).not.toMatch(/left-3/);
+    // /map v2 (PR 1): сводка МЧС вынесена из карты в полосу безопасности под
+    // шапкой (MapSafetyStrip) — поверх карты её больше нет, масштаб она не накрывает.
+    const online = PAGE.slice(PAGE.indexOf('// ── ОНЛАЙН-РЕЖИМ'));
+    expect(online).toMatch(/<MapSafetyStrip/);
+    expect(online.indexOf('<MapSafetyStrip')).toBeLessThan(online.indexOf('<main>'));
+    expect(online).not.toMatch(/<MapThreatChip defaultOpen/);
     // Колонка масштаба там, где плашка её обходит.
     expect(MAP).toMatch(/position: 'absolute', left: 12, top: 12/);
   });

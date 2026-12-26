@@ -52,7 +52,13 @@ describe('плашка на карте', () => {
   const map = read('app/map/_MapPageClient.tsx');
 
   it('подключена на /map и берёт общий источник', () => {
-    expect(map).toMatch(/<MapThreatChip defaultOpen=\{openSafety\} \/>/);
+    // /map v2 (PR 1): сводка МЧС живёт в полосе безопасности 48 px под шапкой
+    // (MapSafetyStrip), узкий вход /map/compact сохраняет прежнюю плашку.
+    expect(map).toMatch(/<MapSafetyStrip\s+defaultOpen=\{openSafety\}/);
+    expect(map).toMatch(/<MapThreatChip bar defaultOpen=\{openSafety\} \/>/);
+    const strip = read('components/map/MapSafetyStrip.tsx');
+    expect(strip).toMatch(/fetch\('\/api\/public\/safety-status'\)/);
+    expect(strip).toMatch(/mapThreatSummary\(/);
     expect(chip).toMatch(/fetch\('\/api\/public\/safety-status'\)/);
     expect(chip).toMatch(/mapThreatSummary\(/);
   });
