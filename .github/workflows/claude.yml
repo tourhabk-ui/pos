@@ -495,6 +495,11 @@ jobs:
 
       # Незапушенные правки руки в ветку не коммитятся: репозиторий публичный.
       # В заметке только список файлов.
+      - name: Скрипт заметки продолжения — убрать копию, которую мог трогать агент
+        if: ${{ !cancelled() && steps.hand.outcome != 'skipped' && steps.cap.outputs.allowed == 'true' }}
+        continue-on-error: true
+        run: rm -rf .handoff-src
+
       - name: Скрипт заметки продолжения — заново из main перед сохранением
         if: ${{ !cancelled() && steps.hand.outcome != 'skipped' && steps.cap.outputs.allowed == 'true' }}
         continue-on-error: true
@@ -516,6 +521,10 @@ jobs:
         run: |
           set +e
           mkdir -p "$RUNNER_TEMP/handoff-src/scripts/security"
+          if [ ! -f .handoff-src/scripts/agent-handoff.mjs ] || [ ! -f .handoff-src/scripts/security/secret-scan.mjs ]; then
+            rm -rf "$RUNNER_TEMP/handoff-src"
+            exit 0
+          fi
           cp .handoff-src/scripts/agent-handoff.mjs "$RUNNER_TEMP/handoff-src/scripts/agent-handoff.mjs"
           cp .handoff-src/scripts/security/secret-scan.mjs "$RUNNER_TEMP/handoff-src/scripts/security/secret-scan.mjs"
 
