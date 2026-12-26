@@ -5,7 +5,7 @@
 import { pool } from '@/lib/db-pool';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import { PROBE_PARAMS, probeCallSql } from '@/lib/mcp/probe-clients';
-import { crawlHits, crawlJournalDays, CRAWL_WINDOW_DAYS, topCrawled } from './crawl';
+import { crawlHits, crawlJournalDays, measurementPageUrls, priorityCrawlUrls, CRAWL_WINDOW_DAYS, topCrawled } from './crawl';
 import { listTasks } from './store';
 import type { Block, MeasurementRow, SeoGeoOverview, UtmRow } from './types';
 
@@ -38,13 +38,26 @@ const PRIORITY_PAGES_SQL = `
   SELECT target_url FROM seo_geo_tasks WHERE status = 'open' AND target_url IS NOT NULL
    GROUP BY target_url ORDER BY MIN(created_at) LIMIT 50`;
 
+/** Страницы последних состоявшихся поисковых замеров — тоже приоритетные для обхода. */
+const RECENT_SEARCH_ITEMS_SQL = `
+  SELECT items FROM seo_geo_measurements
+   WHERE kind = 'search' AND status = 'measured' AND items IS NOT NULL
+   ORDER BY measured_on DESC, id DESC LIMIT 3`;
+
 export async function loadSeoGeoOverview(): Promise<SeoGeoOverview> {
   const [tasks, measurements, utm, crawl, mcp] = await Promise.all([
     block('очередь задач', () => listTasks({ status: 'open', limit: 500 })),
     block('журнал замеров', async () => (await pool.query<MeasurementRow>(MEASUREMENTS_SQL)).rows),
     block('переходы по UTM', async () => (await pool.query<UtmRow>(UTM_SQL)).rows),
     block('обход ИИ-роботами', async () => {
-      const urls = (await pool.query<{ target_url: string }>(PRIORITY_PAGES_SQL)).rows.map((r) => r.target_url);
+      const [tasks, recent] = await Promise.all([
+        pool.query<{ target_url: string }>(PRIORITY_PAGES_SQL),
+        pool.query<{ items: unknown }>(RECENT_SEARCH_ITEMS_SQL),
+      ]);
+      const urls = priorityCrawlUrls(
+        tasks.rows.map((r) => r.target_url),
+        measurementPageUrls(recent.rows.map((r) => r.items)),
+      );
       return { journal_days: await crawlJournalDays(), window_days: CRAWL_WINDOW_DAYS, pages: await crawlHits(urls), top: await topCrawled() };
     }),
     block('внешние вызовы MCP', async () => {

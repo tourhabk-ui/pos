@@ -71,7 +71,8 @@ describe('экран SEO и ИИ-поиск', () => {
   it('задач нет — видно, что ИИ-роботы открывают чаще всего', async () => {
     open({ ...DATA, crawl: { ok: true, data: { journal_days: 6, window_days: 30, pages: [], top: [{ url: 'https://vedarai.ru/fish', hits_7d: 4, hits_30d: 12 }] } } });
     const access = await section('Доступ для ИИ');
-    expect(access.textContent).toContain('Открытых задач со страницами нет');
+    expect(access.textContent).toContain('Приоритетных страниц нет');
+    expect(access.textContent).toContain('Что ИИ-роботы открывают чаще всего');
     expect(within(access).getByRole('link', { name: '/fish' }).closest('li')!.textContent).toContain('4 за 7 дней, 12 за 30');
   });
 

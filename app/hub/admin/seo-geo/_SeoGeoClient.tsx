@@ -112,8 +112,8 @@ export default function SeoGeoClient() {
                           : `Журнал обхода ведётся ${c.journal_days} дн. из ${c.window_days}: ноль заходов пока не значит, что страницу не открывают.`}
                       </Empty>
                     )}
-                    <h3 className="text-sm font-semibold">Страницы из открытых задач</h3>
-                    {c.pages.length === 0 ? <Empty>Открытых задач со страницами нет, проверять нечего.</Empty> : <CrawlList rows={c.pages} />}
+                    <h3 className="text-sm font-semibold">Приоритетные страницы</h3>
+                    {c.pages.length === 0 ? <Empty>Приоритетных страниц нет.</Empty> : <CrawlList rows={c.pages} />}
                     <h3 className="text-sm font-semibold">Что ИИ-роботы открывают чаще всего</h3>
                     {c.top.length === 0 ? <Empty>Страниц в журнале обхода за 30 дней нет.</Empty> : <CrawlList rows={c.top} />}
                   </>

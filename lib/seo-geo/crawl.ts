@@ -4,6 +4,7 @@
  */
 import { pool } from '@/lib/db-pool';
 import { aiCrawlerPath } from '@/lib/analytics/ai-crawler-hits';
+import { storedPage } from './measure';
 import type { CrawlRow } from './types';
 import { SITE_ORIGIN } from './words';
 
@@ -62,4 +63,46 @@ export async function crawledSince(url: string, since: string): Promise<boolean>
     [crawlPath(url), since],
   );
   return rows.length > 0;
+}
+
+/**
+ * Базовые приоритетные страницы блока обхода. Раньше список брался только из
+ * открытых задач, и при пустой очереди блок показывал `pages: []`, хотя журнал
+ * вёлся (26.12).
+ */
+export const BASE_PRIORITY_PATHS = [
+  '/', '/fish', '/fish/forel', '/voshozhdenie-na-avachinskij-vulkan', '/flights', '/map', '/places', '/tours',
+] as const;
+export const PRIORITY_PAGES_LIMIT = 50;
+
+/**
+ * Приоритетные страницы: базовый список, затем страницы открытых задач, затем
+ * страницы последних поисковых замеров. Без дублей, в одном виде адреса, не больше лимита.
+ */
+export function priorityCrawlUrls(
+  taskUrls: readonly (string | null | undefined)[],
+  measurementUrls: readonly (string | null | undefined)[],
+  limit = PRIORITY_PAGES_LIMIT,
+): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of [...BASE_PRIORITY_PATHS.map((p) => `${SITE_ORIGIN}${p}`), ...taskUrls, ...measurementUrls]) {
+    // Только путь или полный адрес: пометка «(не страница vedarai.ru)» из сырья замера — не страница.
+    if (typeof raw !== 'string' || !/^(\/|https?:\/\/)/i.test(raw.trim())) continue;
+    const url = storedPage(raw);
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+    out.push(url);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+/** Страницы из сырья последних поисковых замеров (`items.pages[].url`). */
+export function measurementPageUrls(items: readonly unknown[]): string[] {
+  return items.flatMap((it) => {
+    const pages = (it as { pages?: unknown } | null)?.pages;
+    if (!Array.isArray(pages)) return [];
+    return pages.map((p) => (p as { url?: unknown } | null)?.url).filter((u): u is string => typeof u === 'string');
+  });
 }

@@ -159,38 +159,63 @@ describe('срез Яндекс Вебмастера', () => {
     hosts: { ok: true, data: { total: 1, site: { url: 'https://vedarai.ru/', verified: true } } },
     ...over,
   });
-  const top = [{ query: 'туры камчатка', shows: 30, clicks: 2, show_pos: 8.5, click_pos: 7 }];
   const slice = (r: CensusResult) => webmasterMeasurement(r, { today: '2026-12-25', days: 90 });
+  const history = (impressions: number | null, clicks: number | null, avg_position: number | null = 7.5) =>
+    ({ ok: true as const, data: { impressions, clicks, avg_position, date_from: '2026-09-27', date_to: '2026-12-25' } });
+  const list = (rows: Array<{ value: string; impressions: number | null; clicks: number | null; position: number | null }>) =>
+    ({ ok: true as const, data: { count: rows.length, rows, date_from: rows.length ? '2026-12-07' : null, date_to: rows.length ? '2026-12-20' : null } });
+  const q1 = { value: 'туры камчатка', impressions: 30, clicks: 2, position: 8.5 };
+  const p1 = { value: '/flights', impressions: 300, clicks: 4, position: 9.1 };
 
-  it('отказ Яндекса — «не измерено» с причиной, а не нули', () => {
-    const m = slice(census({ queries: { ok: false, error: 'HTTP 404 (HOST_NOT_LOADED) на /x' } }));
+  it('итоги — из истории, строки — из аналитики; пустой popular на замер не влияет (прогон 8, 26.12)', () => {
+    const m = slice(census({
+      queries: { ok: true, data: { date_from: null, date_to: null, total: 0, top: [] } },
+      history: history(15415, 234, 7.61),
+      analytics_queries: list([q1]),
+      analytics_pages: list([p1]),
+    }));
+    expect(m).toMatchObject({
+      status: 'measured', impressions: 15415, clicks: 234, avg_position: 7.61, window_days: 90,
+      queries: [{ query: 'туры камчатка', impressions: 30, clicks: 2, position: 8.5 }],
+      pages: [{ url: 'https://vedarai.ru/flights', impressions: 300, clicks: 4, position: 9.1 }],
+    });
+    expect(m.capture_path).toContain('search-queries/all/history за 90 дн.');
+    expect(m.capture_path).toContain('query-analytics/list за 2026-12-07 — 2026-12-20');
+  });
+
+  it('история не прочиталась — «не измерено» с причиной, а не нули', () => {
+    const m = slice(census({ history: { ok: false, error: 'HTTP 404 (HOST_NOT_LOADED) на /x' }, analytics_queries: list([q1]) }));
     expect(m).toMatchObject({ status: 'not_measured', engine: 'yandex' });
     expect(m).toHaveProperty('status_reason', expect.stringContaining('HOST_NOT_LOADED'));
+    expect(slice(census({}))).toMatchObject({ status: 'not_measured' });
   });
 
   it('нет токена и только http-версия сайта — тоже «не измерено»', () => {
     expect(slice({ token: { found_as: null, tried: [], yandex_names: [] } }).status).toBe('not_measured');
     const http = census({
       hosts: { ok: true, data: { total: 1, site: { url: 'http://vedarai.ru/', verified: true } } },
-      queries: { ok: true, data: { date_from: null, date_to: null, total: 0, top: [] } },
+      history: history(0, 0, null),
     });
-    expect(slice(http)).toMatchObject({ status: 'not_measured' });
+    expect(slice(http)).toMatchObject({ status: 'not_measured', status_reason: expect.stringContaining('http-версия') });
   });
 
-  it('итог — только по полному списку запросов', () => {
-    const q = (total: number) => census({ queries: { ok: true, data: { date_from: null, date_to: null, total, top } } });
-    expect(slice(q(1))).toMatchObject({ status: 'measured', impressions: 30, clicks: 2, window_days: 90 });
-    expect(slice(q(900))).toMatchObject({ status: 'measured', impressions: null, clicks: null });
-    const holes = census({ queries: { ok: true, data: { date_from: null, date_to: null, total: 2, top: [...top, { ...top[0], query: 'б', shows: 5, clicks: null }] } } });
-    expect(slice(holes)).toMatchObject({ impressions: 35, clicks: null });
+  it('строки пусты, а история показывает показы — «не измерено», а не измеренный ноль', () => {
+    const m = slice(census({ history: history(15415, 234), analytics_queries: list([]), analytics_pages: list([]) }));
+    expect(m).toMatchObject({ status: 'not_measured', status_reason: expect.stringContaining('15415 показов') });
+    const failed = slice(census({ history: history(10, 1), analytics_queries: { ok: false, error: 'HTTP 500' }, analytics_pages: list([]) }));
+    expect(failed).toMatchObject({ status: 'not_measured', status_reason: expect.stringContaining('HTTP 500') });
   });
 
-  it('строка Яндекса не по формату не роняет прогон: пустая пропущена, длинная обрезана, остальное — «не измерено» с причиной', () => {
-    const q = (extra: Partial<(typeof top)[number]>) => slice(census({ queries: { ok: true, data: { date_from: null, date_to: null, total: 2, top: [...top, { ...top[0], ...extra }] } } }));
-    expect(q({ query: ' ' })).toMatchObject({ status: 'measured', queries: [expect.anything()] });
-    expect(q({ query: 'я'.repeat(1500) })).toMatchObject({ status: 'measured', queries: [expect.anything(), { query: 'я'.repeat(1000) }] });
-    expect(q({ show_pos: 5000 })).toMatchObject({ status: 'not_measured', status_reason: expect.stringContaining('не разобран') });
-    expect(slice(census({ queries: { ok: true, data: { date_from: null, date_to: null, total: 7, top: [] } } }))).toMatchObject({ status: 'not_measured' });
+  it('история без показов и без строк — честный измеренный ноль', () => {
+    expect(slice(census({ history: history(0, 0, null), analytics_queries: list([]), analytics_pages: list([]) })))
+      .toMatchObject({ status: 'measured', impressions: 0, clicks: 0 });
+  });
+
+  it('строка не по формату не роняет прогон: длинная обрезана, невозможная позиция — «не измерено» с причиной', () => {
+    const long = slice(census({ history: history(5, 1), analytics_queries: list([{ ...q1, value: 'я'.repeat(1500) }]) }));
+    expect(long).toMatchObject({ status: 'measured', queries: [{ query: 'я'.repeat(1000) }] });
+    const bad = slice(census({ history: history(5, 1), analytics_queries: list([{ ...q1, position: 5000 }]) }));
+    expect(bad).toMatchObject({ status: 'not_measured', status_reason: expect.stringContaining('не разобран') });
   });
 
   it('срез уходит на сайт с секретом в заголовке; отказ сайта назван', async () => {
@@ -199,7 +224,7 @@ describe('срез Яндекс Вебмастера', () => {
       seen.push({ url, init });
       return new Response(JSON.stringify(body), { status });
     }) as unknown as typeof fetch;
-    const m = slice(census({ queries: { ok: false, error: 'HTTP 500' } }));
+    const m = slice(census({ history: { ok: false, error: 'HTTP 500' } }));
     expect(await postMeasurement(m, 's3', reply(201, { data: { id: 4, outcome: 'created', status: 'not_measured' } }))).toMatchObject({ ok: true });
     expect(seen[0].url).toBe('https://vedarai.ru/api/admin/seo-geo/measurements');
     expect(new Headers(seen[0].init.headers).get('authorization')).toBe('Bearer s3');
