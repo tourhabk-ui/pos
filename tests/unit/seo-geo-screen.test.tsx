@@ -10,7 +10,10 @@ import SeoGeoClient from '@/app/hub/admin/seo-geo/_SeoGeoClient';
 import type { MeasurementRow, SeoGeoOverview } from '@/lib/seo-geo/types';
 import type { TaskRow } from '@/lib/seo-geo/types';
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+const push = vi.fn();
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push }), usePathname: () => '/hub/admin', useSearchParams: () => new URLSearchParams() }));
+
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); push.mockClear(); });
 
 const M: MeasurementRow = {
   id: 1, kind: 'ai', measured_on: '2026-12-20', engine: 'alisa', lang: 'ru', question_set_sha256: 'b'.repeat(64), capture_path: 'приложение',
@@ -79,6 +82,17 @@ describe('экран SEO и ИИ-поиск', () => {
     const patch = calls.find((c) => c.init?.method === 'PATCH')!;
     expect(patch.url).toBe('/api/admin/seo-geo/tasks/9');
     expect(JSON.parse(String(patch.init!.body))).toEqual({ status: 'done', closed_by_measurement_id: 3 });
+  });
+
+  it('с главной админки на экран ведёт плитка «SEO и ИИ-поиск»', async () => {
+    const metric = { value: 0, change: 0, trend: 'flat' };
+    const dashboard = { metrics: { totalRevenue: metric, totalBookings: metric, activeUsers: metric, conversionRate: metric }, charts: { topTours: [] }, recentActivities: [] };
+    vi.stubGlobal('fetch', vi.fn((url: string) => (String(url).startsWith('/api/admin/dashboard')
+      ? Promise.resolve(Response.json({ success: true, data: dashboard })) : new Promise(() => {}))));
+    const { default: AdminDashboard } = await import('@/app/hub/admin/page');
+    render(<AdminDashboard />);
+    fireEvent.click(await screen.findByRole('button', { name: 'SEO и ИИ-поиск' }));
+    expect(push).toHaveBeenCalledWith('/hub/admin/seo-geo');
   });
 
   it('отказ всего запроса — сообщение и «Повторить», а не пустой экран', async () => {

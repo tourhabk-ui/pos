@@ -17,6 +17,8 @@
  * выдаётся за «пусто».
  */
 
+import { notInSearch, type NotInSearch, type PageLoader } from './webmaster-excluded';
+
 export const WEBMASTER_API = 'https://api.webmaster.yandex.net/v4';
 export const SITE_HOST = 'vedarai.ru';
 
@@ -150,6 +152,8 @@ export interface CensusResult {
   queries?: Section<{ date_from: unknown; date_to: unknown; total: unknown; top: ReturnType<typeof queryRows> }>;
   in_search?: Section<{ total: unknown; urls: string[] }>;
   excluded?: Section<{ events_total: unknown; removed_in_sample: number; by_reason: ReturnType<typeof excludedByReason> }>;
+  /** Загруженные роботом страницы, которых нет в поиске; читается, только когда дан `loadPage`. */
+  not_in_search?: Section<NotInSearch>;
 }
 
 /**
@@ -162,6 +166,8 @@ export async function webmasterCensus(opts: {
   today: string;
   days: number;
   topQueries: number;
+  /** Чем открывать страницы сайта. Дан — перепись разбирает, почему страниц нет в поиске. */
+  loadPage?: PageLoader;
 }): Promise<CensusResult> {
   const { candidates, yandex_names } = tokenCandidates(opts.env);
   const tried: Array<{ name: string; result: string }> = [];
@@ -233,5 +239,8 @@ export async function webmasterCensus(opts: {
       };
     }),
   ]);
-  return { ...result, summary, queries, in_search: inSearch, excluded };
+  if (!opts.loadPage) return { ...result, summary, queries, in_search: inSearch, excluded };
+  const load = opts.loadPage;
+  const absent = await section(() => notInSearch((path) => call(opts.fetcher, token!, path), h, load));
+  return { ...result, summary, queries, in_search: inSearch, excluded, not_in_search: absent };
 }
