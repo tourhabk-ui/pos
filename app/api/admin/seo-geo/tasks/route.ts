@@ -4,7 +4,8 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { denySeoGeo } from '@/lib/admin/seo-geo-access';
+import { verifyCronSecret } from '@/lib/auth/cron';
+import { requireAdmin } from '@/lib/auth/middleware';
 import { storedPage } from '@/lib/seo-geo/measure';
 import { TASK_OWNERS, TASK_STATUSES, TaskCreate } from '@/lib/seo-geo/schema';
 import { createTask, listTasks } from '@/lib/seo-geo/store';
@@ -16,8 +17,10 @@ const fail = (error: string, status: number) => NextResponse.json({ success: fal
 const reason = (err: unknown) => (err instanceof Error ? err.message : String(err)).slice(0, 200);
 
 export async function GET(req: NextRequest) {
-  const denied = await denySeoGeo(req);
-  if (denied) return denied;
+  if (!verifyCronSecret(req)) {
+    const auth = await requireAdmin(req);
+    if (auth instanceof NextResponse) return auth;
+  }
   const sp = req.nextUrl.searchParams;
   const f = Filter.safeParse({ status: sp.get('status') ?? undefined, owner: sp.get('owner') ?? undefined });
   if (!f.success) return fail('Неизвестный статус или исполнитель', 400);
@@ -30,8 +33,10 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const denied = await denySeoGeo(req);
-  if (denied) return denied;
+  if (!verifyCronSecret(req)) {
+    const auth = await requireAdmin(req);
+    if (auth instanceof NextResponse) return auth;
+  }
   const parsed = TaskCreate.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return fail(parsed.error.issues[0].message, 400);
   const url = parsed.data.target_url ? storedPage(parsed.data.target_url) : undefined;

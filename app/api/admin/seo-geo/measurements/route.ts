@@ -5,7 +5,8 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { denySeoGeo } from '@/lib/admin/seo-geo-access';
+import { verifyCronSecret } from '@/lib/auth/cron';
+import { requireAdmin } from '@/lib/auth/middleware';
 import { loadMeasurementItems } from '@/lib/seo-geo/overview';
 import { parseMeasurement } from '@/lib/seo-geo/schema';
 import { recordMeasurement } from '@/lib/seo-geo/store';
@@ -16,8 +17,10 @@ const fail = (error: string, status: number) => NextResponse.json({ success: fal
 const reason = (err: unknown) => (err instanceof Error ? err.message : String(err)).slice(0, 200);
 
 export async function POST(req: NextRequest) {
-  const denied = await denySeoGeo(req);
-  if (denied) return denied;
+  if (!verifyCronSecret(req)) {
+    const auth = await requireAdmin(req);
+    if (auth instanceof NextResponse) return auth;
+  }
   const raw: unknown = await req.json().catch(() => null);
   const parsed = parseMeasurement(raw);
   if (!parsed.ok) return fail(parsed.error, 400);
@@ -36,8 +39,10 @@ export async function POST(req: NextRequest) {
 const Id = z.coerce.number().int().positive().max(2_147_483_647);
 
 export async function GET(req: NextRequest) {
-  const denied = await denySeoGeo(req);
-  if (denied) return denied;
+  if (!verifyCronSecret(req)) {
+    const auth = await requireAdmin(req);
+    if (auth instanceof NextResponse) return auth;
+  }
   const id = Id.safeParse(req.nextUrl.searchParams.get('id'));
   if (!id.success) return fail('Нужен номер замера: ?id=', 400);
   try {

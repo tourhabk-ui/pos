@@ -1,12 +1,15 @@
 /** GET /api/admin/seo-geo — данные экрана рабочего места Сыщика. */
 import { NextRequest, NextResponse } from 'next/server';
-import { denySeoGeo } from '@/lib/admin/seo-geo-access';
+import { verifyCronSecret } from '@/lib/auth/cron';
+import { requireAdmin } from '@/lib/auth/middleware';
 import { loadSeoGeoOverview } from '@/lib/seo-geo/overview';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
-  const denied = await denySeoGeo(req);
-  if (denied) return denied;
+  if (!verifyCronSecret(req)) {
+    const auth = await requireAdmin(req);
+    if (auth instanceof NextResponse) return auth;
+  }
   return NextResponse.json({ success: true, data: await loadSeoGeoOverview() });
 }
