@@ -7,6 +7,7 @@
  */
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import type { Block, CrawlRow, SeoGeoOverview } from '@/lib/seo-geo/types';
+import MeasurementCharts from './_MeasurementCharts';
 import MeasurementLog from './_MeasurementLog';
 import TaskQueue from './_TaskQueue';
 import { num, shortUrl } from './_words';
@@ -71,6 +72,15 @@ export default function SeoGeoClient() {
       {!data && !error && <div className="ds-section"><div className="ds-skeleton h-40" aria-label="Загрузка" /></div>}
       {data && (
         <>
+          {/* Графики — сразу под заголовком кабинета, чтобы их было видно без прокрутки. */}
+          <div className="ds-section">
+            {data.measurements.ok || data.chart_measurements?.ok ? (
+              <MeasurementCharts rows={data.measurements.ok ? data.measurements.data : []} charts={data.chart_measurements} />
+            ) : (
+              <p className="ds-card p-4 text-sm" role="alert">Графики не загрузились. Это сбой чтения, а не «данных нет».</p>
+            )}
+          </div>
+
           <Section title="Задачи">
             <BlockView block={data.tasks}>
               {({ tasks, total }) => (
@@ -80,7 +90,13 @@ export default function SeoGeoClient() {
           </Section>
 
           <Section title="Журнал замеров" note="Замеры, снятые разными способами, между собой не сравниваются.">
-            <BlockView block={data.measurements}>{(rows) => <MeasurementLog rows={rows} />}</BlockView>
+            <BlockView block={data.measurements}>
+              {(rows) => (
+                <>
+                  <MeasurementLog rows={rows} />
+                </>
+              )}
+            </BlockView>
           </Section>
 
           <Section title="Переходы по меткам" note="Визиты людей за 30 дней. Свои заходы и роботы не считаются.">

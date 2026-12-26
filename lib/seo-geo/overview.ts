@@ -6,8 +6,9 @@ import { pool } from '@/lib/db-pool';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import { PROBE_PARAMS, probeCallSql } from '@/lib/mcp/probe-clients';
 import { crawlHits, crawlJournalDays, measurementPageUrls, priorityCrawlUrls, CRAWL_WINDOW_DAYS, topCrawled } from './crawl';
+import { splitAiAnswers } from './charts';
 import { listTasks } from './store';
-import type { Block, MeasurementRow, SeoGeoOverview, UtmRow } from './types';
+import type { Block, ChartMeasurementRow, MeasurementRow, SeoGeoOverview, UtmRow } from './types';
 
 async function block<T>(name: string, read: () => Promise<T>): Promise<Block<T>> {
   try {
@@ -38,6 +39,25 @@ const PRIORITY_PAGES_SQL = `
   SELECT target_url FROM seo_geo_tasks WHERE status = 'open' AND target_url IS NOT NULL
    GROUP BY target_url ORDER BY MIN(created_at) LIMIT 50`;
 
+const MEASUREMENT_COLUMNS = `id, kind, to_char(measured_on, 'YYYY-MM-DD') AS measured_on, engine, lang, question_set_sha256, capture_path, repeats, web_search,
+         model, location_note, window_days, status, status_reason, impressions, clicks, avg_position, answers_total, cited_domain,
+         cited_link, brand_name_only, questions_total, questions_any, questions_all, wilson_low, wilson_high, source_routine`;
+
+/**
+ * Все замеры для графиков, без LIMIT журнала. Сырьё берётся только у состоявшихся
+ * замеров ИИ — чтобы отделить брендовые вопросы; наружу уходят лишь счётчики.
+ */
+async function loadChartMeasurements(): Promise<ChartMeasurementRow[]> {
+  const { rows } = await pool.query<MeasurementRow & { ai_items: unknown }>(`
+    SELECT ${MEASUREMENT_COLUMNS},
+           CASE WHEN kind = 'ai' AND status = 'measured' THEN items END AS ai_items
+      FROM seo_geo_measurements ORDER BY seo_geo_measurements.measured_on, engine, id`);
+  return rows.map(({ ai_items, ...r }) => {
+    const split = r.kind === 'ai' && r.status === 'measured' ? splitAiAnswers(ai_items) : null;
+    return { ...r, ai_nonbrand: split?.nonbrand ?? null, ai_brand: split?.brand ?? null };
+  });
+}
+
 /** Страницы последних состоявшихся поисковых замеров — тоже приоритетные для обхода. */
 const RECENT_SEARCH_ITEMS_SQL = `
   SELECT items FROM seo_geo_measurements
@@ -45,9 +65,10 @@ const RECENT_SEARCH_ITEMS_SQL = `
    ORDER BY measured_on DESC, id DESC LIMIT 3`;
 
 export async function loadSeoGeoOverview(): Promise<SeoGeoOverview> {
-  const [tasks, measurements, utm, crawl, mcp] = await Promise.all([
+  const [tasks, measurements, chartMeasurements, utm, crawl, mcp] = await Promise.all([
     block('очередь задач', () => listTasks({ status: 'open', limit: 500 })),
     block('журнал замеров', async () => (await pool.query<MeasurementRow>(MEASUREMENTS_SQL)).rows),
+    block('графики замеров', loadChartMeasurements),
     block('переходы по UTM', async () => (await pool.query<UtmRow>(UTM_SQL)).rows),
     block('обход ИИ-роботами', async () => {
       const [tasks, recent] = await Promise.all([
@@ -69,7 +90,7 @@ export async function loadSeoGeoOverview(): Promise<SeoGeoOverview> {
       return { external_30d: rows[0].n };
     }),
   ]);
-  return { tasks, measurements, utm, crawl, mcp };
+  return { tasks, measurements, chart_measurements: chartMeasurements, utm, crawl, mcp };
 }
 
 /** Сырьё одного замера; null — такого замера нет. */
