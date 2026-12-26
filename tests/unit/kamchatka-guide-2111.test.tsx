@@ -59,6 +59,11 @@ describe('гид по Камчатке — реестр', () => {
       expect(l.h1.startsWith(a) || l.title.startsWith(a), l.slug).toBe(true);
     }
   });
+
+  it('начало title, обрывающее H1, подписью не становится; своя короткая форма title — остаётся', () => {
+    expect(guideAnchor(landingBySlug('raznica-vo-vremeni-kamchatka-moskva'))).toBe('Разница во времени между Камчаткой и Москвой');
+    expect(guideAnchor(landingBySlug('vulkany-kamchatki-yunesko'))).toBe('Вулканы Камчатки — объект ЮНЕСКО');
+  });
 });
 
 describe('гид по Камчатке — блок', () => {
