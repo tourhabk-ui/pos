@@ -164,6 +164,75 @@ jobs:
         with:
           fetch-depth: 1
 
+
+      # ── Заметка прошлого прогона этой задачи (issue #4680) ───────────────
+      # Скрипт из main. Сбой загрузки не мешает руке стартовать.
+      - name: Скрипт заметки продолжения из main
+        if: steps.cap.outputs.allowed == 'true'
+        continue-on-error: true
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 1
+          sparse-checkout: |
+            scripts/agent-handoff.mjs
+            scripts/security/secret-scan.mjs
+          sparse-checkout-cone-mode: false
+          path: .handoff-src
+          persist-credentials: false
+
+      - name: Скрипт заметки продолжения — вне рабочей копии
+        if: steps.cap.outputs.allowed == 'true'
+        continue-on-error: true
+        run: |
+          set +e
+          mkdir -p "$RUNNER_TEMP/handoff-src/scripts/security"
+          cp .handoff-src/scripts/agent-handoff.mjs "$RUNNER_TEMP/handoff-src/scripts/agent-handoff.mjs" || exit 0
+          cp .handoff-src/scripts/security/secret-scan.mjs "$RUNNER_TEMP/handoff-src/scripts/security/secret-scan.mjs" || exit 0
+          exit 0
+
+      - name: Заметка прошлого прогона — скачать
+        id: handoff_dl
+        if: steps.cap.outputs.allowed == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ISSUE: ${{ github.event.issue.number || github.event.pull_request.number }}
+        run: |
+          set +e
+          if [ -d .git/info ]; then printf '%s\n' '.handoff-src/' >> .git/info/exclude; fi
+          name=$(ISSUE="$ISSUE" node "$RUNNER_TEMP/handoff-src/scripts/agent-handoff.mjs" hand-name || true)
+          [ -n "$name" ] || exit 0
+          repo_id=$(gh api "repos/$REPO" --jq .id || true)
+          ids=$(gh api "repos/$REPO/actions/artifacts?name=$name&per_page=100" --jq '[.artifacts[] | select(.expired==false)] | sort_by(.created_at) | reverse | .[] | [.id, .workflow_run.id, .workflow_run.head_repository_id] | @tsv' || true)
+          id=
+          while IFS=$'\t' read -r aid rid hid; do
+            [ -n "$aid" ] || continue
+            [ "$hid" = "$repo_id" ] || continue
+            wpath=$(gh api "repos/$REPO/actions/runs/$rid" --jq .path || true)
+            case "$wpath" in
+              .github/workflows/claude.yml|.github/workflows/claude.yml@*) id=$aid; break ;;
+            esac
+          done <<< "$ids"
+          [ -n "$id" ] || exit 0
+          mkdir -p "$RUNNER_TEMP/hand-handoff"
+          gh api "repos/$REPO/actions/artifacts/$id/zip" > "$RUNNER_TEMP/hand-handoff.zip" || exit 0
+          unzip -oq "$RUNNER_TEMP/hand-handoff.zip" -d "$RUNNER_TEMP/hand-handoff" || exit 0
+          exit 0
+
+      - name: Заметка прошлого прогона — в промпт
+        id: handoff
+        if: steps.cap.outputs.allowed == 'true'
+        continue-on-error: true
+        env:
+          ISSUE: ${{ github.event.issue.number || github.event.pull_request.number }}
+          HANDOFF_DIR: ${{ runner.temp }}/hand-handoff
+        run: |
+          set +e
+          node "$RUNNER_TEMP/handoff-src/scripts/agent-handoff.mjs" restore-hand || true
+          exit 0
+
       - name: Read codebase context
         id: ctx
         if: steps.cap.outputs.allowed == 'true'
@@ -347,6 +416,8 @@ jobs:
             - Если открытого PR ещё нет, открой его в main после первой правки через gh pr create с описанием что сделано
             - В body PR укажи «Closes #${{ github.event.issue.number }}» — GitHub закроет issue при мерже
             - PR создаётся как draft: gh pr create --draft
+            ${{ steps.handoff.outputs.block }}
+
 
       # ── Расход руки — в книги (аудит 15.10, AC-1) ──────────────────────
       # К работе учёта usage-books уезжают ОДНИ СЧЁТЧИКИ, а не файл выполнения.
@@ -421,6 +492,73 @@ jobs:
   # (Bugbot #4631). Поэтому сверяется весь набор: настоящий отказ оставляет
   # ровно три записи, поддельная была бы лишней. Вытеснить настоящие можно
   # только десятком чужих (предел GitHub на шаг) — это тоже не три.
+
+      # Незапушенные правки руки в ветку не коммитятся: репозиторий публичный.
+      # В заметке только список файлов.
+      - name: Скрипт заметки продолжения — убрать копию, которую мог трогать агент
+        if: ${{ !cancelled() && steps.hand.outcome != 'skipped' && steps.cap.outputs.allowed == 'true' }}
+        continue-on-error: true
+        run: rm -rf .handoff-src
+
+      - name: Скрипт заметки продолжения — заново из main перед сохранением
+        if: ${{ !cancelled() && steps.hand.outcome != 'skipped' && steps.cap.outputs.allowed == 'true' }}
+        continue-on-error: true
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 1
+          sparse-checkout: |
+            scripts/agent-handoff.mjs
+            scripts/security/secret-scan.mjs
+          sparse-checkout-cone-mode: false
+          path: .handoff-src
+          persist-credentials: false
+
+      - name: Скрипт заметки продолжения — свежая копия вне рабочей копии
+        id: handoff_fresh
+        if: ${{ !cancelled() && steps.hand.outcome != 'skipped' && steps.cap.outputs.allowed == 'true' }}
+        continue-on-error: true
+        run: |
+          set +e
+          mkdir -p "$RUNNER_TEMP/handoff-src/scripts/security"
+          if [ ! -f .handoff-src/scripts/agent-handoff.mjs ] || [ ! -f .handoff-src/scripts/security/secret-scan.mjs ]; then
+            rm -rf "$RUNNER_TEMP/handoff-src"
+            exit 0
+          fi
+          if ! cp .handoff-src/scripts/agent-handoff.mjs "$RUNNER_TEMP/handoff-src/scripts/agent-handoff.mjs" || ! cp .handoff-src/scripts/security/secret-scan.mjs "$RUNNER_TEMP/handoff-src/scripts/security/secret-scan.mjs"; then
+            rm -rf "$RUNNER_TEMP/handoff-src"
+            exit 1
+          fi
+
+      - name: Заметка прогона руки — сохранить
+        id: handoff_save
+        if: ${{ !cancelled() && steps.hand.outcome != 'skipped' && steps.cap.outputs.allowed == 'true' && steps.handoff_fresh.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ github.event.issue.number || github.event.pull_request.number }}
+          HAND_OUTCOME: ${{ steps.hand.outcome }}
+          HAND_EXECUTION_FILE: ${{ steps.hand.outputs.execution_file }}
+          OUT_DIR: ${{ runner.temp }}/hand-handoff-out
+        run: |
+          set +e
+          case "$ISSUE" in (*[!0-9]*|'') ISSUE= ;; esac
+          DRAFT_PR=$(gh pr list --state open --draft --limit 100 --json number,headRefName --jq "[.[] | select(.headRefName == \"claude/issue-${ISSUE}\" or (.headRefName | startswith(\"claude/issue-${ISSUE}-\")))] | .[0].number // empty" 2>/dev/null || true)
+          export DRAFT_PR
+          node "$RUNNER_TEMP/handoff-src/scripts/agent-handoff.mjs" save-hand || true
+          exit 0
+
+      - name: Заметка прогона руки — артефактом
+        if: ${{ !cancelled() && steps.handoff_save.outputs.saved == 'true' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.handoff_save.outputs.artifact }}
+          path: ${{ runner.temp }}/hand-handoff-out/
+          if-no-files-found: warn
+          retention-days: 7
+          overwrite: true
+
   hand-verdict:
     needs: claude
     if: always() && needs.claude.outputs.hand_outcome == 'failure'

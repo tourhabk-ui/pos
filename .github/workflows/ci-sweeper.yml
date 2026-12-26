@@ -191,6 +191,81 @@ jobs:
           gh run view "$RUN_ID" --log-failed 2>&1 | tail -n 4000 > .agent-out/failed.log || true
           echo "base=$(git rev-parse HEAD 2>/dev/null || true)" >> "$GITHUB_OUTPUT"
 
+
+      # ── Заметка прошлого свипа (issue #4680) ─────────────────────────────
+      # Скрипт из main, не из упавшей ветки. Сбой загрузки не мешает агенту
+      # стартовать: continue-on-error, а сам скрипт выходит с кодом 0.
+      - name: Скрипт заметки продолжения из main
+        if: steps.branch.outputs.exists == 'true'
+        continue-on-error: true
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 1
+          sparse-checkout: |
+            scripts/agent-handoff.mjs
+            scripts/security/secret-scan.mjs
+          sparse-checkout-cone-mode: false
+          path: .handoff-src
+          persist-credentials: false
+
+      - name: Скрипт заметки продолжения — вне рабочей копии
+        if: steps.branch.outputs.exists == 'true'
+        continue-on-error: true
+        run: |
+          set +e
+          mkdir -p "$RUNNER_TEMP/handoff-src/scripts/security"
+          cp .handoff-src/scripts/agent-handoff.mjs "$RUNNER_TEMP/handoff-src/scripts/agent-handoff.mjs" || exit 0
+          cp .handoff-src/scripts/security/secret-scan.mjs "$RUNNER_TEMP/handoff-src/scripts/security/secret-scan.mjs" || exit 0
+          exit 0
+
+      - name: Заметка прошлого свипа — скачать
+        id: handoff_dl
+        if: steps.branch.outputs.exists == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          FAILED_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set +e
+          if [ -d .git/info ]; then printf '%s\n' '.handoff-src/' >> .git/info/exclude; fi
+          name=$(node "$RUNNER_TEMP/handoff-src/scripts/agent-handoff.mjs" sweep-name || true)
+          echo "artifact=$name" >> "$GITHUB_OUTPUT"
+          [ -n "$name" ] || exit 0
+          repo_id=$(gh api "repos/$REPO" --jq .id || true)
+          ids=$(gh api "repos/$REPO/actions/artifacts?name=$name&per_page=100" --jq '[.artifacts[] | select(.expired==false)] | sort_by(.created_at) | reverse | .[] | [.id, .workflow_run.id, .workflow_run.head_repository_id] | @tsv' || true)
+          id=
+          while IFS=$'\t' read -r aid rid hid; do
+            [ -n "$aid" ] || continue
+            [ "$hid" = "$repo_id" ] || continue
+            wpath=$(gh api "repos/$REPO/actions/runs/$rid" --jq .path || true)
+            case "$wpath" in
+              .github/workflows/ci-sweeper.yml|.github/workflows/ci-sweeper.yml@*) id=$aid; break ;;
+            esac
+          done <<< "$ids"
+          [ -n "$id" ] || exit 0
+          mkdir -p "$RUNNER_TEMP/sweep-handoff"
+          gh api "repos/$REPO/actions/artifacts/$id/zip" > "$RUNNER_TEMP/sweep-handoff.zip" || exit 0
+          unzip -oq "$RUNNER_TEMP/sweep-handoff.zip" -d "$RUNNER_TEMP/sweep-handoff" || exit 0
+          echo "downloaded=true" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Заметка прошлого свипа — в промпт
+        id: handoff
+        if: steps.branch.outputs.exists == 'true'
+        continue-on-error: true
+        env:
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          FAILED_SHA: ${{ github.event.workflow_run.head_sha }}
+          BASE: ${{ steps.log.outputs.base }}
+          HANDOFF_DIR: ${{ runner.temp }}/sweep-handoff
+        run: |
+          set +e
+          node "$RUNNER_TEMP/handoff-src/scripts/agent-handoff.mjs" restore-sweep || true
+          exit 0
+
       - name: Read codebase rules
         if: steps.branch.outputs.exists == 'true'
         id: ctx
@@ -378,6 +453,7 @@ jobs:
 
             ЗАПРЕЩЕНО В КОДЕ (правила репозитория):
             ${{ steps.ctx.outputs.RULES }}
+            ${{ steps.handoff.outputs.block }}
 
       # ── Расход руки — в книги (аудит 15.10, AC-1) ──────────────────────
       # К работе учёта usage-books уезжают ОДНИ СЧЁТЧИКИ, а не файл выполнения.
@@ -434,6 +510,72 @@ jobs:
           path: ${{ runner.temp }}/hand-usage/hand-usage.json
           if-no-files-found: warn
           retention-days: 1
+          overwrite: true
+
+
+      # Заметка и diff незаконченной правки. Не пишет в репозиторий.
+      # Отмена и пропуск агента заметку не оставляют.
+      - name: Скрипт заметки продолжения — убрать копию, которую мог трогать агент
+        if: ${{ !cancelled() && steps.hand.outcome != 'skipped' && steps.branch.outputs.exists == 'true' }}
+        continue-on-error: true
+        run: rm -rf .handoff-src
+
+      - name: Скрипт заметки продолжения — заново из main перед сохранением
+        if: ${{ !cancelled() && steps.hand.outcome != 'skipped' && steps.branch.outputs.exists == 'true' }}
+        continue-on-error: true
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 1
+          sparse-checkout: |
+            scripts/agent-handoff.mjs
+            scripts/security/secret-scan.mjs
+          sparse-checkout-cone-mode: false
+          path: .handoff-src
+          persist-credentials: false
+
+      - name: Скрипт заметки продолжения — свежая копия вне рабочей копии
+        id: handoff_fresh
+        if: ${{ !cancelled() && steps.hand.outcome != 'skipped' && steps.branch.outputs.exists == 'true' }}
+        continue-on-error: true
+        run: |
+          set +e
+          mkdir -p "$RUNNER_TEMP/handoff-src/scripts/security"
+          if [ ! -f .handoff-src/scripts/agent-handoff.mjs ] || [ ! -f .handoff-src/scripts/security/secret-scan.mjs ]; then
+            rm -rf "$RUNNER_TEMP/handoff-src"
+            exit 0
+          fi
+          if ! cp .handoff-src/scripts/agent-handoff.mjs "$RUNNER_TEMP/handoff-src/scripts/agent-handoff.mjs" || ! cp .handoff-src/scripts/security/secret-scan.mjs "$RUNNER_TEMP/handoff-src/scripts/security/secret-scan.mjs"; then
+            rm -rf "$RUNNER_TEMP/handoff-src"
+            exit 1
+          fi
+
+      - name: Заметка незаконченного свипа — сохранить
+        id: handoff_save
+        if: ${{ !cancelled() && steps.hand.outcome != 'skipped' && steps.branch.outputs.exists == 'true' && steps.handoff_fresh.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          FAILED_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_ID: ${{ github.run_id }}
+          HAND_OUTCOME: ${{ steps.hand.outcome }}
+          HAND_EXECUTION_FILE: ${{ steps.hand.outputs.execution_file }}
+          BASE: ${{ steps.log.outputs.base }}
+          OUT_DIR: ${{ runner.temp }}/sweep-handoff-out
+        run: |
+          set +e
+          node "$RUNNER_TEMP/handoff-src/scripts/agent-handoff.mjs" save-sweep || true
+          exit 0
+
+      - name: Заметка незаконченного свипа — артефактом
+        if: ${{ !cancelled() && steps.handoff_save.outputs.saved == 'true' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.handoff_save.outputs.artifact }}
+          path: ${{ runner.temp }}/sweep-handoff-out/
+          if-no-files-found: warn
+          retention-days: 7
           overwrite: true
 
       # ── Вывод агента — данными в работу записи (22.12) ───────────────────
