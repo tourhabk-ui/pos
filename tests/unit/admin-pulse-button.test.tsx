@@ -65,6 +65,14 @@ describe('кнопка «Пульс Ведара» на панели управ�
     expect(link.getAttribute('href')).toBe('/hub/admin/volcano?tab=agents#pulse');
   });
 
+  it('рядом с ней, выше сводок и плиток, — вход в «SEO и ИИ-поиск», один на странице', async () => {
+    const pulse = await dashboardPulseLink();
+    const links = screen.getAllByText('SEO и ИИ-поиск');
+    expect(links).toHaveLength(1);
+    expect(links[0].closest('a')?.getAttribute('href')).toBe('/hub/admin/seo-geo');
+    expect(links[0].closest('a')?.previousElementSibling).toBe(pulse);
+  });
+
   it('по её адресу открывается вкладка «Агенты», блок носит её якорь и прокручивается к себе', async () => {
     const href = (await dashboardPulseLink()).getAttribute('href') ?? '';
     cleanup();
