@@ -442,6 +442,32 @@ describe('PR-студия: очередь и форма не теряют и н�
     expect(await screen.findByText(/Материалов на одобрение нет/)).toBeTruthy();
   });
 
+  it('после ответа карточка свободна только со свежим списком, а не с ответом, который уже обогнали', async () => {
+    const second = later();
+    const third = later();
+    let n = 0;
+    const calls = serve({
+      registry: () => ({ json: { success: true, data: REGISTRY } }), 'materials/1': () => ({ json: { success: true, data: CLEAN } }),
+      'materials?view=queue': () => { n += 1; return n === 1 ? queueOf([CLEAN])() : n === 2 ? second.reply : third.reply; },
+    });
+    render(<PrStudioClient initialTab="queue" />);
+    const card = await screen.findByRole('article', { name: 'Чистый материал' });
+    fireEvent.click(within(card).getByRole('button', { name: 'Одобрить' }));
+    await waitFor(() => expect(n).toBe(2));
+    tab(/Реестр/);
+    tab(/Очередь одобрения/);
+    await waitFor(() => expect(n).toBe(3));
+
+    second.send(queueOf([CLEAN])());
+    await new Promise((ok) => { setTimeout(ok, 20); });
+    const button = within(screen.getByRole('article', { name: 'Чистый материал' })).getByRole('button', { name: 'Одобрить' });
+    expect(button.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(button);
+    expect(calls.filter((c) => c.path === 'materials/1')).toHaveLength(1);
+    third.send(queueOf([])());
+    expect(await screen.findByText(/Материалов на одобрение нет/)).toBeTruthy();
+  });
+
   it('число ждущих из более нового ответа держится, даже если его список уже не нужен', async () => {
     const drafts = later();
     const first = later();

@@ -78,15 +78,20 @@ export default function Queue({ version, askPending, onEdit, say }: Props) {
   const [error, setError] = useState<string | null>(null);
   /** Материалы, по которым ответ ещё не пришёл: их может быть несколько сразу. */
   const [busy, setBusy] = useState<ReadonlySet<number>>(new Set());
+  /** Ответ пришёл, но список ещё прежний: освобождает карточку только чтение, начатое после ответа. */
+  const answered = useRef(new Set<number>());
   const lastLoad = useRef(0);
 
   const load = useCallback(async () => {
     const mine = ++lastLoad.current;
     const report = askPending();
+    const settled = Array.from(answered.current);
     const res = await api<MaterialList>('materials?view=queue');
     if (res.ok) report(res.data.pending);
     // Ответ, который обогнал более поздний запрос, вернул бы уже одобренную карточку.
     if (mine !== lastLoad.current) return;
+    settled.forEach((id) => answered.current.delete(id));
+    setBusy((b) => new Set(Array.from(b).filter((id) => !settled.includes(id))));
     if (!res.ok) { setError(res.error); return; }
     setError(null);
     setList(res.data.materials);
@@ -98,8 +103,8 @@ export default function Queue({ version, askPending, onEdit, say }: Props) {
     const res = await api<PrMaterial>(`materials/${m.id}`, { action }, 'PATCH');
     if (res.ok) say(action === 'approve' ? `Одобрено: «${m.title}».` : `В архиве: «${m.title}».`);
     else say(`Не выполнено: ${res.error}.`);
+    answered.current.add(m.id);
     await load();
-    setBusy((b) => { const n = new Set(b); n.delete(m.id); return n; });
   };
 
   if (error) {

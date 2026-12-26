@@ -7,7 +7,7 @@
  * в текст его переносит кнопка.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { CardHit, PhotoFact, PrFacts } from '@/lib/pr-studio/facts';
+import type { CardHit, PhotoFact, PrFacts } from '@/lib/pr-studio/fact-types';
 import { lintPrMaterial, type PrLintResult } from '@/lib/pr-studio/linter';
 import { materialText } from '@/lib/pr-studio/material-text';
 import type { MaterialList, PrMaterial } from '@/lib/pr-studio/materials';
