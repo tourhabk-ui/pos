@@ -181,6 +181,16 @@ jobs:
           path: .handoff-src
           persist-credentials: false
 
+      - name: Скрипт заметки продолжения — вне рабочей копии
+        if: steps.cap.outputs.allowed == 'true'
+        continue-on-error: true
+        run: |
+          set +e
+          mkdir -p "$RUNNER_TEMP/handoff-src/scripts/security"
+          cp .handoff-src/scripts/agent-handoff.mjs "$RUNNER_TEMP/handoff-src/scripts/agent-handoff.mjs" || exit 0
+          cp .handoff-src/scripts/security/secret-scan.mjs "$RUNNER_TEMP/handoff-src/scripts/security/secret-scan.mjs" || exit 0
+          exit 0
+
       - name: Заметка прошлого прогона — скачать
         id: handoff_dl
         if: steps.cap.outputs.allowed == 'true'
@@ -192,7 +202,7 @@ jobs:
         run: |
           set +e
           if [ -d .git/info ]; then printf '%s\n' '.handoff-src/' >> .git/info/exclude; fi
-          name=$(ISSUE="$ISSUE" node .handoff-src/scripts/agent-handoff.mjs hand-name || true)
+          name=$(ISSUE="$ISSUE" node "$RUNNER_TEMP/handoff-src/scripts/agent-handoff.mjs" hand-name || true)
           [ -n "$name" ] || exit 0
           id=$(gh api "repos/$REPO/actions/artifacts?name=$name&per_page=100" --jq '[.artifacts[] | select(.expired==false)] | sort_by(.created_at) | last | .id // empty')
           [ -n "$id" ] || exit 0
@@ -210,7 +220,7 @@ jobs:
           HANDOFF_DIR: ${{ runner.temp }}/hand-handoff
         run: |
           set +e
-          node .handoff-src/scripts/agent-handoff.mjs restore-hand || true
+          node "$RUNNER_TEMP/handoff-src/scripts/agent-handoff.mjs" restore-hand || true
           exit 0
 
       - name: Read codebase context
@@ -415,7 +425,7 @@ jobs:
           set +e
           DRAFT_PR=$(gh pr list --state open --draft --head "claude/issue-${ISSUE}" --json number --jq '.[0].number // empty' 2>/dev/null || true)
           export DRAFT_PR
-          node .handoff-src/scripts/agent-handoff.mjs save-hand || true
+          node "$RUNNER_TEMP/handoff-src/scripts/agent-handoff.mjs" save-hand || true
           exit 0
 
       - name: Заметка прогона руки — артефактом
