@@ -267,7 +267,6 @@ export default function AdminDashboard() {
     { icon: BedDouble, label: 'Отзывы жилья', href: '/hub/admin/content/accommodation-reviews', badge: 0 },
     { icon: UserCheck, label: 'Операторы', href: '/hub/admin/operators', badge: data.pendingPartners ?? 0 },
     { icon: BarChart3, label: 'Аналитика', href: '/hub/admin/analytics', badge: 0 },
-    { icon: Search, label: 'SEO и ИИ-поиск', href: '/hub/admin/seo-geo', badge: 0 },
     { icon: RussianRuble, label: 'Финансы', href: '/hub/admin/finance', badge: 0 },
     { icon: Activity, label: 'Активность', href: '/hub/admin/activity', badge: 0 },
     { icon: Bell, label: 'Уведомления', href: '/hub/admin/notifications', badge: 0 },
@@ -321,8 +320,17 @@ export default function AdminDashboard() {
       </div>
 
       {/* ─── Пульс Ведара: кнопка к блоку на «Работе Volcano OS» (слово владельца 01.12) ─── */}
+      {/* SEO и ИИ-поиск — здесь же (слово владельца 26.12): плитка внизу страницы была не видна. */}
       <div className="flex flex-wrap gap-2">
         <PulseButton />
+        <Link
+          href="/hub/admin/seo-geo"
+          className="admin-glass admin-glass--press inline-flex min-h-[44px] items-center gap-2 rounded-full px-4 py-2 text-sm font-medium text-[var(--text-primary)]"
+        >
+          <Search className="h-4 w-4 text-[var(--ocean)]" strokeWidth={1.75} aria-hidden />
+          SEO и ИИ-поиск
+          <ArrowUpRight className="h-3.5 w-3.5 text-[var(--text-muted)]" aria-hidden />
+        </Link>
       </div>
 
       {/* ─── За сутки: люди, MCP, A2A, Кузьмич (слово владельца 22.10) ─── */}
