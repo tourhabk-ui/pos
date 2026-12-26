@@ -45,7 +45,7 @@ async function notCrawled(pages: readonly string[]): Promise<{ drafts: TaskDraft
   }
 }
 
-async function insertDrafts(client: PoolClient, measurementId: number, engine: string, measuredOn: string, drafts: readonly TaskDraft[]): Promise<RuleReport> {
+async function insertDrafts(client: PoolClient, measurementId: number, engine: string, measuredOn: string, drafts: readonly TaskDraft[], queued?: Set<string>): Promise<RuleReport> {
   const report: RuleReport = { created: 0, already_open: 0, over_limit: 0 };
   for (const d of drafts) {
     // Предел — на новые: уже открытые задачи места в нём не занимают.
@@ -57,6 +57,7 @@ async function insertDrafts(client: PoolClient, measurementId: number, engine: s
       [measurementId, d.reason === 'not_crawled' ? null : engine, d.target_url, d.target_query, d.reason, JSON.stringify(d.details), measuredOn, CHECK_AFTER_DAYS],
     );
     if (r.rowCount) report.created += 1; else report.already_open += 1;
+    if (d.target_url) queued?.add(d.target_url);
   }
   return report;
 }
@@ -82,7 +83,7 @@ export async function recordMeasurement(m: MeasurementInput): Promise<RecordResu
   } else if (m.status === 'measured' && m.kind === 'search') {
     items = searchItems(m);
     drafts = lowCtrTasks(m);
-    pages = priorityPages(drafts.slice(0, TASKS_PER_RULE), m);
+    pages = priorityPages(drafts, m);
   }
   const search = m.status === 'measured' && m.kind === 'search' ? m : null;
   // До транзакции: сбой чтения журнала не должен откатить сам замер.
@@ -132,9 +133,12 @@ export async function recordMeasurement(m: MeasurementInput): Promise<RecordResu
 
     const { id, inserted } = ins.rows[0];
     const tasks: Partial<Record<TaskReason, RuleReport>> = {};
+    const queued = new Set<string>();
     if (status === 'measured') {
-      tasks[m.kind === 'ai' ? 'ai_miss' : 'low_ctr'] = { ...(await insertDrafts(client, id, m.engine, m.measured_on, drafts)), ...(note ? { note } : {}) };
-      tasks.not_crawled = { ...(await insertDrafts(client, id, m.engine, m.measured_on, crawl.drafts)), ...(crawl.note ? { note: crawl.note } : {}) };
+      tasks[m.kind === 'ai' ? 'ai_miss' : 'low_ctr'] = { ...(await insertDrafts(client, id, m.engine, m.measured_on, drafts, queued)), ...(note ? { note } : {}) };
+      // Обход судится у страниц, попавших в очередь: кто в неё встал, известно только сейчас.
+      const uncrawled = crawl.drafts.filter((d) => m.kind === 'ai' || queued.has(String(d.target_url)));
+      tasks.not_crawled = { ...(await insertDrafts(client, id, m.engine, m.measured_on, uncrawled)), ...(crawl.note ? { note: crawl.note } : {}) };
     }
     await client.query('COMMIT');
     return { outcome: inserted ? 'created' : 'filled', id, status, tasks };
@@ -148,17 +152,39 @@ export async function recordMeasurement(m: MeasurementInput): Promise<RecordResu
 
 // ── Задачи ──────────────────────────────────────────────────────────────
 
+/**
+ * Замер `c` снят так же, как исходный `o`, и не раньше его; у ручной задачи
+ * исходного нет — не раньше дня, когда она заведена. Одно правило на список
+ * замеров у задачи и на само закрытие.
+ */
+const comparableSql = (createdOn: string) => `
+  (c.status = 'measured' AND c.measured_on >= COALESCE(o.measured_on, ${createdOn})
+   AND (o.id IS NULL OR (c.engine = o.engine AND c.capture_path = o.capture_path
+        AND c.lang IS NOT DISTINCT FROM o.lang AND c.question_set_sha256 IS NOT DISTINCT FROM o.question_set_sha256
+        AND c.web_search IS NOT DISTINCT FROM o.web_search AND c.window_days IS NOT DISTINCT FROM o.window_days)))`;
+
+const CREATED_DAY = `(t.created_at AT TIME ZONE 'Asia/Kamchatka')::date`;
+
+/** Свежие замеры, которыми задачу можно пробовать закрыть. Исчез ли промах, решает closeProblem. */
+const CLOSERS_SQL = `
+  CASE WHEN t.status <> 'open' OR t.reason = 'not_crawled' THEN '[]'::json ELSE COALESCE((
+    SELECT json_agg(x) FROM (
+      SELECT c.id, c.engine, to_char(c.measured_on, 'YYYY-MM-DD') AS measured_on
+        FROM seo_geo_measurements c
+       WHERE c.id IS DISTINCT FROM t.measurement_id AND ${comparableSql(CREATED_DAY)}
+       ORDER BY c.measured_on DESC, c.id DESC LIMIT 20) x), '[]'::json) END AS closers`;
+
 const TASK_COLUMNS = `
-  t.id, t.measurement_id, t.engine, to_char(m.measured_on, 'YYYY-MM-DD') AS measured_on, t.target_url, t.target_query,
+  t.id, t.measurement_id, t.engine, to_char(o.measured_on, 'YYYY-MM-DD') AS measured_on, t.target_url, t.target_query,
   t.reason, t.details, t.owner, t.status, to_char(t.check_after, 'YYYY-MM-DD') AS check_after,
   (t.status = 'open' AND t.check_after IS NOT NULL AND t.check_after <= (NOW() AT TIME ZONE 'Asia/Kamchatka')::date) AS overdue,
-  t.closed_by_measurement_id, t.notes, to_char(t.created_at AT TIME ZONE 'Asia/Kamchatka', 'YYYY-MM-DD') AS created_on`;
+  t.closed_by_measurement_id, t.notes, to_char(${CREATED_DAY}, 'YYYY-MM-DD') AS created_on, ${CLOSERS_SQL}`;
 
 /** Порядок очереди: пора проверить → крупный недобор кликов → старые раньше новых. */
 export async function listTasks(f: { status?: TaskStatus; owner?: TaskOwner; limit?: number } = {}): Promise<{ tasks: TaskRow[]; total: number }> {
   const { rows } = await pool.query<TaskRow & { total: number }>(
     `SELECT ${TASK_COLUMNS}, COUNT(*) OVER ()::int AS total
-       FROM seo_geo_tasks t LEFT JOIN seo_geo_measurements m ON m.id = t.measurement_id
+       FROM seo_geo_tasks t LEFT JOIN seo_geo_measurements o ON o.id = t.measurement_id
       WHERE ($1::text IS NULL OR t.status = $1) AND ($2::text IS NULL OR t.owner = $2)
       ORDER BY overdue DESC, (t.details->>'missed_clicks')::numeric DESC NULLS LAST, t.created_at, t.id
       LIMIT $3`,
@@ -197,12 +223,9 @@ async function closeProblem(task: ClosingTask, by: number | undefined): Promise<
   if (by === undefined) return 'Чтобы закрыть задачу, нужен новый замер';
   if (by === task.measurement_id) return 'Замер, из которого задача появилась, закрыть её не может';
   const { rows } = await pool.query<{ ok: boolean; items: unknown }>(
-    `SELECT m.items, (m.status = 'measured' AND m.measured_on >= COALESCE(o.measured_on, $3::date)
-             AND (o.id IS NULL OR (m.engine = o.engine AND m.capture_path = o.capture_path
-                  AND m.lang IS NOT DISTINCT FROM o.lang AND m.question_set_sha256 IS NOT DISTINCT FROM o.question_set_sha256
-                  AND m.web_search IS NOT DISTINCT FROM o.web_search AND m.window_days IS NOT DISTINCT FROM o.window_days))) AS ok
-       FROM seo_geo_measurements m LEFT JOIN seo_geo_measurements o ON o.id = $2
-      WHERE m.id = $1`,
+    `SELECT c.items, ${comparableSql('$3::date')} AS ok
+       FROM seo_geo_measurements c LEFT JOIN seo_geo_measurements o ON o.id = $2
+      WHERE c.id = $1`,
     [by, task.measurement_id, task.created_on],
   );
   if (!rows[0]) return 'Такого замера нет';

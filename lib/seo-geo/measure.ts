@@ -168,6 +168,7 @@ export function recheckTask(
     // Позиция здесь не смотрится: уход с 7-й на 20-ю — не исправление.
     return rows.some((w) => (w.missedClicks ?? 0) >= MIN_MISSED_CLICKS) ? 'still' : 'resolved';
   }
+  // Задача заведена на страницу: новый промах другого её вопроса тоже держит задачу открытой.
   const asked = Array.isArray(task.details.questions) ? task.details.questions : [task.target_query];
   const cited = new Map<string, boolean>();
   for (const a of (items as ReturnType<typeof aiItems>).answers) {

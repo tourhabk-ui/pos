@@ -20,6 +20,8 @@ export interface TaskRow {
   closed_by_measurement_id: number | null;
   notes: string | null;
   created_on: string;
+  /** Замеры, снятые так же, как исходный, свежие первыми. */
+  closers: Array<{ id: number; engine: string; measured_on: string }>;
 }
 
 export type Block<T> = { ok: true; data: T } | { ok: false };

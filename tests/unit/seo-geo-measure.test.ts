@@ -111,6 +111,9 @@ describe('повторный замер о задаче', () => {
     expect(recheckTask(miss, again('Да'))).toBe('still');
     expect(recheckTask(miss, again('', { outcome: 'could_not_ask' }))).toBe('unknown');
     expect(recheckTask(miss, aiItems(ai([ANSWERS[0]])))).toBe('unknown');
+    // Промах другого вопроса той же страницы — страница ещё не исправлена.
+    const fixed = { ...ANSWERS[2], text: 'Подробно на vedarai.ru' };
+    expect(recheckTask(miss, aiItems(ai([fixed, { ...ANSWERS[2], question_id: 'other', question: 'Другой вопрос о том же?', text: 'Да' }])))).toBe('still');
   });
 
   it('поиск: недобор ушёл — исправлено; страница выпала из среза — неизвестно; упала ниже — не исправлено', () => {
@@ -178,6 +181,16 @@ describe('срез Яндекс Вебмастера', () => {
     const q = (total: number) => census({ queries: { ok: true, data: { date_from: null, date_to: null, total, top } } });
     expect(slice(q(1))).toMatchObject({ status: 'measured', impressions: 30, clicks: 2, window_days: 90 });
     expect(slice(q(900))).toMatchObject({ status: 'measured', impressions: null, clicks: null });
+    const holes = census({ queries: { ok: true, data: { date_from: null, date_to: null, total: 2, top: [...top, { ...top[0], query: 'б', shows: 5, clicks: null }] } } });
+    expect(slice(holes)).toMatchObject({ impressions: 35, clicks: null });
+  });
+
+  it('строка Яндекса не по формату не роняет прогон: пустая пропущена, длинная обрезана, остальное — «не измерено» с причиной', () => {
+    const q = (extra: Partial<(typeof top)[number]>) => slice(census({ queries: { ok: true, data: { date_from: null, date_to: null, total: 2, top: [...top, { ...top[0], ...extra }] } } }));
+    expect(q({ query: ' ' })).toMatchObject({ status: 'measured', queries: [expect.anything()] });
+    expect(q({ query: 'я'.repeat(1500) })).toMatchObject({ status: 'measured', queries: [expect.anything(), { query: 'я'.repeat(1000) }] });
+    expect(q({ show_pos: 5000 })).toMatchObject({ status: 'not_measured', status_reason: expect.stringContaining('не разобран') });
+    expect(slice(census({ queries: { ok: true, data: { date_from: null, date_to: null, total: 7, top: [] } } }))).toMatchObject({ status: 'not_measured' });
   });
 
   it('срез уходит на сайт с секретом в заголовке; отказ сайта назван', async () => {

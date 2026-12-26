@@ -1,7 +1,6 @@
 'use client';
 
 import { useState } from 'react';
-import type { MeasurementRow } from '@/lib/seo-geo/types';
 import type { TaskRow } from '@/lib/seo-geo/types';
 import { engineLabel, OWNER_LABEL, REASON_LABEL, TASK_OWNERS } from '@/lib/seo-geo/words';
 import { dayRu, num, shortUrl } from './_words';
@@ -22,19 +21,9 @@ function why(t: TaskRow): string | null {
   return null;
 }
 
-const PROTOCOL = ['engine', 'capture_path', 'lang', 'question_set_sha256', 'web_search', 'window_days'] as const;
-
-/** Замеры, снятые так же, как исходный. Исчез ли промах, решает сервер (closeProblem). */
-function closers(t: TaskRow, all: MeasurementRow[]): MeasurementRow[] {
-  const origin = all.find((m) => m.id === t.measurement_id);
-  return all.filter((m) => m.status === 'measured' && m.id !== t.measurement_id
-    && (origin ? PROTOCOL.every((k) => m[k] === origin[k]) : t.engine === null || m.engine === t.engine) && m.measured_on >= (t.measured_on ?? t.created_on));
-}
-
-function Task({ t, measurements, onChanged }: { t: TaskRow; measurements: MeasurementRow[]; onChanged: () => Promise<void> }) {
+function Task({ t, onChanged }: { t: TaskRow; onChanged: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const options = t.reason === 'not_crawled' ? [] : closers(t, measurements);
   const [by, setBy] = useState('');
 
   async function patch(body: Record<string, unknown>) {
@@ -78,12 +67,12 @@ function Task({ t, measurements, onChanged }: { t: TaskRow; measurements: Measur
         </label>
         {t.reason === 'not_crawled' ? (
           <button type="button" className="ds-btn ds-btn-secondary" disabled={busy} onClick={() => void patch({ status: 'done' })}>Проверить обход и закрыть</button>
-        ) : options.length > 0 ? (
+        ) : t.closers.length > 0 ? (
           <>
             <label className="text-xs">Замер после правки
               <select className="ds-input mt-1 block text-base" value={by} disabled={busy} onChange={(e) => setBy(e.target.value)}>
                 <option value="">Выберите</option>
-                {options.map((m) => <option key={m.id} value={m.id}>{engineLabel(m.engine)}, {dayRu(m.measured_on)}, №{m.id}</option>)}
+                {t.closers.map((m) => <option key={m.id} value={m.id}>{engineLabel(m.engine)}, {dayRu(m.measured_on)}, №{m.id}</option>)}
               </select>
             </label>
             <button type="button" className="ds-btn ds-btn-secondary" disabled={busy || !by}
@@ -97,8 +86,8 @@ function Task({ t, measurements, onChanged }: { t: TaskRow; measurements: Measur
   );
 }
 
-export default function TaskQueue({ tasks, total, measurements, onChanged }: {
-  tasks: TaskRow[]; total: number; measurements: MeasurementRow[]; onChanged: () => Promise<void>;
+export default function TaskQueue({ tasks, total, onChanged }: {
+  tasks: TaskRow[]; total: number; onChanged: () => Promise<void>;
 }) {
   if (tasks.length === 0) {
     return <p className="ds-card p-4 text-sm text-[var(--text-secondary)]">Открытых задач нет. Они появляются сами, когда рутина записывает замер.</p>;
@@ -109,7 +98,7 @@ export default function TaskQueue({ tasks, total, measurements, onChanged }: {
         <span className="font-semibold">Следующее действие:</span> {target(tasks[0])}. {REASON_LABEL[tasks[0].reason]}.
       </p>
       {total > tasks.length && <p className="text-sm">Показано {num(tasks.length)} из {num(total)}.</p>}
-      <ul className="space-y-3">{tasks.map((t) => <Task key={t.id} t={t} measurements={measurements} onChanged={onChanged} />)}</ul>
+      <ul className="space-y-3">{tasks.map((t) => <Task key={t.id} t={t} onChanged={onChanged} />)}</ul>
     </>
   );
 }

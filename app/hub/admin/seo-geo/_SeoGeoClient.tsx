@@ -63,7 +63,7 @@ export default function SeoGeoClient() {
           <Section title="Задачи">
             <BlockView block={data.tasks}>
               {({ tasks, total }) => (
-                <TaskQueue tasks={tasks} total={total} measurements={data.measurements.ok ? data.measurements.data : []} onChanged={load} />
+                <TaskQueue tasks={tasks} total={total} onChanged={load} />
               )}
             </BlockView>
           </Section>

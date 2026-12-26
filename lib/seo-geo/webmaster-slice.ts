@@ -28,15 +28,19 @@ export function webmasterMeasurement(r: CensusResult, opts: { today: string; day
     const { top, total } = q.data;
     // Итог — только когда список полный: сумма по части запросов не равна показам сайта.
     const whole = total === top.length;
-    const sum = (pick: (t: (typeof top)[number]) => number | null) => top.reduce((s, t) => s + (pick(t) ?? 0), 0);
+    // Хоть у одного запроса числа нет — итог неизвестен, а не меньше.
+    const sum = (pick: (t: (typeof top)[number]) => number | null) =>
+      top.reduce<number | null>((s, t) => { const v = pick(t); return s === null || v === null ? null : s + v; }, 0);
     raw = {
       ...base, status: 'measured', window_days: opts.days,
       impressions: whole ? sum((t) => t.shows) : null,
       clicks: whole ? sum((t) => t.clicks) : null,
-      queries: top.map((t) => ({ query: t.query, impressions: t.shows, clicks: t.clicks, position: t.show_pos })),
+      queries: top.filter((t) => t.query?.trim()).map((t) => ({ query: t.query.trim().slice(0, 1000), impressions: t.shows, clicks: t.clicks, position: t.show_pos })),
     };
   }
-  const parsed = parseMeasurement(raw);
+  let parsed = parseMeasurement(raw);
+  // Ответ Яндекса не лёг в формат — это «не измерено» с причиной, а не упавший прогон.
+  if (!parsed.ok) parsed = parseMeasurement({ ...base, status: 'not_measured', status_reason: `Ответ Вебмастера не разобран: ${parsed.error}`.slice(0, 500) });
   if (!parsed.ok) throw new Error(`срез Вебмастера не в формате замера: ${parsed.error}`);
   return parsed.data;
 }

@@ -141,6 +141,9 @@ withPg('рабочее место Сыщика', () => {
       (await pool.query('SELECT id FROM seo_geo_measurements WHERE engine = $1 AND measured_on = $2::date ORDER BY id LIMIT 1', [engine, day(back)])).rows[0].id as number;
     const fixed = [ai(0).answers[0], { ...ai(0).answers[1], text: 'Подробно на vedarai.ru' }];
     const otherSet = await measure(ai(1, { question_set_sha256: 'e'.repeat(64), answers: fixed }));
+    // Экрану предлагаются только замеры, снятые так же: чужих, исходного и другого набора в списке нет.
+    const offered = (await openTasks()).find((t) => t.id === id)!.closers as Array<{ id: number }>;
+    expect(offered.map((c) => c.id)).toEqual([await byEngine('alisa', 2)]);
     for (const bad of [undefined, task.measurement_id, otherSet.body.data!.id, await byEngine('alisa', 2), await byEngine('gigachat', 4), 999_999]) {
       expect((await patch(id, { status: 'done', ...(bad ? { closed_by_measurement_id: bad } : {}) })).status, String(bad)).toBe(409);
     }
@@ -151,6 +154,18 @@ withPg('рабочее место Сыщика', () => {
     expect(await measure(ai(0, { engine: 'arena' }))).toMatchObject({ body: { data: { tasks: { ai_miss: { created: 1 } } } } });
     // Старую при живой новой вернуть нельзя: одна открытая на цель.
     expect(await patch(id, { status: 'open' })).toMatchObject({ status: 409, body: { error: 'Такая же задача уже открыта' } });
+  });
+
+  it('обход проверяется у каждой страницы, вставшей в очередь, и только у неё', async () => {
+    const low = (n: number, from = 0) => Array.from({ length: n }, (_, i) => ({ url: `/low-${from + i}`, impressions: 3000 - (from + i), clicks: 1, position: 6 }));
+    const good = Array.from({ length: 30 }, (_, i) => ({ url: `/good-${i}`, impressions: 3000, clicks: 300, position: 6 }));
+    const google = (back: number, bad: unknown[]) => ({ kind: 'search', status: 'measured', engine: 'google', capture_path: 'GSC', source_routine: 'gsc',
+      measured_on: day(back), window_days: 28, pages: [...bad, ...good] });
+    expect(await measure(google(9, low(10)))).toMatchObject({ body: { data: { tasks: { low_ctr: { created: 10 }, not_crawled: { created: 10 } } } } });
+    // Первые десять уже открыты и места не занимают: в очередь встают следующие десять, обход судится и у них.
+    expect(await measure(google(8, low(25)))).toMatchObject({ body: { data: { tasks: {
+      low_ctr: { created: 10, already_open: 10, over_limit: 5 }, not_crawled: { created: 10, already_open: 10, over_limit: 0 } } } } });
+    await pool.query(`DELETE FROM seo_geo_tasks WHERE target_url LIKE '%/low-%'`);
   });
 
   it('ручная задача: чужой сайт — отказ, повтор — 409, исполнитель и пометка меняются', async () => {

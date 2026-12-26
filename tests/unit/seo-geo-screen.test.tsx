@@ -21,14 +21,13 @@ const M: MeasurementRow = {
 const MISS: TaskRow = {
   id: 9, measurement_id: 1, engine: 'alisa', measured_on: '2026-12-20', target_url: 'https://vedarai.ru/safety', target_query: null, reason: 'ai_miss',
   details: { questions: ['Опасны ли вулканы?'] }, owner: 'syschik', status: 'open', check_after: '2026-12-25', overdue: true,
-  closed_by_measurement_id: null, notes: null, created_on: '2026-12-20',
+  closed_by_measurement_id: null, notes: null, created_on: '2026-12-20', closers: [{ id: 3, engine: 'alisa', measured_on: '2026-12-26' }],
 };
 const DATA: SeoGeoOverview = {
   tasks: { ok: true, data: { tasks: [MISS], total: 1 } },
   measurements: { ok: true, data: [
     { ...M, id: 3, measured_on: '2026-12-26' },
     { ...M, id: 4, engine: 'gigachat', measured_on: '2026-12-26', web_search: false },
-    { ...M, id: 5, measured_on: '2026-12-26', question_set_sha256: 'd'.repeat(64) },
     { ...M, id: 2, kind: 'search', engine: 'yandex', status: 'not_measured', status_reason: 'HOST_NOT_LOADED', answers_total: null },
     M,
   ] },
@@ -66,7 +65,7 @@ describe('экран SEO и ИИ-поиск', () => {
     expect(access.textContent).toContain('ведётся 5 дн. из 30');
   });
 
-  it('закрыть задачу можно только новым замером, снятым так же; выбор уходит на сервер', async () => {
+  it('закрыть задачу можно только замером из её списка; выбор уходит на сервер', async () => {
     const calls = open(DATA);
     const tasks = await section('Задачи');
     expect(tasks.textContent).toContain('Следующее действие: /safety');

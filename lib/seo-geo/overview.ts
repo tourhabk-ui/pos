@@ -40,7 +40,7 @@ const PRIORITY_PAGES_SQL = `
 
 export async function loadSeoGeoOverview(): Promise<SeoGeoOverview> {
   const [tasks, measurements, utm, crawl, mcp] = await Promise.all([
-    block('очередь задач', () => listTasks({ status: 'open', limit: 100 })),
+    block('очередь задач', () => listTasks({ status: 'open', limit: 500 })),
     block('журнал замеров', async () => (await pool.query<MeasurementRow>(MEASUREMENTS_SQL)).rows),
     block('переходы по UTM', async () => (await pool.query<UtmRow>(UTM_SQL)).rows),
     block('обход ИИ-роботами', async () => {
