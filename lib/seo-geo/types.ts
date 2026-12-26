@@ -1,5 +1,5 @@
 /** Строки экрана /hub/admin/seo-geo. Без базы и счёта: файл читает и браузер. */
-import type { TaskOwner, TaskReason, TaskStatus } from './schema';
+import type { TaskOwner, TaskReason, TaskStatus } from './words';
 
 export interface CrawlRow { url: string; hits_7d: number; hits_30d: number }
 

@@ -7,7 +7,8 @@ import { z } from 'zod';
 import { verifyCronSecret } from '@/lib/auth/cron';
 import { requireAdmin } from '@/lib/auth/middleware';
 import { storedPage } from '@/lib/seo-geo/measure';
-import { TASK_OWNERS, TASK_STATUSES, TaskCreate } from '@/lib/seo-geo/schema';
+import { TaskCreate } from '@/lib/seo-geo/schema';
+import { TASK_OWNERS, TASK_STATUSES } from '@/lib/seo-geo/words';
 import { createTask, listTasks } from '@/lib/seo-geo/store';
 
 export const dynamic = 'force-dynamic';

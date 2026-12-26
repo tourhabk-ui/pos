@@ -1,33 +1,11 @@
 /**
- * Рабочее место Сыщика: вход API и словарь (docs/agents/SEO_GEO_WORKSPACE.md §4).
- * Чистый модуль: его читают и роуты, и экран.
+ * Рабочее место Сыщика: вход API (docs/agents/SEO_GEO_WORKSPACE.md §4). Только
+ * для сервера: zod в браузере роняет старый Chrome, словарь экрана — words.ts.
  */
 import { z } from 'zod';
 import { kamchatkaToday } from '@/lib/planner/calendar-days';
+import { SITE_ORIGIN, TASK_OWNERS, TASK_STATUSES } from './words';
 
-export const TASK_REASONS = ['low_ctr', 'not_crawled', 'ai_miss', 'other'] as const;
-export type TaskReason = (typeof TASK_REASONS)[number];
-export const REASON_LABEL: Record<TaskReason, string> = {
-  low_ctr: 'Показывают, но не нажимают (позиции 4–15)',
-  not_crawled: 'ИИ-роботы не открывали страницу 30 дней',
-  ai_miss: 'ИИ ответил без vedarai.ru',
-  other: 'Заведена вручную',
-};
-
-export const TASK_OWNERS = ['syschik', 'flo', 'glo', 'eskiz'] as const;
-export type TaskOwner = (typeof TASK_OWNERS)[number];
-export const OWNER_LABEL: Record<TaskOwner, string> = { syschik: 'Сыщик', flo: 'Фло', glo: 'Гло', eskiz: 'Эскиз' };
-
-export const TASK_STATUSES = ['open', 'done', 'unchecked'] as const;
-export type TaskStatus = (typeof TASK_STATUSES)[number];
-
-const ENGINE_LABEL: Record<string, string> = {
-  google: 'Google', yandex: 'Яндекс', bing: 'Bing', alisa: 'Алиса', gigachat: 'GigaChat', arena: 'Arena',
-  chatgpt: 'ChatGPT', gemini: 'Gemini', claude: 'Claude', perplexity: 'Perplexity', grok: 'Grok',
-};
-export const engineLabel = (engine: string): string => ENGINE_LABEL[engine] ?? engine;
-
-export const SITE_ORIGIN = 'https://vedarai.ru';
 export const URL_MAX = 1000;
 export const QUERY_MAX = 400;
 

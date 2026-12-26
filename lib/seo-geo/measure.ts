@@ -9,7 +9,8 @@ import { markAnswer, oursRule, shareByAssistant, type PanelAnswer } from '@/lib/
 import { weighPages, type WeighRow } from '@/lib/seo/search-weight.mjs';
 import { cutBeforeRedact, redactPII } from '@/lib/security/pii-redact';
 import { stripPathToken } from '@/lib/analytics/token-path';
-import { ourPage, QUERY_MAX, SITE_ORIGIN, type AiMeasurement, type SearchMeasurement, type TaskReason } from './schema';
+import { ourPage, QUERY_MAX, type AiMeasurement, type SearchMeasurement } from './schema';
+import { SITE_ORIGIN, type TaskReason } from './words';
 
 /** Больше задач за одно правило из одного замера не заводится: очередь — не свалка. */
 export const TASKS_PER_RULE = 10;

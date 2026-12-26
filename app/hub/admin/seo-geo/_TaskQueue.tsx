@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import type { MeasurementRow } from '@/lib/seo-geo/types';
 import type { TaskRow } from '@/lib/seo-geo/types';
-import { engineLabel, OWNER_LABEL, REASON_LABEL, TASK_OWNERS } from '@/lib/seo-geo/schema';
+import { engineLabel, OWNER_LABEL, REASON_LABEL, TASK_OWNERS } from '@/lib/seo-geo/words';
 import { dayRu, num, shortUrl } from './_words';
 
 const target = (t: TaskRow) => (t.target_url ? shortUrl(t.target_url) : `«${t.target_query}»`);

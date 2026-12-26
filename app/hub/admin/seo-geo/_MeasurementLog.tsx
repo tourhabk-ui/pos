@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import type { MeasurementRow } from '@/lib/seo-geo/types';
-import { engineLabel } from '@/lib/seo-geo/schema';
+import { engineLabel } from '@/lib/seo-geo/words';
 import { dayRu, protocolWords, resultWords, shortUrl } from './_words';
 
 interface SearchItem { url?: string; query?: string; impressions: number | null; clicks: number | null; position: number | null }

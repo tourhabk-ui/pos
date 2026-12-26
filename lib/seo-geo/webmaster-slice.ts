@@ -7,7 +7,8 @@
  */
 import type { CensusResult } from '@/lib/seo/webmaster-census';
 import { censusOutcome } from '@/lib/seo/webmaster-census-report';
-import { parseMeasurement, SITE_ORIGIN, type MeasurementInput } from './schema';
+import { parseMeasurement, type MeasurementInput } from './schema';
+import { SITE_ORIGIN } from './words';
 
 export const WEBMASTER_CAPTURE = 'API Яндекс Вебмастера, популярные запросы';
 const MEASUREMENTS_PATH = '/api/admin/seo-geo/measurements';

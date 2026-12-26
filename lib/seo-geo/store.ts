@@ -9,7 +9,8 @@ import { CRAWL_WINDOW_DAYS, crawledSince, crawlHits, crawlJournalDays } from './
 import {
   aiItems, aiMissTasks, lowCtrTasks, priorityPages, searchItems, summarizeAi, TASKS_PER_RULE, type AiSummary, type TaskDraft,
 } from './measure';
-import { type MeasurementInput, type TaskCreate, type TaskOwner, type TaskPatch, type TaskReason, type TaskStatus } from './schema';
+import type { MeasurementInput, TaskCreate, TaskPatch } from './schema';
+import type { TaskOwner, TaskReason, TaskStatus } from './words';
 import type { TaskRow } from './types';
 
 /** Через сколько дней задачу пора проверить следующим замером. */

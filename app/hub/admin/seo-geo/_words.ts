@@ -1,5 +1,5 @@
 import type { MeasurementRow } from '@/lib/seo-geo/types';
-import { SITE_ORIGIN } from '@/lib/seo-geo/schema';
+import { SITE_ORIGIN } from '@/lib/seo-geo/words';
 
 export const num = (n: number): string => n.toLocaleString('ru-RU');
 const dec = (n: number): string => n.toLocaleString('ru-RU', { maximumFractionDigits: 1 });
