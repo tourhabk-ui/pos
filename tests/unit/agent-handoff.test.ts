@@ -14,12 +14,12 @@ const SCRIPT = join(process.cwd(), 'scripts/agent-handoff.mjs');
 
 function repo() {
   const dir = mkdtempSync(join(tmpdir(), 'handoff-'));
-  execFileSync('git', ['init', '-q'], { cwd: dir });
-  execFileSync('git', ['config', 'user.email', 't@example.com'], { cwd: dir });
-  execFileSync('git', ['config', 'user.name', 't'], { cwd: dir });
+  execFileSync('git', ['-c', 'color.ui=false', 'init', '-q'], { cwd: dir });
+  execFileSync('git', ['-c', 'color.ui=false', 'config', 'user.email', 't@example.com'], { cwd: dir });
+  execFileSync('git', ['-c', 'color.ui=false', 'config', 'user.name', 't'], { cwd: dir });
   writeFileSync(join(dir, 'a.ts'), 'export const a = 1;\n');
-  execFileSync('git', ['add', 'a.ts'], { cwd: dir });
-  execFileSync('git', ['commit', '-qm', 'init'], { cwd: dir });
+  execFileSync('git', ['-c', 'color.ui=false', 'add', 'a.ts'], { cwd: dir });
+  execFileSync('git', ['-c', 'color.ui=false', 'commit', '-qm', 'init'], { cwd: dir });
   return dir;
 }
 
