@@ -1,0 +1,198 @@
+/**
+ * Рабочее место Сыщика на настоящем PostgreSQL из миграций, через сами роуты:
+ * одна строка на ключ, «не измерено» дополняется замером, задачи заводятся
+ * сами и второй раз не плодятся, закрываются только тем, чем положено.
+ */
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { Pool } from 'pg';
+import { NextRequest } from 'next/server';
+import { createTestDatabase } from '../helpers/pg-schema';
+
+const PG_URL = process.env.KERNEL_PG_TEST_URL ?? '';
+const withPg = PG_URL ? describe : describe.skip;
+if (!PG_URL) console.warn('[seo-geo-workspace] KERNEL_PG_TEST_URL не задан — тест ПРОПУЩЕН (не прогнан, а не зелёный)');
+
+const SECRET = 'seo-geo-test-secret';
+const SHA = 'c'.repeat(64);
+const day = (back: number) => new Date(Date.now() + 12 * 3_600_000 - back * 86_400_000).toISOString().slice(0, 10);
+
+interface Reply { status: number; body: { success: boolean; error?: string; data?: Record<string, unknown> } }
+
+withPg('рабочее место Сыщика', () => {
+  let pool: Pool;
+  let r: {
+    overview: typeof import('@/app/api/admin/seo-geo/route');
+    measurements: typeof import('@/app/api/admin/seo-geo/measurements/route');
+    tasks: typeof import('@/app/api/admin/seo-geo/tasks/route');
+    task: typeof import('@/app/api/admin/seo-geo/tasks/[id]/route');
+  };
+
+  const req = (path: string, method = 'GET', body?: unknown, secret: string | null = SECRET) =>
+    new NextRequest(`https://vedarai.ru/api/admin/seo-geo${path}`, {
+      method, headers: secret ? { authorization: `Bearer ${secret}` } : {}, ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+  const read = async (res: Response): Promise<Reply> => ({ status: res.status, body: await res.json() });
+  const measure = async (body: unknown) => read(await r.measurements.POST(req('/measurements', 'POST', body)));
+  const patch = async (id: number, body: unknown) => read(await r.task.PATCH(req(`/tasks/${id}`, 'PATCH', body), { params: Promise.resolve({ id: String(id) }) }));
+  const openTasks = async () => ((await read(await r.tasks.GET(req('/tasks?status=open')))).body.data!.tasks) as Array<Record<string, unknown>>;
+
+  const ai = (back: number, over: Record<string, unknown> = {}) => ({
+    kind: 'ai', status: 'measured', engine: 'alisa', lang: 'ru', question_set_sha256: SHA, repeats: 1, web_search: true, capture_path: 'приложение Алисы',
+    source_routine: 'alisa', measured_on: day(back),
+    answers: [
+      { question_id: 'q1', question: 'Где заказать тур?', run: 1, text: 'На vedarai.ru' },
+      { question_id: 'q2', question: 'Опасны ли вулканы?', run: 1, text: 'Да. Телефон +7 914 123-45-67', target_url: '/safety' },
+    ],
+    ...over,
+  });
+  const yandex = { kind: 'search', status: 'not_measured', engine: 'yandex', capture_path: 'API', source_routine: 'webmaster-census', measured_on: day(3), status_reason: 'HOST_NOT_LOADED' };
+
+  beforeAll(async () => {
+    const { Pool: PgPool } = await import('pg');
+    const dbUrl = await createTestDatabase(PG_URL, 'seo_geo_workspace_test');
+    pool = new PgPool({ connectionString: dbUrl, max: 2 });
+    process.env.DATABASE_URL = dbUrl;
+    process.env.DATABASE_SSL = 'false';
+    process.env.CRON_SECRET = SECRET;
+    r = {
+      overview: await import('@/app/api/admin/seo-geo/route'),
+      measurements: await import('@/app/api/admin/seo-geo/measurements/route'),
+      tasks: await import('@/app/api/admin/seo-geo/tasks/route'),
+      task: await import('@/app/api/admin/seo-geo/tasks/[id]/route'),
+    };
+  }, 300_000);
+
+  afterAll(async () => {
+    const { pool: appPool } = await import('@/lib/db-pool');
+    await Promise.resolve(appPool.end()).catch(() => undefined);
+    await pool?.end().catch(() => undefined);
+  });
+
+  it('без секрета и входа не пускают ни в один роут', async () => {
+    const statuses = [
+      (await r.overview.GET(req('', 'GET', undefined, null))).status,
+      (await r.measurements.POST(req('/measurements', 'POST', ai(5), null))).status,
+      (await r.measurements.GET(req('/measurements?id=1', 'GET', undefined, 'wrong'))).status,
+      (await r.tasks.GET(req('/tasks', 'GET', undefined, null))).status,
+      (await r.tasks.POST(req('/tasks', 'POST', {}, null))).status,
+      (await r.task.PATCH(req('/tasks/1', 'PATCH', {}, null), { params: Promise.resolve({ id: '1' }) })).status,
+    ];
+    expect(statuses).toEqual([401, 401, 401, 401, 401, 401]);
+  });
+
+  it('замер ИИ: строка, задача на промах, телефон закрыт; повтор ничего не добавляет; другой способ съёма — 409', async () => {
+    const first = await measure(ai(5));
+    expect(first).toMatchObject({ status: 201, body: { data: { outcome: 'created', status: 'measured', tasks: { ai_miss: { created: 1 } } } } });
+    // Журнал обхода пуст — страница без заходов не объявляется необойдённой.
+    expect(first.body.data!.tasks).toMatchObject({ not_crawled: { created: 0, note: expect.stringContaining('не проверялось') } });
+
+    expect(await measure(ai(5))).toMatchObject({ status: 200, body: { data: { outcome: 'exists', id: first.body.data!.id } } });
+    expect(await measure(ai(5, { capture_path: 'другой путь' }))).toMatchObject({ status: 409 });
+    // Другой язык — другой ряд, а не конфликт.
+    expect(await measure(ai(5, { lang: null, capture_path: 'другой путь' }))).toMatchObject({ status: 201 });
+
+    const row = (await pool.query('SELECT * FROM seo_geo_measurements WHERE id = $1', [first.body.data!.id])).rows[0];
+    expect(row).toMatchObject({ answers_total: 2, cited_domain: 1, cited_link: 0, questions_total: 2, questions_any: 1, repeats: 1 });
+    expect(JSON.stringify(row.items)).not.toContain('123-45-67');
+
+    const tasks = await openTasks();
+    expect(tasks).toHaveLength(1);
+    expect(tasks[0]).toMatchObject({ reason: 'ai_miss', target_url: 'https://vedarai.ru/safety', engine: 'alisa', owner: 'syschik', overdue: false });
+  });
+
+  it('два одинаковых замера разом — одна строка', async () => {
+    const same = ai(4, { engine: 'gigachat', web_search: false });
+    const got = await Promise.all([measure(same), measure(same)]);
+    expect(got.map((g) => g.body.data!.outcome).sort()).toEqual(['created', 'exists']);
+    // Без поиска в интернете отсутствие Ведара не промах: задач нет, и это сказано.
+    const created = got.find((g) => g.body.data!.outcome === 'created')!;
+    expect(created.body.data!.tasks).toMatchObject({ ai_miss: { created: 0, note: expect.stringContaining('без поиска') } });
+    expect(await openTasks()).toHaveLength(1);
+  });
+
+  it('«не измерено» — без чисел; состоявшийся замер того же дня заполняет ту же строку, обратно не затирается', async () => {
+    const none = await measure(yandex);
+    expect(none).toMatchObject({ status: 201, body: { data: { status: 'not_measured', tasks: {} } } });
+    const full = { ...yandex, status: 'measured', status_reason: undefined, window_days: 90, impressions: 700, clicks: 41,
+      queries: [{ query: 'туры камчатка', impressions: 400, clicks: 40, position: 6 }, { query: 'рыбалка', impressions: 300, clicks: 1, position: 7 }] };
+    expect(await measure(full)).toMatchObject({ status: 200, body: { data: { outcome: 'filled', id: none.body.data!.id, tasks: { low_ctr: { created: 1 } } } } });
+    expect(await measure(yandex)).toMatchObject({ body: { data: { outcome: 'exists', status: 'measured' } } });
+    const { rows } = await pool.query(`SELECT status, status_reason, impressions FROM seo_geo_measurements WHERE engine = 'yandex'`);
+    expect(rows).toEqual([{ status: 'measured', status_reason: null, impressions: 700 }]);
+  });
+
+  it('страница без заходов ИИ-роботов за 30 дней — задача; закрывает её журнал обхода, а не замер', async () => {
+    await pool.query(
+      `INSERT INTO ai_crawler_hits_daily (day, ua_family, path, status_code, hits)
+       VALUES ($1::date - 40, 'GPTBot', '/', 200, 1), ($1::date - 1, 'GPTBot', '/safety', 404, 5)`, [day(0)]);
+    const m = await measure(ai(2));
+    expect(m.body.data!.tasks).toMatchObject({ ai_miss: { created: 0, already_open: 1 }, not_crawled: { created: 1 } });
+    const task = (await openTasks()).find((t) => t.reason === 'not_crawled')!;
+    expect(await patch(task.id as number, { status: 'done' })).toMatchObject({ status: 409 });
+    expect(await patch(task.id as number, { status: 'done', closed_by_measurement_id: m.body.data!.id })).toMatchObject({ status: 409 });
+    await pool.query(`INSERT INTO ai_crawler_hits_daily (day, ua_family, path, status_code, hits) VALUES ($1::date, 'GPTBot', '/safety', 200, 1)`, [day(0)]);
+    expect(await patch(task.id as number, { status: 'done' })).toMatchObject({ status: 200 });
+  });
+
+  it('задачу закрывает новый замер, снятый так же и без промаха; исходный, чужой, другой набор и повторный промах — нет', async () => {
+    const task = (await openTasks()).find((t) => t.reason === 'ai_miss')!;
+    const id = task.id as number;
+    const byEngine = async (engine: string, back: number) =>
+      (await pool.query('SELECT id FROM seo_geo_measurements WHERE engine = $1 AND measured_on = $2::date ORDER BY id LIMIT 1', [engine, day(back)])).rows[0].id as number;
+    const fixed = [ai(0).answers[0], { ...ai(0).answers[1], text: 'Подробно на vedarai.ru' }];
+    const otherSet = await measure(ai(1, { question_set_sha256: 'e'.repeat(64), answers: fixed }));
+    // Экрану предлагаются только замеры, снятые так же: чужих, исходного и другого набора в списке нет.
+    const offered = (await openTasks()).find((t) => t.id === id)!.closers as Array<{ id: number }>;
+    expect(offered.map((c) => c.id)).toEqual([await byEngine('alisa', 2)]);
+    for (const bad of [undefined, task.measurement_id, otherSet.body.data!.id, await byEngine('alisa', 2), await byEngine('gigachat', 4), 999_999]) {
+      expect((await patch(id, { status: 'done', ...(bad ? { closed_by_measurement_id: bad } : {}) })).status, String(bad)).toBe(409);
+    }
+    expect(await patch(id, { status: 'done', closed_by_measurement_id: (await measure(ai(1, { answers: fixed }))).body.data!.id })).toMatchObject({ status: 200 });
+    // Закрыта — следующий промах заводит её заново.
+    expect(await measure(ai(0))).toMatchObject({ body: { data: { tasks: { ai_miss: { created: 1 } } } } });
+    // Промах у другого движка — своя задача: закрывает её только он.
+    expect(await measure(ai(0, { engine: 'arena' }))).toMatchObject({ body: { data: { tasks: { ai_miss: { created: 1 } } } } });
+    // Старую при живой новой вернуть нельзя: одна открытая на цель.
+    expect(await patch(id, { status: 'open' })).toMatchObject({ status: 409, body: { error: 'Такая же задача уже открыта' } });
+  });
+
+  it('обход проверяется у каждой страницы, вставшей в очередь, и только у неё', async () => {
+    const low = (n: number, from = 0) => Array.from({ length: n }, (_, i) => ({ url: `/low-${from + i}`, impressions: 3000 - (from + i), clicks: 1, position: 6 }));
+    const good = Array.from({ length: 30 }, (_, i) => ({ url: `/good-${i}`, impressions: 3000, clicks: 300, position: 6 }));
+    const google = (back: number, bad: unknown[]) => ({ kind: 'search', status: 'measured', engine: 'google', capture_path: 'GSC', source_routine: 'gsc',
+      measured_on: day(back), window_days: 28, pages: [...bad, ...good] });
+    expect(await measure(google(9, low(10)))).toMatchObject({ body: { data: { tasks: { low_ctr: { created: 10 }, not_crawled: { created: 10 } } } } });
+    // Первые десять уже открыты и места не занимают: в очередь встают следующие десять, обход судится и у них.
+    expect(await measure(google(8, low(25)))).toMatchObject({ body: { data: { tasks: {
+      low_ctr: { created: 10, already_open: 10, over_limit: 5 }, not_crawled: { created: 10, already_open: 10, over_limit: 0 } } } } });
+    await pool.query(`DELETE FROM seo_geo_tasks WHERE target_url LIKE '%/low-%'`);
+  });
+
+  it('ручная задача: чужой сайт — отказ, повтор — 409, исполнитель и пометка меняются', async () => {
+    const post = async (body: unknown) => read(await r.tasks.POST(req('/tasks', 'POST', body)));
+    expect(await post({ target_url: 'https://example.com/', notes: 'x' })).toMatchObject({ status: 400 });
+    const made = await post({ target_url: 'https://vedarai.ru/fish/', notes: 'Переписать заголовок', owner: 'flo' });
+    expect(made.status).toBe(201);
+    expect((await post({ target_url: '/fish', notes: 'ещё раз' })).status).toBe(409);
+    const id = made.body.data!.id as number;
+    expect((await patch(id, { owner: 'eskiz', notes: null })).status).toBe(200);
+    expect((await openTasks()).find((t) => t.id === id)).toMatchObject({ reason: 'other', owner: 'eskiz', notes: null, target_url: 'https://vedarai.ru/fish' });
+    expect((await patch(999_999, { owner: 'flo' })).status).toBe(404);
+    expect((await patch(id, { status: 'unchecked' })).status).toBe(200);
+  });
+
+  it('экран: все блоки читаются; UTM — визиты людей, а не просмотры', async () => {
+    await pool.query(
+      `INSERT INTO page_views (path, visitor_hash, session_id, is_bot, is_self, utm_source, utm_medium, target_step)
+       VALUES ('/a', 'h', 's1', false, false, 'telegram', 'post', NULL), ('/b', 'h', 's1', false, false, 'telegram', 'post', 'tour'),
+              ('/a', 'h', 's2', true, false, 'telegram', 'post', NULL), ('/a', 'h', 's3', false, true, 'telegram', 'post', NULL)`);
+    const { body } = await read(await r.overview.GET(req('')));
+    const d = body.data as Record<string, { ok: boolean; data: never }>;
+    expect(Object.fromEntries(Object.entries(d).map(([k, v]) => [k, v.ok]))).toEqual({ tasks: true, measurements: true, utm: true, crawl: true, mcp: true });
+    expect(d.utm.data).toEqual([{ utm_source: 'telegram', utm_medium: 'post', utm_campaign: null, visits: 1, target_visits: 1 }]);
+    expect(d.crawl.data).toMatchObject({ journal_days: 41, pages: expect.arrayContaining([{ url: 'https://vedarai.ru/safety', hits_7d: 1, hits_30d: 1 }]) });
+    const raw = await read(await r.measurements.GET(req('/measurements?id=1')));
+    expect((raw.body.data!.items as { answers: unknown[] }).answers).toHaveLength(2);
+    expect((await r.measurements.GET(req('/measurements?id=999999'))).status).toBe(404);
+  });
+});

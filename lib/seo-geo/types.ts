@@ -1,0 +1,67 @@
+/** Строки экрана /hub/admin/seo-geo. Без базы и счёта: файл читает и браузер. */
+import type { TaskOwner, TaskReason, TaskStatus } from './words';
+
+export interface CrawlRow { url: string; hits_7d: number; hits_30d: number }
+
+export interface TaskRow {
+  id: number;
+  measurement_id: number | null;
+  /** Движок, у которого найден промах; у ручной задачи и у обхода — null. */
+  engine: string | null;
+  measured_on: string | null;
+  target_url: string | null;
+  target_query: string | null;
+  reason: TaskReason;
+  details: Record<string, unknown>;
+  owner: TaskOwner;
+  status: TaskStatus;
+  check_after: string | null;
+  overdue: boolean;
+  closed_by_measurement_id: number | null;
+  notes: string | null;
+  created_on: string;
+  /** Замеры, снятые так же, как исходный, свежие первыми. */
+  closers: Array<{ id: number; engine: string; measured_on: string }>;
+}
+
+export type Block<T> = { ok: true; data: T } | { ok: false };
+
+export interface MeasurementRow {
+  id: number;
+  kind: 'search' | 'ai';
+  measured_on: string;
+  engine: string;
+  lang: string | null;
+  question_set_sha256: string | null;
+  capture_path: string;
+  repeats: number | null;
+  web_search: boolean | null;
+  model: string | null;
+  location_note: string | null;
+  window_days: number | null;
+  status: 'measured' | 'not_measured';
+  status_reason: string | null;
+  impressions: number | null;
+  clicks: number | null;
+  avg_position: number | null;
+  answers_total: number | null;
+  cited_domain: number | null;
+  cited_link: number | null;
+  brand_name_only: number | null;
+  questions_total: number | null;
+  questions_any: number | null;
+  questions_all: number | null;
+  wilson_low: number | null;
+  wilson_high: number | null;
+  source_routine: string;
+}
+
+export interface UtmRow { utm_source: string; utm_medium: string | null; utm_campaign: string | null; visits: number; target_visits: number }
+
+export interface SeoGeoOverview {
+  tasks: Block<{ tasks: TaskRow[]; total: number }>;
+  measurements: Block<MeasurementRow[]>;
+  utm: Block<UtmRow[]>;
+  crawl: Block<{ journal_days: number | null; window_days: number; pages: CrawlRow[] }>;
+  mcp: Block<{ external_30d: number }>;
+}

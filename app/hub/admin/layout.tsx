@@ -7,7 +7,7 @@ import {
   Activity, Bell, Settings, Brain, Tag, Award, ClipboardList, Plug, TrendingUp, Send,
   Building2, HardHat, AlertTriangle, Share2, Sparkles, Mail, Database, Image as ImageIcon, Globe,
   Route, LineChart, Video, Sprout, MessageCircle, ShieldCheck, LifeBuoy,
-  Trash2, Webhook, Gauge, Package, PhoneCall, BookUser, Bot,} from 'lucide-react';
+  Search, Trash2, Webhook, Gauge, Package, PhoneCall, BookUser, Bot,} from 'lucide-react';
 import { HubLayout } from '@/components/layout/HubLayout';
 import { AiAssistant } from '@/components/admin/AiAssistant';
 
@@ -79,6 +79,7 @@ const SIDEBAR_ITEMS = [
   // Аналитика
   { href: '/hub/admin/analytics', label: 'Аналитика', icon: BarChart3, section: 'Аналитика' },
   { href: '/hub/admin/traffic', label: 'Посещаемость', icon: Footprints, section: 'Аналитика' },
+  { href: '/hub/admin/seo-geo', label: 'SEO и ИИ-поиск', icon: Search, section: 'Аналитика' },
   { href: '/hub/admin/routes-analysis', label: 'Анализ маршрутов', icon: LineChart, section: 'Аналитика' },
   // «AI Кузьмич» (/hub/admin/ai-analytics) снят 03.09: та же таблица
   // ai_actions_log, что у «Расходов AI», — теперь вкладка там. Старый адрес

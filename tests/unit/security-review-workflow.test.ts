@@ -817,7 +817,7 @@ describe('платное ревью — только где ошибка сто�
     'снимки и видео': ['images', 'media'],
     'кэш статичных дополнений карточек (в кэш попадает сокращённое публичное имя автора отзыва «Имя Ф.», не полное users.name; без входа и оплаты)': ['cache/static-extras.ts'],
     'журналы, переписи, качество кода': [
-      'errors', 'events', 'funnel', 'log', 'moderation', 'monitoring', 'observability', 'quality', 'server-errors', 'stats',
+      'errors', 'events', 'funnel', 'log', 'moderation', 'monitoring', 'observability', 'quality', 'seo-geo', 'server-errors', 'stats',
     ],
     'база, сборка, внешнее чтение без данных людей': [
       'build', 'database', 'db', 'lodging', 'scraping', 'types', 'x', 'config.ts', 'database.ts', 'db-pool.ts', 'platform-settings.ts',
