@@ -234,7 +234,17 @@ jobs:
           name=$(node "$RUNNER_TEMP/handoff-src/scripts/agent-handoff.mjs" sweep-name || true)
           echo "artifact=$name" >> "$GITHUB_OUTPUT"
           [ -n "$name" ] || exit 0
-          id=$(gh api "repos/$REPO/actions/artifacts?name=$name&per_page=100" --jq '[.artifacts[] | select(.expired==false)] | sort_by(.created_at) | last | .id // empty')
+          repo_id=$(gh api "repos/$REPO" --jq .id || true)
+          ids=$(gh api "repos/$REPO/actions/artifacts?name=$name&per_page=100" --jq '[.artifacts[] | select(.expired==false)] | sort_by(.created_at) | reverse | .[] | [.id, .workflow_run.id, .workflow_run.head_repository_id] | @tsv' || true)
+          id=
+          while IFS=$'\t' read -r aid rid hid; do
+            [ -n "$aid" ] || continue
+            [ "$hid" = "$repo_id" ] || continue
+            wpath=$(gh api "repos/$REPO/actions/runs/$rid" --jq .path || true)
+            case "$wpath" in
+              .github/workflows/ci-sweeper.yml|.github/workflows/ci-sweeper.yml@*) id=$aid; break ;;
+            esac
+          done <<< "$ids"
           [ -n "$id" ] || exit 0
           mkdir -p "$RUNNER_TEMP/sweep-handoff"
           gh api "repos/$REPO/actions/artifacts/$id/zip" > "$RUNNER_TEMP/sweep-handoff.zip" || exit 0
@@ -249,6 +259,7 @@ jobs:
         env:
           BRANCH: ${{ github.event.workflow_run.head_branch }}
           FAILED_SHA: ${{ github.event.workflow_run.head_sha }}
+          BASE: ${{ steps.log.outputs.base }}
           HANDOFF_DIR: ${{ runner.temp }}/sweep-handoff
         run: |
           set +e
@@ -504,9 +515,33 @@ jobs:
 
       # Заметка и diff незаконченной правки. Не пишет в репозиторий.
       # Отмена и пропуск агента заметку не оставляют.
+      - name: Скрипт заметки продолжения — заново из main перед сохранением
+        if: ${{ !cancelled() && steps.hand.outcome != 'skipped' && steps.branch.outputs.exists == 'true' }}
+        continue-on-error: true
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 1
+          sparse-checkout: |
+            scripts/agent-handoff.mjs
+            scripts/security/secret-scan.mjs
+          sparse-checkout-cone-mode: false
+          path: .handoff-src
+          persist-credentials: false
+
+      - name: Скрипт заметки продолжения — свежая копия вне рабочей копии
+        id: handoff_fresh
+        if: ${{ !cancelled() && steps.hand.outcome != 'skipped' && steps.branch.outputs.exists == 'true' }}
+        continue-on-error: true
+        run: |
+          set +e
+          mkdir -p "$RUNNER_TEMP/handoff-src/scripts/security"
+          cp .handoff-src/scripts/agent-handoff.mjs "$RUNNER_TEMP/handoff-src/scripts/agent-handoff.mjs"
+          cp .handoff-src/scripts/security/secret-scan.mjs "$RUNNER_TEMP/handoff-src/scripts/security/secret-scan.mjs"
+
       - name: Заметка незаконченного свипа — сохранить
         id: handoff_save
-        if: ${{ !cancelled() && steps.hand.outcome != 'skipped' && steps.branch.outputs.exists == 'true' }}
+        if: ${{ !cancelled() && steps.hand.outcome != 'skipped' && steps.branch.outputs.exists == 'true' && steps.handoff_fresh.outcome == 'success' }}
         continue-on-error: true
         env:
           BRANCH: ${{ github.event.workflow_run.head_branch }}
@@ -514,6 +549,7 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           HAND_OUTCOME: ${{ steps.hand.outcome }}
           HAND_EXECUTION_FILE: ${{ steps.hand.outputs.execution_file }}
+          BASE: ${{ steps.log.outputs.base }}
           OUT_DIR: ${{ runner.temp }}/sweep-handoff-out
         run: |
           set +e

@@ -28,7 +28,7 @@ import {
 } from 'node:fs';
 import { join, basename, dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { scanDiff } from './security/secret-scan.mjs';
+import { scanDiff, SECRET_PATTERNS } from './security/secret-scan.mjs';
 
 export const DIFF_LIMIT = 512 * 1024;
 
@@ -59,7 +59,11 @@ function clean(value, max = 200) {
 
 export function isEnvFile(path) {
   const base = basename(path);
-  return base === '.env' || base.startsWith('.env.');
+  if (base === '.env' || base.startsWith('.env.') || base === '.envrc') return true;
+  if (base.endsWith('.env')) return true;
+  if (/\.(pem|p12|pfx|jks|key)$/i.test(base)) return true;
+  if (/^id_(rsa|dsa|ecdsa|ed25519)/.test(base)) return true;
+  return false;
 }
 
 /** Годный sweep.json — один объект с action из белого списка. */
@@ -88,9 +92,9 @@ function statusEntries(cwd) {
     const code = entry.slice(0, 2);
     const path = entry.slice(3);
     if (code.startsWith('R') || code.startsWith('C')) {
-      const dest = parts[i + 1] ?? path;
+      // В формате -z первым идёт путь назначения, следом — исходный.
       i += 1;
-      if (!ignored(dest)) out.push({ code, path: dest });
+      if (!ignored(path)) out.push({ code, path });
       continue;
     }
     if (!ignored(path)) out.push({ code, path });
@@ -112,13 +116,24 @@ function untrackedDiff(cwd, path) {
   }
 }
 
-export function collectWorkingDiff(cwd) {
+export function collectWorkingDiff(cwd, base = 'HEAD') {
   const entries = statusEntries(cwd);
-  const files = [...new Set(entries.map((e) => e.path))].sort();
+  const files = new Set(entries.map((e) => e.path));
+  const against = base && /^[0-9a-f]{7,40}$/i.test(base) ? base : 'HEAD';
+  try {
+    const committed = git(cwd, ['diff', '--name-only', against, 'HEAD', '--', '.', ':(exclude).agent-out', ':(exclude).xai-shim', ':(exclude).handoff-src']);
+    for (const line of committed.split('\n')) {
+      const p = line.trim();
+      if (p && !ignored(p)) files.add(p);
+    }
+  } catch {
+    // база недоступна — остаются незакоммиченные
+  }
+  const list = [...files].sort();
   let tracked = '';
   try {
     tracked = git(cwd, [
-      'diff', '--binary', '--no-ext-diff', '--no-textconv', '--no-color', 'HEAD', '--',
+      'diff', '--binary', '--no-ext-diff', '--no-textconv', '--no-color', against, '--',
       '.', ':(exclude).agent-out', ':(exclude).xai-shim', ':(exclude).handoff-src',
     ]);
   } catch {
@@ -129,7 +144,7 @@ export function collectWorkingDiff(cwd) {
     if (e.code === '??') extras.push(untrackedDiff(cwd, e.path));
   }
   const diff = [tracked, ...extras].filter(Boolean).join('');
-  return { files, diff, dirty: files.length > 0 };
+  return { files: list, diff, dirty: list.length > 0 };
 }
 
 function readExecution(path) {
@@ -180,11 +195,29 @@ export function testsAfterLastEdit(execution) {
   return later ? 'да' : 'нет';
 }
 
+function lineLooksSecret(text) {
+  if (text.includes('allow-secret:')) return false;
+  for (const p of SECRET_PATTERNS) {
+    if (p.found) {
+      if (p.found(text)) return true;
+    } else {
+      const m = text.match(p.re);
+      if (m && !(p.ignore && p.ignore(m))) return true;
+    }
+  }
+  return false;
+}
+
 export function diffDecision(diff, files) {
   if (files.some(isEnvFile)) return { keep: false, why: 'файл окружения' };
+  if (/GIT binary patch|^Binary files /m.test(diff)) return { keep: false, why: 'бинарный diff' };
   if (Buffer.byteLength(diff, 'utf8') > DIFF_LIMIT) return { keep: false, why: 'diff больше 512 КиБ' };
   try {
     if (scanDiff(diff).length > 0) return { keep: false, why: 'строка похожа на ключ' };
+    for (const raw of diff.split('\n')) {
+      const text = raw.startsWith('+') || raw.startsWith('-') || raw.startsWith(' ') ? raw.slice(1) : raw;
+      if (lineLooksSecret(text)) return { keep: false, why: 'строка похожа на ключ' };
+    }
   } catch {
     return { keep: false, why: 'проверка секретов не выполнена' };
   }
@@ -200,10 +233,17 @@ function writeNote(dir, note, diff, keepDiff) {
 }
 
 export function safeBranch(branch) {
-  return String(branch ?? '')
+  const raw = String(branch ?? '');
+  const slug = raw
     .replace(/[^A-Za-z0-9._-]+/g, '_')
     .replace(/^_+|_+$/g, '')
-    .slice(0, 80) || 'branch';
+    .slice(0, 40) || 'branch';
+  let h = 2166136261;
+  for (let i = 0; i < raw.length; i++) {
+    h ^= raw.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return `${slug}-${(h >>> 0).toString(16)}`;
 }
 
 export function sweepArtifactName(sha, branch) {
@@ -230,16 +270,29 @@ function out(key, value) {
 export function saveSweep(env = process.env) {
   const cwd = env.GITHUB_WORKSPACE || process.cwd();
   const outcomePath = join(cwd, '.agent-out', 'sweep.json');
-  if (sweepJsonValid(outcomePath)) return { saved: false, why: 'sweep.json годный' };
-  const { files, diff, dirty } = collectWorkingDiff(cwd);
-  if (!dirty) return { saved: false, why: 'незакоммиченных правок нет' };
+  const dir = env.OUT_DIR;
+  if (!dir) return { saved: false, why: 'нет OUT_DIR' };
+  const branch = clean(env.BRANCH || '', 180);
+  const sha = clean(env.FAILED_SHA || '', 40);
+  if (sweepJsonValid(outcomePath)) {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'note.json'), JSON.stringify({
+      kind: 'sweep',
+      done: true,
+      branch,
+      failed_sha: sha,
+    }, null, 2) + '\n');
+    return { saved: true, artifact: sweepArtifactName(sha, branch), note: { done: true } };
+  }
+  const { files, diff, dirty } = collectWorkingDiff(cwd, env.BASE || 'HEAD');
+  if (!dirty) return { saved: false, why: 'правок нет' };
 
   const execution = readExecution(env.HAND_EXECUTION_FILE || '');
   const decision = diffDecision(diff, files);
-  const branch = clean(env.BRANCH || '', 180);
-  const sha = clean(env.FAILED_SHA || '', 40);
   const note = {
     kind: 'sweep',
+    done: false,
+    base: clean(env.BASE || '', 40),
     branch,
     failed_sha: sha,
     run_id: clean(env.RUN_ID || '', 20),
@@ -249,8 +302,6 @@ export function saveSweep(env = process.env) {
     diff_saved: decision.keep,
     diff_omitted_reason: decision.keep ? '' : decision.why,
   };
-  const dir = env.OUT_DIR;
-  if (!dir) return { saved: false, why: 'нет OUT_DIR' };
   writeNote(dir, note, diff, decision.keep);
   return { saved: true, artifact: sweepArtifactName(sha, branch), note };
 }
@@ -290,16 +341,23 @@ export function restoreSweep(env = process.env) {
   const cwd = env.GITHUB_WORKSPACE || process.cwd();
   if (!src || !existsSync(src)) return { loaded: false };
   const note = readNote(src);
-  if (!note || note.kind !== 'sweep') return { loaded: false };
+  if (!note || note.kind !== 'sweep' || note.done === true) return { loaded: false };
   const branch = clean(env.BRANCH || '', 180);
   const sha = clean(env.FAILED_SHA || '', 40).toLowerCase();
   if (clean(note.branch, 180) !== branch) return { loaded: false };
   if (clean(note.failed_sha, 40).toLowerCase() !== sha) return { loaded: false };
+  const base = clean(env.BASE || '', 40).toLowerCase();
+  if (note.base && base && clean(note.base, 40).toLowerCase() !== base) return { loaded: false };
   const dest = join(cwd, '.agent-out');
   mkdirSync(dest, { recursive: true });
   copyFileSync(join(src, 'note.json'), join(dest, 'handoff-note.json'));
   const diffSrc = join(src, 'changes.diff');
-  const hasDiff = existsSync(diffSrc) && note.diff_saved !== false;
+  let hasDiff = existsSync(diffSrc) && note.diff_saved !== false;
+  if (hasDiff) {
+    const diff = readFileSync(diffSrc, 'utf8');
+    const files = Array.isArray(note.files) ? note.files.map(String) : [];
+    if (!diffDecision(diff, files).keep) hasDiff = false;
+  }
   if (hasDiff) copyFileSync(diffSrc, join(dest, 'handoff.diff'));
   return { loaded: true, block: sweepBlock(note, hasDiff) };
 }
