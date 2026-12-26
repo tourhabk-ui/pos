@@ -355,16 +355,13 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
     setBaseLayer(fallback);
   }, []);
 
+  const activeFilterRef = useRef(activeFilter);
+  activeFilterRef.current = activeFilter;
+
   const handleToggleOverlay = useCallback((key: keyof MapOverlaysState) => {
-    if (key === 'earthquakes') {
-      setActiveFilter((cur) => {
-        if (cur === QUAKES_FILTER) {
-          setOverlays((prev) => ({ ...prev, earthquakes: false }));
-          return 'all';
-        }
-        setOverlays((prev) => ({ ...prev, earthquakes: !prev.earthquakes }));
-        return cur;
-      });
+    if (key === 'earthquakes' && activeFilterRef.current === QUAKES_FILTER) {
+      setActiveFilter('all');
+      setOverlays((prev) => ({ ...prev, earthquakes: false }));
       return;
     }
     setOverlays((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -1485,7 +1482,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                   безопасный отступ над атрибуцией, BottomNav и куки-плашкой */}
               <div
                 data-testid="map-thumb-controls"
-                className="absolute right-3 z-[520] flex flex-col items-end gap-2 bottom-[calc(env(safe-area-inset-bottom,0px)+32px)] lg:bottom-20"
+                className={`absolute right-3 z-[520] flex flex-col items-end gap-2 ${baseLayer === 'satellite' ? 'bottom-[calc(env(safe-area-inset-bottom,0px)+52px)]' : 'bottom-[calc(env(safe-area-inset-bottom,0px)+32px)]'} lg:bottom-20`}
                 style={consentLift > 0 ? { bottom: consentLift + 26 } : undefined}
               >
                 <MapLayersPopover
@@ -1550,7 +1547,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
               {/* Мобилка 390 px: плавающая пилюля «Список · N» вместо постоянной шторки */}
               <div
                 ref={vedarReady ? undefined : counterRef}
-                className="lg:hidden absolute left-1/2 -translate-x-1/2 z-[520] bottom-[calc(env(safe-area-inset-bottom,0px)+32px)]"
+                className={`lg:hidden absolute left-1/2 -translate-x-1/2 z-[520] ${baseLayer === 'satellite' ? 'bottom-[calc(env(safe-area-inset-bottom,0px)+52px)]' : 'bottom-[calc(env(safe-area-inset-bottom,0px)+32px)]'}`}
                 style={consentLift > 0 ? { bottom: consentLift + 26 } : undefined}
               >
                 <button

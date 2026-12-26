@@ -1266,7 +1266,13 @@ export default function LeafletMap({
 
     const swapTo = (
       url: string,
-      opts: { maxZoom: number; maxNativeZoom?: number; attributionHtml: string; isSatellite?: boolean; fallbackUrl?: string },
+      opts: {
+        maxZoom: number;
+        maxNativeZoom?: number;
+        attributionHtml: string;
+        isSatellite?: boolean;
+        fallback?: { url: string; maxZoom: number; attributionHtml: string };
+      },
     ) => {
       try { (tileLayerRef.current as { remove?: () => void } | null)?.remove?.(); } catch { /* ignore */ }
       const nextLayer = L.tileLayer(url, {
@@ -1286,19 +1292,27 @@ export default function LeafletMap({
             swapTo(RELIEF_TILE_URL, {
               maxZoom: 17,
               attributionHtml: baseLayerLeafletAttributionHtml('relief'),
-              fallbackUrl: SCHEME_TILE_URL,
+              fallback: {
+                url: SCHEME_TILE_URL,
+                maxZoom: 18,
+                attributionHtml: baseLayerLeafletAttributionHtml('scheme'),
+              },
             });
             onSatelliteErrorRef.current?.('Спутниковые снимки не загрузились — возвращена рабочая основа.');
           }
         });
-      } else if (opts.fallbackUrl) {
+      } else if (opts.fallback) {
         let errors = 0;
         let switched = false;
+        const fb = opts.fallback;
         nextLayer.on('tileerror', () => {
           errors += 1;
-          if (!switched && errors >= 4 && opts.fallbackUrl) {
+          if (!switched && errors >= 4) {
             switched = true;
-            nextLayer.setUrl(opts.fallbackUrl);
+            swapTo(fb.url, {
+              maxZoom: fb.maxZoom,
+              attributionHtml: fb.attributionHtml,
+            });
           }
         });
       }
@@ -1322,7 +1336,11 @@ export default function LeafletMap({
       swapTo(RELIEF_TILE_URL, {
         maxZoom: 17,
         attributionHtml: baseLayerLeafletAttributionHtml('relief'),
-        fallbackUrl: SCHEME_TILE_URL,
+        fallback: {
+          url: SCHEME_TILE_URL,
+          maxZoom: 18,
+          attributionHtml: baseLayerLeafletAttributionHtml('scheme'),
+        },
       });
       return;
     }
@@ -1330,7 +1348,11 @@ export default function LeafletMap({
     swapTo(SCHEME_TILE_URL, {
       maxZoom: 18,
       attributionHtml: baseLayerLeafletAttributionHtml('scheme'),
-      fallbackUrl: RELIEF_TILE_URL,
+      fallback: {
+        url: RELIEF_TILE_URL,
+        maxZoom: 17,
+        attributionHtml: baseLayerLeafletAttributionHtml('relief'),
+      },
     });
   }, [baseLayer, attribution, mapEpoch]);
 
@@ -1369,9 +1391,15 @@ export default function LeafletMap({
       drawn.push(c);
     }
 
+    if ((quakes?.length ?? 0) > 0 && !map.getPane('vedar-quakes-pane')) {
+      const pane = map.createPane('vedar-quakes-pane');
+      pane.style.zIndex = '650';
+    }
+
     for (const q of quakes ?? []) {
       const radius = Math.max(4, Math.min(16, ((q.magnitude ?? q.mag) || 3) * 2.2));
       const c = L.circleMarker([q.lat, q.lng], {
+        pane: 'vedar-quakes-pane',
         radius,
         color: '#FFFFFF',
         weight: 1.5,
