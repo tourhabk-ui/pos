@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { webmasterCensus, type Fetcher } from '@/lib/seo/webmaster-census';
 import { censusDigest, censusOutcome } from '@/lib/seo/webmaster-census-report';
-import { publicPath, sectionOf, type PageLoader } from '@/lib/seo/webmaster-excluded';
+import { notInSearch, notInSearchDigest, publicPath, sectionOf, type PageLoader } from '@/lib/seo/webmaster-excluded';
 
 const SITE = 'https://vedarai.ru';
 const KEY = 'aB3dE5fG7hJ9kL1mN3pQ5';
@@ -90,6 +90,20 @@ describe('почему страниц нет в поиске', () => {
     expect(text).not.toContain(KEY);
     expect(text).not.toContain(UUID);
     expect(text).toContain('- /requests/*: не открывались — в адресе может быть ключ');
+  });
+
+  it('страницы ?page=N открываются; неполный список загруженных назван неполным', async () => {
+    const opened: string[] = [];
+    const get = async (path: string) => {
+      if (path.includes('/indexing/')) return { count: 5, samples: [{ url: `${SITE}/routes?page=2`, http_code: 200 }, { url: `${SITE}/request?id=77`, http_code: 200 }] };
+      if (path.includes('/events/')) return { count: 1, samples: [{ url: `${SITE}/gone`, event: 'REMOVED_FROM_SEARCH' }] };
+      return { count: 0, samples: [] };
+    };
+    const d = await notInSearch(get, '/h', async (url) => { opened.push(url); return { status: 200, headers: { get: () => null }, text: async () => '<html></html>' }; });
+    expect(opened).toEqual([`${SITE}/routes?page=2`]);
+    const text = notInSearchDigest(d).join('\n');
+    expect(text).toContain('прочитано 2 из 5');
+    expect(text).toContain('список прочитан не весь');
   });
 
   it('список загруженных не прочитался — сказано словами, прогон жёлтый', async () => {

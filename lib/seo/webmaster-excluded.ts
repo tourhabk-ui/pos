@@ -65,7 +65,7 @@ const CARDS = new Set(['places', 'routes', 'catalog', 'tours', 'operators', 'art
 function safeToOpen(url: string): boolean {
   const u = new URL(url);
   const segments = u.pathname.split('/').filter(Boolean);
-  return [...u.searchParams.values()].every((v) => PLAIN.test(v) || PARAM.test(v))
+  return [...u.searchParams].every(([k, v]) => PLAIN.test(v) || PARAM.test(v) || (k === 'page' && /^\d{1,4}$/.test(v)))
     && (CARDS.has(segments[0]) || segments.every((x) => PLAIN.test(x)));
 }
 
@@ -169,7 +169,7 @@ const counts = (r: Record<string, number>) => Object.entries(r).sort((a, b) => b
 export function notInSearchDigest(d: NotInSearch, maxSections = 40): string[] {
   const out = [
     `Загружено роботом: ${listed(d.loaded)}; в поиске: ${listed(d.in_search)}; событий: ${listed(d.events)}. Не в поиске: ${d.pages}.`,
-    ...(d.removed_not_loaded ? [`Ещё ${d.removed_not_loaded} удалены из поиска, но в списке загруженных их нет — в таблицы не входят.`] : []),
+    ...(d.removed_not_loaded ? [`Ещё ${d.removed_not_loaded} удалены из поиска, но ${d.loaded.total === d.loaded.read ? 'в списке загруженных их нет' : 'среди прочитанных загруженных их нет, а список прочитан не весь'} — в таблицы не входят.`] : []),
     '', '| Причина | Страниц |', '|---|---|',
     ...d.by_reason.map((r) => `| ${r.reason ?? 'Яндекс не назвал'} | ${r.count} |`),
     '', '| Раздел | Не в поиске | Причина названа | Не названа |', '|---|---|---|---|',
