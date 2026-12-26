@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import FishIndexAbout, { FishIndexFirstSection, FishIndexIntro, FishIndexSources } from '@/components/fish/FishIndexAbout';
+import FishIndexAbout, { FishIndexFirstSection, FishIndexIntro, FishIndexSources, FishKingSalmonNote } from '@/components/fish/FishIndexAbout';
 import { FishToday } from '@/components/fish/FishToday';
 import { FishFactChips } from '@/components/fish/FishFactChips';
 import { FishChips } from '@/components/fish/FishChips';
@@ -102,6 +102,7 @@ export default async function FishIndexPage() {
         <FishRiverStrip />
 
         <FishIndexFirstSection />
+        <FishKingSalmonNote />
         <FishSpeciesRows />
         <FishPutevka />
 

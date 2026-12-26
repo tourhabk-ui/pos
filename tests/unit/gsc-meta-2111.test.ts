@@ -29,7 +29,7 @@ describe('заголовки под запросы GSC 18–19.11 (Сыщик 21
   });
 
   it('/fish: title и description 2026–2027 (утверждённый сниппет 21.12), описание 140–160', () => {
-    expect(FISH_PAGE_TITLE).toBe('Рыба Камчатки и рыбалка 2026–2027: 15 видов, сезоны, путёвки');
+    expect(FISH_PAGE_TITLE).toBe('Рыба Камчатки: названия и виды, рыбалка 2026–2027');
     expect(FISH_PAGE_DESCRIPTION).toBe('Какая рыба водится на Камчатке (чавыча, нерка, кижуч, горбуша, кета, микижа, голец) и когда клюёт: 15 видов, календарь по месяцам, путёвки, реки и туры.');
     expect(FISH_PAGE_DESCRIPTION.length).toBeGreaterThanOrEqual(140);
     expect(FISH_PAGE_DESCRIPTION.length).toBeLessThanOrEqual(160);
@@ -55,8 +55,8 @@ describe('заголовки под запросы GSC 18–19.11 (Сыщик 21
 });
 
 describe('/fish: первый абзац отвечает на вопрос', () => {
-  it('сразу говорит, что рыбалка возможна, называет виды и путёвку, без цен', () => {
-    expect(FISH_LEAD).toMatch(/^Рыбалка на Камчатке возможна/);
+  it('сразу перечисляет виды рыбы Камчатки и называет путёвку, без цен', () => {
+    expect(FISH_LEAD).toMatch(/^На Камчатке водятся тихоокеанские лососи/);
     expect(FISH_LEAD).toMatch(/лосос/);
     expect(FISH_LEAD).toMatch(/путёвк/);
     expect(FISH_LEAD).toMatch(/палтус/);
