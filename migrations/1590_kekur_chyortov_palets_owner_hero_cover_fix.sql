@@ -42,7 +42,7 @@ BEGIN;
 INSERT INTO place_gallery_photos (ark_id, position, image_data, mime_type, width, height,
                                   caption, author, s3_key, s3_url)
 SELECT p.ark_id,
-       COALESCE((SELECT max(g.position) FROM place_gallery_photos g WHERE g.ark_id = p.ark_id), 0) + 1,
+       COALESCE((SELECT max(g.position) FROM place_gallery_photos g WHERE g.ark_id::text = p.ark_id::text), 0) + 1,
        ai.image_data,
        COALESCE(ai.mime_type, 'image/jpeg'),
        COALESCE(ai.width, 1280),
@@ -52,14 +52,14 @@ SELECT p.ark_id,
        NULLIF(ai.s3_key, ''),
        NULLIF(ai.s3_url, '')
   FROM places p
-  JOIN ai_route_images ai ON ai.route_id IN (p.id, p.ark_id)
+  JOIN ai_route_images ai ON ai.route_id::text IN (p.id::text, p.ark_id::text)
  WHERE p.id::text = 'ef504046-2c40-438a-ad75-bb59fca5a52f'
    AND p.ark_id IS NOT NULL
    AND ai.s3_key IS DISTINCT FROM 'photos/places/kekur-chyortov-palets-owner-hero.jpg'
    -- Строка без байтов, без адреса и без ключа — не снимок: CHECK галереи её не примет.
    AND (ai.image_data IS NOT NULL OR NULLIF(ai.s3_url, '') IS NOT NULL OR NULLIF(ai.s3_key, '') IS NOT NULL)
    AND NOT EXISTS (SELECT 1 FROM place_gallery_photos g
-                    WHERE g.ark_id = p.ark_id
+                    WHERE g.ark_id::text = p.ark_id::text
                       AND ((NULLIF(ai.s3_url, '') IS NOT NULL AND g.s3_url = ai.s3_url)
                            OR (NULLIF(ai.s3_key, '') IS NOT NULL AND g.s3_key = ai.s3_key)))
 ON CONFLICT (ark_id, position) DO NOTHING;
@@ -83,14 +83,14 @@ UPDATE ai_route_images ai
   FROM places p
  WHERE p.id::text = 'ef504046-2c40-438a-ad75-bb59fca5a52f'
    AND p.ark_id IS NOT NULL
-   AND ai.route_id IN (p.id, p.ark_id)
+   AND ai.route_id::text IN (p.id::text, p.ark_id::text)
    AND ai.s3_key IS DISTINCT FROM 'photos/places/kekur-chyortov-palets-owner-hero.jpg';
 
 -- ── Исход называется вслух ────────────────────────────────────────────────
 DO $$
 DECLARE
-  v_id      uuid;
-  v_ark     uuid;
+  v_id      text;
+  v_ark     text;
   v_rows    int;
   v_bad     int;
   v_gallery int;
@@ -108,7 +108,7 @@ BEGIN
                              OR s3_url IS NOT NULL)
     INTO v_rows, v_bad
     FROM ai_route_images
-   WHERE route_id IN (v_id, v_ark);
+   WHERE route_id::text IN (v_id::text, v_ark::text);
 
   IF v_rows = 0 THEN
     RAISE WARNING '[1590] у «Кекура Чёртов палец» нет строки обложки в ai_route_images';
@@ -116,7 +116,7 @@ BEGIN
     RAISE WARNING '[1590] обложка «Кекура Чёртов палец» НЕ owner-hero или со старым адресом: % из % строк', v_bad, v_rows;
   END IF;
 
-  SELECT count(*) INTO v_gallery FROM place_gallery_photos WHERE ark_id = v_ark;
+  SELECT count(*) INTO v_gallery FROM place_gallery_photos WHERE ark_id::text = v_ark::text;
   IF v_gallery < 3 THEN
     RAISE WARNING '[1590] галерея «Кекура Чёртов палец»: % кадров, ожидалось не меньше 3', v_gallery;
   END IF;

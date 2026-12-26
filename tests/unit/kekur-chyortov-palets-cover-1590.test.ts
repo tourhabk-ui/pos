@@ -48,7 +48,7 @@ describe('миграция 1590: обложка Чёртова пальца бе
   it('находит живую запись места и строку героя по route_id из p.id и p.ark_id', () => {
     expect(BODY).toContain(`p.id::text = '${PLACE}'`);
     for (const part of [INSERT, UPDATE]) {
-      expect(part).toMatch(/ai\.route_id IN \(p\.id, p\.ark_id\)/);
+      expect(part).toMatch(/ai\.route_id::text IN \(p\.id::text, p\.ark_id::text\)/);
       expect(part).toMatch(/p\.ark_id IS NOT NULL/);
       expect(part).toContain(`ai.s3_key IS DISTINCT FROM '${HERO}'`);
     }
@@ -58,7 +58,7 @@ describe('миграция 1590: обложка Чёртова пальца бе
     expect(insertAt).toBeGreaterThanOrEqual(0);
     expect(updateAt).toBeGreaterThan(insertAt);
     expect(doAt).toBeGreaterThan(updateAt);
-    expect(INSERT).toMatch(/COALESCE\(\(SELECT max\(g\.position\) FROM place_gallery_photos g WHERE g\.ark_id = p\.ark_id\), 0\) \+ 1/);
+    expect(INSERT).toMatch(/COALESCE\(\(SELECT max\(g\.position\) FROM place_gallery_photos g WHERE g\.ark_id::text = p\.ark_id::text\), 0\) \+ 1/);
     expect(INSERT).toMatch(/ON CONFLICT \(ark_id, position\) DO NOTHING/);
     // Копируются байты, ключ и адрес: строка галереи не останется без снимка.
     for (const col of ['ai.image_data', 'ai.mime_type', 'ai.width', 'ai.height', 'ai.s3_key', 'ai.s3_url']) {
@@ -68,7 +68,7 @@ describe('миграция 1590: обложка Чёртова пальца бе
 
   it('тот же снимок не кладётся в галерею второй раз — по непустому s3_url или непустому s3_key', () => {
     expect(INSERT).toMatch(/AND NOT EXISTS \(SELECT 1 FROM place_gallery_photos g/);
-    expect(INSERT).toMatch(/g\.ark_id = p\.ark_id/);
+    expect(INSERT).toMatch(/g\.ark_id::text = p\.ark_id::text/);
     expect(INSERT).toMatch(/NULLIF\(ai\.s3_url, ''\) IS NOT NULL AND g\.s3_url = ai\.s3_url/);
     expect(INSERT).toMatch(/NULLIF\(ai\.s3_key, ''\) IS NOT NULL AND g\.s3_key = ai\.s3_key/);
     // Пустые строки ключа и адреса не записываются в галерею как «снимок».
@@ -116,5 +116,15 @@ describe('миграция 1590: обложка Чёртова пальца бе
     expect(CHECK).toMatch(/s3_url IS NOT NULL/);
     expect(CHECK).toMatch(/RAISE WARNING '\[1590\] галерея/);
     expect(CHECK).toMatch(/v_gallery < 3/);
+  });
+  it('id сравниваются в тексте: places.id на проде text, а route_id и ark_id — uuid (kernel-pg: uuid = text)', () => {
+    // Ни одного сравнения route_id / ark_id без приведения обеих сторон к text.
+    expect(BODY).not.toMatch(/ai\.route_id IN \(/);
+    expect(BODY).not.toMatch(/\broute_id IN \(v_id/);
+    expect(BODY).not.toMatch(/g\.ark_id = p\.ark_id/);
+    expect(CHECK).toMatch(/route_id::text IN \(v_id::text, v_ark::text\)/);
+    expect(CHECK).toMatch(/ark_id::text = v_ark::text/);
+    // Обратное приведение к uuid запрещено: places.id — свободный текст.
+    expect(BODY).not.toMatch(/::uuid/);
   });
 });
