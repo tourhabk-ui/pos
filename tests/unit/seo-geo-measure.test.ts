@@ -156,14 +156,16 @@ describe('поиск: недобор кликов', () => {
 
 describe('одна страница — одна строка', () => {
   it('адреса с параметрами и косой складываются: показы и клики — суммой, позиция — по весу показов', () => {
-    const page = (url: string, impressions: number, clicks: number | null, position: number) => ({ url, impressions, clicks, position });
+    const page = (url: string, impressions: number, clicks: number | null, position: number | null) => ({ url, impressions, clicks, position });
     const m = parseMeasurement({
       kind: 'search', status: 'measured', engine: 'yandex', measured_on: '2026-12-25', capture_path: 'API', source_routine: 'webmaster-census', window_days: 14,
-      pages: [page('/fish', 90, 1, 5), page('https://vedarai.ru/fish/?utm=1', 10, 2, 15), page('/eco', 5, null, 3), page('/eco?x=1', 5, 1, 3)],
+      pages: [page('/fish', 90, 1, 5), page('https://vedarai.ru/fish/?utm=1', 10, 2, 15), page('/eco', 5, null, 3), page('/eco?x=1', 5, 1, 3),
+        page('/zh', 90, 1, 5), page('/zh/', 10, 1, null)],
     });
     if (!m.ok || m.data.kind !== 'search' || m.data.status !== 'measured') throw new Error('замер не разобран');
     expect(searchItems(m.data).pages).toEqual([
       page('https://vedarai.ru/fish', 100, 3, 6), page('https://vedarai.ru/eco', 10, null, 3),
+      page('https://vedarai.ru/zh', 100, 2, null),
     ]);
   });
 });
@@ -197,9 +199,17 @@ describe('срез Яндекс Вебмастера', () => {
   it('итог — из истории, строки — по страницам и запросам; итога нет — null, а не сумма строк', () => {
     expect(slice(shows())).toMatchObject({
       status: 'measured', window_days: 14, impressions: 6225, clicks: 46,
-      pages: [{ url: '/fish', impressions: 30, clicks: 2, position: 8.5 }], queries: [{ query: 'туры камчатка', impressions: 30 }],
+      pages: [{ url: 'https://vedarai.ru/fish', impressions: 30, clicks: 2, position: 8.5 }], queries: [{ query: 'туры камчатка', impressions: 30 }],
     });
     expect(slice(shows({ totals: null, totals_error: 'HTTP 500' }))).toMatchObject({ status: 'measured', impressions: null, clicks: null });
+  });
+
+  it('варианты адреса складываются до отбора первых строк', () => {
+    const many = Array.from({ length: 5000 }, (_, i) => ({ ...row, key: `/p${i}`, shows: 50 }));
+    const pages = { total: 5002, rows: [...many, { ...row, key: '/fish', shows: 40 }, { ...row, key: '/fish?a=1', shows: 40 }] };
+    const m = slice(shows({ pages })) as SearchMeasurement;
+    expect(m.pages).toHaveLength(5000);
+    expect(m.pages[0]).toMatchObject({ url: 'https://vedarai.ru/fish', impressions: 80 });
   });
 
   it('строка Яндекса не по формату не роняет прогон: пустая пропущена, длинная обрезана, остальное — «не измерено» с причиной', () => {

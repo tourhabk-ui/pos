@@ -7,6 +7,7 @@
  */
 import type { CensusResult } from '@/lib/seo/webmaster-census';
 import { censusOutcome } from '@/lib/seo/webmaster-census-report';
+import { mergeRows, storedPage } from './measure';
 import { parseMeasurement, type MeasurementInput } from './schema';
 import { SITE_ORIGIN } from './words';
 
@@ -28,10 +29,13 @@ export function webmasterMeasurement(r: CensusResult, opts: { today: string }): 
   let raw: unknown = { ...base, status: 'not_measured', status_reason: (reason ?? '').slice(0, 500) };
   if (reason === null && q?.ok) {
     const { totals, queries, pages, days } = q.data;
+    // Варианты адреса складываются до отбора: порознь они выпали бы из первых строк.
+    const byPage = mergeRows(pages.rows.map((p) => ({ url: storedPage(p.key) ?? p.key, impressions: p.shows, clicks: p.clicks, position: p.position })), (p) => p.url)
+      .sort((a, b) => b.impressions - a.impressions);
     raw = {
       ...base, status: 'measured', window_days: days,
       impressions: totals?.shows ?? null, clicks: totals?.clicks ?? null,
-      pages: pages.rows.slice(0, ROWS_MAX).map((p) => ({ url: p.key, impressions: p.shows, clicks: p.clicks, position: p.position })),
+      pages: byPage.slice(0, ROWS_MAX),
       queries: queries.rows.filter((r) => r.key.trim()).slice(0, ROWS_MAX).map((r) => ({ query: r.key.trim().slice(0, 1000), impressions: r.shows, clicks: r.clicks, position: r.position })),
     };
   }

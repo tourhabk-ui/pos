@@ -26,7 +26,7 @@ export const SHOWS_DAYS = 14;
 const PAGE = 100;
 const PARALLEL = 5;
 /** Списки читаются до конца; длиннее этого — отказ, а не молча обрезанный список. */
-const MAX_ROWS = 20_000;
+const MAX_ROWS = 10_000;
 const DAY_MS = 86_400_000;
 
 type Point = { day: string; field: string; value: number };
@@ -66,7 +66,7 @@ async function readAll(ask: Ask, host: string, textIndicator: 'QUERY' | 'URL'): 
   // Счёт строк не назван — читаем, пока страницы полные.
   let more = first.count === null ? first.rows.length === PAGE : first.count > PAGE;
   for (let from = PAGE; more; from += PAGE * PARALLEL) {
-    if (Math.max(from, first.count ?? 0) >= MAX_ROWS) throw new Error(`список мониторинга длиннее ${MAX_ROWS} строк, прочитан не весь`);
+    if (first.count === null ? from >= MAX_ROWS : first.count > MAX_ROWS) throw new Error(`список мониторинга длиннее ${MAX_ROWS} строк, прочитан не весь`);
     const offsets = Array.from({ length: PARALLEL }, (_, i) => from + i * PAGE).filter((o) => first.count === null || o < first.count);
     const got = await Promise.all(offsets.map(page));
     for (const p of got) rows.push(...p.rows);
@@ -97,9 +97,9 @@ async function readTotals(ask: Ask, host: string, from: string, to: string): Pro
   const of = (key: string) => {
     const list = ind?.[key];
     if (!Array.isArray(list)) throw foreign('история', ind ?? body);
-    const points = list.map(dated).filter((p) => p !== null);
+    const points = list.map(dated).filter((p) => p !== null && p.day >= from && p.day <= to);
     if (points.length === 0) throw new Error('в истории Яндекса нет чисел за это окно');
-    return Math.round(points.filter((p) => p.day >= from && p.day <= to).reduce((s, p) => s + p.value, 0));
+    return Math.round(points.reduce((s, p) => s + (p?.value ?? 0), 0));
   };
   return { shows: of('TOTAL_SHOWS'), clicks: of('TOTAL_CLICKS') };
 }

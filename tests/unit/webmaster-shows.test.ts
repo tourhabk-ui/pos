@@ -27,6 +27,9 @@ describe('показы Яндекса', () => {
     };
     expect((await readShows(uncounted, '/h', '2026-12-26')).queries.rows).toHaveLength(730);
     const huge: Ask = async (path, body) => ({ ...((await ask(rows, [])(path, body)) as object), count: 50_000 });
+    const full: Ask = async (path, body) => (path.includes('/all/history') ? history(1, 1)
+      : { count: 10_000, text_indicator_to_statistics: Array.from({ length: 100 }, (_, i) => monitoringRow(`${(body as { offset: number }).offset + i}`, { shows: 1 }, DAYS.slice(-1))) });
+    expect((await readShows(full, '/h', '2026-12-26')).queries.rows).toHaveLength(10_000);
     await expect(readShows(huge, '/h', '2026-12-26')).rejects.toThrow('прочитан не весь');
   });
 
@@ -60,6 +63,8 @@ describe('показы Яндекса', () => {
     expect(s.queries.rows).toHaveLength(1);
     const empty = await readShows(ask([], [], { indicators: { TOTAL_SHOWS: [], TOTAL_CLICKS: [] } }), '/h', '2026-12-26');
     expect(empty.totals).toBeNull();
+    const before = history(9, 9, ['2026-12-08']);
+    expect((await readShows(ask([monitoringRow('ведар', { shows: 2 })], [], before), '/h', '2026-12-26')).totals).toBeNull();
   });
 
   it('незнакомая форма ответа — отказ с названиями полей, а не ноль', async () => {

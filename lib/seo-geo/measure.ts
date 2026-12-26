@@ -38,16 +38,17 @@ export function storedPage(raw: string): string | null {
 
 interface SearchItemRow { impressions: number | null; clicks: number | null; position: number | null }
 
-/** Строки, ставшие после чистки одной, складываются; неизвестное слагаемое делает неизвестной и сумму. */
-function merged<T extends SearchItemRow>(rows: T[], key: (r: T) => string): T[] {
+/** Строки, ставшие после чистки одной, складываются; неизвестное слагаемое делает неизвестной и сумму, и позицию. */
+export function mergeRows<T extends SearchItemRow>(rows: T[], key: (r: T) => string): T[] {
   const by = new Map<string, T>();
   const sum = (a: number | null, b: number | null) => (a === null || b === null ? null : a + b);
+  const weighed = (r: SearchItemRow) => (r.impressions === 0 ? 0 : r.impressions === null || r.position === null ? null : r.position * r.impressions);
   for (const r of rows) {
     const was = by.get(key(r));
     if (!was) { by.set(key(r), r); continue; }
     const impressions = sum(was.impressions, r.impressions);
-    const position = impressions && was.position !== null && r.position !== null
-      ? (was.position * was.impressions! + r.position * r.impressions!) / impressions : was.position ?? r.position;
+    const places = sum(weighed(was), weighed(r));
+    const position = impressions && places !== null ? places / impressions : null;
     by.set(key(r), { ...was, impressions, clicks: sum(was.clicks, r.clicks), position });
   }
   return [...by.values()];
@@ -55,8 +56,8 @@ function merged<T extends SearchItemRow>(rows: T[], key: (r: T) => string): T[] 
 
 export function searchItems(m: SearchMeasurement) {
   return {
-    pages: merged(m.pages.map((p) => ({ ...p, url: storedPage(p.url) ?? '(не страница vedarai.ru)' })), (p) => p.url),
-    queries: merged(m.queries.map((q) => ({ ...q, query: clean(q.query, QUERY_MAX) })), (q) => q.query),
+    pages: mergeRows(m.pages.map((p) => ({ ...p, url: storedPage(p.url) ?? '(не страница vedarai.ru)' })), (p) => p.url),
+    queries: mergeRows(m.queries.map((q) => ({ ...q, query: clean(q.query, QUERY_MAX) })), (q) => q.query),
   };
 }
 
