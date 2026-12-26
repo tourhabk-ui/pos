@@ -30,6 +30,7 @@ import BookingFormClient from '@/components/marketplace/BookingFormClient';
 import TourDatesCompact, { scrollToDates } from '@/components/tours/TourDatesCompact';
 import { TourDateProvider, useTourDate } from '@/components/tours/TourDateContext';
 import { chipLabel, type CompactDates } from '@/lib/tours/compact-dates';
+import { requestCtaLabel } from '@/lib/tours/multi-dates';
 import { tourPath } from '@/lib/tours/tour-url';
 import { OperatorNameLink } from '@/components/operators/OperatorNameLink';
 import { operatorPagePath } from '@/lib/operators/page-link';
@@ -718,7 +719,7 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
               {tourRequestNote(platformAcceptsPayments())}
             </p>
             {compactDates && (
-              <TourDatesCompact data={compactDates} basePath={basePath} tourId={Number(tour.id)} tourTitle={tour.title} variant="m" />
+              <TourDatesCompact data={compactDates} basePath={basePath} tourId={Number(tour.id)} tourTitle={tour.title} variant="m" priceUnit={tour.price_unit} basePrice={price} />
             )}
           </div>
 
@@ -1254,7 +1255,7 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
                 {/* Ближайшие даты — сразу под ценой в правой колонке (десктоп);
                     на телефоне тот же блок стоит в карточке решения. */}
                 {compactDates && (
-                  <TourDatesCompact data={compactDates} basePath={basePath} tourId={Number(tour.id)} tourTitle={tour.title} variant="d" />
+                  <TourDatesCompact data={compactDates} basePath={basePath} tourId={Number(tour.id)} tourTitle={tour.title} variant="d" priceUnit={tour.price_unit} basePrice={price} />
                 )}
 
                 {/* Действие — сразу под ценой, в первом экране десктопа. Без него
