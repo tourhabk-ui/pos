@@ -63,10 +63,12 @@ describe('миграция 1585: описания ККОМ и Воямпольс
 
   it('тексты — утверждённые Фло: ключевые факты на месте', () => {
     const kkom = places.find((r) => r.slug === KKOM)!;
-    expect(kkom.txt.length).toBe(1268);
+    expect(kkom.txt.length).toBe(1222);
     expect(kkom.txt).toContain('на Ленинской улице, 20');
     expect(kkom.txt).toContain('в 1911 году');
-    expect(kkom.txt).toContain('со среды по воскресенье с 10:30 до 18:00');
+    // Часы не пишем (слово владельца 26.12): санитарный день меняет расписание.
+    expect(kkom.txt).toContain('Режим работы — на официальном сайте музея');
+    expect(kkom.txt).not.toMatch(/\d{1,2}:\d{2}|понедельник|вторник|воскресен/i);
     const voyam = places.find((r) => r.slug === VOYAM)!;
     expect(voyam.txt.length).toBe(545);
     expect(voyam.txt).toContain('щитовой вулкан');
