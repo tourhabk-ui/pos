@@ -61,6 +61,7 @@ export function isMarkdownInternalPath(pathname: string): boolean {
     p = decodeURIComponent(pathname);
   } catch {
     // Битая %-последовательность — сверяем как есть.
+    p = pathname;
   }
   p = p.replace(/\/{2,}/g, '/').toLowerCase();
   return p === MARKDOWN_INTERNAL_PATH || p.startsWith(`${MARKDOWN_INTERNAL_PATH}/`);
