@@ -191,6 +191,23 @@ describe('PR-студия: блокирующие правила', () => {
       expect(r.blocking.map((v) => v.ruleId)).not.toContain('required-disclaimer');
     });
 
+    it('короткая оговорка внешних постов «Заявка — не бронь: Ведар не берёт оплату, подтверждает партнёр» засчитывается', () => {
+      for (const short of [
+        'Заявка — не бронь: Ведар не берёт оплату, подтверждает партнёр',
+        'Заявка - не бронь: Ведар не берет оплату, подтверждает партнёр.',
+        'Заявка — не бронь.',
+        'Ведар не берёт оплату — подтверждает партнёр.',
+      ]) {
+        const r = lintPrMaterial({ text: `Тур на Авачинский. ${short}`, now: NOW, platform: 'vk' });
+        expect(r.blocking.map((v) => v.ruleId), short).not.toContain('required-disclaimer');
+      }
+    });
+
+    it('похожие слова без оговорки не засчитываются', () => {
+      const r = lintPrMaterial({ text: 'Заявка отправлена, бронь подтвердит партнёр.', now: NOW });
+      expect(r.blocking.map((v) => v.ruleId)).toContain('required-disclaimer');
+    });
+
     it('явный флаг для коротких форматов отключает проверку', () => {
       const r = lintPrMaterial({ text: 'Короткий клип.', now: NOW, requireDisclaimer: false });
       expect(r.blocking.map((v) => v.ruleId)).not.toContain('required-disclaimer');

@@ -179,6 +179,11 @@ function plannedAhead(fragment: string, year: number): boolean {
   return rx(`${WB_L}(?:следующ\\p{L}*|будущ\\p{L}*|в следующем году)${WB_R}`).test(fragment);
 }
 
+/** Короткая оговорка внешних постов: «заявка — не бронь» (тире, дефис, двоеточие). */
+const SHORT_DISCLAIMER_NOT_BOOKING = /заявк\p{L}*\s*[—–\-:]+\s*не\s+брон\p{L}*/iu;
+/** Короткая оговорка внешних постов: «Ведар не берёт оплату» / «Ведар не принимает оплату». */
+const SHORT_DISCLAIMER_NO_PAYMENT = /ведар\s+не\s+(?:бер[её]т|принима\p{L}*)\s+оплат\p{L}*/iu;
+
 export const PR_LINTER_RULES: readonly PrLinterRule[] = [
   {
     id: 'planner-trip-links',
@@ -355,10 +360,13 @@ export const PR_LINTER_RULES: readonly PrLinterRule[] = [
   {
     id: 'required-disclaimer',
     severity: 'blocking',
-    description: 'Обязательная оговорка: Ведар — информационная система, не туроператор и не турагент, оплату не принимает',
+    description: 'Обязательная оговорка: Ведар — информационная система, не туроператор и не турагент, оплату не принимает; для внешних постов — короткая «Заявка — не бронь: Ведар не берёт оплату, подтверждает партнёр»',
     check: (c) => {
       if (!c.requireDisclaimer) return [];
       const t = c.text;
+      // Короткая оговорка для внешних постов: «Заявка — не бронь: Ведар не берёт
+      // оплату, подтверждает партнёр» и близкие формулировки.
+      if (SHORT_DISCLAIMER_NOT_BOOKING.test(t) || SHORT_DISCLAIMER_NO_PAYMENT.test(t)) return [];
       const missing: string[] = [];
       if (!/информационн\p{L}*\s+систем/iu.test(t)) missing.push('«информационная система»');
       if (!/не\s+(?:является\s+)?туроператор/iu.test(t)) missing.push('«не туроператор»');
