@@ -64,7 +64,7 @@ export function publicPath(url: string): string {
 }
 
 /** Разделы, где номер в адресе — это карточка, а не ключ. */
-const CARDS = new Set(['places', 'routes', 'catalog', 'tours', 'operators', 'articles', 'collections', 'events', 'en', 'zh']);
+const CARDS = new Set(['places', 'routes', 'catalog', 'tours', 'operators', 'accommodations', 'articles', 'collections', 'events', 'en', 'zh']);
 
 /** Адрес карточки каталога печатаем целиком — он публичный; у прочих адресов номера и ключи скрыты. */
 export function cardPath(url: string): string {
@@ -167,10 +167,12 @@ export async function notInSearch(get: Get, host: string, load: PageLoader, opts
     probes.push({ section, opened: urls.length, verdicts, examples: urls.map(publicPath) });
   }
 
-  const named = [...pages].filter(([url]) => safeToOpen(url));
   const extra = opts.findLinks ? {
-    lost: await lostPages(named.flatMap(([url, reason]) => (isTechnicalReason(reason) ? [{ url, reason }] : [])), opts.findLinks, load, cardPath),
-    low_quality: named.filter(([, reason]) => reason === 'LOW_QUALITY').map(([url]) => cardPath(url)).sort(),
+    lost: await lostPages(
+      [...pages].flatMap(([url, reason]) => (isTechnicalReason(reason) ? [{ url, reason, open: safeToOpen(url) }] : [])),
+      opts.findLinks, load, cardPath,
+    ),
+    low_quality: [...pages].filter(([, reason]) => reason === 'LOW_QUALITY').map(([url]) => cardPath(url)).sort(),
   } : {};
 
   return {
