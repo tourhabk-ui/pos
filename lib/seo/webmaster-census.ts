@@ -317,6 +317,8 @@ export async function webmasterCensus(opts: {
   topQueries: number;
   /** Чем открывать страницы сайта. Дан — перепись разбирает, почему страниц нет в поиске. */
   loadPage?: PageLoader;
+  /** Обойти карту сайта и найти ссылки на 404, дубли и редиректы — больше тысячи страниц, по просьбе. */
+  findLinks?: boolean;
 }): Promise<CensusResult> {
   const { candidates, yandex_names } = tokenCandidates(opts.env);
   const tried: Array<{ name: string; result: string }> = [];
@@ -402,7 +404,7 @@ export async function webmasterCensus(opts: {
   };
   if (!opts.loadPage) return measured;
   const load = opts.loadPage;
-  const absent = await section(() => notInSearch((path) => call(opts.fetcher, token!, path), h, load));
+  const absent = await section(() => notInSearch((path) => call(opts.fetcher, token!, path), h, load, opts.findLinks ? { findLinks: `https://${SITE_HOST}/` } : {}));
   const shows = await checkShows(
     (path, body) => call(opts.fetcher, token!, path, body),
     versions.map((v) => ({ url: v.ascii_host_url, path: `${u}/hosts/${encodeURIComponent(v.host_id)}` })),
