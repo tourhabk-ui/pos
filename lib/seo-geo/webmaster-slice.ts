@@ -11,6 +11,8 @@ import { parseMeasurement, type MeasurementInput } from './schema';
 import { SITE_ORIGIN } from './words';
 
 export const WEBMASTER_CAPTURE = 'API Яндекс Вебмастера: мониторинг запросов и история показов';
+/** Предел схемы замера; строки идут по убыванию показов, отрезаются самые редкие. */
+const ROWS_MAX = 5000;
 const MEASUREMENTS_PATH = '/api/admin/seo-geo/measurements';
 
 export function webmasterMeasurement(r: CensusResult, opts: { today: string }): MeasurementInput {
@@ -29,8 +31,8 @@ export function webmasterMeasurement(r: CensusResult, opts: { today: string }): 
     raw = {
       ...base, status: 'measured', window_days: days,
       impressions: totals?.shows ?? null, clicks: totals?.clicks ?? null,
-      pages: pages.rows.map((p) => ({ url: p.key, impressions: p.shows, clicks: p.clicks, position: p.position })),
-      queries: queries.rows.filter((r) => r.key.trim()).map((r) => ({ query: r.key.trim().slice(0, 1000), impressions: r.shows, clicks: r.clicks, position: r.position })),
+      pages: pages.rows.slice(0, ROWS_MAX).map((p) => ({ url: p.key, impressions: p.shows, clicks: p.clicks, position: p.position })),
+      queries: queries.rows.filter((r) => r.key.trim()).slice(0, ROWS_MAX).map((r) => ({ query: r.key.trim().slice(0, 1000), impressions: r.shows, clicks: r.clicks, position: r.position })),
     };
   }
   let parsed = parseMeasurement(raw);

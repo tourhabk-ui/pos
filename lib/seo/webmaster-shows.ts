@@ -25,7 +25,8 @@ export interface Shows {
 export const SHOWS_DAYS = 14;
 const PAGE = 100;
 const PARALLEL = 5;
-const MAX_ROWS = 3000;
+/** Списки читаются до конца; длиннее этого — отказ, а не молча обрезанный список. */
+const MAX_ROWS = 20_000;
 const DAY_MS = 86_400_000;
 
 type Point = { day: string; field: string; value: number };
@@ -62,10 +63,14 @@ async function readAll(ask: Ask, host: string, textIndicator: 'QUERY' | 'URL'): 
   };
   const first = await page(0);
   const rows = [...first.rows];
-  const offsets: number[] = [];
-  for (let o = PAGE; o < Math.min(first.count ?? 0, MAX_ROWS); o += PAGE) offsets.push(o);
-  for (let i = 0; i < offsets.length; i += PARALLEL) {
-    for (const p of await Promise.all(offsets.slice(i, i + PARALLEL).map(page))) rows.push(...p.rows);
+  // Счёт строк не назван — читаем, пока страницы полные.
+  let more = first.count === null ? first.rows.length === PAGE : first.count > PAGE;
+  for (let from = PAGE; more; from += PAGE * PARALLEL) {
+    if (Math.max(from, first.count ?? 0) >= MAX_ROWS) throw new Error(`список мониторинга длиннее ${MAX_ROWS} строк, прочитан не весь`);
+    const offsets = Array.from({ length: PARALLEL }, (_, i) => from + i * PAGE).filter((o) => first.count === null || o < first.count);
+    const got = await Promise.all(offsets.map(page));
+    for (const p of got) rows.push(...p.rows);
+    more = first.count === null ? got.every((p) => p.rows.length === PAGE) : from + PAGE * PARALLEL < first.count;
   }
   return { total: first.count, rows };
 }
@@ -84,9 +89,10 @@ function folded(raw: Raw, from: string, to: string): ShowRow {
   };
 }
 
+/** Дни истории Яндекс ставит на полночь по Москве — это вечер прошлого дня UTC: просим с запасом в день, лишнее режем по дате. */
 async function readTotals(ask: Ask, host: string, from: string, to: string): Promise<{ shows: number; clicks: number }> {
   const body = await ask(`${host}/search-queries/all/history?query_indicator=TOTAL_SHOWS&query_indicator=TOTAL_CLICKS`
-    + `&date_from=${encodeURIComponent(`${from}T00:00:00.000Z`)}&date_to=${encodeURIComponent(`${to}T23:59:59.000Z`)}`);
+    + `&date_from=${encodeURIComponent(`${shift(from, -1)}T00:00:00.000Z`)}&date_to=${encodeURIComponent(`${to}T23:59:59.000Z`)}`);
   const ind = isObj(body) && isObj(body.indicators) ? body.indicators : null;
   const of = (key: string) => {
     const list = ind?.[key];

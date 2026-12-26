@@ -154,6 +154,20 @@ describe('поиск: недобор кликов', () => {
   });
 });
 
+describe('одна страница — одна строка', () => {
+  it('адреса с параметрами и косой складываются: показы и клики — суммой, позиция — по весу показов', () => {
+    const page = (url: string, impressions: number, clicks: number | null, position: number) => ({ url, impressions, clicks, position });
+    const m = parseMeasurement({
+      kind: 'search', status: 'measured', engine: 'yandex', measured_on: '2026-12-25', capture_path: 'API', source_routine: 'webmaster-census', window_days: 14,
+      pages: [page('/fish', 90, 1, 5), page('https://vedarai.ru/fish/?utm=1', 10, 2, 15), page('/eco', 5, null, 3), page('/eco?x=1', 5, 1, 3)],
+    });
+    if (!m.ok || m.data.kind !== 'search' || m.data.status !== 'measured') throw new Error('замер не разобран');
+    expect(searchItems(m.data).pages).toEqual([
+      page('https://vedarai.ru/fish', 100, 3, 6), page('https://vedarai.ru/eco', 10, null, 3),
+    ]);
+  });
+});
+
 describe('срез Яндекс Вебмастера', () => {
   const census = (over: Partial<CensusResult>): CensusResult => ({
     token: { found_as: 'secrets.X', tried: [], yandex_names: [] },

@@ -19,6 +19,31 @@ describe('показы Яндекса', () => {
     expect(s.pages.rows).toEqual([{ key: '/fish', shows: 140, clicks: 14, position: 6 }]);
   });
 
+  it('счёт строк не назван — страницы читаются, пока полные; слишком длинный список — отказ, а не обрезок', async () => {
+    const rows = Array.from({ length: 730 }, (_, i) => monitoringRow(`запрос ${i}`, { shows: 1 }));
+    const uncounted: Ask = async (path, body) => {
+      const r = await ask(rows, [])(path, body);
+      return path.includes('/all/history') ? r : { ...(r as object), count: null };
+    };
+    expect((await readShows(uncounted, '/h', '2026-12-26')).queries.rows).toHaveLength(730);
+    const huge: Ask = async (path, body) => ({ ...((await ask(rows, [])(path, body)) as object), count: 50_000 });
+    await expect(readShows(huge, '/h', '2026-12-26')).rejects.toThrow('прочитан не весь');
+  });
+
+  it('первый день окна не теряется: Яндекс датирует его полуночью по Москве', async () => {
+    const byInstant: Ask = async (path, body) => {
+      if (!path.includes('/all/history')) return ask([monitoringRow('ведар', { shows: 1 })], [])(path, body);
+      const q = new URL(`https://x${path}`).searchParams;
+      const inRange = (p: { date: string }) => {
+        const at = Date.parse(p.date.replace('+0300', '+03:00'));
+        return at >= Date.parse(q.get('date_from')!) && at <= Date.parse(q.get('date_to')!);
+      };
+      const { TOTAL_SHOWS, TOTAL_CLICKS } = history(10, 1).indicators;
+      return { indicators: { TOTAL_SHOWS: TOTAL_SHOWS.filter(inRange), TOTAL_CLICKS: TOTAL_CLICKS.filter(inRange) } };
+    };
+    expect((await readShows(byInstant, '/h', '2026-12-26')).totals).toEqual({ shows: 140, clicks: 14 });
+  });
+
   it('позиция взвешена показами дня', async () => {
     const row = { text_indicator: { value: '/a' }, statistics: [
       { date: '2026-12-21', field: 'IMPRESSIONS', value: 90 }, { date: '2026-12-21', field: 'POSITION', value: 5 },
