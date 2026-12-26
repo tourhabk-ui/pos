@@ -143,7 +143,10 @@ export function collectWorkingDiff(cwd, base = 'HEAD') {
   }
   const extras = [];
   for (const e of entries) {
-    if (e.code === '??') extras.push(untrackedDiff(cwd, e.path));
+    if (e.code !== '??') continue;
+    const piece = untrackedDiff(cwd, e.path);
+    if (!piece) diffOk = false;
+    else extras.push(piece);
   }
   const diff = [tracked, ...extras].filter(Boolean).join('');
   return { files: list, diff, dirty: list.length > 0, diffOk };
