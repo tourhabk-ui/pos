@@ -74,12 +74,12 @@ describe('страница о разрешениях — факты из спр�
   it('Article, хлебные крошки и строка редакции; FAQPage — те же вопросы, что видит человек', () => {
     const graph = ld.flatMap((x) => (Array.isArray(x['@graph']) ? x['@graph'] : [x]));
     const article = graph.find((x) => x['@type'] === 'Article');
-    expect(article?.author).toMatchObject({ '@type': 'Organization', name: 'Редакция Vedar' });
+    expect(article?.author).toMatchObject({ '@type': 'Organization', name: 'Редакция Ведар' });
     expect(article?.dateModified).toMatch(/^2026-11-21/);
     const crumbs = graph.find((x) => x['@type'] === 'BreadcrumbList');
     expect(crumbs).toBeTruthy();
     expect(t).toContain('факты проверены');
-    expect(t).toContain('Редакция Vedar');
+    expect(t).toContain('Редакция Ведар');
     const page = readFileSync('app/razreshenie-na-poseshchenie/page.tsx', 'utf-8');
     expect(page).not.toMatch(/absolute:\s*TITLE|absolute:\s*PERMIT_GUIDE_TITLE/);
     expect(page).toContain('PERMIT_GUIDE_TITLE');

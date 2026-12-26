@@ -184,7 +184,7 @@ describe('FAQ и JSON-LD', () => {
     }
   });
 
-  it('Article: автор «Редакция Vedar», dateModified, без оценок и цен', () => {
+  it('Article: автор «Редакция Ведар», dateModified, без оценок и цен', () => {
     const ld = fishArticleJsonLd('https://vedarai.ru');
     expect(ld['@type']).toBe('Article');
     expect(ld.headline).toBe(FISH_PAGE_H1);
