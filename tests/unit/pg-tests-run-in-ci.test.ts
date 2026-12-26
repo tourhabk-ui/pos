@@ -816,7 +816,12 @@ describe('pg-тесты доходят до CI', () => {
     // задача на цель и закрытие замером — это уникальные индексы по выражению,
     // ON CONFLICT … WHERE и CHECK, мок ответил бы на любую форму. Своя база
     // `seo_geo_workspace_test`: размен честен.
-    const SEQUENTIAL_BUDGET = 87;
+    // Восемьдесят восьмой (27.12) — `pr-studio`: материалы, реестр и факты PR-студии.
+    // Одобрение под FOR UPDATE с линтером по строке из базы, массивы карточек в
+    // ANY, ON CONFLICT реестра, согласие партнёра на снимок и шлюз витрины — это
+    // SQL, мок ответил бы на любую форму. Своя база `pr_studio_test`, десять сцен;
+    // локальный прогон файла на PostgreSQL 16 — 1 с: размен честен.
+    const SEQUENTIAL_BUDGET = 88;
     const count = readdirSync(INTEGRATION).filter((f) => f.endsWith('.pg.test.ts')).length;
     expect(
       count,

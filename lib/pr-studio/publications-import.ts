@@ -418,3 +418,33 @@ export function parsePublicationsList(markdown: string): PublicationsParseResult
 
   return { records, skipped, unparsed, duplicates };
 }
+
+/**
+ * Запись публикации в реестр. Одна на скрипт переноса и на загрузку списка в
+ * студии: повтор по source_key ничего не меняет и правок в студии не затирает.
+ */
+export const PUBLICATION_INSERT_SQL = `
+INSERT INTO pr_publications
+  (title, platform, status, published_at, url, canonical_url,
+   utm_source, utm_medium, utm_campaign, notes, source_key)
+VALUES ($1, $2, $3, $4::timestamptz, $5, $6, $7, $8, $9, $10, $11)
+ON CONFLICT (source_key) DO NOTHING
+RETURNING id`;
+
+export function publicationInsertParams(r: ImportedPublication): unknown[] {
+  return [
+    r.title,
+    r.platform,
+    r.status,
+    // Дата в реестре — камчатский день.
+    r.publishedDate ? `${r.publishedDate}T00:00:00+12:00` : null,
+    r.url,
+    r.canonicalUrl,
+    r.utmSource,
+    r.utmMedium,
+    r.utmCampaign,
+    r.notes,
+    r.sourceKey,
+  ];
+}
+

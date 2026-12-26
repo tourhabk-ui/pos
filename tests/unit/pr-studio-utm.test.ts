@@ -100,3 +100,13 @@ describe('PR-студия: проверка UTM', () => {
     expect(validateVedarUtmUrl('не адрес').ok).toBe(false);
   });
 });
+
+describe('ссылка по http (ревью #4645)', () => {
+  it('сборщик отдаёт https, и свой же валидатор её принимает', () => {
+    const url = buildVedarUtmUrl({ url: 'http://vedarai.ru/fish?a=1#top', platform: 'vk', medium: 'social', campaign: 'Рыбалка' });
+    expect(url.startsWith('https://vedarai.ru/fish?a=1&utm_source=vk')).toBe(true);
+    expect(url.endsWith('#top')).toBe(true);
+    expect(validateVedarUtmUrl(url).ok).toBe(true);
+  });
+});
+
