@@ -296,13 +296,19 @@ export function catalogCompactGuideOmitPaths(): string[] {
   return WINTER_LANDING_PATHS.filter((path) => text.includes(`](${path})`));
 }
 
-/** Короткая подпись ссылки: часть H1 (или title) до двоеточия, без новых формулировок. */
+/**
+ * Короткая подпись ссылки: часть H1 (или title) до двоеточия, без новых формулировок.
+ * Начало title, которое лишь обрывает H1 («Разница во времени» от «… между
+ * Камчаткой и Москвой»), подписью не берётся: H1 говорит больше (ревью #4656).
+ */
 export function guideAnchor(l: Landing): string {
   const beforeColon = (s: string): string | null => {
     const i = s.indexOf(':');
     return i === -1 ? null : s.slice(0, i).trim();
   };
-  return beforeColon(l.h1) ?? beforeColon(l.title) ?? l.h1.trim();
+  const h1 = l.h1.trim();
+  const fromTitle = beforeColon(l.title);
+  return beforeColon(l.h1) ?? (fromTitle && !h1.startsWith(fromTitle) ? fromTitle : h1);
 }
 
 const MD_HREF = /\]\((\/[^)\s#]+)(?:#[^)]*)?\)/g;
