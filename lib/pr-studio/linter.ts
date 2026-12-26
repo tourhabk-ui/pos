@@ -94,9 +94,16 @@ const SEASON_RU: Record<Season, string> = {
 };
 
 const L = 'A-Za-zА-Яа-яЁё';
-/** Граница слова, работающая и для кириллицы (\b её не знает). */
-const WB_L = `(?<![${L}0-9_])`;
+/**
+ * Граница слова, работающая и для кириллицы (\b её не знает). Левая граница —
+ * захват знака перед словом, а не ретроспективная проверка: линтер работает и
+ * в браузере, а Safari до 16.4 на такой проверке падает при загрузке модуля.
+ * Захваченный знак снимает matchesOf; других захватов в этих выражениях нет.
+ */
+const WB_L = `(^|[^${L}0-9_])`;
 const WB_R = `(?![${L}0-9_])`;
+/** До 40 знаков того же предложения, последний — не буква: дальше начинается слово. */
+const GAP = `[^.!?\\n]{0,39}?[^.!?\\n${L}0-9_]`;
 
 function escapeRx(v: string): string {
   return v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -106,24 +113,27 @@ function rx(source: string, flags = 'giu'): RegExp {
   return new RegExp(source, flags);
 }
 
+/** Совпадения без знака, захваченного левой границей слова. */
+function matchesOf(text: string, re: RegExp): Array<{ text: string; index: number }> {
+  const out: Array<{ text: string; index: number }> = [];
+  const r = new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`);
+  let m: RegExpExecArray | null;
+  while ((m = r.exec(text)) !== null) {
+    if (m[0].length === 0) { r.lastIndex += 1; continue; }
+    const lead = m.slice(1).find((g) => g !== undefined)?.length ?? 0;
+    out.push({ text: m[0].slice(lead), index: m.index + lead });
+  }
+  return out;
+}
+
 function collect(
   ruleId: string,
   severity: PrLintSeverity,
   message: string,
   text: string,
   re: RegExp,
-  accept?: (m: RegExpExecArray) => boolean,
 ): PrLintViolation[] {
-  const out: PrLintViolation[] = [];
-  const r = new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`);
-  let m: RegExpExecArray | null;
-  while ((m = r.exec(text)) !== null) {
-    if (m[0].length === 0) { r.lastIndex += 1; continue; }
-    if (!accept || accept(m)) {
-      out.push({ ruleId, severity, message, match: m[0], index: m.index });
-    }
-  }
-  return out;
+  return matchesOf(text, re).map((m) => ({ ruleId, severity, message, match: m.text, index: m.index }));
 }
 
 /**
@@ -179,17 +189,19 @@ export interface FoundUrl {
  */
 export function findUrls(text: string): FoundUrl[] {
   const out: FoundUrl[] = [];
-  const re = /https?:\/\/[^\s<>"'«»]+|(?<![\p{L}\p{N}@._/-])(?:\/\/)?(?:www\.)?vedarai\.ru(?![\p{L}\p{N}.-]*[\p{L}\p{N}])(?:[/?#][^\s<>"'«»]*)?/giu;
+  const re = /https?:\/\/[^\s<>"'«»]+|(^|[^\p{L}\p{N}@._/-])(?:\/\/)?(?:www\.)?vedarai\.ru(?![\p{L}\p{N}.-]*[\p{L}\p{N}])(?:[/?#][^\s<>"'«»]*)?/giu;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text)) !== null) {
     // Знаки конца предложения и разметки (выделение, скобка ссылки) — не часть адреса.
     const trim = (u: string) => u.replace(/[.,;:!?*_\]`>]+$/u, '');
-    let url = trim(m[0]);
+    const lead = m[1]?.length ?? 0;
+    const index = m.index + lead;
+    let url = trim(m[0].slice(lead));
     // Закрывающая скобка markdown-ссылки или скобка вокруг адреса.
     while (url.endsWith(')') && (url.split('(').length < url.split(')').length)) url = trim(url.slice(0, -1));
     const bare = !/^https?:\/\//iu.test(url);
-    const before = text.slice(Math.max(0, m.index - 2), m.index);
-    out.push({ url: bare ? `https://${url.replace(/^\/\//u, '')}` : url, index: m.index, markdown: before === '](', bare, length: url.length });
+    const before = text.slice(Math.max(0, index - 2), index);
+    out.push({ url: bare ? `https://${url.replace(/^\/\//u, '')}` : url, index, markdown: before === '](', bare, length: url.length });
   }
   return out;
 }
@@ -250,8 +262,8 @@ export const PR_LINTER_RULES: readonly PrLinterRule[] = [
       ...collect('planner-trip-links', 'blocking', 'Призыв строить план поездки с ИИ запрещён',
         c.text, rx(
           `${WB_L}(?:постро\\p{L}*|состав\\p{L}*|собер\\p{L}*|собери\\p{L}*|спланир\\p{L}*|запланир\\p{L}*|распланир\\p{L}*|сдела\\p{L}*)` +
-          `[^.!?\\n]{0,40}?${WB_L}(?:план|маршрут|поездку|путешествие)\\p{L}*[^.!?\\n]{0,40}?` +
-          `(?:${WB_L}(?:с|через)\\s+(?:ии|ai|искусственным интеллектом|нейросет\\p{L}*|кузьмич\\p{L}*)${WB_R}|планировщик\\p{L}*)`,
+          `${GAP}(?:план|маршрут|поездку|путешествие)\\p{L}*` +
+          `(?:${GAP}(?:с|через)\\s+(?:ии|ai|искусственным интеллектом|нейросет\\p{L}*|кузьмич\\p{L}*)${WB_R}|[^.!?\\n]{0,40}?планировщик\\p{L}*)`,
         )),
       ...collect('planner-trip-links', 'blocking', 'Призыв строить план поездки с ИИ запрещён',
         c.text, rx(`${WB_L}(?:ии|ai)[\\s-]*(?:планировщик|план\\s+поездк)\\p{L}*|планировщик\\s+поезд\\p{L}*\\s+(?:с|от)\\s+(?:ии|ai)${WB_R}`)),
@@ -262,7 +274,7 @@ export const PR_LINTER_RULES: readonly PrLinterRule[] = [
     severity: 'blocking',
     description: 'Ссылки на репозитории GitHub',
     check: (c) => collect('github-repo-links', 'blocking', 'Ссылка на репозиторий GitHub запрещена в публикациях',
-      c.text, /(?<![\p{L}\p{N}@._/-])(?:(?:https?:)?\/\/)?(?:(?:[a-z0-9-]+\.)*github\.com\/[^\s<>"'«»)\]]+|raw\.githubusercontent\.com\/[^\s<>"'«»)\]]+|[a-z0-9-]+\.github\.io(?:\/[^\s<>"'«»)\]]*)?)/giu),
+      c.text, /(^|[^\p{L}\p{N}@._/-])(?:(?:https?:)?\/\/)?(?:(?:[a-z0-9-]+\.)*github\.com\/[^\s<>"'«»)\]]+|raw\.githubusercontent\.com\/[^\s<>"'«»)\]]+|[a-z0-9-]+\.github\.io(?:\/[^\s<>"'«»)\]]*)?)/giu),
   },
   {
     id: 'mcp-tool-count',
@@ -379,9 +391,8 @@ export const PR_LINTER_RULES: readonly PrLinterRule[] = [
         for (const w of [...SEASON_WORDS, ...MONTHS]) {
           if (w.season === c.season) continue;
           const re = rx(`${WB_L}(?:${w.re})${WB_R}`);
-          let m: RegExpExecArray | null;
-          while ((m = re.exec(body)) !== null) {
-            const tail = body.slice(m.index, m.index + m[0].length + 16);
+          for (const m of matchesOf(body, re)) {
+            const tail = body.slice(m.index, m.index + m.text.length + 16);
             const head = body.slice(Math.max(0, m.index - 16), m.index);
             // «летом 2027», «следующим летом» — план на будущий сезон, не текущая дата.
             if (plannedAhead(tail, c.year) || rx(`следующ\\p{L}*\\s*$`).test(head)) continue;
@@ -390,8 +401,8 @@ export const PR_LINTER_RULES: readonly PrLinterRule[] = [
             if (!current) continue;
             out.push({
               ruleId: 'out-of-season-dates', severity: 'blocking',
-              message: `Дата другого сезона (${m[0]}) подана как текущая: сейчас ${SEASON_RU[c.season]}`,
-              match: m[0], index: s.index + m.index,
+              message: `Дата другого сезона (${m.text}) подана как текущая: сейчас ${SEASON_RU[c.season]}`,
+              match: m.text, index: s.index + m.index,
             });
           }
         }
