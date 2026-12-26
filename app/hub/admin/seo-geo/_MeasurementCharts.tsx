@@ -3,7 +3,9 @@
 /**
  * Два графика рабочего места Сыщика: поисковики (показы и клики) и ответы ИИ
  * (доля ответов с vedarai.ru). Дизайн согласован с Эскизом 26.12.2026.
- * При 1–2 датах — компактные столбики, с 3-го дня — линия на SVG.
+ * Поисковики: при одной дате — компактная плитка без столбика (панели с разными
+ * периодами считают свой максимум, и столбики выглядели бы равными), при двух —
+ * столбики, с 3-го дня — линия. Ответы ИИ: при 1–2 датах столбики, с 3-го — линия.
  * «Не измерено» — пропуск, а не ноль.
  * В основном виде — только короткие подписи (период, даты, условия);
  * способ съёма, набор вопросов и профиль — в свёрнутом «Подробнее».
@@ -116,6 +118,38 @@ function Bars({ panel, series, kind, slice }: { panel: ChartPanel; series: Chart
   );
 }
 
+/**
+ * Поисковики при одной дате: компактная плитка на ряд — название, крупное число,
+ * период и дата. Без столбика: высота столбика при одном замере ничего не показывает.
+ */
+function Tiles({ panel, series }: { panel: ChartPanel; series: ChartSeries[] }) {
+  const day = panel.days[0];
+  return (
+    <div className="mt-2 grid gap-2" style={{ gridTemplateColumns: `repeat(${series.length}, minmax(0, 1fr))` }}>
+      {series.map((s) => {
+        const p = s.points[0];
+        const has = p.state === 'value';
+        return (
+          <div key={s.key} data-tile className="min-w-0 rounded-lg border border-[var(--border)] px-3 py-2">
+            <p className="flex items-center gap-1.5 text-xs text-[var(--text-secondary)] sm:text-sm">
+              <Swatch s={s} /><span className="break-words">{s.label}</span>
+            </p>
+            {has ? (
+              <p className="sg-series tabular-nums text-2xl font-semibold leading-tight" style={seriesVars(s)}>{num(p.value!)}</p>
+            ) : (
+              <p className="break-words text-sm text-[var(--text-muted)]">{stateWords(p, 'search', 'nonbrand')}</p>
+            )}
+            <p className="mt-0.5 flex flex-wrap gap-x-1.5 text-xs text-[var(--text-muted)]">
+              <span>{panel.summary}</span>
+              <span>{chartDayRu(day)}</span>
+            </p>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 /** Линия с 3-го дня: нативный SVG, точки r=4, пропуски рвут линию. */
 function Lines({ panel, series, kind, slice }: { panel: ChartPanel; series: ChartSeries[]; kind: 'search' | 'ai'; slice: AiSliceKind }) {
   const [active, setActive] = useState<number | null>(null);
@@ -141,7 +175,12 @@ function Lines({ panel, series, kind, slice }: { panel: ChartPanel; series: Char
 
   const pick = (clientX: number, el: SVGSVGElement) => {
     const rect = el.getBoundingClientRect();
-    const px = ((clientX - rect.left) / rect.width) * W;
+    if (rect.width <= 0 || rect.height <= 0) return;
+    // viewBox 0 0 W H при preserveAspectRatio по умолчанию (xMidYMid meet): на карточке шире 360 px
+    // рисунок масштабируется по высоте и стоит по центру, по бокам — пустые поля.
+    const scale = Math.min(rect.width / W, rect.height / H);
+    const offsetX = (rect.width - W * scale) / 2;
+    const px = (clientX - rect.left - offsetX) / scale;
     let best = 0;
     for (let i = 1; i < n; i++) if (Math.abs(x(i) - px) < Math.abs(x(best) - px)) best = i;
     setActive(best);
@@ -157,7 +196,7 @@ function Lines({ panel, series, kind, slice }: { panel: ChartPanel; series: Char
           <g key={t}>
             <line x1={L} x2={W - R} y1={y(t)} y2={y(t)} stroke="var(--sg-grid)" strokeWidth={1} />
             <text x={L - 6} y={y(t) + 4} textAnchor="end" fontSize={11} fill="var(--text-muted)" style={{ fontVariantNumeric: 'tabular-nums' }}>
-              {kind === 'ai' ? `${Math.round(t)}%` : num(Math.round(t))}
+              {kind === 'ai' ? `${tick(t)}%` : tick(t)}
             </text>
           </g>
         ))}
@@ -192,6 +231,9 @@ function Lines({ panel, series, kind, slice }: { panel: ChartPanel; series: Char
   );
 }
 
+/** Подпись деления оси без округления: середина шкалы 5 или 25 — это 2,5 или 12,5, а не 3 или 13. */
+const tick = (t: number) => t.toLocaleString('ru-RU', { maximumFractionDigits: 2 });
+
 function niceMax(v: number): number {
   if (v <= 0) return 1;
   const pow = 10 ** Math.floor(Math.log10(v));
@@ -203,7 +245,7 @@ function niceMax(v: number): number {
 function Details({ children }: { children: ReactNode }) {
   return (
     <details className="mt-2 text-xs text-[var(--text-muted)]">
-      <summary className="inline-flex min-h-8 cursor-pointer items-center text-[var(--text-secondary)]">Подробнее</summary>
+      <summary className="inline-flex min-h-11 cursor-pointer items-center text-[var(--text-secondary)] lg:min-h-8">Подробнее</summary>
       <div className="mt-1 space-y-1 break-words">{children}</div>
     </details>
   );
@@ -233,9 +275,11 @@ function SearchCard({ rows }: { rows: ChartMeasurementRow[] }) {
       <div className={sideBySide ? 'grid grid-cols-2 gap-3' : ''}>
         {panels.map((panel) => (
           <div key={panel.key} className="min-w-0">
-            <PanelHead panel={panel} />
-            {panel.days.length < 3
-              ? <Bars panel={panel} series={panel.series} kind="search" slice="nonbrand" />
+            {panel.days.length > 1 && <PanelHead panel={panel} />}
+            {panel.days.length === 1
+              ? <Tiles panel={panel} series={panel.series} />
+              : panel.days.length === 2
+                ? <Bars panel={panel} series={panel.series} kind="search" slice="nonbrand" />
               : (
                 <>
                   <Lines panel={panel} series={panel.series} kind="search" slice="nonbrand" />

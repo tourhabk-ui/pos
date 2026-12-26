@@ -130,16 +130,26 @@ export function buildSearchCharts(rows: ChartMeasurementRow[], metric: 'impressi
   const groups = new Map<string, ChartMeasurementRow[]>();
   for (const r of measured) groups.set(groupKey(r), [...(groups.get(groupKey(r)) ?? []), r]);
 
-  // «Не измерено» встаёт пропуском только в ряд того же движка и того же способа съёма.
+  // «Не измерено» встаёт пропуском только в ряд того же движка, способа съёма, языка и места — и только в одну панель.
   const gaps = search.filter((r) => r.status === 'not_measured');
   const usedGaps = new Set<number>();
+  // Подходящие панели пропуска: тот же движок, способ съёма, язык и место; если у пропуска записано окно — и то же окно.
+  // Если подходящих панелей несколько (один и тот же способ съёма с разными окнами), пропуск не приписывается ни одной
+  // и остаётся в списке «Не на графике».
+  const candidatesOf = (g: ChartMeasurementRow): string[] => [...groups]
+    .filter(([, list]) => list.some((r) => r.engine === g.engine && r.capture_path === g.capture_path
+      && (r.lang ?? '') === (g.lang ?? '') && (r.location_note ?? '') === (g.location_note ?? '')
+      && (g.window_days === null || r.window_days === g.window_days)))
+    .map(([k]) => k);
 
   const panels: SearchCharts['panels'] = [];
   for (const [key, list] of groups) {
     const engines = [...new Set(list.map((r) => r.engine))].sort((a, b) => orderIndex(SEARCH_ORDER, a) - orderIndex(SEARCH_ORDER, b) || a.localeCompare(b));
-    const paths = new Map<string, Set<string>>();
-    for (const r of list) paths.set(r.engine, (paths.get(r.engine) ?? new Set()).add(r.capture_path));
-    const panelGaps = gaps.filter((g) => paths.get(g.engine)?.has(g.capture_path));
+    // Пропуск идёт в эту панель, только если она для него единственная подходящая (см. candidatesOf).
+    const panelGaps = gaps.filter((g) => {
+      const c = candidatesOf(g);
+      return c.length === 1 && c[0] === key;
+    });
     panelGaps.forEach((g) => usedGaps.add(g.id));
     const days = sortedDays([...list, ...panelGaps]);
     const series: ChartSeries[] = engines.map((engine, i) => {

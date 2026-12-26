@@ -74,6 +74,42 @@ describe('данные графиков', () => {
     expect(panels[0].series.find((s) => s.key === 'google')!.points[1].state).toBe('missing');
   });
 
+  it('поиск: «не измерено» не привязывается к чужой панели — другой язык, другое место или несколько окон', () => {
+    const path = 'один способ';
+    const rows = [
+      row({ id: 70, engine: 'google', measured_on: '2026-12-24', window_days: 28, capture_path: path, lang: 'ru', impressions: 100 }),
+      row({ id: 71, engine: 'google', measured_on: '2026-12-26', window_days: 28, capture_path: path, lang: 'ru', impressions: 110 }),
+      // Тот же способ съёма, но другой язык и другое место — свои панели.
+      row({ id: 72, engine: 'google', measured_on: '2026-12-26', window_days: 28, capture_path: path, lang: 'en', impressions: 50 }),
+      row({ id: 73, engine: 'google', measured_on: '2026-12-26', window_days: 28, capture_path: path, lang: 'ru', location_note: 'другое место', impressions: 60 }),
+      row({ id: 74, engine: 'google', measured_on: '2026-12-25', window_days: 28, capture_path: path, lang: 'en', status: 'not_measured', status_reason: 'сбой en' }),
+    ];
+    const { panels, skipped } = buildSearchCharts(rows, 'impressions');
+    const ru = panels.find((p) => p.series[0].points.some((pt) => pt.value === 100))!;
+    expect(ru.days).toEqual(['2026-12-24', '2026-12-26']);
+    expect(panels.every((p) => p.series.every((sr) => sr.points.every((pt) => pt.state !== 'not_measured' || p.days.includes('2026-12-25'))))).toBe(true);
+    const en = panels.find((p) => p.series[0].points.some((pt) => pt.value === 50))!;
+    expect(en.days).toEqual(['2026-12-25', '2026-12-26']);
+    expect(en.series[0].points[0].state).toBe('not_measured');
+    expect(skipped.map((x) => x.id)).toEqual([]);
+
+    // Одно окно не записано у пропуска, а способ съёма есть у двух окон — пропуск не идёт ни в одну панель.
+    const two = [
+      row({ id: 80, engine: 'yandex', measured_on: '2026-12-24', window_days: 28, capture_path: path, impressions: 200 }),
+      row({ id: 81, engine: 'yandex', measured_on: '2026-12-26', window_days: 28, capture_path: path, impressions: 210 }),
+      row({ id: 82, engine: 'yandex', measured_on: '2026-12-24', window_days: 90, capture_path: path, impressions: 900 }),
+      row({ id: 83, engine: 'yandex', measured_on: '2026-12-26', window_days: 90, capture_path: path, impressions: 910 }),
+      row({ id: 84, engine: 'yandex', measured_on: '2026-12-25', window_days: null, capture_path: path, status: 'not_measured', status_reason: 'сбой' }),
+    ];
+    const res = buildSearchCharts(two, 'impressions');
+    expect(res.panels).toHaveLength(2);
+    for (const p of res.panels) {
+      expect(p.days).toEqual(['2026-12-24', '2026-12-26']);
+      expect(p.series[0].points.map((pt) => pt.state)).toEqual(['value', 'value']);
+    }
+    expect(res.skipped.map((x) => x.id)).toEqual([84]);
+  });
+
   it('ИИ: разные наборы вопросов — разные панели; брендовые вопросы не смешаны с остальными', () => {
     const nb = buildAiCharts(REAL, 'nonbrand');
     expect(nb.panels).toHaveLength(2);
@@ -97,7 +133,7 @@ describe('данные графиков', () => {
 });
 
 describe('графики на экране', () => {
-  it('реальные данные: столбики, переключатель показов и кликов, чипы ИИ', () => {
+  it('реальные данные: плитки поисковиков без столбиков, переключатель показов и кликов, чипы ИИ', () => {
     render(<MeasurementCharts rows={REAL} charts={{ ok: true, data: REAL }} />);
     const search = document.querySelector('[data-chart="search"]') as HTMLElement;
     expect(within(search).getByRole('button', { name: 'Показы' }).getAttribute('aria-pressed')).toBe('true');
@@ -113,8 +149,21 @@ describe('графики на экране', () => {
     const searchMain = search.cloneNode(true) as HTMLElement;
     searchMain.querySelectorAll('details').forEach((d) => d.remove());
     expect(searchMain.textContent).not.toMatch(/API|query_search_analytics|search-queries|показы 15/);
-    // Число над столбиком не повторяется в легенде.
+    // Число в плитке не повторяется в легенде.
     expect(within(search).getAllByText('15 415')).toHaveLength(1);
+    // Одна дата у поисковика — плитка: название, крупное число, период и дата, без столбика.
+    const tiles = search.querySelectorAll('[data-tile]');
+    expect(tiles).toHaveLength(2);
+    expect(search.querySelectorAll('[data-bar-label]')).toHaveLength(0);
+    expect(Array.from(tiles).map((t) => t.textContent)).toEqual([
+      'Яндекс15\u00a0415За 90 дней27.12.2026',
+      'Google13\u00a0183За 28 дней26.12.2026',
+    ]);
+    // «Подробнее» на мобильном — область нажатия 44 px.
+    for (const sum of document.querySelectorAll('.sg-charts summary')) {
+      expect(sum.className).toContain('min-h-11');
+      expect(sum.className).not.toMatch(/(^|\s)min-h-8(\s|$)/);
+    }
     fireEvent.click(within(search).getByRole('button', { name: 'Клики' }));
     expect(within(search).getByText('234')).toBeTruthy();
     expect(within(search).getByText('145')).toBeTruthy();
@@ -169,5 +218,52 @@ describe('графики на экране', () => {
     expect(svg.querySelectorAll('circle')).toHaveLength(5);
     expect(svg.querySelectorAll('polyline')).toHaveLength(1);
     expect(search.textContent).not.toContain('линия тренда появится');
+  });
+  it('поисковики: две даты — столбики, одна дата у ИИ — по-прежнему столбики', () => {
+    const same = 'одно окно';
+    const rows = ['2026-12-25', '2026-12-26'].flatMap((day, i) => [
+      row({ id: 50 + i, engine: 'google', measured_on: day, window_days: 28, capture_path: same, impressions: 100 + i, clicks: 1 }),
+      row({ id: 60 + i, engine: 'yandex', measured_on: day, window_days: 28, capture_path: same, impressions: 200 + i, clicks: 2 }),
+    ]);
+    render(<MeasurementCharts rows={[...rows, ...REAL.filter((r) => r.kind === 'ai')]} charts={{ ok: true, data: [...rows, ...REAL.filter((r) => r.kind === 'ai')] }} />);
+    const search = document.querySelector('[data-chart="search"]') as HTMLElement;
+    expect(search.querySelectorAll('[data-tile]')).toHaveLength(0);
+    expect(search.querySelector('svg')).toBeNull();
+    // Две даты × два поисковика — четыре столбика с подписями.
+    expect(search.querySelectorAll('[data-bar-label]')).toHaveLength(4);
+    const ai = document.querySelector('[data-chart="ai"]') as HTMLElement;
+    expect(ai.querySelectorAll('[data-tile]')).toHaveLength(0);
+    expect(ai.querySelectorAll('[data-bar-label]').length).toBeGreaterThan(0);
+  });
+
+  it('линия: на карточке шире 360 px подсказка выбирает день под указателем', () => {
+    const same = 'одно окно';
+    const rows = ['2026-12-24', '2026-12-25', '2026-12-26'].map((day, i) =>
+      row({ id: 90 + i, engine: 'google', measured_on: day, window_days: 28, capture_path: same, impressions: 100 + i, clicks: 1 }));
+    render(<MeasurementCharts rows={rows} charts={{ ok: true, data: rows }} />);
+    const search = document.querySelector('[data-chart="search"]') as HTMLElement;
+    const svg = search.querySelector('svg')!;
+    // Карточка 720 px: рисунок 360 px по центру, поля по 180 px с каждой стороны.
+    svg.getBoundingClientRect = () => ({ left: 0, top: 0, width: 720, height: 170, right: 720, bottom: 170, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+    // Последний день стоит в x = 348 из 360, на экране это 180 + 348 = 528.
+    fireEvent.mouseMove(svg, { clientX: 528 });
+    const tip = within(search).getByRole('status');
+    expect(tip.textContent).toContain('26.12.2026');
+    expect(tip.textContent).not.toContain('25.12.2026');
+    // Первый день: x = 46, на экране 226.
+    fireEvent.mouseMove(svg, { clientX: 226 });
+    expect(within(search).getByRole('status').textContent).toContain('24.12.2026');
+  });
+
+  it('линия: подписи делений оси не округляют половину', () => {
+    const same = 'одно окно';
+    // Максимум 4 — шкала до 5, середина 2,5.
+    const rows = ['2026-12-24', '2026-12-25', '2026-12-26'].map((day, i) =>
+      row({ id: 95 + i, engine: 'google', measured_on: day, window_days: 28, capture_path: same, impressions: [2, 4, 3][i], clicks: 1 }));
+    render(<MeasurementCharts rows={rows} charts={{ ok: true, data: rows }} />);
+    const search = document.querySelector('[data-chart="search"]') as HTMLElement;
+    const labels = Array.from(search.querySelectorAll('svg text')).map((t) => t.textContent);
+    expect(labels).toContain('2,5');
+    expect(labels).not.toContain('3');
   });
 });
