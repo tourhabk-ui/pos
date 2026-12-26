@@ -17,6 +17,9 @@
  * выдаётся за «пусто».
  */
 
+import { checkShows, type ShowsCheck } from './webmaster-shows';
+import { notInSearch, type NotInSearch, type PageLoader } from './webmaster-excluded';
+
 export const WEBMASTER_API = 'https://api.webmaster.yandex.net/v4';
 export const SITE_HOST = 'vedarai.ru';
 
@@ -67,14 +70,15 @@ export function tokenCandidates(env: Record<string, string | undefined>): TokenC
 
 export type Section<T> = { ok: true; data: T } | { ok: false; error: string };
 
-export type Fetcher = (url: string, init: { headers: Record<string, string> }) => Promise<{
+export type Fetcher = (url: string, init: { headers: Record<string, string>; method?: string; body?: string }) => Promise<{
   ok: boolean; status: number; json: () => Promise<unknown>;
 }>;
 
 /** Ошибка API словами: код ответа и код ошибки Яндекса, без тела запроса. */
-async function call(fetcher: Fetcher, token: string, path: string): Promise<unknown> {
+async function call(fetcher: Fetcher, token: string, path: string, payload?: unknown): Promise<unknown> {
   const res = await fetcher(`${WEBMASTER_API}${path}`, {
-    headers: { Authorization: `OAuth ${token}`, Accept: 'application/json' },
+    headers: { Authorization: `OAuth ${token}`, Accept: 'application/json', ...(payload === undefined ? {} : { 'Content-Type': 'application/json' }) },
+    ...(payload === undefined ? {} : { method: 'POST', body: JSON.stringify(payload) }),
   });
   const body = await res.json().catch(() => null);
   if (!res.ok) {
@@ -150,6 +154,10 @@ export interface CensusResult {
   queries?: Section<{ date_from: unknown; date_to: unknown; total: unknown; top: ReturnType<typeof queryRows> }>;
   in_search?: Section<{ total: unknown; urls: string[] }>;
   excluded?: Section<{ events_total: unknown; removed_in_sample: number; by_reason: ReturnType<typeof excludedByReason> }>;
+  /** Загруженные роботом страницы, которых нет в поиске; читается, только когда дан `loadPage`. */
+  not_in_search?: Section<NotInSearch>;
+  /** Показы тремя методами, по каждой нашей версии сайта; читается, только когда дан `loadPage`. */
+  shows?: ShowsCheck[];
 }
 
 /**
@@ -162,6 +170,8 @@ export async function webmasterCensus(opts: {
   today: string;
   days: number;
   topQueries: number;
+  /** Чем открывать страницы сайта. Дан — перепись разбирает, почему страниц нет в поиске. */
+  loadPage?: PageLoader;
 }): Promise<CensusResult> {
   const { candidates, yandex_names } = tokenCandidates(opts.env);
   const tried: Array<{ name: string; result: string }> = [];
@@ -190,10 +200,12 @@ export async function webmasterCensus(opts: {
 
   const u = `/user/${userId}`;
   let hostId: string | null = null;
+  let versions: ApiHost[] = [];
   result.hosts = await section(async () => {
     const body = await call(opts.fetcher, token!, `${u}/hosts`) as { hosts?: ApiHost[] };
     const hosts = body.hosts ?? [];
     const ours = hosts.filter((h) => new RegExp(`(^|//|:)(www\\.)?${SITE_HOST.replace('.', '\\.')}(:|/|$)`).test(h.ascii_host_url));
+    versions = ours;
     const site = pickOurHost(ours);
     hostId = site?.host_id ?? null;
     return {
@@ -233,5 +245,13 @@ export async function webmasterCensus(opts: {
       };
     }),
   ]);
-  return { ...result, summary, queries, in_search: inSearch, excluded };
+  if (!opts.loadPage) return { ...result, summary, queries, in_search: inSearch, excluded };
+  const load = opts.loadPage;
+  const absent = await section(() => notInSearch((path) => call(opts.fetcher, token!, path), h, load));
+  const shows = await checkShows(
+    (path, body) => call(opts.fetcher, token!, path, body),
+    versions.map((v) => ({ url: v.ascii_host_url, path: `${u}/hosts/${encodeURIComponent(v.host_id)}` })),
+    { from: from.toISOString(), to: `${opts.today}T00:00:00.000Z` },
+  );
+  return { ...result, summary, queries, in_search: inSearch, excluded, not_in_search: absent, shows };
 }

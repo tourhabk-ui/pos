@@ -62,6 +62,6 @@ export interface SeoGeoOverview {
   tasks: Block<{ tasks: TaskRow[]; total: number }>;
   measurements: Block<MeasurementRow[]>;
   utm: Block<UtmRow[]>;
-  crawl: Block<{ journal_days: number | null; window_days: number; pages: CrawlRow[] }>;
+  crawl: Block<{ journal_days: number | null; window_days: number; pages: CrawlRow[]; top: CrawlRow[] }>;
   mcp: Block<{ external_30d: number }>;
 }

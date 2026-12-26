@@ -19,6 +19,8 @@
  */
 
 import type { CensusResult } from './webmaster-census';
+import { notInSearchDigest, publicPath } from './webmaster-excluded';
+import { showsDigest } from './webmaster-shows';
 
 export const SECRET_PREFIX = 'WM_SECRET__';
 
@@ -98,8 +100,14 @@ export function censusDigest(r: CensusResult, opts: { topQueries: number; exampl
     out.push(`Событий всего: ${String(e.events_total ?? 'не названо')}; в выборке исключений: ${e.removed_in_sample}.`);
     if (e.by_reason.length === 0) out.push('Исключений в выборке нет.');
     for (const g of e.by_reason) {
-      out.push(`- ${g.reason}: ${g.count} — ${g.examples.slice(0, opts.examples).join(', ')}`);
+      out.push(`- ${g.reason}: ${g.count} — ${g.examples.slice(0, opts.examples).map(publicPath).join(', ')}`);
     }
+  }
+
+  if (r.not_in_search) {
+    out.push('', '### Почему страниц нет в поиске');
+    if (r.not_in_search.ok) out.push(...notInSearchDigest(r.not_in_search.data));
+    else out.push(`**Не прочиталось** — ${r.not_in_search.error}.`);
   }
 
   out.push('', '### Страницы в поиске (выборка)');
@@ -109,6 +117,8 @@ export function censusDigest(r: CensusResult, opts: { topQueries: number; exampl
     out.push(`Всего: ${String(r.in_search.data.total ?? 'не названо')}; в выборке ${r.in_search.data.urls.length}.`);
     for (const u of r.in_search.data.urls.slice(0, opts.examples)) out.push(`- ${u}`);
   }
+
+  if (r.shows) out.push('', '### Показы тремя методами', ...showsDigest(r.shows));
 
   out.push('', '### Запросы с показами');
   if (!r.queries) out.push('Не читались.');
@@ -136,7 +146,7 @@ export function censusOutcome(r: CensusResult): { level: 'ok' | 'warning' | 'err
   if (!r.token.found_as) return { level: 'error', message: 'токен Вебмастера не найден среди проверенных имён или не принят API' };
   if (!r.hosts?.ok) return { level: 'error', message: 'список сайтов аккаунта не прочитался' };
   if (!r.hosts.data.site) return { level: 'error', message: 'нашего сайта нет в аккаунте Вебмастера этого токена' };
-  const sections = [r.summary, r.queries, r.in_search, r.excluded];
+  const sections = [r.summary, r.queries, r.in_search, r.excluded, ...(r.not_in_search ? [r.not_in_search] : [])];
   const failed = sections.filter((s) => !s || !s.ok).length;
   if (failed === sections.length) {
     // Известное состояние, а не поломка: еженедельный прогон о нём не краснеет.

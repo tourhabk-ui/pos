@@ -110,7 +110,7 @@ describe('censusDigest: сводка для публичного журнала'
     expect(text).toContain('Сайт: https://vedarai.ru/ (права подтверждены); всего сайтов в аккаунте 2.');
     expect(text).toContain('- в поиске: 140');
     expect(text).toContain('- исключено: 900');
-    expect(text).toContain('- LOW_QUALITY: 1 — https://vedarai.ru/x');
+    expect(text).toContain('- LOW_QUALITY: 1 — /x');
     // Порядок — по показам; разделитель таблицы в запросе не ломает строку.
     expect(text.indexOf('| ведар | 30 | 20 | 1 | 1 |')).toBeGreaterThan(-1);
     expect(text.indexOf('| туры / камчатка | 12 | 1 | 18.3 | — |')).toBeGreaterThan(text.indexOf('| ведар |'));
