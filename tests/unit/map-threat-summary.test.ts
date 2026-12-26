@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 /**
  * Сводка угроз на карте и пепел в зоне вулкана (#1428, решение владельца 30.09).
  *
@@ -7,12 +8,47 @@
  * 2. Пепел оранжевого/красного вулкана знала только карточка вулкана; зона
  *    геофенса (карта и экран маршрута, офлайн) говорила «избегайте кратера».
  */
-import { describe, it, expect } from 'vitest';
+import React from 'react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { mapThreatSummary, ageLabel } from '@/lib/safety/map-threat-summary';
 import { ashfallZoneNote, ASHFALL_RULES } from '@/lib/safety/ashfall-guidance';
 
 const read = (p: string) => readFileSync(p, 'utf-8');
+
+// Страница /map рендером: сама карта (MapLibre/Leaflet) в jsdom не рисует —
+// подменена узлом, остальное настоящее.
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn(), prefetch: vi.fn(), back: vi.fn() }), usePathname: () => '/map', useSearchParams: () => new URLSearchParams(),
+}));
+vi.mock('@/lib/auth/session-state', () => ({ sessionState: () => Promise.resolve(false) }));
+vi.mock('@/components/shared/LeafletMap', () => ({ default: () => React.createElement('div', { 'data-testid': 'map' }) }));
+vi.mock('@/components/shared/VedarMap', () => ({ default: () => React.createElement('div', { 'data-testid': 'map' }) }));
+
+const FEED = { hasAlert: true, activeCount: 3, topTitle: 'Паводок на р. Камчатка' };
+
+beforeEach(() => {
+  localStorage.clear();
+  Object.defineProperty(window.navigator, 'onLine', { configurable: true, get: () => true });
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.startsWith('/api/public/safety-status')) return new Response(JSON.stringify({ success: true, data: FEED }));
+    if (url.startsWith('/api/public/danger-summary')) return new Response(JSON.stringify({ ok: true, zones: [] }));
+    return new Response(JSON.stringify({ success: true, data: [] }));
+  }));
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+async function showMap(props: { compact?: boolean; openSafety?: boolean } = {}) {
+  const { default: MapPageClient } = await import('@/app/map/_MapPageClient');
+  const result = render(React.createElement(MapPageClient, props));
+  await screen.findByTestId('map', undefined, { timeout: 8000 });
+  return result;
+}
+
+const fetchedSafetyStatus = () =>
+  vi.mocked(fetch).mock.calls.some(([input]) => String(input).startsWith('/api/public/safety-status'));
 
 describe('сводка угроз: три исхода', () => {
   it('тревоги есть — число и верхняя', () => {
@@ -49,12 +85,50 @@ describe('сводка угроз: три исхода', () => {
 
 describe('плашка на карте', () => {
   const chip = read('components/map/MapThreatChip.tsx');
-  const map = read('app/map/_MapPageClient.tsx');
 
-  it('подключена на /map и берёт общий источник', () => {
-    expect(map).toMatch(/<MapThreatChip defaultOpen=\{openSafety\} \/>/);
-    expect(chip).toMatch(/fetch\('\/api\/public\/safety-status'\)/);
-    expect(chip).toMatch(/mapThreatSummary\(/);
+  it('подключена на /map и берёт общий источник', async () => {
+    // /map v2 (PR 1): сводка МЧС живёт в полосе безопасности 48 px под шапкой,
+    // узкий вход /map/compact сохраняет прежнюю плашку. Рендером, не исходником.
+    const expected = mapThreatSummary(FEED);
+    expect(expected.label).toBe('3 тревоги в крае');
+
+    // Обычная /map: полоса безопасности показывает сводку из общего источника.
+    await showMap();
+    const strip = screen.getByTestId('map-safety-strip');
+    const toggle = await within(strip).findByTestId('mchs-summary-toggle');
+    await vi.waitFor(() => { expect(toggle.textContent).toContain('Сводка МЧС · 3'); });
+    expect(fetchedSafetyStatus()).toBe(true);
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    cleanup();
+
+    // Ссылка «обстановка» (openSafety) раскрывает сводку сразу.
+    await showMap({ openSafety: true });
+    expect(screen.getByTestId('mchs-summary-toggle').getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByTestId('mchs-summary-dropdown')).toBeTruthy();
+    cleanup();
+
+    // Узкий вход /map/compact: прежняя строка плашки с той же сводкой;
+    // полосы безопасности v2 там нет.
+    const { container } = await showMap({ compact: true });
+    const bar = await vi.waitFor(() => {
+      const el = container.querySelector('[data-threat-bar] button');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(bar.textContent).toContain(expected.label);
+    expect(bar.getAttribute('aria-label')).toContain(expected.detail!);
+    expect(bar.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByTestId('map-safety-strip')).toBeNull();
+    cleanup();
+
+    const compactOpen = await showMap({ compact: true, openSafety: true });
+    const openBar = await vi.waitFor(() => {
+      const el = compactOpen.container.querySelector('[data-threat-bar] button');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(openBar.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByRole('region', { name: 'Угрозы по районам' })).toBeTruthy();
   });
 
   // «Недоступный источник не затирает известный ответ в кеше» — с 10.11

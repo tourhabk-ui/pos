@@ -73,7 +73,7 @@ describe('список типов мест один', () => {
     // ни заповедник, ни парк — другой режим, и заявку принимает Кроноцкий.
     const FROM_CENSUS = [
       'bay', 'beach', 'cape', 'cave', 'ethnic', 'forest', 'geyser', 'glacier', 'historical',
-      'hot_spring', 'island', 'lake', 'mountain', 'museum', 'national_park', 'other', 'park',
+      'hot_spring', 'island', 'lake', 'monument', 'mountain', 'museum', 'national_park', 'other', 'park',
       'pass', 'plateau', 'reserve', 'river', 'rock', 'settlement', 'thermal', 'valley',
       'viewpoint', 'volcano', 'waterfall', 'zakaznik',
     ];
