@@ -17,7 +17,7 @@ import { withSpendAgent } from '@/lib/ai/usage-context';
 import { isDailyBudgetStopped } from '@/lib/ai/daily-spend-gate';
 import { hasPII } from '@/lib/security/pii-redact';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
-import { findUrls, lintPrMaterial, type PrLintResult } from './linter';
+import { findUrls, lintPrMaterial, MAX_MINIAPP_DEEPLINK, type PrLintResult } from './linter';
 import { disclaimerFor, PR_PLATFORM_RULES, type PrPlatform } from './platforms';
 import { buildVedarUtmUrl, isVedarUrl, normalizeUtmSlug } from './utm';
 
@@ -165,16 +165,21 @@ export interface ViralInput {
   now?: Date;
 }
 
+/** «max.ru/id…_bot» — имя нашего бота без схемы и параметров. */
+const MAX_BOT_PATH = MAX_MINIAPP_DEEPLINK.replace(/^https?:\/\//u, '').replace(/\?.*$/u, '');
+
 /**
  * Телефон или почта в тексте. Свои адреса не в счёт: отметка времени снимка
- * (?v=1790000000) похожа на телефон. Чужие остаются — wa.me/7900… это телефон.
+ * (?v=1790000000) похожа на телефон. Не в счёт и имя нашего бота в ссылке MAX:
+ * в нём десять цифр подряд, а ссылка в посте MAX обязательна (ревью #4667).
+ * Чужие адреса остаются — wa.me/7900… это телефон.
  */
 function hasContacts(text: string): boolean {
   let bare = text;
   for (const u of findUrls(text).reverse()) {
     if (isVedarUrl(u.url)) bare = `${bare.slice(0, u.index)} ${bare.slice(u.index + u.length)}`;
   }
-  return hasPII(bare);
+  return hasPII(bare.split(MAX_BOT_PATH).join(' '));
 }
 
 /**

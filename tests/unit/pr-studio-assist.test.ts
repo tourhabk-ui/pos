@@ -11,6 +11,7 @@ vi.mock('@/lib/ai/providers', () => ({ callAIWaterfallOrNull: model.answer }));
 import {
   inventedFacts, parseViralAnswer, prepareLinks, pricesIn, runPlatformAdapter, runViralEditor, styleWarnings,
 } from '@/lib/pr-studio/assist';
+import { MAX_MINIAPP_DEEPLINK } from '@/lib/pr-studio/linter';
 import { FULL_DISCLAIMER, SHORT_DISCLAIMER, SHORT_DISCLAIMER_EN } from '@/lib/pr-studio/platforms';
 
 const NOW = new Date('2026-12-26T10:00:00Z');
@@ -152,6 +153,15 @@ describe('контакты и имена не уходят модели (рев�
       expect((await runPlatformAdapter({ text: `Пост о рыбалке. Звонить: ${contact}`, platform: 'dzen', now: NOW })).state, contact).toBe('has_contacts');
     }
     expect(model.answer).not.toHaveBeenCalled();
+  });
+
+  it('ссылка на наше мини-приложение в MAX — не телефон, номер рядом с ней — телефон', async () => {
+    model.answer.mockResolvedValue(null);
+    for (const link of [`${MAX_MINIAPP_DEEPLINK}rybalka`, `[открыть](${MAX_MINIAPP_DEEPLINK}rybalka)`, MAX_MINIAPP_DEEPLINK.replace('https://', '')]) {
+      expect((await runPlatformAdapter({ text: `Пост о рыбалке. ${link}`, platform: 'max', now: NOW })).state, link).toBe('unavailable');
+    }
+    expect((await runPlatformAdapter({ text: `Пост о рыбалке. ${MAX_MINIAPP_DEEPLINK}x, +7 900 000-00-01`, platform: 'max', now: NOW })).state).toBe('has_contacts');
+    expect((await runPlatformAdapter({ text: 'Пишите: https://wa.me/79000000001', platform: 'max', now: NOW })).state).toBe('has_contacts');
   });
 
   it('даты, цены и адрес снимка с отметкой времени за телефон не принимаются', async () => {
