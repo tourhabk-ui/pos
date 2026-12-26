@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Pool } from 'pg';
 import { NextRequest } from 'next/server';
+import { WEBMASTER_CAPTURE } from '@/lib/seo-geo/webmaster-slice';
 import { createTestDatabase } from '../helpers/pg-schema';
 
 const PG_URL = process.env.KERNEL_PG_TEST_URL ?? '';
@@ -187,14 +188,14 @@ withPg('рабочее место Сыщика', () => {
     const zero = (back: number, capture_path: string) => ({ kind: 'search', status: 'measured', engine: 'yandex', capture_path, source_routine: 'webmaster-census',
       measured_on: day(back), window_days: 90, impressions: 0, clicks: 0 });
     const wrong = await measure(zero(60, 'API Яндекс Вебмастера, популярные запросы'));
-    const real = await measure(zero(61, 'API Яндекс Вебмастера: мониторинг запросов и история показов'));
+    const real = await measure(zero(61, WEBMASTER_CAPTURE));
     const sql = readFileSync(join(process.cwd(), 'migrations/1584_seo_geo_false_zero.sql'), 'utf8');
     await pool.query(sql);
     await pool.query(sql);
     const state = async (id: unknown) => (await pool.query('SELECT status, impressions FROM seo_geo_measurements WHERE id = $1', [id])).rows[0];
     expect(await state(wrong.body.data!.id)).toEqual({ status: 'not_measured', impressions: null });
     expect(await state(real.body.data!.id)).toEqual({ status: 'measured', impressions: 0 });
-    const again = await measure({ ...zero(60, 'API Яндекс Вебмастера: мониторинг запросов и история показов'), window_days: 14, impressions: 6225, clicks: 46 });
+    const again = await measure({ ...zero(60, WEBMASTER_CAPTURE), impressions: 15415, clicks: 234 });
     expect(again.body.data).toMatchObject({ outcome: 'filled', id: wrong.body.data!.id });
   });
 

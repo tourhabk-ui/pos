@@ -29,6 +29,7 @@ async function main(): Promise<number> {
     const parsed: unknown = JSON.parse(readFileSync(markerPath, 'utf8'));
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) marker = parsed as Record<string, unknown>;
   }
+  const days = intField(marker, 'days', 90, 7, 365);
   const top = intField(marker, 'top', 100, 10, 500);
 
   const env = runnerEnv(process.env);
@@ -40,7 +41,7 @@ async function main(): Promise<number> {
   );
   const today = kamchatkaToday();
   const census = await webmasterCensus({
-    env, fetcher, today,
+    env, fetcher, today, days, topQueries: top,
     loadPage: (url) => fetch(url, { redirect: 'manual', headers: { 'User-Agent': 'VedarSeoCensus/1.0' }, signal: AbortSignal.timeout(20_000) }),
   });
 
@@ -52,7 +53,7 @@ async function main(): Promise<number> {
   // Срез — в журнал замеров /hub/admin/seo-geo, несостоявшийся тоже.
   const secret = process.env.CRON_SECRET;
   const saved = secret
-    ? await postMeasurement(webmasterMeasurement(census, { today }), secret)
+    ? await postMeasurement(webmasterMeasurement(census, { today, days }), secret)
     : { ok: false as const, error: 'секрета CRON_SECRET нет в окружении' };
   console.log(saved.ok ? `Журнал замеров: ${saved.text}.` : `::warning::Срез не записан в журнал замеров: ${saved.error}`);
 

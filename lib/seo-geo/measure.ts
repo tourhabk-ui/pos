@@ -39,7 +39,7 @@ export function storedPage(raw: string): string | null {
 interface SearchItemRow { impressions: number | null; clicks: number | null; position: number | null }
 
 /** Строки, ставшие после чистки одной, складываются; неизвестное слагаемое делает неизвестной и сумму, и позицию. */
-export function mergeRows<T extends SearchItemRow>(rows: T[], key: (r: T) => string): T[] {
+function mergeRows<T extends SearchItemRow>(rows: T[], key: (r: T) => string): T[] {
   const by = new Map<string, T>();
   const sum = (a: number | null, b: number | null) => (a === null || b === null ? null : a + b);
   const weighed = (r: SearchItemRow) => (r.impressions === 0 ? 0 : r.impressions === null || r.position === null ? null : r.position * r.impressions);

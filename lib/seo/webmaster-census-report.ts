@@ -18,10 +18,9 @@
  * идёт сводка, а не всё: ни значения токена, ни чужих сайтов аккаунта.
  */
 
-import { redactPII } from '@/lib/security/pii-redact';
 import type { CensusResult } from './webmaster-census';
 import { notInSearchDigest, publicPath } from './webmaster-excluded';
-import type { ShowList } from './webmaster-shows';
+import { showsDigest } from './webmaster-shows';
 
 export const SECRET_PREFIX = 'WM_SECRET__';
 
@@ -119,21 +118,21 @@ export function censusDigest(r: CensusResult, opts: { topQueries: number; exampl
     for (const u of r.in_search.data.urls.slice(0, opts.examples)) out.push(`- ${u}`);
   }
 
-  out.push('', '### Показы и клики');
+  if (r.shows) out.push('', '### Показы тремя методами', ...showsDigest(r.shows));
+
+  out.push('', '### Запросы с показами');
   if (!r.queries) out.push('Не читались.');
   else if (!r.queries.ok) out.push(`**Не прочитались** — ${r.queries.error}.`);
   else {
     const q = r.queries.data;
-    out.push(`Окно: ${q.date_from} — ${q.date_to}, дней ${q.days}.`);
-    out.push(q.totals ? `Всего показов ${q.totals.shows}, кликов ${q.totals.clicks}.` : `Итог: **не прочитался** — ${q.totals_error}.`);
-    const table = (title: string, list: ShowList, name: (key: string) => string) => {
-      out.push('', `${title}: с показами ${list.rows.length}, в списке Яндекса ${list.total ?? 'не названо'}.`);
-      if (list.rows.length === 0) return;
-      out.push('', `| ${title} | Показы | Клики | Позиция |`, '|---|---|---|---|');
-      for (const row of list.rows.slice(0, opts.topQueries)) out.push(`| ${name(row.key).replace(/\|/g, '/')} | ${row.shows} | ${row.clicks} | ${fmt(row.position)} |`);
-    };
-    table('Страницы', q.pages, (key) => publicPath(new URL(key, 'https://vedarai.ru').href));
-    table('Запросы', q.queries, redactPII);
+    out.push(`Окно: ${String(q.date_from ?? '?')} — ${String(q.date_to ?? '?')}; запросов всего: ${String(q.total ?? 'не названо')}.`);
+    if (q.top.length === 0) out.push('Запросов с показами нет.');
+    else {
+      out.push('', '| Запрос | Показы | Клики | Позиция показа | Позиция клика |', '|---|---|---|---|---|');
+      for (const row of q.top.slice(0, opts.topQueries)) {
+        out.push(`| ${row.query.replace(/\|/g, '/')} | ${fmt(row.shows)} | ${fmt(row.clicks)} | ${fmt(row.show_pos)} | ${fmt(row.click_pos)} |`);
+      }
+    }
   }
   return out;
 }
