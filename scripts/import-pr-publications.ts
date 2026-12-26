@@ -16,32 +16,11 @@
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { parsePublicationsList, type ImportedPublication } from '../lib/pr-studio/publications-import';
+import { parsePublicationsList, PUBLICATION_INSERT_SQL, publicationInsertParams } from '../lib/pr-studio/publications-import';
 
-export const INSERT_SQL = `
-INSERT INTO pr_publications
-  (title, platform, status, published_at, url, canonical_url,
-   utm_source, utm_medium, utm_campaign, notes, source_key)
-VALUES ($1, $2, $3, $4::timestamptz, $5, $6, $7, $8, $9, $10, $11)
-ON CONFLICT (source_key) DO NOTHING
-RETURNING id`;
-
-export function insertParams(r: ImportedPublication): unknown[] {
-  return [
-    r.title,
-    r.platform,
-    r.status,
-    // Дата в реестре — камчатский день.
-    r.publishedDate ? `${r.publishedDate}T00:00:00+12:00` : null,
-    r.url,
-    r.canonicalUrl,
-    r.utmSource,
-    r.utmMedium,
-    r.utmCampaign,
-    r.notes,
-    r.sourceKey,
-  ];
-}
+/** Запись одна на скрипт и на загрузку списка в студии — lib/pr-studio/publications-import. */
+export const INSERT_SQL = PUBLICATION_INSERT_SQL;
+export const insertParams = publicationInsertParams;
 
 interface Args {
   file: string;

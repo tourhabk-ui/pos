@@ -2,7 +2,7 @@
  * PR-студия: кодовый цензор-линтер публичных текстов.
  *
  * Чистый TypeScript, ноль вызовов моделей: правила из концепта PR-студии
- * (§2.6) плюс запрет раскрывать размер группы (добавка Эскиза). Все правила
+ * (§2.6) плюс запрет раскрывать размер группы. Все правила
  * лежат в одном реестре PR_LINTER_RULES — правка правила не требует правки
  * кода каждой роли.
  *
@@ -35,6 +35,12 @@ export interface PrLintInput {
    * флагом для коротких форматов.
    */
   requireDisclaimer?: boolean;
+  /**
+   * Слаги запрещённых туров. Страница тура живёт по адресу с названием, а не
+   * с номером, и по одному тексту номер не узнать: слаги читает из базы тот,
+   * кто зовёт линтер (ревью #4645). Не переданы — судятся только номера.
+   */
+  forbiddenTourSlugs?: readonly string[];
 }
 
 export interface PrLintResult {
@@ -60,6 +66,9 @@ export interface PrLintContext {
   requireDisclaimer: boolean;
   season: Season;
   year: number;
+  /** Месяц по Камчатке, 1–12. */
+  month: number;
+  forbiddenTourSlugs: readonly string[];
 }
 
 /** Запрещённые туры и сервис (концепт §2.6). */
@@ -89,6 +98,10 @@ const L = 'A-Za-zА-Яа-яЁё';
 const WB_L = `(?<![${L}0-9_])`;
 const WB_R = `(?![${L}0-9_])`;
 
+function escapeRx(v: string): string {
+  return v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 function rx(source: string, flags = 'giu'): RegExp {
   return new RegExp(source, flags);
 }
@@ -113,30 +126,53 @@ function collect(
   return out;
 }
 
-/** Предложения текста с их смещением. */
+/**
+ * Предложения текста с их смещением. Точка кончает предложение, только когда
+ * за ней пробел или конец текста: точка в «vedarai.ru» и в «4.5» его не рвёт,
+ * иначе «сейчас» и дата по разные стороны адреса оказывались в разных
+ * предложениях (ревью #4645).
+ */
 function sentences(text: string): Array<{ text: string; index: number }> {
   const out: Array<{ text: string; index: number }> = [];
-  const re = /[^.!?\n]+(?:[.!?]+|$)|\n+/gu;
+  const re = /[.!?]+(?=\s|$)|\n+/gu;
+  let start = 0;
   let m: RegExpExecArray | null;
-  while ((m = re.exec(text)) !== null) {
-    if (m[0].trim()) out.push({ text: m[0], index: m.index });
-  }
+  const push = (end: number) => {
+    const piece = text.slice(start, end);
+    if (piece.trim()) out.push({ text: piece, index: start });
+    start = end;
+  };
+  while ((m = re.exec(text)) !== null) push(m.index + m[0].length);
+  push(text.length);
   return out;
 }
 
-interface FoundUrl { url: string; index: number; markdown: boolean }
+export interface FoundUrl {
+  /** Адрес для разбора: у записанного без схемы спереди поставлено https://. */
+  url: string;
+  index: number;
+  markdown: boolean;
+  /** Адрес записан без http(s):// — «vedarai.ru/…». Площадка сама сделает его ссылкой. */
+  bare: boolean;
+}
 
-/** Все http(s)-ссылки текста; markdown = внутри [текст](ссылка). */
+/**
+ * Ссылки текста: все http(s)-адреса и адреса vedarai.ru, записанные без схемы.
+ * markdown = внутри [текст](ссылка).
+ */
 export function findUrls(text: string): FoundUrl[] {
   const out: FoundUrl[] = [];
-  const re = /https?:\/\/[^\s<>"'«»]+/giu;
+  const re = /https?:\/\/[^\s<>"'«»]+|(?<![\p{L}\p{N}@._/-])(?:www\.)?vedarai\.ru(?![\p{L}\p{N}.-]*[\p{L}\p{N}])(?:[/?#][^\s<>"'«»]*)?/giu;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text)) !== null) {
-    let url = m[0].replace(/[.,;:!?]+$/u, '');
+    // Знаки конца предложения и разметки (выделение, скобка ссылки) — не часть адреса.
+    const trim = (u: string) => u.replace(/[.,;:!?*_\]`>]+$/u, '');
+    let url = trim(m[0]);
     // Закрывающая скобка markdown-ссылки или скобка вокруг адреса.
-    while (url.endsWith(')') && (url.split('(').length < url.split(')').length)) url = url.slice(0, -1);
+    while (url.endsWith(')') && (url.split('(').length < url.split(')').length)) url = trim(url.slice(0, -1));
+    const bare = !/^https?:\/\//iu.test(url);
     const before = text.slice(Math.max(0, m.index - 2), m.index);
-    out.push({ url, index: m.index, markdown: before === '](' });
+    out.push({ url: bare ? `https://${url}` : url, index: m.index, markdown: before === '](', bare });
   }
   return out;
 }
@@ -183,6 +219,8 @@ function plannedAhead(fragment: string, year: number): boolean {
 const SHORT_DISCLAIMER_NOT_BOOKING = /заявк\p{L}*\s*[—–\-:]+\s*не\s+брон\p{L}*/iu;
 /** Короткая оговорка внешних постов: «Ведар не берёт оплату» / «Ведар не принимает оплату». */
 const SHORT_DISCLAIMER_NO_PAYMENT = /ведар\s+не\s+(?:бер[её]т|принима\p{L}*)\s+оплат\p{L}*/iu;
+/** Та же короткая оговорка по-английски — для англоязычных площадок (dev.to). */
+const SHORT_DISCLAIMER_EN = /a\s+request\s+is\s+not\s+a\s+booking|vedar\s+(?:takes\s+no|does\s+not\s+take|doesn['’]t\s+take)\s+payments?/iu;
 
 export const PR_LINTER_RULES: readonly PrLinterRule[] = [
   {
@@ -201,6 +239,13 @@ export const PR_LINTER_RULES: readonly PrLinterRule[] = [
       ...collect('planner-trip-links', 'blocking', 'Призыв строить план поездки с ИИ запрещён',
         c.text, rx(`${WB_L}(?:ии|ai)[\\s-]*(?:планировщик|план\\s+поездк)\\p{L}*|планировщик\\s+поезд\\p{L}*\\s+(?:с|от)\\s+(?:ии|ai)${WB_R}`)),
     ],
+  },
+  {
+    id: 'github-repo-links',
+    severity: 'blocking',
+    description: 'Ссылки на репозитории GitHub',
+    check: (c) => collect('github-repo-links', 'blocking', 'Ссылка на репозиторий GitHub запрещена в публикациях',
+      c.text, /(?<![\p{L}\p{N}@._/-])(?:https?:\/\/)?(?:www\.)?(?:github\.com\/[^\s<>"'«»)\]]+|raw\.githubusercontent\.com\/[^\s<>"'«»)\]]+|[a-z0-9-]+\.github\.io(?:\/[^\s<>"'«»)\]]*)?)/giu),
   },
   {
     id: 'mcp-tool-count',
@@ -245,6 +290,7 @@ export const PR_LINTER_RULES: readonly PrLinterRule[] = [
     check: (c) => {
       const tours = PR_FORBIDDEN_TOUR_IDS.join('|');
       const services = PR_FORBIDDEN_SERVICE_IDS.join('|');
+      const slugs = c.forbiddenTourSlugs.filter((x) => x.trim().length > 0);
       return [
         ...collect('forbidden-tour-ids', 'blocking', 'Упоминание запрещённого тура',
           c.text, rx(`(?:${WB_L}(?:ID|ид)|№|#)\\s*[:№#-]?\\s*(?:${tours})(?![0-9])`, 'giu')),
@@ -256,6 +302,10 @@ export const PR_LINTER_RULES: readonly PrLinterRule[] = [
           c.text, rx(`${WB_L}(?:сервис\\p{L}*|услуг\\p{L}*|service)\\s*(?:ID|ид|№|#)?\\s*[:№#-]?\\s*(?:${services})(?![0-9])`)),
         ...collect('forbidden-tour-ids', 'blocking', 'Ссылка на запрещённый сервис',
           c.text, rx(`/services/(?:${services})(?![0-9])`)),
+        ...(slugs.length
+          ? collect('forbidden-tour-ids', 'blocking', 'Ссылка на запрещённый тур',
+            c.text, rx(`/tours/(?:${slugs.map(escapeRx).join('|')})(?![${L}0-9_-])`))
+          : []),
       ];
     },
   },
@@ -286,6 +336,8 @@ export const PR_LINTER_RULES: readonly PrLinterRule[] = [
           const y = Number(ym[1]);
           if (y >= c.year) continue;
           const around = body.slice(Math.max(0, ym.index - 30), ym.index + 10);
+          // Январь и февраль: «декабрь прошлого года» — та же зима, что идёт сейчас.
+          if (c.month <= 2 && y === c.year - 1 && rx(`${WB_L}(?:${MONTHS[0].re}|${SEASON_WORDS[0].re})${WB_R}`).test(around)) continue;
           const seasonal = [...SEASON_WORDS, ...MONTHS].some((w) => rx(`${WB_L}(?:${w.re})${WB_R}`).test(around))
             || rx(`${WB_L}сезон\\p{L}*${WB_R}`).test(around);
           if (seasonal || current) {
@@ -333,7 +385,9 @@ export const PR_LINTER_RULES: readonly PrLinterRule[] = [
         if (!check.ok) {
           out.push({
             ruleId: 'vedar-link-utm', severity: 'blocking',
-            message: `Ссылка на vedarai.ru с неверной UTM: ${check.problems.join('; ')}`,
+            message: u.bare
+              ? `Адрес vedarai.ru без https:// — площадка сделает его ссылкой; UTM: ${check.problems.join('; ')}`
+              : `Ссылка на vedarai.ru с неверной UTM: ${check.problems.join('; ')}`,
             match: u.url, index: u.index,
           });
         }
@@ -348,8 +402,10 @@ export const PR_LINTER_RULES: readonly PrLinterRule[] = [
     check: (c) => collect('group-size-disclosure', 'blocking',
       'Размер группы и число мест в публичном тексте не раскрываются',
       c.text, rx(
-        `max_participants|max_group_size|group_size` +
+        `max_participants|min_participants|max_group_size|group_size|maxGroupSize|minGroupSize|maxParticipants|minParticipants` +
         `|${WB_L}групп\\p{L}*\\s+(?:до|от|не более|максимум)\\s+\\d+` +
+        `|${WB_L}групп\\p{L}*\\s+(?:из\\s+)?\\d+\\s+(?:человек|чел\\.?|участник\\p{L}*|гост\\p{L}*)` +
+        `|${WB_L}\\d+\\s+(?:человек\\p{L}*|чел\\.?|участник\\p{L}*|гост\\p{L}*)\\s+в\\s+группе` +
         `|${WB_L}(?:до|от)\\s+\\d+\\s+(?:человек|чел\\.?|участник\\p{L}*|гост\\p{L}*)\\s+в\\s+группе` +
         `|${WB_L}остал\\p{L}*\\s+\\d+\\s+мест\\p{L}*` +
         `|${WB_L}мест\\p{L}*\\s+в\\s+группе\\s*[:—–-]?\\s*\\d+` +
@@ -360,13 +416,16 @@ export const PR_LINTER_RULES: readonly PrLinterRule[] = [
   {
     id: 'required-disclaimer',
     severity: 'blocking',
-    description: 'Обязательная оговорка: Ведар — информационная система, не туроператор и не турагент, оплату не принимает; для внешних постов — короткая «Заявка — не бронь: Ведар не берёт оплату, подтверждает партнёр»',
+    description: 'Обязательная оговорка: Ведар — информационная система, не туроператор и не турагент, оплату не принимает; на внешних площадках засчитывается и короткая «Заявка — не бронь: Ведар не берёт оплату, подтверждает партнёр»',
     check: (c) => {
       if (!c.requireDisclaimer) return [];
       const t = c.text;
       // Короткая оговорка для внешних постов: «Заявка — не бронь: Ведар не берёт
       // оплату, подтверждает партнёр» и близкие формулировки.
-      if (SHORT_DISCLAIMER_NOT_BOOKING.test(t) || SHORT_DISCLAIMER_NO_PAYMENT.test(t)) return [];
+      // Статье на самом сайте короткой мало: там Ведар обязан назвать себя
+      // информационной системой, не туроператором и не турагентом (ревью #4645).
+      const external = c.platform !== 'articles';
+      if (external && (SHORT_DISCLAIMER_NOT_BOOKING.test(t) || SHORT_DISCLAIMER_NO_PAYMENT.test(t) || SHORT_DISCLAIMER_EN.test(t))) return [];
       const missing: string[] = [];
       if (!/информационн\p{L}*\s+систем/iu.test(t)) missing.push('«информационная система»');
       if (!/не\s+(?:является\s+)?туроператор/iu.test(t)) missing.push('«не туроператор»');
@@ -416,7 +475,7 @@ export const PR_LINTER_RULES: readonly PrLinterRule[] = [
 
 export function lintPrMaterial(input: PrLintInput): PrLintResult {
   const now = input.now ?? new Date();
-  const { season, year } = kamchatkaSeason(now);
+  const { season, year, month } = kamchatkaSeason(now);
   const ctx: PrLintContext = {
     text: input.text ?? '',
     platform: (input.platform ?? 'articles').trim().toLowerCase(),
@@ -425,6 +484,8 @@ export function lintPrMaterial(input: PrLintInput): PrLintResult {
     requireDisclaimer: input.requireDisclaimer !== false,
     season,
     year,
+    month,
+    forbiddenTourSlugs: input.forbiddenTourSlugs ?? [],
   };
   const blocking: PrLintViolation[] = [];
   const warnings: PrLintViolation[] = [];
