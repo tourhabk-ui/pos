@@ -22,12 +22,14 @@ const loaded = [
   { url: `${SITE}/places/gorely`, http_code: 200 },
   { url: `${SITE}/requests/${KEY}`, http_code: 200 },
   { url: `${SITE}/confirm?token=${KEY}`, http_code: 200 },
+  { url: `${SITE}/booking-success/1234`, http_code: 200 },
   { url: `${SITE}/about`, http_code: 200 },
 ];
 const events = [
   { url: `${SITE}/about`, event: 'REMOVED_FROM_SEARCH', event_date: '2026-12-20', excluded_url_status: 'LOW_QUALITY' },
   { url: `${SITE}/about`, event: 'REMOVED_FROM_SEARCH', event_date: '2026-12-01', excluded_url_status: 'DUPLICATE' },
   { url: `${SITE}/fish/found-3`, event: 'REMOVED_FROM_SEARCH', event_date: '2026-12-01', excluded_url_status: 'DUPLICATE' },
+  { url: `${SITE}/long-gone`, event: 'REMOVED_FROM_SEARCH', event_date: '2026-11-01', excluded_url_status: 'HTTP_ERROR' },
   { url: `${SITE}/fish/found-1`, event: 'APPEARED_IN_SEARCH', event_date: '2026-12-01' },
 ];
 
@@ -66,23 +68,25 @@ describe('почему страниц нет в поиске', () => {
     const { r } = await run();
     if (!r.not_in_search?.ok) throw new Error('раздел не прочитался');
     const d = r.not_in_search.data;
-    expect(d.loaded).toEqual({ total: 159, read: 159 });
+    expect(d.loaded).toEqual({ total: 160, read: 160 });
     expect(d.in_search).toEqual({ total: 150, read: 150 });
-    expect(d.pages).toBe(9);
+    expect(d.pages).toBe(10);
+    expect(d.removed_not_loaded).toBe(1);
     expect(Object.fromEntries(d.by_reason.map((x) => [String(x.reason), x.count])))
-      .toEqual({ null: 6, 'ответ роботу 404': 1, 'ответ роботу 301': 1, LOW_QUALITY: 1 });
+      .toEqual({ null: 7, 'ответ роботу 404': 1, 'ответ роботу 301': 1, LOW_QUALITY: 1 });
   });
 
   it('где причина не названа — говорит, что стоит на самой странице', async () => {
     const { text } = await run();
-    expect(text).toContain('| Яндекс не назвал | 6 |');
+    expect(text).toContain('| Яндекс не назвал | 7 |');
     expect(text).toContain('- /catalog?activity_type: открыто 2 — запрет индексации (noindex) — 2');
     expect(text).toMatch(/- \/places\/\*: открыто 2 — .*каноническая ссылка на другую страницу — 1/);
   });
 
   it('адреса с ключами не открывает и в журнал не печатает', async () => {
     const { opened, text } = await run();
-    expect(opened.some((u) => u.includes(KEY))).toBe(false);
+    expect(opened.some((u) => u.includes(KEY) || u.includes('1234'))).toBe(false);
+    expect(text).not.toContain('1234');
     expect(text).not.toContain(KEY);
     expect(text).not.toContain(UUID);
     expect(text).toContain('- /requests/*: не открывались — в адресе может быть ключ');
@@ -97,6 +101,7 @@ describe('почему страниц нет в поиске', () => {
   it('адрес для журнала: слова видны, значения параметров, номера и ключи — нет', () => {
     expect(publicPath(`${SITE}/places/ozero-derzhavina`)).toBe('/places/ozero-derzhavina');
     expect(publicPath(`${SITE}/tours/${UUID}?utm=${KEY}`)).toBe('/tours/{…}?utm');
+    expect(publicPath(`${SITE}/booking-success/1234`)).toBe('/booking-success/{…}');
     expect(publicPath(`${SITE}/confirm?token=${KEY}`)).toBe('/confirm?token');
     expect(sectionOf(`${SITE}/`)).toBe('/');
     expect(sectionOf(`${SITE}/catalog/tours/x`)).toBe('/catalog/tours/*');

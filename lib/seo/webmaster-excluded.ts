@@ -32,6 +32,8 @@ export interface NotInSearch {
   in_search: ListRead;
   events: ListRead;
   pages: number;
+  /** Удалены из поиска по событиям, но в списке загруженных их нет: в счёт причин не входят. */
+  removed_not_loaded: number;
   /** Причина словами Яндекса или код ответа; null — не названа. */
   by_reason: Array<{ reason: string | null; count: number }>;
   by_section: Array<{ section: string; count: number; unnamed: number; reasons: Record<string, number> }>;
@@ -39,8 +41,8 @@ export interface NotInSearch {
   probes: Array<{ section: string; opened: number; verdicts: Record<string, number>; examples: string[] }>;
 }
 
-/** Слова латиницей и короткие числа; всё прочее — номер или ключ, его не печатаем. */
-const PLAIN = /^(?:[a-z]{1,24}|\d{1,4})(?:[-.](?:[a-z]{1,24}|\d{1,4}))*$/;
+/** Слова латиницей, в них — короткие числа; всё прочее, и голое число тоже, — номер или ключ: его не печатаем. */
+const PLAIN = /^(?=.*[a-z])(?:[a-z]{1,24}|\d{1,4})(?:[-.](?:[a-z]{1,24}|\d{1,4}))*$/;
 const PARAM = /^[a-z][a-z_]{0,30}$/;
 const mask = (segment: string) => (PLAIN.test(segment) ? segment : '{…}');
 
@@ -119,10 +121,12 @@ export async function notInSearch(get: Get, host: string, load: PageLoader): Pro
     const ok = s.http_code !== undefined ? s.http_code >= 200 && s.http_code < 300 : (s.status ?? 'HTTP_2XX') === 'HTTP_2XX';
     pages.set(url, ok ? null : `ответ роботу ${s.http_code ?? s.status}`);
   }
+  const outside = new Set<string>();
   // От старых к новым: последнее исключение перебивает прежнее.
   for (const e of [...events.items].sort((a, b) => (a.event_date ?? '').localeCompare(b.event_date ?? ''))) {
     const url = new URL(e.url).href;
     if (e.event !== 'REMOVED_FROM_SEARCH' || found.has(url)) continue;
+    if (!pages.has(url)) { outside.add(url); continue; }
     pages.set(url, e.excluded_url_status
       ? `${e.excluded_url_status}${e.bad_http_status ? ` ${e.bad_http_status}` : ''}` : pages.get(url) ?? null);
   }
@@ -151,7 +155,7 @@ export async function notInSearch(get: Get, host: string, load: PageLoader): Pro
   }
 
   return {
-    loaded: loaded.list, in_search: inSearch.list, events: events.list, pages: pages.size,
+    loaded: loaded.list, in_search: inSearch.list, events: events.list, pages: pages.size, removed_not_loaded: outside.size,
     by_reason: [...reasons.entries()].map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count),
     by_section: ordered.map(([section, s]) => ({ section, count: s.count, unnamed: s.unnamed.length, reasons: s.reasons })),
     probes,
@@ -165,6 +169,7 @@ const counts = (r: Record<string, number>) => Object.entries(r).sort((a, b) => b
 export function notInSearchDigest(d: NotInSearch, maxSections = 40): string[] {
   const out = [
     `Загружено роботом: ${listed(d.loaded)}; в поиске: ${listed(d.in_search)}; событий: ${listed(d.events)}. Не в поиске: ${d.pages}.`,
+    ...(d.removed_not_loaded ? [`Ещё ${d.removed_not_loaded} удалены из поиска, но в списке загруженных их нет — в таблицы не входят.`] : []),
     '', '| Причина | Страниц |', '|---|---|',
     ...d.by_reason.map((r) => `| ${r.reason ?? 'Яндекс не назвал'} | ${r.count} |`),
     '', '| Раздел | Не в поиске | Причина названа | Не названа |', '|---|---|---|---|',
