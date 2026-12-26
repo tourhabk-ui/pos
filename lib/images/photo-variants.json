@@ -2703,6 +2703,14 @@
     ]
   },
   {
+    "src": "/api/images/s3/photos/partners/kamchatintour/volcanoes.webp",
+    "widths": [
+      320,
+      640,
+      1280
+    ]
+  },
+  {
     "src": "/api/images/s3/photos/partners/kamchatintour/winter-adventures.jpg",
     "widths": [
       320,

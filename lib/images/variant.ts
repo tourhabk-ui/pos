@@ -22,8 +22,9 @@ const S3_TOUR_SOURCE = /^https:\/\/s3\.twcstorage\.ru\/[a-z0-9-]+\/(images\/tour
 const S3_POSTER_SOURCE = /^https:\/\/s3\.twcstorage\.ru\/[a-z0-9-]+\/(videos?\/[a-z0-9][a-z0-9_-]*\/[a-z0-9][a-z0-9_.-]*\.poster)\.jpg$/;
 const S3_WEBP_WIDTHS: readonly (320 | 640 | 1280)[] = [320, 640, 1280];
 
+/** Исходник бывает и WebP (снимок в хранилище, 26.12): `x.webp` → `x.640.webp`. */
 function variantPath(src: string, width: number): string {
-  return src.replace(/\.(jpe?g|png)$/i, `.${width}.webp`);
+  return src.replace(/\.(jpe?g|png|webp)$/i, `.${width}.webp`);
 }
 
 function s3WebpBase(src: string): string | null {

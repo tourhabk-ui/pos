@@ -47,10 +47,13 @@ const entries = manifest as Array<{ src: string; widths: number[] }>;
 const inManifest = new Set(entries.map((e) => e.src));
 
 describe('нарезка покрывает все тяжёлые фото', () => {
-  it('каждый jpg/png тяжелее порога есть в манифесте', () => {
+  it('каждый jpg/png тяжелее порога есть в манифесте; в хранилище — и WebP-исходник (26.12)', () => {
     const missing: string[] = [];
+    // WebP, сделанный из другого файла (копия ширины, обрезка плитки), исходником не считается.
+    const webpOriginalInS3 = (file: string) =>
+      file.startsWith(S3) && /\.webp$/i.test(file) && !/\.(\d+|plate\d{1,3})\.webp$/i.test(file);
     for (const file of [...walk(IMAGES), ...walk(join(S3, 'photos'))]) {
-      if (!/\.(jpe?g|png)$/i.test(file) || /\.(640|1280)\.webp$/.test(file)) continue;
+      if (!/\.(jpe?g|png)$/i.test(file) && !webpOriginalInS3(file)) continue;
       if (statSync(file).size < MIN_BYTES) continue;
       const web = file.startsWith(S3)
         ? S3_WEB + file.slice(S3.length + 1).split('\\').join('/')
@@ -67,8 +70,9 @@ describe('нарезка покрывает все тяжёлые фото', () 
     const broken: string[] = [];
     for (const e of entries) {
       for (const w of e.widths) {
-        const variant = e.src.replace(/\.(jpe?g|png)$/i, `.${w}.webp`);
-        if (!existsSync(onDisk(variant))) broken.push(variant);
+        const variant = e.src.replace(/\.(jpe?g|png|webp)$/i, `.${w}.webp`);
+        // Имя копии обязано отличаться от исходника: иначе проверка смотрела бы на сам исходник.
+        if (variant === e.src || !existsSync(onDisk(variant))) broken.push(variant);
       }
     }
     expect(broken, broken.join('\n')).toEqual([]);
@@ -83,7 +87,7 @@ describe('нарезка покрывает все тяжёлые фото', () 
       if (!existsSync(src)) continue;
       orig += statSync(src).size;
       const w = Math.min(...e.widths);
-      cut += statSync(onDisk(e.src.replace(/\.(jpe?g|png)$/i, `.${w}.webp`))).size;
+      cut += statSync(onDisk(e.src.replace(/\.(jpe?g|png|webp)$/i, `.${w}.webp`))).size;
     }
     expect(cut).toBeLessThan(orig * 0.6);
   });

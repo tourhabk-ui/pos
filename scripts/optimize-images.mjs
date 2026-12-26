@@ -18,6 +18,14 @@
  *   <имя>.1280.webp — hero карточки тура (если исходник не уже)
  * Оригинал остаётся: лайтбокс и старые ссылки живут как жили.
  *
+ * WebP-исходник (слово владельца 26.12) режется так же, но только в хранилище
+ * (media/s3/photos): там лежат снимки, которые показывают карточки. Перепись
+ * 26.12 нашла снимок партнёра 1280 px в WebP — запасную обложку маршрутов
+ * «вулканы» и «горы»: станок его не видел, и карточка грузила 109 КБ там, где
+ * хватает 23. В папке сайта WebP — оформление, уже подогнанное по размеру
+ * руками (фоны страницы погоды, бренд, иконки меню); его зовёт CSS, а не
+ * хелпер, и копии там были бы мёртвым грузом в образе.
+ *
  * Манифест lib/images/photo-variants.json — список путей, у которых варианты
  * ЕСТЬ. Хелпер подменяет путь только по манифесту, поэтому 404 невозможен:
  * фото, загруженное оператором в рантайме (S3 или /tmp), в манифест не попадёт
@@ -92,6 +100,22 @@ const QUALITY_FOR = { '/images/hero/vulkan-osenyu.jpg': 52 };
 /** Наши же сгенерированные варианты — не входы. */
 const VARIANT_RE = /\.(320|640|1280)\.webp$/;
 const SOURCE_RE = /\.(jpe?g|png)$/i;
+/**
+ * WebP, сделанный из другого файла: копия любой ширины (`.768.webp`,
+ * `.1024.webp`) и обрезка под плитку главной (`.plate55.webp`,
+ * scripts/plate-crops.ts). Исходником такой файл не бывает.
+ */
+const DERIVED_WEBP_RE = /\.(\d+|plate\d{1,3})\.webp$/i;
+/** Расширение исходника, которое в имени копии заменяется на `.<ширина>.webp`. */
+const SOURCE_EXT_RE = /\.(jpe?g|png|webp)$/i;
+
+/** WebP-исходник берётся только из хранилища — причина в шапке файла. */
+function isSource(file) {
+  if (SOURCE_RE.test(file)) return true;
+  return /\.webp$/i.test(file)
+    && !DERIVED_WEBP_RE.test(file)
+    && file.startsWith(S3_PHOTOS_DIR + path.sep);
+}
 
 async function* walk(dir) {
   for (const entry of await readdir(dir, { withFileTypes: true })) {
@@ -115,11 +139,23 @@ async function* sources() {
 
 const manifest = [];
 let made = 0, kept = 0, skipped = 0;
+/** Чьи копии уже лежат под этим именем без расширения: `a.jpg` и `a.webp` дали бы одну `a.640.webp`. */
+const takenBy = new Map();
 
 for await (const file of sources()) {
-  if (VARIANT_RE.test(file) || !SOURCE_RE.test(file)) continue;
+  if (VARIANT_RE.test(file) || !isSource(file)) continue;
   const st = await stat(file);
   if (st.size < MIN_BYTES) { skipped++; continue; }
+
+  const stem = file.replace(SOURCE_EXT_RE, '');
+  const twin = takenBy.get(stem);
+  if (twin) {
+    throw new Error(
+      `[images] два исходника с одним именем: ${path.relative(ROOT, twin)} и ${path.relative(ROOT, file)} — `
+      + 'их копии легли бы в один файл. Переименуйте один из них.',
+    );
+  }
+  takenBy.set(stem, file);
 
   const meta = await sharp(file).metadata();
   const entry = { src: webPath(file), widths: [] };
@@ -128,7 +164,7 @@ for await (const file of sources()) {
   for (const w of WIDTHS) {
     // Уже вариант — не растягиваем исходник до 1280, если он 800px.
     if (w > 640 && (meta.width ?? 0) < w * 0.9) continue;
-    const out = file.replace(SOURCE_RE, `.${w}.webp`);
+    const out = file.replace(SOURCE_EXT_RE, `.${w}.webp`);
     entry.widths.push(w);
     if (existsSync(out) && statSync(out).mtimeMs >= st.mtimeMs) { kept++; continue; }
     await sharp(file)
@@ -142,7 +178,7 @@ for await (const file of sources()) {
   const native = meta.width ?? 0;
   if (NATIVE_WIDTH_FOR.has(entry.src) && native > 640) {
     if (native > HERO_MID_WIDTH && !entry.widths.includes(HERO_MID_WIDTH)) {
-      const mid = file.replace(SOURCE_RE, `.${HERO_MID_WIDTH}.webp`);
+      const mid = file.replace(SOURCE_EXT_RE, `.${HERO_MID_WIDTH}.webp`);
       entry.widths.push(HERO_MID_WIDTH);
       if (existsSync(mid) && statSync(mid).mtimeMs >= st.mtimeMs) kept++;
       else {
@@ -155,7 +191,7 @@ for await (const file of sources()) {
       }
     }
     if (!entry.widths.includes(1280)) {
-      const out = file.replace(SOURCE_RE, `.${native}.webp`);
+      const out = file.replace(SOURCE_EXT_RE, `.${native}.webp`);
       entry.widths.push(native);
       if (existsSync(out) && statSync(out).mtimeMs >= st.mtimeMs) kept++;
       else {
