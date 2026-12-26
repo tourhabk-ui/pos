@@ -164,6 +164,55 @@ jobs:
         with:
           fetch-depth: 1
 
+
+      # ── Заметка прошлого прогона этой задачи (issue #4680) ───────────────
+      # Скрипт из main. Сбой загрузки не мешает руке стартовать.
+      - name: Скрипт заметки продолжения из main
+        if: steps.cap.outputs.allowed == 'true'
+        continue-on-error: true
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 1
+          sparse-checkout: |
+            scripts/agent-handoff.mjs
+            scripts/security/secret-scan.mjs
+          sparse-checkout-cone-mode: false
+          path: .handoff-src
+          persist-credentials: false
+
+      - name: Заметка прошлого прогона — скачать
+        id: handoff_dl
+        if: steps.cap.outputs.allowed == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ISSUE: ${{ github.event.issue.number || github.event.pull_request.number }}
+        run: |
+          set +e
+          if [ -d .git/info ]; then printf '%s\n' '.handoff-src/' >> .git/info/exclude; fi
+          name=$(ISSUE="$ISSUE" node .handoff-src/scripts/agent-handoff.mjs hand-name || true)
+          [ -n "$name" ] || exit 0
+          id=$(gh api "repos/$REPO/actions/artifacts?name=$name&per_page=100" --jq '[.artifacts[] | select(.expired==false)] | sort_by(.created_at) | last | .id // empty')
+          [ -n "$id" ] || exit 0
+          mkdir -p "$RUNNER_TEMP/hand-handoff"
+          gh api "repos/$REPO/actions/artifacts/$id/zip" > "$RUNNER_TEMP/hand-handoff.zip" || exit 0
+          unzip -oq "$RUNNER_TEMP/hand-handoff.zip" -d "$RUNNER_TEMP/hand-handoff" || exit 0
+          exit 0
+
+      - name: Заметка прошлого прогона — в промпт
+        id: handoff
+        if: steps.cap.outputs.allowed == 'true'
+        continue-on-error: true
+        env:
+          ISSUE: ${{ github.event.issue.number || github.event.pull_request.number }}
+          HANDOFF_DIR: ${{ runner.temp }}/hand-handoff
+        run: |
+          set +e
+          node .handoff-src/scripts/agent-handoff.mjs restore-hand || true
+          exit 0
+
       - name: Read codebase context
         id: ctx
         if: steps.cap.outputs.allowed == 'true'
@@ -347,6 +396,38 @@ jobs:
             - Если открытого PR ещё нет, открой его в main после первой правки через gh pr create с описанием что сделано
             - В body PR укажи «Closes #${{ github.event.issue.number }}» — GitHub закроет issue при мерже
             - PR создаётся как draft: gh pr create --draft
+            ${{ steps.handoff.outputs.block }}
+
+
+      # Незапушенные правки руки в ветку не коммитятся: репозиторий публичный.
+      # В заметке только список файлов.
+      - name: Заметка прогона руки — сохранить
+        id: handoff_save
+        if: ${{ !cancelled() && steps.hand.outcome != 'skipped' && steps.cap.outputs.allowed == 'true' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ github.event.issue.number || github.event.pull_request.number }}
+          HAND_OUTCOME: ${{ steps.hand.outcome }}
+          HAND_EXECUTION_FILE: ${{ steps.hand.outputs.execution_file }}
+          OUT_DIR: ${{ runner.temp }}/hand-handoff-out
+        run: |
+          set +e
+          DRAFT_PR=$(gh pr list --state open --draft --head "claude/issue-${ISSUE}" --json number --jq '.[0].number // empty' 2>/dev/null || true)
+          export DRAFT_PR
+          node .handoff-src/scripts/agent-handoff.mjs save-hand || true
+          exit 0
+
+      - name: Заметка прогона руки — артефактом
+        if: ${{ !cancelled() && steps.handoff_save.outputs.saved == 'true' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.handoff_save.outputs.artifact }}
+          path: ${{ runner.temp }}/hand-handoff-out/
+          if-no-files-found: warn
+          retention-days: 7
+          overwrite: true
 
       # ── Расход руки — в книги (аудит 15.10, AC-1) ──────────────────────
       # К работе учёта usage-books уезжают ОДНИ СЧЁТЧИКИ, а не файл выполнения.
