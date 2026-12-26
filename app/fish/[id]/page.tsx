@@ -180,7 +180,7 @@ export default async function FishDetailPage({ params }: Props) {
             {isCompactHero && (
               <>
                 <p className="mt-4 max-w-2xl text-base text-[var(--text-secondary)] leading-relaxed" data-hero-lead="">
-                  {species.shortDesc}
+                  {species.heroLead ?? species.shortDesc}
                 </p>
                 <div className="fish-fact-chips mt-4" data-fact-chips="">
                   {species.factChips!.map((chip) => (
