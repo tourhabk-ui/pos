@@ -149,13 +149,19 @@ export type WriteOutcome =
   | { state: 'not_found' }
   /** Опубликованный и архивный материал не правится и не одобряется. */
   | { state: 'locked'; status: MaterialStatus }
+  /** Материал изменился после того, как его открыли: правка поверх сняла бы чужое решение. */
+  | { state: 'stale'; status: MaterialStatus }
   | { state: 'blocked'; lint: PrLintResult };
 
 /**
  * Правка материала. Одобрение относится к тексту, который видел одобривший:
  * правка его снимает, и материал снова черновик или в очереди.
+ *
+ * seenUpdatedAt — отметка правки, которую видел экран. Материал с тех пор
+ * одобрили или поправили в другой вкладке — запись не идёт (ревью #4671).
+ * Сверка с допуском: в JS отметка до миллисекунд, в базе — до микросекунд.
  */
-export async function updateMaterial(id: number, input: MaterialInputT, now: Date = new Date()): Promise<WriteOutcome> {
+export async function updateMaterial(id: number, input: MaterialInputT, seenUpdatedAt: string, now: Date = new Date()): Promise<WriteOutcome> {
   const ctx = await loadLintContext();
   const lint = lintMaterial(input, ctx, now);
   const r = await pool.query<Row>(
@@ -164,11 +170,13 @@ export async function updateMaterial(id: number, input: MaterialInputT, now: Dat
             is_partner_material = $7, linked_tour_ids = $8::bigint[], linked_place_ids = $9::text[],
             approved_by = NULL, approved_at = NULL, updated_at = NOW()
       WHERE id = $10::bigint AND status IN ('idea', 'draft', 'pending_approval', 'approved')
+        AND ABS(EXTRACT(EPOCH FROM updated_at - $11::timestamptz)) < 0.002
       RETURNING ${COLS}`,
-    [...writeParams(input, lint), id],
+    [...writeParams(input, lint), id, seenUpdatedAt],
   );
   if (r.rows[0]) return { state: 'ok', material: toMaterial(r.rows[0], ctx, now) };
-  return lockedOrMissing(id);
+  const out = await lockedOrMissing(id);
+  return out.state === 'locked' && out.status !== 'published' && out.status !== 'archived' ? { state: 'stale', status: out.status } : out;
 }
 
 async function lockedOrMissing(id: number): Promise<WriteOutcome> {

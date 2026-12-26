@@ -13,7 +13,9 @@ export function lintStatusWords(lint: PrLintResult): string {
     .filter(Boolean).join(' · ');
 }
 
-export function LintBadge({ lint }: { lint: PrLintResult }) {
+export function LintBadge({ lint, partial = false }: { lint: PrLintResult; partial?: boolean }) {
+  const clean = lint.blocking.length === 0 && lint.warnings.length === 0;
+  if (partial && clean) return <span className="ds-badge border border-[var(--warning)] bg-[var(--bg-card)] text-[var(--warning)]">Проверено не всё</span>;
   const tone = lint.blocking.length ? 'border-[var(--danger)] text-[var(--danger)]'
     : lint.warnings.length ? 'border-[var(--warning)] text-[var(--warning)]'
       : 'border-[var(--success)] text-[var(--success)]';
@@ -37,17 +39,18 @@ function Violations({ title, items, tone }: { title: string; items: PrLintViolat
   );
 }
 
+/** note — чего проверка ещё не видела; с ней «чисто» не говорится. */
 export default function LintPanel({ lint, note }: { lint: PrLintResult; note?: string | null }) {
   const clean = lint.blocking.length === 0 && lint.warnings.length === 0;
   return (
     <section aria-label="Проверка правил публикации" aria-live="polite" className={`${CARD} space-y-4 p-5`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="ds-h2">Проверка правил</h2>
-        <LintBadge lint={lint} />
+        <LintBadge lint={lint} partial={Boolean(note)} />
       </div>
       <p className="text-sm text-[var(--text-secondary)]">Проверяет код, без модели: расхода нет. Сервер проверит ещё раз при одобрении.</p>
       {note && <p className="rounded-lg border border-[var(--warning)] p-3 text-sm text-[var(--text-primary)]">{note}</p>}
-      {clean && <p className="text-sm text-[var(--text-primary)]">Нарушений нет.</p>}
+      {clean && <p className="text-sm text-[var(--text-primary)]">{note ? 'В остальном нарушений нет.' : 'Нарушений нет.'}</p>}
       <Violations title={`Блокирующие — ${lint.blocking.length}`} items={lint.blocking} tone="text-[var(--danger)]" />
       <Violations title={`Предупреждения — ${lint.warnings.length}`} items={lint.warnings} tone="text-[var(--warning)]" />
     </section>

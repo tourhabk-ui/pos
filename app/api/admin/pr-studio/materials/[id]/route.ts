@@ -13,7 +13,8 @@ import { approveMaterial, archiveMaterial, MaterialInput, updateMaterial, type W
 export const dynamic = 'force-dynamic';
 
 const Body = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('save'), material: MaterialInput }),
+  /** seen_updated_at — updatedAt материала, который открыт в форме. */
+  z.object({ action: z.literal('save'), material: MaterialInput, seen_updated_at: z.string().datetime({ message: 'Не названо, какую версию материала правили' }) }),
   z.object({ action: z.literal('approve') }),
   z.object({ action: z.literal('archive') }),
 ]);
@@ -26,6 +27,9 @@ function respond(out: WriteOutcome): NextResponse {
   if (out.state === 'ok') return NextResponse.json({ success: true, data: out.material });
   if (out.state === 'not_found') return fail('Материал не найден', 404);
   if (out.state === 'locked') return fail(`Материал ${STATUS_WORDS[out.status] ?? 'в другом статусе'} — действие не выполнено`, 409);
+  if (out.state === 'stale') {
+    return fail(`Правка не сохранена: материал изменился после того, как вы его открыли${out.status === 'approved' ? ', и сейчас он одобрен' : ''}. Текст остался в форме`, 409);
+  }
   return fail(`Одобрить нельзя: блокирующих нарушений — ${out.lint.blocking.length}`, 422, { lint: out.lint });
 }
 
@@ -38,7 +42,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   const parsed = Body.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return fail(parsed.error.issues[0].message, 400);
   try {
-    if (parsed.data.action === 'save') return respond(await updateMaterial(id, parsed.data.material));
+    if (parsed.data.action === 'save') return respond(await updateMaterial(id, parsed.data.material, parsed.data.seen_updated_at));
     if (parsed.data.action === 'approve') return respond(await approveMaterial(id, auth.userId));
     return respond(await archiveMaterial(id));
   } catch (err) {

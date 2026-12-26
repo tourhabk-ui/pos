@@ -5,7 +5,7 @@
  * нажимается, но остаётся в порядке обхода клавиатурой: причина названа рядом
  * и связана с кнопкой. Сервер проверяет то же самое сам.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { findUrls } from '@/lib/pr-studio/linter';
 import type { MaterialList, PrMaterial } from '@/lib/pr-studio/materials';
 import { platformLabel } from '@/lib/pr-studio/platforms';
@@ -57,7 +57,7 @@ function Card({ m, busy, onApprove, onArchive, onEdit }: {
         >
           Одобрить
         </button>
-        <button type="button" className={BTN} onClick={onEdit}>Поправить</button>
+        <button type="button" className={BTN} aria-disabled={busy} onClick={() => { if (!busy) onEdit(); }}>Поправить</button>
         <button type="button" className={BTN} aria-disabled={busy} onClick={() => { if (!busy) onArchive(); }}>В архив</button>
       </div>
       {blocked && (
@@ -73,10 +73,15 @@ function Card({ m, busy, onApprove, onArchive, onEdit }: {
 export default function Queue({ onPending, onEdit, say }: Props) {
   const [list, setList] = useState<PrMaterial[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState<number | null>(null);
+  /** Материалы, по которым ответ ещё не пришёл: их может быть несколько сразу. */
+  const [busy, setBusy] = useState<ReadonlySet<number>>(new Set());
+  const lastLoad = useRef(0);
 
   const load = useCallback(async () => {
+    const mine = ++lastLoad.current;
     const res = await api<MaterialList>('materials?view=queue');
+    // Ответ, который обогнал более поздний запрос, вернул бы уже одобренную карточку.
+    if (mine !== lastLoad.current) return;
     if (!res.ok) { setError(res.error); return; }
     setError(null);
     setList(res.data.materials);
@@ -85,12 +90,12 @@ export default function Queue({ onPending, onEdit, say }: Props) {
   useEffect(() => { void load(); }, [load]);
 
   const act = async (m: PrMaterial, action: 'approve' | 'archive') => {
-    setBusy(m.id);
+    setBusy((b) => new Set(b).add(m.id));
     const res = await api<PrMaterial>(`materials/${m.id}`, { action }, 'PATCH');
-    setBusy(null);
     if (res.ok) say(action === 'approve' ? `Одобрено: «${m.title}».` : `В архиве: «${m.title}».`);
     else say(`Не выполнено: ${res.error}.`);
     await load();
+    setBusy((b) => { const n = new Set(b); n.delete(m.id); return n; });
   };
 
   if (error) {
@@ -111,7 +116,7 @@ export default function Queue({ onPending, onEdit, say }: Props) {
         <Card
           key={m.id}
           m={m}
-          busy={busy === m.id}
+          busy={busy.has(m.id)}
           onApprove={() => void act(m, 'approve')}
           onArchive={() => void act(m, 'archive')}
           onEdit={() => onEdit(m)}

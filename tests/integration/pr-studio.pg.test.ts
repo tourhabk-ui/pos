@@ -183,7 +183,16 @@ withPg('PR-студия', () => {
       expect(approved.state === 'ok' && [approved.material.status, approved.material.approvedBy]).toEqual(['approved', 'Админ Студии']);
       expect(await m.approveMaterial(created.id, admin, NOW)).toEqual({ state: 'locked', status: 'approved' });
 
-      const edited = await m.updateMaterial(created.id, input({ to_queue: false, body_text: `Термос и перчатки. ${FULL}` }), NOW);
+      // Форма открыта до одобрения: её сохранение одобрения не снимает (ревью #4671).
+      const late = input({ to_queue: false, body_text: `Поздняя правка. ${FULL}` });
+      expect(await m.updateMaterial(created.id, late, created.updatedAt, NOW)).toEqual({ state: 'stale', status: 'approved' });
+      const kept = await pool.query('SELECT status, body_text, approved_by FROM pr_materials WHERE id = $1', [created.id]);
+      expect(kept.rows[0].status).toBe('approved');
+      expect(kept.rows[0].approved_by).not.toBeNull();
+      expect(kept.rows[0].body_text).not.toContain('Поздняя правка');
+
+      const seen = approved.state === 'ok' ? approved.material.updatedAt : '';
+      const edited = await m.updateMaterial(created.id, input({ to_queue: false, body_text: `Термос и перчатки. ${FULL}` }), seen, NOW);
       expect(edited.state === 'ok' && [edited.material.status, edited.material.approvedBy, edited.material.approvedAt]).toEqual(['draft', null, null]);
     });
 
@@ -208,7 +217,7 @@ withPg('PR-студия', () => {
       const archived = await m.archiveMaterial(a.id, NOW);
       expect(archived.state === 'ok' && archived.material.status).toBe('archived');
       expect(await m.archiveMaterial(a.id, NOW)).toEqual({ state: 'locked', status: 'archived' });
-      expect(await m.updateMaterial(a.id, input(), NOW)).toEqual({ state: 'locked', status: 'archived' });
+      expect(await m.updateMaterial(a.id, input(), a.updatedAt, NOW)).toEqual({ state: 'locked', status: 'archived' });
       expect(await m.approveMaterial(a.id, admin, NOW)).toEqual({ state: 'locked', status: 'archived' });
       expect(await m.approveMaterial(99_999_999, admin, NOW)).toEqual({ state: 'not_found' });
       expect(await m.archiveMaterial(99_999_999, NOW)).toEqual({ state: 'not_found' });

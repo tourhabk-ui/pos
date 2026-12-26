@@ -44,7 +44,8 @@ const REGISTRY: Registry = {
 interface Call { path: string; method: string; body: unknown }
 
 /** Подставной сервер: отвечает по пути, запоминает вызовы. */
-function serve(routes: Record<string, (body: unknown) => { status?: number; json: unknown }>) {
+interface Reply { status?: number; json: unknown }
+function serve(routes: Record<string, (body: unknown) => Reply | Promise<Reply>>) {
   const calls: Call[] = [];
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     const path = String(url).replace('/api/admin/pr-studio/', '');
@@ -52,10 +53,16 @@ function serve(routes: Record<string, (body: unknown) => { status?: number; json
     calls.push({ path, method: init?.method ?? 'GET', body });
     const key = Object.keys(routes).find((k) => path.startsWith(k));
     if (!key) throw new Error(`нет подставного ответа для ${path}`);
-    const { status = 200, json } = routes[key](body);
+    const { status = 200, json } = await routes[key](body);
     return { ok: status < 400, status, json: async () => json };
   }));
   return calls;
+}
+/** Ответ, который придёт, когда скажет тест. */
+function later() {
+  let send: (r: Reply) => void = () => undefined;
+  const reply = new Promise<Reply>((ok) => { send = ok; });
+  return { reply, send };
 }
 const queueOf = (materials: PrMaterial[]) => () => ({ json: { success: true, data: { materials, pending: materials.length, lintContext: { forbiddenTourSlugs: [] } } } });
 
@@ -122,7 +129,7 @@ describe('PR-студия: новый черновик', () => {
     expect(within(panel).getByText(/Блокирующие — \d/)).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText('Текст'), { target: { value: `Обстановка: https://vedarai.ru/safety${UTM}\n\n${DISCLAIMER}` } });
-    expect(within(panel).getByText('Чисто')).toBeTruthy();
+    await waitFor(() => expect(within(panel).getByText('Чисто')).toBeTruthy());
     expect(within(panel).getByText('Нарушений нет.')).toBeTruthy();
     expect(calls).toHaveLength(1);
   });
@@ -192,6 +199,186 @@ describe('PR-студия: новый черновик', () => {
     const post = calls.find((c) => c.method === 'POST');
     expect(post?.path).toBe('materials');
     expect(post?.body).toMatchObject({ title: 'Чистый материал', body_text: 'Тело', target_platform: 'dzen', to_queue: true, is_partner_material: false });
+  });
+});
+
+describe('PR-студия: очередь и форма не теряют и не путают работу (ревью #4671)', () => {
+  const draftsOf = (materials: PrMaterial[]) => () => ({ json: { success: true, data: { materials, pending: 0, lintContext: { forbiddenTourSlugs: [] } } } });
+  const field = (name: string) => screen.getByLabelText(name) as HTMLInputElement;
+  const type = (name: string, value: string) => fireEvent.change(field(name), { target: { value } });
+  const press = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
+  const tab = (name: RegExp) => fireEvent.click(screen.getByRole('link', { name }));
+  const TOUR = { kind: 'tour', id: '7', title: 'Рыбалка', note: null };
+  const FACTS = { tours: { ok: true, data: [] }, places: { ok: true, data: [] }, text: 'Цена: 15 000 ₽' };
+
+  it('пока решение по карточке идёт, заняты все её кнопки, и соседняя карточка её не освобождает', async () => {
+    const one = later();
+    const calls = serve({
+      'materials?view=queue': queueOf([CLEAN, { ...CLEAN, id: 3, title: 'Второй' }]),
+      'materials/1': () => one.reply, 'materials/3': () => ({ json: { success: true, data: CLEAN } }),
+    });
+    render(<PrStudioClient initialTab="queue" />);
+    const first = await screen.findByRole('article', { name: 'Чистый материал' });
+    fireEvent.click(within(first).getByRole('button', { name: 'Одобрить' }));
+    fireEvent.click(within(screen.getByRole('article', { name: 'Второй' })).getByRole('button', { name: 'Одобрить' }));
+    await waitFor(() => expect(calls.filter((c) => c.path === 'materials?view=queue')).toHaveLength(2));
+
+    for (const b of within(first).getAllByRole('button')) expect(b.getAttribute('aria-disabled'), b.textContent ?? '').toBe('true');
+    fireEvent.click(within(first).getByRole('button', { name: 'Одобрить' }));
+    fireEvent.click(within(first).getByRole('button', { name: 'Поправить' }));
+    expect(calls.filter((c) => c.path === 'materials/1')).toHaveLength(1);
+    expect(screen.queryByLabelText('Заголовок')).toBeNull();
+    one.send({ json: { success: true, data: CLEAN } });
+    await waitFor(() => expect(within(first).getByRole('button', { name: 'Поправить' }).getAttribute('aria-disabled')).toBe('false'));
+  });
+
+  it('несохранённый текст переживает переход на другую вкладку', async () => {
+    serve({ 'materials?view=drafts': draftsOf([]), 'materials?view=queue': queueOf([]) });
+    render(<PrStudioClient initialTab="draft" />);
+    type('Заголовок', 'Мой заголовок');
+    tab(/Очередь одобрения/);
+    expect(await screen.findByText(/Материалов на одобрение нет/)).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Текст материала' })).toBeNull();
+    tab(/Новый черновик/);
+    expect(screen.getByRole('region', { name: 'Текст материала' })).toBeTruthy();
+    expect(field('Заголовок').value).toBe('Мой заголовок');
+  });
+
+  it('второе сохранение правит ту же запись, а не создаёт вторую; список черновиков перечитан', async () => {
+    const saved = { ...material(9, 'Рыбалка', 'Тело'), status: 'draft' as const };
+    const calls = serve({
+      'materials?view=drafts': draftsOf([saved]), 'materials/9': () => ({ json: { success: true, data: { ...saved, updatedAt: '2026-12-27T02:00:00.000Z' } } }),
+      materials: () => ({ status: 201, json: { success: true, data: saved } }),
+    });
+    render(<PrStudioClient initialTab="draft" />);
+    type('Заголовок', 'Рыбалка');
+    press('Сохранить черновик');
+    expect(await screen.findByRole('heading', { name: 'Правка материала' })).toBeTruthy();
+    await waitFor(() => expect(calls.filter((c) => c.path === 'materials?view=drafts')).toHaveLength(2));
+    // Открытый материал в списке «других черновиков» не повторяется.
+    expect(screen.queryByRole('button', { name: 'Открыть' })).toBeNull();
+
+    type('Текст', 'Дописанный текст');
+    press('Сохранить черновик');
+    await waitFor(() => expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(1));
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1);
+    expect(calls.find((c) => c.method === 'PATCH')).toMatchObject({ path: 'materials/9', body: { action: 'save', seen_updated_at: NOW.toISOString(), material: { body_text: 'Дописанный текст' } } });
+    expect(field('Текст').value).toBe('Дописанный текст');
+  });
+
+  it('от правки можно уйти к новому черновику; несохранённое пропадает только с согласия', async () => {
+    const other = { ...material(5, 'Старый черновик', 'Старое тело'), status: 'draft' as const };
+    serve({ 'materials?view=drafts': draftsOf([other]) });
+    const ask = vi.fn(() => false);
+    vi.stubGlobal('confirm', ask);
+    render(<PrStudioClient initialTab="draft" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Открыть' }));
+    expect(field('Заголовок').value).toBe('Старый черновик');
+    expect(ask).not.toHaveBeenCalled();
+    expect(screen.getByRole('link', { name: 'Правка материала' })).toBeTruthy();
+
+    type('Текст', 'Новая правка');
+    press('Начать новый');
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(field('Текст').value).toBe('Новая правка');
+    ask.mockReturnValue(true);
+    press('Начать новый');
+    expect(field('Заголовок').value).toBe('');
+    expect(screen.getByRole('heading', { name: 'Новый черновик' })).toBeTruthy();
+  });
+
+  it('список запрещённых туров ещё читается — «чисто» не говорится; черновики не прочитались — сказано и можно повторить', async () => {
+    const slow = later();
+    let n = 0;
+    serve({ 'materials?view=drafts': () => (n++ === 0 ? slow.reply : draftsOf([])()) });
+    render(<PrStudioClient initialTab="draft" />);
+    const panel = screen.getByRole('region', { name: 'Проверка правил публикации' });
+    type('Текст', `Обстановка: https://vedarai.ru/safety${UTM}\n\n${DISCLAIMER}`);
+    expect(within(panel).queryByText('Чисто')).toBeNull();
+    expect(within(panel).getByText('Проверено не всё')).toBeTruthy();
+    expect(within(panel).getByText(/ещё читается/)).toBeTruthy();
+
+    slow.send({ status: 500, json: { success: false, error: 'база не ответила' } });
+    expect((await screen.findByRole('alert')).textContent).toContain('Черновики не загрузились: база не ответила');
+    expect(within(panel).queryByText('Чисто')).toBeNull();
+    press('Повторить');
+    await waitFor(() => expect(within(panel).getByText('Чисто')).toBeTruthy());
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('поиск карточки не начинается, пока идёт другая работа', async () => {
+    const slow = later();
+    const calls = serve({ 'materials?view=drafts': draftsOf([]), 'platform-adapter': () => slow.reply, 'cards?q=': () => ({ json: { success: true, data: [] } }) });
+    render(<PrStudioClient initialTab="draft" />);
+    type('Текст', 'Исходный текст материала длиннее двадцати знаков.');
+    press('Под площадку');
+    type('Поиск тура или места по названию', 'мыс');
+    const form = field('Поиск тура или места по названию').form as HTMLFormElement;
+    fireEvent.submit(form);
+    expect(calls.filter((c) => c.path.startsWith('cards'))).toHaveLength(0);
+    slow.send({ status: 503, json: { success: false, error: 'Модель не ответила' } });
+    await screen.findByRole('alert');
+    fireEvent.submit(form);
+    await waitFor(() => expect(calls.filter((c) => c.path.startsWith('cards'))).toHaveLength(1));
+  });
+
+  it('факты прежнего выбора не показываются и модели не уходят; прежний выбор вернулся — вернулись и они', async () => {
+    const calls = serve({
+      'materials?view=drafts': draftsOf([]), 'cards?q=': () => ({ json: { success: true, data: [TOUR] } }), 'fact-builder': () => ({ json: { success: true, data: FACTS } }),
+    });
+    render(<PrStudioClient initialTab="draft" />);
+    type('Поиск тура или места по названию', 'рыбалка');
+    press('Найти');
+    fireEvent.click(await screen.findByRole('button', { name: 'Привязать' }));
+    press('Собрать факты');
+    expect(await screen.findByText('Цена: 15 000 ₽')).toBeTruthy();
+
+    type('Площадка', 'vc');
+    expect(screen.queryByText('Цена: 15 000 ₽')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Добавить факты в текст' })).toBeNull();
+    expect(screen.getByText(/Факты собраны для другого выбора/)).toBeTruthy();
+    press('Сильный заход');
+    expect(calls.filter((c) => c.path === 'viral-editor')).toHaveLength(0);
+
+    type('Площадка', 'dzen');
+    expect(screen.getByText('Цена: 15 000 ₽')).toBeTruthy();
+  });
+
+  it('вариант под площадку назван площадкой, для которой сделан, и под другой не подставляется', async () => {
+    serve({ 'materials?view=drafts': draftsOf([]), 'platform-adapter': () => ({ json: { success: true, data: { text: 'Вариант', prepared: '', lint: CLEAN.lint, style: [], disclaimerAdded: false } } }) });
+    render(<PrStudioClient initialTab="draft" />);
+    type('Текст', 'Исходный текст материала длиннее двадцати знаков.');
+    press('Под площадку');
+    expect(await screen.findByText('Текст под площадку «Дзен»')).toBeTruthy();
+    type('Площадка', 'vc');
+    expect(screen.getByText('Текст под площадку «Дзен»')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Заменить текст этим вариантом' })).toBeNull();
+  });
+
+  it('пока список публикаций разбирается, он не меняется; сбой обновления реестра прежние строки убирает', async () => {
+    const slow = later();
+    let reads = 0;
+    const calls = serve({
+      'materials?view=queue': queueOf([]),
+      registry: (body) => {
+        const action = (body as { action?: string } | undefined)?.action;
+        if (action === 'preview') return slow.reply;
+        if (action === 'apply') return { json: { success: true, data: { inserted: 1, existed: 0, unknownKeys: 0 } } };
+        return reads++ === 0 ? { json: { success: true, data: REGISTRY } } : { status: 500, json: { success: false, error: 'база не ответила' } };
+      },
+    });
+    render(<PrStudioClient initialTab="registry" />);
+    expect(await screen.findByRole('table')).toBeTruthy();
+    press('Загрузить список');
+    type('Список публикаций текстом', 'список');
+    press('Разобрать');
+    expect(field('Список публикаций текстом').readOnly).toBe(true);
+    slow.send({ json: { success: true, data: { records: [{ sourceKey: 'k1', title: 'Новая', platform: 'dzen', platformLabel: 'Дзен', publishedDate: null, url: null, exists: false }], skipped: [], unparsed: [], duplicates: 0 } } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Записать выбранные — 1' }));
+
+    expect((await screen.findByRole('alert')).textContent).toContain('Реестр не загрузился: база не ответила');
+    expect(screen.queryByRole('table')).toBeNull();
+    expect(calls.find((c) => (c.body as { action?: string } | undefined)?.action === 'apply')?.body).toMatchObject({ text: 'список', source_keys: ['k1'] });
   });
 });
 

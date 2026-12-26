@@ -6,7 +6,7 @@
  * Три помощника работают только по нажатию; их результат ничего не меняет сам:
  * в текст его переносит кнопка.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CardHit, PhotoFact, PrFacts } from '@/lib/pr-studio/facts';
 import { lintPrMaterial, type PrLintResult } from '@/lib/pr-studio/linter';
 import { materialText } from '@/lib/pr-studio/material-text';
@@ -18,9 +18,12 @@ import { AREA, BTN, BTN_PRIMARY, CARD, INPUT, LABEL } from './_ui';
 
 interface Props {
   editing: PrMaterial | null;
-  onDone: (queued: boolean) => void;
-  /** Открыть сохранённый черновик для правки. */
-  onOpen: (m: PrMaterial) => void;
+  /** Черновик сохранён: форма остаётся открытой и дальше правит эту же запись. */
+  onSaved: (m: PrMaterial) => void;
+  onQueued: () => void;
+  /** Открыть сохранённый черновик; null — начать новый. */
+  onOpen: (m: PrMaterial | null) => void;
+  onDirty: (dirty: boolean) => void;
   onPending: (n: number) => void;
   say: (text: string) => void;
 }
@@ -78,7 +81,7 @@ function Photos({ facts, say }: { facts: PrFacts; say: (t: string) => void }) {
   );
 }
 
-export default function Draft({ editing, onDone, onOpen, onPending, say }: Props) {
+export default function Draft({ editing, onSaved, onQueued, onOpen, onDirty, onPending, say }: Props) {
   const [platform, setPlatform] = useState<PrPlatform>(editing && isPrPlatform(editing.platform) ? editing.platform : 'dzen');
   const [title, setTitle] = useState(editing?.title ?? '');
   const [lead, setLead] = useState(editing?.lead ?? '');
@@ -92,27 +95,40 @@ export default function Draft({ editing, onDone, onOpen, onPending, say }: Props
   const [safety, setSafety] = useState(false);
   const [query, setQuery] = useState('');
   const [hits, setHits] = useState<CardHit[] | null>(null);
-  const [facts, setFacts] = useState<PrFacts | null>(null);
-  const [viral, setViral] = useState<ViralData | null>(null);
-  const [adapted, setAdapted] = useState<AdaptData | null>(null);
+  /** Результаты помнят, для какого выбора получены: при другом выборе они не показываются. */
+  const [factsFor, setFactsFor] = useState<{ key: string; data: PrFacts } | null>(null);
+  const [viralFor, setViralFor] = useState<{ key: string; data: ViralData } | null>(null);
+  const [adaptedFor, setAdaptedFor] = useState<{ platform: PrPlatform; campaign: string; data: AdaptData } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState<{ text: string; reasons: string[] } | null>(null);
   /** null — список запрещённых туров ещё не пришёл или не прочитался. */
   const [slugs, setSlugs] = useState<string[] | null>(null);
   const [drafts, setDrafts] = useState<PrMaterial[]>([]);
-  const [slugsFailed, setSlugsFailed] = useState(false);
+  const [draftsError, setDraftsError] = useState<string | null>(null);
+  const lastLoad = useRef(0);
 
-  useEffect(() => {
-    let alive = true;
-    void api<MaterialList>('materials?view=drafts').then((res) => {
-      if (!alive) return;
-      if (!res.ok) { setSlugsFailed(true); return; }
-      setSlugs(res.data.lintContext.forbiddenTourSlugs);
-      setDrafts(res.data.materials);
-      onPending(res.data.pending);
-    });
-    return () => { alive = false; };
+  const loadDrafts = useCallback(async () => {
+    const mine = ++lastLoad.current;
+    const res = await api<MaterialList>('materials?view=drafts');
+    if (mine !== lastLoad.current) return;
+    if (!res.ok) { setDraftsError(res.error); return; }
+    setDraftsError(null);
+    setSlugs(res.data.lintContext.forbiddenTourSlugs);
+    setDrafts(res.data.materials);
+    onPending(res.data.pending);
   }, [onPending]);
+  useEffect(() => { void loadDrafts(); }, [loadDrafts]);
+
+  const tourIds = chosen.filter((c) => c.kind === 'tour').map((c) => Number(c.id));
+  const placeIds = chosen.filter((c) => c.kind === 'place').map((c) => c.id);
+  const content = JSON.stringify([title, lead, body, platform, partner, tourIds, placeIds]);
+  const [savedContent, setSavedContent] = useState(content);
+  const dirty = content !== savedContent;
+  useEffect(() => { onDirty(dirty); }, [dirty, onDirty]);
+
+  const factsKey = JSON.stringify([tourIds, placeIds, safety, platform, campaign.trim()]);
+  const facts = factsFor?.key === factsKey ? factsFor.data : null;
+  const viral = viralFor?.key === factsKey ? viralFor.data : null;
 
   const lint = useMemo(
     () => lintPrMaterial({
@@ -134,56 +150,73 @@ export default function Draft({ editing, onDone, onOpen, onPending, say }: Props
   };
 
   const buildFacts = async () => {
+    const key = factsKey;
     setBusy('facts'); setProblem(null);
     const res = await api<PrFacts>('fact-builder', {
-      tour_ids: chosen.filter((c) => c.kind === 'tour').map((c) => Number(c.id)),
-      place_ids: chosen.filter((c) => c.kind === 'place').map((c) => c.id),
+      tour_ids: tourIds,
+      place_ids: placeIds,
       include_safety: safety, platform, campaign: campaign.trim() || undefined,
     });
     setBusy(null);
-    if (res.ok) { setFacts(res.data); say('Факты собраны из базы.'); } else fail(res);
+    if (res.ok) { setFactsFor({ key, data: res.data }); say('Факты собраны из базы.'); } else fail(res);
   };
 
   const runViral = async () => {
     if (!facts) return;
+    const key = factsKey;
     setBusy('viral'); setProblem(null);
     const res = await api<ViralData>('viral-editor', { facts: facts.text, topic: title.trim() || undefined, platform });
     setBusy(null);
-    if (res.ok) { setViral(res.data); say('Заход готов. В текст он попадёт по кнопке.'); } else fail(res);
+    if (res.ok) { setViralFor({ key, data: res.data }); say('Заход готов. В текст он попадёт по кнопке.'); } else fail(res);
   };
 
   const runAdapt = async () => {
+    const asked = { platform, campaign: campaign.trim() };
     setBusy('adapt'); setProblem(null);
     const res = await api<AdaptData>('platform-adapter', { text: body, platform, campaign: campaign.trim() || undefined, is_partner_material: partner });
     setBusy(null);
-    if (res.ok) { setAdapted(res.data); say('Текст под площадку готов. В форму он попадёт по кнопке.'); } else fail(res);
+    if (res.ok) { setAdaptedFor({ ...asked, data: res.data }); say('Текст под площадку готов. В форму он попадёт по кнопке.'); } else fail(res);
   };
 
   const save = async (toQueue: boolean) => {
     setBusy('save'); setProblem(null);
     const material = {
       title, lead, body_text: body, target_platform: platform, is_partner_material: partner, to_queue: toQueue,
-      linked_tour_ids: chosen.filter((c) => c.kind === 'tour').map((c) => Number(c.id)),
-      linked_place_ids: chosen.filter((c) => c.kind === 'place').map((c) => c.id),
+      linked_tour_ids: tourIds,
+      linked_place_ids: placeIds,
     };
+    const sent = content;
     const res = editing
-      ? await api<PrMaterial>(`materials/${editing.id}`, { action: 'save', material }, 'PATCH')
+      ? await api<PrMaterial>(`materials/${editing.id}`, { action: 'save', material, seen_updated_at: editing.updatedAt }, 'PATCH')
       : await api<PrMaterial>('materials', material);
     setBusy(null);
     if (!res.ok) { fail(res); return; }
     say(toQueue ? 'Материал отправлен в очередь одобрения.' : 'Черновик сохранён.');
-    onDone(toQueue);
+    if (toQueue) { onQueued(); return; }
+    setSavedContent(sent);
+    onSaved(res.data);
+    await loadDrafts();
   };
 
   const add = (h: CardHit) => setChosen((c) => (c.some((x) => x.kind === h.kind && x.id === h.id) ? c : [...c, { kind: h.kind, id: h.id, title: h.title }]));
   const noFacts = chosen.length === 0 && !safety;
   const rules = PR_PLATFORM_RULES[platform];
+  const saving = busy === 'save';
+  const adapted = adaptedFor?.data ?? null;
+  const adaptedFits = adaptedFor?.platform === platform && adaptedFor.campaign === campaign.trim();
+  const otherDrafts = drafts.filter((d) => d.id !== editing?.id);
+  const lintNote = slugs !== null ? null
+    : draftsError ? 'Список запрещённых туров не прочитался: ссылки на туры по названию здесь не проверены. Сервер проверит их при одобрении.'
+      : 'Список запрещённых туров ещё читается: ссылки на туры по названию пока не проверены.';
 
   return (
     <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_372px]">
       <div className="space-y-6">
         <section aria-label="Текст материала" className={`${CARD} space-y-4 p-5`}>
-          <h2 className="ds-h2">{editing ? 'Правка материала' : 'Новый черновик'}</h2>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="ds-h2">{editing ? 'Правка материала' : 'Новый черновик'}</h2>
+            {editing && <button type="button" className={BTN} aria-disabled={busy !== null} onClick={() => { if (busy === null) onOpen(null); }}>Начать новый</button>}
+          </div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <label className={LABEL}>
               Площадка
@@ -201,15 +234,15 @@ export default function Draft({ editing, onDone, onOpen, onPending, say }: Props
           </ul>
           <label className={LABEL}>
             Заголовок
-            <input className={`${INPUT} mt-1 font-normal`} value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} />
+            <input className={`${INPUT} mt-1 font-normal`} value={title} readOnly={saving} onChange={(e) => setTitle(e.target.value)} maxLength={200} />
           </label>
           <label className={LABEL}>
             Заход — первые два предложения
-            <textarea className={`${AREA} mt-1 font-normal`} rows={3} value={lead} onChange={(e) => setLead(e.target.value)} maxLength={600} />
+            <textarea className={`${AREA} mt-1 font-normal`} rows={3} value={lead} readOnly={saving} onChange={(e) => setLead(e.target.value)} maxLength={600} />
           </label>
           <label className={LABEL}>
             Текст
-            <textarea className={`${AREA} mt-1 font-normal`} rows={12} value={body} onChange={(e) => setBody(e.target.value)} />
+            <textarea className={`${AREA} mt-1 font-normal`} rows={12} value={body} readOnly={saving} onChange={(e) => setBody(e.target.value)} />
           </label>
           <label className="flex min-h-[44px] items-center gap-3 text-sm">
             <input type="checkbox" className="h-5 w-5 accent-[var(--accent)]" checked={partner} onChange={(e) => setPartner(e.target.checked)} />
@@ -227,7 +260,7 @@ export default function Draft({ editing, onDone, onOpen, onPending, say }: Props
 
         <section aria-label="Карточки и помощники" className={`${CARD} space-y-4 p-5`}>
           <h2 className="ds-h2">Карточки и помощники</h2>
-          <form className="flex flex-col gap-2 sm:flex-row" onSubmit={(e) => { e.preventDefault(); if (query.trim().length >= 2) void search(); }}>
+          <form className="flex flex-col gap-2 sm:flex-row" onSubmit={(e) => { e.preventDefault(); if (busy === null && query.trim().length >= 2) void search(); }}>
             <label className="sr-only" htmlFor="pr-card-search">Поиск тура или места по названию</label>
             <input id="pr-card-search" className={INPUT} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Тур или место по названию" />
             <button type="submit" className={`${BTN} shrink-0`} aria-disabled={busy !== null || query.trim().length < 2}>Найти</button>
@@ -281,6 +314,11 @@ export default function Draft({ editing, onDone, onOpen, onPending, say }: Props
               {problem.reasons.length > 0 && <ul className="mt-2 list-disc pl-5">{problem.reasons.map((r) => <li key={r}>{r}</li>)}</ul>}
             </div>
           )}
+          {factsFor && !facts && (
+            <p className="rounded-lg border border-[var(--warning)] p-3 text-sm">
+              Факты собраны для другого выбора карточек, площадки или кампании. Соберите их заново.
+            </p>
+          )}
           {facts && (
             <div className="space-y-2">
               <h3 className="text-sm font-semibold">Факты из базы</h3>
@@ -306,32 +344,42 @@ export default function Draft({ editing, onDone, onOpen, onPending, say }: Props
               </button>
             </div>
           )}
-          {adapted && (
+          {adaptedFor && adapted && (
             <div className="space-y-2">
-              <h3 className="text-sm font-semibold">Текст под площадку «{rules.label}»</h3>
+              <h3 className="text-sm font-semibold">Текст под площадку «{PR_PLATFORM_RULES[adaptedFor.platform].label}»</h3>
               <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-[var(--border)] bg-[var(--bg-primary)] p-3 text-sm">{adapted.text}</pre>
               {adapted.disclaimerAdded && <p className="text-sm text-[var(--text-secondary)]">Оговорку в конце дописал код.</p>}
               {adapted.style.length > 0 && <p className="text-sm text-[var(--warning)]">Слова, которых просили избегать: {adapted.style.join(', ')}.</p>}
-              <button type="button" className={BTN} onClick={() => { setBody(adapted.text); say('Текст заменён на вариант под площадку.'); }}>
-                Заменить текст этим вариантом
-              </button>
+              {adaptedFits
+                ? (
+                  <button type="button" className={BTN} onClick={() => { setBody(adapted.text); say('Текст заменён на вариант под площадку.'); }}>
+                    Заменить текст этим вариантом
+                  </button>
+                )
+                : <p className="text-sm">В форме теперь другая площадка или кампания. Нажмите «Под площадку» ещё раз.</p>}
             </div>
           )}
         </section>
 
         {facts && <Photos facts={facts} say={say} />}
 
-        {!editing && drafts.length > 0 && (
+        {(draftsError !== null || otherDrafts.length > 0) && (
           <section aria-label="Сохранённые черновики" className={`${CARD} space-y-3 p-5`}>
             <h2 className="ds-h2">Сохранённые черновики</h2>
+            {draftsError !== null && (
+              <div role="alert" className="space-y-3 text-sm">
+                <p>Черновики не загрузились: {draftsError}. Это сбой чтения, а не «черновиков нет».</p>
+                <button type="button" className={BTN} onClick={() => void loadDrafts()}>Повторить</button>
+              </div>
+            )}
             <ul className="space-y-2 text-sm">
-              {drafts.map((d) => (
+              {otherDrafts.map((d) => (
                 <li key={d.id} className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border)] p-3">
                   <span className="min-w-0">
                     <span className="block font-semibold">{d.title}</span>
                     <span className="block text-[var(--text-secondary)]">{PR_PLATFORM_RULES[isPrPlatform(d.platform) ? d.platform : 'articles'].label}</span>
                   </span>
-                  <button type="button" className={`${BTN} shrink-0`} onClick={() => onOpen(d)}>Открыть</button>
+                  <button type="button" className={`${BTN} shrink-0`} aria-disabled={busy !== null} onClick={() => { if (busy === null) onOpen(d); }}>Открыть</button>
                 </li>
               ))}
             </ul>
@@ -342,7 +390,7 @@ export default function Draft({ editing, onDone, onOpen, onPending, say }: Props
       <div className="xl:sticky xl:top-20 xl:self-start">
         <LintPanel
           lint={lint}
-          note={slugsFailed ? 'Список запрещённых туров не прочитался: ссылки на туры по названию здесь не проверены. Сервер проверит их при одобрении.' : null}
+          note={lintNote}
         />
       </div>
     </div>

@@ -88,6 +88,8 @@ function ImportList({ say, onDone }: { say: (t: string) => void; onDone: () => v
   const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
   const [preview, setPreview] = useState<ImportPreview | null>(null);
+  /** Текст, по которому построен разбор: записывается он, а не то, что в поле сейчас. */
+  const [parsedText, setParsedText] = useState('');
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -97,12 +99,12 @@ function ImportList({ say, onDone }: { say: (t: string) => void; onDone: () => v
     const res = await api<ImportPreview>('registry', { action: 'preview', text });
     setBusy(false);
     if (!res.ok) { setError(res.error); return; }
-    setPreview(res.data);
+    setPreview(res.data); setParsedText(text);
     setPicked(new Set(res.data.records.filter((r) => !r.exists).map((r) => r.sourceKey)));
   };
   const write = async () => {
     setBusy(true); setError(null);
-    const res = await api<ImportResult>('registry', { action: 'apply', text, source_keys: [...picked] });
+    const res = await api<ImportResult>('registry', { action: 'apply', text: parsedText, source_keys: [...picked] });
     setBusy(false);
     if (!res.ok) { setError(res.error); return; }
     say(`Записано публикаций: ${res.data.inserted}. Уже были в реестре: ${res.data.existed}.`);
@@ -117,7 +119,7 @@ function ImportList({ say, onDone }: { say: (t: string) => void; onDone: () => v
       <h2 className="ds-h2">Загрузка списка</h2>
       <label className={LABEL}>
         Список публикаций текстом
-        <textarea className={`${AREA} mt-1 font-normal`} rows={8} value={text} onChange={(e) => { setText(e.target.value); setPreview(null); }} />
+        <textarea className={`${AREA} mt-1 font-normal`} rows={8} value={text} readOnly={busy} onChange={(e) => { setText(e.target.value); setPreview(null); }} />
       </label>
       <div className="flex flex-wrap gap-2">
         <button type="button" className={BTN_PRIMARY} aria-disabled={busy || text.trim().length === 0} onClick={() => { if (!busy && text.trim()) void parse(); }}>Разобрать</button>
@@ -166,7 +168,8 @@ export default function Registry({ say }: { say: (text: string) => void }) {
 
   const load = useCallback(async () => {
     const res = await api<RegistryData>('registry');
-    if (!res.ok) { setError(res.error); return; }
+    // Прежние строки под словами «не загрузился» читались бы как свежие.
+    if (!res.ok) { setError(res.error); setData(null); return; }
     setError(null);
     setData(res.data);
   }, []);

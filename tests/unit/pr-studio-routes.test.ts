@@ -106,8 +106,17 @@ describe('материалы', () => {
 
   it('правка, архив и отказы: 404, 409 словами, 400 на неверный номер и действие', async () => {
     h.update.mockResolvedValue({ state: 'ok', material: { id: 1 } });
-    expect((await material.PATCH(req('/x', { action: 'save', material: MATERIAL }, 'PATCH'), id('1'))).status).toBe(200);
+    const seen = '2026-12-27T01:00:00.123Z';
+    const save = () => material.PATCH(req('/x', { action: 'save', material: MATERIAL, seen_updated_at: seen }, 'PATCH'), id('1'));
+    expect((await save()).status).toBe(200);
     expect(h.update.mock.calls[0][0]).toBe(1);
+    expect(h.update.mock.calls[0][2]).toBe(seen);
+    expect((await material.PATCH(req('/x', { action: 'save', material: MATERIAL }, 'PATCH'), id('1'))).status).toBe(400);
+    expect(h.update).toHaveBeenCalledTimes(1);
+    h.update.mockResolvedValue({ state: 'stale', status: 'approved' });
+    const stale = await save();
+    expect(stale.status).toBe(409);
+    expect((await stale.json()).error).toMatch(/материал изменился.*сейчас он одобрен/);
     h.archive.mockResolvedValue({ state: 'locked', status: 'published' });
     const locked = await material.PATCH(req('/x', { action: 'archive' }, 'PATCH'), id('1'));
     expect(locked.status).toBe(409);

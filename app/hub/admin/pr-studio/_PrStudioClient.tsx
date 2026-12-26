@@ -23,7 +23,10 @@ const TABS: ReadonlyArray<{ id: StudioTab; label: string }> = [
 export default function PrStudioClient({ initialTab }: { initialTab: StudioTab }) {
   const [tab, setTab] = useState<StudioTab>(initialTab);
   const [pending, setPending] = useState<number | null>(null);
-  const [editing, setEditing] = useState<PrMaterial | null>(null);
+  /** Форма черновика. key меняется, когда в неё открыли другой материал; сохранение key не меняет. */
+  const [form, setForm] = useState<{ key: number; material: PrMaterial | null }>({ key: 0, material: null });
+  const [formOpened, setFormOpened] = useState(initialTab === 'draft');
+  const dirty = useRef(false);
   const [toast, setToast] = useState('');
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -45,8 +48,20 @@ export default function PrStudioClient({ initialTab }: { initialTab: StudioTab }
 
   const go = useCallback((next: StudioTab) => {
     setTab(next);
+    if (next === 'draft') setFormOpened(true);
     window.history.replaceState(null, '', `?tab=${next}`);
   }, []);
+  const onDirty = useCallback((v: boolean) => { dirty.current = v; }, []);
+
+  /** Другой материал (или пустая форма) на место открытого; несохранённое — только с согласия. */
+  const open = (material: PrMaterial | null) => {
+    const same = material !== null && material.id === form.material?.id && material.updatedAt === form.material.updatedAt;
+    if (!same) {
+      if (dirty.current && !window.confirm('В форме есть несохранённый текст. Он пропадёт. Продолжить?')) return;
+      setForm((f) => ({ key: f.key + 1, material }));
+    }
+    go('draft');
+  };
 
   return (
     <div className="ds-page">
@@ -74,7 +89,7 @@ export default function PrStudioClient({ initialTab }: { initialTab: StudioTab }
                     : 'border-[var(--border)] bg-[var(--bg-card)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
                 }`}
               >
-                {t.label}
+                {t.id === 'draft' && form.material ? 'Правка материала' : t.label}
                 {t.id === 'queue' && pending !== null && (
                   <span className="tabular-nums" aria-label={`ждут одобрения: ${pending}`}>[{pending}]</span>
                 )}
@@ -87,19 +102,24 @@ export default function PrStudioClient({ initialTab }: { initialTab: StudioTab }
           {tab === 'queue' && (
             <Queue
               onPending={setPending}
-              onEdit={(m) => { setEditing(m); go('draft'); }}
+              onEdit={open}
               say={say}
             />
           )}
-          {tab === 'draft' && (
-            <Draft
-              key={editing?.id ?? 'new'}
-              editing={editing}
-              onDone={(queued) => { setEditing(null); if (queued) go('queue'); }}
-              onOpen={setEditing}
-              onPending={setPending}
-              say={say}
-            />
+          {/* Форма не снимается при смене вкладки: несохранённый текст остаётся в ней (ревью #4671). */}
+          {formOpened && (
+            <div hidden={tab !== 'draft'}>
+              <Draft
+                key={form.key}
+                editing={form.material}
+                onSaved={(m) => setForm((f) => (f.key === form.key ? { ...f, material: m } : f))}
+                onQueued={() => { setForm((f) => (f.key === form.key ? { key: f.key + 1, material: null } : f)); go('queue'); }}
+                onOpen={open}
+                onDirty={onDirty}
+                onPending={setPending}
+                say={say}
+              />
+            </div>
           )}
           {tab === 'registry' && <Registry say={say} />}
         </div>
