@@ -89,9 +89,10 @@ describe('карта: слой и страница', () => {
     expect(PAGE).toMatch(/onQuakeClick=\{setQuakeHit\}/);
   });
 
-  it('первый экран — по-прежнему места с маршрутом, не толчки', () => {
-    // Ссылка на место открывает «Все» (tests/unit/map-page-focus.test.tsx).
-    expect(PAGE).toMatch(/useState<string>\((?:focusPlace \? 'all' : )?ON_ROUTE_FILTER\)/);
+  it('первый экран — места, не толчки', () => {
+    // /map v2 PR 2: старт со «Все» (рендером — tests/unit/map-v2-pr2.test.tsx).
+    expect(PAGE).toMatch(/useState<string>\('all'\)/);
+    expect(PAGE).not.toMatch(/useState<string>\([^)]*QUAKES_FILTER\)/);
   });
 
   it('«не прочитали» называется словами, а не нулём', () => {
