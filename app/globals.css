@@ -1774,3 +1774,7 @@ body.photo-lightbox-open [data-consent-banner] {
   filter: drop-shadow(0 0 3px #0B6478) drop-shadow(0 0 6px #0B6478);
   z-index: 3000 !important;
 }
+
+#map-places-index {
+  scroll-margin-top: 124px;
+}
