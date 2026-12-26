@@ -410,6 +410,70 @@ describe('PR-студия: очередь и форма не теряют и н�
     expect(screen.getByRole('link', { name: /Очередь одобрения/ }).textContent).toContain('[1]');
   });
 
+  it('карточка остаётся занятой, пока ждём ответ: и когда очередь перечитана, и после другой вкладки', async () => {
+    const save = later();
+    const approve = later();
+    let done = false;
+    const calls = serve({
+      'materials?view=drafts': draftsOf([]), registry: () => ({ json: { success: true, data: REGISTRY } }),
+      'materials?view=queue': () => queueOf(done ? [] : [CLEAN])(), 'materials/1': () => approve.reply, materials: () => save.reply,
+    });
+    const reads = () => calls.filter((c) => c.path === 'materials?view=queue').length;
+    const approveButton = () => within(screen.getByRole('article', { name: 'Чистый материал' })).getByRole('button', { name: 'Одобрить' });
+    render(<PrStudioClient initialTab="draft" />);
+    type('Заголовок', 'Рыбалка');
+    press('В очередь одобрения');
+    tab(/Очередь одобрения/);
+    await screen.findByRole('article', { name: 'Чистый материал' });
+    fireEvent.click(approveButton());
+
+    save.send({ status: 201, json: { success: true, data: CLEAN } });
+    await waitFor(() => expect(reads()).toBe(2));
+    expect(approveButton().getAttribute('aria-disabled')).toBe('true');
+    tab(/Реестр/);
+    expect(await screen.findByRole('table')).toBeTruthy();
+    tab(/Очередь одобрения/);
+    await waitFor(() => expect(reads()).toBe(3));
+    fireEvent.click(approveButton());
+    expect(calls.filter((c) => c.path === 'materials/1')).toHaveLength(1);
+
+    done = true;
+    approve.send({ json: { success: true, data: CLEAN } });
+    expect(await screen.findByText(/Материалов на одобрение нет/)).toBeTruthy();
+  });
+
+  it('число ждущих из более нового ответа держится, даже если его список уже не нужен', async () => {
+    const drafts = later();
+    const first = later();
+    let n = 0;
+    serve({
+      'materials?view=drafts': () => drafts.reply, registry: () => ({ json: { success: true, data: REGISTRY } }),
+      'materials?view=queue': () => (n++ === 0 ? first.reply : { status: 500, json: { success: false, error: 'база не ответила' } }),
+    });
+    render(<PrStudioClient initialTab="draft" />);
+    tab(/Очередь одобрения/);
+    tab(/Реестр/);
+    tab(/Очередь одобрения/);
+    expect((await screen.findByRole('alert')).textContent).toContain('Очередь не загрузилась');
+    first.send(queueOf([CLEAN])());
+    const badge = () => screen.getByRole('link', { name: /Очередь одобрения/ }).textContent;
+    await waitFor(() => expect(badge()).toContain('[1]'));
+    drafts.send({ json: { success: true, data: { materials: [], pending: 44, lintContext: { forbiddenTourSlugs: [] } } } });
+    await waitFor(() => expect(screen.getByLabelText('Проверка правил публикации').textContent).not.toContain('ещё читается'));
+    expect(badge()).toContain('[1]');
+  });
+
+  it('вставленный список публикаций переживает переход на другую вкладку', async () => {
+    serve({ 'materials?view=queue': queueOf([]), registry: () => ({ json: { success: true, data: REGISTRY } }) });
+    render(<PrStudioClient initialTab="registry" />);
+    press('Загрузить список');
+    type('Список публикаций текстом', 'мой список');
+    tab(/Очередь одобрения/);
+    await screen.findByText(/Материалов на одобрение нет/);
+    tab(/Реестр/);
+    expect(field('Список публикаций текстом').value).toBe('мой список');
+  });
+
   it('запоздалый отказ прежнего запроса не прячет свежий реестр', async () => {
     const slow = later();
     let reads = 0;

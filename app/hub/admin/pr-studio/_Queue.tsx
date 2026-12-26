@@ -14,6 +14,8 @@ import { LintBadge } from './_LintPanel';
 import { BTN, BTN_PRIMARY, CARD } from './_ui';
 
 interface Props {
+  /** Сменилось — список перечитывается; занятые карточки остаются занятыми. */
+  version: number;
   /** Берётся до запроса; вернёт функцию, которой сообщают число ждущих. */
   askPending: () => (n: number) => void;
   onEdit: (m: PrMaterial) => void;
@@ -71,7 +73,7 @@ function Card({ m, busy, onApprove, onArchive, onEdit }: {
   );
 }
 
-export default function Queue({ askPending, onEdit, say }: Props) {
+export default function Queue({ version, askPending, onEdit, say }: Props) {
   const [list, setList] = useState<PrMaterial[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   /** Материалы, по которым ответ ещё не пришёл: их может быть несколько сразу. */
@@ -82,14 +84,14 @@ export default function Queue({ askPending, onEdit, say }: Props) {
     const mine = ++lastLoad.current;
     const report = askPending();
     const res = await api<MaterialList>('materials?view=queue');
+    if (res.ok) report(res.data.pending);
     // Ответ, который обогнал более поздний запрос, вернул бы уже одобренную карточку.
     if (mine !== lastLoad.current) return;
     if (!res.ok) { setError(res.error); return; }
     setError(null);
     setList(res.data.materials);
-    report(res.data.pending);
   }, [askPending]);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { void load(); }, [load, version]);
 
   const act = async (m: PrMaterial, action: 'approve' | 'archive') => {
     setBusy((b) => new Set(b).add(m.id));

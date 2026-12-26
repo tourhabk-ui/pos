@@ -112,12 +112,12 @@ export default function Draft({ editing, onSaved, onQueued, onOpen, onDirty, ask
     const mine = ++lastLoad.current;
     const report = askPending();
     const res = await api<MaterialList>('materials?view=drafts');
+    if (res.ok) report(res.data.pending);
     if (mine !== lastLoad.current) return;
     if (!res.ok) { setDraftsError(res.error); return; }
     setDraftsError(null);
     setSlugs(res.data.lintContext.forbiddenTourSlugs);
     setDrafts(res.data.materials);
-    report(res.data.pending);
   }, [askPending]);
   useEffect(() => { void loadDrafts(); }, [loadDrafts]);
 

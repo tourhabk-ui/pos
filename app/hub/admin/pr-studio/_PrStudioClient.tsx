@@ -26,10 +26,14 @@ export default function PrStudioClient({ initialTab }: { initialTab: StudioTab }
   /** Форма черновика. key меняется, когда в неё открыли другой материал; сохранение key не меняет. */
   const formKey = useRef(0);
   const [form, setForm] = useState<{ key: number; material: PrMaterial | null }>({ key: 0, material: null });
-  const [formOpened, setFormOpened] = useState(initialTab === 'draft');
+  /**
+   * Открытые вкладки остаются на странице скрытыми: несохранённый текст и действия,
+   * по которым ждём ответ, не пропадают при переключении (ревью #4671).
+   */
+  const [opened, setOpened] = useState<ReadonlySet<StudioTab>>(() => new Set([initialTab]));
   const dirty = useRef(false);
   const openTab = useRef<StudioTab>(initialTab);
-  /** Растёт, когда в очередь ушёл материал: открытая очередь перечитывается. */
+  /** Растёт, когда очередь открыли снова или в неё ушёл материал: список перечитывается. */
   const [queueVersion, setQueueVersion] = useState(0);
 
   /**
@@ -63,7 +67,8 @@ export default function PrStudioClient({ initialTab }: { initialTab: StudioTab }
   const go = useCallback((next: StudioTab) => {
     openTab.current = next;
     setTab(next);
-    if (next === 'draft') setFormOpened(true);
+    setOpened((all) => (all.has(next) ? all : new Set(all).add(next)));
+    if (next === 'queue') setQueueVersion((v) => v + 1);
     window.history.replaceState(null, '', `?tab=${next}`);
   }, []);
   const onDirty = useCallback((v: boolean) => { dirty.current = v; }, []);
@@ -122,16 +127,12 @@ export default function PrStudioClient({ initialTab }: { initialTab: StudioTab }
         </nav>
 
         <div className="mt-8">
-          {tab === 'queue' && (
-            <Queue
-              key={queueVersion}
-              askPending={askPending}
-              onEdit={open}
-              say={say}
-            />
+          {opened.has('queue') && (
+            <div hidden={tab !== 'queue'}>
+              <Queue version={queueVersion} askPending={askPending} onEdit={open} say={say} />
+            </div>
           )}
-          {/* Форма не снимается при смене вкладки: несохранённый текст остаётся в ней (ревью #4671). */}
-          {formOpened && (
+          {opened.has('draft') && (
             <div hidden={tab !== 'draft'}>
               <Draft
                 key={form.key}
@@ -145,7 +146,7 @@ export default function PrStudioClient({ initialTab }: { initialTab: StudioTab }
               />
             </div>
           )}
-          {tab === 'registry' && <Registry say={say} />}
+          {opened.has('registry') && <div hidden={tab !== 'registry'}><Registry say={say} /></div>}
         </div>
       </div>
 
