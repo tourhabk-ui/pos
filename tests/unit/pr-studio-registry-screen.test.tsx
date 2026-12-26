@@ -322,6 +322,23 @@ describe('PR-студия: аналитика', () => {
     await waitFor(() => expect(calls).toHaveLength(2));
   });
 
+  it('выбранной площадки в реестре больше нет — фильтр снят, показаны все площадки', async () => {
+    let platforms = ANALYTICS.platforms;
+    const calls = serve(() => ok({ ...ANALYTICS, platforms }));
+    const view = render(<Analytics version={1} />);
+    await screen.findByText('Опубликовано материалов');
+    const select = screen.getByLabelText<HTMLSelectElement>('Площадка');
+    fireEvent.change(select, { target: { value: 'dzen' } });
+    await waitFor(() => expect(calls).toHaveLength(2));
+    platforms = [{ code: 'vk', label: 'ВКонтакте' }];
+    view.rerender(<Analytics version={2} />);
+    await waitFor(() => expect(calls).toHaveLength(4));
+    expect(calls[2].path).toContain('platform=dzen');
+    expect(calls[3].path).not.toContain('platform=');
+    expect(select.value).toBe('');
+    await waitFor(() => expect(screen.queryByText('Считаем…')).toBeNull());
+  });
+
   it('сбой одного блока назван в нём, остальные показаны', async () => {
     serve(() => ok({ ...ANALYTICS, visits: { ok: false }, ai: { ok: false }, crawlers: { ok: false }, top: { ok: false } }));
     render(<Analytics />);

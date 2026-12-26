@@ -356,6 +356,12 @@ export default function Analytics({ version = 0 }: { version?: number }) {
     setBusy(true);
     const res = await api<Data>(`analytics?days=${days}${platform ? `&platform=${encodeURIComponent(platform)}` : ''}`);
     if (mine !== lastLoad.current) return;
+    // Исправление реестра могло убрать выбранную площадку: фильтр по ней показал бы пустоту.
+    if (platform && res.ok && res.data.platforms.length > 0 && !res.data.platforms.some((p) => p.code === platform)) {
+      setPlatforms(res.data.platforms);
+      setPlatform('');
+      return;
+    }
     setBusy(false);
     // Прежние числа под новым периодом читались бы как его итог.
     if (!res.ok) { setError(res.error); setData(null); return; }
