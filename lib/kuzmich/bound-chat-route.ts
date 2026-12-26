@@ -86,8 +86,39 @@ const ROAD_ASK = /(?:сколько\s+(?:ехать|идти|лететь|доб
 const OPEN_ASK = /откры[тв]\p{L}*\s+ли/u;
 const SITUATION_ASK = /(?:как(?:ая|ова)\s+(?:сейчас\s+)?(?:обстановк|погод)|безопасно\s+ли|можно\s+ли\s+(?:идти|ехать|подниматься|купаться|выходить))/u;
 
+// Вопрос о крае (слово владельца 26.12 «вопросы про маршруты и Камчатку
+// отдавать Кузьмичу по всей базе»): открытые маршруты, вулканы, места,
+// погода, МЧС и лавины. Чат владельца привязан и к тестовой карточке
+// оператора без туров — «сколько открытых маршрутов на сегодня» получало
+// «в системе у вас не заведено ни одного тура». Отвечает Кузьмич туриста по
+// всей базе. Своё («мои маршруты», «сколько маршрутов у меня») и команды
+// кабинета отсекаются раньше — isCabinet.
+const ROUTE_WORD = word('маршрут\\p{L}*');
+const OPEN_STATE = word('(?:откры|закры)т\\p{L}*');
+const ASK_WORD = word('сколько|скольк\\p{L}*|скольео|скока|какие|какой|какая|какое|что|где|есть');
+const VOLCANO_WORD = word('вулкан\\p{L}*');
+const VOLCANO_STATE = word('опасн\\p{L}*|активн\\p{L}*|изверж\\p{L}*|статус|пепло\\p{L}*|кверт');
+const MCHS_WORD = word('мчс|лавин\\p{L}*|лавиноопасн\\p{L}*');
+const WEATHER_WORD = word('погод\\p{L}*|прогноз\\p{L}*');
+const KAMCHATKA = /камчатк/u;
+const PLACES_OPEN = /(?:какие|какое|какой|что)\s+(?:\p{L}+\s+)?мест(?:а|о)?\s+(?:сейчас\s+)?(?:откры|закры)т/u;
+// «моих», «своих», «наших» — тоже своё, OWN их не ловит.
+const OWN_GENITIVE = word('моих|моим|моими|своих|своим|своими|наших|нашим|нашими');
+const WHAT_OPEN = /(?:^|\s)что\s+(?:сейчас\s+|сегодня\s+)?(?:откры|закры)т/u;
+
+function isRegionAsk(t: string): boolean {
+  if (OWN_GENITIVE.test(t)) return false;
+  if (MCHS_WORD.test(t)) return true;
+  if (WEATHER_WORD.test(t) && (KAMCHATKA.test(t) || ASK_WORD.test(t))) return true;
+  if (ROUTE_WORD.test(t) && (OPEN_STATE.test(t) || ASK_WORD.test(t))) return true;
+  if (WHAT_OPEN.test(t) || PLACES_OPEN.test(t)) return true;
+  if (VOLCANO_WORD.test(t) && (OPEN_STATE.test(t) || ASK_WORD.test(t) || VOLCANO_STATE.test(t))) return true;
+  return false;
+}
+
 function isPlaceAsk(t: string): boolean {
   if (ROAD_ASK.test(t) || SITUATION_ASK.test(t)) return true;
+  if (isRegionAsk(t)) return true;
   return OPEN_ASK.test(t) && !DATE_WORD.test(t) && !BOOKING_WORD.test(t);
 }
 
