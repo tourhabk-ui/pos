@@ -82,12 +82,12 @@ describe('карта по ссылке на место', () => {
 
   it('фильтр «на маршруте» место по ссылке не прячет: на карте обе точки', async () => {
     await showWithRoutes({ focus: FOCUS });
-    expect(screen.getByText(/Точек:/).textContent).toBe('Точек: 2');
+    expect(screen.getByTestId('mobile-list-pill').textContent).toContain('Список · 2');
   });
 
   it('без ссылки фильтр «на маршруте» работает как раньше', async () => {
     await showWithRoutes({});
-    expect(screen.getByText(/Точек:/).textContent).toBe('Точек: 1');
+    expect(screen.getByTestId('mobile-list-pill').textContent).toContain('Список · 1');
   });
 
   it('без ссылки — обзор края, листа нет', async () => {
@@ -105,6 +105,7 @@ describe('карта по ссылке на место', () => {
 
   it('ссылка «обстановка» — панель угроз раскрыта', async () => {
     await show({ openSafety: true });
-    expect(seen.chip.at(-1)).toBe(true);
+    expect(screen.getByTestId('mchs-summary-toggle').getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByTestId('mchs-summary-dropdown')).toBeTruthy();
   });
 });

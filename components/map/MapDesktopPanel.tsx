@@ -1,0 +1,320 @@
+'use client';
+
+/**
+ * Левая панель десктопа (380 px) для /map v2 (PR 1):
+ * - сворачивающий ярлык ◀ / ▶ (при сворачивании карта занимает всю ширину);
+ * - поиск, 3 быстрых пресета, селектор категорий, кнопка Кузьмича;
+ * - карточки мест — настоящие <Link href="/places/..."> с порционной подгрузкой;
+ * - якорь «Все N мест списком ↓» к #map-places-index в самом низу панели.
+ */
+import { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
+import { ChevronLeft, ChevronRight, MapPin, Search, Sparkles, X } from 'lucide-react';
+import {
+  MAP_LIST_BATCH_SIZE,
+  MAP_PLACES_INDEX_ANCHOR,
+  buildKuzmichAreaHref,
+  formatAllPlacesAnchorLabel,
+  formatPresetLabels,
+  mapCategoryLabel,
+} from '@/lib/map/v2-helpers';
+import { ON_ROUTE_FILTER } from '@/lib/places/on-route';
+
+export interface MapPanelPlace {
+  id: string;
+  title: string;
+  locationType: string | null;
+  lat: number;
+  lng: number;
+  urlSlug?: string | null;
+  description?: string;
+}
+
+export interface MapCategoryOption {
+  id: string;
+  label: string;
+  count: number;
+}
+
+export interface MapDesktopPanelProps {
+  collapsed: boolean;
+  onToggleCollapse: () => void;
+  searchQuery: string;
+  onSearchChange: (q: string) => void;
+  activeFilter: string;
+  top16Active: boolean;
+  onSelectPreset: (preset: 'on_route' | 'all' | 'top16') => void;
+  onSelectCategory: (categoryId: string) => void;
+  categoryOptions: readonly MapCategoryOption[];
+  onRouteCount: number;
+  allCount: number;
+  loading: boolean;
+  places: readonly MapPanelPlace[];
+  selectedPlaceId: string | null;
+  onFocusPlace: (place: MapPanelPlace) => void;
+  onHoverPlace?: (placeId: string | null) => void;
+}
+
+export function MapDesktopPanel({
+  collapsed,
+  onToggleCollapse,
+  searchQuery,
+  onSearchChange,
+  activeFilter,
+  top16Active,
+  onSelectPreset,
+  onSelectCategory,
+  categoryOptions,
+  onRouteCount,
+  allCount,
+  loading,
+  places,
+  selectedPlaceId,
+  onFocusPlace,
+  onHoverPlace,
+}: MapDesktopPanelProps) {
+  const filterKey = `${activeFilter}|${top16Active ? '1' : '0'}|${searchQuery}`;
+  const [batchState, setBatchState] = useState<{ key: string; count: number }>({
+    key: filterKey,
+    count: MAP_LIST_BATCH_SIZE,
+  });
+  const visibleCount = batchState.key === filterKey ? batchState.count : MAP_LIST_BATCH_SIZE;
+  const loadMore = () => {
+    setBatchState((prev) => {
+      const base = prev.key === filterKey ? prev.count : MAP_LIST_BATCH_SIZE;
+      return { key: filterKey, count: Math.min(base + MAP_LIST_BATCH_SIZE, places.length) };
+    });
+  };
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+
+  // Автоподгрузка следующей порции при прокрутке списка
+  useEffect(() => {
+    if (collapsed || visibleCount >= places.length) return;
+    const node = sentinelRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setBatchState((prev) => {
+            const base = prev.key === filterKey ? prev.count : MAP_LIST_BATCH_SIZE;
+            return { key: filterKey, count: Math.min(base + MAP_LIST_BATCH_SIZE, places.length) };
+          });
+        }
+      },
+      { rootMargin: '120px' },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [collapsed, visibleCount, places.length, filterKey]);
+
+  const presets = formatPresetLabels({ onRoute: onRouteCount, all: allCount, loading });
+  const visiblePlaces = places.slice(0, visibleCount);
+  const remaining = Math.max(0, places.length - visiblePlaces.length);
+
+  const selectedCategoryValue =
+    !top16Active && activeFilter !== ON_ROUTE_FILTER && activeFilter !== 'all'
+      ? activeFilter
+      : 'all';
+
+  const kuzmichHref = buildKuzmichAreaHref(
+    searchQuery.trim()
+      || (top16Active ? 'Топ-16 маршрутов МЧС' : null)
+      || (selectedCategoryValue !== 'all' ? mapCategoryLabel(selectedCategoryValue) : null),
+  );
+
+  return (
+    <div className="relative hidden lg:flex h-full shrink-0 z-[610]">
+      <aside
+        data-testid="map-desktop-panel"
+        aria-label="Поиск и список мест на карте"
+        className={`h-full flex flex-col bg-[var(--bg-primary)] border-r border-[var(--border)] transition-[width] duration-200 overflow-hidden ${
+          collapsed ? 'w-0 border-r-0' : 'w-[380px]'
+        }`}
+      >
+        {!collapsed && (
+          <>
+            {/* Верх панели: поиск, пресеты, категории, Кузьмич */}
+            <div className="p-3 space-y-2.5 border-b border-[var(--border)] shrink-0">
+              {/* Поиск */}
+              <div className="relative flex items-center">
+                <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3 pointer-events-none" aria-hidden="true" />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => onSearchChange(e.target.value)}
+                  placeholder="Место, вулкан или вопрос Кузьмичу…"
+                  aria-label="Поиск места на карте"
+                  className="w-full min-h-[44px] pl-9 pr-9 rounded-xl border border-[var(--border)] bg-[var(--bg-card)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => onSearchChange('')}
+                    aria-label="Очистить поиск"
+                    className="absolute right-2 p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+
+              {/* 3 быстрых пресета */}
+              <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Быстрые фильтры">
+                <button
+                  type="button"
+                  onClick={() => onSelectPreset('on_route')}
+                  className={`min-h-[40px] px-2 py-1.5 rounded-lg text-xs font-semibold transition-colors truncate tabular-nums border ${
+                    !top16Active && activeFilter === ON_ROUTE_FILTER
+                      ? 'bg-[var(--accent)] text-[var(--on-accent)] border-[var(--accent)]'
+                      : 'bg-[var(--bg-card)] text-[var(--text-primary)] border-[var(--border)] hover:bg-[var(--bg-hover)]'
+                  }`}
+                >
+                  {presets.onRoute}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSelectPreset('all')}
+                  className={`min-h-[40px] px-2 py-1.5 rounded-lg text-xs font-semibold transition-colors truncate tabular-nums border ${
+                    !top16Active && activeFilter === 'all'
+                      ? 'bg-[var(--accent)] text-[var(--on-accent)] border-[var(--accent)]'
+                      : 'bg-[var(--bg-card)] text-[var(--text-primary)] border-[var(--border)] hover:bg-[var(--bg-hover)]'
+                  }`}
+                >
+                  {presets.all}
+                </button>
+                <button
+                  type="button"
+                  data-testid="map-mchs-top16-toggle"
+                  aria-expanded={top16Active}
+                  onClick={() => onSelectPreset('top16')}
+                  className={`min-h-[40px] px-2 py-1.5 rounded-lg text-xs font-semibold transition-colors truncate border ${
+                    top16Active
+                      ? 'bg-[var(--accent)] text-[var(--on-accent)] border-[var(--accent)]'
+                      : 'bg-[var(--bg-card)] text-[var(--text-primary)] border-[var(--border)] hover:bg-[var(--bg-hover)]'
+                  }`}
+                >
+                  {presets.top16}
+                </button>
+              </div>
+
+              {/* Селектор категорий */}
+              <div>
+                <label htmlFor="map-desktop-category" className="sr-only">Категория мест</label>
+                <select
+                  id="map-desktop-category"
+                  value={selectedCategoryValue}
+                  onChange={(e) => onSelectCategory(e.target.value)}
+                  className="w-full min-h-[40px] px-3 rounded-lg border border-[var(--border)] bg-[var(--bg-card)] text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                >
+                  <option value="all">Категория: все</option>
+                  {categoryOptions.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.label} ({loading ? '…' : c.count})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Кнопка «Спросить Кузьмича про этот район» */}
+              <Link
+                href={kuzmichHref}
+                data-testid="kuzmich-area-link"
+                className="flex items-center justify-center gap-2 w-full min-h-[44px] px-3 rounded-xl border border-[var(--accent)] bg-[var(--bg-card)] text-sm font-semibold text-[var(--accent)] no-underline hover:bg-[var(--bg-hover)] transition-colors"
+              >
+                <Sparkles className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Спросить Кузьмича про этот район</span>
+              </Link>
+            </div>
+
+            {/* Прокручиваемый список карточек мест (настоящие <Link href="/places/...">) */}
+            <div className="flex-1 overflow-y-auto p-3 space-y-2" data-testid="map-desktop-places-list">
+              {loading && places.length === 0 ? (
+                <p className="text-sm text-[var(--text-muted)] py-4 text-center">Загружаем места…</p>
+              ) : places.length === 0 ? (
+                <p className="text-sm text-[var(--text-muted)] py-4 text-center">
+                  По этому фильтру мест не найдено. Попробуйте сбросить поиск или выбрать «Все».
+                </p>
+              ) : (
+                <>
+                  {visiblePlaces.map((place) => {
+                    const href = `/places/${place.urlSlug ?? place.id}`;
+                    const isSelected = selectedPlaceId === place.id;
+                    return (
+                      <div
+                        key={place.id}
+                        onMouseEnter={() => onHoverPlace?.(place.id)}
+                        onMouseLeave={() => onHoverPlace?.(null)}
+                        className={`flex items-stretch rounded-xl border bg-[var(--bg-card)] transition-colors ${
+                          isSelected
+                            ? 'border-[var(--accent)] bg-[var(--bg-secondary)]'
+                            : 'border-[var(--border)] hover:border-[var(--accent)]'
+                        }`}
+                      >
+                        <Link
+                          href={href}
+                          prefetch={false}
+                          className="flex-1 min-w-0 px-3 py-2.5 no-underline"
+                        >
+                          <div className="text-sm font-semibold text-[var(--text-primary)] leading-snug truncate">
+                            {place.title}
+                          </div>
+                          <div className="text-xs text-[var(--text-muted)] mt-0.5 truncate">
+                            {mapCategoryLabel(place.locationType)}
+                          </div>
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={() => onFocusPlace(place)}
+                          aria-label={`Показать на карте: ${place.title}`}
+                          title="Показать на карте"
+                          className="w-11 shrink-0 flex items-center justify-center border-l border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--bg-hover)] rounded-r-xl transition-colors"
+                        >
+                          <MapPin className="w-4 h-4" />
+                        </button>
+                      </div>
+                    );
+                  })}
+
+                  {remaining > 0 && (
+                    <div ref={sentinelRef} className="pt-1">
+                      <button
+                        type="button"
+                        onClick={loadMore}
+                        className="w-full min-h-[44px] rounded-xl border border-[var(--border)] bg-[var(--bg-secondary)] text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+                      >
+                        Показать ещё ({Math.min(MAP_LIST_BATCH_SIZE, remaining)} из {remaining})
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+
+            {/* Нижний якорь на SSR-указатель всех мест #map-places-index */}
+            <div className="px-3 py-2.5 border-t border-[var(--border)] bg-[var(--bg-secondary)] shrink-0">
+              <a
+                href={MAP_PLACES_INDEX_ANCHOR}
+                data-testid="map-all-places-anchor"
+                className="flex items-center justify-center w-full min-h-[40px] rounded-lg text-xs font-semibold text-[var(--accent)] no-underline hover:underline"
+              >
+                {formatAllPlacesAnchorLabel(allCount > 0 ? allCount : places.length)}
+              </a>
+            </div>
+          </>
+        )}
+      </aside>
+
+      {/* Сворачивающий ярлык ◀ / ▶ */}
+      <button
+        type="button"
+        data-testid="map-panel-collapse-toggle"
+        onClick={onToggleCollapse}
+        aria-label={collapsed ? 'Развернуть панель мест' : 'Свернуть панель мест'}
+        aria-expanded={!collapsed}
+        className="absolute top-1/2 -translate-y-1/2 -right-8 z-[620] w-8 h-12 min-h-[44px] flex items-center justify-center rounded-r-xl border border-l-0 border-[var(--border)] bg-[var(--bg-card)] text-[var(--text-primary)] shadow-md hover:bg-[var(--bg-hover)] transition-colors"
+      >
+        {collapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
+      </button>
+    </div>
+  );
+}

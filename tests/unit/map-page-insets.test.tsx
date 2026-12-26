@@ -117,7 +117,7 @@ describe('офлайн-/map: плашка и углы — над полосой 
 describe('онлайн-/map, запасная карта: низ рамки над таб-баром, плашка над счётчиком', () => {
   it('bottomInset — высота счётчика «Точек: N» с зазором', async () => {
     render(<MapPageClient />);
-    const counter = (await screen.findByText(/Точек:/)).closest('div.absolute') as HTMLElement;
+    const counter = (await screen.findByTestId('mobile-list-pill')).closest('div.absolute') as HTMLElement;
     expect(counter).toBeTruthy();
     place(counter, { top: 553 - 12 - 36, height: 36 }, 553);
     remeasure();
