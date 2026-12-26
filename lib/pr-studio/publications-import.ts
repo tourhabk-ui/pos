@@ -134,9 +134,11 @@ function dateFromUrl(url: string | null): string | null {
 /** Модерация уже позади или её нет: «прошло модерацию», «без модерации». */
 const MODERATION_PASSED = /(?:без|прош[её]?л\p{L}*|пройден\p{L}*|после|одобрен\p{L}*)\s+модераци|модераци\p{L}*\s+(?:прой|прош|не\s+(?:нуж|треб)|одобр)/iu;
 const MODERATION = /модераци|модерир|ожидает\s+(?:проверки|одобрения\s+площадк)|жд[её]т\s+проверки|заявк\p{L}*\s+(?:отправлен|подан)|(?:отправлен|подан)\p{L}*\s+заявк|(?:pending|under|in)\s+(?:review|moderation)|awaiting\s+(?:review|moderation|approval)/iu;
-const DRAFT = /черновик|(?<!\p{L})draft(?!\p{L})/iu;
-const SCHEDULED = /запланирован|отложенн|по\s+таймеру|(?<!\p{L})выйдет(?!\p{L})|(?<!\p{L})scheduled(?!\p{L})/iu;
-const PUBLISHED = /(?<!не\s)(?<!\p{L})опубликован|(?<!\p{L})published(?!\p{L})|(?<!\p{L})вышл[ао](?!\p{L})/iu;
+// Левая граница слова — захватом, не lookbehind: Safari до 16.4 падает на нём при загрузке модуля.
+const DRAFT = /черновик|(?:^|\P{L})draft(?!\p{L})/iu;
+const SCHEDULED = /запланирован|отложенн|по\s+таймеру|(?:^|\P{L})(?:выйдет|scheduled)(?!\p{L})/iu;
+const PUBLISHED = /(?:^|\P{L})(?:опубликован|(?:published|вышл[ао])(?!\p{L}))/iu;
+const NOT_PUBLISHED = /не\sопубликован/giu;
 const ARCHIVED = /пропущен|не отправлял|бросаем/iu;
 
 /**
@@ -148,7 +150,7 @@ const ARCHIVED = /пропущен|не отправлял|бросаем/iu;
 function statusFrom(about: string, url: string | null, tail: string): PrPublicationStatus {
   if (MODERATION.test(about) && !MODERATION_PASSED.test(about)) return 'moderation';
   if (ARCHIVED.test(tail.trim() ? tail : about)) return 'archived';
-  const published = PUBLISHED.test(about);
+  const published = PUBLISHED.test(about.replace(NOT_PUBLISHED, ' '));
   if (!published && SCHEDULED.test(about)) return 'scheduled';
   if (!published && DRAFT.test(about)) return 'draft';
   return published || url ? 'published' : 'idea';
