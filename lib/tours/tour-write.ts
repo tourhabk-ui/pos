@@ -54,6 +54,9 @@ export const TOUR_PATCH_COLUMNS = [
   'pickup_type', 'pickup_details', 'meeting_point',
   'photos', 'tour_image', 'video_clips',
   'available_slots', 'next_available_date',
+  // Связь с линией карты (#4678). Не в списке содержания: оператор привязывает
+  // маршрут сам, без очереди проверки текста.
+  'route_id',
 ] as const;
 
 export type TourPatchColumn = (typeof TOUR_PATCH_COLUMNS)[number];

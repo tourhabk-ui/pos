@@ -12,6 +12,7 @@ import {
 import { readApiResponse } from '@/lib/http/api-response';
 import { TourModerationStatus, type TourModerationView } from '@/components/tours/TourModerationStatus';
 import MainPlacePicker, { asMainPlaceSource, type MainPlaceValue } from '@/components/operator/Tours/MainPlacePicker';
+import { TourRouteBind } from '@/components/operator/TourRouteBind';
 import TourDateAdd from '@/components/operator/Tours/TourDateAdd';
 import { VEDAR_SEATS_OPERATOR_NOTE, VEDAR_SEATS_OPERATOR_TAG } from '@/lib/tours/seats-origin';
 import TourScheduleKind, { type ScheduleKindValue } from '@/components/operator/Tours/TourScheduleKind';
@@ -72,6 +73,8 @@ interface TourData {
   photo_credits?: { [url: string]: string };
   /** Видит ли тур турист — ответ шлюза каталога. */
   on_storefront?: boolean | null;
+  /** Маршрут карты. NULL — тур на карту линией не попадает. */
+  route_id?: string | null;
   /** Проверка администратором: статус и что ждёт (этап 4 плана готовности, 23.11). */
   moderation?: TourModerationView & { direct?: boolean };
 }
@@ -510,6 +513,8 @@ export default function EditTourClient() {
           {error}
         </div>
       )}
+
+      <TourRouteBind tourId={tour.id} routeId={tour.route_id ?? null} />
 
       {/* Статус и публикация */}
       <section className="bg-[var(--bg-card)] border border-[var(--border)] rounded-xl p-5 space-y-3">

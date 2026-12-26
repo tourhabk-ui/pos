@@ -19,6 +19,7 @@ import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import {
   COMPLETENESS_TOURS_SQL, ANALYTICS_SQL, GUIDES_SQL,
+  OPERATOR_TOUR_MAP_FACTS_SQL, ROUTE_GEOMETRY_BY_IDS_SQL,
 } from '@/lib/operator/screen-queries';
 import {
   OPERATOR_CLIENTS_LIST_SQL, OPERATOR_CLIENTS_COUNT_SQL, OPERATOR_CLIENTS_SUMMARY_SQL, listOperatorClients,
@@ -98,6 +99,13 @@ withPg('экраны оператора на настоящем PostgreSQL', () 
     expect(r.rows).toHaveLength(1);
     expect(r.rows[0]).toMatchObject({ title: 'Тур экранов', is_published: true });
     expect(r.rows[0]).not.toHaveProperty('transportation');
+  });
+
+  it('готовность к карте: запрос туров исполняется, тур без route_id виден', async () => {
+    const r = await pool.query(OPERATOR_TOUR_MAP_FACTS_SQL, [operatorId]);
+    expect(r.rows).toEqual([expect.objectContaining({ title: 'Тур экранов', route_id: null })]);
+    const lines = await pool.query(ROUTE_GEOMETRY_BY_IDS_SQL, [[]]);
+    expect(lines.rows).toEqual([]);
   });
 
   it('«Клиенты» на CRM: сумма, сегмент и итоги считаются по привязанным броням', async () => {

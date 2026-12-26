@@ -20,6 +20,9 @@ import { requireTeamPermission } from '@/lib/operators/team-access';
 import { MainPlaceRejected } from '@/lib/tours/main-place';
 import { TourQuotaReached } from '@/lib/operators/cabinet-quotas';
 import { zodErrorMessage } from '@/lib/api/zod-errors';
+import { query } from '@/lib/database';
+import { loadOperatorTourMapReadiness } from '@/lib/operator/screen-queries';
+import { buildTourMapReport, type TourMapReadiness } from '@/lib/routes/route-card-status';
 
 export async function GET(request: NextRequest) {
   try {
@@ -44,12 +47,25 @@ export async function GET(request: NextRequest) {
     // «не прочитано», а не «проверки нет»; сам список от этого не падает.
     const ids = data.rows.map((r) => String(r.id));
     const edits = await loadOwnTourEdits(ids, new Map());
+
+    // Какие туры не попадут на карту (#4678). Отказ этой проверки не роняет
+    // список: исход «не смогли проверить», а не «маршрута нет».
+    const loaded = await loadOperatorTourMapReadiness(operator_id, query);
+    const { report, byTourId } = buildTourMapReport(
+      loaded.ok ? loaded.facts : null,
+      loaded.ok ? loaded.lines : null,
+      data.total,
+    );
+    const readinessOf = (id: string): TourMapReadiness => byTourId.get(id) ?? 'unknown';
+
     return NextResponse.json({
       success: true,
       data: data.rows.map((r) => ({
         ...r,
         review: edits === null ? 'unknown' as const : tourReviewMark(edits.get(String(r.id))),
+        map_readiness: readinessOf(String(r.id)),
       })),
+      map_readiness: report,
       pagination: {
         total: data.total,
         limit: data.limit,

@@ -31,12 +31,13 @@ import { loadOwnTourEdits } from '@/lib/tours/moderation-store';
 import { loadPlaceNames } from '@/lib/tours/moderation-read';
 import { tourModerationState } from '@/lib/tours/moderation';
 import { editorClips, photoCreditsOf, writePhotoCredits } from '@/lib/tours/editor-media';
-import { transaction } from '@/lib/database';
+import { query, transaction } from '@/lib/database';
 import { pingTourChanged } from '@/lib/seo/indexnow';
 import { getOperatorPartnerId } from '@/lib/auth/operator-helpers';
 import { requireTeamPermission } from '@/lib/operators/team-access';
 import { changesTourPrice } from '@/lib/operators/team-money';
 import { zodErrorMessage } from '@/lib/api/zod-errors';
+import { visibleRouteExists } from '@/lib/operator/screen-queries';
 
 export const dynamic = 'force-dynamic';
 
@@ -161,6 +162,18 @@ export async function PATCH(
     // Подпись снимков — не колонка тура: она уходит в карту авторов
     // владельца тура (partners.gallery_credits), как у формы гида.
     const { photo_credit: photoCredit, ...input } = UpdateTourSchema.parse(body);
+
+    // Привязка маршрута — только к видимому. Отказ проверки не превращаем
+    // в «такого маршрута нет» (§4.0).
+    if (typeof input.route_id === 'string') {
+      const exists = await visibleRouteExists(input.route_id, query);
+      if (exists === 'unknown') {
+        return NextResponse.json({ error: 'Не смогли проверить маршрут, попробуйте позже' }, { status: 503 });
+      }
+      if (exists === 'no') {
+        return NextResponse.json({ error: 'Такого маршрута нет или он скрыт. Выберите маршрут из списка.' }, { status: 400 });
+      }
+    }
 
     // Вид места и активности: сохранённое у тура проходит как было (туры из
     // миграций несут jeep_safari, snowmobile, sightseeing…), новое — только из

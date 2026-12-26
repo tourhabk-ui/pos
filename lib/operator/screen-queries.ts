@@ -1,5 +1,5 @@
 /**
- * SQL четырёх экранов кабинета оператора — в одном месте, чтобы его
+ * SQL экранов кабинета оператора — в одном месте, чтобы его
  * можно было ПРОГНАТЬ на настоящем PostgreSQL.
  *
  * Прогулка оператором 10.09 (#1794): «Полнота туров», «Клиенты»,
@@ -14,6 +14,12 @@
  */
 
 import { publicTourSql } from '@/lib/tours/public-visibility';
+import {
+  geometryHasLine,
+  logTourMapReadinessFailure,
+  TOUR_MAP_READINESS_CHECK,
+  type OperatorTourMapFact,
+} from '@/lib/routes/route-card-status';
 
 // ─── Полнота туров ────────────────────────────────────────────────────────────
 
@@ -155,4 +161,142 @@ export const GUIDES_SQL = `
 export function logScreenQueryFailure(screen: string, error: unknown): void {
   const e = error as { code?: string; message?: string } | null;
   console.error(`[operator/${screen}] запрос не выполнен:`, `sqlstate=${e?.code ?? 'нет'}`, e?.message ?? String(error));
+}
+
+// ─── Попадёт ли тур на карту (#4678) ─────────────────────────────────────────
+
+/**
+ * Все неудалённые туры оператора: id, название, привязка маршрута.
+ * `$1` — partners.id. Геометрию сюда не тащим: линия живёт во вьюхе карты.
+ */
+export const OPERATOR_TOUR_MAP_FACTS_SQL = `
+  SELECT ot.id::text AS tour_id, ot.title, ot.route_id::text AS route_id
+  FROM operator_tours ot
+  WHERE ot.operator_id = $1 AND ot.deleted_at IS NULL
+  ORDER BY ot.created_at DESC`;
+
+/**
+ * Линия маршрутов, которые оператор уже привязал.
+ * `$1` — uuid[]. Колонки — те, что есть у v_kamchatka_routes_api (миграция 787).
+ * Скрытый маршрут во вьюху не входит: для карты его нет.
+ */
+export const ROUTE_GEOMETRY_BY_IDS_SQL = `
+  SELECT id, geometry
+  FROM v_kamchatka_routes_api
+  WHERE id = ANY($1::uuid[])`;
+
+/**
+ * Тот же вопрос к мастер-таблице, если вьюха на проде другой формы
+ * (аудит 28.07: в живом представлении не было id и geometry; сторож
+ * route-view-shape). Фильтр видимости — тот же, что у вьюхи: скрытый
+ * маршрут наружу не выходит. Читается только после отказа вьюхи, и отказ
+ * вьюхи пишется в лог — запасной путь его не глушит.
+ */
+export const ROUTE_GEOMETRY_FALLBACK_SQL = `
+  SELECT id, geometry
+  FROM kamchatka_routes
+  WHERE id = ANY($1::uuid[])
+    AND (is_visible = TRUE OR is_visible IS NULL)`;
+
+/** `$1` — id маршрута. Есть ли он среди видимых: привязка пишет только такой. */
+export const VISIBLE_ROUTE_EXISTS_SQL = `
+  SELECT id
+  FROM kamchatka_routes
+  WHERE id = $1
+    AND (is_visible = TRUE OR is_visible IS NULL)`;
+
+export type SqlRows = (sql: string, params: unknown[]) => Promise<{ rows: unknown[] }>;
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function asTourFact(row: unknown): OperatorTourMapFact | null {
+  if (!row || typeof row !== 'object') return null;
+  const r = row as { tour_id?: unknown; title?: unknown; route_id?: unknown };
+  const tourId = typeof r.tour_id === 'string' || typeof r.tour_id === 'number' ? String(r.tour_id) : '';
+  if (tourId.length === 0) return null;
+  const routeId = typeof r.route_id === 'string' && r.route_id.length > 0 ? r.route_id : null;
+  return {
+    tour_id: tourId,
+    title: typeof r.title === 'string' ? r.title : null,
+    route_id: routeId,
+  };
+}
+
+function lineMapFrom(rows: unknown[]): Map<string, boolean> {
+  const lines = new Map<string, boolean>();
+  for (const row of rows) {
+    if (!row || typeof row !== 'object') continue;
+    const r = row as { id?: unknown; geometry?: unknown };
+    if (typeof r.id !== 'string' || r.id.length === 0) continue;
+    lines.set(r.id, geometryHasLine(r.geometry));
+  }
+  return lines;
+}
+
+export type TourMapLoad =
+  /** Список туров не прочитался: ни одного «нет маршрута» из этого ответа. */
+  | { ok: false }
+  /**
+   * Туры прочитаны. `lines === null` — геометрию не прочитали: у тура с
+   * route_id исход `unknown`, а не «без линии».
+   */
+  | { ok: true; facts: OperatorTourMapFact[]; lines: Map<string, boolean> | null };
+
+/**
+ * Факты для сводки «какие туры не попадут на карту».
+ * Не бросает: отказ — `ok: false` или `lines: null`, и в лог имя проверки
+ * с SQLSTATE. Два запроса идут по одному, не параллельно на одном соединении.
+ */
+export async function loadOperatorTourMapReadiness(operatorId: string, query: SqlRows): Promise<TourMapLoad> {
+  let facts: OperatorTourMapFact[];
+  try {
+    const result = await query(OPERATOR_TOUR_MAP_FACTS_SQL, [operatorId]);
+    facts = [];
+    for (const row of result.rows) {
+      const fact = asTourFact(row);
+      if (fact) facts.push(fact);
+    }
+  } catch (error) {
+    logScreenQueryFailure(TOUR_MAP_READINESS_CHECK, error);
+    logTourMapReadinessFailure(error);
+    return { ok: false };
+  }
+
+  const routeIds = [...new Set(
+    facts
+      .map((f) => f.route_id)
+      .filter((id): id is string => id != null && UUID_RE.test(id)),
+  )];
+  if (routeIds.length === 0) return { ok: true, facts, lines: new Map() };
+
+  try {
+    const result = await query(ROUTE_GEOMETRY_BY_IDS_SQL, [routeIds]);
+    return { ok: true, facts, lines: lineMapFrom(result.rows) };
+  } catch (error) {
+    logScreenQueryFailure(TOUR_MAP_READINESS_CHECK, error);
+    logTourMapReadinessFailure(error);
+  }
+
+  try {
+    const result = await query(ROUTE_GEOMETRY_FALLBACK_SQL, [routeIds]);
+    return { ok: true, facts, lines: lineMapFrom(result.rows) };
+  } catch (error) {
+    logScreenQueryFailure(TOUR_MAP_READINESS_CHECK, error);
+    logTourMapReadinessFailure(error);
+    return { ok: true, facts, lines: null };
+  }
+}
+
+/** Маршрут можно привязать: он есть и не скрыт. Отказ запроса — не «такого нет». */
+export async function visibleRouteExists(
+  routeId: string,
+  query: SqlRows,
+): Promise<'yes' | 'no' | 'unknown'> {
+  try {
+    const result = await query(VISIBLE_ROUTE_EXISTS_SQL, [routeId]);
+    return result.rows.length > 0 ? 'yes' : 'no';
+  } catch (error) {
+    logScreenQueryFailure('tour-route-bind', error);
+    return 'unknown';
+  }
 }

@@ -141,6 +141,9 @@ export const UpdateTourSchema = TourFieldsSchema.partial().extend({
   photos:              z.array(PhotoAddress).max(20).optional(),
   tour_image:          PhotoAddress.nullable().optional(),
   agent_route_id:      z.string().uuid().nullable().optional(),
+  // Привязка к маршруту карты (#4678). null — снять. Пишется сразу, не через
+  // проверку содержания: это связь «тур → линия», не текст витрины.
+  route_id:            z.string().uuid().nullable().optional(),
   latitude:            z.number().min(-90).max(90).nullable().optional(),
   longitude:           z.number().min(-180).max(180).nullable().optional(),
   available_slots:     z.number().int().min(0).nullable().optional(),

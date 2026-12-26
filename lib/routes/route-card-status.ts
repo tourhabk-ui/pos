@@ -127,3 +127,212 @@ export function routePlaceAlerts<T extends { isOpen: boolean; message: string | 
     }))
     .filter((a) => !a.isOpen || a.message !== null || a.activeAlerts.length > 0);
 }
+
+/**
+ * Попадёт ли тур оператора на карту линией маршрута (#4678).
+ *
+ * Четыре исхода, не три: «на карте», «маршрут без линии», «нет маршрута»,
+ * «не смогли проверить». Четвёртый не равен третьему: отказ запроса — не
+ * «маршрута нет» (§4.0). Линия любого рода (трек, набросок, импорт) — уже
+ * «на карте»: турист видит черту. Пустая геометрия и маршрут, которого нет
+ * в выдаче карты, — «без линии».
+ *
+ * Производитель — GET /api/hub/operator/tours. Потребитель — список туров
+ * кабинета. Сторож — tests/unit/tour-map-readiness.test.ts.
+ */
+export type TourMapReadiness = 'on_map' | 'route_without_line' | 'no_route' | 'unknown';
+
+export const TOUR_MAP_READINESS_CHECK = 'tour-map-readiness';
+
+/** Слова оператору. Английский код исхода на экран не выходит. */
+export const TOUR_MAP_READINESS_LABELS: Record<Exclude<TourMapReadiness, 'on_map'>, string> = {
+  no_route: 'Нет маршрута',
+  route_without_line: 'Маршрут без линии',
+  unknown: 'Не смогли проверить',
+};
+
+export interface TourMapReadinessCounts {
+  on_map: number;
+  route_without_line: number;
+  no_route: number;
+  unknown: number;
+}
+
+export interface TourMapProblem {
+  tour_id: string;
+  title: string | null;
+  readiness: Exclude<TourMapReadiness, 'on_map'>;
+  href: string;
+}
+
+export interface TourMapReadinessReport extends TourMapReadinessCounts {
+  /** false — запрос фактов не выполнился: цифры «без маршрута» выдумывать нельзя. */
+  checked: boolean;
+  problems: TourMapProblem[];
+}
+
+export interface OperatorTourMapFact {
+  tour_id: string;
+  title: string | null;
+  route_id: string | null;
+}
+
+const EMPTY_COUNTS = (): TourMapReadinessCounts => ({
+  on_map: 0,
+  route_without_line: 0,
+  no_route: 0,
+  unknown: 0,
+});
+
+/** Куда вести оператора, чтобы привязать маршрут. Якорь — секция на странице тура. */
+export function tourRouteBindHref(tourId: string): string {
+  return `/hub/operator/tours/${encodeURIComponent(tourId)}#route`;
+}
+
+function isLngLat(point: unknown): boolean {
+  return Array.isArray(point)
+    && point.length >= 2
+    && typeof point[0] === 'number'
+    && typeof point[1] === 'number'
+    && Number.isFinite(point[0])
+    && Number.isFinite(point[1]);
+}
+
+function lineOf(coords: unknown): boolean {
+  return Array.isArray(coords) && coords.length >= 2 && coords.every(isLngLat);
+}
+
+/**
+ * Есть ли в геометрии черта, которую карта может нарисовать.
+ * Меньше двух точек — линии нет (`trackLine` вернёт null). Не объект и не
+ * LineString/MultiLineString — тоже нет: пустой jsonb не становится «на карте».
+ */
+export function geometryHasLine(geometry: unknown): boolean {
+  if (geometry == null) return false;
+  if (typeof geometry === 'string') {
+    const trimmed = geometry.trim();
+    if (!trimmed) return false;
+    try {
+      return geometryHasLine(JSON.parse(trimmed) as unknown);
+    } catch {
+      return false;
+    }
+  }
+  if (typeof geometry !== 'object' || Array.isArray(geometry)) return false;
+  const g = geometry as { type?: unknown; coordinates?: unknown; geometry?: unknown; geometries?: unknown };
+  if (g.type === 'Feature') return geometryHasLine(g.geometry);
+  if (g.type === 'GeometryCollection' && Array.isArray(g.geometries)) {
+    return g.geometries.some((child) => geometryHasLine(child));
+  }
+  if (g.type === 'LineString') return lineOf(g.coordinates);
+  if (g.type === 'MultiLineString' && Array.isArray(g.coordinates)) {
+    return g.coordinates.some((ring) => lineOf(ring));
+  }
+  return false;
+}
+
+/**
+ * Исход одного тура по уже прочитанным фактам.
+ * `line` — null, когда геометрию не прочитали: у тура с маршрутом это
+ * «не смогли проверить», а не «без линии».
+ */
+export function classifyTourMapReadiness(
+  fact: { route_id: string | null },
+  line: boolean | null,
+): TourMapReadiness {
+  if (fact.route_id == null || fact.route_id === '') return 'no_route';
+  if (line == null) return 'unknown';
+  return line ? 'on_map' : 'route_without_line';
+}
+
+/** Отказ проверки — в лог с именем и SQLSTATE. Пустой catch здесь запрещён. */
+export function logTourMapReadinessFailure(error: unknown): void {
+  const code = error && typeof error === 'object' && 'code' in error && typeof (error as { code?: unknown }).code === 'string'
+    ? (error as { code: string }).code
+    : 'нет';
+  const message = error instanceof Error ? error.message : String(error);
+  console.error(`[${TOUR_MAP_READINESS_CHECK}] не выполнился: sqlstate=${code}`, message);
+}
+
+/**
+ * Один маршрут: есть ли линия на карте.
+ * `$1` — id маршрута. Ошибка запроса — `unknown`, не `no_route`.
+ * Нет строки во вьюхе — маршрут на карту не выходит (`route_without_line`).
+ */
+export const TOUR_MAP_READINESS_SQL = `
+  SELECT id, geometry
+  FROM v_kamchatka_routes_api
+  WHERE id = $1
+`;
+
+type Lookup = (sql: string, params: unknown[]) => Promise<{ rows: unknown[] }>;
+
+export async function tourMapReadiness(
+  routeId: string | null | undefined,
+  lookup: Lookup,
+): Promise<TourMapReadiness> {
+  if (routeId == null || routeId === '') return 'no_route';
+  try {
+    const result = await lookup(TOUR_MAP_READINESS_SQL, [routeId]);
+    const row = result.rows[0];
+    if (!row || typeof row !== 'object') return 'route_without_line';
+    const geometry = (row as { geometry?: unknown }).geometry;
+    return geometryHasLine(geometry) ? 'on_map' : 'route_without_line';
+  } catch (error) {
+    logTourMapReadinessFailure(error);
+    return 'unknown';
+  }
+}
+
+function problemOf(fact: OperatorTourMapFact, readiness: Exclude<TourMapReadiness, 'on_map'>): TourMapProblem {
+  return {
+    tour_id: fact.tour_id,
+    title: fact.title,
+    readiness,
+    href: tourRouteBindHref(fact.tour_id),
+  };
+}
+
+/**
+ * Сводка по всем турам оператора. Сумма четырёх исходов равна `total`
+ * (число туров в списке). Недостачу не записываем как «нет маршрута» —
+ * это `unknown`. Лишние строки фактов не выкидываем: они уже прочитаны.
+ */
+export function buildTourMapReport(
+  facts: readonly OperatorTourMapFact[] | null,
+  lineByRouteId: ReadonlyMap<string, boolean> | null,
+  total: number,
+): { report: TourMapReadinessReport; byTourId: Map<string, TourMapReadiness> } {
+  const byTourId = new Map<string, TourMapReadiness>();
+  if (facts == null) {
+    const counts = EMPTY_COUNTS();
+    counts.unknown = total;
+    return {
+      report: { ...counts, checked: false, problems: [] },
+      byTourId,
+    };
+  }
+
+  const counts = EMPTY_COUNTS();
+  const problems: TourMapProblem[] = [];
+  for (const fact of facts) {
+    const line = fact.route_id == null
+      ? false
+      : (lineByRouteId == null ? null : (lineByRouteId.get(fact.route_id) ?? false));
+    const readiness = classifyTourMapReadiness(fact, fact.route_id == null ? false : line);
+    counts[readiness] += 1;
+    byTourId.set(fact.tour_id, readiness);
+    if (readiness !== 'on_map') problems.push(problemOf(fact, readiness));
+  }
+  const seen = facts.length;
+  if (total > seen) counts.unknown += total - seen;
+  return {
+    report: { ...counts, checked: true, problems },
+    byTourId,
+  };
+}
+
+/** Сколько туров в четырёх исходах. Сторож сверяет это с числом туров оператора. */
+export function tourMapReadinessSum(counts: TourMapReadinessCounts): number {
+  return counts.on_map + counts.route_without_line + counts.no_route + counts.unknown;
+}

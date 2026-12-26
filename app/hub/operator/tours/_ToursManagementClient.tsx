@@ -11,7 +11,9 @@ import {
 } from 'lucide-react';
 import { storefrontState } from '@/lib/tours/public-visibility';
 import { StorefrontBadge } from '@/components/operator/StorefrontBadge';
+import { TourMapReadinessBadge, TourMapReadinessSummary } from '@/components/operator/TourMapReadiness';
 import { TOUR_REVIEW_LABELS, type TourReviewMark } from '@/lib/tours/moderation';
+import type { TourMapReadiness, TourMapReadinessReport } from '@/lib/routes/route-card-status';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -30,6 +32,8 @@ interface Tour {
   on_storefront: boolean;
   /** Проверка администратором: ждёт, возвращён или «не прочитано»; нет метки — проверки нет. */
   review?: TourReviewMark | null;
+  /** Попадёт ли тур на карту линией маршрута. Нет поля — проверку не показываем. */
+  map_readiness?: TourMapReadiness;
   tour_image: string | null;
   photos: string[] | null;
   rating: string | null;
@@ -79,6 +83,7 @@ const LIMIT = 20;
 export default function ToursManagementClient() {
   const [tours, setTours]     = useState<Tour[]>([]);
   const [total, setTotal]     = useState(0);
+  const [mapReadiness, setMapReadiness] = useState<TourMapReadinessReport | null>(null);
   const [page, setPage]       = useState(1);
   const [loading, setLoading] = useState(true);
   const [toggling, setToggling] = useState<string | null>(null);
@@ -183,10 +188,16 @@ export default function ToursManagementClient() {
         offset: String((page - 1) * LIMIT),
       });
       const res = await fetch(`/api/hub/operator/tours?${params}`);
-      const data = await res.json() as { success: boolean; data: Tour[]; pagination: { total: number } };
+      const data = await res.json() as {
+        success: boolean;
+        data: Tour[];
+        pagination: { total: number };
+        map_readiness?: TourMapReadinessReport;
+      };
       if (data.success) {
         setTours(data.data);
         setTotal(data.pagination.total);
+        setMapReadiness(data.map_readiness ?? null);
       }
     } catch { /* non-fatal */ }
     finally { setLoading(false); }
@@ -253,6 +264,8 @@ export default function ToursManagementClient() {
           </Link>
         </div>
       </div>
+
+      <TourMapReadinessSummary report={mapReadiness} />
 
       {/* List */}
       {loading ? (
@@ -337,6 +350,7 @@ export default function ToursManagementClient() {
                         </span>
                       )}
                       <StorefrontBadge state={state} />
+                      <TourMapReadinessBadge readiness={tour.map_readiness} tourId={tour.id} />
                     </div>
                   </div>
 
