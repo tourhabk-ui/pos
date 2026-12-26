@@ -41,6 +41,21 @@ export async function crawlHits(urls: readonly string[]): Promise<CrawlRow[]> {
   });
 }
 
+/** Что ИИ-роботы открывали чаще всего: только страницы — без API, служебных адресов и файлов. */
+export async function topCrawled(limit = 10): Promise<CrawlRow[]> {
+  const { rows } = await pool.query<{ path: string; hits_7d: number; hits_30d: number }>(
+    `SELECT path,
+            COALESCE(SUM(hits) FILTER (WHERE day > ${TODAY} - 7), 0)::int AS hits_7d,
+            SUM(hits)::int AS hits_30d
+       FROM ai_crawler_hits_daily
+      WHERE day > ${TODAY} - $1::int AND ${SERVED}
+        AND path NOT LIKE '/api/%' AND path NOT LIKE '/.well-known/%' AND path !~ '[.][a-z0-9]+$'
+      GROUP BY path ORDER BY hits_30d DESC, path LIMIT $2`,
+    [CRAWL_WINDOW_DAYS, limit],
+  );
+  return rows.map((r) => ({ url: SITE_ORIGIN + r.path, hits_7d: r.hits_7d, hits_30d: r.hits_30d }));
+}
+
 /** Открыл ли ИИ-робот страницу в день `since` (ГГГГ-ММ-ДД) или позже. */
 export async function crawledSince(url: string, since: string): Promise<boolean> {
   const { rows } = await pool.query(

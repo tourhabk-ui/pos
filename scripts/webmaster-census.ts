@@ -40,7 +40,10 @@ async function main(): Promise<number> {
     sleep,
   );
   const today = kamchatkaToday();
-  const census = await webmasterCensus({ env, fetcher, today, days, topQueries: top });
+  const census = await webmasterCensus({
+    env, fetcher, today, days, topQueries: top,
+    loadPage: (url) => fetch(url, { redirect: 'manual', headers: { 'User-Agent': 'VedarSeoCensus/1.0' }, signal: AbortSignal.timeout(20_000) }),
+  });
 
   const lines = censusDigest(census, { topQueries: top, examples: 5 });
   const text = lines.join('\n');

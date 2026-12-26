@@ -5,7 +5,7 @@
 import { pool } from '@/lib/db-pool';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import { PROBE_PARAMS, probeCallSql } from '@/lib/mcp/probe-clients';
-import { crawlHits, crawlJournalDays, measurementPageUrls, priorityCrawlUrls, CRAWL_WINDOW_DAYS } from './crawl';
+import { crawlHits, crawlJournalDays, measurementPageUrls, priorityCrawlUrls, CRAWL_WINDOW_DAYS, topCrawled } from './crawl';
 import { listTasks } from './store';
 import type { Block, MeasurementRow, SeoGeoOverview, UtmRow } from './types';
 
@@ -58,7 +58,7 @@ export async function loadSeoGeoOverview(): Promise<SeoGeoOverview> {
         tasks.rows.map((r) => r.target_url),
         measurementPageUrls(recent.rows.map((r) => r.items)),
       );
-      return { journal_days: await crawlJournalDays(), window_days: CRAWL_WINDOW_DAYS, pages: await crawlHits(urls) };
+      return { journal_days: await crawlJournalDays(), window_days: CRAWL_WINDOW_DAYS, pages: await crawlHits(urls), top: await topCrawled() };
     }),
     block('внешние вызовы MCP', async () => {
       const { rows } = await pool.query<{ n: number }>(

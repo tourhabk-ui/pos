@@ -6,7 +6,7 @@
  * сам; «не измерено» никогда не показывается нулём (§4.0).
  */
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import type { Block, SeoGeoOverview } from '@/lib/seo-geo/types';
+import type { Block, CrawlRow, SeoGeoOverview } from '@/lib/seo-geo/types';
 import MeasurementLog from './_MeasurementLog';
 import TaskQueue from './_TaskQueue';
 import { num, shortUrl } from './_words';
@@ -27,6 +27,17 @@ function BlockView<T>({ block, children }: { block: Block<T>; children: (data: T
 }
 
 const Empty = ({ children }: { children: ReactNode }) => <p className="ds-card p-4 text-sm text-[var(--text-secondary)]">{children}</p>;
+
+const CrawlList = ({ rows }: { rows: CrawlRow[] }) => (
+  <ul className="space-y-2">
+    {rows.map((p) => (
+      <li key={p.url} className="ds-card p-4 text-sm">
+        <a href={p.url} className="font-semibold break-words text-[var(--ocean)] underline">{shortUrl(p.url)}</a>
+        <span className="block tabular-nums text-[var(--text-secondary)]">ИИ-роботы открывали: {num(p.hits_7d)} за 7 дней, {num(p.hits_30d)} за 30</span>
+      </li>
+    ))}
+  </ul>
+);
 
 export default function SeoGeoClient() {
   const [data, setData] = useState<SeoGeoOverview | null>(null);
@@ -101,16 +112,10 @@ export default function SeoGeoClient() {
                           : `Журнал обхода ведётся ${c.journal_days} дн. из ${c.window_days}: ноль заходов пока не значит, что страницу не открывают.`}
                       </Empty>
                     )}
-                    {c.pages.length === 0 ? <Empty>Приоритетных страниц нет: они берутся из открытых задач.</Empty> : (
-                      <ul className="space-y-2">
-                        {c.pages.map((p) => (
-                          <li key={p.url} className="ds-card p-4 text-sm">
-                            <a href={p.url} className="font-semibold break-words text-[var(--ocean)] underline">{shortUrl(p.url)}</a>
-                            <span className="block tabular-nums text-[var(--text-secondary)]">ИИ-роботы открывали: {num(p.hits_7d)} за 7 дней, {num(p.hits_30d)} за 30</span>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
+                    <h3 className="text-sm font-semibold">Приоритетные страницы</h3>
+                    {c.pages.length === 0 ? <Empty>Приоритетных страниц нет.</Empty> : <CrawlList rows={c.pages} />}
+                    <h3 className="text-sm font-semibold">Что ИИ-роботы открывают чаще всего</h3>
+                    {c.top.length === 0 ? <Empty>Страниц в журнале обхода за 30 дней нет.</Empty> : <CrawlList rows={c.top} />}
                   </>
                 );
               }}

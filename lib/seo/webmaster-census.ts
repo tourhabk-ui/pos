@@ -17,6 +17,9 @@
  * выдаётся за «пусто».
  */
 
+import { checkShows, type ShowsCheck } from './webmaster-shows';
+import { notInSearch, type NotInSearch, type PageLoader } from './webmaster-excluded';
+
 export const WEBMASTER_API = 'https://api.webmaster.yandex.net/v4';
 export const SITE_HOST = 'vedarai.ru';
 
@@ -296,6 +299,10 @@ export interface CensusResult {
   /** Строки по запросам и по страницам из аналитики запросов — для журнала замеров. */
   analytics_queries?: Section<AnalyticsList>;
   analytics_pages?: Section<AnalyticsList>;
+  /** Загруженные роботом страницы, которых нет в поиске; читается, только когда дан `loadPage`. */
+  not_in_search?: Section<NotInSearch>;
+  /** Показы тремя методами, по каждой нашей версии сайта; читается, только когда дан `loadPage`. */
+  shows?: ShowsCheck[];
 }
 
 /**
@@ -308,6 +315,8 @@ export async function webmasterCensus(opts: {
   today: string;
   days: number;
   topQueries: number;
+  /** Чем открывать страницы сайта. Дан — перепись разбирает, почему страниц нет в поиске. */
+  loadPage?: PageLoader;
 }): Promise<CensusResult> {
   const { candidates, yandex_names } = tokenCandidates(opts.env);
   const tried: Array<{ name: string; result: string }> = [];
@@ -336,10 +345,12 @@ export async function webmasterCensus(opts: {
 
   const u = `/user/${userId}`;
   let hostId: string | null = null;
+  let versions: ApiHost[] = [];
   result.hosts = await section(async () => {
     const body = await call(opts.fetcher, token!, `${u}/hosts`) as { hosts?: ApiHost[] };
     const hosts = body.hosts ?? [];
     const ours = hosts.filter((h) => new RegExp(`(^|//|:)(www\\.)?${SITE_HOST.replace('.', '\\.')}(:|/|$)`).test(h.ascii_host_url));
+    versions = ours;
     const site = pickOurHost(ours);
     hostId = site?.host_id ?? null;
     return {
@@ -385,8 +396,17 @@ export async function webmasterCensus(opts: {
     section(() => queryAnalyticsList(opts.fetcher, token!, h, 'QUERY')),
     section(() => queryAnalyticsList(opts.fetcher, token!, h, 'URL')),
   ]);
-  return {
+  const measured = {
     ...result, summary, queries, in_search: inSearch, excluded,
     history, analytics_queries: analyticsQueries, analytics_pages: analyticsPages,
   };
+  if (!opts.loadPage) return measured;
+  const load = opts.loadPage;
+  const absent = await section(() => notInSearch((path) => call(opts.fetcher, token!, path), h, load));
+  const shows = await checkShows(
+    (path, body) => call(opts.fetcher, token!, path, body),
+    versions.map((v) => ({ url: v.ascii_host_url, path: `${u}/hosts/${encodeURIComponent(v.host_id)}` })),
+    { from: from.toISOString(), to: `${opts.today}T00:00:00.000Z` },
+  );
+  return { ...measured, not_in_search: absent, shows };
 }

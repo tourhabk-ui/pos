@@ -183,6 +183,10 @@ withPg('рабочее место Сыщика', () => {
 
   it('экран: все блоки читаются; UTM — визиты людей, а не просмотры', async () => {
     await pool.query(
+      `INSERT INTO ai_crawler_hits_daily (day, ua_family, path, status_code, hits)
+       VALUES ($1::date, 'GPTBot', '/fish', 200, 9), ($1::date, 'ClaudeBot', '/fish', 200, 3), ($1::date, 'GPTBot', '/moved', 301, 50),
+              ($1::date, 'GPTBot', '/api/mcp', 200, 50), ($1::date, 'GPTBot', '/robots.txt', 200, 50), ($1::date, 'GPTBot', '/.well-known/agent-card', 200, 50)`, [day(0)]);
+    await pool.query(
       `INSERT INTO page_views (path, visitor_hash, session_id, is_bot, is_self, utm_source, utm_medium, target_step)
        VALUES ('/a', 'h', 's1', false, false, 'telegram', 'post', NULL), ('/b', 'h', 's1', false, false, 'telegram', 'post', 'tour'),
               ('/a', 'h', 's2', true, false, 'telegram', 'post', NULL), ('/a', 'h', 's3', false, true, 'telegram', 'post', NULL)`);
@@ -191,6 +195,9 @@ withPg('рабочее место Сыщика', () => {
     expect(Object.fromEntries(Object.entries(d).map(([k, v]) => [k, v.ok]))).toEqual({ tasks: true, measurements: true, utm: true, crawl: true, mcp: true });
     expect(d.utm.data).toEqual([{ utm_source: 'telegram', utm_medium: 'post', utm_campaign: null, visits: 1, target_visits: 1 }]);
     expect(d.crawl.data).toMatchObject({ journal_days: 41, pages: expect.arrayContaining([{ url: 'https://vedarai.ru/safety', hits_7d: 1, hits_30d: 1 }]) });
+    const top = (d.crawl.data as { top: Array<{ url: string; hits_30d: number }> }).top;
+    expect(top[0]).toEqual({ url: 'https://vedarai.ru/fish', hits_7d: 12, hits_30d: 12 });
+    expect(top.map((t) => t.url).filter((u) => /api|robots|well-known|moved/.test(u))).toEqual([]);
     const raw = await read(await r.measurements.GET(req('/measurements?id=1')));
     expect((raw.body.data!.items as { answers: unknown[] }).answers).toHaveLength(2);
     expect((await r.measurements.GET(req('/measurements?id=999999'))).status).toBe(404);
