@@ -52,7 +52,7 @@ import { addUsage, currentAgentId } from '@/lib/ai/usage-context';
 import { usageSinkEnabled, sendUsageToProd } from '@/lib/ai/usage-sink';
 import { parseProviderUsage, TOOLS_LOOP_AGENT_ID, type ParsedUsage } from '@/lib/ai/provider-usage';
 import { inputEquivalentTokens, isDirectDeepSeekLogKey } from '@/lib/ai/cache-pricing';
-import { pickBestModel, pickBestFlagship, classifyModels } from '@/lib/ai/model-resolver';
+import { pickBestModel, pickBestFlagship, classifyModels, pickBestGrokModel } from '@/lib/ai/model-resolver';
 import { runPlace, keyReport, type RunPlace, type KeyReport } from '@/lib/ai/key-identity';
 import { openRouterAttribution } from '@/lib/ai/attribution';
 import { isFreeQuotaExhausted, markFreeQuotaExhausted, isMarkedExhausted, exhaustedModels, freeQuotaSiblings, firstUnexhausted } from '@/lib/ai/qwen-free-quota';
@@ -1012,6 +1012,12 @@ export interface OpenRouterModelOptions {
   /** JSON Schema for structured outputs (supported by GPT-4.1, Gemini 2.5, etc.) */
   jsonSchema?: { name: string; strict?: boolean; schema: Record<string, unknown> };
   /**
+   * Усилие рассуждения (reasoning.effort). Нужно рассуждающим моделям,
+   * у которых рассуждение обязательное (Grok 4.7: default high): на low
+   * потолок max_tokens остаётся ответу, а не уходит в рассуждение.
+   */
+  reasoningEffort?: 'low' | 'medium' | 'high';
+  /**
    * Зовётся, когда модель НЕ ответила, и называет причину.
    *
    * Функция отдаёт `null` на четыре разных события: провайдер отказал по HTTP,
@@ -1035,7 +1041,7 @@ export async function callOpenRouterModel(
   const opts: OpenRouterModelOptions = typeof timeoutOrOpts === 'number'
     ? { timeoutMs: timeoutOrOpts }
     : timeoutOrOpts;
-  const { timeoutMs = 15_000, maxTokens = 800, temperature = 0.4, jsonMode = false, jsonSchema, onRefusal } = opts;
+  const { timeoutMs = 15_000, maxTokens = 800, temperature = 0.4, jsonMode = false, jsonSchema, onRefusal, reasoningEffort } = opts;
 
   const apiKey = getOpenRouterKey();
   if (!apiKey) {
@@ -1057,6 +1063,7 @@ export async function callOpenRouterModel(
       max_tokens: maxTokens,
       messages: payload,
     };
+    if (reasoningEffort) body.reasoning = { effort: reasoningEffort };
     if (jsonSchema) {
       body.response_format = { type: 'json_schema', json_schema: jsonSchema };
     } else if (jsonMode) {
@@ -3242,6 +3249,48 @@ export async function callAIDecision(messages: ChatMessage[]): Promise<string | 
   return (await callAIDecisionDetailed(messages)).text;
 }
 
+// ── Grok (xAI) через OpenRouter — второй флагман решателя эволюции ─────────
+/**
+ * Модель Grok для решателя эволюции — авто-выбор сильнейшей из каталога
+ * OpenRouter (/v1/models, линейка x-ai/grok-*), без привязки к id (§8).
+ * Ручной override — EVO_DECISION_GROK_MODEL.
+ *
+ * Почему через OpenRouter, а не только напрямую api.x.ai: прямой xAI уже
+ * стоит ступенью 0в ниже, но требует XAI_API_KEY и достижимости api.x.ai;
+ * OpenRouter — тот же путь, которым ходит флагман Claude, и его каталог
+ * владелец видит на экране «Модели эволюции» (id вида x-ai/grok-4.7).
+ *
+ * Каталог пуст или недоступен → null: ступень пропускается с причиной, и
+ * цепочка идёт на прямой xAI, затем DeepSeek. Выдуманного id не подставляем.
+ */
+export const EVO_GROK_MODEL_ENV = 'EVO_DECISION_GROK_MODEL';
+
+export interface EvoGrokCatalog {
+  /** id линейки Grok из каталога OpenRouter (включая отсеиваемые варианты). */
+  ids: string[];
+  /** Откуда список: OpenRouter, иначе прямой каталог xAI, иначе пусто. */
+  source: 'openrouter' | 'xai' | null;
+}
+
+export async function getGrokCatalog(): Promise<EvoGrokCatalog> {
+  const routed = (await getOpenRouterModelIds()).filter((id) => /grok/i.test(id) && /(^|\/)x-ai\//i.test(id));
+  if (routed.length > 0) return { ids: routed, source: 'openrouter' };
+  const key = getXaiKey();
+  if (key) {
+    const direct = (await fetchModelIds('https://api.x.ai/v1/models', key)).filter((id) => /grok/i.test(id));
+    if (direct.length > 0) return { ids: direct, source: 'xai' };
+  }
+  return { ids: [], source: null };
+}
+
+export async function resolveEvoGrokModel(): Promise<{ model: string | null; override: string | null; catalog: EvoGrokCatalog }> {
+  const override = process.env[EVO_GROK_MODEL_ENV]?.trim() || null;
+  const catalog = await getGrokCatalog();
+  if (override) return { model: override, override, catalog };
+  if (catalog.source !== 'openrouter') return { model: null, override, catalog };
+  return { model: pickBestGrokModel(catalog.ids), override, catalog };
+}
+
 /**
  * Решатель + АТРИБУЦИЯ модели. Зачем: находки эволюции писались без указания,
  * кто их породил, поэтому гипотезу «галлюцинации из-за слабых фоллбэк-моделей»
@@ -3457,6 +3506,42 @@ export async function callAIDecisionDetailed(messages: ChatMessage[]): Promise<D
     if (r) return r;
   }
 
+  // 0б-2) Grok (xAI) через OpenRouter — ВТОРОЙ флагман, сразу после Claude и
+  //     до прямого xAI и DeepSeek. Владелец 26.12 («почему нет grok 4.7?» →
+  //     «да»): Grok участвует в решателе и виден на экране «Модели эволюции».
+  //     Модель — авто-выбор сильнейшей из каталога OpenRouter
+  //     (resolveEvoGrokModel, override EVO_DECISION_GROK_MODEL).
+  //
+  //     Не задерживает эволюцию: нет ключа OpenRouter → пропуск без запроса;
+  //     каталог пуст → пропуск без запроса; один запрос без повторов, потолок
+  //     60 с (замер 04.09: grok-4.6 отвечал 43 с). Любой отказ — причина в
+  //     why и переход дальше. Рассуждение у Grok 4.7 обязательное и по
+  //     умолчанию high, поэтому просим low и даём потолок 4000 токенов,
+  //     чтобы рассуждение не съело ответ.
+  if (!getOpenRouterKey()) {
+    why.push('grok: OPENROUTER_API_KEY не задан');
+  } else {
+    const grok = await resolveEvoGrokModel();
+    // Override мог быть записан именем прямого каталога xAI (grok-…) —
+    // для OpenRouter нужен префикс поставщика.
+    if (grok.model && !grok.model.includes('/')) grok.model = 'x-ai/' + grok.model;
+    if (!grok.model) {
+      why.push('grok: модель не выбрана — каталог OpenRouter пуст или недоступен');
+    } else {
+      try {
+        let refusal: string | null = null;
+        const g = await callOpenRouterModel(payload, grok.model, {
+          timeoutMs: 60_000, temperature: 0.2, maxTokens: 4000, reasoningEffort: 'low',
+          onRefusal: ({ status, detail }) => {
+            refusal = status === null ? detail : 'HTTP ' + status + ' ' + detail;
+          },
+        });
+        if (g?.text?.trim()) return { text: g.text, model: grok.model, provenance: why.slice() };
+        why.push('grok(' + grok.model + '): ' + (refusal ?? 'ключ есть, ответа нет'));
+      } catch (e) { why.push('grok(' + grok.model + '): ' + (e as Error).message.slice(0, 100)); }
+    }
+  }
+
   // 0в) xAI Grok — флагман, достижимый из РФ НАПРЯМУЮ, без релея и без шлюза.
   //
   //     Решение владельца 04.09 («добавь 4.6, сильная модель») расширяет
@@ -3477,7 +3562,10 @@ export async function callAIDecisionDetailed(messages: ChatMessage[]): Promise<D
   const xaiKey = getXaiKey();
   if (!xaiKey) why.push('xai: ключа нет');
   if (xaiKey) {
-    const xaiModel = await resolveXaiModel('strong');
+    // Override второго флагмана (EVO_DECISION_GROK_MODEL) действует и здесь:
+    // префикс OpenRouter x-ai/ снимается, прямому api.x.ai он неизвестен.
+    const grokOverride = process.env[EVO_GROK_MODEL_ENV]?.trim().replace(/^~/, '').replace(/^x-ai\//, '') || null;
+    const xaiModel = grokOverride ?? await resolveXaiModel('strong');
     if (!xaiModel) {
       why.push(`xai: модель не разрешена — ${xaiResolveProblem() ?? 'каталог недоступен'}`);
     } else {

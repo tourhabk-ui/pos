@@ -173,3 +173,77 @@ export function pickBestFlagship(ids: readonly string[], family = ''): string | 
     }))
     .sort((a, b) => b.score - a.score || a.id.localeCompare(b.id))[0].id;
 }
+
+// ── Grok (xAI) — второй флагман решателя эволюции ───────────────────────────
+// Владелец 26.12: «почему нет grok 4.7?» → «да» на карточку Grok и участие в
+// решателе после Claude. Каталог OpenRouter отдаёт линейку x-ai/grok-* вместе
+// с режимами (:batch), скользящим алиасом (~x-ai/grok-latest) и узкими
+// вариантами (multi-agent, imagine). Версия через точку — десятичная дробь:
+// grok-4.20 = 4.2, то есть СТАРШЕ 4.3…4.7 (та же поправка, что westVersion в
+// west-probe.ts). Общий flagshipVersion делит двузначный минор на десять и
+// дал бы 4.20 → 6.0, поэтому у Grok свой разбор версии.
+
+/** Узкие/облегчённые варианты линейки Grok, непригодные второму флагману. */
+const GROK_EXCLUDE: Array<[RegExp, string]> = [
+  [/(vision|image|imagine)/i, 'мультимодальная (vision/image/imagine) — не для текстового решателя'],
+  [/multi[-_]?agent/i, 'multi-agent — отдельный режим, не текстовый решатель'],
+  [/(^|[-_/.])(mini|fast|lite|nano)(\b|[-_.]|$)/i, 'облегчённая линейка (mini/fast) — не флагман'],
+  [/(code|build)/i, 'coder/build-специализация — держим общий решатель'],
+  [/(embed|tts|audio|voice|realtime|guard|moderation)/i, 'служебная модель — не генерация текста'],
+];
+
+function grokBareName(id: string): string {
+  return id.toLowerCase().replace(/^~/, '').replace(/^x-ai\//, '');
+}
+
+/** Причина, по которой id Grok не может быть вторым флагманом, либо null. */
+export function grokExcludeReason(id: string): string | null {
+  if (typeof id !== 'string' || id.trim().length === 0) return 'пустой id';
+  const s = id.trim();
+  if (s.startsWith('~')) return 'скользящий алиас (~…) — указывает на модель, а не модель сама по себе';
+  if (s.includes(':')) return 'режим OpenRouter через двоеточие (:batch и т. п.) — не отдельная модель';
+  const bare = grokBareName(s);
+  if (!/^grok/.test(bare)) return 'не из линейки grok';
+  for (const [re, reason] of GROK_EXCLUDE) if (re.test(bare)) return reason;
+  return null;
+}
+
+/**
+ * Версия Grok: grok-4.7 → 4.7 · grok-4.20 → 4.20 (= 4.2) · grok-4 → 4.
+ * Дата-снапшот в хвосте вырезается.
+ */
+export function grokVersion(id: string): number {
+  const bare = grokBareName(id).replace(DATE_SNAPSHOT, '');
+  const m = bare.match(/grok[-_ ]?(\d+)(?:\.(\d+))?/);
+  if (!m) return 0;
+  return m[2] ? Number(`${m[1]}.${m[2]}`) : Number(m[1]);
+}
+
+/** Классификация списка Grok: годные по убыванию версии, затем отсеянные. */
+export function classifyGrokModels(ids: readonly string[]): ClassifiedModel[] {
+  return ids
+    .filter((id) => typeof id === 'string' && /grok/i.test(id))
+    .map((id) => {
+      const reason = grokExcludeReason(id);
+      return { id, eligible: reason === null, reason, score: reason === null ? Math.round(grokVersion(id) * 100) : 0 };
+    })
+    .sort((a, b) => {
+      if (a.eligible !== b.eligible) return a.eligible ? -1 : 1;
+      return b.score - a.score || a.id.localeCompare(b.id);
+    });
+}
+
+/**
+ * Сильнейшая модель Grok из списка id (каталог OpenRouter `x-ai/…` или
+ * прямой каталог xAI `grok-…`), либо null. При равной версии — id OpenRouter
+ * (с префиксом x-ai/), затем более короткий, затем лексикографически.
+ */
+export function pickBestGrokModel(ids: readonly string[]): string | null {
+  const cand = ids.filter((id) => typeof id === 'string' && grokExcludeReason(id) === null);
+  if (cand.length === 0) return null;
+  return [...cand].sort((a, b) =>
+    grokVersion(b) - grokVersion(a)
+    || Number(b.startsWith('x-ai/')) - Number(a.startsWith('x-ai/'))
+    || a.length - b.length
+    || a.localeCompare(b))[0];
+}
