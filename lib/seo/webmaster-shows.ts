@@ -1,80 +1,119 @@
 /**
- * Показы сайта в Яндексе тремя методами Вебмастера.
+ * Показы, клики и позиции сайта в Яндексе — по страницам и по запросам.
  *
- * Перепись 26.12 получила ноль запросов из `search-queries/popular`, а владелец
- * видит в Вебмастере показы. Один метод о себе не судья: рядом спрашиваются
- * история по всем запросам и мониторинг запросов (`query-analytics/list`), и у
- * каждой нашей версии сайта (http и https) отдельно. Метод не ответил или
- * ответил незнакомой формой — сказано словами, а не нулём.
+ * До 26.12 перепись читала `search-queries/popular`, и он отдавал пустой список
+ * без ошибки: в журнал лёг ноль при 15 415 показах за 90 дней (прогон 9). Теперь
+ * строки — из мониторинга (`query-analytics/list`, данные по дням), итог — из
+ * истории по всем запросам за те же дни. Окно — последние 14 дней, за которые
+ * у Яндекса есть данные: оно одно у всех замеров, и их можно сравнивать.
  */
 
 export type Ask = (path: string, body?: unknown) => Promise<unknown>;
-export type Reading = { ok: true; shows: number | null; clicks: number | null; note: string } | { ok: false; error: string };
-export interface ShowsCheck { site: string; readings: Array<{ method: string } & Reading> }
+export interface ShowRow { key: string; shows: number; clicks: number; position: number | null }
+export interface ShowList { total: number | null; rows: ShowRow[] }
+export interface Shows {
+  date_from: string;
+  date_to: string;
+  days: number;
+  /** Итог по истории; null — история не прочиталась, причина рядом. */
+  totals: { shows: number; clicks: number } | null;
+  totals_error?: string;
+  queries: ShowList;
+  pages: ShowList;
+}
+
+export const SHOWS_DAYS = 14;
+const PAGE = 100;
+const PARALLEL = 5;
+const MAX_ROWS = 3000;
+const DAY_MS = 86_400_000;
+
+type Point = { day: string; field: string; value: number };
+interface Raw { key: string; points: Point[] }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-const keysOf = (v: unknown) => (isObj(v) ? Object.keys(v).join(', ') || 'пусто' : typeof v);
-const unknownShape = (v: unknown): Reading => ({ ok: false, error: `форма ответа не распознана, поля: ${keysOf(v)}` });
+const foreign = (what: string, v: unknown) => new Error(`ответ Яндекса незнакомой формы (${what}), поля: ${isObj(v) ? Object.keys(v).join(', ') : typeof v}`);
+const shift = (day: string, days: number) => new Date(Date.parse(`${day}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
 
-/** Сумма чисел; строки есть, а числа ни одного — неизвестно, а не ноль. */
-const total = (list: unknown[]): number | null => {
-  const known = list.filter((v): v is number => typeof v === 'number');
-  return list.length > 0 && known.length === 0 ? null : known.reduce((s, v) => s + v, 0);
-};
-const values = (rows: unknown): unknown[] | null => (Array.isArray(rows) ? rows.map((r) => (isObj(r) ? r.value : null)) : null);
-
-export function readHistory(body: unknown): Reading {
-  const ind = isObj(body) && isObj(body.indicators) ? body.indicators : null;
-  const shows = values(ind?.TOTAL_SHOWS);
-  if (!shows) return unknownShape(ind ?? body);
-  const clicks = values(ind?.TOTAL_CLICKS);
-  return { ok: true, shows: total(shows), clicks: clicks && total(clicks), note: `точек в истории ${shows.length}, с показами ${shows.filter((v) => typeof v === 'number' && v > 0).length}` };
+function dated(v: unknown): { day: string; value: number } | null {
+  if (!isObj(v) || typeof v.date !== 'string' || !/^\d{4}-\d{2}-\d{2}/.test(v.date) || typeof v.value !== 'number') return null;
+  return { day: v.date.slice(0, 10), value: v.value };
 }
 
-export function readPopular(body: unknown): Reading {
-  if (!isObj(body) || !Array.isArray(body.queries)) return unknownShape(body);
-  const queries: unknown[] = body.queries;
-  const of = (key: string) => total(queries.map((q) => (isObj(q) && isObj(q.indicators) ? q.indicators[key] : null)));
-  return { ok: true, shows: of('TOTAL_SHOWS'), clicks: of('TOTAL_CLICKS'), note: `запросов ${queries.length} из ${String(body.count ?? '?')}, окно ${String(body.date_from ?? '?')} — ${String(body.date_to ?? '?')}` };
+/** Строка мониторинга: текст и числа по дням. Без текста или без чисел — отказ, а не ноль. */
+function rawRow(v: unknown): Raw {
+  const text = isObj(v) ? v.text_indicator : null;
+  const label = isObj(text) ? text.value : text;
+  if (!isObj(v) || typeof label !== 'string' || !Array.isArray(v.statistics)) throw foreign('строка мониторинга', v);
+  const points = v.statistics.flatMap((s: unknown) => {
+    const d = dated(s);
+    return d && isObj(s) && typeof s.field === 'string' ? [{ ...d, field: s.field }] : [];
+  });
+  if (v.statistics.length > 0 && points.length === 0) throw foreign('числа мониторинга', v.statistics[0]);
+  return { key: label, points };
 }
 
-export function readAnalytics(body: unknown): Reading {
-  const rows = isObj(body) ? Object.values(body).find((v): v is unknown[] => Array.isArray(v)) : undefined;
-  if (!isObj(body) || !rows) return unknownShape(body);
-  const points = rows.flatMap((r) => (isObj(r) && Array.isArray(r.statistics) ? r.statistics : [])).filter(isObj);
-  if (rows.length > 0 && !points.some((p) => p.field === 'IMPRESSIONS')) return unknownShape(rows[0]);
-  const of = (field: string) => total(points.filter((p) => p.field === field).map((p) => p.value));
-  return { ok: true, shows: of('IMPRESSIONS'), clicks: of('CLICKS'), note: `строк ${rows.length} из ${String(body.count ?? '?')}` };
-}
-
-export async function checkShows(ask: Ask, sites: ReadonlyArray<{ url: string; path: string }>, window: { from: string; to: string }): Promise<ShowsCheck[]> {
-  const ind = 'query_indicator=TOTAL_SHOWS&query_indicator=TOTAL_CLICKS';
-  const dates = `date_from=${encodeURIComponent(window.from)}&date_to=${encodeURIComponent(window.to)}`;
-  const reading = async (method: string, run: () => Promise<Reading>): Promise<{ method: string } & Reading> => {
-    try {
-      return { method, ...(await run()) };
-    } catch (e) {
-      return { method, ok: false, error: e instanceof Error ? e.message : String(e) };
-    }
+async function readAll(ask: Ask, host: string, textIndicator: 'QUERY' | 'URL'): Promise<{ total: number | null; rows: Raw[] }> {
+  const page = async (offset: number) => {
+    const body = await ask(`${host}/query-analytics/list`, { offset, limit: PAGE, text_indicator: textIndicator });
+    const list = isObj(body) ? Object.values(body).find((v): v is unknown[] => Array.isArray(v)) : undefined;
+    if (!isObj(body) || !list) throw foreign('мониторинг', body);
+    return { count: typeof body.count === 'number' ? body.count : null, rows: list.map(rawRow) };
   };
-  return Promise.all(sites.map(async ({ url, path }) => ({
-    site: url,
-    readings: await Promise.all([
-      reading('история по всем запросам', async () => readHistory(await ask(`${path}/search-queries/all/history?${ind}&${dates}`))),
-      reading('популярные запросы за неделю', async () => readPopular(await ask(`${path}/search-queries/popular?order_by=TOTAL_SHOWS&${ind}&limit=500`))),
-      reading('мониторинг, по запросам', async () => readAnalytics(await ask(`${path}/query-analytics/list`, { offset: 0, limit: 100, text_indicator: 'QUERY' }))),
-      reading('мониторинг, по страницам', async () => readAnalytics(await ask(`${path}/query-analytics/list`, { offset: 0, limit: 100, text_indicator: 'URL' }))),
-    ]),
-  })));
+  const first = await page(0);
+  const rows = [...first.rows];
+  const offsets: number[] = [];
+  for (let o = PAGE; o < Math.min(first.count ?? 0, MAX_ROWS); o += PAGE) offsets.push(o);
+  for (let i = 0; i < offsets.length; i += PARALLEL) {
+    for (const p of await Promise.all(offsets.slice(i, i + PARALLEL).map(page))) rows.push(...p.rows);
+  }
+  return { total: first.count, rows };
 }
 
-export function showsDigest(checks: readonly ShowsCheck[]): string[] {
-  const out = ['| Сайт | Метод | Показы | Клики | Что ответил Яндекс |', '|---|---|---|---|---|'];
-  for (const c of checks) {
-    for (const r of c.readings) {
-      out.push(r.ok ? `| ${c.site} | ${r.method} | ${r.shows ?? '—'} | ${r.clicks ?? '—'} | ${r.note} |`
-        : `| ${c.site} | ${r.method} | — | — | не прочиталось: ${r.error.replace(/\|/g, '/')} |`);
-    }
+/** Числа строки за окно; позиция — средняя, взвешенная показами дня. */
+function folded(raw: Raw, from: string, to: string): ShowRow {
+  const inWindow = raw.points.filter((p) => p.day >= from && p.day <= to);
+  const of = (field: string) => inWindow.filter((p) => p.field === field);
+  const sum = (field: string) => of(field).reduce((s, p) => s + p.value, 0);
+  const showsOn = new Map(of('IMPRESSIONS').map((p) => [p.day, p.value]));
+  const seen = of('POSITION').map((p) => ({ at: p.value, shows: showsOn.get(p.day) ?? 0 })).filter((p) => p.shows > 0);
+  const weight = seen.reduce((s, p) => s + p.shows, 0);
+  return {
+    key: raw.key, shows: Math.round(sum('IMPRESSIONS')), clicks: Math.round(sum('CLICKS')),
+    position: weight > 0 ? seen.reduce((s, p) => s + p.at * p.shows, 0) / weight : null,
+  };
+}
+
+async function readTotals(ask: Ask, host: string, from: string, to: string): Promise<{ shows: number; clicks: number }> {
+  const body = await ask(`${host}/search-queries/all/history?query_indicator=TOTAL_SHOWS&query_indicator=TOTAL_CLICKS`
+    + `&date_from=${encodeURIComponent(`${from}T00:00:00.000Z`)}&date_to=${encodeURIComponent(`${to}T23:59:59.000Z`)}`);
+  const ind = isObj(body) && isObj(body.indicators) ? body.indicators : null;
+  const of = (key: string) => {
+    const list = ind?.[key];
+    if (!Array.isArray(list)) throw foreign('история', ind ?? body);
+    const points = list.map(dated).filter((p) => p !== null);
+    if (points.length === 0) throw new Error('в истории Яндекса нет чисел за это окно');
+    return Math.round(points.filter((p) => p.day >= from && p.day <= to).reduce((s, p) => s + p.value, 0));
+  };
+  return { shows: of('TOTAL_SHOWS'), clicks: of('TOTAL_CLICKS') };
+}
+
+export async function readShows(ask: Ask, host: string, today: string): Promise<Shows> {
+  const [queries, pages] = await Promise.all([readAll(ask, host, 'QUERY'), readAll(ask, host, 'URL')]);
+  const known = [...new Set([...queries.rows, ...pages.rows].flatMap((r) => r.points.map((p) => p.day)))].sort();
+  const to = known[known.length - 1] ?? today;
+  const wanted = shift(to, 1 - SHOWS_DAYS);
+  const from = known[0] && known[0] > wanted ? known[0] : wanted;
+  const list = (l: { total: number | null; rows: Raw[] }): ShowList => ({
+    total: l.total, rows: l.rows.map((r) => folded(r, from, to)).filter((r) => r.shows > 0).sort((a, b) => b.shows - a.shows),
+  });
+  const out = {
+    date_from: from, date_to: to, days: Math.round((Date.parse(to) - Date.parse(from)) / DAY_MS) + 1,
+    queries: list(queries), pages: list(pages),
+  };
+  try {
+    return { ...out, totals: await readTotals(ask, host, from, to) };
+  } catch (e) {
+    return { ...out, totals: null, totals_error: e instanceof Error ? e.message : String(e) };
   }
-  return out;
 }

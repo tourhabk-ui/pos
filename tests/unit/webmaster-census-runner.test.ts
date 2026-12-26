@@ -35,6 +35,8 @@ function expressionViolations(node: unknown, path = ''): string[] {
   return [];
 }
 
+import { history, monitoring, monitoringRow } from '../helpers/webmaster-shows-api';
+
 const GOOD = 'y0_runner_good_token_000';
 const HOST_ID = 'https:vedarai.ru:443';
 
@@ -53,12 +55,11 @@ function fakeApi(opts: { withSite?: boolean } = {}): Fetcher {
     }
     const h = `/user/7/hosts/${encodeURIComponent(HOST_ID)}`;
     if (path === `${h}/summary`) return json(200, { sqi: 20, searchable_pages_count: 140, excluded_pages_count: 900, site_problems: { CRITICAL: 0 } });
-    if (path.startsWith(`${h}/search-queries/popular?`)) {
-      return json(200, { count: 2, date_from: '2026-08-11', date_to: '2026-11-09', queries: [
-        { query_text: 'туры | камчатка', indicators: { TOTAL_SHOWS: 12, TOTAL_CLICKS: 1, AVG_SHOW_POSITION: 18.25 } },
-        { query_text: 'ведар', indicators: { TOTAL_SHOWS: 30, TOTAL_CLICKS: 20, AVG_SHOW_POSITION: 1, AVG_CLICK_POSITION: 1 } },
-      ] });
+    if (path === `${h}/query-analytics/list`) {
+      return json(200, monitoring(init.body?.includes('URL') ? [monitoringRow('https://vedarai.ru/confirm?token=abcDEF12345', { shows: 4 })]
+        : [monitoringRow('туры | камчатка', { shows: 1, position: 18.25 }), monitoringRow('ведар', { shows: 2, clicks: 1, position: 1 })], init.body));
     }
+    if (path.startsWith(`${h}/search-queries/all/history?`)) return json(200, history(3, 1));
     if (path.startsWith(`${h}/search-urls/in-search/samples?`)) return json(200, { count: 140, samples: [{ url: 'https://vedarai.ru/catalog' }] });
     if (path.startsWith(`${h}/search-urls/events/samples?`)) {
       return json(200, { count: 3, samples: [
@@ -70,7 +71,7 @@ function fakeApi(opts: { withSite?: boolean } = {}): Fetcher {
 }
 
 const run = (env: Record<string, string>, fetcher = fakeApi()) =>
-  webmasterCensus({ env, fetcher, today: '2026-11-09', days: 90, topQueries: 100 });
+  webmasterCensus({ env, fetcher, today: '2026-11-09' });
 
 describe('runnerEnv: секреты по приставке', () => {
   it('берёт непустые секреты под своими именами, пустые и чужое окружение — нет', () => {
@@ -112,8 +113,11 @@ describe('censusDigest: сводка для публичного журнала'
     expect(text).toContain('- исключено: 900');
     expect(text).toContain('- LOW_QUALITY: 1 — /x');
     // Порядок — по показам; разделитель таблицы в запросе не ломает строку.
-    expect(text.indexOf('| ведар | 30 | 20 | 1 | 1 |')).toBeGreaterThan(-1);
-    expect(text.indexOf('| туры / камчатка | 12 | 1 | 18.3 | — |')).toBeGreaterThan(text.indexOf('| ведар |'));
+    expect(text.indexOf('| ведар | 28 | 14 | 1 |')).toBeGreaterThan(-1);
+    expect(text.indexOf('| туры / камчатка | 14 | 0 | 18.3 |')).toBeGreaterThan(text.indexOf('| ведар |'));
+    expect(text).toContain('Всего показов 42, кликов 14.');
+    expect(text).toContain('| /confirm?token | 56 |');
+    expect(text).not.toContain('abcDEF12345');
     expect(text).not.toContain(GOOD);
     expect(text).not.toContain('secret-side-project');
     expect(JSON.stringify(r)).not.toContain('secret-side-project');
@@ -160,7 +164,7 @@ describe('censusDigest: сводка для публичного журнала'
       hosts: { ok: true, data: { total: 1, site: { url: 'https://vedarai.ru/', verified: true } } },
       host_id: HOST_ID,
       summary: { ok: false, error: 'HTTP 500' },
-      queries: { ok: true, data: { date_from: null, date_to: null, total: 0, top: [] } },
+      queries: { ok: true, data: { date_from: 'а', date_to: 'б', days: 14, totals: null, totals_error: 'HTTP 502', queries: { total: 0, rows: [] }, pages: { total: 0, rows: [] } } },
       in_search: { ok: false, error: 'HTTP 500' },
       excluded: { ok: false, error: 'HTTP 500' },
     };
@@ -169,6 +173,7 @@ describe('censusDigest: сводка для публичного журнала'
     const notLoaded = { ok: false as const, error: 'HTTP 404 (HOST_NOT_LOADED) на /x' };
     expect(censusOutcome({ ...base, summary: notLoaded, queries: notLoaded, in_search: notLoaded, excluded: notLoaded }).level).toBe('warning');
     expect(censusDigest(base, { topQueries: 5, examples: 2 }).join('\n')).toContain('### Сводка\n**Не прочиталась** — HTTP 500.');
+    expect(censusDigest(base, { topQueries: 5, examples: 2 }).join('\n')).toContain('Итог: **не прочитался** — HTTP 502.');
   });
 });
 

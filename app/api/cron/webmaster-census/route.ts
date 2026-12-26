@@ -1,5 +1,5 @@
 /**
- * GET /api/cron/webmaster-census?days=90 — Яндекс Вебмастер для vedarai.ru:
+ * GET /api/cron/webmaster-census — Яндекс Вебмастер для vedarai.ru:
  * страницы в поиске, исключённые с причинами, запросы с показами и кликами.
  * Bearer CRON_SECRET. Только читает — у API Вебмастера здесь не зовётся ни
  * один пишущий метод.
@@ -23,12 +23,6 @@ export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 export const maxDuration = 60;
 
-function clampInt(raw: string | null, def: number, min: number, max: number): number {
-  const n = raw === null ? def : parseInt(raw, 10);
-  if (!Number.isFinite(n)) return def;
-  return Math.min(max, Math.max(min, n));
-}
-
 const fetcher: Fetcher = (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(20_000) });
 
 export async function GET(request: NextRequest) {
@@ -40,16 +34,14 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'Unauthorized', ...diagnoseCronAuth(request) }, { status: 401 });
   }
 
-  const days = clampInt(request.nextUrl.searchParams.get('days'), 90, 7, 365);
-  const top = clampInt(request.nextUrl.searchParams.get('top'), 200, 10, 500);
   try {
-    const census = await webmasterCensus({ env: process.env, fetcher, today: kamchatkaToday(), days, topQueries: top });
+    const census = await webmasterCensus({ env: process.env, fetcher, today: kamchatkaToday() });
     if (!census.token.found_as) {
       console.error('[webmaster-census] токен Вебмастера не найден или не принят', {
         tried: census.token.tried.map((t) => `${t.name}: ${t.result}`),
       });
     }
-    return NextResponse.json({ days, ...census });
+    return NextResponse.json(census);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error('[webmaster-census] перепись не выполнилась:', message);

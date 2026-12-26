@@ -10,14 +10,14 @@
  *
  * API: https://api.webmaster.yandex.net/v4, заголовок `Authorization: OAuth
  * <токен>`. Методы — по справке Яндекса (08.11): /user, /user/{u}/hosts,
- * …/summary, …/search-queries/popular, …/search-urls/in-search/samples,
+ * …/summary, …/query-analytics/list, …/search-queries/all/history, …/search-urls/in-search/samples,
  * …/search-urls/events/samples.
  *
  * Каждый раздел — данные или отказ словами (§4.0): «не прочиталось» не
  * выдаётся за «пусто».
  */
 
-import { checkShows, type ShowsCheck } from './webmaster-shows';
+import { readShows, type Shows } from './webmaster-shows';
 import { notInSearch, type NotInSearch, type PageLoader } from './webmaster-excluded';
 
 export const WEBMASTER_API = 'https://api.webmaster.yandex.net/v4';
@@ -110,7 +110,6 @@ export function pickOurHost<T extends ApiHost>(ours: readonly T[]): T | undefine
   const rank = (h: ApiHost) => (h.ascii_host_url.startsWith('https://') ? 0 : 2) + (h.verified === true ? 0 : 1);
   return [...ours].sort((a, b) => rank(a) - rank(b))[0];
 }
-interface ApiQuery { query_text: string; indicators?: Record<string, number | null> }
 interface ApiEvent { url: string; event: string; excluded_url_status?: string; bad_http_status?: number; event_date?: string }
 
 /** Сводка исключений: сколько страниц по каждой причине и по образцу на причину. */
@@ -128,20 +127,6 @@ export function excludedByReason(samples: ApiEvent[]): Array<{ reason: string; c
     .sort((a, b) => b.count - a.count);
 }
 
-/** Запросы с показами: текст, показы, клики, средние позиции — по убыванию показов. */
-export function queryRows(queries: ApiQuery[], limit: number) {
-  return queries
-    .map((q) => ({
-      query: q.query_text,
-      shows: q.indicators?.TOTAL_SHOWS ?? null,
-      clicks: q.indicators?.TOTAL_CLICKS ?? null,
-      show_pos: q.indicators?.AVG_SHOW_POSITION ?? null,
-      click_pos: q.indicators?.AVG_CLICK_POSITION ?? null,
-    }))
-    .sort((a, b) => (b.shows ?? 0) - (a.shows ?? 0))
-    .slice(0, limit);
-}
-
 export interface CensusResult {
   token: { found_as: string | null; tried: Array<{ name: string; result: string }>; yandex_names: string[] };
   /**
@@ -151,25 +136,22 @@ export interface CensusResult {
   hosts?: Section<{ total: number; site: { url: string; verified: boolean | null } | null }>;
   host_id?: string | null;
   summary?: Section<unknown>;
-  queries?: Section<{ date_from: unknown; date_to: unknown; total: unknown; top: ReturnType<typeof queryRows> }>;
+  /** Показы и клики по запросам и страницам за последние две недели данных. */
+  queries?: Section<Shows>;
   in_search?: Section<{ total: unknown; urls: string[] }>;
   excluded?: Section<{ events_total: unknown; removed_in_sample: number; by_reason: ReturnType<typeof excludedByReason> }>;
   /** Загруженные роботом страницы, которых нет в поиске; читается, только когда дан `loadPage`. */
   not_in_search?: Section<NotInSearch>;
-  /** Показы тремя методами, по каждой нашей версии сайта; читается, только когда дан `loadPage`. */
-  shows?: ShowsCheck[];
 }
 
 /**
  * Перепись целиком. `env` — переменные окружения, `fetcher` — сеть,
- * `today` — YYYY-MM-DD; окно запросов — `days` дней до `today`.
+ * `today` — YYYY-MM-DD.
  */
 export async function webmasterCensus(opts: {
   env: Record<string, string | undefined>;
   fetcher: Fetcher;
   today: string;
-  days: number;
-  topQueries: number;
   /** Чем открывать страницы сайта. Дан — перепись разбирает, почему страниц нет в поиске. */
   loadPage?: PageLoader;
 }): Promise<CensusResult> {
@@ -200,12 +182,10 @@ export async function webmasterCensus(opts: {
 
   const u = `/user/${userId}`;
   let hostId: string | null = null;
-  let versions: ApiHost[] = [];
   result.hosts = await section(async () => {
     const body = await call(opts.fetcher, token!, `${u}/hosts`) as { hosts?: ApiHost[] };
     const hosts = body.hosts ?? [];
     const ours = hosts.filter((h) => new RegExp(`(^|//|:)(www\\.)?${SITE_HOST.replace('.', '\\.')}(:|/|$)`).test(h.ascii_host_url));
-    versions = ours;
     const site = pickOurHost(ours);
     hostId = site?.host_id ?? null;
     return {
@@ -217,20 +197,9 @@ export async function webmasterCensus(opts: {
   if (!hostId) return result;
 
   const h = `${u}/hosts/${encodeURIComponent(hostId)}`;
-  const from = new Date(`${opts.today}T00:00:00Z`);
-  from.setUTCDate(from.getUTCDate() - opts.days);
-  const indicators = ['TOTAL_SHOWS', 'TOTAL_CLICKS', 'AVG_SHOW_POSITION', 'AVG_CLICK_POSITION']
-    .map((i) => `query_indicator=${i}`).join('&');
-
   const [summary, queries, inSearch, excluded] = await Promise.all([
     section(() => call(opts.fetcher, token!, `${h}/summary`)),
-    section(async () => {
-      const body = await call(opts.fetcher, token!,
-        `${h}/search-queries/popular?order_by=TOTAL_SHOWS&${indicators}&limit=500`
-        + `&date_from=${encodeURIComponent(from.toISOString())}&date_to=${encodeURIComponent(`${opts.today}T00:00:00.000Z`)}`,
-      ) as { queries?: ApiQuery[]; date_from?: unknown; date_to?: unknown; count?: unknown };
-      return { date_from: body.date_from, date_to: body.date_to, total: body.count, top: queryRows(body.queries ?? [], opts.topQueries) };
-    }),
+    section(() => readShows((path, body) => call(opts.fetcher, token!, path, body), h, opts.today)),
     section(async () => {
       const body = await call(opts.fetcher, token!, `${h}/search-urls/in-search/samples?limit=100`) as { count?: unknown; samples?: Array<{ url: string }> };
       return { total: body.count, urls: (body.samples ?? []).map((s) => s.url) };
@@ -248,10 +217,5 @@ export async function webmasterCensus(opts: {
   if (!opts.loadPage) return { ...result, summary, queries, in_search: inSearch, excluded };
   const load = opts.loadPage;
   const absent = await section(() => notInSearch((path) => call(opts.fetcher, token!, path), h, load));
-  const shows = await checkShows(
-    (path, body) => call(opts.fetcher, token!, path, body),
-    versions.map((v) => ({ url: v.ascii_host_url, path: `${u}/hosts/${encodeURIComponent(v.host_id)}` })),
-    { from: from.toISOString(), to: `${opts.today}T00:00:00.000Z` },
-  );
-  return { ...result, summary, queries, in_search: inSearch, excluded, not_in_search: absent, shows };
+  return { ...result, summary, queries, in_search: inSearch, excluded, not_in_search: absent };
 }

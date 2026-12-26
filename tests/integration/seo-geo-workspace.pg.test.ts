@@ -4,6 +4,8 @@
  * сами и второй раз не плодятся, закрываются только тем, чем положено.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Pool } from 'pg';
 import { NextRequest } from 'next/server';
 import { createTestDatabase } from '../helpers/pg-schema';
@@ -179,6 +181,21 @@ withPg('рабочее место Сыщика', () => {
     expect((await openTasks()).find((t) => t.id === id)).toMatchObject({ reason: 'other', owner: 'eskiz', notes: null, target_url: 'https://vedarai.ru/fish' });
     expect((await patch(999_999, { owner: 'flo' })).status).toBe(404);
     expect((await patch(id, { status: 'unchecked' })).status).toBe(200);
+  });
+
+  it('ложный ноль Яндекса снят миграцией 1584, а замер того же дня заполняет строку; настоящий ноль цел', async () => {
+    const zero = (back: number, capture_path: string) => ({ kind: 'search', status: 'measured', engine: 'yandex', capture_path, source_routine: 'webmaster-census',
+      measured_on: day(back), window_days: 90, impressions: 0, clicks: 0 });
+    const wrong = await measure(zero(60, 'API Яндекс Вебмастера, популярные запросы'));
+    const real = await measure(zero(61, 'API Яндекс Вебмастера: мониторинг запросов и история показов'));
+    const sql = readFileSync(join(process.cwd(), 'migrations/1584_seo_geo_false_zero.sql'), 'utf8');
+    await pool.query(sql);
+    await pool.query(sql);
+    const state = async (id: unknown) => (await pool.query('SELECT status, impressions FROM seo_geo_measurements WHERE id = $1', [id])).rows[0];
+    expect(await state(wrong.body.data!.id)).toEqual({ status: 'not_measured', impressions: null });
+    expect(await state(real.body.data!.id)).toEqual({ status: 'measured', impressions: 0 });
+    const again = await measure({ ...zero(60, 'API Яндекс Вебмастера: мониторинг запросов и история показов'), window_days: 14, impressions: 6225, clicks: 46 });
+    expect(again.body.data).toMatchObject({ outcome: 'filled', id: wrong.body.data!.id });
   });
 
   it('экран: все блоки читаются; UTM — визиты людей, а не просмотры', async () => {

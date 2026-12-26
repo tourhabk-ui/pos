@@ -10,10 +10,10 @@ import { censusOutcome } from '@/lib/seo/webmaster-census-report';
 import { parseMeasurement, type MeasurementInput } from './schema';
 import { SITE_ORIGIN } from './words';
 
-export const WEBMASTER_CAPTURE = 'API Яндекс Вебмастера, популярные запросы';
+export const WEBMASTER_CAPTURE = 'API Яндекс Вебмастера: мониторинг запросов и история показов';
 const MEASUREMENTS_PATH = '/api/admin/seo-geo/measurements';
 
-export function webmasterMeasurement(r: CensusResult, opts: { today: string; days: number }): MeasurementInput {
+export function webmasterMeasurement(r: CensusResult, opts: { today: string }): MeasurementInput {
   const base = {
     kind: 'search', engine: 'yandex', measured_on: opts.today, capture_path: WEBMASTER_CAPTURE, source_routine: 'webmaster-census',
   };
@@ -25,17 +25,12 @@ export function webmasterMeasurement(r: CensusResult, opts: { today: string; day
     : q ? `Запросы не прочитались: ${q.error}` : censusOutcome(r).message;
   let raw: unknown = { ...base, status: 'not_measured', status_reason: (reason ?? '').slice(0, 500) };
   if (reason === null && q?.ok) {
-    const { top, total } = q.data;
-    // Итог — только когда список полный: сумма по части запросов не равна показам сайта.
-    const whole = total === top.length;
-    // Хоть у одного запроса числа нет — итог неизвестен, а не меньше.
-    const sum = (pick: (t: (typeof top)[number]) => number | null) =>
-      top.reduce<number | null>((s, t) => { const v = pick(t); return s === null || v === null ? null : s + v; }, 0);
+    const { totals, queries, pages, days } = q.data;
     raw = {
-      ...base, status: 'measured', window_days: opts.days,
-      impressions: whole ? sum((t) => t.shows) : null,
-      clicks: whole ? sum((t) => t.clicks) : null,
-      queries: top.filter((t) => t.query?.trim()).map((t) => ({ query: t.query.trim().slice(0, 1000), impressions: t.shows, clicks: t.clicks, position: t.show_pos })),
+      ...base, status: 'measured', window_days: days,
+      impressions: totals?.shows ?? null, clicks: totals?.clicks ?? null,
+      pages: pages.rows.map((p) => ({ url: p.key, impressions: p.shows, clicks: p.clicks, position: p.position })),
+      queries: queries.rows.filter((r) => r.key.trim()).map((r) => ({ query: r.key.trim().slice(0, 1000), impressions: r.shows, clicks: r.clicks, position: r.position })),
     };
   }
   let parsed = parseMeasurement(raw);

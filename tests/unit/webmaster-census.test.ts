@@ -8,6 +8,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import { tokenCandidates, webmasterCensus, excludedByReason, pickOurHost, type Fetcher } from '@/lib/seo/webmaster-census';
+import { history, monitoring, monitoringRow } from '../helpers/webmaster-shows-api';
 
 const GOOD = 'y0_test_good_token_value_000';
 const BAD = 'y0_test_bad_token_value_111';
@@ -35,13 +36,11 @@ function fakeApi(opts: { summaryFails?: boolean; httpFirst?: boolean } = {}) {
       return opts.summaryFails ? json(404, { error_code: 'HOST_NOT_LOADED' })
         : json(200, { sqi: 10, searchable_pages_count: 120, excluded_pages_count: 300, site_problems: {} });
     }
-    if (path.startsWith(`${h}/search-queries/popular?`)) {
-      return json(200, { count: 3, date_from: '2026-08-10', date_to: '2026-11-08', queries: [
-        { query_text: 'туры на камчатку', indicators: { TOTAL_SHOWS: 40, TOTAL_CLICKS: 2, AVG_SHOW_POSITION: 31.5 } },
-        { query_text: 'ведар', indicators: { TOTAL_SHOWS: 90, TOTAL_CLICKS: 30 } },
-        { query_text: 'курильское озеро медведи', indicators: { TOTAL_SHOWS: 5 } },
-      ] });
+    if (path === `${h}/query-analytics/list`) {
+      return json(200, monitoring(init.body?.includes('URL') ? [monitoringRow('/catalog', { shows: 4 })]
+        : [monitoringRow('туры на камчатку', { shows: 3 }), monitoringRow('ведар', { shows: 7, clicks: 2 })], init.body));
     }
+    if (path.startsWith(`${h}/search-queries/all/history?`)) return json(200, history(10, 2));
     if (path.startsWith(`${h}/search-urls/in-search/samples?`)) {
       return json(200, { count: 120, samples: [{ url: 'https://vedarai.ru/catalog' }] });
     }
@@ -84,7 +83,7 @@ describe('webmasterCensus: перепись целиком', () => {
   it('неподходящий токен пропускается, подходящий назван именем; значений в ответе нет', async () => {
     const { fetcher } = fakeApi();
     const env = { ...ENV, YANDEX_WEBMASTER_TOKEN: BAD, YANDEX_OAUTH_TOKEN: GOOD };
-    const r = await webmasterCensus({ env, fetcher, today: '2026-11-08', days: 90, topQueries: 200 });
+    const r = await webmasterCensus({ env, fetcher, today: '2026-11-08' });
     expect(r.token.found_as).toBe('YANDEX_OAUTH_TOKEN');
     expect(r.token.tried[0]).toEqual({ name: 'YANDEX_WEBMASTER_TOKEN', result: 'HTTP 401 (INVALID_OAUTH_TOKEN) на /user' });
     const text = JSON.stringify(r);
@@ -93,7 +92,7 @@ describe('webmasterCensus: перепись целиком', () => {
 
   it('хост vedarai.ru найден, разделы прочитаны по его id', async () => {
     const { fetcher, calls } = fakeApi();
-    const r = await webmasterCensus({ env: ENV, fetcher, today: '2026-11-08', days: 90, topQueries: 200 });
+    const r = await webmasterCensus({ env: ENV, fetcher, today: '2026-11-08' });
     expect(r.host_id).toBe(HOST_ID);
     // Чужой сайт аккаунта не назван — только сколько их и наш.
     expect(r.hosts).toEqual({ ok: true, data: { total: 2, site: { url: 'https://vedarai.ru/', verified: true } } });
@@ -101,16 +100,14 @@ describe('webmasterCensus: перепись целиком', () => {
     expect(r.summary).toEqual({ ok: true, data: { sqi: 10, searchable_pages_count: 120, excluded_pages_count: 300, site_problems: {} } });
     expect(r.in_search).toEqual({ ok: true, data: { total: 120, urls: ['https://vedarai.ru/catalog'] } });
     const q = r.queries!;
-    expect(q.ok && q.data.top.map((x) => x.query)).toEqual(['ведар', 'туры на камчатку', 'курильское озеро медведи']);
-    const popular = calls.find((c) => c.path.includes('/search-queries/popular'))!.path;
-    expect(popular).toContain('order_by=TOTAL_SHOWS');
-    expect(popular).toContain('date_from=2026-08-10');
-    expect(popular).toContain('query_indicator=AVG_CLICK_POSITION');
+    expect(q.ok && q.data.queries.rows.map((x) => x.key)).toEqual(['ведар', 'туры на камчатку']);
+    expect(q.ok && q.data.totals).toEqual({ shows: 140, clicks: 28 });
+    expect(calls.some((c) => c.path.includes('/search-queries/popular'))).toBe(false);
   });
 
   it('исключённые — по причинам, с кодом ответа у HTTP_ERROR', async () => {
     const { fetcher } = fakeApi();
-    const r = await webmasterCensus({ env: ENV, fetcher, today: '2026-11-08', days: 90, topQueries: 200 });
+    const r = await webmasterCensus({ env: ENV, fetcher, today: '2026-11-08' });
     expect(r.excluded).toEqual({ ok: true, data: {
       events_total: 7, removed_in_sample: 3,
       by_reason: [
@@ -122,14 +119,14 @@ describe('webmasterCensus: перепись целиком', () => {
 
   it('отказ раздела назван словами, остальные разделы читаются', async () => {
     const { fetcher } = fakeApi({ summaryFails: true });
-    const r = await webmasterCensus({ env: ENV, fetcher, today: '2026-11-08', days: 90, topQueries: 200 });
+    const r = await webmasterCensus({ env: ENV, fetcher, today: '2026-11-08' });
     expect(r.summary).toEqual({ ok: false, error: `HTTP 404 (HOST_NOT_LOADED) на /user/{u}/hosts/${encodeURIComponent(HOST_ID)}/summary` });
     expect(r.queries?.ok).toBe(true);
   });
 
   it('токена нет — только раздел токена с именами про Яндекс, к API ни одного вызова с чужим ключом', async () => {
     const { fetcher, calls } = fakeApi();
-    const r = await webmasterCensus({ env: { YANDEX_GPT_API_KEY: 'gpt-key' }, fetcher, today: '2026-11-08', days: 90, topQueries: 200 });
+    const r = await webmasterCensus({ env: { YANDEX_GPT_API_KEY: 'gpt-key' }, fetcher, today: '2026-11-08' });
     expect(r).toEqual({ token: { found_as: null, tried: [], yandex_names: ['YANDEX_GPT_API_KEY'] } });
     expect(calls).toEqual([]);
   });
@@ -155,7 +152,7 @@ describe('роут /api/cron/webmaster-census', () => {
 describe('какой из наших хостов читать (прогон 2, 11.11)', () => {
   it('http и https в аккаунте — читается https, даже если http стоит первым', async () => {
     const { fetcher, calls } = fakeApi({ httpFirst: true });
-    const r = await webmasterCensus({ env: ENV, fetcher, today: '2026-11-11', days: 90, topQueries: 10 });
+    const r = await webmasterCensus({ env: ENV, fetcher, today: '2026-11-11' });
     expect(r.host_id).toBe(HOST_ID);
     expect(calls.some((c) => c.path.includes(encodeURIComponent('http:vedarai.ru:80')))).toBe(false);
   });

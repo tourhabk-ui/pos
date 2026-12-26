@@ -59,7 +59,7 @@ async function run(fail = false) {
     const canonical = url.includes(UUID) ? `<link rel="canonical" href="${SITE}/places/gorely">` : '';
     return { status: 200, headers: { get: () => null }, text: async () => `<html><head>${robots}${canonical}</head></html>` };
   };
-  const r = await webmasterCensus({ env: { YANDEX_WEBMASTER_TOKEN: 't' }, fetcher: api(fail), today: '2026-12-26', days: 90, topQueries: 10, loadPage });
+  const r = await webmasterCensus({ env: { YANDEX_WEBMASTER_TOKEN: 't' }, fetcher: api(fail), today: '2026-12-26', loadPage });
   return { r, opened, text: censusDigest(r, { topQueries: 10, examples: 5 }).join('\n') };
 }
 
