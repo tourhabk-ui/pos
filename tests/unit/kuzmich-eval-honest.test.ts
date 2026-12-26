@@ -80,7 +80,7 @@ describe('прогон помещается в отведённое время',
 
 describe('судья видит то, чем обоснован ответ', () => {
   it('эвал собирает журнал вызовов инструментов', () => {
-    expect(CORE).toMatch(/aiChatAgentLoop\(question, systemContent, \[\], \[\{ role: 'user', content: question \}\], toolRuns\)/);
+    expect(CORE).toMatch(/aiChatAgentLoop\(question, systemContent, \[\.\.\.priorTurns\], \[\{ role: 'user', content: question \}\], toolRuns\)/);
   });
 
   it('в контекст идут туры, поиск и выводы инструментов', () => {
