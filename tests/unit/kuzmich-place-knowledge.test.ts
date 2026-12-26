@@ -40,7 +40,7 @@ describe('слова вопроса', () => {
   });
 
   it('в вопросе нет ни вида, ни имени — база не спрашивается', async () => {
-    expect(await findTurnPlaces('Привет! Что посоветуешь завтра?')).toEqual({ text: '', places: [] });
+    expect(await findTurnPlaces('Привет! Что посоветуешь завтра?')).toEqual({ text: '', places: [], allPlacesGreen: false });
     expect(q).not.toHaveBeenCalled();
   });
 });
@@ -73,7 +73,7 @@ describe('строка места', () => {
 
 describe('«не нашлось» и «не смог посмотреть» — разные ответы', () => {
   it('ничего не нашлось — пусто', async () => {
-    expect(await findTurnPlaces('горячие источники')).toEqual({ text: '', places: [] });
+    expect(await findTurnPlaces('горячие источники')).toEqual({ text: '', places: [], allPlacesGreen: false });
   });
 
   it('база отказала — отказ назван модели и записан с SQLSTATE', async () => {
@@ -83,5 +83,37 @@ describe('«не нашлось» и «не смог посмотреть» — 
     expect(text).toContain('не смог проверить');
     expect(places).toEqual([]);
     expect(console.error).toHaveBeenCalledWith('[kuzmich] поиск мест не выполнен', expect.objectContaining({ code: '42883' }));
+  });
+});
+
+describe('зелёный статус мест хода — для части «смежные активности»', () => {
+  const fresh = () => new Date(Date.now() - 60_000).toISOString();
+
+  it('все найденные места зелёные и открыты — allPlacesGreen', async () => {
+    q.mockResolvedValue({ rows: [place({ status: 'green', status_at: fresh() })] });
+    expect((await findTurnPlaces('горячие источники')).allPlacesGreen).toBe(true);
+  });
+
+  it.each(['yellow', 'red'])('статус %s — не зелёный', async (status) => {
+    q.mockResolvedValue({ rows: [place({ status, status_at: fresh() })] });
+    expect((await findTurnPlaces('горячие источники')).allPlacesGreen).toBe(false);
+  });
+
+  it('закрытое место с зелёным цветом — не зелёный', async () => {
+    q.mockResolvedValue({ rows: [place({ status: 'green', status_at: fresh(), is_open: false })] });
+    expect((await findTurnPlaces('горячие источники')).allPlacesGreen).toBe(false);
+  });
+
+  it('статус не рассчитан — не зелёный', async () => {
+    q.mockResolvedValue({ rows: [place()] });
+    expect((await findTurnPlaces('горячие источники')).allPlacesGreen).toBe(false);
+  });
+
+  it('одно из мест не зелёное — весь ход не зелёный', async () => {
+    q.mockResolvedValue({ rows: [
+      place({ status: 'green', status_at: fresh() }),
+      place({ id: 'p2', ref: 'other', name: 'Другие источники', status: 'yellow', status_at: fresh() }),
+    ] });
+    expect((await findTurnPlaces('горячие источники')).allPlacesGreen).toBe(false);
   });
 });

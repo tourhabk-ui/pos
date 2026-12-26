@@ -28,10 +28,16 @@ describe('какие части нужны ходу', () => {
     }
   });
 
-  it('место нашлось — часть «смежные активности»; в беде — только ядро', () => {
-    expect(kuzmichModulesFor('Расскажи про Халактырский пляж', { placeFound: true })).toContain(KUZMICH_MODULE_ADJACENT);
-    expect(kuzmichModulesFor('Расскажи про Халактырский пляж', { placeFound: false })).not.toContain(KUZMICH_MODULE_ADJACENT);
-    expect(kuzmichModulesFor('Потерялся у Авачинского, нет связи', { placeFound: true })).not.toContain(KUZMICH_MODULE_ADJACENT);
+  it('место нашлось и оно зелёное — часть «смежные активности»; в беде — только ядро', () => {
+    expect(kuzmichModulesFor('Расскажи про Халактырский пляж', { placeFound: true, placeGreen: true })).toContain(KUZMICH_MODULE_ADJACENT);
+    expect(kuzmichModulesFor('Расскажи про Халактырский пляж', { placeFound: false, placeGreen: true })).not.toContain(KUZMICH_MODULE_ADJACENT);
+    expect(kuzmichModulesFor('Потерялся у Авачинского, нет связи', { placeFound: true, placeGreen: true })).not.toContain(KUZMICH_MODULE_ADJACENT);
+  });
+
+  it('место не в зелёном статусе или статус неизвестен — без «смежных активностей»', () => {
+    // Ядро: допвопрос добавляется ТОЛЬКО когда место в зелёном статусе.
+    expect(kuzmichModulesFor('Расскажи про Халактырский пляж', { placeFound: true, placeGreen: false })).not.toContain(KUZMICH_MODULE_ADJACENT);
+    expect(kuzmichModulesFor('Расскажи про Халактырский пляж', { placeFound: true })).not.toContain(KUZMICH_MODULE_ADJACENT);
   });
 
   it('обычный вопрос о погоде — без частей', () => {
