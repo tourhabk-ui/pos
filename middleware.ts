@@ -16,14 +16,15 @@ import { isPathMatch, isPublicApiPath } from '@/lib/auth/public-api-routes';
 import { getTrustedClientIp } from '@/lib/rate-limit';
 import { constantTimeEqual } from '@/lib/security/constant-time-equal';
 import {
-  MARKDOWN_INTERNAL_HEADER,
-  MARKDOWN_INTERNAL_HEADER_VALUE,
-  MARKDOWN_INTERNAL_PATH,
+  MARKDOWN_CONTENT_TYPE,
+  MARKDOWN_VARY,
   appendVaryAccept,
   isMarkdownInternalPath,
   isMarkdownPilotPath,
+  markdownCanonicalUrl,
   wantsMarkdown,
 } from '@/lib/seo/markdown-negotiation';
+import { pilotMarkdownBody } from '@/lib/seo/markdown-pilot-bodies';
 
 const JWT_ALGORITHM = 'HS256';
 
@@ -247,11 +248,13 @@ const ratelimit = redis
 
 export async function middleware(request: NextRequest) {
   // ── Пилот Accept: text/markdown (26.12.2026, слово владельца «делай карт-бланш») ──
-  // Стоит первым: до rate-limit и auth. Прямой внешний запрос на внутренний
-  // путь /api/internal/markdown (и всё под ним) — всегда 404, даже со
-  // служебным заголовком от клиента. До роута доходит только внутренний
-  // rewrite ниже: middleware на него повторно не запускается, а заголовок
-  // ставится здесь после стирания клиентского значения.
+  // Стоит первым: до rate-limit и auth. Markdown отдаётся прямо отсюда, без
+  // rewrite на внутренний route handler: на проде (Caddy → start.js → Next)
+  // nextUrl.clone() получал схему https: при хосте localhost:3001, и Next 15
+  // считал rewrite внешним HTTPS-прокси на plain-HTTP порт — ответ был 500
+  // с x-middleware-rewrite: https://localhost:3001/api/internal/markdown?…
+  // Бывший внутренний путь /api/internal/markdown (и всё под ним) по-прежнему
+  // всегда 404 снаружи.
   const mdPathname = request.nextUrl.pathname;
   if (isMarkdownInternalPath(mdPathname)) {
     return applySecurityHeaders(
@@ -269,17 +272,24 @@ export async function middleware(request: NextRequest) {
   // только с Accept в Vary (без дублей). Ни rate-limit, ни auth здесь нет.
   if (isMarkdownPilotPath(mdPathname)) {
     if (wantsMarkdown({ method: request.method, headers: request.headers })) {
-      const target = request.nextUrl.clone();
-      target.pathname = MARKDOWN_INTERNAL_PATH;
-      target.search = '';
-      target.searchParams.set('path', mdPathname);
-      const headers = new Headers(request.headers);
-      headers.delete(MARKDOWN_INTERNAL_HEADER);
-      headers.set(MARKDOWN_INTERNAL_HEADER, MARKDOWN_INTERNAL_HEADER_VALUE);
-      return applySecurityHeaders(
-        NextResponse.rewrite(target, { request: { headers } }),
-        mdPathname,
-      );
+      const markdown = pilotMarkdownBody(mdPathname);
+      if (markdown) {
+        return applySecurityHeaders(
+          new NextResponse(request.method === 'HEAD' ? null : markdown, {
+            status: 200,
+            headers: {
+              'Content-Type': MARKDOWN_CONTENT_TYPE,
+              Vary: appendVaryAccept(MARKDOWN_VARY),
+              // Link из next.config (llms.txt) может перекрыть этот заголовок;
+              // canonical тогда доклеивает прокси start.js, без дублей.
+              Link: `<${markdownCanonicalUrl(mdPathname)}>; rel="canonical"`,
+              'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+              'Surrogate-Control': 'no-store',
+            },
+          }),
+          mdPathname,
+        );
+      }
     }
     const pass = NextResponse.next();
     pass.headers.set('Vary', appendVaryAccept(pass.headers.get('Vary')));

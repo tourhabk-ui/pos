@@ -18,16 +18,12 @@ export const MARKDOWN_PILOT_PATHS: readonly string[] = [
   '/kogda-ehat-na-kamchatku',
 ];
 
-/** Внутренний route handler, который собирает Markdown. Снаружи всегда 404. */
-export const MARKDOWN_INTERNAL_PATH = '/api/internal/markdown';
-
 /**
- * Служебный заголовок «запрос пришёл внутренним rewrite из middleware».
- * Middleware стирает клиентское значение и ставит своё только на rewrite;
- * прямой внешний запрос на внутренний путь middleware закрывает 404 раньше.
+ * Бывший внутренний route handler Markdown (удалён хотфиксом 26.12.2026:
+ * Markdown теперь отдаёт сам middleware). Адрес оставлен закрытым: снаружи
+ * он и всё под ним по-прежнему 404.
  */
-export const MARKDOWN_INTERNAL_HEADER = 'x-vedar-internal-md';
-export const MARKDOWN_INTERNAL_HEADER_VALUE = '1';
+export const MARKDOWN_INTERNAL_PATH = '/api/internal/markdown';
 
 export const MARKDOWN_CONTENT_TYPE = 'text/markdown; charset=utf-8';
 
