@@ -9,7 +9,7 @@ import { NextRequest, NextResponse } from 'next/server';
 const h = vi.hoisted(() => ({
   admin: vi.fn(),
   list: vi.fn(), create: vi.fn(), update: vi.fn(), approve: vi.fn(), archive: vi.fn(), lintCtx: vi.fn(),
-  registry: vi.fn(), preview: vi.fn(), apply: vi.fn(),
+  registry: vi.fn(), preview: vi.fn(), apply: vi.fn(), analytics: vi.fn(),
   facts: vi.fn(), cards: vi.fn(), viral: vi.fn(), adapt: vi.fn(),
 }));
 vi.mock('@/lib/auth/middleware', () => ({ requireAdmin: h.admin }));
@@ -18,7 +18,9 @@ vi.mock('@/lib/pr-studio/materials', async (orig) => ({
   listMaterials: h.list, createMaterial: h.create, updateMaterial: h.update, approveMaterial: h.approve,
   archiveMaterial: h.archive, loadLintContext: h.lintCtx,
 }));
-vi.mock('@/lib/pr-studio/registry', () => ({ loadRegistry: h.registry, previewImport: h.preview, applyImport: h.apply }));
+vi.mock('@/lib/pr-studio/registry', () => ({ loadRegistry: h.registry }));
+vi.mock('@/lib/pr-studio/registry-import', () => ({ previewImport: h.preview, applyImport: h.apply }));
+vi.mock('@/lib/pr-studio/analytics', () => ({ loadAnalytics: h.analytics }));
 vi.mock('@/lib/pr-studio/facts', () => ({ buildFacts: h.facts, searchCards: h.cards, FACTS_MAX_CARDS: 8 }));
 vi.mock('@/lib/pr-studio/assist', () => ({ runViralEditor: h.viral, runPlatformAdapter: h.adapt, VIRAL_FACTS_MAX: 20_000, ADAPT_TEXT_MAX: 30_000 }));
 vi.mock('@/lib/db-pool', () => ({ pool: { query: vi.fn(() => { throw new Error('база не должна вызываться'); }) } }));
@@ -26,6 +28,7 @@ vi.mock('@/lib/db-pool', () => ({ pool: { query: vi.fn(() => { throw new Error('
 import * as materials from '@/app/api/admin/pr-studio/materials/route';
 import * as material from '@/app/api/admin/pr-studio/materials/[id]/route';
 import * as registry from '@/app/api/admin/pr-studio/registry/route';
+import * as analytics from '@/app/api/admin/pr-studio/analytics/route';
 import * as factBuilder from '@/app/api/admin/pr-studio/fact-builder/route';
 import * as cards from '@/app/api/admin/pr-studio/cards/route';
 import * as viral from '@/app/api/admin/pr-studio/viral-editor/route';
@@ -52,6 +55,7 @@ describe('без входа администратора', () => {
       material.PATCH(req('/api/admin/pr-studio/materials/1', { action: 'approve' }, 'PATCH'), id('1')),
       registry.GET(req('/api/admin/pr-studio/registry')),
       registry.POST(req('/api/admin/pr-studio/registry', { action: 'apply', text: 'x', source_keys: ['k'] })),
+      analytics.GET(req('/api/admin/pr-studio/analytics?days=30')),
       factBuilder.POST(req('/api/admin/pr-studio/fact-builder', { tour_ids: [1], platform: 'dzen' })),
       cards.GET(req('/api/admin/pr-studio/cards?q=мыс')),
       viral.POST(req('/api/admin/pr-studio/viral-editor', { facts: 'x'.repeat(30), platform: 'dzen' })),
@@ -139,12 +143,41 @@ describe('реестр', () => {
     expect(noKeys.status).toBe(400);
     expect((await noKeys.json()).error).toBe('Не выбрано ни одной строки');
     expect((await registry.POST(req('/x', { action: 'apply', text: '- строка' }))).status).toBe(400);
-    h.apply.mockResolvedValue({ inserted: 1, existed: 0, unknownKeys: 0 });
+    h.apply.mockResolvedValue({ inserted: 1, updated: 0, existed: 0, skipped: 0, unknown: 0 });
     expect((await registry.POST(req('/x', { action: 'apply', text: '- строка', source_keys: ['k1'] }))).status).toBe(200);
-    expect(h.apply).toHaveBeenCalledWith('- строка', ['k1']);
+    expect(h.apply).toHaveBeenLastCalledWith('- строка', ['k1'], []);
+    const updates = [{ id: 7, fields: ['title', 'utmSets'] }];
+    expect((await registry.POST(req('/x', { action: 'apply', text: '- строка', updates }))).status).toBe(200);
+    expect(h.apply).toHaveBeenLastCalledWith('- строка', [], updates);
+    // Поля, которого загрузка не меняет, в запросе быть не может.
+    expect((await registry.POST(req('/x', { action: 'apply', text: '- строка', updates: [{ id: 7, fields: ['notes'] }] }))).status).toBe(400);
     h.apply.mockRejectedValue(new Error('сбой'));
     const failed = await registry.POST(req('/x', { action: 'apply', text: '- строка', source_keys: ['k1'] }));
     expect([failed.status, (await failed.json()).error]).toEqual([500, 'Список не записан']);
+  });
+});
+
+describe('предел загрузки списка', () => {
+  it('400 000 знаков проходят целиком, 400 001 — отказ словами, без обрезки', async () => {
+    h.preview.mockResolvedValue({ records: [], skipped: [], unparsed: [], duplicates: 0 });
+    const full = 'я'.repeat(400_000);
+    expect((await registry.POST(req('/x', { action: 'preview', text: full }))).status).toBe(200);
+    expect(h.preview.mock.calls[0][0]).toHaveLength(400_000);
+    const over = await registry.POST(req('/x', { action: 'preview', text: `${full}я` }));
+    expect([over.status, (await over.json()).error]).toEqual([400, 'Список длиннее 400 000 знаков']);
+    expect(h.preview).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('аналитика', () => {
+  it('период по умолчанию — 30 дней; чужой период — 400; площадка доходит до счёта', async () => {
+    h.analytics.mockResolvedValue({ days: 30 });
+    expect((await analytics.GET(req('/x'))).status).toBe(200);
+    expect(h.analytics).toHaveBeenLastCalledWith(30, null);
+    await analytics.GET(req('/x?days=7&platform=vk'));
+    expect(h.analytics).toHaveBeenLastCalledWith(7, 'vk');
+    expect((await analytics.GET(req('/x?days=14'))).status).toBe(400);
+    expect(h.analytics).toHaveBeenCalledTimes(2);
   });
 });
 

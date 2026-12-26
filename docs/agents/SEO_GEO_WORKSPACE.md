@@ -83,7 +83,7 @@
 | Вес находки по GSC | `scripts/seo/gsc-weigh.mjs` | Недобор кликов = показы × CTR самого сайта на той же полосе позиций − клики. Сортировка очереди страниц. |
 | IndexNow | `lib/seo/indexnow.ts`, `/api/admin/indexnow` | Действие «отправить URL», не отдельный продукт. |
 | Пульс Ведара | `/hub/admin/volcano`, `lib/agents/pulse/*`, `/api/cron/vedar-pulse-snapshot` | Короткий сигнал, не второе рабочее место. |
-| PR-студия Гло | На `main` ещё нет. Открытый [PR #4645](https://github.com/tourhabk-ui/pos/pull/4645): таблицы `pr_materials` и `pr_publications`, UTM из трёх меток. Плановый адрес студии: `/hub/admin/pr-studio`. Экранов и API в #4645 нет. | Общий ключ связки: целевой URL и три UTM. Внешний ключ на `pr_publications` добавлять только после того, как #4645 окажется в `main`. |
+| PR-студия Гло | `/hub/admin/pr-studio`: таблицы `pr_materials` и `pr_publications` (1582, 1593). Метки публикации — все её наборы в `utm_sets`; прежние колонки `utm_source`, `utm_medium`, `utm_campaign` с 1593 не читаются. Вкладка «Аналитика» читает `page_views`, `seo_geo_measurements` и `ai_crawler_hits_daily`. | Общий ключ связки: целевой URL и три UTM. Внешнего ключа на `pr_publications` здесь нет. |
 
 Не дублировать:
 - экраны `/hub/admin/traffic` и `/hub/admin/mcp`;

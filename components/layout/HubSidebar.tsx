@@ -136,6 +136,8 @@ export function HubSidebar({ items, title }: HubSidebarProps) {
                         <Link
                           key={item.href}
                           href={item.href}
+                          // Пункт может вести на вкладку той же страницы: адрес пути не сменится, и меню закрывает нажатие.
+                          onClick={() => setOpen(false)}
                           className={`
                             flex flex-col items-center gap-1.5 p-2 rounded-lg min-h-[72px]
                             text-center transition-colors

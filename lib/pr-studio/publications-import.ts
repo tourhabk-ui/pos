@@ -3,6 +3,7 @@
  *
  * Файл дописывался кусками с ноября, поэтому форматы строк разные:
  *   - **Площадка** — заголовок — URL — 200
+ *   - **2026-12-26 | X (@pospkam, лонгрид) | Опубликовано:** [Заголовок](URL) — UTM: …
  *   - 22.11.2026 (Камчатка) **Matters** — заголовок — URL — 200
  *   - 2026-11-15 «Заголовок» — URL                      (площадка из заголовка раздела)
  *   - 27.11.2026 (Камчатка) X: анонс … URL
@@ -10,33 +11,48 @@
  *   - 2026-12-20 | Ranken | URL | target: URL-с-UTM
  *   - 2026-12-26 | YouTube Shorts | Заголовок | URL | URL-с-UTM
  *   | 2026-12-21 | ВКонтакте | Пост + ВК Клип | Заголовок | URL | Опубликовано |
- *   | 2026-12-26 | VK Клипы | Заголовок | URL | слаг |
+ *   | 2026-12-26 | VK Клипы | Заголовок | URL | слаг кампании |
  *   тред: несколько URL через « · »
+ *   UTM отдельной строкой под публикацией или в заголовке раздела
+ *
+ * Чего в строке нет, того нет и в записи: не названный заголовок — null, а не
+ * имя площадки (§4.0).
  *
  * Раздел «Что проверено и в список не вошло» — не публикации: его строки
  * возвращаются в skipped с причиной, а не теряются молча.
  *
- * Чистый разбор без базы: запись в БД делает scripts/import-pr-publications.ts.
+ * Чистый разбор без базы: запись — lib/pr-studio/registry.ts и
+ * scripts/import-pr-publications.ts.
  */
+import { decodeHtmlEntities } from '@/lib/html/entities';
+import { isRealDate } from '@/lib/analytics/kamchatka-day';
+import { platformCode } from './platforms';
+import { uniqueSets, utmSetsIn, type UtmSet } from './utm-sets';
 
-export type PrPublicationStatus = 'idea' | 'draft' | 'pending_approval' | 'approved' | 'published' | 'archived';
+export { platformCode } from './platforms';
+
+export const PUBLICATION_STATUSES = [
+  'idea', 'draft', 'pending_approval', 'approved', 'scheduled', 'moderation', 'published', 'archived',
+] as const;
+export type PrPublicationStatus = (typeof PUBLICATION_STATUSES)[number];
 
 export interface ImportedPublication {
   sourceKey: string;
-  title: string;
+  /** null — заголовка в строке нет. */
+  title: string | null;
   platform: string;
+  /** Как площадка названа в списке. */
   platformLabel: string;
   status: PrPublicationStatus;
-  /** YYYY-MM-DD, если дата названа в строке или в адресе. */
+  /** YYYY-MM-DD, если дата названа в строке или в адресе. У неопубликованной — план выхода или день подачи. */
   publishedDate: string | null;
   url: string | null;
   /** Другие адреса той же публикации (тред из нескольких постов). */
   extraUrls: string[];
   /** Ссылка на vedarai.ru из публикации, если она записана. */
   canonicalUrl: string | null;
-  utmSource: string | null;
-  utmMedium: string | null;
-  utmCampaign: string | null;
+  /** Все наборы меток публикации, без повторов. */
+  utmSets: UtmSet[];
   notes: string | null;
   section: string;
   line: number;
@@ -60,57 +76,27 @@ export interface PublicationsParseResult {
 
 const EXCLUDED_SECTION = /не\s+вошло/iu;
 
-const PLATFORM_CODES: Array<[RegExp, string]> = [
-  [/^vk\s*клип|вконтакте\s*\(клип\)|vk\s*clips/iu, 'vk'],
-  [/^вконтакте|^вк$/iu, 'vk'],
-  [/^x\b|^x \(|^x \(article\)/iu, 'x'],
-  [/^max$/iu, 'max'],
-  [/^дзен/iu, 'dzen'],
-  [/^vc\.ru/iu, 'vc'],
-  [/^dev\.to/iu, 'devto'],
-  [/^youtube/iu, 'youtube_shorts'],
-  [/каталог|directory|registry|^glama|^mcp|smithery|future tools|insidr|ai tools|tourist\.com|ai agent pages|маркетплейс|lobehub|agentpeering|dsh plugin|nerdlyst/iu, 'catalog'],
-];
-
-export function platformCode(label: string): string {
-  const l = label.trim();
-  for (const [re, code] of PLATFORM_CODES) if (re.test(l)) return code;
-  const slug = l.toLowerCase()
-    .replace(/\(.*?\)/g, '')
-    .replace(/[^a-z0-9а-яё]+/giu, '_')
-    .replace(/^_+|_+$/g, '');
-  return slug || 'other';
-}
-
 function sectionPlatform(section: string): string | null {
   const s = section.replace(/^#+\s*/, '');
-  const m = /^(WordPress\.com|Mataroa|Qiita|X)\b/u.exec(s);
+  const m = /^(WordPress\.com|Mataroa|Qiita|X)(?![\p{L}\p{N}])/u.exec(s);
   return m ? m[1] : null;
 }
 
-const URL_RE = /https?:\/\/[^\s<>"'«»|]+/giu;
+const URL_RE = /https?:\/\/[^\s<>"'«»|`]+/giu;
 
 function cleanUrl(u: string): string {
-  let s = u.replace(/[.,;:!?]+$/u, '');
+  let s = u.replace(/[.,;:!?*]+$/u, '');
   while (s.endsWith(')') && s.split('(').length < s.split(')').length) s = s.slice(0, -1);
   return s;
 }
 
 function urlsIn(text: string): Array<{ url: string; index: number }> {
-  const out: Array<{ url: string; index: number }> = [];
-  const re = new RegExp(URL_RE.source, 'giu');
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text)) !== null) out.push({ url: cleanUrl(m[0]), index: m.index });
-  return out;
-}
-
-function hostOf(url: string): string {
-  try { return new URL(url).hostname.toLowerCase().replace(/^www\./, ''); } catch { return ''; }
+  return [...text.matchAll(URL_RE)].map((m) => ({ url: cleanUrl(m[0]), index: m.index }));
 }
 
 function isVedar(url: string): boolean {
-  const h = hostOf(url);
-  return h === 'vedarai.ru';
+  if (!URL.canParse(url)) return false;
+  return new URL(url).hostname.toLowerCase().replace(/^www\./, '') === 'vedarai.ru';
 }
 
 /** Убирает markdown-разметку и лишние пробелы. */
@@ -123,186 +109,256 @@ function plain(s: string): string {
     .trim();
 }
 
-function stripOuterQuotes(s: string): string {
-  const t = s.trim();
-  const m = /^«([\s\S]*)»$/u.exec(t);
-  return m ? m[1].trim() : t;
-}
+const real = (iso: string): string | null => (isRealDate(iso) ? iso : null);
+const dmy = (d: string, m: string, y: string) => real(`${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`);
+/** Год к «2.12»: реестр ведётся с ноября 2026, поэтому январь–октябрь без года — уже 2027. */
+const listYear = (month: string) => (Number(month) >= 11 ? '2026' : '2027');
 
-function isoFromDmy(d: string, m: string, y: string): string {
-  return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
-}
-
-/** Дата публикации из текста строки: ISO в начале, ДД.ММ.ГГГГ, «(2.12)». */
+/** Дата публикации из текста строки: ISO в начале, ДД.ММ.ГГГГ, «(2.12)», «опубликовано 2.12». */
 function dateFromText(text: string): string | null {
-  let m = /^\s*(\d{4})-(\d{2})-(\d{2})/u.exec(text);
-  if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+  let m = /^\s*(\d{4}-\d{2}-\d{2})/u.exec(text);
+  if (m) return real(m[1]);
   m = /(?:^|\s|\()(\d{1,2})\.(\d{1,2})\.(\d{4})/u.exec(text);
-  if (m) return isoFromDmy(m[1], m[2], m[3]);
-  m = /\((\d{1,2})\.(\d{1,2})(?:,|\)|\s)/u.exec(text);
-  if (m) return isoFromDmy(m[1], m[2], '2026');
+  if (m) return dmy(m[1], m[2], m[3]);
+  m = /(?:\(|опубликовано\s+)(\d{1,2})\.(\d{1,2})(?=[,)\s]|$)/iu.exec(text);
+  if (m) return dmy(m[1], m[2], listYear(m[2]));
   return null;
 }
 
 /** Дата из адреса WordPress: /2026/11/15/. */
 function dateFromUrl(url: string | null): string | null {
-  if (!url) return null;
-  const m = /\/(20\d{2})\/(\d{2})\/(\d{2})\//u.exec(url);
-  return m ? `${m[1]}-${m[2]}-${m[3]}` : null;
+  const m = url ? /\/(20\d{2})\/(\d{2})\/(\d{2})\//u.exec(url) : null;
+  return m ? real(`${m[1]}-${m[2]}-${m[3]}`) : null;
 }
 
-function statusFrom(text: string, url: string | null, tail?: string): PrPublicationStatus {
-  // Статус читается из хвоста после адреса («— опубликовано», «— 200»):
-  // в самом описании бывает «пропущен» про другой пост.
-  const source = tail !== undefined && tail.trim() ? tail : text;
-  const t = source.toLowerCase();
-  if (/на модерации|ждёт модерации|ждет модерации|заявка отправлена|подана заявка/u.test(t)) return 'pending_approval';
-  if (/пропущен|не отправлял|бросаем/u.test(t)) return 'archived';
-  if (/черновик/u.test(t) && !/опубликован/u.test(t)) return 'draft';
-  if (url) return 'published';
-  return 'idea';
+/** Модерация уже позади или её нет: «прошло модерацию», «без модерации». */
+const MODERATION_PASSED = /(?:без|прош[её]?л\p{L}*|пройден\p{L}*|после|одобрен\p{L}*)\s+модераци|модераци\p{L}*\s+(?:прой|прош|не\s+(?:нуж|треб)|одобр)/iu;
+const MODERATION = /модераци|модерир|ожидает\s+(?:проверки|одобрения\s+площадк)|жд[её]т\s+проверки|заявк\p{L}*\s+(?:отправлен|подан)|(?:отправлен|подан)\p{L}*\s+заявк|(?:pending|under|in)\s+(?:review|moderation)|awaiting\s+(?:review|moderation|approval)/iu;
+// Левая граница слова — захватом, не lookbehind: Safari до 16.4 падает на нём при загрузке модуля.
+const DRAFT = /черновик|(?:^|\P{L})draft(?!\p{L})/iu;
+const SCHEDULED = /запланирован|отложенн|по\s+таймеру|(?:^|\P{L})(?:выйдет|scheduled)(?!\p{L})/iu;
+const PUBLISHED = /(?:^|\P{L})(?:опубликован|(?:published|вышл[ао])(?!\p{L}))/iu;
+const NOT_PUBLISHED = /не\sопубликован/giu;
+const ARCHIVED = /пропущен|не отправлял|бросаем/iu;
+
+/**
+ * Статус публикации.
+ * - about — строка без заголовка: слова модерации, черновика и плана ищутся здесь;
+ * - tail — хвост после адреса («— опубликовано», «— 200»): в описании бывает
+ *   «пропущен» про другой пост, поэтому архив читается только из хвоста.
+ */
+function statusFrom(about: string, url: string | null, tail: string): PrPublicationStatus {
+  if (MODERATION.test(about) && !MODERATION_PASSED.test(about)) return 'moderation';
+  if (ARCHIVED.test(tail.trim() ? tail : about)) return 'archived';
+  const published = PUBLISHED.test(about.replace(NOT_PUBLISHED, ' '));
+  if (!published && SCHEDULED.test(about)) return 'scheduled';
+  if (!published && DRAFT.test(about)) return 'draft';
+  return published || url ? 'published' : 'idea';
 }
 
 function normalizeUrlKey(url: string): string {
-  try {
-    const u = new URL(url);
-    const host = u.hostname.toLowerCase().replace(/^www\./, '').replace(/^vk\.ru$/, 'vk.com');
-    const path = u.pathname.replace(/\/+$/, '');
-    return `${host}${path}${u.search}`;
-  } catch {
-    return url.toLowerCase();
-  }
+  if (!URL.canParse(url)) return url.toLowerCase();
+  const u = new URL(url);
+  const host = u.hostname.toLowerCase().replace(/^www\./, '').replace(/^vk\.ru$/, 'vk.com');
+  return `${host}${u.pathname.replace(/\/+$/, '')}${u.search}`;
 }
 
 function slugKey(s: string): string {
   return s.toLowerCase().replace(/[^a-z0-9а-яё]+/giu, '-').replace(/^-+|-+$/g, '').slice(0, 120);
 }
 
+/**
+ * Отпечаток строки списка. Лежит в начале pr_publications.notes с первой
+ * загрузки, поэтому запись узнаётся по нему и тогда, когда новый разбор дал ей
+ * другой ключ. Менять правило нельзя: прежние записи перестанут узнаваться.
+ */
+export const lineMark = (raw: string): string => plain(raw.trim().slice(0, 2000));
+export const EXTRA_URLS_MARK = ' | ещё адреса: ';
+
 interface Draft {
   platformLabel: string;
-  title: string;
+  title: string | null;
   urls: string[];
   target: string | null;
-  statusText: string;
-  /** Хвост строки после адреса публикации — там пишут статус проверки. */
-  tail?: string;
+  /** Строка без заголовка — по ней судится статус. */
+  about: string;
+  /** Хвост строки после адреса публикации. */
+  tail: string;
   dateText: string;
+}
+
+/** Строка, где markdown-ссылки заменены адресами, а их текст сохранён отдельно. */
+interface Normalized {
+  text: string;
+  titles: Map<string, string>;
+}
+
+const MD_LINK = /(!?)\[((?:[^[\]]|\[[^[\]]*\])*)\]\(\s*<?(https?:\/\/[^\s()<>]*(?:\([^\s()<>]*\)[^\s()<>]*)*)>?(?:\s+"[^"]*")?\s*\)/giu;
+/** Слово «ссылка» вместо заголовка — не заголовок. */
+const EMPTY_LINK_TEXT = /^(?:https?:\/\/\S+|ссылка|пост|статья|публикация|открыть|читать|тут|здесь|link|post|url|видео|клип)$/iu;
+
+function normalize(raw: string): Normalized {
+  const titles = new Map<string, string>();
+  const text = decodeHtmlEntities(raw).replace(/\\([_&?=[\]()*])/gu, '$1')
+    .replace(MD_LINK, (_all, image: string, label: string, url: string) => {
+      if (image) return ' ';
+      const t = plain(label);
+      if (t && !EMPTY_LINK_TEXT.test(t) && !titles.has(cleanUrl(url))) titles.set(cleanUrl(url), t);
+      return ` ${url} `;
+    })
+    .replace(/`/g, ' ');
+  return { text: text.trim(), titles };
 }
 
 function splitDash(s: string): string[] {
   return s.split(/\s+—\s+/u).map((p) => p.trim()).filter(Boolean);
 }
 
-/** Разбор одной строки-записи. null — формат не распознан. */
-function parseRecord(raw: string, section: string): Draft | null {
-  const line = raw.trim();
-
-  // Таблица markdown: | дата | площадка | … |
-  if (line.startsWith('|')) {
-    const cells = line.replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
-    if (cells.length < 4) return null;
-    const [date, platform] = cells;
-    if (cells.length >= 6) {
-      // дата | площадка | вид | заголовок | URL | статус
-      return {
-        platformLabel: platform, title: cells[3], urls: urlsIn(cells[4]).map((u) => u.url),
-        target: null, statusText: cells[5] ?? '', dateText: date,
-      };
-    }
-    // дата | площадка | заголовок | URL | слаг кампании
-    return {
-      platformLabel: platform, title: cells[2], urls: urlsIn(cells[3]).map((u) => u.url),
-      target: null, statusText: 'опубликовано', dateText: date,
-    };
+function insideParens(text: string, index: number): boolean {
+  let depth = 0;
+  for (let i = 0; i < index; i += 1) {
+    if (text[i] === '(') depth += 1;
+    else if (text[i] === ')' && depth > 0) depth -= 1;
   }
+  return depth > 0;
+}
 
+/** Адреса публикации и цели на vedarai.ru: первый внешний адрес вне скобок, затем любой внешний, затем свой без меток. */
+function pickUrls(text: string): { pub: string | null; at: number; extra: string[]; target: string | null } {
+  const urls = urlsIn(text);
+  const outside = urls.filter((u) => !insideParens(text, u.index));
+  const external = outside.filter((u) => !isVedar(u.url));
+  const pub = external[0]
+    ?? urls.find((u) => !isVedar(u.url))
+    ?? outside.find((u) => !/[?&]utm_/iu.test(u.url)) ?? null;
+  const targets = urls.filter((u) => isVedar(u.url) && u.url !== pub?.url).map((u) => u.url);
+  return {
+    pub: pub?.url ?? null,
+    at: pub?.index ?? -1,
+    extra: [...new Set(external.map((u) => u.url))].filter((u) => u !== pub?.url),
+    target: targets.find((u) => /utm_/iu.test(u)) ?? targets[0] ?? null,
+  };
+}
+
+const afterUrl = (text: string, url: string | null) => (url ? text.slice(text.indexOf(url) + url.length) : text);
+
+const DATE_CELL = /^(?:\d{4}-\d{2}-\d{2}|\d{1,2}\.\d{1,2}\.\d{4})(?!\d)/u;
+/** Ячейка только о состоянии: «Опубликовано», «На модерации», «200». */
+const STATUS_CELL = /^(?:опубликован\p{L}*|на модерации|ожидает[^—:]*|жд[её]т[^—:]*|черновик|запланирован\p{L}*|отложен\p{L}*|published|draft|scheduled|pending\p{L}*|\d{3})(?:\s+\d{1,2}\.\d{1,2}(?:\.\d{4})?)?(?=\s*(?:[:—–-]|$))/iu;
+const SLUG_CELL = /^[a-z0-9]+(?:[-_][a-z0-9]+)+$/u;
+
+/** Слова о состоянии публикации, а не её заголовок: «Заявка отправлена, ожидает модерации». */
+const isState = (words: string): boolean => STATUS_CELL.test(words)
+  || (!/[«"“]/u.test(words) && [MODERATION, ARCHIVED, SCHEDULED, DRAFT].some((re) => re.test(words)));
+
+/** Состояние перед двоеточием: «Черновик: Маршрут на январь» → «Маршрут на январь». */
+const withoutState = (cell: string): string => {
+  const m = /^([^:«"]{1,80}):\s*(.*)$/u.exec(cell);
+  return m && isState(m[1]) ? m[2] : cell;
+};
+
+/**
+ * Заголовок без служебных слов списка: «пост: «Экскурсии» (28.11.2026; utm_…)» → «Экскурсии».
+ * Скобки в конце снимаются, только когда в них дата, адрес или метка.
+ */
+function tidyTitle(raw: string): string | null {
+  const t = plain(raw.replace(/\s*\([^()]*(?:\d{1,2}\.\d{1,2}|https?:\/\/|utm_)[^()]*\)\s*$/iu, ''));
+  const quoted = /^(?:[\p{L} ]{1,30}:\s*)?«(.+)»$/u.exec(t);
+  // «А» и «Б» — два названия, внешней пары кавычек тут нет.
+  if (quoted && !/^[^«]*»/u.test(quoted[1])) return quoted[1].trim() || null;
+  return t || null;
+}
+
+/** «дата | площадка | …» — строкой списка или строкой таблицы. Дата — первая ячейка, площадка — вторая. */
+function parseCells(cells: string[], titles: Normalized['titles']): Draft | null {
+  if (cells.length < 3 || !DATE_CELL.test(cells[0])) return null;
+  const [date, platformLabel, ...rest] = cells;
+  const text = rest.join(' | ');
+  const { pub, extra, target } = pickUrls(text);
+  const urlAt = pub ? rest.findIndex((c) => c.includes(pub)) : rest.length;
+
+  // Заголовок — текст ссылки; иначе последняя текстовая ячейка перед адресом
+  // («вид» публикации стоит раньше); иначе слова в одной ячейке с адресом.
+  const isWords = (c: string) => c !== '' && !isState(c) && !SLUG_CELL.test(c) && !/^(?:target|цель|utm|метки)\s*:/iu.test(c) && urlsIn(c).length === 0;
+  let title: string | null = (pub && titles.get(pub)) || rest.slice(0, urlAt).map(withoutState).filter(isWords).pop() || null;
+  if (!title && pub) {
+    const before = plain(withoutState(rest[urlAt].slice(0, rest[urlAt].indexOf(pub))));
+    title = before && isWords(before) && !/^(?:target|цель|utm|метки)(?!\p{L})/iu.test(before) ? before : null;
+  }
+  return {
+    platformLabel, title, urls: pub ? [pub, ...extra] : [], target,
+    about: `${platformLabel} | ${title ? text.replace(title, ' ') : text}`,
+    tail: afterUrl(text, pub), dateText: date,
+  };
+}
+
+/** Слаг кампании отдельной ячейкой: «| avachinsky-sukhaya |» в конце таблицы. */
+function campaignCell(cells: string[]): UtmSet[] {
+  const last = cells[cells.length - 1];
+  return cells.length >= 5 && SLUG_CELL.test(last) ? [{ source: null, medium: null, campaign: last }] : [];
+}
+
+const cellsOf = (line: string) => line.replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
+
+/** Разбор одной строки-записи. null — формат не распознан. */
+function parseRecord({ text: line, titles }: Normalized, section: string): Draft | null {
+  if (line.startsWith('|')) return parseCells(cellsOf(line.replace(/\*\*/g, '')), titles);
   if (!line.startsWith('- ')) return null;
   const body = line.slice(2).trim();
 
-  // Список через « | »: дата | площадка | …
-  if (/^\d{4}-\d{2}-\d{2}\s*\|/u.test(body)) {
-    const cells = body.split('|').map((c) => c.trim());
-    const [date, platform] = cells;
-    const targetCell = cells.find((c) => /^target:/iu.test(c));
-    const target = targetCell ? (urlsIn(targetCell)[0]?.url ?? null) : null;
-    if (cells.length >= 5 && !/^https?:/u.test(cells[2])) {
-      // дата | площадка | заголовок | URL | цель
-      const tgt = target ?? (urlsIn(cells[4]).find((u) => isVedar(u.url))?.url ?? null);
-      return {
-        platformLabel: platform, title: cells[2], urls: urlsIn(cells[3]).map((u) => u.url),
-        target: tgt, statusText: /модерации/iu.test(platform) ? 'на модерации' : 'опубликовано', dateText: date,
-      };
-    }
-    // дата | площадка | URL | target: …
-    const url = urlsIn(cells[2] ?? '')[0]?.url ?? null;
-    const title = url ? decodeURIComponent(new URL(url).pathname.split('/').filter(Boolean).pop() ?? url).replace(/-/g, ' ') : platform;
-    return {
-      platformLabel: platform, title, urls: url ? [url] : [], target,
-      statusText: 'опубликовано', dateText: date,
-    };
-  }
+  // «- 2026-12-26 | …» и «- **2026-12-26 | … | Опубликовано:** …»
+  const bare = body.replace(/\*\*/g, '').trim();
+  if (/^(?:\d{4}-\d{2}-\d{2}|\d{1,2}\.\d{1,2}\.\d{4})\s*\|/u.test(bare)) return parseCells(cellsOf(bare), titles);
 
   // «- **Площадка** — …» или «- дата (Камчатка) **Площадка** — …»
-  const bold = /^(?:(\d{1,2}\.\d{1,2}\.\d{4})\s*(?:\([^)]*\))?\s*)?\*\*(.+?)\*\*\s*(?:\([^)]*\)\s*)?(.*)$/u.exec(body);
+  const bold = /^(?:(\d{1,2}\.\d{1,2}\.\d{4}|\d{4}-\d{2}-\d{2})\s*(?:\([^)]*\))?\s*(?:—\s*)?)?\*\*(.+?)\*\*\s*(\([^)]*\)\s*)?(.*)$/u.exec(body);
   if (bold) {
-    const label = bold[2].trim();
-    const rest = bold[3].trim();
-    const parts = splitDash(rest);
-    const urls = urlsIn(rest);
-    // Адрес публикации — первый URL вне скобок; если все в скобках — первый.
-    const outside = urls.filter((u) => !insideParens(rest, u.index));
-    const pub = (outside[0] ?? urls[0])?.url ?? null;
-    const extra = outside.slice(1).filter((u) => !isVedar(u.url) || !pub || hostOf(pub) === 'vedarai.ru').map((u) => u.url);
+    const label = plain(bold[2]);
+    const rest = bold[4].trim();
+    const { pub, extra, target } = pickUrls(rest);
     // Заголовок — части до части с адресом публикации.
     const titleParts: string[] = [];
-    for (const p of parts) {
+    for (const p of splitDash(rest)) {
       if (pub && p.includes(pub)) break;
       titleParts.push(p);
     }
-    let title = plain(titleParts.join(' — '));
+    let title: string | null = plain(titleParts.join(' — ')) || null;
     // «**Ranken** блог …: «Заголовок» (…) URL» — без тире; берём заголовок в «».
     const quoted = /«(.+?)»/u.exec(rest);
-    if (quoted && (!title || /^(?:блог|канал)\b/iu.test(title))) {
-      const pubAt = pub ? rest.indexOf(pub) : rest.length;
-      if (rest.indexOf('«') < pubAt) title = quoted[1].trim();
+    if (quoted && (!title || /^(?:блог|канал)(?!\p{L})/iu.test(title)) && quoted.index < (pub ? rest.indexOf(pub) : rest.length)) {
+      title = quoted[1].trim();
     }
-    if (!title) title = label;
-    const tail = pub ? rest.slice(rest.indexOf(pub) + pub.length) : rest;
-    const vedarTargets = urls.filter((u) => isVedar(u.url) && u.url !== pub).map((u) => u.url);
+    title = (pub && titles.get(pub)) || (title && !isState(title) ? title : null);
+    const tail = afterUrl(rest, pub);
     return {
-      platformLabel: label,
-      title,
-      urls: pub ? [pub, ...extra.filter((u) => u !== pub)] : [],
-      target: vedarTargets.find((u) => /utm_/.test(u)) ?? vedarTargets[0] ?? null,
-      statusText: `${tail} ${rest}`,
-      tail,
-      dateText: bold[1] ? bold[1] : `${title} ${tail}`,
+      platformLabel: label, title, urls: pub ? [pub, ...extra] : [], target,
+      // Без адреса строка и есть описание состояния («заявка отправлена …»), вырезать из неё нечего.
+      about: `${label} ${bold[3] ?? ''} ${title && pub ? rest.replace(title, ' ') : rest}`,
+      tail, dateText: bold[1] ?? `${titleParts.join(' — ')} ${tail}`,
     };
   }
 
-  const urls = urlsIn(body).map((u) => u.url);
   const fromSection = sectionPlatform(section);
 
   // «- 2026-11-15 «Заголовок» — URL»
   let m = /^(\d{4}-\d{2}-\d{2})\s+«(.+?)»\s*(?:\([^)]*\))?\s*—\s*(https?:\/\/\S+)(.*)$/u.exec(body);
   if (m) {
     return {
-      platformLabel: fromSection ?? 'other', title: m[2].trim(), urls: [cleanUrl(m[3])], target: null,
-      statusText: m[4] || 'опубликовано', dateText: m[1],
+      platformLabel: fromSection ?? 'other', title: m[2].trim(), urls: [cleanUrl(m[3])], target: pickUrls(m[4]).target,
+      about: m[4], tail: m[4], dateText: m[1],
     };
   }
 
   // «- 27.11.2026 (Камчатка) X: анонс … URL» / «- Hatena: …» / «- Vava8 (…): URL — дата»
-  m = /^(?:(\d{1,2}\.\d{1,2}\.\d{4})\s*(?:\([^)]*\))?\s*)?([A-Za-zА-Яа-яЁё0-9.]+(?:\s\([^)]*\))?)\s*:\s*(.+)$/u.exec(body);
+  m = /^(?:(\d{1,2}\.\d{1,2}\.\d{4}|\d{4}-\d{2}-\d{2})\s*(?:\([^)]*\))?\s*(?:—\s*)?)?([\p{L}\p{N}.]+(?: [\p{L}\p{N}.]+){0,2}(?:\s\([^)]*\))?)\s*:\s+(.+)$/u.exec(body);
   if (m) {
-    const label = m[2].trim();
-    const rest = m[3].trim();
-    const first = urlsIn(rest)[0];
-    let title = first ? rest.slice(0, first.index) : rest;
-    title = plain(title.replace(/\s+—\s*$/u, '')) || label;
+    const [, date, label, rest] = m;
+    const { pub, at, extra, target } = pickUrls(rest);
+    const words = plain((pub ? rest.slice(0, at) : rest).replace(/\s+—\s*$/u, '')) || null;
+    const title = (pub && titles.get(pub)) || (words && !isState(words) ? words : null);
     return {
-      platformLabel: label, title, urls: urlsIn(rest).map((u) => u.url), target: null,
-      statusText: rest, dateText: m[1] ?? rest,
+      platformLabel: label.trim(), title, urls: pub ? [pub, ...extra] : [], target,
+      about: `${label} ${title && pub ? rest.replace(title, ' ') : rest}`, tail: afterUrl(rest, pub), dateText: date ?? rest,
     };
   }
 
@@ -310,45 +366,24 @@ function parseRecord(raw: string, section: string): Draft | null {
   m = /^(\S+)\s+«(.+?)»\s*(?:\([^)]*\))?\s*:\s*(https?:\/\/\S+)(.*)$/u.exec(body);
   if (m) {
     return {
-      platformLabel: m[1], title: m[2].trim(), urls: [cleanUrl(m[3])], target: null,
-      statusText: m[4] || 'опубликовано', dateText: m[4],
+      platformLabel: m[1], title: m[2].trim(), urls: [cleanUrl(m[3])], target: pickUrls(m[4]).target,
+      about: m[4], tail: m[4], dateText: m[4],
     };
   }
 
-  // «- Future Tools — заявка отправлена …» без адреса
-  m = /^([A-Za-zА-Яа-яЁё0-9. ]+?)\s+—\s+(.+)$/u.exec(body);
-  if (m && urls.length === 0) {
-    return {
-      platformLabel: m[1].trim(), title: plain(m[2]), urls: [], target: null,
-      statusText: m[2], dateText: '',
-    };
+  // «- Future Tools — заявка отправлена …» без адреса: это состояние заявки, а не заголовок.
+  m = /^([\p{L}\p{N}. ]+?)\s+—\s+(.+)$/u.exec(body);
+  if (m && urlsIn(body).length === 0) {
+    const about = plain(m[2]);
+    const state = [MODERATION, ARCHIVED, STATUS_CELL].some((re) => re.test(about));
+    return { platformLabel: m[1].trim(), title: state ? null : about, urls: [], target: null, about, tail: '', dateText: '' };
   }
 
   return null;
 }
 
-function insideParens(text: string, index: number): boolean {
-  let depth = 0;
-  for (let i = 0; i < index; i += 1) {
-    const ch = text[i];
-    if (ch === '(') depth += 1;
-    else if (ch === ')' && depth > 0) depth -= 1;
-  }
-  return depth > 0;
-}
-
-function utmOf(target: string | null): { source: string | null; medium: string | null; campaign: string | null } {
-  if (!target) return { source: null, medium: null, campaign: null };
-  // Без try/catch: неразбираемый адрес — это «меток нет», и это видно по
-  // URL.canParse, а не спрятано в catch, который возвращает ту же пустую форму.
-  if (!URL.canParse(target)) return { source: null, medium: null, campaign: null };
-  const params = new URL(target).searchParams;
-  return {
-    source: params.get('utm_source'),
-    medium: params.get('utm_medium'),
-    campaign: params.get('utm_campaign'),
-  };
-}
+/** Строка только с метками под публикацией: «UTM: ?utm_source=…», с маркером списка или без него. */
+const UTM_LINE = /^(?:[-*]\s+)?(?:\*\*)?(?:utm|метки|ссылка с метками|ссылки с метками)[^:]*:|^(?:[-*]\s+)?`?(?:https?:\/\/(?:www\.)?vedarai\.ru\/\S*)?\??utm_/iu;
 
 export function parsePublicationsList(markdown: string): PublicationsParseResult {
   const records: ImportedPublication[] = [];
@@ -356,95 +391,92 @@ export function parsePublicationsList(markdown: string): PublicationsParseResult
   const unparsed: SkippedLine[] = [];
   const duplicates: PublicationsParseResult['duplicates'] = [];
   const seen = new Map<string, number>();
+  const byKey = new Map<string, ImportedPublication>();
 
   let section = '';
-  const lines = markdown.split(/\r?\n/u);
+  /** Метки раздела: стоят в его заголовке или строкой до первой публикации. */
+  let sectionSets: UtmSet[] = [];
+  let last: ImportedPublication | null = null;
+  const own = new Set<ImportedPublication>();
+
+  const lines = markdown.replace(/^\uFEFF/u, '').split(/\r?\n/u);
   lines.forEach((raw, i) => {
     const lineNo = i + 1;
     const line = raw.trim();
     if (!line) return;
-    if (line.startsWith('#')) { section = line; return; }
-    const isRecord = line.startsWith('- ') || line.startsWith('|');
-    if (!isRecord) return;
+    if (line.startsWith('#')) { section = line; sectionSets = utmSetsIn(line); last = null; return; }
+
+    if (UTM_LINE.test(line)) {
+      const sets = utmSetsIn(line);
+      if (sets.length > 0) {
+        if (!last) sectionSets = uniqueSets([...sectionSets, ...sets]);
+        else {
+          last.utmSets = own.has(last) ? uniqueSets([...last.utmSets, ...sets]) : sets;
+          own.add(last);
+        }
+        return;
+      }
+    }
+
+    if (!line.startsWith('- ') && !line.startsWith('|')) return;
     if (/^\|[\s:-]+\|/u.test(line)) return; // разделитель таблицы
+    if (line.startsWith('|') && /^\|[\s:-]+\|/u.test((lines[i + 1] ?? '').trim())) return; // её заголовок
 
     if (EXCLUDED_SECTION.test(section)) {
       skipped.push({ line: lineNo, section, reason: 'раздел «Что проверено и в список не вошло»', text: line });
       return;
     }
 
-    const d = parseRecord(line, section);
+    const norm = normalize(line);
+    const d = parseRecord(norm, section);
     if (!d) {
       unparsed.push({ line: lineNo, section, reason: 'формат строки не распознан', text: line });
       return;
     }
 
     const url = d.urls[0] ?? null;
-    const platform = platformCode(d.platformLabel);
-    const title = stripOuterQuotes(plain(d.title)) || d.platformLabel;
+    const platform = platformCode(d.platformLabel, url);
+    const title = d.title ? tidyTitle(d.title) : null;
     const sourceKey = url
       ? `publications-list:${normalizeUrlKey(url)}`
-      : `publications-list:nourl:${platform}:${slugKey(title)}`;
+      : `publications-list:nourl:${platform}:${slugKey(title ?? `${d.platformLabel} ${dateFromText(d.dateText) ?? ''}`)}`;
+
+    const ownSets = uniqueSets([...utmSetsIn(line), ...(line.startsWith('|') ? campaignCell(cellsOf(norm.text)) : [])]);
 
     const first = seen.get(sourceKey);
     if (first !== undefined) {
       duplicates.push({ line: lineNo, firstLine: first, sourceKey });
+      // Повтор строки не теряет меток: в одном месте списка их могли не записать.
+      const kept = byKey.get(sourceKey);
+      if (kept && ownSets.length > 0) {
+        kept.utmSets = own.has(kept) ? uniqueSets([...kept.utmSets, ...ownSets]) : ownSets;
+        own.add(kept);
+      }
+      last = kept ?? null;
       return;
     }
     seen.set(sourceKey, lineNo);
 
-    const utm = utmOf(d.target);
-    const notesParts = [plain(line.slice(0, 2000))];
-    if (d.urls.length > 1) notesParts.push(`ещё адреса: ${d.urls.slice(1).join(' · ')}`);
-
-    records.push({
+    const rec: ImportedPublication = {
       sourceKey,
       title,
       platform,
       platformLabel: d.platformLabel,
-      status: statusFrom(d.statusText, url, d.tail),
+      status: statusFrom(d.about, url, d.tail),
       publishedDate: dateFromText(d.dateText) ?? dateFromUrl(url),
       url,
       extraUrls: d.urls.slice(1),
       canonicalUrl: d.target,
-      utmSource: utm.source,
-      utmMedium: utm.medium,
-      utmCampaign: utm.campaign,
-      notes: notesParts.join(' | '),
+      utmSets: ownSets.length > 0 ? ownSets : sectionSets,
+      notes: lineMark(line) + (d.urls.length > 1 ? `${EXTRA_URLS_MARK}${d.urls.slice(1).join(' · ')}` : ''),
       section: section.replace(/^#+\s*/, ''),
       line: lineNo,
-    });
+    };
+    if (ownSets.length > 0) own.add(rec);
+    records.push(rec);
+    byKey.set(sourceKey, rec);
+    last = rec;
   });
 
   return { records, skipped, unparsed, duplicates };
 }
-
-/**
- * Запись публикации в реестр. Одна на скрипт переноса и на загрузку списка в
- * студии: повтор по source_key ничего не меняет и правок в студии не затирает.
- */
-export const PUBLICATION_INSERT_SQL = `
-INSERT INTO pr_publications
-  (title, platform, status, published_at, url, canonical_url,
-   utm_source, utm_medium, utm_campaign, notes, source_key)
-VALUES ($1, $2, $3, $4::timestamptz, $5, $6, $7, $8, $9, $10, $11)
-ON CONFLICT (source_key) DO NOTHING
-RETURNING id`;
-
-export function publicationInsertParams(r: ImportedPublication): unknown[] {
-  return [
-    r.title,
-    r.platform,
-    r.status,
-    // Дата в реестре — камчатский день.
-    r.publishedDate ? `${r.publishedDate}T00:00:00+12:00` : null,
-    r.url,
-    r.canonicalUrl,
-    r.utmSource,
-    r.utmMedium,
-    r.utmCampaign,
-    r.notes,
-    r.sourceKey,
-  ];
-}
-
