@@ -53,7 +53,7 @@ export const FISH_KING_SALMON_ANSWER =
   'Царь лососей на Камчатке — чавыча, самый крупный тихоокеанский лосось; NOAA Fisheries называет этот вид королевским лососем (king salmon). Подробнее — в карточке чавычи.';
 
 
-export const FISH_AUTHOR = 'Редакция Vedar';
+export const FISH_AUTHOR = 'Редакция Ведар';
 
 export const FISH_KICKER = 'Справочник';
 

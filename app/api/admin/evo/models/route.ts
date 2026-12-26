@@ -1,15 +1,15 @@
 /**
  * GET /api/admin/evo/models — какие модели провайдеров могут участвовать в
- * эволюции. Для каждого провайдера решателя (DeepSeek, Qwen): список моделей из
+ * эволюции. Для каждого провайдера решателя (Claude, Grok, DeepSeek, Qwen): список моделей из
  * /v1/models, разметка «годна/отсеяна + причина», текущий выбор resolver'а и
  * ручной override из env. Требует роль admin.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/auth/middleware';
-import { getProviderModelIds, getAnthropicModelIds } from '@/lib/ai/providers';
+import { getProviderModelIds, getAnthropicModelIds, getGrokCatalog, EVO_GROK_MODEL_ENV } from '@/lib/ai/providers';
 import { getOpenRouterKey, getAnthropicKey } from '@/lib/ai/provider-config';
-import { classifyModels, pickBestModel, pickBestFlagship } from '@/lib/ai/model-resolver';
+import { classifyModels, pickBestModel, pickBestFlagship, classifyGrokModels, pickBestGrokModel } from '@/lib/ai/model-resolver';
 
 export const dynamic = 'force-dynamic';
 
@@ -92,5 +92,31 @@ export async function GET(request: NextRequest) {
           : 'нет ни OPENROUTER_API_KEY, ни ANTHROPIC_API_KEY — решение уходит на DeepSeek/Qwen',
   };
 
-  return NextResponse.json({ success: true, providers: [flagship, ...providers] });
+  // Grok (xAI) — второй флагман, сразу после Claude (владелец 26.12: «почему
+  // нет grok 4.7?» → «да»). Список — линейка Grok из каталога OpenRouter
+  // (x-ai/grok-*), при его недоступности — прямой каталог xAI. Выбор —
+  // pickBestGrokModel: без :batch, ~алиасов, multi-agent и облегчённых;
+  // версия 4.20 читается как 4.2, поэтому сильнейшей остаётся 4.7.
+  const grokCatalog = await getGrokCatalog();
+  const grokModels = classifyGrokModels(grokCatalog.ids);
+  const grokOverride = process.env[EVO_GROK_MODEL_ENV]?.trim() || null;
+  const grokAuto = pickBestGrokModel(grokCatalog.ids);
+  const grok = {
+    key: 'grok' as const,
+    label: 'Grok (xAI)',
+    role: 'второй флагман',
+    override_env: EVO_GROK_MODEL_ENV,
+    override: grokOverride,
+    active: grokOverride || grokAuto,
+    auto_pick: grokAuto,
+    eligible_count: grokModels.filter((m) => m.eligible).length,
+    total_count: grokModels.length,
+    has_key: grokCatalog.ids.length > 0,
+    models: grokModels,
+    note: grokCatalog.source === 'xai'
+      ? 'каталог OpenRouter недоступен — показан прямой каталог xAI; через OpenRouter Grok в этом случае пропускается, остаётся прямой xAI'
+      : undefined,
+  };
+
+  return NextResponse.json({ success: true, providers: [flagship, grok, ...providers] });
 }

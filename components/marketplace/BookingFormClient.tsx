@@ -4,9 +4,9 @@ import { parseRequestPrefill } from '@/lib/booking/request-prefill';
 import { GUEST_EMAIL_REQUIRED_MESSAGE } from '@/lib/bookings/guest-contact';
 import { useEffect, useRef, useState } from 'react';
 import { bookingTotal, normalizePriceUnit } from '@/lib/tours/booking-total';
-import { tourDurationDays } from '@/lib/bookings/duration';
 import { useRouter } from 'next/navigation';
-import { dateCardLabel } from '@/lib/tours/compact-dates';
+import { chipLabel, dateCardLabel } from '@/lib/tours/compact-dates';
+import { appendDatesToSpecialRequests, computeMultiDateTotal, formatDatesSummary, pluralRu } from '@/lib/tours/multi-dates';
 import { acceptableRequestDate, urlWithDate } from '@/lib/booking/date-param';
 import { Calendar, Users, Phone, Mail, User, ChevronRight, AlertCircle, MessageSquare } from 'lucide-react';
 import { SubmitButton } from '@/components/ui/SubmitButton';
@@ -261,7 +261,9 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
 
   const participants = parseInt(formData.participants_count) || 1;
   const unit = normalizePriceUnit(priceUnit);
-  const days = unit === 'per_day_per_person' && duration ? tourDurationDays(duration) : 1;
+  const shared = useTourDate();
+  const sharedDates = shared?.dates ?? [];
+  const activeDates = sharedDates.length > 0 ? sharedDates : (formData.booking_date ? [formData.booking_date] : []);
 
   /**
    * Цена на ВЫБРАННУЮ дату — с правилами оператора (27.09).
@@ -321,9 +323,24 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
 
   // Та же функция, что считает сумму заявки на сервере (reserve.ts): сумма
   // на экране и в заявке совпадают, и тур «за группу» не множится на людей.
+  // При мультивыборе «за чел./день» (слово владельца 25.12) суммирует выбранные дни.
   const basePriceTotal = bookingTotal({ basePrice, priceUnit, participants, duration });
-  const totalPrice = priced.status === 'checked' ? priced.total : basePriceTotal;
-  const struckTotal = priced.status === 'checked' && priced.baseTotal > priced.total ? priced.baseTotal : null;
+  const singleStruckTotal = priced.status === 'checked' && priced.baseTotal > priced.total ? priced.baseTotal : null;
+  const multiCalc = computeMultiDateTotal({
+    basePrice,
+    priceUnit,
+    participants,
+    duration,
+    selectedDatesCount: activeDates.length,
+    priced,
+  });
+  const days = multiCalc.effectiveDays;
+  const totalPrice = activeDates.length >= 2 && unit === 'per_day_per_person'
+    ? multiCalc.total
+    : (priced.status === 'checked' ? priced.total : basePriceTotal);
+  const struckTotal = activeDates.length >= 2 && unit === 'per_day_per_person'
+    ? multiCalc.struckTotal
+    : singleStruckTotal;
 
   // Человек начал править — прежний отказ больше не про то, что на экране.
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
@@ -346,7 +363,6 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
   // Блок «Ближайшие даты» над формой (TourDateContext): выбор там попадает в
   // поле даты, а ручной ввод здесь — обратно в подсветку чипов. Провайдера
   // нет (корзина, кабинет агента) — ничего не меняется.
-  const shared = useTourDate();
   const sharedNonce = shared?.nonce ?? 0;
   const sharedDate = shared?.date ?? '';
   const reportShared = shared?.report;
@@ -436,6 +452,7 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
           // но форма обязана слать число сама (issue #1769).
           tour_id: Number(tourId),
           ...formData,
+          special_requests: appendDatesToSpecialRequests(formData.special_requests, activeDates, priceUnit),
           form_token: formToken,
           tourist_phone: phone,
           // Почта необязательна (решение владельца 24.09): пустую строку не
@@ -639,11 +656,40 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
             появляется только после JS; агент без JS (curl) видит значение
             здесь (01.11, PR после #2908). */}
         <input type="hidden" id="booking-date-value" name="booking_date_value" value={formData.booking_date} data-testid="booking-date-value" />
-        {formData.booking_date && (
+        {activeDates.length === 1 && formData.booking_date && (
           <p className="mb-1 flex flex-wrap items-center gap-x-2 text-sm text-gray-700" data-booking-date={formData.booking_date}>
             <span>Выбрана дата: <time dateTime={formData.booking_date} className="font-semibold text-[var(--text-primary)]">{dateCardLabel(formData.booking_date) || formData.booking_date}</time></span>
             {shared && <button type="button" data-edit-date onClick={() => shared.edit()} className="min-h-[44px] px-1 text-sm font-semibold text-[var(--ocean)] hover:underline">Изменить</button>}
           </p>
+        )}
+        {activeDates.length > 1 && (
+          <div className="mb-2 space-y-1.5" data-booking-date={formData.booking_date} data-booking-dates={activeDates.join(',')}>
+            <p className="flex flex-wrap items-center gap-x-2 text-sm text-gray-700">
+              <span>Выбраны даты: <span className="font-semibold text-[var(--text-primary)]">{formatDatesSummary(activeDates, undefined, unit === 'per_day_per_person')}</span></span>
+              {shared && <button type="button" data-edit-date onClick={() => shared.edit()} className="min-h-[44px] px-1 text-sm font-semibold text-[var(--ocean)] hover:underline">Изменить</button>}
+            </p>
+            {shared && (
+              <div className="flex flex-wrap gap-1.5" data-testid="booking-selected-dates">
+                {activeDates.map((iso) => (
+                  <button
+                    key={iso}
+                    type="button"
+                    onClick={() => shared.toggle(iso)}
+                    aria-label={`Убрать дату ${chipLabel(iso).long}`}
+                    className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--bg-card)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent)] cursor-pointer"
+                  >
+                    <span>{chipLabel(iso).short}</span>
+                    <span aria-hidden="true">×</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            <p className="text-xs text-[var(--text-secondary)]" data-testid="booking-multi-dates-note">
+              {unit === 'per_day_per_person'
+                ? `Цена «за чел./день» — итог рассчитан за ${activeDates.length} ${pluralRu(activeDates.length, 'день', 'дня', 'дней')}.`
+                : `Оператор подтвердит одну подходящую дату из ${activeDates.length} в ответ на заявку.`}
+            </p>
+          </div>
         )}
         <TourDateField
           tourId={tourId}
@@ -656,7 +702,7 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
           onCalendarState={setDateFieldState}
           calendar={!datesAbove}
         />
-        {vedarSeats && formData.booking_date && vedarSeats.dates.includes(formData.booking_date) && (
+        {vedarSeats && activeDates.some((d) => vedarSeats.dates.includes(d)) && (
           <p data-vedar-seats-date className="mt-2 text-sm text-[var(--text-primary)] leading-relaxed">{vedarSeats.dateNote}</p>
         )}
         {anyDate && (

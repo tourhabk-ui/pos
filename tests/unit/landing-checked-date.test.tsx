@@ -44,7 +44,7 @@ describe('дата сверки и дата живых данных — разн
   it('пропуск «Устой-М»: сверено 26 декабря, свежая сводка МЧС — отдельно; в разметке — время снимка', () => {
     const s = buildPropuskStatus({ weather: null, safety, closure: null });
     const { el, container } = line('propusk-ustoj-m-vilyuchinskij-pereval', { liveModifiedAt: s.dateModified, liveData: s.liveData });
-    expect(el.textContent).toBe('Редакция Vedar · факты проверены 26 декабря 2026 · сводка МЧС — на 23 декабря 2026');
+    expect(el.textContent).toBe('Редакция Ведар · факты проверены 26 декабря 2026 · сводка МЧС — на 23 декабря 2026');
     // Сверка 26.12.2026 позже снимка МЧС 23.12 — в разметке дата сверки.
     expect(container.innerHTML).toContain(`"dateModified":"2026-12-26T00:00:00.000Z"`);
   });
@@ -57,7 +57,7 @@ describe('дата сверки и дата живых данных — разн
     const k = buildKlyuchevskayaStatus(kvert, Date.parse(LIVE));
     const landing = landingBySlug('klyuchevskaya-sopka-izverzhenie');
     expect(line('klyuchevskaya-sopka-izverzhenie', { liveModifiedAt: k.dateModified, liveData: k.liveData }).el.textContent)
-      .toBe(`Редакция Vedar · факты проверены ${formatRecordDate(landing.date)} · код KVERT — на 23 декабря 2026`);
+      .toBe(`Редакция Ведар · факты проверены ${formatRecordDate(landing.date)} · код KVERT — на 23 декабря 2026`);
   });
 
   it('ответил опрос другого вулкана — дата кода этого вулкана не говорится', () => {
@@ -70,7 +70,7 @@ describe('дата сверки и дата живых данных — разн
     const s = buildPropuskStatus({ weather: null, safety: null, closure: null });
     expect(s.liveData).toBeNull();
     expect(line('propusk-ustoj-m-vilyuchinskij-pereval', { liveModifiedAt: s.dateModified, liveData: s.liveData }).el.textContent)
-      .toBe('Редакция Vedar · факты проверены 26 декабря 2026');
+      .toBe('Редакция Ведар · факты проверены 26 декабря 2026');
   });
 
   it('названы только источники самого позднего дня', () => {
@@ -89,7 +89,7 @@ describe('дата сверки и дата живых данных — разн
       expect(seen.props!.factsCheckedAt).toBe(day);
       cleanup();
       const { el } = line(String(seen.props!.slug), { factsCheckedAt: seen.props!.factsCheckedAt as string });
-      expect(el.textContent).toBe(`Редакция Vedar · факты проверены ${formatRecordDate(day)}`);
+      expect(el.textContent).toBe(`Редакция Ведар · факты проверены ${formatRecordDate(day)}`);
     }
   });
 });

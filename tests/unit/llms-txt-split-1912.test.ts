@@ -26,7 +26,7 @@ vi.mock('@/lib/db-pool', () => ({
 import { GET as compactGet } from '@/app/llms.txt/route';
 import { GET as fullGet } from '@/app/llms-full.txt/route';
 import { LLMS_TXT_MAX_BYTES, compactLlms, utf8Bytes } from '@/lib/mcp/llms-compact';
-import robots from '@/app/robots';
+import robots from '@/lib/seo/robots-txt';
 
 vi.mock('next/headers', () => ({ headers: async () => new Headers() }));
 

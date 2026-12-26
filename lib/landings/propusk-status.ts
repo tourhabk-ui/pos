@@ -137,7 +137,7 @@ export function buildPropuskStatus(opts: {
     ) ?? PROPUKS_FALLBACK_DATE;
 
   return {
-    roadPermitLabel: 'Проезд от п. Термальный к перевалу — по пропускам «Устой-М»',
+    roadPermitLabel: 'Проезд от п. Термальный к перевалу — строго по пропускам «Устой-М»',
     roadPermitSource: 'ustoym.ru',
     parkSafety,
     weather,

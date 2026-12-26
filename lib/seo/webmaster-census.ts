@@ -17,6 +17,9 @@
  * выдаётся за «пусто».
  */
 
+import { checkShows, type ShowsCheck } from './webmaster-shows';
+import { notInSearch, type NotInSearch, type PageLoader } from './webmaster-excluded';
+
 export const WEBMASTER_API = 'https://api.webmaster.yandex.net/v4';
 export const SITE_HOST = 'vedarai.ru';
 
@@ -67,14 +70,21 @@ export function tokenCandidates(env: Record<string, string | undefined>): TokenC
 
 export type Section<T> = { ok: true; data: T } | { ok: false; error: string };
 
-export type Fetcher = (url: string, init: { headers: Record<string, string> }) => Promise<{
+export type Fetcher = (
+  url: string,
+  init: { headers: Record<string, string>; method?: 'GET' | 'POST'; body?: string },
+) => Promise<{
   ok: boolean; status: number; json: () => Promise<unknown>;
 }>;
 
 /** Ошибка API словами: код ответа и код ошибки Яндекса, без тела запроса. */
-async function call(fetcher: Fetcher, token: string, path: string): Promise<unknown> {
+async function call(fetcher: Fetcher, token: string, path: string, payload?: unknown): Promise<unknown> {
   const res = await fetcher(`${WEBMASTER_API}${path}`, {
-    headers: { Authorization: `OAuth ${token}`, Accept: 'application/json' },
+    headers: {
+      Authorization: `OAuth ${token}`, Accept: 'application/json',
+      ...(payload === undefined ? {} : { 'Content-Type': 'application/json' }),
+    },
+    ...(payload === undefined ? {} : { method: 'POST' as const, body: JSON.stringify(payload) }),
   });
   const body = await res.json().catch(() => null);
   if (!res.ok) {
@@ -138,6 +148,140 @@ export function queryRows(queries: ApiQuery[], limit: number) {
     .slice(0, limit);
 }
 
+
+// ── Для журнала замеров /hub/admin/seo-geo (26.12) ───────────────────────
+//
+// Прогон 8 (26.12): `search-queries/popular` ответил «запросов всего: 0», и в
+// журнал ушли нули, хотя `search-queries/all/history` за то же окно дал
+// 15 415 показов и 234 клика, а `query-analytics/list` — 1816 запросов и
+// 339 страниц. Поэтому итог замера берётся из истории, а строки — из
+// аналитики запросов. Текстовая перепись выше по-прежнему печатает `popular`.
+
+export interface HistoryTotals {
+  impressions: number | null;
+  clicks: number | null;
+  /** Средняя позиция показа, взвешенная по показам дня; null — показов нет. */
+  avg_position: number | null;
+  date_from: string | null;
+  date_to: string | null;
+}
+
+export interface AnalyticsRow {
+  value: string;
+  impressions: number | null;
+  clicks: number | null;
+  position: number | null;
+}
+
+export interface AnalyticsList {
+  /** Сколько строк всего назвал Яндекс. */
+  count: number | null;
+  rows: AnalyticsRow[];
+  /** Дни, за которые в ответе есть статистика: окно аналитики задаёт сам Яндекс (около 14 дней). */
+  date_from: string | null;
+  date_to: string | null;
+}
+
+type Point = { date?: unknown; value?: unknown };
+const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const dayOf = (v: unknown): string | null => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : null);
+
+/** Итоги сайта из `search-queries/all/history`: сумма показов и кликов, позиция — с весом показов. */
+export function historyTotals(body: unknown): HistoryTotals {
+  const ind = ((body as { indicators?: Record<string, Point[]> } | null)?.indicators ?? {}) as Record<string, Point[]>;
+  const sum = (key: string): number | null => {
+    const pts = Array.isArray(ind[key]) ? ind[key] : null;
+    if (!pts) return null;
+    const vals = pts.map((p) => num(p?.value)).filter((v): v is number => v !== null);
+    return vals.length ? Math.round(vals.reduce((a, b) => a + b, 0)) : null;
+  };
+  const showsByDay = new Map<string, number>();
+  for (const p of Array.isArray(ind.TOTAL_SHOWS) ? ind.TOTAL_SHOWS : []) {
+    const d = dayOf(p?.date); const v = num(p?.value);
+    if (d && v !== null) showsByDay.set(d, v);
+  }
+  let weighted = 0; let weight = 0;
+  for (const p of Array.isArray(ind.AVG_SHOW_POSITION) ? ind.AVG_SHOW_POSITION : []) {
+    const d = dayOf(p?.date); const v = num(p?.value);
+    const w = d ? showsByDay.get(d) ?? 0 : 0;
+    if (v !== null && w > 0) { weighted += v * w; weight += w; }
+  }
+  const days = [...showsByDay.keys()].sort();
+  return {
+    impressions: sum('TOTAL_SHOWS'), clicks: sum('TOTAL_CLICKS'),
+    avg_position: weight > 0 ? Math.round((weighted / weight) * 100) / 100 : null,
+    date_from: days[0] ?? null, date_to: days[days.length - 1] ?? null,
+  };
+}
+
+interface ApiAnalyticsRow {
+  text_indicator?: { type?: unknown; value?: unknown };
+  statistics?: Array<{ date?: unknown; field?: unknown; value?: unknown }>;
+}
+
+/** Строка аналитики: дневная статистика складывается; позиция — средняя по дням с весом показов. */
+export function analyticsRow(r: ApiAnalyticsRow): AnalyticsRow | null {
+  const value = r.text_indicator?.value;
+  if (typeof value !== 'string' || !value.trim()) return null;
+  let impressions: number | null = null; let clicks: number | null = null;
+  let weighted = 0; let weight = 0; let plain = 0; let plainDays = 0;
+  const showsByDay = new Map<string, number>();
+  const stats = Array.isArray(r.statistics) ? r.statistics : [];
+  for (const s of stats) {
+    const v = num(s?.value);
+    if (s?.field === 'IMPRESSIONS' && v !== null) {
+      impressions = (impressions ?? 0) + v;
+      const d = dayOf(s.date); if (d) showsByDay.set(d, v);
+    }
+    if (s?.field === 'CLICKS' && v !== null) clicks = (clicks ?? 0) + v;
+  }
+  for (const s of stats) {
+    if (s?.field !== 'POSITION') continue;
+    const v = num(s?.value);
+    if (v === null) continue;
+    plain += v; plainDays += 1;
+    const d = dayOf(s.date); const w = d ? showsByDay.get(d) ?? 0 : 0;
+    if (w > 0) { weighted += v * w; weight += w; }
+  }
+  const position = weight > 0 ? weighted / weight : plainDays > 0 ? plain / plainDays : null;
+  return {
+    value: value.trim(),
+    impressions: impressions === null ? null : Math.round(impressions),
+    clicks: clicks === null ? null : Math.round(clicks),
+    position: position === null ? null : Math.round(position * 100) / 100,
+  };
+}
+
+export function analyticsDates(rows: ApiAnalyticsRow[]): string[] {
+  return rows.flatMap((r) => (Array.isArray(r.statistics) ? r.statistics : []))
+    .map((s) => dayOf(s?.date)).filter((d): d is string => d !== null);
+}
+
+const ANALYTICS_PAGE = 500;
+/** Больше строк в замер не кладём: схема принимает до 5000. */
+const ANALYTICS_MAX_ROWS = 5000;
+
+/** Все страницы `query-analytics/list` по запросам или по адресам. */
+export async function queryAnalyticsList(
+  fetcher: Fetcher, token: string, hostPath: string, textIndicator: 'QUERY' | 'URL',
+): Promise<AnalyticsList> {
+  const rows: AnalyticsRow[] = [];
+  const dates: string[] = [];
+  let count: number | null = null;
+  for (let offset = 0; offset < ANALYTICS_MAX_ROWS; offset += ANALYTICS_PAGE) {
+    const body = await call(fetcher, token, `${hostPath}/query-analytics/list`, {
+      offset, limit: ANALYTICS_PAGE, device_type_indicator: 'ALL', text_indicator: textIndicator,
+    }) as { count?: unknown; text_indicator_to_statistics?: ApiAnalyticsRow[] };
+    const page = Array.isArray(body?.text_indicator_to_statistics) ? body.text_indicator_to_statistics : [];
+    if (typeof body?.count === 'number') count = body.count;
+    dates.push(...analyticsDates(page));
+    for (const r of page) { const row = analyticsRow(r); if (row) rows.push(row); }
+    if (page.length < ANALYTICS_PAGE || (count !== null && offset + page.length >= count)) break;
+  }
+  dates.sort();
+  return { count, rows, date_from: dates[0] ?? null, date_to: dates[dates.length - 1] ?? null };
+}
+
 export interface CensusResult {
   token: { found_as: string | null; tried: Array<{ name: string; result: string }>; yandex_names: string[] };
   /**
@@ -150,6 +294,15 @@ export interface CensusResult {
   queries?: Section<{ date_from: unknown; date_to: unknown; total: unknown; top: ReturnType<typeof queryRows> }>;
   in_search?: Section<{ total: unknown; urls: string[] }>;
   excluded?: Section<{ events_total: unknown; removed_in_sample: number; by_reason: ReturnType<typeof excludedByReason> }>;
+  /** Итоги показов и кликов сайта за окно переписи — для журнала замеров. */
+  history?: Section<HistoryTotals>;
+  /** Строки по запросам и по страницам из аналитики запросов — для журнала замеров. */
+  analytics_queries?: Section<AnalyticsList>;
+  analytics_pages?: Section<AnalyticsList>;
+  /** Загруженные роботом страницы, которых нет в поиске; читается, только когда дан `loadPage`. */
+  not_in_search?: Section<NotInSearch>;
+  /** Показы тремя методами, по каждой нашей версии сайта; читается, только когда дан `loadPage`. */
+  shows?: ShowsCheck[];
 }
 
 /**
@@ -162,6 +315,8 @@ export async function webmasterCensus(opts: {
   today: string;
   days: number;
   topQueries: number;
+  /** Чем открывать страницы сайта. Дан — перепись разбирает, почему страниц нет в поиске. */
+  loadPage?: PageLoader;
 }): Promise<CensusResult> {
   const { candidates, yandex_names } = tokenCandidates(opts.env);
   const tried: Array<{ name: string; result: string }> = [];
@@ -190,10 +345,12 @@ export async function webmasterCensus(opts: {
 
   const u = `/user/${userId}`;
   let hostId: string | null = null;
+  let versions: ApiHost[] = [];
   result.hosts = await section(async () => {
     const body = await call(opts.fetcher, token!, `${u}/hosts`) as { hosts?: ApiHost[] };
     const hosts = body.hosts ?? [];
     const ours = hosts.filter((h) => new RegExp(`(^|//|:)(www\\.)?${SITE_HOST.replace('.', '\\.')}(:|/|$)`).test(h.ascii_host_url));
+    versions = ours;
     const site = pickOurHost(ours);
     hostId = site?.host_id ?? null;
     return {
@@ -233,5 +390,23 @@ export async function webmasterCensus(opts: {
       };
     }),
   ]);
-  return { ...result, summary, queries, in_search: inSearch, excluded };
+  const fromDay = from.toISOString().slice(0, 10);
+  const [history, analyticsQueries, analyticsPages] = await Promise.all([
+    section(async () => historyTotals(await call(opts.fetcher, token!, `${h}/search-queries/all/history?${indicators}&date_from=${fromDay}&date_to=${opts.today}`))),
+    section(() => queryAnalyticsList(opts.fetcher, token!, h, 'QUERY')),
+    section(() => queryAnalyticsList(opts.fetcher, token!, h, 'URL')),
+  ]);
+  const measured = {
+    ...result, summary, queries, in_search: inSearch, excluded,
+    history, analytics_queries: analyticsQueries, analytics_pages: analyticsPages,
+  };
+  if (!opts.loadPage) return measured;
+  const load = opts.loadPage;
+  const absent = await section(() => notInSearch((path) => call(opts.fetcher, token!, path), h, load));
+  const shows = await checkShows(
+    (path, body) => call(opts.fetcher, token!, path, body),
+    versions.map((v) => ({ url: v.ascii_host_url, path: `${u}/hosts/${encodeURIComponent(v.host_id)}` })),
+    { from: from.toISOString(), to: `${opts.today}T00:00:00.000Z` },
+  );
+  return { ...measured, not_in_search: absent, shows };
 }

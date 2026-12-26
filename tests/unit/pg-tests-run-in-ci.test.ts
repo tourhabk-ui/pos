@@ -811,7 +811,12 @@ describe('pg-тесты доходят до CI', () => {
     // Шлюз витрины, свободная дата и сезон решают, жив ли вид тура, — это SQL,
     // мок ответил бы на любую форму. Своя база `partner_gaps_test`, две сцены;
     // локальный прогон файла на PostgreSQL 16 — 3 с: размен честен.
-    const SEQUENTIAL_BUDGET = 86;
+    // Восемьдесят седьмой (26.12) — `seo-geo-workspace`: журнал замеров Сыщика.
+    // Одна строка на ключ с NULL внутри, «не измерено» → замер, одна открытая
+    // задача на цель и закрытие замером — это уникальные индексы по выражению,
+    // ON CONFLICT … WHERE и CHECK, мок ответил бы на любую форму. Своя база
+    // `seo_geo_workspace_test`: размен честен.
+    const SEQUENTIAL_BUDGET = 87;
     const count = readdirSync(INTEGRATION).filter((f) => f.endsWith('.pg.test.ts')).length;
     expect(
       count,

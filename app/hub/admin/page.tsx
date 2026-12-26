@@ -11,7 +11,7 @@ import {
   ArrowUpRight, RefreshCw, AlertTriangle, UserCheck,
   Bell, Activity, MessageSquareText, CalendarDays,
   UserPlus, ShoppingCart, XCircle, Star, MapPin, BedDouble,
-  Smartphone, RussianRuble,
+  Smartphone, RussianRuble, Search,
   type LucideIcon,
 } from 'lucide-react';
 import DaySummaryStrip from './_DaySummary';
@@ -267,6 +267,7 @@ export default function AdminDashboard() {
     { icon: BedDouble, label: 'Отзывы жилья', href: '/hub/admin/content/accommodation-reviews', badge: 0 },
     { icon: UserCheck, label: 'Операторы', href: '/hub/admin/operators', badge: data.pendingPartners ?? 0 },
     { icon: BarChart3, label: 'Аналитика', href: '/hub/admin/analytics', badge: 0 },
+    { icon: Search, label: 'SEO и ИИ-поиск', href: '/hub/admin/seo-geo', badge: 0 },
     { icon: RussianRuble, label: 'Финансы', href: '/hub/admin/finance', badge: 0 },
     { icon: Activity, label: 'Активность', href: '/hub/admin/activity', badge: 0 },
     { icon: Bell, label: 'Уведомления', href: '/hub/admin/notifications', badge: 0 },

@@ -28,7 +28,7 @@ interface Provider {
   models: Model[];
   /** Флагман: id запинен, а не резолвится из /v1/models — списка кандидатов нет. */
   pinned?: boolean;
-  /** Пояснение к запиненному провайдеру (пути доступа, чем проверить). */
+  /** Пояснение: у запиненного провайдера — вместо сетки, у остальных — над сеткой. */
   note?: string;
 }
 
@@ -120,11 +120,18 @@ function ProviderCard({ p }: { p: Provider }) {
               {p.note}
             </p>
           ) : (
+            <>
+            {p.note && (
+              <p className="text-sm text-[var(--text-secondary)] bg-[var(--bg-primary)] border border-[var(--border)] rounded-lg p-3 mb-3">
+                {p.note}
+              </p>
+            )}
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
               {p.models.map((m) => (
                 <ModelTile key={m.id} m={m} active={m.id === p.active} />
               ))}
             </div>
+            </>
           )}
         </>
       )}

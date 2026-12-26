@@ -108,21 +108,77 @@ describe('/ai-assistant после Пакета 1: стартовый экран
     expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
   });
 
-  it('открытая полоса согласия даёт колонке чата нижний отступ на высоту перекрытия', async () => {
+  /** Прямоугольник DOMRect для jsdom. */
+  const rect = (top: number, bottom: number, left: number, right: number) =>
+    ({ top, bottom, height: bottom - top, left, right, width: right - left, x: left, y: top, toJSON() {} }) as DOMRect;
+
+  /**
+   * Живой прод 25.12, 1440×900, чистый браузер: панель ввода y 743–812,
+   * карточка полосы согласия y 766–828. Панель `sticky` внутри колонки и стоит
+   * на 88 px выше низа окна, поэтому расчёт по нижним 69 px окна пересечения не видел.
+   */
+  function desktopConsent(card = { top: 766, bottom: 828 }, bar = { top: 743, bottom: 812 }) {
     Object.defineProperty(window, 'innerHeight', { value: 900, configurable: true });
-    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(70);
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(69);
     const banner = document.createElement('div');
     banner.setAttribute('data-consent-banner', '');
-    const card = document.createElement('div');
-    card.getBoundingClientRect = () => ({ top: 750, bottom: 900, height: 150, left: 0, right: 1440, width: 1440, x: 0, y: 750, toJSON() {} }) as DOMRect;
-    banner.appendChild(card);
+    const cardEl = document.createElement('div');
+    cardEl.getBoundingClientRect = () => rect(card.top, card.bottom, 420, 1020);
+    banner.appendChild(cardEl);
     document.body.appendChild(banner);
+    // jsdom не считает раскладку: задаём панели ввода её настоящее место.
+    const realRect = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.matches('div.sticky')) {
+        const shift = parseFloat(/(\d+)px/.exec(this.style.bottom)?.[1] ?? '0') || 0;
+        return rect(bar.top - shift, bar.bottom - shift, 400, 1040);
+      }
+      return realRect.call(this);
+    });
+    return banner;
+  }
 
+  it('1440×900: панель ввода выше низа окна поднимается целиком над полосой согласия с зазором', async () => {
+    desktopConsent();
     const { container } = render(<AIAssistantPage />);
     await screen.findByPlaceholderText('Спросите Кузьмича...');
     const column = container.querySelector<HTMLElement>('div.max-w-2xl.flex-col');
     expect(column).not.toBeNull();
-    await waitFor(() => expect(column!.style.paddingBottom).toBe('150px'));
+    // 812 − 766 + 10 px зазора = 56; базовый нижний отступ колонки (py-6) сохраняется.
+    await waitFor(() => expect(column!.style.paddingBottom).toMatch(/^calc\((56px \+ 1\.5rem|1\.5rem \+ 56px)\)$/));
+    const bar = container.querySelector<HTMLElement>('div.sticky');
+    expect(bar!.style.bottom).toBe('56px');
+  });
+
+  it('1440×900: после подъёма пересчёт не отпускает панель обратно под полосу', async () => {
+    desktopConsent();
+    const { container } = render(<AIAssistantPage />);
+    await screen.findByPlaceholderText('Спросите Кузьмича...');
+    const column = container.querySelector<HTMLElement>('div.max-w-2xl.flex-col');
+    await waitFor(() => expect(column!.style.paddingBottom).toMatch(/^calc\((56px \+ 1\.5rem|1\.5rem \+ 56px)\)$/));
+    window.dispatchEvent(new Event('resize'));
+    window.dispatchEvent(new Event('scroll'));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(column!.style.paddingBottom).toMatch(/^calc\((56px \+ 1\.5rem|1\.5rem \+ 56px)\)$/);
+  });
+
+  it('1440×900: полосу закрыли — панель возвращается на место', async () => {
+    const banner = desktopConsent();
+    const { container } = render(<AIAssistantPage />);
+    await screen.findByPlaceholderText('Спросите Кузьмича...');
+    const column = container.querySelector<HTMLElement>('div.max-w-2xl.flex-col');
+    await waitFor(() => expect(column!.style.paddingBottom).toMatch(/^calc\((56px \+ 1\.5rem|1\.5rem \+ 56px)\)$/));
+    banner.remove();
+    await waitFor(() => expect(column!.style.paddingBottom).toBe(''));
+  });
+
+  it('полоса согласия ниже панели ввода и её не касается — отступа нет', async () => {
+    desktopConsent({ top: 830, bottom: 880 });
+    const { container } = render(<AIAssistantPage />);
+    await screen.findByPlaceholderText('Спросите Кузьмича...');
+    const column = container.querySelector<HTMLElement>('div.max-w-2xl.flex-col');
+    await new Promise((r) => setTimeout(r, 50));
+    expect(column!.style.paddingBottom).toBe('');
   });
 
   it('без полосы согласия лишнего нижнего отступа у колонки чата нет', async () => {
@@ -132,6 +188,6 @@ describe('/ai-assistant после Пакета 1: стартовый экран
     expect(column).not.toBeNull();
     expect(column!.style.paddingBottom).toBe('');
     const src = readFileSync(join(process.cwd(), 'app/ai-assistant/_AIAssistantClient.tsx'), 'utf8');
-    expect(src).toMatch(/paddingBottom: inputLift/);
+    expect(src).toMatch(/paddingBottom: `calc\(1\.5rem \+ \$\{inputLift\}px\)`/);
   });
 });

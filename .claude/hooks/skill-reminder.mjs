@@ -76,7 +76,7 @@ export const SKILL_AREAS = Object.freeze([
   { skill: 'vedar-ai-agents', why: 'агенты и модели', prefixes: ['lib/agents/', 'lib/ai/', 'lib/kuzmich/'] },
   { skill: 'vedar-sister-repos', why: 'соседние репозитории', prefixes: ['lib/mcp/sister-repos.ts'] },
   { skill: 'pd-guard', why: 'сообщения людям', prefixes: ['lib/notifications/', 'lib/telegram/', 'lib/max/'] },
-  { skill: 'seo', why: 'SEO', prefixes: ['lib/seo/', 'scripts/seo/', 'app/robots.ts', 'app/sitemap.xml'] },
+  { skill: 'seo', why: 'SEO', prefixes: ['lib/seo/', 'scripts/seo/', 'app/robots.txt/', 'app/sitemap.xml'] },
   { skill: 'vedar-code-rules', why: 'сторож', prefixes: ['tests/'] },
 ]);
 

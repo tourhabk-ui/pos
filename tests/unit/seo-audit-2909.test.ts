@@ -15,7 +15,7 @@ const read = (p: string) => readFileSync(join(process.cwd(), p), 'utf-8');
 const code = (p: string) => read(p).replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/^\s*\/\/.*$/gm, ' ');
 
 describe('Н5: служебные страницы закрыты для всех ботов, а не только для «*»', () => {
-  const robots = code('app/robots.ts');
+  const robots = code('lib/seo/robots-txt.ts');
   it('у каждой группы один и тот же список запретов', () => {
     const groups = (robots.match(/userAgent:/g) ?? []).length;
     const shared = (robots.match(/disallow:\s*DISALLOW\b/g) ?? []).length;
@@ -38,7 +38,7 @@ describe('Н13: посадочная «Рыбалка» из шапки инде
     const src = code('app/hub/fishing/page.tsx');
     expect(src).toMatch(/robots:\s*\{\s*index:\s*true/);
     expect(src).toMatch(/canonical:\s*'\/hub\/fishing'/);
-    expect(code('app/robots.ts')).toMatch(/'\/hub\/fishing'/);
+    expect(code('lib/seo/robots-txt.ts')).toMatch(/'\/hub\/fishing'/);
   });
 });
 
