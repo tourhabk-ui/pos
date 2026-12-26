@@ -1,7 +1,7 @@
 /** PATCH /api/admin/seo-geo/tasks/:id — исполнитель, пометка, срок, закрытие. */
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { denySeoGeo } from '@/lib/seo-geo/access';
+import { denySeoGeo } from '@/lib/admin/seo-geo-access';
 import { TaskPatch } from '@/lib/seo-geo/schema';
 import { patchTask } from '@/lib/seo-geo/store';
 

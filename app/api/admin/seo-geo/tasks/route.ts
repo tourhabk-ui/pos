@@ -4,7 +4,7 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { denySeoGeo } from '@/lib/seo-geo/access';
+import { denySeoGeo } from '@/lib/admin/seo-geo-access';
 import { storedPage } from '@/lib/seo-geo/measure';
 import { TASK_OWNERS, TASK_STATUSES, TaskCreate } from '@/lib/seo-geo/schema';
 import { createTask, listTasks } from '@/lib/seo-geo/store';

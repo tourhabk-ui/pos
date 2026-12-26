@@ -5,7 +5,7 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { denySeoGeo } from '@/lib/seo-geo/access';
+import { denySeoGeo } from '@/lib/admin/seo-geo-access';
 import { loadMeasurementItems } from '@/lib/seo-geo/overview';
 import { parseMeasurement } from '@/lib/seo-geo/schema';
 import { recordMeasurement } from '@/lib/seo-geo/store';

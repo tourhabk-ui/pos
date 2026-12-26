@@ -1,6 +1,6 @@
 /** GET /api/admin/seo-geo — данные экрана рабочего места Сыщика. */
 import { NextRequest, NextResponse } from 'next/server';
-import { denySeoGeo } from '@/lib/seo-geo/access';
+import { denySeoGeo } from '@/lib/admin/seo-geo-access';
 import { loadSeoGeoOverview } from '@/lib/seo-geo/overview';
 
 export const dynamic = 'force-dynamic';
