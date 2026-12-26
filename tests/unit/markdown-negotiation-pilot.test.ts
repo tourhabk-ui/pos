@@ -1,18 +1,20 @@
 /**
  * Пилот Accept: text/markdown для четырёх страниц Ведара (26.12.2026).
- * Парсер Accept, Vary, middleware (включая защиту внутреннего пути) и route handler.
+ * Парсер Accept, Vary и middleware: прямой Markdown-ответ (хотфикс 500 после
+ * #4673 — без rewrite на внутренний route handler) и 404 бывшего внутреннего пути.
  */
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'fs';
+import { join } from 'path';
 import { NextRequest } from 'next/server';
 import {
-  MARKDOWN_INTERNAL_HEADER,
   MARKDOWN_PILOT_PATHS,
   appendVaryAccept,
   wantsMarkdown,
 } from '@/lib/seo/markdown-negotiation';
 import { buildPilotMarkdown } from '@/lib/seo/markdown-pages';
+import { MARKDOWN_PILOT_BODIES, pilotMarkdownBody } from '@/lib/seo/markdown-pilot-bodies';
 import { middleware, config as middlewareConfig } from '@/middleware';
-import { GET, HEAD } from '@/app/api/internal/markdown/route';
 
 const BROWSER_ACCEPT =
   'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8';
@@ -112,57 +114,11 @@ describe('middleware: пилот markdown', () => {
     expect(vary.split(',').map((s) => s.trim().toLowerCase())).toContain('accept');
   });
 
-  it.each([...MARKDOWN_PILOT_PATHS])('запрос Markdown на %s переписывается на внутренний путь со служебным заголовком', async (path) => {
+  it.each([...MARKDOWN_PILOT_PATHS])('запрос Markdown на %s отдаёт Markdown прямо из middleware, без rewrite', async (path) => {
     const res = await middleware(req(path, { headers: { accept: 'text/markdown' } }));
-    const target = rewriteTarget(res);
-    expect(target).toBeTruthy();
-    const url = new URL(target!);
-    expect(url.pathname).toBe('/api/internal/markdown');
-    expect(url.searchParams.get('path')).toBe(path);
-    expect(res.headers.get(`x-middleware-request-${MARKDOWN_INTERNAL_HEADER}`)).toBe('1');
-  });
-
-  it('клиентский служебный заголовок на HTML-запросе не превращает его в Markdown', async () => {
-    const res = await middleware(req('/fish', { headers: { accept: BROWSER_ACCEPT, [MARKDOWN_INTERNAL_HEADER]: '1' } }));
-    expect(rewriteTarget(res)).toBeNull();
-  });
-
-  it('RSC-запрос на пилотную страницу не переписывается', async () => {
-    const res = await middleware(req('/fish', { headers: { accept: 'text/markdown', rsc: '1' } }));
-    expect(rewriteTarget(res)).toBeNull();
-  });
-
-  it('POST на пилотную страницу не переписывается', async () => {
-    const res = await middleware(req('/fish', { method: 'POST', headers: { accept: 'text/markdown' } }));
-    expect(rewriteTarget(res)).toBeNull();
-  });
-
-  const direct: Array<[string, Record<string, string>]> = [
-    ['/api/internal/markdown?path=/fish', {}],
-    ['/api/internal/markdown?path=/fish', { [MARKDOWN_INTERNAL_HEADER]: '1', accept: 'text/markdown' }],
-    ['/api/internal/markdown', { [MARKDOWN_INTERNAL_HEADER]: '1' }],
-    ['/api/internal/markdown/', { [MARKDOWN_INTERNAL_HEADER]: '1' }],
-    ['/api/internal/markdown/fish', { [MARKDOWN_INTERNAL_HEADER]: '1' }],
-  ];
-  it.each(direct)('прямой запрос %s → 404', async (path, headers) => {
-    const res = await middleware(req(path, { headers }));
-    expect(res.status).toBe(404);
+    expect(res.status).toBe(200);
     expect(rewriteTarget(res)).toBeNull();
     expect(res.headers.get('x-middleware-next')).toBeNull();
-  });
-
-  it('прямой HEAD на внутренний путь → 404', async () => {
-    const res = await middleware(req('/api/internal/markdown?path=/fish', { method: 'HEAD', headers: { [MARKDOWN_INTERNAL_HEADER]: '1' } }));
-    expect(res.status).toBe(404);
-  });
-});
-
-describe('route handler /api/internal/markdown', () => {
-  it.each([...MARKDOWN_PILOT_PATHS])('%s отдаёт непустой Markdown с нужными заголовками и без noindex', async (path) => {
-    const res = await GET(req(`/api/internal/markdown?path=${encodeURIComponent(path)}`, {
-      headers: { [MARKDOWN_INTERNAL_HEADER]: '1' },
-    }));
-    expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toBe('text/markdown; charset=utf-8');
     const vary = (res.headers.get('vary') ?? '').split(',').map((s) => s.trim().toLowerCase());
     for (const key of ['rsc', 'next-router-state-tree', 'next-router-prefetch', 'next-router-segment-prefetch', 'accept-encoding', 'accept']) {
@@ -181,43 +137,100 @@ describe('route handler /api/internal/markdown', () => {
     expect(body).toBe(buildPilotMarkdown(path));
   });
 
-  it('без ?path= берёт пилотный путь из адреса запроса (так Next отдаёт внутренний rewrite)', async () => {
-    const res = await GET(req('/fish/forel', { headers: { [MARKDOWN_INTERNAL_HEADER]: '1' } }));
-    expect(res.status).toBe(200);
-    expect(res.headers.get('link')).toBe('<https://vedarai.ru/fish/forel>; rel="canonical"');
+  it('за прокси с X-Forwarded-Proto: https Markdown тоже отдаётся напрямую, без rewrite', async () => {
+    for (const path of MARKDOWN_PILOT_PATHS) {
+      const res = await middleware(
+        new NextRequest(`https://localhost:3001${path}`, {
+          headers: { accept: 'text/markdown', 'x-forwarded-proto': 'https', 'x-forwarded-host': 'vedarai.ru', host: 'localhost:3001' },
+        }),
+      );
+      expect(res.status).toBe(200);
+      expect(rewriteTarget(res)).toBeNull();
+      expect(res.headers.get('content-type')).toBe('text/markdown; charset=utf-8');
+    }
   });
 
-  it('без ?path= и с адресом вне белого списка → 404', async () => {
-    const res = await GET(req('/api/internal/markdown', { headers: { [MARKDOWN_INTERNAL_HEADER]: '1' } }));
-    expect(res.status).toBe(404);
-  });
-
-  it('HEAD отдаёт те же заголовки без тела', async () => {
-    const res = await HEAD(req('/api/internal/markdown?path=/fish/forel', { method: 'HEAD', headers: { [MARKDOWN_INTERNAL_HEADER]: '1' } }));
+  it('HEAD с Markdown отдаёт те же заголовки без тела', async () => {
+    const res = await middleware(req('/fish/forel', { method: 'HEAD', headers: { accept: 'text/markdown' } }));
     expect(res.status).toBe(200);
+    expect(rewriteTarget(res)).toBeNull();
     expect(res.headers.get('content-type')).toBe('text/markdown; charset=utf-8');
     expect(await res.text()).toBe('');
   });
 
-  it('без служебного заголовка → 404', async () => {
-    const res = await GET(req('/api/internal/markdown?path=/fish'));
+  it('бывший служебный заголовок от клиента на HTML-запросе не превращает его в Markdown', async () => {
+    const res = await middleware(req('/fish', { headers: { accept: BROWSER_ACCEPT, 'x-vedar-internal-md': '1' } }));
+    expect(res.headers.get('x-middleware-next')).toBe('1');
+    expect(res.headers.get('content-type') ?? '').not.toContain('text/markdown');
+  });
+
+  it('RSC-запрос на пилотную страницу получает обычный HTML', async () => {
+    const res = await middleware(req('/fish', { headers: { accept: 'text/markdown', rsc: '1' } }));
+    expect(res.headers.get('x-middleware-next')).toBe('1');
+    expect(res.headers.get('content-type') ?? '').not.toContain('text/markdown');
+  });
+
+  it('POST на пилотную страницу получает обычный HTML', async () => {
+    const res = await middleware(req('/fish', { method: 'POST', headers: { accept: 'text/markdown' } }));
+    expect(res.headers.get('x-middleware-next')).toBe('1');
+    expect(res.headers.get('content-type') ?? '').not.toContain('text/markdown');
+  });
+
+  const direct: Array<[string, Record<string, string>]> = [
+    ['/api/internal/markdown?path=/fish', {}],
+    ['/api/internal/markdown?path=/fish', { 'x-vedar-internal-md': '1', accept: 'text/markdown' }],
+    ['/api/internal/markdown', { 'x-vedar-internal-md': '1' }],
+    ['/api/internal/markdown/', { 'x-vedar-internal-md': '1' }],
+    ['/api/internal/markdown/fish', { 'x-vedar-internal-md': '1' }],
+  ];
+  it.each(direct)('прямой запрос %s → 404', async (path, headers) => {
+    const res = await middleware(req(path, { headers }));
     expect(res.status).toBe(404);
-    expect(res.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+    expect(rewriteTarget(res)).toBeNull();
+    expect(res.headers.get('x-middleware-next')).toBeNull();
   });
 
-  it('путь вне белого списка → 404', async () => {
-    for (const p of ['/fish/chavycha', '/catalog', '', '/fish/']) {
-      const res = await GET(req(`/api/internal/markdown?path=${encodeURIComponent(p)}`, { headers: { [MARKDOWN_INTERNAL_HEADER]: '1' } }));
-      expect(res.status).toBe(404);
-    }
+  it('прямой HEAD на внутренний путь → 404', async () => {
+    const res = await middleware(req('/api/internal/markdown?path=/fish', { method: 'HEAD', headers: { 'x-vedar-internal-md': '1' } }));
+    expect(res.status).toBe(404);
   });
+});
 
-  it('в Markdown Авачинского нет живой цены и метки {{tour_price}}', async () => {
+describe('содержимое Markdown пилотных страниц', () => {
+  it('в Markdown Авачинского нет живой цены и метки {{tour_price}}', () => {
     const md = buildPilotMarkdown('/voshozhdenie-na-avachinskij-vulkan') ?? '';
     expect(md).toContain('# Восхождение на Авачинский вулкан');
     expect(md).toContain('## Частые вопросы');
     expect(md).not.toContain('{{');
     expect(md).toContain('указана на странице https://vedarai.ru/voshozhdenie-na-avachinskij-vulkan:');
     expect(md).not.toContain('стоит см.');
+  });
+
+  it('путь вне пилота не собирается', () => {
+    for (const p of ['/fish/chavycha', '/catalog', '', '/fish/']) {
+      expect(buildPilotMarkdown(p)).toBeNull();
+    }
+  });
+});
+
+describe('копия Markdown для Edge middleware', () => {
+  it('содержит ровно четыре пилотных пути', () => {
+    expect(Object.keys(MARKDOWN_PILOT_BODIES).sort()).toEqual([...MARKDOWN_PILOT_PATHS].sort());
+  });
+
+  it.each([...MARKDOWN_PILOT_PATHS])('%s: копия побайтно совпадает с buildPilotMarkdown', (path) => {
+    expect(pilotMarkdownBody(path)).toBe(buildPilotMarkdown(path));
+  });
+
+  it('путь вне пилота → null', () => {
+    for (const p of ['/fish/chavycha', '/catalog', '', '/fish/', 'toString']) {
+      expect(pilotMarkdownBody(p)).toBeNull();
+    }
+  });
+
+  it('middleware не импортирует markdown-pages и тексты посадочных', () => {
+    const src = readFileSync(join(process.cwd(), 'middleware.ts'), 'utf8');
+    expect(src).not.toMatch(/markdown-pages/);
+    expect(src).not.toMatch(/lib\/landings/);
   });
 });
