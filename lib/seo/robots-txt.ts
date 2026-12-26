@@ -269,3 +269,57 @@ export default async function robots(): Promise<MetadataRoute.Robots> {
     host: (process.env.NEXT_PUBLIC_SITE_URL ?? 'https://vedarai.ru').replace('https://', ''),
   };
 }
+
+
+// Content Signals (contentsignals.org, политика Cloudflare от 24.09.2025):
+// search=yes — можно индексировать для поиска, ai-input=yes — можно брать
+// страницу как вход для ответа ИИ. Про ai-train предпочтение не заявлено:
+// пропущенный ключ означает «без предпочтения». Строка стоит внутри группы
+// «User-agent: *», как требует спецификация. Аудит isitagentready.com 26.12,
+// слово владельца 26.12 в чате Сыщика: «работай делпюай все что необходимо».
+export const CONTENT_SIGNAL = 'Content-Signal: search=yes, ai-input=yes';
+
+const toArray = <T,>(value: T | T[]): T[] => (Array.isArray(value) ? value : [value]);
+
+// Текст robots.txt — повтор вывода Next для app/robots.ts
+// (next/dist/build/webpack/loaders/metadata/resolve-route-data.js,
+// resolveRobots, Next 15.5): тот же порядок строк, регистр и пустые строки
+// между группами. Отличие одно — строка Content-Signal в группе «*»:
+// MetadataRoute.Robots произвольных директив не умеет, поэтому файл отдаёт
+// обработчик app/robots.txt/route.ts. Сверено с боевым /robots.txt 26.12:
+// без Content-Signal вывод совпадает байт в байт.
+export function renderRobotsTxt(data: MetadataRoute.Robots): string {
+  let content = '';
+  const rules = Array.isArray(data.rules) ? data.rules : [data.rules];
+  for (const rule of rules) {
+    const agents = toArray(rule.userAgent || ['*']);
+    for (const agent of agents) {
+      content += 'User-Agent: ' + agent + '\n';
+    }
+    if (rule.allow) {
+      for (const item of toArray(rule.allow)) content += 'Allow: ' + item + '\n';
+    }
+    if (rule.disallow) {
+      for (const item of toArray(rule.disallow)) content += 'Disallow: ' + item + '\n';
+    }
+    if (rule.crawlDelay) {
+      content += 'Crawl-delay: ' + rule.crawlDelay + '\n';
+    }
+    if (agents.includes('*')) {
+      content += CONTENT_SIGNAL + '\n';
+    }
+    content += '\n';
+  }
+  if (data.host) {
+    content += 'Host: ' + data.host + '\n';
+  }
+  if (data.sitemap) {
+    for (const item of toArray(data.sitemap)) content += 'Sitemap: ' + item + '\n';
+  }
+  return content;
+}
+
+// Готовый текст /robots.txt: правила robots() плюс Content-Signal.
+export async function buildRobotsTxt(): Promise<string> {
+  return renderRobotsTxt(await robots());
+}
