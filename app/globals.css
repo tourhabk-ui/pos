@@ -1752,3 +1752,20 @@ body.photo-lightbox-open [data-consent-banner] {
   }
   .footer-group::details-content { content-visibility: visible; display: block; height: auto; }
 }
+
+/* /map v2 PR 2 (живая проверка PR 1, 1440 px): на sm+ куки-плашка стоит fixed
+   снизу и накрывала ряд «Памятники» в списке мест под картой. Пока плашка на
+   странице, под списком есть запас, чтобы последнюю группу можно было
+   прокрутить выше неё. Сама плашка и другие страницы не меняются. */
+@media (min-width: 640px) {
+  body:has([data-consent-banner]) [data-map-places-index] {
+    padding-bottom: 11rem;
+  }
+}
+
+/* /map v2 PR 2: подсветка маркера запасной Leaflet-карты при наведении на
+   карточку места в левой панели (десктоп). */
+.kh-marker-hover {
+  filter: drop-shadow(0 0 3px #0B6478) drop-shadow(0 0 6px #0B6478);
+  z-index: 3000 !important;
+}

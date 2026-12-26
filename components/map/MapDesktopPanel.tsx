@@ -53,6 +53,8 @@ export interface MapDesktopPanelProps {
   selectedPlaceId: string | null;
   onFocusPlace: (place: MapPanelPlace) => void;
   onHoverPlace?: (placeId: string | null) => void;
+  /** Место, на маркер которого навели курсор на карте, — подсветка его карточки. */
+  hoveredPlaceId?: string | null;
 }
 
 export function MapDesktopPanel({
@@ -72,6 +74,7 @@ export function MapDesktopPanel({
   selectedPlaceId,
   onFocusPlace,
   onHoverPlace,
+  hoveredPlaceId = null,
 }: MapDesktopPanelProps) {
   const filterKey = `${activeFilter}|${top16Active ? '1' : '0'}|${searchQuery}`;
   const [batchState, setBatchState] = useState<{ key: string; count: number }>({
@@ -239,15 +242,19 @@ export function MapDesktopPanel({
                   {visiblePlaces.map((place) => {
                     const href = `/places/${place.urlSlug ?? place.id}`;
                     const isSelected = selectedPlaceId === place.id;
+                    const isHovered = !isSelected && hoveredPlaceId === place.id;
                     return (
                       <div
                         key={place.id}
+                        data-hovered={isHovered ? 'true' : undefined}
                         onMouseEnter={() => onHoverPlace?.(place.id)}
                         onMouseLeave={() => onHoverPlace?.(null)}
                         className={`flex items-stretch rounded-xl border bg-[var(--bg-card)] transition-colors ${
                           isSelected
                             ? 'border-[var(--accent)] bg-[var(--bg-secondary)]'
-                            : 'border-[var(--border)] hover:border-[var(--accent)]'
+                            : isHovered
+                              ? 'border-[var(--accent)] bg-[var(--bg-hover)]'
+                              : 'border-[var(--border)] hover:border-[var(--accent)]'
                         }`}
                       >
                         <Link

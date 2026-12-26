@@ -85,9 +85,9 @@ describe('карта по ссылке на место', () => {
     expect(screen.getByTestId('mobile-list-pill').textContent).toContain('Список · 2');
   });
 
-  it('без ссылки фильтр «на маршруте» работает как раньше', async () => {
+  it('без ссылки /map v2 открывается со «Все»: в списке обе точки', async () => {
     await showWithRoutes({});
-    expect(screen.getByTestId('mobile-list-pill').textContent).toContain('Список · 1');
+    expect(screen.getByTestId('mobile-list-pill').textContent).toContain('Список · 2');
   });
 
   it('без ссылки — обзор края, листа нет', async () => {

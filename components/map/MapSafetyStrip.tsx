@@ -6,12 +6,13 @@
  *   по клику раскрывает компактную карточку с фильтром «Весь край / Район», не перекрывающую центр карты;
  * - справа: «Я вернулся» (/return, 44 px, #1E4D45 / var(--success)), показывается всегда.
  */
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ChevronDown, ChevronUp, ShieldAlert, ShieldCheck, ShieldQuestion } from 'lucide-react';
 import { ageLabel, mapThreatSummary, type SafetyStatusPayload } from '@/lib/safety/map-threat-summary';
 import { districtStateLine, mapZoneThreats, type DangerSummaryPayload } from '@/lib/safety/map-zone-threats';
 import { formatMchsSummaryLabel } from '@/lib/map/v2-helpers';
+import { useOverlayEscape } from '@/hooks/use-modal-dialog';
 
 const CACHE_KEY = 'vedar_map_threat';
 const RISK_CACHE_KEY = 'vedar_map_zone_risk';
@@ -43,6 +44,10 @@ export function MapSafetyStrip({ defaultOpen = false, onAlertCountChange }: MapS
   const [risk, setRisk] = useState<Known<DangerSummaryPayload> | null>(null);
   const [open, setOpen] = useState(defaultOpen);
   const [scope, setScope] = useState<'krai' | 'district'>('krai');
+  const closeSummary = useCallback(() => setOpen(false), []);
+  // Сводка МЧС закрывается по Escape (живая проверка PR 1, десктоп) — через
+  // общую стопку слоёв: одно нажатие закрывает только верхний слой.
+  useOverlayEscape(open, closeSummary);
   const [selectedZone, setSelectedZone] = useState<string>('all');
   const panelId = useId();
   const riskAsked = useRef(false);

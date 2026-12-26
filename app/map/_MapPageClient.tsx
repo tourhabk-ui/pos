@@ -248,6 +248,12 @@ interface MapPageClientProps {
    * геофенса, ни ссылок в кабинет и на экраны полевого контура.
    */
   compact?: boolean;
+  /**
+   * Указатель мест под картой (серверный MapPlacesIndexSection). Лежит внутри
+   * того же контейнера, что шапка: иначе при прокрутке к списку липкая шапка
+   * с «SOS · 112» уезжала вместе со своим контейнером (живая проверка PR 1).
+   */
+  children?: ReactNode;
 }
 
 /**
@@ -280,15 +286,21 @@ const PLACE_FOCUS_ZOOM_LEAFLET = PLACE_FOCUS_ZOOM + 1;
  * сжимается меньше 320 px.
  */
 const COMPACT_MAP_HEIGHT = 'max(320px, calc(100vh - 296px))';
-/** Full-bleed высота карты /map v2: 100dvh минус шапка, полоса безопасности 48 px и BottomNav. */
-const FULL_BLEED_MAP_HEIGHT = 'max(520px, calc(100dvh - var(--header-h) - 48px - var(--bottom-nav-h, 0px)))';
+/**
+ * Full-bleed высота карты /map v2: 100dvh минус шапка, полоса безопасности 48 px и BottomNav.
+ * Шапка /map — py-3 (12 + 12) плюс кнопка 44 px = 68 px, а --header-h считает
+ * 64 px: с ним карта на 4 px уходила за нижний край экрана.
+ */
+const MAP_V2_HEADER_H = '68px';
+const FULL_BLEED_MAP_HEIGHT = `max(520px, calc(100dvh - ${MAP_V2_HEADER_H} - 48px - var(--bottom-nav-h, 0px)))`;
 
-export default function MapPageClient({ mapPackBaseUrl = null, focus = null, openSafety = false, compact = false }: MapPageClientProps = {}) {
+export default function MapPageClient({ mapPackBaseUrl = null, focus = null, openSafety = false, compact = false, children }: MapPageClientProps = {}) {
   const { isDark, toggleTheme } = useTheme();
   const focusPlace = focus?.state === 'place' ? focus.place : null;
   // Место по ссылке видно при любом фильтре: «на маршруте» его могло бы
   // спрятать, и человек открыл бы ссылку на пустое место карты.
-  const [activeFilter, setActiveFilter] = useState<string>(focusPlace ? 'all' : ON_ROUTE_FILTER);
+  // /map v2 PR 2 (живая проверка PR 1): старт со «Все», без фильтра «С маршрутом».
+  const [activeFilter, setActiveFilter] = useState<string>('all');
   const [allRoutes, setAllRoutes] = useState<RoutePoint[]>([]);
   const [loading, setLoading] = useState(true);
   const [isOffline, setIsOffline] = useState(false);
@@ -363,6 +375,13 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   // стоит в потоке страницы ниже указателя мест — пересечения нет.
   const mapAreaRef = useRef<HTMLDivElement>(null);
   const [consentLift, setConsentLift] = useState(0);
+  // Десктоп: место под курсором на карточке левой панели или на маркере.
+  const [hoveredPlaceId, setHoveredPlaceId] = useState<string | null>(null);
+  const handlePlaceHover = useCallback((id: string | null) => setHoveredPlaceId(id), []);
+  // Сколько низа экрана на sm+ занимает карточка куки-плашки вместе с её
+  // отступом: на столько укорачивается каркас карты, чтобы низ карты и низ
+  // левой панели не лежали под плашкой (живая проверка PR 1, 1440 px).
+  const [consentReserve, setConsentReserve] = useState(0);
   useEffect(() => {
     if (compact) return;
     let raf = 0;
@@ -371,10 +390,12 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
       const area = mapAreaRef.current;
       const banner = document.querySelector<HTMLElement>('[data-consent-banner]');
       const card = (banner?.firstElementChild as HTMLElement | null) ?? banner;
-      if (!area || !card) { setConsentLift(0); return; }
+      const desktopBanner = typeof window.matchMedia === 'function' && window.matchMedia('(min-width: 640px)').matches;
+      if (!area || !card) { setConsentLift(0); setConsentReserve(0); return; }
       const a = area.getBoundingClientRect();
       const c = card.getBoundingClientRect();
-      if (c.height === 0 || a.height === 0) { setConsentLift(0); return; }
+      if (c.height === 0 || a.height === 0) { setConsentLift(0); setConsentReserve(0); return; }
+      setConsentReserve(desktopBanner ? Math.max(0, Math.round(window.innerHeight - c.top) + 8) : 0);
       const overlapsX = c.right > a.left && c.left < a.right;
       const overlapsY = c.top < a.bottom && c.bottom > a.top;
       setConsentLift(overlapsX && overlapsY ? Math.max(0, Math.round(a.bottom - c.top) + 8) : 0);
@@ -958,8 +979,11 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
 
   return (
     <div className="min-h-screen">
+      {/* Шапка с «SOS · 112» и полоса безопасности закреплены вместе — видны и
+          нажимаются и при прокрутке к списку мест под картой, как на /places. */}
+      <div className={compact ? 'contents' : 'sticky top-0 z-[700]'} data-testid={compact ? undefined : 'map-pinned-top'}>
       {/* Header — SOS · 112 и палитра шапки без изменений */}
-      <header className="relative z-[700] bg-[var(--header-bg)] text-[var(--on-header)] sticky top-0">
+      <header className={`relative z-[700] bg-[var(--header-bg)] text-[var(--on-header)] ${compact ? 'sticky top-0' : ''}`}>
         <div className="mx-auto w-full max-w-[1920px] px-4 sm:px-6 xl:px-8 2xl:px-10 py-3 grid grid-cols-[1fr_auto_1fr] items-center gap-3">
           <div className="flex min-w-0 items-center gap-3 justify-self-start">
             <Link href="/" aria-label="Ведар — на главную" className="flex min-h-[44px] items-center text-[var(--on-header)] no-underline">
@@ -1019,6 +1043,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
           onAlertCountChange={setRegionalAlertCount}
         />
       )}
+      </div>
 
       <main>
         {compact ? (
@@ -1144,7 +1169,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
             aria-label="Интерактивная карта Камчатки"
             data-testid="map-v2-shell"
             className="relative flex w-full bg-[var(--bg-secondary)]"
-            style={{ height: FULL_BLEED_MAP_HEIGHT }}
+            style={{ height: consentReserve > 0 ? `calc(${FULL_BLEED_MAP_HEIGHT} - ${consentReserve}px)` : FULL_BLEED_MAP_HEIGHT }}
           >
             {/* Десктоп 1440 px: левая панель 380 px со сворачивающим ярлыком ◀/▶ */}
             <MapDesktopPanel
@@ -1163,6 +1188,8 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
               places={visibleListPlaces}
               selectedPlaceId={selectedPlaceId ?? vedarPlaceHit?.id ?? null}
               onFocusPlace={handleFocusPanelPlace}
+              onHoverPlace={handlePlaceHover}
+              hoveredPlaceId={hoveredPlaceId}
             />
 
             {/* Область карты */}
@@ -1205,6 +1232,9 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                       baseRegion={OVERVIEW_ID}
                       onPlaceClick={setVedarPlaceHit}
                       onControls={handleMapControls}
+                      clusterPlaces
+                      highlightPlaceId={hoveredPlaceId}
+                      onPlaceHover={handlePlaceHover}
                       quakes={quakesMode ? quakes : undefined}
                       onQuakeClick={setQuakeHit}
                       placesFilter={filterNow !== 'all' && !quakesMode && !filterNow.startsWith('activity:') ? filterNow : null}
@@ -1223,6 +1253,9 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                     height={FULL_BLEED_MAP_HEIGHT}
                     onMarkerClick={handleMarkerClick}
                     onZoomHandle={handleLeafletZoom}
+                    clusterVariant={compact ? 'default' : 'ocean'}
+                    highlightMarkerId={hoveredPlaceId}
+                    onMarkerHover={handlePlaceHover}
                     showUserLocation={showMyLocation}
                     locationPriority="highAccuracy"
                     topInset={gpsButtonInset}
@@ -1239,7 +1272,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                     type="search"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Место, вулкан или вопрос Кузьмичу…"
+                    placeholder="Поиск места или вулкана"
                     aria-label="Поиск места на карте"
                     className="flex-1 min-w-0 bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
                   />
@@ -1275,7 +1308,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                       <button
                         type="button"
                         onClick={() => { handleSelectPreset('on_route'); setMobileFiltersOpen(false); }}
-                        className={`min-h-[44px] px-2 py-1.5 rounded-lg text-xs font-semibold truncate tabular-nums border ${
+                        className={`min-h-[44px] px-1 py-1.5 rounded-lg text-[11px] font-semibold leading-tight text-center whitespace-nowrap tabular-nums border ${
                           !top16Open && filterNow === ON_ROUTE_FILTER
                             ? 'bg-[var(--accent)] text-[var(--on-accent)] border-[var(--accent)]'
                             : 'bg-[var(--bg-primary)] text-[var(--text-primary)] border-[var(--border)]'
@@ -1286,7 +1319,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                       <button
                         type="button"
                         onClick={() => { handleSelectPreset('all'); setMobileFiltersOpen(false); }}
-                        className={`min-h-[44px] px-2 py-1.5 rounded-lg text-xs font-semibold truncate tabular-nums border ${
+                        className={`min-h-[44px] px-1 py-1.5 rounded-lg text-[11px] font-semibold leading-tight text-center whitespace-nowrap tabular-nums border ${
                           !top16Open && filterNow === 'all'
                             ? 'bg-[var(--accent)] text-[var(--on-accent)] border-[var(--accent)]'
                             : 'bg-[var(--bg-primary)] text-[var(--text-primary)] border-[var(--border)]'
@@ -1297,7 +1330,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                       <button
                         type="button"
                         onClick={() => { handleSelectPreset('top16'); setMobileFiltersOpen(false); }}
-                        className={`min-h-[44px] px-2 py-1.5 rounded-lg text-xs font-semibold truncate border ${
+                        className={`min-h-[44px] px-1 py-1.5 rounded-lg text-[11px] font-semibold leading-tight text-center whitespace-nowrap border ${
                           top16Open
                             ? 'bg-[var(--accent)] text-[var(--on-accent)] border-[var(--accent)]'
                             : 'bg-[var(--bg-primary)] text-[var(--text-primary)] border-[var(--border)]'
@@ -1360,7 +1393,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                       <input
                         type="checkbox"
                         checked={quakesMode}
-                        onChange={() => setActiveFilter(quakesMode ? ON_ROUTE_FILTER : QUAKES_FILTER)}
+                        onChange={() => setActiveFilter(quakesMode ? 'all' : QUAKES_FILTER)}
                         className="h-4 w-4 accent-[var(--accent)]"
                       />
                     </label>
@@ -1511,14 +1544,14 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
               <div className="px-3 py-2.5 border-t border-[var(--border)] flex items-center justify-between gap-2 shrink-0">
                 <Link
                   href={buildKuzmichAreaHref(searchQuery)}
-                  className="text-xs font-semibold text-[var(--accent)] hover:underline"
+                  className="inline-flex min-h-[44px] items-center text-xs font-semibold text-[var(--accent)] hover:underline"
                 >
                   Спросить Кузьмича про этот район
                 </Link>
                 <a
                   href={MAP_PLACES_INDEX_ANCHOR}
                   onClick={() => setMobileListOpen(false)}
-                  className="text-xs font-semibold text-[var(--text-secondary)] hover:underline"
+                  className="inline-flex min-h-[44px] items-center text-xs font-semibold text-[var(--text-secondary)] hover:underline"
                 >
                   {formatAllPlacesAnchorLabel(allRoutes.length)}
                 </a>
@@ -1586,6 +1619,8 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
         {/* Геофенс и отчёт у точки — вне узкого входа */}
         {!compact && <MapGeofenceAlerts nearbyPlace={nearbyPlace} userPos={userPos} onDismiss={dismissProximity} />}
       </main>
+
+      {!compact && children}
 
       {!compact && <BottomNav activePath="/map" />}
       {!compact && <AssistantButton pageContext={{ type: 'map' }} />}
