@@ -53,6 +53,18 @@ import { usageSinkEnabled, sendUsageToProd } from '@/lib/ai/usage-sink';
 import { parseProviderUsage, TOOLS_LOOP_AGENT_ID, type ParsedUsage } from '@/lib/ai/provider-usage';
 import { inputEquivalentTokens, isDirectDeepSeekLogKey } from '@/lib/ai/cache-pricing';
 import { pickBestModel, pickBestFlagship, classifyModels, pickBestGrokModel } from '@/lib/ai/model-resolver';
+import {
+  classifyGrokCatalogLeg,
+  directXaiGrokLine,
+  GROK_CONNECTION_OPENROUTER,
+  GROK_CONNECTION_XAI,
+  grokCatalogFacts,
+  openRouterGrokLine,
+  safeErrorClass,
+  skippedXaiLeg,
+  thrownCatalogFailure,
+  type GrokCatalogLeg,
+} from '@/lib/ai/grok-catalog-reason';
 import { runPlace, keyReport, type RunPlace, type KeyReport } from '@/lib/ai/key-identity';
 import { openRouterAttribution } from '@/lib/ai/attribution';
 import { isFreeQuotaExhausted, markFreeQuotaExhausted, isMarkedExhausted, exhaustedModels, freeQuotaSiblings, firstUnexhausted } from '@/lib/ai/qwen-free-quota';
@@ -3272,15 +3284,149 @@ export interface EvoGrokCatalog {
   source: 'openrouter' | 'xai' | null;
 }
 
-export async function getGrokCatalog(): Promise<EvoGrokCatalog> {
-  const routed = (await getOpenRouterModelIds()).filter((id) => /grok/i.test(id) && /(^|\/)x-ai\//i.test(id));
-  if (routed.length > 0) return { ids: routed, source: 'openrouter' };
-  const key = getXaiKey();
-  if (key) {
-    const direct = (await fetchModelIds('https://api.x.ai/v1/models', key)).filter((id) => /grok/i.test(id));
-    if (direct.length > 0) return { ids: direct, source: 'xai' };
+/** Прямой каталог xAI. Релей сюда не подставляется: это не OpenRouter. */
+const XAI_MODELS_URL = 'https://api.x.ai/v1/models';
+
+export interface GrokCatalogReport extends EvoGrokCatalog {
+  openrouter: GrokCatalogLeg;
+  xai: GrokCatalogLeg;
+}
+
+function logGrokLeg(leg: GrokCatalogLeg): void {
+  if (leg.kind === 'ok' || leg.kind === 'skipped') return;
+  // reason собран из шаблона: статуса и класса ошибки, без тела и ключа.
+  console.error(`[grok-catalog] ${leg.connection}: ${leg.reason}`);
+}
+
+async function readErrorSnippet(res: Response): Promise<string> {
+  try {
+    const text = await res.text();
+    return text.slice(0, 800);
+  } catch (err) {
+    const name = safeErrorClass(err instanceof Error ? err.name : null) ?? 'ошибка';
+    console.error(`[grok-catalog] тело ответа не прочитано: ${name}`);
+    return '';
   }
-  return { ids: [], source: null };
+}
+
+function modelIdsFromCatalog(data: unknown): string[] | null {
+  if (!data || typeof data !== 'object') return null;
+  const raw = (data as { data?: unknown }).data;
+  if (!Array.isArray(raw)) return null;
+  return raw
+    .map((m) => (m && typeof m === 'object' ? (m as { id?: unknown }).id : undefined))
+    .filter((x): x is string => typeof x === 'string');
+}
+
+async function readGrokLeg(
+  connection: string,
+  url: string,
+  apiKey: string,
+  label: string,
+  grokLine: (ids: string[]) => string[],
+): Promise<{ ids: string[]; leg: GrokCatalogLeg }> {
+  try {
+    const res = await relayFetchWithRetry(url, {
+      headers: { Authorization: `Bearer ${apiKey}` },
+    }, { timeoutMs: 12_000, maxRetries: 1, baseDelayMs: 500, label });
+    if (!res.ok) {
+      const body = await readErrorSnippet(res);
+      return {
+        ids: [],
+        leg: classifyGrokCatalogLeg(connection, grokCatalogFacts({ httpStatus: res.status, body })),
+      };
+    }
+    let data: unknown;
+    try {
+      data = await res.json();
+    } catch (err) {
+      const name = safeErrorClass(err instanceof Error ? err.name : null) ?? 'ошибка';
+      console.error(`[grok-catalog] ${connection}: ответ не разобран (${name})`);
+      return {
+        ids: [],
+        leg: classifyGrokCatalogLeg(connection, grokCatalogFacts({ httpStatus: res.status })),
+      };
+    }
+    const ids = modelIdsFromCatalog(data);
+    if (!ids) {
+      return {
+        ids: [],
+        leg: classifyGrokCatalogLeg(connection, grokCatalogFacts({ httpStatus: res.status })),
+      };
+    }
+    const grokIds = grokLine(ids);
+    return {
+      ids: grokIds,
+      leg: classifyGrokCatalogLeg(connection, grokCatalogFacts({
+        httpStatus: res.status,
+        modelCount: ids.length,
+        grokCount: grokIds.length,
+      })),
+    };
+  } catch (err) {
+    const failure = thrownCatalogFailure(err);
+    return {
+      ids: [],
+      leg: classifyGrokCatalogLeg(connection, grokCatalogFacts({
+        thrown: failure.thrown,
+        errorClass: failure.errorClass,
+      })),
+    };
+  }
+}
+
+/**
+ * Каталог Grok и причина по каждому подключению.
+ *
+ * Отбор id тот же, что был у getGrokCatalog: линейка x-ai/grok-* из
+ * OpenRouter (база OPENROUTER_BASE, то есть релей, если он задан), иначе
+ * прямой https://api.x.ai/v1/models. Пустой список по-прежнему значит
+ * «ступень пропустить», без выдуманного id. Меняется только то, что причина
+ * пустоты больше не глотается.
+ */
+export async function reportGrokCatalog(): Promise<GrokCatalogReport> {
+  const orKey = getOpenRouterKey();
+  const openrouter = orKey
+    ? await readGrokLeg(
+      GROK_CONNECTION_OPENROUTER,
+      `${OPENROUTER_BASE}/models`,
+      orKey,
+      'grok-catalog-openrouter',
+      openRouterGrokLine,
+    )
+    : {
+      ids: [] as string[],
+      leg: classifyGrokCatalogLeg(GROK_CONNECTION_OPENROUTER, grokCatalogFacts({ keyMissing: true })),
+    };
+
+  if (openrouter.ids.length > 0) {
+    return {
+      ids: openrouter.ids,
+      source: 'openrouter',
+      openrouter: openrouter.leg,
+      xai: skippedXaiLeg(),
+    };
+  }
+
+  const xaiKey = getXaiKey();
+  const xai = xaiKey
+    ? await readGrokLeg(GROK_CONNECTION_XAI, XAI_MODELS_URL, xaiKey, 'grok-catalog-xai', directXaiGrokLine)
+    : {
+      ids: [] as string[],
+      leg: classifyGrokCatalogLeg(GROK_CONNECTION_XAI, grokCatalogFacts({ keyMissing: true })),
+    };
+
+  logGrokLeg(openrouter.leg);
+  if (xai.ids.length > 0) {
+    return { ids: xai.ids, source: 'xai', openrouter: openrouter.leg, xai: xai.leg };
+  }
+  logGrokLeg(xai.leg);
+  return { ids: [], source: null, openrouter: openrouter.leg, xai: xai.leg };
+}
+
+export async function getGrokCatalog(): Promise<EvoGrokCatalog> {
+  const report = await reportGrokCatalog();
+  return { ids: report.ids, source: report.source };
 }
 
 export async function resolveEvoGrokModel(): Promise<{ model: string | null; override: string | null; catalog: EvoGrokCatalog }> {
