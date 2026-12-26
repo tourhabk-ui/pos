@@ -3256,6 +3256,18 @@
       "key": "photos/partners/kamchatintour/thermal.jpg"
     },
     {
+      "file": "media/s3/photos/partners/kamchatintour/volcanoes.1280.webp",
+      "key": "photos/partners/kamchatintour/volcanoes.1280.webp"
+    },
+    {
+      "file": "media/s3/photos/partners/kamchatintour/volcanoes.320.webp",
+      "key": "photos/partners/kamchatintour/volcanoes.320.webp"
+    },
+    {
+      "file": "media/s3/photos/partners/kamchatintour/volcanoes.640.webp",
+      "key": "photos/partners/kamchatintour/volcanoes.640.webp"
+    },
+    {
       "file": "media/s3/photos/partners/kamchatintour/volcanoes.webp",
       "key": "photos/partners/kamchatintour/volcanoes.webp"
     },
