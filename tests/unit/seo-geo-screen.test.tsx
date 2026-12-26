@@ -35,7 +35,7 @@ const DATA: SeoGeoOverview = {
     M,
   ] },
   utm: { ok: true, data: [] },
-  crawl: { ok: true, data: { journal_days: 5, window_days: 30, pages: [{ url: 'https://vedarai.ru/safety', hits_7d: 0, hits_30d: 0 }] } },
+  crawl: { ok: true, data: { journal_days: 5, window_days: 30, pages: [{ url: 'https://vedarai.ru/safety', hits_7d: 0, hits_30d: 0 }], top: [{ url: 'https://vedarai.ru/fish', hits_7d: 4, hits_30d: 12 }] } },
   mcp: { ok: false },
 };
 
@@ -66,6 +66,13 @@ describe('экран SEO и ИИ-поиск', () => {
     const access = await section('Доступ для ИИ');
     expect(within(access).getByRole('alert').textContent).toContain('сбой чтения');
     expect(access.textContent).toContain('ведётся 5 дн. из 30');
+  });
+
+  it('задач нет — видно, что ИИ-роботы открывают чаще всего', async () => {
+    open({ ...DATA, crawl: { ok: true, data: { journal_days: 6, window_days: 30, pages: [], top: [{ url: 'https://vedarai.ru/fish', hits_7d: 4, hits_30d: 12 }] } } });
+    const access = await section('Доступ для ИИ');
+    expect(access.textContent).toContain('Открытых задач со страницами нет');
+    expect(within(access).getByRole('link', { name: '/fish' }).closest('li')!.textContent).toContain('4 за 7 дней, 12 за 30');
   });
 
   it('закрыть задачу можно только замером из её списка; выбор уходит на сервер', async () => {

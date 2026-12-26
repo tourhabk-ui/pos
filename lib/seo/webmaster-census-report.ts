@@ -20,6 +20,7 @@
 
 import type { CensusResult } from './webmaster-census';
 import { notInSearchDigest, publicPath } from './webmaster-excluded';
+import { showsDigest } from './webmaster-shows';
 
 export const SECRET_PREFIX = 'WM_SECRET__';
 
@@ -116,6 +117,8 @@ export function censusDigest(r: CensusResult, opts: { topQueries: number; exampl
     out.push(`Всего: ${String(r.in_search.data.total ?? 'не названо')}; в выборке ${r.in_search.data.urls.length}.`);
     for (const u of r.in_search.data.urls.slice(0, opts.examples)) out.push(`- ${u}`);
   }
+
+  if (r.shows) out.push('', '### Показы тремя методами', ...showsDigest(r.shows));
 
   out.push('', '### Запросы с показами');
   if (!r.queries) out.push('Не читались.');
