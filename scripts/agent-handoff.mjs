@@ -131,6 +131,7 @@ export function collectWorkingDiff(cwd, base = 'HEAD') {
   }
   const list = [...files].sort();
   let tracked = '';
+  let diffOk = true;
   try {
     tracked = git(cwd, [
       'diff', '--binary', '--no-ext-diff', '--no-textconv', '--no-color', against, '--',
@@ -138,13 +139,14 @@ export function collectWorkingDiff(cwd, base = 'HEAD') {
     ]);
   } catch {
     tracked = '';
+    diffOk = false;
   }
   const extras = [];
   for (const e of entries) {
     if (e.code === '??') extras.push(untrackedDiff(cwd, e.path));
   }
   const diff = [tracked, ...extras].filter(Boolean).join('');
-  return { files: list, diff, dirty: list.length > 0 };
+  return { files: list, diff, dirty: list.length > 0, diffOk };
 }
 
 function readExecution(path) {
@@ -275,6 +277,7 @@ export function saveSweep(env = process.env) {
   const branch = clean(env.BRANCH || '', 180);
   const sha = clean(env.FAILED_SHA || '', 40);
   if (sweepJsonValid(outcomePath)) {
+    rmSync(dir, { recursive: true, force: true });
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'note.json'), JSON.stringify({
       kind: 'sweep',
@@ -284,11 +287,11 @@ export function saveSweep(env = process.env) {
     }, null, 2) + '\n');
     return { saved: true, artifact: sweepArtifactName(sha, branch), note: { done: true } };
   }
-  const { files, diff, dirty } = collectWorkingDiff(cwd, env.BASE || 'HEAD');
+  const { files, diff, dirty, diffOk } = collectWorkingDiff(cwd, env.BASE || 'HEAD');
   if (!dirty) return { saved: false, why: 'правок нет' };
 
   const execution = readExecution(env.HAND_EXECUTION_FILE || '');
-  const decision = diffDecision(diff, files);
+  const decision = diffOk ? diffDecision(diff, files) : { keep: false, why: 'diff не получен' };
   const note = {
     kind: 'sweep',
     done: false,

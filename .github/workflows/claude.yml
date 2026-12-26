@@ -525,8 +525,10 @@ jobs:
             rm -rf "$RUNNER_TEMP/handoff-src"
             exit 0
           fi
-          cp .handoff-src/scripts/agent-handoff.mjs "$RUNNER_TEMP/handoff-src/scripts/agent-handoff.mjs"
-          cp .handoff-src/scripts/security/secret-scan.mjs "$RUNNER_TEMP/handoff-src/scripts/security/secret-scan.mjs"
+          if ! cp .handoff-src/scripts/agent-handoff.mjs "$RUNNER_TEMP/handoff-src/scripts/agent-handoff.mjs" || ! cp .handoff-src/scripts/security/secret-scan.mjs "$RUNNER_TEMP/handoff-src/scripts/security/secret-scan.mjs"; then
+            rm -rf "$RUNNER_TEMP/handoff-src"
+            exit 1
+          fi
 
       - name: Заметка прогона руки — сохранить
         id: handoff_save
@@ -540,7 +542,8 @@ jobs:
           OUT_DIR: ${{ runner.temp }}/hand-handoff-out
         run: |
           set +e
-          DRAFT_PR=$(gh pr list --state open --draft --json number,headRefName --jq --arg n "$ISSUE" '[.[] | select(.headRefName == ("claude/issue-" + $n) or (.headRefName | startswith("claude/issue-" + $n + "-")))] | .[0].number // empty' 2>/dev/null || true)
+          case "$ISSUE" in (*[!0-9]*|'') ISSUE= ;; esac
+          DRAFT_PR=$(gh pr list --state open --draft --limit 100 --json number,headRefName --jq "[.[] | select(.headRefName == \"claude/issue-${ISSUE}\" or (.headRefName | startswith(\"claude/issue-${ISSUE}-\")))] | .[0].number // empty" 2>/dev/null || true)
           export DRAFT_PR
           node "$RUNNER_TEMP/handoff-src/scripts/agent-handoff.mjs" save-hand || true
           exit 0

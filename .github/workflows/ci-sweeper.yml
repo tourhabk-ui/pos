@@ -545,8 +545,10 @@ jobs:
             rm -rf "$RUNNER_TEMP/handoff-src"
             exit 0
           fi
-          cp .handoff-src/scripts/agent-handoff.mjs "$RUNNER_TEMP/handoff-src/scripts/agent-handoff.mjs"
-          cp .handoff-src/scripts/security/secret-scan.mjs "$RUNNER_TEMP/handoff-src/scripts/security/secret-scan.mjs"
+          if ! cp .handoff-src/scripts/agent-handoff.mjs "$RUNNER_TEMP/handoff-src/scripts/agent-handoff.mjs" || ! cp .handoff-src/scripts/security/secret-scan.mjs "$RUNNER_TEMP/handoff-src/scripts/security/secret-scan.mjs"; then
+            rm -rf "$RUNNER_TEMP/handoff-src"
+            exit 1
+          fi
 
       - name: Заметка незаконченного свипа — сохранить
         id: handoff_save
