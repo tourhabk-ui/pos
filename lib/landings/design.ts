@@ -137,6 +137,9 @@ const HELICOPTER = p('/images/activities/helicopter.jpg', 'Вертолёт на
 const HERO_MARKET = p('/images/marketplace/hero-marketplace.jpg', 'Заснеженный вулкан над осенней тундрой и камнями', 'Вулканический пейзаж Камчатки.', OWNER, 1280, 854, 'center 35%');
 const SUNSET = p('/images/gallery/sunset-clouds.jpg', 'Розовые облака на закате над горами', 'Закатное небо над горами.', OWNER, 1200, 736, 'center 70%');
 const KHALAKTYR = p('/images/bento/khalaktyr.jpg', 'Лошадь на чёрном песке у океана', 'Чёрный песок Халактырского пляжа. Это не официальная зона купания.', OWNER, 800, 1733, 'center 55%');
+// Авторское фото владельца для посадочной о купании (утверждено 25.12.2026): подпись автора «Ведар Камчатка».
+const VEDAR_KAMCHATKA: LandingPhotoCredit = { name: 'Ведар Камчатка', href: null, operator: null };
+const KHALAKTYR_VOLNA = p('/images/gallery/khalaktyrskij-plyazh-volna.jpg', 'Бирюзовая волна Тихого океана накатывает на мокрый чёрный вулканический песок Халактырского пляжа', 'Халактырский пляж: бирюзовая волна Тихого океана и чёрный вулканический песок.', VEDAR_KAMCHATKA, 2400, 1350);
 const VACHKAZHETS = p('/images/marketplace/vachkazhets.jpg', 'Озеро на зелёной равнине у скалистых гор со снежниками', 'Горы Вачкажец.', OWNER, 1680, 945);
 const GORELY = p('/images/marketplace/gorely_crater.jpg', 'Кратер вулкана с бирюзовым озером и снегом', 'Кратер вулкана Горелый.', OWNER, 1536, 1024);
 const VILYUCH = p('/api/images/route/164f612c-32da-4f0f-b261-c45c09dc2933', 'Вулкан Вилючинский со снежной вершиной', 'Вулкан Вилючинский, карточка места на Ведаре.', OWNER, 1280, 720, 'center 30%');
@@ -253,7 +256,7 @@ export const LANDING_DESIGN: Readonly<Record<string, LandingDesign>> = {
     hero: { ...AVACHA, caption: 'Авачинский вулкан, карточка места на Ведаре. Это один из вулканов, а не весь объект ЮНЕСКО.' },
   },
   'mozhno-li-kupatsya-na-kamchatke': {
-    hero: KHALAKTYR,
+    hero: KHALAKTYR_VOLNA,
     callouts: [{ starts: 'Не рекомендуется: власти Петропавловска', kind: 'danger' }],
   },
   'raznica-vo-vremeni-kamchatka-moskva': { hero: null, og: og('raznica-vo-vremeni-kamchatka-moskva', 'Закат над бухтой и силуэтами гор', OWNER) },
