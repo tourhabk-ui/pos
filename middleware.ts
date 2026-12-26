@@ -15,6 +15,15 @@ import { Redis } from '@upstash/redis/cloudflare';
 import { isPathMatch, isPublicApiPath } from '@/lib/auth/public-api-routes';
 import { getTrustedClientIp } from '@/lib/rate-limit';
 import { constantTimeEqual } from '@/lib/security/constant-time-equal';
+import {
+  MARKDOWN_INTERNAL_HEADER,
+  MARKDOWN_INTERNAL_HEADER_VALUE,
+  MARKDOWN_INTERNAL_PATH,
+  appendVaryAccept,
+  isMarkdownInternalPath,
+  isMarkdownPilotPath,
+  wantsMarkdown,
+} from '@/lib/seo/markdown-negotiation';
 
 const JWT_ALGORITHM = 'HS256';
 
@@ -237,6 +246,46 @@ const ratelimit = redis
   : null;
 
 export async function middleware(request: NextRequest) {
+  // ── Пилот Accept: text/markdown (26.12.2026, слово владельца «делай карт-бланш») ──
+  // Стоит первым: до rate-limit и auth. Прямой внешний запрос на внутренний
+  // путь /api/internal/markdown (и всё под ним) — всегда 404, даже со
+  // служебным заголовком от клиента. До роута доходит только внутренний
+  // rewrite ниже: middleware на него повторно не запускается, а заголовок
+  // ставится здесь после стирания клиентского значения.
+  const mdPathname = request.nextUrl.pathname;
+  if (isMarkdownInternalPath(mdPathname)) {
+    return applySecurityHeaders(
+      new NextResponse('Not Found', {
+        status: 404,
+        headers: {
+          'Content-Type': 'text/plain; charset=utf-8',
+          'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+        },
+      }),
+      mdPathname,
+    );
+  }
+  // Четыре пилотные страницы: без явного запроса Markdown — обычный HTML,
+  // только с Accept в Vary (без дублей). Ни rate-limit, ни auth здесь нет.
+  if (isMarkdownPilotPath(mdPathname)) {
+    if (wantsMarkdown({ method: request.method, headers: request.headers })) {
+      const target = request.nextUrl.clone();
+      target.pathname = MARKDOWN_INTERNAL_PATH;
+      target.search = '';
+      target.searchParams.set('path', mdPathname);
+      const headers = new Headers(request.headers);
+      headers.delete(MARKDOWN_INTERNAL_HEADER);
+      headers.set(MARKDOWN_INTERNAL_HEADER, MARKDOWN_INTERNAL_HEADER_VALUE);
+      return applySecurityHeaders(
+        NextResponse.rewrite(target, { request: { headers } }),
+        mdPathname,
+      );
+    }
+    const pass = NextResponse.next();
+    pass.headers.set('Vary', appendVaryAccept(pass.headers.get('Vary')));
+    return applySecurityHeaders(pass, mdPathname);
+  }
+
   // Языковые разделы (вариант А, 19.10): корневому layout нужен первый сегмент
   // пути, чтобы поставить <html lang="en"> / lang="zh-CN" вместо общего "ru".
   // Сюда middleware пускает матчер (только /en/* и /zh/* сверх прежних путей);
@@ -405,6 +454,12 @@ export const config = {
     // разделов заканчивается ранним пропуском в начале middleware.
     '/en/:path*',
     '/zh/:path*',
+    // Пилот Accept: text/markdown (26.12.2026): ровно четыре страницы.
+    // Внутренний /api/internal/markdown уже покрыт '/api/:path*' выше.
+    '/fish',
+    '/fish/forel',
+    '/voshozhdenie-na-avachinskij-vulkan',
+    '/kogda-ehat-na-kamchatku',
   ],
 };
 // Build ID: 1774529925

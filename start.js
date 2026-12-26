@@ -210,6 +210,49 @@ const nextSupervisor = createNextSupervisor({
 // пишет надзор строкой [next].
 function streamDone() {}
 
+// ── Пилот Accept: text/markdown на четырёх страницах (26.12.2026) ─────────
+// Next 15 перезаписывает Vary страницы App Router своим значением
+// (templates/app-page.js: res.setHeader('Vary', …)) уже ПОСЛЕ middleware,
+// поэтому Accept, добавленный middleware к HTML-ответу, до клиента не
+// доходит. А Link из next.config ('/:path+' → llms.txt) уже стоит на ответе,
+// и Link: canonical из route handler Next не переносит поверх него.
+// Прокси — последнее место перед клиентом: здесь на четырёх пилотных путях
+// Accept доклеивается к Vary без дублей, а markdown-ответу добавляется
+// Link canonical рядом с llms.txt. Сторож:
+// tests/unit/markdown-pilot-proxy-headers.test.ts.
+// <markdownPilotHeaders>
+const MARKDOWN_PILOT_PATHS = new Set(['/fish', '/fish/forel', '/voshozhdenie-na-avachinskij-vulkan', '/kogda-ehat-na-kamchatku']);
+function dedupeVary(value) {
+  const raw = Array.isArray(value) ? value.join(', ') : String(value || '');
+  const vary = [];
+  const seen = new Set();
+  for (const item of raw.split(',')) {
+    const t = item.trim();
+    if (!t || seen.has(t.toLowerCase())) continue;
+    seen.add(t.toLowerCase());
+    vary.push(t);
+  }
+  return vary.join(', ');
+}
+function markdownPilotHeaders(url, headers) {
+  const path = String(url || '').split('?')[0];
+  if (!MARKDOWN_PILOT_PATHS.has(path)) return headers;
+  const out = { ...headers };
+  const vary = dedupeVary(out['vary']);
+  const hasAccept = vary.split(',').some((t) => t.trim().toLowerCase() === 'accept');
+  out['vary'] = hasAccept ? vary : (vary ? `${vary}, Accept` : 'Accept');
+  const ct = String(out['content-type'] || '').toLowerCase();
+  if (ct.startsWith('text/markdown')) {
+    const canonical = `<https://vedarai.ru${path}>; rel="canonical"`;
+    const link = out['link'];
+    const links = Array.isArray(link) ? link.slice() : (link ? [link] : []);
+    if (!links.some((l) => /rel="?canonical"?/i.test(String(l)))) links.push(canonical);
+    out['link'] = links.length === 1 ? links[0] : links;
+  }
+  return out;
+}
+// </markdownPilotHeaders>
+
 const proxy = http.createServer((req, res) => {
   if (['/api/health','/api/ready','/health','/ready'].includes(req.url)) {
     // Отвечает прокси, а не Next: пока Next запускается, тот молчит. Но ответ
@@ -235,9 +278,11 @@ const proxy = http.createServer((req, res) => {
     r => {
       reportAiCrawler(req, r.statusCode);
       if (shouldGzip(req.method, r.statusCode, r.headers, req.headers['accept-encoding'])) {
-        const headers = { ...r.headers, 'content-encoding': 'gzip' };
+        const headers = { ...markdownPilotHeaders(req.url, r.headers), 'content-encoding': 'gzip' };
         delete headers['content-length'];
         headers['vary'] = headers['vary'] ? `${headers['vary']}, Accept-Encoding` : 'Accept-Encoding';
+        // Пилот markdown: Accept-Encoding мог уже стоять в Vary — без дублей.
+        if (MARKDOWN_PILOT_PATHS.has(String(req.url || '').split('?')[0])) headers['vary'] = dedupeVary(headers['vary']);
         if (typeof headers['etag'] === 'string' && !headers['etag'].startsWith('W/')) headers['etag'] = `W/${headers['etag']}`;
         res.writeHead(r.statusCode, headers);
         const gz = zlib.createGzip({ level: 6, flush: zlib.constants.Z_SYNC_FLUSH });
@@ -245,7 +290,7 @@ const proxy = http.createServer((req, res) => {
         pipeline(r, gz, res, streamDone);
         return;
       }
-      res.writeHead(r.statusCode, r.headers);
+      res.writeHead(r.statusCode, markdownPilotHeaders(req.url, r.headers));
       pipeline(r, res, streamDone);
     });
   p.on('error', () => { res.writeHead(503); res.end('starting'); });
