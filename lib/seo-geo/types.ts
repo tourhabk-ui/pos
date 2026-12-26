@@ -56,11 +56,26 @@ export interface MeasurementRow {
   source_routine: string;
 }
 
+/** Ответы ИИ одной части замера: сколько ответов и в скольких назван vedarai.ru. */
+export interface AiAnswerSlice { answered: number; cited: number }
+
+/**
+ * Замер для графиков: строка журнала без LIMIT и, у состоявшегося замера ИИ,
+ * ответы, разделённые на брендовые вопросы (в вопросе назван Ведар) и остальные.
+ * null у обеих частей — сырьё замера не сохранилось, делить нечем.
+ */
+export interface ChartMeasurementRow extends MeasurementRow {
+  ai_nonbrand: AiAnswerSlice | null;
+  ai_brand: AiAnswerSlice | null;
+}
+
 export interface UtmRow { utm_source: string; utm_medium: string | null; utm_campaign: string | null; visits: number; target_visits: number }
 
 export interface SeoGeoOverview {
   tasks: Block<{ tasks: TaskRow[]; total: number }>;
   measurements: Block<MeasurementRow[]>;
+  /** Все замеры для графиков; нет поля — старый ответ сервера, графики берут журнал. */
+  chart_measurements?: Block<ChartMeasurementRow[]>;
   utm: Block<UtmRow[]>;
   crawl: Block<{ journal_days: number | null; window_days: number; pages: CrawlRow[]; top: CrawlRow[] }>;
   mcp: Block<{ external_30d: number }>;
