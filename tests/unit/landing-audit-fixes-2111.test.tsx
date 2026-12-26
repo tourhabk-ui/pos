@@ -83,11 +83,13 @@ describe('Паратунка: круглосуточно не обобщаетс
   });
 });
 
-describe('Пропуск Устой-М: закрытие маршрутов — по новости парка', () => {
-  it('источник — новость «Вулканов Камчатки» от 02.11.2026, не самоцитата', () => {
+describe('Пропуск Устой-М: открытость маршрутов — по живому статусу, без устаревшей новости', () => {
+  // 26.12.2026, владелец: «Оставить страницу /propusk-ustoj-m-vilyuchinskij-pereval, но вычистить все старые летние, осенние и 2023 даты».
+  it('раздел об открытости ведёт на блок статуса и /svodka, новости парка от 02.11.2026 нет', () => {
     const text = body('propusk-ustoj-m-vilyuchinskij-pereval');
-    expect(text).toContain('vulcanikamchatki.ru/novosti/zakrytie_marshrutov4');
-    expect(text).toMatch(/от 02\.11\.2026/);
+    expect(text).toContain('](/svodka)');
+    expect(text).toMatch(/в блоке статуса в начале этой страницы/);
+    expect(text).not.toContain('vulcanikamchatki.ru/novosti/zakrytie_marshrutov4');
     expect(text).not.toMatch(/По данным страницы Ведара на 21\.11\.2026/);
   });
 });

@@ -16,7 +16,7 @@ import { liveDataNote, type LandingLiveData } from '@/lib/landings/live-data-not
 import { recordDateIso } from '@/lib/seo/record-modified';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 
-export const PROPUKS_FALLBACK_DATE = '2026-12-19';
+export const PROPUKS_FALLBACK_DATE = '2026-12-26';
 export const PROPUKS_USTOY_URL = 'https://www.ustoym.ru/ustoy-m';
 
 export type PropuskAlertTone = 'calm' | 'warning' | 'danger' | 'unknown';
@@ -93,7 +93,7 @@ function summarizeParkSafety(
   if (!safety) {
     return {
       tone: 'warning',
-      label: 'Маршруты парка «Вилючинский» закрыты на межсезонье (новость парка от 02.11.2026)',
+      label: 'Статус маршрутов парка «Вилючинский» уточняйте в сводке МЧС',
       detail: null,
     };
   }
@@ -109,13 +109,13 @@ function summarizeParkSafety(
   if (count > 0 || (safety.hasAlert && safety.topTitle)) {
     return {
       tone: 'warning',
-      label: count > 1 ? `МЧС: ${count} предупреждений · парк закрыт на межсезонье (02.11.2026)` : 'Предупреждение МЧС · парк закрыт на межсезонье (02.11.2026)',
+      label: count > 1 ? `МЧС: ${count} предупреждений` : 'Предупреждение МЧС',
       detail: feedTitles[0] ?? safety.topTitle ?? null,
     };
   }
   return {
     tone: 'calm',
-    label: 'Маршруты парка «Вилючинский» закрыты на межсезонье (02.11.2026) · тревог МЧС нет',
+    label: 'Тревог МЧС по краю нет · открыты ли маршруты парка «Вилючинский», уточняйте в сводке',
     detail: null,
   };
 }
@@ -138,7 +138,7 @@ export function buildPropuskStatus(opts: {
 
   return {
     roadPermitLabel: 'Проезд от п. Термальный к перевалу — строго по пропускам «Устой-М»',
-    roadPermitSource: 'сводка Минтуризма края от 20.11.2026',
+    roadPermitSource: 'ustoym.ru',
     parkSafety,
     weather,
     dateModified,
@@ -212,7 +212,7 @@ export function propuskHowToJsonLd(): Record<string, unknown> {
         '@type': 'HowToStep',
         position: 4,
         name: 'Подайте документы заранее и уточните режим проезда',
-        text: 'По регламенту 2023 года документы подавали за 2 рабочих дня до поездки. Перед выездом уточните действующие сроки, окна проезда и сезонный режим по телефону «Устой-М» +7 (4152) 305-307.',
+        text: 'Подайте документы заранее. Перед выездом уточните действующие сроки, окна проезда и режим проезда по телефону «Устой-М» +7 (4152) 305-307.',
         url: `${pageUrl}#v-kakoe-vremya-mozhno-proehat`,
       },
     ],

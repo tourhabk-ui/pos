@@ -99,7 +99,7 @@ export function PropuskFactChips() {
         Проезд строго по пропускам
       </div>
       <div className="rounded-lg border border-[var(--border)] bg-[var(--bg-card)] px-2.5 py-2 text-[12.5px] leading-snug text-[var(--text-primary)]">
-        КПП 07–08 · 13–14 · 19–20 (Минтуризм, 20.11)
+        КПП 07–08 · 13–14 · 19–20
       </div>
       <div className="rounded-lg border border-[var(--border)] bg-[var(--bg-card)] px-2.5 py-2 text-[12.5px] leading-snug text-[var(--text-primary)] min-w-0">
         <span className="block text-[var(--text-secondary)]">Почта:</span>
@@ -129,7 +129,7 @@ const ACCESS_ROWS = [
     destination: 'Вилючинский перевал',
     permit: 'Нужен (проезд через стройку от п. Термальный)',
     park: 'На сам перевал отдельно не требуется',
-    source: 'Минтуризм края (20.11.2026), ustoym.ru (19.12.2026)',
+    source: 'ООО «Устой-М», ustoym.ru',
   },
   {
     destination: 'Вилючинский водопад, оз. Зелёное, сопка Бархатная',
@@ -215,7 +215,7 @@ export function PropuskAccessTable() {
         className="rounded-xl border border-[var(--border)] bg-[var(--bg-card)] p-4 space-y-2.5 text-[13px] leading-snug text-[var(--text-primary)]"
       >
         <p className="font-semibold text-[var(--text-primary)]">
-          Чек-лист бланков на ustoym.ru (по регламенту 2023 и бланкам 2026)
+          Чек-лист бланков на ustoym.ru
         </p>
         <ul className="list-disc pl-5 space-y-1.5">
           <li>
