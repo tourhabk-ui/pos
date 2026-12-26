@@ -95,7 +95,8 @@ export function buildVedarUtmUrl(input: BuildVedarUtmInput): string {
 
   const hash = u.hash;
   const query = params.toString();
-  return `${u.origin}${u.pathname}${query ? `?${query}` : ''}${hash}`;
+  // Всегда https: ссылку по http свой же валидатор отклонял (ревью #4645).
+  return `https://${u.host}${u.pathname}${query ? `?${query}` : ''}${hash}`;
 }
 
 /** Проверяет UTM на ссылке. Ссылка не на vedarai.ru метками не судится (ok: true). */

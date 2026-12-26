@@ -158,6 +158,8 @@ export const SPEND_LABELS: Readonly<Record<string, string>> = {
   // «Руки» — claude-code-action на GitHub (scripts/hands-usage.mjs, AGENT_ID в workflow).
   claude: 'Руки на GitHub: задачи из issues и PR',
   'issue-triage': 'Руки на GitHub: ежедневный разбор issues',
+  // Помощники редактора в админке: зовутся только по нажатию кнопки (lib/pr-studio/assist).
+  'pr-studio': 'PR-студия: помощники редактора',
   'ci-sweeper': 'Руки на GitHub: починка красного CI',
   'security-review': 'Ревью безопасности PR (на GitHub)',
   'weekly-chronicle': 'Руки на GitHub: хроника недели',
