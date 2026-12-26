@@ -10,24 +10,18 @@
  * из `search-queries/all/history`, строки запросов и страниц — из
  * `query-analytics/list`. Пустой `popular` на замер больше не влияет.
  */
-import type { AnalyticsList, CensusResult, Section } from '@/lib/seo/webmaster-census';
+import type { CensusResult } from '@/lib/seo/webmaster-census';
 import { censusOutcome } from '@/lib/seo/webmaster-census-report';
 import { parseMeasurement, type MeasurementInput } from './schema';
 import { SITE_ORIGIN } from './words';
 
+/**
+ * Способ съёма — постоянная строка: задачу закрывает только замер, снятый тем же
+ * способом (`comparableSql`), и дата в этой строке не дала бы закрыть ни одной.
+ * Длина окна итогов — в `window_days`; окно строк задаёт сам Яндекс (около 14 дней).
+ */
 export const WEBMASTER_CAPTURE = 'API Яндекс Вебмастера: итоги search-queries/all/history, строки query-analytics/list';
 const MEASUREMENTS_PATH = '/api/admin/seo-geo/measurements';
-
-const day = (v: string | null | undefined) => (v ? v : '?');
-
-/** Способ съёма с окнами: итоги — за окно переписи, строки — за окно, которое отдал сам Яндекс. */
-export function webmasterCapture(days: number, lists: Array<Section<AnalyticsList> | undefined>): string {
-  const ok = lists.filter((l): l is { ok: true; data: AnalyticsList } => Boolean(l?.ok)).map((l) => l.data);
-  const from = ok.map((l) => l.date_from).filter((d): d is string => Boolean(d)).sort()[0];
-  const to = ok.map((l) => l.date_to).filter((d): d is string => Boolean(d)).sort().pop();
-  const rows = from || to ? `строки query-analytics/list за ${day(from)} — ${day(to)}` : 'строки query-analytics/list';
-  return `API Яндекс Вебмастера: итоги search-queries/all/history за ${days} дн.; ${rows}`.slice(0, 200);
-}
 
 /** Адрес страницы из аналитики: там путь (`/flights`), в замере — полный адрес. */
 function pageUrl(value: string): string {
@@ -39,7 +33,7 @@ export function webmasterMeasurement(r: CensusResult, opts: { today: string; day
   const site = r.hosts?.ok ? r.hosts.data.site : null;
   const base = {
     kind: 'search', engine: 'yandex', measured_on: opts.today,
-    capture_path: webmasterCapture(opts.days, [r.analytics_queries, r.analytics_pages]),
+    capture_path: WEBMASTER_CAPTURE,
     source_routine: 'webmaster-census',
   };
   const notMeasured = (reason: string): unknown => ({ ...base, status: 'not_measured', status_reason: (reason || 'причина не названа').slice(0, 500) });

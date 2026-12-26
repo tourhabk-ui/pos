@@ -36,14 +36,31 @@ export function storedPage(raw: string): string | null {
 
 // ── Поиск ───────────────────────────────────────────────────────────────
 
+interface SearchItemRow { impressions: number | null; clicks: number | null; position: number | null }
+
+/** Строки, ставшие после чистки одной, складываются; неизвестное слагаемое делает неизвестной и сумму, и позицию. */
+function mergeRows<T extends SearchItemRow>(rows: T[], key: (r: T) => string): T[] {
+  const by = new Map<string, T>();
+  const sum = (a: number | null, b: number | null) => (a === null || b === null ? null : a + b);
+  const weighed = (r: SearchItemRow) => (r.impressions === 0 ? 0 : r.impressions === null || r.position === null ? null : r.position * r.impressions);
+  for (const r of rows) {
+    const was = by.get(key(r));
+    if (!was) { by.set(key(r), r); continue; }
+    const impressions = sum(was.impressions, r.impressions);
+    const places = sum(weighed(was), weighed(r));
+    const position = impressions && places !== null ? places / impressions : null;
+    by.set(key(r), { ...was, impressions, clicks: sum(was.clicks, r.clicks), position });
+  }
+  return [...by.values()];
+}
+
 export function searchItems(m: SearchMeasurement) {
   return {
-    pages: m.pages.map((p) => ({ ...p, url: storedPage(p.url) ?? '(не страница vedarai.ru)' })),
-    queries: m.queries.map((q) => ({ ...q, query: clean(q.query, QUERY_MAX) })),
+    pages: mergeRows(m.pages.map((p) => ({ ...p, url: storedPage(p.url) ?? '(не страница vedarai.ru)' })), (p) => p.url),
+    queries: mergeRows(m.queries.map((q) => ({ ...q, query: clean(q.query, QUERY_MAX) })), (q) => q.query),
   };
 }
 
-interface SearchItemRow { impressions: number | null; clicks: number | null; position: number | null }
 type SearchItems = { pages: Array<SearchItemRow & { url: string }>; queries: Array<SearchItemRow & { query: string }> };
 
 const row = (key: string, r: SearchItemRow): WeighRow => ({ key, impressions: r.impressions, clicks: r.clicks, position: r.position });
