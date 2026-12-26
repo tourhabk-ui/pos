@@ -41,7 +41,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { KUZMICH_SYSTEM } from '@/lib/kuzmich/core';
 import { travelFactsBlock } from '@/lib/kuzmich/travel-facts';
-import { getSystemPrompt, KUZMICH_PROMPT } from '@/lib/ai/prompts';
+import { getSystemPrompt } from '@/lib/ai/prompts';
 
 const SRC = readFileSync(join(process.cwd(), 'lib/kuzmich/core.ts'), 'utf8');
 
@@ -94,7 +94,7 @@ describe('о местах — факты из данных, не по памят
 // стоять и там, а высот, расстояний и месяцев без источника там быть не должно.
 describe('запасной ответ веб-чата — то же правило о фактах места', () => {
   const MONTHS = /(?:январ|феврал|март|апрел|ма[йя]|июн|июл|август|сентябр|октябр|ноябр|декабр)/i;
-  const prompts = { tourist: getSystemPrompt('tourist'), kuzmichTelegram: KUZMICH_PROMPT, operator: getSystemPrompt('operator'), guide: getSystemPrompt('guide') };
+  const prompts = { tourist: getSystemPrompt('tourist'), operator: getSystemPrompt('operator'), guide: getSystemPrompt('guide') };
 
   it.each(Object.entries(prompts))('%s: факты о месте — только из данных ответа', (_name, prompt) => {
     expect(prompt).toMatch(/Факты о нём — расстояния, время дороги, высоты, сезоны, цены, опасности, открыто ли — только из данных этого ответа/);

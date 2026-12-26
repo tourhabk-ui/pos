@@ -50,9 +50,14 @@ export interface TurnPlace {
 export interface PlaceKnowledge {
   text: string;
   places: TurnPlace[];
+  /**
+   * Все найденные места сегодня в зелёном статусе и не закрыты.
+   * Нет мест, статус не рассчитан или устарел — false: «не знаю» не зелёный (§4.0).
+   */
+  allPlacesGreen: boolean;
 }
 
-const NOTHING: PlaceKnowledge = { text: '', places: [] };
+const NOTHING: PlaceKnowledge = { text: '', places: [], allPlacesGreen: false };
 
 // ── Слова вопроса ───────────────────────────────────────────────────────────
 
@@ -291,16 +296,29 @@ export async function findTurnPlaces(question: string): Promise<PlaceKnowledge> 
     // «Не нашлось» и «не смог посмотреть» — разные вещи, и во втором случае
     // выдумывать координаты нельзя.
     return {
+      allPlacesGreen: false,
       text: 'СПРАВОЧНИК МЕСТ НЕДОСТУПЕН: свериться с базой не удалось. Не называй координаты, высоты и опасности по памяти — скажи, что не смог проверить, и предложи связаться с МЧС по 112.',
       places: [],
     };
   }
 }
 
+/** Зелёный статус на сегодня: цвет пересчёта зелёный, место не закрыто. */
+function placeIsGreenToday(p: PlaceHit): boolean {
+  const s = placeStatusFields({
+    isOpen: p.is_open, status: p.status, updatedAt: p.status_at,
+    outsideKraiSources: isOutsideKraiSources(p.zone), reason: p.status_reason,
+  });
+  return !s.closed && s.color === 'green';
+}
+
 function answer(kindWords: string | null, found: readonly PlaceHit[], routes: ReadonlyArray<{ title: string; description: string }>): PlaceKnowledge {
   return {
     text: blockText(kindWords, found, routes),
     places: found.map((p) => ({ id: p.id, name: p.name, url: placeUrl(p) })),
+    // Маршрут без своего места статуса не несёт: если в блоке есть маршруты,
+    // зелёный статус мест не доказан.
+    allPlacesGreen: found.length > 0 && routes.length === 0 && found.every(placeIsGreenToday),
   };
 }
 

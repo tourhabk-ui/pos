@@ -59,14 +59,15 @@ describe('экран карты', () => {
     expect(map.dataset.height).toMatch(/^max\(320px, calc\(100vh - \d{3}px\)\)$/);
   });
 
-  it('обычная /map: плашка по-прежнему поверх карты, строки над картой нет', async () => {
+  it('обычная /map v2: отдельная полоса безопасности 48 px над картой без перекрытия', async () => {
     const { container } = render(<MapPageClient />);
     const map = await screen.findByTestId('map', undefined, { timeout: 8000 });
-    const chips = await screen.findAllByRole('button', { name: /угрозы по районам/ });
-    expect(chips).toHaveLength(1);
+    const strip = screen.getByTestId('map-safety-strip');
+    const toggle = screen.getByTestId('mchs-summary-toggle');
+    expect(strip.contains(toggle)).toBe(true);
+    expect(before(strip, map)).toBe(true);
     expect(container.querySelector('[data-threat-bar]')).toBeNull();
-    expect(map.parentElement!.closest('.overflow-hidden')!.contains(chips[0]!)).toBe(true);
-    expect(map.dataset.height).toMatch(/^calc\(100vh - 180px/);
+    expect(map.dataset.height).toContain('100dvh');
   });
 });
 

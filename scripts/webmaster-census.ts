@@ -42,6 +42,8 @@ async function main(): Promise<number> {
   const today = kamchatkaToday();
   const census = await webmasterCensus({
     env, fetcher, today, days, topQueries: top,
+    // Обход сайта за ссылками — только по маркеру, не в еженедельном прогоне.
+    findLinks: marker.links === true && process.env.GITHUB_EVENT_NAME !== 'schedule',
     loadPage: (url) => fetch(url, { redirect: 'manual', headers: { 'User-Agent': 'VedarSeoCensus/1.0' }, signal: AbortSignal.timeout(20_000) }),
   });
 

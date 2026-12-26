@@ -130,6 +130,15 @@ interface LeafletMapProps {
    * что сейчас в mapRef).
    */
   onZoomHandle?: (handle: LeafletZoomHandle | null) => void;
+  /**
+   * Кластеры в палитре «Океан» и без кластеров с зума 8 (/map v2, PR 2).
+   * По умолчанию — прежний вид кластеров и прежний порог.
+   */
+  clusterVariant?: 'default' | 'ocean';
+  /** Подсветить маркер места (наведение на карточку списка, десктоп). */
+  highlightMarkerId?: string | null;
+  /** Курсор вошёл на маркер (id) или ушёл с него (null). */
+  onMarkerHover?: (id: string | null) => void;
 }
 
 /** Ручка масштаба — та же форма, что у VedarMapHandle, для VedarZoomButtons. */
@@ -229,7 +238,17 @@ export default function LeafletMap({
   locationPriority = 'highAccuracy',
   autoPanDoneRef,
   onZoomHandle,
+  clusterVariant = 'default',
+  highlightMarkerId = null,
+  onMarkerHover,
 }: LeafletMapProps) {
+  const clusterVariantRef = useRef(clusterVariant);
+  clusterVariantRef.current = clusterVariant;
+  const onMarkerHoverRef = useRef(onMarkerHover);
+  onMarkerHoverRef.current = onMarkerHover;
+  const markerByIdRef = useRef(new Map<string, { getElement: () => HTMLElement | undefined }>());
+  const highlightMarkerIdRef = useRef(highlightMarkerId);
+  highlightMarkerIdRef.current = highlightMarkerId;
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<LMap | null>(null);
   // Подписчики зума живут дольше любого инстанса карты: ремонт пересоздаёт
@@ -639,9 +658,31 @@ export default function LeafletMap({
           spiderfyOnMaxZoom: true,
           showCoverageOnHover: false,
           zoomToBoundsOnClick: true,
-          disableClusteringAtZoom: 11,
+          disableClusteringAtZoom: clusterVariantRef.current === 'ocean' ? 8 : 11,
           iconCreateFunction: (cluster: InstanceType<typeof L.MarkerCluster>) => {
             const count = cluster.getChildCount();
+            if (clusterVariantRef.current === 'ocean') {
+              const dim = count >= 50 ? 44 : count >= 10 ? 38 : 32;
+              return L.divIcon({
+                html: `<div class="kh-cluster-ocean" style="
+                  background:#0B6478;
+                  color:#fff;
+                  width:${dim}px;
+                  height:${dim}px;
+                  border-radius:50%;
+                  display:flex;
+                  align-items:center;
+                  justify-content:center;
+                  font-weight:700;
+                  font-size:12px;
+                  font-variant-numeric:tabular-nums;
+                  border:2px solid #fff;
+                  box-sizing:border-box;
+                ">${count}</div>`,
+                className: 'kh-cluster',
+                iconSize: [dim, dim],
+              });
+            }
             let size: 'small' | 'medium' | 'large' = 'small';
             let bgColor = '#0f172a';
 
@@ -973,6 +1014,7 @@ export default function LeafletMap({
       }
     });
     drawnRef.current = [];
+    markerByIdRef.current.clear();
     if (cluster) cluster.clearLayers();
 
     const allCoords: [number, number][] = [];
@@ -1085,6 +1127,9 @@ export default function LeafletMap({
 
       // Через ref: обработчик мог смениться без перерисовки маркеров.
       m.on('click', () => onMarkerClickRef.current?.(markerId));
+      markerByIdRef.current.set(markerId, m as unknown as { getElement: () => HTMLElement | undefined });
+      m.on('mouseover', () => onMarkerHoverRef.current?.(markerId));
+      m.on('mouseout', () => onMarkerHoverRef.current?.(null));
 
       // Пин с подписью — мимо кластера: номер дня, спрятанный в «12»
       // кластера, не читается, а день плана не должен растворяться в фоне.
@@ -1130,6 +1175,32 @@ export default function LeafletMap({
     const settle = setTimeout(fit, 250);
     return () => clearTimeout(settle);
   }, [markers, mapEpoch]);
+
+  // Подсветка маркера при наведении на карточку списка: класс на DOM-элементе
+  // маркера (или кластера, в котором он спрятан), без пересборки маркеров.
+  useEffect(() => {
+    const apply = () => {
+      const root = containerRef.current;
+      root?.querySelectorAll('.kh-marker-hover').forEach((el) => el.classList.remove('kh-marker-hover'));
+      if (!highlightMarkerId) return;
+      const m = markerByIdRef.current.get(highlightMarkerId) as unknown as
+        | { getElement?: () => HTMLElement | undefined }
+        | undefined;
+      if (!m) return;
+      const group = clusterRef.current as { getVisibleParent?: (m: unknown) => { getElement?: () => HTMLElement | undefined } | null } | null;
+      const visible = group?.getVisibleParent ? group.getVisibleParent(m) : m;
+      const el = (visible ?? m).getElement?.() ?? m.getElement?.();
+      el?.classList.add('kh-marker-hover');
+    };
+    apply();
+    const map = mapRef.current as unknown as { on?: (ev: string, cb: () => void) => void; off?: (ev: string, cb: () => void) => void } | null;
+    map?.on?.('zoomend', apply);
+    map?.on?.('animationend', apply);
+    return () => {
+      map?.off?.('zoomend', apply);
+      map?.off?.('animationend', apply);
+    };
+  }, [highlightMarkerId, markers, mapEpoch]);
 
   return (
     // isolation: слои Leaflet (тайлы и маркеры — z-index 400 и 1000, углы

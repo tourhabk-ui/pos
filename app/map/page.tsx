@@ -29,10 +29,12 @@ export default async function MapPage({ searchParams }: { searchParams: Promise<
   // разметку карты, она уходит сразу, как и раньше.
   return (
     <>
-      <MapPageClient mapPackBaseUrl={mapPackBaseUrl} focus={focus} openSafety={openSafety} />
-      <Suspense fallback={null}>
-        <MapPlacesIndexSection />
-      </Suspense>
+      {/* Указатель мест — внутри контейнера карты, под закреплённой шапкой. */}
+      <MapPageClient mapPackBaseUrl={mapPackBaseUrl} focus={focus} openSafety={openSafety}>
+        <Suspense fallback={null}>
+          <MapPlacesIndexSection />
+        </Suspense>
+      </MapPageClient>
     </>
   );
 }
