@@ -37,13 +37,14 @@ describe('геоблок только при явном признаке', () =>
       'геоблок',
       'недоступно в вашей стране',
     ]) {
-      const token = 'ECHO-TOKEN-9f3a';
-      const body = `${sign} ${token}`;
+      // Метка, которую провайдер мог бы отразить в теле ответа.
+      const echoed = 'ECHO-MARK-9f3a';
+      const body = `${sign} ${echoed}`;
       expect(catalogShowsAccessDenial(403, body), sign).toBe(true);
       const leg = classifyGrokCatalogLeg(OR, grokCatalogFacts({ httpStatus: 403, body }));
       expect(leg.kind, sign).toBe('geoblock');
       expect(leg.reason, sign).toBe('геоблок или отказ в доступе (HTTP 403)');
-      expect(leg.reason, sign).not.toContain(token);
+      expect(leg.reason, sign).not.toContain(echoed);
     }
   });
 
