@@ -24,7 +24,8 @@ interface Props {
   /** Открыть сохранённый черновик; null — начать новый. */
   onOpen: (m: PrMaterial | null) => void;
   onDirty: (dirty: boolean) => void;
-  onPending: (n: number) => void;
+  /** Берётся до запроса; вернёт функцию, которой сообщают число ждущих одобрения. */
+  askPending: () => (n: number) => void;
   say: (text: string) => void;
 }
 
@@ -81,7 +82,7 @@ function Photos({ facts, say }: { facts: PrFacts; say: (t: string) => void }) {
   );
 }
 
-export default function Draft({ editing, onSaved, onQueued, onOpen, onDirty, onPending, say }: Props) {
+export default function Draft({ editing, onSaved, onQueued, onOpen, onDirty, askPending, say }: Props) {
   const [platform, setPlatform] = useState<PrPlatform>(editing && isPrPlatform(editing.platform) ? editing.platform : 'dzen');
   const [title, setTitle] = useState(editing?.title ?? '');
   const [lead, setLead] = useState(editing?.lead ?? '');
@@ -109,14 +110,15 @@ export default function Draft({ editing, onSaved, onQueued, onOpen, onDirty, onP
 
   const loadDrafts = useCallback(async () => {
     const mine = ++lastLoad.current;
+    const report = askPending();
     const res = await api<MaterialList>('materials?view=drafts');
     if (mine !== lastLoad.current) return;
     if (!res.ok) { setDraftsError(res.error); return; }
     setDraftsError(null);
     setSlugs(res.data.lintContext.forbiddenTourSlugs);
     setDrafts(res.data.materials);
-    onPending(res.data.pending);
-  }, [onPending]);
+    report(res.data.pending);
+  }, [askPending]);
   useEffect(() => { void loadDrafts(); }, [loadDrafts]);
 
   const tourIds = chosen.filter((c) => c.kind === 'tour').map((c) => Number(c.id));
@@ -198,10 +200,12 @@ export default function Draft({ editing, onSaved, onQueued, onOpen, onDirty, onP
     await loadDrafts();
   };
 
+  /** Пока идёт сохранение, материал не меняется: иначе «сохранено» говорилось бы о том, чего в запросе не было. */
+  const saving = busy === 'save';
+  const change = (fn: () => void) => { if (!saving) fn(); };
   const add = (h: CardHit) => setChosen((c) => (c.some((x) => x.kind === h.kind && x.id === h.id) ? c : [...c, { kind: h.kind, id: h.id, title: h.title }]));
   const noFacts = chosen.length === 0 && !safety;
   const rules = PR_PLATFORM_RULES[platform];
-  const saving = busy === 'save';
   const adapted = adaptedFor?.data ?? null;
   const adaptedFits = adaptedFor?.platform === platform && adaptedFor.campaign === campaign.trim();
   const otherDrafts = drafts.filter((d) => d.id !== editing?.id);
@@ -220,7 +224,7 @@ export default function Draft({ editing, onSaved, onQueued, onOpen, onDirty, onP
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <label className={LABEL}>
               Площадка
-              <select className={`${INPUT} mt-1 font-normal`} value={platform} onChange={(e) => { if (isPrPlatform(e.target.value)) setPlatform(e.target.value); }}>
+              <select className={`${INPUT} mt-1 font-normal`} value={platform} aria-disabled={saving} onChange={(e) => { const next = e.target.value; if (isPrPlatform(next)) change(() => setPlatform(next)); }}>
                 {PR_PLATFORMS.map((p) => <option key={p} value={p}>{PR_PLATFORM_RULES[p].label}</option>)}
               </select>
             </label>
@@ -245,7 +249,7 @@ export default function Draft({ editing, onSaved, onQueued, onOpen, onDirty, onP
             <textarea className={`${AREA} mt-1 font-normal`} rows={12} value={body} readOnly={saving} onChange={(e) => setBody(e.target.value)} />
           </label>
           <label className="flex min-h-[44px] items-center gap-3 text-sm">
-            <input type="checkbox" className="h-5 w-5 accent-[var(--accent)]" checked={partner} onChange={(e) => setPartner(e.target.checked)} />
+            <input type="checkbox" className="h-5 w-5 accent-[var(--accent)]" checked={partner} aria-disabled={saving} onChange={(e) => { const next = e.target.checked; change(() => setPartner(next)); }} />
             Материал для партнёров
           </label>
           <div className="flex flex-wrap gap-2">
@@ -274,7 +278,7 @@ export default function Draft({ editing, onSaved, onQueued, onOpen, onDirty, onP
                     <span className="block font-semibold">{h.title}</span>
                     <span className="block text-[var(--text-secondary)]">{h.kind === 'tour' ? `Тур${h.note ? ` — ${h.note}` : ''}` : 'Место'}</span>
                   </span>
-                  <button type="button" className={`${BTN} shrink-0`} onClick={() => add(h)}>Привязать</button>
+                  <button type="button" className={`${BTN} shrink-0`} aria-disabled={saving} onClick={() => change(() => add(h))}>Привязать</button>
                 </li>
               ))}
             </ul>
@@ -283,7 +287,7 @@ export default function Draft({ editing, onSaved, onQueued, onOpen, onDirty, onP
             <ul aria-label="Привязанные карточки" className="flex flex-wrap gap-2">
               {chosen.map((c) => (
                 <li key={`${c.kind}-${c.id}`}>
-                  <button type="button" className={`${BTN} font-normal`} onClick={() => setChosen((all) => all.filter((x) => x !== c))} aria-label={`Отвязать: ${c.title}`}>
+                  <button type="button" className={`${BTN} font-normal`} aria-disabled={saving} onClick={() => change(() => setChosen((all) => all.filter((x) => x !== c)))} aria-label={`Отвязать: ${c.title}`}>
                     {c.title} <span aria-hidden="true">×</span>
                   </button>
                 </li>
@@ -323,7 +327,7 @@ export default function Draft({ editing, onSaved, onQueued, onOpen, onDirty, onP
             <div className="space-y-2">
               <h3 className="text-sm font-semibold">Факты из базы</h3>
               <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-[var(--border)] bg-[var(--bg-primary)] p-3 text-sm">{facts.text}</pre>
-              <button type="button" className={BTN} onClick={() => { setBody((b) => (b.trim() ? `${b.trimEnd()}\n\n${facts.text}` : facts.text)); say('Факты добавлены в текст.'); }}>
+              <button type="button" className={BTN} aria-disabled={saving} onClick={() => change(() => { setBody((b) => (b.trim() ? `${b.trimEnd()}\n\n${facts.text}` : facts.text)); say('Факты добавлены в текст.'); })}>
                 Добавить факты в текст
               </button>
             </div>
@@ -339,7 +343,7 @@ export default function Draft({ editing, onSaved, onQueued, onOpen, onDirty, onP
                 {viral.draft.question && <p>{viral.draft.question}</p>}
               </div>
               {viral.style.length > 0 && <p className="text-sm text-[var(--warning)]">Слова, которых просили избегать: {viral.style.join(', ')}.</p>}
-              <button type="button" className={BTN} onClick={() => { setTitle(viral.draft.title); setLead(viral.draft.lead); say('Заголовок и заход подставлены.'); }}>
+              <button type="button" className={BTN} aria-disabled={saving} onClick={() => change(() => { setTitle(viral.draft.title); setLead(viral.draft.lead); say('Заголовок и заход подставлены.'); })}>
                 Подставить заголовок и заход
               </button>
             </div>
@@ -352,7 +356,7 @@ export default function Draft({ editing, onSaved, onQueued, onOpen, onDirty, onP
               {adapted.style.length > 0 && <p className="text-sm text-[var(--warning)]">Слова, которых просили избегать: {adapted.style.join(', ')}.</p>}
               {adaptedFits
                 ? (
-                  <button type="button" className={BTN} onClick={() => { setBody(adapted.text); say('Текст заменён на вариант под площадку.'); }}>
+                  <button type="button" className={BTN} aria-disabled={saving} onClick={() => change(() => { setBody(adapted.text); say('Текст заменён на вариант под площадку.'); })}>
                     Заменить текст этим вариантом
                   </button>
                 )

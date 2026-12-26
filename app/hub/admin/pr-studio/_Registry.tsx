@@ -5,7 +5,7 @@
  * показать нечем — замеры считают ссылки на сайт в целом, поэтому над таблицей
  * стоит одна строка о последнем замере, а в колонке — прочерк с объяснением.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PR_PLATFORM_RULES, PR_PLATFORMS, isPrPlatform, platformLabel, type PrPlatform } from '@/lib/pr-studio/platforms';
 import type { ImportPreview, ImportResult, Registry as RegistryData, RegistryRow } from '@/lib/pr-studio/registry';
 import { buildVedarUtmUrl, isVedarUrl, normalizeUtmSlug, validateVedarUtmUrl } from '@/lib/pr-studio/utm';
@@ -166,8 +166,12 @@ export default function Registry({ say }: { say: (text: string) => void }) {
   const [data, setData] = useState<RegistryData | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const lastLoad = useRef(0);
+
   const load = useCallback(async () => {
+    const mine = ++lastLoad.current;
     const res = await api<RegistryData>('registry');
+    if (mine !== lastLoad.current) return;
     // Прежние строки под словами «не загрузился» читались бы как свежие.
     if (!res.ok) { setError(res.error); setData(null); return; }
     setError(null);

@@ -355,6 +355,85 @@ describe('PR-студия: очередь и форма не теряют и н�
     expect(screen.queryByRole('button', { name: 'Заменить текст этим вариантом' })).toBeNull();
   });
 
+  it('во время сохранения материал не меняется: ни площадка, ни отметка партнёров', async () => {
+    const slow = later();
+    serve({ 'materials?view=drafts': draftsOf([]), materials: () => slow.reply });
+    render(<PrStudioClient initialTab="draft" />);
+    type('Заголовок', 'Рыбалка');
+    press('Сохранить черновик');
+    type('Площадка', 'vc');
+    fireEvent.click(field('Материал для партнёров'));
+    expect(field('Площадка').value).toBe('dzen');
+    expect(field('Материал для партнёров').checked).toBe(false);
+    slow.send({ status: 201, json: { success: true, data: { ...material(9, 'Рыбалка', ''), status: 'draft' } } });
+    expect(await screen.findByRole('heading', { name: 'Правка материала' })).toBeTruthy();
+    type('Площадка', 'vc');
+    expect(field('Площадка').value).toBe('vc');
+  });
+
+  it('материал ушёл в очередь, пока человек открыл другой, — его не уводят, число ждущих свежее', async () => {
+    const slow = later();
+    const oldDrafts = later();
+    let n = 0;
+    const calls = serve({
+      'materials?view=drafts': () => (n++ === 0 ? oldDrafts.reply : { json: { success: true, data: { materials: [], pending: 1, lintContext: { forbiddenTourSlugs: [] } } } }),
+      'materials?view=queue': queueOf([CLEAN]), materials: () => slow.reply,
+    });
+    render(<PrStudioClient initialTab="draft" />);
+    type('Заголовок', 'Рыбалка');
+    press('В очередь одобрения');
+    vi.stubGlobal('confirm', () => true);
+    tab(/Очередь одобрения/);
+    fireEvent.click(await screen.findByRole('button', { name: 'Поправить' }));
+    expect(field('Заголовок').value).toBe('Чистый материал');
+    await waitFor(() => expect(screen.getByRole('link', { name: /Очередь одобрения/ }).textContent).toContain('[1]'));
+
+    // Первый запрос черновиков отвечает последним: его число уже старое.
+    oldDrafts.send({ json: { success: true, data: { materials: [], pending: 44, lintContext: { forbiddenTourSlugs: [] } } } });
+    slow.send({ status: 201, json: { success: true, data: CLEAN } });
+    await waitFor(() => expect(screen.getByRole('status').textContent).toContain('отправлен в очередь'));
+    expect(screen.getByRole('heading', { name: 'Правка материала' })).toBeTruthy();
+    expect(field('Заголовок').value).toBe('Чистый материал');
+    expect(screen.getByRole('link', { name: /Очередь одобрения/ }).textContent).toContain('[1]');
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1);
+  });
+
+  it('старое число ждущих не затирает свежее, когда форма черновика скрыта', async () => {
+    const slow = later();
+    serve({ 'materials?view=drafts': () => slow.reply, 'materials?view=queue': queueOf([CLEAN]) });
+    render(<PrStudioClient initialTab="draft" />);
+    tab(/Очередь одобрения/);
+    await screen.findByRole('article', { name: 'Чистый материал' });
+    slow.send({ json: { success: true, data: { materials: [], pending: 44, lintContext: { forbiddenTourSlugs: ['x'] } } } });
+    await slow.reply;
+    await waitFor(() => expect(screen.getByLabelText('Проверка правил публикации').textContent).not.toContain('ещё читается'));
+    expect(screen.getByRole('link', { name: /Очередь одобрения/ }).textContent).toContain('[1]');
+  });
+
+  it('запоздалый отказ прежнего запроса не прячет свежий реестр', async () => {
+    const slow = later();
+    let reads = 0;
+    serve({
+      'materials?view=queue': queueOf([]),
+      registry: (body) => {
+        const action = (body as { action?: string } | undefined)?.action;
+        if (action === 'preview') return { json: { success: true, data: { records: [{ sourceKey: 'k1', title: 'Новая', platform: 'dzen', platformLabel: 'Дзен', publishedDate: null, url: null, exists: false }], skipped: [], unparsed: [], duplicates: 0 } } };
+        if (action === 'apply') return { json: { success: true, data: { inserted: 1, existed: 0, unknownKeys: 0 } } };
+        return reads++ === 0 ? slow.reply : { json: { success: true, data: REGISTRY } };
+      },
+    });
+    render(<PrStudioClient initialTab="registry" />);
+    press('Загрузить список');
+    type('Список публикаций текстом', 'список');
+    press('Разобрать');
+    fireEvent.click(await screen.findByRole('button', { name: 'Записать выбранные — 1' }));
+    expect(await screen.findByRole('table')).toBeTruthy();
+    slow.send({ status: 500, json: { success: false, error: 'база не ответила' } });
+    await new Promise((ok) => { setTimeout(ok, 20); });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('table')).toBeTruthy();
+  });
+
   it('пока список публикаций разбирается, он не меняется; сбой обновления реестра прежние строки убирает', async () => {
     const slow = later();
     let reads = 0;

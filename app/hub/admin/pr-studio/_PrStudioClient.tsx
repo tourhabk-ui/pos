@@ -24,9 +24,24 @@ export default function PrStudioClient({ initialTab }: { initialTab: StudioTab }
   const [tab, setTab] = useState<StudioTab>(initialTab);
   const [pending, setPending] = useState<number | null>(null);
   /** Форма черновика. key меняется, когда в неё открыли другой материал; сохранение key не меняет. */
+  const formKey = useRef(0);
   const [form, setForm] = useState<{ key: number; material: PrMaterial | null }>({ key: 0, material: null });
   const [formOpened, setFormOpened] = useState(initialTab === 'draft');
   const dirty = useRef(false);
+  const openTab = useRef<StudioTab>(initialTab);
+  /** Растёт, когда в очередь ушёл материал: открытая очередь перечитывается. */
+  const [queueVersion, setQueueVersion] = useState(0);
+
+  /**
+   * Число «ждут одобрения» читают три запроса. Каждый берёт номер до отправки, и
+   * ответ старого запроса не затирает число более нового (ревью #4671).
+   */
+  const asked = useRef(0);
+  const applied = useRef(0);
+  const askPending = useCallback(() => {
+    const mine = ++asked.current;
+    return (n: number) => { if (mine > applied.current) { applied.current = mine; setPending(n); } };
+  }, []);
   const [toast, setToast] = useState('');
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -41,12 +56,12 @@ export default function PrStudioClient({ initialTab }: { initialTab: StudioTab }
   // не пропадало при входе по ссылке ?tab=registry. Не прочиталось — числа нет.
   useEffect(() => {
     if (initialTab !== 'registry') return;
-    let alive = true;
-    void api<MaterialList>('materials?view=queue').then((res) => { if (alive && res.ok) setPending(res.data.pending); });
-    return () => { alive = false; };
-  }, [initialTab]);
+    const report = askPending();
+    void api<MaterialList>('materials?view=queue').then((res) => { if (res.ok) report(res.data.pending); });
+  }, [initialTab, askPending]);
 
   const go = useCallback((next: StudioTab) => {
+    openTab.current = next;
     setTab(next);
     if (next === 'draft') setFormOpened(true);
     window.history.replaceState(null, '', `?tab=${next}`);
@@ -58,9 +73,17 @@ export default function PrStudioClient({ initialTab }: { initialTab: StudioTab }
     const same = material !== null && material.id === form.material?.id && material.updatedAt === form.material.updatedAt;
     if (!same) {
       if (dirty.current && !window.confirm('В форме есть несохранённый текст. Он пропадёт. Продолжить?')) return;
-      setForm((f) => ({ key: f.key + 1, material }));
+      setForm({ key: ++formKey.current, material });
     }
     go('draft');
+  };
+
+  /** Материал ушёл в очередь. Человек за это время открыл другое — его не уводим. */
+  const queued = (key: number) => {
+    setQueueVersion((v) => v + 1);
+    if (key !== formKey.current) return;
+    setForm({ key: ++formKey.current, material: null });
+    if (openTab.current === 'draft') go('queue');
   };
 
   return (
@@ -101,7 +124,8 @@ export default function PrStudioClient({ initialTab }: { initialTab: StudioTab }
         <div className="mt-8">
           {tab === 'queue' && (
             <Queue
-              onPending={setPending}
+              key={queueVersion}
+              askPending={askPending}
               onEdit={open}
               say={say}
             />
@@ -113,10 +137,10 @@ export default function PrStudioClient({ initialTab }: { initialTab: StudioTab }
                 key={form.key}
                 editing={form.material}
                 onSaved={(m) => setForm((f) => (f.key === form.key ? { ...f, material: m } : f))}
-                onQueued={() => { setForm((f) => (f.key === form.key ? { key: f.key + 1, material: null } : f)); go('queue'); }}
+                onQueued={() => queued(form.key)}
                 onOpen={open}
                 onDirty={onDirty}
-                onPending={setPending}
+                askPending={askPending}
                 say={say}
               />
             </div>
