@@ -22,10 +22,13 @@ function why(t: TaskRow): string | null {
   return null;
 }
 
-/** Замеры, которыми задачу можно закрыть, — то же правило, что на сервере (closeProblem). */
+const PROTOCOL = ['engine', 'capture_path', 'lang', 'question_set_sha256', 'web_search', 'window_days'] as const;
+
+/** Замеры, снятые так же, как исходный. Исчез ли промах, решает сервер (closeProblem). */
 function closers(t: TaskRow, all: MeasurementRow[]): MeasurementRow[] {
+  const origin = all.find((m) => m.id === t.measurement_id);
   return all.filter((m) => m.status === 'measured' && m.id !== t.measurement_id
-    && (t.engine === null || m.engine === t.engine) && m.measured_on >= (t.measured_on ?? t.created_on));
+    && (origin ? PROTOCOL.every((k) => m[k] === origin[k]) : t.engine === null || m.engine === t.engine) && m.measured_on >= (t.measured_on ?? t.created_on));
 }
 
 function Task({ t, measurements, onChanged }: { t: TaskRow; measurements: MeasurementRow[]; onChanged: () => Promise<void> }) {
@@ -63,7 +66,7 @@ function Task({ t, measurements, onChanged }: { t: TaskRow; measurements: Measur
         {reason && <p className="text-sm text-[var(--text-secondary)]">{reason}</p>}
         {t.notes && <p className="text-sm whitespace-pre-wrap">{t.notes}</p>}
         <p className="text-xs text-[var(--text-muted)]">
-          {t.engine ? `${engineLabel(t.engine)}, замер ${dayRu(t.measured_on ?? t.created_on)}` : `Заведена ${dayRu(t.created_on)}`}
+          {t.engine && `${engineLabel(t.engine)} · `}Заведена {dayRu(t.created_on)}
           {t.check_after && ` · ${t.overdue ? 'пора проверить, срок был' : 'проверить после'} ${dayRu(t.check_after)}`}
         </p>
       </div>

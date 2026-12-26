@@ -7,7 +7,7 @@ import { redactPII } from '@/lib/security/pii-redact';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import { CRAWL_WINDOW_DAYS, crawledSince, crawlHits, crawlJournalDays } from './crawl';
 import {
-  aiItems, aiMissTasks, lowCtrTasks, priorityPages, searchItems, summarizeAi, TASKS_PER_RULE, type AiSummary, type TaskDraft,
+  aiItems, aiMissTasks, lowCtrTasks, priorityPages, recheckTask, searchItems, summarizeAi, TASKS_PER_RULE, type AiSummary, type TaskDraft,
 } from './measure';
 import type { MeasurementInput, TaskCreate, TaskPatch } from './schema';
 import type { TaskOwner, TaskReason, TaskStatus } from './words';
@@ -23,6 +23,8 @@ export type RecordResult =
   | { outcome: 'conflict'; id: number; capture_path: string };
 
 const NO_ANSWERS = 'ИИ не ответил ни на один вопрос';
+const OFFLINE_NOTE = 'не заводились: ИИ отвечал без поиска в интернете';
+const SEARCH_UNKNOWN_NOTE = 'не заводились: неизвестно, искал ли ИИ в интернете';
 
 /** Страницы, которые ИИ-роботы не открывали; журнал короче окна — не судим. */
 async function notCrawled(pages: readonly string[]): Promise<{ drafts: TaskDraft[]; note?: string }> {
@@ -43,16 +45,16 @@ async function notCrawled(pages: readonly string[]): Promise<{ drafts: TaskDraft
   }
 }
 
-async function insertDrafts(client: PoolClient, measurementId: number, measuredOn: string, drafts: readonly TaskDraft[]): Promise<RuleReport> {
+async function insertDrafts(client: PoolClient, measurementId: number, engine: string, measuredOn: string, drafts: readonly TaskDraft[]): Promise<RuleReport> {
   const report: RuleReport = { created: 0, already_open: 0, over_limit: 0 };
   for (const d of drafts) {
     // Предел — на новые: уже открытые задачи места в нём не занимают.
     if (report.created >= TASKS_PER_RULE) { report.over_limit += 1; continue; }
     const r = await client.query(
-      `INSERT INTO seo_geo_tasks (measurement_id, target_url, target_query, reason, details, check_after)
-       VALUES ($1, $2, $3, $4, $5::jsonb, $6::date + $7::int)
-       ON CONFLICT (reason, COALESCE(target_url, ''), COALESCE(target_query, '')) WHERE status = 'open' DO NOTHING`,
-      [measurementId, d.target_url, d.target_query, d.reason, JSON.stringify(d.details), measuredOn, CHECK_AFTER_DAYS],
+      `INSERT INTO seo_geo_tasks (measurement_id, engine, target_url, target_query, reason, details, check_after)
+       VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::date + $8::int)
+       ON CONFLICT (reason, COALESCE(engine, ''), COALESCE(target_url, ''), COALESCE(target_query, '')) WHERE status = 'open' DO NOTHING`,
+      [measurementId, d.reason === 'not_crawled' ? null : engine, d.target_url, d.target_query, d.reason, JSON.stringify(d.details), measuredOn, CHECK_AFTER_DAYS],
     );
     if (r.rowCount) report.created += 1; else report.already_open += 1;
   }
@@ -66,10 +68,16 @@ export async function recordMeasurement(m: MeasurementInput): Promise<RecordResu
   let reason: string | null = m.status === 'not_measured' ? m.status_reason : null;
   let drafts: TaskDraft[] = [];
   let pages: string[] = [];
+  let note: string | undefined;
   if (m.status === 'measured' && m.kind === 'ai') {
     ai = summarizeAi(m);
     items = aiItems(m);
-    if (ai) { drafts = aiMissTasks(m); pages = priorityPages(drafts, m); }
+    if (ai) {
+      // Без поиска в интернете ссылаться ИИ не на что: это не промах (docs/agents/RUSSIA.md, шаг 3).
+      if (m.web_search === true) drafts = aiMissTasks(m);
+      else note = m.web_search === false ? OFFLINE_NOTE : SEARCH_UNKNOWN_NOTE;
+      pages = priorityPages(drafts, m);
+    }
     else { status = 'not_measured'; reason = NO_ANSWERS; }
   } else if (m.status === 'measured' && m.kind === 'search') {
     items = searchItems(m);
@@ -86,12 +94,12 @@ export async function recordMeasurement(m: MeasurementInput): Promise<RecordResu
     const ins = await client.query<{ id: number; inserted: boolean }>(
       `INSERT INTO seo_geo_measurements AS t
          (kind, measured_on, engine, lang, question_set_sha256, capture_path, repeats, model, location_note, window_days,
-          status, status_reason, impressions, clicks, avg_position, answers_total, cited_domain, cited_link, brand_name_only,
+          web_search, status, status_reason, impressions, clicks, avg_position, answers_total, cited_domain, cited_link, brand_name_only,
           questions_total, questions_any, questions_all, wilson_low, wilson_high, items, source_routine)
-       VALUES ($1, $2::date, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25::jsonb, $26)
+       VALUES ($1, $2::date, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26::jsonb, $27)
        ON CONFLICT (engine, measured_on, COALESCE(lang, ''), COALESCE(question_set_sha256, '')) DO UPDATE SET
           kind = EXCLUDED.kind, capture_path = EXCLUDED.capture_path, repeats = EXCLUDED.repeats, model = EXCLUDED.model,
-          location_note = EXCLUDED.location_note, window_days = EXCLUDED.window_days, status = EXCLUDED.status,
+          location_note = EXCLUDED.location_note, window_days = EXCLUDED.window_days, web_search = EXCLUDED.web_search, status = EXCLUDED.status,
           status_reason = EXCLUDED.status_reason, impressions = EXCLUDED.impressions, clicks = EXCLUDED.clicks,
           avg_position = EXCLUDED.avg_position, answers_total = EXCLUDED.answers_total, cited_domain = EXCLUDED.cited_domain,
           cited_link = EXCLUDED.cited_link, brand_name_only = EXCLUDED.brand_name_only, questions_total = EXCLUDED.questions_total,
@@ -101,7 +109,7 @@ export async function recordMeasurement(m: MeasurementInput): Promise<RecordResu
        RETURNING id, (xmax = 0) AS inserted`,
       [m.kind, m.measured_on, m.engine, m.lang, m.question_set_sha256, m.capture_path,
         m.status === 'measured' && m.kind === 'ai' ? m.repeats : null, m.model, m.location_note, search?.window_days ?? null,
-        status, reason, search?.impressions ?? null, search?.clicks ?? null, search?.avg_position ?? null,
+        m.status === 'measured' && m.kind === 'ai' ? m.web_search : null, status, reason, search?.impressions ?? null, search?.clicks ?? null, search?.avg_position ?? null,
         ai?.answers_total ?? null, ai?.cited_domain ?? null, ai?.cited_link ?? null, ai?.brand_name_only ?? null,
         ai?.questions_total ?? null, ai?.questions_any ?? null, ai?.questions_all ?? null, ai?.wilson_low ?? null, ai?.wilson_high ?? null,
         items === null ? null : JSON.stringify(items), m.source_routine],
@@ -125,8 +133,8 @@ export async function recordMeasurement(m: MeasurementInput): Promise<RecordResu
     const { id, inserted } = ins.rows[0];
     const tasks: Partial<Record<TaskReason, RuleReport>> = {};
     if (status === 'measured') {
-      tasks[m.kind === 'ai' ? 'ai_miss' : 'low_ctr'] = await insertDrafts(client, id, m.measured_on, drafts);
-      tasks.not_crawled = { ...(await insertDrafts(client, id, m.measured_on, crawl.drafts)), ...(crawl.note ? { note: crawl.note } : {}) };
+      tasks[m.kind === 'ai' ? 'ai_miss' : 'low_ctr'] = { ...(await insertDrafts(client, id, m.engine, m.measured_on, drafts)), ...(note ? { note } : {}) };
+      tasks.not_crawled = { ...(await insertDrafts(client, id, m.engine, m.measured_on, crawl.drafts)), ...(crawl.note ? { note: crawl.note } : {}) };
     }
     await client.query('COMMIT');
     return { outcome: inserted ? 'created' : 'filled', id, status, tasks };
@@ -141,7 +149,7 @@ export async function recordMeasurement(m: MeasurementInput): Promise<RecordResu
 // ── Задачи ──────────────────────────────────────────────────────────────
 
 const TASK_COLUMNS = `
-  t.id, t.measurement_id, m.engine, to_char(m.measured_on, 'YYYY-MM-DD') AS measured_on, t.target_url, t.target_query,
+  t.id, t.measurement_id, t.engine, to_char(m.measured_on, 'YYYY-MM-DD') AS measured_on, t.target_url, t.target_query,
   t.reason, t.details, t.owner, t.status, to_char(t.check_after, 'YYYY-MM-DD') AS check_after,
   (t.status = 'open' AND t.check_after IS NOT NULL AND t.check_after <= (NOW() AT TIME ZONE 'Asia/Kamchatka')::date) AS overdue,
   t.closed_by_measurement_id, t.notes, to_char(t.created_at AT TIME ZONE 'Asia/Kamchatka', 'YYYY-MM-DD') AS created_on`;
@@ -163,7 +171,7 @@ export async function createTask(t: TaskCreate & { target_url?: string }): Promi
   const { rows } = await pool.query<{ id: number }>(
     `INSERT INTO seo_geo_tasks (target_url, target_query, reason, owner, check_after, notes)
      VALUES ($1, $2, 'other', $3, $4::date, $5)
-     ON CONFLICT (reason, COALESCE(target_url, ''), COALESCE(target_query, '')) WHERE status = 'open' DO NOTHING
+     ON CONFLICT (reason, COALESCE(engine, ''), COALESCE(target_url, ''), COALESCE(target_query, '')) WHERE status = 'open' DO NOTHING
      RETURNING id`,
     [t.target_url ?? null, t.target_query ? redactPII(t.target_query) : null, t.owner, t.check_after ?? null, redactPII(t.notes)],
   );
@@ -172,28 +180,43 @@ export async function createTask(t: TaskCreate & { target_url?: string }): Promi
 
 export type PatchResult = { ok: true } | { ok: false; code: 404 | 409; error: string };
 
-/** Почему этим замером задачу закрыть нельзя; null — можно. */
-async function closeProblem(task: { id: number; reason: TaskReason; target_url: string | null; measurement_id: number | null; created_on: string }, by: number | undefined): Promise<string | null> {
+interface ClosingTask {
+  id: number; reason: TaskReason; target_url: string | null; target_query: string | null;
+  details: Record<string, unknown>; measurement_id: number | null; created_on: string;
+}
+
+/**
+ * Почему этим замером задачу закрыть нельзя; null — можно. Замер обязан быть
+ * снят так же, как исходный, и показать, что промаха больше нет.
+ */
+async function closeProblem(task: ClosingTask, by: number | undefined): Promise<string | null> {
   if (task.reason === 'not_crawled') {
     if (by !== undefined) return 'Эту задачу закрывает журнал обхода, а не замер';
     return task.target_url && await crawledSince(task.target_url, task.created_on) ? null : 'ИИ-роботы страницу ещё не открывали';
   }
   if (by === undefined) return 'Чтобы закрыть задачу, нужен новый замер';
   if (by === task.measurement_id) return 'Замер, из которого задача появилась, закрыть её не может';
-  const { rows } = await pool.query<{ ok: boolean }>(
-    `SELECT (m.status = 'measured' AND m.measured_on >= COALESCE(o.measured_on, $3::date)
-             AND (o.id IS NULL OR m.engine = o.engine)) AS ok
+  const { rows } = await pool.query<{ ok: boolean; items: unknown }>(
+    `SELECT m.items, (m.status = 'measured' AND m.measured_on >= COALESCE(o.measured_on, $3::date)
+             AND (o.id IS NULL OR (m.engine = o.engine AND m.capture_path = o.capture_path
+                  AND m.lang IS NOT DISTINCT FROM o.lang AND m.question_set_sha256 IS NOT DISTINCT FROM o.question_set_sha256
+                  AND m.web_search IS NOT DISTINCT FROM o.web_search AND m.window_days IS NOT DISTINCT FROM o.window_days))) AS ok
        FROM seo_geo_measurements m LEFT JOIN seo_geo_measurements o ON o.id = $2
       WHERE m.id = $1`,
     [by, task.measurement_id, task.created_on],
   );
   if (!rows[0]) return 'Такого замера нет';
-  return rows[0].ok ? null : 'Нужен состоявшийся замер того же движка, не раньше исходного';
+  if (!rows[0].ok) return 'Нужен состоявшийся замер не раньше исходного, снятый так же: движок, способ, язык, набор вопросов, длина окна';
+  // Ручную задачу правилом не проверить: её закрывает человек или рутина по замеру.
+  if (task.reason === 'other') return null;
+  const verdict = recheckTask(task, rows[0].items);
+  if (verdict === 'unknown') return 'В этом замере нет данных по задаче — она остаётся открытой';
+  return verdict === 'still' ? 'Замер показал то же самое — задача остаётся открытой' : null;
 }
 
 export async function patchTask(id: number, p: TaskPatch): Promise<PatchResult> {
-  const { rows } = await pool.query<{ id: number; reason: TaskReason; target_url: string | null; measurement_id: number | null; created_on: string }>(
-    `SELECT id, reason, target_url, measurement_id, to_char(created_at AT TIME ZONE 'Asia/Kamchatka', 'YYYY-MM-DD') AS created_on
+  const { rows } = await pool.query<ClosingTask>(
+    `SELECT id, reason, target_url, target_query, details, measurement_id, to_char(created_at AT TIME ZONE 'Asia/Kamchatka', 'YYYY-MM-DD') AS created_on
        FROM seo_geo_tasks WHERE id = $1`,
     [id],
   );

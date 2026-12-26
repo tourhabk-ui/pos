@@ -21,9 +21,10 @@ export function resultWords(m: MeasurementRow): string {
   const total = m.answers_total ?? 0;
   const cited = m.cited_domain ?? 0;
   const ci = m.wilson_low !== null && m.wilson_high !== null ? `, вероятный разброс ${pct(m.wilson_low)}–${pct(m.wilson_high)}` : '';
-  return `vedarai.ru — в ${num(cited)} из ${num(total)} ответов (${total ? pct(cited / total) : '—'}${ci}). `
+  const offline = m.web_search === false ? 'ИИ отвечал без поиска в интернете, ссылок на сайты от него не ждут. ' : '';
+  return `${offline}vedarai.ru — в ${num(cited)} из ${num(total)} ответов (${total ? pct(cited / total) : '—'}${ci}). `
     + `Кликабельной ссылкой — ${num(m.cited_link ?? 0)}, только имя «Ведар» — ${num(m.brand_name_only ?? 0)}. `
-    + `Вопросов с Ведаром: ${num(m.questions_any ?? 0)} из ${num(m.questions_total ?? 0)} хотя бы раз, ${num(m.questions_all ?? 0)} — во всех прогонах`;
+    + `Вопросов с vedarai.ru: ${num(m.questions_any ?? 0)} из ${num(m.questions_total ?? 0)} хотя бы раз, ${num(m.questions_all ?? 0)} — во всех прогонах`;
 }
 
 export function protocolWords(m: MeasurementRow): string {
@@ -31,6 +32,7 @@ export function protocolWords(m: MeasurementRow): string {
     m.capture_path,
     m.window_days !== null && `${m.window_days} дн.`,
     m.repeats !== null && `прогонов на вопрос: ${m.repeats}`,
+    m.kind === 'ai' && m.status === 'measured' && m.web_search === null && 'искал ли ИИ в интернете, неизвестно',
     m.lang && `язык: ${m.lang}`,
     m.model && `модель: ${m.model}`,
     m.location_note,

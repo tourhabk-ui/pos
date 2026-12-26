@@ -14,7 +14,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 const M: MeasurementRow = {
   id: 1, kind: 'ai', measured_on: '2026-12-20', engine: 'alisa', lang: 'ru', question_set_sha256: 'b'.repeat(64), capture_path: 'приложение',
-  repeats: 3, model: null, location_note: null, window_days: null, status: 'measured', status_reason: null, impressions: null, clicks: null,
+  repeats: 3, web_search: true, model: null, location_note: null, window_days: null, status: 'measured', status_reason: null, impressions: null, clicks: null,
   avg_position: null, answers_total: 40, cited_domain: 4, cited_link: 2, brand_name_only: 5, questions_total: 20, questions_any: 3,
   questions_all: 1, wilson_low: 0.04, wilson_high: 0.23, source_routine: 'alisa',
 };
@@ -27,7 +27,8 @@ const DATA: SeoGeoOverview = {
   tasks: { ok: true, data: { tasks: [MISS], total: 1 } },
   measurements: { ok: true, data: [
     { ...M, id: 3, measured_on: '2026-12-26' },
-    { ...M, id: 4, engine: 'gigachat', measured_on: '2026-12-26' },
+    { ...M, id: 4, engine: 'gigachat', measured_on: '2026-12-26', web_search: false },
+    { ...M, id: 5, measured_on: '2026-12-26', question_set_sha256: 'd'.repeat(64) },
     { ...M, id: 2, kind: 'search', engine: 'yandex', status: 'not_measured', status_reason: 'HOST_NOT_LOADED', answers_total: null },
     M,
   ] },
@@ -52,6 +53,7 @@ describe('экран SEO и ИИ-поиск', () => {
     open(DATA);
     const log = await section('Журнал замеров');
     expect(within(log).getAllByText(/vedarai\.ru — в 4 из 40 ответов \(10%, вероятный разброс 4%–23%\)/).length).toBeGreaterThan(0);
+    expect(within(log).getByText(/^GigaChat/).closest('li')!.textContent).toContain('без поиска в интернете');
     const yandex = within(log).getByText(/^Яндекс/).closest('li')!;
     expect(yandex.textContent).toContain('Не измерено: HOST_NOT_LOADED');
     expect(yandex.textContent).not.toMatch(/Показы|клики/);
@@ -64,7 +66,7 @@ describe('экран SEO и ИИ-поиск', () => {
     expect(access.textContent).toContain('ведётся 5 дн. из 30');
   });
 
-  it('закрыть задачу можно только новым замером того же движка; выбор уходит на сервер', async () => {
+  it('закрыть задачу можно только новым замером, снятым так же; выбор уходит на сервер', async () => {
     const calls = open(DATA);
     const tasks = await section('Задачи');
     expect(tasks.textContent).toContain('Следующее действие: /safety');

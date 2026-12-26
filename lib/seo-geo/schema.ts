@@ -57,6 +57,8 @@ const SearchMeasured = z.strictObject({
 const AiMeasured = z.strictObject({
   kind: z.literal('ai'), status: z.literal('measured'), ...Protocol,
   repeats: z.number().int().min(1).max(100),
+  /** Искал ли ИИ в интернете; null — рутина не знает. Поле обязательно: без поиска отсутствие Ведара не промах. */
+  web_search: z.boolean().nullable(),
   answers: z.array(AnswerRow).min(1).max(2000),
 }).superRefine((m, ctx) => {
   const seen = new Set<string>();

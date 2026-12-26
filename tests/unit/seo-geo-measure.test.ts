@@ -3,7 +3,7 @@
  * (docs/agents/SEO_GEO_WORKSPACE.md §4.2–4.3). Вызовом функций, без базы.
  */
 import { describe, expect, it } from 'vitest';
-import { aiItems, aiMissTasks, lowCtrTasks, priorityPages, searchItems, summarizeAi } from '@/lib/seo-geo/measure';
+import { aiItems, aiMissTasks, lowCtrTasks, priorityPages, recheckTask, searchItems, summarizeAi } from '@/lib/seo-geo/measure';
 import { ourPage, parseMeasurement, TaskPatch, type AiMeasurement, type SearchMeasurement } from '@/lib/seo-geo/schema';
 import { postMeasurement, webmasterMeasurement } from '@/lib/seo-geo/webmaster-slice';
 import type { CensusResult } from '@/lib/seo/webmaster-census';
@@ -12,7 +12,7 @@ const PROTOCOL = { measured_on: '2026-12-25', capture_path: 'тест', source_r
 const SHA = 'a'.repeat(64);
 
 function ai(answers: unknown[], repeats = 2): AiMeasurement {
-  const r = parseMeasurement({ ...PROTOCOL, kind: 'ai', status: 'measured', engine: 'alisa', lang: 'ru', question_set_sha256: SHA, repeats, answers });
+  const r = parseMeasurement({ ...PROTOCOL, kind: 'ai', status: 'measured', engine: 'alisa', lang: 'ru', question_set_sha256: SHA, repeats, web_search: true, answers });
   if (!r.ok) throw new Error(r.error);
   return r.data as AiMeasurement;
 }
@@ -45,6 +45,12 @@ describe('формат замера', () => {
     expect(() => ai([ANSWERS[1]], 1)).toThrow('больше объявленного');
     expect(() => ai([{ ...ANSWERS[0], text: ' ' }])).toThrow('could_not_ask');
     expect(() => ai([{ ...ANSWERS[0], target_url: 'https://example.com/' }])).toThrow('не страница vedarai.ru');
+  });
+
+  it('искал ли ИИ в интернете, рутина обязана сказать; «не знаю» — допустимый ответ', () => {
+    const raw = { ...PROTOCOL, kind: 'ai', status: 'measured', engine: 'gigachat', repeats: 1, answers: [ANSWERS[0]] };
+    expect(errorOf(raw)).toContain('web_search');
+    expect(errorOf({ ...raw, web_search: null })).toBeNull();
   });
 
   it('день из будущего и несуществующая дата — отказ', () => {
@@ -93,6 +99,27 @@ describe('ответы ИИ', () => {
 
   it('телефон из ответа в базу не идёт', () => {
     expect(JSON.stringify(aiItems(ai(ANSWERS)))).not.toContain('123-45-67');
+  });
+});
+
+describe('повторный замер о задаче', () => {
+  const miss = aiMissTasks(ai(ANSWERS))[0];
+  const again = (text: string, over = {}) => aiItems(ai([{ ...ANSWERS[2], text, ...over }]));
+
+  it('ИИ: назвал — исправлено, снова не назвал — нет, не спросили — неизвестно', () => {
+    expect(recheckTask(miss, again('Подробно на vedarai.ru'))).toBe('resolved');
+    expect(recheckTask(miss, again('Да'))).toBe('still');
+    expect(recheckTask(miss, again('', { outcome: 'could_not_ask' }))).toBe('unknown');
+    expect(recheckTask(miss, aiItems(ai([ANSWERS[0]])))).toBe('unknown');
+  });
+
+  it('поиск: недобор ушёл — исправлено; страница выпала из среза — неизвестно; упала ниже — не исправлено', () => {
+    const task = { reason: 'low_ctr' as const, target_url: 'https://vedarai.ru/fish', target_query: null, details: {} };
+    const items = (fish: object[]) => searchItems(search({ pages: [{ url: '/a', impressions: 400, clicks: 20, position: 6 }, { url: '/b', impressions: 400, clicks: 20, position: 25 }, ...fish] }));
+    expect(recheckTask(task, items([{ url: '/fish', impressions: 300, clicks: 18, position: 6 }]))).toBe('resolved');
+    expect(recheckTask(task, items([{ url: '/fish', impressions: 300, clicks: 1, position: 6 }]))).toBe('still');
+    expect(recheckTask(task, items([{ url: '/fish', impressions: 300, clicks: 1, position: 24 }]))).toBe('still');
+    expect(recheckTask(task, items([]))).toBe('unknown');
   });
 });
 

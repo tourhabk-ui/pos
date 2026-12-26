@@ -129,7 +129,8 @@ export function censusDigest(r: CensusResult, opts: { topQueries: number; exampl
 
 /**
  * Исход прогона: красный — когда переписи не случилось (нет токена, нет сайта,
- * не прочитался ни один раздел). Часть разделов не прочиталась — жёлтый.
+ * не прочитался ни один раздел). Часть разделов не прочиталась или Яндекс ещё
+ * не загрузил сайт — жёлтый.
  */
 export function censusOutcome(r: CensusResult): { level: 'ok' | 'warning' | 'error'; message: string } {
   if (!r.token.found_as) return { level: 'error', message: 'токен Вебмастера не найден среди проверенных имён или не принят API' };
@@ -137,7 +138,13 @@ export function censusOutcome(r: CensusResult): { level: 'ok' | 'warning' | 'err
   if (!r.hosts.data.site) return { level: 'error', message: 'нашего сайта нет в аккаунте Вебмастера этого токена' };
   const sections = [r.summary, r.queries, r.in_search, r.excluded];
   const failed = sections.filter((s) => !s || !s.ok).length;
-  if (failed === sections.length) return { level: 'error', message: 'не прочитался ни один раздел' };
+  if (failed === sections.length) {
+    // Известное состояние, а не поломка: еженедельный прогон о нём не краснеет.
+    const notLoaded = sections.every((s) => s && !s.ok && s.error.includes('HOST_NOT_LOADED'));
+    return notLoaded
+      ? { level: 'warning', message: 'Яндекс ещё не загрузил сайт (HOST_NOT_LOADED) — данных нет' }
+      : { level: 'error', message: 'не прочитался ни один раздел' };
+  }
   if (failed > 0) return { level: 'warning', message: `не прочитались разделы: ${failed} из ${sections.length}` };
   return { level: 'ok', message: 'все разделы прочитаны' };
 }

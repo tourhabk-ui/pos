@@ -6,7 +6,7 @@
 --
 -- Замер: одна строка на (движок, день, язык, хэш набора вопросов). «Не
 -- измерено» — статус с причиной, а не нули: CHECK не пускает числа в такую строку.
--- Задача: одна открытая на причину и цель. «Готово» — только с замером, кроме
+-- Задача: одна открытая на причину, движок и цель. «Готово» — только с замером, кроме
 -- not_crawled: её проверяет журнал обхода ai_crawler_hits_daily.
 
 BEGIN;
@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS seo_geo_measurements (
   question_set_sha256 TEXT,
   capture_path        TEXT NOT NULL,
   repeats             INTEGER CHECK (repeats > 0),
+  web_search          BOOLEAN,
   model               TEXT,
   location_note       TEXT,
   window_days         INTEGER CHECK (window_days > 0),
@@ -51,12 +52,15 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_seo_geo_measurements_key
 
 COMMENT ON TABLE seo_geo_measurements IS
   'Замеры видимости Ведара в поиске и ответах ИИ. Пишут рутины через POST /api/admin/seo-geo/measurements; счёт по ответам делает сервер.';
+COMMENT ON COLUMN seo_geo_measurements.web_search IS
+  'Искал ли ИИ в интернете. FALSE — отвечал по памяти, отсутствие Ведара там не промах; NULL — неизвестно или замер поиска.';
 COMMENT ON COLUMN seo_geo_measurements.items IS
   'Сырьё: {pages, queries} у поиска, {answers} у ИИ. Телефоны и почты закрыты redactPII.';
 
 CREATE TABLE IF NOT EXISTS seo_geo_tasks (
   id                       SERIAL PRIMARY KEY,
   measurement_id           INTEGER REFERENCES seo_geo_measurements(id) ON DELETE SET NULL,
+  engine                   TEXT,
   target_url               TEXT,
   target_query             TEXT,
   reason                   TEXT NOT NULL CHECK (reason IN ('low_ctr', 'not_crawled', 'ai_miss', 'other')),
@@ -75,7 +79,7 @@ CREATE TABLE IF NOT EXISTS seo_geo_tasks (
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_seo_geo_tasks_open
-  ON seo_geo_tasks (reason, COALESCE(target_url, ''), COALESCE(target_query, ''))
+  ON seo_geo_tasks (reason, COALESCE(engine, ''), COALESCE(target_url, ''), COALESCE(target_query, ''))
   WHERE status = 'open';
 
 COMMENT ON TABLE seo_geo_tasks IS

@@ -43,6 +43,13 @@ export function searchItems(m: SearchMeasurement) {
   };
 }
 
+interface SearchItemRow { impressions: number | null; clicks: number | null; position: number | null }
+type SearchItems = { pages: Array<SearchItemRow & { url: string }>; queries: Array<SearchItemRow & { query: string }> };
+
+const row = (key: string, r: SearchItemRow): WeighRow => ({ key, impressions: r.impressions, clicks: r.clicks, position: r.position });
+const pageRows = (i: SearchItems) => i.pages.filter((p) => p.url.startsWith(SITE_ORIGIN)).map((p) => row(p.url, p));
+const queryRows = (i: SearchItems) => i.queries.map((q) => row(q.query, q));
+
 function lowCtr(rows: WeighRow[]): Array<{ key: string; details: Record<string, unknown> }> {
   return weighPages(rows)
     .filter((w) => w.position !== null && w.position >= LOW_CTR_POSITIONS.min && w.position <= LOW_CTR_POSITIONS.max
@@ -58,14 +65,10 @@ function lowCtr(rows: WeighRow[]): Array<{ key: string; details: Record<string, 
 
 /** Страницы и запросы с недобором: страница и запрос взвешиваются каждый среди своих. */
 export function lowCtrTasks(m: SearchMeasurement): TaskDraft[] {
-  const { pages, queries } = searchItems(m);
-  const row = (key: string, r: { impressions: number | null; clicks: number | null; position: number | null }): WeighRow => ({
-    key, impressions: r.impressions, clicks: r.clicks, position: r.position,
-  });
-  const ours = pages.filter((p) => p.url.startsWith(SITE_ORIGIN));
+  const items = searchItems(m);
   return [
-    ...lowCtr(ours.map((p) => row(p.url, p))).map(({ key, details }) => ({ reason: 'low_ctr' as const, target_url: key, target_query: null, details })),
-    ...lowCtr(queries.map((q) => row(q.query, q))).map(({ key, details }) => ({ reason: 'low_ctr' as const, target_url: null, target_query: key, details })),
+    ...lowCtr(pageRows(items)).map(({ key, details }) => ({ reason: 'low_ctr' as const, target_url: key, target_query: null, details })),
+    ...lowCtr(queryRows(items)).map(({ key, details }) => ({ reason: 'low_ctr' as const, target_url: null, target_query: key, details })),
   ].sort((a, b) => Number(b.details.missed_clicks) - Number(a.details.missed_clicks));
 }
 
@@ -145,6 +148,35 @@ export function aiMissTasks(m: AiMeasurement): TaskDraft[] {
     byTarget.set(key, draft);
   }
   return [...byTarget.values()];
+}
+
+/**
+ * Что показал повторный замер о задаче. `unknown` — страницы, запроса или
+ * ответа в нём нет: это не «исправлено» (§4.0).
+ */
+export type Recheck = 'resolved' | 'still' | 'unknown';
+
+export function recheckTask(
+  task: { reason: TaskReason; target_url: string | null; target_query: string | null; details: Record<string, unknown> },
+  items: unknown,
+): Recheck {
+  if (task.reason === 'low_ctr') {
+    const i = items as SearchItems;
+    const rows = weighPages(task.target_url ? pageRows(i) : queryRows(i))
+      .filter((w) => w.url === (task.target_url ?? task.target_query) && w.missedClicks !== null);
+    if (rows.length === 0) return 'unknown';
+    // Позиция здесь не смотрится: уход с 7-й на 20-ю — не исправление.
+    return rows.some((w) => (w.missedClicks ?? 0) >= MIN_MISSED_CLICKS) ? 'still' : 'resolved';
+  }
+  const asked = Array.isArray(task.details.questions) ? task.details.questions : [task.target_query];
+  const cited = new Map<string, boolean>();
+  for (const a of (items as ReturnType<typeof aiItems>).answers) {
+    if (a.cited === null || !(asked.includes(a.question) || (a.target_url && a.target_url === task.target_url))) continue;
+    cited.set(a.question, (cited.get(a.question) ?? false) || a.cited);
+  }
+  // Каждый вопрос задачи должен получить ответ: неспрошенный не засчитан.
+  if (asked.some((q) => !cited.has(String(q)))) return 'unknown';
+  return [...cited.values()].every(Boolean) ? 'resolved' : 'still';
 }
 
 /** Приоритетные страницы замера: из его задач и указанные у вопросов. */

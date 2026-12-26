@@ -19,7 +19,7 @@ async function block<T>(name: string, read: () => Promise<T>): Promise<Block<T>>
 }
 
 const MEASUREMENTS_SQL = `
-  SELECT id, kind, to_char(measured_on, 'YYYY-MM-DD') AS measured_on, engine, lang, question_set_sha256, capture_path, repeats,
+  SELECT id, kind, to_char(measured_on, 'YYYY-MM-DD') AS measured_on, engine, lang, question_set_sha256, capture_path, repeats, web_search,
          model, location_note, window_days, status, status_reason, impressions, clicks, avg_position, answers_total, cited_domain,
          cited_link, brand_name_only, questions_total, questions_any, questions_all, wilson_low, wilson_high, source_routine
     FROM seo_geo_measurements ORDER BY seo_geo_measurements.measured_on DESC, engine, id DESC LIMIT 60`;

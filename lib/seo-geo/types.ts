@@ -6,7 +6,7 @@ export interface CrawlRow { url: string; hits_7d: number; hits_30d: number }
 export interface TaskRow {
   id: number;
   measurement_id: number | null;
-  /** Движок замера, из которого появилась задача; у ручной — null. */
+  /** Движок, у которого найден промах; у ручной задачи и у обхода — null. */
   engine: string | null;
   measured_on: string | null;
   target_url: string | null;
@@ -33,6 +33,7 @@ export interface MeasurementRow {
   question_set_sha256: string | null;
   capture_path: string;
   repeats: number | null;
+  web_search: boolean | null;
   model: string | null;
   location_note: string | null;
   window_days: number | null;

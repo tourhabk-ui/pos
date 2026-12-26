@@ -37,7 +37,7 @@ withPg('рабочее место Сыщика', () => {
   const openTasks = async () => ((await read(await r.tasks.GET(req('/tasks?status=open')))).body.data!.tasks) as Array<Record<string, unknown>>;
 
   const ai = (back: number, over: Record<string, unknown> = {}) => ({
-    kind: 'ai', status: 'measured', engine: 'alisa', lang: 'ru', question_set_sha256: SHA, repeats: 1, capture_path: 'приложение Алисы',
+    kind: 'ai', status: 'measured', engine: 'alisa', lang: 'ru', question_set_sha256: SHA, repeats: 1, web_search: true, capture_path: 'приложение Алисы',
     source_routine: 'alisa', measured_on: day(back),
     answers: [
       { question_id: 'q1', question: 'Где заказать тур?', run: 1, text: 'На vedarai.ru' },
@@ -101,9 +101,13 @@ withPg('рабочее место Сыщика', () => {
   });
 
   it('два одинаковых замера разом — одна строка', async () => {
-    const same = ai(4, { engine: 'gigachat' });
+    const same = ai(4, { engine: 'gigachat', web_search: false });
     const got = await Promise.all([measure(same), measure(same)]);
     expect(got.map((g) => g.body.data!.outcome).sort()).toEqual(['created', 'exists']);
+    // Без поиска в интернете отсутствие Ведара не промах: задач нет, и это сказано.
+    const created = got.find((g) => g.body.data!.outcome === 'created')!;
+    expect(created.body.data!.tasks).toMatchObject({ ai_miss: { created: 0, note: expect.stringContaining('без поиска') } });
+    expect(await openTasks()).toHaveLength(1);
   });
 
   it('«не измерено» — без чисел; состоявшийся замер того же дня заполняет ту же строку, обратно не затирается', async () => {
@@ -130,17 +134,21 @@ withPg('рабочее место Сыщика', () => {
     expect(await patch(task.id as number, { status: 'done' })).toMatchObject({ status: 200 });
   });
 
-  it('задачу закрывает новый замер того же движка; исходный, чужой и несостоявшийся — нет', async () => {
+  it('задачу закрывает новый замер, снятый так же и без промаха; исходный, чужой, другой набор и повторный промах — нет', async () => {
     const task = (await openTasks()).find((t) => t.reason === 'ai_miss')!;
     const id = task.id as number;
     const byEngine = async (engine: string, back: number) =>
       (await pool.query('SELECT id FROM seo_geo_measurements WHERE engine = $1 AND measured_on = $2::date ORDER BY id LIMIT 1', [engine, day(back)])).rows[0].id as number;
-    for (const bad of [undefined, task.measurement_id, await byEngine('gigachat', 4), 999_999]) {
+    const fixed = [ai(0).answers[0], { ...ai(0).answers[1], text: 'Подробно на vedarai.ru' }];
+    const otherSet = await measure(ai(1, { question_set_sha256: 'e'.repeat(64), answers: fixed }));
+    for (const bad of [undefined, task.measurement_id, otherSet.body.data!.id, await byEngine('alisa', 2), await byEngine('gigachat', 4), 999_999]) {
       expect((await patch(id, { status: 'done', ...(bad ? { closed_by_measurement_id: bad } : {}) })).status, String(bad)).toBe(409);
     }
-    expect(await patch(id, { status: 'done', closed_by_measurement_id: await byEngine('alisa', 2) })).toMatchObject({ status: 200 });
+    expect(await patch(id, { status: 'done', closed_by_measurement_id: (await measure(ai(1, { answers: fixed }))).body.data!.id })).toMatchObject({ status: 200 });
     // Закрыта — следующий промах заводит её заново.
-    expect(await measure(ai(1))).toMatchObject({ body: { data: { tasks: { ai_miss: { created: 1 } } } } });
+    expect(await measure(ai(0))).toMatchObject({ body: { data: { tasks: { ai_miss: { created: 1 } } } } });
+    // Промах у другого движка — своя задача: закрывает её только он.
+    expect(await measure(ai(0, { engine: 'arena' }))).toMatchObject({ body: { data: { tasks: { ai_miss: { created: 1 } } } } });
     // Старую при живой новой вернуть нельзя: одна открытая на цель.
     expect(await patch(id, { status: 'open' })).toMatchObject({ status: 409, body: { error: 'Такая же задача уже открыта' } });
   });
