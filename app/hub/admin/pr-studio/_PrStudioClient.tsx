@@ -1,23 +1,26 @@
 'use client';
 
 /**
- * /hub/admin/pr-studio — очередь одобрения, черновик с живой проверкой правил
- * и реестр публикаций. Данные — /api/admin/pr-studio/*. Модель зовётся только
+ * /hub/admin/pr-studio — очередь одобрения, черновик с живой проверкой правил,
+ * реестр публикаций и аналитика. Данные — /api/admin/pr-studio/*. Модель зовётся только
  * по нажатию кнопки помощника; проверка текста идёт кодом.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MaterialList, PrMaterial } from '@/lib/pr-studio/materials';
+import { useSearchParams } from 'next/navigation';
+import Analytics from './_Analytics';
 import { api } from './_api';
 import Draft from './_Draft';
 import Queue from './_Queue';
 import Registry from './_Registry';
 
-export type StudioTab = 'queue' | 'draft' | 'registry';
+export type StudioTab = 'queue' | 'draft' | 'registry' | 'analytics';
 
 const TABS: ReadonlyArray<{ id: StudioTab; label: string }> = [
   { id: 'queue', label: 'Очередь одобрения' },
   { id: 'draft', label: 'Новый черновик' },
   { id: 'registry', label: 'Реестр и UTM' },
+  { id: 'analytics', label: 'Аналитика' },
 ];
 
 export default function PrStudioClient({ initialTab }: { initialTab: StudioTab }) {
@@ -56,10 +59,10 @@ export default function PrStudioClient({ initialTab }: { initialTab: StudioTab }
   }, []);
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
 
-  // Реестр очередь не читает: число у вкладки берём одним запросом, чтобы оно
-  // не пропадало при входе по ссылке ?tab=registry. Не прочиталось — числа нет.
+  // Реестр и аналитика очередь не читают: число у вкладки берём одним запросом,
+  // чтобы оно не пропадало при входе по ссылке ?tab=registry. Не прочиталось — числа нет.
   useEffect(() => {
-    if (initialTab !== 'registry') return;
+    if (initialTab !== 'registry' && initialTab !== 'analytics') return;
     const report = askPending();
     void api<MaterialList>('materials?view=queue').then((res) => { if (res.ok) report(res.data.pending); });
   }, [initialTab, askPending]);
@@ -71,6 +74,17 @@ export default function PrStudioClient({ initialTab }: { initialTab: StudioTab }
     if (next === 'queue') setQueueVersion((v) => v + 1);
     window.history.replaceState(null, '', `?tab=${next}`);
   }, []);
+
+  // Пункт меню «Публикации» ведёт на ?tab=analytics этой же страницы: состояние
+  // не сбрасывается, поэтому вкладку переключает смена адреса.
+  const asksTab = useSearchParams().get('tab');
+  const seenTab = useRef(asksTab);
+  useEffect(() => {
+    if (asksTab === seenTab.current) return;
+    seenTab.current = asksTab;
+    const next = TABS.find((t) => t.id === (asksTab ?? 'queue'));
+    if (next && next.id !== openTab.current) go(next.id);
+  }, [asksTab, go]);
   const onDirty = useCallback((v: boolean) => { dirty.current = v; }, []);
 
   /** Другой материал (или пустая форма) на место открытого; несохранённое — только с согласия. */
@@ -98,7 +112,7 @@ export default function PrStudioClient({ initialTab }: { initialTab: StudioTab }
         <header className="pt-2">
           <h1 className="ds-h1">PR-студия</h1>
           <p className="mt-2 max-w-3xl text-[var(--text-secondary)]">
-            Публикации для внешних площадок: факты из базы, проверка правил кодом, одобрение и реестр с переходами.
+            Публикации для внешних площадок: факты из базы, проверка правил кодом, одобрение, реестр и аналитика переходов.
           </p>
         </header>
 
@@ -147,6 +161,7 @@ export default function PrStudioClient({ initialTab }: { initialTab: StudioTab }
             </div>
           )}
           {opened.has('registry') && <div hidden={tab !== 'registry'}><Registry say={say} /></div>}
+          {opened.has('analytics') && <div hidden={tab !== 'analytics'}><Analytics /></div>}
         </div>
       </div>
 

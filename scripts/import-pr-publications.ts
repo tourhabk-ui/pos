@@ -6,8 +6,9 @@
  * pr_publications (миграция 1582, PR-студия этап 1).
  *
  * По умолчанию — dry-run: разбирает файл и печатает, что будет записано.
- * С --apply пишет строки: INSERT ... ON CONFLICT (source_key) DO NOTHING,
- * поэтому повторный запуск не плодит дубли и не перетирает правки в студии.
+ * С --apply пишет только новые публикации: уже записанные узнаёт так же, как
+ * студия (matchExisting), и не меняет. Исправления существующих записей —
+ * через предпросмотр «было → стало» в самой студии.
  *
  * Запуск:
  *   npx tsx scripts/import-pr-publications.ts --file=/home/box/shared/publications-list.md
@@ -16,11 +17,7 @@
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { parsePublicationsList, PUBLICATION_INSERT_SQL, publicationInsertParams } from '../lib/pr-studio/publications-import';
-
-/** Запись одна на скрипт и на загрузку списка в студии — lib/pr-studio/publications-import. */
-export const INSERT_SQL = PUBLICATION_INSERT_SQL;
-export const insertParams = publicationInsertParams;
+import { parsePublicationsList } from '../lib/pr-studio/publications-import';
 
 interface Args {
   file: string;
@@ -93,12 +90,13 @@ async function main(): Promise<void> {
   }
 
   const { Pool } = await import('pg');
+  const { insertPublication, matchExisting } = await import('../lib/pr-studio/registry-import');
   const pool = new Pool({ connectionString: process.env.DATABASE_URL });
   let inserted = 0;
   try {
+    const existing = await matchExisting(pool, parsed.records);
     for (const r of parsed.records) {
-      const res = await pool.query(INSERT_SQL, insertParams(r));
-      inserted += res.rowCount ?? 0;
+      if (!existing.has(r.sourceKey) && await insertPublication(pool, r)) inserted += 1;
     }
   } finally {
     await pool.end();

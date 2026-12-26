@@ -238,16 +238,16 @@ withPg('PR-студия', () => {
     ].join('\n');
 
     it('разбор ничего не пишет; запись — только подтверждённых строк; повтор не плодит дубли', async () => {
-      const r = await import('@/lib/pr-studio/registry');
+      const r = await import('@/lib/pr-studio/registry-import');
       const preview = await r.previewImport(LIST);
-      expect(preview.records).toHaveLength(3);
-      expect(preview.records.every((x) => !x.exists)).toBe(true);
+      expect(preview.records.map((x) => x.state)).toEqual(['new', 'new', 'new']);
       expect((await pool.query('SELECT 1 FROM pr_publications')).rowCount).toBe(0);
 
       const keys = preview.records.map((x) => x.sourceKey);
-      expect(await r.applyImport(LIST, [keys[0], keys[1], 'чужой-ключ'])).toEqual({ inserted: 2, existed: 0, unknownKeys: 1 });
-      expect(await r.applyImport(LIST, keys)).toEqual({ inserted: 1, existed: 2, unknownKeys: 0 });
-      expect((await r.previewImport(LIST)).records.every((x) => x.exists)).toBe(true);
+      const none = { inserted: 0, updated: 0, existed: 0, skipped: 0, unknown: 0 };
+      expect(await r.applyImport(LIST, [keys[0], keys[1], 'чужой-ключ'], [])).toEqual({ ...none, inserted: 2, unknown: 1 });
+      expect(await r.applyImport(LIST, keys, [])).toEqual({ ...none, inserted: 1, existed: 2 });
+      expect((await r.previewImport(LIST)).records.map((x) => x.state)).toEqual(['same', 'same', 'same']);
       expect((await pool.query('SELECT 1 FROM pr_publications')).rowCount).toBe(3);
     });
 
@@ -263,10 +263,13 @@ withPg('PR-студия', () => {
       const reg = await r.loadRegistry();
       if (!reg.rows.ok) throw new Error('реестр не прочитался');
       expect(reg.utmRead).toBe(true);
-      const by = (platform: string) => reg.rows.ok ? reg.rows.data.find((x) => x.platform === platform) : undefined;
-      expect(by('youtube_shorts')).toMatchObject({ utmVisits: 2, utmShared: false, publishedOn: '2026-12-26', utmCampaign: 'studio-palets' });
-      expect(by('ranken')).toMatchObject({ utmVisits: 0 });
-      expect(by('vk')).toMatchObject({ utmVisits: null, utmSource: null });
+      const rows = reg.rows.data;
+      const by = (platform: string) => rows.find((x) => x.platform === platform);
+      expect(by('youtube_shorts')).toMatchObject({ date: '2026-12-26', utmSets: [{ source: 'youtube', medium: 'social', campaign: 'studio-palets' }] });
+      expect(by('ranken')).toMatchObject({ utmKeys: [], title: null });
+      expect(by('vk')).toMatchObject({ utmKeys: null, utmSets: [], date: '2026-11-28' });
+      // Чужая кампания к публикациям не относится и в реестр не попала.
+      expect(reg.visits.map((v) => [v.key, v.owner, v.days.map((d) => d.visits)])).toEqual([[by('youtube_shorts')?.utmKeys?.[0], 'youtube_shorts', [2]]]);
       expect(reg.aiCitation).toEqual({ ok: true, data: null });
     });
 
@@ -282,6 +285,172 @@ withPg('PR-студия', () => {
       await measure('2026-12-26', 'chatgpt', 'not_measured', null, null, null);
       const reg = await r.loadRegistry();
       expect(reg.aiCitation).toEqual({ ok: true, data: { measuredOn: '2026-12-25', answersTotal: 30, citedLink: 4, citedDomain: 7, engines: ['chatgpt', 'perplexity'] } });
+    });
+
+    describe('исправление существующих записей', () => {
+      const HABR = '- **2026-12-26 | Хабр (песочница) | Опубликовано:** [Агент бронирует туры — и ещё 19 инструментов](https://habr.com/ru/articles/studio/) — на модерации — UTM: `utm_source=habr&utm_medium=article&utm_campaign=studio-mcp`';
+      const DTF = '- **2026-12-24 | DTF | Опубликовано:** [Камчатка 2027](https://dtf.ru/studio) — UTM: ?utm_source=dtf&utm_medium=article&utm_campaign=studio-2027';
+      const TEXT = `${HABR}\n${DTF}`;
+      const id: Record<string, number> = {};
+      const row = async (name: string) => (await pool.query(
+        `SELECT title, platform, status, published_at, planned_at, utm_sets, source_key, import_snapshot FROM pr_publications WHERE id = $1`, [id[name]])).rows[0];
+
+      beforeAll(async () => {
+        // Записи, какими их оставил первый импорт: площадка из строки целиком, заголовок обрезан, меток нет.
+        const old = async (name: string, line: string, title: string, url: string, edited = false) => {
+          id[name] = Number((await pool.query<{ id: string }>(
+            `INSERT INTO pr_publications (title, platform, status, published_at, url, notes, source_key, created_at, updated_at)
+             VALUES ($1, 'habr_опубликовано', 'published', '2026-12-26T00:00:00+12:00', $2, $3, $4, NOW() - interval '1 hour', NOW() - CASE WHEN $5 THEN interval '1 minute' ELSE interval '1 hour' END)
+             RETURNING id::text`, [title, url, line, `publications-list:old:${name}`, edited])).rows[0].id);
+        };
+        await old('habr', HABR.replace(/[*`]/g, ''), 'и ещё 19 инструментов', 'https://habr.com/ru/articles/studio/');
+        await old('dtf', DTF, 'Моя правка заголовка', 'https://dtf.ru/studio', true);
+        // Одна запись с прежним единственным набором меток.
+        id.tagged = Number((await pool.query<{ id: string }>(
+          `INSERT INTO pr_publications (title, platform, status, url, source_key, utm_source, utm_medium, utm_campaign)
+           VALUES ('Прежние метки', 'telegram', 'published', 'https://t.me/studio/1', 'publications-list:old:tagged', 'telegram', 'social', 'studio-old') RETURNING id::text`)).rows[0].id);
+        const { readFileSync } = await import('node:fs');
+        await pool.query(readFileSync('migrations/1593_pr_publications_update_mode.sql', 'utf8'));
+      });
+
+      it('миграция: прежние метки перенесены; снимок — только у нетронутых записей; повтор ничего не меняет', async () => {
+        expect((await row('tagged')).utm_sets).toEqual([{ source: 'telegram', medium: 'social', campaign: 'studio-old' }]);
+        expect((await row('habr')).import_snapshot).toMatchObject({ title: 'и ещё 19 инструментов', date: '2026-12-26', utmSets: [] });
+        expect((await row('dtf')).import_snapshot).toBeNull();
+        const all = async () => (await pool.query('SELECT * FROM pr_publications ORDER BY id')).rows;
+        const before = await all();
+        const { readFileSync } = await import('node:fs');
+        await pool.query(readFileSync('migrations/1593_pr_publications_update_mode.sql', 'utf8'));
+        expect(await all()).toEqual(before);
+      });
+
+      it('предпросмотр называет «было → стало» и узнаёт запись под прежним ключом', async () => {
+        const r = await import('@/lib/pr-studio/registry-import');
+        const { records } = await r.previewImport(TEXT);
+        expect(records.map((x) => [x.state, x.id])).toEqual([['changed', id.habr], ['changed', id.dtf]]);
+        expect(records[0].changes.map((c) => [c.field, c.from, c.manual])).toEqual([
+          ['title', 'и ещё 19 инструментов', false], ['platform', 'habr_опубликовано', false], ['status', 'published', false], ['utmSets', [], false],
+        ]);
+        expect(records[1].changes.every((c) => c.manual)).toBe(true);
+      });
+
+      it('применяется только выбранное; ручная правка цела; дублей и удалений нет; прежний ключ остаётся', async () => {
+        const r = await import('@/lib/pr-studio/registry-import');
+        const count = async () => (await pool.query('SELECT 1 FROM pr_publications')).rowCount;
+        const before = await count();
+        const dtf = await row('dtf');
+        const res = await r.applyImport(TEXT, [], [{ id: id.habr, fields: ['title', 'utmSets'] }, { id: id.dtf, fields: ['title', 'utmSets'] }, { id: 999_999, fields: ['title'] }]);
+        expect(res).toEqual({ inserted: 0, updated: 1, existed: 0, skipped: 1, unknown: 1 });
+        expect(await row('habr')).toMatchObject({
+          title: 'Агент бронирует туры — и ещё 19 инструментов', platform: 'habr_опубликовано', status: 'published', source_key: 'publications-list:old:habr',
+          utm_sets: [{ source: 'habr', medium: 'article', campaign: 'studio-mcp' }],
+        });
+        expect(await row('dtf')).toEqual(dtf);
+        expect(await count()).toBe(before);
+
+        // Второй заход: остались площадка и статус; «на модерации» — дата уходит в план.
+        const rest = (await r.previewImport(TEXT)).records[0];
+        expect(rest.changes.map((c) => c.field)).toEqual(['platform', 'status']);
+        await r.applyImport(TEXT, [rest.sourceKey], [{ id: id.habr, fields: ['platform', 'status'] }]);
+        expect(await row('habr')).toMatchObject({ platform: 'habr', status: 'moderation', published_at: null, planned_at: new Date('2026-12-25T12:00:00Z') });
+        expect((await r.previewImport(TEXT)).records[0].state).toBe('same');
+        expect(await count()).toBe(before);
+      });
+
+      it('поле, которое поправили после загрузки, следующая загрузка не трогает', async () => {
+        const r = await import('@/lib/pr-studio/registry-import');
+        await pool.query(`UPDATE pr_publications SET title = 'Поправил человек', updated_at = NOW() WHERE id = $1`, [id.habr]);
+        const next = TEXT.replace('Агент бронирует туры', 'Агент бронирует');
+        expect((await r.previewImport(next)).records[0].changes).toEqual([expect.objectContaining({ field: 'title', from: 'Поправил человек', manual: true })]);
+        expect(await r.applyImport(next, [], [{ id: id.habr, fields: ['title'] }])).toMatchObject({ updated: 0, skipped: 1 });
+        expect((await row('habr')).title).toBe('Поправил человек');
+      });
+    });
+  });
+
+  describe('аналитика', () => {
+    const AT = new Date('2026-12-26T10:00:00Z');
+
+    beforeAll(async () => {
+      for (const t of ['page_views', 'pr_publications', 'seo_geo_measurements', 'ai_crawler_hits_daily']) await pool.query(`DELETE FROM ${t}`);
+      const pub = (title: string, platform: string, day: string | null, campaign: string | null, status = 'published') => pool.query(
+        `INSERT INTO pr_publications (title, platform, status, published_at, utm_sets)
+         VALUES ($1, $2, $5, $3::timestamptz, CASE WHEN $4::text IS NULL THEN '[]'::jsonb ELSE jsonb_build_array(jsonb_build_object('source', NULL, 'medium', NULL, 'campaign', $4::text)) END)`,
+        [title, platform, day ? `${day}T00:00:00+12:00` : null, campaign, status]);
+      await pub('Клип', 'vk', '2026-12-10', 'medved'); await pub('Пост', 'vk', '2026-12-12', 'medved');
+      await pub('Статья', 'dtf', '2026-12-24', 'kamchatka'); await pub('Без даты', 'dtf', null, null);
+      await pub('Черновик', 'dtf', '2026-12-25', null, 'draft'); await pub('Прошлый месяц', 'vk', '2026-11-10', null);
+
+      const view = (o: { s: string | null; at: string; src: string; camp: string; path: string; step?: string; bot?: boolean; self?: boolean }) => pool.query(
+        `INSERT INTO page_views (path, visitor_hash, is_bot, is_self, client_beacon, ua_family, ip_hash, session_id, utm_source, utm_medium, utm_campaign, target_step, created_at)
+         VALUES ($1, 'v', $2, $3, TRUE, 'browser', 'h', $4, $5, 'social', $6, $7, $8::timestamptz)`,
+        [o.path, o.bot ?? false, o.self ?? false, o.s, o.src, o.camp, o.step ?? null, o.at]);
+      // Визит через камчатскую полночь (12:00 UTC): один переход, день — первого просмотра.
+      await view({ s: 'a', at: '2026-12-20T11:50:00Z', src: 'vk', camp: 'medved', path: '/fish?x=1' });
+      await view({ s: 'a', at: '2026-12-20T12:10:00Z', src: 'vk', camp: 'medved', path: '/catalog/tours/5', step: 'tour' });
+      await view({ s: 'a', at: '2026-12-20T12:20:00Z', src: 'vk', camp: 'medved', path: '/catalog/tours/6', step: 'tour+max' });
+      await view({ s: 'b', at: '2026-12-21T01:00:00Z', src: 'vk', camp: 'medved', path: '/fish', step: 'request' });
+      await view({ s: 'c', at: '2026-12-22T01:00:00Z', src: 'dtf', camp: 'kamchatka', path: '/', step: 'kuzmich' });
+      await view({ s: 'd', at: '2026-12-22T02:00:00Z', src: 'chatgpt.com', camp: 'none', path: '/places/x' });
+      await view({ s: 'bot', at: '2026-12-22T02:00:00Z', src: 'vk', camp: 'medved', path: '/fish', step: 'tour', bot: true });
+      await view({ s: 'me', at: '2026-12-22T02:00:00Z', src: 'vk', camp: 'medved', path: '/fish', step: 'tour', self: true });
+
+      const measure = (day: string, engine: string, total: number, link: number, domain: number, web: boolean) => pool.query(
+        `INSERT INTO seo_geo_measurements (kind, measured_on, engine, capture_path, status, answers_total, cited_link, cited_domain, web_search, source_routine)
+         VALUES ('ai', $1::date, $2, 'тест', 'measured', $3, $4, $5, $6, 'pr-studio-test')`, [day, engine, total, link, domain, web]);
+      await measure('2026-12-20', 'chatgpt', 40, 8, 10, true); await measure('2026-12-20', 'deepseek', 20, 0, 1, false);
+      await measure('2026-11-20', 'chatgpt', 50, 5, 5, true);
+      const crawl = (day: string, family: string, status: number, hits: number) => pool.query(
+        `INSERT INTO ai_crawler_hits_daily (day, ua_family, path, status_code, hits) VALUES ($1::date, $2, '/x', $3, $4)`, [day, family, status, hits]);
+      await crawl('2026-12-25', 'GPTBot', 200, 7); await crawl('2026-12-25', 'GPTBot', 404, 2); await crawl('2026-12-24', 'ClaudeBot', 200, 3);
+    });
+
+    const load = async (days: 7 | 30 | 90 = 30, platform: string | null = null) => (await import('@/lib/pr-studio/analytics')).loadAnalytics(days, platform, AT);
+    const data = <T>(b: { ok: true; data: T } | { ok: false }): T => { if (!b.ok) throw new Error('блок не прочитался'); return b.data; };
+
+    it('публикации: только вышедшие, прошлый период — такой же длины, без даты — отдельно', async () => {
+      const a = await load();
+      expect([a.periods.current[0], a.periods.current.at(-1), a.periods.previous.at(-1)]).toEqual(['2026-11-27', '2026-12-26', '2026-11-26']);
+      expect(data(a.publications)).toMatchObject({ published: { current: 3, previous: 1 }, undated: 1 });
+    });
+
+    it('переходы: визит — один раз и в день первого просмотра; роботы и свои не в счёт; общие метки не удвоены', async () => {
+      const a = await load();
+      const v = data(a.visits);
+      expect(v.visits).toEqual({ current: 4, previous: null });
+      expect([v.linked, v.platforms.current, v.since]).toEqual([3, 2, '2026-12-20']);
+      expect(v.days.filter((d) => d.series === 'vk').map((d) => [d.day, d.value]).sort()).toEqual([['2026-12-20', 1], ['2026-12-21', 1]]);
+      expect(v.pages.rows).toEqual([{ path: '/fish', visits: 2 }, { path: '/', visits: 1 }, { path: '/places/x', visits: 1 }]);
+      expect(v.unlinked.rows).toEqual([{ source: 'chatgpt.com', medium: 'social', campaign: 'none', visits: 1 }]);
+      expect(data(a.table).map((r) => [r.platform, r.published, r.publishedTotal, r.visits, r.share])).toEqual([['vk', 2, 3, 2, 0.5], ['dtf', 1, 2, 1, 0.25]]);
+      expect(data(a.top).rows.map((t) => [t.publications.map((p) => p.title).sort(), t.visits])).toEqual([[['Клип', 'Пост'], 2], [['Статья'], 1]]);
+    });
+
+    it('целевые шаги — визиты, а не просмотры; площадка отбирает и их', async () => {
+      const steps = async (platform: string | null) => Object.fromEntries(data((await load(30, platform)).steps).map((s) => [s.step, s.visits.current]));
+      expect(await steps(null)).toEqual({ tour: 1, request: 1, kuzmich: 1, max: 1 });
+      expect(await steps('dtf')).toEqual({ tour: 0, request: 0, kuzmich: 1, max: 0 });
+      const v = data((await load(30, 'dtf')).visits);
+      expect([v.visits.current, v.unlinked.total]).toEqual([1, 0]);
+    });
+
+    it('цитирование и обход — порознь; замер по памяти помечен', async () => {
+      const a = await load();
+      const ai = data(a.ai);
+      expect([ai.current, ai.previous, ai.lastMeasuredOn]).toEqual([{ answers: 60, link: 8, domain: 11 }, { answers: 50, link: 5, domain: 5 }, '2026-12-20']);
+      expect(ai.engines.map((e) => [e.engine, e.memoryOnly])).toEqual([['chatgpt', false], ['deepseek', true]]);
+      expect(data(a.crawlers)).toMatchObject({ hits: { current: 12, previous: null }, since: '2026-12-24', families: [{ family: 'GPTBot', missing: 2 }, { family: 'ClaudeBot', missing: 0 }] });
+      expect(data((await load(7)).ai).current).toEqual({ answers: 60, link: 8, domain: 11 });
+    });
+
+    it('сбой чтения одного источника остальных блоков не роняет', async () => {
+      await pool.query('ALTER TABLE ai_crawler_hits_daily RENAME TO ai_crawler_hits_daily_off');
+      try {
+        const a = await load();
+        expect([a.crawlers.ok, a.ai.ok, a.visits.ok, a.publications.ok]).toEqual([false, true, true, true]);
+      } finally {
+        await pool.query('ALTER TABLE ai_crawler_hits_daily_off RENAME TO ai_crawler_hits_daily');
+      }
     });
   });
 });

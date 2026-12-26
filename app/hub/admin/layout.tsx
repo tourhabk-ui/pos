@@ -82,6 +82,8 @@ const SIDEBAR_ITEMS = [
   { href: '/hub/admin/analytics', label: 'Аналитика', icon: BarChart3, section: 'Аналитика' },
   { href: '/hub/admin/traffic', label: 'Посещаемость', icon: Footprints, section: 'Аналитика' },
   { href: '/hub/admin/seo-geo', label: 'SEO и ИИ-поиск', icon: Search, section: 'Аналитика' },
+  // Вкладка PR-студии отдельным пунктом (слово владельца 26.12 «и чтоб она проявилась в админке»).
+  { href: '/hub/admin/pr-studio?tab=analytics', label: 'Публикации', icon: Newspaper, section: 'Аналитика' },
   { href: '/hub/admin/routes-analysis', label: 'Анализ маршрутов', icon: LineChart, section: 'Аналитика' },
   // «AI Кузьмич» (/hub/admin/ai-analytics) снят 03.09: та же таблица
   // ai_actions_log, что у «Расходов AI», — теперь вкладка там. Старый адрес
