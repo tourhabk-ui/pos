@@ -109,6 +109,8 @@ describe('станок копий: WebP-исходник в хранилище',
 
   it('два исходника с одним именем — отказ с именами обоих, копий и манифеста нет', async () => {
     const root = tempRoot();
+    // Папку сайта станок обходит первой: этот снимок он увидел бы раньше двойников.
+    await heavy(root, 'public/images/tours/early.jpg', 1400, 'jpeg');
     await heavy(root, 'media/s3/photos/p/twin.jpg', 1400, 'jpeg');
     await heavy(root, 'media/s3/photos/p/twin.webp', 1400, 'webp');
 
@@ -123,6 +125,40 @@ describe('станок копий: WebP-исходник в хранилище',
     expect(failure).toContain('twin.webp');
     // Манифест пишется в конце: при отказе его нет, и сайт не узнаёт о половине копий.
     expect(existsSync(join(root, 'lib', 'images', 'photo-variants.json'))).toBe(false);
+    // Отказ — до первой записи: копий нет ни у двойников, ни у снимка, который станок обошёл раньше них.
+    // Останься копии первого двойника на диске — после его удаления второй шёл бы с чужими пикселями.
+    for (const w of [320, 640, 1280]) {
+      expect(existsSync(join(root, `media/s3/photos/p/twin.${w}.webp`)), `twin.${w}`).toBe(false);
+      expect(existsSync(join(root, `public/images/tours/early.${w}.webp`)), `early.${w}`).toBe(false);
+    }
+  }, 60_000);
+
+  it('после отказа убрали один из двойников — оставшийся получает копии из своих пикселей', async () => {
+    const root = tempRoot();
+    await heavy(root, 'media/s3/photos/p/twin.jpg', 1400, 'jpeg');
+    // Второй двойник — однотонный: его копию не спутать с копией шумного.
+    const flat = join(root, 'media/s3/photos/p/twin.webp');
+    // Однотонный кадр лёгкий — добираем вес шумом в нижней полосе, верх остаётся красным.
+    const noisy = await sharp({
+      create: { width: 1400, height: 300, channels: 3, noise: { type: 'gaussian', mean: 128, sigma: 60 } },
+    }).png().toBuffer();
+    await sharp({ create: { width: 1400, height: 600, channels: 3, background: { r: 200, g: 30, b: 30 } } })
+      .composite([{ input: noisy, top: 300, left: 0 }])
+      .webp({ quality: 90 })
+      .toFile(flat);
+    expect(statSync(flat).size).toBeGreaterThan(MIN_BYTES);
+
+    expect(() => runCutter(root)).toThrow();
+    rmSync(join(root, 'media/s3/photos/p/twin.jpg'));
+    runCutter(root);
+
+    const copy = join(root, 'media/s3/photos/p/twin.640.webp');
+    expect(existsSync(copy)).toBe(true);
+    // Верхняя полоса копии красная — это пиксели оставшегося WebP, а не шум удалённого jpg.
+    const { data } = await sharp(copy).extract({ left: 300, top: 20, width: 8, height: 8 }).raw().toBuffer({ resolveWithObject: true });
+    expect(data[0]).toBeGreaterThan(170);
+    expect(data[1]).toBeLessThan(70);
+    expect(data[2]).toBeLessThan(70);
   }, 60_000);
 });
 

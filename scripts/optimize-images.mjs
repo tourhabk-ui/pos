@@ -139,24 +139,34 @@ async function* sources() {
 
 const manifest = [];
 let made = 0, kept = 0, skipped = 0;
-/** Чьи копии уже лежат под этим именем без расширения: `a.jpg` и `a.webp` дали бы одну `a.640.webp`. */
-const takenBy = new Map();
 
+/**
+ * Сначала список исходников, потом нарезка. Двойник — `a.jpg` и `a.webp`
+ * рядом: их копии легли бы в один `a.640.webp`. Отказ идёт ДО первой записи:
+ * если бы он срабатывал посреди обхода, копии первого из двух уже лежали бы на
+ * диске, и после удаления этого первого станок принял бы их за копии второго
+ * (он пересоздаёт копию, только когда исходник новее) — снимок шёл бы с
+ * чужими пикселями.
+ */
+const queue = [];
+const takenBy = new Map();
 for await (const file of sources()) {
   if (VARIANT_RE.test(file) || !isSource(file)) continue;
   const st = await stat(file);
   if (st.size < MIN_BYTES) { skipped++; continue; }
-
   const stem = file.replace(SOURCE_EXT_RE, '');
   const twin = takenBy.get(stem);
   if (twin) {
     throw new Error(
       `[images] два исходника с одним именем: ${path.relative(ROOT, twin)} и ${path.relative(ROOT, file)} — `
-      + 'их копии легли бы в один файл. Переименуйте один из них.',
+      + 'их копии легли бы в один файл. Переименуйте один из них. Ни одна копия не записана.',
     );
   }
   takenBy.set(stem, file);
+  queue.push({ file, st });
+}
 
+for (const { file, st } of queue) {
   const meta = await sharp(file).metadata();
   const entry = { src: webPath(file), widths: [] };
   const quality = (w) => QUALITY_FOR[entry.src] ?? QUALITY[w];
