@@ -13,6 +13,7 @@
  * только разделы и адреса из `publicPath`.
  */
 import { snapshotPage } from '@/lib/seo/page-snapshot';
+import { isTechnicalReason, lostPages, lostPagesDigest, type LostPages } from '@/lib/seo/webmaster-lost-pages';
 
 const PAGE = 100;
 const PARALLEL = 5;
@@ -39,6 +40,10 @@ export interface NotInSearch {
   by_section: Array<{ section: string; count: number; unnamed: number; reasons: Record<string, number> }>;
   /** Выборка страниц без названной причины, открытых сейчас. */
   probes: Array<{ section: string; opened: number; verdicts: Record<string, number>; examples: string[] }>;
+  /** 404, дубли и редиректы с адресами и ссылками на них; только когда просили (`findLinks`). */
+  lost?: LostPages;
+  /** Страницы, которые Яндекс счёл слабыми, адресами; только вместе с `lost`. */
+  low_quality?: string[];
 }
 
 /** Слова латиницей, в них — короткие числа; всё прочее, и голое число тоже, — номер или ключ: его не печатаем. */
@@ -59,7 +64,15 @@ export function publicPath(url: string): string {
 }
 
 /** Разделы, где номер в адресе — это карточка, а не ключ. */
-const CARDS = new Set(['places', 'routes', 'catalog', 'tours', 'operators', 'articles', 'collections', 'events', 'en', 'zh']);
+const CARDS = new Set(['places', 'routes', 'catalog', 'tours', 'operators', 'accommodations', 'articles', 'collections', 'events', 'en', 'zh']);
+
+/** Адрес карточки каталога печатаем целиком — он публичный; у прочих адресов номера и ключи скрыты. */
+export function cardPath(url: string): string {
+  const u = new URL(url);
+  const segments = u.pathname.split('/').filter(Boolean);
+  if (!CARDS.has(segments[0]) || !/^[\w./%-]*$/.test(u.pathname)) return publicPath(url);
+  return u.pathname + parts(url).query;
+}
 
 /** Открываем только адреса, в которых не может быть ключа заявки или входа. */
 function safeToOpen(url: string): boolean {
@@ -106,7 +119,7 @@ async function verdict(url: string, load: PageLoader): Promise<string> {
   }
 }
 
-export async function notInSearch(get: Get, host: string, load: PageLoader): Promise<NotInSearch> {
+export async function notInSearch(get: Get, host: string, load: PageLoader, opts: { findLinks?: string } = {}): Promise<NotInSearch> {
   const [loaded, inSearch, events] = await Promise.all([
     readAll<LoadedSample>(get, `${host}/indexing/samples`),
     readAll<{ url: string }>(get, `${host}/search-urls/in-search/samples`),
@@ -154,7 +167,16 @@ export async function notInSearch(get: Get, host: string, load: PageLoader): Pro
     probes.push({ section, opened: urls.length, verdicts, examples: urls.map(publicPath) });
   }
 
+  const extra = opts.findLinks ? {
+    lost: await lostPages(
+      [...pages].flatMap(([url, reason]) => (isTechnicalReason(reason) ? [{ url, reason, open: safeToOpen(url) }] : [])),
+      opts.findLinks, load, cardPath,
+    ),
+    low_quality: [...pages].filter(([, reason]) => reason === 'LOW_QUALITY').map(([url]) => cardPath(url)).sort(),
+  } : {};
+
   return {
+    ...extra,
     loaded: loaded.list, in_search: inSearch.list, events: events.list, pages: pages.size, removed_not_loaded: outside.size,
     by_reason: [...reasons.entries()].map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count),
     by_section: ordered.map(([section, s]) => ({ section, count: s.count, unnamed: s.unnamed.length, reasons: s.reasons })),
@@ -183,5 +205,7 @@ export function notInSearchDigest(d: NotInSearch, maxSections = 40): string[] {
       : `- ${p.section}: не открывались — в адресе может быть ключ`);
   }
   if (d.probes.length === 0) out.push('- таких страниц нет');
+  if (d.lost) out.push(...lostPagesDigest(d.lost));
+  if (d.low_quality?.length) out.push('', `Яндекс счёл слабыми (LOW_QUALITY): ${d.low_quality.join(', ')}.`);
   return out;
 }
