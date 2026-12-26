@@ -72,6 +72,15 @@ export default function SeoGeoClient() {
       {!data && !error && <div className="ds-section"><div className="ds-skeleton h-40" aria-label="Загрузка" /></div>}
       {data && (
         <>
+          {/* Графики — сразу под заголовком кабинета, чтобы их было видно без прокрутки. */}
+          <div className="ds-section">
+            {data.measurements.ok || data.chart_measurements?.ok ? (
+              <MeasurementCharts rows={data.measurements.ok ? data.measurements.data : []} charts={data.chart_measurements} />
+            ) : (
+              <p className="ds-card p-4 text-sm" role="alert">Графики не загрузились. Это сбой чтения, а не «данных нет».</p>
+            )}
+          </div>
+
           <Section title="Задачи">
             <BlockView block={data.tasks}>
               {({ tasks, total }) => (
@@ -84,7 +93,6 @@ export default function SeoGeoClient() {
             <BlockView block={data.measurements}>
               {(rows) => (
                 <>
-                  <MeasurementCharts rows={rows} charts={data.chart_measurements} />
                   <MeasurementLog rows={rows} />
                 </>
               )}

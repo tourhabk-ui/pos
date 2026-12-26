@@ -54,7 +54,7 @@ describe('экран SEO и ИИ-поиск', () => {
     open(DATA);
     const log = await section('Журнал замеров');
     expect(within(log).getAllByText(/vedarai\.ru — в 4 из 40 ответов \(10%, вероятный разброс 4%–23%\)/).length).toBeGreaterThan(0);
-    // Запись журнала — li с номером замера; графики над журналом тоже называют движки.
+    // Запись журнала — li с номером замера.
     const entry = (engine: RegExp) => within(log).getAllByText(engine).map((el) => el.closest('li')).find((li) => li !== null && /№\d/.test(li.textContent ?? ''))!;
     expect(entry(/^GigaChat/).textContent).toContain('без поиска в интернете');
     const yandex = entry(/^Яндекс/);

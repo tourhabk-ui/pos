@@ -11,8 +11,8 @@
  */
 import type { AiAnswerSlice, ChartMeasurementRow, MeasurementRow } from './types';
 
-/** Вопрос называет Ведар — тот же признак, что у brand_only в lib/ai/visibility-panel.ts. */
-export const BRAND_QUESTION = /(?<![\p{L}\p{N}])(?:ведар\p{L}{0,3}|vedar)(?![\p{L}\p{N}])|维达尔/iu;
+/** Без lookbehind: модуль читает и браузер, а Safari < 16.4 падает на lookbehind при загрузке. Совпадение то же: слева начало строки или не буква и не цифра. Вопрос называет Ведар — тот же признак, что у brand_only в lib/ai/visibility-panel.ts. */
+export const BRAND_QUESTION = /(?:^|[^\p{L}\p{N}])(?:ведар\p{L}{0,3}|vedar)(?![\p{L}\p{N}])|维达尔/iu;
 
 interface StoredAnswer { question?: unknown; outcome?: unknown; cited?: unknown }
 
@@ -53,8 +53,12 @@ export interface ChartSeries {
 
 export interface ChartPanel {
   key: string;
-  /** Чем эта панель отличается от соседней: окно и способ съёма или набор вопросов. */
+  /** Чем эта панель отличается от соседней: окно и способ съёма или набор вопросов. Техническая — только в «Подробнее». */
   note: string;
+  /** Короткая подпись для основного вида: период («За 90 дней») или условия съёма. */
+  summary: string;
+  /** Короткая подпись условий, если панели различаются условиями, а не периодом. */
+  condition?: string;
   days: string[];
   series: ChartSeries[];
 }
@@ -157,13 +161,29 @@ export function buildSearchCharts(rows: ChartMeasurementRow[], metric: 'impressi
     });
     const first = list[0];
     const window = first.window_days === null ? 'окно не записано' : `окно ${first.window_days} ${plural(first.window_days, 'день', 'дня', 'дней')}`;
-    panels.push({ key, note: `Итоги сайта: ${window} · ${first.capture_path}`, days, series, latest });
+    const summary = first.window_days === null ? 'Период не записан' : `За ${first.window_days} ${plural(first.window_days, 'день', 'дня', 'дней')}`;
+    panels.push({ key, note: `Итоги сайта: ${window} · ${first.capture_path}`, summary, days, series, latest });
   }
   for (const g of gaps) {
     if (!usedGaps.has(g.id)) skipped.push({ id: g.id, engine: g.engine, day: g.measured_on, why: `не измерено: ${g.status_reason ?? 'причина не записана'}` });
   }
   panels.sort((a, b) => ((b.days[b.days.length - 1]) ?? '').localeCompare((a.days[a.days.length - 1]) ?? '') || a.note.localeCompare(b.note, 'ru'));
+  // Одинаковый период у разных способов съёма — коротко различаем их номером, подробности в «Подробнее».
+  markSameSummary(panels, 'другой способ съёма');
   return { panels, skipped };
+}
+
+/** Панели с одинаковой короткой подписью получают пометку «подпись · другой … 2». */
+function markSameSummary(panels: ChartPanel[], why: string): void {
+  const count = new Map<string, number>();
+  for (const p of panels) count.set(p.summary, (count.get(p.summary) ?? 0) + 1);
+  const seen = new Map<string, number>();
+  for (const p of panels) {
+    if ((count.get(p.summary) ?? 0) < 2) continue;
+    const n = (seen.get(p.summary) ?? 0) + 1;
+    seen.set(p.summary, n);
+    if (n > 1) p.summary = `${p.summary} · ${why} ${n}`;
+  }
 }
 
 export type AiSliceKind = 'nonbrand' | 'brand';
@@ -233,12 +253,20 @@ export function buildAiCharts(rows: ChartMeasurementRow[], slice: AiSliceKind): 
     const web = first.web_search === true ? 'с поиском в интернете' : first.web_search === false ? 'без поиска в интернете' : 'поиск в интернете неизвестен';
     const lang = first.lang ? `язык ${first.lang}` : null;
     const reps = first.repeats ? `прогонов на вопрос: ${first.repeats}` : null;
-    panels.push({ key, note: [set, web, lang, reps, first.location_note].filter(Boolean).join(' · '), days, series });
+    const webShort = first.web_search === true ? 'С поиском в интернете' : first.web_search === false ? 'Без поиска в интернете' : 'Поиск в интернете неизвестен';
+    panels.push({ key, note: [set, web, lang, reps, first.location_note].filter(Boolean).join(' · '), summary: webShort, days, series });
   }
   for (const g of gaps) {
     if (!usedGaps.has(g.id)) skipped.push({ id: g.id, engine: g.engine, day: g.measured_on, why: `не измерено: ${g.status_reason ?? 'причина не записана'}` });
   }
   panels.sort((a, b) => ((b.days[b.days.length - 1]) ?? '').localeCompare((a.days[a.days.length - 1]) ?? '') || a.note.localeCompare(b.note, 'ru'));
+  // Панели ИИ различаются прежде всего тем, какие ИИ в них сняты: короткая подпись — их имена.
+  for (const p of panels) {
+    const labels = p.series.map((x) => x.label);
+    const who = labels.length > 1 && labels.every((l) => l.startsWith('Arena ')) ? 'Arena' : labels.join(', ');
+    if (who) p.summary = `${who} · ${p.summary.charAt(0).toLowerCase()}${p.summary.slice(1)}`;
+  }
+  markSameSummary(panels, 'другой набор вопросов или условия');
   return { panels, skipped };
 }
 

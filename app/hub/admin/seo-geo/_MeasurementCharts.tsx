@@ -1,10 +1,12 @@
 'use client';
 
 /**
- * Два графика журнала замеров: поисковики (показы и клики) и ответы ИИ
+ * Два графика рабочего места Сыщика: поисковики (показы и клики) и ответы ИИ
  * (доля ответов с vedarai.ru). Дизайн согласован с Эскизом 26.12.2026.
  * При 1–2 датах — компактные столбики, с 3-го дня — линия на SVG.
  * «Не измерено» — пропуск, а не ноль.
+ * В основном виде — только короткие подписи (период, даты, условия);
+ * способ съёма, набор вопросов и профиль — в свёрнутом «Подробнее».
  */
 import { useId, useState, type CSSProperties, type ReactNode } from 'react';
 import {
@@ -62,31 +64,48 @@ function Segmented<T extends string>({ label, value, options, onChange }: { labe
   );
 }
 
-/** Столбики при 1–2 датах: крупные числа, пропуск подписан словами. */
+/** Короткая шапка панели: период или условия, у одной даты — и сама дата. */
+function PanelHead({ panel }: { panel: ChartPanel }) {
+  const oneDay = panel.days.length === 1;
+  return (
+    <p className="mt-2 flex flex-wrap gap-x-2 text-xs text-[var(--text-secondary)]">
+      <span className="font-medium text-[var(--text-primary)]">{panel.summary}</span>
+      {oneDay && <span className="text-[var(--text-muted)]">{chartDayRu(panel.days[0])}</span>}
+    </p>
+  );
+}
+
+/**
+ * Столбики при 1–2 датах. Число подписано один раз — над столбиком.
+ * Подпись пропуска переносится по словам и не выходит за свой столбец.
+ */
 function Bars({ panel, series, kind, slice }: { panel: ChartPanel; series: ChartSeries[]; kind: 'search' | 'ai'; slice: AiSliceKind }) {
   const max = kind === 'ai' ? 100 : Math.max(1, ...series.flatMap((s) => s.points.map((p) => p.value ?? 0)));
+  const many = panel.days.length > 1;
   return (
-    <div className="mt-3 grid gap-3" style={{ gridTemplateColumns: `repeat(${panel.days.length}, minmax(0, 1fr))` }}>
+    <div className="mt-1.5 grid gap-3" style={{ gridTemplateColumns: `repeat(${panel.days.length}, minmax(0, 1fr))` }}>
       {panel.days.map((day, di) => (
         <div key={day} className="min-w-0">
-          <p className="text-xs text-[var(--text-muted)]">{chartDayRu(day)}</p>
-          <div className="mt-1 flex items-end gap-3 border-b border-[var(--border)] pb-0" style={{ height: 132 }}>
+          {many && <p className="text-xs text-[var(--text-muted)]">{chartDayRu(day)}</p>}
+          <div className="flex items-end justify-center gap-1.5 border-b border-[var(--border)] sm:gap-3" style={{ height: 124 }}>
             {series.map((s) => {
               const p = s.points[di];
               const has = p.state === 'value';
-              const h = has ? Math.max(p.value! > 0 ? 4 : 2, Math.round((p.value! / max) * 84)) : 0;
+              const h = has ? Math.max(p.value! > 0 ? 4 : 2, Math.round((p.value! / max) * 80)) : 0;
               return (
-                <div key={s.key} className="flex min-w-0 flex-1 flex-col items-center justify-end" title={`${s.label}, ${chartDayRu(day)}: ${stateWords(p, kind, slice)}`}>
+                <div key={s.key} className="flex h-full min-w-0 max-w-24 flex-1 flex-col items-center justify-end" title={`${s.label}, ${chartDayRu(day)}: ${stateWords(p, kind, slice)}`}>
                   {has ? (
                     <span className="sg-series tabular-nums text-xl font-semibold leading-tight" style={seriesVars(s)}>
                       {kind === 'ai' ? pct(p.value!) : num(p.value!)}
                     </span>
                   ) : (
-                    <span className="text-center text-xs leading-tight text-[var(--text-muted)]">{stateWords(p, kind, slice)}</span>
+                    <span className="block w-full hyphens-auto break-words text-center text-[11px] leading-tight text-[var(--text-muted)] [overflow-wrap:anywhere]">
+                      {stateWords(p, kind, slice)}
+                    </span>
                   )}
                   {has && kind === 'ai' && <span className="tabular-nums text-xs text-[var(--text-secondary)]">{num(p.cited ?? 0)} / {num(p.total ?? 0)}</span>}
                   {has && <span aria-hidden className="sg-fill mt-1 block w-full max-w-14 rounded-t" style={{ ...seriesVars(s), height: h }} />}
-                  <span className="mt-1 max-w-full truncate text-xs text-[var(--text-secondary)]">{s.label}</span>
+                  <span data-bar-label className="mt-1 block w-full break-words text-center text-[11px] leading-tight text-[var(--text-secondary)] sm:text-xs">{s.label}</span>
                 </div>
               );
             })}
@@ -129,7 +148,7 @@ function Lines({ panel, series, kind, slice }: { panel: ChartPanel; series: Char
   };
 
   return (
-    <div className="relative mt-3">
+    <div className="relative mt-2">
       <svg viewBox={`0 0 ${W} ${H}`} className="block h-[170px] w-full touch-manipulation" role="img"
         aria-label={`${kind === 'ai' ? 'Доля ответов ИИ с vedarai.ru' : 'Поисковики'} по дням: ${series.map((s) => s.label).join(', ')}`}
         onMouseMove={(e) => pick(e.clientX, e.currentTarget)} onMouseLeave={() => setActive(null)}
@@ -180,28 +199,30 @@ function niceMax(v: number): number {
   return 10 * pow;
 }
 
-function Skipped({ rows }: { rows: SkippedMeasurement[] }) {
-  if (rows.length === 0) return null;
+/** Свёрнутые технические подробности: способ съёма, набор вопросов, профиль, пропуски. */
+function Details({ children }: { children: ReactNode }) {
   return (
-    <ul className="mt-2 space-y-0.5 text-xs text-[var(--text-muted)]">
-      {rows.map((r) => <li key={r.id}>Не на графике: {chartEngineLabel(r.engine)}, {chartDayRu(r.day)} — {r.why} (№{r.id}).</li>)}
-    </ul>
+    <details className="mt-2 text-xs text-[var(--text-muted)]">
+      <summary className="inline-flex min-h-8 cursor-pointer items-center text-[var(--text-secondary)]">Подробнее</summary>
+      <div className="mt-1 space-y-1 break-words">{children}</div>
+    </details>
   );
 }
 
-function PanelNote({ panel, children }: { panel: ChartPanel; children?: ReactNode }) {
+function SkippedList({ rows }: { rows: SkippedMeasurement[] }) {
+  if (rows.length === 0) return null;
   return (
-    <>
-      <p className="mt-2 break-words text-xs text-[var(--text-muted)]">{panel.note}</p>
-      {children}
-      {panel.days.length < 3 && <p className="mt-2 text-xs text-[var(--text-secondary)]">{accumulatedDays(panel.days.length)}</p>}
-    </>
+    <ul className="space-y-0.5">
+      {rows.map((r) => <li key={r.id}>Не на графике: {chartEngineLabel(r.engine)}, {chartDayRu(r.day)} — {r.why} (№{r.id}).</li>)}
+    </ul>
   );
 }
 
 function SearchCard({ rows }: { rows: ChartMeasurementRow[] }) {
   const [metric, setMetric] = useState<'impressions' | 'clicks'>('impressions');
   const { panels, skipped } = buildSearchCharts(rows, metric);
+  const few = panels.some((p) => p.days.length < 3);
+  const sideBySide = panels.length > 1 && panels.every((p) => p.days.length < 3 && p.series.length === 1);
   return (
     <div className="ds-card min-w-0 p-4" data-chart="search">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -209,27 +230,39 @@ function SearchCard({ rows }: { rows: ChartMeasurementRow[] }) {
         <Segmented label="Что показать" value={metric} onChange={setMetric} options={[['impressions', 'Показы'], ['clicks', 'Клики']]} />
       </div>
       {panels.length === 0 && <p className="mt-3 text-sm text-[var(--text-secondary)]">Состоявшихся замеров поисковиков с итогом по сайту пока нет.</p>}
-      {panels.map((panel) => (
-        <div key={panel.key} className="mt-2">
-          {panel.days.length < 3
-            ? <Bars panel={panel} series={panel.series} kind="search" slice="nonbrand" />
-            : <Lines panel={panel} series={panel.series} kind="search" slice="nonbrand" />}
-          <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
-            {panel.latest.map((l) => (
-              <li key={l.key} className="flex items-center gap-1.5">
-                <Swatch s={l} />
-                <span>{l.label}</span>
-                <span className="tabular-nums text-[var(--text-secondary)]">
-                  показы {l.impressions === null ? 'не переданы' : num(l.impressions)}, клики {l.clicks === null ? 'не переданы' : num(l.clicks)} · {chartDayRu(l.day)}
-                </span>
-              </li>
-            ))}
-          </ul>
-          <PanelNote panel={panel} />
-        </div>
-      ))}
-      {panels.length > 1 && <p className="mt-2 text-xs text-[var(--text-muted)]">Панели сняты за разные окна или разными способами — между собой их числа не сравниваются.</p>}
-      <Skipped rows={skipped} />
+      <div className={sideBySide ? 'grid grid-cols-2 gap-3' : ''}>
+        {panels.map((panel) => (
+          <div key={panel.key} className="min-w-0">
+            <PanelHead panel={panel} />
+            {panel.days.length < 3
+              ? <Bars panel={panel} series={panel.series} kind="search" slice="nonbrand" />
+              : (
+                <>
+                  <Lines panel={panel} series={panel.series} kind="search" slice="nonbrand" />
+                  <ul className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs">
+                    {panel.series.map((s) => <li key={s.key} className="flex items-center gap-1.5"><Swatch s={s} /><span>{s.label}</span></li>)}
+                  </ul>
+                </>
+              )}
+          </div>
+        ))}
+      </div>
+      {panels.length > 1 && <p className="mt-2 text-xs text-[var(--text-muted)]">Разные периоды или способы съёма — числа рядом не сравниваются.</p>}
+      {(panels.length > 0 || skipped.length > 0) && (
+        <Details>
+          {panels.map((panel) => (
+            <p key={panel.key}>
+              {panel.summary}: {panel.note}. {metric === 'impressions' ? 'Клики' : 'Показы'} за последнюю дату:{' '}
+              {panel.latest.map((l) => {
+                const v = metric === 'impressions' ? l.clicks : l.impressions;
+                return `${l.label} ${v === null ? 'не переданы' : num(v)}`;
+              }).join(', ')}.
+            </p>
+          ))}
+          {few && <p>{accumulatedDays(Math.max(...panels.map((p) => p.days.length)))}</p>}
+          <SkippedList rows={skipped} />
+        </Details>
+      )}
     </div>
   );
 }
@@ -238,8 +271,9 @@ function AiCard({ rows }: { rows: ChartMeasurementRow[] }) {
   const brandAvailable = hasBrandQuestions(rows);
   const [slice, setSlice] = useState<AiSliceKind>('nonbrand');
   const [hidden, setHidden] = useState<Record<string, boolean>>({});
-  const { panels, skipped } = buildAiCharts(rows, brandAvailable ? slice : 'nonbrand');
   const current: AiSliceKind = brandAvailable ? slice : 'nonbrand';
+  const { panels, skipped } = buildAiCharts(rows, current);
+  const few = panels.some((p) => p.days.length < 3);
   return (
     <div className="ds-card min-w-0 p-4" data-chart="ai">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -254,36 +288,41 @@ function AiCard({ rows }: { rows: ChartMeasurementRow[] }) {
       {panels.length === 0 && <p className="mt-3 text-sm text-[var(--text-secondary)]">Состоявшихся замеров ответов ИИ пока нет.</p>}
       {panels.map((panel) => {
         const visible = panel.series.filter((s) => !hidden[`${panel.key}|${s.key}`]);
+        const bars = panel.days.length < 3;
+        const anyHidden = panel.series.some((s) => hidden[`${panel.key}|${s.key}`]);
         return (
-          <div key={panel.key} className="mt-2">
-            <div className="mt-2 flex flex-wrap gap-2">
-              {panel.series.map((s) => {
-                const last = [...s.points].reverse().find((p) => p.state === 'value');
-                const off = !!hidden[`${panel.key}|${s.key}`];
-                const frac = last
-                    ? `${num(last.cited ?? 0)}/${num(last.total ?? 0)}`
-                    : s.points.some((p) => p.state === 'not_measured') ? 'не замерялось'
-                      : s.points.some((p) => p.state === 'no_total') ? (current === 'brand' ? 'брендовых вопросов не было' : 'нет данных')
-                        : 'нет данных';
-                return (
-                  <button key={s.key} type="button" aria-pressed={!off} onClick={() => setHidden((h) => ({ ...h, [`${panel.key}|${s.key}`]: !off }))}
-                    className={`inline-flex min-h-11 items-center gap-1.5 rounded-full border border-[var(--border)] px-3 text-xs ${off ? 'opacity-50 line-through' : ''}`}>
-                    <Swatch s={s} /><span>{s.label} · <span className="tabular-nums">{frac}</span></span>
-                  </button>
-                );
-              })}
-            </div>
+          <div key={panel.key} className="mt-1">
+            <PanelHead panel={panel} />
+            {/* На столбиках имя ряда уже стоит под столбиком; чипы — легенда линии и способ вернуть скрытый ряд. */}
+            {(!bars || anyHidden) && (
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {panel.series.map((s) => {
+                  const off = !!hidden[`${panel.key}|${s.key}`];
+                  return (
+                    <button key={s.key} type="button" aria-pressed={!off} onClick={() => setHidden((h) => ({ ...h, [`${panel.key}|${s.key}`]: !off }))}
+                      className={`inline-flex min-h-9 items-center gap-1.5 rounded-full border border-[var(--border)] px-2.5 text-xs ${off ? 'opacity-50 line-through' : ''}`}>
+                      <Swatch s={s} /><span>{s.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
             {visible.length === 0
               ? <p className="mt-3 text-sm text-[var(--text-secondary)]">Все ряды скрыты — нажмите на подпись, чтобы вернуть.</p>
-              : panel.days.length < 3
+              : bars
                 ? <Bars panel={panel} series={visible} kind="ai" slice={current} />
                 : <Lines panel={panel} series={visible} kind="ai" slice={current} />}
-            <PanelNote panel={panel} />
           </div>
         );
       })}
-      {panels.length > 1 && <p className="mt-2 text-xs text-[var(--text-muted)]">Панели сняты на разных наборах вопросов или в разных условиях — между собой их доли не сравниваются.</p>}
-      <Skipped rows={skipped} />
+      {panels.length > 1 && <p className="mt-2 text-xs text-[var(--text-muted)]">Разные наборы вопросов или условия — доли рядом не сравниваются.</p>}
+      {(panels.length > 0 || skipped.length > 0) && (
+        <Details>
+          {panels.map((panel) => <p key={panel.key}>{panel.summary}: {panel.note}.</p>)}
+          {few && <p>{accumulatedDays(Math.max(...panels.map((p) => p.days.length)))}</p>}
+          <SkippedList rows={skipped} />
+        </Details>
+      )}
     </div>
   );
 }
@@ -294,7 +333,7 @@ export default function MeasurementCharts({ rows, charts }: { rows: MeasurementR
   return (
     <div className="sg-charts" aria-labelledby={id}>
       <style>{CSS}</style>
-      <p id={id} className="sr-only">Графики замеров</p>
+      <h2 id={id} className="ds-h2 mb-3 pt-1">Динамика: поиск и ответы ИИ</h2>
       {charts && !charts.ok && <p className="mb-2 text-xs text-[var(--text-muted)]">Полная история для графиков не прочиталась, показан журнал.</p>}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <SearchCard rows={data} />

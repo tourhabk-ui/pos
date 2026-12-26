@@ -103,30 +103,54 @@ describe('графики на экране', () => {
     expect(within(search).getByRole('button', { name: 'Показы' }).getAttribute('aria-pressed')).toBe('true');
     expect(within(search).getByText('15 415')).toBeTruthy();
     expect(within(search).getByText('13 183')).toBeTruthy();
-    expect(search.textContent).toContain('Не на графике: Яндекс, 26.12.2026 — не измерено');
-    expect(within(search).getAllByText('Накоплен 1 день — линия тренда появится с 3-го дня')).toHaveLength(2);
+    // Технические подписи и пропуски — только в свёрнутом «Подробнее».
+    const searchDetails = search.querySelector('details')!;
+    expect(searchDetails.open).toBe(false);
+    expect(searchDetails.textContent).toContain('Не на графике: Яндекс, 26.12.2026 — не измерено');
+    expect(within(search).getAllByText('Накоплен 1 день — линия тренда появится с 3-го дня')).toHaveLength(1);
+    expect(within(search).getByText('За 90 дней')).toBeTruthy();
+    expect(within(search).getByText('За 28 дней')).toBeTruthy();
+    const searchMain = search.cloneNode(true) as HTMLElement;
+    searchMain.querySelectorAll('details').forEach((d) => d.remove());
+    expect(searchMain.textContent).not.toMatch(/API|query_search_analytics|search-queries|показы 15/);
+    // Число над столбиком не повторяется в легенде.
+    expect(within(search).getAllByText('15 415')).toHaveLength(1);
     fireEvent.click(within(search).getByRole('button', { name: 'Клики' }));
     expect(within(search).getByText('234')).toBeTruthy();
     expect(within(search).getByText('145')).toBeTruthy();
 
     const ai = document.querySelector('[data-chart="ai"]') as HTMLElement;
-    expect(within(ai).getByRole('button', { name: /Алиса · 1\/10/ })).toBeTruthy();
-    expect(within(ai).getByRole('button', { name: /Arena GPT · 0\/4/ })).toBeTruthy();
-    expect(within(ai).getByRole('button', { name: /Arena Grok · не замерялось/ })).toBeTruthy();
+    // На столбиках имя и число ряда подписаны один раз — под столбиком и над ним, без чипов-легенды.
+    expect(within(ai).queryByRole('button', { name: /Arena GPT/ })).toBeNull();
+    expect(within(ai).getAllByText('Arena GPT')).toHaveLength(1);
+    expect(within(ai).getAllByText('1 / 10')).toHaveLength(1);
+    expect(within(ai).getByText('Arena Grok')).toBeTruthy();
     expect(ai.textContent).toContain('не замерялось');
     expect(ai.textContent).not.toContain('1 / 5');
+    const aiMain = ai.cloneNode(true) as HTMLElement;
+    aiMain.querySelectorAll('details').forEach((d) => d.remove());
+    expect(aiMain.textContent).not.toMatch(/набор вопросов [0-9a-f]{8}|Профиль Яндекс|прогонов/);
+    expect(ai.querySelector('details')!.textContent).toContain('набор вопросов 37f79d3b');
     fireEvent.click(within(ai).getByRole('button', { name: 'Брендовые' }));
-    expect(within(ai).getByRole('button', { name: /Arena GPT · 1\/1/ })).toBeTruthy();
+    // Брендовые вопросы считаются отдельно: у Arena 1 из 1, у Алисы брендовых вопросов не было.
+    expect(within(ai).getAllByText('1 / 1')).toHaveLength(3);
+    expect(within(ai).getByText('брендовых вопросов не было')).toBeTruthy();
+    expect(within(ai).queryByText('1 / 10')).toBeNull();
   });
 
-  it('чип легенды скрывает ряд', () => {
-    render(<MeasurementCharts rows={REAL} charts={{ ok: true, data: REAL }} />);
+  it('чип легенды скрывает ряд линии', () => {
+    const rows = ['2026-12-24', '2026-12-25', '2026-12-26'].flatMap((day, i) => [
+      row({ id: 30 + i, ...ARENA, measured_on: day, engine: 'arena-gpt', ai_nonbrand: { answered: 4, cited: i }, ai_brand: { answered: 1, cited: 1 } }),
+      row({ id: 40 + i, ...ARENA, measured_on: day, engine: 'arena-claude', ai_nonbrand: { answered: 4, cited: 1 }, ai_brand: { answered: 1, cited: 0 } }),
+    ]);
+    render(<MeasurementCharts rows={rows} charts={{ ok: true, data: rows }} />);
     const ai = document.querySelector('[data-chart="ai"]') as HTMLElement;
-    const chip = within(ai).getByRole('button', { name: /Arena GPT · 0\/4/ });
+    const chip = within(ai).getByRole('button', { name: 'Arena GPT' });
     fireEvent.click(chip);
     expect(chip.getAttribute('aria-pressed')).toBe('false');
     const arenaPanel = chip.parentElement!.parentElement!;
-    expect(within(arenaPanel).queryByText('Arena GPT', { selector: 'span.truncate' })).toBeNull();
+    expect(chip.getAttribute('aria-pressed')).toBe('false');
+    expect(arenaPanel.querySelectorAll('circle')).toHaveLength(3);
   });
 
   it('с 3-го дня — линия SVG, пропуск без точки и не на нуле', () => {
