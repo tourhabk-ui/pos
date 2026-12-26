@@ -38,6 +38,7 @@ export default function PrStudioClient({ initialTab }: { initialTab: StudioTab }
   const openTab = useRef<StudioTab>(initialTab);
   /** Растёт, когда очередь открыли снова или в неё ушёл материал: список перечитывается. */
   const [queueVersion, setQueueVersion] = useState(0);
+  const [analyticsVersion, setAnalyticsVersion] = useState(0);
 
   /**
    * Число «ждут одобрения» читают три запроса. Каждый берёт номер до отправки, и
@@ -72,6 +73,7 @@ export default function PrStudioClient({ initialTab }: { initialTab: StudioTab }
     setTab(next);
     setOpened((all) => (all.has(next) ? all : new Set(all).add(next)));
     if (next === 'queue') setQueueVersion((v) => v + 1);
+    if (next === 'analytics') setAnalyticsVersion((v) => v + 1);
     window.history.replaceState(null, '', `?tab=${next}`);
   }, []);
 
@@ -161,7 +163,7 @@ export default function PrStudioClient({ initialTab }: { initialTab: StudioTab }
             </div>
           )}
           {opened.has('registry') && <div hidden={tab !== 'registry'}><Registry say={say} /></div>}
-          {opened.has('analytics') && <div hidden={tab !== 'analytics'}><Analytics /></div>}
+          {opened.has('analytics') && <div hidden={tab !== 'analytics'}><Analytics version={analyticsVersion} /></div>}
         </div>
       </div>
 

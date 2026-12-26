@@ -15,7 +15,7 @@ import { AREA, BTN, BTN_PRIMARY, CARD, LABEL } from './_ui';
 import { day, linkText, num, statusWord } from './_words';
 
 const FIELD_WORDS: Record<ImportField, string> = {
-  title: 'Заголовок', platform: 'Площадка', status: 'Статус', date: 'Дата', url: 'Адрес', canonicalUrl: 'Ссылка на сайт', utmSets: 'Метки',
+  title: 'Заголовок', platform: 'Площадка', platformLabel: 'Имя площадки', status: 'Статус', date: 'Дата', url: 'Адрес', canonicalUrl: 'Ссылка на сайт', utmSets: 'Метки',
 };
 const TOO_LONG = `длиннее ${num(IMPORT_TEXT_MAX)} знаков`;
 

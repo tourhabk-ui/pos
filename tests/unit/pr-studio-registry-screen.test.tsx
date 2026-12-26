@@ -246,7 +246,7 @@ const ANALYTICS: AnalyticsData = {
   visits: { ok: true, data: {
     visits: { current: 40, previous: null }, linked: 31, platforms: { current: 2, previous: null }, linkRead: true, since: '2026-12-21',
     days: [{ day: '2026-12-22', series: 'vk', value: 31 }, { day: '2026-12-22', series: 'unlinked', value: 9 }],
-    pages: { rows: [{ path: '/fish', visits: 25 }], total: 1 }, unlinked: { rows: [{ source: 'chatgpt.com', medium: null, campaign: null, visits: 9 }], total: 1 },
+    pages: { rows: [{ path: '/fish', visits: 25 }, { path: 'javascript:alert(1)', visits: 3 }, { path: '//evil.example/x', visits: 2 }], total: 3 }, unlinked: { rows: [{ source: 'chatgpt.com', medium: null, campaign: null, visits: 9 }], total: 1 },
   } },
   table: { ok: true, data: [
     { platform: 'vk', label: 'ВКонтакте', published: 10, publishedTotal: 20, tagged: true, visits: 31, perPublication: 1.55, share: 0.775 },
@@ -269,7 +269,7 @@ describe('PR-студия: аналитика', () => {
     render(<Analytics />);
     const card = async (label: string) => (await screen.findByText(label, { selector: 'dt' })).parentElement?.textContent ?? '';
     expect(await card('Опубликовано материалов')).toMatch(/12\+3 — за прошлые 30 дн\. было 9\. Ещё 2 без даты/);
-    expect(await card('UTM-переходы на vedarai.ru')).toMatch(/40С прошлым периодом не сравнить.*С публикаций реестра: 31.*21\.12\.2026/);
+    expect(await card('UTM-переходы на vedarai.ru')).toMatch(/40С прошлым периодом не сравнить.*С публикаций реестра: 31, без публикации: 9\..*21\.12\.2026/);
     expect(await card('Ответы ИИ со ссылкой на сайт')).toMatch(/15\s%6 из 40 ответов\. \+5 п\. п\. — было 10\s%/);
     expect(calls[0].path).toBe('analytics?days=30');
     fireEvent.click(screen.getByRole('button', { name: '7 дней' }));
@@ -303,6 +303,23 @@ describe('PR-студия: аналитика', () => {
     expect(names()).toEqual(['Дзен', 'ВКонтакте', 'Vava8']);
     expect(within(table).getAllByRole('row')[3].textContent).toBe('Vava811меток нет——');
     expect(within(table).getAllByRole('row')[2].textContent).toMatch(/^ВКонтакте1020311,677,5\s%$/);
+  });
+
+  it('путь из журнала пишет посетитель: чужой адрес и схема остаются текстом, не ссылкой', async () => {
+    serve(() => ok(ANALYTICS));
+    render(<Analytics />);
+    await screen.findByText('Опубликовано материалов');
+    const pages = region('Страницы, на которые пришли');
+    expect(within(pages).getAllByRole('link').map((a) => a.getAttribute('href'))).toEqual(['/fish']);
+    expect(pages.textContent).toContain('javascript:alert(1)');
+  });
+
+  it('вкладку открыли снова — числа перечитаны', async () => {
+    const calls = serve(() => ok(ANALYTICS));
+    const view = render(<Analytics version={1} />);
+    await screen.findByText('Опубликовано материалов');
+    view.rerender(<Analytics version={2} />);
+    await waitFor(() => expect(calls).toHaveLength(2));
   });
 
   it('сбой одного блока назван в нём, остальные показаны', async () => {

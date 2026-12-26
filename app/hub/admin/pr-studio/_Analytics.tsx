@@ -10,6 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import type { TargetStepKind } from '@/lib/analytics/target-step';
 import type { Analytics as Data, AnalyticsDays } from '@/lib/pr-studio/analytics';
 import type { Compared, PlatformRow } from '@/lib/pr-studio/analytics-calc';
+import { internalHref } from '@/lib/analytics/traffic-links';
 import { platformLabel } from '@/lib/pr-studio/platforms';
 import { UNLINKED_SERIES } from '@/lib/pr-studio/series';
 import { utmWords } from '@/lib/pr-studio/utm-sets';
@@ -66,6 +67,14 @@ const Empty = ({ children }: { children: ReactNode }) => <p className={MUTED}>{c
 /** Полоса величины под строкой списка: одна мера — один цвет. */
 function Meter({ value, max }: { value: number; max: number }) {
   return <span aria-hidden="true" className="mt-2 block h-1 rounded-full bg-[var(--bg-hover)]"><span className="block h-1 rounded-full bg-[var(--chart-1)]" style={{ width: `${max === 0 ? 0 : Math.max(1, (value / max) * 100)}%` }} /></span>;
+}
+
+/** Путь в журнал пишет посетитель: ссылкой он становится, только если это адрес нашего сайта. */
+function PagePath({ path }: { path: string }) {
+  const href = internalHref(path);
+  return href
+    ? <a href={href} target="_blank" rel="noopener noreferrer" className="min-w-0 break-all font-semibold text-[var(--accent)] underline">{path}</a>
+    : <span className="min-w-0 break-all">{path}</span>;
 }
 
 function More({ shown, total }: { shown: number; total: number }) {
@@ -179,7 +188,7 @@ function Body({ data }: { data: Data }) {
         </Tile>
         <Tile label="UTM-переходы на vedarai.ru" value={visits.ok ? num(visits.data.visits.current) : null}>
           {visits.ok
-            ? <>{delta(visits.data.visits, data.days)}.{linkRead && ` С публикаций реестра: ${num(visits.data.linked)}.`}{visits.data.visits.previous === null && visits.data.since && ` Первый переход с метками записан ${day(visits.data.since)}.`}</>
+            ? <>{delta(visits.data.visits, data.days)}.{linkRead && ` С публикаций реестра: ${num(visits.data.linked)}, без публикации: ${num(visits.data.visits.current - visits.data.linked)}.`}{visits.data.visits.previous === null && visits.data.since && ` Первый переход с метками записан ${day(visits.data.since)}.`}</>
             : 'Журнал посещений не прочитался.'}
         </Tile>
         <Tile label="Площадок с переходами" value={linkRead && visits.ok ? num(visits.data.platforms.current) : null}>
@@ -207,7 +216,7 @@ function Body({ data }: { data: Data }) {
         </Section>
       </div>
 
-      <Section title="Площадки" note="«На одну из всех» — переходы за период, делённые на все вышедшие публикации площадки: люди приходят и по старым. Доля — от всех переходов с метками, вместе с не связанными.">
+      <Section title="Площадки" note="«На одну из всех» — переходы за период, делённые на все вышедшие публикации площадки: люди приходят и по старым. В переходах площадки — только метки её публикаций. Доля — от всех переходов с метками, вместе с не связанными.">
         {!data.table.ok ? <Failed what="Площадки не прочитались" />
           : data.table.data.length === 0 ? <Empty>Опубликованных материалов ещё нет.</Empty>
             : <PlatformTable rows={data.table.data} />}
@@ -251,7 +260,7 @@ function Body({ data }: { data: Data }) {
                     {visits.data.pages.rows.map((p) => (
                       <li key={p.path}>
                         <div className="flex items-start justify-between gap-4">
-                          <a href={p.path} target="_blank" rel="noopener noreferrer" className="min-w-0 break-all font-semibold text-[var(--accent)] underline">{p.path}</a>
+                          <PagePath path={p.path} />
                           <span className="shrink-0 font-semibold tabular-nums">{num(p.visits)}</span>
                         </div>
                         <Meter value={p.visits} max={visits.data.pages.rows[0].visits} />
@@ -331,7 +340,8 @@ function Body({ data }: { data: Data }) {
   );
 }
 
-export default function Analytics() {
+/** version растёт, когда вкладку открыли снова: реестр за это время могли исправить. */
+export default function Analytics({ version = 0 }: { version?: number }) {
   const [days, setDays] = useState<AnalyticsDays>(30);
   const [platform, setPlatform] = useState('');
   const [data, setData] = useState<Data | null>(null);
@@ -353,7 +363,7 @@ export default function Analytics() {
     setData(res.data);
     if (res.data.platforms.length > 0) setPlatforms(res.data.platforms);
   }, [days, platform]);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { void load(); }, [load, version]);
 
   const options = useMemo(() => platforms.map((p) => ({ code: p.code, name: platformLabel(p.code, p.label) })).sort((a, b) => a.name.localeCompare(b.name, 'ru')), [platforms]);
   const range = data ? `${day(data.periods.current[0])} — ${day(data.periods.current[data.periods.current.length - 1])}` : '';

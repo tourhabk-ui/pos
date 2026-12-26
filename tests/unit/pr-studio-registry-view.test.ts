@@ -102,6 +102,17 @@ describe('PR-студия: «было → стало»', () => {
     expect(importChanges(rec, old, null).every((x) => x.manual)).toBe(true);
   });
 
+  it('имя площадки — исправление там, где его видно: у каталога и у площадки вне справочника', () => {
+    const fields = (line: string, label: string | null) => {
+      const r = parsePublicationsList(line).records[0];
+      const have: ImportValues = { ...importValues(r), platformLabel: label };
+      return importChanges(r, have, have).map((c) => c.field);
+    };
+    expect(fields('- **2026-12-24 | mcp.tc (каталог) | Опубликовано:** https://mcp.tc/x', null)).toEqual(['platformLabel']);
+    expect(fields('- **Новый Форум (EN)** — «Vedar» — https://novyi-forum.example/a/1', null)).toEqual(['platformLabel']);
+    expect(fields('- **VK Клипы** — «Клип» — https://vk.com/clip-1', null)).toEqual([]);
+  });
+
   it('пустое в списке записанного не стирает; заголовок-подмена снимается', () => {
     const bare = parsePublicationsList('- **Vava8 (zh)**: https://vava8.com/1').records[0];
     const have: ImportValues = { ...importValues(bare), title: 'Vava8 (zh)', date: '2026-12-01', utmSets: [SET], canonicalUrl: 'https://vedarai.ru/' };

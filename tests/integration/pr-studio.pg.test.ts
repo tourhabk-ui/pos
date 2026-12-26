@@ -293,7 +293,7 @@ withPg('PR-студия', () => {
       const TEXT = `${HABR}\n${DTF}`;
       const id: Record<string, number> = {};
       const row = async (name: string) => (await pool.query(
-        `SELECT title, platform, status, published_at, planned_at, utm_sets, source_key, import_snapshot FROM pr_publications WHERE id = $1`, [id[name]])).rows[0];
+        `SELECT title, platform, platform_label, status, published_at, planned_at, utm_sets, source_key, import_snapshot FROM pr_publications WHERE id = $1`, [id[name]])).rows[0];
 
       beforeAll(async () => {
         // Записи, какими их оставил первый импорт: площадка из строки целиком, заголовок обрезан, меток нет.
@@ -342,7 +342,7 @@ withPg('PR-студия', () => {
         const res = await r.applyImport(TEXT, [], [{ id: id.habr, fields: ['title', 'utmSets'] }, { id: id.dtf, fields: ['title', 'utmSets'] }, { id: 999_999, fields: ['title'] }]);
         expect(res).toEqual({ inserted: 0, updated: 1, existed: 0, skipped: 1, unknown: 1 });
         expect(await row('habr')).toMatchObject({
-          title: 'Агент бронирует туры — и ещё 19 инструментов', platform: 'habr_опубликовано', status: 'published', source_key: 'publications-list:old:habr',
+          title: 'Агент бронирует туры — и ещё 19 инструментов', platform: 'habr_опубликовано', platform_label: null, status: 'published', source_key: 'publications-list:old:habr',
           utm_sets: [{ source: 'habr', medium: 'article', campaign: 'studio-mcp' }],
         });
         expect(await row('dtf')).toEqual(dtf);
@@ -352,9 +352,21 @@ withPg('PR-студия', () => {
         const rest = (await r.previewImport(TEXT)).records[0];
         expect(rest.changes.map((c) => c.field)).toEqual(['platform', 'status']);
         await r.applyImport(TEXT, [rest.sourceKey], [{ id: id.habr, fields: ['platform', 'status'] }]);
-        expect(await row('habr')).toMatchObject({ platform: 'habr', status: 'moderation', published_at: null, planned_at: new Date('2026-12-25T12:00:00Z') });
+        expect(await row('habr')).toMatchObject({ platform: 'habr', platform_label: 'Хабр (песочница)', status: 'moderation', published_at: null, planned_at: new Date('2026-12-25T12:00:00Z') });
         expect((await r.previewImport(TEXT)).records[0].state).toBe('same');
         expect(await count()).toBe(before);
+      });
+
+      it('запись совпала во всём, кроме имени каталога, — имя предложено и пишется', async () => {
+        const r = await import('@/lib/pr-studio/registry-import');
+        const line = '- **2026-12-24 | mcp.tc (каталог) | Опубликовано:** https://mcp.tc/studio';
+        await r.applyImport(line, [(await r.previewImport(line)).records[0].sourceKey], []);
+        await pool.query(`UPDATE pr_publications SET platform_label = NULL, import_snapshot = import_snapshot - 'platformLabel' WHERE url = 'https://mcp.tc/studio'`);
+        const rec = (await r.previewImport(line)).records[0];
+        expect(rec.changes.map((c) => [c.field, c.manual])).toEqual([['platformLabel', false]]);
+        expect(await r.applyImport(line, [], [{ id: rec.id as number, fields: ['platformLabel'] }])).toMatchObject({ updated: 1 });
+        id.catalog = rec.id as number;
+        expect(await row('catalog')).toMatchObject({ platform: 'catalog', platform_label: 'mcp.tc (каталог)' });
       });
 
       it('поле, которое поправили после загрузки, следующая загрузка не трогает', async () => {

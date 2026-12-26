@@ -11,15 +11,18 @@
  *
  * Модуль без базы: его читает и экран.
  */
+import { platformLabel } from './platforms';
 import type { ImportedPublication, PrPublicationStatus } from './publications-import';
 import { utmKey, type UtmSet } from './utm-sets';
 
-export const IMPORT_FIELDS = ['title', 'platform', 'status', 'date', 'url', 'canonicalUrl', 'utmSets'] as const;
+export const IMPORT_FIELDS = ['title', 'platform', 'platformLabel', 'status', 'date', 'url', 'canonicalUrl', 'utmSets'] as const;
 export type ImportField = (typeof IMPORT_FIELDS)[number];
 
 export interface ImportValues {
   title: string | null;
   platform: string;
+  /** Как площадка названа в списке. */
+  platformLabel: string | null;
   status: string;
   date: string | null;
   url: string | null;
@@ -37,7 +40,7 @@ export interface FieldChange {
 
 export function importValues(r: ImportedPublication): ImportValues & { status: PrPublicationStatus } {
   return {
-    title: r.title, platform: r.platform, status: r.status, date: r.publishedDate,
+    title: r.title, platform: r.platform, platformLabel: r.platformLabel, status: r.status, date: r.publishedDate,
     url: r.url, canonicalUrl: r.canonicalUrl, utmSets: r.utmSets,
   };
 }
@@ -48,6 +51,13 @@ function same(a: unknown, b: unknown): boolean {
   return keys(a as UtmSet[]) === keys(b as UtmSet[]);
 }
 
+/**
+ * Имя площадки — отдельное исправление, только когда его видно на экране: у
+ * каталога и у площадки вне справочника. Меняется сама площадка — имя идёт с ней.
+ */
+const labelMatters = (now: ImportValues, next: ImportValues) => now.platform === next.platform
+  && (next.platform === 'catalog' || platformLabel(next.platform, now.platformLabel) !== platformLabel(next.platform, next.platformLabel));
+
 const empty = (v: unknown) => v === null || (Array.isArray(v) && v.length === 0);
 
 /** Отличия списка от записи. Пустой ответ — менять нечего. */
@@ -55,6 +65,7 @@ export function importChanges(record: ImportedPublication, current: ImportValues
   const next = importValues(record);
   return IMPORT_FIELDS.flatMap((field) => {
     if (same(current[field], next[field])) return [];
+    if (field === 'platformLabel' && !labelMatters(current, next)) return [];
     if (empty(next[field]) && field !== 'title') return [];
     return [{ field, from: current[field], to: next[field], manual: snapshot === null || !same(snapshot[field], current[field]) }];
   });

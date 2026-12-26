@@ -23,12 +23,12 @@ export interface ExistingPublication {
 }
 
 interface ExistingRow {
-  id: string; source_key: string | null; mark: string | null; title: string | null; platform: string; status: string;
+  id: string; source_key: string | null; mark: string | null; title: string | null; platform: string; platform_label: string | null; status: string;
   day: string | null; url: string | null; canonical_url: string | null; utm_sets: UtmSet[]; import_snapshot: Partial<ImportValues> | null;
 }
 
 const EXISTING_SQL = `
-  SELECT id::text AS id, source_key, split_part(notes, $3, 1) AS mark, title, platform, status,
+  SELECT id::text AS id, source_key, split_part(notes, $3, 1) AS mark, title, platform, platform_label, status,
          to_char(COALESCE(published_at, planned_at) AT TIME ZONE 'Asia/Kamchatka', 'YYYY-MM-DD') AS day,
          url, canonical_url, utm_sets, import_snapshot
     FROM pr_publications
@@ -61,7 +61,7 @@ export async function matchExisting(db: Db, records: readonly ImportedPublicatio
       taken.add(row.id);
       out.set(r.sourceKey, {
         id: Number(row.id), sourceKey: row.source_key, snapshot: row.import_snapshot,
-        current: { title: row.title, platform: row.platform, status: row.status, date: row.day, url: row.url, canonicalUrl: row.canonical_url, utmSets: row.utm_sets },
+        current: { title: row.title, platform: row.platform, platformLabel: row.platform_label, status: row.status, date: row.day, url: row.url, canonicalUrl: row.canonical_url, utmSets: row.utm_sets },
       });
     }
   };
@@ -185,10 +185,11 @@ export async function applyImport(text: string, sourceKeys: readonly string[], u
       const changes = importChanges(r, have.current, have.snapshot).filter((c) => picked.has(c.field) && !c.manual);
       if (changes.length === 0) { result.skipped += 1; continue; }
       const patch = Object.fromEntries(changes.map((c) => [c.field, c.to])) as Partial<ImportValues>;
+      if ('platform' in patch) patch.platformLabel = r.platformLabel;
       const next: ImportValues = { ...have.current, ...patch };
       const { published, planned } = dateColumns(next.status, next.date);
       await client.query(UPDATE_SQL, [
-        have.id, next.title, next.platform, r.platformLabel, next.status, published, planned,
+        have.id, next.title, next.platform, next.platformLabel, next.status, published, planned,
         next.url, next.canonicalUrl, JSON.stringify(next.utmSets), JSON.stringify({ ...have.snapshot, ...patch }),
         // Дату и статус не отмечали — записанное время остаётся как было.
         'status' in patch || 'date' in patch,
