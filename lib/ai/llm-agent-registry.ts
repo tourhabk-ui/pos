@@ -96,6 +96,8 @@ export const LLM_AGENTS: Readonly<Record<string, LlmAgentEntry>> = Object.freeze
   'kuzmich-places': gated('content_growth'),
   'memory-reflect': gated('content_growth'),
   'memory-contradiction': gated('content_growth'),
+  // Помощники редактора в админке: зовёт администратор кнопкой, туристу не отвечают.
+  'pr-studio': gated('content_growth'),
 
   'health': gated('probes'),
   'ai-models': gated('probes'),

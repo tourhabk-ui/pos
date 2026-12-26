@@ -306,14 +306,26 @@ describe('сторож: перечень id фонового контекста'
 });
 
 describe('сторож: где ставится фоновый контекст', () => {
-  it('вне кронов и скриптов — оценщик Кузьмича, прогон дайджеста разведчика и помощник пропуска при стопе', () => {
+  it('вне кронов и скриптов — оценщик Кузьмича, прогон дайджеста разведчика, помощник пропуска при стопе и PR-студия', () => {
     const outside = SOURCES.filter((f) => !f.startsWith('app/api/cron/') && !f.startsWith('scripts/') && f !== USAGE_CONTEXT)
       .filter((f) => /(withSpendAgent|runWithUsageTracking)\(/.test(readFileSync(join(ROOT, f), 'utf8')));
     expect(outside.sort(), 'новый вызов вне кронов: достижим ли он с пути туриста?').toEqual([
       'lib/agents/budget-stop-skip.ts',
       'lib/agents/managed/kuzmich-outcomes.ts',
       'lib/agents/scout-digest-run.ts',
+      // 27.12: помощники редактора. Кто их зовёт — тест ниже.
+      'lib/pr-studio/assist.ts',
     ]);
+  });
+
+  it('помощников PR-студии зовут только два роута администратора — с пути туриста они недостижимы', () => {
+    // Типы не в счёт: импорт типа модель не зовёт.
+    const importers = SOURCES.filter((f) => /import \{[^}]*\} from ['"](?:@\/lib\/pr-studio|\.)\/assist['"]/.test(readFileSync(join(ROOT, f), 'utf8')));
+    expect(importers.sort()).toEqual([
+      'app/api/admin/pr-studio/platform-adapter/route.ts',
+      'app/api/admin/pr-studio/viral-editor/route.ts',
+    ]);
+    for (const f of importers) expect(read(f), f).toMatch(/const auth = await requireAdmin\(req\);\s*if \(auth instanceof NextResponse\) return auth;/);
   });
 
   it('помощник пропуска при стопе зовут только три крона — с пути туриста он недостижим', () => {

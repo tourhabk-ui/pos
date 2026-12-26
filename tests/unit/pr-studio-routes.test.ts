@@ -20,7 +20,7 @@ vi.mock('@/lib/pr-studio/materials', async (orig) => ({
 }));
 vi.mock('@/lib/pr-studio/registry', () => ({ loadRegistry: h.registry, previewImport: h.preview, applyImport: h.apply }));
 vi.mock('@/lib/pr-studio/facts', () => ({ buildFacts: h.facts, searchCards: h.cards, FACTS_MAX_CARDS: 8 }));
-vi.mock('@/lib/pr-studio/assist', () => ({ runViralEditor: h.viral, runPlatformAdapter: h.adapt }));
+vi.mock('@/lib/pr-studio/assist', () => ({ runViralEditor: h.viral, runPlatformAdapter: h.adapt, VIRAL_FACTS_MAX: 20_000, ADAPT_TEXT_MAX: 30_000 }));
 vi.mock('@/lib/db-pool', () => ({ pool: { query: vi.fn(() => { throw new Error('база не должна вызываться'); }) } }));
 
 import * as materials from '@/app/api/admin/pr-studio/materials/route';
@@ -156,7 +156,7 @@ describe('факты и карточки', () => {
 describe('помощники', () => {
   const FACTS = 'Факты из базы Ведара: тур, цена 15 000 ₽.';
 
-  it('три отказа — три разных ответа; текст при отказе не меняется', async () => {
+  it('каждый отказ — свой ответ; текст при отказе не меняется', async () => {
     h.viral.mockResolvedValue({ state: 'budget_stopped' });
     const budget = await viral.POST(req('/x', { facts: FACTS, platform: 'dzen' }));
     expect(budget.status).toBe(429);
@@ -167,8 +167,25 @@ describe('помощники', () => {
     const rejected = await viral.POST(req('/x', { facts: FACTS, platform: 'dzen' }));
     expect(rejected.status).toBe(422);
     expect((await rejected.json()).reasons).toEqual(['в ответе цена, которой нет в исходном тексте: 12000']);
+    h.viral.mockResolvedValue({ state: 'has_contacts' });
+    const contacts = await viral.POST(req('/x', { facts: FACTS, platform: 'dzen' }));
+    expect(contacts.status).toBe(422);
+    expect((await contacts.json()).error).toContain('телефон или почта');
     expect((await viral.POST(req('/x', { facts: 'мало', platform: 'dzen' }))).status).toBe(400);
-    expect(h.viral).toHaveBeenCalledTimes(3);
+    expect(h.viral).toHaveBeenCalledTimes(4);
+  });
+
+  it('заход: список запрещённых туров читается до модели и уходит помощнику; не прочитался — модель не зовётся (ревью #4667)', async () => {
+    h.viral.mockReset();
+    h.viral.mockResolvedValue({ state: 'ok', draft: { title: 'т', lead: 'л', checklist: [], mistakes: [], question: '' }, lint: { ok: true, blocking: [], warnings: [] }, style: [] });
+    expect((await viral.POST(req('/x', { facts: FACTS, platform: 'dzen' }))).status).toBe(200);
+    expect(h.viral).toHaveBeenCalledWith(expect.objectContaining({ platform: 'dzen', forbiddenTourSlugs: ['zapret'] }));
+
+    h.viral.mockClear();
+    h.lintCtx.mockRejectedValueOnce(new Error('база не ответила'));
+    const failed = await viral.POST(req('/x', { facts: FACTS, platform: 'dzen' }));
+    expect(failed.status).toBe(500);
+    expect(h.viral).not.toHaveBeenCalled();
   });
 
   it('адаптация: список запрещённых туров читается до модели; не прочитался — модель не зовётся', async () => {

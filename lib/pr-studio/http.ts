@@ -13,5 +13,8 @@ export function assistFailure(f: AssistFailure, extra: Record<string, unknown> =
     return fail('Суточный предел расхода на модели исчерпан. Помощник заработает завтра; текст можно править вручную.', 429, extra);
   }
   if (f.state === 'unavailable') return fail('Модель не ответила. Попробуйте ещё раз позже; текст не изменён.', 503, extra);
+  if (f.state === 'has_contacts') {
+    return fail('В тексте телефон или почта. Модели зарубежные, контакты к ним не отправляем: уберите их и нажмите ещё раз.', 422, extra);
+  }
   return fail('Ответ модели не принят: она изменила факты. Текст не изменён.', 422, { reasons: f.reasons, ...extra });
 }

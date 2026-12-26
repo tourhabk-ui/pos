@@ -130,11 +130,12 @@ function collect(
  * Предложения текста с их смещением. Точка кончает предложение, только когда
  * за ней пробел или конец текста: точка в «vedarai.ru» и в «4.5» его не рвёт,
  * иначе «сейчас» и дата по разные стороны адреса оказывались в разных
- * предложениях (ревью #4645).
+ * предложениях (ревью #4645). Закрывающая кавычка или скобка после точки
+ * («…в июле.» Потом…) конца предложения не отменяет (ревью #4667).
  */
 function sentences(text: string): Array<{ text: string; index: number }> {
   const out: Array<{ text: string; index: number }> = [];
-  const re = /[.!?]+(?=\s|$)|\n+/gu;
+  const re = /[.!?]+(?=["»”’')\]]*(?:\s|$))|\n+/gu;
   let start = 0;
   let m: RegExpExecArray | null;
   const push = (end: number) => {
@@ -147,13 +148,29 @@ function sentences(text: string): Array<{ text: string; index: number }> {
   return out;
 }
 
+/**
+ * Адреса текста с раскрытым %-кодом: сайт раскрывает его сам, и
+ * «/tours/zapret%2Dtur» открывает тот же тур, что «/tours/zapret-tur»
+ * (ревью #4667). Раскрываются только знаки ASCII — битый код не роняет проверку;
+ * повтор снимает двойное кодирование «%252D».
+ */
+function decodedAddresses(text: string): string {
+  let out = text;
+  for (let i = 0; i < 4 && /%[0-7][0-9a-f]/iu.test(out); i += 1) {
+    out = out.replace(/%([0-7][0-9a-f])/giu, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+  }
+  return out;
+}
+
 export interface FoundUrl {
   /** Адрес для разбора: у записанного без схемы спереди поставлено https://. */
   url: string;
   index: number;
   markdown: boolean;
-  /** Адрес записан без http(s):// — «vedarai.ru/…». Площадка сама сделает его ссылкой. */
+  /** Адрес записан без http(s):// — «vedarai.ru/…» или «//vedarai.ru/…». Площадка сама сделает его ссылкой. */
   bare: boolean;
+  /** Сколько знаков адрес занимает в самом тексте. */
+  length: number;
 }
 
 /**
@@ -162,7 +179,7 @@ export interface FoundUrl {
  */
 export function findUrls(text: string): FoundUrl[] {
   const out: FoundUrl[] = [];
-  const re = /https?:\/\/[^\s<>"'«»]+|(?<![\p{L}\p{N}@._/-])(?:www\.)?vedarai\.ru(?![\p{L}\p{N}.-]*[\p{L}\p{N}])(?:[/?#][^\s<>"'«»]*)?/giu;
+  const re = /https?:\/\/[^\s<>"'«»]+|(?<![\p{L}\p{N}@._/-])(?:\/\/)?(?:www\.)?vedarai\.ru(?![\p{L}\p{N}.-]*[\p{L}\p{N}])(?:[/?#][^\s<>"'«»]*)?/giu;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text)) !== null) {
     // Знаки конца предложения и разметки (выделение, скобка ссылки) — не часть адреса.
@@ -172,7 +189,7 @@ export function findUrls(text: string): FoundUrl[] {
     while (url.endsWith(')') && (url.split('(').length < url.split(')').length)) url = trim(url.slice(0, -1));
     const bare = !/^https?:\/\//iu.test(url);
     const before = text.slice(Math.max(0, m.index - 2), m.index);
-    out.push({ url: bare ? `https://${url}` : url, index: m.index, markdown: before === '](', bare });
+    out.push({ url: bare ? `https://${url.replace(/^\/\//u, '')}` : url, index: m.index, markdown: before === '](', bare, length: url.length });
   }
   return out;
 }
@@ -245,7 +262,7 @@ export const PR_LINTER_RULES: readonly PrLinterRule[] = [
     severity: 'blocking',
     description: 'Ссылки на репозитории GitHub',
     check: (c) => collect('github-repo-links', 'blocking', 'Ссылка на репозиторий GitHub запрещена в публикациях',
-      c.text, /(?<![\p{L}\p{N}@._/-])(?:https?:\/\/)?(?:www\.)?(?:github\.com\/[^\s<>"'«»)\]]+|raw\.githubusercontent\.com\/[^\s<>"'«»)\]]+|[a-z0-9-]+\.github\.io(?:\/[^\s<>"'«»)\]]*)?)/giu),
+      c.text, /(?<![\p{L}\p{N}@._/-])(?:(?:https?:)?\/\/)?(?:(?:[a-z0-9-]+\.)*github\.com\/[^\s<>"'«»)\]]+|raw\.githubusercontent\.com\/[^\s<>"'«»)\]]+|[a-z0-9-]+\.github\.io(?:\/[^\s<>"'«»)\]]*)?)/giu),
   },
   {
     id: 'mcp-tool-count',
@@ -291,20 +308,21 @@ export const PR_LINTER_RULES: readonly PrLinterRule[] = [
       const tours = PR_FORBIDDEN_TOUR_IDS.join('|');
       const services = PR_FORBIDDEN_SERVICE_IDS.join('|');
       const slugs = c.forbiddenTourSlugs.filter((x) => x.trim().length > 0);
+      const links = decodedAddresses(c.text);
       return [
         ...collect('forbidden-tour-ids', 'blocking', 'Упоминание запрещённого тура',
           c.text, rx(`(?:${WB_L}(?:ID|ид)|№|#)\\s*[:№#-]?\\s*(?:${tours})(?![0-9])`, 'giu')),
         ...collect('forbidden-tour-ids', 'blocking', 'Ссылка на запрещённый тур',
-          c.text, rx(`/(?:catalog/)?tours/(?:${tours})(?![0-9])|/api/tours/(?:${tours})(?![0-9])|[?&]tour(?:_id|Id)?=(?:${tours})(?![0-9])`)),
+          links, rx(`/(?:catalog/)?tours/0*(?:${tours})(?![0-9])|/api/tours/0*(?:${tours})(?![0-9])|[?&]tour(?:_id|Id)?=0*(?:${tours})(?![0-9])`)),
         ...collect('forbidden-tour-ids', 'blocking', 'Упоминание запрещённого тура',
           c.text, rx(`${WB_L}тур\\p{L}*\\s+(?:${tours})(?![0-9])`)),
         ...collect('forbidden-tour-ids', 'blocking', 'Упоминание запрещённого сервиса',
           c.text, rx(`${WB_L}(?:сервис\\p{L}*|услуг\\p{L}*|service)\\s*(?:ID|ид|№|#)?\\s*[:№#-]?\\s*(?:${services})(?![0-9])`)),
         ...collect('forbidden-tour-ids', 'blocking', 'Ссылка на запрещённый сервис',
-          c.text, rx(`/services/(?:${services})(?![0-9])`)),
+          links, rx(`/services/0*(?:${services})(?![0-9])`)),
         ...(slugs.length
           ? collect('forbidden-tour-ids', 'blocking', 'Ссылка на запрещённый тур',
-            c.text, rx(`/tours/(?:${slugs.map(escapeRx).join('|')})(?![${L}0-9_-])`))
+            links, rx(`/tours/(?:${slugs.map(escapeRx).join('|')})(?![${L}0-9_-])`))
           : []),
       ];
     },
@@ -337,7 +355,16 @@ export const PR_LINTER_RULES: readonly PrLinterRule[] = [
           if (y >= c.year) continue;
           const around = body.slice(Math.max(0, ym.index - 30), ym.index + 10);
           // Январь и февраль: «декабрь прошлого года» — та же зима, что идёт сейчас.
-          if (c.month <= 2 && y === c.year - 1 && rx(`${WB_L}(?:${MONTHS[0].re}|${SEASON_WORDS[0].re})${WB_R}`).test(around)) continue;
+          // Год обязан стоять сразу за словом «декабрь» или открывать запись
+          // «зима 2026/27»: слово «зима» где-то рядом прошлый сезон не оправдывает
+          // (ревью #4667).
+          if (c.month <= 2 && y === c.year - 1) {
+            const before = body.slice(Math.max(0, ym.index - 24), ym.index);
+            const after = body.slice(ym.index + 4, ym.index + 12);
+            const ofDecember = rx(`${WB_L}(?:${MONTHS[0].re})\\s+$`).test(before);
+            const winterSpan = rx(`${WB_L}(?:${SEASON_WORDS[0].re})\\s+$`).test(before) && /^\s*[/–—-]\s*(?:20)?\d{2}(?!\d)/u.test(after);
+            if (ofDecember || winterSpan) continue;
+          }
           const seasonal = [...SEASON_WORDS, ...MONTHS].some((w) => rx(`${WB_L}(?:${w.re})${WB_R}`).test(around))
             || rx(`${WB_L}сезон\\p{L}*${WB_R}`).test(around);
           if (seasonal || current) {
@@ -425,7 +452,15 @@ export const PR_LINTER_RULES: readonly PrLinterRule[] = [
       // Статье на самом сайте короткой мало: там Ведар обязан назвать себя
       // информационной системой, не туроператором и не турагентом (ревью #4645).
       const external = c.platform !== 'articles';
-      if (external && (SHORT_DISCLAIMER_NOT_BOOKING.test(t) || SHORT_DISCLAIMER_NO_PAYMENT.test(t) || SHORT_DISCLAIMER_EN.test(t))) return [];
+      // Оговорка — на языке площадки: русскому посту на Дзене английская ничего
+      // читателю не говорит, посту на dev.to — русская (ревью #4667).
+      if (c.platform === 'devto') {
+        return SHORT_DISCLAIMER_EN.test(t) ? [] : [{
+          ruleId: 'required-disclaimer', severity: 'blocking',
+          message: 'Нет обязательной оговорки на английском: «A request is not a booking: Vedar takes no payment, the partner confirms.»',
+        }];
+      }
+      if (external && (SHORT_DISCLAIMER_NOT_BOOKING.test(t) || SHORT_DISCLAIMER_NO_PAYMENT.test(t))) return [];
       const missing: string[] = [];
       if (!/информационн\p{L}*\s+систем/iu.test(t)) missing.push('«информационная система»');
       if (!/не\s+(?:является\s+)?туроператор/iu.test(t)) missing.push('«не туроператор»');
@@ -436,7 +471,8 @@ export const PR_LINTER_RULES: readonly PrLinterRule[] = [
       if (missing.length === 0) return [];
       return [{
         ruleId: 'required-disclaimer', severity: 'blocking',
-        message: `Нет обязательной оговорки или её части: ${missing.join(', ')}`,
+        message: `Нет обязательной оговорки или её части: ${missing.join(', ')}`
+          + (external && c.platform ? '. Хватит и короткой: «Заявка — не бронь: Ведар не берёт оплату, подтверждает партнёр.»' : ''),
       }];
     },
   },

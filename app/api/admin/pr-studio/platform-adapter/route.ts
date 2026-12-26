@@ -6,7 +6,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { requireAdmin } from '@/lib/auth/middleware';
-import { runPlatformAdapter } from '@/lib/pr-studio/assist';
+import { ADAPT_TEXT_MAX, runPlatformAdapter } from '@/lib/pr-studio/assist';
 import { assistFailure, fail, reason } from '@/lib/pr-studio/http';
 import { loadLintContext } from '@/lib/pr-studio/materials';
 import { PR_PLATFORMS } from '@/lib/pr-studio/platforms';
@@ -14,7 +14,7 @@ import { PR_PLATFORMS } from '@/lib/pr-studio/platforms';
 export const dynamic = 'force-dynamic';
 
 const Body = z.object({
-  text: z.string().trim().min(20, 'Текст короче 20 знаков').max(30_000, 'Текст длиннее 30 000 знаков'),
+  text: z.string().trim().min(20, 'Текст короче 20 знаков').max(ADAPT_TEXT_MAX, 'Текст длиннее 30 000 знаков'),
   platform: z.enum(PR_PLATFORMS, { message: 'Неизвестная площадка' }),
   campaign: z.string().trim().max(80).optional(),
   is_partner_material: z.boolean().default(false),

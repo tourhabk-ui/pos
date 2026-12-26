@@ -293,9 +293,58 @@ describe('PR-студия: замечания ревью #4645', () => {
     expect(lintPrMaterial({ text: 'Winter fishing. Booking is instant.', now: NOW, platform: 'devto' }).blocking.map((v) => v.ruleId)).toContain('required-disclaimer');
   });
 
+  it('точка перед закрывающей кавычкой или скобкой кончает предложение (ревью #4667)', () => {
+    const june = new Date('2026-06-15T00:00:00Z');
+    const ids = (text: string) => lintPrMaterial({ text: text + DISCLAIMER, now: june }).blocking.map((v) => v.ruleId);
+    const glued = ids('Гид сказал: «Сейчас идём на вулкан.» Зимой, в январе, маршрут другой.');
+    const spaced = ids('Гид сказал: «Сейчас идём на вулкан». Зимой, в январе, маршрут другой.');
+    expect(glued).toEqual(spaced);
+    expect(ids('Сейчас открыт сезон (лето.) В январе маршрут другой.')).toEqual(ids('Сейчас открыт сезон (лето). В январе маршрут другой.'));
+  });
+
+  it('ссылка на поддомен github.com тоже запрещена (ревью #4667)', () => {
+    for (const text of ['Заметка: https://gist.github.com/user/abc123', 'Заметка: gist.github.com/user/abc123', 'https://docs.github.com/en/pages']) {
+      expect(blockingIds(text), text).toContain('github-repo-links');
+    }
+    expect(blockingIds('Пишем про mygithub.community без ссылок.')).not.toContain('github-repo-links');
+  });
+
+  it('запрещённый тур ловится и в адресе с %-кодом, двойным кодом и ведущим нулём (ревью #4667)', () => {
+    const ids = (path: string) => lintPrMaterial({ text: `Тур: https://vedarai.ru${path}`, now: NOW, platform: 'dzen', forbiddenTourSlugs: ['zapret-tur'] }).blocking.map((v) => v.ruleId);
+    for (const path of ['/catalog/tours/zapret%2Dtur', '/catalog/tours/%7Aapret-tur', '/catalog/tours/zapret%252Dtur', '/catalog/tours/%34%32', '/catalog/tours/042']) {
+      expect(ids(path), path).toContain('forbidden-tour-ids');
+    }
+    expect(ids('/catalog/tours/drugoj%2Dtur')).not.toContain('forbidden-tour-ids');
+    expect(ids('/places/%D0%BC%D1%8B%D1%81%')).not.toContain('forbidden-tour-ids');
+  });
+
+  it('адрес, начатый с «//», — та же ссылка (ревью #4667)', () => {
+    expect(findUrls('Смотрите [подробнее](//vedarai.ru/fish).')).toMatchObject([{ url: 'https://vedarai.ru/fish', bare: true, markdown: true, length: '//vedarai.ru/fish'.length }]);
+    expect(blockingIds('[подробнее](//vedarai.ru/fish)', { platform: 'dzen' })).toContain('vedar-link-utm');
+    for (const text of ['[код](//github.com/org/repo)', '[код](//raw.githubusercontent.com/a/b/x.md)']) expect(blockingIds(text), text).toContain('github-repo-links');
+  });
+
+  it('посту на dev.to русской оговорки мало (ревью #4667)', () => {
+    const ru = 'Winter fishing. Заявка — не бронь: Ведар не берёт оплату, подтверждает партнёр.';
+    expect(lintPrMaterial({ text: ru, now: NOW, platform: 'devto' }).blocking.find((v) => v.ruleId === 'required-disclaimer')?.message).toContain('на английском');
+  });
+
+  it('английская оговорка засчитывается только англоязычной площадке (ревью #4667)', () => {
+    const text = 'Winter fishing in Kamchatka. A request is not a booking: Vedar takes no payment, the partner confirms.';
+    for (const platform of ['dzen', 'max', 'vc', 'habr'] as const) {
+      expect(lintPrMaterial({ text, now: NOW, platform }).blocking.map((v) => v.ruleId), platform).toContain('required-disclaimer');
+    }
+    expect(lintPrMaterial({ text, now: NOW, platform: 'devto' }).blocking.map((v) => v.ruleId)).not.toContain('required-disclaimer');
+  });
+
   it('в январе декабрь прошлого года — та же зима; прошлое лето по-прежнему прошлое', () => {
     const jan = new Date('2027-01-15T00:00:00Z');
-    expect(lintPrMaterial({ text: 'Сейчас идёт зима 2026 года, декабрь 2026 выдался снежным.' + DISCLAIMER, now: jan }).blocking.map((v) => v.ruleId)).not.toContain('out-of-season-dates');
+    const ids = (text: string) => lintPrMaterial({ text: text + DISCLAIMER, now: jan }).blocking.map((v) => v.ruleId);
+    expect(ids('Сейчас идёт зима 2026/27, декабрь 2026 выдался снежным.')).not.toContain('out-of-season-dates');
+    expect(ids('В декабре 2026 года лёд встал рано.')).not.toContain('out-of-season-dates');
+    // Слово «зима» рядом год не оправдывает: год должен принадлежать декабрю (ревью #4667).
+    expect(ids('Зимой актуален сезон 2026 года.')).toContain('out-of-season-dates');
+    expect(ids('Сейчас идёт зима 2026 года.')).toContain('out-of-season-dates');
     expect(lintPrMaterial({ text: 'Сезон 2026 года открыт.' + DISCLAIMER, now: jan }).blocking.map((v) => v.ruleId)).toContain('out-of-season-dates');
     expect(lintPrMaterial({ text: 'Декабрь 2025 года актуален.' + DISCLAIMER, now: jan }).blocking.map((v) => v.ruleId)).toContain('out-of-season-dates');
   });

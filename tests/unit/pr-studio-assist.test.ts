@@ -29,6 +29,15 @@ describe('проверки кода над ответом модели', () => {
     expect(pricesIn('15 000 человек и 2026 год')).toEqual([]);
   });
 
+  it('цена по-английски читается той же цифрой: смена цены на dev.to не проходит (ревью #4667)', () => {
+    expect(pricesIn('15,000 RUB, 4500 rubles and 300 rub per person')).toEqual(['15000', '4500', '300']);
+    expect(pricesIn('about 15k RUB or 15 thousand rubles')).toEqual(['15 (сокращённо)', '15 (сокращённо)']);
+    expect(pricesIn('1,5 тыс. ₽')).toEqual(['1,5 (сокращённо)']);
+    expect(pricesIn('the Rubicon and 15 rubrics')).toEqual([]);
+    expect(inventedFacts(FACTS, 'The tour costs 15,000 RUB per person.')).toEqual([]);
+    expect(inventedFacts(FACTS, 'The tour costs 14,000 rubles per person.')[0]).toContain('14000');
+  });
+
   it('цена и ссылка не из входа названы; свои — нет', () => {
     expect(inventedFacts(FACTS, 'Цена 15 000 ₽, подробнее https://vedarai.ru/catalog/tours/rybalka')).toEqual([]);
     expect(inventedFacts(FACTS, 'Цена 14 000 ₽')[0]).toContain('14000');
@@ -97,6 +106,62 @@ describe('заход материала', () => {
   });
 });
 
+describe('модель видит весь вход (ревью #4667)', () => {
+  it('факты уходят модели целиком: хвост за двенадцатой тысячей знаков не обрезан', async () => {
+    const tail = 'Цена второго тура: 7 700 ₽ за человека';
+    const facts = `${FACTS}\n${'Описание места. '.repeat(900)}\n${tail}`;
+    expect(facts.length).toBeGreaterThan(12_000);
+    model.answer.mockResolvedValue(json({}));
+    await runViralEditor({ facts, platform: 'dzen', now: NOW });
+    expect(model.answer.mock.calls[0][0][1].content).toContain(tail);
+  });
+
+  it('текст под площадку уходит целиком: конец длинного текста не срезан', async () => {
+    const tail = 'Последний абзац без ссылок.';
+    const text = `${'Абзац текста материала. '.repeat(1300)}${tail}`;
+    expect(text.length).toBeGreaterThan(30_000);
+    model.answer.mockResolvedValue('Короткий ответ.');
+    await runPlatformAdapter({ text, platform: 'dzen', campaign: 'zima', now: NOW });
+    expect(model.answer.mock.calls[0][0][1].content).toContain(tail);
+  });
+
+  it('заход со ссылкой на запрещённый тур по названию страницы — нарушение в линтере', async () => {
+    const facts = `${FACTS}\nСсылка: https://vedarai.ru/catalog/tours/zapretnyj`;
+    model.answer.mockResolvedValue(json({ lead: 'Тур идёт по реке. Подробнее: https://vedarai.ru/catalog/tours/zapretnyj' }));
+    const withList = await runViralEditor({ facts, platform: 'articles', forbiddenTourSlugs: ['zapretnyj'], now: NOW });
+    expect(withList.state === 'ok' && withList.lint.blocking.map((v) => v.ruleId)).toContain('forbidden-tour-ids');
+  });
+});
+
+describe('контакты и имена не уходят модели (ревью #4667)', () => {
+  it('имя автора снимка в заход не передаётся, остальные факты — целиком', async () => {
+    const facts = `${FACTS}\nСнимки:\n  https://vedarai.ru/api/images/x?v=1790000000 — Фото: Иван Примеров\n  https://vedarai.ru/y.jpg — автор снимка не записан\nСнимки: ещё у 2 кадров нет согласия\n\nМесто: Мыс Маячный`;
+    model.answer.mockResolvedValue(json({}));
+    expect((await runViralEditor({ facts, platform: 'dzen', now: NOW })).state).toBe('ok');
+    const sent = model.answer.mock.calls[0][0][1].content;
+    expect(sent).not.toContain('Примеров');
+    expect(sent).not.toContain('Снимки');
+    expect(sent).toContain('Цена: 15 000 ₽ за человека');
+    expect(sent).toContain('Место: Мыс Маячный');
+  });
+
+  it('телефон или почта во входе — отказ до вызова модели', async () => {
+    for (const contact of ['+7 900 000-00-01', 'guide@example.test']) {
+      expect((await runViralEditor({ facts: `${FACTS}\nЗвонить: ${contact}`, platform: 'dzen', now: NOW })).state, contact).toBe('has_contacts');
+      expect((await runViralEditor({ facts: FACTS, topic: contact, platform: 'dzen', now: NOW })).state, contact).toBe('has_contacts');
+      expect((await runPlatformAdapter({ text: `Пост о рыбалке. Звонить: ${contact}`, platform: 'dzen', now: NOW })).state, contact).toBe('has_contacts');
+    }
+    expect(model.answer).not.toHaveBeenCalled();
+  });
+
+  it('даты, цены и адрес снимка с отметкой времени за телефон не принимаются', async () => {
+    model.answer.mockResolvedValue(null);
+    const text = 'Сезон с 01.12.2026 по 31.03.2027, цена 15 000 ₽, проверено 27.12.2026 01:20.\nСнимок: https://vedarai.ru/api/images/route/0b0b0b0b-1111-4222-8333-444455556666?v=1790000000';
+    expect((await runPlatformAdapter({ text, platform: 'dzen', now: NOW })).state).toBe('unavailable');
+    expect(model.answer).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('текст под площадку', () => {
   const TEXT = 'Зимняя рыбалка на Быстрой: 15 000 ₽ за человека. Подробнее: https://vedarai.ru/catalog/tours/rybalka и vedarai.ru/safety.';
   const DZEN_TOUR = 'https://vedarai.ru/catalog/tours/rybalka?utm_source=dzen&utm_medium=article&utm_campaign=zima';
@@ -110,6 +175,11 @@ describe('текст под площадку', () => {
     expect(prepareLinks('Чужой сайт https://example.com/a', 'dzen', 'zima')).toBe('Чужой сайт https://example.com/a');
     expect(prepareLinks(TEXT, 'max', 'zima')).toContain('utm_source=max&utm_medium=social&utm_campaign=zima');
     expect(prepareLinks(TEXT, 'iaiforum', 'zima')).toContain('utm_medium=forum');
+  });
+
+  it('адрес, начатый с «//», заменяется целиком', () => {
+    expect(prepareLinks('[рыбалка](//vedarai.ru/fish) и дальше', 'dzen', 'zima'))
+      .toBe('[рыбалка](https://vedarai.ru/fish?utm_source=dzen&utm_medium=article&utm_campaign=zima) и дальше');
   });
 
   it('модель получает текст уже с метками; оговорку дописывает код; линтер чист', async () => {
