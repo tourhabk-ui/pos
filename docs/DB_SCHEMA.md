@@ -1,6 +1,6 @@
 # Схема базы данных Ведара
 
-> Снято 2026-12-26 с настоящего PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5): baseline прода (`lib/database/baseline/schema-baseline.sql`, снимок 2026-08-15) + миграции новее него, накатанные штатным раннером. Последняя миграция в снимке: `1586_pr_materials_links.sql`.
+> Снято 2026-12-26 с настоящего PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5): baseline прода (`lib/database/baseline/schema-baseline.sql`, снимок 2026-08-15) + миграции новее него, накатанные штатным раннером. Последняя миграция в снимке: `1593_pr_publications_update_mode.sql`.
 > Файл порождён `scripts/gen-db-schema.ts` (`npm run db:schema-doc`); править руками бессмысленно — следующий прогон перепишет.
 > Что здесь НЕ учтено: дрейф прода после baseline, не отражённый миграциями. Судья дрейфа — `GET /api/cron/schema-drift` на проде (`lib/db/schema-drift.ts`). Значений данных в файле нет — только имена и типы.
 
@@ -8,7 +8,7 @@
 |---|---:|
 | Таблиц | 359 |
 | Представлений (VIEW) | 13 |
-| Колонок | 4610 |
+| Колонок | 4613 |
 | Внешних ключей | 421 |
 | Таблиц без единого FK в обе стороны | 99 |
 
@@ -1662,9 +1662,9 @@ B2B-агенты, продающие туры за комиссию. Не пут
 
 `id bigint!=` `slug text!` `title text!` `lead text` `blocks_json jsonb!=` `body_text text!=` `article_id uuid` `target_platform text!=` `status text!=` `lint_result jsonb!` `reviewer_comment text` `approved_by text` `approved_at timestamptz` `created_at timestamptz!=` `updated_at timestamptz!=` `is_partner_material boolean!=` `linked_tour_ids int8[]!=` `linked_place_ids text[]!=`
 
-**pr_publications** · 17 кол. · PK id · material_id → pr_materials.id · индексов 4
+**pr_publications** · 20 кол. · PK id · material_id → pr_materials.id · индексов 4
 
-`id bigint!=` `material_id bigint` `title text!` `platform text!` `status text!=` `planned_at timestamptz` `published_at timestamptz` `url text` `canonical_url text` `utm_source text` `utm_medium text` `utm_campaign text` `approved_by text` `notes text` `source_key text` `created_at timestamptz!=` `updated_at timestamptz!=`
+`id bigint!=` `material_id bigint` `title text` `platform text!` `status text!=` `planned_at timestamptz` `published_at timestamptz` `url text` `canonical_url text` `utm_source text` `utm_medium text` `utm_campaign text` `approved_by text` `notes text` `source_key text` `created_at timestamptz!=` `updated_at timestamptz!=` `utm_sets jsonb!=` `platform_label text` `import_snapshot jsonb`
 
 **rental_car_busy** · 7 кол. · PK offer_id, day · lead_id → leads.id, offer_id → car_rental_offers.id · индексов 1
 
