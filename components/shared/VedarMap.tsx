@@ -1428,7 +1428,15 @@ export default function VedarMap({
     if (baseLayer === 'scheme') {
       hideSatellite();
       setTerrainVisibility(false);
-      return;
+      const keepHidden = () => {
+        if (baseLayerRef.current === 'scheme') setTerrainVisibility(false);
+      };
+      map.on('moveend', keepHidden);
+      map.on('sourcedata', keepHidden);
+      return () => {
+        map.off('moveend', keepHidden);
+        map.off('sourcedata', keepHidden);
+      };
     }
 
     // baseLayer === 'satellite'
@@ -1510,11 +1518,19 @@ export default function VedarMap({
       if (!satLoaded && satErrors > 0) failSatellite();
     }, 9000);
 
+    const keepSatClean = () => {
+      if (baseLayerRef.current === 'satellite') setTerrainVisibility(false);
+    };
+    map.on('moveend', keepSatClean);
+    map.on('sourcedata', keepSatClean);
+
     return () => {
       cancelled = true;
       clearTimeout(timeout);
       map.off('error', onError as never);
       map.off('data', onData as never);
+      map.off('moveend', keepSatClean);
+      map.off('sourcedata', keepSatClean);
     };
   }, [ready, baseLayer]);
 

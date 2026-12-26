@@ -155,6 +155,7 @@ interface LeafletMapProps {
   onSatelliteError?: (message: string) => void;
   /** Землетрясения поверх карты (/map v2, PR 3). */
   quakes?: Array<{ id: string; lat: number; lng: number; mag?: number; magnitude?: number; place?: string }>;
+  onQuakeClick?: (quake: never) => void;
   /** МЧС-закрытия поверх карты (/map v2, PR 3). */
   closurePoints?: MapOverlayPoint[];
   /** Топ-16 МЧС поверх карты (/map v2, PR 3). */
@@ -264,6 +265,7 @@ export default function LeafletMap({
   baseLayer,
   onSatelliteError,
   quakes,
+  onQuakeClick,
   closurePoints,
   top16Points,
 }: LeafletMapProps) {
@@ -271,6 +273,8 @@ export default function LeafletMap({
   baseLayerRef.current = baseLayer;
   const onSatelliteErrorRef = useRef(onSatelliteError);
   onSatelliteErrorRef.current = onSatelliteError;
+  const onQuakeClickRef = useRef(onQuakeClick);
+  onQuakeClickRef.current = onQuakeClick;
   const tileLayerRef = useRef<unknown>(null);
   const overlaysDrawnRef = useRef<Array<{ remove: () => void }>>([]);
   const clusterVariantRef = useRef(clusterVariant);
@@ -1260,10 +1264,14 @@ export default function LeafletMap({
       | { remove: () => void; on: (ev: string, cb: () => void) => void }
       | null;
 
-    const swapTo = (url: string, opts: { maxZoom: number; attributionHtml: string; isSatellite?: boolean }) => {
-      try { currentLayer?.remove(); } catch { /* ignore */ }
+    const swapTo = (
+      url: string,
+      opts: { maxZoom: number; maxNativeZoom?: number; attributionHtml: string; isSatellite?: boolean; fallbackUrl?: string },
+    ) => {
+      try { (tileLayerRef.current as { remove?: () => void } | null)?.remove?.(); } catch { /* ignore */ }
       const nextLayer = L.tileLayer(url, {
         maxZoom: opts.maxZoom,
+        ...(opts.maxNativeZoom ? { maxNativeZoom: opts.maxNativeZoom } : {}),
         attribution: attribution !== false ? opts.attributionHtml : '',
       }).addTo(map);
       tileLayerRef.current = nextLayer;
@@ -1278,8 +1286,19 @@ export default function LeafletMap({
             swapTo(RELIEF_TILE_URL, {
               maxZoom: 17,
               attributionHtml: baseLayerLeafletAttributionHtml('relief'),
+              fallbackUrl: SCHEME_TILE_URL,
             });
             onSatelliteErrorRef.current?.('Спутниковые снимки не загрузились — возвращена рабочая основа.');
+          }
+        });
+      } else if (opts.fallbackUrl) {
+        let errors = 0;
+        let switched = false;
+        nextLayer.on('tileerror', () => {
+          errors += 1;
+          if (!switched && errors >= 4 && opts.fallbackUrl) {
+            switched = true;
+            nextLayer.setUrl(opts.fallbackUrl);
           }
         });
       }
@@ -1291,7 +1310,8 @@ export default function LeafletMap({
         return;
       }
       swapTo(SATELLITE_TILE_URL, {
-        maxZoom: SATELLITE_MAX_ZOOM,
+        maxZoom: 17,
+        maxNativeZoom: SATELLITE_MAX_ZOOM,
         attributionHtml: baseLayerLeafletAttributionHtml('satellite'),
         isSatellite: true,
       });
@@ -1302,6 +1322,7 @@ export default function LeafletMap({
       swapTo(RELIEF_TILE_URL, {
         maxZoom: 17,
         attributionHtml: baseLayerLeafletAttributionHtml('relief'),
+        fallbackUrl: SCHEME_TILE_URL,
       });
       return;
     }
@@ -1309,6 +1330,7 @@ export default function LeafletMap({
     swapTo(SCHEME_TILE_URL, {
       maxZoom: 18,
       attributionHtml: baseLayerLeafletAttributionHtml('scheme'),
+      fallbackUrl: RELIEF_TILE_URL,
     });
   }, [baseLayer, attribution, mapEpoch]);
 
@@ -1356,6 +1378,7 @@ export default function LeafletMap({
         fillColor: '#D97706',
         fillOpacity: 0.85,
       }).addTo(map);
+      c.on('click', () => onQuakeClickRef.current?.(q as never));
       drawn.push(c);
     }
 

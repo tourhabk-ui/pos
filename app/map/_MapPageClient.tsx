@@ -356,6 +356,17 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   }, []);
 
   const handleToggleOverlay = useCallback((key: keyof MapOverlaysState) => {
+    if (key === 'earthquakes') {
+      setActiveFilter((cur) => {
+        if (cur === QUAKES_FILTER) {
+          setOverlays((prev) => ({ ...prev, earthquakes: false }));
+          return 'all';
+        }
+        setOverlays((prev) => ({ ...prev, earthquakes: !prev.earthquakes }));
+        return cur;
+      });
+      return;
+    }
     setOverlays((prev) => ({ ...prev, [key]: !prev[key] }));
   }, []);
   const [regionalAlertCount, setRegionalAlertCount] = useState<number | null>(null);
@@ -1331,6 +1342,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                     baseLayer={baseLayer}
                     onSatelliteError={handleSatelliteError}
                     quakes={showEarthquakesOverlay ? quakes : undefined}
+                    onQuakeClick={setQuakeHit}
                     closurePoints={overlays.mchsClosures ? closurePoints : undefined}
                     top16Points={overlays.mchsTop16 ? top16Points : undefined}
                     showUserLocation={showMyLocation}
@@ -1467,7 +1479,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                 )}
               </div>
 
-              {quakesMode && quakeHit && <QuakeCard quake={quakeHit} onClose={() => setQuakeHit(null)} />}
+              {showEarthquakesOverlay && quakeHit && <QuakeCard quake={quakeHit} onClose={() => setQuakeHit(null)} />}
 
               {/* Контролы + / − / гео / слои (44×44 px) справа внизу под большой палец;
                   безопасный отступ над атрибуцией, BottomNav и куки-плашкой */}
@@ -1481,7 +1493,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                   onClose={() => setLayersOpen(false)}
                   baseLayer={baseLayer}
                   onBaseLayerChange={handleBaseLayerChange}
-                  overlays={overlays}
+                  overlays={{ ...overlays, earthquakes: showEarthquakesOverlay }}
                   onToggleOverlay={handleToggleOverlay}
                   satelliteNotice={satelliteNotice}
                   quakeCount={quakes.length}
@@ -1566,7 +1578,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
               {vedarReady && (
                 <p
                   data-testid="map-attribution"
-                  className="absolute right-3 z-[510] bottom-[calc(env(safe-area-inset-bottom,0px)+6px)] lg:bottom-4 max-w-[calc(100%-24px)] truncate rounded px-2 py-0.5 text-[11px] leading-tight border border-[var(--border)] bg-[var(--bg-card)] text-[var(--text-muted)]"
+                  className={`absolute right-3 z-[510] bottom-[calc(env(safe-area-inset-bottom,0px)+6px)] lg:bottom-4 max-w-[calc(100%-24px)] ${baseLayer === 'satellite' ? 'whitespace-normal text-right' : 'truncate'} rounded px-2 py-0.5 text-[11px] leading-tight border border-[var(--border)] bg-[var(--bg-card)] text-[var(--text-muted)]`} 
                   style={consentLift > 0 ? { bottom: consentLift } : undefined}
                 >
                   {baseLayer === 'satellite' && (
