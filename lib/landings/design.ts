@@ -317,8 +317,8 @@ export const LANDING_DESIGN: Readonly<Record<string, LandingDesign>> = {
   'klyuchevskaya-sopka-izverzhenie': {
     hero: KV_KLYUCH,
     callouts: [
-      { starts: 'Ведомство советовало не приближаться к вулканам', kind: 'danger' },
-      { starts: 'Пока маршруты парка закрыты и действует рекомендация не приближаться', kind: 'warning', kicker: 'Маршрут закрыт' },
+      { starts: 'Сводка собрана 27 декабря 2026 года', kind: 'danger' },
+      { starts: 'Пока действует предупреждение не приближаться к Ключевскому', kind: 'warning', kicker: 'Не приближаться' },
     ],
   },
   // Новые страницы 14.12 (план Сыщика).

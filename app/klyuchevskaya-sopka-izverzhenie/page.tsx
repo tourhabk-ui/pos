@@ -1,4 +1,5 @@
-/** Посадочная Сыщика, четвёртая партия (21.11; усиление 19.12 — живой статус KVERT и реальные туры). */
+/** Посадочная Сыщика, четвёртая партия (21.11; усиление 19.12 — живой статус KVERT и реальные туры).
+ *  27.12: ответ «можно ли сейчас приближаться» сверен со сводкой дня Ведара; datePublished остаётся 21.11. */
 import { LandingPage, landingPageMetadata } from '@/components/landings/LandingPage';
 import { KlyuchevskayaStatusBlock } from '@/components/landings/KlyuchevskayaStatusBlock';
 import { KlyuchevskayaToursBlock } from '@/components/landings/KlyuchevskayaToursBlock';
@@ -27,6 +28,7 @@ export default async function Page() {
       beforeLead={<KlyuchevskayaStatusBlock status={status} />}
       middle={<KlyuchevskayaToursBlock tours={tours} />}
       liveModifiedAt={status.dateModified}
+      factsCheckedAt="2026-12-27"
       liveData={status.liveData}
     />
   );
