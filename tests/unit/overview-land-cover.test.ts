@@ -111,7 +111,7 @@ describe('подложка ложится под океан и называет 
     applyOverviewLandCover(relief.map, 'dark', 'relief');
     expect(relief.layouts.find((l) => l.layer === RELIEF_COVER_LAYER_ID)?.value).toBe('visible');
     expect(relief.layouts.find((l) => l.layer === SCHEME_LAND_LAYER_ID)?.value).toBe('none');
-    expect(relief.paints.find((p) => p.layer === RELIEF_COVER_LAYER_ID)?.value).toBe(vedarMapPalette('dark').landHint);
+    expect(relief.paints.find((p) => p.layer === RELIEF_COVER_LAYER_ID)?.value).toBe('#3A3D2E');
 
     const sat = stubMap();
     applyOverviewLandCover(sat.map, 'dark', 'satellite');

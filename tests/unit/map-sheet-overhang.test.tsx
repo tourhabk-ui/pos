@@ -87,9 +87,13 @@ describe('выступ контейнера карты ниже карточки
 
     fireEvent.click(screen.getByTestId('map-layers-button'));
     const slot = screen.getByTestId('map-layers-popover-slot');
-    expect(slot.className).toContain(LAYERS_SLOT_ABOVE_SHEET_CLASS);
+    expect(slot.className).not.toContain(LAYERS_SLOT_ABOVE_SHEET_CLASS);
     const popover = screen.getByTestId('map-layers-popover');
-    expect(popover.className).toContain(LAYERS_ABOVE_SHEET_CLASS);
+    // Меню остаётся полной высоты и лежит выше карточки (z 695 против 690):
+    // сжатие до полосы между верхом слота и карточкой прятало бы пункты.
+    expect(popover.className).not.toContain(LAYERS_ABOVE_SHEET_CLASS);
+    expect(popover.className).toContain('max-h-[max(160px,calc(100dvh-340px))]');
+    expect(slot.className).toContain('z-[695]');
     expect(screen.getByTestId('map-overlay-mchsTop16')).toBeTruthy();
     expect(screen.getByText('SOS · 112')).toBeTruthy();
   });

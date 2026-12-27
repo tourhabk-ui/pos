@@ -72,8 +72,6 @@ import {
 import { OVERVIEW_ID } from '@/lib/geo/regions';
 import {
   ATTRIBUTION_ABOVE_SHEET_BOTTOM,
-  LAYERS_ABOVE_SHEET_CLASS,
-  LAYERS_SLOT_ABOVE_SHEET_CLASS,
   MAP_MIN_HEIGHT_PX,
   MAP_SAFETY_STRIP_PX,
   MAP_V2_HEADER_PX,
@@ -319,6 +317,11 @@ const COMPACT_MAP_HEIGHT = 'max(320px, calc(100vh - 296px))';
  * Шапка /map — py-3 (12 + 12) плюс кнопка 44 px = 68 px, а --header-h считает
  * 64 px: с ним карта на 4 px уходила за нижний край экрана.
  */
+/* Классы из lib/map/sheet-overhang.ts Tailwind видит только в app/ и components/.
+   Держим их здесь строками, иначе кнопки при выбранном месте падают вниз контейнера.
+   max-lg:!bottom-[calc(55dvh+8px+var(--sheet-overhang,0px))] [@media(max-height:740px)]:max-lg:!bottom-[calc(46dvh+8px+var(--sheet-overhang,0px))]
+   max-lg:!bottom-[calc(55dvh+60px+var(--sheet-overhang,0px))] [@media(max-height:740px)]:max-lg:!bottom-[calc(46dvh+60px+var(--sheet-overhang,0px))]
+*/
 const FULL_BLEED_MAP_HEIGHT = `max(${MAP_MIN_HEIGHT_PX}px, calc(100dvh - ${MAP_V2_HEADER_PX}px - ${MAP_SAFETY_STRIP_PX}px - var(--bottom-nav-h, 0px)))`;
 
 export default function MapPageClient({ mapPackBaseUrl = null, focus = null, openSafety = false, compact = false, children }: MapPageClientProps = {}) {
@@ -1560,7 +1563,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
               {layersOpen && typeof document !== 'undefined' && createPortal(
                 <div
                   data-testid="map-layers-popover-slot"
-                  className={`pointer-events-none fixed right-3 z-[695] flex flex-col items-end top-[190px] lg:top-[128px] lg:right-[68px] ${selectedPlaceData || vedarPlaceHit ? LAYERS_SLOT_ABOVE_SHEET_CLASS : ''}`}
+                  className="pointer-events-none fixed right-3 z-[695] flex flex-col items-end top-[190px] lg:top-[128px] lg:right-[68px]"
                 >
                   <MapLayersPopover
                     open={layersOpen}
@@ -1573,7 +1576,6 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                     quakeCount={quakes.length}
                     closuresCount={closurePoints.length}
                     triggerRef={layersBtnRef}
-                    aboveSheet={Boolean(selectedPlaceData || vedarPlaceHit)}
                   />
                 </div>,
                 document.body,

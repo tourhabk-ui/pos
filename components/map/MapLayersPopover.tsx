@@ -9,7 +9,6 @@ import {
   type MapBaseLayer,
   type MapOverlaysState,
 } from '@/lib/map/map-layers';
-import { LAYERS_ABOVE_SHEET_CLASS } from '@/lib/map/sheet-overhang';
 
 export interface MapLayersPopoverProps {
   open: boolean;
@@ -22,11 +21,6 @@ export interface MapLayersPopoverProps {
   quakeCount?: number;
   closuresCount?: number;
   triggerRef?: React.RefObject<HTMLButtonElement | null>;
-  /**
-   * Карточка места открыта на узком экране: меню не заходит на неё и
-   * прокручивается. Без карточки высота прежняя — «Топ-16 МЧС» виден целиком.
-   */
-  aboveSheet?: boolean;
 }
 
 /**
@@ -48,7 +42,6 @@ export function MapLayersPopover({
   quakeCount,
   closuresCount,
   triggerRef,
-  aboveSheet = false,
 }: MapLayersPopoverProps) {
   const panelRef = useRef<HTMLDivElement>(null);
 
@@ -84,7 +77,7 @@ export function MapLayersPopover({
       role="dialog"
       aria-label="Слои карты"
       data-testid="map-layers-popover"
-      className={`pointer-events-auto mb-1 w-[264px] sm:w-[280px] max-w-[calc(100vw-24px)] max-h-[max(160px,calc(100dvh-340px))] [@media(max-height:700px)]:max-lg:max-h-[max(160px,calc(100dvh-268px))] lg:max-h-[max(180px,calc(100dvh-430px))] overflow-y-auto rounded-2xl border border-[var(--border)] bg-[var(--bg-card)] p-3.5 shadow-xl text-[var(--text-primary)]${aboveSheet ? ` ${LAYERS_ABOVE_SHEET_CLASS}` : ''}`}
+      className={`pointer-events-auto mb-1 w-[264px] sm:w-[280px] max-w-[calc(100vw-24px)] max-h-[max(160px,calc(100dvh-340px))] [@media(max-height:700px)]:max-lg:max-h-[max(160px,calc(100dvh-268px))] lg:max-h-[max(180px,calc(100dvh-430px))] overflow-y-auto rounded-2xl border border-[var(--border)] bg-[var(--bg-card)] p-3.5 shadow-xl text-[var(--text-primary)]`}
     >
       <div className="text-[15px] font-bold leading-tight mb-2.5">Слои</div>
 

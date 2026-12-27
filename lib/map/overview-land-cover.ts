@@ -128,7 +128,8 @@ export function applyOverviewLandCover(
     ensureLayer(map, SCHEME_LAND_LAYER_ID, 'scheme', palette.landHint, before);
     ensureLayer(map, RELIEF_COVER_LAYER_ID, 'relief', palette.landHint, before);
     map.setPaintProperty(SCHEME_LAND_LAYER_ID, 'fill-color', palette.landHint);
-    map.setPaintProperty(RELIEF_COVER_LAYER_ID, 'fill-color', palette.landHint);
+    // Цвет суши схемы на рельефе темнее настоящего рельефа у 155° и читается прямоугольником.
+    map.setPaintProperty(RELIEF_COVER_LAYER_ID, 'fill-color', theme === 'dark' ? '#3A3D2E' : '#D1D1AF');
     map.setLayoutProperty(SCHEME_LAND_LAYER_ID, 'visibility', baseLayer === 'scheme' ? 'visible' : 'none');
     map.setLayoutProperty(RELIEF_COVER_LAYER_ID, 'visibility', baseLayer === 'relief' ? 'visible' : 'none');
     return true;
