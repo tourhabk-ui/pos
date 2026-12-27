@@ -417,7 +417,11 @@ export default async function PlaceDetailPage({ params }: Props) {
   const nearbyTours = noTours && noTours.lat != null && noTours.lng != null && !guessedPoint
     ? await loadNearbyPlaceTours({ arkId, lat: Number(noTours.lat), lng: Number(noTours.lng) })
     : null;
-  const noToursBlock = noTours ? <PlaceNoTours nearby={nearbyTours?.state === 'ok' ? nearbyTours.tours : []} /> : null;
+  // Блок передаётся и тогда, когда сервер туров не прочёл: карточка перечитывает
+  // место в браузере и показывает его, только если туров к месту там нет.
+  const noToursBlock = landingTours && landingTours.length > 0
+    ? null
+    : <PlaceNoTours nearby={nearbyTours?.state === 'ok' ? nearbyTours.tours : []} />;
 
   const clip = placeVideo(canonicalId);
   const video = clip && { ...clip, url: videoSrc(clip.url), poster: videoSrc(clip.poster) };

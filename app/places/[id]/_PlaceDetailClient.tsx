@@ -697,6 +697,7 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
             />
           </div>
         )}
+        {placeFirst && !showTours && noTours}
         {placeFirst && <AvachPlaceCare rules={place.eco?.rules ?? null} />}
 
         {/* ═══ 3. ОПАСНОСТИ И СВЯЗЬ ═══ Раздел есть всегда: в нём строка про 112. */}
@@ -797,7 +798,7 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
           </div>
         )}
 
-        {!showTours && noTours}
+        {!placeFirst && !showTours && noTours}
 
         {placeFirst && <AvachQuieter />}
         </div>

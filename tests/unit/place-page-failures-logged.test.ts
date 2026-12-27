@@ -93,3 +93,26 @@ describe('проверка слияния места: отказ базы не �
     });
   });
 });
+
+describe('туры к месту на сервере не прочитались (27.12)', () => {
+  it('блок «туров к месту пока нет» передан карточке: решает она, перечитав место', async () => {
+    query.mockImplementation(async (sql: string) => (
+      sql.includes('SELECT ark_id::text AS ark_id, slug FROM places') ? { rows: [{ ark_id: ARK, slug: 'vulkan-ksudach' }] } : { rows: [] }
+    ));
+    const { loadPlaceDetail } = await import('@/lib/places/place-detail');
+    vi.mocked(loadPlaceDetail).mockResolvedValue({ status: 200, body: { data: { name: 'Вулкан Ксудач', toursState: 'failed' } } } as never);
+    const { default: PlaceDetailPage } = await import('@/app/places/[id]/page');
+    const page = await PlaceDetailPage({ params: Promise.resolve({ id: 'vulkan-ksudach' }) });
+    const seen: unknown[] = [];
+    const walk = (n: unknown): void => {
+      if (Array.isArray(n)) { n.forEach(walk); return; }
+      const props = (n as { props?: Record<string, unknown> } | null)?.props;
+      if (!props) return;
+      if ('initialPlace' in props) seen.push(props.noTours);
+      walk(props.children);
+    };
+    walk(page);
+    expect(seen).toHaveLength(1);
+    expect((seen[0] as { props: unknown }).props).toEqual({ nearby: [] });
+  });
+});
