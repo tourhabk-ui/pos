@@ -8,7 +8,7 @@
  */
 import { useCallback, useEffect, useId, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import {
-  dayMetric, enginePeriod, engineWindow, metricValue, moversFor, periodWindow, referralPeriod, sortMovers,
+  dayMetric, enginePeriod, engineWindow, knownSpans, metricValue, moversFor, periodWindow, referralPeriod, sortMovers,
   PERIODS, type EnginePeriod, type Metric, type MoverMetric, type PeriodDays, type PeriodWindow,
 } from '@/lib/seo-geo/daily';
 import type { DailyStats, ItemChange, ItemDimension, SearchEngineKey } from '@/lib/seo-geo/daily-types';
@@ -70,8 +70,10 @@ function Details({ children }: { children: ReactNode }) {
 // ── Изменения ──────────────────────────────────────────────────────────
 
 /** Изменение словами: стрелка, знак и спокойный цвет; для позиции меньше — лучше. */
-function Change({ metric, cur, prev, prevComplete }: { metric: Metric; cur: number | null; prev: number | null; prevComplete: boolean }) {
+function Change({ metric, cur, prev, prevComplete, curComplete }: { metric: Metric; cur: number | null; prev: number | null; prevComplete: boolean; curComplete: boolean }) {
   if (cur === null) return <span className="text-xs text-[var(--text-muted)]">нет данных</span>;
+  // Неполный текущий период не сравнивается с прошлым: в нём меньше дней.
+  if (!curComplete) return null;
   if (!prevComplete || prev === null) return <span className="text-xs text-[var(--text-muted)]">прошлый период: нет данных</span>;
   const diff = cur - prev;
   const arrow = diff > 0 ? '↑' : diff < 0 ? '↓' : '→';
@@ -270,7 +272,10 @@ function SearchSummary({ stats, days, engine, setEngine, metric, setMetric }: { 
       </div>
       {w && (
         <p className="mt-2 text-xs text-[var(--text-muted)]" data-summary="search-dates">
-          {engine === 'both' ? 'Общие даты: ' : ENGINE_LABEL[engine] + ': '}<Nowrap>{range(w)}</Nowrap>, сравнение с <Nowrap>{sd(w.prevFrom)}–{sd(w.prevTo)}</Nowrap>
+          {engine === 'both' ? 'Общие даты: ' : ENGINE_LABEL[engine] + ': '}<Nowrap>{range(w)}</Nowrap>
+          {periods && tp && tp.current.complete && tp.previous.complete
+            ? <>, сравнение с <Nowrap>{sd(w.prevFrom)}–{sd(w.prevTo)}</Nowrap></>
+            : null}
         </p>
       )}
       {!w || !periods || !tp ? (
@@ -283,6 +288,13 @@ function SearchSummary({ stats, days, engine, setEngine, metric, setMetric }: { 
               {later.map((e) => ' ' + ENGINE_LABEL[e] + ' до ' + sd(windows[e]!.to) + ' — в режиме ' + ENGINE_LABEL[e] + '.').join('')}
             </p>
           )}
+          {!tp.current.complete && tp.current.knownDays > 0 && (
+            <p className="mt-2 text-xs text-[var(--text-muted)]" data-summary="tiles-partial">
+              Плитки{engine === 'both' ? ' ' + ENGINE_LABEL[tileEngine] : ''} посчитаны за {knownSpans(tp.currentDays).map((sp, i) => (
+                <span key={sp.from}>{i > 0 ? ', ' : ''}<Nowrap>{sp.from === sp.to ? sd(sp.from) : range(sp)}</Nowrap></span>
+              ))}: доступно {nf(tp.current.knownDays)} из {nf(w.days)} дней. Без сравнения с прошлым периодом.
+            </p>
+          )}
           <div className="mt-3 grid grid-cols-2 gap-2 lg:grid-cols-4" role="group" aria-label="Показатель графика">
             {METRIC_ORDER.map((m) => {
               const cur = metricValue(tp.current, m);
@@ -293,7 +305,7 @@ function SearchSummary({ stats, days, engine, setEngine, metric, setMetric }: { 
                   className={`sg-tile min-w-0 rounded-lg border-2 px-2 py-2 text-left sm:px-3 ${selected ? 'sg-tile-on bg-[var(--bg-hover)]' : 'border-[var(--border)]'}`}>
                   <span className="block text-xs text-[var(--text-secondary)]">{engine === 'both' && m === 'position' ? 'Позиция' : METRIC_LABEL[m]}{engine === 'both' ? ' · ' + ENGINE_LABEL[tileEngine] : ''}</span>
                   <span className={`block tabular-nums text-2xl font-semibold leading-tight ${cur === null ? 'text-base font-normal text-[var(--text-muted)]' : ''}`}>{fmtMetric(m, cur)}</span>
-                  <Change metric={m} cur={cur} prev={prev} prevComplete={tp.previous.complete} />
+                  <Change metric={m} cur={cur} prev={prev} prevComplete={tp.previous.complete} curComplete={tp.current.complete} />
                 </button>
               );
             })}

@@ -110,7 +110,9 @@ describe('счёт сводки', () => {
     const w = periodWindow(s, 28)!;
     const p = enginePeriod(s, 'google', w);
     expect(p.current.complete).toBe(false);
-    expect(p.current.impressions).toBeNull();
+    // Итог за доступные дни считается, плитка подписывает даты.
+    expect(p.current.knownDays).toBeGreaterThan(0);
+    expect(p.current.impressions).toBe(s.search.filter((r) => r.engine === 'google' && r.day >= w.from && r.day <= w.to).reduce((a, r) => a + r.impressions, 0));
   });
 
   it('Яндекс: пропуск внутри покрытия остаётся пропуском', () => {
@@ -178,7 +180,8 @@ describe('сводка на экране', () => {
     const clicks = within(search).getByRole('button', { name: /^Клики/ });
     expect(clicks.getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(screen.getByRole('button', { name: '28 дней' }));
-    expect(within(search).getAllByText('нет данных').length).toBeGreaterThan(0);
+    // 28 дней у Google покрыты не целиком: плитки считают доступные дни и подписывают даты.
+    expect((document.querySelector('[data-summary="tiles-partial"]') as HTMLElement).textContent).toContain('доступно 16 из 28 дней');
     fireEvent.click(screen.getByRole('button', { name: '7 дней' }));
     fireEvent.click(within(search).getByRole('button', { name: 'Яндекс' }));
     expect(within(search).getByRole('button', { name: /^Клики/ }).textContent).toContain('7');
@@ -210,5 +213,57 @@ describe('режим «Оба» и подписи', () => {
     expect(note?.textContent).toContain('Google, 19.12–25.12');
     expect(within(search).getByRole('button', { name: /^Позиция · Google/ })).toBeTruthy();
     expect(within(search).queryByRole('button', { name: /^Средняя позиция/ })).toBeNull();
+  });
+});
+
+describe('плитки за доступные дни', () => {
+  it('итог неполного периода — сумма известных дней, отрезки подписи разделены пропусками', async () => {
+    const { knownSpans } = await import('@/lib/seo-geo/daily');
+    const s = stats();
+    s.search = s.search.filter((r) => !(r.engine === 'yandex' && r.day === '2026-12-15'));
+    const pts = engineDays(s, 'yandex', '2026-12-13', '2026-12-17');
+    const t = totalsOf(pts);
+    expect(t.complete).toBe(false);
+    expect(t.knownDays).toBe(4);
+    expect(t.impressions).toBe(200);
+    expect(knownSpans(pts)).toEqual([{ from: '2026-12-13', to: '2026-12-14' }, { from: '2026-12-16', to: '2026-12-17' }]);
+    const none = totalsOf(engineDays(s, 'google', '2026-10-01', '2026-10-05'));
+    expect(none.knownDays).toBe(0);
+    expect(none.impressions).toBeNull();
+  });
+
+  it('Google за 90 дней: плитки показывают итог доступных дней с датами и без сравнения', () => {
+    render(<AnalyticsSummary daily={{ ok: true, data: stats() }} aiRows={[]} tasksTotal={null} />);
+    fireEvent.click(screen.getByRole('button', { name: '90 дней' }));
+    const search = document.querySelector('[data-summary="search"]') as HTMLElement;
+    const note = document.querySelector('[data-summary="tiles-partial"]') as HTMLElement;
+    expect(note.textContent).toContain('Плитки посчитаны за 10.12–25.12: доступно 16 из 90 дней');
+    const clicks = within(search).getByRole('button', { name: /^Клики/ });
+    expect(clicks.textContent).not.toContain('нет данных');
+    expect(clicks.textContent).toContain('30');
+    expect(search.textContent).not.toContain('прошлый период: нет данных');
+  });
+
+  it('полный период: плитки и сравнение как раньше, подписи о доступных днях нет', () => {
+    render(<AnalyticsSummary daily={{ ok: true, data: stats() }} aiRows={[]} tasksTotal={null} />);
+    expect(document.querySelector('[data-summary="tiles-partial"]')).toBeNull();
+    const search = document.querySelector('[data-summary="search"]') as HTMLElement;
+    expect(within(search).getByRole('button', { name: /^Клики/ }).textContent).toContain('14');
+  });
+});
+
+describe('верхняя строка дат и сравнение плиток', () => {
+  it('если плитки не сравниваются, верхняя строка не называет период сравнения', () => {
+    render(<AnalyticsSummary daily={{ ok: true, data: stats() }} aiRows={[]} tasksTotal={null} />);
+    const dates = () => (document.querySelector('[data-summary="search-dates"]') as HTMLElement).textContent ?? '';
+    expect(dates()).toContain('сравнение с');
+    fireEvent.click(screen.getByRole('button', { name: '90 дней' }));
+    expect(document.querySelector('[data-summary="tiles-partial"]')).not.toBeNull();
+    expect(dates()).toContain('Google: 27.09–25.12');
+    expect(dates()).not.toContain('сравнение с');
+    const search = document.querySelector('[data-summary="search"]') as HTMLElement;
+    fireEvent.click(within(search).getByRole('button', { name: 'Оба' }));
+    expect(dates()).toContain('Общие даты:');
+    expect(dates()).not.toContain('сравнение с');
   });
 });
