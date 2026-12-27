@@ -14,7 +14,7 @@ import { timingSafeCompare } from '@/lib/security/timing-safe';
 import { getCronSecret } from '@/lib/auth/cron';
 import { pool } from '@/lib/db-pool';
 import {
-  LENGTH_VERDICTS, judgeCardLength, readPassportLength, type LengthVerdict,
+  LENGTH_VERDICTS, judgeCardLength, readPassportFacts, readPassportLength, type LengthVerdict,
 } from '@/lib/routes/passport-length';
 
 export const dynamic = 'force-dynamic';
@@ -27,6 +27,8 @@ interface Row {
   distance_km: string | null;
   distance_note: string | null;
   duration_hours: string | null;
+  season: string | null;
+  route_type: string | null;
   description: string | null;
   pdf_url: string | null;
   markdown: string | null;
@@ -45,7 +47,7 @@ export async function GET(request: NextRequest) {
   try {
     const { rows } = await pool.query<Row>(
       `SELECT r.id::text AS route_id, r.slug, r.title, r.distance_km::text, r.distance_note,
-              r.duration_hours::text, r.description,
+              r.duration_hours::text, r.season, r.route_type, r.description,
               COALESCE(o.pdf_url, NULLIF(btrim(r.official_passport_url), ''), NULLIF(btrim(r.pdf_url), '')) AS pdf_url,
               o.markdown
          FROM kamchatka_routes r
@@ -67,8 +69,12 @@ export async function GET(request: NextRequest) {
         route_id: r.route_id,
         slug: r.slug,
         title: r.title,
-        card: { km, note: r.distance_note, hours: r.duration_hours === null ? null : Number(r.duration_hours) },
-        passport: { length: passport.raw, side_from: passport.sideFrom },
+        card: {
+          km, note: r.distance_note, hours: r.duration_hours === null ? null : Number(r.duration_hours),
+          season: r.season, type: r.route_type,
+        },
+        // Сезон, время и вид — строками паспорта, без приговора: их сверяет человек.
+        passport: { length: passport.raw, side_from: passport.sideFrom, ...readPassportFacts(r.markdown) },
         pdf_url: r.pdf_url,
         text_km: kmSentences(r.description),
       });

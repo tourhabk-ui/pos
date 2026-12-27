@@ -12,7 +12,7 @@ import { NextRequest } from 'next/server';
 const query = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/db-pool', () => ({ pool: { query } }));
 
-import { judgeCardLength, readPassportLength } from '@/lib/routes/passport-length';
+import { judgeCardLength, readPassportFacts, readPassportLength } from '@/lib/routes/passport-length';
 import { GET } from '@/app/api/cron/passport-length-census/route';
 import { MANUAL_ENDPOINTS } from '@/lib/agents/cron-schedulers';
 
@@ -46,6 +46,18 @@ describe('что говорит паспорт', () => {
   });
 });
 
+describe('сезон, время и вид — строкой паспорта', () => {
+  it('бланк-таблица и бланк заповедника', () => {
+    expect(readPassportFacts([
+      '| 1.2 | Сезонность^{1} | Время года | Зима-весна |', '| 1.3 | Тип маршрута^{2} | Радиальный |',
+      '| 1.5 | Предполагаемое время прохождения маршрута | Часов | 3-4 (на снегоходе) |',
+      '| 1.6 | Способ передвижения на маршруте | На снегоходе, на лыжах |',
+    ].join('\n'))).toEqual({ type: 'Радиальный', season: 'Время года Зима-весна', time: 'Часов 3-4 (на снегоходе)', mode: 'На снегоходе, на лыжах' });
+    expect(readPassportFacts('**Характер маршрута:** линейный.\n**Продолжительность маршрута:** 3 дня, 2 ночи;\n- маршрут действует с июля по сентябрь;'))
+      .toEqual({ type: 'линейный.', season: 'с июля по сентябрь;', time: '3 дня, 2 ночи;', mode: null });
+  });
+});
+
 describe('приговор карточке', () => {
   const p = (md: string) => readPassportLength(md);
   it('путь туда без пометки читается как вся дорога', () => {
@@ -70,7 +82,7 @@ describe('приговор карточке', () => {
 describe('перепись', () => {
   const row = (o: Record<string, unknown>) => ({
     route_id: 'r', slug: 's', title: 'Т', distance_km: '14.00', distance_note: null, duration_hours: '4.00',
-    description: 'Путь идёт долиной. До озера 14 км.', pdf_url: 'https://visitkamchatka.ru/a.pdf', markdown: TOPOLOVOE, ...o,
+    season: 'winter', route_type: null, description: 'Путь идёт долиной. До озера 14 км.', pdf_url: 'https://visitkamchatka.ru/a.pdf', markdown: TOPOLOVOE, ...o,
   });
   const call = (secret: string) => GET(new NextRequest('https://vedarai.ru/api/cron/passport-length-census', {
     headers: { authorization: `Bearer ${secret}` },
@@ -88,6 +100,7 @@ describe('перепись', () => {
     const body = await (await call('sekret-1604')).json();
     expect(body.items.map((i: { slug: string }) => i.slug)).toEqual(['spor', 'ok']);
     expect(body.by_verdict).toMatchObject({ ok: 1, side_missing: 1, length_differs: 0 });
+    expect(body.items[0]).toMatchObject({ card: { km: 14, season: 'winter', type: null }, passport: { type: 'Радиальный', season: null } });
     expect(body.items[0].text_km).toEqual(['До озера 14 км.']);
     expect(body).toMatchObject({ routes_total: 4, passports_read: 2, not_read_total: 1, no_passport_total: 1 });
     expect(body.not_read[0].slug).toBe('ne-prochitan');

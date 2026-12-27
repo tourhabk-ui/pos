@@ -119,3 +119,33 @@ export function judgeCardLength(p: PassportLength, km: number | null, note: stri
   if (near(km, p.plainKm)) return 'ok';
   return 'length_differs';
 }
+
+/** Строки паспорта для сверки глазами: как написано, без толкования. */
+export interface PassportFacts {
+  type: string | null;
+  season: string | null;
+  time: string | null;
+  mode: string | null;
+}
+
+const FACT_MAX = 200;
+
+/** Первая строка с этим заголовком: бланк-таблица или «Заголовок: значение». */
+function factRow(markdown: string, head: RegExp): string | null {
+  for (const line of markdown.split('\n')) {
+    const m = head.exec(line);
+    if (!m) continue;
+    const value = line.slice(m.index + m[0].length).replace(/\^\{\d+\}/g, ' ').replace(/[|*:]+/g, ' ').replace(/\s+/g, ' ').trim();
+    if (value) return value.slice(0, FACT_MAX);
+  }
+  return null;
+}
+
+export function readPassportFacts(markdown: string): PassportFacts {
+  return {
+    type: factRow(markdown, /(тип|характер)\s+маршрута/iu),
+    season: factRow(markdown, /сезонность|[а-яёa-z]{2,3}шрут\s+(?:действует|функционирует)|время\s+года/iu),
+    time: factRow(markdown, /предполагаемое\s+время(\s+прохождения\s+маршрута)?|продолжительность(\s+(маршрута|экскурсии))?/iu),
+    mode: factRow(markdown, /способ\s+передвижения(\s+(на|по)\s+маршрут[а-яё]*)?/iu),
+  };
+}
