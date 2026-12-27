@@ -14,8 +14,13 @@ import { LeadContactVerify, parseLeadVerify } from '@/components/leads/LeadConta
 import type { LeadVerifyLinks } from '@/lib/leads/contact-verify';
 import { goToLeadLogin, takeLeadDraft } from '@/lib/leads/lead-draft';
 import { LeadLoginHint } from '@/components/leads/LeadLoginHint';
+import { TOUR_SELECTION_FORM_TOOL, toolParam } from '@/lib/webmcp/form-attrs';
+import { useWebMcpFormSync } from '@/hooks/use-webmcp-form-sync';
 
 const RESUME_STORAGE_KEY = 'vedar-request-resume';
+
+/** Поля, которые агент WebMCP может заполнить: по `name`, без галочек согласия. */
+const WEBMCP_FIELDS = ['name', 'phone', 'comment'] as const;
 
 const BOT_URL = 'https://t.me/kuzmichai_bot?start=lead';
 
@@ -63,6 +68,14 @@ export default function RequestClient() {
     if (d.phone) setPhone(d.phone);
     if (d.comment) setComment(d.comment);
   }, []);
+  // WebMCP (lib/webmcp/form-attrs): агент в браузере заполняет поля, согласие и
+  // отправка — за человеком. Что он вписал, перечитывается в состояние.
+  const formRef = useRef<HTMLFormElement>(null);
+  useWebMcpFormSync(formRef, WEBMCP_FIELDS, (v) => {
+    if (v.name) setName(v.name);
+    if (v.phone) setPhone(v.phone);
+    if (v.comment) setComment(v.comment);
+  });
   // Возврат брошенной заявки (01.11): отдельная галочка, по умолчанию снята;
   // видна только вошедшему с MAX или Telegram. Черновик — только текст пожелания.
   const [recontactEligible, setRecontactEligible] = useState(false);
@@ -210,7 +223,7 @@ export default function RequestClient() {
                 </Link>
               </div>
             ) : (
-              <form onSubmit={submit} onFocusCapture={markLeadStart} onChangeCapture={markLeadStart} className="space-y-3">
+              <form ref={formRef} onSubmit={submit} onFocusCapture={markLeadStart} onChangeCapture={markLeadStart} className="space-y-3" {...TOUR_SELECTION_FORM_TOOL}>
                 {/* Подпись над каждым полем: подсказка внутри пропадала с
                     первой буквой, и человек не видел, что заполняет (аудит 10.11).
                     Подсказка осталась только примером. */}
@@ -218,7 +231,7 @@ export default function RequestClient() {
                   <label htmlFor="request-name" className={lbl}>Имя</label>
                   <div className="relative">
                     <User className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--text-muted)]" aria-hidden />
-                    <input id="request-name" type="text" value={name} onChange={e => setName(e.target.value)}
+                    <input id="request-name" name="name" {...toolParam('Имя человека, оставляющего заявку')} type="text" value={name} onChange={e => setName(e.target.value)}
                       placeholder="Например, Анна" required autoComplete="given-name"
                       className={inp + ' pl-10'} />
                   </div>
@@ -227,7 +240,7 @@ export default function RequestClient() {
                   <label htmlFor="request-phone" className={lbl}>Телефон</label>
                   <div className="relative">
                     <Phone className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--text-muted)]" aria-hidden />
-                    <input id="request-phone" type="tel" value={phone} onChange={e => setPhone(e.target.value)}
+                    <input id="request-phone" name="phone" {...toolParam('Телефон для ответа, например +7 900 000 00 00')} type="tel" value={phone} onChange={e => setPhone(e.target.value)}
                       placeholder="+7 900 000 00 00" required autoComplete="tel"
                       className={inp + ' pl-10'} />
                   </div>
@@ -236,7 +249,7 @@ export default function RequestClient() {
                   <label htmlFor="request-comment" className={lbl}>
                     О поездке <span className="font-normal text-[var(--text-muted)]">(необязательно)</span>
                   </label>
-                  <textarea id="request-comment" value={comment} onChange={e => setComment(e.target.value)}
+                  <textarea id="request-comment" name="comment" {...toolParam('О поездке: что хочется увидеть, когда, сколько человек, бюджет, необязательно')} value={comment} onChange={e => setComment(e.target.value)}
                     placeholder="Например: рыбалка и вулканы, июль, двое, бюджет до 150 000 ₽"
                     rows={3}
                     className={inp + ' resize-none'} />
