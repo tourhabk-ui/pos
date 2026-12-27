@@ -1,0 +1,70 @@
+'use client';
+
+/**
+ * Находки под строкой поиска на мобильной /map. До 27.12 запрос менял только
+ * число на пилюле «Список · N» внизу экрана, и поиск выглядел неработающим.
+ * Нажатие на находку ведёт карту к месту; пустой исход назван словами, и
+ * «список не загрузился» не выдаётся за «ничего не нашлось» (§4.0).
+ */
+import { MapPin } from 'lucide-react';
+import type { MapPanelPlace } from '@/components/map/MapDesktopPanel';
+import { mapCategoryLabel } from '@/lib/map/v2-helpers';
+
+export const MAP_SEARCH_SHOWN = 6;
+
+export interface MapSearchResultsProps {
+  query: string;
+  places: readonly MapPanelPlace[];
+  /** Мест в списке карты до поиска: ноль после загрузки — список не пришёл. */
+  total: number;
+  loading: boolean;
+  onPick: (place: MapPanelPlace) => void;
+  onShowAll: () => void;
+}
+
+export function MapSearchResults({ query, places, total, loading, onPick, onShowAll }: MapSearchResultsProps) {
+  const message = places.length > 0 ? null
+    : loading ? 'Загружаем места…'
+    : total === 0 ? 'Список мест не загрузился. Проверьте связь и обновите страницу.'
+    : `По запросу «${query.trim()}» мест не найдено.`;
+
+  return (
+    <div
+      data-testid="map-search-results"
+      className="mt-2 max-h-[45dvh] overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--bg-card)] shadow-lg"
+    >
+      {message ? (
+        <p role="status" className="px-4 py-3 text-sm text-[var(--text-secondary)]">{message}</p>
+      ) : (
+        <ul className="divide-y divide-[var(--border)]">
+          {places.slice(0, MAP_SEARCH_SHOWN).map((place) => (
+            <li key={place.id}>
+              <button
+                type="button"
+                onClick={() => onPick(place)}
+                className="flex w-full min-h-[44px] items-center gap-3 px-4 py-2 text-left hover:bg-[var(--bg-hover)]"
+              >
+                <MapPin className="w-4 h-4 shrink-0 text-[var(--accent)]" aria-hidden="true" />
+                <span className="min-w-0">
+                  <span className="block text-sm font-semibold text-[var(--text-primary)]">{place.title}</span>
+                  <span className="block text-xs text-[var(--text-muted)]">{mapCategoryLabel(place.locationType)}</span>
+                </span>
+              </button>
+            </li>
+          ))}
+          {places.length > MAP_SEARCH_SHOWN && (
+            <li>
+              <button
+                type="button"
+                onClick={onShowAll}
+                className="w-full min-h-[44px] px-4 text-left text-sm font-semibold text-[var(--accent)] tabular-nums"
+              >
+                Все найденные · {places.length}
+              </button>
+            </li>
+          )}
+        </ul>
+      )}
+    </div>
+  );
+}

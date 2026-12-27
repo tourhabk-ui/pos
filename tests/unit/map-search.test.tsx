@@ -1,0 +1,152 @@
+// @vitest-environment jsdom
+/**
+ * Поиск на /map (снимок владельца 27.12: «неработает поиск»): «музей лосося»
+ * при включённом фильтре давал «Список · 0», а под строкой ничего не
+ * появлялось. Рендер настоящего MapPageClient, карта — заглушка с пропами.
+ */
+import React from 'react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, cleanup, act, fireEvent, waitFor, within } from '@testing-library/react';
+
+const h = vi.hoisted(() => ({ sheet: [] as Array<{ initialData: { title: string } }>, vedar: [] as Array<Record<string, unknown>>, centerOn: vi.fn() }));
+
+vi.mock('next/dynamic', () => ({
+  default: () => function DynamicStub(props: Record<string, unknown>) {
+    React.useEffect(() => {
+      if ('placesVisible' in props) (props.onControls as (c: unknown) => void)?.({ zoomIn() {}, zoomOut() {}, centerOn: h.centerOn });
+    }, [props.onControls]); // eslint-disable-line react-hooks/exhaustive-deps
+    if ('placesVisible' in props) h.vedar.push(props);
+    if ('initialData' in props) h.sheet.push(props as never);
+    return null;
+  },
+}));
+vi.mock('@/components/map/IdleMount', () => ({ IdleMount: ({ children }: { children: React.ReactNode }) => children }));
+vi.mock('@/components/shared/VedarMap', () => ({ default: () => null }));
+vi.mock('next/link', () => ({
+  default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => React.createElement('a', { href, ...rest }, children),
+}));
+vi.mock('@/contexts/ThemeContext', () => ({ useTheme: () => ({ isDark: false, toggleTheme: () => {} }) }));
+vi.mock('@/hooks/useMapQuakes', () => ({ MAP_QUAKE_HOURS: 24, useMapQuakes: () => ({ quakes: [], state: 'ok' }) }));
+vi.mock('@/hooks/use-mesh', () => ({ useMesh: () => ({ peers: [] }) }));
+vi.mock('@/hooks/useGeofence', () => ({ useGeofence: () => ({ breach: null, zonesAgeHours: null }) }));
+vi.mock('@/hooks/usePlaceProximity', () => ({ usePlaceProximity: () => ({ nearbyPlace: null, dismiss: () => {} }) }));
+vi.mock('@/lib/offline/db', () => ({ getAllOfflineRoutes: async () => [] }));
+vi.mock('@/components/shared/BottomNav', () => ({ default: () => null }));
+vi.mock('@/components/shared/EmergencyAction', () => ({ default: () => null }));
+vi.mock('@/components/shared/AssistantButton', () => ({ AssistantButton: () => null }));
+vi.mock('@/components/shared/Logo', () => ({ default: () => null }));
+vi.mock('@/components/safety/GeofenceAlert', () => ({ GeofenceAlert: () => null }));
+vi.mock('@/components/safety/SafetyReportPrompt', () => ({ SafetyReportPrompt: () => null }));
+
+import MapPageClient from '@/app/map/_MapPageClient';
+import { searchMapPlaces } from '@/lib/map/place-search';
+import { mapCategoryLabel } from '@/lib/map/v2-helpers';
+
+const place = (id: string, title: string, locationType: string, onRoute = false) =>
+  ({ id, title, locationType, activityType: null, lat: 53.02, lng: 158.64, description: '', onRoute, urlSlug: id });
+const PLACES = [
+  place('avacha', 'Авачинский вулкан', 'volcano', true),
+  place('ozero', 'Зелёное озеро', 'lake'),
+  place('lososya', 'Музей Лосося', 'museum'),
+  place('gorelyj', 'Горелый', 'volcano'),
+];
+let routes: { ok: boolean; body: unknown };
+
+beforeEach(() => {
+  h.sheet = []; h.vedar = []; h.centerOn.mockReset();
+  localStorage.clear();
+  routes = { ok: true, body: { success: true, data: PLACES } };
+  vi.spyOn(navigator, 'onLine', 'get').mockImplementation(() => true);
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => (String(url).includes('/api/routes')
+    ? { ok: routes.ok, status: routes.ok ? 200 : 500, json: async () => routes.body }
+    : { ok: true, status: 200, json: async () => ({ success: true, data: { hasAlert: false, activeCount: 0, alerts: [] }, zones: [] }) }) as Response));
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+async function showMap() {
+  render(<MapPageClient mapPackBaseUrl="https://packs.example" />);
+  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+}
+const field = () => screen.getAllByLabelText('Поиск места на карте')
+  .find((el) => el.getAttribute('placeholder') === 'Поиск места или вулкана') as HTMLInputElement;
+const type = (value: string) => fireEvent.change(field(), { target: { value } });
+const filterOnRoute = () => {
+  fireEvent.click(screen.getByTestId('mobile-filters-toggle'));
+  fireEvent.click(within(screen.getByTestId('mobile-filters-panel')).getByRole('button', { name: /^С маршрутом/ }));
+};
+
+describe('поиск на мобильной карте', () => {
+  it('находит место, которое спрятал фильтр, и нажатие ведёт карту к нему', async () => {
+    await showMap();
+    filterOnRoute();
+    await waitFor(() => expect(screen.getByTestId('mobile-list-pill').textContent).toContain('Список · 1'));
+    expect(h.vedar.at(-1)?.placesFilter).toBe('on_route');
+
+    type('музей лосося');
+    const results = screen.getByTestId('map-search-results');
+    expect(screen.getByTestId('mobile-list-pill').textContent).toContain('Список · 1');
+    // Запрос фильтром не считается.
+    expect(screen.getByTestId('mobile-filters-toggle').textContent).toContain('Фильтры (1)');
+
+    fireEvent.click(within(results).getByRole('button', { name: /Музей Лосося/ }));
+    expect(h.centerOn).toHaveBeenCalledWith(53.02, 158.64, expect.any(Number));
+    expect(h.sheet.at(-1)?.initialData.title).toBe('Музей Лосося');
+    // Фильтр, в котором места нет, снят: маркер виден на карте.
+    expect(h.vedar.at(-1)?.placesFilter).toBeNull();
+    expect(screen.queryByTestId('map-search-results')).toBeNull();
+  });
+
+  it('Enter открывает первую находку, а во время набора иероглифа — нет', async () => {
+    await showMap();
+    type('горелый');
+    fireEvent.keyDown(field(), { key: 'Enter', isComposing: true });
+    expect(h.centerOn).not.toHaveBeenCalled();
+    fireEvent.keyDown(field(), { key: 'Enter' });
+    expect(h.centerOn).toHaveBeenCalledTimes(1);
+    expect(h.sheet.at(-1)?.initialData.title).toBe('Горелый');
+  });
+
+  it('находка внутри фильтра его не снимает', async () => {
+    await showMap();
+    filterOnRoute();
+    type('авачинский');
+    fireEvent.keyDown(field(), { key: 'Enter' });
+    expect(h.vedar.at(-1)?.placesFilter).toBe('on_route');
+  });
+
+  it('«не нашлось» и «список не загрузился» — разные слова', async () => {
+    await showMap();
+    type('эйфелева башня');
+    expect(screen.getByTestId('map-search-results').textContent).toBe('По запросу «эйфелева башня» мест не найдено.');
+    cleanup();
+    routes = { ok: false, body: {} };
+    await showMap();
+    type('музей');
+    expect(screen.getByTestId('map-search-results').textContent).toContain('Список мест не загрузился');
+  });
+});
+
+describe('searchMapPlaces', () => {
+  const find = (q: string) => searchMapPlaces(PLACES, q, mapCategoryLabel).map((p) => p.id);
+  it.each([
+    ['музей лосося', ['lososya']],
+    ['МУЗЕЙ ЛОСОСЬ', ['lososya']],
+    ['лосось музей', ['lososya']],
+    ['зеленое озеро', ['ozero']],
+    ['вулкан горелый', ['gorelyj']],
+    ['лосо', ['lososya']],
+    ['музей вулкан', []],
+  ])('«%s»', (q, ids) => { expect(find(q)).toEqual(ids); });
+
+  it('пустой запрос отдаёт все места, найденное по названию стоит раньше найденного по роду', () => {
+    expect(find('  ')).toHaveLength(4);
+    expect(find('вулкан')).toEqual(['avacha', 'gorelyj']);
+    expect(searchMapPlaces([PLACES[3]!, PLACES[0]!], 'вулкан', mapCategoryLabel).map((p) => p.id)).toEqual(['avacha', 'gorelyj']);
+  });
+
+  it('знаки регулярок в запросе не роняют поиск', () => {
+    expect(find('(((')).toEqual([]);
+    expect(find('лосося [')).toEqual(['lososya']);
+  });
+});
