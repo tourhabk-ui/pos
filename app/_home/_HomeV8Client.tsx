@@ -844,7 +844,7 @@ export default function HomeV8Client({ data, weather }: { data: HomeV8Data; weat
         <section ref={leadRef} id="lead" className="sub">
           <div className={`lead${sent ? ' sent' : ''}`}>
             <h3>Не знаете, <em>с чего начать</em>?</h3>
-            <p>Опишите поездку — подберём маршруты и передадим операторам. Ответ сегодня.</p>
+            <p>Опишите поездку — подберём маршруты и передадим операторам.</p>
             <div className="chips">
               {CHIPS.map((c) => (
                 <button key={c} className="chip" aria-pressed={!!chips[c]}
