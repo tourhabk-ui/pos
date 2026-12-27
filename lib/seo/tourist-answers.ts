@@ -23,10 +23,10 @@ export function touristAnswersRu(tours: readonly AnswerTour[], BASE: string): st
     const busiest = busiestMonthsWords(cover.months);
     if (busiest) {
       const unknown = cover.unknown > 0 ? ` У ${cover.unknown} ${plural(cover.unknown, 'тура', 'туров', 'туров')} сезон не записан.` : '';
-      lines.push(`- **Когда ехать на Камчатку?** По данным операторов туры идут: ${monthsWords([...cover.months.keys()], 'ru')}. Больше всего туров в месяце: ${busiest}.${unknown} Сезон своего тура — в его карточке.`);
+      lines.push(`- **Когда ехать на Камчатку?** По данным операторов туры идут: ${monthsWords([...cover.months.keys()], 'ru')}. Больше всего туров в месяце: ${busiest}.${unknown} Сезон своего тура — в его карточке. Разбор по месяцам и целям поездки: [Когда ехать на Камчатку](${BASE}/kogda-ehat-na-kamchatku).`);
     }
   }
-  lines.push(`- **Можно ли самостоятельно в Долину гейзеров или на Курильское озеро?** ${KRONOKI_ESCORT}.`);
+  lines.push(`- **Можно ли самостоятельно в Долину гейзеров или на Курильское озеро?** ${KRONOKI_ESCORT}. Как попасть в Долину гейзеров: [Долина гейзеров: как попасть и сколько стоит](${BASE}/dolina-gejzerov-ekskursiya).`);
   lines.push(`- **${RU_MCHS_FAQ.q}** ${RU_MCHS_FAQ.a.replace('форма Ведара /register', `форма Ведара ${BASE}/register`)}`);
   lines.push(`- **Сколько стоит перелёт?** Цен на билеты у Ведара нет — их называют авиакомпании и сервисы продажи билетов.`);
   return lines.join('\n');
