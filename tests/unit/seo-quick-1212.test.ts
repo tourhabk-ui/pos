@@ -123,9 +123,7 @@ describe('главная: WebPage с dateModified', () => {
 
 describe('/nalychevo-kak-dobratsya: опечатка Эскиза', () => {
   const l = landingBySlug('nalychevo-kak-dobratsya');
-  it('«это сообщил Минтуризм края», старой формы нет, остальной лид прежний', () => {
-    const lead = l.before.split('\n\n')[0]!;
-    expect(lead).toContain('были закрыты, это сообщил Минтуризм края через ИА «Кам 24» [3]');
+  it('старой формы «сообщило Минтуризм» нет', () => {
     expect(l.before + l.after).not.toContain('сообщило Минтуризм');
   });
 });

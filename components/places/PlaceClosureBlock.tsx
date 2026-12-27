@@ -20,7 +20,7 @@ import { PlaceDayNoticeDetails, PlaceDisclosureChevron, PLACE_DISCLOSURE_SUMMARY
  * Свёрнутый вид (макет Эскиза 19.12, слово владельца 19.12 «блок опасности
  * нужно компактней свернуть и дубль маршрут закрыт» … «на всех карточках»):
  * повторные подписи «Маршрут закрыт» и «Статус места» убраны; на виду —
- * заголовок, первая фраза текста (у статуса вулкана — главная фраза сводки)
+ * заголовок, главная фраза (`lead` — живая строка сводки, без неё первая фраза текста)
  * и, если был отдельный блок дня, его заголовок. Остальной текст, дата
  * проверки, источники и подробности дня — под нативным <details>
  * «Подробности и источники», поэтому всё остаётся в серверном HTML.
@@ -37,30 +37,12 @@ export function splitFirstSentence(text: string): { first: string; rest: string 
   return { first: m[0], rest: text.trim().slice(m[0].length).trim() };
 }
 
-/**
- * Главная фраза статуса вулкана для свёрнутого вида: предложение сводки
- * «…советуют не приближаться…» и следующее за ним, в формулировке макета
- * Эскиза. Если такого предложения нет — первая фраза текста.
- */
-export function noticeLeadSentence(text: string): string {
-  // Точка внутри даты (19.11.2026) фразу не заканчивает.
-  // Без lookbehind: Safari < 16.4 не разбирает его (сторож client-regex-no-lookbehind).
-  // Знак конца фразы помечается разделителем, который затем режет строку, — результат
-  // тот же, что у прежнего разбиения по пробелам после знака конца фразы.
-  const sentences = text.trim().replace(/([.!?])\s+/g, '$1\u0000').split('\u0000').map((s) => s.trim()).filter(Boolean);
-  const i = sentences.findIndex((s) => /советуют не приближаться/.test(s));
-  if (i < 0) return splitFirstSentence(text).first;
-  let lead = sentences[i].replace(/^По сводке[\s\S]*?\s(?=[Тт]уристам)/, '');
-  lead = lead.replace(/\sпо-прежнему\s/, ' ');
-  lead = lead.replace(/,\s+а\s+(маршруты)/, (_, w: string) => '. ' + w.charAt(0).toUpperCase() + w.slice(1));
-  return lead.charAt(0).toUpperCase() + lead.slice(1);
-}
-
 export default function PlaceClosureBlock({
   label,
   title,
   text,
-  asOf,
+  lead: givenLead = null,
+  asOf = null,
   sources,
   tone = 'closed',
   dayNotice = null,
@@ -69,8 +51,10 @@ export default function PlaceClosureBlock({
   label: string;
   title: string;
   text: string;
-  /** Подпись даты: «Проверено на 21.11.2026» / «Сводки пересчитаны 13.12, 11:18». */
-  asOf: string;
+  /** Что действует сейчас, из живой сводки (lib/safety/access-now): на виду, а `text` целиком — под раскрытием. */
+  lead?: string | null;
+  /** Подпись даты: «Сводки пересчитаны 13.12, 11:18»; null — дата уже названа в тексте. */
+  asOf?: string | null;
   sources: ReadonlyArray<PlaceClosureSource>;
   tone?: 'closed' | 'notice';
   /** Блок дня места, перенесённый внутрь этого блока (свёрнутый вид 19.12). */
@@ -80,17 +64,9 @@ export default function PlaceClosureBlock({
   const closed = tone === 'closed';
   const showLabel = !REPEATED_LABELS.has(label.trim());
 
-  let lead: string;
-  let restInDetails: string;
-  if (tone === 'notice') {
-    // Полный исходный текст статуса целиком уходит под раскрытие.
-    lead = noticeLeadSentence(text);
-    restInDetails = text;
-  } else {
-    const split = splitFirstSentence(text);
-    lead = split.first;
-    restInDetails = split.rest;
-  }
+  const split = splitFirstSentence(text);
+  const lead = givenLead ?? split.first;
+  const restInDetails = givenLead ? text : split.rest;
 
   return (
     <section
@@ -131,7 +107,7 @@ export default function PlaceClosureBlock({
           )}
           <p className="mt-2 text-[12.5px] leading-snug text-[var(--text-muted)]">
             {asOf}
-            {sources.length > 0 && <> · Источники:{' '}</>}
+            {sources.length > 0 && <>{asOf ? ' · ' : ''}Источники:{' '}</>}
             {sources.map((s, i) => {
               const ext = /^https?:/.test(s.url) ? publicExternalHref(s.url) : null;
               return (

@@ -14,6 +14,7 @@ import { stripFillerLead } from '@/lib/text/filler-lead';
 import { isUuid } from '@/lib/text/slugify';
 import { resolveToId, resolveMergedRoute } from '@/lib/routes/resolve-route-ref';
 import { routeClosure } from '@/lib/routes/closures';
+import { closureWithNow } from '@/lib/safety/access-now-load';
 import { shownElevationGainM } from '@/lib/routes/elevation-gain-display';
 import { JsonLd } from '@/components/seo/JsonLd';
 import { webPageModifiedJsonLd } from '@/lib/seo/record-modified';
@@ -602,7 +603,7 @@ export default async function RouteOrCategoryPage({ params }: Props) {
         initialRoute={initialRoute}
         initialRelated={initialRelated}
         mapPackBaseUrl={process.env[MAP_PACK_BASE_URL_ENV] || null}
-        closure={routeClosure(route.slug)}
+        closure={await closureWithNow(routeClosure(route.slug))}
         summary={{
           title: route.title,
           description: route.description ? stripTags(route.description).trim() || null : null,

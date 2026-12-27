@@ -14,6 +14,8 @@ import { landingBySlug, landingByPath, monthLinks, type Landing } from '@/lib/la
 import { loadToursFor, loadPublicTours, type LandingBlockTour } from '@/lib/landings/tours';
 import { tourPath } from '@/lib/tours/tour-url';
 import { landingWithLiveText } from '@/lib/landings/live-text';
+import { landingWithAccessNow } from '@/lib/safety/access-now-load';
+import { liveDataNote } from '@/lib/landings/live-data-note';
 import { landingWithActiveTourLinks } from '@/lib/landings/inactive-tour-links';
 import { brandedTitle } from '@/lib/seo/title-fit';
 import { defaultOgImages } from '@/lib/seo/og-image';
@@ -132,8 +134,9 @@ export async function LandingPage({ slug, beforeLead, afterLead, middle, footer,
 }) {
   const base = landingBySlug(slug);
   // Живые числа текста (метки {{…}}, lib/landings/live-text) — из базы на запросе.
-  const [tours, live] = await Promise.all([loadToursFor(base), loadPublicTours()]);
-  const landing = landingWithActiveTourLinks(landingWithLiveText(base, live), live);
+  // «Можно ли сейчас» (метки access_*) — из живой сводки, lib/safety/access-now.
+  const [tours, live, access] = await Promise.all([loadToursFor(base), loadPublicTours(), landingWithAccessNow(base)]);
+  const landing = landingWithActiveTourLinks(landingWithLiveText(access.landing, live), live);
   const itemList = landingItemListJsonLd(landing, tours);
   return (
     <>
@@ -146,7 +149,7 @@ export async function LandingPage({ slug, beforeLead, afterLead, middle, footer,
             слева и липкое оглавление ~260 px справа (.landing-aside-layout в globals.css).
             Прямые вызовы LandingContent (каталог, места, планы, рыбалка) сюда не попадают. */}
         <div className="landing-aside-layout mx-auto w-full max-w-[1160px] px-4 sm:px-6 xl:px-8 py-6 space-y-6">
-          <LandingContent landing={landing} tours={tours} beforeLead={beforeLead} afterLead={afterLead} middle={middle} showH1={false} kuzmich liveModifiedAt={liveModifiedAt} factsCheckedAt={factsCheckedAt} liveData={liveData} />
+          <LandingContent landing={landing} tours={tours} beforeLead={beforeLead} afterLead={afterLead} middle={middle} showH1={false} kuzmich liveModifiedAt={liveModifiedAt ?? access.at} factsCheckedAt={factsCheckedAt} liveData={liveData ?? liveDataNote([{ name: 'сводка Ведара', at: access.at }])} />
           {footer}
         </div>
       </main>
