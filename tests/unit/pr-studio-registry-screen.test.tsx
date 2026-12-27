@@ -294,6 +294,15 @@ describe('PR-студия: аналитика', () => {
     expect(screen.getByText(/Asia\/Kamchatka/)).toBeTruthy();
   });
 
+  it('реестр не прочитался — в таблице слова, а не ноль публикаций', async () => {
+    serve(() => ok({ ...ANALYTICS, publications: { ok: false }, table: { ok: true, data: [{ platform: 'vk', label: 'ВКонтакте', published: null, publishedTotal: null, tagged: true, visits: 31, linked: null, unlinked: null, perPublication: null, share: 1 }] } }));
+    render(<Analytics />);
+    const table = await screen.findByRole('table', { name: 'Публикации и переходы по площадкам' });
+    const cells = within(within(table).getAllByRole('row')[1]).getAllByRole('cell').map((c) => c.textContent);
+    expect(cells.filter((c) => c === 'не прочитано')).toHaveLength(4);
+    expect(cells).toContain('31');
+  });
+
   it('таблица площадок сортируется по столбцу', async () => {
     serve(() => ok(ANALYTICS));
     render(<Analytics />);

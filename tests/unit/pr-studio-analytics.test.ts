@@ -83,6 +83,20 @@ describe('UTM без публикации', () => {
     const unread = platformRows([], facts, keyOwners(facts, []), PERIODS, null, false);
     expect(unread.every((r) => r.linked === null && r.unlinked === null)).toBe(true);
     expect(unread.find((r) => r.platform === 'youtube')?.visits).toBe(21);
+    // Реестр не прочитался — «ничего не вышло» не утверждается.
+    expect(unread.every((r) => r.published === null && r.publishedTotal === null && r.linked === null)).toBe(true);
+  });
+
+  it('доля выбранной площадки — от всех переходов, а не от её собственных', () => {
+    const facts = [visit('youtube', 'clip', 30), visit('chatgpt.com', 'x', 10), visit('vk', 'y', 60)];
+    const share = (platform: string | null) => platformRows([], facts, keyOwners(facts, []), PERIODS, platform).find((r) => r.platform === 'youtube')?.share;
+    expect(share(null)).toBeCloseTo(0.3);
+    expect(share('youtube')).toBeCloseTo(0.3);
+  });
+
+  it('старый адрес Дзена — Дзен, а не Яндекс; Telegram узнаётся по сайту и приложению', () => {
+    expect(['zen.yandex.ru', 'yandex.ru', 'web.telegram.org', 'org.telegram.messenger', 'com.google.android.googlequicksearchbox'].map(analyticsPlatform))
+      .toEqual(['dzen', 'yandex', 'telegram', 'telegram', 'google']);
   });
 
   it('площадка без меток и без визитов не показывает нулевую долю как факт', () => {

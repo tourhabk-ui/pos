@@ -151,9 +151,9 @@ export interface PlatformRow {
   platform: string;
   label: string | null;
   /** Опубликовано за период. */
-  published: number;
-  /** Опубликовано всего, вместе с записями без даты. */
-  publishedTotal: number;
+  published: number | null;
+  /** Опубликовано всего, вместе с записями без даты. Оба числа null — реестр не прочитался. */
+  publishedTotal: number | null;
   /**
    * Можно ли показать число переходов. false — у площадки нет ни меток в
    * реестре, ни визитов с её источником: ноль тогда не факт о площадке.
@@ -175,7 +175,8 @@ export function platformRows(all: readonly Publication[], facts: readonly VisitF
   const now = new Set(periods.current);
   const current = facts?.filter((f) => now.has(f.day)) ?? null;
   const scoped = current?.filter((f) => inScope(f, owners, platform)) ?? null;
-  const total = scoped ? sum(scoped, (f) => f.visits) : 0;
+  // Доля — от всех переходов периода и при выбранной площадке: иначе она всегда 100 %.
+  const total = current ? sum(current, (f) => f.visits) : 0;
   const visitCodes = scoped ? scoped.map((f) => visitPlatform(f, owners)).filter((c) => c !== UNLINKED_SERIES && c !== SHARED_SERIES) : [];
   const codes = [...new Set([...all.map((p) => p.platform), ...visitCodes])].filter((c) => platform === null || c === platform);
   return codes.map((code) => {
@@ -189,8 +190,8 @@ export function platformRows(all: readonly Publication[], facts: readonly VisitF
     return {
       platform: code,
       label: own.find((p) => p.platformLabel)?.platformLabel ?? analyticsPlatformLabel(code),
-      published: out.filter((p) => p.date !== null && now.has(p.date)).length,
-      publishedTotal: out.length,
+      published: linkRead ? out.filter((p) => p.date !== null && now.has(p.date)).length : null,
+      publishedTotal: linkRead ? out.length : null,
       tagged,
       visits,
       linked,
@@ -198,8 +199,8 @@ export function platformRows(all: readonly Publication[], facts: readonly VisitF
       perPublication: visits === null || !tagged || out.length === 0 ? null : visits / out.length,
       share: visits === null || !tagged || total === 0 ? null : visits / total,
     };
-  }).filter((r) => r.publishedTotal > 0 || (r.visits ?? 0) > 0)
-    .sort((a, b) => (b.visits ?? 0) - (a.visits ?? 0) || b.published - a.published || a.platform.localeCompare(b.platform));
+  }).filter((r) => (r.publishedTotal ?? 0) > 0 || (r.visits ?? 0) > 0)
+    .sort((a, b) => (b.visits ?? 0) - (a.visits ?? 0) || (b.published ?? 0) - (a.published ?? 0) || a.platform.localeCompare(b.platform));
 }
 
 export interface TopPublication {

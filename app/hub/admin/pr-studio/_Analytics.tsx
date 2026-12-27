@@ -125,8 +125,8 @@ function PlatformTable({ rows }: { rows: PlatformRow[] }) {
           {sorted.map((r) => (
             <tr key={r.platform} className="border-b border-[var(--border)] tabular-nums last:border-b-0">
               <th scope="row" className={`py-3 pr-4 font-semibold ${STICKY}`}>{name(r)}</th>
-              <td className="py-3 pr-4">{num(r.published)}</td>
-              <td className="py-3 pr-4">{num(r.publishedTotal)}</td>
+              <td className="py-3 pr-4">{r.published === null ? 'не прочитано' : num(r.published)}</td>
+              <td className="py-3 pr-4">{r.publishedTotal === null ? 'не прочитано' : num(r.publishedTotal)}</td>
               <td className="py-3 pr-4">{!r.tagged ? 'меток нет' : r.visits === null ? 'не прочитано' : num(r.visits)}</td>
               <td className="py-3 pr-4">{!r.tagged ? '—' : r.linked === null ? 'не прочитано' : num(r.linked)}</td>
               <td className="py-3 pr-4">{!r.tagged ? '—' : r.unlinked === null ? 'не прочитано' : num(r.unlinked)}</td>
@@ -218,7 +218,7 @@ function Body({ data }: { data: Data }) {
         </Section>
       </div>
 
-      <Section title="Площадки" note="«На одну из всех» — переходы за период, делённые на все вышедшие публикации площадки: люди приходят и по старым. В переходах площадки — все визиты с её источником, даже если публикации в реестре нет. «С публикацией» и «без публикации» делят эти визиты. Доля — от всех переходов с метками в выбранном периоде.">
+      <Section title="Площадки" note="«На одну из всех» — переходы за период, делённые на все вышедшие публикации площадки: люди приходят и по старым. В переходах площадки — все визиты с её источником, даже если публикации в реестре нет. «С публикацией» и «без публикации» делят эти визиты. Доля — от всех переходов с метками за период, даже когда выбрана одна площадка.">
         {!data.table.ok ? <Failed what="Площадки не прочитались" />
           : data.table.data.length === 0 ? <Empty>За эти дни нет ни публикаций, ни переходов с метками.</Empty>
             : <PlatformTable rows={data.table.data} />}
