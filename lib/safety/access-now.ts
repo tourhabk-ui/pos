@@ -62,14 +62,15 @@ export function accessStamp(iso: string): string {
 /**
  * Чужой текст без всего, из чего статья делает разметку: знаков ссылок, выделения и
  * меток, и адресов целиком — голый http(s) парсер статей сам превращает в ссылку.
- * Адреса убираются после знаков: иначе «ht*tps://…» собрался бы в адрес.
+ * Адреса убираются после знаков: иначе «ht*tps://…» собрался бы в адрес. Уходит только
+ * сам адрес: слитые с ним русские слова («не приближаться:https://…») остаются.
  */
 const plain = (raw: string): string =>
-  raw.replace(/[[\]{}*_`<>\\]/g, '').replace(/\S*:\/\/\S*/g, '').replace(/\s+/g, ' ').trim();
+  raw.replace(/[[\]{}*_`<>\\]/g, '').replace(/[a-z][a-z0-9+.-]*:\/\/[^\sа-яё«»„“,;]*/gi, '').replace(/\s+/g, ' ').trim();
 
 /** Строка источника в кавычках; внутренние «ёлочки» становятся „лапками“. */
 function quoted(raw: string): string {
-  let t = plain(decodeAlertText(raw)).replace(/[.;,\s]+$/, '');
+  let t = plain(decodeAlertText(raw)).replace(/[.;:,\s]+$/, '');
   t = t.replace(/^Кроме того,\s*/i, '');
   if (t.length > MAX_ALERT) t = `${t.slice(0, t.lastIndexOf(' ', MAX_ALERT) > 80 ? t.lastIndexOf(' ', MAX_ALERT) : MAX_ALERT).replace(/[\s,.;:—-]+$/, '')}…`;
   t = t.charAt(0).toUpperCase() + t.slice(1);
@@ -117,7 +118,7 @@ export function accessNow(input: AccessNowInput, nowMs: number = Date.now()): Ac
   }
 
   const at = input.updatedAt as string;
-  const all = [...new Set((input.activeAlerts ?? []).map((a) => decodeAlertText(a ?? '').trim()).filter(Boolean))];
+  const all = [...new Set((input.activeAlerts ?? []).map((a) => plain(decodeAlertText(a ?? ''))).filter(Boolean))];
   const named = new Set(placeOwnAlerts(all, input.name, input.linkedVolcanoes));
   // Строку о парке пересчёт вешает только на места этого парка (PARK_SCOPED_SQL),
   // поэтому она своя, хотя названия места в ней нет («Южно-Камчатский» у Горелого).

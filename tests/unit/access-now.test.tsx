@@ -132,6 +132,26 @@ describe('фраза из сводки', () => {
     for (const m of ['now', 'own']) expect(hrefs(fillAccessMarks(`{{access_${m}:x}}`, new Map([['x', a]])))).toEqual(['/svodka']);
   });
 
+  it.each([
+    'Вулкан Мутновский: не приближаться:https://evil.example/a',
+    'Вулкан Мутновский: не приближатьсяhttps://evil.example/a',
+    'Вулкан Мутновский: https://evil.example/a,не приближаться',
+    'Вулкан Мутновский: https://evil.example/aне приближаться',
+  ])('слова запрета, слитые с адресом, остаются: %s', (alert) => {
+    const a = at({ activeAlerts: [alert] });
+    expect(a.kind).toBe('blocked');
+    expect(a.text).toContain('не приближаться');
+    expect(a.text).not.toMatch(/evil|:\/\/|:»/);
+    expect(hrefs(fillAccessMarks('{{access_now:x}}', new Map([['x', a]])))).toEqual(['/svodka']);
+  });
+
+  it('предупреждение из одного адреса не показывается, не считается и не вытесняет настоящее', () => {
+    const bare = ['https://evil.example/1', 'https://evil.example/2', 'https://evil.example/3'];
+    const a = at({ activeAlerts: [...bare, 'Вулкан Мутновский: не приближаться'] });
+    expect(a.text).toContain('«Вулкан Мутновский: не приближаться»');
+    expect(a.text).not.toMatch(/«»|По краю/);
+  });
+
   it('заметка из одного адреса — без пустых кавычек', () => {
     const a = at({ isOpen: false, note: 'https://evil.example', activeAlerts: [] });
     expect(a.text).toContain('отмечено закрытым.');
