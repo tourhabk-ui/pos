@@ -210,7 +210,7 @@ withPg('рабочее место Сыщика', () => {
               ('/a', 'h', 's2', true, false, 'telegram', 'post', NULL), ('/a', 'h', 's3', false, true, 'telegram', 'post', NULL)`);
     const { body } = await read(await r.overview.GET(req('')));
     const d = body.data as Record<string, { ok: boolean; data: never }>;
-    expect(Object.fromEntries(Object.entries(d).map(([k, v]) => [k, v.ok]))).toEqual({ tasks: true, measurements: true, chart_measurements: true, utm: true, crawl: true, mcp: true });
+    expect(Object.fromEntries(Object.entries(d).map(([k, v]) => [k, v.ok]))).toEqual({ tasks: true, measurements: true, chart_measurements: true, utm: true, crawl: true, mcp: true, daily: true });
     expect(d.utm.data).toEqual([{ utm_source: 'telegram', utm_medium: 'post', utm_campaign: null, visits: 1, target_visits: 1 }]);
     expect(d.crawl.data).toMatchObject({ journal_days: 41, pages: expect.arrayContaining([{ url: 'https://vedarai.ru/safety', hits_7d: 1, hits_30d: 1 }]) });
     const top = (d.crawl.data as { top: Array<{ url: string; hits_30d: number }> }).top;
@@ -219,5 +219,112 @@ withPg('рабочее место Сыщика', () => {
     const raw = await read(await r.measurements.GET(req('/measurements?id=1')));
     expect((raw.body.data!.items as { answers: unknown[] }).answers).toHaveLength(2);
     expect((await r.measurements.GET(req('/measurements?id=999999'))).status).toBe(404);
+  });
+
+  // Дневная статистика сводки: пустой или некорректный ответ источника не должен стирать сохранённые данные.
+  let store: typeof import('@/lib/seo-geo/daily-store');
+  beforeAll(async () => { store = await import('@/lib/seo-geo/daily-store'); });
+
+  const count = async (sql: string) => (await pool.query(sql)).rows[0].n as number;
+
+  it('пустой ответ Метрики не стирает сохранённые переходы из ИИ, непустой повтор убирает пропавшие строки', async () => {
+    await store.recordDaily({ source: 'test', ai_referrals: { coverage: { from: '2026-06-25', to: '2026-12-27' }, rows: [
+      { day: '2026-12-22', source: 'chatgpt.com', visits: 1 },
+      { day: '2026-12-23', source: 'perplexity.ai', visits: 2 },
+    ] } });
+    expect(await count('SELECT count(*)::int n FROM seo_geo_ai_referrals_daily')).toBe(2);
+    await store.recordDaily({ source: 'test', ai_referrals: { coverage: { from: '2026-06-25', to: '2026-12-27' }, rows: [] } });
+    expect(await count('SELECT count(*)::int n FROM seo_geo_ai_referrals_daily')).toBe(2);
+    expect(await count("SELECT visits::int n FROM seo_geo_ai_referrals_daily WHERE source = 'chatgpt.com'")).toBe(1);
+    // Непустая повторная выгрузка остаётся источником истины внутри своего отрезка.
+    await store.recordDaily({ source: 'test', ai_referrals: { coverage: { from: '2026-06-25', to: '2026-12-27' }, rows: [
+      { day: '2026-12-22', source: 'chatgpt.com', visits: 3 },
+    ] } });
+    expect(await count('SELECT count(*)::int n FROM seo_geo_ai_referrals_daily')).toBe(1);
+    expect(await count("SELECT visits::int n FROM seo_geo_ai_referrals_daily WHERE source = 'chatgpt.com'")).toBe(3);
+  });
+
+  it('пустые дни и пустые строки Google и Яндекса не стирают сохранённые данные', async () => {
+    for (const engine of ['google', 'yandex'] as const) {
+      await store.recordDaily({ source: 'test', search: {
+        engine,
+        coverage: { from: '2026-12-20', to: '2026-12-22' },
+        days: [
+          { day: '2026-12-20', impressions: 100, clicks: 3, avg_position: 8 },
+          { day: '2026-12-21', impressions: 120, clicks: 4, avg_position: 7 },
+        ],
+        pages_coverage: { from: '2026-12-20', to: '2026-12-22' },
+        pages: [{ day: '2026-12-20', item: 'https://vedarai.ru/flights', impressions: 50, clicks: 2, avg_position: 6 }],
+        queries_coverage: { from: '2026-12-20', to: '2026-12-22' },
+        queries: [{ day: '2026-12-21', item: 'туры на камчатку', impressions: 40, clicks: 1, avg_position: 9 }],
+      } });
+      const days = () => count("SELECT count(*)::int n FROM seo_geo_search_daily WHERE engine = '" + engine + "'");
+      const items = (dim: string) => count("SELECT count(*)::int n FROM seo_geo_search_daily_items WHERE engine = '" + engine + "' AND dimension = '" + dim + "'");
+      expect(await days()).toBe(2);
+      await store.recordDaily({ source: 'test', search: { engine, coverage: { from: '2026-12-20', to: '2026-12-22' }, days: [], pages_coverage: { from: '2026-12-20', to: '2026-12-22' }, pages: [], queries_coverage: { from: '2026-12-20', to: '2026-12-22' }, queries: [] } });
+      expect(await days()).toBe(2);
+      expect(await items('page')).toBe(1);
+      expect(await items('query')).toBe(1);
+    }
+  });
+
+  it('разрыв не выбрасывает прежний отрезок покрытия, пропуск остаётся «нет данных»', async () => {
+    await store.recordDaily({ source: 'test', search: { engine: 'google', coverage: { from: '2026-11-18', to: '2026-12-10' }, days: [{ day: '2026-11-18', impressions: 10, clicks: 1, avg_position: 9 }] } });
+    await store.recordDaily({ source: 'test', search: { engine: 'google', coverage: { from: '2026-12-15', to: '2026-12-25' }, days: [{ day: '2026-12-15', impressions: 20, clicks: 2, avg_position: 8 }] } });
+    const st = await store.loadDailyStats();
+    const g = st.coverage.find((c) => c.source_key === 'google')!;
+    expect([g.coverage_from, g.coverage_to]).toEqual(['2026-12-15', '2026-12-25']);
+    expect(g.spans).toEqual([{ from: '2026-11-18', to: '2026-12-10' }, { from: '2026-12-15', to: '2026-12-25' }]);
+    const { engineDays } = await import('@/lib/seo-geo/daily');
+    const pts = engineDays(st, 'google', '2026-12-05', '2026-12-15');
+    expect(pts.map((p) => p.state)).toEqual(['known', 'known', 'known', 'known', 'known', 'known', 'missing', 'missing', 'missing', 'missing', 'known']);
+  });
+
+  it('неполная выгрузка запросов записывает строки, но не удаляет пропавшие', async () => {
+    await store.recordDaily({ source: 'test', search: { engine: 'yandex', coverage: { from: '2026-12-07', to: '2026-12-20' }, days: [], queries_coverage: { from: '2026-12-07', to: '2026-12-20' }, queries: [
+      { day: '2026-12-10', item: 'запрос а', impressions: 5, clicks: 1, avg_position: 5 },
+      { day: '2026-12-10', item: 'запрос б', impressions: 3, clicks: 0, avg_position: 6 },
+    ] } });
+    await store.recordDaily({ source: 'test', search: { engine: 'yandex', coverage: { from: '2026-12-07', to: '2026-12-20' }, days: [], queries_coverage: { from: '2026-12-07', to: '2026-12-20' }, queries: [
+      { day: '2026-12-10', item: 'запрос а', impressions: 6, clicks: 1, avg_position: 5 },
+    ], queries_partial: true } });
+    expect((await pool.query("SELECT count(*)::int n FROM seo_geo_search_daily_items WHERE engine = 'yandex' AND dimension = 'query' AND item LIKE 'запрос %'")).rows[0].n).toBe(2);
+  });
+
+  const covOf = async (key: string) => (await pool.query<{ f: string; t: string }>("SELECT to_char(coverage_from, 'YYYY-MM-DD') f, to_char(coverage_to, 'YYYY-MM-DD') t FROM seo_geo_daily_coverage WHERE source_key = $1", [key])).rows[0] ?? null;
+
+  it('пустая выгрузка дней, страниц и запросов не расширяет покрытие', async () => {
+    await store.recordDaily({ source: 'test', search: { engine: 'google', coverage: { from: '2026-12-01', to: '2026-12-03' }, days: [
+      { day: '2026-12-01', impressions: 10, clicks: 1, avg_position: 5 },
+    ], pages_coverage: { from: '2026-12-01', to: '2026-12-03' }, pages: [{ day: '2026-12-01', item: 'https://vedarai.ru/cov-a', impressions: 5, clicks: 1, avg_position: 5 }] } });
+    const gBefore = await covOf('google');
+    const gpBefore = await covOf('google_pages');
+    await store.recordDaily({ source: 'test', search: { engine: 'google', coverage: { from: '2026-12-01', to: '2026-12-06' }, days: [],
+      pages_coverage: { from: '2026-12-01', to: '2026-12-06' }, pages: [], queries_coverage: { from: '2026-12-01', to: '2026-12-06' }, queries: [] } });
+    expect(await covOf('google')).toEqual(gBefore);
+    expect(await covOf('google_pages')).toEqual(gpBefore);
+    // Свежий источник: пустая выгрузка не создаёт покрытие вовсе.
+    await store.recordDaily({ source: 'test', search: { engine: 'yandex', coverage: { from: '2026-12-24', to: '2026-12-26' }, days: [], queries_coverage: { from: '2026-12-24', to: '2026-12-26' }, queries: [] } });
+    const yq = await covOf('yandex_queries');
+    expect(yq === null || yq.t < '2026-12-24').toBe(true);
+  });
+
+  it('частичная выгрузка страниц и запросов не считается полным покрытием', async () => {
+    const before = await covOf('yandex_queries');
+    await store.recordDaily({ source: 'test', search: { engine: 'yandex', coverage: { from: '2026-12-07', to: '2026-12-26' }, days: [],
+      queries_coverage: { from: '2026-12-07', to: '2026-12-26' }, queries: [{ day: '2026-12-22', item: 'запрос а', impressions: 7, clicks: 1, avg_position: 5 }], queries_partial: true,
+      pages_coverage: { from: '2026-12-07', to: '2026-12-26' }, pages: [{ day: '2026-12-22', item: 'https://vedarai.ru/partial', impressions: 7, clicks: 1, avg_position: 5 }], pages_partial: true } });
+    expect(await covOf('yandex_queries')).toEqual(before);
+    const yp = await covOf('yandex_pages');
+    expect(yp === null || yp.t < '2026-12-26' || (await pool.query("SELECT 1 FROM seo_geo_daily_coverage_spans WHERE source_key = 'yandex_pages' AND coverage_to >= '2026-12-26'")).rows.length === 0).toBe(true);
+    expect(JSON.stringify(yp)).not.toContain('2026-12-26');
+    expect(await count("SELECT count(*)::int n FROM seo_geo_search_daily_items WHERE item = 'https://vedarai.ru/partial'")).toBe(1);
+  });
+
+  it('пустой корректный ответ Метрики — настоящий ноль: покрытие расширяется, сохранённые переходы остаются', async () => {
+    await store.recordDaily({ source: 'test', ai_referrals: { coverage: { from: '2026-06-25', to: '2026-12-27' }, rows: [] } });
+    const c = await covOf('metrika_ai');
+    expect(c!.t >= '2026-12-27').toBe(true);
+    expect(await count("SELECT count(*)::int n FROM seo_geo_ai_referrals_daily WHERE source = 'chatgpt.com'")).toBe(1);
   });
 });

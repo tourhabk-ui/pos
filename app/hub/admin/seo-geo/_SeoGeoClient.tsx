@@ -8,6 +8,8 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import type { Block, CrawlRow, SeoGeoOverview } from '@/lib/seo-geo/types';
 import MeasurementCharts from './_MeasurementCharts';
+import AnalyticsSummary from './_AnalyticsSummary';
+import { asChartRows } from '@/lib/seo-geo/charts';
 import MeasurementLog from './_MeasurementLog';
 import TaskQueue from './_TaskQueue';
 import { num, shortUrl } from './_words';
@@ -74,13 +76,20 @@ export default function SeoGeoClient() {
         <>
           {/* Графики — сразу под заголовком кабинета, чтобы их было видно без прокрутки. */}
           <div className="ds-section">
-            {data.measurements.ok || data.chart_measurements?.ok ? (
+            {(data.daily && !data.daily.ok) || (data.daily?.ok && data.daily.data.coverage.some((c) => c.source_key === 'google' || c.source_key === 'yandex')) ? (
+              <AnalyticsSummary
+                daily={data.daily}
+                aiRows={data.chart_measurements?.ok ? data.chart_measurements.data : data.measurements.ok ? asChartRows(data.measurements.data) : []}
+                tasksTotal={data.tasks.ok ? data.tasks.data.total : null}
+              />
+            ) : data.measurements.ok || data.chart_measurements?.ok ? (
               <MeasurementCharts rows={data.measurements.ok ? data.measurements.data : []} charts={data.chart_measurements} />
             ) : (
               <p className="ds-card p-4 text-sm" role="alert">Графики не загрузились. Это сбой чтения, а не «данных нет».</p>
             )}
           </div>
 
+          <div id="seo-geo-tasks" className="scroll-mt-4">
           <Section title="Задачи">
             <BlockView block={data.tasks}>
               {({ tasks, total }) => (
@@ -88,6 +97,7 @@ export default function SeoGeoClient() {
               )}
             </BlockView>
           </Section>
+          </div>
 
           <Section title="Журнал замеров" note="Замеры, снятые разными способами, между собой не сравниваются.">
             <BlockView block={data.measurements}>

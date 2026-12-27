@@ -15,6 +15,7 @@ import { runnerEnv, censusDigest, censusOutcome } from '@/lib/seo/webmaster-cens
 import { kamchatkaToday } from '@/lib/planner/calendar-days';
 import { withGatewayRetry, sleep } from '@/lib/seo/webmaster-submit';
 import { postMeasurement, webmasterMeasurement } from '@/lib/seo-geo/webmaster-slice';
+import { collectAndPostDaily } from '@/lib/seo-geo/daily-collect';
 
 function intField(obj: Record<string, unknown>, key: string, def: number, min: number, max: number): number {
   const v = obj[key];
@@ -58,6 +59,16 @@ async function main(): Promise<number> {
     ? await postMeasurement(webmasterMeasurement(census, { today, days }), secret)
     : { ok: false as const, error: 'секрета CRON_SECRET нет в окружении' };
   console.log(saved.ok ? `Журнал замеров: ${saved.text}.` : `::warning::Срез не записан в журнал замеров: ${saved.error}`);
+
+  // Дневная статистика для сводки: на проде токена нет, поэтому её кладёт этот раннер.
+  // Сбой здесь не меняет итог переписи — только предупреждение.
+  if (secret && census.token.found_as) {
+    const token = String(env[census.token.found_as] ?? '').trim();
+    const daily = token
+      ? await collectAndPostDaily({ token, secret, today, fetcher })
+      : { ok: false, text: 'токен не найден' };
+    console.log(daily.ok ? `Сводка по дням: ${daily.text}.` : `::warning::Сводка по дням: ${daily.text}`);
+  }
 
   const outcome = censusOutcome(census);
   if (outcome.level === 'error') {
