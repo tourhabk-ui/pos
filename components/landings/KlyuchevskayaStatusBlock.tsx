@@ -48,7 +48,7 @@ export function KlyuchevskayaStatusBlock({ status }: { status: KlyuchevskayaStat
       </p>
 
       <p className="mt-1 text-[var(--text-primary)]">
-        К самому вулкану приближаться не советуют, маршруты парка закрыты; в край ехать можно — сверяйте сводку.
+        На 27.12.2026 к самому вулкану приближаться не советуют: в сводке дня есть предупреждение «Вулкан Ключевской: не приближаться»; в край ехать можно — сверяйте сводку.
       </p>
 
       <p className="mt-1 text-[var(--text-secondary)]">

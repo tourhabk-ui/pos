@@ -19,7 +19,7 @@ import {
   KLYUCHEVSKAYA_KVERT_URL,
   KLYUCHEVSKAYA_VAN_URL,
 } from '@/lib/landings/klyuchevskaya-status';
-import PlaceClosureBlock from '@/components/places/PlaceClosureBlock';
+import PlaceClosureBlock, { noticeLeadSentence } from '@/components/places/PlaceClosureBlock';
 import { KLYUCHEVSKOY_NOTICE, routeClosure } from '@/lib/routes/closures';
 import type { VolcanoInput } from '@/lib/kuzmich/volcano-tool';
 
@@ -238,5 +238,36 @@ describe('Входящие SSR-ссылки с /places/vulkan-klyuchevskaya-sopk
     );
     const details = container.querySelector('details');
     expect(details?.querySelector('a[href="/klyuchevskaya-sopka-izverzhenie"]')).not.toBeNull();
+  });
+});
+
+describe('27.12: блок статуса и плашка Ключевской говорят то же, что текст страницы по сводке дня', () => {
+  it('блок статуса KVERT: предупреждение не приближаться с датой сводки, без «маршруты парка закрыты»', () => {
+    const { container } = render(<KlyuchevskayaStatusBlock status={buildKlyuchevskayaStatus(null)} />);
+    const block = container.querySelector('[data-klyuchevskaya-status]')!;
+    const text = block.textContent ?? '';
+    expect(text).toContain('приближаться не советуют');
+    expect(text).toContain('27.12.2026');
+    expect(text).toContain('Вулкан Ключевской: не приближаться');
+    expect(text).not.toContain('маршруты парка закрыты');
+    // Раскладка и ссылки блока не менялись.
+    const hrefs = Array.from(block.querySelectorAll('a')).map((a) => a.getAttribute('href'));
+    expect(hrefs).toEqual([KLYUCHEVSKAYA_KVERT_URL, KLYUCHEVSKAYA_VAN_URL, '/svodka']);
+  });
+
+  it('плашка статуса на маршруте и карточке места сверена 27.12.2026 по сводке дня, ноябрь — только история', () => {
+    expect(KLYUCHEVSKOY_NOTICE.asOf).toBe('27.12.2026');
+    expect(KLYUCHEVSKOY_NOTICE.closed).toBeFalsy();
+    expect(KLYUCHEVSKOY_NOTICE.text).toContain('«Вулкан Ключевской: не приближаться»');
+    expect(KLYUCHEVSKOY_NOTICE.text).not.toMatch(/(?<!были )закрыты на осенний период/u);
+    expect(KLYUCHEVSKOY_NOTICE.text).toContain('были закрыты на осенний период');
+    expect(KLYUCHEVSKOY_NOTICE.text).toContain('после того, как Минприроды России утвердит паспорта маршрутов');
+    const urls = KLYUCHEVSKOY_NOTICE.sources.map((s) => s.url);
+    expect(urls).toContain('https://vedarai.ru/svodka');
+    expect(urls).toContain('https://vedarai.ru/park/klyuchevskoy');
+    // Свёрнутый вид карточки места показывает на виду текущее предупреждение.
+    const lead = noticeLeadSentence(KLYUCHEVSKOY_NOTICE.text);
+    expect(lead).toContain('советуют не приближаться к вулкану Ключевской');
+    expect(lead).not.toMatch(/осенн/);
   });
 });
