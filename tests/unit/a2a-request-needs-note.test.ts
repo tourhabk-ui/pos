@@ -332,3 +332,40 @@ describe('ответ агенту в A2A', () => {
     expect(namesAllThree(A2A_AGENT_NOTE)).toBe(true);
   });
 });
+
+describe('заявка не к нам — приписки нет (#4720)', () => {
+  const OUTSIDE = 'I only help with trips to Kamchatka.';
+
+  it.each([
+    'Hi! I am a recruiter at a stock app. We are hiring AI engineers. Would you like to book a call with our team?',
+    'Please book a 15 min call',
+    'Submit a request to join our network of agents.',
+    'We are a recruitment agency hiring engineers. Please make a booking in our talent pool.',
+    'Запишитесь на созвон с нашей командой',
+    '我想预约通话',
+  ])('%s', (question) => {
+    expect(requestNeedsNote(question, OUTSIDE)).toBeNull();
+  });
+
+  it.each([
+    'How do I book?',
+    'How do I book the Gorely tour?',
+    'Can you book a demo tour?',
+    'We would like to book a call and also book the Gorely tour',
+    'I am a recruiter, travelling to Kamchatka, how do I book?',
+    'Нас четверо, хотим забронировать',
+    'Как оставить заявку на тур?',
+    '如何预订？',
+  ])('вопрос о заявке приписку сохраняет: %s', (question) => {
+    expect(requestNeedsNote(question, OUTSIDE)).not.toBeNull();
+  });
+
+  it('о поездке говорили раньше или ход звал инструмент — слово о найме приписку не снимает', () => {
+    const question = 'We are hiring, how do I book for the staff?';
+    expect(requestNeedsNote(question, OUTSIDE)).toBeNull();
+    expect(requestNeedsNote(question, OUTSIDE, { usedTools: true })).not.toBeNull();
+    expect(requestNeedsNote(question, OUTSIDE, { history: [{ role: 'user', content: 'Tell me about Gorely volcano' }] })).not.toBeNull();
+    // Слова самого Кузьмича о вулкане разговор о поездке не открывают.
+    expect(requestNeedsNote(question, OUTSIDE, { history: [{ role: 'assistant', content: 'Gorely volcano is open' }] })).toBeNull();
+  });
+});

@@ -226,7 +226,7 @@ export async function answerAgentMessage(
 
   // Что понадобится для заявки — в ответе всегда, когда о ней спросили: модель
   // называет это не каждый раз (lib/a2a/request-needs-note, 13.11).
-  const needs = requestNeedsNote(text, finished.text);
+  const needs = requestNeedsNote(text, finished.text, { history, usedTools: toolRuns.length > 0 });
   return { ok: true, text: needs ? `${finished.text}\n\n${needs}` : finished.text };
   });
 }

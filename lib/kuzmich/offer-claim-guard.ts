@@ -10,6 +10,7 @@
 
 import type { ToolRun } from '@/lib/agents/eval/grounding';
 import { claimInRussian, honestForeignLine, ISO_MONEY, priceWords, SEATS_NOTE, type ClaimLang, type RussianClaim } from '@/lib/kuzmich/foreign-claims';
+import { foreignSeatsLeftToOperator, withoutSeatTopics } from '@/lib/kuzmich/seat-topics';
 import { offerScope, sentencePieces, type OfferTour, type SumCheck } from '@/lib/kuzmich/offer-scope';
 import { seatClaims, seatHint, unbackedSeats } from '@/lib/kuzmich/seat-claims';
 import { sumAtStart, tourPriceBacks } from '@/lib/kuzmich/tour-price';
@@ -918,20 +919,23 @@ export function guardOfferClaims(
       offset += piece.length;
       if (i % 2 === 1) return piece; // разделитель
       return splitAt(piece, scope ? scope.cuts(at).map((cut) => cut - start) : []).map((part) => {
-        const out = redactSentence(part.text, evidence, scope && ((sum) => scope.sumAt(at, start + part.at + sum)), scope?.toursAt(at, start + part.at) ?? []);
+        const judge = (sentence: string) => redactSentence(sentence, evidence, scope && ((sum) => scope.sumAt(at, start + part.at + sum)), scope?.toursAt(at, start + part.at) ?? []);
+        // «Спросите про туры, свободные места и погоду» — перечень возможностей: без слов о местах судить нечего, предложение остаётся (#4720).
+        const plain = withoutSeatTopics(part.text);
+        const out = plain !== part.text && !judge(plain).removed ? { text: part.text, removed: false } : judge(part.text);
         if (out.removed) removed.push(part.text);
         return out.text;
       }).join('');
     }).join('');
   });
   const text = lines.join('\n');
-  const sentences = lines.flatMap((line, at) => (table.settled.has(at) ? [] : sentencePieces(line).filter((piece) => piece.trim() !== '')));
+  const sentences = lines.flatMap((line, at) => (table.settled.has(at) ? [] : sentencePieces(line).filter((piece) => piece.trim() !== '').map(withoutSeatTopics)));
   const foreign = sentences.map(claimInRussian);
   const said = sentences.map((s, i) => foreign[i]?.text ?? s);
   const silent = !said.some((s) => seatClaims(s, evidence).length > 0);
   // Не по-русски оборотов известно меньше: слово о местах без понятого утверждения — уже повод для строки.
   // Судим слова модели: наша строка «наличие мест не подтверждаю» об одном дне за «запись открыта» на другой не отвечает.
-  const named = answer.split('\n').flatMap(sentencePieces).some((s) => seatsLeftToOperator(claimInRussian(s)?.text ?? s));
+  const named = answer.split('\n').flatMap(sentencePieces).some((s) => foreignSeatsLeftToOperator(s) || seatsLeftToOperator(claimInRussian(s)?.text ?? s));
   const hint = named ? -1
     : said.findIndex((s, i) => !seatsLeftToOperator(s) && (seatHint(s, evidence, silent) || (foreign[i] && /(?<![а-яё])мест/i.test(s) && seatClaims(s).length === 0)));
   return { text: hint >= 0 ? `${text.trimEnd()}\n\n${SEATS_NOTE[foreign[hint]?.lang ?? 'ru']}` : text, removed };
