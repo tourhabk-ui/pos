@@ -168,12 +168,6 @@ async function readPlatformInventory(): Promise<string> {
   }
 }
 
-/**
- * Устойчивый разбор ответа модели в массив предложений. Чистая функция —
- * тестируется без сети. Свободные модели часто оборачивают JSON в prose или
- * ```json-фенсы, а премиум-модель иногда возвращает пустой массив осознанно.
- * Возвращает и предложения, и человекочитаемую диагностику для лога.
- */
 function linesOf(value: unknown): string {
   if (typeof value === 'string') return value;
   if (!Array.isArray(value)) return '';
@@ -199,6 +193,12 @@ function withoutOwnerContradictions(items: StructuredProposal[]): { kept: Struct
   return { kept, dropped: items.length - kept.length };
 }
 
+/**
+ * Устойчивый разбор ответа модели в массив предложений. Чистая функция —
+ * тестируется без сети. Свободные модели часто оборачивают JSON в prose или
+ * ```json-фенсы, а премиум-модель иногда возвращает пустой массив осознанно.
+ * Возвращает и предложения, и человекочитаемую диагностику для лога.
+ */
 export function parseProposalsResponse(raw: string): { proposals: StructuredProposal[]; diag: string } {
   const text = (raw ?? '').trim();
   if (!text) return { proposals: [], diag: 'модель вернула пустую строку (waterfall исчерпан или провайдеры недоступны)' };
@@ -261,7 +261,6 @@ export function intelForPrompt(pages: ReadonlyArray<{ slug: string; compiled_tru
     .join('\n\n---\n\n');
 }
 
-/** Экспорт для тестов: зовётся только из runScoutInnovator ниже. */
 /** Системный промпт Scout-Innovator. Приоритеты Ведара — из общего блока. */
 export function innovatorSystemPrompt(): string {
   return `Ты Scout-Innovator — технический аналитик портала Ведар (vedarai.ru): информационный ИИ-портал о Камчатке на Next.js 15 (App Router, TS strict) + PostgreSQL (прямой SQL, без Prisma).
@@ -291,6 +290,7 @@ ${VEDAR_PROMPT_BLOCK}
 [{"title":"...","why":"триггер: <дословный факт из контекста>. Эффект: <измеримо>","files_to_change":["app/api/...","lib/..."],"implementation_steps":["1. ..."],"acceptance_criteria":["..."],"complexity":"small","category":"feature"}]`;
 }
 
+/** Экспорт для тестов: зовётся только из runScoutInnovator ниже. */
 export async function generateStructuredProposals(
   repoContext: string,
   intelContext: string,

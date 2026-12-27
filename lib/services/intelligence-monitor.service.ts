@@ -1122,7 +1122,9 @@ export async function injectManualIntel(
     try {
       const jsonStr = text.replace(/```json\s*/g, '').replace(/```\s*/g, '').trim();
       const parsed = JSON.parse(jsonStr) as { summary?: string; urgency?: string; action_items?: string[] };
-      if (parsed.summary) summary = parsed.summary;
+      // Промпт общий с монитором и на «ничего применимого» отвечает словом «null»:
+      // в память оно не идёт — остаётся тема, которую прислал человек.
+      if (parsed.summary && parsed.summary !== 'null') summary = parsed.summary;
       if (['critical', 'notable', 'informational'].includes(parsed.urgency ?? '')) {
         urgency = parsed.urgency as IntelligenceFinding['urgency'];
       }

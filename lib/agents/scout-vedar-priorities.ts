@@ -17,7 +17,7 @@ export const VEDAR_IDENTITY = `Ведар (vedarai.ru) — информацио�
 Туры местных операторов, безопасность и вулканы, погода, жильё, планировщик поездок,
 MCP-сервер (vedarai.ru/api/mcp), A2A, бот Кузьмич в MAX и Telegram, мини-приложение MAX (/m).
 Заявка — не бронь. Оплату Ведар пока не принимает (запланирована не раньше 1 апреля 2027).
-Первые бронирования владелец ждёт примерно через два-три месяца.`;
+Первые бронирования владелец ждёт примерно с марта 2027.`;
 
 export const VEDAR_PRIORITIES = `Пункт проходит, только если можно назвать страницу, инструмент или процесс Ведара,
 на который он влияет, и из него следует конкретное действие. Приоритеты:
@@ -68,8 +68,10 @@ function norm(text: string): string {
   return text.toLowerCase().replace(/ё/g, 'е');
 }
 
+const words = (t: string): string[] => t.split(/[^a-zа-я0-9]+/);
+
 function hasWordPrefix(t: string, prefix: string, excludePrefix?: string): boolean {
-  return t.split(/[^a-zа-я0-9]+/).some((word) =>
+  return words(t).some((word) =>
     word.startsWith(prefix) && !(excludePrefix && word.startsWith(excludePrefix)),
   );
 }
@@ -80,6 +82,9 @@ function namesVedarSurface(t: string): boolean {
     || t.includes('кузьмич')
     || t.includes('мини-приложен') || t.includes('миниприложен')
     || t.includes('карточк')
+    // Карта /map: «карта», «картой», «картах», но не «картинка».
+    || words(t).some((word) => /^карт(?:а|ы|е|у|ой|ах|ам|ами)?$/.test(word))
+    || t.includes('планер') || t.includes('каталог')
     // «маршрутизацией» — про сеть, не про маршрут на карте.
     || hasWordPrefix(t, 'маршрут', 'маршрутиза')
     || t.includes('заявк')
@@ -104,14 +109,18 @@ export function isSafetyNews(text: string): boolean {
     || t.includes('вулкан') || t.includes('шивелуч')
     || t.includes('авачин') || t.includes('ключевск')
     || t.includes('safety-слой')
-    || (t.includes('закрыт') && (hasWordPrefix(t, 'маршрут', 'маршрутиза') || t.includes('троп') || t.includes('дорог')));
+    || t.includes('шторм') || t.includes('циклон') || t.includes('цунами')
+    || t.includes('сейсм') || t.includes('пепл') || t.includes('пепел')
+    || t.includes('медвед') || t.includes('эвакуац') || t.includes('спасател')
+    || (/закры[тлв]|перекры/.test(t) && (hasWordPrefix(t, 'маршрут', 'маршрутиза') || t.includes('троп') || t.includes('дорог')));
 }
 
 /** Релиз модели или общий github-релиз без поверхности Ведара. */
 function isBareModelRelease(raw: string, t: string): boolean {
   if (isSafetyNews(t) || namesVedarSurface(t)) return false;
   // «Claude Opus 5.5» и «GPT 5» без дефиса — тот же релиз, что «GPT-5».
-  if (/eta-rl|soulplay|kimi k\d|gpt[-\s]?\d|claude(?:\s+(?:opus|sonnet|haiku|fable))?\s+\d|gemini \d|llama-?\d|qwen\s?\d|deepseek|\d+\s?b\b/i.test(raw)) {
+  // Размер модели — «27B», а не «B2B-кабинет».
+  if (/eta-rl|soulplay|kimi k\d|gpt[-\s]?\d|claude(?:\s+(?:opus|sonnet|haiku|fable))?\s+\d|gemini \d|llama-?\d|qwen\s?\d|deepseek|(?<![a-zа-я\d])\d+\s?b\b/i.test(raw)) {
     return true;
   }
   const githubRelease = (t.includes('github') || t.includes('гитхаб'))
@@ -138,6 +147,11 @@ function hasLoyaltyStem(t: string, stem: string): boolean {
   });
 }
 
+/** Баллы — ещё и сила явления: «землетрясение 4 балла», «волнение моря 5 баллов». */
+function pointsAreMagnitude(t: string): boolean {
+  return /землетряс|сейсм|магнитуд|интенсивност|волнени|шторм|лавин|ветр|ветер|рихтер|сотряс/.test(t);
+}
+
 /**
  * Почему идею нельзя заводить в [evo/intel] и нельзя оставлять в выпуске владельцу.
  * null — не противоречит. Чистая функция: ни базы, ни модели.
@@ -151,24 +165,29 @@ export function intelRejectReason(text: string): IntelBlockReason | null {
   const t = norm(text);
   if (
     t.includes('оплат') || t.includes('платеж') || t.includes('эквайринг')
-    || t.includes('лояльност') || hasLoyaltyStem(t, 'балл') || hasLoyaltyStem(t, 'бонус')
+    || t.includes('лояльност') || hasLoyaltyStem(t, 'бонус')
+    || (hasLoyaltyStem(t, 'балл') && !pointsAreMagnitude(t))
     || t.includes('кэшбэк') || t.includes('кешбэк')
     || t.includes('cashback')
   ) {
     return 'payment_or_loyalty';
   }
-  if (t.includes('app/page.tsx') || (t.includes('главн') && t.includes('страниц'))) {
+  // Слова рядом: «главное изменение — блок на странице места» — не про главную.
+  if (t.includes('app/page.tsx') || /главн[а-я]*\s+страниц|страниц[а-я]*\s+главн|(?:^|[^а-я])на главн(?:ой|ую)(?![а-я])/.test(t)) {
     return 'homepage';
   }
   const dropsLogin = t.includes('без входа') || t.includes('без обязательного входа')
-    || t.includes('без авторизац') || t.includes('без регистрац')
-    || (t.includes('снять') && t.includes('вход'))
-    || (t.includes('убрать') && t.includes('вход'));
+    || t.includes('без авторизац')
+    // «Без регистрации в МЧС» — про безопасность выхода, не про вход на сайт.
+    || (t.includes('без регистрац') && !t.includes('мчс'))
+    // «Вход», а не «входящие заявки» и не «входит».
+    || (/снять|убрать|отменить/.test(t) && words(t).some((word) => /^вход(?:а|у|ом|е)?$/.test(word)));
   if (dropsLogin && t.includes('заявк')) return 'login_before_request';
   if (
     t.includes('купить ссыл') || t.includes('закупить реклам')
     || (t.includes('покупк') && t.includes('ссыл'))
-    || (t.includes('платн') && (t.includes('реклам') || t.includes('сервис') || t.includes('подписк')))
+    // «Бесплатный сервис» — не платный.
+    || (hasWordPrefix(t, 'платн') && (t.includes('реклам') || t.includes('сервис') || t.includes('подписк')))
   ) {
     return 'paid_promo';
   }
@@ -179,11 +198,20 @@ export function intelRejectReason(text: string): IntelBlockReason | null {
     return 'crypto_or_markets';
   }
   const telegram = t.includes('telegram') || t.includes('телеграм');
-  if (telegram && (t.includes('продвижен') || (t.includes('публикац') && t.includes('нов')))) {
+  if (telegram && (t.includes('продвижен') || (hasWordPrefix(t, 'публикац') && words(t).some((word) => /^нов(?:ая|ые|ых|ой|ую|ыми|ым)$/.test(word))))) {
     return 'telegram_promo';
   }
   if (isBareModelRelease(text, t)) return 'bare_model_release';
   return null;
+}
+
+/**
+ * Новость о правилах: «туроператоров обяжут возвращать оплату», «продлён
+ * кешбэк за туры по России». Это факт для операторов, а не предложение
+ * включить платежи у нас, — ради таких и стоит раздел «Туриндустрия».
+ */
+function isRegulationNews(text: string): boolean {
+  return /закон|госдум|правительств|минэконом|минтуризм|роспотребнадзор|ростуризм|постановлени|обяж|обяза(?:л|н)/.test(norm(text));
 }
 
 export function dropInapplicableDigestLines(text: string): {
@@ -199,6 +227,7 @@ export function dropInapplicableDigestLines(text: string): {
     if (!reason) return true;
     // Раздел «Камчатка» и [Safety-слой] — новости региона, не предложения.
     if (isSafetyNews(body)) return true;
+    if (reason === 'payment_or_loyalty' && isRegulationNews(body)) return true;
     dropped.push({ line: trimmed, reason });
     return false;
   });

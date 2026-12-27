@@ -201,6 +201,48 @@ describe('противоречия владельцу, не только опл�
   });
 });
 
+describe('полезное не отсекается похожим словом', () => {
+  it.each([
+    'Бесплатный open-source сервис проверки разметки для страниц мест Ведара',
+    'Островок открыл B2B-кабинет для туроператоров внутреннего туризма',
+    'Главное изменение: добавить на страницу места блок вопросов для Алисы',
+    'Убрать дубли во входящих заявках операторов',
+    'Предупреждать в заявке, что выход без регистрации в МЧС опасен',
+    'Показывать на карточке места силу землетрясения в баллах',
+    'Вышел релиз MapLibre на GitHub: карта /map быстрее грузит тайлы',
+    'Обновить установку бота: публикация расписания Кузьмича в Telegram',
+  ])('%s', (text) => {
+    expect(intelRejectReason(text)).toBeNull();
+  });
+
+  it('настоящие запреты рядом с этими словами остаются', () => {
+    expect(intelRejectReason('Подключить платный сервис рассылок')).toBe('paid_promo');
+    expect(intelRejectReason('Вышла модель SoulPlay на 27B параметров')).toBe('bare_model_release');
+    expect(intelRejectReason('Открыта модель на 7 B')).toBe('bare_model_release');
+    expect(intelRejectReason('Показать на главной блок туров')).toBe('homepage');
+    expect(intelRejectReason('Убрать вход перед отправкой заявки')).toBe('login_before_request');
+    expect(intelRejectReason('Принимать заявки без регистрации')).toBe('login_before_request');
+    expect(intelRejectReason('Баллы за посещение вулканов')).toBe('payment_or_loyalty');
+    expect(intelRejectReason('Релиз на GitHub: генератор картинок')).toBe('bare_model_release');
+  });
+
+  it('штормовое предупреждение и новые правила возврата остаются в выпуске, идея про баллы — нет', () => {
+    const { text, dropped } = dropInapplicableDigestLines([
+      '- Штормовое предупреждение: волнение моря 5 баллов у побережья',
+      '- Госдума обязала туроператоров возвращать оплату за 10 дней',
+      '- Конкурент запустил оплату баллами, стоит повторить у нас',
+    ].join('\n'));
+    expect(text).toContain('Штормовое предупреждение');
+    expect(text).toContain('Госдума');
+    expect(dropped.map((d) => d.reason)).toEqual(['payment_or_loyalty']);
+  });
+
+  it('срок первых броней назван датой, а не «через два-три месяца»: промпт живёт дольше', () => {
+    expect(VEDAR_PROMPT_BLOCK).toContain('с марта 2027');
+    expect(VEDAR_PROMPT_BLOCK).not.toMatch(/через \S+ месяц/);
+  });
+});
+
 describe('innovator смотрит не только заголовок', () => {
   it('путь app/page.tsx отсекает предложение с невинным title', () => {
     const raw = JSON.stringify([{
