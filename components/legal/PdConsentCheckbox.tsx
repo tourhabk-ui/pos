@@ -77,7 +77,12 @@ export function PdConsentCheckbox({
           .
         </span>
       </label>
-      <p id={`${id}-self`} className="pl-8 text-xs text-[var(--text-secondary)]">{PD_CONSENT_SELF_NOTE}</p>
+      {/* Отступ — пустой колонкой, а не padding, и не <p>: стили главной обнуляют
+          отступы и увеличивают абзацы внутри формы (ревью #4742). */}
+      <div className="flex gap-3 text-xs leading-relaxed text-[var(--text-secondary)]">
+        <span className="w-5 shrink-0" aria-hidden="true" />
+        <span id={`${id}-self`}>{PD_CONSENT_SELF_NOTE}</span>
+      </div>
     </div>
   );
 }

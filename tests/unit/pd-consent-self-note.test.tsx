@@ -31,6 +31,14 @@ describe('согласие даёт человек, а не ИИ-помощни�
     expect(consentWording(purpose).text).not.toContain(PD_CONSENT_SELF_NOTE);
   });
 
+  it('в форме главной вид тот же: строка не абзац и отступа паддингом не держит (ревью #4742)', () => {
+    // Стили главной: `.v7 *{padding:0}` и `.v7 .lead p{font:15px;margin-top:9px}`.
+    render(<PdConsentCheckbox id="c1" checked={false} onChange={vi.fn()} />);
+    const note = screen.getByText(PD_CONSENT_SELF_NOTE);
+    expect(note.closest('p')).toBeNull();
+    expect(note.parentElement!.className).not.toMatch(/\bpl-/);
+  });
+
   it('нажатие на строку галочку не ставит: согласие — только самой галочкой', () => {
     const onChange = vi.fn();
     render(<PdConsentCheckbox id="c1" checked={false} onChange={onChange} />);
