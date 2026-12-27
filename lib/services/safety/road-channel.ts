@@ -292,12 +292,13 @@ export async function ingestRoadChannelHtml(html: string, channel: string = ROAD
     // Ограничение проезда — своей веткой; пост, который ею не взят, ещё может
     // быть открытием маршрута парка (#4266).
     const event = classifyRoadChannelPost(post) ?? classifyRoadChannelOpening(post);
-    if (!event) {
-      // Открытие, которое приём не взял, называется в ответе прогона (#4566).
-      const gap = unrecognisedOpeningOf({ ...post, text: withoutChannelSignature(post.text), struck: keepsScheduleTerms(post) }, []);
-      if (gap) result.unrecognisedOpenings.push(gap);
-      continue;
-    }
+    // Открытие, которое приём не взял, называется в ответе прогона (#4566) —
+    // и когда пост записан ограничением проезда: оговорка «сроки открытия и
+    // закрытия» рядом с незнакомыми словами читается закрытием дороги.
+    const gap = unrecognisedOpeningOf(
+      { ...post, text: withoutChannelSignature(post.text), struck: keepsScheduleTerms(post) }, event ? [event] : []);
+    if (gap) result.unrecognisedOpenings.push(gap);
+    if (!event) continue;
     result.events.push(event);
     try {
       const status = await saveEvent(event);

@@ -684,6 +684,7 @@ function listedRouteNames(sentence: string): string[] {
 function listInOneSentence(text: string): string {
   return text
     .replace(/;\s*(?:[-—–•▪·✅*]\s*)?(?=[«"„])/g, ', ')
+    .replace(/(маршрут[а-яё]*)[^\S\n]*\n\s*(?:[-—–•▪·✅*]\s*)?(?=[«"„])/gi, '$1: ')
     .replace(/([:,»“”"])[^\S\n]*\n\s*(?:[-—–•▪·✅*]\s*)?(?=[«"„])/g, (_, c: string) => (c === ':' ? ': ' : c === ',' ? ', ' : `${c}, `));
 }
 
