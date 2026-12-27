@@ -273,3 +273,13 @@ describe('срочность монитора и канал', () => {
     })).toBe(true);
   });
 });
+
+describe('удержанный выпуск не стирает утренний из памяти повторов', () => {
+  it('запись суток сохраняет уже ушедший владельцу текст, если вечерний выпуск удержан отсевом', () => {
+    const text = src('lib/agents/scout-digest.ts');
+    expect(text).toContain('compiled_truth: keptTruth ?? digest');
+    expect(text).toContain('sent_to_tg: sent || keptSent');
+    expect(text).toMatch(/if \(ownerHeld && prev && prevMeta\?\.sent_to_tg !== false && prev\.compiled_truth\)/);
+  });
+
+});

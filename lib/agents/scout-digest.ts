@@ -1974,9 +1974,21 @@ export async function runScoutDigest(opts: ScoutDigestOptions = {}): Promise<Dig
     // сегодня уже получил пост. «Ушёл» теперь значит «ушёл хотя бы в одном
     // выпуске суток»; что сделал именно этот прогон — в отдельном поле.
     let aiSentEarlierToday = false;
+    // Выпуск владельцу удержан отсевом, а прогон пошёл дальше ради AI-канала.
+    // Раньше такой прогон выходил до записи. Если утренний выпуск суток уже
+    // ушёл владельцу, удержанный вечерний не должен затереть его текст и
+    // пометить запись «не отправлен»: иначе утренний выпуск выпадет из
+    // памяти повторов (recentPublishedDigests).
+    let keptTruth: string | null = null;
+    let keptSent = false;
     try {
       const prev = await knowledgeBase.get(slug);
-      aiSentEarlierToday = (prev?.metadata as { ai_channel_sent?: unknown } | undefined)?.ai_channel_sent === true;
+      const prevMeta = prev?.metadata as { ai_channel_sent?: unknown; sent_to_tg?: unknown } | undefined;
+      aiSentEarlierToday = prevMeta?.ai_channel_sent === true;
+      if (ownerHeld && prev && prevMeta?.sent_to_tg !== false && prev.compiled_truth) {
+        keptTruth = prev.compiled_truth;
+        keptSent = true;
+      }
     } catch (err) {
       console.error('[scout-digest] прежняя запись суток не прочитана, считаю по этому выпуску:', err instanceof Error ? err.message : err);
     }
@@ -1985,7 +1997,7 @@ export async function runScoutDigest(opts: ScoutDigestOptions = {}): Promise<Dig
       slug,
       type: 'intel',
       title: `Scout Digest ${dateKey}`,
-      compiled_truth: digest,
+      compiled_truth: keptTruth ?? digest,
       metadata: {
         signals: dedupedItems.length, raw_signals: allItems.length, fresh_signals: freshItems.length,
         sources: ALL_SOURCE_LABELS,
@@ -1994,7 +2006,7 @@ export async function runScoutDigest(opts: ScoutDigestOptions = {}): Promise<Dig
         // горячим следам показывали одно и то же, а не две похожие таблицы.
         source_health: health.sources,
         dead_sources: health.dead_sources,
-        sent_to_tg: sent,
+        sent_to_tg: sent || keptSent,
         // Второй канал — в том же артефакте. Health читает именно артефакт, и
         // без этих полей он видел бы «дайджест свежий» при канале, молчащем
         // неделю: свежесть основного выпуска ничего не говорит о втором.
