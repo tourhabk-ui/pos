@@ -17,13 +17,14 @@ export default function Publications({ data: p }: { data: PublicationsSummary })
         {p.untagged > 0 && <p>Без меток: {num(p.untagged)}. Переходы с них посчитать нечем.</p>}
         {p.other > 0 && <p>Черновики, идеи и архив: {num(p.other)}</p>}
         {p.published > 0 && <p>
-          {p.with_visits === null
-            ? 'Переходы не прочитались. Это сбой чтения, а не ноль.'
-            : p.tagged === 0
-              ? 'Меток нет ни у одной вышедшей публикации, поэтому переходы неизвестны.'
-            : p.with_visits === 0
-              ? `За ${p.window_days} дней переходов с публикаций нет.`
-              : `Привели людей за ${p.window_days} дней: ${publicationsWord(p.with_visits)}`}
+          {/* Нет меток — причина известна и без чтения визитов: сбой её не заслоняет. */}
+          {p.tagged === 0
+            ? 'Меток нет ни у одной вышедшей публикации, поэтому переходы неизвестны.'
+            : p.with_visits === null
+              ? 'Переходы не прочитались. Это сбой чтения, а не ноль.'
+              : p.with_visits === 0
+                ? `За ${p.window_days} дней переходов с публикаций нет.`
+                : `Привели людей за ${p.window_days} дней: ${publicationsWord(p.with_visits)}`}
         </p>}
       </div>
       {p.top.length > 0 && (

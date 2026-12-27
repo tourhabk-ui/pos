@@ -77,8 +77,10 @@ describe('экран', () => {
     const { rerender } = render(<Publications data={data(reg([row(1, { status: 'draft' }), row(2, { status: 'archived' })]))} />);
     expect(document.body.textContent).toContain('Черновики, идеи и архив: 2');
     expect(document.body.textContent).not.toMatch(/записей пока нет|переход/i);
-    rerender(<Publications data={data(reg([row(1, { utmSets: [], utmKeys: [] })]))} />);
-    expect(document.body.textContent).toContain('переходы неизвестны');
-    expect(document.body.textContent).not.toContain('переходов с публикаций нет');
+    for (const utmRead of [true, false]) {
+      rerender(<Publications data={data(reg([row(1, { utmSets: [], utmKeys: [] })], { utmRead }))} />);
+      expect(document.body.textContent).toContain('переходы неизвестны');
+      expect(document.body.textContent).not.toMatch(/переходов с публикаций нет|не прочитались/);
+    }
   });
 });
