@@ -218,6 +218,9 @@ describe('формы заявки без адресата: текст у гал�
     fireEvent.click(screen.getByRole('button', { name: 'Отправить' }));
     await waitFor(() => expect(bodies).toHaveLength(1));
     expect(bodies[0]).toMatchObject({ pd_consent: true, pd_consent_purpose: 'operators' });
+    // Кто увидит заявку — сказано; срока ответа код не держит и не обещает (слово владельца 27.12).
+    await waitFor(() => expect(document.querySelector('#lead .lead.sent .ok')?.textContent)
+      .toBe('Заявка принята. Её увидят администратор Ведара и компании на витрине.'));
   });
 });
 
