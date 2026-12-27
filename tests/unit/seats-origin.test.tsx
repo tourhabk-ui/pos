@@ -145,7 +145,11 @@ describe('страница тура: блок дат и форма говоря�
     expect(booking.querySelector('[data-vedar-seats-date]')?.textContent).toBe(VEDAR_SEATS_DATE_TEXT);
     expect(container.querySelector('#dates [data-vedar-seats-date]')?.textContent).toBe(VEDAR_SEATS_DATE_TEXT);
 
+    // Мультивыбор (25.12): пока помеченная 2026-12-06 в списке вместе с 2026-12-07, слова остаются;
+    // снимаем помеченную дату повторным кликом — остаётся только непомеченная, слов нет.
     await act(async () => { fireEvent.click(container.querySelector('#dates a[data-date="2026-12-07"]')!); });
+    expect(container.querySelector('#dates [data-vedar-seats-date]')?.textContent).toBe(VEDAR_SEATS_DATE_TEXT);
+    await act(async () => { fireEvent.click(container.querySelector('#dates a[data-date="2026-12-06"]')!); });
     expect(container.querySelector('[data-vedar-seats-date]')).toBeNull();
     // Число мест на странице не появляется: 12 мест помеченной даты нигде не названо.
     expect(container.textContent).not.toMatch(/12 мест|мест: 12|свободно 12/);

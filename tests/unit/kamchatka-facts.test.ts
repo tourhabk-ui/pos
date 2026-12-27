@@ -34,7 +34,7 @@ vi.mock('@/lib/db-pool', () => ({
   pool: { query: vi.fn().mockResolvedValue({ rows: [] }) },
 }));
 
-const { default: robots } = await import('@/app/robots');
+const { default: robots } = await import('@/lib/seo/robots-txt');
 const { GET: llmsGet } = await import('@/app/llms-full.txt/route');
 
 describe('справочник фактов', () => {

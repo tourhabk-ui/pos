@@ -25,7 +25,7 @@ vi.mock('next/headers', () => ({ headers: async () => new Headers({ 'user-agent'
 
 import { pool } from '@/lib/db-pool';
 import { GET } from '@/app/llms-zh.txt/route';
-import robots from '@/app/robots';
+import robots from '@/lib/seo/robots-txt';
 import ZhEntryPage from '@/app/zh/page';
 
 const query = vi.mocked(pool.query);

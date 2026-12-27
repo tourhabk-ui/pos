@@ -9,6 +9,7 @@
 import { seasonLabel } from '@/lib/routes/season-label';
 import { difficultyCode, difficultyIfNotContradicted } from '@/lib/routes/difficulty-scale';
 import { difficultyLabel } from '@/lib/tours/labels';
+import { shownElevationGainM } from '@/lib/routes/elevation-gain-display';
 
 export interface RouteFactInput {
   distanceKm: number | null;
@@ -50,10 +51,11 @@ export function routeFactCells(r: RouteFactInput): RouteFactCell[] {
     const value = difficultyLabel(code ?? shown, true);
     if (value) cells.push({ key: 'difficulty', label: 'Сложность', value, difficultyCode: code, wide: false });
   }
-  if (r.elevationGainM != null && r.elevationGainM > 0) {
+  const gainShown = shownElevationGainM(r.elevationGainM);
+  if (gainShown != null) {
     cells.push({
       key: 'gain', label: 'Набор высоты',
-      value: `+${Math.round(r.elevationGainM).toLocaleString('ru-RU')} м`,
+      value: `+${Math.round(gainShown).toLocaleString('ru-RU')} м`,
       difficultyCode: null, wide: false,
     });
   }

@@ -125,6 +125,13 @@ describe('шаг 3 — «Берёт рука»', () => {
     expect(stateOf(alive({ hand_days: { code: 'no_success_in_history' } }), 3)).toBe('broken');
     expect(stateOf(alive({ hand_days: { code: 'github_http_403' } }), 3)).toBe('unknown');
   });
+
+  it('последние успехи пустые — «не прочитан» словами, а не «жив» (25.12)', () => {
+    const empty = alive({ hand_days: { code: 'hand_runs_empty' } });
+    expect(stateOf(empty, 3)).toBe('unknown');
+    expect(wordsOf(empty, 3)).toContain('агент не начинал работу');
+    expect(wordsOf(empty, 3)).not.toContain('hand_runs_empty');
+  });
 });
 
 describe('шаг 4 — «Правка под замком»', () => {

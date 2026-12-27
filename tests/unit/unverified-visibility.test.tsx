@@ -3,7 +3,7 @@
  *
  * Честная видимость неверифицированных объектов (цикл «витрина жилья», PR 3):
  * - листинг отдаёт isVerified и сортирует проверенные первыми (не скрывая);
- * - карточка рендерит бейдж «Новый объект» / «Проверено»;
+ * - карточка рендерит бейдж «Новый объект» у непроверенного жилья; бейдж «Проверено» снят с UI;
  * - клиент листинга читает реальный контракт API
  *   (data.accommodations + pagination, не data.data/meta).
  */
@@ -73,9 +73,9 @@ describe('AccommodationCard — бейджи статуса проверки', (
     expect(screen.queryByText('Проверено')).not.toBeInTheDocument();
   });
 
-  it('isVerified=true → «Проверено»', () => {
+  it('isVerified=true → бейджа «Проверено» нет', () => {
     render(<AccommodationCard {...BASE_PROPS} isVerified={true} />);
-    expect(screen.getByText('Проверено')).toBeInTheDocument();
+    expect(screen.queryByText('Проверено')).not.toBeInTheDocument();
     expect(screen.queryByText('Новый объект')).not.toBeInTheDocument();
   });
 

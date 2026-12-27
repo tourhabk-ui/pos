@@ -28,8 +28,11 @@ import { compactOutputSchema, OUTPUT_FIELD_NOTES_KEPT } from '@/lib/mcp/compact-
  *
  * 24.12, #4542: +48 символов — причина цвета `volcano_kfegs` в трёх схемах
  * (жёлтый по КФ ЕГС назывался кодом KVERT); 60,5 → 60,6 тыс.
+ *
+ * 24.12: +1,2 тыс. — новый инструмент get_events (спортивные события
+ * sport41.ru); 60,6 → 61,9 тыс.
  */
-const TOOLS_LIST_BUDGET_CHARS = 60_600;
+const TOOLS_LIST_BUDGET_CHARS = 61_900;
 /** 10.12: самый тяжёлый — create_trip_request, 5,6 тыс.; 22.12 с ключом повтора и причиной отказа (#4466) — 6 тыс. */
 const TOOL_BUDGET_CHARS = 6_100;
 

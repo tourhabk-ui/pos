@@ -87,8 +87,15 @@ describe('/api/search (Ctrl+K)', () => {
     expect(warned(/\[search\] поиск по смыслу выключен флагом SEMANTIC_SEARCH/)).toBe(true);
   });
 
-  it('флаг включён — семантика зовётся, как раньше, и degraded нет', async () => {
+  it('переменной нет — модель не зовётся: по умолчанию выключена (24.12)', async () => {
     delete process.env.SEMANTIC_SEARCH;
+    const json = await (await globalSearch(req('Горелый'))).json();
+    expect(h.semanticSearch).not.toHaveBeenCalled();
+    expect(json.degraded).toMatchObject({ semantic: 'disabled' });
+  });
+
+  it('флаг включён — семантика зовётся, как раньше, и degraded нет', async () => {
+    process.env.SEMANTIC_SEARCH = 'on';
     const json = await (await globalSearch(req('Горелый'))).json();
     expect(h.semanticSearch).toHaveBeenCalledWith('Горелый', expect.any(Number));
     expect(json.degraded).toBeUndefined();
@@ -108,7 +115,7 @@ describe('/api/routes/search (выбор маршрута в поле)', () => {
   });
 
   it('флаг включён — семантика зовётся, поля disabled нет', async () => {
-    delete process.env.SEMANTIC_SEARCH;
+    process.env.SEMANTIC_SEARCH = 'on';
     const json = await (await routesSearch(req('Горелый'))).json();
     expect(h.semanticSearch).toHaveBeenCalledWith('Горелый', 15);
     expect(json.semantic_search).toBeUndefined();
@@ -125,7 +132,7 @@ describe('контекст Кузьмича (buildRAGContext)', () => {
   });
 
   it('модель отказала — контекст прежний (по словам), отказ назван в логе', async () => {
-    delete process.env.SEMANTIC_SEARCH;
+    process.env.SEMANTIC_SEARCH = 'on';
     h.semanticSearch.mockRejectedValue(new Error('Could not load sharp'));
     const ctx = await buildRAGContext('расскажи про Авачинский вулкан модель упала', 'tourist');
     expect(h.semanticSearch).toHaveBeenCalled();
@@ -137,7 +144,7 @@ describe('контекст Кузьмича (buildRAGContext)', () => {
   });
 
   it('флаг включён, модель ответила — её маршрут входит в контекст, как раньше', async () => {
-    delete process.env.SEMANTIC_SEARCH;
+    process.env.SEMANTIC_SEARCH = 'on';
     h.semanticSearch.mockResolvedValue([{
       id: 'x', title: 'Мутновский вулкан', description: null, category: 'volcano',
       sourceUrl: null, sourceName: null, lat: 52.45, lng: 158.2, similarity: 0.8,

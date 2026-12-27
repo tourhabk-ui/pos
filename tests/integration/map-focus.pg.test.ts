@@ -107,6 +107,92 @@ withPg('место по ссылке на карту', () => {
     expect(body.routes[0]).toMatchObject({ title: 'Поисковый маршрут', brief: { distanceKm: 6.1, difficulty: 'medium' } });
   });
 
+  // 24.12: до этого дня искалась только вся строка подряд. Слова обязаны
+  // сойтись ВСЕ и в одном имени: на «Дикие озерки» нельзя отдавать трек
+  // «Зеленовские озерки» (владелец 07.09).
+  describe('выбор маршрута по словам запроса (routePickMatch)', () => {
+    async function pick(q: string): Promise<string[]> {
+      const { GET } = await import('@/app/api/routes/search/route');
+      const { NextRequest } = await import('next/server');
+      const res = await GET(new NextRequest(`http://x/api/routes/search?q=${encodeURIComponent(q)}`));
+      const body = await res.json() as { failed?: boolean; routes: Array<{ title: string }> };
+      expect(body.failed, `запрос «${q}» не исполнился`).toBeUndefined();
+      return body.routes.map((r) => r.title);
+    }
+
+    async function addRoute(title: string, points: Array<[string, string]> = []): Promise<void> {
+      const { rows } = await pool.query<{ id: string }>(
+        `INSERT INTO kamchatka_routes (category, title, is_visible) VALUES ('trekking', $1, true) RETURNING id::text`, [title]);
+      for (const [i, [place, kind]] of points.entries()) {
+        await pool.query(
+          'INSERT INTO route_waypoints (route_id, place_id, position, link_kind) VALUES ($1::uuid, $2, $3, $4)',
+          [rows[0]!.id, place, i, kind]);
+      }
+    }
+
+    beforeAll(async () => {
+      await pool.query(
+        `INSERT INTO places (id, name, lat, lng, location_type, is_visible) VALUES
+           ('pick-wild', 'Дикие озерки', 52.9, 158.1, 'lake', true),
+           ('pick-a', 'Дикий ручей', 52.9, 158.1, 'river', true),
+           ('pick-b', 'Тёплые озерки', 52.9, 158.1, 'lake', true)`);
+      await addRoute('Горный массив Вачкажец');
+      await addRoute('Зеленовские озерки', [['pick-wild', 'nearby']]);
+      await addRoute('Прогулка к воде', [['pick-wild', 'waypoint']]);
+      await addRoute('Обход двух мест', [['pick-a', 'waypoint'], ['pick-b', 'waypoint']]);
+      await addRoute('Подъём в ёлках');
+      await addRoute('Гора Замок');
+      await addRoute('Город Замок');
+      await addRoute('Зимовье Вадима и Конева');
+      await addRoute('Тропа у Дикого мыса к Лисьему ручью');
+      await addRoute('Река Быстрая');
+      await addRoute('Рекомендуемый Быстринский переход');
+      await addRoute('А вокруг Вачкажца, массив горный');
+    });
+
+    it('другой порядок, падеж и слово «маршрут» не мешают найти', async () => {
+      for (const q of ['Вачкажец массив', 'маршрут на Вачкажец', 'горного массива Вачкажца', 'к горному массиву', 'Вачкажец']) {
+        expect(await pick(q), q).toContain('Горный массив Вачкажец');
+      }
+    });
+
+    it('вся строка в названии — выше, чем те же слова вразброс', async () => {
+      expect(await pick('горный массив Вачкажец')).toEqual(['Горный массив Вачкажец', 'А вокруг Вачкажца, массив горный']);
+    });
+
+    it('«озерки Дикие» — только маршрут через это место: ни соседний, ни из слов двух точек', async () => {
+      expect(await pick('озерки Дикие')).toEqual(['Прогулка к воде']);
+    });
+
+    it('короткие слова — в любом падеже, но не внутри чужого слова (ревью #4559)', async () => {
+      for (const q of ['к горе Замок', 'горой Замок', 'Замок гора']) expect(await pick(q), q).toEqual(['Гора Замок']);
+      for (const q of ['Быстрая река', 'по реке Быстрой', 'bystraya river']) expect(await pick(q), q).toEqual(['Река Быстрая']);
+    });
+
+    it('короткое слово стоит в косвенном падеже в самом названии', async () => {
+      for (const q of ['ручей тропа', 'на ручье тропа', 'ручьями тропа', 'дикий мыс', 'дикими мысами тропа']) {
+        expect(await pick(q), q).toEqual(['Тропа у Дикого мыса к Лисьему ручью']);
+      }
+    });
+
+    it('имя, похожее на корень с окончанием, находится и в косвенном падеже', async () => {
+      for (const q of ['Вадим зимовье', 'Конев зимовье']) expect(await pick(q), q).toEqual(['Зимовье Вадима и Конева']);
+    });
+
+    it('последнее слово можно не дописать — поля ищут по мере набора', async () => {
+      for (const q of ['массив Ва', 'массив Вач', 'массив Вачка', 'горный Вач']) expect(await pick(q), q).toContain('Горный массив Вачкажец');
+    });
+
+    it('«ё» и «е» — одна буква', async () => {
+      expect(await pick('елках подъем')).toEqual(['Подъём в ёлках']);
+    });
+
+    it('«%» — буква, а не «всё подряд»; одно слово «маршрут» каталог не вываливает', async () => {
+      expect(await pick('%')).toEqual([]);
+      expect(await pick('маршрут на')).toEqual([]);
+    });
+  });
+
   it('место без координаты — «не найдено»: точку на глаз не ставим', async () => {
     // Колонки координат у прода NOT NULL по CLAUDE.md, у тестовой схемы — нет:
     // правило в запросе, а не в надежде на ограничение.

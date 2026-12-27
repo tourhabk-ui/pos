@@ -132,6 +132,18 @@ describe('колонка без алиаса', () => {
     expect(scanSourceAgainstSchema('x.ts', src, schema)).toEqual([]);
   });
 
+  it('слово между двумя вставками кода — не колонка', () => {
+    // Вставки `${…}` вырезаются, и `WHERE ${A} AND ${B} ILIKE $1` остаётся как
+    // `WHERE AND ILIKE $1`: объектив называл колонкой слово «and» (25.12).
+    const src = 'const q = `SELECT id FROM vehicles WHERE ${scope} AND ${fold("name")} ILIKE $1`;';
+    expect(scanSourceAgainstSchema('x.ts', src, schema)).toEqual([]);
+    const or = 'const q = `SELECT id FROM vehicles WHERE ${a} OR ${b} = $1`;';
+    expect(scanSourceAgainstSchema('x.ts', or, schema)).toEqual([]);
+    // Настоящая несуществующая колонка рядом со вставкой ловится по-прежнему.
+    const bad = 'const q = `SELECT id FROM vehicles WHERE ${scope} AND transfer_operator_id = $1`;';
+    expect(scanSourceAgainstSchema('x.ts', bad, schema)).toHaveLength(1);
+  });
+
   it('при двух таблицах голая колонка не судится: чья она — неизвестно', () => {
     const src = 'const q = `SELECT v.id FROM vehicles v JOIN partners p ON p.id = v.operator_id WHERE transfer_operator_id = $1`;';
     const bare = scanSourceAgainstSchema('x.ts', src, schema)

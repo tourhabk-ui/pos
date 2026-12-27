@@ -3,6 +3,7 @@
 import type { RouteClosure } from '@/lib/routes/closures';
 import { ClosureNotice } from '@/components/routes/ClosureNotice';
 import { seasonLabel } from '@/lib/routes/season-label';
+import { shownElevationGainM } from '@/lib/routes/elevation-gain-display';
 import { createElement, useState, useEffect, useCallback, useMemo, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -1228,11 +1229,11 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
                     />
                   </div>
                 )}
-                {route.elevationGainM != null && route.elevationLossM != null && (
+                {shownElevationGainM(route.elevationGainM) != null && route.elevationLossM != null && (
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-1">
                     <div>
                       <p className="text-[11px] text-[var(--text-muted)]">Набор</p>
-                      <p className="text-sm font-semibold text-[var(--text-primary)]">+{route.elevationGainM} м</p>
+                      <p className="text-sm font-semibold text-[var(--text-primary)]">+{shownElevationGainM(route.elevationGainM)} м</p>
                     </div>
                     <div>
                       <p className="text-[11px] text-[var(--text-muted)]">Сброс</p>

@@ -40,6 +40,8 @@ export interface FieldCompassProps {
   /** Режим ориентации карты по тапу на компас: север сверху или по курсу. */
   mapOrientation?: 'north' | 'course';
   onToggleOrientation?: () => void;
+  /** Бейдж: плашка азимута слева от циферблата, а не под ним — ряд ниже на её высоту. */
+  badgeBeside?: boolean;
 }
 
 const CARDINALS = [
@@ -71,7 +73,7 @@ const BADGE_MAX = 160;
  */
 const COMPASS_BEARING_COLOR = '#4ADE80';
 
-export function FieldCompass({ heading, state, targetBearing, size = 300, headingSource, mapOrientation = 'north', onToggleOrientation }: FieldCompassProps) {
+export function FieldCompass({ heading, state, targetBearing, size = 300, headingSource, mapOrientation = 'north', onToggleOrientation, badgeBeside = false }: FieldCompassProps) {
   const trusted = state === 'ok';
   const badge = size < BADGE_MAX;
   const c = size / 2;
@@ -121,7 +123,10 @@ export function FieldCompass({ heading, state, targetBearing, size = 300, headin
   }
 
   return (
-    <div className="relative mx-auto flex flex-col items-center" style={{ width: badge ? size + 8 : size }}>
+    <div className={badge && badgeBeside
+      ? 'relative flex flex-row-reverse items-center gap-1.5'
+      : 'relative mx-auto flex flex-col items-center'}
+      style={badge && badgeBeside ? undefined : { width: badge ? size + 8 : size }}>
     {/* Стеклянный корпус (решение владельца 26.09: «сделай всё-таки стекло
         прозрачное, я решил изменить правила»): прибор поверх карты — стекло,
         карта просвечивает. Размытие даёт круглая подложка fx-glass-dense,

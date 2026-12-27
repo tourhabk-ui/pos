@@ -44,6 +44,36 @@ import { ON_ROUTE_FILTER } from '@/lib/places/on-route';
 import { maplibreWorkerUrl } from '@/lib/map/maplibre-worker';
 import { placeMarkerSvg, PLACE_MARKER_SIZE } from '@/lib/map/place-marker-icons';
 import { placeKindFilterExpr } from '@/lib/map/place-filter';
+import {
+  PLACE_CLUSTER_CIRCLE_LAYER,
+  PLACE_CLUSTER_COUNT_LAYER,
+  PLACE_CLUSTER_DOTS_LAYER,
+  PLACE_CLUSTER_MAX_ZOOM,
+  PLACE_CLUSTER_RADIUS,
+  PLACE_CLUSTER_SOURCE,
+  PLACE_CLUSTER_SPLIT_ZOOM,
+  PLACE_HOVER_SOURCE,
+  PLACE_HOVER_LAYER,
+  filterPlaceCollection,
+  isPlaceCollection,
+  placeClusterLayers,
+  placeHoverLayers,
+  type PlaceCollection,
+} from '@/lib/map/place-clusters';
+import {
+  type MapBaseLayer,
+  type MapOverlayPoint,
+  SATELLITE_TILE_URL,
+  SATELLITE_MAX_ZOOM,
+  SATELLITE_ATTRIBUTION_HTML,
+  SATELLITE_SOURCE_ID,
+  SATELLITE_LAYER_ID,
+  MCHS_CLOSURES_SOURCE_ID,
+  MCHS_CLOSURES_LAYER_ID,
+  MCHS_TOP16_SOURCE_ID,
+  MCHS_TOP16_LAYER_ID,
+  isNetworkOnline,
+} from '@/lib/map/map-layers';
 import { placeIconColors, placeIconResolver, rasterizePlaceIcon } from '@/lib/map/place-icon-raster';
 import { Minus, Plus } from 'lucide-react';
 /**
@@ -211,6 +241,23 @@ interface VedarMapProps {
   placesVisible?: boolean;
   /** Ручка управления наружу — для кнопок масштаба вне карты. null при размонтировании. */
   onControls?: (handle: VedarMapHandle | null) => void;
+  /**
+   * Кластеры мест на обзорных зумах 4–7 (/map v2, PR 2). По умолчанию
+   * выключено: полевые экраны рисуют места как раньше.
+   */
+  clusterPlaces?: boolean;
+  /** Место под курсором или под наведённой карточкой списка — кольцо подсветки. */
+  highlightPlaceId?: string | null;
+  /** Курсор вошёл на маркер места (id) или ушёл с него (null). */
+  onPlaceHover?: (id: string | null) => void;
+  /** Основа карты (/map v2, PR 3): схема / рельеф / спутник. По умолчанию рельеф. */
+  baseLayer?: MapBaseLayer;
+  /** Вызывается при офлайне или сбое загрузки спутниковых тайлов. */
+  onSatelliteError?: (message: string) => void;
+  /** Слой МЧС-закрытий поверх карты (не влияет на сводку и карточки мест). */
+  closurePoints?: MapOverlayPoint[];
+  /** Слой Топ-16 МЧС поверх карты. */
+  top16Points?: MapOverlayPoint[];
 }
 
 export interface VedarMapHandle {
@@ -628,6 +675,13 @@ export default function VedarMap({
   placesFilter = null,
   placesVisible = true,
   onControls,
+  clusterPlaces = false,
+  highlightPlaceId = null,
+  onPlaceHover,
+  baseLayer = 'relief',
+  onSatelliteError,
+  closurePoints,
+  top16Points,
 }: VedarMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const onMapClickRef = useRef(onMapClick);
@@ -644,6 +698,22 @@ export default function VedarMap({
   placesFilterRef.current = placesFilter;
   const placesVisibleRef = useRef(placesVisible);
   placesVisibleRef.current = placesVisible;
+  const placesFilterNowRef = useRef(placesFilter);
+  placesFilterNowRef.current = placesFilter;
+  const clusterPlacesRef = useRef(clusterPlaces);
+  clusterPlacesRef.current = clusterPlaces;
+  const onPlaceHoverRef = useRef(onPlaceHover);
+  useEffect(() => { onPlaceHoverRef.current = onPlaceHover; }, [onPlaceHover]);
+  const onSatelliteErrorRef = useRef(onSatelliteError);
+  onSatelliteErrorRef.current = onSatelliteError;
+  const baseLayerRef = useRef(baseLayer);
+  baseLayerRef.current = baseLayer;
+  const highlightPlaceIdRef = useRef(highlightPlaceId);
+  highlightPlaceIdRef.current = highlightPlaceId;
+  /** Данные слоя мест обзора — для кластеров и кольца подсветки. */
+  const placesDataRef = useRef<PlaceCollection | null>(null);
+  const placesUrl = sources?.placesUrl ?? null;
+  const glyphsFontName = sources?.glyphsUrl ? (sources.glyphsFont ?? 'Noto Sans Regular') : null;
   const mapRef = useRef<MLMap | null>(null);
   const userMarkerRef = useRef<Marker | null>(null);
   const autoCenterDoneRef = useRef(false);
@@ -811,8 +881,23 @@ export default function VedarMap({
             const q = quakesRef.current?.find(x => x.id === quakeId);
             if (q) { onQuakeClickRef.current(q); return; }
           }
+          // Кластер мест (/map v2, PR 2): плавно приблизить к его точкам.
+          const clusterHit = under.find(f => f.layer?.id === PLACE_CLUSTER_CIRCLE_LAYER || f.layer?.id === PLACE_CLUSTER_COUNT_LAYER);
+          const clusterId = clusterHit?.properties?.cluster_id;
+          if (clusterHit && typeof clusterId === 'number' && clusterHit.geometry.type === 'Point') {
+            const clusterSrc = map.getSource(PLACE_CLUSTER_SOURCE) as GeoJSONSource | undefined;
+            const [clng, clat] = clusterHit.geometry.coordinates as [number, number];
+            clusterSrc?.getClusterExpansionZoom(clusterId)
+              .then((z) => {
+                if (mapRef.current === map) map.easeTo({ center: [clng, clat], zoom: Math.max(z, map.getZoom() + 1), duration: 500 });
+              })
+              .catch((err: unknown) => {
+                console.error('[VedarMap] зум раскрытия кластера не получен:', err instanceof Error ? err.message : String(err));
+              });
+            return;
+          }
           const hit = under
-            .find(f => typeof f.layer?.id === 'string' && f.layer.id.startsWith('vedar-places'));
+            .find(f => typeof f.layer?.id === 'string' && (f.layer.id.startsWith('vedar-places') || f.layer.id === PLACE_CLUSTER_DOTS_LAYER));
           const placeId = hit?.properties?.id;
           const coords = hit?.geometry?.type === 'Point' ? hit.geometry.coordinates : null;
           if (typeof placeId === 'string' && placeId && coords && onPlaceClickRef.current) {
@@ -849,6 +934,29 @@ export default function VedarMap({
             onError: (id, err) => console.error('[VedarMap] иконка места не собралась', id, err),
           },
         ));
+
+        // Наведение на маркер места (десктоп): наружу id, курсор — указатель.
+        let hoveredPlace: string | null = null;
+        map.on('mousemove', (e) => {
+          if (!onPlaceHoverRef.current && !clusterPlacesRef.current) return;
+          const layers = (map.getStyle()?.layers ?? [])
+            .map((l) => l.id)
+            .filter((id) => id.startsWith('vedar-places') || id === PLACE_CLUSTER_DOTS_LAYER || id === PLACE_CLUSTER_CIRCLE_LAYER || id === PLACE_CLUSTER_COUNT_LAYER);
+          const feats = layers.length > 0 ? map.queryRenderedFeatures(e.point, { layers }) : [];
+          const top = feats[0];
+          const pid = top && typeof top.properties?.id === 'string' ? top.properties.id : null;
+          map.getCanvas().style.cursor = top ? 'pointer' : '';
+          if (pid !== hoveredPlace) {
+            hoveredPlace = pid;
+            onPlaceHoverRef.current?.(pid);
+          }
+        });
+        map.on('mouseout', () => {
+          if (hoveredPlace !== null) {
+            hoveredPlace = null;
+            onPlaceHoverRef.current?.(null);
+          }
+        });
 
         map.on('load', () => { loaded = true; if (!cancelled) setReady(true); });
 
@@ -1117,6 +1225,396 @@ export default function VedarMap({
     if (!map || !ready) return;
     applyPlacesVisibility(map, placesVisible);
   }, [ready, placesVisible]);
+
+  // ── Кластеры мест на зумах 4–7 (/map v2, PR 2) ──────────────────────────
+  // Отдельный источник с теми же данными и cluster: true. Пока его данные не
+  // пришли, обзорные точки стиля остаются как были — пустой карты не будет.
+  const [clusterDataReady, setClusterDataReady] = useState(false);
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!clusterPlaces || !map || !ready || !placesUrl) return;
+    let cancelled = false;
+    const install = (data: PlaceCollection) => {
+      if (cancelled || !mapRef.current) return;
+      placesDataRef.current = data;
+      const filtered = filterPlaceCollection(data, placesFilterNowRef.current);
+      try {
+        const existing = map.getSource(PLACE_CLUSTER_SOURCE) as GeoJSONSource | undefined;
+        if (existing) {
+          existing.setData(filtered as never);
+        } else {
+          map.addSource(PLACE_CLUSTER_SOURCE, {
+            type: 'geojson',
+            data: filtered as never,
+            cluster: true,
+            clusterMaxZoom: PLACE_CLUSTER_MAX_ZOOM,
+            clusterRadius: PLACE_CLUSTER_RADIUS,
+          });
+          for (const layer of placeClusterLayers(glyphsFontName)) {
+            if (!map.getLayer(String(layer.id))) map.addLayer(layer as unknown as Parameters<MLMap['addLayer']>[0]);
+          }
+        }
+        if (map.getLayer(PLACE_HOVER_LAYER)) {
+          try { map.moveLayer(PLACE_HOVER_LAYER); } catch { /* ignore */ }
+        }
+        if (typeof window !== 'undefined' && window.innerWidth < 640) {
+          for (const l of map.getStyle()?.layers ?? []) {
+            if (l.id.startsWith('vedar-places-dots')) {
+              try {
+                map.setPaintProperty(l.id, 'circle-radius', [
+                  'interpolate', ['linear'], ['zoom'],
+                  OVERVIEW_MIN_ZOOM, 2.6, 7, 3.6, 8, 6.8, PLACE_ICON_MIN_ZOOM, 7.2,
+                ]);
+              } catch { /* ignore */ }
+            }
+          }
+        }
+        setClusterDataReady(true);
+      } catch (err) {
+        console.error('[VedarMap] кластеры мест не собрались:', err instanceof Error ? err.message : String(err));
+      }
+    };
+    if (placesDataRef.current) {
+      install(placesDataRef.current);
+    } else {
+      fetch(placesUrl)
+        .then((r) => {
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          return r.json() as Promise<unknown>;
+        })
+        .then((j) => {
+          if (!isPlaceCollection(j)) throw new Error('слой мест — не FeatureCollection');
+          install(j);
+        })
+        .catch((err: unknown) => {
+          if (!cancelled) console.error('[VedarMap] слой мест для кластеров не прочитан:', err instanceof Error ? err.message : String(err));
+        });
+    }
+    return () => { cancelled = true; };
+  }, [clusterPlaces, ready, placesUrl, glyphsFontName]);
+
+  // Фильтр и видимость кластеров — вместе с фильтром слоя мест.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!clusterPlaces || !map || !ready || !clusterDataReady) return;
+    const data = placesDataRef.current;
+    const src = map.getSource(PLACE_CLUSTER_SOURCE) as GeoJSONSource | undefined;
+    if (data && src) src.setData(filterPlaceCollection(data, placesFilter) as never);
+    // Ниже зума 8 места рисует источник кластеров: обзорные точки и значки
+    // стиля (значки «С маршрутом» идут с нижнего зума) там прячем.
+    for (const l of map.getStyle()?.layers ?? []) {
+      if (!l.id.includes('vedar-place')) continue;
+      try {
+        const isDots = l.id.startsWith('vedar-places-dots');
+        const isIcons = l.id.startsWith('vedar-places') && !isDots;
+        if (!isDots && !isIcons) continue;
+        const base = isIcons && placesFilter !== ON_ROUTE_FILTER ? PLACE_ICON_MIN_ZOOM : OVERVIEW_MIN_ZOOM;
+        map.setLayerZoomRange(l.id, Math.max(base, PLACE_CLUSTER_SPLIT_ZOOM), 24);
+      } catch { /* слоя ещё нет */ }
+    }
+    for (const id of [PLACE_CLUSTER_DOTS_LAYER, PLACE_CLUSTER_CIRCLE_LAYER, PLACE_CLUSTER_COUNT_LAYER]) {
+      if (!map.getLayer(id)) continue;
+      try { map.setLayoutProperty(id, 'visibility', placesVisible ? 'visible' : 'none'); } catch { /* слоя ещё нет */ }
+    }
+    // Соседний район, подложенный на moveend, приносит свой слой мест и
+    // заново ставит ему диапазон зумов — после этого прячем его ниже 8 снова.
+    const reapply = () => {
+      for (const l of map.getStyle()?.layers ?? []) {
+        if (!l.id.includes('vedar-place')) continue;
+        const isDots = l.id.startsWith('vedar-places-dots');
+        const isIcons = l.id.startsWith('vedar-places') && !isDots;
+        if (!isDots && !isIcons) continue;
+        const min = (l as { minzoom?: number }).minzoom ?? 0;
+        if (min >= PLACE_CLUSTER_SPLIT_ZOOM) continue;
+        const base = isIcons && placesFilterNowRef.current !== ON_ROUTE_FILTER ? PLACE_ICON_MIN_ZOOM : OVERVIEW_MIN_ZOOM;
+        try { map.setLayerZoomRange(l.id, Math.max(base, PLACE_CLUSTER_SPLIT_ZOOM), 24); } catch { /* слоя ещё нет */ }
+      }
+    };
+    map.on('moveend', reapply);
+    map.on('sourcedata', reapply);
+    return () => {
+      map.off('moveend', reapply);
+      map.off('sourcedata', reapply);
+    };
+  }, [clusterPlaces, ready, clusterDataReady, placesFilter, placesVisible]);
+
+  // ── Подсветка места при наведении (десктоп) ─────────────────────────────
+  // Кольцо — отдельный источник из одной точки: карта не перерисовывает
+  // слои мест и не пересоздаётся.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
+    let cancelled = false;
+    const ensureHover = () => {
+      if (!map.getSource(PLACE_HOVER_SOURCE)) {
+        map.addSource(PLACE_HOVER_SOURCE, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+        for (const layer of placeHoverLayers()) map.addLayer(layer as unknown as Parameters<MLMap['addLayer']>[0]);
+      } else if (map.getLayer(PLACE_HOVER_LAYER)) {
+        // Всегда поверх кластеров (правка PR 2 для 1440 px)
+        try { map.moveLayer(PLACE_HOVER_LAYER); } catch { /* ignore */ }
+      }
+      return map.getSource(PLACE_HOVER_SOURCE) as GeoJSONSource | undefined;
+    };
+    const show = (coords: [number, number] | null) => {
+      if (cancelled || !mapRef.current) return;
+      try {
+        const src = ensureHover();
+        src?.setData(coords
+          ? { type: 'FeatureCollection', features: [{ type: 'Feature', geometry: { type: 'Point', coordinates: coords }, properties: {} }] }
+          : { type: 'FeatureCollection', features: [] });
+      } catch { /* стиль ещё не готов */ }
+    };
+    if (!highlightPlaceId) { show(null); return; }
+    const fromData = placesDataRef.current?.features.find((f) => f.properties?.id === highlightPlaceId);
+    if (fromData && fromData.geometry.type === 'Point') {
+      show([fromData.geometry.coordinates[0], fromData.geometry.coordinates[1]]);
+      return;
+    }
+    const layers = (map.getStyle()?.layers ?? []).filter((l) => l.id.startsWith('vedar-places')).map((l) => l.id);
+    const rendered = layers.length > 0
+      ? map.queryRenderedFeatures(undefined, { layers }).find((f) => f.properties?.id === highlightPlaceId)
+      : undefined;
+    if (rendered && rendered.geometry.type === 'Point') {
+      show([rendered.geometry.coordinates[0], rendered.geometry.coordinates[1]]);
+      return;
+    }
+    if (placesUrl && !placesDataRef.current) {
+      fetch(placesUrl)
+        .then((r) => (r.ok ? r.json() as Promise<unknown> : null))
+        .then((j) => {
+          if (!isPlaceCollection(j)) return;
+          placesDataRef.current = j;
+          const f = j.features.find((x) => x.properties?.id === highlightPlaceId);
+          if (f && f.geometry.type === 'Point') show([f.geometry.coordinates[0], f.geometry.coordinates[1]]);
+        })
+        .catch(() => { /* подсветка — украшение, отказ карты не ломает */ });
+    }
+    return () => { cancelled = true; };
+  }, [ready, highlightPlaceId, placesUrl, clusterDataReady]);
+
+  // ── Основа карты: Схема / Рельеф / Спутник (/map v2, PR 3) ───────────────
+  // Спутниковые тайлы грузятся лениво: источник создаётся ТОЛЬКО при выборе
+  // «Спутник». Центр, зум и кластеры сохраняются.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
+
+    const setTerrainVisibility = (visible: boolean) => {
+      for (const l of map.getStyle()?.layers ?? []) {
+        const isTerrain =
+          l.type === 'color-relief' ||
+          l.type === 'hillshade' ||
+          l.id.startsWith('contour-');
+        if (!isTerrain) continue;
+        if (visible && l.type === 'color-relief' && reliefOffRef.current) continue;
+        try {
+          map.setLayoutProperty(l.id, 'visibility', visible ? 'visible' : 'none');
+        } catch { /* слоя уже нет */ }
+      }
+    };
+
+    const hideSatellite = () => {
+      if (map.getLayer(SATELLITE_LAYER_ID)) {
+        try { map.setLayoutProperty(SATELLITE_LAYER_ID, 'visibility', 'none'); } catch { /* ignore */ }
+      }
+    };
+
+    if (baseLayer === 'relief') {
+      hideSatellite();
+      setTerrainVisibility(true);
+      return;
+    }
+
+    if (baseLayer === 'scheme') {
+      hideSatellite();
+      setTerrainVisibility(false);
+      const keepHidden = () => {
+        if (baseLayerRef.current === 'scheme') setTerrainVisibility(false);
+      };
+      map.on('moveend', keepHidden);
+      map.on('sourcedata', keepHidden);
+      return () => {
+        map.off('moveend', keepHidden);
+        map.off('sourcedata', keepHidden);
+      };
+    }
+
+    // baseLayer === 'satellite'
+    if (!isNetworkOnline()) {
+      hideSatellite();
+      setTerrainVisibility(true);
+      onSatelliteErrorRef.current?.('Нет сети: спутниковые снимки недоступны — возвращена рабочая основа.');
+      return;
+    }
+
+    let cancelled = false;
+    let satLoaded = false;
+    let satErrors = 0;
+
+    const failSatellite = () => {
+      if (cancelled || baseLayerRef.current !== 'satellite') return;
+      hideSatellite();
+      setTerrainVisibility(true);
+      onSatelliteErrorRef.current?.('Спутниковые снимки не загрузились — возвращена рабочая основа.');
+    };
+
+    const onError = (ev: { sourceId?: string; error?: { message?: string } }) => {
+      const msg = ev?.error?.message ?? '';
+      if (ev?.sourceId === SATELLITE_SOURCE_ID || msg.includes('tiles.maps.eox.at')) {
+        satErrors += 1;
+        if (!satLoaded && satErrors >= 3) failSatellite();
+      }
+    };
+
+    const onData = (ev: { sourceId?: string; tile?: unknown }) => {
+      if (ev?.sourceId === SATELLITE_SOURCE_ID && ev?.tile) {
+        satLoaded = true;
+      }
+    };
+
+    map.on('error', onError as never);
+    map.on('data', onData as never);
+
+    try {
+      if (!map.getSource(SATELLITE_SOURCE_ID)) {
+        map.addSource(SATELLITE_SOURCE_ID, {
+          type: 'raster',
+          tiles: [SATELLITE_TILE_URL],
+          tileSize: 256,
+          maxzoom: SATELLITE_MAX_ZOOM,
+          attribution: SATELLITE_ATTRIBUTION_HTML,
+        });
+      }
+      if (!map.getLayer(SATELLITE_LAYER_ID)) {
+        const layers = map.getStyle()?.layers ?? [];
+        const beforeLayer = layers.find(
+          (l) =>
+            l.id.startsWith('osm-roads') ||
+            l.id.startsWith('vedar-places') ||
+            l.id.startsWith('vedar-cluster') ||
+            l.id === QUAKES_LAYER ||
+            l.id === MCHS_CLOSURES_LAYER_ID ||
+            l.id === MCHS_TOP16_LAYER_ID ||
+            l.id === PLACE_HOVER_LAYER,
+        )?.id;
+        map.addLayer(
+          {
+            id: SATELLITE_LAYER_ID,
+            type: 'raster',
+            source: SATELLITE_SOURCE_ID,
+            paint: { 'raster-opacity': 1 },
+          } as unknown as Parameters<MLMap['addLayer']>[0],
+          beforeLayer,
+        );
+      } else {
+        map.setLayoutProperty(SATELLITE_LAYER_ID, 'visibility', 'visible');
+      }
+      setTerrainVisibility(false);
+    } catch {
+      failSatellite();
+    }
+
+    const timeout = setTimeout(() => {
+      if (!satLoaded && satErrors > 0) failSatellite();
+    }, 9000);
+
+    const keepSatClean = () => {
+      if (baseLayerRef.current === 'satellite') setTerrainVisibility(false);
+    };
+    map.on('moveend', keepSatClean);
+    map.on('sourcedata', keepSatClean);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timeout);
+      map.off('error', onError as never);
+      map.off('data', onData as never);
+      map.off('moveend', keepSatClean);
+      map.off('sourcedata', keepSatClean);
+    };
+  }, [ready, baseLayer]);
+
+  // ── Оверлеи поверх карты: МЧС-закрытия и Топ-16 МЧС (/map v2, PR 3) ─────
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
+    const fc = {
+      type: 'FeatureCollection' as const,
+      features: (closurePoints ?? []).map((pt) => ({
+        type: 'Feature' as const,
+        geometry: { type: 'Point' as const, coordinates: [pt.lng, pt.lat] },
+        properties: { id: pt.id, title: pt.title, reason: pt.reason ?? '' },
+      })),
+    };
+    try {
+      const src = map.getSource(MCHS_CLOSURES_SOURCE_ID) as GeoJSONSource | undefined;
+      if (src) {
+        src.setData(fc as never);
+      } else if (fc.features.length > 0) {
+        map.addSource(MCHS_CLOSURES_SOURCE_ID, { type: 'geojson', data: fc as never });
+        map.addLayer({
+          id: MCHS_CLOSURES_LAYER_ID,
+          type: 'circle',
+          source: MCHS_CLOSURES_SOURCE_ID,
+          paint: {
+            'circle-radius': ['interpolate', ['linear'], ['zoom'], 4, 5, 8, 8, 12, 11],
+            'circle-color': '#B91C1C',
+            'circle-opacity': 0.92,
+            'circle-stroke-color': '#FFFFFF',
+            'circle-stroke-width': 2.5,
+          },
+        } as unknown as Parameters<MLMap['addLayer']>[0]);
+      }
+      if (map.getLayer(MCHS_CLOSURES_LAYER_ID)) {
+        map.setLayoutProperty(
+          MCHS_CLOSURES_LAYER_ID,
+          'visibility',
+          fc.features.length > 0 ? 'visible' : 'none',
+        );
+      }
+      if (map.getLayer(PLACE_HOVER_LAYER)) map.moveLayer(PLACE_HOVER_LAYER);
+    } catch { /* стиль ещё не готов */ }
+  }, [ready, closurePoints]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
+    const fc = {
+      type: 'FeatureCollection' as const,
+      features: (top16Points ?? []).map((pt) => ({
+        type: 'Feature' as const,
+        geometry: { type: 'Point' as const, coordinates: [pt.lng, pt.lat] },
+        properties: { id: pt.id, title: pt.title },
+      })),
+    };
+    try {
+      const src = map.getSource(MCHS_TOP16_SOURCE_ID) as GeoJSONSource | undefined;
+      if (src) {
+        src.setData(fc as never);
+      } else if (fc.features.length > 0) {
+        map.addSource(MCHS_TOP16_SOURCE_ID, { type: 'geojson', data: fc as never });
+        map.addLayer({
+          id: MCHS_TOP16_LAYER_ID,
+          type: 'circle',
+          source: MCHS_TOP16_SOURCE_ID,
+          paint: {
+            'circle-radius': ['interpolate', ['linear'], ['zoom'], 4, 5, 8, 8, 12, 11],
+            'circle-color': 'rgba(160, 94, 47, 0.25)',
+            'circle-stroke-color': '#A05E2F',
+            'circle-stroke-width': 2.5,
+          },
+        } as unknown as Parameters<MLMap['addLayer']>[0]);
+      }
+      if (map.getLayer(MCHS_TOP16_LAYER_ID)) {
+        map.setLayoutProperty(
+          MCHS_TOP16_LAYER_ID,
+          'visibility',
+          fc.features.length > 0 ? 'visible' : 'none',
+        );
+      }
+      if (map.getLayer(PLACE_HOVER_LAYER)) map.moveLayer(PLACE_HOVER_LAYER);
+    } catch { /* стиль ещё не готов */ }
+  }, [ready, top16Points]);
 
   // ── Соседние районы — по видимой области ────────────────────────────────
   // Скрин владельца 02.09 08:21: при отдалении виден один пакет, остальные

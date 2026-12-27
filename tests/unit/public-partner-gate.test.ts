@@ -587,7 +587,7 @@ describe('v_route_marketplace читается только через обёр�
   });
 
   it('читатели представления зовут обёртку', () => {
-    for (const file of ['lib/routes/route-detail.ts', 'lib/routes/route-tour-price.ts', 'app/api/operators/[slug]/routes/route.ts']) {
+    for (const file of ['lib/routes/route-detail.ts', 'lib/routes/route-tour-price-sql.ts', 'app/api/operators/[slug]/routes/route.ts']) {
       expect(code(readFileSync(join(ROOT, file), 'utf-8')), file).toMatch(/routeMarketplaceSql\(/);
     }
   });

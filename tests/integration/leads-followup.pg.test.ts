@@ -48,6 +48,15 @@ import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vites
 import { PD_CONSENT_CARRIER_VERSION, PD_CONSENT_OPERATORS_VERSION, PD_CONSENT_RENTAL_VERSION, PD_CONSENT_VERSION } from '@/lib/legal/pd-consent';
 import { createTestDatabase } from '../helpers/pg-schema';
 
+/**
+ * Короткий номер заявки — первые восемь знаков случайного UUID, и в нём
+ * бывают «914» и «123» (прогон CI 25.12: номер 45da914d соседней заявки).
+ * Сцены ищут отрезки телефона, поэтому номера заявок из текста убираются.
+ */
+function withoutLeadIds(text: string): string {
+  return text.replace(/\b[0-9a-f]{8}\b/g, '');
+}
+
 vi.mock('@/lib/notifications/pd-alert', () => ({
   sendPdAlert: vi.fn(async () => ({ channel: 'max', delivered: true, reason: 'test' })),
 }));
@@ -669,7 +678,7 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
       expect(promptLine).toContain('[телефон], [имя], [email]');
       for (const [where, text] of [['Telegram', telegram], ['промпт', prompt]] as const) {
         for (const pd of ['914', '123-45-67', '79141234567', 'ivan@example.com', 'Иван Петров']) {
-          expect(text, `${where}: ${pd}`).not.toContain(pd);
+          expect(withoutLeadIds(text), `${where}: ${pd}`).not.toContain(pd);
         }
       }
       for (const text of [line, promptLine]) expect(text).not.toMatch(/Иван|Петров/);
@@ -718,7 +727,7 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
       const promptLine = ai.mock.calls[0]![0].map((m) => m.content).join('\n').split('\n').find((l) => l.includes(`заявка ${short}`));
       for (const [where, text] of [['Telegram', line], ['промпт', promptLine]] as const) {
         expect(text, where).toContain('[ссылка]');
-        expect(text, where).not.toMatch(/\+7|914|123/);
+        expect(withoutLeadIds(text ?? ''), where).not.toMatch(/\+7|914|123/);
       }
     });
 

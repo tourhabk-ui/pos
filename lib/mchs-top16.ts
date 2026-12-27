@@ -11,6 +11,8 @@
 
 export const MCHS_TOP16_SOURCE_URL = 'https://kamchatka-news.ru/incident/2026/12/21/91569.html';
 export const MCHS_TOP16_SOURCE_DATE = '21.12.2026';
+/** Имя источника на карточке места — его адрес, без выдуманного названия издания. */
+export const MCHS_TOP16_SOURCE_HOST = new URL(MCHS_TOP16_SOURCE_URL).hostname;
 
 /** Зарегистрировано в ЦУКС с 1 января 2026 года. */
 export const MCHS_2026_STATS = {

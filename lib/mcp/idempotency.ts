@@ -101,5 +101,8 @@ export function idempotentSettledText(state: 'sent' | 'unconfirmed', url: string
       + 'Ключ статуса показан человеку при отправке — спросите его. Другая заявка — с новым idempotency_key. '
       + 'EN: Already sent by the person; no second request was created. For another request use a new idempotency_key.'
     : `Повтор по idempotency_key: человек уже нажал «Отправить», но записана ли заявка, пока не подтверждено. Вторая не создана. Подождите минуту и повторите с тем же ключом. Страница заявки: ${url}. `
-      + 'EN: The person has pressed Send, but the request is not confirmed as recorded yet. No second request was created; retry in a minute with the same key.';
+      // Исход может так и остаться неизвестным, а ключ занят сутки после нажатия: без этой строки агент повторял бы вызов весь день.
+      + 'Ответ тот же и через несколько минут — исход остался неизвестным: ключ занят около суток после нажатия. Новая заявка — с новым idempotency_key; прежняя могла дойти до адресата, скажите это человеку. '
+      + 'EN: The person has pressed Send, but the request is not confirmed as recorded yet. No second request was created; retry in a minute with the same key. '
+      + 'If the answer is still the same after a few minutes, the outcome stays unknown and the key is held for about a day after the press: use a new idempotency_key for a new request and tell the person the earlier one may have reached the recipient.';
 }

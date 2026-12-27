@@ -15,19 +15,19 @@
  *    нет», источник и справочная;
  *  - Кузьмич — по номеру рейса в любом написании, только в чате (не в MCP).
  */
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import React from 'react';
 import { render, screen, cleanup } from '@testing-library/react';
 import {
-  parsePkcBoard, boardTime, loadPkcBoard, resetPkcBoardCache, lateWords,
+  BOARD_PATIENCE_MS, heldWords, parsePkcBoard, boardTime, loadPkcBoard, resetPkcBoardCache, lateWords,
   codesharePartner, flightNumbersLabel, dedupeCodeshareFlights, kamchatkaStamp, isBoardStale,
-  statusBadge, expectedDelayNote, BOARD_STALE_MIN,
+  statusBadge, expectedDelayNote, kamchatkaClock, BOARD_STALE_MIN,
   PKC_BOARD_URL, type PkcBoard, type BoardFlight,
 } from '@/lib/flights/pkc-board';
 import { FlightBoardView } from '@/components/flights/FlightBoardView';
-import { flightBoardText, flightKeys } from '@/lib/kuzmich/flight-tool';
+import { boardSourceNote, flightBoardText, flightKeys } from '@/lib/kuzmich/flight-tool';
 import { TOOL_REGISTRY } from '@/lib/kuzmich/tool-schemas';
 import { PUBLIC_MCP_TOOL_NAMES } from '@/lib/mcp/public-tools';
 
@@ -166,6 +166,67 @@ describe('загрузка табло', () => {
     // Отказ помнится минуту, не три.
     await loadPkcBoard(new Date(NOW.getTime() + 90_000), fetchImpl as unknown as typeof fetch);
     expect(fetchImpl).toHaveBeenCalledTimes(4);
+  });
+
+  describe('сайт аэропорта медлит или молчит (25.12)', () => {
+    const good = vi.fn(async (url: string | URL | Request) => page(String(url).includes('type=arr') ? ARR_HTML : DEP_HTML)) as unknown as typeof fetch;
+    const at = (min: number) => new Date(NOW.getTime() + min * 60_000);
+    beforeEach(() => { vi.spyOn(console, 'error').mockImplementation(() => undefined); });
+    afterEach(() => { vi.useRealTimers(); });
+
+    it('не ответил — прошлый снимок со своим временем и отметкой, а не «не прочиталось»', async () => {
+      await loadPkcBoard(NOW, good);
+      const board = await loadPkcBoard(at(20), (async () => { throw new Error('timeout'); }) as unknown as typeof fetch);
+      expect(board.fetchedAt).toBe(NOW.toISOString());
+      expect(board.held).toEqual({ directions: ['dep', 'arr'], cause: 'failed' });
+      expect(boardSourceNote(board)).toBe('airport_held');
+      const text = flightBoardText(board, {});
+      expect(text).toContain(`Это прошлый снимок табло, за ${kamchatkaClock(NOW.toISOString()).time}`);
+      expect(text).toContain('сайт аэропорта сейчас не отвечает');
+      const { container } = render(<FlightBoardView board={board} />);
+      expect(container.textContent).toContain('Это прошлый снимок табло');
+      expect(container.textContent).not.toMatch(/до 3 минут/);
+    });
+
+    it('не ответила одна половина — прошлая только она, время — её', async () => {
+      await loadPkcBoard(NOW, good);
+      const board = await loadPkcBoard(at(20), (async (url: string) => {
+        if (!url.includes('type=arr')) throw new Error('timeout');
+        return page(ARR_HTML);
+      }) as unknown as typeof fetch);
+      expect(board.held?.directions).toEqual(['dep']);
+      expect(board.fetchedAt).toBe(NOW.toISOString());
+      expect(heldWords(board)).toMatch(/^Табло вылета — по прошлому снимку/);
+    });
+
+    it('медлит — ответ сразу прошлым снимком, а свежий дочитывается и отдаётся следующему', async () => {
+      await loadPkcBoard(NOW, good);
+      vi.useFakeTimers();
+      let release = () => {};
+      const gate = new Promise<void>((r) => { release = r; });
+      const slow = vi.fn(async (url: string) => { await gate; return page(url.includes('type=arr') ? ARR_HTML : DEP_HTML); });
+      const first = loadPkcBoard(at(20), slow as unknown as typeof fetch);
+      const second = loadPkcBoard(at(20), slow as unknown as typeof fetch);
+      await vi.advanceTimersByTimeAsync(BOARD_PATIENCE_MS);
+      expect((await first).held?.cause).toBe('slow');
+      expect((await second).fetchedAt).toBe(NOW.toISOString());
+      expect(slow).toHaveBeenCalledTimes(2); // два направления, а не два вызова по два
+      release();
+      await vi.advanceTimersByTimeAsync(0);
+      const fresh = await loadPkcBoard(at(21), slow as unknown as typeof fetch);
+      expect(fresh.held).toBeUndefined();
+      expect(fresh.fetchedAt).toBe(at(20).toISOString());
+      expect(slow).toHaveBeenCalledTimes(2);
+    });
+
+    it('снимок старше двух часов не показывается: честное «не прочиталось»', async () => {
+      await loadPkcBoard(NOW, good);
+      const board = await loadPkcBoard(at(121), (async () => { throw new Error('timeout'); }) as unknown as typeof fetch);
+      expect(board.departures.kind).toBe('failed');
+      expect(board.held).toBeUndefined();
+      expect(board.fetchedAt).toBe(at(121).toISOString());
+      expect(boardSourceNote(board)).toBe('airport_unread');
+    });
   });
 });
 

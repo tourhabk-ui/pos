@@ -313,6 +313,7 @@ export const CRON_CAPABILITIES: Record<string, readonly Capability[]> = {
   // 22.10: сайты партнёров против прошлого раза (1311) — читает страницы, пишет
   // снимки, изменения владельцу в Telegram.
   'partner-site-watch': ['db_read', 'db_write', 'net_out', 'telegram'],
+  'partner-channel-watch': ['db_read', 'db_write', 'net_out', 'telegram'],
   // 20.11: читает страницу парка «Туристические маршруты», пишет статусы (1469).
   // pd_direct — хэши адреса и посетителя только в подсчёте, наружу одни счётчики (21.11).
   'page-visits-census': ['db_read', 'pd_direct'],

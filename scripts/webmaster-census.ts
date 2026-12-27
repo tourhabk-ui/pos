@@ -14,6 +14,8 @@ import { webmasterCensus, type Fetcher } from '@/lib/seo/webmaster-census';
 import { runnerEnv, censusDigest, censusOutcome } from '@/lib/seo/webmaster-census-report';
 import { kamchatkaToday } from '@/lib/planner/calendar-days';
 import { withGatewayRetry, sleep } from '@/lib/seo/webmaster-submit';
+import { postMeasurement, webmasterMeasurement } from '@/lib/seo-geo/webmaster-slice';
+import { collectAndPostDaily } from '@/lib/seo-geo/daily-collect';
 
 function intField(obj: Record<string, unknown>, key: string, def: number, min: number, max: number): number {
   const v = obj[key];
@@ -38,12 +40,35 @@ async function main(): Promise<number> {
     (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(20_000) }),
     sleep,
   );
-  const census = await webmasterCensus({ env, fetcher, today: kamchatkaToday(), days, topQueries: top });
+  const today = kamchatkaToday();
+  const census = await webmasterCensus({
+    env, fetcher, today, days, topQueries: top,
+    // Обход сайта за ссылками — только по маркеру, не в еженедельном прогоне.
+    findLinks: marker.links === true && process.env.GITHUB_EVENT_NAME !== 'schedule',
+    loadPage: (url) => fetch(url, { redirect: 'manual', headers: { 'User-Agent': 'VedarSeoCensus/1.0' }, signal: AbortSignal.timeout(20_000) }),
+  });
 
   const lines = censusDigest(census, { topQueries: top, examples: 5 });
   const text = lines.join('\n');
   console.log(text);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${text}\n`);
+
+  // Срез — в журнал замеров /hub/admin/seo-geo, несостоявшийся тоже.
+  const secret = process.env.CRON_SECRET;
+  const saved = secret
+    ? await postMeasurement(webmasterMeasurement(census, { today, days }), secret)
+    : { ok: false as const, error: 'секрета CRON_SECRET нет в окружении' };
+  console.log(saved.ok ? `Журнал замеров: ${saved.text}.` : `::warning::Срез не записан в журнал замеров: ${saved.error}`);
+
+  // Дневная статистика для сводки: на проде токена нет, поэтому её кладёт этот раннер.
+  // Сбой здесь не меняет итог переписи — только предупреждение.
+  if (secret && census.token.found_as) {
+    const token = String(env[census.token.found_as] ?? '').trim();
+    const daily = token
+      ? await collectAndPostDaily({ token, secret, today, fetcher })
+      : { ok: false, text: 'токен не найден' };
+    console.log(daily.ok ? `Сводка по дням: ${daily.text}.` : `::warning::Сводка по дням: ${daily.text}`);
+  }
 
   const outcome = censusOutcome(census);
   if (outcome.level === 'error') {

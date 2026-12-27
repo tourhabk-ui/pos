@@ -11,7 +11,7 @@ import {
   exactNameKey, placeNameOrAliasSearchSql, placeRankOrderSql, significantWords, nameContainsAllWordsSql,
 } from '@/lib/places/name-match';
 import { describeForAgent } from '@/lib/places/description-voice';
-import { containsPattern } from '@/lib/db/like';
+import { containsPattern, foldYo, yoFoldedSql } from '@/lib/db/like';
 import { KUZMICH_KNOWLEDGE_SCOPE_SQL } from '@/lib/kuzmich/knowledge-scope';
 import { isVolcanoObservationStale, volcanoObservationDate, VOLCANO_STALE_DAYS } from '@/lib/services/safety/kvert-vona';
 import { alertOrigin, UNKNOWN_ORIGIN_TEXT } from '@/lib/safety/alert-origin';
@@ -148,7 +148,7 @@ interface KnowledgeRow {
 
 
 function normalizeForMatch(s: string): string {
-  return s.toLowerCase().replace(/[^а-яёa-z0-9\s]/gi, ' ').replace(/\s+/g, ' ').trim();
+  return s.toLowerCase().replace(/ё/g, 'е').replace(/[^а-яёa-z0-9\s]/gi, ' ').replace(/\s+/g, ' ').trim();
 }
 
 // Паттерны попыток перехвата инструкций модели (issue #328). Пользовательский
@@ -861,12 +861,14 @@ export async function getGuardianContextDetailed(placeNameRaw: string, opts: Gua
       `SELECT title, severity, description, source_url, external_id
        FROM external_alerts
        WHERE (expires_at IS NULL OR expires_at > ${UTC_WALL_NOW_SQL})
-         AND (title ILIKE $1 OR description ILIKE $1)
+         AND (${yoFoldedSql('title')} ILIKE $1 OR ${yoFoldedSql('description')} ILIKE $1)
        -- Тревоги, названные по месту, — раньше упоминаний в чужих сводках:
        -- иначе три упоминания вытесняли бы тревогу о самом месте (#2699).
-       ORDER BY (title ILIKE $1) DESC, severity DESC
+       ORDER BY (${yoFoldedSql('title')} ILIKE $1) DESC, severity DESC
        LIMIT 3`,
-      [containsPattern(placeName)],
+      // «ё» как «е» (25.12): сводка пишет «Озерная», место записано «Озёрная» —
+      // тревога о месте не должна теряться из-за одной буквы.
+      [containsPattern(foldYo(placeName))],
     ),
     pool.query<KnowledgeRow>(
       // Роды — разрешённым списком (lib/kuzmich/knowledge-scope). Запрет одного
@@ -876,12 +878,12 @@ export async function getGuardianContextDetailed(placeNameRaw: string, opts: Gua
       `SELECT title, compiled_truth, type
        FROM agent_knowledge
        WHERE ${KUZMICH_KNOWLEDGE_SCOPE_SQL}
-         AND (title ILIKE $1 OR compiled_truth ILIKE $1)
+         AND (${yoFoldedSql('title')} ILIKE $1 OR ${yoFoldedSql('compiled_truth')} ILIKE $1)
        ORDER BY
          CASE WHEN type = 'indigenous' THEN 1 ELSE 2 END,
          updated_at DESC
        LIMIT 5`,
-      [containsPattern(placeName)],
+      [containsPattern(foldYo(placeName))],
     ),
     // Маршруты по названию — факты маршрута (14.10, см. routeFactsLines).
     routesByName(placeName),

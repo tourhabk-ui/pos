@@ -96,7 +96,7 @@ describe('канон ловит имя хоста в обоих заголовк
 
 describe('канон в метаданных', () => {
   const layout = readFileSync(join(process.cwd(), 'app/layout.tsx'), 'utf-8');
-  const robots = readFileSync(join(process.cwd(), 'app/robots.ts'), 'utf-8');
+  const robots = readFileSync(join(process.cwd(), 'lib/seo/robots-txt.ts'), 'utf-8');
 
   it('база метаданных — канонический домен', () => {
     expect(layout).toContain(CANONICAL);

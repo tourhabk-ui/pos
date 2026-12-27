@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { ArrowRight, CalendarDays, Compass, ShieldAlert, ShieldCheck, ShieldQuestion } from 'lucide-react';
+import { ArrowRight, CalendarDays, Compass, PlaneTakeoff, ShieldAlert, ShieldCheck, ShieldQuestion } from 'lucide-react';
 import { clip } from '@/lib/safety/alert-clip';
 import { ShareButton } from '@/components/shared/ShareButton';
 import { HOME_CONTAINER } from '@/lib/home/desktop-layout';
@@ -205,6 +205,14 @@ export function DeskHero({ brief }: { brief: DeskBrief }) {
             >
               <Compass size={18} aria-hidden />
               Смотреть туры
+            </Link>
+            <Link
+              href="/flights"
+              className="fx-solid-on-photo inline-flex h-12 items-center gap-2 rounded-full px-6 text-[15px] font-semibold transition-all duration-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white active:scale-[0.98]"
+              style={{ color: 'var(--glass-fg)' }}
+            >
+              <PlaneTakeoff size={18} aria-hidden />
+              Табло аэропорта
             </Link>
             {/* Реферальная ссылка — тот же вход, что был в прежнем герое. */}
             <ShareButton

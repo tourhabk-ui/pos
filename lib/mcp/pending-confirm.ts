@@ -2,12 +2,12 @@
  * lib/mcp/pending-confirm.ts — человек нажал «Отправить» на /confirm
  * (#3399, п. 4; слово владельца 15.11 «Делай»).
  *
- * Заявка забирается из отложенных один раз (аргументы стираются в том же
- * запросе), сверяется ревизия плана (правка плана после черновика — отправки
- * нет: человек видел другое), и заявка уходит тем же исполнителем, что у MCP,
- * с согласием, данным человеком на странице (`sentByHuman`). Ответ человеку —
- * тем же правилом, что в чате Кузьмича (chatToolReply): «создана» — только
- * по признаку успеха исполнителя.
+ * Заявка забирается из отложенных один раз (аргументы и текст черновика
+ * стираются в том же запросе), сверяется ревизия плана (правка плана после
+ * черновика — отправки нет: человек видел другое), и заявка уходит тем же
+ * исполнителем, что у MCP, с согласием, данным человеком на странице
+ * (`sentByHuman`). Ответ человеку — тем же правилом, что в чате Кузьмича
+ * (chatToolReply): «создана» — только по признаку успеха исполнителя.
  */
 import { claimPendingRequest, releasePendingRequest, recordPendingSent, markPendingRecorded, PENDING_MIN_OPEN_SECONDS, type ConsentProof } from '@/lib/mcp/pending-request';
 import { runPublicTool, planRevisionOf } from '@/app/api/mcp/route';
@@ -68,8 +68,13 @@ export async function sendPendingRequest(token: string, from: { ip: string; cons
     // возвращается в ожидание. Сбой исполнителя ('failed') — нет: дошла ли
     // запись, неизвестно, и повтор мог бы её задвоить (ревью #3418).
     if (out.kind === 'rate_limited') {
-      const back = await releasePendingRequest(token, claim.args);
+      const back = await releasePendingRequest(token, claim);
       if (back) return { kind: 'retry', text: PENDING_RATE_LIMITED_TEXT };
+      // Не вернулась: срок ссылки вышел, пока заявка была забрана, или база не
+      // ответила. Лимит остановил вызов до записи — так и отмечаем: строка
+      // теперь живёт сутки, и без отметки повтор агента все эти сутки слышал
+      // бы «исход неизвестен» о заявке, которой нет.
+      await markPendingRecorded(token, false);
     }
     const reply = chatToolReply(out);
     // Шаг воронки «черновик отправлен» (#3951) — только когда заявка записана:

@@ -1,7 +1,9 @@
 {
-  "channel": "ai",
+  "channel": "travel",
   "toMax": true,
-  "imagePrompt": "Dark navy tech cover, huge white -99% typography, subtitle Claude Code subagents, cyan and orange circuit lines forming a downward cost arrow, geometric AI abstract shapes, premium social thumbnail, no brand logos, no faces",
-  "seed": 99110626,
-  "text": "<b>Anthropic почти обнулил цену фоновых subagent в Claude Code</b>\n\nРаньше статус-линия каждые ~30 сек перечитывала весь диалог. Теперь Haiku 5.5 пишет её из коротких заметок → <b>~−99%</b> на обновление и <b>+~6%</b> промптов в лимит.\n\nЖиво на Pro / Max / Ultra / Team / Enterprise после <b>Claude Code ≥ 2.1.316</b>.\n\nГоняешь агентов пачками — обновляйся сегодня.\n\nX: <a href=\"https://x.com/i/trending/2117768217288400999\">сюжет −99%</a>\n\n<a href=\"https://telegram.me/WantToPayBot?start=w17851188--XYBXD\">Карта для оплаты AI</a>"
+  "photos": [
+    "/api/images/s3/photos/yuzhno-kamchatskij-zakaznik/vladelec-kurilskoe-ozero.jpg",
+    "/api/images/s3/photos/vilyuchinsky/vladelec-oblachnyj-poyas.jpg"
+  ],
+  "text": "<b>Собрались в поход? Сначала — заявка в МЧС</b>\n\nПо данным МЧС, с начала 2026 года маршруты на Камчатке зарегистрировали 2 293 группы, это больше 22 тысяч человек. Если группа не вернётся в срок, спасатели знают, где её искать.\n\n<b>Как подать заявку</b>\n1. Заполните <a href=\"https://forms.mchs.gov.ru/registration_tourist_groups/form\">форму на сайте МЧС</a>.\n2. Сделайте это за 10 рабочих дней до выхода.\n3. Укажите маршрут, участников и телефоны двух человек, которые остаются дома.\n4. Вернулись — сообщите в МЧС. Пока сообщения нет, группу могут начать искать.\n\nСреди популярных мест — Горелый, Авачинский, Вачкажец и Дачные источники. <a href=\"https://vedarai.ru/places?top16=1\">Весь список из отчёта МЧС</a>\n\nВедар заявку за вас не подаёт, но подскажет, <a href=\"https://vedarai.ru/safety#mchs\">что в неё написать</a>.\n\nЭкстренный вызов — 112\n\nФото: Ведар"
 }

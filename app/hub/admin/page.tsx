@@ -11,7 +11,7 @@ import {
   ArrowUpRight, RefreshCw, AlertTriangle, UserCheck,
   Bell, Activity, MessageSquareText, CalendarDays,
   UserPlus, ShoppingCart, XCircle, Star, MapPin, BedDouble,
-  Smartphone, RussianRuble,
+  Smartphone, RussianRuble, Search,
   type LucideIcon,
 } from 'lucide-react';
 import DaySummaryStrip from './_DaySummary';
@@ -320,8 +320,17 @@ export default function AdminDashboard() {
       </div>
 
       {/* ─── Пульс Ведара: кнопка к блоку на «Работе Volcano OS» (слово владельца 01.12) ─── */}
+      {/* SEO и ИИ-поиск — здесь же (слово владельца 26.12): плитка внизу страницы была не видна. */}
       <div className="flex flex-wrap gap-2">
         <PulseButton />
+        <Link
+          href="/hub/admin/seo-geo"
+          className="admin-glass admin-glass--press inline-flex min-h-[44px] items-center gap-2 rounded-full px-4 py-2 text-sm font-medium text-[var(--text-primary)]"
+        >
+          <Search className="h-4 w-4 text-[var(--ocean)]" strokeWidth={1.75} aria-hidden />
+          SEO и ИИ-поиск
+          <ArrowUpRight className="h-3.5 w-3.5 text-[var(--text-muted)]" aria-hidden />
+        </Link>
       </div>
 
       {/* ─── За сутки: люди, MCP, A2A, Кузьмич (слово владельца 22.10) ─── */}

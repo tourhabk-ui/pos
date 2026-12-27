@@ -34,6 +34,9 @@ export const PROBE_CLIENT_NAMES: readonly string[] = [
   'TreatyAgentsBot',      // A2A: только ошибки протокола
   'AgentNativeBot',       // A2A: только ошибки протокола
   'SERankingBacklinksBot', // SEO-сканер, читает визитку
+  // Выгрузки журналов за 25.12: обе числились «внешним».
+  'BrickBlueBot',         // A2A: метод brick/liveness-probe; MCP: версия 0.1-probe, вызовы без аргументов
+  'StoaBot',              // A2A: метод stoa/conformance-check и нарочно неверная версия 99.0
 ];
 
 /**

@@ -181,15 +181,22 @@ describe('маркер заливки', () => {
   it('у каждого тяжёлого снимка в media/s3/photos есть копии 320 и 640 (порог и ширины — scripts/optimize-images.mjs)', () => {
     const keys = new Set(marker.items.map((i) => i.key));
     const without: string[] = [];
+    // Исходник — jpg, png и WebP (26.12: снимок партнёра в WebP копий не имел, станок его не брал).
+    // WebP, сделанный из другого файла, — копия ширины или обрезка плитки — исходником не считается.
+    const derived = /\.(\d+|plate\d{1,3})\.webp$/i;
+    let webpOriginals = 0;
     for (const abs of filesUnder(join(process.cwd(), 'media/s3/photos'))) {
-      if (!/\.(jpe?g|png)$/i.test(abs) || statSync(abs).size < 50 * 1024) continue;
+      if (!/\.(jpe?g|png|webp)$/i.test(abs) || derived.test(abs) || statSync(abs).size < 50 * 1024) continue;
+      if (/\.webp$/i.test(abs)) webpOriginals++;
       const key = relative(join(process.cwd(), 'media/s3'), abs).split('\\').join('/');
       for (const w of [320, 640]) {
-        const v = key.replace(/\.(jpe?g|png)$/i, `.${w}.webp`);
+        const v = key.replace(/\.(jpe?g|png|webp)$/i, `.${w}.webp`);
         if (!keys.has(v)) without.push(v);
       }
     }
     expect(without).toEqual([]);
+    // Проверка выше не пустая: тяжёлый WebP-исходник в хранилище есть, и она его видит.
+    expect(webpOriginals).toBeGreaterThan(0);
   });
 
   it('каждый снимок маркера открывается раздачей /api/images/s3/', () => {

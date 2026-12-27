@@ -76,8 +76,14 @@ const PLACE_SELF_ACCESS_EXPLICIT_RE =
 const PLACE_KIDS_EXCLUDE_RE =
   /без\s+детей|не\s+(?:подходит\s+)?для\s+детей|детям\s+запрещ|опасно\s+для\s+детей|\b18\+/i;
 
-const PLACE_KIDS_INCLUDE_RE =
-  /дет[ьиейя]|реб[её]н|семейн|с\s+детьми|для\s+всей\s+семьи/i;
+/**
+ * Слово о детях — целым словом: «увидеть» и «сидеть» оканчиваются на «деть»,
+ * и по буквам «дет» место с фразой «можно увидеть кратер» считалось детским
+ * (25.12). Без lookbehind: старый Safari его не разбирает. Правило общее с
+ * маршрутами (lib/search/routes-party).
+ */
+export const KIDS_INCLUDE_RE =
+  /(?:^|[^а-яё])(?:дет(?:и|ей|ям|ях|ьми)(?![а-яё])|реб[её]н|семейн)|для\s+всей\s+семьи/i;
 
 const PLACE_ACCESSIBLE_TYPES = new Set([
   'beach',
@@ -159,7 +165,7 @@ export function isPlaceKidsFriendly(
   }
   const combined = [item.accessInfo ?? '', item.description ?? ''].join(' ');
   if (PLACE_KIDS_EXCLUDE_RE.test(combined)) return false;
-  if (PLACE_KIDS_INCLUDE_RE.test(combined)) return true;
+  if (KIDS_INCLUDE_RE.test(combined)) return true;
   if (diff === 'easy' || diff.startsWith('лег')) return true;
   const lt = item.locationType?.trim() ?? '';
   if (PLACE_KIDS_GENTLE_TYPES.has(lt)) {

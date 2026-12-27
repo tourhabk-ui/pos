@@ -22,14 +22,15 @@
  *    называется «спросили»;
  *  - статус мест — `MAX(location_real_time_status.updated_at)`; это «обновлено»
  *    на главной и время пересчёта на /safety/incidents;
- *  - табло Елизово — снимок из памяти процесса (`peekPkcBoardFetchedAt`).
+ *  - табло Елизово — снимок из памяти процесса (`peekPkcBoardFetchedAt`);
+ *  - спортивные события — такой же снимок sport41.ru (`peekSportEventsFetchedAt`).
  */
 
 import { pool } from '@/lib/db-pool';
 import { lastIngestAt } from '@/lib/safety/ingest-run';
 import { isoUtcSql } from '@/lib/db/timestamp-iso';
 import { peekPkcBoardFetchedAt } from '@/lib/flights/pkc-board';
-import { BLOG_DIGEST_SCOPE_SQL } from '@/lib/blog/digest-scope';
+import { peekSportEventsFetchedAt } from '@/lib/calendar/sport41';
 import { PERMIT_GUIDE_DATE } from '@/lib/seo/permit-guide';
 
 export interface LiveSnapshotTimes {
@@ -41,12 +42,12 @@ export interface LiveSnapshotTimes {
   placeStatus: Date | null;
   /** Последний снимок табло аэропорта. */
   board: Date | null;
-  /** Самый свежий материал блога. */
-  blogDigest: Date | null;
+  /** Последний снимок событий sport41.ru. */
+  sportEvents: Date | null;
 }
 
 const EMPTY: LiveSnapshotTimes = {
-  alertsIntake: null, volcanoPoll: null, placeStatus: null, board: null, blogDigest: null,
+  alertsIntake: null, volcanoPoll: null, placeStatus: null, board: null, sportEvents: null,
 };
 
 /** Дата из строки или Date; мусор и пусто — null. */
@@ -79,7 +80,7 @@ async function readOne<T>(name: string, run: () => Promise<T | null>): Promise<T
 
 /** Все времена снимков одним проходом; каждое читается отдельно, отказ одного не гасит остальные. */
 export async function loadLiveSnapshotTimes(): Promise<LiveSnapshotTimes> {
-  const [alertsIntake, volcanoPoll, placeStatus, blogDigest] = await Promise.all([
+  const [alertsIntake, volcanoPoll, placeStatus] = await Promise.all([
     readOne('приём обстановки', async () => toDateOrNull(await lastIngestAt())),
     readOne('опрос KVERT', async () => {
       const { rows } = await pool.query<{ at: Date | string | null }>(`SELECT MAX(updated_at) AS at FROM volcano_status`);
@@ -91,14 +92,8 @@ export async function loadLiveSnapshotTimes(): Promise<LiveSnapshotTimes> {
       );
       return toDateOrNull(rows?.[0]?.at);
     }),
-    readOne('материалы блога', async () => {
-      const { rows } = await pool.query<{ at: Date | string | null }>(
-        `SELECT MAX(created_at) AS at FROM agent_knowledge WHERE ${BLOG_DIGEST_SCOPE_SQL}`,
-      );
-      return toDateOrNull(rows?.[0]?.at);
-    }),
   ]);
-  return { ...EMPTY, alertsIntake, volcanoPoll, placeStatus, blogDigest, board: toDateOrNull(peekPkcBoardFetchedAt()) };
+  return { ...EMPTY, alertsIntake, volcanoPoll, placeStatus, board: toDateOrNull(peekPkcBoardFetchedAt()), sportEvents: toDateOrNull(peekSportEventsFetchedAt()) };
 }
 
 /** Что известно о датах записей, из которых страницы считаются (из секций sitemap). */
@@ -116,11 +111,11 @@ export function liveLastmods(t: LiveSnapshotTimes, c: ContentDates, base: string
     // Главная: статус мест («Статус мест: обновлено …») и витрина туров.
     [base, latestOf(t.placeStatus, c.tours)],
     [`${base}/safety`, safety],
+    [`${base}/en/safety`, safety],
     [`${base}/safety/incidents`, t.placeStatus],
     [`${base}/svodka`, safety],
     [`${base}/flights`, t.board],
-    // Дайджесты блога — дата самого свежего материала.
-    [`${base}/blog`, t.blogDigest],
+    [`${base}/events`, t.sportEvents],
     // Популярное считается по счётчику просмотров: даты правки у списка нет.
     [`${base}/trending`, null],
     // Цены считаются из туров и жилья: дата — позднейшая правка этих записей.

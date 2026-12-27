@@ -35,7 +35,7 @@ Before answering, verify that `.understand-anything/knowledge-graph.json` exists
 - AI: provider waterfalls live in `lib/ai/providers.ts`; the current order of steps is described in `CLAUDE.md` §8 — read it there, the order changes
 - Routes: `SELECT * FROM kamchatka_routes` is forbidden — public reads go through the `v_kamchatka_routes_api` view; `kamchatka_routes` is the master table for writes and for queries with explicit columns (`CLAUDE.md` §4.1)
 - Design: CSS vars only (`var(--accent)`, `var(--bg-card)`), no hardcoded hex; glass only over photos, maps and dark backdrops, never on SOS or confirmation dialogs (`CLAUDE.md` §2)
-- Safety: SOS at `/api/safety/sos` (rate-limited 1/10min) — do not modify without staging test
+- Safety: SOS at `/api/safety/sos` (a repeat from the same person is accepted once per 10 min) — do not modify without staging test
 - Payments: `app/api/payments/` is a protected zone — do not modify; payment acceptance is switched off (`lib/payments/accepting.ts`)
 
 ## If Question is Vague

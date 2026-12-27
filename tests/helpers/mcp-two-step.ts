@@ -50,20 +50,27 @@ export function memoryPendingModule(original: Record<string, unknown>) {
         parts: { tour: Boolean(r.args.tour), stay: Boolean(r.args.stay), transfer: Boolean(r.args.transfer_destination || r.args.stay_wanted), carrier: Boolean(r.args.carrier) },
       };
     },
-    releasePendingRequest: async (token: string, args: Record<string, unknown>) => {
+    // Как настоящий забор: отправка стирает данные и текст черновика, возврат
+    // в ожидание кладёт на место то и другое (lib/mcp/pending-request).
+    releasePendingRequest: async (token: string, held: { args: Record<string, unknown>; draftText: string }) => {
       const r = rows.get(token);
       if (!r || !r.sent) return false;
       r.sent = false;
-      r.args = { ...args };
+      r.args = { ...held.args };
+      r.draftText = held.draftText;
       return true;
     },
     claimPendingRequest: async (token: string) => {
       const r = rows.get(token);
       if (!r || r.sent) return { kind: 'gone' as const };
-      const args = r.args;
+      const { args, draftText } = r;
       r.sent = true;
       r.args = {};
-      return { kind: 'claimed' as const, tool: r.tool, args, planRevision: r.planRevision, via: r.via };
+      r.draftText = '';
+      return {
+        kind: 'claimed' as const, tool: r.tool, args, draftText, expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+        planRevision: r.planRevision, via: r.via,
+      };
     },
   };
 }

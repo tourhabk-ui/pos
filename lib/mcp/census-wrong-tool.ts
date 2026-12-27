@@ -22,6 +22,13 @@ export type WrongToolErrorCode = (typeof WRONG_TOOL_ERROR_CODES)[number];
 export interface McpFunnelNumbers {
   caller_days: number;
   write_caller_days: number;
+  /**
+   * Из пишущих — те, кто передал хоть один аргумент. Вызов заявки без единого
+   * аргумента — не попытка оставить заявку: так по кругу зовут все инструменты
+   * проверяльщики каталогов. Перепись 22.12: «пишущие 8», и все восемь — пустые
+   * вызовы; строка воронки читалась как «восемь агентов не дошли до черновика».
+   */
+  write_with_args_caller_days: number;
   drafts_created: number;
   drafts_opened: number;
   drafts_sent: number;
@@ -51,12 +58,13 @@ export function buildFunnelSummary(n: McpFunnelNumbers, externalCalls: number): 
       ...n,
       empty: true,
       status: 'вызовов не было',
-      summary: 'вызовов не было (клиенты 0 → пишущие 0 → черновик 0 → открыто 0 → отправлено 0)',
+      summary: 'вызовов не было (клиенты 0 → пишущие 0 → с данными 0 → черновик 0 → открыто 0 → отправлено 0)',
     };
   }
   const summary = [
     `клиенты ${n.caller_days}`,
     `пишущие ${n.write_caller_days}${pct(n.write_caller_days, n.caller_days)}`,
+    `с данными ${n.write_with_args_caller_days}`,
     `черновик ${n.drafts_created}`,
     `открыто ${n.drafts_opened}${pct(n.drafts_opened, n.drafts_created)}`,
     `отправлено ${n.drafts_sent}${pct(n.drafts_sent, n.drafts_created)}`,

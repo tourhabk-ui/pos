@@ -45,7 +45,7 @@ export function llmsEnFile(base: string, acceptsPayments: boolean = platformAcce
     '## Key facts',
     '',
     '- Kamchatka: Russian Far East peninsula, UNESCO World Heritage "Volcanoes of Kamchatka", 300+ volcanoes (29 active), main tourist season June-September, timezone UTC+12, main city Petropavlovsk-Kamchatsky.',
-    '- Emergency number in Kamchatka: 112.',
+    `- Emergency number in Kamchatka: 112. Safety for visitors in English (current alerts, volcano codes, route registration): ${base}/en/safety`,
     '- Prices and availability are live data: use MCP tools get_tours / get_tour_availability, or the full Russian file ' + `${base}/llms.txt.`,
     '',
     llmsLiveDataEn(base),

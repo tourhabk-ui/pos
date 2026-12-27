@@ -92,6 +92,8 @@ export const RETENTION_TARGETS: readonly RetentionTarget[] = [
   // Черновик заявки ИИ-агента (#3573, 20.11): имя, телефон и комментарий до
   // отправки человеком на /confirm. Срок ссылки ставит писатель (60 минут);
   // до 20.11 просроченное удаляла только запись следующего черновика.
+  // Отправка стирает имя, телефон и текст и ставит строке срок на сутки: по ней
+  // повтор агента узнаёт уже отправленную заявку (24.12, lib/mcp/pending-request).
   { table: 'mcp_pending_requests', column: 'expires_at', term: 'own_expiry', days: 0, pruned: 'при записи следующего черновика (lib/mcp/pending-request.ts) и уборкой сроков (lib/legal/retention-purge.ts)' },
 ];
 

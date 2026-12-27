@@ -35,7 +35,7 @@ describe('searchGearForKuzmich', () => {
     poolQueryMock.mockResolvedValue({ rows: [] });
     await searchGearForKuzmich({ query: 'палатка' });
     const [sql, params] = poolQueryMock.mock.calls[0];
-    expect(sql).toContain('name ILIKE $1 OR brand ILIKE $1 OR category ILIKE $1');
+    expect(sql).toContain("translate(name, 'Ёё', 'Ее') ILIKE $1 OR translate(brand, 'Ёё', 'Ее') ILIKE $1 OR translate(category, 'Ёё', 'Ее') ILIKE $1");
     expect(params).toEqual(['%палатка%']);
   });
 

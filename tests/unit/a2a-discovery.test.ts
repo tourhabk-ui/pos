@@ -48,7 +48,7 @@ describe('Edge пускает агентов без токена', () => {
 
 describe('обнаружение: robots, манифест MCP, llms.txt, страница /mcp', () => {
   it('robots разрешает визитки и биндинг', () => {
-    const robots = read('app/robots.ts');
+    const robots = read('lib/seo/robots-txt.ts');
     for (const p of ['/api/a2a', '/.well-known/agent-card.json', '/.well-known/agent.json']) {
       expect(robots).toContain(`'${p}'`);
     }

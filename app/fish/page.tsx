@@ -1,11 +1,12 @@
 import type { Metadata } from 'next';
-import FishIndexAbout, { FishIndexFirstSection, FishIndexIntro, FishIndexSources } from '@/components/fish/FishIndexAbout';
+import FishIndexAbout, { FishIndexFirstSection, FishIndexIntro, FishIndexSources, FishKingSalmonNote } from '@/components/fish/FishIndexAbout';
 import { FishToday } from '@/components/fish/FishToday';
 import { FishFactChips } from '@/components/fish/FishFactChips';
 import { FishChips } from '@/components/fish/FishChips';
 import { FishRiverStrip } from '@/components/fish/FishRiverStrip';
 import { FishSpeciesRows } from '@/components/fish/FishSpeciesRows';
 import { FishCalendarTable } from '@/components/fish/FishCalendarTable';
+import { FishMonths } from '@/components/fish/FishMonths';
 import { FishPutevka } from '@/components/fish/FishPutevka';
 import { pageContainer } from '@/lib/layout/page-width';
 import Link from 'next/link';
@@ -96,12 +97,13 @@ export default async function FishIndexPage() {
 
         <FishToday />
         <FishFactChips tours={tours} />
+        <FishMonths />
         <FishChips />
         <FishRiverStrip />
 
         <FishIndexFirstSection />
+        <FishKingSalmonNote />
         <FishSpeciesRows />
-        <FishCalendarTable />
         <FishPutevka />
 
         {tours.length > 0 ? (
@@ -132,6 +134,9 @@ export default async function FishIndexPage() {
           </Link>
         </div>
         )}
+
+        {/* Таблица по видам — под турами (#4589): месяцы словами уже стоят наверху. */}
+        <FishCalendarTable />
 
         <FishIndexAbout tours={tours} />
 

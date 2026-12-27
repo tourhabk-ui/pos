@@ -9,7 +9,9 @@
 import type { Metadata } from 'next';
 import { Suspense } from 'react';
 import RoutesPageClient from '../_RoutesPageClient';
-import { queryCatalogForPage, type CatalogFilters, type CatalogResult } from '@/lib/routes/catalog-query';
+import { type CatalogFilters } from '@/lib/routes/catalog-query';
+import { queryCatalogWithRouteParty, type RoutePartyCatalogResult } from '@/lib/search/routes-party-query';
+import { parseRoutePartyFilter } from '@/lib/search/routes-party';
 import { findToursForQueryCounted } from '@/lib/search/tour-query-match';
 import { ToursForQuery, type ToursForQueryState } from '@/components/search/ToursForQuery';
 import { defaultOgImages } from '@/lib/seo/og-image';
@@ -85,7 +87,7 @@ export async function generateMetadata({ searchParams }: PageProps): Promise<Met
   const pageParam = first(sp.page);
   const page = parsePage(pageParam);
   const isPlaces = first(sp.kind) === 'place';
-  const hasFilters = ['q', 'activity_type', 'location_type', 'difficulty', 'price', 'radius', 'sort', 'has_tours'].some(k => first(sp[k]) !== '');
+  const hasFilters = ['q', 'activity_type', 'location_type', 'difficulty', 'price', 'radius', 'sort', 'has_tours', 'self_guided', 'kids', 'access'].some(k => first(sp[k]) !== '');
   const { canonical, robots } = routesListIndexing(SITE, {
     page,
     hasPageParam: pageParam !== '',
@@ -198,15 +200,16 @@ export default async function RoutesPage({ searchParams }: PageProps) {
     return null;
   });
 
-  let initial: CatalogResult | null = null;
+  const party = parseRoutePartyFilter(sp);
+  let initial: RoutePartyCatalogResult | null = null;
   try {
-    initial = await queryCatalogForPage(filters);
+    initial = await queryCatalogWithRouteParty(filters, party, { cached: true });
     // Страницы с таким номером нет (выдача стала короче, пока карточка была
     // открыта) — последняя существующая, не первая и не пустая (01.10).
     const last = clampPage(requestedPage, initial.meta.pages);
     if (last !== requestedPage) {
       page = last;
-      initial = await queryCatalogForPage({ ...filters, page });
+      initial = await queryCatalogWithRouteParty({ ...filters, page }, party, { cached: true });
     }
   } catch (err) {
     // Честно отдаём клиенту флаг ошибки — он покажет состояние и даст повторить.
@@ -230,6 +233,9 @@ export default async function RoutesPage({ searchParams }: PageProps) {
     priceRange: '',
     radius: '',
     hasTours,
+    selfGuided: party.selfGuided,
+    kids: party.kids,
+    access: party.access.join(','),
   });
 
   const itemListJsonLd = initial && initial.items.length > 0
@@ -259,10 +265,11 @@ export default async function RoutesPage({ searchParams }: PageProps) {
       <Suspense>
         <RoutesPageClient
           initialItems={withCardExcerpts(initial?.items ?? [])}
-          initialMeta={initial ? { total: initial.meta.total, pages: initial.meta.pages, withToursCount: initial.meta.withToursCount } : { total: 0, pages: 1, withToursCount: 0 }}
+          initialMeta={initial ? { total: initial.meta.total, pages: initial.meta.pages, withToursCount: initial.meta.withToursCount, party: initial.meta.party } : { total: 0, pages: 1, withToursCount: 0 }}
           initialError={initial === null}
           initialKey={initialKey}
           initialPage={page}
+          initialParty={party}
           initialParks={parks}
           initialCategories={categories}
           toursSlot={toursState ? <ToursForQuery q={q} state={toursState} collapsed={kind === 'place' && first(sp.radius) === '' && (initial?.items?.length ?? 0) > 0} /> : null}

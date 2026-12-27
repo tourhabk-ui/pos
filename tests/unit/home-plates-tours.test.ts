@@ -96,7 +96,7 @@ describe('главная: платы = туры операторов', () => {
     // с удалённой сортировкой (мутация ревью 24.09). Порядок теперь — чистая
     // orderPlates, её поведение проверяется ниже; здесь — что витрина её зовёт
     // на результате выборки, а не возвращает строки в порядке SQL.
-    expect(plates).toMatch(/return orderPlates\(plates\);/);
+    expect(plates).toMatch(/const ordered = orderPlates\(plates\);/);
   });
 });
 

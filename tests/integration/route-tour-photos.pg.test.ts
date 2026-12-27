@@ -186,6 +186,36 @@ withPg('снимки туров на маршрутах и фотолента а
     expect(near).toEqual([url('near-1')]);
   });
 
+  it('место из программы тура (operator_tour_places): снимок тура и на странице, и на плитке, хотя главное место тура другое', async () => {
+    const PROG = { id: 'b2110000-0000-4000-8000-00000000000a', ark: 'a2110000-0000-4000-8000-00000000000a' };
+    await pool.query(
+      `INSERT INTO places (id, name, slug, lat, lng, ark_id, location_type, zone, is_visible)
+       VALUES ($1, 'Тестовая бухта из программы', 'test-rtp-prog', 52.9, 158.5, $2, 'bay', 'avachinsky', TRUE)`,
+      [PROG.id, PROG.ark],
+    );
+    // Тур гида, чьё главное место — озеро; бухта записана только в программе тура.
+    const tourId = (await pool.query<{ id: string }>(
+      `INSERT INTO operator_tours (operator_id, title, slug, activity_type, base_price, price_unit,
+                                   min_participants, max_participants, duration_hours, difficulty,
+                                   is_active, is_published, photos, main_place_id)
+       VALUES ($1, 'test-rtp-guide-prog', 'test-rtp-guide-prog', 'trekking', 15000, 'per_person', 1, 10, 8, 'medium', TRUE, TRUE, $2::text[], $3)
+       RETURNING id::text`,
+      [GUIDE.id, [url('guide-prog')], LAKE.id],
+    )).rows[0]!.id;
+    const { PLACE_TOUR_PHOTOS_SQL, loadPlaceCardTourPhotos } = await import('@/lib/places/tour-photos');
+    const before = (await pool.query(PLACE_TOUR_PHOTOS_SQL, [PROG.id])).rows;
+    expect(before).toEqual([]);
+    await pool.query(
+      `INSERT INTO operator_tour_places (tour_id, place_id, reason) VALUES ($1, $2, 'программа: заход в бухту')`,
+      [tourId, PROG.id],
+    );
+    const page = (await pool.query(PLACE_TOUR_PHOTOS_SQL, [PROG.id])).rows.map((r) => (r as { url: string }).url);
+    expect(page).toEqual([url('guide-prog')]);
+    const shots = await loadPlaceCardTourPhotos([PROG.ark], { feedEnabled: true });
+    expect(shots.get(PROG.ark)?.url).toBe(url('guide-prog'));
+    expect(shots.get(PROG.ark)?.credit.href).toBe(`/operators/${GUIDE.slug}`);
+  });
+
   it('карточки мест: снимок тура только у места без своего кадра', async () => {
     await pool.query(
       `INSERT INTO operator_tours (operator_id, title, slug, activity_type, base_price, price_unit,

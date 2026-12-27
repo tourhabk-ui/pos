@@ -4,6 +4,7 @@ import { query } from '@/lib/database';
 import { semanticSearch } from '@/lib/ai/embeddings';
 import { noteSemanticSearchOff, semanticSearchEnabled } from '@/lib/ai/semantic-search-state';
 import { getRouteSearchCache, setRouteSearchCache } from '@/lib/ai/route-knowledge';
+import { routePickMatch } from '@/lib/search/geo-query';
 import { routeBriefFacts, type RouteBriefFacts } from '@/lib/routes/top16-routes';
 import { lineGradeForList, type PassportGrade } from '@/lib/routes/passport';
 
@@ -156,7 +157,10 @@ export async function GET(req: NextRequest) {
 
   // ILIKE: по названию маршрута ИЛИ по названию места на нём —
   // навигаторный выбор ищет именно место («Авачинский» → все маршруты через него)
-  const like = `%${rawQ}%`;
+  // Имя подходит, когда в нём вся строка либо каждое слово запроса (24.12):
+  // до этого искалась только строка целиком, и «Вачкажец массив» или «маршрут
+  // на Вачкажец» не находили «Горный массив Вачкажец».
+  const pick = routePickMatch(rawQ);
   try {
     const result = await query<RouteRow>(
       `SELECT
@@ -185,13 +189,13 @@ export async function GET(req: NextRequest) {
          -- Не слита: см. комментарий у ENRICH_SQL (887).
          AND r.merged_into_id IS NULL
          AND (
-           r.title ILIKE $1
+           ${pick.matches('r.title')}
            OR EXISTS (
              -- Поиск ПО МЕСТУ находит маршрут, только если место — точка
              -- ЕГО пути, а не просто соседствует с ним (см. комментарий выше).
              SELECT 1 FROM route_waypoints rw2
              JOIN places p2 ON p2.id = rw2.place_id
-             WHERE rw2.route_id = r.id AND p2.is_visible = TRUE AND p2.name ILIKE $1
+             WHERE rw2.route_id = r.id AND p2.is_visible = TRUE AND ${pick.matches('p2.name')}
                AND COALESCE(rw2.link_kind, 'unknown') <> 'nearby'
            )
          )
@@ -209,9 +213,14 @@ export async function GET(req: NextRequest) {
            TRUE
          )
        GROUP BY r.id, r.title, r.distance_km, r.difficulty, r.elevation_gain_m, r.zone
-       ORDER BY r.title
+       -- Вся строка в названии — выше, затем все слова в названии, затем
+       -- маршруты, найденные по месту на пути.
+       ORDER BY CASE WHEN r.title ILIKE $1 THEN 0
+                     WHEN ${pick.matches('r.title')} THEN 1
+                     ELSE 2 END,
+                r.title
        LIMIT 15`,
-      [like],
+      pick.params,
     );
     // Точное совпадение — первым, семантика лишь добавляет то, чего среди
     // точных совпадений нет (дедуп по id, ILIKE не переопределяется).

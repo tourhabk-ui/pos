@@ -13,8 +13,15 @@
  * подтверждения, который тот же агент и гасил (ревью безопасности #3414).
  *
  * Ссылка несёт токен; в базе — только его sha256. Аргументы (с именем и
- * телефоном) стираются в том же запросе, что отмечает отправку, — второе
- * нажатие ничего не найдёт; просроченные строки удаляет следующая запись.
+ * телефоном) и текст черновика стираются в том же запросе, что отмечает
+ * отправку, — второе нажатие ничего не найдёт.
+ *
+ * Срок строки — её `expires_at`, и ставит его писатель: час от первого вызова,
+ * пока заявка ждёт, и сутки от отправки. По нему строку удаляют обе уборки —
+ * запись следующего черновика и уборка сроков хранения. До 24.12 отправка
+ * срок не двигала, и отправленную строку уносила первая же уборка после часа
+ * ссылки: повтор агента с тем же idempotency_key собирал заявку заново, а
+ * второе нажатие человека записывало вторую (замечание ревью к #4473).
  */
 import { createHash, randomBytes } from 'node:crypto';
 import { pool } from '@/lib/db-pool';
@@ -28,6 +35,13 @@ const isPurpose = (v: unknown): v is PdConsentPurpose => typeof v === 'string' &
 
 /** Сколько ждёт отложенная заявка. */
 export const PENDING_REQUEST_TTL_MIN = 60;
+
+/**
+ * Сколько строка живёт после отправки. Столько повтор агента с тем же
+ * idempotency_key узнаёт отправленную заявку (lib/mcp/idempotency). Имени,
+ * телефона и текста черновика в строке в это время нет: их стирает забор.
+ */
+const SENT_KEPT_SQL = "INTERVAL '1 day'";
 
 export type PendingVia = 'mcp' | 'a2a';
 
@@ -80,7 +94,7 @@ export type SweepQuery = (sql: string, params: unknown[]) => Promise<{ rows: Arr
 const poolQuery: SweepQuery = (sql, params) => pool.query(sql, params);
 
 export const SWEEP_PENDING_SQL = `DELETE FROM mcp_pending_requests
-        WHERE expires_at < NOW() OR sent_at < NOW() - INTERVAL '1 day'
+        WHERE expires_at < NOW() OR sent_at < NOW() - ${SENT_KEPT_SQL}
        RETURNING tool, via, is_self,
                  created_at::date::text AS day,
                  (opened_at IS NOT NULL) AS opened,
@@ -108,6 +122,8 @@ interface DailyBucket {
 
 /**
  * Убрать отжившие черновики: просроченные и отправленные больше суток назад.
+ * Срок отправленной строки забор ставит на сутки от отправки, поэтому оба
+ * условия для неё значат одно; второе — замок на случай, если срок сдвинут.
  * Каждый просроченный НЕОТПРАВЛЕННЫЙ — шаг agent_draft_expired (#3951): после
  * удаления строки сказать, что черновик брошен, будет нечем. Одновременно
  * суточный счёт «создано / открыто / отправлено / истекло» по инструменту
@@ -349,8 +365,19 @@ export async function readPendingRequest(token: string): Promise<PendingRead> {
   }
 }
 
+/**
+ * Что забор стёр и сдвинул в строке. С этим заявка возвращается в ожидание
+ * такой же, какой ждала: те же данные, тот же текст и прежний срок ссылки.
+ */
+export interface PendingHeld {
+  args: Record<string, unknown>;
+  draftText: string;
+  /** Срок ссылки до забора — текстом базы, без потери долей секунды. */
+  expiresAt: string;
+}
+
 export type PendingClaim =
-  | { kind: 'claimed'; tool: string; args: Record<string, unknown>; planRevision: string | null; via: PendingVia; isSelf: boolean }
+  | ({ kind: 'claimed'; tool: string; planRevision: string | null; via: PendingVia; isSelf: boolean } & PendingHeld)
   | { kind: 'gone' }
   /**
    * Черновик жив, но отправка рано: страницу не открывали (`not_opened`) или
@@ -362,8 +389,9 @@ export type PendingClaim =
 
 /**
  * Забрать заявку на отправку — один раз. В том же запросе отмечается
- * отправка и стираются аргументы: второе нажатие (или второй вкладкой)
- * получит 'gone'. Просроченная тоже 'gone'.
+ * отправка, стираются аргументы и текст черновика (в нём слова человека), а
+ * срок строки становится сутками от отправки: второе нажатие (или второй
+ * вкладкой) получит 'gone'. Просроченная тоже 'gone'.
  *
  * `kind` — какая дверь забирает: отправка заявки ('request') черновик
  * изменения не забирает, а подтверждение изменения ('change') — заявку.
@@ -373,24 +401,27 @@ export async function claimPendingRequest(token: string, kind: 'change'): Promis
 export async function claimPendingRequest(token: string, kind?: 'request'): Promise<PendingClaim>;
 export async function claimPendingRequest(token: string, kind: 'request' | 'change' = 'request'): Promise<PendingClaim> {
   try {
-    const { rows } = await pool.query<{ tool: string; args: Record<string, unknown>; plan_revision: string | null; via: string; is_self: boolean | null }>(
+    const { rows } = await pool.query<{ tool: string; args: Record<string, unknown>; draft_text: string; expires_at: string; plan_revision: string | null; via: string; is_self: boolean | null }>(
       `WITH old AS (
-         SELECT id, tool, args, plan_revision, via, is_self FROM mcp_pending_requests
+         SELECT id, tool, args, draft_text, expires_at, plan_revision, via, is_self FROM mcp_pending_requests
           WHERE token_hash = $1 AND sent_at IS NULL AND expires_at > NOW()
             AND (tool = $3) = $2::boolean
             AND ($2::boolean OR opened_at <= NOW() - ($4::int * INTERVAL '1 second'))
           FOR UPDATE
        )
        UPDATE mcp_pending_requests t
-          SET sent_at = NOW(), args = '{}'::jsonb
+          SET sent_at = NOW(), args = '{}'::jsonb, draft_text = '', expires_at = NOW() + ${SENT_KEPT_SQL}
          FROM old
         WHERE t.id = old.id
-       RETURNING old.tool, old.args, old.plan_revision, old.via, old.is_self`,
+       RETURNING old.tool, old.args, old.draft_text, old.expires_at::text AS expires_at, old.plan_revision, old.via, old.is_self`,
       [hashToken(token), kind === 'change', PENDING_CHANGE_TOOL, PENDING_MIN_OPEN_SECONDS],
     );
     const r = rows[0];
     if (!r) return kind === 'request' ? await whyNotClaimed(token) : { kind: 'gone' };
-    return { kind: 'claimed', tool: r.tool, args: r.args, planRevision: r.plan_revision, via: r.via === 'a2a' ? 'a2a' : 'mcp', isSelf: r.is_self === true };
+    return {
+      kind: 'claimed', tool: r.tool, args: r.args, draftText: r.draft_text, expiresAt: r.expires_at,
+      planRevision: r.plan_revision, via: r.via === 'a2a' ? 'a2a' : 'mcp', isSelf: r.is_self === true,
+    };
   } catch (err) {
     console.error('[mcp-pending] заявка не забрана, SQLSTATE', sqlState(err));
     return { kind: 'failed' };
@@ -421,13 +452,18 @@ async function whyNotClaimed(token: string): Promise<PendingClaim> {
  * которая пройдёт сама (лимит заявок с адреса, сбой базы). Иначе человек
  * терял бы заявку из-за нашей временной беды и шёл бы к агенту заново.
  * Отказ по существу (тура нет, телефон негодный) заявку не возвращает.
+ *
+ * Возвращается всё, что стёр и сдвинул забор (`held`): данные, текст черновика
+ * и прежний срок ссылки. Срок — именно прежний: с суточным сроком отправленной
+ * строки имя и телефон лежали бы сутки вместо часа. Прежний срок уже вышел —
+ * заявка не возвращается, и в строке остаётся пусто.
  */
-export async function releasePendingRequest(token: string, args: Record<string, unknown>): Promise<boolean> {
+export async function releasePendingRequest(token: string, held: PendingHeld): Promise<boolean> {
   try {
     const { rowCount } = await pool.query(
-      `UPDATE mcp_pending_requests SET sent_at = NULL, args = $2::jsonb
-        WHERE token_hash = $1 AND sent_at IS NOT NULL AND expires_at > NOW()`,
-      [hashToken(token), JSON.stringify(args)],
+      `UPDATE mcp_pending_requests SET sent_at = NULL, args = $2::jsonb, draft_text = $3::text, expires_at = $4::timestamptz
+        WHERE token_hash = $1 AND sent_at IS NOT NULL AND $4::timestamptz > NOW()`,
+      [hashToken(token), JSON.stringify(held.args), held.draftText, held.expiresAt],
     );
     return (rowCount ?? 0) > 0;
   } catch (err) {

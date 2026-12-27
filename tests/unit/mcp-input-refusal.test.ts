@@ -98,6 +98,20 @@ async function call(name: string, args: Record<string, unknown>) {
   return { isError: result.isError === true, text: result.content[0]?.text ?? '' };
 }
 
+/** Вызов с аргументами как есть (не обязательно объект) и код структурного отказа. */
+async function callRaw(name: string, rawArgs: unknown) {
+  ip += 1;
+  const res = await POST(new NextRequest('http://localhost/api/mcp', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-real-ip': `10.9.${Math.floor(ip / 250)}.${ip % 250}` },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: rawArgs } }),
+  }));
+  const result = (await res.json()).result as {
+    isError?: boolean; content: Array<{ text: string }>; structuredContent?: { error?: { code?: string } };
+  };
+  return { isError: result.isError === true, text: result.content[0]?.text ?? '', errorCode: result.structuredContent?.error?.code };
+}
+
 /**
  * Заявку внешнего агента отправляет человек на /confirm (lib/mcp/pending-request,
  * pending-confirm): вызов агента дошёл до записи — черновик без ошибки и со
@@ -635,7 +649,100 @@ describe('отказ говорит, чего не хватает и кого с
     expect(en).toMatch(/^Missing: (name|phone|comment|consent)(, (name|phone|comment|consent)){3}\.$/m);
     expect(en).toContain('Next step: ask the person for their name, phone number and explicit consent to personal-data processing, then call again with consent: true.');
     expect(ru).toContain('Что делать: спросите у человека имя, номер телефона и явное согласие на обработку персональных данных, затем повторите вызов с consent: true.');
-    expect(String(await journalCode())).toMatch(/^invalid_args:/);
+    // Вызов без единого аргумента — в журнале «пусто», а не «нет имени» (25.12).
+    expect(await journalCode()).toBe('invalid_args:empty');
+    nothingSent();
+  });
+
+  it('вызов заявки без единого аргумента — в журнале «пусто» у каждой заявки, а не имя первого поля', async () => {
+    // Выгрузка 19–25.12: проверяльщик каталогов звал каждую заявку пустой, а журнал
+    // писал invalid_args:name, :tour, :accommodation — будто агент забыл одно поле.
+    for (const tool of ['create_lead', 'create_booking_request', 'create_stay_request', 'request_charter', 'create_car_rental_request']) {
+      query.mockClear();
+      const r = await call(tool, {});
+      expect(r.isError, tool).toBe(true);
+      expect(await journalCode(), tool).toBe('invalid_args:empty');
+    }
+    nothingSent();
+  });
+
+  it('пустой вызов: код «пусто» один — в журнале и в структурном отказе агенту', async () => {
+    // Код причины один на журнал и на ответ (lib/mcp/tool-outcome): агент,
+    // позвавший заявку без аргументов, видит `invalid_args:empty`, а не имя
+    // первого поля схемы. Текст отказа прежний — все поля поимённо.
+    const r = await callRaw('create_booking_request', {});
+    expect(r.isError).toBe(true);
+    expect(r.errorCode).toBe('invalid_args:empty');
+    expect(await journalCode()).toBe('invalid_args:empty');
+    expect(r.text).toMatch(/^Missing: /m);
+    nothingSent();
+  });
+
+  it('аргументы не объектом — не «пусто»: агенту сказано, что прочитать нельзя, в журнале — форма', async () => {
+    // Массив, число и строка не с JSON читаются как пустой объект. Без этой
+    // ветки журнал звал их «вызов без аргументов», а агент слышал «укажите
+    // name» и повторял тот же нечитаемый вызов (ревью #4620).
+    const cases: Array<[unknown, string, string]> = [
+      [['Иван', '+79001234567'], 'invalid_args:array', 'Аргументы пришли массивом'],
+      ['имя Иван, телефон есть', 'invalid_args:string', 'Аргументы пришли строкой, и в ней не JSON-объект'],
+      [42, 'invalid_args:other', 'Аргументы пришли числом или логическим значением'],
+    ];
+    for (const tool of ['create_lead', 'create_booking_request', 'create_stay_request', 'request_charter', 'create_car_rental_request']) {
+      for (const [raw, code, start] of cases) {
+        query.mockClear();
+        const r = await callRaw(tool, raw);
+        expect(r.isError, `${tool} ${code}`).toBe(true);
+        expect(r.text.startsWith(`${start} — их нельзя прочитать: arguments должен быть объектом JSON.`), r.text).toBe(true);
+        // Поля по-прежнему названы: что передать, агент узнаёт из того же ответа.
+        expect(r.text).toMatch(/^Missing: /m);
+        expect(r.errorCode, `${tool} ${code}`).toBe(code);
+        expect(await journalCode(), `${tool} ${code}`).toBe(code);
+      }
+    }
+    // Поездка целиком — тот же отказ: не «нет ни одной части», а «прочитать нельзя».
+    for (const [raw, code, start] of cases) {
+      query.mockClear();
+      const r = await callRaw('create_trip_request', raw);
+      expect(r.isError, `trip ${code}`).toBe(true);
+      expect(r.text.startsWith(`${start} — их нельзя прочитать: arguments должен быть объектом JSON.`), r.text).toBe(true);
+      expect(r.text).not.toContain('нет ни одной части');
+      expect(r.text).toContain('Request not created: arguments must be a JSON object');
+      expect(r.errorCode, `trip ${code}`).toBe(code);
+      expect(await journalCode(), `trip ${code}`).toBe(code);
+    }
+    // Строка с JSON-объектом — обычные аргументы: читается и судится по полям.
+    query.mockClear();
+    const ok = await callRaw('create_lead', JSON.stringify({ name: 'Иван' }));
+    expect(ok.text.startsWith('Аргументы пришли')).toBe(false);
+    expect(await journalCode()).toBe('invalid_args:phone');
+    nothingSent();
+  });
+
+  it('заявка с данными, но без одного поля — в журнале по-прежнему имя поля', async () => {
+    const { tour: _t, ...rest } = ARGS.create_booking_request;
+    const r = await call('create_booking_request', rest);
+    expect(r.isError).toBe(true);
+    expect(await journalCode()).toBe('invalid_args:tour');
+    nothingSent();
+  });
+
+  it('поездка без единой части — отказ и агенту, и в журнале: «выполнено» там не пишется', async () => {
+    // Та же выгрузка: пустой create_trip_request записан «выполнено» дважды, заявки не было.
+    const cases: Array<[Record<string, unknown>, string]> = [
+      [{}, 'В поездке нет ни одной части — заявка не создана'],
+      [{ ...PERSON }, 'В поездке нет ни одной части — заявка не создана'],
+      [{ ...PERSON, tour: '27' }, 'Не хватает дат: tour_date — заявка не создана'],
+    ];
+    for (const [args, words] of cases) {
+      query.mockClear();
+      const r = await call('create_trip_request', args);
+      expect(r.text).toContain(words);
+      const row = query.mock.calls.filter(([sql]) => /INSERT INTO mcp_tool_calls/.test(String(sql))).at(-1)?.[1] as unknown[];
+      expect(row[0]).toBe('create_trip_request');
+      expect(row[1]).toBe(false);
+      expect(row[2]).toBe('refused');
+      expect(row[7]).toBe('trip_incomplete');
+    }
     nothingSent();
   });
 

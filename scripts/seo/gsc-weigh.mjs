@@ -27,13 +27,12 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import {
+  POSITION_BUCKETS, MIN_BUCKET_IMPRESSIONS, MIN_PAGE_IMPRESSIONS, positionBucket, siteCtrByBucket, weighPages,
+} from '../../lib/seo/search-weight.mjs';
 
-/** Полосы позиций: нижняя граница включительно, верхняя — нет. */
-export const POSITION_BUCKETS = [[1, 3], [3, 5], [5, 8], [8, 11], [11, 16], [16, 21], [21, 31], [31, Infinity]];
-/** Меньше показов в полосе — ожидаемый CTR не считается. */
-export const MIN_BUCKET_IMPRESSIONS = 100;
-/** Меньше показов у страницы — её недобор не ранжируется: шум. */
-export const MIN_PAGE_IMPRESSIONS = 30;
+export { POSITION_BUCKETS, MIN_BUCKET_IMPRESSIONS, MIN_PAGE_IMPRESSIONS, positionBucket, siteCtrByBucket, weighPages } from '../../lib/seo/search-weight.mjs';
+
 /** Меньше кликов за период — отчёт говорит, что числа годятся для порядка, а не для обещаний. */
 export const LOW_DATA_CLICKS = 100;
 
@@ -87,29 +86,6 @@ export function tableRows(text) {
   }));
 }
 
-export function positionBucket(position) {
-  if (position === null || !(position >= 1)) return null;
-  const b = POSITION_BUCKETS.find(([lo, hi]) => position >= lo && position < hi);
-  if (!b) return null;
-  return b[1] === Infinity ? `${b[0]}+` : `${b[0]}-${b[1] - 1}`;
-}
-
-/** CTR сайта по полосе позиций. Полоса с малым числом показов CTR не даёт. */
-export function siteCtrByBucket(pages) {
-  const acc = new Map();
-  for (const p of pages) {
-    const b = positionBucket(p.position);
-    if (!b || p.impressions === null || p.clicks === null) continue;
-    const a = acc.get(b) ?? { clicks: 0, impressions: 0, pages: 0 };
-    a.clicks += p.clicks; a.impressions += p.impressions; a.pages += 1;
-    acc.set(b, a);
-  }
-  for (const a of acc.values()) {
-    a.ctr = a.impressions >= MIN_BUCKET_IMPRESSIONS ? a.clicks / a.impressions : null;
-  }
-  return acc;
-}
-
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Шаблон адреса: «/places/[slug]», «/routes/[uuid]», «/flights». */
@@ -118,21 +94,6 @@ export function urlTemplate(url) {
   const segs = path.split('/').filter(Boolean);
   if (segs.length === 0) return '/';
   return '/' + segs.slice(0, 2).map((s, i) => (UUID.test(s) ? '[uuid]' : i === 0 ? s : '[slug]')).join('/');
-}
-
-/** Недобор кликов по каждой странице с достаточным числом показов, крупный — первым. */
-export function weighPages(pages, baseline = siteCtrByBucket(pages)) {
-  return pages
-    .filter((p) => p.impressions !== null && p.impressions >= MIN_PAGE_IMPRESSIONS && p.clicks !== null)
-    .map((p) => {
-      const ctr = baseline.get(positionBucket(p.position))?.ctr ?? null;
-      return {
-        url: p.key, clicks: p.clicks, impressions: p.impressions, position: p.position,
-        expectedCtr: ctr,
-        missedClicks: ctr === null ? null : Math.max(0, p.impressions * ctr - p.clicks),
-      };
-    })
-    .sort((a, b) => (b.missedClicks ?? -1) - (a.missedClicks ?? -1) || b.impressions - a.impressions);
 }
 
 /** Вес находок аудита: по адресу из выгрузки; адреса нет — вес не известен. */

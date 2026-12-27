@@ -11,7 +11,12 @@
  *    заявка, чужой ссылки он не получает;
  *  - маршрут закрыли до вызова или между черновиком и отправкой — заявки нет,
  *    причина кодом; ключ после отказа свободен;
- *  - исход отправки неизвестен — так и сказано, второй заявки нет (§4.0).
+ *  - исход отправки неизвестен — так и сказано, второй заявки нет (§4.0);
+ *  - отправленная заявка помнится сутки, а не час ссылки: её не удаляет ни
+ *    уборка при следующем черновике, ни уборка сроков хранения, и в строке
+ *    при этом нет ни имени, ни телефона, ни текста черновика;
+ *  - заявка, вернувшаяся в ожидание из-за лимита, ждёт с прежним текстом и
+ *    прежним сроком — час от первого вызова.
  *
  * Своя база `mcp_idempotency_test`; без KERNEL_PG_TEST_URL файл честно
  * пропускается — «не прогнано», а не «прошло».
@@ -39,6 +44,9 @@ withPg('повтор заявки агента по ключу', () => {
   let pool: Pool;
   let POST: (r: NextRequest) => Promise<Response>;
   let sendPending: typeof import('@/lib/mcp/pending-confirm').sendPendingRequest;
+  // Модули приложения грузятся после DATABASE_URL: пул читает адрес базы при загрузке.
+  let retention: typeof import('@/lib/legal/retention-purge');
+  let censusOf: typeof import('@/lib/legal/retention-census');
   let tour = '';
   let parkTour = '';
   let ip = 0;
@@ -60,6 +68,19 @@ withPg('повтор заявки агента по ключу', () => {
     await pool.query(`UPDATE mcp_pending_requests SET opened_at = NOW() - INTERVAL '10 seconds' WHERE sent_at IS NULL`);
     return sendPending(tokenOf(r), { ip: nextIp(), consentIp: '203.0.113.7', userAgent: 'Mozilla', proof: 'browser' });
   }
+  /** То же нажатие с названного адреса: лимит заявок с адреса считается по нему. */
+  async function pressFrom(r: Reply, ip: string) {
+    await pool.query(`UPDATE mcp_pending_requests SET opened_at = NOW() - INTERVAL '10 seconds' WHERE sent_at IS NULL`);
+    return sendPending(tokenOf(r), { ip, consentIp: '203.0.113.7', userAgent: 'Mozilla', proof: 'browser' });
+  }
+  /** Прошло время: каждая отметка строки сдвинута назад на этот срок. */
+  const age = (span: string) => pool.query(
+    `UPDATE mcp_pending_requests
+        SET created_at = created_at - $1::interval, expires_at = expires_at - $1::interval,
+            opened_at = opened_at - $1::interval, sent_at = sent_at - $1::interval`, [span]);
+  const query = (sql: string, params: unknown[]) => pool.query(sql, params);
+  /** Обе уборки, что удаляют отжившие черновики: уборка сроков хранения зовёт и уборку писателя. */
+  const purge = () => retention.runRetentionPurge(query, { apply: true, steps: retention.PURGE_STEPS.filter((st) => st.table === 'mcp_pending_requests') });
   const count = async (table: 'leads' | 'mcp_pending_requests') => Number((await pool.query(`SELECT COUNT(*) AS n FROM ${table}`)).rows[0].n);
   const setSeats = (id: string, n: number) => pool.query('UPDATE tour_availability SET available_slots = $2::int WHERE operator_tour_id = $1::bigint', [id, n]);
   const closePark = () => pool.query(
@@ -96,6 +117,8 @@ withPg('повтор заявки агента по ключу', () => {
     parkTour = await mk('Парковый выезд 4466', 't4466-park-tour', 't4466-nal');
     ({ POST } = await import('@/app/api/mcp/route'));
     ({ sendPendingRequest: sendPending } = await import('@/lib/mcp/pending-confirm'));
+    retention = await import('@/lib/legal/retention-purge');
+    censusOf = await import('@/lib/legal/retention-census');
   }, 300_000);
 
   beforeEach(async () => {
@@ -257,6 +280,9 @@ withPg('повтор заявки агента по ключу', () => {
     const again = await call({ ...base(), idempotency_key: KEY_A });
     expect(again.sc.confirmation).toMatchObject({ url: r.sc.confirmation!.url, state: 'unconfirmed' });
     expect(again.text).toMatch(/пока не подтверждено/);
+    // Исход может не подтвердиться вовсе, а ключ занят сутки: агенту сказано, что делать дальше.
+    expect(again.text).toMatch(/ключ занят около суток после нажатия\. Новая заявка — с новым idempotency_key; прежняя могла дойти до адресата/);
+    expect(again.text).toMatch(/held for about a day after the press: use a new idempotency_key/);
     expect(await count('mcp_pending_requests')).toBe(1);
   });
 
@@ -272,5 +298,92 @@ withPg('повтор заявки агента по ключу', () => {
     expect(JSON.stringify(rows)).not.toMatch(/9145554466|Анна/);
     expect(JSON.stringify(rows)).not.toContain(KEY_A);
     expect(JSON.stringify(rows)).not.toContain(tokenOf(r));
+  });
+
+  it('отправленная заявка помнится сутки, а не час ссылки: обе уборки её не трогают, через сутки ключ свободен', async () => {
+    const first = await call({ ...base(), idempotency_key: KEY_A });
+    expect(await press(first)).toMatchObject({ kind: 'sent', created: true });
+
+    // Два часа спустя: срок ссылки (60 минут) давно вышел. Черновик другого
+    // человека запускает уборку писателя, следом идёт уборка сроков хранения.
+    await age('2 hours');
+    await call({ ...base(), name: 'Пётр Другой', phone: '+7 914 555-44-77', idempotency_key: KEY_B });
+    expect((await purge()).rows).toEqual([{ table: 'mcp_pending_requests', action: 'delete', state: 'ok', rows: 0, more: false }]);
+    const census = await censusOf.runRetentionCensus(query, censusOf.RETENTION_TARGETS.filter((t) => t.table === 'mcp_pending_requests'));
+    expect(census.rows).toEqual([expect.objectContaining({ state: 'ok', total: 2, over_term: 0 })]);
+
+    const late = await call({ ...base(), idempotency_key: KEY_A });
+    expect(late.isError).toBe(false);
+    expect(late.sc.confirmation).toMatchObject({ url: first.sc.confirmation!.url, state: 'sent' });
+    expect(late.text).toMatch(/уже отправил эту заявку, вторая не создана/);
+    expect(await press(late)).toEqual({ kind: 'gone' });
+    expect(await count('leads')).toBe(1);
+
+    // Последний час суток — заявка ещё помнится.
+    await age('21 hours 59 minutes');
+    await purge();
+    expect((await call({ ...base(), idempotency_key: KEY_A })).sc.confirmation).toMatchObject({ state: 'sent' });
+
+    // Сутки после отправки прошли: строку убирает уборка, тот же ключ — новая заявка.
+    await age('2 minutes');
+    expect((await purge()).rows[0]).toMatchObject({ state: 'ok', rows: 1 });
+    expect(await count('mcp_pending_requests')).toBe(0);
+    const next = await call({ ...base(), idempotency_key: KEY_A });
+    expect(next.sc.confirmation).toMatchObject({ state: 'waiting', expires_in_min: 60 });
+  });
+
+  it('после отправки в строке нет ни имени, ни телефона, ни текста черновика, ни слов человека', async () => {
+    const first = await call({ ...base(), comment: 'едем с бабушкой Зинаидой', idempotency_key: KEY_A });
+    const waiting = (await pool.query('SELECT args, draft_text FROM mcp_pending_requests')).rows[0];
+    expect(JSON.stringify(waiting)).toMatch(/Анна Тестова/);
+    expect(waiting.draft_text).toContain('Повторный выезд 4466');
+    expect(await press(first)).toMatchObject({ kind: 'sent', created: true });
+
+    const { rows } = await pool.query(
+      `SELECT args, draft_text, (expires_at - sent_at) = INTERVAL '1 day' AS day_after_send FROM mcp_pending_requests`);
+    expect(rows).toEqual([{ args: {}, draft_text: '', day_after_send: true }]);
+    const whole = JSON.stringify((await pool.query('SELECT * FROM mcp_pending_requests')).rows);
+    expect(whole).not.toMatch(/9145554466|Анна|Зинаид|Повторный выезд/);
+  });
+
+  it('лимит заявок с адреса: заявка снова ждёт с прежним текстом, данными и сроком — и уходит со второго нажатия', async () => {
+    const ip = '10.99.44.66';
+    // Пять заявок с одного адреса за час проходят, шестая упирается в лимит.
+    for (const [i, guest] of ['Вера', 'Олег', 'Нина', 'Игорь', 'Лада'].entries()) {
+      const d = await call({ ...base(), name: `${guest} Гостева`, phone: `+7 914 555-10-0${i}` });
+      expect(await pressFrom(d, ip)).toMatchObject({ kind: 'sent', created: true });
+    }
+    const sixth = await call({ ...base(), idempotency_key: KEY_A });
+    const row = () => pool.query(
+      `SELECT args, draft_text, expires_at::text AS until, sent_at FROM mcp_pending_requests WHERE args_fingerprint IS NOT NULL`);
+    const before = (await row()).rows;
+    expect(before).toHaveLength(1);
+    expect(before[0].draft_text).toContain('Повторный выезд 4466');
+
+    expect(await pressFrom(sixth, ip)).toMatchObject({ kind: 'retry' });
+    expect((await row()).rows).toEqual(before);
+    // Повтор агента видит ту же ждущую заявку, человек — тот же черновик на странице.
+    expect((await call({ ...base(), idempotency_key: KEY_A })).sc.confirmation).toMatchObject({ url: sixth.sc.confirmation!.url, state: 'waiting' });
+    // С другого адреса та же ссылка отправляет заявку: шесть заявок, не семь.
+    expect(await press(sixth)).toMatchObject({ kind: 'sent', created: true });
+    expect(await count('leads')).toBe(6);
+  });
+
+  it('срок ссылки вышел, пока заявка была забрана: в ожидание она не возвращается, а ключ свободен', async () => {
+    const { claimPendingRequest, releasePendingRequest, markPendingRecorded } = await import('@/lib/mcp/pending-request');
+    const first = await call({ ...base(), idempotency_key: KEY_A });
+    await pool.query(`UPDATE mcp_pending_requests SET opened_at = NOW() - INTERVAL '10 seconds', expires_at = NOW() + INTERVAL '1 second'`);
+    const claim = await claimPendingRequest(tokenOf(first));
+    expect(claim.kind).toBe('claimed');
+    if (claim.kind !== 'claimed') return;
+    await new Promise((r) => setTimeout(r, 1200));
+    expect(await releasePendingRequest(tokenOf(first), claim)).toBe(false);
+    const { rows } = await pool.query('SELECT args, draft_text, sent_at IS NOT NULL AS sent FROM mcp_pending_requests');
+    expect(rows).toEqual([{ args: {}, draft_text: '', sent: true }]);
+    // Отправка до записи не дошла — так и отмечено: тот же ключ собирает заявку заново.
+    await markPendingRecorded(tokenOf(first), false);
+    const again = await call({ ...base(), idempotency_key: KEY_A });
+    expect(again.sc.confirmation).toMatchObject({ state: 'waiting', expires_in_min: 60 });
+    expect(await count('leads')).toBe(0);
   });
 });

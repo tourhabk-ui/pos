@@ -1,6 +1,6 @@
 /**
  * Флаг SEMANTIC_SEARCH и состояние модели поиска по смыслу (аудит 15.10, A21,
- * решение (б)): по умолчанию — как было, выключенный флаг не грузит модель
+ * решение (б)): по умолчанию выключен (24.12), выключенный флаг не грузит модель
  * вовсе, отказ загрузки назван в логе и в health, а health отдаёт память
  * процесса — чтобы решать о модели в веб-процессе по числам.
  *
@@ -63,22 +63,19 @@ afterEach(() => {
 });
 
 describe('разбор флага SEMANTIC_SEARCH', () => {
-  it('нет переменной или пусто — включён: умолчание «как было»', () => {
-    expect(parseSemanticSearchFlag(undefined)).toBe(true);
-    expect(parseSemanticSearchFlag(null)).toBe(true);
-    expect(parseSemanticSearchFlag('')).toBe(true);
-    expect(parseSemanticSearchFlag('   ')).toBe(true);
+  it('нет переменной или пусто — выключен: на проде модель не загружается (24.12)', () => {
+    for (const raw of [undefined, null, '', '   ']) expect(parseSemanticSearchFlag(raw)).toBe(false);
   });
 
-  it('0 / false / off — выключен, регистр и пробелы не мешают', () => {
-    for (const raw of ['0', 'false', 'off', 'FALSE', ' Off ', 'OFF\n']) {
-      expect(parseSemanticSearchFlag(raw), JSON.stringify(raw)).toBe(false);
+  it('1 / true / on — включён, регистр и пробелы не мешают', () => {
+    for (const raw of ['1', 'true', 'on', 'TRUE', ' On ', 'ON\n']) {
+      expect(parseSemanticSearchFlag(raw), JSON.stringify(raw)).toBe(true);
     }
   });
 
-  it('всё прочее — включён: список выключающих значений явный', () => {
-    for (const raw of ['1', 'true', 'on', 'yes', 'выкл', 'disabled', 'no']) {
-      expect(parseSemanticSearchFlag(raw), raw).toBe(true);
+  it('всё прочее — выключен: список включающих значений явный', () => {
+    for (const raw of ['0', 'false', 'off', 'yes', 'выкл', 'disabled', 'no']) {
+      expect(parseSemanticSearchFlag(raw), raw).toBe(false);
     }
   });
 });
@@ -103,7 +100,7 @@ describe('модель при выключенном флаге не грузи�
 
 describe('флаг включён — как раньше, и состояние видно', () => {
   it('модель грузится один раз, поиск отвечает по сходству, состояние loaded', async () => {
-    delete process.env.SEMANTIC_SEARCH;
+    process.env.SEMANTIC_SEARCH = 'on';
     h.pipeline.mockResolvedValue(async () => ({ data: Float32Array.from(VEC) }));
     const { semanticSearch } = await freshEmbeddings();
     const { embeddingModelStatus } = await import('@/lib/ai/semantic-search-state');
@@ -120,7 +117,7 @@ describe('флаг включён — как раньше, и состояние
   });
 
   it('модель не загрузилась — отказ доходит до зовущего, назван в логе и в состоянии', async () => {
-    delete process.env.SEMANTIC_SEARCH;
+    process.env.SEMANTIC_SEARCH = 'on';
     h.pipeline.mockRejectedValue(new Error('Could not load sharp on musl'));
     const { semanticSearch } = await freshEmbeddings();
     const { embeddingModelStatus } = await import('@/lib/ai/semantic-search-state');
@@ -151,7 +148,7 @@ describe('GET /api/health отдаёт память и состояние мод
   }
 
   it('rss_mb и heap_mb — числа процесса; модель ещё не грузили — not_loaded', async () => {
-    delete process.env.SEMANTIC_SEARCH;
+    process.env.SEMANTIC_SEARCH = 'on';
     const body = await health();
     const memory = body.memory as Record<string, unknown>;
     expect(typeof memory.rss_mb).toBe('number');
@@ -166,7 +163,7 @@ describe('GET /api/health отдаёт память и состояние мод
   });
 
   it('загрузка упала — load_failed, но текст ошибки в открытый роут не уходит', async () => {
-    delete process.env.SEMANTIC_SEARCH;
+    process.env.SEMANTIC_SEARCH = 'on';
     const { markModelLoadFailed } = await import('@/lib/ai/semantic-search-state');
     markModelLoadFailed(new Error('ENOENT /app/node_modules/sharp/build'), 1200);
     const body = await health();
@@ -179,7 +176,7 @@ describe('GET /api/health отдаёт память и состояние мод
   // текста — в открытом роуте, чтобы «нативный модуль не загрузился» было
   // видно без секрета.
   it('род отказа — код Node; путь из сообщения в ответ не попадает', async () => {
-    delete process.env.SEMANTIC_SEARCH;
+    process.env.SEMANTIC_SEARCH = 'on';
     const { markModelLoadFailed } = await import('@/lib/ai/semantic-search-state');
     const err = Object.assign(new Error('Error loading shared library /app/node_modules/onnxruntime-node/bin/libonnxruntime.so.1'), { code: 'ERR_DLOPEN_FAILED' });
     markModelLoadFailed(err, 1);

@@ -22,7 +22,7 @@
  */
 import { containsPattern, escapeLike } from '@/lib/db/like';
 import { MATCHES_NAME_OR_ALIAS, NOT_MERGED } from '@/lib/places/aliases';
-import { searchTerms } from './query-words';
+import { requiredTermGroups, searchTerms } from './query-words';
 import { fuzzyMatchSql, normRu } from './fuzzy';
 
 export interface SearchQuery {
@@ -82,6 +82,40 @@ export function routesSearchQuery(q: string, limit: number): SearchQuery {
       LIMIT ${w.limit}`,
     params: w.params,
   };
+}
+
+export interface RoutePickMatch {
+  /** Условие совпадения для выражения с именем (название маршрута или точки). */
+  matches: (nameExpr: string) => string;
+  /** $1 — вся строка шаблоном «содержит», дальше — слова запроса регулярками. */
+  params: string[];
+}
+
+/**
+ * Выбор маршрута (`/api/routes/search`: планер, регистрация выхода,
+ * мини-приложение). Имя совпало, если в нём стоит вся строка ЛИБО каждое
+ * слово запроса — в любом порядке и падеже (24.12).
+ *
+ * Правило строже, чем у шапки, намеренно: здесь человек выбирает трек, по
+ * которому пойдёт. Совпадение по одному слову вернуло бы случай 07.09 — на
+ * «Дикие озерки» открывался трек «Зеленовские озерки». Все слова обязаны
+ * сойтись в ОДНОМ имени, нечёткого совпадения (триграмм) здесь нет.
+ */
+export function routePickMatch(q: string): RoutePickMatch {
+  const params = [containsPattern(q.trim())];
+  const groups = requiredTermGroups(q).map((variants) => variants.map((t) => {
+    params.push(t);
+    return `$${params.length}`;
+  }));
+  const matches = (nameExpr: string): string => {
+    if (groups.length === 0) return `${nameExpr} ILIKE $1`;
+    const name = `translate(lower(${nameExpr}), 'ё', 'е')`;
+    const everyWord = groups
+      .map((g) => `(${g.map((p) => `${name} ~ ${p}`).join(' OR ')})`)
+      .join(' AND ');
+    return `(${nameExpr} ILIKE $1 OR (${everyWord}))`;
+  };
+  return { matches, params };
 }
 
 /** Парки: справочник маленький, до трёх строк. */

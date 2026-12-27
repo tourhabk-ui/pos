@@ -422,6 +422,16 @@ export const CRON_REGISTRY: CronEntry[] = [
     everyMin: DAY, tier: 'quality', agentId: 'partner-site-watch', triggerable: false,
   },
   {
+    // Слово владельца 25.12: «дать задание кто у нас отслеживает партнеров»
+    // (#4580). Третьим шагом того же суточного workflow, своим запросом: в
+    // 300 секунд сверки сайтов чтение каналов не помещается. Правила —
+    // lib/partners/channel-watch.ts.
+    key: 'partner-channel-watch', label: 'Partner Channel Watch',
+    description: 'Telegram-каналы партнёров: новые и исправленные посты с ценой, датой или названием тура — владельцу и в задачу.',
+    workflow: 'cron-operator-site-audit.yml', endpoint: 'partner-channel-watch', cron: '30 3 * * *', schedule: 'ежедневно · 03:30 UTC',
+    everyMin: DAY, tier: 'quality', agentId: 'partner-channel-watch', triggerable: false,
+  },
+  {
     // Сверено с кодом 24.07: cron-kuzmich-eval.yml дёргает /api/cron/kuzmich-eval,
     // который пишет agent_id 'kuzmich-eval' (и 'kuzmich-eval-live' при source=live,
     // 'kuzmich-eval-commercial' при set=commercial — вопросы о турах, 29.10).
@@ -765,6 +775,9 @@ export const CRON_IDLE_MEANING: Record<string, IdleMeaning> = {
   // Партнёры с сайтом и живыми турами есть: ноль прочитанных страниц значит,
   // что очередь не набралась (запрос, колонка сайта) — обрыв, не тишина.
   'partner-site-watch': 'broken',
+  // Каналов в карточках партнёров может не быть вовсе или быть одни закрытые:
+  // ноль прочитанных не отличить от обрыва — «не знаю», а не поломка.
+  'partner-channel-watch': 'unknown',
   'kuzmich-eval': 'unknown',
   'kuzmich-bad-outcomes': 'unknown',
   'kuzmich-redteam': 'unknown',

@@ -15,6 +15,16 @@ import { Redis } from '@upstash/redis/cloudflare';
 import { isPathMatch, isPublicApiPath } from '@/lib/auth/public-api-routes';
 import { getTrustedClientIp } from '@/lib/rate-limit';
 import { constantTimeEqual } from '@/lib/security/constant-time-equal';
+import {
+  MARKDOWN_CONTENT_TYPE,
+  MARKDOWN_VARY,
+  appendVaryAccept,
+  isMarkdownInternalPath,
+  isMarkdownPilotPath,
+  markdownCanonicalUrl,
+  wantsMarkdown,
+} from '@/lib/seo/markdown-negotiation';
+import { pilotMarkdownBody } from '@/lib/seo/markdown-pilot-bodies';
 
 const JWT_ALGORITHM = 'HS256';
 
@@ -184,7 +194,7 @@ function applySecurityHeaders(response: NextResponse, pathname?: string): NextRe
     const scriptSrc = "'self' 'unsafe-inline' https://api-maps.yandex.ru https://*.yandex.ru https://mc.yandex.ru https://mc.yandex.com https://yastatic.net";
     const styleSrc = "'self' 'unsafe-inline' https://*.yandex.ru";
     const imgSrc = "'self' data: https: blob:";
-    const connectSrc = "'self' https://*.yandex.ru https://*.yandex.net https://mc.yandex.ru https://mc.yandex.com https://mc.yandex.md https://mc.webvisor.com https://mc.webvisor.org wss://mc.yandex.ru wss://mc.yandex.com wss://mc.webvisor.com wss://mc.webvisor.org https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://s3.twcstorage.ru https://web.telegram.org https://oauth.telegram.org";
+    const connectSrc = "'self' https://*.yandex.ru https://*.yandex.net https://mc.yandex.ru https://mc.yandex.com https://mc.yandex.md https://mc.webvisor.com https://mc.webvisor.org wss://mc.yandex.ru wss://mc.yandex.com wss://mc.webvisor.com wss://mc.webvisor.org https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://tile.opentopomap.org https://*.tile.opentopomap.org https://tiles.maps.eox.at https://s3.twcstorage.ru https://web.telegram.org https://oauth.telegram.org";
     // Виджет входа и страница бота. Без frame-src iframe падает под default-src 'self'.
     // blob: и хосты Метрики — Вебвизор и карта кликов (офиц. док., frame-src / child-src).
     const frameSrc = "'self' blob: https://oauth.telegram.org https://web.telegram.org https://t.me https://mc.yandex.ru https://mc.yandex.com https://mc.webvisor.com https://mc.webvisor.org";
@@ -237,6 +247,55 @@ const ratelimit = redis
   : null;
 
 export async function middleware(request: NextRequest) {
+  // ── Пилот Accept: text/markdown (26.12.2026, слово владельца «делай карт-бланш») ──
+  // Стоит первым: до rate-limit и auth. Markdown отдаётся прямо отсюда, без
+  // rewrite на внутренний route handler: на проде (Caddy → start.js → Next)
+  // nextUrl.clone() получал схему https: при хосте localhost:3001, и Next 15
+  // считал rewrite внешним HTTPS-прокси на plain-HTTP порт — ответ был 500
+  // с x-middleware-rewrite: https://localhost:3001/api/internal/markdown?…
+  // Бывший внутренний путь /api/internal/markdown (и всё под ним) по-прежнему
+  // всегда 404 снаружи.
+  const mdPathname = request.nextUrl.pathname;
+  if (isMarkdownInternalPath(mdPathname)) {
+    return applySecurityHeaders(
+      new NextResponse('Not Found', {
+        status: 404,
+        headers: {
+          'Content-Type': 'text/plain; charset=utf-8',
+          'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+        },
+      }),
+      mdPathname,
+    );
+  }
+  // Четыре пилотные страницы: без явного запроса Markdown — обычный HTML,
+  // только с Accept в Vary (без дублей). Ни rate-limit, ни auth здесь нет.
+  if (isMarkdownPilotPath(mdPathname)) {
+    if (wantsMarkdown({ method: request.method, headers: request.headers })) {
+      const markdown = pilotMarkdownBody(mdPathname);
+      if (markdown) {
+        return applySecurityHeaders(
+          new NextResponse(request.method === 'HEAD' ? null : markdown, {
+            status: 200,
+            headers: {
+              'Content-Type': MARKDOWN_CONTENT_TYPE,
+              Vary: appendVaryAccept(MARKDOWN_VARY),
+              // Link из next.config (llms.txt) может перекрыть этот заголовок;
+              // canonical тогда доклеивает прокси start.js, без дублей.
+              Link: `<${markdownCanonicalUrl(mdPathname)}>; rel="canonical"`,
+              'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+              'Surrogate-Control': 'no-store',
+            },
+          }),
+          mdPathname,
+        );
+      }
+    }
+    const pass = NextResponse.next();
+    pass.headers.set('Vary', appendVaryAccept(pass.headers.get('Vary')));
+    return applySecurityHeaders(pass, mdPathname);
+  }
+
   // Языковые разделы (вариант А, 19.10): корневому layout нужен первый сегмент
   // пути, чтобы поставить <html lang="en"> / lang="zh-CN" вместо общего "ru".
   // Сюда middleware пускает матчер (только /en/* и /zh/* сверх прежних путей);
@@ -405,6 +464,12 @@ export const config = {
     // разделов заканчивается ранним пропуском в начале middleware.
     '/en/:path*',
     '/zh/:path*',
+    // Пилот Accept: text/markdown (26.12.2026): ровно четыре страницы.
+    // Внутренний /api/internal/markdown уже покрыт '/api/:path*' выше.
+    '/fish',
+    '/fish/forel',
+    '/voshozhdenie-na-avachinskij-vulkan',
+    '/kogda-ehat-na-kamchatku',
   ],
 };
 // Build ID: 1774529925

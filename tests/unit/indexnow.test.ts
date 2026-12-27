@@ -26,7 +26,7 @@ describe('ключ и файл подтверждения', () => {
   });
 
   it('файл ключа не под запретом robots (/api/ закрыт, /indexnow.txt — нет)', () => {
-    const robots = read('app/robots.ts');
+    const robots = read('lib/seo/robots-txt.ts');
     expect(robots).not.toMatch(/indexnow/i);
     // Ключ живёт вне /api/ — иначе краулер, уважающий robots, не смог бы
     // подтвердить владение.

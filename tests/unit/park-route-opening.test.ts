@@ -12,7 +12,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { detectParkRouteOpening, parkRouteOpeningTitle, routeNamesOfOpeningTitle, routeOpeningIn } from '@/lib/safety/park-closure';
-import { placeNamedInRoute, placesOpenedByRoutes, sameWord } from '@/lib/safety/park-route-places';
+import { placeNamedInRoute, placesOpenedByRoutes, sameTerritoryPlaces, sameWord } from '@/lib/safety/park-route-places';
 import { classifyMchsItems } from '@/lib/services/safety/seismic-parser';
 import * as channel from '@/lib/services/safety/road-channel';
 
@@ -252,5 +252,40 @@ describe('дорожный канал: пост об открытии маршр
     expect(channel.classifyRoadChannelOpening(p(19191, CHANNEL_POST, { gluedBlock: true }))).toBeNull();
     expect(channel.classifyRoadChannelOpening(p(19192, 'Маршрут на Авачинский перевал открыт. Сроки открытия и закрытия маршрута могут быть скорректированы'))).toBeNull();
     expect(channel.classifyRoadChannelOpening(p(19193, CHANNEL_POST, { datetime: 'не дата' }))).toBeNull();
+  });
+});
+
+describe('видовка на горе Верблюд — та же территория перевала, что и экструзия (#4566)', () => {
+  const places = [
+    { ark_id: 'p1', name: 'Авачинский перевал' },
+    { ark_id: 'p2', name: 'Экструзия Верблюд' },
+    { ark_id: 'p3', name: 'Видовка на горе Верблюд' },
+    { ark_id: 'p4', name: 'Вулкан Авачинский' },
+    { ark_id: 'p5', name: 'Корякская сопка' },
+    { ark_id: 'p6', name: 'Козельский' },
+    { ark_id: 'p7', name: 'Кордон «Авачинский»' },
+    { ark_id: 'p8', name: 'Видовка на мысе Толстый' },
+  ];
+
+  it('имя маршрута само видовку не называет — её добавляет территория перевала', () => {
+    expect(placeNamedInRoute('Видовка на горе Верблюд', ROUTE)).toBe(false);
+    expect(placesOpenedByRoutes([ROUTE], places)).toEqual(['p1', 'p2', 'p3']);
+    expect(placesOpenedByRoutes(['На Авачинский перевал и экструзию Верблюд'], places)).toEqual(['p1', 'p2', 'p3']);
+  });
+
+  it('маршрут «Конические дайки Корякского вулкана» и маршруты без перевала территорию перевала не открывают', () => {
+    expect(placesOpenedByRoutes(['Конические дайки Корякского вулкана'], places)).toEqual([]);
+    expect(placesOpenedByRoutes(['Озеро Галямаки'], places)).toEqual([]);
+    expect(placesOpenedByRoutes([], places)).toEqual([]);
+  });
+
+  it('вулканы над перевалом, кордон и другие видовки остаются под закрытием парка', () => {
+    const opened = placesOpenedByRoutes([ROUTE], places);
+    for (const id of ['p4', 'p5', 'p6', 'p7', 'p8']) expect(opened).not.toContain(id);
+  });
+
+  it('уже открытые места той же территории повторно не добавляются', () => {
+    expect(sameTerritoryPlaces(['p3'], places).sort()).toEqual(['p1', 'p2']);
+    expect(sameTerritoryPlaces(['p4'], places)).toEqual([]);
   });
 });

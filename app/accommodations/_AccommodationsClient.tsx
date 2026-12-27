@@ -306,11 +306,14 @@ export function AccommodationsClient({ initial = null }: { initial?: Accommodati
             value={filters.search}
             onChange={e => handleFiltersChange({ ...filters, search: e.target.value })}
             placeholder="Поиск жилья..."
+            aria-label="Поиск жилья"
             className="ds-input pl-10 pr-9 w-full"
           />
           {filters.search && (
             <button
+              type="button"
               onClick={() => handleFiltersChange({ ...filters, search: '' })}
+              aria-label="Очистить поиск"
               className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
             >
               <X size={14} />
@@ -318,7 +321,10 @@ export function AccommodationsClient({ initial = null }: { initial?: Accommodati
           )}
         </div>
         <button
+          type="button"
           onClick={() => setShowFilters(!showFilters)}
+          aria-expanded={showFilters}
+          aria-label="Фильтры"
           className="ds-btn ds-btn-secondary flex items-center gap-2 shrink-0"
         >
           <SlidersHorizontal size={16} />

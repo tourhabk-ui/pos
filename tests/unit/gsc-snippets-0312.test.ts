@@ -41,11 +41,11 @@ describe('/flights: табло Елизово, рейсы, вылет и при�
 describe('/raznica-vo-vremeni-kamchatka-moskva: «разница с Камчаткой»', () => {
   const l = landingBySlug('raznica-vo-vremeni-kamchatka-moskva');
 
-  it('новый title под запрос, description и H1 прежние', () => {
-    expect(l.title).toBe('Разница с Камчаткой — 9 часов впереди Москвы');
+  it('title со словами «во времени», description без примера с полуднем, H1 прежний', () => {
+    expect(l.title).toBe('Разница во времени: Камчатка и Москва — 9 часов');
     expect((l.title + BRAND_SUFFIX).length).toBeLessThanOrEqual(TITLE_MAX);
     expect(l.description).toBe(
-      'Камчатка на 9 часов впереди Москвы (МСК+9, UTC+12) круглый год, перевода часов нет. Когда в Москве полдень, на Камчатке 21:00. С Владивостоком разница 2 часа.',
+      'Камчатка на 9 часов впереди Москвы (МСК+9, UTC+12) круглый год. Таблица разницы с городами России, прилёт из Москвы на следующий день и время для звонков.',
     );
     expect(l.description.length).toBeGreaterThanOrEqual(DESC_MIN);
     expect(l.description.length).toBeLessThanOrEqual(DESC_MAX);
@@ -56,14 +56,14 @@ describe('/raznica-vo-vremeni-kamchatka-moskva: «разница с Камчат
 
 describe('/fish: головной запрос «рыбалка на Камчатке» 2026–2027', () => {
   it('title и description 2026–2027 (утверждённый сниппет 21.12), H1 прежний, без цен', () => {
-    expect(FISH_PAGE_TITLE).toBe('Рыба Камчатки и рыбалка 2026–2027: 15 видов, сезоны, путёвки');
+    expect(FISH_PAGE_TITLE).toBe('Рыба Камчатки: названия и виды, рыбалка 2026–2027');
     expect((FISH_PAGE_TITLE + BRAND_SUFFIX).length).toBeLessThanOrEqual(70);
     expect(FISH_PAGE_DESCRIPTION).toBe('Какая рыба водится на Камчатке (чавыча, нерка, кижуч, горбуша, кета, микижа, голец) и когда клюёт: 15 видов, календарь по месяцам, путёвки, реки и туры.');
     expect(FISH_PAGE_DESCRIPTION).toMatch(/15 видов/);
     expect(FISH_PAGE_DESCRIPTION).toMatch(/путёвк/);
     expect(FISH_PAGE_DESCRIPTION.length).toBeGreaterThanOrEqual(DESC_MIN);
     expect(FISH_PAGE_DESCRIPTION.length).toBeLessThanOrEqual(DESC_MAX);
-    expect(FISH_PAGE_H1).toBe('Рыбалка на Камчатке');
+    expect(FISH_PAGE_H1).toBe('Рыба Камчатки: названия, виды и рыбалка');
     expect(`${FISH_PAGE_TITLE}\n${FISH_PAGE_DESCRIPTION}`).not.toMatch(/₽|руб/);
   });
 

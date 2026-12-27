@@ -40,6 +40,13 @@ describe('nameMatchesWords — порядок слов не важен', () => {
     });
   }
 
+  it('«ё» и «е» — одна буква, в обе стороны (25.12: «Мёртвый лес» не находил «Мертвый лес»)', () => {
+    expect(nameMatchesWords('Мертвый лес', significantWords('Мёртвый лес'))).toBe(true);
+    expect(nameMatchesWords('Мёртвый лес', significantWords('мертвый лес'))).toBe(true);
+    expect(nameMatchesWords('Озёрная падь', significantWords('ОЗЕРНАЯ падь'))).toBe(true);
+    expect(nameMatchesWords('Мёртвый лес', significantWords('Мёртвый овраг'))).toBe(false);
+  });
+
   it('не превращается в совпадение чего угодно: посторонние слова не проходят', () => {
     expect(nameMatchesWords('Вулкан Горелый', significantWords('Мутновский вулкан'))).toBe(false);
   });
@@ -48,27 +55,36 @@ describe('nameMatchesWords — порядок слов не важен', () => {
 describe('nameContainsAllWordsSql', () => {
   it('строит условие AND по словам с плейсхолдерами от заданного номера', () => {
     const { clause, params } = nameContainsAllWordsSql('p.name', ['горелый', 'вулкан'], 1);
-    expect(clause).toBe('p.name ILIKE $1 AND p.name ILIKE $2');
+    expect(clause).toBe("translate(p.name, 'Ёё', 'Ее') ILIKE $1 AND translate(p.name, 'Ёё', 'Ее') ILIKE $2");
     expect(params).toEqual(['%горелый%', '%вулкан%']);
+  });
+
+  it('«ё» в слове запроса уходит в параметр как «е» — колонка приведена так же (25.12)', () => {
+    const { params } = nameContainsAllWordsSql('p.name', ['мёртвый', 'лес'], 3);
+    expect(params).toEqual(['%мертвый%', '%лес%']);
   });
 });
 
 describe('placeNameSearchSql', () => {
   it('многословный запрос → AND по словам', () => {
     const { clause, params } = placeNameSearchSql('name', 'Горелый вулкан', 1);
-    expect(clause).toBe('name ILIKE $1 AND name ILIKE $2');
+    expect(clause).toBe("translate(name, 'Ёё', 'Ее') ILIKE $1 AND translate(name, 'Ёё', 'Ее') ILIKE $2");
     expect(params).toEqual(['%горелый%', '%вулкан%']);
   });
 
   it('без значимых слов — честный откат на буквальную подстроку целиком', () => {
     const { clause, params } = placeNameSearchSql('name', 'оз.', 1);
-    expect(clause).toBe('name ILIKE $1');
+    expect(clause).toBe("translate(name, 'Ёё', 'Ее') ILIKE $1");
     expect(params).toEqual(['%оз.%']);
+  });
+
+  it('откат на подстроку тоже равняет «ё» и «е»', () => {
+    expect(placeNameSearchSql('name', 'ёж', 1).params).toEqual(['%еж%']);
   });
 
   it('однословный запрос ведёт себя как раньше — одно условие', () => {
     const { clause, params } = placeNameSearchSql('name', 'Горелый', 1);
-    expect(clause).toBe('name ILIKE $1');
+    expect(clause).toBe("translate(name, 'Ёё', 'Ее') ILIKE $1");
     expect(params).toEqual(['%горелый%']);
   });
 });

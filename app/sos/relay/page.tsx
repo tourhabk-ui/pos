@@ -61,7 +61,7 @@ async function deliverNow(sos: QrSosPayload): Promise<boolean> {
         },
       }),
     });
-    // 429 лимитера ретрансляций — сигнал НЕ доставлен, храним в очереди
+    // 503 лимитера ретрансляций — сигнал НЕ доставлен, храним в очереди
     return res.ok;
   } catch {
     return false;

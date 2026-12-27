@@ -66,7 +66,9 @@ export function FieldActionBar({ actions, error, compact }: FieldActionBarProps)
   return (
     <div className="flex flex-col gap-2">
       <div className={`flex overflow-x-auto ${compact ? 'gap-2' : 'gap-3 pb-1'}`}
-        style={{ scrollbarWidth: 'none' }}>
+        // Три действия из четырёх стояли прижатыми влево с пустотой справа;
+        // safe — чтобы при прокрутке не терялся первый значок.
+        style={{ scrollbarWidth: 'none', justifyContent: 'safe center' }}>
         {actions.map(a => {
           const badge = a.badge !== null && a.badge !== undefined && a.badge > 0 && (
             <span

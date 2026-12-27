@@ -20,7 +20,8 @@ export const dynamic = 'force-dynamic';
  * Годы свободных дат туров-рыбалок (владелец 11.11: «туры на Камчатку 2026?
  * там же есть и 2027») остаются только в словах поиска. Из title и description
  * годы и цены ушли 30.11 (Сыщик, план 6 запросов: «не ставить 2027 в title»,
- * цены в сниппет не пишутся). H1, canonical и витрина — без изменений.
+ * цены в сниппет не пишутся). H1 «Рыболовные туры на Камчатке» — с 25.12 (#4589):
+ * «Рыбалка на Камчатке» — H1 справочника /fish.
  */
 export async function generateMetadata(): Promise<Metadata> {
   const open = await loadOpenDateYears({ activityType: 'fishing' });

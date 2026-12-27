@@ -9,17 +9,30 @@ import AvailabilityCalendar from '@/components/routes/AvailabilityCalendar';
  * Ни чисел мест, ни «осталось мало»: день либо доступен, либо нет.
  */
 export default function TourDatesFull({
-  tourId, tourTitle, value, onPick, onClear,
+  tourId, tourTitle, value, values, onPick, onToggle, onClear, perDay, selectionHint,
 }: {
   tourId: number;
   tourTitle: string;
-  value: string;
-  onPick: (date: string) => void;
+  value?: string;
+  values?: readonly string[];
+  onPick?: (date: string) => void;
+  onToggle?: (date: string) => void;
   onClear: () => void;
+  perDay?: boolean;
+  selectionHint?: string | null;
 }) {
   // Новый массив на каждый рендер зациклил бы перезапрос слотов.
   const offers = useMemo(() => [{ tourId, tourName: tourTitle, nextDeparture: null, nextSlots: null }], [tourId, tourTitle]);
   return (
-    <AvailabilityCalendar offers={offers} value={value} onDateSelect={(d) => onPick(d)} onDateClear={onClear} />
+    <AvailabilityCalendar
+      offers={offers}
+      value={values ? undefined : (value ?? '')}
+      values={values}
+      onDateSelect={onPick ? (d) => onPick(d) : undefined}
+      onDateToggle={onToggle ? (d) => onToggle(d) : undefined}
+      onDateClear={onClear}
+      perDay={perDay}
+      selectionHint={selectionHint}
+    />
   );
 }

@@ -94,7 +94,7 @@ describe('макет владельца 24.09 («делай по макету»)
   });
 
   it('координатное предупреждение — коротко, полная формулировка в подсказке', () => {
-    expect(CLIENT).toMatch(/text: 'Точка не проверена — сверяйтесь с картой'/);
+    expect(CLIENT).toMatch(/\? 'Линия проверена, а точка цели — нет'\s*: 'Точка не проверена — сверяйтесь с картой'/);
     expect(CLIENT).toMatch(/detail: `Координата точки: \$\{coordSourceLabel\(targetCoordSource\)\}/);
   });
 
@@ -125,6 +125,6 @@ describe('запасной Leaflet на «На маршруте» (рендер 
 
   it('свёрнутый лист не режет пополам плитки и карточку доверия', () => {
     expect(CLIENT).toMatch(/\{hasRoute && sheetOpen && \(\s*<div className="px-4 pb-2">\s*<TrustCard/);
-    expect(CLIENT).toMatch(/\{sheetOpen && \(\s*<div className="grid grid-cols-2 gap-2 p-4">/);
+    expect(CLIENT).toMatch(/\{sheetOpen && \(\s*<div className="grid grid-cols-4 gap-2 w-full">/);
   });
 });

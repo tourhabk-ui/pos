@@ -476,3 +476,74 @@ describe('кнопки меню роли в MAX (rm:)', () => {
     expect(buttons).not.toContain('rm:ad:');
   });
 });
+
+// 26.12: привязанный администратор, чей чат ещё и тестовая карточка оператора
+// «Admin», писал «я админ» — и получал ответ карточки «Понял, вы Admin, роль —
+// Оператор». Для уже опознанного администратора «я админ» — его меню.
+// Права по-прежнему только по findMaxAdmin: фраза сама их не даёт.
+// Один mid на все сообщения отсёк бы повтор (25.10): у каждого сообщения свой mid.
+let midSeq = 0;
+const withMid = <T extends { message: { body: { mid: string } } }>(body: T, mid = 'm-admin-' + (++midSeq)): T => { body.message.body.mid = mid; return body; };
+describe('«я админ» в MAX (26.12)', () => {
+  it('adminCommandOf: «я админ», «админка», «меню админа» — help; «администратор» — нет', async () => {
+    const { adminCommandOf } = await import('@/lib/max/admin-read');
+    expect(adminCommandOf('я админ')).toBe('help');
+    expect(adminCommandOf('Я админ!')).toBe('help');
+    expect(adminCommandOf('админка')).toBe('help');
+    expect(adminCommandOf('Админку')).toBe('help');
+    expect(adminCommandOf('меню админа')).toBe('help');
+    expect(adminCommandOf('администратор')).toBeNull();
+    expect(adminCommandOf('я админ, покажи брони')).toBe('bookings');
+  });
+
+  it('чат администратора и тестового оператора: «я админ» не уходит кабинету', async () => {
+    const { adminChatYieldsToPartner } = await import('@/lib/roles/admin-partner-chat');
+    m.findPartner.mockResolvedValue({ outcome: 'found', partner: { ...OPERATOR, partnerName: 'Admin' } });
+    expect(await adminChatYieldsToPartner('max', ADMIN_CHAT, 'я админ')).toBe(false);
+    expect(await adminChatYieldsToPartner('max', ADMIN_CHAT, 'админка')).toBe(false);
+    // Команды кабинета оператора по-прежнему его.
+    expect(await adminChatYieldsToPartner('max', ADMIN_CHAT, 'мои туры')).toBe(true);
+    expect(await adminChatYieldsToPartner('max', ADMIN_CHAT, 'входящие')).toBe(true);
+  });
+
+  it('опознанный администратор пишет «я админ» — меню администратора, не модель и не кабинет', async () => {
+    m.findPartner.mockResolvedValue({ outcome: 'found', partner: { ...OPERATOR, partnerName: 'Admin' } });
+    m.adminReply.mockResolvedValue({ text: ADMIN_HELP_TEXT, pd: false });
+    await post(VERIFIED, withMid(message('я админ')));
+    expect(m.adminReply).toHaveBeenCalledWith('help', undefined);
+    expect(m.processMessage).not.toHaveBeenCalled();
+  });
+
+  it('чат администратора и тестового оператора: вопрос об открытых маршрутах — Кузьмичу по всей базе', async () => {
+    m.findPartner.mockResolvedValue({ outcome: 'found', partner: { ...OPERATOR, partnerName: 'Admin' } });
+    for (const text of ['сколько открытых маршрутов на сегодня', 'Скольео открытых маршрутов на сегодня?']) {
+      m.processMessage.mockClear();
+      const body = message(text); body.message.body.mid = 'm-' + text;
+      await post(VERIFIED, body);
+      expect(m.processMessage).toHaveBeenCalledWith(expect.objectContaining({ chatId: ADMIN_CHAT, text, verifiedOrigin: true }));
+      expect(m.adminReply).not.toHaveBeenCalled();
+    }
+  });
+
+  it('не администратор пишет «я админ» — админ-ветка не открывается', async () => {
+    m.findAdmin.mockResolvedValue({ outcome: 'none' });
+    await post(VERIFIED, withMid(message('я админ')));
+    expect(m.adminReply).not.toHaveBeenCalled();
+    expect(m.pdAlert).not.toHaveBeenCalled();
+    expect(repliesTo(ADMIN_CHAT).join('\n')).not.toContain(ADMIN_HELP_TEXT);
+  });
+
+  it('не администратор в чате карточки оператора пишет «я админ» — тоже без админ-ветки', async () => {
+    m.findAdmin.mockResolvedValue({ outcome: 'none' });
+    m.findPartner.mockResolvedValue({ outcome: 'found', partner: { ...OPERATOR, partnerName: 'Admin' } });
+    await post(VERIFIED, withMid(message('я админ')));
+    expect(m.adminReply).not.toHaveBeenCalled();
+    expect(repliesTo(ADMIN_CHAT).join('\n')).not.toContain(ADMIN_HELP_TEXT);
+  });
+
+  it('группа или незаверенный апдейт: «я админ» администратора не опознаёт', async () => {
+    await post(VERIFIED, withMid(message('я админ', { chatType: 'chat' })));
+    expect(m.findAdmin).not.toHaveBeenCalled();
+    expect(m.adminReply).not.toHaveBeenCalled();
+  });
+});

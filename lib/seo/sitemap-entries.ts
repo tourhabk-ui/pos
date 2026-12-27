@@ -31,6 +31,7 @@ import { NOT_MERGED } from '@/lib/places/aliases';
 import { FISH_SPECIES } from '@/lib/fish-species';
 import { CHRONICLE_ARTICLES } from '@/lib/chronicle/articles';
 import { isArticleIndexable } from '@/lib/articles/noindex';
+import { STATIC_SECTION_ARTICLES } from '@/lib/articles/static-articles';
 import { DEFAULT_WEATHER_SLUG, WEATHER_PLACES, weatherPlaceHref } from '@/lib/weather/places';
 import { ZH_STATIC_REVISION, zhPageUrls } from '@/lib/zh/pages';
 import { QUERY_LANDINGS } from '@/lib/seo/query-landings';
@@ -86,6 +87,8 @@ export async function collectSitemapEntriesWithStatus(): Promise<{ entries: Meta
     { url: `${BASE}/routes`,               changeFrequency: 'daily',   priority: 0.9 },
     { url: `${BASE}/map`,                  lastModified: STABLE,      changeFrequency: 'daily',   priority: 0.85 },
     { url: `${BASE}/safety`,               changeFrequency: 'daily',   priority: 0.9 },
+    // Английская пара /safety (24.12): живая обстановка и правила.
+    { url: `${BASE}/en/safety`,            changeFrequency: 'daily',   priority: 0.8 },
     { url: `${BASE}/safety/incidents`,     changeFrequency: 'daily',   priority: 0.8 },
     { url: `${BASE}/safety/offline`,       lastModified: STABLE,      changeFrequency: 'monthly', priority: 0.7 },
     // Safety-кластер — уникальный контент ниши (аудит 01.08): регистрация
@@ -112,6 +115,8 @@ export async function collectSitemapEntriesWithStatus(): Promise<{ entries: Meta
     })),
     // Табло аэропорта Елизово (29.10): задержки и отмены, меняется за минуты.
     { url: `${BASE}/flights`,              changeFrequency: 'hourly',  priority: 0.6 },
+    // Спортивные события по открытым данным sport41.ru (24.12): список меняется в течение дня.
+    { url: `${BASE}/events`,               changeFrequency: 'daily',   priority: 0.6 },
     { url: `${BASE}/eco`,                  lastModified: new Date('2026-08-01'), changeFrequency: 'monthly', priority: 0.7 },
     // /planner с 14.11 открывается только после входа (слово владельца «6-3»):
     // поисковику там экран входа, и в карте сайта страницы нет. Готовые планы
@@ -184,7 +189,6 @@ export async function collectSitemapEntriesWithStatus(): Promise<{ entries: Meta
     // Даты выездов — живые из каталога; дата — по турам, ниже.
     { url: `${BASE}/calendar`,             changeFrequency: 'daily',   priority: 0.6 },
     { url: `${BASE}/trending`,             changeFrequency: 'daily',   priority: 0.7 },
-    { url: `${BASE}/blog`,                 changeFrequency: 'daily',   priority: 0.75 },
     // Раздел статей (11.08): двадцать шесть текстов о природе и крае, до
     // этого лежавших в справочнике МАРШРУТОВ как маршруты. Без записи здесь
     // раздел для поиска не существует — ровно так уже пропали туры (08.08).
@@ -280,6 +284,23 @@ export async function collectSitemapEntriesWithStatus(): Promise<{ entries: Meta
     // Без статей, а не выдуманный список адресов — но отказ виден.
     articlesUnread = true;
     fail('статьи', e);
+  }
+  // Статические статьи из кода (sos-offline-guide, перенесённая из /blog
+  // 25.12) в таблице articles не лежат — добавляем их явно, по тем же
+  // правилам индексации; lastmod — дата правки записи.
+  {
+    const seen = new Set(articlePages.map((p) => p.url));
+    for (const a of STATIC_SECTION_ARTICLES) {
+      const url = `${BASE}/articles/${a.slug}`;
+      if (seen.has(url)) continue;
+      if (!isArticleIndexable(a.slug, a.sourceUrl) || LANDING_CANONICAL[`/articles/${a.slug}`]) continue;
+      articlePages.push({
+        url,
+        ...(a.updatedAt ? { lastModified: new Date(a.updatedAt) } : {}),
+        changeFrequency: 'monthly' as const,
+        priority: 0.6,
+      });
+    }
   }
 
   // Динамические страницы: все видимые маршруты kamchatka_routes

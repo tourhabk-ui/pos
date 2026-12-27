@@ -1435,7 +1435,7 @@ function vedarPlaceLayers(
     minzoom: OVERVIEW_MIN_ZOOM,
     maxzoom: PLACE_ICON_MIN_ZOOM,
     paint: {
-      'circle-radius': ['interpolate', ['linear'], ['zoom'], OVERVIEW_MIN_ZOOM, 2.2, PLACE_ICON_MIN_ZOOM, 3.6],
+      'circle-radius': ['interpolate', ['linear'], ['zoom'], OVERVIEW_MIN_ZOOM, 2.4, 7, 3.2, 8, 5.8, PLACE_ICON_MIN_ZOOM, 6.4],
       'circle-color': placeKindColor(),
       'circle-opacity': 0.9,
     },

@@ -20,7 +20,7 @@ import {
   FISH_TEXT_LINKS,
   fishVisibleText,
 } from '@/lib/seo/fish-page';
-import { FishIndexIntro } from '@/components/fish/FishIndexAbout';
+import { FishIndexIntro, FishKingSalmonNote } from '@/components/fish/FishIndexAbout';
 import { LANDING_CANONICAL, LANDING_CROSS_LINKS, landingBySlug, landingByPath } from '@/lib/landings/landings';
 import type { PkcBoard } from '@/lib/flights/pkc-board';
 
@@ -86,7 +86,7 @@ describe('/fish: царь лососей — чавыча', () => {
 });
 
 function renderToOrMarkup(): string {
-  const { container } = render(<FishIndexIntro />);
+  const { container } = render(<><FishIndexIntro /><FishKingSalmonNote /></>);
   return container.innerHTML;
 }
 

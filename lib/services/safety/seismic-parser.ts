@@ -8,7 +8,7 @@
  *   affected_zones: ['avachinsky','northern','eastern','western']
  */
 
-import { detectParkClosure, detectParkReopening, detectParkRouteOpening, parkClosureHours, parkRouteOpeningTitle, PARK_CLOSURE_DEFAULT_HOURS } from '@/lib/safety/park-closure';
+import { detectParkClosure, detectParkReopening, detectParkPartialOpening, detectParkRouteOpening, parkClosureHours, parkRouteOpeningTitle, PARK_CLOSURE_DEFAULT_HOURS } from '@/lib/safety/park-closure';
 import { withoutOpeningScheduleTerms } from '@/lib/safety/schedule-terms';
 import { LIMITED_VISIBILITY_RE, PAST_CLOSURE_RE, withoutPastClosure } from '@/lib/safety/past-closure';
 import { query } from '@/lib/database';
@@ -30,6 +30,7 @@ import { UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
 import { MAX_HYPOCENTER_DEPTH_KM } from '@/lib/services/safety/shaking';
 import { citeBulletin, parseBulletinPeriod, roadBannerTitle } from '@/lib/safety/mchs-bulletin';
 import { sentencesOf } from '@/lib/safety/alert-sentences';
+import { APPROACH_TITLE_RE } from '@/lib/safety/approach-title';
 
 // ── Типы ─────────────────────────────────────────────────────────────────
 
@@ -851,11 +852,7 @@ export function isVolcanoApproachBan(event: Pick<SeismicEvent, 'alert_type' | 'v
     && APPROACH_TITLE_RE.test(event.title.trim());
 }
 
-/**
- * Заголовок запрета подходить: «Вулкан X: не приближаться» и граница у
- * вершины «Вулкан X: не ближе 10 км к вершине» (20.11, summitRadiusTitle).
- */
-export const APPROACH_TITLE_RE = /: (?:не приближаться|не ближе \d+(?:,\d+)? км к вершине)$/u;
+export { APPROACH_TITLE_RE };
 
 export async function saveEvent(event: SeismicEvent): Promise<'inserted' | 'skipped'> {
   const payloadHash = hashPayload({
@@ -1908,11 +1905,14 @@ export function titleFingerprint(title: string): string {
  * («Внимание!») заголовком не служит, как и прежде: тогда берётся весь текст.
  */
 export function titleFromText(text: string): string {
-  const raw = cleanPostText(text);
+  // Пожелание перед предупреждением заголовком не становится (#4625): строкой
+  // «желают тебе #БезопасныхВыходных» пост о лавинах стоял на каждом месте.
+  const body = withoutLeadingWishes(text);
+  const raw = cleanPostText(body);
   const noGreeting = stripGreeting(raw).trim();
-  const clean = noGreeting.length >= 10 ? noGreeting : raw;
+  const clean = noGreeting.length >= 10 && !isWellWishPost(noGreeting) ? noGreeting : raw;
   const sentence = (sentencesOf(clean)[0] ?? clean).replace(/[.!?]+$/u, '').trim();
-  const first = headingLine(text) ?? (sentence.length >= 10 ? sentence : clean);
+  const first = headingLine(body) ?? (sentence.length >= 10 ? sentence : clean);
   if (first.length <= ALERT_TITLE_MAX) return first;
   // Место под многоточие; последнее слово, не влезшее целиком, и висящая
   // пунктуация перед ним уходят.
@@ -2115,13 +2115,33 @@ function gluingKeeps(top: SeismicEvent | null, line: SeismicEvent | null, glued:
  * восклицательным знаком «Все маршруты „Налычево“ закрыты…»). Пустая строка и заголовок раздела
  * продолжение обрывают.
  */
+/**
+ * Заголовок списка парков (сводки турпортала 19.12 и 24.12, #4566):
+ * «Закрыты природные парки:», «Открыта часть маршрутов в природных парках:».
+ * Сами парки стоят ниже, каждый своей строкой и одним названием в кавычках.
+ * Поодиночке такая строка — ни закрытие, ни открытие: в ней нет глагола, и
+ * она короче пункта. Обе сводки дали вулканы и дороги и ни одного парка, а
+ * места парков стояли «статус не известен: последняя сводка от 20.11».
+ *
+ * Заголовок раздела «Природные парки:» сюда не входит: под ним строка несёт
+ * своё сказуемое («„Налычево“ — маршруты закрыты»), и ей возвращается только
+ * слово «парк».
+ */
+function isParkListHeader(line: string): boolean {
+  return /^[^.!?]{3,80}:$/.test(line)
+    && /природн[а-яё]*\s+парк/i.test(line)
+    && !/^природн[а-яё]*\s+парк/i.test(line);
+}
+
 export function minturSummaryItems(text: string): string[] {
   const lines = text.split('\n').map((raw) => ({
     marker: /^[^\p{L}\p{N}«„"\s]+/u.exec(raw.trimStart())?.[0] ?? '',
     // Кавычку перед названием оставляем: «„Налычево“ и …» без неё читается обрывком.
     line: raw.replace(/^[^\p{L}\p{N}«„"]+/u, '').trim(),
   }));
-  const isHeader = (line: string) => /^[^.!?]{3,40}:$/.test(line);
+  // Заголовок списка парков длиннее обычного заголовка раздела: «Открыта
+  // часть маршрутов в природных парках:» — 43 знака (сводка 24.12, #4566).
+  const isHeader = (line: string) => /^[^.!?]{3,40}:$/.test(line) || isParkListHeader(line);
   const plain = (i: number) => i < lines.length && lines[i].line !== '' && lines[i].marker === '' && !isHeader(lines[i].line);
   const continued = new Set<number>();
   for (let i = 1; i < lines.length; i++) {
@@ -2137,6 +2157,8 @@ export function minturSummaryItems(text: string): string[] {
 
   const out: string[] = [];
   let parks = false;
+  // Заголовок списка парков, чьи пункты — одни названия (#4566).
+  let parkList: string | null = null;
   // Пункт, к которому идёт продолжение: только что записанный.
   let openItem = false;
   lines.forEach(({ line }, i) => {
@@ -2146,8 +2168,20 @@ export function minturSummaryItems(text: string): string[] {
     }
     if (isHeader(line)) {
       parks = /^природн[а-яё]*\s+парк/i.test(line);
+      parkList = isParkListHeader(line) ? line : null;
       openItem = false;
       return;
+    }
+    if (parkList !== null) {
+      // Пункт списка — строка, начатая названием в кавычках. Ей возвращаются
+      // слова её заголовка: «Закрыты природные парки: «Вилючинский»». Первая
+      // строка без названия список кончает.
+      if (/^[«„"]/u.test(line)) {
+        out.push(`${parkList} ${line.replace(/[;,.]\s*$/, '')}`);
+        openItem = true;
+        return;
+      }
+      parkList = null;
     }
     if (continued.has(i) && openItem) {
       out[out.length - 1] = `${out[out.length - 1]} ${line}`;
@@ -2771,6 +2805,80 @@ export function isAnniversaryPost(text: string): boolean {
 }
 
 /**
+ * Пожелание к выходным — не тревога (25.12, #4625).
+ *
+ * «Личный состав … желают тебе #БезопасныхВыходных» стояло предупреждением
+ * на каждом месте справочника. Само по себе пожелание тревогой не было и
+ * раньше: событием пост делали слова об опасности НИЖЕ, а заголовком шла его
+ * первая строка. Поэтому правил два:
+ *  - ведущие пожелания в заголовок не идут (`withoutLeadingWishes`);
+ *  - записью-пожеланием считается только текст ЦЕЛИКОМ из пожеланий.
+ *
+ * Второе узкое намеренно. Первая редакция отбрасывала весь пост, если в нём
+ * есть пожелание и нет слова из списка опасностей: «Хороших выходных! Тайфун
+ * идёт к югу Камчатки» пропал бы молча. Список слов судит одну фразу, а
+ * предупреждение в соседней разбирает обычная классификация.
+ */
+const WELL_WISH_RE = /(?:^|[^\p{L}])жела(?:ют|ем|ю)\s+(?:тебе|вам|всем|каждому)|#?\s*(?<!не)безопасн[а-яё]*\s*выходн|(?:^|[^\p{L}])(?:хорош|добр|приятн|удачн|спокойн)[а-яё]*\s+выходн|(?<!связи\s)(?<![\p{L}])с\s+наступающ[а-яё]*\s+(?:праздник|новым\s+годом|выходн)/iu;
+
+/**
+ * Слово, с которым фраза — уже не чистое пожелание. «Опасн» без границы съело
+ * бы «безопасных» — отсюда `(?<!без)`, «дорог» — «дорогие».
+ */
+const WISH_HAZARD_RE = /лавин|ураган|смерч|шторм|циклон|павод|половод|подтоп|ливн|метел|голол[её]д|снегопад|пожар|вулкан|цунами|тайфун|пепел|пепл|переправ|наводнен|мороз|гроз[аыуе]|туман|землетряс|оползн|обвал|камнепад|медвед|сгонно|нагонн|предупрежд|сильный\s+ветер|не\s+выход|не\s+выезж|тонк[а-яё]*\s+л[её]д|(?<!без)опасн|(?:^|[^\p{L}])(?:проезд|движени[еяю]|автодорог|дорог(?:[аеиу]|ам|ами|ах)?(?![а-яё])|трасс[аыеу]|маршрут|закрыт|ограничен|перекрыт)/iu;
+
+/** Одна фраза — пожелание, без предупреждения внутри неё. */
+function isWishSentence(sentence: string): boolean {
+  const lower = sentence.toLowerCase().replace(/ё/g, 'е');
+  return WELL_WISH_RE.test(lower)
+    && !RETRO_FORWARD_RE.test(lower) && !WISH_HAZARD_RE.test(lower)
+    && !addressesTouristsWithBan(lower) && !declaresHazardGrade(lower) && !warningSystemTest(lower)
+    // Список слов неполон по построению («поднялся уровень воды», «сошёл сель»),
+    // поэтому последнее слово за самим классификатором: видит событие — фраза не
+    // пожелание. Фраза идёт и заголовком: иначе он снова звал бы titleFromText.
+    && classifyMchsItem('', sentence, sentence, new Date().toUTCString(), '') === null;
+}
+
+/** Фразы поста: перевод строки — тоже граница, точки в конце строки может не быть. */
+function phrasesOf(text: string): string[] {
+  return text.split(/\r?\n/).flatMap((l) => sentencesOf(l.trim())).filter((s) => /\p{L}/u.test(s));
+}
+
+/** Приветствие без сообщения рядом с пожеланием: «Доброе утро!», «Дорогие друзья!». */
+function isBareGreeting(sentence: string): boolean {
+  return greetingOnlyLine(cleanPostText(sentence).replace(/^дорогие\s+/iu, ''))
+    && !WISH_HAZARD_RE.test(sentence.toLowerCase().replace(/ё/g, 'е'))
+    && classifyMchsItem('', sentence, sentence, new Date().toUTCString(), '') === null;
+}
+
+/** Весь текст — пожелание: кроме него и приветствия ни одной фразы в нём нет. */
+export function isWellWishPost(text: string): boolean {
+  const phrases = phrasesOf(text);
+  return phrases.some(isWishSentence) && phrases.every((s) => isWishSentence(s) || isBareGreeting(s));
+}
+
+/**
+ * Текст без ведущих пожеланий и приветствий при них. Пожелания в начале нет
+ * или кроме него ничего нет — текст как был.
+ */
+function withoutLeadingWishes(text: string): string {
+  const lines = text.split(/\r?\n/);
+  let wished = false;
+  for (let i = 0; i < lines.length; i++) {
+    const phrases = sentencesOf(lines[i].trim()).filter((s) => /\p{L}/u.test(s));
+    let kept = 0;
+    for (; kept < phrases.length; kept++) {
+      if (isWishSentence(phrases[kept])) wished = true;
+      else if (!isBareGreeting(phrases[kept])) break;
+    }
+    if (kept === phrases.length) continue;
+    if (!wished) return text;
+    return [kept === 0 ? lines[i] : phrases.slice(kept).join(' '), ...lines.slice(i + 1)].join('\n');
+  }
+  return text;
+}
+
+/**
  * Рассказ о прошлом событии — не тревога (04.10).
  *
  * 04.10 в 02:53 UTC МЧС опубликовало очерк ко Дню гражданской обороны:
@@ -3132,9 +3240,14 @@ export function classifyMchsItem(
   // даты (ingestMaxItems подставляет «сейчас»): открытие оттуда погасило бы
   // более позднее закрытие датой нашего чтения (ревью 06.11). Пропущенное
   // открытие держит место красным, ложное — делает зелёным.
+  // «Открыта часть маршрутов» (сводка 24.12, #4566) — та же улика открытия:
+  // более раннее закрытие парка она снимает, а место от неё не зеленеет —
+  // вывод «не знаю» (markParkStatusUnknown) узнаёт её по словам «часть
+  // маршрутов» и говорит «открыта часть, какие — не названо».
   const parkReopening = parkClosure || !isWeeklyBulletinSource(sourcePrefix)
     ? null
-    : detectParkReopening(`${title}\n${description}`, new Date(pubDate));
+    : detectParkReopening(`${title}\n${description}`, new Date(pubDate))
+      ?? detectParkPartialOpening(`${title}\n${description}`, new Date(pubDate));
   // Открытие одного маршрута парка (слово владельца 10.12 «1», #4266) — из тех
   // же источников и только когда в тексте нет ни закрытия, ни открытия парка
   // целиком: смешанное решается в пользу закрытия, а открытие парка шире.

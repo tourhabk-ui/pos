@@ -101,7 +101,7 @@ export {
 /** Заголовок страницы без шаблона бренда; в metadata layout добавит «| Ведар». */
 export const PERMIT_GUIDE_TITLE = 'Нужно ли разрешение на посещение мест Камчатки';
 export const PERMIT_GUIDE_H1 = PERMIT_GUIDE_TITLE;
-export const PERMIT_GUIDE_AUTHOR = 'Редакция Vedar';
+export const PERMIT_GUIDE_AUTHOR = 'Редакция Ведар';
 /**
  * Дата ревизии текста справки: справочник собран в страницу 21.11.2026
  * (#3566 п.5, заголовок этого модуля). Не «сегодня»: факты меняются —

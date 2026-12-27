@@ -501,7 +501,8 @@ describe('5. подсказка модели и сторож говорят од
     for (const p of ['app/layout.tsx', 'app/error.tsx', 'app/global-error.tsx', 'app/globals.css', 'app/loading.tsx', 'app/template.tsx', 'app/default.tsx']) {
       expect(refused(p), p).toBe(true);
     }
-    expect(allowed('app/page.tsx')).toBe(true);
+    // Главная — зона §7 homepage (решение владельца 20.12): агенту закрыта.
+    expect(refused('app/page.tsx')).toBe(true);
     expect(allowed('app/not-found.tsx')).toBe(true);
   });
 });

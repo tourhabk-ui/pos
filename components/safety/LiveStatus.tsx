@@ -835,6 +835,8 @@ export const LIVE_STATUS_CSS = `
 .kh-live .radar .clean{position:absolute;left:50%;bottom:2%;transform:translateX(-50%);font:600 12px/1 var(--font-outfit),system-ui,sans-serif;letter-spacing:.06em;color:var(--text-secondary);background:var(--bg-primary);padding:6px 10px;border-radius:999px;border:1px solid var(--border)}
 .kh-live .radar .rmeta{margin-top:14px}
 .kh-live .radar .rrow{display:flex;align-items:center;justify-content:space-between;gap:10px}
+/* 320 px: кнопка «Моё местоположение» выходила за экран — уходит под подпись. */
+@media (max-width:359px){.kh-live .radar .rrow{flex-wrap:wrap}}
 .kh-live .radar .rc{font:400 12px/1.4 var(--font-outfit),system-ui,sans-serif;color:var(--text-secondary)}
 .kh-live .radar .rc b{color:var(--text-primary);font-weight:600}
 .kh-live .radar .rgeo{font:600 12px/1 var(--font-outfit),system-ui,sans-serif;letter-spacing:.06em;text-transform:uppercase;color:var(--ocean);background:none;border:1px solid color-mix(in srgb,var(--ocean) 35%,transparent);border-radius:999px;padding:7px 11px;cursor:pointer;white-space:nowrap}

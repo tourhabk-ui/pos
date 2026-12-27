@@ -156,6 +156,21 @@ withPg('«Куда водит»: места туров компании по з�
     expect(() => operatorReviewCountSql('p; DROP')).toThrow();
   });
 
+  it('место из программы тура (1578) — тоже «куда водит»; тур с живым местом в строке без статуса не назван', async () => {
+    const { loadLandingPlaces } = await import('@/lib/operators/landing-places');
+    await pool.query(
+      `INSERT INTO operator_tour_places (tour_id, place_id, reason)
+       SELECT id, $1, 'сцена: место названо в программе' FROM operator_tours WHERE title = 'LP тур к скрытому мысу'`, [P.near.id]);
+    try {
+      const r = await loadLandingPlaces(OPERATOR);
+      if (r.state !== 'ok') throw new Error('места не прочитаны');
+      expect(r.places.map((p) => p.id)).toEqual([P.way.id, P.main.id, P.stale.id, P.near.id]);
+      expect(r.toursWithoutPlace).toEqual([]);
+    } finally {
+      await pool.query(`DELETE FROM operator_tour_places WHERE place_id = $1`, [P.near.id]);
+    }
+  });
+
   it('у компании без туров мест нет и строк нет', async () => {
     const { loadLandingPlaces } = await import('@/lib/operators/landing-places');
     const r = await loadLandingPlaces('c3100000-0000-4000-8000-0000000000ff');

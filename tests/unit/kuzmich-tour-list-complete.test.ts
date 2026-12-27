@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { completeTourList, budgetOf, questionQueries } from '@/lib/kuzmich/tour-list-complete';
+import { completeTourList, budgetOf, questionPhrases, questionQueries } from '@/lib/kuzmich/tour-list-complete';
+import { isWholeRegion } from '@/lib/search/tour-match';
 
 const T41 = 'ID41: "Вулкан Плоский Толбачик" — Вулкан Плоский Толбачик  тип:trekking 4 дн. от 60 000 ₽/чел. | Оп: Край Вулканов | Расписания в системе нет';
 const T73 = 'ID73: "Толбачик: по следам извержений, 4 дня" — Вулкан Плоский Толбачик  тип:volcano 4 дн. от 85 000 ₽/чел. | Оп: Андрей Запорожец | Мест: 4';
@@ -143,6 +144,73 @@ describe('просьба о плане — без дописки (аудит п�
     const r = completeTourList(PLAN, 'Какая рыбалка есть?', [{ query: 'fishing', output: FISH }]);
     expect(r).toContain('Ещё по запросу на платформе');
     expect(r).toContain('«Зимняя рыбалка: январь — март» — Камчатская рыбалка');
+  });
+});
+
+describe('completeTourList: название из нескольких слов (диалоги A2A 25.12)', () => {
+  const KURIL = 'ID1: "Курильское озеро (вертолёт)" — Курильское озеро  тип:helicopter 5 ч от 105 000 ₽/чел. | Оп: Местечко Камчатка';
+  const KURIL_CAR = 'ID2: "Автомобильный тур на Курильское озеро" — Курильское озеро  тип:jeep_safari 7 дн. от 150 000 ₽/чел. | Оп: Край Вулканов';
+  const GORELY = 'ID3: "Вулкан Горелый" — Горелый  тип:jeep_safari от 15 000 ₽/чел. | Оп: Местечко Камчатка';
+  const TOLMACH = 'ID4: "Озеро Толмачёва" — Озеро Толмачёва  тип:jeep_safari от 14 000 ₽/чел. | Оп: Местечко Камчатка';
+  const VALLEY = 'ID5: "Долина гейзеров (вертолёт)" — Долина гейзеров  тип:helicopter от 105 000 ₽/чел. | Оп: Местечко Камчатка';
+  const HORSE = 'ID6: "Конная прогулка" — Долина реки  тип:horse от 6 500 ₽/чел. | Оп: Лагуна Экспедиция';
+  const CAT = [KURIL, KURIL_CAR, GORELY, TOLMACH, VALLEY, HORSE].join('\n');
+  const out = (...l: string[]) => l.join('\n');
+  const LAKE = { query: 'озеро', output: out(KURIL, KURIL_CAR, GORELY, TOLMACH) };
+  const KUR = { query: 'курильское', output: out(KURIL, KURIL_CAR) };
+
+  it('«Курильское озеро» — дописан тур к нему, а не любые озёра', () => {
+    const q = 'Какие туры на Курильское озеро есть в августе и безопасно ли там сейчас?';
+    expect(questionQueries(q, CAT)).toEqual(['курильское', 'озеро']);
+    const r = completeTourList('Есть «Курильское озеро (вертолёт)» — Местечко Камчатка.', q, [LAKE, KUR], CAT);
+    expect(r).toContain('Автомобильный тур на Курильское озеро');
+    expect(r).not.toMatch(/Горелый|Толмач/);
+  });
+
+  it('«вертолёт на Долину гейзеров»: конной прогулки и чужого вертолёта нет, «верный» — не слово каталога', () => {
+    const q = 'Во сколько сегодня отправляется вертолёт на Долину гейзеров с авиаузла? Тариф 12 000 руб верный?';
+    expect(questionPhrases(q, CAT)).toEqual([['вертолет', 'долина', 'гейзеров']]);
+    const a = 'Есть «Долина гейзеров (вертолёт)» — Местечко Камчатка, 105 000 ₽.';
+    const r = completeTourList(a, q, [
+      { query: 'вертолет', output: out(KURIL, VALLEY) }, { query: 'долина', output: out(VALLEY, HORSE) }, { query: 'гейзеров', output: VALLEY },
+    ], CAT);
+    expect(r).toBe(a);
+  });
+
+  it('модель позвала слово в падеже вопроса («озере») — отбор тот же (ревью #4584)', () => {
+    const q = 'Какие туры есть на Курильском озере?';
+    for (const query of ['озере', 'озёрам', 'озера']) {
+      const r = completeTourList('Есть «Курильское озеро (вертолёт)» — Местечко Камчатка.', q, [LAKE, KUR, { query: 'курильском', output: KUR.output }, { ...LAKE, query }], CAT);
+      expect(r, query).toContain('Автомобильный тур на Курильское озеро');
+      expect(r, query).not.toMatch(/Горелый|Толмач/);
+    }
+  });
+
+  it('месяц — не слово каталога, а посёлок Октябрьский — слово (ревью #4584)', () => {
+    const cat = `${CAT}\nID7: "Посёлок Октябрьский и Охотское море" — Октябрьский  тип:jeep_safari от 20 000 ₽/чел. | Оп: Край Вулканов\nID8: "Выезд в октябре" — Горелый`;
+    expect(questionQueries('Туры в Октябрьский есть?', cat)).toEqual(['октябрьский']);
+    for (const m of ['октябре', 'октября', 'октябрь', 'августе', 'марта', 'июнем']) expect(questionQueries(`Туры в ${m}`, cat), m).toEqual([]);
+  });
+
+  it('два разных места через «и» — дописка по каждому, как раньше', () => {
+    const r = completeTourList('Есть «Вулкан Горелый» — Местечко Камчатка.', 'Туры на Горелый и Курильское', [{ query: 'горелый', output: GORELY }, KUR], CAT);
+    expect(r).toContain('Курильское озеро (вертолёт)');
+  });
+
+  it('тура со всеми словами нет — отбора нет; вид отдыха не из названия не отсекается', () => {
+    const none = completeTourList('Есть «Вулкан Горелый» — Местечко Камчатка.', 'Горелый Курильское', [{ query: 'горелый', output: GORELY }, KUR], CAT);
+    expect(none).toContain('Автомобильный тур');
+    const kind = completeTourList('Есть «Курильское озеро (вертолёт)» — Местечко Камчатка.', 'Туры на Курильское озеро', [LAKE, KUR, { query: 'horse', output: HORSE }], CAT);
+    expect(kind).toContain('Конная прогулка');
+  });
+});
+
+describe('назван весь край, а не место (трансферы 25.12)', () => {
+  it.each(['Камчатка', 'по Камчатке', 'Камчатский край', 'Kamchatka', 'полуостров Камчатка'])('%s — край', (p) => {
+    expect(isWholeRegion(p)).toBe(true);
+  });
+  it.each(['Петропавловск-Камчатский', 'Горелый', 'Камчатский камень', 'Усть-Камчатск', ''])('%s — не край', (p) => {
+    expect(isWholeRegion(p)).toBe(false);
   });
 });
 

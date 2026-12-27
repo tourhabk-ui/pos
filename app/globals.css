@@ -11,6 +11,22 @@
    Тёмные скалы + яркий лосось.
    ============================================= */
 
+/* Цвета рядов на графиках админки (26.12, PR-студия). Порядок закреплён: соседние
+   цвета проверены на различимость при дальтонизме отдельно на белой карточке и на
+   тёмной. Восьмого цвета нет: остальное складывается в --chart-other. Это
+   заливка столбцов и линий; текст на графиках — токены --text-*. */
+:root {
+  --chart-1: #257de0;
+  --chart-2: #f47230;
+  --chart-3: #00b894;
+  --chart-4: #f2a600;
+  --chart-5: #ee7fac;
+  --chart-6: #008a17;
+  --chart-7: #6a4ce2;
+  --chart-other: #6b7480;
+  --chart-none: #a9b1ba;
+}
+
 /* Второй селектор — скоуп-принудительная тёмная тема для отдельного блока
    (напр. мобильный Field OS дашборд): <div data-theme="dark"> переопределяет
    токены для своих потомков независимо от темы страницы. */
@@ -58,6 +74,15 @@
      #B91C1C — 6.47:1. Как --on-accent: тёмный в тёмной теме, белый в светлой. */
   --on-danger: #0D1117;
   --purple: #A855F7;       /* violet -- западная зона, акцент */
+  --chart-1: #338ced;
+  --chart-2: #e76624;
+  --chart-3: #00a888;
+  --chart-4: #d28e05;
+  --chart-5: #e24d8b;
+  --chart-6: #0aac23;
+  --chart-7: #9887ef;
+  --chart-other: #98a2ad;
+  --chart-none: #5e6773;
 
   --border: rgba(255,255,255,0.08);
   --border-strong: rgba(255,255,255,0.16);
@@ -1428,8 +1453,13 @@ button.fx-solid-on-photo:hover {
   overflow: hidden;
 }
 .landing-hero > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 40%; }
+/* Шапка без фото: тот же тёмный градиент шапки, что у --short, под белые H1 и
+   крошки. До 26.12 тёмный фон стоял только у --short (UX-ревью #4357 перенесло
+   его туда вместе с высотой), и обычная plain-шапка оставалась на светлом
+   --bg-hover (#EFEDE8) — белый текст на нём давал 1,17:1. */
 .landing-hero--plain {
   height: clamp(200px, 30vh, 260px);
+  background: linear-gradient(135deg, var(--header-bg), color-mix(in srgb, var(--ocean) 70%, var(--header-bg)));
 }
 /* UX-ревью #4357: низкая шапка без фото на новых страницах 14.12 — «Коротко» на первом экране телефона. */
 .landing-hero--plain.landing-hero--short {
@@ -1443,6 +1473,106 @@ button.fx-solid-on-photo:hover {
 .landing-h1 { font-family: var(--font-playfair), Georgia, serif; font-size: clamp(1.75rem, 6vw, 2.25rem); line-height: 1.15; font-weight: 700; color: #fff; margin: 0; text-wrap: balance; }
 .landing-hero-cap { font-size: 12px; line-height: 1.45; color: rgba(255,255,255,.8); margin: 8px 0 0; }
 .landing-hero-cap a { color: rgba(255,255,255,.92); }
+
+/* Шаблон посадочных (владелец 25.12, все 4 пункта): на широком экране обложка
+   не растягивается на всё окно — ширина контейнера 1160 px, скругление.
+   На телефоне и планшете — от края до края, как было. */
+@media (min-width: 1024px) {
+  .landing-hero {
+    max-width: 1160px;
+    margin-left: auto;
+    margin-right: auto;
+    border-radius: 1rem;
+  }
+  /* Заголовок и крошки — по левому краю текстовой колонки (поля контейнера). */
+  .landing-hero-inner { max-width: 1160px; padding-left: 24px; padding-right: 24px; }
+}
+@media (min-width: 1280px) {
+  .landing-hero-inner { padding-left: 32px; padding-right: 32px; }
+}
+/* Без оглавления статья и подвал остаются колонкой чтения 768 px по центру, как было. */
+.landing-aside-layout > .landing-article,
+.landing-aside-layout > :not(.landing-article) { margin-left: auto; margin-right: auto; }
+.landing-aside-layout > :not(.landing-article) { max-width: 48rem; }
+
+/* Боковое липкое оглавление на lg (только LandingPage, .landing-aside-layout).
+   Один <nav> в DOM: обёртки article и .landing-body становятся display: contents,
+   и оглавление само встаёт элементом сетки во вторую колонку на все строки. */
+@media (min-width: 1024px) {
+  .landing-aside-layout:has([data-landing-toc]) {
+    display: grid;
+    grid-template-columns: minmax(0, 48rem) minmax(0, 260px);
+    justify-content: start;
+    column-gap: 32px;
+  }
+  .landing-aside-layout:has([data-landing-toc]) > .landing-article,
+  .landing-aside-layout:has([data-landing-toc]) .landing-body {
+    display: contents;
+  }
+  /* Всё, кроме оглавления, — в текстовую колонку: и дети обёрток, ставших
+     display: contents (свой блок afterLead рядом с оглавлением, вложенные
+     .landing-body компактной вёрстки). Только дети таких обёрток: внутренние
+     сетки (карточки туров) не трогаем. */
+  .landing-aside-layout:has([data-landing-toc]) > .landing-article > *:not([data-landing-toc]),
+  .landing-aside-layout:has([data-landing-toc]) .landing-article .landing-body > *:not([data-landing-toc]),
+  .landing-aside-layout:has([data-landing-toc]) .landing-body > div:has([data-landing-toc]) > *:not([data-landing-toc]),
+  .landing-aside-layout:has([data-landing-toc]) > :not(.landing-article) {
+    grid-column: 1;
+    min-width: 0;
+  }
+  /* Обёртка оглавления из LandingBody (и свой блок afterLead рядом с ним). */
+  .landing-aside-layout:has([data-landing-toc]) .landing-body > div:has([data-landing-toc]) {
+    display: contents;
+  }
+  .landing-aside-layout .landing-body [data-landing-toc] {
+    grid-column: 2;
+    /* 1 / -1 кончается на явном крае сетки (первой строке), и высокое
+       оглавление растягивало бы первую строку; span уходит за последнюю строку. */
+    grid-row: 1 / span 400;
+    position: sticky;
+    top: 5rem;
+    align-self: start;
+    margin: 0;
+    max-height: calc(100vh - 6rem);
+    overflow-y: auto;
+  }
+  /* Отступ space-y-6 между article и .landing-body пропадал вместе с их
+     коробкой (display: contents): вернуть его первому блоку каждой .landing-body. */
+  .landing-aside-layout:has([data-landing-toc]) .landing-article > .landing-body > :first-child:not([data-landing-toc]),
+  .landing-aside-layout:has([data-landing-toc]) .landing-article > .landing-body > :first-child:not(:has(> [data-landing-toc])) {
+    margin-top: 1.5rem;
+  }
+  .landing-aside-layout:has([data-landing-toc]) .landing-article > .landing-body > [data-landing-toc]:first-child + *,
+  .landing-aside-layout:has([data-landing-toc]) .landing-article > .landing-body > div:first-child:has(> [data-landing-toc]) + * {
+    margin-top: 1.5rem;
+  }
+  /* Свой блок afterLead стоит в обёртке перед оглавлением (!lead && afterLead). */
+  .landing-aside-layout:has([data-landing-toc]) .landing-article > .landing-body > div:first-child:has(> [data-landing-toc]) > :first-child:not([data-landing-toc]) {
+    margin-top: 1.5rem;
+  }
+  /* Вложенные .landing-body компактной вёрстки тоже без коробки: вернуть
+     отступ space-y-4 (1rem) перед их первым блоком. */
+  .landing-aside-layout:has([data-landing-toc]) .landing-body .landing-body > :first-child {
+    margin-top: 1rem;
+  }
+  /* Длинные пункты оглавления в колонке ~260 px переносятся, а не вылезают. */
+  .landing-aside-layout .landing-body [data-landing-toc] .landing-toc-link {
+    display: flex;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    padding-top: 4px;
+    padding-bottom: 4px;
+  }
+  .landing-aside-layout .landing-article[data-compact] .landing-toc--chips li { max-width: 100%; }
+  .landing-aside-layout .landing-article[data-compact] .landing-toc--chips .landing-toc-link {
+    white-space: normal;
+    border-radius: 1rem;
+  }
+  /* Лента чипов компактной вёрстки в боковой колонке — столбиком. */
+  .landing-aside-layout:has([data-landing-toc]) > :not(.landing-article) { margin-left: 0; margin-right: 0; }
+  .landing-aside-layout .landing-article[data-compact] .landing-toc--chips ol { flex-direction: column; align-items: flex-start; }
+}
 .landing-article { max-width: 48rem; }
 .landing-article .landing-p, .landing-article .landing-list { max-width: 65ch; }
 .landing-h2 { padding-top: 1rem; scroll-margin-top: 72px; text-wrap: balance; }
@@ -1610,11 +1740,16 @@ body.photo-lightbox-open [data-consent-banner] {
 .footer-group-summary { list-style: none; cursor: pointer; }
 .footer-group-summary::-webkit-details-marker { display: none; }
 .footer-group-summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.footer-shortcuts { display: flex; gap: 8px; margin-top: 16px; }
+.footer-shortcuts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 16px; }
 .footer-shortcut {
   display: flex; flex: 1 1 0; align-items: center; justify-content: center; text-align: center;
-  min-height: 44px; padding: 6px 8px; border: 1px solid var(--ocean); border-radius: 12px;
+  min-height: 44px; padding: 6px 4px; border: 1px solid var(--ocean); border-radius: 12px;
   color: var(--ocean); font-size: 13px; font-weight: 600; line-height: 1.2;
+}
+/* 320 px: три кнопки в ряд распирали подвал, и страница ездила вбок на 29 px (25.12). */
+@media (max-width: 359px) {
+  .footer-shortcuts { gap: 4px; }
+  .footer-shortcut { padding: 6px 2px; font-size: 12px; }
 }
 @media (max-width: 767px) {
   .footer-grid { row-gap: 0; }
@@ -1646,4 +1781,25 @@ body.photo-lightbox-open [data-consent-banner] {
     color: var(--text-muted);
   }
   .footer-group::details-content { content-visibility: visible; display: block; height: auto; }
+}
+
+/* /map v2 PR 2 (живая проверка PR 1, 1440 px): на sm+ куки-плашка стоит fixed
+   снизу и накрывала ряд «Памятники» в списке мест под картой. Пока плашка на
+   странице, под списком есть запас, чтобы последнюю группу можно было
+   прокрутить выше неё. Сама плашка и другие страницы не меняются. */
+@media (min-width: 640px) {
+  body:has([data-consent-banner]) [data-map-places-index] {
+    padding-bottom: 11rem;
+  }
+}
+
+/* /map v2 PR 2: подсветка маркера запасной Leaflet-карты при наведении на
+   карточку места в левой панели (десктоп). */
+.kh-marker-hover {
+  filter: drop-shadow(0 0 3px #0B6478) drop-shadow(0 0 6px #0B6478);
+  z-index: 3000 !important;
+}
+
+#map-places-index {
+  scroll-margin-top: 124px;
 }

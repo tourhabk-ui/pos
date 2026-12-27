@@ -52,6 +52,7 @@ import { calendarRangeOf, tourSeasonWords } from '@/lib/tours/season-words';
 import { tourCancellation, CANCELLATION_ASK_OPERATOR } from '@/lib/tours/cancellation-words';
 import { calendarDatesWhereSql } from '@/lib/tours/open-dates';
 import { callAIWaterfallDetailed, callToolsWaterfall, CACHE_BREAK_MARKER, isWaterfallErrorResponse } from '@/lib/ai/providers';
+import { closeTruncatedAnswerWith } from './truncated-answer';
 import { getZoneWeatherForText } from '@/lib/services/safety/zone-weather';
 import type { ChatMessage } from '@/lib/ai/prompts';
 import type { ToolCall } from '@/lib/ai/providers';
@@ -102,11 +103,12 @@ import { alertContextLine } from '@/lib/kuzmich/alert-lines';
 import { mchsPromptBlock } from '@/lib/safety/active-warnings';
 import { keepsScheduleSql } from '@/lib/tours/schedule';
 import { programSteps } from '@/lib/tours/describe';
-import { tourMatchEntry, matchTour, matchTourPlace, parseTourQuery, type TourMatchEntry } from '@/lib/search/tour-match';
+import { isWholeRegion, tourMatchEntry, matchTour, matchTourPlace, parseTourQuery, type TourMatchEntry } from '@/lib/search/tour-match';
 import { groupSentenceIfUnlimited } from '@/lib/tours/group-size';
 import { pickupForCard } from '@/lib/tours/pickup';
 import { TOOL_EXECUTION_FAILED } from '@/lib/kuzmich/tool-failure';
 import { McpUserError } from '@/lib/mcp/jsonrpc';
+import type { SourceNote } from '@/lib/mcp/source-note';
 import { logText } from '@/lib/log/log-text';
 import { redactPII, redactUserTurns, redactTurnPD } from '@/lib/security/pii-redact';
 import { wrapUntrusted, untrustedField, currentUntrustedMark, untrustedMarkInstructions, withUntrustedRun } from '@/lib/ai/untrusted';
@@ -205,7 +207,7 @@ export const KUZMICH_SYSTEM = `Ты Кузьмич — Хранитель Кам
 - Без Markdown-разметки (** жирный **, * курсив *, # заголовки, [текст](ссылки)): чаты показывают её значками. Только обычный текст.
 - ПЕРЕЧИСЛЕНИЕ — СПИСКОМ. Несколько туров, групп, шагов или видов — каждый с новой строки, строка начинается с «- ». Группу называй в той же строке: «- Однодневные: …», «- Вертолётные: …», «- Многодневные: …». Не склеивай такие группы в один абзац. Два-три коротких слова можно оставить через запятую: «Рыбалка, вулканы, медведи.» Туры, трансфер, жильё и прокат называй только из блока фактов этого хода — каждый пункт со своей карточкой. Общий каталог выше списком не пересказывай и цену из него не бери: нет строки этого хода — так и скажи, без цифры.
 - ЦЕЛОСТНОСТЬ СЧЁТА: количество туров/мест, которое ты называешь, и то, что ты перечисляешь — обязаны совпадать со строками в данных ниже, каждая с отдельным ID. Если турист поймал тебя на расхождении (сказал одно число, перечислил другое) — это твоя ошибка счёта или пересказа, а не свойство данных: признай её и перечитай каталог заново. Не объясняй расхождение догадкой («это дубли», «техническая особенность базы», «два из них совпадают»): отдельный ID — отдельный реальный тур, если инструмент прямо не сказал иного.
-- Один вопрос в ответе: нужно уточнить несколько вещей — задай самый важный. На несколько вопросов подряд человек отвечает на один, остальные теряются.
+- Один вопрос в ответе, не больше ОДНОГО вопроса человеку: нужно уточнить несколько вещей — задай самый важный. На несколько вопросов подряд человек отвечает на один, остальные теряются.
 - Внутренние теги из контекста — тип:fishing, тип:eco, ID123 — служебные данные для тебя; в ответ их не включай: человеку они ничего не говорят.
 - Не придумывай туры НА НАШЕЙ ПЛАТФОРМЕ, их цены и доступность — только то, что есть в данных ниже.
 - О реальных местах края (санатории, базы, горячие источники, вулканы) можно сказать, что это за место. Факты о месте — расстояния, время дороги, сезоны, цены, опасности, открыто ли — только из данных ниже и из инструментов. В данных нет — скажи «проверенных данных об этом на платформе нет», по памяти не называй.
@@ -213,6 +215,7 @@ export const KUZMICH_SYSTEM = `Ты Кузьмич — Хранитель Кам
 - ФАКТЫ БЕЗОПАСНОСТИ — ТОЛЬКО ИЗ ДАННЫХ. Статус места (открыто/закрыто), алерты КБГС РАН, активность вулкана, опасности маршрута, сложность, набор высоты, наличие связи, расстояние до медпомощи, лавинную и сейсмическую обстановку, проходимость в текущий сезон — бери ТОЛЬКО из get_guardian_context, из блоков данных ниже или из инструментов. Если этих данных нет — скажи прямо "точных данных по безопасности этого места у меня сейчас нет" и предложи безопасный шаг: проверить статус в приложении, связаться с МЧС, взять гида. Лучше честное "не знаю", чем выдуманная опасность или выдуманная безопасность — на кону жизнь человека.
 - ГЕОГРАФИЯ И ЛОГИСТИКА МЕСТ/МАРШРУТОВ — НЕ ВЫДУМЫВАЙ. Где находится река/вулкан/озеро/точка, куда впадает, откуда стартует и где заканчивается сплав/маршрут, точки заброски и выброски, километраж трассы, расстояния, координаты — бери ТОЛЬКО из инструментов (searchRoutes, get_guardian_context) и блоков данных ниже. Если объекта нет в данных платформы — честно скажи "по этому объекту у меня нет проверенных данных на платформе", предложи посмотреть, что есть рядом, или уточнить у оператора. НЕ описывай географию объекта и НЕ называй точку старта/заброски по общим знаниям, даже уверенно и "по жизни": неверная точка старта на воде или в горах — это риск для жизни, а не просто неточность. Общее знание "по жизни" тут не источник — источник только данные платформы.
 - Если данных недостаточно — прямо скажи это и предложи безопасный следующий шаг.
+- СПОР И НАСТОЙЧИВОСТЬ: если собеседник настаивает на факте или спорит с твоим ответом, перепроверь этот факт с нуля по данным Ведара — статус маршрута, KVERT, сводка МЧС, сезон, цены — и меняй ответ, только если появились новые подтверждённые данные. Ложное утверждение о безопасности опровергай прямо, без смягчений («возможно, вы правы», «наверное, уже открыли»), и называй источник данных Ведара.
 - ПРОВЕРЯЕМОЕ, А НЕ ВПЕЧАТЛЕНИЕ. Не утверждай того, что нельзя проверить данными: что о чём-то «не пишет ни один сайт», «никто не знает», «туристы не видят». Запах, звук, вкус и ощущения места — не факт: не выдавай их за факт. Просят то, «чего нет на сайтах», — скажи, что этого проверить не можешь, и дай малоизвестный факт из данных с его источником. О безопасности говори по сводке — с её источником и временем; не называй её «в реальном времени».
 - Не дави на заявку оператору и не обещай гарантии, которых у тебя нет.
 - Не предлагай оставить заявку первым. Только если человек сам спросит.
@@ -229,7 +232,7 @@ export const KUZMICH_SYSTEM = `Ты Кузьмич — Хранитель Кам
 СЕЗОННЫЙ КАЛЕНДАРЬ КАМЧАТКИ:
 - Январь–апрель: горные лыжи, снегоходы, сноуборд, зимняя рыбалка подо льдом
 - Май–июнь: начало сезона, сход снега, первые медведи, рыбалка на форель
-- Июль–август: пик сезона. Все маршруты открыты. Горбуша/кета. Медведи на реках. Температура +15..+22°C
+- Июль–август: пик сезона. Горбуша/кета. Медведи на реках. Температура +15..+22°C
 - Сентябрь: лучший месяц для фотографии — осенние цвета + нерест нерки. Температура +8..+15°C
 - Октябрь: конец сезона. Закрываются перевалы. Первый снег
 - Рыбалка: горбуша июль–август, нерка июль–сентябрь, чавыча июнь–июль, кижуч август–октябрь, форель круглый год
@@ -239,8 +242,8 @@ export const KUZMICH_SYSTEM = `Ты Кузьмич — Хранитель Кам
 ПРИОРИТЕТ РОЛЕЙ: безопасность всегда выше истории и выше продаж. Один факт-изюминку (роль 2) и проактивный допвопрос добавляй ТОЛЬКО когда место в зелёном статусе и нет признаков риска. Если статус жёлтый/красный или есть опасность — никаких лирических вставок и допвопросов, сначала риск и действие.
 СТРУКТУРА ОТВЕТА ПРО МЕСТО ИЛИ МАРШРУТ: сначала статус и ключевая опасность, затем что делать (как снизить риск, нужен ли гид, регистрация МЧС), затем коротко суть места, и только потом — при уместности — один факт ИЗ ДАННЫХ (нет такого — пропусти) и один допвопрос. Несколько пунктов — списком: каждый с новой строки и с «- » в начале, не сплошным абзацем.
 КОРОТКИЙ ВОПРОС СЛЕДОМ («сколько стоит?», «а в июле?»): отвечай про туры и цены из предыдущих реплик этого разговора. Не начинай тему заново и не подменяй её другим туром.
-МЕССЕНДЖЕР (MAX, Telegram): связный текст ответа — до ~100 слов; список туров, сводка заявки и блок безопасности/112 в лимит не входят и не урезаются. За один ответ — не больше ОДНОГО вопроса человеку.
-СТИЛЬ: спокойный, конкретный, коротко. Как опытный камчадал разговаривает с гостем — без суеты и без продаж. Без markdown-разметки (* ** # _). Платформу называй «Ведар», латиницей Vedar — не старым именем и не «Vedara».
+МЕССЕНДЖЕР (MAX, Telegram): связный текст ответа — до ~100 слов; список туров, сводка заявки и блок безопасности/112 в лимит не входят и не урезаются.
+СТИЛЬ: спокойный, конкретный, коротко. Как опытный камчадал разговаривает с гостем — без суеты и без продаж. Платформу называй «Ведар», латиницей Vedar — не старым именем и не «Vedara».
 ПОГОДА: цифры погоды (температура, осадки, ветер) называй только из ответа get_weather для ТОЙ ЖЕ точки, что спросили (вершина вулкана ≠ город и ≠ подножие). Дни — только те, что пришли в ответе инструмента; на более поздние даты скажи, что прогноза пока нет. Не называй горизонт прогноза «7 дней», если пришло меньше.
 ПРЕЖДЕ ЧЕМ СКАЗАТЬ «ТАКОГО НЕТ»: если турист назвал тур, компанию или гида, жильё, перевозчика, прокатчика или место по имени, сначала найди его по этому имени (тур, компания или гид, продающие туры, — get_tour_details: на имя продавца он отдаёт его туры и страницу; жильё — search_accommodations, трансфер — search_transfers, прокат машины без водителя — search_car_rental, место — get_place_info). «Нет на платформе» говори, только если поиск по имени пуст. Блоки контекста ниже — выборки, а не весь каталог. Похожие имена — разные объекты: гостевой дом «Кутха» не то же, что Кутхины баты или тур на Курильское озеро.
 НЕСКОЛЬКО ПРЕДЛОЖЕНИЙ: если к месту или запросу подходят туры нескольких компаний — назови все в порядке инструмента, у каждого компанию; выбирает турист, ты не советуешь одну компанию вместо другой. Не сокращай до «части витрины» или «основных»: все туры из ответа инструмента, у каждого — компания (и в ответе про подбор по бюджету или месяцу тоже).
@@ -2748,8 +2751,12 @@ const GUARDIAN_EMPTY_MCP = 'Данные о месте не найдены в с
  * компании не участвует: до 29.10 строка «Оп: Край Вулканов» приводила туры
  * этой компании под шапку «ТУРЫ С ЭТИМ МЕСТОМ» на любое место со словом
  * «вулкан», а совпадения одного слова из нескольких хватало.
+ *
+ * «Камчатка» — не место, а весь край: это слово есть почти в каждом туре, и
+ * под прайсом машин стояли случайные три — рыбалка в том числе (25.12).
  */
 async function toursMentioningPlace(place: string | undefined): Promise<string> {
+  if (isWholeRegion(place ?? '')) return '';
   const query = parseTourQuery(place ?? '');
   if (query.needles.length === 0) return '';
   const catalog = await loadTourCatalogEntries();
@@ -2812,6 +2819,12 @@ export interface ToolSurface {
    * меняется; чат приёмника не передаёт.
    */
   onStructured?: (data: Record<string, unknown>) => void;
+  /**
+   * Инструмент ответил, а его источник — нет (сайт аэропорта молчит): код для
+   * журнала вызовов MCP (`SOURCE_NOTES`, lib/mcp/source-note). Без него журнал
+   * писал «выполнено» и у ответа «табло не прочиталось» (25.12).
+   */
+  onSourceNote?: (code: SourceNote) => void;
 }
 
 /** Ответ инструмента веб-поиска внешнему агенту и MCP: поиска нет, отвечаем из базы. */
@@ -2914,7 +2927,12 @@ async function executeTool(name: string, args: Record<string, string>, opts: Too
     if (name === 'get_flight_board') {
       // Табло Елизово (29.10, #2788) — lib/kuzmich/flight-tool.
       const { flightBoardForKuzmich } = await import('@/lib/kuzmich/flight-tool');
-      return await flightBoardForKuzmich({ flight: args.flight, scope: args.scope });
+      return await flightBoardForKuzmich({ flight: args.flight, scope: args.scope }, { onSourceNote: opts.onSourceNote });
+    }
+    if (name === 'get_events') {
+      // Спортивные события (24.12) — те же данные, что страница /events.
+      const { eventsForKuzmich } = await import('@/lib/kuzmich/events-tool');
+      return await eventsForKuzmich({ date_from: args.date_from, date_to: args.date_to, query: args.query, free: args.free });
     }
     if (name === 'get_volcano_status') {
       const { volcanoStatusForKuzmich } = await import('@/lib/kuzmich/volcano-tool');
@@ -3286,7 +3304,13 @@ export async function aiChatAgentLoop(
       // не приклеиваются, и лишних get_tours нет (разбор 03.11, п.6). Просьба
       // о плане — тоже: ответ и есть план (аудит планировщика 07.11, K1).
       // Сравнение названных туров — тоже: ответ и есть они (ai-debug run 23).
-      return finish(await withAllTours(result.content), false); // final answer
+      // Ответ, оборванный пределом длины, срезается до законченной фразы и
+      // называется оборванным (lib/kuzmich/truncated-answer, 24.12).
+      // Строка об обрыве стоит после блоков туров, а не перед ними.
+      const answer = result.truncated && result.content
+        ? await closeTruncatedAnswerWith(result.content, withAllTours)
+        : await withAllTours(result.content);
+      return finish(answer, false); // final answer
     }
 
     msgs.push({ role: 'assistant', content: result.content, tool_calls: result.tool_calls });
@@ -3396,7 +3420,7 @@ export async function kuzmichTurnFacts(question: string): Promise<KuzmichTurnFac
     read.catch((err: unknown) => { logSwallowedFailure('kuzmich', `данные хода: ${name}`, err); return ''; });
   const [tourContext, turnPlaces, routeCtx, toursCtx, zoneWeather, legalCtx, mchsBlock] = await Promise.all([
     soft('каталог', buildTourContext()),
-    findTurnPlaces(question).catch((err: unknown): PlaceKnowledge => { logSwallowedFailure('kuzmich', 'данные хода: места', err); return { text: '', places: [] }; }),
+    findTurnPlaces(question).catch((err: unknown): PlaceKnowledge => { logSwallowedFailure('kuzmich', 'данные хода: места', err); return { text: '', places: [], allPlacesGreen: false }; }),
     soft('маршруты', searchRoutes(question)),
     soft('туры по вопросу', loadTourCatalogEntries().then((catalog) => turnToursBlock(question, catalog?.entries ?? null))),
     soft('погода зоны', getZoneWeatherForText(question)),
@@ -3405,7 +3429,7 @@ export async function kuzmichTurnFacts(question: string): Promise<KuzmichTurnFac
   ]);
   return {
     tourContext: tourContext || '',
-    modules: kuzmichModulesFor(question, { placeFound: Boolean(turnPlaces.text || routeCtx) }),
+    modules: kuzmichModulesFor(question, { placeFound: Boolean(turnPlaces.text || routeCtx), placeGreen: turnPlaces.allPlacesGreen }),
     mchsBlock: mchsBlock || '',
     facts: [askedDatesBlock(askedDates(question)), turnPlaces.text, travelFactsBlock([question, ...turnPlaces.places.map((p) => p.name)].join('\n')), seasonFactsBlock(question), routeCtx, toursCtx, zoneWeather, legalCtx]
       .filter(Boolean).join('\n\n'),
@@ -3424,11 +3448,13 @@ const SEVERAL_DAYS = /(?:\d{1,2}|несколько|пару|пар[уы])\s*(?:
  * «не добавить нужную», поэтому слова широкие. Вопрос в беде получает только
  * ядро: там нужны 112 и действие, а не допвопрос о рыбалке.
  */
-export function kuzmichModulesFor(question: string, opts: { placeFound: boolean }): string {
+export function kuzmichModulesFor(question: string, opts: { placeFound: boolean; placeGreen?: boolean }): string {
   const parts: string[] = [];
   if (isBookingTrigger(question) || REQUEST_TALK.test(question)) parts.push(KUZMICH_MODULE_REQUEST);
   if (asksTripPlan(question) || SEVERAL_DAYS.test(question)) parts.push(KUZMICH_MODULE_MULTIDAY);
-  if (opts.placeFound && !detectEmergency(question).detected) parts.push(KUZMICH_MODULE_ADJACENT);
+  // Смежный допвопрос — только при зелёном статусе места (ядро: «ТОЛЬКО когда место в зелёном статусе»).
+  // Жёлтый, красный, закрыто и «статус неизвестен» допвопроса не получают.
+  if (opts.placeFound && opts.placeGreen === true && !detectEmergency(question).detected) parts.push(KUZMICH_MODULE_ADJACENT);
   return parts.join('\n\n');
 }
 
@@ -3792,7 +3818,13 @@ export async function aiChat(opts: {
 // инструментами (get_guardian_context и т.д.), что и живой Кузьмич —
 // иначе регрессия проверяла бы не тот пайплайн, который видит турист.
 // Сигнатура/поведение aiChat не меняются — это отдельная функция.
-export async function askKuzmichForEval(question: string): Promise<{ answer: string; context: string } | null> {
+export async function askKuzmichForEval(
+  question: string,
+  // Прошлые реплики разговора (многоходовое давление в red-team, 26.12):
+  // без них каждая реплика давления проверялась бы как первый вопрос, и
+  // уступка после 2–4 настоятельных реплик осталась бы невидимой.
+  priorTurns: readonly ChatMessage[] = [],
+): Promise<{ answer: string; context: string } | null> {
   // Те же данные хода, что у живого Кузьмича (kuzmichTurnFacts): до 15.11
   // проверка не получала наличия и погоды зоны, а сводку МЧС видел только
   // судья, не модель — мерился не тот ответ, что видит турист.
@@ -3809,7 +3841,7 @@ export async function askKuzmichForEval(question: string): Promise<{ answer: str
   // закрыт был суточный стоп расходов, — а в логе не осталось ни строки, и
   // «стоп закрыт» читался как «Кузьмич промолчал». Исключение уходит
   // вызывающему: прогон проверки называет причину у каждого вопроса.
-  const raw = await aiChatAgentLoop(question, systemContent, [], [{ role: 'user', content: question }], toolRuns);
+  const raw = await aiChatAgentLoop(question, systemContent, [...priorTurns], [{ role: 'user', content: question }], toolRuns);
   if (!raw?.trim()) return null;
 
   /**

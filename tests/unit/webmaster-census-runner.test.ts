@@ -110,7 +110,7 @@ describe('censusDigest: сводка для публичного журнала'
     expect(text).toContain('Сайт: https://vedarai.ru/ (права подтверждены); всего сайтов в аккаунте 2.');
     expect(text).toContain('- в поиске: 140');
     expect(text).toContain('- исключено: 900');
-    expect(text).toContain('- LOW_QUALITY: 1 — https://vedarai.ru/x');
+    expect(text).toContain('- LOW_QUALITY: 1 — /x');
     // Порядок — по показам; разделитель таблицы в запросе не ломает строку.
     expect(text.indexOf('| ведар | 30 | 20 | 1 | 1 |')).toBeGreaterThan(-1);
     expect(text.indexOf('| туры / камчатка | 12 | 1 | 18.3 | — |')).toBeGreaterThan(text.indexOf('| ведар |'));
@@ -166,6 +166,8 @@ describe('censusDigest: сводка для публичного журнала'
     };
     expect(censusOutcome(base)).toEqual({ level: 'warning', message: 'не прочитались разделы: 3 из 4' });
     expect(censusOutcome({ ...base, queries: { ok: false, error: 'HTTP 500' } }).level).toBe('error');
+    const notLoaded = { ok: false as const, error: 'HTTP 404 (HOST_NOT_LOADED) на /x' };
+    expect(censusOutcome({ ...base, summary: notLoaded, queries: notLoaded, in_search: notLoaded, excluded: notLoaded }).level).toBe('warning');
     expect(censusDigest(base, { topQueries: 5, examples: 2 }).join('\n')).toContain('### Сводка\n**Не прочиталась** — HTTP 500.');
   });
 });
@@ -174,7 +176,7 @@ describe('workflow переписи', () => {
   const FILE = '.github/workflows/webmaster-census.yml';
   const src = readFileSync(FILE, 'utf8');
   const wf = load(src) as {
-    on: { push: { paths: string[] } };
+    on: { push: { paths: string[] }; schedule: Array<{ cron: string }> };
     permissions: Record<string, string>;
     jobs: { census: { steps: Array<{ name?: string; env?: Record<string, string>; run?: string }> } };
   };
@@ -209,6 +211,12 @@ describe('workflow переписи', () => {
     }
     expect(probe('secrets.YANDEX_WEBMASTER_TOKEN')).toEqual([]);
     expect(probe('github.token')).toEqual([]);
+  });
+
+  it('идёт раз в неделю и несёт секрет для записи в журнал замеров', () => {
+    expect(wf.on.schedule).toHaveLength(1);
+    expect(wf.on.schedule[0].cron).toMatch(/^\d+ \d+ \* \* [0-6]$/);
+    expect(step.env?.CRON_SECRET).toBe('${{ secrets.CRON_SECRET }}');
   });
 
   it('маркер существует и запускает workflow; скрипт читает его', () => {

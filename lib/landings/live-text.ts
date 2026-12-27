@@ -9,11 +9,14 @@
  *   {{tour_season:<slug>}}      — «1 июля — 30 сентября» из карточки тура
  *   {{top_kinds:5}}             — пять самых частых видов, через запятую
  *   {{tours_kind:volcano}}      — сколько туров этого вида (activity_type)
+ *   {{day_price:geysers}}      — предложение о цене однодневных туров темы, за человека
  * Слово после «|» — форма для одного («тур»); склонение — pluralRu.
  * База не ответила — вместо числа «—», а не выдуманное значение.
  */
 import { ACTIVITY_LABELS } from '@/lib/tours/labels';
 import { tourRunsInMonth } from '@/lib/landings/tours';
+import { matchesTopic } from '@/lib/seo/query-landings-data';
+import type { LandingTopic } from '@/lib/seo/query-landings';
 
 export interface LiveTourRow {
   slug: string | null;
@@ -22,6 +25,10 @@ export interface LiveTourRow {
   season_end?: string | null;
   next_open_date?: string | null;
   base_price?: string | null;
+  title?: string;
+  location_name?: string | null;
+  price_unit?: string | null;
+  duration_hours?: string | null;
 }
 
 const FORMS: Record<string, [string, string, string]> = {
@@ -37,6 +44,27 @@ export function pluralRu(n: number, one: string): string {
   if (b === 1) return f[0];
   if (b >= 2 && b <= 4) return f[1];
   return f[2];
+}
+
+/** Темы, у которых текст называет цену однодневного тура. */
+const DAY_PRICE_TOPICS: ReadonlySet<string> = new Set<LandingTopic>(['geysers']);
+
+/**
+ * Цена однодневных туров темы — целым предложением: «от» и «до» берутся из
+ * карточек, где цена записана за человека. База не ответила или таких туров
+ * нет — не число, а куда смотреть (§4.0). Многодневные не идут: у них цена
+ * другой программы, и вертолёт в неё может не входить.
+ */
+export function dayPriceSentence(rows: readonly LiveTourRow[] | null, topic: string): string {
+  const prices = (rows ?? []).filter((r) => {
+    const h = Number(r.duration_hours);
+    return h > 0 && h <= 24 && r.price_unit === 'per_person' && Number(r.base_price) > 0
+      && matchesTopic({ activity_type: r.activity_type ?? null, title: r.title ?? '', location_name: r.location_name ?? null }, topic as LandingTopic);
+  }).map((r) => Math.round(Number(r.base_price)));
+  if (prices.length === 0) return 'Цены смотрите в карточках туров.';
+  const rub = (n: number) => n.toLocaleString('ru-RU');
+  const min = Math.min(...prices); const max = Math.max(...prices);
+  return `Однодневная экскурсия в каталоге Ведара сейчас стоит ${min === max ? rub(min) : `от ${rub(min)} до ${rub(max)}`} ₽ за человека.`;
 }
 
 const MONTHS_GEN = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
@@ -84,6 +112,7 @@ export function fillLiveText(text: string, rows: readonly LiveTourRow[] | null, 
         const n = t ? Number(t.base_price) : NaN;
         return Number.isFinite(n) && n > 0 ? `${Math.round(n).toLocaleString('ru-RU')} ₽` : 'смотрите в витрине выше';
       }
+      case 'day_price': return DAY_PRICE_TOPICS.has(arg ?? '') ? dayPriceSentence(rows, arg!) : all;
       case 'top_kinds': {
         if (!kinds) return '—';
         const n = Number(arg) || 5;

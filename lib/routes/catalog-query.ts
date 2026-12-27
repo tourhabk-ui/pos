@@ -35,13 +35,8 @@ import { stripFillerLead } from '@/lib/text/filler-lead';
 import { arkUrlSlugSql } from '@/lib/routes/url-slug';
 import { PLACE_TYPE_PARAM } from '@/lib/routes/place-type-param';
 import { publicSourceUrl } from '@/lib/text/source-attribution';
-import {
-  routeHasToursSql,
-  routeTourPriceFromSql,
-  routeTourPriceLateralSql,
-  routeTourPriceOf,
-  type RouteTourPrice,
-} from '@/lib/routes/route-tour-price';
+import { routeHasToursSql, routeTourPriceFromSql, routeTourPriceLateralSql } from '@/lib/routes/route-tour-price-sql';
+import { routeTourPriceOf, type RouteTourPrice } from '@/lib/routes/route-tour-price';
 import { shownDifficultyCode, DIFFICULTY_FILTER_SPELLINGS, DIFFICULTY_SCALE } from '@/lib/routes/difficulty-scale';
 
 /**
@@ -716,7 +711,6 @@ export async function queryCatalog(filters: CatalogFilters, internal: CatalogInt
          tp.price_from                  AS tour_price_from,
          tp.tours                       AS priced_tours,
          tp.all_tours                   AS route_tour_count,
-         tp.any_price_from              AS route_min_tour_price,
          COALESCE(ark.payload->'season', to_jsonb(krl.season)) AS season,
          ${routeDifficultySql('ark')} AS difficulty,
          ark.payload->'duration_days'   AS duration_days,
@@ -833,11 +827,8 @@ export async function queryCatalog(filters: CatalogFilters, internal: CatalogInt
       tourCount:    ((r.kind as string | null) ?? 'place') === 'route'
         ? (r.route_tour_count != null ? Number(r.route_tour_count) : 0)
         : null,
-      minTourPrice: ((r.kind as string | null) ?? 'place') === 'route'
-        ? (r.route_min_tour_price != null && Number.isFinite(Number(r.route_min_tour_price)) && Number(r.route_min_tour_price) > 0
-            ? Number(r.route_min_tour_price)
-            : null)
-        : null,
+      // Плашка «от N ₽» единицы не называет — цена только за человека (25.12).
+      minTourPrice: routeTourPriceOf(r.tour_price_from, r.priced_tours)?.priceFrom ?? null,
       season:      (r.season as string | null) ?? null,
       // «Лёгкий» при 37–45 км из импорта паспортов — не показываем (12.12).
       difficulty:   shownDifficultyCode(r.difficulty, positiveOrNull(r.route_distance_km), positiveOrNull(r.route_elevation_gain_m)),

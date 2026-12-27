@@ -514,6 +514,13 @@ const nextConfig = {
       // портал: /booking ведёт на страницу заявок операторам, а не на оплату.
       { source: '/en',                 destination: '/en/kamchatka-tours',             permanent: true },
       { source: '/booking',            destination: '/bronirovanie-turov-kamchatka',   permanent: true },
+      // /blog объединён с /articles (25.12, слово владельца «вариант 2»):
+      // статья про SOS переехала на /articles/sos-offline-guide, сам /blog —
+      // на оглавление /articles. Постоянные 308. Частное правило — выше
+      // общего. Остальные /blog/:slug (снятые с показа статьи, дайджесты)
+      // НЕ редиректятся: они отвечают 404, иначе был бы Soft 404 (Сыщик).
+      { source: '/blog/sos-offline-guide', destination: '/articles/sos-offline-guide', permanent: true },
+      { source: '/blog',                   destination: '/articles',                   permanent: true },
     ];
   },
 
@@ -654,7 +661,7 @@ const nextConfig = {
           // к уже стоявшему mc.yandex.ru добавлены yastatic.net, mc.yandex.com,
           // mc.webvisor.com / mc.webvisor.org и blob: во frame-src/child-src.
           // Региональные зоны не добавляем. img-src https: уже покрывает /watch/.
-          { key: 'Content-Security-Policy', value: `default-src 'self'; script-src 'self' 'unsafe-inline'${DEV_EVAL} https://api-maps.yandex.ru https://*.yandex.ru https://mc.yandex.ru https://mc.yandex.com https://yastatic.net https://telegram.org; style-src 'self' 'unsafe-inline' https://*.yandex.ru; frame-src 'self' blob: https://oauth.telegram.org https://web.telegram.org https://t.me https://mc.yandex.ru https://mc.yandex.com https://mc.webvisor.com https://mc.webvisor.org; img-src 'self' data: https: blob:; connect-src 'self' https://*.yandex.ru https://*.yandex.net https://mc.yandex.ru https://mc.yandex.com https://mc.yandex.md https://mc.webvisor.com https://mc.webvisor.org wss://mc.yandex.ru wss://mc.yandex.com wss://mc.webvisor.com wss://mc.webvisor.org https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://tile.opentopomap.org https://*.tile.opentopomap.org https://s3.twcstorage.ru https://web.telegram.org https://oauth.telegram.org; font-src 'self' data: https://*.yandex.ru; worker-src 'self' blob:; child-src 'self' blob: https://mc.yandex.ru https://mc.yandex.com https://mc.webvisor.com https://mc.webvisor.org; media-src 'self' https://s3.twcstorage.ru;` },
+          { key: 'Content-Security-Policy', value: `default-src 'self'; script-src 'self' 'unsafe-inline'${DEV_EVAL} https://api-maps.yandex.ru https://*.yandex.ru https://mc.yandex.ru https://mc.yandex.com https://yastatic.net https://telegram.org; style-src 'self' 'unsafe-inline' https://*.yandex.ru; frame-src 'self' blob: https://oauth.telegram.org https://web.telegram.org https://t.me https://mc.yandex.ru https://mc.yandex.com https://mc.webvisor.com https://mc.webvisor.org; img-src 'self' data: https: blob:; connect-src 'self' https://*.yandex.ru https://*.yandex.net https://mc.yandex.ru https://mc.yandex.com https://mc.yandex.md https://mc.webvisor.com https://mc.webvisor.org wss://mc.yandex.ru wss://mc.yandex.com wss://mc.webvisor.com wss://mc.webvisor.org https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://tile.opentopomap.org https://*.tile.opentopomap.org https://tiles.maps.eox.at https://s3.twcstorage.ru https://web.telegram.org https://oauth.telegram.org; font-src 'self' data: https://*.yandex.ru; worker-src 'self' blob:; child-src 'self' blob: https://mc.yandex.ru https://mc.yandex.com https://mc.webvisor.com https://mc.webvisor.org; media-src 'self' https://s3.twcstorage.ru;` },
           // worker-src (01.09): MapLibre GL поднимает воркеры из blob:-URL
           // собственного бандла. Без явного worker-src браузер берёт
           // default-src 'self' и запрещает blob: — воркера нет, тайлы не

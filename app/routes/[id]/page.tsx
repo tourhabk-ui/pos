@@ -14,6 +14,7 @@ import { stripFillerLead } from '@/lib/text/filler-lead';
 import { isUuid } from '@/lib/text/slugify';
 import { resolveToId, resolveMergedRoute } from '@/lib/routes/resolve-route-ref';
 import { routeClosure } from '@/lib/routes/closures';
+import { shownElevationGainM } from '@/lib/routes/elevation-gain-display';
 import { JsonLd } from '@/components/seo/JsonLd';
 import { webPageModifiedJsonLd } from '@/lib/seo/record-modified';
 import { routeAggregateOffer } from '@/lib/seo/route-offers';
@@ -259,10 +260,10 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   // хвоста заголовки страницы маршрута и места совпадали (аудит 01.10).
   // С 21.11 первым пробуется хвост с фактами записи (Сыщик: «{name}: маршрут
   // 14 км, набор…»); не влез или фактов нет — прежние хвосты.
-  const factsTail = routeTitleFactsTail(route);
+  const factsTail = routeTitleFactsTail({ ...route, elevationGainM: shownElevationGainM(route.elevationGainM) });
   // Разводка Ключевской и Вачкажца (владелец «добро» 11.12.2026): только
   // <title>; длина и набор Вачкажца — из записи маршрута.
-  const split = routeSplitTitle(route.slug ?? canonicalId, { distanceKm: route.distanceKm, elevationGainM: route.elevationGainM });
+  const split = routeSplitTitle(route.slug ?? canonicalId, { distanceKm: route.distanceKm, elevationGainM: shownElevationGainM(route.elevationGainM) });
   const title = split ?? search?.title ?? fitTitleRequired(route.title, factsTail ? [factsTail, ...ROUTE_TITLE_TAILS] : ROUTE_TITLE_TAILS);
   // Сниппет: сначала факты (км, набор, время, сложность, сезон, МЧС), потом
   // описание — пока помещается (lib/seo/place-meta, срез 02.10). Для места,
@@ -274,7 +275,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     distanceNote: route.distanceNote,
     durationHours: route.durationHours,
     durationDays: route.durationDays,
-    elevationGainM: route.elevationGainM,
+    elevationGainM: shownElevationGainM(route.elevationGainM),
     difficulty: route.difficulty,
     season: route.season,
     mchsRequired: route.mchsRequired,
@@ -524,14 +525,8 @@ export default async function RouteOrCategoryPage({ params }: Props) {
     // Цена — не здесь: AggregateOffer из туров карточки собирается ниже,
     // когда туры прочитаны (lib/seo/route-offers, 17.11). Прежде здесь стояла
     // цена из записи маршрута: числа нет на странице, источник не записан.
-    // Difficulty level
-    ...(route.difficulty ? {
-      accessibilityFeature: route.difficulty === 'easy'
-        ? ['lowPhysicalRequirements']
-        : route.difficulty === 'hard' || route.difficulty === 'extreme'
-          ? ['highPhysicalRequirements']
-          : ['moderatePhysicalRequirements'],
-    } : {}),
+    // accessibilityFeature не объявляется (25.12, §0): его выводили из
+    // сложности, а сложность не говорит о доступности для людей с ОВЗ.
     // Best months for visiting (availability window)
     ...(route.bestMonths && route.bestMonths.length > 0 ? {
       seasonalEvent: route.bestMonths.map((m) => {

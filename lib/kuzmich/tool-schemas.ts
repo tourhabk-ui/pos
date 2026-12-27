@@ -170,6 +170,16 @@ const getFlightBoardSchema = z.object({
   scope: looseString(20).optional(),
 });
 
+// ── get_events ───────────────────────────────────────────────────────────────
+// Спортивные события края (24.12): исполнитель — events-tool, данные — те же,
+// что у страницы /events (открытые данные sport41.ru).
+const getEventsSchema = z.object({
+  date_from: looseString(40).optional(),
+  date_to: looseString(40).optional(),
+  query: looseString(100).optional(),
+  free: looseString(20).optional(),
+});
+
 // ── make_trip_plan ──────────────────────────────────────────────────────────
 // План поездки по дням («Мой план 2.0», A-2). Оба поля необязательны:
 // без days — неделя, без interests — классика первой поездки.
@@ -453,6 +463,26 @@ export const TOOL_REGISTRY: Record<string, ToolSpec> = {
       },
     },
     schema: getFlightBoardSchema,
+  },
+  get_events: {
+    definition: {
+      type: 'function',
+      function: {
+        name: 'get_events',
+        description: 'Спортивные события Камчатки по дням: соревнования, массовые катания, лыжи, экскурсии по спорткомплексам — время, площадка, платно или бесплатно, ссылка на событие (открытые данные sport41.ru, те же, что на странице /events). Используй, когда спрашивают, что происходит, куда сходить или чем заняться в городе в такие-то дни. Концертов, выставок и ярмарок в этих данных нет — так и скажи, не придумывай.',
+        parameters: {
+          type: 'object',
+          properties: {
+            date_from: { type: 'string', description: 'Первый день, ГГГГ-ММ-ДД по Камчатке. «На выходных» — переведи в даты сам. Без date_to — только этот день. Пусто — с сегодняшнего.' },
+            date_to: { type: 'string', description: 'Последний день включительно, ГГГГ-ММ-ДД.' },
+            query: { type: 'string', description: 'Вид спорта, занятие или площадка словами человека. Пусто — все события.' },
+            free: { type: 'string', enum: ['true', 'false'], description: 'true — только события с бесплатным участием.' },
+          },
+          required: [],
+        },
+      },
+    },
+    schema: getEventsSchema,
   },
   search_accommodations: {
     definition: {

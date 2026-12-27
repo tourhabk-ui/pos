@@ -83,7 +83,7 @@ function SectionBlock({
 export function FishIndexIntro({ reviewedDate = kamchatkaDate(new Date()) }: { reviewedDate?: string } = {}) {
   const reviewed = formatRecordDate(reviewedDate);
   return (
-    <header className="mb-10">
+    <header className="mb-6">
       <p className="text-xs font-semibold text-[var(--accent)] uppercase tracking-widest mb-2">
         {FISH_KICKER}
       </p>
@@ -93,15 +93,11 @@ export function FishIndexIntro({ reviewedDate = kamchatkaDate(new Date()) }: { r
       >
         {FISH_PAGE_H1}
       </h1>
-      <p className="text-[var(--text-primary)] max-w-2xl leading-relaxed" data-lead-answer>
-        {linkedText(FISH_LEAD)}
-      </p>
-      <details className="fish-mini mt-2 max-w-2xl">
-        <summary>Чавыча — королевский лосось (king salmon)</summary>
-        <p className="text-[var(--text-primary)] leading-relaxed mt-1" data-king-salmon-answer>
-          {linkedText(FISH_KING_SALMON_ANSWER)}
+      <div className="landing-lead max-w-2xl" aria-label="Краткий ответ" data-landing-lead="">
+        <p className="text-[var(--text-primary)] leading-relaxed" data-lead-answer>
+          <strong>Коротко.</strong> {linkedText(FISH_LEAD)}
         </p>
-      </details>
+      </div>
       {reviewed && (
         <p className="text-xs text-[var(--text-secondary)] mt-3" data-record-modified="">
           {FISH_AUTHOR} · факты проверены{' '}
@@ -109,6 +105,22 @@ export function FishIndexIntro({ reviewedDate = kamchatkaDate(new Date()) }: { r
         </p>
       )}
     </header>
+  );
+}
+
+/**
+ * Справка «Чавыча — королевский лосось»: раньше стояла в шапке под лидом и
+ * отодвигала живой блок «На сегодня». По решению Эскиза (26.12.2026) вынесена
+ * ниже <FishToday />, прямо над <FishSpeciesRows />.
+ */
+export function FishKingSalmonNote() {
+  return (
+    <details className="fish-mini mt-4 max-w-2xl">
+      <summary>Чавыча — королевский лосось (king salmon)</summary>
+      <p className="text-[var(--text-primary)] leading-relaxed mt-1" data-king-salmon-answer>
+        {linkedText(FISH_KING_SALMON_ANSWER)}
+      </p>
+    </details>
   );
 }
 

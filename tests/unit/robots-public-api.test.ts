@@ -18,7 +18,7 @@ import { join } from 'node:path';
 vi.mock('next/headers', () => ({ headers: async () => new Headers({ 'user-agent': 'test' }) }));
 vi.mock('@/lib/db-pool', () => ({ pool: { query: vi.fn(async () => ({ rows: [] })) } }));
 
-const { default: robots } = await import('@/app/robots');
+const { default: robots } = await import('@/lib/seo/robots-txt');
 const { buildOpenApiDocument } = await import('@/lib/api/openapi');
 
 type Rule = { userAgent?: string | string[]; allow?: string | string[]; disallow?: string | string[] };

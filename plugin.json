@@ -1,0 +1,15 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "vedar",
+  "version": "2.10.3",
+  "description": "Live Kamchatka data for AI agents: MChS warnings, volcano status, winter roads, pass closures, routes, places and tours from local operators. Remote MCP server at https://vedarai.ru/api/mcp, no API key. Requests only: no instant booking and no payment through MCP; the traveller reviews and sends each request on the Vedar page",
+  "author": {
+    "name": "Vedar",
+    "email": "info@vedarai.ru",
+    "url": "https://vedarai.ru"
+  },
+  "homepage": "https://vedarai.ru/mcp",
+  "repository": "https://github.com/tourhabk-ui/pos",
+  "license": "AGPL-3.0",
+  "keywords": ["mcp", "kamchatka", "travel", "safety", "volcanoes", "a2a"]
+}
