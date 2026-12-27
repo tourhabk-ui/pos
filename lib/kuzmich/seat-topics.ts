@@ -32,30 +32,29 @@ const SEP_RU = '\\s*(?:,\\s*(?:(?:и|или|а\\s+также)\\s+)?|\\s(?:и|и�
 const SEP_EN = '\\s*(?:,\\s*(?:(?:and|or)\\s+)?|\\s(?:and|or)\\s+)(?:about\\s+)?';
 const SEP_ZH = '\\s*(?:[、，,]\\s*(?:和|及|以及|或)?|和|及|以及|或)\\s*';
 
-interface Words { seat: string; topic: string; sep: string; end: string; ask: string; bars: RegExp; neutral: string; adj: string }
+interface Words { seat: string; topic: string; sep: string; end: string; ask: string; bars: RegExp; neutral: string; adj: string; more: string; tail: string }
 
 const RU: Words = {
   seat: SEAT_RU, topic: TOPIC_RU, sep: SEP_RU, end: '(?=\\s*(?:[,.;!?)]|$|(?:и|или)\\s))', adj: '',
-  ask: `${L}(?:спроси(?:те|ть)?|спрашива(?:й|йте|ть|ют|ет)|узна(?:й|йте|ть|ют|ет)|провер(?:ить|ять|яют|яет)|посмотреть|смотреть|смотрят|увидеть|видеть|видели|искать|ищут|ищет|найти|показыва(?:ю|ет|ть)|рассказыва(?:ю|ет|ть)|расскажу|подскаж(?:у|ет))${R}\\s+(?:(?:у\\s+)?(?:меня|нас|мне|вам|Кузьмича)\\s+)?(?:(?:про|о|об)\\s+)?(?:(?:[а-яё-]+\\s+){0,2}${TOPIC_RU}${SEP_RU}){0,6}`,
+  ask: `${L}(?:спроси(?:те|ть)?|спрашива(?:й|йте|ть|ют|ет)|узна(?:й|йте|ть|ют|ет)|провер(?:ить|ять|яют|яет)|посмотреть|смотреть|смотрят|увидеть|видеть|(?<=чтобы\\s+[а-яё-]{1,20}\\s+)видели|искать|ищут|ищет|найти|показыва(?:ю|ет|ть)|рассказыва(?:ю|ет|ть)|расскажу|подскаж(?:у|ет))${R}\\s+(?:(?:у\\s+)?(?:меня|нас|мне|вам|Кузьмича)\\s+)?(?:(?:про|о|об)\\s+)?(?:(?:[а-яё-]+\\s+){0,2}${TOPIC_RU}${SEP_RU}){0,6}`,
   bars: new RegExp(`${L}(?:есть|име(?:ю|е)тся|остал|остаётся|остается|ещ[её]|пока|сейчас|уже|сегодня|завтра|послезавтра|свободн|открыт|много|мало|нет|успе|брониру|заброниру|тур(?:е|а|у|ом)?${R}|январ|феврал|март|апрел|ма[йяе]${R}|июн|июл|август|сентябр|октябр|ноябр|декабр|понедельник|вторник|сред[ауы]${R}|четверг|пятниц|суббот|воскресен|выходн|недел|дв(?:а|е|ух|умя)${R}|тр(?:и|[её]х)${R}|четыр|пят(?:ь|и)${R}|нескольк|подтвержд|гарантир|готов|наш[ёе]?л|проверил|в\\s+порядке|успева|точно|на\\s+месте|хвата|доступн)`, 'i'),
-  neutral: 'темы',
+  neutral: 'темы', more: '(?:\\s+(?:вулканов|дорог|маршрутов|МЧС|Камчатки))?', tail: '(?:\\s+(?:на|по)\\s+Камчатк[еи])?',
 };
 const EN: Words = {
   seat: SEAT_EN, topic: TOPIC_EN, sep: SEP_EN, end: '(?=\\s*(?:[,.;!?)]|$|(?:and|or)\\s))', adj: '(?:(?:live|current|local)\\s+)?',
-  ask: `\\b(?:ask(?:ing)?|check(?:ing)?|look(?:ing)?\\s+up|find|search|query|browse|compare|learn|(?<!\\bI\\s+(?:can\\s+)?)see)\\s+(?:(?:me|us|Kuzmich|Vedar)\\s+)?(?:(?:about|for)\\s+)?(?:(?:[a-z-]+\\s+){0,2}${TOPIC_EN}${SEP_EN}){0,6}(?:(?:live|current|local)\\s+)?`,
+  ask: `\\b(?:ask(?:ing)?|check(?:ing)?|look(?:ing)?\\s+up|find|search|query|browse|compare|learn|(?<=\\b(?:agents|assistants|people|travell?ers)\\s+(?:can\\s+)?)see)\\s+(?:(?:me|us|Kuzmich|Vedar)\\s+)?(?:(?:about|for)\\s+)?(?:(?:[a-z-]+\\s+){0,2}${TOPIC_EN}${SEP_EN}){0,6}(?:(?:live|current|local)\\s+)?`,
   bars: /\b(?:there|have|has|had|got|gets|still|left|remain\w*|now|currently|today|tonight|tomorrow|hurry|book|reserve|free|available|open|no|not|any|many|few|several|plenty|some|tour|trip|excursion|(?:mon|tues|wednes|thurs|fri|satur|sun)day|week(?:end)?|jan(?:uary)?|feb(?:ruary)?|march|april|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|one|two|three|four|five|six|seven|eight|nine|ten|a\s+couple|confirmed|guaranteed|ready|found|checked|waiting|enough)\b/i,
-  neutral: 'topics',
+  neutral: 'topics', more: '(?:\\s+(?:status|alerts|warnings|closures|updates|info))?', tail: '(?:\\s+(?:without\\s+scraping|in\\s+(?:Kamchatka|real\\s+time)|on\\s+vedarai\\.ru))?',
 };
 const ZH: Words = {
   seat: SEAT_ZH, topic: TOPIC_ZH, sep: SEP_ZH, end: '(?=\\s*(?:[、，,。；;！!？?）)]|$|和|及|以及|或|等))', adj: '',
   ask: `(?:查询|查看|询问|了解|咨询|问我|提供)(?:关于)?(?:${TOPIC_ZH}${SEP_ZH}){0,6}`,
   bars: /[有剩还只仅零一二两三四五六七八九十]|今天|明天|后天|现在|目前|月|号|周|星期|预订|报名|空位多/,
-  neutral: '信息',
+  neutral: '信息', more: '(?:状态|情况|信息)?', tail: '等?',
 };
 
 /** Название сведения, а не само сведение. */
 const MILD_RE = /^(?:(?:seat|tour|date|live)\s+){0,2}availability$|^наличи[а-яё]+\s+мест$/i;
-const STATED_RE = /\b(?:is|are|was|were|will\s+be)\b|都|均|已|确认/i;
 /** Число в предложении — уже утверждение; «A2A» и «MCP2» числом не считаются. */
 const NUMBER_RE = /(?<![a-zа-яё\d])\d/i;
 /** Название в кавычках — речь о туре, а не о возможностях. */
@@ -71,8 +70,11 @@ function neutralized(sentence: string, w: Words): string {
     if (!MILD_RE.test(found.slice(kept.length))) promising = true;
     return `${kept}${w.neutral}`;
   });
-  // Сказуемое после перечня — уже о самих местах: «tours, free seats and dates are ready».
-  if (said === sentence || w.bars.test(said) || STATED_RE.test(said.slice(said.lastIndexOf(w.neutral)))) return sentence;
+  if (said === sentence || w.bars.test(said)) return sentence;
+  // После слова о местах до конца предложения — только темы. Любое другое слово может говорить уже о самих местах:
+  // «tours, free seats and dates are ready», «… look limited», «… await you» (ревью PR #4734).
+  const only = new RegExp(`^(?:${w.sep}${w.adj}(?:${w.neutral}|${w.topic})${w.more}){0,8}${w.tail}\\s*[.!?。！？)）]*\\s*$`, 'i');
+  if (!only.test(said.slice(said.indexOf(w.neutral) + w.neutral.length))) return sentence;
   return !promising || new RegExp(`${w.ask}${w.neutral}`, 'i').test(said) ? said : sentence;
 }
 

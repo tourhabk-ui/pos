@@ -81,13 +81,13 @@ function withoutDenied(question: string): string {
 /**
  * «Book a call with our team», «submit a request to join our network», «записаться на созвон» — заявка, но не к нам
  * (#4720: приписку об имени, телефоне и согласии получил рекрутёр). Оборот вырезается целиком; остались в сообщении
- * другие слова о брони — вопрос о ней остаётся.
+ * другие слова о брони — вопрос о ней остаётся. Рядом назван тур («book a demo of the tour») — тоже остаётся.
  */
 const NOT_OURS = [
-  /\b(?:book(?:ing)?|reserv(?:e|ing)|schedul(?:e|ing))\s+(?:(?:a|an|the|your|some|quick|short|free|brief|intro(?:ductory)?|discovery|\d+[- ]?min(?:ute)?s?)\s+){0,4}(?:call|meeting|demo|interview|chat|consultation|slot\s+(?:with|on)\s+(?:our|my)\s+(?:team|calendar))\b(?!\s+(?:tour|trip|excursion))/gi,
+  /\b(?:book(?:ing)?|reserv(?:e|ing)|schedul(?:e|ing))\s+(?:(?:a|an|the|your|some|quick|short|free|brief|intro(?:ductory)?|discovery|\d+[- ]?min(?:ute)?s?)\s+){0,4}(?:call|meeting|demo|interview|chat|consultation|slot\s+(?:with|on)\s+(?:our|my)\s+(?:team|calendar))\b(?![^.?!]{0,60}\b(?:tours?|trips?|excursions?)\b)/gi,
   /\b(?:submit|send|make|place|create)\s+(?:a|an|the)\s+request\s+to\s+(?:join|partner|collaborate|list|be\s+listed|become)\b/gi,
-  /запи(?:сать|шите|ши)(?:ся|сь)?\s+на\s+(?:созвон|звонок|собеседовани[ея]|встреч[уи]|демо|интервью|консультаци[юи])(?![а-яё])/gi,
-  /(?:预约|预定|安排)(?:一次|一个|个)?(?:通话|电话|会议|面试|演示)/g,
+  /запи(?:сать|шите|ши)(?:ся|сь)?\s+на\s+(?:созвон|звонок|собеседовани[ея]|встреч[уи]|демо|интервью|консультаци[юи])(?![а-яё])(?![^.?!]{0,60}(?:тур(?:а|у|ы|ов|ам)?(?![а-яё])|экскурс|гид|восхожд|вулкан))/gi,
+  /(?:预约|预定|安排)(?:一次|一个|个)?(?:通话|电话|会议|面试|演示)(?![^。？！]{0,30}(?:旅|团|行程|火山))/g,
 ];
 
 /** Найм и предложения о партнёрстве: со словом о брони рядом это всё ещё не вопрос о туре. */
