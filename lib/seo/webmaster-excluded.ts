@@ -131,10 +131,12 @@ export async function notInSearch(get: Get, host: string, load: PageLoader, opts
   const found = new Set(inSearch.items.map((s) => new URL(s.url).href));
 
   const pages = new Map<string, string | null>();
+  const opens: string[] = [];
   for (const s of loaded.items) {
     const url = new URL(s.url).href;
     if (found.has(url)) continue;
     const ok = s.http_code !== undefined ? s.http_code >= 200 && s.http_code < 300 : (s.status ?? 'HTTP_2XX') === 'HTTP_2XX';
+    if (ok) opens.push(url);
     pages.set(url, ok ? null : `ответ роботу ${s.http_code ?? s.status}`);
   }
   const outside = new Set<string>();
@@ -178,7 +180,7 @@ export async function notInSearch(get: Get, host: string, load: PageLoader, opts
       opts.findLinks, load, cardPath,
     ),
     low_quality: [...pages].filter(([, reason]) => reason === 'LOW_QUALITY').map(([url]) => cardPath(url)).sort(),
-    unnamed: await unnamedCards([...pages].filter(([, reason]) => reason === null).map(([url]) => seen(url)), [...found].map(seen), load),
+    unnamed: await unnamedCards([...pages].filter(([, reason]) => reason === null).map(([url]) => seen(url)), [...found].map(seen), load, opens),
   } : {};
 
   return {

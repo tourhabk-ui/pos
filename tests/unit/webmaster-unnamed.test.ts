@@ -19,12 +19,14 @@ const loaded = [
   ...Object.keys(PAGES).map((p) => ({ url: S + p, http_code: 200, access_date: '2026-12-10T00:00:00.000+0300' })),
   { url: `${S}/routes/slomana`, http_code: 200 },
   { url: `${S}/routes?activity_type=x`, http_code: 200 },
+  { url: `${S}/routes/trekking`, http_code: 200 },
 ];
 const get = async (path: string) => {
   const list = (samples: unknown[]) => ({ count: samples.length, samples });
   if (path.includes('/indexing/')) return list(loaded);
-  if (path.includes('/in-search/')) return list([{ url: `${S}/routes/horoshij` }, { url: `${S}/places/ozero` }]);
-  return list([]);
+  if (path.includes('/in-search/')) return list([{ url: `${S}/routes/horoshij` }]);
+  // Место-тёзка исключено с названной причиной — тёзкой оно от этого быть не перестаёт.
+  return list([{ url: `${S}/places/ozero`, event: 'REMOVED_FROM_SEARCH', event_date: '2026-12-20', excluded_url_status: 'LOW_QUALITY' }]);
 };
 
 describe('карточки без названной причины', () => {
@@ -55,6 +57,7 @@ describe('карточки без названной причины', () => {
     expect(twinOf('/routes/reka', places)).toBeNull();
     expect(isCard(`${S}/routes/a?b=1`, 'routes')).toBe(false);
     expect(isCard(`${S}/routes/eco/x`, 'routes')).toBe(false);
+    for (const section of ['trekking', 'tour']) expect(isCard(`${S}/routes/${section}`, 'routes')).toBe(false);
     expect(overlap('два слова', 'два слова')).toBeNull();
   });
 });

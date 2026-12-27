@@ -9,6 +9,7 @@
  */
 import { stripTags } from '@/lib/html/text';
 import { decodeHtmlEntities } from '@/lib/html/entities';
+import { CATEGORY_PAGES } from '@/lib/routes/category-meta';
 import type { PageLoader } from '@/lib/seo/webmaster-excluded';
 
 const PARALLEL = 5;
@@ -49,11 +50,13 @@ export interface UnnamedKind { kind: Kind; excluded: GroupSummary; found: GroupS
 const GUESS = /скорее всего|судя по названию|вероятно|по всей видимости|возможно, (?:что|здесь|маршрут)|предположительно|как правило/gi;
 
 const pathOf = (url: string) => new URL(url).pathname;
-/** `/routes/<имя>`: ровно один сегмент после раздела, без параметров. */
+/** Страницы разделов с адресом той же формы: списки по виду активности и `/routes/tour`. */
+const SECTIONS: ReadonlySet<string> = new Set([...Object.keys(CATEGORY_PAGES), 'tour']);
+/** `/routes/<имя>`: ровно один сегмент после раздела, без параметров, не страница раздела. */
 export function isCard(url: string, kind: Kind): boolean {
   const u = new URL(url);
   const s = u.pathname.split('/').filter(Boolean);
-  return u.search === '' && s.length === 2 && s[0] === kind;
+  return u.search === '' && s.length === 2 && s[0] === kind && !(kind === 'routes' && SECTIONS.has(s[1]));
 }
 
 /** Текст самой карточки: содержимое `<main>`, без шапки и подвала. */
@@ -109,8 +112,10 @@ export function twinOf(path: string, places: ReadonlySet<string>): string | null
 
 export async function unnamedCards(
   unnamed: readonly UnnamedInput[], found: readonly UnnamedInput[], load: PageLoader,
+  /** Все открывающиеся адреса, и исключённые с причиной: место-тёзка бывает и среди них. */
+  known: readonly string[],
 ): Promise<UnnamedKind[]> {
-  const places = new Set([...unnamed, ...found].filter((p) => isCard(p.url, 'places')).map((p) => pathOf(p.url)));
+  const places = new Set([...unnamed.map((p) => p.url), ...found.map((p) => p.url), ...known].filter((u) => isCard(u, 'places')).map(pathOf));
   const texts = new Map<string, Promise<{ html: string; text: string } | null>>();
   const read = (url: string) => {
     const cached = texts.get(url);
