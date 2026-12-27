@@ -27,9 +27,11 @@ export interface TopicTour {
   price: string;
   /** Длительность, сезон или дата — уже словами. */
   facts: ReadonlyArray<string | null>;
+  /** Куда идёт тур, когда он не к самой странице, а к месту рядом. */
+  where?: string;
 }
 
-export function TopicTours({ id, heading, tours, orderNote, note, allHref, allLabel }: {
+export function TopicTours({ id, heading, tours, orderNote, note, allHref, allLabel, className = 'border-y border-[var(--border)] py-6' }: {
   /** Якорь блока и заголовка. */
   id: string;
   heading: string;
@@ -39,11 +41,13 @@ export function TopicTours({ id, heading, tours, orderNote, note, allHref, allLa
   note?: string;
   allHref: string;
   allLabel: string;
+  /** Линии и поля блока: в тексте — две линии, на карточке места — её рамка. */
+  className?: string;
 }) {
   if (tours.length === 0) return null;
   const headingId = `h-${id}`;
   return (
-    <section id={id} aria-labelledby={headingId} className="scroll-mt-24 border-y border-[var(--border)] py-6" data-topic-tours="">
+    <section id={id} aria-labelledby={headingId} className={`scroll-mt-24 ${className}`} data-topic-tours="">
       <h2 id={headingId} className="text-base font-semibold text-balance text-[var(--text-primary)]">{heading}</h2>
       {note && <p className="mt-1 text-sm leading-relaxed text-[var(--text-secondary)]" data-tours-note="">{note}</p>}
       <ul className="mt-3 divide-y divide-[var(--border)]">
@@ -71,6 +75,7 @@ export function TopicTours({ id, heading, tours, orderNote, note, allHref, allLa
                 >
                   {t.title}
                 </Link>
+                {t.where && <p className="mt-0.5 text-[var(--text-secondary)]" data-tour-where="">{t.where}</p>}
                 <p className="mt-0.5 text-[var(--text-secondary)]">{[t.price, ...facts].join(' · ')}</p>
                 <p className="mt-0.5 text-xs text-[var(--text-muted)]">
                   {t.cover ? 'Тур и фото: ' : 'Тур: '}

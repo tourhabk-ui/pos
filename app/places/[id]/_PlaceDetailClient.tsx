@@ -244,7 +244,7 @@ export function placeFirstFacts(place: Pick<PlaceData, 'id' | 'safety' | 'volcan
  * заголовок посадочной, тот же, что Article.headline; шаблонные «Вопросы и
  * ответы» тогда не рисуются: FAQPage один — из текста посадочной (Сыщик 21.11).
  */
-export default function PlaceDetailClient({ id, slug = null, initialPlace = null, landingHeading = null, closure = null, leadAnswer = null, mapNote = null, mapRef = null, tripster = null, sutochnoLodging = null, video = null, children = null }: { children?: React.ReactNode; id: string; slug?: string | null; initialPlace?: PlaceData | null; landingHeading?: string | null; closure?: RouteClosure | null; leadAnswer?: PlaceSearchMeta['leadAnswer'] | null; mapNote?: PlaceSearchMeta['mapNote'] | null; mapRef?: string | null; tripster?: PlaceTripsterBlockData | null; sutochnoLodging?: PlaceLodgingBlockData | null; video?: PlaceVideo | null }) {
+export default function PlaceDetailClient({ id, slug = null, initialPlace = null, landingHeading = null, closure = null, leadAnswer = null, mapNote = null, mapRef = null, tripster = null, sutochnoLodging = null, video = null, noTours = null, children = null }: { /** Блок вместо «Туры к этому месту», когда их нет. */ noTours?: React.ReactNode; children?: React.ReactNode; id: string; slug?: string | null; initialPlace?: PlaceData | null; landingHeading?: string | null; closure?: RouteClosure | null; leadAnswer?: PlaceSearchMeta['leadAnswer'] | null; mapNote?: PlaceSearchMeta['mapNote'] | null; mapRef?: string | null; tripster?: PlaceTripsterBlockData | null; sutochnoLodging?: PlaceLodgingBlockData | null; video?: PlaceVideo | null }) {
   // Ссылка «назад» — в тот список, откуда пришли (страница, фильтры), не в голый раздел.
   // Только список мест: «← Все места» ведёт на /places, а не в каталог маршрутов (v2.1).
   const savedCatalogHref = useCatalogReturnHref('/places');
@@ -796,6 +796,8 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
             />
           </div>
         )}
+
+        {!showTours && noTours}
 
         {placeFirst && <AvachQuieter />}
         </div>
