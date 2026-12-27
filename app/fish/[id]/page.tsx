@@ -7,7 +7,10 @@ import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import { Sparkles, ArrowLeft } from 'lucide-react';
 import { Header } from '@/components/layout/Header';
-import { FishingToursBlock } from '@/components/fish/FishingToursBlock';
+import { plural } from '@/lib/home/data-freshness';
+import { TopicTours } from '@/components/tours/TopicTours';
+import { fishingTopicTour } from '@/lib/tours/topic-tour';
+import { OFFER_ORDER_NOTE_SHORT_RU } from '@/lib/tours/offer-order';
 import { getFishingTours } from '@/lib/fish/fishing-tours';
 import { filterFishingToursBySeason } from '@/lib/fish/season-filter';
 import { FISH_SPECIES, FISH_BY_ID, formatSeasonMonths, getActiveSpecies } from '@/lib/fish-species';
@@ -71,16 +74,21 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   };
 }
 
+/** Сколько туров видно на странице вида; остальные — на витрине рыбалки. */
+const FISH_PAGE_TOURS = 3;
+/** Все рыболовные туры витрины: их немного, отбор по сезону идёт после чтения. */
+const ALL_FISHING_TOURS = 100;
+
 export default async function FishDetailPage({ params }: Props) {
   const { id } = await params;
   const species = FISH_BY_ID[id];
   if (!species) notFound();
 
   const isCompactHero = Boolean(species.factChips?.length);
-  const rawTours = await getFishingTours(species.toursNote ? 20 : 6);
-  const tours = species.toursNote
-    ? filterFishingToursBySeason(rawTours, species.seasonMonths, 3)
-    : rawTours;
+  // Три тура, чей сезон совпадает с сезоном вида: зимняя рыбалка на странице
+  // летней рыбы читателю не поможет.
+  const inSeasonTours = filterFishingToursBySeason(await getFishingTours(ALL_FISHING_TOURS), species.seasonMonths, ALL_FISHING_TOURS);
+  const tours = inSeasonTours.slice(0, FISH_PAGE_TOURS);
 
   const search = fishSearchMeta(id);
   const h1Text = species.h1 ?? species.name;
@@ -315,7 +323,7 @@ export default async function FishDetailPage({ params }: Props) {
               </h2>
               <div className="space-y-4">
                 {species.speciesBreakdown.items.map((item) => (
-                  <div key={item.title} className="ds-card space-y-2.5">
+                  <div key={item.title} className="ds-card p-4 space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <h3 className="text-base sm:text-lg font-bold text-[var(--text-primary)] leading-snug">
@@ -409,6 +417,17 @@ export default async function FishDetailPage({ params }: Props) {
                   ))}
                 </dd>
               </div>
+              {/* Туры стоят ниже правил ловли; здесь — одна строка, чтобы о них знали. */}
+              {inSeasonTours.length > 0 && (
+                <div className="grid grid-cols-[88px_1fr] gap-2 px-4 py-1 text-sm items-center" data-fish-tours-line="">
+                  <dt className="text-xs font-semibold uppercase tracking-wide text-[var(--text-secondary)]">Туры</dt>
+                  <dd>
+                    <a href="#tury" className="inline-flex min-h-11 items-center text-[var(--accent)] underline-offset-2 hover:underline">
+                      {inSeasonTours.length} {plural(inSeasonTours.length, 'рыболовный тур', 'рыболовных тура', 'рыболовных туров')} в сезон этой рыбы
+                    </a>
+                  </dd>
+                </div>
+              )}
             </dl>
           </section>
 
@@ -440,11 +459,14 @@ export default async function FishDetailPage({ params }: Props) {
             </div>
           </section>
 
-          <FishingToursBlock
-            tours={tours}
-            variant={species.toursNote ? 'compact' : 'rail'}
+          <TopicTours
+            id="tury"
+            heading="Туры на рыбалку"
+            tours={tours.map(fishingTopicTour)}
             note={species.toursNote}
-            allToursHref={species.toursNote ? '/hub/fishing' : '/routes?activity_type=fishing'}
+            orderNote={OFFER_ORDER_NOTE_SHORT_RU}
+            allHref="/hub/fishing"
+            allLabel="Все рыболовные туры"
           />
 
           {/* FAQ (нативные <details>/<summary>, весь текст в SSR HTML) */}
