@@ -1,5 +1,5 @@
 {
-  "note": "27.12. ТОЛЬКО ЧТЕНИЕ (слово владельца 27.12 «да, перепиши описания 6 маршрутов по источникам»): паспорта маршрутов парка, страницы о горе Зайкин мыс и мысе Зелёном, координаты линий шести маршрутов из нашего каталога.",
+  "note": "27.12. ТОЛЬКО ЧТЕНИЕ (слово владельца 27.12 «да, перепиши описания 6 маршрутов по источникам»): паспорта маршрутов парка, страницы о горе Зайкин мыс и мысе Зелёном, точки на карте (lat/lng, без линий) шести маршрутов из нашего каталога.",
   "run": 1036,
   "timeout": 60,
   "ua": "VedarBot/1.0 (+https://vedarai.ru)",
@@ -27,12 +27,12 @@
     "http://www.ilovekamchatka.ru/topic/33-sopka-zaykin-mys--fotografii-opisaniya-marshruta/",
     "https://es3n.livejournal.com/131287.html",
     "https://api.openstreetmap.org/api/0.6/node/587636355.json",
-    "https://vedarai.ru/api/routes?brief=1&limit=5&kind=route&q=%D0%9C%D0%B0%D1%8F%D0%BA%20%D0%BD%D0%B0%20%D0%BC%D1%8B%D1%81%D0%B5%20%D0%97%D0%B5%D0%BB%D0%B5%D0%BD%D0%BE%D0%BC",
-    "https://vedarai.ru/api/routes?brief=1&limit=5&kind=route&q=%D0%9E%D0%B7%D0%B5%D1%80%D0%BE%20%D0%A2%D0%BE%D0%BF%D0%BE%D0%BB%D0%BE%D0%B2%D0%BE%D0%B5",
-    "https://vedarai.ru/api/routes?brief=1&limit=5&kind=route&q=%D0%A1%D0%B5%D0%B2%D0%B5%D1%80%D0%BD%D1%8B%D0%B9%20%D0%BF%D1%80%D0%BE%D1%80%D1%8B%D0%B2%20%D0%B2%D1%83%D0%BB%D0%BA%D0%B0%D0%BD%D0%B0%20%D0%A2%D0%BE%D0%BB%D0%B1%D0%B0%D1%87%D0%B8%D0%BA",
-    "https://vedarai.ru/api/routes?brief=1&limit=5&kind=route&q=%D0%A1%D0%BA%D0%B8%D1%82%D1%83%D1%80%20%D0%BD%D0%B0%20%D0%97%D0%B0%D0%B9%D0%BA%D0%B8%D0%BD%20%D0%BC%D1%8B%D1%81",
-    "https://vedarai.ru/api/routes?brief=1&limit=5&kind=route&q=%D0%B2%D0%B8%D0%B4%20%D0%BD%D0%B0%20%D0%BC%D0%B8%D0%BD%D0%B8%20%D0%93%D0%AD%D0%A1",
-    "https://vedarai.ru/api/routes?brief=1&limit=5&kind=route&q=%D0%AF%D0%BF%D0%BE%D0%BD%D1%81%D0%BA%D0%B8%D0%B9%20%D0%BC%D0%BE%D1%81%D1%82"
+    "https://vedarai.ru/api/routes?brief=1&limit=2&kind=route&q=%D0%9C%D0%B0%D1%8F%D0%BA%20%D0%BD%D0%B0%20%D0%BC%D1%8B%D1%81%D0%B5%20%D0%97%D0%B5%D0%BB%D0%B5%D0%BD%D0%BE%D0%BC",
+    "https://vedarai.ru/api/routes?brief=1&limit=2&kind=route&q=%D0%9E%D0%B7%D0%B5%D1%80%D0%BE%20%D0%A2%D0%BE%D0%BF%D0%BE%D0%BB%D0%BE%D0%B2%D0%BE%D0%B5",
+    "https://vedarai.ru/api/routes?brief=1&limit=2&kind=route&q=%D0%A1%D0%B5%D0%B2%D0%B5%D1%80%D0%BD%D1%8B%D0%B9%20%D0%BF%D1%80%D0%BE%D1%80%D1%8B%D0%B2%20%D0%B2%D1%83%D0%BB%D0%BA%D0%B0%D0%BD%D0%B0%20%D0%A2%D0%BE%D0%BB%D0%B1%D0%B0%D1%87%D0%B8%D0%BA",
+    "https://vedarai.ru/api/routes?brief=1&limit=2&kind=route&q=%D0%A1%D0%BA%D0%B8%D1%82%D1%83%D1%80%20%D0%BD%D0%B0%20%D0%97%D0%B0%D0%B9%D0%BA%D0%B8%D0%BD%20%D0%BC%D1%8B%D1%81",
+    "https://vedarai.ru/api/routes?brief=1&limit=2&kind=route&q=%D0%B2%D0%B8%D0%B4%20%D0%BD%D0%B0%20%D0%BC%D0%B8%D0%BD%D0%B8%20%D0%93%D0%AD%D0%A1",
+    "https://vedarai.ru/api/routes?brief=1&limit=2&kind=route&q=%D0%AF%D0%BF%D0%BE%D0%BD%D1%81%D0%BA%D0%B8%D0%B9%20%D0%BC%D0%BE%D1%81%D1%82"
   ],
   "run1025_result": "14.11 00:37–00:39 UTC: страница коннектора Glama отвечает 200 и читает живой сервер (есть «requests, not bookings», create_trip_request, change_request); записи сервера @tourhabk-ui/vedar-mcp у Glama нет (404), её API без ключа — 401; запись Smithery отстала на два инструмента (нет create_trip_request и change_request, слова «booking requests»); официальный реестр MCP — 2.10.2 и 2.10.1; наш /.well-known/mcp.json — 2.10.2; страницы условий, политики и оферты отвечают 200 (редакции 05.10, 15.10, 05.10).",
   "retryDelay": 20,
