@@ -100,10 +100,11 @@ describe('пять чистых блоков', () => {
   it('на компьютере: свёрнутое длинное описание не выталкивает «Опасности» от снимка, длинный первый абзац — выталкивает (28.12)', async () => {
     const col = (c: HTMLElement) => c.querySelector('[data-place-block="safety"]')!.closest('[data-place-col]')!.getAttribute('data-place-col');
     const long = 'Длинный рассказ о месте. '.repeat(60);
-    const folded = await card({ ...PLACE, essence: null, description: `Короткий первый абзац.\n${long}` } as PlaceData);
+    const lake = { ...PLACE, locationType: 'lake', essence: null, safety: { ...PLACE.safety, hazardTypes: ['bears'] } };
+    const folded = await card({ ...lake, description: `Короткий первый абзац.\n${long}` } as PlaceData);
     expect(col(folded.container)).toBe('beside');
     cleanup();
-    const open = await card({ ...PLACE, essence: null, description: long } as PlaceData);
+    const open = await card({ ...lake, description: long } as PlaceData);
     expect(col(open.container)).toBe('left');
   });
 
