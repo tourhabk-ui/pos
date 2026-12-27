@@ -7,7 +7,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { LandingBlockTour } from '@/lib/landings/tours';
 
-const db = vi.hoisted(() => ({ rows: [] as unknown[] | null, article: null as unknown }));
+const db = vi.hoisted(() => ({ rows: [] as unknown[] | null, article: null as unknown, query: vi.fn() }));
+
+vi.mock('@/lib/database', async (orig) => ({ ...(await orig<object>()), query: db.query }));
 
 vi.mock('@/components/layout/Header', () => ({ Header: () => null }));
 vi.mock('next/navigation', async (orig) => ({ ...(await orig<object>()), useRouter: () => ({ push: () => undefined }) }));
@@ -15,6 +17,7 @@ vi.mock('@/lib/articles/queries', () => ({ getArticle: async () => db.article, l
 vi.mock('@/lib/fish/fishing-tours', () => ({
   getFishingTours: async () => ['Летняя рыбалка 1', 'Зимняя рыбалка', 'Летняя рыбалка 2', 'Летняя рыбалка 3', 'Летняя рыбалка 4'].map((title, id) => ({
     id, title, slug: `f-${id}`, base_price: 28000, price_unit: 'per_person', duration_hours: 24, operator_name: 'К', operator_slug: null, operator_public: false,
+    named_species: title === 'Зимняя рыбалка' ? ['mikizha'] : [],
   })),
 }));
 vi.mock('@/lib/landings/tours', async (orig) => ({ ...(await orig<object>()), loadPublicTours: async () => db.rows }));
@@ -47,7 +50,7 @@ async function articleHtml(slug: string, body = BODY, rewrittenAt: string | null
   return renderToStaticMarkup(await Page({ params: Promise.resolve({ slug }) }));
 }
 
-beforeEach(() => { db.rows = []; });
+beforeEach(() => { db.rows = []; db.query.mockReset().mockResolvedValue({ rows: [] }); });
 
 describe('реестр: у каждой статьи решение о турах', () => {
   const sql = readFileSync('migrations/1471_articles_rewritten_texts.sql', 'utf8');
@@ -156,15 +159,33 @@ describe('слова строки из базы', () => {
 });
 
 describe('страница рыбы', () => {
-  it('строка «Туры» считает туры в сезон вида и ведёт к блоку; зимняя рыбалка форели не предлагается', async () => {
+  const fishHtml = async (id: string) => {
     const { default: Page } = await import('@/app/fish/[id]/page');
-    const html = renderToStaticMarkup(await Page({ params: Promise.resolve({ id: 'forel' }) }));
+    return renderToStaticMarkup(await Page({ params: Promise.resolve({ id }) }));
+  };
+
+  it('форель: строка «Туры» считает летние туры и ведёт к блоку, зимней рыбалки нет', async () => {
+    const html = await fishHtml('forel');
     const line = html.slice(html.indexOf('data-fish-tours-line'));
     expect(line).toContain('href="#tury"');
-    expect(line).toContain('4 рыболовных тура в сезон этой рыбы');
+    expect(line).toContain('4 рыболовных тура — ниже на странице');
     expect(html).not.toContain('Зимняя рыбалка');
     expect(html.split('data-tour-id').length - 1).toBe(3);
     expect(html).toContain('id="tury"');
+  });
+
+  it('микижа: зимний тур, который сам называет эту рыбу, остаётся на её странице; у хариуса его нет', async () => {
+    expect(await fishHtml('mikizha')).toContain('Зимняя рыбалка');
+    expect(await fishHtml('mikizha')).toContain('5 рыболовных туров — ниже на странице');
+    expect(await fishHtml('kharius')).not.toContain('Зимняя рыбалка');
+  });
+
+  it('какую рыбу называет тур — из его текста, сам текст на страницу не уходит', async () => {
+    const { getFishingTours: real } = await vi.importActual<typeof import('@/lib/fish/fishing-tours')>('@/lib/fish/fishing-tours');
+    db.query.mockResolvedValueOnce({ rows: [{ id: 1, title: 'Зимняя рыбалка', base_price: 1, fish_text: 'Зимняя рыбалка. Ловим микижу и гольца.' }] });
+    const [t] = await real();
+    expect(t.named_species).toEqual(expect.arrayContaining(['mikizha', 'golets']));
+    expect(t).not.toHaveProperty('fish_text');
   });
 });
 
@@ -173,7 +194,7 @@ describe('посадочная: строка «туры ниже»', () => {
   const html = (slug: string, tours: LandingBlockTour[] | null) => renderToStaticMarkup(<LandingContent landing={landingBySlug(slug)} tours={tours} />);
 
   it('блок ниже текста — одна строка сразу после «Коротко» ведёт к нему', () => {
-    for (const slug of ['kamchatka-v-aprele', 'pogoda-na-kamchatke-po-mesyacam', 'kamchatka-s-detmi']) {
+    for (const slug of ['kamchatka-v-aprele', 'pogoda-na-kamchatke-po-mesyacam', 'kamchatka-s-detmi', 'severnoe-siyanie-na-kamchatke', 'kamchatka-za-3-dnya-zimoy']) {
       const h = html(slug, rows);
       expect(h.split('data-tours-below').length - 1, slug).toBe(1);
       expect(h, slug).toContain('2 тура по теме');

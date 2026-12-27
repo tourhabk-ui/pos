@@ -326,7 +326,7 @@ export function LandingContent({ landing, tours, showH1 = true, beforeLead, afte
     : null;
   // Блок туров стоит ниже текста — о нём говорит одна строка сразу под «Коротко»
   // (слово владельца 27.12: туры в тематических статьях, но ненавязчиво).
-  const toursBelow = showTours && !toursFirst ? (tours?.length ?? 0) : 0;
+  const toursBelow = showTours && (!toursFirst || flow) ? (tours?.length ?? 0) : 0;
   const toc = toursBelow > 0 ? <><ToursBelowLine count={toursBelow} />{tocNav}</> : tocNav;
   const firstQa = [...before, ...after].find((b) => b.t === 'qa') ?? null;
   const hasSources = after.some((b) => b.t === 'h2' && SOURCES_RE.test(b.text));

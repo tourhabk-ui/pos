@@ -393,10 +393,10 @@ withPg('PR-студия', () => {
       await pub('Статья', 'dtf', '2026-12-24', 'kamchatka'); await pub('Без даты', 'dtf', null, null);
       await pub('Черновик', 'dtf', '2026-12-25', null, 'draft'); await pub('Прошлый месяц', 'vk', '2026-11-10', null);
 
-      const view = (o: { s: string | null; at: string; src: string; camp: string; path: string; step?: string; bot?: boolean; self?: boolean }) => pool.query(
-        `INSERT INTO page_views (path, visitor_hash, is_bot, is_self, client_beacon, ua_family, ip_hash, session_id, utm_source, utm_medium, utm_campaign, target_step, created_at)
-         VALUES ($1, 'v', $2, $3, TRUE, 'browser', 'h', $4, $5, 'social', $6, $7, $8::timestamptz)`,
-        [o.path, o.bot ?? false, o.self ?? false, o.s, o.src, o.camp, o.step ?? null, o.at]);
+      const view = (o: { s: string | null; at: string; src: string | null; camp: string | null; path: string; step?: string; bot?: boolean; self?: boolean; ref?: string | null; medium?: string | null }) => pool.query(
+        `INSERT INTO page_views (path, visitor_hash, is_bot, is_self, client_beacon, ua_family, ip_hash, session_id, utm_source, utm_medium, utm_campaign, target_step, created_at, referrer)
+         VALUES ($1, 'v', $2, $3, TRUE, 'browser', 'h', $4, $5, $6, $7, $8, $9::timestamptz, $10)`,
+        [o.path, o.bot ?? false, o.self ?? false, o.s, o.src, o.src ? (o.medium ?? 'social') : null, o.camp, o.step ?? null, o.at, o.ref ?? null]);
       // Визит через камчатскую полночь (12:00 UTC): один переход, день — первого просмотра.
       await view({ s: 'a', at: '2026-12-20T11:50:00Z', src: 'vk', camp: 'medved', path: '/fish?x=1' });
       await view({ s: 'a', at: '2026-12-20T12:10:00Z', src: 'vk', camp: 'medved', path: '/catalog/tours/5', step: 'tour' });
@@ -404,8 +404,14 @@ withPg('PR-студия', () => {
       await view({ s: 'b', at: '2026-12-21T01:00:00Z', src: 'vk', camp: 'medved', path: '/fish', step: 'request' });
       await view({ s: 'c', at: '2026-12-22T01:00:00Z', src: 'dtf', camp: 'kamchatka', path: '/', step: 'kuzmich' });
       await view({ s: 'd', at: '2026-12-22T02:00:00Z', src: 'chatgpt.com', camp: 'none', path: '/places/x' });
+      await view({ s: 'yt', at: '2026-12-23T02:00:00Z', src: 'YouTube', camp: 'clip', path: '/routes/x' });
+      await view({ s: 'yt2', at: '2026-12-23T03:00:00Z', src: 'youtube.com', camp: 'other', path: '/routes/x' });
       await view({ s: 'bot', at: '2026-12-22T02:00:00Z', src: 'vk', camp: 'medved', path: '/fish', step: 'tour', bot: true });
       await view({ s: 'me', at: '2026-12-22T02:00:00Z', src: 'vk', camp: 'medved', path: '/fish', step: 'tour', self: true });
+      await view({ s: 'ref-vk', at: '2026-12-23T04:00:00Z', src: null, camp: null, path: '/fish', ref: 'https://vk.com/wall-1' });
+      await view({ s: 'ref-in', at: '2026-12-23T04:10:00Z', src: null, camp: null, path: '/catalog', ref: 'https://vedarai.ru/fish' });
+      await view({ s: 'ref-bot', at: '2026-12-23T04:20:00Z', src: null, camp: null, path: '/fish', ref: 'https://dzen.ru/a', bot: true });
+      await view({ s: 'ref-dzen', at: '2026-12-23T04:30:00Z', src: null, camp: null, path: '/places/x', ref: 'https://dzen.ru/a/1' });
 
       const measure = (day: string, engine: string, total: number, link: number, domain: number, web: boolean) => pool.query(
         `INSERT INTO seo_geo_measurements (kind, measured_on, engine, capture_path, status, answers_total, cited_link, cited_domain, web_search, source_routine)
@@ -429,13 +435,47 @@ withPg('PR-студия', () => {
     it('переходы: визит — один раз и в день первого просмотра; роботы и свои не в счёт; общие метки не удвоены', async () => {
       const a = await load();
       const v = data(a.visits);
-      expect(v.visits).toEqual({ current: 4, previous: null });
-      expect([v.linked, v.platforms.current, v.since]).toEqual([3, 2, '2026-12-20']);
+      expect(v.visits).toEqual({ current: 6, previous: null });
+      expect([v.linked, v.platforms.current, v.since]).toEqual([3, 4, '2026-12-20']);
       expect(v.days.filter((d) => d.series === 'vk').map((d) => [d.day, d.value]).sort()).toEqual([['2026-12-20', 1], ['2026-12-21', 1]]);
-      expect(v.pages.rows).toEqual([{ path: '/fish', visits: 2 }, { path: '/', visits: 1 }, { path: '/places/x', visits: 1 }]);
-      expect(v.unlinked.rows).toEqual([{ source: 'chatgpt.com', medium: 'social', campaign: 'none', visits: 1 }]);
-      expect(data(a.table).map((r) => [r.platform, r.published, r.publishedTotal, r.visits, r.share])).toEqual([['vk', 2, 3, 2, 0.5], ['dtf', 1, 2, 1, 0.25]]);
+      expect(v.pages.rows).toEqual([{ path: '/fish', visits: 2 }, { path: '/routes/x', visits: 2 }, { path: '/', visits: 1 }, { path: '/places/x', visits: 1 }]);
+      expect(v.unlinked.rows).toEqual(expect.arrayContaining([
+        { source: 'YouTube', medium: 'social', campaign: 'clip', visits: 1 },
+        { source: 'chatgpt.com', medium: 'social', campaign: 'none', visits: 1 },
+        { source: 'youtube.com', medium: 'social', campaign: 'other', visits: 1 },
+      ]));
+      expect(v.unlinked.rows).toHaveLength(3);
+      expect(data(a.table).map((r) => [r.platform, r.published, r.publishedTotal, r.visits, r.linked, r.unlinked, r.share])).toEqual([
+        ['vk', 2, 3, 2, 2, 0, 2 / 6],
+        ['youtube', 0, 0, 2, 0, 2, 2 / 6],
+        ['dtf', 1, 2, 1, 1, 0, 1 / 6],
+        ['chatgpt', 0, 0, 1, 0, 1, 1 / 6],
+      ]);
       expect(data(a.top).rows.map((t) => [t.publications.map((p) => p.title).sort(), t.visits])).toEqual([[['Клип', 'Пост'], 2], [['Статья'], 1]]);
+    });
+
+    it('UTM без публикации считается площадке источника; варианты YouTube складываются и не двоятся', async () => {
+      const a = await load();
+      const youtube = data(a.table).find((r) => r.platform === 'youtube');
+      expect(youtube).toMatchObject({ visits: 2, linked: 0, unlinked: 2 });
+      expect(data(a.visits).unlinked.rows.filter((u) => /youtube/i.test(u.source ?? '')).reduce((n, u) => n + u.visits, 0)).toBe(2);
+      const only = data((await load(30, 'youtube')).visits);
+      expect(only.visits.current).toBe(2);
+      expect(data((await load(30, 'youtube')).table).map((r) => r.platform)).toEqual(['youtube']);
+    });
+
+    it('переход без UTM с внешнего сайта виден отдельно; внутренний, робот и визит с метками не смешиваются', async () => {
+      const a = await load();
+      const r = data(a.referrers);
+      expect(r.visits.current).toBe(2);
+      expect(r.hosts).toEqual([
+        { platform: 'dzen', label: 'Дзен', host: 'dzen.ru', visits: 1 },
+        { platform: 'vk', label: 'ВКонтакте', host: 'vk.com', visits: 1 },
+      ]);
+      expect(r.hosts.some((h) => h.host === 'vedarai.ru')).toBe(false);
+      expect(data(a.visits).visits.current).toBe(6);
+      expect(data((await load(30, 'vk')).referrers).visits.current).toBe(1);
+      expect(data((await load(30, 'dzen')).referrers).visits.current).toBe(1);
     });
 
     it('целевые шаги — визиты, а не просмотры; площадка отбирает и их', async () => {

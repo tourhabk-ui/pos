@@ -29,3 +29,18 @@ export function filterFishingToursBySeason(
     })
     .slice(0, limit);
 }
+
+/**
+ * Туры для страницы вида: сезон тура совпал с сезоном рыбы либо тур сам
+ * называет эту рыбу (зимняя рыбалка на микижу — на странице микижи).
+ * У вида с оговоркой `toursNote` (форель) — только по сезону: владелец
+ * 27.12 видел страницу без зимних туров и сказал влить так.
+ * Порядок входа (правило 1в) не меняется.
+ */
+export function fishingToursForSpecies(
+  tours: readonly FishingTour[],
+  species: { id: string; seasonMonths: readonly number[]; toursNote?: string },
+): FishingTour[] {
+  const inSeason = new Set(filterFishingToursBySeason(tours, species.seasonMonths, tours.length));
+  return tours.filter((t) => inSeason.has(t) || (!species.toursNote && (t.named_species ?? []).includes(species.id)));
+}

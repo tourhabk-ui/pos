@@ -1,12 +1,13 @@
 /**
  * Счёт вкладки «Аналитика» PR-студии. Чистые функции: данные читает analytics.ts.
  *
- * Каждый переход считается один раз. Сочетание меток (source · medium · campaign)
- * получает одного хозяина: площадку, чьим публикациям эти метки записаны. Метки
- * у публикаций разных площадок — «общие метки», у ни одной — «не связаны с
- * публикацией»: оба случая показаны отдельно, а не приписаны кому-нибудь.
+ * Каждый переход считается один раз. Площадка визита — источник меток, даже
+ * если такой публикации в реестре нет. Связь с публикацией считается отдельно:
+ * сколько визитов сошлось с записью реестра и сколько нет. Варианты имени одной
+ * площадки складываются. Переходы без меток считаются по хосту внешнего сайта
+ * и с метками не смешиваются.
  */
-import { platformOfSource, samePlatform } from './platforms';
+import { analyticsPlatform, analyticsPlatformLabel, platformOfSource, samePlatform } from './platforms';
 import type { Publication } from './registry';
 import { SHARED_SERIES, UNLINKED_SERIES } from './series';
 import { matchedKeys, type UtmSet, type UtmVisitKey } from './utm-sets';
@@ -51,13 +52,30 @@ export function keyOwners(keys: readonly UtmVisitKey[], publications: readonly P
   }));
 }
 
-/** Относится ли сочетание к выбранной площадке. Не связанные — только с источником этой же площадки. */
+/**
+ * Площадка визита с метками. Публикация реестра важнее источника: ролик Shorts
+ * с меткой youtube остаётся Shorts. Нет публикации — площадка по источнику.
+ */
+export function visitPlatform(key: UtmVisitKey, owners: ReadonlyMap<string, Owner>): string {
+  const owner = owners.get(key.key);
+  if (owner && owner !== UNLINKED_SERIES && owner !== SHARED_SERIES) return owner;
+  if (owner === SHARED_SERIES) {
+    const from = analyticsPlatform(key.source);
+    return from ?? SHARED_SERIES;
+  }
+  return analyticsPlatform(key.source) ?? UNLINKED_SERIES;
+}
+
+/** Связан ли визит с публикацией реестра: хозяин меток — площадка или общие метки. */
+export function visitLinked(key: UtmVisitKey, owners: ReadonlyMap<string, Owner>): boolean {
+  const owner = owners.get(key.key);
+  return owner !== undefined && owner !== UNLINKED_SERIES;
+}
+
+/** Относится ли сочетание к выбранной площадке: хозяин публикации или источник меток. */
 export function inScope(key: UtmSet & { key: string }, owners: ReadonlyMap<string, Owner>, platform: string | null): boolean {
   if (platform === null) return true;
-  const owner = owners.get(key.key);
-  if (owner !== UNLINKED_SERIES) return owner === platform;
-  const from = platformOfSource(key.source);
-  return from !== null && samePlatform(from, platform);
+  return visitPlatform({ ...key, source: key.source, medium: key.medium, campaign: key.campaign }, owners) === platform;
 }
 
 const sum = <T>(rows: readonly T[], of: (r: T) => number) => rows.reduce((n, r) => n + of(r), 0);
@@ -100,6 +118,8 @@ export interface VisitsPart {
   unlinked: Array<UtmSet & { visits: number }>;
 }
 
+const familyOf = (code: string) => (code === 'youtube_shorts' ? 'youtube' : code);
+
 /** hasPrevious — журнал меток вёлся весь прошлый период: иначе «рост» был бы началом записи. */
 export function visitsPart(facts: readonly VisitFact[], owners: ReadonlyMap<string, Owner>, periods: Periods, platform: string | null, hasPrevious: boolean): VisitsPart {
   const scoped = facts.filter((f) => inScope(f, owners, platform));
@@ -107,24 +127,23 @@ export function visitsPart(facts: readonly VisitFact[], owners: ReadonlyMap<stri
   const before = new Set(periods.previous);
   const current = scoped.filter((f) => now.has(f.day));
   const previous = scoped.filter((f) => before.has(f.day));
-  const ownerOf = (f: VisitFact) => owners.get(f.key) ?? UNLINKED_SERIES;
-  const platformsIn = (rows: readonly VisitFact[]) => new Set(rows.map(ownerOf).filter((o) => o !== UNLINKED_SERIES && o !== SHARED_SERIES)).size;
+  const platformsIn = (rows: readonly VisitFact[]) => new Set(rows.map((f) => familyOf(visitPlatform(f, owners))).filter((o) => o !== UNLINKED_SERIES && o !== SHARED_SERIES)).size;
   const pages = new Map<string, number>();
   for (const f of current) pages.set(f.landing, (pages.get(f.landing) ?? 0) + f.visits);
   const loose = new Map<string, UtmSet & { visits: number }>();
   for (const f of current) {
-    if (ownerOf(f) !== UNLINKED_SERIES) continue;
+    if (visitLinked(f, owners)) continue;
     const have = loose.get(f.key) ?? { source: f.source, medium: f.medium, campaign: f.campaign, visits: 0 };
     have.visits += f.visits;
     loose.set(f.key, have);
   }
   return {
     visits: { current: sum(current, (f) => f.visits), previous: hasPrevious ? sum(previous, (f) => f.visits) : null },
-    linked: sum(current.filter((f) => ownerOf(f) !== UNLINKED_SERIES), (f) => f.visits),
+    linked: sum(current.filter((f) => visitLinked(f, owners)), (f) => f.visits),
     platforms: { current: platformsIn(current), previous: hasPrevious ? platformsIn(previous) : null },
-    days: current.map((f) => ({ day: f.day, series: ownerOf(f), value: f.visits })),
+    days: current.map((f) => ({ day: f.day, series: visitPlatform(f, owners), value: f.visits })),
     pages: [...pages].map(([path, visits]) => ({ path, visits })).sort((a, b) => b.visits - a.visits || a.path.localeCompare(b.path)),
-    unlinked: [...loose.values()].sort((a, b) => b.visits - a.visits),
+    unlinked: [...loose.values()].sort((a, b) => b.visits - a.visits || (a.source ?? '').localeCompare(b.source ?? '') || (a.campaign ?? '').localeCompare(b.campaign ?? '')),
   };
 }
 
@@ -132,41 +151,56 @@ export interface PlatformRow {
   platform: string;
   label: string | null;
   /** Опубликовано за период. */
-  published: number;
-  /** Опубликовано всего, вместе с записями без даты. */
-  publishedTotal: number;
-  /** Есть ли метки хоть у одной публикации: без них ноль переходов — не факт о площадке. */
+  published: number | null;
+  /** Опубликовано всего, вместе с записями без даты. Оба числа null — реестр не прочитался. */
+  publishedTotal: number | null;
+  /**
+   * Можно ли показать число переходов. false — у площадки нет ни меток в
+   * реестре, ни визитов с её источником: ноль тогда не факт о площадке.
+   */
   tagged: boolean;
   /** null — переходы не прочитались. */
   visits: number | null;
+  /** Из visits связаны с публикацией реестра; null — переходы не прочитались. */
+  linked: number | null;
+  /** Из visits не связаны ни с одной публикацией. */
+  unlinked: number | null;
   /** Переходы за период на одну опубликованную за всё время; null — делить не на что или переходов не знаем. */
   perPublication: number | null;
   /** Доля от всех переходов периода с метками; null — переходов не было или не прочитались. */
   share: number | null;
 }
 
-export function platformRows(all: readonly Publication[], facts: readonly VisitFact[] | null, owners: ReadonlyMap<string, Owner>, periods: Periods, platform: string | null): PlatformRow[] {
+export function platformRows(all: readonly Publication[], facts: readonly VisitFact[] | null, owners: ReadonlyMap<string, Owner>, periods: Periods, platform: string | null, linkRead = true): PlatformRow[] {
   const now = new Set(periods.current);
   const current = facts?.filter((f) => now.has(f.day)) ?? null;
+  const scoped = current?.filter((f) => inScope(f, owners, platform)) ?? null;
+  // Доля — от всех переходов периода и при выбранной площадке: иначе она всегда 100 %.
   const total = current ? sum(current, (f) => f.visits) : 0;
-  const codes = [...new Set(all.map((p) => p.platform))].filter((c) => platform === null || c === platform);
+  const visitCodes = scoped ? scoped.map((f) => visitPlatform(f, owners)).filter((c) => c !== UNLINKED_SERIES && c !== SHARED_SERIES) : [];
+  const codes = [...new Set([...all.map((p) => p.platform), ...visitCodes])].filter((c) => platform === null || c === platform);
   return codes.map((code) => {
     const own = all.filter((p) => p.platform === code);
     const out = own.filter((p) => p.status === 'published');
-    const tagged = own.some((p) => p.utmSets.length > 0);
-    const visits = current ? sum(current.filter((f) => owners.get(f.key) === code), (f) => f.visits) : null;
+    const mine = scoped?.filter((f) => visitPlatform(f, owners) === code) ?? null;
+    const visits = mine ? sum(mine, (f) => f.visits) : scoped ? 0 : null;
+    const linked = !linkRead || visits === null ? null : mine ? sum(mine.filter((f) => visitLinked(f, owners)), (f) => f.visits) : 0;
+    const unlinked = visits === null || linked === null ? null : visits - linked;
+    const tagged = own.some((p) => p.utmSets.length > 0) || (visits ?? 0) > 0;
     return {
       platform: code,
-      label: own.find((p) => p.platformLabel)?.platformLabel ?? null,
-      published: out.filter((p) => p.date !== null && now.has(p.date)).length,
-      publishedTotal: out.length,
+      label: own.find((p) => p.platformLabel)?.platformLabel ?? analyticsPlatformLabel(code),
+      published: linkRead ? out.filter((p) => p.date !== null && now.has(p.date)).length : null,
+      publishedTotal: linkRead ? out.length : null,
       tagged,
       visits,
+      linked,
+      unlinked,
       perPublication: visits === null || !tagged || out.length === 0 ? null : visits / out.length,
       share: visits === null || !tagged || total === 0 ? null : visits / total,
     };
-  }).filter((r) => r.publishedTotal > 0 || (r.visits ?? 0) > 0)
-    .sort((a, b) => (b.visits ?? 0) - (a.visits ?? 0) || b.published - a.published || a.platform.localeCompare(b.platform));
+  }).filter((r) => (r.publishedTotal ?? 0) > 0 || (r.visits ?? 0) > 0)
+    .sort((a, b) => (b.visits ?? 0) - (a.visits ?? 0) || (b.published ?? 0) - (a.published ?? 0) || a.platform.localeCompare(b.platform));
 }
 
 export interface TopPublication {
@@ -224,6 +258,55 @@ export function stepRows(steps: readonly string[], facts: readonly StepFact[], o
       previous: hasPrevious ? sum(scoped.filter((f) => f.step === step && before.has(f.day)), (f) => f.visits) : null,
     },
   }));
+}
+
+/** Визит без меток: хост внешнего сайта или null, если сайт не записан. Внутренние сюда не входят. */
+export interface ReferrerFact {
+  day: string;
+  host: string | null;
+  visits: number;
+}
+
+export interface ReferrerRow {
+  platform: string;
+  label: string;
+  host: string | null;
+  visits: number;
+}
+
+export interface ReferrersPart {
+  visits: Compared;
+  /** Визиты без меток, у которых внешний сайт не записан. */
+  unknown: number;
+  days: Array<{ day: string; series: string; value: number }>;
+  hosts: ReferrerRow[];
+}
+
+export function referrerPlatform(host: string | null): string {
+  return analyticsPlatform(host) ?? 'direct';
+}
+
+export function referrersPart(facts: readonly ReferrerFact[], periods: Periods, platform: string | null, hasPrevious: boolean): ReferrersPart {
+  const attributed = facts.map((f) => ({ ...f, platform: referrerPlatform(f.host) }));
+  const scoped = attributed.filter((f) => platform === null || f.platform === platform);
+  const now = new Set(periods.current);
+  const before = new Set(periods.previous);
+  const current = scoped.filter((f) => now.has(f.day) && f.host !== null);
+  const previous = scoped.filter((f) => before.has(f.day) && f.host !== null);
+  const unknown = sum(scoped.filter((f) => now.has(f.day) && f.host === null), (f) => f.visits);
+  const byPlatform = new Map<string, ReferrerRow>();
+  for (const f of current) {
+    const have = byPlatform.get(f.platform) ?? { platform: f.platform, label: analyticsPlatformLabel(f.platform), host: f.host, visits: 0 };
+    have.visits += f.visits;
+    if (have.host !== f.host) have.host = null;
+    byPlatform.set(f.platform, have);
+  }
+  return {
+    visits: { current: sum(current, (f) => f.visits), previous: hasPrevious ? sum(previous, (f) => f.visits) : null },
+    unknown,
+    days: current.map((f) => ({ day: f.day, series: f.platform, value: f.visits })),
+    hosts: [...byPlatform.values()].sort((a, b) => b.visits - a.visits || a.platform.localeCompare(b.platform)),
+  };
 }
 
 export interface AiFact {

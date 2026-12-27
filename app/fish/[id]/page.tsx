@@ -12,7 +12,7 @@ import { TopicTours } from '@/components/tours/TopicTours';
 import { fishingTopicTour } from '@/lib/tours/topic-tour';
 import { OFFER_ORDER_NOTE_SHORT_RU } from '@/lib/tours/offer-order';
 import { getFishingTours } from '@/lib/fish/fishing-tours';
-import { filterFishingToursBySeason } from '@/lib/fish/season-filter';
+import { fishingToursForSpecies } from '@/lib/fish/season-filter';
 import { FISH_SPECIES, FISH_BY_ID, formatSeasonMonths, getActiveSpecies } from '@/lib/fish-species';
 import DescriptionWithFishLinks from '@/components/shared/DescriptionWithFishLinks';
 import { FishGuide } from '@/components/fish/FishGuide';
@@ -85,10 +85,9 @@ export default async function FishDetailPage({ params }: Props) {
   if (!species) notFound();
 
   const isCompactHero = Boolean(species.factChips?.length);
-  // Три тура, чей сезон совпадает с сезоном вида: зимняя рыбалка на странице
-  // летней рыбы читателю не поможет.
-  const inSeasonTours = filterFishingToursBySeason(await getFishingTours(ALL_FISHING_TOURS), species.seasonMonths, ALL_FISHING_TOURS);
-  const tours = inSeasonTours.slice(0, FISH_PAGE_TOURS);
+  // Сезон тура совпал с сезоном вида или тур сам называет эту рыбу; видно три.
+  const fishTours = fishingToursForSpecies(await getFishingTours(ALL_FISHING_TOURS), species);
+  const tours = fishTours.slice(0, FISH_PAGE_TOURS);
 
   const search = fishSearchMeta(id);
   const h1Text = species.h1 ?? species.name;
@@ -418,12 +417,12 @@ export default async function FishDetailPage({ params }: Props) {
                 </dd>
               </div>
               {/* Туры стоят ниже правил ловли; здесь — одна строка, чтобы о них знали. */}
-              {inSeasonTours.length > 0 && (
+              {fishTours.length > 0 && (
                 <div className="grid grid-cols-[88px_1fr] gap-2 px-4 py-1 text-sm items-center" data-fish-tours-line="">
                   <dt className="text-xs font-semibold uppercase tracking-wide text-[var(--text-secondary)]">Туры</dt>
                   <dd>
                     <a href="#tury" className="inline-flex min-h-11 items-center text-[var(--accent)] underline-offset-2 hover:underline">
-                      {inSeasonTours.length} {plural(inSeasonTours.length, 'рыболовный тур', 'рыболовных тура', 'рыболовных туров')} в сезон этой рыбы
+                      {fishTours.length} {plural(fishTours.length, 'рыболовный тур', 'рыболовных тура', 'рыболовных туров')} — ниже на странице
                     </a>
                   </dd>
                 </div>
