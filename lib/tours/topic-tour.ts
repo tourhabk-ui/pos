@@ -6,6 +6,9 @@
 import type { TopicTour } from '@/components/tours/TopicTours';
 import type { LandingBlockTour } from '@/lib/landings/tours';
 import type { FishingTour } from '@/lib/fish/fishing-tours';
+import type { NearbyPlaceTour } from '@/lib/places/nearby-tours';
+import { cardDuration } from '@/lib/tours/card-facts';
+import { isOwnImageUrl } from '@/lib/images/own-image-url';
 import { landingDuration, landingPrice, landingSeason } from '@/lib/seo/query-landing-view';
 import { priceWithUnitWords } from '@/lib/tours/price-label';
 import { tourPath } from '@/lib/tours/tour-url';
@@ -46,5 +49,25 @@ export function fishingTopicTour(t: FishingTour): TopicTour {
     operatorPublic: t.operator_public,
     price: priceWithUnitWords(t.base_price, t.price_unit) ?? NO_PRICE,
     facts: [landingDuration(row, 'ru'), when(row)],
+  };
+}
+
+/** Тур к соседнему месту: куда он идёт и сколько до того места по прямой. */
+export function nearbyTopicTour(t: NearbyPlaceTour): TopicTour {
+  const o = t.offer;
+  return {
+    id: o.id,
+    title: o.title,
+    href: tourPath(o),
+    cover: o.imageUrl && isOwnImageUrl(o.imageUrl) ? o.imageUrl : null,
+    operatorName: o.partnerName,
+    operatorSlug: o.partnerSlug,
+    operatorPublic: o.partnerPublic,
+    price: priceWithUnitWords(o.basePrice, o.priceUnit) ?? NO_PRICE,
+    facts: [
+      cardDuration({ duration_type: o.durationType, multi_day_count: o.multiDayCount, duration_hours: o.durationHours }),
+      when({ season_start: o.seasonStart, season_end: o.seasonEnd, next_open_date: o.nearestFreeDate }),
+    ],
+    where: `К месту «${t.placeName}», ${t.km < 1 ? 'меньше километра' : `${t.km}\u00a0км`} по прямой`,
   };
 }

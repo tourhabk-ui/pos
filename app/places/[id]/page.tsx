@@ -5,6 +5,8 @@ import { landingByPath } from '@/lib/landings/landings';
 import { placeSearchMeta } from '@/lib/seo/place-search-meta';
 import { placeClosure } from '@/lib/routes/closures';
 import { loadToursFor } from '@/lib/landings/tours';
+import { PlaceNoTours } from '@/components/places/PlaceNoTours';
+import { loadNearbyPlaceTours } from '@/lib/places/nearby-tours';
 import { LandingContent } from '@/components/landings/LandingContent';
 import { LandingCrossLink } from '@/components/landings/LandingCrossLink';
 import { pageContainer } from '@/lib/layout/page-width';
@@ -408,6 +410,19 @@ export default async function PlaceDetailPage({ params }: Props) {
   const tripsterLd = tripsterItemListJsonLd(tripster);
   const operatorToursLd = initialPlace?.toursState === 'failed' ? null : operatorToursItemListJsonLd(initialPlace?.tours, initialPlace?.toursDay ?? undefined);
 
+  // К месту своих туров нет — туры к соседним местам. У посадочной места свой
+  // блок туров в тексте; от угаданной координаты расстояние не считается.
+  const noTours = initialPlace?.toursState === 'empty' && !(landingTours && landingTours.length > 0) ? initialPlace : null;
+  const guessedPoint = noTours?.coordSource === 'geocoded' || noTours?.coordSource === 'placeholder';
+  const nearbyTours = noTours && noTours.lat != null && noTours.lng != null && !guessedPoint
+    ? await loadNearbyPlaceTours({ arkId, lat: Number(noTours.lat), lng: Number(noTours.lng) })
+    : null;
+  // Блок передаётся и тогда, когда сервер туров не прочёл: карточка перечитывает
+  // место в браузере и показывает его, только если туров к месту там нет.
+  const noToursBlock = landingTours && landingTours.length > 0
+    ? null
+    : <PlaceNoTours nearby={nearbyTours?.state === 'ok' ? nearbyTours.tours : []} />;
+
   const clip = placeVideo(canonicalId);
   const video = clip && { ...clip, url: videoSrc(clip.url), poster: videoSrc(clip.poster) };
   // Ролик — в разметку только вместе с TouristAttraction: без записи места
@@ -429,7 +444,7 @@ export default async function PlaceDetailPage({ params }: Props) {
       {/* Карточка v2 (макет Эскиза, слово владельца 12.12): текст посадочной и
           перекрёстная ссылка — внутри <main> карточки. Нижней полосы SOS нет:
           «SOS · 112» несёт шапка (владелец 12.12: «сос дублируеться»). */}
-      <PlaceDetailClient id={arkId} slug={canonicalId} initialPlace={initialPlace} landingHeading={landing?.h1 ?? null} closure={placeClosure(canonicalId)} leadAnswer={leadAnswer} mapNote={mapNote} mapRef={canonicalId} tripster={tripster} sutochnoLodging={sutochnoLodging} video={video}>
+      <PlaceDetailClient id={arkId} slug={canonicalId} initialPlace={initialPlace} landingHeading={landing?.h1 ?? null} closure={placeClosure(canonicalId)} leadAnswer={leadAnswer} mapNote={mapNote} mapRef={canonicalId} tripster={tripster} sutochnoLodging={sutochnoLodging} video={video} noTours={noToursBlock}>
         {landing && (
           <div className={`${pageContainer('reading')} pb-10`}>
             <LandingContent landing={landing} tours={landingTours} showH1={false} />

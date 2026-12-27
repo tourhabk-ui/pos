@@ -1734,6 +1734,22 @@ withPg('витрина туров: снятый тур не в плане и н�
       }
     });
 
+    it('«Туры к местам рядом» (27.12): живой тур с местом и расстоянием; дальше предела, «рядом» по маршруту, черновик, удалённый и выключенный — нет', async () => {
+      const { loadNearbyPlaceTours } = await import('@/lib/places/nearby-tours');
+      const near = async (lat: number, lng: number, arkId = 'нет') => {
+        const r = await loadNearbyPlaceTours({ arkId, lat, lng });
+        if (r.state !== 'ok') throw new Error('не прочитано');
+        return r.tours.map((t) => [t.offer.title, t.placeName, t.km]).sort();
+      };
+      // 0,1° широты к северу от «vis» — 11 км. У тура с двумя связями — одна строка.
+      expect(await near(56.2, 161.1)).toEqual([['TP тур tp-both', 'Место tp-place-vis', 11], ['TP тур tp-vis', 'Место tp-place-vis', 11]]);
+      expect(await near(56.4, 161.1)).toEqual([]);
+      // Само место «соседом» себе не бывает.
+      const self = await pool.query<{ ark_id: string }>(`SELECT ark_id::text FROM places WHERE id = 'tp-place-vis'`);
+      expect(await near(56.1, 161.1, self.rows[0].ark_id)).toEqual([]);
+      for (const [lat, lng] of [[57.05, 162.0], [59.21, 164.2], [59.41, 164.4], [59.61, 164.6]]) expect(await near(lat, lng), String(lat)).toEqual([]);
+    });
+
     // Ловушка MCP 29.10, filter-coverage: фильтр get_tours ищет в полях тура
     // (lib/search/tour-match), и главное место — одно из них. Настоящий SQL
     // каталога: LEFT JOIN places по main_place_id (видимое, не слитое) и текст

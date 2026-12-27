@@ -73,6 +73,30 @@ async function card(place: PlaceData, extra: Record<string, unknown> = {}) {
 }
 
 describe('пять чистых блоков', () => {
+  it('своих туров нет — на их месте блок noTours (27.12), выше чужих предложений; свои туры есть или не прочитались — его нет', async () => {
+    const extra = { noTours: <p data-testid="no-tours">рядом</p> };
+    const { container } = await card(PLACE, extra);
+    const el = container.querySelector('[data-testid="no-tours"]')!;
+    const at = (k: string) => el.compareDocumentPosition(container.querySelector(`[data-place-block="${k}"]`)!);
+    expect(at('next') & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+    expect(at('nearby') & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const failed = await card({ ...PLACE, toursState: 'failed' } as PlaceData, extra);
+    expect(failed.container.querySelector('[data-testid="no-tours"]')).toBeNull();
+  });
+
+  it('туры не прочитались, а повторное чтение нашло, что их нет, — строка сбоя сменяется блоком noTours', async () => {
+    globalThis.fetch = vi.fn(async () => ({ ok: true, json: async () => ({ success: true, data: PLACE }) })) as unknown as typeof fetch;
+    const { findByTestId } = await card({ ...PLACE, toursState: 'failed' } as PlaceData, { noTours: <p data-testid="no-tours">рядом</p> });
+    expect(await findByTestId('no-tours')).toBeTruthy();
+  });
+
+  it('Авачинский перевал: noTours — выше опасностей, где у него стоят свои туры, и один раз', async () => {
+    const { container } = await card(PLACE, { slug: 'avachinskij-pereval', noTours: <p data-testid="no-tours">рядом</p> });
+    const els = container.querySelectorAll('[data-testid="no-tours"]');
+    expect(els).toHaveLength(1);
+    expect(els[0].compareDocumentPosition(container.querySelector('[data-place-block="safety"]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it('первый экран, «О месте и как добраться», «Опасности и связь», «Маршруты и места рядом», FAQ — по порядку', async () => {
     const { container } = await card(PLACE);
     const blocks = [...container.querySelectorAll('[data-place-block]')].map((b) => b.getAttribute('data-place-block'));
