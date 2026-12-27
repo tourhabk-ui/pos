@@ -53,12 +53,27 @@ import {
   PLACE_CLUSTER_SOURCE,
   PLACE_CLUSTER_SPLIT_ZOOM,
   PLACE_HOVER_SOURCE,
+  PLACE_HOVER_LAYER,
   filterPlaceCollection,
   isPlaceCollection,
   placeClusterLayers,
   placeHoverLayers,
   type PlaceCollection,
 } from '@/lib/map/place-clusters';
+import {
+  type MapBaseLayer,
+  type MapOverlayPoint,
+  SATELLITE_TILE_URL,
+  SATELLITE_MAX_ZOOM,
+  SATELLITE_ATTRIBUTION_HTML,
+  SATELLITE_SOURCE_ID,
+  SATELLITE_LAYER_ID,
+  MCHS_CLOSURES_SOURCE_ID,
+  MCHS_CLOSURES_LAYER_ID,
+  MCHS_TOP16_SOURCE_ID,
+  MCHS_TOP16_LAYER_ID,
+  isNetworkOnline,
+} from '@/lib/map/map-layers';
 import { placeIconColors, placeIconResolver, rasterizePlaceIcon } from '@/lib/map/place-icon-raster';
 import { Minus, Plus } from 'lucide-react';
 /**
@@ -235,6 +250,14 @@ interface VedarMapProps {
   highlightPlaceId?: string | null;
   /** Курсор вошёл на маркер места (id) или ушёл с него (null). */
   onPlaceHover?: (id: string | null) => void;
+  /** Основа карты (/map v2, PR 3): схема / рельеф / спутник. По умолчанию рельеф. */
+  baseLayer?: MapBaseLayer;
+  /** Вызывается при офлайне или сбое загрузки спутниковых тайлов. */
+  onSatelliteError?: (message: string) => void;
+  /** Слой МЧС-закрытий поверх карты (не влияет на сводку и карточки мест). */
+  closurePoints?: MapOverlayPoint[];
+  /** Слой Топ-16 МЧС поверх карты. */
+  top16Points?: MapOverlayPoint[];
 }
 
 export interface VedarMapHandle {
@@ -655,6 +678,10 @@ export default function VedarMap({
   clusterPlaces = false,
   highlightPlaceId = null,
   onPlaceHover,
+  baseLayer = 'relief',
+  onSatelliteError,
+  closurePoints,
+  top16Points,
 }: VedarMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const onMapClickRef = useRef(onMapClick);
@@ -677,6 +704,10 @@ export default function VedarMap({
   clusterPlacesRef.current = clusterPlaces;
   const onPlaceHoverRef = useRef(onPlaceHover);
   useEffect(() => { onPlaceHoverRef.current = onPlaceHover; }, [onPlaceHover]);
+  const onSatelliteErrorRef = useRef(onSatelliteError);
+  onSatelliteErrorRef.current = onSatelliteError;
+  const baseLayerRef = useRef(baseLayer);
+  baseLayerRef.current = baseLayer;
   const highlightPlaceIdRef = useRef(highlightPlaceId);
   highlightPlaceIdRef.current = highlightPlaceId;
   /** Данные слоя мест обзора — для кластеров и кольца подсветки. */
@@ -1223,6 +1254,21 @@ export default function VedarMap({
             if (!map.getLayer(String(layer.id))) map.addLayer(layer as unknown as Parameters<MLMap['addLayer']>[0]);
           }
         }
+        if (map.getLayer(PLACE_HOVER_LAYER)) {
+          try { map.moveLayer(PLACE_HOVER_LAYER); } catch { /* ignore */ }
+        }
+        if (typeof window !== 'undefined' && window.innerWidth < 640) {
+          for (const l of map.getStyle()?.layers ?? []) {
+            if (l.id.startsWith('vedar-places-dots')) {
+              try {
+                map.setPaintProperty(l.id, 'circle-radius', [
+                  'interpolate', ['linear'], ['zoom'],
+                  OVERVIEW_MIN_ZOOM, 2.6, 7, 3.6, 8, 6.8, PLACE_ICON_MIN_ZOOM, 7.2,
+                ]);
+              } catch { /* ignore */ }
+            }
+          }
+        }
         setClusterDataReady(true);
       } catch (err) {
         console.error('[VedarMap] кластеры мест не собрались:', err instanceof Error ? err.message : String(err));
@@ -1303,6 +1349,9 @@ export default function VedarMap({
       if (!map.getSource(PLACE_HOVER_SOURCE)) {
         map.addSource(PLACE_HOVER_SOURCE, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
         for (const layer of placeHoverLayers()) map.addLayer(layer as unknown as Parameters<MLMap['addLayer']>[0]);
+      } else if (map.getLayer(PLACE_HOVER_LAYER)) {
+        // Всегда поверх кластеров (правка PR 2 для 1440 px)
+        try { map.moveLayer(PLACE_HOVER_LAYER); } catch { /* ignore */ }
       }
       return map.getSource(PLACE_HOVER_SOURCE) as GeoJSONSource | undefined;
     };
@@ -1342,6 +1391,230 @@ export default function VedarMap({
     }
     return () => { cancelled = true; };
   }, [ready, highlightPlaceId, placesUrl, clusterDataReady]);
+
+  // ── Основа карты: Схема / Рельеф / Спутник (/map v2, PR 3) ───────────────
+  // Спутниковые тайлы грузятся лениво: источник создаётся ТОЛЬКО при выборе
+  // «Спутник». Центр, зум и кластеры сохраняются.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
+
+    const setTerrainVisibility = (visible: boolean) => {
+      for (const l of map.getStyle()?.layers ?? []) {
+        const isTerrain =
+          l.type === 'color-relief' ||
+          l.type === 'hillshade' ||
+          l.id.startsWith('contour-');
+        if (!isTerrain) continue;
+        if (visible && l.type === 'color-relief' && reliefOffRef.current) continue;
+        try {
+          map.setLayoutProperty(l.id, 'visibility', visible ? 'visible' : 'none');
+        } catch { /* слоя уже нет */ }
+      }
+    };
+
+    const hideSatellite = () => {
+      if (map.getLayer(SATELLITE_LAYER_ID)) {
+        try { map.setLayoutProperty(SATELLITE_LAYER_ID, 'visibility', 'none'); } catch { /* ignore */ }
+      }
+    };
+
+    if (baseLayer === 'relief') {
+      hideSatellite();
+      setTerrainVisibility(true);
+      return;
+    }
+
+    if (baseLayer === 'scheme') {
+      hideSatellite();
+      setTerrainVisibility(false);
+      const keepHidden = () => {
+        if (baseLayerRef.current === 'scheme') setTerrainVisibility(false);
+      };
+      map.on('moveend', keepHidden);
+      map.on('sourcedata', keepHidden);
+      return () => {
+        map.off('moveend', keepHidden);
+        map.off('sourcedata', keepHidden);
+      };
+    }
+
+    // baseLayer === 'satellite'
+    if (!isNetworkOnline()) {
+      hideSatellite();
+      setTerrainVisibility(true);
+      onSatelliteErrorRef.current?.('Нет сети: спутниковые снимки недоступны — возвращена рабочая основа.');
+      return;
+    }
+
+    let cancelled = false;
+    let satLoaded = false;
+    let satErrors = 0;
+
+    const failSatellite = () => {
+      if (cancelled || baseLayerRef.current !== 'satellite') return;
+      hideSatellite();
+      setTerrainVisibility(true);
+      onSatelliteErrorRef.current?.('Спутниковые снимки не загрузились — возвращена рабочая основа.');
+    };
+
+    const onError = (ev: { sourceId?: string; error?: { message?: string } }) => {
+      const msg = ev?.error?.message ?? '';
+      if (ev?.sourceId === SATELLITE_SOURCE_ID || msg.includes('tiles.maps.eox.at')) {
+        satErrors += 1;
+        if (!satLoaded && satErrors >= 3) failSatellite();
+      }
+    };
+
+    const onData = (ev: { sourceId?: string; tile?: unknown }) => {
+      if (ev?.sourceId === SATELLITE_SOURCE_ID && ev?.tile) {
+        satLoaded = true;
+      }
+    };
+
+    map.on('error', onError as never);
+    map.on('data', onData as never);
+
+    try {
+      if (!map.getSource(SATELLITE_SOURCE_ID)) {
+        map.addSource(SATELLITE_SOURCE_ID, {
+          type: 'raster',
+          tiles: [SATELLITE_TILE_URL],
+          tileSize: 256,
+          maxzoom: SATELLITE_MAX_ZOOM,
+          attribution: SATELLITE_ATTRIBUTION_HTML,
+        });
+      }
+      if (!map.getLayer(SATELLITE_LAYER_ID)) {
+        const layers = map.getStyle()?.layers ?? [];
+        const beforeLayer = layers.find(
+          (l) =>
+            l.id.startsWith('osm-roads') ||
+            l.id.startsWith('vedar-places') ||
+            l.id.startsWith('vedar-cluster') ||
+            l.id === QUAKES_LAYER ||
+            l.id === MCHS_CLOSURES_LAYER_ID ||
+            l.id === MCHS_TOP16_LAYER_ID ||
+            l.id === PLACE_HOVER_LAYER,
+        )?.id;
+        map.addLayer(
+          {
+            id: SATELLITE_LAYER_ID,
+            type: 'raster',
+            source: SATELLITE_SOURCE_ID,
+            paint: { 'raster-opacity': 1 },
+          } as unknown as Parameters<MLMap['addLayer']>[0],
+          beforeLayer,
+        );
+      } else {
+        map.setLayoutProperty(SATELLITE_LAYER_ID, 'visibility', 'visible');
+      }
+      setTerrainVisibility(false);
+    } catch {
+      failSatellite();
+    }
+
+    const timeout = setTimeout(() => {
+      if (!satLoaded && satErrors > 0) failSatellite();
+    }, 9000);
+
+    const keepSatClean = () => {
+      if (baseLayerRef.current === 'satellite') setTerrainVisibility(false);
+    };
+    map.on('moveend', keepSatClean);
+    map.on('sourcedata', keepSatClean);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timeout);
+      map.off('error', onError as never);
+      map.off('data', onData as never);
+      map.off('moveend', keepSatClean);
+      map.off('sourcedata', keepSatClean);
+    };
+  }, [ready, baseLayer]);
+
+  // ── Оверлеи поверх карты: МЧС-закрытия и Топ-16 МЧС (/map v2, PR 3) ─────
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
+    const fc = {
+      type: 'FeatureCollection' as const,
+      features: (closurePoints ?? []).map((pt) => ({
+        type: 'Feature' as const,
+        geometry: { type: 'Point' as const, coordinates: [pt.lng, pt.lat] },
+        properties: { id: pt.id, title: pt.title, reason: pt.reason ?? '' },
+      })),
+    };
+    try {
+      const src = map.getSource(MCHS_CLOSURES_SOURCE_ID) as GeoJSONSource | undefined;
+      if (src) {
+        src.setData(fc as never);
+      } else if (fc.features.length > 0) {
+        map.addSource(MCHS_CLOSURES_SOURCE_ID, { type: 'geojson', data: fc as never });
+        map.addLayer({
+          id: MCHS_CLOSURES_LAYER_ID,
+          type: 'circle',
+          source: MCHS_CLOSURES_SOURCE_ID,
+          paint: {
+            'circle-radius': ['interpolate', ['linear'], ['zoom'], 4, 5, 8, 8, 12, 11],
+            'circle-color': '#B91C1C',
+            'circle-opacity': 0.92,
+            'circle-stroke-color': '#FFFFFF',
+            'circle-stroke-width': 2.5,
+          },
+        } as unknown as Parameters<MLMap['addLayer']>[0]);
+      }
+      if (map.getLayer(MCHS_CLOSURES_LAYER_ID)) {
+        map.setLayoutProperty(
+          MCHS_CLOSURES_LAYER_ID,
+          'visibility',
+          fc.features.length > 0 ? 'visible' : 'none',
+        );
+      }
+      if (map.getLayer(PLACE_HOVER_LAYER)) map.moveLayer(PLACE_HOVER_LAYER);
+    } catch { /* стиль ещё не готов */ }
+  }, [ready, closurePoints]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
+    const fc = {
+      type: 'FeatureCollection' as const,
+      features: (top16Points ?? []).map((pt) => ({
+        type: 'Feature' as const,
+        geometry: { type: 'Point' as const, coordinates: [pt.lng, pt.lat] },
+        properties: { id: pt.id, title: pt.title },
+      })),
+    };
+    try {
+      const src = map.getSource(MCHS_TOP16_SOURCE_ID) as GeoJSONSource | undefined;
+      if (src) {
+        src.setData(fc as never);
+      } else if (fc.features.length > 0) {
+        map.addSource(MCHS_TOP16_SOURCE_ID, { type: 'geojson', data: fc as never });
+        map.addLayer({
+          id: MCHS_TOP16_LAYER_ID,
+          type: 'circle',
+          source: MCHS_TOP16_SOURCE_ID,
+          paint: {
+            'circle-radius': ['interpolate', ['linear'], ['zoom'], 4, 5, 8, 8, 12, 11],
+            'circle-color': 'rgba(160, 94, 47, 0.25)',
+            'circle-stroke-color': '#A05E2F',
+            'circle-stroke-width': 2.5,
+          },
+        } as unknown as Parameters<MLMap['addLayer']>[0]);
+      }
+      if (map.getLayer(MCHS_TOP16_LAYER_ID)) {
+        map.setLayoutProperty(
+          MCHS_TOP16_LAYER_ID,
+          'visibility',
+          fc.features.length > 0 ? 'visible' : 'none',
+        );
+      }
+      if (map.getLayer(PLACE_HOVER_LAYER)) map.moveLayer(PLACE_HOVER_LAYER);
+    } catch { /* стиль ещё не готов */ }
+  }, [ready, top16Points]);
 
   // ── Соседние районы — по видимой области ────────────────────────────────
   // Скрин владельца 02.09 08:21: при отдалении виден один пакет, остальные

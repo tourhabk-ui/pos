@@ -17,7 +17,7 @@ export function MapPlacesIndex({ index }: { index: Index | null }) {
   if (!index || index.total === 0) return null;
   return (
     <section aria-labelledby="map-places-index" data-map-places-index className="mx-auto w-full max-w-[1920px] px-4 sm:px-6 xl:px-8 2xl:px-10 pt-10 pb-28 md:pb-12">
-      <h2 id="map-places-index" className="ds-h2 mb-2">Места на карте Камчатки</h2>
+      <h2 id="map-places-index" className="ds-h2 mb-2 scroll-mt-[124px]">Места на карте Камчатки</h2>
       <p className="text-[var(--text-secondary)] mb-6 max-w-2xl">
         На карте — {index.total} {plural(index.total, 'место', 'места', 'мест')}. Ниже они же списком по
         типам, у каждого — своя карточка.

@@ -194,7 +194,7 @@ function applySecurityHeaders(response: NextResponse, pathname?: string): NextRe
     const scriptSrc = "'self' 'unsafe-inline' https://api-maps.yandex.ru https://*.yandex.ru https://mc.yandex.ru https://mc.yandex.com https://yastatic.net";
     const styleSrc = "'self' 'unsafe-inline' https://*.yandex.ru";
     const imgSrc = "'self' data: https: blob:";
-    const connectSrc = "'self' https://*.yandex.ru https://*.yandex.net https://mc.yandex.ru https://mc.yandex.com https://mc.yandex.md https://mc.webvisor.com https://mc.webvisor.org wss://mc.yandex.ru wss://mc.yandex.com wss://mc.webvisor.com wss://mc.webvisor.org https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://s3.twcstorage.ru https://web.telegram.org https://oauth.telegram.org";
+    const connectSrc = "'self' https://*.yandex.ru https://*.yandex.net https://mc.yandex.ru https://mc.yandex.com https://mc.yandex.md https://mc.webvisor.com https://mc.webvisor.org wss://mc.yandex.ru wss://mc.yandex.com wss://mc.webvisor.com wss://mc.webvisor.org https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://tile.opentopomap.org https://*.tile.opentopomap.org https://tiles.maps.eox.at https://s3.twcstorage.ru https://web.telegram.org https://oauth.telegram.org";
     // Виджет входа и страница бота. Без frame-src iframe падает под default-src 'self'.
     // blob: и хосты Метрики — Вебвизор и карта кликов (офиц. док., frame-src / child-src).
     const frameSrc = "'self' blob: https://oauth.telegram.org https://web.telegram.org https://t.me https://mc.yandex.ru https://mc.yandex.com https://mc.webvisor.com https://mc.webvisor.org";

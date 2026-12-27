@@ -1,6 +1,16 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import {
+  type MapBaseLayer,
+  type MapOverlayPoint,
+  SCHEME_TILE_URL,
+  RELIEF_TILE_URL,
+  SATELLITE_TILE_URL,
+  SATELLITE_MAX_ZOOM,
+  baseLayerLeafletAttributionHtml,
+  isNetworkOnline,
+} from '@/lib/map/map-layers';
 import type { Layer as LLayer, Map as LMap } from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 // markercluster 2 сложил базовые стили кластера в Default.css.
@@ -139,6 +149,17 @@ interface LeafletMapProps {
   highlightMarkerId?: string | null;
   /** Курсор вошёл на маркер (id) или ушёл с него (null). */
   onMarkerHover?: (id: string | null) => void;
+  /** Основа карты (/map v2, PR 3): схема / рельеф / спутник. */
+  baseLayer?: MapBaseLayer;
+  /** Вызывается при офлайне или сбое спутниковых тайлов. */
+  onSatelliteError?: (message: string) => void;
+  /** Землетрясения поверх карты (/map v2, PR 3). */
+  quakes?: Array<{ id: string; lat: number; lng: number; mag?: number; magnitude?: number; place?: string }>;
+  onQuakeClick?: (quake: never) => void;
+  /** МЧС-закрытия поверх карты (/map v2, PR 3). */
+  closurePoints?: MapOverlayPoint[];
+  /** Топ-16 МЧС поверх карты (/map v2, PR 3). */
+  top16Points?: MapOverlayPoint[];
 }
 
 /** Ручка масштаба — та же форма, что у VedarMapHandle, для VedarZoomButtons. */
@@ -241,7 +262,21 @@ export default function LeafletMap({
   clusterVariant = 'default',
   highlightMarkerId = null,
   onMarkerHover,
+  baseLayer,
+  onSatelliteError,
+  quakes,
+  onQuakeClick,
+  closurePoints,
+  top16Points,
 }: LeafletMapProps) {
+  const baseLayerRef = useRef<MapBaseLayer | undefined>(baseLayer);
+  baseLayerRef.current = baseLayer;
+  const onSatelliteErrorRef = useRef(onSatelliteError);
+  onSatelliteErrorRef.current = onSatelliteError;
+  const onQuakeClickRef = useRef(onQuakeClick);
+  onQuakeClickRef.current = onQuakeClick;
+  const tileLayerRef = useRef<unknown>(null);
+  const overlaysDrawnRef = useRef<Array<{ remove: () => void }>>([]);
   const clusterVariantRef = useRef(clusterVariant);
   clusterVariantRef.current = clusterVariant;
   const onMarkerHoverRef = useRef(onMarkerHover);
@@ -599,10 +634,18 @@ export default function LeafletMap({
       ];
       let sourceIdx = 0;
       let tileErrors = 0;
-      const tileLayer = L.tileLayer(TILE_URLS[0], {
+      const initialBase = baseLayerRef.current;
+      const initialUrl =
+        initialBase === 'relief' ? RELIEF_TILE_URL : TILE_URLS[0];
+      const initialAttrib =
+        attribution !== false
+          ? (initialBase ? baseLayerLeafletAttributionHtml(initialBase === 'satellite' ? 'relief' : initialBase) : LEAFLET_ATTRIBUTION)
+          : '';
+      const tileLayer = L.tileLayer(initialUrl, {
         maxZoom: 17,
-        attribution: attribution !== false ? LEAFLET_ATTRIBUTION : '',
+        attribution: initialAttrib,
       }).addTo(map);
+      tileLayerRef.current = tileLayer;
       tileLayer.on('tileerror', () => {
         tileErrors++;
         if (tileErrors < 4) return;
@@ -931,6 +974,8 @@ export default function LeafletMap({
         // Слои умерли вместе с картой — ссылки на них больше ничего не значат
         // и снимать их с нового инстанса нельзя (они не его).
         drawnRef.current = [];
+        overlaysDrawnRef.current = [];
+        tileLayerRef.current = null;
       }
     };
   // Зависимости — только вид и режим. `markers` здесь БОЛЬШЕ НЕТ: набор точек
@@ -1181,7 +1226,10 @@ export default function LeafletMap({
   useEffect(() => {
     const apply = () => {
       const root = containerRef.current;
-      root?.querySelectorAll('.kh-marker-hover').forEach((el) => el.classList.remove('kh-marker-hover'));
+      root?.querySelectorAll('.kh-marker-hover').forEach((el) => {
+        el.classList.remove('kh-marker-hover');
+        if (el instanceof HTMLElement) el.style.removeProperty('z-index');
+      });
       if (!highlightMarkerId) return;
       const m = markerByIdRef.current.get(highlightMarkerId) as unknown as
         | { getElement?: () => HTMLElement | undefined }
@@ -1191,6 +1239,7 @@ export default function LeafletMap({
       const visible = group?.getVisibleParent ? group.getVisibleParent(m) : m;
       const el = (visible ?? m).getElement?.() ?? m.getElement?.();
       el?.classList.add('kh-marker-hover');
+      if (el instanceof HTMLElement) el.style.zIndex = '2000';
     };
     apply();
     const map = mapRef.current as unknown as { on?: (ev: string, cb: () => void) => void; off?: (ev: string, cb: () => void) => void } | null;
@@ -1201,6 +1250,168 @@ export default function LeafletMap({
       map?.off?.('animationend', apply);
     };
   }, [highlightMarkerId, markers, mapEpoch]);
+
+
+  // ── Переключение основы карты (Схема / Рельеф / Спутник) без пересборки ──
+  // Сохраняет центр, зум и кластеры. Спутниковые тайлы грузятся только при
+  // выборе «Спутник»; при офлайне или сбое возвращаем рабочую основу.
+  useEffect(() => {
+    const map = mapRef.current;
+    const L = LRef.current;
+    if (!map || !L || !baseLayer) return;
+
+    const currentLayer = tileLayerRef.current as
+      | { remove: () => void; on: (ev: string, cb: () => void) => void }
+      | null;
+
+    const swapTo = (
+      url: string,
+      opts: {
+        maxZoom: number;
+        maxNativeZoom?: number;
+        attributionHtml: string;
+        isSatellite?: boolean;
+        fallback?: { url: string; maxZoom: number; attributionHtml: string };
+      },
+    ) => {
+      try { (tileLayerRef.current as { remove?: () => void } | null)?.remove?.(); } catch { /* ignore */ }
+      const nextLayer = L.tileLayer(url, {
+        maxZoom: opts.maxZoom,
+        ...(opts.maxNativeZoom ? { maxNativeZoom: opts.maxNativeZoom } : {}),
+        attribution: attribution !== false ? opts.attributionHtml : '',
+      }).addTo(map);
+      tileLayerRef.current = nextLayer;
+
+      if (opts.isSatellite) {
+        let loaded = false;
+        let errors = 0;
+        nextLayer.on('tileload', () => { loaded = true; });
+        nextLayer.on('tileerror', () => {
+          errors += 1;
+          if (!loaded && errors >= 3 && baseLayerRef.current === 'satellite') {
+            swapTo(RELIEF_TILE_URL, {
+              maxZoom: 17,
+              attributionHtml: baseLayerLeafletAttributionHtml('relief'),
+              fallback: {
+                url: SCHEME_TILE_URL,
+                maxZoom: 18,
+                attributionHtml: baseLayerLeafletAttributionHtml('scheme'),
+              },
+            });
+            onSatelliteErrorRef.current?.('Спутниковые снимки не загрузились — возвращена рабочая основа.');
+          }
+        });
+      } else if (opts.fallback) {
+        let errors = 0;
+        let switched = false;
+        const fb = opts.fallback;
+        nextLayer.on('tileerror', () => {
+          errors += 1;
+          if (!switched && errors >= 4) {
+            switched = true;
+            swapTo(fb.url, {
+              maxZoom: fb.maxZoom,
+              attributionHtml: fb.attributionHtml,
+            });
+          }
+        });
+      }
+    };
+
+    if (baseLayer === 'satellite') {
+      if (!isNetworkOnline()) {
+        onSatelliteErrorRef.current?.('Нет сети: спутниковые снимки недоступны — возвращена рабочая основа.');
+        return;
+      }
+      swapTo(SATELLITE_TILE_URL, {
+        maxZoom: 17,
+        maxNativeZoom: SATELLITE_MAX_ZOOM,
+        attributionHtml: baseLayerLeafletAttributionHtml('satellite'),
+        isSatellite: true,
+      });
+      return;
+    }
+
+    if (baseLayer === 'relief') {
+      swapTo(RELIEF_TILE_URL, {
+        maxZoom: 17,
+        attributionHtml: baseLayerLeafletAttributionHtml('relief'),
+        fallback: {
+          url: SCHEME_TILE_URL,
+          maxZoom: 18,
+          attributionHtml: baseLayerLeafletAttributionHtml('scheme'),
+        },
+      });
+      return;
+    }
+
+    swapTo(SCHEME_TILE_URL, {
+      maxZoom: 18,
+      attributionHtml: baseLayerLeafletAttributionHtml('scheme'),
+      fallback: {
+        url: RELIEF_TILE_URL,
+        maxZoom: 17,
+        attributionHtml: baseLayerLeafletAttributionHtml('relief'),
+      },
+    });
+  }, [baseLayer, attribution, mapEpoch]);
+
+  // ── Оверлеи поверх карты: МЧС-закрытия, Землетрясения, Топ-16 МЧС ───────
+  useEffect(() => {
+    const map = mapRef.current;
+    const L = LRef.current;
+    if (!map || !L) return;
+
+    overlaysDrawnRef.current.forEach((layer) => {
+      try { layer.remove(); } catch { /* ignore */ }
+    });
+    overlaysDrawnRef.current = [];
+
+    const drawn: Array<{ remove: () => void }> = [];
+
+    for (const pt of closurePoints ?? []) {
+      const c = L.circleMarker([pt.lat, pt.lng], {
+        radius: 8,
+        color: '#FFFFFF',
+        weight: 2.5,
+        fillColor: '#B91C1C',
+        fillOpacity: 0.92,
+      }).addTo(map);
+      drawn.push(c);
+    }
+
+    for (const pt of top16Points ?? []) {
+      const c = L.circleMarker([pt.lat, pt.lng], {
+        radius: 8,
+        color: '#A05E2F',
+        weight: 2.5,
+        fillColor: '#A05E2F',
+        fillOpacity: 0.25,
+      }).addTo(map);
+      drawn.push(c);
+    }
+
+    if ((quakes?.length ?? 0) > 0 && !map.getPane('vedar-quakes-pane')) {
+      const pane = map.createPane('vedar-quakes-pane');
+      pane.style.zIndex = '650';
+    }
+
+    for (const q of quakes ?? []) {
+      const radius = Math.max(4, Math.min(16, ((q.magnitude ?? q.mag) || 3) * 2.2));
+      const c = L.circleMarker([q.lat, q.lng], {
+        pane: 'vedar-quakes-pane',
+        radius,
+        color: '#FFFFFF',
+        weight: 1.5,
+        fillColor: '#D97706',
+        fillOpacity: 0.85,
+      }).addTo(map);
+      c.on('click', () => onQuakeClickRef.current?.(q as never));
+      drawn.push(c);
+    }
+
+    overlaysDrawnRef.current = drawn;
+  }, [quakes, closurePoints, top16Points, mapEpoch]);
 
   return (
     // isolation: слои Leaflet (тайлы и маркеры — z-index 400 и 1000, углы

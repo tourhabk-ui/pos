@@ -55,6 +55,19 @@ import { trackLine } from '@/lib/map/line-standard';
 import { builtRegionPacks } from '@/lib/map/field-base-map';
 import { resolvePackSource, BUILT_PACK_REGIONS, OVERVIEW_MIN_ZOOM } from '@/lib/map/pack-source';
 import { VEDAR_ATTRIBUTION } from '@/lib/map/attribution';
+import { MapLayersPopover } from '@/components/map/MapLayersPopover';
+import {
+  DEFAULT_BASE_LAYER,
+  DEFAULT_OVERLAYS,
+  SCHEME_ATTRIBUTION,
+  SATELLITE_ATTRIBUTION_URL,
+  SATELLITE_ATTRIBUTION_LINK_LABEL,
+  SATELLITE_ATTRIBUTION_SUFFIX,
+  isNetworkOnline,
+  type MapBaseLayer,
+  type MapOverlaysState,
+  type MapOverlayPoint,
+} from '@/lib/map/map-layers';
 import { OVERVIEW_ID } from '@/lib/geo/regions';
 import { ON_ROUTE_FILTER } from '@/lib/places/on-route';
 import { getAllOfflineRoutes } from '@/lib/offline/db';
@@ -318,6 +331,41 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   const [mobileListOpen, setMobileListOpen] = useState(false);
   const [mobileListBatch, setMobileListBatch] = useState(MAP_LIST_BATCH_SIZE);
   const [layersOpen, setLayersOpen] = useState(false);
+  const [baseLayer, setBaseLayer] = useState<MapBaseLayer>(DEFAULT_BASE_LAYER);
+  const lastWorkingBaseRef = useRef<MapBaseLayer>(DEFAULT_BASE_LAYER);
+  const [overlays, setOverlays] = useState<MapOverlaysState>(DEFAULT_OVERLAYS);
+  const [satelliteNotice, setSatelliteNotice] = useState<string | null>(null);
+  const layersBtnRef = useRef<HTMLButtonElement>(null);
+
+  const handleBaseLayerChange = useCallback((next: MapBaseLayer) => {
+    setSatelliteNotice(null);
+    if (next === 'satellite' && !isNetworkOnline()) {
+      setSatelliteNotice('Нет сети: спутниковые снимки недоступны — оставлена рабочая основа.');
+      return;
+    }
+    if (next !== 'satellite') {
+      lastWorkingBaseRef.current = next;
+    }
+    setBaseLayer(next);
+  }, []);
+
+  const handleSatelliteError = useCallback((message: string) => {
+    setSatelliteNotice(message);
+    const fallback = lastWorkingBaseRef.current === 'satellite' ? 'relief' : lastWorkingBaseRef.current;
+    setBaseLayer(fallback);
+  }, []);
+
+  const activeFilterRef = useRef(activeFilter);
+  activeFilterRef.current = activeFilter;
+
+  const handleToggleOverlay = useCallback((key: keyof MapOverlaysState) => {
+    if (key === 'earthquakes' && activeFilterRef.current === QUAKES_FILTER) {
+      setActiveFilter('all');
+      setOverlays((prev) => ({ ...prev, earthquakes: false }));
+      return;
+    }
+    setOverlays((prev) => ({ ...prev, [key]: !prev[key] }));
+  }, []);
   const [regionalAlertCount, setRegionalAlertCount] = useState<number | null>(null);
   const mapHandleRef = useRef<VedarMapHandle | null>(null);
   const leafletZoomRef = useRef<LeafletZoomHandle | null>(null);
@@ -744,6 +792,34 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   // reasons unrelated to marker content (e.g. GPS ticks from useGeofence).
   const allMarkers = useMemo(() => [...mapMarkers, ...peerMarkers], [mapMarkers, peerMarkers]);
 
+  const closurePoints = useMemo<MapOverlayPoint[]>(() => {
+    return allRoutes
+      .filter((r) => (r.restrictions && r.restrictions.length > 0))
+      .map((r) => ({
+        id: r.id,
+        title: r.title,
+        lat: r.lat,
+        lng: r.lng,
+        slug: r.urlSlug ?? undefined,
+        reason: r.restrictions?.[0],
+      }));
+  }, [allRoutes]);
+
+  const top16Points = useMemo<MapOverlayPoint[]>(() => {
+    const slugSet = new Set(MCHS_TOP16_PLACES.map((p) => p.slug));
+    return allRoutes
+      .filter((r) => Boolean(r.urlSlug && slugSet.has(r.urlSlug)))
+      .map((r) => ({
+        id: r.id,
+        title: r.title,
+        lat: r.lat,
+        lng: r.lng,
+        slug: r.urlSlug ?? undefined,
+      }));
+  }, [allRoutes]);
+
+  const showEarthquakesOverlay = overlays.earthquakes || quakesMode;
+
   // ── ОФЛАЙН-РЕЖИМ ──────────────────────────────────────────────────
   if (isOffline) {
     return (
@@ -1141,7 +1217,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                   )}
                 </div>
 
-                {quakesMode && quakeHit && <QuakeCard quake={quakeHit} onClose={() => setQuakeHit(null)} />}
+                {showEarthquakesOverlay && quakeHit && <QuakeCard quake={quakeHit} onClose={() => setQuakeHit(null)} />}
 
                 <div ref={vedarReady ? undefined : counterRef} className="absolute bottom-3 left-3 z-[500] bg-[var(--bg-card)] rounded-lg px-3 py-1.5 border border-[var(--border)] shadow-sm">
                   <p className="text-sm text-[var(--text-secondary)]">
@@ -1235,8 +1311,12 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                       clusterPlaces
                       highlightPlaceId={hoveredPlaceId}
                       onPlaceHover={handlePlaceHover}
-                      quakes={quakesMode ? quakes : undefined}
+                      baseLayer={baseLayer}
+                      onSatelliteError={handleSatelliteError}
+                      quakes={showEarthquakesOverlay ? quakes : undefined}
                       onQuakeClick={setQuakeHit}
+                      closurePoints={overlays.mchsClosures ? closurePoints : undefined}
+                      top16Points={overlays.mchsTop16 ? top16Points : undefined}
                       placesFilter={filterNow !== 'all' && !quakesMode && !filterNow.startsWith('activity:') ? filterNow : null}
                       placesVisible={!quakesMode}
                       onDiagnostic={setMapDiag}
@@ -1256,6 +1336,12 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                     clusterVariant={compact ? 'default' : 'ocean'}
                     highlightMarkerId={hoveredPlaceId}
                     onMarkerHover={handlePlaceHover}
+                    baseLayer={baseLayer}
+                    onSatelliteError={handleSatelliteError}
+                    quakes={showEarthquakesOverlay ? quakes : undefined}
+                    onQuakeClick={setQuakeHit}
+                    closurePoints={overlays.mchsClosures ? closurePoints : undefined}
+                    top16Points={overlays.mchsTop16 ? top16Points : undefined}
                     showUserLocation={showMyLocation}
                     locationPriority="highAccuracy"
                     topInset={gpsButtonInset}
@@ -1364,6 +1450,23 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
               <div className="pointer-events-none absolute top-[68px] lg:top-3 left-3 right-16 z-[510] flex flex-col items-start gap-2">
                 <div className="pointer-events-auto"><MapFocusNotice focus={focus} /></div>
                 {userPos && <div className="pointer-events-auto"><MapWeatherChip lat={userPos.lat} lng={userPos.lng} /></div>}
+                {satelliteNotice && !layersOpen && (
+                  <div
+                    role="status"
+                    data-testid="map-satellite-notice-banner"
+                    className="pointer-events-auto flex items-center gap-2 max-w-full rounded-xl border border-[var(--warning)] bg-[var(--bg-card)] px-3 py-2 text-xs text-[var(--text-primary)] shadow-md"
+                  >
+                    <span>{satelliteNotice}</span>
+                    <button
+                      type="button"
+                      onClick={() => setSatelliteNotice(null)}
+                      aria-label="Скрыть уведомление"
+                      className="min-w-[28px] min-h-[28px] flex items-center justify-center rounded-md hover:bg-[var(--bg-hover)]"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
                 {mapDiag && (
                   <p role="status" data-theme="dark"
                     className="pointer-events-auto fx-glass-dense max-w-full px-3 py-2 rounded-2xl text-[11px] leading-snug break-words"
@@ -1373,35 +1476,27 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                 )}
               </div>
 
-              {quakesMode && quakeHit && <QuakeCard quake={quakeHit} onClose={() => setQuakeHit(null)} />}
+              {showEarthquakesOverlay && quakeHit && <QuakeCard quake={quakeHit} onClose={() => setQuakeHit(null)} />}
 
               {/* Контролы + / − / гео / слои (44×44 px) справа внизу под большой палец;
                   безопасный отступ над атрибуцией, BottomNav и куки-плашкой */}
               <div
                 data-testid="map-thumb-controls"
-                className="absolute right-3 z-[520] flex flex-col items-end gap-2 bottom-[calc(env(safe-area-inset-bottom,0px)+32px)] lg:bottom-20"
+                className={`absolute right-3 z-[520] flex flex-col items-end gap-2 ${baseLayer === 'satellite' ? 'bottom-[calc(env(safe-area-inset-bottom,0px)+52px)]' : 'bottom-[calc(env(safe-area-inset-bottom,0px)+32px)]'} lg:bottom-20`}
                 style={consentLift > 0 ? { bottom: consentLift + 26 } : undefined}
               >
-                {layersOpen && (
-                  <div
-                    data-testid="map-layers-popover"
-                    className="mb-1 w-56 rounded-xl border border-[var(--border)] bg-[var(--bg-card)] p-3 shadow-lg text-xs text-[var(--text-primary)] space-y-2"
-                  >
-                    <div className="font-semibold">Слои карты</div>
-                    <label className="flex items-center justify-between gap-2 min-h-[36px] cursor-pointer">
-                      <span>Землетрясения ({MAP_QUAKE_HOURS} ч)</span>
-                      <input
-                        type="checkbox"
-                        checked={quakesMode}
-                        onChange={() => setActiveFilter(quakesMode ? 'all' : QUAKES_FILTER)}
-                        className="h-4 w-4 accent-[var(--accent)]"
-                      />
-                    </label>
-                    <p className="text-[11px] text-[var(--text-muted)] leading-snug">
-                      Переключатель подложек (Схема / Рельеф / Спутник) появится в следующем обновлении.
-                    </p>
-                  </div>
-                )}
+                <MapLayersPopover
+                  open={layersOpen}
+                  onClose={() => setLayersOpen(false)}
+                  baseLayer={baseLayer}
+                  onBaseLayerChange={handleBaseLayerChange}
+                  overlays={{ ...overlays, earthquakes: showEarthquakesOverlay }}
+                  onToggleOverlay={handleToggleOverlay}
+                  satelliteNotice={satelliteNotice}
+                  quakeCount={quakes.length}
+                  closuresCount={closurePoints.length}
+                  triggerRef={layersBtnRef}
+                />
 
                 <button
                   type="button"
@@ -1433,12 +1528,14 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                   <Navigation className="w-5 h-5" />
                 </button>
                 <button
+                  ref={layersBtnRef}
                   type="button"
+                  data-testid="map-layers-button"
                   onClick={() => setLayersOpen((v) => !v)}
                   aria-label="Слои карты"
                   aria-expanded={layersOpen}
                   className={`w-11 h-11 flex items-center justify-center rounded-full border shadow-md transition-colors ${
-                    layersOpen || quakesMode
+                    layersOpen || baseLayer !== DEFAULT_BASE_LAYER || overlays.earthquakes || overlays.mchsTop16 || !overlays.mchsClosures || quakesMode
                       ? 'bg-[var(--accent)] text-[var(--on-accent)] border-[var(--accent)]'
                       : 'bg-[var(--bg-card)] text-[var(--text-primary)] border-[var(--border)] hover:bg-[var(--bg-hover)]'
                   }`}
@@ -1450,7 +1547,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
               {/* Мобилка 390 px: плавающая пилюля «Список · N» вместо постоянной шторки */}
               <div
                 ref={vedarReady ? undefined : counterRef}
-                className="lg:hidden absolute left-1/2 -translate-x-1/2 z-[520] bottom-[calc(env(safe-area-inset-bottom,0px)+32px)]"
+                className={`lg:hidden absolute left-1/2 -translate-x-1/2 z-[520] ${baseLayer === 'satellite' ? 'bottom-[calc(env(safe-area-inset-bottom,0px)+52px)]' : 'bottom-[calc(env(safe-area-inset-bottom,0px)+32px)]'}`}
                 style={consentLift > 0 ? { bottom: consentLift + 26 } : undefined}
               >
                 <button
@@ -1478,10 +1575,24 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
               {vedarReady && (
                 <p
                   data-testid="map-attribution"
-                  className="absolute right-3 z-[510] bottom-[calc(env(safe-area-inset-bottom,0px)+6px)] lg:bottom-4 max-w-[calc(100%-24px)] truncate rounded px-2 py-0.5 text-[11px] leading-tight border border-[var(--border)] bg-[var(--bg-card)] text-[var(--text-muted)]"
+                  className={`absolute right-3 z-[510] bottom-[calc(env(safe-area-inset-bottom,0px)+6px)] lg:bottom-4 max-w-[calc(100%-24px)] ${baseLayer === 'satellite' ? 'whitespace-normal text-right' : 'truncate'} rounded px-2 py-0.5 text-[11px] leading-tight border border-[var(--border)] bg-[var(--bg-card)] text-[var(--text-muted)]`} 
                   style={consentLift > 0 ? { bottom: consentLift } : undefined}
                 >
-                  {VEDAR_ATTRIBUTION}
+                  {baseLayer === 'satellite' && (
+                    <>
+                      <a
+                        href={SATELLITE_ATTRIBUTION_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="underline hover:text-[var(--text-primary)]"
+                      >
+                        {SATELLITE_ATTRIBUTION_LINK_LABEL}
+                      </a>
+                      {SATELLITE_ATTRIBUTION_SUFFIX}
+                    </>
+                  )}
+                  {baseLayer === 'scheme' && SCHEME_ATTRIBUTION}
+                  {baseLayer === 'relief' && <>{VEDAR_ATTRIBUTION}</>}
                 </p>
               )}
             </div>
