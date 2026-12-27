@@ -229,7 +229,7 @@ describe('MCP get_guardian_context: structuredContent по своей схеме
     expect((r.structuredContent as { routes: Array<{ url: string }> }).routes[0]!.url).toMatch(/\/routes\/vilyuchinskij-vodopad$/);
   });
 
-  it('схема не примет оценку вне трёх слов и код причины, которого правило не знает', () => {
+  it('схема не примет оценку вне трёх слов; новый код причины ответ не роняет, а описание называет все коды', () => {
     const route = { id: 'x', title: 'x', url: 'x', today: 'go', code: 'clear', reason: 'x', unknown: [], alerts: [], park_name: null, match: 'high' };
     expect(validGuardian({ found: false, places: [], routes: [route] })).toBe(true);
     // Похожее название — low; без пометки о совпадении маршрут схема не примет.
@@ -238,7 +238,15 @@ describe('MCP get_guardian_context: structuredContent по своей схеме
     const { match: _match, ...noMatch } = route;
     expect(validGuardian({ found: false, places: [], routes: [noMatch] })).toBe(false);
     expect(validGuardian({ found: false, places: [], routes: [{ ...route, today: 'green' }] })).toBe(false);
-    expect(validGuardian({ found: false, places: [], routes: [{ ...route, code: 'whatever' }] })).toBe(false);
+    // Новый код оценки клиента со старой схемой не роняет (#4547); тип и сама оценка — по-прежнему строго.
+    expect(validGuardian({ found: false, places: [], routes: [{ ...route, today: 'no', code: 'code_added_after_connect' }] }), JSON.stringify(validGuardian.errors)).toBe(true);
+    expect(validGuardian({ found: false, places: [], routes: [{ ...route, code: null }] })).toBe(false);
+    expect(validGuardian({ found: false, places: [], routes: [{ ...route, today: 'whatever' }] })).toBe(false);
+    const codeWords = (GUARDIAN_OUTPUT_SCHEMA.properties.routes.items.properties.code as { description: string }).description;
+    for (const code of ['alert_ban', 'point_closed', 'park_closed_hazard', 'volcano_red', 'weather_severe', 'signals_unknown', 'park_closed', 'volcano_orange', 'alert_warning', 'out_of_season', 'clear']) {
+      expect(codeWords).toContain(`${code} — `);
+    }
+    expect(codeWords).toContain('unfamiliar code');
     expect(validGuardian({ found: false, places: [] })).toBe(false);
   });
 });
@@ -249,8 +257,7 @@ describe('MCP get_guardian_context: structuredContent по своей схеме
  * кодом, которого схема не объявляла, и строгий MCP-клиент отбрасывал ответ
  * целиком: 22.12 семь из семи вулканов с предупреждением отвечали ошибкой
  * «reason must be equal to one of the allowed values». Сторож держит связку:
- * ответ инструмента на каждом коде сходится со своей же outputSchema, а код
- * вне словаря схема не принимает. Запись `Record<PlaceStatusReason, …>` не
+ * ответ инструмента на каждом коде сходится со своей же outputSchema. Запись `Record<PlaceStatusReason, …>` не
  * соберётся при новом коде в словаре — он войдёт сюда вместе с цветом.
  */
 describe('get_guardian_context: причина цвета — весь словарь пересчёта (#4500)', () => {

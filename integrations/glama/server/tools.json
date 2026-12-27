@@ -223,20 +223,7 @@
                   ]
                 },
                 "code": {
-                  "type": "string",
-                  "enum": [
-                    "alert_ban",
-                    "point_closed",
-                    "park_closed_hazard",
-                    "volcano_red",
-                    "weather_severe",
-                    "signals_unknown",
-                    "park_closed",
-                    "volcano_orange",
-                    "alert_warning",
-                    "out_of_season",
-                    "clear"
-                  ]
+                  "type": "string"
                 },
                 "reason": {
                   "type": "string"
