@@ -1506,7 +1506,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
               {layersOpen && typeof document !== 'undefined' && createPortal(
                 <div
                   data-testid="map-layers-popover-slot"
-                  className="pointer-events-none fixed right-3 z-[695] flex flex-col items-end top-[190px] lg:top-[128px]"
+                  className="pointer-events-none fixed right-3 z-[695] flex flex-col items-end top-[190px] lg:top-[128px] lg:right-[68px]"
                 >
                   <MapLayersPopover
                     open={layersOpen}
@@ -1528,7 +1528,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                   безопасный отступ над атрибуцией, BottomNav и куки-плашкой */}
               <div
                 data-testid="map-thumb-controls"
-                className={`absolute right-3 z-[520] flex flex-col items-end gap-2 ${baseLayer === 'satellite' ? 'bottom-[calc(env(safe-area-inset-bottom,0px)+52px)]' : 'bottom-[calc(env(safe-area-inset-bottom,0px)+32px)]'} lg:bottom-20`}
+                className={`absolute right-3 flex gap-2 ${selectedPlaceData || vedarPlaceHit ? 'z-[685]' : 'z-[520]'} ${selectedPlaceData || vedarPlaceHit ? 'max-lg:flex-row max-lg:items-center max-lg:!bottom-[calc(55dvh+8px)]' : 'flex-col items-end'} ${!(selectedPlaceData || vedarPlaceHit) ? (baseLayer === 'satellite' ? 'bottom-[calc(env(safe-area-inset-bottom,0px)+52px)]' : 'bottom-[calc(env(safe-area-inset-bottom,0px)+32px)]') : (baseLayer === 'satellite' ? 'lg:bottom-20' : 'lg:bottom-20')} lg:flex-col lg:items-end lg:bottom-20`}
                 style={consentLift > 0 ? { bottom: consentLift + 26 } : undefined}
               >
                 <button
@@ -1608,7 +1608,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
               {vedarReady && (
                 <p
                   data-testid="map-attribution"
-                  className={`absolute right-3 z-[510] bottom-[calc(env(safe-area-inset-bottom,0px)+6px)] lg:bottom-4 max-w-[calc(100%-24px)] ${baseLayer === 'satellite' ? 'whitespace-normal text-right' : 'truncate'} ${(selectedPlaceData || vedarPlaceHit) && baseLayer === 'satellite' ? 'lg:max-w-[min(calc(100%-24px),calc((100vw-36rem)/2-24px))]' : ''} rounded px-2 py-0.5 text-[11px] leading-tight border border-[var(--border)] bg-[var(--bg-card)] text-[var(--text-muted)]`} 
+                  className={`absolute right-3 ${selectedPlaceData || vedarPlaceHit ? 'z-[685] max-lg:!bottom-[calc(55dvh+60px)]' : 'z-[510]'} bottom-[calc(env(safe-area-inset-bottom,0px)+6px)] lg:bottom-4 max-w-[calc(100%-24px)] ${baseLayer === 'satellite' ? 'whitespace-normal text-right' : 'truncate'} ${(selectedPlaceData || vedarPlaceHit) && baseLayer === 'satellite' ? 'lg:max-w-[min(calc(100%-24px),calc((100vw-36rem)/2-24px))]' : ''} rounded px-2 py-0.5 text-[11px] leading-tight border border-[var(--border)] bg-[var(--bg-card)] text-[var(--text-muted)]`}
                   style={consentLift > 0 ? { bottom: consentLift } : undefined}
                 >
                   {baseLayer === 'satellite' && (
