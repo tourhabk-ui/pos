@@ -9,6 +9,11 @@ import type { ReactNode } from 'react';
 import { inlineText, type Block, type Inline } from '@/lib/articles/markdown';
 import { ArticleTableScroll } from './ArticleTableScroll';
 
+/** Сводный список горячих источников (миграция 1597): чуть больше воздуха между пунктами. */
+function roomyList(prev: Block | undefined): boolean {
+  return prev?.t === 'h2' && prev.text === 'Какие горячие источники Камчатки выбрать?';
+}
+
 function isLeadBlock(b: Block): boolean {
   if (b.t !== 'p') return false;
   const first = b.c[0];
@@ -94,7 +99,10 @@ export function ArticleMarkdown({ blocks }: { blocks: Block[] }) {
             );
           case 'ul':
             return (
-              <ul key={k} className="list-disc pl-6 space-y-1 text-[var(--text-primary)] leading-relaxed">
+              <ul
+                key={k}
+                className={`list-disc pl-6 ${roomyList(blocks[i - 1]) ? 'space-y-2.5' : 'space-y-1'} text-[var(--text-primary)] leading-relaxed`}
+              >
                 {b.items.map((it, j) => <li key={j}>{renderInline(it, `${k}.${j}`)}</li>)}
               </ul>
             );

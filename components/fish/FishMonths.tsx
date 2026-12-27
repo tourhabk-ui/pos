@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { fishMonthRows } from '@/lib/fish/month-rows';
 import { kamchatkaMonth } from '@/lib/fish/kamchatka-now';
+import { FishOpenGdeLovit } from '@/components/fish/FishOpenGdeLovit';
 
 /** Короткий ответ «когда ехать на рыбалку» по месяцам; таблица по видам — ниже (#4589). */
 export function FishMonths() {
@@ -32,6 +33,13 @@ export function FishMonths() {
         Голец — круглый год, чавыча — до 15 июля. Лососей ловят только в официальные сроки и по путёвке: в 2026 году — с 1 июня по 31 октября, на Паратунке и Аваче — с 5 июля.{' '}
         <a href="#kalendar-rybalki" className="font-medium text-[var(--accent)] hover:underline">Где и чем ловить — в таблице</a>
       </p>
+      {/* Где ловить — короткий ответ наверху: раздел «Где ловить на Камчатке?» стоит ниже туров (27.12.2026). */}
+      <p className="mt-2 text-sm text-[var(--text-secondary)]" data-fish-where-short="">
+        <b className="text-[var(--text-primary)]">Где ловить:</b>{' '}
+        Быстрая — на машине, около 160 км от Петропавловска-Камчатского; Жупанова, Колпакова и Опала — обычно вертолётом; морская рыбалка — с катера из Авачинской бухты.{' '}
+        <a href="#gde-lovit" className="font-medium text-[var(--accent)] hover:underline">Подробнее о местах ловли</a>
+      </p>
+      <FishOpenGdeLovit />
     </section>
   );
 }
