@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getCronSecret } from '@/lib/auth/cron';
 import { timingSafeCompare } from '@/lib/security/timing-safe';
 import { pool } from '@/lib/db-pool';
+import { PASSPORT_DESCRIPTION_SQL } from '@/lib/import/passport-fields';
 import { callGeminiPDF } from '@/lib/ai/providers';
 import { fetchViaBrightData } from '@/lib/scraping/brightdata';
 import { withSpendAgent } from '@/lib/ai/usage-context';
@@ -130,7 +131,7 @@ export async function GET(request: NextRequest) {
 
     await pool.query(
       `UPDATE kamchatka_routes SET
-         description           = COALESCE(NULLIF($2,''), description),
+         description           = ${PASSPORT_DESCRIPTION_SQL},
          -- Длину, сверенную по паспорту (distance_note или passport_verified_at),
          -- извлечение из PDF не перетирает (миграция 1472).
          distance_km           = CASE WHEN distance_note IS NOT NULL OR passport_verified_at IS NOT NULL

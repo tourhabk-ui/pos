@@ -49,6 +49,19 @@ export interface PassportFields {
   park_name: string | null;
 }
 
+/**
+ * Описание из PDF ложится только туда, где текста нет и не было.
+ *
+ * До 28.12 оба импортёра писали `COALESCE(NULLIF($2, ''), description)`: ответ
+ * модели затирал стоящий текст. Описания маршрутов теперь написаны по паспортам
+ * миграцией 1606; повторный запуск импорта вернул бы на карточку пересказ
+ * модели. Снятое (`description_withdrawn`) — тоже не дыра: его переписывают по
+ * источнику. `$2` — описание из ответа модели, как в обоих запросах.
+ */
+export const PASSPORT_DESCRIPTION_SQL = `CASE
+           WHEN btrim(COALESCE(description, '')) = '' AND description_withdrawn IS NULL
+           THEN NULLIF($2::text, '') ELSE description END`;
+
 const DIFFICULTY = new Set(['easy', 'medium', 'hard', 'expert']);
 const SEASON = new Set(['summer', 'winter', 'all']);
 const ROUTE_TYPE = new Set(['radial', 'linear', 'loop']);

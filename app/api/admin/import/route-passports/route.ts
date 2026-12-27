@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/auth/middleware';
 import { pool } from '@/lib/db-pool';
+import { PASSPORT_DESCRIPTION_SQL } from '@/lib/import/passport-fields';
 import { callGeminiPDF } from '@/lib/ai/providers';
 import { isDailyBudgetStopped } from '@/lib/ai/daily-spend-gate';
 import { fetchViaBrightData } from '@/lib/scraping/brightdata';
@@ -176,9 +177,9 @@ export async function POST(req: NextRequest) {
 
     const updated: string[] = [];
 
-    await pool.query(
+    const { rows: saved } = await pool.query<{ description: string | null }>(
       `UPDATE kamchatka_routes SET
-         description           = COALESCE(NULLIF($2, ''), description),
+         description           = ${PASSPORT_DESCRIPTION_SQL},
          -- Длину, сверенную по паспорту (distance_note или passport_verified_at),
          -- извлечение из PDF не перетирает (миграция 1472).
          distance_km           = CASE WHEN distance_note IS NOT NULL OR passport_verified_at IS NOT NULL
@@ -200,7 +201,8 @@ export async function POST(req: NextRequest) {
          flora_fauna           = COALESCE(NULLIF($16,''), flora_fauna),
          accessibility         = COALESCE(NULLIF($17,''), accessibility),
          updated_at            = NOW()
-       WHERE id = $1`,
+       WHERE id = $1
+       RETURNING description`,
       [
         route.id,
         data.description ?? null,
@@ -222,7 +224,7 @@ export async function POST(req: NextRequest) {
       ],
     );
 
-    if (data.description)              updated.push('description');
+    if (data.description && saved[0]?.description === data.description) updated.push('description');
     if (data.distance_km)              updated.push('distance_km');
     if (data.elevation_gain_m)         updated.push('elevation_gain_m');
     if (data.duration_hours)           updated.push('duration_hours');
