@@ -18,7 +18,8 @@
 --
 -- Меняется только то значение, которое сверено: сезон — пока в нём код импорта,
 -- длина — пока в ней прежнее число или пусто. Правку человека миграция не трогает
--- и называет вслух.
+-- и называет вслух. Сезон записан дважды — колонкой и в metadata; карточка читает
+-- metadata первой, поэтому код импорта должен стоять в обоих местах.
 --
 -- IDEMPOTENT.
 
@@ -56,7 +57,8 @@ UPDATE kamchatka_routes kr
   FROM _season_1605 s
  WHERE kr.slug = s.slug
    AND kr.merged_into_id IS NULL
-   AND COALESCE(btrim(lower(kr.season)), '') IN ('', 'all', 'summer', 'winter', 'лето', 'зима');
+   AND COALESCE(btrim(lower(kr.season)), '') IN ('', 'all', 'summer', 'winter', 'лето', 'зима')
+   AND COALESCE(btrim(lower(kr.metadata->>'season')), '') IN ('', 'all', 'summer', 'winter', 'лето', 'зима');
 
 CREATE TEMP TABLE _length_1605 (slug text, was numeric, km numeric, note text) ON COMMIT DROP;
 INSERT INTO _length_1605 VALUES
@@ -83,13 +85,13 @@ DECLARE
   r record;
 BEGIN
   FOR r IN
-    SELECT s.slug, s.season AS want, kr.slug AS found, kr.season AS have
+    SELECT s.slug, s.season AS want, kr.slug AS found, kr.season AS have, kr.metadata->>'season' AS have_meta
       FROM _season_1605 s
       LEFT JOIN kamchatka_routes kr ON kr.slug = s.slug AND kr.merged_into_id IS NULL
-     WHERE kr.season IS DISTINCT FROM s.season
+     WHERE kr.season IS DISTINCT FROM s.season OR kr.metadata->>'season' IS DISTINCT FROM s.season
   LOOP
-    RAISE WARNING '[1605] сезон %: в паспорте «%», на карточке «%»', r.slug, r.want,
-      CASE WHEN r.found IS NULL THEN 'маршрута нет' ELSE COALESCE(r.have, 'пусто') END;
+    RAISE WARNING '[1605] сезон %: в паспорте «%», в колонке «%», в metadata «%»', r.slug, r.want,
+      CASE WHEN r.found IS NULL THEN 'маршрута нет' ELSE COALESCE(r.have, 'пусто') END, COALESCE(r.have_meta, 'пусто');
   END LOOP;
   FOR r IN
     SELECT l.slug, l.km, kr.slug AS found, kr.distance_km AS have

@@ -32,7 +32,9 @@ describe('миграция 1605', () => {
   });
 
   it('правку человека не затирает: сезон — только из кода импорта, длина — только из сверенной', () => {
-    expect(sql).toMatch(/IN \('', 'all', 'summer', 'winter', 'лето', 'зима'\)/);
+    for (const place of [String.raw`kr\.season`, String.raw`kr\.metadata->>'season'`]) {
+      expect(sql).toMatch(new RegExp(`lower\\(${place}\\)\\), ''\\) IN \\('', 'all', 'summer', 'winter', 'лето', 'зима'\\)`));
+    }
     expect(sql).toMatch(/kr\.distance_km IS NOT DISTINCT FROM l\.was\s+AND COALESCE\(btrim\(kr\.distance_note\), ''\) = ''/);
   });
 });
