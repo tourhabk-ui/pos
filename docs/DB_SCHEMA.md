@@ -1,16 +1,16 @@
 # Схема базы данных Ведара
 
-> Снято 2026-12-26 с настоящего PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5): baseline прода (`lib/database/baseline/schema-baseline.sql`, снимок 2026-08-15) + миграции новее него, накатанные штатным раннером. Последняя миграция в снимке: `1593_pr_publications_update_mode.sql`.
+> Снято 2026-12-27 с настоящего PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5): baseline прода (`lib/database/baseline/schema-baseline.sql`, снимок 2026-08-15) + миграции новее него, накатанные штатным раннером. Последняя миграция в снимке: `1594_seo_geo_daily.sql`.
 > Файл порождён `scripts/gen-db-schema.ts` (`npm run db:schema-doc`); править руками бессмысленно — следующий прогон перепишет.
 > Что здесь НЕ учтено: дрейф прода после baseline, не отражённый миграциями. Судья дрейфа — `GET /api/cron/schema-drift` на проде (`lib/db/schema-drift.ts`). Значений данных в файле нет — только имена и типы.
 
 | Что | Сколько |
 |---|---:|
-| Таблиц | 359 |
+| Таблиц | 364 |
 | Представлений (VIEW) | 13 |
-| Колонок | 4613 |
+| Колонок | 4641 |
 | Внешних ключей | 421 |
-| Таблиц без единого FK в обе стороны | 99 |
+| Таблиц без единого FK в обе стороны | 104 |
 
 Обозначения в списках колонок: `!` — NOT NULL, `=` — есть DEFAULT, `PK` — первичный ключ, `→` — внешний ключ.
 
@@ -32,7 +32,7 @@
 | [Эко и лояльность](#эко-и-лояльность) | 10 | `eco_achievements` `eco_balances` `eco_compensation_claims` `eco_ledger` `eco_points` `loyalty_levels` `loyalty_transactions` `user_achievements` `user_eco_activities` `user_eco_points` |
 | [Контент, уведомления, поездки туриста](#контент-уведомления-поездки-туриста) | 21 | `articles` `assets` `email_templates` `faqs` `notification_log` `notification_preferences` `notifications` `page_views` `platform_settings` `push_subscriptions` `pwa_installs` `review_assets` `reviews` `smart_notifications_log` `support_tickets` `system_settings` `trip_preparation_events` `trip_preparation_items` `trip_preparation_plans` `trip_preparation_shares` `user_trips` |
 | [Служебные](#служебные) | 2 | `_migration_failures` `_migrations` |
-| [Прочее](#прочее) | 64 | `a2a_contexts` `a2a_dialogs` `a2a_requests` `a2a_tasks` `account_uploads` `admin_chat_actions` `admin_max_bindings` `admin_max_link_tokens` `admin_tg_bindings` `admin_tg_link_tokens` `ai_crawler_hits_daily` `answer_notices` `car_rental_offers` `car_rental_terms` `carrier_review_invites` `carrier_reviews` `client_errors` `content_translations` `editor_no_write` `magic_link_redemptions` `manager_queue_takes` `max_bot_chats` `messenger_bind_codes` `model_catalog` `operator_chat_date_proposals` `operator_client_notes` `operator_members` `operator_notification_reads` `operator_price_changes` `other_offer_asks` `park_approved_route_links` `park_approved_routes` `password_reset_tokens` `pr_materials` `pr_publications` `rental_car_busy` `rental_offer_edits` `request_chat_waits` `request_drafts` `request_handoff_codes` `request_messages` `retention_purge_log` `retired_route_hits` `seo_geo_measurements` `seo_geo_tasks` `sutochno_feed_runs` `sutochno_lodging` `tourist_mail_failures` `tourist_notification_preferences` `tourist_wishlist` `tracker_links` `trip_group_members` `trip_groups` `trip_plan_drafts` `trip_situation_notices` `trip_situations` `trip_vote_links` `trip_votes` `trip_watch_flow` `ugms_forecasts` `user_last_login` `volcano_bulletin_kfegs` `weather_forecast_last_good` `widget_daily` |
+| [Прочее](#прочее) | 69 | `a2a_contexts` `a2a_dialogs` `a2a_requests` `a2a_tasks` `account_uploads` `admin_chat_actions` `admin_max_bindings` `admin_max_link_tokens` `admin_tg_bindings` `admin_tg_link_tokens` `ai_crawler_hits_daily` `answer_notices` `car_rental_offers` `car_rental_terms` `carrier_review_invites` `carrier_reviews` `client_errors` `content_translations` `editor_no_write` `magic_link_redemptions` `manager_queue_takes` `max_bot_chats` `messenger_bind_codes` `model_catalog` `operator_chat_date_proposals` `operator_client_notes` `operator_members` `operator_notification_reads` `operator_price_changes` `other_offer_asks` `park_approved_route_links` `park_approved_routes` `password_reset_tokens` `pr_materials` `pr_publications` `rental_car_busy` `rental_offer_edits` `request_chat_waits` `request_drafts` `request_handoff_codes` `request_messages` `retention_purge_log` `retired_route_hits` `seo_geo_ai_referrals_daily` `seo_geo_daily_coverage` `seo_geo_daily_coverage_spans` `seo_geo_measurements` `seo_geo_search_daily` `seo_geo_search_daily_items` `seo_geo_tasks` `sutochno_feed_runs` `sutochno_lodging` `tourist_mail_failures` `tourist_notification_preferences` `tourist_wishlist` `tracker_links` `trip_group_members` `trip_groups` `trip_plan_drafts` `trip_situation_notices` `trip_situations` `trip_vote_links` `trip_votes` `trip_watch_flow` `ugms_forecasts` `user_last_login` `volcano_bulletin_kfegs` `weather_forecast_last_good` `widget_daily` |
 
 ## ER-диаграмма ядра (две дороги туриста)
 
@@ -1698,9 +1698,29 @@ B2B-агенты, продающие туры за комиссию. Не пут
 
 `day date!` `path text!` `n integer!=`
 
+**seo_geo_ai_referrals_daily** · 4 кол. · PK day, source · индексов 1
+
+`day date!` `source text!` `visits integer!` `updated_at timestamptz!=`
+
+**seo_geo_daily_coverage** · 5 кол. · PK source_key · индексов 1
+
+`source_key text!` `coverage_from date!` `coverage_to date!` `note text` `updated_at timestamptz!=`
+
+**seo_geo_daily_coverage_spans** · 4 кол. · PK source_key, coverage_from · индексов 1
+
+`source_key text!` `coverage_from date!` `coverage_to date!` `updated_at timestamptz!=`
+
 **seo_geo_measurements** · 29 кол. · PK id · на неё ссылаются: seo_geo_tasks · индексов 2
 
 `id integer!=` `kind text!` `measured_on date!` `engine text!` `lang text` `question_set_sha256 text` `capture_path text!` `repeats integer` `web_search boolean` `model text` `location_note text` `window_days integer` `status text!` `status_reason text` `impressions integer` `clicks integer` `avg_position float8` `answers_total integer` `cited_domain integer` `cited_link integer` `brand_name_only integer` `questions_total integer` `questions_any integer` `questions_all integer` `wilson_low float8` `wilson_high float8` `items jsonb` `source_routine text!` `created_at timestamptz!=`
+
+**seo_geo_search_daily** · 7 кол. · PK engine, day · индексов 1
+
+`engine text!` `day date!` `impressions integer` `clicks integer` `avg_position float8` `source text!` `updated_at timestamptz!=`
+
+**seo_geo_search_daily_items** · 8 кол. · PK engine, dimension, day, item · индексов 1
+
+`engine text!` `dimension text!` `day date!` `item text!` `impressions integer` `clicks integer` `avg_position float8` `updated_at timestamptz!=`
 
 **seo_geo_tasks** · 14 кол. · PK id · closed_by_measurement_id → seo_geo_measurements.id, measurement_id → seo_geo_measurements.id · индексов 2
 
