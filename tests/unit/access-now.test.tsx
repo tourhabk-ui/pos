@@ -100,6 +100,22 @@ describe('фраза из сводки', () => {
     expect(md).not.toMatch(/\{\{|\*\*жирно/);
   });
 
+  it('закрыто человеком, а сводка свежая и без запретов: закрытие не отрицается', () => {
+    const a = at({ isOpen: false, note: 'Приказ дирекции', activeAlerts: REGIONAL });
+    expect(a.kind).toBe('blocked');
+    for (const t of [a.text, a.own]) {
+      expect(t).toMatch(/отмечено закрытым: «Приказ дирекции»\. Других запретов для него/);
+      expect(t).not.toContain('отдельных запретов');
+    }
+  });
+
+  it('короткая форма без запретов несёт ту же оговорку, что полная', () => {
+    const a = at({ activeAlerts: REGIONAL });
+    expect(a.own).toContain('отдельных запретов');
+    expect(a.own).toContain('Это не проверка дороги и тропы');
+    expect(a.text.match(/Это не проверка дороги и тропы/g)).toHaveLength(1);
+  });
+
   it('короткая форма: запреты самого места без краевых', () => {
     const a = at({ activeAlerts: ['Вулкан Мутновский: не приближаться', ...REGIONAL] });
     const own = fillAccessMarks('{{access_own:x}}', new Map([['x', a]]));

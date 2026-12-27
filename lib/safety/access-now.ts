@@ -125,18 +125,22 @@ export function accessNow(input: AccessNowInput, nowMs: number = Date.now()): Ac
     : [];
   if (own.length > 0) {
     parts.push(`В ${SVODKA_WORDS} на ${accessStamp(at)}: ${own.slice(0, MAX_OWN).map(quoted).join(', ')}.`);
+  } else if (closedByHand) {
+    // Место закрыто человеком: «запретов нет» рядом с этим было бы противоречием.
+    parts.push(`Других запретов для него в ${SVODKA_WORDS} на ${accessStamp(at)} нет.`, ...reasonLines);
   } else {
     parts.push(`В ${SVODKA_WORDS} на ${accessStamp(at)} отдельных запретов для места «${input.name}» нет.`);
     parts.push(...reasonLines);
   }
-  const ownPart = parts.join(' ');
+  // Оговорка идёт и в короткую форму: без неё «запретов нет» читается как «можно идти».
+  const caveat = own.length === 0 && !closedByHand
+    ? ['Это не проверка дороги и тропы: открыт ли маршрут, уточните у дирекции парка.'] : [];
+  const ownPart = [...parts, ...caveat].join(' ');
   if (regional.length > 0) {
     const urgent = regional.find((a) => URGENT_RE.test(a));
     parts.push(`По краю — ${own.length > 0 ? 'ещё ' : ''}${regional.length} ${pluralWarnings(regional.length)}${urgent ? `, среди них ${quoted(urgent)}` : ''}.`);
   }
-  if (own.length === 0 && !closedByHand) {
-    parts.push('Это не проверка дороги и тропы: открыт ли маршрут, уточните у дирекции парка.');
-  }
+  parts.push(...caveat);
   const kind: AccessNowKind = blocked ? 'blocked' : own.length > 0 || regional.length > 0 || colour.level !== 'green' ? 'warned' : 'calm';
   return { kind, text: parts.join(' '), own: ownPart, at };
 }
