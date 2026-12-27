@@ -28,12 +28,17 @@ export type PageLoader = (url: string) => Promise<{ status: number; headers: { g
 interface LoadedSample { url: string; http_code?: number; status?: string; access_date?: string }
 interface EventSample { url: string; event: string; event_date?: string; excluded_url_status?: string; bad_http_status?: number }
 
+/** `after` — робот был позже последнего решения Яндекса: ответа по странице ещё не могло быть. */
+export interface VisitCount { after: number; before: number; no_date: number }
+
 export interface ListRead { total: number | null; read: number }
 export interface NotInSearch {
   loaded: ListRead;
   in_search: ListRead;
   events: ListRead;
   pages: number;
+  /** Последнее решение Яндекса о любой странице и сколько страниц робот смотрел позже него. */
+  pending: { last_event: string | null; unnamed: VisitCount; in_search: VisitCount };
   /** Удалены из поиска по событиям, но в списке загруженных их нет: в счёт причин не входят. */
   removed_not_loaded: number;
   /** Причина словами Яндекса или код ответа; null — не названа. */
@@ -108,6 +113,13 @@ async function readAll<T extends { url: string }>(get: Get, path: string): Promi
 
 const add = (r: Record<string, number>, key: string) => { r[key] = (r[key] ?? 0) + 1; };
 
+/** Дни сравниваются днями: визит в день последнего решения «позже» не считается. */
+function countVisits(days: ReadonlyArray<string | null>, last: string | null): VisitCount {
+  const out: VisitCount = { after: 0, before: 0, no_date: 0 };
+  for (const day of days) out[day === null || last === null ? 'no_date' : day > last ? 'after' : 'before'] += 1;
+  return out;
+}
+
 async function verdict(url: string, load: PageLoader): Promise<string> {
   try {
     const res = await load(url);
@@ -174,6 +186,16 @@ export async function notInSearch(get: Get, host: string, load: PageLoader, opts
 
   const visited = new Map(loaded.items.map((s) => [new URL(s.url).href, s.access_date?.slice(0, 10) ?? null]));
   const seen = (url: string) => ({ url, visited: visited.get(url) ?? null });
+  const last_event = events.items.reduce<string | null>((max, e) => {
+    const day = e.event_date?.slice(0, 10) ?? null;
+    return day !== null && (max === null || day > max) ? day : max;
+  }, null);
+  const visitOf = (url: string) => visited.get(url) ?? null;
+  const pending = {
+    last_event,
+    unnamed: countVisits([...pages].filter(([, reason]) => reason === null).map(([url]) => visitOf(url)), last_event),
+    in_search: countVisits([...found].map(visitOf), last_event),
+  };
   const extra = opts.findLinks ? {
     lost: await lostPages(
       [...pages].flatMap(([url, reason]) => (isTechnicalReason(reason) ? [{ url, reason, open: safeToOpen(url) }] : [])),
@@ -185,7 +207,7 @@ export async function notInSearch(get: Get, host: string, load: PageLoader, opts
 
   return {
     ...extra,
-    loaded: loaded.list, in_search: inSearch.list, events: events.list, pages: pages.size, removed_not_loaded: outside.size,
+    loaded: loaded.list, in_search: inSearch.list, events: events.list, pages: pages.size, pending, removed_not_loaded: outside.size,
     by_reason: [...reasons.entries()].map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count),
     by_section: ordered.map(([section, s]) => ({ section, count: s.count, unnamed: s.unnamed.length, reasons: s.reasons })),
     probes,
@@ -194,6 +216,17 @@ export async function notInSearch(get: Get, host: string, load: PageLoader, opts
 
 const listed = (l: ListRead) => (l.total === null ? `прочитано ${l.read}, всего не названо` : l.read === l.total ? String(l.total) : `прочитано ${l.read} из ${l.total}`);
 const counts = (r: Record<string, number>) => Object.entries(r).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} — ${n}`).join('; ');
+
+const visitsLine = (c: VisitCount) => `${c.after} из ${c.after + c.before + c.no_date}${c.no_date ? `, день не известен у ${c.no_date}` : ''}`;
+function pendingDigest(p: NotInSearch['pending']): string[] {
+  if (p.last_event === null) return ['Дня последнего решения Яндекса в событиях нет: ждут ли страницы решения, не известно.'];
+  return [
+    `Последнее событие поиска у Яндекса — ${p.last_event}. Робот был на странице позже этого дня:`,
+    `- без названной причины — ${visitsLine(p.unnamed)};`,
+    `- в поиске — ${visitsLine(p.in_search)}.`,
+    'По странице, которую робот смотрел позже последнего события, решения Яндекса ещё могло не быть.',
+  ];
+}
 
 /** Строки сводки: числа Яндекса, причины, разделы и что показали сами страницы. */
 export function notInSearchDigest(d: NotInSearch, maxSections = 40): string[] {
@@ -207,6 +240,7 @@ export function notInSearchDigest(d: NotInSearch, maxSections = 40): string[] {
   ];
   const rest = d.by_section.slice(maxSections);
   if (rest.length) out.push(`Ещё разделов: ${rest.length}, страниц в них: ${rest.reduce((n, s) => n + s.count, 0)}.`);
+  out.push('', ...pendingDigest(d.pending));
   out.push('', 'Страницы без названной причины, открытые сейчас (выборка):');
   for (const p of d.probes) {
     out.push(p.opened ? `- ${p.section}: открыто ${p.opened} — ${counts(p.verdicts)}. Например ${p.examples.slice(0, 3).join(', ')}`

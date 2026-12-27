@@ -46,6 +46,25 @@ describe('карточки без названной причины', () => {
     expect(text).toMatch(/- \/routes\/ozero-marshrut: слов \d+, описание убрано, тёзка-место \d+%, робот 2026-12-10/);
   });
 
+  it('визит позже последнего события поиска — решения ещё могло не быть; без дня — не известно', async () => {
+    const at = (visits: Record<string, string>, event_date?: string) => async (path: string) => {
+      const list = (samples: unknown[]) => ({ count: samples.length, samples });
+      if (path.includes('/indexing/')) return list(Object.entries(visits).map(([p, day]) => ({ url: S + p, http_code: 200, access_date: day ? `${day}T10:00:00.000+0300` : undefined })));
+      if (path.includes('/in-search/')) return list([{ url: `${S}/routes/horoshij` }]);
+      return list([
+        { url: `${S}/routes/horoshij`, event: 'APPEARED_IN_SEARCH', event_date },
+        { url: `${S}/routes/horoshij`, event: 'APPEARED_IN_SEARCH', event_date: event_date && '2026-12-01' },
+      ]);
+    };
+    const visits = { '/routes/gora': '2026-12-25', '/places/ozero': '2026-12-20', '/routes/slomana': '', '/routes/horoshij': '2026-12-10' };
+    const d = await notInSearch(at(visits, '2026-12-20'), '', load);
+    expect(d.pending).toEqual({ last_event: '2026-12-20', unnamed: { after: 1, before: 1, no_date: 1 }, in_search: { after: 0, before: 1, no_date: 0 } });
+    expect(notInSearchDigest(d).join('\n')).toContain('без названной причины — 1 из 3, день не известен у 1');
+    const blind = await notInSearch(at(visits), '', load);
+    expect(blind.pending.unnamed).toEqual({ after: 0, before: 0, no_date: 3 });
+    expect(notInSearchDigest(blind).join('\n')).toContain('ждут ли страницы решения, не известно');
+  });
+
   it('без просьбы о ссылках карточки не открываются', async () => {
     expect((await notInSearch(get, '', load)).unnamed).toBeUndefined();
   });
