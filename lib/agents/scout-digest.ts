@@ -1646,15 +1646,18 @@ export async function runScoutDigest(opts: ScoutDigestOptions = {}): Promise<Dig
       }
       claims = recheck.unsupported;
     }
-    if (!ownerHeld && claims === null) {
-      // `claims === null` здесь остаётся достижимым только одним путём: первая
-      // сверка вернула список, переписывание не удалось (`break` выше), и
-      // список остался прежним. Отказ ПОВТОРНОЙ сверки теперь уходит выше
-      // со своей точной причиной и сюда не доходит.
-      return {
-        signals_found: freshItems.length, digest_sent: false, digest_skip_reason: 'factcheck_judge_mute',
-        duration_ms: Date.now() - start, ...health, repeats_suppressed, ...AI_CHANNEL_ABORTED,
-      };
+    // Условие записано как `if (claims === null)`: сторож channel-fact-gate
+    // держит эту форму. Если выпуск владельцу уже удержан отсевом, судью не
+    // звали и claims пуст — это не отказ судьи, прогон идёт дальше к AI-каналу.
+    if (claims === null) {
+      if (!ownerHeld) {
+        // null достижим одним путём: переписывание не удалось. Отказ повторной
+        // сверки уходит выше со своей причиной.
+        return {
+          signals_found: freshItems.length, digest_sent: false, digest_skip_reason: 'factcheck_judge_mute',
+          duration_ms: Date.now() - start, ...health, repeats_suppressed, ...AI_CHANNEL_ABORTED,
+        };
+      }
     }
     if (!ownerHeld && claims && claims.length > 0) {
       // Остаток после двух переписываний вычёркивается ПО СТРОКАМ, а выпуск
