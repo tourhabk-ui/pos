@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { List } from 'lucide-react';
 import { VISIT_TABS, VISIT_TAB_LABEL, type AiCrawlerRow, type VisitLogRow, type VisitTab } from '@/lib/analytics/visit-log';
+import { suspectReasonText } from '@/lib/analytics/suspected-bot';
 import { utmChip } from '@/lib/analytics/utm';
 import { TARGET_STEP_LABEL, isTargetStepKind } from '@/lib/analytics/target-step';
 
@@ -30,6 +31,11 @@ function targetLabel(v: string | null): string | null {
 function dwell(ms: number | null): string {
   if (ms == null) return '—';
   return ms < 1000 ? `${ms} мс` : `${Math.round(ms / 1000)} с`;
+}
+
+function reasonLabel(row: VisitLogRow, short: boolean): string | null {
+  if (!row.suspected_bot) return null;
+  return suspectReasonText(row.suspected_reason, short) ?? 'причина не названа';
 }
 
 export default function VisitLog() {
@@ -189,6 +195,8 @@ export default function VisitLog() {
           {(data?.rows ?? []).map((r) => {
             const c = utmChip(r.utm_source, r.utm_medium);
             const expanded = open === r.id;
+            const reasonShort = reasonLabel(r, true);
+            const reasonFull = reasonLabel(r, false);
             return (
               <React.Fragment key={r.id}>
                 <tr
@@ -200,6 +208,9 @@ export default function VisitLog() {
                     {r.path}
                     {r.is_not_found && (
                       <span className="ml-1.5 px-1.5 py-0.5 rounded text-[10px] font-sans bg-[var(--bg-hover)] text-[var(--text-secondary)] border border-[var(--border)]">404</span>
+                    )}
+                    {reasonShort && (
+                      <span className="ml-1.5 px-1.5 py-0.5 rounded text-[10px] font-sans bg-[var(--bg-hover)] text-[var(--text-secondary)] border border-[var(--border)]">{reasonShort}</span>
                     )}
                   </td>
                   <td className="py-1.5 break-words">
@@ -225,7 +236,7 @@ export default function VisitLog() {
                         <div><dt className="text-[var(--text-muted)]">Браузер или робот</dt><dd className="font-mono">{r.ua_family || '—'}</dd></div>
                         <div><dt className="text-[var(--text-muted)]">Целевой шаг</dt><dd>{targetLabel(r.target_step) ?? '—'}</dd></div>
                         <div><dt className="text-[var(--text-muted)]">Визит</dt><dd className="font-mono">{r.session_id ? r.session_id.slice(0, 8) : '—'}</dd></div>
-                        {r.suspected_bot && <div className="col-span-2"><dt className="text-[var(--text-muted)]">Признак</dt><dd>пустой одностраничный заход, повторённый с того же адреса</dd></div>}
+                        {reasonFull && <div className="col-span-2"><dt className="text-[var(--text-muted)]">Признак</dt><dd>{reasonFull}</dd></div>}
                       </dl>
                     </td>
                   </tr>
@@ -245,6 +256,8 @@ export default function VisitLog() {
           {(data?.rows ?? []).map((r) => {
             const c = utmChip(r.utm_source, r.utm_medium);
             const expanded = open === r.id;
+            const reasonShort = reasonLabel(r, true);
+            const reasonFull = reasonLabel(r, false);
             return (
               <li key={r.id} className="py-2" onClick={() => setOpen(expanded ? null : r.id)}>
                 <div className="flex items-baseline justify-between gap-2">
@@ -260,6 +273,9 @@ export default function VisitLog() {
                   {r.is_not_found && (
                     <span className="ml-1.5 px-1.5 py-0.5 rounded text-[10px] font-sans bg-[var(--bg-hover)] text-[var(--text-secondary)] border border-[var(--border)]">404</span>
                   )}
+                  {reasonShort && (
+                    <span className="ml-1.5 px-1.5 py-0.5 rounded text-[10px] font-sans bg-[var(--bg-hover)] text-[var(--text-secondary)] border border-[var(--border)]">{reasonShort}</span>
+                  )}
                 </div>
                 <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
                   {[r.device || r.ua_family, r.dwell_ms == null ? null : dwell(r.dwell_ms), targetLabel(r.visit_target) ? `цель: ${targetLabel(r.visit_target)}` : null].filter(Boolean).join(' · ')}
@@ -272,6 +288,7 @@ export default function VisitLog() {
                     <div><dt className="text-[var(--text-muted)]">Предыдущая страница</dt><dd className="font-mono break-all">{r.from_path || '—'}</dd></div>
                     <div><dt className="text-[var(--text-muted)]">Браузер или робот</dt><dd className="font-mono">{r.ua_family || '—'}</dd></div>
                     <div><dt className="text-[var(--text-muted)]">Целевой шаг</dt><dd>{targetLabel(r.target_step) ?? '—'}</dd></div>
+                    {reasonFull && <div className="col-span-2"><dt className="text-[var(--text-muted)]">Признак</dt><dd>{reasonFull}</dd></div>}
                   </dl>
                 )}
               </li>
@@ -284,7 +301,7 @@ export default function VisitLog() {
       ) : null}
       <p className="text-[11px] text-[var(--text-muted)]">
         Нажмите строку, чтобы увидеть полные метки и технические поля. Без IP и User-Agent (152-ФЗ).
-        «Автоматика / подозрение на бот» — пустые одностраничные заходы без источника и времени, повторённые с одного адреса за сутки; строки не переписываются.
+        «Автоматика / подозрение на бот» считается при чтении, строки не переписываются. Повод: серия повторов одной страницы с одного адреса за сутки, проверочный адрес с ответом 404 или пустой одностраничный повтор. Переход из поиска, ChatGPT или Дзена, несколько разных страниц за визит и долгое чтение остаются в «Людях». Одиночный короткий заход и обычный 404 сами по себе автоматикой не считаются. Причина видна у строки.
       </p>
     </section>
   );

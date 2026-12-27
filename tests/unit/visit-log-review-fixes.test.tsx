@@ -145,4 +145,24 @@ describe('журнал заходов в админке', () => {
     expect(aiCall).not.toContain('utm=1');
     expect(aiCall).not.toContain('nf=1');
   });
+
+  it('показывает причину пометки автоматики у строки', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      success: true,
+      data: {
+        tab: 'people', hours: 48, utm_columns: true,
+        counts: { people: 0, suspected: 1, ai: 0, search: 0, self: 0 },
+        rows: [{
+          id: 'row-series', time_kamchatka: '27.12 10:00:00', path: '/synthetic/place',
+          is_not_found: false, device: 'desktop', referrer_host: null, from_path: null,
+          dwell_ms: 8000, session_id: 's1', ua_family: null,
+          utm_source: null, utm_medium: null, utm_campaign: null, target_step: null,
+          visit_target: null, suspected_bot: true, suspected_reason: 'series',
+        }],
+        ai_server: null, ai_summary: null,
+      },
+    }), { headers: { 'content-type': 'application/json' } })));
+    render(<VisitLog />);
+    await waitFor(() => expect(screen.getAllByText('серия').length).toBeGreaterThan(0));
+  });
 });

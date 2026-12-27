@@ -179,4 +179,81 @@ withPg('журнал заходов и CSV на схеме page_views', () => {
       client.release();
     }
   });
+
+  it('серия, проверочный 404 и живой гость размечаются на сервере', async () => {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(
+        `INSERT INTO page_views (
+           path, referrer, session_id, from_path, dwell_ms,
+           is_bot, is_not_found, device, client_beacon, ua_family, ip_hash,
+           anomaly_bot, is_self, utm_source
+         ) VALUES
+         ('/synthetic/place-a', NULL, 'mark-series-1', '/synthetic/catalog', 8000, false, false, 'desktop', true, 'browser', 'series-addr', false, false, NULL),
+         ('/synthetic/place-a', NULL, 'mark-series-2', '/synthetic/catalog', 8000, false, false, 'mobile', true, 'browser', 'series-addr', false, false, NULL),
+         ('/synthetic/place-a', NULL, 'mark-series-3', '/synthetic/catalog', 12000, false, false, 'desktop', true, 'browser', 'series-addr', false, false, NULL),
+         ('/synthetic/place-long', NULL, 'mark-long-1', NULL, 120000, false, false, 'desktop', true, 'browser', 'long-addr', false, false, NULL),
+         ('/synthetic/place-long', NULL, 'mark-long-2', NULL, 120000, false, false, 'desktop', true, 'browser', 'long-addr', false, false, NULL),
+         ('/synthetic/place-long', NULL, 'mark-long-3', NULL, 90000, false, false, 'desktop', true, 'browser', 'long-addr', false, false, NULL),
+         ('/.well-known/probe-extra', NULL, 'mark-probe-well', NULL, NULL, false, true, 'desktop', true, 'browser', NULL, false, false, NULL),
+         ('/mcp)', NULL, 'mark-probe-mcp', NULL, NULL, false, true, 'desktop', true, 'browser', NULL, false, false, NULL),
+         ('/:path', NULL, 'mark-probe-colon', NULL, NULL, false, true, 'desktop', true, 'browser', NULL, false, false, NULL),
+         ('/trip/' || $1, NULL, 'mark-probe-template', NULL, NULL, false, true, 'desktop', true, 'browser', NULL, false, false, NULL),
+         ('/a2a', NULL, 'mark-probe-a2a', NULL, NULL, false, true, 'desktop', true, 'browser', NULL, false, false, NULL),
+         ('/sitemaps.xml', NULL, 'mark-probe-xml', NULL, NULL, false, true, 'desktop', true, 'browser', NULL, false, false, NULL),
+         ('/synthetic/from-search', 'https://yandex.ru/search?text=kamchatka', 'mark-search', NULL, 4000, false, false, 'mobile', true, 'browser', 'search-addr', false, false, NULL),
+         ('/synthetic/multi-a', NULL, 'mark-multi', NULL, 2000, false, false, 'mobile', true, 'browser', 'multi-addr', false, false, NULL),
+         ('/synthetic/multi-b', NULL, 'mark-multi', '/synthetic/multi-a', 3000, false, false, 'mobile', true, 'browser', 'multi-addr', false, false, NULL),
+         ('/synthetic/places/no-such', NULL, 'mark-human-404', NULL, NULL, false, true, 'mobile', true, 'browser', 'human-404-addr', false, false, NULL),
+         ('/synthetic/routes/old-slug', NULL, 'mark-route-404', NULL, NULL, false, true, 'mobile', true, 'browser', 'route-404-addr', false, false, NULL),
+         ('/', NULL, 'mark-home', NULL, 6000, false, false, 'desktop', true, 'browser', 'home-addr', false, false, NULL),
+         ('/synthetic/place-dzen', NULL, 'mark-dzen-1', NULL, 5000, false, false, 'desktop', true, 'browser', 'dzen-addr', false, false, 'dzen'),
+         ('/synthetic/place-dzen', NULL, 'mark-dzen-2', NULL, 5000, false, false, 'desktop', true, 'browser', 'dzen-addr', false, false, 'dzen'),
+         ('/synthetic/place-dzen', NULL, 'mark-dzen-3', NULL, 5000, false, false, 'desktop', true, 'browser', 'dzen-addr', false, false, 'dzen'),
+         ('/a2a', NULL, 'mark-self-probe', NULL, NULL, false, true, 'desktop', true, 'browser', NULL, false, true, NULL),
+         ('/synthetic/place-twice', NULL, 'mark-twice-1', NULL, 4000, false, false, 'desktop', true, 'browser', 'twice-addr', false, false, NULL),
+         ('/synthetic/place-twice', NULL, 'mark-twice-2', NULL, 4000, false, false, 'desktop', true, 'browser', 'twice-addr', false, false, NULL),
+         ('/mcp)', 'https://www.google.com/search?q=vedar', 'mark-probe-search', NULL, NULL, false, true, 'mobile', true, 'browser', 'probe-search-addr', false, false, NULL)`,
+        ['${token}'],
+      );
+
+      const csv = await client.query<Record<string, unknown>>(EXPORT_SQL, [HOURS, SUSPECTED_MIN_REPEATS, LIMIT]);
+      const bySession = (id: string) => csv.rows.filter((r) => r.session_id === id);
+      expect(csv.fields.map((f) => f.name)).toEqual(Object.keys(HEADERS));
+      expect(JSON.stringify(csv.rows)).not.toContain('series-addr');
+
+      expect(bySession('mark-series-1').every((r) => r.suspected_bot === true)).toBe(true);
+      expect(bySession('mark-long-1').every((r) => r.suspected_bot === false)).toBe(true);
+      for (const id of ['mark-probe-well', 'mark-probe-mcp', 'mark-probe-colon', 'mark-probe-template', 'mark-probe-a2a', 'mark-probe-xml']) {
+        expect(bySession(id)[0]?.suspected_bot, id).toBe(true);
+      }
+      expect(bySession('mark-probe-template')[0]?.path).toBe('/trip/${token}');
+      for (const id of ['mark-search', 'mark-multi', 'mark-human-404', 'mark-route-404', 'mark-home', 'mark-dzen-1', 'mark-twice-1', 'mark-probe-search']) {
+        expect(bySession(id).every((r) => r.suspected_bot === false), id).toBe(true);
+      }
+
+      const params = [HOURS, SUSPECTED_MIN_REPEATS, LIMIT, AI_FAMILY_NAMES];
+      const people = await client.query<Record<string, unknown>>(visitLogSql('people', false, false, true), params);
+      const suspected = await client.query<Record<string, unknown>>(visitLogSql('suspected', false, false, true), params);
+      const peopleIds = people.rows.map((r) => r.session_id);
+      const suspectedIds = suspected.rows.map((r) => r.session_id);
+      expect(peopleIds).toContain('mark-search');
+      expect(peopleIds).toContain('mark-human-404');
+      expect(peopleIds).toContain('mark-home');
+      expect(peopleIds).not.toContain('mark-series-1');
+      expect(suspectedIds).toContain('mark-series-1');
+      expect(suspectedIds).toContain('mark-probe-well');
+      const seriesRow = suspected.rows.find((r) => r.session_id === 'mark-series-1');
+      expect(seriesRow?.suspected_reason).toBe('series');
+      const probeRow = suspected.rows.find((r) => r.session_id === 'mark-probe-well');
+      expect(probeRow?.suspected_reason).toBe('probe');
+      expect(people.fields.map((f) => f.name)).not.toContain('ip_hash');
+
+      await client.query('ROLLBACK');
+    } finally {
+      await client.query('ROLLBACK').catch(() => undefined);
+      client.release();
+    }
+  });
 });
