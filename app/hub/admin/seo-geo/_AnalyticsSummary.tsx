@@ -279,8 +279,8 @@ function SearchSummary({ stats, days, engine, setEngine, metric, setMetric }: { 
         <>
           {engine === 'both' && (
             <p className="mt-2 text-xs text-[var(--text-muted)]">
-              Плитки — {ENGINE_LABEL[tileEngine]}; на графике оба поисковика за одни даты.
-              {later.map((e) => ' У ' + (e === 'google' ? 'Google' : 'Яндекса') + ' есть дни по ' + sd(windows[e]!.to) + ' — они видны в режиме ' + ENGINE_LABEL[e] + '.').join('')}
+              Плитки — {ENGINE_LABEL[tileEngine]}, график — оба за общие даты.
+              {later.map((e) => ' ' + ENGINE_LABEL[e] + ' до ' + sd(windows[e]!.to) + ' — в режиме ' + ENGINE_LABEL[e] + '.').join('')}
             </p>
           )}
           <div className="mt-3 grid grid-cols-2 gap-2 lg:grid-cols-4" role="group" aria-label="Показатель графика">
@@ -291,7 +291,7 @@ function SearchSummary({ stats, days, engine, setEngine, metric, setMetric }: { 
               return (
                 <button key={m} type="button" aria-pressed={selected} onClick={() => setMetric(m)}
                   className={`sg-tile min-w-0 rounded-lg border-2 px-2 py-2 text-left sm:px-3 ${selected ? 'sg-tile-on bg-[var(--bg-hover)]' : 'border-[var(--border)]'}`}>
-                  <span className="block text-xs text-[var(--text-secondary)]">{METRIC_LABEL[m]}{engine === 'both' ? ' · ' + ENGINE_LABEL[tileEngine] : ''}</span>
+                  <span className="block text-xs text-[var(--text-secondary)]">{engine === 'both' && m === 'position' ? 'Позиция' : METRIC_LABEL[m]}{engine === 'both' ? ' · ' + ENGINE_LABEL[tileEngine] : ''}</span>
                   <span className={`block tabular-nums text-2xl font-semibold leading-tight ${cur === null ? 'text-base font-normal text-[var(--text-muted)]' : ''}`}>{fmtMetric(m, cur)}</span>
                   <Change metric={m} cur={cur} prev={prev} prevComplete={tp.previous.complete} />
                 </button>
@@ -424,7 +424,7 @@ function signed(n: number): string {
   return (n > 0 ? '+' : n < 0 ? '−' : '') + nf(Math.abs(n));
 }
 
-function Movers({ stats, days, engine, metric }: { stats: DailyStats; days: PeriodDays; engine: SearchEngineKey; metric: Metric }) {
+function Movers({ stats, days, engine, metric, searchWindow }: { stats: DailyStats; days: PeriodDays; engine: SearchEngineKey; metric: Metric; searchWindow: PeriodWindow | null }) {
   const [dir, setDir] = useState<'rising' | 'falling'>('rising');
   const [dim, setDim] = useState<ItemDimension>('page');
   // Список следует за блоком «Поиск»; своя настройка — в свёрнутых «Настройках списка».
@@ -444,8 +444,9 @@ function Movers({ stats, days, engine, metric }: { stats: DailyStats; days: Peri
   const overridden = engineOverride !== null || metricOverride !== null;
 
   // Даты списка — по строкам страниц и запросов поисковика. Показываем их, только если они
-  // отличаются от дат блока «Поиск» того же поисковика.
-  const searchW = engineWindow(stats, listEngine, days);
+  // отличаются от дат, показанных в карточке «Поиск»: в режиме «Оба» это общие даты графика,
+  // а не собственное окно Google.
+  const searchW = searchWindow;
   const differs = !!mw && (!searchW || mw.from !== searchW.from || mw.to !== searchW.to || mw.basis === 'weeks');
   const weeksMismatch = !!mw && mw.basis === 'weeks';
 
@@ -498,7 +499,7 @@ function Movers({ stats, days, engine, metric }: { stats: DailyStats; days: Peri
               <li key={r.item} className="flex items-start justify-between gap-3 py-2 text-sm">
                 <span className="min-w-0 break-words [overflow-wrap:anywhere]">{dim === 'page' ? r.item.replace(/^https?:\/\/(www\.)?vedarai\.ru/, '') || '/' : r.item}</span>
                 <span className="shrink-0 text-right tabular-nums">
-                  <span className="block whitespace-nowrap"><span className="text-xs text-[var(--text-muted)]">{metricWord} </span><span className="font-semibold">{nf(value(r))}</span> <span className="text-[var(--text-secondary)]">{signed(delta(r))}</span></span>
+                  <span className="block whitespace-nowrap"><span className="hidden text-xs text-[var(--text-muted)] lg:inline">{metricWord} </span><span className="font-semibold">{nf(value(r))}</span> <span className="text-[var(--text-secondary)]">{signed(delta(r))}</span></span>
                   <span className="hidden whitespace-nowrap text-xs text-[var(--text-secondary)] lg:block">{other(r)}</span>
                 </span>
               </li>
@@ -547,7 +548,7 @@ export default function AnalyticsSummary({ daily, aiRows, tasksTotal }: { daily?
       {stats && <SearchSummary stats={stats} days={days} engine={engine} setEngine={setEngine} metric={metric} setMetric={setMetric} />}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <AiSummary rows={aiRows} stats={stats} days={days} />
-        {stats ? <Movers stats={stats} days={days} engine={moversEngine} metric={metric} /> : <section className="ds-card p-4"><h2 className="font-semibold">Растущие и падающие</h2><p className="mt-3 text-sm text-[var(--text-secondary)]">нет данных</p></section>}
+        {stats ? <Movers stats={stats} days={days} engine={moversEngine} metric={metric} searchWindow={engine === 'both' ? periodWindow(stats, days) : engineWindow(stats, engine, days)} /> : <section className="ds-card p-4"><h2 className="font-semibold">Растущие и падающие</h2><p className="mt-3 text-sm text-[var(--text-secondary)]">нет данных</p></section>}
       </div>
     </div>
   );

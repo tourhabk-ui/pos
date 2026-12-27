@@ -290,4 +290,41 @@ withPg('рабочее место Сыщика', () => {
     ], queries_partial: true } });
     expect((await pool.query("SELECT count(*)::int n FROM seo_geo_search_daily_items WHERE engine = 'yandex' AND dimension = 'query' AND item LIKE 'запрос %'")).rows[0].n).toBe(2);
   });
+
+  const covOf = async (key: string) => (await pool.query<{ f: string; t: string }>("SELECT to_char(coverage_from, 'YYYY-MM-DD') f, to_char(coverage_to, 'YYYY-MM-DD') t FROM seo_geo_daily_coverage WHERE source_key = $1", [key])).rows[0] ?? null;
+
+  it('пустая выгрузка дней, страниц и запросов не расширяет покрытие', async () => {
+    await store.recordDaily({ source: 'test', search: { engine: 'google', coverage: { from: '2026-12-01', to: '2026-12-03' }, days: [
+      { day: '2026-12-01', impressions: 10, clicks: 1, avg_position: 5 },
+    ], pages_coverage: { from: '2026-12-01', to: '2026-12-03' }, pages: [{ day: '2026-12-01', item: 'https://vedarai.ru/cov-a', impressions: 5, clicks: 1, avg_position: 5 }] } });
+    const gBefore = await covOf('google');
+    const gpBefore = await covOf('google_pages');
+    await store.recordDaily({ source: 'test', search: { engine: 'google', coverage: { from: '2026-12-01', to: '2026-12-06' }, days: [],
+      pages_coverage: { from: '2026-12-01', to: '2026-12-06' }, pages: [], queries_coverage: { from: '2026-12-01', to: '2026-12-06' }, queries: [] } });
+    expect(await covOf('google')).toEqual(gBefore);
+    expect(await covOf('google_pages')).toEqual(gpBefore);
+    // Свежий источник: пустая выгрузка не создаёт покрытие вовсе.
+    await store.recordDaily({ source: 'test', search: { engine: 'yandex', coverage: { from: '2026-12-24', to: '2026-12-26' }, days: [], queries_coverage: { from: '2026-12-24', to: '2026-12-26' }, queries: [] } });
+    const yq = await covOf('yandex_queries');
+    expect(yq === null || yq.t < '2026-12-24').toBe(true);
+  });
+
+  it('частичная выгрузка страниц и запросов не считается полным покрытием', async () => {
+    const before = await covOf('yandex_queries');
+    await store.recordDaily({ source: 'test', search: { engine: 'yandex', coverage: { from: '2026-12-07', to: '2026-12-26' }, days: [],
+      queries_coverage: { from: '2026-12-07', to: '2026-12-26' }, queries: [{ day: '2026-12-22', item: 'запрос а', impressions: 7, clicks: 1, avg_position: 5 }], queries_partial: true,
+      pages_coverage: { from: '2026-12-07', to: '2026-12-26' }, pages: [{ day: '2026-12-22', item: 'https://vedarai.ru/partial', impressions: 7, clicks: 1, avg_position: 5 }], pages_partial: true } });
+    expect(await covOf('yandex_queries')).toEqual(before);
+    const yp = await covOf('yandex_pages');
+    expect(yp === null || yp.t < '2026-12-26' || (await pool.query("SELECT 1 FROM seo_geo_daily_coverage_spans WHERE source_key = 'yandex_pages' AND coverage_to >= '2026-12-26'")).rows.length === 0).toBe(true);
+    expect(JSON.stringify(yp)).not.toContain('2026-12-26');
+    expect(await count("SELECT count(*)::int n FROM seo_geo_search_daily_items WHERE item = 'https://vedarai.ru/partial'")).toBe(1);
+  });
+
+  it('пустой корректный ответ Метрики — настоящий ноль: покрытие расширяется, сохранённые переходы остаются', async () => {
+    await store.recordDaily({ source: 'test', ai_referrals: { coverage: { from: '2026-06-25', to: '2026-12-27' }, rows: [] } });
+    const c = await covOf('metrika_ai');
+    expect(c!.t >= '2026-12-27').toBe(true);
+    expect(await count("SELECT count(*)::int n FROM seo_geo_ai_referrals_daily WHERE source = 'chatgpt.com'")).toBe(1);
+  });
 });

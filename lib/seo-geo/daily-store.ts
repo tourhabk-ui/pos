@@ -140,7 +140,9 @@ export async function recordDaily(input: DailyInput): Promise<DailyWriteResult> 
         "DELETE FROM seo_geo_search_daily WHERE engine = $1 AND day >= $2::date AND day <= $3::date AND NOT (to_char(day, 'YYYY-MM-DD') = ANY($4::text[]))",
         [s.engine, s.coverage.from, s.coverage.to, days.map((r) => r.day)],
       );
-      await upsertCoverage(client, s.engine, s.coverage, input.source);
+      // Пустая выгрузка дней не расширяет покрытие: иначе неизвестные дни Google внутри нового
+      // покрытия читались бы как нули показов.
+      if (days.length > 0) await upsertCoverage(client, s.engine, s.coverage, input.source);
 
       // Страницы и запросы покрываются по отдельности: если одна выгрузка не пришла, её покрытие не меняется.
       const dims: Array<[ItemDimension, 'pages' | 'queries', typeof s.pages, { from: string; to: string } | undefined]> = [
@@ -169,7 +171,9 @@ export async function recordDaily(input: DailyInput): Promise<DailyWriteResult> 
           " AND NOT EXISTS (SELECT 1 FROM unnest($5::text[], $6::text[]) AS k(d, it) WHERE k.d = to_char(i.day, 'YYYY-MM-DD') AND k.it = i.item)",
           [s.engine, dim, cov.from, cov.to, uniq.map((r) => r.day), uniq.map((r) => r.item)],
         );
-        await upsertCoverage(client, s.engine + '_' + plural, cov, input.source, s.engine + '_items');
+        // Пустая или частичная выгрузка не расширяет покрытие: пропущенные страницы и запросы
+        // иначе выглядели бы как рост с нуля или падение до нуля.
+        if (uniq.length > 0 && !partial) await upsertCoverage(client, s.engine + '_' + plural, cov, input.source, s.engine + '_items');
       }
     }
     const a = input.ai_referrals;
@@ -192,6 +196,10 @@ export async function recordDaily(input: DailyInput): Promise<DailyWriteResult> 
         " AND NOT EXISTS (SELECT 1 FROM unnest($3::text[], $4::text[]) AS k(d, s) WHERE k.d = to_char(a.day, 'YYYY-MM-DD') AND k.s = a.source)",
         [a.coverage.from, a.coverage.to, rows.map((r) => r.day), rows.map((r) => r.source)],
       );
+      // Метрика: пустой корректный ответ (массив data есть, переходов из ИИ в нём нет) — настоящий ноль,
+      // поэтому покрытие расширяется, и дни без строк внутри него читаются как 0 переходов.
+      // Сохранённые переходы пустой ответ при этом не удаляет. Некорректный ответ (нет массива data)
+      // до записи не доходит: сборщик его не отправляет.
       await upsertCoverage(client, 'metrika_ai', a.coverage, input.source);
     }
     await client.query('COMMIT');

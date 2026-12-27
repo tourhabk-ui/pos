@@ -197,3 +197,18 @@ describe('вспомогательные проверки покрытия', () 
     expect(mergeSpans(spans, { from: '2026-12-11', to: '2026-12-14' })).toEqual([{ from: '2026-11-18', to: '2026-12-28' }]);
   });
 });
+
+describe('режим «Оба» и подписи', () => {
+  it('в «Оба» даты списка сравниваются с общими датами карточки поиска', () => {
+    render(<AnalyticsSummary daily={{ ok: true, data: stats() }} aiRows={[]} tasksTotal={null} />);
+    const search = document.querySelector('[data-summary="search"]') as HTMLElement;
+    // Google: список страниц 19.12–25.12 совпадает с датами Google.
+    expect(document.querySelector('[data-summary="movers-dates"]')).toBeNull();
+    fireEvent.click(within(search).getByRole('button', { name: 'Оба' }));
+    expect((document.querySelector('[data-summary="search-dates"]') as HTMLElement).textContent).toContain('Общие даты: 17.12–23.12');
+    const note = document.querySelector('[data-summary="movers-dates"]') as HTMLElement | null;
+    expect(note?.textContent).toContain('Google, 19.12–25.12');
+    expect(within(search).getByRole('button', { name: /^Позиция · Google/ })).toBeTruthy();
+    expect(within(search).queryByRole('button', { name: /^Средняя позиция/ })).toBeNull();
+  });
+});
