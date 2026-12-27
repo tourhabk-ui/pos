@@ -30,6 +30,7 @@ import { PlacesTravelerPartyCard } from '@/components/search/facets';
 import { createEmptyFacetState, evaluateFacets, type FacetEvaluation, type FacetState } from '@/lib/search/facets';
 import { PLACE_ACCESS_OPTIONS, type PlaceAccessMode } from '@/lib/search/places-facets';
 import type { RoutePartyCounts, RoutePartyFilter } from '@/lib/search/routes-party';
+import { VolcanoNow } from '@/components/routes/VolcanoNow';
 import { ROUTES_VOLCANO_LEAD, ROUTES_VOLCANO_LINKS, ROUTES_VOLCANO_MORE, ROUTES_VOLCANO_SOURCES } from '@/lib/seo/routes-volcano-lead';
 
 const LeafletMap = dynamic(() => import('@/components/shared/LeafletMap'), { ssr: false });
@@ -216,6 +217,8 @@ interface RoutesPageClientProps {
   initialRouteFallback?: RouteItem[];
   /** «Кто и как едет» из адреса, как его прочитал сервер (#4592). */
   initialParty?: RoutePartyFilter;
+  /** Живая обстановка у вулканов из ответа под списком: фраза по slug места. */
+  volcanoNow?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -245,7 +248,7 @@ function partyEvaluation(counts: RoutePartyCounts): FacetEvaluation<unknown> {
   };
 }
 
-export default function RoutesPageClient({ initialItems, initialMeta, initialError, initialKey, lockedKind, toursSlot, initialParks = null, initialCategories = null, initialPage, initialRouteFallback = [], initialParty }: RoutesPageClientProps) {
+export default function RoutesPageClient({ initialItems, initialMeta, initialError, initialKey, lockedKind, toursSlot, initialParks = null, initialCategories = null, initialPage, initialRouteFallback = [], initialParty, volcanoNow = {} }: RoutesPageClientProps) {
   const router       = useRouter();
   const searchParams = useSearchParams();
 
@@ -1156,7 +1159,8 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
               </Link>
               .
             </p>
-            <p className="mt-2 text-sm text-[var(--text-secondary)]">
+            <VolcanoNow now={volcanoNow} />
+            <p className="mt-4 text-sm text-[var(--text-secondary)]">
               {ROUTES_VOLCANO_LINKS.map((l, i) => (
                 <span key={l.href}>
                   {i > 0 ? ' · ' : ''}
