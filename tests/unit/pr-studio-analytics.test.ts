@@ -38,7 +38,7 @@ describe('источник перехода и варианты имени', () 
     for (const h of ['yandex.by', 'yandex.kz', 'yandex.com.tr']) expect(analyticsPlatform(h), h).toBe('yandex');
     expect(analyticsPlatform('alice.yandex.ru')).toBe('alice');
     expect(analyticsPlatform('zen.yandex.ru')).toBe('dzen');
-    for (const h of ['notgoogle.de', 'google.evil.ru', 'google-analytics.com', 'myyandex.kz']) expect(analyticsPlatform(h), h).toBe(h);
+    for (const h of ['notgoogle.de', 'google.evil.ru', 'google-analytics.com', 'myyandex.kz', 'alice.yandex.kz']) expect(analyticsPlatform(h), h).toBe(h);
   });
 });
 

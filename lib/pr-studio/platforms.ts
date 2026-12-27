@@ -213,7 +213,7 @@ interface TrafficEntry {
   label: string;
   names: readonly string[];
   hosts?: readonly string[];
-  /** Имя сайта, у которого есть домены стран: google.kz, google.co.jp, yandex.com.tr. */
+  /** Сам поиск на домене страны: google.kz, yandex.com.tr. Поддомен — другой сервис (alice.yandex.kz), его не берём. */
   countryHosts?: RegExp;
 }
 
@@ -228,8 +228,8 @@ const TRAFFIC_DIRECTORY: readonly TrafficEntry[] = [
   { code: 'gigachat', label: 'GigaChat', names: ['gigachat', 'giga.chat'], hosts: ['giga.chat'] },
   { code: 'grok', label: 'Grok', names: ['grok', 'grok.com'], hosts: ['grok.com'] },
   { code: 'producthunt', label: 'Product Hunt', names: ['producthunt', 'product hunt', 'producthunt.com', 'product_hunt'], hosts: ['producthunt.com'] },
-  { code: 'yandex', label: 'Яндекс', names: ['yandex', 'яндекс', 'ya.ru', 'yandex.ru'], hosts: ['ya.ru', 'yandex.ru', 'yandex.com'], countryHosts: /^(?:[^.]+\.)*yandex\.(?:com?\.)?[a-z]{2}$/ },
-  { code: 'google', label: 'Google', names: ['google', 'google.com', 'google.ru'], hosts: ['google.com', 'google.ru', 'com.google.android.googlequicksearchbox'], countryHosts: /^(?:[^.]+\.)*google\.(?:com?\.)?[a-z]{2}$/ },
+  { code: 'yandex', label: 'Яндекс', names: ['yandex', 'яндекс', 'ya.ru', 'yandex.ru'], hosts: ['ya.ru', 'yandex.ru', 'yandex.com'], countryHosts: /^yandex\.(?:com?\.)?[a-z]{2}$/ },
+  { code: 'google', label: 'Google', names: ['google', 'google.com', 'google.ru'], hosts: ['google.com', 'google.ru', 'com.google.android.googlequicksearchbox'], countryHosts: /^google\.(?:com?\.)?[a-z]{2}$/ },
   { code: 'bing', label: 'Bing', names: ['bing', 'bing.com'], hosts: ['bing.com'] },
   { code: 'duckduckgo', label: 'DuckDuckGo', names: ['duckduckgo', 'duckduckgo.com'], hosts: ['duckduckgo.com'] },
 ];
