@@ -14,6 +14,7 @@
  */
 import { snapshotPage } from '@/lib/seo/page-snapshot';
 import { isTechnicalReason, lostPages, lostPagesDigest, type LostPages } from '@/lib/seo/webmaster-lost-pages';
+import { unnamedCards, unnamedDigest, type UnnamedKind } from '@/lib/seo/webmaster-unnamed';
 
 const PAGE = 100;
 const PARALLEL = 5;
@@ -24,7 +25,7 @@ const MAX_PROBES = 150;
 export type Get = (path: string) => Promise<unknown>;
 export type PageLoader = (url: string) => Promise<{ status: number; headers: { get(name: string): string | null }; text(): Promise<string> }>;
 
-interface LoadedSample { url: string; http_code?: number; status?: string }
+interface LoadedSample { url: string; http_code?: number; status?: string; access_date?: string }
 interface EventSample { url: string; event: string; event_date?: string; excluded_url_status?: string; bad_http_status?: number }
 
 export interface ListRead { total: number | null; read: number }
@@ -44,6 +45,8 @@ export interface NotInSearch {
   lost?: LostPages;
   /** Страницы, которые Яндекс счёл слабыми, адресами; только вместе с `lost`. */
   low_quality?: string[];
+  /** Карточки без названной причины против карточек из поиска; только вместе с `lost`. */
+  unnamed?: UnnamedKind[];
 }
 
 /** Слова латиницей, в них — короткие числа; всё прочее, и голое число тоже, — номер или ключ: его не печатаем. */
@@ -167,12 +170,15 @@ export async function notInSearch(get: Get, host: string, load: PageLoader, opts
     probes.push({ section, opened: urls.length, verdicts, examples: urls.map(publicPath) });
   }
 
+  const visited = new Map(loaded.items.map((s) => [new URL(s.url).href, s.access_date?.slice(0, 10) ?? null]));
+  const seen = (url: string) => ({ url, visited: visited.get(url) ?? null });
   const extra = opts.findLinks ? {
     lost: await lostPages(
       [...pages].flatMap(([url, reason]) => (isTechnicalReason(reason) ? [{ url, reason, open: safeToOpen(url) }] : [])),
       opts.findLinks, load, cardPath,
     ),
     low_quality: [...pages].filter(([, reason]) => reason === 'LOW_QUALITY').map(([url]) => cardPath(url)).sort(),
+    unnamed: await unnamedCards([...pages].filter(([, reason]) => reason === null).map(([url]) => seen(url)), [...found].map(seen), load),
   } : {};
 
   return {
@@ -207,5 +213,6 @@ export function notInSearchDigest(d: NotInSearch, maxSections = 40): string[] {
   if (d.probes.length === 0) out.push('- таких страниц нет');
   if (d.lost) out.push(...lostPagesDigest(d.lost));
   if (d.low_quality?.length) out.push('', `Яндекс счёл слабыми (LOW_QUALITY): ${d.low_quality.join(', ')}.`);
+  if (d.unnamed?.length) out.push(...unnamedDigest(d.unnamed));
   return out;
 }
