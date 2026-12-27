@@ -192,7 +192,7 @@ async function sendMessage(params: unknown, ctx: A2AContext, deps: Deps): Promis
         task = makeTask({ ids, now, id: taskId, contextId, state: 'rejected', text: outcome.text, metadata: rejected(safeRejectCode(outcome.code) ?? 'refused') });
         break;
       case 'rate_limited':
-        task = makeTask({ ids, now, id: taskId, contextId, state: 'rejected', text: outcome.text, metadata: rejected('rate_limited') });
+        task = makeTask({ ids, now, id: taskId, contextId, state: 'rejected', text: outcome.text, metadata: { ...rejected('rate_limited'), retryAfterSeconds: outcome.retryAfterSeconds } });
         break;
       case 'failed':
         task = makeTask({ ids, now, id: taskId, contextId, state: 'failed', text: outcome.text, metadata });

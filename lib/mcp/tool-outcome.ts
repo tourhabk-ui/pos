@@ -18,7 +18,8 @@
 export interface WriteTrace { recorded?: boolean | null }
 
 export type PublicToolOutcome =
-  | { kind: 'rate_limited'; text: string }
+  /** Предел выбран: сколько ждать — числом; полями — где форма ответа это допускает (lib/mcp/rate-refusal, #4722). */
+  | { kind: 'rate_limited'; text: string; retryAfterSeconds: number; structured?: Record<string, unknown> }
   | { kind: 'unknown_tool'; message: string; data: { available: string[]; suggestion: string | null } }
   /**
    * Инструмент ответил отказом по входу (McpUserError) — агент передал не то.

@@ -68,7 +68,7 @@ export async function GET(req: NextRequest) {
   const writeTools = [...WRITE_TOOL_NAMES];
   const [
     origins, byTool, errors, errorsByClient, requested, clients, writes, marks,
-    funnelCallers, pendingTotals, neighborPairs, wrongTool, langs,
+    funnelCallers, pendingTotals, neighborPairs, wrongTool, langs, cut,
   ] = await Promise.all([
     measure('origins', async () => (await pool.query<{ origin: string; calls: string; errors: string; caller_days: string }>(
       `SELECT ${ORIGIN} AS origin, COUNT(*) AS calls, COUNT(*) FILTER (WHERE NOT t.ok) AS errors,
@@ -249,6 +249,16 @@ export async function GET(req: NextRequest) {
               COUNT(*) AS calls, COUNT(DISTINCT t.caller_hash) AS caller_days
          FROM mcp_tool_calls t WHERE ${W} AND t.is_self = FALSE AND NOT ${PROBE}
         GROUP BY 1 ORDER BY COUNT(*) DESC, 1 ASC`, p)).rows),
+
+    // Срезано лимитом (#4722): строка журнала — одна на адрес в минуту, а
+    // вызовов за ней — cut_calls. NULL — один отказ либо строка до миграции
+    // 1601, где число не записывалось: сумма — нижняя граница.
+    measure('rate_limited_external', async () => (await pool.query<{ client: string; n: string; calls: string }>(
+      `SELECT COALESCE(c.client_name, c.ua_family, 'не представился') AS client, COUNT(*) AS n, SUM(COALESCE(t.cut_calls, 1)) AS calls
+         FROM mcp_tool_calls t
+         LEFT JOIN mcp_clients c ON c.caller_hash = t.caller_hash AND c.day = t.created_at::date
+        WHERE ${W} AND t.error_kind = 'rate_limited' AND t.is_self = FALSE AND NOT ${PROBE}
+        GROUP BY 1 ORDER BY 3 DESC, 1 ASC`, p)).rows),
   ]);
 
   const failed = ([
@@ -257,7 +267,7 @@ export async function GET(req: NextRequest) {
     ['clients', clients], ['write_calls', writes], ['marks', marks],
     ['funnel_callers', funnelCallers], ['pending_totals', pendingTotals],
     ['neighbor_pairs', neighborPairs], ['wrong_tool_refusals', wrongTool],
-    ['query_langs_external', langs],
+    ['query_langs_external', langs], ['rate_limited_external', cut],
   ] as const)
     .filter(([, m]) => m.failed !== null)
     .map(([name, m]) => ({ measure: name, error: m.failed }));
@@ -316,6 +326,8 @@ export async function GET(req: NextRequest) {
       };
     })() : null,
     query_langs_external: num(langs.value),
+    // Сколько вызовов срезал лимит: calls — вызовы, n — минуты с отказами.
+    rate_limited_external: cut.value ? { calls: cut.value.reduce((s, r) => s + Number(r.calls), 0), by_client: num(cut.value) } : null,
     write_calls: writes.value,
     funnel: funnelCallers.value && pendingTotals.value ? buildFunnelSummary({
       caller_days: Number(funnelCallers.value.caller_days),
