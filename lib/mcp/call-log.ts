@@ -15,6 +15,7 @@ import { pool } from '@/lib/db-pool';
 import { logMcpFailure } from '@/lib/mcp/log-failure';
 import { visitorHash, currentDay } from '@/lib/analytics/visitor-hash';
 import { PUBLIC_MCP_TOOL_NAMES } from '@/lib/mcp/public-tools';
+import type { SourceNote } from '@/lib/mcp/source-note';
 import { normalizeClientName, normalizeClientVersion, uaFamily } from '@/lib/mcp/client-id';
 
 /**
@@ -60,6 +61,8 @@ export interface McpCallLogEntry {
   self?: boolean;
   /** Причина ошибки машинным кодом (1143): no_consent, pg:42P08, timeout… */
   errorCode?: string;
+  /** Вызов выполнен, но источник инструмента не ответил (lib/mcp/source-note): код у `ok = true`. */
+  sourceNote?: SourceNote;
   /** Главный аргумент: имя всегда, значение — только у читающих (lib/mcp/call-reason). */
   argKey?: string | null;
   argValue?: string | null;
@@ -173,7 +176,7 @@ export function logMcpToolCall(entry: McpCallLogEntry): void {
         hash,
         requestedToolColumn(entry),
         entry.self === true,
-        entry.ok ? null : (entry.errorCode ?? entry.errorKind ?? null)?.slice(0, 40) ?? null,
+        entry.ok ? entry.sourceNote ?? null : (entry.errorCode ?? entry.errorKind ?? null)?.slice(0, 40) ?? null,
         entry.argKey?.slice(0, 40) ?? null,
         entry.argValue?.slice(0, 40) ?? null,
       ],

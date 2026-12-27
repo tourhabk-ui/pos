@@ -147,7 +147,7 @@ withPg('пауза оператора — шлюз витрины и списо�
 
   it('туры маршрута и его цена: на общей витрине только живая компания', async () => {
     expect(await routeTours(false)).toEqual([tour.live]);
-    const { routeTourPriceFromSql } = await import('@/lib/routes/route-tour-price');
+    const { routeTourPriceFromSql } = await import('@/lib/routes/route-tour-price-sql');
     // Цена маршрута — из того же вида: туры компании на паузе её не дают.
     await pool.query(`UPDATE operator_tours SET base_price = 500 WHERE id::text = ANY($1::text[])`, [[tour.paused, tour.suspended]]);
     const { rows } = await pool.query<{ p: string | null }>(

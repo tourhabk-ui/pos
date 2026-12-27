@@ -102,6 +102,7 @@ export const LOCATION_TYPES: Record<string, string> = {
   hot_spring:     'Термальный источник',
   island:         'Остров',
   lake:           'Озеро',
+  monument:       'Памятники',
   mountain:       'Гора',
   museum:         'Музей',
   national_park:  'Национальный парк',

@@ -150,11 +150,14 @@ beforeEach(() => {
   toolsWaterfall.mockResolvedValue({ content: 'До Паратунки 60 км по автодороге от Петропавловска-Камчатского.', provider: 'test' });
   textWaterfall.mockResolvedValue('До Паратунки 60 км по автодороге от Петропавловска-Камчатского.');
   directCall.mockResolvedValue('До Паратунки 60 км по автодороге от Петропавловска-Камчатского.');
+  // Справка хода называет время с минутами: сменись минута между двумя сборками — тест краснел (CI 25.12, 17:37 и 17:38).
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.now() });
   vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('сеть в тесте закрыта')));
   vi.spyOn(console, 'error').mockImplementation(() => {});
   vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });

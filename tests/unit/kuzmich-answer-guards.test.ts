@@ -27,6 +27,15 @@ beforeEach(() => {
 });
 
 describe('finishKuzmichAnswer', () => {
+  it('длинный ряд пробелов проверки получают одним: на нём они считали секундами', () => {
+    for (const space of ['\u00a0', '\u3000', ' \u202f']) {
+      const out = finishKuzmichAnswer({ surface: 'web', answer: `Озеро${space.repeat(300)}красивое.`, question: 'Какое озеро?', toolRuns: [], context: '' });
+      expect(out.text).toContain('Озеро красивое.');
+    }
+    // Отступ в списке — не длинный ряд
+    expect(finishKuzmichAnswer({ surface: 'web', answer: 'Озёра:\n  - Курильское', question: 'Какие озёра?', toolRuns: [], context: '' }).text).toContain('\n  - Курильское');
+  });
+
   it('километраж без числа в данных вырезается и заменяется честной строкой', () => {
     const out = finishKuzmichAnswer({ surface: 'web', answer: `Озеро красивое. ${KM}`, question: 'Далеко?', toolRuns: [], context: '' });
     expect(out.text).not.toContain('400 км');

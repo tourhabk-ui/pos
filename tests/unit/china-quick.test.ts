@@ -20,7 +20,7 @@
  * 5. Перепись A2A: только чтение, под CRON_SECRET, три исхода, регион КНР/РФ,
  *    внешние отдельно от своих, проверок реестра и проб.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -187,6 +187,10 @@ describe('2. Content-Language на китайском разделе', () => {
 });
 
 describe('3. IndexNow для /zh', () => {
+  // Адреса поисковикам шлёт только прод; fetch здесь подменён.
+  beforeEach(() => { vi.stubEnv('NODE_ENV', 'production'); });
+  afterEach(() => { vi.unstubAllEnvs(); });
+
   it('один список китайских страниц на sitemap и пинг', async () => {
     expect(ZH_PAGE_PATHS).toContain('/zh');
     expect(zhPageUrls('https://vedarai.ru/')).toEqual(ZH_PAGE_PATHS.map((p) => `https://vedarai.ru${p}`));

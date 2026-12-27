@@ -146,7 +146,7 @@ export default async function ArticlePage({ params }: Props) {
           </h1>
           {article.slug === 'goryachie-istochniki' && formatRecordDate(article.rewrittenAt) && (
             <p className="text-xs text-[var(--text-muted)] mb-4" data-record-modified="">
-              Редакция Vedar · факты проверены{' '}
+              Редакция Ведар · факты проверены{' '}
               <time dateTime={recordDateIso(article.rewrittenAt) ?? undefined}>{formatRecordDate(article.rewrittenAt)}</time>
             </p>
           )}

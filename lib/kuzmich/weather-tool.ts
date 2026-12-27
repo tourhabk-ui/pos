@@ -21,7 +21,7 @@ import { fetchForecastDays, type ForecastDay } from '@/lib/planner/intelligence'
 import { insideKrai } from '@/lib/geo/krai-envelope';
 import { coarseDegrees } from '@/lib/geo/kamchatka';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
-import { containsPattern } from '@/lib/db/like';
+import { containsPattern, foldYo, yoFoldedSql } from '@/lib/db/like';
 import { dayPartsPhrase, keepDailyDescription } from '@/lib/weather/day-parts';
 import { METEOALERT_PREFIX } from '@/lib/services/safety/meteoalert';
 import { UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
@@ -76,12 +76,12 @@ export async function resolvePlaceCoords(
   const { rows } = await pool.query<{ name: string; lat: number; lng: number }>(
     `SELECT name, lat::float AS lat, lng::float AS lng
        FROM places
-      WHERE name ILIKE $1
+      WHERE ${yoFoldedSql('name')} ILIKE $1
         AND lat IS NOT NULL AND lng IS NOT NULL
         AND is_visible = true AND merged_into_id IS NULL
-      ORDER BY (lower(name) = lower($2)) DESC, length(name) ASC
+      ORDER BY (lower(${yoFoldedSql('name')}) = lower($2)) DESC, length(name) ASC
       LIMIT 1`,
-    [containsPattern(name), name.trim()],
+    [containsPattern(foldYo(name)), foldYo(name.trim())],
   );
   return rows[0] ?? null;
 }

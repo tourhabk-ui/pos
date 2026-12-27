@@ -125,8 +125,8 @@ describe('баннер обстановки не выдаёт незнание �
     expect(b.state).toBe('alarm');
     expect(b.level).toBe('high');
     expect(b.scope).toContain('Мутновский');
-    expect(b.scope).toContain('Безымянный');
-    expect(b.scope).toContain('и ещё 2');
+    expect(b.scope).not.toContain('и ещё');
+    expect(b.scope).not.toContain('Безымянный');
   });
 
   it('приветствие из заголовка поста местом не становится (прод 19.10)', () => {
@@ -142,7 +142,8 @@ describe('баннер обстановки не выдаёт незнание �
     ];
     const b = zoneBanner(true, ['low', 'low', 'low', 'low'], live);
     expect(b.level).toBe('high');
-    expect(b.scope).toBe('Безымянный, Ключевской и ещё 2');
+    expect(b.scope).toBe('Безымянный');
+    expect(b.scope).not.toContain('и ещё');
     expect(b.scope).not.toContain('Доброе утро');
   });
 
@@ -219,9 +220,9 @@ describe('баннер обстановки не выдаёт незнание �
     const b = zoneBanner(true, ['low', 'low', 'low', 'low'], alerts);
     expect(b.state).toBe('alarm');
     expect(b.level).toBe('high');
-    expect(b.scope).toBe(
-      'Шивелуч, Крашенинникова и ещё 2 · 06:00 30.11–06:00 01.12, 06:00 19.11–06:00 20.11',
-    );
+    expect(b.scope).toBe('Шивелуч · 06:00 30.11–06:00 01.12');
+    expect(b.scope).not.toContain('и ещё');
+    expect(b.scope).not.toContain('19.11');
   });
 
   it('баннер получает ленту той же страницы, а не считается отдельно', () => {

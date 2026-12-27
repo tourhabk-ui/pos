@@ -71,6 +71,10 @@ const EXPEDITION_NEW = join(process.cwd(), 'migrations', '1413_laguna_expedition
 const EXPEDITION_2212 = join(process.cwd(), 'migrations', '1566_laguna_expedition_site_check_2212.sql');
 /** Новогодний банкет в четырёх турах, сверка 24.12 (отчёт наблюдения, переслан владельцем). */
 const EXPEDITION_2412 = join(process.cwd(), 'migrations', '1572_laguna_expedition_new_year_banquet.sql');
+/** Обязательность банкета — в строке доплаты, которую видит турист (слово владельца 25.12). */
+const EXPEDITION_BANQUET = join(process.cwd(), 'migrations', '1573_laguna_expedition_banquet_mandatory.sql');
+/** Банкет — на выбор гостя (слово владельца 25.12). */
+const EXPEDITION_CHOICE = join(process.cwd(), 'migrations', '1574_laguna_expedition_banquet_choice.sql');
 const EXPEDITION_0212 = join(process.cwd(), 'migrations', '1535_laguna_expedition_site_check_0212.sql');
 /** Тур «евражки», вернувшийся на витрину после 1408 и снятый снова 10.12 (1546, #4234). */
 const EXPEDITION_EVRAZHKI = join(process.cwd(), 'migrations', '1546_laguna_expedition_evrazhki_unpublished.sql');
@@ -787,6 +791,17 @@ withPg('прокат автомобилей на настоящем PostgreSQL',
       const WEEK = 'lagexp-novyj-god-na-kamchatke';
       const PEARL = 'lagexp-novogodnie-vulkany-kamchatki-sanatorij-zhemchuzhina-kamchatki';
       const FEAST = [[WEEK, '135 000'], ['lagexp-novogodnie-vulkany-kamchatki-laguna-4', '100 000'], ['lagexp-vulkany-kamchatki-4-dnya-novogodnie-prazdniki', '85 000']] as const;
+      // Строку доплаты и подпись дальше меняли 1573 и 1574 — возвращаем состояние сразу после 1572.
+      await pool.query(
+        `UPDATE operator_tours SET not_included = array_replace(not_included, u.x, $1)
+           FROM (SELECT DISTINCT unnest(not_included) AS x FROM operator_tours) u
+          WHERE u.x = ANY(not_included) AND u.x LIKE 'за доплату: новогодний банкет на выбор гостя%'`, [NEW],
+      );
+      await pool.query(
+        `UPDATE operator_tours SET price_note = replace(price_note, $1, $2) WHERE price_note LIKE '%' || $1 || '%'`,
+        ['обязателен, на выбор гостя: 5 000 ₽ с человека в ресторане спа-отеля «Лагуна» или 19 000 ₽ в пространстве «Чердак».',
+          'обязателен, но цена на сайте оператора указана по-разному: 5 000 ₽ с человека в ресторане спа-отеля «Лагуна» или 19 000 ₽ в пространстве «Чердак». Уточните у оператора до заявки.'],
+      );
 
       expect(await run()).toEqual([]);
       for (const [slug, price] of FEAST) {
@@ -835,6 +850,82 @@ withPg('прокат автомобилей на настоящем PostgreSQL',
       await pool.query(`UPDATE operator_tour_edits SET moderation_status = 'rejected' WHERE id = $1::uuid`, [edit!.id]);
       expect(await run()).toEqual([]);
       expect((await tour(WEEK)).extra).toContain(NEW);
+    });
+
+    it('1573: у трёх туров доплата говорит, что банкет на 31 декабря обязателен; «Жемчужина» без изменений; повтор и правка на проверке', async () => {
+      const PLAIN = 'за доплату: новогодний банкет в пространстве Чердак - 19 000 руб.';
+      const SLUGS = ['lagexp-novyj-god-na-kamchatke', 'lagexp-novogodnie-vulkany-kamchatki-laguna-4', 'lagexp-vulkany-kamchatki-4-dnya-novogodnie-prazdniki'];
+      const PEARL = 'lagexp-novogodnie-vulkany-kamchatki-sanatorij-zhemchuzhina-kamchatki';
+      const feast = async (slug: string): Promise<string[]> => (await pool.query<{ x: string }>(
+        `SELECT x FROM operator_tours t, unnest(t.not_included) x WHERE t.slug = $1 AND x LIKE 'за доплату: новогодний банкет%'`, [slug],
+      )).rows.map((r) => r.x);
+      const run = async (): Promise<string[]> => {
+        const client = await pool.connect();
+        const said: string[] = [];
+        const hear = (m: { severity?: string; message?: string }) => { if (m.severity === 'WARNING') said.push(m.message ?? ''); };
+        client.on('notice', hear);
+        try { await client.query(readFileSync(EXPEDITION_BANQUET, 'utf8')); } finally { client.off('notice', hear); client.release(); }
+        return said;
+      };
+      for (const slug of SLUGS) expect(await feast(slug), slug).toEqual([PLAIN]);
+
+      // Правка списка ждёт проверки — эта карточка не трогается, и это названо.
+      const { rows: [edit] } = await pool.query<{ id: string }>(
+        `INSERT INTO operator_tour_edits (tour_id, partner_id, patch)
+         SELECT id, operator_id, '{"not_included": ["икра"]}'::jsonb FROM operator_tours WHERE slug = $1 RETURNING id::text`, [SLUGS[0]],
+      );
+      expect(await run()).toEqual([expect.stringContaining('у 2 туров из 3')]);
+      expect(await feast(SLUGS[0]!)).toEqual([PLAIN]);
+      await pool.query(`UPDATE operator_tour_edits SET moderation_status = 'rejected' WHERE id = $1::uuid`, [edit!.id]);
+
+      for (let i = 0; i < 2; i++) {
+        expect(await run()).toEqual([]);
+        for (const slug of SLUGS) {
+          const lines = await feast(slug);
+          expect(lines, slug).toHaveLength(1);
+          expect(lines[0], slug).toContain('19 000 руб. Если тур захватывает 31 декабря, банкет обязателен');
+          expect(lines[0], slug).toContain('5 000 руб. в ресторане спа-отеля — уточните до заявки');
+        }
+        expect(await feast(PEARL)).toEqual([PLAIN]);
+      }
+    });
+
+    it('1574: банкет — на выбор гостя в доплате и в примечании; повтор, правка на проверке, «Жемчужина» без изменений', async () => {
+      interface Row { note: string; extra: string[] }
+      const SLUGS = ['lagexp-novyj-god-na-kamchatke', 'lagexp-novogodnie-vulkany-kamchatki-laguna-4', 'lagexp-vulkany-kamchatki-4-dnya-novogodnie-prazdniki'];
+      const PEARL = 'lagexp-novogodnie-vulkany-kamchatki-sanatorij-zhemchuzhina-kamchatki';
+      const tour = async (slug: string): Promise<Row> => (await pool.query<Row>(
+        `SELECT price_note AS note, not_included AS extra FROM operator_tours WHERE slug = $1`, [slug])).rows[0]!;
+      const run = async (): Promise<string[]> => {
+        const client = await pool.connect();
+        const said: string[] = [];
+        const hear = (m: { severity?: string; message?: string }) => { if (m.severity === 'WARNING') said.push(m.message ?? ''); };
+        client.on('notice', hear);
+        try { await client.query(readFileSync(EXPEDITION_CHOICE, 'utf8')); } finally { client.off('notice', hear); client.release(); }
+        return said;
+      };
+      const pearl = await tour(PEARL);
+      const before = await tour(SLUGS[0]!);
+      const { rows: [edit] } = await pool.query<{ id: string }>(
+        `INSERT INTO operator_tour_edits (tour_id, partner_id, patch)
+         SELECT id, operator_id, '{"not_included": ["икра"], "price_note": "своё"}'::jsonb FROM operator_tours WHERE slug = $1 RETURNING id::text`, [SLUGS[0]],
+      );
+      expect(await run()).toEqual([expect.stringContaining('доплата у 2 из 3, примечание к цене у 2 из 3')]);
+      expect(await tour(SLUGS[0]!)).toEqual(before);
+      await pool.query(`UPDATE operator_tour_edits SET moderation_status = 'rejected' WHERE id = $1::uuid`, [edit!.id]);
+
+      for (let i = 0; i < 2; i++) {
+        expect(await run()).toEqual([]);
+        for (const slug of SLUGS) {
+          const t = await tour(slug);
+          expect(t.extra.filter((x) => x.startsWith('за доплату: новогодний банкет')), slug).toEqual([
+            'за доплату: новогодний банкет на выбор гостя — 5 000 руб. с человека в ресторане спа-отеля «Лагуна» или 19 000 руб. в пространстве «Чердак». Если тур захватывает 31 декабря, один из них обязателен',
+          ]);
+          expect(t.note, slug).toContain('банкет обязателен, на выбор гостя: 5 000 ₽');
+          expect(t.note, slug).not.toMatch(/указана по-разному|Уточните/);
+        }
+        expect(await tour(PEARL)).toEqual(pearl);
+      }
     });
 
     // Последним: портит телефон «Лагуны Прокат» в базе этого файла.

@@ -10,6 +10,8 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { CatalogQuerySchema, queryCatalog } from '@/lib/routes/catalog-query';
+import { queryCatalogWithRouteParty } from '@/lib/search/routes-party-query';
+import { parseRoutePartyFilter } from '@/lib/search/routes-party';
 import { clipAtWord } from '@/lib/text/clip-at-word';
 import { loadTop16Routes } from '@/lib/routes/top16-routes';
 import { MCHS_TOP16_PARAM, MCHS_TOP16_PLACES } from '@/lib/mchs-top16';
@@ -55,7 +57,10 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const { items, meta } = await queryCatalog(parsed.data);
+    const { items, meta } = await queryCatalogWithRouteParty(
+      parsed.data,
+      parseRoutePartyFilter(new URL(request.url).searchParams),
+    );
     const brief = new URL(request.url).searchParams.get('brief') === '1';
     const data = brief
       ? items.map((it) => ({ ...it, description: clipAtWord((it.description ?? '').split('\n')[0], BRIEF_DESCRIPTION_MAX) }))

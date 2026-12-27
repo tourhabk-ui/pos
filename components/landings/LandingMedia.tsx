@@ -28,7 +28,7 @@ export function LandingHero({ h1, photo, short = false, parent }: { h1: string; 
   const src = photo ? photoSrc(photo.src, 1280) : '';
   const srcSet = photo ? photoSrcSet(photo.src) : undefined;
   if (photo) {
-    preload(src, { as: 'image', fetchPriority: 'high', ...(srcSet ? { imageSrcSet: srcSet, imageSizes: '100vw' } : {}) });
+    preload(src, { as: 'image', fetchPriority: 'high', ...(srcSet ? { imageSrcSet: srcSet, imageSizes: '(max-width: 1160px) 100vw, 1160px' } : {}) });
   }
   return (
     <figure className={photo ? 'landing-hero' : `landing-hero landing-hero--plain${short ? ' landing-hero--short' : ''}`} data-landing-hero={photo ? 'photo' : 'plain'}>
@@ -36,7 +36,7 @@ export function LandingHero({ h1, photo, short = false, parent }: { h1: string; 
         <img
           src={src}
           srcSet={srcSet}
-          sizes={srcSet ? '100vw' : undefined}
+          sizes={srcSet ? '(max-width: 1160px) 100vw, 1160px' : undefined}
           alt={photo.alt}
           width={photo.width}
           height={photo.height}

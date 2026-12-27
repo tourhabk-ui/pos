@@ -235,12 +235,13 @@ export const MINIAPP_SOS_NOTE = 'в мессенджере место может
  */
 export function EmergencyMiniAppLine() {
   return (
-    <p className="px-4 py-2 text-xs leading-snug text-[var(--text-secondary)] bg-[var(--bg-card)] border-b border-[var(--border)]"
+    <p className="flex items-center gap-3 px-4 py-1 text-xs leading-snug text-[var(--text-secondary)] bg-[var(--bg-card)] border-b border-[var(--border)]"
       data-emergency-miniapp-line>
-      <a href="tel:112" className="inline-flex items-center min-h-[44px] font-bold text-[var(--danger)] underline underline-offset-2">
+      {/* Цель касания 44 px — своей колонкой: внутри абзаца она раздвигала строки (#4587). */}
+      <a href="tel:112" className="inline-flex shrink-0 items-center min-h-[44px] font-bold text-[var(--danger)] underline underline-offset-2">
         Позвонить 112
       </a>
-      {' — '}{MINIAPP_SOS_NOTE}. Кнопка SOS откроет страницу помощи в браузере.
+      <span className="first-letter:uppercase">{MINIAPP_SOS_NOTE}. Кнопка SOS откроет страницу помощи в браузере.</span>
     </p>
   );
 }

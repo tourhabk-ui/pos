@@ -137,7 +137,7 @@ const query = vi.fn(async (sql: string) => {
       payload: { price_from: 3500, season: 'summer' },
       location_type: null, activity_type: 'hiking', has_real_photo: false,
       kr_zone: null, distance_km: '10', duration_hours: '8', kr_duration_days: null,
-      elevation_gain_m: '900', kr_difficulty: null, kr_season: null, mchs_registration_required: false,
+      elevation_gain_m: '900', kr_difficulty: 'hard', kr_season: null, mchs_registration_required: false,
     }] };
   }
   return { rows: [] };
@@ -168,6 +168,10 @@ async function tripLd(): Promise<Record<string, unknown>> {
 
 describe('страница маршрута: цена в разметке — из её туров', () => {
   beforeEach(() => { detail = async () => ({ kind: 'not_found' }); });
+
+  it('сложность не выдаётся за доступность для людей с ОВЗ', async () => {
+    expect(await tripLd()).not.toHaveProperty('accessibilityFeature');
+  });
 
   it('туры с ценой за человека — AggregateOffer по ним; скачанной цены записи нет', async () => {
     detail = async () => ({ kind: 'found', data: { activityType: 'hiking', offers: [

@@ -26,6 +26,7 @@ describe('воронка MCP (#4292): форматирование и пусто
     const f = buildFunnelSummary({
       caller_days: 0,
       write_caller_days: 0,
+      write_with_args_caller_days: 0,
       drafts_created: 0,
       drafts_opened: 0,
       drafts_sent: 0,
@@ -40,6 +41,7 @@ describe('воронка MCP (#4292): форматирование и пусто
     const f = buildFunnelSummary({
       caller_days: 10,
       write_caller_days: 4,
+      write_with_args_caller_days: 3,
       drafts_created: 4,
       drafts_opened: 3,
       drafts_sent: 2,
@@ -47,7 +49,21 @@ describe('воронка MCP (#4292): форматирование и пусто
     }, 25);
     expect(f.empty).toBe(false);
     expect(f.status).toBe('ok');
-    expect(f.summary).toBe('клиенты 10 → пишущие 4 (40%) → черновик 4 → открыто 3 (75%) → отправлено 2 (50%) (истекло 1)');
+    expect(f.summary).toBe('клиенты 10 → пишущие 4 (40%) → с данными 3 → черновик 4 → открыто 3 (75%) → отправлено 2 (50%) (истекло 1)');
+  });
+
+  it('пустые вызовы заявок видны отдельным шагом: «пишущие 8 → с данными 0» (перепись 22.12)', () => {
+    const f = buildFunnelSummary({
+      caller_days: 95,
+      write_caller_days: 8,
+      write_with_args_caller_days: 0,
+      drafts_created: 0,
+      drafts_opened: 0,
+      drafts_sent: 0,
+      drafts_expired: 0,
+    }, 655);
+    expect(f.summary).toBe('клиенты 95 → пишущие 8 (8%) → с данными 0 → черновик 0 → открыто 0 → отправлено 0 (истекло 0)');
+    expect(f.write_with_args_caller_days).toBe(0);
   });
 
   it('список кодов «заявка не того вида» покрывает тур, жильё и чартер', () => {
@@ -100,7 +116,7 @@ describe('GET /api/cron/mcp-census (#4292): пустой журнал и нов�
         return { rows: [{ self_since: null, code_since: null, refused_since: null, rows_total: '0', rows_without_code: '0' }] };
       }
       if (/AS write_caller_days/.test(sql)) {
-        return { rows: [{ caller_days: '0', write_caller_days: '0', external_calls: '0' }] };
+        return { rows: [{ caller_days: '0', write_caller_days: '0', write_with_args_caller_days: '0', external_calls: '0' }] };
       }
       if (/AS place_info_and_guardian/.test(sql)) {
         return { rows: [{ place_info_and_guardian: '0', safety_and_volcano: '0', consecutive_two_writes: '0' }] };

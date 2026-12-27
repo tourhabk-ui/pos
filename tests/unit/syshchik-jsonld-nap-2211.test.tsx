@@ -62,7 +62,7 @@ describe('ItemList /medvedi-kamchatki', () => {
   });
 });
 
-describe('Редакция Vedar на посадочных партий 4 и примерах Сыщика', () => {
+describe('Редакция Ведар на посадочных партий 4 и примерах Сыщика', () => {
   const slugs = [
     'chto-posmotret-na-kamchatke',
     'kak-dobratsya-na-kamchatku',
@@ -74,7 +74,7 @@ describe('Редакция Vedar на посадочных партий 4 и п�
     const landing = landingBySlug(slug);
     const { container } = render(<LandingContent landing={landing} tours={[]} />);
     const line = container.querySelector('[data-record-modified]');
-    expect(line?.textContent).toBe(`Редакция Vedar · факты проверены ${formatRecordDate(landing.date)}`);
+    expect(line?.textContent).toBe(`Редакция Ведар · факты проверены ${formatRecordDate(landing.date)}`);
     expect(line?.querySelector('time')?.getAttribute('dateTime')).toBe(recordDateIso(landing.date));
     const ld = landingJsonLd(landing) as { '@graph': Array<Record<string, unknown>> };
     const article = ld['@graph'].find((n) => n['@type'] === 'Article')!;

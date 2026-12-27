@@ -28,8 +28,8 @@
  * FRESH_SUMMARY_HOURS по дате поста — её ставит Telegram, не мы.
  */
 
-import { keepsScheduleTerms, parseChannelPosts, routeOpeningGapOf, type ChannelPost } from '@/lib/services/safety/road-channel';
-import type { UnrecognisedRouteOpening } from '@/lib/safety/park-closure';
+import { keepsScheduleTerms, parseChannelPosts, type ChannelPost } from '@/lib/services/safety/road-channel';
+import { unrecognisedOpeningOf, type UnrecognisedRouteOpening } from '@/lib/safety/park-closure';
 import { keepingScheduleTerms } from '@/lib/safety/schedule-terms';
 import {
   classifyMchsItems, isMinturBulletin, saveEvent, VISITKAMCHATKA_PREFIX, type ParseResult, type SeismicEvent,
@@ -109,9 +109,6 @@ export interface VisitkamchatkaChannelResult extends ParseResult {
   unrecognisedOpenings: UnrecognisedRouteOpening[];
 }
 
-/** События о парке: если пост дал хоть одно, открытие маршрута из него не пропуск, а решение (закрытие сильнее). */
-const PARK_EVENT_TYPES: ReadonlySet<string> = new Set(['park_closure', 'park_reopening', 'park_route_opening']);
-
 /**
  * Приём страницы канала, принесённой раннером. Три исхода (§4.0):
  * страница не разобралась ни на один пост — ошибка, не «тихо»; постов есть,
@@ -140,10 +137,8 @@ export async function ingestVisitkamchatkaChannelHtml(
     const events = classifyChannelPost(post);
     // Открытие маршрута, которое приём не взял (словарь, зачёркнутое), —
     // в ответ прогона словами, а не нулём (#4566).
-    if (s.body.trim() && !events.some((e) => PARK_EVENT_TYPES.has(e.alert_type))) {
-      const gap = routeOpeningGapOf(post, `${s.title}\n${s.body}`.trim());
-      if (gap) result.unrecognisedOpenings.push(gap);
-    }
+    const gap = unrecognisedOpeningOf({ ...post, text: `${s.title}\n${s.body}`, struck: keepsScheduleTerms(post) }, events);
+    if (gap) result.unrecognisedOpenings.push(gap);
     for (const event of events) {
       result.events.push(event);
       try {

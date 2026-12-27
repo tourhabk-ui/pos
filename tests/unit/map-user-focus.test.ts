@@ -8,13 +8,46 @@
  *   - «при нажатии приближать масштаб хотя бы 7.5 с центром моя локация» —
  *     камера центрировалась один раз за жизнь карты и масштаб не трогала.
  */
-import { describe, it, expect } from 'vitest';
+import React from 'react';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { cleanup, render, screen } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { USER_FOCUS_ZOOM } from '@/components/shared/VedarMap';
 
+// Страница /map рендером: сама карта (MapLibre/Leaflet) в jsdom не рисует —
+// подменена узлом, остальное настоящее.
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn(), prefetch: vi.fn(), back: vi.fn() }), usePathname: () => '/map', useSearchParams: () => new URLSearchParams(),
+}));
+vi.mock('@/lib/auth/session-state', () => ({ sessionState: () => Promise.resolve(false) }));
+vi.mock('@/components/shared/LeafletMap', () => ({ default: () => React.createElement('div', { 'data-testid': 'map' }) }));
+vi.mock('@/components/shared/VedarMap', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/components/shared/VedarMap')>()),
+  default: () => React.createElement('div', { 'data-testid': 'map' }),
+}));
+
 const MAP = readFileSync(join(process.cwd(), 'components/shared/VedarMap.tsx'), 'utf-8');
-const PAGE = readFileSync(join(process.cwd(), 'app/map/_MapPageClient.tsx'), 'utf-8');
+
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+async function showMap() {
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.startsWith('/api/public/safety-status')) {
+      return new Response(JSON.stringify({ success: true, data: { hasAlert: true, activeCount: 2, topTitle: 'Штормовое предупреждение' } }));
+    }
+    if (url.startsWith('/api/public/danger-summary')) return new Response(JSON.stringify({ ok: true, zones: [] }));
+    return new Response(JSON.stringify({ success: true, data: [] }));
+  }));
+  Object.defineProperty(window.navigator, 'onLine', { configurable: true, get: () => true });
+  const { default: MapPageClient } = await import('@/app/map/_MapPageClient');
+  const result = render(React.createElement(MapPageClient));
+  const map = await screen.findByTestId('map', undefined, { timeout: 8000 });
+  return { ...result, map };
+}
+
+const before = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
 
 describe('«вот вы» — центр и масштаб', () => {
   it('масштаб «вот вы» — 7.5', () => {
@@ -46,13 +79,19 @@ describe('точка «я» различима', () => {
 });
 
 describe('плашка тревог не накрывает масштаб', () => {
-  it('встаёт правее колонки масштаба (left 12 + 44) и левее кнопки «моё место»', () => {
+  it('встаёт правее колонки масштаба (left 12 + 44) и левее кнопки «моё место»', async () => {
     // Плашка поверх карты; строка над картой (`bar`, /map/compact) ничего не накрывает —
     // её место держит рендер в map-compact-threat-bar.test.tsx.
-    const at = PAGE.indexOf('<MapThreatChip defaultOpen');
-    const wrap = PAGE.slice(PAGE.lastIndexOf('<div', at), at);
-    expect(wrap).toMatch(/left-16 right-16/);
-    expect(wrap).not.toMatch(/left-3/);
+    // /map v2 (PR 1): сводка МЧС вынесена из карты в полосу безопасности под
+    // шапкой — поверх карты её больше нет, масштаб она не накрывает. Рендером:
+    // полоса со сводкой стоит в документе до карты и лежит вне рамки карты.
+    const { map } = await showMap();
+    const strip = screen.getByTestId('map-safety-strip');
+    expect(strip.contains(screen.getByTestId('mchs-summary-toggle'))).toBe(true);
+    expect(before(strip, map)).toBe(true);
+    const frame = map.parentElement!.closest('.overflow-hidden') ?? map.parentElement!;
+    expect(frame.contains(strip)).toBe(false);
+    expect(strip.contains(map)).toBe(false);
     // Колонка масштаба там, где плашка её обходит.
     expect(MAP).toMatch(/position: 'absolute', left: 12, top: 12/);
   });

@@ -9,6 +9,9 @@
  * связь только с живым местом. Слияние говорит «это одно и то же место» —
  * значит, и тур едет к оставшемуся.
  *
+ * Место из программы тура (operator_tour_places, 1578) едет туда же. Если
+ * тур уже связан с оставшимся местом, вторая строка не нужна.
+ *
  * Источник связи (`main_place_source`) сохраняется: перенос не делает связь
  * ни «выбором оператора», ни «выбором администратора» — она остаётся тем,
  * чем была, только адрес места стал каноническим.
@@ -23,7 +26,7 @@
 
 import type { PoolClient } from 'pg';
 
-/** Перевесить туры с места `mergeId` на `keepId`. Возвращает число туров. */
+/** Перевесить туры с места `mergeId` на `keepId`. Возвращает число туров с перенесённым главным местом. */
 export async function carryTourMainPlace(
   client: Pick<PoolClient, 'query'>,
   keepId: string,
@@ -35,5 +38,12 @@ export async function carryTourMainPlace(
       WHERE main_place_id = $2::text`,
     [keepId, mergeId],
   );
+  await client.query(
+    `INSERT INTO operator_tour_places (tour_id, place_id, reason)
+     SELECT tour_id, $1::text, reason FROM operator_tour_places WHERE place_id = $2::text
+     ON CONFLICT (tour_id, place_id) DO NOTHING`,
+    [keepId, mergeId],
+  );
+  await client.query(`DELETE FROM operator_tour_places WHERE place_id = $1::text`, [mergeId]);
   return res.rowCount ?? 0;
 }

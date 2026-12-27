@@ -85,9 +85,12 @@ const SCRIPT = join(process.cwd(), 'scripts', 'export-census.ts');
  *   рядом с функцией нельзя, поэтому она здесь. Уйдёт отдельной правкой по
  *   слову владельца.
  *
+ * 25.12 (−1, до 7): searchOperatorAvailability удалена (слово владельца 25.12
+ *   «да»).
+ *
  * Потолок — не цель: уменьшать можно и нужно.
  */
-const ORPHAN_CEILING = 8;
+const ORPHAN_CEILING = 7;
 
 describe('перепись экспортов: число сирот заморожено', () => {
   it(`сирот не больше ${ORPHAN_CEILING}`, () => {

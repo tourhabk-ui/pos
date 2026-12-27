@@ -333,47 +333,49 @@ describe('свипер только готовит правку, отправл�
     for (const summary of ['', '  ', undefined]) expect(said(sweep({ agent: fix, pr: '42', outcome: { action: 'fix', summary } }))[0]).toContain('правку: агент не назвал\n');
   });
 
-  it('патч с невидимыми знаками человеку не предлагается: глазами его не проверить', () => {
-    // Управляющие, порядок букв, нулевая ширина, негодный UTF-8; хангыль-заполнитель, выбор
-    // начертания, склейка, пустой Брайль, частное и ничейное — их списком запрещённого не собрать.
-    const unseen = [
-      '\u001b[2K\u001b[1A', '\r', '\u202E', '\u200B', '\u2028', Buffer.from([0xff, 0xfe]),
+  // Каждый случай — своя проверка со своим пределом времени: прогон зовёт git десятки раз,
+  // и шестнадцать прогонов в одной проверке на нагруженном раннере CI не уложились в 5 с
+  // (красный main 25.12, выкат стоял).
+  // Управляющие, порядок букв, нулевая ширина, негодный UTF-8; хангыль-заполнитель, выбор
+  // начертания, склейка, пустой Брайль, частное и ничейное — их списком запрещённого не собрать.
+  const unseen: Array<[string, string | Buffer]> = [
+    ...['\u001b[2K\u001b[1A', '\r', '\u202E', '\u200B', '\u2028',
       '\u3164', '\uFFA0', '\u115F', '\uFE0F', '\u034F', '\u2800', '\uE000', '\u{E0061}', '\uFFFC', '\u0378',
-    ];
-    for (const bad of unseen) {
-      const s = sweep({
-        pr: '42',
-        agent: (cwd, w) => {
-          writeFileSync(join(cwd, 'lib/x.ts'), Buffer.concat([Buffer.from('export const x = 1; // '), Buffer.from(bad), Buffer.from('\n')]));
-          w.git(cwd, 'commit', '-qam', 'x');
-        },
-      });
-      expect(s.code, s.out).toBe(0);
-      expect(said(s), JSON.stringify(bad)).toHaveLength(1);
-      expect(said(s)[0]).toMatch(/знаки, которых может быть не видно, или имя файла записано кодами \([1-9]\d*\)/);
-      expect(said(s)[0]).not.toContain('git apply');
-    }
+    ].map((bad): [string, string] => [[...bad].map((c) => `U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}`).join(' '), bad]),
+    ['негодный UTF-8', Buffer.from([0xff, 0xfe])],
+  ];
+  it.each(unseen)('патч с невидимыми знаками человеку не предлагается, глазами его не проверить: %s', (name, bad) => {
+    const s = sweep({
+      pr: '42',
+      agent: (cwd, w) => {
+        writeFileSync(join(cwd, 'lib/x.ts'), Buffer.concat([Buffer.from('export const x = 1; // '), Buffer.from(bad), Buffer.from('\n')]));
+        w.git(cwd, 'commit', '-qam', 'x');
+      },
+    });
+    expect(s.code, s.out).toBe(0);
+    expect(said(s), name).toHaveLength(1);
+    expect(said(s)[0]).toMatch(/знаки, которых может быть не видно, или имя файла записано кодами \([1-9]\d*\)/);
+    expect(said(s)[0]).not.toContain('git apply');
   });
 
-  it('имя файла с невидимым знаком — тоже не предлагается: git пишет такие имена кодами', () => {
-    const refused = (o: SweepOpts, why: string) => {
-      const s = sweep({ pr: '42', ...o });
-      expect(s.code, s.out).toBe(0);
-      expect(said(s), why).toHaveLength(1);
-      expect(said(s)[0], why).toMatch(/имя файла записано кодами \([1-9]\d*\)/);
-      expect(said(s)[0], why).not.toContain('git apply');
-    };
-    for (const name of ['lib/x\u202Egpj.ts', 'lib/x\n::error::b.ts', 'lib/x\u001b[2K.ts', 'lib/x\u200B.ts']) {
-      refused({ agent: (cwd, w) => commitFix(cwd, w, { [name]: 'x\n' }) }, JSON.stringify(name));
-    }
-    // Раннер агента захвачен: патч написан руками, и имя кодами стоит в любой из строк, где его читает git apply.
-    const coded = '"b/lib/x\\342\\200\\256gpj.ts"';
-    for (const line of [
-      `diff --git ${coded} ${coded}`, `diff --git a/lib/x.ts ${coded}`, `--- ${coded}`, `+++ ${coded}`,
-      `rename from ${coded}`, `rename to ${coded}`, `rename old ${coded}`, `rename new ${coded}`, `copy from ${coded}`, `copy to ${coded}`,
-    ]) {
-      refused({ agent: fix, tamper: (d) => writeFileSync(join(d, 'fix.patch'), `${readFileSync(join(d, 'fix.patch'), 'utf8')}${line}\n`) }, line);
-    }
+  const refusedName = (o: SweepOpts, why: string) => {
+    const s = sweep({ pr: '42', ...o });
+    expect(s.code, s.out).toBe(0);
+    expect(said(s), why).toHaveLength(1);
+    expect(said(s)[0], why).toMatch(/имя файла записано кодами \([1-9]\d*\)/);
+    expect(said(s)[0], why).not.toContain('git apply');
+  };
+  it.each(['lib/x\u202Egpj.ts', 'lib/x\n::error::b.ts', 'lib/x\u001b[2K.ts', 'lib/x\u200B.ts'].map((n) => [encodeURI(n), n]))(
+    'имя файла с невидимым знаком — тоже не предлагается, git пишет такие имена кодами: %s',
+    (shown, name) => refusedName({ agent: (cwd, w) => commitFix(cwd, w, { [name]: 'x\n' }) }, shown),
+  );
+  // Раннер агента захвачен: патч написан руками, и имя кодами стоит в любой из строк, где его читает git apply.
+  const coded = '"b/lib/x\\342\\200\\256gpj.ts"';
+  it.each([
+    `diff --git ${coded} ${coded}`, `diff --git a/lib/x.ts ${coded}`, `--- ${coded}`, `+++ ${coded}`,
+    `rename from ${coded}`, `rename to ${coded}`, `rename old ${coded}`, `rename new ${coded}`, `copy from ${coded}`, `copy to ${coded}`,
+  ])('имя кодами в патче, написанном руками, не предлагается: %s', (line) => {
+    refusedName({ agent: fix, tamper: (d) => writeFileSync(join(d, 'fix.patch'), `${readFileSync(join(d, 'fix.patch'), 'utf8')}${line}\n`) }, line);
   });
 
   it('кавычки в самом коде и русское имя файла предложить не мешают', () => {

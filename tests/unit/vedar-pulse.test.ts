@@ -58,8 +58,9 @@ const ghJson = (body: unknown, status = 200) =>
 /** Рука и разбор: успех два дня назад, один отказ за неделю; один PR-черновик человека и одна задача «нужен владелец». */
 function fakeGitHub() {
   ghFetch.mockImplementation(async (url: string) => {
+    if (url.includes('/jobs?')) return ghJson({ jobs: [{ steps: [{ name: 'Run Claude', conclusion: 'success' }] }] });
     if (url.includes('/runs?status=success')) {
-      return ghJson({ total_count: 5, workflow_runs: [{ event: 'workflow_dispatch', updated_at: '2026-11-27T13:00:00Z' }] });
+      return ghJson({ total_count: 5, workflow_runs: [{ id: 1, event: 'workflow_dispatch', updated_at: '2026-11-27T13:00:00Z' }] });
     }
     if (url.includes('/runs?status=failure')) return ghJson({ total_count: 1, workflow_runs: [{ event: 'issues' }] });
     if (url.includes('/pulls?')) {
@@ -845,7 +846,7 @@ describe('кэш', () => {
     expect(clientQuery.mock.calls.length).toBeGreaterThan(after);
     // «Обновить» перечитывает базу, но не GitHub: у него свой кэш на 30 минут.
     // Семь запросов: шесть строк «Пульса» и прогоны проверки зон для петли.
-    expect(ghFetch).toHaveBeenCalledTimes(7);
+    expect(ghFetch).toHaveBeenCalledTimes(8);
     resetVedarPulseCache();
     clientQuery.mockClear();
     await readVedarPulseCached({ now: t0 });

@@ -22,7 +22,7 @@
 import { PLANNER_MENU, PLANNING_MENU, PLANS_MENU, PARTNERS_MENU, PREPARE_MENU } from '@/lib/navigation/tool-names';
 import type { LucideIcon } from 'lucide-react';
 import {
-  Shield, Radio, Siren, WifiOff, Phone, ClipboardCheck, Leaf, Ticket, CalendarDays, Flame, Layers, ListChecks, Route, BedDouble, Plane, Fish, Award, Bus, MapPin, Waypoints, Map, Newspaper, BookOpen, Info, CircleHelp, LifeBuoy, Briefcase, Handshake, UserPlus, Bot, MessageSquare, Smartphone, ShieldAlert, FileText, ScrollText, Receipt, Backpack, CloudSun, Heart, Languages, Car, PlaneTakeoff, Trees, Trophy,
+  Shield, Radio, Siren, WifiOff, Phone, ClipboardCheck, Leaf, Ticket, CalendarDays, Flame, Layers, ListChecks, Route, BedDouble, Plane, Fish, Award, Bus, MapPin, Waypoints, Map, Newspaper, Info, CircleHelp, LifeBuoy, Briefcase, Handshake, UserPlus, Bot, MessageSquare, Smartphone, ShieldAlert, FileText, ScrollText, Receipt, Backpack, CloudSun, Heart, Languages, Car, PlaneTakeoff, Trees, Trophy,
 } from 'lucide-react';
 
 export interface PlatformLink {
@@ -115,7 +115,6 @@ export const PLATFORM_SECTIONS: PlatformSection[] = [
       { label: 'Летопись Камчатки',   href: '/letopis',        icon: ScrollText },
       // Список охраняемых территорий (аудит 20.11: адрес /park был 404).
       { label: 'Парки и заповедники', href: '/park',           icon: Trees },
-      { label: 'Блог',                href: '/blog',           icon: BookOpen },
       { label: 'Приложения в дорогу', href: '/prilozheniya',   icon: Smartphone },
       { label: 'О платформе',         href: '/about',          icon: Info },
       // Текст о Кузьмиче уехал с чата на свою страницу (слово владельца 28.11).

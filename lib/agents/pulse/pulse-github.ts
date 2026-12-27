@@ -5,7 +5,10 @@
  *  - `hands` — рука (claude.yml) и ночной разбор задач (issue-triage.yml):
  *    сколько дней без успешного запуска и сколько отказов за 7 дней. Запуски
  *    по push не считаются: работа петли — по задаче, по расписанию или
- *    пересланная как workflow_dispatch.
+ *    пересланная как workflow_dispatch. Успех руки — только запуск, в котором
+ *    шаг агента выполнился: прогон, остановленный суточным пределом, GitHub
+ *    тоже называет `success`, а рука в нём не начинала (25.12: три таких
+ *    «успеха» 22.12 скрывали, что настоящий был 16.11).
  *  - `owner_github` — что ждёт владельца: открытые PR от людей и задачи с
  *    меткой `needs-owner`; рядом — черновики, PR ботов, задачи без разбора
  *    (без метки `triaged`) и возраст старших.
@@ -17,23 +20,28 @@
  * только своё число.
  *
  * Только числа: из ответов GitHub читаются `event`, `updated_at`,
- * `created_at`, `conclusion`, `draft`, `user.type`, `labels[].name` и наличие
- * `pull_request`. Ни заголовков, ни логинов, ни текстов наружу не уходит.
+ * `created_at`, `conclusion`, `draft`, `user.type`, `labels[].name`, наличие
+ * `pull_request`, номер прогона и имена и исходы его шагов. Ни заголовков, ни логинов, ни текстов наружу не уходит.
  *
  * Токен — только `GITHUB_API_TOKEN` через `githubFetch` (пишущий
  * `GITHUB_TOKEN` не берётся). Без токена GitHub даёт 60 запросов в час на
- * адрес; здесь семь запросов на прочтение (список задач — до трёх страниц,
- * то есть до девяти) и кэш модуля 30 минут — и на удачу, и на отказ,
- * «обновить» его не сбрасывает: не больше 18 запросов в час.
+ * адрес; здесь восемь запросов на прочтение (список задач — до трёх страниц,
+ * шаги успешных прогонов руки — до восьми, то есть до семнадцати) и кэш модуля
+ * 30 минут — и на удачу, и на отказ, «обновить» его не сбрасывает: не больше
+ * 34 запросов в час.
  * Отказ одного запроса гасит только свою строку — «нет данных» с кодом, а не
  * ноль. Выключатель — `VEDAR_PULSE_GITHUB=off`: ни одного запроса.
  */
 import { githubFetch } from '@/lib/agents/evo/github-fetch';
 import type { PulseValue } from '@/lib/agents/pulse/pulse';
-import type { Counted, GateRead } from '@/lib/agents/pulse/pulse-loop';
+import { HAND_RUNS_EMPTY_CODE, type Counted, type GateRead } from '@/lib/agents/pulse/pulse-loop';
 
 const API = 'https://api.github.com/repos/tourhabk-ui/pos';
 export const HAND_WORKFLOW = 'claude.yml';
+/** Имя шага, в котором работает агент, — как в `claude.yml`. */
+export const HAND_STEP = 'Run Claude';
+/** Сколько последних успешных прогонов руки проверяется по шагам. */
+export const HAND_RUNS_CHECKED = 8;
 export const TRIAGE_WORKFLOW = 'issue-triage.yml';
 /** Проверка защищённых зон на PR — замок петли самоулучшения. */
 export const GATE_WORKFLOW = 'protected-zones.yml';
@@ -232,6 +240,45 @@ async function fetchIssuePages(): Promise<Fetched> {
   return { code: 'page_full' };
 }
 
+/** Выполнился ли в прогоне шаг агента. Ответ — `runs/{id}/jobs`. */
+export function handStepRan(body: unknown): boolean {
+  const jobs = list(record(body).jobs).map(record);
+  if (jobs.length === 0) fail('github_bad_json');
+  return jobs
+    .flatMap((j) => (Array.isArray(j.steps) ? j.steps.map(record) : []))
+    .some((s) => s.name === HAND_STEP && s.conclusion === 'success');
+}
+
+/**
+ * Из успешных прогонов руки (свежие первыми) оставить последний, где агент
+ * работал. Форма ответа та же, что у списка прогонов: дальше его читает
+ * `daysSinceSuccess`. Все проверенные пустые, а история длиннее — код
+ * `hand_runs_empty`, а не ноль дней.
+ */
+async function lastWorkedHandRun(fetched: Promise<Fetched>): Promise<Fetched> {
+  const r = await fetched;
+  if ('code' in r) return r;
+  try {
+    const b = record(r.body);
+    const all = list(b.workflow_runs).map(record);
+    const runs = all.filter((run) => run.event !== 'push');
+    // Нет ни одного прогона по задаче — исход назовёт `daysSinceSuccess`.
+    if (runs.length === 0) return r;
+    for (const run of runs.slice(0, HAND_RUNS_CHECKED)) {
+      if (typeof run.id !== 'number') fail('github_bad_json');
+      const jobs = await getJson(`/actions/runs/${run.id}/jobs?per_page=30`);
+      if ('code' in jobs) return jobs;
+      if (handStepRan(jobs.body)) return { body: { total_count: 1, workflow_runs: [run] } };
+    }
+    const whole = typeof b.total_count === 'number' && b.total_count <= all.length && runs.length <= HAND_RUNS_CHECKED;
+    return whole ? { body: { total_count: 0, workflow_runs: [] } } : { code: HAND_RUNS_EMPTY_CODE };
+  } catch (err) {
+    if (err instanceof PulseGitHubError) return { code: err.code };
+    console.error('[vedar-pulse] прогоны руки не разобраны', err instanceof Error ? err.name : 'ошибка');
+    return { code: 'compute_error' };
+  }
+}
+
 /** Посчитать строку; отказ запроса или формы — код, а не исключение. */
 async function outcome(fetches: Record<string, Promise<Fetched>>, build: (bodies: Record<string, unknown>) => PulseValue): Promise<GitHubOutcome> {
   const bodies: Record<string, unknown> = {};
@@ -269,7 +316,7 @@ export async function fetchPulseGitHub(nowMs: number): Promise<PulseGitHubRead> 
   }
   const since = new Date(nowMs - 7 * DAY_MS).toISOString().slice(0, 10);
   const runs = (wf: string, q: string) => getJson(`/actions/workflows/${wf}/runs?${q}`);
-  const handOk = runs(HAND_WORKFLOW, 'status=success&per_page=30');
+  const handOk = lastWorkedHandRun(runs(HAND_WORKFLOW, 'status=success&per_page=30'));
   const handFailed = runs(HAND_WORKFLOW, `status=failure&created=%3E%3D${since}&per_page=${PAGE}`);
   const triageOk = runs(TRIAGE_WORKFLOW, 'status=success&per_page=30');
   const triageFailed = runs(TRIAGE_WORKFLOW, `status=failure&created=%3E%3D${since}&per_page=${PAGE}`);

@@ -2,10 +2,11 @@
  * «Куда водит» на странице компании /operators/[slug] — часть 3 шаблона
  * лендинга (задание Фло 05.12, слово владельца 04.12 «Да, передавай Фло»).
  *
- * Места — из туров этой компании, по двум записанным связям, тем же, что у
+ * Места — из туров этой компании, по трём записанным связям, тем же, что у
  * блока «Туры к этому месту» на карточке места (`placeTourLinksSql`,
  * lib/places/place-tours): главное место тура (`operator_tours.main_place_id`,
- * 1286, 1344) и точка пути маршрута тура с родом связи `waypoint`. Связь
+ * 1286, 1344), точка пути маршрута тура с родом связи `waypoint` и место из
+ * программы тура (`operator_tour_places`, 1578). Связь
  * «рядом» и неразмеченная сюда не идут: место в 15 км от маршрута — не то,
  * куда компания водит. Места — только живые (видимые, не слитые), как в
  * каталоге. Туры — те же, что в блоке «Туры» этой страницы
@@ -52,6 +53,10 @@ const WITH_PAGE_TOURS = `
       JOIN kamchatka_routes kr ON kr.id = t.route_id AND kr.merged_into_id IS NULL
       JOIN route_waypoints rw ON rw.route_id = kr.id
      WHERE to_jsonb(rw)->>'link_kind' = 'waypoint'
+    UNION ALL
+    SELECT t.id, t.pos, otp.place_id
+      FROM page_tours t
+      JOIN operator_tour_places otp ON otp.tour_id = t.id
   ),
   live AS (
     SELECT l.tour_id, l.pos, p.id AS place_id

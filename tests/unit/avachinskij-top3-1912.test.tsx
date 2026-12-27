@@ -38,7 +38,7 @@ const mkTour = (slug: string, overrides: Partial<LandingBlockTour> = {}): Landin
 describe('/voshozhdenie-na-avachinskij-vulkan — топ-3 SEO + UX (19.12)', () => {
   it('мета-теги, дизайн и itemListOffers соответствуют брифу', () => {
     const l = landingBySlug('voshozhdenie-na-avachinskij-vulkan');
-    expect(l.title).toBe('Восхождение на Авачинский вулкан 2026–2027: высота, маршрут, цена');
+    expect(l.title).toBe('Авачинский вулкан: высота 2751 м, восхождение 2026–2027');
     expect(l.description).toBe(
       'Восхождение на Авачинский вулкан (2751 м по KVERT): 14 км, набор 1859 м, 4–6 ч вверх, сезон июль–сентябрь. Цены туров 2027 от 18 000 ₽, дорога, разрешения и МЧС.',
     );

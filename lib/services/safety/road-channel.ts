@@ -29,7 +29,7 @@
  */
 import { detectRoadRestriction, mchs_zones, saveEvent, type ParseResult, type SeismicEvent } from '@/lib/services/safety/seismic-parser';
 import { keepingScheduleTerms, withoutOpeningScheduleTerms } from '@/lib/safety/schedule-terms';
-import { detectParkRouteOpening, parkRouteOpeningGap, parkRouteOpeningTitle, routeOpeningIn, type UnrecognisedRouteOpening } from '@/lib/safety/park-closure';
+import { detectParkRouteOpening, parkRouteOpeningTitle, unrecognisedOpeningOf, type UnrecognisedRouteOpening } from '@/lib/safety/park-closure';
 import { decodeHtmlEntities } from '@/lib/html/entities';
 import { stripTags } from '@/lib/html/text';
 import { clipAtWord } from '@/lib/text/clip-at-word';
@@ -255,7 +255,7 @@ export function classifyRoadChannelOpening(post: ChannelPost): SeismicEvent | nu
   if (keepsScheduleTerms(post)) return null;
   const publishedAt = new Date(post.datetime);
   if (Number.isNaN(publishedAt.getTime())) return null;
-  const clean = text.replace(/\n*@pravonarul\s*$/i, '').trim();
+  const clean = withoutChannelSignature(text);
   const opening = detectParkRouteOpening(clean, publishedAt);
   if (!opening) return null;
   return {
@@ -272,25 +272,9 @@ export function classifyRoadChannelOpening(post: ChannelPost): SeismicEvent | nu
   };
 }
 
-/**
- * Пост об открытии маршрута, который приём отсеял (#4566): открытие есть по
- * второму рубежу (routeOpeningIn), а строки не будет — словарь не знает слов
- * или пост с зачёркнутым либо склеенной цитатой. Строка ответа прогона, не
- * ленты: места от неё не зеленеют. `text` — что судить вместо текста поста
- * (сводка турпортала передаёт заголовок с телом).
- */
-export function routeOpeningGapOf(post: ChannelPost, text: string = post.text): UnrecognisedRouteOpening | null {
-  if (text.length < 20) return null;
-  const publishedAt = new Date(post.datetime);
-  if (Number.isNaN(publishedAt.getTime())) return null;
-  const clean = text.replace(/\n*@pravonarul\s*$/i, '').trim();
-  const base = { source_id: post.id, source_url: post.url, published_at: publishedAt.toISOString() };
-  if (keepsScheduleTerms(post)) {
-    const opening = routeOpeningIn(clean, publishedAt);
-    return opening ? { ...base, routes: opening.routes, unknown_words: [], reason: 'struck_or_glued' } : null;
-  }
-  const gap = parkRouteOpeningGap(clean, publishedAt);
-  return gap ? { ...base, routes: gap.routes, unknown_words: gap.unknown_words, reason: 'dictionary' } : null;
+/** Текст поста без подписи канала в конце. */
+function withoutChannelSignature(text: string): string {
+  return text.replace(/\n*@pravonarul\s*$/i, '').trim();
 }
 
 export interface RoadChannelResult extends ParseResult {
@@ -310,7 +294,7 @@ export async function ingestRoadChannelHtml(html: string, channel: string = ROAD
     const event = classifyRoadChannelPost(post) ?? classifyRoadChannelOpening(post);
     if (!event) {
       // Открытие, которое приём не взял, называется в ответе прогона (#4566).
-      const gap = routeOpeningGapOf(post);
+      const gap = unrecognisedOpeningOf({ ...post, text: withoutChannelSignature(post.text), struck: keepsScheduleTerms(post) }, []);
       if (gap) result.unrecognisedOpenings.push(gap);
       continue;
     }

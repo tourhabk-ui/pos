@@ -211,7 +211,7 @@ describe('FAQ и JSON-LD', () => {
     }
   });
 
-  it('Article: автор «Редакция Vedar», dateModified, без оценок и цен', () => {
+  it('Article: автор «Редакция Ведар», dateModified, без оценок и цен', () => {
     const ld = safetyArticleJsonLd('https://vedarai.ru');
     expect(ld['@type']).toBe('Article');
     expect(ld.headline).toBe(SAFETY_PAGE_H1);

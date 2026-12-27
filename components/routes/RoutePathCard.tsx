@@ -9,6 +9,7 @@ import { Heart, Clock, Ruler, TrendingUp } from 'lucide-react';
 import type { RouteItem } from './RouteCard';
 import { formatPhotoPricePill } from '@/lib/places/place-tours-line';
 import { placeClosure } from '@/lib/routes/closures';
+import { shownElevationGainM } from '@/lib/routes/elevation-gain-display';
 
 /**
  * Ступени сложности — только слово, без цвета (владелец 11.12, «остальное да»:
@@ -53,8 +54,9 @@ export function routeCardFacts(route: Pick<RouteItem, 'distanceKm' | 'distanceNo
   if (route.distanceKm != null && route.distanceKm > 0) {
     out.push({ key: 'km', Icon: Ruler, text: `${num(route.distanceKm)} км${route.distanceNote ? ` ${route.distanceNote}` : ''}` });
   }
-  if (route.elevationGainM != null && route.elevationGainM > 0) {
-    out.push({ key: 'gain', Icon: TrendingUp, text: `${num(route.elevationGainM, 0)} м` });
+  const gain = shownElevationGainM(route.elevationGainM);
+  if (gain != null) {
+    out.push({ key: 'gain', Icon: TrendingUp, text: `${num(gain, 0)} м` });
   }
   const days = route.durationDays != null && route.durationDays > 1 ? route.durationDays : null;
   if (days != null) {

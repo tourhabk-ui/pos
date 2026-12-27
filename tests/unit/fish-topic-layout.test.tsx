@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: () => undefined }) }));
 import { renderToStaticMarkup } from 'react-dom/server';
 import { FISH_FAQ, FISH_SECTIONS, FISH_TEXT_LINKS } from '@/lib/seo/fish-page';
-import FishIndexAbout, { FishIndexFirstSection, FishIndexIntro, FishIndexSources } from '@/components/fish/FishIndexAbout';
+import FishIndexAbout, { FishIndexFirstSection, FishIndexIntro, FishIndexSources, FishKingSalmonNote } from '@/components/fish/FishIndexAbout';
 import { FishToday } from '@/components/fish/FishToday';
 import { FishPutevka } from '@/components/fish/FishPutevka';
 import { iceParagraphFromSections, splitIceParagraph } from '@/lib/fish/ice-paragraph';
@@ -14,6 +14,7 @@ describe('компактный /fish: лёд, 112, details, ссылки', () =>
       <FishIndexIntro />
       <FishToday />
       <FishIndexFirstSection />
+      <FishKingSalmonNote />
       <FishPutevka />
       <FishIndexAbout />
       <FishIndexSources />

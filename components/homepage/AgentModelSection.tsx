@@ -49,10 +49,10 @@ export function AgentModelSection({ catalog = null }: { catalog?: CatalogCounts 
             <span className="text-[var(--ocean)] text-sm font-semibold">ОПЕРАЦИОННАЯ МОДЕЛЬ</span>
           </div>
           <h2 className="ds-h1 mb-4">
-            Мы приводим и доводим лиды, вы закрываете туры
+            Мы принимаем обращения туристов, вы проводите туры
           </h2>
           <p className="text-lg text-[var(--text-secondary)] max-w-2xl mx-auto">
-            Ведар даёт Кузьмича как входную точку для туриста, operator tools для менеджера и автоматизации фона.
+            Ведар даёт Кузьмича как входную точку для туриста, кабинет туроператора для менеджера и автоматизацию в фоне.
             Вы концентрируетесь на подтверждении, исполнении и качестве тура.
           </p>
         </div>
@@ -61,7 +61,7 @@ export function AgentModelSection({ catalog = null }: { catalog?: CatalogCounts 
         <div className="grid md:grid-cols-4 gap-6 mb-16">
           {[
             { step: '01', title: 'Подключение', desc: 'Регистрация, загрузка туров, настройка расписания и принятие оферты', icon: FileText },
-            { step: '02', title: 'Приём обращения', desc: 'Кузьмич принимает первый диалог 24/7 через сайт, Telegram и MAX и собирает контекст лида', icon: TrendingUp },
+            { step: '02', title: 'Приём обращения', desc: 'Кузьмич принимает первый диалог 24/7 через сайт, Telegram и MAX и собирает запрос туриста', icon: TrendingUp },
             { step: '03', title: 'Операторский контур', desc: 'Система квалифицирует заявку, подбирает туры и готовит материалы для менеджера', icon: Clock },
             { step: '04', title: 'Подтверждение', desc: `Вы утверждаете бронь, связываетесь с туристом и проводите тур.${directPaymentShort() ? ` ${directPaymentShort()}.` : ''}`, icon: Handshake },
           ].map(({ step, title, desc, icon: Icon }) => (
@@ -88,7 +88,7 @@ export function AgentModelSection({ catalog = null }: { catalog?: CatalogCounts 
                 'Пропущенные звонки и сообщения',
                 'Нет ночных и выходных ответов',
                 'Расходы на рекламу без гарантий',
-                'Отсутствие аналитики по лидам',
+                'Отсутствие аналитики по обращениям',
               ].map((item, i) => (
                 <li key={i} className="flex items-start gap-3 text-sm text-[var(--text-muted)]">
                   <span className="text-[var(--danger)] mt-0.5">x</span>
@@ -106,10 +106,10 @@ export function AgentModelSection({ catalog = null }: { catalog?: CatalogCounts 
               {[
                 'Кузьмич отвечает 24/7 и не теряет первый контакт',
                 '3 канала входа: сайт + Telegram + MAX',
-                'Менеджер получает квалифицированный лид и готовые материалы',
+                'Менеджер получает разобранную заявку и готовые материалы',
                 // Условие об оплате — из модуля условий оператора (#3962); оплату включат — строки нет.
                 ...(directPaymentShort() ? [`${directPaymentShort()} — Ведар платежи не принимает`] : []),
-                'Есть дашборд по лидам, выручке и качеству обработки',
+                'Есть дашборд по обращениям, выручке и качеству обработки',
               ].map((item, i) => (
                 <li key={i} className="flex items-start gap-3 text-sm text-[var(--text-secondary)]">
                   <Shield className="w-4 h-4 text-[var(--success)] flex-shrink-0 mt-0.5" />
@@ -141,7 +141,7 @@ export function AgentModelSection({ catalog = null }: { catalog?: CatalogCounts 
           <div className="flex flex-col sm:flex-row gap-4 items-center justify-center">
             <Link
               href="/operators/join"
-              className="ds-btn-primary flex items-center gap-2"
+              className="ds-btn ds-btn-primary flex items-center gap-2"
             >
               Стать партнёром
               <ArrowRight className="w-4 h-4" />

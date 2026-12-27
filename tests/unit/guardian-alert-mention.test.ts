@@ -144,6 +144,6 @@ describe('getGuardianContext — сводка о другом районе у м
     mockDb([]);
     await getGuardianContext('Шивелуч');
     const alertsSql = mockQuery.mock.calls.map((c) => String(c[0])).find((s) => s.includes('FROM external_alerts'));
-    expect(alertsSql).toMatch(/ORDER BY \(title ILIKE \$1\) DESC, severity DESC/);
+    expect(alertsSql).toContain("ORDER BY (translate(title, 'Ёё', 'Ее') ILIKE $1) DESC, severity DESC");
   });
 });

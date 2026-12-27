@@ -35,7 +35,7 @@ import { placeTypeLabel } from '@/lib/places/type-label';
 import { HAZARDS } from '@/lib/safety/hazard-labels';
 import { describeForAgent } from '@/lib/places/description-voice';
 import { asProfileSource, honestSafetyFields } from '@/lib/safety/profile-source';
-import { containsPattern } from '@/lib/db/like';
+import { containsPattern, foldYo, yoFoldedSql } from '@/lib/db/like';
 import { KUZMICH_KNOWLEDGE_SCOPE_SQL } from '@/lib/kuzmich/knowledge-scope';
 import { loadPlaceTours, offerLinesForAgent } from '@/lib/places/place-tours';
 import { getPublicBaseUrl } from '@/lib/config';
@@ -262,9 +262,9 @@ export async function placeInfoForKuzmich(placeName: string, opts: PlaceInfoOpti
       // search_result заголовок — сообщение туриста, и get_place_info с
       // name='меня зовут' отдавал его анонимному MCP-клиенту (проверка 29.09).
       `SELECT title, compiled_truth FROM agent_knowledge
-        WHERE ${KUZMICH_KNOWLEDGE_SCOPE_SQL} AND title ILIKE $1
+        WHERE ${KUZMICH_KNOWLEDGE_SCOPE_SQL} AND ${yoFoldedSql('title')} ILIKE $1
         LIMIT 3`,
-      [containsPattern(placeName)],
+      [containsPattern(foldYo(placeName))],
     ),
   ]);
   // Маршруты — у той же записи, что в карточке, и только там, где дана ссылка:

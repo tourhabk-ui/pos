@@ -209,7 +209,6 @@
       "reason": "известно на момент внедрения (12.12.2026): несколько <h1> в файле (часть — взаимоисключающие состояния); проверить, что в DOM один",
       "files": {
         "app/_home/_HomeV8Client.tsx": 1,
-        "app/blog/[slug]/page.tsx": 1,
         "app/briefing/[token]/_BriefingClient.tsx": 1,
         "app/hub/admin/routes-analysis/_RoutesAnalysisClient.tsx": 1,
         "app/hub/admin/telegram/webhook/page.tsx": 1,

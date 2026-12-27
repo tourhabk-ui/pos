@@ -18,9 +18,10 @@
  * Сбой модели — честный отказ («не смог»), не пустой ответ (§4.0).
  */
 
-import { agentOffTopic, offTopicReply } from '@/lib/kuzmich/agent-off-topic';
+import { agentOffTopic, agentForeignTask, foreignTaskReply, offTopicReply } from '@/lib/kuzmich/agent-off-topic';
 import { agentHandshake, handshakeReply } from '@/lib/kuzmich/agent-handshake';
-import { aiChatAgentLoop, KUZMICH_SYSTEM, isAIErrorResponse, kuzmichTurnFacts, kuzmichSystemContent } from '@/lib/kuzmich/core';
+import { aiChatAgentLoop, KUZMICH_SYSTEM, isAIErrorResponse, kuzmichTurnFacts, kuzmichSystemContent, loadTourCatalogEntries } from '@/lib/kuzmich/core';
+import { answerTours } from '@/lib/ai/answer-tours';
 import { finishKuzmichAnswer } from '@/lib/kuzmich/answer-guards';
 import { cleanAIResponse } from '@/lib/kuzmich/clean-answer';
 import { withUntrustedRun } from '@/lib/ai/untrusted';
@@ -34,7 +35,7 @@ import { gradeKuzmichResponse, fingerprintPrompt } from '@/lib/agents/managed/ku
 import { KUZMICH_TOOLS } from '@/lib/kuzmich/tool-schemas';
 import { logText } from '@/lib/log/log-text';
 import type { ToolRun } from '@/lib/agents/eval/grounding';
-import type { ChatTurn } from './task-store';
+import { CONTEXT_TURNS_MAX, type ChatTurn } from './task-store';
 import { requestNeedsNote } from './request-needs-note';
 import { conversationCloseReason, type CloseReason } from './courtesy-close';
 
@@ -125,6 +126,15 @@ export async function answerAgentMessage(
   if (agentHandshake(text)) return { ok: true, text: handshakeReply(text) };
   // Размер — до модели и до стопа: длинный вопрос не тратит ни денег, ни места.
   if (text.length > MAX_MESSAGE_CHARS) return { ok: false, text: A2A_TOO_LONG_TEXT, rejected: true, reason: 'too_long' };
+  // Посторонняя задача (сложить числа, сравнить чайники, собрать JSON по
+  // фруктам) — тот же отказ кодом. Стоит после вежливости, знакомства и
+  // проверки размера: у них свои ответы. Правило судит и прошлые сообщения
+  // собеседника, чтобы не оборвать разговор о поездке на реплике без слов
+  // темы (слово владельца 25.12, пункт 5 отчёта по выгрузкам).
+  // Память хранит последние CONTEXT_TURNS_MAX реплик: полная память могла потерять начало разговора.
+  if (agentForeignTask(text, history, { historyComplete: history.length < CONTEXT_TURNS_MAX })) {
+    return { ok: true, text: foreignTaskReply(text) };
+  }
   try {
     await assertDailyLlmBudget();
   } catch (err) {
@@ -168,11 +178,24 @@ export async function answerAgentMessage(
     return { ok: false, text: A2A_CHAT_FAILED_TEXT };
   }
 
+  const cleaned = cleanAIResponse(answer);
+  // Цена сверяется с выводом инструментов и с ценой из каталога того тура, что назван в ответе, — как в Telegram, MAX и
+  // на сайте. До 25.12 агент этих цен не получал: верная цена тура, названная по данным хода без вызова инструмента,
+  // менялась на «цену не подтверждаю» (выгрузка диалогов A2A 24.12). Каталог не прочитался — сверка идёт по одним
+  // инструментам, как раньше: «не смог проверить» цену не подтверждает.
+  const offerTours = await loadTourCatalogEntries()
+    .then((catalog) => answerTours(cleaned, catalog))
+    .then((t) => t.offerTours)
+    .catch((err: unknown) => {
+      console.error('[a2a] туры, названные в ответе, не прочитались:', logText(err instanceof Error ? err.message : err, 300));
+      return null;
+    });
   const finished = finishKuzmichAnswer({
     surface: 'a2a',
-    answer: cleanAIResponse(answer),
+    answer: cleaned,
     question: text,
     toolRuns,
+    offerTours,
     context: guardContext,
   });
 

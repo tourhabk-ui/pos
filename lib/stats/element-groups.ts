@@ -104,7 +104,7 @@ export function getElementForType(
  * местам — тип переедет в свою стихию, и список исключений сократится.
  */
 export const EXCLUDED_TYPES: readonly string[] = [
-  'viewpoint', 'settlement', 'museum', 'historical', 'rock', 'other',
+  'viewpoint', 'settlement', 'museum', 'historical', 'monument', 'rock', 'other',
   'park', 'reserve', 'national_park', 'zakaznik', 'pass', 'plateau', 'valley', 'cave', 'ethnic',
 ];
 

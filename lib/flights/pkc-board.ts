@@ -15,6 +15,12 @@
  * несколько минут — как прогноз у страницы погоды. Сайт аэропорта не
  * дёргается на каждый заход.
  *
+ * Сайт аэропорта медлит или молчит (25.12: три ответа из четырёх заняли 5–8 с,
+ * а один остался без вылетов) — отдаётся последний удачный снимок со СВОИМ
+ * временем и отметкой `held`, а новый дочитывается следом. Старое за свежее
+ * не выдаётся: `fetchedAt` — время самого старого из показанных направлений.
+ * Снимок старше двух часов не отдаётся: о рейсах он уже ничего не говорит.
+ *
  * Исходы (§4.0): табло прочитано — рейсы; не прочитано — `failed` с
  * причиной, и никто ниже не говорит «задержек нет». Разметка без строк
  * И без шапки таблицы — тоже отказ: сайт сменил вёрстку, а не опустели рейсы.
@@ -68,8 +74,17 @@ export type BoardRead =
 export interface PkcBoard {
   departures: BoardRead;
   arrivals: BoardRead;
-  /** Когда снято табло (ISO UTC). */
+  /** Когда снято табло (ISO UTC); направления сняты в разное время — время старшего. */
   fetchedAt: string;
+  /** Часть табло — прошлый снимок: сайт аэропорта не ответил или медлит. Нет поля — всё свежее. */
+  held?: BoardHeld;
+}
+
+export interface BoardHeld {
+  /** Направления, показанные по прошлому снимку. */
+  directions: readonly FlightDirection[];
+  /** `slow` — ответа ещё ждём, `failed` — сайт не прочитался. */
+  cause: 'slow' | 'failed';
 }
 
 export const PKC_BOARD_URL = 'https://pkc.aero/board/';
@@ -186,10 +201,20 @@ export function parsePkcBoard(html: string, direction: FlightDirection, now: Dat
 const BOARD_TTL_MS = 3 * 60 * 1000;
 const BOARD_FAIL_TTL_MS = 60 * 1000;
 const BOARD_TIMEOUT_MS = 8_000;
+/** Сколько ждать сайт аэропорта, когда есть что показать. Обычный ответ — меньше секунды. */
+export const BOARD_PATIENCE_MS = 1_500;
+/** Прошлый снимок старше этого не показывается. */
+export const BOARD_HELD_MAX_MS = 2 * 60 * 60 * 1000;
 /** Свой агент: сайт аэропорта видит, кто читает табло (подмена под поисковик запрещена). */
 const USER_AGENT = 'Mozilla/5.0 (compatible; VedarBot/1.0; +https://vedarai.ru)';
 
 let cached: { board: PkcBoard; expiresAt: number } | null = null;
+
+type OkRead = Extract<BoardRead, { kind: 'ok' }>;
+interface Snapshot { read: OkRead; at: number }
+/** Последнее удачное чтение каждого направления. */
+let lastGood: Partial<Record<FlightDirection, Snapshot>> = {};
+let inFlight: Promise<PkcBoard> | null = null;
 
 async function readOne(url: string, direction: FlightDirection, now: Date, fetchImpl: typeof fetch): Promise<BoardRead> {
   try {
@@ -211,17 +236,79 @@ async function readOne(url: string, direction: FlightDirection, now: Date, fetch
   }
 }
 
-/** Табло вылета и прилёта; удачное снятие помнится 3 минуты, отказ — минуту. */
-export async function loadPkcBoard(now: Date = new Date(), fetchImpl: typeof fetch = fetch): Promise<PkcBoard> {
-  if (cached && cached.expiresAt > now.getTime()) return cached.board;
-  const [departures, arrivals] = await Promise.all([
+function heldSnapshot(direction: FlightDirection, now: Date): Snapshot | null {
+  const snap = lastGood[direction];
+  return snap && now.getTime() - snap.at <= BOARD_HELD_MAX_MS ? snap : null;
+}
+
+/** Прочитать оба направления; не прочитанное — прошлым снимком, если он не стар. */
+async function refreshBoard(now: Date, fetchImpl: typeof fetch): Promise<PkcBoard> {
+  const [dep, arr] = await Promise.all([
     readOne(PKC_BOARD_URL, 'dep', now, fetchImpl),
     readOne(PKC_BOARD_ARR_URL, 'arr', now, fetchImpl),
   ]);
-  const board: PkcBoard = { departures, arrivals, fetchedAt: now.toISOString() };
-  const ok = departures.kind === 'ok' && arrivals.kind === 'ok';
+  const held: FlightDirection[] = [];
+  const times: number[] = [];
+  const settle = (direction: FlightDirection, read: BoardRead): BoardRead => {
+    if (read.kind === 'ok') {
+      lastGood[direction] = { read, at: now.getTime() };
+      times.push(now.getTime());
+      return read;
+    }
+    const snap = heldSnapshot(direction, now);
+    if (!snap) return read;
+    held.push(direction);
+    times.push(snap.at);
+    return snap.read;
+  };
+  const departures = settle('dep', dep);
+  const arrivals = settle('arr', arr);
+  const board: PkcBoard = {
+    departures,
+    arrivals,
+    fetchedAt: new Date(times.length > 0 ? Math.min(...times) : now.getTime()).toISOString(),
+    ...(held.length > 0 ? { held: { directions: held, cause: 'failed' as const } } : {}),
+  };
+  const ok = dep.kind === 'ok' && arr.kind === 'ok';
   cached = { board, expiresAt: now.getTime() + (ok ? BOARD_TTL_MS : BOARD_FAIL_TTL_MS) };
   return board;
+}
+
+/**
+ * Табло вылета и прилёта; удачное снятие помнится 3 минуты, отказ — минуту.
+ * Есть прошлый снимок обоих направлений — сайт ждём не дольше
+ * `BOARD_PATIENCE_MS`; чтение при этом идёт дальше и обновит память.
+ * Одновременные вызовы читают сайт один раз.
+ */
+export async function loadPkcBoard(now: Date = new Date(), fetchImpl: typeof fetch = fetch): Promise<PkcBoard> {
+  if (cached && cached.expiresAt > now.getTime()) return cached.board;
+  if (!inFlight) {
+    const run: Promise<PkcBoard> = refreshBoard(now, fetchImpl).finally(() => { if (inFlight === run) inFlight = null; });
+    inFlight = run;
+  }
+  const refresh = inFlight;
+  const dep = heldSnapshot('dep', now);
+  const arr = heldSnapshot('arr', now);
+  if (!dep || !arr) return refresh;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const patience = new Promise<PkcBoard>((resolve) => {
+    timer = setTimeout(() => resolve({
+      departures: dep.read,
+      arrivals: arr.read,
+      fetchedAt: new Date(Math.min(dep.at, arr.at)).toISOString(),
+      held: { directions: ['dep', 'arr'], cause: 'slow' },
+    }), BOARD_PATIENCE_MS);
+  });
+  return Promise.race([refresh, patience]).finally(() => clearTimeout(timer));
+}
+
+/** Почему показан прошлый снимок — словами для человека и агента; всё свежее — null. */
+export function heldWords(board: PkcBoard): string | null {
+  if (!board.held) return null;
+  const { directions, cause } = board.held;
+  const what = directions.length === 2 ? 'Это прошлый снимок табло' : `Табло ${directions[0] === 'dep' ? 'вылета' : 'прилёта'} — по прошлому снимку`;
+  const at = kamchatkaClock(board.fetchedAt);
+  return `${what}, за ${at.time} ${at.date}: сайт аэропорта ${cause === 'slow' ? 'отвечает медленно' : 'сейчас не отвечает'}. Статусы с тех пор могли измениться.`;
 }
 
 /**
@@ -241,6 +328,8 @@ export function peekPkcBoardFetchedAt(): string | null {
 /** Для тестов: забыть снятое табло. */
 export function resetPkcBoardCache(): void {
   cached = null;
+  lastGood = {};
+  inFlight = null;
 }
 
 /** «1 ч 25 мин», «6 дн 3 ч», «40 мин». */

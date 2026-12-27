@@ -1567,7 +1567,7 @@ withPg('витрина /operators: факты о живых турах, кноп
     });
 
     it('цена маршрута «от» в каталоге — по туру живого оператора, а не дешёвому тестовому', async () => {
-      const { routeTourPriceFromSql, routeTourPriceLateralSql } = await import('@/lib/routes/route-tour-price');
+      const { routeTourPriceFromSql, routeTourPriceLateralSql } = await import('@/lib/routes/route-tour-price-sql');
       const scalar = await pool.query<{ price: string | null }>(
         `SELECT ${routeTourPriceFromSql('ark')} AS price FROM agent_route_knowledge ark WHERE ark.id = $1::uuid`, [routeId]);
       expect(Number(scalar.rows[0].price)).toBe(LIVE_PRICE);

@@ -5,7 +5,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { usePathname, useRouter } from 'next/navigation';
-import { Search, ShieldCheck, ChevronRight, MapPin } from 'lucide-react';
+import { Search, ChevronRight, MapPin } from 'lucide-react';
 import { OperatorRating } from '@/components/operator/OperatorRating';
 import { activityLabel } from '@/lib/tours/labels';
 import { tourFactsLine, type ActivityCount, type OperatorTourFacts } from '@/lib/operators/tour-facts';
@@ -252,12 +252,6 @@ export default function OperatorsPageClient({
                   ) : (
                     <div className="w-full h-full flex items-center justify-center">
                       <MapPin className="w-10 h-10 text-[var(--text-muted)]" />
-                    </div>
-                  )}
-                  {op.isVerified && (
-                    <div className="absolute top-3 right-3 bg-[var(--success)] text-white text-xs font-medium px-2 py-1 rounded-full flex items-center gap-1">
-                      <ShieldCheck className="w-3 h-3" />
-                      Проверен
                     </div>
                   )}
                 </div>

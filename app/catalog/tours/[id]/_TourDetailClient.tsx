@@ -30,6 +30,7 @@ import BookingFormClient from '@/components/marketplace/BookingFormClient';
 import TourDatesCompact, { scrollToDates } from '@/components/tours/TourDatesCompact';
 import { TourDateProvider, useTourDate } from '@/components/tours/TourDateContext';
 import { chipLabel, type CompactDates } from '@/lib/tours/compact-dates';
+import { requestCtaLabel } from '@/lib/tours/multi-dates';
 import { tourPath } from '@/lib/tours/tour-url';
 import { OperatorNameLink } from '@/components/operators/OperatorNameLink';
 import { operatorPagePath } from '@/lib/operators/page-link';
@@ -718,7 +719,7 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
               {tourRequestNote(platformAcceptsPayments())}
             </p>
             {compactDates && (
-              <TourDatesCompact data={compactDates} basePath={basePath} tourId={Number(tour.id)} tourTitle={tour.title} variant="m" />
+              <TourDatesCompact data={compactDates} basePath={basePath} tourId={Number(tour.id)} tourTitle={tour.title} variant="m" priceUnit={tour.price_unit} basePrice={price} />
             )}
           </div>
 
@@ -752,7 +753,7 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
             {stripPhotos.length > 0 && (
               <div className="grid grid-cols-4 sm:grid-cols-6 gap-2">
                 {stripPhotos.slice(0, 6).map((src, i) => (
-                  <button key={i} onClick={() => setLightbox(i + 1)} className="relative aspect-square rounded-lg overflow-hidden bg-[var(--bg-hover)] group">
+                  <button key={i} type="button" aria-label={`Открыть фото ${i + 2} из ${allPhotos.length}`} onClick={() => setLightbox(i + 1)} className="relative aspect-square rounded-lg overflow-hidden bg-[var(--bg-hover)] group">
                     {/* Та же причина, что у героя: центровка режет головы на
                         портретных кадрах, а в филмстрипе плитка ещё уже. */}
                     {/* Плитка 80–100 px: 640-вариант шёл сюда в 7 раз больше нужного
@@ -1254,7 +1255,7 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
                 {/* Ближайшие даты — сразу под ценой в правой колонке (десктоп);
                     на телефоне тот же блок стоит в карточке решения. */}
                 {compactDates && (
-                  <TourDatesCompact data={compactDates} basePath={basePath} tourId={Number(tour.id)} tourTitle={tour.title} variant="d" />
+                  <TourDatesCompact data={compactDates} basePath={basePath} tourId={Number(tour.id)} tourTitle={tour.title} variant="d" priceUnit={tour.price_unit} basePrice={price} />
                 )}
 
                 {/* Действие — сразу под ценой, в первом экране десктопа. Без него

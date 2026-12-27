@@ -146,8 +146,9 @@ describe('баннер называет место и период сводки'
     ]);
     expect(banner.state).toBe('alarm');
     expect(banner.scope).toContain('Шивелуч');
-    expect(banner.scope).toContain('Левашова');
+    expect(banner.scope).not.toContain('Левашова');
     expect(banner.scope).toContain(PERIOD);
+    expect(banner.scope).not.toContain('и ещё');
   });
 });
 

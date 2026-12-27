@@ -7,7 +7,7 @@ import {
   Activity, Bell, Settings, Brain, Tag, Award, ClipboardList, Plug, TrendingUp, Send,
   Building2, HardHat, AlertTriangle, Share2, Sparkles, Mail, Database, Image as ImageIcon, Globe,
   Route, LineChart, Video, Sprout, MessageCircle, ShieldCheck, LifeBuoy,
-  Trash2, Webhook, Gauge, Package, PhoneCall, BookUser, Bot,} from 'lucide-react';
+  Search, Trash2, Webhook, Gauge, Newspaper, Package, PhoneCall, BookUser, Bot,} from 'lucide-react';
 import { HubLayout } from '@/components/layout/HubLayout';
 import { AiAssistant } from '@/components/admin/AiAssistant';
 
@@ -75,10 +75,15 @@ const SIDEBAR_ITEMS = [
   // 03.09: из раздела AI. Это перечень мест и маршрутов (places и
   // kamchatka_routes) с источником и вектором поиска — контент, не агент.
   { href: '/hub/admin/knowledge', label: 'База знаний', icon: Database, section: 'Контент' },
+  // Публикации для внешних площадок: очередь одобрения, черновик с проверкой правил, реестр.
+  { href: '/hub/admin/pr-studio', label: 'PR-студия', icon: Newspaper, section: 'Контент' },
 
   // Аналитика
   { href: '/hub/admin/analytics', label: 'Аналитика', icon: BarChart3, section: 'Аналитика' },
   { href: '/hub/admin/traffic', label: 'Посещаемость', icon: Footprints, section: 'Аналитика' },
+  { href: '/hub/admin/seo-geo', label: 'SEO и ИИ-поиск', icon: Search, section: 'Аналитика' },
+  // Вкладка PR-студии отдельным пунктом (слово владельца 26.12 «и чтоб она проявилась в админке»).
+  { href: '/hub/admin/pr-studio?tab=analytics', label: 'Публикации', icon: Newspaper, section: 'Аналитика' },
   { href: '/hub/admin/routes-analysis', label: 'Анализ маршрутов', icon: LineChart, section: 'Аналитика' },
   // «AI Кузьмич» (/hub/admin/ai-analytics) снят 03.09: та же таблица
   // ai_actions_log, что у «Расходов AI», — теперь вкладка там. Старый адрес

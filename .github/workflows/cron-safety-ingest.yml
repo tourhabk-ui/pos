@@ -193,6 +193,13 @@ jobs:
 
           echo "HTTP: $HTTP"
           cat /tmp/out.json 2>/dev/null || true
+          # Открытие маршрута парка, которое приём не взял (#4566), — пометкой на
+          # странице прогона: в самом ответе его никто не заметит. Только число:
+          # текст чужого поста в команду раннера не подставляется.
+          MISSED=$(jq -r '(.park_route_openings.unrecognised // []) | length' /tmp/out.json 2>/dev/null || echo 0)
+          if [[ "$MISSED" =~ ^[0-9]+$ ]] && [ "$MISSED" -gt 0 ]; then
+            echo "::warning title=Открытие маршрута парка не распознано::постов: $MISSED. Какие и почему — park_route_openings.unrecognised в ответе выше"
+          fi
           [ "$HTTP" = "200" ] && echo "OK" || { echo "FAIL $HTTP"; exit 1; }
 
       # Основание дорожного закрытия (10.10): приказ часто лежит только

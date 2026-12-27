@@ -6383,6 +6383,15 @@ export function PlanningClient({ mapPackBaseUrl = null, intro = null }: Planning
     switchTab('trail');
   }
 
+  // На «На маршруте» в той же полосе стоят ещё знак Ведара и SOS. До 25.12
+  // вкладки там не сжимались и выталкивали SOS за край: на экране 320 px от
+  // кнопки в 75 px было видно 30, край срезался и на 360, и на 412. Место
+  // уступают вкладки (min-w-0, обрезка подписи), SOS — никогда.
+  const tabSize = tab === 'trail'
+    ? 'min-w-0 flex items-center gap-2 px-1 min-[360px]:px-2 min-[384px]:px-3 sm:px-5 py-3 text-xs min-[384px]:text-sm'
+    : 'min-w-0 flex items-center gap-2 px-3 min-[440px]:px-5 py-3 text-sm';
+  const tabIcon = `w-4 h-4 shrink-0 hidden ${tab === 'trail' ? 'sm:block' : 'min-[400px]:block'}`;
+
   return (
     // Шапка сайта — position: fixed высотой var(--header-h) (64px + safe area):
     // в потоке её нет, и до 22.11 полоса вкладок липла на 56px (на 8px под
@@ -6403,7 +6412,7 @@ export function PlanningClient({ mapPackBaseUrl = null, intro = null }: Planning
           background: tab === 'trail' ? 'var(--bg-primary)' : 'var(--bg-card)',
           borderBottom: `1px solid ${tab === 'trail' ? 'var(--bg-card)' : 'var(--border)'}`,
         }}>
-        <div role="tablist" aria-label="Режимы планирования и навигатора" className={`max-w-2xl mx-auto flex gap-0 ${tab === 'trail' ? 'pl-1 pr-4' : 'px-4'}`}>
+        <div role="tablist" aria-label="Режимы планирования и навигатора" className={`max-w-2xl mx-auto flex gap-0 ${tab === 'trail' ? 'pl-1 pr-2 min-[360px]:pr-4' : 'px-4'}`}>
           {/* Домой (владелец 26.09: «маленький косячок — нет домой»). На
               «На маршруте» нет ни общей шапки, ни нижнего меню — выйти с
               экрана было некуда, кроме кнопки браузера. Цель 44 px. */}
@@ -6420,32 +6429,32 @@ export function PlanningClient({ mapPackBaseUrl = null, intro = null }: Planning
             role="tab"
             aria-selected={tab === 'planning'}
             onClick={() => switchTab('planning')}
-            className={`flex items-center gap-2 px-3 min-[440px]:px-5 py-3 text-sm font-medium whitespace-nowrap border-b-2 transition-colors ${
+            className={`${tabSize} font-medium whitespace-nowrap border-b-2 transition-colors ${
               tab === 'planning'
                 ? 'border-[var(--accent)] text-[var(--accent)]'
                 : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
           >
-            <Navigation className="w-4 h-4 hidden min-[400px]:block" /> Планирование
+            <Navigation className={tabIcon} /> <span className="truncate">Планирование</span>
           </button>
           <button
             role="tab"
             aria-selected={tab === 'trail'}
             onClick={() => switchTab('trail')}
-            className={`flex items-center gap-2 px-3 min-[440px]:px-5 py-3 text-sm font-medium whitespace-nowrap border-b-2 transition-colors ${
+            className={`${tabSize} font-medium whitespace-nowrap border-b-2 transition-colors ${
               tab === 'trail'
                 ? 'border-[var(--success)] text-[var(--success)]'
                 : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
           >
-            <MapPin className="w-4 h-4 hidden min-[400px]:block" /> На маршруте
+            <MapPin className={tabIcon} /> <span className="truncate">На маршруте</span>
           </button>
           {/* SOS на «На маршруте» — в полосе вкладок: общей шапки (где он
               стоит на каждом экране, #887) здесь нет, а плитка SOS в листе
               видна только в развёрнутом состоянии. Тот же общий компонент —
               копией поведения он не расходится. */}
           {tab === 'trail' && (
-            <div className="ml-auto self-center">
+            <div className="ml-auto self-center shrink-0" data-field-sos>
               <EmergencyAction />
             </div>
           )}

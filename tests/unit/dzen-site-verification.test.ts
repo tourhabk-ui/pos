@@ -54,7 +54,7 @@ describe('файл подтверждения Дзена', () => {
   });
 
   it('robots.txt не закрывает адрес ни одной группе', async () => {
-    const { default: robots } = await import('@/app/robots');
+    const { default: robots } = await import('@/lib/seo/robots-txt');
     const out = await robots();
     const rules = Array.isArray(out.rules) ? out.rules : [out.rules];
     const list = (v: string | string[] | undefined) => (v === undefined ? [] : Array.isArray(v) ? v : [v]);

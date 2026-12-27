@@ -68,6 +68,12 @@ export interface AdminReply {
 export function adminCommandOf(text: string): AdminCommand | null {
   const t = text.trim().toLowerCase().replace(/ё/g, 'е');
   if (/^\/(start|help)\b/.test(t) || /^(помощь|команды|меню|что умеешь)/.test(t)) return 'help';
+  // «я админ», «админка», «меню админа» — меню администратора (слово владельца
+  // 26.12). Сама фраза прав не даёт: adminCommandOf зовут только там, где
+  // администратор уже опознан по привязке (findMaxAdmin / findTelegramAdmin),
+  // и adminChatYieldsToPartner — только при admin.outcome === 'admin'.
+  // Конец слова — через \p{L}: \b в JS кириллицу не видит.
+  if (/^(?:я\s+админ|админ(?:ка|ку)?|меню\s+админа)[\s,.!?…]*$/u.test(t)) return 'help';
   // Раньше «заявок» и «броней»: «очередь заявок после отказа» — это очередь.
   // «В первую очередь покажи даты» — оборот речи, а не команда: его очередью не считаем.
   if (/после отказ/.test(t)

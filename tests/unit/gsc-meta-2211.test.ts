@@ -50,7 +50,9 @@ describe('сниппеты под страницы GSC 18–20.11 без кли�
     const t = PLACE_SEARCH_META.terpuk;
     expect(t.title).toMatch(/^Вулкан Терпук/);
     expect(t.title).toMatch(/щитовой/);
-    expect(t.description).toMatch(/2500–3000/);
+    // 26.12: возраст потоков ушёл из description; вместо него — координаты карточки и точка GPX.
+    expect(t.description).toMatch(/57\.198, 159\.832/);
+    expect(t.description).toMatch(/GPX/);
     expect(t.description).toMatch(/472 км по прямой к северу/);
     expect(t.description).toMatch(/южнее Леутонгея/);
     expect(t.description).not.toMatch(/что о нём известно/);
@@ -79,10 +81,10 @@ describe('сниппеты под страницы GSC 18–20.11 без кли�
 
   it('форель: топ-3 сниппет (микижа, сезон май–сентябрь, камчатская форель, без латыни и цен)', () => {
     const m = FISH_SEARCH_META.forel;
-    expect(m.title).toBe('Форель на Камчатке: микижа, где и когда ловить, сезон май–сентябрь');
+    expect(m.title).toBe('Водится ли форель на Камчатке: микижа, где и когда ловить');
     expect(m.description.length).toBeLessThanOrEqual(160);
     expect(m.title).not.toMatch(/Salmo|mykiss/i);
-    expect(m.description).toMatch(/камчатская форель/i);
+    expect(m.description).toMatch(/^Да, форель на Камчатке водится/);
     expect(m.description).toMatch(/микижа/);
     expect(m.description).toMatch(/май–сентябрь/);
     expect(m.description).toMatch(/6,5 кг/);

@@ -712,6 +712,9 @@ describe('security-review: триггер и права', () => {
     expect(types).toEqual(expect.arrayContaining(['opened', 'labeled']));
     expect(types).not.toContain('ready_for_review');
     expect(types).not.toContain('synchronize');
+    // Закрыть и открыть PR может сам автор: так он потратил бы второе ревью на
+    // старый код или вытеснил бы его из очереди (ревью #4642).
+    expect(types).not.toContain('reopened');
   });
 
   it('минимально необходимые права', () => {
@@ -732,7 +735,7 @@ describe('платное ревью — только где ошибка сто�
   const scopeEnv = (scope as { env?: Record<string, string> }).env ?? {};
 
   /** Шаг «Нужно ли ревью» настоящим bash: PR — один коммит с этими файлами поверх базы. */
-  function runScope(files: string[] | null, labeled: boolean): { run: string; out: string } {
+  function runScope(files: string[] | null, labeled: boolean, over = ''): { run: string; out: string } {
     const repoDir = mkdtempSync(join(tmpdir(), 'secscope-'));
     try {
       if (files !== null) {
@@ -749,7 +752,7 @@ describe('платное ревью — только где ошибка сто�
       const out = join(repoDir, 'github_output');
       const r = spawnSync('bash', ['-e', '-c', scope.run ?? ''], {
         cwd: repoDir, encoding: 'utf-8',
-        env: { ...process.env, LABELED: String(labeled), SENSITIVE: scopeEnv.SENSITIVE ?? '', GITHUB_OUTPUT: out },
+        env: { ...process.env, LABELED: String(labeled), OVER: over, SENSITIVE: scopeEnv.SENSITIVE ?? '', GITHUB_OUTPUT: out },
       });
       const run = existsSync(out) ? (/run=(\w+)/.exec(readFileSync(out, 'utf-8'))?.[1] ?? '') : '';
       return { run, out: `${r.stdout}${r.stderr}` };
@@ -814,7 +817,7 @@ describe('платное ревью — только где ошибка сто�
     'снимки и видео': ['images', 'media'],
     'кэш статичных дополнений карточек (в кэш попадает сокращённое публичное имя автора отзыва «Имя Ф.», не полное users.name; без входа и оплаты)': ['cache/static-extras.ts'],
     'журналы, переписи, качество кода': [
-      'errors', 'events', 'funnel', 'log', 'moderation', 'monitoring', 'observability', 'quality', 'server-errors', 'stats',
+      'errors', 'events', 'funnel', 'log', 'moderation', 'monitoring', 'observability', 'quality', 'seo-geo', 'server-errors', 'stats',
     ],
     'база, сборка, внешнее чтение без данных людей': [
       'build', 'database', 'db', 'lodging', 'scraping', 'types', 'x', 'config.ts', 'database.ts', 'db-pool.ts', 'platform-settings.ts',
@@ -870,13 +873,85 @@ describe('платное ревью — только где ошибка сто�
     expect(runScope(['lib/authority.ts'], false).run).toBe('false');
   });
 
-  it('по метке — ревью идёт всегда', () => {
+  it('по метке — ревью идёт на любых путях, пока предел не исчерпан', () => {
     expect(runScope(['tests/unit/x.test.ts'], true).run).toBe('true');
+    for (const labeled of [true, false]) {
+      const r = runScope(['app/api/x/route.ts'], labeled, 'true');
+      expect(r.run).toBe('false');
+      expect(r.out).toContain('это не «находок нет»');
+    }
   });
 
   it('список файлов не прочитан — ревью идёт, а не «можно не проверять»', () => {
     const r = runScope(null, false);
     expect(r.run).toBe('true');
     expect(r.out).toMatch(/не прочитан/);
+  });
+});
+
+describe('не больше двух ревью на PR (слово владельца 26.12)', () => {
+  const cap = stepByName(job, 'Сколько ревью уже было');
+  const tell = stepByName(job, 'Предел ревью — комментарием в PR');
+  const gh = { github: { token: 'gh-token', event: { pull_request: { number: 42 } } } };
+  const bot = (body: string) => ({ user: { login: 'github-actions[bot]' }, body });
+  const REVIEW = '### Ревью безопасности (deepseek-flash)\n\nНаходок нет.';
+
+  /** null — GitHub не ответил; иначе подложенный gh исполняет настоящий --jq. */
+  function count(comments: unknown[] | null) {
+    rmSync(join(dir, 'github-output'), { force: true });
+    writeFileSync(join(dir, 'comments.json'), JSON.stringify(comments ?? []));
+    stub('gh', comments === null
+      ? 'echo "HTTP 500" >&2; exit 1'
+      : '[ "$3" = "repos/tourhabk-ui/pos/issues/42/comments?per_page=100" ] || exit 9; jq -r "$5" "$FAKE_DIR/comments.json"');
+    const r = runStep(cap, { ...ctxHere(), ...gh });
+    expect(r.code, r.out).toBe(0);
+    return { ...outputs(), log: r.out } as Record<string, string>;
+  }
+
+  it('ни одного и одно — можно; два — предел, и о нём сказать один раз', () => {
+    expect(count([])).toMatchObject({ done: '0' });
+    expect(count([bot(REVIEW)]).over).toBeUndefined();
+    expect(count([bot(REVIEW), bot(REVIEW)])).toMatchObject({ done: '2', over: 'true', tell: 'true' });
+    const told = count([bot(REVIEW), bot(REVIEW), bot('### Ревью безопасности: предел — два на PR')]);
+    expect(told.over).toBe('true');
+    expect(told.tell).toBeUndefined();
+  });
+
+  it('не состоявшееся ревью и чужой комментарий предел не расходуют', () => {
+    const r = count([
+      bot(REVIEW),
+      bot('### Ревью безопасности не состоялось: баланс DeepSeek пуст'),
+      { user: { login: 'someone' }, body: REVIEW },
+    ]);
+    expect(r).toMatchObject({ done: '1' });
+    expect(r.over).toBeUndefined();
+  });
+
+  it('счёт не прочитан — ревью идёт, и это сказано', () => {
+    const r = count(null);
+    expect(r.over).toBeUndefined();
+    expect(r.log).toContain('не прочитано');
+  });
+
+  it('счёт — до решения, решение его читает; комментарий о пределе — только когда надо сказать', () => {
+    const names = (job.steps ?? []).map((s) => s.name);
+    expect(names.indexOf(cap.name)).toBeLessThan(names.indexOf('Нужно ли ревью'));
+    expect(stepByName(job, 'Нужно ли ревью').env?.OVER).toBe('${{ steps.cap.outputs.over }}');
+    const at = (o: Record<string, string>) => evalIf(tell.if, { env: { DEEPSEEK_KEY: KEY }, steps: { cap: { outputs: o } } });
+    expect(at({ over: 'true', tell: 'true' })).toBe(true);
+    expect(at({ over: 'true' })).toBe(false);
+    stub('gh', 'printf "%s\\n" "$@" > "$FAKE_DIR/gh.args"');
+    expect(runStep(tell, { ...ctxHere(), ...gh }).code).toBe(0);
+    const body = readFileSync(join(dir, 'gh.args'), 'utf-8');
+    expect(body).toContain('### Ревью безопасности: предел');
+    expect(body).toContain('\nДва ревью уже было');
+  });
+
+  it('начатое ревью не обрывается, чужая метка его очередь не трогает', () => {
+    const c = (wf as unknown as { concurrency: { group: string; 'cancel-in-progress': boolean } }).concurrency;
+    expect(c['cancel-in-progress']).toBe(false);
+    const group = (action: string, name = '') => evalTemplate(c.group, { github: { ref: 'refs/pull/42/merge', run_id: 777, event: { action, label: { name } } } });
+    expect(group('opened')).toBe(group('labeled', 'security-review'));
+    expect(group('labeled', 'triaged')).not.toBe(group('opened'));
   });
 });

@@ -53,7 +53,16 @@ describe('когда порядок «Все места» включается',
   it('страница и /api/routes ходят в одну и ту же функцию: SSR и клиент видят один порядок', () => {
     const page = readFileSync('app/places/page.tsx', 'utf-8');
     expect(page).toMatch(/kind: 'place',[\s\S]*sort: 'recommended'/);
-    expect(readFileSync('app/api/routes/route.ts', 'utf-8')).toMatch(/queryCatalog\(parsed\.data\)/);
+    // С фазы 2B /routes (#4592) роут зовёт обёртку queryCatalogWithRouteParty:
+    // для мест (kind !== 'route') она отдаёт ответ того же queryCatalog.
+    const api = readFileSync('app/api/routes/route.ts', 'utf-8');
+    expect(api).toMatch(/queryCatalog(?:WithRouteParty)?\(\s*parsed\.data/);
+    if (!/queryCatalog\(parsed\.data\)/.test(api)) {
+      expect(api).toMatch(/queryCatalogWithRouteParty\(\s*parsed\.data/);
+      const wrapper = readFileSync('lib/search/routes-party-query.ts', 'utf-8');
+      expect(wrapper).toMatch(/const run = opts\.cached \? queryCatalogForPage : queryCatalog;/);
+      expect(wrapper).toMatch(/if \(filters\.kind !== 'route'\) return run\(filters\);/);
+    }
     expect(readFileSync('lib/routes/catalog-query.ts', 'utf-8')).toMatch(/isAllPlacesFeed\(filters, pinnedOrder !== null\)/);
   });
 });

@@ -94,10 +94,11 @@ vi.mock('@/lib/agents/evo/github-fetch', () => ({
     const json = (body: unknown) => ({ ok: true, status: 200, json: async () => body }) as unknown as Response;
     const at = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
     if (url.includes('/search/issues')) return json({ total_count: 0, incomplete_results: false, items: [] });
+    if (url.includes('/jobs?')) return json({ jobs: [{ steps: [{ name: 'Run Claude', conclusion: 'success' }] }] });
     if (url.includes('/runs?status=completed')) return json({ total_count: 2500, workflow_runs: gh.gate.map((conclusion) => ({ conclusion })) });
     if (url.includes('/runs?status=success')) {
       const days = url.includes('/claude.yml/') ? gh.handDays : 0;
-      return json({ total_count: 9, workflow_runs: [{ event: 'issues', updated_at: at(days) }] });
+      return json({ total_count: 9, workflow_runs: [{ id: 1, event: 'issues', updated_at: at(days) }] });
     }
     if (url.includes('/runs?status=failure')) {
       const n = url.includes('/claude.yml/') ? gh.handFailures : 0;

@@ -56,7 +56,7 @@ describe('сведение пожеланий группы', () => {
     expect(g.seasickness).toBe(true);
     expect(g.limitedMobility).toBe(true);
     expect(g.conflicts.join(' ')).toContain('«укачивает»');
-    expect(g.conflicts.join(' ')).toContain('ограничена подвижность');
+    expect(g.conflicts.join(' ')).toContain('ограничена подвижность — план под это не подобран');
   });
 
   // Слово владельца 15.11 «да, спрашивай число детей у каждого» (миграция

@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback, useMemo, useRef, Component, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import Link from 'next/link';
 
 // Component-level error boundary — catches LeafletMap chunk load failures
@@ -35,6 +36,7 @@ import {
   Menu, Sun, Moon, User, X, MapPin, WifiOff, Navigation, Target, AlertTriangle, Phone, Loader2, CheckCircle, Route,
   Sparkles, Flame, Droplet, Anchor, Waves, Mountain, Droplets, Zap, CloudRain, Binoculars, Gem,
   Palmtree, Umbrella, TreePine, Landmark, History, Home, Activity, Tent,
+  Plus, Minus, Layers, Search, SlidersHorizontal, List,
 } from 'lucide-react';
 import { useTheme } from '@/contexts/ThemeContext';
 import dynamic from 'next/dynamic';
@@ -54,6 +56,19 @@ import { trackLine } from '@/lib/map/line-standard';
 import { builtRegionPacks } from '@/lib/map/field-base-map';
 import { resolvePackSource, BUILT_PACK_REGIONS, OVERVIEW_MIN_ZOOM } from '@/lib/map/pack-source';
 import { VEDAR_ATTRIBUTION } from '@/lib/map/attribution';
+import { MapLayersPopover } from '@/components/map/MapLayersPopover';
+import {
+  DEFAULT_BASE_LAYER,
+  DEFAULT_OVERLAYS,
+  SCHEME_ATTRIBUTION,
+  SATELLITE_ATTRIBUTION_URL,
+  SATELLITE_ATTRIBUTION_LINK_LABEL,
+  SATELLITE_ATTRIBUTION_SUFFIX,
+  isNetworkOnline,
+  type MapBaseLayer,
+  type MapOverlaysState,
+  type MapOverlayPoint,
+} from '@/lib/map/map-layers';
 import { OVERVIEW_ID } from '@/lib/geo/regions';
 import { ON_ROUTE_FILTER } from '@/lib/places/on-route';
 import { getAllOfflineRoutes } from '@/lib/offline/db';
@@ -71,18 +86,33 @@ import type { MapFocus } from '@/lib/map/map-target';
 import { MapFocusNotice } from '@/components/map/MapFocusNotice';
 import { MapMchsTop16List, MapMchsTop16Toggle } from '@/components/map/MapMchsTop16';
 import type { VedarMapHandle } from '@/components/shared/VedarMap';
+import type { LeafletZoomHandle } from '@/components/shared/LeafletMap';
+import { MapSafetyStrip } from '@/components/map/MapSafetyStrip';
+import { MapDesktopPanel, type MapCategoryOption, type MapPanelPlace } from '@/components/map/MapDesktopPanel';
+import { MapSearchResults } from '@/components/map/MapSearchResults';
+import { searchMapPlaces } from '@/lib/map/place-search';
+import { isImeKeyEvent } from '@/lib/ui/ime';
+import { MCHS_TOP16_PLACES } from '@/lib/mchs-top16';
+import {
+  MAP_LIST_BATCH_SIZE,
+  MAP_PLACES_INDEX_ANCHOR,
+  buildKuzmichAreaHref,
+  formatAllPlacesAnchorLabel,
+  formatPresetLabels,
+  mapCategoryLabel,
+} from '@/lib/map/v2-helpers';
 
 const LeafletMap = dynamic(() => import('@/components/shared/LeafletMap'), {
   ssr: false,
-  loading: () => <div style={{ height: 'calc(100vh - 180px)' }} className="bg-[var(--bg-hover)] animate-pulse rounded-lg" />,
+  loading: () => <div style={{ height: 'calc(100vh - 180px - var(--bottom-nav-h, 0px))' }} className="bg-[var(--bg-hover)] animate-pulse rounded-lg" />,
 });
 const VedarMap = dynamic(() => import('@/components/shared/VedarMap'), {
   ssr: false,
-  loading: () => <div style={{ height: 'calc(100vh - 180px)' }} className="bg-[var(--bg-hover)] animate-pulse rounded-lg" />,
+  loading: () => <div style={{ height: 'calc(100vh - 180px - var(--bottom-nav-h, 0px))' }} className="bg-[var(--bg-hover)] animate-pulse rounded-lg" />,
 });
 // Та же подложка, что у загрузки кода карты: пока карта ждёт простоя
 // браузера (IdleMount), экран выглядит так же, как во время загрузки.
-const MAP_PLACEHOLDER = <div style={{ height: 'calc(100vh - 180px)' }} className="bg-[var(--bg-hover)] animate-pulse rounded-lg" />;
+const MAP_PLACEHOLDER = <div style={{ height: 'calc(100vh - 180px - var(--bottom-nav-h, 0px))' }} className="bg-[var(--bg-hover)] animate-pulse rounded-lg" />;
 const PlaceMapSheet = dynamic(() => import('@/components/map/PlaceMapSheet').then(m => ({ default: m.PlaceMapSheet })), { ssr: false });
 const MapThreatChip = dynamic(() => import('@/components/map/MapThreatChip').then(m => ({ default: m.MapThreatChip })), { ssr: false });
 const MapWeatherChip = dynamic(() => import('@/components/map/MapWeatherChip').then(m => ({ default: m.MapWeatherChip })), { ssr: false });
@@ -125,6 +155,7 @@ const LOCATION_FILTERS = [
   { id: 'beach',                label: 'Пляжи',          icon: Umbrella },
   { id: 'forest',               label: 'Леса и парки',   icon: TreePine },
   { id: 'museum',               label: 'Музеи',          icon: Landmark },
+  { id: 'monument',             label: 'Памятники',      icon: Landmark },
   { id: 'historical',           label: 'История',        icon: History },
   { id: 'ethnic',               label: 'Этнокультура',   icon: Tent },
 ];
@@ -234,6 +265,12 @@ interface MapPageClientProps {
    * геофенса, ни ссылок в кабинет и на экраны полевого контура.
    */
   compact?: boolean;
+  /**
+   * Указатель мест под картой (серверный MapPlacesIndexSection). Лежит внутри
+   * того же контейнера, что шапка: иначе при прокрутке к списку липкая шапка
+   * с «SOS · 112» уезжала вместе со своим контейнером (живая проверка PR 1).
+   */
+  children?: ReactNode;
 }
 
 /**
@@ -261,18 +298,26 @@ const PLACE_FOCUS_ZOOM_LEAFLET = PLACE_FOCUS_ZOOM + 1;
 
 /**
  * Высота карты узкого входа: экран минус всё, что над ней, — шапка, строка 112,
- * фильтры и строка тревог (280 px на телефоне 390×844) — и поле снизу. Так
- * полуостров виден целиком без прокрутки (#4467); на низком экране карта не
+ * фильтры и строка тревог (около 245 px на телефоне 390×844) — и место под
+ * рамкой для подписи © OpenStreetMap (#4587). Так полуостров виден целиком без прокрутки (#4467); на низком экране карта не
  * сжимается меньше 320 px.
  */
 const COMPACT_MAP_HEIGHT = 'max(320px, calc(100vh - 296px))';
+/**
+ * Full-bleed высота карты /map v2: 100dvh минус шапка, полоса безопасности 48 px и BottomNav.
+ * Шапка /map — py-3 (12 + 12) плюс кнопка 44 px = 68 px, а --header-h считает
+ * 64 px: с ним карта на 4 px уходила за нижний край экрана.
+ */
+const MAP_V2_HEADER_H = '68px';
+const FULL_BLEED_MAP_HEIGHT = `max(520px, calc(100dvh - ${MAP_V2_HEADER_H} - 48px - var(--bottom-nav-h, 0px)))`;
 
-export default function MapPageClient({ mapPackBaseUrl = null, focus = null, openSafety = false, compact = false }: MapPageClientProps = {}) {
+export default function MapPageClient({ mapPackBaseUrl = null, focus = null, openSafety = false, compact = false, children }: MapPageClientProps = {}) {
   const { isDark, toggleTheme } = useTheme();
   const focusPlace = focus?.state === 'place' ? focus.place : null;
   // Место по ссылке видно при любом фильтре: «на маршруте» его могло бы
   // спрятать, и человек открыл бы ссылку на пустое место карты.
-  const [activeFilter, setActiveFilter] = useState<string>(focusPlace ? 'all' : ON_ROUTE_FILTER);
+  // /map v2 PR 2 (живая проверка PR 1): старт со «Все», без фильтра «С маршрутом».
+  const [activeFilter, setActiveFilter] = useState<string>('all');
   const [allRoutes, setAllRoutes] = useState<RoutePoint[]>([]);
   const [loading, setLoading] = useState(true);
   const [isOffline, setIsOffline] = useState(false);
@@ -284,7 +329,63 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   // Место по ссылке открывается тем же листом, что и тап по карте.
   // Список «Топ-16 МЧС» над картой и ручка своей карты, чтобы подвинуть центр к выбранному месту.
   const [top16Open, setTop16Open] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const mobileSearchRef = useRef<HTMLDivElement>(null);
+  const [desktopPanelCollapsed, setDesktopPanelCollapsed] = useState(false);
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+  const [mobileListOpen, setMobileListOpen] = useState(false);
+  const [mobileListBatch, setMobileListBatch] = useState(MAP_LIST_BATCH_SIZE);
+  const [layersOpen, setLayersOpen] = useState(false);
+  const [baseLayer, setBaseLayer] = useState<MapBaseLayer>(DEFAULT_BASE_LAYER);
+  const lastWorkingBaseRef = useRef<MapBaseLayer>(DEFAULT_BASE_LAYER);
+  const [overlays, setOverlays] = useState<MapOverlaysState>(DEFAULT_OVERLAYS);
+  const [satelliteNotice, setSatelliteNotice] = useState<string | null>(null);
+  const layersBtnRef = useRef<HTMLButtonElement>(null);
+
+  const handleBaseLayerChange = useCallback((next: MapBaseLayer) => {
+    setSatelliteNotice(null);
+    if (next === 'satellite' && !isNetworkOnline()) {
+      setSatelliteNotice('Нет сети: спутниковые снимки недоступны — оставлена рабочая основа.');
+      return;
+    }
+    if (next !== 'satellite') {
+      lastWorkingBaseRef.current = next;
+    }
+    setBaseLayer(next);
+  }, []);
+
+  const handleSatelliteError = useCallback((message: string) => {
+    setSatelliteNotice(message);
+    const fallback = lastWorkingBaseRef.current === 'satellite' ? 'relief' : lastWorkingBaseRef.current;
+    setBaseLayer(fallback);
+  }, []);
+
+  const activeFilterRef = useRef(activeFilter);
+  activeFilterRef.current = activeFilter;
+
+  const handleToggleOverlay = useCallback((key: keyof MapOverlaysState) => {
+    if (key === 'earthquakes' && activeFilterRef.current === QUAKES_FILTER) {
+      setActiveFilter('all');
+      setOverlays((prev) => ({ ...prev, earthquakes: false }));
+      return;
+    }
+    setOverlays((prev) => ({ ...prev, [key]: !prev[key] }));
+  }, []);
+  const [regionalAlertCount, setRegionalAlertCount] = useState<number | null>(null);
   const mapHandleRef = useRef<VedarMapHandle | null>(null);
+  const leafletZoomRef = useRef<LeafletZoomHandle | null>(null);
+  const handleLeafletZoom = useCallback((h: LeafletZoomHandle | null) => {
+    leafletZoomRef.current = h;
+  }, []);
+  const handleZoomIn = useCallback(() => {
+    if (mapHandleRef.current) mapHandleRef.current.zoomIn();
+    else leafletZoomRef.current?.zoomIn();
+  }, []);
+  const handleZoomOut = useCallback(() => {
+    if (mapHandleRef.current) mapHandleRef.current.zoomOut();
+    else leafletZoomRef.current?.zoomOut();
+  }, []);
   // Место из списка, выбранное до того, как своя карта отдала ручку (IdleMount): центр применится, когда ручка появится.
   const pendingCenterRef = useRef<{ lat: number; lng: number } | null>(null);
   const handleMapControls = useCallback((h: VedarMapHandle | null) => {
@@ -320,6 +421,52 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   // встаёт над ними (LeafletMap bottomInset), а не под ними.
   const [offlineBottomRef, offlineBottomInset] = useInsetAbove();
   const [counterRef, counterInset] = useInsetAbove();
+
+  // Куки-плашка на sm+ стоит fixed снизу (на 1440×900 её карточка занимает
+  // примерно y 766–828, см. #4638) и накрывала бы нижние контролы, пилюлю и
+  // атрибуцию full-bleed карты. Меряем фактический верх карточки согласия и
+  // поднимаем нижний ряд над ней; без плашки подъём 0. На телефоне плашка
+  // стоит в потоке страницы ниже указателя мест — пересечения нет.
+  const mapAreaRef = useRef<HTMLDivElement>(null);
+  const [consentLift, setConsentLift] = useState(0);
+  // Десктоп: место под курсором на карточке левой панели или на маркере.
+  const [hoveredPlaceId, setHoveredPlaceId] = useState<string | null>(null);
+  const handlePlaceHover = useCallback((id: string | null) => setHoveredPlaceId(id), []);
+  // Сколько низа экрана на sm+ занимает карточка куки-плашки вместе с её
+  // отступом: на столько укорачивается каркас карты, чтобы низ карты и низ
+  // левой панели не лежали под плашкой (живая проверка PR 1, 1440 px).
+  const [consentReserve, setConsentReserve] = useState(0);
+  useEffect(() => {
+    if (compact) return;
+    let raf = 0;
+    const measure = () => {
+      raf = 0;
+      const area = mapAreaRef.current;
+      const banner = document.querySelector<HTMLElement>('[data-consent-banner]');
+      const card = (banner?.firstElementChild as HTMLElement | null) ?? banner;
+      const desktopBanner = typeof window.matchMedia === 'function' && window.matchMedia('(min-width: 640px)').matches;
+      if (!area || !card) { setConsentLift(0); setConsentReserve(0); return; }
+      const a = area.getBoundingClientRect();
+      const c = card.getBoundingClientRect();
+      if (c.height === 0 || a.height === 0) { setConsentLift(0); setConsentReserve(0); return; }
+      setConsentReserve(desktopBanner ? Math.max(0, Math.round(window.innerHeight - c.top) + 8) : 0);
+      const overlapsX = c.right > a.left && c.left < a.right;
+      const overlapsY = c.top < a.bottom && c.bottom > a.top;
+      setConsentLift(overlapsX && overlapsY ? Math.max(0, Math.round(a.bottom - c.top) + 8) : 0);
+    };
+    const schedule = () => { if (!raf) raf = requestAnimationFrame(measure); };
+    schedule();
+    window.addEventListener('scroll', schedule, { passive: true });
+    window.addEventListener('resize', schedule);
+    const mo = typeof MutationObserver === 'undefined' ? null : new MutationObserver(schedule);
+    mo?.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      window.removeEventListener('scroll', schedule);
+      window.removeEventListener('resize', schedule);
+      mo?.disconnect();
+    };
+  }, [compact, isOffline]);
   // Код своей карты качается сразу, как и до 14.10; откладывается только её
   // запуск (IdleMount ниже), поэтому на медленной сети карта не приходит
   // позже. Отказ здесь не последний: смонтированная карта попросит код ещё
@@ -516,6 +663,70 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
     return allRoutes.filter(r => placeMatchesFilter(r.locationType, id)).length;
   }, [allRoutes, quakes]);
 
+  // Список мест для левой панели и мобильной шторки. Есть запрос — ищем по всем
+  // местам, а не внутри фильтра: названное место фильтр не прячет (27.12).
+  const visibleListPlaces = useMemo<RoutePoint[]>(() => {
+    if (searchQuery.trim()) return searchMapPlaces(allRoutes, searchQuery, mapCategoryLabel);
+    if (!top16Open) return filtered;
+    const bySlug = new Map<string, RoutePoint>();
+    for (const p of allRoutes) {
+      if (p.urlSlug) bySlug.set(p.urlSlug, p);
+    }
+    return MCHS_TOP16_PLACES
+      .map((m) => bySlug.get(m.slug))
+      .filter((p): p is RoutePoint => Boolean(p));
+  }, [allRoutes, filtered, top16Open, searchQuery]);
+
+  const categoryOptions = useMemo<MapCategoryOption[]>(() => {
+    return LOCATION_FILTERS
+      .filter((f) => f.id !== ON_ROUTE_FILTER && f.id !== 'all')
+      .map((f) => ({ id: f.id, label: f.label, count: countFor(f.id) }))
+      .filter((c) => c.count > 0 || c.id === QUAKES_FILTER);
+  }, [countFor]);
+
+  // Запрос — не фильтр: он ищет по всем местам и в счётчик фильтров не входит.
+  const activeFilterCount = top16Open || filterNow !== 'all' ? 1 : 0;
+
+  const handleSelectPreset = useCallback((preset: 'on_route' | 'all' | 'top16') => {
+    if (preset === 'top16') {
+      setTop16Open((v) => !v);
+      return;
+    }
+    setTop16Open(false);
+    setActiveFilter(preset === 'on_route' ? ON_ROUTE_FILTER : 'all');
+  }, []);
+
+  const handleSelectCategory = useCallback((catId: string) => {
+    setTop16Open(false);
+    setActiveFilter(catId);
+  }, []);
+
+  const handleFocusPanelPlace = useCallback((pt: MapPanelPlace) => {
+    setMobileListOpen(false);
+    if (vedarReady) {
+      setSelectedPlaceId(null);
+      setVedarPlaceHit({ id: pt.id, name: pt.title, kind: pt.locationType, lat: pt.lat, lng: pt.lng });
+      const h = mapHandleRef.current;
+      if (h) h.centerOn?.(pt.lat, pt.lng, PLACE_FOCUS_ZOOM);
+      else pendingCenterRef.current = { lat: pt.lat, lng: pt.lng };
+    } else {
+      setVedarPlaceHit(null);
+      setSelectedPlaceId(pt.id);
+    }
+  }, [vedarReady]);
+
+  // Находку фильтр прятать не должен: он снимается, если места в нём нет.
+  const handlePickFound = useCallback((pt: MapPanelPlace) => {
+    setSearchOpen(false);
+    if (!filtered.some((p) => p.id === pt.id)) setActiveFilter('all');
+    handleFocusPanelPlace(pt);
+  }, [filtered, handleFocusPanelPlace]);
+
+  const mobilePresets = useMemo(
+    () => formatPresetLabels({ onRoute: countFor(ON_ROUTE_FILTER), all: allRoutes.length, loading }),
+    [countFor, allRoutes.length, loading],
+  );
+
   // Маркеры пиров меш-сети (другие устройства в группе)
   const peerMarkers = useMemo(() =>
     Array.from(meshPeers.values())
@@ -576,6 +787,34 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   // fire (and destroy+recreate the map) when _MapPageClient re-renders for
   // reasons unrelated to marker content (e.g. GPS ticks from useGeofence).
   const allMarkers = useMemo(() => [...mapMarkers, ...peerMarkers], [mapMarkers, peerMarkers]);
+
+  const closurePoints = useMemo<MapOverlayPoint[]>(() => {
+    return allRoutes
+      .filter((r) => (r.restrictions && r.restrictions.length > 0))
+      .map((r) => ({
+        id: r.id,
+        title: r.title,
+        lat: r.lat,
+        lng: r.lng,
+        slug: r.urlSlug ?? undefined,
+        reason: r.restrictions?.[0],
+      }));
+  }, [allRoutes]);
+
+  const top16Points = useMemo<MapOverlayPoint[]>(() => {
+    const slugSet = new Set(MCHS_TOP16_PLACES.map((p) => p.slug));
+    return allRoutes
+      .filter((r) => Boolean(r.urlSlug && slugSet.has(r.urlSlug)))
+      .map((r) => ({
+        id: r.id,
+        title: r.title,
+        lat: r.lat,
+        lng: r.lng,
+        slug: r.urlSlug ?? undefined,
+      }));
+  }, [allRoutes]);
+
+  const showEarthquakesOverlay = overlays.earthquakes || quakesMode;
 
   // ── ОФЛАЙН-РЕЖИМ ──────────────────────────────────────────────────
   if (isOffline) {
@@ -806,22 +1045,36 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   }
 
   // ── ОНЛАЙН-РЕЖИМ ──────────────────────────────────────────────────
+  const vedarMatchedRoute = vedarPlaceHit
+    ? allRoutes.find((r) => r.id === vedarPlaceHit.id) ?? null
+    : null;
+
   return (
-    <div className={compact ? 'min-h-screen' : 'min-h-screen pb-24 md:pb-0'}>
-      {/* Header */}
-      {/* Цвет и меню — как у общей шапки сайта (23.12: на компьютере с карты
-          было не уйти в другой раздел). Сама шапка своя: её SOS без сети
-          открывает номера прямо здесь (onOfflineFallback). */}
-      <header className="relative z-[700] bg-[var(--header-bg)] text-[var(--on-header)] sticky top-0">
+    <div className="min-h-screen">
+      {/* Шапка с «SOS · 112» и полоса безопасности закреплены вместе — видны и
+          нажимаются и при прокрутке к списку мест под картой, как на /places. */}
+      <div className={compact ? 'contents' : 'sticky top-0 z-[700]'} data-testid={compact ? undefined : 'map-pinned-top'}>
+      {/* Header — SOS · 112 и палитра шапки без изменений */}
+      <header className={`relative z-[700] bg-[var(--header-bg)] text-[var(--on-header)] ${compact ? 'sticky top-0' : ''}`}>
         <div className="mx-auto w-full max-w-[1920px] px-4 sm:px-6 xl:px-8 2xl:px-10 py-3 grid grid-cols-[1fr_auto_1fr] items-center gap-3">
           <div className="flex min-w-0 items-center gap-3 justify-self-start">
-          <Link href="/" aria-label="Ведар — на главную" className="flex min-h-[44px] items-center text-[var(--on-header)] no-underline">
-            <Logo size={28} mono />
-          </Link>
-          <h1 className="hidden text-base font-semibold sm:block"
-              style={{ fontFamily: 'var(--font-playfair)' }}>
-            Карта Камчатки
-          </h1>
+            <Link href="/" aria-label="Ведар — на главную" className="flex min-h-[44px] items-center text-[var(--on-header)] no-underline">
+              <Logo size={28} mono className="shrink-0" />
+              <span
+                className="ml-2 flex min-w-0 flex-col overflow-hidden leading-none md:flex-row md:items-baseline md:gap-1"
+                style={{ fontFamily: 'var(--font-playfair)', fontWeight: 600 }}
+              >
+                <span className="truncate" style={{ fontSize: 16 }}>Ведар</span>
+                <span className="truncate text-[11px] md:text-[16px] hidden min-[440px]:inline md:inline" style={{ fontWeight: 500 }}>Камчатка</span>
+              </span>
+            </Link>
+            {/* Ровно один <h1> в SSR HTML /map (на мобилке sr-only, на sm+ видимый) */}
+            <h1
+              className="sr-only sm:not-sr-only sm:text-base sm:font-semibold"
+              style={{ fontFamily: 'var(--font-playfair)' }}
+            >
+              Карта Камчатки
+            </h1>
           </div>
           {compact ? <span aria-hidden /> : (
             <nav aria-label="Разделы сайта" className="hidden items-center gap-0.5 xl:flex" style={{ gridColumn: 2 }}>
@@ -838,304 +1091,680 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
             </nav>
           )}
           <div className="flex items-center gap-1 justify-self-end sm:gap-3" style={{ gridColumn: 3 }}>
-            {/* Инлайн-панель экстренных номеров — офлайн-ветка единой кнопки:
-                без сети навигации не происходит вовсе, номера видны сразу. */}
             <EmergencyAction light onOfflineFallback={() => setShowSos(true)} />
-            {/* Зона нажатия 44px (DS §10): иконка 20px без поля — промах пальцем (#1780). */}
             <button onClick={toggleTheme} className="w-11 h-11 flex items-center justify-center rounded-full text-[var(--on-header)] hover:bg-white/10 transition-colors" aria-label="Переключить тему">
               {isDark ? <Sun size={20} /> : <Moon size={20} />}
             </button>
-            {/* Кабинет — не в мини-приложении: вход через мессенджер ещё не сделан
-                (docs/CHAT_MINIAPPS_PLAN.md §6.2). */}
             {!compact && <Link href="/profile" className="w-11 h-11 flex items-center justify-center rounded-full text-[var(--on-header)] hover:bg-white/10 transition-colors" aria-label="Личный кабинет">
               <User size={20} />
             </Link>}
-            {/* «Ещё» — с планшета: таб-бар там скрыт, а ряд разделов встаёт
-                только с xl; на телефоне разделы держит таб-бар (ревью #4514). */}
             {!compact && <Link href="/menu" className="hidden w-11 h-11 md:flex items-center justify-center rounded-full text-[var(--on-header)] hover:bg-white/10 transition-colors" aria-label="Ещё — все разделы">
               <Menu size={20} />
             </Link>}
           </div>
         </div>
       </header>
-      {/* Узкий вход (мини-приложение MAX): 112 рядом с SOS — план §4, п. 9. */}
+
+      {/* Узкий вход (мини-приложение MAX): прежний компактный режим без изменений */}
       {compact && <EmergencyMiniAppLine />}
 
+      {/* Полоса безопасности 48 px под шапкой для /map v2 (без перекрытий) */}
+      {!compact && (
+        <MapSafetyStrip
+          defaultOpen={openSafety}
+          onAlertCountChange={setRegionalAlertCount}
+        />
+      )}
+      </div>
+
       <main>
+        {compact ? (
+          <>
+            {/* Фильтры узкого входа /map/compact */}
+            <div className="relative z-[600] px-4 sm:px-6 xl:px-8 2xl:px-10 py-2 md:py-3 overflow-x-auto scrollbar-hide bg-[var(--bg-primary)]">
+              <div className="mx-auto w-full max-w-[1840px] flex flex-nowrap md:flex-wrap gap-2 pb-1 md:pb-0">
+                {LOCATION_FILTERS.map((f) => {
+                  const cnt = countFor(f.id);
+                  if (f.id !== 'all' && cnt === 0) return null;
+                  return (
+                    <button
+                      key={f.id}
+                      onClick={() => setActiveFilter(f.id)}
+                      className={`min-h-[44px] px-3 py-2 rounded-lg text-sm font-medium transition-all whitespace-nowrap shrink-0 ${
+                        filterNow === f.id
+                          ? 'bg-[var(--accent)] text-[var(--on-accent)]'
+                          : 'bg-[var(--bg-card)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] border border-[var(--border)]'
+                      }`}
+                    >
+                      {f.label}
+                      <span className="ml-1 text-xs font-normal tabular-nums">
+                        {loading ? '…' : cnt}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
 
-      {/* Фильтры по типу локации (ГДЕ) — z-[600] чтобы быть поверх Leaflet карты.
-          На телефоне — одна прокручиваемая строка: двенадцать чипов в перенос
-          занимали 60 % первого экрана, карте оставалась треть (#1780); на
-          планшете и шире — перенос как раньше. Чипы не ниже 44px (DS §10).
-          scrollbar-hide: полоса прокрутки сайта (8 px, globals.css) появлялась,
-          когда чипы с загрузкой мест переставали помещаться, и сдвигала карту
-          вниз — CLS 0,18 (Lighthouse, прогон 16, сдвиги из трассы). */}
-      <div className="relative z-[600] px-4 sm:px-6 xl:px-8 2xl:px-10 py-2 md:py-3 overflow-x-auto scrollbar-hide bg-[var(--bg-primary)]">
-        <div className="mx-auto w-full max-w-[1840px] flex flex-nowrap md:flex-wrap gap-2 pb-1 md:pb-0">
-          {LOCATION_FILTERS.map(f => {
-            const cnt = countFor(f.id);
-            if (f.id !== 'all' && cnt === 0) return null;
-            return (
-              <button
-                key={f.id}
-                onClick={() => setActiveFilter(f.id)}
-                className={`min-h-[44px] px-3 py-2 rounded-lg text-sm font-medium transition-all whitespace-nowrap shrink-0 ${
-                  filterNow === f.id
-                    ? 'bg-[var(--accent)] text-[var(--on-accent)]'
-                    : 'bg-[var(--bg-card)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] border border-[var(--border)]'
-                }`}
-              >
-                {f.label}
-                {/* Число — цветом чипа, отличие начертанием. Белый 70% на
-                    --accent давал 3,3:1 (Lighthouse, прогон 14), а белый
-                    на лаве тёмной темы — 3:1; текст на лаве — --on-accent. */}
-                <span className="ml-1 text-xs font-normal tabular-nums">
-                  {loading ? '…' : cnt}
-                </span>
-              </button>
-            );
-          })}
-          {!compact && (
-            <MapMchsTop16Toggle open={top16Open} onToggle={() => setTop16Open((v) => !v)} />
-          )}
-        </div>
-      </div>
+            <div className="relative z-[600] px-4 pb-2">
+              <MapThreatChip bar defaultOpen={openSafety} />
+            </div>
 
-      {!compact && top16Open && (
-        <MapMchsTop16List
-          points={allRoutes}
-          loading={loading}
-          onClose={() => setTop16Open(false)}
-          onPick={(pt) => {
-            setTop16Open(false);
-            // Место видно при любом фильтре: «на маршруте», тип или землетрясения могли бы его спрятать.
-            setActiveFilter('all');
-            if (vedarReady) {
-              // Лист своей карты; лист запасной карты (selectedPlaceId) не открываем — иначе два листа.
-              setSelectedPlaceId(null);
-              setVedarPlaceHit({ id: pt.id, name: pt.title, kind: pt.locationType, lat: pt.lat, lng: pt.lng });
-              const h = mapHandleRef.current;
-              if (h) h.centerOn?.(pt.lat, pt.lng, PLACE_FOCUS_ZOOM);
-              else pendingCenterRef.current = { lat: pt.lat, lng: pt.lng };
-            } else {
-              setVedarPlaceHit(null);
-              setSelectedPlaceId(pt.id);
-            }
-          }}
-        />
-      )}
+            <div className="mx-auto w-full max-w-[1920px] px-4 pb-4 sm:px-6 xl:px-8 2xl:px-10">
+              <div className="relative rounded-lg overflow-hidden border border-[var(--border)]">
+                <MapErrorBoundary>
+                  {vedarReady ? (
+                    <IdleMount placeholder={MAP_PLACEHOLDER}>
+                      <VedarMap
+                        theme={isDark ? 'dark' : 'light'}
+                        sources={overviewSource.state === 'ready' ? {
+                          terrainUrl: overviewSource.terrainUrl,
+                          contoursUrl: overviewSource.contoursUrl,
+                          terrainMaxZoom: overviewSource.terrainMaxZoom,
+                          glyphsUrl: overviewSource.glyphsUrl,
+                          glyphsFont: overviewSource.glyphsFont,
+                          osmUrls: overviewSource.osmUrls,
+                          vectorUrl: overviewSource.vectorUrl,
+                          placesUrl: overviewSource.placesUrl,
+                          oceanUrl: overviewSource.oceanUrl,
+                          attribution: '© Copernicus DEM (ESA)',
+                        } : null}
+                        center={focusCenter ?? OVERVIEW_CENTER}
+                        zoom={focusCenter ? PLACE_FOCUS_ZOOM : OVERVIEW_ZOOM}
+                        height={COMPACT_MAP_HEIGHT}
+                        showUserLocation={false}
+                        packs={regionPacks}
+                        baseRegion={OVERVIEW_ID}
+                        onPlaceClick={setVedarPlaceHit}
+                        onControls={handleMapControls}
+                        quakes={quakesMode ? quakes : undefined}
+                        onQuakeClick={setQuakeHit}
+                        placesFilter={filterNow !== 'all' && !quakesMode && !filterNow.startsWith('activity:') ? filterNow : null}
+                        placesVisible={!quakesMode}
+                        onDiagnostic={setMapDiag}
+                        diagnosticOutside
+                        attributionOutside
+                      />
+                    </IdleMount>
+                  ) : (
+                    <LeafletMap
+                      center={focusCenter ?? OVERVIEW_CENTER}
+                      zoom={focusCenter ? PLACE_FOCUS_ZOOM_LEAFLET : OVERVIEW_ZOOM_LEAFLET}
+                      keepView={focusCenter !== null}
+                      markers={allMarkers}
+                      height={COMPACT_MAP_HEIGHT}
+                      onMarkerClick={handleMarkerClick}
+                      showUserLocation={false}
+                      locationPriority="highAccuracy"
+                      topInset={gpsButtonInset}
+                      bottomInset={counterInset}
+                    />
+                  )}
+                </MapErrorBoundary>
 
-      {/* Узкий вход (MAX): тревоги — строкой над картой, а не поверх неё.
-          На 390 px плашка закрывала полуостров (владелец 22.12: «предупреждение
-          закрывает карту», #4467). На /map — прежняя плашка на стекле. */}
-      {compact && (
-        <div className="relative z-[600] px-4 pb-2">
-          <MapThreatChip bar defaultOpen={openSafety} />
-        </div>
-      )}
+                <div className="absolute top-3 left-16 right-16 z-[500] flex flex-col items-start gap-2">
+                  <MapFocusNotice focus={focus} />
+                  {mapDiag && (
+                    <p role="status" data-theme="dark"
+                      className="fx-glass-dense max-w-full px-3 py-2 rounded-2xl text-[11px] leading-snug break-words"
+                      style={{ borderColor: 'var(--warning)', color: 'var(--glass-fg)' }}>
+                      {mapDiag}
+                    </p>
+                  )}
+                </div>
 
-      {/* Карта */}
-      <div className="mx-auto w-full max-w-[1920px] px-4 pb-4 sm:px-6 xl:px-8 2xl:px-10">
-        <div className="relative rounded-lg overflow-hidden border border-[var(--border)]">
-          <MapErrorBoundary>
-          {vedarReady ? (
-            // Карта стартует, когда браузер освободился (≤ 2 с): шапка, чипы и
-            // окно согласия рисуются раньше сборки шейдеров (components/map/IdleMount).
-            <IdleMount placeholder={MAP_PLACEHOLDER}>
-            <VedarMap
-              theme={isDark ? 'dark' : 'light'}
-              sources={overviewSource.state === 'ready' ? {
-                terrainUrl: overviewSource.terrainUrl,
-                contoursUrl: overviewSource.contoursUrl,
-                terrainMaxZoom: overviewSource.terrainMaxZoom,
-                glyphsUrl: overviewSource.glyphsUrl,
-                glyphsFont: overviewSource.glyphsFont,
-                osmUrls: overviewSource.osmUrls,
-                vectorUrl: overviewSource.vectorUrl,
-                placesUrl: overviewSource.placesUrl,
-                oceanUrl: overviewSource.oceanUrl,
-                attribution: '© Copernicus DEM (ESA)',
-              } : null}
-              center={focusCenter ?? OVERVIEW_CENTER}
-              zoom={focusCenter ? PLACE_FOCUS_ZOOM : OVERVIEW_ZOOM}
-              height={compact ? COMPACT_MAP_HEIGHT : 'calc(100vh - 180px)'}
-              showUserLocation={showMyLocation}
-              packs={regionPacks}
-              baseRegion={OVERVIEW_ID}
-              // Своя карта на /map — просмотр, не полевой прибор: тапы по
-              // пустой карте ничего не открывают, только места платформы
-              // (владелец 06.09, «замкнуть /map на VedarMap», решение
-              // «сначала просто карта-подложка»).
-              onPlaceClick={setVedarPlaceHit}
-              onControls={handleMapControls}
-              quakes={quakesMode ? quakes : undefined}
-              onQuakeClick={setQuakeHit}
-              // Фильтр-чипсы над картой должны действовать на саму карту —
-              // владелец 06.09, скрин: «нет точек мест» (фильтр выбран, а
-              // карта по-прежнему рисует все места разом). vedar-places
-              // несёт kind = location_type, тот же столбец, что и фильтр;
-              // activity:* фильтров у слоя нет — на них показываем как есть.
-              placesFilter={filterNow !== 'all' && !quakesMode && !filterNow.startsWith('activity:') ? filterNow : null}
-              placesVisible={!quakesMode}
-              onDiagnostic={setMapDiag} diagnosticOutside
-              // Угол top-right занят кнопкой «моё место» (z-500): компактный
-              // контрол атрибуции лежал под ней целиком — подписи OSM не было
-              // видно, а Lighthouse (прогон 14) считал его недоступной целью.
-              // Строка — под рамкой карты, ниже.
-              attributionOutside
-            />
-            </IdleMount>
-          ) : (
-            <LeafletMap
-              center={focusCenter ?? OVERVIEW_CENTER}
-              zoom={focusCenter ? PLACE_FOCUS_ZOOM_LEAFLET : OVERVIEW_ZOOM_LEAFLET}
-              keepView={focusCenter !== null}
-              markers={allMarkers}
-              // Низ рамки — над таб-баром телефона (--bottom-nav-h, на
-              // компьютере 0). Без вычета рамка уходила под бар на 33 px, и
-              // изолированная карта (LeafletMap, isolation) прятала под ним
-              // подпись OpenStreetMap и плашку об отказе геолокации — до
-              // изоляции их z-index просто рисовал их поверх бара.
-              height={compact ? COMPACT_MAP_HEIGHT : 'calc(100vh - 180px - var(--bottom-nav-h, 0px))'}
-              onMarkerClick={handleMarkerClick}
-              showUserLocation={showMyLocation}
-              locationPriority="highAccuracy"
-              // Угол top-right занят кнопкой «моё место» — «+/−» ниже неё.
-              topInset={gpsButtonInset}
-              // Низ слева занят счётчиком «Точек: N»: плашка об отказе
-              // геолокации и подпись OpenStreetMap — над ним.
-              bottomInset={counterInset}
-            />
-          )}
-          </MapErrorBoundary>
+                {showEarthquakesOverlay && quakeHit && <QuakeCard quake={quakeHit} onClose={() => setQuakeHit(null)} />}
 
-          {/* Кнопка GPS — не в узком входе: там геолокации нет. */}
-          {!compact && <button
-            ref={vedarReady ? undefined : gpsButtonRef}
-            onClick={() => setShowMyLocation(!showMyLocation)}
-            className={`absolute top-3 right-3 z-[500] p-2.5 rounded-lg shadow-lg transition-all ${
-              showMyLocation
-                ? 'bg-[var(--ocean)] text-white'
-                : 'bg-[var(--bg-card)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] border border-[var(--border)]'
-            }`}
-            aria-label="Показать моё местоположение"
+                <div ref={vedarReady ? undefined : counterRef} className="absolute bottom-3 left-3 z-[500] bg-[var(--bg-card)] rounded-lg px-3 py-1.5 border border-[var(--border)] shadow-sm">
+                  <p className="text-sm text-[var(--text-secondary)]">
+                    {quakesMode
+                      ? (quakesState === 'failed'
+                          ? 'Толчки: не прочитаны'
+                          : quakesState === 'loading'
+                            ? 'Загрузка...'
+                            : <>Толчков за {MAP_QUAKE_HOURS} ч: <span className="font-bold text-[var(--danger)]">{quakes.length}</span></>)
+                      : loading
+                        ? 'Загрузка...'
+                        : <>Точек: <span className="font-bold text-[var(--accent)]">{filtered.length}</span></>
+                    }
+                  </p>
+                </div>
+              </div>
+              {vedarReady && (
+                <p className="mt-1.5 text-xs leading-tight text-[var(--text-muted)]">{VEDAR_ATTRIBUTION}</p>
+              )}
+            </div>
+          </>
+        ) : (
+          /* ── FULL-BLEED /map v2 (100dvh, CLS = 0, без боковых полей и внешней рамки) ── */
+          <section
+            aria-label="Интерактивная карта Камчатки"
+            data-testid="map-v2-shell"
+            className="relative flex w-full bg-[var(--bg-secondary)]"
+            style={{ height: consentReserve > 0 ? `calc(${FULL_BLEED_MAP_HEIGHT} - ${consentReserve}px)` : FULL_BLEED_MAP_HEIGHT }}
           >
-            <Navigation size={18} />
-          </button>}
+            {/* Десктоп 1440 px: левая панель 380 px со сворачивающим ярлыком ◀/▶ */}
+            <MapDesktopPanel
+              collapsed={desktopPanelCollapsed}
+              onToggleCollapse={() => setDesktopPanelCollapsed((v) => !v)}
+              searchQuery={searchQuery}
+              onSearchChange={setSearchQuery}
+              activeFilter={filterNow}
+              top16Active={top16Open}
+              onSelectPreset={handleSelectPreset}
+              onSelectCategory={handleSelectCategory}
+              categoryOptions={categoryOptions}
+              onRouteCount={countFor(ON_ROUTE_FILTER)}
+              allCount={allRoutes.length}
+              loading={loading}
+              places={visibleListPlaces}
+              selectedPlaceId={selectedPlaceId ?? vedarPlaceHit?.id ?? null}
+              onFocusPlace={handlePickFound}
+              onHoverPlace={handlePlaceHover}
+              hoveredPlaceId={hoveredPlaceId}
+            />
 
-          {/* Сверху: обстановка в крае (#1428) и погода под ней. Слева от
-              плашки — колонка масштаба карты (left 12, ширина 44), справа —
-              кнопка «моё место»: плашка встаёт между ними, а не поверх
-              «+»/«−» (владелец 02.10: «тревоги перекрывают кнопку масштаб»). */}
-          <div className="absolute top-3 left-16 right-16 z-[500] flex flex-col items-start gap-2">
-            {!compact && <MapThreatChip defaultOpen={openSafety} />}
-            <MapFocusNotice focus={focus} />
-            {userPos && <MapWeatherChip lat={userPos.lat} lng={userPos.lng} />}
-            {/* Сбой своей карты — здесь, в той же колонке, что и тревоги:
-                в углу карты строку накрывает эта колонка (тот же урок, что
-                на полевом экране 01.09, см. VedarMap.onDiagnostic).
-                Предупреждение на стекле — кромкой --warning (§2). */}
-            {mapDiag && (
-              <p role="status" data-theme="dark"
-                className="fx-glass-dense max-w-full px-3 py-2 rounded-2xl text-[11px] leading-snug break-words"
-                style={{ borderColor: 'var(--warning)', color: 'var(--glass-fg)' }}>
-                {mapDiag}
-              </p>
-            )}
-          </div>
+            {/* Область карты */}
+            <div
+              ref={mapAreaRef}
+              data-consent-lift={consentLift}
+              className="relative flex-1 min-w-0 h-full overflow-hidden"
+            >
+              {/* Запасная Leaflet-карта держит свою атрибуцию в нижнем углу — тоже над куки-плашкой */}
+              {consentLift > 0 && !vedarReady && (
+                <style>{`[data-consent-lift] .leaflet-bottom{bottom:${consentLift}px}`}</style>
+              )}
+              <MapErrorBoundary>
+                {vedarReady ? (
+                  <IdleMount
+                    placeholder={
+                      <div style={{ height: FULL_BLEED_MAP_HEIGHT }} className="w-full bg-[var(--bg-hover)] animate-pulse" />
+                    }
+                  >
+                    <VedarMap
+                      theme={isDark ? 'dark' : 'light'}
+                      sources={overviewSource.state === 'ready' ? {
+                        terrainUrl: overviewSource.terrainUrl,
+                        contoursUrl: overviewSource.contoursUrl,
+                        terrainMaxZoom: overviewSource.terrainMaxZoom,
+                        glyphsUrl: overviewSource.glyphsUrl,
+                        glyphsFont: overviewSource.glyphsFont,
+                        osmUrls: overviewSource.osmUrls,
+                        vectorUrl: overviewSource.vectorUrl,
+                        placesUrl: overviewSource.placesUrl,
+                        oceanUrl: overviewSource.oceanUrl,
+                        attribution: '© Copernicus DEM (ESA)',
+                      } : null}
+                      center={focusCenter ?? OVERVIEW_CENTER}
+                      zoom={focusCenter ? PLACE_FOCUS_ZOOM : OVERVIEW_ZOOM}
+                      height={FULL_BLEED_MAP_HEIGHT}
+                      showUserLocation={showMyLocation}
+                      showZoomButtons={false}
+                      packs={regionPacks}
+                      baseRegion={OVERVIEW_ID}
+                      onPlaceClick={setVedarPlaceHit}
+                      onControls={handleMapControls}
+                      clusterPlaces
+                      highlightPlaceId={hoveredPlaceId}
+                      onPlaceHover={handlePlaceHover}
+                      baseLayer={baseLayer}
+                      onSatelliteError={handleSatelliteError}
+                      quakes={showEarthquakesOverlay ? quakes : undefined}
+                      onQuakeClick={setQuakeHit}
+                      closurePoints={overlays.mchsClosures ? closurePoints : undefined}
+                      top16Points={overlays.mchsTop16 ? top16Points : undefined}
+                      placesFilter={filterNow !== 'all' && !quakesMode && !filterNow.startsWith('activity:') ? filterNow : null}
+                      placesVisible={!quakesMode}
+                      onDiagnostic={setMapDiag}
+                      diagnosticOutside
+                      attributionOutside
+                    />
+                  </IdleMount>
+                ) : (
+                  <LeafletMap
+                    center={focusCenter ?? OVERVIEW_CENTER}
+                    zoom={focusCenter ? PLACE_FOCUS_ZOOM_LEAFLET : OVERVIEW_ZOOM_LEAFLET}
+                    keepView={focusCenter !== null}
+                    markers={allMarkers}
+                    height={FULL_BLEED_MAP_HEIGHT}
+                    onMarkerClick={handleMarkerClick}
+                    onZoomHandle={handleLeafletZoom}
+                    clusterVariant={compact ? 'default' : 'ocean'}
+                    highlightMarkerId={hoveredPlaceId}
+                    onMarkerHover={handlePlaceHover}
+                    baseLayer={baseLayer}
+                    onSatelliteError={handleSatelliteError}
+                    quakes={showEarthquakesOverlay ? quakes : undefined}
+                    onQuakeClick={setQuakeHit}
+                    closurePoints={overlays.mchsClosures ? closurePoints : undefined}
+                    top16Points={overlays.mchsTop16 ? top16Points : undefined}
+                    showUserLocation={showMyLocation}
+                    locationPriority="highAccuracy"
+                    topInset={gpsButtonInset}
+                    bottomInset={counterInset}
+                  />
+                )}
+              </MapErrorBoundary>
 
-          {quakesMode && quakeHit && <QuakeCard quake={quakeHit} onClose={() => setQuakeHit(null)} />}
+              {/* Мобилка 390 px: плавающая строка поиска + встроенная кнопка «Фильтры (N)» (без ряда чипов!) */}
+              <div ref={mobileSearchRef} className="lg:hidden absolute top-3 left-3 right-3 z-[530]">
+                <div className="flex items-center gap-1.5 min-h-[44px] pl-3 pr-1.5 py-1 rounded-xl border border-[var(--border)] bg-[var(--bg-card)] shadow-md">
+                  <Search className="w-4 h-4 text-[var(--text-muted)] shrink-0" aria-hidden="true" />
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => { setSearchQuery(e.target.value); setSearchOpen(true); setMobileFiltersOpen(false); }}
+                    onClick={() => { setSearchOpen(true); setMobileFiltersOpen(false); }}
+                    onKeyDown={(e) => {
+                      if (isImeKeyEvent(e.nativeEvent)) return;
+                      // Закрытый список с клавиатуры возвращает стрелка вниз.
+                      if (e.key === 'ArrowDown') { e.preventDefault(); setSearchOpen(true); setMobileFiltersOpen(false); return; }
+                      if (e.key !== 'Enter') return;
+                      const first = searchQuery.trim() ? visibleListPlaces[0] : undefined;
+                      if (!first) return;
+                      e.currentTarget.blur();
+                      handlePickFound(first);
+                    }}
+                    placeholder="Поиск места или вулкана"
+                    aria-label="Поиск места на карте"
+                    className="[&::-webkit-search-cancel-button]:hidden flex-1 min-w-0 bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      aria-label="Очистить поиск"
+                      className="w-11 h-11 -mr-1 shrink-0 flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    data-testid="mobile-filters-toggle"
+                    aria-expanded={mobileFiltersOpen}
+                    onClick={() => { setSearchOpen(false); setMobileFiltersOpen((v) => !v); }}
+                    className="inline-flex items-center gap-1.5 shrink-0 min-h-[44px] px-3 rounded-lg bg-[var(--accent)] text-[var(--on-accent)] text-xs font-semibold tabular-nums"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>{activeFilterCount > 0 ? `Фильтры (${activeFilterCount})` : 'Фильтры'}</span>
+                  </button>
+                </div>
 
-          {/* Счётчик */}
-          <div ref={vedarReady ? undefined : counterRef} className="absolute bottom-3 left-3 z-[500] bg-[var(--bg-card)] rounded-lg px-3 py-1.5 border border-[var(--border)] shadow-sm">
-            <p className="text-sm text-[var(--text-secondary)]">
-              {quakesMode
-                // Толчки — числом и честным «не прочитаны» (§4.0).
-                ? (quakesState === 'failed'
-                    ? 'Толчки: не прочитаны'
-                    : quakesState === 'loading'
-                      ? 'Загрузка...'
-                      : <>Толчков за {MAP_QUAKE_HOURS} ч: <span className="font-bold text-[var(--danger)]">{quakes.length}</span></>)
-                : loading
-                  ? 'Загрузка...'
-                  : <>Точек: <span className="font-bold text-[var(--accent)]">{filtered.length}</span></>
-              }
-            </p>
-          </div>
-        </div>
-        {/* Подпись источников своей карты — под рамкой, где её видно
-            (ODbL требует видимой подписи OSM). У запасной Leaflet — свой
-            контрол в углу. */}
-        {vedarReady && (
-          <p className="mt-1.5 text-xs leading-tight text-[var(--text-muted)]">{VEDAR_ATTRIBUTION}</p>
+                {searchOpen && searchQuery.trim() && (
+                  <MapSearchResults
+                    query={searchQuery}
+                    places={visibleListPlaces}
+                    total={allRoutes.length}
+                    loading={loading}
+                    onPick={handlePickFound}
+                    onClose={() => setSearchOpen(false)}
+                    searchRef={mobileSearchRef}
+                    onShowAll={() => { setSearchOpen(false); setMobileListBatch(MAP_LIST_BATCH_SIZE); setMobileListOpen(true); }}
+                  />
+                )}
+
+                {/* Компактная панель фильтров по тапу на «Фильтры» */}
+                {mobileFiltersOpen && (
+                  <div
+                    data-testid="mobile-filters-panel"
+                    className="mt-2 rounded-xl border border-[var(--border)] bg-[var(--bg-card)] p-3 shadow-lg space-y-2.5"
+                  >
+                    <div className="grid grid-cols-3 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => { handleSelectPreset('on_route'); setMobileFiltersOpen(false); }}
+                        className={`min-h-[44px] px-1 py-1.5 rounded-lg text-[11px] font-semibold leading-tight text-center whitespace-nowrap tabular-nums border ${
+                          !top16Open && filterNow === ON_ROUTE_FILTER
+                            ? 'bg-[var(--accent)] text-[var(--on-accent)] border-[var(--accent)]'
+                            : 'bg-[var(--bg-primary)] text-[var(--text-primary)] border-[var(--border)]'
+                        }`}
+                      >
+                        {mobilePresets.onRoute}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { handleSelectPreset('all'); setMobileFiltersOpen(false); }}
+                        className={`min-h-[44px] px-1 py-1.5 rounded-lg text-[11px] font-semibold leading-tight text-center whitespace-nowrap tabular-nums border ${
+                          !top16Open && filterNow === 'all'
+                            ? 'bg-[var(--accent)] text-[var(--on-accent)] border-[var(--accent)]'
+                            : 'bg-[var(--bg-primary)] text-[var(--text-primary)] border-[var(--border)]'
+                        }`}
+                      >
+                        {mobilePresets.all}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { handleSelectPreset('top16'); setMobileFiltersOpen(false); }}
+                        className={`min-h-[44px] px-1 py-1.5 rounded-lg text-[11px] font-semibold leading-tight text-center whitespace-nowrap border ${
+                          top16Open
+                            ? 'bg-[var(--accent)] text-[var(--on-accent)] border-[var(--accent)]'
+                            : 'bg-[var(--bg-primary)] text-[var(--text-primary)] border-[var(--border)]'
+                        }`}
+                      >
+                        {mobilePresets.top16}
+                      </button>
+                    </div>
+
+                    <div>
+                      <label htmlFor="map-mobile-category" className="sr-only">Категория мест</label>
+                      <select
+                        id="map-mobile-category"
+                        value={!top16Open && filterNow !== ON_ROUTE_FILTER && filterNow !== 'all' ? filterNow : 'all'}
+                        onChange={(e) => { handleSelectCategory(e.target.value); setMobileFiltersOpen(false); }}
+                        className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border)] bg-[var(--bg-primary)] text-sm text-[var(--text-primary)]"
+                      >
+                        <option value="all">Категория: все</option>
+                        {categoryOptions.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.label} ({loading ? '…' : c.count})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Уведомление о фокусе / погода / диагностика */}
+              <div className="pointer-events-none absolute top-[68px] lg:top-3 left-3 right-16 z-[510] flex flex-col items-start gap-2">
+                <div className="pointer-events-auto"><MapFocusNotice focus={focus} /></div>
+                {userPos && <div className="pointer-events-auto"><MapWeatherChip lat={userPos.lat} lng={userPos.lng} /></div>}
+                {satelliteNotice && !layersOpen && (
+                  <div
+                    role="status"
+                    data-testid="map-satellite-notice-banner"
+                    className="pointer-events-auto flex items-center gap-2 max-w-full rounded-xl border border-[var(--warning)] bg-[var(--bg-card)] px-3 py-2 text-xs text-[var(--text-primary)] shadow-md"
+                  >
+                    <span>{satelliteNotice}</span>
+                    <button
+                      type="button"
+                      onClick={() => setSatelliteNotice(null)}
+                      aria-label="Скрыть уведомление"
+                      className="min-w-[28px] min-h-[28px] flex items-center justify-center rounded-md hover:bg-[var(--bg-hover)]"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+                {mapDiag && (
+                  <p role="status" data-theme="dark"
+                    className="pointer-events-auto fx-glass-dense max-w-full px-3 py-2 rounded-2xl text-[11px] leading-snug break-words"
+                    style={{ borderColor: 'var(--warning)', color: 'var(--glass-fg)' }}>
+                    {mapDiag}
+                  </p>
+                )}
+              </div>
+
+              {showEarthquakesOverlay && quakeHit && <QuakeCard quake={quakeHit} onClose={() => setQuakeHit(null)} />}
+
+              {/* Поповер «Слои» закреплён сверху области карты, а не растёт вверх
+                  от нижних кнопок: иначе на 390 px он уходит под строку поиска,
+                  а на 1440 px с куки-плашкой его верх обрезает overflow карты
+                  под полосой безопасности. Низ ограничен кнопками, а на мобилке
+                  с открытой карточкой места — самой карточкой. */}
+              {layersOpen && typeof document !== 'undefined' && createPortal(
+                <div
+                  data-testid="map-layers-popover-slot"
+                  className="pointer-events-none fixed right-3 z-[695] flex flex-col items-end top-[190px] lg:top-[128px] lg:right-[68px]"
+                >
+                  <MapLayersPopover
+                    open={layersOpen}
+                    onClose={() => setLayersOpen(false)}
+                    baseLayer={baseLayer}
+                    onBaseLayerChange={handleBaseLayerChange}
+                    overlays={{ ...overlays, earthquakes: showEarthquakesOverlay }}
+                    onToggleOverlay={handleToggleOverlay}
+                    satelliteNotice={satelliteNotice}
+                    quakeCount={quakes.length}
+                    closuresCount={closurePoints.length}
+                    triggerRef={layersBtnRef}
+                  />
+                </div>,
+                document.body,
+              )}
+
+              {/* Контролы + / − / гео / слои (44×44 px) справа внизу под большой палец;
+                  безопасный отступ над атрибуцией, BottomNav и куки-плашкой */}
+              <div
+                data-testid="map-thumb-controls"
+                className={`absolute right-3 flex gap-2 ${selectedPlaceData || vedarPlaceHit ? 'z-[685]' : 'z-[520]'} ${selectedPlaceData || vedarPlaceHit ? 'max-lg:flex-row max-lg:items-center max-lg:!bottom-[calc(55dvh+8px)]' : 'flex-col items-end'} ${!(selectedPlaceData || vedarPlaceHit) ? (baseLayer === 'satellite' ? 'bottom-[calc(env(safe-area-inset-bottom,0px)+52px)]' : 'bottom-[calc(env(safe-area-inset-bottom,0px)+32px)]') : (baseLayer === 'satellite' ? 'lg:bottom-20' : 'lg:bottom-20')} lg:flex-col lg:items-end lg:bottom-20`}
+                style={consentLift > 0 ? { bottom: consentLift + 26 } : undefined}
+              >
+                <button
+                  type="button"
+                  onClick={handleZoomIn}
+                  aria-label="Приблизить карту"
+                  className="w-11 h-11 flex items-center justify-center rounded-full border border-[var(--border)] bg-[var(--bg-card)] text-[var(--text-primary)] shadow-md hover:bg-[var(--bg-hover)] transition-colors"
+                >
+                  <Plus className="w-5 h-5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleZoomOut}
+                  aria-label="Отдалить карту"
+                  className="w-11 h-11 flex items-center justify-center rounded-full border border-[var(--border)] bg-[var(--bg-card)] text-[var(--text-primary)] shadow-md hover:bg-[var(--bg-hover)] transition-colors"
+                >
+                  <Minus className="w-5 h-5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowMyLocation((v) => !v)}
+                  aria-label="Показать моё местоположение"
+                  aria-pressed={showMyLocation}
+                  className={`w-11 h-11 flex items-center justify-center rounded-full border shadow-md transition-colors ${
+                    showMyLocation
+                      ? 'bg-[var(--accent)] text-[var(--on-accent)] border-[var(--accent)]'
+                      : 'bg-[var(--bg-card)] text-[var(--text-primary)] border-[var(--border)] hover:bg-[var(--bg-hover)]'
+                  }`}
+                >
+                  <Navigation className="w-5 h-5" />
+                </button>
+                <button
+                  ref={layersBtnRef}
+                  type="button"
+                  data-testid="map-layers-button"
+                  onClick={() => setLayersOpen((v) => !v)}
+                  aria-label="Слои карты"
+                  aria-expanded={layersOpen}
+                  className={`w-11 h-11 flex items-center justify-center rounded-full border shadow-md transition-colors ${
+                    layersOpen || baseLayer !== DEFAULT_BASE_LAYER || overlays.earthquakes || overlays.mchsTop16 || !overlays.mchsClosures || quakesMode
+                      ? 'bg-[var(--accent)] text-[var(--on-accent)] border-[var(--accent)]'
+                      : 'bg-[var(--bg-card)] text-[var(--text-primary)] border-[var(--border)] hover:bg-[var(--bg-hover)]'
+                  }`}
+                >
+                  <Layers className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Мобилка 390 px: плавающая пилюля «Список · N» вместо постоянной шторки */}
+              <div
+                ref={vedarReady ? undefined : counterRef}
+                className={`lg:hidden absolute left-1/2 -translate-x-1/2 z-[520] ${baseLayer === 'satellite' ? 'bottom-[calc(env(safe-area-inset-bottom,0px)+52px)]' : 'bottom-[calc(env(safe-area-inset-bottom,0px)+32px)]'}`}
+                style={consentLift > 0 ? { bottom: consentLift + 26 } : undefined}
+              >
+                <button
+                  type="button"
+                  data-testid="mobile-list-pill"
+                  onClick={() => { setMobileListBatch(MAP_LIST_BATCH_SIZE); setMobileListOpen(true); }}
+                  className="inline-flex items-center gap-2 min-h-[44px] px-5 rounded-full border border-[var(--border)] bg-[var(--bg-card)] text-sm font-semibold text-[var(--text-primary)] shadow-lg tabular-nums hover:bg-[var(--bg-hover)] transition-colors"
+                >
+                  <List className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
+                  <span>
+                    {quakesMode
+                      ? (quakesState === 'failed'
+                          ? 'Толчки: не прочитаны'
+                          : quakesState === 'loading'
+                            ? 'Загрузка…'
+                            : `Толчки · ${quakes.length}`)
+                      : loading
+                        ? 'Список · …'
+                        : `Список · ${visibleListPlaces.length}`}
+                  </span>
+                </button>
+              </div>
+
+              {/* Атрибуция ODbL — видима всегда, над BottomNav и куки-плашкой */}
+              {vedarReady && (
+                <p
+                  data-testid="map-attribution"
+                  className={`absolute right-3 ${selectedPlaceData || vedarPlaceHit ? 'z-[685] max-lg:!bottom-[calc(55dvh+60px)]' : 'z-[510]'} bottom-[calc(env(safe-area-inset-bottom,0px)+6px)] lg:bottom-4 max-w-[calc(100%-24px)] ${baseLayer === 'satellite' ? 'whitespace-normal text-right' : 'truncate'} ${(selectedPlaceData || vedarPlaceHit) && baseLayer === 'satellite' ? 'lg:max-w-[min(calc(100%-24px),calc((100vw-36rem)/2-24px))]' : ''} rounded px-2 py-0.5 text-[11px] leading-tight border border-[var(--border)] bg-[var(--bg-card)] text-[var(--text-muted)]`}
+                  style={consentLift > 0 ? { bottom: consentLift } : undefined}
+                >
+                  {baseLayer === 'satellite' && (
+                    <>
+                      <a
+                        href={SATELLITE_ATTRIBUTION_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="underline hover:text-[var(--text-primary)]"
+                      >
+                        {SATELLITE_ATTRIBUTION_LINK_LABEL}
+                      </a>
+                      {SATELLITE_ATTRIBUTION_SUFFIX}
+                    </>
+                  )}
+                  {baseLayer === 'scheme' && SCHEME_ATTRIBUTION}
+                  {baseLayer === 'relief' && <>{VEDAR_ATTRIBUTION}</>}
+                </p>
+              )}
+            </div>
+          </section>
         )}
-      </div>
 
-      {/* ── PlaceMapSheet — рicher panel for places ─────────────────────── */}
-      {selectedPlaceData && (
-        <PlaceMapSheet
-          initialData={{
-            id: selectedPlaceData.id,
-            title: selectedPlaceData.title,
-            locationType: selectedPlaceData.locationType,
-            lat: selectedPlaceData.lat,
-            lng: selectedPlaceData.lng,
-            description: selectedPlaceData.description,
-          }}
-          userPos={userPos}
-          isOffline={false}
-          onClose={() => setSelectedPlaceId(null)}
-          distLabel={userPos
-            ? (() => {
-                const d = haversineDistance(userPos.lat, userPos.lng, selectedPlaceData.lat, selectedPlaceData.lng);
-                return d < 1 ? `${Math.round(d * 1000)} м` : `${d.toFixed(1)} км`;
-              })()
-            : null
-          }
-        />
-      )}
+        {/* Мобильная шторка списка мест (открывается по тапу на пилюлю «Список · N») */}
+        {!compact && mobileListOpen && (
+          <>
+            <div className="lg:hidden fixed inset-0 z-[675] bg-black/25" onClick={() => setMobileListOpen(false)} />
+            <div
+              data-testid="mobile-places-sheet"
+              className="lg:hidden fixed left-0 right-0 z-[680] rounded-t-2xl border border-[var(--border)] bg-[var(--bg-card)] shadow-2xl flex flex-col max-h-[55dvh]"
+              style={{ bottom: 'var(--bottom-nav-h, 0px)' }}
+            >
+              <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--border)] shrink-0">
+                <h2 className="text-sm font-bold text-[var(--text-primary)] tabular-nums">
+                  Места на карте · {visibleListPlaces.length}
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setMobileListOpen(false)}
+                  aria-label="Закрыть список мест"
+                  className="w-10 h-10 flex items-center justify-center rounded-xl text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="flex-1 overflow-y-auto p-3 space-y-2">
+                {visibleListPlaces.slice(0, mobileListBatch).map((place) => (
+                  <div key={place.id} className="flex items-stretch rounded-xl border border-[var(--border)] bg-[var(--bg-primary)]">
+                    <Link
+                      href={`/places/${place.urlSlug ?? place.id}`}
+                      prefetch={false}
+                      className="flex-1 min-w-0 px-3 py-2.5 no-underline"
+                    >
+                      <div className="text-sm font-semibold text-[var(--text-primary)] truncate">{place.title}</div>
+                      <div className="text-xs text-[var(--text-muted)] mt-0.5 truncate">{mapCategoryLabel(place.locationType)}</div>
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={() => handlePickFound(place)}
+                      aria-label={`Показать на карте: ${place.title}`}
+                      className="w-11 shrink-0 flex items-center justify-center border-l border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--accent)]"
+                    >
+                      <MapPin className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+                {visibleListPlaces.length > mobileListBatch && (
+                  <button
+                    type="button"
+                    onClick={() => setMobileListBatch((b) => b + MAP_LIST_BATCH_SIZE)}
+                    className="w-full min-h-[44px] rounded-xl border border-[var(--border)] bg-[var(--bg-secondary)] text-xs font-semibold text-[var(--text-primary)]"
+                  >
+                    Показать ещё ({Math.min(MAP_LIST_BATCH_SIZE, visibleListPlaces.length - mobileListBatch)})
+                  </button>
+                )}
+              </div>
+              <div className="px-3 py-2.5 border-t border-[var(--border)] flex items-center justify-between gap-2 shrink-0">
+                <Link
+                  href={buildKuzmichAreaHref(searchQuery)}
+                  className="inline-flex min-h-[44px] items-center text-xs font-semibold text-[var(--accent)] hover:underline"
+                >
+                  Спросить Кузьмича про этот район
+                </Link>
+                <a
+                  href={MAP_PLACES_INDEX_ANCHOR}
+                  onClick={() => setMobileListOpen(false)}
+                  className="inline-flex min-h-[44px] items-center text-xs font-semibold text-[var(--text-secondary)] hover:underline"
+                >
+                  {formatAllPlacesAnchorLabel(allRoutes.length)}
+                </a>
+              </div>
+            </div>
+          </>
+        )}
 
-      {/* Место со своей карты (VedarMap) — своя карточка не ждёт allRoutes:
-          тап сам несёт id/имя/тип/координаты, деталь тянет /api/places/[id]. */}
-      {vedarPlaceHit && (
-        <PlaceMapSheet
-          initialData={{
-            id: vedarPlaceHit.id,
-            title: vedarPlaceHit.name ?? 'Место',
-            locationType: vedarPlaceHit.kind,
-            lat: vedarPlaceHit.lat,
-            lng: vedarPlaceHit.lng,
-            description: '',
-          }}
-          userPos={userPos}
-          isOffline={false}
-          onClose={() => setVedarPlaceHit(null)}
-          distLabel={userPos
-            ? (() => {
-                const d = haversineDistance(userPos.lat, userPos.lng, vedarPlaceHit.lat, vedarPlaceHit.lng);
-                return d < 1 ? `${Math.round(d * 1000)} м` : `${d.toFixed(1)} км`;
-              })()
-            : null
-          }
-        />
-      )}
+        {/* ── PlaceMapSheet (LeafletMap) ─────────────────────── */}
+        {selectedPlaceData && (
+          <PlaceMapSheet
+            initialData={{
+              id: selectedPlaceData.id,
+              title: selectedPlaceData.title,
+              locationType: selectedPlaceData.locationType,
+              lat: selectedPlaceData.lat,
+              lng: selectedPlaceData.lng,
+              description: selectedPlaceData.description,
+              urlSlug: selectedPlaceData.urlSlug,
+              restrictions: selectedPlaceData.restrictions,
+              restrictionsAt: selectedPlaceData.restrictionsAt,
+            }}
+            userPos={userPos}
+            isOffline={false}
+            regionalAlertCount={regionalAlertCount}
+            onClose={() => setSelectedPlaceId(null)}
+            distLabel={userPos
+              ? (() => {
+                  const d = haversineDistance(userPos.lat, userPos.lng, selectedPlaceData.lat, selectedPlaceData.lng);
+                  return d < 1 ? `${Math.round(d * 1000)} м` : `${d.toFixed(1)} км`;
+                })()
+              : null
+            }
+          />
+        )}
 
-      {/* Геофенс и отчёт у точки — вне узкого входа: там геолокации нет. */}
-      {!compact && <MapGeofenceAlerts nearbyPlace={nearbyPlace} userPos={userPos} onDismiss={dismissProximity} />}
+        {/* ── PlaceMapSheet (VedarMap) ─────────────────────── */}
+        {vedarPlaceHit && (
+          <PlaceMapSheet
+            initialData={{
+              id: vedarPlaceHit.id,
+              title: vedarPlaceHit.name ?? 'Место',
+              locationType: vedarPlaceHit.kind,
+              lat: vedarPlaceHit.lat,
+              lng: vedarPlaceHit.lng,
+              description: vedarMatchedRoute?.description ?? '',
+              urlSlug: vedarMatchedRoute?.urlSlug ?? null,
+              restrictions: vedarMatchedRoute?.restrictions,
+              restrictionsAt: vedarMatchedRoute?.restrictionsAt,
+            }}
+            userPos={userPos}
+            isOffline={false}
+            regionalAlertCount={regionalAlertCount}
+            onClose={() => setVedarPlaceHit(null)}
+            distLabel={userPos
+              ? (() => {
+                  const d = haversineDistance(userPos.lat, userPos.lng, vedarPlaceHit.lat, vedarPlaceHit.lng);
+                  return d < 1 ? `${Math.round(d * 1000)} м` : `${d.toFixed(1)} км`;
+                })()
+              : null
+            }
+          />
+        )}
 
-      {/* Кнопка «Я вернулся» — для активных маршрутов. В узком входе её нет:
-          полевой контур в мини-приложение не выносится, пока проба не покажет
-          работающий service worker (docs/CHAT_MINIAPPS_PLAN.md §14). */}
-      {!compact && <Link
-        href="/return"
-        className="fixed top-20 left-3 z-[500] flex items-center gap-2 px-3 py-2 rounded-lg
-          bg-[var(--success)] text-white text-xs font-semibold shadow-lg
-          hover:opacity-90 transition-opacity"
-      >
-        Я вернулся
-      </Link>}
-
+        {/* Геофенс и отчёт у точки — вне узкого входа */}
+        {!compact && <MapGeofenceAlerts nearbyPlace={nearbyPlace} userPos={userPos} onDismiss={dismissProximity} />}
       </main>
+
+      {!compact && children}
 
       {!compact && <BottomNav activePath="/map" />}
       {!compact && <AssistantButton pageContext={{ type: 'map' }} />}

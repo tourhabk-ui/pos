@@ -6,7 +6,7 @@ vi.mock('next/headers', () => ({ headers: async () => new Headers({ 'user-agent'
 
 import { GET } from '@/app/llms-en.txt/route';
 import { AGENT_ENTRY_PATHS } from '@/lib/analytics/agent-entry-paths';
-import robots from '@/app/robots';
+import robots from '@/lib/seo/robots-txt';
 
 describe('/llms-en.txt', () => {
   it('states canonical identity crisply', async () => {

@@ -31,6 +31,7 @@ import { NOT_MERGED } from '@/lib/places/aliases';
 import { FISH_SPECIES } from '@/lib/fish-species';
 import { CHRONICLE_ARTICLES } from '@/lib/chronicle/articles';
 import { isArticleIndexable } from '@/lib/articles/noindex';
+import { STATIC_SECTION_ARTICLES } from '@/lib/articles/static-articles';
 import { DEFAULT_WEATHER_SLUG, WEATHER_PLACES, weatherPlaceHref } from '@/lib/weather/places';
 import { ZH_STATIC_REVISION, zhPageUrls } from '@/lib/zh/pages';
 import { QUERY_LANDINGS } from '@/lib/seo/query-landings';
@@ -188,7 +189,6 @@ export async function collectSitemapEntriesWithStatus(): Promise<{ entries: Meta
     // Даты выездов — живые из каталога; дата — по турам, ниже.
     { url: `${BASE}/calendar`,             changeFrequency: 'daily',   priority: 0.6 },
     { url: `${BASE}/trending`,             changeFrequency: 'daily',   priority: 0.7 },
-    { url: `${BASE}/blog`,                 changeFrequency: 'daily',   priority: 0.75 },
     // Раздел статей (11.08): двадцать шесть текстов о природе и крае, до
     // этого лежавших в справочнике МАРШРУТОВ как маршруты. Без записи здесь
     // раздел для поиска не существует — ровно так уже пропали туры (08.08).
@@ -284,6 +284,23 @@ export async function collectSitemapEntriesWithStatus(): Promise<{ entries: Meta
     // Без статей, а не выдуманный список адресов — но отказ виден.
     articlesUnread = true;
     fail('статьи', e);
+  }
+  // Статические статьи из кода (sos-offline-guide, перенесённая из /blog
+  // 25.12) в таблице articles не лежат — добавляем их явно, по тем же
+  // правилам индексации; lastmod — дата правки записи.
+  {
+    const seen = new Set(articlePages.map((p) => p.url));
+    for (const a of STATIC_SECTION_ARTICLES) {
+      const url = `${BASE}/articles/${a.slug}`;
+      if (seen.has(url)) continue;
+      if (!isArticleIndexable(a.slug, a.sourceUrl) || LANDING_CANONICAL[`/articles/${a.slug}`]) continue;
+      articlePages.push({
+        url,
+        ...(a.updatedAt ? { lastModified: new Date(a.updatedAt) } : {}),
+        changeFrequency: 'monthly' as const,
+        priority: 0.6,
+      });
+    }
   }
 
   // Динамические страницы: все видимые маршруты kamchatka_routes

@@ -52,7 +52,19 @@ import { addUsage, currentAgentId } from '@/lib/ai/usage-context';
 import { usageSinkEnabled, sendUsageToProd } from '@/lib/ai/usage-sink';
 import { parseProviderUsage, TOOLS_LOOP_AGENT_ID, type ParsedUsage } from '@/lib/ai/provider-usage';
 import { inputEquivalentTokens, isDirectDeepSeekLogKey } from '@/lib/ai/cache-pricing';
-import { pickBestModel, pickBestFlagship, classifyModels } from '@/lib/ai/model-resolver';
+import { pickBestModel, pickBestFlagship, classifyModels, pickBestGrokModel } from '@/lib/ai/model-resolver';
+import {
+  classifyGrokCatalogLeg,
+  directXaiGrokLine,
+  GROK_CONNECTION_OPENROUTER,
+  GROK_CONNECTION_XAI,
+  grokCatalogFacts,
+  openRouterGrokLine,
+  safeErrorClass,
+  skippedXaiLeg,
+  thrownCatalogFailure,
+  type GrokCatalogLeg,
+} from '@/lib/ai/grok-catalog-reason';
 import { runPlace, keyReport, type RunPlace, type KeyReport } from '@/lib/ai/key-identity';
 import { openRouterAttribution } from '@/lib/ai/attribution';
 import { isFreeQuotaExhausted, markFreeQuotaExhausted, isMarkedExhausted, exhaustedModels, freeQuotaSiblings, firstUnexhausted } from '@/lib/ai/qwen-free-quota';
@@ -1012,6 +1024,12 @@ export interface OpenRouterModelOptions {
   /** JSON Schema for structured outputs (supported by GPT-4.1, Gemini 2.5, etc.) */
   jsonSchema?: { name: string; strict?: boolean; schema: Record<string, unknown> };
   /**
+   * Усилие рассуждения (reasoning.effort). Нужно рассуждающим моделям,
+   * у которых рассуждение обязательное (Grok 4.7: default high): на low
+   * потолок max_tokens остаётся ответу, а не уходит в рассуждение.
+   */
+  reasoningEffort?: 'low' | 'medium' | 'high';
+  /**
    * Зовётся, когда модель НЕ ответила, и называет причину.
    *
    * Функция отдаёт `null` на четыре разных события: провайдер отказал по HTTP,
@@ -1035,7 +1053,7 @@ export async function callOpenRouterModel(
   const opts: OpenRouterModelOptions = typeof timeoutOrOpts === 'number'
     ? { timeoutMs: timeoutOrOpts }
     : timeoutOrOpts;
-  const { timeoutMs = 15_000, maxTokens = 800, temperature = 0.4, jsonMode = false, jsonSchema, onRefusal } = opts;
+  const { timeoutMs = 15_000, maxTokens = 800, temperature = 0.4, jsonMode = false, jsonSchema, onRefusal, reasoningEffort } = opts;
 
   const apiKey = getOpenRouterKey();
   if (!apiKey) {
@@ -1057,6 +1075,7 @@ export async function callOpenRouterModel(
       max_tokens: maxTokens,
       messages: payload,
     };
+    if (reasoningEffort) body.reasoning = { effort: reasoningEffort };
     if (jsonSchema) {
       body.response_format = { type: 'json_schema', json_schema: jsonSchema };
     } else if (jsonMode) {
@@ -1140,6 +1159,17 @@ export interface ToolsCallResult {
    * отдал; undefined — результат пришёл не из ноги (подложенный в тестах).
    */
   usage?: ParsedUsage | null;
+  /**
+   * Модель упёрлась в предел длины (`finish_reason: "length"`): текст оборван
+   * на полуслове. Поля нет — провайдер обрыва не назвал. Читает
+   * lib/kuzmich/truncated-answer: обрывок не выдаётся за готовый ответ.
+   */
+  truncated?: true;
+}
+
+/** Нога хода с инструментами: ответ оборван пределом длины. */
+function cutByLength(data: { choices?: Array<{ finish_reason?: string | null }> } | null | undefined): { truncated?: true } {
+  return data?.choices?.[0]?.finish_reason === 'length' ? { truncated: true } : {};
 }
 
 type ToolMsg =
@@ -1200,6 +1230,7 @@ export async function callOpenRouterWithTools(
       content: msg.content ?? null,
       tool_calls: msg.tool_calls?.length ? msg.tool_calls : null,
       usage,
+      ...cutByLength(data),
     };
   } catch (e) {
     recordAiLegFailure('openrouter:tools', errorFailureReason(e));
@@ -1246,6 +1277,7 @@ export async function callDeepSeekWithTools(
 
     const data = await res.json() as {
       choices?: Array<{
+        finish_reason?: string | null;
         message?: { content?: string | null; tool_calls?: ToolCall[] };
       }>;
       usage?: unknown;
@@ -1260,6 +1292,7 @@ export async function callDeepSeekWithTools(
       content: msg.content ?? null,
       tool_calls: msg.tool_calls?.length ? msg.tool_calls : null,
       usage,
+      ...cutByLength(data),
     };
   } catch (e) {
     recordAiLegFailure('deepseek:tools', errorFailureReason(e));
@@ -1356,6 +1389,7 @@ export async function callTimewebGatewayWithTools(
 
     const data = await res.json() as {
       choices?: Array<{
+        finish_reason?: string | null;
         message?: { content?: string | null; tool_calls?: ToolCall[] };
       }>;
       usage?: unknown;
@@ -1370,6 +1404,7 @@ export async function callTimewebGatewayWithTools(
       content: msg.content ?? null,
       tool_calls: msg.tool_calls?.length ? msg.tool_calls : null,
       usage,
+      ...cutByLength(data),
     };
   } catch (e) {
     recordAiLegFailure('timeweb-gateway:tools', errorFailureReason(e));
@@ -1497,6 +1532,7 @@ export async function callQwenWithTools(
 
       const data = await res.json() as {
         choices?: Array<{
+          finish_reason?: string | null;
           message?: { content?: string | null; tool_calls?: ToolCall[] };
         }>;
         usage?: unknown;
@@ -1509,6 +1545,7 @@ export async function callQwenWithTools(
         content: msg.content ?? null,
         tool_calls: msg.tool_calls?.length ? msg.tool_calls : null,
         usage,
+        ...cutByLength(data),
       };
     } catch (e) {
       recordAiLegFailure('qwen:tools', errorFailureReason(e));
@@ -1882,6 +1919,7 @@ export async function callXaiWithTools(
 
       const data = await res.json() as {
         choices?: Array<{
+          finish_reason?: string | null;
           message?: { content?: string | null; tool_calls?: ToolCall[] };
         }>;
         usage?: unknown;
@@ -1895,6 +1933,7 @@ export async function callXaiWithTools(
         content: msg.content ?? null,
         tool_calls: msg.tool_calls?.length ? msg.tool_calls : null,
         usage,
+        ...cutByLength(data),
       };
     } catch (e) {
       recordAiLegFailure('xai:tools', `${purpose}/${model}: ${errorFailureReason(e)}`);
@@ -3222,6 +3261,182 @@ export async function callAIDecision(messages: ChatMessage[]): Promise<string | 
   return (await callAIDecisionDetailed(messages)).text;
 }
 
+// ── Grok (xAI) через OpenRouter — второй флагман решателя эволюции ─────────
+/**
+ * Модель Grok для решателя эволюции — авто-выбор сильнейшей из каталога
+ * OpenRouter (/v1/models, линейка x-ai/grok-*), без привязки к id (§8).
+ * Ручной override — EVO_DECISION_GROK_MODEL.
+ *
+ * Почему через OpenRouter, а не только напрямую api.x.ai: прямой xAI уже
+ * стоит ступенью 0в ниже, но требует XAI_API_KEY и достижимости api.x.ai;
+ * OpenRouter — тот же путь, которым ходит флагман Claude, и его каталог
+ * владелец видит на экране «Модели эволюции» (id вида x-ai/grok-4.7).
+ *
+ * Каталог пуст или недоступен → null: ступень пропускается с причиной, и
+ * цепочка идёт на прямой xAI, затем DeepSeek. Выдуманного id не подставляем.
+ */
+export const EVO_GROK_MODEL_ENV = 'EVO_DECISION_GROK_MODEL';
+
+export interface EvoGrokCatalog {
+  /** id линейки Grok из каталога OpenRouter (включая отсеиваемые варианты). */
+  ids: string[];
+  /** Откуда список: OpenRouter, иначе прямой каталог xAI, иначе пусто. */
+  source: 'openrouter' | 'xai' | null;
+}
+
+/** Прямой каталог xAI. Релей сюда не подставляется: это не OpenRouter. */
+const XAI_MODELS_URL = 'https://api.x.ai/v1/models';
+
+export interface GrokCatalogReport extends EvoGrokCatalog {
+  openrouter: GrokCatalogLeg;
+  xai: GrokCatalogLeg;
+}
+
+function logGrokLeg(leg: GrokCatalogLeg): void {
+  if (leg.kind === 'ok' || leg.kind === 'skipped') return;
+  // reason собран из шаблона: статуса и класса ошибки, без тела и ключа.
+  console.error(`[grok-catalog] ${leg.connection}: ${leg.reason}`);
+}
+
+async function readErrorSnippet(res: Response): Promise<string> {
+  try {
+    const text = await res.text();
+    return text.slice(0, 800);
+  } catch (err) {
+    const name = safeErrorClass(err instanceof Error ? err.name : null) ?? 'ошибка';
+    console.error(`[grok-catalog] тело ответа не прочитано: ${name}`);
+    return '';
+  }
+}
+
+function modelIdsFromCatalog(data: unknown): string[] | null {
+  if (!data || typeof data !== 'object') return null;
+  const raw = (data as { data?: unknown }).data;
+  if (!Array.isArray(raw)) return null;
+  return raw
+    .map((m) => (m && typeof m === 'object' ? (m as { id?: unknown }).id : undefined))
+    .filter((x): x is string => typeof x === 'string');
+}
+
+async function readGrokLeg(
+  connection: string,
+  url: string,
+  apiKey: string,
+  label: string,
+  grokLine: (ids: string[]) => string[],
+): Promise<{ ids: string[]; leg: GrokCatalogLeg }> {
+  try {
+    const res = await relayFetchWithRetry(url, {
+      headers: { Authorization: `Bearer ${apiKey}` },
+    }, { timeoutMs: 12_000, maxRetries: 1, baseDelayMs: 500, label });
+    if (!res.ok) {
+      const body = await readErrorSnippet(res);
+      return {
+        ids: [],
+        leg: classifyGrokCatalogLeg(connection, grokCatalogFacts({ httpStatus: res.status, body })),
+      };
+    }
+    let data: unknown;
+    try {
+      data = await res.json();
+    } catch (err) {
+      const name = safeErrorClass(err instanceof Error ? err.name : null) ?? 'ошибка';
+      console.error(`[grok-catalog] ${connection}: ответ не разобран (${name})`);
+      return {
+        ids: [],
+        leg: classifyGrokCatalogLeg(connection, grokCatalogFacts({ httpStatus: res.status })),
+      };
+    }
+    const ids = modelIdsFromCatalog(data);
+    if (!ids) {
+      return {
+        ids: [],
+        leg: classifyGrokCatalogLeg(connection, grokCatalogFacts({ httpStatus: res.status })),
+      };
+    }
+    const grokIds = grokLine(ids);
+    return {
+      ids: grokIds,
+      leg: classifyGrokCatalogLeg(connection, grokCatalogFacts({
+        httpStatus: res.status,
+        modelCount: ids.length,
+        grokCount: grokIds.length,
+      })),
+    };
+  } catch (err) {
+    const failure = thrownCatalogFailure(err);
+    return {
+      ids: [],
+      leg: classifyGrokCatalogLeg(connection, grokCatalogFacts({
+        thrown: failure.thrown,
+        errorClass: failure.errorClass,
+      })),
+    };
+  }
+}
+
+/**
+ * Каталог Grok и причина по каждому подключению.
+ *
+ * Отбор id тот же, что был у getGrokCatalog: линейка x-ai/grok-* из
+ * OpenRouter (база OPENROUTER_BASE, то есть релей, если он задан), иначе
+ * прямой https://api.x.ai/v1/models. Пустой список по-прежнему значит
+ * «ступень пропустить», без выдуманного id. Меняется только то, что причина
+ * пустоты больше не глотается.
+ */
+export async function reportGrokCatalog(): Promise<GrokCatalogReport> {
+  const orKey = getOpenRouterKey();
+  const openrouter = orKey
+    ? await readGrokLeg(
+      GROK_CONNECTION_OPENROUTER,
+      `${OPENROUTER_BASE}/models`,
+      orKey,
+      'grok-catalog-openrouter',
+      openRouterGrokLine,
+    )
+    : {
+      ids: [] as string[],
+      leg: classifyGrokCatalogLeg(GROK_CONNECTION_OPENROUTER, grokCatalogFacts({ keyMissing: true })),
+    };
+
+  if (openrouter.ids.length > 0) {
+    return {
+      ids: openrouter.ids,
+      source: 'openrouter',
+      openrouter: openrouter.leg,
+      xai: skippedXaiLeg(),
+    };
+  }
+
+  const xaiKey = getXaiKey();
+  const xai = xaiKey
+    ? await readGrokLeg(GROK_CONNECTION_XAI, XAI_MODELS_URL, xaiKey, 'grok-catalog-xai', directXaiGrokLine)
+    : {
+      ids: [] as string[],
+      leg: classifyGrokCatalogLeg(GROK_CONNECTION_XAI, grokCatalogFacts({ keyMissing: true })),
+    };
+
+  logGrokLeg(openrouter.leg);
+  if (xai.ids.length > 0) {
+    return { ids: xai.ids, source: 'xai', openrouter: openrouter.leg, xai: xai.leg };
+  }
+  logGrokLeg(xai.leg);
+  return { ids: [], source: null, openrouter: openrouter.leg, xai: xai.leg };
+}
+
+export async function getGrokCatalog(): Promise<EvoGrokCatalog> {
+  const report = await reportGrokCatalog();
+  return { ids: report.ids, source: report.source };
+}
+
+export async function resolveEvoGrokModel(): Promise<{ model: string | null; override: string | null; catalog: EvoGrokCatalog }> {
+  const override = process.env[EVO_GROK_MODEL_ENV]?.trim() || null;
+  const catalog = await getGrokCatalog();
+  if (override) return { model: override, override, catalog };
+  if (catalog.source !== 'openrouter') return { model: null, override, catalog };
+  return { model: pickBestGrokModel(catalog.ids), override, catalog };
+}
+
 /**
  * Решатель + АТРИБУЦИЯ модели. Зачем: находки эволюции писались без указания,
  * кто их породил, поэтому гипотезу «галлюцинации из-за слабых фоллбэк-моделей»
@@ -3437,6 +3652,42 @@ export async function callAIDecisionDetailed(messages: ChatMessage[]): Promise<D
     if (r) return r;
   }
 
+  // 0б-2) Grok (xAI) через OpenRouter — ВТОРОЙ флагман, сразу после Claude и
+  //     до прямого xAI и DeepSeek. Владелец 26.12 («почему нет grok 4.7?» →
+  //     «да»): Grok участвует в решателе и виден на экране «Модели эволюции».
+  //     Модель — авто-выбор сильнейшей из каталога OpenRouter
+  //     (resolveEvoGrokModel, override EVO_DECISION_GROK_MODEL).
+  //
+  //     Не задерживает эволюцию: нет ключа OpenRouter → пропуск без запроса;
+  //     каталог пуст → пропуск без запроса; один запрос без повторов, потолок
+  //     60 с (замер 04.09: grok-4.6 отвечал 43 с). Любой отказ — причина в
+  //     why и переход дальше. Рассуждение у Grok 4.7 обязательное и по
+  //     умолчанию high, поэтому просим low и даём потолок 4000 токенов,
+  //     чтобы рассуждение не съело ответ.
+  if (!getOpenRouterKey()) {
+    why.push('grok: OPENROUTER_API_KEY не задан');
+  } else {
+    const grok = await resolveEvoGrokModel();
+    // Override мог быть записан именем прямого каталога xAI (grok-…) —
+    // для OpenRouter нужен префикс поставщика.
+    if (grok.model && !grok.model.includes('/')) grok.model = 'x-ai/' + grok.model;
+    if (!grok.model) {
+      why.push('grok: модель не выбрана — каталог OpenRouter пуст или недоступен');
+    } else {
+      try {
+        let refusal: string | null = null;
+        const g = await callOpenRouterModel(payload, grok.model, {
+          timeoutMs: 60_000, temperature: 0.2, maxTokens: 4000, reasoningEffort: 'low',
+          onRefusal: ({ status, detail }) => {
+            refusal = status === null ? detail : 'HTTP ' + status + ' ' + detail;
+          },
+        });
+        if (g?.text?.trim()) return { text: g.text, model: grok.model, provenance: why.slice() };
+        why.push('grok(' + grok.model + '): ' + (refusal ?? 'ключ есть, ответа нет'));
+      } catch (e) { why.push('grok(' + grok.model + '): ' + (e as Error).message.slice(0, 100)); }
+    }
+  }
+
   // 0в) xAI Grok — флагман, достижимый из РФ НАПРЯМУЮ, без релея и без шлюза.
   //
   //     Решение владельца 04.09 («добавь 4.6, сильная модель») расширяет
@@ -3457,7 +3708,10 @@ export async function callAIDecisionDetailed(messages: ChatMessage[]): Promise<D
   const xaiKey = getXaiKey();
   if (!xaiKey) why.push('xai: ключа нет');
   if (xaiKey) {
-    const xaiModel = await resolveXaiModel('strong');
+    // Override второго флагмана (EVO_DECISION_GROK_MODEL) действует и здесь:
+    // префикс OpenRouter x-ai/ снимается, прямому api.x.ai он неизвестен.
+    const grokOverride = process.env[EVO_GROK_MODEL_ENV]?.trim().replace(/^~/, '').replace(/^x-ai\//, '') || null;
+    const xaiModel = grokOverride ?? await resolveXaiModel('strong');
     if (!xaiModel) {
       why.push(`xai: модель не разрешена — ${xaiResolveProblem() ?? 'каталог недоступен'}`);
     } else {

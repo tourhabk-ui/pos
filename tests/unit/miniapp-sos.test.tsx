@@ -120,6 +120,9 @@ describe('строка 112 и мост на узком входе', () => {
     const call = screen.getByRole('link', { name: 'Позвонить 112' });
     expect(call.getAttribute('href')).toBe('tel:112');
     expect(screen.getByText(new RegExp(MINIAPP_SOS_NOTE)).textContent).toMatch(/Кнопка SOS откроет страницу помощи в браузере/);
+    // Пояснение — не в одной строке с целью касания 44 px: внутри абзаца она раздвигала строки (#4587).
+    expect(call.parentElement!.className).toMatch(/\bflex\b/);
+    expect(call.nextElementSibling?.textContent).toContain(MINIAPP_SOS_NOTE);
   });
 
   it('страница узкого входа подключает мост MAX', async () => {

@@ -17,7 +17,7 @@
  * (tests/unit/flight-board.test.tsx).
  */
 import {
-  kamchatkaClock, kamchatkaStamp, lateWords, isDisrupted, isBoardStale,
+  heldWords, kamchatkaClock, kamchatkaStamp, lateWords, isDisrupted, isBoardStale,
   flightNumbersLabel, flightSearchText, statusBadge, expectedDelayNote,
   flightsCountLabel, delayedCountLabel, codesharePartner, dedupeCodeshareFlights,
   PKC_BOARD_URL, PKC_INFO_PHONE, BOARD_STALE_MIN,
@@ -252,6 +252,7 @@ export function FlightBoardView({ board, metar, now: nowProp }: { board: PkcBoar
   const depCount = sideFlights(board.departures).length;
   const arrCount = sideFlights(board.arrivals).length;
   const alreadyStale = isBoardStale(board.fetchedAt);
+  const held = heldWords(board);
 
   const staleBanner = (
     <p className="stale" role="status">
@@ -313,7 +314,7 @@ export function FlightBoardView({ board, metar, now: nowProp }: { board: PkcBoar
               </>
             ) : (
               <>
-                Снято <time dateTime={stamp.datetime}>{stamp.label}</time> (Камчатка). Снимок до 3 минут.
+                Снято <time dateTime={stamp.datetime}>{stamp.label}</time> (Камчатка).{held ? '' : ' Снимок до 3 минут.'}
               </>
             )}
           </p>
@@ -330,7 +331,7 @@ export function FlightBoardView({ board, metar, now: nowProp }: { board: PkcBoar
                 </>
               )}
             </p>
-            <p className="cache">Снимок табло держится до 3 минут.</p>
+            {!held && <p className="cache">Снимок табло держится до 3 минут.</p>}
           </div>
           <p className="lead" data-lead-answer>
             Онлайн-табло вылета и прилёта аэропорта Елизово (Петропавловск-Камчатский, PKC). Рейсы, задержки и отмены — по табло аэропорта; время камчатское. Причину задержки табло не называет.
@@ -339,7 +340,8 @@ export function FlightBoardView({ board, metar, now: nowProp }: { board: PkcBoar
       </header>
 
       <div className="body">
-        {alreadyStale ? staleBanner : <FlightBoardStale fetchedAt={board.fetchedAt}>{staleBanner}</FlightBoardStale>}
+        {held ? <p className="stale" role="status">{held} Проверьте рейс у авиакомпании или в справочной.</p>
+          : alreadyStale ? staleBanner : <FlightBoardStale fetchedAt={board.fetchedAt}>{staleBanner}</FlightBoardStale>}
 
         {allFailed && (
           <section className="failed" role="status">
@@ -434,7 +436,7 @@ export function FlightBoardView({ board, metar, now: nowProp }: { board: PkcBoar
             <a href={PKC_BOARD_URL} rel="noopener" target="_blank">
               табло на сайте аэропорта
             </a>
-            . Снимок табло держится до 3 минут, поэтому цифры могут чуть отставать от табло аэропорта.
+            . {held ? 'Сейчас показан прошлый снимок' : 'Снимок табло держится до 3 минут'}, поэтому цифры могут {held ? '' : 'чуть '}отставать от табло аэропорта.
           </p>
           <a className="tel" href={`tel:${PKC_INFO_PHONE.replace(/[^\d+]/g, '')}`} aria-label={PKC_INFO_PHONE}>
             <PhoneIcon />

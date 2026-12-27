@@ -164,6 +164,75 @@ jobs:
         with:
           fetch-depth: 1
 
+
+      # ── Заметка прошлого прогона этой задачи (issue #4680) ───────────────
+      # Скрипт из main. Сбой загрузки не мешает руке стартовать.
+      - name: Скрипт заметки продолжения из main
+        if: steps.cap.outputs.allowed == 'true'
+        continue-on-error: true
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 1
+          sparse-checkout: |
+            scripts/agent-handoff.mjs
+            scripts/security/secret-scan.mjs
+          sparse-checkout-cone-mode: false
+          path: .handoff-src
+          persist-credentials: false
+
+      - name: Скрипт заметки продолжения — вне рабочей копии
+        if: steps.cap.outputs.allowed == 'true'
+        continue-on-error: true
+        run: |
+          set +e
+          mkdir -p "$RUNNER_TEMP/handoff-src/scripts/security"
+          cp .handoff-src/scripts/agent-handoff.mjs "$RUNNER_TEMP/handoff-src/scripts/agent-handoff.mjs" || exit 0
+          cp .handoff-src/scripts/security/secret-scan.mjs "$RUNNER_TEMP/handoff-src/scripts/security/secret-scan.mjs" || exit 0
+          exit 0
+
+      - name: Заметка прошлого прогона — скачать
+        id: handoff_dl
+        if: steps.cap.outputs.allowed == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ISSUE: ${{ github.event.issue.number || github.event.pull_request.number }}
+        run: |
+          set +e
+          if [ -d .git/info ]; then printf '%s\n' '.handoff-src/' >> .git/info/exclude; fi
+          name=$(ISSUE="$ISSUE" node "$RUNNER_TEMP/handoff-src/scripts/agent-handoff.mjs" hand-name || true)
+          [ -n "$name" ] || exit 0
+          repo_id=$(gh api "repos/$REPO" --jq .id || true)
+          ids=$(gh api "repos/$REPO/actions/artifacts?name=$name&per_page=100" --jq '[.artifacts[] | select(.expired==false)] | sort_by(.created_at) | reverse | .[] | [.id, .workflow_run.id, .workflow_run.head_repository_id] | @tsv' || true)
+          id=
+          while IFS=$'\t' read -r aid rid hid; do
+            [ -n "$aid" ] || continue
+            [ "$hid" = "$repo_id" ] || continue
+            wpath=$(gh api "repos/$REPO/actions/runs/$rid" --jq .path || true)
+            case "$wpath" in
+              .github/workflows/claude.yml|.github/workflows/claude.yml@*) id=$aid; break ;;
+            esac
+          done <<< "$ids"
+          [ -n "$id" ] || exit 0
+          mkdir -p "$RUNNER_TEMP/hand-handoff"
+          gh api "repos/$REPO/actions/artifacts/$id/zip" > "$RUNNER_TEMP/hand-handoff.zip" || exit 0
+          unzip -oq "$RUNNER_TEMP/hand-handoff.zip" -d "$RUNNER_TEMP/hand-handoff" || exit 0
+          exit 0
+
+      - name: Заметка прошлого прогона — в промпт
+        id: handoff
+        if: steps.cap.outputs.allowed == 'true'
+        continue-on-error: true
+        env:
+          ISSUE: ${{ github.event.issue.number || github.event.pull_request.number }}
+          HANDOFF_DIR: ${{ runner.temp }}/hand-handoff
+        run: |
+          set +e
+          node "$RUNNER_TEMP/handoff-src/scripts/agent-handoff.mjs" restore-hand || true
+          exit 0
+
       - name: Read codebase context
         id: ctx
         if: steps.cap.outputs.allowed == 'true'
@@ -227,9 +296,11 @@ jobs:
           done
           echo "::error::Переходник xAI не поднялся"; cat "$RUNNER_TEMP/xai-shim.log"; exit 1
 
+      # Отказ шага прогон не красит сам: цвет решает работа hand-verdict.
       - name: Run Claude
         id: hand
         if: steps.cap.outputs.allowed == 'true'
+        continue-on-error: true
         uses: anthropics/claude-code-action@115e0b2c49222c831de6748ccdf365bb8d3ea9a3 # v1 от 06.11.2026, ставит Claude Code 2.1.319
         env:
           ANTHROPIC_BASE_URL: ${{ vars.AGENTS_PROVIDER == 'openrouter' && 'https://openrouter.ai/api' || vars.AGENTS_PROVIDER == 'xai' && 'http://127.0.0.1:8787' || 'https://api.anthropic.com' }}
@@ -260,10 +331,12 @@ jobs:
           # вместо него идёт заведомо негодная строка, и xAI ответит 401; шаг запуска
           # переходника ещё раньше останавливает прогон с понятной ошибкой.
           anthropic_api_key: ${{ vars.AGENTS_PROVIDER == 'openrouter' && secrets.OPENROUTER_API_KEY || vars.AGENTS_PROVIDER == 'xai' && (secrets.XAI_API_KEY || 'XAI_API_KEY-не-задан') || secrets.ANTHROPIC_API_KEY }}
-          # --max-turns 60, как у ночного триажа (решение владельца 06.09).
-          # Прогон 550 без потолка ушёл на 70 ходов; у соседних рук потолки
-          # стояли с самого начала, у этой не было. Потолок может обрезать
-          # работу на середине — принятая цена против прогона без границ.
+          # Потолок ходов — 120 (слово владельца 25.12 «1 да»). С 06.09 было
+          # 60, и 25.12 шесть прогонов подряд упёрлись в него, не открыв PR:
+          # работа пропала целиком. Поэтому же в промпте черновик PR
+          # открывается после первой правки, а не в конце: обрыв на потолке
+          # оставляет сделанное. Без потолка нельзя: прогон 550 ушёл на 70
+          # ходов впустую.
           #
           # Комментарии тут ТОЛЬКО снаружи блока: содержимое claude_args уходит
           # в CLI как аргументы, и строка с решёткой стала бы аргументом «#»,
@@ -271,7 +344,7 @@ jobs:
           claude_args: |
             --model ${{ vars.AGENTS_PROVIDER == 'openrouter' && 'anthropic/claude-opus-5.5' || vars.AGENTS_PROVIDER == 'xai' && 'grok-4.7' || 'claude-opus-5-5' }}
             --allowedTools "Bash,Read,Write,Edit,Glob,Grep"
-            --max-turns 60
+            --max-turns 120
           show_full_output: true
           # ВАЖНО: кастомный prompt ЗАМЕНЯЕТ дефолтный контекст action —
           # без явной вставки текста issue агент получал одни правила,
@@ -294,9 +367,14 @@ jobs:
             (анализ/разведка) — оставь развёрнутый результат комментарием:
             gh issue comment ${{ github.event.issue.number }} --body "..."
 
-            У тебя не больше 60 ходов — это потолок прогона. Если работы больше,
-            доведи до конца законченную часть, открой draft-PR и перечисли в нём,
-            что осталось.
+            У тебя не больше 120 ходов — это потолок прогона, и на нём работа
+            обрывается без предупреждения. Сохраняй сделанное по ходу:
+            - на чтение кода — не больше трети ходов, дальше начинай правку;
+            - сразу после первой осмысленной правки закоммить её, запушь ветку
+              и открой draft-PR; в теле напиши, что сделано и что осталось;
+            - дальше коммить и пушь каждую законченную часть;
+            - в конце обнови тело PR. Работы больше, чем ходов, — доведи до
+              конца законченную часть и перечисли в PR остаток.
 
             Если мешает среда (нет доступа, нет инструмента, внешний сервис
             отказал) или задача неясна так, что разумного варианта нет, — не
@@ -324,11 +402,22 @@ jobs:
 
             ПРАВИЛА GIT (СТРОГО):
             - НИКОГДА не делай git push origin main — это сломает прод
-            - Всегда создавай ветку: git checkout -b claude/issue-${{ github.event.issue.number }}
-            - После реализации: git push origin claude/issue-${{ github.event.issue.number }}
-            - Открой PR в main через gh pr create с описанием что сделано
+            - Сначала найди ветки этой задачи от прошлых прогонов:
+              git ls-remote --heads origin 'claude/issue-${{ github.event.issue.number }}' 'claude/issue-${{ github.event.issue.number }}-*'
+              · веток нет — создай: git checkout -b claude/issue-${{ github.event.issue.number }}
+              · есть — возьми последнюю (без номера в конце — первая, дальше
+                -2, -3) и посмотри её PR: gh pr list --state all --head <ветка>
+              · PR открыт или его нет — продолжай с неё:
+                git fetch origin <ветка> && git checkout -B <ветка> FETCH_HEAD;
+                открытый PR дополняй, второй не заводи
+              · PR влит или закрыт — новая ветка от main со следующим номером:
+                claude/issue-${{ github.event.issue.number }}-2, затем -3
+            - После первой правки и каждой законченной части: git push origin <ветка этой задачи>
+            - Если открытого PR ещё нет, открой его в main после первой правки через gh pr create с описанием что сделано
             - В body PR укажи «Closes #${{ github.event.issue.number }}» — GitHub закроет issue при мерже
             - PR создаётся как draft: gh pr create --draft
+            ${{ steps.handoff.outputs.block }}
+
 
       # ── Расход руки — в книги (аудит 15.10, AC-1) ──────────────────────
       # К работе учёта usage-books уезжают ОДНИ СЧЁТЧИКИ, а не файл выполнения.
@@ -386,6 +475,128 @@ jobs:
           if-no-files-found: warn
           retention-days: 1
           overwrite: true
+
+  # ── Исход руки (слово владельца 25.12 «да, засчитывай прогон руки») ───────
+  #
+  # Экшен считает отказом и законченную работу, если ходов вышло больше
+  # --max-turns: прогон 25.12 по #4625 кончился сам за 153 хода, открыл PR — и
+  # стоял красным, а «Пульс» читал его неудачей. Засчитывается только такой
+  # отказ. Оборванный пределом, упавший или непрочитанный — красный, как прежде.
+  # Предел ходов эта работа не меняет.
+  #
+  # Причина берётся из аннотаций, которые GitHub записал со слов экшена, а не из
+  # файла выполнения: файл лежит на раннере, где у агента Bash, и агент мог бы
+  # сам написать себе «закончил» (ревью безопасности #4631). Поэтому и работа
+  # отдельная, на чистом раннере. Аннотацию можно и подделать: экшен печатает
+  # текст задачи как есть, и строка «::error::…» в нём — команда раннеру
+  # (Bugbot #4631). Поэтому сверяется весь набор: настоящий отказ оставляет
+  # ровно три записи, поддельная была бы лишней. Вытеснить настоящие можно
+  # только десятком чужих (предел GitHub на шаг) — это тоже не три.
+
+      # Незапушенные правки руки в ветку не коммитятся: репозиторий публичный.
+      # В заметке только список файлов.
+      - name: Скрипт заметки продолжения — убрать копию, которую мог трогать агент
+        if: ${{ !cancelled() && steps.hand.outcome != 'skipped' && steps.cap.outputs.allowed == 'true' }}
+        continue-on-error: true
+        run: rm -rf .handoff-src
+
+      - name: Скрипт заметки продолжения — заново из main перед сохранением
+        if: ${{ !cancelled() && steps.hand.outcome != 'skipped' && steps.cap.outputs.allowed == 'true' }}
+        continue-on-error: true
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 1
+          sparse-checkout: |
+            scripts/agent-handoff.mjs
+            scripts/security/secret-scan.mjs
+          sparse-checkout-cone-mode: false
+          path: .handoff-src
+          persist-credentials: false
+
+      - name: Скрипт заметки продолжения — свежая копия вне рабочей копии
+        id: handoff_fresh
+        if: ${{ !cancelled() && steps.hand.outcome != 'skipped' && steps.cap.outputs.allowed == 'true' }}
+        continue-on-error: true
+        run: |
+          set +e
+          mkdir -p "$RUNNER_TEMP/handoff-src/scripts/security"
+          if [ ! -f .handoff-src/scripts/agent-handoff.mjs ] || [ ! -f .handoff-src/scripts/security/secret-scan.mjs ]; then
+            rm -rf "$RUNNER_TEMP/handoff-src"
+            exit 0
+          fi
+          if ! cp .handoff-src/scripts/agent-handoff.mjs "$RUNNER_TEMP/handoff-src/scripts/agent-handoff.mjs" || ! cp .handoff-src/scripts/security/secret-scan.mjs "$RUNNER_TEMP/handoff-src/scripts/security/secret-scan.mjs"; then
+            rm -rf "$RUNNER_TEMP/handoff-src"
+            exit 1
+          fi
+
+      - name: Заметка прогона руки — сохранить
+        id: handoff_save
+        if: ${{ !cancelled() && steps.hand.outcome != 'skipped' && steps.cap.outputs.allowed == 'true' && steps.handoff_fresh.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ github.event.issue.number || github.event.pull_request.number }}
+          HAND_OUTCOME: ${{ steps.hand.outcome }}
+          HAND_EXECUTION_FILE: ${{ steps.hand.outputs.execution_file }}
+          OUT_DIR: ${{ runner.temp }}/hand-handoff-out
+        run: |
+          set +e
+          case "$ISSUE" in (*[!0-9]*|'') ISSUE= ;; esac
+          DRAFT_PR=$(gh pr list --state open --draft --limit 100 --json number,headRefName --jq "[.[] | select(.headRefName == \"claude/issue-${ISSUE}\" or (.headRefName | startswith(\"claude/issue-${ISSUE}-\")))] | .[0].number // empty" 2>/dev/null || true)
+          export DRAFT_PR
+          node "$RUNNER_TEMP/handoff-src/scripts/agent-handoff.mjs" save-hand || true
+          exit 0
+
+      - name: Заметка прогона руки — артефактом
+        if: ${{ !cancelled() && steps.handoff_save.outputs.saved == 'true' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.handoff_save.outputs.artifact }}
+          path: ${{ runner.temp }}/hand-handoff-out/
+          if-no-files-found: warn
+          retention-days: 7
+          overwrite: true
+
+  hand-verdict:
+    needs: claude
+    if: always() && needs.claude.outputs.hand_outcome == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read # работа руки в этом прогоне
+      checks: read # её аннотации
+    steps:
+      - name: Исход руки
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+          PAUSE: '10'
+        run: |
+          for try in 1 2 3; do
+            notes=""
+            if job=$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" --jq '[.jobs[] | select(.name == "claude")][0].id // empty') && [ -n "$job" ] \
+              && notes=$(gh api "repos/$REPO/check-runs/$job/annotations?per_page=100" --jq '.[] | select(.annotation_level == "failure") | .message | gsub("[\r\n]+"; " ")') && [ -n "$notes" ]; then
+              break
+            fi
+            notes=""
+            sleep "$PAUSE"
+          done
+          if [ -z "$notes" ]; then echo "::error::Рука упала, а причину GitHub не отдал — не засчитано"; exit 1; fi
+          # Ровно три записи: две от экшена с одним и тем же числом ходов и код
+          # выхода от раннера. Лишняя — не засчитано.
+          over=$(grep -xE -m1 'Claude reported a successful result after [0-9]+ turns, exceeding the configured maximum of [0-9]+' <<< "$notes" || true)
+          want=$(printf '%s\n' "$over" "Action failed with error: $over" 'Process completed with exit code 1.' | sort)
+          if [ -n "$over" ] && [ "$(sort <<< "$notes")" = "$want" ]; then
+            read -r turns max <<< "$(grep -oE '[0-9]+' <<< "$over" | tr '\n' ' ')"
+            echo "::notice::Рука закончила сама за $turns ходов при пороге $max — прогон засчитан"
+            exit 0
+          fi
+          echo "::error::Рука работу не закончила — причина в шаге «Run Claude»"
+          exit 1
 
   # ── Расход руки — в книги llm_usage_log (аудит 15.10, AC-1) ─────────────
   #

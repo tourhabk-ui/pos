@@ -47,8 +47,9 @@ export class AgentMemory {
   /**
    * Upsert a memory entry with tier, tags, and diff tracking.
    * If the same (agent_id, memory_type, key) exists, logs the diff.
+   * Returns false when the entry was not stored (the error is logged here).
    */
-  async remember(params: RememberParams): Promise<void> {
+  async remember(params: RememberParams): Promise<boolean> {
     try {
       // Check if entry exists (for diff tracking)
       const { rows: existing } = await pool.query<{ id: string; value: Record<string, unknown> }>(
@@ -105,9 +106,11 @@ export class AgentMemory {
           ).catch(() => {});
         }
       }
+      return true;
     } catch (err) {
       console.error('[agent-memory] remember() failed:', err instanceof Error ? err.message : err);
       // Non-critical: don't break the main flow
+      return false;
     }
   }
 
@@ -160,8 +163,18 @@ export class AgentMemory {
 
   /**
    * Get a single memory entry by exact key.
+   * null — и «записи нет», и «не прочиталось». Кому разница важна (например,
+   * он допишет прочитанное и сохранит обратно) — зовёт read().
    */
   async get(agentId: string, memoryType: string, key: string): Promise<MemoryEntry | null> {
+    const res = await this.read(agentId, memoryType, key);
+    return res.ok ? res.entry : null;
+  }
+
+  /** То же чтение, где отказ базы отличим от отсутствия записи (§4.0). */
+  async read(
+    agentId: string, memoryType: string, key: string,
+  ): Promise<{ ok: true; entry: MemoryEntry | null } | { ok: false }> {
     try {
       const { rows } = await pool.query<MemoryEntry>(
         `SELECT id, agent_id, memory_type, key, value, confidence::numeric AS confidence,
@@ -171,10 +184,10 @@ export class AgentMemory {
            AND (expires_at IS NULL OR expires_at > NOW())`,
         [agentId, memoryType, key]
       );
-      return rows[0] ?? null;
+      return { ok: true, entry: rows[0] ?? null };
     } catch (err) {
       console.error('[agent-memory] get() failed:', err instanceof Error ? err.message : err);
-      return null;
+      return { ok: false };
     }
   }
 

@@ -3,12 +3,11 @@
 import { useState, useRef, useEffect, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import {
-  Bot, Send, Loader2, User, Sun, Moon, MapPin, ChevronRight,
+  Bot, Send, Loader2, User, MapPin, ChevronRight,
   Mic, MicOff, Star, Clock, Ruler, AlertTriangle,
   Car, Bookmark, RefreshCw,
 } from 'lucide-react';
-import Logo from '@/components/shared/Logo';
-import { useTheme } from '@/contexts/ThemeContext';
+import { Header } from '@/components/layout/Header';
 import BottomNav from '@/components/shared/BottomNav';
 import EmergencyAction from '@/components/shared/EmergencyAction';
 import Link from 'next/link';
@@ -22,6 +21,7 @@ import { randomUuid } from '@/lib/security/random-uuid';
 import { browserOffline, isOfflineFailure, offlineKuzmichReply } from '@/lib/kuzmich/offline-answer';
 import { askedOfflineCaption, waitingReply, waitingStrip, type AskedOffline } from '@/lib/kuzmich/offline-queue';
 import { useKuzmichWaiting } from '@/hooks/use-kuzmich-waiting';
+import { useLiftAboveConsent } from '@/hooks/useLiftAboveConsent';
 import ChatText from '@/components/kuzmich/ChatText';
 import { readSavedRouteFacts } from '@/lib/offline/route-facts';
 
@@ -68,6 +68,9 @@ interface ChatMessage {
   /** Вопрос задан без сети и ушёл из очереди, когда связь вернулась. */
   askedOffline?: AskedOffline;
 }
+
+/** Панель ввода `sticky` и на компьютере стоит выше низа окна — считаем по её настоящему месту, с зазором 10 px над полосой согласия. */
+const LIFT_INPUT_ABOVE_CONSENT = { anchor: 'element', gap: 10 } as const;
 
 // Фолбэк-ответы AI-конвейера: чат не смог — даём человеку прямой путь в каталог.
 // Ошибка может прятаться за SOS-префиксом (ЧП + мёртвый конвейер) — поэтому
@@ -255,8 +258,9 @@ function AIAssistantContent({ initialQuery }: { initialQuery: string | null }) {
   const [remainingFree, setRemainingFree] = useState<number | null>(null);
   const [routeSaveState, setRouteSaveState] = useState<'idle' | 'saving' | 'saved' | 'auth' | 'error'>('idle');
   const endRef = useRef<HTMLDivElement>(null);
+  const inputBarRef = useRef<HTMLDivElement>(null);
+  const inputLift = useLiftAboveConsent(inputBarRef, true, LIFT_INPUT_ABOVE_CONSENT);
   const recognitionRef = useRef<{ stop(): void } | null>(null);
-  const { isDark, toggleTheme } = useTheme();
   // Вопросы без сети (шаг 3): ждут во вкладке и уходят по признаку связи.
   const waitingApi = useKuzmichWaiting('ai-assistant', sessionId, !loading && !limitReached,
     (text, asked) => { void sendMessage(text, asked); });
@@ -283,8 +287,14 @@ function AIAssistantContent({ initialQuery }: { initialQuery: string | null }) {
   // История восстанавливается из localStorage — без прокрутки вниз на маунте
   // человек попадал в НАЧАЛО старой переписки, а свежий автоотправленный
   // запрос уезжал за экран («чат открылся сверху, запрос не попал»).
+  // На чистом стартовом чате прокрутка вниз уводила заголовок под шапку
+  // (390 px, после Пакета 1). Вниз на маунте — только если восстановлена
+  // переписка (хотя бы вопрос и ответ) или пришёл запрос ?q=.
+  const scrollDownOnMount = messages.length > 1 || Boolean(initialQuery);
   useEffect(() => {
+    if (!scrollDownOnMount) return;
     endRef.current?.scrollIntoView({ behavior: 'auto' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -405,27 +415,23 @@ function AIAssistantContent({ initialQuery }: { initialQuery: string | null }) {
   const lastAssistantIdx = messages.map((m, i) => m.role === 'assistant' ? i : -1).filter(i => i >= 0).pop();
 
   return (
-    <div className="min-h-screen pb-24 md:pb-0">
-      {/* Header */}
-      <header style={{ background: 'var(--bg-card)', borderBottom: '1px solid var(--border)', position: 'sticky', top: 0, zIndex: 50 }}>
-        <div className="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between">
-          <Link href="/" style={{ textDecoration: 'none', display: 'flex', alignItems: 'center' }}>
-            <Logo size={28} />
-          </Link>
-          <h1 className="text-base font-bold text-[var(--text-primary)] hidden sm:block">Кузьмич AI</h1>
-          <div className="flex items-center gap-3">
-            <EmergencyAction />
-            <button onClick={toggleTheme} className="text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors" aria-label="Переключить тему">
-              {isDark ? <Sun size={20} /> : <Moon size={20} />}
-            </button>
-            <Link href="/profile" className="text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors" aria-label="Личный кабинет">
-              <User size={20} />
-            </Link>
-          </div>
-        </div>
-      </header>
+    <div className="ds-page min-h-screen pb-24 md:pb-0">
+      <Header />
+      {/* Единственный <h1> страницы стоит в page.tsx, вне Suspense: запасной
+          рендер границы useSearchParams попадает в HTML вместе с готовым
+          куском, и этот заголовок робот видел дважды. Здесь — тот же текст
+          для вида, но не заголовок. */}
+      <span className="sr-only">Кузьмич AI</span>
 
-      <div className="max-w-2xl mx-auto px-4 py-6 flex flex-col h-[calc(100vh-8rem)]">
+      {/* Полоса согласия на компьютере стоит фиксированно снизу и на коротком
+          стартовом экране накрывала поле ввода: sticky bottom её не поднимает,
+          пока страница не прокручена. Нижний отступ на высоту перекрытия
+          поднимает поле, голосовой ввод и «Отправить» над полосой; без полосы
+          inputLift = 0 и отступа нет. */}
+      <div
+        className="max-w-2xl mx-auto px-4 py-6 flex flex-col h-[calc(100vh-8rem)]"
+        style={inputLift > 0 ? { paddingBottom: `calc(1.5rem + ${inputLift}px)` } : undefined}
+      >
         {/* Empty state */}
         {messages.length === 0 && (
           <div className="text-center py-12 text-[var(--text-muted)]">
@@ -592,7 +598,11 @@ function AIAssistantContent({ initialQuery }: { initialQuery: string | null }) {
         )}
 
         {/* Input bar */}
-        <div className="sticky bottom-0 bg-[var(--bg-primary)] border-t border-[var(--border)] -mx-4 px-4 py-3">
+        <div
+          ref={inputBarRef}
+          className="sticky bottom-0 bg-[var(--bg-primary)] border-t border-[var(--border)] -mx-4 px-4 py-3"
+          style={{ bottom: inputLift }}
+        >
           {isOffline && (
             <div className="flex items-center gap-2 mb-2 px-3 py-2 rounded-lg text-xs font-medium"
               style={{ background: 'color-mix(in srgb, var(--warning) 10%, var(--bg-card))', color: 'var(--warning)', border: '1px solid color-mix(in srgb, var(--warning) 25%, transparent)' }}>
@@ -614,6 +624,7 @@ function AIAssistantContent({ initialQuery }: { initialQuery: string | null }) {
               value={input}
               onChange={e => setInput(e.target.value)}
               placeholder="Спросите Кузьмича..."
+              aria-label="Сообщение Кузьмичу"
               disabled={loading || limitReached}
               className="flex-1 min-h-[44px] px-4 bg-[var(--bg-card)] border border-[var(--border)] rounded-lg text-sm text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/30"
             />
@@ -634,6 +645,7 @@ function AIAssistantContent({ initialQuery }: { initialQuery: string | null }) {
             {/* Send button */}
             <button
               type="submit"
+              aria-label="Отправить"
               disabled={loading || !input.trim() || limitReached}
               className="min-h-[44px] min-w-[44px] px-3 bg-[var(--accent)] text-white rounded-lg disabled:opacity-50 flex items-center justify-center hover:opacity-90 transition-opacity"
             >

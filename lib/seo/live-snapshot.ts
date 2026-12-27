@@ -31,7 +31,6 @@ import { lastIngestAt } from '@/lib/safety/ingest-run';
 import { isoUtcSql } from '@/lib/db/timestamp-iso';
 import { peekPkcBoardFetchedAt } from '@/lib/flights/pkc-board';
 import { peekSportEventsFetchedAt } from '@/lib/calendar/sport41';
-import { BLOG_DIGEST_SCOPE_SQL } from '@/lib/blog/digest-scope';
 import { PERMIT_GUIDE_DATE } from '@/lib/seo/permit-guide';
 
 export interface LiveSnapshotTimes {
@@ -45,12 +44,10 @@ export interface LiveSnapshotTimes {
   board: Date | null;
   /** Последний снимок событий sport41.ru. */
   sportEvents: Date | null;
-  /** Самый свежий материал блога. */
-  blogDigest: Date | null;
 }
 
 const EMPTY: LiveSnapshotTimes = {
-  alertsIntake: null, volcanoPoll: null, placeStatus: null, board: null, sportEvents: null, blogDigest: null,
+  alertsIntake: null, volcanoPoll: null, placeStatus: null, board: null, sportEvents: null,
 };
 
 /** Дата из строки или Date; мусор и пусто — null. */
@@ -83,7 +80,7 @@ async function readOne<T>(name: string, run: () => Promise<T | null>): Promise<T
 
 /** Все времена снимков одним проходом; каждое читается отдельно, отказ одного не гасит остальные. */
 export async function loadLiveSnapshotTimes(): Promise<LiveSnapshotTimes> {
-  const [alertsIntake, volcanoPoll, placeStatus, blogDigest] = await Promise.all([
+  const [alertsIntake, volcanoPoll, placeStatus] = await Promise.all([
     readOne('приём обстановки', async () => toDateOrNull(await lastIngestAt())),
     readOne('опрос KVERT', async () => {
       const { rows } = await pool.query<{ at: Date | string | null }>(`SELECT MAX(updated_at) AS at FROM volcano_status`);
@@ -95,14 +92,8 @@ export async function loadLiveSnapshotTimes(): Promise<LiveSnapshotTimes> {
       );
       return toDateOrNull(rows?.[0]?.at);
     }),
-    readOne('материалы блога', async () => {
-      const { rows } = await pool.query<{ at: Date | string | null }>(
-        `SELECT MAX(created_at) AS at FROM agent_knowledge WHERE ${BLOG_DIGEST_SCOPE_SQL}`,
-      );
-      return toDateOrNull(rows?.[0]?.at);
-    }),
   ]);
-  return { ...EMPTY, alertsIntake, volcanoPoll, placeStatus, blogDigest, board: toDateOrNull(peekPkcBoardFetchedAt()), sportEvents: toDateOrNull(peekSportEventsFetchedAt()) };
+  return { ...EMPTY, alertsIntake, volcanoPoll, placeStatus, board: toDateOrNull(peekPkcBoardFetchedAt()), sportEvents: toDateOrNull(peekSportEventsFetchedAt()) };
 }
 
 /** Что известно о датах записей, из которых страницы считаются (из секций sitemap). */
@@ -125,8 +116,6 @@ export function liveLastmods(t: LiveSnapshotTimes, c: ContentDates, base: string
     [`${base}/svodka`, safety],
     [`${base}/flights`, t.board],
     [`${base}/events`, t.sportEvents],
-    // Дайджесты блога — дата самого свежего материала.
-    [`${base}/blog`, t.blogDigest],
     // Популярное считается по счётчику просмотров: даты правки у списка нет.
     [`${base}/trending`, null],
     // Цены считаются из туров и жилья: дата — позднейшая правка этих записей.

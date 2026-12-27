@@ -28,6 +28,8 @@ import { CORRIDOR_VOLCANO_KM } from '@/lib/safety/corridor';
 import { quakePlaceWindowHoursSql, shakingIntensitySql, SEISMIC_PLACE_MIN_INTENSITY } from '@/lib/services/safety/shaking';
 import { onshoreWithoutTsunamiSql } from '@/lib/safety/quake-onshore';
 import { UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
+import { SAME_TERRITORY_PLACES } from '@/lib/safety/park-route-places';
+import { PARK_STATUS_FRESH_HOURS } from '@/lib/parks/park-route-status';
 import { FEED_ID_PATTERN } from '@/lib/safety/alert-origin';
 import { TOURIST_BAN_SQL } from '@/lib/services/safety/tourist-ban';
 import { KRAI_SOUTH_MAX_LAT, KRAI_SOUTH_ZONE } from '@/lib/safety/krai-south';
@@ -467,6 +469,35 @@ export const PARK_SCOPE_SQL = `(${PARK_MEMBERSHIP_SQL})
          AND NOT ${PARK_OUTSIDE_SQL}`;
 
 /**
+ * Место той же территории, что и место, названное открытым маршрутом (#4566).
+ *
+ * Привязка открытий записана до этого правила и один раз: открытие маршрута
+ * из ленты с непустыми местами проход больше не перечитывает, а связь
+ * утверждённого маршрута с местами переписывается раз в сутки. Поэтому
+ * правило «место в парке» само читает закрытый список территорий
+ * (SAME_TERRITORY_PLACES, lib/safety/park-route-places.ts): если среди
+ * записанных мест открытия есть одна запись территории Авачинского перевала,
+ * остальные её записи («Видовка на горе Верблюд») этим открытием тоже не
+ * накрыты. Все прочие условия открытия (свежесть, «часть маршрутов»,
+ * отклонение администратором, парк маршрута) остаются теми же.
+ */
+const territoryNameSql = (nameExpr: string) => `lower(replace(btrim(${nameExpr}), 'ё', 'е'))`;
+const sqlLiteral = (v: string) => `'${v.toLowerCase().replace(/ё/g, 'е').replace(/'/g, "''")}'`;
+const TERRITORY_VALUES_SQL = SAME_TERRITORY_PLACES
+  .flatMap((group, i) => group.map((name) => `(${i}, ${sqlLiteral(name)})`))
+  .join(', ');
+
+const territoryPlaceSql = (placeArk: string, openedArks: string) => `EXISTS (
+      SELECT 1
+        FROM places tp
+        JOIN places tm ON tm.ark_id = ANY(${openedArks})
+        JOIN (VALUES ${TERRITORY_VALUES_SQL}) tg(grp, place_name) ON tg.place_name = ${territoryNameSql('tp.name')}
+        JOIN (VALUES ${TERRITORY_VALUES_SQL}) tgm(grp, place_name) ON tgm.place_name = ${territoryNameSql('tm.name')}
+       WHERE tp.ark_id = ${placeArk}
+         AND tgm.grp = tg.grp
+    )`;
+
+/**
  * Место открытого маршрута (слово владельца 10.12 «1», #4266). Парк открыл
  * маршрут «На Авачинский перевал и экструзию Верблюд: зимний на колёсной
  * технике», а перевал и Верблюд оставались жёлтыми «тропы парка закрыты на
@@ -493,8 +524,82 @@ const PARK_ROUTE_OPENED_SQL = `
         FROM external_alerts ro
        WHERE ro.alert_type = '${PARK_ROUTE_OPENING_TYPE}'
          AND ro.ended_by IS NULL
-         AND ark.id = ANY(ro.affected_locations)
+         AND (
+           ark.id = ANY(ro.affected_locations)
+           OR ${territoryPlaceSql('ark.id', 'ro.affected_locations')}
+         )
          AND COALESCE(ro.last_published_at, ro.created_at) > COALESCE(ea.last_published_at, ea.created_at)
+    )
+`;
+
+/**
+ * Место открытого маршрута по странице парка (#4566, слово владельца 25.12
+ * «значит должен читать»). Страницу парка «Туристические маршруты» Ведар
+ * читает раз в сутки: у варианта маршрута записан статус «открыт / закрыт»
+ * (park_approved_routes, 1469). 24.12 парк открыл зимний маршрут «Озеро
+ * Галямаки», страница это сказала, а место и маршрут стояли жёлтыми «статус
+ * парка не известен».
+ *
+ * Строка парка не накрывает место, названное открытым утверждённым маршрутом
+ * (`place_ark_ids`, lib/parks/approved-route-places.ts), и наш маршрут,
+ * сверенный с ним (park_approved_route_links). Условия:
+ *  - статус варианта — «открыт», прочитан не раньше PARK_STATUS_FRESH_HOURS
+ *    назад. Чтение сломалось — статус стареет, и место снова накрыто;
+ *  - строка парка — «статус парка не известен» либо закрытие из ленты,
+ *    вместе с которым та же сводка говорит об открытии в ПАРКЕ ЭТОГО
+ *    МАРШРУТА («Открыта часть маршрутов … «Налычево»» и «Закрыты …
+ *    «Налычево»» одним постом 24.12). Сводка сама сказала, что часть
+ *    маршрутов открыта; какая — говорит страница парка. Закрытие двух парков
+ *    одной строкой при открытии в одном из них второй парк не открывает
+ *    (ревью безопасности #4570). Отклонённую администратором сводку об
+ *    открытии правило не читает;
+ *  - закрытие из ленты без такой сводки (циклон, медведи, пожар) страница
+ *    парка не снимает: у статуса на странице нет времени, и что он новее
+ *    закрытия, сказать нечем. Ручную запись администратора — тоже.
+ * Остальные места парка открытый маршрут не трогает. Место должно лежать в
+ * парке самого маршрута: тёзку из другого парка той же строки открытый
+ * маршрут не освобождает (Bugbot #4570).
+ */
+const PARK_PAGE_OPEN_SQL = `
+    EXISTS (
+      SELECT 1
+        FROM park_approved_routes par
+       WHERE par.park_slug = ANY(ea.affected_parks)
+         AND par.status = 'open'
+         AND EXISTS (
+           SELECT 1
+             FROM parks pk
+            WHERE pk.slug = par.park_slug
+              AND (
+                ${PARK_SCOPE_SQL}
+              )
+         )
+         AND par.status_read_at > NOW() - make_interval(hours => ${PARK_STATUS_FRESH_HOURS})
+         AND (
+           ea.alert_type = '${PARK_STATUS_UNKNOWN_TYPE}'
+           OR (
+             COALESCE(ea.external_id ~ '${FEED_ID_PATTERN}', FALSE)
+             AND EXISTS (
+               SELECT 1
+                 FROM external_alerts po
+                WHERE po.alert_type = 'park_reopening'
+                  AND po.ended_by IS NULL
+                  AND par.park_slug = ANY(po.affected_parks)
+                  AND COALESCE(po.last_published_at, po.created_at) >= COALESCE(ea.last_published_at, ea.created_at)
+             )
+           )
+         )
+         AND (
+           ark.id = ANY(par.place_ark_ids)
+           OR ${territoryPlaceSql('ark.id', 'par.place_ark_ids')}
+           OR EXISTS (
+             SELECT 1
+               FROM park_approved_route_links parl
+               JOIN kamchatka_routes parr ON parr.id = parl.route_id
+              WHERE parl.approved_route_id = par.id
+                AND COALESCE(parr.ark_id, parr.id) = ark.id
+           )
+         )
     )
 `;
 
@@ -510,6 +615,7 @@ export const PARK_SCOPED_SQL = `
        )
   )
   AND NOT (${PARK_ROUTE_OPENED_SQL})
+  AND NOT (${PARK_PAGE_OPEN_SQL})
 `;
 
 /**

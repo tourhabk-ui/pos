@@ -191,7 +191,7 @@ const checks = [
     severity: 'ПРЕДУПРЕЖДЕНИЕ',
   },
   {
-    name: 'backdrop-blur (запрещено)',
+    name: 'backdrop-blur (стекло — по условиям DESIGN.md §5: запасной фон, контраст ≥4.5:1, никогда на SOS/112/МЧС/закрытиях)',
     dirs: ['components', 'app'],
     exts: ['.tsx'],
     pattern: /backdrop-blur/,

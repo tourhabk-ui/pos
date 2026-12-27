@@ -7,6 +7,7 @@
  * `/weather` и 8 страниц `/weather/<место>`, `/flights`,
  * `/skolko-stoit-poezdka-na-kamchatku`, `/razreshenie-na-poseshchenie`,
  * `/trending`, `/blog`) lastmod был `new Date()`. Google берёт lastmod, только
+ * (25.12 `/blog` объединён с `/articles` и из карты убран.)
  * если он последовательно точен; постоянное «сейчас» — повод не верить датам
  * всей карты. Сторожа держат три вещи: источники времени, «не знаем — нет
  * lastmod», и что времени запроса в карте нет нигде.
@@ -36,14 +37,13 @@ const INTAKE = '2026-12-05T03:50:00.000Z';
 const VOLCANO = '2026-12-05T02:10:00.000Z';
 const STATUS = '2026-12-05T03:55:00.000Z';
 const BOARD = '2026-12-05T04:01:00.000Z';
-const DIGEST = '2026-12-04T09:00:00.000Z';
 const TOUR = '2026-12-02T01:00:00.000Z';
 const STAY = '2026-11-20T01:00:00.000Z';
 
 const LIVE_URLS = [
   BASE, `${BASE}/safety`, `${BASE}/safety/incidents`, `${BASE}/svodka`,
   `${BASE}/flights`, `${BASE}/skolko-stoit-poezdka-na-kamchatku`, `${BASE}/razreshenie-na-poseshchenie`,
-  `${BASE}/trending`, `${BASE}/blog`,
+  `${BASE}/trending`,
 ];
 
 function answer(sql: string, known: boolean) {
@@ -52,7 +52,6 @@ function answer(sql: string, known: boolean) {
   if (s.includes('agent_run_history')) return { rows: [{ at: new Date(INTAKE) }] };
   if (s.includes('FROM volcano_status')) return { rows: [{ at: new Date(VOLCANO) }] };
   if (s.includes('FROM location_real_time_status')) return { rows: [{ at: STATUS }] };
-  if (s.includes('FROM agent_knowledge')) return { rows: [{ at: new Date(DIGEST) }] };
   if (s.includes('FROM operator_tours')) return { rows: [{ id: 1, slug: 'tur-a', updated_at: new Date(TOUR) }] };
   if (s.includes('FROM accommodations')) return { rows: [{ id: 'a1', updated_at: new Date(STAY) }] };
   return { rows: [] };
@@ -86,10 +85,11 @@ describe('sitemap: lastmod живых страниц — время снимка
     expect(lastmod(entries, `${BASE}/flights`)).toBe(BOARD);
   });
 
-  it('главная — позднее из статуса мест и туров; /blog — свежий дайджест; /skolko-stoit — туры и жильё; /razreshenie — ревизия текста', async () => {
+  it('главная — позднее из статуса мест и туров; /skolko-stoit — туры и жильё; /razreshenie — ревизия текста', async () => {
     const { entries } = await collectSitemapEntriesWithStatus();
     expect(lastmod(entries, BASE)).toBe(STATUS);
-    expect(lastmod(entries, `${BASE}/blog`)).toBe(DIGEST);
+    expect(entries.some((e) => e.url === `${BASE}/blog`), '/blog объединён с /articles 25.12').toBe(false);
+    expect(entries.some((e) => e.url === `${BASE}/articles/sos-offline-guide`), 'sos-offline-guide перенесён в /articles').toBe(true);
     expect(lastmod(entries, `${BASE}/skolko-stoit-poezdka-na-kamchatku`)).toBe(TOUR);
     expect(lastmod(entries, `${BASE}/razreshenie-na-poseshchenie`)).toBe(`${PERMIT_GUIDE_DATE}T00:00:00.000Z`);
   });
@@ -165,14 +165,14 @@ describe('исходник sitemap-entries.ts и чистые помощники
     expect(toDateOrNull('2026-12-05 16:00:00.123+03')?.toISOString()).toBe('2026-12-05T13:00:00.123Z');
   });
 
-  it('liveLastmods: все 11 «живых» адресов названы', () => {
+  it('liveLastmods: все 10 «живых» адресов названы', () => {
     const m = liveLastmods(
-      { alertsIntake: null, volcanoPoll: null, placeStatus: null, board: null, sportEvents: null, blogDigest: null },
+      { alertsIntake: null, volcanoPoll: null, placeStatus: null, board: null, sportEvents: null },
       { tours: null, stays: null },
       BASE,
     );
     expect([...m.keys()].sort()).toEqual([
-      BASE, `${BASE}/blog`, `${BASE}/en/safety`, `${BASE}/events`, `${BASE}/flights`, `${BASE}/razreshenie-na-poseshchenie`, `${BASE}/safety`,
+      BASE, `${BASE}/en/safety`, `${BASE}/events`, `${BASE}/flights`, `${BASE}/razreshenie-na-poseshchenie`, `${BASE}/safety`,
       `${BASE}/safety/incidents`, `${BASE}/skolko-stoit-poezdka-na-kamchatku`, `${BASE}/svodka`,
       `${BASE}/trending`,
     ].sort());

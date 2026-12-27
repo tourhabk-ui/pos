@@ -125,7 +125,10 @@ export const AccommodationFilters: React.FC<AccommodationFiltersProps> = ({
             </button>
           )}
           <button
+            type="button"
             onClick={() => setIsOpen(!isOpen)}
+            aria-expanded={isOpen}
+            aria-label={isOpen ? 'Свернуть фильтры' : 'Развернуть фильтры'}
             className="p-2 hover:bg-[var(--bg-hover)] rounded-lg transition-colors"
           >
             <svg
@@ -198,6 +201,7 @@ export const AccommodationFilters: React.FC<AccommodationFiltersProps> = ({
               <div className="flex items-center gap-4">
                 <input
                   id="price-min"
+                  aria-label="Цена от"
                   type="number"
                   value={filters.priceMin}
                   onChange={(e) => handlePriceChange(Number(e.target.value), filters.priceMax)}
@@ -212,6 +216,7 @@ export const AccommodationFilters: React.FC<AccommodationFiltersProps> = ({
                 <span className="text-[var(--text-muted)]">—</span>
                 <input
                   id="price-max"
+                  aria-label="Цена до"
                   type="number"
                   onChange={(e) => handlePriceChange(filters.priceMin, Number(e.target.value))}
                   placeholder="До"

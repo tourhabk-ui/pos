@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import {
-  MapPin, Star, Clock, BedDouble, Users, ShieldCheck, Sparkles,
+  MapPin, Star, Clock, BedDouble, Users, Sparkles,
   ChevronLeft, Wifi, ExternalLink, Phone, Send, MessageCircle,
 } from 'lucide-react';
 import { Header } from '@/components/layout/Header';
@@ -226,11 +226,7 @@ export default function AccommodationDetailClient({ accommodationId, initialData
         <div className="mb-6">
           <div className="flex items-center gap-2 flex-wrap mb-2">
             <span className="ds-label">{typeLabel}</span>
-            {data.isVerified ? (
-              <span className="ds-badge text-[var(--success)] border border-[var(--border)] inline-flex items-center gap-1">
-                <ShieldCheck className="w-3 h-3" /> Проверено платформой
-              </span>
-            ) : (
+            {!data.isVerified && (
               <span className="ds-badge text-[var(--warning)] border border-[var(--border)] inline-flex items-center gap-1">
                 <Sparkles className="w-3 h-3" /> Новый объект — проверка идёт
               </span>

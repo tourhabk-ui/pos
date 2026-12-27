@@ -71,8 +71,8 @@ describe('/medvedi-kamchatki: памятка', () => {
     expect(memo).toContain('а не замена им');
   });
 
-  it('мета и заголовок посадочной не менялись', () => {
-    expect(bears.title).toBe('Медведи Камчатки: где и когда смотреть, безопасность');
+  it('заголовок посадочной на месте', () => {
+    expect(bears.title).toBe('Медведи Камчатки: безопасность, где и когда смотреть');
     expect(bears.h1.length).toBeGreaterThan(0);
   });
 });

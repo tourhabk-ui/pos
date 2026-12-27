@@ -153,7 +153,6 @@ describe('список разрешённого: каждая найденная
     'app/faq/template.tsx',
     'app/(site)/faq/page.tsx',
     'app/(site)/(marketing)/about/page.tsx',
-    'app/page.tsx',
     'app/not-found.tsx',
     'app/faq/faq.css',
     'components/homepage/Hero.tsx',

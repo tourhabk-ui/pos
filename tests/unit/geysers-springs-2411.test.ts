@@ -22,7 +22,7 @@ describe('Долина гейзеров: прямой ответ в SSR-лиде
     const lead = l.before.split('\n\n')[0];
     expect(lead).toMatch(/^\*\*Коротко\.\*\*/);
     expect(lead).toMatch(/только на вертолёте/);
-    expect(lead).toMatch(/в начале июля/);
+    expect(lead).toMatch(/с начала июля/);
     expect(lead).toMatch(/гейзеры, пульсирующие источники, грязевые котлы/);
     expect(lead).toMatch(/\[2\]/);
     expect(l.before).toMatch(/## Как попасть в Долину гейзеров\?/);

@@ -12,12 +12,13 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/auth/middleware';
 import { exportJournal, type JournalSource } from '@/lib/admin/journal-export';
 import { REFUSAL_KINDS } from '@/lib/mcp/call-log';
+import { okOutcome } from '@/lib/mcp/source-note';
 import { PROBE_PARAMS, probeCallSql } from '@/lib/mcp/probe-clients';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
-interface Row extends Record<string, unknown> { ok: boolean; is_self: boolean; is_probe: boolean; error_kind: string | null }
+interface Row extends Record<string, unknown> { ok: boolean; is_self: boolean; is_probe: boolean; error_kind: string | null; error_code?: string | null }
 
 const REFUSALS: readonly (string | null)[] = REFUSAL_KINDS;
 
@@ -41,7 +42,7 @@ const CALLS: JournalSource<Row> = {
   toFileRow: (r) => ({
     ...r,
     origin: r.is_self ? 'свой' : r.is_probe ? 'проверка' : 'внешний',
-    outcome: r.ok ? 'выполнено' : REFUSALS.includes(r.error_kind) ? 'отказ' : 'сбой',
+    outcome: r.ok ? okOutcome(r.error_code) : REFUSALS.includes(r.error_kind) ? 'отказ' : 'сбой',
   }),
 };
 

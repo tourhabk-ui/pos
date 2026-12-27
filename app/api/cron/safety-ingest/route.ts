@@ -783,7 +783,7 @@ interface ParseResultSummary {
   rawItems?: number;
   /** FIRMS: термоточки, признанные постоянным источником тепла и не ставшие тревогой. */
   suppressed?: unknown[];
-  /** Каналы дорог и турпортала: открытия маршрутов парков, отсеянные приёмом (#4566). */
+  /** Новости, каналы дорог и турпортала: открытия маршрутов парков, отсеянные приёмом (#4566). */
   unrecognisedOpenings?: UnrecognisedRouteOpening[];
 }
 
@@ -1018,7 +1018,7 @@ function buildResponse(
     // Открытия маршрутов: привязка плюс отсеянные приёмом (#4566) — иначе
     // «объявления не было» и «объявление было, словарь его не знает»
     // выглядят одинаково.
-    park_route_openings: parkRouteOpeningsReport(parkRouteOpenings, [ingestResult.road, ingestResult.visitkamchatka]),
+    park_route_openings: parkRouteOpeningsReport(parkRouteOpenings, [ingestResult.news, ingestResult.road, ingestResult.visitkamchatka]),
     // Вулканическая привязка теми же тремя исходами: привязано / имя
     // неоднозначно / такого вулкана нет в каталоге. Непривязанное извержение
     // не красит места — цифра здесь единственный способ это заметить.
@@ -1465,6 +1465,7 @@ function mergeParseResults(a: ParseResult, b?: ParseResult): ParseResult {
     inserted: a.inserted + b.inserted,
     skipped: a.skipped + b.skipped,
     errors: [...a.errors, ...b.errors],
+    unrecognisedOpenings: [...(a.unrecognisedOpenings ?? []), ...(b.unrecognisedOpenings ?? [])],
   };
 }
 

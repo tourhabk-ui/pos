@@ -55,6 +55,7 @@ describe('роут /api/cron/indexnow-content', () => {
       return new Response('', { status: 200 });
     });
     vi.stubGlobal('fetch', fetchMock);
+    vi.stubEnv('NODE_ENV', 'production'); // адреса поисковикам шлёт только прод
     process.env.CRON_SECRET = 'test-secret';
     const { GET } = await import('@/app/api/cron/indexnow-content/route');
     const denied = await GET(new NextRequest('http://localhost/api/cron/indexnow-content'));
@@ -71,6 +72,7 @@ describe('роут /api/cron/indexnow-content', () => {
     expect(pings.map((p) => p.endpoint).sort()).toEqual(['https://www.bing.com/indexnow', 'https://yandex.com/indexnow']);
     expect(pings.every((p) => p.urls[0] === 'https://vedarai.ru/articles/zima')).toBe(true);
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
   });
 });
 

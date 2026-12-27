@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { formatDatesSummary } from '@/lib/tours/multi-dates';
 
 /**
  * Календарь свободных дат тура.
@@ -129,6 +130,14 @@ interface AvailabilityCalendarProps {
    * владелец показывает ручной ввод даты, как при «empty».
    */
   onLoadState?: (state: CalendarLoadState) => void;
+  /** Мультивыбор дат (YYYY-MM-DD[]): передан — календарь работает в режиме toggle нескольких дней. */
+  values?: readonly string[];
+  /** Клик по доступному дню в режиме мультивыбора (добавить/снять дату). */
+  onDateToggle?: (date: string, tourId: number) => void;
+  /** Режим «за чел./день»: подпись диапазона использует «дня/дней» вместо «даты/дат». */
+  perDay?: boolean;
+  /** Пояснение после списка выбранных дат при 2+ датах. */
+  selectionHint?: string | null;
 }
 
 /** Ключ месяца для сравнения без возни с датами. */
@@ -150,7 +159,7 @@ function isoOf(year: number, monthIdx: number, day: number): string {
   return `${year}-${String(monthIdx + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
-export default function AvailabilityCalendar({ offers, onDateSelect, onEmpty, value, onDateClear, onLoadState }: AvailabilityCalendarProps) {
+export default function AvailabilityCalendar({ offers, onDateSelect, onEmpty, value, values, onDateClear, onDateToggle, onLoadState, perDay = false, selectionHint }: AvailabilityCalendarProps) {
   const [slots, setSlots] = useState<Set<string>>(new Set());
   const [slotTours, setSlotTours] = useState<Map<string, number>>(new Map());
   /** Дни, на которые оператор сам подтвердил места (`confirmed: true` в ответе). */
@@ -159,9 +168,15 @@ export default function AvailabilityCalendar({ offers, onDateSelect, onEmpty, va
   const [ownDate, setOwnDate] = useState<string | null>(null);
   const [month, setMonth] = useState<Date | null>(null);
 
-  // Один источник правды: передан value — выбор принадлежит владельцу.
-  const controlled = value !== undefined;
-  const selectedDate = controlled ? (value || null) : ownDate;
+  // Один источник правды: передан values или value — выбор принадлежит владельцу.
+  const multiControlled = values !== undefined;
+  const controlled = multiControlled || value !== undefined;
+  const selectedDates = useMemo<readonly string[]>(
+    () => (multiControlled ? (values ?? []) : (value ? [value] : (!controlled && ownDate ? [ownDate] : []))),
+    [multiControlled, values, value, controlled, ownDate],
+  );
+  const selectedSet = useMemo(() => new Set(selectedDates), [selectedDates]);
+  const selectedDate = selectedDates[0] ?? null;
 
   const today = useMemo(() => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; }, []);
 
@@ -262,6 +277,11 @@ export default function AvailabilityCalendar({ offers, onDateSelect, onEmpty, va
 
   const pick = useCallback((iso: string) => {
     if (!slots.has(iso)) return;
+    const tourId = slotTours.get(iso) ?? offers[0]?.tourId;
+    if (multiControlled && onDateToggle) {
+      if (tourId !== undefined) onDateToggle(iso, tourId);
+      return;
+    }
     // Повторный тап снимает выбор — и сообщает об этом наверх, а не шлёт
     // снятую дату как выбранную.
     if (selectedDate === iso) {
@@ -270,11 +290,10 @@ export default function AvailabilityCalendar({ offers, onDateSelect, onEmpty, va
       return;
     }
     if (!controlled) setOwnDate(iso);
-    if (onDateSelect) {
-      const tourId = slotTours.get(iso) ?? offers[0]?.tourId;
-      if (tourId !== undefined) onDateSelect(iso, tourId);
+    if (onDateSelect && tourId !== undefined) {
+      onDateSelect(iso, tourId);
     }
-  }, [slots, selectedDate, controlled, onDateClear, onDateSelect, slotTours, offers]);
+  }, [slots, multiControlled, onDateToggle, selectedDate, controlled, onDateClear, onDateSelect, slotTours, offers]);
 
   if (load === 'loading') {
     return (
@@ -334,13 +353,20 @@ export default function AvailabilityCalendar({ offers, onDateSelect, onEmpty, va
     <div className="space-y-3" role="group" aria-label="Доступные даты">
       {/* Выбор называется над сеткой при ЛЮБОМ месяце: листание не должно
           прятать дату, которая уйдёт в заявку (п.8). */}
-      {selectedDate && (
+      {selectedDates.length === 1 && selectedDate && (
         <p className="text-sm text-[var(--text-secondary)]" aria-live="polite">
           Выбрано:{' '}
           <span className="font-semibold text-[var(--text-primary)]">{dayMonth(selectedDate)}</span>
           {/* Дату обещает не платформа, а оператор — хвост держит сторож
               bystraya-tour-dates; из формы брони сняты ДРУГИЕ повторы. */}
           {' '}— оператор подтвердит дату в ответ на заявку.
+        </p>
+      )}
+      {selectedDates.length > 1 && (
+        <p className="text-sm text-[var(--text-secondary)]" aria-live="polite">
+          Выбрано:{' '}
+          <span className="font-semibold text-[var(--text-primary)]">{formatDatesSummary(selectedDates, undefined, perDay)}</span>
+          {selectionHint ?? ' — оператор подтвердит одну подходящую в ответ на заявку.'}
         </p>
       )}
 
@@ -387,7 +413,7 @@ export default function AvailabilityCalendar({ offers, onDateSelect, onEmpty, va
           const iso = isoOf(year, mIdx, day);
           const isPast = new Date(year, mIdx, day) < today;
           const open = !isPast && slots.has(iso);
-          const selected = selectedDate === iso;
+          const selected = selectedSet.has(iso);
 
           if (!open) {
             return (

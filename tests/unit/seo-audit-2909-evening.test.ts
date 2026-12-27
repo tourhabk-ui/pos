@@ -10,7 +10,7 @@
  * связки (§10.09).
  */
 import { describe, it, expect, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 
@@ -167,8 +167,8 @@ describe('главная, каталог и рыбалка называют сп
     expect(await catalogTitle()).toMatch(/^Туры на Камчатку /);
   });
 
-  it('/hub/fishing: H1 совпадает с запросом, у ссылки есть картинка', () => {
-    expect(code('app/hub/fishing/_FishingPageClient.tsx')).toMatch(/<h1[^>]*>\s*Рыбалка на Камчатке\s*<\/h1>/);
+  it('/hub/fishing: H1 — про туры («Рыбалка на Камчатке» — H1 /fish, #4589), у ссылки есть картинка', () => {
+    expect(code('app/hub/fishing/_FishingPageClient.tsx')).toMatch(/<h1[^>]*>\s*Рыболовные туры на Камчатке\s*<\/h1>/);
     const page = code('app/hub/fishing/page.tsx');
     expect(page).toMatch(/openGraph:[\s\S]*?images: \[\{ url: '\/images\/activities\/fishing\.jpg'/);
     expect(read('public/images/activities/fishing.jpg').length).toBeGreaterThan(10_000);
@@ -283,32 +283,41 @@ describe('публичный блог читает из общей памяти 
   // анонимно (152-ФЗ). Проверено на PostgreSQL: без условия строка находится.
   it('правило одно и не пропускает оценки ответов', () => {
     const scope = code('lib/blog/digest-scope.ts');
-    expect(scope).toMatch(/type IN \('digest', 'decision'\)/);
-    expect(scope).toMatch(/slug LIKE 'digest\/%' OR slug LIKE 'proposals\/%'/);
+    expect(scope).toMatch(/type = 'digest'/);
+    expect(scope).toMatch(/slug LIKE 'digest\/%'/);
+    expect(scope).not.toMatch(/proposals\/%/);
+    expect(scope).not.toMatch(/'decision'/);
     expect(scope).not.toMatch(/outcome/);
   });
 
-  it('страница поста и список блога оба ограничены этим правилом', () => {
-    const page = code('app/blog/[slug]/page.tsx');
-    expect(page).toMatch(/FROM agent_knowledge\s+WHERE slug = \$1\s+AND \$\{BLOG_DIGEST_SCOPE_SQL\}/);
-    expect(page).not.toMatch(/WHERE slug = \$1\s+LIMIT/);
-    expect(code('app/blog/page.tsx')).toMatch(/FROM agent_knowledge\s+WHERE \$\{BLOG_DIGEST_SCOPE_SQL\}/);
-  });
-
-  it('отказ базы не глушится ни в списке, ни на странице', () => {
-    expect(code('app/blog/[slug]/page.tsx')).toMatch(/catch \(err\)[\s\S]{0,300}console\.error\('\[blog\/\[slug\]\]/);
-    expect(code('app/blog/page.tsx')).toMatch(/catch \(err\)[\s\S]{0,300}console\.error\('\[blog\] дайджесты/);
+  // 25.12 /blog объединён с /articles (слово владельца «вариант 2»):
+  // публичных страниц блога больше нет, поэтому agent_knowledge наружу не
+  // отдаёт ни одна страница сайта. Утечка outcome_kuz_<chatId>_<n> (152-ФЗ)
+  // закрыта тем, что читать эту таблицу публично стало некому.
+  it('публичных страниц блога больше нет, и agent_knowledge не читает ни одна страница app/ вне api и кабинетов', () => {
+    expect(existsSync(join(ROOT, 'app/blog'))).toBe(false);
+    const pages = readdirSync(join(ROOT, 'app'), { recursive: true, encoding: 'utf8' })
+      .map((f) => `app/${f.split('\\').join('/')}`)
+      .filter((f) => /\.(tsx?|jsx?)$/.test(f) && !f.startsWith('app/api/') && !f.startsWith('app/hub/admin/'));
+    expect(pages.length).toBeGreaterThan(50);
+    const readers = pages.filter((f) => /agent_knowledge/.test(code(f)));
+    expect(readers).toEqual([]);
   });
 });
 
 describe('блог не обещает того, чего SOS не делает', () => {
   it('сигнал уходит дежурному Ведара, а в МЧС — звонок 112', () => {
-    const blog = read('app/blog/page.tsx');
-    const sos = blog.slice(blog.indexOf("slug: 'sos-offline-guide'"), blog.indexOf("slug: 'operators-2026'"));
+    // 25.12 статья перенесена из app/blog/page.tsx в lib/articles/static-articles.ts.
+    const sos = read('lib/articles/static-articles.ts');
     expect(sos.length).toBeGreaterThan(500);
     expect(sos).not.toMatch(/отправятся в МЧС/);
     expect(sos).not.toMatch(/передаёт маршрут экстренным службам/);
     expect(sos).toMatch(/В МЧС сигнал сам не передаётся — туда звоните 112/);
+    // После выката #4618: пункты 1–4 без пустых строк — один <ol>, а не
+    // четыре «1.»; шаги при ЧС — markdown-список «- », а не тире «— ».
+    expect(sos).toMatch(/GPS\.\n2\. /);
+    expect(sos).not.toMatch(/\n— /);
+    expect(sos).not.toMatch(/IndexedDB|Background Sync/);
     // Так и в коде: роут пишет дежурному в Telegram и сам велит звонить 112.
     const route = read('app/api/safety/sos/route.ts');
     expect(route).toMatch(/sendMessage/);
