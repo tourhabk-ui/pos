@@ -33,7 +33,7 @@ import {
   type GatherCensus, type FeedBodyKind,
 } from '@/lib/agents/intel-gather-census';
 import type { ChatMessage } from '@/lib/ai/prompts';
-import { intelRejectReason, withVedarFilter } from '@/lib/agents/scout-vedar-priorities';
+import { intelRejectReason, urgencyAfterOwnerFilter, withVedarFilter } from '@/lib/agents/scout-vedar-priorities';
 import { stripTags } from '@/lib/html/text';
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -750,6 +750,8 @@ async function analyzeSignals(
      * Находка, у которой не осталось ни одного дела, роняется до
      * informational: в Telegram и канал уходят только critical и notable,
      * значит человека она не разбудит, а в базе и в отчёте останется.
+     * Исключение — сводка о событии безопасности: отсев пунктов действий
+     * (оплата, баллы) не превращает новость МЧС в фон.
      */
     const rawAll = Array.isArray(parsed.action_items) ? parsed.action_items.slice(0, 3) : [];
     const ownerBlocked = rawAll.filter((item) => intelRejectReason(item));
@@ -757,10 +759,16 @@ async function analyzeSignals(
       console.error(`[intelligence] ${domainKey}: отсеяно противоречий владельцу ${ownerBlocked.length} из ${rawAll.length}`);
     }
     const raw = rawAll.filter((item) => !intelRejectReason(item));
-    let claimed = ['critical', 'notable', 'informational'].includes(parsed.urgency)
+    const claimedRaw = ['critical', 'notable', 'informational'].includes(parsed.urgency)
       ? parsed.urgency as IntelligenceFinding['urgency']
       : 'informational';
-    if (ownerBlocked.length > 0 && raw.length === 0) claimed = 'informational';
+    // Сводка МЧС не становится «просто к сведению», если отсеяны пункты действий.
+    const claimed = urgencyAfterOwnerFilter(
+      claimedRaw,
+      typeof parsed.summary === 'string' ? parsed.summary : '',
+      ownerBlocked.length,
+      raw.length,
+    );
     const triage = triageActionItems(raw);
     if (triage.dropped.length > 0) {
       console.error(

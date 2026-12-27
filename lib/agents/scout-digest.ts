@@ -38,7 +38,7 @@ import {
 import { blockTelegramChannelPost, TELEGRAM_CHANNELS_OFF_REASON } from '@/lib/notifications/telegram-channels-guard';
 import { parseTelegramPreview, telegramPostText, telegramPreviewUrlForPost } from '@/lib/agents/scout-telegram';
 import { safeFetchText } from '@/lib/agents/scout-fetch';
-import { dropInapplicableDigestLines, VEDAR_PROMPT_BLOCK } from '@/lib/agents/scout-vedar-priorities';
+import { dropInapplicableDigestLines, ownerFilterAbortsAiChannel, VEDAR_PROMPT_BLOCK } from '@/lib/agents/scout-vedar-priorities';
 import type { XSearchResult } from '@/lib/ai/xai-x-search';
 import { runAiFeatureLens, type AiFeaturesResult } from '@/lib/agents/scout-ai-features';
 import { splitTelegramHtmlReport, TELEGRAM_MAX_PARTS, TELEGRAM_TEXT_LIMIT, repairTelegramHtml } from '@/lib/notifications/telegram-html';
@@ -1526,10 +1526,12 @@ export async function runScoutDigest(opts: ScoutDigestOptions = {}): Promise<Dig
     };
   }
 
-  // Все разделы пусты — НЕ публикуем. Раньше здесь всё равно шёл tgSend, и в
-  // канал уходил дайджест из трёх строк «Нет значимых сигналов за сегодня».
-  // Сообщение «сегодня новостей нет» не стоит публикации: оно ничего не несёт
-  // и приучает пролистывать. seen_urls тоже не трогаем — вернёмся завтра.
+  // Все разделы пусты — владельцу НЕ публикуем. Раньше здесь всё равно шёл
+  // tgSend, и в канал уходил дайджест из трёх строк «Нет значимых сигналов за
+  // сегодня». Сообщение «сегодня новостей нет» не стоит публикации: оно ничего
+  // не несёт и приучает пролистывать. seen_urls тоже не трогаем — вернёмся
+  // завтра. Пустота из-за отсева приоритетов — другой случай: пост в
+  // @ai_hub_money собирается ниже из сырых сигналов, его этот выход не глушит.
   //
   // Считается ПО СУЩЕСТВУ, а не по числу заглушек (06.09): заглушку больше не
   // ставят ни писатель, ни фактчек — пустой раздел исчезает целиком. Прежний
@@ -1538,17 +1540,35 @@ export async function runScoutDigest(opts: ScoutDigestOptions = {}): Promise<Dig
   // Заглушки и опустевшие разделы — вон, детерминированно (промпт просит, но
   // не гарантирует). Имена убранных разделов уходят в журнал прогона: пустота
   // должна быть слышна НАМ, а не подаваться читателю как факт о регионе.
-  const screened = dropInapplicableDigestLines(digest);
-  if (screened.dropped.length > 0) {
-    console.error(`[scout-digest] отсеяно пунктов без пользы Ведару: ${screened.dropped.length}`);
-  }
-  digest = screened.text;
-  const tidied = tidySections(digest);
-  digest = tidied.text;
-  const sectionsEmpty = tidied.emptied;
+  // Отсев приоритетов — код, не модель. Повтор после переписывания и перед
+  // отправкой: фактчек может вернуть вычеркнутый пункт. Опустевший из-за
+  // отсева выпуск владельцу не уходит, но пост в @ai_hub_money собирается
+  // своим путём — он берёт сырые сигналы, не текст выпуска.
+  let linesDropped = 0;
+  const sectionsEmpty: string[] = [];
+  const digestBeforeFilter = digest;
+  let ownerHeld: 'all_sections_empty' | 'near_repeat' | null = null;
+  const screenOwner = (text: string): string => {
+    const screened = dropInapplicableDigestLines(text);
+    if (screened.dropped.length > 0) {
+      console.error(`[scout-digest] отсеяно пунктов без пользы Ведару: ${screened.dropped.length}`);
+      linesDropped += screened.dropped.length;
+    }
+    const tidied = tidySections(screened.text);
+    if (tidied.emptied.length > 0) sectionsEmpty.push(...tidied.emptied);
+    return tidied.text;
+  };
+  digest = screenOwner(digest);
   const allEmpty = !hasSubstance(digest);
   if (allEmpty) {
-    return { signals_found: 0, digest_sent: false, digest_skip_reason: 'all_sections_empty', duration_ms: Date.now() - start, ...health, repeats_suppressed , ...AI_CHANNEL_ABORTED };
+    if (ownerFilterAbortsAiChannel({
+      reason: 'all_sections_empty',
+      linesDropped,
+      alreadyRepeatBeforeFilter: false,
+    })) {
+      return { signals_found: 0, digest_sent: false, digest_skip_reason: 'all_sections_empty', duration_ms: Date.now() - start, ...health, repeats_suppressed , ...AI_CHANNEL_ABORTED };
+    }
+    ownerHeld = 'all_sections_empty';
   }
 
   // ── Фактчек основного дайджеста ────────────────────────────────────────────
@@ -1558,7 +1578,7 @@ export async function runScoutDigest(opts: ScoutDigestOptions = {}): Promise<Dig
   // додумывать, и никто не сверял результат с источником.
   let claimsDropped: number | undefined;
   let claimsDroppedDetail: string | undefined;
-  {
+  if (!ownerHeld) {
     let bad = unsourcedPercents(digest, signalsList);
     if (bad.length > 0) {
       const fix: ChatMessage[] = [
@@ -1567,17 +1587,21 @@ export async function runScoutDigest(opts: ScoutDigestOptions = {}): Promise<Dig
         { role: 'user', content: `В тексте есть проценты, которых НЕТ в сигналах: ${bad.join(', ')}. Перепиши дайджест, убрав все неподтверждённые числа (формулируй без них). Верни только исправленный текст.` },
       ];
       const retry = await callAIQualityOrNull(fix, { maxTokens: 1600 }).catch(() => null);
-      if (retry) { digest = retry; bad = unsourcedPercents(digest, signalsList); }
+      if (retry) {
+        digest = screenOwner(retry);
+        if (!hasSubstance(digest)) ownerHeld = 'all_sections_empty';
+        else bad = unsourcedPercents(digest, signalsList);
+      }
     }
-    if (bad.length > 0) {
+    if (!ownerHeld && bad.length > 0) {
       return { signals_found: freshItems.length, digest_sent: false, digest_skip_reason: 'unsourced_percents', duration_ms: Date.now() - start, ...health, repeats_suppressed , ...AI_CHANNEL_ABORTED };
     }
 
     // Судья отвечает ПРИЧИНОЙ отказа, а не просто отказом: «молчит провайдер»
     // и «ответила прозой вместо JSON» чинятся в разных местах, и одно слово на
     // оба отправляет чинить не туда.
-    const verdict = await judgeClaims(digest, signalsList);
-    if (!verdict.ok) {
+    const verdict = !ownerHeld ? await judgeClaims(digest, signalsList) : null;
+    if (verdict && !verdict.ok) {
       return {
         signals_found: freshItems.length, digest_sent: false,
         digest_skip_reason: judgeSkipReason(verdict.why),
@@ -1585,7 +1609,7 @@ export async function runScoutDigest(opts: ScoutDigestOptions = {}): Promise<Dig
         duration_ms: Date.now() - start, ...health, repeats_suppressed, ...AI_CHANNEL_ABORTED,
       };
     }
-    let claims: string[] | null = verdict.unsupported;
+    let claims: string[] | null = verdict ? verdict.unsupported : null;
     // До двух попыток исправления (29.08, было одна): одна попытка часто
     // убирала часть выдуманных связок, но не все — судья возвращал новый
     // непустой список, и прогон уходил в unsupported_claims, хотя текст стал
@@ -1599,7 +1623,11 @@ export async function runScoutDigest(opts: ScoutDigestOptions = {}): Promise<Dig
       ];
       const retry = await callAIQualityOrNull(fix, { maxTokens: 1600 }).catch(() => null);
       if (!retry) break;
-      digest = retry;
+      digest = screenOwner(retry);
+      if (!hasSubstance(digest)) {
+        ownerHeld = 'all_sections_empty';
+        break;
+      }
       // judgeClaims, а НЕ unsupportedClaims (29.08). Тонкая обёртка
       // схлопывает все шесть причин отказа судьи в один `null`, и до этой
       // правки повторная сверка, упавшая из-за молчащих провайдеров,
@@ -1618,7 +1646,7 @@ export async function runScoutDigest(opts: ScoutDigestOptions = {}): Promise<Dig
       }
       claims = recheck.unsupported;
     }
-    if (claims === null) {
+    if (!ownerHeld && claims === null) {
       // `claims === null` здесь остаётся достижимым только одним путём: первая
       // сверка вернула список, переписывание не удалось (`break` выше), и
       // список остался прежним. Отказ ПОВТОРНОЙ сверки теперь уходит выше
@@ -1628,7 +1656,7 @@ export async function runScoutDigest(opts: ScoutDigestOptions = {}): Promise<Dig
         duration_ms: Date.now() - start, ...health, repeats_suppressed, ...AI_CHANNEL_ABORTED,
       };
     }
-    if (claims.length > 0) {
+    if (!ownerHeld && claims && claims.length > 0) {
       // Остаток после двух переписываний вычёркивается ПО СТРОКАМ, а выпуск
       // уходит без них (02.09). До этого дня любой остаток отменял выпуск
       // целиком: писатель убирал одни связки и добавлял другие, судья
@@ -1661,17 +1689,31 @@ export async function runScoutDigest(opts: ScoutDigestOptions = {}): Promise<Dig
       digest = cut.text;
       claimsDropped = cut.dropped.length;
       claimsDroppedDetail = describeClaims(cut.dropped);
+      digest = screenOwner(digest);
+      if (!hasSubstance(digest)) {
+        ownerHeld = 'all_sections_empty';
+        claimsDropped = undefined;
+        claimsDroppedDetail = undefined;
+      }
     }
   }
 
   // Предохранитель повторов: выпуск, почти дословно совпадающий с уже
   // опубликованным, в канал не уходит. Сигналы seen НЕ помечаем — они честно
   // свежие и завтра пойдут в новый синтез; провалился именно текст выпуска.
-  if (isNearRepeatOfPrevious(digest, publishedDigests)) {
-    return {
-      signals_found: freshItems.length, digest_sent: false, repeat_blocked: true, digest_skip_reason: 'near_repeat',
-      duration_ms: Date.now() - start, ...health, repeats_suppressed, ...AI_CHANNEL_ABORTED,
-    };
+  if (!ownerHeld && isNearRepeatOfPrevious(digest, publishedDigests)) {
+    const alreadyRepeatBeforeFilter = isNearRepeatOfPrevious(digestBeforeFilter, publishedDigests);
+    if (ownerFilterAbortsAiChannel({
+      reason: 'near_repeat',
+      linesDropped,
+      alreadyRepeatBeforeFilter,
+    })) {
+      return {
+        signals_found: freshItems.length, digest_sent: false, repeat_blocked: true, digest_skip_reason: 'near_repeat',
+        duration_ms: Date.now() - start, ...health, repeats_suppressed, ...AI_CHANNEL_ABORTED,
+      };
+    }
+    ownerHeld = 'near_repeat';
   }
 
   // Запись отметки «показано»; зовётся после отправки — recordSeenIfShown.
@@ -1693,13 +1735,21 @@ export async function runScoutDigest(opts: ScoutDigestOptions = {}): Promise<Dig
 
   // Последняя правка — после фактчека (он сверяет числа в английской записи
   // источника): оборванный хвост и русская запись разрядов (lib/text/digest-polish).
-  const polished = polishDigest(digest);
-  digest = polished.text;
-  const tailDropped = polished.dropped.length > 0 ? polished.dropped.join(' | ').slice(0, 200) : undefined;
-  if (tailDropped) console.error('[scout-digest] оборванный хвост выпуска отрезан:', tailDropped);
-
+  // Отсев ещё раз после полировки: перед отправкой вычеркнутое не возвращается.
+  let tailDropped: string | undefined;
   let sendDetail: string | undefined;
-  const sent = await tgSend(digest, (reason) => { sendDetail = reason; });
+  let sent = false;
+  if (!ownerHeld) {
+    const polished = polishDigest(digest);
+    digest = screenOwner(polished.text);
+    if (!hasSubstance(digest)) {
+      ownerHeld = 'all_sections_empty';
+    } else {
+      tailDropped = polished.dropped.length > 0 ? polished.dropped.join(' | ').slice(0, 200) : undefined;
+      if (tailDropped) console.error('[scout-digest] оборванный хвост выпуска отрезан:', tailDropped);
+      sent = await tgSend(digest, (reason) => { sendDetail = reason; });
+    }
+  }
 
   // Post AI & Tech section only to the AI channel (@ai_hub_money — vibe-coding, 40K subs)
   //
@@ -1982,7 +2032,17 @@ export async function runScoutDigest(opts: ScoutDigestOptions = {}): Promise<Dig
   return {
     signals_found: dedupedItems.length,
     digest_sent: sent,
-    ...(sent ? {} : { digest_skip_reason: 'telegram_send_failed', ...(sendDetail ? { digest_skip_detail: sendDetail } : {}) }),
+    ...(ownerHeld
+      ? {
+          digest_skip_reason: ownerHeld,
+          ...(ownerHeld === 'near_repeat' ? { repeat_blocked: true } : {}),
+          digest_skip_detail: ownerHeld === 'near_repeat'
+            ? 'повтор появился после отсева пунктов без поверхности Ведара'
+            : `после отсева приоритетов Ведара пунктов не осталось (вычеркнуто ${linesDropped})`,
+        }
+      : sent
+        ? {}
+        : { digest_skip_reason: 'telegram_send_failed', ...(sendDetail ? { digest_skip_detail: sendDetail } : {}) }),
     // Второй канал отчитывается отдельно: дайджест мог уйти, а AI-пост — нет,
     // и наоборот. Одно поле на два канала скрывало ровно этот случай.
     ai_channel_sent: aiSent,

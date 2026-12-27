@@ -68,34 +68,50 @@ function norm(text: string): string {
   return text.toLowerCase().replace(/ё/g, 'е');
 }
 
+function hasWordPrefix(t: string, prefix: string, excludePrefix?: string): boolean {
+  return t.split(/[^a-zа-я0-9]+/).some((word) =>
+    word.startsWith(prefix) && !(excludePrefix && word.startsWith(excludePrefix)),
+  );
+}
+
 function namesVedarSurface(t: string): boolean {
   return t.includes('ведар') || t.includes('vedar')
     || t.includes('mcp') || t.includes('a2a')
     || t.includes('кузьмич')
     || t.includes('мини-приложен') || t.includes('миниприложен')
     || t.includes('карточк')
-    || t.includes('маршрут')
+    // «маршрутизацией» — про сеть, не про маршрут на карте.
+    || hasWordPrefix(t, 'маршрут', 'маршрутиза')
     || t.includes('заявк')
     || t.includes('табло')
     || t.includes('планировщик')
     || t.includes('schema.org')
-    || t.includes('алис')
+    // «специалистов» содержит «алис» как подстроку — это не Алиса.
+    || hasWordPrefix(t, 'алис')
     || t.includes('gigachat')
     || t.includes('perplexity');
 }
 
-function namesSafety(t: string): boolean {
+/**
+ * Новость региона, а не предложение. Такие пункты выпуска владельцу не
+ * вычёркиваются ни по какой причине: «оплату» в сводке МЧС — факт о
+ * возврате, не идея включить приём платежей.
+ */
+export function isSafetyNews(text: string): boolean {
+  const t = norm(text);
   return t.includes('мчс') || t.includes('kvert')
     || t.includes('землетряс') || t.includes('лавин')
     || t.includes('вулкан') || t.includes('шивелуч')
     || t.includes('авачин') || t.includes('ключевск')
-    || (t.includes('закрыт') && (t.includes('маршрут') || t.includes('троп') || t.includes('дорог')));
+    || t.includes('safety-слой')
+    || (t.includes('закрыт') && (hasWordPrefix(t, 'маршрут', 'маршрутиза') || t.includes('троп') || t.includes('дорог')));
 }
 
 /** Релиз модели или общий github-релиз без поверхности Ведара. */
 function isBareModelRelease(raw: string, t: string): boolean {
-  if (namesSafety(t) || namesVedarSurface(t)) return false;
-  if (/eta-rl|soulplay|kimi k\d|gpt-\d|claude \d|gemini \d|llama-?\d|qwen\s?\d|deepseek|\d+\s?b\b/i.test(raw)) {
+  if (isSafetyNews(t) || namesVedarSurface(t)) return false;
+  // «Claude Opus 5.5» и «GPT 5» без дефиса — тот же релиз, что «GPT-5».
+  if (/eta-rl|soulplay|kimi k\d|gpt[-\s]?\d|claude(?:\s+(?:opus|sonnet|haiku|fable))?\s+\d|gemini \d|llama-?\d|qwen\s?\d|deepseek|\d+\s?b\b/i.test(raw)) {
     return true;
   }
   const githubRelease = (t.includes('github') || t.includes('гитхаб'))
@@ -104,18 +120,39 @@ function isBareModelRelease(raw: string, t: string): boolean {
 }
 
 /**
+ * Окончания «балл» и «бонус». Подстрока ловит «балласт» и «баллистический»,
+ * а «баллами» пропускает «баллы» и «баллов». Список — словоформы, не корни
+ * чужих слов.
+ */
+const LOYALTY_ENDINGS = new Set([
+  '', 'а', 'у', 'ом', 'е', 'ы', 'ов', 'ам', 'ами', 'ах',
+  'ный', 'ная', 'ное', 'ные', 'ного', 'ной', 'ную', 'ным', 'ными', 'ных',
+  'ьный', 'ьная', 'ьное', 'ьные', 'ьного', 'ьной', 'ьную', 'ьным', 'ьными', 'ьных',
+  'овый', 'овая', 'овое', 'овые', 'ового', 'овой', 'овую', 'овым', 'овыми', 'овых',
+]);
+
+function hasLoyaltyStem(t: string, stem: string): boolean {
+  return t.split(/[^a-zа-я0-9]+/).some((word) => {
+    if (!word.startsWith(stem)) return false;
+    return LOYALTY_ENDINGS.has(word.slice(stem.length));
+  });
+}
+
+/**
  * Почему идею нельзя заводить в [evo/intel] и нельзя оставлять в выпуске владельцу.
  * null — не противоречит. Чистая функция: ни базы, ни модели.
  *
  * Граница слова с кириллицей в JS не работает (см. action-quality) — судим
- * по подстроке. Безопасность Камчатки не отсекается как релиз модели.
+ * по подстроке, кроме основ, где подстрока врёт («балласт», «специалистов»).
+ * Безопасность Камчатки не отсекается как релиз модели; из выпуска владельцу
+ * её не вычёркивает и другая причина — это делает dropInapplicableDigestLines.
  */
 export function intelRejectReason(text: string): IntelBlockReason | null {
   const t = norm(text);
   if (
     t.includes('оплат') || t.includes('платеж') || t.includes('эквайринг')
-    || t.includes('лояльност') || t.includes('баллами') || t.includes('бонусами')
-    || t.includes('бонусн') || t.includes('кэшбэк') || t.includes('кешбэк')
+    || t.includes('лояльност') || hasLoyaltyStem(t, 'балл') || hasLoyaltyStem(t, 'бонус')
+    || t.includes('кэшбэк') || t.includes('кешбэк')
     || t.includes('cashback')
   ) {
     return 'payment_or_loyalty';
@@ -160,8 +197,43 @@ export function dropInapplicableDigestLines(text: string): {
     const body = trimmed.replace(/^[-•]\s*/, '');
     const reason = intelRejectReason(body);
     if (!reason) return true;
+    // Раздел «Камчатка» и [Safety-слой] — новости региона, не предложения.
+    if (isSafetyNews(body)) return true;
     dropped.push({ line: trimmed, reason });
     return false;
   });
   return { text: lines.join('\n'), dropped };
+}
+
+export type OwnerUrgency = 'critical' | 'notable' | 'informational';
+
+/**
+ * Срочность находки монитора после отсева пунктов действий.
+ * Событие безопасности не роняется до informational только потому, что
+ * предложенные действия противоречат решениям владельца: новость остаётся.
+ */
+export function urgencyAfterOwnerFilter(
+  claimed: OwnerUrgency,
+  summary: string,
+  ownerBlocked: number,
+  kept: number,
+): OwnerUrgency {
+  if (ownerBlocked > 0 && kept === 0 && !isSafetyNews(summary)) return 'informational';
+  return claimed;
+}
+
+/**
+ * Ранний выход выпуска владельцу глушит и пост в @ai_hub_money: канал
+ * собирается ниже ворот. Отсев приоритетов — не ворота правды. Если
+ * владельцу нечего слать только из-за него, канал идёт своим путём.
+ * near_repeat из-за отсева — тот же случай: до вычёркивания текст повтором не был.
+ */
+export function ownerFilterAbortsAiChannel(input: {
+  reason: 'all_sections_empty' | 'near_repeat';
+  linesDropped: number;
+  alreadyRepeatBeforeFilter: boolean;
+}): boolean {
+  if (input.linesDropped === 0) return true;
+  if (input.reason === 'near_repeat' && input.alreadyRepeatBeforeFilter) return true;
+  return false;
 }

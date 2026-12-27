@@ -14,6 +14,8 @@ import {
   withVedarFilter,
   intelRejectReason,
   dropInapplicableDigestLines,
+  urgencyAfterOwnerFilter,
+  ownerFilterAbortsAiChannel,
 } from '@/lib/agents/scout-vedar-priorities';
 import { ownerDigestSystemPrompt } from '@/lib/agents/scout-digest';
 import { innovatorSystemPrompt, parseProposalsResponse } from '@/lib/agents/scout-innovator';
@@ -150,6 +152,20 @@ describe('безопасность Камчатки остаётся в выпу
   it('промпт дайджеста по-прежнему требует факт Safety-слоя', () => {
     expect(ownerDigestSystemPrompt()).toContain('Сигналы с пометкой [Safety-слой]');
   });
+
+  it('новость МЧС про возврат оплаты не вычёркивается', () => {
+    const line = '- МЧС: из-за лавинной опасности закрыты маршруты, операторы возвращают оплату туров';
+    const { text, dropped } = dropInapplicableDigestLines(line);
+    expect(dropped).toEqual([]);
+    expect(text).toContain('возвращают оплату');
+  });
+
+  it('пометка Safety-слоя защищает пункт от любой причины отсева', () => {
+    const line = '- [Safety-слой] закрыт перевал, туристам вернут оплату';
+    const { text, dropped } = dropInapplicableDigestLines(line);
+    expect(dropped).toEqual([]);
+    expect(text).toContain('Safety-слой');
+  });
 });
 
 describe('противоречия владельцу, не только оплата', () => {
@@ -164,5 +180,96 @@ describe('противоречия владельцу, не только опл�
   it('бот в Telegram и карточка места не отсекаются', () => {
     expect(intelRejectReason('Добавить в бота Кузьмич в Telegram кнопку заявки')).toBeNull();
     expect(intelRejectReason('Добавить FAQ на карточку места, чтобы Алиса цитировала Ведар')).toBeNull();
+  });
+
+  it('словоформы баллов и бонусов не проходят', () => {
+    expect(intelRejectReason('списание баллов за бронь')).toBe('payment_or_loyalty');
+    expect(intelRejectReason('начислять баллы за отзыв')).toBe('payment_or_loyalty');
+    expect(intelRejectReason('бонусы постоянным гостям')).toBe('payment_or_loyalty');
+    expect(intelRejectReason('бонусную программу оператора')).toBe('payment_or_loyalty');
+  });
+
+  it('балласт и баллистика не считаются баллами', () => {
+    expect(intelRejectReason('убрать балласт из описания маршрута')).toBeNull();
+    expect(intelRejectReason('баллистическая траектория пепла')).toBeNull();
+  });
+
+  it('маршрутизация и специалисты не маскируют релиз модели', () => {
+    expect(intelRejectReason('Вышел Claude Opus 5.5 — обновить маршрутизацию запросов')).toBe('bare_model_release');
+    expect(intelRejectReason('GPT 5 для специалистов опубликован')).toBe('bare_model_release');
+    expect(intelRejectReason('Обновить карточку маршрута под цитату Алисы')).toBeNull();
+  });
+});
+
+describe('innovator смотрит не только заголовок', () => {
+  it('путь app/page.tsx отсекает предложение с невинным title', () => {
+    const raw = JSON.stringify([{
+      title: 'Поправить витрину',
+      why: 'Триггер: на карточке места нет ссылки',
+      files_to_change: ['app/page.tsx'],
+      implementation_steps: ['1. Добавить блок'],
+      acceptance_criteria: ['Блок виден'],
+      complexity: 'small',
+      category: 'ux',
+    }]);
+    const { proposals } = parseProposalsResponse(raw);
+    expect(proposals).toEqual([]);
+  });
+
+  it('начислять баллы в шагах отсекается, даже если title чистый', () => {
+    const raw = JSON.stringify([{
+      title: 'Поощрение отзыва',
+      why: 'Триггер: отзывов мало',
+      files_to_change: ['lib/tours/offer-order.ts'],
+      implementation_steps: ['1. Начислять баллы за отзыв'],
+      acceptance_criteria: ['Отзыв сохранён'],
+      complexity: 'small',
+      category: 'feature',
+    }]);
+    const { proposals } = parseProposalsResponse(raw);
+    expect(proposals).toEqual([]);
+  });
+});
+
+describe('срочность монитора и канал', () => {
+  it('событие безопасности не роняется, если пункты действий отсеяны', () => {
+    expect(urgencyAfterOwnerFilter(
+      'critical',
+      'МЧС: из-за лавинной опасности закрыты маршруты',
+      2,
+      0,
+    )).toBe('critical');
+  });
+
+  it('обычная находка без дел после отсева становится informational', () => {
+    expect(urgencyAfterOwnerFilter(
+      'notable',
+      'Площадка запустила программу лояльности',
+      1,
+      0,
+    )).toBe('informational');
+  });
+
+  it('пустой выпуск из-за отсева не глушит AI-канал, повтор до отсева — глушит', () => {
+    expect(ownerFilterAbortsAiChannel({
+      reason: 'all_sections_empty',
+      linesDropped: 3,
+      alreadyRepeatBeforeFilter: false,
+    })).toBe(false);
+    expect(ownerFilterAbortsAiChannel({
+      reason: 'all_sections_empty',
+      linesDropped: 0,
+      alreadyRepeatBeforeFilter: false,
+    })).toBe(true);
+    expect(ownerFilterAbortsAiChannel({
+      reason: 'near_repeat',
+      linesDropped: 2,
+      alreadyRepeatBeforeFilter: false,
+    })).toBe(false);
+    expect(ownerFilterAbortsAiChannel({
+      reason: 'near_repeat',
+      linesDropped: 2,
+      alreadyRepeatBeforeFilter: true,
+    })).toBe(true);
   });
 });

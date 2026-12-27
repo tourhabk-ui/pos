@@ -174,12 +174,27 @@ async function readPlatformInventory(): Promise<string> {
  * ```json-фенсы, а премиум-модель иногда возвращает пустой массив осознанно.
  * Возвращает и предложения, и человекочитаемую диагностику для лога.
  */
+function linesOf(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (!Array.isArray(value)) return '';
+  return value.filter((item): item is string => typeof item === 'string').join('\n');
+}
+
 function withoutOwnerContradictions(items: StructuredProposal[]): { kept: StructuredProposal[]; dropped: number } {
   const kept = items.filter((p) => {
     if (!p || typeof p !== 'object') return true;
     const title = typeof p.title === 'string' ? p.title : '';
     const why = typeof p.why === 'string' ? p.why : '';
-    return intelRejectReason(`${title}\n${why}`) === null;
+    // Запрет может сидеть не в заголовке, а в шагах, критериях или пути
+    // (app/page.tsx — правка главной, даже если title про «карточку»).
+    const blob = [
+      title,
+      why,
+      linesOf(p.implementation_steps),
+      linesOf(p.acceptance_criteria),
+      linesOf(p.files_to_change),
+    ].join('\n');
+    return intelRejectReason(blob) === null;
   });
   return { kept, dropped: items.length - kept.length };
 }
