@@ -108,7 +108,7 @@ description: >-
   местам рядом»: до трёх туров к соседним местам не дальше 30 км, каждый называет своё место и километры
   по прямой, порядок — по расстоянию, затем правило 1в, и назван под блоком. Рядом пусто, сбой или
   координата угадана — одна строка «К этому месту туров на Ведаре пока нет» и ссылка на каталог.
-  `lib/places/nearby-tours.ts`, `components/places/PlaceNoTours.tsx`, сторож — `tests/unit/tours-flights-places.test.tsx`
+  `lib/places/nearby-tours.ts`, `components/places/PlaceNoTours.tsx`, сторож — `tests/unit/place-nearby-tours.test.tsx`
 - Сторожа: `tests/unit/place-tours-offers.test.tsx`, `tests/unit/place-tours-link-kind.test.tsx`,
   `tests/unit/place-know-section-always.test.tsx`
 - **Плитка места в каталоге** (`/places`, `/routes`, «Похожие»; слово владельца 20.11 «на карточки

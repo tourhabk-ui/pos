@@ -12,7 +12,7 @@
  */
 import { loadPublicTours, tourMatchesSpec, type LandingBlockTour } from '@/lib/landings/tours';
 import type { LandingTourSpec } from '@/lib/landings/landings';
-import { topicTurns } from '@/lib/tours/topic-tour';
+import { orderOffersByCompanyTurns } from '@/lib/tours/offer-order';
 
 /** Сколько туров видно в статье: подсказка по теме, а не витрина. */
 export const ARTICLE_TOURS_MAX = 3;
@@ -78,6 +78,9 @@ export async function loadArticleTours(slug: string): Promise<ArticleTours | nul
   if (!plan || 'none' in plan) return null;
   const rows = await loadPublicTours();
   if (rows === null) return null;
-  const tours = topicTurns(rows.filter((t) => tourMatchesSpec(t, plan.spec))).slice(0, ARTICLE_TOURS_MAX);
+  const tours = orderOffersByCompanyTurns(
+    rows.filter((t) => tourMatchesSpec(t, plan.spec)),
+    (t) => ({ id: t.id, nearestFreeDate: t.next_open_date ?? null, anyDayOpen: t.any_day_open ?? null, partnerId: t.operator_id }),
+  ).slice(0, ARTICLE_TOURS_MAX);
   return tours.length > 0 ? { heading: plan.heading, tours } : null;
 }

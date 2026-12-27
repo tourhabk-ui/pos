@@ -1,9 +1,7 @@
-import { Suspense } from 'react';
 import type { Metadata } from 'next';
 import { Header } from '@/components/layout/Header';
 import BottomNav from '@/components/shared/BottomNav';
 import { FlightBoardView } from '@/components/flights/FlightBoardView';
-import { FlightTours } from '@/components/flights/FlightTours';
 import { MaxPromoCard } from '@/components/shared/MaxPromoCard';
 import { LandingCrossLink } from '@/components/landings/LandingCrossLink';
 import { kamchatkaStamp, loadPkcBoard } from '@/lib/flights/pkc-board';
@@ -60,7 +58,7 @@ export default async function FlightsPage() {
       ]} />
       <Header />
       <main className="flights-page">
-        <FlightBoardView board={board} metar={metar} tours={<Suspense fallback={null}><FlightTours /></Suspense>} />
+        <FlightBoardView board={board} metar={metar} />
         {/* Карточка MAX — ниже всего табло, само табло не тронуто (одобрено владельцем 21.12). */}
         <div className="mx-auto w-full max-w-[1120px] px-4 pb-6">
           <MaxPromoCard section="flights" />

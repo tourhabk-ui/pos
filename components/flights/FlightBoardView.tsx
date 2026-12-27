@@ -32,7 +32,6 @@ import { FlightPinButton, FlightPinHint, FlightPinSync } from '@/components/flig
 import { FlightTickets } from '@/components/flights/FlightTickets';
 import { gateEligible } from '@/lib/flights/pkc-gate';
 import { flightPinId } from '@/lib/flights/flight-pin';
-import type { ReactNode } from 'react';
 import Link from 'next/link';
 import { airportBusNumbersLabel } from '@/lib/transport/airport-buses';
 import {
@@ -242,7 +241,7 @@ function PhoneIcon() {
   );
 }
 
-export function FlightBoardView({ board, metar, now: nowProp, tours }: { board: PkcBoard; metar?: MetarRead; now?: Date; /** Туры под табло (FlightTours). */ tours?: ReactNode }) {
+export function FlightBoardView({ board, metar, now: nowProp }: { board: PkcBoard; metar?: MetarRead; now?: Date }) {
   const now = nowProp ?? new Date();
   const stamp = kamchatkaStamp(board.fetchedAt);
   const loaded = [board.departures, board.arrivals].filter((r): r is Extract<BoardRead, { kind: 'ok' }> => r.kind === 'ok');
@@ -430,8 +429,6 @@ export function FlightBoardView({ board, metar, now: nowProp, tours }: { board: 
         <p className="next-step">
           <Link href="/transfers">Трансфер из аэропорта →</Link>
         </p>
-
-        {tours}
 
         <section className="info" aria-label="Источник и справочная">
           <p>
