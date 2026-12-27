@@ -1205,12 +1205,14 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
 
                 <div className="absolute top-3 left-16 right-16 z-[500] flex flex-col items-start gap-2">
                   <MapFocusNotice focus={focus} />
-                  {mapDiag && !/vedar-satellite|tiles\.maps\.eox\.at/i.test(mapDiag) && (
+                  {mapDiag && (
+                    /vedar-satellite|tiles\.maps\.eox\.at/i.test(mapDiag) ? null : (
                     <p role="status" data-theme="dark"
                       className="fx-glass-dense max-w-full px-3 py-2 rounded-2xl text-[11px] leading-snug break-words"
                       style={{ borderColor: 'var(--warning)', color: 'var(--glass-fg)' }}>
                       {mapDiag}
                     </p>
+                    )
                   )}
                 </div>
 
@@ -1489,12 +1491,14 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                     </button>
                   </div>
                 )}
-                {mapDiag && !/vedar-satellite|tiles\.maps\.eox\.at/i.test(mapDiag) && (
+                {mapDiag && (
+                  /vedar-satellite|tiles\.maps\.eox\.at/i.test(mapDiag) ? null : (
                   <p role="status" data-theme="dark"
                     className="pointer-events-auto fx-glass-dense max-w-full px-3 py-2 rounded-2xl text-[11px] leading-snug break-words"
                     style={{ borderColor: 'var(--warning)', color: 'var(--glass-fg)' }}>
                     {mapDiag}
                   </p>
+                  )
                 )}
               </div>
 
