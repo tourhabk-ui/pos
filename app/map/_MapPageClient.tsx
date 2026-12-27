@@ -1156,6 +1156,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                   {vedarReady ? (
                     <IdleMount placeholder={MAP_PLACEHOLDER}>
                       <VedarMap
+                        overviewEdges={!compact}
                         theme={isDark ? 'dark' : 'light'}
                         sources={overviewSource.state === 'ready' ? {
                           terrainUrl: overviewSource.terrainUrl,
@@ -1204,7 +1205,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
 
                 <div className="absolute top-3 left-16 right-16 z-[500] flex flex-col items-start gap-2">
                   <MapFocusNotice focus={focus} />
-                  {mapDiag && (
+                  {mapDiag && !/vedar-satellite|tiles\.maps\.eox\.at/i.test(mapDiag) && (
                     <p role="status" data-theme="dark"
                       className="fx-glass-dense max-w-full px-3 py-2 rounded-2xl text-[11px] leading-snug break-words"
                       style={{ borderColor: 'var(--warning)', color: 'var(--glass-fg)' }}>
@@ -1282,6 +1283,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                     }
                   >
                     <VedarMap
+                        overviewEdges={!compact}
                       theme={isDark ? 'dark' : 'light'}
                       sources={overviewSource.state === 'ready' ? {
                         terrainUrl: overviewSource.terrainUrl,
@@ -1487,7 +1489,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                     </button>
                   </div>
                 )}
-                {mapDiag && (
+                {mapDiag && !/vedar-satellite|tiles\.maps\.eox\.at/i.test(mapDiag) && (
                   <p role="status" data-theme="dark"
                     className="pointer-events-auto fx-glass-dense max-w-full px-3 py-2 rounded-2xl text-[11px] leading-snug break-words"
                     style={{ borderColor: 'var(--warning)', color: 'var(--glass-fg)' }}>
@@ -1528,7 +1530,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                   безопасный отступ над атрибуцией, BottomNav и куки-плашкой */}
               <div
                 data-testid="map-thumb-controls"
-                className={`absolute right-3 flex gap-2 ${selectedPlaceData || vedarPlaceHit ? 'z-[685]' : 'z-[520]'} ${selectedPlaceData || vedarPlaceHit ? 'max-lg:flex-row max-lg:items-center max-lg:!bottom-[calc(55dvh+8px)]' : 'flex-col items-end'} ${!(selectedPlaceData || vedarPlaceHit) ? (baseLayer === 'satellite' ? 'bottom-[calc(env(safe-area-inset-bottom,0px)+52px)]' : 'bottom-[calc(env(safe-area-inset-bottom,0px)+32px)]') : (baseLayer === 'satellite' ? 'lg:bottom-20' : 'lg:bottom-20')} lg:flex-col lg:items-end lg:bottom-20`}
+                className={`absolute right-3 flex gap-2 ${selectedPlaceData || vedarPlaceHit ? 'z-[685]' : 'z-[520]'} ${selectedPlaceData || vedarPlaceHit ? 'max-lg:flex-row max-lg:items-center max-lg:!bottom-[calc(55dvh+8px)] [@media(max-height:740px)]:max-lg:!bottom-[calc(46dvh+8px)]' : 'flex-col items-end'} ${!(selectedPlaceData || vedarPlaceHit) ? (baseLayer === 'satellite' ? 'bottom-[calc(env(safe-area-inset-bottom,0px)+52px)]' : 'bottom-[calc(env(safe-area-inset-bottom,0px)+32px)]') : (baseLayer === 'satellite' ? 'lg:bottom-20' : 'lg:bottom-20')} lg:flex-col lg:items-end lg:bottom-20`}
                 style={consentLift > 0 ? { bottom: consentLift + 26 } : undefined}
               >
                 <button
@@ -1608,7 +1610,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
               {vedarReady && (
                 <p
                   data-testid="map-attribution"
-                  className={`absolute right-3 ${selectedPlaceData || vedarPlaceHit ? 'z-[685] max-lg:!bottom-[calc(55dvh+60px)]' : 'z-[510]'} bottom-[calc(env(safe-area-inset-bottom,0px)+6px)] lg:bottom-4 max-w-[calc(100%-24px)] ${baseLayer === 'satellite' ? 'whitespace-normal text-right' : 'truncate'} ${(selectedPlaceData || vedarPlaceHit) && baseLayer === 'satellite' ? 'lg:max-w-[min(calc(100%-24px),calc((100vw-36rem)/2-24px))]' : ''} rounded px-2 py-0.5 text-[11px] leading-tight border border-[var(--border)] bg-[var(--bg-card)] text-[var(--text-muted)]`}
+                  className={`absolute right-3 ${selectedPlaceData || vedarPlaceHit ? 'z-[685] max-lg:!bottom-[calc(55dvh+60px)] [@media(max-height:740px)]:max-lg:!bottom-[calc(46dvh+60px)]' : 'z-[510]'} bottom-[calc(env(safe-area-inset-bottom,0px)+6px)] lg:bottom-4 max-w-[calc(100%-24px)] ${baseLayer === 'satellite' ? 'whitespace-normal text-right' : 'truncate'} ${(selectedPlaceData || vedarPlaceHit) && baseLayer === 'satellite' ? 'lg:max-w-[min(calc(100%-24px),calc((100vw-36rem)/2-24px))]' : ''} rounded px-2 py-0.5 text-[11px] leading-tight border border-[var(--border)] bg-[var(--bg-card)] text-[var(--text-muted)]`}
                   style={consentLift > 0 ? { bottom: consentLift } : undefined}
                 >
                   {baseLayer === 'satellite' && (
