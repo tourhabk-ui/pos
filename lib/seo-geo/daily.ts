@@ -114,7 +114,9 @@ export interface PeriodTotals {
 export function totalsOf(points: DayPoint[]): PeriodTotals {
   const known = points.filter((p) => p.state === 'known');
   const complete = points.length > 0 && known.length === points.length;
-  if (!complete) return { complete: false, knownDays: known.length, impressions: null, clicks: null, ctr: null, position: null };
+  // Итог считается по известным дням, даже если часть периода не покрыта: плитка подписывает, за какие даты он посчитан.
+  // Нет ни одного известного дня — итога нет.
+  if (known.length === 0) return { complete: false, knownDays: 0, impressions: null, clicks: null, ctr: null, position: null };
   let impressions = 0; let clicks = 0; let clicksKnown = true; let weighted = 0; let weight = 0;
   for (const p of known) {
     const imp = p.impressions ?? 0;
@@ -123,7 +125,7 @@ export function totalsOf(points: DayPoint[]): PeriodTotals {
     if (p.position !== null && imp > 0) { weighted += p.position * imp; weight += imp; }
   }
   return {
-    complete: true,
+    complete,
     knownDays: known.length,
     impressions,
     clicks: clicksKnown ? clicks : null,
@@ -133,11 +135,24 @@ export function totalsOf(points: DayPoint[]): PeriodTotals {
 }
 
 export function metricValue(t: PeriodTotals, m: Metric): number | null {
-  if (!t.complete) return null;
+  if (t.knownDays === 0) return null;
   if (m === 'impressions') return t.impressions;
   if (m === 'clicks') return t.clicks;
   if (m === 'ctr') return t.ctr;
   return t.position;
+}
+
+/** Отрезки известных дней периода подряд — для подписи, за какие даты посчитаны плитки. */
+export function knownSpans(points: DayPoint[]): Array<{ from: string; to: string }> {
+  const out: Array<{ from: string; to: string }> = [];
+  let open = false;
+  for (const p of points) {
+    if (p.state === 'known') {
+      if (open) out[out.length - 1].to = p.day;
+      else { out.push({ from: p.day, to: p.day }); open = true; }
+    } else open = false;
+  }
+  return out;
 }
 
 /** Значение дня для графика выбранного показателя. */
