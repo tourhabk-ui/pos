@@ -7,7 +7,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/auth/middleware';
-import { getProviderModelIds, getAnthropicModelIds, getGrokCatalog, EVO_GROK_MODEL_ENV } from '@/lib/ai/providers';
+import { getProviderModelIds, getAnthropicModelIds, reportGrokCatalog, EVO_GROK_MODEL_ENV } from '@/lib/ai/providers';
 import { getOpenRouterKey, getAnthropicKey } from '@/lib/ai/provider-config';
 import { classifyModels, pickBestModel, pickBestFlagship, classifyGrokModels, pickBestGrokModel } from '@/lib/ai/model-resolver';
 
@@ -97,10 +97,11 @@ export async function GET(request: NextRequest) {
   // (x-ai/grok-*), при его недоступности — прямой каталог xAI. Выбор —
   // pickBestGrokModel: без :batch, ~алиасов, multi-agent и облегчённых;
   // версия 4.20 читается как 4.2, поэтому сильнейшей остаётся 4.7.
-  const grokCatalog = await getGrokCatalog();
+  const grokCatalog = await reportGrokCatalog();
   const grokModels = classifyGrokModels(grokCatalog.ids);
   const grokOverride = process.env[EVO_GROK_MODEL_ENV]?.trim() || null;
   const grokAuto = pickBestGrokModel(grokCatalog.ids);
+  const grokEmpty = grokCatalog.ids.length === 0;
   const grok = {
     key: 'grok' as const,
     label: 'Grok (xAI)',
@@ -111,10 +112,21 @@ export async function GET(request: NextRequest) {
     auto_pick: grokAuto,
     eligible_count: grokModels.filter((m) => m.eligible).length,
     total_count: grokModels.length,
-    has_key: grokCatalog.ids.length > 0,
+    // Пустой список — не «ключа нет». Причина по подключениям — в catalog_legs.
+    // has_key оставлен как «список непуст», чтобы карточки DeepSeek/Qwen
+    // с тем же полем не меняли ветку.
+    has_key: !grokEmpty,
     models: grokModels,
+    catalog_legs: grokEmpty
+      ? [grokCatalog.openrouter, grokCatalog.xai].map((leg) => ({
+        connection: leg.connection,
+        reason: leg.reason,
+        kind: leg.kind,
+        http_status: leg.http_status,
+      }))
+      : undefined,
     note: grokCatalog.source === 'xai'
-      ? 'каталог OpenRouter недоступен — показан прямой каталог xAI; через OpenRouter Grok в этом случае пропускается, остаётся прямой xAI'
+      ? `OpenRouter: ${grokCatalog.openrouter.reason}. Показан прямой каталог xAI; через OpenRouter Grok пропускается, остаётся прямой xAI.`
       : undefined,
   };
 

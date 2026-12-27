@@ -30,6 +30,11 @@ interface Provider {
   pinned?: boolean;
   /** Пояснение: у запиненного провайдера — вместо сетки, у остальных — над сеткой. */
   note?: string;
+  /**
+   * Пустой каталог Grok: причина по каждому подключению. У других карточек
+   * поля нет — там остаётся общая надпись.
+   */
+  catalog_legs?: Array<{ connection: string; reason: string }>;
 }
 
 function StatChip({ icon: Icon, label, value }: { icon: LucideIcon; label: string; value: string }) {
@@ -102,7 +107,21 @@ function ProviderCard({ p }: { p: Provider }) {
         )}
       </div>
 
-      {!p.has_key ? (
+      {p.catalog_legs && p.catalog_legs.length > 0 ? (
+        <div className="flex items-start gap-2 text-sm text-[var(--warning)] bg-[var(--warning)]/10 border border-[var(--warning)]/30 rounded-lg p-3">
+          <KeyRound className="w-4 h-4 flex-shrink-0 mt-0.5" />
+          <div>
+            <p>Каталог Grok пуст — ступень пропускается, выдуманный id не подставляется.</p>
+            <ul className="mt-3 space-y-1 list-none">
+              {p.catalog_legs.map((leg) => (
+                <li key={leg.connection}>
+                  <span className="font-medium">{leg.connection}:</span> {leg.reason}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      ) : !p.has_key ? (
         <div className="flex items-center gap-2 text-sm text-[var(--warning)] bg-[var(--warning)]/10 border border-[var(--warning)]/30 rounded-lg p-3">
           <KeyRound className="w-4 h-4 flex-shrink-0" />
           Нет ключа или /v1/models недоступен — модели не получены. Резолвер использует безопасный алиас.
