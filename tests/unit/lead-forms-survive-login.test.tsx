@@ -95,6 +95,8 @@ describe('после входа введённое на месте', () => {
     expect(['Медведи', 'Термы', 'Рыбалка'].map((t) => chip(t).getAttribute('aria-pressed'))).toEqual(['true', 'true', 'false']);
     expect(q('#lead-phone').value).toBe('+79141234567');
     expect(q('#pd-consent-home').checked).toBe(false);
+    // Срок ответа код не держит — форма его и не обещает (слово владельца 27.12).
+    expect(q('#lead .lead > p').textContent).toBe('Опишите поездку — подберём маршруты и передадим операторам.');
   });
 
   it('машина под заказ: направление; введённая дата сильнее даты из ссылки', async () => {
