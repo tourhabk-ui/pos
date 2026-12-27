@@ -45,6 +45,8 @@ export interface Analytics {
   slots: string[];
   /** Площадки со своим цветом на графике UTM-переходов. */
   visitSlots: string[];
+  /** Площадки со своим цветом на графике переходов без меток. */
+  referrerSlots: string[];
   publications: Block<PublicationsPart>;
   /**
    * linkRead false — реестр не прочитался, и связь перехода с публикацией
@@ -201,16 +203,20 @@ export async function loadAnalytics(days: AnalyticsDays, platform: string | null
   const refFacts = referrers.ok ? referrers.data.facts : [];
   const platforms = filterPlatforms(all, facts, refFacts);
   const table = visits.ok || publications.ok
-    ? { ok: true as const, data: platformRows(all, visits.ok ? facts : null, owners, periods, platform) }
+    ? { ok: true as const, data: platformRows(all, visits.ok ? facts : null, owners, periods, platform, publications.ok) }
     : { ok: false as const };
   const visitSlotRows = table.ok
     ? table.data.filter((r) => (r.visits ?? 0) > 0).map((r) => ({ platform: r.platform, visits: r.visits ?? 0 }))
     : facts.map((f) => ({ platform: visitPlatform(f, owners), visits: f.visits }));
+  const referrerSlotRows = referrers.ok
+    ? referrersPart(referrers.data.facts, periods, null, false).hosts.map((h) => ({ platform: h.platform, visits: h.visits }))
+    : [];
 
   return {
     days, platform, periods, platforms,
     slots: platformSlots(all),
     visitSlots: visitSlots(visitSlotRows),
+    referrerSlots: visitSlots(referrerSlotRows),
     publications: publications.ok ? { ok: true, data: publicationsPart(all, periods, platform) } : publications,
     visits: visits.ok ? (() => {
       const part = visitsPart(facts, owners, periods, platform, hasPrevious(visits.data.since));

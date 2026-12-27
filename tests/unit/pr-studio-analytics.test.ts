@@ -68,6 +68,33 @@ describe('UTM без публикации', () => {
     expect(rows[0]).toMatchObject({ platform: 'youtube', visits: 21, linked: 7, unlinked: 14 });
     expect(part.days.every((d) => d.series === 'youtube')).toBe(true);
   });
+
+  it('фильтр Shorts не забирает визиты YouTube, а без реестра связь с публикацией неизвестна', () => {
+    const shorts = [
+      pub({ id: 1, platform: 'youtube', utmSets: [{ source: 'youtube', medium: 'social', campaign: 'clip' }] }),
+      pub({ id: 2, platform: 'youtube_shorts', utmSets: [{ source: 'youtube', medium: 'social', campaign: 'short' }] }),
+    ];
+    const mixed = [visit('youtube', 'clip', 3), visit('youtube', 'short', 2), visit('youtube', 'loose', 4)];
+    const ownersMixed = keyOwners(mixed, shorts);
+    expect(visitsPart(mixed, ownersMixed, PERIODS, 'youtube_shorts', false).visits.current).toBe(2);
+    expect(platformRows(shorts, mixed, ownersMixed, PERIODS, 'youtube_shorts').map((r) => r.platform)).toEqual(['youtube_shorts']);
+    expect(platformRows(shorts, mixed, ownersMixed, PERIODS, 'youtube').find((r) => r.platform === 'youtube')).toMatchObject({ visits: 7, linked: 3, unlinked: 4 });
+
+    const unread = platformRows([], facts, keyOwners(facts, []), PERIODS, null, false);
+    expect(unread.every((r) => r.linked === null && r.unlinked === null)).toBe(true);
+    expect(unread.find((r) => r.platform === 'youtube')?.visits).toBe(21);
+  });
+
+  it('площадка без меток и без визитов не показывает нулевую долю как факт', () => {
+    const rows = platformRows(
+      [pub({ id: 9, platform: 'vava8', utmSets: [] })],
+      [visit('youtube', 'clip', 1)],
+      keyOwners([visit('youtube', 'clip', 1)], []),
+      PERIODS,
+      null,
+    );
+    expect(rows.find((r) => r.platform === 'vava8')).toMatchObject({ tagged: false, visits: 0, perPublication: null, share: null });
+  });
 });
 
 describe('переходы без UTM', () => {

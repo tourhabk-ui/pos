@@ -318,7 +318,7 @@ function Body({ data }: { data: Data }) {
                 {data.referrers.data.unknown > 0 && ` Без записанного сайта: ${num(data.referrers.data.unknown)}.`}
               </p>
               {data.referrers.data.days.length === 0 ? <Empty>За эти дни переходов без меток с внешнего сайта нет.</Empty>
-                : <Bars label="Переходы без UTM" unit="переходов" days={data.periods.current} points={data.referrers.data.days} slots={visitChartSlots} nameOf={label} />}
+                : <Bars label="Переходы без UTM" unit="переходов" days={data.periods.current} points={data.referrers.data.days} slots={data.referrerSlots} nameOf={label} />}
               {data.referrers.data.hosts.length > 0 && (
                 <ul className="space-y-3 text-sm">
                   {data.referrers.data.hosts.map((h) => (

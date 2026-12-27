@@ -241,7 +241,7 @@ describe('PR-студия: загрузка списка', () => {
 const CURRENT = Array.from({ length: 30 }, (_, i) => new Date(Date.UTC(2026, 10, 27 + i)).toISOString().slice(0, 10));
 const ANALYTICS: AnalyticsData = {
   days: 30, platform: null, periods: { current: CURRENT, previous: ['2026-10-28', '2026-11-26'] },
-  platforms: [{ code: 'vk', label: 'ВКонтакте' }, { code: 'dzen', label: 'Дзен' }, { code: 'chatgpt', label: 'ChatGPT' }], slots: ['vk', 'dzen'], visitSlots: ['vk', 'chatgpt'],
+  platforms: [{ code: 'vk', label: 'ВКонтакте' }, { code: 'dzen', label: 'Дзен' }, { code: 'chatgpt', label: 'ChatGPT' }], slots: ['vk', 'dzen'], visitSlots: ['vk', 'chatgpt'], referrerSlots: ['vk', 'dzen'],
   publications: { ok: true, data: { published: { current: 12, previous: 9 }, undated: 2, days: [{ day: '2026-12-20', series: 'vk', value: 2 }] } },
   visits: { ok: true, data: {
     visits: { current: 40, previous: null }, linked: 31, platforms: { current: 2, previous: null }, linkRead: true, since: '2026-12-21',

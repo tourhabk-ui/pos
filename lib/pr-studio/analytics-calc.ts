@@ -75,8 +75,7 @@ export function visitLinked(key: UtmVisitKey, owners: ReadonlyMap<string, Owner>
 /** Относится ли сочетание к выбранной площадке: хозяин публикации или источник меток. */
 export function inScope(key: UtmSet & { key: string }, owners: ReadonlyMap<string, Owner>, platform: string | null): boolean {
   if (platform === null) return true;
-  const attributed = visitPlatform({ ...key, source: key.source, medium: key.medium, campaign: key.campaign }, owners);
-  return attributed === platform || samePlatform(attributed, platform);
+  return visitPlatform({ ...key, source: key.source, medium: key.medium, campaign: key.campaign }, owners) === platform;
 }
 
 const sum = <T>(rows: readonly T[], of: (r: T) => number) => rows.reduce((n, r) => n + of(r), 0);
@@ -172,19 +171,19 @@ export interface PlatformRow {
   share: number | null;
 }
 
-export function platformRows(all: readonly Publication[], facts: readonly VisitFact[] | null, owners: ReadonlyMap<string, Owner>, periods: Periods, platform: string | null): PlatformRow[] {
+export function platformRows(all: readonly Publication[], facts: readonly VisitFact[] | null, owners: ReadonlyMap<string, Owner>, periods: Periods, platform: string | null, linkRead = true): PlatformRow[] {
   const now = new Set(periods.current);
   const current = facts?.filter((f) => now.has(f.day)) ?? null;
   const scoped = current?.filter((f) => inScope(f, owners, platform)) ?? null;
   const total = scoped ? sum(scoped, (f) => f.visits) : 0;
   const visitCodes = scoped ? scoped.map((f) => visitPlatform(f, owners)).filter((c) => c !== UNLINKED_SERIES && c !== SHARED_SERIES) : [];
-  const codes = [...new Set([...all.map((p) => p.platform), ...visitCodes])].filter((c) => platform === null || c === platform || samePlatform(c, platform));
+  const codes = [...new Set([...all.map((p) => p.platform), ...visitCodes])].filter((c) => platform === null || c === platform);
   return codes.map((code) => {
     const own = all.filter((p) => p.platform === code);
     const out = own.filter((p) => p.status === 'published');
     const mine = scoped?.filter((f) => visitPlatform(f, owners) === code) ?? null;
     const visits = mine ? sum(mine, (f) => f.visits) : scoped ? 0 : null;
-    const linked = mine ? sum(mine.filter((f) => visitLinked(f, owners)), (f) => f.visits) : visits;
+    const linked = !linkRead || visits === null ? null : mine ? sum(mine.filter((f) => visitLinked(f, owners)), (f) => f.visits) : 0;
     const unlinked = visits === null || linked === null ? null : visits - linked;
     const tagged = own.some((p) => p.utmSets.length > 0) || (visits ?? 0) > 0;
     return {
@@ -196,8 +195,8 @@ export function platformRows(all: readonly Publication[], facts: readonly VisitF
       visits,
       linked,
       unlinked,
-      perPublication: visits === null || out.length === 0 ? null : visits / out.length,
-      share: visits === null || total === 0 ? null : visits / total,
+      perPublication: visits === null || !tagged || out.length === 0 ? null : visits / out.length,
+      share: visits === null || !tagged || total === 0 ? null : visits / total,
     };
   }).filter((r) => r.publishedTotal > 0 || (r.visits ?? 0) > 0)
     .sort((a, b) => (b.visits ?? 0) - (a.visits ?? 0) || b.published - a.published || a.platform.localeCompare(b.platform));
@@ -288,7 +287,7 @@ export function referrerPlatform(host: string | null): string {
 
 export function referrersPart(facts: readonly ReferrerFact[], periods: Periods, platform: string | null, hasPrevious: boolean): ReferrersPart {
   const attributed = facts.map((f) => ({ ...f, platform: referrerPlatform(f.host) }));
-  const scoped = attributed.filter((f) => platform === null || f.platform === platform || samePlatform(f.platform, platform));
+  const scoped = attributed.filter((f) => platform === null || f.platform === platform);
   const now = new Set(periods.current);
   const before = new Set(periods.previous);
   const current = scoped.filter((f) => now.has(f.day) && f.host !== null);
