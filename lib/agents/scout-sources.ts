@@ -37,7 +37,11 @@ export interface ScoutSource {
 
 /** Экспортирован ради инвариант-теста: каждый фид обязан сторожиться. */
 export const RSS_SOURCES: ScoutSource[] = [
-  // AI & Tech — фронтир (англоязычные практические источники для тех, кто строит с LLM/агентами)
+  // AI & Tech — ленты лабораторий и практиков. Релиз модели сам по себе в выпуск
+  // владельцу не идёт (приоритеты Ведара, issue #4704): пункт проходит, только
+  // если называет страницу, инструмент или процесс Ведара. Ленты не снимаем:
+  // их добавил владелец 03.09, и пост в @ai_hub_money по-прежнему для тех, кто
+  // собирает агентов. Официальные релизы MCP/A2A/Cursor ниже — как раз наш сервер.
   { key: 'simonwillison', url: 'https://simonwillison.net/atom/everything/', label: 'Simon Willison', category: 'ai' },
   { key: 'huggingface',   url: 'https://huggingface.co/blog/feed.xml',       label: 'Hugging Face',   category: 'ai' },
   { key: 'marktechpost',  url: 'https://www.marktechpost.com/feed/',         label: 'MarkTechPost',   category: 'ai' },

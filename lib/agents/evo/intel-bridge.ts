@@ -25,6 +25,7 @@ import { intelSignature } from '@/lib/agents/evo/claim-signature';
 import { scrubInjectionLines } from '@/lib/agents/evo/memory-guard';
 import { agentMemory } from '@/lib/agents/memory/agent-memory';
 import type { ChatMessage } from '@/lib/ai/prompts';
+import { intelRejectReason, VEDAR_PROMPT_BLOCK } from '@/lib/agents/scout-vedar-priorities';
 
 export interface IntelProposal {
   title: string;
@@ -73,6 +74,7 @@ export function parseIntelProposals(raw: string | null): IntelProposal[] {
     if (title.length < 4 || title.length > 180) continue;
     if (!description || !suggestion) continue;
     if (INTEL_GARBAGE.test(title)) continue;
+    if (intelRejectReason(`${title}\n${description}\n${suggestion}`)) continue;
     out.push({ title, description, suggestion });
   }
   return out;
@@ -94,8 +96,9 @@ const MONITOR_URGENCY_TO_SEVERITY: Record<string, string> = {
 
 /**
  * Чистая: важные находки монитора → предложения-находки эволюции.
- * action_items монитора уже сформулированы промптом как «конкретное действие
- * для TourHab» — модель здесь не нужна, мост детерминированный. critical
+ * action_items монитора уже сформулированы промптом как конкретное действие
+ * для Ведара — модель здесь не нужна, мост детерминированный. Идея, которая
+ * противоречит решению владельца, в [evo/intel] не проходит. critical
  * впереди notable: при капе на прогон слоты достаются срочному.
  */
 export function monitorFindingsToProposals(
@@ -113,6 +116,7 @@ export function monitorFindingsToProposals(
       const m = /^\s*\[[^\]]+\]\s*[—–-]\s*(.+)$/.exec(raw);
       const text = (m ? m[1]! : raw).trim();
       if (text.length < 4 || text.length > 180 || INTEL_GARBAGE.test(text)) continue;
+      if (intelRejectReason(`${text}\n${f.summary}`)) continue;
       out.push({
         title: text,
         description: `[${f.domain}] ${f.summary}`.slice(0, 2000),
@@ -177,17 +181,21 @@ export async function latestScoutDigest(): Promise<DigestRow | null> {
   }
 }
 
-const SYSTEM_PROMPT = `Ты аналитик развития туристической платформы Ведар (Камчатка, главная цель — безопасность туристов; офлайн-карта, SOS, маршруты, ИИ-помощник Кузьмич). Тебе дают ежедневный разведдайджест с разделами: AI-технологии, туриндустрия РФ, референсы и рынок (передовые travel-tech продукты — Skift, Product Hunt, конкуренты), новости Камчатки.
+export function intelBridgeSystemPrompt(): string {
+  return `Ты аналитик развития портала Ведар (vedarai.ru, Камчатка). Тебе дают ежедневный разведдайджест с разделами: AI-технологии, туриндустрия РФ, референсы и рынок, новости Камчатки.
 
-Извлеки КОНКРЕТНЫЕ возможности для НАШЕЙ платформы — что стоит рассмотреть или внедрить. Строго:
+${VEDAR_PROMPT_BLOCK}
+
+Извлеки КОНКРЕТНЫЕ возможности для Ведара — что стоит рассмотреть или внедрить. Строго:
 - Только то, что ЗАЗЕМЛЕНО в тексте дайджеста. Ничего не выдумывай, не переноси цифры.
-- Только применимое к нам: безопасность туристов, маршруты/точки, бронирование, ИИ-помощник, офлайн, привлечение туристов на Камчатку.
-- Не «прочитать статью», а действие для платформы.
-- РАЗНООБРАЗИЕ: не бери оба-три слота на одну тему. Если в дайджесте есть достойные сигналы из «Референсов/рынка» или «Туриндустрии» — включи их, а не только AI-технологии (их обычно больше по объёму, но это не повод игнорировать фичи референсов и рыночные сигналы).
+- Только применимое к Ведару: названная страница, инструмент или процесс из правил выше. Оплату, баллы, лояльность, правку главной и снятие входа перед заявкой не предлагай — код их всё равно отсечёт.
+- Не «прочитать статью», а действие для портала. Релиз модели без названной поверхности Ведара — не задача.
+- РАЗНООБРАЗИЕ: не бери оба-три слота на одну тему. Если в дайджесте есть достойные сигналы из «Референсов/рынка» (Skift, Product Hunt и похожие ленты) или «Туриндустрии» — включи их, а не только AI-технологии (их обычно больше по объёму, но это не повод игнорировать фичи референсов и рыночные сигналы).
 - Если ничего по-настоящему применимого нет — верни пустой массив. Пустой ответ лучше выдуманного.
 
 Верни СТРОГО JSON-массив (без markdown), максимум 3 элемента:
-[{"title":"задача ≤8 слов","description":"что во внешнем мире произошло и почему релевантно нам (по тексту дайджеста)","suggestion":"что конкретно рассмотреть/сделать на платформе"}]`;
+[{"title":"задача ≤8 слов","description":"что во внешнем мире произошло и почему релевантно нам (по тексту дайджеста)","suggestion":"что конкретно рассмотреть/сделать на портале"}]`;
+}
 
 /** Мост: последний дайджест Scout → до 2 находок 'intel' в evo_growth_issues. */
 export async function bridgeScoutIntel(): Promise<IntelBridgeResult> {
@@ -229,7 +237,7 @@ export async function bridgeScoutIntel(): Promise<IntelBridgeResult> {
   )];
 
   const messages: ChatMessage[] = [
-    { role: 'system', content: SYSTEM_PROMPT },
+    { role: 'system', content: intelBridgeSystemPrompt() },
     {
       role: 'user',
       content:

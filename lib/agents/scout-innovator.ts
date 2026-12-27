@@ -21,6 +21,7 @@ import { writeDailyBriefing, readAgentBriefing } from '@/lib/agents/warmup';
 import { jaccardSimilarity } from '@/lib/utils/text-similarity';
 import { agentMemory } from '@/lib/agents/memory/agent-memory';
 import type { ChatMessage } from '@/lib/ai/prompts';
+import { intelRejectReason, VEDAR_PROMPT_BLOCK } from '@/lib/agents/scout-vedar-priorities';
 import { repairTelegramHtml } from '@/lib/notifications/telegram-html';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import { scrubInjectionLines } from '@/lib/agents/evo/memory-guard';
@@ -173,6 +174,31 @@ async function readPlatformInventory(): Promise<string> {
  * ```json-фенсы, а премиум-модель иногда возвращает пустой массив осознанно.
  * Возвращает и предложения, и человекочитаемую диагностику для лога.
  */
+function linesOf(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (!Array.isArray(value)) return '';
+  return value.filter((item): item is string => typeof item === 'string').join('\n');
+}
+
+function withoutOwnerContradictions(items: StructuredProposal[]): { kept: StructuredProposal[]; dropped: number } {
+  const kept = items.filter((p) => {
+    if (!p || typeof p !== 'object') return true;
+    const title = typeof p.title === 'string' ? p.title : '';
+    const why = typeof p.why === 'string' ? p.why : '';
+    // Запрет может сидеть не в заголовке, а в шагах, критериях или пути
+    // (app/page.tsx — правка главной, даже если title про «карточку»).
+    const blob = [
+      title,
+      why,
+      linesOf(p.implementation_steps),
+      linesOf(p.acceptance_criteria),
+      linesOf(p.files_to_change),
+    ].join('\n');
+    return intelRejectReason(blob) === null;
+  });
+  return { kept, dropped: items.length - kept.length };
+}
+
 export function parseProposalsResponse(raw: string): { proposals: StructuredProposal[]; diag: string } {
   const text = (raw ?? '').trim();
   if (!text) return { proposals: [], diag: 'модель вернула пустую строку (waterfall исчерпан или провайдеры недоступны)' };
@@ -193,7 +219,9 @@ export function parseProposalsResponse(raw: string): { proposals: StructuredProp
     const parsed = JSON.parse(m[0]) as unknown;
     if (!Array.isArray(parsed)) return { proposals: [], diag: 'JSON распарсился, но это не массив' };
     if (parsed.length === 0) return { proposals: [], diag: 'модель осознанно вернула пустой массив (нет острых триггеров)' };
-    return { proposals: parsed as StructuredProposal[], diag: `распознано предложений: ${parsed.length}` };
+    const { kept, dropped } = withoutOwnerContradictions(parsed as StructuredProposal[]);
+    const note = dropped > 0 ? `; отсеяно противоречий владельцу: ${dropped}` : '';
+    return { proposals: kept, diag: `распознано предложений: ${kept.length}${note}` };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     // Оборванный по потолку токенов массив (05.09): целые элементы спасаются,
@@ -204,9 +232,11 @@ export function parseProposalsResponse(raw: string): { proposals: StructuredProp
     // внутри последнего целого объекта, и он тоже выглядел бы оборванным.
     const salvaged = salvageTruncatedArray(unfenced.slice(unfenced.indexOf('[')));
     if (salvaged.length > 0) {
+      const { kept, dropped } = withoutOwnerContradictions(salvaged as StructuredProposal[]);
+      const note = dropped > 0 ? `; отсеяно противоречий владельцу: ${dropped}` : '';
       return {
-        proposals: salvaged as StructuredProposal[],
-        diag: `ответ оборван (${msg}), спасено целых предложений: ${salvaged.length}`,
+        proposals: kept,
+        diag: `ответ оборван (${msg}), спасено целых предложений: ${kept.length}${note}`,
       };
     }
     return { proposals: [], diag: `JSON.parse упал: ${msg} (head="${m[0].slice(0, 120)}")` };
@@ -232,6 +262,35 @@ export function intelForPrompt(pages: ReadonlyArray<{ slug: string; compiled_tru
 }
 
 /** Экспорт для тестов: зовётся только из runScoutInnovator ниже. */
+/** Системный промпт Scout-Innovator. Приоритеты Ведара — из общего блока. */
+export function innovatorSystemPrompt(): string {
+  return `Ты Scout-Innovator — технический аналитик портала Ведар (vedarai.ru): информационный ИИ-портал о Камчатке на Next.js 15 (App Router, TS strict) + PostgreSQL (прямой SQL, без Prisma).
+
+${VEDAR_PROMPT_BLOCK}
+
+ГЛАВНАЯ ЦЕЛЬ — безопасность туриста в дикой природе. Offline-first: карта, SOS, маршруты обязаны работать без интернета. Три раздельные сущности: ТОЧКА (places — географический факт) ≠ МАРШРУТ (kamchatka_routes — путь, инструкция, МЧС) ≠ ТУР (operator_tours — коммерческое предложение оператора; заявка — не бронь). Не смешивай их в предложениях.
+
+ЗАДАЧА: предложи 2-3 ТЕХНИЧЕСКИХ улучшения, которые реально двигают одну из метрик: (1) безопасность туриста, (2) полнота/качество данных о местах и маршрутах, (3) путь от справочной страницы к заявке, видимость в ИИ-поиске, MCP/A2A, бот и мини-приложение MAX, (4) производительность или надёжность. Каждое предложение должно быть привязано к КОНКРЕТНОМУ триггеру из переданного контекста: цифра из инвентаря (напр. "0 маршрутов с geometry"), запись разведданных, пробел в списке API/lib, или статистика за 7 дней. Если триггера нет — не выдумывай предложение.
+
+КРИТЕРИИ ХОРОШЕГО ПРЕДЛОЖЕНИЯ:
+- Решает наблюдаемую проблему, а не "было бы неплохо". В поле why — назови триггер дословно (цифра/факт из контекста) + измеримый эффект.
+- Реализуемо за 1-4 СУЩЕСТВУЮЩИХ файла. Пути в files_to_change копируй ДОСЛОВНО из переданного списка реальных файлов lib/; файл роута /api/x/y из списка роутов — app/api/x/y/route.ts. Новые файлы не указывай. Любой /api/... в тексте предложения обязан быть из списка существующих API-роутов. Код сверяет каждый путь и эндпоинт с деревом репозитория: предложение с несуществующим файлом или роутом выбрасывается целиком.
+- acceptance_criteria — проверяемые утверждения (что покажет тест/запрос/экран), не "работает корректно".
+- implementation_steps — конкретные действия по файлам, а не пересказ why.
+
+ЗАПРЕЩЕНО (нарушение = предложение невалидно):
+- Трогать защищённые: middleware.ts, lib/auth.ts, app/api/payments/, app/api/safety/sos, миграции 001-049.
+- Устаревшие таблицы: вместо bookings → operator_bookings (колонка booking_status), вместо tours → operator_tours, вместо SELECT из kamchatka_routes → v_kamchatka_routes_api. НЕ писать INSERT в agent_route_knowledge (это VIEW), не трогать _agent_route_knowledge_legacy.
+- Прямой импорт pool default (только import { pool }), прямые вызовы callDeepSeek/callMiMo/callOpenrouter (только через callAIWaterfall/callAIFast).
+- Generic-идеи без привязки к Камчатке: абстрактные "дашборды аналитики", "тёмная тема", "рефакторинг ради рефакторинга", "улучшить сообщения об ошибках" — если за ними нет конкретного триггера.
+- Оплату, баллы, бонусы, программы лояльности, правку главной страницы, снятие входа перед заявкой, платные сервисы и продвижение новыми постами в Telegram.
+- Дубли: тебе переданы мои прошлые запуски, открытые и закрытые agent-proposal Issues. Не предлагай ничего семантически близкого к ним. В рамках одной выдачи — 2-3 РАЗНЫХ предложения, не вариации одной идеи. Балансируй category, не делай всё "feature".
+
+ФОРМАТ: title и why — на русском. complexity: small=1-2ч, medium=2-8ч, large=1-2д. category: feature|fix|performance|content|ux.
+Ответь ТОЛЬКО валидным JSON-массивом без markdown-обёртки, без текста до или после:
+[{"title":"...","why":"триггер: <дословный факт из контекста>. Эффект: <измеримо>","files_to_change":["app/api/...","lib/..."],"implementation_steps":["1. ..."],"acceptance_criteria":["..."],"complexity":"small","category":"feature"}]`;
+}
+
 export async function generateStructuredProposals(
   repoContext: string,
   intelContext: string,
@@ -261,28 +320,7 @@ export async function generateStructuredProposals(
   const messages: ChatMessage[] = [
     {
       role: 'system',
-      content: `Ты Scout-Innovator — технический аналитик платформы TourHab / Ведар (Volcano OS): туристическая платформа Камчатки на Next.js 15 (App Router, TS strict) + PostgreSQL (прямой SQL, без Prisma).
-
-ГЛАВНАЯ ЦЕЛЬ ПЛАТФОРМЫ — безопасность туриста в дикой природе. Offline-first: карта, SOS, маршруты обязаны работать без интернета. Три раздельные сущности: ТОЧКА (places — географический факт) ≠ МАРШРУТ (kamchatka_routes — путь, инструкция, МЧС) ≠ ТУР (operator_tours — коммерция, цена, бронь). Не смешивай их в предложениях.
-
-ЗАДАЧА: предложи 2-3 ТЕХНИЧЕСКИХ улучшения, которые реально двигают одну из метрик: (1) безопасность туриста, (2) полнота/качество данных о местах и маршрутах, (3) конверсия/удержание операторов и броней, (4) производительность или надёжность. Каждое предложение должно быть привязано к КОНКРЕТНОМУ триггеру из переданного контекста: цифра из инвентаря (напр. "0 маршрутов с geometry"), запись разведданных, пробел в списке API/lib, или статистика за 7 дней. Если триггера нет — не выдумывай предложение.
-
-КРИТЕРИИ ХОРОШЕГО ПРЕДЛОЖЕНИЯ:
-- Решает наблюдаемую проблему, а не "было бы неплохо". В поле why — назови триггер дословно (цифра/факт из контекста) + измеримый эффект.
-- Реализуемо за 1-4 СУЩЕСТВУЮЩИХ файла. Пути в files_to_change копируй ДОСЛОВНО из переданного списка реальных файлов lib/; файл роута /api/x/y из списка роутов — app/api/x/y/route.ts. Новые файлы не указывай. Любой /api/... в тексте предложения обязан быть из списка существующих API-роутов. Код сверяет каждый путь и эндпоинт с деревом репозитория: предложение с несуществующим файлом или роутом выбрасывается целиком.
-- acceptance_criteria — проверяемые утверждения (что покажет тест/запрос/экран), не "работает корректно".
-- implementation_steps — конкретные действия по файлам, а не пересказ why.
-
-ЗАПРЕЩЕНО (нарушение = предложение невалидно):
-- Трогать защищённые: middleware.ts, lib/auth.ts, app/api/payments/, app/api/safety/sos, миграции 001-049.
-- Устаревшие таблицы: вместо bookings → operator_bookings (колонка booking_status), вместо tours → operator_tours, вместо SELECT из kamchatka_routes → v_kamchatka_routes_api. НЕ писать INSERT в agent_route_knowledge (это VIEW), не трогать _agent_route_knowledge_legacy.
-- Прямой импорт pool default (только import { pool }), прямые вызовы callDeepSeek/callMiMo/callOpenrouter (только через callAIWaterfall/callAIFast).
-- Generic-идеи без привязки к Камчатке: абстрактные "дашборды аналитики", "тёмная тема", "рефакторинг ради рефакторинга", "улучшить сообщения об ошибках" — если за ними нет конкретного триггера.
-- Дубли: тебе переданы мои прошлые запуски, открытые и закрытые agent-proposal Issues. Не предлагай ничего семантически близкого к ним. В рамках одной выдачи — 2-3 РАЗНЫХ предложения, не вариации одной идеи. Балансируй category, не делай всё "feature".
-
-ФОРМАТ: title и why — на русском. complexity: small=1-2ч, medium=2-8ч, large=1-2д. category: feature|fix|performance|content|ux.
-Ответь ТОЛЬКО валидным JSON-массивом без markdown-обёртки, без текста до или после:
-[{"title":"...","why":"триггер: <дословный факт из контекста>. Эффект: <измеримо>","files_to_change":["app/api/...","lib/..."],"implementation_steps":["1. ..."],"acceptance_criteria":["..."],"complexity":"small","category":"feature"}]`,
+      content: innovatorSystemPrompt(),
     },
     {
       role: 'user',

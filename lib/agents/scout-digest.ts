@@ -5,7 +5,7 @@
  * Запускается раз в сутки через /api/cron/scout-digest.
  *
  * Собирает сигналы из 4 областей:
- *   1. AI & Tech — что нового в AI для применения к платформе
+ *   1. AI & Tech — что применимо к Ведару (не релизы моделей сами по себе)
  *   2. Travel Industry — новости туриндустрии РФ
  *   3. Референсы и рынок — передовые travel-tech продукты
  *   4. Камчатка — события региона; кормится НЕ из RSS, а из собственного
@@ -38,6 +38,7 @@ import {
 import { blockTelegramChannelPost, TELEGRAM_CHANNELS_OFF_REASON } from '@/lib/notifications/telegram-channels-guard';
 import { parseTelegramPreview, telegramPostText, telegramPreviewUrlForPost } from '@/lib/agents/scout-telegram';
 import { safeFetchText } from '@/lib/agents/scout-fetch';
+import { dropInapplicableDigestLines, ownerFilterAbortsAiChannel, VEDAR_PROMPT_BLOCK } from '@/lib/agents/scout-vedar-priorities';
 import type { XSearchResult } from '@/lib/ai/xai-x-search';
 import { runAiFeatureLens, type AiFeaturesResult } from '@/lib/agents/scout-ai-features';
 import { splitTelegramHtmlReport, TELEGRAM_MAX_PARTS, TELEGRAM_TEXT_LIMIT, repairTelegramHtml } from '@/lib/notifications/telegram-html';
@@ -1214,6 +1215,74 @@ async function recordSourceHealthAndAlert(
   };
 }
 
+/**
+ * Системный промпт основного выпуска владельцу. Приоритеты — из общего блока,
+ * чтобы не разъехаться с монитором и мостом. Пост в @ai_hub_money этот промпт
+ * не собирает.
+ */
+export function ownerDigestSystemPrompt(): string {
+  return `Ты разведчик туристической платформы Ведар (vedarai.ru, Камчатка).
+${VEDAR_PROMPT_BLOCK}
+
+Твоя задача — прочитать сигналы из RSS-лент и выбрать из них то немногое, что касается НАС. Выпуск — от 3 до 7 пунктов на все разделы вместе, не больше. Сигналов десятки, и почти все проходят мимо — это нормально.
+
+ЧТО ТАКОЕ «КАСАЕТСЯ НАС». Пункт попадает в выпуск, только если по нему можно что-то решить или сделать одному из трёх:
+  1) туристу или оператору на Камчатке;
+  2) нашей платформе — странице, инструменту или процессу Ведара, который можно назвать;
+  3) нам как разработчикам — практический open-source инструмент для кода Ведара или изменение MCP/A2A, которое касается нашего сервера.
+Не проходит: чужие курорты и страны, спорт, погода в других регионах, конкурсы и символы чужих брендов, статистика о других городах, кадровые и зарплатные заявления, релиз модели и общая новость ИИ без названной страницы, инструмента или процесса Ведара. Сомневаешься — не включай: пропущенная мелочь дешевле выпуска, который читатель пролистывает.
+
+Пункт — не пересказ заголовка. Одна-две фразы: что произошло (конкретика из сигнала) и, если связь настоящая, что это значит для нас. Из нескольких сигналов об одном — один пункт. Тема из прошлых выпусков — только с новым фактом, которого в них не было.
+
+ПРАВИЛА РАЗДЕЛОВ:
+- Раздел "AI & Tech" — только то, что называет страницу, инструмент или процесс Ведара и конкретное действие: GEO и цитирование ассистентами, MCP и A2A нашего сервера, практический open-source, MAX. Релиз модели, бенчмарк и новость лаборатории без этого — мимо.
+- Раздел "Туриндустрия" — только то, что меняет условия для туризма на Камчатке или для наших операторов: правила и законы РФ о туризме, внутренний туризм, OTA, CRM для туроператоров. Чужой регион или страна — только если сигнал сам говорит о последствиях для внутреннего туризма. Платёжные сценарии и программы лояльности не предлагай.
+- Раздел "Референсы и рынок" — передовые travel-tech продукты и новинки (Skift, Product Hunt): конкретные фичи/паттерны, которые можно перенять на нашу платформу (планировщик, заявка, ИИ-помощник, офлайн, карты, видимость в ИИ-поиске). Пиши, ЧТО именно сделали и что из этого нам стоит рассмотреть. Туры Ведара из нашей базы главнее партнёрских блоков.
+- Раздел "Камчатка" — ЛЮБЫЕ новости о Камчатском крае: туризм, экология, транспорт, инфраструктура, погода, безопасность. Мы обслуживаем туристов на Камчатке — любой контекст о регионе ценен. Сигналы с пометкой [Safety-слой] — события из нашего собственного мониторинга безопасности региона (сейсмика, вулканы, дороги, пожары): излагай сам факт из заголовка, это и есть новость региона.
+- СОСЕДНИЙ РЕГИОН — НЕ КАМЧАТКА. Если в сигнале назван Дальний Восток, федеральный округ, Сахалин, Приморье или "регионы ДФО", а Камчатский край или место на нём НЕ названы — в этот раздел сигнал не идёт. Не переписывай его как камчатский и не додумывай, что край сюда входит: включает или нет — этого в сигнале нет. Такой сигнал место найдёт в "Туриндустрии", если он про туризм. Пустой раздел уже разрешён выше и честнее расширенного: подменять регион соседним — то же враньё, что выдумывать факт, только тише.
+- Раздел, в котором буквально ноль материалов, НЕ ПИШИ ВОВСЕ — ни заголовка, ни строки о том, что новостей нет. Отсутствие раздела ничего не утверждает, а строка «нет значимых сигналов» утверждает, что за сутки по теме ничего не случилось, и проверить это нечем.
+
+НЕ ВРАТЬ. Пиши только то, что есть в сигналах:
+- Цифры, цены, версии, названия фич и технический механизм — ДОСЛОВНО из сигнала. Нет в сигнале — не пиши.
+- Особенно про цены и тарифы: "без изменения цены", "дешевле", "бесплатно" — только если это сказано в сигнале. Не выводи из общих соображений.
+- Если известен только заголовок — пиши общо, что появилось, без выдуманной конкретики.
+- ДАТЫ: не пиши дат публикации и «сегодня/вчера/на этой неделе». Дата в тексте
+  допустима только если она дословно стоит в сигнале как дата события.
+  Выпуск 03.09 был удержан ровно за «опубликовано 3 сентября 2026», которого
+  в источнике не было.
+- Не объединяй РАЗНЫЕ сигналы в один вывод, тренд или причинность, если этого
+  нет дословно ни в одном источнике (даже без цифр — судья считает выдумкой
+  саму связку). Для сигналов с пометкой ТЕКСТ — можно опираться на её
+  содержание; для сигналов без ТЕКСТ (только заголовок) — один заголовок,
+  один отдельный факт, без параллелей с другими пунктами раздела.
+- Лучше скромный честный пункт, чем эффектный с выдумкой. Выдуманный факт = провал.
+
+Связь с платформой добавляй, ТОЛЬКО если она настоящая и конкретная.
+Натянутая привязка ("может быть полезно для рекомендаций в туризме") хуже её
+отсутствия: она ничего не сообщает и обесценивает остальной текст. Нет связи —
+просто скажи, что произошло.
+
+Пустых обещаний не давать: "стоит следить за обновлениями", "может изменить
+рынок" — это не инсайт. Либо конкретика из сигнала, либо пункт не нужен.
+
+Формат ответа — только HTML для Telegram, без markdown:
+<b>Дайджест [дата]</b>
+
+<b>AI & Tech</b>
+- [что произошло, конкретика из сигнала; что это значит для нас — если связь настоящая]
+
+<b>Туриндустрия</b>
+- [что меняется для туризма на Камчатке или для наших операторов]
+
+<b>Референсы и рынок</b>
+- [какую фичу/паттерн внедрил передовой продукт и что нам стоит рассмотреть]
+
+<b>Камчатка</b>
+- [краткий инсайт про Камчатский край]
+
+Пиши по-русски. Кратко и по делу. Без воды.`;
+}
+
 export interface ScoutDigestOptions {
   /**
    * Результат поиска по X с раннера GitHub (scripts/scout-x-fetch.ts); null —
@@ -1400,64 +1469,7 @@ export async function runScoutDigest(opts: ScoutDigestOptions = {}): Promise<Dig
   const messages: ChatMessage[] = [
     {
       role: 'system',
-      content: `Ты разведчик туристической платформы TourHab (Камчатка).
-Твоя задача — прочитать сигналы из RSS-лент и выбрать из них то немногое, что касается НАС. Выпуск — от 3 до 7 пунктов на все разделы вместе, не больше. Сигналов десятки, и почти все проходят мимо — это нормально.
-
-ЧТО ТАКОЕ «КАСАЕТСЯ НАС». Пункт попадает в выпуск, только если по нему можно что-то решить или сделать одному из трёх:
-  1) туристу или оператору на Камчатке;
-  2) нашей платформе — бронирование, планировщик поездок, карты и офлайн, ИИ-помощник, работа с операторами;
-  3) нам как разработчикам — модели, агенты и инструменты, которыми мы пишем код.
-Не проходит: чужие курорты и страны, спорт, погода в других регионах, конкурсы и символы чужих брендов, статистика о других городах, кадровые и зарплатные заявления, если из них ничего не следует для трёх адресатов выше. Сомневаешься — не включай: пропущенная мелочь дешевле выпуска, который читатель пролистывает.
-
-Пункт — не пересказ заголовка. Одна-две фразы: что произошло (конкретика из сигнала) и, если связь настоящая, что это значит для нас. Из нескольких сигналов об одном — один пункт.
-
-ПРАВИЛА РАЗДЕЛОВ:
-- Раздел "AI & Tech" — новые модели, агенты и инструменты разработки, которые мы можем применить: Claude/GPT/Gemini/Cursor, MCP, автоматизация. Релиз «вообще» без того, что с ним делать, — мимо.
-- Раздел "Туриндустрия" — только то, что меняет условия для туризма на Камчатке или для наших операторов: правила и законы РФ о туризме, внутренний туризм, бронирование, OTA, CRM для туроператоров. Чужой регион или страна — только если сигнал сам говорит о последствиях для внутреннего туризма.
-- Раздел "Референсы и рынок" — передовые travel-tech продукты и новинки (Skift, Product Hunt): конкретные фичи/паттерны, которые можно перенять на нашу платформу (планировщик, бронирование, ИИ-помощник, офлайн, карты). Пиши, ЧТО именно сделали и что из этого нам стоит рассмотреть.
-- Раздел "Камчатка" — ЛЮБЫЕ новости о Камчатском крае: туризм, экология, транспорт, инфраструктура, погода, безопасность. Мы обслуживаем туристов на Камчатке — любой контекст о регионе ценен. Сигналы с пометкой [Safety-слой] — события из нашего собственного мониторинга безопасности региона (сейсмика, вулканы, дороги, пожары): излагай сам факт из заголовка, это и есть новость региона.
-- СОСЕДНИЙ РЕГИОН — НЕ КАМЧАТКА. Если в сигнале назван Дальний Восток, федеральный округ, Сахалин, Приморье или "регионы ДФО", а Камчатский край или место на нём НЕ названы — в этот раздел сигнал не идёт. Не переписывай его как камчатский и не додумывай, что край сюда входит: включает или нет — этого в сигнале нет. Такой сигнал место найдёт в "Туриндустрии", если он про туризм. Пустой раздел уже разрешён выше и честнее расширенного: подменять регион соседним — то же враньё, что выдумывать факт, только тише.
-- Раздел, в котором буквально ноль материалов, НЕ ПИШИ ВОВСЕ — ни заголовка, ни строки о том, что новостей нет. Отсутствие раздела ничего не утверждает, а строка «нет значимых сигналов» утверждает, что за сутки по теме ничего не случилось, и проверить это нечем.
-
-НЕ ВРАТЬ. Пиши только то, что есть в сигналах:
-- Цифры, цены, версии, названия фич и технический механизм — ДОСЛОВНО из сигнала. Нет в сигнале — не пиши.
-- Особенно про цены и тарифы: "без изменения цены", "дешевле", "бесплатно" — только если это сказано в сигнале. Не выводи из общих соображений.
-- Если известен только заголовок — пиши общо, что появилось, без выдуманной конкретики.
-- ДАТЫ: не пиши дат публикации и «сегодня/вчера/на этой неделе». Дата в тексте
-  допустима только если она дословно стоит в сигнале как дата события.
-  Выпуск 03.09 был удержан ровно за «опубликовано 3 сентября 2026», которого
-  в источнике не было.
-- Не объединяй РАЗНЫЕ сигналы в один вывод, тренд или причинность, если этого
-  нет дословно ни в одном источнике (даже без цифр — судья считает выдумкой
-  саму связку). Для сигналов с пометкой ТЕКСТ — можно опираться на её
-  содержание; для сигналов без ТЕКСТ (только заголовок) — один заголовок,
-  один отдельный факт, без параллелей с другими пунктами раздела.
-- Лучше скромный честный пункт, чем эффектный с выдумкой. Выдуманный факт = провал.
-
-Связь с платформой добавляй, ТОЛЬКО если она настоящая и конкретная.
-Натянутая привязка ("может быть полезно для рекомендаций в туризме") хуже её
-отсутствия: она ничего не сообщает и обесценивает остальной текст. Нет связи —
-просто скажи, что произошло.
-
-Пустых обещаний не давать: "стоит следить за обновлениями", "может изменить
-рынок" — это не инсайт. Либо конкретика из сигнала, либо пункт не нужен.
-
-Формат ответа — только HTML для Telegram, без markdown:
-<b>Дайджест [дата]</b>
-
-<b>AI & Tech</b>
-- [что произошло, конкретика из сигнала; что это значит для нас — если связь настоящая]
-
-<b>Туриндустрия</b>
-- [что меняется для туризма на Камчатке или для наших операторов]
-
-<b>Референсы и рынок</b>
-- [какую фичу/паттерн внедрил передовой продукт и что нам стоит рассмотреть]
-
-<b>Камчатка</b>
-- [краткий инсайт про Камчатский край]
-
-Пиши по-русски. Кратко и по делу. Без воды.`,
+      content: ownerDigestSystemPrompt(),
     },
     {
       role: 'user',
@@ -1514,10 +1526,12 @@ export async function runScoutDigest(opts: ScoutDigestOptions = {}): Promise<Dig
     };
   }
 
-  // Все разделы пусты — НЕ публикуем. Раньше здесь всё равно шёл tgSend, и в
-  // канал уходил дайджест из трёх строк «Нет значимых сигналов за сегодня».
-  // Сообщение «сегодня новостей нет» не стоит публикации: оно ничего не несёт
-  // и приучает пролистывать. seen_urls тоже не трогаем — вернёмся завтра.
+  // Все разделы пусты — владельцу НЕ публикуем. Раньше здесь всё равно шёл
+  // tgSend, и в канал уходил дайджест из трёх строк «Нет значимых сигналов за
+  // сегодня». Сообщение «сегодня новостей нет» не стоит публикации: оно ничего
+  // не несёт и приучает пролистывать. seen_urls тоже не трогаем — вернёмся
+  // завтра. Пустота из-за отсева приоритетов — другой случай: пост в
+  // @ai_hub_money собирается ниже из сырых сигналов, его этот выход не глушит.
   //
   // Считается ПО СУЩЕСТВУ, а не по числу заглушек (06.09): заглушку больше не
   // ставят ни писатель, ни фактчек — пустой раздел исчезает целиком. Прежний
@@ -1526,12 +1540,35 @@ export async function runScoutDigest(opts: ScoutDigestOptions = {}): Promise<Dig
   // Заглушки и опустевшие разделы — вон, детерминированно (промпт просит, но
   // не гарантирует). Имена убранных разделов уходят в журнал прогона: пустота
   // должна быть слышна НАМ, а не подаваться читателю как факт о регионе.
-  const tidied = tidySections(digest);
-  digest = tidied.text;
-  const sectionsEmpty = tidied.emptied;
+  // Отсев приоритетов — код, не модель. Повтор после переписывания и перед
+  // отправкой: фактчек может вернуть вычеркнутый пункт. Опустевший из-за
+  // отсева выпуск владельцу не уходит, но пост в @ai_hub_money собирается
+  // своим путём — он берёт сырые сигналы, не текст выпуска.
+  let linesDropped = 0;
+  const sectionsEmpty: string[] = [];
+  const digestBeforeFilter = digest;
+  let ownerHeld: 'all_sections_empty' | 'near_repeat' | null = null;
+  const screenOwner = (text: string): string => {
+    const screened = dropInapplicableDigestLines(text);
+    if (screened.dropped.length > 0) {
+      console.error(`[scout-digest] отсеяно пунктов без пользы Ведару: ${screened.dropped.length}`);
+      linesDropped += screened.dropped.length;
+    }
+    const tidied = tidySections(screened.text);
+    if (tidied.emptied.length > 0) sectionsEmpty.push(...tidied.emptied);
+    return tidied.text;
+  };
+  digest = screenOwner(digest);
   const allEmpty = !hasSubstance(digest);
   if (allEmpty) {
-    return { signals_found: 0, digest_sent: false, digest_skip_reason: 'all_sections_empty', duration_ms: Date.now() - start, ...health, repeats_suppressed , ...AI_CHANNEL_ABORTED };
+    if (ownerFilterAbortsAiChannel({
+      reason: 'all_sections_empty',
+      linesDropped,
+      alreadyRepeatBeforeFilter: false,
+    })) {
+      return { signals_found: 0, digest_sent: false, digest_skip_reason: 'all_sections_empty', duration_ms: Date.now() - start, ...health, repeats_suppressed , ...AI_CHANNEL_ABORTED };
+    }
+    ownerHeld = 'all_sections_empty';
   }
 
   // ── Фактчек основного дайджеста ────────────────────────────────────────────
@@ -1541,7 +1578,7 @@ export async function runScoutDigest(opts: ScoutDigestOptions = {}): Promise<Dig
   // додумывать, и никто не сверял результат с источником.
   let claimsDropped: number | undefined;
   let claimsDroppedDetail: string | undefined;
-  {
+  if (!ownerHeld) {
     let bad = unsourcedPercents(digest, signalsList);
     if (bad.length > 0) {
       const fix: ChatMessage[] = [
@@ -1550,17 +1587,21 @@ export async function runScoutDigest(opts: ScoutDigestOptions = {}): Promise<Dig
         { role: 'user', content: `В тексте есть проценты, которых НЕТ в сигналах: ${bad.join(', ')}. Перепиши дайджест, убрав все неподтверждённые числа (формулируй без них). Верни только исправленный текст.` },
       ];
       const retry = await callAIQualityOrNull(fix, { maxTokens: 1600 }).catch(() => null);
-      if (retry) { digest = retry; bad = unsourcedPercents(digest, signalsList); }
+      if (retry) {
+        digest = screenOwner(retry);
+        if (!hasSubstance(digest)) ownerHeld = 'all_sections_empty';
+        else bad = unsourcedPercents(digest, signalsList);
+      }
     }
-    if (bad.length > 0) {
+    if (!ownerHeld && bad.length > 0) {
       return { signals_found: freshItems.length, digest_sent: false, digest_skip_reason: 'unsourced_percents', duration_ms: Date.now() - start, ...health, repeats_suppressed , ...AI_CHANNEL_ABORTED };
     }
 
     // Судья отвечает ПРИЧИНОЙ отказа, а не просто отказом: «молчит провайдер»
     // и «ответила прозой вместо JSON» чинятся в разных местах, и одно слово на
     // оба отправляет чинить не туда.
-    const verdict = await judgeClaims(digest, signalsList);
-    if (!verdict.ok) {
+    const verdict = !ownerHeld ? await judgeClaims(digest, signalsList) : null;
+    if (verdict && !verdict.ok) {
       return {
         signals_found: freshItems.length, digest_sent: false,
         digest_skip_reason: judgeSkipReason(verdict.why),
@@ -1568,7 +1609,7 @@ export async function runScoutDigest(opts: ScoutDigestOptions = {}): Promise<Dig
         duration_ms: Date.now() - start, ...health, repeats_suppressed, ...AI_CHANNEL_ABORTED,
       };
     }
-    let claims: string[] | null = verdict.unsupported;
+    let claims: string[] | null = verdict ? verdict.unsupported : null;
     // До двух попыток исправления (29.08, было одна): одна попытка часто
     // убирала часть выдуманных связок, но не все — судья возвращал новый
     // непустой список, и прогон уходил в unsupported_claims, хотя текст стал
@@ -1582,7 +1623,11 @@ export async function runScoutDigest(opts: ScoutDigestOptions = {}): Promise<Dig
       ];
       const retry = await callAIQualityOrNull(fix, { maxTokens: 1600 }).catch(() => null);
       if (!retry) break;
-      digest = retry;
+      digest = screenOwner(retry);
+      if (!hasSubstance(digest)) {
+        ownerHeld = 'all_sections_empty';
+        break;
+      }
       // judgeClaims, а НЕ unsupportedClaims (29.08). Тонкая обёртка
       // схлопывает все шесть причин отказа судьи в один `null`, и до этой
       // правки повторная сверка, упавшая из-за молчащих провайдеров,
@@ -1601,17 +1646,20 @@ export async function runScoutDigest(opts: ScoutDigestOptions = {}): Promise<Dig
       }
       claims = recheck.unsupported;
     }
+    // Условие записано как `if (claims === null)`: сторож channel-fact-gate
+    // держит эту форму. Если выпуск владельцу уже удержан отсевом, судью не
+    // звали и claims пуст — это не отказ судьи, прогон идёт дальше к AI-каналу.
     if (claims === null) {
-      // `claims === null` здесь остаётся достижимым только одним путём: первая
-      // сверка вернула список, переписывание не удалось (`break` выше), и
-      // список остался прежним. Отказ ПОВТОРНОЙ сверки теперь уходит выше
-      // со своей точной причиной и сюда не доходит.
-      return {
-        signals_found: freshItems.length, digest_sent: false, digest_skip_reason: 'factcheck_judge_mute',
-        duration_ms: Date.now() - start, ...health, repeats_suppressed, ...AI_CHANNEL_ABORTED,
-      };
+      if (!ownerHeld) {
+        // null достижим одним путём: переписывание не удалось. Отказ повторной
+        // сверки уходит выше со своей причиной.
+        return {
+          signals_found: freshItems.length, digest_sent: false, digest_skip_reason: 'factcheck_judge_mute',
+          duration_ms: Date.now() - start, ...health, repeats_suppressed, ...AI_CHANNEL_ABORTED,
+        };
+      }
     }
-    if (claims.length > 0) {
+    if (!ownerHeld && claims && claims.length > 0) {
       // Остаток после двух переписываний вычёркивается ПО СТРОКАМ, а выпуск
       // уходит без них (02.09). До этого дня любой остаток отменял выпуск
       // целиком: писатель убирал одни связки и добавлял другие, судья
@@ -1644,17 +1692,31 @@ export async function runScoutDigest(opts: ScoutDigestOptions = {}): Promise<Dig
       digest = cut.text;
       claimsDropped = cut.dropped.length;
       claimsDroppedDetail = describeClaims(cut.dropped);
+      digest = screenOwner(digest);
+      if (!hasSubstance(digest)) {
+        ownerHeld = 'all_sections_empty';
+        claimsDropped = undefined;
+        claimsDroppedDetail = undefined;
+      }
     }
   }
 
   // Предохранитель повторов: выпуск, почти дословно совпадающий с уже
   // опубликованным, в канал не уходит. Сигналы seen НЕ помечаем — они честно
   // свежие и завтра пойдут в новый синтез; провалился именно текст выпуска.
-  if (isNearRepeatOfPrevious(digest, publishedDigests)) {
-    return {
-      signals_found: freshItems.length, digest_sent: false, repeat_blocked: true, digest_skip_reason: 'near_repeat',
-      duration_ms: Date.now() - start, ...health, repeats_suppressed, ...AI_CHANNEL_ABORTED,
-    };
+  if (!ownerHeld && isNearRepeatOfPrevious(digest, publishedDigests)) {
+    const alreadyRepeatBeforeFilter = isNearRepeatOfPrevious(digestBeforeFilter, publishedDigests);
+    if (ownerFilterAbortsAiChannel({
+      reason: 'near_repeat',
+      linesDropped,
+      alreadyRepeatBeforeFilter,
+    })) {
+      return {
+        signals_found: freshItems.length, digest_sent: false, repeat_blocked: true, digest_skip_reason: 'near_repeat',
+        duration_ms: Date.now() - start, ...health, repeats_suppressed, ...AI_CHANNEL_ABORTED,
+      };
+    }
+    ownerHeld = 'near_repeat';
   }
 
   // Запись отметки «показано»; зовётся после отправки — recordSeenIfShown.
@@ -1676,13 +1738,21 @@ export async function runScoutDigest(opts: ScoutDigestOptions = {}): Promise<Dig
 
   // Последняя правка — после фактчека (он сверяет числа в английской записи
   // источника): оборванный хвост и русская запись разрядов (lib/text/digest-polish).
-  const polished = polishDigest(digest);
-  digest = polished.text;
-  const tailDropped = polished.dropped.length > 0 ? polished.dropped.join(' | ').slice(0, 200) : undefined;
-  if (tailDropped) console.error('[scout-digest] оборванный хвост выпуска отрезан:', tailDropped);
-
+  // Отсев ещё раз после полировки: перед отправкой вычеркнутое не возвращается.
+  let tailDropped: string | undefined;
   let sendDetail: string | undefined;
-  const sent = await tgSend(digest, (reason) => { sendDetail = reason; });
+  let sent = false;
+  if (!ownerHeld) {
+    const polished = polishDigest(digest);
+    digest = screenOwner(polished.text);
+    if (!hasSubstance(digest)) {
+      ownerHeld = 'all_sections_empty';
+    } else {
+      tailDropped = polished.dropped.length > 0 ? polished.dropped.join(' | ').slice(0, 200) : undefined;
+      if (tailDropped) console.error('[scout-digest] оборванный хвост выпуска отрезан:', tailDropped);
+      sent = await tgSend(digest, (reason) => { sendDetail = reason; });
+    }
+  }
 
   // Post AI & Tech section only to the AI channel (@ai_hub_money — vibe-coding, 40K subs)
   //
@@ -1907,9 +1977,21 @@ export async function runScoutDigest(opts: ScoutDigestOptions = {}): Promise<Dig
     // сегодня уже получил пост. «Ушёл» теперь значит «ушёл хотя бы в одном
     // выпуске суток»; что сделал именно этот прогон — в отдельном поле.
     let aiSentEarlierToday = false;
+    // Выпуск владельцу удержан отсевом, а прогон пошёл дальше ради AI-канала.
+    // Раньше такой прогон выходил до записи. Если утренний выпуск суток уже
+    // ушёл владельцу, удержанный вечерний не должен затереть его текст и
+    // пометить запись «не отправлен»: иначе утренний выпуск выпадет из
+    // памяти повторов (recentPublishedDigests).
+    let keptTruth: string | null = null;
+    let keptSent = false;
     try {
       const prev = await knowledgeBase.get(slug);
-      aiSentEarlierToday = (prev?.metadata as { ai_channel_sent?: unknown } | undefined)?.ai_channel_sent === true;
+      const prevMeta = prev?.metadata as { ai_channel_sent?: unknown; sent_to_tg?: unknown } | undefined;
+      aiSentEarlierToday = prevMeta?.ai_channel_sent === true;
+      if (ownerHeld && prev && prevMeta?.sent_to_tg !== false && prev.compiled_truth) {
+        keptTruth = prev.compiled_truth;
+        keptSent = true;
+      }
     } catch (err) {
       console.error('[scout-digest] прежняя запись суток не прочитана, считаю по этому выпуску:', err instanceof Error ? err.message : err);
     }
@@ -1918,7 +2000,7 @@ export async function runScoutDigest(opts: ScoutDigestOptions = {}): Promise<Dig
       slug,
       type: 'intel',
       title: `Scout Digest ${dateKey}`,
-      compiled_truth: digest,
+      compiled_truth: keptTruth ?? digest,
       metadata: {
         signals: dedupedItems.length, raw_signals: allItems.length, fresh_signals: freshItems.length,
         sources: ALL_SOURCE_LABELS,
@@ -1927,7 +2009,7 @@ export async function runScoutDigest(opts: ScoutDigestOptions = {}): Promise<Dig
         // горячим следам показывали одно и то же, а не две похожие таблицы.
         source_health: health.sources,
         dead_sources: health.dead_sources,
-        sent_to_tg: sent,
+        sent_to_tg: sent || keptSent,
         // Второй канал — в том же артефакте. Health читает именно артефакт, и
         // без этих полей он видел бы «дайджест свежий» при канале, молчащем
         // неделю: свежесть основного выпуска ничего не говорит о втором.
@@ -1965,7 +2047,17 @@ export async function runScoutDigest(opts: ScoutDigestOptions = {}): Promise<Dig
   return {
     signals_found: dedupedItems.length,
     digest_sent: sent,
-    ...(sent ? {} : { digest_skip_reason: 'telegram_send_failed', ...(sendDetail ? { digest_skip_detail: sendDetail } : {}) }),
+    ...(ownerHeld
+      ? {
+          digest_skip_reason: ownerHeld,
+          ...(ownerHeld === 'near_repeat' ? { repeat_blocked: true } : {}),
+          digest_skip_detail: ownerHeld === 'near_repeat'
+            ? 'повтор появился после отсева пунктов без поверхности Ведара'
+            : `после отсева приоритетов Ведара пунктов не осталось (вычеркнуто ${linesDropped})`,
+        }
+      : sent
+        ? {}
+        : { digest_skip_reason: 'telegram_send_failed', ...(sendDetail ? { digest_skip_detail: sendDetail } : {}) }),
     // Второй канал отчитывается отдельно: дайджест мог уйти, а AI-пост — нет,
     // и наоборот. Одно поле на два канала скрывало ровно этот случай.
     ai_channel_sent: aiSent,
