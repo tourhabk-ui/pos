@@ -13,7 +13,7 @@
  * телефон уходит ему.
  */
 
-import { useState, type FormEvent, useEffect } from 'react';
+import { useRef, useState, type FormEvent, useEffect } from 'react';
 import { SubmitButton } from '@/components/ui/SubmitButton';
 import { waitDoneBeat } from '@/lib/ui/motion-pref';
 import { Send, CheckCircle2, AlertCircle } from 'lucide-react';
@@ -22,6 +22,8 @@ import { formatRub } from '@/lib/transfers/charter-format';
 import { RequestChatLinks } from '@/components/requests/RequestChatLinks';
 import { goToLeadLogin, takeLeadDraft } from '@/lib/leads/lead-draft';
 import { LeadLoginHint } from '@/components/leads/LeadLoginHint';
+import { RENTAL_REQUEST_FORM_TOOL, toolParam } from '@/lib/webmcp/form-attrs';
+import { useWebMcpFormSync } from '@/hooks/use-webmcp-form-sync';
 
 interface OfferChoice {
   title: string;
@@ -77,6 +79,9 @@ export function rentalMissing(f: {
   return missing;
 }
 
+/** Поля, которые агент WebMCP может заполнить: по `name`, без галочки согласия. */
+const WEBMCP_FIELDS = ['car', 'date_from', 'date_to', 'name', 'phone', 'comment'] as const;
+
 export function RentalRequestForm({ companySlug, companyName, offers, initialOffer }: Props) {
   const titles = offers.map((o) => o.title);
   const [car, setCar] = useState(initialOffer && titles.includes(initialOffer) ? initialOffer : titles[0] ?? '');
@@ -101,6 +106,18 @@ export function RentalRequestForm({ companySlug, companyName, offers, initialOff
   // Сервер записал заявку: кнопка показывает галочку перед экраном «принята».
   const [sentOk, setSentOk] = useState(false);
   const [outcome, setOutcome] = useState<Outcome>({ kind: 'idle' });
+
+  // WebMCP (lib/webmcp/form-attrs): агент в браузере заполняет поля, согласие и
+  // отправка — за человеком. Что он вписал, перечитывается в состояние.
+  const formRef = useRef<HTMLFormElement>(null);
+  useWebMcpFormSync(formRef, WEBMCP_FIELDS, (v) => {
+    if (v.car && titles.includes(v.car)) setCar(v.car);
+    if (v.date_from) setDateFrom(v.date_from);
+    if (v.date_to) setDateTo(v.date_to);
+    if (v.name) setName(v.name);
+    if (v.phone) setPhone(v.phone);
+    if (v.comment) setComment(v.comment);
+  });
 
   // «Заказать» у другой строки прайса на той же странице: меняется только
   // машина — введённые даты, имя и телефон остаются.
@@ -204,11 +221,13 @@ export function RentalRequestForm({ companySlug, companyName, offers, initialOff
   const ready = missing.length === 0 && !submitting;
 
   return (
-    <form onSubmit={submit} className="space-y-4" noValidate aria-label={`Заявка на машину: ${companyName}`}>
+    <form ref={formRef} onSubmit={submit} className="space-y-4" noValidate aria-label={`Заявка на машину: ${companyName}`} {...RENTAL_REQUEST_FORM_TOOL}>
       <div>
         <label htmlFor="rental-car" className="ds-label">Машина</label>
         <select
           id="rental-car"
+          name="car"
+          {...toolParam('Машина из прайса компании')}
           className="ds-input w-full"
           value={car}
           onChange={(e) => setCar(e.target.value)}
@@ -225,12 +244,12 @@ export function RentalRequestForm({ companySlug, companyName, offers, initialOff
       <div className="grid grid-cols-2 gap-3">
         <div>
           <label htmlFor="rental-date-from" className="ds-label">Начало</label>
-          <input id="rental-date-from" type="date" min={today} className="ds-input w-full" value={dateFrom}
+          <input id="rental-date-from" name="date_from" {...toolParam('Дата начала проката')} type="date" min={today} className="ds-input w-full" value={dateFrom}
             onChange={(e) => setDateFrom(e.target.value)} required aria-invalid={invalid('date_from') || undefined} />
         </div>
         <div>
           <label htmlFor="rental-date-to" className="ds-label">Возврат</label>
-          <input id="rental-date-to" type="date" min={dateFrom || today} className="ds-input w-full" value={dateTo}
+          <input id="rental-date-to" name="date_to" {...toolParam('Дата возврата машины')} type="date" min={dateFrom || today} className="ds-input w-full" value={dateTo}
             onChange={(e) => setDateTo(e.target.value)} required aria-invalid={invalid('date_to') || undefined} />
         </div>
       </div>
@@ -238,12 +257,12 @@ export function RentalRequestForm({ companySlug, companyName, offers, initialOff
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-3">
         <div>
           <label htmlFor="rental-name" className="ds-label">Имя и фамилия</label>
-          <input id="rental-name" type="text" autoComplete="name" className="ds-input w-full" value={name}
+          <input id="rental-name" name="name" {...toolParam('Имя и фамилия человека, оставляющего заявку')} type="text" autoComplete="name" className="ds-input w-full" value={name}
             onChange={(e) => setName(e.target.value)} maxLength={120} required aria-invalid={invalid('name') || undefined} />
         </div>
         <div>
           <label htmlFor="rental-phone" className="ds-label">Телефон</label>
-          <input id="rental-phone" type="tel" inputMode="tel" autoComplete="tel" placeholder="+7" className="ds-input w-full"
+          <input id="rental-phone" name="phone" {...toolParam('Телефон для связи, например +7 900 000 00 00')} type="tel" inputMode="tel" autoComplete="tel" placeholder="+7" className="ds-input w-full"
             value={phone} onChange={(e) => setPhone(e.target.value)} maxLength={30} required
             aria-invalid={invalid('phone') || undefined} />
         </div>
@@ -251,7 +270,7 @@ export function RentalRequestForm({ companySlug, companyName, offers, initialOff
 
       <div>
         <label htmlFor="rental-comment" className="ds-label">Пожелания</label>
-        <textarea id="rental-comment" className="ds-input w-full min-h-20" value={comment}
+        <textarea id="rental-comment" name="comment" {...toolParam('Пожелания: куда поедете, где забрать машину, необязательно')} className="ds-input w-full min-h-20" value={comment}
           onChange={(e) => setComment(e.target.value)} maxLength={1000}
           placeholder="Куда поедете, нужен ли водитель, где удобно забрать машину" />
       </div>

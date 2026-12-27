@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { Backpack } from 'lucide-react';
@@ -9,6 +9,8 @@ import { calcRentalDays, calcGearPrice } from '@/lib/gear/pricing';
 import { GEAR_PENDING_HOLD_HOURS } from '@/lib/gear/availability';
 import { kamchatkaDate, shiftDate } from '@/lib/analytics/kamchatka-day';
 import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
+import { GEAR_REQUEST_FORM_TOOL, toolParam } from '@/lib/webmcp/form-attrs';
+import { useWebMcpFormSync } from '@/hooks/use-webmcp-form-sync';
 
 interface GearItem {
   id: string;
@@ -54,6 +56,12 @@ interface BookingForm {
 }
 
 /**
+ * Поля, которые агент WebMCP может заполнить: по `name`. Галочки согласия и
+ * страховки среди них нет: согласие и платный выбор — за человеком.
+ */
+const WEBMCP_FIELDS = ['name', 'email', 'phone', 'start_date', 'end_date', 'quantity', 'comments'] as const;
+
+/**
  * Заявка на аренду — ПОД ВХОДОМ (аудит 15.10, находка A13, вариант «а»):
  * гость, отправивший форму, видит ссылку на вход, как в форме брони жилья, а
  * не немой отказ. Имя, телефон и почта уходят прокату, поэтому галочка
@@ -79,6 +87,23 @@ export function GearBookingForm({ gear, onBookingComplete, onCancel }: GearBooki
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [pdConsent, setPdConsent] = useState(false);
   const [loginNeeded, setLoginNeeded] = useState(false);
+
+  // WebMCP (lib/webmcp/form-attrs): агент в браузере заполняет поля, согласие и
+  // отправка — за человеком. Что он вписал, перечитывается в состояние.
+  const formRef = useRef<HTMLFormElement>(null);
+  useWebMcpFormSync(formRef, WEBMCP_FIELDS, (v) => {
+    setForm(prev => ({
+      ...prev,
+      name: v.name ?? prev.name,
+      email: v.email ?? prev.email,
+      phone: v.phone ?? prev.phone,
+      startDate: v.start_date ?? prev.startDate,
+      endDate: v.end_date ?? prev.endDate,
+      quantity: v.quantity ? parseInt(v.quantity) || 1 : prev.quantity,
+      comments: v.comments ?? prev.comments,
+    }));
+    setErrors({});
+  });
 
   // Цена — тем же модулем, что и сервер (lib/gear/pricing): показанное на
   // кнопке и записанное в заявку обязаны совпадать до копейки. Прежний
@@ -251,11 +276,13 @@ export function GearBookingForm({ gear, onBookingComplete, onCancel }: GearBooki
         <div>
           <h3 className="text-xl font-bold mb-4">Параметры аренды</h3>
 
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form ref={formRef} onSubmit={handleSubmit} className="space-y-4" {...GEAR_REQUEST_FORM_TOOL}>
             <div>
               <label htmlFor="gear-booking-name" className="block text-sm font-medium mb-2">Имя *</label>
               <input
                 id="gear-booking-name"
+                name="name"
+                {...toolParam('Имя человека, оставляющего заявку')}
                 value={form.name}
                 onChange={(e) => updateForm('name', e.target.value)}
                 className={`w-full px-4 py-3 bg-[var(--bg-card)] border rounded-lg text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] ${
@@ -270,6 +297,8 @@ export function GearBookingForm({ gear, onBookingComplete, onCancel }: GearBooki
               <label htmlFor="gear-booking-email" className="block text-sm font-medium mb-2">Email *</label>
               <input
                 id="gear-booking-email"
+                name="email"
+                {...toolParam('Почта для связи с прокатом')}
                 value={form.email}
                 onChange={(e) => updateForm('email', e.target.value)}
                 className={`w-full px-4 py-3 bg-[var(--bg-card)] border rounded-lg text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] ${
@@ -284,6 +313,8 @@ export function GearBookingForm({ gear, onBookingComplete, onCancel }: GearBooki
               <label htmlFor="gear-booking-phone" className="block text-sm font-medium mb-2">Телефон *</label>
               <input
                 id="gear-booking-phone"
+                name="phone"
+                {...toolParam('Телефон для связи с прокатом, например +7 900 000 00 00')}
                 value={form.phone}
                 onChange={(e) => updateForm('phone', e.target.value)}
                 className={`w-full px-4 py-3 bg-[var(--bg-card)] border rounded-lg text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] ${
@@ -299,6 +330,8 @@ export function GearBookingForm({ gear, onBookingComplete, onCancel }: GearBooki
                 <label htmlFor="gear-booking-start-date" className="block text-sm font-medium mb-2">Дата начала *</label>
                 <input
                   id="gear-booking-start-date"
+                  name="start_date"
+                  {...toolParam('Дата начала аренды, ГГГГ-ММ-ДД')}
                   value={form.startDate}
                   onChange={(e) => updateForm('startDate', e.target.value)}
                   min={today}
@@ -313,6 +346,8 @@ export function GearBookingForm({ gear, onBookingComplete, onCancel }: GearBooki
                 <label htmlFor="gear-booking-end-date" className="block text-sm font-medium mb-2">Дата окончания *</label>
                 <input
                   id="gear-booking-end-date"
+                  name="end_date"
+                  {...toolParam('Дата окончания аренды, ГГГГ-ММ-ДД, позже начала')}
                   value={form.endDate}
                   onChange={(e) => updateForm('endDate', e.target.value)}
                   min={form.startDate}
@@ -328,6 +363,8 @@ export function GearBookingForm({ gear, onBookingComplete, onCancel }: GearBooki
               <label htmlFor="gear-quantity" className="block text-sm font-medium mb-2">Количество *</label>
               <input
                 id="gear-quantity"
+                name="quantity"
+                {...toolParam('Сколько единиц снаряжения, не больше доступного')}
                 min="1"
                 max={gear.availableQuantity}
                 value={form.quantity}
@@ -362,6 +399,8 @@ export function GearBookingForm({ gear, onBookingComplete, onCancel }: GearBooki
               <label htmlFor="gear-comments" className="block text-sm font-medium mb-2">Комментарии</label>
               <textarea
                 id="gear-comments"
+                name="comments"
+                {...toolParam('Комментарий прокату, необязательно')}
                 value={form.comments}
                 onChange={(e) => updateForm('comments', e.target.value)}
                 className="w-full px-4 py-3 bg-[var(--bg-card)] border border-[var(--border)] rounded-lg text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] resize-none"

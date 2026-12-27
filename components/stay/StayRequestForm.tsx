@@ -27,6 +27,8 @@ import { RequestChatLinks } from '@/components/requests/RequestChatLinks';
 import { BUSY_HORIZON_DAYS, busyWithin, groupRanges, guestBusyText, rangeWords, shiftYmd } from '@/lib/stay/busy-dates';
 import { goToLeadLogin, takeLeadDraft } from '@/lib/leads/lead-draft';
 import { LeadLoginHint } from '@/components/leads/LeadLoginHint';
+import { STAY_REQUEST_FORM_TOOL, toolParam } from '@/lib/webmcp/form-attrs';
+import { useWebMcpFormSync } from '@/hooks/use-webmcp-form-sync';
 
 type Delivered = 'owner' | 'platform' | 'none';
 
@@ -45,6 +47,9 @@ function plusDays(ymd: string, days: number): string {
   const t = Date.parse(`${ymd}T00:00:00Z`) + days * 86_400_000;
   return new Date(t).toISOString().slice(0, 10);
 }
+
+/** Поля, которые агент WebMCP может заполнить: по `name`, без галочки согласия. */
+const WEBMCP_FIELDS = ['check_in', 'check_out', 'guests', 'name', 'phone', 'comment'] as const;
 
 export function StayRequestForm({ accommodationId, phoneLabel, ownerOnMax }: {
   accommodationId: string;
@@ -117,6 +122,21 @@ export function StayRequestForm({ accommodationId, phoneLabel, ownerOnMax }: {
       .catch(() => { if (alive) setBusy(null); });
     return () => { alive = false; };
   }, [accommodationId, today]);
+
+  // WebMCP (lib/webmcp/form-attrs): агент в браузере заполняет поля, согласие и
+  // отправка — за человеком. Что он вписал, перечитывается в состояние.
+  const formRef = useRef<HTMLFormElement>(null);
+  useWebMcpFormSync(formRef, WEBMCP_FIELDS, (v) => {
+    const from = v.check_in ?? checkIn;
+    const to = v.check_out ?? checkOut;
+    setCheckIn(from);
+    // То же правило, что у выбора заезда руками: выезд не раньше следующего дня.
+    setCheckOut(to <= from ? plusDays(from, 1) : to);
+    if (v.guests) setGuests(v.guests);
+    if (v.name) setName(v.name);
+    if (v.phone) setPhone(v.phone);
+    if (v.comment) setComment(v.comment);
+  });
 
   const busyRanges = busy ? groupRanges(busy) : [];
   const chosenBusy = busy && checkOut > checkIn ? busyWithin(busy, checkIn, checkOut) : [];
@@ -194,7 +214,7 @@ export function StayRequestForm({ accommodationId, phoneLabel, ownerOnMax }: {
   }
 
   return (
-    <form onSubmit={submit} onFocusCapture={markStart} onChangeCapture={markStart} className="space-y-3">
+    <form ref={formRef} onSubmit={submit} onFocusCapture={markStart} onChangeCapture={markStart} className="space-y-3" {...STAY_REQUEST_FORM_TOOL}>
       <div>
         <p className="text-sm font-semibold text-[var(--text-primary)]">Заявка владельцу</p>
         {/* Владелец 10.10, вопрос гостя «где MAX?»: кнопки по номеру в MAX не
@@ -218,35 +238,35 @@ export function StayRequestForm({ accommodationId, phoneLabel, ownerOnMax }: {
       <div className="grid grid-cols-2 gap-3">
         <label className="block">
           <span className="ds-label">Заезд</span>
-          <input type="date" name="check_in" required min={today} value={checkIn}
+          <input type="date" name="check_in" {...toolParam('Дата заезда')} required min={today} value={checkIn}
                  onChange={e => { setCheckIn(e.target.value); if (checkOut <= e.target.value) setCheckOut(plusDays(e.target.value, 1)); }}
                  className="ds-input w-full" />
         </label>
         <label className="block">
           <span className="ds-label">Выезд</span>
-          <input type="date" name="check_out" required min={plusDays(checkIn, 1)} value={checkOut}
+          <input type="date" name="check_out" {...toolParam('Дата выезда, позже даты заезда')} required min={plusDays(checkIn, 1)} value={checkOut}
                  onChange={e => setCheckOut(e.target.value)} className="ds-input w-full" />
         </label>
       </div>
       <label className="block">
         <span className="ds-label">Сколько человек</span>
-        <input type="number" name="guests" inputMode="numeric" required min={1} max={50} value={guests}
+        <input type="number" name="guests" {...toolParam('Сколько человек будет жить')} inputMode="numeric" required min={1} max={50} value={guests}
                onChange={e => setGuests(e.target.value)} className="ds-input w-full" />
       </label>
       <label className="block">
         <span className="ds-label">Имя</span>
-        <input type="text" name="name" required minLength={2} maxLength={120} autoComplete="name" value={name}
+        <input type="text" name="name" {...toolParam('Имя человека, оставляющего заявку')} required minLength={2} maxLength={120} autoComplete="name" value={name}
                onChange={e => setName(e.target.value)} className="ds-input w-full" />
       </label>
       <label className="block">
         <span className="ds-label">Телефон</span>
-        <input type="tel" name="phone" required minLength={10} maxLength={20} autoComplete="tel" inputMode="tel"
+        <input type="tel" name="phone" {...toolParam('Телефон для связи с хозяином, например +7 900 000 00 00')} required minLength={10} maxLength={20} autoComplete="tel" inputMode="tel"
                placeholder="+7 900 000-00-00" value={phone}
                onChange={e => setPhone(e.target.value)} className="ds-input w-full" />
       </label>
       <label className="block">
         <span className="ds-label">Комментарий (необязательно)</span>
-        <textarea name="comment" maxLength={1000} rows={2} value={comment}
+        <textarea name="comment" {...toolParam('Комментарий хозяину, необязательно')} maxLength={1000} rows={2} value={comment}
                   onChange={e => setComment(e.target.value)} className="ds-input w-full" />
       </label>
       <PdConsentCheckbox id="stay-request-consent" purpose="stay" checked={pdConsent} onChange={setPdConsent} />

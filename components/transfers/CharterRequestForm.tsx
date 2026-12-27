@@ -14,7 +14,7 @@
  * нет. Согласие — текстом «передачу перевозчику»: телефон уходит ему.
  */
 
-import { useEffect, useState, type FormEvent } from 'react';
+import { useRef, useEffect, useState, type FormEvent } from 'react';
 import { SubmitButton } from '@/components/ui/SubmitButton';
 import { waitDoneBeat } from '@/lib/ui/motion-pref';
 import { Send, CheckCircle2, AlertCircle } from 'lucide-react';
@@ -23,9 +23,18 @@ import { formatRub, rateOnScreenOf, type CharterRate } from '@/lib/transfers/cha
 import { RequestChatLinks } from '@/components/requests/RequestChatLinks';
 import { goToLeadLogin, takeLeadDraft } from '@/lib/leads/lead-draft';
 import { LeadLoginHint } from '@/components/leads/LeadLoginHint';
+import { CHARTER_REQUEST_FORM_TOOL, toolParam } from '@/lib/webmcp/form-attrs';
+import { useWebMcpFormSync } from '@/hooks/use-webmcp-form-sync';
 
 /** Своё направление вместо строки прайса. */
 const OTHER = '__other__';
+
+/**
+ * Поля, которые агент WebMCP может заполнить: по `name`, без галочки согласия.
+ * `destination` — строка прайса, а у перевозчика без направлений — свободный
+ * текст; `destination_other` появляется после выбора «Другое направление».
+ */
+const WEBMCP_FIELDS = ['destination', 'destination_other', 'date', 'date_to', 'passengers', 'name', 'phone', 'comment'] as const;
 
 interface Props {
   carrierSlug: string;
@@ -131,6 +140,23 @@ export function CharterRequestForm({ carrierSlug, carrierName, destinations, ini
     }
   }
 
+  // WebMCP (lib/webmcp/form-attrs): агент в браузере заполняет поля, согласие и
+  // отправка — за человеком. Что он вписал, перечитывается в состояние.
+  const formRef = useRef<HTMLFormElement>(null);
+  useWebMcpFormSync(formRef, WEBMCP_FIELDS, (v) => {
+    if (v.destination) {
+      if (destinations.length === 0) setCustom(v.destination);
+      else if (v.destination === OTHER || destinations.includes(v.destination)) setPick(v.destination);
+    }
+    if (v.destination_other) setCustom(v.destination_other);
+    if (v.date) setDateFrom(v.date);
+    if (v.date_to) setDateTo(v.date_to);
+    if (v.passengers) setPassengers(v.passengers);
+    if (v.name) setName(v.name);
+    if (v.phone) setPhone(v.phone);
+    if (v.comment) setComment(v.comment);
+  });
+
   const destination = pick === OTHER ? custom.trim() : pick;
 
   async function submit(e: FormEvent) {
@@ -225,12 +251,14 @@ export function CharterRequestForm({ carrierSlug, carrierName, destinations, ini
   const ready = missing.length === 0 && !submitting;
 
   return (
-    <form onSubmit={submit} className="space-y-4" noValidate aria-label={`Заявка на машину: ${carrierName}`}>
+    <form ref={formRef} onSubmit={submit} className="space-y-4" noValidate aria-label={`Заявка на машину: ${carrierName}`} {...CHARTER_REQUEST_FORM_TOOL}>
       <div>
         <label htmlFor="charter-destination" className="ds-label">Куда</label>
         {destinations.length > 0 && (
           <select
             id="charter-destination"
+            name="destination"
+            {...toolParam('Направление из прайса; нет нужного — «Другое направление», после выбора появится поле для своего')}
             className="ds-input w-full"
             value={pick}
             onChange={(e) => setPick(e.target.value)}
@@ -243,6 +271,8 @@ export function CharterRequestForm({ carrierSlug, carrierName, destinations, ini
         {pick === OTHER && (
           <input
             id={destinations.length > 0 ? 'charter-destination-other' : 'charter-destination'}
+            name={destinations.length > 0 ? 'destination_other' : 'destination'}
+            {...toolParam('Откуда и куда ехать, своими словами')}
             aria-label={destinations.length > 0 ? 'Своё направление' : undefined}
             type="text"
             className={`ds-input w-full${destinations.length > 0 ? ' mt-2' : ''}`}
@@ -258,12 +288,12 @@ export function CharterRequestForm({ carrierSlug, carrierName, destinations, ini
       <div className="grid grid-cols-2 gap-3">
         <div>
           <label htmlFor="charter-date-from" className="ds-label">Выезд</label>
-          <input id="charter-date-from" name="date" type="date" min={today} className="ds-input w-full" value={dateFrom}
+          <input id="charter-date-from" name="date" {...toolParam('Дата выезда')} type="date" min={today} className="ds-input w-full" value={dateFrom}
             onChange={(e) => setDateFrom(e.target.value)} required aria-invalid={invalid('date_from') || undefined} />
         </div>
         <div>
           <label htmlFor="charter-date-to" className="ds-label">Возвращение</label>
-          <input id="charter-date-to" name="date_to" type="date" min={dateFrom || today} className="ds-input w-full" value={dateTo}
+          <input id="charter-date-to" name="date_to" {...toolParam('Дата возвращения, если не в тот же день')} type="date" min={dateFrom || today} className="ds-input w-full" value={dateTo}
             onChange={(e) => setDateTo(e.target.value)} aria-invalid={invalid('date_to') || undefined}
             aria-describedby="charter-date-to-hint" />
           <p id="charter-date-to-hint" className="text-xs text-[var(--text-muted)] mt-1">если не в тот же день</p>
@@ -272,7 +302,7 @@ export function CharterRequestForm({ carrierSlug, carrierName, destinations, ini
 
       <div>
         <label htmlFor="charter-passengers" className="ds-label">Сколько человек</label>
-        <input id="charter-passengers" name="passengers" type="number" inputMode="numeric" min={1} max={60} className="ds-input w-full"
+        <input id="charter-passengers" name="passengers" {...toolParam('Сколько человек едет')} type="number" inputMode="numeric" min={1} max={60} className="ds-input w-full"
           value={passengers} onChange={(e) => setPassengers(e.target.value)} required
           aria-invalid={invalid('passengers') || undefined} />
       </div>
@@ -280,12 +310,12 @@ export function CharterRequestForm({ carrierSlug, carrierName, destinations, ini
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-3">
         <div>
           <label htmlFor="charter-name" className="ds-label">Имя и фамилия</label>
-          <input id="charter-name" name="name" type="text" autoComplete="name" className="ds-input w-full" value={name}
+          <input id="charter-name" name="name" {...toolParam('Имя и фамилия человека, оставляющего заявку')} type="text" autoComplete="name" className="ds-input w-full" value={name}
             onChange={(e) => setName(e.target.value)} maxLength={120} required aria-invalid={invalid('name') || undefined} />
         </div>
         <div>
           <label htmlFor="charter-phone" className="ds-label">Телефон</label>
-          <input id="charter-phone" name="phone" type="tel" inputMode="tel" autoComplete="tel" placeholder="+7" className="ds-input w-full"
+          <input id="charter-phone" name="phone" {...toolParam('Телефон для связи, например +7 900 000 00 00')} type="tel" inputMode="tel" autoComplete="tel" placeholder="+7" className="ds-input w-full"
             value={phone} onChange={(e) => setPhone(e.target.value)} maxLength={30} required
             aria-invalid={invalid('phone') || undefined} />
         </div>
@@ -293,7 +323,7 @@ export function CharterRequestForm({ carrierSlug, carrierName, destinations, ini
 
       <div>
         <label htmlFor="charter-comment" className="ds-label">Пожелания</label>
-        <textarea id="charter-comment" name="comment" className="ds-input w-full min-h-20" value={comment}
+        <textarea id="charter-comment" name="comment" {...toolParam('Пожелания: откуда забрать, багаж, дети, необязательно')} className="ds-input w-full min-h-20" value={comment}
           onChange={(e) => setComment(e.target.value)} maxLength={1000}
           placeholder="Откуда забрать, багаж, дети, сколько дней на месте" />
       </div>
