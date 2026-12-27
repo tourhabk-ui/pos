@@ -147,7 +147,7 @@ export function MapDesktopPanel({
                   onChange={(e) => onSearchChange(e.target.value)}
                   placeholder="Место, вулкан или вопрос Кузьмичу…"
                   aria-label="Поиск места на карте"
-                  className="w-full min-h-[44px] pl-9 pr-9 rounded-xl border border-[var(--border)] bg-[var(--bg-card)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
+                  className="[&::-webkit-search-cancel-button]:hidden w-full min-h-[44px] pl-9 pr-9 rounded-xl border border-[var(--border)] bg-[var(--bg-card)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
                 />
                 {searchQuery && (
                   <button
@@ -235,7 +235,11 @@ export function MapDesktopPanel({
                 <p className="text-sm text-[var(--text-muted)] py-4 text-center">Загружаем места…</p>
               ) : places.length === 0 ? (
                 <p className="text-sm text-[var(--text-muted)] py-4 text-center">
-                  По этому фильтру мест не найдено. Попробуйте сбросить поиск или выбрать «Все».
+                  {searchQuery.trim() && allCount > 0
+                    ? `По запросу «${searchQuery.trim()}» мест не найдено.`
+                    : allCount > 0
+                      ? 'По этому фильтру мест не найдено. Попробуйте выбрать «Все».'
+                      : 'Список мест не загрузился. Проверьте связь и обновите страницу.'}
                 </p>
               ) : (
                 <>

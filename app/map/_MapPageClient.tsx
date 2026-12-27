@@ -88,6 +88,9 @@ import type { VedarMapHandle } from '@/components/shared/VedarMap';
 import type { LeafletZoomHandle } from '@/components/shared/LeafletMap';
 import { MapSafetyStrip } from '@/components/map/MapSafetyStrip';
 import { MapDesktopPanel, type MapCategoryOption, type MapPanelPlace } from '@/components/map/MapDesktopPanel';
+import { MapSearchResults } from '@/components/map/MapSearchResults';
+import { searchMapPlaces } from '@/lib/map/place-search';
+import { isImeKeyEvent } from '@/lib/ui/ime';
 import { MCHS_TOP16_PLACES } from '@/lib/mchs-top16';
 import {
   MAP_LIST_BATCH_SIZE,
@@ -326,6 +329,8 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   // Список «Топ-16 МЧС» над картой и ручка своей карты, чтобы подвинуть центр к выбранному месту.
   const [top16Open, setTop16Open] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const mobileSearchRef = useRef<HTMLDivElement>(null);
   const [desktopPanelCollapsed, setDesktopPanelCollapsed] = useState(false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [mobileListOpen, setMobileListOpen] = useState(false);
@@ -657,30 +662,18 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
     return allRoutes.filter(r => placeMatchesFilter(r.locationType, id)).length;
   }, [allRoutes, quakes]);
 
-  // Список мест для левой панели и мобильной шторки (с учётом пресета «Топ-16 МЧС» и поиска)
+  // Список мест для левой панели и мобильной шторки. Есть запрос — ищем по всем
+  // местам, а не внутри фильтра: названное место фильтр не прячет (27.12).
   const visibleListPlaces = useMemo<RoutePoint[]>(() => {
-    let base: RoutePoint[];
-    if (top16Open) {
-      const bySlug = new Map<string, RoutePoint>();
-      for (const p of allRoutes) {
-        if (p.urlSlug) bySlug.set(p.urlSlug, p);
-      }
-      base = MCHS_TOP16_PLACES
-        .map((m) => bySlug.get(m.slug))
-        .filter((p): p is RoutePoint => Boolean(p));
-    } else {
-      base = filtered;
+    if (searchQuery.trim()) return searchMapPlaces(allRoutes, searchQuery, mapCategoryLabel);
+    if (!top16Open) return filtered;
+    const bySlug = new Map<string, RoutePoint>();
+    for (const p of allRoutes) {
+      if (p.urlSlug) bySlug.set(p.urlSlug, p);
     }
-    const q = searchQuery.trim().toLocaleLowerCase('ru-RU');
-    if (!q) return base;
-    return base.filter((p) => {
-      const label = mapCategoryLabel(p.locationType).toLocaleLowerCase('ru-RU');
-      return (
-        p.title.toLocaleLowerCase('ru-RU').includes(q) ||
-        label.includes(q) ||
-        (p.description ?? '').toLocaleLowerCase('ru-RU').includes(q)
-      );
-    });
+    return MCHS_TOP16_PLACES
+      .map((m) => bySlug.get(m.slug))
+      .filter((p): p is RoutePoint => Boolean(p));
   }, [allRoutes, filtered, top16Open, searchQuery]);
 
   const categoryOptions = useMemo<MapCategoryOption[]>(() => {
@@ -690,13 +683,8 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
       .filter((c) => c.count > 0 || c.id === QUAKES_FILTER);
   }, [countFor]);
 
-  const activeFilterCount = useMemo(() => {
-    let n = 0;
-    if (top16Open) n += 1;
-    else if (filterNow !== 'all') n += 1;
-    if (searchQuery.trim()) n += 1;
-    return n;
-  }, [top16Open, filterNow, searchQuery]);
+  // Запрос — не фильтр: он ищет по всем местам и в счётчик фильтров не входит.
+  const activeFilterCount = top16Open || filterNow !== 'all' ? 1 : 0;
 
   const handleSelectPreset = useCallback((preset: 'on_route' | 'all' | 'top16') => {
     if (preset === 'top16') {
@@ -725,6 +713,13 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
       setSelectedPlaceId(pt.id);
     }
   }, [vedarReady]);
+
+  // Находку фильтр прятать не должен: он снимается, если места в нём нет.
+  const handlePickFound = useCallback((pt: MapPanelPlace) => {
+    setSearchOpen(false);
+    if (!filtered.some((p) => p.id === pt.id)) setActiveFilter('all');
+    handleFocusPanelPlace(pt);
+  }, [filtered, handleFocusPanelPlace]);
 
   const mobilePresets = useMemo(
     () => formatPresetLabels({ onRoute: countFor(ON_ROUTE_FILTER), all: allRoutes.length, loading }),
@@ -1263,7 +1258,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
               loading={loading}
               places={visibleListPlaces}
               selectedPlaceId={selectedPlaceId ?? vedarPlaceHit?.id ?? null}
-              onFocusPlace={handleFocusPanelPlace}
+              onFocusPlace={handlePickFound}
               onHoverPlace={handlePlaceHover}
               hoveredPlaceId={hoveredPlaceId}
             />
@@ -1351,23 +1346,34 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
               </MapErrorBoundary>
 
               {/* Мобилка 390 px: плавающая строка поиска + встроенная кнопка «Фильтры (N)» (без ряда чипов!) */}
-              <div className="lg:hidden absolute top-3 left-3 right-3 z-[530]">
+              <div ref={mobileSearchRef} className="lg:hidden absolute top-3 left-3 right-3 z-[530]">
                 <div className="flex items-center gap-1.5 min-h-[44px] pl-3 pr-1.5 py-1 rounded-xl border border-[var(--border)] bg-[var(--bg-card)] shadow-md">
                   <Search className="w-4 h-4 text-[var(--text-muted)] shrink-0" aria-hidden="true" />
                   <input
                     type="search"
                     value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
+                    onChange={(e) => { setSearchQuery(e.target.value); setSearchOpen(true); setMobileFiltersOpen(false); }}
+                    onClick={() => { setSearchOpen(true); setMobileFiltersOpen(false); }}
+                    onKeyDown={(e) => {
+                      if (isImeKeyEvent(e.nativeEvent)) return;
+                      // Закрытый список с клавиатуры возвращает стрелка вниз.
+                      if (e.key === 'ArrowDown') { e.preventDefault(); setSearchOpen(true); setMobileFiltersOpen(false); return; }
+                      if (e.key !== 'Enter') return;
+                      const first = searchQuery.trim() ? visibleListPlaces[0] : undefined;
+                      if (!first) return;
+                      e.currentTarget.blur();
+                      handlePickFound(first);
+                    }}
                     placeholder="Поиск места или вулкана"
                     aria-label="Поиск места на карте"
-                    className="flex-1 min-w-0 bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+                    className="[&::-webkit-search-cancel-button]:hidden flex-1 min-w-0 bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
                   />
                   {searchQuery && (
                     <button
                       type="button"
                       onClick={() => setSearchQuery('')}
                       aria-label="Очистить поиск"
-                      className="p-1.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      className="w-11 h-11 -mr-1 shrink-0 flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                     >
                       <X className="w-4 h-4" />
                     </button>
@@ -1376,13 +1382,26 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                     type="button"
                     data-testid="mobile-filters-toggle"
                     aria-expanded={mobileFiltersOpen}
-                    onClick={() => setMobileFiltersOpen((v) => !v)}
+                    onClick={() => { setSearchOpen(false); setMobileFiltersOpen((v) => !v); }}
                     className="inline-flex items-center gap-1.5 shrink-0 min-h-[44px] px-3 rounded-lg bg-[var(--accent)] text-[var(--on-accent)] text-xs font-semibold tabular-nums"
                   >
                     <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>{activeFilterCount > 0 ? `Фильтры (${activeFilterCount})` : 'Фильтры'}</span>
                   </button>
                 </div>
+
+                {searchOpen && searchQuery.trim() && (
+                  <MapSearchResults
+                    query={searchQuery}
+                    places={visibleListPlaces}
+                    total={allRoutes.length}
+                    loading={loading}
+                    onPick={handlePickFound}
+                    onClose={() => setSearchOpen(false)}
+                    searchRef={mobileSearchRef}
+                    onShowAll={() => { setSearchOpen(false); setMobileListBatch(MAP_LIST_BATCH_SIZE); setMobileListOpen(true); }}
+                  />
+                )}
 
                 {/* Компактная панель фильтров по тапу на «Фильтры» */}
                 {mobileFiltersOpen && (
@@ -1634,7 +1653,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                     </Link>
                     <button
                       type="button"
-                      onClick={() => handleFocusPanelPlace(place)}
+                      onClick={() => handlePickFound(place)}
                       aria-label={`Показать на карте: ${place.title}`}
                       className="w-11 shrink-0 flex items-center justify-center border-l border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--accent)]"
                     >
