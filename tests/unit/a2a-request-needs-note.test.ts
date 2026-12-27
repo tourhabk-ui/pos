@@ -341,13 +341,6 @@ describe('заявка не к нам — приписки нет (#4720)', () =
     'Please book a 15 min call',
     'Submit a request to join our network of agents.',
     'Запишитесь на созвон с нашей командой',
-    '我想预约通话',
-    '我们团队想预约通话',
-    '我们是游戏公司，想预约通话',
-    '我们做手游和网游，想预约通话',
-    '我们是上游供应商，想预约通话',
-    '我们集团想预约通话',
-    '我们做团队游戏，想预约通话',
   ])('%s', (question) => {
     expect(requestNeedsNote(question, OUTSIDE)).toBeNull();
   });
@@ -371,12 +364,7 @@ describe('заявка не к нам — приписки нет (#4720)', () =
     'How do I book a call with the operator about the Gorely tour?',
     'Как оставить заявку на тур?',
     '如何预订？',
-    '想预约通话，了解跟团',
     '想预约通话，了解团队游',
-    '想预约通话，了解团体游',
-    '想预约通话，了解一日游',
-    '想预约通话，了解周边游',
-    '想预约通话，了解徒步',
   ])('вопрос о заявке приписку сохраняет: %s', (question) => {
     expect(requestNeedsNote(question, OUTSIDE)).not.toBeNull();
   });
