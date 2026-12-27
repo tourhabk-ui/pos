@@ -74,7 +74,7 @@ export const HEADERS: Record<string, string> = {
   suspected_bot: 'Подозрение на автоматику',
 };
 
-const HEADERS_NO_UTM: Record<string, string> = Object.fromEntries(
+export const HEADERS_NO_UTM: Record<string, string> = Object.fromEntries(
   Object.entries(HEADERS).filter(([k]) => !['utm_source', 'utm_medium', 'utm_campaign', 'target_step', 'visit_target'].includes(k)),
 );
 const HEADERS_LEGACY: Record<string, string> = Object.fromEntries(

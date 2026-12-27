@@ -821,7 +821,12 @@ describe('pg-тесты доходят до CI', () => {
     // ANY, ON CONFLICT реестра, согласие партнёра на снимок и шлюз витрины — это
     // SQL, мок ответил бы на любую форму. Своя база `pr_studio_test`, десять сцен;
     // локальный прогон файла на PostgreSQL 16 — 1 с: размен честен.
-    const SEQUENTIAL_BUDGET = 88;
+    // Восемьдесят девятый (27.12, #4700) — `visit-journal-sql`: один новый
+    // pg-файл для журнала заходов и CSV. Выгрузка и вкладки падали на сервере
+    // (42702, 42703, 08P01) — мок ответил бы на любую форму. Своя база
+    // `visit_journal_sql_test` через createTestDatabase, четыре теста; размен
+    // ещё честен.
+    const SEQUENTIAL_BUDGET = 89;
     const count = readdirSync(INTEGRATION).filter((f) => f.endsWith('.pg.test.ts')).length;
     expect(
       count,
