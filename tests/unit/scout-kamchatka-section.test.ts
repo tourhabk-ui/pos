@@ -46,7 +46,7 @@ const ROSTER = readFileSync(join(process.cwd(), 'lib/agents/scout-sources.ts'), 
 
 /** Системный промпт синтеза — судим его, а не комментарии вокруг. */
 const PROMPT = SRC.slice(
-  SRC.indexOf('Ты разведчик туристической платформы TourHab'),
+  SRC.indexOf('Ты разведчик туристической платформы Ведар'),
   SRC.indexOf('Формат ответа — только HTML для Telegram'),
 );
 

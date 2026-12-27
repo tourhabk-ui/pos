@@ -171,7 +171,9 @@ describe('отметка «показано»', () => {
     const body = src.slice(src.indexOf('export async function runScoutDigest'));
     const mark = body.indexOf('await recordSeenIfShown({ sent, aiSent }, markSeen)');
     expect(mark).toBeGreaterThan(-1);
-    expect(mark).toBeGreaterThan(body.indexOf('const sent = await tgSend(digest'));
+    // С 27.12 отправка владельцу условная (отсев может удержать выпуск),
+    // якорь — сам вызов, не объявление const.
+    expect(mark).toBeGreaterThan(body.indexOf('await tgSend(digest'));
     expect(mark).toBeGreaterThan(body.indexOf('aiSent = await tgSendRich('));
     expect(body.match(/markSeen\(\)/g) ?? []).toEqual([]);
     expect((body.match(/memory_type: 'seen_urls'/g) ?? []).length).toBe(1);
