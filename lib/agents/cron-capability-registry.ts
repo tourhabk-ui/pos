@@ -320,6 +320,7 @@ export const CRON_CAPABILITIES: Record<string, readonly Capability[]> = {
   'park-route-status': ['db_read', 'db_write', 'net_out'],
   'park-scope-census': ['db_read'],
   'passport-flag-census': ['db_read', 'pd_direct'],
+  'passport-length-census': ['db_read'],
   'payment-config': [],
   'payment-test-setup': ['db_read', 'db_write', 'money'],
   // 15.10: pd_direct снят — см. запись 'health' (адрес Telegram ушёл в tgSend).
