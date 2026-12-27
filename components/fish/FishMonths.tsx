@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { fishMonthRows } from '@/lib/fish/month-rows';
 import { kamchatkaMonth } from '@/lib/fish/kamchatka-now';
+import { FishOpenGdeLovit } from '@/components/fish/FishOpenGdeLovit';
 
 /** Короткий ответ «когда ехать на рыбалку» по месяцам; таблица по видам — ниже (#4589). */
 export function FishMonths() {
@@ -38,6 +39,7 @@ export function FishMonths() {
         Быстрая — на машине, около 160 км от Петропавловска-Камчатского; Жупанова, Колпакова и Опала — обычно вертолётом; морская рыбалка — с катера из Авачинской бухты.{' '}
         <a href="#gde-lovit" className="font-medium text-[var(--accent)] hover:underline">Подробнее о местах ловли</a>
       </p>
+      <FishOpenGdeLovit />
     </section>
   );
 }
