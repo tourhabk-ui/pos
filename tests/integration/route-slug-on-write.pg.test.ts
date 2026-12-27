@@ -643,6 +643,33 @@ withPg('слияние маршрутов Долины гейзеров (1492) �
       .toEqual({ difficulty: 'easy', difficulty_source: null, km: '3.5', gain: 19 });
   });
 
+  it('Ключевская (1595): описание — о восхождении с источником; журнал один раз; чужую правку не трогает', async () => {
+    const KL = 'vulkan-klyuchevskaya-sopka-413a7499';
+    const kl = readFileSync(join(MIGRATIONS, '1595_klyuchevskaya_route_ascent_text.sql'), 'utf-8');
+    // Прежний текст — тот, что положила 089, а не пересказ в тесте.
+    const old = /description = '(Ключевская сопка \(4750 м\) — высочайший действующий вулкан Северного[^']+)'/
+      .exec(readFileSync(join(MIGRATIONS, '089_volcano_descriptions.sql'), 'utf-8'))?.[1];
+    expect(old).toBeTruthy();
+    const journal = async () => (await pool.query<{ written_by: string; facts_count: number; given: number; previous_chars: number }>(
+      `SELECT written_by, facts_count, jsonb_array_length(facts_given) AS given, previous_chars
+         FROM description_provenance WHERE entity_title = 'Вулкан Ключевская сопка'`)).rows;
+
+    await pool.query(`UPDATE kamchatka_routes SET description = 'Правка человека.' WHERE slug = $1`, [KL]);
+    await pool.query(kl);
+    expect((await row(KL)).description).toBe('Правка человека.');
+    expect(await journal()).toEqual([]);
+
+    await pool.query(`UPDATE kamchatka_routes SET description = $2 WHERE slug = $1`, [KL, old]);
+    await pool.query(kl);
+    await pool.query(kl);
+    const text = (await row(KL)).description ?? '';
+    expect(text).toMatch(/^Восхождение на Ключевскую сопку/);
+    expect(text).toMatch(/перевала Вулканологов/);
+    expect(text).toMatch(/Источники: .*volcanoesland\.ru.*Википедия/);
+    expect(text).not.toMatch(/Северного полушария|акклиматизаци|₽/);
+    expect(await journal()).toEqual([{ written_by: 'fact-correction', facts_count: 8, given: 8, previous_chars: old!.length }]);
+  });
+
   it('пустой «Под Козельский вулкан» (1494): с туром остаётся, без тура скрыт, не слит', async () => {
     const vis = async () => (await pool.query<{ is_visible: boolean; merged_into_id: string | null }>(
       `SELECT is_visible, merged_into_id FROM kamchatka_routes WHERE slug = 'pod-kozelskij-vulkan-marshrut'`)).rows[0];
