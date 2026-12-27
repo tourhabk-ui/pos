@@ -32,6 +32,14 @@ describe('источник перехода и варианты имени', () 
     expect(analyticsPlatformLabel('chatgpt')).toBe('ChatGPT');
     expect(analyticsPlatform('unknown-board')).toBe('unknown-board');
   });
+
+  it('Google и Яндекс узнаются на доменах стран, похожие чужие сайты — нет', () => {
+    for (const h of ['google.kz', 'www.google.de', 'google.co.jp', 'google.com.tr']) expect(analyticsPlatform(h), h).toBe('google');
+    for (const h of ['yandex.by', 'yandex.kz', 'yandex.com.tr']) expect(analyticsPlatform(h), h).toBe('yandex');
+    expect(analyticsPlatform('alice.yandex.ru')).toBe('alice');
+    expect(analyticsPlatform('zen.yandex.ru')).toBe('dzen');
+    for (const h of ['notgoogle.de', 'google.evil.ru', 'google-analytics.com', 'myyandex.kz']) expect(analyticsPlatform(h), h).toBe(h);
+  });
 });
 
 describe('UTM без публикации', () => {
