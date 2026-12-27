@@ -89,11 +89,11 @@ export const SUSPECTED_CTE = `
       FROM counted c
   )`;
 
-const BASE_COLUMNS = `
-         time_utc, time_kamchatka, path, is_not_found, is_bot, anomaly_bot, is_self, client_beacon,
-         ua_family, device, referrer_host, from_path, dwell_ms, session_id`;
-
-const INNER = `
+/**
+ * Колонки строки журнала, посчитанные из page_views. Алиасов time_utc и
+ * referrer_host в judged нет — их нельзя выбрать оттуда по имени (#4700).
+ */
+const SHAPED = `
   SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS time_utc,
          to_char(created_at AT TIME ZONE 'Asia/Kamchatka', 'YYYY-MM-DD HH24:MI:SS') AS time_kamchatka,
          split_part(split_part(path, '?', 1), '#', 1) AS path,
@@ -101,14 +101,21 @@ const INNER = `
          ua_family, device,
          substring(referrer from '^[a-z]+://([^/?#]+)') AS referrer_host,
          split_part(split_part(from_path, '?', 1), '#', 1) AS from_path,
-         dwell_ms, session_id,
-         created_at`;
+         dwell_ms, session_id`;
+
+/**
+ * Те же колонки после JOIN goals. session_id без имени таблицы — 42702:
+ * у goals он тоже есть, и выгрузка отдавала 503 вместо CSV (#4700).
+ */
+const J_SHAPED = `
+         j.time_utc, j.time_kamchatka, j.path, j.is_not_found, j.is_bot, j.anomaly_bot, j.is_self, j.client_beacon,
+         j.ua_family, j.device, j.referrer_host, j.from_path, j.dwell_ms, j.session_id`;
 
 /** Полный журнал CSV: метки ссылки, целевой шаг визита и признак подозрения. $1 часы, $2 порог, $3 потолок. */
 export const EXPORT_SQL = `${SUSPECTED_CTE},
   j AS (
-    ${INNER},
-         utm_source, utm_medium, utm_campaign, target_step, suspected_bot
+    ${SHAPED},
+         created_at, utm_source, utm_medium, utm_campaign, target_step, suspected_bot
       FROM judged
      WHERE created_at >= NOW() - make_interval(hours => $1::int)
   ),
@@ -118,16 +125,21 @@ export const EXPORT_SQL = `${SUSPECTED_CTE},
               FROM judged WHERE session_id IS NOT NULL AND target_step IS NOT NULL) gs
      GROUP BY session_id
   )
-  SELECT ${BASE_COLUMNS},
+  SELECT ${J_SHAPED},
          j.utm_source, j.utm_medium, j.utm_campaign, j.target_step,
          g.visit_target, j.suspected_bot
     FROM j LEFT JOIN goals g ON g.session_id = j.session_id
    ORDER BY j.created_at
    LIMIT $3`;
 
-/** Колонок меток ещё нет (миграция 1565 не накатана): журнал без них, но с признаком подозрения. */
+/**
+ * Колонок меток ещё нет (миграция 1565 не накатана): журнал без них, но с
+ * признаком подозрения. Колонки считаются здесь же, а не выбираются по
+ * алиасам из judged — тех алиасов в judged нет (#4700).
+ */
 export const EXPORT_SQL_NO_UTM = `${SUSPECTED_CTE}
-  SELECT ${BASE_COLUMNS}, suspected_bot
+  ${SHAPED},
+         suspected_bot
     FROM judged
    WHERE created_at >= NOW() - make_interval(hours => $1::int)
    ORDER BY created_at
@@ -153,6 +165,11 @@ export function visitLogSql(tab: VisitLogTab, utmOnly: boolean, nfOnly: boolean,
     utmOnly && withUtm ? '(utm_source IS NOT NULL OR utm_medium IS NOT NULL OR utm_campaign IS NOT NULL)' : 'TRUE',
     nfOnly ? 'is_not_found' : 'TRUE',
   ].join(' AND ');
+  // $4 всегда в тексте: обработчик передаёт четыре значения на каждой вкладке.
+  // Без ссылки на параметр вкладки «Люди», «Подозрение» и «Свои» отвечают 08P01
+  // и журнал не открывается (#4700). Предикат истинен при любом массиве, включая
+  // NULL, и строк не отсекает.
+  const fourthBound = `($4::text[] IS NULL OR cardinality($4::text[]) >= 0)`;
   return `${SUSPECTED_CTE},
   j AS (
     SELECT id::text AS id, created_at,
@@ -177,6 +194,7 @@ export function visitLogSql(tab: VisitLogTab, utmOnly: boolean, nfOnly: boolean,
          j.target_step, g.visit_target, j.suspected_bot
     FROM j LEFT JOIN goals g ON g.session_id = j.session_id
    WHERE ${filters}
+     AND ${fourthBound}
    ORDER BY j.created_at DESC
    LIMIT $3`;
 }
