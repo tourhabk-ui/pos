@@ -68,6 +68,20 @@ ALTER TABLE seo_geo_daily_coverage DROP CONSTRAINT IF EXISTS seo_geo_daily_cover
 ALTER TABLE seo_geo_daily_coverage ADD CONSTRAINT seo_geo_daily_coverage_source_key_check
   CHECK (source_key IN ('google', 'yandex', 'google_items', 'yandex_items', 'google_pages', 'google_queries', 'yandex_pages', 'yandex_queries', 'metrika_ai'));
 
+-- Разрывы покрытия: если новая выгрузка не пересекается с накопленной и не примыкает к ней,
+-- прежние отрезки не выбрасываются и пропуск между ними не считается известным.
+-- Основная строка хранит отрезок, который кончается позже; остальные отрезки — здесь.
+CREATE TABLE IF NOT EXISTS seo_geo_daily_coverage_spans (
+  source_key     TEXT NOT NULL,
+  coverage_from  DATE NOT NULL,
+  coverage_to    DATE NOT NULL CHECK (coverage_to >= coverage_from),
+  updated_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (source_key, coverage_from)
+);
+
+COMMENT ON TABLE seo_geo_daily_coverage_spans IS
+  'Все известные отрезки покрытия источника, включая отделённые разрывом. Пропуск между отрезками — нет данных.';
+
 COMMIT;
 
 -- Rollback:

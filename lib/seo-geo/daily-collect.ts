@@ -106,15 +106,17 @@ async function wm(fetcher: Fetcher, token: string, path: string, payload?: unkno
   return body;
 }
 
-async function analyticsRows(fetcher: Fetcher, token: string, h: string, kind: 'URL' | 'QUERY'): Promise<ApiAnalyticsRow[]> {
+async function analyticsRows(fetcher: Fetcher, token: string, h: string, kind: 'URL' | 'QUERY'): Promise<{ rows: ApiAnalyticsRow[]; truncated: boolean }> {
   const rows: ApiAnalyticsRow[] = [];
+  let truncated = true;
   for (let offset = 0; offset < 5000; offset += 500) {
     const body = await wm(fetcher, token, `${h}/query-analytics/list`, { offset, limit: 500, device_type_indicator: 'ALL', text_indicator: kind }) as { count?: unknown; text_indicator_to_statistics?: ApiAnalyticsRow[] };
     const page = Array.isArray(body?.text_indicator_to_statistics) ? body.text_indicator_to_statistics : [];
     rows.push(...page);
-    if (page.length < 500 || (typeof body?.count === 'number' && rows.length >= body.count)) break;
+    if (page.length < 500 || (typeof body?.count === 'number' && rows.length >= body.count)) { truncated = false; break; }
   }
-  return rows;
+  // Упёрлись в предел 5000 строк: выгрузка неполная, её нельзя считать полной заменой сохранённых строк.
+  return { rows, truncated };
 }
 
 const shift = (iso: string, n: number) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
@@ -149,8 +151,8 @@ export async function collectAndPostDaily(opts: { token: string; secret: string;
     const history = yandexDailyFromHistory(await wm(opts.fetcher, opts.token, `${h}/search-queries/all/history?${indicators}&date_from=${shift(opts.today, -400)}&date_to=${opts.today}`));
     if (!history.coverage) throw new Error('история показов без дней со средней позицией');
     const [pages, queries] = await Promise.all([
-      analyticsRows(opts.fetcher, opts.token, h, 'URL').then((r) => yandexItemsFromAnalytics(r, 'URL')).catch(() => null),
-      analyticsRows(opts.fetcher, opts.token, h, 'QUERY').then((r) => yandexItemsFromAnalytics(r, 'QUERY')).catch(() => null),
+      analyticsRows(opts.fetcher, opts.token, h, 'URL').then((r) => ({ ...yandexItemsFromAnalytics(r.rows, 'URL'), truncated: r.truncated })).catch(() => null),
+      analyticsRows(opts.fetcher, opts.token, h, 'QUERY').then((r) => ({ ...yandexItemsFromAnalytics(r.rows, 'QUERY'), truncated: r.truncated })).catch(() => null),
     ]);
     // Страницы и запросы отправляются каждая со своим покрытием и только если её выгрузка удалась:
     // упавшая выгрузка не должна помечать свой вид строк покрытым.
@@ -160,8 +162,8 @@ export async function collectAndPostDaily(opts: { token: string; secret: string;
         engine: 'yandex',
         coverage: history.coverage,
         days: history.days,
-        ...(pages?.coverage ? { pages_coverage: pages.coverage, pages: pages.items } : {}),
-        ...(queries?.coverage ? { queries_coverage: queries.coverage, queries: queries.items } : {}),
+        ...(pages?.coverage ? { pages_coverage: pages.coverage, pages: pages.items, ...(pages.truncated ? { pages_partial: true } : {}) } : {}),
+        ...(queries?.coverage ? { queries_coverage: queries.coverage, queries: queries.items, ...(queries.truncated ? { queries_partial: true } : {}) } : {}),
       },
     };
     const saved = await post(payload);
@@ -179,6 +181,8 @@ export async function collectAndPostDaily(opts: { token: string; secret: string;
     const res = await opts.fetcher(url, { headers: { Authorization: `OAuth ${opts.token}`, Accept: 'application/json' } });
     const body = await res.json().catch(() => null);
     if (!res.ok) throw new Error(`HTTP ${res.status} от Метрики`);
+    // Ответ без массива data — некорректный: не записываем его как «переходов из ИИ нет».
+    if (!body || typeof body !== 'object' || !Array.isArray((body as { data?: unknown }).data)) throw new Error('некорректный ответ Метрики: нет массива data');
     const rows = aiReferralsFromMetrika(body);
     const saved = await post({ source: 'webmaster-census', ai_referrals: { coverage: { from, to: opts.today }, rows } });
     notes.push(`Переходы из ИИ (Метрика): строк ${rows.length}, ${JSON.stringify(saved)}`);

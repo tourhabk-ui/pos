@@ -28,11 +28,30 @@ export function dayRange(from: string, to: string): string[] {
   return out;
 }
 
-export interface Coverage { from: string; to: string; note: string | null }
+export interface CoverageSpan { from: string; to: string }
+export interface Coverage { from: string; to: string; note: string | null; spans: CoverageSpan[] }
+/** Покрытие источника: from..to — отрезок, который кончается позже; spans — все известные отрезки. */
 export const coverageOf = (rows: CoverageRow[], key: CoverageKey): Coverage | null => {
   const r = rows.find((c) => c.source_key === key);
-  return r ? { from: r.coverage_from, to: r.coverage_to, note: r.note } : null;
+  if (!r) return null;
+  const spans = r.spans && r.spans.length ? r.spans : [{ from: r.coverage_from, to: r.coverage_to }];
+  return { from: r.coverage_from, to: r.coverage_to, note: r.note, spans };
 };
+export const inCoverage = (cov: Coverage | null, day: string): boolean => cov !== null && cov.spans.some((sp) => day >= sp.from && day <= sp.to);
+/** Весь отрезок лежит внутри одного известного отрезка покрытия. */
+export const spanCovered = (cov: Coverage | null, from: string, to: string): boolean => cov !== null && cov.spans.some((sp) => from >= sp.from && to <= sp.to);
+
+/** Отрезки после добавления новой выгрузки: пересекающиеся и примыкающие сливаются, отделённые разрывом сохраняются отдельно. */
+export function mergeSpans(spans: CoverageSpan[], next: CoverageSpan): CoverageSpan[] {
+  const all = [...spans, next].sort((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : 0));
+  const out: CoverageSpan[] = [];
+  for (const sp of all) {
+    const last = out[out.length - 1];
+    if (last && sp.from <= addDays(last.to, 1)) last.to = last.to > sp.to ? last.to : sp.to;
+    else out.push({ from: sp.from, to: sp.to });
+  }
+  return out;
+}
 
 export interface PeriodWindow {
   days: PeriodDays;
@@ -76,7 +95,7 @@ export function engineDays(stats: DailyStats, engine: SearchEngineKey, from: str
   return dayRange(from, to).map((day) => {
     const r = byDay.get(day);
     if (r) return { day, impressions: r.impressions, clicks: r.clicks, position: r.avg_position, state: 'known' as const };
-    const inside = cov !== null && day >= cov.from && day <= cov.to;
+    const inside = inCoverage(cov, day);
     if (inside && engine === 'google') return { day, impressions: 0, clicks: 0, position: null, state: 'known' as const };
     return { day, impressions: null, clicks: null, position: null, state: 'missing' as const };
   });
@@ -188,7 +207,9 @@ const ru = (iso: string) => iso.split('-').reverse().join('.');
  */
 export function moversWindow(cov: Coverage | null, days: PeriodDays): MoversWindow | null {
   if (!cov) return null;
-  const span = daysBetween(cov.from, cov.to) + 1;
+  // Считаем по отрезку, который кончается позже: через разрыв сравнивать нельзя.
+  const latest = cov.spans.reduce((a, b) => (b.to > a.to ? b : a), cov.spans[0] ?? { from: cov.from, to: cov.to });
+  const span = daysBetween(latest.from, latest.to) + 1;
   if (span >= days * 2) {
     const to = cov.to;
     const from = addDays(to, -(days - 1));
@@ -314,7 +335,7 @@ export function metrikaLastFullDay(stats: DailyStats): string | null {
   if (!stats.today) return cov.to;
   const yesterday = addDays(stats.today, -1);
   const last = cov.to < yesterday ? cov.to : yesterday;
-  return last >= cov.from ? last : null;
+  return inCoverage(cov, last) ? last : null;
 }
 
 /** Переходы из ИИ за N дней до последнего полного дня Метрики, независимо от дат поисковиков. */
@@ -323,7 +344,7 @@ export function referralPeriod(stats: DailyStats, days: PeriodDays): ReferralPer
   const last = metrikaLastFullDay(stats);
   const w = last ? windowEnding(last, days) : null;
   const sum = (from: string, to: string): number | null => {
-    if (!cov || !last || from < cov.from || to > last) return null;
+    if (!cov || !last || to > last || !spanCovered(cov, from, to)) return null;
     return stats.ai_referrals.filter((r: AiReferralRow) => r.day >= from && r.day <= to).reduce((a, r) => a + r.visits, 0);
   };
   const visits = w ? sum(w.from, w.to) : null;
@@ -333,7 +354,7 @@ export function referralPeriod(stats: DailyStats, days: PeriodDays): ReferralPer
   }
   const dayList = w ? dayRange(w.from, w.to).map((day) => ({
     day,
-    visits: cov && last && day >= cov.from && day <= last ? stats.ai_referrals.filter((r) => r.day === day).reduce((a, r) => a + r.visits, 0) : null,
+    visits: cov && last && day <= last && inCoverage(cov, day) ? stats.ai_referrals.filter((r) => r.day === day).reduce((a, r) => a + r.visits, 0) : null,
   })) : [];
   return {
     covered: visits !== null,

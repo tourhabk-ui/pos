@@ -34,6 +34,8 @@ export interface CoverageRow {
   coverage_from: string;
   coverage_to: string;
   note: string | null;
+  /** Все известные отрезки, если между выгрузками был разрыв. Нет поля — один отрезок coverage_from..coverage_to. */
+  spans?: Array<{ from: string; to: string }>;
 }
 
 /** Изменение одной страницы или запроса между двумя отрезками. */

@@ -6,7 +6,7 @@
 import { z } from 'zod';
 import { pool } from '@/lib/db-pool';
 import { kamchatkaToday } from '@/lib/planner/calendar-days';
-import { buildMovers, compactMovers, mergeCoverage } from './daily';
+import { buildMovers, compactMovers, mergeSpans } from './daily';
 import type { AiReferralRow, CoverageRow, DailyItemRow, DailySearchRow, DailyStats, ItemDimension, SearchEngineKey } from './daily-types';
 
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Дата — в виде ГГГГ-ММ-ДД')
@@ -31,8 +31,12 @@ export const DailyInput = z.strictObject({
     queries: z.array(ItemRow).max(60_000).optional(),
     /** Покрытие страниц, если оно отличается от общего или выгружены только страницы. */
     pages_coverage: Coverage.optional(),
+    /** Выгрузка страниц неполная (упёрлась в предел строк): полученные строки записываются, пропавшие не удаляются. */
+    pages_partial: z.boolean().optional(),
     /** Покрытие запросов, если оно отличается от общего или выгружены только запросы. */
     queries_coverage: Coverage.optional(),
+    /** Выгрузка запросов неполная: полученные строки записываются, пропавшие не удаляются. */
+    queries_partial: z.boolean().optional(),
   }).optional(),
   ai_referrals: z.strictObject({
     coverage: Coverage,
@@ -50,28 +54,50 @@ export function parseDaily(raw: unknown): { ok: true; data: DailyInput } | { ok:
 
 type Client = { query: <T = unknown>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }> };
 
+type Span = { from: string; to: string };
+
+async function readSpans(client: Client, key: string): Promise<Span[]> {
+  const rows = await client.query<{ coverage_from: string; coverage_to: string }>(
+    "SELECT to_char(coverage_from, 'YYYY-MM-DD') AS coverage_from, to_char(coverage_to, 'YYYY-MM-DD') AS coverage_to FROM seo_geo_daily_coverage_spans WHERE source_key = $1",
+    [key],
+  );
+  return rows.rows.map((r) => ({ from: r.coverage_from, to: r.coverage_to }));
+}
+
 async function upsertCoverage(client: Client, key: string, c: { from: string; to: string }, note: string, legacyKey?: string) {
-  let prev = await client.query<{ coverage_from: string; coverage_to: string }>(
+  const prev = await client.query<{ coverage_from: string; coverage_to: string }>(
     "SELECT to_char(coverage_from, 'YYYY-MM-DD') AS coverage_from, to_char(coverage_to, 'YYYY-MM-DD') AS coverage_to FROM seo_geo_daily_coverage WHERE source_key = $1 FOR UPDATE",
     [key],
   );
+  let spans = await readSpans(client, key);
+  if (prev.rows[0] && spans.length === 0) spans = [{ from: prev.rows[0].coverage_from, to: prev.rows[0].coverage_to }];
   // Первая запись отдельного покрытия страниц или запросов продолжает прежнее общее покрытие *_items.
   if (!prev.rows[0] && legacyKey) {
-    prev = await client.query<{ coverage_from: string; coverage_to: string }>(
+    const legacy = await client.query<{ coverage_from: string; coverage_to: string }>(
       "SELECT to_char(coverage_from, 'YYYY-MM-DD') AS coverage_from, to_char(coverage_to, 'YYYY-MM-DD') AS coverage_to FROM seo_geo_daily_coverage WHERE source_key = $1",
       [legacyKey],
     );
+    const legacySpans = await readSpans(client, legacyKey);
+    spans = legacySpans.length ? legacySpans : legacy.rows[0] ? [{ from: legacy.rows[0].coverage_from, to: legacy.rows[0].coverage_to }] : [];
   }
-  const before = prev.rows[0] ? { from: prev.rows[0].coverage_from, to: prev.rows[0].coverage_to } : null;
-  const merged = mergeCoverage(before, c);
-  const savedNote = merged.gap && before
-    ? (note + '; разрыв покрытия: было ' + before.from + '–' + before.to + ', пришло ' + c.from + '–' + c.to + ', оставлено ' + merged.from + '–' + merged.to).slice(0, 500)
+  const merged = mergeSpans(spans, { from: c.from, to: c.to });
+  const latest = merged.reduce((a, b) => (b.to > a.to ? b : a), merged[0]);
+  const gap = merged.length > 1;
+  const savedNote = gap
+    ? (note + '; отрезки покрытия через разрыв: ' + merged.map((sp) => sp.from + '–' + sp.to).join(', ')).slice(0, 500)
     : note;
   await client.query(
     "INSERT INTO seo_geo_daily_coverage (source_key, coverage_from, coverage_to, note, updated_at) VALUES ($1, $2::date, $3::date, $4, NOW())" +
     " ON CONFLICT (source_key) DO UPDATE SET coverage_from = EXCLUDED.coverage_from, coverage_to = EXCLUDED.coverage_to, note = EXCLUDED.note, updated_at = NOW()",
-    [key, merged.from, merged.to, savedNote],
+    [key, latest.from, latest.to, savedNote],
   );
+  await client.query("DELETE FROM seo_geo_daily_coverage_spans WHERE source_key = $1", [key]);
+  for (const sp of merged) {
+    await client.query(
+      "INSERT INTO seo_geo_daily_coverage_spans (source_key, coverage_from, coverage_to, updated_at) VALUES ($1, $2::date, $3::date, NOW())",
+      [key, sp.from, sp.to],
+    );
+  }
 }
 
 const CHUNK = 2000;
@@ -108,7 +134,9 @@ export async function recordDaily(input: DailyInput): Promise<DailyWriteResult> 
       result.days = days.length;
       // Повторная выгрузка того же отрезка — источник истины: строки, которых в ней больше нет,
       // удаляются. У Google день без строки внутри покрытия читается как ноль показов.
-      await client.query(
+      // Пустой список дней — пустой или некорректный ответ источника, а не «показов не было»:
+      // сохранённые дни он не удаляет.
+      if (days.length > 0) await client.query(
         "DELETE FROM seo_geo_search_daily WHERE engine = $1 AND day >= $2::date AND day <= $3::date AND NOT (to_char(day, 'YYYY-MM-DD') = ANY($4::text[]))",
         [s.engine, s.coverage.from, s.coverage.to, days.map((r) => r.day)],
       );
@@ -134,7 +162,9 @@ export async function recordDaily(input: DailyInput): Promise<DailyWriteResult> 
           );
         }
         result[plural] = uniq.length;
-        await client.query(
+        // Пустая выгрузка страниц или запросов не стирает сохранённые строки.
+        const partial = plural === 'pages' ? s.pages_partial === true : s.queries_partial === true;
+        if (uniq.length > 0 && !partial) await client.query(
           "DELETE FROM seo_geo_search_daily_items i WHERE i.engine = $1 AND i.dimension = $2 AND i.day >= $3::date AND i.day <= $4::date" +
           " AND NOT EXISTS (SELECT 1 FROM unnest($5::text[], $6::text[]) AS k(d, it) WHERE k.d = to_char(i.day, 'YYYY-MM-DD') AND k.it = i.item)",
           [s.engine, dim, cov.from, cov.to, uniq.map((r) => r.day), uniq.map((r) => r.item)],
@@ -156,7 +186,8 @@ export async function recordDaily(input: DailyInput): Promise<DailyWriteResult> 
         );
       }
       result.ai_referrals = rows.length;
-      await client.query(
+      // Пустой ответ Метрики (нет строк переходов из ИИ) не стирает сохранённые переходы за период.
+      if (rows.length > 0) await client.query(
         "DELETE FROM seo_geo_ai_referrals_daily a WHERE a.day >= $1::date AND a.day <= $2::date" +
         " AND NOT EXISTS (SELECT 1 FROM unnest($3::text[], $4::text[]) AS k(d, s) WHERE k.d = to_char(a.day, 'YYYY-MM-DD') AND k.s = a.source)",
         [a.coverage.from, a.coverage.to, rows.map((r) => r.day), rows.map((r) => r.source)],
@@ -180,15 +211,20 @@ const iso = (col: string) => "to_char(" + col + ", 'YYYY-MM-DD')";
  * на сервере из них считаются списки растущих и падающих, браузер получает только их.
  */
 export async function loadDailyStats(): Promise<DailyStats> {
-  const [search, items, refs, coverage] = await Promise.all([
+  const [search, items, refs, coverage, spansQ] = await Promise.all([
     pool.query<DailySearchRow>("SELECT engine, " + iso('day') + " AS day, impressions, clicks, avg_position FROM seo_geo_search_daily ORDER BY engine, day"),
     pool.query<DailyItemRow>("SELECT engine, dimension, " + iso('day') + " AS day, item, impressions, clicks FROM seo_geo_search_daily_items WHERE day >= CURRENT_DATE - INTERVAL '400 days'"),
     pool.query<AiReferralRow>("SELECT " + iso('day') + " AS day, source, visits FROM seo_geo_ai_referrals_daily ORDER BY day, source"),
     pool.query<CoverageRow>("SELECT source_key, " + iso('coverage_from') + " AS coverage_from, " + iso('coverage_to') + " AS coverage_to, note FROM seo_geo_daily_coverage"),
+    pool.query<{ source_key: string; coverage_from: string; coverage_to: string }>("SELECT source_key, " + iso('coverage_from') + " AS coverage_from, " + iso('coverage_to') + " AS coverage_to FROM seo_geo_daily_coverage_spans ORDER BY source_key, coverage_from"),
   ]);
+  for (const row of coverage.rows) {
+    const spans = spansQ.rows.filter((sp) => sp.source_key === row.source_key).map((sp) => ({ from: sp.coverage_from, to: sp.coverage_to }));
+    if (spans.length > 1) row.spans = spans;
+  }
   const base: DailyStats = { search: search.rows, items: items.rows, ai_referrals: refs.rows, coverage: coverage.rows, today: kamchatkaToday() };
   return { search: base.search, movers: compactMovers(buildMovers(base)), ai_referrals: base.ai_referrals, coverage: base.coverage, today: base.today };
 }
 
-export { mergeCoverage };
+export { mergeSpans };
 export type { SearchEngineKey };

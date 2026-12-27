@@ -170,7 +170,9 @@ describe('счёт сводки', () => {
 describe('сводка на экране', () => {
   it('период, плитки с кликами по умолчанию, «нет данных» вместо нуля, переключатели', () => {
     render(<AnalyticsSummary daily={{ ok: true, data: stats() }} aiRows={[]} tasksTotal={32} />);
-    expect(screen.getAllByText(/19\.12\.2026–25\.12\.2026, сравнение с 12\.12\.2026–18\.12\.2026/)).toBeTruthy();
+    const dates = document.querySelector('[data-summary="search-dates"]') as HTMLElement;
+    expect(dates.textContent).toContain('Google: 19.12–25.12, сравнение с 12.12–18.12');
+    expect(document.querySelector('[data-summary="period-dates"]')).toBeNull();
     expect(screen.getByRole('link', { name: 'К задачам · 32' }).getAttribute('href')).toBe('#seo-geo-tasks');
     const search = document.querySelector('[data-summary="search"]') as HTMLElement;
     const clicks = within(search).getByRole('button', { name: /^Клики/ });
@@ -180,5 +182,18 @@ describe('сводка на экране', () => {
     fireEvent.click(screen.getByRole('button', { name: '7 дней' }));
     fireEvent.click(within(search).getByRole('button', { name: 'Яндекс' }));
     expect(within(search).getByRole('button', { name: /^Клики/ }).textContent).toContain('7');
+  });
+});
+
+describe('вспомогательные проверки покрытия', () => {
+  it('разрыв сохраняет оба отрезка, пропуск между ними не становится известным', async () => {
+    const { mergeSpans, inCoverage, spanCovered } = await import('@/lib/seo-geo/daily');
+    const spans = mergeSpans([{ from: '2026-11-18', to: '2026-12-10' }], { from: '2026-12-15', to: '2026-12-28' });
+    expect(spans).toEqual([{ from: '2026-11-18', to: '2026-12-10' }, { from: '2026-12-15', to: '2026-12-28' }]);
+    const cov = { from: '2026-12-15', to: '2026-12-28', note: null, spans };
+    expect(inCoverage(cov, '2026-12-05')).toBe(true);
+    expect(inCoverage(cov, '2026-12-12')).toBe(false);
+    expect(spanCovered(cov, '2026-12-08', '2026-12-16')).toBe(false);
+    expect(mergeSpans(spans, { from: '2026-12-11', to: '2026-12-14' })).toEqual([{ from: '2026-11-18', to: '2026-12-28' }]);
   });
 });
