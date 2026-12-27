@@ -74,7 +74,8 @@ export function parseIntelProposals(raw: string | null): IntelProposal[] {
     if (title.length < 4 || title.length > 180) continue;
     if (!description || !suggestion) continue;
     if (INTEL_GARBAGE.test(title)) continue;
-    if (intelRejectReason(`${title}\n${description}\n${suggestion}`)) continue;
+    // Судится дело, а не повод: в описании новости оплата — факт, не идея.
+    if (intelRejectReason(`${title}\n${suggestion}`)) continue;
     out.push({ title, description, suggestion });
   }
   return out;
@@ -116,7 +117,7 @@ export function monitorFindingsToProposals(
       const m = /^\s*\[[^\]]+\]\s*[—–-]\s*(.+)$/.exec(raw);
       const text = (m ? m[1]! : raw).trim();
       if (text.length < 4 || text.length > 180 || INTEL_GARBAGE.test(text)) continue;
-      if (intelRejectReason(`${text}\n${f.summary}`)) continue;
+      if (intelRejectReason(text)) continue;
       out.push({
         title: text,
         description: `[${f.domain}] ${f.summary}`.slice(0, 2000),

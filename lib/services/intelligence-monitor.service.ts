@@ -759,16 +759,9 @@ async function analyzeSignals(
       console.error(`[intelligence] ${domainKey}: отсеяно противоречий владельцу ${ownerBlocked.length} из ${rawAll.length}`);
     }
     const raw = rawAll.filter((item) => !intelRejectReason(item));
-    const claimedRaw = ['critical', 'notable', 'informational'].includes(parsed.urgency)
+    const claimed = ['critical', 'notable', 'informational'].includes(parsed.urgency)
       ? parsed.urgency as IntelligenceFinding['urgency']
       : 'informational';
-    // Сводка МЧС не становится «просто к сведению», если отсеяны пункты действий.
-    const claimed = urgencyAfterOwnerFilter(
-      claimedRaw,
-      typeof parsed.summary === 'string' ? parsed.summary : '',
-      ownerBlocked.length,
-      raw.length,
-    );
     const triage = triageActionItems(raw);
     if (triage.dropped.length > 0) {
       console.error(
@@ -776,7 +769,16 @@ async function analyzeSignals(
         (triage.allResearch ? ' — дел не осталось, срочность снижена' : ''),
       );
     }
-    const urgency: IntelligenceFinding['urgency'] = triage.allResearch ? 'informational' : claimed;
+    // Сводка МЧС не становится «просто к сведению», если пункты отсеяны — и
+    // когда из оставшихся одни размышления.
+    const urgency: IntelligenceFinding['urgency'] = ownerBlocked.length > 0
+      ? urgencyAfterOwnerFilter(
+        claimed,
+        typeof parsed.summary === 'string' ? parsed.summary : '',
+        ownerBlocked.length,
+        triage.kept.length,
+      )
+      : triage.allResearch ? 'informational' : claimed;
 
     return {
       outcome: 'finding',

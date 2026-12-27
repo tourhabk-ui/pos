@@ -110,7 +110,7 @@ export function isSafetyNews(text: string): boolean {
     || t.includes('авачин') || t.includes('ключевск')
     || t.includes('safety-слой')
     || t.includes('шторм') || t.includes('циклон') || t.includes('цунами')
-    || t.includes('сейсм') || t.includes('пепл') || t.includes('пепел')
+    || t.includes('сейсм') || /толчк|толчок/.test(t) || t.includes('пепл') || t.includes('пепел')
     || t.includes('медвед') || t.includes('эвакуац') || t.includes('спасател')
     || (/закры[тлв]|перекры/.test(t) && (hasWordPrefix(t, 'маршрут', 'маршрутиза') || t.includes('троп') || t.includes('дорог')));
 }
@@ -149,7 +149,7 @@ function hasLoyaltyStem(t: string, stem: string): boolean {
 
 /** Баллы — ещё и сила явления: «землетрясение 4 балла», «волнение моря 5 баллов». */
 function pointsAreMagnitude(t: string): boolean {
-  return /землетряс|сейсм|магнитуд|интенсивност|волнени|шторм|лавин|ветр|ветер|рихтер|сотряс/.test(t);
+  return /землетряс|сейсм|магнитуд|интенсивност|волнени|шторм|лавин|ветр|ветер|рихтер|сотряс|толчк|толчок/.test(t);
 }
 
 /**
@@ -177,15 +177,15 @@ export function intelRejectReason(text: string): IntelBlockReason | null {
     return 'homepage';
   }
   const dropsLogin = t.includes('без входа') || t.includes('без обязательного входа')
-    || t.includes('без авторизац')
     // «Без регистрации в МЧС» — про безопасность выхода, не про вход на сайт.
-    || (t.includes('без регистрац') && !t.includes('мчс'))
+    || (/без (?:авторизац|регистрац)/.test(t) && !/мчс|маршрут|парк/.test(t))
     // «Вход», а не «входящие заявки» и не «входит».
     || (/снять|убрать|отменить/.test(t) && words(t).some((word) => /^вход(?:а|у|ом|е)?$/.test(word)));
   if (dropsLogin && t.includes('заявк')) return 'login_before_request';
   if (
     t.includes('купить ссыл') || t.includes('закупить реклам')
-    || (t.includes('покупк') && t.includes('ссыл'))
+    // «Покупка билета по ссылке» — не покупка ссылок.
+    || /покупк[а-я]* ссыл/.test(t)
     // «Бесплатный сервис» — не платный.
     || (hasWordPrefix(t, 'платн') && (t.includes('реклам') || t.includes('сервис') || t.includes('подписк')))
   ) {
@@ -211,26 +211,54 @@ export function intelRejectReason(text: string): IntelBlockReason | null {
  * включить платежи у нас, — ради таких и стоит раздел «Туриндустрия».
  */
 function isRegulationNews(text: string): boolean {
-  return /закон|госдум|правительств|минэконом|минтуризм|роспотребнадзор|ростуризм|постановлени|обяж|обяза(?:л|н)/.test(norm(text));
+  // «Закончить» — не закон.
+  return /(?:^|[^а-я])закон(?!ч)|госдум|правительств|минэконом|минтуризм|роспотребнадзор|ростуризм|постановлени|обяж|обяза(?:л|н)/.test(norm(text));
 }
+
+/**
+ * Пункт начинается с дела: «Внедрить оплату баллами для туров на вулкан». Слово
+ * «вулкан» или «закон» внутри такого пункта новостью его не делает.
+ */
+const PROPOSAL_WORDS = new Set([
+  'внедрить', 'добавить', 'подключить', 'начислять', 'начислить', 'запустить', 'ввести', 'включить',
+  'принимать', 'сделать', 'закупить', 'купить', 'предложить', 'предлагать', 'стоит', 'нужно',
+]);
+
+function isProposal(body: string): boolean {
+  const first = words(norm(body.replace(/<[^>]+>/g, '').replace(/^\s*\[[^\]]*\]/, '')).trim())[0] ?? '';
+  return PROPOSAL_WORDS.has(first);
+}
+
+/** Маркер пункта: модель просят о «-», но она ставит и другие. */
+const BULLET = /^(?:[-•–—*]|\d+[.)])\s*/;
 
 export function dropInapplicableDigestLines(text: string): {
   text: string;
   dropped: Array<{ line: string; reason: IntelBlockReason }>;
 } {
   const dropped: Array<{ line: string; reason: IntelBlockReason }> = [];
-  const lines = text.split('\n').filter((line) => {
-    const trimmed = line.trim();
-    if (!trimmed.startsWith('-') && !trimmed.startsWith('•')) return true;
-    const body = trimmed.replace(/^[-•]\s*/, '');
+  // Продолжение пункта — строка с отступом: судится и вычёркивается вместе с ним.
+  const items: string[][] = [];
+  for (const line of text.split('\n')) {
+    const last = items[items.length - 1];
+    const continues = /^\s+\S/.test(line) && !BULLET.test(line.trim());
+    if (continues && last && BULLET.test(last[0]!.trim())) last.push(line);
+    else items.push([line]);
+  }
+  const lines = items.filter((item) => {
+    const trimmed = item.map((line) => line.trim()).join(' ');
+    if (!BULLET.test(trimmed)) return true;
+    const body = trimmed.replace(BULLET, '');
     const reason = intelRejectReason(body);
     if (!reason) return true;
-    // Раздел «Камчатка» и [Safety-слой] — новости региона, не предложения.
-    if (isSafetyNews(body)) return true;
-    if (reason === 'payment_or_loyalty' && isRegulationNews(body)) return true;
+    if (!isProposal(body)) {
+      // Раздел «Камчатка» и [Safety-слой] — новости региона, не предложения.
+      if (isSafetyNews(body)) return true;
+      if (reason === 'payment_or_loyalty' && isRegulationNews(body)) return true;
+    }
     dropped.push({ line: trimmed, reason });
     return false;
-  });
+  }).flat();
   return { text: lines.join('\n'), dropped };
 }
 
