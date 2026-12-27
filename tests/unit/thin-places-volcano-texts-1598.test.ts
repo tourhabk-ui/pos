@@ -29,6 +29,8 @@ describe('миграция 1598: тексты мест у вулканов', () 
       expect(txt, slug).not.toMatch(/^#|\*\*|\[\d+\]|\]\(/m);
       expect(txt, slug).not.toMatch(/₽|руб\.|рубл|\bцена\b|стоимост/i);
       expect(txt, slug).not.toMatch(/Ведар|Википеди|черновик/i);
+      // Расстояние до города карточка считает сама по своей точке: второе число с ней разошлось бы.
+      expect(txt, slug).not.toMatch(/по прямой/i);
       expect(txt.length, slug).toBeGreaterThan(300);
       expect(descriptionVoice(txt).voice, slug).toBe('plain');
     }
