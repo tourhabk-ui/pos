@@ -75,8 +75,8 @@ describe('блоки карточки места не решают ширину 
 
 describe('раскладка карточки — одна и в одном месте', () => {
   it('контейнер колонки объявлен в клиенте карточки', () => {
-    // Карточка v2 (макет Эскиза, 12.12): одна колонка, ширину задаёт <main>.
-    expect(CLIENT).toMatch(/<main id=\{PLACE_MAIN_ID\}[^>]*className="mx-auto w-full max-w-3xl/);
+    // Ширину и столбцы (28.12) задаёт <main>, а не блок.
+    expect(CLIENT).toMatch(/<main id=\{PLACE_MAIN_ID\}[^>]*className=\{`mx-auto w-full max-w-3xl/);
   });
 
   it('колонка одна: пять блоков идут по порядку макета', () => {

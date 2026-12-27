@@ -53,6 +53,9 @@ import PlaceTripsterExcursions from '@/components/places/PlaceTripsterExcursions
 import type { PlaceTripsterBlockData } from '@/lib/integrations/tripster-place-excursions';
 import PlaceSutochnoLodging from '@/components/places/PlaceSutochnoLodging';
 import type { PlaceLodgingBlockData } from '@/lib/lodging/place-nearby';
+import { PlaceColumns, PlaceColumnItem, PlaceColumnTail, PLACE_FIRST_AREA, PLACE_GRID } from '@/components/places/PlaceColumns';
+import { rowsHeight, textHeight } from '@/lib/places/place-columns';
+import { descriptionLead } from '@/lib/places/description-lead';
 
 /*
  * КАРТОЧКА МЕСТА v2 — ПЯТЬ ЧИСТЫХ БЛОКОВ (макет Эскиза 04-place-stalo,
@@ -110,9 +113,9 @@ function Skeleton() {
   return (
     <div className="animate-pulse">
       <div aria-hidden style={{ height: FLAT_HEADER_SPACER }} />
-      {/* Порядок загруженной карточки: название, снимок, действия — слева; разделы с lg — справа. */}
-      <div className="mx-auto w-full max-w-3xl lg:grid lg:max-w-[1920px] lg:grid-cols-2 lg:items-start lg:px-2 xl:px-4 2xl:px-6">
-        <div className="min-w-0">
+      {/* Порядок загруженной карточки: название, снимок, действия — слева; «О месте» с lg — справа. */}
+      <div className={`mx-auto w-full max-w-3xl lg:max-w-[1920px] lg:px-2 xl:px-4 2xl:px-6 ${PLACE_GRID}`}>
+        <div className={`min-w-0 ${PLACE_FIRST_AREA}`}>
           <div className="space-y-3 px-4 pb-[14px] pt-3">
             <div className="h-4 bg-[var(--bg-hover)] rounded w-32" />
             <div className="h-7 bg-[var(--bg-hover)] rounded-lg w-3/4" />
@@ -123,7 +126,7 @@ function Skeleton() {
             {[1,2,3].map(i => <div key={i} className="h-11 bg-[var(--bg-hover)] rounded-[10px] flex-1" />)}
           </div>
         </div>
-        <div className="hidden space-y-3 px-4 pt-3 lg:block">
+        <div className="hidden space-y-3 px-4 pt-3 lg:block lg:[grid-area:1/2/2/3] xl:[grid-area:1/3/2/4]">
           {[1,2,3].map(i => <div key={i} className="h-28 rounded-xl bg-[var(--bg-hover)]" />)}
         </div>
       </div>
@@ -458,6 +461,19 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
   const heroCredit = placeFirst && heroIsOwnerPhoto ? null : heroCreditRaw;
   const typeLabel = locationTypeLabel(place.locationType, 'Место');
 
+  // Прикидка высот для столбцов на компьютере (lib/places/place-columns).
+  // Описание — как на экране: первый абзац, остальное свёрнуто.
+  const shownText = descriptionLead(place.essence, place.description);
+  const aboutHeight = 200
+    + textHeight(shownText.lead) + (shownText.rest.length > 0 ? 30 : 0) + textHeight(factLead?.lead) + textHeight(accessText) + textHeight(place.bestSeason)
+    + rowsHeight(place.chronicle.length)
+    + (place.eco ? 60 : 0) + (place.indigenous ? 60 : 0) + (mapNote ? 80 : 0) + (placeFirst ? 300 : 0);
+  const safetyHeight = 170
+    + rowsHeight(Math.max(hazards.length, 1)) + (shownOwnAlerts.length > 0 ? 50 + rowsHeight(Math.min(shownOwnAlerts.length, 3)) : 0)
+    + (regional ? 56 : 0) + (contacts ? 60 : 0) + (isMchsTop16Slug(slug) ? 70 : 0)
+    + (place.locationType === 'volcano' && hasVolcanoCamera(place.name) ? 56 : 0);
+  const toursHeight = 420;
+
   const linkCls = 'flex min-h-[44px] items-center justify-between gap-3 border-b border-[var(--border)] py-2 text-[15px] text-[var(--text-primary)] last:border-0 hover:text-[var(--ocean)]';
 
   return (
@@ -469,10 +485,10 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
       <div aria-hidden style={{ height: FLAT_HEADER_SPACER }} />
       <OfflineGPSBanner />
 
-      <main id={PLACE_MAIN_ID} tabIndex={-1} data-place-v2 className="mx-auto w-full max-w-3xl lg:grid lg:max-w-[1920px] lg:grid-cols-2 lg:items-start lg:px-2 xl:px-4 2xl:px-6 scroll-mt-[calc(env(safe-area-inset-top,0px)+60px)] pb-24 outline-none md:pb-12">
+      <main id={PLACE_MAIN_ID} tabIndex={-1} data-place-v2 className={`mx-auto w-full max-w-3xl lg:max-w-[1920px] lg:px-2 xl:px-4 2xl:px-6 scroll-mt-[calc(env(safe-area-inset-top,0px)+60px)] pb-24 outline-none md:pb-12 ${PLACE_GRID}`}>
 
         {/* ═══ 1. ПЕРВЫЙ ЭКРАН ═══ */}
-        <div data-place-block="first-screen" className="min-w-0">
+        <div data-place-block="first-screen" className={`min-w-0 ${PLACE_FIRST_AREA}`}>
           {/* Порядок первого экрана (слово владельца 19.12: «шапка / название места /
               Фото / а потом все остальное»): крошки, H1 и расстояние — над снимком. */}
           <div className="border-b border-[var(--border)] bg-[var(--bg-card)] px-4 pb-[14px] pt-3 lg:border-b-0 lg:bg-transparent">
@@ -629,10 +645,12 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
           )}
         </div>
 
-        {/* С lg (23.12, сетка на всю ширину): первый экран — левая половина, разделы —
-            правая; с 2xl разделы встают в два столбца. Порядок в HTML прежний. */}
-        <div className="min-w-0 2xl:grid 2xl:grid-cols-2 2xl:items-start">
-        <div className="min-w-0">
+        {/* Разделы — столбцами с lg (28.12): рядом со снимком «О месте» и, если помещаются,
+            «Опасности»; остальное ниже. До lg — одна лента в том же порядке, что в HTML. */}
+        <PlaceColumns
+          besideMax={placeFirst ? 1 : 2}
+        >
+        <PlaceColumnItem height={aboutHeight}>
         {/* ═══ 2. О МЕСТЕ И КАК ДОБРАТЬСЯ ═══ */}
         <Block title="О месте и как добраться" id={PLACE_ABOUT_ANCHOR} testId="about">
           {/* Цель кнопки «Навигатор»: свой расчёт пути (владелец 07.09, 13.09).
@@ -694,17 +712,10 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
           {showWithdrawnNote && <PlaceWithdrawnNote />}
           {placeFirst && <AvachHowAndWhen />}
         </Block>
-
-        {video && (
-          <Block title="Видео с места" id="video" testId="video">
-            {/* Вертикальный кадр во всю колонку на компьютере занял бы экран целиком; горизонтальный — нет. */}
-            <div className={video.wide ? 'w-full' : 'mx-auto w-full max-w-[320px]'}>
-              <PlaceVideoClip video={video} name={place.name} />
-            </div>
-          </Block>
-        )}
+        </PlaceColumnItem>
 
         {placeFirst && showTours && (
+          <PlaceColumnItem height={toursHeight}>
           <div className="mx-4 mt-3 rounded-xl border border-[var(--border)] bg-[var(--bg-card)] px-4 py-4">
             <PlaceTours
               tours={place.tours}
@@ -713,10 +724,12 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
               placeName={place.name}
             />
           </div>
+          </PlaceColumnItem>
         )}
-        {placeFirst && !showTours && noTours}
-        {placeFirst && <AvachPlaceCare rules={place.eco?.rules ?? null} />}
+        {placeFirst && !showTours && noTours && <PlaceColumnItem height={320}>{noTours}</PlaceColumnItem>}
+        {placeFirst && <PlaceColumnItem height={1000}><AvachPlaceCare rules={place.eco?.rules ?? null} /></PlaceColumnItem>}
 
+        <PlaceColumnItem height={safetyHeight}>
         {/* ═══ 3. ОПАСНОСТИ И СВЯЗЬ ═══ Раздел есть всегда: в нём строка про 112. */}
         <Block title="Опасности и связь" id={PLACE_SAFETY_ANCHOR} testId="safety">
           {(hazards.length > 0 || place.safety.registrationRequired) ? (
@@ -776,9 +789,23 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
             </p>
           )}
         </Block>
+        </PlaceColumnItem>
+
+        {/* Ролик — после опасностей (28.12): рядом со снимком стоят сведения, а не кадр. */}
+        {video && (
+          <PlaceColumnItem height={video.wide ? 420 : 690}>
+          <Block title="Видео с места" id="video" testId="video">
+            {/* Вертикальный кадр во всю колонку на компьютере занял бы экран целиком; горизонтальный — нет. */}
+            <div className={video.wide ? 'w-full' : 'mx-auto w-full max-w-[320px]'}>
+              <PlaceVideoClip video={video} name={place.name} />
+            </div>
+          </Block>
+          </PlaceColumnItem>
+        )}
 
         {/* ═══ 4. МАРШРУТЫ И МЕСТА РЯДОМ ═══ Только SSR-ссылки, без вложенных. */}
         {hasNext && (
+          <PlaceColumnItem height={120 + rowsHeight(place.routes.length)}>
           <Block title="Маршруты и места рядом" id={PLACE_NEXT_ANCHOR} testId="next">
             {([
               ['Через место', throughRoutes],
@@ -800,11 +827,13 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
               </div>
             ))}
           </Block>
+          </PlaceColumnItem>
         )}
 
         {/* Туры к месту — отдельной карточкой после «Маршруты и места рядом»
             (19.12: не прилипают внутри чужой карточки, отдельный отступ и рамка). */}
         {showTours && !placeFirst && (
+          <PlaceColumnItem height={toursHeight}>
           <div className="mx-4 mt-3 rounded-xl border border-[var(--border)] bg-[var(--bg-card)] p-3.5 sm:p-5">
             <PlaceTours
               tours={place.tours}
@@ -813,27 +842,27 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
               placeName={place.name}
             />
           </div>
+          </PlaceColumnItem>
         )}
 
-        {!placeFirst && !showTours && noTours}
+        {!placeFirst && !showTours && noTours && <PlaceColumnItem height={320}>{noTours}</PlaceColumnItem>}
 
-        {placeFirst && <AvachQuieter />}
-        </div>
-        <div className="min-w-0">
+        {placeFirst && <PlaceColumnItem height={250}><AvachQuieter /></PlaceColumnItem>}
 
         {/* Экскурсии на Tripster — отдельная карточка после «Маршруты и места рядом»,
             перед «Вопросы и ответы» (макет Эскиза, слово владельца 18.12 «Да, одобряю
             такой блок Tripster на страницах мест»). Данные приходят с сервера, весь
             список — в серверном HTML, включая свёрнутое. Блок «Туры к этому месту» выше не меняется. */}
-        <PlaceTripsterExcursions data={tripster} />
+        {tripster && <PlaceColumnItem height={60}><PlaceTripsterExcursions data={tripster} /></PlaceColumnItem>}
 
         {/* Жильё Суточно.ру рядом — компактный свёрнутый SSR-блок строго ниже
             собственных туров операторов (#tours) и блока Tripster. */}
-        <PlaceSutochnoLodging data={sutochnoLodging} />
+        {sutochnoLodging && <PlaceColumnItem height={70}><PlaceSutochnoLodging data={sutochnoLodging} /></PlaceColumnItem>}
 
         {/* Примечание о турах через несколько мест + «Рядом» — ниже Tripster
             (слово владельца 19.12 «опустить ниже трипстера»). */}
         {((showMultiNote && !placeFirst) || place.nearby.length > 0) && (
+          <PlaceColumnItem height={100 + rowsHeight(place.nearby.length)}>
           <section
             data-place-block="nearby"
             aria-label={place.nearby.length > 0 ? 'Места рядом' : 'Туры через несколько мест'}
@@ -860,8 +889,10 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
               </div>
             )}
           </section>
+          </PlaceColumnItem>
         )}
 
+        <PlaceColumnTail>
         {/* ═══ 5. ВОПРОСЫ И ОТВЕТЫ ═══ Нативный <details> в SSR HTML, один FAQPage. */}
         {faqItems.length > 0 && (
           <div id={PLACE_FAQ_ANCHOR} data-place-block="faq" className="mx-4 mt-3 scroll-mt-[calc(var(--header-h)+8px)]">
@@ -902,8 +933,8 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
         <div className="mx-4 mt-6">
           <MaxPromoCard section="place" />
         </div>
-        </div>
-        </div>
+        </PlaceColumnTail>
+        </PlaceColumns>
       </main>
     </>
   );
