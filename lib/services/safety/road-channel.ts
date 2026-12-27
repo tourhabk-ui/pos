@@ -206,7 +206,7 @@ export function classifyRoadChannelPost(post: ChannelPost): SeismicEvent | null 
   // В посте с зачёркнутым пара остаётся: зачёркнутое «Перевал открыт» —
   // открытие, которое канал снял (находка проверки 10.12). Так же — в посте,
   // где край цитаты склеил строки (`keepsScheduleTerms`).
-  const road = keepingScheduleTerms(keepsScheduleTerms(post), () => detectRoadRestriction(text.toLowerCase())
+  const road = keepingScheduleTerms(keepsScheduleTerms(post), () => detectRoadRestriction(text)
     ?? (CHANNEL_ROAD_RE.test(withoutOpeningScheduleTerms(text)) ? { severity: 2 as const } : null));
   if (!road) return null;
   const publishedAt = new Date(post.datetime);

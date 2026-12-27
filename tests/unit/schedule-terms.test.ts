@@ -9,7 +9,9 @@
  */
 import { describe, expect, it } from 'vitest';
 import { announcesOpening, isCleanOpeningNews, keepingScheduleTerms, OWN_CHANNELS, withoutOpeningScheduleTerms } from '@/lib/safety/schedule-terms';
+import { detectParkClosure } from '@/lib/safety/park-closure';
 import { classifyRoadChannelPost, ROAD_CHANNEL } from '@/lib/services/safety/road-channel';
+import { classifyMchsItem } from '@/lib/services/safety/seismic-parser';
 import { VISITKAMCHATKA_CHANNEL } from '@/lib/services/safety/visitkamchatka-channel';
 
 describe('announcesOpening', () => {
@@ -587,6 +589,11 @@ describe('парк открыл маршрут с незнакомым имен�
     ['опечатка в кавычках', 'Природный парк «Быстринский» открыл маршрут «Вилючинский перевал зкрыт».'],
     ['отрицание во втором имени', 'Природный парк «Быстринский» открыл маршруты «Озеро Галямаки», «Вулкашики — нет».'],
     ['«до» в кавычках', 'Природный парк «Быстринский» открыл маршрут «Только до кордона».'],
+    // Ревью #4705: слова закрытия, которых не знал список запретного.
+    ...['К озеру Галямаки, выезд отложили', 'К озеру Галямаки выезд отложили', 'К озеру Галямаки перенесли', 'Мост разрушен',
+      'Дорога разбита', 'Снегом завалило', 'Перевал перемело', 'К озеру Галямаки из-за непогоды', 'Отложили', 'Не Ходить',
+      'ВЫЕЗД ОТЛОЖИЛИ', 'К озеру Галямаки объезд'].map((name): [string, string] =>
+      [`фраза вместо имени: ${name}`, `Природный парк «Быстринский» открыл маршрут «${name}».`]),
     ['неизвестный парк', 'Природный парк «Закрытый» открыл маршрут «К озеру Галямаки».'],
     ['открыто не маршрут', 'Природный парк «Быстринский» открыл запись на маршрут «К озеру Галямаки».'],
     ['оговорка о другом месте', `${OPENED} Проезд на Мутновку: сроки открытия и закрытия зависят от снега.`],
@@ -598,6 +605,14 @@ describe('парк открыл маршрут с незнакомым имен�
     expect(withoutOpeningScheduleTerms(`Природный парк «Быстринский» открыл маршрут «К озеру Галямаки»? ${CAVEAT}`)).toMatch(/закрытия/);
     expect(post(`${OPENED} ${CAVEAT}`, true)?.alert_type).toBe('road_closure');
     expect(post(`${OPENED} Дорога на Вилючинский перевал закрыта. ${CAVEAT}`)?.alert_type).toBe('road_closure');
+  });
+
+  it('парк закрытым не считается, и новостная лента судит так же', () => {
+    const news = (text: string) => classifyMchsItem('n-1', '', text, 'Thu, 24 Dec 2026 02:00:00 GMT', 'https://t.me/visitkamchatka41/1', 'visitkamchatka');
+    expect(detectParkClosure(`${OPENED} ${CAVEAT}`)).toBeNull();
+    expect(news(`${OPENED} ${CAVEAT}`)?.alert_type).not.toBe('road_closure');
+    // Закрытие рядом осталось закрытием: в тексте назван парк, род — park_closure, как раньше.
+    expect(news(`${OPENED} Дорога на Вилючинский перевал закрыта. ${CAVEAT}`)?.alert_type).toBe('park_closure');
   });
 
   it('место от этого не зеленеет: открытием маршрута такой текст не стал', () => {

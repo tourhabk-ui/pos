@@ -461,7 +461,7 @@ export function classifyMessage(id: string, text: string, datetime: string): Sei
   }
 
   // ── Дорожные ограничения (закрытие проезда, пропускной режим) ─────────
-  const road = detectRoadRestriction(t);
+  const road = detectRoadRestriction(text);
   if (road) {
     return {
       source_id: id,
@@ -3147,7 +3147,9 @@ export function classifyMchsItem(
   link: string,
   sourcePrefix: string = MCHS_FEED_PREFIX,
 ): SeismicEvent | null {
-  const text = `${title} ${description}`.toLowerCase();
+  // С заглавными буквами — правилам, которые по ним узнают имя маршрута.
+  const cased = `${title} ${description}`;
+  const text = cased.toLowerCase();
 
   // Пресс-центр МЧС публикует не только бюллетени опасности, но и медиа-анонсы —
   // напр. «Эксперименты сотрудников испытательной пожарной лаборатории — в новом
@@ -3231,7 +3233,7 @@ export function classifyMchsItem(
   // (isStormSurgeNotTsunami, 19.11): у него своя ветка ниже.
   const stormSurge = isStormSurgeNotTsunami(title || description.slice(0, 200), text);
   const tsunami = stormSurge ? null : tsunamiStatus(text);
-  const parkClosure = detectParkClosure(text);
+  const parkClosure = detectParkClosure(cased);
   // Сводка об открытии (решение владельца 06.11) — только когда закрытия в
   // тексте нет: смешанное решается в пользу закрытия. Заголовок — отдельным
   // предложением: склеенный с первой фразой, он отдал бы ей свой парк.
@@ -3349,11 +3351,11 @@ export function classifyMchsItem(
     // Пока сохраняем как info-сводку (текст объектов — в description);
     // построчный разбор статусов — следующий шаг, когда накопятся образцы.
     alert_type = 'info'; severity = 0; expires_hours = 48;
-  } else if (detectRoadRestriction(text) && (!isRoutineDailySummary(description || title) || roadSentenceOf(description || title))) {
+  } else if (detectRoadRestriction(cased) && (!isRoutineDailySummary(description || title) || roadSentenceOf(description || title))) {
     // Дорожные ограничения: пропускной режим, закрытие/перекрытие проезда
     // к туристическим местам (пропущенный кейс: Вилючинский перевал/Вачкажец)
     alert_type = 'road_closure';
-    severity = detectRoadRestriction(text)!.severity;
+    severity = detectRoadRestriction(cased)!.severity;
     expires_hours = roadClosureHours(text);
   } else if (/медвед/.test(text) && /выход|вышел|вышли|замечен|населённ|населен|повышенн[а-яё]* готовност/.test(text)) {
     // Медведи у людей — камчатская опасность номер один. До 10.09 ветка
