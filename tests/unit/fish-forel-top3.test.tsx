@@ -83,14 +83,14 @@ describe('/fish/forel: усиление под топ-3 (19.12.2026)', () => {
     expect(html).toContain('href="/hub/fishing"');
     expect(html).not.toMatch(/Группа:s*до/i);
 
-    expect(html.indexOf('data-species-rules')).toBeLessThan(html.indexOf('data-fishing-tours="compact"'));
+    expect(html.indexOf('data-species-rules')).toBeLessThan(html.indexOf('data-topic-tours'));
   });
 
   it('FAQ в нативных <details> после туров + FAQPage JSON-LD + dateModified 2026-12-19', async () => {
     const html = await renderFish('forel');
     expect(html).toContain('data-species-faq');
     expect(html).toContain('<details class="fish-faq-item">');
-    expect(html.indexOf('data-fishing-tours="compact"')).toBeLessThan(html.indexOf('data-species-faq'));
+    expect(html.indexOf('data-topic-tours')).toBeLessThan(html.indexOf('data-species-faq'));
     expect(html.indexOf('data-species-faq')).toBeLessThan(html.indexOf('Другие виды'));
 
     expect(html).toContain('"@type":"FAQPage"');

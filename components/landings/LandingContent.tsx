@@ -28,6 +28,7 @@ import { AVACHA_SUMMIT_SLUGS, isPropuskHeliTour, tourBlockHeading, tourBlockNote
 import { landingDesign, landingOgImagePath, reviewedTourCover } from '@/lib/landings/design';
 import { isOwnImageUrl } from '@/lib/images/own-image-url';
 import { landingDates, landingDuration, landingPrice, landingSeason } from '@/lib/seo/query-landing-view';
+import { plural } from '@/lib/home/data-freshness';
 import { tourPath } from '@/lib/tours/tour-url';
 import { OFFER_ORDER_NOTE_TURNS } from '@/lib/tours/offer-order';
 import { photoSrc, photoSrcSet } from '@/lib/images/variant';
@@ -245,6 +246,17 @@ export function MonthsNav({ current }: { current?: string }) {
   );
 }
 
+/** Одна строка вместо второй витрины: сколько туров по теме стоит ниже. */
+export function ToursBelowLine({ count }: { count: number }) {
+  return (
+    <p className="text-sm" data-tours-below="">
+      <a href="#landing-tours" className="inline-flex min-h-11 items-center text-[var(--accent)] underline-offset-2 hover:underline">
+        {count} {plural(count, 'тур', 'тура', 'туров')} по теме — ниже на странице
+      </a>
+    </p>
+  );
+}
+
 export function LandingContent({ landing, tours, showH1 = true, beforeLead, afterLead, middle, withJsonLd = true, kuzmich = false, liveModifiedAt, factsCheckedAt, liveData }: {
   landing: Landing;
   tours: LandingBlockTour[] | null;
@@ -309,9 +321,13 @@ export function LandingContent({ landing, tours, showH1 = true, beforeLead, afte
     : toursFirst
       ? [...toursItem, ...h2(rest), ...h2(after)]
       : [...h2(before), ...toursItem, ...h2(after)];
-  const toc = tocItems.length >= 3
+  const tocNav = tocItems.length >= 3
     ? (design.compact ? <CompactToc items={tocItems} /> : <LandingToc items={tocItems} />)
     : null;
+  // Блок туров стоит ниже текста — о нём говорит одна строка сразу под «Коротко»
+  // (слово владельца 27.12: туры в тематических статьях, но ненавязчиво).
+  const toursBelow = showTours && (!toursFirst || flow) ? (tours?.length ?? 0) : 0;
+  const toc = toursBelow > 0 ? <><ToursBelowLine count={toursBelow} />{tocNav}</> : tocNav;
   const firstQa = [...before, ...after].find((b) => b.t === 'qa') ?? null;
   const hasSources = after.some((b) => b.t === 'h2' && SOURCES_RE.test(b.text));
   const callouts = design.callouts ?? [];

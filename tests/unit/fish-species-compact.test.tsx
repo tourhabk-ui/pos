@@ -5,6 +5,9 @@ vi.mock('@/lib/fish/fishing-tours', () => ({
   getFishingTours: async () => [{
     id: 1, title: 'Зимняя рыбалка', slug: 'zimnyaya-rybalka', base_price: 22000, duration_hours: 24,
     operator_name: 'Камчатская рыбалка', operator_slug: 'fishingkam', operator_public: true,
+  }, {
+    id: 2, title: 'Летняя рыбалка', slug: 'letnyaya-rybalka', base_price: 28000, duration_hours: 24,
+    operator_name: 'Камчатская рыбалка', operator_slug: 'fishingkam', operator_public: true,
   }],
 }));
 import { render, cleanup } from '@testing-library/react';
@@ -28,7 +31,7 @@ describe('/fish/[id]: компактная вёрстка', () => {
     expect(html.indexOf('id="about-kundzha"')).toBeLessThan(html.indexOf('Путёвка и правила'));
     expect(html).toContain('Туры на рыбалку');
     expect(html).toContain('Другие виды');
-    expect(html).toContain('href="/routes?activity_type=fishing"');
+    expect(html).toContain('href="/hub/fishing"');
     expect(html).toMatch(/сейчас (в|вне) сезон/);
     expect(html).not.toMatch(/backdrop-filter|fx-glass|display\s*:\s*none/);
   });

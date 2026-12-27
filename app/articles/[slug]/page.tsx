@@ -25,6 +25,10 @@ import { brandedTitle } from '@/lib/seo/title-fit';
 import { parseArticleMarkdown, faqFromBlocks } from '@/lib/articles/markdown';
 import { articleJsonLd } from '@/lib/articles/article-jsonld';
 import { ArticleMarkdown } from '@/components/articles/ArticleMarkdown';
+import { ARTICLE_TOURS_AFTER_SECTION, loadArticleTours } from '@/lib/articles/article-tours';
+import { TopicTours } from '@/components/tours/TopicTours';
+import { landingTopicTour } from '@/lib/tours/topic-tour';
+import { OFFER_ORDER_NOTE_TURNS_SHORT_RU } from '@/lib/tours/offer-order';
 import { ZH_WINTER_GUIDE, zhGuideHreflang } from '@/lib/zh/guides';
 
 export const dynamic = 'force-dynamic';
@@ -89,7 +93,17 @@ export default async function ArticlePage({ params }: Props) {
   const { slug } = await params;
   const article = await getArticle(slug);
   if (!article) notFound();
-  const next = await readNext(article.slug);
+  const [next, themed] = await Promise.all([readNext(article.slug), loadArticleTours(article.slug)]);
+  const tours = themed && (
+    <TopicTours
+      id="tury"
+      heading={themed.heading}
+      tours={themed.tours.map(landingTopicTour)}
+      orderNote={OFFER_ORDER_NOTE_TURNS_SHORT_RU}
+      allHref="/catalog"
+      allLabel="Все туры в каталоге"
+    />
+  );
 
   const url = `https://vedarai.ru/articles/${article.slug}`;
   // Переписанная статья (rewritten_at, миграция 1471) — markdown: разделы,
@@ -152,7 +166,7 @@ export default async function ArticlePage({ params }: Props) {
           )}
 
           {blocks ? (
-            <ArticleMarkdown blocks={blocks} />
+            <ArticleMarkdown blocks={blocks} inset={tours ? { afterSection: ARTICLE_TOURS_AFTER_SECTION, node: tours } : undefined} />
           ) : paragraphs.length === 0 ? (
             // Текста нет — так и сказано. Пустая страница читалась бы как сбой.
             <p className="text-[var(--text-secondary)]">
@@ -163,6 +177,7 @@ export default async function ArticlePage({ params }: Props) {
               {paragraphs.map((p, i) => (
                 <p key={i} className="text-[var(--text-primary)] leading-relaxed">{p}</p>
               ))}
+              {tours && <div className="pt-4">{tours}</div>}
             </div>
           )}
 

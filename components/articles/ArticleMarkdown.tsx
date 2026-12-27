@@ -4,8 +4,8 @@
  * Ссылки на свой сайт — next/link с относительным путём, чужие — новой
  * вкладкой с noopener. Сноска [n] ведёт к пункту n списка «Источники».
  */
+import { Fragment, type ReactNode } from 'react';
 import Link from 'next/link';
-import type { ReactNode } from 'react';
 import { inlineText, type Block, type Inline } from '@/lib/articles/markdown';
 import { ArticleTableScroll } from './ArticleTableScroll';
 
@@ -74,72 +74,88 @@ function withHyphenBreaks(nodes: ReactNode[]): ReactNode[] {
   });
 }
 
-export function ArticleMarkdown({ blocks }: { blocks: Block[] }) {
+/**
+ * Перед каким блоком стоит вставка: конец раздела номер `section`. Раздел
+ * последний или сразу за ним источники — вставка всё равно до них.
+ * Разделов нет — null, места для вставки в тексте нет.
+ */
+export function insetIndex(blocks: readonly Block[], section: number): number | null {
+  const starts = blocks.flatMap((b, i) => (b.t === 'h2' ? [i] : []));
+  if (starts.length < 2) return null;
+  return starts[Math.min(section, starts.length - 1)];
+}
+
+export function ArticleMarkdown({ blocks, inset }: {
+  blocks: Block[];
+  /** Вставка между разделами (туры по теме). */
+  inset?: { afterSection: number; node: ReactNode };
+}) {
   // Нумерованный список сразу после «## Источники» — якоря для сносок [n].
   let inSources = false;
+  const insetAt = inset ? insetIndex(blocks, inset.afterSection) : null;
+  const renderBlock = (b: Block, i: number): ReactNode => {
+    const k = `b${i}`;
+    switch (b.t) {
+      case 'h2':
+        inSources = /^источники$/i.test(b.text);
+        return <h2 key={k} className="ds-h2 pt-4" style={{ fontFamily: 'var(--font-playfair)' }}>{renderInline(b.c, k)}</h2>;
+      case 'h3':
+        return <h3 key={k} className="text-lg font-semibold pt-2">{renderInline(b.c, k)}</h3>;
+      case 'p':
+        return (
+          <p
+            key={k}
+            className="text-[var(--text-primary)] leading-relaxed"
+            {...(isLeadBlock(b) ? { 'data-lead-answer': '' } : {})}
+          >
+            {renderInline(b.c, k)}
+          </p>
+        );
+      case 'ul':
+        return (
+          <ul key={k} className={`list-disc pl-6 ${roomyList(blocks[i - 1]) ? 'space-y-2.5' : 'space-y-1'} text-[var(--text-primary)] leading-relaxed`}>
+            {b.items.map((it, j) => <li key={j}>{renderInline(it, `${k}.${j}`)}</li>)}
+          </ul>
+        );
+      case 'ol':
+        return (
+          <ol key={k} className={`list-decimal pl-6 space-y-1 leading-relaxed ${inSources ? 'text-sm text-[var(--text-secondary)] break-words [overflow-wrap:anywhere]' : 'text-[var(--text-primary)]'}`}>
+            {b.items.map((it, j) => (
+              <li key={j} id={inSources ? `source-${j + 1}` : undefined}>{renderInline(it, `${k}.${j}`)}</li>
+            ))}
+          </ol>
+        );
+      case 'table': {
+        const fit = isFitTable(b);
+        return (
+          <ArticleTableScroll key={k} fit={fit}>
+              {b.head.length > 0 && (
+                <thead>
+                  <tr>{b.head.map((c, j) => <th key={j} className="text-left font-semibold border-b border-[var(--border)] py-2 pr-3">{fit ? withHyphenBreaks(renderInline(c, `${k}.h${j}`)) : renderInline(c, `${k}.h${j}`)}</th>)}</tr>
+                </thead>
+              )}
+              <tbody>
+                {b.rows.map((r, j) => (
+                  <tr key={j}>{r.map((c, x) => <td key={x} className="border-b border-[var(--border)] py-2 pr-3 align-top">{renderInline(c, `${k}.${j}.${x}`)}</td>)}</tr>
+                ))}
+              </tbody>
+          </ArticleTableScroll>
+        );
+      }
+      case 'qa':
+        return (
+          <div key={k}>
+            <h3 className="font-semibold text-[var(--text-primary)] mb-1">{renderInline(b.q, `${k}.q`)}</h3>
+            {b.a.map((p, j) => <p key={j} className="text-[var(--text-primary)] leading-relaxed">{renderInline(p, `${k}.a${j}`)}</p>)}
+          </div>
+        );
+    }
+  };
   return (
     <div className="space-y-4">
-      {blocks.map((b, i) => {
-        const k = `b${i}`;
-        switch (b.t) {
-          case 'h2':
-            inSources = /^источники$/i.test(b.text);
-            return <h2 key={k} className="ds-h2 pt-4" style={{ fontFamily: 'var(--font-playfair)' }}>{renderInline(b.c, k)}</h2>;
-          case 'h3':
-            return <h3 key={k} className="text-lg font-semibold pt-2">{renderInline(b.c, k)}</h3>;
-          case 'p':
-            return (
-              <p
-                key={k}
-                className="text-[var(--text-primary)] leading-relaxed"
-                {...(isLeadBlock(b) ? { 'data-lead-answer': '' } : {})}
-              >
-                {renderInline(b.c, k)}
-              </p>
-            );
-          case 'ul':
-            return (
-              <ul
-                key={k}
-                className={`list-disc pl-6 ${roomyList(blocks[i - 1]) ? 'space-y-2.5' : 'space-y-1'} text-[var(--text-primary)] leading-relaxed`}
-              >
-                {b.items.map((it, j) => <li key={j}>{renderInline(it, `${k}.${j}`)}</li>)}
-              </ul>
-            );
-          case 'ol':
-            return (
-              <ol key={k} className={`list-decimal pl-6 space-y-1 leading-relaxed ${inSources ? 'text-sm text-[var(--text-secondary)] break-words [overflow-wrap:anywhere]' : 'text-[var(--text-primary)]'}`}>
-                {b.items.map((it, j) => (
-                  <li key={j} id={inSources ? `source-${j + 1}` : undefined}>{renderInline(it, `${k}.${j}`)}</li>
-                ))}
-              </ol>
-            );
-          case 'table': {
-            const fit = isFitTable(b);
-            return (
-              <ArticleTableScroll key={k} fit={fit}>
-                  {b.head.length > 0 && (
-                    <thead>
-                      <tr>{b.head.map((c, j) => <th key={j} className="text-left font-semibold border-b border-[var(--border)] py-2 pr-3">{fit ? withHyphenBreaks(renderInline(c, `${k}.h${j}`)) : renderInline(c, `${k}.h${j}`)}</th>)}</tr>
-                    </thead>
-                  )}
-                  <tbody>
-                    {b.rows.map((r, j) => (
-                      <tr key={j}>{r.map((c, x) => <td key={x} className="border-b border-[var(--border)] py-2 pr-3 align-top">{renderInline(c, `${k}.${j}.${x}`)}</td>)}</tr>
-                    ))}
-                  </tbody>
-              </ArticleTableScroll>
-            );
-          }
-          case 'qa':
-            return (
-              <div key={k}>
-                <h3 className="font-semibold text-[var(--text-primary)] mb-1">{renderInline(b.q, `${k}.q`)}</h3>
-                {b.a.map((p, j) => <p key={j} className="text-[var(--text-primary)] leading-relaxed">{renderInline(p, `${k}.a${j}`)}</p>)}
-              </div>
-            );
-        }
-      })}
+      {blocks.map((b, i) => (i === insetAt
+        ? <Fragment key={`b${i}.inset`}><div className="py-4">{inset?.node}</div>{renderBlock(b, i)}</Fragment>
+        : renderBlock(b, i)))}
     </div>
   );
 }
