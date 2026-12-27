@@ -7,6 +7,7 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { inlineText, type Block, type Inline } from '@/lib/articles/markdown';
+import { ArticleTableScroll } from './ArticleTableScroll';
 
 function isLeadBlock(b: Block): boolean {
   if (b.t !== 'p') return false;
@@ -36,6 +37,35 @@ function renderInline(nodes: Inline[], keyBase: string): ReactNode[] {
             </a>
           );
     }
+  });
+}
+
+
+/**
+ * Таблица средних температур /articles/zima (миграция 1596): три колонки должны
+ * помещаться на экранах 320 и 390 px без горизонтальной прокрутки. Заголовок
+ * «Петропавловск-Камчатский» получает <wbr> после дефиса — само название не
+ * меняется. Другие таблицы статей этой правкой не затрагиваются.
+ */
+const FIT_TABLE_HEADER = 'Петропавловск-Камчатский';
+
+function isFitTable(b: Extract<Block, { t: 'table' }>): boolean {
+  return b.head.some((c) => inlineText(c) === FIT_TABLE_HEADER);
+}
+
+function withHyphenBreaks(nodes: ReactNode[]): ReactNode[] {
+  return nodes.flatMap((node, i) => {
+    if (typeof node !== 'string' || !node.includes('-')) return [node];
+    const parts = node.split('-');
+    const out: ReactNode[] = [];
+    parts.forEach((part, j) => {
+      if (j > 0) {
+        out.push('-');
+        out.push(<wbr key={`wbr-${i}-${j}`} />);
+      }
+      if (part) out.push(part);
+    });
+    return out;
   });
 }
 
@@ -76,15 +106,13 @@ export function ArticleMarkdown({ blocks }: { blocks: Block[] }) {
                 ))}
               </ol>
             );
-          case 'table':
+          case 'table': {
+            const fit = isFitTable(b);
             return (
-              <div key={k} className="relative" data-table-scroll="">
-                <p className="sm:hidden text-xs mb-1" style={{ color: 'var(--text-muted)' }}>Таблица прокручивается вправо</p>
-                <div className="overflow-x-auto [mask-image:linear-gradient(to_right,black_calc(100%-1.25rem),transparent)] sm:[mask-image:none]">
-                <table className="w-max min-w-full text-sm border-collapse">
+              <ArticleTableScroll key={k} fit={fit}>
                   {b.head.length > 0 && (
                     <thead>
-                      <tr>{b.head.map((c, j) => <th key={j} className="text-left font-semibold border-b border-[var(--border)] py-2 pr-3">{renderInline(c, `${k}.h${j}`)}</th>)}</tr>
+                      <tr>{b.head.map((c, j) => <th key={j} className="text-left font-semibold border-b border-[var(--border)] py-2 pr-3">{fit ? withHyphenBreaks(renderInline(c, `${k}.h${j}`)) : renderInline(c, `${k}.h${j}`)}</th>)}</tr>
                     </thead>
                   )}
                   <tbody>
@@ -92,10 +120,9 @@ export function ArticleMarkdown({ blocks }: { blocks: Block[] }) {
                       <tr key={j}>{r.map((c, x) => <td key={x} className="border-b border-[var(--border)] py-2 pr-3 align-top">{renderInline(c, `${k}.${j}.${x}`)}</td>)}</tr>
                     ))}
                   </tbody>
-                </table>
-                </div>
-              </div>
+              </ArticleTableScroll>
             );
+          }
           case 'qa':
             return (
               <div key={k}>
