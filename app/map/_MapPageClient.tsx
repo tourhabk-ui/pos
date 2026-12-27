@@ -317,6 +317,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   const [top16Open, setTop16Open] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
+  const mobileSearchRef = useRef<HTMLDivElement>(null);
   const [desktopPanelCollapsed, setDesktopPanelCollapsed] = useState(false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [mobileListOpen, setMobileListOpen] = useState(false);
@@ -1259,7 +1260,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
               </MapErrorBoundary>
 
               {/* Мобилка 390 px: плавающая строка поиска + встроенная кнопка «Фильтры (N)» (без ряда чипов!) */}
-              <div className="lg:hidden absolute top-3 left-3 right-3 z-[530]">
+              <div ref={mobileSearchRef} className="lg:hidden absolute top-3 left-3 right-3 z-[530]">
                 <div className="flex items-center gap-1.5 min-h-[44px] pl-3 pr-1.5 py-1 rounded-xl border border-[var(--border)] bg-[var(--bg-card)] shadow-md">
                   <Search className="w-4 h-4 text-[var(--text-muted)] shrink-0" aria-hidden="true" />
                   <input
@@ -1307,6 +1308,8 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                     total={allRoutes.length}
                     loading={loading}
                     onPick={handlePickFound}
+                    onClose={() => setSearchOpen(false)}
+                    searchRef={mobileSearchRef}
                     onShowAll={() => { setSearchOpen(false); setMobileListBatch(MAP_LIST_BATCH_SIZE); setMobileListOpen(true); }}
                   />
                 )}

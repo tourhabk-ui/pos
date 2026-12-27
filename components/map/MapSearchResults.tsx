@@ -5,10 +5,17 @@
  * число на пилюле «Список · N» внизу экрана, и поиск выглядел неработающим.
  * Нажатие на находку ведёт карту к месту; пустой исход назван словами, и
  * «список не загрузился» не выдаётся за «ничего не нашлось» (§4.0).
+ *
+ * Список закрывает верх карты, поэтому уходит по нажатию мимо поиска и по
+ * Escape — через общую стопку слоёв. `useOverlayEscape` здесь не подходит: он
+ * вернул бы фокус в строку поиска, и на телефоне поверх карты снова выехала бы
+ * клавиатура. Фокус возвращается только по Escape с самой находки.
  */
+import { useEffect, useRef, type RefObject } from 'react';
 import { MapPin } from 'lucide-react';
 import type { MapPanelPlace } from '@/components/map/MapDesktopPanel';
 import { mapCategoryLabel } from '@/lib/map/v2-helpers';
+import { pushOverlay } from '@/lib/ui/overlay-stack';
 
 export const MAP_SEARCH_SHOWN = 6;
 
@@ -20,9 +27,34 @@ export interface MapSearchResultsProps {
   loading: boolean;
   onPick: (place: MapPanelPlace) => void;
   onShowAll: () => void;
+  onClose: () => void;
+  /** Блок поиска целиком: нажатие внутри него список не закрывает. */
+  searchRef: RefObject<HTMLElement | null>;
 }
 
-export function MapSearchResults({ query, places, total, loading, onPick, onShowAll }: MapSearchResultsProps) {
+export function MapSearchResults({ query, places, total, loading, onPick, onShowAll, onClose, searchRef }: MapSearchResultsProps) {
+  const listRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  useEffect(() => { onCloseRef.current = onClose; });
+
+  useEffect(() => {
+    const pop = pushOverlay({
+      onEscape: () => {
+        if (listRef.current?.contains(document.activeElement)) searchRef.current?.querySelector('input')?.focus();
+        onCloseRef.current();
+      },
+    });
+    // Захват: карта забирает нажатия себе, до документа они могут не дойти.
+    const onPointerDown = (e: PointerEvent) => {
+      if (!(e.target instanceof Node) || !searchRef.current?.contains(e.target)) onCloseRef.current();
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    return () => {
+      pop();
+      document.removeEventListener('pointerdown', onPointerDown, true);
+    };
+  }, [searchRef]);
+
   const message = places.length > 0 ? null
     : loading ? 'Загружаем места…'
     : total === 0 ? 'Список мест не загрузился. Проверьте связь и обновите страницу.'
@@ -30,6 +62,7 @@ export function MapSearchResults({ query, places, total, loading, onPick, onShow
 
   return (
     <div
+      ref={listRef}
       data-testid="map-search-results"
       className="mt-2 max-h-[45dvh] overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--bg-card)] shadow-lg"
     >

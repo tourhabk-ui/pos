@@ -115,6 +115,35 @@ describe('поиск на мобильной карте', () => {
     expect(h.vedar.at(-1)?.placesFilter).toBe('on_route');
   });
 
+  it('нажатие мимо поиска и Escape закрывают список, запрос остаётся, нажатие в строку возвращает список', async () => {
+    await showMap();
+    const list = () => screen.queryByTestId('map-search-results');
+    field().focus();
+    type('музей');
+    fireEvent.pointerDown(field());
+    expect(list()).toBeTruthy();
+
+    field().blur();
+    fireEvent.pointerDown(screen.getByTestId('map-v2-shell'));
+    expect(list()).toBeNull();
+    expect(field().value).toBe('музей');
+    // Фокус в строку не возвращается: иначе на телефоне снова выедет клавиатура.
+    expect(document.activeElement).not.toBe(field());
+
+    fireEvent.click(field());
+    expect(list()).toBeTruthy();
+    fireEvent.keyDown(field(), { key: 'Escape' });
+    expect(list()).toBeNull();
+    expect(field().value).toBe('музей');
+
+    fireEvent.click(field());
+    const found = within(list()!).getByRole('button', { name: /Музей Лосося/ });
+    found.focus();
+    fireEvent.keyDown(found, { key: 'Escape' });
+    expect(list()).toBeNull();
+    expect(document.activeElement).toBe(field());
+  });
+
   it('«не нашлось» и «список не загрузился» — разные слова', async () => {
     await showMap();
     type('эйфелева башня');
