@@ -111,6 +111,11 @@ export const PLACE_CANONICAL_PARENT: Readonly<Record<string, string>> = {
 export const PLACE_NOINDEX: ReadonlySet<string> = new Set([
   'vid-na-sopku-ostraya',
   'vid-na-vulkan-shmidta-s-gamchenskogo-dola',
+  // Имена есть только в OpenStreetMap, другого источника не нашлось: сказать о
+  // месте нечего, Яндекс счёл страницы слабыми. На карте остаются (владелец 27.12).
+  'krater-sosed',
+  'krater-yupiter',
+  'sopka-bliznets',
 ]);
 
 /**

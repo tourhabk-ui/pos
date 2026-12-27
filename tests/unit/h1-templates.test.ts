@@ -80,9 +80,9 @@ describe('T5: подборка', () => {
 });
 
 describe('смотровые: каноникал и noindex', () => {
-  it('три каноникала на родителя, два noindex, все вне sitemap', () => {
+  it('три каноникала на родителя, пять noindex, все вне sitemap', () => {
     expect(Object.keys(PLACE_CANONICAL_PARENT)).toHaveLength(3);
-    expect(PLACE_NOINDEX.size).toBe(2);
+    expect(PLACE_NOINDEX.size).toBe(5);
     for (const s of [...Object.keys(PLACE_CANONICAL_PARENT), ...PLACE_NOINDEX]) expect(placeInSitemap(s)).toBe(false);
     expect(placeInSitemap('ganalskie-vostryaki')).toBe(true);
     expect(placeInSitemap(null)).toBe(true);
