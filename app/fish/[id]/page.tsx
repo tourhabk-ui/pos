@@ -86,8 +86,7 @@ export default async function FishDetailPage({ params }: Props) {
 
   const isCompactHero = Boolean(species.factChips?.length);
   // Сезон тура совпал с сезоном вида или тур сам называет эту рыбу; видно три.
-  const fishTours = fishingToursForSpecies(await getFishingTours(ALL_FISHING_TOURS), species);
-  const tours = fishTours.slice(0, FISH_PAGE_TOURS);
+  const tours = fishingToursForSpecies(await getFishingTours(ALL_FISHING_TOURS), species).slice(0, FISH_PAGE_TOURS);
 
   const search = fishSearchMeta(id);
   const h1Text = species.h1 ?? species.name;
@@ -417,12 +416,12 @@ export default async function FishDetailPage({ params }: Props) {
                 </dd>
               </div>
               {/* Туры стоят ниже правил ловли; здесь — одна строка, чтобы о них знали. */}
-              {fishTours.length > 0 && (
+              {tours.length > 0 && (
                 <div className="grid grid-cols-[88px_1fr] gap-2 px-4 py-1 text-sm items-center" data-fish-tours-line="">
                   <dt className="text-xs font-semibold uppercase tracking-wide text-[var(--text-secondary)]">Туры</dt>
                   <dd>
                     <a href="#tury" className="inline-flex min-h-11 items-center text-[var(--accent)] underline-offset-2 hover:underline">
-                      {fishTours.length} {plural(fishTours.length, 'рыболовный тур', 'рыболовных тура', 'рыболовных туров')} — ниже на странице
+                      {tours.length} {plural(tours.length, 'рыболовный тур', 'рыболовных тура', 'рыболовных туров')} — ниже на странице
                     </a>
                   </dd>
                 </div>

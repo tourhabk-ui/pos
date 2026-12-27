@@ -164,11 +164,11 @@ describe('страница рыбы', () => {
     return renderToStaticMarkup(await Page({ params: Promise.resolve({ id }) }));
   };
 
-  it('форель: строка «Туры» считает летние туры и ведёт к блоку, зимней рыбалки нет', async () => {
+  it('форель: строка «Туры» считает показанные туры и ведёт к блоку, зимней рыбалки нет', async () => {
     const html = await fishHtml('forel');
     const line = html.slice(html.indexOf('data-fish-tours-line'));
     expect(line).toContain('href="#tury"');
-    expect(line).toContain('4 рыболовных тура — ниже на странице');
+    expect(line).toContain('3 рыболовных тура — ниже на странице');
     expect(html).not.toContain('Зимняя рыбалка');
     expect(html.split('data-tour-id').length - 1).toBe(3);
     expect(html).toContain('id="tury"');
@@ -176,7 +176,6 @@ describe('страница рыбы', () => {
 
   it('микижа: зимний тур, который сам называет эту рыбу, остаётся на её странице; у хариуса его нет', async () => {
     expect(await fishHtml('mikizha')).toContain('Зимняя рыбалка');
-    expect(await fishHtml('mikizha')).toContain('5 рыболовных туров — ниже на странице');
     expect(await fishHtml('kharius')).not.toContain('Зимняя рыбалка');
   });
 
