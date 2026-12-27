@@ -1,6 +1,6 @@
 /** PR-студия: слова и числа реестра и аналитики — одни на оба экрана. */
 import { KAMCHATKA_TIMEZONE_LABEL } from '@/lib/analytics/kamchatka-day';
-import { platformLabel } from '@/lib/pr-studio/platforms';
+import { analyticsPlatformLabel } from '@/lib/pr-studio/platforms';
 import { OTHER_SERIES, SHARED_SERIES, UNLINKED_SERIES } from '@/lib/pr-studio/series';
 
 export const STATUS_WORDS: Record<string, string> = {
@@ -40,7 +40,7 @@ export function seriesLabel(code: string): string {
   if (code === OTHER_SERIES) return 'Остальные площадки';
   if (code === UNLINKED_SERIES) return 'Не связаны с публикацией';
   if (code === SHARED_SERIES) return 'Метки, общие для нескольких площадок';
-  return platformLabel(code);
+  return analyticsPlatformLabel(code);
 }
 
 export const DAY_NOTE = `Сутки — по Камчатке (${KAMCHATKA_TIMEZONE_LABEL}, UTC+12).`;

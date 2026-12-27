@@ -1,6 +1,7 @@
 /**
  * GET /api/admin/pr-studio/analytics?days=7|30|90&platform=<код> — сводка
- * публикаций, переходов по UTM, целевых шагов, цитирования ИИ и обхода роботами.
+ * публикаций, переходов по UTM, переходов без меток по внешнему сайту,
+ * целевых шагов, цитирования ИИ и обхода роботами.
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';

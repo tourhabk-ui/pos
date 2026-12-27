@@ -241,20 +241,22 @@ describe('PR-студия: загрузка списка', () => {
 const CURRENT = Array.from({ length: 30 }, (_, i) => new Date(Date.UTC(2026, 10, 27 + i)).toISOString().slice(0, 10));
 const ANALYTICS: AnalyticsData = {
   days: 30, platform: null, periods: { current: CURRENT, previous: ['2026-10-28', '2026-11-26'] },
-  platforms: [{ code: 'vk', label: 'ВКонтакте' }, { code: 'dzen', label: 'Дзен' }], slots: ['vk', 'dzen'],
+  platforms: [{ code: 'vk', label: 'ВКонтакте' }, { code: 'dzen', label: 'Дзен' }, { code: 'chatgpt', label: 'ChatGPT' }], slots: ['vk', 'dzen'], visitSlots: ['vk', 'chatgpt'], referrerSlots: ['vk', 'dzen'],
   publications: { ok: true, data: { published: { current: 12, previous: 9 }, undated: 2, days: [{ day: '2026-12-20', series: 'vk', value: 2 }] } },
   visits: { ok: true, data: {
     visits: { current: 40, previous: null }, linked: 31, platforms: { current: 2, previous: null }, linkRead: true, since: '2026-12-21',
-    days: [{ day: '2026-12-22', series: 'vk', value: 31 }, { day: '2026-12-22', series: 'unlinked', value: 9 }],
+    days: [{ day: '2026-12-22', series: 'vk', value: 31 }, { day: '2026-12-22', series: 'chatgpt', value: 9 }],
     pages: { rows: [{ path: '/fish', visits: 25 }, { path: 'javascript:alert(1)', visits: 3 }, { path: '//evil.example/x', visits: 2 }], total: 3 }, unlinked: { rows: [{ source: 'chatgpt.com', medium: null, campaign: null, visits: 9 }], total: 1 },
   } },
   table: { ok: true, data: [
-    { platform: 'vk', label: 'ВКонтакте', published: 10, publishedTotal: 20, tagged: true, visits: 31, perPublication: 1.55, share: 0.775 },
-    { platform: 'dzen', label: 'Дзен', published: 2, publishedTotal: 3, tagged: true, visits: 0, perPublication: 0, share: 0 },
-    { platform: 'vava8', label: 'Vava8 (zh)', published: 1, publishedTotal: 1, tagged: false, visits: 0, perPublication: null, share: null },
+    { platform: 'vk', label: 'ВКонтакте', published: 10, publishedTotal: 20, tagged: true, visits: 31, linked: 31, unlinked: 0, perPublication: 1.55, share: 0.775 },
+    { platform: 'chatgpt', label: 'ChatGPT', published: 0, publishedTotal: 0, tagged: true, visits: 9, linked: 0, unlinked: 9, perPublication: null, share: 0.225 },
+    { platform: 'dzen', label: 'Дзен', published: 2, publishedTotal: 3, tagged: true, visits: 0, linked: 0, unlinked: 0, perPublication: 0, share: 0 },
+    { platform: 'vava8', label: 'Vava8 (zh)', published: 1, publishedTotal: 1, tagged: false, visits: 0, linked: 0, unlinked: 0, perPublication: null, share: null },
   ] },
   top: { ok: true, data: { rows: [{ publications: [{ id: 1, title: 'Клип', url: 'https://vk.com/1', platform: 'vk', platformLabel: null }, { id: 2, title: 'Пост', url: null, platform: 'vk', platformLabel: null }], visits: 31 }], total: 1 } },
   steps: { ok: true, data: [{ step: 'tour', visits: { current: 6, previous: null } }, { step: 'request', visits: { current: 2, previous: null } }] },
+  referrers: { ok: true, data: { visits: { current: 5, previous: null }, unknown: 2, since: '2026-12-21', days: [{ day: '2026-12-22', series: 'vk', value: 3 }, { day: '2026-12-22', series: 'dzen', value: 2 }], hosts: [{ platform: 'vk', label: 'ВКонтакте', host: 'vk.com', visits: 3 }, { platform: 'dzen', label: 'Дзен', host: 'dzen.ru', visits: 2 }] } },
   ai: { ok: true, data: {
     current: { answers: 40, link: 6, domain: 10 }, previous: { answers: 50, link: 5, domain: 5 }, lastMeasuredOn: '2026-12-25', days: [{ day: '2026-12-25', answers: 40, link: 6, domain: 10 }],
     engines: [{ engine: 'chatgpt', current: { answers: 40, link: 6, domain: 10 }, previous: null, memoryOnly: false }],
@@ -297,12 +299,28 @@ describe('PR-студия: аналитика', () => {
     render(<Analytics />);
     const table = await screen.findByRole('table', { name: 'Публикации и переходы по площадкам' });
     const names = () => within(table).getAllByRole('rowheader').map((c) => c.textContent);
-    expect(names()).toEqual(['ВКонтакте', 'Дзен', 'Vava8']);
+    expect(names()).toEqual(['ВКонтакте', 'ChatGPT', 'Дзен', 'Vava8']);
     fireEvent.click(within(table).getByRole('button', { name: /Переходы/ }));
     // Площадка без меток — внизу в обе стороны: её ноль не факт.
-    expect(names()).toEqual(['Дзен', 'ВКонтакте', 'Vava8']);
-    expect(within(table).getAllByRole('row')[3].textContent).toBe('Vava811меток нет——');
-    expect(within(table).getAllByRole('row')[2].textContent).toMatch(/^ВКонтакте1020311,677,5\s%$/);
+    expect(names()).toEqual(['Дзен', 'ChatGPT', 'ВКонтакте', 'Vava8']);
+    expect(within(table).getAllByRole('row')[4].textContent).toBe('Vava811меток нет————');
+    expect(within(table).getAllByRole('row')[3].textContent).toMatch(/^ВКонтакте1020313101,677,5\s%$/);
+    expect(within(table).getAllByRole('row')[2].textContent).toMatch(/^ChatGPT00909—22,5\s%$/);
+  });
+
+  it('переход без публикации всё равно стоит у своей площадки; без UTM — отдельный блок по сайту', async () => {
+    serve(() => ok(ANALYTICS));
+    render(<Analytics />);
+    await screen.findByText('Опубликовано материалов');
+    expect(region('Площадки').textContent).toContain('ChatGPT');
+    expect(region('Переходы без публикации').textContent).toContain('В счёт площадки по источнику они входят');
+    const refs = region('Переходы без UTM');
+    expect(refs.textContent).toContain('ВКонтакте');
+    expect(refs.textContent).toContain('vk.com');
+    expect(refs.textContent).toContain('Дзен');
+    expect(refs.textContent).toContain('С внешнего сайта: 5');
+    expect(refs.textContent).toContain('Без записанного сайта: 2');
+    expect(refs.textContent).not.toContain('chatgpt.com');
   });
 
   it('путь из журнала пишет посетитель: чужой адрес и схема остаются текстом, не ссылкой', async () => {
@@ -340,7 +358,7 @@ describe('PR-студия: аналитика', () => {
   });
 
   it('сбой одного блока назван в нём, остальные показаны', async () => {
-    serve(() => ok({ ...ANALYTICS, visits: { ok: false }, ai: { ok: false }, crawlers: { ok: false }, top: { ok: false } }));
+    serve(() => ok({ ...ANALYTICS, visits: { ok: false }, ai: { ok: false }, crawlers: { ok: false }, top: { ok: false }, referrers: { ok: false } }));
     render(<Analytics />);
     await screen.findByText('Опубликовано материалов');
     expect(screen.getByText('12')).toBeTruthy();

@@ -11,8 +11,7 @@ import type { TargetStepKind } from '@/lib/analytics/target-step';
 import type { Analytics as Data, AnalyticsDays } from '@/lib/pr-studio/analytics';
 import type { Compared, PlatformRow } from '@/lib/pr-studio/analytics-calc';
 import { internalHref } from '@/lib/analytics/traffic-links';
-import { platformLabel } from '@/lib/pr-studio/platforms';
-import { UNLINKED_SERIES } from '@/lib/pr-studio/series';
+import { analyticsPlatformLabel, platformLabel } from '@/lib/pr-studio/platforms';
 import { utmWords } from '@/lib/pr-studio/utm-sets';
 import { engineLabel } from '@/lib/seo-geo/words';
 import { api } from './_api';
@@ -81,10 +80,11 @@ function More({ shown, total }: { shown: number; total: number }) {
   return total > shown ? <p className={`mt-3 ${MUTED}`}>Показаны первые {shown} из {num(total)}.</p> : null;
 }
 
-type Column = 'platform' | 'published' | 'publishedTotal' | 'visits' | 'perPublication' | 'share';
+type Column = 'platform' | 'published' | 'publishedTotal' | 'visits' | 'linked' | 'unlinked' | 'perPublication' | 'share';
 const COLUMNS: ReadonlyArray<{ key: Column; label: string }> = [
   { key: 'platform', label: 'Площадка' }, { key: 'published', label: 'Вышло за период' }, { key: 'publishedTotal', label: 'Вышло всего' },
-  { key: 'visits', label: 'Переходы' }, { key: 'perPublication', label: 'На одну из всех' }, { key: 'share', label: 'Доля переходов' },
+  { key: 'visits', label: 'Переходы' }, { key: 'linked', label: 'С публикацией' }, { key: 'unlinked', label: 'Без публикации' },
+  { key: 'perPublication', label: 'На одну из всех' }, { key: 'share', label: 'Доля переходов' },
 ];
 
 /** На телефоне таблица прокручивается вбок, а название площадки остаётся на месте. */
@@ -92,11 +92,11 @@ const STICKY = 'sticky left-0 bg-[var(--bg-card)]';
 
 function PlatformTable({ rows }: { rows: PlatformRow[] }) {
   const [sort, setSort] = useState<{ key: Column; asc: boolean }>({ key: 'visits', asc: false });
-  const name = (r: PlatformRow) => platformLabel(r.platform, r.label);
+  const name = (r: PlatformRow) => analyticsPlatformLabel(r.platform, r.label);
   const sorted = [...rows].sort((a, b) => {
     const by = sort.asc ? 1 : -1;
     if (sort.key === 'platform') return by * name(a).localeCompare(name(b), 'ru');
-    const value = (r: PlatformRow) => (sort.key === 'platform' || (sort.key === 'visits' && !r.tagged) ? null : r[sort.key]);
+    const value = (r: PlatformRow) => (sort.key === 'platform' || ((sort.key === 'visits' || sort.key === 'linked' || sort.key === 'unlinked') && !r.tagged) ? null : r[sort.key]);
     const [x, y] = [value(a), value(b)];
     // Чего не знаем — внизу в обе стороны.
     if (x === null || y === null) return x === y ? name(a).localeCompare(name(b), 'ru') : x === null ? 1 : -1;
@@ -105,7 +105,7 @@ function PlatformTable({ rows }: { rows: PlatformRow[] }) {
   const press = (key: Column) => setSort((s) => (s.key === key ? { key, asc: !s.asc } : { key, asc: key === 'platform' }));
   return (
     <div className="overflow-x-auto">
-      <table className="w-full min-w-[640px] border-collapse text-left text-sm">
+      <table className="w-full min-w-[800px] border-collapse text-left text-sm">
         <caption className="sr-only">Публикации и переходы по площадкам</caption>
         <thead>
           <tr className="border-b border-[var(--border)] text-[var(--text-secondary)]">
@@ -128,6 +128,8 @@ function PlatformTable({ rows }: { rows: PlatformRow[] }) {
               <td className="py-3 pr-4">{num(r.published)}</td>
               <td className="py-3 pr-4">{num(r.publishedTotal)}</td>
               <td className="py-3 pr-4">{!r.tagged ? 'меток нет' : r.visits === null ? 'не прочитано' : num(r.visits)}</td>
+              <td className="py-3 pr-4">{!r.tagged ? '—' : r.linked === null ? 'не прочитано' : num(r.linked)}</td>
+              <td className="py-3 pr-4">{!r.tagged ? '—' : r.unlinked === null ? 'не прочитано' : num(r.unlinked)}</td>
               <td className="py-3 pr-4">{r.perPublication === null ? '—' : num(r.perPublication, 1)}</td>
               <td className="py-3">{r.share === null ? '—' : percent(r.share, 1)}</td>
             </tr>
@@ -173,12 +175,12 @@ function Body({ data }: { data: Data }) {
   const { publications: pub, visits, ai } = data;
   const label = useCallback((s: string) => {
     const raw = data.platforms.find((p) => p.code === s)?.label ?? null;
-    return raw ? platformLabel(s, raw) : seriesLabel(s);
+    return raw ? analyticsPlatformLabel(s, raw) : seriesLabel(s);
   }, [data]);
   const share = ai.ok ? ai.data.current : null;
   const before = ai.ok ? ai.data.previous : null;
   const linkRead = visits.ok && visits.data.linkRead;
-  const visitSlots = useMemo(() => (linkRead ? data.slots : [UNLINKED_SERIES]), [linkRead, data]);
+  const visitChartSlots = data.visitSlots;
 
   return (
     <div className="space-y-8">
@@ -191,8 +193,8 @@ function Body({ data }: { data: Data }) {
             ? <>{delta(visits.data.visits, data.days)}.{linkRead && ` С публикаций реестра: ${num(visits.data.linked)}, без публикации: ${num(visits.data.visits.current - visits.data.linked)}.`}{visits.data.visits.previous === null && visits.data.since && ` Первый переход с метками записан ${day(visits.data.since)}.`}</>
             : 'Журнал посещений не прочитался.'}
         </Tile>
-        <Tile label="Площадок с переходами" value={linkRead && visits.ok ? num(visits.data.platforms.current) : null}>
-          {linkRead && visits.ok ? <>{delta(visits.data.platforms, data.days)}.</> : 'Связать переходы с площадками не удалось.'}
+        <Tile label="Площадок с переходами" value={visits.ok ? num(visits.data.platforms.current) : null}>
+          {visits.ok ? <>{delta(visits.data.platforms, data.days)}. Считаются по источнику меток, даже если публикации в реестре нет.</> : 'Журнал посещений не прочитался.'}
         </Tile>
         <Tile label="Ответы ИИ со ссылкой на сайт" value={!ai.ok ? null : share ? percent(share.link, share.answers) : '—'}>
           {!ai.ok ? 'Замеры не прочитались.'
@@ -209,16 +211,16 @@ function Body({ data }: { data: Data }) {
             : pub.data.days.length === 0 ? <Empty>За эти дни ничего не вышло.</Empty>
               : <Bars label="Публикации" unit="публикаций" days={data.periods.current} points={pub.data.days} slots={data.slots} nameOf={label} />}
         </Section>
-        <Section title="UTM-переходы по дням" note={visits.ok && !linkRead ? 'Реестр не прочитался, поэтому площадки не названы.' : undefined}>
+        <Section title="UTM-переходы по дням" note="Площадка — источник меток. Связь с публикацией на этот график не влияет.">
           {!visits.ok ? <Failed what="Переходы не прочитались" />
             : visits.data.days.length === 0 ? <Empty>За эти дни переходов с метками нет.</Empty>
-              : <Bars label="UTM-переходы" unit="переходов" days={data.periods.current} points={visits.data.days} slots={visitSlots} nameOf={linkRead ? label : () => 'Переходы'} />}
+              : <Bars label="UTM-переходы" unit="переходов" days={data.periods.current} points={visits.data.days} slots={visitChartSlots} nameOf={label} />}
         </Section>
       </div>
 
-      <Section title="Площадки" note="«На одну из всех» — переходы за период, делённые на все вышедшие публикации площадки: люди приходят и по старым. В переходах площадки — только метки её публикаций. Доля — от всех переходов с метками, вместе с не связанными.">
+      <Section title="Площадки" note="«На одну из всех» — переходы за период, делённые на все вышедшие публикации площадки: люди приходят и по старым. В переходах площадки — все визиты с её источником, даже если публикации в реестре нет. «С публикацией» и «без публикации» делят эти визиты. Доля — от всех переходов с метками в выбранном периоде.">
         {!data.table.ok ? <Failed what="Площадки не прочитались" />
-          : data.table.data.length === 0 ? <Empty>Опубликованных материалов ещё нет.</Empty>
+          : data.table.data.length === 0 ? <Empty>За эти дни нет ни публикаций, ни переходов с метками.</Empty>
             : <PlatformTable rows={data.table.data} />}
       </Section>
 
@@ -289,7 +291,7 @@ function Body({ data }: { data: Data }) {
             </dl>
           )}
         </Section>
-        <Section title="Переходы без публикации" note="Метки есть, но в реестре нет публикации с такими же. В счёт площадок они не входят.">
+        <Section title="Переходы без публикации" note="Метки есть, но в реестре нет публикации с такими же. В счёт площадки по источнику они входят, здесь показаны отдельно.">
           {!visits.ok || !linkRead ? <Failed what="Связать переходы с публикациями не удалось" />
             : visits.data.unlinked.rows.length === 0 ? <Empty>Все переходы с метками связаны с публикациями.</Empty>
               : (
@@ -306,6 +308,33 @@ function Body({ data }: { data: Data }) {
               )}
         </Section>
       </div>
+
+      <Section title="Переходы без UTM" note="Визиты без меток, сгруппированные по сайту, с которого пришёл человек. С переходами по UTM не смешиваются. Внутренние переходы по vedarai.ru не считаются.">
+        {!data.referrers.ok ? <Failed what="Переходы без меток не прочитались" />
+          : (
+            <div className="space-y-4">
+              <p className="text-sm tabular-nums">
+                С внешнего сайта: {num(data.referrers.data.visits.current)}. {delta(data.referrers.data.visits, data.days)}.
+                {data.referrers.data.unknown > 0 && ` Без записанного сайта: ${num(data.referrers.data.unknown)}.`}
+              </p>
+              {data.referrers.data.days.length === 0 ? <Empty>За эти дни переходов без меток с внешнего сайта нет.</Empty>
+                : <Bars label="Переходы без UTM" unit="переходов" days={data.periods.current} points={data.referrers.data.days} slots={data.referrerSlots} nameOf={label} />}
+              {data.referrers.data.hosts.length > 0 && (
+                <ul className="space-y-3 text-sm">
+                  {data.referrers.data.hosts.map((h) => (
+                    <li key={h.platform}>
+                      <div className="flex items-start justify-between gap-4">
+                        <span className="min-w-0 break-words font-semibold">{h.label}{h.host && h.host !== h.platform && <span className="block font-normal text-[var(--text-secondary)]">{h.host}</span>}</span>
+                        <span className="shrink-0 font-semibold tabular-nums">{num(h.visits)}</span>
+                      </div>
+                      <Meter value={h.visits} max={data.referrers.ok ? data.referrers.data.hosts[0].visits : 0} />
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+      </Section>
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         <Section title="Цитирование ИИ" note="Замеры ответов ИИ-систем на наши вопросы, по сайту в целом. Фильтр площадки сюда не относится.">
@@ -334,7 +363,7 @@ function Body({ data }: { data: Data }) {
         </Section>
       </div>
       <p className={MUTED}>
-        Переход — визит человека по ссылке с метками; роботы и свои заходы не в счёт. {DAY_NOTE} Просмотры и реакции на самих площадках в базе не хранятся, поэтому их здесь нет.
+        Переход с метками — визит человека по ссылке с UTM. Переход без UTM — визит без меток с внешнего сайта. Роботы и свои заходы не в счёт. {DAY_NOTE} Просмотры и реакции на самих площадках в базе не хранятся, поэтому их здесь нет.
       </p>
     </div>
   );
@@ -371,7 +400,7 @@ export default function Analytics({ version = 0 }: { version?: number }) {
   }, [days, platform]);
   useEffect(() => { void load(); }, [load, version]);
 
-  const options = useMemo(() => platforms.map((p) => ({ code: p.code, name: platformLabel(p.code, p.label) })).sort((a, b) => a.name.localeCompare(b.name, 'ru')), [platforms]);
+  const options = useMemo(() => platforms.map((p) => ({ code: p.code, name: analyticsPlatformLabel(p.code, p.label) })).sort((a, b) => a.name.localeCompare(b.name, 'ru')), [platforms]);
   const range = data ? `${day(data.periods.current[0])} — ${day(data.periods.current[data.periods.current.length - 1])}` : '';
 
   return (

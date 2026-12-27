@@ -14,6 +14,9 @@
 import { pool } from '@/lib/db-pool';
 import { AI_FAMILY_NAMES, isOwnReferrer } from '@/lib/analytics/bot-detect';
 import { WINDOW_SQL, windowParams, measure, type FunnelWindow, type FunnelExecutor } from '@/lib/analytics/funnel-window';
+import { referrerHost } from '@/lib/analytics/referrer-host';
+
+export { referrerHost };
 
 export type Device = 'mobile' | 'tablet' | 'desktop';
 
@@ -44,12 +47,6 @@ const AI = ['chatgpt.com', 'chat.openai.com', 'openai.com', 'perplexity.ai', 'cl
   'you.com', 'phind.com', 'poe.com', 'chat.mistral.ai', 'meta.ai', 'kimi.', 'qwen'];
 const MESSENGER = ['t.me', 'telegram.org', 'telegram.me', 'max.ru', 'web.max.ru', 'oneme.ru', 'whatsapp.com', 'wa.me'];
 const SOCIAL = ['vk.com', 'vk.ru', 'ok.ru', 'dzen.ru', 'zen.yandex.ru', 'instagram.com', 'facebook.com', 'youtube.com', 'tiktok.com', 'pinterest.', 'x.com', 't.co', 'reddit.com'];
-
-export function referrerHost(referrer: string | null | undefined): string | null {
-  if (!referrer) return null;
-  const m = /^[a-z][a-z0-9+.-]*:\/\/([^/?#:]+)/i.exec(referrer.trim());
-  return m ? m[1].toLowerCase().replace(/^www\./, '') : null;
-}
 
 const hit = (host: string, list: string[]) =>
   list.some((d) => (d.endsWith('.') ? host.startsWith(d) || host.includes(`.${d}`) : host === d || host.endsWith(`.${d}`) || (!d.includes('.') && host.includes(d))));
