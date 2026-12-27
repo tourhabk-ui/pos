@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
+import { useOverlayEscape } from '@/hooks/use-modal-dialog';
 import { Check } from 'lucide-react';
 import {
   BASE_LAYER_OPTIONS,
@@ -44,15 +45,15 @@ export function MapLayersPopover({
 }: MapLayersPopoverProps) {
   const panelRef = useRef<HTMLDivElement>(null);
 
+  const handleEscape = useCallback(() => {
+    onClose();
+    triggerRef?.current?.focus();
+  }, [onClose, triggerRef]);
+
+  useOverlayEscape(open, handleEscape);
+
   useEffect(() => {
     if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-        triggerRef?.current?.focus();
-      }
-    };
     const onPointerDown = (e: MouseEvent | TouchEvent) => {
       const target = e.target as Node | null;
       if (!target) return;
@@ -60,11 +61,9 @@ export function MapLayersPopover({
       if (triggerRef?.current?.contains(target)) return;
       onClose();
     };
-    window.addEventListener('keydown', onKeyDown);
     document.addEventListener('mousedown', onPointerDown);
     document.addEventListener('touchstart', onPointerDown, { passive: true });
     return () => {
-      window.removeEventListener('keydown', onKeyDown);
       document.removeEventListener('mousedown', onPointerDown);
       document.removeEventListener('touchstart', onPointerDown);
     };

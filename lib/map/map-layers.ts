@@ -9,8 +9,6 @@
  *   (см. https://cloudless.eox.at/license-non-commercial и WMTSCapabilities.xml).
  *   Слои 2018–2025 НЕ используются: они под CC BY-NC-SA 4.0 (некоммерческие).
  */
-import { VEDAR_ATTRIBUTION } from '@/lib/map/attribution';
-
 export type MapBaseLayer = 'scheme' | 'relief' | 'satellite';
 
 export interface MapOverlaysState {
@@ -76,15 +74,6 @@ export const OVERLAY_OPTIONS: ReadonlyArray<{ id: keyof MapOverlaysState; label:
   { id: 'earthquakes', label: 'Землетрясения' },
   { id: 'mchsTop16', label: 'Топ-16 МЧС' },
 ];
-
-export function baseLayerAttributionText(
-  base: MapBaseLayer,
-  engine: 'vedar' | 'leaflet',
-): string {
-  if (base === 'satellite') return SATELLITE_ATTRIBUTION_TEXT;
-  if (base === 'scheme') return SCHEME_ATTRIBUTION;
-  return engine === 'vedar' ? VEDAR_ATTRIBUTION : RELIEF_LEAFLET_ATTRIBUTION;
-}
 
 export function baseLayerLeafletAttributionHtml(base: MapBaseLayer): string {
   if (base === 'satellite') return SATELLITE_ATTRIBUTION_HTML;
