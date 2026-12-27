@@ -148,7 +148,8 @@ export interface ParkClosure {
 }
 
 /**
- * Закрытие парка в тексте или null. Текст — уже в нижнем регистре или любом.
+ * Закрытие парка в тексте или null. Текст — лучше с его заглавными буквами: по
+ * ним узнаётся имя маршрута в новости об открытии (schedule-terms).
  *
  * «Сроки открытия и закрытия» в новости об открытии закрытием не считаются
  * (10.12, lib/safety/schedule-terms.ts): «Природный парк «Налычево» открыл
@@ -156,7 +157,7 @@ export interface ParkClosure {
  * скорректированы» красило бы красным все места парка в день открытия.
  */
 export function detectParkClosure(text: string): ParkClosure | null {
-  const lower = withoutOpeningScheduleTerms(text.toLowerCase());
+  const lower = withoutOpeningScheduleTerms(text).toLowerCase();
   if (!/парк|заповедник/.test(lower)) return null;
   if (isReopeningNow(lower)) return null;
   const allNaturalParks = ALL_NATURAL_PARKS_RE.test(lower);
