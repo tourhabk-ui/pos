@@ -342,6 +342,7 @@ describe('заявка не к нам — приписки нет (#4720)', () =
     'Submit a request to join our network of agents.',
     'Запишитесь на созвон с нашей командой',
     '我想预约通话',
+    '我们团队想预约通话',
   ])('%s', (question) => {
     expect(requestNeedsNote(question, OUTSIDE)).toBeNull();
   });
@@ -365,6 +366,7 @@ describe('заявка не к нам — приписки нет (#4720)', () =
     'How do I book a call with the operator about the Gorely tour?',
     'Как оставить заявку на тур?',
     '如何预订？',
+    '想预约通话，了解跟团',
   ])('вопрос о заявке приписку сохраняет: %s', (question) => {
     expect(requestNeedsNote(question, OUTSIDE)).not.toBeNull();
   });
