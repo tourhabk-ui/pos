@@ -7,6 +7,13 @@ import {
 } from '@/lib/legal/pd-consent';
 
 /**
+ * Строка под галочкой (слово владельца 27.12): ИИ-агент, который смотрит на
+ * экран и нажимает кнопки, атрибутов формы не видит, а эту строку прочтёт.
+ * В текст согласия и его версию не входит — стоит вне подписи галочки.
+ */
+export const PD_CONSENT_SELF_NOTE = 'Согласие даёте вы, а не ИИ-помощник.';
+
+/**
  * Галочка согласия на обработку ПД — одна на всю платформу.
  *
  * Замер 23.08: из девяти форм, отправляющих имя и телефон, галочка стояла на
@@ -47,26 +54,30 @@ export function PdConsentCheckbox({
   purpose?: PdConsentPurpose;
 }) {
   return (
-    <label htmlFor={id} className="flex items-start gap-3 min-h-[44px] py-2 cursor-pointer text-xs leading-relaxed text-[var(--text-secondary)]">
-      <input
-        id={id}
-        type="checkbox"
-        checked={checked}
-        onChange={e => onChange(e.target.checked)}
-        className="w-5 h-5 shrink-0 accent-[var(--accent)]"
-      />
-      <span>
-        {consentWording(purpose).text} в соответствии с{' '}
-        <a
-          href={PD_CONSENT_POLICY_URL}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-[var(--ocean)] hover:underline"
-        >
-          политикой конфиденциальности
-        </a>
-        .
-      </span>
-    </label>
+    <div>
+      <label htmlFor={id} className="flex items-start gap-3 min-h-[44px] py-2 cursor-pointer text-xs leading-relaxed text-[var(--text-secondary)]">
+        <input
+          id={id}
+          type="checkbox"
+          checked={checked}
+          aria-describedby={`${id}-self`}
+          onChange={e => onChange(e.target.checked)}
+          className="w-5 h-5 shrink-0 accent-[var(--accent)]"
+        />
+        <span>
+          {consentWording(purpose).text} в соответствии с{' '}
+          <a
+            href={PD_CONSENT_POLICY_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-[var(--ocean)] hover:underline"
+          >
+            политикой конфиденциальности
+          </a>
+          .
+        </span>
+      </label>
+      <p id={`${id}-self`} className="pl-8 text-xs text-[var(--text-secondary)]">{PD_CONSENT_SELF_NOTE}</p>
+    </div>
   );
 }
