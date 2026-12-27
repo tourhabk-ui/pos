@@ -2,16 +2,18 @@
  * Счёт аналитической сводки /hub/admin/seo-geo по дневной статистике. Без базы:
  * файл читает браузер.
  *
- * Период — N последних дней, которые есть у обоих поисковиков (общий конец —
- * меньший из последних дней покрытия Google и Яндекса), чтобы Google и Яндекс
- * сравнивались за одни и те же даты. Прошлый период — N дней перед ним.
+ * Период в режиме одного поисковика — N последних дней, которые есть у него
+ * самого: Google показывается до своего последнего дня, Яндекс — до своего.
+ * Общий конец (меньший из последних дней Google и Яндекса) используется только
+ * в режиме «Оба», где оба поисковика стоят на одних датах. Прошлый период —
+ * N дней перед текущим. Даты каждого режима подписаны на экране.
  *
  * День без строки внутри покрытия Google — день без показов (Search Console не
  * отдаёт дни с нулём показов). У Яндекса дни приходят явно, поэтому пропуск
  * внутри покрытия остаётся пропуском. Вне покрытия день — «нет данных».
  * Итог периода считается, только если известен каждый его день; иначе «нет данных».
  */
-import type { AiReferralRow, CoverageKey, CoverageRow, DailyItemRow, DailySearchRow, DailyStats, ItemDimension, SearchEngineKey } from './daily-types';
+import type { AiReferralRow, CompactMoversBundle, CoverageKey, CoverageRow, DailyItemRow, DailySearchRow, DailyStats, ItemChange, ItemDimension, MoversBundle, MoversResult, MoversWindow, PeriodKey, SearchEngineKey } from './daily-types';
 
 export const PERIODS = [7, 28, 90] as const;
 export type PeriodDays = (typeof PERIODS)[number];
@@ -40,13 +42,22 @@ export interface PeriodWindow {
   prevTo: string;
 }
 
-/** Общий конец периода: меньший из последних дней покрытия поисковиков. null — дневных данных нет ни у одного. */
+export function windowEnding(to: string, days: PeriodDays): PeriodWindow {
+  const from = addDays(to, -(days - 1));
+  return { days, from, to, prevFrom: addDays(from, -days), prevTo: addDays(from, -1) };
+}
+
+/** Общий конец периода: меньший из последних дней покрытия поисковиков. Только для режима «Оба». null — дневных данных нет ни у одного. */
 export function periodWindow(stats: DailyStats, days: PeriodDays): PeriodWindow | null {
   const ends = (['google', 'yandex'] as const).map((e) => coverageOf(stats.coverage, e)?.to).filter((d): d is string => !!d);
   if (ends.length === 0) return null;
-  const to = ends.sort()[0];
-  const from = addDays(to, -(days - 1));
-  return { days, from, to, prevFrom: addDays(from, -days), prevTo: addDays(from, -1) };
+  return windowEnding(ends.sort()[0], days);
+}
+
+/** Период одного поисковика: N дней до его собственного последнего дня. */
+export function engineWindow(stats: DailyStats, engine: SearchEngineKey, days: PeriodDays): PeriodWindow | null {
+  const cov = coverageOf(stats.coverage, engine);
+  return cov ? windowEnding(cov.to, days) : null;
 }
 
 export interface DayPoint {
@@ -134,25 +145,33 @@ export function enginePeriod(stats: DailyStats, engine: SearchEngineKey, w: Peri
   return { engine, current: totalsOf(currentDays), previous: totalsOf(previousDays), currentDays, previousDays, coverage: coverageOf(stats.coverage, engine) };
 }
 
-// ── Страницы и запросы ─────────────────────────────────────────────────
-
-export interface ItemChange {
-  item: string;
-  clicks: number;
-  impressions: number;
-  prevClicks: number;
-  prevImpressions: number;
-  /** clicks − prevClicks. */
-  delta: number;
+/**
+ * Накопленное покрытие. Новый интервал, который пересекается с прежним или примыкает к нему,
+ * расширяет прежний. При разрыве объединять нельзя: пропущенные дни стали бы «известными».
+ * Тогда остаётся интервал, который кончается позже (при равном конце — прежний).
+ */
+export function mergeCoverage(prev: { from: string; to: string } | null, next: { from: string; to: string }): { from: string; to: string; gap: boolean } {
+  if (!prev) return { ...next, gap: false };
+  const touches = next.from <= addDays(prev.to, 1) && prev.from <= addDays(next.to, 1);
+  if (touches) return { from: prev.from < next.from ? prev.from : next.from, to: prev.to > next.to ? prev.to : next.to, gap: false };
+  return next.to > prev.to ? { ...next, gap: true } : { ...prev, gap: true };
 }
 
-interface Agg { clicks: number; impressions: number; seen: boolean }
+// ── Страницы и запросы ─────────────────────────────────────────────────
 
-function aggregateItems(rows: DailyItemRow[], engine: SearchEngineKey, dim: ItemDimension, from: string, to: string): Map<string, Agg> {
-  const map = new Map<string, Agg>();
+export type { ItemChange, MoversResult, MoversWindow };
+
+/** Покрытие строк по дням отдельно для страниц и запросов; старый общий ключ *_items — запасной. */
+export function itemsCoverage(stats: DailyStats, engine: SearchEngineKey, dim: ItemDimension): Coverage | null {
+  const own = coverageOf(stats.coverage, (engine + (dim === 'page' ? '_pages' : '_queries')) as CoverageKey);
+  return own ?? coverageOf(stats.coverage, (engine + '_items') as CoverageKey);
+}
+
+function aggregateItems(rows: DailyItemRow[], engine: SearchEngineKey, dim: ItemDimension, from: string, to: string): Map<string, { clicks: number; impressions: number }> {
+  const map = new Map<string, { clicks: number; impressions: number }>();
   for (const r of rows) {
     if (r.engine !== engine || r.dimension !== dim || r.day < from || r.day > to) continue;
-    const a = map.get(r.item) ?? { clicks: 0, impressions: 0, seen: true };
+    const a = map.get(r.item) ?? { clicks: 0, impressions: 0 };
     a.clicks += r.clicks ?? 0;
     a.impressions += r.impressions ?? 0;
     map.set(r.item, a);
@@ -160,43 +179,115 @@ function aggregateItems(rows: DailyItemRow[], engine: SearchEngineKey, dim: Item
   return map;
 }
 
-/** Покрытие строк по дням: есть ли строка за каждый день отрезка или день внутри покрытия источника строк. */
-function itemsCover(stats: DailyStats, engine: SearchEngineKey, dim: ItemDimension, from: string, to: string): boolean {
-  const cov = coverageOf(stats.coverage, `${engine}_items` as CoverageKey);
-  if (!cov) return false;
-  return from >= cov.from && to <= cov.to;
-}
+const ru = (iso: string) => iso.split('-').reverse().join('.');
 
-export interface MoversResult {
-  available: boolean;
-  /** Почему списка нет. */
-  why: string | null;
-  rising: ItemChange[];
-  falling: ItemChange[];
-}
-
-export function movers(stats: DailyStats, engine: SearchEngineKey, dim: ItemDimension, w: PeriodWindow): MoversResult {
-  const curOk = itemsCover(stats, engine, dim, w.from, w.to);
-  const prevOk = itemsCover(stats, engine, dim, w.prevFrom, w.prevTo);
-  if (!curOk || !prevOk) {
-    const cov = coverageOf(stats.coverage, `${engine}_items` as CoverageKey);
-    const label = engine === 'google' ? 'Google' : 'Яндекс';
-    const why = !cov
-      ? `Данных по ${dim === 'page' ? 'страницам' : 'запросам'} ${label} по дням пока нет.`
-      : `${label} отдаёт ${dim === 'page' ? 'страницы' : 'запросы'} по дням за ${cov.from.split('-').reverse().join('.')}–${cov.to.split('-').reverse().join('.')}, а для сравнения нужны ${w.prevFrom.split('-').reverse().join('.')}–${w.to.split('-').reverse().join('.')}.`;
-    return { available: false, why, rising: [], falling: [] };
+/**
+ * Отрезки сравнения для списков. Конец — последний день строк этого поисковика и этого вида
+ * (страницы или запросы), а не общий период. Если выбранная длина вместе с прошлым отрезком
+ * не помещается в покрытие, берутся две последние доступные недели и это помечается basis: 'weeks'.
+ */
+export function moversWindow(cov: Coverage | null, days: PeriodDays): MoversWindow | null {
+  if (!cov) return null;
+  const span = daysBetween(cov.from, cov.to) + 1;
+  if (span >= days * 2) {
+    const to = cov.to;
+    const from = addDays(to, -(days - 1));
+    return { from, to, prevFrom: addDays(from, -days), prevTo: addDays(from, -1), basis: 'selected' };
   }
-  const cur = aggregateItems(stats.items, engine, dim, w.from, w.to);
-  const prev = aggregateItems(stats.items, engine, dim, w.prevFrom, w.prevTo);
+  if (span >= 14) {
+    const to = cov.to;
+    const from = addDays(to, -6);
+    return { from, to, prevFrom: addDays(from, -7), prevTo: addDays(from, -1), basis: 'weeks' };
+  }
+  return null;
+}
+
+export function movers(stats: DailyStats, engine: SearchEngineKey, dim: ItemDimension, days: PeriodDays): MoversResult {
+  const cov = itemsCoverage(stats, engine, dim);
+  const label = engine === 'google' ? 'Google' : 'Яндекс';
+  const what = dim === 'page' ? 'страницы' : 'запросы';
+  const w = moversWindow(cov, days);
+  if (!cov || !w) {
+    const why = !cov
+      ? 'Данных по ' + (dim === 'page' ? 'страницам' : 'запросам') + ' ' + label + ' по дням пока нет.'
+      : label + ' отдаёт ' + what + ' по дням за ' + ru(cov.from) + '–' + ru(cov.to) + ': для сравнения двух отрезков нужно хотя бы 14 дней.';
+    return { available: false, why, window: null, changes: [] };
+  }
+  const rows = stats.items ?? [];
+  const cur = aggregateItems(rows, engine, dim, w.from, w.to);
+  const prev = aggregateItems(rows, engine, dim, w.prevFrom, w.prevTo);
   const keys = new Set([...cur.keys(), ...prev.keys()]);
-  const all: ItemChange[] = [...keys].map((item) => {
+  const changes: ItemChange[] = [];
+  for (const item of keys) {
     const c = cur.get(item); const p = prev.get(item);
     const clicks = c?.clicks ?? 0; const prevClicks = p?.clicks ?? 0;
-    return { item, clicks, impressions: c?.impressions ?? 0, prevClicks, prevImpressions: p?.impressions ?? 0, delta: clicks - prevClicks };
-  });
-  const rising = all.filter((x) => x.delta > 0).sort((a, b) => b.delta - a.delta || b.clicks - a.clicks);
-  const falling = all.filter((x) => x.delta < 0).sort((a, b) => a.delta - b.delta || b.prevClicks - a.prevClicks);
-  return { available: true, why: null, rising, falling };
+    const impressions = c?.impressions ?? 0; const prevImpressions = p?.impressions ?? 0;
+    if (clicks === prevClicks && impressions === prevImpressions) continue;
+    changes.push({ item, clicks, impressions, prevClicks, prevImpressions, delta: clicks - prevClicks, deltaImpressions: impressions - prevImpressions });
+  }
+  return { available: true, why: null, window: w, changes };
+}
+
+export type MoverMetric = 'clicks' | 'impressions';
+
+export function sortMovers(changes: ItemChange[], metric: MoverMetric, dir: 'rising' | 'falling'): ItemChange[] {
+  const d = (x: ItemChange) => (metric === 'clicks' ? x.delta : x.deltaImpressions);
+  const v = (x: ItemChange) => (metric === 'clicks' ? x.clicks : x.impressions);
+  const pv = (x: ItemChange) => (metric === 'clicks' ? x.prevClicks : x.prevImpressions);
+  return dir === 'rising'
+    ? changes.filter((x) => d(x) > 0).sort((a, b) => d(b) - d(a) || v(b) - v(a) || a.item.localeCompare(b.item))
+    : changes.filter((x) => d(x) < 0).sort((a, b) => d(a) - d(b) || pv(b) - pv(a) || a.item.localeCompare(b.item));
+}
+
+/** Все списки для экрана: поисковик × вид × длина периода. Считается на сервере, сырые строки в браузер не уходят. */
+export function buildMovers(stats: DailyStats): MoversBundle {
+  const out = {} as MoversBundle;
+  for (const e of ['google', 'yandex'] as const) {
+    out[e] = { page: {} as MoversBundle[SearchEngineKey]['page'], query: {} as MoversBundle[SearchEngineKey]['query'] };
+    for (const dim of ['page', 'query'] as const) {
+      for (const days of PERIODS) out[e][dim][String(days) as PeriodKey] = movers(stats, e, dim, days);
+    }
+  }
+  return out;
+}
+
+/** Сжатый вид списков для ответа сервера: строки массивами, одинаковые отрезки — ссылкой на первый период. */
+export function compactMovers(bundle: MoversBundle): CompactMoversBundle {
+  const out = {} as CompactMoversBundle;
+  for (const e of ['google', 'yandex'] as const) {
+    out[e] = { page: {} as CompactMoversBundle[SearchEngineKey]['page'], query: {} as CompactMoversBundle[SearchEngineKey]['query'] };
+    for (const dim of ['page', 'query'] as const) {
+      const seen = new Map<string, PeriodKey>();
+      for (const days of PERIODS) {
+        const key = String(days) as PeriodKey;
+        const r = bundle[e][dim][key];
+        const sig = JSON.stringify([r.available, r.why, r.window]);
+        const first = seen.get(sig);
+        if (first) { out[e][dim][key] = { same: first }; continue; }
+        seen.set(sig, key);
+        out[e][dim][key] = { available: r.available, why: r.why, window: r.window, changes: r.changes.map((c) => [c.item, c.clicks, c.impressions, c.prevClicks, c.prevImpressions]) };
+      }
+    }
+  }
+  return out;
+}
+
+/** Список для экрана: посчитанный сервером или, если пришли сырые строки, посчитанный здесь. */
+export function moversFor(stats: DailyStats, engine: SearchEngineKey, dim: ItemDimension, days: PeriodDays): MoversResult {
+  const group = stats.movers?.[engine]?.[dim];
+  let pre = group?.[String(days) as PeriodKey];
+  if (pre && 'same' in pre) pre = group?.[pre.same];
+  if (pre && !('same' in pre)) {
+    return {
+      available: pre.available,
+      why: pre.why,
+      window: pre.window,
+      changes: pre.changes.map(([item, clicks, impressions, prevClicks, prevImpressions]) => ({
+        item, clicks, impressions, prevClicks, prevImpressions, delta: clicks - prevClicks, deltaImpressions: impressions - prevImpressions,
+      })),
+    };
+  }
+  return movers(stats, engine, dim, days);
 }
 
 // ── Переходы из ИИ ─────────────────────────────────────────────────────
@@ -208,30 +299,51 @@ export interface ReferralPeriod {
   bySource: Array<{ source: string; visits: number }>;
   days: Array<{ day: string; visits: number | null }>;
   coverage: Coverage | null;
+  window: PeriodWindow | null;
+  /** Последний полный день Метрики, до которого показаны переходы. */
+  lastFullDay: string | null;
 }
 
-export function referralPeriod(stats: DailyStats, w: PeriodWindow): ReferralPeriod {
+/**
+ * Последний полный день Метрики: покрытие, но не позже вчерашнего дня по Камчатке —
+ * сегодняшний день ещё не закончился, и его число неполное.
+ */
+export function metrikaLastFullDay(stats: DailyStats): string | null {
   const cov = coverageOf(stats.coverage, 'metrika_ai');
+  if (!cov) return null;
+  if (!stats.today) return cov.to;
+  const yesterday = addDays(stats.today, -1);
+  const last = cov.to < yesterday ? cov.to : yesterday;
+  return last >= cov.from ? last : null;
+}
+
+/** Переходы из ИИ за N дней до последнего полного дня Метрики, независимо от дат поисковиков. */
+export function referralPeriod(stats: DailyStats, days: PeriodDays): ReferralPeriod {
+  const cov = coverageOf(stats.coverage, 'metrika_ai');
+  const last = metrikaLastFullDay(stats);
+  const w = last ? windowEnding(last, days) : null;
   const sum = (from: string, to: string): number | null => {
-    if (!cov || from < cov.from || to > cov.to) return null;
+    if (!cov || !last || from < cov.from || to > last) return null;
     return stats.ai_referrals.filter((r: AiReferralRow) => r.day >= from && r.day <= to).reduce((a, r) => a + r.visits, 0);
   };
-  const visits = sum(w.from, w.to);
+  const visits = w ? sum(w.from, w.to) : null;
   const bySource = new Map<string, number>();
-  if (visits !== null) {
+  if (w && visits !== null) {
     for (const r of stats.ai_referrals) if (r.day >= w.from && r.day <= w.to) bySource.set(r.source, (bySource.get(r.source) ?? 0) + r.visits);
   }
-  const days = dayRange(w.from, w.to).map((day) => ({
+  const dayList = w ? dayRange(w.from, w.to).map((day) => ({
     day,
-    visits: cov && day >= cov.from && day <= cov.to ? stats.ai_referrals.filter((r) => r.day === day).reduce((a, r) => a + r.visits, 0) : null,
-  }));
+    visits: cov && last && day >= cov.from && day <= last ? stats.ai_referrals.filter((r) => r.day === day).reduce((a, r) => a + r.visits, 0) : null,
+  })) : [];
   return {
     covered: visits !== null,
     visits,
-    previous: sum(w.prevFrom, w.prevTo),
+    previous: w ? sum(w.prevFrom, w.prevTo) : null,
     bySource: [...bySource].map(([source, v]) => ({ source, visits: v })).sort((a, b) => b.visits - a.visits),
-    days,
+    days: dayList,
     coverage: cov,
+    window: w,
+    lastFullDay: last,
   };
 }
 

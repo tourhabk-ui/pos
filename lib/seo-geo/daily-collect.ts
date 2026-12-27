@@ -152,20 +152,22 @@ export async function collectAndPostDaily(opts: { token: string; secret: string;
       analyticsRows(opts.fetcher, opts.token, h, 'URL').then((r) => yandexItemsFromAnalytics(r, 'URL')).catch(() => null),
       analyticsRows(opts.fetcher, opts.token, h, 'QUERY').then((r) => yandexItemsFromAnalytics(r, 'QUERY')).catch(() => null),
     ]);
-    const itemsCov = pages?.coverage && queries?.coverage
-      ? { from: pages.coverage.from > queries.coverage.from ? pages.coverage.from : queries.coverage.from, to: pages.coverage.to < queries.coverage.to ? pages.coverage.to : queries.coverage.to }
-      : pages?.coverage ?? queries?.coverage ?? null;
+    // Страницы и запросы отправляются каждая со своим покрытием и только если её выгрузка удалась:
+    // упавшая выгрузка не должна помечать свой вид строк покрытым.
     const payload = {
       source: 'webmaster-census',
       search: {
         engine: 'yandex',
         coverage: history.coverage,
         days: history.days,
-        ...(itemsCov ? { items_coverage: itemsCov, pages: pages?.items ?? [], queries: queries?.items ?? [] } : {}),
+        ...(pages?.coverage ? { pages_coverage: pages.coverage, pages: pages.items } : {}),
+        ...(queries?.coverage ? { queries_coverage: queries.coverage, queries: queries.items } : {}),
       },
     };
     const saved = await post(payload);
-    notes.push(`Яндекс по дням ${history.coverage.from}–${history.coverage.to}: ${JSON.stringify(saved)}${history.dropped_tail.length ? `; хвостовых нулей без данных не записано: ${history.dropped_tail.length}` : ''}`);
+    const failed = [!pages ? 'страницы' : null, !queries ? 'запросы' : null].filter(Boolean);
+    notes.push(`Яндекс по дням ${history.coverage.from}–${history.coverage.to}: ${JSON.stringify(saved)}${history.dropped_tail.length ? `; хвостовых нулей без данных не записано: ${history.dropped_tail.length}` : ''}${failed.length ? '; не выгружены ' + failed.join(' и ') + ', их покрытие не менялось' : ''}`);
+    if (failed.length) ok = false;
   } catch (err) {
     ok = false;
     notes.push(`Яндекс по дням не записан: ${err instanceof Error ? err.message : String(err)}`);

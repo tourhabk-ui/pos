@@ -6,12 +6,12 @@
  * график), ИИ, растущие и падающие; задачи — сразу после сводки.
  * Только реальные дневные данные: нет данных за период — «нет данных», не ноль.
  */
-import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import {
-  dayMetric, enginePeriod, metricValue, movers, periodWindow, referralPeriod,
-  PERIODS, type EnginePeriod, type Metric, type PeriodDays, type PeriodWindow,
+  dayMetric, enginePeriod, engineWindow, metricValue, moversFor, periodWindow, referralPeriod, sortMovers,
+  PERIODS, type EnginePeriod, type Metric, type MoverMetric, type PeriodDays, type PeriodWindow,
 } from '@/lib/seo-geo/daily';
-import type { DailyStats, ItemDimension, SearchEngineKey } from '@/lib/seo-geo/daily-types';
+import type { DailyStats, ItemChange, ItemDimension, SearchEngineKey } from '@/lib/seo-geo/daily-types';
 import { buildAiCharts, chartDayRu, hasBrandQuestions, type AiSliceKind } from '@/lib/seo-geo/charts';
 import type { Block, ChartMeasurementRow } from '@/lib/seo-geo/types';
 
@@ -117,10 +117,11 @@ interface LineSeries {
 }
 
 function useWidth<T extends HTMLElement>() {
-  const ref = useRef<T | null>(null);
+  // Callback-ref: график может появиться позже (сначала «нет данных») или смениться новым элементом.
+  const [el, setEl] = useState<T | null>(null);
+  const ref = useCallback((node: T | null) => setEl(node), []);
   const [width, setWidth] = useState(320);
   useEffect(() => {
-    const el = ref.current;
     if (!el) return;
     const update = () => setWidth(Math.max(240, Math.round(el.getBoundingClientRect().width)));
     update();
@@ -128,7 +129,7 @@ function useWidth<T extends HTMLElement>() {
     const ro = new ResizeObserver(update);
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [el]);
   return { ref, width };
 }
 
@@ -141,7 +142,9 @@ function niceMax(v: number): number {
 
 function DayChart({ days, series, metric, height = 210 }: { days: string[]; series: LineSeries[]; metric: Metric; height?: number }) {
   const { ref, width } = useWidth<HTMLDivElement>();
-  const [active, setActive] = useState<number | null>(null);
+  const [activeRaw, setActive] = useState<number | null>(null);
+  // Выбранный день мог быть у длинного периода: после перехода на короткий он вне графика.
+  const active = activeRaw !== null && activeRaw < days.length ? activeRaw : null;
   const W = width, H = height, L = 46, R = 10, T = 10, B = 28;
   const rawMax = Math.max(0, ...series.flatMap((s) => s.values.map((v) => v ?? 0)));
   const max = metric === 'ctr' ? Math.max(0.01, niceMax(rawMax)) : niceMax(rawMax);
@@ -221,17 +224,36 @@ function DayChart({ days, series, metric, height = 210 }: { days: string[]; seri
 
 type EngineChoice = SearchEngineKey | 'both';
 
-function SearchSummary({ stats, w }: { stats: DailyStats; w: PeriodWindow | null }) {
-  const [engine, setEngine] = useState<EngineChoice>('google');
+const range = (w: { from: string; to: string }) => dm(w.from) + '–' + dm(w.to);
+
+function SearchSummary({ stats, days, engine, setEngine }: { stats: DailyStats; days: PeriodDays; engine: EngineChoice; setEngine: (e: EngineChoice) => void }) {
   const [metric, setMetric] = useState<Metric>('clicks');
+  // Один поисковик — до своего последнего дня; «Оба» — общие даты.
+  const windows = useMemo(() => ({
+    google: engineWindow(stats, 'google', days),
+    yandex: engineWindow(stats, 'yandex', days),
+    both: periodWindow(stats, days),
+  }), [stats, days]);
+  const w: PeriodWindow | null = windows[engine];
   const periods = useMemo(() => {
-    if (!w) return null;
-    return { google: enginePeriod(stats, 'google', w), yandex: enginePeriod(stats, 'yandex', w) };
-  }, [stats, w]);
+    if (engine === 'both') {
+      const c = windows.both;
+      return c ? { google: enginePeriod(stats, 'google', c), yandex: enginePeriod(stats, 'yandex', c) } : null;
+    }
+    const own = windows[engine];
+    if (!own) return null;
+    return {
+      google: enginePeriod(stats, 'google', engine === 'google' ? own : (windows.google ?? own)),
+      yandex: enginePeriod(stats, 'yandex', engine === 'yandex' ? own : (windows.yandex ?? own)),
+    };
+  }, [stats, windows, engine]);
 
   const shown: SearchEngineKey[] = engine === 'both' ? ['google', 'yandex'] : [engine];
   const tileEngine: SearchEngineKey = engine === 'yandex' ? 'yandex' : 'google';
   const tp: EnginePeriod | null = periods ? periods[tileEngine] : null;
+  const later = engine === 'both' && windows.both
+    ? (['google', 'yandex'] as const).filter((e) => windows[e] && windows[e]!.to > windows.both!.to)
+    : [];
 
   const series: LineSeries[] = [];
   if (periods && w) {
@@ -250,12 +272,20 @@ function SearchSummary({ stats, w }: { stats: DailyStats; w: PeriodWindow | null
         <h2 id="sg-search-title" className="font-semibold">Поиск</h2>
         <Segmented label="Поисковик" value={engine} onChange={setEngine} options={[['google', 'Google'], ['yandex', 'Яндекс'], ['both', 'Оба']]} />
       </div>
+      {w && (
+        <p className="mt-2 text-xs text-[var(--text-muted)]" data-summary="search-dates">
+          {engine === 'both' ? 'Общие даты: ' : ENGINE_LABEL[engine] + ': '}{range(w)}, сравнение с {dm(w.prevFrom)}–{dm(w.prevTo)}
+        </p>
+      )}
       {!w || !periods || !tp ? (
-        <p className="mt-3 text-sm text-[var(--text-secondary)]">Дневных данных поиска пока нет.</p>
+        <p className="mt-3 text-sm text-[var(--text-secondary)]">Дневных данных {engine === 'both' ? 'поиска' : ENGINE_LABEL[engine]} пока нет.</p>
       ) : (
         <>
           {engine === 'both' && (
-            <p className="mt-2 text-xs text-[var(--text-muted)]">Плитки — {ENGINE_LABEL[tileEngine]}; на графике оба поисковика за одни даты.</p>
+            <p className="mt-2 text-xs text-[var(--text-muted)]">
+              Плитки — {ENGINE_LABEL[tileEngine]}; на графике оба поисковика за одни даты.
+              {later.map((e) => ' У ' + (e === 'google' ? 'Google' : 'Яндекса') + ' есть дни по ' + dm(windows[e]!.to) + ' — они видны в режиме ' + ENGINE_LABEL[e] + '.').join('')}
+            </p>
           )}
           <div className="mt-3 grid grid-cols-2 gap-2 lg:grid-cols-4" role="group" aria-label="Показатель графика">
             {METRIC_ORDER.map((m) => {
@@ -282,7 +312,7 @@ function SearchSummary({ stats, w }: { stats: DailyStats; w: PeriodWindow | null
             ))}
           </ul>
           <Details>
-            <p>Плитки и график: {ENGINE_LABEL[tileEngine]}. Период {dm(w.from)}–{dm(w.to)}, прошлый период {dm(w.prevFrom)}–{dm(w.prevTo)}. Сплошная линия — текущий период, пунктир — прошлый, выровненный по дню периода.</p>
+            <p>Плитки и график: {ENGINE_LABEL[tileEngine]}. Период {dm(w.from)}–{dm(w.to)}, прошлый период {dm(w.prevFrom)}–{dm(w.prevTo)}. Сплошная линия — текущий период, пунктир — прошлый, выровненный по дню периода. Google и Яндекс в своём режиме показаны до своего последнего дня; общие даты — только в режиме «Оба».</p>
             {(['google', 'yandex'] as const).map((e) => {
               const p = periods[e];
               return (
@@ -303,12 +333,13 @@ function SearchSummary({ stats, w }: { stats: DailyStats; w: PeriodWindow | null
 
 // ── ИИ ─────────────────────────────────────────────────────────────────
 
-function AiSummary({ rows, stats, w }: { rows: ChartMeasurementRow[]; stats: DailyStats | null; w: PeriodWindow | null }) {
+function AiSummary({ rows, stats, days }: { rows: ChartMeasurementRow[]; stats: DailyStats | null; days: PeriodDays }) {
   const brandAvailable = hasBrandQuestions(rows);
   const [slice, setSlice] = useState<AiSliceKind>('nonbrand');
   const current: AiSliceKind = brandAvailable ? slice : 'nonbrand';
   const { panels, skipped } = useMemo(() => buildAiCharts(rows, current), [rows, current]);
-  const ref = stats && w ? referralPeriod(stats, w) : null;
+  const ref = stats ? referralPeriod(stats, days) : null;
+  const rw = ref?.window ?? null;
 
   // Доля по каждому ассистенту на последнюю дату его панели.
   const assistants = panels.flatMap((panel) => panel.series.map((s, i) => {
@@ -337,6 +368,7 @@ function AiSummary({ rows, stats, w }: { rows: ChartMeasurementRow[]; stats: Dai
         </div>
         <div className="min-w-0 rounded-lg border border-[var(--border)] px-3 py-2">
           <p className="text-xs text-[var(--text-secondary)]">Переходы из ИИ</p>
+          {rw && <p className="text-xs text-[var(--text-muted)]" data-summary="ai-dates">{range(rw)}</p>}
           {ref && ref.visits !== null ? (
             <>
               <p className="tabular-nums text-2xl font-semibold leading-tight">{nf(ref.visits)}</p>
@@ -382,14 +414,32 @@ function AiSummary({ rows, stats, w }: { rows: ChartMeasurementRow[]; stats: Dai
 
 // ── Растущие и падающие ────────────────────────────────────────────────
 
-function Movers({ stats, w }: { stats: DailyStats; w: PeriodWindow | null }) {
-  const [engine, setEngine] = useState<SearchEngineKey>('google');
+function signed(n: number): string {
+  return (n > 0 ? '↑ +' : n < 0 ? '↓ −' : '→ ') + nf(Math.abs(n));
+}
+
+function Movers({ stats, days }: { stats: DailyStats; days: PeriodDays }) {
+  const [engine, setEngine] = useState<SearchEngineKey>(() => {
+    const cov = stats.coverage;
+    const has = (k: string) => cov.some((c) => c.source_key === k);
+    return !has('google') && has('yandex') ? 'yandex' : 'google';
+  });
   const [dir, setDir] = useState<'rising' | 'falling'>('rising');
   const [dim, setDim] = useState<ItemDimension>('page');
+  const [metric, setMetric] = useState<MoverMetric>('clicks');
   const [all, setAll] = useState(false);
-  const res = w ? movers(stats, engine, dim, w) : null;
-  const list = res?.available ? (dir === 'rising' ? res.rising : res.falling) : [];
+  const res = moversFor(stats, engine, dim, days);
+  const list = res.available ? sortMovers(res.changes, metric, dir) : [];
   const shown = all ? list : list.slice(0, 5);
+  const mw = res.window;
+  const by = metric === 'clicks' ? 'кликам' : 'показам';
+  const cell = (label: string, value: number, delta: number, active: boolean) => (
+    <span className={'block text-xs ' + (active ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]')}>
+      <span className="text-[var(--text-muted)]">{label} </span>
+      <span className={active ? 'font-semibold' : ''}>{nf(value)}</span>
+      <span> {signed(delta)}</span>
+    </span>
+  );
   return (
     <section className="ds-card min-w-0 p-4" data-summary="movers" aria-labelledby="sg-movers-title">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -399,34 +449,39 @@ function Movers({ stats, w }: { stats: DailyStats; w: PeriodWindow | null }) {
       <div className="mt-2 flex flex-wrap gap-2">
         <Segmented label="Рост или падение" value={dir} onChange={(v) => { setDir(v); setAll(false); }} options={[['rising', 'Растут'], ['falling', 'Падают']]} />
         <Segmented label="Страницы или запросы" value={dim} onChange={(v) => { setDim(v); setAll(false); }} options={[['page', 'Страницы'], ['query', 'Запросы']]} />
+        <Segmented label="По кликам или показам" value={metric} onChange={(v) => { setMetric(v); setAll(false); }} options={[['clicks', 'Клики'], ['impressions', 'Показы']]} />
       </div>
-      {!res ? (
-        <p className="mt-3 text-sm text-[var(--text-secondary)]">нет данных</p>
-      ) : !res.available ? (
+      {mw && (
+        <p className="mt-2 text-xs text-[var(--text-muted)]" data-summary="movers-dates">
+          {ENGINE_LABEL[engine]}: {range(mw)}, сравнение с {dm(mw.prevFrom)}–{dm(mw.prevTo)}.
+          {mw.basis === 'weeks' ? ' Это две последние доступные недели ' + (engine === 'google' ? 'Google' : 'Яндекса') + ' по ' + (dim === 'page' ? 'страницам' : 'запросам') + ': выбранные ' + days + ' дней вместе с прошлым периодом в этих строках не помещаются.' : ''}
+        </p>
+      )}
+      {!res.available ? (
         <p className="mt-3 text-sm text-[var(--text-secondary)]">нет данных. {res.why}</p>
       ) : list.length === 0 ? (
-        <p className="mt-3 text-sm text-[var(--text-secondary)]">{dir === 'rising' ? 'Выросших по кликам нет.' : 'Упавших по кликам нет.'}</p>
+        <p className="mt-3 text-sm text-[var(--text-secondary)]">{dir === 'rising' ? 'Выросших по ' + by + ' нет.' : 'Упавших по ' + by + ' нет.'}</p>
       ) : (
         <>
           <ul className="mt-3 divide-y divide-[var(--border)]">
-            {shown.map((r) => (
-              <li key={r.item} className="flex items-baseline justify-between gap-3 py-2 text-sm">
-                <span className="min-w-0 break-words">{dim === 'page' ? r.item.replace(/^https?:\/\/(www\.)?vedarai\.ru/, '') || '/' : r.item}</span>
+            {shown.map((r: ItemChange) => (
+              <li key={r.item} className="flex items-start justify-between gap-3 py-2 text-sm">
+                <span className="min-w-0 break-words [overflow-wrap:anywhere]">{dim === 'page' ? r.item.replace(/^https?:\/\/(www\.)?vedarai\.ru/, '') || '/' : r.item}</span>
                 <span className="shrink-0 text-right tabular-nums">
-                  <span className="block">{nf(r.clicks)}</span>
-                  <span className="block text-xs text-[var(--text-secondary)]">{r.delta > 0 ? '↑ +' : '↓ −'}{nf(Math.abs(r.delta))}</span>
+                  {cell('клики', r.clicks, r.delta, metric === 'clicks')}
+                  {cell('показы', r.impressions, r.deltaImpressions, metric === 'impressions')}
                 </span>
               </li>
             ))}
           </ul>
           {list.length > 5 && (
             <button type="button" className="sg-btn mt-1 text-sm text-[var(--ocean)] underline" onClick={() => setAll((v) => !v)}>
-              {all ? 'Свернуть' : `Показать все (${nf(list.length)})`}
+              {all ? 'Свернуть' : 'Показать все (' + nf(list.length) + ')'}
             </button>
           )}
         </>
       )}
-      {w && <Details><p>Клики за {dm(w.from)}–{dm(w.to)} и изменение к {dm(w.prevFrom)}–{dm(w.prevTo)}. Страница или запрос без строки в одном из периодов считается с нулём кликов в нём, если источник отдал этот период целиком.</p></Details>}
+      {mw && <Details><p>Клики и показы за {range(mw)} и изменение к {dm(mw.prevFrom)}–{dm(mw.prevTo)}. Даты — по строкам страниц и запросов этого поисковика, они могут кончаться раньше его общих дневных данных. Страница или запрос без строки в одном из отрезков считается с нулём в нём, если источник отдал этот отрезок целиком.</p></Details>}
     </section>
   );
 }
@@ -435,25 +490,33 @@ export default function AnalyticsSummary({ daily, aiRows, tasksTotal }: { daily?
   const id = useId();
   const [days, setDays] = useState<PeriodDays>(7);
   const stats = daily?.ok ? daily.data : null;
-  const w = stats ? periodWindow(stats, days) : null;
+  // Если дневные данные есть только у Яндекса, открываем его, а не пустой Google.
+  const [engine, setEngine] = useState<EngineChoice>(() => {
+    const cov = stats?.coverage ?? [];
+    const has = (k: string) => cov.some((c) => c.source_key === k);
+    return !has('google') && has('yandex') ? 'yandex' : 'google';
+  });
+  const w = stats ? (engine === 'both' ? periodWindow(stats, days) : engineWindow(stats, engine, days)) : null;
   return (
     <div className="sg-sum space-y-4" aria-labelledby={id}>
       <style>{CSS}</style>
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <h2 id={id} className="sr-only">Сводка</h2>
-          <Segmented label="Период" value={days} onChange={setDays} options={PERIODS.map((p) => [p, `${p} дней`] as [PeriodDays, string])} />
-          <p className="mt-1 text-xs text-[var(--text-muted)]">
-            {w ? `${dm(w.from)}–${dm(w.to)}, сравнение с ${dm(w.prevFrom)}–${dm(w.prevTo)}` : 'Дневные данные ещё не записаны'}
+          <Segmented label="Период" value={days} onChange={setDays} options={PERIODS.map((p) => [p, (p + ' дней')] as [PeriodDays, string])} />
+          <p className="mt-1 text-xs text-[var(--text-muted)]" data-summary="period-dates">
+            {w
+              ? (engine === 'both' ? 'Поиск, общие даты: ' : 'Поиск, ' + ENGINE_LABEL[engine] + ': ') + range(w) + ', сравнение с ' + dm(w.prevFrom) + '–' + dm(w.prevTo)
+              : stats ? 'Поиск, ' + (engine === 'both' ? 'общие даты' : ENGINE_LABEL[engine]) + ': дневных данных нет' : 'Дневные данные ещё не записаны'}
           </p>
         </div>
-        <a href="#seo-geo-tasks" className="sg-btn inline-flex shrink-0 items-center whitespace-nowrap text-sm text-[var(--ocean)] underline">К задачам{tasksTotal !== null ? ` · ${nf(tasksTotal)}` : ''}</a>
+        <a href="#seo-geo-tasks" className="sg-btn inline-flex shrink-0 items-center whitespace-nowrap text-sm text-[var(--ocean)] underline">К задачам{tasksTotal !== null ? ' · ' + nf(tasksTotal) : ''}</a>
       </div>
       {daily && !daily.ok && <p className="ds-card p-4 text-sm" role="alert">Дневная статистика не загрузилась. Это сбой чтения, а не «данных нет».</p>}
-      {stats && <SearchSummary stats={stats} w={w} />}
+      {stats && <SearchSummary stats={stats} days={days} engine={engine} setEngine={setEngine} />}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <AiSummary rows={aiRows} stats={stats} w={w} />
-        {stats ? <Movers stats={stats} w={w} /> : <section className="ds-card p-4"><h2 className="font-semibold">Растущие и падающие</h2><p className="mt-3 text-sm text-[var(--text-secondary)]">нет данных</p></section>}
+        <AiSummary rows={aiRows} stats={stats} days={days} />
+        {stats ? <Movers stats={stats} days={days} /> : <section className="ds-card p-4"><h2 className="font-semibold">Растущие и падающие</h2><p className="mt-3 text-sm text-[var(--text-secondary)]">нет данных</p></section>}
       </div>
     </div>
   );

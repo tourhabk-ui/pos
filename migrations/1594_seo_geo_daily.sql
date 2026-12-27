@@ -52,7 +52,7 @@ COMMENT ON TABLE seo_geo_ai_referrals_daily IS
   'Переходы на vedarai.ru из ИИ-ассистентов по дням, счётчик Яндекс Метрики 114292233.';
 
 CREATE TABLE IF NOT EXISTS seo_geo_daily_coverage (
-  source_key     TEXT PRIMARY KEY CHECK (source_key IN ('google', 'yandex', 'google_items', 'yandex_items', 'metrika_ai')),
+  source_key     TEXT PRIMARY KEY CHECK (source_key IN ('google', 'yandex', 'google_items', 'yandex_items', 'google_pages', 'google_queries', 'yandex_pages', 'yandex_queries', 'metrika_ai')),
   coverage_from  DATE NOT NULL,
   coverage_to    DATE NOT NULL CHECK (coverage_to >= coverage_from),
   note           TEXT,
@@ -61,6 +61,12 @@ CREATE TABLE IF NOT EXISTS seo_geo_daily_coverage (
 
 COMMENT ON TABLE seo_geo_daily_coverage IS
   'За какие дни источник отдал данные. Внутри покрытия день без строки у Google — день без показов; вне покрытия — нет данных.';
+
+-- Страницы и запросы покрываются отдельно (*_pages, *_queries): если одна из выгрузок
+-- не удалась, покрытие второй не выдаётся за покрытие обеих. Ключи *_items — прежние общие.
+ALTER TABLE seo_geo_daily_coverage DROP CONSTRAINT IF EXISTS seo_geo_daily_coverage_source_key_check;
+ALTER TABLE seo_geo_daily_coverage ADD CONSTRAINT seo_geo_daily_coverage_source_key_check
+  CHECK (source_key IN ('google', 'yandex', 'google_items', 'yandex_items', 'google_pages', 'google_queries', 'yandex_pages', 'yandex_queries', 'metrika_ai'));
 
 COMMIT;
 

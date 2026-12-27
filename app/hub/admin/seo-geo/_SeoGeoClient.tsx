@@ -76,7 +76,7 @@ export default function SeoGeoClient() {
         <>
           {/* Графики — сразу под заголовком кабинета, чтобы их было видно без прокрутки. */}
           <div className="ds-section">
-            {data.daily?.ok && data.daily.data.coverage.some((c) => c.source_key === 'google' || c.source_key === 'yandex') ? (
+            {(data.daily && !data.daily.ok) || (data.daily?.ok && data.daily.data.coverage.some((c) => c.source_key === 'google' || c.source_key === 'yandex')) ? (
               <AnalyticsSummary
                 daily={data.daily}
                 aiRows={data.chart_measurements?.ok ? data.chart_measurements.data : data.measurements.ok ? asChartRows(data.measurements.data) : []}

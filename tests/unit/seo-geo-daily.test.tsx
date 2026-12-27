@@ -8,7 +8,7 @@ import React from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import AnalyticsSummary from '@/app/hub/admin/seo-geo/_AnalyticsSummary';
-import { engineDays, enginePeriod, movers, periodWindow, totalsOf, referralPeriod } from '@/lib/seo-geo/daily';
+import { engineDays, enginePeriod, engineWindow, mergeCoverage, movers, periodWindow, totalsOf, referralPeriod, sortMovers, buildMovers } from '@/lib/seo-geo/daily';
 import { yandexDailyFromHistory, aiReferralsFromMetrika, yandexItemsFromAnalytics } from '@/lib/seo-geo/daily-collect';
 import type { DailyStats } from '@/lib/seo-geo/daily-types';
 
@@ -92,9 +92,15 @@ function stats(): DailyStats {
 }
 
 describe('счёт сводки', () => {
-  it('период общий: кончается последним днём, который есть у обоих поисковиков', () => {
+  it('режим «Оба»: общий период кончается последним днём, который есть у обоих поисковиков', () => {
     const w = periodWindow(stats(), 7)!;
     expect(w).toEqual({ days: 7, from: '2026-12-17', to: '2026-12-23', prevFrom: '2026-12-10', prevTo: '2026-12-16' });
+  });
+
+  it('режим одного поисковика: период кончается его собственным последним днём', () => {
+    const s = stats();
+    expect(engineWindow(s, 'google', 7)).toEqual({ days: 7, from: '2026-12-19', to: '2026-12-25', prevFrom: '2026-12-12', prevTo: '2026-12-18' });
+    expect(engineWindow(s, 'yandex', 7)).toEqual({ days: 7, from: '2026-12-17', to: '2026-12-23', prevFrom: '2026-12-10', prevTo: '2026-12-16' });
   });
 
   it('Google: день без строки внутри покрытия — ноль показов; вне покрытия — нет данных, итог не считается', () => {
@@ -115,30 +121,56 @@ describe('счёт сводки', () => {
     expect(totalsOf(pts).complete).toBe(false);
   });
 
-  it('растущие и падающие: только если оба периода целиком есть в строках', () => {
-    const s = stats();
-    const w7 = periodWindow(s, 7)!;
-    const g = movers(s, 'google', 'page', w7);
+  it('растущие и падающие Google: отрезки выбранной длины до последнего дня строк Google', () => {
+    const g = movers(stats(), 'google', 'page', 7);
     expect(g.available).toBe(true);
-    expect(g.rising.map((x) => [x.item, x.delta])).toEqual([['https://vedarai.ru/flights', 3]]);
-    expect(g.falling.map((x) => [x.item, x.delta])).toEqual([['https://vedarai.ru/map', -3]]);
-    const y = movers(s, 'yandex', 'page', w7);
-    expect(y.available).toBe(false);
-    expect(y.why).toContain('07.12.2026');
+    expect(g.window).toEqual({ from: '2026-12-19', to: '2026-12-25', prevFrom: '2026-12-12', prevTo: '2026-12-18', basis: 'selected' });
+    expect(sortMovers(g.changes, 'clicks', 'rising').map((x) => [x.item, x.delta])).toEqual([['https://vedarai.ru/flights', 3]]);
+    expect(sortMovers(g.changes, 'clicks', 'falling').map((x) => [x.item, x.delta])).toEqual([['https://vedarai.ru/map', -3]]);
   });
 
-  it('переходы из ИИ: сумма за период и прошлый период', () => {
+  it('растущие и падающие Яндекса: две последние доступные недели строк, а не общий период', () => {
+    const y = movers(stats(), 'yandex', 'page', 7);
+    expect(y.available).toBe(true);
+    expect(y.window).toEqual({ from: '2026-12-14', to: '2026-12-20', prevFrom: '2026-12-07', prevTo: '2026-12-13', basis: 'selected' });
+    const y28 = movers(stats(), 'yandex', 'query', 28);
+    expect(y28.window).toEqual({ from: '2026-12-14', to: '2026-12-20', prevFrom: '2026-12-07', prevTo: '2026-12-13', basis: 'weeks' });
+  });
+
+  it('рост по показам считается отдельно от кликов', () => {
     const s = stats();
-    const r = referralPeriod(s, periodWindow(s, 7)!);
+    s.items.push({ engine: 'google', dimension: 'page', day: '2026-12-22', item: 'https://vedarai.ru/safety', impressions: 300, clicks: 0, avg_position: 9 });
+    const g = movers(s, 'google', 'page', 7);
+    expect(sortMovers(g.changes, 'impressions', 'rising').map((x) => x.item)).toContain('https://vedarai.ru/safety');
+    expect(sortMovers(g.changes, 'clicks', 'rising').map((x) => x.item)).not.toContain('https://vedarai.ru/safety');
+  });
+
+  it('переходы из ИИ: до последнего полного дня Метрики, сегодняшний день не входит', () => {
+    const s = { ...stats(), today: '2026-12-27' };
+    const r = referralPeriod(s, 7);
+    expect(r.window).toEqual({ days: 7, from: '2026-12-20', to: '2026-12-26', prevFrom: '2026-12-13', prevTo: '2026-12-19' });
     expect(r.visits).toBe(1);
     expect(r.previous).toBe(0);
+  });
+
+  it('покрытие: скользящее окно расширяет накопленное, разрыв не объявляет пропущенные дни известными', () => {
+    expect(mergeCoverage({ from: '2026-12-01', to: '2026-12-14' }, { from: '2026-12-07', to: '2026-12-20' })).toEqual({ from: '2026-12-01', to: '2026-12-20', gap: false });
+    expect(mergeCoverage({ from: '2026-12-01', to: '2026-12-14' }, { from: '2026-12-15', to: '2026-12-28' })).toEqual({ from: '2026-12-01', to: '2026-12-28', gap: false });
+    expect(mergeCoverage({ from: '2026-12-01', to: '2026-12-10' }, { from: '2026-12-15', to: '2026-12-28' })).toEqual({ from: '2026-12-15', to: '2026-12-28', gap: true });
+    expect(mergeCoverage({ from: '2026-12-15', to: '2026-12-28' }, { from: '2026-12-01', to: '2026-12-10' })).toEqual({ from: '2026-12-15', to: '2026-12-28', gap: true });
+    expect(mergeCoverage({ from: '2026-11-18', to: '2026-12-25' }, { from: '2026-12-20', to: '2026-12-22' })).toEqual({ from: '2026-11-18', to: '2026-12-25', gap: false });
+  });
+
+  it('сервер отдаёт готовые списки без сырых строк', () => {
+    const b = buildMovers(stats());
+    expect(b.yandex.page['7'].window?.to).toBe('2026-12-20');
   });
 });
 
 describe('сводка на экране', () => {
   it('период, плитки с кликами по умолчанию, «нет данных» вместо нуля, переключатели', () => {
     render(<AnalyticsSummary daily={{ ok: true, data: stats() }} aiRows={[]} tasksTotal={32} />);
-    expect(screen.getByText(/17\.12\.2026–23\.12\.2026, сравнение с 10\.12\.2026–16\.12\.2026/)).toBeTruthy();
+    expect(screen.getAllByText(/19\.12\.2026–25\.12\.2026, сравнение с 12\.12\.2026–18\.12\.2026/)).toBeTruthy();
     expect(screen.getByRole('link', { name: 'К задачам · 32' }).getAttribute('href')).toBe('#seo-geo-tasks');
     const search = document.querySelector('[data-summary="search"]') as HTMLElement;
     const clicks = within(search).getByRole('button', { name: /^Клики/ });
