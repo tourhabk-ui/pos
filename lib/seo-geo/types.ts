@@ -1,5 +1,6 @@
 /** Строки экрана /hub/admin/seo-geo. Без базы и счёта: файл читает и браузер. */
 import type { TaskOwner, TaskReason, TaskStatus } from './words';
+import type { DailyStats } from './daily-types';
 
 export interface CrawlRow { url: string; hits_7d: number; hits_30d: number }
 
@@ -79,4 +80,6 @@ export interface SeoGeoOverview {
   utm: Block<UtmRow[]>;
   crawl: Block<{ journal_days: number | null; window_days: number; pages: CrawlRow[]; top: CrawlRow[] }>;
   mcp: Block<{ external_30d: number }>;
+  /** Дневная статистика поиска и переходы из ИИ; нет поля — старый ответ сервера. */
+  daily?: Block<DailyStats>;
 }

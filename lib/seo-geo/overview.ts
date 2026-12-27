@@ -7,6 +7,7 @@ import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import { PROBE_PARAMS, probeCallSql } from '@/lib/mcp/probe-clients';
 import { crawlHits, crawlJournalDays, measurementPageUrls, priorityCrawlUrls, CRAWL_WINDOW_DAYS, topCrawled } from './crawl';
 import { splitAiAnswers } from './charts';
+import { loadDailyStats } from './daily-store';
 import { listTasks } from './store';
 import type { Block, ChartMeasurementRow, MeasurementRow, SeoGeoOverview, UtmRow } from './types';
 
@@ -65,7 +66,7 @@ const RECENT_SEARCH_ITEMS_SQL = `
    ORDER BY measured_on DESC, id DESC LIMIT 3`;
 
 export async function loadSeoGeoOverview(): Promise<SeoGeoOverview> {
-  const [tasks, measurements, chartMeasurements, utm, crawl, mcp] = await Promise.all([
+  const [tasks, measurements, chartMeasurements, utm, crawl, mcp, daily] = await Promise.all([
     block('очередь задач', () => listTasks({ status: 'open', limit: 500 })),
     block('журнал замеров', async () => (await pool.query<MeasurementRow>(MEASUREMENTS_SQL)).rows),
     block('графики замеров', loadChartMeasurements),
@@ -89,8 +90,9 @@ export async function loadSeoGeoOverview(): Promise<SeoGeoOverview> {
       );
       return { external_30d: rows[0].n };
     }),
+    block('дневная статистика', loadDailyStats),
   ]);
-  return { tasks, measurements, chart_measurements: chartMeasurements, utm, crawl, mcp };
+  return { tasks, measurements, chart_measurements: chartMeasurements, utm, crawl, mcp, daily };
 }
 
 /** Сырьё одного замера; null — такого замера нет. */

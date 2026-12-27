@@ -210,7 +210,7 @@ withPg('рабочее место Сыщика', () => {
               ('/a', 'h', 's2', true, false, 'telegram', 'post', NULL), ('/a', 'h', 's3', false, true, 'telegram', 'post', NULL)`);
     const { body } = await read(await r.overview.GET(req('')));
     const d = body.data as Record<string, { ok: boolean; data: never }>;
-    expect(Object.fromEntries(Object.entries(d).map(([k, v]) => [k, v.ok]))).toEqual({ tasks: true, measurements: true, chart_measurements: true, utm: true, crawl: true, mcp: true });
+    expect(Object.fromEntries(Object.entries(d).map(([k, v]) => [k, v.ok]))).toEqual({ tasks: true, measurements: true, chart_measurements: true, utm: true, crawl: true, mcp: true, daily: true });
     expect(d.utm.data).toEqual([{ utm_source: 'telegram', utm_medium: 'post', utm_campaign: null, visits: 1, target_visits: 1 }]);
     expect(d.crawl.data).toMatchObject({ journal_days: 41, pages: expect.arrayContaining([{ url: 'https://vedarai.ru/safety', hits_7d: 1, hits_30d: 1 }]) });
     const top = (d.crawl.data as { top: Array<{ url: string; hits_30d: number }> }).top;
