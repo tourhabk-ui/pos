@@ -365,6 +365,7 @@ describe('заявка не к нам — приписки нет (#4720)', () =
     'Как оставить заявку на тур?',
     '如何预订？',
     '想预约通话，了解团队游',
+    'Please book a call, 我们想去火山',
   ])('вопрос о заявке приписку сохраняет: %s', (question) => {
     expect(requestNeedsNote(question, OUTSIDE)).not.toBeNull();
   });

@@ -82,8 +82,8 @@ function withoutDenied(question: string): string {
  * другие слова о брони — вопрос о ней остаётся. Где угодно в сообщении названа
  * поездка («book a demo of the tour») — не вырезается ничего: сомнение решается в сторону приписки.
  * Слово о найме или партнёрстве само по себе приписку не снимает: «we are hiring, how do I book for our team of 5» —
- * возможная заявка (ревью безопасности PR #4734). По-китайски оборот не вырезается: слов о поездке там не перечислить,
- * а потерянная приписка хуже лишней.
+ * возможная заявка (ревью безопасности PR #4734). Есть в сообщении китайский текст — оборот не вырезается: слов
+ * о поездке по-китайски не перечислить, а потерянная приписка хуже лишней.
  */
 const NOT_OURS = [
   /\b(?:book(?:ing)?|reserv(?:e|ing)|schedul(?:e|ing))\s+(?:(?:a|an|the|your|some|quick|short|free|brief|intro(?:ductory)?|discovery|\d+[- ]?min(?:ute)?s?)\s+){0,4}(?:call|meeting|demo|interview|chat|consultation|slot\s+(?:with|on)\s+(?:our|my)\s+(?:team|calendar))\b/gi,
@@ -92,7 +92,7 @@ const NOT_OURS = [
 ];
 
 /** Слово о поездке в любом месте сообщения и в любом падеже. */
-const TRIP_RE = /\b(?:tours?|trips?|excursions?|guides?|volcano(?:es)?|kamchatka)\b|(?<![а-яё])(?:тур(?:а|у|ы|ов|ом|е|ам|ами|ах)?(?![а-яё])|гид|экскурс|восхожд|поездк|вулкан|камчат)/i;
+const TRIP_RE = /\b(?:tours?|trips?|excursions?|guides?|volcano(?:es)?|kamchatka)\b|(?<![а-яё])(?:тур(?:а|у|ы|ов|ом|е|ам|ами|ах)?(?![а-яё])|гид|экскурс|восхожд|поездк|вулкан|камчат)|\p{Script=Han}/iu;
 
 /** Агент спрашивает, как забронировать или оставить заявку. */
 export function asksHowToRequest(question: string): boolean {
