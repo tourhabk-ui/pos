@@ -13,7 +13,7 @@ vi.mock('@/lib/db-pool', () => ({ pool: { query } }));
 import { GET } from '@/app/api/cron/route-core-ocr-peek/route';
 
 const ROW = {
-  route_id: 'inner-1', card_id: 'card-1', pdf_url: 'https://example.test/p.pdf',
+  asked: 'inner-1', route_id: 'inner-1', title: 'К озеру', slug: 'k-ozeru', by_own_id: true, pdf_url: 'https://example.test/p.pdf',
   markdown: 'абвгдежзик', pages: 1, processed_at: '2026-07-10',
 };
 
@@ -29,11 +29,20 @@ beforeEach(() => {
   query.mockResolvedValue({ rows: [ROW] });
 });
 
-describe('паспорт находится по любому из двух номеров маршрута', () => {
-  it('номер карточки не попадает в ocr_missing, чужой — попадает', async () => {
-    const body = await (await call('ids=card-1,inner-1,nobody')).json();
-    expect(body.ocr_missing).toEqual(['nobody']);
-    expect(query.mock.calls[0][1]).toEqual([['card-1', 'inner-1', 'nobody']]);
+describe('чей это паспорт, сказано в ответе', () => {
+  it('один номер у двух строк: паспорт живого маршрута не выдаётся за паспорт двойника', async () => {
+    query.mockResolvedValue({ rows: [
+      { ...ROW, asked: 'x', route_id: 'x', title: 'Статья-двойник', slug: 'kl-x', pdf_url: null, markdown: null, pages: null, processed_at: null },
+      { ...ROW, asked: 'x', by_own_id: false },
+    ] });
+    const body = await (await call('ids=x,nobody')).json();
+    expect(body.items).toHaveLength(1);
+    expect(body.items[0]).toMatchObject({ asked: 'x', route_id: 'inner-1', title: 'К озеру', matched_by: 'card_id' });
+    expect(body.ocr_missing).toEqual([
+      { asked: 'x', route_id: 'x', title: 'Статья-двойник', slug: 'kl-x', matched_by: 'route_id' },
+    ]);
+    expect(body.route_not_found).toEqual(['nobody']);
+    expect(query.mock.calls[0][1]).toEqual([['x', 'nobody']]);
   });
 });
 

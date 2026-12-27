@@ -17,7 +17,10 @@
  * READ-ONLY, id передаются явно. Годится любой из двух номеров маршрута:
  * паспорт хранится по kamchatka_routes.id, а в адресе карточки стоит
  * COALESCE(ark_id, id). До 28.12 номер карточки отвечал «паспорта нет», хотя
- * паспорт был (маршрут «К озеру Тополовому»). from и chars листают текст.
+ * паспорт был (маршрут «К озеру Тополовому»). Номера могут совпасть у двух
+ * разных строк (ark_id живого маршрута и id скрытого двойника `kl-*`), поэтому
+ * ответ называет каждый найденный маршрут и то, каким номером он нашёлся.
+ * from и chars листают текст.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
@@ -38,13 +41,17 @@ const Query = z.object({
   chars: z.coerce.number().int().min(1).max(MAX_CHARS).default(PREVIEW_CHARS),
 });
 
+/** Маршрут, найденный по одному из спрошенных номеров; паспорта может не быть. */
 interface Row {
+  asked: string;
   route_id: string;
-  card_id: string | null;
-  pdf_url: string;
-  markdown: string;
+  title: string;
+  slug: string | null;
+  by_own_id: boolean;
+  pdf_url: string | null;
+  markdown: string | null;
   pages: number | null;
-  processed_at: string;
+  processed_at: string | null;
 }
 
 export async function GET(request: NextRequest) {
@@ -67,11 +74,13 @@ export async function GET(request: NextRequest) {
 
   try {
     const { rows } = await pool.query<Row>(
-      `SELECT o.route_id::text, r.ark_id::text AS card_id, o.pdf_url, o.markdown, o.pages,
-              o.processed_at::text
-         FROM route_passport_ocr o
-         LEFT JOIN kamchatka_routes r ON r.id = o.route_id
-        WHERE o.route_id::text = ANY($1::text[]) OR r.ark_id::text = ANY($1::text[])`,
+      `SELECT a.asked, r.id::text AS route_id, r.title, r.slug,
+              (r.id::text = a.asked) AS by_own_id,
+              o.pdf_url, o.markdown, o.pages, o.processed_at::text
+         FROM unnest($1::text[]) AS a(asked)
+         JOIN kamchatka_routes r ON r.id::text = a.asked OR r.ark_id::text = a.asked
+         LEFT JOIN route_passport_ocr o ON o.route_id = r.id
+        ORDER BY a.asked, by_own_id DESC`,
       [ids],
     );
 
@@ -80,8 +89,15 @@ export async function GET(request: NextRequest) {
     // индикатор — стоит ли вообще строить парсер.
     const coordLike = /\b\d{2}\.\d{3,6}[°]?\s*[,;\s]\s*\d{2,3}\.\d{3,6}[°]?\b|координат|с\.ш\.|в\.д\./i;
 
-    const items = rows.map((r) => ({
+    const who = (r: Row) => ({
+      asked: r.asked,
       route_id: r.route_id,
+      title: r.title,
+      slug: r.slug,
+      matched_by: r.by_own_id ? 'route_id' : 'card_id',
+    });
+    const items = rows.flatMap((r) => (r.markdown === null ? [] : [{
+      ...who(r),
       pdf_url: r.pdf_url,
       pages: r.pages,
       processed_at: r.processed_at,
@@ -90,14 +106,16 @@ export async function GET(request: NextRequest) {
       from,
       preview: r.markdown.slice(from, from + chars),
       next_from: from + chars < r.markdown.length ? from + chars : null,
-    }));
+    }]));
 
     return NextResponse.json({
       success: true,
-      probe: 'route_core_ocr_peek_v1',
+      probe: 'route_core_ocr_peek_v2',
       requested: ids.length,
-      // OCR не прошёл вовсе — третье состояние, а не «в паспорте пусто».
-      ocr_missing: ids.filter((id) => !rows.some((r) => r.route_id === id || r.card_id === id)),
+      // Маршрут есть, а распознанного паспорта нет — третье состояние, а не
+      // «в паспорте пусто». Маршрута с таким номером нет — четвёртое.
+      ocr_missing: rows.filter((r) => r.markdown === null).map(who),
+      route_not_found: ids.filter((id) => !rows.some((r) => r.asked === id)),
       items,
     });
   } catch (err) {
