@@ -1269,7 +1269,10 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                     onChange={(e) => { setSearchQuery(e.target.value); setSearchOpen(true); setMobileFiltersOpen(false); }}
                     onClick={() => { setSearchOpen(true); setMobileFiltersOpen(false); }}
                     onKeyDown={(e) => {
-                      if (e.key !== 'Enter' || isImeKeyEvent(e.nativeEvent)) return;
+                      if (isImeKeyEvent(e.nativeEvent)) return;
+                      // Закрытый список с клавиатуры возвращает стрелка вниз.
+                      if (e.key === 'ArrowDown') { e.preventDefault(); setSearchOpen(true); setMobileFiltersOpen(false); return; }
+                      if (e.key !== 'Enter') return;
                       const first = searchQuery.trim() ? visibleListPlaces[0] : undefined;
                       if (!first) return;
                       e.currentTarget.blur();

@@ -142,6 +142,9 @@ describe('поиск на мобильной карте', () => {
     fireEvent.keyDown(found, { key: 'Escape' });
     expect(list()).toBeNull();
     expect(document.activeElement).toBe(field());
+    // Клавиатура: закрытый список возвращает стрелка вниз, без правки запроса.
+    fireEvent.keyDown(field(), { key: 'ArrowDown' });
+    expect(list()).toBeTruthy();
   });
 
   it('«не нашлось» и «список не загрузился» — разные слова', async () => {
