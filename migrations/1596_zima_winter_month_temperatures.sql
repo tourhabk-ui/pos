@@ -31,7 +31,7 @@ UPDATE articles
 | Февраль | −6,1 °C | −15,9 °C |
 | Март | −3,4 °C | −11,1 °C |
 
-Источники: «Погода и климат» [27], Википедия [28].
+Источники: [«Погода и климат»](https://pogodaiklimat.ru/climate/32583.htm) для Петропавловска-Камчатского и [Википедия](https://ru.wikipedia.org/wiki/Эссо) для Эссо.
 
 Подробнее о каждом месяце: [Камчатка в декабре](/kamchatka-v-dekabre), [Камчатка в январе](/kamchatka-v-yanvare), [Камчатка в феврале](/kamchatka-v-fevrale) и [Камчатка в марте](/kamchatka-v-marte). Прогноз на ближайшие дни — для [Петропавловска и Авачинского](https://vedarai.ru/weather/avachinsky), [Мутновского](https://vedarai.ru/weather/mutnovsky) и [Эссо](https://vedarai.ru/weather/esso).$new$),
          $oldsrc$26. KamchatkaMedia — «Полярные сияния прошедшей ночью наблюдали жители Камчатки», 13.11.2025: https://kamchatkamedia.ru/news/2292191/$oldsrc$,

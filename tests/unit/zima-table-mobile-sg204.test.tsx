@@ -1,6 +1,6 @@
 /**
  * Замечания Эскиза к таблице температур /articles/zima (миграция 1596):
- * сноски [27]/[28] одной строкой под таблицей, вводная про средние
+ * источники одной строкой под таблицей прямыми ссылками, вводная про средние
  * многолетние значения, заголовок «Петропавловск-Камчатский» может
  * переноситься после дефиса, подсказка прокрутки — только при переполнении.
  */
@@ -21,8 +21,14 @@ describe('1596: мобильный вид таблицы температур', 
     const table = newBody.split('\n').filter((l) => l.startsWith('|')).join('\n');
     expect(table).not.toContain('[27]');
     expect(table).not.toContain('[28]');
-    expect(newBody).toContain('Источники: «Погода и климат» [27], Википедия [28].');
-    expect(newBody.indexOf('Источники: «Погода и климат»')).toBeGreaterThan(newBody.indexOf('| Март |'));
+    expect(newBody).toContain('Источники: [«Погода и климат»](https://pogodaiklimat.ru/climate/32583.htm) для Петропавловска-Камчатского и [Википедия](https://ru.wikipedia.org/wiki/Эссо) для Эссо.');
+    // Строка под таблицей без сносок [n]: их inline-block отрывал запятую и точку.
+    const srcLine = newBody.split('\n').find((l) => l.startsWith('Источники:'))!;
+    expect(srcLine).not.toMatch(/\[\d+\]/);
+    // Список источников статьи по-прежнему содержит пункты 27 и 28.
+    expect(sql).toContain('27. «Погода и климат»');
+    expect(sql).toContain('28. Википедия, «Эссо»');
+    expect(newBody.indexOf('Источники: [«Погода и климат»]')).toBeGreaterThan(newBody.indexOf('| Март |'));
   });
 
   it('вводная называет средние многолетние температуры, ссылки на прогноз сохранены', () => {
@@ -47,6 +53,17 @@ describe('ArticleMarkdown: таблица температур и подсказ
     expect(html).toContain('article-table-fit');
     expect(html).toContain('Петропавловск-<wbr/>Камчатский');
     expect(html.replace('<wbr/>', '')).toContain('Петропавловск-Камчатский');
+  });
+
+  it('строка источников под таблицей — обычные ссылки, без надстрочных сносок и оторванных знаков', () => {
+    const html = render(newBody);
+    const m = html.match(/<p[^>]*>(Источники:[\s\S]*?)<\/p>/);
+    expect(m).not.toBeNull();
+    const p = m![1];
+    expect(p).toContain('href="https://pogodaiklimat.ru/climate/32583.htm"');
+    expect(p).toContain('href="https://ru.wikipedia.org/wiki/Эссо"');
+    expect(p).not.toContain('<sup');
+    expect(p).not.toContain('#source-');
   });
 
   it('другая таблица не получает article-table-fit и <wbr>', () => {
