@@ -54,6 +54,7 @@ import PlaceSutochnoLodging from '@/components/places/PlaceSutochnoLodging';
 import type { PlaceLodgingBlockData } from '@/lib/lodging/place-nearby';
 import { PlaceColumns, PlaceColumnItem, PlaceColumnTail, PLACE_FIRST_AREA, PLACE_GRID } from '@/components/places/PlaceColumns';
 import { rowsHeight, textHeight } from '@/lib/places/place-columns';
+import { descriptionLead } from '@/lib/places/description-lead';
 
 /*
  * КАРТОЧКА МЕСТА v2 — ПЯТЬ ЧИСТЫХ БЛОКОВ (макет Эскиза 04-place-stalo,
@@ -444,8 +445,10 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
   const typeLabel = locationTypeLabel(place.locationType, 'Место');
 
   // Прикидка высот для столбцов на компьютере (lib/places/place-columns).
+  // Описание — как на экране: первый абзац, остальное свёрнуто.
+  const shownText = descriptionLead(place.essence, place.description);
   const aboutHeight = 200
-    + textHeight(place.essence ?? place.description) + textHeight(factLead?.lead) + textHeight(accessText) + textHeight(place.bestSeason)
+    + textHeight(shownText.lead) + (shownText.rest.length > 0 ? 30 : 0) + textHeight(factLead?.lead) + textHeight(accessText) + textHeight(place.bestSeason)
     + rowsHeight(place.chronicle.length)
     + (place.eco ? 60 : 0) + (place.indigenous ? 60 : 0) + (mapNote ? 80 : 0) + (placeFirst ? 300 : 0);
   const safetyHeight = 170

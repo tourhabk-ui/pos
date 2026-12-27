@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import type { DescriptionSource } from '@/lib/text/description-source';
+import { descriptionLead } from '@/lib/places/description-lead';
 
 interface Props {
   name: string;
@@ -19,15 +20,13 @@ interface Props {
 export default function PlaceDescription({ essence, description, descriptionSource, byModel, impression, placeId }: Props) {
   const [expanded, setExpanded] = useState(false);
 
-  const paragraphs = description?.split('\n').filter(p => p.trim()) ?? [];
   // На первом экране нужен первый абзац, а не шесть строк за «Сейчас»
   // (владелец 02.12, карточка места). Свёрнуто: вводный абзац (essence,
   // иначе первый абзац описания) и «Читать полностью», если есть продолжение.
-  const lead = essence || paragraphs[0] || null;
-  const rest = essence ? paragraphs : paragraphs.slice(1);
+  const { lead, rest } = descriptionLead(essence, description);
   const isLong = rest.length > 0;
 
-  if (!essence && paragraphs.length === 0) return null;
+  if (!lead) return null;
 
   return (
     <section className="space-y-3">
