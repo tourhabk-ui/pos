@@ -7,7 +7,7 @@ describe('/fish: где ловить — короткий ответ навер�
   it('показывает места ловли и ссылку на раздел', () => {
     const { container } = render(<FishMonths />);
     const p = container.querySelector('[data-fish-where-short]');
-    expect(p?.textContent).toContain('до реки Быстрой, примерно в 160 км');
+    expect(p?.textContent).toContain('Быстрая — на машине, около 160 км от Петропавловска-Камчатского');
     expect(p?.textContent).toContain('Жупанова, Колпакова и Опала');
     expect(p?.textContent).toContain('Авачинской бухты');
     expect(p?.querySelector('a')?.getAttribute('href')).toBe('#gde-lovit');

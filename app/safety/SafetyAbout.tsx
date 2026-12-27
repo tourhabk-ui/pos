@@ -122,9 +122,9 @@ export function SafetyRiskTable() {
             {SAFETY_RISK_ROWS.map((r) => (
               <tr key={r.href}>
                 <th scope="row" className="text-left font-medium p-2 border-b align-top" style={{ borderColor: 'var(--border)' }}>
-                  <a href={r.href} className="underline" style={{ color: 'var(--ocean)' }}>{r.risk}</a>
+                  <a href={r.href} className="underline inline-flex items-center min-h-11 py-2 pr-1" style={{ color: 'var(--ocean)' }}>{r.risk}</a>
                 </th>
-                <td className="p-2 border-b align-top" style={{ color: 'var(--text-secondary)', borderColor: 'var(--border)' }}>{r.what}</td>
+                <td className="p-2 border-b align-top" style={{ color: 'var(--text-primary)', borderColor: 'var(--border)' }}>{r.what}</td>
               </tr>
             ))}
           </tbody>
@@ -143,7 +143,7 @@ export default function SafetyAbout() {
           короткими оставались дыры (23.12). На телефоне — одна колонка. */}
       <div className="gap-x-10 lg:columns-2 2xl:columns-3 [&>*]:mb-8 [&>*]:break-inside-avoid lg:[&>*]:mb-12">
       {SAFETY_SECTIONS.map((section) => (
-        <section key={section.id} id={section.id} className="space-y-3">
+        <section key={section.id} id={section.id} className="space-y-3 scroll-mt-[120px]">
           <h2 className="ds-h2" style={{ fontFamily: 'var(--font-playfair)' }}>
             {section.heading}
           </h2>
