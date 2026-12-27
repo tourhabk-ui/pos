@@ -1,15 +1,19 @@
 /**
  * Подложка суши обзора /map на зуме 4.
  *
- * Океан (krai-overview.ocean.geojson) — рамка тайлов z4: 135–180° по долготе,
- * примерно 41–66.5° по широте. Дыры в нём — суша, и сквозь них виден фон.
+ * Океан (krai-overview.ocean.geojson) — рамка 135–180° по долготе, с 40.98° с.ш.
+ * (замер файла 27.12), севернее 65.1° в рамке воды нет. Дыры в нём — суша, и сквозь них виден фон.
  * Фон красим водой, поэтому без подложки суша западнее старых прямоугольников
  * (146.2°) выглядела морем, а сами прямоугольники давали прямой край.
  *
  * Берег вырезает океан, поэтому без него подложки нет вовсе: суша до 180°
  * закрасила бы Авачинскую бухту и открытое море (ревью #4710). Восточнее 180°
- * данных океана нет, там остаётся вода — подложка туда не заходит. Края
- * многоугольника (90° / 20° / 80°) снаружи кадра 1440px на зуме 4.
+ * данных океана нет, там остаётся вода — подложка туда не заходит.
+ *
+ * За рамкой берег вырезать нечем, поэтому суша там только где воды нет
+ * наверняка: западнее 135° — севернее берега Приморья (в файле он на 43.46°),
+ * на север — до 68.5°, южнее побережья Ледовитого океана. Японское море, Тихий
+ * океан южнее рамки и Ледовитый остаются водой (ревью #4729).
  *
  * Схема. Подложка — сразу над фоном, ПОД обеими заливками океана: обзорная
  * vedar-ocean живёт до z8, с z8 её сменяет vedar-ocean-under у самого фона.
@@ -27,28 +31,34 @@ import {
 
 export { SCHEME_LAND_LAYER_ID };
 
-export const OVERVIEW_SCHEME_LAND = { west: 90, south: 20, east: 180, north: 80 } as const;
+export const OVERVIEW_LAND = {
+  west: 90,
+  east: 180,
+  north: 68.5,
+  /** Западный и южный край рамки океана, чуть внутрь: встык по краю шла бы линия. */
+  frameWest: 135.05,
+  frameSouth: 41.05,
+  /** Южный край суши западнее рамки. */
+  mainlandSouth: 43.5,
+} as const;
 /** Мозаика обзора начинается с 155°; западнее — заливка тайла без высот. */
 export const OVERVIEW_RELIEF_COVER_EAST = 155;
-export const OVERVIEW_RELIEF_COVER = {
-  west: OVERVIEW_SCHEME_LAND.west,
-  south: OVERVIEW_SCHEME_LAND.south,
-  east: OVERVIEW_RELIEF_COVER_EAST,
-  north: OVERVIEW_SCHEME_LAND.north,
-} as const;
 
 export const MAINLAND_SOURCE_ID = 'vedar-map-mainland-continue';
 export const RELIEF_COVER_LAYER_ID = 'vedar-map-relief-cover';
 
 type Ring = [number, number][];
 
-function ring(west: number, south: number, east: number, north: number): Ring {
+function landRing(east: number): Ring {
+  const { west, north, frameWest, frameSouth, mainlandSouth } = OVERVIEW_LAND;
   return [
-    [west, south],
-    [east, south],
+    [west, mainlandSouth],
+    [frameWest, mainlandSouth],
+    [frameWest, frameSouth],
+    [east, frameSouth],
     [east, north],
     [west, north],
-    [west, south],
+    [west, mainlandSouth],
   ];
 }
 
@@ -70,22 +80,12 @@ export function overviewLandCover(): OverviewLandCover {
       {
         type: 'Feature',
         properties: { role: 'scheme' },
-        geometry: { type: 'Polygon', coordinates: [ring(
-          OVERVIEW_SCHEME_LAND.west,
-          OVERVIEW_SCHEME_LAND.south,
-          OVERVIEW_SCHEME_LAND.east,
-          OVERVIEW_SCHEME_LAND.north,
-        )] },
+        geometry: { type: 'Polygon', coordinates: [landRing(OVERVIEW_LAND.east)] },
       },
       {
         type: 'Feature',
         properties: { role: 'relief' },
-        geometry: { type: 'Polygon', coordinates: [ring(
-          OVERVIEW_RELIEF_COVER.west,
-          OVERVIEW_RELIEF_COVER.south,
-          OVERVIEW_RELIEF_COVER.east,
-          OVERVIEW_RELIEF_COVER.north,
-        )] },
+        geometry: { type: 'Polygon', coordinates: [landRing(OVERVIEW_RELIEF_COVER_EAST)] },
       },
     ],
   };

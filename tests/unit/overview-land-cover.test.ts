@@ -8,7 +8,6 @@ import { join } from 'node:path';
 import { OVERVIEW_LAYER_MAXZOOM, oceanUnderAnchor, vedarMapPalette } from '@/lib/map/vedar-style';
 import {
   OVERVIEW_RELIEF_COVER_EAST,
-  OVERVIEW_SCHEME_LAND,
   RELIEF_COVER_LAYER_ID,
   SCHEME_LAND_LAYER_ID,
   applyOverviewLandCover,
@@ -27,13 +26,38 @@ function corners(cover: OverviewLandCover, role: 'scheme' | 'relief'): [number, 
 describe('геометрия подложки суши', () => {
   const cover = overviewLandCover();
 
-  it('схема доходит до 180° и не дальше, края снаружи кадра зума 4', () => {
+  /** Точка внутри многоугольника подложки (чёт-нечет). */
+  function covered(role: 'scheme' | 'relief', lon: number, lat: number): boolean {
+    const pts = corners(cover, role);
+    return pts.slice(1).reduce((inside, [x2, y2], i) => {
+      const [x1, y1] = pts[i]!;
+      const crosses = (y1 > lat) !== (y2 > lat) && lon < ((x2 - x1) * (lat - y1)) / (y2 - y1) + x1;
+      return crosses ? !inside : inside;
+    }, false);
+  }
+
+  it.each([
+    ['Японское море', 133, 41], ['Тихий океан южнее рамки', 160, 38],
+    ['Восточно-Сибирское море', 165, 71], ['море Лаптевых', 125, 75], ['Берингово море за 180°', -178, 60],
+  ])('за рамкой океана вода остаётся водой: %s', (_name, lon, lat) => {
+    expect(covered('scheme', lon, lat)).toBe(false);
+    expect(covered('relief', lon, lat)).toBe(false);
+  });
+
+  it.each([['Якутск', 129.7, 62], ['Хабаровск', 135.1, 48.5], ['Магадан', 150.8, 59.6]])('материк закрыт сушей: %s', (_name, lon, lat) => {
+    expect(covered('scheme', lon, lat)).toBe(true);
+    expect(covered('relief', lon, lat)).toBe(true);
+  });
+
+  it('Чукотка на схеме — суша, на рельефе крышки там нет', () => {
+    expect(covered('scheme', 175, 67.5)).toBe(true);
+    expect(covered('relief', 175, 67.5)).toBe(false);
+  });
+
+  it('схема доходит до 180° и не дальше', () => {
     const pts = corners(cover, 'scheme');
     expect(pts.some(([lon]) => lon === 180)).toBe(true);
     expect(landCoverCrossesAntimeridian(cover)).toBe(false);
-    expect(OVERVIEW_SCHEME_LAND.west).toBeLessThanOrEqual(135);
-    expect(OVERVIEW_SCHEME_LAND.south).toBeLessThanOrEqual(41);
-    expect(OVERVIEW_SCHEME_LAND.north).toBeGreaterThanOrEqual(72);
     expect(pts.every(([lon]) => lon <= 180)).toBe(true);
   });
 
