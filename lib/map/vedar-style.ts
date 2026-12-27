@@ -1227,6 +1227,9 @@ export function landOutlineLayers(p: MapPalette): Array<Record<string, unknown>>
 
 export const OCEAN_VOID_PREFIX = 'vedar-ocean-void';
 
+/** Суша обзора /map на схеме — сразу над фоном, под водой (lib/map/overview-land-cover). */
+export const SCHEME_LAND_LAYER_ID = 'vedar-map-mainland-continue';
+
 /** Префикс подложки воды — по нему карта и снимки кладут её под весь рельеф. */
 export const OCEAN_UNDER_PREFIX = 'vedar-ocean-under';
 
@@ -1259,8 +1262,9 @@ function vedarOceanUnderLayers(sources: VedarStyleSources, p: MapPalette, ns: st
  * явного места они легли бы поверх рельефа клеток.
  */
 export function oceanUnderAnchor(layerIds: readonly string[]): string | undefined {
-  const bg = layerIds.indexOf('bg');
-  return bg >= 0 ? layerIds[bg + 1] : layerIds[0];
+  // Подложка суши обзора (overview-land-cover) лежит ниже воды: вода соседа,
+  // пришедшая позже, не должна оказаться под сушей.
+  return layerIds.slice(layerIds.indexOf('bg') + 1).find((id) => id !== SCHEME_LAND_LAYER_ID);
 }
 
 /**

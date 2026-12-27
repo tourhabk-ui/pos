@@ -70,7 +70,16 @@ import {
   type MapOverlayPoint,
 } from '@/lib/map/map-layers';
 import { OVERVIEW_ID } from '@/lib/geo/regions';
+import {
+  ATTRIBUTION_ABOVE_SHEET_BOTTOM,
+  MAP_MIN_HEIGHT_PX,
+  MAP_SAFETY_STRIP_PX,
+  MAP_V2_HEADER_PX,
+  SHEET_OVERHANG_CSS,
+  THUMB_ABOVE_SHEET_BOTTOM,
+} from '@/lib/map/sheet-overhang';
 import { ON_ROUTE_FILTER } from '@/lib/places/on-route';
+import { shouldRestorePlacesIndexHeading } from '@/lib/map/places-index-restore';
 import { getAllOfflineRoutes } from '@/lib/offline/db';
 import { EMERGENCY_NUMBERS } from '@/lib/safety/emergency-numbers';
 import { useMesh } from '@/hooks/use-mesh';
@@ -308,8 +317,12 @@ const COMPACT_MAP_HEIGHT = 'max(320px, calc(100vh - 296px))';
  * Шапка /map — py-3 (12 + 12) плюс кнопка 44 px = 68 px, а --header-h считает
  * 64 px: с ним карта на 4 px уходила за нижний край экрана.
  */
-const MAP_V2_HEADER_H = '68px';
-const FULL_BLEED_MAP_HEIGHT = `max(520px, calc(100dvh - ${MAP_V2_HEADER_H} - 48px - var(--bottom-nav-h, 0px)))`;
+/* Классы из lib/map/sheet-overhang.ts Tailwind видит только в app/ и components/.
+   Держим их здесь строками, иначе кнопки при выбранном месте падают вниз контейнера.
+   max-lg:!bottom-[calc(55dvh+8px+var(--sheet-overhang,0px))] [@media(max-height:740px)]:max-lg:!bottom-[calc(46dvh+8px+var(--sheet-overhang,0px))]
+   max-lg:!bottom-[calc(55dvh+60px+var(--sheet-overhang,0px))] [@media(max-height:740px)]:max-lg:!bottom-[calc(46dvh+60px+var(--sheet-overhang,0px))]
+*/
+const FULL_BLEED_MAP_HEIGHT = `max(${MAP_MIN_HEIGHT_PX}px, calc(100dvh - ${MAP_V2_HEADER_PX}px - ${MAP_SAFETY_STRIP_PX}px - var(--bottom-nav-h, 0px)))`;
 
 export default function MapPageClient({ mapPackBaseUrl = null, focus = null, openSafety = false, compact = false, children }: MapPageClientProps = {}) {
   const { isDark, toggleTheme } = useTheme();
@@ -467,6 +480,41 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
       mo?.disconnect();
     };
   }, [compact, isOffline]);
+  // Плашка согласия на телефоне — блок в конце страницы. «Только необходимое»
+  // получает фокус, браузер прокручивает её в кадр, и заголовок списка уходит
+  // вверх. Вернуть его — только с якорем #map-places-index и только если он
+  // уже не виден. Без якоря и на узкой карте прокрутку не трогаем.
+  useEffect(() => {
+    if (compact) return;
+    let bannerWasThere = !!document.querySelector('[data-consent-banner]');
+    let frame = 0;
+    const restore = () => {
+      const heading = document.getElementById('map-places-index');
+      const top = heading ? heading.getBoundingClientRect().top : null;
+      if (!shouldRestorePlacesIndexHeading({
+        hash: window.location.hash,
+        headingTop: top,
+        viewportHeight: window.innerHeight,
+      })) return;
+      heading?.scrollIntoView({ block: 'start' });
+    };
+    const onChange = () => {
+      const present = !!document.querySelector('[data-consent-banner]');
+      const gone = bannerWasThere && !present;
+      bannerWasThere = present;
+      if (!gone) return;
+      if (frame) cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(restore);
+      });
+    };
+    const mo = typeof MutationObserver === 'undefined' ? null : new MutationObserver(onChange);
+    mo?.observe(document.body, { childList: true, subtree: true });
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      mo?.disconnect();
+    };
+  }, [compact]);
   // Код своей карты качается сразу, как и до 14.10; откладывается только её
   // запуск (IdleMount ниже), поэтому на медленной сети карта не приходит
   // позже. Отказ здесь не последний: смонтированная карта попросит код ещё
@@ -1273,6 +1321,9 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
               data-consent-lift={consentLift}
               className="relative flex-1 min-w-0 h-full overflow-hidden"
             >
+              {/* Выступ контейнера карты ниже карточки места. Кнопки и подпись
+                  прибавляют его к отступу от низа. На 844px значение 0. */}
+              <style>{`[data-consent-lift]{--sheet-overhang:${SHEET_OVERHANG_CSS}}`}</style>
               {/* Запасная Leaflet-карта держит свою атрибуцию в нижнем углу — тоже над куки-плашкой */}
               {consentLift > 0 && !vedarReady && (
                 <style>{`[data-consent-lift] .leaflet-bottom{bottom:${consentLift}px}`}</style>
@@ -1507,8 +1558,8 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
               {/* Поповер «Слои» закреплён сверху области карты, а не растёт вверх
                   от нижних кнопок: иначе на 390 px он уходит под строку поиска,
                   а на 1440 px с куки-плашкой его верх обрезает overflow карты
-                  под полосой безопасности. Низ ограничен кнопками, а на мобилке
-                  с открытой карточкой места — самой карточкой. */}
+                  под полосой безопасности. С открытой карточкой места меню лежит
+                  поверх неё (z 695 против 690): так видны все его пункты. */}
               {layersOpen && typeof document !== 'undefined' && createPortal(
                 <div
                   data-testid="map-layers-popover-slot"
@@ -1534,7 +1585,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                   безопасный отступ над атрибуцией, BottomNav и куки-плашкой */}
               <div
                 data-testid="map-thumb-controls"
-                className={`absolute right-3 flex gap-2 ${selectedPlaceData || vedarPlaceHit ? 'z-[685]' : 'z-[520]'} ${selectedPlaceData || vedarPlaceHit ? 'max-lg:flex-row max-lg:items-center max-lg:!bottom-[calc(55dvh+8px)] [@media(max-height:740px)]:max-lg:!bottom-[calc(46dvh+8px)]' : 'flex-col items-end'} ${!(selectedPlaceData || vedarPlaceHit) ? (baseLayer === 'satellite' ? 'bottom-[calc(env(safe-area-inset-bottom,0px)+52px)]' : 'bottom-[calc(env(safe-area-inset-bottom,0px)+32px)]') : (baseLayer === 'satellite' ? 'lg:bottom-20' : 'lg:bottom-20')} lg:flex-col lg:items-end lg:bottom-20`}
+                className={`absolute right-3 flex gap-2 ${selectedPlaceData || vedarPlaceHit ? `z-[685] max-lg:flex-row max-lg:items-center ${THUMB_ABOVE_SHEET_BOTTOM}` : 'z-[520] flex-col items-end'} ${!(selectedPlaceData || vedarPlaceHit) ? (baseLayer === 'satellite' ? 'bottom-[calc(env(safe-area-inset-bottom,0px)+52px)]' : 'bottom-[calc(env(safe-area-inset-bottom,0px)+32px)]') : 'lg:bottom-20'} lg:flex-col lg:items-end lg:bottom-20`}
                 style={consentLift > 0 ? { bottom: consentLift + 26 } : undefined}
               >
                 <button
@@ -1614,7 +1665,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
               {vedarReady && (
                 <p
                   data-testid="map-attribution"
-                  className={`absolute right-3 ${selectedPlaceData || vedarPlaceHit ? 'z-[685] max-lg:!bottom-[calc(55dvh+60px)] [@media(max-height:740px)]:max-lg:!bottom-[calc(46dvh+60px)]' : 'z-[510]'} bottom-[calc(env(safe-area-inset-bottom,0px)+6px)] lg:bottom-4 max-w-[calc(100%-24px)] ${baseLayer === 'satellite' ? 'whitespace-normal text-right' : 'truncate'} ${(selectedPlaceData || vedarPlaceHit) && baseLayer === 'satellite' ? 'lg:max-w-[min(calc(100%-24px),calc((100vw-36rem)/2-24px))]' : ''} rounded px-2 py-0.5 text-[11px] leading-tight border border-[var(--border)] bg-[var(--bg-card)] text-[var(--text-muted)]`}
+                  className={`absolute right-3 ${selectedPlaceData || vedarPlaceHit ? `z-[685] ${ATTRIBUTION_ABOVE_SHEET_BOTTOM}` : 'z-[510]'} bottom-[calc(env(safe-area-inset-bottom,0px)+6px)] lg:bottom-4 max-w-[calc(100%-24px)] ${baseLayer === 'satellite' ? 'whitespace-normal text-right' : 'truncate'} ${(selectedPlaceData || vedarPlaceHit) && baseLayer === 'satellite' ? 'lg:max-w-[min(calc(100%-24px),calc((100vw-36rem)/2-24px))]' : ''} rounded px-2 py-0.5 text-[11px] leading-tight border border-[var(--border)] bg-[var(--bg-card)] text-[var(--text-muted)]`}
                   style={consentLift > 0 ? { bottom: consentLift } : undefined}
                 >
                   {baseLayer === 'satellite' && (
