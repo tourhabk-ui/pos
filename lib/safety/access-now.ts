@@ -60,11 +60,16 @@ export function accessStamp(iso: string): string {
 }
 
 /**
- * Строка источника — чужой текст, а статья его разбирает как разметку: знаки
- * ссылок, выделения и меток убираются, внутренние «ёлочки» становятся „лапками“.
+ * Чужой текст без всего, из чего статья делает разметку: знаков ссылок, выделения и
+ * меток, и адресов целиком — голый http(s) парсер статей сам превращает в ссылку.
+ * Адреса убираются после знаков: иначе «ht*tps://…» собрался бы в адрес.
  */
+const plain = (raw: string): string =>
+  raw.replace(/[[\]{}*_`<>\\]/g, '').replace(/\S*:\/\/\S*/g, '').replace(/\s+/g, ' ').trim();
+
+/** Строка источника в кавычках; внутренние «ёлочки» становятся „лапками“. */
 function quoted(raw: string): string {
-  let t = decodeAlertText(raw).replace(/[[\]{}*_`<>\\]/g, '').replace(/\s+/g, ' ').trim().replace(/[.;,\s]+$/, '');
+  let t = plain(decodeAlertText(raw)).replace(/[.;,\s]+$/, '');
   t = t.replace(/^Кроме того,\s*/i, '');
   if (t.length > MAX_ALERT) t = `${t.slice(0, t.lastIndexOf(' ', MAX_ALERT) > 80 ? t.lastIndexOf(' ', MAX_ALERT) : MAX_ALERT).replace(/[\s,.;:—-]+$/, '')}…`;
   t = t.charAt(0).toUpperCase() + t.slice(1);
@@ -95,8 +100,9 @@ export const ACCESS_UNREAD: AccessNow = { kind: 'unknown', text: UNREAD_TEXT, ow
 export function accessNow(input: AccessNowInput, nowMs: number = Date.now()): AccessNow {
   const colour = placeDayStatus({ ...input, isOpen: null }, nowMs);
   const closedByHand = input.isOpen === false;
-  const note = input.note?.trim() ? quoted(input.note) : null;
-  const closedLine = closedByHand ? `Место «${input.name}» отмечено закрытым${note ? `: ${note}` : ''}.` : null;
+  const note = plain(decodeAlertText(input.note ?? '')) ? quoted(input.note as string) : null;
+  const name = plain(input.name);
+  const closedLine = closedByHand ? `Место «${name}» отмечено закрытым${note ? `: ${note}` : ''}.` : null;
 
   if (colour.level === 'unknown') {
     if (closedLine) {
@@ -129,7 +135,7 @@ export function accessNow(input: AccessNowInput, nowMs: number = Date.now()): Ac
     // Место закрыто человеком: «запретов нет» рядом с этим было бы противоречием.
     parts.push(`Других запретов для него в ${SVODKA_WORDS} на ${accessStamp(at)} нет.`, ...reasonLines);
   } else {
-    parts.push(`В ${SVODKA_WORDS} на ${accessStamp(at)} отдельных запретов для места «${input.name}» нет.`);
+    parts.push(`В ${SVODKA_WORDS} на ${accessStamp(at)} отдельных запретов для места «${name}» нет.`);
     parts.push(...reasonLines);
   }
   // Оговорка идёт и в короткую форму: без неё «запретов нет» читается как «можно идти».
@@ -162,7 +168,7 @@ export function accessMarkSlugs(text: string): string[] {
 export function fillAccessMarks(text: string, bySlug: ReadonlyMap<string, AccessNow>): string {
   return text.replace(MARK_RE, (_all, mode: string, slug: string) => {
     const a = bySlug.get(slug) ?? ACCESS_UNREAD;
-    const body = (mode === 'own' ? a.own : a.text).replace(SVODKA_WORDS, `[${SVODKA_WORDS}](/svodka)`);
+    const body = plain(mode === 'own' ? a.own : a.text).replace(SVODKA_WORDS, `[${SVODKA_WORDS}](/svodka)`);
     return mode === 'answer' && a.kind === 'blocked' ? `**${ACCESS_ANSWER_NO}** ${body}` : body;
   });
 }

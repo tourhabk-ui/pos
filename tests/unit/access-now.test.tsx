@@ -100,6 +100,44 @@ describe('фраза из сводки', () => {
     expect(md).not.toMatch(/\{\{|\*\*жирно/);
   });
 
+  /** Ссылки, которые сделает из текста настоящий парсер статей. */
+  const hrefs = (md: string): string[] => {
+    const found: string[] = [];
+    const walk = (v: unknown): void => {
+      if (Array.isArray(v)) { v.forEach(walk); return; }
+      if (!v || typeof v !== 'object') return;
+      if ('href' in v && typeof v.href === 'string') found.push(v.href);
+      Object.values(v).forEach(walk);
+    };
+    walk(parseArticleMarkdown(md));
+    return found;
+  };
+
+  it.each([
+    'https://evil.example/phish', 'HTTP://evil.example', '(https://evil.example)', 'ht*tps://evil.example', 'https:/[]/evil.example',
+  ])('адрес из сводки, заметки и названия места не становится ссылкой: %s', (url) => {
+    const alert = at({ activeAlerts: [`Вулкан Мутновский: не приближаться ${url}`] });
+    const note = at({ isOpen: false, note: `Приказ ${url}`, activeAlerts: [] });
+    const named = at({ name: `Вулкан Мутновский ${url}`, activeAlerts: [] });
+    for (const a of [alert, note, named]) {
+      expect(a.text).not.toContain('evil.example');
+      expect(hrefs(fillAccessMarks('{{access_answer:x}}', new Map([['x', a]])))).toEqual(['/svodka']);
+    }
+    expect(alert.text).toContain('не приближаться');
+  });
+
+  it('последний заслон — сама вставка: фраза со ссылкой из любого места уходит в статью без неё', () => {
+    const text = 'В сводке Ведара: https://evil.example и [тут](https://evil.example).';
+    const a = { kind: 'warned' as const, text, own: text, at: null };
+    for (const m of ['now', 'own']) expect(hrefs(fillAccessMarks(`{{access_${m}:x}}`, new Map([['x', a]])))).toEqual(['/svodka']);
+  });
+
+  it('заметка из одного адреса — без пустых кавычек', () => {
+    const a = at({ isOpen: false, note: 'https://evil.example', activeAlerts: [] });
+    expect(a.text).toContain('отмечено закрытым.');
+    expect(a.text).not.toContain('«»');
+  });
+
   it('закрыто человеком, а сводка свежая и без запретов: закрытие не отрицается', () => {
     const a = at({ isOpen: false, note: 'Приказ дирекции', activeAlerts: REGIONAL });
     expect(a.kind).toBe('blocked');
