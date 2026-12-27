@@ -21,6 +21,8 @@ import {
 } from '@/lib/landings/klyuchevskaya-status';
 import PlaceClosureBlock, { noticeLeadSentence } from '@/components/places/PlaceClosureBlock';
 import { KLYUCHEVSKOY_NOTICE, routeClosure } from '@/lib/routes/closures';
+import { LANDING_TEXTS_BATCH4 } from '@/lib/landings/texts-batch4';
+import { LANDING_DESIGN } from '@/lib/landings/design';
 import type { VolcanoInput } from '@/lib/kuzmich/volcano-tool';
 
 afterEach(cleanup);
@@ -246,28 +248,40 @@ describe('27.12: блок статуса и плашка Ключевской г
     const { container } = render(<KlyuchevskayaStatusBlock status={buildKlyuchevskayaStatus(null)} />);
     const block = container.querySelector('[data-klyuchevskaya-status]')!;
     const text = block.textContent ?? '';
-    expect(text).toContain('приближаться не советуют');
-    expect(text).toContain('27.12.2026');
-    expect(text).toContain('Вулкан Ключевской: не приближаться');
+    // Формулировка Эскиза 27.12.
+    expect(text).toContain('На 27.12.2026 к вулкану Ключевской не приближаться. В край ехать можно — сверяйте сводку.');
     expect(text).not.toContain('маршруты парка закрыты');
     // Раскладка и ссылки блока не менялись.
     const hrefs = Array.from(block.querySelectorAll('a')).map((a) => a.getAttribute('href'));
     expect(hrefs).toEqual([KLYUCHEVSKAYA_KVERT_URL, KLYUCHEVSKAYA_VAN_URL, '/svodka']);
   });
 
-  it('плашка статуса на маршруте и карточке места сверена 27.12.2026 по сводке дня, ноябрь — только история', () => {
+  it('плашка статуса на маршруте и карточке места начинается с предупреждения по Ключевскому с датой 27.12.2026', () => {
     expect(KLYUCHEVSKOY_NOTICE.asOf).toBe('27.12.2026');
     expect(KLYUCHEVSKOY_NOTICE.closed).toBeFalsy();
-    expect(KLYUCHEVSKOY_NOTICE.text).toContain('«Вулкан Ключевской: не приближаться»');
-    expect(KLYUCHEVSKOY_NOTICE.text).not.toMatch(/(?<!были )закрыты на осенний период/u);
-    expect(KLYUCHEVSKOY_NOTICE.text).toContain('были закрыты на осенний период');
+    expect(KLYUCHEVSKOY_NOTICE.text.startsWith('На 27.12.2026 к вулкану Ключевской не приближаться')).toBe(true);
+    expect(KLYUCHEVSKOY_NOTICE.text).toContain('МЧС России по Камчатскому краю');
+    expect(KLYUCHEVSKOY_NOTICE.text).not.toContain('источником главного предупреждения');
+    // Ноябрьская история остаётся только на основной странице.
+    expect(KLYUCHEVSKOY_NOTICE.text).not.toMatch(/осенн|19\.11\.2026/);
     expect(KLYUCHEVSKOY_NOTICE.text).toContain('после того, как Минприроды России утвердит паспорта маршрутов');
     const urls = KLYUCHEVSKOY_NOTICE.sources.map((s) => s.url);
     expect(urls).toContain('https://vedarai.ru/svodka');
     expect(urls).toContain('https://vedarai.ru/park/klyuchevskoy');
-    // Свёрнутый вид карточки места показывает на виду текущее предупреждение.
+    // Свёрнутый вид карточки места показывает на виду текущее предупреждение с датой.
     const lead = noticeLeadSentence(KLYUCHEVSKOY_NOTICE.text);
-    expect(lead).toContain('советуют не приближаться к вулкану Ключевской');
-    expect(lead).not.toMatch(/осенн/);
+    expect(lead).toBe('На 27.12.2026 к вулкану Ключевской не приближаться: это предупреждение МЧС России по Камчатскому краю есть в сводке дня Ведара.');
+  });
+
+  it('красная плашка раздела «Можно ли сейчас приближаться» называет Ключевской с датой, без других вулканов', () => {
+    const landing = LANDING_TEXTS_BATCH4.find((l) => l.slug === 'klyuchevskaya-sopka-izverzhenie')!;
+    const design = LANDING_DESIGN['klyuchevskaya-sopka-izverzhenie'];
+    const danger = design.callouts!.find((c) => c.kind === 'danger')!;
+    const para = landing.before.split('\n\n').find((p) => p.startsWith(danger.starts));
+    expect(para).toBeDefined();
+    expect(para).toContain('к вулкану Ключевской не приближаться');
+    expect(para).toContain('27 декабря 2026 года');
+    expect(para).not.toMatch(/Мутновский|Крашенинникова|Безымянный|Шивелуч/);
+    expect(landing.before).not.toContain('источником главного предупреждения');
   });
 });

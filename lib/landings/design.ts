@@ -317,7 +317,7 @@ export const LANDING_DESIGN: Readonly<Record<string, LandingDesign>> = {
   'klyuchevskaya-sopka-izverzhenie': {
     hero: KV_KLYUCH,
     callouts: [
-      { starts: 'Сводка собрана 27 декабря 2026 года', kind: 'danger' },
+      { starts: 'На 27 декабря 2026 года к вулкану Ключевской не приближаться', kind: 'danger' },
       { starts: 'Пока действует предупреждение не приближаться к Ключевскому', kind: 'warning', kicker: 'Не приближаться' },
     ],
   },
