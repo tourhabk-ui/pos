@@ -1,6 +1,6 @@
 {
-  "note": "25.12. ТОЛЬКО ЧТЕНИЕ (слово владельца 25.12 «значит должен читать»). #4566: текст новости парка 24.12 об открытии части зимних маршрутов — какими словами и в какой разметке названы маршруты.",
-  "run": 1035,
+  "note": "27.12. ТОЛЬКО ЧТЕНИЕ (слово владельца 27.12 «да, перепиши описания 6 маршрутов по источникам»): паспорта маршрутов парка, страницы о горе Зайкин мыс и мысе Зелёном, точки на карте (lat/lng, без линий) шести маршрутов из нашего каталога.",
+  "run": 1036,
   "timeout": 60,
   "ua": "VedarBot/1.0 (+https://vedarai.ru)",
   "run1014_result": "kammeteo.ru отвечает раннеру 200 (nginx, UTF-8). На главной — ссылки «Прогноз погоды на ближайшие сутки» prognoz/prognozy1.php, «на 2-3 сутки» prognoz/prognozy2.php, «Обзор погодных условий за прошедшие сутки» prognoz/current.php; новости — декадные обзоры погоды по краю. RSS на главной нет. /forecast — 404, проба остановилась на нём (allowStale не стоял); meteoinfo.ru не дошли.",
@@ -17,17 +17,22 @@
   "retries": 0,
   "allowStale": true,
   "text": true,
-  "bytes": 6000,
-  "grep": [
-    "Галямаки",
-    "Дыгерен",
-    "Налычево",
-    "Быстринск",
-    "закрыт"
-  ],
+  "bytes": 14000,
+  "grep": [],
   "count": [],
   "urls": [
-    "https://vulcanikamchatki.ru/novosti/otkryta_chast_zimnih_marshrutov/"
+    "https://www.vulcanikamchatki.ru/images/2024/pasporta_zima_2025/viliuchinskiy/pasport_4_k_ozeru_topolovomu.pdf",
+    "https://vulcanikamchatki.ru/files/pasporta_2024/1_pasport_po_sledam_nedavnih_izverzhenij.pdf",
+    "https://www.kamchatsky-krai.ru/geography/oopt/monuments/zaykin-mys.htm",
+    "http://www.ilovekamchatka.ru/topic/33-sopka-zaykin-mys--fotografii-opisaniya-marshruta/",
+    "https://es3n.livejournal.com/131287.html",
+    "https://api.openstreetmap.org/api/0.6/node/587636355.json",
+    "https://vedarai.ru/api/routes?brief=1&limit=2&kind=route&q=%D0%9C%D0%B0%D1%8F%D0%BA%20%D0%BD%D0%B0%20%D0%BC%D1%8B%D1%81%D0%B5%20%D0%97%D0%B5%D0%BB%D0%B5%D0%BD%D0%BE%D0%BC",
+    "https://vedarai.ru/api/routes?brief=1&limit=2&kind=route&q=%D0%9E%D0%B7%D0%B5%D1%80%D0%BE%20%D0%A2%D0%BE%D0%BF%D0%BE%D0%BB%D0%BE%D0%B2%D0%BE%D0%B5",
+    "https://vedarai.ru/api/routes?brief=1&limit=2&kind=route&q=%D0%A1%D0%B5%D0%B2%D0%B5%D1%80%D0%BD%D1%8B%D0%B9%20%D0%BF%D1%80%D0%BE%D1%80%D1%8B%D0%B2%20%D0%B2%D1%83%D0%BB%D0%BA%D0%B0%D0%BD%D0%B0%20%D0%A2%D0%BE%D0%BB%D0%B1%D0%B0%D1%87%D0%B8%D0%BA",
+    "https://vedarai.ru/api/routes?brief=1&limit=2&kind=route&q=%D0%A1%D0%BA%D0%B8%D1%82%D1%83%D1%80%20%D0%BD%D0%B0%20%D0%97%D0%B0%D0%B9%D0%BA%D0%B8%D0%BD%20%D0%BC%D1%8B%D1%81",
+    "https://vedarai.ru/api/routes?brief=1&limit=2&kind=route&q=%D0%B2%D0%B8%D0%B4%20%D0%BD%D0%B0%20%D0%BC%D0%B8%D0%BD%D0%B8%20%D0%93%D0%AD%D0%A1",
+    "https://vedarai.ru/api/routes?brief=1&limit=2&kind=route&q=%D0%AF%D0%BF%D0%BE%D0%BD%D1%81%D0%BA%D0%B8%D0%B9%20%D0%BC%D0%BE%D1%81%D1%82"
   ],
   "run1025_result": "14.11 00:37–00:39 UTC: страница коннектора Glama отвечает 200 и читает живой сервер (есть «requests, not bookings», create_trip_request, change_request); записи сервера @tourhabk-ui/vedar-mcp у Glama нет (404), её API без ключа — 401; запись Smithery отстала на два инструмента (нет create_trip_request и change_request, слова «booking requests»); официальный реестр MCP — 2.10.2 и 2.10.1; наш /.well-known/mcp.json — 2.10.2; страницы условий, политики и оферты отвечают 200 (редакции 05.10, 15.10, 05.10).",
   "retryDelay": 20,
@@ -37,15 +42,13 @@
   "run1029_result": "14.11 ~11:06 UTC (прогон Actions 43588386053). a2a-registry.org: страница карточки отвечает 200 — «Vedar Kamchatka · ru.vedarai.___vedar_kamchatka • Vedar • Registered: Oct 18, 2026 • DNS Verified»; запись в API публичная, категория Utilities, аудитория General. AgentPeering: страница 200, «Ownership Not verified 0.0 / 15», A2A 2.10.2. Две страницы vulcanikamchatki.ru (кластер Южно-Камчатский: вулканы, источники) — 301 и 0 байт, адрес переезда проба не печатает. Новость eastrussia о субсидиях — от 11.11.2019, к нынешнему конкурсу не относится. Статья T—Ж — про единую субсидию регионам, не про цифровые сервисы.",
   "run1030_result": "14.11 (прогон 1030): страница заметок «Вачкажец — Озерки, летний день» прочитана. Неверная строка одна: размер группы «1–12», а в карточке тура «группа не ограничена, по 4 человека в машине». Номера 112 на странице нет, строки о здоровье и подготовке нет; о разрешении парка — то же, что в данных Ведара (для этого маршрута не требуется).",
   "run1031_result": "Итог прогона 1031 (14.11, условия поддержки туризма, #3315 — другая сессия) сюда не перенесён.",
-  "why": "Поправить классификатор по настоящему тексту поста, а не по догадке.",
+  "why": "Описания шести маршрутов гадают («судя по названию»); писать их заново — только по источнику, а отсюда эти страницы не открываются.",
   "run1032_result": "Итог прогона 1032 (20.11, ложная тревога цунами) здесь не записан.",
   "run1033_result": "25.12 (прогон Actions 51661399367). KamchatkaMedia 24.12, пресс-служба парка: в Быстринском доступны «Озеро Галямаки», «Вулкашики», «Вулкан Дыгерен-Оленгенде», «Кеточанский кордон», «Димшиканский кардон», «Каньон Сноубордистов»; в Налычево — «На Авачинский перевал и экструзию Верблюд», «Конические дайки Корякского вулкана» и зимний на колёсной технике. Сайт парка vulcanikamchatki.ru отвечает 200, в новостях 24.12 — «Открыта часть зимних маршрутов!». Канал visitkamchatka41: сводки 19.12 и 24.12 ставят парки списком под заголовком «Закрыты природные парки:» — разбор не брал ни одного (исправление — PR 4569). В «Право на Руль» объявления нет.",
-  "around": [
-    "Галямаки",
-    "Налычево"
-  ],
+  "around": [],
   "aroundLines": 12,
   "aroundBefore": 12,
   "aroundHits": 3,
-  "run1034_result": "25.12 (прогон Actions 51665534473). Список новостей парка — /novosti/ (200, 17 КБ): блок <div class=\"news\"> с датой <p class=\"date\"><span>24.12.2026</span> и ссылкой <p class=\"link\"><a href=\"/novosti/otkryta_chast_zimnih_marshrutov/\">Открыта часть зимних маршрутов!</a>; страницы ?p=1…4. RSS нет. /news/ — страница авторизации, не новости."
+  "run1034_result": "25.12 (прогон Actions 51665534473). Список новостей парка — /novosti/ (200, 17 КБ): блок <div class=\"news\"> с датой <p class=\"date\"><span>24.12.2026</span> и ссылкой <p class=\"link\"><a href=\"/novosti/otkryta_chast_zimnih_marshrutov/\">Открыта часть зимних маршрутов!</a>; страницы ?p=1…4. RSS нет. /news/ — страница авторизации, не новости.",
+  "run1035_result": "24.12 (прогон Actions 51665813875): новость парка «Открыта часть зимних маршрутов» — 200. Слова «закрыт» в ней нет; маршруты названы в кавычках-ёлочках, списком под именем парка: Быстринский — «Озеро Галямаки», «Вулкашики», «Вулкан Дыгерен-Оленгенде», «Кеточанский кордон», «Димшиканский кардон», «Каньон Сноубордистов»; Налычево — «На Авачинский перевал и экструзию Верблюд», «Конические дайки Корякского вулкана»."
 }
