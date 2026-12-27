@@ -57,6 +57,10 @@ describe('обещание мест без данных по-прежнему п
     'Проверил туры, свободные места и даты на завтра.',
     'Есть туры и свободные места на субботу.',
     'Спросите про туры, свободные места на «Горелый» есть.',
+    'Ask about tours, free seats and weather — all bookable.',
+    'Ask about tours, free seats and weather, you can sign up for the next departure.',
+    'Спросите про туры, свободные места и погоду — они в продаже.',
+    'Спросите про туры, свободные места и погоду — да.',
     'Мы видели туры, свободные места и погоду.',
     'Можно узнать даты, свободные места и цены радуют.',
     '有空位。',
@@ -91,6 +95,8 @@ describe('что снимается с проверки', () => {
     expect(foreignSeatsLeftToOperator('The operator confirmed 5 seats.')).toBe(false);
     expect(foreignSeatsLeftToOperator('The operator confirms seats for December 27.')).toBe(false);
     expect(foreignSeatsLeftToOperator('The operator confirms seats, 5 of them.')).toBe(false);
+    expect(foreignSeatsLeftToOperator('Yes, the operator confirms seats.')).toBe(false);
+    expect(foreignSeatsLeftToOperator('The operator confirms seats, so come along.')).toBe(false);
     expect(foreignSeatsLeftToOperator('The operator confirmed seats.')).toBe(false);
   });
 

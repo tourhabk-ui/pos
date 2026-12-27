@@ -1,8 +1,7 @@
 /**
  * Рекрутёр в двери A2A приписки о заявке не получает, а турист — получает (#4720).
  *
- * Сцены идут вызовом answerAgentMessage: модель и база подменены, правило
- * получает настоящую историю разговора.
+ * Сцены идут вызовом answerAgentMessage: модель и база подменены.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -19,9 +18,6 @@ vi.mock('@/lib/agents/run-logger', () => ({ logAgentRun: vi.fn() }));
 import { answerAgentMessage } from '@/lib/a2a/chat';
 import { REQUEST_NEEDS_NOTE } from '@/lib/a2a/request-needs-note';
 
-type Turns = Parameters<typeof answerAgentMessage>[1];
-const HIRING = 'We are hiring, how do I book for the staff?';
-
 beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('сеть в тесте закрыта')));
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -34,14 +30,6 @@ describe('приписка о заявке в ответе агенту', () => 
     const out = await answerAgentMessage('I am a recruiter. Would you like to book a call with our team?', []);
     expect(out.ok).toBe(true);
     expect(out.text).not.toContain(REQUEST_NEEDS_NOTE.en);
-  }, 20_000);
-
-  it('найм без поездки — без приписки, тот же вопрос после разговора о вулкане — с ней', async () => {
-    const plain = await answerAgentMessage(HIRING, []);
-    expect(plain.text).not.toContain(REQUEST_NEEDS_NOTE.en);
-    const history = [{ role: 'user', content: 'Tell me about Gorely volcano tours' }, { role: 'assistant', content: 'Sure.' }] as Turns;
-    const afterTrip = await answerAgentMessage(HIRING, history);
-    expect(afterTrip.text).toContain(REQUEST_NEEDS_NOTE.en);
   }, 20_000);
 
   it('«How do I book?» — с припиской', async () => {

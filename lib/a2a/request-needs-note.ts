@@ -20,8 +20,6 @@
  * Чистый модуль. Сторож: tests/unit/a2a-request-needs-note.test.ts.
  */
 
-import { hasTripTopic } from '@/lib/kuzmich/agent-off-topic';
-
 const ASKS_RU = /заброниров|бронир|брон[ьи]|(остав|оформ|пода|отправ|созда)[а-яё]*\s+заявк|запи(сать|шите|ши)(ся)?\s+на\s/i;
 const ASKS_EN = /\b(book|booking|bookings|reserve|reservation|sign\s+(me|us|them)\s+up|(place|make|submit|create|send)\s+(a|an|the)\s+(booking|reservation|request|order))\b/i;
 const ASKS_ZH = /预订|预定|订票|下单|报名|预约/;
@@ -82,6 +80,8 @@ function withoutDenied(question: string): string {
  * «Book a call with our team», «submit a request to join our network», «записаться на созвон» — заявка, но не к нам
  * (#4720: приписку об имени, телефоне и согласии получил рекрутёр). Оборот вырезается целиком; остались в сообщении
  * другие слова о брони — вопрос о ней остаётся. Рядом назван тур («book a demo of the tour») — тоже остаётся.
+ * Слово о найме или партнёрстве само по себе приписку не снимает: «we are hiring, how do I book for our team of 5» —
+ * возможная заявка (ревью безопасности PR #4734).
  */
 const NOT_OURS = [
   /\b(?:book(?:ing)?|reserv(?:e|ing)|schedul(?:e|ing))\s+(?:(?:a|an|the|your|some|quick|short|free|brief|intro(?:ductory)?|discovery|\d+[- ]?min(?:ute)?s?)\s+){0,4}(?:call|meeting|demo|interview|chat|consultation|slot\s+(?:with|on)\s+(?:our|my)\s+(?:team|calendar))\b(?![^.?!]{0,60}\b(?:tours?|trips?|excursions?)\b)/gi,
@@ -89,21 +89,6 @@ const NOT_OURS = [
   /запи(?:сать|шите|ши)(?:ся|сь)?\s+на\s+(?:созвон|звонок|собеседовани[ея]|встреч[уи]|демо|интервью|консультаци[юи])(?![а-яё])(?![^.?!]{0,60}(?:тур(?:а|у|ы|ов|ам)?(?![а-яё])|экскурс|гид|восхожд|вулкан))/gi,
   /(?:预约|预定|安排)(?:一次|一个|个)?(?:通话|电话|会议|面试|演示)(?![^。？！]{0,30}(?:旅|团|行程|火山))/g,
 ];
-
-/** Найм и предложения о партнёрстве: со словом о брони рядом это всё ещё не вопрос о туре. */
-const OUTREACH_RE = /\brecruit(?:er|ers|ing|ment)?\b|\bhiring\b|\bvacanc(?:y|ies)\b|\bjob\s+(?:offer|opening|opportunit(?:y|ies))|\bjoin\s+our\s+(?:network|platform|team|directory|marketplace|community)\b|\bpartnership\b|рекрут[её]р|ваканси|нанимаем|партн[её]рств|招聘|职位|合作伙伴/i;
-
-/** О чём ещё был разговор: реплики собеседника и позвал ли ход инструменты Ведара. */
-export interface RequestTalk { history?: ReadonlyArray<{ role: string; content: string }>; usedTools?: boolean }
-
-/**
- * Сообщение — чужое предложение: слова найма или партнёрства, и ни в нём, ни в прежних репликах собеседника нет поездки,
- * а ход не звал инструменты. Одного «поездки не видно» мало: «Нас четверо, хотим забронировать» приписку сохраняет.
- */
-function isOutreach(question: string, talk: RequestTalk): boolean {
-  if (!OUTREACH_RE.test(question) || talk.usedTools) return false;
-  return ![question, ...(talk.history ?? []).filter((t) => t.role === 'user').map((t) => t.content)].some(hasTripTopic);
-}
 
 /** Агент спрашивает, как забронировать или оставить заявку. */
 export function asksHowToRequest(question: string): boolean {
@@ -139,7 +124,7 @@ export function noteLanguage(question: string): Lang {
 }
 
 /** Приписка к ответу; null — вопрос не про заявку либо ответ уже называет всё. */
-export function requestNeedsNote(question: string, answer: string, talk: RequestTalk = {}): string | null {
-  if (!asksHowToRequest(question) || namesAllThree(answer) || isOutreach(question, talk)) return null;
+export function requestNeedsNote(question: string, answer: string): string | null {
+  if (!asksHowToRequest(question) || namesAllThree(answer)) return null;
   return REQUEST_NEEDS_NOTE[noteLanguage(question)];
 }

@@ -127,16 +127,6 @@ function hasStrongHint(text: string): boolean {
     || TOPIC_HINT_RU_RE.test(text) || TOPIC_HINT_LATIN_RE.test(text) || TOPIC_HINT_ZH_RE.test(text);
 }
 
-/** Слова о самой брони: они есть и в «book a call», и в «оставить заявку в каталог», — о поездке не говорят. */
-const REQUEST_WORDS_RE = /за?бронир[а-яё]*|брон[ьи]|заявк[а-яё]*|\bbook(?:ing|ings)?\b|预订|預訂|预约|預約/gi;
-
-/** В сообщении названа поездка, место, обстановка или беда — без слов о самой брони и о сервисе. */
-export function hasTripTopic(text: string): boolean {
-  const rest = text.replace(REQUEST_WORDS_RE, ' ');
-  return isTravelOrEmergency(rest) || FIELD_SAFETY_RE.test(rest) || DISTRESS_HINT_RE.test(rest)
-    || TOPIC_HINT_RU_RE.test(rest) || TOPIC_HINT_LATIN_RE.test(rest) || TOPIC_HINT_ZH_RE.test(rest);
-}
-
 function hasTaskMarker(text: string): boolean {
   return TASK_RU_RE.test(text) || TASK_LATIN_RE.test(text) || TASK_ZH_RE.test(text);
 }

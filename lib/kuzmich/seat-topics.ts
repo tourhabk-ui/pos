@@ -88,9 +88,10 @@ export function withoutSeatTopics(sentence: string): string {
   return neutralized(neutralized(neutralized(sentence, RU), EN), ZH);
 }
 
-/** «The operator confirms seats.», «名额由运营商确认» — модель сама сказала, кто подтверждает места. */
+/** «The operator confirms seats.», «名额由运营商确认» — модель сама сказала, кто подтверждает места. Только правило целиком: хвост или «Yes» делают из него ответ о местах. */
 export function foreignSeatsLeftToOperator(sentence: string): boolean {
   if (NUMBER_RE.test(sentence)) return false;
-  return /\boperators?\s+(?:will\s+)?confirms?\s+(?:the\s+)?(?:seats|availability|seat\s+availability)(?=\s*(?:[.,;!?)]|$))/i.test(sentence)
+  if (/\byes\b|(?<![а-яё])да(?![а-яё])|是的/i.test(sentence)) return false;
+  return /\boperators?\s+(?:will\s+)?confirms?\s+(?:the\s+)?(?:seats|availability|seat\s+availability)\s*[.!)]*\s*$/i.test(sentence)
     || /(?:名额|空位|座位)[^。，,]{0,6}由[^。，,]{0,6}运营商确认|运营商[^。，,]{0,4}确认(?:名额|空位|座位)/.test(sentence);
 }
