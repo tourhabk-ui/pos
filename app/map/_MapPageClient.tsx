@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback, useMemo, useRef, Component, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import Link from 'next/link';
 
 // Component-level error boundary — catches LeafletMap chunk load failures
@@ -1497,6 +1498,32 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
 
               {showEarthquakesOverlay && quakeHit && <QuakeCard quake={quakeHit} onClose={() => setQuakeHit(null)} />}
 
+              {/* Поповер «Слои» закреплён сверху области карты, а не растёт вверх
+                  от нижних кнопок: иначе на 390 px он уходит под строку поиска,
+                  а на 1440 px с куки-плашкой его верх обрезает overflow карты
+                  под полосой безопасности. Низ ограничен кнопками, а на мобилке
+                  с открытой карточкой места — самой карточкой. */}
+              {layersOpen && typeof document !== 'undefined' && createPortal(
+                <div
+                  data-testid="map-layers-popover-slot"
+                  className="pointer-events-none fixed right-3 z-[695] flex flex-col items-end top-[190px] lg:top-[128px]"
+                >
+                  <MapLayersPopover
+                    open={layersOpen}
+                    onClose={() => setLayersOpen(false)}
+                    baseLayer={baseLayer}
+                    onBaseLayerChange={handleBaseLayerChange}
+                    overlays={{ ...overlays, earthquakes: showEarthquakesOverlay }}
+                    onToggleOverlay={handleToggleOverlay}
+                    satelliteNotice={satelliteNotice}
+                    quakeCount={quakes.length}
+                    closuresCount={closurePoints.length}
+                    triggerRef={layersBtnRef}
+                  />
+                </div>,
+                document.body,
+              )}
+
               {/* Контролы + / − / гео / слои (44×44 px) справа внизу под большой палец;
                   безопасный отступ над атрибуцией, BottomNav и куки-плашкой */}
               <div
@@ -1504,19 +1531,6 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                 className={`absolute right-3 z-[520] flex flex-col items-end gap-2 ${baseLayer === 'satellite' ? 'bottom-[calc(env(safe-area-inset-bottom,0px)+52px)]' : 'bottom-[calc(env(safe-area-inset-bottom,0px)+32px)]'} lg:bottom-20`}
                 style={consentLift > 0 ? { bottom: consentLift + 26 } : undefined}
               >
-                <MapLayersPopover
-                  open={layersOpen}
-                  onClose={() => setLayersOpen(false)}
-                  baseLayer={baseLayer}
-                  onBaseLayerChange={handleBaseLayerChange}
-                  overlays={{ ...overlays, earthquakes: showEarthquakesOverlay }}
-                  onToggleOverlay={handleToggleOverlay}
-                  satelliteNotice={satelliteNotice}
-                  quakeCount={quakes.length}
-                  closuresCount={closurePoints.length}
-                  triggerRef={layersBtnRef}
-                />
-
                 <button
                   type="button"
                   onClick={handleZoomIn}
@@ -1594,7 +1608,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
               {vedarReady && (
                 <p
                   data-testid="map-attribution"
-                  className={`absolute right-3 z-[510] bottom-[calc(env(safe-area-inset-bottom,0px)+6px)] lg:bottom-4 max-w-[calc(100%-24px)] ${baseLayer === 'satellite' ? 'whitespace-normal text-right' : 'truncate'} rounded px-2 py-0.5 text-[11px] leading-tight border border-[var(--border)] bg-[var(--bg-card)] text-[var(--text-muted)]`} 
+                  className={`absolute right-3 z-[510] bottom-[calc(env(safe-area-inset-bottom,0px)+6px)] lg:bottom-4 max-w-[calc(100%-24px)] ${baseLayer === 'satellite' ? 'whitespace-normal text-right' : 'truncate'} ${(selectedPlaceData || vedarPlaceHit) && baseLayer === 'satellite' ? 'lg:max-w-[min(calc(100%-24px),calc((100vw-36rem)/2-24px))]' : ''} rounded px-2 py-0.5 text-[11px] leading-tight border border-[var(--border)] bg-[var(--bg-card)] text-[var(--text-muted)]`} 
                   style={consentLift > 0 ? { bottom: consentLift } : undefined}
                 >
                   {baseLayer === 'satellite' && (
