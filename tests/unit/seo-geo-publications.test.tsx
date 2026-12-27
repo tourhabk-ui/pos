@@ -39,7 +39,7 @@ describe('итог реестра', () => {
       row(6, { status: 'moderation', utmKeys: ['b'] }), row(7, { status: 'archived' }), row(8, { status: 'draft' }),
     ]));
     // Статья на самом сайте меток не требует: «без меток» — только чужие площадки.
-    expect(d).toMatchObject({ window_days: 30, published: 5, waiting: 1, untagged: 1, with_visits: 2 });
+    expect(d).toMatchObject({ window_days: 30, published: 5, waiting: 1, other: 2, tagged: 3, untagged: 1, with_visits: 2 });
     expect(d.top.map((t) => [t.id, t.visits, t.shared, t.platform])).toEqual([[2, 10, true, 'ВКонтакте'], [1, 3, true, 'ВКонтакте']]);
   });
 
@@ -50,7 +50,7 @@ describe('итог реестра', () => {
 });
 
 describe('экран', () => {
-  const D: PublicationsSummary = { window_days: 30, published: 9, waiting: 0, untagged: 0, with_visits: 0, top: [] };
+  const D: PublicationsSummary = { window_days: 30, published: 9, waiting: 0, other: 0, tagged: 9, untagged: 0, with_visits: 0, top: [] };
 
   it('публикация — ссылкой на площадку, с датой и переходами; остальные отправлены в реестр', () => {
     render(<Publications data={{ ...D, waiting: 2, untagged: 3, with_visits: 3, top: [{ id: 1, title: 'Пост', platform: 'Дзен', date: '2026-12-20', url: 'https://dzen.ru/a/1', visits: 4, shared: true }] }} />);
@@ -71,5 +71,14 @@ describe('экран', () => {
     expect(document.body.textContent).not.toContain('переходов с публикаций нет');
     rerender(<Publications data={{ ...D, published: 0 }} />);
     expect(document.body.textContent).toContain('записей пока нет');
+  });
+
+  it('одни черновики — не пустой реестр; без меток переходы неизвестны, а не ноль', () => {
+    const { rerender } = render(<Publications data={data(reg([row(1, { status: 'draft' }), row(2, { status: 'archived' })]))} />);
+    expect(document.body.textContent).toContain('Черновики, идеи и архив: 2');
+    expect(document.body.textContent).not.toMatch(/записей пока нет|переход/i);
+    rerender(<Publications data={data(reg([row(1, { utmSets: [], utmKeys: [] })]))} />);
+    expect(document.body.textContent).toContain('переходы неизвестны');
+    expect(document.body.textContent).not.toContain('переходов с публикаций нет');
   });
 });

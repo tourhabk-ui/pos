@@ -217,7 +217,7 @@ withPg('рабочее место Сыщика', () => {
     expect(Object.fromEntries(Object.entries(d).map(([k, v]) => [k, v.ok]))).toEqual({ tasks: true, measurements: true, chart_measurements: true, utm: true, publications: true, crawl: true, mcp: true, daily: true });
     expect(d.utm.data).toEqual([{ utm_source: 'telegram', utm_medium: 'post', utm_campaign: null, visits: 1, target_visits: 1 }]);
     // Публикация взяла тот же визит, что и строка переходов: бот и свой заход не в счёт.
-    expect(d.publications.data).toMatchObject({ window_days: 30, published: 2, waiting: 0, untagged: 1, with_visits: 1, top: [{ title: 'Пост', platform: 'Telegram', visits: 1, shared: false }] });
+    expect(d.publications.data).toMatchObject({ window_days: 30, published: 2, waiting: 0, other: 0, tagged: 1, untagged: 1, with_visits: 1, top: [{ title: 'Пост', platform: 'Telegram', visits: 1, shared: false }] });
     expect(d.crawl.data).toMatchObject({ journal_days: 41, pages: expect.arrayContaining([{ url: 'https://vedarai.ru/safety', hits_7d: 1, hits_30d: 1 }]) });
     const top = (d.crawl.data as { top: Array<{ url: string; hits_30d: number }> }).top;
     expect(top[0]).toEqual({ url: 'https://vedarai.ru/fish', hits_7d: 12, hits_30d: 12 });

@@ -24,13 +24,16 @@ export function summarizePublications(reg: Registry): Block<PublicationsSummary>
   const published = rows.filter((r) => r.status === 'published');
   const totals = visitTotals(reg.visits);
   const shared = sharedIds(rows);
+  const waiting = rows.filter((r) => WAITING.has(r.status)).length;
   const withVisits = published.filter((r) => (visitsOf([r], totals) ?? 0) > 0);
   return {
     ok: true,
     data: {
       window_days: reg.utmWindowDays,
       published: published.length,
-      waiting: rows.filter((r) => WAITING.has(r.status)).length,
+      waiting,
+      other: rows.length - published.length - waiting,
+      tagged: published.filter((r) => r.utmSets.length > 0).length,
       untagged: published.filter((r) => needsTags(r) && r.utmSets.length === 0).length,
       with_visits: reg.utmRead ? withVisits.length : null,
       top: sortRows(withVisits, { key: 'utm', dir: 'desc' }, totals).slice(0, TOP).map((r) => ({
