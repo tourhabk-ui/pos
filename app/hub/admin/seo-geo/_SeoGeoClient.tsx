@@ -11,6 +11,7 @@ import MeasurementCharts from './_MeasurementCharts';
 import AnalyticsSummary from './_AnalyticsSummary';
 import { asChartRows } from '@/lib/seo-geo/charts';
 import MeasurementLog from './_MeasurementLog';
+import Publications from './_Publications';
 import TaskQueue from './_TaskQueue';
 import { num, shortUrl } from './_words';
 
@@ -122,8 +123,14 @@ export default function SeoGeoClient() {
                 </ul>
               )}
             </BlockView>
-            <p className="text-sm text-[var(--text-muted)]">Публикации Гло появятся здесь, когда выйдет их раздел.</p>
           </Section>
+
+          {data.publications && (
+            <Section title="Публикации Гло" note="Что вышло на других площадках и какие публикации привели людей.">
+              <BlockView block={data.publications}>{(p) => <Publications data={p} />}</BlockView>
+              <a href="/hub/admin/pr-studio?tab=registry" className="ds-btn ds-btn-secondary">Открыть реестр публикаций</a>
+            </Section>
+          )}
 
           <Section title="Доступ для ИИ">
             <BlockView block={data.crawl}>

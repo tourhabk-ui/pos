@@ -72,12 +72,28 @@ export interface ChartMeasurementRow extends MeasurementRow {
 
 export interface UtmRow { utm_source: string; utm_medium: string | null; utm_campaign: string | null; visits: number; target_visits: number }
 
+/** Публикации Гло: итог реестра PR-студии для этого экрана. */
+export interface PublicationsSummary {
+  /** За сколько камчатских суток, считая сегодня, взяты переходы. */
+  window_days: number;
+  published: number;
+  /** Ждут одобрения, выхода или модерации. */
+  waiting: number;
+  /** Вышли на чужих площадках без меток: их переходы посчитать нечем. */
+  untagged: number;
+  /** Сколько публикаций дали переходы; null — переходы не прочитались. */
+  with_visits: number | null;
+  top: Array<{ id: number; title: string | null; platform: string; date: string | null; url: string | null; visits: number; shared: boolean }>;
+}
+
 export interface SeoGeoOverview {
   tasks: Block<{ tasks: TaskRow[]; total: number }>;
   measurements: Block<MeasurementRow[]>;
   /** Все замеры для графиков; нет поля — старый ответ сервера, графики берут журнал. */
   chart_measurements?: Block<ChartMeasurementRow[]>;
   utm: Block<UtmRow[]>;
+  /** Публикации Гло; нет поля — старый ответ сервера. */
+  publications?: Block<PublicationsSummary>;
   crawl: Block<{ journal_days: number | null; window_days: number; pages: CrawlRow[]; top: CrawlRow[] }>;
   mcp: Block<{ external_30d: number }>;
   /** Дневная статистика поиска и переходы из ИИ; нет поля — старый ответ сервера. */

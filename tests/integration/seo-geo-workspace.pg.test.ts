@@ -208,10 +208,16 @@ withPg('рабочее место Сыщика', () => {
       `INSERT INTO page_views (path, visitor_hash, session_id, is_bot, is_self, utm_source, utm_medium, target_step)
        VALUES ('/a', 'h', 's1', false, false, 'telegram', 'post', NULL), ('/b', 'h', 's1', false, false, 'telegram', 'post', 'tour'),
               ('/a', 'h', 's2', true, false, 'telegram', 'post', NULL), ('/a', 'h', 's3', false, true, 'telegram', 'post', NULL)`);
+    await pool.query(
+      `INSERT INTO pr_publications (title, platform, status, published_at, url, utm_sets)
+       VALUES ('Пост', 'telegram', 'published', NOW(), 'https://t.me/x/1', '[{"source":"telegram","medium":"post","campaign":null}]'),
+              ('Без меток', 'vk', 'published', NOW(), 'https://vk.com/w1', '[]')`);
     const { body } = await read(await r.overview.GET(req('')));
     const d = body.data as Record<string, { ok: boolean; data: never }>;
-    expect(Object.fromEntries(Object.entries(d).map(([k, v]) => [k, v.ok]))).toEqual({ tasks: true, measurements: true, chart_measurements: true, utm: true, crawl: true, mcp: true, daily: true });
+    expect(Object.fromEntries(Object.entries(d).map(([k, v]) => [k, v.ok]))).toEqual({ tasks: true, measurements: true, chart_measurements: true, utm: true, publications: true, crawl: true, mcp: true, daily: true });
     expect(d.utm.data).toEqual([{ utm_source: 'telegram', utm_medium: 'post', utm_campaign: null, visits: 1, target_visits: 1 }]);
+    // Публикация взяла тот же визит, что и строка переходов: бот и свой заход не в счёт.
+    expect(d.publications.data).toMatchObject({ window_days: 30, published: 2, waiting: 0, untagged: 1, with_visits: 1, top: [{ title: 'Пост', platform: 'Telegram', visits: 1, shared: false }] });
     expect(d.crawl.data).toMatchObject({ journal_days: 41, pages: expect.arrayContaining([{ url: 'https://vedarai.ru/safety', hits_7d: 1, hits_30d: 1 }]) });
     const top = (d.crawl.data as { top: Array<{ url: string; hits_30d: number }> }).top;
     expect(top[0]).toEqual({ url: 'https://vedarai.ru/fish', hits_7d: 12, hits_30d: 12 });
