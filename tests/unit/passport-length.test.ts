@@ -73,6 +73,11 @@ describe('приговор карточке', () => {
     expect(judgeCardLength(p(LIMAN), 18, null)).toBe('ok');
     expect(judgeCardLength(p(ZAMOK), 25, 'в обе стороны')).toBe('ok');
   });
+  it('обе стороны в одной строке — судит человек, а не «сошлось»', () => {
+    const kuth = p('Характер маршрута: радиальный.\nПротяженность маршрута: 8 км (водная часть); 7 км пешая часть - в одну сторону. 30 км в две стороны.');
+    for (const km of [7, 8, 30]) expect(judgeCardLength(kuth, km, null)).toBe('side_unclear');
+    expect(judgeCardLength(kuth, null, null)).toBe('card_empty');
+  });
   it('другое число и пустая карточка — разные исходы', () => {
     expect(judgeCardLength(p(BER), 60, null)).toBe('length_differs');
     expect(judgeCardLength(p(BER), null, null)).toBe('card_empty');

@@ -23,6 +23,8 @@ export interface PassportLength {
   plainKm: number[];
   /** Откуда известна сторона: строка длины, сноска бланка, ниоткуда. */
   sideFrom: 'row' | 'footnote' | null;
+  /** В строке длины названы обе стороны, и какое число чьё, она не говорит. */
+  sideUnclear: boolean;
 }
 
 export type LengthVerdict =
@@ -36,11 +38,13 @@ export type LengthVerdict =
   | 'length_differs'
   /** У карточки длины нет, а в паспорте есть. */
   | 'card_empty'
+  /** Паспорт называет обе стороны разом: какое число чьё, решает человек. */
+  | 'side_unclear'
   /** Длину в тексте паспорта прочитать не удалось: судить нечем. */
   | 'unreadable';
 
 export const LENGTH_VERDICTS: readonly LengthVerdict[] = [
-  'ok', 'side_missing', 'side_wrong', 'length_differs', 'card_empty', 'unreadable',
+  'ok', 'side_missing', 'side_wrong', 'length_differs', 'card_empty', 'side_unclear', 'unreadable',
 ];
 
 const NUM = String.raw`\d+(?:[.,]\d+)?`;
@@ -83,7 +87,7 @@ function isRadial(markdown: string): boolean {
 
 export function readPassportLength(markdown: string): PassportLength {
   const raw = lengthRow(markdown);
-  const none: PassportLength = { raw, oneWayKm: [], totalKm: [], plainKm: [], sideFrom: null };
+  const none: PassportLength = { raw, oneWayKm: [], totalKm: [], plainKm: [], sideFrom: null, sideUnclear: false };
   if (raw === null) return none;
 
   // «26 км (13 км в одну сторону)» — полный путь и путь туда рядом.
@@ -94,7 +98,7 @@ export function readPassportLength(markdown: string): PassportLength {
   const oneWay = /в\s+одну\s+сторону/iu.test(raw);
   const round = /в\s+(обе|две)\s+стороны/iu.test(raw);
   // Обе стороны разом без скобок — какое число чьё, строка не говорит.
-  if (oneWay && round) return { ...none, plainKm: km };
+  if (oneWay && round) return { ...none, plainKm: km, sideUnclear: true };
   if (oneWay) return { ...none, oneWayKm: km, sideFrom: 'row' };
   if (round) return { ...none, totalKm: km, sideFrom: 'row' };
   if (isRadial(markdown) && FOOTNOTE.test(markdown)) return { ...none, oneWayKm: km, sideFrom: 'footnote' };
@@ -109,6 +113,7 @@ function near(a: number, list: number[]): boolean {
 export function judgeCardLength(p: PassportLength, km: number | null, note: string | null): LengthVerdict {
   if (p.oneWayKm.length + p.totalKm.length + p.plainKm.length === 0) return 'unreadable';
   if (km === null || !(km > 0)) return 'card_empty';
+  if (p.sideUnclear) return 'side_unclear';
   const saysOneWay = /в\s+одну\s+сторону/iu.test(note ?? '');
   const saysRound = /в\s+обе\s+стороны/iu.test(note ?? '');
   if (near(km, p.oneWayKm)) {
