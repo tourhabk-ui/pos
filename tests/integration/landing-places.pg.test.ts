@@ -184,6 +184,33 @@ withPg('«Куда водит»: места туров компании по з�
     expect(m.has('lp-now-hidden')).toBe(false);
   });
 
+  it('закрытия и запреты по краю (region_now): живое закрытие с именами парков, истёкшее — нет, время — пересчёта', async () => {
+    const { REGION_NOW_SQL } = await import('@/lib/safety/access-now-load');
+    const { regionNow } = await import('@/lib/safety/region-now');
+    await pool.query(
+      `INSERT INTO parks (slug, display_name, search_term) VALUES
+         ('lp-nalychevo', 'Природный парк «Налычево»', 'lp-сцена-1'), ('lp-klyuchevskoy', 'Национальный парк «Вулканы Камчатки» — «Ключевской»', 'lp-сцена-2')`);
+    await pool.query('DELETE FROM external_alerts');
+    await pool.query(
+      `INSERT INTO external_alerts (alert_type, severity, title, external_id, affected_parks, created_at, expires_at) VALUES
+         ('park_closure', 2, 'Закрыт парк (сцена)', 'lp-park-live', ARRAY['lp-nalychevo'], NOW() AT TIME ZONE 'UTC', (NOW() + INTERVAL '1 day') AT TIME ZONE 'UTC'),
+         ('park_closure', 2, 'Закрыт парк, истекло (сцена)', 'lp-park-old', ARRAY['lp-klyuchevskoy'], NOW() AT TIME ZONE 'UTC', (NOW() - INTERVAL '1 hour') AT TIME ZONE 'UTC'),
+         ('mchs', 2, 'Вулкан Мутновский: не приближаться', 'lp-ban', NULL, NOW() AT TIME ZONE 'UTC', (NOW() + INTERVAL '1 day') AT TIME ZONE 'UTC')`);
+    try {
+      const { rows } = await pool.query(REGION_NOW_SQL);
+      const r = regionNow(rows[0]);
+      expect(r.parks).toContain('Сейчас закрыты маршруты в парках: «Налычево» —');
+      expect(r.parks).not.toContain('Ключевской');
+      expect(r.bans).toContain('к вулканам: Мутновский —');
+      expect(Date.now() - Date.parse(String(r.at))).toBeLessThan(10 * 60 * 1000);
+    } finally {
+      await pool.query(`DELETE FROM external_alerts WHERE external_id LIKE 'lp-%'`);
+      await pool.query(`DELETE FROM parks WHERE slug LIKE 'lp-%'`);
+    }
+    // Пусто — строка всё равно есть: «закрытий нет», а не «не прочиталось».
+    expect(regionNow((await pool.query(REGION_NOW_SQL)).rows[0]).parks).toContain('Сообщений о закрытии природных парков сейчас нет');
+  });
+
   it('у компании без туров мест нет и строк нет', async () => {
     const { loadLandingPlaces } = await import('@/lib/operators/landing-places');
     const r = await loadLandingPlaces('c3100000-0000-4000-8000-0000000000ff');

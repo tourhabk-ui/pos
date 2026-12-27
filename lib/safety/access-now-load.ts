@@ -6,11 +6,13 @@
  */
 import { cache } from 'react';
 import { pool } from '@/lib/db-pool';
-import { isoUtcSql } from '@/lib/db/timestamp-iso';
+import { UTC_WALL_NOW_SQL, isoUtcSql } from '@/lib/db/timestamp-iso';
 import { decodeAlertLines } from '@/lib/safety/alert-text';
 import { isOutsideKraiSources } from '@/lib/safety/kuril-north';
 import { latestSnapshotIso } from '@/lib/seo/live-page-jsonld';
 import { ACCESS_UNREAD, accessMarkSlugs, accessNow, fillAccessMarks, type AccessNow } from '@/lib/safety/access-now';
+import { REGION_UNREAD, fillRegionMarks, regionMarks, regionNow, volcanoCodesNow, type RegionAlertRow, type RegionNow } from '@/lib/safety/region-now';
+import { loadVolcanoInput } from '@/lib/kuzmich/volcano-tool';
 import type { RouteClosure } from '@/lib/routes/closures';
 
 export const ACCESS_NOW_SQL = `
@@ -63,14 +65,44 @@ export async function loadAccessNow(slugs: readonly string[]): Promise<ReadonlyM
   return key ? load(key) : new Map();
 }
 
+/** Живые закрытия парков и запреты подходить к вулканам; время — пересчёт сводки. */
+export const REGION_NOW_SQL = `
+  SELECT (SELECT ${isoUtcSql('MAX(updated_at)')} FROM location_real_time_status) AS at,
+         COALESCE((
+           SELECT json_agg(json_build_object('type', ea.alert_type, 'title', ea.title, 'parks',
+                    (SELECT json_agg(pk.display_name) FROM parks pk WHERE pk.slug = ANY(ea.affected_parks))))
+             FROM external_alerts ea
+            WHERE ea.expires_at > ${UTC_WALL_NOW_SQL}
+              AND (ea.alert_type IN ('park_closure', 'park_status_unknown') OR ea.title LIKE '%: не %')
+         ), '[]'::json) AS alerts`;
+
+export const loadRegionNow = cache(async (): Promise<RegionNow> => {
+  try {
+    const { rows } = await pool.query<{ at: string | null; alerts: RegionAlertRow[] }>(REGION_NOW_SQL);
+    return rows[0] ? regionNow(rows[0]) : REGION_UNREAD;
+  } catch (err) {
+    const code = (err as { code?: string } | null)?.code ?? 'нет SQLSTATE';
+    console.error('[access-now] закрытия по краю не прочитаны, SQLSTATE', code);
+    return REGION_UNREAD;
+  }
+});
+
 /** Посадочная с подставленными фразами и временем самой свежей из них (null — ни одной или меток нет). */
 export async function landingWithAccessNow<T extends { before: string; after: string }>(l: T): Promise<{ landing: T; at: string | null }> {
-  const slugs = accessMarkSlugs(l.before + l.after);
-  if (slugs.length === 0) return { landing: l, at: null };
-  const bySlug = await loadAccessNow(slugs);
+  const text = l.before + l.after;
+  const slugs = accessMarkSlugs(text);
+  const marks = regionMarks(text);
+  if (slugs.length === 0 && marks.length === 0) return { landing: l, at: null };
+  const [bySlug, region, codes] = await Promise.all([
+    loadAccessNow(slugs),
+    marks.some((m) => m !== 'codes') ? loadRegionNow() : REGION_UNREAD,
+    // loadVolcanoInput сам пишет отказ в лог и отдаёт null вместо строк.
+    marks.includes('codes') ? loadVolcanoInput().then((v) => volcanoCodesNow(v)) : '',
+  ]);
+  const fill = (s: string) => fillRegionMarks(fillAccessMarks(s, bySlug), region, codes);
   return {
-    landing: { ...l, before: fillAccessMarks(l.before, bySlug), after: fillAccessMarks(l.after, bySlug) },
-    at: latestSnapshotIso(...[...bySlug.values()].map((a) => a.at)),
+    landing: { ...l, before: fill(l.before), after: fill(l.after) },
+    at: latestSnapshotIso(region.at, ...[...bySlug.values()].map((a) => a.at)),
   };
 }
 

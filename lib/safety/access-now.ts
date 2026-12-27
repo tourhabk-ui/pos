@@ -65,7 +65,7 @@ export function accessStamp(iso: string): string {
  * Адреса убираются после знаков: иначе «ht*tps://…» собрался бы в адрес. Уходит только
  * сам адрес: слитые с ним русские слова («не приближаться:https://…») остаются.
  */
-const plain = (raw: string): string =>
+export const plain = (raw: string): string =>
   raw.replace(/[[\]{}*_`<>\\]/g, '').replace(/[a-z][a-z0-9+.-]*:\/\/[^\sа-яё«»„“,;]*/gi, '').replace(/\s+/g, ' ').trim();
 
 /** Строка источника в кавычках; внутренние «ёлочки» становятся „лапками“. */
@@ -159,17 +159,23 @@ export function accessNow(input: AccessNowInput, nowMs: number = Date.now()): Ac
 const MARK_RE = /\{\{access_(now|answer|own):([a-z0-9-]+)\}\}/g;
 
 export const ACCESS_ANSWER_NO = 'Сейчас нет.';
+/** Начала краевых фраз о запретах (lib/safety/region-now): по ним статья ставит цветной блок. */
+export const PARKS_CLOSED_START = 'Сейчас закрыты маршруты в парках';
+export const BANS_START = 'Сейчас нельзя подходить к вулканам';
 
 /** Slug-и мест, о которых спрашивает текст. */
 export function accessMarkSlugs(text: string): string[] {
   return [...new Set([...text.matchAll(MARK_RE)].map((m) => m[2]))];
 }
 
+/** Последний заслон вставки: фраза без чужой разметки, единственная ссылка — на сводку. */
+export const linkSvodka = (text: string): string => plain(text).replace(SVODKA_WORDS, `[${SVODKA_WORDS}](/svodka)`);
+
 /** Подставить фразы в markdown статьи; о месте ничего не прочитано — «не знаем», а не пустота. */
 export function fillAccessMarks(text: string, bySlug: ReadonlyMap<string, AccessNow>): string {
   return text.replace(MARK_RE, (_all, mode: string, slug: string) => {
     const a = bySlug.get(slug) ?? ACCESS_UNREAD;
-    const body = plain(mode === 'own' ? a.own : a.text).replace(SVODKA_WORDS, `[${SVODKA_WORDS}](/svodka)`);
+    const body = linkSvodka(mode === 'own' ? a.own : a.text);
     return mode === 'answer' && a.kind === 'blocked' ? `**${ACCESS_ANSWER_NO}** ${body}` : body;
   });
 }

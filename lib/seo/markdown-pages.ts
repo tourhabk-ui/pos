@@ -43,6 +43,8 @@ export function replaceLiveMarks(md: string, path: string): string {
   return md
     // «стоит {{tour_price:…}}» → «указана на странице …»: фраза остаётся читаемой.
     .replace(/стоит\s+\{\{(?:tour_price|day_price)(?::[^|}]+)?\}\}/g, `указана на странице ${markdownCanonicalUrl(path)}`)
+    // Файл лежит неделями: сегодняшние запреты в него не пишем, а говорим, где они.
+    .replace(/\{\{(?:region_now|access_[a-z]+):[^}]+\}\}/g, 'Какие запреты и закрытия действуют сейчас, смотрите в [сводке Ведара](/svodka).')
     .replace(/\{\{([a-z_]+)(?::[^|}]+)?(?:\|[^}]+)?\}\}/g, (_all, key: string) => {
       if (key === 'tour_season') return 'сезон указан в карточке тура';
       return where;

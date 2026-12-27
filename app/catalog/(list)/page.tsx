@@ -38,6 +38,7 @@ import { LandingContent } from '@/components/landings/LandingContent';
 import { landingBySlug } from '@/lib/landings/landings';
 import { loadPublicTours } from '@/lib/landings/tours';
 import { landingWithLiveText } from '@/lib/landings/live-text';
+import { landingWithAccessNow } from '@/lib/safety/access-now-load';
 import { pageContainer } from '@/lib/layout/page-width';
 
 export const dynamic = 'force-dynamic';
@@ -168,10 +169,12 @@ export default async function CatalogPage(props: { searchParams?: Promise<RawSea
 
   // Отказ не глушится (§4.0): null — «не знаю», клиент дозапросит туры сам,
   // а в лог уходит имя запроса и SQLSTATE.
-  const [toursRes, summaryRes, liveRes] = await Promise.allSettled([
+  const [toursRes, summaryRes, liveRes, guideRes] = await Promise.allSettled([
     queryMarketplaceToursForPage(filters),
     queryCatalogSummaryForPage(),
     loadPublicTours(),
+    // Какие парки закрыты сейчас — живой фразой (метка region_now в тексте).
+    landingWithAccessNow(CHOOSE_GUIDE),
   ]);
   let initial: MarketplaceToursResult | null = toursRes.status === 'fulfilled' ? toursRes.value : null;
   // Каталог больше потолка одного запроса (100): «Показать ещё» догружает
@@ -292,10 +295,10 @@ export default async function CatalogPage(props: { searchParams?: Promise<RawSea
           под витриной, чтобы туры оставались первым экраном. Числа — из базы на
           запросе; «туров всего» — тот же total, что у списка и FAQ. */}
       {/* Длинный вводный SEO-текст — только на первой странице, на ?page=2..4 не дублируется (Сыщик 13.12). */}
-      {page === 1 && (
+      {page === 1 && guideRes.status === 'fulfilled' && (
       <section aria-label="Какие туры выбрать на Камчатке" className={`${pageContainer('reading')} pb-8`}>
         <LandingContent
-          landing={landingWithLiveText(CHOOSE_GUIDE, liveRes.status === 'fulfilled' ? liveRes.value : null, { total: initial?.total ?? null })}
+          landing={landingWithLiveText(guideRes.value.landing, liveRes.status === 'fulfilled' ? liveRes.value : null, { total: initial?.total ?? null })}
           tours={null}
           showH1={false}
           withJsonLd={false}

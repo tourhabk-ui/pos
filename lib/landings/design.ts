@@ -271,10 +271,6 @@ export const LANDING_DESIGN: Readonly<Record<string, LandingDesign>> = {
   'voshozhdeniya-na-vulkany-kamchatki': {
     hero: AVACHA,
     og: og('voshozhdeniya-na-vulkany-kamchatki', 'Заснеженный Авачинский вулкан над полем', OWNER),
-    callouts: [
-      { starts: 'На эту дату летние маршруты парков закрыты на межсезонье', kind: 'warning', kicker: 'Маршрут закрыт' },
-      { starts: 'Мутновский закрыт; минтуризма советует не подходить', kind: 'danger' },
-    ],
   },
   // Партия 4.
   'serfing-na-kamchatke': {
