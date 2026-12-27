@@ -35,6 +35,7 @@ import { PLACE_SAFETY_ANCHOR } from '@/components/places/place-now-line';
 import { PLACE_ABOUT_ANCHOR, PLACE_NEXT_ANCHOR, PLACE_FAQ_ANCHOR } from '@/components/places/place-section-tabs';
 import PlaceSafetyContacts, { placeContacts } from '@/components/places/PlaceSafetyContacts';
 import PlaceClosureBlock from '@/components/places/PlaceClosureBlock';
+import { ACCESS_UNREAD, accessNow } from '@/lib/safety/access-now';
 import { locationTypeLabel, locationTypeLabelLower } from '@/lib/places/location-types';
 import type { PlaceVideo } from '@/lib/media/place-videos';
 import { PlaceVideoClip } from '@/components/places/PlaceVideoClip';
@@ -244,6 +245,8 @@ export function placeFirstFacts(place: Pick<PlaceData, 'id' | 'safety' | 'volcan
  * заголовок посадочной, тот же, что Article.headline; шаблонные «Вопросы и
  * ответы» тогда не рисуются: FAQPage один — из текста посадочной (Сыщик 21.11).
  */
+const SVODKA_SOURCE = { label: 'сводка Ведара', url: '/svodka' };
+
 export default function PlaceDetailClient({ id, slug = null, initialPlace = null, landingHeading = null, closure = null, leadAnswer = null, mapNote = null, mapRef = null, tripster = null, sutochnoLodging = null, video = null, noTours = null, children = null }: { /** Блок вместо «Туры к этому месту», когда их нет. */ noTours?: React.ReactNode; children?: React.ReactNode; id: string; slug?: string | null; initialPlace?: PlaceData | null; landingHeading?: string | null; closure?: RouteClosure | null; leadAnswer?: PlaceSearchMeta['leadAnswer'] | null; mapNote?: PlaceSearchMeta['mapNote'] | null; mapRef?: string | null; tripster?: PlaceTripsterBlockData | null; sutochnoLodging?: PlaceLodgingBlockData | null; video?: PlaceVideo | null }) {
   // Ссылка «назад» — в тот список, откуда пришли (страница, фильтры), не в голый раздел.
   // Только список мест: «← Все места» ведёт на /places, а не в каталог маршрутов (v2.1).
@@ -362,6 +365,20 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
     isVolcano: place.locationType === 'volcano',
     volcanoColor: place.volcanoStatus?.colorCode ?? null,
   }) : null;
+  // Что действует сейчас — из той же обстановки места, а не датой из текста (слово владельца 27.12).
+  const closureNow = !closure ? null : place.realtime
+    ? accessNow({
+        name: place.name,
+        status: place.realtime.status,
+        isOpen: place.realtime.isOpen,
+        updatedAt: place.realtime.updatedAt,
+        reason: place.realtime.reason,
+        outsideKraiSources: Boolean(place.realtime.outsideKraiSources),
+        activeAlerts: place.realtime.activeAlerts,
+        note: closureNote,
+        linkedVolcanoes: place.realtime.linkedVolcanoes,
+      }).text
+    : ACCESS_UNREAD.text;
   const adminClosure = showAdminClosure(statusClosed, Boolean(closure?.closed));
   const dayAsOf = recountStamp ? `Сводки пересчитаны ${recountStamp}` : null;
   // Блок дня переносится внутрь блока закрытия/статуса, если тот есть.
@@ -523,11 +540,11 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
                 label={closure.closed ? 'Маршрут закрыт' : 'Статус места'}
                 title={closure.title}
                 text={closure.text}
-                asOf={`Проверено на ${closure.asOf}`}
+                lead={closureNow}
                 sources={
                   slug === 'vulkan-klyuchevskaya-sopka'
-                    ? [...closure.sources, { label: 'Извержение Ключевской сопки и можно ли ехать', url: '/klyuchevskaya-sopka-izverzhenie' }]
-                    : closure.sources
+                    ? [SVODKA_SOURCE, ...closure.sources, { label: 'Извержение Ключевской сопки и можно ли ехать', url: '/klyuchevskaya-sopka-izverzhenie' }]
+                    : [SVODKA_SOURCE, ...closure.sources]
                 }
                 dayNotice={adminClosure ? null : dayNotice}
                 dayAsOf={dayAsOf}

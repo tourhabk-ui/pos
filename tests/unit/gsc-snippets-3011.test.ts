@@ -23,13 +23,13 @@ function withinLimits(title: string, description: string, id: string) {
   }
 }
 
-describe('Ключевская сопка: сниппет 19.12 (с «сейчас», «2026» и KVERT VAN 2026-116)', () => {
+describe('Ключевская сопка: сниппет 19.12 (с «сейчас» и «2026»)', () => {
   const l = landingBySlug('klyuchevskaya-sopka-izverzhenie');
   it('title с брендом ≤ 65, description ≤ 155, H1 прежний', () => {
     expect(l.title).toBe('Ключевская сопка сейчас: извержение 2026 и можно ли ехать');
     expect((l.title + BRAND).length).toBeLessThanOrEqual(65);
     expect(l.description).toBe(
-      'Ключевская сопка: последнее извержение 15–30 августа 2026, актуальный статус KVERT (зелёный, VAN 2026-116 от 13.11.2026), ссылки на мониторинг и сводку.',
+      'Ключевская сопка: последнее извержение 15–30 августа 2026, текущий код KVERT, можно ли приближаться сейчас, ссылки на мониторинг и сводку.',
     );
     expect(l.description.length).toBeLessThanOrEqual(155);
     expect(l.h1).toBe('Ключевская сопка: извержение и можно ли ехать');

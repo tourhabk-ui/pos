@@ -171,6 +171,19 @@ withPg('«Куда водит»: места туров компании по з�
     }
   });
 
+  it('«можно ли сейчас» (lib/safety/access-now-load): запрет из сводки, спокойное место, вставший пересчёт, скрытое место', async () => {
+    const slugs = { [P.main.id]: 'lp-now-main', [P.way.id]: 'lp-now-way', [P.stale.id]: 'lp-now-stale', [P.hidden.id]: 'lp-now-hidden' };
+    for (const [id, slug] of Object.entries(slugs)) await pool.query('UPDATE places SET slug = $2 WHERE id = $1', [id, slug]);
+    const { loadAccessNow } = await import('@/lib/safety/access-now-load');
+    const m = await loadAccessNow(Object.values(slugs));
+    // Название сцены «lp-main-volcano» в строке не названо: строка краевая, место само по себе не закрыто.
+    expect(m.get('lp-now-main')).toMatchObject({ kind: 'warned' });
+    expect(m.get('lp-now-way')).toMatchObject({ kind: 'calm' });
+    expect(Date.now() - Date.parse(String(m.get('lp-now-way')?.at))).toBeLessThan(10 * 60 * 1000);
+    expect(m.get('lp-now-stale')).toMatchObject({ kind: 'unknown', at: null });
+    expect(m.has('lp-now-hidden')).toBe(false);
+  });
+
   it('у компании без туров мест нет и строк нет', async () => {
     const { loadLandingPlaces } = await import('@/lib/operators/landing-places');
     const r = await loadLandingPlaces('c3100000-0000-4000-8000-0000000000ff');

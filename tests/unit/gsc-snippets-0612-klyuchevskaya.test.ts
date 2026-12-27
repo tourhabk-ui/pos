@@ -8,7 +8,7 @@ import { BRAND_SUFFIX, TITLE_LIMIT } from '@/lib/seo/title-fit';
 
 const TITLE = 'Ключевская сопка сейчас: извержение 2026 и можно ли ехать';
 const DESCRIPTION =
-  'Ключевская сопка: последнее извержение 15–30 августа 2026, актуальный статус KVERT (зелёный, VAN 2026-116 от 13.11.2026), ссылки на мониторинг и сводку.';
+  'Ключевская сопка: последнее извержение 15–30 августа 2026, текущий код KVERT, можно ли приближаться сейчас, ссылки на мониторинг и сводку.';
 const H1 = 'Ключевская сопка: извержение и можно ли ехать';
 
 describe('/klyuchevskaya-sopka-izverzhenie: сниппет под топ-3 GSC (19.12)', () => {
@@ -24,8 +24,8 @@ describe('/klyuchevskaya-sopka-izverzhenie: сниппет под топ-3 GSC (
     expect(l.description.length).toBeLessThanOrEqual(155);
     expect(l.description).toMatch(/15–30 августа 2026/);
     expect(l.description).toMatch(/KVERT/);
-    expect(l.description).toMatch(/VAN 2026-116/);
-    expect(l.description).toMatch(/13\.11\.2026/);
+    // Код вулкана в описании не пишется цветом с датой: он живой и устаревает (владелец 27.12).
+    expect(l.description).not.toMatch(/зелён|\d{2}\.\d{2}\.2026/);
     expect(l.title + '\n' + l.description).not.toMatch(/₽|руб/);
     expect(l.h1).toBe(H1);
     expect(l.before).toMatch(/стратовулкан высотой 4750 м/);

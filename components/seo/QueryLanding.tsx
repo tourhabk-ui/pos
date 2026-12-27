@@ -95,10 +95,12 @@ function CarriersSection({ charter }: { charter: CharterState | null }) {
   );
 }
 
-export function QueryLandingView({ landing, tours, parks = [], charter = null, summary = null, guide = null }: {
+export function QueryLandingView({ landing, tours, parks = [], charter = null, summary = null, guide = null, closureNow }: {
   landing: QueryLanding; tours: LandingTourRow[] | null; parks?: ParkListItem[] | null; charter?: CharterState | null;
   /** Числа страницы из её туров (landingSummary); нет — первой строки из базы нет. */
   summary?: LandingSummary | null;
+  /** Живая строка о сегодняшнем дне для плашки закрытия (closureWithNow). */
+  closureNow?: string;
   /** Гид над витриной (хаб Сыщика, lib/landings) — после шапки и ссылок «По теме». */
   guide?: ReactNode;
 }) {
@@ -133,7 +135,7 @@ export function QueryLandingView({ landing, tours, parks = [], charter = null, s
           )}
         </header>
 
-        {closure && <ClosureNotice closure={closure} />}
+        {closure && <ClosureNotice closure={closureNow ? { ...closure, now: closureNow } : closure} />}
 
         {landing.related && landing.related.length > 0 && (
           <nav className="ds-card p-4 text-sm" aria-label="По теме" data-landing-related>

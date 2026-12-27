@@ -19,6 +19,7 @@ import {
   KLYUCHEVSKAYA_KVERT_URL,
   KLYUCHEVSKAYA_VAN_URL,
 } from '@/lib/landings/klyuchevskaya-status';
+import { ACCESS_UNREAD } from '@/lib/safety/access-now';
 import PlaceClosureBlock from '@/components/places/PlaceClosureBlock';
 import { KLYUCHEVSKOY_NOTICE, routeClosure } from '@/lib/routes/closures';
 import type { VolcanoInput } from '@/lib/kuzmich/volcano-tool';
@@ -163,7 +164,7 @@ describe('SSR-рендер /klyuchevskaya-sopka-izverzhenie: порядок бл
       <LandingContent
         landing={landing}
         tours={null}
-        beforeLead={<KlyuchevskayaStatusBlock status={status} />}
+        beforeLead={<KlyuchevskayaStatusBlock status={status} access={ACCESS_UNREAD} />}
         middle={<KlyuchevskayaToursBlock tours={tours} />}
         liveModifiedAt="2026-12-19T01:00:00.000Z"
       />,
@@ -228,7 +229,6 @@ describe('Входящие SSR-ссылки с /places/vulkan-klyuchevskaya-sopk
         label="Статус места"
         title={KLYUCHEVSKOY_NOTICE.title}
         text={KLYUCHEVSKOY_NOTICE.text}
-        asOf={'Проверено на ' + KLYUCHEVSKOY_NOTICE.asOf}
         sources={[
           ...KLYUCHEVSKOY_NOTICE.sources,
           { label: 'Извержение Ключевской сопки и можно ли ехать', url: '/klyuchevskaya-sopka-izverzhenie' },

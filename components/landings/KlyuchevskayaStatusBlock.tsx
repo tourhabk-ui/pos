@@ -1,7 +1,7 @@
 /**
  * Компактный SSR-блок текущего статуса KVERT для /klyuchevskaya-sopka-izverzhenie
  * (UX-спецификация Эскиза 19.12.2026): светлая карточка с янтарной полосой
- * слева, живой код KVERT, вывод «можно ли ехать», соседи из сводки и ссылки
+ * слева, живой код KVERT, что действует у вулкана сейчас (живая сводка), соседи из сводки и ссылки
  * на KVERT / VAN 2026-116 / /svodka. Всё — в серверном HTML, без JS.
  */
 import Link from 'next/link';
@@ -11,6 +11,7 @@ import {
   type KlyuchevskayaStatus,
   type KvertCodeColor,
 } from '@/lib/landings/klyuchevskaya-status';
+import type { AccessNow } from '@/lib/safety/access-now';
 
 const DOT_COLOR: Record<KvertCodeColor, string> = {
   green: '#16a34a',
@@ -20,7 +21,7 @@ const DOT_COLOR: Record<KvertCodeColor, string> = {
   unassigned: '#6b7280',
 };
 
-export function KlyuchevskayaStatusBlock({ status }: { status: KlyuchevskayaStatus }) {
+export function KlyuchevskayaStatusBlock({ status, access }: { status: KlyuchevskayaStatus; access: AccessNow }) {
   const metaParts: string[] = [];
   if (status.hasLiveKvert) {
     if (status.observedDate) metaParts.push(`наблюдение ${status.observedDate}`);
@@ -47,8 +48,8 @@ export function KlyuchevskayaStatusBlock({ status }: { status: KlyuchevskayaStat
         )}
       </p>
 
-      <p className="mt-1 text-[var(--text-primary)]">
-        К самому вулкану приближаться не советуют, маршруты парка закрыты; в край ехать можно — сверяйте сводку.
+      <p className="mt-1 text-[var(--text-primary)]" data-klyuchevskaya-access={access.kind}>
+        {access.text}
       </p>
 
       <p className="mt-1 text-[var(--text-secondary)]">

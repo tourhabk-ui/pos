@@ -7,6 +7,7 @@
  */
 import type { ReactNode } from 'react';
 import { inlineText, type Block } from '@/lib/articles/markdown';
+import { ACCESS_ANSWER_NO } from '@/lib/safety/access-now';
 import { CALLOUT_KICKER, type LandingCallout, type LandingFigure } from '@/lib/landings/design';
 import { renderLandingInline as ri } from '@/components/landings/LandingInline';
 import { LandingFigureView } from '@/components/landings/LandingMedia';
@@ -19,10 +20,14 @@ export function isLeadBlock(b: Block): boolean {
   return first?.t === 'strong' && /^коротко\.?$/i.test(inlineText(first.c));
 }
 
+const ACCESS_CALLOUT: LandingCallout = { starts: ACCESS_ANSWER_NO, kind: 'danger' };
+
 /** Какой цветной блок у абзаца (по началу его простого текста); нет — null. */
 export function calloutFor(b: Block, callouts: readonly LandingCallout[]): LandingCallout | null {
-  if (b.t !== 'p' || callouts.length === 0) return null;
+  if (b.t !== 'p') return null;
   const text = inlineText(b.c);
+  // Живой запрет из сводки (lib/safety/access-now) — всегда красный блок; снимут запрет — блока нет.
+  if (text.startsWith(ACCESS_ANSWER_NO)) return ACCESS_CALLOUT;
   return callouts.find((c) => text.startsWith(c.starts)) ?? null;
 }
 

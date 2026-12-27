@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import { tourClosure } from '@/lib/routes/closures';
+import { closureWithNow } from '@/lib/safety/access-now-load';
 import { notFound, permanentRedirect } from 'next/navigation';
 import { capitalizeProperNames, tourMetaDescriptionOverride, tourSnippetDescription } from '@/lib/seo/tour-snippet';
 import { brandedTitle, fitTitleRequired, TOUR_TITLE_TAILS } from '@/lib/seo/title-fit';
@@ -255,7 +256,7 @@ export default async function CatalogTourDetailPage({ params }: Props) {
           dangerouslySetInnerHTML={{ __html: jsonLdHtml(structuredData) }}
         />
       )}
-      <TourDetailClient guidePerformer={guidePerformer} compactDates={compactDates} newsChannel={newsChannel} prefill={prefill} tour={clientTour} safetyToday={showSafetyToday ? <TourSafetyToday data={safetyToday} /> : null} curatedFaq={curatedTourFaq({ id: tour.id, slug: (tour as { slug?: string | null }).slug ?? null })} reviews={reviews} askSeatsFirst={askSeatsFirst} seasonWindow={seasonWindow} seasonNote={seasonNote} anyDate={anyDate} placeOffers={placeOffers} calendarRange={calendarRangeOf(dates?.first, dates?.last)} promotions={promotions} closure={tourClosure((tour as { slug?: string | null }).slug)} relatedTours={<RelatedTours items={related} />} crossLink={(tour as { slug?: string | null }).slug ? <LandingCrossLink path={`/catalog/tours/${(tour as { slug?: string | null }).slug}`} /> : null} />
+      <TourDetailClient guidePerformer={guidePerformer} compactDates={compactDates} newsChannel={newsChannel} prefill={prefill} tour={clientTour} safetyToday={showSafetyToday ? <TourSafetyToday data={safetyToday} /> : null} curatedFaq={curatedTourFaq({ id: tour.id, slug: (tour as { slug?: string | null }).slug ?? null })} reviews={reviews} askSeatsFirst={askSeatsFirst} seasonWindow={seasonWindow} seasonNote={seasonNote} anyDate={anyDate} placeOffers={placeOffers} calendarRange={calendarRangeOf(dates?.first, dates?.last)} promotions={promotions} closure={await closureWithNow(tourClosure((tour as { slug?: string | null }).slug))} relatedTours={<RelatedTours items={related} />} crossLink={(tour as { slug?: string | null }).slug ? <LandingCrossLink path={`/catalog/tours/${(tour as { slug?: string | null }).slug}`} /> : null} />
     </>
   );
 }

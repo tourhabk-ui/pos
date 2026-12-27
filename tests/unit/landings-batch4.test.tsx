@@ -61,10 +61,9 @@ describe('четвёртая партия посадочных', () => {
   it('статус парков — по сводке Минтуризма 19.11.2026, без устаревшей 12.11', () => {
     const all = LANDING_TEXTS_BATCH4.map((l) => l.before + l.after).join('\n');
     expect(all).not.toMatch(/12 ноября|12\.11\.2026|kam24\.ru\/news\/main\/20261112/);
-    expect(text('nalychevo-kak-dobratsya')).toMatch(/«Вилючинский» и «Ключевской» закрыты на осенний период/);
+    expect(text('nalychevo-kak-dobratsya')).toMatch(/19 ноября маршруты этих парков уже были закрыты на осенний период/);
     expect(text('vilyuchinskij-vodopad')).not.toMatch(/свободно ходить по маршрутам разрешали/);
     expect(text('klyuchevskaya-sopka-izverzhenie')).toContain('visitkamchatka.ru/news/ezhenedelnaya-svodka-o-dostupnosti-turisticheskikh-obektov-19-11/');
-    expect(placeClosure('vulkan-klyuchevskaya-sopka')?.text).toMatch(/13\.11\.2026[^.]*зелён/);
   });
 
   it('высоты совпадают с карточками: Авачинский 2751, Мутновский 2323, Ключевская 4750', () => {

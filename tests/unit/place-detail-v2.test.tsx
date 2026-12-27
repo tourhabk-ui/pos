@@ -217,10 +217,23 @@ describe('закрытие — только своё, с датой и исто�
     const block = container.querySelector('[data-place-closure="closed"]')!;
     expect(block).not.toBeNull();
     expect(block.getAttribute('role')).toBe('alert');
-    expect(block.textContent).toContain('Проверено на 21.11.2026');
+    // Вместо даты ручной сверки — живая сводка места (владелец 27.12).
+    expect(block.textContent).not.toContain('Проверено на');
+    expect(block.querySelector('a[href="/svodka"]')).not.toBeNull();
     expect(block.querySelectorAll('a[href^="http"]').length).toBe(MUTNOVSKY_CLOSURE.sources.length);
     const css = read('components/places/PlaceClosureBlock.tsx');
     expect(css).not.toMatch(/backdrop|blur|rgba\(/);
+  });
+
+  it('на виду у закрытия — живая сводка места, факты с датами под раскрытием; карточки не прочитали — «не знаем»', async () => {
+    const updatedAt = new Date().toISOString();
+    const place = { ...PLACE, realtime: { isOpen: true, status: 'red', reason: 'place_alert', alertMessage: null, activeAlerts: ['Вулкан Мутновский: не приближаться'], updatedAt } } as unknown as PlaceData;
+    const live = await card(place, { closure: MUTNOVSKY_CLOSURE });
+    expect(live.container.querySelector('[data-place-closure-lead]')?.textContent).toContain('«Вулкан Мутновский: не приближаться»');
+    expect(live.container.querySelector('[data-place-closure-details]')?.textContent).toContain('2022');
+    cleanup();
+    const none = await card({ ...PLACE, realtime: null } as unknown as PlaceData, { closure: MUTNOVSKY_CLOSURE });
+    expect(none.container.querySelector('[data-place-closure-lead]')?.textContent).toContain('мы не знаем');
   });
 
   it('закрытое место: текст подъезда не зовёт на маршрут «лёгким»', async () => {

@@ -291,7 +291,6 @@ export const LANDING_DESIGN: Readonly<Record<string, LandingDesign>> = {
   'nalychevo-kak-dobratsya': {
     hero: NALYCHEVO_TERM,
     og: og('nalychevo-kak-dobratsya', 'Термальные ванны среди травы в долине Налычево', ROST),
-    callouts: [{ starts: 'На 19 ноября 2026 года — нет', kind: 'warning', kicker: 'Маршрут закрыт' }],
   },
   'vachkazhets-kak-dobratsya': { hero: VACHKAZHETS },
   'malkinskie-istochniki-kak-dobratsya': { hero: LAGUNA_MALKI },
@@ -301,7 +300,7 @@ export const LANDING_DESIGN: Readonly<Record<string, LandingDesign>> = {
     hero: PEREVAL_AVACHA,
     og: og('avachinskij-pereval-i-verblyud', 'Авачинский вулкан над зелёным склоном перевала', LAGUNA),
     callouts: [
-      { starts: 'К перевалу ведёт грунтовая дорога; 19 ноября 2026 года', kind: 'warning' },
+      { starts: 'К перевалу ведёт грунтовая дорога. После дождей', kind: 'warning' },
       { starts: 'Не пытайтесь объехать размытый участок', kind: 'danger' },
     ],
   },
@@ -310,15 +309,13 @@ export const LANDING_DESIGN: Readonly<Record<string, LandingDesign>> = {
     figures: [fig(VILYUCH_2, 'Как добраться?')],
     callouts: [
       { starts: '19 ноября 2026 года Минтуризм края сообщило: проехать от Термального', kind: 'warning' },
-      { starts: 'В той же сводке маршруты природного парка «Вилючинский» названы закрытыми', kind: 'warning', kicker: 'Маршрут закрыт' },
     ],
   },
   'voshozhdenie-na-vulkan-gorelyj': { hero: GORELY },
   'klyuchevskaya-sopka-izverzhenie': {
     hero: KV_KLYUCH,
     callouts: [
-      { starts: 'Ведомство советовало не приближаться к вулканам', kind: 'danger' },
-      { starts: 'Пока маршруты парка закрыты и действует рекомендация не приближаться', kind: 'warning', kicker: 'Маршрут закрыт' },
+      { starts: 'Пока парк закрыт или к вулкану советуют не приближаться', kind: 'warning' },
     ],
   },
   // Новые страницы 14.12 (план Сыщика).
