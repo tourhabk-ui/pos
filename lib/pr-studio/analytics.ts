@@ -4,17 +4,24 @@
  * Каждый блок читается сам по себе: сбой одного назван в нём словами и других
  * не роняет (§4.0). Сутки — камчатские. Просмотров и реакций на самих площадках
  * в базе нет, поэтому их нет и здесь.
+ *
+ * Хост сайта, с которого пришли, в page_views не хранится отдельной колонкой:
+ * его берём из referrer тем же правилом, что журнал визитов — только имя хоста,
+ * без пути и параметров.
  */
 import { pool } from '@/lib/db-pool';
+import { OWN_REFERRER_HOSTS } from '@/lib/analytics/bot-detect';
 import { kamchatkaDayBounds, kamchatkaDayStart, shiftDate } from '@/lib/analytics/kamchatka-day';
 import { TARGET_STEP_KINDS } from '@/lib/analytics/target-step';
+import { referrerHost } from '@/lib/analytics/visit-sources';
 import {
-  aiPart, crawlersPart, keyOwners, platformRows, publicationsPart, stepRows, topPublications, visitsPart,
+  aiPart, crawlersPart, keyOwners, platformRows, publicationsPart, referrerPlatform, referrersPart, stepRows, topPublications, visitPlatform, visitsPart,
   type AiFact, type AiPart, type CrawlerFact, type CrawlersPart, type Periods, type PlatformRow, type PublicationsPart,
-  type StepFact, type StepRow, type TopPublication, type VisitFact, type VisitsPart,
+  type ReferrerFact, type ReferrersPart, type StepFact, type StepRow, type TopPublication, type VisitFact, type VisitsPart,
 } from './analytics-calc';
+import { analyticsPlatform, analyticsPlatformLabel } from './platforms';
 import { block, loadPublications, type Block } from './registry';
-import { platformSlots } from './series';
+import { platformSlots, visitSlots } from './series';
 import { utmKey, type UtmVisitKey } from './utm-sets';
 import { UTM_VISITS_CTE } from './utm-visits';
 
@@ -32,19 +39,22 @@ export interface Analytics {
   days: AnalyticsDays;
   platform: string | null;
   periods: Periods;
-  /** Площадки реестра для фильтра; пусто, если реестр не прочитался. */
+  /** Площадки фильтра: реестр и источники переходов; пусто, если ничего не прочиталось. */
   platforms: Array<{ code: string; label: string | null }>;
-  /** Площадки со своим цветом на графиках. */
+  /** Площадки со своим цветом на графике публикаций. */
   slots: string[];
+  /** Площадки со своим цветом на графике UTM-переходов. */
+  visitSlots: string[];
   publications: Block<PublicationsPart>;
   /**
-   * linkRead false — реестр не прочитался, и переходы не с чем связать: все
-   * показаны без площадки, а не «не связанными».
+   * linkRead false — реестр не прочитался, и связь перехода с публикацией
+   * неизвестна. Площадка при этом всё равно берётся из источника меток.
    */
   visits: Block<Omit<VisitsPart, 'pages' | 'unlinked'> & { pages: Top<VisitsPart['pages'][number]>; unlinked: Top<VisitsPart['unlinked'][number]>; linkRead: boolean; since: string | null }>;
   table: Block<PlatformRow[]>;
   top: Block<Top<TopPublication>>;
   steps: Block<StepRow[]>;
+  referrers: Block<ReferrersPart & { since: string | null }>;
   ai: Block<AiPart>;
   crawlers: Block<CrawlersPart & { since: string | null }>;
 }
@@ -80,6 +90,47 @@ async function utmSince(): Promise<string | null> {
   return rows[0]?.day ?? null;
 }
 
+function ownHost(host: string): boolean {
+  return OWN_REFERRER_HOSTS.some((own) => host === own || host.endsWith(`.${own}`));
+}
+
+/**
+ * Визиты без меток. Сессия, у которой хоть один просмотр с utm_source, сюда
+ * не входит: иначе один визит попал бы и в метки, и в реферер.
+ * Внутренний переход с своего сайта отбрасывается.
+ */
+async function loadReferrers(from: string, to: string): Promise<{ facts: ReferrerFact[]; since: string | null }> {
+  const { rows } = await pool.query<{ day: string; referrer: string | null; visits: number }>(
+    `WITH human AS (
+       SELECT COALESCE(session_id, id::text) AS visit, created_at, id, referrer, utm_source
+         FROM page_views
+        WHERE is_bot IS NOT TRUE AND is_self IS NOT TRUE
+          AND created_at >= $1::timestamptz AND created_at < $2::timestamptz
+     ),
+     tagged AS (SELECT DISTINCT visit FROM human WHERE utm_source IS NOT NULL),
+     firsts AS (
+       SELECT DISTINCT ON (visit) visit, created_at AS first_at, referrer
+         FROM human
+        WHERE visit NOT IN (SELECT visit FROM tagged)
+        ORDER BY visit, created_at, id
+     )
+     SELECT to_char(first_at AT TIME ZONE 'Asia/Kamchatka', 'YYYY-MM-DD') AS day, referrer, COUNT(*)::int AS visits
+       FROM firsts GROUP BY 1, 2`, [from, to]);
+  const grouped = new Map<string, ReferrerFact>();
+  for (const r of rows) {
+    const host = referrerHost(r.referrer);
+    if (host && ownHost(host)) continue;
+    const key = `${r.day}\u0000${host ?? ''}`;
+    const have = grouped.get(key) ?? { day: r.day, host, visits: 0 };
+    have.visits += r.visits;
+    grouped.set(key, have);
+  }
+  const since = (await pool.query<{ day: string | null }>(
+    `SELECT to_char(MIN(created_at) AT TIME ZONE 'Asia/Kamchatka', 'YYYY-MM-DD') AS day
+       FROM page_views WHERE is_bot IS NOT TRUE AND is_self IS NOT TRUE`)).rows[0]?.day ?? null;
+  return { facts: [...grouped.values()], since };
+}
+
 async function loadAi(from: string, periods: Periods): Promise<AiPart> {
   const { rows } = await pool.query<{ day: string; engine: string; answers: number; link: number; domain: number; web: boolean | null }>(
     `SELECT to_char(measured_on, 'YYYY-MM-DD') AS day, engine, answers_total AS answers, cited_link AS link, cited_domain AS domain, web_search AS web
@@ -108,16 +159,36 @@ function periodsFor(today: string, days: number): Periods {
 const top = <T>(rows: T[]): Top<T> => ({ rows: rows.slice(0, TOP), total: rows.length });
 const both = <A, B, C>(a: Block<A>, b: Block<B>, make: (a: A, b: B) => C): Block<C> => (a.ok && b.ok ? { ok: true, data: make(a.data, b.data) } : { ok: false });
 
+function filterPlatforms(
+  all: ReadonlyArray<{ platform: string; platformLabel: string | null }>,
+  visits: readonly VisitFact[],
+  referrers: readonly ReferrerFact[],
+): Array<{ code: string; label: string | null }> {
+  const map = new Map<string, string | null>();
+  for (const p of all) if (!map.has(p.platform)) map.set(p.platform, p.platformLabel);
+  for (const f of visits) {
+    const code = analyticsPlatform(f.source);
+    if (code && !map.has(code)) map.set(code, analyticsPlatformLabel(code));
+  }
+  for (const r of referrers) {
+    if (!r.host) continue;
+    const code = referrerPlatform(r.host);
+    if (code !== 'direct' && !map.has(code)) map.set(code, analyticsPlatformLabel(code));
+  }
+  return [...map].map(([code, label]) => ({ code, label }));
+}
+
 export async function loadAnalytics(days: AnalyticsDays, platform: string | null, now: Date = new Date()): Promise<Analytics> {
   const { day: today, end } = kamchatkaDayBounds(now);
   const periods = periodsFor(today, days);
   const from = periods.previous[0];
   const range = [kamchatkaDayStart(from).toISOString(), end.toISOString()] as const;
 
-  const [publications, visits, steps, ai, crawlers] = await Promise.all([
+  const [publications, visits, steps, referrers, ai, crawlers] = await Promise.all([
     block('публикации для аналитики', loadPublications),
     block('переходы для аналитики', async () => ({ facts: await loadVisits(...range), since: await utmSince() })),
     block('целевые шаги для аналитики', async () => ({ facts: await loadSteps(...range), since: await utmSince() })),
+    block('переходы без меток для аналитики', () => loadReferrers(...range)),
     block('замеры ИИ для аналитики', () => loadAi(from, periods)),
     block('обход ИИ-роботами для аналитики', () => loadCrawlers(from, periods)),
   ]);
@@ -127,22 +198,28 @@ export async function loadAnalytics(days: AnalyticsDays, platform: string | null
   const keys = [...new Map([...facts, ...(steps.ok ? steps.data.facts : [])].map((f) => [f.key, f])).values()];
   const owners = keyOwners(keys, all);
   const hasPrevious = (since: string | null) => since !== null && since <= from;
-  // Реестр не прочитался — площадку переходу не назвать, и отобрать по ней нельзя.
-  const scope = publications.ok ? platform : null;
-  const unscoped = platform !== null && !publications.ok;
+  const refFacts = referrers.ok ? referrers.data.facts : [];
+  const platforms = filterPlatforms(all, facts, refFacts);
+  const table = visits.ok || publications.ok
+    ? { ok: true as const, data: platformRows(all, visits.ok ? facts : null, owners, periods, platform) }
+    : { ok: false as const };
+  const visitSlotRows = table.ok
+    ? table.data.filter((r) => (r.visits ?? 0) > 0).map((r) => ({ platform: r.platform, visits: r.visits ?? 0 }))
+    : facts.map((f) => ({ platform: visitPlatform(f, owners), visits: f.visits }));
 
   return {
-    days, platform, periods,
-    platforms: [...new Set(all.map((p) => p.platform))].map((code) => ({ code, label: all.find((p) => p.platform === code && p.platformLabel)?.platformLabel ?? null })),
+    days, platform, periods, platforms,
     slots: platformSlots(all),
+    visitSlots: visitSlots(visitSlotRows),
     publications: publications.ok ? { ok: true, data: publicationsPart(all, periods, platform) } : publications,
-    visits: visits.ok && !unscoped ? (() => {
-      const part = visitsPart(facts, owners, periods, scope, hasPrevious(visits.data.since));
+    visits: visits.ok ? (() => {
+      const part = visitsPart(facts, owners, periods, platform, hasPrevious(visits.data.since));
       return { ok: true as const, data: { ...part, pages: top(part.pages), unlinked: top(part.unlinked), linkRead: publications.ok, since: visits.data.since } };
     })() : { ok: false },
-    table: publications.ok ? { ok: true, data: platformRows(all, visits.ok ? facts : null, owners, periods, platform) } : { ok: false },
+    table,
     top: both(publications, visits, (p, v) => top(topPublications(p, v.facts, periods, platform))),
-    steps: steps.ok && !unscoped ? { ok: true, data: stepRows(TARGET_STEP_KINDS, steps.data.facts, owners, periods, scope, hasPrevious(steps.data.since)) } : { ok: false },
+    steps: steps.ok ? { ok: true, data: stepRows(TARGET_STEP_KINDS, steps.data.facts, owners, periods, platform, hasPrevious(steps.data.since)) } : { ok: false },
+    referrers: referrers.ok ? { ok: true, data: { ...referrersPart(referrers.data.facts, periods, platform, hasPrevious(referrers.data.since)), since: referrers.data.since } } : { ok: false },
     ai,
     crawlers,
   };

@@ -162,12 +162,28 @@ function knownPlatform(rawLabel: string): string | null {
   return CATALOG_RE.test(full) ? 'catalog' : null;
 }
 
+function bareHost(host: string): string {
+  return host.trim().toLowerCase().replace(/^(www|m)\./, '');
+}
+
+function hostFits(host: string, known: string): boolean {
+  return host === known || host.endsWith(`.${known}`);
+}
+
+/** Площадка по хосту без схемы; Shorts по одному хосту не отличить от YouTube. */
+export function platformOfHostName(host: string | null): string | null {
+  if (!host) return null;
+  const bare = bareHost(host);
+  if (!bare) return null;
+  return PLATFORM_DIRECTORY.find((e) => e.hosts?.some((h) => hostFits(bare, h)))?.code ?? null;
+}
+
 function platformOfHost(url: string | null): string | null {
   if (!url || !URL.canParse(url)) return null;
   const u = new URL(url);
-  const host = u.hostname.toLowerCase().replace(/^(www|m)\./, '');
+  const host = bareHost(u.hostname);
   if (host.endsWith('youtube.com') && u.pathname.startsWith('/shorts/')) return 'youtube_shorts';
-  return PLATFORM_DIRECTORY.find((e) => e.hosts?.some((h) => host === h || host.endsWith(`.${h}`)))?.code ?? null;
+  return platformOfHostName(host);
 }
 
 /**
@@ -188,11 +204,67 @@ export function platformCode(label: string, url: string | null = null): string {
   return slug || 'other';
 }
 
+/**
+ * Источники переходов, которых нет среди площадок публикаций: ответы ИИ,
+ * поиск, каталоги запусков. ИИ стоит раньше поиска: gemini.google.com — не Google.
+ */
+interface TrafficEntry {
+  code: string;
+  label: string;
+  names: readonly string[];
+  hosts?: readonly string[];
+}
+
+const TRAFFIC_DIRECTORY: readonly TrafficEntry[] = [
+  { code: 'chatgpt', label: 'ChatGPT', names: ['chatgpt', 'chatgpt.com', 'chat.openai.com', 'openai', 'openai.com'], hosts: ['chatgpt.com', 'chat.openai.com', 'openai.com'] },
+  { code: 'perplexity', label: 'Perplexity', names: ['perplexity', 'perplexity.ai'], hosts: ['perplexity.ai'] },
+  { code: 'claude', label: 'Claude', names: ['claude', 'claude.ai'], hosts: ['claude.ai'] },
+  { code: 'gemini', label: 'Gemini', names: ['gemini', 'gemini.google.com', 'bard', 'bard.google.com'], hosts: ['gemini.google.com', 'bard.google.com'] },
+  { code: 'copilot', label: 'Copilot', names: ['copilot', 'copilot.microsoft.com'], hosts: ['copilot.microsoft.com'] },
+  { code: 'deepseek', label: 'DeepSeek', names: ['deepseek', 'chat.deepseek.com', 'deepseek.com'], hosts: ['chat.deepseek.com', 'deepseek.com'] },
+  { code: 'alice', label: 'Алиса', names: ['alice', 'алиса', 'alice.yandex.ru'], hosts: ['alice.yandex.ru'] },
+  { code: 'gigachat', label: 'GigaChat', names: ['gigachat', 'giga.chat'], hosts: ['giga.chat'] },
+  { code: 'grok', label: 'Grok', names: ['grok', 'grok.com'], hosts: ['grok.com'] },
+  { code: 'producthunt', label: 'Product Hunt', names: ['producthunt', 'product hunt', 'producthunt.com', 'product_hunt'], hosts: ['producthunt.com'] },
+  { code: 'yandex', label: 'Яндекс', names: ['yandex', 'яндекс', 'ya.ru', 'yandex.ru'], hosts: ['ya.ru', 'yandex.ru', 'yandex.com'] },
+  { code: 'google', label: 'Google', names: ['google', 'google.com', 'google.ru'], hosts: ['google.com', 'google.ru'] },
+  { code: 'bing', label: 'Bing', names: ['bing', 'bing.com'], hosts: ['bing.com'] },
+  { code: 'duckduckgo', label: 'DuckDuckGo', names: ['duckduckgo', 'duckduckgo.com'], hosts: ['duckduckgo.com'] },
+];
+
+function trafficOf(raw: string): string | null {
+  const s = raw.trim().toLowerCase();
+  const host = bareHost(s);
+  for (const e of TRAFFIC_DIRECTORY) {
+    if (e.code === s || e.names.includes(s) || e.names.includes(host)) return e.code;
+    if (e.hosts?.some((h) => hostFits(host, h))) return e.code;
+  }
+  return null;
+}
+
 /** Площадка по значению utm_source; null — такого источника справочник не знает. */
 export function platformOfSource(source: string | null): string | null {
   const s = source?.trim().toLowerCase();
   if (!s) return null;
-  return PLATFORM_DIRECTORY.find((e) => e.code === s || e.names.includes(s))?.code ?? null;
+  const named = PLATFORM_DIRECTORY.find((e) => e.code === s || e.names.includes(s))?.code ?? null;
+  if (named) return named;
+  return platformOfHostName(s) ?? trafficOf(s);
+}
+
+/**
+ * Площадка перехода для аналитики: известное имя склеивается, неизвестный
+ * источник остаётся своим рядом, а не пропадает в «прочих».
+ */
+export function analyticsPlatform(raw: string | null): string | null {
+  if (!raw?.trim()) return null;
+  return platformOfSource(raw) ?? bareHost(raw);
+}
+
+/** Подпись площадки или источника перехода. */
+export function analyticsPlatformLabel(code: string, rawLabel: string | null = null): string {
+  const traffic = TRAFFIC_DIRECTORY.find((e) => e.code === code);
+  if (traffic) return traffic.label;
+  return platformLabel(code, rawLabel);
 }
 
 /** Одна ли это площадка для меток: в ссылках роликов источник пишут «youtube», а площадка — YouTube Shorts. */
