@@ -45,10 +45,11 @@ describe('живые числа в тексте', () => {
     expect([1, 2, 5, 11, 21, 22, 25].map((n) => pluralRu(n, 'тур'))).toEqual(['тур', 'тура', 'туров', 'туров', 'тур', 'тура', 'туров']);
   });
 
-  it('после подстановки в хабах не остаётся меток', () => {
+  // Метки живой сводки (region_now, access_*) заполняет свой загрузчик: tests/unit/region-now.test.tsx.
+  it('после подстановки чисел в хабах не остаётся меток с числами', () => {
     for (const l of LANDING_TEXTS_HUBS) {
       const filled = landingWithLiveText(l, rows, { total: 3 });
-      expect(filled.before + filled.after, l.slug).not.toMatch(/\{\{|\}\}/);
+      expect(filled.before + filled.after, l.slug).not.toMatch(/\{\{(?!region_now:|access_)/);
     }
   });
 });

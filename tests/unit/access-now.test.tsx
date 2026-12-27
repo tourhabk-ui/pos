@@ -205,10 +205,10 @@ describe('страницы', () => {
 
   const WITH_MARKS = LANDINGS.filter((l) => accessMarkSlugs(l.before + l.after).length > 0);
 
-  it('шесть статей и карточка Мутновского спрашивают живую сводку', () => {
+  it('семь статей спрашивают живую сводку', () => {
     expect(WITH_MARKS.map((l) => l.slug).sort()).toEqual([
       'avachinskij-pereval-i-verblyud', 'klyuchevskaya-sopka-izverzhenie', 'nalychevo-kak-dobratsya',
-      'vilyuchinskij-vodopad', 'voshozhdenie-na-vulkan-gorelyj', 'vulkan-mutnovskij-zakryt',
+      'vilyuchinskij-vodopad', 'voshozhdenie-na-vulkan-gorelyj', 'voshozhdeniya-na-vulkany-kamchatki', 'vulkan-mutnovskij-zakryt',
     ]);
   });
 
