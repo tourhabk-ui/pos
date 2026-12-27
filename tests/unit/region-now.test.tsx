@@ -150,6 +150,18 @@ describe('три статьи', () => {
     expect(el.textContent).not.toMatch(/на 12 ноября 2026|от 20 ноября 2026|На эту дату/);
   });
 
+  it.each([
+    ['kogda-ehat-na-kamchatku', 'Сейчас нельзя подходить к вулканам: Мутновский', 'Сейчас закрыты маршруты в парках: «Налычево»'],
+    ['voshozhdeniya-na-vulkany-kamchatki', 'Сейчас нельзя подходить к вулканам: Мутновский', 'Сейчас закрыты маршруты в парках: «Налычево»'],
+    ['kakie-tury-vybrat-na-kamchatke', 'Сейчас закрыты маршруты в парках: «Налычево»', 'Сейчас закрыты маршруты в парках: «Налычево»'],
+  ])('%s: запрет и закрытие стоят цветным блоком, а не в строке списка', async (slug, ...starts) => {
+    answer([closure(NAL), ban('Вулкан Мутновский: не приближаться')]);
+    const el = await article(slug);
+    const blocks = [...el.querySelectorAll('[class*="callout"],[data-callout]')].map((b) => b.textContent ?? '');
+    for (const s of starts) expect(blocks.some((t) => t.includes(s)), s).toBe(true);
+    expect([...el.querySelectorAll('li')].some((li) => /Сейчас (закрыты|нельзя)/.test(li.textContent ?? ''))).toBe(false);
+  });
+
   it.each(SLUGS)('%s: база не ответила — «не знаем» со ссылкой на сводку', async (slug) => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});
     query.mockRejectedValue(Object.assign(new Error('нет связи'), { code: '08006' }));

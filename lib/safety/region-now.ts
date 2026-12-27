@@ -89,7 +89,8 @@ export function regionNow(input: { at: string | null; alerts: readonly RegionAle
   return {
     parks: [parksHead(from), ...tail].join(' '),
     bans: bansHead(from),
-    limits: [parksHead(from), ...tail, bansHead('')].join(' '),
+    // Запрет подходить строже закрытия: он первым, и по началу фразы блок в статье красный.
+    limits: (bans.length > 0 ? [bansHead(from), parksHead(''), ...tail] : [parksHead(from), ...tail, bansHead('')]).join(' '),
     at: input.at,
   };
 }

@@ -73,6 +73,7 @@ export const REGION_NOW_SQL = `
                     (SELECT json_agg(pk.display_name) FROM parks pk WHERE pk.slug = ANY(ea.affected_parks))))
              FROM external_alerts ea
             WHERE ea.expires_at > ${UTC_WALL_NOW_SQL}
+              AND ea.ended_by IS NULL
               AND (ea.alert_type IN ('park_closure', 'park_status_unknown') OR ea.title LIKE '%: не %')
          ), '[]'::json) AS alerts`;
 
