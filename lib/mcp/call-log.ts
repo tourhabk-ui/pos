@@ -163,11 +163,51 @@ export function logMcpClient(entry: {
 }
 
 export function logMcpToolCall(entry: McpCallLogEntry): void {
+  void insertCall(entry);
+}
+
+/** Окно, за которое отказы по лимиту с одного адреса складываются в одну строку. */
+export const CUT_WINDOW_MS = 60_000;
+const cutWindows = new Map<string, number>();
+
+/**
+ * Отказ по лимиту: одна строка в минуту на адрес, а в ней — сколько вызовов
+ * срезано (`cut_calls`, 1601). Строка пишется сразу, с первым отказом; число
+ * дописывается, когда минута прошла. Процесс перезапустился раньше — строка
+ * остаётся без числа, и перепись считает её за один отказ. Инструмент в строке
+ * — тот, которому отказали первым.
+ */
+export function logRateLimited(entry: Omit<McpCallLogEntry, 'ok' | 'errorKind' | 'errorCode'>): void {
+  const seen = cutWindows.get(entry.ip);
+  if (seen !== undefined) {
+    cutWindows.set(entry.ip, seen + 1);
+    return;
+  }
+  cutWindows.set(entry.ip, 1);
+  const row = insertCall({ ...entry, ok: false, errorKind: 'rate_limited', errorCode: 'rate_limited' });
+  const timer = setTimeout(() => {
+    const cut = cutWindows.get(entry.ip) ?? 1;
+    cutWindows.delete(entry.ip);
+    if (cut > 1) void row.then((id) => (id === null ? undefined : writeCut(id, cut)));
+  }, CUT_WINDOW_MS);
+  timer.unref();
+}
+
+async function writeCut(id: string, cut: number): Promise<void> {
+  try {
+    await pool.query('UPDATE mcp_tool_calls SET cut_calls = $2 WHERE id = $1', [id, cut]);
+  } catch (err: unknown) {
+    logMcpFailure('число срезанных вызовов mcp_tool_calls', err);
+  }
+}
+
+/** Номер строки журнала; null — записать не вышло (в логе) или база номера не вернула. */
+function insertCall(entry: McpCallLogEntry): Promise<string | null> {
   const hash = mcpCallerHash(entry.ip, entry.userAgent);
-  void pool
-    .query(
+  return pool
+    .query<{ id: string }>(
       `INSERT INTO mcp_tool_calls (tool, ok, error_kind, duration_ms, caller_hash, requested_tool, is_self, error_code, arg_key, arg_value)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
       [
         safeToolName(entry.tool),
         entry.ok,
@@ -181,5 +221,7 @@ export function logMcpToolCall(entry: McpCallLogEntry): void {
         entry.argValue?.slice(0, 40) ?? null,
       ],
     )
-    .catch((err: unknown) => logMcpFailure('запись вызова mcp_tool_calls', err));
+    .then((res) => res?.rows?.[0]?.id ?? null)
+    .catch((err: unknown) => logMcpFailure('запись вызова mcp_tool_calls', err))
+    .then((id) => id ?? null);
 }

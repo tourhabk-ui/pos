@@ -81,7 +81,8 @@ import { isClosedByPlatform } from '@/lib/tours/date-closure';
 import { tourRequestPrefix } from '@/lib/requests/tour-date-question';
 import { loadTourPlaceStatus, tourPlaceRequestNote, TOUR_PLACE_NOT_READ_NOTE } from '@/lib/safety/tour-place-status';
 import type { RequestKind, ConsentPurpose } from '@/lib/mcp/request-status-schema';
-import { logMcpToolCall, logMcpClient } from '@/lib/mcp/call-log';
+import { logMcpToolCall, logRateLimited, logMcpClient } from '@/lib/mcp/call-log';
+import { rateRefusal, type LimitKind, type RateRefusal } from '@/lib/mcp/rate-refusal';
 import type { SourceNote } from '@/lib/mcp/source-note';
 import type { WrongToolErrorCode } from '@/lib/mcp/census-wrong-tool';
 import type { PublicToolOutcome } from '@/lib/mcp/tool-outcome';
@@ -132,6 +133,12 @@ export const dynamic = 'force-dynamic';
 // щедрое (агент в диалоге дёргает несколько инструментов подряд), запись
 // жёсткая: заявки создают работу живому менеджеру.
 const readLimiter = createRateLimiter({ windowMs: 60_000, max: MCP_READ_PER_MINUTE });
+// Запись «кто подключился» (mcp_clients) при рукопожатии — под своим счётчиком
+// (#4721). До 27.12 она тратила лимит чтения, и клиент, который здоровается
+// перед каждым вызовом, получал отказ на 16-м вызове вместо 31-го. Сверх этого
+// предела рукопожатие отвечает как обычно, но в базу не пишет.
+const CLIENT_NOTES_PER_MINUTE = 60;
+const clientNoteLimiter = createRateLimiter({ windowMs: 60_000, max: CLIENT_NOTES_PER_MINUTE });
 // Окно — то же, что у стража в базе (lib/mcp/write-guard, решение владельца
 // 01.10: 5 заявок в час); этот счётчик — первый, дешёвый рубеж до базы.
 const writeLimiter = createRateLimiter({ windowMs: CLIENT_WINDOW_MINUTES * 60_000, max: CLIENT_MAX_PER_WINDOW });
@@ -141,6 +148,13 @@ const writeLimiter = createRateLimiter({ windowMs: CLIENT_WINDOW_MINUTES * 60_00
 // заявку, — но не чтения в минуту (ревью безопасности #3418).
 const DRAFTS_PER_HOUR = 30;
 const draftLimiter = createRateLimiter({ windowMs: 60 * 60_000, max: DRAFTS_PER_HOUR });
+/** Отказ по выбранному пределу: сколько ждать, знает сам счётчик (#4722). */
+function limitRefusal(kind: LimitKind, ip: string, tool: string): RateRefusal {
+  const [limiter, key, limit] = kind === 'read'
+    ? [readLimiter, `r:${ip}`, MCP_READ_PER_MINUTE] as const
+    : kind === 'draft' ? [draftLimiter, `d:${ip}`, DRAFTS_PER_HOUR] as const : [writeLimiter, `w:${ip}`, CLIENT_MAX_PER_WINDOW] as const;
+  return rateRefusal({ kind, limit, resetAt: limiter.getStatus(key, limit).resetAt, tool });
+}
 // Какие инструменты пишущие, знает аннотация (`readOnlyHint: false`) — один
 // источник и для лимита, и для подсказки хосту. Свой список здесь разошёлся бы.
 const WRITE_TOOLS = WRITE_TOOL_NAMES;
@@ -1627,9 +1641,6 @@ export async function OPTIONS() {
 /** Пустая строка перед «Продолжить в Ведаре» — см. handleToolsCall. */
 const HANDOFF_SEPARATOR = '\n\n';
 
-/** Отказ по лимиту пишется в журнал раз в минуту на адрес, а не на каждый запрос флуда. */
-const rateLimitedLogGate = createRateLimiter({ windowMs: 60_000, max: 1 });
-
 async function handleToolsCall(
   request: NextRequest,
   id: JsonRpcId,
@@ -1654,7 +1665,7 @@ async function handleToolsCall(
     case 'rate_limited':
     case 'refused':
     case 'failed': {
-      const structured = outcome.kind === 'refused' ? outcome.structured : undefined;
+      const structured = outcome.kind === 'failed' ? undefined : outcome.structured;
       return jsonrpcSuccess(id, { content: [{ type: 'text', text: outcome.text }], ...(structured ? { structuredContent: structured } : {}), isError: true });
     }
     case 'ok': {
@@ -1799,19 +1810,11 @@ async function runPublicToolCore(call: PublicToolCall): Promise<PublicToolOutcom
   const arg = primaryArg(toolArgs, isWrite || KEY_ARG_TOOL_NAMES.has(toolName));
   const draftsLeft = !draftStep || draftLimiter.check(`d:${ip}`);
   if (!draftsLeft || !limiter.check(`${isWrite && !draftStep ? 'w' : 'r'}:${ip}`)) {
-    if (rateLimitedLogGate.check(ip)) {
-      logMcpToolCall({ tool: toolName, aliasKind: call.aliasKind, ok: false, errorKind: 'rate_limited', errorCode: 'rate_limited', argKey: arg.key, ip, userAgent, self });
-    }
-    // Окно записи — десять минут, чтения — минута; общий текст «подождите
-    // минуту» на записи обещал неправду (проверка MCP 29.09).
-    return {
-      kind: 'rate_limited',
-      text: isWrite && !draftStep
-        ? 'Слишком много заявок с этого адреса — подождите час и повторите.'
-        : !draftsLeft
-          ? 'Слишком много черновиков заявок с этого адреса — подождите час и повторите.'
-          : 'Слишком много запросов — подождите минуту и повторите.',
-    };
+    logRateLimited({ tool: toolName, aliasKind: call.aliasKind, argKey: arg.key, ip, userAgent, self });
+    // У каждого предела своё окно: общий текст «подождите минуту» на записи
+    // обещал неправду (проверка MCP 29.09). Время — из счётчика, не из головы.
+    const kind = !draftsLeft ? 'draft' : isWrite && !draftStep ? 'write' : 'read';
+    return { kind: 'rate_limited', ...limitRefusal(kind, ip, toolName) };
   }
 
   // Клиент мог не звать рукопожатие вовсе — тогда род из заголовка
@@ -2045,9 +2048,10 @@ async function handleMessage(
       // Клиент представляется САМ (clientInfo). До 18.08 мы это поле
       // выбрасывали — и на вопрос владельца «какая именно AI обращалась»
       // ответить было нечем при полном журнале вызовов. Имя программы, не
-      // человека: суточную модель hash не ломает. Запись — под тем же
-      // лимитом чтения, что и вызовы: рукопожатие не дверь в базу мимо него.
-      if (readLimiter.check(`r:${clientIp(request)}`)) {
+      // человека: суточную модель hash не ломает. Запись — под своим счётчиком:
+      // рукопожатие не дверь в базу мимо предела, но и вызовов у агента оно не
+      // отнимает (#4721).
+      if (clientNoteLimiter.check(`c:${clientIp(request)}`)) {
         logMcpClient({
           ip: clientIp(request),
           userAgent: request.headers.get('user-agent') ?? '',
@@ -2142,7 +2146,10 @@ async function handleModernToolsCall(
   if (params.requestState !== undefined) {
     // Повтор стоит одного чтения черновика — под тем же лимитом, что чтение.
     if (!readLimiter.check(`r:${clientIp(request)}`)) {
-      return jsonrpcSuccess(id, { content: [{ type: 'text', text: 'Слишком много запросов с этого адреса — подождите минуту и повторите.' }], isError: true });
+      const ip = clientIp(request);
+      logRateLimited({ tool: toolName, ip, userAgent: request.headers.get('user-agent') ?? '', self: isSelfMcpCaller(request.nextUrl) });
+      const refusal = limitRefusal('read', ip, toolName);
+      return jsonrpcSuccess(id, { content: [{ type: 'text', text: refusal.text }], ...(refusal.structured ? { structuredContent: refusal.structured } : {}), isError: true });
     }
     const answer = await answerSendRetry({ tool: toolName, args: params.arguments, params });
     if (answer.kind === 'state_refused') return jsonrpcError(id, -32602, answer.message);
@@ -2194,9 +2201,9 @@ async function handleModernPost(request: NextRequest, body: unknown): Promise<Ne
 
   // Кто спрашивает — клиент называет себя в каждом запросе. Пишем на
   // discover и списке инструментов, с которых клиент начинает разговор,
-  // под тем же лимитом чтения, что и рукопожатие legacy.
+  // под тем же счётчиком записи, что и рукопожатие legacy (#4721).
   const noteClient = () => {
-    if (check.clientInfo !== undefined && readLimiter.check(`r:${clientIp(request)}`)) {
+    if (check.clientInfo !== undefined && clientNoteLimiter.check(`c:${clientIp(request)}`)) {
       logMcpClient({ ip: clientIp(request), userAgent: request.headers.get('user-agent') ?? '', clientInfo: check.clientInfo });
     }
   };

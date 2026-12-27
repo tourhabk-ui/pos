@@ -30,6 +30,7 @@ vi.mock('@/lib/db-pool', () => ({
 vi.mock('@/lib/auth/middleware', () => ({ requireAdmin: async () => ({ userId: 'admin', role: 'admin' }) }));
 
 import { GET as panelGet } from '@/app/api/admin/analytics/mcp/route';
+import { CUT_WINDOW_MS, logRateLimited } from '@/lib/mcp/call-log';
 import { GET as censusGet } from '@/app/api/cron/mcp-census/route';
 import { sweepPendingRequests } from '@/lib/mcp/pending-request';
 import { detectQueryLang, queryLangSql } from '@/lib/mcp/query-lang';
@@ -604,5 +605,31 @@ withPg('перепись MCP #4292: воронка, пары соседей и �
         { tool: 'create_stay_request', error_code: 'stay_other_path', n: 1, caller_days: 1 },
       ],
     });
+  });
+
+  it('срезанные лимитом вызовы: число пишется в строку, перепись складывает вызовы, а не строки (#4722)', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      for (let i = 0; i < 10; i += 1) logRateLimited({ tool: 'get_tour_details', ip: '10.9.9.1', userAgent: 'connectors-manager/0.1.0' });
+      logRateLimited({ tool: 'get_tours', ip: '10.9.9.2', userAgent: 'connectors-manager/0.1.0' });
+      // Проверка (своя) в счёт внешних не идёт.
+      for (let i = 0; i < 5; i += 1) logRateLimited({ tool: 'get_tours', ip: '10.9.9.3', userAgent: 'x', self: true });
+      vi.advanceTimersByTime(CUT_WINDOW_MS);
+    } finally {
+      vi.useRealTimers();
+    }
+    const cut = async () => (await pool.query<{ tool: string; cut_calls: number | null }>(
+      "SELECT tool, cut_calls FROM mcp_tool_calls WHERE error_kind = 'rate_limited' AND NOT is_self ORDER BY tool")).rows;
+    await vi.waitFor(async () => {
+      expect(await cut()).toEqual([{ tool: 'get_tour_details', cut_calls: 10 }, { tool: 'get_tours', cut_calls: null }]);
+    }, { timeout: 5_000 });
+
+    const res = await censusGet(new NextRequest('http://localhost/api/cron/mcp-census?days=30', {
+      headers: { authorization: 'Bearer mcp-failure-refusal-secret' },
+    }));
+    const json = await res.json();
+    expect(json.failed_measures).toEqual([]);
+    expect(json.rate_limited_external.calls).toBe(11);
+    expect(json.rate_limited_external.by_client.reduce((sum: number, r: { n: number }) => sum + r.n, 0)).toBe(2);
   });
 });

@@ -55,7 +55,9 @@ describe('журнал вызовов без ПД', () => {
 describe('все исходы вызова видны', () => {
   it('логируются успех, падение и rate-limit', () => {
     expect(ROUTE).toMatch(/ok: true, durationMs/);
-    expect(ROUTE).toMatch(/errorKind: 'rate_limited'/);
+    // Отказ по лимиту пишет своя функция журнала: она же складывает срезанные
+    // вызовы (#4722); вызовом — tests/unit/mcp-rate-limit.test.ts.
+    expect(ROUTE).toMatch(/logRateLimited\(\{ tool: toolName/);
     expect(ROUTE).toMatch(/errorKind: 'unknown_tool'/);
     expect(ROUTE).toMatch(/errorKind: userFacing \? 'refused' : 'execution'/);
     expect(ROUTE).toMatch(/errorKind: 'execution'/);

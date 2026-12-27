@@ -329,11 +329,11 @@ describe('W9: лимит записи называет своё окно', () =>
   // Окно — час (решение владельца 01.10: 5 заявок в час с адреса). Пишет
   // заявку отправка человеком на /confirm — лимит записи считает её по адресу
   // страницы, с которой нажато «Отправить».
-  it('шестая отправка с адреса страницы — «подождите час», заявок пять', async () => {
+  it('шестая отправка с адреса страницы — час и минуты до повтора, заявок пять', async () => {
     let last: { isError?: boolean; content: Array<{ text: string }> } | null = null;
     for (let i = 0; i < 6; i++) last = await send('create_lead', LEAD, '10.66.66.66');
     expect(last!.isError).toBe(true);
-    expect(last!.content[0]!.text).toMatch(/подождите час/);
+    expect(last!.content[0]!.text).toMatch(/лимит 5 в час\. Повторите через (?:[1-9]|[1-5]\d|60) мин\./);
     expect(createLeadMock).toHaveBeenCalledTimes(5);
     // Другой адрес страницы — свой счёт: отправка проходит.
     const other = await send('create_lead', LEAD, '10.66.66.65');
