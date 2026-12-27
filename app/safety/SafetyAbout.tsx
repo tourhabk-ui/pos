@@ -90,10 +90,55 @@ export function SafetyByline() {
   );
 }
 
+/**
+ * Сводка рисков сразу после живой обстановки (27.12.2026): ответ ИИ на
+ * «безопасно ли ехать на Камчатку» перечисляет риски и что делать.
+ * Каждая строка повторяет факт из разделов ниже, новых утверждений нет.
+ */
+const SAFETY_RISK_ROWS: readonly { risk: string; what: string; href: string }[] = [
+  { risk: 'Медведи', what: 'Встречаются на маршрутах и у населённых пунктов. Не приближайтесь, не бегите и не поворачивайтесь спиной, идите группой.', href: '#medvedi' },
+  { risk: 'Вулканы и пепел', what: 'Коды опасности для авиации публикует KVERT; извержение или пепловый шлейф могут изменить рейсы и маршруты.', href: '#vulkany' },
+  { risk: 'Землетрясения и цунами', what: 'Камчатка — сейсмоопасный регион, слабые толчки нередки. Угрозу цунами объявляют в экстренных предупреждениях ГУ МЧС по краю.', href: '#zemletryaseniya' },
+  { risk: 'Погода', what: 'Погода часто меняет планы. Экстренные предупреждения публикует ГУ МЧС по краю.', href: '#pogoda' },
+  { risk: 'Маршруты с риском', what: 'Горы, восхождения, сплавы и лес: уведомление в МЧС подают за 10 рабочих дней до начала маршрута.', href: '#mchs' },
+  { risk: 'Связь', what: 'На удалённых территориях связь ограничена или отсутствует; вне зоны сотовой сети нужен спутниковый коммуникатор.', href: '#svyaz' },
+];
+
+export function SafetyRiskTable() {
+  return (
+    <section className="mb-8" aria-labelledby="safety-risks" data-safety-risks="">
+      <h2 id="safety-risks" className="ds-h2 mb-3" style={{ fontFamily: 'var(--font-playfair)' }}>
+        Какие риски учитывать на Камчатке?
+      </h2>
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm md:text-base border-collapse">
+          <thead>
+            <tr>
+              <th scope="col" className="text-left font-semibold p-2 border-b" style={{ borderColor: 'var(--border)' }}>Риск</th>
+              <th scope="col" className="text-left font-semibold p-2 border-b" style={{ borderColor: 'var(--border)' }}>Что учитывать</th>
+            </tr>
+          </thead>
+          <tbody>
+            {SAFETY_RISK_ROWS.map((r) => (
+              <tr key={r.href}>
+                <th scope="row" className="text-left font-medium p-2 border-b align-top" style={{ borderColor: 'var(--border)' }}>
+                  <a href={r.href} className="underline" style={{ color: 'var(--ocean)' }}>{r.risk}</a>
+                </th>
+                <td className="p-2 border-b align-top" style={{ color: 'var(--text-secondary)', borderColor: 'var(--border)' }}>{r.what}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
 export default function SafetyAbout() {
   return (
     <div data-safety-about>
       <SafetyByline />
+      <SafetyRiskTable />
       {/* Газетные колонки, а не сетка: разделы разной высоты, и в сетке под
           короткими оставались дыры (23.12). На телефоне — одна колонка. */}
       <div className="gap-x-10 lg:columns-2 2xl:columns-3 [&>*]:mb-8 [&>*]:break-inside-avoid lg:[&>*]:mb-12">
