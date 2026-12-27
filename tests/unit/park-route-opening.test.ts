@@ -11,9 +11,12 @@
  * (tests/integration/alert-place-scope.pg.test.ts).
  */
 import { describe, it, expect } from 'vitest';
-import { detectParkRouteOpening, parkRouteOpeningTitle, routeNamesOfOpeningTitle, routeOpeningIn } from '@/lib/safety/park-closure';
+import { detectParkRouteOpening, MAX_UNKNOWN_WORDS, parkRouteOpeningGap, parkRouteOpeningTitle, routeNamesOfOpeningTitle, routeOpeningIn, unrecognisedOpeningOf } from '@/lib/safety/park-closure';
+import { unknownOpeningWords } from '@/lib/safety/schedule-terms';
+import { parkRouteOpeningsReport } from '@/lib/services/safety/park-route-opening';
 import { placeNamedInRoute, placesOpenedByRoutes, sameTerritoryPlaces, sameWord } from '@/lib/safety/park-route-places';
-import { classifyMchsItems } from '@/lib/services/safety/seismic-parser';
+import { classifyMchsItems, ingestNewsFeedXmls } from '@/lib/services/safety/seismic-parser';
+import { ingestVisitkamchatkaChannelHtml } from '@/lib/services/safety/visitkamchatka-channel';
 import * as channel from '@/lib/services/safety/road-channel';
 
 const ROUTE = 'На Авачинский перевал и экструзию Верблюд: зимний на колёсной технике';
@@ -252,6 +255,128 @@ describe('дорожный канал: пост об открытии маршр
     expect(channel.classifyRoadChannelOpening(p(19191, CHANNEL_POST, { gluedBlock: true }))).toBeNull();
     expect(channel.classifyRoadChannelOpening(p(19192, 'Маршрут на Авачинский перевал открыт. Сроки открытия и закрытия маршрута могут быть скорректированы'))).toBeNull();
     expect(channel.classifyRoadChannelOpening(p(19193, CHANNEL_POST, { datetime: 'не дата' }))).toBeNull();
+  });
+});
+
+// #4566: объявление 24.12 об открытии зимних маршрутов Быстринского парка
+// отсеялось словарём молча — ответ прогона показывал `openings: 0`, и
+// «объявления не было» не отличалось от «объявление было, словарь его не
+// знает». Пропуск остаётся пропуском (места не зеленеют), но называется.
+describe('открытие маршрута, которое приём не взял, называется в ответе прогона (#4566)', () => {
+  const DEC24 = new Date('2026-12-24T02:00:00Z');
+  const BYSTRINSKY = 'Природный парк «Быстринский» открыл зимний маршрут «К озеру Галямаки».';
+
+  it('словарь не знает слов — открытия нет, а пропуск есть: маршрут из кавычек, парк и незнакомые слова', () => {
+    expect(detectParkRouteOpening(BYSTRINSKY, DEC24)).toBeNull();
+    const gap = parkRouteOpeningGap(BYSTRINSKY, DEC24);
+    expect(gap).not.toBeNull();
+    expect(gap?.routes).toEqual(['К озеру Галямаки']);
+    expect(gap?.parks).toEqual(['bystrinskiy']);
+    expect(gap?.unknown_words).toEqual(expect.arrayContaining(['быстринский', 'озеру', 'галямаки']));
+    // Слова словаря незнакомыми не называются.
+    expect(gap?.unknown_words).not.toEqual(expect.arrayContaining(['открыл', 'маршрут', 'зимний']));
+  });
+
+  it('чистая новость 10.12 — открытие, пропуска нет; текст без открытия или с закрытием — ни того ни другого', () => {
+    expect(detectParkRouteOpening(CHANNEL_POST, DEC10)).not.toBeNull();
+    expect(parkRouteOpeningGap(CHANNEL_POST, DEC10)).toBeNull();
+    expect(parkRouteOpeningGap('Природный парк «Быстринский» напоминает о регистрации в МЧС.', DEC24)).toBeNull();
+    expect(parkRouteOpeningGap(`${BYSTRINSKY} Остальные маршруты парка закрыты до установления снежного покрова.`, DEC24)).toBeNull();
+  });
+
+  it('незнакомые слова: цифры и вопрос — пометкой, подпись своего канала — не слово', () => {
+    const words = unknownOpeningWords('Маршрут «К озеру Галямаки» открыт с 10 утра. @pravonarul');
+    expect(words).toContain('[знаки вне словаря: цифры, вопрос или иные символы]');
+    expect(words).toContain('галямаки');
+    expect(words.some((w) => /pravonarul/.test(w))).toBe(false);
+    expect(unknownOpeningWords(CHANNEL_POST)).toEqual([]);
+  });
+
+  // Объявление 24.12 перечисляло маршруты списком: routeOpeningIn знает только
+  // «маршрут «…»», и без своего оборота такой пост снова пропал бы молча.
+  it.each([
+    ['В Быстринском природном парке уже доступны маршруты «Озеро Галямаки», «Вулкан Дыгерен-Оленгенде».', ['Озеро Галямаки', 'Вулкан Дыгерен-Оленгенде']],
+    ['Природный парк «Быстринский» открыл несколько зимних маршрутов: «Озеро Галямаки» и «Димшиканский кордон».', ['Озеро Галямаки', 'Димшиканский кордон']],
+    ['Парк «Вулканы Камчатки» сообщает. Открыта часть маршрутов:\n— «Озеро Галямаки»;\n— «Вулкашики».', ['Озеро Галямаки', 'Вулкашики']],
+    ['В парке «Налычево» открыты маршруты\n«Озеро Галямаки»\n«Вулкашики»', ['Озеро Галямаки', 'Вулкашики']],
+    ['В парке «Налычево» маршруты «Озеро Галямаки», «Вулкашики» открыты.', ['Озеро Галямаки', 'Вулкашики']],
+  ])('несколько маршрутов одним списком — пропуск назван, открытием не стал: %s', (text, routes) => {
+    expect(detectParkRouteOpening(text, DEC24)).toBeNull();
+    expect(parkRouteOpeningGap(text, DEC24)?.routes).toEqual(routes);
+  });
+
+  it('имя парка в кавычках маршрутом не называется; регистрация, будущее, отрицание и закрытие — не пропуск', () => {
+    expect(parkRouteOpeningGap('Открыты маршруты в парках «Налычево», «Быстринский».', DEC24)).toBeNull();
+    expect(parkRouteOpeningGap('В парке «Налычево» открыта регистрация на маршруты «Озеро Галямаки», «Вулкашики».', DEC24)).toBeNull();
+    expect(parkRouteOpeningGap('В парке «Налычево» не открыты маршруты «Озеро Галямаки», «Вулкашики».', DEC24)).toBeNull();
+    expect(parkRouteOpeningGap('С 15 января в парке «Налычево» открыты маршруты «Озеро Галямаки», «Вулкашики».', DEC24)).toBeNull();
+    expect(parkRouteOpeningGap('В парке «Налычево» открыты маршруты «Озеро Галямаки», «Вулкашики». Перевал закрыт.', DEC24)).toBeNull();
+    // Нет ни парка справочника, ни сети парков — это не о парке.
+    expect(parkRouteOpeningGap('В городском парке открыты маршруты «Озеро Галямаки», «Вулкашики».', DEC24)).toBeNull();
+  });
+
+  it('слова знакомы, а оборот нет — причина wording, а не «словарь не знает» без единого слова', () => {
+    const text = 'Сеть природных парков «Вулканы Камчатки» открыла маршруты «На Авачинский перевал», «На экструзию Верблюд».';
+    const gap = parkRouteOpeningGap(text, DEC24);
+    expect(gap?.routes).toEqual(['На Авачинский перевал', 'На экструзию Верблюд']);
+    expect(gap?.unknown_words).toEqual([]);
+    expect(gap?.reason).toBe('wording');
+  });
+
+  it('длинная новость в журнал целиком не идёт: слов не больше предела, остаток — числом', () => {
+    const many = Array.from({ length: MAX_UNKNOWN_WORDS + 5 }, (_, i) => `щу${'абвгдежзик'[i % 10]}${'лмнопрстуф'[Math.floor(i / 10)]}`).join(' ');
+    const words = parkRouteOpeningGap(`${BYSTRINSKY} ${many}.`, DEC24)?.unknown_words ?? [];
+    expect(words).toHaveLength(MAX_UNKNOWN_WORDS + 1);
+    expect(words.at(-1)).toMatch(/^\[ещё слов: \d+\]$/);
+  });
+
+  const post = (id: number, text: string, extra: { struck?: boolean; datetime?: string } = {}) =>
+    ({ id: `t.me/pravonarul/${id}`, url: `https://t.me/pravonarul/${id}`, text, datetime: '2026-12-24T02:00:00+00:00', ...extra });
+
+  it('строка пропуска: пост, причина; зачёркнутый — своей причиной; взятое событие о парке — не пропуск', () => {
+    expect(unrecognisedOpeningOf(post(19300, BYSTRINSKY), [])).toMatchObject({
+      source_id: 't.me/pravonarul/19300', source_url: 'https://t.me/pravonarul/19300', published_at: '2026-12-24T02:00:00.000Z',
+      routes: ['К озеру Галямаки'], reason: 'dictionary',
+    });
+    expect(unrecognisedOpeningOf(post(19301, CHANNEL_POST.replace(/\s*@pravonarul\s*$/, ''), { struck: true }), []))
+      .toMatchObject({ source_id: 't.me/pravonarul/19301', routes: [ROUTE], unknown_words: [], reason: 'struck_or_glued' });
+    expect(unrecognisedOpeningOf(post(19300, BYSTRINSKY), [{ alert_type: 'park_closure' }])).toBeNull();
+    expect(unrecognisedOpeningOf(post(19300, BYSTRINSKY), [{ alert_type: 'road_closure' }])).not.toBeNull();
+    expect(unrecognisedOpeningOf(post(19303, 'Движение по трассе Елизово — Паратунка открыто.'), [])).toBeNull();
+    expect(unrecognisedOpeningOf(post(19304, BYSTRINSKY, { datetime: 'не дата' }), [])).toBeNull();
+  });
+
+  const page = (name: string, id: number, text: string) =>
+    `<div class="tgme_widget_message" data-post="${name}/${id}"><div class="tgme_widget_message_text js-message_text" dir="auto">${text}</div>`
+    + '<time datetime="2026-12-24T02:00:00+00:00" class="time">14:00</time></div>';
+
+  it('дорожный канал: пост записан ограничением проезда, а открытие маршрута в нём не взято — пропуск всё равно назван', async () => {
+    const text = `${BYSTRINSKY} Проезд по трассе ограничен. Сроки открытия и закрытия маршрута могут быть скорректированы.`;
+    const road = await channel.ingestRoadChannelHtml(page('pravonarul', 19305, text));
+    expect(road.events.map((e) => e.alert_type)).toEqual(['road_closure']);
+    expect(road.unrecognisedOpenings.map((u) => u.routes)).toEqual([['К озеру Галямаки']]);
+  });
+
+  it('приём: дорожный канал, турпортал и новостная лента называют пропуск каждый в своём ответе', async () => {
+    const road = await channel.ingestRoadChannelHtml(page('pravonarul', 19300, `${BYSTRINSKY}<br/>@pravonarul`));
+    expect(road.unrecognisedOpenings.map((u) => [u.source_id, u.routes])).toEqual([['t.me/pravonarul/19300', ['К озеру Галямаки']]]);
+    const portal = await ingestVisitkamchatkaChannelHtml(page('visitkamchatka41', 77, BYSTRINSKY), new Date('2026-12-24T03:00:00Z'));
+    expect(portal.unrecognisedOpenings.map((u) => u.routes)).toEqual([['К озеру Галямаки']]);
+    const news = await ingestNewsFeedXmls([
+      `<rss><channel><item><title>Парк открыл зимний маршрут</title><link>https://kamtoday.ru/n/1</link><guid>https://kamtoday.ru/n/1</guid>`
+      + `<pubDate>Thu, 24 Dec 2026 02:00:00 GMT</pubDate><description>${BYSTRINSKY}</description></item></channel></rss>`,
+    ], 'kamtoday');
+    expect(news.unrecognisedOpenings?.map((u) => [u.source_url, u.routes])).toEqual([['https://kamtoday.ru/n/1', ['К озеру Галямаки']]]);
+    for (const r of [road, portal, news]) expect(r.events.filter((e) => e.alert_type === 'park_route_opening')).toEqual([]);
+  });
+
+  it('ответ прогона: привязка как была, отсеянные — списком без повторов по id поста', () => {
+    const gap = unrecognisedOpeningOf(post(19300, BYSTRINSKY), []);
+    const bind = { openings: 0, bound: 0, unmatched: [], bound_ids: [], bound_places: [] };
+    expect(parkRouteOpeningsReport(bind, [{ unrecognisedOpenings: gap ? [gap] : [] }, { unrecognisedOpenings: gap ? [gap] : [] }, undefined]))
+      .toEqual({ ...bind, unrecognised: [gap] });
+    expect(parkRouteOpeningsReport({ error: 'нет базы' }, [])).toEqual({ error: 'нет базы', unrecognised: [] });
+    expect(parkRouteOpeningsReport(undefined, [{}])).toEqual({ unrecognised: [] });
   });
 });
 

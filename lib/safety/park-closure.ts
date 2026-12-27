@@ -20,7 +20,7 @@
  */
 
 import { PARK_CLOSURE_DEFAULT_HOURS, PARK_CLOSURE_MAX_HOURS, PARK_CLOSURE_HOLD_HOURS } from '@/lib/safety/park-closure-terms';
-import { isCleanOpeningNews, withoutOpeningScheduleTerms } from '@/lib/safety/schedule-terms';
+import { isCleanOpeningNews, withoutOpeningScheduleTerms, unknownOpeningWords } from '@/lib/safety/schedule-terms';
 
 /**
  * Слаг парка из справочника `parks` → как парк называют в новостях.
@@ -605,6 +605,23 @@ export function detectParkRouteOpening(text: string, publishedAt?: Date): ParkRo
  * осталась рабочей, если словарь расширят.
  */
 export function routeOpeningIn(text: string, publishedAt?: Date): ParkRouteOpening | null {
+  return routesOpenedIn(text, publishedAt, (sentence) => [...sentence.matchAll(ROUTE_OPENED_G)]
+    .map((m) => (m[1] ?? m[2] ?? m[3] ?? '').trim())
+    .filter((n) => n.length > 0));
+}
+
+/**
+ * Отказы второго рубежа — одни на открытие (routeOpeningIn) и на пропуск
+ * (parkRouteOpeningGap); разное у них — какие имена маршрутов берёт оборот.
+ * `parkAnywhere` — парк назван в тексте, а не обязательно в том же
+ * предложении: только для пропуска, места от него не зеленеют.
+ */
+function routesOpenedIn(
+  text: string,
+  publishedAt: Date | undefined,
+  namesOf: (sentence: string) => string[],
+  parkAnywhere = false,
+): ParkRouteOpening | null {
   if (!/парк/i.test(text)) return null;
   const chunks = text.split(/(?<=[!?;\n])|(?<=\.)(?!\d)|(?<=[^\d]\.)/);
   // Закрытие в ЛЮБОМ предложении текста — отказ целиком (ревью безопасности
@@ -631,10 +648,8 @@ export function routeOpeningIn(text: string, publishedAt?: Date): ParkRouteOpeni
     // Закрытие в этом предложении отсеяно выше — проверкой всего текста.
     const lower = sentence.toLowerCase();
     const named = parksNamedIn(lower);
-    if (named.length === 0 && !PARK_NETWORK_RE.test(lower)) continue;
-    const names = [...sentence.matchAll(ROUTE_OPENED_G)]
-      .map((m) => (m[1] ?? m[2] ?? m[3] ?? '').trim())
-      .filter((n) => n.length > 0);
+    if (!parkAnywhere && named.length === 0 && !PARK_NETWORK_RE.test(lower)) continue;
+    const names = namesOf(sentence);
     if (names.length === 0) continue;
     const bare = lower.replace(QUOTED_G, ' ');
     if (NOT_OPENING_RE.test(bare)) continue;
@@ -644,6 +659,111 @@ export function routeOpeningIn(text: string, publishedAt?: Date): ParkRouteOpeni
     for (const p of named) if (!parks.includes(p)) parks.push(p);
   }
   return routes.length > 0 ? { routes, parks } : null;
+}
+
+/** Что может стоять между глаголом открытия и словом «маршрут» в объявлении о нескольких маршрутах. */
+const LIST_FILLER = '(?:(?:для\\s+(?:посещения|туристов)|туристам|ещё|еще|уже|сразу|несколько|часть|ряд|перв[а-яё]*|все|следующи[а-яё]*|два|две|три|четыре|пять|шесть|\\d+|доступ\\s+(?:на|к)|'
+  + '(?:нов|зимн|летн|сезонн|туристическ|снегоходн|лыжн|пешеходн|пеш|автомобильн|экологическ|радиальн|кольцев)[а-яё]*)\\s+){0,4}';
+/** «открыты зимние маршруты …», «доступны маршруты …», «открыл доступ на маршруты …». */
+const LIST_OPENED_RE = new RegExp(
+  `(?:^|[^а-яё])(?:открыл(?:[аи]|ись|ся)?|открыт[аоы]?|доступн[аоы]|доступен)\\s+${LIST_FILLER}маршрут[а-яё]*`, 'i');
+/** «маршруты «А», «Б» и «В» открыты». */
+const LIST_THEN_OPENED_RE = /маршрут[а-яё]*\s*:?\s*((?:[«"„][^«»"„“”]{1,200}[»"“”][\s,;и]*)+)(?:вновь\s+|снова\s+|теперь\s+|уже\s+)?(?:открыты?|открылись|доступны|доступен)(?![а-яё])/i;
+
+/** Имена маршрутов в предложении об открытии одного или нескольких; имя парка в кавычках — не маршрут. */
+function listedRouteNames(sentence: string): string[] {
+  const opened = LIST_OPENED_RE.exec(sentence);
+  const list = opened ? sentence.slice(opened.index + opened[0].length) : LIST_THEN_OPENED_RE.exec(sentence)?.[1];
+  if (!list) return [];
+  return [...list.matchAll(QUOTED_NAME_G)]
+    .map((m) => (m[1] ?? m[2] ?? m[3] ?? '').trim())
+    .filter((n) => n.length >= 3 && !quotedIsPark(n));
+}
+
+/** Список маршрутов столбиком и через точку с запятой — одно предложение. */
+function listInOneSentence(text: string): string {
+  return text
+    .replace(/;\s*(?:[-—–•▪·✅*]\s*)?(?=[«"„])/g, ', ')
+    .replace(/(маршрут[а-яё]*)[^\S\n]*\n\s*(?:[-—–•▪·✅*]\s*)?(?=[«"„])/gi, '$1: ')
+    .replace(/([:,»“”"])[^\S\n]*\n\s*(?:[-—–•▪·✅*]\s*)?(?=[«"„])/g, (_, c: string) => (c === ':' ? ': ' : c === ',' ? ', ' : `${c}, `));
+}
+
+/** Сколько незнакомых слов называет ответ прогона: новость на страницу целиком в журнал не идёт. */
+export const MAX_UNKNOWN_WORDS = 40;
+
+export interface ParkRouteOpeningGap extends ParkRouteOpening {
+  /** Слова, которых словарь не знает (unknownOpeningWords), не больше MAX_UNKNOWN_WORDS. */
+  unknown_words: string[];
+  /**
+   * Почему отсеяно: `dictionary` — словарь не знает слов; `wording` — слова
+   * знакомы, а оборот нет (несколько маршрутов одним списком, кавычка у
+   * глагола); `struck_or_glued` — пост с зачёркнутым либо склеенной цитатой,
+   * который открытием не бывает.
+   */
+  reason: 'dictionary' | 'wording' | 'struck_or_glued';
+}
+
+/**
+ * Открытие маршрута, которое приём не взял (#4566). До этого оно пропадало
+ * молча: ни строки в ленте, ни слова в ответе прогона. Пропуск остаётся
+ * пропуском — места не зеленеют, словарь расширяет человек по настоящему
+ * тексту, — но ответ прогона его называет (§4.0: отказ не глушится).
+ *
+ * Обороты здесь шире, чем у открытия: объявление 24.12 перечисляло маршруты
+ * списком («в парке доступны маршруты «Озеро Галямаки», «Вулкашики»»), а
+ * routeOpeningIn знает только «маршрут «…»». Отказы те же: закрытие в тексте,
+ * отрицание, будущее, дата впереди. Взятое открытие и текст без открытия —
+ * null. `struck` — пост с зачёркнутым или склеенной цитатой: приём его не
+ * берёт при любых словах.
+ */
+export function parkRouteOpeningGap(text: string, publishedAt?: Date, struck = false): ParkRouteOpeningGap | null {
+  if (!/парк/i.test(text)) return null;
+  const lower = text.toLowerCase();
+  const single = routeOpeningIn(text, publishedAt);
+  if (single && !struck && isCleanOpeningNews(lower)) return null;
+  const parks = parksNamedIn(lower);
+  // Длинные пробелы вёрстки разбору не нужны, а оборотам стоят секунд.
+  const squeezed = text.replace(/[^\S\n]+/g, ' ').replace(/ ?\n[ \n]*/g, '\n');
+  const listed = parks.length > 0 || PARK_NETWORK_RE.test(lower)
+    ? routesOpenedIn(listInOneSentence(squeezed), publishedAt, listedRouteNames, true)
+    : null;
+  const routes = [...new Set([...(single?.routes ?? []), ...(listed?.routes ?? [])])];
+  if (routes.length === 0) return null;
+  const words = struck ? [] : unknownOpeningWords(lower);
+  return {
+    routes,
+    parks,
+    unknown_words: words.length > MAX_UNKNOWN_WORDS
+      ? [...words.slice(0, MAX_UNKNOWN_WORDS), `[ещё слов: ${words.length - MAX_UNKNOWN_WORDS}]`]
+      : words,
+    reason: struck ? 'struck_or_glued' : words.length > 0 ? 'dictionary' : 'wording',
+  };
+}
+
+/** Строка ответа прогона (`park_route_openings.unrecognised`): пост и что в нём не взято. */
+export interface UnrecognisedRouteOpening extends ParkRouteOpeningGap {
+  /** id поста, как у строк ленты: t.me/<канал>/<номер>. */
+  source_id: string;
+  source_url: string;
+  published_at: string;
+}
+
+/** События о парке: если пост дал хоть одно, открытие маршрута в нём не пропуск, а решение (закрытие сильнее). */
+const PARK_EVENT_TYPES: ReadonlySet<string> = new Set(['park_closure', 'park_reopening', 'park_route_opening']);
+
+/**
+ * Пропуск из поста или новости, которые приём уже разобрал: `events` — что он
+ * из них взял. Один на дорожный канал, турпортал и новостные ленты.
+ */
+export function unrecognisedOpeningOf(
+  post: { id: string; url: string; datetime: string; text: string; struck?: boolean },
+  events: ReadonlyArray<{ alert_type: string }>,
+): UnrecognisedRouteOpening | null {
+  if (events.some((e) => PARK_EVENT_TYPES.has(e.alert_type))) return null;
+  const publishedAt = new Date(post.datetime);
+  if (Number.isNaN(publishedAt.getTime())) return null;
+  const gap = parkRouteOpeningGap(post.text, publishedAt, post.struck);
+  return gap && { source_id: post.id, source_url: post.url, published_at: publishedAt.toISOString(), ...gap };
 }
 
 /** Заголовок строки открытия: имена маршрутов в кавычках — по ним проход находит места. */

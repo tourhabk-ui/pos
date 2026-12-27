@@ -8,7 +8,7 @@
  *   affected_zones: ['avachinsky','northern','eastern','western']
  */
 
-import { detectParkClosure, detectParkReopening, detectParkPartialOpening, detectParkRouteOpening, parkClosureHours, parkRouteOpeningTitle, PARK_CLOSURE_DEFAULT_HOURS } from '@/lib/safety/park-closure';
+import { detectParkClosure, detectParkReopening, detectParkPartialOpening, detectParkRouteOpening, parkClosureHours, parkRouteOpeningTitle, PARK_CLOSURE_DEFAULT_HOURS, unrecognisedOpeningOf, type UnrecognisedRouteOpening } from '@/lib/safety/park-closure';
 import { withoutOpeningScheduleTerms } from '@/lib/safety/schedule-terms';
 import { LIMITED_VISIBILITY_RE, PAST_CLOSURE_RE, withoutPastClosure } from '@/lib/safety/past-closure';
 import { query } from '@/lib/database';
@@ -98,6 +98,8 @@ export interface ParseResult {
    * оказался угрозой). Заполняют VK/MAX; у остальных может быть undefined.
    */
   rawItems?: number;
+  /** Открытия маршрутов парков, которые приём не взял (#4566), — в ответ прогона. */
+  unrecognisedOpenings?: UnrecognisedRouteOpening[];
 }
 
 // ── Карта вулканов → зоны Камчатки ───────────────────────────────────────
@@ -3766,6 +3768,16 @@ export const NEWS_FEED_PREFIXES: readonly string[] = [
   VISITKAMCHATKA_PREFIX,
 ];
 
+/** Открытие маршрута парка из новости, которое приём не взял, — в ответ прогона (#4566). */
+function noteUnrecognisedOpening(
+  result: ParseResult,
+  it: { id: string; title: string; desc: string; pubDate: string; link: string },
+  events: readonly SeismicEvent[],
+): void {
+  const gap = unrecognisedOpeningOf({ id: it.id, url: it.link, datetime: it.pubDate, text: `${it.title}\n${it.desc}` }, events);
+  if (gap) (result.unrecognisedOpenings ??= []).push(gap);
+}
+
 /**
  * @param skipPrefixes источники, которые уже принесены снаружи (раннером) —
  *   их не тянем с сервера и, главное, не считаем недоступными. Живой случай:
@@ -3792,7 +3804,9 @@ export async function ingestNewsFeeds(skipPrefixes: string[] = []): Promise<Pars
     for (const xml of xmls) {
       for (const it of parseMchsItems(xml)) {
         // Множественная форма: сводка Минтура разбирается построчно (07.08).
-        for (const event of classifyMchsItems(it.id, it.title, it.desc, it.pubDate, it.link, source.prefix)) {
+        const events = classifyMchsItems(it.id, it.title, it.desc, it.pubDate, it.link, source.prefix);
+        noteUnrecognisedOpening(result, it, events);
+        for (const event of events) {
           result.events.push(event);
           try {
             const status = await saveEvent(event);
@@ -3830,7 +3844,9 @@ export async function ingestNewsFeedXmls(xmls: string[], prefix: string): Promis
     for (const it of items) {
       // Множественная форма: именно этим путём (раннер → kamgov XML) приходит
       // сводка Минтура — одиночная форма схлопывала её в один info (07.08).
-      for (const event of classifyMchsItems(it.id, it.title, it.desc, it.pubDate, it.link, prefix)) {
+      const events = classifyMchsItems(it.id, it.title, it.desc, it.pubDate, it.link, prefix);
+      noteUnrecognisedOpening(result, it, events);
+      for (const event of events) {
         result.events.push(event);
         try {
           const status = await saveEvent(event);

@@ -29,7 +29,7 @@
  */
 import { detectRoadRestriction, mchs_zones, saveEvent, type ParseResult, type SeismicEvent } from '@/lib/services/safety/seismic-parser';
 import { keepingScheduleTerms, withoutOpeningScheduleTerms } from '@/lib/safety/schedule-terms';
-import { detectParkRouteOpening, parkRouteOpeningTitle } from '@/lib/safety/park-closure';
+import { detectParkRouteOpening, parkRouteOpeningTitle, unrecognisedOpeningOf, type UnrecognisedRouteOpening } from '@/lib/safety/park-closure';
 import { decodeHtmlEntities } from '@/lib/html/entities';
 import { stripTags } from '@/lib/html/text';
 import { clipAtWord } from '@/lib/text/clip-at-word';
@@ -255,7 +255,7 @@ export function classifyRoadChannelOpening(post: ChannelPost): SeismicEvent | nu
   if (keepsScheduleTerms(post)) return null;
   const publishedAt = new Date(post.datetime);
   if (Number.isNaN(publishedAt.getTime())) return null;
-  const clean = text.replace(/\n*@pravonarul\s*$/i, '').trim();
+  const clean = withoutChannelSignature(text);
   const opening = detectParkRouteOpening(clean, publishedAt);
   if (!opening) return null;
   return {
@@ -272,19 +272,32 @@ export function classifyRoadChannelOpening(post: ChannelPost): SeismicEvent | nu
   };
 }
 
+/** Текст поста без подписи канала в конце. */
+function withoutChannelSignature(text: string): string {
+  return text.replace(/\n*@pravonarul\s*$/i, '').trim();
+}
+
 export interface RoadChannelResult extends ParseResult {
   /** Посты-ограничения со снимком: кандидаты на поиск основания (что уже проверено — решает road-basis). */
   photoCandidates: Array<{ external_id: string; photo_url: string }>;
+  /** Открытия маршрутов, отсеянные приёмом (#4566), — в ответ прогона. */
+  unrecognisedOpenings: UnrecognisedRouteOpening[];
 }
 
 /** Разбор страницы канала и запись ограничений в ленту. */
 export async function ingestRoadChannelHtml(html: string, channel: string = ROAD_CHANNEL): Promise<RoadChannelResult> {
   const posts = parseChannelPosts(html, channel);
-  const result: RoadChannelResult = { events: [], inserted: 0, skipped: 0, errors: [], rawItems: posts.length, photoCandidates: [] };
+  const result: RoadChannelResult = { events: [], inserted: 0, skipped: 0, errors: [], rawItems: posts.length, photoCandidates: [], unrecognisedOpenings: [] };
   for (const post of posts) {
     // Ограничение проезда — своей веткой; пост, который ею не взят, ещё может
     // быть открытием маршрута парка (#4266).
     const event = classifyRoadChannelPost(post) ?? classifyRoadChannelOpening(post);
+    // Открытие, которое приём не взял, называется в ответе прогона (#4566) —
+    // и когда пост записан ограничением проезда: оговорка «сроки открытия и
+    // закрытия» рядом с незнакомыми словами читается закрытием дороги.
+    const gap = unrecognisedOpeningOf(
+      { ...post, text: withoutChannelSignature(post.text), struck: keepsScheduleTerms(post) }, event ? [event] : []);
+    if (gap) result.unrecognisedOpenings.push(gap);
     if (!event) continue;
     result.events.push(event);
     try {
