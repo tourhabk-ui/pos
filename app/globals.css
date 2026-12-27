@@ -1812,3 +1812,15 @@ body.photo-lightbox-open [data-consent-banner] {
     scroll-margin-top: 210px;
   }
 }
+
+/* Таблица средних температур /articles/zima (миграция 1596, замечание Эскиза):
+   на 320 и 390 px три колонки помещаются без горизонтальной прокрутки.
+   Заголовок «Петропавловск-Камчатский» переносится после дефиса (<wbr>),
+   значения вида «−5,0 °C» не разрываются. Остальные таблицы статей не меняются. */
+table.article-table-fit {
+  width: 100%;
+}
+table.article-table-fit td {
+  white-space: nowrap;
+}
+
