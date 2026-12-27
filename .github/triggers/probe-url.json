@@ -1,6 +1,6 @@
 {
-  "note": "27.12. ТОЛЬКО ЧТЕНИЕ (слово владельца 27.12 «да, перепиши описания 6 маршрутов по источникам»), вторая часть: паспорт маршрута к озеру Тополовому с портала и страницы о мысе Зелёном в Вилючинской бухте.",
-  "run": 1037,
+  "note": "27.12. ТОЛЬКО ЧТЕНИЕ (слово владельца 27.12 «да, перепиши описания 6 маршрутов по источникам»), третья часть: страницы об озере Тополовом — паспорт маршрута оказался сканом без текста.",
+  "run": 1038,
   "timeout": 60,
   "ua": "VedarBot/1.0 (+https://vedarai.ru)",
   "run1014_result": "kammeteo.ru отвечает раннеру 200 (nginx, UTF-8). На главной — ссылки «Прогноз погоды на ближайшие сутки» prognoz/prognozy1.php, «на 2-3 сутки» prognoz/prognozy2.php, «Обзор погодных условий за прошедшие сутки» prognoz/current.php; новости — декадные обзоры погоды по краю. RSS на главной нет. /forecast — 404, проба остановилась на нём (allowStale не стоял); meteoinfo.ru не дошли.",
@@ -17,17 +17,14 @@
   "retries": 0,
   "allowStale": true,
   "text": true,
-  "bytes": 12000,
+  "bytes": 9000,
   "grep": [],
   "count": [],
   "urls": [
-    "https://visitkamchatka.ru/upload/route_passports/lake_topolov_winter.pdf",
-    "https://vulcanikamchatki.ru/images/2024/pasporta_zima_2025/viliuchinskiy/pasport_4_k_ozeru_topolovomu.pdf",
-    "https://tours-kit.ru/product/marshrut-mys-zelenyj/",
-    "https://www.fotopetropavlovsk.ru/2011/08/30/mys-zeleny/",
-    "https://svoe-zagorodom.ru/impression/16729-42959-jekskursija-na-buhtu-russkaja-i-mys-zelenyj-jekskursija-na-buhtu-russkaja-i-mys-zelenyj/",
-    "https://xn--80apgjblvh.xn--p1ai/%D0%BC%D0%BE%D1%80%D1%81%D0%BA%D0%B8%D0%B5-%D0%BF%D1%80%D0%BE%D0%B3%D1%83%D0%BB%D0%BA%D0%B8/%D0%B1%D1%83%D1%85%D1%82%D0%B0-%D0%B2%D0%B8%D0%BB%D1%8E%D1%87%D0%B8%D0%BD%D1%81%D0%BA%D0%B0%D1%8F/",
-    "https://api.openstreetmap.org/api/0.6/map.json?bbox=158.485,52.612,158.506,52.628"
+    "https://realkamchatka.com/tours/oneday/topolovoye-fishing/",
+    "https://realkamchatka.com/tours/oneday/barhatnaya/",
+    "https://kamchatka.live/n/3341",
+    "https://kamchatka.live/n/5245"
   ],
   "run1025_result": "14.11 00:37–00:39 UTC: страница коннектора Glama отвечает 200 и читает живой сервер (есть «requests, not bookings», create_trip_request, change_request); записи сервера @tourhabk-ui/vedar-mcp у Glama нет (404), её API без ключа — 401; запись Smithery отстала на два инструмента (нет create_trip_request и change_request, слова «booking requests»); официальный реестр MCP — 2.10.2 и 2.10.1; наш /.well-known/mcp.json — 2.10.2; страницы условий, политики и оферты отвечают 200 (редакции 05.10, 15.10, 05.10).",
   "retryDelay": 20,
@@ -46,5 +43,6 @@
   "aroundHits": 3,
   "run1034_result": "25.12 (прогон Actions 51665534473). Список новостей парка — /novosti/ (200, 17 КБ): блок <div class=\"news\"> с датой <p class=\"date\"><span>24.12.2026</span> и ссылкой <p class=\"link\"><a href=\"/novosti/otkryta_chast_zimnih_marshrutov/\">Открыта часть зимних маршрутов!</a>; страницы ?p=1…4. RSS нет. /news/ — страница авторизации, не новости.",
   "run1035_result": "24.12 (прогон Actions 51665813875): новость парка «Открыта часть зимних маршрутов» — 200. Слова «закрыт» в ней нет; маршруты названы в кавычках-ёлочках, списком под именем парка: Быстринский — «Озеро Галямаки», «Вулкашики», «Вулкан Дыгерен-Оленгенде», «Кеточанский кордон», «Димшиканский кардон», «Каньон Сноубордистов»; Налычево — «На Авачинский перевал и экструзию Верблюд», «Конические дайки Корякского вулкана».",
-  "run1036_result": "27.12 (прогон Actions 52157000220). Паспорт парка «По следам недавних извержений» прочитан (PDF с текстом): 49 км радиально, июнь — сентябрь, день 1 — 10 км к конусам Северного прорыва с подъёмом на второй конус и конус Горшкова; воды и связи на маршруте нет; разрешение и регистрация в МЧС нужны. Паспорт «К озеру Тополовому» на www.vulcanikamchatki.ru — 500. kamchatsky-krai.ru: гора Зайкин Мыс — памятник природы, 948 м, в 4 км к юго-западу от Термального. ilovekamchatka.ru: подъём 28.08.2008 с точками GPS. livejournal раннеру не ответил. Каталог: у всех шести маршрутов есть точка, линии у карточек в списке нет."
+  "run1036_result": "27.12 (прогон Actions 52157000220). Паспорт парка «По следам недавних извержений» прочитан (PDF с текстом): 49 км радиально, июнь — сентябрь, день 1 — 10 км к конусам Северного прорыва с подъёмом на второй конус и конус Горшкова; воды и связи на маршруте нет; разрешение и регистрация в МЧС нужны. Паспорт «К озеру Тополовому» на www.vulcanikamchatki.ru — 500. kamchatsky-krai.ru: гора Зайкин Мыс — памятник природы, 948 м, в 4 км к юго-западу от Термального. ilovekamchatka.ru: подъём 28.08.2008 с точками GPS. livejournal раннеру не ответил. Каталог: у всех шести маршрутов есть точка, линии у карточек в списке нет.",
+  "run1037_result": "27.12 (прогон Actions 52157590282). Паспорт маршрута к озеру Тополовому на visitkamchatka.ru — PDF-скан, 4 МБ, текста в нём нет; на vulcanikamchatki.ru — 500 и без www. Мыс Зелёный: tours-kit.ru — юг полуострова, Вилючинская бухта, маяк со смотровой площадкой, высадка с моря и подъём к маяку 7–10 минут; fotopetropavlovsk.ru — «на мысе Зеленом расположен маяк»; svoe-zagorodom.ru — от маяка видны бухты Вилючинская и Жировая."
 }
