@@ -251,3 +251,19 @@ describe('плитки за доступные дни', () => {
     expect(within(search).getByRole('button', { name: /^Клики/ }).textContent).toContain('14');
   });
 });
+
+describe('верхняя строка дат и сравнение плиток', () => {
+  it('если плитки не сравниваются, верхняя строка не называет период сравнения', () => {
+    render(<AnalyticsSummary daily={{ ok: true, data: stats() }} aiRows={[]} tasksTotal={null} />);
+    const dates = () => (document.querySelector('[data-summary="search-dates"]') as HTMLElement).textContent ?? '';
+    expect(dates()).toContain('сравнение с');
+    fireEvent.click(screen.getByRole('button', { name: '90 дней' }));
+    expect(document.querySelector('[data-summary="tiles-partial"]')).not.toBeNull();
+    expect(dates()).toContain('Google: 27.09–25.12');
+    expect(dates()).not.toContain('сравнение с');
+    const search = document.querySelector('[data-summary="search"]') as HTMLElement;
+    fireEvent.click(within(search).getByRole('button', { name: 'Оба' }));
+    expect(dates()).toContain('Общие даты:');
+    expect(dates()).not.toContain('сравнение с');
+  });
+});

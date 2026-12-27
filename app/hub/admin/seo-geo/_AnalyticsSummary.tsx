@@ -272,7 +272,10 @@ function SearchSummary({ stats, days, engine, setEngine, metric, setMetric }: { 
       </div>
       {w && (
         <p className="mt-2 text-xs text-[var(--text-muted)]" data-summary="search-dates">
-          {engine === 'both' ? 'Общие даты: ' : ENGINE_LABEL[engine] + ': '}<Nowrap>{range(w)}</Nowrap>, сравнение с <Nowrap>{sd(w.prevFrom)}–{sd(w.prevTo)}</Nowrap>
+          {engine === 'both' ? 'Общие даты: ' : ENGINE_LABEL[engine] + ': '}<Nowrap>{range(w)}</Nowrap>
+          {periods && tp && tp.current.complete && tp.previous.complete
+            ? <>, сравнение с <Nowrap>{sd(w.prevFrom)}–{sd(w.prevTo)}</Nowrap></>
+            : null}
         </p>
       )}
       {!w || !periods || !tp ? (
