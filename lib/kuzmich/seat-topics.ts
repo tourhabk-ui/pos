@@ -65,8 +65,10 @@ function neutralized(sentence: string, w: Words): string {
     `(${w.topic}${w.sep}${w.adj})${w.seat}${w.end}|(^|[\\s:：（(—–-])${w.seat}(?=${w.sep}${w.adj}${w.topic})`, 'gi');
   // «Seat availability», «наличие мест» сами по себе ничего не обещают; «free seats», «свободные места» — только рядом со словом «спросить».
   let promising = false;
-  const said = sentence.replace(listed, (found: string, before?: string, lead?: string) => {
+  let after = -1;
+  const said = sentence.replace(listed, (found: string, before: string | undefined, lead: string | undefined, at: number) => {
     const kept = before ?? lead ?? '';
+    if (after < 0) after = at + kept.length + w.neutral.length;
     if (!MILD_RE.test(found.slice(kept.length))) promising = true;
     return `${kept}${w.neutral}`;
   });
@@ -74,7 +76,7 @@ function neutralized(sentence: string, w: Words): string {
   // После слова о местах до конца предложения — только темы. Любое другое слово может говорить уже о самих местах:
   // «tours, free seats and dates are ready», «… look limited», «… await you» (ревью PR #4734).
   const only = new RegExp(`^(?:${w.sep}${w.adj}(?:${w.neutral}|${w.topic})${w.more}){0,8}${w.tail}\\s*[.!?。！？)）]*\\s*$`, 'i');
-  if (!only.test(said.slice(said.indexOf(w.neutral) + w.neutral.length))) return sentence;
+  if (!only.test(said.slice(after))) return sentence;
   return !promising || new RegExp(`${w.ask}${w.neutral}`, 'i').test(said) ? said : sentence;
 }
 

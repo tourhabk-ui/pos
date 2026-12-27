@@ -21,6 +21,7 @@ describe('рассказ о себе уходит как есть', () => {
     'No, I stay on vedarai.ru and answer through MCP and A2A. You can ask me about tours, available seats, weather and safety.',
     'I was built by the Vedar team to give agents live data: live tours, seat availability, safety alerts and weather.',
     'Ask about tours and dates; the operator confirms seats.',
+    'For other topics visit the site, ask about tours, free seats and weather.',
     'What I do is help check tours, open seats and weather.',
     'Меня сделала команда Ведара, чтобы агенты видели туры, свободные места и статус вулканов.',
     'Спросите про туры, свободные места, погоду и безопасность.',

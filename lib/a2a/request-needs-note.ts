@@ -79,20 +79,25 @@ function withoutDenied(question: string): string {
 /**
  * «Book a call with our team», «submit a request to join our network», «записаться на созвон» — заявка, но не к нам
  * (#4720: приписку об имени, телефоне и согласии получил рекрутёр). Оборот вырезается целиком; остались в сообщении
- * другие слова о брони — вопрос о ней остаётся. Рядом назван тур («book a demo of the tour») — тоже остаётся.
+ * другие слова о брони — вопрос о ней остаётся. Где угодно в сообщении названа
+ * поездка («book a demo of the tour») — не вырезается ничего: сомнение решается в сторону приписки.
  * Слово о найме или партнёрстве само по себе приписку не снимает: «we are hiring, how do I book for our team of 5» —
  * возможная заявка (ревью безопасности PR #4734).
  */
 const NOT_OURS = [
-  /\b(?:book(?:ing)?|reserv(?:e|ing)|schedul(?:e|ing))\s+(?:(?:a|an|the|your|some|quick|short|free|brief|intro(?:ductory)?|discovery|\d+[- ]?min(?:ute)?s?)\s+){0,4}(?:call|meeting|demo|interview|chat|consultation|slot\s+(?:with|on)\s+(?:our|my)\s+(?:team|calendar))\b(?![^.?!]{0,60}\b(?:tours?|trips?|excursions?)\b)/gi,
+  /\b(?:book(?:ing)?|reserv(?:e|ing)|schedul(?:e|ing))\s+(?:(?:a|an|the|your|some|quick|short|free|brief|intro(?:ductory)?|discovery|\d+[- ]?min(?:ute)?s?)\s+){0,4}(?:call|meeting|demo|interview|chat|consultation|slot\s+(?:with|on)\s+(?:our|my)\s+(?:team|calendar))\b/gi,
   /\b(?:submit|send|make|place|create)\s+(?:a|an|the)\s+request\s+to\s+(?:join|partner|collaborate|list|be\s+listed|become)\b/gi,
-  /запи(?:сать|шите|ши)(?:ся|сь)?\s+на\s+(?:созвон|звонок|собеседовани[ея]|встреч[уи]|демо|интервью|консультаци[юи])(?![а-яё])(?![^.?!]{0,60}(?:тур(?:а|у|ы|ов|ам)?(?![а-яё])|экскурс|гид|восхожд|вулкан))/gi,
-  /(?:预约|预定|安排)(?:一次|一个|个)?(?:通话|电话|会议|面试|演示)(?![^。？！]{0,30}(?:旅|团|行程|火山))/g,
+  /запи(?:сать|шите|ши)(?:ся|сь)?\s+на\s+(?:созвон|звонок|собеседовани[ея]|встреч[уи]|демо|интервью|консультаци[юи])(?![а-яё])/gi,
+  /(?:预约|预定|安排)(?:一次|一个|个)?(?:通话|电话|会议|面试|演示)/g,
 ];
+
+/** Слово о поездке в любом месте сообщения и в любом падеже. */
+const TRIP_RE = /\b(?:tours?|trips?|excursions?|guides?|volcano(?:es)?|kamchatka)\b|(?<![а-яё])(?:тур(?:а|у|ы|ов|ом|е|ам|ами|ах)?(?![а-яё])|гид|экскурс|восхожд|поездк|вулкан|камчат)|旅|团|行程|火山|堪察加/i;
 
 /** Агент спрашивает, как забронировать или оставить заявку. */
 export function asksHowToRequest(question: string): boolean {
-  const asked = NOT_OURS.reduce((text, re) => text.replace(re, ' '), withoutDenied(question));
+  const said = withoutDenied(question);
+  const asked = TRIP_RE.test(question) ? said : NOT_OURS.reduce((text, re) => text.replace(re, ' '), said);
   return ASKS_RU.test(asked) || ASKS_EN.test(asked) || ASKS_ZH.test(asked);
 }
 
