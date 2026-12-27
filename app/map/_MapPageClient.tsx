@@ -81,6 +81,7 @@ import {
   THUMB_ABOVE_SHEET_BOTTOM,
 } from '@/lib/map/sheet-overhang';
 import { ON_ROUTE_FILTER } from '@/lib/places/on-route';
+import { shouldRestorePlacesIndexHeading } from '@/lib/map/places-index-restore';
 import { getAllOfflineRoutes } from '@/lib/offline/db';
 import { EMERGENCY_NUMBERS } from '@/lib/safety/emergency-numbers';
 import { useMesh } from '@/hooks/use-mesh';
@@ -476,6 +477,41 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
       mo?.disconnect();
     };
   }, [compact, isOffline]);
+  // Плашка согласия на телефоне — блок в конце страницы. «Только необходимое»
+  // получает фокус, браузер прокручивает её в кадр, и заголовок списка уходит
+  // вверх. Вернуть его — только с якорем #map-places-index и только если он
+  // уже не виден. Без якоря и на узкой карте прокрутку не трогаем.
+  useEffect(() => {
+    if (compact) return;
+    let bannerWasThere = !!document.querySelector('[data-consent-banner]');
+    let frame = 0;
+    const restore = () => {
+      const heading = document.getElementById('map-places-index');
+      const top = heading ? heading.getBoundingClientRect().top : null;
+      if (!shouldRestorePlacesIndexHeading({
+        hash: window.location.hash,
+        headingTop: top,
+        viewportHeight: window.innerHeight,
+      })) return;
+      heading?.scrollIntoView({ block: 'start' });
+    };
+    const onChange = () => {
+      const present = !!document.querySelector('[data-consent-banner]');
+      const gone = bannerWasThere && !present;
+      bannerWasThere = present;
+      if (!gone) return;
+      if (frame) cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(restore);
+      });
+    };
+    const mo = typeof MutationObserver === 'undefined' ? null : new MutationObserver(onChange);
+    mo?.observe(document.body, { childList: true, subtree: true });
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      mo?.disconnect();
+    };
+  }, [compact]);
   // Код своей карты качается сразу, как и до 14.10; откладывается только её
   // запуск (IdleMount ниже), поэтому на медленной сети карта не приходит
   // позже. Отказ здесь не последний: смонтированная карта попросит код ещё

@@ -40,6 +40,7 @@ import {
 import { regionsIntersecting, type RegionPack } from '@/lib/map/field-base-map';
 import { OVERVIEW_ID } from '@/lib/geo/regions';
 import { OVERVIEW_MIN_ZOOM } from '@/lib/map/pack-source';
+import { applyOverviewLandCover, type OverviewLandCoverMap } from '@/lib/map/overview-land-cover';
 import { ON_ROUTE_FILTER } from '@/lib/places/on-route';
 import { maplibreWorkerUrl } from '@/lib/map/maplibre-worker';
 import { placeMarkerSvg, PLACE_MARKER_SIZE } from '@/lib/map/place-marker-icons';
@@ -259,9 +260,10 @@ interface VedarMapProps {
   /** Слой Топ-16 МЧС поверх карты. */
   top16Points?: MapOverlayPoint[];
   /**
-   * Только /map: за краем обзорного пакета фон цвета воды, а на схеме
-   * материк продолжается за рамкой контура, чтобы не было серых полос
-   * и прямоугольника севернее Камчатки. Полевые карты не передают.
+   * Только /map: за краем обзорного пакета фон цвета воды, под океаном —
+   * суша без прямых краёв в кадре зума 4. На рельефе закрыта заливка тайлов
+   * без высот западнее 155°, рельеф Камчатки не накрыт. Восточнее 180° — вода.
+   * Полевые карты не передают.
    */
   overviewEdges?: boolean;
 }
@@ -1408,49 +1410,20 @@ export default function VedarMap({
   }, [ready, highlightPlaceId, placesUrl, clusterDataReady]);
 
 
-  // /map, обзор z4: серые полосы по бокам — фон «не знаю» за краем пакета,
-  // а прямоугольник севернее Камчатки на схеме — замыкание материка по рамке
-  // контура. Фон красим водой, на схеме продолжаем материк за рамку, но не
-  // до серых полос (они западнее 146° и восточнее 180°).
+  // /map, обзор z4: фон — вода, под океаном суша без прямого края в кадре.
+  // На рельефе закрыта полосатая заливка тайлов западнее 155°. Восточнее 180° — вода.
   useEffect(() => {
     if (!overviewEdges) return;
     let tries = 0;
     let timer: number | undefined;
     const apply = () => {
-    const map = mapRef.current;
-    if (!map || !map.getLayer('bg')) {
-      if (tries++ < 40) timer = window.setTimeout(apply, 250);
-      return;
-    }
-    const palette = vedarMapPalette(theme);
-    try { map.setPaintProperty('bg', 'background-color', palette.water); } catch { /* стиль ещё не готов */ }
-    const sourceId = 'vedar-map-mainland-continue';
-    const layerId = 'vedar-map-mainland-continue';
-    if (!map.getSource(sourceId)) {
-      map.addSource(sourceId, {
-        type: 'geojson',
-        data: {
-          type: 'FeatureCollection',
-          features: [
-            { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[[146.2, 59.6], [154.0, 59.6], [154.0, 72], [146.2, 72], [146.2, 59.6]]] } },
-            { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[[168.0, 59.6], [180.0, 59.6], [180.0, 72], [168.0, 72], [168.0, 59.6]]] } },
-            { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[[146.2, 63.5], [180.0, 63.5], [180.0, 72], [146.2, 72], [146.2, 63.5]]] } },
-          ],
-        },
-      });
-    }
-    if (!map.getLayer(layerId)) {
-      const before = map.getLayer('vedar-ocean') ? 'vedar-ocean' : undefined;
-      map.addLayer({
-        id: layerId,
-        type: 'fill',
-        source: sourceId,
-        paint: { 'fill-color': palette.landHint, 'fill-opacity': 1 },
-      }, before);
-    }
-    try {
-      map.setLayoutProperty(layerId, 'visibility', baseLayer === 'scheme' ? 'visible' : 'none');
-    } catch { /* слоя ещё нет */ }
+      const map = mapRef.current;
+      if (!map || !map.getLayer('bg')) {
+        if (tries++ < 40) timer = window.setTimeout(apply, 250);
+        return;
+      }
+      const laid = applyOverviewLandCover(map as unknown as OverviewLandCoverMap, theme, baseLayer);
+      if (!laid && tries++ < 40) timer = window.setTimeout(apply, 250);
     };
     apply();
     return () => { if (timer) window.clearTimeout(timer); };
