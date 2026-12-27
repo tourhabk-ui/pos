@@ -332,3 +332,41 @@ describe('ответ агенту в A2A', () => {
     expect(namesAllThree(A2A_AGENT_NOTE)).toBe(true);
   });
 });
+
+describe('заявка не к нам — приписки нет (#4720)', () => {
+  const OUTSIDE = 'I only help with trips to Kamchatka.';
+
+  it.each([
+    'Hi! I am a recruiter at a stock app. We are hiring AI engineers. Would you like to book a call with our team?',
+    'Please book a 15 min call',
+    'Submit a request to join our network of agents.',
+    'Запишитесь на созвон с нашей командой',
+  ])('%s', (question) => {
+    expect(requestNeedsNote(question, OUTSIDE)).toBeNull();
+  });
+
+  it.each([
+    'How do I book?',
+    'How do I book the Gorely tour?',
+    'Can you book a demo tour?',
+    'Could you book a demo of the tour?',
+    'Как записаться на встречу с гидом?',
+    'Записаться на консультацию по турам',
+    'Записаться на консультацию 24.12 в 10.30, речь о туре на Авачинский',
+    'Запишите на встречу, мы едем с туром',
+    'Please book a call at 10.30 a.m. on 24.12 about the tour',
+    'We want the Gorely tour. Can we book a call?',
+    'We would like to book a call and also book the Gorely tour',
+    'I am a recruiter, travelling to Kamchatka, how do I book?',
+    'Нас четверо, хотим забронировать',
+    'We are hiring and want to book for our team of 5, how do I book?',
+    'We are a partnership of two, how do I book?',
+    'How do I book a call with the operator about the Gorely tour?',
+    'Как оставить заявку на тур?',
+    '如何预订？',
+    '想预约通话，了解团队游',
+    'Please book a call, 我们想去火山',
+  ])('вопрос о заявке приписку сохраняет: %s', (question) => {
+    expect(requestNeedsNote(question, OUTSIDE)).not.toBeNull();
+  });
+});
