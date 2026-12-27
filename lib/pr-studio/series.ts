@@ -16,6 +16,17 @@ const SLOTS = 7;
 export function platformSlots(publications: ReadonlyArray<{ platform: string }>): string[] {
   const count = new Map<string, number>();
   for (const p of publications) count.set(p.platform, (count.get(p.platform) ?? 0) + 1);
+  return rankedSlots(count);
+}
+
+/** Семь площадок с наибольшим числом переходов: иначе ChatGPT без публикаций красился бы как «остальные». */
+export function visitSlots(rows: ReadonlyArray<{ platform: string; visits: number }>): string[] {
+  const count = new Map<string, number>();
+  for (const r of rows) count.set(r.platform, (count.get(r.platform) ?? 0) + r.visits);
+  return rankedSlots(count);
+}
+
+function rankedSlots(count: Map<string, number>): string[] {
   return [...count].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, SLOTS).map(([code]) => code);
 }
 
