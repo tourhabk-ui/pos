@@ -13,7 +13,7 @@ import { pool } from '@/lib/db-pool';
 import { OWN_REFERRER_HOSTS } from '@/lib/analytics/bot-detect';
 import { kamchatkaDayBounds, kamchatkaDayStart, shiftDate } from '@/lib/analytics/kamchatka-day';
 import { TARGET_STEP_KINDS } from '@/lib/analytics/target-step';
-import { referrerHost } from '@/lib/analytics/visit-sources';
+import { referrerHost } from '@/lib/analytics/referrer-host';
 import {
   aiPart, crawlersPart, keyOwners, platformRows, publicationsPart, referrerPlatform, referrersPart, stepRows, topPublications, visitPlatform, visitsPart,
   type AiFact, type AiPart, type CrawlerFact, type CrawlersPart, type Periods, type PlatformRow, type PublicationsPart,
