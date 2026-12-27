@@ -97,6 +97,9 @@ function namesVedarSurface(t: string): boolean {
     || t.includes('perplexity');
 }
 
+/** «Подземные толчки», «толчок силой 4 балла» — но не «толчок продажам». */
+const QUAKE_SHOCK = /подземн[а-я]* толч|толч(?:ок|к[а-я]*) (?:силой |до |в )?\d/;
+
 /**
  * Новость региона, а не предложение. Такие пункты выпуска владельцу не
  * вычёркиваются ни по какой причине: «оплату» в сводке МЧС — факт о
@@ -110,7 +113,7 @@ export function isSafetyNews(text: string): boolean {
     || t.includes('авачин') || t.includes('ключевск')
     || t.includes('safety-слой')
     || t.includes('шторм') || t.includes('циклон') || t.includes('цунами')
-    || t.includes('сейсм') || /толчк|толчок/.test(t) || t.includes('пепл') || t.includes('пепел')
+    || t.includes('сейсм') || QUAKE_SHOCK.test(t) || t.includes('пепл') || t.includes('пепел')
     || t.includes('медвед') || t.includes('эвакуац') || t.includes('спасател')
     || (/закры[тлв]|перекры/.test(t) && (hasWordPrefix(t, 'маршрут', 'маршрутиза') || t.includes('троп') || t.includes('дорог')));
 }
@@ -149,7 +152,7 @@ function hasLoyaltyStem(t: string, stem: string): boolean {
 
 /** Баллы — ещё и сила явления: «землетрясение 4 балла», «волнение моря 5 баллов». */
 function pointsAreMagnitude(t: string): boolean {
-  return /землетряс|сейсм|магнитуд|интенсивност|волнени|шторм|лавин|ветр|ветер|рихтер|сотряс|толчк|толчок/.test(t);
+  return /землетряс|сейсм|магнитуд|интенсивност|волнени|шторм|лавин|ветр|ветер|рихтер|сотряс/.test(t) || QUAKE_SHOCK.test(t);
 }
 
 /**
@@ -178,14 +181,14 @@ export function intelRejectReason(text: string): IntelBlockReason | null {
   }
   const dropsLogin = t.includes('без входа') || t.includes('без обязательного входа')
     // «Без регистрации в МЧС» — про безопасность выхода, не про вход на сайт.
-    || (/без (?:авторизац|регистрац)/.test(t) && !/мчс|маршрут|парк/.test(t))
+    || /без (?:авторизац|регистрац)[а-я]*(?![а-я])(?! (?:в |на |у )?(?:мчс|маршрут|парк))/.test(t)
     // «Вход», а не «входящие заявки» и не «входит».
     || (/снять|убрать|отменить/.test(t) && words(t).some((word) => /^вход(?:а|у|ом|е)?$/.test(word)));
   if (dropsLogin && t.includes('заявк')) return 'login_before_request';
   if (
     t.includes('купить ссыл') || t.includes('закупить реклам')
     // «Покупка билета по ссылке» — не покупка ссылок.
-    || /покупк[а-я]* ссыл/.test(t)
+    || /покупк[а-я]*(?: (?!по )[а-я]+){0,2} ссыл/.test(t)
     // «Бесплатный сервис» — не платный.
     || (hasWordPrefix(t, 'платн') && (t.includes('реклам') || t.includes('сервис') || t.includes('подписк')))
   ) {
@@ -221,11 +224,11 @@ function isRegulationNews(text: string): boolean {
  */
 const PROPOSAL_WORDS = new Set([
   'внедрить', 'добавить', 'подключить', 'начислять', 'начислить', 'запустить', 'ввести', 'включить',
-  'принимать', 'сделать', 'закупить', 'купить', 'предложить', 'предлагать', 'стоит', 'нужно',
+  'принимать', 'сделать', 'закупить', 'купить', 'предложить', 'предлагать',
 ]);
 
 function isProposal(body: string): boolean {
-  const first = words(norm(body.replace(/<[^>]+>/g, '').replace(/^\s*\[[^\]]*\]/, '')).trim())[0] ?? '';
+  const first = words(norm(body.replace(/<[^>]+>/g, '').replace(/^(?:\s*\[[^\]]*\])+/, '')).trim())[0] ?? '';
   return PROPOSAL_WORDS.has(first);
 }
 
@@ -238,17 +241,18 @@ export function dropInapplicableDigestLines(text: string): {
 } {
   const dropped: Array<{ line: string; reason: IntelBlockReason }> = [];
   // Продолжение пункта — строка с отступом: судится и вычёркивается вместе с ним.
+  // Идея, вписанная под новость, судится отдельно: новость МЧС остаётся.
   const items: string[][] = [];
   for (const line of text.split('\n')) {
     const last = items[items.length - 1];
-    const continues = /^\s+\S/.test(line) && !BULLET.test(line.trim());
+    const continues = /^\s+\S/.test(line) && !BULLET.test(line.trim()) && !isProposal(line);
     if (continues && last && BULLET.test(last[0]!.trim())) last.push(line);
     else items.push([line]);
   }
   const lines = items.filter((item) => {
     const trimmed = item.map((line) => line.trim()).join(' ');
-    if (!BULLET.test(trimmed)) return true;
     const body = trimmed.replace(BULLET, '');
+    if (!BULLET.test(trimmed) && !isProposal(body)) return true;
     const reason = intelRejectReason(body);
     if (!reason) return true;
     if (!isProposal(body)) {
