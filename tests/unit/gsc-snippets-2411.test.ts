@@ -30,20 +30,21 @@ describe('/routes: ответ для первой поездки', () => {
     expect(ROUTES_VOLCANO_LEAD).toMatch(/Горелый \(1828 м\)/);
     expect(ROUTES_VOLCANO_LEAD).toMatch(/Петропавловску-Камчатскому/);
     expect(ROUTES_VOLCANO_LEAD).toMatch(/июль–сентябрь/);
-    expect(ROUTES_VOLCANO_LEAD).toMatch(/Мутновскому/);
+    // Обстановка — живой строкой, дата руками не пишется (слово владельца 27.12).
+    expect(ROUTES_VOLCANO_LEAD).not.toMatch(/20\d\d года|сводке/);
     expect(ROUTES_VOLCANO_LEAD).not.toMatch(/лучш/i);
     expect(ROUTES_VOLCANO_LEAD).not.toMatch(/₽|руб/);
     expect(ROUTES_VOLCANO_MORE.href).toBe('/voshozhdeniya-na-vulkany-kamchatki');
   });
 
-  it('источники — KVERT, Visit Kamchatka и сводка «Кам 24»', () => {
+  it('источники — KVERT и Visit Kamchatka; ноябрьской сводки «Кам 24» нет', () => {
     const labels = ROUTES_VOLCANO_SOURCES.map((s) => s.label).join(' ');
     expect(labels).toMatch(/KVERT, ИВиС ДВО РАН, «Авачинский»/);
     expect(labels).toMatch(/KVERT, ИВиС ДВО РАН, «Горелый»/);
     const hrefs = ROUTES_VOLCANO_SOURCES.map((s) => s.href ?? '').join(' ');
     expect(hrefs).not.toMatch(/kvert\.febras\.net/);
     expect(hrefs).toMatch(/visitkamchatka\.ru\/activities\/voskhozhdeniya/);
-    expect(hrefs).toMatch(/kam24\.ru\/news\/main\/20261112\/134130/);
+    expect(hrefs).not.toMatch(/kam24\.ru/);
   });
 
   it('лид рисуется в серверном HTML клиента только для вкладки маршрутов', () => {

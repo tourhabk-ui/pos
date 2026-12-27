@@ -19,6 +19,8 @@ import { parsePage, routesListIndexing } from '@/lib/seo/catalog-paging';
 import { clampPage } from '@/lib/routes/catalog-return';
 import { withCardExcerpts } from '@/lib/routes/card-excerpt';
 import { listActiveParks, type ParkLite } from '@/lib/parks/list';
+import { loadAccessNow } from '@/lib/safety/access-now-load';
+import { ROUTES_VOLCANO_NOW } from '@/lib/seo/routes-volcano-lead';
 import { listLiveCategories, type CategoryLink } from '@/lib/routes/live-categories';
 import { jsonLdHtml } from '@/lib/seo/json-ld-html';
 import { catalogHref } from '@/lib/routes/url-slug';
@@ -200,6 +202,10 @@ export default async function RoutesPage({ searchParams }: PageProps) {
     return null;
   });
 
+  // Обстановка у вулканов — и на вкладке «Места»: переключатель вкладок страницу
+  // заново не просит. Отказ базы загрузчик пишет в лог сам и отдаёт пустоту.
+  const volcanoNowPromise = loadAccessNow(ROUTES_VOLCANO_NOW.map((v) => v.slug));
+
   const party = parseRoutePartyFilter(sp);
   let initial: RoutePartyCatalogResult | null = null;
   try {
@@ -221,6 +227,7 @@ export default async function RoutesPage({ searchParams }: PageProps) {
   const toursState = await toursPromise;
   const parks = await parksPromise;
   const categories = await categoriesPromise;
+  const volcanoNow = Object.fromEntries([...(await volcanoNowPromise)].map(([slug, a]) => [slug, a.own]));
 
   const initialKey = JSON.stringify({
     kind,
@@ -272,6 +279,7 @@ export default async function RoutesPage({ searchParams }: PageProps) {
           initialParty={party}
           initialParks={parks}
           initialCategories={categories}
+          volcanoNow={volcanoNow}
           toursSlot={toursState ? <ToursForQuery q={q} state={toursState} collapsed={kind === 'place' && first(sp.radius) === '' && (initial?.items?.length ?? 0) > 0} /> : null}
         />
       </Suspense>
