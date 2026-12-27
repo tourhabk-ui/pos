@@ -1,0 +1,168 @@
+/**
+ * Приоритеты Ведара для разведчиков (issue #4704).
+ *
+ * Сторож держит связку: общий блок есть, все четыре промпта его берут,
+ * идея про оплату баллами не проходит в [evo/intel], сигнал безопасности
+ * Камчатки из выпуска не вычёркивается. Регулярка по исходнику — только
+ * запрет старого имени платформы в этих промптах.
+ */
+import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import {
+  VEDAR_PROMPT_BLOCK,
+  withVedarFilter,
+  intelRejectReason,
+  dropInapplicableDigestLines,
+} from '@/lib/agents/scout-vedar-priorities';
+import { ownerDigestSystemPrompt } from '@/lib/agents/scout-digest';
+import { innovatorSystemPrompt, parseProposalsResponse } from '@/lib/agents/scout-innovator';
+import { monitorAnalystPrompt } from '@/lib/services/intelligence-monitor.service';
+import { intelBridgeSystemPrompt, parseIntelProposals, monitorFindingsToProposals } from '@/lib/agents/evo/intel-bridge';
+
+const ROOT = process.cwd();
+
+function src(rel: string): string {
+  return readFileSync(join(ROOT, rel), 'utf8');
+}
+
+describe('общий блок приоритетов', () => {
+  it('называет Ведар и текущие запреты', () => {
+    expect(VEDAR_PROMPT_BLOCK).toMatch(/vedarai\.ru/);
+    expect(VEDAR_PROMPT_BLOCK).toMatch(/Оплату Ведар пока не принимает/);
+    expect(VEDAR_PROMPT_BLOCK).toMatch(/лояльности/);
+    expect(VEDAR_PROMPT_BLOCK).toMatch(/главной страницы/);
+    expect(VEDAR_PROMPT_BLOCK).toMatch(/входа перед отправкой заявки/);
+    expect(VEDAR_PROMPT_BLOCK).toMatch(/Алиса/);
+    expect(VEDAR_PROMPT_BLOCK).toMatch(/KVERT/);
+  });
+
+  it('старый фильтр из базы не отменяет правила и не оставляет TourHab', () => {
+    const stale = 'Прямые конкуренты TourHab. Ищи новые LLM модели.';
+    const once = withVedarFilter(stale);
+    const twice = withVedarFilter(once);
+    expect(once).not.toMatch(/TourHab/);
+    expect(once).toMatch(/Ведар/);
+    expect(once).toMatch(/Оплату Ведар пока не принимает/);
+    expect(twice).toBe(once);
+  });
+});
+
+describe('промпты берут общий блок', () => {
+  it('дайджест, innovator, монитор и мост содержат приоритеты и запреты', () => {
+    for (const prompt of [
+      ownerDigestSystemPrompt(),
+      innovatorSystemPrompt(),
+      monitorAnalystPrompt('старый фильтр TourHab про новые LLM'),
+      intelBridgeSystemPrompt(),
+    ]) {
+      expect(prompt).toContain('Оплату Ведар пока не принимает');
+      expect(prompt).toMatch(/лояльности/);
+      expect(prompt).toMatch(/главной страницы/);
+      expect(prompt).toMatch(/входа перед отправкой заявки/);
+      expect(prompt).not.toMatch(/TourHab/);
+    }
+  });
+
+  it('в этих файлах TourHab не имя платформы в промпте', () => {
+    const files = [
+      'lib/agents/scout-digest.ts',
+      'lib/agents/scout-innovator.ts',
+      'lib/agents/evo/intel-bridge.ts',
+      'lib/services/intelligence-monitor.service.ts',
+    ];
+    for (const file of files) {
+      const text = src(file);
+      expect(text, file).toMatch(/scout-vedar-priorities/);
+      expect(text, file).not.toMatch(/платформы TourHab|платформы TourHab|TourHab \(Камчатка|для TourHab/);
+    }
+  });
+});
+
+describe('идея вроде #4684 не проходит в [evo/intel]', () => {
+  const loyalty = {
+    title: 'Оплата брони баллами',
+    description: 'Заложить в бронирование возможность оплаты баллами и бонусами и интеграцию с программами лояльности.',
+    suggestion: 'Добавить оплату баллами в бронирование',
+  };
+
+  it('разбор дайджеста отбрасывает оплату баллами', () => {
+    expect(parseIntelProposals(JSON.stringify([loyalty]))).toEqual([]);
+    expect(intelRejectReason(`${loyalty.title}\n${loyalty.suggestion}`)).toBe('payment_or_loyalty');
+  });
+
+  it('находка монитора с тем же действием не становится предложением', () => {
+    const out = monitorFindingsToProposals([{
+      domain: 'travel_ai',
+      urgency: 'notable',
+      summary: loyalty.description,
+      action_items: ['[высокий] — Заложить оплату баллами и бонусами'],
+    }]);
+    expect(out).toEqual([]);
+  });
+
+  it('предложение innovator про лояльность не остаётся', () => {
+    const raw = JSON.stringify([{
+      title: 'Программа лояльности',
+      why: 'Добавить оплату баллами',
+      files_to_change: ['lib/tours/offer-order.ts'],
+      implementation_steps: ['1. Добавить баллы'],
+      acceptance_criteria: ['Баллы видны'],
+      complexity: 'medium',
+      category: 'feature',
+    }]);
+    const { proposals, diag } = parseProposalsResponse(raw);
+    expect(proposals).toEqual([]);
+    expect(diag).toMatch(/отсеяно противоречий владельцу: 1/);
+  });
+});
+
+describe('безопасность Камчатки остаётся в выпуске', () => {
+  const digest = [
+    '<b>Дайджест</b>',
+    '',
+    '<b>AI & Tech</b>',
+    '- Вышел ETA-RL-27B, релиз модели на GitHub',
+    '- Kimi K3.2 Flash опубликован',
+    '- SoulPlay-27B: новый релиз',
+    '- MCP specification добавила elicitation — обновить наш MCP-сервер',
+    '',
+    '<b>Камчатка</b>',
+    '- KVERT повысил код авиационной опасности по Шивелучу',
+    '- МЧС закрыло маршрут на Авачинский перевал',
+  ].join('\n');
+
+  it('релизы моделей вычёркиваются, сигналы KVERT и МЧС остаются', () => {
+    const { text, dropped } = dropInapplicableDigestLines(digest);
+    expect(dropped.map((d) => d.reason)).toEqual([
+      'bare_model_release',
+      'bare_model_release',
+      'bare_model_release',
+    ]);
+    expect(text).toContain('KVERT повысил код');
+    expect(text).toContain('МЧС закрыло маршрут');
+    expect(text).toContain('MCP specification');
+    expect(text).not.toContain('ETA-RL');
+    expect(text).not.toContain('Kimi K3');
+    expect(text).not.toContain('SoulPlay');
+  });
+
+  it('промпт дайджеста по-прежнему требует факт Safety-слоя', () => {
+    expect(ownerDigestSystemPrompt()).toContain('Сигналы с пометкой [Safety-слой]');
+  });
+});
+
+describe('противоречия владельцу, не только оплата', () => {
+  it('главная, вход перед заявкой, реклама, крипта и Telegram-продвижение', () => {
+    expect(intelRejectReason('Переделать главную страницу vedarai.ru')).toBe('homepage');
+    expect(intelRejectReason('Снять обязательный вход перед отправкой заявки')).toBe('login_before_request');
+    expect(intelRejectReason('Закупить рекламу у площадки')).toBe('paid_promo');
+    expect(intelRejectReason('Добавить оплату криптовалютой')).toBe('payment_or_loyalty');
+    expect(intelRejectReason('Новые публикации в Telegram как продвижение')).toBe('telegram_promo');
+  });
+
+  it('бот в Telegram и карточка места не отсекаются', () => {
+    expect(intelRejectReason('Добавить в бота Кузьмич в Telegram кнопку заявки')).toBeNull();
+    expect(intelRejectReason('Добавить FAQ на карточку места, чтобы Алиса цитировала Ведар')).toBeNull();
+  });
+});
