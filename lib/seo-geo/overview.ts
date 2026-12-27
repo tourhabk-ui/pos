@@ -8,6 +8,7 @@ import { PROBE_PARAMS, probeCallSql } from '@/lib/mcp/probe-clients';
 import { crawlHits, crawlJournalDays, measurementPageUrls, priorityCrawlUrls, CRAWL_WINDOW_DAYS, topCrawled } from './crawl';
 import { splitAiAnswers } from './charts';
 import { loadDailyStats } from './daily-store';
+import { loadPublicationsSummary } from './publications';
 import { listTasks } from './store';
 import type { Block, ChartMeasurementRow, MeasurementRow, SeoGeoOverview, UtmRow } from './types';
 
@@ -66,11 +67,12 @@ const RECENT_SEARCH_ITEMS_SQL = `
    ORDER BY measured_on DESC, id DESC LIMIT 3`;
 
 export async function loadSeoGeoOverview(): Promise<SeoGeoOverview> {
-  const [tasks, measurements, chartMeasurements, utm, crawl, mcp, daily] = await Promise.all([
+  const [tasks, measurements, chartMeasurements, utm, publications, crawl, mcp, daily] = await Promise.all([
     block('очередь задач', () => listTasks({ status: 'open', limit: 500 })),
     block('журнал замеров', async () => (await pool.query<MeasurementRow>(MEASUREMENTS_SQL)).rows),
     block('графики замеров', loadChartMeasurements),
     block('переходы по UTM', async () => (await pool.query<UtmRow>(UTM_SQL)).rows),
+    loadPublicationsSummary(),
     block('обход ИИ-роботами', async () => {
       const [tasks, recent] = await Promise.all([
         pool.query<{ target_url: string }>(PRIORITY_PAGES_SQL),
@@ -92,7 +94,7 @@ export async function loadSeoGeoOverview(): Promise<SeoGeoOverview> {
     }),
     block('дневная статистика', loadDailyStats),
   ]);
-  return { tasks, measurements, chart_measurements: chartMeasurements, utm, crawl, mcp, daily };
+  return { tasks, measurements, chart_measurements: chartMeasurements, utm, publications, crawl, mcp, daily };
 }
 
 /** Сырьё одного замера; null — такого замера нет. */

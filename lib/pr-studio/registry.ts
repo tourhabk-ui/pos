@@ -115,11 +115,11 @@ async function lastAiCitation(): Promise<AiCitation | null> {
   };
 }
 
-export async function loadRegistry(now: Date = new Date()): Promise<Registry> {
+export async function loadRegistry(now: Date = new Date(), windowDays: number = UTM_WINDOW_DAYS): Promise<Registry> {
   const { day: today, end } = kamchatkaDayBounds(now);
   const [rows, utm, aiCitation] = await Promise.all([
     block('реестр публикаций', loadPublications),
-    block('переходы по UTM', () => loadUtmDays(kamchatkaDayStart(shiftDate(today, 1 - UTM_WINDOW_DAYS)), end)),
+    block('переходы по UTM', () => loadUtmDays(kamchatkaDayStart(shiftDate(today, 1 - windowDays)), end)),
     block('замер ИИ-поиска', lastAiCitation),
   ]);
   const days = utm.ok ? utm.data : [];
@@ -133,7 +133,7 @@ export async function loadRegistry(now: Date = new Date()): Promise<Registry> {
     rows: withKeys,
     utmRead: utm.ok,
     visits: [...used].map((key) => ({ key, owner: owners.get(key) ?? UNLINKED_SERIES, days: days.filter((d) => d.key === key).map(({ day, visits }) => ({ day, visits })) })),
-    utmWindowDays: UTM_WINDOW_DAYS,
+    utmWindowDays: windowDays,
     today,
     aiCitation,
   };
