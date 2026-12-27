@@ -77,7 +77,7 @@ export function MapLayersPopover({
       role="dialog"
       aria-label="Слои карты"
       data-testid="map-layers-popover"
-      className="pointer-events-auto mb-1 w-[264px] sm:w-[280px] max-w-[calc(100vw-24px)] max-h-[calc(100dvh-520px)] lg:max-h-[calc(100dvh-430px)] overflow-y-auto rounded-2xl border border-[var(--border)] bg-[var(--bg-card)] p-3.5 shadow-xl text-[var(--text-primary)]"
+      className="pointer-events-auto mb-1 w-[264px] sm:w-[280px] max-w-[calc(100vw-24px)] max-h-[max(160px,calc(100dvh-520px))] lg:max-h-[max(180px,calc(100dvh-430px))] overflow-y-auto rounded-2xl border border-[var(--border)] bg-[var(--bg-card)] p-3.5 shadow-xl text-[var(--text-primary)]"
     >
       <div className="text-[15px] font-bold leading-tight mb-2.5">Слои</div>
 
