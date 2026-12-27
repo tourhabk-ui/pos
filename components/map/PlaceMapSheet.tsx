@@ -144,9 +144,11 @@ export function PlaceMapSheet({
             placeStatus = alertMessage;
           }
           if (placeStatus) {
-            statusSource = typeof body.sourceName === 'string' && body.sourceName.trim()
-              ? body.sourceName.trim()
-              : 'МЧС / КГКУ';
+            const rawSource = typeof body.sourceName === 'string' ? body.sourceName.trim() : '';
+            // Внутренняя пометка о координате не для публичной карточки.
+            statusSource = /координата от владельца/i.test(rawSource)
+              ? null
+              : (rawSource || 'МЧС / КГКУ');
             statusUpdatedAt = typeof realtime.updatedAt === 'string' ? realtime.updatedAt : null;
           }
         }
@@ -210,7 +212,7 @@ export function PlaceMapSheet({
         data-testid="place-map-sheet"
         onTouchStart={onTouchStart}
         onTouchEnd={onTouchEnd}
-        className="fixed left-0 right-0 z-[690] mx-auto max-w-xl rounded-t-2xl overflow-y-auto max-h-[55dvh] md:max-h-[50dvh]"
+        className="fixed left-0 right-0 z-[690] mx-auto max-w-xl rounded-t-2xl overflow-y-auto max-h-[55dvh] md:max-h-[50dvh] [@media(max-height:740px)]:max-lg:max-h-[46dvh]"
         style={{
           bottom: 'var(--bottom-nav-h, 0px)',
           background: 'var(--bg-card)',
@@ -225,8 +227,8 @@ export function PlaceMapSheet({
 
         <div className="px-4 pb-4 pt-1">
           {/* Header row: type, title, photo thumb, bookmark/share/close */}
-          <div className="flex items-start justify-between gap-2 mb-2">
-            <div className="flex items-start gap-2.5 min-w-0 flex-1">
+          <div className="flex items-start justify-between gap-2 mb-2 max-lg:flex-col">
+            <div className="flex items-start gap-2.5 min-w-0 flex-1 max-lg:w-full">
               {detail?.photoUrl ? (
                 <div className="relative w-14 h-14 rounded-xl overflow-hidden shrink-0 bg-[var(--bg-hover)]">
                   <Image src={detail.photoUrl} alt={initialData.title} fill className="object-cover" sizes="56px" />
@@ -249,7 +251,7 @@ export function PlaceMapSheet({
               </div>
             </div>
 
-            <div className="flex items-center gap-1 shrink-0">
+            <div className="flex items-center gap-1 shrink-0 max-lg:self-end">
               <Link href={ownRouteUrl} aria-label="Построить маршрут" title="Построить маршрут" className="w-10 h-10 flex items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--accent)] transition-colors">
                 <Navigation className="w-4 h-4" />
               </Link>

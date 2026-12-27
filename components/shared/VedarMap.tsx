@@ -258,6 +258,12 @@ interface VedarMapProps {
   closurePoints?: MapOverlayPoint[];
   /** Слой Топ-16 МЧС поверх карты. */
   top16Points?: MapOverlayPoint[];
+  /**
+   * Только /map: за краем обзорного пакета фон цвета воды, а на схеме
+   * материк продолжается за рамкой контура, чтобы не было серых полос
+   * и прямоугольника севернее Камчатки. Полевые карты не передают.
+   */
+  overviewEdges?: boolean;
 }
 
 export interface VedarMapHandle {
@@ -682,6 +688,7 @@ export default function VedarMap({
   onSatelliteError,
   closurePoints,
   top16Points,
+  overviewEdges = false,
 }: VedarMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const onMapClickRef = useRef(onMapClick);
@@ -1328,6 +1335,14 @@ export default function VedarMap({
         if (min >= PLACE_CLUSTER_SPLIT_ZOOM) continue;
         const base = isIcons && placesFilterNowRef.current !== ON_ROUTE_FILTER ? PLACE_ICON_MIN_ZOOM : OVERVIEW_MIN_ZOOM;
         try { map.setLayerZoomRange(l.id, Math.max(base, PLACE_CLUSTER_SPLIT_ZOOM), 24); } catch { /* слоя ещё нет */ }
+        if (isDots && typeof window !== 'undefined' && window.innerWidth < 640) {
+          try {
+            map.setPaintProperty(l.id, 'circle-radius', [
+              'interpolate', ['linear'], ['zoom'],
+              OVERVIEW_MIN_ZOOM, 2.6, 7, 3.6, 8, 6.8, PLACE_ICON_MIN_ZOOM, 7.2,
+            ]);
+          } catch { /* слоя ещё нет */ }
+        }
       }
     };
     map.on('moveend', reapply);
@@ -1391,6 +1406,55 @@ export default function VedarMap({
     }
     return () => { cancelled = true; };
   }, [ready, highlightPlaceId, placesUrl, clusterDataReady]);
+
+
+  // /map, обзор z4: серые полосы по бокам — фон «не знаю» за краем пакета,
+  // а прямоугольник севернее Камчатки на схеме — замыкание материка по рамке
+  // контура. Фон красим водой, на схеме продолжаем материк за рамку, но не
+  // до серых полос (они западнее 146° и восточнее 180°).
+  useEffect(() => {
+    if (!overviewEdges) return;
+    let tries = 0;
+    let timer: number | undefined;
+    const apply = () => {
+    const map = mapRef.current;
+    if (!map || !map.getLayer('bg')) {
+      if (tries++ < 40) timer = window.setTimeout(apply, 250);
+      return;
+    }
+    const palette = vedarMapPalette(theme);
+    try { map.setPaintProperty('bg', 'background-color', palette.water); } catch { /* стиль ещё не готов */ }
+    const sourceId = 'vedar-map-mainland-continue';
+    const layerId = 'vedar-map-mainland-continue';
+    if (!map.getSource(sourceId)) {
+      map.addSource(sourceId, {
+        type: 'geojson',
+        data: {
+          type: 'FeatureCollection',
+          features: [
+            { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[[146.2, 59.6], [154.0, 59.6], [154.0, 72], [146.2, 72], [146.2, 59.6]]] } },
+            { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[[168.0, 59.6], [180.0, 59.6], [180.0, 72], [168.0, 72], [168.0, 59.6]]] } },
+            { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[[146.2, 63.5], [180.0, 63.5], [180.0, 72], [146.2, 72], [146.2, 63.5]]] } },
+          ],
+        },
+      });
+    }
+    if (!map.getLayer(layerId)) {
+      const before = map.getLayer('vedar-ocean') ? 'vedar-ocean' : undefined;
+      map.addLayer({
+        id: layerId,
+        type: 'fill',
+        source: sourceId,
+        paint: { 'fill-color': palette.landHint, 'fill-opacity': 1 },
+      }, before);
+    }
+    try {
+      map.setLayoutProperty(layerId, 'visibility', baseLayer === 'scheme' ? 'visible' : 'none');
+    } catch { /* слоя ещё нет */ }
+    };
+    apply();
+    return () => { if (timer) window.clearTimeout(timer); };
+  }, [overviewEdges, ready, theme, baseLayer]);
 
   // ── Основа карты: Схема / Рельеф / Спутник (/map v2, PR 3) ───────────────
   // Спутниковые тайлы грузятся лениво: источник создаётся ТОЛЬКО при выборе

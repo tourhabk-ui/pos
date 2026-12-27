@@ -1803,3 +1803,12 @@ body.photo-lightbox-open [data-consent-banner] {
 #map-places-index {
   scroll-margin-top: 124px;
 }
+
+/* Прямой заход на /map#map-places-index, 390 px: после загрузки карта
+   становится ниже, и заголовок списка уезжает под закреплённую шапку.
+   Запас покрывает этот сдвиг, заголовок остаётся ниже панели. */
+@media (max-width: 1023px) {
+  #map-places-index {
+    scroll-margin-top: 210px;
+  }
+}
