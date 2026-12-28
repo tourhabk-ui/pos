@@ -15,6 +15,7 @@ import RescueChat from '@/components/safety/RescueChat';
 import { geolocationOnce } from '@/lib/geo/current-position';
 import { reportClientError } from '@/lib/client-errors/report';
 import { dedupId } from '@/lib/security/random-uuid';
+import { pageBehindSos } from '@/lib/offline/page-behind-sos';
 import { SOS_SMS_LABEL, SOS_SMS_STEP, sosSmsHint, sosSmsHref } from '@/lib/safety/sos-sms';
 
 const SYSTEM_FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
@@ -226,7 +227,12 @@ export default function SosPage() {
     return () => { cancelled = true; locatorRef.current?.stop(); };
   }, []);
 
+  // Экран открылся вместо страницы, которая без сети не пришла. Сам он никуда
+  // не уходит, даже когда сеть вернулась: человек мог уже звонить.
+  const [missedPage, setMissedPage] = useState<string | null>(null);
+
   useEffect(() => {
+    setMissedPage(pageBehindSos(window.location.hash));
     setIsOnline(navigator.onLine);
     const goOnline = () => setIsOnline(true);
     const goOffline = () => setIsOnline(false);
@@ -427,8 +433,11 @@ export default function SosPage() {
         <h1 style={{ fontSize: '22px', fontWeight: 700, lineHeight: 1.2, margin: 0, fontFamily: 'var(--font-playfair), Georgia, serif', overflowWrap: 'anywhere' }}>
           Экстренная помощь
         </h1>
-        <p style={{ fontSize: '14px', color: 'var(--text-secondary)', margin: '4px 0 0', lineHeight: 1.4 }}>
-          Звонок, SMS и координаты работают без интернета
+        {/* Место под две строки: текст меняется после загрузки, а кнопка 112 сдвигаться не должна. */}
+        <p style={{ fontSize: '14px', color: 'var(--text-secondary)', margin: '4px 0 0', lineHeight: 1.4, minHeight: '2.8em' }}>
+          {!missedPage ? 'Звонок, SMS и координаты работают без интернета'
+            : isOnline ? 'Интернет появился, страницу можно открыть снова.'
+            : 'Нет интернета, страница не открылась. Звонок, SMS и координаты работают без него.'}
         </p>
       </header>
 
@@ -465,6 +474,9 @@ export default function SosPage() {
         </div>
         <div style={{ fontSize: '26px', fontWeight: 800, fontFamily: 'monospace', flexShrink: 0 }}>{PRIMARY.phone}</div>
       </a>
+
+      {/* Обычная ссылка, не next/link: без сети переход нужен документом. */}
+      {missedPage && <a href={missedPage} style={ONLINE_LINK}>Открыть страницу снова</a>}
 
       {/* Координаты — честная деградация: прогресс, причина отказа, повтор */}
       <div style={{

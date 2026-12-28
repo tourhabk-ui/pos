@@ -655,8 +655,8 @@ describe('мини-приложение /m: вариант «б» — без п�
     const sos = await sw.request('/sos', nav);
     expect(await sos!.text()).toContain('<main>sos</main>');
     const other = await sw.request('/mapx', nav);
-    // без копии — запасной экран сайта, а не /m/offline
-    expect(await other!.text()).toContain('<main>offline</main>');
+    // без копии — экран SOS сайта (28.12), а не /m/offline
+    expect(other!.headers.get('Location')).toBe('https://vedarai.ru/sos#from=%2Fmapx');
   });
 
   it('список прогрева /m: «Нет связи», SOS /m и /emergency — без ваучера, кабинетов и /m/route', () => {
