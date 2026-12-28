@@ -81,7 +81,7 @@ function loadWorker(world: World) {
       fn({
         request,
         resultingClientId: init.clientId ?? '',
-        respondWith: (v: Promise<Response>) => { void Promise.resolve(v).then((r) => { state.value = r; }); },
+        respondWith: (v: Promise<Response>) => { void Promise.resolve(v).then((r) => { state.value = r; }, () => undefined); },
         waitUntil: (p: Promise<unknown>) => { waits.push(p); },
       });
     }
@@ -101,6 +101,11 @@ function loadWorker(world: World) {
       const { state, waits } = ask(`${path}${path.includes('?') ? '&' : '?'}_rsc=1a2b`, { mode: 'cors', destination: '', headers: { RSC: '1', ...headers } });
       await settle();
       await Promise.all(waits);
+      return state;
+    },
+    image: async (path: string) => {
+      const { state } = ask(path, { mode: 'no-cors', destination: 'image' });
+      await settle();
       return state;
     },
     pageCopyAsk: (clientId: string) => {
@@ -233,6 +238,16 @@ it('каталог с фильтром в адресе открывается и
   const worker = loadWorker({ net: drop, onLine: false, stored });
   expect(await body(await worker.open('/catalog?activity=fishing'))).toContain('копия каталога');
   expect(await body(await worker.open('/routes?difficulty=easy'))).toContain('Связи нет');
+});
+
+it('снимок и значок с сохранённой страницы видны без сети; html вместо картинки не отдаётся', async () => {
+  let online = true;
+  const worker = loadWorker({ net: () => (online ? new Response('webp') : drop()), onLine: false, stored: { '/images/brand/bear-64.webp': new Response('медведь'), '/offline': html('Связи нет') } });
+  await worker.image('/images/activities/fishing.webp');
+  online = false;
+  expect(await body(await worker.image('/images/activities/fishing.webp'))).toBe('webp');
+  expect(await body(await worker.image('/images/brand/bear-64.webp'))).toBe('медведь');
+  expect((await worker.image('/images/ne-videl.webp')).value).toBeUndefined();
 });
 
 describe('запрос оборвался', () => {

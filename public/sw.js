@@ -189,6 +189,12 @@ const FIELD_URLS = [
   // Сеть на устройстве есть, а страница не пришла (28.12): «Связи нет» при
   // живом 4G — неправда, и человек принимал этот экран за страницу SOS.
   '/offline/not-loaded',
+  // Значки нижней навигации (28.12), 25 КБ вместе: она стоит на каждом экране.
+  '/images/brand/bear-64.webp',
+  '/images/brand/bear-128.webp',
+  '/images/brand/bear-192.webp',
+  '/images/nav/route-48.webp',
+  '/images/nav/route-96.webp',
 ];
 
 // ─── Фоновые закачки — не больше трёх разом (19.11) ──────────────────────────
@@ -628,7 +634,11 @@ const MAX_PHOTO_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const PHOTO_META_KEY = '/__kh-photo-meta';
 
 function isPhotoRequest(request, url) {
-  if (url.origin !== self.location.origin || !url.pathname.startsWith('/api/images/')) return false;
+  if (url.origin !== self.location.origin) return false;
+  // Снимки из папки сайта (28.12): без них сохранённый каталог открывался с
+  // пустыми рамками, а вкладка Кузьмича — без медведя.
+  if (url.pathname.startsWith('/images/')) return request.destination === 'image';
+  if (!url.pathname.startsWith('/api/images/')) return false;
   return request.destination === 'image' || /\.(?:jpe?g|png|webp)$/i.test(url.pathname);
 }
 
@@ -688,6 +698,9 @@ async function handlePhoto(request, event) {
     return response;
   } catch (err) {
     if (cached) return cached;
+    // Значки нижней навигации лежат в прекэше, а не среди снимков.
+    const shipped = await caches.match(request);
+    if (shipped) return shipped;
     throw err;
   }
 }

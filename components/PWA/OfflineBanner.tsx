@@ -28,11 +28,14 @@
  * полосы не было вовсе. Дату знает service worker (lib/offline/page-copy).
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import { WifiOff } from 'lucide-react';
 import { useSwRegistration } from '@/lib/offline/sw-status';
 import { askPageCopy, pageCopyText, type PageCopy } from '@/lib/offline/page-copy';
+
+/** Насколько полоса сдвигает шапку; без полосы переменной нет. */
+const BAR_SHIFT = '--offline-bar-shift';
 
 export function OfflineBanner() {
   const [offline, setOffline] = useState(false);
@@ -63,6 +66,22 @@ export function OfflineBanner() {
   useEffect(() => () => setCopy(null), [pathname]);
 
   const text = pageCopyText(offline, copy && copy.path === pathname ? copy.value : null, pathname);
+
+  // Шапки сайта прибиты к верху экрана — туда же, куда полоса. Высота полосы
+  // отдаётся им переменной, иначе она закрывает кнопку SOS. Вырез экрана шапка
+  // учитывает сама, поэтому из сдвига он вычтен.
+  const bar = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = bar.current;
+    if (!el) return;
+    const root = document.documentElement;
+    const write = () => root.style.setProperty(BAR_SHIFT, `calc(${el.offsetHeight}px - env(safe-area-inset-top, 0px))`);
+    write();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(write);
+    observer?.observe(el);
+    return () => { observer?.disconnect(); root.style.removeProperty(BAR_SHIFT); };
+  }, [text]);
+
   if (!text) return null;
 
   // Офлайн-контур точно не поднялся — это важнее общего «данные устареют»:
@@ -71,6 +90,7 @@ export function OfflineBanner() {
 
   return (
     <div
+      ref={bar}
       role="status"
       aria-live="polite"
       style={{

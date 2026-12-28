@@ -75,6 +75,16 @@ describe('полоса о копии', () => {
     expect(screen.queryByRole('status')).toBeNull();
   });
 
+  it('высота полосы отдана шапке: SOS под полосу не прячется; полосы нет — сдвига нет', async () => {
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true, value: 42 });
+    network(false); worker({ copy: true, savedAt: SAVED });
+    const view = await show();
+    const shift = () => document.documentElement.style.getPropertyValue('--offline-bar-shift');
+    expect(shift()).toContain('42px');
+    view.unmount();
+    expect(shift()).toBe('');
+  });
+
   it('воркера нет или ответ непонятен — копией не называем', async () => {
     Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: { controller: null } });
     expect(await askPageCopy()).toBeNull();

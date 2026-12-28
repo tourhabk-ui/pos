@@ -196,7 +196,9 @@ export function Header({ overPhoto = false, compact = false, flat = false }: Hea
       data-header-flat={flat ? '' : undefined}
       style={{
         position: 'fixed',
-        top: 0,
+        // Под полосой «Офлайн» / «сохранённая копия», а не под нею спрятана:
+        // полоса закрывала верх кнопки SOS (28.12). Высоту пишет OfflineBanner.
+        top: 'var(--offline-bar-shift, 0px)',
         left: 0,
         right: 0,
         zIndex: 50,
