@@ -28,10 +28,22 @@
  * Неподдерживаемая версия — VersionNotSupportedError (-32009), как велит
  * спецификация.
  *
- * Сторож: tests/unit/a2a-wire.test.ts.
+ * ── Третья форма: REST версии 0.3 (#4723) ─────────────────────────────────
+ *
+ * Официальные клиенты 0.3 (a2a-python, @a2a-js/sdk) по REST шлют и ждут не
+ * форму JSON-RPC, а proto-JSON из a2a.proto 0.3.0: части сообщения лежат в
+ * `content`, а не в `parts`, данные — на уровень глубже (`{data: {data: …}}`),
+ * ответ — `{ task }` с `TASK_STATE_*`. Лишнее поле `kind` роняет их разбор.
+ * Такой клиент узнаётся по `content` в запросе (`proto`); кто прислал `parts`
+ * без заголовка, получает прежнюю форму — она обещана в /openapi.json.
+ *
+ * Сторож: tests/unit/a2a-wire.test.ts, tests/unit/a2a-rest-proto.test.ts.
  */
 
 export type A2AVersion = '0.3' | '1.0';
+
+/** Форма ответа: версия протокола либо proto-JSON у REST-клиента 0.3. */
+export type A2AWire = A2AVersion | '0.3-proto';
 
 export const A2A_SUPPORTED_VERSIONS: readonly A2AVersion[] = ['1.0', '0.3'];
 
@@ -170,10 +182,22 @@ export interface A2AError {
   code: number;
   message: string;
   data?: Record<string, unknown>;
+  /** Причина кодом — только для журнала (error_code), клиенту не уходит. */
+  journalReason?: InvalidParamsReason;
 }
+
+/** Отчего params не приняты: закрытый список, без слов и значений агента. */
+export type InvalidParamsReason =
+  | 'no_params' | 'no_message' | 'no_parts' | 'too_many_parts' | 'text_too_long'
+  | 'empty_message' | 'task_finished' | 'no_task_id' | 'bad_page_size';
 
 export function a2aError(kind: A2AErrorKind, message: string, data?: Record<string, unknown>): A2AError {
   return { kind, code: A2A_ERROR[kind].code, message, ...(data ? { data } : {}) };
+}
+
+/** InvalidParams с причиной для журнала: без неё отказ приходится разгадывать (#4723). */
+export function invalidParams(code: InvalidParamsReason, message: string, data?: Record<string, unknown>): A2AError {
+  return { ...a2aError('InvalidParams', message, data), journalReason: code };
 }
 
 /**
@@ -269,32 +293,39 @@ export interface TaskRecord {
   artifacts: TaskArtifact[];
   history: OutMessage[];
   metadata: Record<string, unknown>;
+  /** Вопрос пришёл в proto-форме 0.3 (`content`): GetTask по REST отвечает ей же. */
+  proto?: true;
 }
 
 // ── Кодирование наружу ────────────────────────────────────────────────────
 
-function encodePart(p: OutPart, v: A2AVersion): Record<string, unknown> {
-  if ('text' in p) return v === '1.0' ? { text: p.text } : { kind: 'text', text: p.text };
+function encodePart(p: OutPart, v: A2AWire): Record<string, unknown> {
+  if ('text' in p) return v === '0.3' ? { kind: 'text', text: p.text } : { text: p.text };
+  // DataPart в proto 0.3 — отдельное сообщение с полем data внутри.
+  if (v === '0.3-proto') return { data: { data: p.data } };
   return v === '1.0' ? { data: p.data } : { kind: 'data', data: p.data };
 }
 
-export function encodeMessage(m: OutMessage, v: A2AVersion): Record<string, unknown> {
+export function encodeMessage(m: OutMessage, v: A2AWire): Record<string, unknown> {
   const parts = m.parts.map((p) => encodePart(p, v));
-  if (v === '1.0') {
-    return { messageId: m.messageId, role: m.role === 'user' ? 'ROLE_USER' : 'ROLE_AGENT', parts, contextId: m.contextId, taskId: m.taskId };
+  if (v !== '0.3') {
+    const list = v === '1.0' ? { parts } : { content: parts };
+    return { messageId: m.messageId, role: m.role === 'user' ? 'ROLE_USER' : 'ROLE_AGENT', ...list, contextId: m.contextId, taskId: m.taskId };
   }
   return { kind: 'message', messageId: m.messageId, role: m.role, parts, contextId: m.contextId, taskId: m.taskId };
 }
 
-export function encodeState(s: TaskState, v: A2AVersion): string {
-  return v === '1.0' ? `TASK_STATE_${s.toUpperCase().replace(/-/g, '_')}` : s;
+export function encodeState(s: TaskState, v: A2AWire): string {
+  // В proto 0.3 отмена пишется через два «L», в 1.0 — через одно.
+  if (v === '0.3-proto' && s === 'canceled') return 'TASK_STATE_CANCELLED';
+  return v !== '0.3' ? `TASK_STATE_${s.toUpperCase().replace(/-/g, '_')}` : s;
 }
 
 /**
  * Task наружу. `historyLength` — сколько последних сообщений истории отдать
- * (null — все). Для 0.3 добавляется дискриминатор `kind`.
+ * (null — все). Для 0.3 (кроме proto-формы) добавляется дискриминатор `kind`.
  */
-export function encodeTask(t: TaskRecord, v: A2AVersion, historyLength: number | null = null): Record<string, unknown> {
+export function encodeTask(t: TaskRecord, v: A2AWire, historyLength: number | null = null): Record<string, unknown> {
   const history = historyLength === null ? t.history : (historyLength <= 0 ? [] : t.history.slice(-historyLength));
   const status: Record<string, unknown> = { state: encodeState(t.state, v), timestamp: t.timestamp };
   if (t.statusMessage) status.message = encodeMessage(t.statusMessage, v);
@@ -306,13 +337,13 @@ export function encodeTask(t: TaskRecord, v: A2AVersion, historyLength: number |
     history: history.map((m) => encodeMessage(m, v)),
   };
   if (Object.keys(t.metadata).length > 0) task.metadata = t.metadata;
-  return v === '1.0' ? task : { kind: 'task', ...task };
+  return v === '0.3' ? { kind: 'task', ...task } : task;
 }
 
-/** Результат SendMessage: в 1.0 — обёртка oneof `{ task }`, в 0.3 — Task как есть. */
-export function encodeSendMessageResult(t: TaskRecord, v: A2AVersion, historyLength: number | null = null): Record<string, unknown> {
+/** Результат SendMessage: в 1.0 и proto-форме 0.3 — обёртка oneof `{ task }`, в 0.3 — Task как есть. */
+export function encodeSendMessageResult(t: TaskRecord, v: A2AWire, historyLength: number | null = null): Record<string, unknown> {
   const task = encodeTask(t, v, historyLength);
-  return v === '1.0' ? { task } : task;
+  return v === '0.3' ? task : { task };
 }
 
 // ── Чтение входящего ──────────────────────────────────────────────────────
@@ -334,7 +365,12 @@ export interface SendMessageParams {
   message: InboundMessage;
   /** `configuration.historyLength`, если клиент его назвал. */
   historyLength: number | null;
+  /** Части пришли в `content` — proto-форма 0.3. */
+  proto: boolean;
 }
+
+/** Отказ чтения: слова — агенту, код — журналу. */
+export interface ReadRefusal { ok: false; reason: string; code: InvalidParamsReason }
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -358,21 +394,32 @@ export function readPart(raw: unknown): InboundPart {
   return { kind: 'unknown' };
 }
 
+/** Part proto-формы 0.3: данные на уровень глубже — `{data: {data: {…}}}`. */
+function readProtoPart(raw: unknown): InboundPart {
+  if (isRecord(raw) && isRecord(raw.data) && isRecord(raw.data.data) && Object.keys(raw.data).length === 1) {
+    return { kind: 'data', data: raw.data.data };
+  }
+  return readPart(raw);
+}
+
 export const MAX_PARTS = 16;
 export const MAX_TEXT_CHARS = 8000;
 
-export function readSendMessageParams(params: unknown): { ok: true; params: SendMessageParams } | { ok: false; reason: string } {
-  if (!isRecord(params)) return { ok: false, reason: 'params должен быть объектом с полем message' };
+export function readSendMessageParams(params: unknown): { ok: true; params: SendMessageParams } | ReadRefusal {
+  if (!isRecord(params)) return { ok: false, code: 'no_params', reason: 'params должен быть объектом с полем message' };
   const message = params.message;
-  if (!isRecord(message)) return { ok: false, reason: 'Нужно поле message (объект Message с parts)' };
-  if (!Array.isArray(message.parts) || message.parts.length === 0) {
-    return { ok: false, reason: 'message.parts должен быть непустым массивом Part' };
+  if (!isRecord(message)) return { ok: false, code: 'no_message', reason: 'Нужно поле message (объект Message с parts)' };
+  const filled = (v: unknown): v is unknown[] => Array.isArray(v) && v.length > 0;
+  const proto = !filled(message.parts) && filled(message.content);
+  const list = proto ? message.content : message.parts;
+  if (!filled(list)) {
+    return { ok: false, code: 'no_parts', reason: 'message.parts должен быть непустым массивом Part' };
   }
-  if (message.parts.length > MAX_PARTS) return { ok: false, reason: `Не больше ${MAX_PARTS} частей в сообщении` };
-  const parts = message.parts.map(readPart);
+  if (list.length > MAX_PARTS) return { ok: false, code: 'too_many_parts', reason: `Не больше ${MAX_PARTS} частей в сообщении` };
+  const parts = list.map(proto ? readProtoPart : readPart);
   for (const p of parts) {
     if (p.kind === 'text' && p.text.length > MAX_TEXT_CHARS) {
-      return { ok: false, reason: `Текст длиннее ${MAX_TEXT_CHARS} символов` };
+      return { ok: false, code: 'text_too_long', reason: `Текст длиннее ${MAX_TEXT_CHARS} символов` };
     }
   }
   const configuration = isRecord(params.configuration) ? params.configuration : null;
@@ -388,6 +435,7 @@ export function readSendMessageParams(params: unknown): { ok: true; params: Send
         parts,
       },
       historyLength,
+      proto,
     },
   };
 }
@@ -401,23 +449,23 @@ export const LIST_TASKS_MAX_PAGE_SIZE = 100;
  * фильтры (contextId, status) список не меняют: задач, видимых анонимному
  * клиенту, нет ни в каком контексте. Имена — обеих форм (pageSize, page_size).
  */
-export function readListTasksParams(params: unknown): { ok: true; pageSize: number } | { ok: false; reason: string } {
-  if (params !== undefined && params !== null && !isRecord(params)) return { ok: false, reason: 'params ListTasks должен быть объектом' };
+export function readListTasksParams(params: unknown): { ok: true; pageSize: number } | ReadRefusal {
+  if (params !== undefined && params !== null && !isRecord(params)) return { ok: false, code: 'no_params', reason: 'params ListTasks должен быть объектом' };
   const p = isRecord(params) ? params : {};
   const rawSize = p.pageSize ?? p.page_size;
   if (rawSize === undefined || rawSize === null) return { ok: true, pageSize: LIST_TASKS_DEFAULT_PAGE_SIZE };
   const n = typeof rawSize === 'string' && /^\d+$/.test(rawSize) ? Number(rawSize) : rawSize;
   if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > LIST_TASKS_MAX_PAGE_SIZE) {
-    return { ok: false, reason: `pageSize — целое от 1 до ${LIST_TASKS_MAX_PAGE_SIZE}` };
+    return { ok: false, code: 'bad_page_size', reason: `pageSize — целое от 1 до ${LIST_TASKS_MAX_PAGE_SIZE}` };
   }
   return { ok: true, pageSize: n };
 }
 
 /** Параметры GetTask / CancelTask: `{ id }` (0.3 и 1.0), `historyLength` у GetTask. */
-export function readTaskIdParams(params: unknown): { ok: true; id: string; historyLength: number | null } | { ok: false; reason: string } {
-  if (!isRecord(params)) return { ok: false, reason: 'params должен быть объектом с полем id' };
+export function readTaskIdParams(params: unknown): { ok: true; id: string; historyLength: number | null } | ReadRefusal {
+  if (!isRecord(params)) return { ok: false, code: 'no_params', reason: 'params должен быть объектом с полем id' };
   const id = optionalString(params.id, 128);
-  if (!id) return { ok: false, reason: 'Нужно поле id — идентификатор задачи' };
+  if (!id) return { ok: false, code: 'no_task_id', reason: 'Нужно поле id — идентификатор задачи' };
   const hl = params.historyLength;
   const historyLength = typeof hl === 'number' && Number.isFinite(hl) ? Math.max(0, Math.floor(hl)) : null;
   return { ok: true, id, historyLength };

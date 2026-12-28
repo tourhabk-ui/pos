@@ -602,7 +602,7 @@ export function buildOpenApiDocument(base: string): Json {
       },
     },
     A2ASendMessageResponse: {
-      description: 'С заголовком A2A-Version: 1.0 — { task }; без заголовка или с 0.3 — Task как есть, с kind и строчными состояниями.',
+      description: 'С заголовком A2A-Version: 1.0 — { task }; без заголовка или с 0.3 — Task как есть, с kind и строчными состояниями. Клиент 0.3, приславший части в content (proto-JSON из a2a.proto 0.3.0), получает { task } в той же форме: content, TASK_STATE_*, data внутри data.',
       oneOf: [
         { type: 'object', required: ['task'], properties: { task: ref('A2ATask') } },
         ref('A2ATask'),
