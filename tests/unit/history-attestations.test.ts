@@ -256,9 +256,13 @@ describe('список для проверки', () => {
           observed_year: 2025, published_year: null, name_in_source: 'Klyuchevskoy',
           match_signals: [{ kind: 'distance', detail: 'd' }], status: 'pending', reject_reason: null, reviewed_at: null },
       ] })
+      .mockResolvedValueOnce({ rows: [{ n: 30 }] })
       .mockResolvedValueOnce({ rows: [{ status: 'pending', n: 1 }] });
     const res = await GET(new NextRequest('http://x/api/admin/history-attestations'));
-    const json = await res.json() as { data: { items: Array<{ line: string; blocker: string | null }> } };
+    const json = await res.json() as { data: { items: Array<{ line: string; blocker: string | null }>; truncated: boolean; placesTotal: number } };
+    expect(json.data.placesTotal).toBe(30);
+    expect(json.data.truncated).toBe(true);
+    expect(String(dbQuery.mock.calls[0][0])).toMatch(/GROUP BY a\.place_id[\s\S]*LIMIT 25/);
     expect(json.data.items[0].line).toContain('8 апреля 2025');
     expect(json.data.items[0].blocker).toMatch(/разного рода 1/);
   });
@@ -313,7 +317,7 @@ describe('крон хроники извержений', () => {
     const rows = buildGvpAttestations(parseGvpEruptions(GVP_ANSWER).eruptions, GVP_CONFIRMED_PAIRS, 'v').rows;
     const approvedChanged = rows[0];
     poolQuery
-      .mockResolvedValueOnce({ rows: [{ place_id: approvedChanged.place_id, locator: approvedChanged.locator, status: 'approved', original_text: '{"old":1}', signals: JSON.stringify(approvedChanged.match_signals) }] })
+      .mockResolvedValueOnce({ rows: [{ place_id: approvedChanged.place_id, locator: approvedChanged.locator, status: 'approved', original_text: '{"old":1}', signals: JSON.stringify(approvedChanged.match_signals), reviewed: true }] })
       .mockResolvedValueOnce({ rowCount: rows.length - 1 });
     const { POST } = await import('@/app/api/cron/history-gvp-eruptions/route');
     const res = await POST(cronPost('?dry_run=false'));
@@ -321,7 +325,7 @@ describe('крон хроники извержений', () => {
     expect(json.inserted).toBe(rows.length - 1);
     expect(json.changedAfterReview.map((c) => c.locator)).toEqual([approvedChanged.locator]);
     const [sql, params] = poolQuery.mock.calls[1] as [string, unknown[][]];
-    expect(sql).toMatch(/WHERE place_history_attestations\.status IN \('pending', 'unmatched'\)/);
+    expect(sql).toMatch(/WHERE place_history_attestations\.reviewed_at IS NULL/);
     expect(params[1]).not.toContain(approvedChanged.locator);
   });
 
@@ -340,6 +344,101 @@ describe('крон хроники извержений', () => {
     expect(res.status).toBe(502);
   });
 
+});
+
+describe('замечания Bugbot к #4785', () => {
+  const OLD_SECRET = process.env.CRON_SECRET;
+  afterAll(() => { process.env.CRON_SECRET = OLD_SECRET; });
+  beforeEach(() => {
+    process.env.CRON_SECRET = 'sekret';
+    poolQuery.mockReset();
+    txQuery.mockReset();
+    requireAdmin.mockReset().mockResolvedValue({ userId: '[REDACTED-PAN]', email: 'a@b', role: 'admin' });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify(GVP_ANSWER), { status: 200 })));
+  });
+  const cronPost = (qs = '?dry_run=false') =>
+    new NextRequest(`http://x/api/cron/history-gvp-eruptions${qs}`, { method: 'POST', headers: { authorization: 'Bearer sekret' } });
+  const fresh = () => buildGvpAttestations(parseGvpEruptions(GVP_ANSWER).eruptions, GVP_CONFIRMED_PAIRS, 'v').rows;
+
+  it('«не наше место» человека повторный прогон не возвращает в очередь', async () => {
+    const r = fresh()[0];
+    poolQuery
+      .mockResolvedValueOnce({ rows: [{ place_id: r.place_id, locator: r.locator, status: 'unmatched', original_text: '{"old":1}', signals: '[]', reviewed: true }] })
+      .mockResolvedValue({ rowCount: 0 });
+    const { POST } = await import('@/app/api/cron/history-gvp-eruptions/route');
+    const json = await (await POST(cronPost())).json() as { changedAfterReview: Array<{ locator: string }>; updatedPending: number };
+    expect(json.changedAfterReview.map((c) => c.locator)).toEqual([r.locator]);
+    expect(json.updatedPending).toBe(0);
+    const params = poolQuery.mock.calls[1][1] as unknown[][];
+    const written = (params[0] as string[]).map((p, i) => `${p}|${(params[1] as string[])[i]}`);
+    expect(written).not.toContain(`${r.place_id}|${r.locator}`);
+  });
+
+  it('машинное «не сопоставлено» прогон обновляет', async () => {
+    const r = fresh()[0];
+    poolQuery
+      .mockResolvedValueOnce({ rows: [{ place_id: r.place_id, locator: r.locator, status: 'unmatched', original_text: '{"old":1}', signals: '[]', reviewed: false }] })
+      .mockResolvedValue({ rowCount: 1 });
+    const { POST } = await import('@/app/api/cron/history-gvp-eruptions/route');
+    const json = await (await POST(cronPost())).json() as { updatedPending: number };
+    expect(json.updatedPending).toBe(1);
+  });
+
+  it('извержение, которого ГВП больше не отдаёт, уходит из очереди с причиной; рассмотренное — в расхождения', async () => {
+    poolQuery
+      .mockResolvedValueOnce({ rows: [
+        { place_id: KLYUCH.placeId, locator: '300260/1', status: 'pending', original_text: '{}', signals: '[]', reviewed: false },
+        { place_id: KLYUCH.placeId, locator: '300260/2', status: 'approved', original_text: '{}', signals: '[]', reviewed: true },
+        { place_id: 'not-a-pair-place', locator: '300260/3', status: 'pending', original_text: '{}', signals: '[]', reviewed: false },
+      ] })
+      .mockResolvedValue({ rowCount: 1 });
+    const { POST } = await import('@/app/api/cron/history-gvp-eruptions/route');
+    const json = await (await POST(cronPost())).json() as { withdrawn: number; changedAfterReview: Array<{ locator: string; gone?: boolean }> };
+    expect(json.withdrawn).toBe(1);
+    expect(json.changedAfterReview).toEqual([{ placeId: KLYUCH.placeId, locator: '300260/2', status: 'approved', gone: true }]);
+    const upd = poolQuery.mock.calls.find((c) => /SET status = 'rejected'/.test(String(c[0])))!;
+    expect(String(upd[0])).toMatch(/reviewed_at IS NULL/);
+    expect(upd[1]).toEqual([[KLYUCH.placeId], ['300260/1'], expect.stringContaining('нет')]);
+  });
+
+  it('пробный прогон ничего не снимает', async () => {
+    poolQuery.mockResolvedValueOnce({ rows: [
+      { place_id: KLYUCH.placeId, locator: '300260/1', status: 'pending', original_text: '{}', signals: '[]', reviewed: false },
+    ] });
+    const { POST } = await import('@/app/api/cron/history-gvp-eruptions/route');
+    const json = await (await POST(cronPost(''))).json() as { withdrawn: number };
+    expect(json.withdrawn).toBe(1);
+    expect(poolQuery).toHaveBeenCalledTimes(1);
+  });
+
+  it('решение по месту берёт все его ждущие выписки из базы, а не с экрана', async () => {
+    const two = [{ kind: 'distance', detail: 'd' }, { kind: 'name', detail: 'n' }];
+    txQuery
+      .mockResolvedValueOnce({ rows: [
+        { id: '11', status: 'pending', source_key: 'gvp-votw', match_signals: two },
+        { id: '12', status: 'pending', source_key: 'gvp-votw', match_signals: two },
+      ] })
+      .mockResolvedValueOnce({ rowCount: 2 });
+    const { POST } = await import('@/app/api/admin/history-attestations/review/route');
+    const res = await POST(post('http://x/api/admin/history-attestations/review', { placeId: KLYUCH.placeId, action: 'approve' }));
+    expect(res.status).toBe(200);
+    expect(String(txQuery.mock.calls[0][0])).toMatch(/WHERE place_id = \$1 AND status = 'pending'/);
+    expect((txQuery.mock.calls[1][1] as unknown[])[0]).toEqual([11, 12]);
+  });
+
+  it('место без ждущих выписок — 409, а не «готово»', async () => {
+    txQuery.mockResolvedValueOnce({ rows: [] });
+    const { POST } = await import('@/app/api/admin/history-attestations/review/route');
+    const res = await POST(post('http://x/api/admin/history-attestations/review', { placeId: 'x', action: 'unmatched' }));
+    expect(res.status).toBe(409);
+  });
+
+  it('нужно назвать ровно одно: выписки или место', async () => {
+    const { POST } = await import('@/app/api/admin/history-attestations/review/route');
+    expect((await POST(post('http://x/r', { action: 'approve' }))).status).toBe(400);
+    expect((await POST(post('http://x/r', { ids: [1], placeId: 'x', action: 'approve' }))).status).toBe(400);
+    expect(txQuery).not.toHaveBeenCalled();
+  });
 });
 
 describe('данные из подтверждённых пар', () => {

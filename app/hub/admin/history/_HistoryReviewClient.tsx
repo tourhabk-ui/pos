@@ -32,6 +32,7 @@ export default function HistoryReviewClient() {
   const [items, setItems] = useState<Item[]>([]);
   const [counts, setCounts] = useState<Count[]>([]);
   const [truncated, setTruncated] = useState(false);
+  const [placesTotal, setPlacesTotal] = useState(0);
   const [showAll, setShowAll] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -45,12 +46,13 @@ export default function HistoryReviewClient() {
     try {
       const res = await fetch(`/api/admin/history-attestations${showAll ? '?status=all' : ''}`);
       const json = await res.json().catch(() => null) as {
-        success?: boolean; error?: string; data?: { items: Item[]; counts: Count[]; truncated: boolean };
+        success?: boolean; error?: string; data?: { items: Item[]; counts: Count[]; truncated: boolean; placesTotal: number };
       } | null;
       if (!res.ok || !json?.success || !json.data) throw new Error(json?.error ?? `HTTP ${res.status}`);
       setItems(json.data.items);
       setCounts(json.data.counts);
       setTruncated(json.data.truncated);
+      setPlacesTotal(json.data.placesTotal);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Список не загрузился');
     } finally {
@@ -70,14 +72,23 @@ export default function HistoryReviewClient() {
     return [...map.entries()];
   }, [items]);
 
-  async function decide(key: string, ids: string[], action: 'approve' | 'reject' | 'unmatched', reason?: string) {
+  /**
+   * Решение по выпискам: по номерам или по месту целиком. Место решается на
+   * сервере по всем его ждущим выпискам, а не по тем, что видны на экране.
+   */
+  async function decide(
+    key: string,
+    target: { ids: string[] } | { placeId: string },
+    action: 'approve' | 'reject' | 'unmatched',
+    reason?: string,
+  ) {
     setActing(key);
     setError('');
     setProblems([]);
     try {
       const res = await fetch('/api/admin/history-attestations/review', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ids, action, reason }),
+        body: JSON.stringify({ ...target, action, reason }),
       });
       const json = await res.json().catch(() => null) as { success?: boolean; error?: string; problems?: Problem[] } | null;
       if (!res.ok || !json?.success) {
@@ -124,7 +135,9 @@ export default function HistoryReviewClient() {
           </div>
         )}
         {truncated && (
-          <p className="text-sm text-[var(--warning)]">Показаны первые 500 выписок. Решите их, и список подгрузит следующие.</p>
+          <p className="text-sm text-[var(--warning)]">
+            Показаны первые 25 мест из {placesTotal}, каждое со всеми выписками. Решите их, и список подгрузит следующие.
+          </p>
         )}
 
         {loading ? (
@@ -134,8 +147,8 @@ export default function HistoryReviewClient() {
         ) : (
           <div className="space-y-8">
             {groups.map(([placeId, list]) => {
-              const approvable = list.filter((it) => it.status === 'pending' && !it.blocker).map((it) => it.id);
-              const pending = list.filter((it) => it.status === 'pending').map((it) => it.id);
+              const pendingRows = list.filter((it) => it.status === 'pending');
+              const blocked = pendingRows.filter((it) => it.blocker).length;
               const reason = reasons[placeId] ?? '';
               return (
                 <section key={placeId} className="ds-card p-4 space-y-4">
@@ -152,18 +165,19 @@ export default function HistoryReviewClient() {
                       ))}
                     </ul>
                   </div>
-                  {pending.length > 0 && (
+                  {pendingRows.length > 0 && (
                     <div className="flex flex-wrap items-center gap-2">
                       <button
-                        type="button" disabled={acting !== null || approvable.length === 0}
-                        onClick={() => decide(placeId, approvable, 'approve')}
+                        type="button" disabled={acting !== null || blocked > 0}
+                        onClick={() => decide(placeId, { placeId }, 'approve')}
                         className="ds-btn ds-btn-primary inline-flex items-center gap-1"
+                        title={blocked > 0 ? `${blocked} выписок одобрить нельзя — причина у каждой` : undefined}
                       >
-                        <Check className="w-4 h-4" /> Одобрить все, что можно ({approvable.length})
+                        <Check className="w-4 h-4" /> Одобрить все ждущие ({pendingRows.length})
                       </button>
                       <button
                         type="button" disabled={acting !== null}
-                        onClick={() => decide(placeId, pending, 'unmatched')}
+                        onClick={() => decide(placeId, { placeId }, 'unmatched')}
                         className="ds-btn ds-btn-secondary"
                       >
                         Не наше место
@@ -176,7 +190,7 @@ export default function HistoryReviewClient() {
                       />
                       <button
                         type="button" disabled={acting !== null || reason.trim().length === 0}
-                        onClick={() => decide(placeId, pending, 'reject', reason.trim())}
+                        onClick={() => decide(placeId, { placeId }, 'reject', reason.trim())}
                         className="ds-btn ds-btn-danger inline-flex items-center gap-1"
                       >
                         <X className="w-4 h-4" /> Отклонить все
@@ -204,14 +218,14 @@ export default function HistoryReviewClient() {
                           <div className="flex gap-2">
                             <button
                               type="button" disabled={acting !== null || it.blocker !== null}
-                              onClick={() => decide(it.id, [it.id], 'approve')}
+                              onClick={() => decide(it.id, { ids: [it.id] }, 'approve')}
                               className="ds-btn ds-btn-secondary inline-flex items-center gap-1"
                             >
                               <Check className="w-4 h-4" /> Одобрить
                             </button>
                             <button
                               type="button" disabled={acting !== null || reason.trim().length === 0}
-                              onClick={() => decide(it.id, [it.id], 'reject', reason.trim())}
+                              onClick={() => decide(it.id, { ids: [it.id] }, 'reject', reason.trim())}
                               className="ds-btn ds-btn-danger inline-flex items-center gap-1"
                             >
                               <X className="w-4 h-4" /> Отклонить
