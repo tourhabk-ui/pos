@@ -296,18 +296,19 @@ export default async function CatalogPage(props: { searchParams?: Promise<RawSea
           запросе; «туров всего» — тот же total, что у списка и FAQ. */}
       {/* Длинный вводный SEO-текст — только на первой странице, на ?page=2..4 не дублируется (Сыщик 13.12). */}
       {page === 1 && guideRes.status === 'fulfilled' && (
-      <section aria-label="Какие туры выбрать на Камчатке" className={`${pageContainer('reading')} pb-8`}>
+      <section aria-label="Какие туры выбрать на Камчатке" className={`${pageContainer('showcase')} pb-8`}>
         <LandingContent
           landing={landingWithLiveText(guideRes.value.landing, liveRes.status === 'fulfilled' ? liveRes.value : null, { total: initial?.total ?? null })}
           tours={null}
           showH1={false}
           withJsonLd={false}
+          wide
         />
       </section>
       )}
       <section aria-labelledby="catalog-faq" className="mx-auto w-full max-w-[1920px] px-4 sm:px-6 xl:px-8 2xl:px-10 pb-6">
         <h2 id="catalog-faq" className="ds-h2 mb-3">Частые вопросы о турах на Камчатку</h2>
-        <dl className="max-w-3xl space-y-3">
+        <dl className="grid gap-3 max-w-3xl lg:max-w-none lg:grid-cols-3 lg:gap-6">
           {faq.map((f) => (
             <div key={f.question}>
               <dt className="font-medium text-[var(--text-primary)]">{f.question}</dt>

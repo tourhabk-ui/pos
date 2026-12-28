@@ -15,6 +15,7 @@ import { JsonLd } from '@/components/seo/JsonLd';
 import { LandingBody, SOURCES_RE, isLeadBlock } from '@/components/landings/LandingBody';
 import { LandingFigureView } from '@/components/landings/LandingMedia';
 import { CompactAfter, CompactBefore, CompactToc } from '@/components/landings/CompactLandingBody';
+import { WideLanding } from '@/components/landings/WideLanding';
 import { liftSafety } from '@/lib/landings/compact';
 import { formatRecordDate, recordDateIso } from '@/lib/seo/record-modified';
 import { latestSnapshotIso } from '@/lib/seo/live-page-jsonld';
@@ -257,7 +258,7 @@ export function ToursBelowLine({ count }: { count: number }) {
   );
 }
 
-export function LandingContent({ landing, tours, showH1 = true, beforeLead, afterLead, middle, withJsonLd = true, kuzmich = false, liveModifiedAt, factsCheckedAt, liveData }: {
+export function LandingContent({ landing, tours, showH1 = true, beforeLead, afterLead, middle, withJsonLd = true, kuzmich = false, wide = false, liveModifiedAt, factsCheckedAt, liveData }: {
   landing: Landing;
   tours: LandingBlockTour[] | null;
   /** H1 страницы — у своей страницы посадочной; у апгрейда H1 рисует страница. */
@@ -272,6 +273,8 @@ export function LandingContent({ landing, tours, showH1 = true, beforeLead, afte
   withJsonLd?: boolean;
   /** Блок «Спросите Кузьмича» перед источниками (у своей страницы посадочной). */
   kuzmich?: boolean;
+  /** На компьютере — во всю ширину: «Коротко» и оглавление слева, разделы карточками (низ /catalog). */
+  wide?: boolean;
   /** Живая дата обновления (например, последний опрос KVERT) для dateModified и видимой строки свежести. */
   liveModifiedAt?: string | null;
   /** День ручной сверки фактов, если он позже даты текста; видимая строка — только по нему. */
@@ -332,37 +335,50 @@ export function LandingContent({ landing, tours, showH1 = true, beforeLead, afte
   const hasSources = after.some((b) => b.t === 'h2' && SOURCES_RE.test(b.text));
   const callouts = design.callouts ?? [];
   const figures = design.figures ?? [];
+  // Разметка, H1 и строка свежести — одни на обычную и широкую раскладку.
+  const head = (() => {
+    const effectiveLive = liveModifiedAt
+      ? (latestSnapshotIso(recordDateIso(liveModifiedAt), recordDateIso(landing.dateModified ?? landing.date)) ?? landing.dateModified ?? landing.date)
+      : null;
+    // «Факты проверены» — только день ручной сверки. Свежая погода или сводка
+    // МЧС текст страницы не сверяют: у них своя подпись рядом (§0).
+    const shownDate = factsCheckedAt ?? landing.date;
+    const liveShown = liveData ? formatRecordDate(liveData.at) : null;
+    return (
+      <>
+        {withJsonLd && <JsonLd data={landingJsonLd(effectiveLive ? { ...landing, dateModified: effectiveLive } : landing)} />}
+        {showH1 && (
+          <h1 className="font-playfair text-3xl sm:text-4xl font-bold" style={{ color: 'var(--text-primary)' }}>{landing.h1}</h1>
+        )}
+        {formatRecordDate(shownDate) && (
+          <p className="text-xs text-[var(--text-muted)]" data-record-modified="">
+            Редакция Ведар · факты проверены{' '}
+            <time dateTime={recordDateIso(shownDate) ?? undefined}>{formatRecordDate(shownDate)}</time>
+            {liveData && liveShown && (
+              <span data-live-updated="">
+                {' '}· {liveData.label}{' '}
+                <time dateTime={recordDateIso(liveData.at) ?? undefined}>{liveShown}</time>
+              </span>
+            )}
+          </p>
+        )}
+      </>
+    );
+  })();
+  // Широкая раскладка — только у текста без своих вставок: блок туров и живые
+  // блоки страницы стоят в колонке чтения, им место между разделами.
+  if (wide && !showTours && !middle && !design.compact && !kuzmich) {
+    return (
+      <WideLanding
+        slug={landing.slug} head={head} beforeLead={beforeLead} afterLead={afterLead} toc={toc}
+        blocks={[...before, ...after]} ids={ids} callouts={callouts} figures={figures} openQa={firstQa}
+        related={<>{isMonthLanding(landing) && <MonthsNav current={landing.path} />}<RelatedLandings landing={landing} /></>}
+      />
+    );
+  }
   return (
     <article className="landing-article space-y-6" data-landing={landing.slug} {...(design.compact ? { 'data-compact': '' } : {})}>
-      {(() => {
-        const effectiveLive = liveModifiedAt
-          ? (latestSnapshotIso(recordDateIso(liveModifiedAt), recordDateIso(landing.dateModified ?? landing.date)) ?? landing.dateModified ?? landing.date)
-          : null;
-        // «Факты проверены» — только день ручной сверки. Свежая погода или сводка
-        // МЧС текст страницы не сверяют: у них своя подпись рядом (§0).
-        const shownDate = factsCheckedAt ?? landing.date;
-        const liveShown = liveData ? formatRecordDate(liveData.at) : null;
-        return (
-          <>
-            {withJsonLd && <JsonLd data={landingJsonLd(effectiveLive ? { ...landing, dateModified: effectiveLive } : landing)} />}
-            {showH1 && (
-              <h1 className="font-playfair text-3xl sm:text-4xl font-bold" style={{ color: 'var(--text-primary)' }}>{landing.h1}</h1>
-            )}
-            {formatRecordDate(shownDate) && (
-              <p className="text-xs text-[var(--text-muted)]" data-record-modified="">
-                Редакция Ведар · факты проверены{' '}
-                <time dateTime={recordDateIso(shownDate) ?? undefined}>{formatRecordDate(shownDate)}</time>
-                {liveData && liveShown && (
-                  <span data-live-updated="">
-                    {' '}· {liveData.label}{' '}
-                    <time dateTime={recordDateIso(liveData.at) ?? undefined}>{liveShown}</time>
-                  </span>
-                )}
-              </p>
-            )}
-          </>
-        );
-      })()}
+      {head}
       {beforeLead}
       {design.compact
         ? <CompactBefore blocks={before} ids={ids} callouts={callouts} figures={figures} openQa={firstQa} toc={toc} />
