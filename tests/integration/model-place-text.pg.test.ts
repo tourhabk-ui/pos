@@ -22,7 +22,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createTestDatabase, dropTestDatabase } from '../helpers/pg-schema';
-import { PASSPORT_DESCRIPTION_SQL } from '@/lib/import/passport-fields';
+import { PASSPORT_DESCRIPTION_SQL, PASSPORT_NEEDS_IMPORT_SQL } from '@/lib/import/passport-fields';
 import { descriptionWrittenByModel } from '@/lib/places/description-by-model';
 
 const PG_URL = process.env.KERNEL_PG_TEST_URL ?? '';
@@ -349,9 +349,13 @@ withPg('модель не пишет тексты мест (слово влад�
       ];
       for (const [i, [was, withdrawn, expected]] of cases.entries()) {
         const id = await route(`pdf-${i}`, `Импорт ${i}`, was, { withdrawn });
+        await pool.query(`UPDATE kamchatka_routes SET distance_km = 5, elevation_gain_m = 100, hazards = ARRAY['медведи'] WHERE id::text = $1`, [id]);
+        const queued = async () => (await pool.query(`SELECT 1 FROM kamchatka_routes WHERE id::text = $1 AND ${PASSPORT_NEEDS_IMPORT_SQL}`, [id])).rowCount;
+        expect(await queued(), `в очереди только тот, кому описание запишется: ${i}`).toBe(expected === 'из PDF' ? 1 : 0);
         await pool.query(`UPDATE kamchatka_routes SET description = ${PASSPORT_DESCRIPTION_SQL} WHERE id::text = $1`, [id, 'из PDF']);
         const r = await pool.query(`SELECT description FROM kamchatka_routes WHERE id::text = $1`, [id]);
         expect(r.rows[0].description, `случай ${i}`).toBe(expected);
+        expect(await queued(), `после импорта очередь пуста: ${i}`).toBe(0);
       }
     });
 

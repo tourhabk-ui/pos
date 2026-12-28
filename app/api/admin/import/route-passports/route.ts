@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/auth/middleware';
 import { pool } from '@/lib/db-pool';
-import { PASSPORT_DESCRIPTION_SQL } from '@/lib/import/passport-fields';
+import { PASSPORT_DESCRIPTION_SQL, PASSPORT_NEEDS_IMPORT_SQL } from '@/lib/import/passport-fields';
 import { callGeminiPDF } from '@/lib/ai/providers';
 import { isDailyBudgetStopped } from '@/lib/ai/daily-spend-gate';
 import { fetchViaBrightData } from '@/lib/scraping/brightdata';
@@ -123,12 +123,7 @@ export async function POST(req: NextRequest) {
     `SELECT id, COALESCE(ark_id, id)::text AS view_id, title, source_url, slug
      FROM kamchatka_routes
      WHERE source_url LIKE '%route_passports%'
-       AND (
-         distance_km IS NULL
-         OR elevation_gain_m IS NULL
-         OR (description IS NULL OR LENGTH(description) < 150)
-         OR hazards IS NULL
-       )
+       AND ${PASSPORT_NEEDS_IMPORT_SQL}
      ORDER BY id
      LIMIT $1 OFFSET $2`,
     [batch, offset],
@@ -278,8 +273,7 @@ export async function GET(req: NextRequest) {
        COUNT(*) FILTER (WHERE source_url LIKE '%route_passports%')::text                  AS has_pdf,
        COUNT(*) FILTER (
          WHERE source_url LIKE '%route_passports%'
-           AND (distance_km IS NULL OR elevation_gain_m IS NULL
-                OR description IS NULL OR LENGTH(description) < 150)
+           AND ${PASSPORT_NEEDS_IMPORT_SQL}
        )::text                                                                             AS needs_extraction,
        COUNT(*) FILTER (WHERE description IS NOT NULL AND LENGTH(description) >= 150)::text AS has_description,
        COUNT(*) FILTER (WHERE distance_km IS NOT NULL)::text                              AS has_distance,

@@ -50,6 +50,18 @@ export interface PassportFields {
 }
 
 /**
+ * «Описания нет и не было» — одно условие на отбор маршрутов в очередь и на
+ * запись. Разойдись они, маршрут, которому описание не пишется, стоял бы в
+ * очереди вечно, и каждый прогон заново платил бы модели за тот же PDF.
+ */
+export const PASSPORT_DESCRIPTION_MISSING_SQL =
+  `(btrim(COALESCE(description, '')) = '' AND description_withdrawn IS NULL)`;
+
+/** Маршрут ждёт импорта из PDF: не хватает хотя бы одного поля, которое импорт заполнит. */
+export const PASSPORT_NEEDS_IMPORT_SQL =
+  `(distance_km IS NULL OR elevation_gain_m IS NULL OR hazards IS NULL OR ${PASSPORT_DESCRIPTION_MISSING_SQL})`;
+
+/**
  * Описание из PDF ложится только туда, где текста нет и не было.
  *
  * До 28.12 оба импортёра писали `COALESCE(NULLIF($2, ''), description)`: ответ
@@ -59,7 +71,7 @@ export interface PassportFields {
  * источнику. `$2` — описание из ответа модели, как в обоих запросах.
  */
 export const PASSPORT_DESCRIPTION_SQL = `CASE
-           WHEN btrim(COALESCE(description, '')) = '' AND description_withdrawn IS NULL
+           WHEN ${PASSPORT_DESCRIPTION_MISSING_SQL}
            THEN NULLIF($2::text, '') ELSE description END`;
 
 const DIFFICULTY = new Set(['easy', 'medium', 'hard', 'expert']);
