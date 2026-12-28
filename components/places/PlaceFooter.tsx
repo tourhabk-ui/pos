@@ -33,7 +33,7 @@ export default function PlaceFooter({ sourceUrl, sourceName, updatedAt }: Props)
 
   return (
     <footer className="pb-12 space-y-3 text-xs text-[var(--text-muted)]">
-      <div className="border-t border-[var(--border)] pt-4 space-y-2">
+      <div className="flex flex-col items-start gap-2 border-t border-[var(--border)] pt-4">
         {externalSource ? (
           <p>Источник: {EXTERNAL_SOURCE_NAME}</p>
         ) : sourceUrl && (
