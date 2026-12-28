@@ -85,8 +85,8 @@ export default async function FishDetailPage({ params }: Props) {
   if (!species) notFound();
 
   const isCompactHero = Boolean(species.factChips?.length);
-  // Сезон тура совпал с сезоном вида или тур сам называет эту рыбу; видно три.
-  const tours = fishingToursForSpecies(await getFishingTours(ALL_FISHING_TOURS), species).slice(0, FISH_PAGE_TOURS);
+  // Сезон тура совпал с сезоном вида или тур сам называет эту рыбу.
+  const tours = fishingToursForSpecies(await getFishingTours(ALL_FISHING_TOURS), species).slice(0, species.toursShown ?? FISH_PAGE_TOURS);
 
   const search = fishSearchMeta(id);
   const h1Text = species.h1 ?? species.name;
