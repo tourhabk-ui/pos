@@ -241,13 +241,7 @@ function PhoneIcon() {
   );
 }
 
-export function FlightBoardView({ board, metar, now: nowProp, toursHref }: {
-  board: PkcBoard;
-  metar?: MetarRead;
-  now?: Date;
-  /** Якорь блока туров под табло; нет туров — нет и ссылки. */
-  toursHref?: string;
-}) {
+export function FlightBoardView({ board, metar, now: nowProp }: { board: PkcBoard; metar?: MetarRead; now?: Date }) {
   const now = nowProp ?? new Date();
   const stamp = kamchatkaStamp(board.fetchedAt);
   const loaded = [board.departures, board.arrivals].filter((r): r is Extract<BoardRead, { kind: 'ok' }> => r.kind === 'ok');
@@ -435,11 +429,6 @@ export function FlightBoardView({ board, metar, now: nowProp, toursHref }: {
         <p className="next-step">
           <Link href="/transfers">Трансфер из аэропорта →</Link>
         </p>
-        {toursHref && (
-          <p className="next-step" data-flights-tours-line="">
-            <a href={toursHref}>Туры с ближайшими датами ↓</a>
-          </p>
-        )}
 
         <section className="info" aria-label="Источник и справочная">
           <p>
