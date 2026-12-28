@@ -109,7 +109,7 @@
     "lucide-react": "^1.94.0",
     "maplibre-gl": "^6.22.0",
     "next": "^15.5.31",
-    "nodemailer": "^10.6.7",
+    "nodemailer": "^11.1.0",
     "pdf-parse": "^2.4.5",
     "pdfkit": "^0.21.0",
     "pg": "^8.23.1",
