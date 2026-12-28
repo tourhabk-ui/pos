@@ -2,7 +2,7 @@
  * Числа, сезоны и обстановка в статьях — на сегодня, а не «по страницам туров
  * на 20.11.2026» (владелец 28.12: «исправь старые даты и в остальных статьях»).
  */
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { cleanup, render } from '@testing-library/react';
 
@@ -15,6 +15,14 @@ vi.mock('@/lib/landings/tours', async (orig) => ({
 }));
 vi.mock('@/components/layout/Header', () => ({ Header: () => null }));
 
+vi.mock('@/lib/seo/query-landings-data', async (orig) => ({
+  ...(await orig<typeof import('@/lib/seo/query-landings-data')>()),
+  loadLandingPage: async () => ({ tours: [], openYears: null }),
+}));
+vi.mock('@/lib/seo/query-landings-parks', () => ({ loadLandingParks: async () => [] }));
+vi.mock('@/components/seo/QueryLanding', () => ({ QueryLandingView: ({ guide }: { guide: React.ReactNode }) => <main>{guide}</main> }));
+
+import FishingPage from '@/app/rybalka-na-kamchatke-tury/page';
 import { LandingPage } from '@/components/landings/LandingPage';
 import { filledLanding } from '@/lib/landings/filled';
 import { LANDINGS, landingByPath, landingBySlug } from '@/lib/landings/landings';
@@ -102,9 +110,26 @@ describe('статьи', () => {
     }
   });
 
+  it('гид на странице рыболовных туров: сезоны из каталога, сырых меток нет', async () => {
+    publicTours.mockResolvedValue(ROWS);
+    const { container } = render(await FishingPage());
+    expect(container.textContent).toContain('20 февраля — 18 апреля');
+    expect(container.innerHTML).not.toContain('{{');
+  });
+
+  it('текст посадочной выводят только страницы, которые его заполняют', () => {
+    // Новая страница с LandingContent заполняет метки (filledLanding) и называется здесь.
+    const files = ['app', 'components'].flatMap((d) => (readdirSync(d, { recursive: true }) as string[]).map((f) => `${d}/${f}`))
+      .filter((f) => f.endsWith('.tsx') && readFileSync(f, 'utf-8').includes('<LandingContent')).sort();
+    expect(files).toEqual([
+      'app/catalog/(list)/page.tsx', 'app/places/[id]/page.tsx', 'app/plans/[slug]/page.tsx',
+      'app/rybalka-na-kamchatke-tury/page.tsx', 'components/landings/LandingPage.tsx',
+    ]);
+  });
+
   it('сезон тура словами не вписан: его несёт метка карточки', () => {
     const MONTH = '(января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)';
-    const HAND = new RegExp(`сезон(ом)?( —)?( с)? \\d{1,2} ${MONTH}|(в каталоге|(^|[^а-яё])(тур|выезд)[а-я]*)[^.|{\\n]{0,90} (с|до|по) \\d{1,2}([–-]\\d{1,2})? ${MONTH}`, 'i');
+    const HAND = new RegExp(`сезон(ом)?( —)?( с)? \\d{1,2} ${MONTH}|(в каталоге|(^|[^а-яё])(тур|выезд|восхожден|прогулк)[а-я]*)[^.|{\\n]{0,90} (с|до|по) \\d{1,2}([–-]\\d{1,2})? ${MONTH}`, 'i');
     for (const l of LANDINGS) {
       const hits = `${l.before}\n${l.after}`.split('\n').filter((p) => !/^\d+\. .*https?:/.test(p)).flatMap((p) => p.match(HAND)?.[0] ?? []);
       expect(hits, l.slug).toEqual([]);

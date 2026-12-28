@@ -88,8 +88,8 @@ describe('lastmod = dateModified страницы (Сыщик 21.11)', () => {
       const e = entries.find((x) => x.url === `https://vedarai.ru${u}`);
       return e ? new Date(e.lastModified!).toISOString().slice(0, 10) : null;
     };
-    expect(day('/dolina-gejzerov-ekskursiya')).toBe(landingByPath('/dolina-gejzerov-ekskursiya')!.date);
-    expect(day('/places/paratunskaya-zona-otdyha')).toBe(landingByPath('/places/paratunskaya-zona-otdyha')!.date);
+    expect(day('/dolina-gejzerov-ekskursiya')).toBe((landingByPath('/dolina-gejzerov-ekskursiya')!.dateModified ?? landingByPath('/dolina-gejzerov-ekskursiya')!.date));
+    expect(day('/places/paratunskaya-zona-otdyha')).toBe((landingByPath('/places/paratunskaya-zona-otdyha')!.dateModified ?? landingByPath('/places/paratunskaya-zona-otdyha')!.date));
     expect(day('/fish')).toBe(FISH_PAGE_DATE);
   });
 });

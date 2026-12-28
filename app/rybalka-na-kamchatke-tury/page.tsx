@@ -12,6 +12,7 @@ import { landingSummary } from '@/lib/seo/query-landing-view';
 import { loadLandingParks } from '@/lib/seo/query-landings-parks';
 import { LandingContent } from '@/components/landings/LandingContent';
 import { landingBySlug } from '@/lib/landings/landings';
+import { filledLanding } from '@/lib/landings/filled';
 import { JsonLd } from '@/components/seo/JsonLd';
 import { articleJsonLd } from '@/lib/articles/article-jsonld';
 
@@ -29,16 +30,17 @@ export async function generateMetadata() {
 }
 
 export default async function Page() {
-  const [{ tours, openYears }, parks] = await Promise.all([
+  const [{ tours, openYears }, parks, guide] = await Promise.all([
     loadLandingPage(LANDING),
     loadLandingParks(LANDING.topic),
+    filledLanding(GUIDE),
   ]);
   const url = `${SITE}${LANDING.path}`;
   return (
     <>
       {/* Гид над витриной — длинный текст: Article (повторный аудит Сыщика 21.11).
           FAQPage остаётся одна — у витрины, поэтому здесь faq пустой. */}
-      <JsonLd data={articleJsonLd({ url, site: SITE, headline: LANDING.h1, description: GUIDE.description, datePublished: GUIDE.date, dateModified: GUIDE.date, faq: [] })} />
+      <JsonLd data={articleJsonLd({ url, site: SITE, headline: LANDING.h1, description: GUIDE.description, datePublished: GUIDE.date, dateModified: GUIDE.dateModified ?? GUIDE.date, faq: [] })} />
       <JsonLd data={{
         '@context': 'https://schema.org',
         '@type': 'BreadcrumbList',
@@ -49,7 +51,7 @@ export default async function Page() {
       }} />
       <Header />
       <QueryLandingView landing={LANDING} tours={tours} parks={parks} summary={landingSummary(tours, openYears)}
-        guide={<LandingContent landing={GUIDE} tours={null} showH1={false} withJsonLd={false} />}
+        guide={<LandingContent landing={guide.landing} tours={null} showH1={false} withJsonLd={false} />}
       />
     </>
   );
