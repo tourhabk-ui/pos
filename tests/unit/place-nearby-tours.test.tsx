@@ -55,6 +55,15 @@ describe('место без своих туров', () => {
     expect(rest.map((t: NearbyPlaceTour) => t.offer.id)).toEqual(['lyuboj', 'leto']);
   });
 
+  it('до бухты километров нет, и при равенстве она после мест с расстоянием (28.12)', async () => {
+    const tours = await load([nearRow('buhta', 2, { place_is_water: true }), nearRow('bereg', 9, { place_is_water: false })]);
+    expect(tours.map((t: NearbyPlaceTour) => [t.offer.id, t.km])).toEqual([['bereg', 9], ['buhta', null]]);
+    const h = renderToStaticMarkup(<PlaceNoTours nearby={tours} />);
+    expect(h).toContain('К месту «Место buhta»<');
+    expect(h).toContain('К месту «Место bereg», 9\u00a0км по прямой');
+    expect(h).not.toContain('null');
+  });
+
   it('рядом пусто — одна строка и каталог; чужих и выдуманных туров нет', () => {
     const h = renderToStaticMarkup(<PlaceNoTours nearby={[]} />);
     expect(h).toContain('К этому месту туров на Ведаре пока нет.');

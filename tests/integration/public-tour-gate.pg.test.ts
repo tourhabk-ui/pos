@@ -1748,6 +1748,25 @@ withPg('витрина туров: снятый тур не в плане и н�
       const self = await pool.query<{ ark_id: string }>(`SELECT ark_id::text FROM places WHERE id = 'tp-place-vis'`);
       expect(await near(56.1, 161.1, self.rows[0].ark_id)).toEqual([]);
       for (const [lat, lng] of [[57.05, 162.0], [59.21, 164.2], [59.41, 164.4], [59.61, 164.6]]) expect(await near(lat, lng), String(lat)).toEqual([]);
+      // Остановка программы (28.12): однодневный тур идёт, многодневный — нет; к главному месту многодневный идёт. До бухты километров нет.
+      await pool.query(`INSERT INTO operator_tour_places (tour_id, place_id, reason) VALUES ($1, 'tp-place-vis', 'сцена')`, [tour['tp-preset']]);
+      try {
+        const titles = async () => (await near(56.2, 161.1)).map((t) => t[0]);
+        const multi = (slug: string, type: string | null, days: number | null) =>
+          pool.query('UPDATE operator_tours SET duration_type = $2, multi_day_count = $3 WHERE id = $1', [tour[slug], type, days]);
+        expect(await titles()).toEqual(['TP тур tp-both', 'TP тур tp-preset', 'TP тур tp-vis']);
+        await multi('tp-preset', 'multi_day', null);
+        expect(await titles()).toEqual(['TP тур tp-both', 'TP тур tp-vis']);
+        await multi('tp-preset', null, 8);
+        await multi('tp-vis', 'multi_day', 8);
+        expect(await titles()).toEqual(['TP тур tp-both', 'TP тур tp-vis']);
+        await pool.query(`UPDATE places SET location_type = 'bay' WHERE id = 'tp-place-vis'`);
+        expect((await near(56.2, 161.1)).map((t) => t[2])).toEqual([null, null]);
+      } finally {
+        await pool.query(`DELETE FROM operator_tour_places WHERE reason = 'сцена'`);
+        await pool.query(`UPDATE operator_tours SET duration_type = NULL, multi_day_count = NULL WHERE id = ANY($1::bigint[])`, [[tour['tp-preset'], tour['tp-vis']]]);
+        await pool.query(`UPDATE places SET location_type = 'volcano' WHERE id = 'tp-place-vis'`);
+      }
     });
 
     // Ловушка MCP 29.10, filter-coverage: фильтр get_tours ищет в полях тура

@@ -70,6 +70,6 @@ export function nearbyTopicTour(t: NearbyPlaceTour): TopicTour {
       cardDuration({ duration_type: o.durationType, multi_day_count: o.multiDayCount, duration_hours: o.durationHours }),
       when({ season_start: season?.start ?? null, season_end: season?.end ?? null, next_open_date: o.nearestFreeDate }),
     ],
-    where: `К месту «${t.placeName}», ${t.km < 1 ? 'меньше километра' : `${t.km}\u00a0км`} по прямой`,
+    where: `К месту «${t.placeName}»${t.km === null ? '' : `, ${t.km < 1 ? 'меньше километра' : `${t.km}\u00a0км`} по прямой`}`,
   };
 }
