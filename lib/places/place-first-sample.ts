@@ -40,12 +40,9 @@ export const AVACH_ROAD = {
     label: 'Минтуризм Камчатского края, сводка 19.11.2026',
     url: 'https://visitkamchatka.ru/news/ezhenedelnaya-svodka-o-dostupnosti-turisticheskikh-obektov-19-11/',
   } satisfies SampleSource,
-  laterNote:
-    'В сводке Минтуризма от 3 декабря 2026 года проезд к Авачинскому перевалу не упомянут.',
-  laterSource: {
-    label: 'Минтуризм Камчатского края, сводка 03.12.2026',
-    url: 'https://visitkamchatka.ru/news/ezhenedelnaya-svodka-o-dostupnosti-turisticheskikh-obektov-3-12/',
-  } satisfies SampleSource,
+  /** Чужую сводку на дату не пересказываем: она стареет (владелец 28.12). */
+  nowNote: 'Что закрыто и о чём предупреждают сейчас — в',
+  nowLink: { label: 'сводке Ведара', href: '/svodka' },
 };
 
 /**

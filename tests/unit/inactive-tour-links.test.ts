@@ -4,6 +4,7 @@
  * фильтра оставлял 404.
  */
 import { describe, expect, it } from 'vitest';
+import { landingWithLiveText } from '@/lib/landings/live-text';
 import { landingBySlug } from '@/lib/landings/landings';
 import {
   CATALOG_HUB,
@@ -109,9 +110,13 @@ describe('тексты семи посадочных после правки 30.
 
   it('фильтр на случай следующего снятия с витрины уводит неизвестный тур в каталог', () => {
     const l = landingBySlug('kamchatka-v-avguste');
-    const rewritten = landingWithActiveTourLinks(l, [{ slug: 'splav-bystraya' }]);
+    // Порядок страницы: сначала живые числа и сезоны, потом ссылки.
+    const live = [{ slug: 'splav-bystraya', season_start: '2027-07-01', season_end: '2027-10-01' }];
+    const rewritten = landingWithActiveTourLinks(landingWithLiveText(l, live), live);
     expect(rewritten.before).not.toContain('mnogodnevnyj-letnij-tur-5-dnej');
     expect(rewritten.before).toContain(CATALOG_HUB);
+    expect(rewritten.before).toContain('тур сейчас не опубликован');
+    expect(rewritten.before).toContain('| 1 июля — 1 октября |');
     expect(rewritten.before).toContain('/catalog/tours/splav-bystraya');
   });
 

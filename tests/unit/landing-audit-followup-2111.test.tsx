@@ -48,7 +48,7 @@ describe('хвосты FAQ после #3632', () => {
   it('/kamchatka-s-detmi FAQ не обещает снятые семейные туры на базе', () => {
     const text = body('kamchatka-s-detmi');
     expect(text).toMatch(/Есть ли семейные туры\?/);
-    expect(text).toMatch(/Недельного семейного тура и тура выходного дня в каталоге сейчас нет/);
+    expect(text).toContain('{{tours_now:family|Отдельных семейных туров}}');
     expect(text).toMatch(/дети от 2 лет/);
     expect(text).not.toMatch(/закончился 15 сентября/);
     expect(text).not.toMatch(/с 1 июня по 15 сентября/);

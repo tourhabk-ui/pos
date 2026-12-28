@@ -102,6 +102,6 @@ describe('третья партия посадочных', () => {
 
   it('Article с датой ревизии', () => {
     const ld = landingJsonLd(landingBySlug('splav-na-kamchatke')) as { '@graph': Array<Record<string, unknown>> };
-    expect(String(ld['@graph'].find((n) => n['@type'] === 'Article')!.dateModified)).toMatch(/^2026-11-21/);
+    expect(String(ld['@graph'].find((n) => n['@type'] === 'Article')!.dateModified)).toMatch(/^2026-12-28/);
   });
 });

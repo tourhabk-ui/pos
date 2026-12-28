@@ -98,16 +98,17 @@ describe('4. ориентир <main>', () => {
 
 describe('5. /kamchatka-v-yanvare: dateModified', () => {
   const l = landingBySlug('kamchatka-v-yanvare');
-  it('dateModified — дата реальной правки контента 04.12, видимая дата прежняя', () => {
-    expect(JSON.stringify(landingJsonLd(l))).toContain('"dateModified":"2026-12-14');
+  it('dateModified — дата последней правки контента, видимая дата прежняя', () => {
+    expect(JSON.stringify(landingJsonLd(l))).toContain('"dateModified":"2026-12-28');
     expect(l.date).toBe('2026-11-23');
   });
   it('сторож: контент изменился — обнови dateModified', () => {
     const h = createHash('sha256').update([l.title, l.description, l.h1, l.before, l.after].join('\u0000')).digest('hex').slice(0, 16);
-    expect({ hash: h, dateModified: l.dateModified ?? l.date }).toEqual({ hash: h, dateModified: '2026-12-14' });
+    expect({ hash: h, dateModified: l.dateModified ?? l.date }).toEqual({ hash: h, dateModified: '2026-12-28' });
     // Хеш зафиксирован ниже после первого прогона.
     expect(h).toBe(CONTENT_HASH);
   });
 });
 // 14.12: добавлена обратная ссылка на /severnoe-siyanie-na-kamchatke (план Сыщика).
-const CONTENT_HASH = '87137603d2a335c4';
+// 28.12: число туров, виды и сезоны — из каталога на сегодня (владелец).
+const CONTENT_HASH = '26ba00098cb751a6';

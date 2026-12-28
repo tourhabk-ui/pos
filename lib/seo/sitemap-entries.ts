@@ -598,7 +598,7 @@ export async function collectSitemapEntriesWithStatus(): Promise<{ entries: Meta
   // lastmod — дата ревизии текста, та же, что Article.dateModified на странице
   // (Сыщик 21.11: у /dolina-gejzerov-ekskursiya стояла дата туров, у Паратунки —
   // дата записи места).
-  const upgradeAt = new Map(LANDINGS.filter((l) => l.type === 'upgrade').map((l) => [`${BASE}${l.path}`, new Date(`${l.date}T00:00:00Z`)]));
+  const upgradeAt = new Map(LANDINGS.filter((l) => l.type === 'upgrade').map((l) => [`${BASE}${l.path}`, new Date(`${l.dateModified ?? l.date}T00:00:00Z`)]));
   for (const page of [...staticLive, ...placesPages]) {
     const at = upgradeAt.get(page.url);
     if (at) page.lastModified = at;
