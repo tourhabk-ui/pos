@@ -13,6 +13,7 @@ import { describe, it, expect } from 'vitest';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import vm from 'node:vm';
+import { pageBehindSos } from '@/lib/offline/page-behind-sos';
 
 const ROOT = process.cwd();
 const SW = readFileSync(join(ROOT, 'public/sw.js'), 'utf-8');
@@ -58,7 +59,7 @@ function loadWorker(world: World) {
         listeners.set(type, [...(listeners.get(type) ?? []), fn]);
       },
       location: { origin: ORIGIN },
-      navigator: world.onLine === undefined ? undefined : { onLine: world.onLine, connection: { saveData: world.saveData ?? false } },
+      navigator: world.onLine === undefined ? undefined : { get onLine() { return world.onLine; }, connection: { saveData: world.saveData ?? false } },
       clients: { matchAll: async () => [] },
     },
     caches: {
@@ -103,6 +104,13 @@ function loadWorker(world: World) {
     /** Переход документом. */
     open: async (path: string, clientId?: string) => {
       const { state } = ask(path, { mode: 'navigate', destination: 'document', clientId });
+      await settle();
+      return state;
+    },
+    goOffline: () => { world.onLine = false; },
+    /** Страница во вставке (iframe). */
+    embed: async (path: string) => {
+      const { state } = ask(path, { mode: 'navigate', destination: 'iframe' });
       await settle();
       return state;
     },
@@ -297,10 +305,38 @@ describe('запрос оборвался', () => {
     expect(worker.fetched).toEqual(['/profile', '/profile']);
   });
 
-  it('сети на устройстве нет — «Связи нет» сразу, без повтора', async () => {
+  it('сети на устройстве нет, экрана SOS в памяти нет — «Связи нет» сразу, без повтора', async () => {
     const worker = loadWorker({ net: drop, onLine: false, stored: screens() });
     expect(await body(await worker.open('/profile'))).toContain('Связи нет');
     expect(worker.fetched).toHaveLength(1);
+  });
+
+  it('сети нет, экран SOS в памяти — открывается он и помнит, куда человек шёл', async () => {
+    const worker = loadWorker({ net: drop, onLine: false, stored: { ...screens(), '/sos': html('Экстренная помощь') } });
+    const to = (await worker.open('/hub/operator?tab=1')).value!;
+    expect(to.status).toBe(302);
+    const target = new URL(to.headers.get('Location')!);
+    expect(target.origin + target.pathname + target.search, 'адрес страницы ушёл бы на сервер').toBe(`${ORIGIN}/sos`);
+    expect(pageBehindSos(target.hash)).toBe('/hub/operator?tab=1');
+    expect(await body(await worker.open('/sos'))).toContain('Экстренная помощь');
+  });
+
+  it('сеть пропала за время повтора — тоже экран SOS', async () => {
+    const world: World = { net: drop, onLine: true, stored: { ...screens(), '/sos': html('Экстренная помощь') } };
+    const worker = loadWorker(world);
+    const state = await worker.open('/profile');
+    worker.goOffline();
+    await worker.passTime(1000);
+    expect(state.value?.headers.get('Location')).toBe(`${ORIGIN}/sos#from=%2Fprofile`);
+  });
+
+  it('на экран SOS не переводят: своя копия страницы, эстафета SOS, вставка в чужую страницу, данные роутера', async () => {
+    const stored = { ...screens(), '/sos': html('Экстренная помощь'), '/catalog': html('копия каталога') };
+    const worker = loadWorker({ net: drop, onLine: false, stored });
+    expect(await body(await worker.open('/catalog'))).toContain('копия каталога');
+    expect(await body(await worker.open('/sos/relay'))).toContain('Связи нет');
+    expect(await body(await worker.embed('/profile'))).toContain('Связи нет');
+    expect((await worker.softNavigate('/profile')).value?.status).toBe(503);
   });
 
   it('есть копия — она отдаётся сразу, повтора не ждут', async () => {

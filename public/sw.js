@@ -1324,7 +1324,7 @@ function cacheIfOk(request, response, afterCache) {
  * Навигация с таймаутом. По таймауту отдаём кэш, если он есть; иначе ждём сеть
  * дальше. `shouldCache` — сохранять ли удачный ответ (у разных веток свои
  * правила: whitelist кэширует всё, общая ветка — только главную и /tours).
- * Отказ без копии страницы — offlineDocument или notLoadedDocument, всегда Response.
+ * Отказ без копии страницы — sosInstead (сети нет) или notLoadedDocument (сеть есть), всегда Response.
  */
 /**
  * Адреса, чей RSC-переход только что сдался по таймауту, а копия документа
@@ -1371,7 +1371,7 @@ function navigateWithTimeout(event, shouldCache, afterCache) {
     fetch(request).then(fromNetwork).catch(async () => {
       const cached = await cachedCopy(request).catch(() => undefined);
       if (cached) { giveCopy(cached); return; }
-      if (!isDocument || !deviceOnline()) { done(await offlineDocument()); return; }
+      if (!isDocument || !deviceOnline()) { done(await (isDocument ? sosInstead(request) : offlineDocument())); return; }
       // Сеть на устройстве есть, а запрос оборвался (28.12, снимок владельца:
       // «Связи нет» при 4G). Один повтор; не вышел и он — «Страница не
       // загрузилась», а не «Связи нет».
@@ -1379,7 +1379,7 @@ function navigateWithTimeout(event, shouldCache, afterCache) {
       try {
         fromNetwork(await fetch(request));
       } catch {
-        done(await (deviceOnline() ? notLoadedDocument() : offlineDocument()));
+        done(await (deviceOnline() ? notLoadedDocument() : sosInstead(request)));
       }
     });
 
@@ -1653,7 +1653,7 @@ self.addEventListener('fetch', (event) => {
       event.respondWith(navigateWithTimeout(event, true));
       return;
     }
-    // Не whitelisted — профиль, кабинеты и т.д. → /offline
+    // Не whitelisted — профиль, кабинеты и т.д. → экран SOS (sosInstead)
   }
 
   // Остальные страницы: network-first с fallback на кэш и таймаутом.
@@ -1675,6 +1675,24 @@ function emptyOffline() {
 
 function offlineDocument() {
   return caches.match('/offline').then((page) => page || emptyOffline(), () => emptyOffline());
+}
+
+/**
+ * Сети нет, копии страницы нет — экран SOS (слово владельца 28.12: «без связи
+ * должен быть другой экран сос который в pwa», выбран светлый /sos).
+ *
+ * Переадресация, а не HTML /sos под чужим адресом: Next поднимает страницу по
+ * адресу, и под чужим экран сломался бы. Куда человек шёл — во фрагменте,
+ * читает его lib/offline/page-behind-sos. Нет копии /sos или шли на сам SOS —
+ * прежний экран «Связи нет»: переадресация на себя закрутилась бы.
+ */
+async function sosInstead(request) {
+  const { pathname, search } = new URL(request.url);
+  const wholeWindow = request.destination !== 'iframe' && request.destination !== 'frame';
+  if (!wholeWindow || SOS_PATHS.includes(pathname)) return offlineDocument();
+  const ready = await caches.match('/sos').catch(() => undefined);
+  if (!ready) return offlineDocument();
+  return Response.redirect(`${self.location.origin}/sos#from=${encodeURIComponent(pathname + search)}`, 302);
 }
 
 /** Сеть на устройстве есть, а страница не пришла; экрана нет — «Связи нет». */
