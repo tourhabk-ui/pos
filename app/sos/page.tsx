@@ -15,6 +15,7 @@ import RescueChat from '@/components/safety/RescueChat';
 import { geolocationOnce } from '@/lib/geo/current-position';
 import { reportClientError } from '@/lib/client-errors/report';
 import { dedupId } from '@/lib/security/random-uuid';
+import { pageBehindSos } from '@/lib/offline/page-behind-sos';
 import { SOS_SMS_LABEL, SOS_SMS_STEP, sosSmsHint, sosSmsHref } from '@/lib/safety/sos-sms';
 
 const SYSTEM_FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
@@ -51,6 +52,13 @@ const ONLINE_LINK: React.CSSProperties = {
   fontSize: '14px',
   textAlign: 'center',
 };
+
+/** Строка под заголовком: экран открыли сами, вместо страницы без сети, и сеть вернулась. */
+const SUBTITLE = {
+  own: 'Звонок, SMS и координаты работают без интернета',
+  noNetwork: 'Нет интернета, страница не открылась. Звонок, SMS и координаты работают без него.',
+  networkBack: 'Интернет появился, страницу можно открыть снова.',
+} as const;
 
 type SendStatus = 'idle' | 'locating' | 'sending' | 'sent' | 'queued' | 'error';
 
@@ -226,7 +234,12 @@ export default function SosPage() {
     return () => { cancelled = true; locatorRef.current?.stop(); };
   }, []);
 
+  // Экран открылся вместо страницы, которая без сети не пришла. Сам он никуда
+  // не уходит, даже когда сеть вернулась: человек мог уже звонить.
+  const [missedPage, setMissedPage] = useState<string | null>(null);
+
   useEffect(() => {
+    setMissedPage(pageBehindSos(window.location.hash));
     setIsOnline(navigator.onLine);
     const goOnline = () => setIsOnline(true);
     const goOffline = () => setIsOnline(false);
@@ -395,6 +408,7 @@ export default function SosPage() {
     }
   };
 
+  const subtitle = !missedPage ? SUBTITLE.own : isOnline ? SUBTITLE.networkBack : SUBTITLE.noNetwork;
   const sendBusy = sendStatus === 'sending' || sendStatus === 'locating';
   const sendLocked = sendBusy || sendStatus === 'sent' || sendStatus === 'queued';
   // Цвет текста на яркой заливке статуса: --on-danger — контрастная к заливке
@@ -427,9 +441,16 @@ export default function SosPage() {
         <h1 style={{ fontSize: '22px', fontWeight: 700, lineHeight: 1.2, margin: 0, fontFamily: 'var(--font-playfair), Georgia, serif', overflowWrap: 'anywhere' }}>
           Экстренная помощь
         </h1>
-        <p style={{ fontSize: '14px', color: 'var(--text-secondary)', margin: '4px 0 0', lineHeight: 1.4 }}>
-          Звонок, SMS и координаты работают без интернета
-        </p>
+        {/* Все варианты строки лежат в одной клетке, виден один: высота всегда по
+            самому длинному, и кнопка 112 не сдвигается ни при какой ширине и шрифте. */}
+        <div style={{ display: 'grid', fontSize: '14px', color: 'var(--text-secondary)', margin: '4px 0 0', lineHeight: 1.4 }}>
+          {Object.values(SUBTITLE).map((text) => (
+            <p key={text} aria-hidden={text !== subtitle || undefined}
+              style={{ gridArea: '1 / 1', margin: 0, visibility: text === subtitle ? 'visible' : 'hidden' }}>
+              {text}
+            </p>
+          ))}
+        </div>
       </header>
 
       {/* ПЕРВЫМ — позвонить. Прогулка 10.09 (#1779): tel:112 стоял на
@@ -465,6 +486,9 @@ export default function SosPage() {
         </div>
         <div style={{ fontSize: '26px', fontWeight: 800, fontFamily: 'monospace', flexShrink: 0 }}>{PRIMARY.phone}</div>
       </a>
+
+      {/* Обычная ссылка, не next/link: без сети переход нужен документом. */}
+      {missedPage && <a href={missedPage} style={ONLINE_LINK}>Открыть страницу снова</a>}
 
       {/* Координаты — честная деградация: прогресс, причина отказа, повтор */}
       <div style={{
