@@ -14,6 +14,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import vm from 'node:vm';
+import sharp from 'sharp';
 import { buildMarkFromScripts, shouldAskShellRefresh } from '@/lib/offline/shell-refresh';
 
 const SW = readFileSync(join(process.cwd(), 'public/sw.js'), 'utf-8');
@@ -90,6 +91,9 @@ function answerOf(world: World) {
     }
     if (path.startsWith('/_next/static/')) {
       return new Response(`/* ${path} */`, { status: 200, headers: { 'Content-Type': 'application/javascript' } });
+    }
+    if (path === '/offline-assets.json') {
+      return Response.json({ files: [`/_next/static/chunks/map-${world.build}.js`, `/_next/static/css/map-${world.build}.css`, 'https://chuzhoy.example/x.js'] });
     }
     if (/\.[a-z0-9]+$/i.test(path)) return new Response('asset', { status: 200 });
     const name = path === '/' ? 'home' : path.slice(1).replace(/\//g, '-');
@@ -245,6 +249,60 @@ describe('прекэш кладёт страницу вместе с её фай
     const html = await doc!.text();
     expect(html, 'в памяти осталась целая страница сборки b1').toContain('page-b1.js');
     expect((await sw.request('/_next/static/chunks/app/sos/page-b1.js'))?.status).toBe(200);
+  });
+});
+
+it('куска карты в памяти нет — заглушка прозрачна, а не закрашивает карту', async () => {
+  const world: World = { online: false, build: 'b1', broken: new Set(), fetched: [] };
+  const sw = loadWorker(world);
+  const tile = await sw.request('https://tile.openstreetmap.org/8/239/82.png', { destination: 'image' });
+  const { data, info } = await sharp(Buffer.from(await tile!.arrayBuffer())).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  for (let i = 3; i < data.length; i += info.channels) expect(data[i], 'непрозрачность пикселя').toBe(0);
+});
+
+describe('файлы карты, которых нет в HTML', () => {
+  const map = (b: string) => [`/_next/static/chunks/map-${b}.js`, `/_next/static/css/map-${b}.css`];
+
+  it('лежат в памяти сразу после установки, хотя карту никто не открывал', async () => {
+    const world: World = { online: true, build: 'b1', broken: new Set(), fetched: [] };
+    const sw = loadWorker(world);
+    await sw.install();
+    world.online = false;
+    for (const f of map('b1')) expect((await sw.request(f))?.status, f).toBe(200);
+    expect(world.fetched.some((u) => u.includes('chuzhoy')), 'чужой адрес из списка не просится').toBe(false);
+  });
+
+  it('новая сборка: новые легли и уборку пережили, прежние убраны', async () => {
+    const world: World = { online: true, build: 'b1', broken: new Set(), fetched: [] };
+    const sw = loadWorker(world);
+    await sw.install();
+    world.build = 'b2';
+    await sw.refresh('/_next/static/chunks/webpack-b2.js');
+    for (const f of map('b2')) expect(sw.has('kh-shell-v1', f), f).toBe(true);
+    for (const f of map('b1')) expect(sw.has('kh-shell-v1', f), f).toBe(false);
+  });
+
+  it('файл карты не лёг — обновление не окончено, прежние на месте', async () => {
+    const world: World = { online: true, build: 'b1', broken: new Set(), fetched: [] };
+    const sw = loadWorker(world);
+    await sw.install();
+    world.build = 'b2';
+    world.broken.add(map('b2')[0]);
+    await sw.refresh('/_next/static/chunks/webpack-b2.js');
+    expect(sw.posted).toContainEqual({ type: 'SHELL_REFRESHED', status: 'partial' });
+    for (const f of map('b1')) expect(sw.has('kh-shell-v1', f), f).toBe(true);
+  });
+
+  it('списка нет посреди выката — страницы легли, а карта докачивается следующим заходом', async () => {
+    const world: World = { online: true, build: 'b1', broken: new Set(['/offline-assets.json']), fetched: [] };
+    const sw = loadWorker(world);
+    await sw.refresh('/_next/static/chunks/webpack-b1.js');
+    expect(sw.posted).toContainEqual({ type: 'SHELL_REFRESHED', status: 'partial' });
+    expect(sw.has('kh-shell-v1', '/_next/static/chunks/app/sos/page-b1.js')).toBe(true);
+    world.broken.clear();
+    await sw.refresh('/_next/static/chunks/webpack-b1.js');
+    expect(sw.posted).toContainEqual({ type: 'SHELL_REFRESHED', status: 'refreshed' });
+    for (const f of map('b1')) expect(sw.has('kh-shell-v1', f), f).toBe(true);
   });
 });
 

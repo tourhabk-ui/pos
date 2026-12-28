@@ -227,3 +227,5 @@ __pycache__/
 # Отчёты пробы своей модели (scripts/local-brain-probe.ts) — на компьютере владельца
 local-brain-reports/
 /repo-manifest.json
+# Пишет сборка: scripts/write-offline-assets.js
+/public/offline-assets.json

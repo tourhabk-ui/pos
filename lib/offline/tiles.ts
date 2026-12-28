@@ -99,6 +99,6 @@ export function estimateTilesMb(bbox: RegionBbox): number {
 
 /** Прозрачный 1×1 PNG в base64 — fallback при офлайн если тайла нет в кэше */
 export const TRANSPARENT_1X1_PNG =
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg==';
 
 export const TRANSPARENT_PNG_DATA_URL = `data:image/png;base64,${TRANSPARENT_1X1_PNG}`;
