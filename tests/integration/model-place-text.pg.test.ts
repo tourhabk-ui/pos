@@ -40,6 +40,7 @@ const MIGRATION_1612 = readFileSync(join(process.cwd(), 'migrations/1612_passpor
 const MIGRATION_1613 = readFileSync(join(process.cwd(), 'migrations/1613_route_seasons_import_code_20.sql'), 'utf-8');
 const MIGRATION_1614 = readFileSync(join(process.cwd(), 'migrations/1614_viluchinsky_ascent_hard.sql'), 'utf-8');
 const MIGRATION_1615 = readFileSync(join(process.cwd(), 'migrations/1615_sopka_pionerskaya_esso.sql'), 'utf-8');
+const MIGRATION_1616 = readFileSync(join(process.cwd(), 'migrations/1616_esso_two_routes_zone.sql'), 'utf-8');
 
 withPg('модель не пишет тексты мест (слово владельца 22.10)', () => {
   let pool: import('pg').Pool;
@@ -564,6 +565,23 @@ withPg('модель не пишет тексты мест (слово влад�
       await put(LIE, 'avachinsky', null, [158.69, 55.93], 'external');
       await pool.query(MIGRATION_1615);
       expect(await state()).toMatchObject({ lat: null, lng: null, zone: 'western' });
+    });
+
+    it('1616: две тропы Эссо — западная зона; чужая зона и чужой маршрут не тронуты', async () => {
+      const zones = async () => Object.fromEntries((await pool.query<{ slug: string; zone: string }>(
+        `SELECT slug, zone FROM kamchatka_routes WHERE slug = ANY($1::text[])`,
+        [['visitkamchatka-cheremshanka', 'visitkamchatka-tupikin', 'sosed-1616']])).rows.map((r) => [r.slug, r.zone]));
+      for (const slug of ['visitkamchatka-cheremshanka', 'visitkamchatka-tupikin', 'sosed-1616']) {
+        await pool.query('DELETE FROM kamchatka_routes WHERE slug = $1', [slug]);
+        await route(slug, slug, 'Описание.');
+      }
+      await pool.query(`UPDATE kamchatka_routes SET zone = 'avachinsky' WHERE slug IN ('visitkamchatka-cheremshanka', 'sosed-1616')`);
+      await pool.query(`UPDATE kamchatka_routes SET zone = 'northern' WHERE slug = 'visitkamchatka-tupikin'`);
+      await pool.query(MIGRATION_1616);
+      expect(await zones()).toEqual({ 'visitkamchatka-cheremshanka': 'western', 'visitkamchatka-tupikin': 'northern', 'sosed-1616': 'avachinsky' });
+      await pool.query(`UPDATE kamchatka_routes SET zone = 'avachinsky' WHERE slug = 'visitkamchatka-tupikin'`);
+      await pool.query(MIGRATION_1616);
+      expect(await zones()).toEqual({ 'visitkamchatka-cheremshanka': 'western', 'visitkamchatka-tupikin': 'western', 'sosed-1616': 'avachinsky' });
     });
   });
 });
