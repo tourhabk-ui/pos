@@ -13,7 +13,7 @@ vi.mock('@/lib/db-pool', () => ({ pool: { query } }));
 import { GET } from '@/app/api/cron/route-core-ocr-peek/route';
 
 const ROW = {
-  asked: 'inner-1', route_id: 'inner-1', title: 'К озеру', slug: 'k-ozeru', by_own_id: true, pdf_url: 'https://example.test/p.pdf',
+  asked: 'inner-1', route_id: 'inner-1', title: 'К озеру', slug: 'k-ozeru', by_own_id: true, by_slug: false, pdf_url: 'https://example.test/p.pdf',
   markdown: 'абвгдежзик', pages: 1, processed_at: '2026-07-10',
 };
 
@@ -43,6 +43,15 @@ describe('чей это паспорт, сказано в ответе', () => {
     ]);
     expect(body.route_not_found).toEqual(['nobody']);
     expect(query.mock.calls[0][1]).toEqual([['x', 'nobody']]);
+  });
+});
+
+describe('маршрут можно назвать слагом', () => {
+  it('ответ говорит, что нашёлся по слагу, а не по номеру карточки', async () => {
+    query.mockResolvedValue({ rows: [{ ...ROW, asked: 'k-ozeru', by_own_id: false, by_slug: true }] });
+    const body = await (await call('ids=k-ozeru')).json();
+    expect(body.items[0]).toMatchObject({ asked: 'k-ozeru', route_id: 'inner-1', matched_by: 'slug' });
+    expect(body.route_not_found).toEqual([]);
   });
 });
 

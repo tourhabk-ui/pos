@@ -14,7 +14,8 @@
  * извлекать нечего, и дыра действительно закрывается только полем-полем
  * (GPX от оператора/МЧС), а не парсером текста.
  *
- * READ-ONLY, id передаются явно. Годится любой из двух номеров маршрута:
+ * READ-ONLY, id передаются явно. Годится слаг карточки (с 28.12: переписи
+ * называют маршрут слагом) и любой из двух номеров маршрута:
  * паспорт хранится по kamchatka_routes.id, а в адресе карточки стоит
  * COALESCE(ark_id, id). До 28.12 номер карточки отвечал «паспорта нет», хотя
  * паспорт был (маршрут «К озеру Тополовому»). Номера могут совпасть у двух
@@ -48,6 +49,7 @@ interface Row {
   title: string;
   slug: string | null;
   by_own_id: boolean;
+  by_slug: boolean;
   pdf_url: string | null;
   markdown: string | null;
   pages: number | null;
@@ -75,10 +77,10 @@ export async function GET(request: NextRequest) {
   try {
     const { rows } = await pool.query<Row>(
       `SELECT a.asked, r.id::text AS route_id, r.title, r.slug,
-              (r.id::text = a.asked) AS by_own_id,
+              (r.id::text = a.asked) AS by_own_id, (r.slug = a.asked) IS TRUE AS by_slug,
               o.pdf_url, o.markdown, o.pages, o.processed_at::text
          FROM unnest($1::text[]) AS a(asked)
-         JOIN kamchatka_routes r ON r.id::text = a.asked OR r.ark_id::text = a.asked
+         JOIN kamchatka_routes r ON r.id::text = a.asked OR r.ark_id::text = a.asked OR r.slug = a.asked
          LEFT JOIN route_passport_ocr o ON o.route_id = r.id
         ORDER BY a.asked, by_own_id DESC`,
       [ids],
@@ -94,7 +96,7 @@ export async function GET(request: NextRequest) {
       route_id: r.route_id,
       title: r.title,
       slug: r.slug,
-      matched_by: r.by_own_id ? 'route_id' : 'card_id',
+      matched_by: r.by_own_id ? 'route_id' : r.by_slug ? 'slug' : 'card_id',
     });
     const items = rows.flatMap((r) => (r.markdown === null ? [] : [{
       ...who(r),
@@ -110,7 +112,7 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      probe: 'route_core_ocr_peek_v2',
+      probe: 'route_core_ocr_peek_v3',
       requested: ids.length,
       // Маршрут есть, а распознанного паспорта нет — третье состояние, а не
       // «в паспорте пусто». Маршрута с таким номером нет — четвёртое.
