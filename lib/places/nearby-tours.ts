@@ -7,7 +7,10 @@
  * «Туры к этому месту» (`placeTourLinksSql`: главное место или точка пути),
  * шлюз витрины и пауза оператора — те же.
  *
- * Порядок: сначала ближе к месту, при равном расстоянии — правило 1в; он
+ * Порядок — ступени правила 1в: свободные места по ближайшему выезду, затем в
+ * любой день сезона, затем остальные (слово владельца 28.12 «ближайшие даты
+ * первыми», #4738). До этого первым ключом было расстояние, и зимой вверху
+ * стояли летние туры. Расстояние решает при равенстве, за ним — жребий дня; порядок
  * назван под блоком (NEARBY_TOURS_ORDER_NOTE).
  *
  * Отказ базы — `failed` и причина в лог: «туров рядом нет» при сбое не
@@ -21,7 +24,7 @@ import { nearestFreeDateSql } from '@/lib/tours/nearest-free-date';
 import { anyDayOpenSql } from '@/lib/tours/schedule-kind';
 import { keepsScheduleSql } from '@/lib/tours/schedule';
 import { tourHeroImageSql } from '@/lib/tours/hero-image';
-import { orderOffers } from '@/lib/tours/offer-order';
+import { offerTier, orderOffers } from '@/lib/tours/offer-order';
 import { placeTourLinksSql, toPlaceTourOffer, type PlaceTourOffer } from '@/lib/places/place-tours';
 
 /** Дальше этого «рядом» не говорится. */
@@ -29,7 +32,7 @@ export const NEARBY_TOURS_KM = 30;
 export const NEARBY_TOURS_MAX = 3;
 
 export const NEARBY_TOURS_ORDER_NOTE =
-  'Порядок: сначала туры к ближайшим местам; при равном расстоянии — туры со свободными местами, затем в любой день сезона, остальные — по жребию дня. Место в списке не продаётся.';
+  'Порядок: сначала туры со свободными местами — по ближайшему выезду; затем туры в любой день сезона, затем остальные. При равенстве выше тур к более близкому месту, дальше — жребий дня. Место в списке не продаётся.';
 
 export interface NearbyPlaceTour {
   offer: PlaceTourOffer;
@@ -74,14 +77,22 @@ export const NEARBY_TOURS_SQL = `
      AND ${operatorShownInTourBlocksSql('p')}
    ORDER BY ot.id, np.km, np.id`;
 
+/** Ступень и дата — как в правиле 1в, при равенстве — ближе к месту; ничья остаётся за жребием правила. */
+function compareNearby(a: NearbyPlaceTour, b: NearbyPlaceTour): number {
+  const tier = offerTier(a.offer) - offerTier(b.offer);
+  if (tier !== 0) return tier;
+  const [da, db] = [a.offer.nearestFreeDate ?? '', b.offer.nearestFreeDate ?? ''];
+  if (da !== db) return da < db ? -1 : 1;
+  return a.km - b.km;
+}
+
 export async function loadNearbyPlaceTours(place: { arkId: string; lat: number; lng: number }): Promise<NearbyToursResult> {
   try {
     const { rows } = await pool.query<Record<string, unknown>>(NEARBY_TOURS_SQL, [place.lat, place.lng, place.arkId]);
     const byId = new Map(rows.map((r) => [String(r.id), { placeName: String(r.place_name), km: Math.round(Number(r.km)) }]));
-    // Правило 1в, затем расстояние устойчивой сортировкой: ничья остаётся за правилом.
     const tours = orderOffers(rows.map(toPlaceTourOffer))
       .map((offer) => ({ offer, ...byId.get(offer.id)! }))
-      .sort((a, b) => a.km - b.km)
+      .sort(compareNearby)
       .slice(0, NEARBY_TOURS_MAX);
     return { state: 'ok', tours };
   } catch (err) {

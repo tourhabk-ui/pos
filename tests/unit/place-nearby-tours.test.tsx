@@ -26,7 +26,7 @@ describe('место без своих туров', () => {
     return r.state === 'ok' ? r.tours : [];
   };
 
-  it('ближние первыми, не больше трёх; строка называет чужое место и расстояние', async () => {
+  it('дат нет ни у кого — ближние первыми, не больше трёх; строка называет чужое место и расстояние', async () => {
     const tours = await load([nearRow('a', 20.4), nearRow('b', 5.6), nearRow('c', 0.3), nearRow('d', 12)]);
     expect(tours.map((t: NearbyPlaceTour) => t.offer.id)).toEqual(['c', 'b', 'd']);
     expect(tours).toHaveLength(NEARBY_TOURS_MAX);
@@ -35,8 +35,24 @@ describe('место без своих туров', () => {
     expect(h).toContain('К самому этому месту туров на Ведаре пока нет.');
     expect(h).toContain('К месту «Место b», 6\u00a0км по прямой');
     expect(h).toContain('К месту «Место c», меньше километра по прямой');
-    expect(h).toContain('сначала туры к ближайшим местам');
+    expect(h).toContain('сначала туры со свободными местами — по ближайшему выезду');
+    expect(h).toContain('Место в списке не продаётся.');
     expect(h).toContain('href="/catalog/tours/t-b"');
+  });
+
+  it('ближайший выезд — первым, даже если место дальше; затем любой день сезона, затем остальные (28.12)', async () => {
+    const summer = { season_start: '2027-06-01', season_end: '2027-10-01' };
+    const tours = await load([
+      nearRow('leto', 1, summer), nearRow('maj', 2, { nearest_free_date: '2027-05-01' }),
+      nearRow('lyuboj', 3, { any_day_open: true }),
+      nearRow('dalnij', 25, { ...summer, nearest_free_date: '2026-12-28' }), nearRow('blizhnij', 9, { nearest_free_date: '2026-12-28' }),
+    ]);
+    expect(tours.map((t: NearbyPlaceTour) => t.offer.id)).toEqual(['blizhnij', 'dalnij', 'maj']);
+    // Строка называет дату, по которой тур стоит первым, а не летний сезон.
+    const h = renderToStaticMarkup(<PlaceNoTours nearby={tours} />);
+    expect(h.match(/ближайшая дата 28\.12\.2026/g)).toHaveLength(2);
+    const rest = await load([nearRow('leto', 1, summer), nearRow('lyuboj', 3, { any_day_open: true })]);
+    expect(rest.map((t: NearbyPlaceTour) => t.offer.id)).toEqual(['lyuboj', 'leto']);
   });
 
   it('рядом пусто — одна строка и каталог; чужих и выдуманных туров нет', () => {

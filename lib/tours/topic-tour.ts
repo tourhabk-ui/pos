@@ -55,6 +55,8 @@ export function fishingTopicTour(t: FishingTour): TopicTour {
 /** Тур к соседнему месту: куда он идёт и сколько до того места по прямой. */
 export function nearbyTopicTour(t: NearbyPlaceTour): TopicTour {
   const o = t.offer;
+  // Список идёт по ближайшему выезду — у тура с датой названа дата, а не сезон.
+  const season = o.nearestFreeDate ? null : { start: o.seasonStart, end: o.seasonEnd };
   return {
     id: o.id,
     title: o.title,
@@ -66,7 +68,7 @@ export function nearbyTopicTour(t: NearbyPlaceTour): TopicTour {
     price: priceWithUnitWords(o.basePrice, o.priceUnit) ?? NO_PRICE,
     facts: [
       cardDuration({ duration_type: o.durationType, multi_day_count: o.multiDayCount, duration_hours: o.durationHours }),
-      when({ season_start: o.seasonStart, season_end: o.seasonEnd, next_open_date: o.nearestFreeDate }),
+      when({ season_start: season?.start ?? null, season_end: season?.end ?? null, next_open_date: o.nearestFreeDate }),
     ],
     where: `К месту «${t.placeName}», ${t.km < 1 ? 'меньше километра' : `${t.km}\u00a0км`} по прямой`,
   };
