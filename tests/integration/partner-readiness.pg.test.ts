@@ -888,6 +888,7 @@ withPg('готовность партнёра: факты из базы', () => 
       const { of } = await census();
       expect(of(S.a).dates).toEqual({
         operator_chat: { dates: 2, tours: 2 },
+        operator_door: { dates: 0, tours: 0 },
         admin_words: { dates: 1, tours: 1 },
         migration_words: { dates: 0, tours: 0 },
         vedar_estimate: { dates: 0, tours: 0 },
@@ -900,6 +901,17 @@ withPg('готовность партнёра: факты из базы', () => 
       // Б: даты есть, но кто их открыл, не записано — цель «не знаем», а не «нет».
       expect([S.a, S.b, S.c, S.d].map((id) => of(id).meets_goal)).toEqual([true, null, true, true]);
       expect([S.a, S.b, S.c, S.d].map((id) => of(id).goal_unknown)).toEqual([null, 'origin_not_recorded', null, null]);
+    });
+
+    it('дата, открытая компанией через кабинет (1608), — её слово: цель «есть», оценкой Ведара и «не записано» она не считается', async () => {
+      await pool.query(`UPDATE tour_availability SET company_opened_via = 'cabinet' WHERE operator_tour_id = $1 AND date = '2027-08-02'`, [tour.b1]);
+      try {
+        const { of } = await census();
+        expect(of(S.b).dates).toMatchObject({ operator_door: { dates: 1, tours: 1 }, unknown: { dates: 2, tours: 1 } });
+        expect(of(S.b)).toMatchObject({ meets_goal: true, goal_unknown: null });
+      } finally {
+        await pool.query(`UPDATE tour_availability SET company_opened_via = NULL WHERE operator_tour_id = $1 AND date = '2027-08-02'`, [tour.b1]);
+      }
     });
 
     it('порядок источников: чат компании главнее MAX администратора, оба главнее миграции', async () => {

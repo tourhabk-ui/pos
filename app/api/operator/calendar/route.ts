@@ -148,8 +148,8 @@ export async function POST(request: NextRequest) {
     const { rows } = await pool.query(
       `INSERT INTO tour_availability (
          operator_tour_id, date, available_slots,
-         is_cancelled, cancellation_reason, base_price_override, weather_status
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7)
+         is_cancelled, cancellation_reason, base_price_override, weather_status, company_opened_via
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $9::text)
        ON CONFLICT (operator_tour_id, date) DO UPDATE SET
          available_slots     = EXCLUDED.available_slots,
          is_cancelled        = EXCLUDED.is_cancelled,
@@ -157,6 +157,7 @@ export async function POST(request: NextRequest) {
          base_price_override = CASE WHEN $8::boolean THEN EXCLUDED.base_price_override
                                     ELSE tour_availability.base_price_override END,
          weather_status      = EXCLUDED.weather_status,
+         company_opened_via  = COALESCE(EXCLUDED.company_opened_via, tour_availability.company_opened_via),
          updated_at          = NOW()
        RETURNING id::text, operator_tour_id::text AS tour_id, date::text, available_slots, is_cancelled`,
       [
@@ -168,6 +169,8 @@ export async function POST(request: NextRequest) {
         priceOverride ?? null,
         weatherStatus ?? 'unknown',
         mayPrice,
+        // Открытая дата с местами — слово компании (1608); закрытие и дата без мест — нет.
+        !isBlocked && (availableSlots ?? 0) > 0 ? 'cabinet' : null,
       ]
     );
 

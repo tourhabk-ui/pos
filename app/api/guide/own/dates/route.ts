@@ -53,7 +53,7 @@ export async function POST(request: NextRequest) {
   }
 
   // Одна функция с кнопкой «Открыть» в чате кабинета (lib/guides/own-dates, 30.10).
-  const outcome = await openGuideTourDates({ partnerId, tourId, dates, slots, today: kamchatkaToday() });
+  const outcome = await openGuideTourDates({ partnerId, tourId, dates, slots, door: 'cabinet', today: kamchatkaToday() });
   if (!outcome.ok) {
     if (outcome.reason === 'tour_not_found') {
       return NextResponse.json({ success: false, error: 'Тур не найден среди ваших' }, { status: 404 });

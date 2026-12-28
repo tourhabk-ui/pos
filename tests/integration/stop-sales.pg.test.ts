@@ -95,6 +95,10 @@ withPg('стоп-продажи на настоящем PostgreSQL', () => {
     expect((await stopSalesPress({ ...base, partnerId: op, payload: `ss:v:${tour}` }))!.text).toMatch(/снова открыто 1 дат/);
     s = await state();
     expect(s[day(1)]).toEqual({ c: false, r: null });
+    // Стоп сняла компания: дверь (1608) — у открытой снова даты, у остальных её нет.
+    const doors = await pool.query<{ d: string; via: string | null }>(
+      `SELECT date::text AS d, company_opened_via AS via FROM tour_availability WHERE operator_tour_id = $1 AND company_opened_via IS NOT NULL`, [tour]);
+    expect(doors.rows).toEqual([{ d: day(1), via: 'chat' }]);
     expect(s[day(3)]).toEqual({ c: true, r: 'Закрыто вручную' }); // чужое закрытие не трогаем
     const log2 = await pool.query(`SELECT action FROM tour_stop_sales ORDER BY id`);
     expect(log2.rows.map((r) => r.action)).toEqual(['close', 'open']);

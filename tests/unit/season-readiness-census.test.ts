@@ -271,9 +271,9 @@ describe('текст владельцу', () => {
     expect(text).toContain('мало данных (ответов 0, нужно 5)');
     expect(text).toContain('Цель: есть.');
     expect(text).toContain('Цель: нет.');
-    // Откуда даты без записи, текст не гадает: называет двери с журналом и без.
-    expect(text).toContain('Кто открыл или подтвердил дату, записывают чат компании (фраза с датами и кнопки «Обновить места»), MAX администратора и миграции.');
-    expect(text).toContain('Кабинет на сайте, «Календарь» в чате и кнопка «Даты» у тура гида такой записи не ведут');
+    // Откуда даты без записи, текст не гадает: называет, с какого дня двери её ведут.
+    expect(text).toContain('Кабинет на сайте, кнопки чата и мини-приложение записывают, что дату открыла компания, с 28.12.2026.');
+    expect(text).toContain('Даты, открытые там раньше, и даты Ведара, которые потом правили, — «кто открыл или правил, не записано»');
     expect(text).toContain('Если других дат от компании и тура «в любой день сезона» у неё нет, цель — «не знаем», а не «нет».');
     expect(text).not.toContain('обычно');
     expect(text).toContain('Пробные брони (имя начинается со слова «тест» или «test») в счёт не вошли: 3.');
@@ -343,6 +343,13 @@ describe('текст владельцу', () => {
       { partner_id: 'p-b', origin: 'vedar_estimate', dates: 30, tours: 2 },
     ];
     expect(seasonReadinessCounts(await census())).toMatchObject({ companies: 3, meets_goal: 1, goal_origin_not_recorded: 1, failed_measures: 0 });
+  });
+
+  it('дата, открытая компанией в кабинете, засчитывается в цель и названа своими словами', async () => {
+    fx.dates = [{ partner_id: 'p-b', origin: 'operator_door', dates: 5, tours: 2 }];
+    const r = await census();
+    expect(r.companies.find((c) => c.partner_id === 'p-b')).toMatchObject({ meets_goal: true, goal_unknown: null });
+    expect(buildSeasonReadinessText(r)).toContain('открыла или подтвердила компания в кабинете, кнопками чата или в мини-приложении — 5 (туров 2)');
   });
 
   it('отказ другого замера числа цели не трогает', async () => {

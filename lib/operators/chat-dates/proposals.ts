@@ -70,6 +70,8 @@ export function chatOpenInput(partnerId: string, tourId: string, dates: string[]
     // Право чата — даты и места, цена — нет ни при каких правах.
     mayPrice: false,
     inactiveTour: 'refuse',
+    // Кто назвал дату, держат журналы: предложения чата и действия администратора.
+    companyDoor: null,
     skipExisting: true,
     // Закрытое оператором («Шторм») открывает только он, в кабинете.
     closedDates: 'keep',

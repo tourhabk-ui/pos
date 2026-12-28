@@ -154,11 +154,11 @@ withPg('общая запись дат тура на настоящем PostgreS
 
   const chat = (tourId: string, dates: string[], slots: number, today = TODAY) => ({
     operatorId: operatorA, tourId, rows: dates.map((date) => ({ date, slots })),
-    mayPrice: false, inactiveTour: 'refuse' as const, skipExisting: true, closedDates: 'keep' as const, today, enforceSeason: true,
+    mayPrice: false, inactiveTour: 'refuse' as const, companyDoor: null, skipExisting: true, closedDates: 'keep' as const, today, enforceSeason: true,
   });
   const cabinet = (tourId: string, dates: string[], slots: number, extra: { mayPrice?: boolean; price?: number; skipExisting?: boolean } = {}) => ({
     operatorId: operatorA, tourId, rows: dates.map((date) => ({ date, slots, price: extra.price ?? null })),
-    mayPrice: extra.mayPrice ?? false, inactiveTour: 'write' as const, skipExisting: extra.skipExisting ?? false, closedDates: 'reopen' as const,
+    mayPrice: extra.mayPrice ?? false, inactiveTour: 'write' as const, companyDoor: 'cabinet' as const, skipExisting: extra.skipExisting ?? false, closedDates: 'reopen' as const,
   });
 
   beforeAll(async () => {
@@ -525,6 +525,29 @@ withPg('общая запись дат тура на настоящем PostgreS
     });
     expect(await row(tour.plain, '2027-07-21')).toMatchObject({ deleted: false, is_cancelled: false, slots: 6 });
     expect(await row(tour.plain, '2027-07-22')).toMatchObject({ is_cancelled: false, slots: 6 });
+  });
+
+  it('дверь компании (1608): открытая, переписанная и подтверждённая дата её несут, отказ — нет; журнал чата колонку не пишет, а записанное раньше не стирается', async () => {
+    const id = await addTour(operatorA, 'Дверь компании');
+    const doors = async () => Object.fromEntries((await pool.query<{ date: string; via: string | null }>(
+      `SELECT date::text AS date, company_opened_via AS via FROM tour_availability WHERE operator_tour_id = $1 ORDER BY date`, [id])).rows.map((r) => [r.date, r.via]));
+    // Две даты открыл не кабинет: чат со своим журналом.
+    await mod.openTourDates(chat(id, ['2027-07-01', '2027-07-02', '2027-07-03'], 6));
+    expect(await doors()).toEqual({ '2027-07-01': null, '2027-07-02': null, '2027-07-03': null });
+    await book(id, '2027-07-03', null, 5);
+    // Кабинет: 01.07 переписана, 03.07 — отказ (записано 5), 04.07 — новая.
+    const r = await mod.openTourDates(cabinet(id, ['2027-07-01', '2027-07-03', '2027-07-04'], 4));
+    expect(r.ok && r.perDate.map((x) => x.result)).toEqual(['updated', 'refused_booked', 'opened']);
+    expect(await doors()).toEqual({ '2027-07-01': 'cabinet', '2027-07-02': null, '2027-07-03': null, '2027-07-04': 'cabinet' });
+    // Помощник назвал открытые даты: места прежние, слово компании записано там, где его не было.
+    const again = await mod.openTourDates({ ...chat(id, ['2027-07-01', '2027-07-02'], 9), companyDoor: 'assistant' as const });
+    expect(again.ok && again.written).toBe(0);
+    expect(await row(id, '2027-07-02')).toMatchObject({ slots: 6 });
+    expect(await doors()).toMatchObject({ '2027-07-01': 'cabinet', '2027-07-02': 'assistant' });
+    // Чат закрытую дату не открывает, а новую запись поверх чужой двери не ставит.
+    await mod.openTourDates({ ...chat(id, ['2027-07-04'], 9), skipExisting: false });
+    expect(await doors()).toMatchObject({ '2027-07-04': 'cabinet' });
+    await expect(pool.query(`UPDATE tour_availability SET company_opened_via = 'admin' WHERE operator_tour_id = $1`, [id])).rejects.toMatchObject({ code: '23514' });
   });
 
   it('помощник кабинета: без числа мест — вопрос и ни одной записи; с числом — правила чата и исход каждой даты', async () => {

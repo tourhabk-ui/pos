@@ -178,6 +178,14 @@ export type DateOpenKind = DateOpenResult['result'];
 /** Исходы, при которых дата записана. */
 export const WRITTEN_RESULTS: ReadonlySet<DateOpenKind> = new Set(['opened', 'reopened', 'updated']);
 
+/**
+ * Двери, через которые дату открывает или подтверждает сама компания (1608,
+ * `tour_availability.company_opened_via`). По ним перепись готовности сезона
+ * отличает слово компании от дат, у которых автора не записано.
+ */
+export const COMPANY_DOORS = ['cabinet', 'assistant', 'chat', 'miniapp'] as const;
+export type CompanyDoor = (typeof COMPANY_DOORS)[number];
+
 export interface OpenDateRow {
   date: string;
   slots: number;
@@ -203,6 +211,12 @@ export interface OpenDatesInput {
    * умолчания: каждый вызывающий решает сам.
    */
   inactiveTour: 'write' | 'refuse';
+  /**
+   * Дверь компании — записывается на открытых, переписанных и подтверждённых
+   * (`already_open`) датах. null — вызывающий ведёт свой журнал (фраза в чате,
+   * MAX администратора). Без умолчания: каждый вызывающий решает сам.
+   */
+  companyDoor: CompanyDoor | null;
   /** Открытую дату не трогать (`already_open`) — или переписать её места (`updated`). */
   skipExisting: boolean;
   /** Закрытую оператором дату открыть снова (`reopen`) или не трогать (`keep`). */
@@ -452,8 +466,8 @@ export async function openTourDatesTx(client: Pick<PoolClient, 'query'>, input: 
     // шапку, «Другие писатели»): дату, закрытую ($6) или открытую ($7) после
     // нашего чтения, upsert не трогает, и она не возвращается в RETURNING.
     const upsert = await client.query<{ date: string }>(
-      `INSERT INTO tour_availability (operator_tour_id, date, day_of_week, available_slots, base_price_override)
-       SELECT $1::bigint, d.date, EXTRACT(DOW FROM d.date)::int, d.slots, d.price
+      `INSERT INTO tour_availability (operator_tour_id, date, day_of_week, available_slots, base_price_override, company_opened_via)
+       SELECT $1::bigint, d.date, EXTRACT(DOW FROM d.date)::int, d.slots, d.price, $8::text
          FROM unnest($2::date[], $3::int[], $4::numeric[]) AS d(date, slots, price)
        ON CONFLICT (operator_tour_id, date) DO UPDATE SET
          available_slots     = EXCLUDED.available_slots,
@@ -462,6 +476,7 @@ export async function openTourDatesTx(client: Pick<PoolClient, 'query'>, input: 
          is_cancelled        = FALSE,
          cancellation_reason = NULL,
          deleted_at          = NULL,
+         company_opened_via  = COALESCE($8::text, tour_availability.company_opened_via),
          updated_at          = NOW()
        WHERE NOT ($6::boolean AND tour_availability.deleted_at IS NULL AND tour_availability.is_cancelled IS TRUE)
          AND NOT ($7::boolean AND tour_availability.deleted_at IS NULL AND tour_availability.is_cancelled IS FALSE
@@ -475,12 +490,27 @@ export async function openTourDatesTx(client: Pick<PoolClient, 'query'>, input: 
         input.mayPrice,
         input.closedDates === 'keep',
         input.skipExisting,
+        input.companyDoor,
       ],
     );
     const done = new Set(upsert.rows.map((r) => r.date));
     written = done.size;
     const changed = toWrite.map((r) => r.date).filter((d) => !done.has(d));
     if (changed.length > 0) await reclassifyChanged(client, input, changed, perDate);
+  }
+
+  if (input.companyDoor !== null) {
+    // Компания назвала дату, которая уже открыта: места и цена те же, но слово
+    // её — так же считает журнал чата. Дверь, записанная раньше, остаётся.
+    const confirmed = perDate.filter((r) => r.result === 'already_open').map((r) => r.date);
+    if (confirmed.length > 0) {
+      await client.query(
+        `UPDATE tour_availability SET company_opened_via = $3::text
+          WHERE operator_tour_id = $1::bigint AND date = ANY($2::date[])
+            AND deleted_at IS NULL AND company_opened_via IS NULL`,
+        [String(input.tourId), confirmed, input.companyDoor],
+      );
+    }
   }
 
   return { ok: true, tour: openedTour(c.tour, c.isActive), perDate, written };

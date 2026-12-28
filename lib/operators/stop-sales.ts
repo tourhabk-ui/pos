@@ -225,7 +225,7 @@ export async function stopSalesPress(opts: {
     }
     const opened = await transaction(async (c) => {
       const r = await c.query<{ d: string }>(
-        `UPDATE tour_availability ta SET is_cancelled = FALSE, cancellation_reason = NULL, updated_at = now()
+        `UPDATE tour_availability ta SET is_cancelled = FALSE, cancellation_reason = NULL, company_opened_via = 'chat', updated_at = now()
            FROM operator_tours t
           WHERE t.id = ta.operator_tour_id AND t.id = $1::bigint AND t.operator_id = $4::uuid
             AND ta.date >= $2::date AND ta.deleted_at IS NULL

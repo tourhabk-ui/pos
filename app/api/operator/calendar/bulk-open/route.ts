@@ -85,6 +85,7 @@ export async function POST(request: NextRequest) {
     rows: dates.map((date) => ({ date, slots, price: priceOverride ?? null })),
     mayPrice,
     inactiveTour: 'refuse',
+    companyDoor: 'cabinet',
     skipExisting,
     closedDates: 'reopen',
   });
