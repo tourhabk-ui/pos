@@ -67,7 +67,7 @@ UPDATE articles
      OR position($o$ (цены и сезоны на 20.11.2026)$o$ in body) > 0);
 
 UPDATE articles
-   SET body = replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(body,
+   SET body = replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(body,
          $o$Больше всего туров на Камчатке идёт в августе и сентябре — по 32 тура в каталоге Ведара [1].$o$,
          $n$Больше всего туров на Камчатке идёт в августе и сентябре [1].$n$),
          $o$*Число туров по месяцам — по каталогу Ведара на 20 ноября 2026 года.*$o$,
@@ -88,6 +88,8 @@ UPDATE articles
          $n$туры в июне уже идут, но высокогорные маршруты часто ещё закрыты снегом [1][6]$n$),
          $o$Снегоходные туры стоят от 10 000 до 15 000 ₽ за человека [10].$o$,
          $n$Цены снегоходных туров — на их карточках [10].$n$),
+         $o$идут с мая по октябрь, но ближайшие даты со свободными местами у наземных туров к озеру — с 19 июля 2027 года [12]$o$,
+         $n$идут с мая по октябрь; даты со свободными местами — на карточках туров [12]$n$),
          $o$По каталогу меньше всего туров в межсезонье — в апреле (7) и ноябре (9) [1].$o$,
          $n$В межсезонье — в апреле и ноябре [1].$n$),
          $o$ (туры и рыба по месяцам на 20.11.2026)$o$,
@@ -128,6 +130,7 @@ UPDATE articles
      OR position($o$*Источник таблицы — страница Ведара «Когда ехать на Камчатку» [1]; у 34 туров сезон не записан, они не посчитаны.*$o$ in body) > 0
      OR position($o$в июне на Ведаре 19 туров, но высокогорные маршруты часто ещё закрыты снегом [1][6]$o$ in body) > 0
      OR position($o$Снегоходные туры стоят от 10 000 до 15 000 ₽ за человека [10].$o$ in body) > 0
+     OR position($o$идут с мая по октябрь, но ближайшие даты со свободными местами у наземных туров к озеру — с 19 июля 2027 года [12]$o$ in body) > 0
      OR position($o$По каталогу меньше всего туров в межсезонье — в апреле (7) и ноябре (9) [1].$o$ in body) > 0
      OR position($o$ (туры и рыба по месяцам на 20.11.2026)$o$ in body) > 0
      OR position($o$ (предупреждения на 20.11.2026)$o$ in body) > 0

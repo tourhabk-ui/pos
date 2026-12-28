@@ -108,6 +108,7 @@ withPg('каталог маршрутов: порядок, сортировки,
     for (const a of rows) {
       const lines = a.body.split('\n');
       expect(lines.filter((l) => /каталогу Ведара на \d|на 20 ноября|20\.11\.2026|действовало сообщение/i.test(l)), a.slug).toEqual([]);
+      expect(lines.filter((l) => /свободн[а-яё]+ (дат|мест)[^.|]*\d{1,2} [а-я]+ 20\d\d/i.test(l)), a.slug).toEqual([]);
       // Рубли остались только у перевозчиков — и названы прайсом.
       expect(lines.filter((l) => l.includes('₽') && !/прайс/i.test(l)), a.slug).toEqual([]);
       expect(lines.filter((l) => !/^\d+\. /.test(l) && /\d+ тур(а|ов)?(?![а-яё])/.test(l)), a.slug).toEqual([]);
