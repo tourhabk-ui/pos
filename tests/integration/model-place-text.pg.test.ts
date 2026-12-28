@@ -37,6 +37,8 @@ const MIGRATION_1309 = readFileSync(join(process.cwd(), 'migrations/1309_place_m
 const MIGRATION_1606 = readFileSync(join(process.cwd(), 'migrations/1606_passport_route_descriptions.sql'), 'utf-8');
 const MIGRATION_1609 = readFileSync(join(process.cwd(), 'migrations/1609_empty_route_descriptions_withdrawn.sql'), 'utf-8');
 const MIGRATION_1612 = readFileSync(join(process.cwd(), 'migrations/1612_passport_facts_14_routes.sql'), 'utf-8');
+const MIGRATION_1613 = readFileSync(join(process.cwd(), 'migrations/1613_route_seasons_import_code_20.sql'), 'utf-8');
+const MIGRATION_1614 = readFileSync(join(process.cwd(), 'migrations/1614_viluchinsky_ascent_hard.sql'), 'utf-8');
 
 withPg('модель не пишет тексты мест (слово владельца 22.10)', () => {
   let pool: import('pg').Pool;
@@ -467,6 +469,56 @@ withPg('модель не пишет тексты мест (слово влад�
 
       await pool.query(MIGRATION_1612);
       expect(await state()).toEqual(after);
+    });
+
+    it('1613: код импорта `all` сменяется сезоном паспорта или снимается; правка человека остаётся', async () => {
+      const slugs = ['visitkamchatka-malkin-all-seasones', 'voshozhdenie-na-avachinskij-vulkan', 'ganalskie-vostryaki-2',
+        'visitkamchatka-poperech', 'dikie-ozerki-marshrut'];
+      for (const slug of slugs) {
+        await pool.query('DELETE FROM kamchatka_routes WHERE slug = $1', [slug]);
+        await route(slug, slug, 'Описание.');
+        await pool.query(`UPDATE kamchatka_routes SET season = 'all', metadata = '{"season": "all", "zone": "x"}'::jsonb WHERE slug = $1`, [slug]);
+      }
+      await pool.query(`UPDATE kamchatka_routes SET season = 'август' WHERE slug = 'visitkamchatka-poperech'`);
+      await pool.query(`UPDATE kamchatka_routes SET metadata = '{"season": "март"}'::jsonb WHERE slug = 'dikie-ozerki-marshrut'`);
+
+      const state = async () => Object.fromEntries((await pool.query(
+        `SELECT slug, season, metadata, updated_at FROM kamchatka_routes WHERE slug = ANY($1)`, [slugs])).rows.map((r) => [r.slug, r]));
+      await pool.query(MIGRATION_1613);
+      const after = await state();
+      expect(after['visitkamchatka-malkin-all-seasones']).toMatchObject({ season: 'круглый год', metadata: { season: 'круглый год', zone: 'x' } });
+      expect(after['voshozhdenie-na-avachinskij-vulkan'].season).toBe('лето - осень; июнь - октябрь');
+      expect(after['ganalskie-vostryaki-2']).toMatchObject({ season: null, metadata: { zone: 'x' } });
+      expect(after['ganalskie-vostryaki-2'].metadata).not.toHaveProperty('season');
+      expect(after['visitkamchatka-poperech'].season).toBe('август');
+      expect(after['dikie-ozerki-marshrut']).toMatchObject({ season: 'all', metadata: { season: 'март' } });
+
+      await pool.query(MIGRATION_1613);
+      expect(await state()).toEqual(after);
+    });
+
+    it('1614: Вилючинский — «сложный» в обеих записях; иную оценку миграция не трогает', async () => {
+      const slug = 'visitkamchatka-viluch-volcano';
+      const { difficultyLabel } = await import('@/lib/tours/labels');
+      const put = async (value: string) => {
+        await pool.query('DELETE FROM kamchatka_routes WHERE slug = $1', [slug]);
+        await route(slug, slug, 'Описание.');
+        await pool.query(
+          `UPDATE kamchatka_routes SET difficulty = $2::text, metadata = jsonb_build_object('difficulty', $2::text) WHERE slug = $1`, [slug, value]);
+      };
+      const state = async () => (await pool.query(
+        `SELECT difficulty, metadata->>'difficulty' AS meta, difficulty_source AS source, updated_at FROM kamchatka_routes WHERE slug = $1`, [slug])).rows[0];
+      await put('medium');
+      await pool.query(MIGRATION_1614);
+      const after = await state();
+      expect(after).toMatchObject({ difficulty: 'hard', meta: 'hard', source: 'owner-decision' });
+      expect(difficultyLabel(after.meta, true)).toMatch(/сложный/i);
+      await pool.query(MIGRATION_1614);
+      expect(await state()).toEqual(after);
+
+      await put('extreme');
+      await pool.query(MIGRATION_1614);
+      expect(await state()).toMatchObject({ difficulty: 'extreme', meta: 'extreme' });
     });
   });
 });
