@@ -68,11 +68,21 @@ describe('полоса о копии', () => {
     expect(screen.queryByRole('status'), 'вернулся на свежий экран, а полоса говорит о копии').toBeNull();
   });
 
-  it('на экране SOS при живой сети полосы нет', async () => {
+  it('на экране SOS полосы нет ни с сетью, ни без неё: она сдвигала бы кнопку 112', async () => {
     pathname = '/sos'; window.history.replaceState(null, '', '/sos');
-    network(true); worker({ copy: true, savedAt: SAVED });
+    worker({ copy: true, savedAt: SAVED });
+    network(true);
     await show();
     expect(screen.queryByRole('status')).toBeNull();
+    await act(async () => { network(false); window.dispatchEvent(new Event('offline')); });
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('передача чужого сигнала (/sos/relay) без сети — полоса есть', async () => {
+    pathname = '/sos/relay'; window.history.replaceState(null, '', '/sos/relay');
+    network(false); worker({ copy: false });
+    await show();
+    expect(screen.getByRole('status').textContent).toMatch(/^Офлайн/);
   });
 
   it('высота полосы отдана шапке: SOS под полосу не прячется; полосы нет — сдвига нет', async () => {

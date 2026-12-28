@@ -34,8 +34,16 @@ export function readPageCopy(data: unknown): PageCopy | null {
 /** Экраны, где данных дня нет: о копии там говорить нечего, а SOS полоса мешает. */
 const SILENT_PATHS = ['/sos', '/emergency', '/safety/offline', '/offline'];
 
+/**
+ * Экран SOS — без полосы вовсе (слово владельца 28.12): появляясь и исчезая
+ * вместе с сетью, она сдвигала кнопку «Позвонить 112» под пальцем. О том, что
+ * интернета нет и что работает без него, экран говорит сам.
+ */
+const NO_BAR_PATH = '/sos';
+
 /** Слова полосы; null — полосы нет. */
 export function pageCopyText(offline: boolean, copy: PageCopy | null, pathname: string): string | null {
+  if (pathname === NO_BAR_PATH) return null;
   const known = SILENT_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`)) ? null : copy;
   const when = known?.savedAt
     ? known.savedAt.toLocaleString('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })
