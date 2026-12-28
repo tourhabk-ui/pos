@@ -478,7 +478,7 @@ async function dateToggle(
   if (seats === null || seats <= 0) {
     return datesPage(partnerId, press.tourId, page, today, `${day}: размер группы у тура не записан — открыть кнопкой нечем.`, back);
   }
-  const r = await openGuideTourDates({ partnerId, tourId: press.tourId, dates: [press.date], slots: seats, today });
+  const r = await openGuideTourDates({ partnerId, tourId: press.tourId, dates: [press.date], slots: seats, door: 'chat', today });
   if (!r.ok) {
     if (r.reason === 'tour_not_found') return back === 'calendar' ? noticeScreen(EDIT_TEXT.tourNotFound) : toursWithNotice(partnerId, EDIT_TEXT.tourNotFound);
     if (r.reason === 'tour_inactive') return datesPage(partnerId, press.tourId, page, today, escapeHtml(tourHiddenText(r.title)), back);

@@ -9,7 +9,7 @@
  * Закрыть дату — общее `closeTourDates` (lib/tours/availability-close), то
  * же, что у календаря оператора: брони на эту дату это не отменяет.
  */
-import { openTourDates, type OpenDatesResult } from '@/lib/tours/availability-open';
+import { openTourDates, type CompanyDoor, type OpenDatesResult } from '@/lib/tours/availability-open';
 import { closeTourDates, type CloseDatesResult } from '@/lib/tours/availability-close';
 import { pool } from '@/lib/db-pool';
 
@@ -19,6 +19,8 @@ export async function openGuideTourDates(input: {
   tourId: string;
   dates: string[];
   slots: number;
+  /** Сайт или кнопки чата. */
+  door: Extract<CompanyDoor, 'cabinet' | 'chat'>;
   /** Сегодня по Камчатке. */
   today: string;
 }): Promise<OpenDatesResult> {
@@ -28,6 +30,7 @@ export async function openGuideTourDates(input: {
     rows: input.dates.map((date) => ({ date, slots: input.slots, price: null })),
     mayPrice: false,
     inactiveTour: 'refuse',
+    companyDoor: input.door,
     skipExisting: false,
     closedDates: 'reopen',
     // Прошедшие и дальше горизонта не открываются, вне сезона тура — тоже:

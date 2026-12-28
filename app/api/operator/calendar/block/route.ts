@@ -139,9 +139,12 @@ export async function DELETE(request: NextRequest) {
     const { rows } = await pool.query<{ unblocked: number }>(
       `WITH reopened AS (
          UPDATE tour_availability
-            SET is_cancelled = false, cancellation_reason = NULL, updated_at = NOW()
+            SET is_cancelled = false, cancellation_reason = NULL, updated_at = NOW(),
+                -- Дверь компании (1608) — только датам, которые она открыла снова: дата в
+                -- диапазоне, которая и не закрывалась, её словом от этого не становится.
+                company_opened_via = CASE WHEN is_cancelled IS TRUE THEN 'cabinet' ELSE company_opened_via END
           WHERE operator_tour_id = $1 AND date >= $2::date AND date <= $3::date
-            AND available_slots > 0
+            AND available_slots > 0 AND deleted_at IS NULL
          RETURNING 1
        ), removed AS (
          DELETE FROM tour_availability

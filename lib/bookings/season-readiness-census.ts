@@ -20,24 +20,26 @@
  *  - медиана первого ответа на бронь по ленте CRM за 7 дней — тем же
  *    правилом и порогом, что во «Входящих» кабинета.
  *
- * Кто открыл летнюю дату. Колонки «кто открыл» у даты нет, поэтому источник
- * ищется в журналах, по порядку:
+ * Кто открыл летнюю дату — по порядку:
  *  1. `operator_chat` — компания открыла или подтвердила её в чате: строка
  *     `operator_chat_date_proposals` со статусом `done`, где эта дата в итоге
  *     открыта, переписана или подтверждена;
- *  2. `admin_words` — администратор открыл или подтвердил её в MAX со слов компании
+ *  2. `operator_door` — компания открыла или подтвердила её сама в кабинете,
+ *     у помощника кабинета, кнопками чата или в мини-приложении: колонка
+ *     `tour_availability.company_opened_via` (1608, с 28.12);
+ *  3. `admin_words` — администратор открыл или подтвердил её в MAX со слов компании
  *     (`admin_chat_actions`, `open_dates`) — тот же итог;
- *  3. миграция из `MIGRATION_DATE_SOURCES`: строка тура из её списка,
+ *  4. миграция из `MIGRATION_DATE_SOURCES`: строка тура из её списка,
  *     созданная в минуты применения этой миграции (`_migrations`). У 1338
  *     даты названы самим гидом — `migration_words`; у 1420 и 1106 Ведар
  *     открыл даты сам, компания их не открывала — `vedar_estimate`, но
  *     только пока строку не правили (`NOT_EDITED_SINCE_CREATED`);
- *  4. `unknown` — записи нет или дату Ведара потом правили. Так выглядят
- *     даты, открытые в кабинете на сайте (кабинет журнала не ведёт), и даты
- *     1106, на которых 1376 подняла места.
- * В цель «к 1 февраля» (ответ владельца 06.12 на вопрос 19) идут три
- * источника из `ORIGINS_FROM_COMPANY`: `operator_chat`, `admin_words` и
- * `migration_words`. Даты Ведара (`vedar_estimate`) и даты без записи
+ *  5. `unknown` — записи нет или дату Ведара потом правили. Так выглядят
+ *     даты, открытые в кабинете до 28.12 (тогда он этого не записывал), и
+ *     даты 1106, на которых 1376 подняла места.
+ * В цель «к 1 февраля» (ответ владельца 06.12 на вопрос 19) идут источники
+ * из `ORIGINS_FROM_COMPANY`: `operator_chat`, `operator_door`, `admin_words`
+ * и `migration_words`. Даты Ведара (`vedar_estimate`) и даты без записи
  * (`unknown`) не засчитываются.
  *
  * Пробные брони (имя туриста начинается со слова «тест» или «test»,
@@ -109,11 +111,11 @@ export function summerWindow(today: string): SummerWindow {
 
 // ── Кто открыл дату ─────────────────────────────────────────────────
 
-export type DateOrigin = 'operator_chat' | 'admin_words' | 'migration_words' | 'vedar_estimate' | 'unknown';
-export const DATE_ORIGINS: readonly DateOrigin[] = ['operator_chat', 'admin_words', 'migration_words', 'vedar_estimate', 'unknown'];
+export type DateOrigin = 'operator_chat' | 'operator_door' | 'admin_words' | 'migration_words' | 'vedar_estimate' | 'unknown';
+export const DATE_ORIGINS: readonly DateOrigin[] = ['operator_chat', 'operator_door', 'admin_words', 'migration_words', 'vedar_estimate', 'unknown'];
 
 /** Засчитываются в цель «даты открыла или подтвердила компания, или они записаны с её слов». */
-export const ORIGINS_FROM_COMPANY: ReadonlySet<DateOrigin> = new Set<DateOrigin>(['operator_chat', 'admin_words', 'migration_words']);
+export const ORIGINS_FROM_COMPANY: ReadonlySet<DateOrigin> = new Set<DateOrigin>(['operator_chat', 'operator_door', 'admin_words', 'migration_words']);
 
 /**
  * Миграции, которые вставляли летние даты в `tour_availability`. Остальные
@@ -182,8 +184,8 @@ export const MIGRATION_DATE_SOURCES: readonly MigrationDateSource[] = [
  * которые правят строки
  * `tour_availability`, и что их правка значит для переписи. Правка даты
  * Ведара — даже его же миграцией — переводит её в «не записано»: правка
- * ставит время правки заново и стирает след более ранних правок, а кабинет
- * их не записывает. Новая миграция, правящая даты, пишется сюда с причиной;
+ * ставит время правки заново и стирает след более ранних правок, а до 1608
+ * кабинет их не записывал. Новая миграция, правящая даты, пишется сюда с причиной;
  * сторож — tests/unit/season-readiness-census.test.ts.
  */
 export const DATE_EDITS_AFTER_VEDAR_ESTIMATES: Readonly<Record<string, string>> = {
@@ -220,10 +222,10 @@ const MIGRATION_ROW_WINDOW = `interval '10 minutes'`;
  * Дата, открытая Ведаром по оценке, остаётся его оценкой, только пока строку
  * никто не правил: время правки не позже создания больше чем на минуту
  * (правило миграции 1421: триггер trigger_tour_availability_timestamp ставит
- * его при каждой правке; неизвестное время — тоже правка). Кабинет на сайте,
- * «Календарь» в чате и кнопка «Даты» у тура гида правят строку без журнала, и
- * правка может быть подтверждением компании, поэтому такая дата — «не
- * записано», а не «Ведар». Правка самого Ведара (миграция 1376) — тоже: она
+ * его при каждой правке; неизвестное время — тоже правка). До 1608 (28.12)
+ * кабинет на сайте, «Календарь» в чате и кнопка «Даты» у тура гида правили
+ * строку без записи, и правка могла быть подтверждением компании, поэтому
+ * такая дата — «не записано», а не «Ведар». Правка самого Ведара (миграция 1376) — тоже: она
  * стирает след правок до неё. Бронь двигает время правки, когда пишет места
  * в календарь: отмена брони с отметкой «оплачено» (releaseSlotsForCancelledBooking;
  * отметку и при выключенном приёме оплаты ставит владелец кабинета) и
@@ -305,6 +307,7 @@ export const SUMMER_DATES_SQL = `
                         WHERE pr.tour_id = t.id AND pr.partner_id = t.operator_id AND pr.status = 'done'
                           AND ${journalHasDate('pr.outcome')})
             THEN 'operator_chat'
+          WHEN ta.company_opened_via IS NOT NULL THEN 'operator_door'
           WHEN EXISTS (SELECT 1 FROM admin_chat_actions a
                         WHERE a.subject_kind = 'tour' AND a.action = 'open_dates' AND a.status = 'done'
                           AND a.subject_id = t.id::text
@@ -435,8 +438,8 @@ export interface CompanyReadiness {
   meets_goal: boolean | null;
   /**
    * Почему цель «не знаем»: даты не прочитались, или даты есть, но кто их
-   * открыл или правил, не записано (дверь без журнала: кабинет на сайте,
-   * «Календарь» в чате, кнопка «Даты» у тура гида) — такие даты могут быть и
+   * открыл или правил, не записано (кабинет на сайте, «Календарь» в чате и
+   * кнопка «Даты» у тура гида записывают это только с 1608) — такие даты могут быть и
    * от компании, поэтому «нет» сказать нельзя. null — цель известна.
    */
   goal_unknown: GoalUnknown | null;
@@ -618,6 +621,7 @@ const ddmmyyyy = (iso: string): string => `${ddmm(iso)}.${iso.slice(0, 4)}`;
 
 const ORIGIN_WORDS: Record<DateOrigin, string> = {
   operator_chat: 'открыла или подтвердила компания в чате',
+  operator_door: 'открыла или подтвердила компания в кабинете, кнопками чата или в мини-приложении',
   admin_words: 'открыл или подтвердил администратор в MAX с её слов',
   migration_words: 'записаны миграцией с её слов',
   vedar_estimate: 'открыл Ведар сам — это не слово компании, в цель не идут',
@@ -707,9 +711,9 @@ export function buildSeasonReadinessText(r: SeasonReadiness, limit = WATCHDOG_ME
   if (r.test_bookings !== null && r.test_bookings > 0) tail.push(`Пробные брони (имя начинается со слова «тест» или «test») в счёт не вошли: ${r.test_bookings}.`);
   if (r.failures.length > 0) tail.push(`Не прочитано: ${r.failures.join(', ')}. Это отказ замера, а не ноль.`);
   tail.push('Первый ответ — по ленте CRM: ответ мимо ленты сюда не попадает, лента пишется не всеми дверями.');
-  tail.push('Кто открыл или подтвердил дату, записывают чат компании (фраза с датами и кнопки «Обновить места»), MAX администратора и миграции. '
-    + 'Кабинет на сайте, «Календарь» в чате и кнопка «Даты» у тура гида такой записи не ведут: их даты и даты Ведара, '
-    + 'которые потом правили, — «кто открыл или правил, не записано». '
+  tail.push('Кабинет на сайте, кнопки чата и мини-приложение записывают, что дату открыла компания, с 28.12.2026. '
+    + 'Даты, открытые там раньше, и даты Ведара, которые потом правили, — «кто открыл или правил, не записано»: '
+    + 'компания снимет вопрос, если ещё раз сохранит дату. '
     + 'Если других дат от компании и тура «в любой день сезона» у неё нет, цель — «не знаем», а не «нет».');
   const footer = tail.join('\n');
 

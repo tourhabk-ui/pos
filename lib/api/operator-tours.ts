@@ -432,6 +432,7 @@ export async function addAvailability(
     rows: dates.map((slot) => ({ date: slot.date, slots: slot.available_slots, price: slot.price_override || null })),
     mayPrice,
     inactiveTour: 'write',
+    companyDoor: 'cabinet',
     skipExisting: false,
     closedDates: 'reopen',
   });

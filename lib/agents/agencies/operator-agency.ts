@@ -463,6 +463,7 @@ export class OperatorAgency {
           rows: dates.map((date) => ({ date, slots })),
           mayPrice: false,
           inactiveTour: 'refuse',
+          companyDoor: 'assistant',
           skipExisting: true,
           closedDates: 'keep',
           today,

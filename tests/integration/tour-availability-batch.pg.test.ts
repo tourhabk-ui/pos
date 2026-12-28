@@ -150,6 +150,52 @@ withPg('даты тура одним выражением (P3-14)', () => {
     expect(march).toEqual([{ date: '2028-03-10', available_slots: 5, price: null, is_cancelled: false, reason: null }]);
   });
 
+  it('дверь компании (1608): календарь записывает её открытой дате, закрытие — нет; снятие блокировки — только датам, которые были закрыты', async () => {
+    const door = async (date: string) => (await pool.query<{ via: string | null }>(
+      `SELECT company_opened_via AS via FROM tour_availability WHERE operator_tour_id = $1 AND date = $2::date`, [tourId, date])).rows[0]?.via;
+    const insert = (date: string, closed: boolean) => pool.query(
+      `INSERT INTO tour_availability (operator_tour_id, date, available_slots, is_cancelled) VALUES ($1, $2::date, 5, $3)`, [tourId, date, closed]);
+    const calendar = await import('@/app/api/operator/calendar/route');
+    const save = (body: Record<string, unknown>) => calendar.POST(new NextRequest('http://localhost/api/operator/calendar', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tourId: Number(tourId), ...body }),
+    }));
+    expect((await save({ date: '2029-05-01', availableSlots: 5, isBlocked: true })).status).toBe(200);
+    expect(await door('2029-05-01')).toBeNull();
+    expect((await save({ date: '2029-05-01', availableSlots: 5 })).status).toBe(200);
+    expect(await door('2029-05-01')).toBe('cabinet');
+    // Закрыла после — запись о том, что открывала, осталась.
+    expect((await save({ date: '2029-05-01', availableSlots: 5, isBlocked: true })).status).toBe(200);
+    expect(await door('2029-05-01')).toBe('cabinet');
+
+    await insert('2029-05-10', true);
+    await insert('2029-05-11', false);
+    const { DELETE } = await import('@/app/api/operator/calendar/block/route');
+    expect((await DELETE(call('DELETE', { tourId: Number(tourId), startDate: '2029-05-10', endDate: '2029-05-11' }))).status).toBe(200);
+    expect([await door('2029-05-10'), await door('2029-05-11')]).toEqual(['cabinet', null]);
+
+    // Снятая дата: снятие блокировки её не возвращает и двери не ставит, сохранение даты — возвращает.
+    await insert('2029-05-12', true);
+    await pool.query(`UPDATE tour_availability SET deleted_at = NOW() WHERE operator_tour_id = $1 AND date = '2029-05-12'`, [tourId]);
+    const none = await DELETE(call('DELETE', { tourId: Number(tourId), startDate: '2029-05-12', endDate: '2029-05-12' }));
+    expect(((await none.json()) as { data: { unblocked: number } }).data.unblocked).toBe(0);
+    expect(await door('2029-05-12')).toBeNull();
+    expect((await save({ date: '2029-05-12', availableSlots: 5 })).status).toBe(200);
+    const back = await pool.query(
+      `SELECT deleted_at, company_opened_via FROM tour_availability WHERE operator_tour_id = $1 AND date = '2029-05-12'`, [tourId]);
+    expect(back.rows).toEqual([{ deleted_at: null, company_opened_via: 'cabinet' }]);
+  });
+
+  it('мини-приложение: повторный тап открывает закрытый день и записывает дверь', async () => {
+    const { pool: appPool } = await import('@/lib/db-pool');
+    const { reopenTourDay } = await import('@/lib/miniapp/partner');
+    await pool.query(
+      `INSERT INTO tour_availability (operator_tour_id, date, available_slots, is_cancelled) VALUES ($1, '2029-06-01', 5, TRUE)`, [tourId]);
+    await reopenTourDay((sql, params) => appPool.query(sql, params) as never, [tourId], '2029-06-01');
+    const { rows: r } = await pool.query(
+      `SELECT is_cancelled, company_opened_via FROM tour_availability WHERE operator_tour_id = $1 AND date = '2029-06-01'`, [tourId]);
+    expect(r).toEqual([{ is_cancelled: false, company_opened_via: 'miniapp' }]);
+  });
+
   it('открытая дата без мест в базу не пишется (CHECK slots_valid после 1307)', async () => {
     await expect(pool.query(
       `INSERT INTO tour_availability (operator_tour_id, date, available_slots, is_cancelled) VALUES ($1, '2029-01-01', 0, FALSE)`,
