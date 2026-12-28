@@ -52,6 +52,11 @@ export function fishingTopicTour(t: FishingTour): TopicTour {
   };
 }
 
+/** Тур блока, собранного по ближайшим датам: названа дата, а не сезон. */
+export function datedTopicTour(t: LandingBlockTour): TopicTour {
+  return { ...landingTopicTour(t), facts: [landingDuration(t, 'ru'), when({ season_start: null, season_end: null, next_open_date: t.next_open_date })] };
+}
+
 /** Тур к соседнему месту: куда он идёт и сколько до того места по прямой. */
 export function nearbyTopicTour(t: NearbyPlaceTour): TopicTour {
   const o = t.offer;
