@@ -8,6 +8,7 @@ import { Fragment, type ReactNode } from 'react';
 import Link from 'next/link';
 import { inlineText, type Block, type Inline } from '@/lib/articles/markdown';
 import { ArticleTableScroll } from './ArticleTableScroll';
+import { FootnoteRef } from './FootnoteRef';
 
 /** Сводный список горячих источников (миграция 1597): чуть больше воздуха между пунктами. */
 function roomyList(prev: Block | undefined): boolean {
@@ -28,11 +29,7 @@ function renderInline(nodes: Inline[], keyBase: string): ReactNode[] {
       case 'strong': return <strong key={key}>{renderInline(n.c, key)}</strong>;
       case 'em': return <em key={key}>{renderInline(n.c, key)}</em>;
       case 'ref':
-        return (
-          <sup key={key} className="inline-block">
-            <a href={`#source-${n.n}`} className="text-[var(--ocean)] no-underline inline-flex items-center justify-center min-w-6 min-h-6 px-1 mx-0.5 text-[13px] leading-none">[{n.n}]</a>
-          </sup>
-        );
+        return <FootnoteRef key={key} n={n.n} />;
       case 'link':
         return n.href.startsWith('/')
           ? <Link key={key} href={n.href} className="text-[var(--ocean)] underline underline-offset-2">{renderInline(n.c, key)}</Link>

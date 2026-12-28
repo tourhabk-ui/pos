@@ -7,6 +7,7 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import type { Inline } from '@/lib/articles/markdown';
+import { FootnoteRef } from '@/components/articles/FootnoteRef';
 
 export function renderLandingInline(nodes: Inline[], keyBase: string): ReactNode[] {
   return nodes.map((n, i) => {
@@ -16,11 +17,7 @@ export function renderLandingInline(nodes: Inline[], keyBase: string): ReactNode
       case 'strong': return <strong key={key}>{renderLandingInline(n.c, key)}</strong>;
       case 'em': return <em key={key}>{renderLandingInline(n.c, key)}</em>;
       case 'ref':
-        return (
-          <sup key={key} className="inline-block">
-            <a href={`#source-${n.n}`} className="relative text-[var(--ocean)] no-underline inline-flex items-center justify-center min-h-6 text-[13px] leading-none after:absolute after:-inset-2 after:content-['']">[{n.n}]</a>
-          </sup>
-        );
+        return <FootnoteRef key={key} n={n.n} />;
       case 'link':
         if (n.href.startsWith('/')) {
           return <Link key={key} href={n.href} className="text-[var(--ocean)] underline underline-offset-2">{renderLandingInline(n.c, key)}</Link>;
