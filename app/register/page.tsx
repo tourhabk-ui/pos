@@ -35,6 +35,7 @@ interface GroupMember {
 export default function RegisterRoutePage() {
   const router = useRouter();
   const [step, setStep] = useState<Step>(1);
+  const shownStep = useRef<Step>(1);
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   // Лист с данными группы скачался? null — ещё не пробовали. Экран не говорит
@@ -251,11 +252,13 @@ export default function RegisterRoutePage() {
     }
   };
 
-  // Экран после отправки сменяет длинную форму на месте и сохранял её прокрутку:
-  // заголовок и ссылка «Я вернулся» оставались выше края.
+  // Новый шаг и экран после отправки сменяют прежний на месте и сохраняли его
+  // прокрутку: заголовок, первые поля и ссылка «Я вернулся» оставались выше края.
   useEffect(() => {
-    if (submitted) window.scrollTo({ top: 0, behavior: 'instant' });
-  }, [submitted]);
+    if (!submitted && shownStep.current === step) return;
+    shownStep.current = step;
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }, [step, submitted]);
 
   if (submitted) {
     return (
