@@ -4,6 +4,7 @@ import { pageContainer } from '@/lib/layout/page-width';
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { replaceListUrl } from '@/lib/offline/replace-list-url';
 import {
   Search, Map, LayoutGrid, SlidersHorizontal, X,
   ChevronDown,
@@ -541,7 +542,7 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
   }, [lockedKind, kind, query, activityType, locationType, difficulty, priceRange, nearRadius, hasTours, sort, basePath, party]);
 
   useEffect(() => {
-    router.replace(listUrl(page), { scroll: false });
+    replaceListUrl(router, listUrl(page));
   }, [listUrl, page, router]);
 
   // Возврат из карточки: прокрутка списка восстанавливается после отрисовки

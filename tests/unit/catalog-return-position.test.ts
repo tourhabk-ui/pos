@@ -112,7 +112,7 @@ describe('связка в коде каталога', () => {
       expect(body, `в адресе списка нет ${key}`).toContain(`p.set('${key}'`);
     }
     // Строка браузера и ссылки пагинации — из того же сборщика.
-    expect(client).toContain('router.replace(listUrl(page)');
+    expect(client).toContain('replaceListUrl(router, listUrl(page))');
     expect(client).toContain('const pageHref = listUrl;');
   });
 

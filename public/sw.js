@@ -16,6 +16,7 @@ const MAX_PLACE_PAGES = 30; // последние 30 карточек мест �
 const MAX_TOUR_PAGES = 30;  // столько же карточек туров — иначе evictOldTourPages сравнивал с undefined и не чистил ничего
 const MAX_TRIP_PAGES = 10;  // планы поездок /trip/[token] — свой план + пара чужих по ссылкам
 const MAX_ROUTE_PAGES = 30; // карточки маршрутов — их смотрят дома и открывают на тропе
+const MAX_PUBLIC_PAGES = 40; // разделы и статьи, открытые при связи (28.12)
 const API_CACHE_NAME = 'kh-api-v1'; // отдельный кэш для API-ответов
 
 // ─── Tile cache constants ──────────────────────────────────────────────────
@@ -136,6 +137,12 @@ const OPTIONAL_URLS = [
   // `/offline` переехал в FIELD_URLS (10.11): это запасной экран для ЛЮБОЙ
   // страницы без копии, его промах — пустой ответ вместо 112 и номеров МЧС.
   '/offline/manage',
+  // Вкладки нижней навигации «Туры» и «Кузьмич» и раздел безопасности (28.12,
+  // слово владельца «pwa должно работать без сети»): из пяти вкладок две без
+  // сети показывали «Связи нет».
+  '/catalog',
+  '/kuzmich',
+  '/safety',
   // `/planning` переехал в FIELD_URLS выше (13.09): он стал стартовым экраном
   // приложения, а здесь лежал без повторов — сеть моргнула при установке, и
   // вход в приложение офлайн не поднимался вовсе.
@@ -179,6 +186,9 @@ const FIELD_URLS = [
   // страницы без копии. Без повторов он однажды не лёг — и вместо 112 и
   // номеров МЧС человек получал пустой ответ браузера.
   '/offline',
+  // Сеть на устройстве есть, а страница не пришла (28.12): «Связи нет» при
+  // живом 4G — неправда, и человек принимал этот экран за страницу SOS.
+  '/offline/not-loaded',
 ];
 
 // ─── Фоновые закачки — не больше трёх разом (19.11) ──────────────────────────
@@ -473,8 +483,12 @@ function isShellPage(url) {
  * пути чанков в данных RSC (`static/chunks/...js` без префикса — их грузит
  * роутер при гидратации клиентских компонентов). Потолок — страховка от
  * мусорной разметки, а не норма: страница Next ссылается на 20–50 файлов.
+ *
+ * Скобки в имени — папка-группа Next: `app/catalog/(list)/page-….js`. До 28.12
+ * их здесь не было, и файл самой страницы не сохранялся: каталог, маршруты,
+ * погода без сети поднимались в «Страница не догрузилась».
  */
-const PAGE_ASSET_RE = /(?:\/_next\/)?static\/(?:chunks|css|media)\/[A-Za-z0-9_\-.~%\[\]@/]+?\.(?:js|css|woff2?)(?![A-Za-z0-9])/g;
+const PAGE_ASSET_RE = /(?:\/_next\/)?static\/(?:chunks|css|media)\/[A-Za-z0-9_\-.~%\[\]()@/]+?\.(?:js|css|woff2?)(?![A-Za-z0-9])/g;
 const MAX_PAGE_ASSETS = 120;
 
 function pageAssetUrls(html) {
@@ -748,6 +762,91 @@ function isTripApiRequest(url) {
   return /^\/api\/trips\/share\/[a-f0-9-]{36}(\/gpx)?$/i.test(new URL(url).pathname);
 }
 
+// ─── Разделы и статьи, открытые при связи (28.12) ────────────────────────────
+//
+// Слово владельца: «pwa должно работать без сети». Перепись того дня: каталог,
+// места, маршруты, сводка, погода, рыба, статьи без сети показывали «Связи
+// нет», даже если человек открывал их час назад, — сохранялись одни карточки.
+//
+// Список, а не «всё подряд»: личные страницы (/profile, /hub, /planner) и
+// страницы с ключом в адресе (/request-status, /partner-consent) в память
+// телефона не кладутся никогда. Новая страница верхнего уровня обязана
+// попасть сюда или в список отказов с причиной —
+// tests/unit/sw-public-pages.test.ts.
+
+/** Разделы: сама страница и её карточки на один уровень ниже. */
+const PUBLIC_SECTIONS = [
+  '/accommodations', '/articles', '/car-rental', '/collections', '/fish',
+  '/guides', '/help', '/letopis', '/operators', '/park', '/plans', '/transfers',
+  '/weather',
+];
+/** Вложенное, что карточкой не является: формы. */
+const PUBLIC_SECTION_FORMS = ['join'];
+
+/** Отдельные страницы: только этот адрес. */
+const PUBLIC_PAGES = [
+  '/about', '/calendar', '/catalog', '/contact', '/eco', '/events', '/faq',
+  '/flights', '/for-operators', '/gear', '/kuzmich', '/legal/offer',
+  '/legal/privacy', '/legal/terms', '/o-kuzmiche', '/partners', '/places',
+  '/prepare', '/prilozheniya', '/register', '/routes', '/safety',
+  '/safety/communication', '/safety/incidents', '/svodka', '/trending',
+  // Статьи и посадочные на верхнем уровне.
+  '/avachinskij-pereval-i-verblyud', '/bronirovanie-turov-kamchatka',
+  '/chto-posmotret-na-kamchatke', '/chto-privezti-s-kamchatki',
+  '/chto-vzyat-s-soboj-na-kamchatku', '/dolina-gejzerov-ekskursiya',
+  '/gde-ostanovitsya-na-kamchatke', '/gonka-beringiya',
+  '/gornolyzhnye-bazy-kamchatki', '/halaktyrskij-plyazh-ekskursiya',
+  '/heli-ski-kamchatka', '/kak-dobratsya-na-kamchatku', '/kamchatka-s-detmi',
+  '/kamchatka-samostoyatelno', '/kamchatka-v-aprele', '/kamchatka-v-avguste',
+  '/kamchatka-v-dekabre', '/kamchatka-v-fevrale', '/kamchatka-v-iyule',
+  '/kamchatka-v-mae', '/kamchatka-v-marte', '/kamchatka-v-noyabre',
+  '/kamchatka-v-oktyabre', '/kamchatka-v-yanvare', '/kamchatka-za-3-dnya-zimoy',
+  '/kamchatskaya-kukhnya-gde-poest', '/klyuchevskaya-sopka-izverzhenie',
+  '/kogda-ehat-na-kamchatku', '/komandorskie-ostrova-kak-popast',
+  '/kurilskoe-ozero-tury', '/malkinskie-istochniki-kak-dobratsya',
+  '/medvedi-kamchatki', '/morskie-progulki-kamchatka',
+  '/mozhno-li-kupatsya-na-kamchatke', '/nalychevo-kak-dobratsya',
+  '/nepogoda-otmenili-vertolet', '/novyj-god-na-kamchatke',
+  '/petropavlovsk-za-den', '/pogoda-na-kamchatke-po-mesyacam',
+  '/propusk-ustoj-m-vilyuchinskij-pereval', '/putevka-na-rybalku-gosuslugi41',
+  '/raznica-vo-vremeni-kamchatka-moskva', '/razreshenie-na-poseshchenie',
+  '/rybalka-na-kamchatke-tury', '/serfing-na-kamchatke',
+  '/severnoe-siyanie-na-kamchatke', '/skolko-dnej-nuzhno-na-kamchatku',
+  '/skolko-stoit-poezdka-na-kamchatku', '/snegohodnye-tury-kamchatka',
+  '/sobachi-upryazhki-kamchatka', '/splav-na-kamchatke',
+  '/stoit-li-ekhat-na-kamchatku', '/svyaz-i-internet-na-kamchatke',
+  '/tolbachik-samostoyatelno', '/tolbachik-tur', '/transfer-aeroport-elizovo',
+  '/tury-medvedi-kamchatka', '/vachkazhets-kak-dobratsya',
+  '/vertoletnye-ekskursii-kamchatka', '/vilyuchinskij-vodopad',
+  '/voshozhdenie-na-avachinskij-vulkan', '/voshozhdenie-na-vulkan-gorelyj',
+  '/voshozhdeniya-na-vulkany-kamchatki', '/vulkan-mutnovskij-tury',
+  '/vulkany-kamchatki-yunesko', '/zelenovskie-ozerki',
+];
+
+function isPublicPage(url) {
+  const path = new URL(url).pathname;
+  if (PUBLIC_PAGES.includes(path)) return true;
+  return PUBLIC_SECTIONS.some((section) => {
+    if (path === section) return true;
+    if (!path.startsWith(section + '/')) return false;
+    const rest = path.slice(section.length + 1);
+    return rest.length > 0 && !rest.includes('/') && !PUBLIC_SECTION_FORMS.includes(rest);
+  });
+}
+
+/**
+ * Уборщик рода страницы — он же ответ «эту страницу сохраняем»: null — не
+ * сохраняем. Один на переход документом и на переход внутри приложения.
+ */
+function savedPageEviction(url) {
+  if (isPlacePage(url)) return evictOldPlacePages;
+  if (isTourPage(url)) return evictOldTourPages;
+  if (isRoutePage(url)) return evictOldRoutePages;
+  if (isTripPage(url)) return evictOldTripPages;
+  if (isPublicPage(url)) return evictOldPublicPages;
+  return null;
+}
+
 // Проверка: статический ассет Next.js
 function isStaticAsset(url) {
   const pathname = new URL(url).pathname;
@@ -824,6 +923,16 @@ async function evictOldRoutePages(cache) {
   const routeKeys = keys.filter((req) => isRoutePage(req.url));
   if (routeKeys.length > MAX_ROUTE_PAGES) {
     const toDelete = routeKeys.slice(0, routeKeys.length - MAX_ROUTE_PAGES);
+    await Promise.all(toDelete.map((key) => cache.delete(key)));
+  }
+}
+
+// LRU-эвикция: разделы и статьи. Страницы прекэша (вкладки) не трогаем.
+async function evictOldPublicPages(cache) {
+  const keys = await cache.keys();
+  const publicKeys = keys.filter((req) => isPublicPage(req.url) && !isShellPage(req.url));
+  if (publicKeys.length > MAX_PUBLIC_PAGES) {
+    const toDelete = publicKeys.slice(0, publicKeys.length - MAX_PUBLIC_PAGES);
     await Promise.all(toDelete.map((key) => cache.delete(key)));
   }
 }
@@ -970,6 +1079,16 @@ self.addEventListener('message', (event) => {
     return;
   }
 
+  // Страница спрашивает, из памяти ли её отдали и когда сохранили (28.12).
+  if (event.data.type === 'PAGE_COPY_ASK') {
+    const id = event.source && event.source.id;
+    const copy = id ? servedCopies.get(id) : undefined;
+    if (event.ports && event.ports[0]) {
+      event.ports[0].postMessage(copy ? { copy: true, savedAt: copy.savedAt } : { copy: false });
+    }
+    return;
+  }
+
   // Первая сессия /m: положить текущий экран-оболочку, /m/offline, /m/sos и /emergency.
   if (event.data.type === 'WARM_MINI_SHELL') {
     const work = warmMiniFirstSession(event.data.path);
@@ -1058,6 +1177,44 @@ function isOfflineCapable(pathname) {
 const NAV_TIMEOUT_MS = 4000;
 /** RSC-пейлоад клиентского перехода: даём сети больше, но не бесконечность. */
 const RSC_TIMEOUT_MS = 8000;
+/**
+ * Экран SOS ждёт сеть меньше всех (28.12): он готовый, без данных дня, и копия
+ * обновляется с каждой сборкой. Четыре секунды пустого экрана здесь — цена, за
+ * которую ничего не купишь.
+ */
+const SOS_TIMEOUT_MS = 1500;
+const SOS_PATHS = ['/sos', '/emergency', '/sos/relay'];
+
+function copyTimeout(pathname) {
+  return SOS_PATHS.includes(pathname) ? SOS_TIMEOUT_MS : NAV_TIMEOUT_MS;
+}
+
+/** Пауза перед повтором оборвавшегося перехода. */
+const RETRY_DELAY_MS = 600;
+
+/**
+ * Устройство говорит, что сеть есть. Это не «интернет работает»: true бывает и
+ * при мёртвом VPN. Не сказало ничего — не «есть»: повторять тогда нечего.
+ */
+function deviceOnline() {
+  return Boolean(self.navigator && self.navigator.onLine === true);
+}
+
+// ─── Страница из памяти называет своё время (28.12) ───────────────────────────
+//
+// Копия каталога, сводки или погоды без даты выдаёт вчерашнее за сегодняшнее —
+// особенно когда сеть есть, но не ответила: полосы «Офлайн» тогда нет вовсе.
+// Воркер помнит, какому окну отдал копию и когда она сохранена, а страница
+// спрашивает его об этом (components/PWA/OfflineBanner).
+const MAX_SERVED_COPIES = 50;
+const servedCopies = new Map();
+
+function rememberCopy(event, response) {
+  const id = event && event.resultingClientId;
+  if (!id) return;
+  servedCopies.set(id, { savedAt: response.headers.get('Date') });
+  if (servedCopies.size > MAX_SERVED_COPIES) servedCopies.delete(servedCopies.keys().next().value);
+}
 
 function cacheIfOk(request, response, afterCache) {
   if (!response || !response.ok) return;
@@ -1082,7 +1239,7 @@ function cacheIfOk(request, response, afterCache) {
  * Навигация с таймаутом. По таймауту отдаём кэш, если он есть; иначе ждём сеть
  * дальше. `shouldCache` — сохранять ли удачный ответ (у разных веток свои
  * правила: whitelist кэширует всё, общая ветка — только главную и /tours).
- * Отказ без копии страницы отдаёт cachedOrOffline — всегда Response.
+ * Отказ без копии страницы — offlineDocument или notLoadedDocument, всегда Response.
  */
 /**
  * Адреса, чей RSC-переход только что сдался по таймауту, а копия документа
@@ -1105,27 +1262,85 @@ function recentlyStalled(pathname) {
   return Date.now() - at < STALLED_TTL_MS;
 }
 
-function navigateWithTimeout(request, shouldCache, afterCache) {
+function navigateWithTimeout(event, shouldCache, afterCache) {
+  const { request } = event;
+  const { pathname } = new URL(request.url);
+  const isDocument = request.mode === 'navigate' || request.destination === 'document';
   return new Promise((resolve) => {
     let settled = false;
     const done = (value) => { if (!settled) { settled = true; resolve(value); } };
-
-    if (recentlyStalled(new URL(request.url).pathname)) {
-      cachedCopy(request).then((cached) => { if (cached) done(cached); }).catch(() => {});
-    }
-
-    fetch(request).then((response) => {
+    const giveCopy = (cached) => {
+      if (!cached || settled) return;
+      if (isDocument) rememberCopy(event, cached);
+      done(cached);
+    };
+    const fromNetwork = (response) => {
       if (shouldCache) cacheIfOk(request, response, afterCache);
       done(response);
-    }).catch(() => {
-      done(cachedOrOffline(request));
+    };
+
+    if (recentlyStalled(pathname)) {
+      cachedCopy(request).then(giveCopy).catch(() => {});
+    }
+
+    fetch(request).then(fromNetwork).catch(async () => {
+      const cached = await cachedCopy(request).catch(() => undefined);
+      if (cached) { giveCopy(cached); return; }
+      if (!isDocument || !deviceOnline()) { done(await offlineDocument()); return; }
+      // Сеть на устройстве есть, а запрос оборвался (28.12, снимок владельца:
+      // «Связи нет» при 4G). Один повтор; не вышел и он — «Страница не
+      // загрузилась», а не «Связи нет».
+      await new Promise((r) => setTimeout(r, RETRY_DELAY_MS));
+      try {
+        fromNetwork(await fetch(request));
+      } catch {
+        done(await (deviceOnline() ? notLoadedDocument() : offlineDocument()));
+      }
     });
 
     setTimeout(() => {
       if (settled) return;
-      cachedCopy(request).then((cached) => { if (cached) done(cached); }).catch(() => {});
-    }, NAV_TIMEOUT_MS);
+      cachedCopy(request).then(giveCopy).catch(() => {});
+    }, copyTimeout(pathname));
   });
+}
+
+/**
+ * Копия страницы, открытой переходом ВНУТРИ приложения (28.12). Роутер Next
+ * просит не документ, а данные для него (RSC), и до этого дня такая страница в
+ * память не попадала: открыл тур из каталога при связи — без сети его нет.
+ * Документ докладывается в фоновой очереди, после ответа роутеру; свежую копию
+ * (моложе WARM_FRESH_MS) не перекачиваем, в режиме экономии трафика — тоже.
+ */
+const WARM_FRESH_MS = 60 * 60 * 1000;
+const warming = new Set();
+
+async function warmDocument(url) {
+  const evict = savedPageEviction(url);
+  if (!evict || warming.has(url)) return;
+  const connection = self.navigator && self.navigator.connection;
+  if (connection && connection.saveData) return;
+  warming.add(url);
+  try {
+    const cache = await caches.open(CACHE_NAME);
+    const prev = await cache.match(url);
+    const savedAt = prev ? Date.parse(prev.headers.get('Date') || '') : NaN;
+    if (Date.now() - savedAt < WARM_FRESH_MS) return;
+    const got = await inBackgroundSlot(async () => {
+      const res = await backgroundFetch(url);
+      // Ответ с переадресацией браузер не примет на переход — не кладём.
+      if (!res || !res.ok || res.redirected || !isHtml(res)) return null;
+      return { res, html: await res.clone().text() };
+    });
+    if (!got) return;
+    const target = isShellPage(url) ? await caches.open(SHELL_CACHE_NAME) : cache;
+    await cachePageAssets(target, got.html, 0);
+    if (target === cache) await evictOldStaticAssets(cache);
+    await cache.put(url, got.res);
+    await evict(cache);
+  } finally {
+    warming.delete(url);
+  }
 }
 
 /**
@@ -1218,15 +1433,20 @@ self.addEventListener('fetch', (event) => {
         let settled = false;
         const offline = () => new Response('', { status: 503, statusText: 'Offline' });
         const done = (value) => { if (!settled) { settled = true; resolve(value); } };
-        fetch(request).then(done).catch(() => done(offline()));
         const doc = new URL(url.href);
         doc.searchParams.delete('_rsc');
+        // Предзагрузка ссылок на экране — не переход: её страниц не копим.
+        const isPrefetch = Boolean(request.headers.get('next-router-prefetch') || request.headers.get('next-router-segment-prefetch'));
+        const answered = fetch(request).then((response) => { done(response); return response.ok; }, () => { done(offline()); return false; });
+        if (!isPrefetch && typeof event.waitUntil === 'function') {
+          event.waitUntil(answered.then((ok) => (ok ? warmDocument(doc.href) : undefined)).catch(() => {}));
+        }
         caches.match(doc.href).then((copy) => Boolean(copy), () => false).then((hasCopy) => {
           setTimeout(() => {
             if (settled) return;
             if (hasCopy) markStalled(url.pathname);
             done(offline());
-          }, hasCopy ? NAV_TIMEOUT_MS : RSC_TIMEOUT_MS);
+          }, hasCopy ? copyTimeout(url.pathname) : RSC_TIMEOUT_MS);
         });
       })
     );
@@ -1286,7 +1506,7 @@ self.addEventListener('fetch', (event) => {
   // таймаутом (08.11): на слабой связи копия отдаётся через NAV_TIMEOUT_MS,
   // а не после того, как сеть сдастся сама — она не сдаётся, она висит.
   if (isPlacePage(request.url)) {
-    event.respondWith(navigateWithTimeout(request, true, evictOldPlacePages));
+    event.respondWith(navigateWithTimeout(event, true, evictOldPlacePages));
     return;
   }
 
@@ -1300,7 +1520,7 @@ self.addEventListener('fetch', (event) => {
   // Network-first отдаёт свежее сразу, а офлайн по-прежнему берётся из кэша —
   // тот же контракт, что у карточек мест, и тот же таймаут (08.11).
   if (isTourPage(request.url)) {
-    event.respondWith(navigateWithTimeout(request, true, evictOldTourPages));
+    event.respondWith(navigateWithTimeout(event, true, evictOldTourPages));
     return;
   }
 
@@ -1308,7 +1528,7 @@ self.addEventListener('fetch', (event) => {
   // общую, которая сохраняет только главную. Маршрут — то, по чему идут без
   // связи (§ offline-first: карта, SOS, маршруты), — в память не попадал.
   if (isRoutePage(request.url)) {
-    event.respondWith(navigateWithTimeout(request, true, evictOldRoutePages));
+    event.respondWith(navigateWithTimeout(event, true, evictOldRoutePages));
     return;
   }
 
@@ -1319,7 +1539,13 @@ self.addEventListener('fetch', (event) => {
   // сохранённый план ждал бы сеть минутами. Копия ищется во всех кэшах — и в
   // общем с LRU, и в сохранённых человеком (SAVED_TRIPS_CACHE_NAME).
   if (isTripPage(request.url)) {
-    event.respondWith(navigateWithTimeout(request, true, evictOldTripPages));
+    event.respondWith(navigateWithTimeout(event, true, evictOldTripPages));
+    return;
+  }
+
+  // Разделы и статьи (28.12): открыл при связи — без сети откроется копия.
+  if ((request.mode === 'navigate' || request.destination === 'document') && isPublicPage(request.url)) {
+    event.respondWith(navigateWithTimeout(event, true, evictOldPublicPages));
     return;
   }
 
@@ -1333,17 +1559,17 @@ self.addEventListener('fetch', (event) => {
   // Навигация: whitelist страниц которые работают офлайн через IndexedDB
   if (request.mode === 'navigate' || request.destination === 'document') {
     if (isOfflineCapable(url.pathname)) {
-      event.respondWith(navigateWithTimeout(request, true));
+      event.respondWith(navigateWithTimeout(event, true));
       return;
     }
-    // Не whitelisted — профиль, каталог и т.д. → /offline
+    // Не whitelisted — профиль, кабинеты и т.д. → /offline
   }
 
   // Остальные страницы: network-first с fallback на кэш и таймаутом.
   // Кэшируем только успешные ответы главной и /tours (скобки — фикс
   // приоритета: раньше && / || без скобок кэшировал даже не-ok /tours)
   event.respondWith(
-    navigateWithTimeout(request, url.pathname === '/' || url.pathname === '/tours')
+    navigateWithTimeout(event, url.pathname === '/' || url.pathname === '/tours')
   );
 });
 
@@ -1360,20 +1586,25 @@ function offlineDocument() {
   return caches.match('/offline').then((page) => page || emptyOffline(), () => emptyOffline());
 }
 
-function cachedOrOffline(request) {
-  return cachedCopy(request).then((cached) => cached || offlineDocument(), () => offlineDocument());
+/** Сеть на устройстве есть, а страница не пришла; экрана нет — «Связи нет». */
+function notLoadedDocument() {
+  return caches.match('/offline/not-loaded').then((page) => page || offlineDocument(), () => offlineDocument());
 }
 
 /**
  * Экран SOS без своей копии — простой экран SOS, а не «Связи нет» (экран в
  * машине, 21.11: «и сос не та страница»). /emergency — HTML без React и без
  * сети, лежит в CRITICAL_URLS; «Связи нет» звонок 112 даёт, но координат и
- * протоколов на нём нет. Обычные страницы ищут только свою копию.
+ * протоколов на нём нет. Прочие страницы, кроме каталога с фильтром, ищут
+ * только свою копию.
  */
 const SOS_FALLBACK = { '/sos': '/emergency' };
 
 function cachedCopy(request) {
-  const alt = SOS_FALLBACK[new URL(request.url).pathname];
+  const { pathname, search } = new URL(request.url);
+  // Каталог с фильтром в адресе (28.12): фильтр читает и считает сам телефон,
+  // поэтому копия голого /catalog покажет ровно то, что просили.
+  const alt = SOS_FALLBACK[pathname] || (search && pathname === '/catalog' ? '/catalog' : undefined);
   return caches.match(request).then((hit) => {
     if (hit || !alt) return hit;
     return caches.match(alt);

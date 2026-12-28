@@ -5,6 +5,7 @@ import { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
+import { replaceListUrl } from '@/lib/offline/replace-list-url';
 import { CatalogPagination } from '@/components/marketplace/CatalogPagination';
 import { CATALOG_PAGE_SIZE } from '@/lib/tours/marketplace-constants';
 import {
@@ -725,8 +726,7 @@ export default function MarketplaceClient({
     if (page > 1) params.set('page', String(page));
     const qs = params.toString();
     const nextUrl = qs ? `${base}?${qs}` : base;
-    window.history.replaceState(null, '', nextUrl);
-    router.replace(nextUrl, { scroll: false });
+    replaceListUrl(router, nextUrl);
   }, [facetState, page, pathname, router]);
 
   const updateFacetState = useCallback((next: FacetState) => {
