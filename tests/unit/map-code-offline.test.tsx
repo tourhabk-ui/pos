@@ -75,6 +75,7 @@ describe('код карты не загрузился', () => {
     const { default: MapPageClient } = await import('@/app/map/_MapPageClient');
     render(<MapPageClient />);
     expect(await screen.findByText('Карта не загрузилась')).toBeTruthy();
+    expect(await screen.findByText('точек в памяти нет')).toBeTruthy();
     // Нижнее меню и «Скачать» — на месте; SOS без сети открывает номера тут же.
     expect(screen.getByRole('link', { name: /Дом/ })).toBeTruthy();
     expect(document.querySelector('a[href="/offline/manage"]')).not.toBeNull();

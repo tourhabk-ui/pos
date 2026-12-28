@@ -851,7 +851,8 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
             <WifiOff className="w-4 h-4 shrink-0" />
             <span className="font-medium">Офлайн</span>
             <span className="text-amber-300/60">·</span>
-            <span>{allRoutes.length} точек</span>
+            {/* Ноль — это «не скачано», а не «мест в крае нет» (§4.0). */}
+            <span>{loading ? '…' : allRoutes.length > 0 ? `Точек: ${allRoutes.length}` : 'точек в памяти нет'}</span>
             {/* Кнопка GPS-позиции — не в узком входе: там геолокации нет. */}
             {!compact && <button
               onClick={() => setShowMyLocation(!showMyLocation)}

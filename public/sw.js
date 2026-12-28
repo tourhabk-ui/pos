@@ -95,7 +95,7 @@ async function matchPack(cache, requestUrl) {
 
 // Прозрачный 1×1 PNG как fallback при отсутствии тайла офлайн
 const TRANSPARENT_PNG_B64 =
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg==';
 
 function base64ToUint8Array(base64) {
   const binary = atob(base64);
