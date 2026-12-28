@@ -99,6 +99,7 @@ import { plural } from '@/lib/home/data-freshness';
 import { FieldDistance } from '@/components/field/FieldDistance';
 import { PlacesLayerButton } from '@/components/field/PlacesLayerButton';
 import { LEAFLET_ATTRIBUTION } from '@/components/shared/leaflet-types';
+import { MapErrorBoundary } from '@/components/map/MapErrorBoundary';
 import type { LeafletZoomHandle } from '@/components/shared/LeafletMap';
 import { mapDiagnosticWords } from '@/lib/map/offline-map-words';
 import { sheetSwipeDecision, SHEET_SWIPE_MIN_PX } from '@/lib/field/sheet-swipe';
@@ -4239,6 +4240,8 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
           по наличию пакета, а не по флагу «мы переехали»: человек в поле не
           должен потерять карту из-за нашего эксперимента. */}
       <div className="fixed inset-0 z-0">
+        {/* Без кода карты экран остаётся: компас, азимут и SOS живут без неё (28.12). */}
+        <MapErrorBoundary fallback={<div style={{ height: '100dvh', background: 'var(--bg-primary)' }} />}>
         {fieldBaseMap.kind === 'vedar' ? (
           <VedarMap
             theme={documentTheme}
@@ -4343,6 +4346,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
             topInset={topInset}
           />
         )}
+        </MapErrorBoundary>
       </div>
 
       {/* Весь приборный столбец — поверх карты. В режиме «Карта» (showMap)

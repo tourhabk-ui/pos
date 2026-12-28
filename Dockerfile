@@ -80,7 +80,8 @@ RUN node scripts/write-repo-manifest.js
 # Вызываем локальный бинарь next напрямую, а НЕ через npx: npx при неполном
 # node_modules лезет в реестр за next и виснет по ETIMEDOUT. Локальный путь
 # гарантированно не ходит в сеть на этапе сборки.
-RUN rm -rf .next && node_modules/.bin/next build
+# Следом — список файлов карты для офлайна: имена знает только сборка.
+RUN rm -rf .next && node_modules/.bin/next build && node scripts/write-offline-assets.js
 
 # ── 3. Runner ─────────────────────────────────────────────────────
 FROM base AS runner

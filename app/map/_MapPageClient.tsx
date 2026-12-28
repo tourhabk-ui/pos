@@ -1,37 +1,8 @@
 'use client';
 
-import { useState, useEffect, useCallback, useMemo, useRef, Component, type ReactNode } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
-
-// Component-level error boundary — catches LeafletMap chunk load failures
-// without propagating to the route-level error.tsx
-class MapErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
-  constructor(props: { children: ReactNode }) {
-    super(props);
-    this.state = { failed: false };
-  }
-  static getDerivedStateFromError() { return { failed: true }; }
-  render() {
-    if (this.state.failed) {
-      return (
-        <div className="flex items-center justify-center h-full min-h-[300px] rounded-lg bg-[var(--bg-hover)] border border-[var(--border)]">
-          <div className="text-center px-4">
-            <MapPin className="w-8 h-8 text-[var(--text-muted)] mx-auto mb-3" />
-            <p className="text-sm font-medium text-[var(--text-secondary)] mb-1">Карта не загрузилась</p>
-            <button
-              onClick={() => { this.setState({ failed: false }); }}
-              className="text-xs text-[var(--accent)] hover:underline"
-            >
-              Попробовать снова
-            </button>
-          </div>
-        </div>
-      );
-    }
-    return this.props.children;
-  }
-}
 import {
   Menu, Sun, Moon, User, X, MapPin, WifiOff, Navigation, Target, AlertTriangle, Phone, Loader2, CheckCircle, Route,
   Sparkles, Flame, Droplet, Anchor, Waves, Mountain, Droplets, Zap, CloudRain, Binoculars, Gem,
@@ -41,6 +12,7 @@ import {
 import { useTheme } from '@/contexts/ThemeContext';
 import dynamic from 'next/dynamic';
 import { IdleMount } from '@/components/map/IdleMount';
+import { MapErrorBoundary } from '@/components/map/MapErrorBoundary';
 import { HEADER_NAV } from '@/components/layout/Header';
 import Logo from '@/components/shared/Logo';
 import BottomNav from '@/components/shared/BottomNav';
@@ -866,8 +838,13 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
 
   // ── ОФЛАЙН-РЕЖИМ ──────────────────────────────────────────────────
   if (isOffline) {
+    // Между полосой «Офлайн» и нижним меню: экран во весь телефон прятал
+    // меню, а полоса ложилась на его верхнюю строку (28.12).
     return (
-      <div className="fixed inset-0 z-50 bg-black">
+      <div
+        className="fixed inset-x-0 z-50 bg-black"
+        style={{ top: 'var(--offline-bar-h, 0px)', bottom: compact ? 0 : 'var(--bottom-nav-h, 0px)' }}
+      >
         {/* Офлайн-баннер сверху */}
         <div className="absolute top-0 left-0 right-0 z-[500] px-3 pt-3">
           <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-black/60  border border-amber-500/40 text-amber-300 text-sm">
@@ -892,27 +869,27 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
 
         {/* Кнопка «Скачать регионы» — доступ к офлайн-управлению. Не в узком
             входе: офлайн-пакеты — полевой контур (docs/CHAT_MINIAPPS_PLAN.md §14). */}
-        <div ref={offlineTopRef} className="absolute top-16 right-3 z-[500] flex flex-col gap-2">
-          {!compact && <Link
+        <div ref={offlineTopRef} className="absolute top-16 right-3 z-[500] flex flex-col items-end gap-2">
+          {/* Та же кнопка, что в шапке. Шапки на этом экране нет, и до 28.12
+              SOS на карте без связи не было вовсе. */}
+          <EmergencyAction light onOfflineFallback={() => setShowSos(true)} />
+          {!compact && <a
             href="/offline/manage"
             className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-black/60  border border-white/20 text-white text-xs font-medium hover:bg-black/80 transition-all"
           >
             <AlertTriangle className="w-3.5 h-3.5" />
             Скачать
-          </Link>}
-          {/* Второй SOS здесь был копией: он открывал инлайн-панель, а SOS в
-              шапке уводил на /sos — две кнопки одного действия с разным
-              поведением (#887). Осталась одна, в шапке; её офлайн-ветка
-              открывает ту же панель экстренных номеров. */}
+          </a>}
         </div>
 
         {/* Карта на весь экран */}
+        <MapErrorBoundary>
         <LeafletMap
           center={focusCenter ?? MAP_CENTER}
           zoom={focusCenter ? PLACE_FOCUS_ZOOM_LEAFLET : MAP_ZOOM_ONLINE}
           keepView={focusCenter !== null}
           markers={allMarkers}
-          height="100dvh"
+          height="100%"
           onMarkerClick={handleMarkerClick}
           showUserLocation={showMyLocation}
           locationPriority="highAccuracy"
@@ -925,6 +902,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
           // Плашка об отказе геолокации — над полосой фильтров.
           bottomInset={offlineBottomInset}
         />
+        </MapErrorBoundary>
 
         {/* Фильтры — снизу, поверх карты, крупные для перчаток */}
         <div ref={offlineBottomRef} className="absolute bottom-0 left-0 right-0 z-[500]">
@@ -1088,6 +1066,8 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
 
         {/* Геофенс и отчёт у точки — вне узкого входа: там геолокации нет. */}
         {!compact && <MapGeofenceAlerts nearbyPlace={nearbyPlace} userPos={userPos} onDismiss={dismissProximity} />}
+
+        {!compact && <BottomNav activePath="/map" />}
       </div>
     );
   }

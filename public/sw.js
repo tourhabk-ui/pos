@@ -560,6 +560,42 @@ async function cacheShellPage(url, retries) {
 }
 
 /**
+ * Ленивые файлы карты (28.12). В HTML их нет: next/dynamic просит их, когда
+ * карта уже рисуется. Список по сборке пишет scripts/write-offline-assets.js.
+ * Он лежит рядом с файлами — по нему уборка знает, что их не трогать.
+ */
+const LAZY_ASSETS_URL = '/offline-assets.json';
+const MAX_LAZY_ASSETS = 60;
+
+async function lazyAssetUrls(response) {
+  const body = await response.json();
+  return (Array.isArray(body && body.files) ? body.files : [])
+    .filter((f) => typeof f === 'string' && f.startsWith('/_next/static/')).slice(0, MAX_LAZY_ASSETS);
+}
+
+/** true — легло всё. Списка у сборки нет (404) — тоже true: повтор его не создаст. */
+async function cacheLazyAssets() {
+  try {
+    const response = await inBackgroundSlot(() => backgroundFetch(LAZY_ASSETS_URL));
+    if (response.status === 404) {
+      console.error('[SW] у сборки нет списка файлов карты — без сети она может не открыться');
+      return true;
+    }
+    if (!response.ok) return false;
+    const list = response.clone();
+    const shell = await caches.open(SHELL_CACHE_NAME);
+    const urls = await lazyAssetUrls(response);
+    const results = await Promise.all(urls.map((u) => cacheAsset(shell, u, 1)));
+    if (!results.every((ok) => ok === true)) return false;
+    await shell.put(LAZY_ASSETS_URL, list);
+    return true;
+  } catch (err) {
+    console.error('[SW] файлы карты не сохранены', err);
+    return false;
+  }
+}
+
+/**
  * Весь прекэш: критичные и полевые — с повторами, опциональные — одной
  * попыткой. Возвращает, сколько адресов не легло целиком.
  */
@@ -568,6 +604,7 @@ async function precacheShell() {
     ...CRITICAL_URLS.map((u) => cacheShellPage(u, 2)),
     ...FIELD_URLS.map((u) => cacheShellPage(u, 2)),
     ...OPTIONAL_URLS.map((u) => cacheShellPage(u, 0)),
+    cacheLazyAssets(),
   ]);
   return results.filter((ok) => !ok).length;
 }
@@ -579,6 +616,8 @@ async function precacheShell() {
 async function pruneShellAssets() {
   const [main, shell] = await Promise.all([caches.open(CACHE_NAME), caches.open(SHELL_CACHE_NAME)]);
   const keep = new Set();
+  const lazy = await shell.match(LAZY_ASSETS_URL);
+  if (lazy) for (const u of [LAZY_ASSETS_URL, ...await lazyAssetUrls(lazy.clone())]) keep.add(new URL(u, self.location.origin).href);
   for (const path of shellPagePaths()) {
     const doc = await main.match(path);
     if (!doc || !isHtml(doc)) continue;
