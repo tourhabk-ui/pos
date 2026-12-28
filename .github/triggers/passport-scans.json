@@ -1,70 +1,16 @@
 {
-  "run": 2,
+  "run": 3,
   "why": "28.12, слово владельца «да, разбери эти 20 маршрутов по паспортам»: у двадцати карточек стоит код импорта `all`, который читается как «круглый год». Паспорта говорят, где это правда. Списки — чтобы узнать, есть ли паспорта у Ганальских востряков, Диких озерков и сопки Никольской.",
   "run1_result": "Прогон Actions 52217383974, 28.12: прочитаны 14 паспортов; по ним миграции 1610 (описания) и 1612 (сезон, длина, сложность, ссылка).",
   "images": true,
   "dpi": 80,
   "maxPages": 3,
-  "lists": [
-    "https://visitkamchatka.ru/route-passports/",
-    "https://vulcanikamchatki.ru/v_pomow_gostyu/nomera_marshrutov/"
-  ],
+  "lists": [],
   "passports": [
-    {
-      "slug": "visitkamchatka-olga",
-      "url": "https://visitkamchatka.ru/upload/route_passports/olga.pdf"
-    },
-    {
-      "slug": "visitkamchatka-morskie-obitateli",
-      "url": "https://visitkamchatka.ru/upload/route_passports/morskie_obitateli.pdf"
-    },
-    {
-      "slug": "visitkamchatka-living-water",
-      "url": "https://visitkamchatka.ru/upload/route_passports/living_water.pdf"
-    },
-    {
-      "slug": "visitkamchatka-pihta",
-      "url": "https://visitkamchatka.ru/upload/route_passports/pihta.pdf"
-    },
-    {
-      "slug": "visitkamchatka-poperech",
-      "url": "https://visitkamchatka.ru/upload/route_passports/poperech.pdf"
-    },
-    {
-      "slug": "visitkamchatka-crystal-waters",
-      "url": "https://visitkamchatka.ru/upload/route_passports/crystal_waters.pdf"
-    },
-    {
-      "slug": "visitkamchatka-death-valley",
-      "url": "https://visitkamchatka.ru/upload/route_passports/death_valley.pdf"
-    },
-    {
-      "slug": "visitkamchatka-uzon-land",
-      "url": "https://visitkamchatka.ru/upload/route_passports/uzon_land.pdf"
-    },
-    {
-      "slug": "visitkamchatka-viluch-volcano",
-      "url": "https://visitkamchatka.ru/upload/route_passports/viluch_volcano.pdf"
-    },
-    {
-      "slug": "visitkamchatka-malkin-all-seasones",
-      "url": "https://visitkamchatka.ru/upload/route_passports/malkin_all_seasones.PDF"
-    },
-    {
-      "slug": "voshozhdenie-na-avachinskij-vulkan",
-      "url": "https://www.vulcanikamchatki.ru/files/pasport_7_voshozhdenie_na_avachinskij_vulkan.pdf"
-    },
     {
       "slug": "na-avachinskij-pereval-i-ekstruziyu-verblyud-marshrut",
       "url": "https://www.vulcanikamchatki.ru/images/2024/pasporta_zima_2025/pasport_5_na_avachinskij_pereval_i_ekstruziyu_verblyud_zapret_kolesnoj_tehniki.pdf"
-    },
-    {
-      "slug": "sopka-pionerskaya",
-      "url": "https://www.vulcanikamchatki.ru/files/pasporta_2024/1_pasport_ppb_esso_-_pionerskaya_sopka.pdf"
-    },
-    {
-      "slug": "sopka-pionerskaya-2023",
-      "url": "https://www.vulcanikamchatki.ru/files/2023/doc/pasport/bystr/summer/33_pasport_ppb_esso_-_pionerskaya_sopka.pdf"
     }
-  ]
+  ],
+  "run2_result": "Прогон Actions 52250522111, 28.12: прочитаны 13 паспортов и два списка. Зимний паспорт Верблюда ответил 500. На vulcanikamchatki.ru 53 ссылки на PDF: Ганальских востряков, Диких озерков и сопки Никольской среди них нет. Страница реестра visitkamchatka.ru отдаёт без скриптов только три служебных PDF, списка паспортов в ней нет. По итогам — миграция 1613."
 }
