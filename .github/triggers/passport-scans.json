@@ -1,65 +1,70 @@
 {
-  "run": 1,
-  "why": "28.12, слово владельца «1»: описания 14 маршрутов пишутся по официальным паспортам. Распознавание через прод ответило 429, у двух маршрутов ссылка на паспорт отвечает 404 — взят паспорт того же маршрута с сайта парка (миграция 1468).",
+  "run": 2,
+  "why": "28.12, слово владельца «да, разбери эти 20 маршрутов по паспортам»: у двадцати карточек стоит код импорта `all`, который читается как «круглый год». Паспорта говорят, где это правда. Списки — чтобы узнать, есть ли паспорта у Ганальских востряков, Диких озерков и сопки Никольской.",
+  "run1_result": "Прогон Actions 52217383974, 28.12: прочитаны 14 паспортов; по ним миграции 1610 (описания) и 1612 (сезон, длина, сложность, ссылка).",
   "images": true,
-  "dpi": 90,
-  "maxPages": 6,
+  "dpi": 80,
+  "maxPages": 3,
+  "lists": [
+    "https://visitkamchatka.ru/route-passports/",
+    "https://vulcanikamchatki.ru/v_pomow_gostyu/nomera_marshrutov/"
+  ],
   "passports": [
     {
-      "slug": "visitkamchatka-5-stroyka",
-      "url": "https://visitkamchatka.ru/upload/route_passports/5_stroyka.pdf"
+      "slug": "visitkamchatka-olga",
+      "url": "https://visitkamchatka.ru/upload/route_passports/olga.pdf"
     },
     {
-      "slug": "visitkamchatka-avachin-centre",
-      "url": "https://visitkamchatka.ru/upload/route_passports/avachin_centre.pdf"
+      "slug": "visitkamchatka-morskie-obitateli",
+      "url": "https://visitkamchatka.ru/upload/route_passports/morskie_obitateli.pdf"
     },
     {
-      "slug": "visitkamchatka-calm-waterfall",
-      "url": "https://visitkamchatka.ru/upload/route_passports/calm_waterfall.pdf"
+      "slug": "visitkamchatka-living-water",
+      "url": "https://visitkamchatka.ru/upload/route_passports/living_water.pdf"
     },
     {
-      "slug": "visitkamchatka-tolbachik-around",
-      "url": "https://visitkamchatka.ru/upload/route_passports/tolbachik_around.pdf"
+      "slug": "visitkamchatka-pihta",
+      "url": "https://visitkamchatka.ru/upload/route_passports/pihta.pdf"
     },
     {
-      "slug": "visitkamchatka-tolbachik",
-      "url": "https://visitkamchatka.ru/upload/route_passports/tolbachik.pdf"
+      "slug": "visitkamchatka-poperech",
+      "url": "https://visitkamchatka.ru/upload/route_passports/poperech.pdf"
     },
     {
-      "slug": "visitkamchatka-petropavlovsky-light-house-vertical-cape",
-      "url": "https://visitkamchatka.ru/upload/route_passports/petropavlovsky_light_house_vertical_cape.pdf"
+      "slug": "visitkamchatka-crystal-waters",
+      "url": "https://visitkamchatka.ru/upload/route_passports/crystal_waters.pdf"
     },
     {
-      "slug": "visitkamchatka-sem-liman-geyzers",
-      "url": "https://visitkamchatka.ru/upload/route_passports/sem_liman_geyzers.pdf"
+      "slug": "visitkamchatka-death-valley",
+      "url": "https://visitkamchatka.ru/upload/route_passports/death_valley.pdf"
     },
     {
-      "slug": "visitkamchatka-sem-gluh-uzon",
-      "url": "https://visitkamchatka.ru/upload/route_passports/sem_gluh_uzon.pdf"
+      "slug": "visitkamchatka-uzon-land",
+      "url": "https://visitkamchatka.ru/upload/route_passports/uzon_land.pdf"
     },
     {
-      "slug": "vulkan-gorelyy-3d0e808c",
-      "url": "https://visitkamchatka.ru/upload/route_passports/gorel_volcano_summer.pdf"
+      "slug": "visitkamchatka-viluch-volcano",
+      "url": "https://visitkamchatka.ru/upload/route_passports/viluch_volcano.pdf"
     },
     {
-      "slug": "visitkamchatka-volcano-dygeren",
-      "url": "https://visitkamchatka.ru/upload/route_passports/volcano_dygeren_winter.pdf"
+      "slug": "visitkamchatka-malkin-all-seasones",
+      "url": "https://visitkamchatka.ru/upload/route_passports/malkin_all_seasones.PDF"
     },
     {
-      "slug": "ozero-sinichkino-marshrut",
-      "url": "https://visitkamchatka.ru/upload/route_passports/lake_sinichkino.pdf"
+      "slug": "voshozhdenie-na-avachinskij-vulkan",
+      "url": "https://www.vulcanikamchatki.ru/files/pasport_7_voshozhdenie_na_avachinskij_vulkan.pdf"
     },
     {
-      "slug": "ozero-tolmacheva",
-      "url": "https://visitkamchatka.ru/upload/route_passports/lake_tolmachevo.pdf"
+      "slug": "na-avachinskij-pereval-i-ekstruziyu-verblyud-marshrut",
+      "url": "https://www.vulcanikamchatki.ru/images/2024/pasporta_zima_2025/pasport_5_na_avachinskij_pereval_i_ekstruziyu_verblyud_zapret_kolesnoj_tehniki.pdf"
     },
     {
-      "slug": "visitkamchatka-radyg-centre",
-      "url": "https://www.vulcanikamchatki.ru/files/pasporta_2024/pasport_4_radygino_-_central_nyj.pdf"
+      "slug": "sopka-pionerskaya",
+      "url": "https://www.vulcanikamchatki.ru/files/pasporta_2024/1_pasport_ppb_esso_-_pionerskaya_sopka.pdf"
     },
     {
-      "slug": "visitkamchatka-talov-ist",
-      "url": "https://www.vulcanikamchatki.ru/files/pasporta_2024/pasport_3_central_nyj_-_talovskie_ist_-_dzendzur.pdf"
+      "slug": "sopka-pionerskaya-2023",
+      "url": "https://www.vulcanikamchatki.ru/files/2023/doc/pasport/bystr/summer/33_pasport_ppb_esso_-_pionerskaya_sopka.pdf"
     }
   ]
 }
