@@ -86,10 +86,10 @@ describe('разбор ответа ГВП', () => {
   });
 
   it('адрес просит только названные вулканы и без геометрии', () => {
-    const url = decodeURIComponent(buildGvpEruptionsUrl([300260, 300100, 300260]));
-    expect(url).toContain('Smithsonian_VOTW_Holocene_Eruptions');
-    expect(url).toContain('Volcano_Number IN (300100,300260)');
-    expect(url).not.toContain('GeoLocation');
+    const u = new URL(buildGvpEruptionsUrl([300260, 300100, 300260]));
+    expect(u.searchParams.get('typeName')).toBe('GVP-VOTW:Smithsonian_VOTW_Holocene_Eruptions');
+    expect(u.searchParams.get('CQL_FILTER')).toBe('Volcano_Number IN (300100,300260)');
+    expect(u.searchParams.get('propertyName')).not.toContain('GeoLocation');
   });
 });
 
