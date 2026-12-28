@@ -36,6 +36,7 @@ const MIGRATION_1309 = readFileSync(join(process.cwd(), 'migrations/1309_place_m
 
 const MIGRATION_1606 = readFileSync(join(process.cwd(), 'migrations/1606_passport_route_descriptions.sql'), 'utf-8');
 const MIGRATION_1609 = readFileSync(join(process.cwd(), 'migrations/1609_empty_route_descriptions_withdrawn.sql'), 'utf-8');
+const MIGRATION_1612 = readFileSync(join(process.cwd(), 'migrations/1612_passport_facts_14_routes.sql'), 'utf-8');
 
 withPg('модель не пишет тексты мест (слово владельца 22.10)', () => {
   let pool: import('pg').Pool;
@@ -426,6 +427,45 @@ withPg('модель не пишет тексты мест (слово влад�
       expect(after['zdes-nachinaetsya-rossiya-marshrut'].description).toMatch(/^Треккинговый выход/);
 
       await pool.query(MIGRATION_1609);
+      expect(await state()).toEqual(after);
+    });
+
+    it('1612: сезон, длина, сложность и ссылка — по паспорту; правка человека остаётся', async () => {
+      const put = (slug: string, set: string) =>
+        pool.query(`UPDATE kamchatka_routes SET ${set} WHERE slug = $1`, [slug]);
+      for (const slug of ['visitkamchatka-talov-ist', 'visitkamchatka-radyg-centre', 'visitkamchatka-calm-waterfall',
+        'visitkamchatka-tolbachik', 'visitkamchatka-sem-gluh-uzon', 'vulkan-gorelyy-3d0e808c']) {
+        await pool.query('DELETE FROM kamchatka_routes WHERE slug = $1', [slug]);
+        await route(slug, slug, 'Описание.');
+      }
+      const ALL = `season = 'all', metadata = '{"season": "all", "difficulty": "easy"}'::jsonb`;
+      await put('visitkamchatka-avachin-centre', `${ALL}, difficulty = 'easy', distance_km = 37`);
+      await put('visitkamchatka-talov-ist', `${ALL}, distance_km = 11.11, official_passport_url = NULL,
+        pdf_url = 'https://visitkamchatka.ru/upload/route_passports/talov_ist.pdf'`);
+      await put('visitkamchatka-calm-waterfall', `difficulty = 'Лёгкий', distance_km = 7`);
+      await put('visitkamchatka-tolbachik', `distance_km = 12`);
+      await put('visitkamchatka-5-stroyka', `distance_km = NULL`);
+      // Человек успел поправить: длина, сезон и ссылка другие.
+      await put('visitkamchatka-radyg-centre', `season = 'август', distance_km = 95, official_passport_url = 'https://example.org/p.pdf'`);
+
+      const state = async () => Object.fromEntries((await pool.query(
+        `SELECT slug, season, metadata->>'season' AS meta_season, distance_km::float AS km, distance_note AS note, difficulty,
+                metadata->>'difficulty' AS meta_difficulty, official_passport_url AS official, pdf_url AS pdf, passport_verified_at AS at, updated_at
+           FROM kamchatka_routes ORDER BY slug`)).rows.map((r) => [r.slug, r]));
+      await pool.query(MIGRATION_1612);
+      const after = await state();
+      const SUMMER = 'лето - осень; июнь - октябрь';
+      const PARK = 'https://www.vulcanikamchatki.ru/files/pasporta_2024/pasport_3_central_nyj_-_talovskie_ist_-_dzendzur.pdf';
+      expect(after['visitkamchatka-avachin-centre']).toMatchObject({ season: SUMMER, meta_season: SUMMER, km: 37, difficulty: null, meta_difficulty: null });
+      expect(after['visitkamchatka-talov-ist']).toMatchObject({ season: SUMMER, km: 46, note: 'в обе стороны', official: PARK, pdf: PARK });
+      expect(after['visitkamchatka-calm-waterfall']).toMatchObject({ km: 7, note: 'в обе стороны', difficulty: 'medium', meta_difficulty: 'medium' });
+      expect(after['visitkamchatka-tolbachik']).toMatchObject({ km: 12, note: 'в одну сторону' });
+      expect(after['visitkamchatka-5-stroyka']).toMatchObject({ km: 41, note: null });
+      expect(after['visitkamchatka-sem-gluh-uzon']).toMatchObject({ season: '15 июля - 30 сентября', meta_season: '15 июля - 30 сентября' });
+      expect(after['vulkan-gorelyy-3d0e808c']).toMatchObject({ season: SUMMER, km: null });
+      expect(after['visitkamchatka-radyg-centre']).toMatchObject({ season: 'август', km: 95, official: 'https://example.org/p.pdf' });
+
+      await pool.query(MIGRATION_1612);
       expect(await state()).toEqual(after);
     });
   });
