@@ -45,7 +45,7 @@ describe('офлайн-оболочка полевой формы', () => {
   it('удачный онлайн-заход обновляет кэш офлайн-способных путей', () => {
     // shouldCache=true идёт именно по белому списку — иначе в кэше навсегда
     // остаётся версия с момента установки.
-    expect(sw).toMatch(/isOfflineCapable\(url\.pathname\)[\s\S]{0,120}navigateWithTimeout\(request, true\)/);
+    expect(sw).toMatch(/isOfflineCapable\(url\.pathname\)[\s\S]{0,120}navigateWithTimeout\(event, true\)/);
   });
 
   it('версия кэша поднята — иначе телефоны останутся на старом наборе', () => {

@@ -6407,7 +6407,7 @@ export function PlanningClient({ mapPackBaseUrl = null, intro = null }: Planning
       {/* Tab bar */}
       <div ref={tabBarRef} className="sticky z-40 shrink-0"
         style={{
-          top: tab === 'planning' ? 'var(--header-h)' : 0,
+          top: tab === 'planning' ? 'var(--header-bottom)' : 0,
           paddingTop: tab === 'trail' ? 'env(safe-area-inset-top)' : undefined,
           background: tab === 'trail' ? 'var(--bg-primary)' : 'var(--bg-card)',
           borderBottom: `1px solid ${tab === 'trail' ? 'var(--bg-card)' : 'var(--border)'}`,

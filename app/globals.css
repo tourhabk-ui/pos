@@ -1354,7 +1354,12 @@ button.fx-solid-on-photo:hover {
 
 /* SectionSwipeBar — полоса подразделов под шапкой. Высота шапки:
    10px + 44px кнопка + 10px (Header.tsx) + safe-area. */
-:root { --header-h: calc(env(safe-area-inset-top, 0px) + 64px); }
+:root {
+  --header-h: calc(env(safe-area-inset-top, 0px) + 64px);
+  /* Низ шапки на экране: с полосой «Офлайн» над ней шапка стоит ниже
+     (OfflineBanner). Для всего, что липнет под шапку, — это, а не --header-h. */
+  --header-bottom: calc(var(--header-h) + var(--offline-bar-shift, 0px));
+}
 
 /*
  * Шрифты (05.11): семейства — из пакетов Fontsource, подключённых в
@@ -1369,7 +1374,7 @@ button.fx-solid-on-photo:hover {
 }
 .section-swipebar {
   position: sticky;
-  top: var(--header-h);
+  top: var(--header-bottom);
   z-index: 40;
   margin-bottom: 16px;
   background: color-mix(in srgb, var(--bg-primary) 72%, transparent);

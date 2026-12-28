@@ -45,6 +45,13 @@ const all77 = tours(77);
 const cardTitles = () => screen.queryAllByRole('img', { name: /^Тур номер \d+$/ }).map((img) => img.getAttribute('alt'));
 const src = (p: string) => readFileSync(p, 'utf8');
 const lastUrl = () => String(nav.replace.mock.calls.at(-1)?.[0] ?? '');
+const shownUrl = () => window.location.pathname + window.location.search;
+/** Адрес уже верный: он остаётся, и сервер о той же странице не просят (28.12). */
+const keepsUrl = async (url: string) => {
+  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  expect(shownUrl()).toBe(url);
+  expect(nav.replace).not.toHaveBeenCalled();
+};
 
 describe('отфильтрованная выдача: страница в адресе', () => {
   it('открытие /catalog?sort=price_asc&page=2 показывает вторую страницу, адрес сохраняет page', async () => {
@@ -53,7 +60,7 @@ describe('отфильтрованная выдача: страница в ад�
       new Response(JSON.stringify({ tours: all77, total: 77 }), { status: 200 }));
     render(<MarketplaceClient initialTours={all77} initialTotal={77} initialKey={KEY} summary={null} initialPage={2} />);
     await waitFor(() => expect(cardTitles()).toEqual(all77.slice(24, 48).map((t) => t.title)));
-    await waitFor(() => expect(lastUrl()).toBe('/catalog?sort=price_asc&page=2'));
+    await keepsUrl('/catalog?sort=price_asc&page=2');
     const navEl = screen.getByRole('navigation', { name: 'Страницы каталога' });
     expect(navEl.querySelector('[aria-current="page"]')?.textContent).toBe('2');
   });
@@ -78,7 +85,7 @@ describe('отфильтрованная выдача: страница в ад�
     const all70 = tours(70);
     render(<MarketplaceClient initialTours={all70} initialTotal={70} initialKey={KEY} summary={null} initialPage={3} />);
     await waitFor(() => expect(cardTitles()).toEqual(all70.slice(48, 70).map((t) => t.title)));
-    await waitFor(() => expect(lastUrl()).toBe('/catalog?sort=price_asc&page=3'));
+    await keepsUrl('/catalog?sort=price_asc&page=3');
   });
 
   it('без фильтров /catalog?page=3 остаётся третьей страницей', async () => {

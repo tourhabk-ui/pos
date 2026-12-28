@@ -67,7 +67,7 @@ describe('service worker не подменяет чужие хосты разм�
     expect(at, 'пропуск чужих хостов не найден').toBeGreaterThan(0);
     // Пропуск стоит ДО общей ветки navigateWithTimeout — иначе он ничего
     // не пропускает.
-    const catchAll = SW.indexOf('navigateWithTimeout(request, url.pathname ===');
+    const catchAll = SW.indexOf('navigateWithTimeout(event, url.pathname ===');
     expect(catchAll).toBeGreaterThan(at);
   });
 

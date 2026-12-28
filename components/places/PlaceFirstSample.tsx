@@ -9,7 +9,7 @@ import {
 } from '@/lib/places/place-first-sample';
 
 const blockCls =
-  'mx-4 mt-3 rounded-xl border border-[var(--border)] bg-[var(--bg-card)] px-4 py-4 scroll-mt-[calc(var(--header-h)+8px)]';
+  'mx-4 mt-3 rounded-xl border border-[var(--border)] bg-[var(--bg-card)] px-4 py-4 scroll-mt-[calc(var(--header-bottom)+8px)]';
 const h2Cls = 'mb-2 text-[19px] font-bold leading-tight text-[var(--text-primary)]';
 const srcCls = 'text-sm text-[var(--text-muted)] underline';
 

@@ -5,6 +5,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { usePathname, useRouter } from 'next/navigation';
+import { replaceListUrl } from '@/lib/offline/replace-list-url';
 import { Search, ChevronRight, MapPin } from 'lucide-react';
 import { OperatorRating } from '@/components/operator/OperatorRating';
 import { activityLabel } from '@/lib/tours/labels';
@@ -145,7 +146,7 @@ export default function OperatorsPageClient({
   const urlSyncArmedRef = useRef(false);
   useEffect(() => {
     if (!urlSyncArmedRef.current) { urlSyncArmedRef.current = true; return; }
-    router.replace(filterHref(search, activity, page), { scroll: false });
+    replaceListUrl(router, filterHref(search, activity, page));
   }, [search, activity, page, filterHref, router]);
 
   return (
