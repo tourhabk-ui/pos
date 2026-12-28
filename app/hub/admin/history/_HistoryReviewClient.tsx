@@ -1,0 +1,232 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Protected } from '@/components/auth/Protected';
+import { Check, History, Loader2, X } from 'lucide-react';
+
+interface Signal { kind: string; detail: string }
+interface Item {
+  id: string; placeId: string; placeName: string | null; sourceKey: string; sourceTitle: string | null;
+  locator: string; sourceVersion: string | null; scanUrl: string | null; originalText: string;
+  translatedText: string | null; model: string | null; line: string | null; observedYear: number | null;
+  nameInSource: string | null; signals: Signal[]; status: string; rejectReason: string | null;
+  blocker: string | null;
+}
+interface Count { status: string; n: number }
+interface Problem { id: string; reason: string }
+
+const STATUS_LABEL: Record<string, string> = {
+  pending: 'Ждёт проверки', approved: 'Одобрено', rejected: 'Отклонено', unmatched: 'Не сопоставлено',
+};
+const SIGNAL_LABEL: Record<string, string> = {
+  name: 'имя', distance: 'расстояние', neighbors: 'соседи в тексте', bearing: 'направление', catalog_id: 'номер в каталоге',
+};
+
+/**
+ * Проверка свидетельств о местах из старых источников (миграция 1611, #4778).
+ * На сайт выписка попадает только отсюда, решением человека. Одобрить можно
+ * при двух признаках совпадения разного рода; кнопка у остальных выключена,
+ * и причина написана рядом.
+ */
+export default function HistoryReviewClient() {
+  const [items, setItems] = useState<Item[]>([]);
+  const [counts, setCounts] = useState<Count[]>([]);
+  const [truncated, setTruncated] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [problems, setProblems] = useState<Problem[]>([]);
+  const [acting, setActing] = useState<string | null>(null);
+  const [reasons, setReasons] = useState<Record<string, string>>({});
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const res = await fetch(`/api/admin/history-attestations${showAll ? '?status=all' : ''}`);
+      const json = await res.json().catch(() => null) as {
+        success?: boolean; error?: string; data?: { items: Item[]; counts: Count[]; truncated: boolean };
+      } | null;
+      if (!res.ok || !json?.success || !json.data) throw new Error(json?.error ?? `HTTP ${res.status}`);
+      setItems(json.data.items);
+      setCounts(json.data.counts);
+      setTruncated(json.data.truncated);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Список не загрузился');
+    } finally {
+      setLoading(false);
+    }
+  }, [showAll]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const groups = useMemo(() => {
+    const map = new Map<string, Item[]>();
+    for (const it of items) {
+      const list = map.get(it.placeId) ?? [];
+      list.push(it);
+      map.set(it.placeId, list);
+    }
+    return [...map.entries()];
+  }, [items]);
+
+  async function decide(key: string, ids: string[], action: 'approve' | 'reject' | 'unmatched', reason?: string) {
+    setActing(key);
+    setError('');
+    setProblems([]);
+    try {
+      const res = await fetch('/api/admin/history-attestations/review', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids, action, reason }),
+      });
+      const json = await res.json().catch(() => null) as { success?: boolean; error?: string; problems?: Problem[] } | null;
+      if (!res.ok || !json?.success) {
+        setProblems(json?.problems ?? []);
+        throw new Error(json?.error ?? `HTTP ${res.status}`);
+      }
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Решение не записалось');
+    } finally {
+      setActing(null);
+    }
+  }
+
+  return (
+    <Protected roles={['admin']}>
+      <main className="space-y-8 p-4 md:p-6">
+        <header className="space-y-2">
+          <h1 className="ds-h1 flex items-center gap-2"><History className="w-6 h-6" /> История мест: проверка выписок</h1>
+          <p className="text-sm text-[var(--text-secondary)] max-w-3xl">
+            Выписки из старых источников о местах каталога. Пока выписка не одобрена здесь, её нет ни на сайте, ни в
+            ответах агентам. Одобрить можно только при двух признаках совпадения разного рода: одно совпадение имени
+            не доказывает, что речь о нашем месте. Отклонить можно только с причиной.
+          </p>
+          <div className="flex flex-wrap gap-2 text-sm">
+            {counts.map((c) => (
+              <span key={c.status} className="ds-badge">{STATUS_LABEL[c.status] ?? c.status}: {c.n}</span>
+            ))}
+          </div>
+          <label className="inline-flex items-center gap-2 min-h-[44px] text-sm text-[var(--text-primary)]">
+            <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} className="accent-[var(--accent)]" />
+            Показывать и рассмотренные
+          </label>
+        </header>
+
+        {error && (
+          <div role="alert" className="text-sm text-[var(--danger)] space-y-1">
+            <p>{error}</p>
+            {problems.length > 0 && (
+              <ul className="list-disc pl-5">
+                {problems.map((p) => <li key={p.id}>Выписка {p.id}: {p.reason}</li>)}
+              </ul>
+            )}
+          </div>
+        )}
+        {truncated && (
+          <p className="text-sm text-[var(--warning)]">Показаны первые 500 выписок. Решите их, и список подгрузит следующие.</p>
+        )}
+
+        {loading ? (
+          <p className="flex items-center gap-2 text-[var(--text-secondary)]"><Loader2 className="w-4 h-4 animate-spin" /> Загружаю…</p>
+        ) : groups.length === 0 ? (
+          <p className="text-[var(--text-secondary)]">Выписок, ждущих проверки, нет.</p>
+        ) : (
+          <div className="space-y-8">
+            {groups.map(([placeId, list]) => {
+              const approvable = list.filter((it) => it.status === 'pending' && !it.blocker).map((it) => it.id);
+              const pending = list.filter((it) => it.status === 'pending').map((it) => it.id);
+              const reason = reasons[placeId] ?? '';
+              return (
+                <section key={placeId} className="ds-card p-4 space-y-4">
+                  <div className="space-y-1">
+                    <h2 className="ds-h2">{list[0].placeName ?? 'Места с таким id в каталоге нет'}</h2>
+                    <p className="text-xs text-[var(--text-secondary)]">
+                      {list[0].sourceTitle ?? list[0].sourceKey}
+                      {list[0].nameInSource ? ` · в источнике: «${list[0].nameInSource}»` : ''}
+                      {` · выписок: ${list.length}`}
+                    </p>
+                    <ul className="text-xs text-[var(--text-secondary)]">
+                      {list[0].signals.map((s, i) => (
+                        <li key={i}>Признак — {SIGNAL_LABEL[s.kind] ?? s.kind}: {s.detail}</li>
+                      ))}
+                    </ul>
+                  </div>
+                  {pending.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button" disabled={acting !== null || approvable.length === 0}
+                        onClick={() => decide(placeId, approvable, 'approve')}
+                        className="ds-btn ds-btn-primary inline-flex items-center gap-1"
+                      >
+                        <Check className="w-4 h-4" /> Одобрить все, что можно ({approvable.length})
+                      </button>
+                      <button
+                        type="button" disabled={acting !== null}
+                        onClick={() => decide(placeId, pending, 'unmatched')}
+                        className="ds-btn ds-btn-secondary"
+                      >
+                        Не наше место
+                      </button>
+                      <input
+                        value={reason}
+                        onChange={(e) => setReasons((r) => ({ ...r, [placeId]: e.target.value }))}
+                        placeholder="Причина отказа"
+                        className="ds-input text-sm min-h-[44px] flex-1 min-w-[12rem]"
+                      />
+                      <button
+                        type="button" disabled={acting !== null || reason.trim().length === 0}
+                        onClick={() => decide(placeId, pending, 'reject', reason.trim())}
+                        className="ds-btn ds-btn-danger inline-flex items-center gap-1"
+                      >
+                        <X className="w-4 h-4" /> Отклонить все
+                      </button>
+                    </div>
+                  )}
+                  <ul className="space-y-2">
+                    {list.map((it) => (
+                      <li key={it.id} className="text-sm border-t border-[var(--border)] pt-2 space-y-1">
+                        <div className="flex flex-wrap items-baseline gap-2">
+                          <span className="ds-badge">{STATUS_LABEL[it.status] ?? it.status}</span>
+                          <span className="text-[var(--text-primary)]">{it.line ?? 'Запись источника не разобралась — посмотрите оригинал'}</span>
+                        </div>
+                        {it.blocker && <p className="text-xs text-[var(--warning)]">Одобрить нельзя: {it.blocker}</p>}
+                        {it.rejectReason && <p className="text-xs text-[var(--text-secondary)]">Причина отказа: {it.rejectReason}</p>}
+                        <details className="text-xs text-[var(--text-secondary)]">
+                          <summary className="cursor-pointer">Оригинал{it.scanUrl ? ' и ссылка на источник' : ''}</summary>
+                          {it.scanUrl && (
+                            <a href={it.scanUrl} target="_blank" rel="noopener noreferrer" className="underline">{it.scanUrl}</a>
+                          )}
+                          <pre className="whitespace-pre-wrap break-all font-mono">{it.originalText}</pre>
+                          {it.sourceVersion && <p>{it.sourceVersion} · {it.locator}</p>}
+                        </details>
+                        {it.status === 'pending' && (
+                          <div className="flex gap-2">
+                            <button
+                              type="button" disabled={acting !== null || it.blocker !== null}
+                              onClick={() => decide(it.id, [it.id], 'approve')}
+                              className="ds-btn ds-btn-secondary inline-flex items-center gap-1"
+                            >
+                              <Check className="w-4 h-4" /> Одобрить
+                            </button>
+                            <button
+                              type="button" disabled={acting !== null || reason.trim().length === 0}
+                              onClick={() => decide(it.id, [it.id], 'reject', reason.trim())}
+                              className="ds-btn ds-btn-danger inline-flex items-center gap-1"
+                            >
+                              <X className="w-4 h-4" /> Отклонить
+                            </button>
+                          </div>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              );
+            })}
+          </div>
+        )}
+      </main>
+    </Protected>
+  );
+}

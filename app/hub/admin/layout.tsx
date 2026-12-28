@@ -7,7 +7,7 @@ import {
   Activity, Bell, Settings, Brain, Tag, Award, ClipboardList, Plug, TrendingUp, Send,
   Building2, HardHat, AlertTriangle, Share2, Sparkles, Mail, Database, Image as ImageIcon, Globe,
   Route, LineChart, Video, Sprout, MessageCircle, ShieldCheck, LifeBuoy,
-  Search, Trash2, Webhook, Gauge, Newspaper, Package, PhoneCall, BookUser, Bot,} from 'lucide-react';
+  Search, Trash2, Webhook, Gauge, Newspaper, Package, PhoneCall, BookUser, Bot, History,} from 'lucide-react';
 import { HubLayout } from '@/components/layout/HubLayout';
 import { AiAssistant } from '@/components/admin/AiAssistant';
 
@@ -56,6 +56,8 @@ const SIDEBAR_ITEMS = [
   { href: '/hub/admin/content/partners', label: 'Партнёры', icon: Briefcase, section: 'Контент' },
   { href: '/hub/admin/guide-certifications', label: 'Сертификаты гидов', icon: Award, section: 'Контент' },
   { href: '/hub/admin/enrich-places', label: 'Обогащение мест', icon: Sprout, section: 'Контент' },
+  // Выписки из старых источников о местах: на сайт — только после одобрения здесь (1611, #4778).
+  { href: '/hub/admin/history', label: 'История мест', icon: History, section: 'Контент' },
   { href: '/hub/admin/places-photos', label: 'Редактор мест', icon: ImageIcon, section: 'Контент' },
   // Очередь снятых в поле треков (15.09). До неё посмотреть свою запись было
   // неоткуда: единственный вход — крон с секретом. Та же болезнь, что лечил

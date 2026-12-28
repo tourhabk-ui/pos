@@ -1,0 +1,84 @@
+/**
+ * GET /api/admin/history-attestations — свидетельства о местах из старых
+ * источников для проверки человеком (миграция 1611, #4778).
+ *
+ * По умолчанию — ждущие проверки (`pending`); `?status=all` — все. Каждая
+ * запись приходит со строкой для человека (из исходной записи источника, не
+ * вторым текстом) и с причиной, по которой её нельзя одобрить, если она есть.
+ * Решение — POST /api/admin/history-attestations/review.
+ */
+import { NextRequest, NextResponse } from 'next/server';
+import { requireAdmin } from '@/lib/auth/middleware';
+import { query } from '@/lib/database';
+import { safeMsg } from '@/lib/errors/sanitize';
+import { approvalBlocker, describeAttestation } from '@/lib/history/attestations';
+import { parseSignals } from '@/lib/history/signals';
+import { historySource } from '@/lib/history/sources';
+
+export const dynamic = 'force-dynamic';
+
+const LIMIT = 500;
+
+interface Row {
+  id: string; place_id: string; place_name: string | null; source_key: string; locator: string;
+  source_version: string | null; scan_url: string | null; original_text: string; translated_text: string | null;
+  model: string | null; data: unknown; observed_year: number | null; published_year: number | null;
+  name_in_source: string | null; match_signals: unknown; status: string; reject_reason: string | null;
+  reviewed_at: string | null;
+}
+
+export async function GET(request: NextRequest) {
+  const auth = await requireAdmin(request);
+  if (auth instanceof NextResponse) return auth;
+  const all = request.nextUrl.searchParams.get('status') === 'all';
+  try {
+    const rows = await query<Row>(
+      `SELECT a.id::text, a.place_id, p.name AS place_name, a.source_key, a.locator, a.source_version,
+              a.scan_url, a.original_text, a.translated_text, a.model, a.data, a.observed_year,
+              a.published_year, a.name_in_source, a.match_signals, a.status, a.reject_reason, a.reviewed_at
+         FROM place_history_attestations a
+         LEFT JOIN places p ON p.id::text = a.place_id
+        WHERE ($1::boolean OR a.status = 'pending')
+        ORDER BY p.name NULLS LAST, a.place_id, a.observed_year NULLS FIRST, a.id
+        LIMIT 500`,
+      [all],
+    );
+    const counts = await query<{ status: string; n: number }>(
+      `SELECT status, COUNT(*)::int AS n FROM place_history_attestations GROUP BY status`,
+      [],
+    );
+    const items = rows.rows.map((r) => ({
+      id: r.id,
+      placeId: r.place_id,
+      // Места нет в каталоге — так и говорим, а не прячем запись.
+      placeName: r.place_name,
+      sourceKey: r.source_key,
+      sourceTitle: historySource(r.source_key)?.title ?? null,
+      locator: r.locator,
+      sourceVersion: r.source_version,
+      scanUrl: r.scan_url,
+      originalText: r.original_text,
+      translatedText: r.translated_text,
+      model: r.model,
+      line: describeAttestation(r),
+      observedYear: r.observed_year,
+      publishedYear: r.published_year,
+      nameInSource: r.name_in_source,
+      signals: parseSignals(r.match_signals),
+      status: r.status,
+      rejectReason: r.reject_reason,
+      reviewedAt: r.reviewed_at,
+      blocker: r.status === 'pending' ? approvalBlocker(r) : null,
+    }));
+    return NextResponse.json({
+      success: true,
+      data: { items, counts: counts.rows, truncated: rows.rows.length >= LIMIT },
+    });
+  } catch (error) {
+    console.error('[admin/history-attestations] список не прочитан', safeMsg(error));
+    return NextResponse.json(
+      { success: false, error: 'Список свидетельств не прочитался, попробуйте позже.' },
+      { status: 503 },
+    );
+  }
+}
