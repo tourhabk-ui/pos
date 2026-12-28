@@ -11,12 +11,10 @@ import type { LandingLiveData } from '@/lib/landings/live-data-note';
 import { LandingHero } from '@/components/landings/LandingMedia';
 import { landingDesign, landingOgImagePath } from '@/lib/landings/design';
 import { landingBySlug, landingByPath, monthLinks, type Landing } from '@/lib/landings/landings';
-import { loadToursFor, loadPublicTours, type LandingBlockTour } from '@/lib/landings/tours';
+import { loadToursFor, type LandingBlockTour } from '@/lib/landings/tours';
 import { tourPath } from '@/lib/tours/tour-url';
-import { landingWithLiveText } from '@/lib/landings/live-text';
-import { landingWithAccessNow } from '@/lib/safety/access-now-load';
+import { filledLanding } from '@/lib/landings/filled';
 import { liveDataNote } from '@/lib/landings/live-data-note';
-import { landingWithActiveTourLinks } from '@/lib/landings/inactive-tour-links';
 import { brandedTitle } from '@/lib/seo/title-fit';
 import { defaultOgImages } from '@/lib/seo/og-image';
 
@@ -135,8 +133,8 @@ export async function LandingPage({ slug, beforeLead, afterLead, middle, footer,
   const base = landingBySlug(slug);
   // Живые числа текста (метки {{…}}, lib/landings/live-text) — из базы на запросе.
   // «Можно ли сейчас» (метки access_*) — из живой сводки, lib/safety/access-now.
-  const [tours, live, access] = await Promise.all([loadToursFor(base), loadPublicTours(), landingWithAccessNow(base)]);
-  const landing = landingWithActiveTourLinks(landingWithLiveText(access.landing, live), live);
+  const [tours, access] = await Promise.all([loadToursFor(base), filledLanding(base)]);
+  const { landing } = access;
   const itemList = landingItemListJsonLd(landing, tours);
   return (
     <>

@@ -4,7 +4,7 @@ import { PLACE_CANONICAL_PARENT, PLACE_NOINDEX } from '@/lib/seo/h1-templates';
 import { landingByPath } from '@/lib/landings/landings';
 import { placeSearchMeta } from '@/lib/seo/place-search-meta';
 import { placeClosure } from '@/lib/routes/closures';
-import { landingWithAccessNow } from '@/lib/safety/access-now-load';
+import { filledLanding } from '@/lib/landings/filled';
 import { loadToursFor } from '@/lib/landings/tours';
 import { PlaceNoTours } from '@/components/places/PlaceNoTours';
 import { loadNearbyPlaceTours } from '@/lib/places/nearby-tours';
@@ -267,7 +267,7 @@ export default async function PlaceDetailPage({ params }: Props) {
   const canonicalId = slug ?? id;
   // Посадочная Сыщика на месте убранного описания (Паратунка, 20.11).
   const landingBase = landingByPath(`/places/${canonicalId}`);
-  const landing = landingBase ? (await landingWithAccessNow(landingBase)).landing : null;
+  const landing = landingBase ? (await filledLanding(landingBase)).landing : null;
   const landingTours = landing ? await loadToursFor(landing) : null;
   // Прямой ответ на вопрос из выдачи (lib/seo/place-search-meta); у посадочной — её текст.
   const leadAnswer = landing ? null : (placeSearchMeta(canonicalId)?.leadAnswer ?? null);

@@ -205,10 +205,11 @@ describe('страницы', () => {
 
   const WITH_MARKS = LANDINGS.filter((l) => accessMarkSlugs(l.before + l.after).length > 0);
 
-  it('семь статей спрашивают живую сводку', () => {
+  it('одиннадцать статей спрашивают живую сводку', () => {
     expect(WITH_MARKS.map((l) => l.slug).sort()).toEqual([
-      'avachinskij-pereval-i-verblyud', 'klyuchevskaya-sopka-izverzhenie', 'nalychevo-kak-dobratsya',
-      'vilyuchinskij-vodopad', 'voshozhdenie-na-vulkan-gorelyj', 'voshozhdeniya-na-vulkany-kamchatki', 'vulkan-mutnovskij-zakryt',
+      'avachinskij-pereval-i-verblyud', 'klyuchevskaya-sopka-izverzhenie', 'malkinskie-istochniki-kak-dobratsya',
+      'nalychevo-kak-dobratsya', 'tolbachik-samostoyatelno', 'vachkazhets-kak-dobratsya', 'vilyuchinskij-vodopad', 'voshozhdenie-na-vulkan-gorelyj', 'voshozhdeniya-na-vulkany-kamchatki', 'vulkan-mutnovskij-zakryt',
+      'zelenovskie-ozerki',
     ]);
   });
 

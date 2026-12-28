@@ -29,7 +29,7 @@ export function AvachHowAndWhen() {
         {AVACH_ROAD.text} <Source label={AVACH_ROAD.source.label} url={AVACH_ROAD.source.url} />
       </p>
       <p className="text-[15px] leading-relaxed text-[var(--text-secondary)]">
-        {AVACH_ROAD.laterNote} <Source label={AVACH_ROAD.laterSource.label} url={AVACH_ROAD.laterSource.url} />
+        {AVACH_ROAD.nowNote} <Link href={AVACH_ROAD.nowLink.href} className="text-[var(--ocean)] underline">{AVACH_ROAD.nowLink.label}</Link>.
       </p>
       <p className="text-[15px] leading-relaxed text-[var(--text-secondary)]" data-place-first="when">
         <b className="text-[var(--text-primary)]">Когда ехать. </b>

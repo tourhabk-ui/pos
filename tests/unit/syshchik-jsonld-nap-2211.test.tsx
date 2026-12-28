@@ -81,7 +81,7 @@ describe('Редакция Ведар на посадочных партий 4 �
     const author = article.author as { '@type': string; name: string };
     expect(author['@type']).toBe('Organization');
     expect(author.name).toMatch(/Vedar|Ведар/);
-    expect(article.dateModified).toBe(recordDateIso(landing.date));
+    expect(article.dateModified).toBe(recordDateIso(landing.dateModified ?? landing.date));
   });
 
   it('у всех посадочных есть дата ревизии текста', () => {

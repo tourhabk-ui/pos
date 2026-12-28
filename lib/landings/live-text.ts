@@ -10,11 +10,16 @@
  *   {{top_kinds:5}}             — пять самых частых видов, через запятую
  *   {{tours_kind:volcano}}      — сколько туров этого вида (activity_type)
  *   {{day_price:geysers}}      — предложение о цене однодневных туров темы, за человека
+ *   {{month_line:4}}            — «В апреле в каталоге Ведара 24 тура; чаще всего — …»
+ *   {{tours_now:block|Морских туров}} — «Морских туров в каталоге Ведара сейчас — 5»;
+ *     отбор: block — тот же, что у блока туров страницы, family — «семейный» в
+ *     названии, fishing-10 — рыбалка с сезоном в октябре
  * Слово после «|» — форма для одного («тур»); склонение — pluralRu.
  * База не ответила — вместо числа «—», а не выдуманное значение.
  */
 import { ACTIVITY_LABELS } from '@/lib/tours/labels';
-import { tourRunsInMonth } from '@/lib/landings/tours';
+import { tourMatchesSpec, tourRunsInMonth, type LandingBlockTour } from '@/lib/landings/tours';
+import type { LandingTourSpec } from '@/lib/landings/landings';
 import { matchesTopic } from '@/lib/seo/query-landings-data';
 import type { LandingTopic } from '@/lib/seo/query-landings';
 
@@ -29,6 +34,7 @@ export interface LiveTourRow {
   location_name?: string | null;
   price_unit?: string | null;
   duration_hours?: string | null;
+  difficulty?: string | null;
 }
 
 const FORMS: Record<string, [string, string, string]> = {
@@ -80,17 +86,59 @@ export function seasonLabel(t: Pick<LiveTourRow, 'season_start' | 'season_end'> 
   return a && b ? `${a} — ${b}` : 'сезон в карточке не указан';
 }
 
+const MONTHS_PREP = ['январе', 'феврале', 'марте', 'апреле', 'мае', 'июне', 'июле', 'августе', 'сентябре', 'октябре', 'ноябре', 'декабре'];
+
+const season = (r: LiveTourRow) => ({ season_start: r.season_start ?? null, season_end: r.season_end ?? null, next_open_date: r.next_open_date ?? null });
+
+function countKinds(rows: readonly LiveTourRow[]): Map<string, number> {
+  const kinds = new Map<string, number>();
+  for (const r of rows) if (r.activity_type) kinds.set(r.activity_type, (kinds.get(r.activity_type) ?? 0) + 1);
+  return kinds;
+}
+
+function topKinds(kinds: ReadonlyMap<string, number>, n: number): string {
+  return [...kinds.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, n)
+    .map(([k]) => (ACTIVITY_LABELS[k] ?? k).toLowerCase()).join(', ');
+}
+
+/** Сколько туров идёт в месяце и каких — вместо «по страницам туров на 20.11.2026» (владелец 28.12). */
+export function monthLine(rows: readonly LiveTourRow[] | null, month: number): string {
+  const name = MONTHS_PREP[month - 1];
+  if (!rows) return `Сколько туров идёт в ${name}, каталог сейчас не ответил: сезон указан в карточке каждого тура`;
+  const inMonth = rows.filter((r) => tourRunsInMonth(season(r), month));
+  if (inMonth.length === 0) return `Туров с сезоном в ${name} в каталоге Ведара сейчас нет`;
+  const top = topKinds(countKinds(inMonth), 4);
+  return `В ${name} в каталоге Ведара ${inMonth.length} ${pluralRu(inMonth.length, 'тур')}${top ? `; чаще всего — ${top}` : ''}`;
+}
+
+/** Отбор метки tours_now; null — такого отбора нет, метка остаётся видна сторожу. */
+function toursNowFilter(arg: string, block: LandingTourSpec | undefined): ((r: LiveTourRow) => boolean) | null {
+  if (arg === 'block') return block && block.kind !== 'none' ? (r) => tourMatchesSpec(r as LandingBlockTour, block) : null;
+  if (arg === 'family') return (r) => /семейн/i.test(r.title ?? '');
+  const m = /^fishing-(\d{1,2})$/.exec(arg);
+  const month = Number(m?.[1]);
+  if (!(month >= 1 && month <= 12)) return null;
+  return (r) => tourRunsInMonth(season(r), month)
+    && matchesTopic({ activity_type: r.activity_type ?? null, title: r.title ?? '', location_name: r.location_name ?? null }, 'fishing');
+}
+
+/** «Морских туров в каталоге Ведара сейчас — 5»; phrase — родительный падеж с большой буквы. */
+function toursNow(rows: readonly LiveTourRow[] | null, match: (r: LiveTourRow) => boolean, phrase: string): string {
+  if (!rows) return `Сколько ${phrase.charAt(0).toLowerCase()}${phrase.slice(1)} сейчас в каталоге Ведара, прочитать не удалось`;
+  const n = rows.filter(match).length;
+  return n === 0 ? `${phrase} в каталоге Ведара сейчас нет` : `${phrase} в каталоге Ведара сейчас — ${n}`;
+}
+
 /**
  * Подставить живые числа; rows === null — база не ответила. `total` — число
  * туров, которое страница уже показывает (у /catalog — из своего запроса),
  * чтобы текст и список не разошлись.
  */
-export function fillLiveText(text: string, rows: readonly LiveTourRow[] | null, opts: { total?: number | null } = {}): string {
+export function fillLiveText(text: string, rows: readonly LiveTourRow[] | null, opts: { total?: number | null; block?: LandingTourSpec } = {}): string {
   if (!text.includes('{{')) return text;
   const count = (n: number | null, word?: string) =>
     n === null ? '—' : word ? `${n} ${pluralRu(n, word)}` : String(n);
-  const kinds = rows ? new Map<string, number>() : null;
-  if (rows && kinds) for (const r of rows) if (r.activity_type) kinds.set(r.activity_type, (kinds.get(r.activity_type) ?? 0) + 1);
+  const kinds = rows ? countKinds(rows) : null;
   return text.replace(/\{\{([a-z_]+)(?::([^|}]+))?(?:\|([^}]+))?\}\}/g, (all, key: string, arg?: string, word?: string) => {
     switch (key) {
       case 'tours_total': return count(opts.total ?? (rows ? rows.length : null), word);
@@ -98,7 +146,7 @@ export function fillLiveText(text: string, rows: readonly LiveTourRow[] | null, 
       case 'tours_month': {
         const m = Number(arg);
         if (!(m >= 1 && m <= 12)) return all;
-        return count(rows ? rows.filter((r) => tourRunsInMonth({ season_start: r.season_start ?? null, season_end: r.season_end ?? null, next_open_date: r.next_open_date ?? null }, m)).length : null, word);
+        return count(rows ? rows.filter((r) => tourRunsInMonth(season(r), m)).length : null, word);
       }
       case 'tours_kind': return count(kinds ? kinds.get(arg ?? '') ?? 0 : null, word);
       case 'tour_season': {
@@ -115,9 +163,15 @@ export function fillLiveText(text: string, rows: readonly LiveTourRow[] | null, 
       case 'day_price': return DAY_PRICE_TOPICS.has(arg ?? '') ? dayPriceSentence(rows, arg!) : all;
       case 'top_kinds': {
         if (!kinds) return '—';
-        const n = Number(arg) || 5;
-        return [...kinds.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, n)
-          .map(([k]) => (ACTIVITY_LABELS[k] ?? k).toLowerCase()).join(', ');
+        return topKinds(kinds, Number(arg) || 5);
+      }
+      case 'month_line': {
+        const m = Number(arg);
+        return m >= 1 && m <= 12 ? monthLine(rows, m) : all;
+      }
+      case 'tours_now': {
+        const match = toursNowFilter(arg ?? '', opts.block);
+        return match && word ? toursNow(rows, match, word) : all;
       }
       default: return all;
     }
@@ -125,8 +179,9 @@ export function fillLiveText(text: string, rows: readonly LiveTourRow[] | null, 
 }
 
 /** Посадочная с подставленными числами (до и после блока туров). */
-export function landingWithLiveText<T extends { before: string; after: string }>(l: T, rows: readonly LiveTourRow[] | null, opts: { total?: number | null } = {}): T {
+export function landingWithLiveText<T extends { before: string; after: string; tours?: LandingTourSpec }>(l: T, rows: readonly LiveTourRow[] | null, opts: { total?: number | null } = {}): T {
   if (!l.before.includes('{{') && !l.after.includes('{{')) return l;
-  return { ...l, before: fillLiveText(l.before, rows, opts), after: fillLiveText(l.after, rows, opts) };
+  const o = { ...opts, block: l.tours };
+  return { ...l, before: fillLiveText(l.before, rows, o), after: fillLiveText(l.after, rows, o) };
 }
 

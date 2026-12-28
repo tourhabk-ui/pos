@@ -49,7 +49,7 @@ describe('/morskie-progulki-kamchatka: сниппет и текст (SG-129)', (
 
   it('правка Эскиза: в таблице «морской катер» вместо «в лодке до 10 человек»; Командоры не тронуты', () => {
     expect(l.before).not.toContain('в лодке до 10 человек');
-    expect(l.before).toContain('| ежедневно 1 июня — 30 сентября; морской катер; выход с 7:00 до 9:00 от морвокзала |');
+    expect(l.before).toContain('| ежедневно {{tour_season:zaporozhets-bukhta-russkaya}}; морской катер; выход с 7:00 до 9:00 от морвокзала |');
     expect(l.before).toContain('4 человека экипажа и 8 пассажиров');
   });
 

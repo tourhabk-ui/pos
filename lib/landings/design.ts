@@ -235,7 +235,6 @@ export const LANDING_DESIGN: Readonly<Record<string, LandingDesign>> = {
     hero: ZAP_DEAD_FOREST,
     og: og('tolbachik-samostoyatelno', 'Плоский Толбачик и шлаковые конусы под голубым небом', ZAP),
     figures: [fig(KV_TOLBACHIK_CAMP, 'Когда ехать на Толбачик?')],
-    callouts: [{ starts: 'На эту дату маршруты парка «Ключевской» закрыты', kind: 'warning', kicker: 'Маршрут закрыт' }],
   },
   // Партия 3.
   'skolko-dnej-nuzhno-na-kamchatku': { hero: VOLCANOES },

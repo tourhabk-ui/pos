@@ -4,11 +4,13 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { readFileSync } from 'node:fs';
 import { LandingContent } from '@/components/landings/LandingContent';
 import { landingBySlug } from '@/lib/landings/landings';
+import { landingWithLiveText } from '@/lib/landings/live-text';
 import { landingDesign } from '@/lib/landings/design';
 import { splitAfterSentences } from '@/lib/landings/compact';
 import { parseArticleMarkdown } from '@/lib/articles/markdown';
 
-const kids = landingBySlug('kamchatka-s-detmi');
+// Числа туров — из каталога (28.12): семейного тура в этих данных нет.
+const kids = landingWithLiveText(landingBySlug('kamchatka-s-detmi'), [{ slug: 'splav-bystraya', title: 'Сплав по реке Быстрая', difficulty: 'easy', duration_hours: '12' }]);
 const hrefs = (html: string) => new Set([...html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]));
 const h2s = (html: string) => [...html.matchAll(/<h2[^>]*id="([^"]+)"/g)].map((m) => m[1]);
 
@@ -50,9 +52,9 @@ describe('компактная посадочная /kamchatka-s-detmi', () => {
     if (lead.t !== 'p') throw new Error('lead');
     const { head, rest } = splitAfterSentences(lead.c, 2);
     expect(rest.length).toBeGreaterThan(0);
-    expect(JSON.stringify([...head, ...rest]).replace(/\s+/g, '')).toContain('Недельногосемейноготура');
+    expect(JSON.stringify([...head, ...rest]).replace(/\s+/g, '')).toContain('Отдельныхсемейныхтуров');
     expect(compact).toContain('Ещё: каталог и условия для детей');
-    expect(compact).toContain('Недельного семейного тура и тура выходного дня в каталоге сейчас нет.');
+    expect(compact).toContain('Отдельных семейных туров в каталоге Ведара сейчас нет.');
   });
 
   it('FAQ, источники с id source-N и текст свёрнутых разделов в HTML без display:none', () => {
