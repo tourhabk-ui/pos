@@ -4241,7 +4241,8 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
           должен потерять карту из-за нашего эксперимента. */}
       <div className="fixed inset-0 z-0">
         {/* Без кода карты экран остаётся: компас, азимут и SOS живут без неё (28.12). */}
-        <MapErrorBoundary fallback={<div style={{ height: '100dvh', background: 'var(--bg-primary)' }} />}>
+        {/* key: отказ одной карты не мешает подняться другой, когда район стал известен. */}
+        <MapErrorBoundary key={fieldBaseMap.kind} fallback={<div style={{ height: '100dvh', background: 'var(--bg-primary)' }} />}>
         {fieldBaseMap.kind === 'vedar' ? (
           <VedarMap
             theme={documentTheme}

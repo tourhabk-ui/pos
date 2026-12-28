@@ -293,11 +293,16 @@ describe('файлы карты, которых нет в HTML', () => {
     for (const f of map('b1')) expect(sw.has('kh-shell-v1', f), f).toBe(true);
   });
 
-  it('списка у сборки нет — остальное обновляется', async () => {
+  it('списка нет посреди выката — страницы легли, а карта докачивается следующим заходом', async () => {
     const world: World = { online: true, build: 'b1', broken: new Set(['/offline-assets.json']), fetched: [] };
     const sw = loadWorker(world);
     await sw.refresh('/_next/static/chunks/webpack-b1.js');
+    expect(sw.posted).toContainEqual({ type: 'SHELL_REFRESHED', status: 'partial' });
+    expect(sw.has('kh-shell-v1', '/_next/static/chunks/app/sos/page-b1.js')).toBe(true);
+    world.broken.clear();
+    await sw.refresh('/_next/static/chunks/webpack-b1.js');
     expect(sw.posted).toContainEqual({ type: 'SHELL_REFRESHED', status: 'refreshed' });
+    for (const f of map('b1')) expect(sw.has('kh-shell-v1', f), f).toBe(true);
   });
 });
 

@@ -14,12 +14,18 @@ import { createRequire } from 'node:module';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
+/** Карты, чей код загрузился. */
+const loaded = vi.hoisted(() => new Set<string>());
+
 vi.mock('next/image', () => ({ default: (p: { alt: string }) => <span role="img" aria-label={p.alt} /> }));
 // Так отказывает незагруженный стиль чанка: исключением приходит событие.
 vi.mock('next/dynamic', () => ({
   default: (load: () => unknown) => {
-    const map = /LeafletMap|VedarMap/.test(String(load));
-    return () => { if (map) throw new Event('error'); return null; };
+    const map = /LeafletMap|VedarMap/.exec(String(load))?.[0];
+    return () => {
+      if (map && !loaded.has(map)) throw new Event('error');
+      return map ? <div data-testid={map} /> : null;
+    };
   },
 }));
 vi.mock('@/lib/offline/useOfflineRegion', () => ({
@@ -68,7 +74,7 @@ describe('код карты не загрузился', () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch'); }));
     Object.defineProperty(window.navigator, 'onLine', { configurable: true, get: () => false });
   });
-  afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); localStorage.clear(); window.history.replaceState(null, '', '/'); });
+  afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); loaded.clear(); localStorage.clear(); window.history.replaceState(null, '', '/'); });
 
   it('/map: сказано про карту, SOS и нижнее меню на месте', { timeout: 30_000 }, async () => {
     window.history.replaceState(null, '', '/map');
@@ -95,8 +101,13 @@ describe('код карты не загрузился', () => {
     }));
     window.history.replaceState(null, '', '/planning?mode=trail');
     const { PlanningClient } = await import('@/app/planning/_PlanningClient');
-    render(<PlanningClient mapPackBaseUrl={null} />);
+    loaded.add('VedarMap');
+    const view = render(<PlanningClient mapPackBaseUrl={null} />);
     await waitFor(() => expect(screen.getAllByText('Скалы Три Брата').length).toBeGreaterThan(0), { timeout: 10_000 });
     expect(screen.getByRole('button', { name: 'КАРТА' })).toBeTruthy();
+    expect(screen.queryByTestId('LeafletMap')).toBeNull();
+    // Район стал известен — своя карта поднимается, хотя запасная отказала.
+    view.rerender(<PlanningClient mapPackBaseUrl="https://packs.example" />);
+    expect(await screen.findByTestId('VedarMap', undefined, { timeout: 5000 })).toBeTruthy();
   });
 });

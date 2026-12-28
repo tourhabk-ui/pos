@@ -573,15 +573,17 @@ async function lazyAssetUrls(response) {
     .filter((f) => typeof f === 'string' && f.startsWith('/_next/static/')).slice(0, MAX_LAZY_ASSETS);
 }
 
-/** true — легло всё. Списка у сборки нет (404) — тоже true: повтор его не создаст. */
+/**
+ * true — легло всё. Нет списка (404) — не легло: без него сборка не проходит,
+ * значит ответила прежняя копия сайта посреди выката, и следующий заход повторит.
+ */
 async function cacheLazyAssets() {
   try {
     const response = await inBackgroundSlot(() => backgroundFetch(LAZY_ASSETS_URL));
-    if (response.status === 404) {
-      console.error('[SW] у сборки нет списка файлов карты — без сети она может не открыться');
-      return true;
+    if (!response.ok) {
+      console.error('[SW] список файлов карты не получен', response.status);
+      return false;
     }
-    if (!response.ok) return false;
     const list = response.clone();
     const shell = await caches.open(SHELL_CACHE_NAME);
     const urls = await lazyAssetUrls(response);
