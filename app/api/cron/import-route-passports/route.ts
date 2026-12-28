@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getCronSecret } from '@/lib/auth/cron';
 import { timingSafeCompare } from '@/lib/security/timing-safe';
 import { pool } from '@/lib/db-pool';
+import { PASSPORT_DESCRIPTION_SQL, PASSPORT_NEEDS_IMPORT_SQL } from '@/lib/import/passport-fields';
 import { callGeminiPDF } from '@/lib/ai/providers';
 import { fetchViaBrightData } from '@/lib/scraping/brightdata';
 import { withSpendAgent } from '@/lib/ai/usage-context';
@@ -91,13 +92,7 @@ export async function GET(request: NextRequest) {
     `SELECT id, title, source_url
      FROM kamchatka_routes
      WHERE source_url LIKE '%route_passports%'
-       AND (
-         distance_km IS NULL
-         OR elevation_gain_m IS NULL
-         OR description IS NULL
-         OR LENGTH(description) < 150
-         OR hazards IS NULL
-       )
+       AND ${PASSPORT_NEEDS_IMPORT_SQL}
      ORDER BY id
      LIMIT $1 OFFSET $2`,
     [batch, offset],
@@ -107,8 +102,7 @@ export async function GET(request: NextRequest) {
     `SELECT COUNT(*)::text AS remaining
      FROM kamchatka_routes
      WHERE source_url LIKE '%route_passports%'
-       AND (distance_km IS NULL OR elevation_gain_m IS NULL
-            OR description IS NULL OR LENGTH(description) < 150 OR hazards IS NULL)`,
+       AND ${PASSPORT_NEEDS_IMPORT_SQL}`,
   );
   const remaining = Number(countRows[0]?.remaining ?? 0);
 
@@ -130,7 +124,7 @@ export async function GET(request: NextRequest) {
 
     await pool.query(
       `UPDATE kamchatka_routes SET
-         description           = COALESCE(NULLIF($2,''), description),
+         description           = ${PASSPORT_DESCRIPTION_SQL},
          -- Длину, сверенную по паспорту (distance_note или passport_verified_at),
          -- извлечение из PDF не перетирает (миграция 1472).
          distance_km           = CASE WHEN distance_note IS NOT NULL OR passport_verified_at IS NOT NULL

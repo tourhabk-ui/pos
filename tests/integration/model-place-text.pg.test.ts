@@ -22,6 +22,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createTestDatabase, dropTestDatabase } from '../helpers/pg-schema';
+import { PASSPORT_DESCRIPTION_SQL, PASSPORT_NEEDS_IMPORT_SQL } from '@/lib/import/passport-fields';
 import { descriptionWrittenByModel } from '@/lib/places/description-by-model';
 
 const PG_URL = process.env.KERNEL_PG_TEST_URL ?? '';
@@ -32,6 +33,8 @@ if (!PG_URL) {
 
 const TEST_DB = 'model_place_text_test';
 const MIGRATION_1309 = readFileSync(join(process.cwd(), 'migrations/1309_place_model_descriptions_withdrawn.sql'), 'utf-8');
+
+const MIGRATION_1606 = readFileSync(join(process.cwd(), 'migrations/1606_passport_route_descriptions.sql'), 'utf-8');
 
 withPg('модель не пишет тексты мест (слово владельца 22.10)', () => {
   let pool: import('pg').Pool;
@@ -325,6 +328,64 @@ withPg('модель не пишет тексты мест (слово влад�
       await pool.query(MIGRATION_1309);
       const after = await pool.query(`SELECT ark_id, description, description_withdrawn, description_withdrawn_at FROM places ORDER BY ark_id`);
       expect(after.rows).toEqual(before.rows);
+    });
+  });
+
+  describe('описание маршрута из паспорта (28.12)', () => {
+    async function route(slug: string, title: string, description: string | null, o: { park?: string; withdrawn?: string } = {}): Promise<string> {
+      const r = await pool.query<{ id: string }>(
+        `INSERT INTO kamchatka_routes (id, category, title, description, description_withdrawn, park_name, metadata)
+         VALUES (gen_random_uuid(), 'trekking', $1, $2, $3, $4, '{}') RETURNING id::text`,
+        [title, description, o.withdrawn ?? null, o.park ?? null],
+      );
+      await pool.query(`UPDATE kamchatka_routes SET slug = $2 WHERE id::text = $1`, [r.rows[0].id, slug]);
+      return r.rows[0].id;
+    }
+
+    it('импорт PDF пишет описание только туда, где текста нет и не было', async () => {
+      const cases: Array<[string | null, string | undefined, string | null]> = [
+        [null, undefined, 'из PDF'], ['', undefined, 'из PDF'],
+        ['Короткий текст.', undefined, 'Короткий текст.'], [null, 'снятый текст', null],
+      ];
+      for (const [i, [was, withdrawn, expected]] of cases.entries()) {
+        const id = await route(`pdf-${i}`, `Импорт ${i}`, was, { withdrawn });
+        await pool.query(`UPDATE kamchatka_routes SET distance_km = 5, elevation_gain_m = 100, hazards = ARRAY['медведи'] WHERE id::text = $1`, [id]);
+        const queued = async () => (await pool.query(`SELECT 1 FROM kamchatka_routes WHERE id::text = $1 AND ${PASSPORT_NEEDS_IMPORT_SQL}`, [id])).rowCount;
+        expect(await queued(), `в очереди только тот, кому описание запишется: ${i}`).toBe(expected === 'из PDF' ? 1 : 0);
+        await pool.query(`UPDATE kamchatka_routes SET description = ${PASSPORT_DESCRIPTION_SQL} WHERE id::text = $1`, [id, 'из PDF']);
+        const r = await pool.query(`SELECT description FROM kamchatka_routes WHERE id::text = $1`, [id]);
+        expect(r.rows[0].description, `случай ${i}`).toBe(expected);
+        expect(await queued(), `после импорта очередь пуста: ${i}`).toBe(0);
+      }
+    });
+
+    it('1606: выдуманное уходит в архив, правка человека остаётся, Камбальное озеро отвязано от Мутновского', async () => {
+      const tumany = await route('visitkamchatka-tumany', 'К подножию вулкана Мутновский',
+        'Маршрут «Там, за туманами» — это однодневная пешеходная экскурсия к подножию вулкана Мутновский.', { park: 'Южно-Камчатский' });
+      const pihta = await route('visitkamchatka-pihta', 'Легенды пихтовой рощи', 'Текст, который написал человек.');
+      await pool.query(
+        `INSERT INTO places (id, ark_id, name, slug, lat, lng, is_visible, location_type) VALUES
+           ('e0b131dc-6dcb-472c-b0a7-90fee55204b6', gen_random_uuid(), 'Вулкан Камбальный', 'v-kambalny', 51.3, 156.87, TRUE, 'volcano'),
+           ('v-mutnovsky', gen_random_uuid(), 'Вулкан Мутновский', 'v-mutnovsky', 52.45, 158.19, TRUE, 'volcano')`);
+      await pool.query(`INSERT INTO route_volcano_links (route_id, volcano_place_id, reason) VALUES ($1, 'v-mutnovsky', 'по имени')`, [tumany]);
+
+      const state = async () => (await pool.query(
+        `SELECT slug, title, park_name, description, description_withdrawn,
+                (SELECT array_agg(volcano_place_id) FROM route_volcano_links l WHERE l.route_id = r.id::text) AS volcanoes,
+                (SELECT count(*)::int FROM description_provenance d WHERE d.entity_id::text = r.id::text) AS journal
+           FROM kamchatka_routes r WHERE id::text = ANY($1) ORDER BY slug`, [[tumany, pihta]])).rows;
+      await pool.query(MIGRATION_1606);
+      const [p, t] = await state();
+      expect(p).toMatchObject({ description: 'Текст, который написал человек.', description_withdrawn: null, journal: 0 });
+      expect(t).toMatchObject({
+        title: 'Озеро Камбальное', park_name: 'Южно-Камчатский заказник федерального значения',
+        volcanoes: ['e0b131dc-6dcb-472c-b0a7-90fee55204b6'], journal: 1,
+      });
+      expect(t.description).toContain('Камбального озера');
+      expect(t.description_withdrawn).toContain('к подножию вулкана Мутновский');
+
+      await pool.query(MIGRATION_1606);
+      expect(await state()).toEqual([p, t]);
     });
   });
 });
