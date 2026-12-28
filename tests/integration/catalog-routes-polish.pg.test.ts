@@ -8,7 +8,7 @@
  * здесь исполняется сам queryCatalog на схеме прода (tests/helpers/pg-schema.ts).
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Pool } from 'pg';
 import { createTestDatabase } from '../helpers/pg-schema';
@@ -90,6 +90,35 @@ withPg('каталог маршрутов: порядок, сортировки,
     expect(a.body).toContain('## Как менялась долина после открытия в 1941 году');
     await migration('1579_geyser_article_role.sql');
     expect(await read()).toEqual(a);
+  });
+
+  it('статьи /articles (1607): ноябрьских цен, числа туров и «на 20 ноября» нет; повтор ничего не меняет', async () => {
+    const dir = join(process.cwd(), 'migrations');
+    const sql = (f: string) => readFileSync(join(dir, f), 'utf-8');
+    const files = readdirSync(dir).filter((f) => f.endsWith('.sql') && parseInt(f, 10) >= 1471 && /UPDATE articles/.test(sql(f)))
+      .sort((a, b) => parseInt(a, 10) - parseInt(b, 10));
+    const slugs = [...new Set([...sql('1471_articles_rewritten_texts.sql').matchAll(/WHERE slug = '([^']+)'/g)].map((m) => m[1]))];
+    await pool.query(
+      `INSERT INTO articles (slug, title, body) SELECT s, s, 'прежний текст' FROM unnest($1::text[]) s ON CONFLICT (slug) DO NOTHING`, [slugs]);
+    for (const f of files) await pool.query(sql(f));
+    const read = async () => (await pool.query<{ slug: string; body: string; meta_description: string | null; updated_at: Date }>(
+      'SELECT slug, body, meta_description, updated_at FROM articles WHERE slug = ANY($1::text[]) ORDER BY slug', [slugs])).rows;
+    const rows = await read();
+    expect(rows.length).toBe(slugs.length);
+    for (const a of rows) {
+      const lines = a.body.split('\n');
+      expect(lines.filter((l) => /каталогу Ведара на \d|на 20 ноября|20\.11\.2026|действовало сообщение/i.test(l)), a.slug).toEqual([]);
+      expect(lines.filter((l) => /свободн[а-яё]+ (дат|мест)[^.|]*\d{1,2} [а-я]+ 20\d\d/i.test(l)), a.slug).toEqual([]);
+      // Рубли остались только у перевозчиков — и названы прайсом.
+      expect(lines.filter((l) => l.includes('₽') && !/прайс/i.test(l)), a.slug).toEqual([]);
+      expect(lines.filter((l) => !/^\d+\. /.test(l) && /\d+ тур(а|ов)?(?![а-яё])/.test(l)), a.slug).toEqual([]);
+      expect(a.meta_description ?? '', a.slug).not.toMatch(/цен[аы] (туров|прогулок)/);
+    }
+    const month = rows.find((a) => a.slug === 'kogda-luchshe-ehat-na-kamchatku')!.body;
+    expect(month).toContain('| Месяц | Что идёт | Рыба в сезоне |\n|---|---|---|\n| Январь | обзорные экскурсии');
+    expect(month).toContain('[«Когда ехать на Камчатку»](/kogda-ehat-na-kamchatku)');
+    await pool.query(sql('1607_articles_no_november_snapshot.sql'));
+    expect(await read()).toEqual(rows);
   });
 
   it('exclude_articles: статья без длины и сложности — вне выдачи; двойник с цифрами — остаётся; счёт тот же', async () => {
