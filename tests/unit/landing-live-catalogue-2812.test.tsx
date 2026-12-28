@@ -102,6 +102,15 @@ describe('статьи', () => {
     }
   });
 
+  it('сезон тура словами не вписан: его несёт метка карточки', () => {
+    const MONTH = '(января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)';
+    const HAND = new RegExp(`сезон(ом)?( —)?( с)? \\d{1,2} ${MONTH}|(в каталоге|(^|[^а-яё])(тур|выезд)[а-я]*)[^.|{\\n]{0,90} (с|до|по) \\d{1,2}([–-]\\d{1,2})? ${MONTH}`, 'i');
+    for (const l of LANDINGS) {
+      const hits = `${l.before}\n${l.after}`.split('\n').filter((p) => !/^\d+\. .*https?:/.test(p)).flatMap((p) => p.match(HAND)?.[0] ?? []);
+      expect(hits, l.slug).toEqual([]);
+    }
+  });
+
   it('апрель на странице: число, виды и сезоны туров из каталога', async () => {
     publicTours.mockResolvedValue(ROWS);
     const { container } = render(await LandingPage({ slug: 'kamchatka-v-aprele' }));
