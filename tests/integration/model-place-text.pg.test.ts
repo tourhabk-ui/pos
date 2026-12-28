@@ -42,6 +42,7 @@ const MIGRATION_1614 = readFileSync(join(process.cwd(), 'migrations/1614_viluchi
 const MIGRATION_1615 = readFileSync(join(process.cwd(), 'migrations/1615_sopka_pionerskaya_esso.sql'), 'utf-8');
 const MIGRATION_1616 = readFileSync(join(process.cwd(), 'migrations/1616_esso_two_routes_zone.sql'), 'utf-8');
 const MIGRATION_1617 = readFileSync(join(process.cwd(), 'migrations/1617_cheremshanka_one_card.sql'), 'utf-8');
+const MIGRATION_1618 = readFileSync(join(process.cwd(), 'migrations/1618_esso_tupikin_zamok_one_card.sql'), 'utf-8');
 
 withPg('модель не пишет тексты мест (слово владельца 22.10)', () => {
   let pool: import('pg').Pool;
@@ -639,6 +640,65 @@ withPg('модель не пишет тексты мест (слово влад�
       await pool.query('UPDATE kamchatka_routes SET is_visible = FALSE WHERE slug = $1', [KEEP]);
       await pool.query(MIGRATION_1617);
       expect(await state()).toMatchObject({ park_name: 'Ключевской', gain: 400, twin_visible: true, merged: null, tours: 0 });
+    });
+
+    it('1618: «Тупикин ключ» и «Чёрный замок» — по одной карточке, чужие пары не смешаны, записанное не перебито', async () => {
+      const PAIRS = [['visitkamchatka-tupikin', 'eko-tropa-tupikin-klyuch-2'], ['visitkamchatka-chernyi-zamok', 'skala-chernyj-zamok-marshrut']];
+      const ZAMOK = PAIRS[1][0];
+      const partner = (await pool.query<{ id: string }>(
+        `INSERT INTO partners (name, category, contact) VALUES ('Компания 1618', 'operator', '{}'::jsonb) RETURNING id::text`)).rows[0].id;
+      const arks = [await place('Место Тупикина ключа', null), await place('Место Чёрного замка', null)];
+      const placeIds = await Promise.all(arks.map(async (ark) =>
+        (await pool.query<{ id: string }>('SELECT id FROM places WHERE ark_id::text = $1', [ark])).rows[0].id));
+      const put = async (zamok: { zone: string; park: string; gain: number | null; difficulty: string }) => {
+        await pool.query('DELETE FROM operator_tours WHERE operator_id::text = $1', [partner]);
+        await pool.query('DELETE FROM kamchatka_routes WHERE slug = ANY($1::text[])', [PAIRS.flat()]);
+        for (const [i, [keep, twin]] of PAIRS.entries()) {
+          await route(keep, keep, 'По паспорту.');
+          await route(twin, twin, 'Без источника.');
+          await pool.query(
+            `INSERT INTO route_waypoints (route_id, place_id, position, link_kind)
+             SELECT id, $2::text, 0, 'waypoint' FROM kamchatka_routes WHERE slug = $1`, [twin, placeIds[i]]);
+          await pool.query(
+            `INSERT INTO operator_tours (operator_id, title, base_price, route_id)
+             SELECT $1::uuid, $2::text, 5000, id FROM kamchatka_routes WHERE slug = $2`, [partner, twin]);
+        }
+        await pool.query(
+          `UPDATE kamchatka_routes SET zone = $2, park_name = $3, elevation_gain_m = $4, difficulty = $5::text,
+                  metadata = jsonb_build_object('difficulty', $5::text) WHERE slug = $1`,
+          [ZAMOK, zamok.zone, zamok.park, zamok.gain, zamok.difficulty]);
+      };
+      const state = async () => (await pool.query(
+        `SELECT k.slug, k.zone, k.park_name, k.elevation_gain_m::int AS gain, k.difficulty, k.metadata->>'difficulty' AS meta,
+                k.difficulty_source AS source, k.updated_at, h.is_visible AS twin_visible, h.merged_into_id::text = k.id::text AS merged,
+                (SELECT json_agg(rw.place_id) FROM route_waypoints rw WHERE rw.route_id::text = k.id::text) AS places,
+                (SELECT json_agg(t.title) FROM operator_tours t WHERE t.route_id::text = k.id::text) AS tours
+           FROM unnest($1::text[], $2::text[]) WITH ORDINALITY AS v(keep, twin, n)
+           JOIN kamchatka_routes k ON k.slug = v.keep JOIN kamchatka_routes h ON h.slug = v.twin ORDER BY v.n`,
+        [PAIRS.map((p) => p[0]), PAIRS.map((p) => p[1])])).rows;
+      const { resolveMergedRoute } = await import('@/lib/routes/resolve-route-ref');
+
+      await put({ zone: 'avachinsky', park: 'Природный парк «Вулканы Камчатки»', gain: null, difficulty: 'easy' });
+      await pool.query(MIGRATION_1618);
+      const after = await state();
+      expect(after).toMatchObject([
+        { gain: 250, twin_visible: false, merged: true, places: [placeIds[0]], tours: [PAIRS[0][1]] },
+        { zone: 'western', park_name: 'Природный парк «Быстринский»', gain: 375, difficulty: 'medium', meta: 'medium', source: 'owner-decision',
+          twin_visible: false, merged: true, places: [placeIds[1]], tours: [PAIRS[1][1]] },
+      ]);
+      for (const [keep, twin] of PAIRS) expect(await resolveMergedRoute(twin)).toBe(keep);
+      await pool.query(MIGRATION_1618);
+      expect(await state()).toEqual(after);
+
+      // Записал человек — остаётся; скрыта одна оставшаяся — не сливается
+      // только её двойник.
+      await put({ zone: 'northern', park: 'Ключевской', gain: 400, difficulty: 'hard' });
+      await pool.query('UPDATE kamchatka_routes SET is_visible = FALSE WHERE slug = $1', [ZAMOK]);
+      await pool.query(MIGRATION_1618);
+      expect(await state()).toMatchObject([
+        { twin_visible: false, merged: true },
+        { zone: 'northern', park_name: 'Ключевской', gain: 400, difficulty: 'hard', meta: 'hard', twin_visible: true, merged: null, places: null, tours: null },
+      ]);
     });
   });
 });
