@@ -12,6 +12,7 @@ import { submitTripWatchForm, TELEGRAM_CHAT_ID } from '@/lib/safety/register-sub
 import TripWatchReturnBox from '@/components/safety/TripWatchReturnBox';
 import MchsConsultPhones from '@/components/safety/MchsConsultPhones';
 import ParkPermitAction from '@/components/safety/ParkPermitAction';
+import { EmergencyAction } from '@/components/shared/EmergencyAction';
 
 interface RouteOption {
   id: string;
@@ -251,120 +252,127 @@ export default function RegisterRoutePage() {
 
   if (submitted) {
     return (
-      <div className="min-h-[100dvh] bg-[var(--bg-primary)] text-[var(--text-primary)] flex items-center justify-center p-6">
-        <div className="max-w-md w-full text-center">
-          <CheckCircle className="w-16 h-16 text-[var(--success)] mx-auto mb-4" />
-          <h1 className="text-2xl font-bold mb-2">Контроль возвращения включён</h1>
-          <p className="text-[var(--text-secondary)] mb-6 text-sm">
-            Это не регистрация в МЧС: заявку подаёте вы, Ведар её не отправляет и ответа МЧС не видит.{' '}
-            {pdfSaved === false
-              ? 'Лист с данными группы не скачался — те же данные можно скопировать ниже.'
-              : 'Лист с данными группы отдан на скачивание — это не бланк МЧС, а ваши данные для заявки. Не нашли файл — те же данные можно скопировать ниже.'}{' '}
-            Способы подачи — ниже.
-          </p>
-
-          {registrationId && (
-            <TripWatchReturnBox registrationId={registrationId} endDate={endDate} expectedReturnTime={expectedReturnTime} />
-          )}
-
-          {/* Страница для экстренного контакта (/watch) — до выхода, а не в
-              момент тревоги (WATCH_MANIFEST, правило 7: контакт знает, что он
-              контакт). Номер руководителя он спросит у вас — это и есть ключ. */}
-          {registrationId && (
-            <div className="p-4 rounded-lg bg-[var(--bg-card)] border border-[var(--border)] mb-6 text-left">
-              <p className="font-semibold text-sm mb-1">Ссылка для экстренного контакта</p>
-              <p className="text-xs text-[var(--text-muted)] mb-3">
-                Перешлите её {emergencyName.trim() || 'контакту'} до выхода. По ней видно, отметились ли вы и
-                где были последний раз, пока контроль открыт. Для входа нужен номер руководителя группы.
-              </p>
-              <button
-                type="button"
-                onClick={() => {
-                  navigator.clipboard?.writeText(`${window.location.origin}/watch?id=${registrationId}`)
-                    .then(() => setWatchLinkCopied(true))
-                    .catch(() => {});
-                }}
-                className="w-full py-2.5 rounded-lg border border-[var(--border)] text-sm font-medium hover:bg-[var(--bg-hover)]"
-              >
-                {watchLinkCopied ? 'Скопировано' : 'Скопировать ссылку для контакта'}
-              </button>
-            </div>
-          )}
-
-          {/* Срок — первым, до способов подачи. Способ бесполезен, если о
-              сроке узнали накануне выхода: заявка подаётся за 10 РАБОЧИХ дней. */}
-          <div className="mb-4 p-3 rounded-lg text-left"
-            style={{ background: 'color-mix(in srgb, var(--warning) 12%, transparent)', border: '1px solid color-mix(in srgb, var(--warning) 30%, transparent)' }}>
-            <p className="text-sm font-semibold text-[var(--text-primary)]">{MCHS_DEADLINE_SHORT}</p>
+      <div className="min-h-[100dvh] bg-[var(--bg-primary)] text-[var(--text-primary)] flex flex-col">
+        <div className="sticky top-[var(--offline-bar-h,0px)] z-50 bg-[var(--bg-primary)] border-b border-[var(--border)]">
+          <div className="max-w-lg mx-auto px-4 py-2 flex justify-end">
+            <EmergencyAction light />
           </div>
+        </div>
+        <div className="flex-1 flex items-center justify-center p-6">
+          <div className="max-w-md w-full text-center">
+            <CheckCircle className="w-16 h-16 text-[var(--success)] mx-auto mb-4" />
+            <h1 className="text-2xl font-bold mb-2">Контроль возвращения включён</h1>
+            <p className="text-[var(--text-secondary)] mb-6 text-sm">
+              Это не регистрация в МЧС: заявку подаёте вы, Ведар её не отправляет и ответа МЧС не видит.{' '}
+              {pdfSaved === false
+                ? 'Лист с данными группы не скачался — те же данные можно скопировать ниже.'
+                : 'Лист с данными группы отдан на скачивание — это не бланк МЧС, а ваши данные для заявки. Не нашли файл — те же данные можно скопировать ниже.'}{' '}
+              Способы подачи — ниже.
+            </p>
 
-          <div className="space-y-3 mb-6 text-left">
-            <div className="p-4 rounded-lg bg-[var(--bg-hover)] border border-[var(--border)]">
-              <p className="font-semibold text-sm mb-1">Онлайн — сайт МЧС России</p>
-              <p className="text-xs text-[var(--text-muted)]">Электронная заявка на регистрацию туристской группы.</p>
-              <a href={MCHS_ONLINE_FORM_URL} target="_blank" rel="noopener noreferrer"
-                 className="text-[var(--accent)] text-xs font-medium mt-2 inline-block hover:underline">
-                Открыть форму МЧС →
-              </a>
-              {/* Данные регистрации одним текстом — переносить в онлайн-форму,
-                  а не перепечатывать (тот же текст, что у оператора,
-                  lib/safety/mchs-form-text). Отправляет турист сам. */}
-              <button
-                type="button"
-                onClick={() => {
-                  const text = mchsFormText({
-                    route: routeName,
-                    startDate,
-                    endDate,
-                    leaderRole: 'self',
-                    guideContacts: leaderName.trim() ? { name: leaderName, phone: leaderPhone } : null,
-                    groupComposition: members
-                      .filter(m => m.name.trim())
-                      .map(m => ({ fullName: m.name, phone: m.phone, birthDate: m.birth_year })),
-                    emergencyContacts: emergencyName.trim()
-                      ? [{ name: emergencyName, phone: emergencyPhone, relation: emergencyRelation }]
-                      : [],
-                  });
-                  navigator.clipboard?.writeText(text)
-                    .then(() => setMchsTextCopied('yes'))
-                    .catch(() => setMchsTextCopied('failed'));
-                }}
-                className="block mt-2 text-xs font-medium text-[var(--accent)] hover:underline"
-              >
-                {mchsTextCopied === 'yes' ? 'Текст для формы скопирован' : 'Скопировать данные для формы'}
-              </button>
-              {mchsTextCopied === 'failed' && (
-                <p className="text-xs text-[var(--warning)] mt-1">
-                  {pdfSaved === false
-                    ? 'Браузер не дал скопировать, и лист не скачался — перепишите данные вручную.'
-                    : 'Браузер не дал скопировать — данные есть в скачанном листе.'}
+            {registrationId && (
+              <TripWatchReturnBox registrationId={registrationId} endDate={endDate} expectedReturnTime={expectedReturnTime} />
+            )}
+
+            {/* Страница для экстренного контакта (/watch) — до выхода, а не в
+                момент тревоги (WATCH_MANIFEST, правило 7: контакт знает, что он
+                контакт). Номер руководителя он спросит у вас — это и есть ключ. */}
+            {registrationId && (
+              <div className="p-4 rounded-lg bg-[var(--bg-card)] border border-[var(--border)] mb-6 text-left">
+                <p className="font-semibold text-sm mb-1">Ссылка для экстренного контакта</p>
+                <p className="text-xs text-[var(--text-muted)] mb-3">
+                  Перешлите её {emergencyName.trim() || 'контакту'} до выхода. По ней видно, отметились ли вы и
+                  где были последний раз, пока контроль открыт. Для входа нужен номер руководителя группы.
                 </p>
-              )}
-            </div>
-            <div className="p-4 rounded-lg bg-[var(--bg-hover)] border border-[var(--border)]">
-              <p className="font-semibold text-sm mb-1">Почтой (заказное с уведомлением)</p>
-              <p className="text-xs text-[var(--text-muted)]">683003, Камчатский край, г. Петропавловск-Камчатский, ул. Ленинградская, д. 25</p>
-            </div>
-            <div className="p-4 rounded-lg bg-[var(--bg-hover)] border border-[var(--border)]">
-              <p className="font-semibold text-sm mb-1">Лично — ЦУКС ГУ МЧС по Камчатскому краю</p>
-              <p className="text-xs text-[var(--text-muted)]">г. Петропавловск-Камчатский, ул. Тундровая, д. 6</p>
-            </div>
-            <MchsConsultPhones />
-          </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(`${window.location.origin}/watch?id=${registrationId}`)
+                      .then(() => setWatchLinkCopied(true))
+                      .catch(() => {});
+                  }}
+                  className="w-full py-2.5 rounded-lg border border-[var(--border)] text-sm font-medium hover:bg-[var(--bg-hover)]"
+                >
+                  {watchLinkCopied ? 'Скопировано' : 'Скопировать ссылку для контакта'}
+                </button>
+              </div>
+            )}
 
-          {/* Разрешение парка — вторая, ОТДЕЛЬНАЯ обязанность (lib/safety/park-permit).
-              Владелец 25.09: «где зелёная кнопка регистрации?» — её не было
-              там, где человек регистрируется. */}
-          <div className="mb-6 text-left">
-            <ParkPermitAction />
-          </div>
+            {/* Срок — первым, до способов подачи. Способ бесполезен, если о
+                сроке узнали накануне выхода: заявка подаётся за 10 РАБОЧИХ дней. */}
+            <div className="mb-4 p-3 rounded-lg text-left"
+              style={{ background: 'color-mix(in srgb, var(--warning) 12%, transparent)', border: '1px solid color-mix(in srgb, var(--warning) 30%, transparent)' }}>
+              <p className="text-sm font-semibold text-[var(--text-primary)]">{MCHS_DEADLINE_SHORT}</p>
+            </div>
 
-          <button
-            onClick={() => router.push('/map')}
-            className="w-full py-3 rounded-lg bg-[var(--accent)] text-[var(--on-accent)] font-semibold text-sm hover:opacity-90"
-          >
-            Вернуться к карте
-          </button>
+            <div className="space-y-3 mb-6 text-left">
+              <div className="p-4 rounded-lg bg-[var(--bg-hover)] border border-[var(--border)]">
+                <p className="font-semibold text-sm mb-1">Онлайн — сайт МЧС России</p>
+                <p className="text-xs text-[var(--text-muted)]">Электронная заявка на регистрацию туристской группы.</p>
+                <a href={MCHS_ONLINE_FORM_URL} target="_blank" rel="noopener noreferrer"
+                   className="text-[var(--accent)] text-xs font-medium mt-2 inline-block hover:underline">
+                  Открыть форму МЧС →
+                </a>
+                {/* Данные регистрации одним текстом — переносить в онлайн-форму,
+                    а не перепечатывать (тот же текст, что у оператора,
+                    lib/safety/mchs-form-text). Отправляет турист сам. */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const text = mchsFormText({
+                      route: routeName,
+                      startDate,
+                      endDate,
+                      leaderRole: 'self',
+                      guideContacts: leaderName.trim() ? { name: leaderName, phone: leaderPhone } : null,
+                      groupComposition: members
+                        .filter(m => m.name.trim())
+                        .map(m => ({ fullName: m.name, phone: m.phone, birthDate: m.birth_year })),
+                      emergencyContacts: emergencyName.trim()
+                        ? [{ name: emergencyName, phone: emergencyPhone, relation: emergencyRelation }]
+                        : [],
+                    });
+                    navigator.clipboard?.writeText(text)
+                      .then(() => setMchsTextCopied('yes'))
+                      .catch(() => setMchsTextCopied('failed'));
+                  }}
+                  className="block mt-2 text-xs font-medium text-[var(--accent)] hover:underline"
+                >
+                  {mchsTextCopied === 'yes' ? 'Текст для формы скопирован' : 'Скопировать данные для формы'}
+                </button>
+                {mchsTextCopied === 'failed' && (
+                  <p className="text-xs text-[var(--warning)] mt-1">
+                    {pdfSaved === false
+                      ? 'Браузер не дал скопировать, и лист не скачался — перепишите данные вручную.'
+                      : 'Браузер не дал скопировать — данные есть в скачанном листе.'}
+                  </p>
+                )}
+              </div>
+              <div className="p-4 rounded-lg bg-[var(--bg-hover)] border border-[var(--border)]">
+                <p className="font-semibold text-sm mb-1">Почтой (заказное с уведомлением)</p>
+                <p className="text-xs text-[var(--text-muted)]">683003, Камчатский край, г. Петропавловск-Камчатский, ул. Ленинградская, д. 25</p>
+              </div>
+              <div className="p-4 rounded-lg bg-[var(--bg-hover)] border border-[var(--border)]">
+                <p className="font-semibold text-sm mb-1">Лично — ЦУКС ГУ МЧС по Камчатскому краю</p>
+                <p className="text-xs text-[var(--text-muted)]">г. Петропавловск-Камчатский, ул. Тундровая, д. 6</p>
+              </div>
+              <MchsConsultPhones />
+            </div>
+
+            {/* Разрешение парка — вторая, ОТДЕЛЬНАЯ обязанность (lib/safety/park-permit).
+                Владелец 25.09: «где зелёная кнопка регистрации?» — её не было
+                там, где человек регистрируется. */}
+            <div className="mb-6 text-left">
+              <ParkPermitAction />
+            </div>
+
+            <button
+              onClick={() => router.push('/map')}
+              className="w-full py-3 rounded-lg bg-[var(--accent)] text-[var(--on-accent)] font-semibold text-sm hover:opacity-90"
+            >
+              Вернуться к карте
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -373,24 +381,27 @@ export default function RegisterRoutePage() {
   return (
     <div className="min-h-[100dvh] bg-[var(--bg-primary)] text-[var(--text-primary)]">
       {/* Шапка */}
-      <div className="sticky top-0 z-50 bg-[var(--bg-primary)] border-b border-[var(--border)]">
-        <div className="max-w-lg mx-auto px-4 py-3 flex items-center gap-3">
+      <div className="sticky top-[var(--offline-bar-h,0px)] z-50 bg-[var(--bg-primary)] border-b border-[var(--border)]">
+        <div className="max-w-lg mx-auto px-4 py-2 flex items-center gap-3">
           <button onClick={() => step > 1 ? setStep((step - 1) as Step) : router.back()}
                   className="p-1 rounded-lg hover:bg-[var(--bg-hover)]">
             <ArrowLeft className="w-5 h-5" />
           </button>
-          <div className="flex-1">
+          <div className="flex-1 min-w-0">
             <h1 className="font-bold text-sm">Контроль возвращения и данные для МЧС</h1>
-            <p className="text-[10px] text-[var(--text-muted)]">Шаг {step} из 4</p>
+            {/* Прогресс — под заголовком: рядом с SOS на узком телефоне заголовку не хватало места. */}
+            <div className="flex items-center gap-2">
+              <p className="text-[10px] whitespace-nowrap text-[var(--text-muted)]">Шаг {step} из 4</p>
+              <div className="flex flex-1 gap-1">
+                {[1, 2, 3, 4].map(s => (
+                  <div key={s} className={`flex-1 max-w-6 h-1 rounded-full transition-colors ${
+                    s <= step ? 'bg-[var(--accent)]' : 'bg-[var(--bg-hover)]'
+                  }`} />
+                ))}
+              </div>
+            </div>
           </div>
-          {/* Прогресс */}
-          <div className="flex gap-1">
-            {[1, 2, 3, 4].map(s => (
-              <div key={s} className={`w-6 h-1 rounded-full transition-colors ${
-                s <= step ? 'bg-[var(--accent)]' : 'bg-[var(--bg-hover)]'
-              }`} />
-            ))}
-          </div>
+          <EmergencyAction light />
         </div>
       </div>
 

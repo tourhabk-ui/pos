@@ -113,3 +113,32 @@ describe('экран после включения контроля', () => {
     expect(screen.getByRole('button', { name: /Включить контроль/ })).toBeTruthy();
   });
 });
+
+describe('SOS на /register (слово владельца 28.12)', () => {
+  const sos = () => screen.getAllByRole('link', { name: 'SOS · 112 — экстренная помощь' });
+
+  it('одна кнопка на каждом шаге формы и на экране после отправки', async () => {
+    m.submit.mockResolvedValue({ ok: true, registrationId: ID, sheet: null });
+    window.history.replaceState({}, '', '/register');
+    const { unmount } = render(<RegisterRoutePage />);
+    expect(sos()).toHaveLength(1);
+    expect(sos()[0]!.getAttribute('href')).toBe('/sos');
+    unmount();
+
+    window.history.replaceState({}, '', `${registerFormHref('Авачинский перевал')}&start=2027-07-19&end=2027-07-20`);
+    const submit = await fillForm();
+    expect(screen.getByText('Шаг 4 из 4')).toBeTruthy();
+    expect(sos()).toHaveLength(1);
+    fireEvent.click(submit);
+    await waitFor(() => expect(screen.getByText('Контроль возвращения включён')).toBeTruthy());
+    expect(sos()).toHaveLength(1);
+    expect(sos()[0]!.getAttribute('href')).toBe('/sos');
+  });
+
+  it('без сети ведёт на /emergency, а не на страницу, которую не загрузить', () => {
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    render(<RegisterRoutePage />);
+    fireEvent.click(sos()[0]!);
+    expect(m.push).toHaveBeenCalledWith('/emergency');
+  });
+});
