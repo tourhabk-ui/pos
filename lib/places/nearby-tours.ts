@@ -13,6 +13,11 @@
  * стояли летние туры. Расстояние решает при равенстве, за ним — жребий дня; порядок
  * назван под блоком (NEARBY_TOURS_ORDER_NOTE).
  *
+ * Два уточнения (слово владельца 28.12, #4738). До бухты или залива километров
+ * нет: в базе одна точка посреди воды, и над самым берегом выходило «9 км».
+ * Многодневный тур не идёт «к месту рядом», если оно лишь остановка его
+ * программы; главное место тура — другое дело.
+ *
  * Отказ базы — `failed` и причина в лог: «туров рядом нет» при сбое не
  * говорится (§4.0). Только сервер.
  */
@@ -38,8 +43,8 @@ export interface NearbyPlaceTour {
   offer: PlaceTourOffer;
   /** Место, к которому идёт тур (ближайшее из его мест). */
   placeName: string;
-  /** Километры по прямой, округлённые. */
-  km: number;
+  /** Километры по прямой, округлённые; null — место занимает акваторию, мерить не до чего. */
+  km: number | null;
 }
 
 export type NearbyToursResult = { state: 'ok'; tours: NearbyPlaceTour[] } | { state: 'failed' };
@@ -56,9 +61,9 @@ export const NEARBY_TOURS_SQL = `
          p.is_public AS partner_public, p.is_verified AS partner_verified,
          ${nearestFreeDateSql('ot')} AS nearest_free_date, ${anyDayOpenSql('ot')} AS any_day_open,
          ${keepsScheduleSql('ot.id')} AS keeps_schedule,
-         link.link_kind, np.name AS place_name, np.km::float AS km
+         link.link_kind, np.name AS place_name, np.km::float AS km, np.is_water AS place_is_water
     FROM (
-      SELECT pl.id, pl.name,
+      SELECT pl.id, pl.name, COALESCE(pl.location_type = 'bay', FALSE) AS is_water,
              6371 * acos(LEAST(1.0,
                cos(radians($1::float)) * cos(radians(pl.lat::float)) * cos(radians(pl.lng::float) - radians($2::float))
                + sin(radians($1::float)) * sin(radians(pl.lat::float)))) AS km
@@ -72,7 +77,10 @@ export const NEARBY_TOURS_SQL = `
     JOIN operator_tours ot ON ot.id = link.tour_id
     JOIN partners p ON p.id = ot.operator_id
    WHERE np.km <= ${NEARBY_TOURS_KM}
-     AND link.link_kind IN ('main_place', 'waypoint')
+     AND (link.link_kind = 'main_place' OR (link.link_kind = 'waypoint'
+          AND COALESCE(ot.duration_type, '') <> 'multi_day' AND COALESCE(ot.multi_day_count, 1) <= 1
+          -- Дни бывают записаны только часами: больше суток — больше дня (tourDurationDays).
+          AND COALESCE(ot.duration_hours, 0) <= 24))
      AND ${publicTourSql('ot')}
      AND ${operatorShownInTourBlocksSql('p')}
    ORDER BY ot.id, np.km, np.id`;
@@ -83,13 +91,14 @@ function compareNearby(a: NearbyPlaceTour, b: NearbyPlaceTour): number {
   if (tier !== 0) return tier;
   const [da, db] = [a.offer.nearestFreeDate ?? '', b.offer.nearestFreeDate ?? ''];
   if (da !== db) return da < db ? -1 : 1;
-  return a.km - b.km;
+  // Расстояние не названо — после тех, у кого оно есть: «ближе» о нём не сказать.
+  return (a.km ?? Infinity) === (b.km ?? Infinity) ? 0 : (a.km ?? Infinity) - (b.km ?? Infinity);
 }
 
 export async function loadNearbyPlaceTours(place: { arkId: string; lat: number; lng: number }): Promise<NearbyToursResult> {
   try {
     const { rows } = await pool.query<Record<string, unknown>>(NEARBY_TOURS_SQL, [place.lat, place.lng, place.arkId]);
-    const byId = new Map(rows.map((r) => [String(r.id), { placeName: String(r.place_name), km: Math.round(Number(r.km)) }]));
+    const byId = new Map(rows.map((r) => [String(r.id), { placeName: String(r.place_name), km: r.place_is_water === true ? null : Math.round(Number(r.km)) }]));
     const tours = orderOffers(rows.map(toPlaceTourOffer))
       .map((offer) => ({ offer, ...byId.get(offer.id)! }))
       .sort(compareNearby)
