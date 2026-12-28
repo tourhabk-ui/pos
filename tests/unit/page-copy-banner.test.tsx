@@ -81,6 +81,7 @@ describe('полоса о копии', () => {
     const view = await show();
     const shift = () => document.documentElement.style.getPropertyValue('--offline-bar-shift');
     expect(shift()).toContain('42px');
+    expect(document.documentElement.style.getPropertyValue('--offline-bar-h'), 'высота для кабинетов: вырез не вычтен').toBe('42px');
     view.unmount();
     expect(shift()).toBe('');
   });

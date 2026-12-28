@@ -84,7 +84,7 @@ export function HubLayout({ children, sidebarItems, sidebarTitle, requiredRole, 
   return (
     <div className="flex flex-col min-h-screen">
       {/* Header */}
-      <header className="sticky top-[var(--offline-bar-shift,0px)] z-40 bg-[var(--bg-card)] border-b border-[var(--border)]">
+      <header className="sticky top-[var(--offline-bar-h,0px)] z-40 bg-[var(--bg-card)] border-b border-[var(--border)]">
         <div className="max-w-full px-4 py-3 flex items-center justify-between">
           <Link href="/" style={{ textDecoration: 'none', display: 'flex', alignItems: 'center' }}>
             <Logo size={28} />

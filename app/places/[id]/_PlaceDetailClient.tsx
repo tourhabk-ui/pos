@@ -143,7 +143,7 @@ function Block({ title, id, testId, children }: { title: string; id: string; tes
     <section
       id={id}
       data-place-block={testId}
-      className="mx-4 mt-3 rounded-xl border border-[var(--border)] bg-[var(--bg-card)] p-3.5 sm:p-5 scroll-mt-[calc(var(--header-h)+8px)]"
+      className="mx-4 mt-3 rounded-xl border border-[var(--border)] bg-[var(--bg-card)] p-3.5 sm:p-5 scroll-mt-[calc(var(--header-bottom)+8px)]"
     >
       <h2 className="mb-2 text-[17px] sm:text-xl font-bold leading-snug text-[var(--text-primary)]">{title}</h2>
       <div className="space-y-3">{children}</div>
@@ -895,7 +895,7 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
         <PlaceColumnTail>
         {/* ═══ 5. ВОПРОСЫ И ОТВЕТЫ ═══ Нативный <details> в SSR HTML, один FAQPage. */}
         {faqItems.length > 0 && (
-          <div id={PLACE_FAQ_ANCHOR} data-place-block="faq" className="mx-4 mt-3 scroll-mt-[calc(var(--header-h)+8px)]">
+          <div id={PLACE_FAQ_ANCHOR} data-place-block="faq" className="mx-4 mt-3 scroll-mt-[calc(var(--header-bottom)+8px)]">
             <FaqSection
               items={faqItems}
               collapsible

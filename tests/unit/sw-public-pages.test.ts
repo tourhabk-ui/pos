@@ -46,6 +46,12 @@ function loadWorker(world: World) {
     keys: async () => [...stored.keys()].map((url) => ({ url })),
     delete: async (k: Key) => stored.delete(keyUrl(k)),
   };
+  const siteImages = new Map<string, Response>();
+  const imageCache = {
+    put: async (k: Key, res: Response) => { siteImages.delete(keyUrl(k)); siteImages.set(keyUrl(k), res); },
+    keys: async () => [...siteImages.keys()].map((url) => ({ url })),
+    delete: async (k: Key) => siteImages.delete(keyUrl(k)),
+  };
   const context = vm.createContext({
     self: {
       addEventListener: (type: string, fn: (event: unknown) => void) => {
@@ -55,7 +61,11 @@ function loadWorker(world: World) {
       navigator: world.onLine === undefined ? undefined : { onLine: world.onLine, connection: { saveData: world.saveData ?? false } },
       clients: { matchAll: async () => [] },
     },
-    caches: { match: cache.match, open: async () => cache, keys: async () => [], delete: async () => true },
+    caches: {
+      match: async (k: Key) => (await cache.match(k)) ?? siteImages.get(keyUrl(k))?.clone(),
+      open: async (name: string) => (name.startsWith('kh-site-images') ? imageCache : cache),
+      keys: async () => [], delete: async () => true,
+    },
     fetch: async (k: Key) => {
       const path = keyUrl(k).slice(ORIGIN.length);
       fetched.push(path);
@@ -88,7 +98,7 @@ function loadWorker(world: World) {
     return { state, waits };
   };
   return {
-    stored, fetched, settle, passTime,
+    stored, siteImages, fetched, settle, passTime,
     has: (path: string) => stored.has(abs(path)),
     /** Переход документом. */
     open: async (path: string, clientId?: string) => {
@@ -248,6 +258,22 @@ it('снимок и значок с сохранённой страницы ви
   expect(await body(await worker.image('/images/activities/fishing.webp'))).toBe('webp');
   expect(await body(await worker.image('/images/brand/bear-64.webp'))).toBe('медведь');
   expect((await worker.image('/images/ne-videl.webp')).value).toBeUndefined();
+});
+
+it('снимков сайта не больше восьмидесяти, и снимки мест они не вытесняют', async () => {
+  const worker = loadWorker({ net: () => new Response('webp'), onLine: true });
+  for (let i = 0; i < 82; i++) await worker.image(`/images/tours/t-${i}.webp`);
+  expect(worker.siteImages.size).toBe(80);
+  expect(worker.siteImages.has(abs('/images/tours/t-0.webp'))).toBe(false);
+  expect(worker.stored.size, 'снимок сайта лёг в чужой кэш').toBe(0);
+});
+
+it('перебор фильтров памяти не занимает: адрес с параметрами не сохраняется', async () => {
+  const worker = loadWorker({ net: () => html('страница'), onLine: true });
+  await worker.open('/catalog?activity=fishing');
+  await worker.softNavigate('/routes?difficulty=easy');
+  await worker.softNavigate('/catalog?q=a');
+  expect([...worker.stored.keys()]).toEqual([]);
 });
 
 describe('запрос оборвался', () => {

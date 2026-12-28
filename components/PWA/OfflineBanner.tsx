@@ -34,7 +34,9 @@ import { WifiOff } from 'lucide-react';
 import { useSwRegistration } from '@/lib/offline/sw-status';
 import { askPageCopy, pageCopyText, type PageCopy } from '@/lib/offline/page-copy';
 
-/** Насколько полоса сдвигает шапку; без полосы переменной нет. */
+/** Высота полосы — шапкам, которые вырез экрана не учитывают (кабинеты); без полосы переменной нет. */
+const BAR_HEIGHT = '--offline-bar-h';
+/** Она же за вычетом выреза — шапке сайта: вырез уже в её отступе. */
 const BAR_SHIFT = '--offline-bar-shift';
 
 export function OfflineBanner() {
@@ -68,18 +70,20 @@ export function OfflineBanner() {
   const text = pageCopyText(offline, copy && copy.path === pathname ? copy.value : null, pathname);
 
   // Шапки сайта прибиты к верху экрана — туда же, куда полоса. Высота полосы
-  // отдаётся им переменной, иначе она закрывает кнопку SOS. Вырез экрана шапка
-  // учитывает сама, поэтому из сдвига он вычтен.
+  // отдаётся им переменной, иначе она закрывает кнопку SOS.
   const bar = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = bar.current;
     if (!el) return;
     const root = document.documentElement;
-    const write = () => root.style.setProperty(BAR_SHIFT, `calc(${el.offsetHeight}px - env(safe-area-inset-top, 0px))`);
+    const write = () => {
+      root.style.setProperty(BAR_HEIGHT, `${el.offsetHeight}px`);
+      root.style.setProperty(BAR_SHIFT, `calc(${el.offsetHeight}px - env(safe-area-inset-top, 0px))`);
+    };
     write();
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(write);
     observer?.observe(el);
-    return () => { observer?.disconnect(); root.style.removeProperty(BAR_SHIFT); };
+    return () => { observer?.disconnect(); root.style.removeProperty(BAR_HEIGHT); root.style.removeProperty(BAR_SHIFT); };
   }, [text]);
 
   if (!text) return null;

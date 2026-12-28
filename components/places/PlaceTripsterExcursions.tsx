@@ -64,7 +64,7 @@ export default function PlaceTripsterExcursions({ data }: { data: PlaceTripsterB
       id="place-tripster"
       data-place-block="tripster"
       aria-label="Экскурсии на Tripster, реклама"
-      className="mx-4 mt-3 overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--bg-card)] scroll-mt-[calc(var(--header-h)+8px)]"
+      className="mx-4 mt-3 overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--bg-card)] scroll-mt-[calc(var(--header-bottom)+8px)]"
     >
       <details className="group/tripster">
         <summary className="flex min-h-[48px] cursor-pointer list-none items-center justify-between gap-2 px-4 py-2.5 [&::-webkit-details-marker]:hidden">

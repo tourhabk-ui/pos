@@ -635,11 +635,39 @@ const PHOTO_META_KEY = '/__kh-photo-meta';
 
 function isPhotoRequest(request, url) {
   if (url.origin !== self.location.origin) return false;
-  // Снимки из папки сайта (28.12): без них сохранённый каталог открывался с
-  // пустыми рамками, а вкладка Кузьмича — без медведя.
-  if (url.pathname.startsWith('/images/')) return request.destination === 'image';
   if (!url.pathname.startsWith('/api/images/')) return false;
   return request.destination === 'image' || /\.(?:jpe?g|png|webp)$/i.test(url.pathname);
+}
+
+// Снимки из папки сайта, /images/* (28.12): без них сохранённый каталог
+// открывался с пустыми рамками. Свой кэш и свой потолок: в общем они вытеснили
+// бы снимки мест, ради которых тот заведён. Сеть первой — файл под тем же
+// именем могли заменить; без сети — копия или значок из прекэша.
+const SITE_IMAGE_CACHE_NAME = 'kh-site-images-v1';
+const MAX_SITE_IMAGES = 80;
+
+function isSiteImageRequest(request, url) {
+  return url.origin === self.location.origin && url.pathname.startsWith('/images/') && request.destination === 'image';
+}
+
+async function handleSiteImage(request, event) {
+  try {
+    const response = await fetch(request);
+    if (response.ok) {
+      const copy = response.clone();
+      const store = caches.open(SITE_IMAGE_CACHE_NAME).then(async (cache) => {
+        await cache.put(request, copy);
+        const keys = await cache.keys();
+        await Promise.all(keys.slice(0, Math.max(0, keys.length - MAX_SITE_IMAGES)).map((key) => cache.delete(key)));
+      }).catch((err) => console.error('[SW] снимок сайта не сохранён', err));
+      if (event && typeof event.waitUntil === 'function') event.waitUntil(store);
+    }
+    return response;
+  } catch (err) {
+    const copy = await caches.match(request);
+    if (copy) return copy;
+    throw err;
+  }
 }
 
 let photoMeta = null;
@@ -698,9 +726,6 @@ async function handlePhoto(request, event) {
     return response;
   } catch (err) {
     if (cached) return cached;
-    // Значки нижней навигации лежат в прекэше, а не среди снимков.
-    const shipped = await caches.match(request);
-    if (shipped) return shipped;
     throw err;
   }
 }
@@ -721,7 +746,8 @@ self.addEventListener('activate', (event) => {
             // Файлы прекэша: SOS и «Связи нет» без них не поднимаются.
             && key !== SHELL_CACHE_NAME
             // Снимки открытых карточек: у них свой лимит, выкатка их не стирает.
-            && key !== PHOTO_CACHE_NAME)
+            && key !== PHOTO_CACHE_NAME
+            && key !== SITE_IMAGE_CACHE_NAME)
           .map((key) => caches.delete(key))
       );
     }).then(() => self.clients.claim())
@@ -836,8 +862,13 @@ const PUBLIC_PAGES = [
   '/vulkany-kamchatki-yunesko', '/zelenovskie-ozerki',
 ];
 
+/**
+ * Адрес с параметрами не сохраняется: каждый выбор фильтра занял бы место в
+ * MAX_PUBLIC_PAGES и вытеснил открытые человеком разделы.
+ */
 function isPublicPage(url) {
-  const path = new URL(url).pathname;
+  const { pathname: path, search } = new URL(url);
+  if (search) return false;
   if (PUBLIC_PAGES.includes(path)) return true;
   return PUBLIC_SECTIONS.some((section) => {
     if (path === section) return true;
@@ -1482,6 +1513,12 @@ self.addEventListener('fetch', (event) => {
   // Снимки (/api/images/*) — в свой кэш с лимитом, см. handlePhoto.
   if (isPhotoRequest(request, url)) {
     event.respondWith(handlePhoto(request, event));
+    return;
+  }
+
+  // Снимки из папки сайта — в свой кэш, см. handleSiteImage.
+  if (isSiteImageRequest(request, url)) {
+    event.respondWith(handleSiteImage(request, event));
     return;
   }
 
