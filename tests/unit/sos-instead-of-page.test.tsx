@@ -21,13 +21,23 @@ async function open(hash: string) {
   return render(<SosPage />);
 }
 
+/** Строка под заголовком, которую видит человек: прочие варианты только держат высоту. */
+function subtitle(container: HTMLElement): string {
+  const lines = [...container.querySelectorAll<HTMLElement>('main header p')];
+  expect(lines.length, 'высоту держат все варианты').toBe(3);
+  const seen = lines.filter((p) => p.style.visibility !== 'hidden');
+  expect(seen.length).toBe(1);
+  expect(lines.filter((p) => p.getAttribute('aria-hidden') === 'true').length).toBe(2);
+  return seen[0].textContent ?? '';
+}
+
 afterEach(() => { cleanup(); net(true); window.history.replaceState(null, '', '/'); });
 
 describe('экран SOS вместо непришедшей страницы', () => {
   it('говорит, почему открылся, и даёт вернуться; звонок 112 — раньше кнопки', async () => {
     net(false);
     const { container } = await open('#from=%2Froutes%2Fsopka%3Ftab%3D1');
-    expect(screen.getByText(/Нет интернета, страница не открылась/)).toBeTruthy();
+    expect(subtitle(container)).toMatch(/^Нет интернета, страница не открылась/);
     const again = screen.getByRole('link', { name: 'Открыть страницу снова' });
     expect(again.getAttribute('href')).toBe('/routes/sopka?tab=1');
     const call = container.querySelector('a[href="tel:112"]')!;
@@ -36,17 +46,17 @@ describe('экран SOS вместо непришедшей страницы', 
 
   it('сеть вернулась — экран говорит об этом, но сам никуда не уходит', async () => {
     net(false);
-    await open('#from=%2Fprofile');
+    const { container } = await open('#from=%2Fprofile');
     act(() => { net(true); window.dispatchEvent(new Event('online')); });
-    expect(screen.getByText(/Интернет появился/)).toBeTruthy();
+    expect(subtitle(container)).toMatch(/^Интернет появился/);
     expect(window.location.pathname).toBe('/sos');
   });
 
   it('SOS открыли сами — ни строки, ни кнопки', async () => {
     net(false);
-    await open('');
+    const { container } = await open('');
     expect(screen.queryByText('Открыть страницу снова')).toBeNull();
-    expect(screen.getByText('Звонок, SMS и координаты работают без интернета')).toBeTruthy();
+    expect(subtitle(container)).toBe('Звонок, SMS и координаты работают без интернета');
   });
 
   it('ведёт только на страницу Ведара и не на сам SOS', () => {

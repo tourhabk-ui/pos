@@ -53,6 +53,13 @@ const ONLINE_LINK: React.CSSProperties = {
   textAlign: 'center',
 };
 
+/** Строка под заголовком: экран открыли сами, вместо страницы без сети, и сеть вернулась. */
+const SUBTITLE = {
+  own: 'Звонок, SMS и координаты работают без интернета',
+  noNetwork: 'Нет интернета, страница не открылась. Звонок, SMS и координаты работают без него.',
+  networkBack: 'Интернет появился, страницу можно открыть снова.',
+} as const;
+
 type SendStatus = 'idle' | 'locating' | 'sending' | 'sent' | 'queued' | 'error';
 
 // Единый источник номеров — работает офлайн, без зависимостей (см. lib/safety/emergency-numbers.ts).
@@ -401,6 +408,7 @@ export default function SosPage() {
     }
   };
 
+  const subtitle = !missedPage ? SUBTITLE.own : isOnline ? SUBTITLE.networkBack : SUBTITLE.noNetwork;
   const sendBusy = sendStatus === 'sending' || sendStatus === 'locating';
   const sendLocked = sendBusy || sendStatus === 'sent' || sendStatus === 'queued';
   // Цвет текста на яркой заливке статуса: --on-danger — контрастная к заливке
@@ -433,12 +441,16 @@ export default function SosPage() {
         <h1 style={{ fontSize: '22px', fontWeight: 700, lineHeight: 1.2, margin: 0, fontFamily: 'var(--font-playfair), Georgia, serif', overflowWrap: 'anywhere' }}>
           Экстренная помощь
         </h1>
-        {/* Место под две строки: текст меняется после загрузки, а кнопка 112 сдвигаться не должна. */}
-        <p style={{ fontSize: '14px', color: 'var(--text-secondary)', margin: '4px 0 0', lineHeight: 1.4, minHeight: '2.8em' }}>
-          {!missedPage ? 'Звонок, SMS и координаты работают без интернета'
-            : isOnline ? 'Интернет появился, страницу можно открыть снова.'
-            : 'Нет интернета, страница не открылась. Звонок, SMS и координаты работают без него.'}
-        </p>
+        {/* Все варианты строки лежат в одной клетке, виден один: высота всегда по
+            самому длинному, и кнопка 112 не сдвигается ни при какой ширине и шрифте. */}
+        <div style={{ display: 'grid', fontSize: '14px', color: 'var(--text-secondary)', margin: '4px 0 0', lineHeight: 1.4 }}>
+          {Object.values(SUBTITLE).map((text) => (
+            <p key={text} aria-hidden={text !== subtitle || undefined}
+              style={{ gridArea: '1 / 1', margin: 0, visibility: text === subtitle ? 'visible' : 'hidden' }}>
+              {text}
+            </p>
+          ))}
+        </div>
       </header>
 
       {/* ПЕРВЫМ — позвонить. Прогулка 10.09 (#1779): tel:112 стоял на
