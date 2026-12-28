@@ -389,11 +389,13 @@ withPg('модель не пишет тексты мест (слово влад�
       expect(await state()).toEqual([p, t]);
     });
 
-    it('1609: тексты ни о чём уходят в архив, переписанный текст и правка владельца остаются', async () => {
+    it('1609: тексты ни о чём и два против паспорта уходят в архив, переписанный текст и правка владельца остаются', async () => {
       const EMPTY = {
         'bystrinskie-termalnye-istochniki-47-j-km-marshrut': 'Запись о Быстринских термальных источниках (47-й км) содержит минимум: тип — треккинговый маршрут.',
         'kamchatskij-kamen-marshrut': 'Название «Камчатский камень» может относиться к скальному утёсу, одинокому гребню.',
         'tri-mysa-i-sekretnyj-plyazh': 'Местность у мысов и пляжа на Камчатке представляет собой переходную зону.',
+        'visitkamchatka-5-stroyka': 'Маршрут "5 стройка–Центральный" проходит по исторической части Петропавловска-Камчатского, вдоль берега.',
+        'visitkamchatka-avachin-centre': 'Авачинский–Центральный — это классический маршрут для восхождения на один из самых доступных вулканов.',
       };
       const ids: string[] = [];
       for (const [slug, text] of Object.entries(EMPTY)) ids.push(await route(slug, slug, text));
@@ -418,6 +420,7 @@ withPg('модель не пишет тексты мест (слово влад�
         expect(after[slug].withdrawn, slug).toContain(text);
         expect(after[slug].reason, slug).toMatch(/миграция 1609$/);
       }
+      expect(after['visitkamchatka-5-stroyka'].reason).toMatch(/паспортом: там 41 км/);
       expect(after['tri-mysa-i-sekretnyj-plyazh'].withdrawn).toMatch(/^Старый архив\./);
       expect(after['puteshestvie-na-kamchatku']).toMatchObject({ description: 'Текст, который написал человек.', withdrawn: null });
       expect(after['zdes-nachinaetsya-rossiya-marshrut'].description).toMatch(/^Треккинговый выход/);
