@@ -54,6 +54,11 @@ export default function ReturnClient() {
       .finally(() => setLoading(false));
   }, [registrationId]);
 
+  // Экран после отметки — с начала: он сохранял прокрутку формы, и заголовок уходил за край.
+  useEffect(() => {
+    if (result) window.scrollTo({ top: 0, behavior: 'instant' });
+  }, [result]);
+
   const handleReturn = async () => {
     if (!registrationId) return;
     setSubmitting(true);
