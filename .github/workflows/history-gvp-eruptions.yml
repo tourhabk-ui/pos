@@ -1,0 +1,108 @@
+name: История мест — хроника извержений ГВП в очередь проверки
+
+# POST /api/cron/history-gvp-eruptions (#4780, выбор владельца 28.12 «Хроника
+# извержений»): прод берёт у Global Volcanism Program извержения вулканов из
+# подтверждённых пар (lib/geo/gvp-confirmed-pairs.ts) и кладёт выписки в
+# place_history_attestations (1611) со статусом «ждёт проверки». На сайт они
+# не попадают: решает человек на /hub/admin/history. Рассмотренное человеком
+# повторный прогон не трогает.
+#
+# Сервер ГВП из контейнера разработки закрыт, поэтому ходит прод, а раннер
+# только зовёт его и печатает итог (тот же приём, что places-gvp-crosscheck).
+#
+# Запуск: workflow_dispatch (кнопка) или push в main, меняющий
+# .github/triggers/history-gvp-eruptions.json.
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'true — только посчитать, false — записать в очередь'
+        required: false
+        default: 'true'
+        type: choice
+        options: ['true', 'false']
+  push:
+    branches: [main]
+    paths:
+      - '.github/triggers/history-gvp-eruptions.json'
+
+permissions:
+  contents: read
+  deployments: read   # запись выката для scripts/wait-for-deploy.sh
+
+concurrency:
+  group: history-gvp-eruptions
+  cancel-in-progress: false
+
+jobs:
+  eruptions:
+    runs-on: ubuntu-latest
+    # Ожидание своей сборки — до 70 мин (scripts/wait-for-deploy.sh); потолок строго больше.
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Параметры — из ввода или из маркера
+        env:
+          IN_DRY: ${{ inputs.dry_run || '' }}
+        run: |
+          set -u
+          python3 - <<'PY'
+          import json, os
+          with open('.github/triggers/history-gvp-eruptions.json') as f:
+              marker = json.load(f)
+          dry = os.environ.get('IN_DRY') or ('false' if marker.get('dry_run') is False else 'true')
+          with open(os.environ['GITHUB_ENV'], 'a') as env:
+              env.write(f'DRY_RUN={dry}\n')
+          print(f'dry_run={dry}')
+          PY
+
+      # Маркер едет в main тем же пушем, что и роут; без своей сборки на проде
+      # роута ещё нет (tests/unit/marker-waits-for-deploy.test.ts).
+      - name: Wait for fresh deploy
+        if: github.event_name == 'push'
+        env:
+          BASE: https://vedarai.ru
+          WANT_SHA: ${{ github.sha }}
+          GH_TOKEN: ${{ github.token }}
+          NEED_AFTER: ${{ github.event.head_commit.timestamp }}
+          REQUIRE_FRESH: '1'
+        run: bash scripts/wait-for-deploy.sh
+
+      - name: Хроника извержений
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          set -u
+          if [ -z "$CRON_SECRET" ]; then
+            echo "::error::CRON_SECRET не задан — прод не вызван"
+            exit 1
+          fi
+          URL="https://vedarai.ru/api/cron/history-gvp-eruptions?dry_run=${DRY_RUN}"
+          CODE=$(curl -s -o /tmp/resp.json -w '%{http_code}' --max-time 150 -X POST \
+            -H "Authorization: Bearer ${CRON_SECRET}" "$URL") || CODE=000
+          echo "HTTP $CODE"
+          python3 - <<'PY'
+          import json
+          try:
+              d = json.load(open('/tmp/resp.json'))
+          except Exception as e:
+              print('ответ не JSON:', e)
+              print(open('/tmp/resp.json', errors='replace').read()[:800])
+              raise SystemExit(1)
+          keys = ('success', 'probe', 'dryRun', 'error', 'volcanoesAsked', 'features', 'unparsed',
+                  'confirmedRows', 'uncertainSkipped', 'foreignSkipped', 'byStatus',
+                  'inserted', 'updatedPending', 'unchanged')
+          print(json.dumps({k: d.get(k) for k in keys}, ensure_ascii=False, indent=1))
+          print('без извержений:', json.dumps(d.get('volcanoesWithoutEruptions'), ensure_ascii=False))
+          print('изменены после проверки:', json.dumps(d.get('changedAfterReview'), ensure_ascii=False))
+          PY
+          {
+            echo "## history-gvp-eruptions — dry_run=$DRY_RUN, HTTP $CODE"
+            echo
+            echo '```json'
+            python3 -m json.tool /tmp/resp.json | head -c 30000
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          [ "$CODE" = "200" ] || { echo "::error::прод ответил HTTP $CODE"; exit 1; }

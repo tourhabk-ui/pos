@@ -206,6 +206,8 @@ export const CRON_CAPABILITIES: Record<string, readonly Capability[]> = {
   // в общий tgSend, адреса в роуте больше нет; telegram остаётся по вызову tgSend.
   'health': ['db_read', 'db_write', 'net_out', 'telegram', 'ai', 'money'],
   'hidden-tracks-census': ['db_read'],
+  // #4780: хроника извержений ГВП — запрос к WFS ГВП (net_out), выписки в очередь проверки (db_write).
+  'history-gvp-eruptions': ['db_read', 'db_write', 'net_out'],
   'images-generated': ['db_read', 'db_write'],
   // Перепись перевезённого: только чтение базы. Ни записи, ни сети — снимки
   // она не трогает и в хранилище не ходит, ключи берёт из таблицы (19.09).

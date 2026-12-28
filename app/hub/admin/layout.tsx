@@ -56,6 +56,8 @@ const SIDEBAR_ITEMS = [
   { href: '/hub/admin/content/partners', label: 'Партнёры', icon: Briefcase, section: 'Контент' },
   { href: '/hub/admin/guide-certifications', label: 'Сертификаты гидов', icon: Award, section: 'Контент' },
   { href: '/hub/admin/enrich-places', label: 'Обогащение мест', icon: Sprout, section: 'Контент' },
+  // Выписки из старых источников о местах: на сайт — только после одобрения здесь (1611, #4778).
+  { href: '/hub/admin/history', label: 'История мест', icon: Newspaper, section: 'Контент' },
   { href: '/hub/admin/places-photos', label: 'Редактор мест', icon: ImageIcon, section: 'Контент' },
   // Очередь снятых в поле треков (15.09). До неё посмотреть свою запись было
   // неоткуда: единственный вход — крон с секретом. Та же болезнь, что лечил
