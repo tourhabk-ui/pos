@@ -41,6 +41,7 @@ const MIGRATION_1613 = readFileSync(join(process.cwd(), 'migrations/1613_route_s
 const MIGRATION_1614 = readFileSync(join(process.cwd(), 'migrations/1614_viluchinsky_ascent_hard.sql'), 'utf-8');
 const MIGRATION_1615 = readFileSync(join(process.cwd(), 'migrations/1615_sopka_pionerskaya_esso.sql'), 'utf-8');
 const MIGRATION_1616 = readFileSync(join(process.cwd(), 'migrations/1616_esso_two_routes_zone.sql'), 'utf-8');
+const MIGRATION_1617 = readFileSync(join(process.cwd(), 'migrations/1617_cheremshanka_one_card.sql'), 'utf-8');
 
 withPg('модель не пишет тексты мест (слово владельца 22.10)', () => {
   let pool: import('pg').Pool;
@@ -582,6 +583,62 @@ withPg('модель не пишет тексты мест (слово влад�
       await pool.query(`UPDATE kamchatka_routes SET zone = 'avachinsky' WHERE slug = 'visitkamchatka-tupikin'`);
       await pool.query(MIGRATION_1616);
       expect(await zones()).toEqual({ 'visitkamchatka-cheremshanka': 'western', 'visitkamchatka-tupikin': 'western', 'sosed-1616': 'avachinsky' });
+    });
+
+    it('1617: «Ручей Черемшанка» — одна карточка: двойник слит, туры и места переехали, записанное не перебито', async () => {
+      const KEEP = 'visitkamchatka-cheremshanka';
+      const TWIN = 'eko-tropa-cheremshanka';
+      const near = await place('Место у обеих', null);
+      const only = await place('Место двойника', null);
+      const placeId = async (ark: string) => (await pool.query<{ id: string }>('SELECT id FROM places WHERE ark_id::text = $1', [ark])).rows[0].id;
+      const [nearId, onlyId] = [await placeId(near), await placeId(only)];
+      const partner = (await pool.query<{ id: string }>(
+        `INSERT INTO partners (name, category, contact) VALUES ('Компания 1617', 'operator', '{}'::jsonb) RETURNING id::text`)).rows[0].id;
+      const put = async (park: string | null, gain: number | null) => {
+        await pool.query('DELETE FROM operator_tours WHERE operator_id::text = $1', [partner]);
+        await pool.query('DELETE FROM kamchatka_routes WHERE slug = ANY($1::text[])', [[KEEP, TWIN]]);
+        await route(KEEP, 'Ручей Черемшанка', 'По паспорту.');
+        await route(TWIN, 'Эко-тропа Черемшанка', 'Без источника.');
+        await pool.query(
+          `UPDATE kamchatka_routes SET park_name = $2, elevation_gain_m = $3, lat = NULL, lng = NULL, geometry = $4::jsonb WHERE slug = $1`,
+          [KEEP, park, gain, JSON.stringify({ type: 'LineString', source: 'gpx', coordinates: [[158.717, 55.9245, 500], [158.757, 55.902, 850]] })]);
+        await pool.query(`UPDATE kamchatka_routes SET elevation_gain_m = 15 WHERE slug = $1`, [TWIN]);
+        for (const [slug, id, position, kind] of [[KEEP, nearId, 0, 'nearby'], [TWIN, nearId, 0, 'waypoint'], [TWIN, onlyId, 1, 'waypoint']]) {
+          await pool.query(
+            `INSERT INTO route_waypoints (route_id, place_id, position, link_kind)
+             SELECT id, $2::text, $3::int, $4::text FROM kamchatka_routes WHERE slug = $1`, [slug, id, position, kind]);
+        }
+        await pool.query(
+          `INSERT INTO operator_tours (operator_id, title, base_price, route_id)
+           SELECT $1::uuid, 'Тур по тропе', 5000, id FROM kamchatka_routes WHERE slug = $2`, [partner, TWIN]);
+      };
+      const state = async () => (await pool.query(
+        `SELECT k.park_name, k.elevation_gain_m::int AS gain, k.lat::float8 AS lat, k.lng::float8 AS lng, k.description, k.is_visible, k.updated_at,
+                h.is_visible AS twin_visible, h.merged_into_id::text = k.id::text AS merged, h.merged_at,
+                (SELECT json_agg(json_build_array(rw.place_id, rw.link_kind) ORDER BY rw.position)
+                   FROM route_waypoints rw WHERE rw.route_id::text = k.id::text) AS places,
+                (SELECT count(*)::int FROM operator_tours t WHERE t.route_id::text = k.id::text) AS tours
+           FROM kamchatka_routes k JOIN kamchatka_routes h ON h.slug = $2 WHERE k.slug = $1`, [KEEP, TWIN])).rows[0];
+      const { resolveMergedRoute } = await import('@/lib/routes/resolve-route-ref');
+
+      await put('Природный парк «Вулканы Камчатки»', null);
+      await pool.query(MIGRATION_1617);
+      const after = await state();
+      expect(after).toMatchObject({
+        park_name: 'Природный парк «Быстринский»', gain: 350, lat: 55.9245, lng: 158.717, description: 'По паспорту.',
+        is_visible: true, twin_visible: false, merged: true, tours: 1,
+        places: [[nearId, 'nearby'], [onlyId, 'waypoint']],
+      });
+      expect(await resolveMergedRoute(TWIN)).toBe(KEEP);
+      await pool.query(MIGRATION_1617);
+      expect(await state()).toEqual(after);
+
+      // Парк и набор записал человек — остаются. Оставшаяся скрыта — двойник
+      // не сливается: иначе с сайта ушли бы обе.
+      await put('Ключевской', 400);
+      await pool.query('UPDATE kamchatka_routes SET is_visible = FALSE WHERE slug = $1', [KEEP]);
+      await pool.query(MIGRATION_1617);
+      expect(await state()).toMatchObject({ park_name: 'Ключевской', gain: 400, twin_visible: true, merged: null, tours: 0 });
     });
   });
 });
