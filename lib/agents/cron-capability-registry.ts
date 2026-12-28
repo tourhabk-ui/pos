@@ -389,6 +389,7 @@ export const CRON_CAPABILITIES: Record<string, readonly Capability[]> = {
   'route-popularity': ['db_read'],
   'route-sanity-census': ['db_read'],
   'route-slug-census': ['db_read'],
+  'route-text-source-census': ['db_read'],
   'route-title-census': ['db_read'],
   // Маршруты, названные по вулкану, и путь запрета к ним — только счёт (#4087).
   'route-volcano-census': ['db_read'],
