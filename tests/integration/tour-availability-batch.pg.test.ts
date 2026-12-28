@@ -172,6 +172,17 @@ withPg('даты тура одним выражением (P3-14)', () => {
     const { DELETE } = await import('@/app/api/operator/calendar/block/route');
     expect((await DELETE(call('DELETE', { tourId: Number(tourId), startDate: '2029-05-10', endDate: '2029-05-11' }))).status).toBe(200);
     expect([await door('2029-05-10'), await door('2029-05-11')]).toEqual(['cabinet', null]);
+
+    // Снятая дата: снятие блокировки её не возвращает и двери не ставит, сохранение даты — возвращает.
+    await insert('2029-05-12', true);
+    await pool.query(`UPDATE tour_availability SET deleted_at = NOW() WHERE operator_tour_id = $1 AND date = '2029-05-12'`, [tourId]);
+    const none = await DELETE(call('DELETE', { tourId: Number(tourId), startDate: '2029-05-12', endDate: '2029-05-12' }));
+    expect(((await none.json()) as { data: { unblocked: number } }).data.unblocked).toBe(0);
+    expect(await door('2029-05-12')).toBeNull();
+    expect((await save({ date: '2029-05-12', availableSlots: 5 })).status).toBe(200);
+    const back = await pool.query(
+      `SELECT deleted_at, company_opened_via FROM tour_availability WHERE operator_tour_id = $1 AND date = '2029-05-12'`, [tourId]);
+    expect(back.rows).toEqual([{ deleted_at: null, company_opened_via: 'cabinet' }]);
   });
 
   it('мини-приложение: повторный тап открывает закрытый день и записывает дверь', async () => {

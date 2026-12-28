@@ -547,6 +547,11 @@ withPg('общая запись дат тура на настоящем PostgreS
     // Чат закрытую дату не открывает, а новую запись поверх чужой двери не ставит.
     await mod.openTourDates({ ...chat(id, ['2027-07-04'], 9), skipExisting: false });
     expect(await doors()).toMatchObject({ '2027-07-04': 'cabinet' });
+    // Дату сняли, и вернула её другая рука: прежняя дверь о новом открытии не говорит.
+    await pool.query(`UPDATE tour_availability SET deleted_at = NOW() WHERE operator_tour_id = $1 AND date = '2027-07-04'`, [id]);
+    await mod.openTourDates(chat(id, ['2027-07-04'], 9));
+    expect(await row(id, '2027-07-04')).toMatchObject({ deleted: false, slots: 9 });
+    expect(await doors()).toMatchObject({ '2027-07-04': null });
     await expect(pool.query(`UPDATE tour_availability SET company_opened_via = 'admin' WHERE operator_tour_id = $1`, [id])).rejects.toMatchObject({ code: '23514' });
   });
 

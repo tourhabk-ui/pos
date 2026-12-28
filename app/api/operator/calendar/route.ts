@@ -158,6 +158,8 @@ export async function POST(request: NextRequest) {
                                     ELSE tour_availability.base_price_override END,
          weather_status      = EXCLUDED.weather_status,
          company_opened_via  = COALESCE(EXCLUDED.company_opened_via, tour_availability.company_opened_via),
+         -- Снятая строка возвращается: ответ «Доступность обновлена» верен, только если дату видно.
+         deleted_at          = NULL,
          updated_at          = NOW()
        RETURNING id::text, operator_tour_id::text AS tour_id, date::text, available_slots, is_cancelled`,
       [

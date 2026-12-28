@@ -144,7 +144,7 @@ export async function DELETE(request: NextRequest) {
                 -- диапазоне, которая и не закрывалась, её словом от этого не становится.
                 company_opened_via = CASE WHEN is_cancelled IS TRUE THEN 'cabinet' ELSE company_opened_via END
           WHERE operator_tour_id = $1 AND date >= $2::date AND date <= $3::date
-            AND available_slots > 0
+            AND available_slots > 0 AND deleted_at IS NULL
          RETURNING 1
        ), removed AS (
          DELETE FROM tour_availability

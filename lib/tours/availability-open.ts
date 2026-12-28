@@ -476,7 +476,8 @@ export async function openTourDatesTx(client: Pick<PoolClient, 'query'>, input: 
          is_cancelled        = FALSE,
          cancellation_reason = NULL,
          deleted_at          = NULL,
-         company_opened_via  = COALESCE($8::text, tour_availability.company_opened_via),
+         company_opened_via  = CASE WHEN tour_availability.deleted_at IS NOT NULL THEN $8::text
+                                    ELSE COALESCE($8::text, tour_availability.company_opened_via) END,
          updated_at          = NOW()
        WHERE NOT ($6::boolean AND tour_availability.deleted_at IS NULL AND tour_availability.is_cancelled IS TRUE)
          AND NOT ($7::boolean AND tour_availability.deleted_at IS NULL AND tour_availability.is_cancelled IS FALSE
