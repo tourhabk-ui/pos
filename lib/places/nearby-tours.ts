@@ -78,7 +78,9 @@ export const NEARBY_TOURS_SQL = `
     JOIN partners p ON p.id = ot.operator_id
    WHERE np.km <= ${NEARBY_TOURS_KM}
      AND (link.link_kind = 'main_place' OR (link.link_kind = 'waypoint'
-          AND COALESCE(ot.duration_type, '') <> 'multi_day' AND COALESCE(ot.multi_day_count, 1) <= 1))
+          AND COALESCE(ot.duration_type, '') <> 'multi_day' AND COALESCE(ot.multi_day_count, 1) <= 1
+          -- Дни бывают записаны только часами: больше суток — больше дня (tourDurationDays).
+          AND COALESCE(ot.duration_hours, 0) <= 24))
      AND ${publicTourSql('ot')}
      AND ${operatorShownInTourBlocksSql('p')}
    ORDER BY ot.id, np.km, np.id`;

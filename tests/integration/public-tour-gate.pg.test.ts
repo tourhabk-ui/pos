@@ -1757,6 +1757,10 @@ withPg('витрина туров: снятый тур не в плане и н�
         expect(await titles()).toEqual(['TP тур tp-both', 'TP тур tp-preset', 'TP тур tp-vis']);
         await multi('tp-preset', 'multi_day', null);
         expect(await titles()).toEqual(['TP тур tp-both', 'TP тур tp-vis']);
+        await multi('tp-preset', null, null);
+        await pool.query('UPDATE operator_tours SET duration_hours = 72 WHERE id = $1', [tour['tp-preset']]);
+        expect(await titles()).toEqual(['TP тур tp-both', 'TP тур tp-vis']);
+        await pool.query('UPDATE operator_tours SET duration_hours = 8 WHERE id = $1', [tour['tp-preset']]);
         await multi('tp-preset', null, 8);
         await multi('tp-vis', 'multi_day', 8);
         expect(await titles()).toEqual(['TP тур tp-both', 'TP тур tp-vis']);
@@ -1764,7 +1768,7 @@ withPg('витрина туров: снятый тур не в плане и н�
         expect((await near(56.2, 161.1)).map((t) => t[2])).toEqual([null, null]);
       } finally {
         await pool.query(`DELETE FROM operator_tour_places WHERE reason = 'сцена'`);
-        await pool.query(`UPDATE operator_tours SET duration_type = NULL, multi_day_count = NULL WHERE id = ANY($1::bigint[])`, [[tour['tp-preset'], tour['tp-vis']]]);
+        await pool.query(`UPDATE operator_tours SET duration_type = NULL, multi_day_count = NULL, duration_hours = 8 WHERE id = ANY($1::bigint[])`, [[tour['tp-preset'], tour['tp-vis']]]);
         await pool.query(`UPDATE places SET location_type = 'volcano' WHERE id = 'tp-place-vis'`);
       }
     });
