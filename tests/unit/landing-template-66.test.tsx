@@ -16,6 +16,8 @@ import { LandingPage } from '@/components/landings/LandingPage';
 import { LandingContent } from '@/components/landings/LandingContent';
 import { LandingHero } from '@/components/landings/LandingMedia';
 import { renderLandingInline } from '@/components/landings/LandingInline';
+import { ArticleMarkdown } from '@/components/articles/ArticleMarkdown';
+import type { Inline } from '@/lib/articles/markdown';
 import { landingBySlug, LANDINGS } from '@/lib/landings/landings';
 import { landingDesign } from '@/lib/landings/design';
 
@@ -57,12 +59,21 @@ describe('боковое оглавление посадочной', () => {
   });
 });
 
-describe('сноски посадочной', () => {
-  it('у ссылки сноски нет min-w-6 / px-1 / mx-0.5, тап-зона — псевдоэлементом', () => {
-    const { container } = render(<p>{renderLandingInline([{ t: 'ref', n: 1 }] as never, 'k')}</p>);
-    const a = container.querySelector('sup a')!;
-    expect(a.textContent).toBe('[1]');
-    expect(a.className).not.toMatch(/\bmin-w-6\b|\bmx-0\.5\b|\bpx-1\b/);
+describe('сноска [n] в статьях и на посадочных', () => {
+  const nodes: Inline[] = [{ t: 'text', v: 'Факт ' }, { t: 'ref', n: 1 }, { t: 'text', v: '.' }];
+  it.each([
+    ['посадочная', () => <p>{renderLandingInline(nodes, 'k')}</p>],
+    ['статья /articles', () => <ArticleMarkdown blocks={[{ t: 'p', c: nodes }]} />],
+  ])('%s: точка вплотную к номеру и не отрывается от него, зона нажатия — псевдоэлементом', (_name, ui) => {
+    const { container } = render(ui());
+    const sup = container.querySelector('sup')!;
+    const a = sup.querySelector('a')!;
+    expect(container.querySelector('p')!.textContent).toBe('Факт [1].');
+    expect(a.getAttribute('href')).toBe('#source-1');
+    // Поля и минимальная ширина рисуют пробел перед точкой: «[1] .» (владелец 28.12).
+    expect(`${sup.className} ${a.className}`).not.toMatch(/(^|\s)-?(min-w|w|p|px|pl|pr|m|mx|ml|mr)-/);
+    // inline-block и inline-flex отдают знак препинания на новую строку.
+    expect(`${sup.className} ${a.className}`).not.toMatch(/(^|\s)(inline-block|inline-flex|block|flex)(\s|$)/);
     expect(a.className).toContain('after:absolute');
     expect(a.className).toMatch(/after:-inset-/);
   });
