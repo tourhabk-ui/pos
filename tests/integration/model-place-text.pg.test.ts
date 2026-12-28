@@ -35,6 +35,7 @@ const TEST_DB = 'model_place_text_test';
 const MIGRATION_1309 = readFileSync(join(process.cwd(), 'migrations/1309_place_model_descriptions_withdrawn.sql'), 'utf-8');
 
 const MIGRATION_1606 = readFileSync(join(process.cwd(), 'migrations/1606_passport_route_descriptions.sql'), 'utf-8');
+const MIGRATION_1609 = readFileSync(join(process.cwd(), 'migrations/1609_empty_route_descriptions_withdrawn.sql'), 'utf-8');
 
 withPg('модель не пишет тексты мест (слово владельца 22.10)', () => {
   let pool: import('pg').Pool;
@@ -386,6 +387,43 @@ withPg('модель не пишет тексты мест (слово влад�
 
       await pool.query(MIGRATION_1606);
       expect(await state()).toEqual([p, t]);
+    });
+
+    it('1609: тексты ни о чём уходят в архив, переписанный текст и правка владельца остаются', async () => {
+      const EMPTY = {
+        'bystrinskie-termalnye-istochniki-47-j-km-marshrut': 'Запись о Быстринских термальных источниках (47-й км) содержит минимум: тип — треккинговый маршрут.',
+        'kamchatskij-kamen-marshrut': 'Название «Камчатский камень» может относиться к скальному утёсу, одинокому гребню.',
+        'tri-mysa-i-sekretnyj-plyazh': 'Местность у мысов и пляжа на Камчатке представляет собой переходную зону.',
+      };
+      const ids: string[] = [];
+      for (const [slug, text] of Object.entries(EMPTY)) ids.push(await route(slug, slug, text));
+      // Человек успел переписать — начало другое.
+      ids.push(await route('puteshestvie-na-kamchatku', 'Путешествие на Камчатку', 'Текст, который написал человек.'));
+      const byOwner = await route('zdes-nachinaetsya-rossiya-marshrut', 'Здесь начинается Россия',
+        'Треккинговый выход под названием «Здесь начинается Россия» обращается к идее рубежа.');
+      ids.push(byOwner);
+      await pool.query(
+        `INSERT INTO description_provenance (entity_id, entity_kind, entity_title, written_by, facts_given, facts_count, chars)
+         VALUES ($1, 'route', 'Здесь начинается Россия', 'owner-decision', '[]'::jsonb, 0, 80)`, [byOwner]);
+      // У одного архив уже занят: прежний снятый текст не теряется.
+      await pool.query(`UPDATE kamchatka_routes SET description_withdrawn = 'Старый архив.' WHERE slug = 'tri-mysa-i-sekretnyj-plyazh'`);
+
+      const state = async () => Object.fromEntries((await pool.query(
+        `SELECT slug, description, description_withdrawn AS withdrawn, description_withdrawn_reason AS reason, description_withdrawn_at AS at
+           FROM kamchatka_routes WHERE id::text = ANY($1)`, [ids])).rows.map((r) => [r.slug, r]));
+      await pool.query(MIGRATION_1609);
+      const after = await state();
+      for (const [slug, text] of Object.entries(EMPTY)) {
+        expect(after[slug].description, slug).toBeNull();
+        expect(after[slug].withdrawn, slug).toContain(text);
+        expect(after[slug].reason, slug).toMatch(/миграция 1609$/);
+      }
+      expect(after['tri-mysa-i-sekretnyj-plyazh'].withdrawn).toMatch(/^Старый архив\./);
+      expect(after['puteshestvie-na-kamchatku']).toMatchObject({ description: 'Текст, который написал человек.', withdrawn: null });
+      expect(after['zdes-nachinaetsya-rossiya-marshrut'].description).toMatch(/^Треккинговый выход/);
+
+      await pool.query(MIGRATION_1609);
+      expect(await state()).toEqual(after);
     });
   });
 });
