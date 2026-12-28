@@ -13,6 +13,7 @@ import TripWatchReturnBox from '@/components/safety/TripWatchReturnBox';
 import MchsConsultPhones from '@/components/safety/MchsConsultPhones';
 import ParkPermitAction from '@/components/safety/ParkPermitAction';
 import { EmergencyAction } from '@/components/shared/EmergencyAction';
+import SosBar from '@/components/shared/SosBar';
 
 interface RouteOption {
   id: string;
@@ -250,14 +251,16 @@ export default function RegisterRoutePage() {
     }
   };
 
+  // Экран после отправки сменяет длинную форму на месте и сохранял её прокрутку:
+  // заголовок и ссылка «Я вернулся» оставались выше края.
+  useEffect(() => {
+    if (submitted) window.scrollTo({ top: 0, behavior: 'instant' });
+  }, [submitted]);
+
   if (submitted) {
     return (
       <div className="min-h-[100dvh] bg-[var(--bg-primary)] text-[var(--text-primary)] flex flex-col">
-        <div className="sticky top-[var(--offline-bar-h,0px)] z-50 bg-[var(--bg-primary)] border-b border-[var(--border)]">
-          <div className="max-w-lg mx-auto px-4 py-2 flex justify-end">
-            <EmergencyAction light />
-          </div>
-        </div>
+        <SosBar />
         <div className="flex-1 flex items-center justify-center p-6">
           <div className="max-w-md w-full text-center">
             <CheckCircle className="w-16 h-16 text-[var(--success)] mx-auto mb-4" />

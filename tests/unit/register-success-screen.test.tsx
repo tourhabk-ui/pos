@@ -114,6 +114,22 @@ describe('экран после включения контроля', () => {
   });
 });
 
+describe('экран после отправки открывается с начала', () => {
+  it('прокрутка сбрасывается при успехе — и только при нём', async () => {
+    const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
+    m.submit.mockResolvedValueOnce({ ok: false, error: 'Контроль возвращения не включён. Отправьте ещё раз.' });
+    const submit = await fillForm();
+    fireEvent.click(submit);
+    await waitFor(() => expect(screen.getByText('Контроль возвращения не включён. Отправьте ещё раз.')).toBeTruthy());
+    expect(scroll).not.toHaveBeenCalled();
+
+    m.submit.mockResolvedValueOnce({ ok: true, registrationId: ID, sheet: null });
+    fireEvent.click(screen.getByRole('button', { name: /Включить контроль/ }));
+    await waitFor(() => expect(screen.getByText('Контроль возвращения включён')).toBeTruthy());
+    expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ top: 0 }));
+  });
+});
+
 describe('SOS на /register (слово владельца 28.12)', () => {
   const sos = () => screen.getAllByRole('link', { name: 'SOS · 112 — экстренная помощь' });
 
