@@ -1,0 +1,65 @@
+{
+  "run": 1,
+  "why": "28.12, слово владельца «1»: описания 14 маршрутов пишутся по официальным паспортам. Распознавание через прод ответило 429, у двух маршрутов ссылка на паспорт отвечает 404 — взят паспорт того же маршрута с сайта парка (миграция 1468).",
+  "images": true,
+  "dpi": 90,
+  "maxPages": 6,
+  "passports": [
+    {
+      "slug": "visitkamchatka-5-stroyka",
+      "url": "https://visitkamchatka.ru/upload/route_passports/5_stroyka.pdf"
+    },
+    {
+      "slug": "visitkamchatka-avachin-centre",
+      "url": "https://visitkamchatka.ru/upload/route_passports/avachin_centre.pdf"
+    },
+    {
+      "slug": "visitkamchatka-calm-waterfall",
+      "url": "https://visitkamchatka.ru/upload/route_passports/calm_waterfall.pdf"
+    },
+    {
+      "slug": "visitkamchatka-tolbachik-around",
+      "url": "https://visitkamchatka.ru/upload/route_passports/tolbachik_around.pdf"
+    },
+    {
+      "slug": "visitkamchatka-tolbachik",
+      "url": "https://visitkamchatka.ru/upload/route_passports/tolbachik.pdf"
+    },
+    {
+      "slug": "visitkamchatka-petropavlovsky-light-house-vertical-cape",
+      "url": "https://visitkamchatka.ru/upload/route_passports/petropavlovsky_light_house_vertical_cape.pdf"
+    },
+    {
+      "slug": "visitkamchatka-sem-liman-geyzers",
+      "url": "https://visitkamchatka.ru/upload/route_passports/sem_liman_geyzers.pdf"
+    },
+    {
+      "slug": "visitkamchatka-sem-gluh-uzon",
+      "url": "https://visitkamchatka.ru/upload/route_passports/sem_gluh_uzon.pdf"
+    },
+    {
+      "slug": "vulkan-gorelyy-3d0e808c",
+      "url": "https://visitkamchatka.ru/upload/route_passports/gorel_volcano_summer.pdf"
+    },
+    {
+      "slug": "visitkamchatka-volcano-dygeren",
+      "url": "https://visitkamchatka.ru/upload/route_passports/volcano_dygeren_winter.pdf"
+    },
+    {
+      "slug": "ozero-sinichkino-marshrut",
+      "url": "https://visitkamchatka.ru/upload/route_passports/lake_sinichkino.pdf"
+    },
+    {
+      "slug": "ozero-tolmacheva",
+      "url": "https://visitkamchatka.ru/upload/route_passports/lake_tolmachevo.pdf"
+    },
+    {
+      "slug": "visitkamchatka-radyg-centre",
+      "url": "https://www.vulcanikamchatki.ru/files/pasporta_2024/pasport_4_radygino_-_central_nyj.pdf"
+    },
+    {
+      "slug": "visitkamchatka-talov-ist",
+      "url": "https://www.vulcanikamchatki.ru/files/pasporta_2024/pasport_3_central_nyj_-_talovskie_ist_-_dzendzur.pdf"
+    }
+  ]
+}

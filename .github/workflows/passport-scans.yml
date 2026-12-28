@@ -1,0 +1,32 @@
+name: Data — прочитать PDF паспортов маршрутов
+
+# Паспорта маршрутов — сканы: здесь они распознаются без ключей и печатаются
+# в журнал вместе со страницами, чтобы описание маршрута писалось по
+# документу. Прод не зовётся, секретов нет, в базу ничего не пишется.
+# Идёт на PR, который правит маркер: ждать влития и выката для чтения незачем.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/triggers/passport-scans.json'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: passport-scans-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install PDF and OCR tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils tesseract-ocr tesseract-ocr-rus
+      - name: Read passports
+        run: python3 scripts/read-passport-scans.py .github/triggers/passport-scans.json
