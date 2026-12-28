@@ -49,7 +49,7 @@ function restOk(result: Record<string, unknown>, version?: VersionRead): NextRes
 
 async function run(request: NextRequest, read: VersionOk, op: A2AOperation, params: unknown, startedAt: number): Promise<NextResponse> {
   try {
-    const out = await handleA2A(op, params, { version: read.version }, { executors: buildExecutors(request), store: a2aTaskStore });
+    const out = await handleA2A(op, params, { version: read.version, rest: true }, { executors: buildExecutors(request), store: a2aTaskStore });
     journalA2a(request, 'rest', startedAt, { op, version: read, out });
     return out.ok ? restOk(out.result, read) : restError(out.error, read);
   } catch (err) {

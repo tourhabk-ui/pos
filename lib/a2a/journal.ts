@@ -61,7 +61,7 @@ export interface A2aJournalEntry {
   version: string;
   versionDeclared: boolean;
   ok: boolean;
-  /** Род ошибки протокола (A2AErrorKind или отказ до диспетчера); только при !ok. */
+  /** Род ошибки протокола (A2AErrorKind, у InvalidParams — с причиной через «:») или отказ до диспетчера; только при !ok. */
   errorCode?: string | null;
   input?: A2aInput | null;
   tool?: string | null;
