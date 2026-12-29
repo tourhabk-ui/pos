@@ -864,7 +864,8 @@ withPg('общая запись дат тура на настоящем PostgreS
     await put(cape.id, '2027-03-29', cape.cap, 'company');
     await put(cape.id, '2027-03-28', cape.cap + 3, 'vedar');
     for (const d of ['2027-01-01', '2027-04-29', '2027-04-30']) await put(flight.id, d, flight.cap, 'vedar');
-    await put(canyon.id, '2027-03-30', canyon.cap, 'vedar');
+    await put(canyon.id, '2027-04-30', canyon.cap, 'vedar');
+    await put(horses!.id, '2027-03-30', horses!.cap, 'vedar');
     await put(snow.id, '2027-04-15', 3, 'company');
     for (const t of [horses, dawn, lakes, sea]) await put(t!.id, '2027-01-01', t!.cap, null);
     await pool.query(`UPDATE tour_availability SET booked_slots = 1 WHERE operator_tour_id = $1 AND date = '2027-01-01'`, [dawn!.id]);
@@ -884,7 +885,8 @@ withPg('общая запись дат тура на настоящем PostgreS
       expect(await day(cape.id, '2027-03-29')).toMatchObject({ closed: true, reason: 'Заблокировано оператором' });
       expect((await day(flight.id, '2027-04-30'))?.closed).toBe(false);
       expect(await day(flight.id, '2027-01-01')).toMatchObject({ closed: true, by: 'platform' });   // выезда на сайте нет
-      expect(await day(canyon.id, '2027-03-30')).toMatchObject({ closed: true, by: 'platform' });   // тур не из списка
+      expect(await day(canyon.id, '2027-04-30')).toMatchObject({ closed: false, origin: 'platform_capacity' });
+      expect(await day(horses!.id, '2027-03-30')).toMatchObject({ closed: true, by: 'platform' });  // тур не из списка открываемых
       // Снегоход: сезон и даты до 30.04; закрытое компанией — закрыто; чужой сезон не тронут.
       const season = async (id: string) => (await pool.query<{ e: string }>(`SELECT season_end::text AS e FROM operator_tours WHERE id = $1`, [id])).rows[0]!.e;
       expect([await season(snow.id), await season(nart.id)]).toEqual(['2027-04-30', '2027-04-30']);
@@ -1015,7 +1017,7 @@ withPg('общая запись дат тура на настоящем PostgreS
     )).rows[0]!.at;
     // Шаблон базы: 1543 прошла сразу после 1420 и 1421 — метка стоит, и только на строках 1420
     // «Лагуны» с местами по вместимости (закрыть дату сцены выше могли — закрытие метку не снимает).
-    // Пять туров, которым метку поставила и 1626 (её сцена выше), здесь не судятся.
+    // Семь туров, которым метку поставила и 1626 (её сцена выше), здесь не судятся.
     const tpl = (await pool.query<{ marked: string; off_rule: string }>(
       `SELECT count(*) FILTER (WHERE ta.slots_origin = 'platform_capacity')::text AS marked,
               count(*) FILTER (WHERE ta.slots_origin = 'platform_capacity' AND NOT (
@@ -1026,6 +1028,7 @@ withPg('общая запись дат тура на настоящем PostgreS
          JOIN partners p ON p.id = t.operator_id
         WHERE t.slug IS NULL OR t.slug NOT IN (
           'lagexp-mys-mayachnyj', 'lagexp-dva-vulkana-avachinskij-pereval', 'lagexp-na-kraj-sveta-mys-mayachnyj',
+          'lagexp-mys-mayachnyj-khalaktyrskij-plyazh', 'lagexp-kanon-opasnyj',
           'lagexp-obljot-vulkanov-vilyuchinskij-mutnovskij-i-gorelyj-vertoljotnaya-ekskursiya',
           'lagexp-obljot-avachinskoj-bukhty-i-avachinskogo-vulkana-timonovskie-istochniki')`,
       [applied],
