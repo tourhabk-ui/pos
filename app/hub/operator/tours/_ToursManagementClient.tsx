@@ -232,7 +232,7 @@ export default function ToursManagementClient() {
         </div>
         {/* На телефоне четыре кнопки в ряд не помещаются: «Создать тур» — первой строкой, остальные под ней. */}
         <div className="flex flex-wrap items-center gap-2">
-          <button onClick={load} className="ds-btn px-2.5 sm:px-4 flex items-center gap-1.5 text-sm" disabled={loading}>
+          <button onClick={load} className="ds-btn min-w-11 px-2.5 sm:px-4 flex items-center gap-1.5 text-sm" disabled={loading}>
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
           </button>
           <Link
@@ -251,7 +251,7 @@ export default function ToursManagementClient() {
           </button>
           <Link
             href="/hub/operator/tours/new"
-            className="ds-btn ds-btn-primary order-first w-full sm:w-auto lg:order-none flex items-center gap-1.5 text-sm"
+            className="ds-btn ds-btn-primary order-first w-full sm:order-none sm:w-auto flex items-center gap-1.5 text-sm"
           >
             <Plus className="w-4 h-4" />
             Создать тур
