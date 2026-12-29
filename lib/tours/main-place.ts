@@ -45,3 +45,26 @@ export async function assertLiveMainPlace(client: Pick<PoolClient, 'query'>, pla
   );
   if (place.rows.length === 0) throw new MainPlaceRejected();
 }
+
+/**
+ * Маршрут не принят: такого нет, он скрыт или слит. Наследник отказа по месту —
+ * все двери тура уже отвечают на него словами (400), а не сбоем.
+ */
+export class TourRouteRejected extends MainPlaceRejected {
+  constructor() {
+    super();
+    this.message = 'Такого маршрута нет или он скрыт — выберите маршрут из списка';
+    this.name = 'TourRouteRejected';
+  }
+}
+
+/** Проверить маршрут в транзакции записи — тем же правилом, что главное место. */
+export async function assertLiveRoute(client: Pick<PoolClient, 'query'>, routeId: string): Promise<void> {
+  const route = await client.query(
+    `SELECT id FROM kamchatka_routes
+      WHERE id = $1::uuid AND (is_visible = TRUE OR is_visible IS NULL) AND merged_into_id IS NULL
+      FOR SHARE`,
+    [routeId],
+  );
+  if (route.rows.length === 0) throw new TourRouteRejected();
+}

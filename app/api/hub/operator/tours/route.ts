@@ -50,6 +50,7 @@ export async function GET(request: NextRequest) {
         ...r,
         review: edits === null ? 'unknown' as const : tourReviewMark(edits.get(String(r.id))),
       })),
+      no_route: data.noRoute,
       pagination: {
         total: data.total,
         limit: data.limit,

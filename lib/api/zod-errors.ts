@@ -44,6 +44,7 @@ const FIELD_LABELS: Record<string, string> = {
   pickup_type: 'Как турист попадает на тур',
   pickup_details: 'Детали подвоза',
   meeting_point: 'Точка сбора',
+  route_id: 'Маршрут',
   booking_date: 'Дата тура',
   participants: 'Участников',
   tourist_name: 'Имя туриста',

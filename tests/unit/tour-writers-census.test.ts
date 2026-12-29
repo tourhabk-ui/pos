@@ -59,6 +59,8 @@ type Kind =
   | 'service'
   /** Перенос связи при слиянии мест: место то же, адрес записи другой. */
   | 'place_merge'
+  /** То же при слиянии дублей маршрутов: меняется только route_id, с дубля на оставшийся. */
+  | 'route_merge'
   /** Автомат, который ещё пишет содержание мимо очереди. Список может только сокращаться. */
   | 'bypass_known';
 
@@ -75,8 +77,8 @@ const WRITERS: Record<string, { kind: Kind; why: string }> = {
 
   'app/api/admin/tour-reviews/[id]/route.ts': { kind: 'not_content', why: 'рейтинг и число отзывов после модерации отзыва' },
   'app/api/reviews/tour/[tourId]/route.ts': { kind: 'not_content', why: 'рейтинг и число отзывов' },
-  'app/api/cron/routes-dedup/route.ts': { kind: 'not_content', why: 'перевешивает route_id при слиянии дублей маршрутов' },
-  'lib/services/data-repair.ts': { kind: 'not_content', why: 'починка route_id' },
+  'app/api/cron/routes-dedup/route.ts': { kind: 'route_merge', why: 'перевешивает route_id при слиянии дублей маршрутов' },
+  'lib/services/data-repair.ts': { kind: 'route_merge', why: 'слияние дублей маршрутов: route_id на оставшуюся запись' },
   'app/api/operator/tours/[id]/deactivate/route.ts': { kind: 'not_content', why: 'скрыть тур — сразу, это не содержание' },
   'app/api/operator/tours/[id]/generate-tags/route.ts': { kind: 'not_content', why: 'ai_tags — служебные метки поиска' },
   'app/api/operator/tours/auto-fill-ai/route.ts': { kind: 'not_content', why: 'заметки заполнения; содержание уходит дверью владельца' },
@@ -391,6 +393,18 @@ describe('перепись писателей таблицы туров', () => 
     expect(src).not.toMatch(sql(NOT_UPDATE));
     expect(unparsed(src)).toEqual([]);
     expect(rowUpdates(src).map((a) => a.column)).toEqual(['main_place_id', 'updated_at']);
+  });
+
+  it('слияние маршрутов переносит только связь с маршрутом — и только с дубля', () => {
+    const files = Object.entries(WRITERS).filter(([, w]) => w.kind === 'route_merge').map(([f]) => f);
+    expect(files.sort()).toEqual(['app/api/cron/routes-dedup/route.ts', 'lib/services/data-repair.ts']);
+    for (const file of files) {
+      const src = read(file);
+      expect(src, file).not.toMatch(sql(NOT_UPDATE));
+      expect(unparsed(src), file).toEqual([]);
+      expect(rowUpdates(src).map((a) => a.column), file).toEqual(['route_id']);
+      expect(src, `${file}: без условия на дубль`).toMatch(/UPDATE operator_tours SET route_id = [^`]*?WHERE route_id(::text)? = \$2/);
+    }
   });
 
   it('новые туры заводятся неопубликованными: публикацию ставит только одобрение', () => {

@@ -115,13 +115,13 @@ describe('правило: что идёт через проверку, а что
   });
 
   it('каждое поле с проверкой — настоящая колонка записи тура', () => {
-    // Главное место пишется своей веткой записи тура (перемена, источник, «место живое»),
+    // Главное место и маршрут пишутся своей веткой записи тура (перемена, источник, «место живое»),
     // а не общим списком колонок: что одобрение его применяет, судит pg-тест.
-    const known = new Set<string>([...(TOUR_PATCH_COLUMNS as readonly string[]), 'main_place_id']);
+    const known = new Set<string>([...(TOUR_PATCH_COLUMNS as readonly string[]), 'main_place_id', 'route_id']);
     for (const col of MODERATED_TOUR_COLUMNS) expect(known.has(col), col).toBe(true);
     // Названные планом поля — в списке: тексты, цена и единица, снимки, состав, условия отмены, точка сбора.
     for (const col of ['title', 'description', 'program', 'base_price', 'price_unit', 'photos', 'tour_image',
-      'included', 'not_included', 'cancellation_policy', 'pickup_details']) {
+      'included', 'not_included', 'cancellation_policy', 'pickup_details', 'route_id']) {
       expect(MODERATED_TOUR_COLUMNS as readonly string[], col).toContain(col);
     }
     // Публикация и показ в этот список не входят: одно — просьба, другое — сразу.
@@ -1064,7 +1064,7 @@ describe('дверь решения: POST /api/admin/moderation/tour-edits/[id]'
     const gone = await post({ action: 'approve', seen: SEEN });
     expect(gone.status).toBe(409);
     expect(gone.body.code).toBe('place_gone');
-    expect(gone.body.error).toBe('Главное место из правки скрыто или слито в другое, пока правка ждала. Тур не изменён — верните правку владельцу с причиной.');
+    expect(gone.body.error).toBe('Главное место или маршрут из правки скрыты или слиты, пока правка ждала. Тур не изменён — верните правку владельцу с причиной.');
     for (const [outcome, status] of [['changed', 409], ['bad_photo', 409], ['already', 409], ['not_found', 404], ['db_error', 503]] as const) {
       h.decide.mockResolvedValue({ outcome });
       const r = await post({ action: 'approve', seen: SEEN });
