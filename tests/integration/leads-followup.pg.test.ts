@@ -2434,6 +2434,7 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
         await tour('Кончился', { from: -90, to: -1 });
         await tour('Снят с витрины', { from: -10, to: 60, published: false });
         await tour('Любой день', { from: -10, to: 60, kind: 'any_day' });
+        await tour('Любой день, сезон не записан', { kind: 'any_day' });
         await tour('С датой', { from: -10, to: 60, date: 7 });
         await tour('Без сезона, даты летом', { date: 150 });
         await tour('Пробел в сезоне', { from: -10, to: 60, date: 45 });

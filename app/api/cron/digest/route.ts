@@ -54,7 +54,6 @@ import {
 import { SUSPECTED_CTE, SUSPECTED_MIN_REPEATS } from '@/lib/analytics/suspected-bot';
 import { KUZMICH_ANSWER_ACTION } from '@/lib/kuzmich/answer-ceiling';
 import { publicTourSql } from '@/lib/tours/public-visibility';
-import { anyDayOpenSql } from '@/lib/tours/schedule-kind';
 import { nearestFreeDateInWindowSql, nearestFreeDateSql } from '@/lib/tours/nearest-free-date';
 import { escapeHtml, escapeLine } from '@/lib/text/escape-html';
 import { untrustedField } from '@/lib/ai/untrusted';
@@ -174,14 +173,15 @@ const VISITS_SQL = `${SUSPECTED_CTE}
  * и это пробел: сезон идёт в эти дни. $1 — сегодня по Камчатке, $2 — конец окна.
  *
  * Сезон не записан — судит календарь: есть свободная дата позже — оператор
- * открыл следующий сезон, пробела нет. Тур «в любой день сезона» дат не ведёт.
+ * открыл следующий сезон, пробела нет. Тур «в любой день сезона» дат не ведёт
+ * никогда: и с незаписанным сезоном, и когда в остаток сезона уже не помещается.
  */
 const TOURS_NO_SLOTS_SQL = `
   SELECT ot.id::text, ot.title, p.name AS operator_name, COUNT(*) OVER ()::int AS total
     FROM operator_tours ot
     JOIN partners p ON p.id = ot.operator_id
    WHERE ${publicTourSql('ot')}
-     AND NOT COALESCE(${anyDayOpenSql('ot')}, FALSE)
+     AND ot.schedule_kind IS DISTINCT FROM 'any_day'
      AND COALESCE(ot.season_start <= $2::date, TRUE)
      AND COALESCE(ot.season_end >= $1::date, TRUE)
      AND ${nearestFreeDateInWindowSql('ot', '$1', '$2')} IS NULL
