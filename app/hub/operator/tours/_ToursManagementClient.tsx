@@ -230,27 +230,28 @@ export default function ToursManagementClient() {
             Всего: {total}
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <button onClick={load} className="ds-btn flex items-center gap-1.5 text-sm" disabled={loading}>
+        {/* На телефоне четыре кнопки в ряд не помещаются: «Создать тур» — первой строкой, остальные под ней. */}
+        <div className="flex flex-wrap items-center gap-2">
+          <button onClick={load} className="ds-btn px-2.5 sm:px-4 flex items-center gap-1.5 text-sm" disabled={loading}>
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
           </button>
           <Link
             href="/hub/operator/tours/import"
-            className="ds-btn flex items-center gap-1.5 text-sm"
+            className="ds-btn px-2.5 sm:px-4 flex items-center gap-1.5 text-sm"
           >
             <Upload className="w-4 h-4" />
             Импорт CSV
           </Link>
           <button
             onClick={() => { setPdfOpen(true); setPdfResult(null); setPdfFile(null); setPdfError(null); }}
-            className="ds-btn flex items-center gap-1.5 text-sm"
+            className="ds-btn px-2.5 sm:px-4 flex items-center gap-1.5 text-sm"
           >
             <FileText className="w-4 h-4" />
             Импорт PDF
           </button>
           <Link
             href="/hub/operator/tours/new"
-            className="ds-btn ds-btn-primary flex items-center gap-1.5 text-sm"
+            className="ds-btn ds-btn-primary order-first w-full sm:w-auto lg:order-none flex items-center gap-1.5 text-sm"
           >
             <Plus className="w-4 h-4" />
             Создать тур
@@ -295,7 +296,7 @@ export default function ToursManagementClient() {
               <article
                 key={tour.id}
                 aria-label={tour.title}
-                className="ds-card p-4 flex gap-4 items-start"
+                className="ds-card p-4 flex flex-wrap sm:flex-nowrap gap-x-4 gap-y-2 items-start"
                 style={state === 'hidden' ? { opacity: 0.65 } : {}}
               >
                 {/* Thumbnail */}
@@ -337,7 +338,7 @@ export default function ToursManagementClient() {
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center justify-end gap-1.5">
+                    <div className="flex flex-wrap items-center sm:justify-end gap-1.5">
                       {tour.review && (
                         <span className={`ds-badge shrink-0 ${tour.review === 'rejected'
                           ? 'bg-[var(--danger)]/10 text-[var(--danger)]'
@@ -404,7 +405,7 @@ export default function ToursManagementClient() {
                 </div>
 
                 {/* Actions */}
-                <div className="flex items-center gap-1.5 shrink-0">
+                <div className="flex w-full sm:w-auto justify-end items-center gap-1.5 shrink-0">
                   <Link
                     href={`/hub/operator/tours/${tour.id}`}
                     className="p-2 rounded-lg hover:bg-[var(--bg-hover)] transition-colors"
