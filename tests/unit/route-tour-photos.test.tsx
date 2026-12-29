@@ -114,6 +114,10 @@ describe('снимок тура на маршруте: без согласия �
     }
   });
 
+  it('номер маршрута не переводится в текст: такое сравнение не берёт индекс, каталог читал точки пути целиком на каждый маршрут (#4839)', () => {
+    expect(routeTourLinksSql('krt.id')).not.toMatch(/route_id::text|\(krt\.id\)::text/);
+  });
+
   it('порядок партнёров — по имени, без рейтингов и оплаты', () => {
     expect(ROUTE_TOUR_PHOTOS_SQL).toMatch(/ORDER BY partner_name, partner_id/);
     expect(ROUTE_CARD_TOUR_PHOTOS_SQL).toMatch(/ORDER BY c\.rid, pa\.name, pa\.id/);
