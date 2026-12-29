@@ -48,6 +48,7 @@ const MIGRATION_1619 = readFileSync(join(process.cwd(), 'migrations/1619_umbrell
 const MIGRATION_1621 = readFileSync(join(process.cwd(), 'migrations/1621_park_routes_sinegore_dajki.sql'), 'utf-8');
 const MIGRATION_1623 = readFileSync(join(process.cwd(), 'migrations/1623_five_volcano_routes_no_easy.sql'), 'utf-8');
 const MIGRATION_1624 = readFileSync(join(process.cwd(), 'migrations/1624_uzon_geysers_tolbachik_passports.sql'), 'utf-8');
+const MIGRATION_1625 = readFileSync(join(process.cwd(), 'migrations/1625_karymskoe_lake_short_line.sql'), 'utf-8');
 const MIGRATION_1620 = readFileSync(join(process.cwd(), 'migrations/1620_passport_mchs_flag_three_routes.sql'), 'utf-8');
 
 withPg('модель не пишет тексты мест (слово владельца 22.10)', () => {
@@ -931,6 +932,51 @@ withPg('модель не пишет тексты мест (слово влад�
       expect(kept['vulkan-karymskiy']).toMatchObject({ level: 'hard', source: null });
       expect(kept['vulkan-mutnovskiy-874283be']).toMatchObject({ level: 'easy', source: 'passport' });
       await clean();
+    });
+
+    it('1625: озеро Карымское — короткая линия, длина и выдуманное описание сняты, своё остаётся', async () => {
+      const LAKE = 'ozero-karymskoe-vulkana-akademii-nauk';
+      const INVENTED = 'Озеро Карымское, спрятанное в чаше древнего вулкана Академии Наук, предстаёт. Отдельного внимания заслуживает акклиматизация: воздух разрежён.';
+      const SHORE = [[159.4884288311, 53.97430689728, 624], [159.48598265648, 53.974004009303, 620], [159.48460936546, 53.971940526366, 616]];
+      const line = (coords: number[][]) => JSON.stringify({ type: 'LineString', source: 'external', coordinates: coords });
+      const seed = async (coords: number[][], km: number, text: string) => {
+        await pool.query('DELETE FROM kamchatka_routes WHERE slug = $1', [LAKE]);
+        await route(LAKE, 'Озеро Карымское', text);
+        await pool.query('UPDATE kamchatka_routes SET geometry = $2::jsonb, distance_km = $3, elevation_gain_m = 0 WHERE slug = $1', [LAKE, line(coords), km]);
+      };
+      const state = async () => (await pool.query(
+        `SELECT geometry IS NOT NULL AS line, distance_km::float8 AS km, elevation_gain_m AS gain, description, description_withdrawn AS withdrawn, updated_at
+           FROM kamchatka_routes WHERE slug = $1`, [LAKE])).rows[0];
+
+      await seed(SHORE, 0.4, INVENTED);
+      await pool.query(MIGRATION_1625);
+      const after = await state();
+      expect(after).toMatchObject({ line: false, km: null, gain: null, withdrawn: INVENTED });
+      expect(after.description).toContain('624 м');
+      expect(after.description).not.toContain('акклиматизация');
+      const { routeTextSource } = await import('@/lib/routes/description-source');
+      const { rows: [w] } = await pool.query<{ by: string; chars: number; facts: unknown }>(
+        `SELECT dp.written_by AS by, dp.chars, dp.facts_given AS facts FROM description_provenance dp
+           JOIN kamchatka_routes r ON dp.entity_id::text = COALESCE(r.ark_id, r.id)::text WHERE r.slug = $1`, [LAKE]);
+      expect(routeTextSource(w, [...after.description].length)).toBe('sourced');
+      const { rows: archived } = await pool.query(
+        `SELECT a.geometry->'coordinates' AS coords, a.distance_km::float8 AS km FROM route_geometry_archive a
+           JOIN kamchatka_routes r ON r.id::text = a.route_id::text WHERE r.slug = $1 AND a.geometry IS NOT NULL`, [LAKE]);
+      expect(archived).toEqual([{ coords: SHORE, km: 0.4 }]);
+      await pool.query(MIGRATION_1625);
+      expect(await state()).toEqual(after);
+
+      // Пересчёт длины не находит, что мерить, даже если линия появится снова.
+      const { distanceNotWithheldSql, lineNotWithheldSql } = await import('@/lib/routes/distance-decision');
+      const { rows: marks } = await pool.query(
+        `SELECT ${distanceNotWithheldSql()} AS distance, ${lineNotWithheldSql()} AS line FROM kamchatka_routes WHERE slug = $1`, [LAKE]);
+      expect(marks).toEqual([{ distance: false, line: false }]);
+
+      // Новый трек и свой текст миграция не трогает.
+      await seed([[159.40, 53.90, 500], [159.45, 53.95, 600]], 12, 'Свой текст.');
+      await pool.query(MIGRATION_1625);
+      expect(await state()).toMatchObject({ line: true, km: 12, gain: 0, description: 'Свой текст.', withdrawn: null });
+      await pool.query('DELETE FROM kamchatka_routes WHERE slug = $1', [LAKE]);
     });
 
     it('1624: паспорта Узона и Долины гейзеров, одна карточка на Узон и на Толбачик, снятая длина не возвращается', async () => {
