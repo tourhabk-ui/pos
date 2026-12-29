@@ -380,7 +380,18 @@ describe('текст владельцу', () => {
   });
 });
 
+/** Литералы дат SQL: год первым, разделитель любой, месяц и день — с нулём и без него. */
+function datesInSql(sql: string): string[] {
+  return [...sql.matchAll(/'(20\d\d)[-./](\d{1,2})[-./](\d{1,2})/g)]
+    .map((m) => `${m[1]}-${m[2]!.padStart(2, '0')}-${m[3]!.padStart(2, '0')}`);
+}
+
 describe('реестр миграций с датами', () => {
+  it('дата читается в любой записи литерала', () => {
+    expect(datesInSql("DATE '2027-6-1', '2027.06.02'::date, '2027/7/03', TIMESTAMP '2027-08-04 10:00'"))
+      .toEqual(['2027-06-01', '2027-06-02', '2027-07-03', '2027-08-04']);
+  });
+
   it('у каждой миграции файл существует, вставляет даты и называет туры из списка', async () => {
     const { readFileSync } = await import('node:fs');
     for (const m of MIGRATION_DATE_SOURCES) {
@@ -434,9 +445,13 @@ describe('реестр миграций с датами', () => {
   it('у миграций «с прошлыми датами» названные в файле даты — до лета 2027', async () => {
     const { readFileSync } = await import('node:fs');
     for (const file of Object.keys(MIGRATIONS_WITH_PAST_DATES)) {
+      const sql = readFileSync(`migrations/${file}`, 'utf-8');
       // Судится день, а не год: зимние даты 2027 года в летний счёт не идут (1626).
-      const days = [...readFileSync(`migrations/${file}`, 'utf-8').matchAll(/'(\d{4}-\d{2}-\d{2})/g)].map((x) => x[1]!);
-      expect(days.filter((d) => d >= summerWindow('2026-12-29').from), file).toEqual([]);
+      // Граница — лето 2027 числом: «сегодня» с осени 2027 сдвинуло бы её на год.
+      expect(datesInSql(sql).filter((d) => d >= summerWindow('2026-12-29').from), file).toEqual([]);
+      // Дату, собранную функцией, чтение литералов не увидит — в таких файлах её быть не должно.
+      // 812 собирает окно из месяцев сезона на год своего применения, 2026 (причина — в реестре).
+      if (file !== '812_tour_availability_from_season.sql') expect(sql, file).not.toMatch(/\b(?:make_date|make_timestamp|to_date|to_timestamp)\s*\(/i);
     }
   });
 });
