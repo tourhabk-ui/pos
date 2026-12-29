@@ -1068,7 +1068,7 @@ withPg('модель не пишет тексты мест (слово влад�
       await clean();
     });
 
-    it('1630: пять выдуманных описаний сняты, четыре заменены текстом с источником, своё остаётся', async () => {
+    it('1630: пять выдуманных описаний заменены текстом с источником, совет идти под скалы снят, своё остаётся', async () => {
       const { routeTextSource } = await import('@/lib/routes/description-source');
       const OLD: Record<string, string> = {
         'hodutkinskie-termalnye-istochniki-marshrut': 'Ходуткинские термальные источники представляют собой группу естественных горячих ключей, расположенных в труднодоступной зоне.',
@@ -1078,10 +1078,11 @@ withPg('модель не пишет тексты мест (слово влад�
         'mys-zhupanova': 'Мыс Жупанова — это треккинговый маршрут на Камчатке, который проходит по территории.',
       };
       const NEW: Record<string, RegExp> = {
-        'hodutkinskie-termalnye-istochniki-marshrut': /88 °C/,
+        'hodutkinskie-termalnye-istochniki-marshrut': /85–100 °C/,
         'etnicheskoe-stojbishche-kajnyran-marshrut': /Раздольный/,
         'mayak-bolsheretskij-marshrut': /1956 года/,
-        'sopka-nikolskaya-2': /1854 году/,
+        'sopka-nikolskaya-2': /не ходите: там возможен камнепад/,
+        'mys-zhupanova': /Кроноцкого залива/,
       };
       const slugs = Object.keys(OLD);
       const clean = () => pool.query('DELETE FROM kamchatka_routes WHERE slug = ANY($1)', [slugs]);
@@ -1094,6 +1095,11 @@ withPg('модель не пишет тексты мест (слово влад�
 
       await clean();
       for (const [slug, text] of Object.entries(OLD)) await route(slug, slug, text);
+      const HILL = '51598b80-6b92-48d9-beb4-019f824524c9';
+      await pool.query(
+        `INSERT INTO places (id, name, slug, lat, lng, location_type, access_info) VALUES ($1, 'Сопка Никольская (1630)', 'sopka-nikolskaya-1630', 53.02, 158.64, 'mountain', $2)
+         ON CONFLICT (id) DO UPDATE SET access_info = EXCLUDED.access_info`,
+        [HILL, 'К вершине ведёт дорога. От площади по узкой полосе каменистого пляжа под западными склонами можно пройти до лестницы, которая поднимается к перешейку между сопкой и мысом Сигнальным.']);
       await pool.query(MIGRATION_1630);
       const after = await state();
       for (const [slug, text] of Object.entries(OLD)) {
@@ -1107,12 +1113,15 @@ withPg('модель не пишет тексты мест (слово влад�
         expect(rest, slug).toEqual([]);
         expect(routeTextSource(w, [...after[slug].description].length), slug).toBe('sourced');
       }
-      // Источника нет — нет и текста, и записи о том, что он написан.
-      expect(after['mys-zhupanova'].description).toBeNull();
-      expect(await journal('mys-zhupanova')).toEqual([]);
+      const hill = async () => (await pool.query<{ access: string }>('SELECT access_info AS access FROM places WHERE id::text = $1', [HILL])).rows[0].access;
+      const warned = await hill();
+      expect(warned).toMatch(/^К вершине ведёт дорога\. Под западные скалы.*не ходите/);
+      expect(warned).not.toContain('пляжа');
       await pool.query(MIGRATION_1630);
       expect(await state()).toEqual(after);
+      expect(await hill()).toBe(warned);
       for (const slug of Object.keys(NEW)) expect(await journal(slug), slug).toHaveLength(1);
+      await pool.query('DELETE FROM places WHERE id::text = $1', [HILL]);
       await clean();
 
       // Переписанное человеком и решение владельца остаются.
