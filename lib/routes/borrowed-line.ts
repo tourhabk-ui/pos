@@ -19,6 +19,15 @@
  */
 import { lineNotWithheldSql } from '@/lib/routes/distance-decision';
 
+/**
+ * Своя строка маршрута — та, из которой VIEW собрал эту карточку: живая, с
+ * номером `COALESCE(ark_id, id)`. Сравнение «id ИЛИ ark_id» цепляло и слитую
+ * копию с тем же номером, и карточка с GPX брали первую из двух.
+ */
+export const OWN_ROUTE_JOIN_SQL = `
+     LEFT JOIN kamchatka_routes kr
+            ON COALESCE(kr.ark_id, kr.id) = ark.id AND kr.merged_into_id IS NULL`;
+
 export const BORROWED_LINE_JOIN_SQL = `
      LEFT JOIN LATERAL (
        SELECT donor.geometry FROM (

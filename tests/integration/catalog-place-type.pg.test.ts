@@ -1060,6 +1060,12 @@ withPg('карточка без своей линии не берёт чужую
     await add('own-neighbour', PAGE, { lat: 52.9 });
     expect(await seen(own)).toEqual({ card: 52.1, gpx: 52.1 });
 
+    // Слитая копия с тем же номером: её линия и имя на карточку и в файл не идут.
+    const bare = await add('bare-ark', null, { ark: true });
+    const copy = await add('bare-ark-copy', null, { lat: 55.5, mergedInto: bare });
+    await pool.query('UPDATE kamchatka_routes SET ark_id = $2::uuid WHERE id = $1::uuid', [copy, bare]);
+    expect(await seen(bare)).toEqual({ card: null, gpx: null });
+
     const linked = await add('linked', 'https://portal.example');
     await add('linked-track', null, { lat: 57, meta: { place_ark_id: linked } });
     expect(await seen(linked)).toEqual({ card: 57, gpx: 57 });

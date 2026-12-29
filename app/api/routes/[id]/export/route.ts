@@ -8,7 +8,7 @@ import { query } from '@/lib/database';
 import { extractTrackpoints } from '@/lib/routes/track';
 import { stripTags } from '@/lib/html/text';
 import { gpxContentDisposition } from '@/lib/routes/gpx-filename';
-import { BORROWED_LINE_JOIN_SQL } from '@/lib/routes/borrowed-line';
+import { BORROWED_LINE_JOIN_SQL, OWN_ROUTE_JOIN_SQL } from '@/lib/routes/borrowed-line';
 
 export const dynamic = 'force-dynamic';
 
@@ -50,8 +50,7 @@ export async function GET(
          ark.payload,
          COALESCE(kr.geometry, krs.geometry) AS geometry
        FROM agent_route_knowledge ark
-       -- Строка маршрута — по обоим номерам, как на карточке (route-detail).
-       LEFT JOIN kamchatka_routes kr ON kr.id = ark.id OR kr.ark_id = ark.id
+     ${OWN_ROUTE_JOIN_SQL}
        ${BORROWED_LINE_JOIN_SQL}
        WHERE ark.id = $1 AND ark.is_visible = TRUE`,
       [id]

@@ -21,7 +21,7 @@ import { query } from '@/lib/database';
 import { pool } from '@/lib/db-pool';
 import { extractTrackpoints, decimateTrackWithScale } from '@/lib/routes/track';
 import { accumulateRelief } from '@/lib/routes/relief';
-import { BORROWED_LINE_JOIN_SQL } from '@/lib/routes/borrowed-line';
+import { BORROWED_LINE_JOIN_SQL, OWN_ROUTE_JOIN_SQL } from '@/lib/routes/borrowed-line';
 import { collapseOperationalAlerts } from '@/lib/routes/operational-alerts';
 import { buildRoutePassport } from '@/lib/routes/passport';
 import { MIN_ROUTE_WAYPOINTS } from '@/lib/routes/navigability';
@@ -386,7 +386,7 @@ export async function loadRouteDetail(id: string, opts: RouteDetailOptions) {
      -- id VIEW для маршрутов — COALESCE(ark_id, id): строка kamchatka_routes
      -- ищется по обоим, иначе маршрут с заполненным ark_id терял трек,
      -- МЧС-поля и waypoints (id-пространства расходились молча).
-     LEFT JOIN kamchatka_routes kr ON kr.id = ark.id OR kr.ark_id = ark.id
+     ${OWN_ROUTE_JOIN_SQL}
      ${BORROWED_LINE_JOIN_SQL}
      LEFT JOIN LATERAL (
        SELECT slug, display_name FROM parks
