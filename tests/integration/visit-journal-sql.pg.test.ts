@@ -18,6 +18,7 @@ import {
   EXPORT_SQL,
   EXPORT_SQL_NO_UTM,
   SUSPECTED_MIN_REPEATS,
+  VISITS_IN_PERIOD_SQL,
   VISIT_LOG_COUNTS_SQL,
   visitLogSql,
   type VisitLogTab,
@@ -168,11 +169,118 @@ withPg('журнал заходов и CSV на схеме page_views', () => {
       expect(csv.rows.filter((r) => r.suspected_bot === true)).toHaveLength(3);
       assertPrivate(csv.fields.map((f) => f.name), csv.rows);
 
+      const from = new Date(Date.now() - 3_600_000); const to = new Date(Date.now() + 3_600_000);
+      const digest = await client.query<Record<string, number>>(VISITS_IN_PERIOD_SQL, [HOURS, SUSPECTED_MIN_REPEATS, from, to]);
+      expect(digest.rows[0]?.people).toBe(1);
+
       const people = await client.query(
         visitLogSql('people', true, false, false),
         [HOURS, SUSPECTED_MIN_REPEATS, LIMIT, AI_FAMILY_NAMES],
       );
       expect(people.rows.map((r) => r.session_id).sort()).toEqual(['probe-human', 'probe-human', 'probe-once']);
+      await client.query('ROLLBACK');
+    } finally {
+      await client.query('ROLLBACK').catch(() => undefined);
+      client.release();
+    }
+  });
+
+  it('серия, проверочный 404 и живой гость размечаются на сервере', async () => {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(
+        `INSERT INTO page_views (
+           path, referrer, session_id, from_path, dwell_ms,
+           is_bot, is_not_found, device, client_beacon, ua_family, ip_hash,
+           anomaly_bot, is_self, utm_source
+         ) VALUES
+         ('/synthetic/place-a', NULL, 'mark-series-1', '/synthetic/catalog', 8000, false, false, 'desktop', true, 'browser', 'series-addr', false, false, NULL),
+         ('/synthetic/place-a', NULL, 'mark-series-2', '/synthetic/catalog', 8000, false, false, 'mobile', true, 'browser', 'series-addr', false, false, NULL),
+         ('/synthetic/place-a', NULL, 'mark-series-3', '/synthetic/catalog', 12000, false, false, 'desktop', true, 'browser', 'series-addr', false, false, NULL),
+         ('/synthetic/place-long', NULL, 'mark-long-1', NULL, 120000, false, false, 'desktop', true, 'browser', 'long-addr', false, false, NULL),
+         ('/synthetic/place-long', NULL, 'mark-long-2', NULL, 120000, false, false, 'desktop', true, 'browser', 'long-addr', false, false, NULL),
+         ('/synthetic/place-long', NULL, 'mark-long-3', NULL, 90000, false, false, 'desktop', true, 'browser', 'long-addr', false, false, NULL),
+         ('/.well-known/probe-extra', NULL, 'mark-probe-well', NULL, NULL, false, true, 'desktop', true, 'browser', NULL, false, false, NULL),
+         ('/mcp)', NULL, 'mark-probe-mcp', NULL, NULL, false, true, 'desktop', true, 'browser', NULL, false, false, NULL),
+         ('/:path', NULL, 'mark-probe-colon', NULL, NULL, false, true, 'desktop', true, 'browser', NULL, false, false, NULL),
+         ('/trip/' || $1, NULL, 'mark-probe-template', NULL, NULL, false, true, 'desktop', true, 'browser', NULL, false, false, NULL),
+         ('/a2a', NULL, 'mark-probe-a2a', NULL, NULL, false, true, 'desktop', true, 'browser', NULL, false, false, NULL),
+         ('/sitemaps.xml', NULL, 'mark-probe-xml', NULL, NULL, false, true, 'desktop', true, 'browser', NULL, false, false, NULL),
+         ('/synthetic/from-search', 'https://yandex.ru/search?text=kamchatka', 'mark-search', NULL, 4000, false, false, 'mobile', true, 'browser', 'search-addr', false, false, NULL),
+         ('/synthetic/multi-a', NULL, 'mark-multi', NULL, 2000, false, false, 'mobile', true, 'browser', 'multi-addr', false, false, NULL),
+         ('/synthetic/multi-b', NULL, 'mark-multi', '/synthetic/multi-a', 3000, false, false, 'mobile', true, 'browser', 'multi-addr', false, false, NULL),
+         ('/synthetic/places/no-such', NULL, 'mark-human-404', NULL, NULL, false, true, 'mobile', true, 'browser', 'human-404-addr', false, false, NULL),
+         ('/synthetic/routes/old-slug', NULL, 'mark-route-404', NULL, NULL, false, true, 'mobile', true, 'browser', 'route-404-addr', false, false, NULL),
+         ('/', NULL, 'mark-home', NULL, 6000, false, false, 'desktop', true, 'browser', 'home-addr', false, false, NULL),
+         ('/synthetic/place-dzen', NULL, 'mark-dzen-1', NULL, 5000, false, false, 'desktop', true, 'browser', 'dzen-addr', false, false, 'dzen'),
+         ('/synthetic/place-dzen', NULL, 'mark-dzen-2', NULL, 5000, false, false, 'desktop', true, 'browser', 'dzen-addr', false, false, 'dzen'),
+         ('/synthetic/place-dzen', NULL, 'mark-dzen-3', NULL, 5000, false, false, 'desktop', true, 'browser', 'dzen-addr', false, false, 'dzen'),
+         ('/a2a', NULL, 'mark-self-probe', NULL, NULL, false, true, 'desktop', true, 'browser', NULL, false, true, NULL),
+         ('/synthetic/place-twice', NULL, 'mark-twice-1', NULL, 4000, false, false, 'desktop', true, 'browser', 'twice-addr', false, false, NULL),
+         ('/synthetic/place-twice', NULL, 'mark-twice-2', NULL, 4000, false, false, 'desktop', true, 'browser', 'twice-addr', false, false, NULL),
+         ('/synthetic/place-reload', NULL, 'mark-reload', NULL, 4000, false, false, 'mobile', true, 'browser', 'reload-addr', false, false, NULL),
+         ('/synthetic/place-reload', NULL, 'mark-reload', NULL, 4000, false, false, 'mobile', true, 'browser', 'reload-addr', false, false, NULL),
+         ('/synthetic/place-reload', NULL, 'mark-reload', NULL, 4000, false, false, 'mobile', true, 'browser', 'reload-addr', false, false, NULL),
+         ('/synthetic/places/avacha)', NULL, 'mark-broken-link', NULL, NULL, false, true, 'mobile', true, 'browser', NULL, false, false, NULL),
+         ('/synthetic/places/...', NULL, 'mark-cut-link', NULL, NULL, false, true, 'mobile', true, 'browser', NULL, false, false, NULL),
+         ('/synthetic/place-mix', NULL, 'mark-mix-dzen', NULL, 5000, false, false, 'mobile', true, 'browser', 'mix-addr', false, false, 'dzen'),
+         ('/synthetic/place-mix', NULL, 'mark-mix-1', NULL, 5000, false, false, 'mobile', true, 'browser', 'mix-addr', false, false, NULL),
+         ('/synthetic/place-mix', NULL, 'mark-mix-2', NULL, 5000, false, false, 'mobile', true, 'browser', 'mix-addr', false, false, NULL),
+         ('/synthetic/place-a', 'https://yandex.ru/search?text=x', 'mark-search-reload', NULL, 3000, false, false, 'mobile', true, 'browser', 'series-addr', false, false, NULL),
+         ('/synthetic/place-a', 'https://example.test/synthetic/place-a', 'mark-search-reload', NULL, 3000, false, false, 'mobile', true, 'browser', 'series-addr', false, false, NULL),
+         ('/synthetic/places/avacha...', NULL, 'mark-broken-dots', NULL, NULL, false, true, 'mobile', true, 'browser', NULL, false, false, NULL),
+         ('/mcp)', 'https://www.google.com/search?q=vedar', 'mark-probe-search', NULL, NULL, false, true, 'mobile', true, 'browser', 'probe-search-addr', false, false, NULL)`,
+        ['${token}'],
+      );
+
+      const csv = await client.query<Record<string, unknown>>(EXPORT_SQL, [HOURS, SUSPECTED_MIN_REPEATS, LIMIT]);
+      const bySession = (id: string) => csv.rows.filter((r) => r.session_id === id);
+      expect(csv.fields.map((f) => f.name)).toEqual(Object.keys(HEADERS));
+      expect(JSON.stringify(csv.rows)).not.toContain('series-addr');
+
+      expect(bySession('mark-series-1').every((r) => r.suspected_bot === true)).toBe(true);
+      expect(bySession('mark-long-1').every((r) => r.suspected_bot === false)).toBe(true);
+      for (const id of ['mark-probe-well', 'mark-probe-mcp', 'mark-probe-colon', 'mark-probe-template', 'mark-probe-a2a', 'mark-probe-xml']) {
+        expect(bySession(id)[0]?.suspected_bot, id).toBe(true);
+      }
+      expect(bySession('mark-probe-template')[0]?.path).toBe('/trip/${token}');
+      for (const id of ['mark-search', 'mark-multi', 'mark-human-404', 'mark-route-404', 'mark-home', 'mark-dzen-1', 'mark-twice-1', 'mark-probe-search', 'mark-reload', 'mark-broken-link', 'mark-broken-dots', 'mark-cut-link', 'mark-mix-1', 'mark-mix-2', 'mark-search-reload']) {
+        expect(bySession(id).every((r) => r.suspected_bot === false), id).toBe(true);
+      }
+
+      const params = [HOURS, SUSPECTED_MIN_REPEATS, LIMIT, AI_FAMILY_NAMES];
+      const people = await client.query<Record<string, unknown>>(visitLogSql('people', false, false, true), params);
+      const suspected = await client.query<Record<string, unknown>>(visitLogSql('suspected', false, false, true), params);
+      const peopleIds = people.rows.map((r) => r.session_id);
+      const suspectedIds = suspected.rows.map((r) => r.session_id);
+      expect(peopleIds).toContain('mark-search');
+      expect(peopleIds).toContain('mark-human-404');
+      expect(peopleIds).toContain('mark-home');
+      expect(peopleIds).not.toContain('mark-series-1');
+      expect(suspectedIds).toContain('mark-series-1');
+      expect(suspectedIds).toContain('mark-probe-well');
+      const seriesRow = suspected.rows.find((r) => r.session_id === 'mark-series-1');
+      expect(seriesRow?.suspected_reason).toBe('series');
+      const probeRow = suspected.rows.find((r) => r.session_id === 'mark-probe-well');
+      expect(probeRow?.suspected_reason).toBe('probe');
+      expect(people.fields.map((f) => f.name)).not.toContain('ip_hash');
+      expect(suspectedIds).not.toContain('mark-self-probe');
+
+      // Число на вкладке и сама вкладка — одно правило.
+      const counts = await client.query<Record<string, number>>(VISIT_LOG_COUNTS_SQL, [HOURS, SUSPECTED_MIN_REPEATS, AI_FAMILY_NAMES]);
+      expect(counts.rows[0]?.people).toBe(people.rows.length);
+      expect(counts.rows[0]?.suspected).toBe(suspected.rows.length);
+
+      // Утренний дайджест судит теми же словами: серия — роботы, переход из Дзена — люди.
+      await client.query(`UPDATE page_views SET visitor_hash = session_id WHERE session_id LIKE 'mark-%'`);
+      const now = await client.query<{ from: Date; to: Date }>(`SELECT NOW() - INTERVAL '1 hour' AS from, NOW() + INTERVAL '1 hour' AS to`);
+      const digest = await client.query<Record<string, number>>(VISITS_IN_PERIOD_SQL, [HOURS, SUSPECTED_MIN_REPEATS, now.rows[0]!.from, now.rows[0]!.to]);
+      const humans = new Set(people.rows.map((r) => String(r.session_id)).filter((id) => id.startsWith('mark-')));
+      expect(humans.has('mark-dzen-1')).toBe(true);
+      // Ещё один человек — строка первой сцены с её собственным отпечатком.
+      expect(digest.rows[0]?.people).toBe(humans.size + 1);
+
       await client.query('ROLLBACK');
     } finally {
       await client.query('ROLLBACK').catch(() => undefined);
