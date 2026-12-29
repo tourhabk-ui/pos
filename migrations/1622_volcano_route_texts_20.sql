@@ -217,8 +217,12 @@ UPDATE kamchatka_routes
        passport_verified_at = TIMESTAMPTZ '2026-12-29 06:45:00+00',
        mchs_registration_required = TRUE,
        mchs_phone = COALESCE(NULLIF(btrim(mchs_phone), ''), '+7 (4152) 30-10-81'),
-       season = CASE WHEN COALESCE(btrim(lower(season)), '') IN ('', 'all', 'summer') THEN 'лето - осень; июнь - сентябрь' ELSE season END,
-       metadata = CASE WHEN COALESCE(btrim(lower(metadata->>'season')), '') IN ('', 'all', 'summer')
+       -- Сезон — одно решение на колонку и metadata: каталог читает metadata первой,
+       -- и уточнённый сезон в любой из них остаётся главным.
+       season = CASE WHEN COALESCE(btrim(lower(season)), '') IN ('', 'all', 'summer')
+                      AND COALESCE(btrim(lower(metadata->>'season')), '') IN ('', 'all', 'summer') THEN 'лето - осень; июнь - сентябрь' ELSE season END,
+       metadata = CASE WHEN COALESCE(btrim(lower(season)), '') IN ('', 'all', 'summer')
+                        AND COALESCE(btrim(lower(metadata->>'season')), '') IN ('', 'all', 'summer')
                        THEN jsonb_set(COALESCE(metadata, '{}'::jsonb), '{season}', to_jsonb('лето - осень; июнь - сентябрь'::text))
                        ELSE metadata END,
        -- 81,2 км — длина линии от Эссо, то есть тот же путь в одну сторону.

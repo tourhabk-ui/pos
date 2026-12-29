@@ -451,6 +451,15 @@ withPg('модель не пишет тексты мест (слово влад�
       });
       await pool.query(MIGRATION_1622);
       expect(await state()).toEqual(after);
+
+      // Сезон, уточнённый хоть в одном поле, миграция не закрывает паспортным.
+      for (const [season, meta] of [['июль - август', null], ['all', 'июль - август']] as const) {
+        await pool.query(
+          `UPDATE kamchatka_routes SET season = $2, metadata = jsonb_strip_nulls(jsonb_build_object('season', $3::text)), official_passport_url = NULL
+            WHERE slug = $1`, [ICHA, season, meta]);
+        await pool.query(MIGRATION_1622);
+        expect((await state()).find((r) => r.slug === ICHA)).toMatchObject({ season, meta });
+      }
       await clean();
     });
 
