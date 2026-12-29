@@ -51,7 +51,7 @@ import {
   DAILY_DIGEST_AGENT_ID, DIGEST_TEXT_SQL_READ, dailyDigestAlreadySent, dailyDigestDate, digestLeadInterest,
   digestPeriod, dropUnsupportedCauses, isDailyDigestWindow, type DigestPeriod,
 } from '@/lib/leads/daily-digest';
-import { SUSPECTED_CTE, SUSPECTED_MIN_REPEATS } from '@/lib/analytics/suspected-bot';
+import { READING_MS, SUSPECTED_MIN_REPEATS, VISITS_IN_PERIOD_SQL } from '@/lib/analytics/suspected-bot';
 import { KUZMICH_ANSWER_ACTION } from '@/lib/kuzmich/answer-ceiling';
 import { publicTourSql } from '@/lib/tours/public-visibility';
 import { nearestFreeDateInWindowSql, nearestFreeDateSql } from '@/lib/tours/nearest-free-date';
@@ -148,25 +148,9 @@ interface PlatformMetrics {
   unread: string[];
 }
 
-/** Столько страница была открыта, чтобы назвать это чтением. */
-const READING_MS = 10_000;
 /** Сколько туров без дат называется поимённо; остальные — числом. */
 const NO_SLOTS_SHOWN = 5;
 const NO_SLOTS_DAYS = 30;
-
-/**
- * Посещения за период. $1 — часов от начала периода до сейчас, $2 — порог
- * повтора (оба — для SUSPECTED_CTE), $3 и $4 — границы периода.
- */
-const VISITS_SQL = `${SUSPECTED_CTE}
-  SELECT COUNT(DISTINCT visitor_hash) FILTER (WHERE human)::int                        AS people,
-         COUNT(DISTINCT visitor_hash) FILTER (WHERE human AND dwell_ms >= ${READING_MS})::int AS readers,
-         COUNT(*) FILTER (WHERE NOT human AND NOT is_self)::int                        AS robot_views,
-         COUNT(*) FILTER (WHERE is_self)::int                                          AS own_views
-    FROM (SELECT visitor_hash, dwell_ms, is_self,
-                 (NOT is_bot AND NOT is_self AND NOT COALESCE(suspected_bot, FALSE)) AS human
-            FROM judged
-           WHERE created_at >= $3::timestamptz AND created_at < $4::timestamptz) v`;
 
 /**
  * Туры витрины, у которых на ближайшие 30 дней нет ни одной свободной даты, —
@@ -212,7 +196,7 @@ async function collectMetrics(period: DigestPeriod): Promise<PlatformMetrics> {
   const visits = (name: string, from: Date): Promise<Visits | null> => read(name, async () => {
     const hours = Math.ceil((period.now.getTime() - from.getTime()) / 3_600_000);
     const r = await pool.query<{ people: number; readers: number; robot_views: number; own_views: number }>(
-      VISITS_SQL, [hours, SUSPECTED_MIN_REPEATS, from, period.to],
+      VISITS_IN_PERIOD_SQL, [hours, SUSPECTED_MIN_REPEATS, from, period.to],
     );
     const v = r.rows[0];
     if (!v) throw new Error('пустой ответ счёта');
@@ -302,7 +286,7 @@ const num = (v: Count): string => (v === null ? UNREAD : v.toLocaleString('ru-RU
 const rub = (v: Count): string => (v === null ? UNREAD : `${v.toLocaleString('ru-RU')} руб`);
 const peopleWords = (v: Visits | null): string => (v === null
   ? UNREAD
-  : `${num(v.people)}, из них дольше 10 секунд на странице — ${num(v.readers)}`);
+  : `${num(v.people)}, из них дольше ${READING_MS / 1000} секунд на странице — ${num(v.readers)}`);
 const robotWords = (v: Visits | null): string => (v === null
   ? UNREAD
   : `просмотров — ${num(v.robotViews)}; ваши и сотрудников — ${num(v.ownViews)}`);

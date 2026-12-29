@@ -208,3 +208,21 @@ export const VISIT_LOG_COUNTS_SQL = `${SUSPECTED_CTE}
          COUNT(*) FILTER (WHERE is_self)::int AS self
     FROM judged
    WHERE created_at >= NOW() - make_interval(hours => $1::int)`;
+
+/** Столько страница была открыта, чтобы назвать посещение чтением (дайджест владельцу). */
+export const READING_MS = 10_000;
+
+/**
+ * Посещения за период: люди отдельно от роботов, подозрительных повторов и
+ * своих. $1 — часов от начала периода до сейчас, $2 — порог повтора (оба для
+ * SUSPECTED_CTE), $3 и $4 — границы периода, конец не входит.
+ */
+export const VISITS_IN_PERIOD_SQL = `${SUSPECTED_CTE}
+  SELECT COUNT(DISTINCT visitor_hash) FILTER (WHERE human)::int                        AS people,
+         COUNT(DISTINCT visitor_hash) FILTER (WHERE human AND dwell_ms >= ${READING_MS})::int AS readers,
+         COUNT(*) FILTER (WHERE NOT human AND NOT is_self)::int                        AS robot_views,
+         COUNT(*) FILTER (WHERE is_self)::int                                          AS own_views
+    FROM (SELECT visitor_hash, dwell_ms, is_self,
+                 (NOT is_bot AND NOT is_self AND NOT COALESCE(suspected_bot, FALSE)) AS human
+            FROM judged
+           WHERE created_at >= $3::timestamptz AND created_at < $4::timestamptz) v`;
