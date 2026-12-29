@@ -174,9 +174,9 @@ describe('рендер без JS: H1, FAQ и ссылки в серверном 
 });
 
 describe('FAQ и JSON-LD', () => {
-  it('5–7 вопросов из того же массива, что рендер', () => {
+  it('5–11 вопросов из того же массива, что рендер', () => {
     expect(FISH_FAQ.length).toBeGreaterThanOrEqual(5);
-    expect(FISH_FAQ.length).toBeLessThanOrEqual(9);
+    expect(FISH_FAQ.length).toBeLessThanOrEqual(11);
     for (const item of FISH_FAQ) {
       expect(item.question.length).toBeGreaterThan(0);
       expect(item.answer.length).toBeGreaterThan(0);

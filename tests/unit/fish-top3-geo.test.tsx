@@ -95,10 +95,10 @@ describe('/fish топ-3 и GEO: мета, JSON-LD, UX-блоки', () => {
     expect(tbody.split('<tr').length - 1).toBe(8);
   });
 
-  it('FAQ: 9 вопросов, динамический диапазон цен из БД и свежая дата проверки в FishIndexIntro', () => {
-    expect(FISH_FAQ.length).toBe(9);
+  it('FAQ: 11 вопросов, динамический диапазон цен из БД и свежая дата проверки в FishIndexIntro', () => {
+    expect(FISH_FAQ.length).toBe(11);
     const dynamicFaq = buildFishFaq(SAMPLE_TOURS);
-    expect(dynamicFaq.length).toBe(9);
+    expect(dynamicFaq.length).toBe(11);
     const priceQ = dynamicFaq.find((q) => q.question.includes('Сколько стоит тур'));
     expect(priceQ?.answer).toContain('от 18 000 ₽ до 140 000 ₽');
 

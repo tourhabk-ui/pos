@@ -35,6 +35,8 @@ export function safeHref(raw: string): string | null {
   if (/^https?:\/\/[^\s]+$/i.test(href)) return publicExternalHref(href) ?? null;
   if (/^\/(?!\/)[^\s]*$/.test(href)) return href;
   if (/^tel:\+?[0-9-]{5,20}$/i.test(href)) return href;
+  // К разделу этой же страницы: id заголовка из оглавления.
+  if (/^#[a-z0-9-]+$/i.test(href)) return href;
   return null;
 }
 
