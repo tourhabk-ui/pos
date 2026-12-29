@@ -21,6 +21,8 @@ export interface ApprovedVariant {
   /** Способ передвижения словами парка; null — не указан. */
   movement: string | null;
   passportUrls: string[];
+  /** Паспорт у парка записан, но его файл не открывается (`PASSPORT_BROKEN_WORDS`). */
+  passportBroken: boolean;
   trackUrl: string | null;
   sourceUrl: string;
   /** Когда прочитана страница парка, 'YYYY-MM-DD'. */
@@ -79,3 +81,11 @@ export function approvedRouteLines(c: ApprovedRouteCase | null): string[] {
   lines.push(`Паспорт маршрута и GPS-трек — на сайте парка; источник: ${first.sourceUrl} (прочитано ${readOnWords(first.readOn)}).`);
   return lines;
 }
+
+/**
+ * Папка зимних паспортов на сайте парка отвечает ошибкой 500 — и со страницы
+ * парка тоже (проверено 30.12.2026, все 15 файлов). Ссылку в ошибку карточка не
+ * даёт. Парк починит папку — константу снять.
+ */
+export const PASSPORT_BROKEN_FOLDER = '/images/2024/pasporta_zima_2025/';
+export const PASSPORT_BROKEN_WORDS = 'паспорт на сайте парка не открывается (проверено 30 декабря 2026)';

@@ -22,7 +22,7 @@ import { logText } from '@/lib/log/log-text';
 import { routeInParkSql } from '@/lib/parks/route-in-park';
 import { PARK_STATUS_FRESH_HOURS, type ParkRouteStatus } from '@/lib/parks/park-route-status';
 import {
-  APPROVED_ROUTES_PARKS, APPROVED_ROUTES_SOURCE, type ApprovedRouteCase, type ApprovedSeason, type ApprovedVariant,
+  APPROVED_ROUTES_PARKS, APPROVED_ROUTES_SOURCE, PASSPORT_BROKEN_FOLDER, type ApprovedRouteCase, type ApprovedSeason, type ApprovedVariant,
 } from '@/lib/parks/approved-routes-words';
 
 export * from '@/lib/parks/approved-routes-words';
@@ -66,9 +66,11 @@ export function absoluteHttpUrls(urls: readonly string[] | null | undefined): st
 }
 
 function toVariant(r: Row): ApprovedVariant {
+  const passports = absoluteHttpUrls(r.passport_urls);
+  const opening = passports.filter((u) => !u.includes(PASSPORT_BROKEN_FOLDER));
   return {
     parkName: r.park_name, title: r.title, season: r.season, period: r.period, movement: r.movement,
-    passportUrls: absoluteHttpUrls(r.passport_urls), trackUrl: r.track_url, sourceUrl: r.source_url, readOn: r.read_on,
+    passportUrls: opening, passportBroken: opening.length < passports.length, trackUrl: r.track_url, sourceUrl: r.source_url, readOn: r.read_on,
     status: r.status_read_on ? r.status : null, statusReadOn: r.status_read_on,
   };
 }

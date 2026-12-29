@@ -4233,14 +4233,6 @@
     ]
   },
   {
-    "src": "/images/marketplace/dachny_hotsprings.jpg",
-    "widths": [
-      320,
-      640,
-      1280
-    ]
-  },
-  {
     "src": "/images/marketplace/gorely_crater.jpg",
     "widths": [
       320,
@@ -4261,21 +4253,6 @@
     "widths": [
       320,
       640
-    ]
-  },
-  {
-    "src": "/images/marketplace/rafting_bystraya.jpg",
-    "widths": [
-      320,
-      640
-    ]
-  },
-  {
-    "src": "/images/marketplace/sea_fishing_avacha.jpg",
-    "widths": [
-      320,
-      640,
-      1280
     ]
   },
   {
