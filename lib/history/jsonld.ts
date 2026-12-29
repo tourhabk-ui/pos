@@ -14,6 +14,7 @@ export function historyJsonLd(history: PlaceHistory | null | undefined): { subje
       inLanguage: 'ru',
       // Год до нашей эры в ISO 8601 сдвинут на единицу — не пишем, чем писать неверный.
       ...(i.observedYear !== null && i.observedYear > 0 ? { temporalCoverage: String(i.observedYear).padStart(4, '0') } : {}),
+      ...(i.observedYear === null && i.observedPeriod ? { temporalCoverage: i.observedPeriod.join('/') } : {}),
       ...(i.source.url ? { url: i.source.url } : {}),
       isPartOf: {
         '@type': i.source.kind === 'book' ? 'Book' : 'Dataset',

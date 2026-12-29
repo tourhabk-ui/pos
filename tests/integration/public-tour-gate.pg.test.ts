@@ -2040,7 +2040,7 @@ withPg('витрина туров: снятый тур не в плане и н�
       await add('h/rejected', 'rejected');
       await add('h/unmatched', 'unmatched');
       await add('h/nobody', 'approved', { reviewer: null });
-      await add('h/book', 'approved', { source: 'krasheninnikov-1755' });
+      await add('h/book', 'approved', { source: 'komarov-1912' });
       expect(await history()).toEqual({ state: 'empty' });
 
       await add('h/ok', 'approved', { year: 1990 });
@@ -2048,6 +2048,82 @@ withPg('витрина туров: снятый тур не в плане и н�
       expect(shown.state).toBe('ok');
       expect(shown.total).toBe(1);
       expect(shown.items!.map((i) => i.observedYear)).toEqual([1990]);
+    });
+
+    it('Крашенинников (1628) и старые имена (#4784): отрывки ложатся в очередь дословно, имя находит место только после одобрения', async () => {
+      const m1628 = readFileSync(join(process.cwd(), 'migrations', '1628_krasheninnikov_history_passages.sql'), 'utf8');
+      const file = JSON.parse(readFileSync(join(process.cwd(), 'content', 'history', 'krasheninnikov-1755.json'), 'utf8')) as {
+        passages: Array<{ placeId: string; placeName: string; locator: string; quote: string; observedYear: number | null; oldNames: string[] }>;
+      };
+      const ids = [...new Set(file.passages.map((x) => x.placeId))];
+      const madeHere = (await pool.query<{ id: string }>(
+        `INSERT INTO places (id, ark_id, name, lat, lng, is_visible, location_type)
+         SELECT u.id, gen_random_uuid(), u.name, 55, 160, TRUE, 'lake'
+           FROM unnest($1::text[], $2::text[]) AS u(id, name)
+         ON CONFLICT (id) DO NOTHING RETURNING id`,
+        [ids, ids.map((i) => file.passages.find((x) => x.placeId === i)!.placeName)],
+      )).rows.map((x) => x.id);
+      const { placesSearchQuery } = await import('@/lib/search/geo-query');
+      const { placeInfoForKuzmich } = await import('@/lib/kuzmich/place-info-tool');
+      const find = async (q: string) => {
+        const built = placesSearchQuery(q, 20);
+        return (await pool.query<{ title: string; old_name: { name: string; year: number } | null }>(built.sql, built.params)).rows;
+      };
+      const lake = file.passages.find((x) => x.oldNames.includes('Колкокро'))!;
+      const setStatus = (status: string, reviewer: string | null) => pool.query(
+        `UPDATE place_history_attestations SET status = $2, reviewed_by = $3::uuid, reviewed_at = CASE WHEN $3::uuid IS NULL THEN NULL ELSE NOW() END
+          WHERE place_id = $1 AND source_key = 'krasheninnikov-1755'`, [lake.placeId, status, reviewer]);
+      const ADMIN = '11111111-2222-3333-4444-555555555555';
+      try {
+        await pool.query(m1628);
+        await pool.query(m1628); // повтор ничего не добавляет
+        const rows = (await pool.query(
+          `SELECT place_id, locator, original_text, observed_year, old_names, status, published_year
+             FROM place_history_attestations WHERE source_key = 'krasheninnikov-1755' ORDER BY place_id, locator`,
+        )).rows;
+        const key = (a: string, b: string) => `${a}|${b}`;
+        expect(new Map(rows.map((r) => [key(r.place_id, r.locator), [r.original_text, r.observed_year, r.old_names]])))
+          .toEqual(new Map(file.passages.map((x) => [key(x.placeId, x.locator), [x.quote, x.observedYear, x.oldNames]])));
+        expect(rows.every((r) => r.status === 'pending' && r.published_year === 1755)).toBe(true);
+
+        // Ждёт проверки или одобрено без проверяющего — имя не находит ничего.
+        expect(await find('Колкокро')).toEqual([]);
+        await setStatus('approved', null);
+        expect(await find('Колкокро')).toEqual([]);
+
+        await setStatus('approved', ADMIN);
+        expect(await find('  колкокро ')).toEqual([expect.objectContaining({ title: lake.placeName, old_name: { name: 'Колкокро', year: 1755 } })]);
+        expect((await find(lake.placeName))[0]!.old_name).toBeNull();
+        // Часть старого имени — не имя.
+        const part = await find('Колко');
+        expect(part.map((r) => r.title)).not.toContain(lake.placeName);
+        expect(part.every((r) => r.old_name === null)).toBe(true);
+        const info = await placeInfoForKuzmich('Колкокро');
+        expect(info).toContain('«Колкокро» — старое имя (книга 1755 г.)');
+        expect(info).toContain(lake.placeName);
+        expect(info).toContain('1737–1741 гг.');
+
+        // Так сейчас зовётся другое место — старое имя молчит, находится то место.
+        await pool.query(`INSERT INTO places (id, ark_id, name, lat, lng, is_visible, location_type)
+                          VALUES ('tp-old-name-twin', gen_random_uuid(), 'Колкокро', 53, 158, TRUE, 'lake')`);
+        const twin = await find('Колкокро');
+        expect(twin.map((r) => [r.title, r.old_name])).toEqual([['Колкокро', null]]);
+        // То же, когда имя занято псевдонимом другого места.
+        await pool.query(`UPDATE places SET name = 'Озеро с псевдонимом' WHERE id = 'tp-old-name-twin'`);
+        await pool.query(`INSERT INTO place_aliases (place_id, alias) VALUES ('tp-old-name-twin', 'Колкокро')`);
+        expect((await find('Колкокро')).map((r) => [r.title, r.old_name])).toEqual([['Озеро с псевдонимом', null]]);
+        await pool.query(`DELETE FROM place_aliases WHERE place_id = 'tp-old-name-twin'`);
+
+        // Скрытое место по старому имени не находится и агенту.
+        await pool.query(`UPDATE places SET is_visible = FALSE WHERE id = $1`, [lake.placeId]);
+        expect(await find('Колкокро')).toEqual([]);
+        expect(await placeInfoForKuzmich('Колкокро')).toBeNull();
+      } finally {
+        await pool.query(`DELETE FROM place_history_attestations WHERE source_key = 'krasheninnikov-1755'`);
+        await pool.query(`DELETE FROM place_aliases WHERE place_id = 'tp-old-name-twin'`);
+        await pool.query(`UPDATE places SET is_visible = TRUE WHERE id = $1`, [lake.placeId]);
+        await pool.query(`DELETE FROM places WHERE id = ANY($1::text[]) OR id = 'tp-old-name-twin'`, [madeHere]);
+      }
     });
 
     it('туры места не прочитались — «failed» и SQLSTATE в логе; карточка места отвечает 200', async () => {

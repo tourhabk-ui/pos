@@ -21,6 +21,7 @@
  * tests/integration/mcp-search.pg.test.ts (поиск в шапке).
  */
 import { containsPattern, escapeLike } from '@/lib/db/like';
+import { oldNameMatchSql } from '@/lib/history/public';
 import { MATCHES_NAME_OR_ALIAS, NOT_MERGED } from '@/lib/places/aliases';
 import { requiredTermGroups, searchTerms } from './query-words';
 import { fuzzyMatchSql, normRu } from './fuzzy';
@@ -48,15 +49,21 @@ function byWords(q: string, limit: number, cond: (param: string, norm: string) =
   };
 }
 
-/** Места: имя или псевдоним, только видимые и не слитые. */
+/**
+ * Места: имя или псевдоним, только видимые и не слитые. Старое имя из
+ * одобренной выписки (#4784) — только целиком, и строка приходит с ним в
+ * `old_name`: выдача подписывает его как старое.
+ */
 export function placesSearchQuery(q: string, limit: number): SearchQuery {
   const w = byWords(q, limit, (p, n) => `(${MATCHES_NAME_OR_ALIAS('p', p)} OR ${fuzzyMatchSql('p.name', n)})`);
   return {
-    sql: `SELECT p.id, p.name AS title, p.location_type, (${w.hits}) AS hits
+    sql: `SELECT p.id, p.name AS title, p.location_type, (${w.hits}) AS hits, old.name AS old_name
        FROM places p
+       LEFT JOIN LATERAL (SELECT ${oldNameMatchSql('p', '$1')} AS name) old ON TRUE
       WHERE p.is_visible = TRUE AND ${NOT_MERGED('p')}
-        AND (${w.where})
-      ORDER BY hits DESC,
+        AND (${w.where} OR old.name IS NOT NULL)
+      ORDER BY (old.name IS NOT NULL) DESC,
+               hits DESC,
                CASE WHEN p.name ILIKE $1 THEN 0 ELSE 1 END,
                LENGTH(p.name) ASC
       LIMIT ${w.limit}`,

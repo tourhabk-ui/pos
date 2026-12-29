@@ -5,7 +5,8 @@
  *
  * Пачкой: проверяющий одобряет хронику извержений одного вулкана целиком.
  * Пачка решается вся или никак: если хоть одну выписку нельзя одобрить
- * (рассмотрена, признаков меньше двух, право на источник не проверено), ответ
+ * (рассмотрена, признаков меньше двух, право на источник не проверено, отрывок
+ * книги — его одобряют только по одному), ответ
  * 409 со списком причин и ничего не меняется — половина решения хуже никакого.
  */
 import { NextRequest, NextResponse } from 'next/server';
@@ -13,7 +14,7 @@ import { z } from 'zod';
 import { requireAdmin } from '@/lib/auth/middleware';
 import { transaction } from '@/lib/database';
 import { safeMsg } from '@/lib/errors/sanitize';
-import { approvalBlocker } from '@/lib/history/attestations';
+import { approvalBlocker, batchBlocker } from '@/lib/history/attestations';
 
 export const dynamic = 'force-dynamic';
 
@@ -59,11 +60,12 @@ export async function POST(request: NextRequest) {
       );
       const found = new Map(res.rows.map((r) => [r.id, r]));
       const problems: Array<{ id: string; reason: string }> = [];
+      const batch = action === 'approve' ? batchBlocker(res.rows) : null;
       for (const id of ids.map(String)) {
         const row = found.get(id);
         if (!row) { problems.push({ id, reason: 'выписки нет' }); continue; }
         if (action === 'approve') {
-          const blocker = approvalBlocker(row);
+          const blocker = approvalBlocker(row) ?? (batch && batchBlocker([row, row]) ? batch : null);
           if (blocker) problems.push({ id, reason: blocker });
         } else if (row.status !== 'pending') {
           problems.push({ id, reason: 'выписка уже рассмотрена' });

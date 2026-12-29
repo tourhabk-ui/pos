@@ -23,7 +23,7 @@ interface Row {
   id: string; place_id: string; place_name: string | null; source_key: string; locator: string;
   source_version: string | null; scan_url: string | null; original_text: string; translated_text: string | null;
   model: string | null; data: unknown; observed_year: number | null; published_year: number | null;
-  name_in_source: string | null; match_signals: unknown; status: string; reject_reason: string | null;
+  name_in_source: string | null; old_names: string[]; match_signals: unknown; status: string; reject_reason: string | null;
   reviewed_at: string | null;
 }
 
@@ -35,11 +35,13 @@ export async function GET(request: NextRequest) {
     const rows = await query<Row>(
       `SELECT a.id::text, a.place_id, p.name AS place_name, a.source_key, a.locator, a.source_version,
               a.scan_url, a.original_text, a.translated_text, a.model, a.data, a.observed_year,
-              a.published_year, a.name_in_source, a.match_signals, a.status, a.reject_reason, a.reviewed_at
+              a.published_year, a.name_in_source, a.old_names, a.match_signals, a.status, a.reject_reason, a.reviewed_at
          FROM place_history_attestations a
          LEFT JOIN places p ON p.id::text = a.place_id
         WHERE ($1::boolean OR a.status = 'pending')
-        ORDER BY p.name NULLS LAST, a.place_id, a.observed_year NULLS FIRST, a.id
+        -- Отрывки книг — первыми: их единицы, а извержений сотни, и за пределом
+        -- списка отрывок ждал бы, пока не решат все извержения (#4781).
+        ORDER BY (a.source_key = 'gvp-votw'), p.name NULLS LAST, a.place_id, a.observed_year NULLS FIRST, a.id
         LIMIT 500`,
       [all],
     );
@@ -54,6 +56,7 @@ export async function GET(request: NextRequest) {
       placeName: r.place_name,
       sourceKey: r.source_key,
       sourceTitle: historySource(r.source_key)?.title ?? null,
+      isBook: historySource(r.source_key)?.kind === 'book',
       locator: r.locator,
       sourceVersion: r.source_version,
       scanUrl: r.scan_url,
@@ -64,6 +67,7 @@ export async function GET(request: NextRequest) {
       observedYear: r.observed_year,
       publishedYear: r.published_year,
       nameInSource: r.name_in_source,
+      oldNames: r.old_names,
       signals: parseSignals(r.match_signals),
       status: r.status,
       rejectReason: r.reject_reason,

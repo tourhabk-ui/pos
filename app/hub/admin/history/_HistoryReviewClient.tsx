@@ -10,7 +10,7 @@ interface Item {
   locator: string; sourceVersion: string | null; scanUrl: string | null; originalText: string;
   translatedText: string | null; model: string | null; line: string | null; observedYear: number | null;
   nameInSource: string | null; signals: Signal[]; status: string; rejectReason: string | null;
-  blocker: string | null;
+  blocker: string | null; isBook: boolean; oldNames?: string[];
 }
 interface Count { status: string; n: number }
 interface Problem { id: string; reason: string }
@@ -63,9 +63,12 @@ export default function HistoryReviewClient() {
   const groups = useMemo(() => {
     const map = new Map<string, Item[]>();
     for (const it of items) {
-      const list = map.get(it.placeId) ?? [];
+      // Книга и хроника извержений одного места — разные карточки: признаки
+      // совпадения у них разные, а решение по книге — по одному отрывку.
+      const key = `${it.placeId}|${it.sourceKey}`;
+      const list = map.get(key) ?? [];
       list.push(it);
-      map.set(it.placeId, list);
+      map.set(key, list);
     }
     return [...map.entries()];
   }, [items]);
@@ -133,12 +136,12 @@ export default function HistoryReviewClient() {
           <p className="text-[var(--text-secondary)]">Выписок, ждущих проверки, нет.</p>
         ) : (
           <div className="space-y-8">
-            {groups.map(([placeId, list]) => {
-              const approvable = list.filter((it) => it.status === 'pending' && !it.blocker).map((it) => it.id);
+            {groups.map(([groupKey, list]) => {
+              const approvable = list.filter((it) => it.status === 'pending' && !it.blocker && !it.isBook).map((it) => it.id);
               const pending = list.filter((it) => it.status === 'pending').map((it) => it.id);
-              const reason = reasons[placeId] ?? '';
+              const reason = reasons[groupKey] ?? '';
               return (
-                <section key={placeId} className="ds-card p-4 space-y-4">
+                <section key={groupKey} className="ds-card p-4 space-y-4">
                   <div className="space-y-1">
                     <h2 className="ds-h2">{list[0].placeName ?? 'Места с таким id в каталоге нет'}</h2>
                     <p className="text-xs text-[var(--text-secondary)]">
@@ -154,29 +157,35 @@ export default function HistoryReviewClient() {
                   </div>
                   {pending.length > 0 && (
                     <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button" disabled={acting !== null || approvable.length === 0}
-                        onClick={() => decide(placeId, approvable, 'approve')}
-                        className="ds-btn ds-btn-primary inline-flex items-center gap-1"
-                      >
-                        <Check className="w-4 h-4" /> Одобрить все, что можно ({approvable.length})
-                      </button>
+                      {list[0].isBook ? (
+                        <p className="w-full text-sm text-[var(--text-secondary)]">
+                          Отрывки книги одобряют по одному: прочитайте, об этом ли месте речь.
+                        </p>
+                      ) : (
+                        <button
+                          type="button" disabled={acting !== null || approvable.length === 0}
+                          onClick={() => decide(groupKey, approvable, 'approve')}
+                          className="ds-btn ds-btn-primary inline-flex items-center gap-1"
+                        >
+                          <Check className="w-4 h-4" /> Одобрить все, что можно ({approvable.length})
+                        </button>
+                      )}
                       <button
                         type="button" disabled={acting !== null}
-                        onClick={() => decide(placeId, pending, 'unmatched')}
+                        onClick={() => decide(groupKey, pending, 'unmatched')}
                         className="ds-btn ds-btn-secondary"
                       >
                         Не наше место
                       </button>
                       <input
                         value={reason}
-                        onChange={(e) => setReasons((r) => ({ ...r, [placeId]: e.target.value }))}
+                        onChange={(e) => setReasons((r) => ({ ...r, [groupKey]: e.target.value }))}
                         placeholder="Причина отказа"
                         className="ds-input text-sm min-h-[44px] flex-1 min-w-[12rem]"
                       />
                       <button
                         type="button" disabled={acting !== null || reason.trim().length === 0}
-                        onClick={() => decide(placeId, pending, 'reject', reason.trim())}
+                        onClick={() => decide(groupKey, pending, 'reject', reason.trim())}
                         className="ds-btn ds-btn-danger inline-flex items-center gap-1"
                       >
                         <X className="w-4 h-4" /> Отклонить все
@@ -190,6 +199,12 @@ export default function HistoryReviewClient() {
                           <span className="ds-badge">{STATUS_LABEL[it.status] ?? it.status}</span>
                           <span className="text-[var(--text-primary)]">{it.line ?? 'Запись источника не разобралась — посмотрите оригинал'}</span>
                         </div>
+                        {it.isBook && (
+                          <p className="text-xs text-[var(--text-secondary)]">
+                            {it.locator}
+                            {it.oldNames?.length ? `. Старое имя для поиска: ${it.oldNames.map((n) => `«${n}»`).join(', ')}` : ''}
+                          </p>
+                        )}
                         {it.blocker && <p className="text-xs text-[var(--warning)]">Одобрить нельзя: {it.blocker}</p>}
                         {it.rejectReason && <p className="text-xs text-[var(--text-secondary)]">Причина отказа: {it.rejectReason}</p>}
                         <details className="text-xs text-[var(--text-secondary)]">
