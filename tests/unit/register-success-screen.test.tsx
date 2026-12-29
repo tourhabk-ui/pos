@@ -127,7 +127,9 @@ describe('экран после отправки открывается с на�
     m.submit.mockResolvedValueOnce({ ok: true, registrationId: ID, sheet: null });
     fireEvent.click(screen.getByRole('button', { name: /Включить контроль/ }));
     await waitFor(() => expect(screen.getByText('Контроль возвращения включён')).toBeTruthy());
-    expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ top: 0 }));
+    // Экран виден раньше, чем отработает эффект прокрутки: на загруженной машине проверка
+    // в тот же миг падала (CI на main 29.12). Ждём сам вызов.
+    await waitFor(() => expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ top: 0 })));
   });
 });
 
