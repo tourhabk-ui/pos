@@ -986,3 +986,82 @@ withPg('миграция 1463: противоречия в карточке ту
     expect(await read()).toEqual(once);
   });
 });
+
+/**
+ * Чужая линия на карточке без своей (29.12): «Мыс Маячный» показывал тропу в
+ * Налычеве — у обоих источником записана главная страница портала. Судится
+ * карточкой и выгрузкой GPX на настоящей базе, а не текстом запроса.
+ */
+withPg('карточка без своей линии не берёт чужую по общему адресу сайта', () => {
+  let pool: Pool;
+  let load: typeof import('@/lib/routes/route-detail').loadRouteDetail;
+  let gpx: typeof import('@/app/api/routes/[id]/export/route').GET;
+  const line = (lat: number) => JSON.stringify({ type: 'LineString', source: 'osm', coordinates: [[158, lat], [158.01, lat + 0.01], [158.02, lat + 0.02]] });
+
+  beforeAll(async () => {
+    const { Pool: PgPool } = await import('pg');
+    const dbUrl = await createTestDatabase(PG_URL, 'borrowed_line_test');
+    pool = new PgPool({ connectionString: dbUrl, max: 2 });
+    process.env.DATABASE_URL = dbUrl;
+    process.env.DATABASE_SSL = 'false';
+    vi.resetModules();
+    ({ loadRouteDetail: load } = await import('@/lib/routes/route-detail'));
+    ({ GET: gpx } = await import('@/app/api/routes/[id]/export/route'));
+    await pool.query('TRUNCATE route_waypoints, kamchatka_routes, places CASCADE');
+  });
+  afterAll(async () => {
+    const { pool: appPool } = await import('@/lib/db-pool');
+    await appPool.end();
+    await pool?.end();
+  });
+
+  async function add(title: string, url: string | null, o: { lat?: number; ark?: boolean; mergedInto?: string; meta?: object } = {}): Promise<string> {
+    const { rows } = await pool.query<{ id: string; card: string }>(
+      `INSERT INTO kamchatka_routes (id, ark_id, title, slug, category, source_url, geometry, is_visible, merged_into_id, metadata)
+       VALUES (gen_random_uuid(), CASE WHEN $5 THEN gen_random_uuid() END, $1, $1, 'trekking', $2, $3::jsonb, TRUE, $4::uuid, $6::jsonb)
+       RETURNING id::text AS id, COALESCE(ark_id, id)::text AS card`,
+      [title, url, o.lat === undefined ? null : line(o.lat), o.mergedInto ?? null, o.ark ?? false, JSON.stringify(o.meta ?? {})]);
+    return o.mergedInto === undefined ? rows[0]!.card : rows[0]!.id;
+  }
+  /** Широта начала линии на карточке и в GPX; null — линии нет. */
+  async function seen(id: string): Promise<{ card: number | null; gpx: number | null }> {
+    const r = await load(id, { explain: false, countView: false });
+    if (r.kind !== 'found') throw new Error(`карточка ${id}: ${r.kind}`);
+    const track = (r.data as { track: Array<[number, number]> | null }).track;
+    const res = await gpx(new Request(`http://t/api/routes/${id}/export`) as never, { params: Promise.resolve({ id }) });
+    const m = (await res.text()).match(/<trkpt lat="([\d.]+)"/);
+    return { card: track?.length ? track[0]![0] : null, gpx: m ? Number(m[1]) : null };
+  }
+
+  it('главная страница портала и страница со многими линиями не связывают; своя страница — связывает', async () => {
+    const ROOT = 'https://portal.example';
+    await add('nalychevo', ROOT, { lat: 53.42 });
+    const cape = await add('mys', ROOT);
+    const capeSlash = await add('mys-slash', `${ROOT}/`);
+    await add('root-slash', `${ROOT}/`, { lat: 54 });
+    expect(await seen(cape)).toEqual({ card: null, gpx: null });
+    expect(await seen(capeSlash)).toEqual({ card: null, gpx: null });
+
+    const LIST = `${ROOT}/dostoprimechatelnosti`;
+    await add('list-a', LIST, { lat: 51.5 });
+    await add('list-b', LIST, { lat: 56.05 });
+    expect(await seen(await add('list-c', LIST))).toEqual({ card: null, gpx: null });
+
+    const PAGE = `${ROOT}/routes/zamok`;
+    const twin = await add('twin', PAGE, { lat: 52.5 });
+    await add('twin-merged', PAGE, { lat: 55, mergedInto: twin });
+    expect(await seen(await add('bez-linii', PAGE))).toEqual({ card: 52.5, gpx: 52.5 });
+    expect(await seen(await add('zapret', PAGE, { meta: { line_source: 'owner-decision' } }))).toEqual({ card: null, gpx: null });
+  });
+
+  it('своя линия и явная связь остаются, в том числе у маршрута со вторым номером', async () => {
+    const PAGE = 'https://portal.example/routes/dva';
+    const own = await add('own-ark', PAGE, { lat: 52.1, ark: true });
+    await add('own-neighbour', PAGE, { lat: 52.9 });
+    expect(await seen(own)).toEqual({ card: 52.1, gpx: 52.1 });
+
+    const linked = await add('linked', 'https://portal.example');
+    await add('linked-track', null, { lat: 57, meta: { place_ark_id: linked } });
+    expect(await seen(linked)).toEqual({ card: 57, gpx: 57 });
+  });
+});

@@ -21,7 +21,7 @@ import { query } from '@/lib/database';
 import { pool } from '@/lib/db-pool';
 import { extractTrackpoints, decimateTrackWithScale } from '@/lib/routes/track';
 import { accumulateRelief } from '@/lib/routes/relief';
-import { lineNotWithheldSql } from '@/lib/routes/distance-decision';
+import { BORROWED_LINE_JOIN_SQL } from '@/lib/routes/borrowed-line';
 import { collapseOperationalAlerts } from '@/lib/routes/operational-alerts';
 import { buildRoutePassport } from '@/lib/routes/passport';
 import { MIN_ROUTE_WAYPOINTS } from '@/lib/routes/navigability';
@@ -387,21 +387,7 @@ export async function loadRouteDetail(id: string, opts: RouteDetailOptions) {
      -- ищется по обоим, иначе маршрут с заполненным ark_id терял трек,
      -- МЧС-поля и waypoints (id-пространства расходились молча).
      LEFT JOIN kamchatka_routes kr ON kr.id = ark.id OR kr.ark_id = ark.id
-     LEFT JOIN LATERAL (
-       -- Трек места может жить отдельной строкой kamchatka_routes
-       -- (точка «Гора Замок» ↔ её маршрут): связь через metadata.place_ark_id
-       -- или общий source_url — та же логика, что в GPX-экспорте
-       SELECT geometry FROM kamchatka_routes k2
-       WHERE k2.geometry IS NOT NULL
-         AND ${lineNotWithheldSql('ark.payload')}
-         AND k2.id <> ark.id
-         AND k2.id IS DISTINCT FROM kr.id
-         AND (
-           k2.metadata->>'place_ark_id' = ark.id::text
-           OR (ark.source_url IS NOT NULL AND k2.source_url = ark.source_url)
-         )
-       LIMIT 1
-     ) krs ON TRUE
+     ${BORROWED_LINE_JOIN_SQL}
      LEFT JOIN LATERAL (
        SELECT slug, display_name FROM parks
        WHERE kr.park_name IS NOT NULL
