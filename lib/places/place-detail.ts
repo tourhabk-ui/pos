@@ -23,6 +23,7 @@ import { shownPhotoSql } from '@/lib/images/origin';
 import { isOwnImageUrl, ownImageUrls } from '@/lib/images/own-image-url';
 import { asProfileSource, crowdsOnScale, honestSafetyFields } from '@/lib/safety/profile-source';
 import { decodeAlertLines, decodeAlertTextOpt } from '@/lib/safety/alert-text';
+import { parkClosureMark } from '@/lib/safety/park-closure-mark';
 import { isoUtcSql } from '@/lib/db/timestamp-iso';
 import { asCoordSource } from '@/lib/places/coord-source';
 import { descriptionWrittenByModel, type LastDescriptionWrite } from '@/lib/places/description-by-model';
@@ -581,6 +582,14 @@ export async function loadPlaceDetail(id: string, opts: { countView: boolean }):
           linkedVolcanoes: (r.linked_volcanoes as string | null) ?? null,
           updatedAt: r.realtime_updated_at as string | null,
           outsideKraiSources: isOutsideKraiSources(r.zone as string | null),
+          // Та же пометка, что у карты и списка мест (#4807): шторке карты.
+          parkClosure: parkClosureMark({
+            isOpen: null,
+            status: (r.recommender_status as string | null) ?? null,
+            updatedAt: r.realtime_updated_at as string | null,
+            reason: (r.status_reason as string | null) ?? null,
+            activeAlerts: r.active_alerts as string[] | null,
+          }),
         } : null,
 
         routes: routes.map(raw => {

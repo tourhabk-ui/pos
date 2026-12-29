@@ -36,6 +36,7 @@ import { jsonLdHtml } from '@/lib/seo/json-ld-html';
 import { loadOpenDateYears } from '@/lib/tours/nearest-free-date';
 import { LandingContent } from '@/components/landings/LandingContent';
 import { landingBySlug } from '@/lib/landings/landings';
+import { faqFromBlocks, parseArticleMarkdown } from '@/lib/articles/markdown';
 import { loadPublicTours } from '@/lib/landings/tours';
 import { landingWithLiveText } from '@/lib/landings/live-text';
 import { landingWithAccessNow } from '@/lib/safety/access-now-load';
@@ -160,6 +161,8 @@ export async function generateMetadata(
  * как /operators, отдаёт список в первом HTML. Сторож:
  * tests/unit/list-pages-not-streamed.test.ts.
  */
+/** Раздел вопросов в тексте хаба (lib/landings/texts-hubs). */
+const FAQ_HEADING = '## Частые вопросы\n\n';
 const CHOOSE_GUIDE = landingBySlug('kakie-tury-vybrat-na-kamchatke');
 
 export default async function CatalogPage(props: { searchParams?: Promise<RawSearchParams> } = {}) {
@@ -233,7 +236,7 @@ export default async function CatalogPage(props: { searchParams?: Promise<RawSea
   const BOOKING_LEAD = 'Откройте тур и отправьте заявку на дату; порядок бронирования описан на странице';
   const BOOKING_PATH = '/bronirovanie-turov-kamchatka';
   const BOOKING_TITLE = 'Где забронировать тур на Камчатку';
-  const faq: { question: string; answer: string; node?: ReactNode }[] = [
+  const faq: { question: string; answer: string; markdown?: string; node?: ReactNode }[] = [
     {
       question: 'Где купить тур на Камчатку?',
       answer: `В этом каталоге — ${total > 0 ? `${total} ${plural(total, 'тур', 'тура', 'туров')}` : 'туры'} местных операторов Камчатки с программой, ценой и датами. Выберите тур и отправьте заявку: оператор подтверждает её сам.`,
@@ -246,6 +249,7 @@ export default async function CatalogPage(props: { searchParams?: Promise<RawSea
       question: 'Как забронировать тур?',
       // В разметку — то же предложение, адрес в конце без точки: в JSON-LD нет ссылок, только текст.
       answer: BOOKING_LEAD + ' «' + BOOKING_TITLE + '»: ' + SITE + BOOKING_PATH,
+      markdown: `${BOOKING_LEAD} [«${BOOKING_TITLE}»](${BOOKING_PATH}).`,
       node: (
         <>
           {BOOKING_LEAD}{' '}
@@ -254,10 +258,24 @@ export default async function CatalogPage(props: { searchParams?: Promise<RawSea
       ),
     },
   ];
+  // Блок вопросов на странице один (слово владельца 29.12). На первой странице
+  // эти вопросы встают первыми в «Частые вопросы» хаба «Какие туры выбрать»; на
+  // ?page=2.. и при непрочитанном хабе его нет, и они стоят своим блоком внизу.
+  const guide = page === 1 && guideRes.status === 'fulfilled'
+    ? landingWithLiveText(guideRes.value.landing, liveRes.status === 'fulfilled' ? liveRes.value : null, { total: initial?.total ?? null })
+    : null;
+  // О чём у хаба уже есть свой раздел («Как забронировать тур?»), второй раз не спрашиваем.
+  const guideWithFaq = guide && guide.after.includes(FAQ_HEADING)
+    ? { ...guide, after: guide.after.replace(FAQ_HEADING, () => FAQ_HEADING + faq.filter((f) => !guide.before.includes(f.question)).map((f) => `**${f.question}**\n${f.markdown ?? f.answer}\n\n`).join('')) }
+    : null;
+  // Разметка — ровно те вопросы, что видны на странице.
+  const shownFaq = guideWithFaq
+    ? faqFromBlocks(parseArticleMarkdown(guideWithFaq.after)).map(({ q, a }) => ({ question: q, answer: a }))
+    : faq;
   const faqJsonLd = {
     '@context': 'https://schema.org',
     '@type': 'FAQPage',
-    mainEntity: faq.map((f) => ({ '@type': 'Question', name: f.question, acceptedAnswer: { '@type': 'Answer', text: f.answer } })),
+    mainEntity: shownFaq.map((f) => ({ '@type': 'Question', name: f.question, acceptedAnswer: { '@type': 'Answer', text: f.answer } })),
   };
 
   return (
@@ -295,10 +313,10 @@ export default async function CatalogPage(props: { searchParams?: Promise<RawSea
           под витриной, чтобы туры оставались первым экраном. Числа — из базы на
           запросе; «туров всего» — тот же total, что у списка и FAQ. */}
       {/* Длинный вводный SEO-текст — только на первой странице, на ?page=2..4 не дублируется (Сыщик 13.12). */}
-      {page === 1 && guideRes.status === 'fulfilled' && (
+      {guide && (
       <section aria-label="Какие туры выбрать на Камчатке" className={`${pageContainer('showcase')} pb-8`}>
         <LandingContent
-          landing={landingWithLiveText(guideRes.value.landing, liveRes.status === 'fulfilled' ? liveRes.value : null, { total: initial?.total ?? null })}
+          landing={guideWithFaq ?? guide}
           tours={null}
           showH1={false}
           withJsonLd={false}
@@ -306,6 +324,7 @@ export default async function CatalogPage(props: { searchParams?: Promise<RawSea
         />
       </section>
       )}
+      {!guideWithFaq && (
       <section aria-labelledby="catalog-faq" className="mx-auto w-full max-w-[1920px] px-4 sm:px-6 xl:px-8 2xl:px-10 pb-6">
         <h2 id="catalog-faq" className="ds-h2 mb-3">Частые вопросы о турах на Камчатку</h2>
         <dl className="grid gap-3 max-w-3xl lg:max-w-none lg:grid-cols-3 lg:gap-6">
@@ -317,6 +336,7 @@ export default async function CatalogPage(props: { searchParams?: Promise<RawSea
           ))}
         </dl>
       </section>
+      )}
       <div className="mx-auto w-full max-w-[1920px] px-4 sm:px-6 xl:px-8 2xl:px-10 pb-10">
         <KuzmichContacts labels />
       </div>
