@@ -1,6 +1,6 @@
 {
-  "run": 5,
-  "why": "29.12, сверка маршрутов, у которых парком записаны «Вулканы Камчатки» (слово владельца «да»): паспорта двух маршрутов у Эссо, которых в базе нет.",
+  "run": 6,
+  "why": "29.12, четыре утверждённых маршрута парков без карточки на Ведаре (слово владельца «карт-бланш»): «Синегорье», «Вокруг Вершинской», «На Конические дайки» (зима и лето), «Верблюд» на колёсной технике.",
   "run1_result": "Прогон Actions 52217383974, 28.12: прочитаны 14 паспортов; по ним миграции 1610 (описания) и 1612 (сезон, длина, сложность, ссылка).",
   "images": false,
   "dpi": 80,
@@ -8,12 +8,24 @@
   "lists": [],
   "passports": [
     {
-      "slug": "dimshikanskij-kordon-leto",
-      "url": "https://www.vulcanikamchatki.ru/files/pasporta_2024/12_pasport_ppb_esso_-_dimshikanskij_kordon.pdf"
+      "slug": "sinegore",
+      "url": "https://www.vulcanikamchatki.ru/files/pasporta_2024/9_pasport_ppb_sinegor_e.pdf"
     },
     {
-      "slug": "kanon-snoubordistov-leto",
-      "url": "https://www.vulcanikamchatki.ru/files/pasporta_2024/13_pasport_ppb_esso_-_kan_on_snoubordistov.pdf"
+      "slug": "vokrug-vershinskoj",
+      "url": "https://www.vulcanikamchatki.ru/images/2024/pasporta_zima_2025/pasport_7_vokrug_vershinskoj.pdf"
+    },
+    {
+      "slug": "konicheskie-dajki-zima",
+      "url": "https://www.vulcanikamchatki.ru/images/2024/pasporta_zima_2025/pasport_8_na_konicheskie_dajki_koryakskogo_vulkana.pdf"
+    },
+    {
+      "slug": "konicheskie-dajki-leto",
+      "url": "https://www.vulcanikamchatki.ru/files/2025/pasport_2025/pasport_8_konicheskie_dajki.pdf"
+    },
+    {
+      "slug": "verblyud-kolesnaya",
+      "url": "https://www.vulcanikamchatki.ru/images/2024/pasporta_zima_2025/doc03666920250317174012.pdf"
     }
   ],
   "run2_result": "Прогон Actions 52250522111, 28.12: прочитаны 13 паспортов и два списка. Зимний паспорт Верблюда ответил 500. На vulcanikamchatki.ru 53 ссылки на PDF: Ганальских востряков, Диких озерков и сопки Никольской среди них нет. Страница реестра visitkamchatka.ru отдаёт без скриптов только три служебных PDF, списка паспортов в ней нет. По итогам — миграция 1613.",
