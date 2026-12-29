@@ -664,6 +664,8 @@ function departureLine(at: number): string {
 
 interface FoundShift {
   clock: ClockShift;
+  /** Сколько выездов сдвиг не объясняет: по этому числу выбирается направление. */
+  unexplained: number;
   calendarLines: Set<string>;
   gone: string[];
   fresh: string[];
@@ -684,14 +686,17 @@ function clockShiftOf(prevText: string, nextText: string, today: string): FoundS
       !next.starts.has(at + by) && new Date(at).toISOString().slice(0, 10) > today);
     if (moved.length < (moved.length + gone.length) * CLOCK_MIN_SHARE) continue;
     const fresh = [...next.starts].filter((at) => !prev.starts.has(at - by));
-    if (best && best.gone.length + best.fresh.length <= gone.length + fresh.length) continue;
     // Это время стоит на странице и до сдвига, и после: выезд мог остаться, мог
     // уйти, а на его место встать соседний. По странице не узнать, поэтому
     // отчёт говорит только то, что видно, и не называет его ни снятым, ни новым.
     const inBoth = (at: number) => prev.starts.has(at) && next.starts.has(at);
     const unclear = [...new Set([...gone, ...fresh])].filter(inBoth);
+    // О направлении сдвига такое время тоже не говорит: в счёт необъяснённого не идёт.
+    const unexplained = [...gone, ...fresh].filter((at) => !inBoth(at)).length;
+    if (best && best.unexplained <= unexplained) continue;
     best = {
       clock: { hours, departures: moved.length },
+      unexplained,
       calendarLines: new Set([...prev.lines, ...next.lines]),
       gone: gone.filter((at) => !inBoth(at)).map(departureLine),
       fresh: [

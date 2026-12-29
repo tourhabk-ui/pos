@@ -1007,6 +1007,14 @@ describe('сбились часы сайта (29.12, laguna-expedition.ru)', () 
     }
   });
 
+  it('сегодняшние выезды, не сдвинувшиеся с места, направления сдвига не меняют', () => {
+    const today = ['02:00', '03:00', '14:00', '15:00'].map((t) => `2026-12-29T${t}`);
+    const d = meaningfulDiff(
+      pageText({ from: '2026-12-29T09:00', extra: today }),
+      pageText({ from: '2026-12-30T09:00', days: 39, shift: -12, extra: ['2026-12-30T02:00', '2026-12-30T03:00'] }), TODAY);
+    expect(d?.clock).toEqual({ hours: -12, departures: 39 });
+  });
+
   it('перенос всех выездов на час, на три и смена времени у половины — обычная правка, строки видны', () => {
     for (const shift of [1, 3, -1]) {
       const d = meaningfulDiff(pageText(), pageText({ shift }), TODAY);
