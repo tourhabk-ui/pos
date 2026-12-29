@@ -35,6 +35,7 @@ const TEST_DB = 'model_place_text_test';
 const MIGRATION_1309 = readFileSync(join(process.cwd(), 'migrations/1309_place_model_descriptions_withdrawn.sql'), 'utf-8');
 
 const MIGRATION_1606 = readFileSync(join(process.cwd(), 'migrations/1606_passport_route_descriptions.sql'), 'utf-8');
+const MIGRATION_1622 = readFileSync(join(process.cwd(), 'migrations/1622_volcano_route_texts_20.sql'), 'utf-8');
 const MIGRATION_1609 = readFileSync(join(process.cwd(), 'migrations/1609_empty_route_descriptions_withdrawn.sql'), 'utf-8');
 const MIGRATION_1612 = readFileSync(join(process.cwd(), 'migrations/1612_passport_facts_14_routes.sql'), 'utf-8');
 const MIGRATION_1613 = readFileSync(join(process.cwd(), 'migrations/1613_route_seasons_import_code_20.sql'), 'utf-8');
@@ -396,6 +397,61 @@ withPg('модель не пишет тексты мест (слово влад�
 
       await pool.query(MIGRATION_1606);
       expect(await state()).toEqual([p, t]);
+    });
+
+    it('1622: двадцать текстов о вулканах — с источником; правка человека и слово владельца остаются', async () => {
+      // Начало, прежняя длина и новый текст — из самой миграции: список один.
+      const rows = [...MIGRATION_1622.matchAll(/^ {2}\('([a-z0-9-]+)', '((?:[^']|'')+)', (\d+),$/gm)]
+        .map((m) => ({ slug: m[1]!, was: m[2]!.replace(/''/g, "'").padEnd(Number(m[3]), 'я') }));
+      expect(rows).toHaveLength(20);
+      const EDITED = 'vulkan-opala';
+      const OWNER = 'vulkan-udina';
+      const ICHA = 'vulkan-ichinskaya-sopka';
+      const clean = () => pool.query('DELETE FROM kamchatka_routes WHERE slug = ANY($1::text[])', [rows.map((r) => r.slug)]);
+      await clean();
+      for (const r of rows) {
+        const id = await route(r.slug, r.slug, r.slug === EDITED ? `${r.was} Дописал человек.` : r.was);
+        if (r.slug === OWNER) {
+          await pool.query(
+            `INSERT INTO description_provenance (entity_id, entity_kind, written_by, chars) VALUES ($1::uuid, 'route', 'owner-decision', $2)`,
+            [id, r.was.length]);
+        }
+      }
+      await pool.query(`UPDATE kamchatka_routes SET distance_km = 81.2, season = 'all' WHERE slug = $1`, [ICHA]);
+
+      type Row = { slug: string; text: string; archived: string | null; by: string | null; chars: number | null; facts: unknown };
+      const state = async () => (await pool.query<Row>(
+        `SELECT kr.slug, kr.description AS text, kr.description_withdrawn AS archived, kr.updated_at,
+                kr.distance_km::float8 AS km, kr.distance_note AS note, kr.season, kr.metadata->>'season' AS meta,
+                kr.mchs_registration_required AS mchs, kr.official_passport_url AS pdf,
+                j.written_by AS by, j.chars, j.facts_given AS facts
+           FROM kamchatka_routes kr
+           LEFT JOIN LATERAL (SELECT * FROM description_provenance d WHERE d.entity_id::text = kr.id::text
+                               ORDER BY d.written_at DESC LIMIT 1) j ON TRUE
+          WHERE kr.slug = ANY($1::text[]) ORDER BY kr.slug`, [rows.map((r) => r.slug)])).rows;
+
+      await pool.query(MIGRATION_1622);
+      const after = await state();
+      const { routeTextSource } = await import('@/lib/routes/description-source');
+      const was = new Map(rows.map((r) => [r.slug, r.was]));
+      for (const r of after) {
+        if (r.slug === EDITED || r.slug === OWNER) {
+          expect({ slug: r.slug, kept: r.text.startsWith(was.get(r.slug)!), archived: r.archived }).toEqual({ slug: r.slug, kept: true, archived: null });
+          continue;
+        }
+        expect({ slug: r.slug, archived: r.archived }).toEqual({ slug: r.slug, archived: was.get(r.slug) });
+        expect({ slug: r.slug, source: routeTextSource({ by: r.by, chars: r.chars, facts: r.facts }, [...r.text].length) })
+          .toEqual({ slug: r.slug, source: 'sourced' });
+        // Каталог описывает вулкан, а не тропу: без паспорта текст говорит об этом сам.
+        const passport = JSON.stringify(r.facts).includes('.pdf');
+        expect({ slug: r.slug, saysNoPath: r.text.includes('сам путь здесь не описан') }).toEqual({ slug: r.slug, saysNoPath: !passport });
+      }
+      expect(after.find((r) => r.slug === ICHA)).toMatchObject({
+        km: 80, note: 'в одну сторону', season: 'лето - осень; июнь - сентябрь', meta: 'лето - осень; июнь - сентябрь', mchs: true,
+      });
+      await pool.query(MIGRATION_1622);
+      expect(await state()).toEqual(after);
+      await clean();
     });
 
     it('1609: тексты ни о чём и два против паспорта уходят в архив, переписанный текст и правка владельца остаются', async () => {
