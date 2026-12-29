@@ -115,9 +115,9 @@ describe('период на обзоре админки', () => {
     await open();
     press('90 дн');
     await screen.findByRole('region', { name: 'За 90 дней' });
-    expect(people('За 90 дней').getByText('сравнить не с чем: учёт с 15.11')).toBeTruthy();
+    expect(people('За 90 дней').getByText('сравнить не с чем: полный учёт с 15.11')).toBeTruthy();
     const region = within(screen.getByRole('region', { name: 'За 90 дней' }));
-    expect(within(region.getByRole('link', { name: /^A2A/ })).getByText('записей ещё нет')).toBeTruthy();
+    expect(within(region.getByRole('link', { name: /^A2A/ })).getByText('сравнить не с чем: полного учёта ещё нет')).toBeTruthy();
     expect(within(region.getByRole('link', { name: /^Кузьмич/ })).queryByText(/раньше/)).toBeNull();
     expect(region.queryByText(/прошлые 90 дней 0/)).toBeNull();
   });

@@ -28,8 +28,9 @@
  *
  * Окно бывает длиннее суток (слово владельца 29.12: переключатель «7 / 30 / 90 дней»
  * стоял над этими числами и их не менял). Запросы те же, двигаются только границы:
- * последние N камчатских дней против N дней перед ними. Отпечатки посетителя и
- * вызывающего суточные, поэтому один человек за N дней считается в каждый свой день.
+ * последние N камчатских дней против N дней перед ними. Человека мы узнаём только в
+ * пределах дня, поэтому разные посетители и вызывающие за N дней — сумма их суточных
+ * чисел (dailyUnique), а не «разные за период».
  */
 
 import { pool } from '@/lib/db-pool';
@@ -83,7 +84,16 @@ export const DRAFTS_DAY_SQL = `SELECT ${DAY_OF('created_at', '$2')} AS d,
             AND is_self = FALSE
           GROUP BY 1, 2`;
 
-/** Самая ранняя запись каждого числа. */
+/** Разные за каждые камчатские сутки, сложенные по дням: за одни сутки — просто разные. */
+const dailyUnique = (col: string, hash: string) => `COUNT(DISTINCT ((${col} AT TIME ZONE 'Asia/Kamchatka')::date, ${hash})) FILTER (WHERE ${hash} IS NOT NULL`;
+
+/**
+ * Свои заходы и вызовы отмечаются со 2 октября 2026 (миграция 1142), задним числом
+ * отметки нет. Первый целый день — 3 октября: раньше в числах есть и владелец.
+ */
+export const SELF_MARKED_SINCE = '2026-10-03';
+
+/** Самая ранняя запись каждого числа. У заявок — вид, который пишется последним. */
 export const STARTS_SQL = `SELECT
     (SELECT MIN(created_at) FROM page_views) AS people,
     (SELECT MIN(created_at) FROM mcp_tool_calls) AS mcp,
@@ -97,7 +107,11 @@ async function readStarts(): Promise<DaySummary['starts']> {
     const { rows: [r] } = await pool.query<Record<SummaryKey, Date | string | null>>(STARTS_SQL, [KUZMICH_ANSWER_ACTION]);
     if (!r) return null;
     const day = (v: Date | string | null) => (v ? kamchatkaDate(new Date(v)) : null);
-    return { people: day(r.people), mcp: day(r.mcp), a2a: day(r.a2a), kuzmich: day(r.kuzmich), requests: day(r.requests), drafts: day(r.drafts) };
+    const marked = (v: Date | string | null) => {
+      const d = day(v);
+      return d && d < SELF_MARKED_SINCE ? SELF_MARKED_SINCE : d;
+    };
+    return { people: marked(r.people), mcp: marked(r.mcp), a2a: day(r.a2a), kuzmich: day(r.kuzmich), requests: day(r.requests), drafts: day(r.drafts) };
   } catch (err) {
     const code = (err as { code?: unknown } | null)?.code;
     console.error('[day-summary] начало учёта не прочитано:', typeof code === 'string' ? code : 'нет SQLSTATE');
@@ -128,7 +142,7 @@ export async function readDaySummary(now: Date = new Date(), days: SummaryDays =
     settle('люди', async () => {
       const { rows } = await pool.query<{ d: Day; visitors: number; views: number; bot_views: number }>(
         `SELECT ${DAY_OF('created_at', '$2')} AS d,
-                COUNT(DISTINCT visitor_hash) FILTER (WHERE is_bot = FALSE AND is_self = FALSE)::int AS visitors,
+                ${dailyUnique('created_at', 'visitor_hash')} AND is_bot = FALSE AND is_self = FALSE)::int AS visitors,
                 COUNT(*) FILTER (WHERE is_bot = FALSE AND is_self = FALSE)::int                     AS views,
                 COUNT(*) FILTER (WHERE is_bot = TRUE)::int                                          AS bot_views
            FROM page_views
@@ -141,7 +155,7 @@ export async function readDaySummary(now: Date = new Date(), days: SummaryDays =
     settle('MCP', async () => {
       const { rows } = await pool.query<{ d: Day; calls: number; callers: number }>(
         `SELECT ${DAY_OF('t.created_at', '$5')} AS d,
-                COUNT(*)::int AS calls, COUNT(DISTINCT t.caller_hash)::int AS callers
+                COUNT(*)::int AS calls, ${dailyUnique('t.created_at', 't.caller_hash')})::int AS callers
            FROM mcp_tool_calls t
           WHERE t.created_at >= $4::timestamptz AND t.created_at <= $6::timestamptz
             AND t.is_self = FALSE AND NOT ${probeCallSql('t', '$1', '$2', '$3')}
@@ -153,7 +167,7 @@ export async function readDaySummary(now: Date = new Date(), days: SummaryDays =
     settle('A2A', async () => {
       const { rows } = await pool.query<{ d: Day; requests: number; callers: number }>(
         `SELECT ${DAY_OF('r.created_at', '$5')} AS d,
-                COUNT(*)::int AS requests, COUNT(DISTINCT r.caller_hash)::int AS callers
+                COUNT(*)::int AS requests, ${dailyUnique('r.created_at', 'r.caller_hash')})::int AS callers
            FROM a2a_requests r
           WHERE r.created_at >= $4::timestamptz AND r.created_at <= $6::timestamptz
             AND r.op <> 'card' AND ${a2aExternalSql('r', '$1', '$2', '$3')}

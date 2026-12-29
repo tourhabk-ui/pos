@@ -174,6 +174,16 @@ withPg('числа суток в админке', () => {
       expect(s.mcp).toEqual({ ok: true, today: { calls: 21, callers: 5 }, yesterday: { calls: 0, callers: 0 } });
       expect(s.starts).toMatchObject({ people: '2026-10-08', mcp: '2026-10-21', a2a: '2026-10-21', kuzmich: '2026-10-21' });
       expect((await readDaySummary(NOW)).starts).toBeUndefined();
+
+      // Один отпечаток по обе стороны камчатской полуночи — по разу в каждые сутки: число за
+      // период обязано равняться сумме суточных.
+      await pool.query(`INSERT INTO page_views (path, visitor_hash, created_at) VALUES ('/w', 'vMid', '2026-10-18T11:59:00Z'), ('/w', 'vMid', '2026-10-18T12:01:00Z')`);
+      const again = await readDaySummary(NOW, 7);
+      expect(again.people.ok && again.people.today.visitors).toBe(7);
+
+      // Запись старше отметки своих заходов: сравнивать можно только с 03.10.
+      await pool.query(`INSERT INTO page_views (path, visitor_hash, created_at) VALUES ('/w', 'vPre', '2026-08-01T00:00:00Z')`);
+      expect((await readDaySummary(NOW, 7)).starts?.people).toBe('2026-10-03');
     } finally {
       await pool.query(`DELETE FROM page_views WHERE path = '/w'`);
     }
