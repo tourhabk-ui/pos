@@ -33,7 +33,7 @@ INSERT INTO _texts_1633 (slug, old_start, new_text, facts) VALUES
 
 Вода в источниках от 30 до 80 °C, поэтому температуру проверяют до того, как войти. За один раз советуют купаться не дольше 20 минут. На месте есть раздевалки, туалеты, беседки и места для палаток.
 
-Ездят круглый год. Зимой на трассе бывают гололёд, снежные перемёты и плохая видимость. Связь в пути нестабильная.$t$,
+Ездят круглый год. Зимой на трассе бывают гололёд, снежные перемёты и плохая видимость. Связь в пути нестабильная. Перед поездкой паспорт требует зарегистрировать группу в МЧС.$t$,
    '["https://visitkamchatka.ru/upload/route_passports/malkin_all_seasones.PDF"]'::jsonb),
   ('marshrut-pinachevo-tsentralnyy-25f624cb',
    $t$**Маршрут Пиначево – Центральный** – это треккинговая тропа в Налычевс$t$,
@@ -286,8 +286,17 @@ UPDATE kamchatka_routes SET elevation_gain_m = NULL, updated_at = NOW()
  WHERE merged_into_id IS NULL
    AND ((slug = 'odnodnevnyj-pohod-k-avachinskomu-vulkanu' AND elevation_gain_m = 0)
      OR (slug = 'visitkamchatka-malkin-all-seasones' AND elevation_gain_m = 36));
-UPDATE kamchatka_routes SET difficulty = NULL, updated_at = NOW()
- WHERE merged_into_id IS NULL AND slug = 'odnodnevnyj-pohod-k-avachinskomu-vulkanu' AND difficulty = 'medium';
+-- Приём 1623: значение снимается и из metadata (её читают, когда колонка пуста), а отметка не
+-- даёт пересчёту вывести «лёгкий» из 7,5 км и неполного набора.
+UPDATE kamchatka_routes kr
+   SET difficulty = NULL,
+       difficulty_source = 'owner-decision',
+       metadata = COALESCE(kr.metadata, '{}'::jsonb) - 'difficulty',
+       updated_at = NOW()
+ WHERE kr.merged_into_id IS NULL AND kr.slug = 'odnodnevnyj-pohod-k-avachinskomu-vulkanu'
+   AND COALESCE(kr.difficulty_source, 'computed_v1') = 'computed_v1'
+   AND COALESCE(NULLIF(btrim(kr.difficulty), ''), 'medium') = 'medium'
+   AND COALESCE(NULLIF(btrim(kr.metadata->>'difficulty'), ''), 'medium') = 'medium';
 
 -- Точка — начало пути по паспорту: прежние (53/159.5 и 53.18/158.7) — заглушки, первая в океане.
 UPDATE kamchatka_routes SET lat = 53.352222, lng = 158.388611, updated_at = NOW()

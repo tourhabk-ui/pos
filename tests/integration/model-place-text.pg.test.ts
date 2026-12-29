@@ -1096,19 +1096,20 @@ withPg('модель не пишет тексты мест (слово влад�
         ['vulkashiki', 'distance_km = 24.9'],
         ['ozero-ilmagan-marshrut', 'distance_km = 19.55'],
         ['ozero-galyamaki-marshrut', 'distance_km = 36.08'],
-        [AVACHA, `distance_km = 5, elevation_gain_m = 0, difficulty = 'medium', lat = 53.18, lng = 158.7`],
+        [AVACHA, `distance_km = 5, elevation_gain_m = 0, difficulty = 'medium', lat = 53.18, lng = 158.7, metadata = '{"difficulty":"medium"}'::jsonb`],
         [MALKI, 'distance_km = 4, elevation_gain_m = 36'],
       ];
       for (const [slug, set] of PREV) await pool.query(`UPDATE kamchatka_routes SET ${set} WHERE slug = $1`, [slug]);
       const fields = async (slug: string) => (await pool.query(
-        `SELECT distance_km::float8 AS km, distance_note AS note, duration_days AS days, difficulty, elevation_gain_m AS gain,
+        `SELECT distance_km::float8 AS km, distance_note AS note, duration_days AS days, difficulty, metadata->>'difficulty' AS meta_difficulty, difficulty_source, elevation_gain_m AS gain,
                 lat::float8 AS lat, lng::float8 AS lng, official_passport_url AS passport, COALESCE(mchs_registration_required, FALSE) AS mchs
            FROM kamchatka_routes WHERE slug = $1`, [slug])).rows[0];
       await pool.query(MIGRATION_1633);
       const after = await state();
       expect(await fields(PINACHEVO)).toMatchObject({ km: 39, days: 2, lat: 53.352222, lng: 158.388611, mchs: true, passport: expect.stringContaining('pasport_1_pinachevo') });
-      expect(await fields(AVACHA)).toMatchObject({ km: 7.5, note: 'в одну сторону', gain: null, difficulty: null, lat: 53.26, passport: expect.stringContaining('pasport_7_') });
-      expect(await fields(MALKI)).toMatchObject({ km: 240, note: 'в обе стороны, на машине', gain: null });
+      expect(await fields(AVACHA)).toMatchObject({ km: 7.5, note: 'в одну сторону', gain: null, difficulty: null, meta_difficulty: null, difficulty_source: 'owner-decision', lat: 53.26, passport: expect.stringContaining('pasport_7_') });
+      expect(await fields(MALKI)).toMatchObject({ km: 240, note: 'в обе стороны, на машине', gain: null, mchs: true });
+      expect(after[MALKI].description).toMatch(/зарегистрировать группу в МЧС/);
       expect(await fields('vulkashiki')).toMatchObject({ km: 33, days: 2 });
       expect(await fields('ozero-ilmagan-marshrut')).toMatchObject({ km: 20, note: 'в одну сторону' });
       expect(await fields('ozero-galyamaki-marshrut')).toMatchObject({ km: 37, days: 5 });
