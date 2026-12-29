@@ -7,7 +7,7 @@
  * пропала бы на «не найден» и «готово».
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 const m = vi.hoisted(() => ({ push: vi.fn(), query: '' }));
 vi.mock('next/navigation', () => ({
@@ -62,7 +62,8 @@ describe.each(MARKS)('SOS на $name', ({ Page, form, closed, done, press }) => 
     answer({ success: true, message: 'Готово' });
     fireEvent.click(screen.getByRole('button', { name: press }));
     await screen.findByRole('heading', { name: done }); oneSos();
-    expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ top: 0 }));
+    // Прокрутка стоит в эффекте: он исполняется после того, как заголовок уже в документе.
+    await waitFor(() => expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ top: 0 })));
   });
 
   it('без сети ведёт на /emergency', () => {
