@@ -1,7 +1,8 @@
 /**
  * Календарь туров не сравнивается с `CURRENT_DATE`: это день сессии базы, а не
  * Камчатки (30.12). Запрет по тексту; поведение — на настоящей базе,
- * `tests/integration/live-seats-kamchatka-today.pg.test.ts`.
+ * `tests/integration/live-seats-kamchatka-today.pg.test.ts`. Там же судятся
+ * представления базы: их определение живёт не в `app/` и `lib/`.
  */
 import { readFileSync } from 'fs';
 import { describe, expect, it } from 'vitest';

@@ -109,6 +109,31 @@ withPg('«Другая дата»: сегодня — по Камчатке, н�
     expect(now).not.toContain(await day(-1));
   });
 
+  it('ближайший выезд маршрута на странице компании — сегодня, а не вчера (представление, 1638)', async () => {
+    const routeId = '00000000-0000-4000-8000-000000001638';
+    await pool.query(
+      `INSERT INTO _agent_route_knowledge_legacy (id, route_dedupe_key, category, title, search_text, source_hash, is_visible, kind)
+       VALUES ($1, 'today-test-route', 'hiking', 'Маршрут', 'маршрут', 'today-test', TRUE, 'route')`, [routeId]);
+    await pool.query(`INSERT INTO kamchatka_routes (id, ark_id, category, title, slug, is_visible) VALUES ($1, $1, 'hiking', 'Маршрут', 'today-route', TRUE)`, [routeId]);
+    await pool.query(`UPDATE partners SET slug = 'today-op', is_public = TRUE WHERE id = $1`, [ids.operator]);
+    await pool.query(`UPDATE operator_tours SET agent_route_id = $2 WHERE id = $1::bigint`, [ids.tour, routeId]);
+    const { NextRequest } = await import('next/server');
+    const { GET } = await import('@/app/api/operators/[slug]/routes/route');
+    const res = await GET(new NextRequest('http://localhost/api/operators/today-op/routes'), { params: Promise.resolve({ slug: 'today-op' }) });
+    expect(res.status).toBe(200);
+    const vm = await pool.query<{ d: string }>(`SELECT next_departure_date::text AS d FROM v_route_marketplace WHERE tour_id = $1::bigint`, [ids.tour]);
+    expect(vm.rows.map((r) => r.d)).toEqual([await day(0)]);
+    const body = await res.json() as { data: Array<{ nextDeparture: string | null }> };
+    expect(body.data.map((r) => r.nextDeparture?.slice(0, 10))).toEqual([await day(0)]);
+  });
+
+  it('ни одно представление базы не сравнивает даты с CURRENT_DATE', async () => {
+    const all = await pool.query<{ viewname: string; bad: boolean }>(
+      `SELECT viewname, definition ~* 'date\\s*(<=|>=|<|>|=)\\s*\\(?CURRENT_DATE' AS bad FROM pg_views WHERE schemaname = 'public'`);
+    expect(all.rows.length).toBeGreaterThan(0);
+    expect(all.rows.filter((r) => r.bad).map((r) => r.viewname)).toEqual([]);
+  });
+
   it('календарь занятости: вчера — прошедший день, сегодня — ещё нет', async () => {
     const { NextRequest } = await import('next/server');
     const { GET } = await import('@/app/api/tours/[id]/availability/route');
