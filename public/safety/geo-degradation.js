@@ -21,7 +21,11 @@
 (function () {
   'use strict';
 
+  // Где была СВЯЗЬ: пишет LastPositionTracker и только при живой сети.
   var LAST_POS_KEY = 'vedar_last_online_pos';
+  // Где телефон в последний раз нашёл СЕБЯ: пишет экран «На маршруте»
+  // (lib/offline/last-fix.ts), с сетью и без неё. Вид — [lat, lng, t, acc?].
+  var LAST_FIX_KEY = 'field_last_fix_v1';
   // Последняя онлайн-позиция старше суток бесполезна. Сравниваем по
   // миллисекундам, а не по округлённым минутам: округление пропустило бы
   // точку возрастом 24 ч + полминуты как «ещё свежую».
@@ -54,16 +58,42 @@
    * точка», а недоступность) либо старше суток.
    */
   function readLastKnown(now, storage) {
+    return readPoint(LAST_POS_KEY, now, storage);
+  }
+
+  /*
+   * Последнее известное МЕСТО — самая свежая из двух сохранённых точек (29.12,
+   * владелец: «почему на маршруте координаты сразу находятся, а на SOS нет»).
+   * /sos открывается отдельным документом и точку соседнего экрана не знал.
+   * Проверки те же, что у readLastKnown. Это подсказка человеку: в сигнал SOS
+   * и в SMS она не идёт — человек мог уже уйти оттуда.
+   */
+  function readLastPlace(now, storage) {
+    var fix = readPoint(LAST_FIX_KEY, now, storage);
+    var online = readPoint(LAST_POS_KEY, now, storage);
+    if (!fix) return online;
+    if (!online) return fix;
+    return fix.t >= online.t ? fix : online;
+  }
+
+  /* «2 мин назад · ±12 м — не текущее место» — одни слова на оба экрана. */
+  function lastPlaceNote(place) {
+    var acc = place.acc != null ? ' · ' + accuracyLabel(place.acc, false) : '';
+    return place.ageLabel + acc + ' — не текущее место';
+  }
+
+  function readPoint(key, now, storage) {
     now = typeof now === 'number' ? now : Date.now();
     storage = storage || (typeof localStorage !== 'undefined' ? localStorage : null);
     if (!storage) return null;
 
     var raw;
-    try { raw = storage.getItem(LAST_POS_KEY); } catch (e) { return null; }
+    try { raw = storage.getItem(key); } catch (e) { return null; }
     if (!raw) return null;
 
     var pos;
     try { pos = JSON.parse(raw); } catch (e) { return null; }
+    if (Array.isArray(pos)) pos = { lat: pos[0], lng: pos[1], t: pos[2], acc: pos[3] };
     if (!pos || typeof pos.lat !== 'number' || typeof pos.lng !== 'number' || typeof pos.t !== 'number') {
       return null;
     }
@@ -147,8 +177,14 @@
   var GOOD_ACC_M = 25;
   /* Сколько уточнять после первой точки, если хорошей точности так и нет. */
   var REFINE_MS = 60000;
-  /* Сколько ждать хоть какой-то точки, прежде чем назвать причину отказа. */
+  /*
+   * Сколько ждать хоть какой-то точки, прежде чем назвать причину. Поиск на
+   * этом НЕ кончается: слежение живёт, пока открыт экран. До 29.12 оно
+   * снималось здесь же, и точка на 40-й секунде терялась, хотя экран
+   * «На маршруте» её ловил.
+   */
   var HARD_TIMEOUT_MS = 30000;
+  var STILL_SEARCHING_HINT = 'Продолжаем искать, координаты появятся сами. Выйди на открытое место';
   /*
    * Точка старше этого — «последняя известная», а не «где я сейчас»
    * (03.10, второй снимок владельца: «координаты должны ставиться моментально,
@@ -163,7 +199,9 @@
    *   { phase: 'locating', seconds }                       — идёт поиск, тикает секундами
    *   { phase: 'found', seconds, coords, refining }        — координаты получены;
    *                                                          refining — ещё уточняем
-   *   { phase: 'error', seconds, error }                   — отказ с человеческой причиной
+   *   { phase: 'error', seconds, error }                   — причина словами; если
+   *                                                          error.searching — поиск идёт,
+   *                                                          и за ней может прийти 'found'
    *
    * Два запроса СРАЗУ, а не по очереди (скрин владельца 03.10: «очень долго
    * определяет координаты, почему другие приложения делают это моментально?»).
@@ -180,7 +218,7 @@
    * обычных экранах). Здесь только чтение и валидация — чтобы не плодить второй
    * источник записи точных координат.
    *
-   * Отказ в разрешении (code 1) не тянем через 30-секундный watch: повтор его
+   * Отказ в разрешении (code 1) не тянем через watch: повтор его
    * не лечит, честнее сразу сообщить причину. Каждый start() — новая «попытка»
    * с номером; поздний callback предыдущей попытки игнорируется (иначе старый
    * getCurrentPosition мог бы завершить свежий retry).
@@ -265,6 +303,19 @@
         onState({ phase: 'error', seconds: seconds, error: describeError(err && err.code) });
       }
 
+      // Точки долго нет: причина названа, слежение остаётся. Нет слежения —
+      // ждать больше некого, и это отказ, а не «продолжаем искать».
+      function overdue() {
+        if (done || stale() || best) return;
+        if (watchId == null) { fail(lastErr || { code: 3 }); return; }
+        if (timer) { clearInterval(timer); timer = null; }
+        hardTimer = null;
+        var error = describeError((lastErr || { code: 3 }).code);
+        error.searching = true;
+        error.hint = STILL_SEARCHING_HINT;
+        onState({ phase: 'error', seconds: seconds, error: error });
+      }
+
       function soft(err) {
         if (done || stale()) return;
         // Отказ в разрешении повтором и ожиданием не лечится — сразу причина.
@@ -301,9 +352,7 @@
         watchId = geo.watchPosition(fix, soft,
           { enableHighAccuracy: true, timeout: HARD_TIMEOUT_MS, maximumAge: 0 });
       } catch (e) { /* watch не поддержан — остаётся быстрая */ }
-      hardTimer = setTimeout(function () {
-        if (!done && !stale() && !best) fail(lastErr || { code: 3 });
-      }, HARD_TIMEOUT_MS);
+      hardTimer = setTimeout(overdue, HARD_TIMEOUT_MS);
     }
 
     return { start: start, retry: start, stop: clearTimers };
@@ -311,6 +360,7 @@
 
   var API = {
     LAST_POS_KEY: LAST_POS_KEY,
+    LAST_FIX_KEY: LAST_FIX_KEY,
     MAX_AGE_MS: MAX_AGE_MS,
     GOOD_ACC_M: GOOD_ACC_M,
     REFINE_MS: REFINE_MS,
@@ -320,6 +370,8 @@
     haversineKm: haversineKm,
     formatAge: formatAge,
     readLastKnown: readLastKnown,
+    readLastPlace: readLastPlace,
+    lastPlaceNote: lastPlaceNote,
     attachDistance: attachDistance,
     describeError: describeError,
     progressLabel: progressLabel,

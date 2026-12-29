@@ -13,6 +13,12 @@
  * нет. Это не «положение человека» (им остаётся только живой GPS — на
  * приборе сохранённая точка нигде не рисуется), это ответ на один вопрос:
  * «какой район открыть первым».
+ *
+ * Второй читатель — экраны SOS (29.12): `readLastPlace` в
+ * public/safety/geo-degradation.js показывает точку не старше суток, с
+ * возрастом и словами «не текущее место», пока телефон ищет себя. Там свой
+ * разбор той же строки (модуль без сборки) — ключ и порядок чисел держит
+ * tests/unit/sos-keeps-searching.test.tsx.
  */
 
 import { isPlausibleTrackPoint } from '@/lib/routes/track';
@@ -27,10 +33,13 @@ export interface LastFix {
   lng: number;
   /** Время фикса, мс. */
   t: number;
+  /** Точность, м. Нет у записей, сделанных до 29.12, и когда телефон её не дал. */
+  acc?: number | null;
 }
 
 export function serializeLastFix(fix: LastFix): string {
-  return JSON.stringify([fix.lat, fix.lng, fix.t]);
+  const head = [fix.lat, fix.lng, fix.t];
+  return JSON.stringify(typeof fix.acc === 'number' && Number.isFinite(fix.acc) ? [...head, Math.round(fix.acc)] : head);
 }
 
 /**
@@ -47,7 +56,8 @@ export function parseLastFix(raw: string | null, now = Date.now()): LastFix | nu
     if (!Number.isFinite(lat) || !Number.isFinite(lng) || !Number.isFinite(t)) return null;
     if (!isPlausibleTrackPoint(lat, lng)) return null;
     if (now - t > LAST_FIX_MAX_AGE_MS) return null;
-    return { lat, lng, t };
+    const acc: unknown = parsed[3];
+    return typeof acc === 'number' && Number.isFinite(acc) ? { lat, lng, t, acc } : { lat, lng, t };
   } catch {
     return null;
   }
@@ -63,7 +73,7 @@ export function readLastFix(storage: Pick<Storage, 'getItem'>, now = Date.now())
 
 /**
  * Запись без квоты на частоту: вызывающий пишет только когда фикс сменился,
- * а не на каждом тике, — и строка короткая (три числа).
+ * а не на каждом тике, — и строка короткая (три-четыре числа).
  */
 export function writeLastFix(storage: Pick<Storage, 'setItem'>, fix: LastFix): boolean {
   if (!isPlausibleTrackPoint(fix.lat, fix.lng)) return false;

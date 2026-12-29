@@ -84,6 +84,10 @@ type LastKnown = {
 interface VedarGeoAPI {
   LAST_POS_KEY: string;
   readLastKnown: (now?: number) => LastKnown | null;
+  // Нет у копии модуля из кеша прежней версии: страница новая, модуль старый.
+  // Подсказка тогда не показывается, а поиск координат обязан запуститься.
+  readLastPlace?: (now?: number) => LastKnown | null;
+  lastPlaceNote?: (place: LastKnown) => string;
   attachDistance: (last: LastKnown | null, curLat: number | null, curLng: number | null) => LastKnown | null;
   progressLabel: (seconds: number) => string;
   accuracyLabel: (acc: number | null, refining?: boolean) => string;
@@ -169,6 +173,9 @@ export default function SosPage() {
   const bestFixRef = useRef<{ lat: number; lng: number; acc: number | null } | null>(null);
   const [geoError, setGeoError] = useState<GeoErrorInfo | null>(null);
   const [lastKnown, setLastKnown] = useState<LastKnown | null>(null);
+  // Последнее известное место — пока текущих координат нет, с сетью и без неё.
+  // Только подсказка человеку: ни в сигнал, ни в SMS, ни в QR она не идёт.
+  const [lastPlace, setLastPlace] = useState<{ lat: number; lng: number; note: string } | null>(null);
   // Блок «последний сигнал сети» — страховка для ОФЛАЙНА. При живой сети он
   // зовёт к точке многочасовой давности за десятки километров от человека.
   const [isOnline, setIsOnline] = useState(true);
@@ -191,6 +198,7 @@ export default function SosPage() {
   // последняя известная позиция ТОЛЬКО когда она реально есть (#897).
   useEffect(() => {
     let cancelled = false;
+    let ageTimer: ReturnType<typeof setInterval> | null = null;
     void ensureGeoModule().then((api) => {
       if (cancelled) return;
       if (!api) {
@@ -200,6 +208,13 @@ export default function SosPage() {
       }
       // Последнюю позицию показываем только если она реально существует.
       setLastKnown(api.readLastKnown() ?? null);
+      const refreshLastPlace = () => {
+        const place = api.readLastPlace?.();
+        setLastPlace(place && api.lastPlaceNote ? { lat: place.lat, lng: place.lng, note: api.lastPlaceNote(place) } : null);
+      };
+      refreshLastPlace();
+      // Возраст точки растёт, пока экран открыт: «2 мин назад» не должно висеть час.
+      ageTimer = setInterval(refreshLastPlace, 30_000);
       const locator = api.createLocator({
         onState: (s) => {
           if (cancelled) return;
@@ -231,7 +246,11 @@ export default function SosPage() {
       locatorRef.current = locator;
       locator.start();
     });
-    return () => { cancelled = true; locatorRef.current?.stop(); };
+    return () => {
+      cancelled = true;
+      if (ageTimer) clearInterval(ageTimer);
+      locatorRef.current?.stop();
+    };
   }, []);
 
   // Экран открылся вместо страницы, которая без сети не пришла. Сам он никуда
@@ -524,6 +543,19 @@ export default function SosPage() {
                 </p>
               )}
             </>
+          )}
+          {!coords && lastPlace && (
+            <div data-testid="sos-last-place" style={{ marginTop: '8px', paddingTop: '8px', borderTop: '1px solid var(--border-strong)' }}>
+              <p style={{ fontSize: '12px', color: 'var(--text-secondary)', margin: 0, fontWeight: 600 }}>
+                Последнее известное место
+              </p>
+              <p style={{ fontSize: '15px', fontWeight: 700, fontFamily: 'monospace', margin: '2px 0 0', color: 'var(--text-primary)', overflowWrap: 'anywhere' }}>
+                {lastPlace.lat.toFixed(5)}, {lastPlace.lng.toFixed(5)}
+              </p>
+              <p style={{ fontSize: '13px', margin: '2px 0 0', color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+                {lastPlace.note}
+              </p>
+            </div>
           )}
         </div>
         {geoError && geoError.retryable && (

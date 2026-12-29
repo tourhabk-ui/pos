@@ -551,15 +551,20 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
   /** Маршрут, с которым человек пришёл на экран (ключ при монтировании) — см. подвод кадра к маршруту. */
   const arrivalRouteRef = useRef<string | null>(null);
   /**
-   * Последняя известная точка с диска (lib/offline/last-fix.ts). Нужна одному
-   * решению — какую подложку открыть ПЕРВОЙ, пока нет ни фикса, ни маршрута.
+   * Последняя известная точка с диска (lib/offline/last-fix.ts). Здесь нужна
+   * одному решению — какую подложку открыть ПЕРВОЙ, пока нет ни фикса, ни
+   * маршрута. Её же читают экраны SOS (readLastPlace, 29.12): они открываются
+   * отдельным документом и места, найденного здесь, иначе не знают.
    * `undefined` — ещё не читали (SSR/первый рендер), `null` — читали, нет.
    */
   const [lastFix, setLastFix] = useState<LastFix | null | undefined>(undefined);
   useEffect(() => { setLastFix(readLastFix(window.localStorage)); }, []);
   useEffect(() => {
     if (!coords) return;
-    writeLastFix(window.localStorage, { lat: coords.lat, lng: coords.lng, t: coords.t });
+    // Часы спутника могут спешить на секунды: точку «из будущего» SOS отверг бы.
+    writeLastFix(window.localStorage, {
+      lat: coords.lat, lng: coords.lng, t: Math.min(coords.t, Date.now()), acc: coords.accuracy,
+    });
   }, [coords]);
   const [showRouteModal, setShowRouteModal] = useState(false);
   const [showMap, setShowMap] = useState(false);
