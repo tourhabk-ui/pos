@@ -30,7 +30,7 @@
  * что-то записано в живую строку.
  */
 import type { PoolClient } from 'pg';
-import { assertLiveMainPlace } from '@/lib/tours/main-place';
+import { assertLiveMainPlace, assertLiveRoute } from '@/lib/tours/main-place';
 import { writeTourPatch, type TourPatchInput, type TourWriteResult } from '@/lib/tours/tour-write';
 import { contentDiff, effectiveContent, pendingNotice, splitTourInput, type ModeratedTourColumn } from '@/lib/tours/moderation';
 import { LIVE_CONTENT_COLUMNS, lockPendingTourEdit, stageTourEdit } from '@/lib/tours/moderation-store';
@@ -171,6 +171,10 @@ async function changeTour(
   const stagedPlace = (toStage as Record<string, unknown>).main_place_id;
   if (typeof stagedPlace === 'string' && stagedPlace !== (live.main_place_id ?? null)) {
     await assertLiveMainPlace(client, stagedPlace);
+  }
+  const stagedRoute = (toStage as Record<string, unknown>).route_id;
+  if (typeof stagedRoute === 'string' && stagedRoute !== (live.route_id ?? null)) {
+    await assertLiveRoute(client, stagedRoute);
   }
 
   // Просьба о публикации вместе с прямой правкой: администратор должен

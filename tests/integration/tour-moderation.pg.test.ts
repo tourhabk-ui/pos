@@ -942,6 +942,48 @@ withPg('модерация правок тура', () => {
       expect(await linkOf(tour)).toEqual({ main_place_id: null, main_place_source: null });
     });
 
+    /** #4678: по маршруту тур встаёт на чужую страницу — правка идёт через проверку, как место. */
+    it('маршрут: на проверку с названием в диффе; одобрение пишет связь; скрытый и слитый не принять, скрытый позже — не одобрить', async () => {
+      const route = async (title: string, visible = true, mergedInto: string | null = null) => (await pool.query<{ id: string }>(
+        `INSERT INTO kamchatka_routes (dedupe_key, title, category, is_visible, merged_into_id)
+         VALUES ($1, $1, 'trekking', $2, $3::uuid) RETURNING id::text AS id`, [title, visible, mergedInto])).rows[0].id;
+      const a = await route('Тропа на Горелый (сцена 4678)');
+      const b = await route('Тропа на Мутновский (сцена 4678)');
+      const hidden = await route('Скрытая тропа (сцена 4678)', false);
+      const merged = await route('Слитая тропа (сцена 4678)', true, a);
+      const linkOf = async (id: string) => (await pool.query<{ r: string | null }>(
+        `SELECT route_id::text AS r FROM operator_tours WHERE id = $1::bigint`, [id])).rows[0].r;
+      const tour = await addTour(OP, 'Дверь админа: маршрут', { published: true, price: 10000 });
+
+      for (const bad of [hidden, merged, '00000000-0000-4000-8000-000000004678']) {
+        await expect(change(tour, OP, { route_id: bad })).rejects.toThrow('Такого маршрута нет или он скрыт');
+      }
+      expect(await pendingCount(tour)).toBe(0);
+
+      const staged = await change(tour, OP, { route_id: a });
+      expect(staged.outcome === 'pending' && staged.pending.fields).toEqual(['route_id']);
+      expect(await linkOf(tour)).toBeNull();
+      const card = (await adminGet()).data.edits.find((e) => e.tourId === tour)!;
+      expect(card.changes.map((c) => [c.label, c.before, c.after])).toEqual([['Маршрут', 'не записано', 'Тропа на Горелый (сцена 4678)']]);
+      const ok = await adminPost(card.id, { action: 'approve', seen: card.seen });
+      expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+      expect(await linkOf(tour)).toBe(a);
+
+      expect((await change(tour, OP, { route_id: a })).outcome).toBe('unchanged');
+      await change(tour, OP, { route_id: b });
+      await pool.query(`UPDATE kamchatka_routes SET is_visible = FALSE WHERE id = $1::uuid`, [b]);
+      const next = (await adminGet()).data.edits.find((e) => e.tourId === tour)!;
+      expect((await adminPost(next.id, { action: 'approve', seen: next.seen })).status).toBe(409);
+      expect(await linkOf(tour)).toBe(a);
+
+      // Тур ещё не на витрине: связь пишется сразу, со всем остальным содержанием.
+      const draft = await addTour(OP, 'Дверь админа: маршрут черновика', { published: false, price: 10000 });
+      expect((await change(draft, OP, { route_id: a })).outcome).toBe('written');
+      expect(await linkOf(draft)).toBe(a);
+      await pool.query(`UPDATE operator_tours SET route_id = NULL WHERE id = ANY($1::bigint[])`, [[tour, draft]]);
+      await pool.query(`DELETE FROM kamchatka_routes WHERE title LIKE '%(сцена 4678)'`);
+    });
+
     it('черновик с адресом, который не снимок, одобрить нельзя — только вернуть (перепроверка 23.11)', async () => {
       const tour = await addTour(OP, 'Дверь админа: чужой адрес в черновике', { published: true, price: 10000 });
       // Черновик лёг мимо роута (до правила двери или другой дверью): в нём путь ручки сайта.

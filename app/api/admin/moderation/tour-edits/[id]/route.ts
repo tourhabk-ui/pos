@@ -93,7 +93,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     return NextResponse.json({
       success: false,
       code: 'place_gone',
-      error: 'Главное место из правки скрыто или слито в другое, пока правка ждала. Тур не изменён — верните правку владельцу с причиной.',
+      error: 'Главное место или маршрут из правки скрыты или слиты, пока правка ждала. Тур не изменён — верните правку владельцу с причиной.',
     }, { status: 409 });
   }
   if (decided.outcome === 'blocked') {

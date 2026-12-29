@@ -25,11 +25,11 @@ import { draftMayApply } from '@/lib/moderation/gate';
 import { writeTourPatch, type TourPatchInput } from '@/lib/tours/tour-write';
 import {
   MODERATED_TOUR_COLUMNS, TOUR_FIELD_LABELS, TOUR_PHOTO_FIELDS,
-  canonicalJson, effectiveContent, mainPlaceIdsOf, tourEditChanges, tourValueText,
+  canonicalJson, effectiveContent, mainPlaceIdsOf, routeIdsOf, tourEditChanges, tourValueText,
   type ModeratedTourColumn, type PendingTourEdit, type TourContentLine, type TourContentPatch, type TourValueContext,
 } from '@/lib/tours/moderation';
 import { MainPlaceRejected } from '@/lib/tours/main-place';
-import { cleanPatch, fieldsOf, isoTime as iso, loadPlaceNames } from '@/lib/tours/moderation-read';
+import { cleanPatch, fieldsOf, isoTime as iso, loadPlaceNames, loadRouteNames } from '@/lib/tours/moderation-read';
 import { photoAddressesOf, rejectedPhotoAddresses } from '@/lib/tours/photo-address';
 import { cleanProposedBy, proposedByWords, splitByAuthor } from '@/lib/tours/automaton';
 import { LIVE_CONTENT_COLUMNS } from '@/lib/tours/moderation-store';
@@ -64,7 +64,6 @@ interface PendingListRow extends LiveRow {
   partner_profile_status: string | null;
   partner_has_contact: boolean;
   has_schedule: boolean;
-  route_id: string | null;
 }
 
 /**
@@ -102,7 +101,6 @@ export async function listPendingTourEdits(): Promise<{ outcome: 'ok'; edits: Pe
               p.profile_status AS partner_profile_status,
               ${PARTNER_HAS_CONTACT_SQL} AS partner_has_contact,
               ${keepsScheduleSql('ot.id')} AS has_schedule,
-              ot.route_id::text AS route_id,
               ot.is_published, ${LIVE_CONTENT_COLUMNS}
          FROM operator_tour_edits e
          JOIN operator_tours ot ON ot.id = e.tour_id AND ot.deleted_at IS NULL
@@ -114,7 +112,8 @@ export async function listPendingTourEdits(): Promise<{ outcome: 'ok'; edits: Pe
     // Главное место в карточке — именем: одно чтение на всю очередь. Не
     // прочиталось — карточки говорят «название не прочитано», очередь цела.
     const placeNames = await loadPlaceNames(mainPlaceIdsOf(...rows.flatMap((row) => [row, cleanPatch(row.e_patch)])));
-    const ctx: TourValueContext = { placeNames };
+    const routeNames = await loadRouteNames(routeIdsOf(...rows.flatMap((row) => [row, cleanPatch(row.e_patch)])));
+    const ctx: TourValueContext = { placeNames, routeNames };
     // Похожие туры — одним запросом на всю очередь (#3959): название, цена и
     // главное место — какими они станут после одобрения. Не прочитались —
     // карточки говорят «не прочитано», очередь цела.
@@ -126,7 +125,7 @@ export async function listPendingTourEdits(): Promise<{ outcome: 'ok'; edits: Pe
         title: typeof content.title === 'string' ? content.title : null,
         price: Number.isFinite(price) && price > 0 ? price : null,
         mainPlaceId: typeof content.main_place_id === 'string' && content.main_place_id ? content.main_place_id : null,
-        routeId: row.route_id,
+        routeId: typeof content.route_id === 'string' && content.route_id ? content.route_id : null,
       };
     }));
     const edits = rows.map((row): PendingTourEdit => {

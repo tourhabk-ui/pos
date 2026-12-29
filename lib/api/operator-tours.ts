@@ -141,6 +141,8 @@ export const UpdateTourSchema = TourFieldsSchema.partial().extend({
   photos:              z.array(PhotoAddress).max(20).optional(),
   tour_image:          PhotoAddress.nullable().optional(),
   agent_route_id:      z.string().uuid().nullable().optional(),
+  // Маршрут тура (#4678): правка идёт через проверку, как главное место; null — снять.
+  route_id:            z.string().uuid().nullable().optional(),
   latitude:            z.number().min(-90).max(90).nullable().optional(),
   longitude:           z.number().min(-180).max(180).nullable().optional(),
   available_slots:     z.number().int().min(0).nullable().optional(),
@@ -253,7 +255,7 @@ export async function getToursByOperator(
       ${publicTourSql('t')} AS on_storefront,
       t.duration_hours, t.duration_type, t.multi_day_count,
       t.difficulty, t.included, t.not_included, t.what_to_bring,
-      t.photos, t.tour_image, t.agent_route_id,
+      t.photos, t.tour_image, t.agent_route_id, t.route_id,
       t.rating, t.review_count,
       t.available_slots, t.next_available_date,
       t.weather_dependent, t.season_start, t.season_end,
@@ -274,13 +276,16 @@ export async function getToursByOperator(
   );
 
   const countResult = await query(
-    `SELECT COUNT(*) FROM operator_tours WHERE operator_id = $1 AND deleted_at IS NULL`,
+    `SELECT COUNT(*) AS count, COUNT(*) FILTER (WHERE route_id IS NULL) AS no_route
+       FROM operator_tours WHERE operator_id = $1 AND deleted_at IS NULL`,
     [operatorId]
   );
 
   return {
     rows: result.rows,
     total: parseInt(String(countResult.rows[0]?.count ?? '0'), 10),
+    // Туров без маршрута — по всем турам, а не по странице списка (#4678).
+    noRoute: parseInt(String(countResult.rows[0]?.no_route ?? '0'), 10),
     limit: pagination.limit,
     offset: pagination.offset,
   };

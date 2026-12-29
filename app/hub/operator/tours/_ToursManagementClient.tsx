@@ -7,7 +7,7 @@ import { useRouter } from 'next/navigation';
 import {
   Plus, Upload, Mountain, Star, Users, Clock,
   Eye, EyeOff, Trash2, Edit2, RefreshCw, ChevronLeft, ChevronRight,
-  CalendarDays, Check, X, FileText, Loader2,
+  CalendarDays, Check, X, FileText, Loader2, Route,
 } from 'lucide-react';
 import { storefrontState } from '@/lib/tours/public-visibility';
 import { StorefrontBadge } from '@/components/operator/StorefrontBadge';
@@ -30,6 +30,8 @@ interface Tour {
   on_storefront: boolean;
   /** Проверка администратором: ждёт, возвращён или «не прочитано»; нет метки — проверки нет. */
   review?: TourReviewMark | null;
+  /** Маршрут тура; NULL — не указан. Поля нет — не знаем, метки нет. */
+  route_id?: string | null;
   tour_image: string | null;
   photos: string[] | null;
   rating: string | null;
@@ -79,6 +81,7 @@ const LIMIT = 20;
 export default function ToursManagementClient() {
   const [tours, setTours]     = useState<Tour[]>([]);
   const [total, setTotal]     = useState(0);
+  const [noRoute, setNoRoute] = useState<number | null>(null);
   const [page, setPage]       = useState(1);
   const [loading, setLoading] = useState(true);
   const [toggling, setToggling] = useState<string | null>(null);
@@ -183,10 +186,11 @@ export default function ToursManagementClient() {
         offset: String((page - 1) * LIMIT),
       });
       const res = await fetch(`/api/hub/operator/tours?${params}`);
-      const data = await res.json() as { success: boolean; data: Tour[]; pagination: { total: number } };
+      const data = await res.json() as { success: boolean; data: Tour[]; no_route?: number; pagination: { total: number } };
       if (data.success) {
         setTours(data.data);
         setTotal(data.pagination.total);
+        setNoRoute(typeof data.no_route === 'number' ? data.no_route : null);
       }
     } catch { /* non-fatal */ }
     finally { setLoading(false); }
@@ -253,6 +257,12 @@ export default function ToursManagementClient() {
           </Link>
         </div>
       </div>
+
+      {noRoute !== null && noRoute > 0 && (
+        <p className="text-sm" style={{ color: 'var(--text-secondary)' }} data-testid="tours-no-route">
+          Без маршрута: {noRoute} из {total}. Укажите маршрут в туре — после проверки тур появится на странице этого маршрута.
+        </p>
+      )}
 
       {/* List */}
       {loading ? (
@@ -382,6 +392,15 @@ export default function ToursManagementClient() {
                     <CalendarDays className="w-3.5 h-3.5 shrink-0" />
                     Даты и места
                   </Link>
+                  {tour.route_id === null && (
+                    <Link
+                      href={`/hub/operator/tours/${tour.id}#route`}
+                      className="flex items-center gap-1.5 mt-2 w-fit text-xs no-underline hover:underline text-[var(--ocean)]"
+                    >
+                      <Route className="w-3.5 h-3.5 shrink-0" />
+                      Указать маршрут
+                    </Link>
+                  )}
                 </div>
 
                 {/* Actions */}
