@@ -14,7 +14,7 @@
  * повтор после сбоя Telegram возможен в каждом получасе окна.
  */
 import { pool } from '@/lib/db-pool';
-import { KAMCHATKA_UTC_OFFSET_HOURS, kamchatkaDate } from '@/lib/analytics/kamchatka-day';
+import { KAMCHATKA_UTC_OFFSET_HOURS, kamchatkaDate, kamchatkaDayStart, ruShort, shiftDate } from '@/lib/analytics/kamchatka-day';
 import { cutBeforeRedact, redactChatPD } from '@/lib/security/pii-redact';
 
 /** agent_id в agent_run_history, в аренде окна и в панели «AI и автоматизации». */
@@ -33,6 +33,64 @@ export function isDailyDigestWindow(now: Date): boolean {
 /** Камчатская дата — ключ «сегодня уже отправлено». */
 export function dailyDigestDate(now: Date): string {
   return kamchatkaDate(now);
+}
+
+/** Период дайджеста: прошедшие камчатские сутки и семь суток, считая их последними. */
+export interface DigestPeriod {
+  now: Date;
+  dayFrom: Date;
+  weekFrom: Date;
+  /** Конец обоих периодов — полночь по Камчатке, не «сейчас». */
+  to: Date;
+  /** «28.12» */
+  dayLabel: string;
+  /** «22.12–28.12» */
+  weekLabel: string;
+}
+
+/**
+ * За что отчитывается дайджест, отправленный в `now`. Не «сегодня»: утром
+ * текущие сутки только начались, и числа за них ничего не говорят. Границы —
+ * по Камчатке, а не `CURRENT_DATE` сессии базы (МСК): её полночь — это 09:00
+ * КМЧ, час самого дайджеста, и «сегодня» всегда выходило нулём (29.12).
+ */
+export function digestPeriod(now: Date): DigestPeriod {
+  const today = kamchatkaDate(now);
+  const day = shiftDate(today, -1);
+  const weekStart = shiftDate(today, -7);
+  return {
+    now,
+    dayFrom: kamchatkaDayStart(day),
+    weekFrom: kamchatkaDayStart(weekStart),
+    to: kamchatkaDayStart(today),
+    dayLabel: ruShort(day),
+    weekLabel: `${ruShort(weekStart)}–${ruShort(day)}`,
+  };
+}
+
+/**
+ * Слова о поломке. Дайджест сайт не проверяет, поэтому фраза с ними не
+ * опирается ни на одно число — что бы модель ни писала вокруг.
+ */
+const CAUSE_WORDS = /техническ|сбо(?:й|я|ю|и|ем|ев|ями?)(?![а-яё])|слома|неисправн|поломк|не\s+работа(?:ет|ют)|(?<![а-яё])баг(?:а|и|ов|ом)?(?![а-яё])/iu;
+
+/**
+ * Разбор модели без фраз о поломке и число убранных. Убирается предложение
+ * целиком; строка, от которой остался один номер или маркер, — тоже. Точка
+ * после цифры («1. Обработать…») предложение не кончает.
+ */
+export function dropUnsupportedCauses(text: string): { text: string; dropped: number } {
+  let dropped = 0;
+  const lines: string[] = [];
+  for (const line of text.split('\n')) {
+    const parts = line.split(/(?<=[^\d\s][.!?…])\s+/u);
+    const kept = parts.filter((p) => !CAUSE_WORDS.test(p));
+    if (kept.length === parts.length) { lines.push(line); continue; }
+    dropped += parts.length - kept.length;
+    const rest = kept.join(' ');
+    if (/[\p{L}]/u.test(rest)) lines.push(rest);
+  }
+  return { text: lines.join('\n').replace(/\n{3,}/g, '\n\n').trim(), dropped };
 }
 
 /** Уходил ли дайджест за эту камчатскую дату (отметка пишется после ответа Telegram). */
