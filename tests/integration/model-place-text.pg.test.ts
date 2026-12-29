@@ -53,6 +53,7 @@ const MIGRATION_1627 = readFileSync(join(process.cwd(), 'migrations/1627_foreign
 const MIGRATION_1630 = readFileSync(join(process.cwd(), 'migrations/1630_five_route_texts_sourced.sql'), 'utf-8');
 const MIGRATION_1631 = readFileSync(join(process.cwd(), 'migrations/1631_route_texts_springs_lakes_islands.sql'), 'utf-8');
 const MIGRATION_1633 = readFileSync(join(process.cwd(), 'migrations/1633_route_texts_passports_volcanoes_parks.sql'), 'utf-8');
+const MIGRATION_1634 = readFileSync(join(process.cwd(), 'migrations/1634_last_route_texts_sourced_or_withdrawn.sql'), 'utf-8');
 const MIGRATION_1620 = readFileSync(join(process.cwd(), 'migrations/1620_passport_mchs_flag_three_routes.sql'), 'utf-8');
 
 withPg('модель не пишет тексты мест (слово владельца 22.10)', () => {
@@ -1067,6 +1068,99 @@ withPg('модель не пишет тексты мест (слово влад�
       expect(kept[BYSTR]).toMatchObject({ line: true, km: 0.5, lat: 56.0228042 });
       expect(kept['vulkan-karymskiy']).toMatchObject({ line: false, level: 'easy', meta: 'Лёгкий' });
       expect((await placeState())['sopka-nikolskaya']).toEqual([53.02, 158.64]);
+      await clean();
+    });
+
+    it('1634: последние описания без источника — по паспортам и порталам края либо сняты, точки-заглушки убраны', async () => {
+      const { routeTextSource } = await import('@/lib/routes/description-source');
+      const texts = [...MIGRATION_1634.matchAll(/\('([a-z0-9-]+)',\s+\$t\$([\s\S]*?)\$t\$,\s+\$t\$([\s\S]*?)\$t\$/g)].map(([, slug, start, text]) => ({ slug, start, text }));
+      const gone = [...MIGRATION_1634.matchAll(/\('([a-z0-9-]+)', \$t\$([\s\S]*?)\$t\$\)/g)].map(([, slug, start]) => ({ slug, start }));
+      expect(texts).toHaveLength(22);
+      expect(gone).toHaveLength(8);
+      expect(MIGRATION_1634).not.toContain('\uFFFD');
+      const MAIN = 'voshozhdenie-na-avachinskij-vulkan';
+      const CAPE = '13b38bca-5663-43e9-8719-f7a822831100';
+      const slugs = [...texts, ...gone].map((r) => r.slug).concat(MAIN);
+      const old = (r: { start: string }) => `${r.start} — общие слова без источника.`;
+      const clean = async () => {
+        await pool.query('DELETE FROM route_waypoints WHERE route_id::text IN (SELECT id::text FROM kamchatka_routes WHERE slug = ANY($1))', [slugs]);
+        await pool.query('DELETE FROM kamchatka_routes WHERE slug = ANY($1)', [slugs]);
+      };
+      const state = async () => Object.fromEntries((await pool.query(
+        `SELECT slug, description, description_withdrawn AS withdrawn, distance_km::float8 AS km, distance_note AS note, duration_hours::float8 AS hours,
+                lat::float8 AS lat, lng::float8 AS lng, geometry IS NOT NULL AS line, official_passport_url AS passport, park_name AS park,
+                COALESCE(mchs_registration_required, FALSE) AS mchs, updated_at,
+                (SELECT count(*)::int FROM route_waypoints w WHERE w.route_id::text = kr.id::text) AS points
+           FROM kamchatka_routes kr WHERE slug = ANY($1)`, [slugs])).rows.map((r) => [r.slug, r]));
+      const journal = async (slug: string) => (await pool.query<{ by: string; chars: number; facts: unknown }>(
+        `SELECT dp.written_by AS by, dp.chars, dp.facts_given AS facts FROM description_provenance dp
+           JOIN kamchatka_routes r ON dp.entity_id::text = COALESCE(r.ark_id, r.id)::text WHERE r.slug = $1`, [slug])).rows;
+      const line = `geometry = '{"type":"LineString","source":"waypoints_synthetic","coordinates":[[159.4,53.1],[159.3918096,53.1519218]]}'::jsonb`;
+
+      await clean();
+      for (const r of [...texts, ...gone]) await route(r.slug, r.slug, old(r));
+      await route(MAIN, 'Восхождение на Авачинский вулкан', null);
+      await pool.query(`INSERT INTO places (id, ark_id, name, slug, lat, lng, is_visible, location_type)
+                        VALUES ($1, gen_random_uuid(), 'Мыс Налычева', 'mys-nalycheva-1634', 53.15, 159.39, TRUE, 'cape') ON CONFLICT DO NOTHING`, [CAPE]);
+      const PREV: Array<[string, string]> = [
+        [MAIN, 'distance_km = 14, elevation_gain_m = 1859'],
+        ['ozero-zelenoe-marshrut', 'distance_km = 4.86'],
+        ['skaly-halaktyrskie-marshrut', 'distance_km = 5.6'],
+        ['mys-mayachnyy', `distance_km = 20, duration_hours = 4, lat = 52.95, lng = 159.55, ${line}`],
+        ['smotrovaya-s-vidom-na-tikhiy-okean', 'lat = 53, lng = 158.7'],
+        ['ozero-prilivnoe-khalaktyrskiy-plyazh', 'lat = 53, lng = 158.7'],
+        ['medvedi-kamchatki', 'lat = 54, lng = 162'],
+        ['bukhta-tikhaya', `lat = 53.1, lng = 159.4, ${line}`],
+        ['bukhta-tikhaya-morskaya-progulka', `lat = 53.1, lng = 159.4, ${line}`],
+      ];
+      for (const [slug, set] of PREV) await pool.query(`UPDATE kamchatka_routes SET ${set} WHERE slug = $1`, [slug]);
+      await pool.query(`INSERT INTO route_waypoints (route_id, place_id, position)
+                        SELECT id, $1, 0 FROM kamchatka_routes WHERE slug = 'bukhta-tikhaya'`, [CAPE]);
+      await pool.query(MIGRATION_1634);
+      const after = await state();
+      for (const r of texts) {
+        expect(after[r.slug], r.slug).toMatchObject({ description: r.text, withdrawn: old(r) });
+        const [w, ...rest] = await journal(r.slug);
+        expect(rest, r.slug).toEqual([]);
+        expect(routeTextSource(w, [...r.text].length), r.slug).toBe('sourced');
+      }
+      for (const r of gone) expect(after[r.slug], r.slug).toMatchObject({ description: null, withdrawn: old(r) });
+      expect(after[MAIN]).toMatchObject({ km: 7.5, note: 'в одну сторону', mchs: true, passport: expect.stringContaining('pasport_7_') });
+      expect(after[MAIN].description).toMatch(/Разрешение парка не нужно/);
+      const [mainNote] = await journal(MAIN);
+      expect(routeTextSource(mainNote, [...after[MAIN].description].length)).toBe('sourced');
+      expect(after['ozero-zelenoe-marshrut']).toMatchObject({ km: 6.1, note: 'в одну сторону', mchs: true });
+      expect(after['skaly-halaktyrskie-marshrut']).toMatchObject({ km: 6.5, passport: expect.stringContaining('id=83767') });
+      expect(after['mys-mayachnyy']).toMatchObject({ km: 20, note: 'в обе стороны, на машине', hours: 3, lat: 52.950833, lng: 158.683389, line: false });
+      expect(after['smotrovaya-s-vidom-na-tikhiy-okean']).toMatchObject({ lat: 52.950833, passport: null });
+      expect(after['ozero-prilivnoe-khalaktyrskiy-plyazh']).toMatchObject({ lat: 52.94049, lng: 158.74055 });
+      expect(after['lavovye-peshchery-vulkana-tolbachik-marshrut']).toMatchObject({ park: 'Природный парк «Ключевской»', mchs: true });
+      for (const slug of ['bukhta-tikhaya', 'bukhta-tikhaya-morskaya-progulka', 'medvedi-kamchatki']) {
+        expect(after[slug], slug).toMatchObject({ lat: null, lng: null, line: false, points: 0 });
+      }
+      await pool.query(MIGRATION_1634);
+      expect(await state()).toEqual(after);
+      for (const { slug } of texts) expect(await journal(slug), slug).toHaveLength(1);
+      expect(await journal(MAIN)).toHaveLength(1);
+      await clean();
+
+      // Записанное человеком, решение владельца, своя точка и своя линия остаются.
+      const kept = gone[0];
+      const owned = gone[1];
+      await route(kept.slug, 'Свой', 'Свой текст.');
+      await route(MAIN, 'Главная', 'Свой текст о вулкане.');
+      const id = await route(owned.slug, 'Решение', old(owned));
+      await pool.query(
+        `INSERT INTO description_provenance (entity_id, entity_kind, entity_title, written_by, facts_given, facts_count, chars)
+         VALUES ($1, 'route', 'Решение', 'owner-decision', '[]'::jsonb, 0, 80)`, [id]);
+      await route('bukhta-tikhaya', 'Тихая', 'Свой текст.');
+      await pool.query(`UPDATE kamchatka_routes SET lat = 52.9, lng = 158.6, geometry = '{"type":"LineString","source":"gpx","coordinates":[[158.6,52.9],[158.61,52.91]]}'::jsonb WHERE slug = 'bukhta-tikhaya'`);
+      await pool.query(MIGRATION_1634);
+      const own = await state();
+      expect(own[kept.slug].description).toBe('Свой текст.');
+      expect(own[MAIN].description).toBe('Свой текст о вулкане.');
+      expect(own[owned.slug].description).toBe(old(owned));
+      expect(own['bukhta-tikhaya']).toMatchObject({ description: 'Свой текст.', lat: 52.9, line: true });
       await clean();
     });
 
