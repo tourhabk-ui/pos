@@ -667,10 +667,11 @@ withPg('общая запись дат тура на настоящем PostgreS
     // Что 1420 открыла при создании базы — судим без «сегодня»: шаблон базы
     // (tests/helpers/pg-schema) собирается один раз на набор миграций и мог быть
     // собран в другой камчатский день. Круглогодичный тур открыт от дня сборки
-    // ровно на год вперёд, по вместимости.
+    // ровно на год вперёд, по вместимости. 1 января закрыла 1626 — строка та же, 1420.
     const made = (await pool.query<{ n: string; year_ahead: boolean; slots: number | null }>(
       `SELECT count(*)::text AS n, (max(date) = (min(date) + INTERVAL '1 year')::date) AS year_ahead, min(available_slots) AS slots
-         FROM tour_availability WHERE operator_tour_id = $1 AND COALESCE(is_cancelled, FALSE) = FALSE AND deleted_at IS NULL`,
+         FROM tour_availability WHERE operator_tour_id = $1 AND deleted_at IS NULL
+          AND (COALESCE(is_cancelled, FALSE) = FALSE OR (date = '2027-01-01' AND cancellation_reason LIKE 'На сайте компании 29.12.2026%'))`,
       [year.id],
     )).rows[0]!;
     expect([Number(made.n) >= 366, made.year_ahead, made.slots]).toEqual([true, true, year.max]);
@@ -678,6 +679,8 @@ withPg('общая запись дат тура на настоящем PostgreS
     // Дальше окно меряется от сегодня, поэтому строки трёх туров, которые сверяются
     // с окном, убраны и миграция повторена сейчас. Полночь по Камчатке посреди
     // повтора — повторяем на новом дне: «сегодня» теста и миграции обязаны совпасть.
+    // Сезон зимней однодневки продлила 1626: здесь судится 1420, и пишет его она же.
+    await pool.query(`UPDATE operator_tours SET season_start = NULL, season_end = NULL WHERE id = $1`, [winter.id]);
     let w = await kamchatkaDay();
     for (;;) {
       await pool.query(`DELETE FROM tour_availability WHERE operator_tour_id = ANY($1::bigint[])`, [[winter.id, ny.id, year.id]]);
@@ -833,6 +836,82 @@ withPg('общая запись дат тура на настоящем PostgreS
     expect((await state(canyon, '2027-01-16'))?.closed).toBe(false);
   });
 
+  it('миграция 1626: даты «Лагуны» по календарю её сайта — открыто только закрытое Ведаром, дата компании, бронь и чужой сезон сильнее; повтор ничего не меняет', async () => {
+    const sql = readFileSync(join(process.cwd(), 'migrations/1626_laguna_expedition_dates_by_site_2912.sql'), 'utf8');
+    const REASON = 'Закрыто Ведаром: зимой тур по его описанию под вопросом (1421). Если тур ходит — откройте даты.';
+    const tour = async (slug: string) => (await pool.query<{ id: string; cap: number }>(
+      `SELECT id::text AS id, max_participants AS cap FROM operator_tours WHERE slug = $1`, [slug])).rows[0]!;
+    const cape = await tour('lagexp-na-kraj-sveta-mys-mayachnyj');
+    const flight = await tour('lagexp-obljot-avachinskoj-bukhty-i-avachinskogo-vulkana-timonovskie-istochniki');
+    const canyon = await tour('lagexp-kanon-opasnyj');
+    const snow = await tour('lagexp-mys-mayachnyj');
+    const nart = await tour('lagexp-dva-vulkana-avachinskij-pereval');
+    const [horses, dawn, lakes, sea] = await Promise.all(
+      ['lagexp-konnaya-progulka', 'lagexp-pervyj-rassvet', 'lagexp-zelenovskie-ozerki', 'lagexp-okhotskoe-more'].map(tour));
+
+    // Свои даты сцены: ни «сегодня», ни след прежних сцен исхода не решают.
+    // День раньше сегодняшнего миграция не открывает и не добавляет: после
+    // 30.04.2027 проверять на этих датах нечего.
+    const today = (await pool.query<{ d: string }>(`SELECT (NOW() AT TIME ZONE 'Asia/Kamchatka')::date::text AS d`)).rows[0]!.d;
+    const ids = [cape, flight, canyon, snow, nart, horses, dawn, lakes, sea].map((t) => t!.id);
+    await pool.query(`DELETE FROM tour_seat_holds WHERE tour_id = ANY($1::bigint[])`, [ids]);
+    await pool.query(`DELETE FROM tour_availability WHERE operator_tour_id = ANY($1::bigint[]) AND date BETWEEN '2026-12-29' AND '2027-05-01'`, [ids]);
+    const put = (id: string, d: string, slots: number, by: 'vedar' | 'company' | null) => pool.query(
+      `INSERT INTO tour_availability (operator_tour_id, date, available_slots, is_cancelled, cancellation_reason, closed_by)
+       VALUES ($1, $2::date, $3, $4, $5, $6)`,
+      [id, d, slots, by !== null, by === 'vedar' ? REASON : by === 'company' ? 'Заблокировано оператором' : null, by === 'vedar' ? 'platform' : null]);
+    for (const d of ['2027-03-30', '2027-03-31', '2027-04-01']) await put(cape.id, d, cape.cap, 'vedar');
+    await put(cape.id, '2027-03-29', cape.cap, 'company');
+    await put(cape.id, '2027-03-28', cape.cap + 3, 'vedar');
+    for (const d of ['2027-01-01', '2027-04-29', '2027-04-30']) await put(flight.id, d, flight.cap, 'vedar');
+    await put(canyon.id, '2027-04-30', canyon.cap, 'vedar');
+    await put(horses!.id, '2027-03-30', horses!.cap, 'vedar');
+    await put(snow.id, '2027-04-15', 3, 'company');
+    for (const t of [horses, dawn, lakes, sea]) await put(t!.id, '2027-01-01', t!.cap, null);
+    await pool.query(`UPDATE tour_availability SET booked_slots = 1 WHERE operator_tour_id = $1 AND date = '2027-01-01'`, [dawn!.id]);
+    await pool.query(`UPDATE tour_availability SET created_at = NOW() - INTERVAL '1 day' WHERE operator_tour_id = $1 AND date = '2027-01-01'`, [lakes!.id]);
+    await pool.query(`UPDATE operator_tours SET season_start = '2026-11-13', season_end = '2027-04-10' WHERE id = $1`, [snow.id]);
+    await pool.query(`UPDATE operator_tours SET season_start = '2026-11-13', season_end = '2027-04-30' WHERE id = $1`, [nart.id]); // до 30.04 его поставила компания
+
+    await pool.query(sql);
+    const day = async (id: string, d: string) => (await pool.query<{ closed: boolean; by: string | null; reason: string | null; slots: number; origin: string | null }>(
+      `SELECT COALESCE(is_cancelled, FALSE) AS closed, closed_by AS by, cancellation_reason AS reason, available_slots AS slots, slots_origin AS origin
+         FROM tour_availability WHERE operator_tour_id = $1 AND date = $2::date`, [id, d])).rows[0];
+    const check = async () => {
+      if (today >= '2027-03-28') return;
+      expect(await day(cape.id, '2027-03-31')).toEqual({ closed: false, by: null, reason: null, slots: cape.cap, origin: 'platform_capacity' });
+      expect(await day(cape.id, '2027-03-28')).toMatchObject({ closed: false, origin: null });      // число мест не вместимость — метки нет
+      expect(await day(cape.id, '2027-04-01')).toMatchObject({ closed: true, by: 'platform' });     // после конца выездов
+      expect(await day(cape.id, '2027-03-29')).toMatchObject({ closed: true, reason: 'Заблокировано оператором' });
+      expect((await day(flight.id, '2027-04-30'))?.closed).toBe(false);
+      expect(await day(flight.id, '2027-01-01')).toMatchObject({ closed: true, by: 'platform' });   // выезда на сайте нет
+      expect(await day(canyon.id, '2027-04-30')).toMatchObject({ closed: false, origin: 'platform_capacity' });
+      expect(await day(horses!.id, '2027-03-30')).toMatchObject({ closed: true, by: 'platform' });  // тур не из списка открываемых
+      // Снегоход: сезон и даты до 30.04; закрытое компанией — закрыто; чужой сезон не тронут.
+      const season = async (id: string) => (await pool.query<{ e: string }>(`SELECT season_end::text AS e FROM operator_tours WHERE id = $1`, [id])).rows[0]!.e;
+      expect([await season(snow.id), await season(nart.id)]).toEqual(['2027-04-30', '2027-04-30']);
+      expect(await day(snow.id, '2027-04-30')).toMatchObject({ closed: false, slots: snow.cap, origin: 'platform_capacity' });
+      expect(await day(snow.id, '2027-04-15')).toMatchObject({ closed: true, slots: 3 });
+      expect(await day(nart.id, '2027-04-30')).toBeUndefined();
+      // 1 января: закрыто, но не «по описанию тура»; бронь и правка компании сильнее.
+      for (const t of [horses, sea]) {
+        const st = await day(t!.id, '2027-01-01');
+        expect(st).toMatchObject({ closed: true, by: null });
+        expect(st?.reason).toMatch(/^На сайте компании 29\.12\.2026 выезда в этот день нет/);
+      }
+      expect((await day(dawn!.id, '2027-01-01'))?.closed).toBe(false);
+      expect((await day(lakes!.id, '2027-01-01'))?.closed).toBe(false);
+    };
+    await check();
+    const snapshot = async () => (await pool.query(
+      `SELECT operator_tour_id::text, date::text, is_cancelled, available_slots, updated_at::text FROM tour_availability
+        WHERE operator_tour_id = ANY($1::bigint[]) ORDER BY 1, 2`, [ids])).rows;
+    const before = await snapshot();
+    await pool.query(sql);
+    await check();
+    expect(await snapshot()).toEqual(before);
+  });
+
   it('миграция 1435: дату, закрытую Ведаром, отличает признак, а не слова; правка закрытия оператором его стирает; бронь и чтение говорят, кто закрыл', async () => {
     const sql = readFileSync(join(process.cwd(), 'migrations/1435_availability_closed_by.sql'), 'utf8');
     const { isClosedByPlatform, datesClosedByPlatform } = await import('@/lib/tours/date-closure');
@@ -938,6 +1017,7 @@ withPg('общая запись дат тура на настоящем PostgreS
     )).rows[0]!.at;
     // Шаблон базы: 1543 прошла сразу после 1420 и 1421 — метка стоит, и только на строках 1420
     // «Лагуны» с местами по вместимости (закрыть дату сцены выше могли — закрытие метку не снимает).
+    // Семь туров, которым метку поставила и 1626 (её сцена выше), здесь не судятся.
     const tpl = (await pool.query<{ marked: string; off_rule: string }>(
       `SELECT count(*) FILTER (WHERE ta.slots_origin = 'platform_capacity')::text AS marked,
               count(*) FILTER (WHERE ta.slots_origin = 'platform_capacity' AND NOT (
@@ -945,7 +1025,12 @@ withPg('общая запись дат тура на настоящем PostgreS
                 AND ta.created_at BETWEEN $1::timestamptz - INTERVAL '10 minutes' AND $1::timestamptz))::text AS off_rule
          FROM tour_availability ta
          JOIN operator_tours t ON t.id = ta.operator_tour_id
-         JOIN partners p ON p.id = t.operator_id`,
+         JOIN partners p ON p.id = t.operator_id
+        WHERE t.slug IS NULL OR t.slug NOT IN (
+          'lagexp-mys-mayachnyj', 'lagexp-dva-vulkana-avachinskij-pereval', 'lagexp-na-kraj-sveta-mys-mayachnyj',
+          'lagexp-mys-mayachnyj-khalaktyrskij-plyazh', 'lagexp-kanon-opasnyj',
+          'lagexp-obljot-vulkanov-vilyuchinskij-mutnovskij-i-gorelyj-vertoljotnaya-ekskursiya',
+          'lagexp-obljot-avachinskoj-bukhty-i-avachinskogo-vulkana-timonovskie-istochniki')`,
       [applied],
     )).rows[0]!;
     expect(Number(tpl.marked)).toBeGreaterThan(0);
