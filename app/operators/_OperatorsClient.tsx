@@ -11,6 +11,7 @@ import { OperatorRating } from '@/components/operator/OperatorRating';
 import { activityLabel } from '@/lib/tours/labels';
 import { tourFactsLine, type ActivityCount, type OperatorTourFacts } from '@/lib/operators/tour-facts';
 import { OPERATORS_ORDER_NOTE } from '@/lib/operators/order-note';
+import { photoSrc } from '@/lib/images/variant';
 
 export interface Operator {
   id: string;
@@ -244,7 +245,7 @@ export default function OperatorsPageClient({
                 <div className="relative h-44 bg-[var(--bg-hover)] overflow-hidden">
                   {op.heroImage ? (
                     <Image
-                      src={op.heroImage}
+                      src={photoSrc(op.heroImage, 640)}
                       alt={op.name}
                       fill
                       className="object-cover group-hover:scale-105 transition-transform duration-300"

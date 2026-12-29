@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { pool } from '@/lib/db-pool';
 import { s3PublicUrl } from '@/lib/storage/s3';
+import { webpWidthOf } from '@/lib/images/photo-key';
+import { webpOfStored } from '@/lib/images/serve-s3-webp';
 import { imageTypeByPath, ourStoredUrl, serveStoredObject } from '@/lib/images/serve-stored';
 import { galleryShownSql } from '@/lib/places/gallery-shown';
 import { CARD_SOURCE_MAX_BYTES, toCardWebp } from '@/lib/images/gallery-card';
@@ -79,7 +81,10 @@ interface Props { params: Promise<{ arkId: string; position: string }> }
  */
 export async function GET(req: NextRequest, { params }: Props) {
   const { arkId, position } = await params;
-  const forCard = new URL(req.url).searchParams.get('size') === 'card';
+  const { searchParams } = new URL(req.url);
+  const forCard = searchParams.get('size') === 'card';
+  // `?w=320|640|1280` — копия по ширине экрана (30.12).
+  const width = webpWidthOf(searchParams.get('w'));
 
   if (!/^[0-9a-f-]{36}$/.test(arkId)) {
     return new NextResponse('Not found', { status: 404 });
@@ -106,6 +111,10 @@ export async function GET(req: NextRequest, { params }: Props) {
     );
 
     const row = rows[0];
+
+    const storedUrl = row?.s3_url || (row?.s3_key ? s3PublicUrl(row.s3_key) : null);
+    const copy = width && storedUrl ? await webpOfStored(storedUrl, width) : null;
+    if (copy) return copy;
 
     if (row?.s3_url) return await sendStored(req, row.s3_url, 's3', forCard);
 

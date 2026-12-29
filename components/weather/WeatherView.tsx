@@ -30,6 +30,7 @@ export { weatherScene, weatherSky, type WeatherSky } from '@/lib/weather/scene';
 import {
   arcPoint, daylightFraction, minutesOf, ringDash, tempCurve, uvMarkerPercent, windArrowRotation,
 } from '@/lib/weather/wx-instruments';
+import { photoSrc } from '@/lib/images/variant';
 
 /**
  * Страница погоды в стиле Samsung Weather (слово владельца 22.10: «сделай в
@@ -987,7 +988,7 @@ function PlacesRibbon({ all, current }: { all: PlaceWeather[]; current: string }
                     {info?.photo ? (
                       // eslint-disable-next-line @next/next/no-img-element -- 9 мест, файлы 380×240 WebP в /public; next/image здесь лишний слой
                       <img
-                        src={info.photo.src}
+                        src={photoSrc(info.photo.src, 1280)}
                         width={info.photo.width}
                         height={info.photo.height}
                         alt={info.photo.alt}

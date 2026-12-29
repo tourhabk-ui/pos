@@ -23,6 +23,7 @@ import { placeZoneLabel } from '@/lib/places/zone-labels';
 import { metaDescription } from '@/lib/seo/meta-description';
 import { defaultOgImages } from '@/lib/seo/og-image';
 import { pageContainer } from '@/lib/layout/page-width';
+import { photoSrc } from '@/lib/images/variant';
 
 export const dynamic = 'force-dynamic';
 
@@ -172,7 +173,7 @@ export default async function ParksIndexPage() {
                       // Снимок из летописи Ведара с лицензией; подпись — ниже текста.
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
-                        src={photoPath(hero.key)}
+                        src={photoSrc(photoPath(hero.key), 320)}
                         alt={hero.alt}
                         width={96}
                         height={72}

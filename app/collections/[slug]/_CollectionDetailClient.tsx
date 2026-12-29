@@ -7,6 +7,7 @@ import { MapPin, Route, Eye, ArrowLeft, Share2, Copy } from 'lucide-react';
 import { useState } from 'react';
 import { locationTypeLabel } from '@/lib/places/location-types';
 import { pageContainer } from '@/lib/layout/page-width';
+import { photoSrc } from '@/lib/images/variant';
 
 interface Place {
   id: string;
@@ -53,7 +54,7 @@ function PlaceCard({ place }: { place: Place }) {
   return (
     <Link href={`/places/${place.slug ?? place.id}`} className="ds-card group block hover:shadow-md transition-all duration-200">
       {place.image_url ? (
-        <img src={place.image_url} alt={place.name} className="w-full h-40 object-cover rounded-t-lg" />
+        <img src={photoSrc(place.image_url, 640)} alt={place.name} className="w-full h-40 object-cover rounded-t-lg" />
       ) : (
         <div className="w-full h-40 rounded-t-lg bg-[var(--bg-hover)] flex items-center justify-center">
           <MapPin className="w-8 h-8 text-[var(--text-muted)]" />
@@ -122,7 +123,7 @@ export function CollectionDetailClient({ collection, others = [] }: {
     <main className="ds-page min-h-screen pb-16">
       {collection.cover_image && (
         <div className="w-full h-64 md:h-80 relative overflow-hidden">
-          <img src={collection.cover_image} alt={collection.title} className="w-full h-full object-cover" />
+          <img src={photoSrc(collection.cover_image, 1280)} alt={collection.title} className="w-full h-full object-cover" />
           <div className="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent" />
         </div>
       )}

@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { pool } from '@/lib/db-pool';
 import { shownPhotoSql, NEVER_SERVED_MODELS } from '@/lib/images/origin';
 import { s3PublicUrl } from '@/lib/storage/s3';
+import { webpWidthOf } from '@/lib/images/photo-key';
+import { webpOfStored } from '@/lib/images/serve-s3-webp';
 import { imageTypeByPath, ourStoredUrl, serveStoredObject } from '@/lib/images/serve-stored';
 
 export const dynamic = 'force-dynamic';
@@ -61,6 +63,8 @@ async function sendStored(req: Request, url: string, cache: string, source: stri
 export async function GET(req: NextRequest, { params }: Props) {
   const { routeId } = await params;
   const forCard = req.nextUrl.searchParams.get('size') === 'card';
+  // `?w=320|640|1280` — копия по ширине экрана (30.12); карточке без готовой копии — 640.
+  const width = webpWidthOf(req.nextUrl.searchParams.get('w')) ?? (forCard ? 640 : null);
 
   if (!/^[0-9a-f-]{36}$/.test(routeId)) {
     return new NextResponse('Not found', { status: 404 });
@@ -87,6 +91,11 @@ export async function GET(req: NextRequest, { params }: Props) {
     if (forCard && row?.thumb_url) {
       return await sendStored(req, row.thumb_url as string, CACHE_LONG, 's3-thumb');
     }
+
+    const storedUrl = (row?.s3_url as string | null | undefined)
+      || (typeof row?.s3_key === 'string' && row.s3_key ? s3PublicUrl(row.s3_key) : null);
+    const copy = width && storedUrl ? await webpOfStored(storedUrl, width) : null;
+    if (copy) return copy;
 
     if (row?.s3_url) {
       // Снимок уже в объектном хранилище: база из пути уходит, байты идут

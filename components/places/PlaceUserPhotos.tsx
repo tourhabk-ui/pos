@@ -31,6 +31,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { Camera, Star, Loader2 } from 'lucide-react';
+import { photoSrc } from '@/lib/images/variant';
 
 interface UserPhoto {
   id: string;
@@ -168,7 +169,7 @@ export default function PlaceUserPhotos({ placeId }: { placeId: string }) {
           <figure key={p.id} className="space-y-1">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
-              src={p.url}
+              src={photoSrc(p.url, 640)}
               alt={p.caption?.trim() || 'Фотография места, снятая туристом'}
               loading="lazy"
               className="w-full aspect-[4/3] object-cover rounded-lg border border-[var(--border)] bg-[var(--bg-hover)]"

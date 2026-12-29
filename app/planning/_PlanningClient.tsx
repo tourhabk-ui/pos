@@ -88,6 +88,7 @@ import {
 import { RouteProgressBar } from '@/components/field/RouteProgressBar';
 import { FieldCorridor } from '@/components/field/FieldCorridor';
 import { TrustCard } from '@/components/field/TrustCard';
+import { photoSrc } from '@/lib/images/variant';
 import { RecoveryCard } from '@/components/field/RecoveryCard';
 import { recoveryState } from '@/lib/on-route/recovery';
 import { EmergencyAction } from '@/components/shared/EmergencyAction';
@@ -304,7 +305,7 @@ function RouteCard({ route, onNavigate }: { route: RoutePreview; onNavigate?: (r
       <Link href={`/routes/${route.id}`} className="block">
         <div className="relative h-24 bg-[var(--bg-hover)]">
           {route.imageUrl ? (
-            <Image src={route.imageUrl} alt={route.title} fill sizes="160px" className="object-cover" />
+            <Image src={photoSrc(route.imageUrl, 320)} alt={route.title} fill sizes="160px" className="object-cover" />
           ) : (
             <div className="w-full h-full flex items-center justify-center">
               <MapPin className="w-6 h-6 text-[var(--text-muted)]" />
@@ -6011,7 +6012,7 @@ function PlanningTab({ onStartTrail, intro }: { onStartTrail?: (routeId: string)
         style={{ background: 'var(--bg-card)', border: '1px solid var(--border)' }}>
         <div className="relative h-40 bg-[var(--bg-hover)]">
           <Image
-            src="/images/hero/bears-kurilskoye.jpg"
+            src={photoSrc('/images/hero/bears-kurilskoye.jpg', 1280)}
             alt="Камчатка"
             fill
             // Единственный снимок первого экрана (аудит 27.11): без ленивой загрузки.

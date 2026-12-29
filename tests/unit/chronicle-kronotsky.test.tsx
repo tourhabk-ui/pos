@@ -77,7 +77,7 @@ describe('страница статьи', () => {
   it('над заголовком — главный кадр с подписью: название, автор со ссылкой на файл, лицензия', async () => {
     render(await ChronicleArticlePage({ params: Promise.resolve({ slug: SLUG }) }));
     const img = screen.getByRole('img', { name: article.hero!.alt });
-    expect(img.getAttribute('src')).toContain('/api/images/s3/photos/kronotsky/kronotskaya-v-shlyape.jpg');
+    expect(img.getAttribute('src')).toContain('/api/images/s3/photos/kronotsky/kronotskaya-v-shlyape.'); // копия, не оригинал (30.12)
     const figure = img.closest('figure')!;
     expect(figure.textContent).toContain('Кроноцкая в шляпе');
     expect(within(figure).getByRole('link', { name: 'Malupasic' }).getAttribute('href')).toMatch(/^https:\/\/commons\.wikimedia\.org\/wiki\/File:/);

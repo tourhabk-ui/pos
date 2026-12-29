@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { Car } from 'lucide-react';
+import { photoSrc } from '@/lib/images/variant';
 
 interface AccommodationCardProps {
   id: string;
@@ -116,7 +117,7 @@ export const AccommodationCard: React.FC<AccommodationCardProps> = ({
         <div className="relative h-56 w-full overflow-hidden bg-[var(--bg-card)]">
           {!imgError ? (
             <Image
-              src={mainImage}
+              src={photoSrc(mainImage, 640)}
               alt={images[0]?.alt || name}
               fill
               priority={priority}

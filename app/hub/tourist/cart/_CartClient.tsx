@@ -12,6 +12,7 @@ import Image from 'next/image';
  */
 import { anyTypeLabel } from '@/lib/tours/labels';
 import { anyTypeIcon } from '@/lib/tours/activity-icons';
+import { photoSrc } from '@/lib/images/variant';
 
 export default function CartClient() {
   const { items, remove, clear, count } = useCart();
@@ -61,7 +62,7 @@ export default function CartClient() {
                 {/* Image */}
                 <div className="w-20 h-20 rounded-lg overflow-hidden shrink-0 bg-[var(--bg-hover)] flex items-center justify-center">
                   {item.image ? (
-                    <Image src={item.image} alt={item.title} width={80} height={80} className="w-full h-full object-cover" />
+                    <Image src={photoSrc(item.image, 320)} alt={item.title} width={80} height={80} className="w-full h-full object-cover" />
                   ) : (
                     <Icon className="w-7 h-7 text-[var(--text-muted)]" />
                   )}

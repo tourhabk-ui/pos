@@ -22,6 +22,7 @@ import {
   TourProgramSection, TourSafetySection, TourVideosSection, PhotoCreditField, TouristViewLink,
   operatorExtrasOf, operatorExtrasBody, operatorExtrasGaps, photoCaption, type OperatorTourExtras,
 } from '@/components/operator/Tours/TourExtras';
+import { photoSrc } from '@/lib/images/variant';
 
 // ─── Типы ───────────────────────────────────────────────────────────────────
 
@@ -585,7 +586,7 @@ export default function EditTourClient() {
                 <div className="relative group">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
-                    src={photo}
+                    src={photoSrc(photo, 640)}
                     alt={`Фото ${idx + 1}`}
                     className="w-full h-24 object-cover rounded-lg border border-[var(--border)]"
                     onError={e => { (e.target as HTMLImageElement).style.opacity = '0.3'; }}

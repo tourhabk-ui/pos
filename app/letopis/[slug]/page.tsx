@@ -11,6 +11,7 @@ import { CHRONICLE_ARTICLES, CHRONICLE_BY_SLUG } from '@/lib/chronicle/articles'
 import { defaultOgImages } from '@/lib/seo/og-image';
 import { metaDescription } from '@/lib/seo/meta-description';
 import { photoPath } from '@/lib/images/photo-key';
+import { photoSrc } from '@/lib/images/variant';
 
 // Статьи — константа в коде, базы страница не трогает: собрать их на сборке
 // безопасно (ср. tests/unit/no-build-time-db.test.ts).
@@ -90,7 +91,7 @@ export default async function ChronicleArticlePage({ params }: Props) {
           {a.hero && (
             <figure className="mb-8">
               <Image
-                src={photoPath(a.hero.key)}
+                src={photoSrc(photoPath(a.hero.key), 1280)}
                 alt={a.hero.alt}
                 width={a.hero.width}
                 height={a.hero.height}

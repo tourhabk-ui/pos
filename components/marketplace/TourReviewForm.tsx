@@ -22,6 +22,7 @@
 import { useRef, useState } from 'react';
 import { PenLine, Star, Check, Camera, X, Loader2 } from 'lucide-react';
 import { PHOTO_TOO_LARGE, photoTooLarge } from '@/lib/images/upload-limits';
+import { photoSrc } from '@/lib/images/variant';
 
 type State = 'idle' | 'form' | 'sending' | 'sent';
 
@@ -161,7 +162,7 @@ export default function TourReviewForm({ tourId }: { tourId: string | number }) 
             {photos.map((url) => (
               <div key={url} className="relative w-16 h-16 rounded-lg overflow-hidden bg-[var(--bg-hover)]">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={url} alt="Фото к отзыву" className="w-full h-full object-cover" />
+                <img src={photoSrc(url, 320)} alt="Фото к отзыву" className="w-full h-full object-cover" />
                 <button
                   type="button"
                   onClick={() => setPhotos(p => p.filter(u => u !== url))}

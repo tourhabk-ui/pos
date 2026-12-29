@@ -12,6 +12,7 @@ import {
 import { storefrontState } from '@/lib/tours/public-visibility';
 import { StorefrontBadge } from '@/components/operator/StorefrontBadge';
 import { TOUR_REVIEW_LABELS, type TourReviewMark } from '@/lib/tours/moderation';
+import { photoSrc } from '@/lib/images/variant';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -302,7 +303,7 @@ export default function ToursManagementClient() {
                 {/* Thumbnail */}
                 <div className="w-16 h-16 rounded-lg overflow-hidden shrink-0 bg-[var(--bg-hover)] flex items-center justify-center">
                   {img ? (
-                    <Image src={img} alt={tour.title} width={64} height={64} className="w-full h-full object-cover" />
+                    <Image src={photoSrc(img, 320)} alt={tour.title} width={64} height={64} className="w-full h-full object-cover" />
                   ) : (
                     <Mountain className="w-6 h-6" style={{ color: 'var(--text-muted)' }} />
                   )}

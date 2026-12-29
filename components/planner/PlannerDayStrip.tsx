@@ -12,6 +12,7 @@ import { useEffect, useRef } from 'react';
 import { zoneLegs, type PlannerMapDay } from '@/lib/planner/map-markers';
 import { planDayHex, zoneName } from '@/lib/planner/zone-style';
 import type { DayPlaceCard } from '@/lib/planner/day-place-cards';
+import { photoSrc } from '@/lib/images/variant';
 
 export interface StripDay extends PlannerMapDay {
   /** «вт, 24 ноя»; нет дат — пусто. */
@@ -57,7 +58,7 @@ export function PlannerDayStrip({ days, activeDay, onPick, onOpen }: {
         <div className="flex items-center gap-2 px-3 pt-2 text-[12px]">
           {active.place?.photo && (
             // eslint-disable-next-line @next/next/no-img-element -- свой адрес /api/images, размер задан
-            <img src={active.place.photo.src} alt={active.place.title} width={28} height={28} loading="lazy" decoding="async"
+            <img src={photoSrc(active.place.photo.src, 640)} alt={active.place.title} width={28} height={28} loading="lazy" decoding="async"
               title={`Фото: ${active.place.photo.author}`}
               className="shrink-0 rounded object-cover" style={{ width: 28, height: 28 }} />
           )}

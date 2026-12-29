@@ -6,6 +6,7 @@ import type { TrendingPlace, TrendingRoute } from '@/lib/trending/load';
 import { plural } from '@/lib/home/data-freshness';
 import { difficultyLabel } from '@/lib/tours/labels';
 import { pageContainer } from '@/lib/layout/page-width';
+import { photoSrc } from '@/lib/images/variant';
 
 /** Сколько первых снимков грузится сразу: первый ряд сетки на компьютере. */
 const EAGER_PHOTOS = 3;
@@ -70,7 +71,7 @@ export function TrendingLists({ places, routes, failed }: {
                           {p.image_url ? (
                             // eslint-disable-next-line @next/next/no-img-element
                             <img
-                              src={p.image_url}
+                              src={photoSrc(p.image_url, 640)}
                               alt={p.name}
                               loading={idx < EAGER_PHOTOS ? undefined : 'lazy'}
                               decoding="async"
