@@ -210,7 +210,7 @@ export default function VisitLog() {
                       <span className="ml-1.5 px-1.5 py-0.5 rounded text-[10px] font-sans bg-[var(--bg-hover)] text-[var(--text-secondary)] border border-[var(--border)]">404</span>
                     )}
                     {reasonShort && (
-                      <span className="ml-1.5 px-1.5 py-0.5 rounded text-[10px] font-sans bg-[var(--bg-hover)] text-[var(--text-secondary)] border border-[var(--border)]">{reasonShort}</span>
+                      <span className="ml-1.5 inline-block whitespace-nowrap px-1.5 py-0.5 rounded text-[10px] font-sans bg-[var(--bg-hover)] text-[var(--text-secondary)] border border-[var(--border)]">{reasonShort}</span>
                     )}
                   </td>
                   <td className="py-1.5 break-words">
@@ -274,7 +274,7 @@ export default function VisitLog() {
                     <span className="ml-1.5 px-1.5 py-0.5 rounded text-[10px] font-sans bg-[var(--bg-hover)] text-[var(--text-secondary)] border border-[var(--border)]">404</span>
                   )}
                   {reasonShort && (
-                    <span className="ml-1.5 px-1.5 py-0.5 rounded text-[10px] font-sans bg-[var(--bg-hover)] text-[var(--text-secondary)] border border-[var(--border)]">{reasonShort}</span>
+                    <span className="ml-1.5 inline-block whitespace-nowrap px-1.5 py-0.5 rounded text-[10px] font-sans bg-[var(--bg-hover)] text-[var(--text-secondary)] border border-[var(--border)]">{reasonShort}</span>
                   )}
                 </div>
                 <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">

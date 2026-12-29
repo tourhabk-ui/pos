@@ -10,7 +10,7 @@ import { HEADERS } from '@/app/api/admin/analytics/visits-export/route';
 describe('подпись причины', () => {
   it('подпись причины есть только для известных меток', () => {
     expect(suspectReasonText('series')).toBe('серия повторов одной страницы с того же адреса');
-    expect(suspectReasonText('probe+series', true)).toBe('проверка 404 · серия');
+    expect(suspectReasonText('probe+series', true)).toBe('проверка · серия');
     expect(suspectReasonText(null)).toBeNull();
     expect(suspectReasonText('unknown')).toBeNull();
   });

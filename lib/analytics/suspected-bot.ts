@@ -57,7 +57,7 @@ export const SUSPECT_REASON_LABEL: Record<SuspectReason, string> = {
 };
 
 export const SUSPECT_REASON_SHORT: Record<SuspectReason, string> = {
-  probe: 'проверка 404',
+  probe: 'проверка',
   series: 'серия',
   empty: 'пустой повтор',
 };
