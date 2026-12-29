@@ -2040,7 +2040,7 @@ withPg('витрина туров: снятый тур не в плане и н�
       await add('h/rejected', 'rejected');
       await add('h/unmatched', 'unmatched');
       await add('h/nobody', 'approved', { reviewer: null });
-      await add('h/book', 'approved', { source: 'komarov-1912' });
+      await add('h/book', 'approved', { source: 'ditmar-1901' });
       expect(await history()).toEqual({ state: 'empty' });
 
       await add('h/ok', 'approved', { year: 1990 });
@@ -2103,7 +2103,8 @@ withPg('витрина туров: снятый тур не в плане и н�
           await pool.query(`UPDATE users SET role = 'tourist' WHERE id::text = $1`, [owner]);
           await pool.query(m1629);
           expect(await statuses(), 'уже не администратор').toEqual([{ status: 'pending', n: total, by: null }]);
-          await pool.query(`UPDATE users SET role = 'admin' WHERE id::text = $1`, [owner]);
+          // Переключился в кабинет туриста, администратор — в списке своих ролей: это он же.
+          await pool.query(`UPDATE users SET preferences = '{"roles":["admin","tourist"]}'::jsonb WHERE id::text = $1`, [owner]);
           const [one, weak] = (await pool.query<{ id: string }>(`SELECT id::text FROM place_history_attestations WHERE source_key = 'krasheninnikov-1755' ORDER BY id LIMIT 2`)).rows;
           await pool.query(`UPDATE place_history_attestations SET status = 'rejected', reject_reason = 'проба' WHERE id = $1`, [one!.id]);
           await pool.query(`UPDATE place_history_attestations SET match_signals = '[{"kind":"name","detail":"а"},{"kind":"name","detail":"б"}]' WHERE id = $1`, [weak!.id]);
