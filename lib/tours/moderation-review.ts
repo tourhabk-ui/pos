@@ -348,7 +348,8 @@ export async function decideTourEdit(opts: {
     const input = { ...patch, ...(wantsPublish ? { is_published: true } : {}) } as TourPatchInput;
     if (Object.keys(input).length > 0) {
       const applied = await writeTourPatch(client, { tourId: edit.tour_id, ownerId: null, input, current: live });
-      if (applied.outcome !== 'written') {
+      // «Пусто» — тур уже такой, как просили (связь перенесло слияние маршрутов): решение записываем.
+      if (applied.outcome === 'not_found') {
         await client.query('ROLLBACK');
         console.error('[tour-edit] живая строка тура не обновлена, исход', applied.outcome);
         return { outcome: 'db_error' };

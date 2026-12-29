@@ -976,6 +976,20 @@ withPg('модерация правок тура', () => {
       expect((await adminPost(next.id, { action: 'approve', seen: next.seen })).status).toBe(409);
       expect(await linkOf(tour)).toBe(a);
 
+      // Пока правка ждала, связь стала такой, как просили (слияние дублей): одобрение проходит.
+      await pool.query(`UPDATE kamchatka_routes SET is_visible = TRUE WHERE id = $1::uuid`, [b]);
+      await pool.query(`UPDATE operator_tours SET route_id = $2::uuid WHERE id = $1::bigint`, [tour, b]);
+      const same = (await adminGet()).data.edits.find((e) => e.tourId === tour)!;
+      const done = await adminPost(same.id, { action: 'approve', seen: same.seen });
+      expect(done.status, JSON.stringify(done.body)).toBe(200);
+      expect(await linkOf(tour)).toBe(b);
+      expect(await pendingCount(tour)).toBe(0);
+
+      // Список для выбора не предлагает того, что сервер отклонит.
+      const { GET: listRoutes } = await import('@/app/api/kamchatka-routes/route');
+      const listed = await (await listRoutes(new NextRequest('https://vedarai.ru/api/kamchatka-routes?limit=500&search=4678'))).json();
+      expect(listed.data.map((r: { id: string }) => r.id).sort()).toEqual([a, b].sort());
+
       // Тур ещё не на витрине: связь пишется сразу, со всем остальным содержанием.
       const draft = await addTour(OP, 'Дверь админа: маршрут черновика', { published: false, price: 10000 });
       expect((await change(draft, OP, { route_id: a })).outcome).toBe('written');
