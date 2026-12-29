@@ -1,8 +1,8 @@
 import { NextResponse } from 'next/server';
 import { s3PublicUrl } from '@/lib/storage/s3';
-import { isGatedPhotoKey, photoKeyOf, photoTypeOf, s3WebpVariantOf } from '@/lib/images/photo-key';
+import { isGatedPhotoKey, photoKeyOf, photoTypeOf, premadeWidthOf, s3WebpVariantOf } from '@/lib/images/photo-key';
 import { serveStoredObject } from '@/lib/images/serve-stored';
-import { serveS3WebpVariant } from '@/lib/images/serve-s3-webp';
+import { lighterPremade, PHOTO_MAX_BYTES, serveS3WebpVariant } from '@/lib/images/serve-s3-webp';
 
 export const dynamic = 'force-dynamic';
 
@@ -15,6 +15,9 @@ const CACHE = 'public, max-age=86400, stale-while-revalidate=604800';
  * GET /api/images/s3/photos/<…>.jpg — снимок из хранилища по ключу.
  * GET /api/images/s3/images/tours/<…>.(320|640|1280).webp — WebP-превью оригинала тура из S3.
  * GET /api/images/s3/videos/<…>.poster.(320|640|1280).webp — WebP-обложка видео из S3.
+ *
+ * GET …/<снимок>.og.jpg — JPEG для превью ссылки.
+ * Готовая копия `photos/….1280.webp` тяжелее предела — пережимается на лету (30.12).
  *
  * Байты — с нашего домена, а не редиректом (29.10). Бакета нет — 404.
  * Хранилище ответило «нет объекта» — 404; не ответило или ответило ошибкой —
@@ -35,5 +38,11 @@ export async function GET(request: Request, { params }: Props): Promise<Response
   const url = s3PublicUrl(key);
   if (!url) return NextResponse.json({ error: 'Хранилище не настроено' }, { status: 404 });
 
-  return serveStoredObject(url, request, { cache: CACHE, fallbackType: photoTypeOf(key), logScope: 'images/s3' });
+  const stored = await serveStoredObject(url, request, { cache: CACHE, fallbackType: photoTypeOf(key), logScope: 'images/s3' });
+  const width = premadeWidthOf(key);
+  if (!width || Number(stored.headers.get('content-length') ?? 0) <= PHOTO_MAX_BYTES[width]) return stored;
+  const lighter = await lighterPremade(key, width);
+  if (!lighter) return stored;
+  await stored.body?.cancel();
+  return lighter;
 }

@@ -46,6 +46,7 @@ const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://vedarai.ru';
 
 /** Подписи — из единого словаря (lib/tours/labels), своих копий не держим. */
 import { activityLabel } from '@/lib/tours/labels';
+import { ogPhotoSrc } from '@/lib/images/variant';
 import { jsonLdHtml } from '@/lib/seo/json-ld-html';
 import { webPageModifiedJsonLd } from '@/lib/seo/record-modified';
 
@@ -90,7 +91,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   // правило стояло только в мёртвой копии страницы под /marketplace, а живая
   // страница брала tour_image напрямую: ровно та болезнь двух карточек (§11).
   const hero = tourHeroImage(tour.photos, tour.tour_image);
-  const images = hero ? [{ url: hero }] : [];
+  const images = hero ? [{ url: ogPhotoSrc(hero) }] : [];
 
   // Пара ru ↔ zh-CN есть у каждого живого тура: китайская страница — факты
   // из базы, проза без перевода туда не кладётся (lib/zh/content).

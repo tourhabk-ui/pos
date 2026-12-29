@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { pool } from '@/lib/db-pool';
 import { shownPhotoSql, NEVER_SERVED_MODELS } from '@/lib/images/origin';
 import { s3PublicUrl } from '@/lib/storage/s3';
-import { webpWidthOf } from '@/lib/images/photo-key';
+import { photoCutOf } from '@/lib/images/photo-key';
 import { webpOfBytes, webpOfStored } from '@/lib/images/serve-s3-webp';
 import { imageTypeByPath, ourStoredUrl, serveStoredObject } from '@/lib/images/serve-stored';
 
@@ -64,8 +64,8 @@ async function sendStored(req: Request, url: string, cache: string, source: stri
 export async function GET(req: NextRequest, { params }: Props) {
   const { routeId } = await params;
   const forCard = req.nextUrl.searchParams.get('size') === 'card';
-  // `?w=320|640|1280` — копия по ширине экрана (30.12); карточке без готовой копии — 640.
-  const width = webpWidthOf(req.nextUrl.searchParams.get('w')) ?? (forCard ? 640 : null);
+  // `?w=320|640|1280` — копия по ширине экрана, `?w=og` — превью ссылки (30.12); карточке без готовой копии — 640.
+  const width = photoCutOf(req.nextUrl.searchParams.get('w')) ?? (forCard ? 640 : null);
 
   if (!/^[0-9a-f-]{36}$/.test(routeId)) {
     return new NextResponse('Not found', { status: 404 });

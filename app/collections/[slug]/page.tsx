@@ -2,6 +2,7 @@ import { notFound } from 'next/navigation';
 import type { Metadata } from 'next';
 import { CollectionDetailClient } from './_CollectionDetailClient';
 import { Header } from '@/components/layout/Header';
+import { ogPhotoSrc } from '@/lib/images/variant';
 import { defaultOgImages } from '@/lib/seo/og-image';
 import { brandedTitle, fitTitle } from '@/lib/seo/title-fit';
 import { metaDescription } from '@/lib/seo/meta-description';
@@ -68,7 +69,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       description,
       // Нет обложки — картинка по умолчанию, а не []: Next заменяет openGraph
       // страницы целиком, и пустой массив оставлял ссылку без превью.
-      images: col.cover_image ? [col.cover_image] : defaultOgImages(),
+      images: col.cover_image ? [ogPhotoSrc(col.cover_image)] : defaultOgImages(),
     },
     twitter: { card: 'summary_large_image', title, description },
   };

@@ -10,6 +10,7 @@ import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import { notFound } from 'next/navigation';
 import { JsonLd } from '@/components/seo/JsonLd';
+import { ogPhotoSrc } from '@/lib/images/variant';
 import { defaultOgImages } from '@/lib/seo/og-image';
 import { PartnerSitePage } from '@/components/partner-site/PartnerSitePage';
 import { loadPartnerSite } from '@/lib/partner-sites/load';
@@ -47,7 +48,7 @@ export async function generateMetadata({ params }: { params: Promise<Params> }):
       title: site.title, description: site.description, url, type: 'website', locale: 'ru_RU', siteName: site.host,
       // Снимок партнёра: превью ссылки — его сайт. Без снимка — общая
       // картинка, а не пустое превью (сторож og-image-everywhere).
-      images: ogImage ? [{ url: ogImage }] : defaultOgImages(),
+      images: ogImage ? [{ url: ogPhotoSrc(ogImage) }] : defaultOgImages(),
     },
     // Не приложение Ведара: без его манифеста браузер не предложит
     // «установить Ведар» на сайте партнёра; значок вкладки — логотип партнёра.

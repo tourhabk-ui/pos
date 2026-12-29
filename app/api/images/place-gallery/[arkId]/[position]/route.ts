@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { pool } from '@/lib/db-pool';
 import { s3PublicUrl } from '@/lib/storage/s3';
-import { webpWidthOf } from '@/lib/images/photo-key';
+import { photoCutOf } from '@/lib/images/photo-key';
 import { webpOfBytes, webpOfStored } from '@/lib/images/serve-s3-webp';
 import { imageTypeByPath, ourStoredUrl, serveStoredObject } from '@/lib/images/serve-stored';
 import { galleryShownSql } from '@/lib/places/gallery-shown';
@@ -83,8 +83,8 @@ export async function GET(req: NextRequest, { params }: Props) {
   const { arkId, position } = await params;
   const { searchParams } = new URL(req.url);
   const forCard = searchParams.get('size') === 'card';
-  // `?w=320|640|1280` — копия по ширине экрана (30.12).
-  const width = webpWidthOf(searchParams.get('w'));
+  // `?w=320|640|1280` — копия по ширине экрана, `?w=og` — превью ссылки (30.12).
+  const width = photoCutOf(searchParams.get('w'));
 
   if (!/^[0-9a-f-]{36}$/.test(arkId)) {
     return new NextResponse('Not found', { status: 404 });
