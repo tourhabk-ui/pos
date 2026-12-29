@@ -8,7 +8,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { render, cleanup } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { landingBySlug } from '@/lib/landings/landings';
+import { LANDINGS, landingBySlug } from '@/lib/landings/landings';
 import { LandingContent } from '@/components/landings/LandingContent';
 import { KlyuchevskayaStatusBlock } from '@/components/landings/KlyuchevskayaStatusBlock';
 import { KlyuchevskayaToursBlock } from '@/components/landings/KlyuchevskayaToursBlock';
@@ -203,6 +203,33 @@ describe('SSR-рендер /klyuchevskaya-sopka-izverzhenie: порядок бл
     // Видимая «факты проверены» — день сверки текста, а не время снимка данных.
     expect(timeEl?.getAttribute('dateTime')).toMatch(new RegExp(`^${landing.date}`));
     expect(html).toContain('"dateModified":"2026-12-19T01:00:00.000Z"');
+  });
+});
+
+describe('Ссылки внутрь посадочной и ответы на вопросы поиска', () => {
+  it('каждая ссылка внутрь страницы — настоящая и ведёт к существующему разделу', () => {
+    const withAnchors = LANDINGS.filter((l) => /\]\(#/.test(l.before + l.after));
+    expect(withAnchors.length).toBeGreaterThan(0);
+    for (const landing of withAnchors) {
+      const { container, unmount } = render(<LandingContent landing={landing} tours={null} />);
+      // Со словами ссылки: тот же адрес даёт и оглавление, но слова у него — заголовок раздела.
+      const links = Array.from(container.querySelectorAll('a')).map((a) => `${a.textContent} → ${a.getAttribute('href')}`);
+      for (const [, words, id] of (landing.before + landing.after).matchAll(/\[([^\]]+)\]\(#([^)]+)\)/g)) {
+        expect(links, `${landing.slug}: ссылка «${words}»`).toContain(`${words} → #${id}`);
+        expect(container.querySelector(`[id="${id}"]`), `${landing.slug}: раздел #${id}`).not.toBeNull();
+      }
+      unmount();
+    }
+  });
+
+  it('«как добраться» сначала называет место, а потом отсылает к «можно ли приближаться»', () => {
+    const { container } = render(<LandingContent landing={landingBySlug('klyuchevskaya-sopka-izverzhenie')} tours={null} />);
+    const h = Array.from(container.querySelectorAll('h2')).find((x) => x.textContent === 'Где находится Ключевская сопка и как добраться?');
+    expect(h).toBeDefined();
+    const paragraphs: Element[] = [];
+    for (let n = h!.nextElementSibling; n && n.tagName !== 'H2'; n = n.nextElementSibling) paragraphs.push(n);
+    expect(paragraphs[0].textContent).toContain('в 30 км от посёлка Ключи');
+    expect(paragraphs.at(-1)!.querySelector('a')?.getAttribute('href')).toBe('#mozhno-li-sejchas-priblizhatsya-k-klyuchevskomu');
   });
 });
 

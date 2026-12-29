@@ -31,6 +31,8 @@ function renderInline(nodes: Inline[], keyBase: string): ReactNode[] {
       case 'ref':
         return <FootnoteRef key={key} n={n.n} />;
       case 'link':
+        // У разделов статьи нет id: ссылка внутрь страницы никуда бы не вела.
+        if (n.href.startsWith('#')) return <span key={key}>{renderInline(n.c, key)}</span>;
         return n.href.startsWith('/')
           ? <Link key={key} href={n.href} className="text-[var(--ocean)] underline underline-offset-2">{renderInline(n.c, key)}</Link>
           : (
