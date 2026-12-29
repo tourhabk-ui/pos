@@ -37,6 +37,7 @@ import { describeForAgent } from '@/lib/places/description-voice';
 import { asProfileSource, honestSafetyFields } from '@/lib/safety/profile-source';
 import { containsPattern, foldYo, yoFoldedSql } from '@/lib/db/like';
 import { KUZMICH_KNOWLEDGE_SCOPE_SQL } from '@/lib/kuzmich/knowledge-scope';
+import { historyLinesForAgent, loadPlaceHistory } from '@/lib/history/public';
 import { loadPlaceTours, offerLinesForAgent } from '@/lib/places/place-tours';
 import { getPublicBaseUrl } from '@/lib/config';
 import { permitLinesForRoutes, routePermitCasesFor } from '@/lib/parks/route-permit';
@@ -121,6 +122,8 @@ export interface PlaceInfoOptions {
    * порядке правила 1в, который назван строкой (слово владельца 29.10).
    */
   offerLines?: string[];
+  /** Одобренные выписки об истории места (lib/history/public) — с годом и источником у каждой. */
+  historyLines?: string[];
   /**
    * Маршруты каталога, названные запросом (#3302), — читаются, только когда
    * места с таким названием нет: «Вилючинский водопад» — маршрут, и «места
@@ -219,6 +222,7 @@ export function composePlaceInfo(query: string, places: PlaceRow[], notes: NoteR
     if (primary.is_visible !== false) card.push(...(opts.offerLines ?? []));
     const descLine = describeForAgent(primary.description, PLACE_DESCRIPTION_MAX);
     if (descLine) card.push(descLine);
+    if (primary.is_visible !== false) card.push(...(opts.historyLines ?? []));
     parts.push(card.join('\n'));
   }
   for (const n of own) parts.push(`Заметка Кузьмича «${n.title}»: ${n.compiled_truth}`);
@@ -271,12 +275,13 @@ export async function placeInfoForKuzmich(placeName: string, opts: PlaceInfoOpti
   // скрытое место ссылки и маршрутов не получает.
   const primary = pr.rows[0];
   const visible = Boolean(primary?.id) && primary?.is_visible !== false;
-  const [routeLines, offers] = await Promise.all([
+  const [routeLines, offers, history] = await Promise.all([
     opts.pageLinks && visible ? routesLinesForKuzmich(primary.id as string) : Promise.resolve(undefined),
     // Туры к месту — только у видимого места: у скрытого нет страницы, куда
     // вела бы ссылка «все предложения». Отказ чтения — строка «не
     // загрузились» внутри ответа, а не пустота (§4.0).
     visible ? loadPlaceTours(primary.id as string) : Promise.resolve(null),
+    visible ? loadPlaceHistory(primary.id as string) : Promise.resolve(null),
   ]);
   const offerLines = offers && primary ? offerLinesForAgent(primary.name, offers, getPublicBaseUrl()) : undefined;
   // Места нет — спросить каталог маршрутов тем же правилом, что страж
@@ -293,6 +298,6 @@ export async function placeInfoForKuzmich(placeName: string, opts: PlaceInfoOpti
     ? ((await routesSimilarTo(placeName)) ?? []).map((r) => r.title)
     : undefined;
   return composePlaceInfo(placeName, pr.rows, kr.rows, {
-    ...opts, routeLines, offerLines, namedRoutes, namedRoutePermitLines, similarRouteTitles,
+    ...opts, routeLines, offerLines, historyLines: history ? historyLinesForAgent(history) : undefined, namedRoutes, namedRoutePermitLines, similarRouteTitles,
   });
 }
