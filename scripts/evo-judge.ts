@@ -583,10 +583,31 @@ function isSevere(f: Finding): boolean {
  */
 export function splitGenres(
   findings: Finding[],
-): { claims: Finding[]; intel: Finding[] } {
+): { claims: Finding[]; intel: Finding[]; facts: Finding[] } {
   const intel = findings.filter((f) => f.category === 'intel');
-  const claims = findings.filter((f) => f.category !== 'intel');
-  return { claims, intel };
+  const facts = findings.filter(isProdErrorFact);
+  const claims = findings.filter((f) => f.category !== 'intel' && !isProdErrorFact(f));
+  return { claims, intel, facts };
+}
+
+/**
+ * «Прод 500: <маршрут>» — запись журнала сайта (`scanProdErrors`), а не догадка
+ * о коде. Судить её модели не по чему: у страницы нет файла в находке, и 29.12
+ * судья назвал «шумом» две настоящие ошибки сайта, /articles/[slug] и
+ * /routes/[id]/[zone], с причиной «находка без файла». Такая находка идёт в отчёт
+ * фактом, с текстом последней ошибки, и модель о ней не спрашивают.
+ */
+export function isProdErrorFact(f: Pick<Finding, 'category' | 'title'>): boolean {
+  return f.category === 'bug' && f.title.startsWith('Прод 500:');
+}
+
+/** Факты журнала — сразу «по делу», без вызова модели и без её имени. */
+export function judgeFacts(facts: Finding[]): Judged[] {
+  return facts.map((f) => ({
+    finding: f,
+    verdict: 'real' as const,
+    reason: `факт из журнала сайта, модель его не судит. ${(f.description ?? 'Описание не записано.').replace(/\s+/g, ' ').trim().slice(0, 400)}`,
+  }));
 }
 
 export function selectForJudging(
@@ -654,7 +675,7 @@ export function selectForJudging(
 
 /** Ревизия контракта судьи. Поднимать при смене SYSTEM-промпта, формы ответа
  *  или правил отбора — правки комментариев и форматирования её не трогают. */
-export const JUDGE_CONTRACT_VERSION = 'judge-v2';
+export const JUDGE_CONTRACT_VERSION = 'judge-v3';
 
 /** Проекция для человека: один канонический Issue на окно анализа. */
 export function reportKey(days: number): string {
@@ -711,6 +732,8 @@ export interface PreparedJudgeInput {
   picked: PreparedFinding[];
   skipped_ids: string[];
   intel: Array<{ id: string; title: string }>;
+  /** Ошибки сайта из журнала — в отчёт без модели (`isProdErrorFact`). */
+  facts: Array<{ id: string; title: string; description: string | null }>;
 }
 
 /**
@@ -722,7 +745,7 @@ export function prepareJudgeInput(
   all: Finding[],
   options: { days: number; limit?: number; offset?: number },
 ): PreparedJudgeInput {
-  const { claims, intel } = splitGenres(all);
+  const { claims, intel, facts } = splitGenres(all);
   const limit = options.limit ?? judgeLimit();
   const offset = options.offset ?? judgeOffset();
   const { picked, skipped } = selectForJudging(claims, limit, offset);
@@ -734,6 +757,7 @@ export function prepareJudgeInput(
     picked: picked.map((f) => ({ ...f, redacted_snippet_sha256: hashSnippet(f) })),
     skipped_ids: skipped.map((f) => f.id),
     intel: intel.map((f) => ({ id: f.id, title: f.title })),
+    facts: facts.map((f) => ({ id: f.id, title: f.title, description: f.description })),
   };
 }
 
@@ -778,7 +802,9 @@ const INTEL_SETTLED = new Set<IntelVerdict>(['duplicate', 'off']);
 
 /** Разбор молчал по ВСЕЙ выборке — отдельный факт отпечатка: смена reason не создаёт новое решение, смена этого — создаёт. */
 export function isDegraded(judged: Judged[]): boolean {
-  return judged.length > 0 && judged.every((j) => j.verdict === 'unjudged');
+  // Факты журнала модель не судила: при её полной немоте они её не прикрывают.
+  const asked = judged.filter((j) => !isProdErrorFact(j.finding));
+  return asked.length > 0 && asked.every((j) => j.verdict === 'unjudged');
 }
 
 export function hashOwnerDecisions(judged: Judged[], intel: JudgedIntel[]): string {
@@ -935,7 +961,7 @@ export function renderReport(judged: Judged[], balance?: string, intel: JudgedIn
     // строк «модель не ответила: deepseek: ключа нет» прячут ответ, ради
     // которого их печатают.
     const reasons = [...new Set(un.map((j) => j.reason))];
-    if (reasons.length > 0 && un.length === judged.length) {
+    if (reasons.length > 0 && isDegraded(judged)) {
       lines.push('Разобрать не удалось НИ ОДНОЙ находки. Причины по ступеням решателя:');
       for (const r of reasons.slice(0, 5)) lines.push(`- ${r}`);
       lines.push('');
@@ -1041,7 +1067,10 @@ async function main(): Promise<void> {
   // Один и тот же prepareJudgeInput кормит и разбор, и три отпечатка ниже:
   // «что судили» гарантированно совпадает с тем, что попало в input_hash.
   const prepared = prepareJudgeInput(all, { days });
-  const judged: Judged[] = prepared.picked.length > 0 ? await judgeAll(prepared.picked) : [];
+  const judged: Judged[] = [
+    ...judgeFacts(splitGenres(all).facts),
+    ...(prepared.picked.length > 0 ? await judgeAll(prepared.picked) : []),
+  ];
   // Разведданные — отдельный вопрос и ОДИН вызов на весь список: дубли видны
   // только тому, кто держит его целиком (задание владельца 13.09).
   const intel: JudgedIntel[] = await judgeIntel(prepared.intel);
