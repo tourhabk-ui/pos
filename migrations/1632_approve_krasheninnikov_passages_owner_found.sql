@@ -1,4 +1,4 @@
--- 1631: одобрить 16 отрывков Крашенинникова — то, чего не сделала 1629 (#4781).
+-- 1632: одобрить 16 отрывков Крашенинникова — то, чего не сделала 1629 (#4781).
 --
 -- 1629 искала учётку владельца по записи миграции 1530 в журнале и не одобрила
 -- ничего (сверено 29.12 после выката: 0 из 16 на карточках). Вероятная причина —
@@ -48,7 +48,7 @@ BEGIN
   END IF;
 
   IF COALESCE(cardinality(v_ids), 0) <> 1 THEN
-    RAISE WARNING '1631: учётка владельца не найдена однозначно (%: %), отрывки не одобрены', v_how, COALESCE(cardinality(v_ids), 0);
+    RAISE WARNING '1632: учётка владельца не найдена однозначно (%: %), отрывки не одобрены', v_how, COALESCE(cardinality(v_ids), 0);
     RETURN;
   END IF;
 
@@ -63,11 +63,11 @@ BEGIN
   ), logged AS (
     INSERT INTO audit_log (entity_type, entity_id, action, data, created_at)
     SELECT 'user', v_ids[1], 'history_passages_approved',
-           jsonb_build_object('changedBy', 'migration 1631', 'reason', 'слово владельца 29.12 «одобрить»',
+           jsonb_build_object('changedBy', 'migration 1632', 'reason', 'слово владельца 29.12 «одобрить»',
                               'ownerFoundBy', v_how, 'ids', (SELECT jsonb_agg(id ORDER BY id) FROM done)),
            NOW()
      WHERE EXISTS (SELECT 1 FROM done)
   )
   SELECT COUNT(*) INTO v_done FROM done;
-  RAISE WARNING '1631: одобрено отрывков — % (учётка: %)', v_done, v_how;
+  RAISE WARNING '1632: одобрено отрывков — % (учётка: %)', v_done, v_how;
 END $$;

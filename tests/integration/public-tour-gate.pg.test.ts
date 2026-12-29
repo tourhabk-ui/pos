@@ -2122,9 +2122,9 @@ withPg('витрина туров: снятый тур не в плане и н�
                              WHERE source_key = 'krasheninnikov-1755'`);
         }
 
-        // 1631: на проде 1629 не одобрила ничего — след 1530 не сработал. Владелец —
+        // 1632: на проде 1629 не одобрила ничего — след 1530 не сработал. Владелец —
         // отправитель своих пробных SOS; следы на двух людей — не одобрено ничего.
-        const m1631 = readFileSync(join(process.cwd(), 'migrations', '1631_approve_krasheninnikov_passages_owner_found.sql'), 'utf8');
+        const m1632 = readFileSync(join(process.cwd(), 'migrations', '1632_approve_krasheninnikov_passages_owner_found.sql'), 'utf8');
         const person = async (email: string, role: string, roles: string[]) => (await pool.query<{ id: string }>(
           `INSERT INTO users (email, name, role, password_hash, preferences) VALUES ($1, 'Проба', $2, 'x', jsonb_build_object('roles', $3::jsonb)) RETURNING id::text`,
           [email, role, JSON.stringify(roles)])).rows[0]!.id;
@@ -2145,19 +2145,19 @@ withPg('витрина туров: снятый тур не в плане и н�
         // Отрывок weak после сцены 1629 держится на одном роде признаков — он не одобряется.
         const approvedBy = (id: string) => [{ status: 'approved', n: total - 1, by: id }, { status: 'pending', n: 1, by: null }];
         try {
-          await pool.query(m1631);
+          await pool.query(m1632);
           expect(await statuses(), 'следов нет').toEqual(waiting);
 
           await sos(guest, '2026-12-24T00:31:00Z'); // турист в те же минуты — не владелец
           await sos(other, '2026-12-24T00:40:00Z'); // администратор, но вне окна
-          await pool.query(m1631);
+          await pool.query(m1632);
           expect(await statuses(), 'турист и чужое время').toEqual(waiting);
 
           await sos(boss, '2026-12-24T00:31:00Z');
           await sos(boss, '2026-12-24T00:32:00Z');
           await switched(other, '2026-12-01T15:00:00Z'); // SOS главнее переключения
-          await pool.query(m1631);
-          await pool.query(m1631);
+          await pool.query(m1632);
+          await pool.query(m1632);
           expect(await statuses()).toEqual(approvedBy(boss));
           expect((await pool.query(`SELECT data->>'ownerFoundBy' AS how FROM audit_log WHERE action = 'history_passages_approved' AND entity_id::text = $1`, [boss])).rows)
             .toEqual([{ how: 'пробные SOS' }]);
@@ -2165,13 +2165,13 @@ withPg('витрина туров: снятый тур не в плане и н�
           await reset();
           await sos(boss, '2026-12-24T00:31:00Z');
           await sos(other, '2026-12-24T00:32:00Z');
-          await pool.query(m1631);
+          await pool.query(m1632);
           expect(await statuses(), 'два администратора в одном окне').toEqual(waiting);
 
           await reset();
           await switched(other, '2026-12-01T10:00:00Z'); // до выката 1530
           await switched(boss, '2026-12-01T15:00:00Z');
-          await pool.query(m1631);
+          await pool.query(m1632);
           expect(await statuses(), 'запасной след').toEqual(approvedBy(boss));
         } finally {
           await reset();
