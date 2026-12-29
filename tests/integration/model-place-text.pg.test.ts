@@ -52,6 +52,7 @@ const MIGRATION_1625 = readFileSync(join(process.cwd(), 'migrations/1625_karymsk
 const MIGRATION_1627 = readFileSync(join(process.cwd(), 'migrations/1627_foreign_lines_and_six_place_points.sql'), 'utf-8');
 const MIGRATION_1630 = readFileSync(join(process.cwd(), 'migrations/1630_five_route_texts_sourced.sql'), 'utf-8');
 const MIGRATION_1631 = readFileSync(join(process.cwd(), 'migrations/1631_route_texts_springs_lakes_islands.sql'), 'utf-8');
+const MIGRATION_1633 = readFileSync(join(process.cwd(), 'migrations/1633_route_texts_passports_volcanoes_parks.sql'), 'utf-8');
 const MIGRATION_1620 = readFileSync(join(process.cwd(), 'migrations/1620_passport_mchs_flag_three_routes.sql'), 'utf-8');
 
 withPg('модель не пишет тексты мест (слово владельца 22.10)', () => {
@@ -1066,6 +1067,77 @@ withPg('модель не пишет тексты мест (слово влад�
       expect(kept[BYSTR]).toMatchObject({ line: true, km: 0.5, lat: 56.0228042 });
       expect(kept['vulkan-karymskiy']).toMatchObject({ line: false, level: 'easy', meta: 'Лёгкий' });
       expect((await placeState())['sopka-nikolskaya']).toEqual([53.02, 158.64]);
+      await clean();
+    });
+
+    it('1633: двадцать два описания и поля шести карточек — по паспортам и камчатским источникам, записанное человеком остаётся', async () => {
+      const { routeTextSource } = await import('@/lib/routes/description-source');
+      const rows = [...MIGRATION_1633.matchAll(/\('([a-z0-9-]+)',\s+\$t\$([\s\S]*?)\$t\$,\s+\$t\$([\s\S]*?)\$t\$/g)].map(([, slug, start, text]) => ({ slug, start, text }));
+      expect(rows).toHaveLength(22);
+      // Битая буква в начале прежнего текста — и маршрут молча остался бы со старым описанием.
+      expect(MIGRATION_1633).not.toContain('\uFFFD');
+      const slugs = rows.map((r) => r.slug);
+      const old = (r: { start: string }) => `${r.start} — общие слова без источника.`;
+      const clean = () => pool.query('DELETE FROM kamchatka_routes WHERE slug = ANY($1)', [slugs]);
+      const state = async () => Object.fromEntries((await pool.query(
+        `SELECT slug, description, description_withdrawn AS withdrawn, description_withdrawn_reason AS reason, updated_at
+           FROM kamchatka_routes WHERE slug = ANY($1)`, [slugs])).rows.map((r) => [r.slug, r]));
+      const journal = async (slug: string) => (await pool.query<{ by: string; chars: number; facts: unknown }>(
+        `SELECT dp.written_by AS by, dp.chars, dp.facts_given AS facts FROM description_provenance dp
+           JOIN kamchatka_routes r ON dp.entity_id::text = COALESCE(r.ark_id, r.id)::text WHERE r.slug = $1`, [slug])).rows;
+
+      await clean();
+      for (const r of rows) await route(r.slug, r.slug, old(r));
+      const PINACHEVO = 'marshrut-pinachevo-tsentralnyy-25f624cb';
+      const AVACHA = 'odnodnevnyj-pohod-k-avachinskomu-vulkanu';
+      const MALKI = 'visitkamchatka-malkin-all-seasones';
+      const PREV: Array<[string, string]> = [
+        [PINACHEVO, 'distance_km = 37.83, lat = 53, lng = 159.5'],
+        ['vulkashiki', 'distance_km = 24.9'],
+        ['ozero-ilmagan-marshrut', 'distance_km = 19.55'],
+        ['ozero-galyamaki-marshrut', 'distance_km = 36.08'],
+        [AVACHA, `distance_km = 5, elevation_gain_m = 0, difficulty = 'medium', lat = 53.18, lng = 158.7`],
+        [MALKI, 'distance_km = 4, elevation_gain_m = 36'],
+      ];
+      for (const [slug, set] of PREV) await pool.query(`UPDATE kamchatka_routes SET ${set} WHERE slug = $1`, [slug]);
+      const fields = async (slug: string) => (await pool.query(
+        `SELECT distance_km::float8 AS km, distance_note AS note, duration_days AS days, difficulty, elevation_gain_m AS gain,
+                lat::float8 AS lat, lng::float8 AS lng, official_passport_url AS passport, COALESCE(mchs_registration_required, FALSE) AS mchs
+           FROM kamchatka_routes WHERE slug = $1`, [slug])).rows[0];
+      await pool.query(MIGRATION_1633);
+      const after = await state();
+      expect(await fields(PINACHEVO)).toMatchObject({ km: 39, days: 2, lat: 53.352222, lng: 158.388611, mchs: true, passport: expect.stringContaining('pasport_1_pinachevo') });
+      expect(await fields(AVACHA)).toMatchObject({ km: 7.5, note: 'в одну сторону', gain: null, difficulty: null, lat: 53.26, passport: expect.stringContaining('pasport_7_') });
+      expect(await fields(MALKI)).toMatchObject({ km: 240, note: 'в обе стороны, на машине', gain: null });
+      expect(await fields('vulkashiki')).toMatchObject({ km: 33, days: 2 });
+      expect(await fields('ozero-ilmagan-marshrut')).toMatchObject({ km: 20, note: 'в одну сторону' });
+      expect(await fields('ozero-galyamaki-marshrut')).toMatchObject({ km: 37, days: 5 });
+      expect(await fields('paratunka')).toMatchObject({ passport: null, mchs: false });
+      for (const r of rows) {
+        expect(after[r.slug], r.slug).toMatchObject({ description: r.text, withdrawn: old(r) });
+        expect(after[r.slug].reason, r.slug).toMatch(/миграция 1633$/);
+        const [w, ...rest] = await journal(r.slug);
+        expect(rest, r.slug).toEqual([]);
+        expect(routeTextSource(w, [...r.text].length), r.slug).toBe('sourced');
+      }
+      await pool.query(MIGRATION_1633);
+      expect(await state()).toEqual(after);
+      for (const slug of slugs) expect(await journal(slug), slug).toHaveLength(1);
+      await clean();
+
+      const [mine, owned] = rows;
+      await route(AVACHA, 'Своя длина', 'Свой текст о вулкане.');
+      await pool.query(`UPDATE kamchatka_routes SET distance_km = 9, elevation_gain_m = 1500, difficulty = 'hard' WHERE slug = $1`, [AVACHA]);
+      await route(mine.slug, 'Свой', 'Свой текст.');
+      const id = await route(owned.slug, 'Решение', old(owned));
+      await pool.query(
+        `INSERT INTO description_provenance (entity_id, entity_kind, entity_title, written_by, facts_given, facts_count, chars)
+         VALUES ($1, 'route', 'Решение', 'owner-decision', '[]'::jsonb, 0, 80)`, [id]);
+      await pool.query(MIGRATION_1633);
+      const kept = await state();
+      expect(await fields(AVACHA)).toMatchObject({ km: 9, gain: 1500, difficulty: 'hard', passport: null });
+      expect(kept[mine.slug]).toMatchObject({ description: 'Свой текст.', withdrawn: null });
+      expect(kept[owned.slug]).toMatchObject({ description: old(owned), withdrawn: null });
       await clean();
     });
 
