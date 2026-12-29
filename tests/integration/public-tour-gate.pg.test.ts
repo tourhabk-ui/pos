@@ -2021,6 +2021,35 @@ withPg('витрина туров: снятый тур не в плане и н�
       expect(card.toursDay).toBe(r.day);
     });
 
+    it('история места (1611, #4782): наружу — только одобренное, с проверяющим и проверенным источником', async () => {
+      const data = JSON.stringify({
+        Volcano_Number: 300260, Volcano_Name: 'Klyuchevskoy', Eruption_Number: 1, Activity_Type: 'Confirmed Eruption',
+        StartEvidenceMethod: 'Observations: Reported', StartDateYear: 2025, StartDateMonth: 4, StartDateDay: 8,
+      });
+      const add = (locator: string, status: string, o: { source?: string; reviewer?: string | null; year?: number } = {}) => pool.query(
+        `INSERT INTO place_history_attestations
+           (place_id, source_key, locator, original_text, data, observed_year, status, reject_reason, reviewed_by, reviewed_at)
+         VALUES ('tp-place-many', $1, $2, 'проба', $3::jsonb, $4, $5, $6, $7::uuid, CASE WHEN $7::uuid IS NULL THEN NULL ELSE NOW() END)`,
+        [o.source ?? 'gvp-votw', locator, data, o.year ?? 2025, status, status === 'rejected' ? 'проба' : null,
+          o.reviewer === undefined ? '11111111-2222-3333-4444-555555555555' : o.reviewer],
+      );
+      const { loadPlaceDetail } = await import('@/lib/places/place-detail');
+      const history = async () => ((await loadPlaceDetail('tp-place-many', { countView: false })).body.data as { history: { state: string; items?: Array<{ observedYear: number }>; total?: number } }).history;
+
+      await add('h/pending', 'pending', { reviewer: null });
+      await add('h/rejected', 'rejected');
+      await add('h/unmatched', 'unmatched');
+      await add('h/nobody', 'approved', { reviewer: null });
+      await add('h/book', 'approved', { source: 'krasheninnikov-1755' });
+      expect(await history()).toEqual({ state: 'empty' });
+
+      await add('h/ok', 'approved', { year: 1990 });
+      const shown = await history();
+      expect(shown.state).toBe('ok');
+      expect(shown.total).toBe(1);
+      expect(shown.items!.map((i) => i.observedYear)).toEqual([1990]);
+    });
+
     it('туры места не прочитались — «failed» и SQLSTATE в логе; карточка места отвечает 200', async () => {
       const { loadPlaceTours } = await import('@/lib/places/place-tours');
       const { pool: appPool } = await import('@/lib/db-pool');

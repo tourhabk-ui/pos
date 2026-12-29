@@ -5,9 +5,12 @@
  * непроверенным правом (`rights: 'not_checked'`) в реестре может стоять, но
  * свидетельство из него одобрить нельзя: «не проверено» не равно «можно» (§4.0).
  *
- * Сейчас в реестре один источник — база Global Volcanism Program. Старые книги
- * (Крашенинников, Стеллер, Дитмар, Комаров) добавляет #4779 вместе с пробой
- * доступности их сканов с раннера.
+ * Право проверяется по двум вещам сразу: текст в общественном достоянии (годы
+ * смерти автора И переводчика — ГК РФ, ст. 1281–1282) и условия того, кто
+ * выложил скан. У старых книг первое записано, а второго нет: ни один скан не
+ * открыт, условия библиотек не прочитаны. Поэтому у всех книг `not_checked`, и
+ * одобрить выписку из них нельзя, пока человек не прочтёт условия и не впишет
+ * адрес скана в `scans`.
  */
 
 export type SourceRights = 'ok' | 'limited' | 'not_checked';
@@ -18,13 +21,28 @@ export interface HistorySource {
   title: string;
   author: string;
   language: 'ru' | 'en' | 'de' | 'fr';
+  /** Книга или база данных — от этого зависит род узла в разметке. */
+  kind: 'book' | 'dataset';
+  /** Год издания; null — у базы его нет. */
+  publishedYear: number | null;
+  /** Когда автор был на Камчатке: это годы наблюдений, а не год издания. */
+  observedYears: readonly [number, number] | null;
+  /** Год смерти автора; null — автора-человека нет или год не установлен. */
+  authorDied: number | null;
+  /** Год смерти переводчика; `none` — перевода нет, null — не установлен. */
+  translatorDied: number | 'none' | null;
   rights: SourceRights;
-  /** Правовое основание словами — откуда известно, что брать можно. */
+  /** Правовое основание словами — откуда известно, что брать можно, или чего не хватает. */
   rightsBasis: string;
   /** Как просит ссылаться сам источник. */
   citation: string;
-  homeUrl: string;
+  /** Главная страница источника; у книги её нет. */
+  homeUrl: string | null;
+  /** Адреса сканов, у которых прочитаны условия. Пусто — ни один не проверен. */
+  scans: readonly string[];
 }
+
+const NO_SCAN = 'Не проверено: ни один скан не открыт, условия библиотеки не прочитаны.';
 
 export const HISTORY_SOURCES: Readonly<Record<string, HistorySource>> = {
   'gvp-votw': {
@@ -32,6 +50,11 @@ export const HISTORY_SOURCES: Readonly<Record<string, HistorySource>> = {
     title: 'Volcanoes of the World — хроника извержений голоцена',
     author: 'Global Volcanism Program, Смитсоновский институт',
     language: 'en',
+    kind: 'dataset',
+    publishedYear: null,
+    observedYears: null,
+    authorDied: null,
+    translatorDied: 'none',
     rights: 'ok',
     rightsBasis:
       'Условия сайта ГВП (gvp_termsofuse.cfm, прочитаны 28.12.2026): «content on the GVP Website is made '
@@ -39,6 +62,125 @@ export const HISTORY_SOURCES: Readonly<Record<string, HistorySource>> = {
       + 'источником и дать ссылку на сайт.',
     citation: 'Global Volcanism Program. Volcanoes of the World. Smithsonian Institution.',
     homeUrl: 'https://volcano.si.edu/',
+    scans: [],
+  },
+  'krasheninnikov-1755': {
+    key: 'krasheninnikov-1755',
+    title: 'Описание земли Камчатки',
+    author: 'С. П. Крашенинников',
+    language: 'ru',
+    kind: 'book',
+    publishedYear: 1755,
+    observedYears: [1737, 1741],
+    authorDied: 1755,
+    translatorDied: 'none',
+    rights: 'not_checked',
+    rightsBasis:
+      'Текст 1755 года — общественное достояние (автор умер в 1755; ГК РФ, ст. 1281–1282). Комментарии и '
+      + `примечания изданий 1949 года и позже — охраняются, из них не брать. ${NO_SCAN}`,
+    citation: 'Крашенинников С. П. Описание земли Камчатки. СПб., 1755.',
+    homeUrl: null,
+    scans: [],
+  },
+  'steller-1774': {
+    key: 'steller-1774',
+    title: 'Beschreibung von dem Lande Kamtschatka',
+    author: 'Г. В. Стеллер',
+    language: 'de',
+    kind: 'book',
+    publishedYear: 1774,
+    observedYears: [1740, 1744],
+    authorDied: 1746,
+    translatorDied: 'none',
+    rights: 'not_checked',
+    rightsBasis:
+      'Немецкий текст 1774 года — общественное достояние (автор умер в 1746). Русский перевод 1999 года '
+      + `охраняется: брать только с немецкого, своим переводом. ${NO_SCAN}`,
+    citation: 'Steller G. W. Beschreibung von dem Lande Kamtschatka. Frankfurt; Leipzig, 1774.',
+    homeUrl: null,
+    scans: [],
+  },
+  'ditmar-1901': {
+    key: 'ditmar-1901',
+    title: 'Поездки и пребывание в Камчатке в 1851–1855 гг.',
+    author: 'К. Дитмар',
+    language: 'ru',
+    kind: 'book',
+    publishedYear: 1901,
+    observedYears: [1851, 1855],
+    authorDied: 1892,
+    translatorDied: null,
+    rights: 'not_checked',
+    rightsBasis: `Автор умер в 1892. Переводчик русского издания 1901 года и год его смерти не установлены. ${NO_SCAN}`,
+    citation: 'Дитмар К. Поездки и пребывание в Камчатке в 1851–1855 гг. СПб., 1901.',
+    homeUrl: null,
+    scans: [],
+  },
+  'komarov-1912': {
+    key: 'komarov-1912',
+    title: 'Путешествие по Камчатке в 1908–1909 гг.',
+    author: 'В. Л. Комаров',
+    language: 'ru',
+    kind: 'book',
+    publishedYear: 1912,
+    observedYears: [1908, 1909],
+    authorDied: 1945,
+    translatorDied: 'none',
+    rights: 'not_checked',
+    rightsBasis: `Автор умер в 1945 — общественное достояние с 2016 года. ${NO_SCAN}`,
+    citation: 'Комаров В. Л. Путешествие по Камчатке в 1908–1909 гг. М., 1912.',
+    homeUrl: null,
+    scans: [],
+  },
+  'cook-king-1784': {
+    key: 'cook-king-1784',
+    title: 'A Voyage to the Pacific Ocean',
+    author: 'Дж. Кук, Дж. Кинг',
+    language: 'en',
+    kind: 'book',
+    publishedYear: 1784,
+    observedYears: [1779, 1779],
+    authorDied: 1784,
+    translatorDied: 'none',
+    rights: 'not_checked',
+    rightsBasis: `Авторы умерли в 1779 и 1784 — общественное достояние. ${NO_SCAN}`,
+    citation: 'Cook J., King J. A Voyage to the Pacific Ocean. London, 1784.',
+    homeUrl: null,
+    scans: [],
+  },
+  'laperouse-1797': {
+    key: 'laperouse-1797',
+    title: 'Voyage de La Pérouse autour du monde',
+    author: 'Ж.-Ф. де Лаперуз',
+    language: 'fr',
+    kind: 'book',
+    publishedYear: 1797,
+    observedYears: [1787, 1787],
+    authorDied: 1788,
+    translatorDied: 'none',
+    rights: 'not_checked',
+    rightsBasis:
+      `Экспедиция пропала в 1788, текст издан в 1797 — общественное достояние. Русские переводы не проверялись. ${NO_SCAN}`,
+    citation: 'Voyage de La Pérouse autour du monde. Paris, 1797.',
+    homeUrl: null,
+    scans: [],
+  },
+  'brockhaus-efron': {
+    key: 'brockhaus-efron',
+    title: 'Энциклопедический словарь Брокгауза и Ефрона',
+    author: 'Авторы статей словаря',
+    language: 'ru',
+    kind: 'book',
+    publishedYear: 1890,
+    observedYears: null,
+    authorDied: null,
+    translatorDied: 'none',
+    rights: 'not_checked',
+    rightsBasis:
+      `Издан в 1890–1907 годах; у каждой статьи свой автор, год его смерти устанавливается по статье. ${NO_SCAN}`,
+    citation: 'Энциклопедический словарь Брокгауза и Ефрона. СПб., 1890–1907.',
+    homeUrl: null,
+    scans: [],
   },
 };
 

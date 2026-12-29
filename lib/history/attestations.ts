@@ -13,8 +13,8 @@
  *
  * Признаки и статусы — `lib/history/signals.ts`.
  *
- * Наружу (карточка, MCP, разметка) свидетельства пока не идут: блок на
- * карточке — #4782. Читает их только экран проверки в админке.
+ * Наружу (карточка, разметка, MCP) одобренное читает одна функция —
+ * `loadPlaceHistory` (`lib/history/public.ts`, #4782, #4783).
  */
 
 import { historySource, sourceAllowsApproval } from '@/lib/history/sources';

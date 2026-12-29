@@ -460,7 +460,7 @@ export const TOOL_ENGLISH: Record<string, { title: string; lead: string; rules?:
   get_place_info: {
     title: 'Place info',
     lead: 'Kamchatka place facts on record: type, coordinates, altitude, hazards, distance to medical help, satellite comms, MChS registration, tours by company. No live alerts — use get_guardian_context.',
-    rules: 'Gives the place page URL (share it when asked for a link or coordinates) and every tour offer with its company, ordered by the platform rule stated in the reply. No such place but a catalog route: the route, its data and park permit terms; a similar route name comes as a hint.',
+    rules: 'Gives the place page URL (share it when asked for a link or coordinates) and every tour offer with its company, ordered by the platform rule stated in the reply. History lines are past records with year and source, never the current state; no lines means none on record. No such place but a catalog route: the route, its data and park permit terms; a similar route name comes as a hint.',
   },
   safety_status: {
     title: 'Regional safety status',
