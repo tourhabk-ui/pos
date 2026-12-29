@@ -948,6 +948,11 @@ withPg('модель не пишет тексты мест (слово влад�
       for (const name of [WALK, OTHER]) await place(name, null);
       const line = JSON.stringify({ type: 'LineString', source: 'external',
         coordinates: Array.from({ length: 12 }, (_, i) => [160.01 + i * 0.0015, 54.5, 650]) });
+      // Концы — как у линии на сайте; копия в metadata — как у ранних импортов.
+      const walkCoords = [[160.019109, 54.50029, 650], [160.017715, 54.50125, 653], [160.012972, 54.501025, 651],
+        [160.009947, 54.500402, 650], [160.006385, 54.500353, 647], [160.00381, 54.500427, 646]];
+      const walkLine = JSON.stringify({ type: 'LineString', source: 'external', coordinates: walkCoords });
+      const SAME_SOURCE = 'https://example.org/uzon';
       const clean = async () => {
         await pool.query('DELETE FROM operator_tours WHERE operator_id::text = $1', [partner]);
         await pool.query('DELETE FROM kamchatka_routes WHERE slug = ANY($1::text[])', [slugs]);
@@ -957,11 +962,12 @@ withPg('модель не пишет тексты мест (слово влад�
         const facts: Record<string, string> = {
           [GEYSERS]: `distance_km = 1, distance_note = 'по настилам', duration_hours = 2.5, difficulty = 'easy', pdf_url = '${OLD}geyzers_kron.pdf'`,
           [UZON]: `distance_km = 1.25, duration_hours = 2.5, pdf_url = '${OLD}uzon_land.pdf'`,
-          [WALK]: `distance_km = 1.1, difficulty = 'easy', difficulty_source = 'computed_v1', geometry = '${line}'::jsonb`,
+          [WALK]: `distance_km = 1.1, difficulty = 'easy', difficulty_source = 'computed_v1', geometry = '${walkLine}'::jsonb, elevation_gain_m = 6,
+                   lat = 54.500552, lng = 160.01087, source_url = '${SAME_SOURCE}', metadata = jsonb_build_object('geometry', '${walkLine}'::jsonb)`,
           [LAKE]: `distance_km = 0.4, difficulty = 'easy'`,
           [TOLBACHIK]: `distance_km = 12, distance_note = 'в одну сторону'`,
           [UZON_TWIN]: `distance_km = 1.1`, [TOLBACHIK_TWIN]: `distance_km = 1.7`,
-          [OTHER]: `geometry = '${line}'::jsonb`,
+          [OTHER]: `geometry = '${line}'::jsonb, source_url = '${SAME_SOURCE}'`,
         };
         for (const slug of slugs) {
           await route(slug, slug, slug === UZON ? uzonText : `Текст ${slug}`);
@@ -977,7 +983,7 @@ withPg('модель не пишет тексты мест (слово влад�
         }
       };
       const state = async () => Object.fromEntries((await pool.query(
-        `SELECT r.slug, r.distance_km::float8 AS km, r.duration_hours::float8 AS hours, r.difficulty, r.official_passport_url AS passport, r.pdf_url AS pdf,
+        `SELECT r.slug, r.geometry IS NOT NULL AS line, r.elevation_gain_m AS gain, r.distance_km::float8 AS km, r.duration_hours::float8 AS hours, r.difficulty, r.official_passport_url AS passport, r.pdf_url AS pdf,
                 r.passport_verified_at IS NOT NULL AS verified, r.is_visible AS visible, r.description, r.description_withdrawn AS withdrawn, r.updated_at,
                 (SELECT k.slug FROM kamchatka_routes k WHERE k.id::text = r.merged_into_id::text) AS into,
                 (SELECT count(*)::int FROM route_waypoints w WHERE w.route_id::text = r.id::text) AS places,
@@ -994,7 +1000,11 @@ withPg('модель не пишет тексты мест (слово влад�
       expect(after[UZON].description).toContain('2,2 км');
       expect(after[UZON].description).not.toContain('1,25');
       expect(after[TOLBACHIK]).toMatchObject({ km: 12, places: 1, tours: [TOLBACHIK_TWIN] });
-      expect(after[WALK]).toMatchObject({ km: null, difficulty: null, visible: true });
+      expect(after[WALK]).toMatchObject({ km: null, gain: null, line: false, difficulty: null, visible: true });
+      const { rows: archived } = await pool.query(
+        `SELECT a.geometry->'coordinates' AS coords, a.distance_km::float8 AS km, r.metadata->'withdrawn_line'->'geometry'->'coordinates' AS copy
+           FROM route_geometry_archive a JOIN kamchatka_routes r ON r.id::text = a.route_id::text WHERE r.slug = $1 AND a.geometry IS NOT NULL`, [WALK]);
+      expect(archived).toEqual([{ coords: walkCoords, km: 1.1, copy: walkCoords }]);
       expect(after[LAKE]).toMatchObject({ km: 0.4, difficulty: null, visible: true });
       const { resolveMergedRoute } = await import('@/lib/routes/resolve-route-ref');
       for (const [twin, keep] of [[UZON_TWIN, UZON], [TOLBACHIK_TWIN, TOLBACHIK]]) {
@@ -1035,13 +1045,30 @@ withPg('модель не пишет тексты мест (слово влад�
       expect(measured[OTHER].km).toBeGreaterThan(0.5);
       expect(measured[WALK].km).toBeNull();
 
+      // Карточка и GPX берут линию у записи с тем же источником, но не для снятой.
+      const viewId = async (slug: string) => (await pool.query<{ id: string }>(
+        'SELECT COALESCE(ark_id, id)::text AS id FROM kamchatka_routes WHERE slug = $1', [slug])).rows[0].id;
+      const { loadRouteDetail } = await import('@/lib/routes/route-detail');
+      const { GET: exportGpx } = await import('@/app/api/routes/[id]/export/route');
+      const shown = async (slug: string) => {
+        const id = await viewId(slug);
+        const detail = await loadRouteDetail(id, { explain: false, countView: false });
+        if (detail.kind !== 'found') throw new Error(`карточка ${slug}: ${detail.kind}`);
+        const gpx = await (await exportGpx(new NextRequest(`http://localhost/api/routes/${id}/export`), { params: Promise.resolve({ id }) })).text();
+        return { track: detail.data.track !== null, relief: detail.data.relief !== null, gain: detail.data.elevationGainM, gpx: gpx.includes('<trkpt') };
+      };
+      expect(await shown(WALK)).toEqual({ track: false, relief: false, gain: null, gpx: false });
+      await pool.query('UPDATE kamchatka_routes SET source_url = $2 WHERE slug = $1', [LAKE, SAME_SOURCE]);
+      expect(await shown(LAKE)).toMatchObject({ track: true, relief: true, gpx: true });
+
       // Записанное человеком остаётся: своя длина, свой паспорт, свой текст.
       await seed({ [GEYSERS]: `distance_km = 1.3, official_passport_url = 'https://example.org/p.pdf'`, [WALK]: `distance_km = 14, difficulty = 'hard'`,
         [UZON]: `distance_km = 3, description = 'Свой текст.'` });
+      await pool.query(`UPDATE kamchatka_routes SET geometry = $2::jsonb, elevation_gain_m = 400 WHERE slug = $1`, [WALK, line]);
       await pool.query(MIGRATION_1624);
       const kept = await state();
       expect(kept[GEYSERS]).toMatchObject({ km: 1.3, passport: 'https://example.org/p.pdf' });
-      expect(kept[WALK]).toMatchObject({ km: 14, difficulty: 'hard' });
+      expect(kept[WALK]).toMatchObject({ km: 14, difficulty: 'hard', line: true, gain: 400 });
       expect(kept[UZON]).toMatchObject({ km: 3, description: 'Свой текст.' });
       await clean();
     });

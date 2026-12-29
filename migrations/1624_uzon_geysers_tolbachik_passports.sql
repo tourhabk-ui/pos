@@ -19,6 +19,10 @@
 -- «Кальдера Узон — Долина гейзеров»: между местами около 9 км, а записанная
 -- линия — 1,1 км по самой кальдере. Отметка `metadata.distance_source` не даёт
 -- пересчётам вернуть длину по этой линии (lib/routes/distance-decision).
+-- Вторым словом владельца 29.12 («убрать») с карточки сняты и сама линия, профиль
+-- высот и набор +6 м: всё это посчитано по той же короткой линии. Линию триггер 901
+-- кладёт в route_geometry_archive; отметка `metadata.line_source` не даёт карточке
+-- и выгрузке GPX подставить на её место линию другой записи.
 --
 -- Каждая правка — только поверх известного значения; повтор ничего не меняет.
 
@@ -93,6 +97,29 @@ SELECT upd.entity_id, 'route', upd.title, 'fact-correction',
        '["https://kronoki.ru/upload/iblock/f3f/ov274nvrp9azdy6x6qvzdx1aohpp4hup.PDF"]'::jsonb, 1, upd.chars, upd.prev_chars
   FROM upd;
 
+-- ── «Кальдера Узон — Долина гейзеров»: линия, профиль и набор ───────────
+-- Раньше длины: в архив линия ложится вместе со своей длиной. Узнаётся по
+-- координатам концов; заменённую линию миграция не трогает. Копия линии в
+-- metadata, если она есть, переезжает в metadata.withdrawn_line: карточка
+-- читает линию и оттуда.
+UPDATE kamchatka_routes
+   SET geometry = NULL,
+       elevation_gain_m = NULL,
+       elevation_loss_m = NULL,
+       elevation_min_m = NULL,
+       elevation_max_m = NULL,
+       metadata = (COALESCE(metadata, '{}'::jsonb) - 'geometry' - 'track')
+                  || jsonb_build_object('line_source', 'owner-decision')
+                  || CASE WHEN metadata ?| ARRAY['geometry', 'track']
+                          THEN jsonb_build_object('withdrawn_line', jsonb_strip_nulls(jsonb_build_object(
+                                 'geometry', metadata->'geometry', 'track', metadata->'track')))
+                          ELSE '{}'::jsonb END,
+       updated_at = NOW()
+ WHERE slug = 'kaldera-uzon-dolina-gejzerov' AND merged_into_id IS NULL
+   AND geometry->>'type' = 'LineString'
+   AND geometry::text LIKE '%160.019109%'
+   AND geometry::text LIKE '%160.00381%';
+
 -- ── «Кальдера Узон — Долина гейзеров»: длина не указана ─────────────────
 UPDATE kamchatka_routes
    SET distance_km = NULL,
@@ -154,13 +181,17 @@ DECLARE
 BEGIN
   FOR r IN
     SELECT s.slug, kr.id, kr.distance_km AS km, kr.duration_hours AS hours, kr.difficulty,
-           kr.official_passport_url AS passport, left(kr.description, 40) AS starts
+           kr.elevation_gain_m AS gain, (kr.geometry IS NOT NULL) AS line, kr.official_passport_url AS passport, left(kr.description, 40) AS starts
       FROM unnest(ARRAY['dolina-geyzerov-385d1c98', 'visitkamchatka-uzon-land', 'visitkamchatka-tolbachik',
                         'kaldera-uzon-dolina-gejzerov', 'ozero-karymskoe-vulkana-akademii-nauk']) AS s(slug)
       LEFT JOIN kamchatka_routes kr ON kr.slug = s.slug AND kr.merged_into_id IS NULL
   LOOP
     IF r.id IS NULL THEN RAISE WARNING '[1624] маршрута % нет', r.slug; CONTINUE; END IF;
-    RAISE NOTICE '[1624] %: % км, % ч, сложность %, паспорт %, текст «%…»', r.slug, r.km, r.hours, r.difficulty, r.passport, r.starts;
+    RAISE NOTICE '[1624] %: % км, % ч, набор %, линия %, сложность %, паспорт %, текст «%…»',
+      r.slug, r.km, r.hours, r.gain, r.line, r.difficulty, r.passport, r.starts;
+    IF r.slug = 'kaldera-uzon-dolina-gejzerov' AND (r.line OR r.km IS NOT NULL OR r.gain IS NOT NULL) THEN
+      RAISE WARNING '[1624] у % остались линия, длина или набор', r.slug;
+    END IF;
   END LOOP;
   FOR r IN
     SELECT v.twin, (h.is_visible = FALSE AND h.merged_into_id::text = k.id::text) AS merged
