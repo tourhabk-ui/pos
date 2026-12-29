@@ -44,6 +44,7 @@ const MIGRATION_1616 = readFileSync(join(process.cwd(), 'migrations/1616_esso_tw
 const MIGRATION_1617 = readFileSync(join(process.cwd(), 'migrations/1617_cheremshanka_one_card.sql'), 'utf-8');
 const MIGRATION_1618 = readFileSync(join(process.cwd(), 'migrations/1618_esso_tupikin_zamok_one_card.sql'), 'utf-8');
 const MIGRATION_1619 = readFileSync(join(process.cwd(), 'migrations/1619_umbrella_park_nine_routes.sql'), 'utf-8');
+const MIGRATION_1621 = readFileSync(join(process.cwd(), 'migrations/1621_park_routes_sinegore_dajki.sql'), 'utf-8');
 const MIGRATION_1620 = readFileSync(join(process.cwd(), 'migrations/1620_passport_mchs_flag_three_routes.sql'), 'utf-8');
 
 withPg('модель не пишет тексты мест (слово владельца 22.10)', () => {
@@ -806,6 +807,80 @@ withPg('модель не пишет тексты мест (слово влад�
       await put({ pdf: () => `${PDF}drugoy.pdf`, phone: null, note: null });
       await pool.query(MIGRATION_1620);
       expect((await state())['vulkan-gorelyy-3d0e808c']).toMatchObject({ flag: false, phone: null });
+    });
+
+    it('1621: два маршрута из списка парка получают карточки по паспорту; занятый адрес или имя не трогаются', async () => {
+      const LOOP = 'sinegore';
+      const DIKES = 'na-konicheskie-dajki-koryakskogo-vulkana';
+      const KORYAK = 'dea99549-5ecb-41fe-af19-15f216eeac68';
+      const LIST = 'https://vulcanikamchatki.ru/v_pomow_gostyu/nomera_marshrutov/';
+      const clean = async () => {
+        const mine = `SELECT id::text FROM kamchatka_routes WHERE dedupe_key LIKE 'park-passport:%'`;
+        await pool.query(`DELETE FROM route_volcano_links WHERE route_id IN (${mine})`);
+        await pool.query(`DELETE FROM description_provenance WHERE entity_id::text IN (${mine})`);
+        await pool.query(`DELETE FROM kamchatka_routes WHERE dedupe_key LIKE 'park-passport:%' OR slug = ANY($1::text[]) OR title = 'Синегорье'`, [[LOOP, DIKES]]);
+      };
+      await clean();
+      await pool.query(`INSERT INTO parks (slug, display_name, search_term) VALUES
+        ('nalychevo', 'Природный парк «Налычево»', 'Налычево'), ('bystrinskiy', 'Природный парк «Быстринский»', 'Быстринск')
+        ON CONFLICT (slug) DO NOTHING`);
+      for (const [park, title, season] of [
+        ['bystrinskiy', 'Синегорье', 'summer'],
+        ['nalychevo', 'На Конические дайки Корякского вулкана', 'summer'],
+        ['nalychevo', 'На Конические дайки Корякского вулкана', 'winter'],
+      ]) {
+        await pool.query(
+          `INSERT INTO park_approved_routes (park_slug, title, season, source_url, read_on)
+           VALUES ($1, $2, $3, $4, DATE '2026-11-20') ON CONFLICT DO NOTHING`, [park, title, season, LIST]);
+      }
+      await pool.query(
+        `INSERT INTO places (id, ark_id, name, location_type, lat, lng) VALUES ($1::text, $1::uuid, 'Корякская сопка', 'volcano', 53.320473, 158.711565)
+         ON CONFLICT DO NOTHING`, [KORYAK]);
+
+      const state = async () => (await pool.query<{ slug: string; description: string; card: string }>(
+        `SELECT kr.slug, kr.title, kr.distance_km::float8 AS km, kr.distance_note AS note, kr.duration_days AS days,
+                kr.season, kr.metadata->>'season' AS meta_season, kr.difficulty, kr.elevation_gain_m AS gain,
+                kr.park_name AS park, kr.zone, kr.lat::float8 AS lat, kr.mchs_registration_required AS mchs, kr.mchs_phone AS phone,
+                kr.official_passport_url AS pdf, kr.description, kr.updated_at, COALESCE(kr.ark_id, kr.id)::text AS card,
+                (SELECT count(*)::int FROM park_approved_route_links l WHERE l.route_id = kr.id) AS park_links,
+                (SELECT count(*)::int FROM route_volcano_links l WHERE l.route_id = kr.id::text AND l.volcano_place_id = $2) AS volcano
+           FROM kamchatka_routes kr WHERE kr.slug = ANY($1::text[]) ORDER BY kr.slug`, [[LOOP, DIKES], KORYAK])).rows;
+
+      await pool.query(MIGRATION_1621);
+      const after = await state();
+      const { CUKS_CONSULT_PHONE } = await import('@/lib/facts/kamchatka');
+      expect(after).toMatchObject([
+        { slug: DIKES, km: 13, note: 'в обе стороны', days: null, season: 'лето - осень; июль - октябрь', difficulty: null, gain: null,
+          park: 'Природный парк «Налычево»', zone: 'avachinsky', lat: null, mchs: true, phone: CUKS_CONSULT_PHONE.value, park_links: 2, volcano: 1 },
+        { slug: LOOP, km: 43, note: null, days: 3, season: 'лето - осень; июнь - сентябрь', difficulty: null, gain: null,
+          park: 'Природный парк «Быстринский»', zone: 'western', lat: 55.92455, mchs: true, phone: CUKS_CONSULT_PHONE.value, park_links: 1, volcano: 0 },
+      ]);
+
+      // Имя — по стандарту, источник текста записан, карточка видна в каталоге.
+      const { judgeRouteTitle } = await import('@/lib/routes/title-standard');
+      const { routeTextSource } = await import('@/lib/routes/description-source');
+      for (const r of after as Array<Record<string, string>>) {
+        expect({ slug: r.slug, ok: judgeRouteTitle(r.title!).ok }).toEqual({ slug: r.slug, ok: true });
+        const { rows: [w] } = await pool.query<{ by: string; chars: number; facts: unknown }>(
+          `SELECT written_by AS by, chars, facts_given AS facts FROM description_provenance WHERE entity_id::text = $1`, [r.card]);
+        expect(routeTextSource(w!, [...r.description!].length)).toBe('sourced');
+        const { rowCount } = await pool.query('SELECT 1 FROM agent_route_knowledge WHERE id::text = $1 AND is_visible', [r.card]);
+        expect({ slug: r.slug, inCatalog: rowCount }).toEqual({ slug: r.slug, inCatalog: 1 });
+      }
+      await pool.query(MIGRATION_1621);
+      expect(await state()).toEqual(after);
+
+      // Имя или адрес уже заняты другой записью — вторая карточка не появляется.
+      await clean();
+      await route('sinegore-ot-vladeltsa', 'Синегорье', 'Текст владельца.', {});
+      await route(DIKES, 'Дайки', 'Текст владельца.', {});
+      await pool.query(MIGRATION_1621);
+      const { rows: kept } = await pool.query<{ n: number }>(
+        `SELECT count(*)::int AS n FROM kamchatka_routes WHERE dedupe_key LIKE 'park-passport:%'`);
+      expect(kept[0]!.n).toBe(0);
+      expect((await state()).map((r) => r.description)).toEqual(['Текст владельца.']);
+      await clean();
+      await pool.query(`DELETE FROM kamchatka_routes WHERE slug = 'sinegore-ot-vladeltsa'`);
     });
   });
 });
