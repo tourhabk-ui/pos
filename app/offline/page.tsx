@@ -148,7 +148,7 @@ function TelRow({ entry, icon }: { entry: EmergencyNumber; icon: ReactNode }) {
         {icon}
       </span>
       <span className="flex min-w-0 flex-col">
-        <span className="truncate text-sm font-medium text-[var(--text-primary)]">{entry.name}</span>
+        <span className="text-sm font-medium text-[var(--text-primary)]">{entry.name}</span>
         <span className="text-lg font-semibold tabular-nums text-[var(--text-primary)]">{entry.phone}</span>
       </span>
       <PhoneCall className="ml-auto h-5 w-5 shrink-0 text-[var(--text-muted)]" aria-hidden="true" />

@@ -32,6 +32,8 @@ export interface MapOverlayPoint {
   lng: number;
   slug?: string;
   reason?: string;
+  /** Закрыто само место или маршруты парка, где оно стоит (#4807). */
+  closure?: 'place' | 'park';
 }
 
 /** Проверенный бесплатный коммерческий источник спутника (CC BY 4.0). */
@@ -70,7 +72,7 @@ export const BASE_LAYER_OPTIONS: ReadonlyArray<{ id: MapBaseLayer; label: string
 ];
 
 export const OVERLAY_OPTIONS: ReadonlyArray<{ id: keyof MapOverlaysState; label: string }> = [
-  { id: 'mchsClosures', label: 'МЧС-закрытия' },
+  { id: 'mchsClosures', label: 'Закрытия' },
   { id: 'earthquakes', label: 'Землетрясения' },
   { id: 'mchsTop16', label: 'Топ-16 МЧС' },
 ];
