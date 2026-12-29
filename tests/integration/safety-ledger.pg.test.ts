@@ -112,6 +112,7 @@ withPg('Safety Decision Ledger на настоящем PostgreSQL', () => {
     await add('drop-r2', { type: 'risk_classified', days: 119, prior: n2, details: { severity: 2 } });
     await add('keep-d1', { type: 'dedup_skipped', days: 119, entity: '77', reason: 'срок продлён', details: { extended_expires_at: '1' } });
     await add('drop-d2', { type: 'dedup_skipped', days: 118, entity: '77', reason: 'срок продлён', details: { extended_expires_at: '2' } });
+    await add('keep-other-alert', { type: 'dedup_skipped', days: 118, entity: '79', reason: 'срок продлён', details: { extended_expires_at: '2' } });
     // Перемены — история, а не повтор.
     await add('keep-regrade', { type: 'dedup_skipped', days: 118, entity: '77', reason: 'разряд поднят', details: { extended_expires_at: '2', regraded_to_severity: 3 } });
     await add('keep-r3', { type: 'risk_classified', days: 118, details: { severity: 3 } });
@@ -140,7 +141,7 @@ withPg('Safety Decision Ledger на настоящем PostgreSQL', () => {
     const { rows } = await pool.query<{ a: string }>(`SELECT actor_id AS a FROM safety_decision_events WHERE id::text = ANY($1::text[])`, [mine]);
     const left = rows.map((r) => r.a.slice(6));
     expect(left.filter((x) => x.startsWith('drop'))).toEqual([]);
-    expect(left.sort()).toEqual(['keep-d1', 'keep-fresh', 'keep-fresh-repeat', 'keep-n1', 'keep-n3', 'keep-ptwc', 'keep-pub', 'keep-pub3',
+    expect(left.sort()).toEqual(['keep-d1', 'keep-fresh', 'keep-fresh-repeat', 'keep-n1', 'keep-n3', 'keep-other-alert', 'keep-ptwc', 'keep-pub', 'keep-pub3',
       'keep-r1', 'keep-r3', 'keep-regrade', 'keep-suppressed', 'keep-told']);
     expect((await runRetentionPurge(query, { apply: true, steps })).total).toBe(0);
   });

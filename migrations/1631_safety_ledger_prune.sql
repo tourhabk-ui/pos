@@ -13,7 +13,7 @@
 -- только если она:
 --   пульс — без предупреждения и без отпечатка поста (запись PTWC отпечаток
 --           несёт и остаётся);
---   повтор — раньше есть строка того же звена, того же поста, с той же
+--   повтор — раньше есть строка того же звена, поста и предупреждения, с той же
 --           причиной и теми же подробностями (сдвиг срока различием не считается).
 -- Первая запись каждого звена, каждая перемена разряда, зон или парков,
 -- «опубликовано» и «сообщено людям» остаются навсегда.
@@ -50,6 +50,7 @@ CREATE OR REPLACE FUNCTION safety_decision_event_prunable(t safety_decision_even
               WHERE e.payload_hash = t.payload_hash
                 AND e.event_type = t.event_type
                 AND e.id < t.id
+                AND e.entity_id IS NOT DISTINCT FROM t.entity_id
                 AND e.decision_reason IS NOT DISTINCT FROM t.decision_reason
                 AND (e.details - 'extended_expires_at') = (t.details - 'extended_expires_at')
            )
