@@ -38,7 +38,8 @@ found AS (
   SELECT kr.id, fl.*,
          COALESCE(kr.difficulty_source, 'computed_v1') = 'computed_v1'
          AND replace(COALESCE(lower(btrim(kr.difficulty)), ''), 'ё', 'е') IN ('', 'easy', 'легкий', 'легкая')
-         AND replace(COALESCE(lower(btrim(kr.metadata->>'difficulty')), ''), 'ё', 'е') IN ('', 'easy', 'легкий', 'легкая') AS computed
+         AND replace(COALESCE(lower(btrim(kr.metadata->>'difficulty')), ''), 'ё', 'е') IN ('', 'easy', 'легкий', 'легкая')
+         AND COALESCE(NULLIF(btrim(kr.difficulty), ''), NULLIF(btrim(kr.metadata->>'difficulty'), '')) IS NOT NULL AS computed
     FROM kamchatka_routes kr
     JOIN foreign_lines fl ON fl.slug = kr.slug
    WHERE kr.merged_into_id IS NULL

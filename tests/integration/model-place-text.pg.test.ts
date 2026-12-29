@@ -1018,7 +1018,7 @@ withPg('модель не пишет тексты мест (слово влад�
         }
       };
       const routeState = async () => Object.fromEntries((await pool.query(
-        `SELECT slug, geometry IS NOT NULL AS line, metadata ? 'geometry' AS copy, distance_km::float8 AS km, elevation_gain_m AS gain, difficulty AS level, metadata->>'difficulty' AS meta,
+        `SELECT slug, geometry IS NOT NULL AS line, metadata ? 'geometry' AS copy, distance_km::float8 AS km, elevation_gain_m AS gain, difficulty AS level, metadata->>'difficulty' AS meta, difficulty_source AS source,
                 lat::float8 AS lat, lng::float8 AS lng, updated_at::text AS stamp FROM kamchatka_routes WHERE slug = ANY($1::text[])`, [routes])).rows.map((r) => [r.slug, r]));
       const placeState = async () => Object.fromEntries((await pool.query<{ slug: string; lat: number; lng: number }>(
         'SELECT slug, lat::float8 AS lat, lng::float8 AS lng FROM places WHERE slug = ANY($1::text[])', [Object.keys(POINTS)])).rows.map((r) => [r.slug, [r.lat, r.lng]]));
@@ -1026,7 +1026,7 @@ withPg('модель не пишет тексты мест (слово влад�
       await seed();
       await pool.query(MIGRATION_1627);
       const after = await routeState();
-      for (const slug of Object.keys(LINES)) expect(after[slug]).toMatchObject({ line: false, copy: false, km: null, gain: null, level: null, meta: null });
+      for (const slug of Object.keys(LINES)) expect(after[slug]).toMatchObject({ line: false, copy: false, km: null, gain: null, level: null, meta: null, source: 'owner-decision' });
       expect(after[BYSTR]).toMatchObject({ lat: 56.0239968, lng: 159.088203 });
       expect(after['vulkan-karymskiy']).toMatchObject({ lat: 56.0228042, lng: 159.0824068 });
       expect(after[OTHER]).toMatchObject({ line: true, km: 0.6, gain: 9, level: 'easy' });
@@ -1049,6 +1049,12 @@ withPg('модель не пишет тексты мест (слово влад�
       await pool.query(MIGRATION_1627);
       const unsourced = await routeState();
       for (const slug of Object.keys(LINES)) expect(unsourced[slug]).toMatchObject({ level: null, meta: null });
+
+      // Сложности не было — решения о ней нет: пересчёт по новому треку открыт.
+      await seed({ source: null });
+      await pool.query(`UPDATE kamchatka_routes SET difficulty = NULL, metadata = metadata - 'difficulty' WHERE slug = $1`, [BYSTR]);
+      await pool.query(MIGRATION_1627);
+      expect((await routeState())[BYSTR]).toMatchObject({ line: false, level: null, source: null });
 
       // Новый трек, своя точка и сложность из паспорта остаются.
       const TRACK = [[159.05, 56.01, 270], [159.088203, 56.0239968, 280]];
