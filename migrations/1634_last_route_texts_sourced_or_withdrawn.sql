@@ -334,8 +334,18 @@ UPDATE kamchatka_routes kr SET lat = NULL, lng = NULL, updated_at = NOW()
  WHERE kr.slug = p.slug AND kr.merged_into_id IS NULL
    AND kr.lat::numeric = p.was_lat AND kr.lng::numeric = p.was_lng;
 
--- Линии прямыми от точек-заглушек; прежние уходят в route_geometry_archive триггером 901.
-UPDATE kamchatka_routes SET geometry = NULL, updated_at = NOW()
+-- Линии прямыми от точек-заглушек; прежние уходят в route_geometry_archive триггером 901. Приём 1625:
+-- копия линии убирается и из metadata, а отметка не даёт карточке и GPX подставить чужую линию
+-- (записать настоящий трек она не мешает — lib/routes/distance-decision.ts).
+UPDATE kamchatka_routes
+   SET geometry = NULL,
+       metadata = (COALESCE(metadata, '{}'::jsonb) - 'geometry' - 'track')
+                  || jsonb_build_object('line_source', 'owner-decision')
+                  || CASE WHEN metadata ?| ARRAY['geometry', 'track']
+                          THEN jsonb_build_object('withdrawn_line', jsonb_strip_nulls(jsonb_build_object(
+                                 'geometry', metadata->'geometry', 'track', metadata->'track')))
+                          ELSE '{}'::jsonb END,
+       updated_at = NOW()
  WHERE merged_into_id IS NULL AND geometry->>'source' = 'waypoints_synthetic'
    AND slug IN ('bukhta-tikhaya', 'bukhta-tikhaya-morskaya-progulka', 'mys-mayachnyy');
 DELETE FROM route_waypoints rw
