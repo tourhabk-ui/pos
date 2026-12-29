@@ -36,7 +36,7 @@ withPg('Safety Decision Ledger на настоящем PostgreSQL', () => {
     const { Pool } = await import('pg');
     pool = new Pool({ connectionString: PG_URL, max: 4 });
     await pool.query(readFileSync(join(process.cwd(), 'migrations', '925_safety_decision_events.sql'), 'utf-8'));
-    await pool.query(readFileSync(join(process.cwd(), 'migrations', '1633_safety_ledger_prune.sql'), 'utf-8'));
+    await pool.query(readFileSync(join(process.cwd(), 'migrations', '1634_safety_ledger_prune.sql'), 'utf-8'));
     ledger = await import('@/lib/safety/ledger');
   });
 
@@ -92,7 +92,7 @@ withPg('Safety Decision Ledger на настоящем PostgreSQL', () => {
     expect(a).toMatch(/^[0-9a-f]{64}$/);
   });
 
-  it('1633: уходят только пульс и дословные повторы старше 90 дней, прочее база не отдаёт', async () => {
+  it('1634: уходят только пульс и дословные повторы старше 90 дней, прочее база не отдаёт', async () => {
     const hash = `prune-${Date.now()}`;
     // Журнал пополняется и между прогонами: судим только свои строки.
     const mine: string[] = [];
