@@ -3,14 +3,15 @@ import path from 'node:path';
 import sharp from 'sharp';
 import { NextResponse } from 'next/server';
 import { s3PublicUrl } from '@/lib/storage/s3';
-import { isPersonalPhotoKey, photoTypeOf, s3WebpVariantOf, type S3PhotoCut, type S3WebpVariant, type S3WebpWidth } from '@/lib/images/photo-key';
+import { isPersonalPhotoKey, photoTypeOf, type S3PhotoCut, type S3WebpVariant, type S3WebpWidth } from '@/lib/images/photo-key';
 import { ourStoredUrl } from '@/lib/images/serve-stored';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 
 const DEFAULT_CACHE_DIR = path.join('/tmp', 'vedar-s3-webp-cache');
 const FETCH_TIMEOUT_MS = 15_000;
 const MAX_SOURCE_BYTES = 20 * 1024 * 1024;
-const CACHE_HEADER = 'public, max-age=31536000, immutable';
+/** Сутки, а не год: снимок под тем же ключом могут заменить или снять с показа (30.12). */
+const CACHE_HEADER = 'public, max-age=86400, stale-while-revalidate=604800';
 /** Снимки людей: убранный снимок не должен отдаваться из готовой копии дольше суток. */
 const PERSONAL_TTL_MS = 24 * 60 * 60 * 1000;
 const PERSONAL_CACHE_HEADER = 'public, max-age=3600';
@@ -213,7 +214,9 @@ export async function webpOfBytes(bytes: Uint8Array, width: S3PhotoCut): Promise
 /**
  * Копия снимка места по записанному адресу хранилища (`?w=640` у
  * /api/images/route и /api/images/place-gallery). null — копии нет: адрес не
- * наш, ключ не из списка или копия не получилась; вызывающий отдаёт оригинал.
+ * наш или копия не получилась; вызывающий отдаёт оригинал.
+ * Списка папок здесь нет: снимок уже выбрала дверь места, и его оригинал она отдаёт
+ * всё равно. Список не знал `migrations/photos/`, и 83 снимка уходили оригиналом (30.12).
  */
 export async function webpOfStored(
   url: string | null | undefined, width: S3PhotoCut, opts?: { cacheDir?: string },
@@ -222,8 +225,8 @@ export async function webpOfStored(
   const base = s3PublicUrl('');
   if (!ours || !base) return null;
   const key = ours.slice(base.length).replace(/^\/+/, '');
-  const variant = s3WebpVariantOf([`${key}.${width === 'og' ? 'og.jpg' : `${width}.webp`}`]);
-  if (!variant) return null;
-  const res = await serveS3WebpVariant(variant, opts);
+  if (!/\.(?:jpe?g|png|webp)$/i.test(key)) return null;
+  const cacheKey = `${key}.${width === 'og' ? 'og.jpg' : `${width}.webp`}`;
+  const res = await serveS3WebpVariant({ sourceKey: key, width, cacheKey }, opts);
   return res.ok ? res : null;
 }

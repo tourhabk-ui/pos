@@ -98,13 +98,41 @@ describe('превью ссылки', () => {
   });
 });
 
-it('копия снимка места, лежащего среди снимков туров, берётся из него самого, а не из x.jpg.jpg', async () => {
-  const fetched = storage(await leafy(900, 600), 'image/jpeg');
-  const { webpOfStored } = await import('@/lib/images/serve-s3-webp');
-  const name = `tour_${Date.now()}`;
-  const cacheDir = mkdtempSync(join(tmpdir(), 'vedar-key-'));
-  const res = await webpOfStored(`${S3}/images/tours/${name}.jpg`, 640, { cacheDir });
-  rmSync(cacheDir, { recursive: true, force: true });
-  expect(res?.headers.get('content-type')).toBe('image/webp');
-  expect(String(fetched.mock.calls[0]![0])).toBe(`${S3}/images/tours/${name}.jpg`);
+it.each(['images/tours/tour_a', 'migrations/photos/ca6833a8', 'places/x/gallery-1'])(
+  'снимок, выбранный дверью места, получает копию, где бы ни лежал: %s', async (stem) => {
+    const fetched = storage(await leafy(900, 600), 'image/jpeg');
+    const { webpOfStored } = await import('@/lib/images/serve-s3-webp');
+    const cacheDir = mkdtempSync(join(tmpdir(), 'vedar-key-'));
+    try {
+      const res = await webpOfStored(`${S3}/${stem}.jpg`, 640, { cacheDir });
+      expect(res?.headers.get('content-type')).toBe('image/webp');
+      expect(String(fetched.mock.calls[0]![0])).toBe(`${S3}/${stem}.jpg`);
+    } finally { rmSync(cacheDir, { recursive: true, force: true }); }
+  });
+
+it('по ключу хранилища папка migrations/photos закрыта: показ решает дверь места', async () => {
+  const fetched = storage(await leafy(300, 200), 'image/jpeg');
+  for (const key of ['migrations/photos/ca6833a8.jpg', 'migrations/photos/ca6833a8.jpg.640.webp']) {
+    expect((await askKey(key)).status).toBe(404);
+  }
+  expect(fetched).not.toHaveBeenCalled();
+});
+
+describe('браузер помнит снимки', () => {
+  it('общий запрет кэша на /api/images не ложится, на страницы и статус дня — ложится', async () => {
+    const { getPathMatch } = await import('next/dist/shared/lib/router/utils/path-match');
+    const config = (await import('@/next.config.js')).default as { headers: () => Promise<Array<{ source: string; headers: Array<{ key: string; value: string }> }>> };
+    const blocked = (await config.headers()).filter((r) => r.headers.some((h) => h.key === 'Cache-Control' && h.value.includes('no-store')));
+    const hit = (path: string) => blocked.some((r) => getPathMatch(r.source)(path) !== false);
+    for (const p of [`/api/images/route/${ARK}`, `/api/images/place-gallery/${ARK}/1`, '/api/images/s3/photos/a/x.640.webp']) expect(hit(p), p).toBe(false);
+    for (const p of ['/places/vachkazhets', '/api/public/safety-status', '/api/imagesx', '/hub/tourist']) expect(hit(p), p).toBe(true);
+  });
+
+  it('на год — только адрес с версией снимка; копия по ключу — на сутки', async () => {
+    const { serveS3WebpVariant } = await import('@/lib/images/serve-s3-webp');
+    storage(await leafy(300, 200), 'image/jpeg');
+    const res = await serveS3WebpVariant(s3WebpVariantOf(['images', 'tours', `day${Date.now()}.320.webp`])!);
+    expect(res.headers.get('cache-control')).toMatch(/max-age=86400/);
+    expect(res.headers.get('cache-control')).not.toContain('immutable');
+  });
 });

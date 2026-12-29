@@ -7,7 +7,12 @@ import { imageTypeByPath, ourStoredUrl, serveStoredObject } from '@/lib/images/s
 import { galleryShownSql } from '@/lib/places/gallery-shown';
 import { CARD_SOURCE_MAX_BYTES, toCardWebp } from '@/lib/images/gallery-card';
 
-const CACHE_LONG = 'public, max-age=31536000, immutable';
+/** Год — только адресу с `?v=`: без него при замене снимка адрес прежний. */
+function cacheLong(req: Request): string {
+  return new URL(req.url).searchParams.has('v')
+    ? 'public, max-age=31536000, immutable'
+    : 'public, max-age=86400, stale-while-revalidate=604800';
+}
 /** Копия не получилась — отдан оригинал: годовой кэш закрепил бы его навсегда. */
 const CACHE_ORIGINAL_FALLBACK = 'public, max-age=3600';
 
@@ -21,7 +26,7 @@ async function cardCopy(req: Request, source: Uint8Array | { ourUrl: string }): 
     let bytes: Uint8Array;
     if ('ourUrl' in source) {
       // Запрос без условных заголовков: 304 от хранилища к копии не относится.
-      const res = await serveStoredObject(source.ourUrl, new Request(req.url), { cache: CACHE_LONG, fallbackType: 'image/jpeg', logScope: 'gallery-card' });
+      const res = await serveStoredObject(source.ourUrl, new Request(req.url), { cache: cacheLong(req), fallbackType: 'image/jpeg', logScope: 'gallery-card' });
       if (!res.ok) return null;
       if (Number(res.headers.get('content-length') ?? 0) > CARD_SOURCE_MAX_BYTES) return null;
       bytes = new Uint8Array(await res.arrayBuffer());
@@ -31,7 +36,7 @@ async function cardCopy(req: Request, source: Uint8Array | { ourUrl: string }): 
     if (bytes.byteLength === 0 || bytes.byteLength > CARD_SOURCE_MAX_BYTES) return null;
     const webp = await toCardWebp(bytes);
     return new NextResponse(new Uint8Array(webp), {
-      headers: { 'Content-Type': 'image/webp', 'Cache-Control': CACHE_LONG, 'X-Source': 'card', 'X-Content-Type-Options': 'nosniff' },
+      headers: { 'Content-Type': 'image/webp', 'Cache-Control': cacheLong(req), 'X-Source': 'card', 'X-Content-Type-Options': 'nosniff' },
     });
   } catch (err) {
     console.error('[gallery] копия card не получилась, отдаю оригинал', { message: err instanceof Error ? err.message : String(err) });
@@ -47,9 +52,9 @@ async function sendStored(req: Request, url: string, source: string, forCard = f
       const card = await cardCopy(req, { ourUrl: ours });
       if (card) return card;
     }
-    return serveStoredObject(ours, req, { cache: shortCache ? CACHE_ORIGINAL_FALLBACK : CACHE_LONG, fallbackType: imageTypeByPath(url), logScope: 'gallery', source });
+    return serveStoredObject(ours, req, { cache: shortCache ? CACHE_ORIGINAL_FALLBACK : cacheLong(req), fallbackType: imageTypeByPath(url), logScope: 'gallery', source });
   }
-  return NextResponse.redirect(url, { status: 302, headers: { 'Cache-Control': CACHE_LONG, 'X-Source': source } });
+  return NextResponse.redirect(url, { status: 302, headers: { 'Cache-Control': cacheLong(req), 'X-Source': source } });
 }
 
 export const dynamic = 'force-dynamic';
@@ -135,7 +140,7 @@ export async function GET(req: NextRequest, { params }: Props) {
       return new NextResponse(new Uint8Array(row.image_data), {
         headers: {
           'Content-Type': row.mime_type,
-          'Cache-Control': shortCache ? CACHE_ORIGINAL_FALLBACK : CACHE_LONG,
+          'Cache-Control': shortCache ? CACHE_ORIGINAL_FALLBACK : cacheLong(req),
           'X-Source': 'stored',
         },
       });

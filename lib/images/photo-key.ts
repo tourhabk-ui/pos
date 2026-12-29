@@ -114,9 +114,7 @@ export function s3WebpVariantOf(parts: readonly string[]): S3WebpVariant | null 
     return { sourceKey: upload[1]!, width: cutOf(upload[2]), cacheKey: key };
   }
   return {
-    // Дверь места зовёт с полным ключом (`x.jpg.640.webp`): второе `.jpg` уводило к
-    // несуществующему объекту, и вместо копии уходил оригинал (30.12).
-    sourceKey: /\.(?:jpe?g|png|webp)$/.test(match[1]!) ? match[1]! : `${match[1]!}.jpg`,
+    sourceKey: `${match[1]!}.jpg`,
     width: cutOf(match[2]),
     cacheKey: key,
   };

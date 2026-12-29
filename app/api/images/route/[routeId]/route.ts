@@ -41,7 +41,9 @@ interface Props { params: Promise<{ routeId: string }> }
  * перенаправление «навсегда» на оригинал браузер держал бы год и копию не
  * увидел бы никогда.
  */
-const CACHE_LONG = 'public, max-age=31536000, immutable';
+const CACHE_VERSIONED = 'public, max-age=31536000, immutable';
+/** Адрес без `?v=` при замене снимка не меняется — помнить его год нельзя. */
+const CACHE_DAY = 'public, max-age=86400, stale-while-revalidate=604800';
 const CACHE_UNTIL_THUMB = 'public, max-age=3600';
 // Просили копию, отдан оригинал — тоже ненадолго: копия получится в следующий раз (ревью #4846).
 
@@ -63,6 +65,7 @@ async function sendStored(req: Request, url: string, cache: string, source: stri
 
 export async function GET(req: NextRequest, { params }: Props) {
   const { routeId } = await params;
+  const cacheLong = req.nextUrl.searchParams.has('v') ? CACHE_VERSIONED : CACHE_DAY;
   const forCard = req.nextUrl.searchParams.get('size') === 'card';
   // `?w=320|640|1280` — копия по ширине экрана, `?w=og` — превью ссылки (30.12); карточке без готовой копии — 640.
   const width = photoCutOf(req.nextUrl.searchParams.get('w')) ?? (forCard ? 640 : null);
@@ -90,14 +93,14 @@ export async function GET(req: NextRequest, { params }: Props) {
     const row = rows[0];
 
     if (forCard && row?.thumb_url) {
-      return await sendStored(req, row.thumb_url as string, CACHE_LONG, 's3-thumb');
+      return await sendStored(req, row.thumb_url as string, cacheLong, 's3-thumb');
     }
 
     const storedUrl = (row?.s3_url as string | null | undefined)
       || (typeof row?.s3_key === 'string' && row.s3_key ? s3PublicUrl(row.s3_key) : null);
     const copy = width && storedUrl ? await webpOfStored(storedUrl, width) : null;
     if (copy) return copy;
-    const originalCache = width ? CACHE_UNTIL_THUMB : CACHE_LONG;
+    const originalCache = width ? CACHE_UNTIL_THUMB : cacheLong;
 
     if (row?.s3_url) {
       // Снимок уже в объектном хранилище: база из пути уходит, байты идут
