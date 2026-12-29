@@ -1015,6 +1015,21 @@ describe('сбились часы сайта (29.12, laguna-expedition.ru)', () 
     expect(d?.clock).toEqual({ hours: -12, departures: 39 });
   });
 
+  it('куда сдвинулись часы, не видно — отчёт так и говорит, а не выбирает сторону', () => {
+    // Отличить «на 12 раньше» от «на 12 позже» могли бы только края календаря,
+    // а оба крайних времени стоят и до сдвига, и после.
+    const d = meaningfulDiff(
+      pageText({ from: '2027-01-10T09:00', extra: ['2027-02-18T21:00'] }),
+      pageText({ from: '2027-01-10T21:00', extra: ['2027-01-10T09:00'] }), TODAY);
+    expect(d?.clock).toEqual({ hours: -12, departures: 39, unsure: true });
+    const [text] = ownerMessages([changed(1, d!)]);
+    expect(text).toContain('сдвинулись ровно на 12 часов; раньше или позже, по странице не видно');
+    expect(text).not.toMatch(/Гринвичу|вернулся на камчатское/);
+    const body = partnerIssues([changed(1, d!)], TODAY)[0]!.body;
+    expect(body).toContain('Уточнить у партнёра, верно ли время выездов');
+    expect(body).not.toContain('сбилось время выездов.');
+  });
+
   it('перенос всех выездов на час, на три и смена времени у половины — обычная правка, строки видны', () => {
     for (const shift of [1, 3, -1]) {
       const d = meaningfulDiff(pageText(), pageText({ shift }), TODAY);

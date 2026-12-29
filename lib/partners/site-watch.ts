@@ -618,6 +618,8 @@ export interface ClockShift {
   hours: -12 | -9 | 9 | 12;
   /** Сколько выездов сдвинулось. */
   departures: number;
+  /** Раньше или позже — по страницам не видно; знак у `hours` тогда ничего не значит. */
+  unsure?: true;
 }
 
 const CLOCK_SHIFTS = [-12, -9, 9, 12] as const;
@@ -693,7 +695,11 @@ function clockShiftOf(prevText: string, nextText: string, today: string): FoundS
     const unclear = [...new Set([...gone, ...fresh])].filter(inBoth);
     // О направлении сдвига такое время тоже не говорит: в счёт необъяснённого не идёт.
     const unexplained = [...gone, ...fresh].filter((at) => !inBoth(at)).length;
-    if (best && best.unexplained <= unexplained) continue;
+    if (best && best.unexplained <= unexplained) {
+      // «Раньше» и «позже» объясняют календарь одинаково: сторона не видна.
+      if (best.unexplained === unexplained && best.clock.hours === -hours) best.clock.unsure = true;
+      continue;
+    }
     best = {
       clock: { hours, departures: moved.length },
       unexplained,
@@ -718,8 +724,9 @@ function onlyClock(r: PageReport): boolean {
 }
 
 /** Что случилось с часами — словами. Причина — предположение, и сказана как предположение. */
-function clockWords(hours: ClockShift['hours']): string {
+function clockWords({ hours, unsure }: ClockShift): string {
   const h = Math.abs(hours);
+  if (unsure) return `выезды сдвинулись ровно на ${h} часов; раньше или позже, по странице не видно. Похоже, на сайте сменился часовой пояс`;
   const zone = h === 12 ? 'по Гринвичу' : 'по Москве';
   return hours < 0
     ? `выезды показаны ровно на ${h} часов раньше прежнего. Похоже, на сайте сбился часовой пояс: время стоит ${zone}, а не по Камчатке`
@@ -863,7 +870,7 @@ function clockGroups(loud: PageReport[]): PageReport[][] {
   const groups = new Map<string, PageReport[]>();
   for (const r of loud) {
     if (r.event !== 'changed' || !r.diff?.clock) continue;
-    const key = `${r.page.partnerName}\u0000${r.diff.clock.hours}`;
+    const key = `${r.page.partnerName}\u0000${r.diff.clock.hours}\u0000${r.diff.clock.unsure ?? false}`;
     groups.set(key, [...(groups.get(key) ?? []), r]);
   }
   return [...groups.values()];
@@ -980,7 +987,7 @@ export function ownerMessages(reports: PageReport[]): string[] {
     const { page, diff } = group[0];
     const named = group.slice(0, SHOW_PAGES).map((r) => escapeLine(what(r.page))).join(', ');
     const more = group.length > SHOW_PAGES ? ` и ещё ${group.length - SHOW_PAGES}` : '';
-    blocks.push(`<b>${escapeLine(page.partnerName)}</b>${page.managedByUs ? ' (сайт ведём мы)' : ''} — ${clockWords(diff!.clock!.hours)}. `
+    blocks.push(`<b>${escapeLine(page.partnerName)}</b>${page.managedByUs ? ' (сайт ведём мы)' : ''} — ${clockWords(diff!.clock!)}. `
       + `Это не новое расписание, даты и время в карточках по нему не правьте. Страниц: ${group.length} — ${named}${more}`);
   }
   for (const r of loud) {
@@ -1177,7 +1184,7 @@ export function partnerIssues(reports: PageReport[], today: string): PartnerIssu
     }
     for (const g of clock) {
       parts.push(
-        `**Сбилось время (страниц: ${g.length}):** ${clockWords(g[0].diff!.clock!.hours)}. Это не новое расписание: даты и время в карточках по нему не правятся.`,
+        `**Сбилось время (страниц: ${g.length}):** ${clockWords(g[0].diff!.clock!)}. Это не новое расписание: даты и время в карточках по нему не правятся.`,
         ...g.map((r) => pageLine(r)), '',
       );
     }
@@ -1214,7 +1221,8 @@ export function partnerIssues(reports: PageReport[], today: string): PartnerIssu
             : []),
           '- [ ] Тур пропал с сайта партнёра — снимать ли его с витрины, решает человек; карточки по сайту автоматически не правятся (§0).',
         ]),
-      ...(!ours && clock.some((g) => g[0].diff!.clock!.hours < 0) ? ['- [ ] Сказать партнёру, что на его сайте сбилось время выездов.'] : []),
+      ...(!ours && clock.some((g) => g[0].diff!.clock!.hours < 0 && !g[0].diff!.clock!.unsure) ? ['- [ ] Сказать партнёру, что на его сайте сбилось время выездов.'] : []),
+      ...(!ours && clock.some((g) => g[0].diff!.clock!.unsure) ? ['- [ ] Уточнить у партнёра, верно ли время выездов на его сайте.'] : []),
       ...(shared.length > 0 ? ['- [ ] Сказать партнёру, что страницы туров на его сайте показывают одну страницу.'] : []),
     );
     out.push({ key, partner, title: `Сайт партнёра «${partner}»: сверить карточки туров`, body: parts.join('\n') });
