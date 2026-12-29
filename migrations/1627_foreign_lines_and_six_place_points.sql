@@ -31,6 +31,17 @@ WITH foreign_lines(slug, first_lng, last_lng, max_km) AS (VALUES
   ('vulkan-karymskiy',                                  '%159.47266%',  '%159.47974%',  0.7),
   ('skaly-tri-brata-marshrut',                          '%158.71465%',  '%158.73264%',  1.7),
   ('bystrinskie-termalnye-istochniki-47-j-km-marshrut', '%159.086172%', '%159.084498%', 0.6)
+),
+-- Посчитанная сложность — «лёгкий» без источника или с 'computed_v1', в колонке
+-- или в metadata (каталог читает и её); то же условие, что в 1623.
+found AS (
+  SELECT kr.id, fl.*,
+         COALESCE(kr.difficulty_source, 'computed_v1') = 'computed_v1'
+         AND replace(COALESCE(lower(btrim(kr.difficulty)), ''), 'ё', 'е') IN ('', 'easy', 'легкий', 'легкая')
+         AND replace(COALESCE(lower(btrim(kr.metadata->>'difficulty')), ''), 'ё', 'е') IN ('', 'easy', 'легкий', 'легкая') AS computed
+    FROM kamchatka_routes kr
+    JOIN foreign_lines fl ON fl.slug = kr.slug
+   WHERE kr.merged_into_id IS NULL
 )
 UPDATE kamchatka_routes kr
    SET geometry = NULL,
@@ -39,17 +50,19 @@ UPDATE kamchatka_routes kr
        elevation_loss_m = NULL,
        elevation_min_m = NULL,
        elevation_max_m = NULL,
-       difficulty = CASE WHEN kr.difficulty_source = 'computed_v1' THEN NULL ELSE kr.difficulty END,
-       difficulty_source = CASE WHEN kr.difficulty_source = 'computed_v1' THEN 'owner-decision' ELSE kr.difficulty_source END,
-       metadata = (COALESCE(kr.metadata, '{}'::jsonb) - 'geometry' - 'track')
+       difficulty = CASE WHEN f.computed THEN NULL ELSE kr.difficulty END,
+       difficulty_source = CASE WHEN f.computed THEN 'owner-decision' ELSE kr.difficulty_source END,
+       metadata = (COALESCE(kr.metadata, '{}'::jsonb) - 'geometry' - 'track'
+                    - CASE WHEN f.computed THEN 'difficulty' ELSE '' END)
                   || jsonb_build_object('line_source', 'owner-decision', 'distance_source', 'owner-decision')
                   || CASE WHEN kr.metadata ?| ARRAY['geometry', 'track']
                           THEN jsonb_build_object('withdrawn_line', jsonb_strip_nulls(jsonb_build_object(
                                  'geometry', kr.metadata->'geometry', 'track', kr.metadata->'track')))
                           ELSE '{}'::jsonb END,
        updated_at = NOW()
-  FROM foreign_lines f
- WHERE kr.slug = f.slug AND kr.merged_into_id IS NULL
+  FROM found f
+ WHERE kr.id::text = f.id::text
+   AND kr.slug = f.slug AND kr.merged_into_id IS NULL
    AND kr.geometry->>'type' = 'LineString'
    AND kr.geometry::text LIKE f.first_lng
    AND kr.geometry::text LIKE f.last_lng;
