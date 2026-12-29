@@ -81,19 +81,21 @@ async function entryFor(
   // Новый пост пишется всегда; тот же исход — не чаще раза в час (ledger-pulse).
   if ((status === 'ok' || status === 'empty')
       && (inserted > 0 || pulseDue(`observed:${key}`, `${status}:${result?.errors.length ? 'partial' : 'full'}`))) {
-    await appendSafetyEvent({
+    const written = await appendSafetyEvent({
       entityId: null,
       eventType: 'source_observed',
       actorType: 'source',
       actorId: key,
       details: { label, rawItems, inserted },
     });
+    // Журнал отказал — отметка не считается сделанной, следующий прогон повторит.
+    if (!written.ok) pulseOver(`observed:${key}`);
   }
   // Частичный отказ (часть items не разобралась) не исключает source_observed
   // выше — оба факта верны одновременно, если результат вообще был.
   if (result && result.errors.length === 0) pulseOver(`failed:${key}`);
   if (result && result.errors.length > 0 && pulseDue(`failed:${key}`, result.errors.join('; '))) {
-    await appendSafetyEvent({
+    const written = await appendSafetyEvent({
       entityId: null,
       eventType: 'fetch_failed',
       actorType: 'source',
@@ -101,6 +103,7 @@ async function entryFor(
       decisionReason: result.errors.join('; ').slice(0, 500),
       details: { label, errors: result.errors },
     });
+    if (!written.ok) pulseOver(`failed:${key}`);
   }
   // Чем источник доказывает живость — из его ожидания (лента — постами,
   // превью Telegram — вставкой); ключ без ожидания судится по inserted.
@@ -597,13 +600,14 @@ async function updateRealTimeStatus(): Promise<{ updated: number; error?: string
     // (отдельная задача, не эта фаза). Честно фиксируем факт «пересчёт
     // прошёл», не «алерт X повлиял на точку Y» (§4.0).
     if (pulseDue('impact', 'ok')) {
-      await appendSafetyEvent({
+      const written = await appendSafetyEvent({
         entityId: null,
         eventType: 'route_or_tour_impact_calculated',
         actorType: 'system',
         actorId: 'safety-ingest.updateRealTimeStatus',
         details: { updated: r.rowCount ?? 0 },
       });
+      if (!written.ok) pulseOver('impact');
     }
     return { updated: r.rowCount ?? 0 };
   } catch (e) {

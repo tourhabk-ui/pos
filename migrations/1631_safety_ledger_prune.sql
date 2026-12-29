@@ -12,9 +12,12 @@
 -- не даёт ни удалить, ни изменить. Удаляется только строка старше 90 дней, и
 -- только если она:
 --   пульс — без предупреждения и без отпечатка поста (запись PTWC отпечаток
---           несёт и остаётся);
---   повтор — раньше есть строка того же звена, поста и предупреждения, с той же
---           причиной и теми же подробностями (сдвиг срока различием не считается).
+--           несёт и остаётся) и не первая у своего источника: по первой видно,
+--           что звено вообще записывалось;
+--   повтор — СОСЕДНЯЯ предыдущая строка того же звена и поста говорит то же:
+--           то же предупреждение, причина и подробности (сдвиг срока различием
+--           не считается). Не «любая прежняя»: разряд, который подняли, опустили
+--           и подняли снова, — три перемены, а не повтор.
 -- Первая запись каждого звена, каждая перемена разряда, зон или парков,
 -- «опубликовано» и «сообщено людям» остаются навсегда.
 
@@ -38,22 +41,36 @@ CREATE INDEX IF NOT EXISTS idx_safety_decision_events_hash_type
   WHERE payload_hash IS NOT NULL;
 DROP INDEX IF EXISTS idx_safety_decision_events_hash;
 
+-- Есть ли у источника более ранняя отметка пульса.
+CREATE INDEX IF NOT EXISTS idx_safety_decision_events_pulse
+  ON safety_decision_events(event_type, actor_id, id)
+  WHERE payload_hash IS NULL AND entity_id IS NULL;
+
 CREATE OR REPLACE FUNCTION safety_decision_event_prunable(t safety_decision_events) RETURNS boolean AS $$
   SELECT CASE
     WHEN t.created_at >= NOW() - INTERVAL '90 days' THEN FALSE
     WHEN t.event_type IN ('source_observed', 'fetch_failed', 'route_or_tour_impact_calculated')
       THEN t.entity_id IS NULL AND t.payload_hash IS NULL
+       AND EXISTS (
+             SELECT 1 FROM safety_decision_events e
+              WHERE e.payload_hash IS NULL AND e.entity_id IS NULL
+                AND e.event_type = t.event_type
+                AND e.actor_id = t.actor_id
+                AND e.id < t.id
+           )
     WHEN t.event_type IN ('signal_normalized', 'risk_classified', 'geo_matched', 'geo_unmatched', 'dedup_skipped')
          AND t.payload_hash IS NOT NULL
-      THEN EXISTS (
-             SELECT 1 FROM safety_decision_events e
+      THEN COALESCE((
+             SELECT e.entity_id IS NOT DISTINCT FROM t.entity_id
+                AND e.decision_reason IS NOT DISTINCT FROM t.decision_reason
+                AND (e.details - 'extended_expires_at') = (t.details - 'extended_expires_at')
+               FROM safety_decision_events e
               WHERE e.payload_hash = t.payload_hash
                 AND e.event_type = t.event_type
                 AND e.id < t.id
-                AND e.entity_id IS NOT DISTINCT FROM t.entity_id
-                AND e.decision_reason IS NOT DISTINCT FROM t.decision_reason
-                AND (e.details - 'extended_expires_at') = (t.details - 'extended_expires_at')
-           )
+              ORDER BY e.id DESC
+              LIMIT 1
+           ), FALSE)
        -- На строку ссылается потомок — сперва уходит он, иначе ссылка повиснет.
        AND NOT EXISTS (SELECT 1 FROM safety_decision_events c WHERE c.prior_event_id::text = t.id::text)
     ELSE FALSE

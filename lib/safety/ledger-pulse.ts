@@ -21,7 +21,7 @@ export function pulseDue(key: string, state: string, now: number = Date.now()): 
   return true;
 }
 
-/** Состояние кончилось (источник прочитан без ошибок): тот же отказ потом — уже новый. */
+/** Забыть отметку: отказ кончился (следующий такой же — уже новый) или журнал её не записал. */
 export function pulseOver(key: string): void {
   last.delete(key);
 }
