@@ -985,9 +985,14 @@ describe('сбились часы сайта (29.12, laguna-expedition.ru)', () 
     const near = (line: string, o: Parameters<typeof pageText>[0]) => pageText(o).replace('Описание', `Описание\n${line}`);
     expect(meaningfulDiff(near('Ближайший выезд: 30 декабря 2026 в 09:00', {}), near('Ближайший выезд: 29 декабря 2026 в 21:00', { shift: -12 }), TODAY))
       .toEqual({ removed: [], added: [], clock: { hours: 12, departures: 40, unmatched: 0 } });
-    const promo = meaningfulDiff(near('Скидка до 1 января 2027', {}), near('Скидка до 25 января 2027', { shift: -12 }), TODAY);
-    expect(promo?.removed).toEqual(['Скидка до 1 января 2027']);
-    expect(promo?.added).toEqual(['Скидка до 25 января 2027']);
+    for (const [was, now] of [
+      ['Скидка до 2 января 2027', 'Скидка до 1 января 2027'],
+      ['Ближайший выезд: 30 декабря 2026 в 09:00', 'Ближайший выезд: 29 декабря 2026 в 09:00'],
+      ['Ближайший выезд: 30 декабря 2026 в 09:00', 'Ближайший выезд: 29 декабря 2026 в 20:00'],
+    ] as const) {
+      const d = meaningfulDiff(near(was, {}), near(now, { shift: -12 }), TODAY);
+      expect({ removed: d?.removed, added: d?.added }, now).toEqual({ removed: [was], added: [now] });
+    }
   });
 
   it('вместе с часами сменилась цена, один выезд снят и один добавлен — цена названа, выезды посчитаны', () => {
@@ -1002,7 +1007,8 @@ describe('сбились часы сайта (29.12, laguna-expedition.ru)', () 
 
   it('выезд, который остался на прежнем времени, со сдвигом не сошёлся — это видно числом', () => {
     const d = meaningfulDiff(pageText({ extra: ['2027-03-01T14:00'] }), pageText({ shift: -12, extra: ['2027-03-02T02:00'] }), TODAY);
-    expect(d?.clock).toEqual({ hours: 12, departures: 40, unmatched: 2 });
+    // Показанное 01.03 в 14:00 осталось на месте: это один выезд, а не «снят» и «добавлен».
+    expect(d?.clock).toEqual({ hours: 12, departures: 40, unmatched: 1 });
   });
 
   it('снят завтрашний ранний выезд, показанный из-за прежнего сдвига сегодняшним числом, — посчитан', () => {

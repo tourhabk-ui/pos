@@ -670,51 +670,48 @@ function clockShiftOf(prevText: string, nextText: string, today: string): FoundS
   for (const hours of CLOCK_SHIFTS) {
     const by = hours * HOUR_MS;
     const moved = [...next.starts].filter((at) => !prev.starts.has(at) && prev.starts.has(at - by)).length;
-    const fresh = [...next.starts].filter((at) => !prev.starts.has(at - by)).length;
+    const fresh = [...next.starts].filter((at) => !prev.starts.has(at - by));
     // Сегодняшний и прошедший выезд сайт снимает сам. Какое из двух времён
     // верное, не знаем, поэтому прошедшим зовём тот, что прошёл по обоим.
-    const gone = [...prev.starts].filter((at) => !next.starts.has(at + by) && dayOf(Math.max(at, at + by)) > today).length;
-    const unmatched = gone + fresh;
+    const gone = [...prev.starts].filter((at) => !next.starts.has(at + by) && new Date(Math.max(at, at + by)).toISOString().slice(0, 10) > today);
+    // Выезд, оставшийся на прежнем времени, попал в оба списка: он один.
+    const unmatched = new Set([...gone, ...fresh]).size;
     if (moved < CLOCK_MIN_DEPARTURES || moved < (moved + unmatched) * CLOCK_MIN_SHARE) continue;
     if (!best || unmatched < best.unmatched) best = { hours: Math.abs(hours) as ClockShift['hours'], departures: moved, unmatched };
   }
   if (!best) return null;
   const calendar = new Set([...prev.lines, ...next.lines]);
-  const prevDays = new Set([...prev.starts].map(dayOf));
-  const nextDays = new Set([...next.starts].map(dayOf));
+  const { hours } = best;
   return {
     clock: best,
     rest: (d) => withoutShiftedLines(
-      { removed: d.removed.filter((l) => !calendar.has(l)), added: d.added.filter((l) => !calendar.has(l)) }, prevDays, nextDays),
+      { removed: d.removed.filter((l) => !calendar.has(l)), added: d.added.filter((l) => !calendar.has(l)) }, hours),
   };
-}
-
-function dayOf(at: number): string {
-  return new Date(at).toISOString().slice(0, 10);
 }
 
 /**
  * Время выезда вне календаря: «Ближайший выезд: 30 декабря 2026 в 09:00» сдвиг
- * часов меняет вместе с календарём. Пара строк гасится, когда слова те же, а
- * даты — дни выездов до и после и отличаются не больше чем на сутки.
+ * часов меняет вместе с календарём. Пара строк гасится, только когда слова те
+ * же, а дата со временем сдвинулись ровно на те же часы. Дата без времени
+ * остаётся в отчёте: часы это или правка, по ней не видно.
  */
-function withoutShiftedLines(d: TextDiff, prevDays: Set<string>, nextDays: Set<string>): TextDiff {
+function withoutShiftedLines(d: TextDiff, hours: ClockShift['hours']): TextDiff {
   const read = (line: string) => {
     const { days, rest } = datesOf(line);
-    const words = rest.replace(TIME_IN_LINE, ' ').replace(WEEKDAY_RE, ' ').replace(/\s+/g, ' ').trim();
-    return { day: days.length === 1 ? days[0] : null, words };
+    const times = rest.match(TIME_IN_LINE) ?? [];
+    const time = times.length === 1 ? /^\D*(\d{1,2}:\d{2})$/.exec(times[0]!)?.[1] : undefined;
+    const at = days.length === 1 && days[0] && time ? Date.parse(`${days[0]}T${time.padStart(5, '0')}:00Z`) : NaN;
+    return { at, words: rest.replace(TIME_IN_LINE, ' ').replace(WEEKDAY_RE, ' ').replace(/\s+/g, ' ').trim() };
   };
   const added = [...d.added];
   const removed = d.removed.filter((line) => {
     const was = read(line);
-    if (was.day === null || !prevDays.has(was.day)) return true;
-    const at = added.findIndex((l) => {
+    const i = added.findIndex((l) => {
       const now = read(l);
-      return now.day !== null && nextDays.has(now.day) && now.words === was.words
-        && Math.abs(Date.parse(now.day) - Date.parse(was.day!)) <= 24 * HOUR_MS;
+      return now.words === was.words && Math.abs(now.at - was.at) === hours * HOUR_MS;
     });
-    if (at < 0) return true;
-    added.splice(at, 1);
+    if (i < 0) return true;
+    added.splice(i, 1);
     return false;
   });
   return { removed, added };
