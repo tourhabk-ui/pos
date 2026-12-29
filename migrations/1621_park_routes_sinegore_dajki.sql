@@ -122,8 +122,8 @@ DECLARE
 BEGIN
   FOR r IN
     SELECT n.slug, n.dedupe, kr.id, kr.is_visible,
-           (SELECT count(*) FROM park_approved_route_links l WHERE l.route_id = kr.id) AS park_links,
-           (SELECT count(*) FROM route_volcano_links l WHERE l.route_id = kr.id::text) AS volcanoes
+           (SELECT count(*) FROM park_approved_route_links l WHERE l.route_id::text = kr.id::text) AS park_links,
+           (SELECT count(*) FROM route_volcano_links l WHERE l.route_id::text = kr.id::text) AS volcanoes
       FROM _new_1621 n
       LEFT JOIN kamchatka_routes kr ON kr.dedupe_key = n.dedupe
   LOOP
