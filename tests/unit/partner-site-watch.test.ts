@@ -990,6 +990,17 @@ describe('сбились часы сайта (29.12, laguna-expedition.ru)', () 
     expect([...d!.removed, ...d!.added].some((l) => /^в \d|^\d\d [а-я]+ 20/.test(l))).toBe(false);
   });
 
+  it('выезд остался на прежнем времени или новый встал на место прежнего — назван, часами не прикрыт', () => {
+    const prev = pageText({ extra: ['2027-03-01T14:00'] });
+    // Показанное 01.03 в 14:00 при сдвиге −12 — это выезд 02.03 в 02:00.
+    const stayed = meaningfulDiff(prev, pageText({ shift: -12, extra: ['2027-03-02T02:00'] }), TODAY);
+    expect(stayed).toEqual({
+      removed: [], added: ['выезд 01.03.2027 в 14:00 — остался на прежнем времени, хотя остальные сдвинулись'], clock: { hours: -12, departures: 40 },
+    });
+    const reused = meaningfulDiff(prev, pageText({ shift: -12, extra: ['2027-03-01T14:00', '2027-03-02T02:00'] }), TODAY);
+    expect(reused).toEqual({ removed: [], added: ['выезд 01.03.2027 в 14:00'], clock: { hours: -12, departures: 41 } });
+  });
+
   it('перенос всех выездов на час, на три и смена времени у половины — обычная правка, строки видны', () => {
     for (const shift of [1, 3, -1]) {
       const d = meaningfulDiff(pageText(), pageText({ shift }), TODAY);
