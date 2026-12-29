@@ -295,8 +295,8 @@ UPDATE kamchatka_routes kr
        updated_at = NOW()
  WHERE kr.merged_into_id IS NULL AND kr.slug = 'odnodnevnyj-pohod-k-avachinskomu-vulkanu'
    AND COALESCE(kr.difficulty_source, 'computed_v1') = 'computed_v1'
-   AND COALESCE(NULLIF(btrim(kr.difficulty), ''), 'medium') = 'medium'
-   AND COALESCE(NULLIF(btrim(kr.metadata->>'difficulty'), ''), 'medium') = 'medium';
+   AND COALESCE(NULLIF(lower(btrim(kr.difficulty)), ''), 'medium') IN ('medium', 'moderate', 'средний', 'средняя', 'средней сложности')
+   AND COALESCE(NULLIF(lower(btrim(kr.metadata->>'difficulty')), ''), 'medium') IN ('medium', 'moderate', 'средний', 'средняя', 'средней сложности');
 
 -- Точка — начало пути по паспорту: прежние (53/159.5 и 53.18/158.7) — заглушки, первая в океане.
 UPDATE kamchatka_routes SET lat = 53.352222, lng = 158.388611, updated_at = NOW()

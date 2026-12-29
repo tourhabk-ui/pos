@@ -1096,7 +1096,7 @@ withPg('модель не пишет тексты мест (слово влад�
         ['vulkashiki', 'distance_km = 24.9'],
         ['ozero-ilmagan-marshrut', 'distance_km = 19.55'],
         ['ozero-galyamaki-marshrut', 'distance_km = 36.08'],
-        [AVACHA, `distance_km = 5, elevation_gain_m = 0, difficulty = 'medium', lat = 53.18, lng = 158.7, metadata = '{"difficulty":"medium"}'::jsonb`],
+        [AVACHA, `distance_km = 5, elevation_gain_m = 0, difficulty = 'medium', lat = 53.18, lng = 158.7, metadata = '{"difficulty":"Средняя"}'::jsonb`],
         [MALKI, 'distance_km = 4, elevation_gain_m = 36'],
       ];
       for (const [slug, set] of PREV) await pool.query(`UPDATE kamchatka_routes SET ${set} WHERE slug = $1`, [slug]);
