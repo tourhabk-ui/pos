@@ -49,6 +49,7 @@ const MIGRATION_1621 = readFileSync(join(process.cwd(), 'migrations/1621_park_ro
 const MIGRATION_1623 = readFileSync(join(process.cwd(), 'migrations/1623_five_volcano_routes_no_easy.sql'), 'utf-8');
 const MIGRATION_1624 = readFileSync(join(process.cwd(), 'migrations/1624_uzon_geysers_tolbachik_passports.sql'), 'utf-8');
 const MIGRATION_1625 = readFileSync(join(process.cwd(), 'migrations/1625_karymskoe_lake_short_line.sql'), 'utf-8');
+const MIGRATION_1627 = readFileSync(join(process.cwd(), 'migrations/1627_foreign_lines_and_six_place_points.sql'), 'utf-8');
 const MIGRATION_1620 = readFileSync(join(process.cwd(), 'migrations/1620_passport_mchs_flag_three_routes.sql'), 'utf-8');
 
 withPg('модель не пишет тексты мест (слово владельца 22.10)', () => {
@@ -977,6 +978,93 @@ withPg('модель не пишет тексты мест (слово влад�
       await pool.query(MIGRATION_1625);
       expect(await state()).toMatchObject({ line: true, km: 12, gain: 0, description: 'Свой текст.', withdrawn: null });
       await pool.query('DELETE FROM kamchatka_routes WHERE slug = $1', [LAKE]);
+    });
+
+    it('1627: чужая линия трёх маршрутов снята, шесть мест стоят на своих объектах, исправленное человеком остаётся', async () => {
+      const LINES: Record<string, { coords: number[][]; km: number }> = {
+        'vulkan-karymskiy': { coords: [[159.4726649, 54.0241594, 590], [159.4755435, 54.0236214, 595], [159.4797417, 54.023393, 598]], km: 0.6 },
+        'skaly-tri-brata-marshrut': { coords: [[158.7146501659, 52.8938382684, 103], [158.7326445194, 52.8948574659, 53]], km: 1.6 },
+        'bystrinskie-termalnye-istochniki-47-j-km-marshrut': { coords: [[159.08617258072, 56.02115225802, 277], [159.08449888229, 56.022756209517, 277]], km: 0.5 },
+      };
+      const BYSTR = 'bystrinskie-termalnye-istochniki-47-j-km-marshrut';
+      const POINTS: Record<string, [number, number, number, number]> = {
+        'ozero-sredinnoe': [52.5826086, 158.128581, 52.5698926, 158.1217157],
+        'nachikinskie-termalnye-istochniki': [53.1171098, 157.7416505, 53.1207849, 157.7491455],
+        'sopka-petrovskaya': [53.023419, 158.656633, 53.0278093, 158.6544859],
+        'bystrinskie-termalnye-istochniki-47-j-km': [56.0211523, 159.0861726, 56.0239968, 159.088203],
+        'sopka-nikolskaya': [53.0195401, 158.6458397, 53.0205933, 158.6430938],
+        'ozero-gluhoe': [52.9763898, 158.2432704, 52.9757376, 158.2384429],
+      };
+      const OTHER = 'sosednij-korotkij';
+      const routes = [...Object.keys(LINES), OTHER];
+      const clean = async () => {
+        await pool.query('DELETE FROM kamchatka_routes WHERE slug = ANY($1::text[])', [routes]);
+        await pool.query('DELETE FROM places WHERE slug = ANY($1::text[])', [Object.keys(POINTS)]);
+      };
+      const seed = async (hand: { line?: number[][]; point?: [number, number]; source?: string | null } = {}) => {
+        await clean();
+        for (const slug of routes) {
+          const { coords, km } = LINES[slug] ?? LINES['vulkan-karymskiy'];
+          await route(slug, `Маршрут ${slug}`, null);
+          await pool.query(
+            `UPDATE kamchatka_routes SET geometry = $2::jsonb, distance_km = $3, elevation_gain_m = 9, difficulty = 'easy', difficulty_source = $4,
+                    lat = 56.0228042, lng = 159.0824068, metadata = jsonb_build_object('geometry', $2::jsonb, 'difficulty', 'Лёгкий') WHERE slug = $1`,
+            [slug, JSON.stringify({ type: 'LineString', source: 'external', coordinates: slug === BYSTR && hand.line ? hand.line : coords }), km, hand.source === undefined ? 'computed_v1' : hand.source]);
+        }
+        for (const [slug, [lat, lng]] of Object.entries(POINTS)) {
+          await place(slug, null);
+          const [y, x] = slug === 'sopka-nikolskaya' && hand.point ? hand.point : [lat, lng];
+          await pool.query('UPDATE places SET lat = $2, lng = $3 WHERE slug = $1', [slug, y, x]);
+        }
+      };
+      const routeState = async () => Object.fromEntries((await pool.query(
+        `SELECT slug, geometry IS NOT NULL AS line, metadata ? 'geometry' AS copy, distance_km::float8 AS km, elevation_gain_m AS gain, difficulty AS level, metadata->>'difficulty' AS meta, difficulty_source AS source,
+                lat::float8 AS lat, lng::float8 AS lng, updated_at::text AS stamp FROM kamchatka_routes WHERE slug = ANY($1::text[])`, [routes])).rows.map((r) => [r.slug, r]));
+      const placeState = async () => Object.fromEntries((await pool.query<{ slug: string; lat: number; lng: number }>(
+        'SELECT slug, lat::float8 AS lat, lng::float8 AS lng FROM places WHERE slug = ANY($1::text[])', [Object.keys(POINTS)])).rows.map((r) => [r.slug, [r.lat, r.lng]]));
+
+      await seed();
+      await pool.query(MIGRATION_1627);
+      const after = await routeState();
+      for (const slug of Object.keys(LINES)) expect(after[slug]).toMatchObject({ line: false, copy: false, km: null, gain: null, level: null, meta: null, source: 'owner-decision' });
+      expect(after[BYSTR]).toMatchObject({ lat: 56.0239968, lng: 159.088203 });
+      expect(after['vulkan-karymskiy']).toMatchObject({ lat: 56.0228042, lng: 159.0824068 });
+      expect(after[OTHER]).toMatchObject({ line: true, km: 0.6, gain: 9, level: 'easy' });
+      const moved = await placeState();
+      for (const [slug, [, , lat, lng]] of Object.entries(POINTS)) expect(moved[slug]).toEqual([lat, lng]);
+      const { rows: archived } = await pool.query<{ slug: string; coords: number[][] }>(
+        `SELECT r.slug, a.geometry->'coordinates' AS coords FROM route_geometry_archive a
+           JOIN kamchatka_routes r ON r.id::text = a.route_id::text WHERE r.slug = ANY($1::text[]) AND a.geometry IS NOT NULL`, [routes]);
+      expect(Object.fromEntries(archived.map((r) => [r.slug, r.coords]))).toEqual(
+        Object.fromEntries(Object.entries(LINES).map(([slug, l]) => [slug, l.coords])));
+      const { distanceNotWithheldSql, lineNotWithheldSql } = await import('@/lib/routes/distance-decision');
+      const { rows: marks } = await pool.query(
+        `SELECT DISTINCT ${distanceNotWithheldSql()} AS distance, ${lineNotWithheldSql()} AS line FROM kamchatka_routes WHERE slug = ANY($1::text[])`, [Object.keys(LINES)]);
+      expect(marks).toEqual([{ distance: false, line: false }]);
+      await pool.query(MIGRATION_1627);
+      expect(await routeState()).toEqual(after);
+
+      // «Лёгкий» без записанного источника — тоже посчитан по линии.
+      await seed({ source: null });
+      await pool.query(MIGRATION_1627);
+      const unsourced = await routeState();
+      for (const slug of Object.keys(LINES)) expect(unsourced[slug]).toMatchObject({ level: null, meta: null });
+
+      // Сложности не было — решения о ней нет: пересчёт по новому треку открыт.
+      await seed({ source: null });
+      await pool.query(`UPDATE kamchatka_routes SET difficulty = NULL, metadata = metadata - 'difficulty' WHERE slug = $1`, [BYSTR]);
+      await pool.query(MIGRATION_1627);
+      expect((await routeState())[BYSTR]).toMatchObject({ line: false, level: null, source: null });
+
+      // Новый трек, своя точка и сложность из паспорта остаются.
+      const TRACK = [[159.05, 56.01, 270], [159.088203, 56.0239968, 280]];
+      await seed({ line: TRACK, point: [53.02, 158.64], source: 'passport' });
+      await pool.query(MIGRATION_1627);
+      const kept = await routeState();
+      expect(kept[BYSTR]).toMatchObject({ line: true, km: 0.5, lat: 56.0228042 });
+      expect(kept['vulkan-karymskiy']).toMatchObject({ line: false, level: 'easy', meta: 'Лёгкий' });
+      expect((await placeState())['sopka-nikolskaya']).toEqual([53.02, 158.64]);
+      await clean();
     });
 
     it('1624: паспорта Узона и Долины гейзеров, одна карточка на Узон и на Толбачик, снятая длина не возвращается', async () => {

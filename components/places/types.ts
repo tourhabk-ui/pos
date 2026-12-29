@@ -1,3 +1,4 @@
+import type { PlaceHistory } from '@/lib/history/words';
 import type { CoordSource } from '@/lib/places/coord-source';
 import type { DescriptionSource } from '@/lib/text/description-source';
 import type { SafetyProfileSource } from '@/lib/safety/profile-source';
@@ -240,6 +241,8 @@ export interface PlaceData {
   sourceName: string | null;
   updatedAt: string | null;
   kuzmichReview: string | null;
+  /** История места: одобренные выписки (lib/history/public). Нет поля — карточка из старого кэша. */
+  history?: PlaceHistory;
   /** Статьи «Летописи Камчатки» об этом месте (lib/chronicle) — только адрес и заголовок. */
   /** ooptMain — место первым в статье об ООПТ со страницей парка (H1, Сыщик 21.11). */
   chronicle: Array<{ slug: string; title: string; ooptMain?: boolean }>;

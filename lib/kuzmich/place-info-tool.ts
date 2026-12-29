@@ -37,11 +37,15 @@ import { describeForAgent } from '@/lib/places/description-voice';
 import { asProfileSource, honestSafetyFields } from '@/lib/safety/profile-source';
 import { containsPattern, foldYo, yoFoldedSql } from '@/lib/db/like';
 import { KUZMICH_KNOWLEDGE_SCOPE_SQL } from '@/lib/kuzmich/knowledge-scope';
+import { historyLinesForAgent, loadPlaceHistory, oldNameMatchSql } from '@/lib/history/public';
+import { isOldName, oldNameWords } from '@/lib/history/words';
 import { loadPlaceTours, offerLinesForAgent } from '@/lib/places/place-tours';
 import { getPublicBaseUrl } from '@/lib/config';
 import { permitLinesForRoutes, routePermitCasesFor } from '@/lib/parks/route-permit';
 
 export interface PlaceRow {
+  /** Старое имя, по которому нашлось место (lib/history/words, OldName). */
+  old_name?: unknown;
   /** id места — для ссылки на карточку (только в чате, см. pageLinks). */
   id?: string;
   name: string; description: string | null; category: string | null; district: string | null; is_visible?: boolean | null;
@@ -121,6 +125,8 @@ export interface PlaceInfoOptions {
    * порядке правила 1в, который назван строкой (слово владельца 29.10).
    */
   offerLines?: string[];
+  /** Одобренные выписки об истории места (lib/history/public) — с годом и источником у каждой. */
+  historyLines?: string[];
   /**
    * Маршруты каталога, названные запросом (#3302), — читаются, только когда
    * места с таким названием нет: «Вилючинский водопад» — маршрут, и «места
@@ -206,6 +212,9 @@ export function composePlaceInfo(query: string, places: PlaceRow[], notes: NoteR
     const cat = primary.category ? ` [${primary.category}]` : '';
     const district = primary.district ? ` (${primary.district})` : '';
     const card = [`${primary.name}${cat}${district}`, ...placeFactLines(primary)];
+    if (isOldName(primary.old_name)) {
+      card.splice(1, 0, `Найдено по запросу: ${oldNameWords(primary.old_name)}. Сейчас место называется «${primary.name}».`);
+    }
     // Голос описания (lib/places/description-voice): дневник — рассказ о
     // поездке, которой не было, и его «вчера», «фумаролы работают» агент
     // принял бы за наблюдение о сегодняшнем состоянии места. Не отдаём и
@@ -219,6 +228,7 @@ export function composePlaceInfo(query: string, places: PlaceRow[], notes: NoteR
     if (primary.is_visible !== false) card.push(...(opts.offerLines ?? []));
     const descLine = describeForAgent(primary.description, PLACE_DESCRIPTION_MAX);
     if (descLine) card.push(descLine);
+    if (primary.is_visible !== false) card.push(...(opts.historyLines ?? []));
     parts.push(card.join('\n'));
   }
   for (const n of own) parts.push(`Заметка Кузьмича «${n.title}»: ${n.compiled_truth}`);
@@ -245,14 +255,17 @@ export async function placeInfoForKuzmich(placeName: string, opts: PlaceInfoOpti
       `SELECT p.id::text AS id, p.name, p.description, p.category, p.district, p.is_visible,
               p.location_type, p.lat, p.lng,
               lsp.altitude_m, lsp.hazard_types, lsp.profile_source, lsp.nearest_medical_km,
-              lsp.sat_communicator_required, lsp.registration_required
+              lsp.sat_communicator_required, lsp.registration_required, old.name AS old_name
          FROM places p
          LEFT JOIN location_safety_profile lsp ON lsp.agent_route_id = p.ark_id
-        WHERE p.merged_into_id IS NULL AND (${placeMatch.clause})
+         -- Старое имя из одобренной выписки (#4784): только у видимого места и
+         -- только имя целиком; в ответе оно подписано как старое.
+         LEFT JOIN LATERAL (SELECT ${oldNameMatchSql('p', `$${exactParam}`)} AS name) old ON p.is_visible IS NOT FALSE
+        WHERE p.merged_into_id IS NULL AND ((${placeMatch.clause}) OR old.name IS NOT NULL)
         -- Точное имя или псевдоним — первым (аудит 09.11: «Курильское озеро»
         -- отдавало кальдеру), потом вулкан (#2888: «Ключевской» — и парк, и
         -- вулкан), потом кратчайшее имя — lib/places/name-match.
-        ORDER BY ${placeRankOrderSql('p', exactParam)}
+        ORDER BY (old.name IS NOT NULL) DESC, ${placeRankOrderSql('p', exactParam)}
         LIMIT 3`,
       [...placeMatch.params, exactNameKey(placeName)],
     ),
@@ -271,12 +284,13 @@ export async function placeInfoForKuzmich(placeName: string, opts: PlaceInfoOpti
   // скрытое место ссылки и маршрутов не получает.
   const primary = pr.rows[0];
   const visible = Boolean(primary?.id) && primary?.is_visible !== false;
-  const [routeLines, offers] = await Promise.all([
+  const [routeLines, offers, history] = await Promise.all([
     opts.pageLinks && visible ? routesLinesForKuzmich(primary.id as string) : Promise.resolve(undefined),
     // Туры к месту — только у видимого места: у скрытого нет страницы, куда
     // вела бы ссылка «все предложения». Отказ чтения — строка «не
     // загрузились» внутри ответа, а не пустота (§4.0).
     visible ? loadPlaceTours(primary.id as string) : Promise.resolve(null),
+    visible ? loadPlaceHistory(primary.id as string) : Promise.resolve(null),
   ]);
   const offerLines = offers && primary ? offerLinesForAgent(primary.name, offers, getPublicBaseUrl()) : undefined;
   // Места нет — спросить каталог маршрутов тем же правилом, что страж
@@ -293,6 +307,6 @@ export async function placeInfoForKuzmich(placeName: string, opts: PlaceInfoOpti
     ? ((await routesSimilarTo(placeName)) ?? []).map((r) => r.title)
     : undefined;
   return composePlaceInfo(placeName, pr.rows, kr.rows, {
-    ...opts, routeLines, offerLines, namedRoutes, namedRoutePermitLines, similarRouteTitles,
+    ...opts, routeLines, offerLines, historyLines: history ? historyLinesForAgent(history) : undefined, namedRoutes, namedRoutePermitLines, similarRouteTitles,
   });
 }
