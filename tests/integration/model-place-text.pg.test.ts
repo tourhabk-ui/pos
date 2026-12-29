@@ -50,6 +50,7 @@ const MIGRATION_1623 = readFileSync(join(process.cwd(), 'migrations/1623_five_vo
 const MIGRATION_1624 = readFileSync(join(process.cwd(), 'migrations/1624_uzon_geysers_tolbachik_passports.sql'), 'utf-8');
 const MIGRATION_1625 = readFileSync(join(process.cwd(), 'migrations/1625_karymskoe_lake_short_line.sql'), 'utf-8');
 const MIGRATION_1627 = readFileSync(join(process.cwd(), 'migrations/1627_foreign_lines_and_six_place_points.sql'), 'utf-8');
+const MIGRATION_1630 = readFileSync(join(process.cwd(), 'migrations/1630_five_route_texts_sourced.sql'), 'utf-8');
 const MIGRATION_1620 = readFileSync(join(process.cwd(), 'migrations/1620_passport_mchs_flag_three_routes.sql'), 'utf-8');
 
 withPg('модель не пишет тексты мест (слово владельца 22.10)', () => {
@@ -1064,6 +1065,93 @@ withPg('модель не пишет тексты мест (слово влад�
       expect(kept[BYSTR]).toMatchObject({ line: true, km: 0.5, lat: 56.0228042 });
       expect(kept['vulkan-karymskiy']).toMatchObject({ line: false, level: 'easy', meta: 'Лёгкий' });
       expect((await placeState())['sopka-nikolskaya']).toEqual([53.02, 158.64]);
+      await clean();
+    });
+
+    it('1630: пять выдуманных описаний заменены текстом с источником, у пути под скалами сказано, что склон осыпается, своё остаётся', async () => {
+      const { routeTextSource } = await import('@/lib/routes/description-source');
+      const OLD: Record<string, string> = {
+        'hodutkinskie-termalnye-istochniki-marshrut': 'Ходуткинские термальные источники представляют собой группу естественных горячих ключей, расположенных в труднодоступной зоне.',
+        'etnicheskoe-stojbishche-kajnyran-marshrut': 'Треккинг к этническому стойбищу Кайныран — это возможность совместить активный отдых. Объект, вероятно, расположен в удаленной зоне.',
+        'mayak-bolsheretskij-marshrut': 'Треккинг к Маяку Большерецкому представляет собой путешествие к одному из объектов.',
+        'sopka-nikolskaya-2': 'Сопка Никольская — природное возвышение в Камчатском крае, рекомендованное для треккинга.',
+        'mys-zhupanova': 'Мыс Жупанова — это треккинговый маршрут на Камчатке, который проходит по территории.',
+      };
+      const NEW: Record<string, RegExp> = {
+        'hodutkinskie-termalnye-istochniki-marshrut': /85–100 °C/,
+        'etnicheskoe-stojbishche-kajnyran-marshrut': /Раздольный/,
+        'mayak-bolsheretskij-marshrut': /1956 года/,
+        'sopka-nikolskaya-2': /крутой и осыпается/,
+        'mys-zhupanova': /Кроноцкого залива/,
+      };
+      const slugs = Object.keys(OLD);
+      const clean = () => pool.query('DELETE FROM kamchatka_routes WHERE slug = ANY($1)', [slugs]);
+      const state = async () => Object.fromEntries((await pool.query(
+        `SELECT slug, description, description_withdrawn AS withdrawn, description_withdrawn_reason AS reason, updated_at
+           FROM kamchatka_routes WHERE slug = ANY($1)`, [slugs])).rows.map((r) => [r.slug, r]));
+      const journal = async (slug: string) => (await pool.query<{ by: string; chars: number; facts: unknown }>(
+        `SELECT dp.written_by AS by, dp.chars, dp.facts_given AS facts FROM description_provenance dp
+           JOIN kamchatka_routes r ON dp.entity_id::text = COALESCE(r.ark_id, r.id)::text WHERE r.slug = $1`, [slug])).rows;
+
+      await clean();
+      for (const [slug, text] of Object.entries(OLD)) await route(slug, slug, text);
+      const HILL = '51598b80-6b92-48d9-beb4-019f824524c9';
+      const MEMORIAL = 'f1a2b3c4-d5e6-4789-abcd-ef0123456789';
+      const ADVICE = {
+        [HILL]: 'К вершине ведёт дорога. От площади по узкой полосе каменистого пляжа под западными склонами можно пройти до лестницы, которая поднимается к перешейку между сопкой и мысом Сигнальным.',
+        [MEMORIAL]: 'Памятники — на склонах. К перешейку можно пройти и от центральной площади — по каменистому пляжу под западными склонами до лестницы, которая поднимается к нему.',
+      };
+      for (const [id, access] of Object.entries(ADVICE)) {
+        await pool.query(
+          `INSERT INTO places (id, name, slug, lat, lng, location_type, access_info) VALUES ($1::text, 'Место 1630 ' || $1::text, 'mesto-1630-' || $1::text, 53.02, 158.64, 'mountain', $2)
+           ON CONFLICT (id) DO UPDATE SET access_info = EXCLUDED.access_info`, [id, access]);
+      }
+      const SUP = 'visitkamchatka-sup-nikolskaya';
+      const SUP_TEXT = 'Прогулка на сапбордах по Авачинской бухте вдоль Никольской сопки в Петропавловске-Камчатском. Туда и обратно 4,3 км.';
+      await pool.query('DELETE FROM kamchatka_routes WHERE slug = $1', [SUP]);
+      await route(SUP, 'SUP-маршрут вдоль сопки Никольской', SUP_TEXT);
+      await pool.query(MIGRATION_1630);
+      const after = await state();
+      for (const [slug, text] of Object.entries(OLD)) {
+        expect(after[slug].withdrawn, slug).toBe(text);
+        expect(after[slug].reason, slug).toMatch(/миграция 1630$/);
+      }
+      for (const [slug, fact] of Object.entries(NEW)) {
+        expect(after[slug].description, slug).toMatch(fact);
+        expect(after[slug].description, slug).not.toMatch(/вероятно|Треккинг/);
+        const [w, ...rest] = await journal(slug);
+        expect(rest, slug).toEqual([]);
+        expect(routeTextSource(w, [...after[slug].description].length), slug).toBe('sourced');
+      }
+      const access = async () => Object.fromEntries((await pool.query<{ id: string; access: string }>(
+        'SELECT id::text, access_info AS access FROM places WHERE id::text = ANY($1)', [[HILL, MEMORIAL]])).rows.map((r) => [r.id, r.access]));
+      const warned = await access();
+      for (const [id, access0] of Object.entries(ADVICE)) expect(warned[id]).toBe(`${access0} Склон над пляжем осыпается: под скалами не задерживайтесь.`);
+      const sup = async () => (await pool.query<{ d: string }>('SELECT description AS d FROM kamchatka_routes WHERE slug = $1', [SUP])).rows[0].d;
+      const supText = await sup();
+      expect(supText.startsWith(SUP_TEXT)).toBe(true);
+      expect(supText).toMatch(/Склон над пляжем осыпается: под скалами не задерживайтесь/);
+      expect(routeTextSource((await journal(SUP))[0], [...supText].length)).toBe('sourced');
+      await pool.query(MIGRATION_1630);
+      expect(await state()).toEqual(after);
+      expect(await access()).toEqual(warned);
+      expect(await sup()).toBe(supText);
+      expect(await journal(SUP)).toHaveLength(1);
+      for (const slug of Object.keys(NEW)) expect(await journal(slug), slug).toHaveLength(1);
+      await pool.query('DELETE FROM places WHERE id::text = ANY($1)', [[HILL, MEMORIAL]]);
+      await pool.query('DELETE FROM kamchatka_routes WHERE slug = $1', [SUP]);
+      await clean();
+
+      // Переписанное человеком и решение владельца остаются.
+      await route('mys-zhupanova', 'Мыс Жупанова', 'Свой текст.');
+      const owned = await route('sopka-nikolskaya-2', 'Сопка Никольская', OLD['sopka-nikolskaya-2']);
+      await pool.query(
+        `INSERT INTO description_provenance (entity_id, entity_kind, entity_title, written_by, facts_given, facts_count, chars)
+         VALUES ($1, 'route', 'Сопка Никольская', 'owner-decision', '[]'::jsonb, 0, 80)`, [owned]);
+      await pool.query(MIGRATION_1630);
+      const kept = await state();
+      expect(kept['mys-zhupanova']).toMatchObject({ description: 'Свой текст.', withdrawn: null });
+      expect(kept['sopka-nikolskaya-2']).toMatchObject({ description: OLD['sopka-nikolskaya-2'], withdrawn: null });
       await clean();
     });
 
