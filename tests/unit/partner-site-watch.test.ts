@@ -940,3 +940,137 @@ describe('задача в GitHub по партнёру', () => {
     expect(i.key).toBe('name:Лагуна');
   });
 });
+
+// Отчёт 29.12: сайт «Лагуны» стал показывать время по Гринвичу. Строки — как их
+// отдаёт fullPageText с её страницы: подпись, день недели, дата, время, конец.
+describe('сбились часы сайта (29.12, laguna-expedition.ru)', () => {
+  const MONTH = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
+  const WEEK = ['Воскресенье', 'Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота'];
+  const dateLine = (d: Date, comma = ',') =>
+    `${String(d.getUTCDate()).padStart(2, '0')} ${MONTH[d.getUTCMonth()]} ${d.getUTCFullYear()}${comma}`;
+  const departure = (at: number, price: string) => {
+    const s = new Date(at);
+    const e = new Date(at + 6 * 3_600_000);
+    return ['Начало тура', `${WEEK[s.getUTCDay()]},`, dateLine(s), `в ${s.toISOString().slice(11, 16)}`,
+      'Окончание тура', `${WEEK[e.getUTCDay()]},`, dateLine(e, ''), price, 'Забронировать', 'Осталось 8 мест'];
+  };
+  /** Страница тура: выезды каждый день с `from`, показанные со сдвигом часов. */
+  const pageText = (o: { from?: string; days?: number; shift?: number; price?: string; extra?: string[]; skip?: string[] } = {}) => {
+    const first = Date.parse(`${o.from ?? '2026-12-30T09:00'}:00Z`);
+    const starts = Array.from({ length: o.days ?? 40 }, (_, i) => first + i * 86_400_000)
+      .filter((at) => !(o.skip ?? []).includes(new Date(at).toISOString().slice(0, 10)))
+      .concat((o.extra ?? []).map((x) => Date.parse(`${x}:00Z`)));
+    return ['Тур', 'Ближайшие даты', 'Акция до 31 декабря 2026',
+      ...starts.sort((a, b) => a - b).flatMap((at) => departure(at + (o.shift ?? 0) * 3_600_000, o.price ?? 'от 9 000 руб.')),
+      'Описание'].join('\n');
+  };
+  const TODAY = '2026-12-29';
+  const laguna = (n: number) => ({ url: `https://laguna-expedition.ru/tours/${n}`, partnerId: 'p-lag', partnerName: 'Лагуна Экспедиция', tours: [`Тур ${n}`] });
+
+  it('все выезды на 12 или 9 часов в любую сторону — одно известие о часах, строк календаря в разнице нет', () => {
+    const only = (hours: number) => ({ removed: [], added: [], clock: { hours, departures: 40, unmatched: 0 } });
+    expect(meaningfulDiff(pageText(), pageText({ shift: -12 }), TODAY)).toEqual(only(12));
+    expect(meaningfulDiff(pageText({ shift: -12 }), pageText(), TODAY)).toEqual(only(12));
+    expect(meaningfulDiff(pageText(), pageText({ shift: -9 }), TODAY)).toEqual(only(9));
+  });
+
+  it('сдвиг перешёл через месяц — новый заголовок месяца объяснён; заголовок без единого выезда — нет', () => {
+    const jan = (months: string, o: Parameters<typeof pageText>[0]) => pageText({ from: '2027-01-01T09:00', days: 31, ...o }).replace('Ближайшие даты', `Ближайшие даты\n${months}`);
+    expect(meaningfulDiff(jan('Январь 2027', {}), jan('Декабрь 2026\nЯнварь 2027', { shift: -12 }), TODAY))
+      .toEqual({ removed: [], added: [], clock: { hours: 12, departures: 31, unmatched: 0 } });
+    expect(meaningfulDiff(jan('Январь 2027', {}), jan('Декабрь 2026\nЯнварь 2027\nИюль 2027', { shift: -12 }), TODAY)?.added).toEqual(['Июль 2027']);
+  });
+
+  it('строка «ближайший выезд» вне календаря сдвинулась вместе с ним — объяснена; дата акции и другие слова — нет', () => {
+    const near = (line: string, o: Parameters<typeof pageText>[0]) => pageText(o).replace('Описание', `Описание\n${line}`);
+    expect(meaningfulDiff(near('Ближайший выезд: 30 декабря 2026 в 09:00', {}), near('Ближайший выезд: 29 декабря 2026 в 21:00', { shift: -12 }), TODAY))
+      .toEqual({ removed: [], added: [], clock: { hours: 12, departures: 40, unmatched: 0 } });
+    const promo = meaningfulDiff(near('Скидка до 1 января 2027', {}), near('Скидка до 25 января 2027', { shift: -12 }), TODAY);
+    expect(promo?.removed).toEqual(['Скидка до 1 января 2027']);
+    expect(promo?.added).toEqual(['Скидка до 25 января 2027']);
+  });
+
+  it('вместе с часами сменилась цена, один выезд снят и один добавлен — цена названа, выезды посчитаны', () => {
+    const d = meaningfulDiff(
+      pageText({ extra: ['2027-03-01T14:00'] }),
+      pageText({ shift: -12, price: 'от 9 500 руб.', skip: ['2027-01-10'], extra: ['2027-03-05T18:00'] }), TODAY);
+    // Снят 10.01, ушёл 01.03 в 14:00, появился 05.03.
+    expect(d?.clock).toEqual({ hours: 12, departures: 39, unmatched: 3 });
+    expect(d?.removed).toEqual(['от 9 000 руб.']);
+    expect(d?.added).toEqual(['от 9 500 руб.']);
+  });
+
+  it('выезд, который остался на прежнем времени, со сдвигом не сошёлся — это видно числом', () => {
+    const d = meaningfulDiff(pageText({ extra: ['2027-03-01T14:00'] }), pageText({ shift: -12, extra: ['2027-03-02T02:00'] }), TODAY);
+    expect(d?.clock).toEqual({ hours: 12, departures: 40, unmatched: 2 });
+  });
+
+  it('снят завтрашний ранний выезд, показанный из-за прежнего сдвига сегодняшним числом, — посчитан', () => {
+    // Настоящий выезд 30.12 в 09:00 на сбитом сайте стоял как 29.12 в 21:00.
+    const d = meaningfulDiff(pageText({ shift: -12 }), pageText({ skip: ['2026-12-30'] }), TODAY);
+    expect(d?.clock).toEqual({ hours: 12, departures: 39, unmatched: 1 });
+  });
+
+  it('перенос всех выездов на час, на три и смена времени у половины — обычная правка, строки видны', () => {
+    for (const shift of [1, 3, -1]) {
+      const d = meaningfulDiff(pageText(), pageText({ shift }), TODAY);
+      expect(d?.clock, `${shift} ч`).toBeUndefined();
+      expect(d?.removed, `${shift} ч`).toContain('в 09:00');
+    }
+    const half = pageText({ days: 20 }).split('\n').slice(0, -1)
+      .concat(pageText({ from: '2027-01-19T21:00', days: 20 }).split('\n').slice(3)).join('\n');
+    expect(meaningfulDiff(pageText(), half, TODAY)?.clock).toBeUndefined();
+  });
+
+  it('три выезда — мало, чтобы судить о часах; снятая половина календаря сдвигом не прикрывается', () => {
+    expect(meaningfulDiff(pageText({ days: 3 }), pageText({ days: 3, shift: -12 }), TODAY)?.clock).toBeUndefined();
+    expect(meaningfulDiff(pageText(), pageText({ days: 20, shift: -12 }), TODAY)?.clock).toBeUndefined();
+  });
+
+  it('сегодняшний выезд ушёл с сайта сам — снятым не назван', () => {
+    const d = meaningfulDiff(pageText({ from: '2026-12-29T09:00' }), pageText({ from: '2026-12-30T09:00', days: 39, shift: -12 }), TODAY);
+    expect(d).toEqual({ removed: [], added: [], clock: { hours: 12, departures: 39, unmatched: 0 } });
+  });
+
+  const changed = (n: number, diff: PageReport['diff']): PageReport => ({ page: laguna(n), event: 'changed', diff });
+  const clock = { hours: 12, departures: 40, unmatched: 0 } as const;
+
+  it('владельцу — одна строка на партнёра, без «было/стало», без просьбы править карточки и без догадки, куда сдвинулось', () => {
+    const [text, ...more] = ownerMessages([1, 2, 3].map((n) => changed(n, { removed: [], added: [], clock })));
+    expect(more).toEqual([]);
+    expect(text).toContain('время почти всех выездов сдвинулось ровно на 12 часов');
+    expect(text).toContain('Страниц: 3 — тур «Тур 1», тур «Тур 2», тур «Тур 3»');
+    expect(text!.match(/Лагуна Экспедиция/g)).toHaveLength(1);
+    expect(text).not.toMatch(/было:|стало:|могли устареть|раньше|позже|сверьте календарь/);
+  });
+
+  it('у одной из страниц сменилась и цена — её блок и просьба сверить остаются', () => {
+    const text = ownerMessages([
+      changed(1, { removed: [], added: [], clock }),
+      changed(2, { removed: ['от 9 000 руб.'], added: ['от 9 500 руб.'], clock }),
+    ]).join('\n');
+    expect(text).toContain('Страниц: 2');
+    expect(text).toContain('было: от 9 000 руб.\nстало: от 9 500 руб.');
+    expect(text).toContain('Наши карточки этих туров могли устареть');
+  });
+
+  it('часть выездов со сдвигом не сошлась — названа страница и число, тур просим сверить', () => {
+    const report = [changed(1, { removed: [], added: [], clock }), changed(2, { removed: [], added: [], clock: { ...clock, unmatched: 3 } })];
+    const text = ownerMessages(report).join('\n');
+    expect(text).toContain('сверьте календарь: тур «Тур 2» — 3.');
+    expect(text).toContain('Наши карточки этих туров могли устареть');
+    const body = partnerIssues(report, TODAY)[0]!.body;
+    expect(body).toContain('со сдвигом не сходится выездов: 3');
+    expect(body).toContain('Сверить наши карточки: «Тур 2» —');
+  });
+
+  it('задача: сверять просит только тур со сменой цены, о часах — уточнить у партнёра', () => {
+    const [issue] = partnerIssues([
+      changed(1, { removed: [], added: [], clock }),
+      changed(2, { removed: ['от 9 000 руб.'], added: ['от 9 500 руб.'], clock }),
+    ], TODAY);
+    expect(issue!.body).toContain('**Сбилось время (страниц: 2):**');
+    expect(issue!.body).toContain('Сверить наши карточки: «Тур 2» —');
+    expect(issue!.body).toContain('Уточнить у партнёра, верно ли время выездов на его сайте.');
+  });
+});

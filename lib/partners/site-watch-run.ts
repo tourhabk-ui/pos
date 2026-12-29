@@ -242,7 +242,7 @@ export async function runSiteWatch(opts: { sleep?: (ms: number) => Promise<void>
          (partner_id, url, outcome, http_status, text_hash, text, diff, event, failure, body_chars)
        VALUES ($1::uuid, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10)`,
       [page.partnerId, page.url, read.outcome, read.status, hash, keepText ? read.text : null,
-        diff ? JSON.stringify({ removed: diff.removed.slice(0, 200), added: diff.added.slice(0, 200) }) : null,
+        diff ? JSON.stringify({ removed: diff.removed.slice(0, 200), added: diff.added.slice(0, 200), ...(diff.clock ? { clock: diff.clock } : {}) }) : null,
         event.kind, read.failure, read.bodyChars],
     );
     reports.push({ page, event: event.kind, diff, httpStatus: read.status, tooBig: read.tooBig, textHash: hash });
