@@ -24,6 +24,11 @@
 -- Новые точки — из самой базы: место, к которому маршрут привязан, или начало
 -- собственной линии. Две связи «точка пути» сняты: место в 189 и 23 км от линии.
 --
+-- Место «Термальные источники Налычева» сведено с главным, «Налычевские
+-- термальные источники»: это одно имя, а его точка (660) — «Налычевская долина»
+-- на глаз, 12,8 км от источников; шапка 1249 уже называла её заглушкой. Старый
+-- адрес ведёт на главное место, имя остаётся его псевдонимом.
+--
 -- Идемпотентна: линия узнаётся по крайним точкам, точка — по прежнему значению;
 -- исправленное человеком не трогается.
 
@@ -119,6 +124,42 @@ DELETE FROM route_waypoints rw
    AND ((kr.slug = 'verhne-paratunskie-termalnye-istochniki-marshrut' AND rw.place_id::text = 'a1790195-607a-4c75-b12b-f11bdabc6ef0')
      OR (kr.slug = 'visitkamchatka-calm-waterfall' AND rw.place_id::text = 'acb8f5d3-9b44-48ec-9a81-1c8c71e451b9'));
 
+-- Тёзка с точкой-заглушкой -> главное место: порядок тот же, что в /api/admin/places/merge.
+CREATE TEMP TABLE _twin_1637 ON COMMIT DROP AS
+SELECT t.id::text AS twin_id, k.id::text AS keep_id, t.name AS twin_name
+  FROM places t
+  JOIN places k ON k.id::text = 'c7c9f572-5e78-4d4f-a9ee-d0182eb313d6'
+               AND k.is_visible AND k.merged_into_id IS NULL
+ WHERE t.id::text = '4d46f8c3-c8c6-442e-8f73-02e683fd5f15'
+   AND t.merged_into_id IS NULL
+   AND t.lat::numeric = 53.6167 AND t.lng::numeric = 158.8333;
+
+UPDATE route_waypoints rw
+   SET place_id = 'c7c9f572-5e78-4d4f-a9ee-d0182eb313d6'
+  FROM _twin_1637 t
+ WHERE rw.place_id::text = t.twin_id::text
+   AND NOT EXISTS (SELECT 1 FROM route_waypoints x WHERE x.route_id::text = rw.route_id::text AND x.place_id::text = t.keep_id::text);
+DELETE FROM route_waypoints rw USING _twin_1637 t WHERE rw.place_id::text = t.twin_id::text;
+
+UPDATE operator_tours ot SET main_place_id = t.keep_id, updated_at = NOW()
+  FROM _twin_1637 t WHERE ot.main_place_id::text = t.twin_id::text;
+INSERT INTO operator_tour_places (tour_id, place_id, reason)
+SELECT tp.tour_id, t.keep_id, tp.reason FROM operator_tour_places tp JOIN _twin_1637 t ON tp.place_id::text = t.twin_id::text
+ON CONFLICT (tour_id, place_id) DO NOTHING;
+DELETE FROM operator_tour_places tp USING _twin_1637 t WHERE tp.place_id::text = t.twin_id::text;
+
+INSERT INTO place_aliases (place_id, alias, source_name)
+SELECT t.keep_id, pa.alias, pa.source_name FROM place_aliases pa JOIN _twin_1637 t ON pa.place_id::text = t.twin_id::text
+UNION ALL
+SELECT t.keep_id, t.twin_name, 'merge-1637' FROM _twin_1637 t
+ON CONFLICT DO NOTHING;
+DELETE FROM place_aliases pa USING _twin_1637 t WHERE pa.place_id::text = t.twin_id::text;
+
+UPDATE places p
+   SET is_visible = FALSE, merged_into_id = 'c7c9f572-5e78-4d4f-a9ee-d0182eb313d6', merged_at = NOW(), updated_at = NOW()
+  FROM _twin_1637 t
+ WHERE p.id::text = t.twin_id::text;
+
 -- Исход называется вслух.
 DO $$
 DECLARE
@@ -140,6 +181,9 @@ BEGIN
         AND abs(kr.lat::numeric - p.lat) < 0.0001 AND abs(kr.lng::numeric - p.lng) < 0.0001);
   IF v_left IS NOT NULL THEN
     RAISE WARNING '[1637] точка не поставлена (нет записи или точка уже другая): %', v_left;
+  END IF;
+  IF EXISTS (SELECT 1 FROM places WHERE id::text = '4d46f8c3-c8c6-442e-8f73-02e683fd5f15' AND merged_into_id IS NULL) THEN
+    RAISE WARNING '[1637] место «Термальные источники Налычева» не сведено: главного места нет или точка уже другая';
   END IF;
 END $$;
 

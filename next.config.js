@@ -381,8 +381,9 @@ const nextConfig = {
       { source: '/emergency.html',      destination: '/emergency',                       permanent: true },
       { source: '/fishingkam',          destination: '/operators/kamchatskaya-rybalka',  permanent: true },
       // Опечатка в имени места: «Нальчева» вместо «Налычева» (#3487, миграция
-      // 1459 сменила имя и адрес по имени). Старый адрес уже в индексе.
-      { source: '/places/termalnye-istochniki-nalcheva', destination: '/places/termalnye-istochniki-nalycheva', permanent: true },
+      // 1459 сменила имя и адрес по имени). Старый адрес уже в индексе. Само место
+      // сведено с главным (1637), поэтому ведём сразу туда.
+      { source: '/places/termalnye-istochniki-nalcheva', destination: '/places/nalychevskie-termalnye-istochniki', permanent: true },
       // Места с адресом /places/paratunka нет и не было (есть маршрут /routes/paratunka),
       // а адрес в выдаче Google отдавал 404 (#3566 п.4). Термальная зона Паратунки —
       // место «Паратунская зона отдыха».
