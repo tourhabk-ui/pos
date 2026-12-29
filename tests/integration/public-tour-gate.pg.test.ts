@@ -2040,7 +2040,7 @@ withPg('витрина туров: снятый тур не в плане и н�
       await add('h/rejected', 'rejected');
       await add('h/unmatched', 'unmatched');
       await add('h/nobody', 'approved', { reviewer: null });
-      await add('h/book', 'approved', { source: 'komarov-1912' });
+      await add('h/book', 'approved', { source: 'ditmar-1901' });
       expect(await history()).toEqual({ state: 'empty' });
 
       await add('h/ok', 'approved', { year: 1990 });
@@ -2085,6 +2085,42 @@ withPg('витрина туров: снятый тур не в плане и н�
         expect(new Map(rows.map((r) => [key(r.place_id, r.locator), [r.original_text, r.observed_year, r.old_names]])))
           .toEqual(new Map(file.passages.map((x) => [key(x.placeId, x.locator), [x.quote, x.observedYear, x.oldNames]])));
         expect(rows.every((r) => r.status === 'pending' && r.published_year === 1755)).toBe(true);
+
+        // 1629: слово владельца 29.12 «одобрить». Учётка — по журналу 1530; её нет или
+        // она не администратор — не одобрено ничего; решённое человеком не трогается.
+        const m1629 = readFileSync(join(process.cwd(), 'migrations', '1629_approve_krasheninnikov_passages.sql'), 'utf8');
+        const statuses = async () => (await pool.query<{ status: string; n: number; by: string | null }>(
+          `SELECT status, COUNT(*)::int AS n, MIN(reviewed_by::text) AS by FROM place_history_attestations
+            WHERE source_key = 'krasheninnikov-1755' GROUP BY status ORDER BY status`)).rows;
+        const owner = (await pool.query<{ id: string }>(
+          `INSERT INTO users (email, name, role, password_hash) VALUES ('history-owner@example.invalid', 'Проба', 'admin', 'x') RETURNING id::text`)).rows[0]!.id;
+        const total = file.passages.length;
+        try {
+          await pool.query(m1629);
+          expect(await statuses(), 'записи 1530 в журнале нет').toEqual([{ status: 'pending', n: total, by: null }]);
+          await pool.query(`INSERT INTO audit_log (entity_type, entity_id, action, data, created_at)
+                            VALUES ('user', $1::uuid, 'role_change', '{"role":"admin","changedBy":"migration 1530"}'::jsonb, NOW())`, [owner]);
+          await pool.query(`UPDATE users SET role = 'tourist' WHERE id::text = $1`, [owner]);
+          await pool.query(m1629);
+          expect(await statuses(), 'уже не администратор').toEqual([{ status: 'pending', n: total, by: null }]);
+          // Переключился в кабинет туриста, администратор — в списке своих ролей: это он же.
+          await pool.query(`UPDATE users SET preferences = '{"roles":["admin","tourist"]}'::jsonb WHERE id::text = $1`, [owner]);
+          const [one, weak] = (await pool.query<{ id: string }>(`SELECT id::text FROM place_history_attestations WHERE source_key = 'krasheninnikov-1755' ORDER BY id LIMIT 2`)).rows;
+          await pool.query(`UPDATE place_history_attestations SET status = 'rejected', reject_reason = 'проба' WHERE id = $1`, [one!.id]);
+          await pool.query(`UPDATE place_history_attestations SET match_signals = '[{"kind":"name","detail":"а"},{"kind":"name","detail":"б"}]' WHERE id = $1`, [weak!.id]);
+          await pool.query(m1629);
+          await pool.query(m1629); // повтор ничего не меняет и в журнал не пишет
+          expect(await statuses()).toEqual([
+            { status: 'approved', n: total - 2, by: owner }, { status: 'pending', n: 1, by: null }, { status: 'rejected', n: 1, by: null }]);
+          const log = (await pool.query<{ ids: number[]; reason: string }>(
+            `SELECT data->'ids' AS ids, data->>'reason' AS reason FROM audit_log WHERE action = 'history_passages_approved' AND entity_id::text = $1`, [owner])).rows;
+          expect(log.map((l) => [l.ids.length, l.reason])).toEqual([[total - 2, 'слово владельца 29.12 «одобрить»']]);
+        } finally {
+          await pool.query(`DELETE FROM audit_log WHERE entity_id::text = $1`, [owner]);
+          await pool.query(`DELETE FROM users WHERE id::text = $1`, [owner]);
+          await pool.query(`UPDATE place_history_attestations SET status = 'pending', reject_reason = NULL, reviewed_by = NULL, reviewed_at = NULL
+                             WHERE source_key = 'krasheninnikov-1755'`);
+        }
 
         // Ждёт проверки или одобрено без проверяющего — имя не находит ничего.
         expect(await find('Колкокро')).toEqual([]);

@@ -68,7 +68,7 @@ describe('реестр источников (#4779)', () => {
 
 describe('отбор выписок', () => {
   it('источник с непроверенным правом и незаписанный источник наружу не идут', () => {
-    expect(historyItems(exact.placeId, [book({ source_key: 'komarov-1912' }), book({ source_key: 'neizvestno' })])).toEqual([]);
+    expect(historyItems(exact.placeId, [book({ source_key: 'ditmar-1901' }), book({ source_key: 'brockhaus-efron' }), book({ source_key: 'neizvestno' })])).toEqual([]);
   });
 
   it('запись, из которой не собралась строка, не показывается', () => {

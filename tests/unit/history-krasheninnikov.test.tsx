@@ -67,10 +67,10 @@ describe('отрывки книги', () => {
     }
   });
 
-  it('право на книгу проверено, адрес текста записан; прочие книги — нет', () => {
+  it('право на книгу проверено, адрес текста записан; книги с непрочитанными условиями и словарь — нет', () => {
     expect(sourceAllowsApproval(KEY)).toBe(true);
     expect(historySource(KEY)!.scans).toContain(FILE.url);
-    for (const k of ['steller-1774', 'ditmar-1901', 'komarov-1912', 'brockhaus-efron']) expect(sourceAllowsApproval(k), k).toBe(false);
+    for (const k of ['steller-1774', 'ditmar-1901', 'cook-king-1784', 'laperouse-1797', 'brockhaus-efron']) expect(sourceAllowsApproval(k), k).toBe(false);
   });
 });
 

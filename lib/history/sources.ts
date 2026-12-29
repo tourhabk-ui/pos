@@ -7,10 +7,11 @@
  *
  * Право проверяется по двум вещам сразу: текст в общественном достоянии (годы
  * смерти автора И переводчика — ГК РФ, ст. 1281–1282) и условия того, кто
- * выложил скан. Оба проверены у одной книги — Крашенинникова (29.12.2026). У
- * остальных второго нет: ни один скан не открыт, условия библиотек не
- * прочитаны, поэтому `not_checked`, и одобрить выписку из них нельзя, пока
- * условия не прочтут и адрес не впишут в `scans`.
+ * выложил текст или скан. Оба проверены у двух книг — Крашенинникова и Комарова
+ * (Викитека, 29.12.2026). У словаря Брокгауза право своё у каждой статьи —
+ * `limited`. У остальных условия того, кто выложил, не прочитаны: сайты библиотек
+ * из среды разработки закрыты. Где копия лежит, названо в `rightsBasis`; одобрить
+ * выписку нельзя, пока условия не прочтут и адрес не впишут в `scans`.
  */
 
 export type SourceRights = 'ok' | 'limited' | 'not_checked';
@@ -48,7 +49,12 @@ export interface HistorySource {
 export const KRASHENINNIKOV_TEXT_URL =
   'https://ru.wikisource.org/wiki/%D0%9E%D0%BF%D0%B8%D1%81%D0%B0%D0%BD%D0%B8%D0%B5_%D0%B7%D0%B5%D0%BC%D0%BB%D0%B8_%D0%9A%D0%B0%D0%BC%D1%87%D0%B0%D1%82%D0%BA%D0%B8._%D0%A2%D0%BE%D0%BC_%D0%BF%D0%B5%D1%80%D0%B2%D1%8B%D0%B9_(%D0%9A%D1%80%D0%B0%D1%88%D0%B5%D0%BD%D0%B8%D0%BD%D0%BD%D0%B8%D0%BA%D0%BE%D0%B2)';
 
-const NO_SCAN = 'Не проверено: ни один скан не открыт, условия библиотеки не прочитаны.';
+/** Текст книги Комарова в Викитеке. */
+export const KOMAROV_TEXT_URL =
+  'https://ru.wikisource.org/wiki/%D0%9F%D1%83%D1%82%D0%B5%D1%88%D0%B5%D1%81%D1%82%D0%B2%D0%B8%D0%B5_%D0%BF%D0%BE_%D0%9A%D0%B0%D0%BC%D1%87%D0%B0%D1%82%D0%BA%D0%B5_%D0%B2_1908-1909_%D0%B3%D0%B3._(%D0%9A%D0%BE%D0%BC%D0%B0%D1%80%D0%BE%D0%B2)';
+
+/** Копия найдена поиском 29.12.2026, но не открыта: где лежит — известно, на каких условиях — нет. */
+const notOpened = (where: string) => `Не проверено: копия найдена (${where}), но не открыта, условия не прочитаны.`;
 
 export const HISTORY_SOURCES: Readonly<Record<string, HistorySource>> = {
   'gvp-votw': {
@@ -108,7 +114,7 @@ export const HISTORY_SOURCES: Readonly<Record<string, HistorySource>> = {
     rights: 'not_checked',
     rightsBasis:
       'Немецкий текст 1774 года — общественное достояние (автор умер в 1746). Русский перевод 1999 года '
-      + `охраняется: брать только с немецкого, своим переводом. ${NO_SCAN}`,
+      + `охраняется: брать только с немецкого, своим переводом. ${notOpened('Польская цифровая библиотека RCIN, запись 214234')}`,
     citation: 'Steller G. W. Beschreibung von dem Lande Kamtschatka. Frankfurt; Leipzig, 1774.',
     homeUrl: null,
     scans: [],
@@ -124,7 +130,10 @@ export const HISTORY_SOURCES: Readonly<Record<string, HistorySource>> = {
     authorDied: 1892,
     translatorDied: null,
     rights: 'not_checked',
-    rightsBasis: `Автор умер в 1892. Переводчик русского издания 1901 года и год его смерти не установлены. ${NO_SCAN}`,
+    rightsBasis:
+      'Автор умер в 1892. Перевод 1901 года делали четверо: С. М. Герценштейн, П. П. Шалфеев, А. М. Никольский, '
+      + 'И. Д. Кузнецов (каталоги НЭБ и Президентской библиотеки, найдены поиском 29.12.2026). Годы смерти не '
+      + `у всех установлены, поэтому срок охраны перевода неизвестен. ${notOpened('rusneb.ru, prlib.ru')}`,
     citation: 'Дитмар К. Поездки и пребывание в Камчатке в 1851–1855 гг. СПб., 1901.',
     homeUrl: null,
     scans: [],
@@ -139,11 +148,15 @@ export const HISTORY_SOURCES: Readonly<Record<string, HistorySource>> = {
     observedYears: [1908, 1909],
     authorDied: 1945,
     translatorDied: 'none',
-    rights: 'not_checked',
-    rightsBasis: `Автор умер в 1945 — общественное достояние с 2016 года. ${NO_SCAN}`,
+    rights: 'ok',
+    rightsBasis:
+      'Автор умер в 1945 — общественное достояние с 2016 года (ГК РФ, ст. 1281). Условия прочитаны 29.12.2026: '
+      + 'страница книги в Викитеке — «это произведение перешло в общественное достояние в России». Годом издания '
+      + 'Викитека называет 1911, каталог Президентской библиотеки — 1912; здесь год каталога. Со сканом текст не сверен.',
     citation: 'Комаров В. Л. Путешествие по Камчатке в 1908–1909 гг. М., 1912.',
-    homeUrl: null,
-    scans: [],
+    homeUrl: KOMAROV_TEXT_URL,
+    edition: 'текст Викитеки',
+    scans: [KOMAROV_TEXT_URL],
   },
   'cook-king-1784': {
     key: 'cook-king-1784',
@@ -156,7 +169,7 @@ export const HISTORY_SOURCES: Readonly<Record<string, HistorySource>> = {
     authorDied: 1784,
     translatorDied: 'none',
     rights: 'not_checked',
-    rightsBasis: `Авторы умерли в 1779 и 1784 — общественное достояние. ${NO_SCAN}`,
+    rightsBasis: `Авторы умерли в 1779 и 1784 — общественное достояние. ${notOpened('archive.org, voyagetopacifico03cook; library.si.edu, voyagepacificoc3cook')}`,
     citation: 'Cook J., King J. A Voyage to the Pacific Ocean. London, 1784.',
     homeUrl: null,
     scans: [],
@@ -173,7 +186,7 @@ export const HISTORY_SOURCES: Readonly<Record<string, HistorySource>> = {
     translatorDied: 'none',
     rights: 'not_checked',
     rightsBasis:
-      `Экспедиция пропала в 1788, текст издан в 1797 — общественное достояние. Русские переводы не проверялись. ${NO_SCAN}`,
+      `Экспедиция пропала в 1788, текст издан в 1797 — общественное достояние. Русские переводы не проверялись. Немецкая цифровая библиотека ограничивает свою копию некоммерческим использованием. ${notOpened('gallica.bnf.fr, bpt6k1098831')}`,
     citation: 'Voyage de La Pérouse autour du monde. Paris, 1797.',
     homeUrl: null,
     scans: [],
@@ -188,9 +201,11 @@ export const HISTORY_SOURCES: Readonly<Record<string, HistorySource>> = {
     observedYears: null,
     authorDied: null,
     translatorDied: 'none',
-    rights: 'not_checked',
+    rights: 'limited',
     rightsBasis:
-      `Издан в 1890–1907 годах; у каждой статьи свой автор, год его смерти устанавливается по статье. ${NO_SCAN}`,
+      'Издан в 1890–1907 годах; право своё у каждой статьи — по году смерти её автора. Прочитано 29.12.2026: статья '
+      + '«Камчатка, полуостров» (т. XIV, 1895) в Викитеке подписана А. М. Никольским, отдельной пометки о праве на '
+      + 'странице нет. Выписка из словаря не одобряется, пока статья не записана отдельным источником.',
     citation: 'Энциклопедический словарь Брокгауза и Ефрона. СПб., 1890–1907.',
     homeUrl: null,
     scans: [],
