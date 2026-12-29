@@ -965,7 +965,7 @@ export function ownerMessages(reports: PageReport[]): string[] {
   }
   for (const group of clockGroups(loud)) {
     const { page, diff } = group[0];
-    const named = group.slice(0, SHOW_PAGES).map((r) => escapeHtml(what(r.page))).join(', ');
+    const named = group.slice(0, SHOW_PAGES).map((r) => escapeLine(what(r.page))).join(', ');
     const more = group.length > SHOW_PAGES ? ` и ещё ${group.length - SHOW_PAGES}` : '';
     blocks.push(`<b>${escapeLine(page.partnerName)}</b>${page.managedByUs ? ' (сайт ведём мы)' : ''} — ${clockWords(diff!.clock!.hours)}. `
       + `Это не новое расписание, даты и время в карточках по нему не правьте. Страниц: ${group.length} — ${named}${more}`);
