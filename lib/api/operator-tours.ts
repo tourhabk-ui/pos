@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { PHOTO_ADDRESS_TEXT, openablePhotoAddress, photoAddressHasForeignScheme } from '@/lib/tours/photo-address';
 import { SCHEDULE_KINDS } from '@/lib/tours/schedule-kind';
 import { query, transaction } from '@/lib/database';
-import { assertLiveMainPlace } from '@/lib/tours/main-place';
+import { assertLiveMainPlace, assertLiveRoute } from '@/lib/tours/main-place';
 import { assertTourQuota } from '@/lib/operators/cabinet-quotas';
 import { getColumnTypes, valueForColumn } from '@/lib/db/column-types';
 import { publicTourSql } from '@/lib/tours/public-visibility';
@@ -402,6 +402,8 @@ export async function createTour(
   return transaction(async (client) => {
     await assertTourQuota(client, operatorId);
     if (mainPlace !== null) await assertLiveMainPlace(client, mainPlace);
+    // Маршрут — тем же правилом: при одобрении он уже равен записанному и второй раз не проверяется.
+    if (input.route_id) await assertLiveRoute(client, input.route_id);
     return insert((sql, params) => client.query(sql, params));
   });
 }
