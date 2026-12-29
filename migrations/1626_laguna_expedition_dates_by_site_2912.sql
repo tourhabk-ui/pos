@@ -37,7 +37,8 @@
 --
 -- ── Слово компании сильнее ────────────────────────────────────────────────
 -- Открывается только дата, закрытая Ведаром (`closed_by = 'platform'`); сезон
--- меняется, только если стоит прежний и правка сезона не ждёт проверки;
+-- меняется, только если стоит прежний и правка сезона не ждёт проверки, и
+-- апрельские даты добавляются только вместе с ним;
 -- закрывается только дата, которую компания не трогала и на которую нет ни
 -- брони, ни удержания мест (условие 1421). Число мест на открытых датах —
 -- вместимость тура, его назвал Ведар: метка 1543 ставится.
@@ -54,6 +55,9 @@ INSERT INTO _lag2912_open VALUES
 
 CREATE TEMP TABLE _lag2912_season (slug text PRIMARY KEY) ON COMMIT DROP;
 INSERT INTO _lag2912_season VALUES ('lagexp-mys-mayachnyj'), ('lagexp-dva-vulkana-avachinskij-pereval');
+
+-- Туры, сезон которых продлила эта миграция: апрельские даты — только им.
+CREATE TEMP TABLE _lag2912_extended (id bigint PRIMARY KEY, seats int) ON COMMIT DROP;
 
 CREATE TEMP TABLE _lag2912_jan1 (slug text PRIMARY KEY) ON COMMIT DROP;
 INSERT INTO _lag2912_jan1 VALUES
@@ -89,6 +93,7 @@ BEGIN
   GET DIAGNOSTICS v_opened = ROW_COUNT;
 
   -- 2. Сезон до 30.04 и даты к нему.
+  WITH ext AS (
   UPDATE operator_tours t
      SET season_end = DATE '2027-04-30', updated_at = NOW()
     FROM partners p, _lag2912_season s
@@ -98,18 +103,17 @@ BEGIN
      AND NOT EXISTS (
        SELECT 1 FROM operator_tour_edits e
         WHERE e.tour_id::text = t.id::text AND e.moderation_status = 'pending'
-          AND (e.patch ? 'season_end' OR e.patch ? 'season_start'));
+          AND (e.patch ? 'season_end' OR e.patch ? 'season_start'))
+  RETURNING t.id, t.max_participants, COALESCE(t.is_published, FALSE) AND COALESCE(t.is_active, FALSE) AS live
+  )
+  INSERT INTO _lag2912_extended SELECT id, CASE WHEN live THEN max_participants END FROM ext;
   GET DIAGNOSTICS v_season = ROW_COUNT;
 
   INSERT INTO tour_availability (operator_tour_id, date, day_of_week, available_slots, slots_origin)
-  SELECT t.id, g::date, EXTRACT(DOW FROM g)::int, t.max_participants, 'platform_capacity'
-    FROM _lag2912_season s
-    JOIN operator_tours t ON t.slug = s.slug
-    JOIN partners p ON p.id::text = t.operator_id::text AND p.slug = 'laguna-expedition'
+  SELECT x.id, g::date, EXTRACT(DOW FROM g)::int, x.seats, 'platform_capacity'
+    FROM _lag2912_extended x
    CROSS JOIN generate_series(TIMESTAMP '2027-04-11', TIMESTAMP '2027-04-30', INTERVAL '1 day') AS g
-   WHERE t.deleted_at IS NULL
-     AND COALESCE(t.is_published, FALSE) AND COALESCE(t.is_active, FALSE)
-     AND t.season_end = DATE '2027-04-30' AND t.max_participants >= 1 AND g::date > v_today
+   WHERE x.seats >= 1 AND g::date > v_today
   ON CONFLICT (operator_tour_id, date) DO NOTHING;
   GET DIAGNOSTICS v_added = ROW_COUNT;
 

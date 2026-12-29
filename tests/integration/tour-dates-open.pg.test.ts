@@ -870,7 +870,7 @@ withPg('общая запись дат тура на настоящем PostgreS
     await pool.query(`UPDATE tour_availability SET booked_slots = 1 WHERE operator_tour_id = $1 AND date = '2027-01-01'`, [dawn!.id]);
     await pool.query(`UPDATE tour_availability SET created_at = NOW() - INTERVAL '1 day' WHERE operator_tour_id = $1 AND date = '2027-01-01'`, [lakes!.id]);
     await pool.query(`UPDATE operator_tours SET season_start = '2026-11-13', season_end = '2027-04-10' WHERE id = $1`, [snow.id]);
-    await pool.query(`UPDATE operator_tours SET season_start = '2026-11-13', season_end = '2027-04-05' WHERE id = $1`, [nart.id]);
+    await pool.query(`UPDATE operator_tours SET season_start = '2026-11-13', season_end = '2027-04-30' WHERE id = $1`, [nart.id]); // до 30.04 его поставила компания
 
     await pool.query(sql);
     const day = async (id: string, d: string) => (await pool.query<{ closed: boolean; by: string | null; reason: string | null; slots: number; origin: string | null }>(
@@ -887,7 +887,7 @@ withPg('общая запись дат тура на настоящем PostgreS
       expect(await day(canyon.id, '2027-03-30')).toMatchObject({ closed: true, by: 'platform' });   // тур не из списка
       // Снегоход: сезон и даты до 30.04; закрытое компанией — закрыто; чужой сезон не тронут.
       const season = async (id: string) => (await pool.query<{ e: string }>(`SELECT season_end::text AS e FROM operator_tours WHERE id = $1`, [id])).rows[0]!.e;
-      expect([await season(snow.id), await season(nart.id)]).toEqual(['2027-04-30', '2027-04-05']);
+      expect([await season(snow.id), await season(nart.id)]).toEqual(['2027-04-30', '2027-04-30']);
       expect(await day(snow.id, '2027-04-30')).toMatchObject({ closed: false, slots: snow.cap, origin: 'platform_capacity' });
       expect(await day(snow.id, '2027-04-15')).toMatchObject({ closed: true, slots: 3 });
       expect(await day(nart.id, '2027-04-30')).toBeUndefined();

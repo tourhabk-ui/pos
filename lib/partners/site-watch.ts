@@ -650,6 +650,9 @@ function departuresOf(text: string): { starts: Set<number>; lines: Set<string> }
     if (Number.isNaN(at)) continue;
     starts.add(at);
     for (const l of block) used.add(l);
+    // Заголовок месяца выезда: у выезда 1 января сдвиг назад рисует «Декабрь 2026».
+    const month = MONTH_NAMES[Number(day.slice(5, 7)) - 1]!;
+    used.add(`${month[0]!.toUpperCase()}${month.slice(1)} ${day.slice(0, 4)}`);
   }
   return { starts, lines: used };
 }

@@ -973,6 +973,13 @@ describe('сбились часы сайта (29.12, laguna-expedition.ru)', () 
     expect(meaningfulDiff(pageText(), pageText({ shift: -9 }), TODAY)?.clock?.hours).toBe(-9);
   });
 
+  it('сдвиг перешёл через месяц — новый заголовок месяца объяснён; заголовок без единого выезда — нет', () => {
+    const jan = (months: string, o: Parameters<typeof pageText>[0]) => pageText({ from: '2027-01-01T09:00', days: 31, ...o }).replace('Ближайшие даты', `Ближайшие даты\n${months}`);
+    expect(meaningfulDiff(jan('Январь 2027', {}), jan('Декабрь 2026\nЯнварь 2027', { shift: -12 }), TODAY))
+      .toEqual({ removed: [], added: [], clock: { hours: -12, departures: 31 } });
+    expect(meaningfulDiff(jan('Январь 2027', {}), jan('Декабрь 2026\nЯнварь 2027\nИюль 2027', { shift: -12 }), TODAY)?.added).toEqual(['Июль 2027']);
+  });
+
   it('вместе с часами сменились цена, снятый и новый выезд — они названы', () => {
     const d = meaningfulDiff(
       pageText({ extra: ['2027-03-01T14:00'] }),
