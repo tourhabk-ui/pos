@@ -11,6 +11,7 @@ import { kamchatkaDate, shiftDate } from '@/lib/analytics/kamchatka-day';
 import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
 import { GEAR_REQUEST_FORM_TOOL, toolParam } from '@/lib/webmcp/form-attrs';
 import { useWebMcpFormSync } from '@/hooks/use-webmcp-form-sync';
+import { photoSrc } from '@/lib/images/variant';
 
 interface GearItem {
   id: string;
@@ -235,7 +236,7 @@ export function GearBookingForm({ gear, onBookingComplete, onCancel }: GearBooki
             <div className="flex gap-4 mb-4">
               <div className="w-20 h-20 bg-[var(--bg-card)] rounded-lg flex-shrink-0">
                 {gear.imageUrl ? (
-                  <Image src={gear.imageUrl} alt={gear.name} fill className="object-cover rounded-lg" sizes="80px" />
+                  <Image src={photoSrc(gear.imageUrl, 320)} alt={gear.name} fill className="object-cover rounded-lg" sizes="80px" />
                 ) : (
                   <div className="w-full h-full flex items-center justify-center"><Backpack className="w-10 h-10 text-[var(--text-muted)]" /></div>
                 )}

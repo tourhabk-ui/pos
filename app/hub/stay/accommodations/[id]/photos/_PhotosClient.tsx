@@ -5,6 +5,7 @@ import { PHOTO_UPLOAD_HINT, PHOTO_TOO_LARGE, UPLOAD_PHOTO_MAX_MB, photoTooLarge 
 import Link from 'next/link';
 import Image from 'next/image';
 import { ArrowLeft, ImagePlus, Trash2, Image as ImageIcon } from 'lucide-react';
+import { photoSrc } from '@/lib/images/variant';
 
 /**
  * Фото объекта размещения: байты — существующий POST /api/upload
@@ -159,7 +160,7 @@ export default function PhotosClient({ accommodationId }: { accommodationId: str
             <div key={photo.id} className="relative group rounded-lg overflow-hidden border border-[var(--border)] bg-[var(--bg-hover)]">
               <div className="relative h-36 w-full">
                 <Image
-                  src={photo.url}
+                  src={photoSrc(photo.url, 640)}
                   alt={photo.alt ?? 'Фото объекта'}
                   fill
                   className="object-cover"

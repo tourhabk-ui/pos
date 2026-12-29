@@ -18,6 +18,7 @@ import { MEDIA_CACHE_CONTROL } from '@/lib/storage/media-cache';
 import { mp4VideoCodec, codecAdvice, HOW_TO_H264 } from '@/lib/media/mp4-codec';
 import { MAX_TOUR_CLIPS } from '@/lib/tours/clip-limit';
 import { PHOTO_UPLOAD_HINT, PHOTO_TOO_LARGE, photoTooLarge } from '@/lib/images/upload-limits';
+import { photoSrc } from '@/lib/images/variant';
 
 /** Сколько фото у тура — как у сервера (OWN_TOUR_PHOTOS_MAX). */
 export const PHOTOS_MAX = 20;
@@ -215,7 +216,7 @@ export function PhotosField({ idBase, photos, onChange, credits = {}, credit, on
           {photos.map((url, i) => (
             <li key={url} className="space-y-1" data-testid={`own-tour-photo-${i}`}>
               {/* eslint-disable-next-line @next/next/no-img-element -- превью загруженного, без оптимизатора (images.unoptimized) */}
-              <img src={url} alt={i === 0 ? 'Главное фото тура' : `Фото тура ${i + 1}`} className="aspect-[4/3] w-full rounded-lg object-cover" />
+              <img src={photoSrc(url, 640)} alt={i === 0 ? 'Главное фото тура' : `Фото тура ${i + 1}`} className="aspect-[4/3] w-full rounded-lg object-cover" />
               {onCaption ? (
                 // Подпись правится в любой момент, и после публикации (11.11).
                 <label className="block text-xs" htmlFor={`${idBase}-caption-${i}`}>

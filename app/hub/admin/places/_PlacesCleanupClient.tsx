@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Trash2, EyeOff, Eye, Search, AlertTriangle, ImageOff, RefreshCw } from 'lucide-react';
+import { photoSrc } from '@/lib/images/variant';
 
 interface PlaceItem {
   id: string;
@@ -179,7 +180,7 @@ export default function PlacesCleanupClient() {
               >
                 <input type="checkbox" checked={selected.has(it.id)} onChange={() => toggle(it.id)} className="flex-shrink-0" />
                 {it.photoUrl
-                  ? <img src={it.photoUrl} alt="" className="w-12 h-12 rounded object-cover flex-shrink-0" loading="lazy" />
+                  ? <img src={photoSrc(it.photoUrl, 320)} alt="" className="w-12 h-12 rounded object-cover flex-shrink-0" loading="lazy" />
                   : <div className="w-12 h-12 rounded bg-[var(--bg-hover)] flex items-center justify-center flex-shrink-0"><ImageOff className="w-5 h-5 text-[var(--text-muted)]" /></div>}
                 <div className="min-w-0 flex-1">
                   <Link href={`/places/${it.id}`} target="_blank" className="font-medium text-[var(--text-primary)] hover:text-[var(--accent)] line-clamp-2 text-sm">

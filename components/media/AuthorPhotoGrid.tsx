@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import type { FeedPhoto } from '@/lib/media/author-feed';
+import { photoSrc } from '@/lib/images/variant';
 
 /**
  * Сетка ленты автора: квадраты, с каждого — переход на место или маршрут.
@@ -15,7 +16,7 @@ export function AuthorPhotoGrid({ photos }: { photos: readonly FeedPhoto[] }) {
             <div className="relative aspect-square bg-[var(--bg-hover)]">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
-                src={p.url}
+                src={photoSrc(p.url, 640)}
                 alt={p.alt}
                 loading={i < 4 ? 'eager' : 'lazy'}
                 {...(i < 2 ? { fetchPriority: 'high' as const } : {})}

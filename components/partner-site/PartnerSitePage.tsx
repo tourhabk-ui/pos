@@ -30,6 +30,7 @@ import { tourPhotoPosition } from '@/lib/tours/photo-focus';
 import { OperatorGallery } from '@/components/operator/OperatorGallery';
 import { OperatorLegalInfo } from '@/components/operator/OperatorLegalInfo';
 import { OperatorLeadForm, PARTNER_SITE_LEAD_SOURCE } from '@/components/operators/OperatorLeadForm';
+import { photoSrc } from '@/lib/images/variant';
 
 const FEATURE_ICONS: Record<string, React.ElementType> = { Shield, Fish, Home, Calendar, Users, Star, MapPin, Phone };
 
@@ -90,7 +91,7 @@ export function PartnerSitePage({ data, host, vedarBase }: {
           <a href="#top" className="flex items-center gap-2 min-w-0">
             {profile.logo_image && (
               <span className="relative w-8 h-8 rounded-md overflow-hidden bg-black shrink-0">
-                <Image src={profile.logo_image} alt="" fill className="object-contain" sizes="32px" />
+                <Image src={photoSrc(profile.logo_image, 320)} alt="" fill className="object-contain" sizes="32px" />
               </span>
             )}
             <span className="font-playfair font-bold text-base truncate">{profile.name}</span>
@@ -122,7 +123,7 @@ export function PartnerSitePage({ data, host, vedarBase }: {
           <div className="relative h-[60vh] min-h-[360px] max-h-[640px] bg-[var(--bg-hover)]">
             {hero && (
               <Image
-                src={hero}
+                src={photoSrc(hero, 1280)}
                 alt={profile.name}
                 fill
                 priority
@@ -171,7 +172,7 @@ export function PartnerSitePage({ data, host, vedarBase }: {
                     <article key={t.id} className="ds-card overflow-hidden flex flex-col" aria-labelledby={`tour-${t.id}`}>
                       {img && (
                         <div className="relative h-44">
-                          <Image src={img} alt={t.title} fill className="object-cover" style={{ objectPosition: tourPhotoPosition(img) }} sizes="(max-width: 768px) 100vw, 33vw" />
+                          <Image src={photoSrc(img, 640)} alt={t.title} fill className="object-cover" style={{ objectPosition: tourPhotoPosition(img) }} sizes="(max-width: 768px) 100vw, 33vw" />
                         </div>
                       )}
                       <div className="p-5 flex flex-col gap-2 flex-1">

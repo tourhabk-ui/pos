@@ -211,7 +211,7 @@ describe('статья «Командорские острова»', () => {
     // H1 летописи объекта с парком — с хвостом (Сыщик 21.11, T4).
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Командорские острова: история и летопись');
     const img = screen.getByRole('img', { name: article.hero!.alt });
-    expect(img.getAttribute('src')).toContain('/api/images/s3/photos/komandorskie-ostrova/ostrov-mednyj.jpg');
+    expect(img.getAttribute('src')).toContain('/api/images/s3/photos/komandorskie-ostrova/ostrov-mednyj.'); // копия, не оригинал (30.12)
     const figure = img.closest('figure')!;
     expect(within(figure).getByRole('link', { name: 'SuricataJ' }).getAttribute('href')).toMatch(/^https:\/\/commons\.wikimedia\.org\/wiki\/File:/);
     const dates = screen.getByRole('region', { name: 'Главные даты' });

@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { Users, Target, Leaf, Mountain, Clock, Circle } from 'lucide-react';
 import type { RecommendedTour, RecommendationStrategy } from '@/lib/search';
 import { tourPath } from '@/lib/tours/tour-url';
+import { photoSrc } from '@/lib/images/variant';
 
 /** duration приходит из operator_tours.duration_hours — это ЧАСЫ, не дни. */
 function formatHours(h: number): string {
@@ -73,7 +74,7 @@ export default function RecommendationCard({ tour, onCardClick }: Recommendation
       <div className="relative h-44 overflow-hidden bg-[var(--bg-hover)]">
         {mainImage ? (
           <Image
-            src={mainImage}
+            src={photoSrc(mainImage, 640)}
             alt={`Фото тура: ${tour.title}`}
             fill
             sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"

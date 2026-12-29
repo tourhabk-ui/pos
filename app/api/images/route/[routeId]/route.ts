@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { pool } from '@/lib/db-pool';
 import { shownPhotoSql, NEVER_SERVED_MODELS } from '@/lib/images/origin';
 import { s3PublicUrl } from '@/lib/storage/s3';
+import { webpWidthOf } from '@/lib/images/photo-key';
+import { webpOfBytes, webpOfStored } from '@/lib/images/serve-s3-webp';
 import { imageTypeByPath, ourStoredUrl, serveStoredObject } from '@/lib/images/serve-stored';
 
 export const dynamic = 'force-dynamic';
@@ -41,6 +43,7 @@ interface Props { params: Promise<{ routeId: string }> }
  */
 const CACHE_LONG = 'public, max-age=31536000, immutable';
 const CACHE_UNTIL_THUMB = 'public, max-age=3600';
+// Просили копию, отдан оригинал — тоже ненадолго: копия получится в следующий раз (ревью #4846).
 
 /**
  * Снимок места — с нашего домена (11.11). До этого дня раздача отвечала 302
@@ -61,6 +64,8 @@ async function sendStored(req: Request, url: string, cache: string, source: stri
 export async function GET(req: NextRequest, { params }: Props) {
   const { routeId } = await params;
   const forCard = req.nextUrl.searchParams.get('size') === 'card';
+  // `?w=320|640|1280` — копия по ширине экрана (30.12); карточке без готовой копии — 640.
+  const width = webpWidthOf(req.nextUrl.searchParams.get('w')) ?? (forCard ? 640 : null);
 
   if (!/^[0-9a-f-]{36}$/.test(routeId)) {
     return new NextResponse('Not found', { status: 404 });
@@ -88,26 +93,34 @@ export async function GET(req: NextRequest, { params }: Props) {
       return await sendStored(req, row.thumb_url as string, CACHE_LONG, 's3-thumb');
     }
 
+    const storedUrl = (row?.s3_url as string | null | undefined)
+      || (typeof row?.s3_key === 'string' && row.s3_key ? s3PublicUrl(row.s3_key) : null);
+    const copy = width && storedUrl ? await webpOfStored(storedUrl, width) : null;
+    if (copy) return copy;
+    const originalCache = width ? CACHE_UNTIL_THUMB : CACHE_LONG;
+
     if (row?.s3_url) {
       // Снимок уже в объектном хранилище: база из пути уходит, байты идут
       // с нашего домена (11.11), чужой адрес источника — редиректом.
-      return await sendStored(req, row.s3_url as string, forCard ? CACHE_UNTIL_THUMB : CACHE_LONG, 's3');
+      return await sendStored(req, row.s3_url as string, originalCache, 's3');
     }
 
     // Ключ без адреса — снимок из миграций (13.10); без S3_BUCKET адреса нет,
     // и тогда остаются байты или 404, а не редирект в корень хранилища.
     const keyUrl = typeof row?.s3_key === 'string' && row.s3_key ? s3PublicUrl(row.s3_key) : null;
     if (keyUrl) {
-      return await sendStored(req, keyUrl, forCard ? CACHE_UNTIL_THUMB : CACHE_LONG, 's3-key');
+      return await sendStored(req, keyUrl, originalCache, 's3-key');
     }
 
     if (row?.image_data) {
+      const small = width ? await webpOfBytes(new Uint8Array(row.image_data as Buffer), width) : null;
+      if (small) return small;
       // Uint8Array, а не Buffer: с TS 5.9 Buffer<ArrayBufferLike> не проходит
       // в BodyInit. Копия байтов — честная цена за отсутствие каста.
       return new NextResponse(new Uint8Array(row.image_data as Buffer), {
         headers: {
           'Content-Type': row.mime_type as string,
-          'Cache-Control': 'public, max-age=31536000, immutable',
+          'Cache-Control': originalCache,
           'X-Source': 'stored',
         },
       });

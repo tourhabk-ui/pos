@@ -24,6 +24,7 @@ import Image from 'next/image';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronRight, X } from 'lucide-react';
 import { useModalDialog } from '@/hooks/use-modal-dialog';
+import { photoSrc } from '@/lib/images/variant';
 import { isImeKeyEvent } from '@/lib/ui/ime';
 import { PHOTO_LIGHTBOX_OPEN_CLASS } from '@/lib/ui/photo-lightbox-open';
 
@@ -143,8 +144,10 @@ export function PhotoLightbox({ images, alt, startIdx, onClose, captions, counte
         {/* Не больше своего размера (владелец 14.10: «на десктопе фото
             растягиваются»): `fill` вписывал снимок в экран целиком, и кадр
             1156 px на мониторе 1920 рисовался в 1,66 раза крупнее файла.
-            Теперь снимок меньше экрана — как есть, больше — вписан. */}
-        <Image src={images[idx]!} alt={`${alt} — фото ${idx + 1}`} width={0} height={0} sizes="100vw"
+            Теперь снимок меньше экрана — как есть, больше — вписан.
+            Копия 1280 px, а не оригинал (владелец 30.12: «фото все должны быть
+            адаптированы»): оригиналы бывали по 4,6 МБ. */}
+        <Image src={photoSrc(images[idx]!, 1280)} alt={`${alt} — фото ${idx + 1}`} width={0} height={0} sizes="100vw"
           className="w-auto h-auto max-w-full max-h-full object-contain" />
       </div>
       {caption && !thumbRow && (

@@ -9,6 +9,7 @@
 import { useState } from 'react';
 import { ExternalLink, MapPin, Route } from 'lucide-react';
 import type { DayPlaceCard as Card } from '@/lib/planner/day-place-cards';
+import { photoSrc } from '@/lib/images/variant';
 
 export const THUMB_PX = 64;
 
@@ -29,7 +30,7 @@ export function DayPlaceCard({ card }: { card: Card }) {
         <span className="shrink-0 flex flex-col items-center gap-0.5" style={{ width: THUMB_PX }}>
           {/* eslint-disable-next-line @next/next/no-img-element -- свой адрес /api/images, размер задан */}
           <img
-            src={photo.src}
+            src={photoSrc(photo.src, 640)}
             alt={card.title}
             width={THUMB_PX}
             height={THUMB_PX}

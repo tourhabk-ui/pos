@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { BookOpen, Mountain, Flame, Leaf, Users } from 'lucide-react';
 import { plural } from '@/lib/home/data-freshness';
 import type { CollectionCardData } from '@/lib/collections/list';
+import { photoSrc } from '@/lib/images/variant';
 
 type Collection = CollectionCardData;
 
@@ -27,7 +28,7 @@ function CollectionCard({ col }: { col: Collection }) {
       className="ds-card block group hover:shadow-lg transition-all duration-200"
     >
       {col.cover_image ? (
-        <img src={col.cover_image} alt={col.title} className="w-full h-48 object-cover rounded-t-lg" />
+        <img src={photoSrc(col.cover_image, 640)} alt={col.title} className="w-full h-48 object-cover rounded-t-lg" />
       ) : (
         <div className="w-full h-48 rounded-t-lg bg-[var(--bg-hover)] flex items-center justify-center">
           <BookOpen className="w-12 h-12 text-[var(--text-muted)]" />

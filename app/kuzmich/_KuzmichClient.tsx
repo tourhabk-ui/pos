@@ -35,6 +35,7 @@ import { askedOfflineCaption, waitingReply, waitingStrip, type AskedOffline } fr
 import { useKuzmichWaiting } from '@/hooks/use-kuzmich-waiting';
 import { readSavedRouteFacts } from '@/lib/offline/route-facts';
 import { bookingFormToken } from '@/lib/bookings/form-token-client';
+import { photoSrc } from '@/lib/images/variant';
 
 // ── Типы ──────────────────────────────────────────────────────────
 
@@ -191,7 +192,7 @@ export function BookingFormCard({
       {/* Фото тура */}
       {data.tourImage && (
         <div className="relative h-36 w-full bg-[var(--bg-hover)]">
-          <Image src={data.tourImage} alt={data.tourTitle} fill className="object-contain" />
+          <Image src={photoSrc(data.tourImage, 640)} alt={data.tourTitle} fill className="object-contain" />
           <div className="absolute inset-0 bg-gradient-to-t from-black/50 to-transparent" />
           <div className="absolute bottom-2 left-3 right-3">
             <p className="text-white text-sm font-semibold leading-tight line-clamp-2">{data.tourTitle}</p>
@@ -307,7 +308,7 @@ export function TourMiniCard({ tour }: { tour: TourCard }) {
       <Link href={tourPath(tour)} target="_blank" className="absolute inset-0 z-[1] rounded-xl" aria-label={tour.title} />
       {tour.tour_image ? (
         <div className="relative z-[2] pointer-events-none w-16 h-14 rounded-lg overflow-hidden shrink-0">
-          <Image src={tour.tour_image} alt={tour.title} fill className="object-contain" />
+          <Image src={photoSrc(tour.tour_image, 320)} alt={tour.title} fill className="object-contain" />
         </div>
       ) : (
         <div className="relative z-[2] pointer-events-none w-16 h-14 rounded-lg bg-[var(--accent)]/10 flex items-center justify-center shrink-0">

@@ -22,6 +22,7 @@ import ChannelLinkPanel from '@/components/admin/ChannelLinkPanel';
 import { PartnerMaterialsConsentPanel } from '@/components/admin/PartnerMaterialsConsentPanel';
 import { PARTNER_GROUP_LABELS } from '@/lib/partners/partner-groups';
 import type { PartnerGroup } from '@/lib/partners/partner-groups';
+import { photoSrc } from '@/lib/images/variant';
 
 interface EditFormData {
   name: string;
@@ -304,7 +305,7 @@ export default function PartnersManagement() {
         <div className="flex items-center">
           {partner.logo && (
             <div className="w-8 h-8 rounded mr-2.5 relative overflow-hidden bg-[var(--bg-hover)]">
-              <Image src={partner.logo.url} alt={partner.name} fill className="object-cover" sizes="32px" />
+              <Image src={photoSrc(partner.logo.url, 320)} alt={partner.name} fill className="object-cover" sizes="32px" />
             </div>
           )}
           <div>
@@ -583,7 +584,7 @@ export default function PartnersManagement() {
                   <div className="flex items-center gap-3">
                     <div className="w-16 h-16 rounded-lg border border-[var(--border)] bg-[var(--bg-hover)] overflow-hidden flex items-center justify-center flex-shrink-0">
                       {editForm.logoImage
-                        ? <img src={editForm.logoImage} alt="logo" className="w-full h-full object-contain p-1" />
+                        ? <img src={photoSrc(editForm.logoImage, 320)} alt="logo" className="w-full h-full object-contain p-1" />
                         : <ImageIcon className="w-6 h-6 text-[var(--text-muted)]" />
                       }
                     </div>
@@ -625,7 +626,7 @@ export default function PartnersManagement() {
                   />
                   {editForm.heroImage ? (
                     <div className="mb-2 rounded-lg overflow-hidden h-32 bg-[var(--bg-hover)] relative group">
-                      <img src={editForm.heroImage} alt="hero" className="w-full h-full object-cover" />
+                      <img src={photoSrc(editForm.heroImage, 640)} alt="hero" className="w-full h-full object-cover" />
                       <div className="absolute inset-0 bg-black/40 opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2">
                         <button
                           type="button"

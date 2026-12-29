@@ -452,7 +452,7 @@ describe('статья «Южно-Камчатский заказник»', () =
     // H1 летописи объекта с парком — с хвостом (Сыщик 21.11, T4).
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Южно-Камчатский заказник: история и летопись');
     const img = screen.getByRole('img', { name: article.hero!.alt });
-    expect(img.getAttribute('src')).toContain('/api/images/s3/photos/yuzhno-kamchatskij-zakaznik/vladelec-kurilskoe-ozero.jpg');
+    expect(img.getAttribute('src')).toContain('/api/images/s3/photos/yuzhno-kamchatskij-zakaznik/vladelec-kurilskoe-ozero.'); // копия, не оригинал (30.12)
     const figure = img.closest('figure')!;
     // Снимок партнёра «Край Вулканов» снят до его согласия (1265) — ни
     // подписи им, ни ссылки на него.

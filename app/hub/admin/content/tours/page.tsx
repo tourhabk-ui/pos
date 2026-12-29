@@ -11,6 +11,7 @@ import {
 import { readApiResponse } from '@/lib/http/api-response';
 import { activityIcon } from '@/lib/tours/activity-icons';
 import { locationTypeLabel, LOCATION_TYPES } from '@/lib/places/location-types';
+import { photoSrc } from '@/lib/images/variant';
 
 // ─────────────────────────────────────────────
 // Типы
@@ -442,7 +443,7 @@ function EditModal({ tour, onClose, onSave }: {
                   <div key={idx} className="relative group">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
-                      src={photo}
+                      src={photoSrc(photo, 640)}
                       alt={`Фото ${idx + 1}`}
                       className="w-full h-20 object-contain bg-[var(--bg-hover)] rounded border border-[var(--border)]"
                       onError={e => { (e.target as HTMLImageElement).style.opacity = '0.3'; }}

@@ -8,6 +8,7 @@ import { X, Navigation, Bookmark, Share2, Download, Sparkles, MapPin } from 'luc
 import { shareLink, shareOutcomeMessage } from '@/lib/share';
 import { hazardLabelLower } from '@/lib/safety/hazard-labels';
 import { buildKuzmichPlaceHref, formatPlaceSheetStatus } from '@/lib/map/v2-helpers';
+import { photoSrc } from '@/lib/images/variant';
 
 interface InitialData {
   id: string;
@@ -246,7 +247,7 @@ export function PlaceMapSheet({
             <div className="flex items-start gap-2.5 min-w-0 flex-1 max-lg:w-full">
               {detail?.photoUrl ? (
                 <div className="relative w-14 h-14 rounded-xl overflow-hidden shrink-0 bg-[var(--bg-hover)]">
-                  <Image src={detail.photoUrl} alt={initialData.title} fill className="object-cover" sizes="56px" />
+                  <Image src={photoSrc(detail.photoUrl, 320)} alt={initialData.title} fill className="object-cover" sizes="56px" />
                 </div>
               ) : (
                 <div className="w-11 h-11 rounded-xl shrink-0 bg-[var(--bg-secondary)] flex items-center justify-center">

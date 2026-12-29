@@ -14,6 +14,7 @@
 import Image from 'next/image';
 import { useState } from 'react';
 import { PhotoLightbox } from '@/components/shared/PhotoLightbox';
+import { photoSrc } from '@/lib/images/variant';
 import { tourPhotoPosition } from '@/lib/tours/photo-focus';
 
 const SHOWN = 6;
@@ -41,7 +42,7 @@ export function OperatorGallery({ images, name, captions, emptyAlt }: {
               aria-label={`Открыть фото ${i + 1} из ${images.length}`}
             >
               <Image
-                src={url}
+                src={photoSrc(url, 640)}
                 alt={emptyAlt?.[i] ? '' : `${name} ${i + 1}`}
                 fill
                 className="object-cover group-hover:scale-105 transition-transform duration-300"

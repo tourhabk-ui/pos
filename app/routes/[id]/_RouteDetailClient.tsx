@@ -1,5 +1,6 @@
 'use client';
 
+import { photoSrc } from '@/lib/images/variant';
 import type { RouteClosure } from '@/lib/routes/closures';
 import { ClosureNotice } from '@/components/routes/ClosureNotice';
 import { seasonLabel } from '@/lib/routes/season-label';
@@ -388,7 +389,7 @@ function OfferCard({ offer, activityType, onBook }: {
       <div className="relative w-full md:w-40 md:flex-shrink-0 h-48 md:h-auto overflow-hidden">
         {cardImage ? (
           <Image
-            src={cardImage}
+            src={photoSrc(cardImage, 640)}
             alt={offer.tourName}
             fill
             className="object-contain group-hover:scale-110 transition-transform duration-300"

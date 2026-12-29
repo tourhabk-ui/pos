@@ -6,6 +6,7 @@ import { platformAcceptsPayments } from '@/lib/payments/accepting';
 import { goToLeadLogin, takeLeadDraft } from '@/lib/leads/lead-draft';
 import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
 import { bookingFormToken } from '@/lib/bookings/form-token-client';
+import { photoSrc } from '@/lib/images/variant';
 
 interface TourItem {
   item_id: string;
@@ -64,7 +65,7 @@ function TourCard({ item, onView, onBook }: {
       {item.photo_url && (
         <div style={{ height: '200px', overflow: 'hidden', position: 'relative' }}>
           <img
-            src={item.photo_url}
+            src={photoSrc(item.photo_url, 640)}
             alt={item.title}
             style={{ width: '100%', height: '100%', objectFit: 'cover' }}
           />
