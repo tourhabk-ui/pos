@@ -187,8 +187,6 @@ export interface TextDiff {
   removed: string[];
   /** Появились. */
   added: string[];
-  /** Все выезды календаря сдвинулись на одно и то же число часов (29.12): их строк в `removed` и `added` нет. */
-  clock?: ClockShift;
 }
 
 /**
@@ -234,18 +232,7 @@ export function meaningfulDiff(prevText: string, nextText: string, today?: strin
   const [prevOwn, nextOwn] = ownTourText(prevText, nextText);
   const dates = opts.datesOnTourPages === true;
   const prev = comparable(prevOwn, banner, dates);
-  const next = comparable(nextOwn, banner, dates);
-  const shifted = today ? clockShiftOf(prev, next, today) : null;
-  if (shifted) {
-    // Строки календаря объясняет сдвиг; всё остальное — цена, условия — судится как всегда.
-    const d = withoutRollingShifts(withoutLines(diffLines(prev, next), shifted.calendarLines));
-    return {
-      removed: archiveFirst([...shifted.gone, ...d.removed]),
-      added: archiveFirst([...shifted.fresh, ...d.added]),
-      clock: shifted.clock,
-    };
-  }
-  let d = withoutRollingShifts(diffLines(prev, next));
+  let d = withoutRollingShifts(diffLines(prev, comparable(nextOwn, banner, dates)));
   if (today) d = withoutPassedDepartures(d, today, prev);
   if (d.removed.length === 0 && d.added.length === 0) return null;
   return { removed: archiveFirst(d.removed), added: archiveFirst(d.added) };
@@ -277,8 +264,7 @@ export function cutSnapshotDiff(prevCutText: string, nextText: string, today?: s
   const lastOfSnapshot = prevLines[prevLines.length - 1];
   const removed = d.removed.filter((l) => l !== lastOfSnapshot);
   const added = d.added.filter((l) => seen.has(l));
-  if (removed.length === 0 && added.length === 0 && !d.clock) return null;
-  return { removed, added, ...(d.clock ? { clock: d.clock } : {}) };
+  return removed.length === 0 && added.length === 0 ? null : { removed, added };
 }
 
 /**
@@ -595,144 +581,6 @@ function isCalendarLine(line: string): boolean {
     && PUNCT_ONLY.test(rest.replace(WEEKDAY_RE, '').replace(TIME_IN_LINE, ''));
 }
 
-/*
- * Сбились часы сайта (29.12, слово владельца «1» — «сообщать о таком сдвиге
- * одной строкой»). Отчёт того дня назвал 13 изменений у «Лагуны»: «было: в
- * 09:00 — стало: в 21:00», «было: 31 мая 2027» и просил поправить карточки.
- * Расписание не менялось: сайт стал показывать время по Гринвичу. Выезд 31 мая
- * в 09:00 по Камчатке — это 30 мая, 21:00 по Гринвичу: на 12 часов раньше, и
- * последний день календаря тоже «сдвинулся».
- *
- * Сдвиг узнаётся по самим выездам, а не по строкам: дата и время каждого
- * начала до и после. Почти все (CLOCK_MIN_SHARE) сдвинулись ровно на одно и то
- * же число часов — это часы, а не расписание. Чисел два: 12 — между Камчаткой
- * и Гринвичем, 9 — между Камчаткой и Москвой. Перенос всех выездов на час
- * или на три — обычная правка расписания, её видно как прежде.
- *
- * Не глушится ничего, кроме объяснённого: выезд, который сдвигом не
- * объясняется (появился, снят, сменил час), назван строкой «выезд …», а цена
- * и слова на странице сравниваются как всегда.
- */
-export interface ClockShift {
-  /** На сколько часов сдвинулось показанное время: −12 — сайт стал показывать время по Гринвичу. */
-  hours: -12 | -9 | 9 | 12;
-  /** Сколько выездов сдвинулось. */
-  departures: number;
-  /** Раньше или позже — по страницам не видно; знак у `hours` тогда ничего не значит. */
-  unsure?: true;
-}
-
-const CLOCK_SHIFTS = [-12, -9, 9, 12] as const;
-/** Меньше выездов — не узнать, часы это или перенос. */
-const CLOCK_MIN_DEPARTURES = 5;
-const CLOCK_MIN_SHARE = 0.9;
-const HOUR_MS = 3_600_000;
-const START_LABEL = /^начало(?![а-яё])/i;
-
-/** Начала выездов страницы (мс, показанное время как есть) и строки календаря, из которых они прочитаны. */
-function departuresOf(text: string): { starts: Set<number>; lines: Set<string> } {
-  const starts = new Set<number>();
-  const used = new Set<string>();
-  const lines = text.split('\n');
-  for (let i = 0; i < lines.length; i++) {
-    if (!START_LABEL.test(lines[i]) || /\d/.test(lines[i])) continue;
-    let day: string | null = null;
-    let time: string | null = null;
-    const block: string[] = [];
-    for (let j = i + 1; j < lines.length && j <= i + END_LOOKBACK; j++) {
-      const line = lines[j];
-      if (isEndLabel(line)) continue;
-      if (!isCalendarLine(line) || MONTH_HEADER.test(line)) break;
-      block.push(line);
-      day ??= datesOf(line).days[0] ?? null;
-      time ??= /(\d{1,2}:\d{2})/.exec(line)?.[1] ?? null;
-    }
-    if (day === null || time === null) continue;
-    const at = Date.parse(`${day}T${time.padStart(5, '0')}:00Z`);
-    if (Number.isNaN(at)) continue;
-    starts.add(at);
-    for (const l of block) used.add(l);
-    // Заголовок месяца выезда: у выезда 1 января сдвиг назад рисует «Декабрь 2026».
-    const month = MONTH_NAMES[Number(day.slice(5, 7)) - 1]!;
-    used.add(`${month[0]!.toUpperCase()}${month.slice(1)} ${day.slice(0, 4)}`);
-  }
-  return { starts, lines: used };
-}
-
-function departureLine(at: number): string {
-  const iso = new Date(at).toISOString();
-  return `выезд ${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)} в ${iso.slice(11, 16)}`;
-}
-
-interface FoundShift {
-  clock: ClockShift;
-  /** Сколько выездов сдвиг не объясняет: по этому числу выбирается направление. */
-  unexplained: number;
-  calendarLines: Set<string>;
-  gone: string[];
-  fresh: string[];
-}
-
-function clockShiftOf(prevText: string, nextText: string, today: string): FoundShift | null {
-  const prev = departuresOf(prevText);
-  const next = departuresOf(nextText);
-  // Ежедневный выезд «на 12 раньше» отличается от «на 12 позже» только краями
-  // календаря: берётся сдвиг, который оставляет меньше необъяснённого.
-  let best: FoundShift | null = null;
-  for (const hours of CLOCK_SHIFTS) {
-    const by = hours * HOUR_MS;
-    const moved = [...next.starts].filter((at) => !prev.starts.has(at) && prev.starts.has(at - by));
-    if (moved.length < CLOCK_MIN_DEPARTURES || moved.length < next.starts.size * CLOCK_MIN_SHARE) continue;
-    // Выезд сегодняшнего дня и раньше сайт снимает сам.
-    const gone = [...prev.starts].filter((at) =>
-      !next.starts.has(at + by) && new Date(at).toISOString().slice(0, 10) > today);
-    if (moved.length < (moved.length + gone.length) * CLOCK_MIN_SHARE) continue;
-    const fresh = [...next.starts].filter((at) => !prev.starts.has(at - by));
-    // Это время стоит на странице и до сдвига, и после: выезд мог остаться, мог
-    // уйти, а на его место встать соседний. По странице не узнать, поэтому
-    // отчёт говорит только то, что видно, и не называет его ни снятым, ни новым.
-    const inBoth = (at: number) => prev.starts.has(at) && next.starts.has(at);
-    const unclear = [...new Set([...gone, ...fresh])].filter(inBoth);
-    // О направлении сдвига такое время тоже не говорит: в счёт необъяснённого не идёт.
-    const unexplained = [...gone, ...fresh].filter((at) => !inBoth(at)).length;
-    if (best && best.unexplained <= unexplained) {
-      // «Раньше» и «позже» объясняют календарь одинаково: сторона не видна.
-      if (best.unexplained === unexplained && best.clock.hours === -hours) best.clock.unsure = true;
-      continue;
-    }
-    best = {
-      clock: { hours, departures: moved.length },
-      unexplained,
-      calendarLines: new Set([...prev.lines, ...next.lines]),
-      gone: gone.filter((at) => !inBoth(at)).map(departureLine),
-      fresh: [
-        ...fresh.filter((at) => !inBoth(at)).map(departureLine),
-        ...unclear.map((at) => `${departureLine(at)} — стоит на странице и до сдвига часов, и после: сверьте календарь`),
-      ],
-    };
-  }
-  return best;
-}
-
-function withoutLines(d: TextDiff, drop: Set<string>): TextDiff {
-  return { removed: d.removed.filter((l) => !drop.has(l)), added: d.added.filter((l) => !drop.has(l)) };
-}
-
-/** Изменились только часы: сверять с такой страницей в карточке нечего. */
-function onlyClock(r: PageReport): boolean {
-  return r.event === 'changed' && r.diff?.clock !== undefined && r.diff.removed.length === 0 && r.diff.added.length === 0;
-}
-
-/** Что случилось с часами — словами. Причина — предположение, и сказана как предположение. */
-function clockWords({ hours, unsure }: ClockShift): string {
-  const h = Math.abs(hours);
-  if (unsure) return `выезды сдвинулись ровно на ${h} часов; раньше или позже, по странице не видно. Похоже, на сайте сменился часовой пояс`;
-  const zone = h === 12 ? 'по Гринвичу' : 'по Москве';
-  return hours < 0
-    ? `выезды показаны ровно на ${h} часов раньше прежнего. Похоже, на сайте сбился часовой пояс: время стоит ${zone}, а не по Камчатке`
-    : `выезды показаны ровно на ${h} часов позже прежнего. Похоже, сайт вернулся на камчатское время`;
-}
-
 /**
  * Запрещает ли robots.txt наш путь. Группа нашего имени, иначе группа `*`;
  * побеждает самое длинное совпавшее правило, Allow — при равной длине.
@@ -865,17 +713,6 @@ function what(page: WatchedPage): string {
   return `туры ${page.tours.map((t) => `«${t}»`).join(', ')}`;
 }
 
-/** Страницы со сбившимися часами: группа на партнёра и сдвиг. */
-function clockGroups(loud: PageReport[]): PageReport[][] {
-  const groups = new Map<string, PageReport[]>();
-  for (const r of loud) {
-    if (r.event !== 'changed' || !r.diff?.clock) continue;
-    const key = `${r.page.partnerName}\u0000${r.diff.clock.hours}\u0000${r.diff.clock.unsure ?? false}`;
-    groups.set(key, [...(groups.get(key) ?? []), r]);
-  }
-  return [...groups.values()];
-}
-
 /** Больше сообщений за прогон не шлём: остаток назван числом. */
 const MAX_MESSAGES = 5;
 
@@ -983,15 +820,7 @@ export function ownerMessages(reports: PageReport[]): string[] {
       `страницы: ${named}${more}`,
     ].join('\n'));
   }
-  for (const group of clockGroups(loud)) {
-    const { page, diff } = group[0];
-    const named = group.slice(0, SHOW_PAGES).map((r) => escapeLine(what(r.page))).join(', ');
-    const more = group.length > SHOW_PAGES ? ` и ещё ${group.length - SHOW_PAGES}` : '';
-    blocks.push(`<b>${escapeLine(page.partnerName)}</b>${page.managedByUs ? ' (сайт ведём мы)' : ''} — ${clockWords(diff!.clock!)}. `
-      + `Это не новое расписание, даты и время в карточках по нему не правьте. Страниц: ${group.length} — ${named}${more}`);
-  }
   for (const r of loud) {
-    if (onlyClock(r)) continue;
     const head = `<b>${escapeLine(r.page.partnerName)}</b>${r.page.managedByUs ? ' (сайт ведём мы)' : ''} — ${escapeHtml(what(r.page))}`;
     const url = escapeHtml(shortUrl(r.page.url));
     if (r.event === 'gone') {
@@ -1011,14 +840,14 @@ export function ownerMessages(reports: PageReport[]): string[] {
       blocks.push(`${head}\n${url}\n${diffLinesOf(d).join('\n')}`);
     }
   }
-  const title = `<b>Сайты партнёров: ${blocks.length === 1 && site.length === 0 && loud.length === 1 ? 'изменилась 1 страница' : `изменений — ${blocks.length}`}</b>`;
+  const title = `<b>Сайты партнёров: ${blocks.length === 1 && site.length === 0 ? 'изменилась 1 страница' : `изменений — ${blocks.length}`}</b>`;
   // Направление сверки зависит от того, чей сайт: чужой поменялся — устарели
   // наши карточки; наш поменялся — сайт сверяется с карточками.
   // Страница больше потолка названа владельцу один раз, на второй день; дальше
   // она молчит и не сравнивается. Пока так — о ней напоминает каждое сообщение.
   const blind = reports.filter((r) => r.tooBig && r.event !== 'failing').map((r) => escapeHtml(shortUrl(r.page.url)));
   const tail = [
-    loud.some((r) => !r.page.managedByUs && !onlyClock(r)) ? 'Наши карточки этих туров могли устареть — сверьте и поправьте.' : null,
+    loud.some((r) => !r.page.managedByUs) ? 'Наши карточки этих туров могли устареть — сверьте и поправьте.' : null,
     loud.some((r) => r.page.managedByUs)
       ? 'Сайт с пометкой «ведём мы» правим мы сами: если правка не наша — проверьте, у кого есть доступ. Правда там — наши карточки, сайт сверяется с ними.'
       : null,
@@ -1153,21 +982,18 @@ export function partnerIssues(reports: PageReport[], today: string): PartnerIssu
   const out: PartnerIssue[] = [];
   for (const [key, group] of byPartner) {
     const loud = group.filter((r) => loudKinds.has(r.event));
-    // Часы сайта вернулись на место, и больше ничего: делать нечего.
-    if (loud.every((r) => onlyClock(r) && r.diff!.clock!.hours > 0)) continue;
+    if (loud.length === 0) continue;
     const partner = issueText(group[0].page.partnerName);
     const ours = group.some((r) => r.page.managedByUs);
     const shared = toursSharingOnePage(group);
     const sharedSet = new Set(shared);
-    const clock = clockGroups(loud);
-    // Сбились только часы — сверять в карточке нечего.
-    const tours = [...new Set(loud.filter((r) => !onlyClock(r)).flatMap((r) => r.page.tours))];
+    const tours = [...new Set(loud.flatMap((r) => r.page.tours))];
     // Туры, чья страница отдаёт общий список, сверить нельзя; остальные — можно.
     const sharedTours = new Set(shared.flatMap((r) => r.page.tours));
     const blind = tours.filter((t) => sharedTours.has(t));
     const checkable = tours.filter((t) => !sharedTours.has(t));
     // «Снова открылась» — не правка и не отказ: в пункт про главную не идёт.
-    const homeLoud = loud.some((r) => !onlyClock(r) && r.page.tours.length === 0 && r.event !== 'back');
+    const homeLoud = loud.some((r) => r.page.tours.length === 0 && r.event !== 'back');
     const parts: string[] = [
       partnerIssueMarker(key),
       `**Сайт партнёра «${partner}» — ${today}.** Наблюдение прочитало страниц: ${group.length}, событий: ${loud.length}.`,
@@ -1182,13 +1008,7 @@ export function partnerIssues(reports: PageReport[], today: string): PartnerIssu
         '',
       );
     }
-    for (const g of clock) {
-      parts.push(
-        `**Сбилось время (страниц: ${g.length}):** ${clockWords(g[0].diff!.clock!)}. Это не новое расписание: даты и время в карточках по нему не правятся.`,
-        ...g.map((r) => pageLine(r)), '',
-      );
-    }
-    const changed = loud.filter((r) => r.event === 'changed' && !onlyClock(r));
+    const changed = loud.filter((r) => r.event === 'changed');
     if (changed.length > 0) {
       parts.push('**Изменился текст:**', ...changed.map((r) => pageLine(r,
         ` (строк пропало: ${r.diff?.removed.length ?? 0}, появилось: ${r.diff?.added.length ?? 0})`
@@ -1221,8 +1041,6 @@ export function partnerIssues(reports: PageReport[], today: string): PartnerIssu
             : []),
           '- [ ] Тур пропал с сайта партнёра — снимать ли его с витрины, решает человек; карточки по сайту автоматически не правятся (§0).',
         ]),
-      ...(!ours && clock.some((g) => g[0].diff!.clock!.hours < 0 && !g[0].diff!.clock!.unsure) ? ['- [ ] Сказать партнёру, что на его сайте сбилось время выездов.'] : []),
-      ...(!ours && clock.some((g) => g[0].diff!.clock!.unsure) ? ['- [ ] Уточнить у партнёра, верно ли время выездов на его сайте.'] : []),
       ...(shared.length > 0 ? ['- [ ] Сказать партнёру, что страницы туров на его сайте показывают одну страницу.'] : []),
     );
     out.push({ key, partner, title: `Сайт партнёра «${partner}»: сверить карточки туров`, body: parts.join('\n') });
