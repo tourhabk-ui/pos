@@ -9,11 +9,15 @@
  *
  *  - Google: только окончательные данные (dataState final), предварительные дни
  *    не записываются. Пустая выгрузка дней, страниц или запросов не отправляется.
+ *    Строки страниц и запросов Google отдаёт не все («top ones»), поэтому они уходят
+ *    с признаком items_keep_missing: сайт не удаляет сохранённые строки, которых нет в ответе.
  *  - Яндекс: хвостовые нули дней, которые Вебмастер ещё не отдал, не пишутся
  *    (yandexDailyFromHistory). Страницы и запросы — каждая выгрузка со своим
  *    покрытием; упавшая не отправляется, неполная (упёрлась в предел строк)
  *    отправляется с признаком partial: сервер запишет строки, но не удалит
  *    пропавшие и не расширит покрытие.
+ *  - Большая выгрузка страниц или запросов уходит частями по целым дням (splitSearch):
+ *    сайт принимает не больше 60 000 строк за раз. Итоги по дням идут первыми.
  *  - Метрика: переходы из ИИ до вчерашнего дня по Камчатке. Ответ без массива
  *    data или обрезанный не отправляется. Корректный ответ без переходов из ИИ —
  *    настоящий ноль и отправляется.
@@ -50,6 +54,10 @@ const GSC_PAGE = 25_000;
 const GSC_MAX_ROWS = 250_000;
 const WM_PAGE = 500;
 const WM_MAX_ROWS = 60_000;
+/** Сколько строк страниц или запросов кладётся в один запрос к сайту. */
+const ITEMS_PER_POST = 20_000;
+/** Предел самого сайта (DailyInput): больше строк он в одном запросе не примет. */
+const SITE_MAX_ITEMS = 60_000;
 
 export type Env = Record<string, string | undefined>;
 export type SourceState = 'written' | 'dry' | 'skipped_no_key' | 'failed';
@@ -67,6 +75,7 @@ type SearchPayload = {
   queries?: DailyItem[];
   queries_coverage?: Coverage;
   queries_partial?: boolean;
+  items_keep_missing?: boolean;
 };
 
 export const shiftDay = (iso: string, n: number) => new Date(Date.parse(iso + 'T00:00:00Z') + n * 86_400_000).toISOString().slice(0, 10);
@@ -151,13 +160,16 @@ async function gscQuery(fetcher: Fetcher, token: string, dimensions: string[], f
     if (!body || typeof body !== 'object') throw new Error('некорректный ответ Search Console');
     // Без строк Google не присылает поле rows — это пустой ответ, а не ошибка.
     const page = Array.isArray(body.rows) ? (body.rows as GscRow[]) : [];
+    // Конец выгрузки — только пустой ответ: так велит документация Search Console,
+    // короткая страница концом не считается.
+    if (page.length === 0) return { rows, truncated: false };
     rows.push(...page);
-    if (page.length < GSC_PAGE) return { rows, truncated: false };
   }
   return { rows, truncated: true };
 }
 
-export async function buildGooglePayload(fetcher: Fetcher, token: string, today: string, notes: string[]): Promise<SearchPayload | null> {
+export async function buildGooglePayload(fetcher: Fetcher, token: string, today: string, notes: string[]): Promise<{ search: SearchPayload | null; partialFailure: boolean }> {
+  let partialFailure = false;
   const from = shiftDay(today, -480);
   const daysRaw = await gscQuery(fetcher, token, ['date'], from, today);
   const days: DailyDay[] = daysRaw.rows
@@ -165,8 +177,8 @@ export async function buildGooglePayload(fetcher: Fetcher, token: string, today:
     .map((x) => ({ day: x.keys![0] as string, impressions: int(x.impressions), clicks: int(x.clicks), avg_position: r2(x.position) }))
     .sort((a, b) => a.day.localeCompare(b.day));
   const coverage = span(days);
-  if (!coverage) { notes.push('выгрузка дней пустая — не отправляется'); return null; }
-  const search: SearchPayload = { engine: 'google', coverage, days };
+  if (!coverage) { notes.push('выгрузка дней пустая — не отправляется'); return { search: null, partialFailure }; }
+  const search: SearchPayload = { engine: 'google', coverage, days, items_keep_missing: true };
   for (const [dim, plural] of [['page', 'pages'], ['query', 'queries']] as const) {
     try {
       const got = await gscQuery(fetcher, token, ['date', dim], from, today);
@@ -179,11 +191,68 @@ export async function buildGooglePayload(fetcher: Fetcher, token: string, today:
       else { search.queries = items; search.queries_coverage = cov; if (got.truncated) search.queries_partial = true; }
       if (got.truncated) notes.push('выгрузка ' + plural + ' неполная, отправляется как partial');
     } catch (e) {
+      partialFailure = true;
       notes.push('выгрузка ' + plural + ' не удалась (' + (e instanceof Error ? e.message : String(e)) + '), её покрытие не меняется');
     }
   }
   notes.push('дни ' + days.length + ' (' + coverage.from + '–' + coverage.to + '), страницы ' + (search.pages?.length ?? 0) + ', запросы ' + (search.queries?.length ?? 0));
-  return search;
+  return { search, partialFailure };
+}
+
+type ItemsPart = { items: DailyItem[]; coverage: Coverage; partial: boolean };
+
+/**
+ * Режет строки на части по целым дням. Отрезки частей идут встык и вместе дают исходное
+ * покрытие: каждая часть заменяет строки только своих дней. День, который сам больше предела
+ * сайта, делится внутри дня, и его части неполные — целиком такой день не проверить.
+ */
+export function splitItems(items: DailyItem[], coverage: Coverage, perPost = ITEMS_PER_POST, siteMax = SITE_MAX_ITEMS): ItemsPart[] {
+  const byDay = new Map<string, DailyItem[]>();
+  for (const it of items) {
+    const list = byDay.get(it.day);
+    if (list) list.push(it); else byDay.set(it.day, [it]);
+  }
+  const parts: ItemsPart[] = [];
+  let from = coverage.from;
+  let buf: DailyItem[] = [];
+  let last = '';
+  const flush = () => {
+    if (buf.length === 0) return;
+    parts.push({ items: buf, coverage: { from, to: last }, partial: false });
+    from = shiftDay(last, 1);
+    buf = [];
+  };
+  for (const day of [...byDay.keys()].sort()) {
+    const rows = byDay.get(day)!;
+    if (buf.length + rows.length > perPost) flush();
+    if (rows.length > siteMax) {
+      for (let i = 0; i < rows.length; i += perPost) parts.push({ items: rows.slice(i, i + perPost), coverage: { from: day, to: day }, partial: true });
+      from = shiftDay(day, 1);
+      continue;
+    }
+    buf = buf.concat(rows);
+    last = day;
+  }
+  if (buf.length > 0) { last = coverage.to; flush(); }
+  return parts;
+}
+
+/** Одна выгрузка — один запрос к сайту, а большая — итоги по дням и следом части строк. */
+export function splitSearch(search: SearchPayload, perPost = ITEMS_PER_POST): SearchPayload[] {
+  const { pages, pages_coverage, pages_partial, queries, queries_coverage, queries_partial, ...base } = search;
+  if ((pages?.length ?? 0) <= perPost && (queries?.length ?? 0) <= perPost) return [search];
+  const out: SearchPayload[] = [base];
+  if (pages && pages_coverage) {
+    for (const p of splitItems(pages, pages_coverage, perPost)) {
+      out.push({ ...base, coverage: p.coverage, days: [], pages: p.items, pages_coverage: p.coverage, ...(pages_partial || p.partial ? { pages_partial: true } : {}) });
+    }
+  }
+  if (queries && queries_coverage) {
+    for (const p of splitItems(queries, queries_coverage, perPost)) {
+      out.push({ ...base, coverage: p.coverage, days: [], queries: p.items, queries_coverage: p.coverage, ...(queries_partial || p.partial ? { queries_partial: true } : {}) });
+    }
+  }
+  return out;
 }
 
 async function wm(fetcher: Fetcher, token: string, path: string, payload?: unknown): Promise<unknown> {
@@ -288,15 +357,22 @@ export async function runDailyAuto(opts: AutoOptions): Promise<AutoResult> {
     if (!res.ok) throw new Error('запись на сайт: HTTP ' + res.status + (body?.error ? ': ' + body.error : ''));
     return body?.data;
   };
-  const finish = async (source: SourceOutcome['source'], payload: unknown | null, notes: string[], failed: boolean) => {
-    if (payload === null) { outcomes.push({ source, state: failed ? 'failed' : 'skipped_no_key', text: notes.join('; ') }); return; }
+  const finish = async (source: SourceOutcome['source'], payloads: unknown[] | null, notes: string[], failed: boolean) => {
+    if (payloads === null) { outcomes.push({ source, state: failed ? 'failed' : 'skipped_no_key', text: notes.join('; ') }); return; }
     if (dry) { outcomes.push({ source, state: failed ? 'failed' : 'dry', text: notes.join('; ') + '; пробный запуск, не записано' }); return; }
     if (!secret) { outcomes.push({ source, state: 'failed', text: notes.join('; ') + '; нет CRON_SECRET — не записано' }); return; }
+    const saved: Record<string, number> = {};
+    let done = 0;
+    const parts = () => (payloads.length > 1 ? ' (частей ' + done + ' из ' + payloads.length + ')' : '');
     try {
-      const saved = await post(payload);
-      outcomes.push({ source, state: failed ? 'failed' : 'written', text: notes.join('; ') + '; записано ' + JSON.stringify(saved) });
+      for (const payload of payloads) {
+        for (const [k, v] of Object.entries((await post(payload)) ?? {})) if (typeof v === 'number') saved[k] = (saved[k] ?? 0) + v;
+        done += 1;
+      }
+      outcomes.push({ source, state: failed ? 'failed' : 'written', text: notes.join('; ') + '; записано ' + JSON.stringify(saved) + parts() });
     } catch (e) {
-      outcomes.push({ source, state: 'failed', text: notes.join('; ') + '; ' + (e instanceof Error ? e.message : String(e)) });
+      const before = done > 0 ? '; до сбоя записано ' + JSON.stringify(saved) + parts() : '';
+      outcomes.push({ source, state: 'failed', text: notes.join('; ') + before + '; ' + (e instanceof Error ? e.message : String(e)) });
     }
   };
 
@@ -308,9 +384,9 @@ export async function runDailyAuto(opts: AutoOptions): Promise<AutoResult> {
     } else {
       try {
         const token = await googleAccessToken(opts.env, opts.fetcher);
-        const search = await buildGooglePayload(opts.fetcher, token, opts.today, notes);
-        await finish('google', search ? { source: 'gsc-daily-auto', search } : null, notes, false);
-        if (!search) outcomes[outcomes.length - 1].state = 'failed';
+        const r = await buildGooglePayload(opts.fetcher, token, opts.today, notes);
+        await finish('google', r.search ? splitSearch(r.search).map((search) => ({ source: 'gsc-daily-auto', search })) : null, notes, r.partialFailure);
+        if (!r.search) outcomes[outcomes.length - 1].state = 'failed';
       } catch (e) {
         outcomes.push({ source: 'google', state: 'failed', text: 'не собран — ' + (e instanceof Error ? e.message : String(e)) + '; сохранённые данные не тронуты' });
       }
@@ -327,7 +403,7 @@ export async function runDailyAuto(opts: AutoOptions): Promise<AutoResult> {
       try {
         const r = await buildYandexPayload(opts.fetcher, tok.value, opts.today, notes);
         notes.unshift('токен ' + tok.name);
-        await finish('yandex', r.search ? { source: 'seo-geo-daily-auto', search: r.search } : null, notes, r.partialFailure);
+        await finish('yandex', r.search ? splitSearch(r.search).map((search) => ({ source: 'seo-geo-daily-auto', search })) : null, notes, r.partialFailure);
         if (!r.search) outcomes[outcomes.length - 1].state = 'failed';
       } catch (e) {
         outcomes.push({ source: 'yandex', state: 'failed', text: 'не собран — ' + (e instanceof Error ? e.message : String(e)) + '; сохранённые данные не тронуты' });
@@ -345,7 +421,7 @@ export async function runDailyAuto(opts: AutoOptions): Promise<AutoResult> {
       try {
         const a = await buildMetrikaPayload(opts.fetcher, tok.value, opts.today, notes);
         notes.unshift('токен ' + tok.name);
-        await finish('metrika', { source: 'metrika-auto', ai_referrals: a }, notes, false);
+        await finish('metrika', [{ source: 'metrika-auto', ai_referrals: a }], notes, false);
       } catch (e) {
         outcomes.push({ source: 'metrika', state: 'failed', text: 'не собрана — ' + (e instanceof Error ? e.message : String(e)) + '; сохранённые данные не тронуты' });
       }

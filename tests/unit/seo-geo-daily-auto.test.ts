@@ -13,7 +13,9 @@ import {
   googleCredentialKind,
   serviceAccountAssertion,
   buildMetrikaPayload,
+  splitItems,
 } from '@/lib/seo-geo/daily-auto';
+import { parseDaily } from '@/lib/seo-geo/daily-store';
 import type { Fetcher } from '@/lib/seo/webmaster-census';
 
 const TODAY = '2026-12-27';
@@ -24,13 +26,17 @@ const SA = JSON.stringify({ client_email: 'gsc@example.iam.gserviceaccount.com',
 
 interface Call { url: string; body?: string; auth?: string }
 
-function fakeNet(opts: { metrika?: unknown; metrikaStatus?: number; gscDays?: unknown[]; wmQueriesFail?: boolean } = {}) {
+function fakeNet(opts: { metrika?: unknown; metrikaStatus?: number; gscDays?: unknown[]; gscPages?: unknown[][]; gscPagesFail?: boolean; wmQueriesFail?: boolean; wmQueryStats?: unknown[][] } = {}) {
   const calls: Call[] = [];
   const fetcher: Fetcher = async (url, init) => {
     calls.push({ url, body: init.body, auth: init.headers.Authorization });
     if (url === 'https://oauth2.googleapis.com/token') return json(200, { access_token: 'g-access' });
     if (url.includes('/searchAnalytics/query')) {
       const b = JSON.parse(init.body ?? '{}');
+      const pageNo = b.startRow / b.rowLimit;
+      if (b.dimensions.join() === 'date,page' && opts.gscPagesFail) return json(500, {});
+      if (b.dimensions.join() === 'date,page' && opts.gscPages) return json(200, { rows: opts.gscPages[pageNo] });
+      if (pageNo > 0) return json(200, {}); // дальше конца Google отвечает успехом без rows
       if (b.dimensions.join() === 'date') return json(200, { rows: opts.gscDays ?? [
         { keys: ['2026-12-24'], clicks: 3, impressions: 40, position: 12.345 },
         { keys: ['2026-12-25'], clicks: 1, impressions: 30, position: 10 },
@@ -48,6 +54,8 @@ function fakeNet(opts: { metrika?: unknown; metrikaStatus?: number; gscDays?: un
     if (url.includes('/query-analytics/list')) {
       const b = JSON.parse(init.body ?? '{}');
       if (b.text_indicator === 'QUERY' && opts.wmQueriesFail) return json(500, {});
+      if (b.text_indicator === 'QUERY' && opts.wmQueryStats) return json(200, { count: opts.wmQueryStats.length, text_indicator_to_statistics: opts.wmQueryStats
+        .slice(b.offset, b.offset + b.limit).map((statistics, i) => ({ text_indicator: { value: 'запрос ' + (b.offset + i) }, statistics })) });
       return json(200, { count: 1, text_indicator_to_statistics: [{ text_indicator: { value: b.text_indicator === 'URL' ? '/fish' : 'рыбалка' }, statistics: [
         { date: '2026-12-23', field: 'IMPRESSIONS', value: 10 }, { date: '2026-12-23', field: 'CLICKS', value: 1 }, { date: '2026-12-23', field: 'POSITION', value: 3.456 },
       ] }] });
@@ -61,11 +69,12 @@ function fakeNet(opts: { metrika?: unknown; metrikaStatus?: number; gscDays?: un
   return { calls, fetcher };
 }
 
-function fakeSite(status = 200) {
+function fakeSite(status = 200, failFrom = Infinity) {
   const posts: Array<{ url: string; body: any; auth: string }> = [];
   const siteFetch = (async (url: string, init: RequestInit) => {
     posts.push({ url: String(url), body: JSON.parse(String(init.body)), auth: String((init.headers as Record<string, string>).Authorization) });
-    return { ok: status < 400, status, json: async () => (status < 400 ? { success: true, data: { days: 1 } } : { error: 'нет' }) };
+    const st = posts.length > failFrom ? 500 : status;
+    return { ok: st < 400, status: st, json: async () => (st < 400 ? { success: true, data: { days: 1 } } : { error: 'нет' }) };
   }) as unknown as typeof fetch;
   return { posts, siteFetch };
 }
@@ -83,13 +92,15 @@ describe('автосбор сводки по дням', () => {
     expect(site.posts.every((p) => p.url === 'https://vedarai.ru/api/admin/seo-geo/daily' && p.auth === 'Bearer cron')).toBe(true);
 
     const gsc = net.calls.filter((c) => c.url.includes('/searchAnalytics/query'));
-    expect(gsc.length).toBe(3);
+    expect(gsc.map((c) => { const b = JSON.parse(c.body!); return b.dimensions.join() + ':' + b.startRow; })).toEqual(['date:0', 'date:25000', 'date,page:0', 'date,page:25000', 'date,query:0']);
     for (const c of gsc) expect(JSON.parse(c.body!).dataState).toBe('final');
     const g = site.posts[0].body;
     expect(g.search.engine).toBe('google');
     expect(g.search.coverage).toEqual({ from: '2026-12-24', to: '2026-12-25' });
     expect(g.search.days[0]).toEqual({ day: '2026-12-24', impressions: 40, clicks: 3, avg_position: 12.35 });
     expect(g.search.pages).toHaveLength(1);
+    expect(g.search.items_keep_missing).toBe(true); // Google отдаёт не все строки: сохранённые не удаляются
+    expect(site.posts[1].body.search.items_keep_missing).toBeUndefined();
     expect(g.search.queries).toBeUndefined(); // пустая выгрузка запросов не отправляется
 
     const y = site.posts[1].body.search;
@@ -159,6 +170,74 @@ describe('автосбор сводки по дням', () => {
     expect(y.queries).toBeUndefined();
     expect(y.pages).toHaveLength(1);
     expect(r.outcomes[1].state).toBe('failed');
+  });
+
+  it('короткая страница Google — не конец: выгрузка идёт до пустого ответа', async () => {
+    const row = (d: string, u: string) => ({ keys: [d, u], clicks: 1, impressions: 2, position: 3 });
+    const net = fakeNet({ gscPages: [[row('2026-12-24', 'https://vedarai.ru/a')], [row('2026-12-25', 'https://vedarai.ru/b')], []] });
+    const site = fakeSite();
+    await runDailyAuto({ env: FULL_ENV, today: TODAY, fetcher: net.fetcher, siteFetch: site.siteFetch });
+    const g = site.posts[0].body.search;
+    expect(g.pages.map((x: any) => x.item)).toEqual(['https://vedarai.ru/a', 'https://vedarai.ru/b']);
+    expect(g.pages_coverage).toEqual({ from: '2026-12-24', to: '2026-12-25' });
+    expect(g.pages_partial).toBeUndefined();
+  });
+
+  it('упавшая выгрузка страниц Google: дни пишутся, исход неуспешный — и в пробном запуске', async () => {
+    for (const dryRun of [false, true]) {
+      const site = fakeSite();
+      const r = await runDailyAuto({ env: FULL_ENV, today: TODAY, fetcher: fakeNet({ gscPagesFail: true }).fetcher, siteFetch: site.siteFetch, dryRun });
+      expect(r.outcomes[0].state).toBe('failed');
+      expect(r.ok).toBe(false);
+      if (dryRun) continue;
+      expect(site.posts[0].body.search.days).toHaveLength(2);
+      expect(site.posts[0].body.search.pages).toBeUndefined();
+    }
+  });
+
+  it('больше 60 000 строк уходят частями, каждую сайт принимает; дни первыми, отрезки встык', async () => {
+    // 700 запросов Яндекса × 100 дней = 70 000 строк.
+    const dates = Array.from({ length: 100 }, (_, i) => new Date(Date.UTC(2026, 8, 1 + i)).toISOString().slice(0, 10));
+    const stats = dates.map((date) => ({ date, field: 'IMPRESSIONS', value: 1 }));
+    const env = { CRON_SECRET: 'cron', YANDEX_WEBMASTER_TOKEN: 'wm' };
+    const opts = { env, today: TODAY, fetcher: fakeNet({ wmQueryStats: Array.from({ length: 700 }, () => stats) }).fetcher };
+    const site = fakeSite();
+    const r = await runDailyAuto({ ...opts, siteFetch: site.siteFetch });
+    expect(r.outcomes[1].state).toBe('written');
+    for (const p of site.posts) expect(parseDaily(p.body)).toMatchObject({ ok: true });
+    expect(site.posts[0].body.search.days).toHaveLength(2);
+    expect(site.posts[0].body.search.queries).toBeUndefined();
+    const parts = site.posts.map((p) => p.body.search).filter((x) => x.queries);
+    expect(parts.length).toBeGreaterThan(1);
+    expect(parts.reduce((n, x) => n + x.queries.length, 0)).toBe(70_000);
+    expect(parts[0].queries_coverage.from).toBe(dates[0]);
+    expect(parts[parts.length - 1].queries_coverage.to).toBe(dates[99]);
+    for (let i = 1; i < parts.length; i += 1) {
+      expect(Date.parse(parts[i].queries_coverage.from) - Date.parse(parts[i - 1].queries_coverage.to)).toBe(86_400_000);
+    }
+    expect(parts.every((x) => x.days.length === 0 && x.queries_partial === undefined)).toBe(true);
+
+    // Сбой на третьей записи: исход неуспешный, и сказано, что успело записаться.
+    const broken = fakeSite(200, 2);
+    const b = await runDailyAuto({ ...opts, siteFetch: broken.siteFetch });
+    expect(b.outcomes[1].state).toBe('failed');
+    expect(b.outcomes[1].text).toContain('частей 2 из ' + site.posts.length);
+    expect(broken.posts).toHaveLength(3);
+  });
+
+  it('части не рвут день и накрывают дни без строк; день больше предела сайта — неполные части', () => {
+    const it1 = (day: string, n: number) => Array.from({ length: n }, (_, i) => ({ day, item: 'u' + i, impressions: 1, clicks: 0, avg_position: 1 }));
+    const cov = { from: '2026-12-01', to: '2026-12-09' };
+    const parts = splitItems([...it1('2026-12-07', 3), ...it1('2026-12-01', 2), ...it1('2026-12-04', 2)], cov, 4, 10);
+    expect(parts.map((p) => [p.coverage.from, p.coverage.to, p.items.length, p.partial])).toEqual([
+      ['2026-12-01', '2026-12-04', 4, false], ['2026-12-05', '2026-12-09', 3, false],
+    ]);
+    const big = splitItems([...it1('2026-12-01', 1), ...it1('2026-12-04', 11), ...it1('2026-12-07', 1)], cov, 4, 10);
+    expect(big.map((p) => [p.coverage.from, p.coverage.to, p.items.length, p.partial])).toEqual([
+      ['2026-12-01', '2026-12-01', 1, false],
+      ['2026-12-04', '2026-12-04', 4, true], ['2026-12-04', '2026-12-04', 4, true], ['2026-12-04', '2026-12-04', 3, true],
+      ['2026-12-05', '2026-12-09', 1, false],
+    ]);
   });
 
   it('без CRON_SECRET ничего не записывается', async () => {

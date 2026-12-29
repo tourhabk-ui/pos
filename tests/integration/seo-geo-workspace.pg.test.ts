@@ -309,6 +309,23 @@ withPg('рабочее место Сыщика', () => {
     expect(yq === null || yq.t < '2026-12-24').toBe(true);
   });
 
+  it('Google отдаёт не все строки: пропавшая страница не удаляется, а покрытие расширяется; без признака — удаляется', async () => {
+    const page = (day: string, item: string, impressions: number) => ({ day, item: 'https://vedarai.ru/' + item, impressions, clicks: 0, avg_position: 5 });
+    const put = (to: string, pages: unknown[], extra: Record<string, unknown> = {}) => {
+      const cov = { from: '2026-10-01', to };
+      const parsed = store.parseDaily({ source: 'test', search: { engine: 'google', coverage: cov, days: [], pages_coverage: cov, pages, ...extra } });
+      if (!parsed.ok) throw new Error(parsed.error);
+      return store.recordDaily(parsed.data);
+    };
+    const rows = async () => (await pool.query<{ i: string; n: number }>("SELECT item i, impressions n FROM seo_geo_search_daily_items WHERE engine = 'google' AND item LIKE '%/keep-%' ORDER BY item")).rows.map((r) => r.i.slice(-6) + ':' + r.n);
+    await put('2026-10-02', [page('2026-10-01', 'keep-a', 5), page('2026-10-01', 'keep-b', 3)]);
+    await put('2026-10-03', [page('2026-10-01', 'keep-a', 6)], { items_keep_missing: true });
+    expect(await rows()).toEqual(['keep-a:6', 'keep-b:3']);
+    expect((await pool.query("SELECT 1 FROM seo_geo_daily_coverage_spans WHERE source_key = 'google_pages' AND coverage_from <= '2026-10-01' AND coverage_to >= '2026-10-03'")).rows).toHaveLength(1);
+    await put('2026-10-03', [page('2026-10-01', 'keep-a', 6)]);
+    expect(await rows()).toEqual(['keep-a:6']);
+  });
+
   it('частичная выгрузка страниц и запросов не считается полным покрытием', async () => {
     const before = await covOf('yandex_queries');
     await store.recordDaily({ source: 'test', search: { engine: 'yandex', coverage: { from: '2026-12-07', to: '2026-12-26' }, days: [],
