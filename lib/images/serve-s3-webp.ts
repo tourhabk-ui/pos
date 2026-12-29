@@ -195,8 +195,10 @@ export async function serveS3WebpVariant(
 }
 
 /** Готовая копия в хранилище, вышедшая тяжелее предела, — пережатой. null — не вышло, отдаётся она сама. */
-export async function lighterPremade(key: string, width: S3WebpWidth): Promise<Response | null> {
-  const res = await serveS3WebpVariant({ sourceKey: key, width, cacheKey: key });
+export async function lighterPremade(key: string, width: S3WebpWidth, version: string): Promise<Response | null> {
+  // Версия файла — в имени кэша: заменённый в хранилище снимок режется заново.
+  const cacheKey = `${key}.${version.replace(/[^A-Za-z0-9-]/g, '')}`;
+  const res = await serveS3WebpVariant({ sourceKey: key, width, cacheKey });
   return res.ok ? res : null;
 }
 

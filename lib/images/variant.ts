@@ -73,9 +73,11 @@ export function photoSrc(src: string | null | undefined, width: 320 | 640 | 1280
  * хранилища — как есть.
  */
 export function ogPhotoSrc(src: string): string {
-  const s3Base = s3WebpBase(src);
+  // Полный адрес нашего сайта — тот же снимок, что и путь.
+  const path = src.replace(/^https:\/\/(?:www\.)?vedarai\.ru(?=\/api\/images\/)/, '');
+  const s3Base = s3WebpBase(path);
   if (s3Base) return `${s3Base}.og.jpg`;
-  return PLACE_PHOTO.test(src) ? `${src}${src.includes('?') ? '&' : '?'}w=og` : src;
+  return PLACE_PHOTO.test(path) ? `${path}${path.includes('?') ? '&' : '?'}w=og` : src;
 }
 
 /**

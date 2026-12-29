@@ -68,6 +68,13 @@ describe('предел веса копии', () => {
     const out = await askKey(`photos/a/heavy-${Date.now()}.1280.webp`);
     expect((await out.arrayBuffer()).byteLength).toBeLessThanOrEqual(PHOTO_MAX_BYTES[1280]);
 
+    // Файл под тем же именем заменили другим тяжёлым — отдаётся новый, а не прежняя копия с диска.
+    const key = `photos/a/swap-${Date.now()}.1280.webp`;
+    storage(heavy, 'image/webp');
+    const before = Buffer.from(await (await askKey(key)).arrayBuffer());
+    storage(await sharp(heavy).negate().webp({ quality: 95 }).toBuffer(), 'image/webp');
+    expect(Buffer.from(await (await askKey(key)).arrayBuffer()).equals(before)).toBe(false);
+
     const small = await sharp({ create: { width: 1280, height: 800, channels: 3, background: '#2a628c' } }).webp().toBuffer();
     const fetched = storage(small, 'image/webp');
     const same = Buffer.from(await (await askKey('photos/a/small.1280.webp')).arrayBuffer());
@@ -81,6 +88,7 @@ describe('превью ссылки', () => {
     expect(ogPhotoSrc(`${S3}/images/tours/tour_a.fy35.jpg`)).toBe('/api/images/s3/images/tours/tour_a.fy35.og.jpg');
     expect(ogPhotoSrc('/api/images/s3/photos/a/x.jpg')).toBe('/api/images/s3/photos/a/x.jpg.og.jpg');
     expect(ogPhotoSrc(`/api/images/route/${ARK}?v=17`)).toBe(`/api/images/route/${ARK}?v=17&w=og`);
+    expect(ogPhotoSrc('https://vedarai.ru/api/images/s3/photos/a/x.jpg')).toBe('/api/images/s3/photos/a/x.jpg.og.jpg');
     for (const own of ['/images/og/vedar-1200x630.jpg', 'https://example.com/a.jpg']) expect(ogPhotoSrc(own)).toBe(own);
   });
 
@@ -126,6 +134,16 @@ describe('браузер помнит снимки', () => {
     const hit = (path: string) => blocked.some((r) => getPathMatch(r.source)(path) !== false);
     for (const p of [`/api/images/route/${ARK}`, `/api/images/place-gallery/${ARK}/1`, '/api/images/s3/photos/a/x.640.webp']) expect(hit(p), p).toBe(false);
     for (const p of ['/places/vachkazhets', '/api/public/safety-status', '/api/imagesx', '/hub/tourist']) expect(hit(p), p).toBe(true);
+  });
+
+  it('отказ браузер не запоминает', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 404 })));
+    for (const key of ['photos/a/gone.jpg', 'photos/a/gone.jpg.640.webp', 'secret/x.jpg']) {
+      const res = await askKey(key);
+      expect(res.status, key).toBe(404);
+      expect(res.headers.get('cache-control'), key).toBe('no-store');
+    }
   });
 
   it('на год — только адрес с версией снимка; копия по ключу — на сутки', async () => {

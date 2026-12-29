@@ -37,7 +37,9 @@ export async function generateMetadata({ params }: { params: Promise<Params> }):
   const url = partnerSiteUrl(site);
   const data = await loadPartnerSite(site.partnerId);
   const logo = data?.profile.logo_image ?? null;
-  const ogImage = data ? absolute(site, data.profile.hero_image ?? extractGallery(data.profile.gallery)[0] ?? null) : null;
+  const cover = data ? data.profile.hero_image ?? extractGallery(data.profile.gallery)[0] ?? null : null;
+  // Лёгкий адрес — до домена партнёра: по полному адресу снимок уже не узнать.
+  const ogImage = absolute(site, cover && ogPhotoSrc(cover));
   return {
     // absolute: шаблон «… | Ведар» корневого layout к сайту партнёра не относится.
     title: { absolute: site.title },
@@ -48,7 +50,7 @@ export async function generateMetadata({ params }: { params: Promise<Params> }):
       title: site.title, description: site.description, url, type: 'website', locale: 'ru_RU', siteName: site.host,
       // Снимок партнёра: превью ссылки — его сайт. Без снимка — общая
       // картинка, а не пустое превью (сторож og-image-everywhere).
-      images: ogImage ? [{ url: ogPhotoSrc(ogImage) }] : defaultOgImages(),
+      images: ogImage ? [{ url: ogImage }] : defaultOgImages(),
     },
     // Не приложение Ведара: без его манифеста браузер не предложит
     // «установить Ведар» на сайте партнёра; значок вкладки — логотип партнёра.

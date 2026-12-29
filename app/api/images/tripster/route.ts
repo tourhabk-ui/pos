@@ -1,3 +1,4 @@
+import { errorsUncached } from '@/lib/images/serve-stored';
 import { NextResponse } from 'next/server';
 import { parseTripsterProxyTarget } from '@/lib/integrations/tripster-photo-url';
 
@@ -76,6 +77,10 @@ async function readBoundedBytes(body: ReadableStream<Uint8Array>, maxBytes: numb
  *   `X-Content-Type-Options: nosniff`.
  */
 export async function GET(request: Request): Promise<Response> {
+  return errorsUncached(await answer(request));
+}
+
+async function answer(request: Request): Promise<Response> {
   const raw = new URL(request.url).searchParams.get('url');
   const target = parseTripsterProxyTarget(raw);
   if (!target) {

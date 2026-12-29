@@ -4,7 +4,7 @@ import { shownPhotoSql, NEVER_SERVED_MODELS } from '@/lib/images/origin';
 import { s3PublicUrl } from '@/lib/storage/s3';
 import { photoCutOf } from '@/lib/images/photo-key';
 import { webpOfBytes, webpOfStored } from '@/lib/images/serve-s3-webp';
-import { imageTypeByPath, ourStoredUrl, serveStoredObject } from '@/lib/images/serve-stored';
+import { errorsUncached, imageTypeByPath, ourStoredUrl, serveStoredObject } from '@/lib/images/serve-stored';
 
 export const dynamic = 'force-dynamic';
 
@@ -63,7 +63,11 @@ async function sendStored(req: Request, url: string, cache: string, source: stri
   return NextResponse.redirect(url, { status: 302, headers: { 'Cache-Control': cache, 'X-Source': source } });
 }
 
-export async function GET(req: NextRequest, { params }: Props) {
+export async function GET(req: NextRequest, props: Props): Promise<Response> {
+  return errorsUncached(await answer(req, props));
+}
+
+async function answer(req: NextRequest, { params }: Props): Promise<Response> {
   const { routeId } = await params;
   const cacheLong = req.nextUrl.searchParams.has('v') ? CACHE_VERSIONED : CACHE_DAY;
   const forCard = req.nextUrl.searchParams.get('size') === 'card';

@@ -61,6 +61,12 @@ export function imageTypeByPath(url: string): string {
   return 'image/jpeg';
 }
 
+/** Отказ не запоминается: ответивший 404 или 502 снимок завтра может быть на месте (ревью #4852). */
+export function errorsUncached(res: Response): Response {
+  if (res.status >= 400) res.headers.set('Cache-Control', 'no-store');
+  return res;
+}
+
 export async function serveStoredObject(
   url: string,
   request: Request,

@@ -3,7 +3,7 @@ import { pool } from '@/lib/db-pool';
 import { s3PublicUrl } from '@/lib/storage/s3';
 import { photoCutOf } from '@/lib/images/photo-key';
 import { webpOfBytes, webpOfStored } from '@/lib/images/serve-s3-webp';
-import { imageTypeByPath, ourStoredUrl, serveStoredObject } from '@/lib/images/serve-stored';
+import { errorsUncached, imageTypeByPath, ourStoredUrl, serveStoredObject } from '@/lib/images/serve-stored';
 import { galleryShownSql } from '@/lib/places/gallery-shown';
 import { CARD_SOURCE_MAX_BYTES, toCardWebp } from '@/lib/images/gallery-card';
 
@@ -84,7 +84,11 @@ interface Props { params: Promise<{ arkId: string; position: string }> }
  * `place_gallery_photos_has_image`; 404 здесь на случай, если места или
  * позиции нет вовсе.
  */
-export async function GET(req: NextRequest, { params }: Props) {
+export async function GET(req: NextRequest, props: Props): Promise<Response> {
+  return errorsUncached(await answer(req, props));
+}
+
+async function answer(req: NextRequest, { params }: Props): Promise<Response> {
   const { arkId, position } = await params;
   const { searchParams } = new URL(req.url);
   const forCard = searchParams.get('size') === 'card';
