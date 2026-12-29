@@ -38,6 +38,8 @@ export interface VisitLogRow {
   target_step: string | null;
   visit_target: string | null;
   suspected_bot: boolean;
+  /** probe, series, empty — через «+», если совпало несколько. null — пометки нет или причина не названа. */
+  suspected_reason: string | null;
 }
 
 export interface AiCrawlerRow {

@@ -11,7 +11,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/auth/middleware';
 import { pool } from '@/lib/db-pool';
 import { AI_FAMILY_NAMES } from '@/lib/analytics/bot-detect';
-import { SUSPECTED_MIN_REPEATS, visitLogSql, VISIT_LOG_COUNTS_SQL } from '@/lib/analytics/suspected-bot';
+import { SUSPECTED_MIN_REPEATS, visitLogSql, visitLogCountsSql } from '@/lib/analytics/suspected-bot';
 import { isVisitTab, type VisitTab } from '@/lib/analytics/visit-log';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 
@@ -47,7 +47,7 @@ export async function GET(request: NextRequest) {
       withUtm = false;
       rows = await pool.query(visitLogSql(tab, utmOnly, nfOnly, false), [hours, SUSPECTED_MIN_REPEATS, MAX_ROWS, AI_FAMILY_NAMES]);
     }
-    const counts = await pool.query<Record<string, number>>(VISIT_LOG_COUNTS_SQL, [hours, SUSPECTED_MIN_REPEATS, AI_FAMILY_NAMES]);
+    const counts = await pool.query<Record<string, number>>(visitLogCountsSql(withUtm), [hours, SUSPECTED_MIN_REPEATS, AI_FAMILY_NAMES]);
     const countsRow: Record<string, number> | null = counts.rows[0] ? { ...counts.rows[0] } : null;
     // Счётчик вкладки «ИИ-краулеры» = строки маяка + серверные хиты: ИИ-краулеры
     // без JS в маяк не попадают, иначе вкладка показывала бы 0 при непустом срезе.
