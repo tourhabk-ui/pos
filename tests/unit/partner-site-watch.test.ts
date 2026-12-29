@@ -1001,6 +1001,19 @@ describe('сбились часы сайта (29.12, laguna-expedition.ru)', () 
     expect(reused).toEqual({ removed: [], added: ['выезд 01.03.2027 в 14:00'], clock: { hours: -12, departures: 41 } });
   });
 
+  it('из двух выездов через 12 часов остался один — отчёт не выдаёт догадку, какой ушёл', () => {
+    const two = pageText({ extra: ['2027-03-01T14:00', '2027-03-02T02:00'] });
+    // Показано одно «01.03 в 14:00»: либо первый не сдвинулся, либо второй сдвинулся на его место.
+    expect(meaningfulDiff(two, pageText({ shift: -12, extra: ['2027-03-02T02:00'] }), TODAY)).toEqual({
+      removed: ['выезд 01.03.2027 в 14:00 или выезд 02.03.2027 в 02:00 — на странице остался один из двух'], added: [], clock: { hours: -12, departures: 40 },
+    });
+  });
+
+  it('сегодняшний выезд остался на прежнем времени — новым не назван', () => {
+    const d = meaningfulDiff(pageText({ extra: ['2026-12-29T14:00'] }), pageText({ shift: -12, extra: ['2026-12-30T02:00'] }), TODAY);
+    expect(d).toEqual({ removed: [], added: [], clock: { hours: -12, departures: 40 } });
+  });
+
   it('перенос всех выездов на час, на три и смена времени у половины — обычная правка, строки видны', () => {
     for (const shift of [1, 3, -1]) {
       const d = meaningfulDiff(pageText(), pageText({ shift }), TODAY);

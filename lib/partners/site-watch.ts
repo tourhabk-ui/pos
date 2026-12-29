@@ -680,17 +680,22 @@ function clockShiftOf(prevText: string, nextText: string, today: string): FoundS
     const moved = [...next.starts].filter((at) => !prev.starts.has(at) && prev.starts.has(at - by));
     if (moved.length < CLOCK_MIN_DEPARTURES || moved.length < next.starts.size * CLOCK_MIN_SHARE) continue;
     // Выезд сегодняшнего дня и раньше сайт снимает сам.
-    const gone = [...prev.starts].filter((at) =>
-      !next.starts.has(at + by) && new Date(at).toISOString().slice(0, 10) > today);
+    const ahead = (at: number) => new Date(at).toISOString().slice(0, 10) > today;
+    const gone = [...prev.starts].filter((at) => !next.starts.has(at + by) && ahead(at));
     if (moved.length < (moved.length + gone.length) * CLOCK_MIN_SHARE) continue;
-    const fresh = [...next.starts].filter((at) => !prev.starts.has(at - by));
+    // Стоял и раньше, но уже начался — не новость.
+    const fresh = [...next.starts].filter((at) => !prev.starts.has(at - by) && (ahead(at) || !prev.starts.has(at)));
     // Все сдвинулись, а этот стоит на прежнем времени: одна строка, а не «было» и «стало» одинаковые.
     const stayed = new Set(fresh.filter((at) => gone.includes(at)));
     if (best && best.gone.length + best.fresh.length <= gone.length + fresh.length) continue;
     best = {
       clock: { hours, departures: moved.length },
       calendarLines: new Set([...prev.lines, ...next.lines]),
-      gone: gone.filter((at) => !stayed.has(at)).map(departureLine),
+      // Показанное время осталось, но на него попадает и сдвинувшийся соседний
+      // выезд: какой из двух ушёл, по странице не узнать — так и сказано.
+      gone: gone.filter((at) => !stayed.has(at)).map((at) => (next.starts.has(at)
+        ? `${departureLine(at)} или ${departureLine(at - by)} — на странице остался один из двух`
+        : departureLine(at))),
       fresh: fresh.map((at) => departureLine(at) + (stayed.has(at) ? ' — остался на прежнем времени, хотя остальные сдвинулись' : '')),
     };
   }
