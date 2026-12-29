@@ -42,7 +42,9 @@ const plugin = () => ({
       const rule = decl.parent;
       if (!rule || rule.type !== 'rule' || rule[DONE]) return;
       const pad = heightPercent(decl.value);
-      const boxes = rule.selectors.filter((s) => !s.includes('::'));
+      // В блоке-столбике распорка встала бы над содержимым и прибавила высоту
+      // (ячейки календаря, ревью #4846): там старый браузер берёт высоту по содержимому.
+      const boxes = rule.selectors.filter((s) => !s.includes('::')).map((s) => `${s}:not(.flex-col)`);
       if (pad === null || boxes.length === 0) return;
       rule[DONE] = true;
       const guard = new AtRule({ name: 'supports', params: 'not (aspect-ratio: 1 / 1)', source: rule.source });

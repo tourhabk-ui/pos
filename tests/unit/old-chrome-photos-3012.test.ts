@@ -35,7 +35,7 @@ describe('стили для Chrome младше 88', () => {
     const css = await build('@tailwind utilities;', 'aspect-video sm:aspect-[4/3]');
     expect(css).toContain('aspect-ratio: 16 / 9');
     expect(css.match(/@supports not \(aspect-ratio: 1 \/ 1\)/g)).toHaveLength(2);
-    expect(css).toMatch(/\.aspect-video::before \{ content: ""; float: left; padding-top: 56\.25% \}/);
+    expect(css).toMatch(/\.aspect-video:not\(\.flex-col\)::before \{ content: ""; float: left; padding-top: 56\.25% \}/);
     // Распорка широкого экрана лежит внутри своего @media.
     expect(css).toMatch(/@media \(min-width: 640px\) \{.*padding-top: 75%/);
   });
