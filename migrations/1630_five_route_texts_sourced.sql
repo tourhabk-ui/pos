@@ -24,10 +24,12 @@
 --     парков «Вулканы Камчатки» от 31.07.2025; дорога к вершине — Википедия;
 --   маяк Большерецкий — Википедия: камчатского источника не нашлось.
 --
--- Безопасность. Карточка МЕСТА «Сопка Никольская» (1256) звала пройти «по узкой
--- полосе каменистого пляжа под западными склонами». Парк ограничил доступ именно
--- туда из-за риска камнепада; сообщения о снятии 29.12 не нашлось. Совет заменён
--- предупреждением и там.
+-- Безопасность. Карточки МЕСТ «Сопка Никольская» и мемориала на ней (обе — 1256)
+-- звали пройти по каменистому пляжу под западными склонами. Парк ограничил доступ
+-- именно туда из-за риска камнепада; сообщения о снятии 29.12 не нашлось. Совет
+-- заменён предупреждением. SUP-маршрут вдоль сопки (1606, по паспорту) идёт под
+-- теми же скалами: к его тексту предупреждение дописано, остальное не тронуто.
+-- Линия пешего маршрута на сопку идёт по гребню (высоты 41–91 м), не по пляжу.
 --
 -- Приём 1609/1625: прежний текст — в description_withdrawn с причиной, новый — с
 -- записью в журнале происхождения. Снимается только прочитанный текст (по началу);
@@ -122,6 +124,43 @@ UPDATE places
  WHERE id::text = '51598b80-6b92-48d9-beb4-019f824524c9'
    AND access_info LIKE '%От площади по узкой полосе каменистого пляжа под западными склонами можно пройти до лестницы, которая поднимается к перешейку между сопкой и мысом Сигнальным.%';
 
+-- Мемориал на той же сопке: тот же совет другими словами.
+UPDATE places
+   SET access_info = replace(access_info,
+         'К перешейку можно пройти и от центральной площади — по каменистому пляжу под западными склонами до лестницы, которая поднимается к нему.',
+         'Под западные скалы, со стороны Авачинской бухты, не ходите: там возможен камнепад. В июле 2025 года сеть парков «Вулканы Камчатки» ограничила туда доступ, сообщения о снятии ограничения мы не нашли.'),
+       updated_at = NOW()
+ WHERE id::text = 'f1a2b3c4-d5e6-4789-abcd-ef0123456789'
+   AND access_info LIKE '%К перешейку можно пройти и от центральной площади — по каменистому пляжу под западными склонами до лестницы, которая поднимается к нему.%';
+
+-- SUP-маршрут вдоль сопки: предупреждение дописано к тексту по паспорту.
+WITH old AS (
+  SELECT kr.id, COALESCE(kr.ark_id, kr.id) AS entity_id, kr.title, LENGTH(kr.description) AS prev_chars
+    FROM kamchatka_routes kr
+   WHERE kr.slug = 'visitkamchatka-sup-nikolskaya' AND kr.merged_into_id IS NULL
+     AND starts_with(kr.description, 'Прогулка на сапбордах по Авачинской бухте вдоль Никольской сопки')
+     AND kr.description NOT LIKE '%камнепад%'
+     AND NOT EXISTS (
+       SELECT 1 FROM description_provenance dp
+        WHERE dp.entity_id::text IN (kr.id::text, kr.ark_id::text)
+          AND dp.written_by = 'owner-decision')
+),
+upd AS (
+  UPDATE kamchatka_routes kr
+     SET description = kr.description || E'\n\n' ||
+           'Близко к скалам не подходите: там возможен камнепад. В июле 2025 года сеть парков «Вулканы Камчатки» ограничила доступ к сопке со стороны бухты. Сообщения о снятии ограничения мы не нашли, поэтому перед выходом уточните в дирекции парка.',
+         updated_at = NOW()
+    FROM old
+   WHERE kr.id::text = old.id::text
+  RETURNING old.entity_id, old.title, LENGTH(kr.description) AS chars, old.prev_chars
+)
+INSERT INTO description_provenance
+  (entity_id, entity_kind, entity_title, written_by, facts_given, facts_count, chars, previous_chars)
+SELECT upd.entity_id, 'route', upd.title, 'fact-correction',
+       '["https://visitkamchatka.ru/upload/route_passports/SUP-Nikolskaya.pdf", "https://www.vulcanikamchatki.ru/novosti/vremennoe_ogranichenie_dostupa_k_chasti_territorii_pamyatnika_prirody_nikolskaya_sopka/"]'::jsonb,
+       2, upd.chars, upd.prev_chars
+  FROM upd;
+
 -- Исход называется вслух.
 DO $$
 DECLARE
@@ -137,8 +176,9 @@ BEGIN
     ELSE RAISE WARNING '[1630] % — текст другой, не тронут', r.slug;
     END IF;
   END LOOP;
-  IF EXISTS (SELECT 1 FROM places WHERE id::text = '51598b80-6b92-48d9-beb4-019f824524c9' AND access_info LIKE '%каменистого пляжа%') THEN
-    RAISE WARNING '[1630] место «Сопка Никольская» всё ещё зовёт на пляж под скалами';
+  IF EXISTS (SELECT 1 FROM places WHERE id::text IN ('51598b80-6b92-48d9-beb4-019f824524c9', 'f1a2b3c4-d5e6-4789-abcd-ef0123456789')
+                AND access_info ~ 'каменист(ого|ому) пляж') THEN
+    RAISE WARNING '[1630] карточка места всё ещё зовёт на пляж под скалами Никольской сопки';
   END IF;
 END $$;
 

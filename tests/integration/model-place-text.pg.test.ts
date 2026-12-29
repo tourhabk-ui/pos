@@ -1096,10 +1096,20 @@ withPg('модель не пишет тексты мест (слово влад�
       await clean();
       for (const [slug, text] of Object.entries(OLD)) await route(slug, slug, text);
       const HILL = '51598b80-6b92-48d9-beb4-019f824524c9';
-      await pool.query(
-        `INSERT INTO places (id, name, slug, lat, lng, location_type, access_info) VALUES ($1, 'Сопка Никольская (1630)', 'sopka-nikolskaya-1630', 53.02, 158.64, 'mountain', $2)
-         ON CONFLICT (id) DO UPDATE SET access_info = EXCLUDED.access_info`,
-        [HILL, 'К вершине ведёт дорога. От площади по узкой полосе каменистого пляжа под западными склонами можно пройти до лестницы, которая поднимается к перешейку между сопкой и мысом Сигнальным.']);
+      const MEMORIAL = 'f1a2b3c4-d5e6-4789-abcd-ef0123456789';
+      const ADVICE = {
+        [HILL]: 'К вершине ведёт дорога. От площади по узкой полосе каменистого пляжа под западными склонами можно пройти до лестницы, которая поднимается к перешейку между сопкой и мысом Сигнальным.',
+        [MEMORIAL]: 'Памятники — на склонах. К перешейку можно пройти и от центральной площади — по каменистому пляжу под западными склонами до лестницы, которая поднимается к нему.',
+      };
+      for (const [id, access] of Object.entries(ADVICE)) {
+        await pool.query(
+          `INSERT INTO places (id, name, slug, lat, lng, location_type, access_info) VALUES ($1::text, 'Место 1630 ' || $1::text, 'mesto-1630-' || $1::text, 53.02, 158.64, 'mountain', $2)
+           ON CONFLICT (id) DO UPDATE SET access_info = EXCLUDED.access_info`, [id, access]);
+      }
+      const SUP = 'visitkamchatka-sup-nikolskaya';
+      const SUP_TEXT = 'Прогулка на сапбордах по Авачинской бухте вдоль Никольской сопки в Петропавловске-Камчатском. Туда и обратно 4,3 км.';
+      await pool.query('DELETE FROM kamchatka_routes WHERE slug = $1', [SUP]);
+      await route(SUP, 'SUP-маршрут вдоль сопки Никольской', SUP_TEXT);
       await pool.query(MIGRATION_1630);
       const after = await state();
       for (const [slug, text] of Object.entries(OLD)) {
@@ -1113,15 +1123,25 @@ withPg('модель не пишет тексты мест (слово влад�
         expect(rest, slug).toEqual([]);
         expect(routeTextSource(w, [...after[slug].description].length), slug).toBe('sourced');
       }
-      const hill = async () => (await pool.query<{ access: string }>('SELECT access_info AS access FROM places WHERE id::text = $1', [HILL])).rows[0].access;
-      const warned = await hill();
-      expect(warned).toMatch(/^К вершине ведёт дорога\. Под западные скалы.*не ходите/);
-      expect(warned).not.toContain('пляжа');
+      const access = async () => Object.fromEntries((await pool.query<{ id: string; access: string }>(
+        'SELECT id::text, access_info AS access FROM places WHERE id::text = ANY($1)', [[HILL, MEMORIAL]])).rows.map((r) => [r.id, r.access]));
+      const warned = await access();
+      expect(warned[HILL]).toMatch(/^К вершине ведёт дорога\. Под западные скалы.*не ходите/);
+      expect(warned[MEMORIAL]).toMatch(/^Памятники — на склонах\. Под западные скалы.*не ходите/);
+      for (const text of Object.values(warned)) expect(text).not.toMatch(/пляж/);
+      const sup = async () => (await pool.query<{ d: string }>('SELECT description AS d FROM kamchatka_routes WHERE slug = $1', [SUP])).rows[0].d;
+      const supText = await sup();
+      expect(supText.startsWith(SUP_TEXT)).toBe(true);
+      expect(supText).toMatch(/Близко к скалам не подходите: там возможен камнепад/);
+      expect(routeTextSource((await journal(SUP))[0], [...supText].length)).toBe('sourced');
       await pool.query(MIGRATION_1630);
       expect(await state()).toEqual(after);
-      expect(await hill()).toBe(warned);
+      expect(await access()).toEqual(warned);
+      expect(await sup()).toBe(supText);
+      expect(await journal(SUP)).toHaveLength(1);
       for (const slug of Object.keys(NEW)) expect(await journal(slug), slug).toHaveLength(1);
-      await pool.query('DELETE FROM places WHERE id::text = $1', [HILL]);
+      await pool.query('DELETE FROM places WHERE id::text = ANY($1)', [[HILL, MEMORIAL]]);
+      await pool.query('DELETE FROM kamchatka_routes WHERE slug = $1', [SUP]);
       await clean();
 
       // Переписанное человеком и решение владельца остаются.
