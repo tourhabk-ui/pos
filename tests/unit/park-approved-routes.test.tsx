@@ -84,6 +84,14 @@ describe('блок на карточке', () => {
     expect(html).toContain('href="https://www.vulcanikamchatki.ru/files/p1.pdf"');
     expect(html.split(PASSPORT_BROKEN_WORDS)).toHaveLength(2);
   });
+  it('Кузьмич и MCP говорят о нём то же: летний паспорт есть, зимний не открывается (ревью #4857)', () => {
+    const winter = v({ season: 'winter', passportUrls: [], passportBroken: true });
+    const both = approvedRouteLines({ kind: 'linked', variants: [v({}), winter] });
+    expect(both[0]!.split(PASSPORT_BROKEN_WORDS)).toHaveLength(2);
+    expect(both[0]!.indexOf(PASSPORT_BROKEN_WORDS)).toBeGreaterThan(both[0]!.indexOf('зимой'));
+    expect(both[1]).toContain('Паспорт маршрута и GPS-трек — на сайте парка');
+    expect(approvedRouteLines({ kind: 'linked', variants: [winter] })[1]).toMatch(/^GPS-трек — на сайте парка/);
+  });
   it('не нашли — так и сказано; нет случая — блока нет', () => {
     const html = renderToStaticMarkup(<ParkApprovedRoute approved={{ kind: 'not_listed', parkName: 'Природный парк «Налычево»', sourceUrl: APPROVED_ROUTES_SOURCE }} />);
     expect(html).toContain('мы этот маршрут не нашли');

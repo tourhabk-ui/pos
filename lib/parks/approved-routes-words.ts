@@ -75,10 +75,12 @@ export function approvedRouteLines(c: ApprovedRouteCase | null): string[] {
   const lines: string[] = [];
   for (const vs of byTitle.values()) {
     const v0 = vs[0]!;
-    lines.push(`Утверждённый маршрут парка (${v0.parkName}): «${v0.title}» — ${vs.map((v) => `${variantWords(v)}, ${variantStatusWords(v)}`).join('; ')}.`);
+    lines.push(`Утверждённый маршрут парка (${v0.parkName}): «${v0.title}» — ${vs.map((v) => `${variantWords(v)}, ${variantStatusWords(v)}${v.passportBroken ? `, ${PASSPORT_BROKEN_WORDS}` : ''}`).join('; ')}.`);
   }
   const first = c.variants[0]!;
-  lines.push(`Паспорт маршрута и GPS-трек — на сайте парка; источник: ${first.sourceUrl} (прочитано ${readOnWords(first.readOn)}).`);
+  // Все паспорта записи не открываются — не обещать их на сайте парка (ревью #4857).
+  const noPassport = c.variants.some((v) => v.passportBroken) && c.variants.every((v) => v.passportUrls.length === 0);
+  lines.push(`${noPassport ? 'GPS-трек' : 'Паспорт маршрута и GPS-трек'} — на сайте парка; источник: ${first.sourceUrl} (прочитано ${readOnWords(first.readOn)}).`);
   return lines;
 }
 
