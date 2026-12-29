@@ -76,7 +76,7 @@ export const RETENTION_TARGETS: readonly RetentionTarget[] = [
   log('agent_run_history'),
   log('agent_events'),
   // Счёт «за сроком» здесь включает историю предупреждений: она хранится без срока.
-  log('safety_decision_events', 'created_at', 'пульс и дословные повторы — уборкой сроков (миграция 1631); история предупреждений остаётся'),
+  log('safety_decision_events', 'created_at', 'пульс и дословные повторы — уборкой сроков (миграция 1633); история предупреждений остаётся'),
   log('audit_log'),
   log('audit_logs'),
   log('notification_log'),
