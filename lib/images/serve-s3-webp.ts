@@ -3,14 +3,15 @@ import path from 'node:path';
 import sharp from 'sharp';
 import { NextResponse } from 'next/server';
 import { s3PublicUrl } from '@/lib/storage/s3';
-import { isPersonalPhotoKey, photoTypeOf, s3WebpVariantOf, type S3WebpVariant, type S3WebpWidth } from '@/lib/images/photo-key';
+import { isPersonalPhotoKey, photoTypeOf, type S3PhotoCut, type S3WebpVariant, type S3WebpWidth } from '@/lib/images/photo-key';
 import { ourStoredUrl } from '@/lib/images/serve-stored';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 
 const DEFAULT_CACHE_DIR = path.join('/tmp', 'vedar-s3-webp-cache');
 const FETCH_TIMEOUT_MS = 15_000;
 const MAX_SOURCE_BYTES = 20 * 1024 * 1024;
-const CACHE_HEADER = 'public, max-age=31536000, immutable';
+/** Сутки, а не год: снимок под тем же ключом могут заменить или снять с показа (30.12). */
+const CACHE_HEADER = 'public, max-age=86400, stale-while-revalidate=604800';
 /** Снимки людей: убранный снимок не должен отдаваться из готовой копии дольше суток. */
 const PERSONAL_TTL_MS = 24 * 60 * 60 * 1000;
 const PERSONAL_CACHE_HEADER = 'public, max-age=3600';
@@ -51,12 +52,45 @@ async function writeCached(filePath: string, buf: Buffer): Promise<void> {
   }
 }
 
-function cutWebp(input: Uint8Array, width: S3WebpWidth): Promise<Buffer> {
-  return sharp(input, { failOn: 'truncated' })
-    .rotate()
-    .resize(width, undefined, { fit: 'inside', withoutEnlargement: true })
-    .webp({ quality: width <= 320 ? 78 : 80 })
-    .toBuffer();
+/**
+ * Предел веса копии (30.12, «нужно проверить все большие файлы»): при одном
+ * качестве на всех кадр с листвой или камнями выходил копией в 764 КБ, и
+ * телефон качал её целиком. Обычному кадру предел не мешает — он легче.
+ */
+export const PHOTO_MAX_BYTES: Readonly<Record<S3PhotoCut, number>> = {
+  320: 45 * 1024,
+  640: 130 * 1024,
+  1280: 320 * 1024,
+  og: 280 * 1024,
+};
+
+/** Сторона, качество — от лучшего к лёгкому; берётся первая копия в пределах веса, иначе последняя. */
+const OG_SIDE = 1200;
+const LADDER: Readonly<Record<'webp' | 'og', ReadonlyArray<readonly [scale: number, quality: number]>>> = {
+  webp: [[1, 80], [1, 64], [0.85, 60], [0.75, 52]],
+  og: [[1, 80], [1, 66], [0.8, 60]],
+};
+
+async function cutPhoto(input: Uint8Array, cut: S3PhotoCut): Promise<Buffer> {
+  const side = cut === 'og' ? OG_SIDE : cut;
+  let out: Buffer | null = null;
+  for (const [step, [scale, quality]] of LADDER[cut === 'og' ? 'og' : 'webp'].entries()) {
+    const box = Math.round(side * scale);
+    // Кадр стоймя шириной 1280 — вдвое больше точек, чем лёжа: тяжёлому режется и высота.
+    const height = cut === 'og' || (cut === 1280 && step > 0) ? box : undefined;
+    const img = sharp(input, { failOn: 'truncated' })
+      .rotate()
+      .resize(box, height, { fit: 'inside', withoutEnlargement: true });
+    out = cut === 'og'
+      ? await img.flatten({ background: '#ffffff' }).jpeg({ quality, mozjpeg: true }).toBuffer()
+      : await img.webp({ quality: cut === 320 && step === 0 ? 78 : quality }).toBuffer();
+    if (out.length <= PHOTO_MAX_BYTES[cut]) break;
+  }
+  return out!;
+}
+
+function cutType(cut: S3PhotoCut): string {
+  return cut === 'og' ? 'image/jpeg' : 'image/webp';
 }
 
 async function buildVariant(url: string, variant: S3WebpVariant, filePath: string): Promise<BuildOutcome> {
@@ -104,10 +138,10 @@ async function buildVariant(url: string, variant: S3WebpVariant, filePath: strin
   }
 
   try {
-    const out = await cutWebp(inputBuf, variant.width);
+    const out = await cutPhoto(inputBuf, variant.width);
 
     await writeCached(filePath, out);
-    return { ok: true, buf: out, contentType: 'image/webp' };
+    return { ok: true, buf: out, contentType: cutType(variant.width) };
   } catch (err) {
     // Если sharp не смог пережать нестандартный JPEG, не теряем фото — отдаём исходный JPEG.
     console.error('[images/s3-webp] не удалось пережать снимок, отдаю оригинал', { url, width: variant.width, err: err instanceof Error ? err.message : String(err) });
@@ -142,7 +176,7 @@ export async function serveS3WebpVariant(
   const personal = isPersonalPhotoKey(variant.sourceKey);
   const cacheHeader = personal ? PERSONAL_CACHE_HEADER : CACHE_HEADER;
   const cached = await readCached(filePath, personal ? PERSONAL_TTL_MS : null);
-  if (cached) return imageResponse(cached, 'image/webp', 'hit', cacheHeader);
+  if (cached) return imageResponse(cached, cutType(variant.width), 'hit', cacheHeader);
 
   const flightKey = `${cacheDir}::${variant.cacheKey}`;
   let pending = inflight.get(flightKey);
@@ -160,11 +194,19 @@ export async function serveS3WebpVariant(
   return imageResponse(outcome.buf, outcome.contentType, outcome.fallback ? 'fallback' : 'miss', cacheHeader);
 }
 
+/** Готовая копия в хранилище, вышедшая тяжелее предела, — пережатой. null — не вышло, отдаётся она сама. */
+export async function lighterPremade(key: string, width: S3WebpWidth, version: string): Promise<Response | null> {
+  // Версия файла — в имени кэша: заменённый в хранилище снимок режется заново.
+  const cacheKey = `${key}.${version.replace(/[^A-Za-z0-9-]/g, '')}`;
+  const res = await serveS3WebpVariant({ sourceKey: key, width, cacheKey });
+  return res.ok ? res : null;
+}
+
 /** Копия снимка места, чьи байты ещё лежат в базе. null — не получилась, отдаётся оригинал. */
-export async function webpOfBytes(bytes: Uint8Array, width: S3WebpWidth): Promise<Response | null> {
+export async function webpOfBytes(bytes: Uint8Array, width: S3PhotoCut): Promise<Response | null> {
   if (bytes.byteLength === 0 || bytes.byteLength > MAX_SOURCE_BYTES) return null;
   try {
-    return imageResponse(await cutWebp(bytes, width), 'image/webp', 'miss', CACHE_HEADER);
+    return imageResponse(await cutPhoto(bytes, width), cutType(width), 'miss', CACHE_HEADER);
   } catch (err) {
     console.error('[images/s3-webp] копия из байтов базы не получилась, отдаю оригинал', { width, err: err instanceof Error ? err.message : String(err) });
     return null;
@@ -174,19 +216,19 @@ export async function webpOfBytes(bytes: Uint8Array, width: S3WebpWidth): Promis
 /**
  * Копия снимка места по записанному адресу хранилища (`?w=640` у
  * /api/images/route и /api/images/place-gallery). null — копии нет: адрес не
- * наш, ключ не из списка или копия не получилась; вызывающий отдаёт оригинал.
+ * наш или копия не получилась; вызывающий отдаёт оригинал.
+ * Списка папок здесь нет: снимок уже выбрала дверь места, и его оригинал она отдаёт
+ * всё равно. Список не знал `migrations/photos/`, и 83 снимка уходили оригиналом (30.12).
  */
 export async function webpOfStored(
-  url: string | null | undefined, width: S3WebpWidth, opts?: { cacheDir?: string },
+  url: string | null | undefined, width: S3PhotoCut, opts?: { cacheDir?: string },
 ): Promise<Response | null> {
   const ours = ourStoredUrl(url);
   const base = s3PublicUrl('');
   if (!ours || !base) return null;
   const key = ours.slice(base.length).replace(/^\/+/, '');
-  const variant = /\.(?:jpe?g|png|webp)$/.test(key)
-    ? s3WebpVariantOf([`${key}.${width}.webp`]) ?? s3WebpVariantOf([`${key.replace(/\.jpg$/, '')}.${width}.webp`])
-    : null;
-  if (!variant) return null;
-  const res = await serveS3WebpVariant(variant, opts);
+  if (!/\.(?:jpe?g|png|webp)$/i.test(key)) return null;
+  const cacheKey = `${key}.${width === 'og' ? 'og.jpg' : `${width}.webp`}`;
+  const res = await serveS3WebpVariant({ sourceKey: key, width, cacheKey }, opts);
   return res.ok ? res : null;
 }

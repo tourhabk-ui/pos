@@ -40,7 +40,7 @@ import { loadLandingPlaces, operatorReviewCountSql } from '@/lib/operators/landi
 import { LandingPlaces, LandingMchs } from '@/components/operators/LandingPlaces';
 import { kuzmichTelegramHref, kuzmichMaxHref } from '@/lib/kuzmich/start-context';
 import { splitAboutLegal, splitFeaturesLegal, legalPaymentLine, stripSmallGroups } from '@/lib/operators/landing-legal-text';
-import { photoSrc, photoSrcSet } from '@/lib/images/variant';
+import { ogPhotoSrc, photoSrc, photoSrcSet } from '@/lib/images/variant';
 
 export const dynamic = 'force-dynamic';
 
@@ -277,7 +277,7 @@ export async function generateMetadata(
       type: 'website',
       // Нет своего снимка — картинка сайта: `undefined` снимал og:image вовсе
       // (аудит 01.10, /operators/kamchatka-rafting).
-      images: profile.hero_image ? [{ url: displayHero(profile.slug, profile.hero_image) as string }] : defaultOgImages(),
+      images: profile.hero_image ? [{ url: ogPhotoSrc(displayHero(profile.slug, profile.hero_image) as string) }] : defaultOgImages(),
     },
   };
 }

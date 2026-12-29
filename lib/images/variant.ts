@@ -68,6 +68,19 @@ export function photoSrc(src: string | null | undefined, width: 320 | 640 | 1280
 }
 
 /**
+ * Снимок для превью ссылки (og:image): JPEG до 1200 px и 280 КБ. Оригиналы туров
+ * весили до 4,6 МБ — такое превью мессенджер не показывает (30.12). Снимок не из
+ * хранилища — как есть.
+ */
+export function ogPhotoSrc(src: string): string {
+  // Полный адрес нашего сайта — тот же снимок, что и путь.
+  const path = src.replace(/^https:\/\/(?:www\.)?vedarai\.ru(?=\/api\/images\/)/, '');
+  const s3Base = s3WebpBase(path);
+  if (s3Base) return `${s3Base}.og.jpg`;
+  return PLACE_PHOTO.test(path) ? `${path}${path.includes('?') ? '&' : '?'}w=og` : src;
+}
+
+/**
  * Значение srcSet для <img>: все нарезанные ширины. Нет вариантов — undefined,
  * чтобы браузер просто использовал src.
  */

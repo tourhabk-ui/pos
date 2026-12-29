@@ -36,9 +36,12 @@ export function photoPath(key: string): string {
 
 export type S3WebpWidth = 320 | 640 | 1280;
 
+/** Копия снимка: WebP по ширине экрана или `og` — JPEG для превью ссылки. */
+export type S3PhotoCut = S3WebpWidth | 'og';
+
 export interface S3WebpVariant {
   readonly sourceKey: string;
-  readonly width: S3WebpWidth;
+  readonly width: S3PhotoCut;
   readonly cacheKey: string;
 }
 
@@ -49,7 +52,7 @@ export interface S3WebpVariant {
  *  - снимки из форм загрузки — `UPLOAD_KEY` ниже.
  * Всё остальное (видео .mp4, пакеты карты, чужие префиксы, `..`, заглавные) — null.
  */
-const S3_TOUR_WEBP = /^(images\/tours\/[a-z0-9][a-z0-9_.-]*)\.(320|640|1280)\.webp$/;
+const S3_TOUR_WEBP = /^(images\/tours\/[a-z0-9][a-z0-9_.-]*)\.(?:(320|640|1280)\.webp|og\.jpg)$/;
 const S3_POSTER_WEBP = /^(videos?\/[a-z0-9][a-z0-9_-]*\/[a-z0-9][a-z0-9_.-]*\.poster)\.(320|640|1280)\.webp$/;
 
 /**
@@ -62,10 +65,11 @@ const S3_POSTER_WEBP = /^(videos?\/[a-z0-9][a-z0-9_-]*\/[a-z0-9][a-z0-9_.-]*\.po
  */
 const UPLOAD_KEY =
   /^(?:photos(?:\/[a-z0-9_-]+)*|images\/(?:hero|activities|bento|gallery)|uploads|reviews|(?:tours|partners|places|user-photos)\/[A-Za-z0-9-]+)\/[A-Za-z0-9][A-Za-z0-9_.-]*\.(?:jpe?g|png|webp)$/;
-const UPLOAD_WEBP = /^(.+)\.(320|640|1280)\.webp$/;
+const UPLOAD_WEBP = /^(.+)\.(?:(320|640|1280)\.webp|og\.jpg)$/;
 
-/** Ширина копии из строки адреса; иное — null. */
-export function webpWidthOf(value: string | null): S3WebpWidth | null {
+/** Копия из строки адреса (`?w=640`, `?w=og`); иное — null. */
+export function photoCutOf(value: string | null): S3PhotoCut | null {
+  if (value === 'og') return 'og';
   return value === '320' || value === '640' || value === '1280' ? (Number(value) as S3WebpWidth) : null;
 }
 
@@ -90,6 +94,16 @@ export function isGatedPhotoKey(key: string): boolean {
   return key.startsWith('places/');
 }
 
+function cutOf(width: string | undefined): S3PhotoCut {
+  return width === undefined ? 'og' : (Number(width) as S3WebpWidth);
+}
+
+/** Готовая копия в хранилище (`photos/a/x.1280.webp`): её ширина; иное — null. */
+export function premadeWidthOf(key: string): S3WebpWidth | null {
+  const match = /^photos\/.+\.(320|640|1280)\.webp$/.exec(key);
+  return match ? (Number(match[1]) as S3WebpWidth) : null;
+}
+
 export function s3WebpVariantOf(parts: readonly string[]): S3WebpVariant | null {
   const key = parts.join('/');
   if (key.includes('..')) return null;
@@ -97,11 +111,11 @@ export function s3WebpVariantOf(parts: readonly string[]): S3WebpVariant | null 
   if (!match) {
     const upload = UPLOAD_WEBP.exec(key);
     if (!upload || !isUploadPhotoKey(upload[1]!)) return null;
-    return { sourceKey: upload[1]!, width: Number(upload[2]) as S3WebpWidth, cacheKey: key };
+    return { sourceKey: upload[1]!, width: cutOf(upload[2]), cacheKey: key };
   }
   return {
     sourceKey: `${match[1]!}.jpg`,
-    width: Number(match[2]) as S3WebpWidth,
+    width: cutOf(match[2]),
     cacheKey: key,
   };
 }

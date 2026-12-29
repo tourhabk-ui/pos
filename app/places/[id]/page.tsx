@@ -21,6 +21,7 @@ import { JsonLd, BreadcrumbJsonLd } from '@/components/seo/JsonLd';
 import { webPageModifiedJsonLd } from '@/lib/seo/record-modified';
 import { stripTags } from '@/lib/html/text';
 import { shownPhotoSql } from '@/lib/images/origin';
+import { ogPhotoSrc } from '@/lib/images/variant';
 import { defaultOgImages } from '@/lib/seo/og-image';
 import { loadPlaceDetail } from '@/lib/places/place-detail';
 import type { PlaceData } from '@/components/places/types';
@@ -145,7 +146,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
         siteName: 'Ведар',
         // Нет снимка места — картинка сайта, а не голая ссылка: openGraph
         // страницы заменяет картинку layout целиком (аудит 01.10).
-        images: imgUrl ? [{ url: imgUrl, alt: r.name as string }] : defaultOgImages(),
+        images: imgUrl ? [{ url: ogPhotoSrc(imgUrl), alt: r.name as string }] : defaultOgImages(),
       },
     };
   } catch (e) {

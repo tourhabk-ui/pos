@@ -23,6 +23,7 @@ import { stripTags } from '@/lib/html/text';
 import { routeDescription } from '@/lib/seo/place-meta';
 import { routeSearchMeta } from '@/lib/seo/route-search-meta';
 import { routeSplitTitle } from '@/lib/seo/title-split-1112';
+import { ogPhotoSrc } from '@/lib/images/variant';
 import { defaultOgImages } from '@/lib/seo/og-image';
 import { shownPhotoSql } from '@/lib/images/origin';
 import { brandedTitle, fitTitleRequired, ROUTE_TITLE_TAILS } from '@/lib/seo/title-fit';
@@ -320,9 +321,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   // сайта. Без последней ссылка раскрывалась голым текстом: openGraph
   // страницы заменяет картинку layout целиком (аудит 01.10, 397 маршрутов).
   const images = route.photos?.length
-    ? route.photos.slice(0, 1).map(url => ({ url, width: 1200, height: 630, alt: route.title }))
+    ? route.photos.slice(0, 1).map(url => ({ url: ogPhotoSrc(url), alt: route.title }))
     : route.hasRealPhoto
-      ? [{ url: `/api/images/route/${route.id}`, alt: route.title }]
+      ? [{ url: ogPhotoSrc(`/api/images/route/${route.id}`), alt: route.title }]
       : defaultOgImages();
 
   return {

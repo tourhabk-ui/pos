@@ -109,7 +109,7 @@ describe('serveS3WebpVariant: реальная пережатка sharp + кэш
       expect(res1.status).toBe(200);
       expect(res1.headers.get('content-type')).toBe('image/webp');
       expect(res1.headers.get('x-image-cache')).toBe('miss');
-      expect(res1.headers.get('cache-control')).toContain('immutable');
+      expect(res1.headers.get('cache-control')).toMatch(/max-age=86400/);
 
       const out1 = Buffer.from(await res1.arrayBuffer());
       const meta = await sharp(out1).metadata();

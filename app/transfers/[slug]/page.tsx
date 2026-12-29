@@ -6,6 +6,7 @@ import { loadCarrierPage } from '@/lib/transfers/carrier-page';
 import { carrierJsonLd, minCharterPrice } from '@/lib/transfers/carrier-view';
 import { carrierPagePath, formatRub } from '@/lib/transfers/charter-format';
 import { loadCarrierBySlug } from '@/lib/transfers/charter';
+import { ogPhotoSrc } from '@/lib/images/variant';
 import { defaultOgImages } from '@/lib/seo/og-image';
 import { brandedTitle, fitTitleRequired, CARRIER_TITLE_TAILS } from '@/lib/seo/title-fit';
 
@@ -50,7 +51,7 @@ export async function generateMetadata({ params }: { params: Promise<Params> }):
       siteName: 'Ведар',
       locale: 'ru_RU',
       type: 'website',
-      images: hero ? [{ url: hero }] : defaultOgImages(),
+      images: hero ? [{ url: ogPhotoSrc(hero) }] : defaultOgImages(),
     },
   };
 }
