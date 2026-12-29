@@ -44,6 +44,7 @@ const MIGRATION_1616 = readFileSync(join(process.cwd(), 'migrations/1616_esso_tw
 const MIGRATION_1617 = readFileSync(join(process.cwd(), 'migrations/1617_cheremshanka_one_card.sql'), 'utf-8');
 const MIGRATION_1618 = readFileSync(join(process.cwd(), 'migrations/1618_esso_tupikin_zamok_one_card.sql'), 'utf-8');
 const MIGRATION_1619 = readFileSync(join(process.cwd(), 'migrations/1619_umbrella_park_nine_routes.sql'), 'utf-8');
+const MIGRATION_1620 = readFileSync(join(process.cwd(), 'migrations/1620_passport_mchs_flag_three_routes.sql'), 'utf-8');
 
 withPg('модель не пишет тексты мест (слово владельца 22.10)', () => {
   let pool: import('pg').Pool;
@@ -757,6 +758,54 @@ withPg('модель не пишет тексты мест (слово влад�
       const human = await state();
       await pool.query(MIGRATION_1619);
       expect(await state()).toEqual(human);
+    });
+
+    it('1620: регистрация в МЧС обязательна там, где это сказал паспорт, и с телефоном; 30 км «Царства Кутха» — в обе стороны', async () => {
+      const PDF = 'https://visitkamchatka.ru/upload/route_passports/';
+      const KUTH = 'visitkamchatka-kuth-kingdom';
+      const PASSPORT: Record<string, string> = {
+        'vulkan-gorelyy-3d0e808c': `${PDF}gorel_volcano_summer.pdf`,
+        'ozero-sinichkino-marshrut': `${PDF}lake_sinichkino.pdf`,
+        'ozero-tolmacheva': `${PDF}lake_tolmachevo.pdf`,
+      };
+      const SLUGS = [...Object.keys(PASSPORT), KUTH, 'sosed-1620'];
+      const put = async (o: { pdf: (slug: string) => string | null; phone: string | null; note: string | null }) => {
+        await pool.query('DELETE FROM kamchatka_routes WHERE slug = ANY($1::text[])', [SLUGS]);
+        for (const slug of SLUGS) {
+          await route(slug, slug, 'По паспорту.', {});
+          await pool.query(
+            `UPDATE kamchatka_routes SET official_passport_url = $2, mchs_registration_required = FALSE,
+                    mchs_phone = $3, distance_km = 30, distance_note = $4 WHERE slug = $1`,
+            [slug, o.pdf(slug), o.phone, o.note]);
+        }
+      };
+      const state = async () => Object.fromEntries((await pool.query<{ slug: string }>(
+        `SELECT slug, mchs_registration_required AS flag, mchs_phone AS phone, distance_note AS note, updated_at
+           FROM kamchatka_routes WHERE slug = ANY($1::text[])`, [SLUGS])).rows.map(({ slug, ...r }) => [slug, r]));
+      const { CUKS_CONSULT_PHONE } = await import('@/lib/facts/kamchatka');
+
+      await put({ pdf: (s) => PASSPORT[s] ?? `${PDF}drugoy.pdf`, phone: null, note: null });
+      await pool.query(MIGRATION_1620);
+      const after = await state();
+      for (const slug of Object.keys(PASSPORT)) {
+        expect({ slug, ...after[slug] }).toMatchObject({ slug, flag: true, phone: CUKS_CONSULT_PHONE.value, note: null });
+      }
+      expect(after[KUTH]).toMatchObject({ flag: false, phone: null, note: 'в обе стороны' });
+      expect(after['sosed-1620']).toMatchObject({ flag: false, phone: null, note: null });
+      await pool.query(MIGRATION_1620);
+      expect(await state()).toEqual(after);
+
+      // Телефон, записанный раньше, и чужая пометка длины остаются.
+      await put({ pdf: (s) => PASSPORT[s] ?? null, phone: '112', note: 'от владельца' });
+      await pool.query(MIGRATION_1620);
+      const kept = await state();
+      expect(kept['ozero-tolmacheva']).toMatchObject({ flag: true, phone: '112' });
+      expect(kept[KUTH]).toMatchObject({ note: 'от владельца' });
+
+      // Записан другой паспорт — флаг не ставится: его слова мы не читали.
+      await put({ pdf: () => `${PDF}drugoy.pdf`, phone: null, note: null });
+      await pool.query(MIGRATION_1620);
+      expect((await state())['vulkan-gorelyy-3d0e808c']).toMatchObject({ flag: false, phone: null });
     });
   });
 });
