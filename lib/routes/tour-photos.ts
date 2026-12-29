@@ -39,18 +39,20 @@ export const TOUR_PHOTOS_LIMIT = 6;
 /**
  * Связи «тур — маршрут»: строки (tour_id, place_name, pos). `routeIdExpr` —
  * выражение с kamchatka_routes.id (параметр или колонка внешнего запроса).
+ * Номера сравниваются как uuid, а не текстом: сравнение текстом не берёт
+ * индекс, и точки пути читались целиком на каждый маршрут каталога (#4839).
  */
 export function routeTourLinksSql(routeIdExpr: string): string {
   return `(
       SELECT ot_r.id AS tour_id, NULL::text AS place_name, 0 AS pos
         FROM operator_tours ot_r
-       WHERE ot_r.route_id::text = (${routeIdExpr})::text
+       WHERE ot_r.route_id = (${routeIdExpr})::uuid
       UNION ALL
       SELECT ot_m.id, p_m.name, rw_m.position + 1
         FROM route_waypoints rw_m
         JOIN places p_m ON p_m.id::text = rw_m.place_id::text
         JOIN operator_tours ot_m ON ot_m.main_place_id = p_m.id::text
-       WHERE rw_m.route_id::text = (${routeIdExpr})::text
+       WHERE rw_m.route_id = (${routeIdExpr})::uuid
          AND COALESCE(to_jsonb(rw_m)->>'link_kind', 'unknown') = 'waypoint'
          AND p_m.is_visible IS NOT FALSE
          AND p_m.merged_into_id IS NULL
